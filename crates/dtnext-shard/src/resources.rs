@@ -18,6 +18,7 @@ use super::ShardOptions;
 pub(super) struct ShardResources {
     pub(super) package: Option<Arc<Package>>,
     pub(super) rlv2_map: dtnext_rules::rlv2_map::MapConfig,
+    pub(super) rlv2_pools: dtnext_rules::rlv2_pools::PoolConfig,
     /// 缺失时禁用干员凭证池，其余凭证照常。
     pub(super) voucher: Option<Arc<dtnext_rules::VoucherTable>>,
     pub(super) shop: Option<Arc<dtnext_rules::ShopTables>>,
@@ -54,6 +55,15 @@ impl ShardResources {
                     .with_context(|| format!("parse rlv2 map config: {}", path.display()))?
             }
             None => dtnext_rules::rlv2_map::MapConfig::default(),
+        };
+        let rlv2_pools = match options.rlv2_pool_path.as_deref() {
+            Some(path) => {
+                let bytes = std::fs::read(path)
+                    .with_context(|| format!("read rlv2 pool config: {}", path.display()))?;
+                dtnext_rules::rlv2_pools::PoolConfig::from_json(&bytes)
+                    .with_context(|| format!("parse rlv2 pool config: {}", path.display()))?
+            }
+            None => dtnext_rules::rlv2_pools::PoolConfig::default(),
         };
         // 静态配置统一从配置库（data/config.redb）读取；外置 JSON 只是首次导入来源。
         let config_store = options.config.as_deref();
@@ -297,6 +307,7 @@ impl ShardResources {
         Ok(Self {
             package,
             rlv2_map,
+            rlv2_pools,
             voucher,
             shop,
             template_shop,

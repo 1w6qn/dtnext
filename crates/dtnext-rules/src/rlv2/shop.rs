@@ -16,6 +16,7 @@ pub(super) fn build_shop_content(
     now: i64,
     event_index: i64,
     refresh_generation: i64,
+    pool_config: Option<&RunPoolConfig>,
 ) -> Value {
     let has = |key: &str| reward_keys.iter().any(|reward| reward == key);
     let attached = node
@@ -44,24 +45,24 @@ pub(super) fn build_shop_content(
         &format!("shop|{zone}|{event_index}|{refresh_generation}"),
     ));
     let mut specs: Vec<(String, i64)> = Vec::new();
-    take_shop_item(detail, theme, "ticket", 4, &mut rng, &mut specs);
-    take_shop_item(detail, theme, "relic", 8, &mut rng, &mut specs);
-    take_shop_item(detail, theme, "tool", 8, &mut rng, &mut specs);
-    take_shop_item(detail, theme, "relic", 8, &mut rng, &mut specs);
-    take_shop_item(detail, theme, "relic", 12, &mut rng, &mut specs);
+    take_shop_item(detail, theme, "ticket", 4, &mut rng, &mut specs, pool_config);
+    take_shop_item(detail, theme, "relic", 8, &mut rng, &mut specs, pool_config);
+    take_shop_item(detail, theme, "tool", 8, &mut rng, &mut specs, pool_config);
+    take_shop_item(detail, theme, "relic", 8, &mut rng, &mut specs, pool_config);
+    take_shop_item(detail, theme, "relic", 12, &mut rng, &mut specs, pool_config);
     if theme_no == 3 {
-        take_shop_item(detail, theme, "relic", 16, &mut rng, &mut specs);
+        take_shop_item(detail, theme, "relic", 16, &mut rng, &mut specs, pool_config);
     }
     if has("bank_reward_4") {
-        take_shop_item(detail, theme, "vision", 12, &mut rng, &mut specs);
-        take_shop_item(detail, theme, "totem", 8, &mut rng, &mut specs);
+        take_shop_item(detail, theme, "vision", 12, &mut rng, &mut specs, pool_config);
+        take_shop_item(detail, theme, "totem", 8, &mut rng, &mut specs, pool_config);
     }
     if has("bank_reward_2") {
-        take_shop_item(detail, theme, "boss_relic", 1, &mut rng, &mut specs);
+        take_shop_item(detail, theme, "boss_relic", 1, &mut rng, &mut specs, pool_config);
     }
     for reward in ["bank_reward_3", "bank_reward_5"] {
         if has(reward) {
-            take_shop_item(detail, theme, "relic", 8, &mut rng, &mut specs);
+            take_shop_item(detail, theme, "relic", 8, &mut rng, &mut specs, pool_config);
         }
     }
     // 抓包商品数：r4 zone_1_shop 9、其余 r4 店 10；r3 半价店 9、普通店 6-7。
@@ -74,7 +75,7 @@ pub(super) fn build_shop_content(
         _ => specs.len(),
     };
     while specs.len() < target_goods {
-        take_shop_item(detail, theme, "relic", 8, &mut rng, &mut specs);
+        take_shop_item(detail, theme, "relic", 8, &mut rng, &mut specs, pool_config);
     }
     let goods: Vec<Value> = specs
         .iter()
@@ -136,11 +137,18 @@ pub(super) fn build_shop_content(
                 _ => 5 + rng_below(&mut rng, 4),
             };
             (0..count)
-                .map(|index| {
-                    let pick = rng_below(&mut rng, pool.len());
-                    let item_id = pool[pick.min(pool.len() - 1)].clone();
+                .filter_map(|index| {
+                    let Some(pick) = pool_index(
+                        &mut rng,
+                        &pool,
+                        pool_config,
+                        PoolKind::ItemFragment,
+                    ) else {
+                        return None;
+                    };
+                    let item_id = pool[pick].clone();
                     let price = if rng_chance(&mut rng, 0.29) { 2 } else { 1 };
-                    json!({
+                    Some(json!({
                         "index": format!("f_{}", index + 1),
                         "itemId": item_id,
                         "priceId": format!("{theme}_gold"),
@@ -148,7 +156,7 @@ pub(super) fn build_shop_content(
                         "origCost": price,
                         "displayPriceChg": false,
                         "count": 1,
-                    })
+                    }))
                 })
                 .collect()
         }
@@ -462,6 +470,7 @@ pub(super) fn rebuild_shop_for_event(
         .and_then(|cursor| cursor.get("zone"))
         .and_then(Value::as_i64)?;
     let (_, node) = cursor_node(current)?;
+    let pool_config = active_pool_config(state, theme).ok().flatten();
     let reward_keys = state
         .get(&["rlv2", "outer", theme, "bank", "reward"])
         .and_then(|value| {
@@ -479,6 +488,7 @@ pub(super) fn rebuild_shop_for_event(
         now,
         event_index,
         generation,
+        pool_config.as_ref(),
     );
     shop["refreshCnt"] = json!(0);
     shop["showRefresh"] = json!(true);
@@ -673,6 +683,7 @@ pub fn refresh_shop(state: &mut PlayerState, pkg: &Package, now: i64) -> Result<
     let Some(theme) = current_theme(state) else {
         return Err(RuleError::bad_request("当前没有进行中的集成战略对局"));
     };
+    let pool_config = active_pool_config(state, &theme)?;
     let Some(detail) = pkg.record(RLV2_TABLE, RLV2_DETAILS, &theme) else {
         return Err(RuleError::bad_request(format!("未知集成战略主题：{theme}")));
     };
@@ -764,6 +775,7 @@ pub fn refresh_shop(state: &mut PlayerState, pkg: &Package, now: i64) -> Result<
                 false,
                 0,
                 Vec::new(),
+                pool_config.as_ref(),
             ),
         });
         pending.insert(0, dice_event);
@@ -958,11 +970,14 @@ fn take_shop_item(
     price: i64,
     rng: &mut SeededRng,
     out: &mut Vec<(String, i64)>,
+    pool_config: Option<&RunPoolConfig>,
 ) {
     let pool = item_pool(detail, theme, kind);
     if pool.is_empty() {
         return;
     }
-    let index = rng_below(rng, pool.len());
-    out.push((pool[index.min(pool.len() - 1)].clone(), price));
+    let Some(index) = pool_index(rng, &pool, pool_config, item_pool_kind(kind)) else {
+        return;
+    };
+    out.push((pool[index].clone(), price));
 }

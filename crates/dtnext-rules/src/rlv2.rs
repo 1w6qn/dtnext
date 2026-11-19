@@ -29,6 +29,7 @@ use dtnext_state::PlayerState;
 use serde_json::{Map, Value, json};
 
 use crate::RuleError;
+use crate::rlv2_pools::{PoolKind, RunPoolConfig};
 use crate::workshop_synth::{SeededRng, WorkshopRng};
 
 mod choice;
@@ -108,12 +109,20 @@ pub fn create_game(
     now: i64,
     args: &CreateGameArgs,
     map_config: Option<&crate::rlv2_map::RunMapConfig>,
+    pool_config: Option<&RunPoolConfig>,
 ) -> Result<Vec<Value>, RuleError> {
     let theme = args.theme.as_str();
     let Some(detail) = pkg.record(RLV2_TABLE, RLV2_DETAILS, theme) else {
         return Err(RuleError::bad_request(format!("未知集成战略主题：{theme}")));
     };
     let map_snapshot = map_config
+        .map(|config| {
+            config.validate(theme)?;
+            serde_json::to_value(config).map_err(|err| RuleError::internal(err.to_string()))
+        })
+        .transpose()?;
+    let pool_snapshot = pool_config
+        .filter(|config| !config.is_empty())
         .map(|config| {
             config.validate(theme)?;
             serde_json::to_value(config).map_err(|err| RuleError::internal(err.to_string()))
@@ -209,7 +218,7 @@ pub fn create_game(
                     "step": [step, total_step],
                     "scene": {
                         "id": startbuff_scene(theme),
-                        "choices": startbuff_choices(pkg, theme, &detail, now),
+                        "choices": startbuff_choices(pkg, theme, &detail, now, pool_config),
                     }
                 }
             }),
@@ -332,6 +341,9 @@ pub fn create_game(
     if let Some(snapshot) = map_snapshot {
         crate::ext::ext_set(state, &["rlv2", "run", "mapConfigV1"], snapshot)?;
     }
+    if let Some(snapshot) = pool_snapshot {
+        crate::ext::ext_set(state, &["rlv2", "run", "poolConfigV1"], snapshot)?;
+    }
     // pending e_N 是全局事件计数：新局从开局事件数开始（官服 e_6 即 6 个开局事件之后的第一个）。
     set_event_seq(state, initial_events)?;
 
@@ -355,6 +367,7 @@ pub fn choose_initial_relic(
     let Some(theme) = current_theme(state) else {
         return Err(RuleError::bad_request("当前没有进行中的集成战略对局"));
     };
+    let pool_config = active_pool_config(state, &theme)?;
     let Some(mut player) = state.get(&["rlv2", "current", "player"]) else {
         return Err(RuleError::bad_request("当前没有进行中的集成战略对局"));
     };
@@ -387,7 +400,14 @@ pub fn choose_initial_relic(
     }
     let count = relic.get("count").and_then(Value::as_i64).unwrap_or(1);
     // 岁影回音（rogue_5_band_23）实际授予 ^bandId_\d+$ 组合变体之一；内容包里有变体才替换。
-    let granted_id = pick_band_grant(pkg, &theme, &relic_id, now, select);
+    let granted_id = pick_band_grant(
+        pkg,
+        &theme,
+        &relic_id,
+        now,
+        select,
+        pool_config.as_ref(),
+    );
 
     let mut inventory = state
         .get(&["rlv2", "current", "inventory"])
@@ -1145,6 +1165,7 @@ pub fn move_and_battle_start(
     let Some(theme) = current_theme(state) else {
         return Err(RuleError::bad_request("当前没有进行中的集成战略对局"));
     };
+    let pool_config = active_pool_config(state, &theme)?;
     let Some(mut player) = state.get(&["rlv2", "current", "player"]) else {
         return Err(RuleError::bad_request("当前没有进行中的集成战略对局"));
     };
@@ -1241,7 +1262,16 @@ pub fn move_and_battle_start(
             if ty & 0b111 == 0 {
                 return Err(RuleError::bad_request("迷雾节点缺少关卡信息，请先进入该层"));
             }
-            pick_battle_stage(&detail, &theme, zone, x, y, ty, now)?
+            pick_battle_stage(
+                &detail,
+                &theme,
+                zone,
+                x,
+                y,
+                ty,
+                now,
+                pool_config.as_ref(),
+            )?
         }
     };
     // 邻接校验与锁路扣费（1703：key 边扣 vision，不扣 consumable）。
@@ -1384,6 +1414,7 @@ pub fn move_to(
     let Some(theme) = current_theme(state) else {
         return Err(RuleError::bad_request("当前没有进行中的集成战略对局"));
     };
+    let pool_config = active_pool_config(state, &theme)?;
     let Some(mut current) = state.get(&["rlv2", "current"]) else {
         return Err(RuleError::bad_request("当前没有进行中的集成战略对局"));
     };
@@ -1490,6 +1521,7 @@ pub fn move_to(
             now,
             event_index,
             0,
+            pool_config.as_ref(),
         );
         json!({
             "index": format!("e_{event_index}"),
@@ -1497,7 +1529,14 @@ pub fn move_to(
             "content": { "battleShop": shop },
         })
     } else {
-        let scene = build_scene_content(&detail, &theme, node_type, now, event_index)?;
+        let scene = build_scene_content(
+            &detail,
+            &theme,
+            node_type,
+            now,
+            event_index,
+            pool_config.as_ref(),
+        )?;
         json!({
             "index": format!("e_{event_index}"),
             "type": "SCENE",
@@ -1720,6 +1759,19 @@ fn item_pool(detail: &Record<'_>, theme: &str, kind: &str) -> Vec<String> {
     out
 }
 
+fn item_pool_kind(kind: &str) -> PoolKind {
+    match kind {
+        "relic" => PoolKind::ItemRelic,
+        "totem" => PoolKind::ItemTotem,
+        "ticket" => PoolKind::ItemTicket,
+        "tool" => PoolKind::ItemTool,
+        "vision" => PoolKind::ItemVision,
+        "fragment" => PoolKind::ItemFragment,
+        "boss_relic" => PoolKind::ItemBossRelic,
+        _ => PoolKind::ItemRelic,
+    }
+}
+
 /// 可进入的场景池：先按主题前缀过滤，再按节点类型挑事件族；未知类型用通用事件池。
 fn scene_pool(detail: &Record<'_>, theme: &str, node_type: i64) -> Vec<String> {
     let mut all = Vec::new();
@@ -1821,6 +1873,7 @@ fn build_scene_content(
     node_type: i64,
     now: i64,
     event_index: i64,
+    pool_config: Option<&RunPoolConfig>,
 ) -> Result<Value, RuleError> {
     let scenes = scene_pool(detail, theme, node_type);
     if scenes.is_empty() {
@@ -1831,8 +1884,9 @@ fn build_scene_content(
         theme,
         &format!("scene|{node_type}|{event_index}"),
     ));
-    let index = rng_below(&mut rng, scenes.len());
-    let scene_id = scenes[index.min(scenes.len() - 1)].clone();
+    let index = pool_index(&mut rng, &scenes, pool_config, PoolKind::Scene)
+        .ok_or_else(|| RuleError::bad_request("场景池没有启用的候选"))?;
+    let scene_id = scenes[index].clone();
     let stem = scene_id
         .strip_prefix("scene_")
         .unwrap_or(&scene_id)
@@ -1843,20 +1897,25 @@ fn build_scene_content(
     let family: Vec<ChoiceRow> = detail_choices(detail)
         .into_iter()
         .filter(|choice| choice.id.starts_with(&family_prefix) && choice.ty != 1)
+        .filter(|choice| {
+            pool_config
+                .and_then(|config| config.weight(PoolKind::SceneChoice, &choice.id))
+                != Some(0)
+        })
         .collect();
-    let mut chosen: Vec<usize> = (0..family.len()).collect();
-    if !chosen.is_empty() {
-        let mut count = 1 + rng_below(&mut rng, family.len().min(4));
-        count = count.min(family.len());
-        let mut i = chosen.len();
-        while i > 1 {
-            i -= 1;
-            let j = rng_below(&mut rng, i + 1);
-            chosen.swap(i, j);
-        }
-        chosen.truncate(count);
-        chosen.sort_unstable();
-    }
+    let count = if family.is_empty() {
+        0
+    } else {
+        1 + rng_below(&mut rng, family.len().min(4))
+    };
+    let choice_ids: Vec<String> = family.iter().map(|choice| choice.id.clone()).collect();
+    let chosen = pool_pick_indices(
+        &mut rng,
+        &choice_ids,
+        count,
+        pool_config,
+        PoolKind::SceneChoice,
+    );
     let mut choices = Map::new();
     let mut additional = Map::new();
     for take in chosen {
@@ -1873,7 +1932,15 @@ fn build_scene_content(
         let rewards = if value == 0 {
             Vec::new()
         } else {
-            roll_choice_rewards(detail, theme, &stem, choice, now, event_index)
+            roll_choice_rewards(
+                detail,
+                theme,
+                &stem,
+                choice,
+                now,
+                event_index,
+                pool_config,
+            )
         };
         additional.insert(choice.id.clone(), json!({ "rewards": rewards }));
     }
@@ -1895,6 +1962,7 @@ fn roll_choice_rewards(
     choice: &ChoiceRow,
     now: i64,
     event_index: i64,
+    pool_config: Option<&RunPoolConfig>,
 ) -> Vec<Value> {
     if stem.contains("task") {
         return Vec::new();
@@ -1904,9 +1972,11 @@ fn roll_choice_rewards(
         "unknown" => "totem",
         _ => return Vec::new(),
     };
+    let mut pool_kind = item_pool_kind(kind);
     let mut pool = item_pool(detail, theme, kind);
     if pool.is_empty() && kind == "totem" {
         pool = item_pool(detail, theme, "relic");
+        pool_kind = PoolKind::ItemRelic;
     }
     if pool.is_empty() {
         return Vec::new();
@@ -1916,9 +1986,11 @@ fn roll_choice_rewards(
         theme,
         &format!("reward|{event_index}|{}", choice.id),
     ));
-    let index = rng_below(&mut rng, pool.len());
+    let Some(index) = pool_index(&mut rng, &pool, pool_config, pool_kind) else {
+        return Vec::new();
+    };
     vec![json!({
-        "id": pool[index.min(pool.len() - 1)],
+        "id": pool[index],
         "type": "ITEM",
         "count": 1,
     })]
@@ -2416,6 +2488,95 @@ fn rng_below(rng: &mut SeededRng, n: usize) -> usize {
     }
 }
 
+fn active_pool_config(
+    state: &mut PlayerState,
+    theme: &str,
+) -> Result<Option<RunPoolConfig>, RuleError> {
+    crate::ext::ext_get(state, &["rlv2", "run", "poolConfigV1"])
+        .as_ref()
+        .map(|snapshot| RunPoolConfig::from_snapshot(theme, snapshot))
+        .transpose()
+}
+
+fn pool_index(
+    rng: &mut SeededRng,
+    ids: &[String],
+    config: Option<&RunPoolConfig>,
+    kind: PoolKind,
+) -> Option<usize> {
+    if ids.is_empty() {
+        return None;
+    }
+    let weighted = config.is_some_and(|config| ids.iter().any(|id| config.weight(kind, id).is_some()));
+    if !weighted {
+        return Some(rng_below(rng, ids.len()));
+    }
+    let total: usize = ids
+        .iter()
+        .map(|id| usize::from(config.and_then(|value| value.weight(kind, id)).unwrap_or(1)))
+        .sum();
+    if total == 0 {
+        return None;
+    }
+    let mut selected = rng_below(rng, total);
+    for (index, id) in ids.iter().enumerate() {
+        let weight = usize::from(config.and_then(|value| value.weight(kind, id)).unwrap_or(1));
+        if selected < weight {
+            return Some(index);
+        }
+        selected -= weight;
+    }
+    None
+}
+
+fn pool_pick_indices(
+    rng: &mut SeededRng,
+    ids: &[String],
+    count: usize,
+    config: Option<&RunPoolConfig>,
+    kind: PoolKind,
+) -> Vec<usize> {
+    if ids.is_empty() || count == 0 {
+        return Vec::new();
+    }
+    let weighted = config.is_some_and(|config| ids.iter().any(|id| config.weight(kind, id).is_some()));
+    if !weighted {
+        let mut indices: Vec<usize> = (0..ids.len()).collect();
+        for i in (1..indices.len()).rev() {
+            let j = rng_below(rng, i + 1);
+            indices.swap(i, j);
+        }
+        indices.truncate(count.min(indices.len()));
+        indices.sort_unstable();
+        return indices;
+    }
+    let mut remaining: Vec<usize> = (0..ids.len()).collect();
+    let mut picked = Vec::new();
+    for _ in 0..count.min(ids.len()) {
+        let candidates: Vec<String> = remaining.iter().map(|&index| ids[index].clone()).collect();
+        let Some(position) = pool_index(rng, &candidates, config, kind) else {
+            break;
+        };
+        picked.push(remaining.remove(position));
+    }
+    picked.sort_unstable();
+    picked
+}
+
+fn pick_pool_n(
+    rng_seed: u64,
+    ids: &[String],
+    count: usize,
+    config: Option<&RunPoolConfig>,
+    kind: PoolKind,
+) -> Vec<String> {
+    let mut rng = SeededRng::new(rng_seed);
+    pool_pick_indices(&mut rng, ids, count, config, kind)
+        .into_iter()
+        .filter_map(|index| ids.get(index).cloned())
+        .collect()
+}
+
 /// SeededRng 的概率判定。
 fn rng_chance(rng: &mut SeededRng, p: f64) -> bool {
     rng.next_f64() < p
@@ -2696,6 +2857,7 @@ fn pick_battle_stage(
     y: i64,
     node_type: i64,
     now: i64,
+    pool_config: Option<&RunPoolConfig>,
 ) -> Result<String, RuleError> {
     let Some(num) = theme.strip_prefix("rogue_") else {
         return Err(RuleError::bad_request(format!("未知集成战略主题：{theme}")));
@@ -2714,8 +2876,15 @@ fn pick_battle_stage(
     }
     let rng_seed = seed(now, theme, &format!("battle-stage|{zone}|{x}|{y}"));
     let mut rng = SeededRng::new(rng_seed);
-    let index = (rng.next_f64() * pool.len() as f64) as usize;
-    Ok(pool[index.min(pool.len() - 1)].clone())
+    let kind = match kind {
+        "b" => PoolKind::StageBoss,
+        "e" => PoolKind::StageElite,
+        _ => PoolKind::StageNormal,
+    };
+    let Some(index) = pool_index(&mut rng, &pool, pool_config, kind) else {
+        return Err(RuleError::bad_request("该战斗关卡池没有启用的候选"));
+    };
+    Ok(pool[index].clone())
 }
 
 /// 内容包 Stages 的 Key 向量按前缀过滤（保持内容包顺序）。
@@ -2804,7 +2973,31 @@ fn generate_run_zone(
         .as_ref()
         .map(|snapshot| crate::rlv2_map::RunMapConfig::from_snapshot(theme, snapshot))
         .transpose()?;
-    crate::rlv2_map::generate_zone(pkg, theme, zone, seed, config.as_ref())
+    let pool_config = crate::ext::ext_get(state, &["rlv2", "run", "poolConfigV1"])
+        .as_ref()
+        .map(|snapshot| RunPoolConfig::from_snapshot(theme, snapshot))
+        .transpose()?;
+    let (mut generated, mut truth) = crate::rlv2_map::generate_zone(
+        pkg,
+        theme,
+        zone,
+        seed,
+        config.as_ref(),
+    )?;
+    if let Some(pool_config) = pool_config.as_ref() {
+        if let Some(detail) = pkg.record(RLV2_TABLE, RLV2_DETAILS, theme) {
+            crate::rlv2_map::apply_stage_pool_config(
+                &mut generated,
+                truth.as_mut(),
+                &detail,
+                theme,
+                zone,
+                seed,
+                pool_config,
+            );
+        }
+    }
+    Ok((generated, truth))
 }
 
 /// 读一个节点的 shadow 真实 type/stage（旧存档无 truth 返回 None）。
@@ -3572,7 +3765,14 @@ fn relic_buffs(pkg: &Package, theme: &str, relic_id: &str) -> Option<Vec<RelicBu
 
 /// band 变体：内容包里存在 "<id>_<数字>" 形式的藏品时，按确定性种子选一个
 /// （参考实现 pickBandGrant 对 rogue_5_band_23 这么做；其它 band 没有变体就原样返回）。
-fn pick_band_grant(pkg: &Package, theme: &str, relic_id: &str, now: i64, select: &str) -> String {
+fn pick_band_grant(
+    pkg: &Package,
+    theme: &str,
+    relic_id: &str,
+    now: i64,
+    select: &str,
+    pool_config: Option<&RunPoolConfig>,
+) -> String {
     let Some(detail) = pkg.record(RLV2_TABLE, RLV2_DETAILS, theme) else {
         return relic_id.to_string();
     };
@@ -3600,7 +3800,9 @@ fn pick_band_grant(pkg: &Package, theme: &str, relic_id: &str, now: i64, select:
     }
     variants.sort();
     let mut rng = SeededRng::new(seed(now, theme, select));
-    let picked = (rng.next_f64() * variants.len() as f64) as usize;
+    let Some(picked) = pool_index(&mut rng, &variants, pool_config, PoolKind::BandVariant) else {
+        return relic_id.to_string();
+    };
     variants
         .get(picked.min(variants.len() - 1))
         .cloned()
@@ -3993,7 +4195,13 @@ fn startbuff_scene(theme: &str) -> String {
 
 /// 开局支援的三个选项：从该主题 choice_*startbuff_* 里确定性取 3 个（rogue_6 只取 1..6，
 /// 与参考实现一致——它的基础支援选项就是 6 个）。
-fn startbuff_choices(pkg: &Package, theme: &str, detail: &Record<'_>, now: i64) -> Value {
+fn startbuff_choices(
+    pkg: &Package,
+    theme: &str,
+    detail: &Record<'_>,
+    now: i64,
+    pool_config: Option<&RunPoolConfig>,
+) -> Value {
     let _ = pkg;
     let mut candidates: Vec<String> = Vec::new();
     if let Some(choices) = detail.list("Choices") {
@@ -4019,7 +4227,13 @@ fn startbuff_choices(pkg: &Package, theme: &str, detail: &Record<'_>, now: i64) 
         }
     }
     candidates.sort();
-    let picked = pick_n(seed(now, theme, "startbuff"), &candidates, 3);
+    let picked = pick_pool_n(
+        seed(now, theme, "startbuff"),
+        &candidates,
+        3,
+        pool_config,
+        PoolKind::StartBuff,
+    );
     let mut map = Map::new();
     for id in picked {
         map.insert(id, json!(1));
@@ -4264,6 +4478,7 @@ pub fn dice_choice(
     let Some(theme) = current_theme(state) else {
         return Err(RuleError::bad_request("当前没有进行中的集成战略对局"));
     };
+    let pool_config = active_pool_config(state, &theme)?;
     let Some(detail) = pkg.record(RLV2_TABLE, RLV2_DETAILS, &theme) else {
         return Err(RuleError::bad_request(format!("未知集成战略主题：{theme}")));
     };
@@ -4461,6 +4676,7 @@ pub fn dice_choice(
                 &current,
                 &detail,
                 &old_result,
+                pool_config.as_ref(),
             );
             dice["result"] = new_result;
             dice["_history"] = Value::Array(history);
@@ -4730,6 +4946,7 @@ fn roll_dice_result(
     detail: &Record<'_>,
     group: &str,
     seed_key: &str,
+    pool_config: Option<&RunPoolConfig>,
 ) -> (i64, Map<String, Value>) {
     let face = dice_face_count(pkg, theme, &current_dice_id(current));
     let mut rng = SeededRng::new(seed(now, theme, seed_key));
@@ -4788,10 +5005,12 @@ fn roll_dice_result(
                 count,
             );
             let pool = mutation_pool(detail);
-            let mutation = pick_n(
+            let mutation = pick_pool_n(
                 seed(now, theme, &format!("dice-mutation-id|{seed_key}")),
                 &pool,
                 1,
+                pool_config,
+                PoolKind::DiceMutation,
             );
             if let (Some(mutation_id), false) = (mutation.first(), chars.is_empty()) {
                 result.insert(
@@ -4801,10 +5020,12 @@ fn roll_dice_result(
             }
         } else if show == DICE_SHOW_VIRTUE {
             let pool = virtue_pool(detail, theme);
-            let virtue = pick_n(
+            let virtue = pick_pool_n(
                 seed(now, theme, &format!("dice-virtue|{seed_key}")),
                 &pool,
                 1,
+                pool_config,
+                PoolKind::DiceVirtue,
             );
             if let Some(virtue_id) = virtue.first() {
                 result.insert("virtue".into(), json!([virtue_id]));
@@ -4827,6 +5048,7 @@ fn dice_reroll_result(
     current: &Value,
     detail: &Record<'_>,
     old_result: &Value,
+    pool_config: Option<&RunPoolConfig>,
 ) -> Value {
     let old_event = old_result
         .get("diceEventId")
@@ -4864,7 +5086,16 @@ fn dice_reroll_result(
         return old_result.clone();
     }
     let seed_key = format!("dice-reroll|{event_index}|{history_len}|{group}");
-    let (_, mut result) = roll_dice_result(pkg, theme, now, current, detail, &group, &seed_key);
+    let (_, mut result) = roll_dice_result(
+        pkg,
+        theme,
+        now,
+        current,
+        detail,
+        &group,
+        &seed_key,
+        pool_config,
+    );
     if let Some(reward) = old_result.get("reward") {
         result.insert("reward".into(), reward.clone());
     }
@@ -5074,6 +5305,7 @@ pub fn choose_battle_reward(
     let Some(theme) = current_theme(state) else {
         return Err(RuleError::bad_request("当前没有进行中的集成战略对局"));
     };
+    let pool_config = active_pool_config(state, &theme)?;
     let Some(detail) = pkg.record(RLV2_TABLE, RLV2_DETAILS, &theme) else {
         return Err(RuleError::bad_request(format!("未知集成战略主题：{theme}")));
     };
@@ -5186,6 +5418,7 @@ pub fn choose_battle_reward(
                 false,
                 0,
                 Vec::new(),
+                pool_config.as_ref(),
             );
             let mut pending_now = player
                 .get("pending")
