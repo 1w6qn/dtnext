@@ -1387,6 +1387,8 @@ pub const BUILDING_ELAPSED_TRADE_INIT: u8 = 5;
 pub const BUILDING_ELAPSED_TRAIN_ASSIST: u8 = 6;
 /// 版本 7 在全程协助结束时按教官归属武道积分。
 pub const BUILDING_ELAPSED_TRAIN_WISDOM: u8 = 7;
+/// 版本 8 扩展「公事公办」覆盖的中枢回复技能。
+pub const BUILDING_ELAPSED_CONTROL_EXPANSION: u8 = 8;
 /// /building/settleRecycleRoom（payload: {roomSlotIdList}）。
 pub const OP_SETTLE_RECYCLE_ROOM: u16 = 282;
 /// /building/boostRecycleRoom（payload: {roomSlotId,costItemList}）。

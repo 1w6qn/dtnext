@@ -1405,6 +1405,7 @@ pub fn recompute_char_scales_at(
                     &occupancy,
                     &resource_pool,
                     highest_per_slot,
+                    control_expansion_enabled(state),
                 ),
             )
         });
@@ -2278,6 +2279,16 @@ const PARTIAL_FACILITY_ROOMS: [&str; 3] = ["power", "hire", "meeting"];
 const MOWANG_CHARS: [&str; 2] = ["char_002_amiya", "char_1001_amiya2"];
 /// 控制中枢心情类 buff 前缀（`_double`/`_reset` 另有特判，不在此族）。
 const CONTROL_MOOD_COST_PREFIX: &str = "control_mp_cost";
+const CONTROL_EXPANSION: &[&str] = &["building", "controlMoodExpansionSince"];
+
+pub fn control_expansion_enabled(state: &mut PlayerState) -> bool {
+    crate::ext::ext_get_i64(state, CONTROL_EXPANSION).is_some()
+}
+
+pub fn enable_control_expansion(state: &mut PlayerState, now: i64) -> Result<(), RuleError> {
+    crate::ext::ext_set_i64(state, CONTROL_EXPANSION, now)?;
+    Ok(())
+}
 
 /// 控制中枢全局生产系数：buffId 前缀 → 目标房间（与参考实现 `CONTROL_TARGET_PREFIX` 同口径）。
 fn control_target_room(buff_id: &str) -> Option<&'static str> {
@@ -2691,6 +2702,7 @@ fn control_projection_from_active(
     occupancy: &RoomOccupancy,
     pool: &HashMap<String, i64>,
     elapsed: bool,
+    expand_control_skills: bool,
 ) -> ControlProjection {
     let has_mowang = members
         .iter()
@@ -2698,11 +2710,19 @@ fn control_projection_from_active(
     let mut holder_totals: Vec<f64> = Vec::new();
     let mut other_facility = 0.0_f64;
     let mut partial_facility = 0.0_f64;
+    let mut lonely = false;
+    let mut expanded = 0.0_f64;
+    let expandable = if expand_control_skills {
+        crate::room_speed::term_member_names(package, "cc.c.skill")
+    } else {
+        Vec::new()
+    };
     for (inst, _char_id) in members {
         let Some(buffs) = active.get(inst) else {
             continue;
         };
         let mut best: HashMap<String, f64> = HashMap::new();
+        let mut expandable_best: HashMap<&str, f64> = HashMap::new();
         for buff in buffs {
             let id = buff.buff_id.as_str();
             let desc = buff.description.as_str();
@@ -2750,6 +2770,15 @@ fn control_projection_from_active(
                     }
                 }
                 let group = buff_group_key(id).to_string();
+                if !expandable.is_empty()
+                    && package
+                        .record(BUILDING_TABLE, BUFFS_CONTAINER, id)
+                        .and_then(|row| row.str("BuffName"))
+                        .is_some_and(|name| expandable.iter().any(|eligible| eligible == name))
+                {
+                    let entry = expandable_best.entry(buff_group_key(id)).or_default();
+                    *entry = entry.max(value);
+                }
                 let entry = best.entry(group).or_insert(f64::MIN);
                 if value > *entry {
                     *entry = value;
@@ -2779,8 +2808,10 @@ fn control_projection_from_active(
                 other_facility = other_facility.max(value);
             } else if desc.contains("部分设施") {
                 partial_facility = partial_facility.max(base);
+                lonely |= expand_control_skills && buff_group_key(id) == "control_mp_lonely";
             }
         }
+        expanded += expandable_best.values().sum::<f64>();
         let total: f64 = best.values().copied().filter(|v| *v > f64::MIN).sum();
         holder_totals.push(total);
     }
@@ -2791,10 +2822,8 @@ fn control_projection_from_active(
     let stacked_points: f64 = holder_totals.iter().sum();
     let mut room_ap_costs = Vec::with_capacity(OTHER_FACILITY_ROOMS.len());
     for room in OTHER_FACILITY_ROOMS {
-        let mut points = other_facility;
-        if PARTIAL_FACILITY_ROOMS.contains(&room) {
-            points = points.max(partial_facility);
-        }
+        let partial = if PARTIAL_FACILITY_ROOMS.contains(&room) { partial_facility } else { 0.0 };
+        let points = other_facility.max(partial + if lonely { expanded } else { 0.0 });
         room_ap_costs.push((room, points_to_scale(points)));
     }
     // 生产系数（control_prod/tra/meeting/hire/train）：同种效果取最高后跨技能求和。
@@ -3235,6 +3264,7 @@ pub fn recompute_control_projection(
         &occupancy,
         &resource_pool,
         highest_per_slot,
+        control_expansion_enabled(state),
     );
     write_control_projection(state, slot_id.as_str(), &projection)?;
     Ok(projection)

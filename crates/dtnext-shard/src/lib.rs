@@ -530,6 +530,7 @@ impl ShardWorker {
             || !dtnext_rules::trading::trade_init_enabled(&mut player.player)
             || !dtnext_rules::specialization::training_assist_enabled(&mut player.player)
             || !dtnext_rules::specialization::training_wisdom_enabled(&mut player.player)
+            || !dtnext_rules::mood::control_expansion_enabled(&mut player.player)
         {
             let mut prepared = player.player.fork();
             let resources = &self.resources;
@@ -542,7 +543,7 @@ impl ShardWorker {
                 resources.package.as_deref(),
                 ts,
                 true,
-                persist::BUILDING_ELAPSED_TRAIN_WISDOM,
+                persist::BUILDING_ELAPSED_CONTROL_EXPANSION,
             )
             .map_err(anyhow_to_shard)?;
             if changed {
@@ -550,7 +551,7 @@ impl ShardWorker {
                     store
                         .append_checked(
                             ts, uid, persist::OP_BUILDING_ELAPSED_RECYCLE,
-                            &[persist::BUILDING_ELAPSED_TRAIN_WISDOM],
+                            &[persist::BUILDING_ELAPSED_CONTROL_EXPANSION],
                         )
                         .map_err(anyhow_to_shard)?;
                 }
