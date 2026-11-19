@@ -1223,9 +1223,11 @@ impl PlayerWorker {
     /// 模块 #2：/building/changeStrategy。
     pub(crate) fn change_strategy_response(
         &mut self,
+        now: i64,
         slot_id: &str,
         strategy: &str,
     ) -> ShardResult {
+        self.accrue_before_building_action(now)?;
         let outcome = dtnext_rules::change_strategy(&mut self.player, slot_id, strategy)
             .map_err(ShardError::from)?;
         tracing::info!(
@@ -1244,11 +1246,13 @@ impl PlayerWorker {
     /// 模块 #2：/building/changeSaleSolution（O_DIAMOND 站级门控）。
     pub(crate) fn change_sale_solution_response(
         &mut self,
+        now: i64,
         slot_id: &str,
         strategy: Option<&str>,
         stock_limit: Option<i64>,
         trading: &TradingConstants,
     ) -> ShardResult {
+        let timed = self.accrue_before_building_action(now)?;
         let outcome = dtnext_rules::change_sale_solution(
             &mut self.player,
             trading,
@@ -1257,6 +1261,12 @@ impl PlayerWorker {
             stock_limit,
         )
         .map_err(ShardError::from)?;
+        if timed && outcome.changed {
+            if let Some(package) = self.package.as_deref() {
+                dtnext_rules::trading::prepare_fixed_orders(&mut self.player, package)?;
+            }
+            dtnext_rules::refresh_trading_timeline(&mut self.player, trading, &[slot_id.to_owned()], now)?;
+        }
         tracing::info!(
             slot = slot_id,
             locked = outcome.strategy_locked,
@@ -1278,15 +1288,12 @@ impl PlayerWorker {
         order_id: i64,
         trading: &TradingConstants,
     ) -> ShardResult {
-        dtnext_rules::accrue_trading_with_package(
-            &mut self.player,
-            trading,
-            self.package.as_deref(),
-            ts,
-        )
-        .map_err(ShardError::from)?;
+        self.accrue_before_trade(trading, ts)?;
         let outcome = dtnext_rules::delete_order(&mut self.player, slot_id, order_id)
             .map_err(ShardError::from)?;
+        if outcome.removed && dtnext_rules::accrue::building_clock(&mut self.player).is_some() {
+            dtnext_rules::recompute_char_scales_at(&mut self.player, self.package.as_deref(), ts)?;
+        }
         dtnext_rules::refresh_trading_timeline(
             &mut self.player,
             trading,
