@@ -25,11 +25,8 @@ const FALLBACK_REFRESH_SECONDS: i64 = 600;
 /// 单次 tick 允许的最大前移（防止损坏存档里的荒谬值）。
 const MAX_REFRESH_SECONDS: i64 = 7 * 24 * 3600;
 
-/// 推进一个玩家的基建时间线；返回是否真的改动了状态。
-///
-/// 先结算被动项（充能恢复 / 心情 AP / 信赖，顺序对齐参考实现 _advanceBuilding），
-/// 再推进各房间倒计时与 event.building 边界。
-pub fn tick(
+/// 仅用于重放旧的 OP_BUILDING_SYNC 记录。旧顺序为被动项、贸易、训练、会客、制造。
+pub(super) fn tick_legacy(
     player: &mut PlayerState,
     formulas: &HashMap<String, ManufactFormula>,
     constants: &BuildingConstants,
@@ -67,13 +64,47 @@ pub fn tick(
     // 会客室线索搜集进度（官方 20 小时/份，含等级/氛围/干员/后勤技能加成与满库滞留）。
     let meeting_accrual = accrue_meeting(player, package, clue, ts)?;
     let share_changed = dtnext_rules::meeting_board::accrue_info_share(player, package, ts)?;
-    let mut changed = warmup_changed
+    let changed = warmup_changed
         || mission_touched > 0
         || accrual.changed()
         || trading_accrual.changed()
         || training_accrual.changed()
         || meeting_accrual.changed
         || share_changed;
+    Ok(refresh_events(player, formulas, trading, ts, false)? || changed)
+}
+
+pub(super) fn tick_elapsed(
+    player: &mut PlayerState,
+    formulas: &HashMap<String, ManufactFormula>,
+    constants: &BuildingConstants,
+    trading: &TradingConstants,
+    clue: &ClueConstants,
+    package: Option<&Package>,
+    ts: i64,
+) -> Result<bool> {
+    if dtnext_rules::accrue::building_clock(player).is_some_and(|last| last >= ts)
+        || !player.contains(&["building"])
+    {
+        return Ok(false);
+    }
+    let favor_before = crate::building_report::assist_report_favor_snapshot(player);
+    player.mark_partition_whole("building");
+    dtnext_rules::accrue::advance_building(player, package, constants, formulas, trading, clue, ts)?;
+    let favor_after = crate::building_report::assist_report_favor_snapshot(player);
+    crate::building_report::assist_report_record_favor(player, ts, &favor_before, &favor_after);
+    refresh_events(player, formulas, trading, ts, true)?;
+    Ok(true)
+}
+
+fn refresh_events(
+    player: &mut PlayerState,
+    formulas: &HashMap<String, ManufactFormula>,
+    trading: &TradingConstants,
+    ts: i64,
+    elapsed: bool,
+) -> Result<bool> {
+    let mut changed = false;
     // 只遍历键，再按标量叶子逐个读房间字段：不克隆 building.rooms（真实存档 32 KB，
     // 每次 tick 克隆一次约占 0.3-0.5 ms）。
     let Some(room_types) = player.object_keys(&["building", "rooms"]) else {
@@ -114,6 +145,13 @@ pub fn tick(
                     .is_some_and(|len| len as i64 >= limit);
                 // 满单时没有可交付的新生产事件；保留订单/进度，只停倒计时。
                 // 每次都按当前库存重算，交付腾出空位后可从 -1 恢复。
+                let timeline_exists = player.get_i64(&["building", "rooms", "TRADING", &slot_id, "next", "maxPoint"]).is_some_and(|max| max > 0);
+                if elapsed && timeline_exists {
+                    let speed = 1.0 + player
+                        .get_f64(&["building", "rooms", "TRADING", &slot_id, "buff", "speed"])
+                        .unwrap_or(0.0);
+                    player.set_f64(&["building", "rooms", "TRADING", &slot_id, "next", "speed"], speed.max(0.01))?;
+                }
                 let next = if full {
                     -1
                 } else {
@@ -166,7 +204,12 @@ pub fn tick(
     // —— 客户端在 event.building 时刻触发下一次 /building/sync。
     let boundary = next_daily_boundary(ts);
     let earliest = future_cwts.iter().copied().min().unwrap_or(boundary);
-    let target = boundary.min(earliest);
+    let mut target = boundary.min(earliest);
+    if elapsed {
+        if let Some(next) = dtnext_rules::accrue::next_skill_boundary(player, ts) {
+            target = target.min(next);
+        }
+    }
     if player.get_i64(&["event", "building"]) != Some(target) {
         player.set_i64(&["event", "building"], target)?;
         changed = true;

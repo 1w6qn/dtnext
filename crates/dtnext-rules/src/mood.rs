@@ -1222,6 +1222,9 @@ pub fn recompute_char_scales_at(
             .as_ref()
             .map(|(_, projection)| projection),
     )?;
+    if crate::accrue::building_clock(state).is_some() {
+        crate::accrue::project_labor_speed(state)?;
+    }
     // 训练 speed 是独立叶子，随房间 speed（含中枢训练加成）变化时同步刷新。
     crate::specialization::refresh_training_speeds(state, now)?;
 

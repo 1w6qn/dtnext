@@ -17,6 +17,10 @@ use dtnext_data::Package;
 use dtnext_state::PlayerState;
 use serde_json::{json, Value};
 
+mod elapsed;
+pub use elapsed::{advance_building, building_clock, next_skill_boundary};
+pub(crate) use elapsed::project_labor_speed;
+
 /// 默认充能恢复间隔（秒/点）；内容包缺表时使用（官方建筑表 360）。
 pub const DEFAULT_LABOR_RECOVER_TIME: i64 = 360;
 /// 默认每日信赖量；内容包缺表时使用（官方 720，即每小时 30）。
@@ -360,6 +364,7 @@ pub fn accrue_training(player: &mut PlayerState, ts: i64) -> Result<TrainingAccr
 ///
 /// 扩展字段与参考实现一致：`building.chars[].warmupSec` / `warmupTs` / `warmupSlot`。
 pub fn accrue_warmup(state: &mut PlayerState, ts: i64) -> Result<bool, crate::RuleError> {
+    let elapsed_clock = building_clock(state).is_some();
     let Some(slot_ids) = state.object_keys(&["building", "roomSlots"]) else {
         return Ok(false);
     };
@@ -409,6 +414,9 @@ pub fn accrue_warmup(state: &mut PlayerState, ts: i64) -> Result<bool, crate::Ru
         };
         let ts_path: Vec<&str> = base.iter().copied().chain(["warmupTs"]).collect();
         let last = state.get_i64(&ts_path).unwrap_or(ts);
+        if elapsed_clock && ts < last {
+            continue;
+        }
         let elapsed = ts.saturating_sub(last).max(0);
         let previous_sec = state.get_i64(&sec_path).unwrap_or(0).max(0);
         let same_slot = state.get_str(&slot_path).as_deref() == Some(slot.as_str());
@@ -440,6 +448,23 @@ pub fn accrue_building_outputs_to(
     package: Option<&Package>,
     ts: i64,
 ) -> std::result::Result<(), crate::RuleError> {
+    if let (Some(last), Some(package)) = (building_clock(state), package) {
+        if last < ts {
+            let mut prepared = state.fork();
+            advance_building(
+                &mut prepared,
+                Some(package),
+                &load_building_constants(package),
+                &crate::manufacture::load_manufact_formulas(package),
+                &crate::trading::load_trading_constants(package),
+                &crate::clue::load_clue_constants(package),
+                ts,
+            )
+            .map_err(|error| crate::RuleError::internal(error.to_string()))?;
+            *state = prepared;
+        }
+        return Ok(());
+    }
     accrue_warmup(state, ts)?;
     if let Some(package) = package {
         let formulas = crate::manufacture::load_manufact_formulas(package);

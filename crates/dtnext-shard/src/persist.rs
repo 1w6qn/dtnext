@@ -1369,3 +1369,5 @@ pub const OP_CG_COLLECTION: u16 = 277;
 pub const OP_MAINLINE_CLUE: u16 = 278;
 /// /troop/pinSpecialOperator；置顶 charId 变更由 OP_USER_COMMIT_V2 冻结实际分区。
 pub const OP_PIN_SPECIAL_OPERATOR: u16 = 279;
+/// 基建按技能边界分段推进，业务时间取记录 ts；旧 OP_BUILDING_SYNC 保留旧结算顺序。
+pub const OP_BUILDING_ELAPSED: u16 = 280;

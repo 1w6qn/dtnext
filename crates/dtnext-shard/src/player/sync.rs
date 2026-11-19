@@ -1,13 +1,10 @@
 //! 玩家与基建同步响应的投影、压缩和缓存。
 
 use super::{delta_part, BodyCache, PlayerWorker};
-use crate::building_report::{assist_report_favor_snapshot, assist_report_record_favor};
-use crate::{building, ShardReply};
+use crate::ShardReply;
 use anyhow::Result;
 use bytes::Bytes;
 use dtnext_contract::{encode::EMPTY_DELTA, response};
-use dtnext_rules::{BuildingConstants, ClueConstants, ManufactFormula, TradingConstants};
-use std::collections::HashMap;
 use std::io::Write;
 
 impl PlayerWorker {
@@ -156,44 +153,22 @@ impl PlayerWorker {
         &mut self,
         ts: i64,
         accept_gzip: bool,
-        formulas: &HashMap<String, ManufactFormula>,
-        constants: &BuildingConstants,
-        trading: &TradingConstants,
-        clue: &ClueConstants,
-    ) -> Result<ShardReply> {
-        if self.building_ticked_ts != Some(ts) {
-            // 副手报告日聚合：tick 内 accrue_favor 会给在岗+副手加信赖，tick 前后各抓一次快照，
-            // 写入当前游戏日 `cur` 的首次/最近值；只有跨 04:00 才结算成已结束日桶。
-            let favor_before = assist_report_favor_snapshot(&mut self.player);
-            let package = self.package.clone();
-            building::tick(
-                &mut self.player,
-                formulas,
-                constants,
-                trading,
-                clue,
-                package.as_deref(),
-                ts,
-            )?;
-            let favor_after = assist_report_favor_snapshot(&mut self.player);
-            assist_report_record_favor(&mut self.player, ts, &favor_before, &favor_after);
-            self.building_ticked_ts = Some(ts);
-        }
+    ) -> ShardReply {
         let version = self.player.version();
         if let Some(cache) = &self.building_cache {
             if cache.ts == ts && cache.version == version {
                 if accept_gzip {
                     if let Some(gz) = &cache.gzip {
-                        return Ok(ShardReply {
+                        return ShardReply {
                             bytes: gz.clone(),
                             gzip: true,
-                        });
+                        };
                     }
                 } else {
-                    return Ok(ShardReply {
+                    return ShardReply {
                         bytes: cache.identity.clone(),
                         gzip: false,
-                    });
+                    };
                 }
             }
         }
@@ -237,7 +212,7 @@ impl PlayerWorker {
             identity,
             gzip,
         });
-        Ok(reply)
+        reply
     }
 
     pub(crate) fn sync_status_reply(&mut self, ts: i64) -> ShardReply {

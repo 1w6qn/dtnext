@@ -516,19 +516,29 @@ impl ShardWorker {
 
     /// 模块 #2：/building/sync（时间线 tick + 完整 building + 独立缓存）。
     fn building_sync(&mut self, uid: &str, ts: i64, accept_gzip: bool) -> ShardResult {
-        // 先物化（恢复失败时不要写一条无法重放的 WAL 记录）。
-        self.player_mut(uid).map_err(anyhow_to_shard)?;
-        self.log_record(ts, uid, OP_BUILDING_SYNC, &[]);
-        let player = self
-            .players
-            .get_mut(uid)
-            .expect("player entry was just ensured");
-        let formulas = &self.resources.manufact_formulas;
-        let constants = &self.resources.building_constants;
-        let trading = &self.resources.trading;
-        player
-            .building_sync_response(ts, accept_gzip, formulas, constants, trading, &self.resources.clue)
-            .map_err(anyhow_to_shard)
+        let player = self.player_mut(uid).map_err(anyhow_to_shard)?;
+        if !dtnext_rules::accrue::building_clock(&mut player.player).is_some_and(|last| last >= ts) {
+            let mut prepared = player.player.fork();
+            let resources = &self.resources;
+            let changed = building::tick_elapsed(
+                &mut prepared,
+                &resources.manufact_formulas,
+                &resources.building_constants,
+                &resources.trading,
+                &resources.clue,
+                resources.package.as_deref(),
+                ts,
+            ).map_err(anyhow_to_shard)?;
+            if changed {
+                if let Some(store) = self.store.as_mut() {
+                    store.append_checked(ts, uid, persist::OP_BUILDING_ELAPSED, &[])
+                        .map_err(anyhow_to_shard)?;
+                }
+                self.players.get_mut(uid).expect("prepared building player").publish_state(prepared);
+            }
+        }
+        let player = self.players.get_mut(uid).expect("prepared building player");
+        Ok(player.building_sync_response(ts, accept_gzip))
     }
 
     /// 模块 #2：/building/settleManufacture（先写 WAL，再结算，响应带 delta）。

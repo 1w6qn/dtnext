@@ -2464,10 +2464,21 @@ impl<'a> Context<'a> {
                     ),
                 }
             }
+            persist::OP_BUILDING_ELAPSED => {
+                let mut prepared = state.fork();
+                match building::tick_elapsed(
+                    &mut prepared, formulas, constants, trading, clue,
+                    package.map(|value| &**value), record.ts,
+                ) {
+                    Ok(true) => *state = prepared,
+                    Ok(false) => {},
+                    Err(err) => tracing::warn!(seq = record.seq, uid = %record.uid, error = %err, "replay building elapsed failed"),
+                }
+            }
             OP_BUILDING_SYNC => {
                 // tick 只依赖 (状态, ts)，重放幂等；副手报告的信赖日变化与实时路径同序取快照。
                 let favor_before = assist_report_favor_snapshot(state);
-                if let Err(err) = building::tick(
+                if let Err(err) = building::tick_legacy(
                     state,
                     formulas,
                     constants,
