@@ -1034,6 +1034,49 @@ pub fn recompute_char_scales_at(
         &active,
         Some(package),
     );
+    if highest_per_slot {
+        let points = resource_pool.get("bd_b1").copied().unwrap_or(0).max(0) as f64;
+        for (index, (_, info)) in slots
+            .iter()
+            .enumerate()
+            .filter(|(_, (_, info))| info.room_type == "TRADING")
+        {
+            for buff in info
+                .members
+                .iter()
+                .filter_map(|inst| active.get(inst))
+                .flatten()
+            {
+                let desc = &buff.description;
+                let mut relief = match buff_group_key(&buff.buff_id) {
+                    "trade_cost" => -parse_mood_cost_points(desc).unwrap_or(0.0),
+                    "trade_cost&bd2" => {
+                        let Some((base, extra)) = desc.split_once("每有") else {
+                            continue;
+                        };
+                        let Some((_, step)) =
+                            parse_next_stat_tag(extra).filter(|(_, step)| *step > 0.0)
+                        else {
+                            continue;
+                        };
+                        let Some((_, rate)) = extra
+                            .split_once("额外")
+                            .and_then(|(_, tail)| parse_next_stat_tag(tail))
+                        else {
+                            continue;
+                        };
+                        -parse_next_stat_tag(base).map_or(0.0, |(_, value)| value)
+                            - (points / step).floor() * rate
+                    }
+                    _ => continue,
+                };
+                if !relief.is_finite() {
+                    relief = 0.0;
+                }
+                room_relief[index] = room_relief[index].max(relief);
+            }
+        }
+    }
     let extra_recruit_slots = crate::resource_points::extra_recruit_slots(&room_slots);
 
     let mut dorm_info: HashMap<String, DormInfo> = HashMap::new();
@@ -1565,7 +1608,73 @@ pub fn recompute_char_scales_at(
                                     .unwrap_or(0);
                             }
                             if let Some(buffs) = active.get(&inst) {
-                                scale -= points_to_scale(skill_mood_cost(buffs));
+                                if highest_per_slot {
+                                    let formula = (room_type == "MANUFACTURE")
+                                        .then(|| {
+                                            state
+                                                .get_str(&[
+                                                    "building",
+                                                    "rooms",
+                                                    room_type,
+                                                    slot_id,
+                                                    "formulaId",
+                                                ])
+                                                .and_then(|id| {
+                                                    crate::room_speed::formula_buff_type(
+                                                        package, &id,
+                                                    )
+                                                })
+                                        })
+                                        .flatten();
+                                    scale -= points_to_scale(skill_mood_cost(buffs.iter().filter(
+                                        |buff| {
+                                            let family = buff_group_key(&buff.buff_id);
+                                            if room_type == "MANUFACTURE"
+                                                && !crate::room_speed::buff_targets_match(
+                                                    &buff.targets,
+                                                    formula.as_deref(),
+                                                )
+                                            {
+                                                return false;
+                                            }
+                                            if room_type == "TRADING"
+                                                && matches!(family, "trade_cost" | "trade_cost&bd2")
+                                            {
+                                                return false;
+                                            }
+                                            if room_type == "TRADING"
+                                                && matches!(
+                                                    family,
+                                                    "trade_ord_spd&cost_P"
+                                                        | "trade_ord_limit&cost_P"
+                                                )
+                                            {
+                                                return keyword_text(&buff.description)
+                                                    .is_some_and(|partner| {
+                                                        info.members
+                                                            .iter()
+                                                            .filter(|other| **other != inst)
+                                                            .filter_map(|other| char_ids.get(other))
+                                                            .any(|id| {
+                                                                package
+                                                                    .record(
+                                                                        "character_table",
+                                                                        "Characters",
+                                                                        id,
+                                                                    )
+                                                                    .and_then(|record| {
+                                                                        record.str("Name")
+                                                                    })
+                                                                    == Some(partner)
+                                                            })
+                                                    });
+                                            }
+                                            true
+                                        },
+                                    )));
+                                } else {
+                                    scale -= points_to_scale(skill_mood_cost(buffs));
+                                }
                             }
                             scale
                         }
@@ -1728,7 +1837,7 @@ fn control_room_mood_penalty(
 }
 
 /// 同组取已解锁最高档的心情消耗（点/小时，正数 = 消耗增加）。
-fn skill_mood_cost(active: &[ActiveBuff]) -> f64 {
+fn skill_mood_cost<'a>(active: impl IntoIterator<Item = &'a ActiveBuff>) -> f64 {
     let mut best: HashMap<&str, (f64, i64, i64)> = HashMap::new();
     for buff in active {
         let Some(points) = parse_mood_cost_points(&buff.description) else {

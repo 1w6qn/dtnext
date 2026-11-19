@@ -322,7 +322,7 @@ fn gold_line_value(description: &str, gold_lines: i64) -> f64 {
 }
 
 /// 制造配方 → 配方类型（`BuffType`，如 `M_GOLD` = 赤金）。
-fn formula_buff_type(package: &Package, formula_id: &str) -> Option<String> {
+pub(crate) fn formula_buff_type(package: &Package, formula_id: &str) -> Option<String> {
     package
         .record("building_data", "ManufactFormulas", formula_id)
         .and_then(|record| record.str("BuffType").map(str::to_string))
@@ -1037,6 +1037,15 @@ fn partner_speed_value(
                 percent_after(condition, condition.find("订单获取效率额外")?)?,
             )
         }
+        "trade_ord_spd&cost_P" => (
+            0.0,
+            named_member_count(
+                context.room_chars,
+                context.package,
+                &[keyword_after(desc, "当与")?],
+            )? > 0,
+            *parse_percent_values(desc).first()?,
+        ),
         _ => return None,
     };
     Some(base + if matched { extra } else { 0.0 })
@@ -1404,7 +1413,7 @@ fn trade_limit_speed_family(buff_id: &str) -> bool {
 }
 
 /// 配方 targets 与当前制造配方匹配；空 targets 表示不限。
-fn buff_targets_match(targets: &[String], formula_type: Option<&str>) -> bool {
+pub(crate) fn buff_targets_match(targets: &[String], formula_type: Option<&str>) -> bool {
     if targets.is_empty() {
         return true;
     }
