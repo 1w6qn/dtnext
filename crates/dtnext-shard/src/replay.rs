@@ -3,6 +3,10 @@
 //! 该模块只解释已持久化记录；实时请求的提交策略仍由分片工作线程负责。
 
 use super::*;
+use crate::building_report::{
+    advance_delivery_missions, assist_report_add_manufacture, assist_report_add_trading,
+    assist_report_favor_snapshot, assist_report_gold, assist_report_record_favor,
+};
 
 /// 重放一条模组操作（op 77/78/79）：payload {charInstId, templateId?, equipId, targetLevel?}。
 fn replay_equipment(
