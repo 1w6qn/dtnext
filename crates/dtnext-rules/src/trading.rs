@@ -940,6 +940,7 @@ pub(crate) fn apply_trade_limit_projection(
     active: &HashMap<i64, Vec<crate::mood::ActiveBuff>>,
     char_ids: &HashMap<i64, String>,
     package: &Package,
+    control: Option<&crate::mood::ControlProjection>,
 ) -> Result<usize, RuleError> {
     let constants = load_trading_constants(package);
     let central_order_buffs: Vec<_> = if crate::accrue::building_clock(state).is_some() {
@@ -974,6 +975,11 @@ pub(crate) fn apply_trade_limit_projection(
             .map(|(_, bonus)| *bonus)
             .max()
             .unwrap_or(0);
+        bonus = bonus.saturating_add(
+            control
+                .and_then(|projection| projection.room_products.get(slot_id))
+                .map_or(0, |room| room.order_limit),
+        );
         for inst in members {
             let Some(buffs) = active.get(inst) else {
                 continue;

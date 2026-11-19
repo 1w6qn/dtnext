@@ -85,6 +85,7 @@ const ROOM_SPEEDS: [(&str, &str, &[&str], f64, bool); 5] = [
             "manu_prod_bd",
             "manu_prod_cost_min",
             "manu_skill_spd1",
+            "manu_token_prod_spd",
         ],
         0.01,
         true,
@@ -1665,6 +1666,11 @@ fn member_speed_contributions(
             .iter()
             .any(|family| buff.buff_id.starts_with(family))
     }) {
+        if buff.buff_id.starts_with("manu_token_prod_spd")
+            && !context.is_some_and(|context| context.elapsed)
+        {
+            continue;
+        }
         let station_scaled = station_scaled_family(&buff.buff_id);
         let capacity_variable =
             buff.buff_id.starts_with("manu_prod_spd_variable") && !station_scaled;
@@ -1700,6 +1706,24 @@ fn member_speed_contributions(
             }
             (Some(context), "manu_prod_spd&fraction") => {
                 Some((manufacture_member_speed_value(desc, context)?, 0.0))
+            }
+            (Some(context), "manu_token_prod_spd") => {
+                let term = description_term_id(desc)?;
+                let stationed = context
+                    .slots
+                    .iter()
+                    .filter(|(_, room, _, _)| room == "POWER")
+                    .flat_map(|(_, _, _, members)| members)
+                    .filter_map(|inst| context.stationed.get(inst).cloned())
+                    .collect::<Vec<_>>();
+                let step = number_after(desc, "每有")?.max(1);
+                let count = term_count(&stationed, context.package, &term);
+                let speed = if buff_targets_match(&buff.targets, context.formula_type) {
+                    parse_percent_values(desc).first().copied()? * (count / step) as f64
+                } else {
+                    0.0
+                };
+                Some((speed, 0.0))
             }
             (Some(context), "manu_prod_spd_addition&cost" | "manu_prod_spd_reduce") => {
                 let drop = mood_drop(context, inst);
@@ -2215,6 +2239,10 @@ pub(crate) fn write_from_active(
                 training_helpers: &training_helpers,
             });
             let gold_formula = room_formula_type.as_deref() == Some("M_GOLD");
+            let local = control
+                .and_then(|projection| projection.room_products.get(&slot))
+                .copied()
+                .unwrap_or_default();
             let central_bonus = control
                 .map(|projection| match room {
                     "MANUFACTURE" => {
@@ -2230,7 +2258,13 @@ pub(crate) fn write_from_active(
                     "TRAINING" => projection.training_speed,
                     _ => 0.0,
                 })
-                .unwrap_or(0.0);
+                .unwrap_or(0.0)
+                + local.speed
+                + match room_formula_type.as_deref() {
+                    Some("M_EXP") => local.experience_speed,
+                    Some("M_GOLD") => local.gold_speed,
+                    _ => 0.0,
+                };
             let power_bonus = if room == "MANUFACTURE" {
                 package.map_or(0.0, |package| {
                     power_links
