@@ -916,12 +916,16 @@ impl PlayerWorker {
     /// 模块 #2：/building/upgradeRoom → 升级房间，响应 {playerDataDelta}。
     pub(crate) fn upgrade_room_response(
         &mut self,
+        now: i64,
         room_slot_id: &str,
         target_level: i64,
         package: Option<&Package>,
     ) -> std::result::Result<ShardReply, RuleError> {
-        let outcome =
-            dtnext_rules::upgrade_room(&mut self.player, package, room_slot_id, target_level)?;
+        let outcome = dtnext_rules::construction::apply_timed_change(
+            &mut self.player, package, now,
+            |state| dtnext_rules::upgrade_room(state, package, room_slot_id, target_level),
+            |outcome| outcome.upgraded,
+        )?;
         if let Some(reject) = outcome.reject.as_ref() {
             tracing::warn!(
                 slot = room_slot_id,
@@ -945,12 +949,12 @@ impl PlayerWorker {
         target_level: i64,
         package: Option<&Package>,
     ) -> std::result::Result<ShardReply, RuleError> {
-        let outcome = dtnext_rules::construction::complete_upgrade_room_targeted(
-            &mut self.player,
-            package,
-            room_slot_id,
-            target_level,
-            now,
+        let outcome = dtnext_rules::construction::apply_timed_change(
+            &mut self.player, package, now,
+            |state| dtnext_rules::construction::complete_upgrade_room_targeted(
+                state, package, room_slot_id, target_level, now,
+            ),
+            |outcome| !outcome.completed.is_empty(),
         )?;
         tracing::info!(
             completed = outcome.completed.len(),
@@ -967,10 +971,15 @@ impl PlayerWorker {
     /// 模块 #2：/building/degradeRoom → 降级房间，响应 {playerDataDelta}。
     pub(crate) fn degrade_room_response(
         &mut self,
+        now: i64,
         room_slot_id: &str,
         package: Option<&Package>,
     ) -> std::result::Result<ShardReply, RuleError> {
-        let outcome = dtnext_rules::degrade_room(&mut self.player, package, room_slot_id)?;
+        let outcome = dtnext_rules::construction::apply_timed_change(
+            &mut self.player, package, now,
+            |state| dtnext_rules::degrade_room(state, package, room_slot_id),
+            |outcome| outcome.degraded,
+        )?;
         if let Some(reject) = outcome.reject.as_ref() {
             tracing::warn!(
                 slot = room_slot_id,
@@ -993,8 +1002,11 @@ impl PlayerWorker {
         room_id: &str,
         package: Option<&Package>,
     ) -> std::result::Result<ShardReply, RuleError> {
-        let outcome =
-            dtnext_rules::build_room(&mut self.player, package, room_slot_id, room_id, now)?;
+        let outcome = dtnext_rules::construction::apply_timed_change(
+            &mut self.player, package, now,
+            |state| dtnext_rules::build_room(state, package, room_slot_id, room_id, now),
+            |outcome| outcome.built,
+        )?;
         if let Some(reject) = outcome.reject.as_ref() {
             tracing::warn!(
                 slot = room_slot_id,
