@@ -132,14 +132,7 @@ impl ShardWorker {
         // 公开图片读取不物化任意 UID、不创建玩家或触发周期刷新。
         let known = self.players.contains_key(uid)
             || match self.store.as_ref() {
-                Some(store) => {
-                    store.pending.contains_key(uid)
-                        || store
-                            .db
-                            .load_player(uid)
-                            .map_err(anyhow_to_shard)?
-                            .is_some()
-                }
+                Some(store) => store.has_player(uid).map_err(anyhow_to_shard)?,
                 None => false,
             };
         if !known {
