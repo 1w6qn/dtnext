@@ -1283,7 +1283,7 @@ pub fn recompute_char_scales_at(
     let has_reset_partner = control_members
         .iter()
         .any(|(_, id)| id == "char_4182_oblvns");
-    let control_projection = slots
+    let mut control_projection = slots
         .iter()
         .find(|(_, info)| info.room_type == "CONTROL")
         .map(|(control_slot, _)| {
@@ -1300,6 +1300,12 @@ pub fn recompute_char_scales_at(
                 ),
             )
         });
+    if highest_per_slot {
+        if let Some((_, projection)) = &mut control_projection {
+            projection.room_products =
+                control_room_products(&room_slots, &control_members, &active, &char_ids, package);
+        }
+    }
     if let Some((control_slot, projection)) = &control_projection {
         write_control_projection(state, control_slot, projection)?;
     }
@@ -1798,7 +1804,17 @@ pub fn recompute_char_scales_at(
     write_room_ap_cost(state, &cost_slots, &active)?;
 
     // 贸易订单上限 = 站级基础 + 当前干员技能增量；先写 limit，供「每个订单上限 +N%」速度技能消费。
-    crate::trading::apply_trade_limit_projection(state, &room_slots, &active, &char_ids, package)?;
+    let control = control_projection
+        .as_ref()
+        .map(|(_, projection)| projection);
+    crate::trading::apply_trade_limit_projection(
+        state,
+        &room_slots,
+        &active,
+        &char_ids,
+        package,
+        control,
+    )?;
     // 房间生产系数投影（speed / laborSpeed）：官方下发的值会随换班变化，喂给客户端显示。
     crate::room_speed::write_from_active(
         state,
@@ -1807,9 +1823,7 @@ pub fn recompute_char_scales_at(
         &resource_pool,
         Some(package),
         &char_ids,
-        control_projection
-            .as_ref()
-            .map(|(_, projection)| projection),
+        control,
     )?;
     if highest_per_slot {
         crate::trading::prepare_fixed_orders(state, package)?;
@@ -2046,10 +2060,106 @@ pub struct ControlProjection {
     pub(crate) extra_power_facilities: i64,
     /// 集群狩猎的每名制造站深海猎人效率和单站上限。
     pub(crate) abyssal_manufacture: Option<(f64, f64)>,
+    pub(crate) room_products: HashMap<String, ControlRoomProducts>,
     /// `buff.meeting.speedUp`：会客室线索搜集速度。
     pub meeting_speed_up: f64,
     /// `buff.training.speed`：训练室专精速度。
     pub training_speed: f64,
+}
+
+#[derive(Debug, Clone, Copy, Default, PartialEq)]
+pub(crate) struct ControlRoomProducts {
+    pub speed: f64,
+    pub gold_speed: f64,
+    pub experience_speed: f64,
+    pub order_limit: i64,
+}
+
+fn room_product_family(buff: &ActiveBuff) -> Option<&'static str> {
+    match buff_group_key(&buff.buff_id) {
+        "control_mp_psk" | "control_prod_fraction" | "control_bd_spd" => Some("MANUFACTURE"),
+        "control_tra_limit&spd" | "control_tra_limit&spd2" => Some("TRADING"),
+        _ => None,
+    }
+}
+
+/// 作用于目标房间内成员的中枢技能；与全局速度加成分开。
+fn control_room_products(
+    slots: &[(String, String, i64, Vec<i64>)],
+    control_members: &[(i64, String)],
+    active: &HashMap<i64, Vec<ActiveBuff>>,
+    char_ids: &HashMap<i64, String>,
+    package: &Package,
+) -> HashMap<String, ControlRoomProducts> {
+    let modifiers: Vec<_> = control_members
+        .iter()
+        .filter_map(|(inst, _)| active.get(inst))
+        .flatten()
+        .filter_map(|buff| {
+            let target = room_product_family(buff)?;
+            let desc = buff.description.as_str();
+            let (kind, term) = parse_faction_term(desc)?;
+            let tag = match kind {
+                FactionKind::Group => "g",
+                FactionKind::Nation => "nation",
+                FactionKind::Tag => "tag",
+            };
+            let names = crate::room_speed::term_member_names(package, &format!("cc.{tag}.{term}"));
+            Some((target, names, kind, term, buff))
+        })
+        .collect();
+    if modifiers.is_empty() {
+        return HashMap::new();
+    }
+    let mut result = HashMap::new();
+    for (slot, room, _, members) in slots {
+        let mut products = ControlRoomProducts::default();
+        for (target, names, kind, term, buff) in &modifiers {
+            if room != target {
+                continue;
+            }
+            let count = members
+                .iter()
+                .filter_map(|inst| char_ids.get(inst))
+                .filter(|id| {
+                    if names.is_empty() {
+                        char_in_faction(package, id, *kind, term)
+                    } else {
+                        package
+                            .record("character_table", "Characters", id)
+                            .and_then(|row| row.str("Name"))
+                            .is_some_and(|name| names.iter().any(|candidate| candidate == name))
+                    }
+                })
+                .count();
+            if count == 0 {
+                continue;
+            }
+            let desc = &buff.description;
+            let percents = parse_percent_values(desc);
+            let Some(speed) = percents.first() else {
+                continue;
+            };
+            if buff.buff_id.starts_with("control_mp_psk") {
+                products.experience_speed += speed * count as f64;
+                products.gold_speed += percents.get(1).copied().unwrap_or(0.0) * count as f64;
+            } else {
+                products.speed += speed * count as f64;
+            }
+            if let Some((_, value)) = desc
+                .split_once("订单上限")
+                .and_then(|(_, tail)| parse_next_stat_tag(tail))
+            {
+                products.order_limit = products
+                    .order_limit
+                    .saturating_add((value as i64).saturating_mul(count as i64));
+            }
+        }
+        if products != ControlRoomProducts::default() {
+            result.insert(slot.clone(), products);
+        }
+    }
+    result
 }
 
 /// 其他设施（room2）心情恢复作用域，官方键名与存档一致。
@@ -2319,13 +2429,26 @@ fn control_coefficient_value(
     }
     // 数量门槛类：「如果有 2 台以上<tag>进驻在发电站」。
     if description.contains("台以上") {
-        let need = parse_vup_values(description)
-            .first()
-            .copied()
-            .unwrap_or(0.0);
-        let (kind, term) = parse_faction_term(description)?;
-        let count = occupancy.room_members_matching("POWER", package, kind, term);
-        return Some((target, if count as f64 >= need { base } else { 0.0 }));
+        let met = if elapsed {
+            let (prefix, _) = description.split_once("台以上")?;
+            let need = keyword_text(prefix)?.parse::<usize>().ok()?;
+            let count = occupancy
+                .slots
+                .iter()
+                .filter(|(room, _)| room == "POWER")
+                .flat_map(|(_, ids)| ids)
+                .filter(|id| matches_described_faction(package, id, description))
+                .count();
+            count >= need
+        } else {
+            let need = parse_vup_values(description)
+                .first()
+                .copied()
+                .unwrap_or(0.0);
+            let (kind, term) = parse_faction_term(description)?;
+            occupancy.room_members_matching("POWER", package, kind, term) as f64 >= need
+        };
+        return Some((target, if met { base } else { 0.0 }));
     }
     // 房间计数类：「每个存在 3 名<派系>干员的贸易站」。
     if description.contains("每个存在") {
@@ -2421,8 +2544,23 @@ fn char_in_faction(package: &Package, char_id: &str, kind: FactionKind, term: &s
 }
 
 pub(crate) fn matches_described_faction(package: &Package, char_id: &str, desc: &str) -> bool {
-    parse_faction_term(desc)
-        .is_some_and(|(kind, term)| char_in_faction(package, char_id, kind, term))
+    let Some((kind, term)) = parse_faction_term(desc) else {
+        return false;
+    };
+    let namespace = match kind {
+        FactionKind::Group => "g",
+        FactionKind::Nation => "nation",
+        FactionKind::Tag => "tag",
+    };
+    let names = crate::room_speed::term_member_names(package, &format!("cc.{namespace}.{term}"));
+    if names.is_empty() {
+        char_in_faction(package, char_id, kind, term)
+    } else {
+        package
+            .record("character_table", "Characters", char_id)
+            .and_then(|row| row.str("Name"))
+            .is_some_and(|name| names.iter().any(|candidate| candidate == name))
+    }
 }
 
 /// 由中枢成员的激活技能行计算线格式投影值。
@@ -2564,6 +2702,9 @@ fn control_projection_from_active(
             if buff.buff_id.starts_with(CONTROL_MOOD_COST_PREFIX) {
                 continue;
             }
+            if elapsed && room_product_family(buff).is_some() {
+                continue;
+            }
             let desc = buff.description.as_str();
             if elapsed && buff.buff_id.starts_with("control_mp_aegir2") {
                 if let Some(term) = desc
@@ -2647,6 +2788,7 @@ fn control_projection_from_active(
         hire_threshold_bonus,
         extra_power_facilities,
         abyssal_manufacture,
+        room_products: HashMap::new(),
         meeting_speed_up: prod_totals.get("MEETING").copied().unwrap_or(0.0),
         training_speed: prod_totals.get("TRAINING").copied().unwrap_or(0.0),
     }
