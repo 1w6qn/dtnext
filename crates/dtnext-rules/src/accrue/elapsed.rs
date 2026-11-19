@@ -128,6 +128,24 @@ pub fn next_skill_boundary(
                 include(deadline);
             }
         }
+        if room == "TRAINING" {
+            let trainee = ["building", "rooms", "TRAINING", slot.as_str(), "trainee"];
+            if let Some(trainee) = state
+                .get(&trainee)
+                .filter(|value| value["state"].as_i64() == Some(1))
+            {
+                if let (Some(inst), Some(skill)) = (
+                    trainee["charInstId"].as_i64(),
+                    trainee["targetSkill"].as_i64(),
+                ) {
+                    if let Some(at) = crate::specialization::read_skill(state, inst, skill)
+                        .and_then(|skill| skill["completeUpgradeTime"].as_i64())
+                    {
+                        include(at);
+                    }
+                }
+            }
+        }
         let ids = state.get(&["building", "roomSlots", &slot, "charInstIds"]);
         for inst in ids
             .as_ref()

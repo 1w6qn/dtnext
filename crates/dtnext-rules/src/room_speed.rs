@@ -405,6 +405,234 @@ struct RoomMemberContext<'a> {
     /// 当前房间在岗实例与已解析技能，供技能类别术语计数。
     room_members: &'a [i64],
     active: &'a HashMap<i64, Vec<ActiveBuff>>,
+    /// elapsed 模式训练室的训练目标。
+    training_target: Option<TrainingTarget>,
+    training_helpers: &'a HashSet<i64>,
+}
+
+struct TrainingTarget {
+    profession: Option<String>,
+    branch: Option<String>,
+    specialization_level: Option<i64>,
+}
+
+fn training_target(
+    state: &mut PlayerState,
+    package: &Package,
+    slot: &str,
+    members: &[i64],
+) -> Option<TrainingTarget> {
+    let trainee = state
+        .get_i64(&[
+            "building",
+            "rooms",
+            "TRAINING",
+            slot,
+            "trainee",
+            "charInstId",
+        ])
+        .filter(|inst| members.contains(inst))?;
+    let char = crate::char_ops::char_object(state, trainee)?;
+    let (char_id, _, profile) = crate::char_ops::active_profile(&char)?;
+    let record = package
+        .record("char_patch_table", "PatchChars", &char_id)
+        .or_else(|| package.record("character_table", "Characters", &char_id));
+    let profession = record
+        .and_then(|record| record.i64("Profession"))
+        .and_then(|value| package.enum_name(crate::specialization::PROFESSION_ENUM, value))
+        .map(str::to_string);
+    let branch = record
+        .and_then(|record| record.str("SubProfessionId"))
+        .and_then(|id| sub_profession_name(package, id));
+    let specialization_level = state
+        .get_i64(&[
+            "building",
+            "rooms",
+            "TRAINING",
+            slot,
+            "trainee",
+            "targetSkill",
+        ])
+        .and_then(|skill| usize::try_from(skill).ok())
+        .and_then(|skill| profile.get("skills")?.as_array()?.get(skill))
+        .and_then(|skill| skill.get("specializeLevel")?.as_i64())
+        .filter(|level| (0..3).contains(level))
+        .map(|level| level + 1);
+    Some(TrainingTarget {
+        profession,
+        branch,
+        specialization_level,
+    })
+}
+
+fn training_assistant(state: &mut PlayerState, slot: &str, members: &[i64]) -> Option<i64> {
+    let trainer = state
+        .get_i64(&[
+            "building",
+            "rooms",
+            "TRAINING",
+            slot,
+            "trainer",
+            "charInstId",
+        ])
+        .filter(|inst| *inst > 0)?;
+    let trainee = state.get_i64(&[
+        "building",
+        "rooms",
+        "TRAINING",
+        slot,
+        "trainee",
+        "charInstId",
+    ]);
+    (members.contains(&trainer) && trainee != Some(trainer)).then_some(trainer)
+}
+
+pub(crate) fn training_mood_cost(
+    state: &mut PlayerState,
+    package: &Package,
+    slot: &str,
+    members: &[i64],
+    inst: i64,
+    buffs: &[ActiveBuff],
+) -> f64 {
+    if training_assistant(state, slot, members) != Some(inst)
+        || state.get_i64(&["building", "rooms", "TRAINING", slot, "trainee", "state"]) != Some(1)
+    {
+        return 0.0;
+    }
+    let Some(target) = training_target(state, package, slot, members) else {
+        return 0.0;
+    };
+    buffs
+        .iter()
+        .filter_map(|buff| {
+            let desc = &buff.description;
+            if !buff.targets.is_empty()
+                && !target
+                    .profession
+                    .as_ref()
+                    .is_some_and(|profession| buff.targets.contains(profession))
+            {
+                return None;
+            }
+            if buff.buff_id.starts_with("train_cost&profession")
+                && number_after(desc, "专精技能至") != target.specialization_level
+            {
+                return None;
+            }
+            crate::mood::parse_mood_cost_points(desc)
+        })
+        .sum()
+}
+
+fn sub_profession_name(package: &Package, sub_profession_id: &str) -> Option<String> {
+    package
+        .record("uniequip_table", "SubProfDict", sub_profession_id)?
+        .str("SubProfessionName")
+        .map(str::to_string)
+}
+
+fn training_base_roster_value(description: &str, context: &RoomMemberContext<'_>) -> Option<f64> {
+    let term = description_term_id(description)?;
+    let names = term_member_names(context.package, &term);
+    if names.is_empty() {
+        return None;
+    }
+    let per_member = training_percent(description, "专精技能训练速度")?;
+    let cap = number_after(description, "最多生效")?;
+    // 副手任命不算进驻；同一干员也在有效设施里排班时，只按该工位计一次。
+    let mut seen = HashSet::new();
+    let mut count = 0;
+    for (_, room, level, members) in context.slots {
+        if *level <= 0 || room == "PRIVATE" || room.is_empty() || room == "NONE" {
+            continue;
+        }
+        for inst in members.iter().filter(|&&inst| seen.insert(inst)) {
+            let char_id = context.stationed.get(inst)?;
+            let name = context
+                .package
+                .record("character_table", "Characters", char_id)?
+                .str("Name")?;
+            count += i64::from(names.iter().any(|member| member == name));
+        }
+    }
+    Some(per_member * count.min(cap) as f64)
+}
+
+fn training_percent(text: &str, anchor: &str) -> Option<f64> {
+    let (value, _) = vup_value(text.split_once(anchor)?.1)?;
+    positive_percent(value)
+}
+
+fn training_speed_value(
+    buff: &ActiveBuff,
+    context: &RoomMemberContext<'_>,
+    pool: &HashMap<String, i64>,
+) -> Option<f64> {
+    let target = context.training_target.as_ref()?;
+    if !buff.targets.is_empty() {
+        let profession = target.profession.as_deref()?;
+        if !buff.targets.iter().any(|candidate| candidate == profession) {
+            return Some(0.0);
+        }
+    }
+    let description = buff.description.as_str();
+    if description.contains("随机") || description.contains("概率") {
+        return None;
+    }
+    let group = buff_group_key(&buff.buff_id);
+    match group {
+        "train_spd_tag" | "train_spd_power" | "train_spd_power_down" => {
+            return training_base_roster_value(description, context);
+        }
+        "train_spd_bd" => {
+            return resource_scaled_bonus(&description[description.find("每<@cc.vup>")?..], pool)
+        }
+        "train_spd"
+        | "train_spd&profession"
+        | "train_spd&profession1"
+        | "train_spd&profession2"
+        | "train_spd&profession3"
+        | "train_spd_doubleProf"
+        | "train_spd_doubleProf2"
+        | "train_spd_doubleProf3"
+        | "train_spd_branches"
+        | "train_spd&level" => {}
+        // 暖机减时／武道即时完成不是速度；未知族不猜百分比。
+        _ => return None,
+    }
+
+    let (base, condition) = description.split_once("如果").unwrap_or((description, ""));
+    let mut value = if matches!(group, "train_spd_branches" | "train_spd&level") {
+        0.0
+    } else {
+        training_percent(base, "专精技能训练速度")?
+    };
+    if let Some(clause) = condition.strip_prefix("本次训练专精技能至") {
+        let (required, rest) = vup_value(clause)?;
+        let effect = rest.strip_prefix("级，")?;
+        if target.specialization_level == Some(required.parse().ok()?) {
+            let effect = effect.strip_prefix("则").unwrap_or(effect);
+            let anchor = if group == "train_spd&level" {
+                "专精技能训练速度"
+            } else {
+                "训练速度额外"
+            };
+            value += training_percent(effect, anchor)?;
+        }
+    } else if let Some(clause) = condition.strip_prefix("训练位干员分支为") {
+        let (branches, effect) = clause.split_once("，则")?;
+        if target
+            .branch
+            .as_deref()
+            .is_some_and(|branch| keyword_texts(branches).contains(&branch))
+        {
+            value += training_percent(effect, "训练速度额外")?;
+        }
+    } else if !condition.is_empty() {
+        return None;
+    }
+    Some(value)
 }
 
 /// 从描述里的富文本标签提取术语 id（`<$cc.tag.sees>` → `cc.tag.sees`）。
@@ -680,6 +908,84 @@ fn keyword_after<'a>(description: &'a str, anchor: &str) -> Option<&'a str> {
     let end = tail.find("</>")?;
     let raw = &tail[..end];
     Some(raw.rsplit('>').next().unwrap_or(raw))
+}
+
+/// 具名组合技能检查进驻；训练室条件只接受协助位。
+fn stationed_name(context: &RoomMemberContext<'_>, name: &str, room: Option<&str>) -> bool {
+    context.slots.iter().any(|(_, kind, _, members)| {
+        if room.map_or(kind == "PRIVATE", |room| kind != room) {
+            return false;
+        }
+        members.iter().any(|inst| {
+            (room != Some("TRAINING") || context.training_helpers.contains(inst))
+                && context
+                    .stationed
+                    .get(inst)
+                    .and_then(|char_id| {
+                        context
+                            .package
+                            .record("character_table", "Characters", char_id)
+                    })
+                    .and_then(|record| record.str("Name"))
+                    == Some(name)
+        })
+    })
+}
+
+fn partner_speed_value(
+    family: &str,
+    desc: &str,
+    inst: i64,
+    context: &RoomMemberContext<'_>,
+) -> Option<f64> {
+    let (base, matched, extra) = match family {
+        "power_rec_spd_ext&faction" | "power_rec_spd_ext&tag" => {
+            let term = description_term_id(desc)?;
+            let others = context
+                .slots
+                .iter()
+                .filter(|(_, room, _, _)| room == "POWER")
+                .flat_map(|(_, _, _, members)| members)
+                .filter(|other| **other != inst)
+                .filter_map(|other| context.stationed.get(other).cloned())
+                .collect::<Vec<_>>();
+            (
+                0.0,
+                term_count(&others, context.package, &term) > 0,
+                percent_after(desc, desc.find("则")?)?,
+            )
+        }
+        "power_rec_spd_P" | "power_rec_spd_P2" | "hire_spd_cost&char" => {
+            let Some((base, condition)) = desc.split_once("如果") else {
+                return parse_percent_values(desc).first().copied();
+            };
+            let name = keyword_after(condition, "")?;
+            let room = [
+                ("控制中枢", "CONTROL"),
+                ("制造站", "MANUFACTURE"),
+                ("训练室协助位", "TRAINING"),
+            ]
+            .into_iter()
+            .find(|(label, _)| condition.contains(label))?
+            .1;
+            (
+                parse_percent_values(base).first().copied().unwrap_or(0.0),
+                stationed_name(context, name, Some(room)),
+                percent_after(condition, condition.find("则")?)?,
+            )
+        }
+        "trade_ord_spd_ext" => {
+            let (base, condition) = desc.split_once("；当")?;
+            let name = keyword_after(condition, "")?;
+            (
+                parse_percent_values(base).first().copied()?,
+                stationed_name(context, name, None),
+                percent_after(condition, condition.find("订单获取效率额外")?)?,
+            )
+        }
+        _ => return None,
+    };
+    Some(base + if matched { extra } else { 0.0 })
 }
 
 /// 房间内/全基建条件型速度技能。返回 `None` 表示不是本函数识别的条件句式。
@@ -1252,6 +1558,7 @@ fn round4(value: f64) -> f64 {
 /// 普通类参与最终 `buff.speed`；固定类额外用于 variable2 的房间级分母，因此计数乘算族与
 /// variable2 自身只记 0。这里不做跨成员汇总，避免 variable2 反馈到自身。
 fn member_speed_contributions(
+    inst: i64,
     buffs: &[ActiveBuff],
     families: &[&str],
     counts: &FacilityCounts,
@@ -1284,6 +1591,13 @@ fn member_speed_contributions(
         let group = buff_group_key(&buff.buff_id);
         let desc = buff.description.as_str();
         let elapsed_value = match (context.filter(|context| context.elapsed), group) {
+            (Some(context), group) if group.starts_with("train_spd") => {
+                // 此路径驱动实际进度，未知或空目标不能保留上一轮的技能速度。
+                Some((
+                    training_speed_value(buff, context, pool).unwrap_or(0.0),
+                    0.0,
+                ))
+            }
             (Some(context), "manu_prod_spd_train&lv") => Some((
                 training_room_speed_value(desc, context.training_room_level?)?,
                 0.0,
@@ -1310,6 +1624,9 @@ fn member_speed_contributions(
             (Some(context), "manu_prod_spd_double" | "trade_ord_spd&multiPar") => {
                 let value = same_room_named_speed_value(desc, context)?;
                 Some((value, value))
+            }
+            (Some(context), group) => {
+                partner_speed_value(group, desc, inst, context).map(|value| (value, value))
             }
             _ => None,
         };
@@ -1347,6 +1664,14 @@ fn member_speed_contributions(
         } else if let Some(value) = ramp_speed_value(&buff.description, warmup_sec) {
             (value, value)
         } else if let Some(value) = conditional_speed_value(&buff.description, context) {
+            (value, value)
+        } else if buff.buff_id.starts_with("hire_spd&clue2") {
+            // 此族的「每产生联络次数」只提升特定阵营线索概率；办公室效率仅取前置联络速度。
+            let contact_speed = desc.split_once("每产生")?.0;
+            if !contact_speed.contains("人脉资源的联络速度") {
+                return None;
+            }
+            let value = parse_percent_values(contact_speed).first().copied()?;
             (value, value)
         } else if count_based(&buff.description) {
             (
@@ -1482,6 +1807,7 @@ fn speed_from_active(
     for inst in members {
         let buffs = active.get(inst)?;
         contributions.push(member_speed_contributions(
+            *inst,
             buffs,
             families,
             facility,
@@ -1514,6 +1840,7 @@ fn speed_from_active(
         for (index, inst) in members.iter().enumerate() {
             let buffs = active.get(inst)?;
             contributions[index] = member_speed_contributions(
+                *inst,
                 buffs,
                 families,
                 facility,
@@ -1564,6 +1891,15 @@ pub(crate) fn write_from_active(
 ) -> Result<usize, RuleError> {
     // 首次 elapsed WAL 写入游标前仍须按旧规则投影，历史记录重放不变。
     let elapsed = crate::accrue::building_clock(state).is_some();
+    let training_helpers: HashSet<_> = if elapsed {
+        slots
+            .iter()
+            .filter(|(_, room, _, _)| room == "TRAINING")
+            .filter_map(|(slot, _, _, members)| training_assistant(state, slot, members))
+            .collect()
+    } else {
+        HashSet::new()
+    };
     let training_room_level = if elapsed {
         let mut training = slots.iter().filter(|(_, room, _, _)| room == "TRAINING");
         match (training.next(), training.next()) {
@@ -1621,9 +1957,31 @@ pub(crate) fn write_from_active(
                 .find(|(slot_id, room_type, _, _)| slot_id == &slot && room_type == room)
                 .map(|(_, _, _, members)| members.as_slice())
                 .unwrap_or(&[]);
-            if members.is_empty() {
+            let elapsed_training = elapsed && room == "TRAINING";
+            if members.is_empty() && !elapsed_training {
                 continue;
             }
+            let assistant = if elapsed_training {
+                if !state
+                    .get_i64(&["building", "roomSlots", &slot, "level"])
+                    .is_some_and(|level| level > 0)
+                {
+                    continue;
+                }
+                training_assistant(state, &slot, members).filter(|inst| active.contains_key(inst))
+            } else {
+                None
+            };
+            let training_target = if elapsed_training && assistant.is_some() {
+                package.and_then(|package| training_target(state, package, &slot, members))
+            } else {
+                None
+            };
+            let speed_members = if elapsed_training {
+                assistant.as_slice()
+            } else {
+                members
+            };
             let room_chars: Vec<String> = members
                 .iter()
                 .filter_map(|inst| char_ids.get(inst).cloned())
@@ -1712,6 +2070,8 @@ pub(crate) fn write_from_active(
                 labor_capacity,
                 room_members: members,
                 active,
+                training_target,
+                training_helpers: &training_helpers,
             });
             let gold_formula = room_formula_type.as_deref() == Some("M_GOLD");
             let central_bonus = control
@@ -1734,7 +2094,9 @@ pub(crate) fn write_from_active(
             let basic = package
                 .and_then(|package| basic_speed_buff(package, room))
                 .unwrap_or(default_base);
-            let base = if per_member {
+            let base = if members.is_empty() {
+                0.0
+            } else if per_member {
                 basic * members.len() as f64
             } else {
                 basic
@@ -1753,7 +2115,7 @@ pub(crate) fn write_from_active(
                 members: members.len() as i64,
             };
             let Some(outcome) = speed_from_active(
-                members,
+                speed_members,
                 families,
                 base,
                 active,

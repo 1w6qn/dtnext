@@ -554,9 +554,7 @@ fn write_skill(
             skill.insert("completeUpgradeTime".to_string(), Value::from(-1));
         }
     }
-    crate::char_ops::set_profile_value(
-        state, inst, &char, template.as_deref(), "skills", skills,
-    )
+    crate::char_ops::set_profile_value(state, inst, &char, template.as_deref(), "skills", skills)
 }
 
 /// 结算专精：specializeLevel = target_level，state=0，completeUpgradeTime=-1。
@@ -587,9 +585,7 @@ fn settle_skill(
     skill.insert("specializeLevel".to_string(), Value::from(target_level));
     skill.insert("state".to_string(), Value::from(0));
     skill.insert("completeUpgradeTime".to_string(), Value::from(-1));
-    crate::char_ops::set_profile_value(
-        state, inst, &char, template.as_deref(), "skills", skills,
-    )
+    crate::char_ops::set_profile_value(state, inst, &char, template.as_deref(), "skills", skills)
 }
 
 /// 材料足额校验：返回第一件不足的材料。
@@ -746,7 +742,12 @@ pub(crate) fn refresh_training_speeds(
                     {
                         entry["completeUpgradeTime"] = Value::from(eta);
                         crate::char_ops::set_profile_value(
-                            state, inst, &char, template.as_deref(), "skills", skills,
+                            state,
+                            inst,
+                            &char,
+                            template.as_deref(),
+                            "skills",
+                            skills,
                         )?;
                         changed += 1;
                     }
@@ -827,6 +828,10 @@ pub fn upgrade_specialization(
     request: &UpgradeRequest,
     instant: bool,
 ) -> Result<SpecUpgradeOutcome, RuleError> {
+    // 训练时长修正依赖协助员暖机；先将旧班次结算至请求时刻。
+    if crate::accrue::building_clock(state).is_some() {
+        crate::accrue::accrue_building_outputs_to(state, Some(package), now)?;
+    }
     let mut out = SpecUpgradeOutcome::default();
     let Some(rooms) = training_rooms(state) else {
         out.reject = Some(SpecReject::NoTrainee);
@@ -1012,8 +1017,14 @@ pub fn upgrade_specialization(
         Some(completion_seconds.max(1)),
     )?;
     write_training_start(state, &slot_id, char_inst_id, target_skill, now, max_point)?;
+    // 速度技能依赖刚写入的训练目标，先刷新再返回完成时刻。
+    if crate::accrue::building_clock(state).is_some() {
+        crate::recompute_char_scales_at(state, Some(package), now)?;
+    }
     out.applied = true;
-    out.complete_time = now.saturating_add(completion_seconds.max(1));
+    out.complete_time = read_skill(state, char_inst_id, target_skill)
+        .and_then(|skill| skill.get("completeUpgradeTime")?.as_i64())
+        .unwrap_or_else(|| now.saturating_add(completion_seconds.max(1)));
     Ok(out)
 }
 
@@ -1030,7 +1041,11 @@ pub fn complete_upgrade_specialization(
     // 只有成功领取才提交按需时间推进；非法或未完成请求不留下缺少 WAL 的部分变化。
     let mut prepared = state.fork();
     let out = complete_upgrade_specialization_prepared(
-        &mut prepared, package, now, char_inst_id, target_skill,
+        &mut prepared,
+        package,
+        now,
+        char_inst_id,
+        target_skill,
     )?;
     if out.applied {
         *state = prepared;
@@ -1047,7 +1062,11 @@ fn complete_upgrade_specialization_prepared(
 ) -> Result<SpecCompleteOutcome, RuleError> {
     let mut out = SpecCompleteOutcome::default();
     // 按需结算训练进度（与 /building/sync 的 accrue_training 同语义）。
-    crate::accrue::accrue_training(state, now)?;
+    if crate::accrue::building_clock(state).is_some() {
+        crate::accrue::accrue_building_outputs_to(state, Some(package), now)?;
+    } else {
+        crate::accrue::accrue_training(state, now)?;
+    }
     let Some(rooms) = training_rooms(state) else {
         out.reject = Some(SpecReject::NoTrainee);
         return Ok(out);
