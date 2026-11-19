@@ -1025,19 +1025,12 @@ impl ShardWorker {
             |player| player.accelerate_order_response(now, slot_id, order_id, cost, &trading))
     }
 
-    /// 模块 #2：会客室/线索（先写 WAL，再按 op 调规则层；getClueBox/getMeetingroomReward 为 200）。
+    /// 会客室请求先结算时间，再处理库存及线索板变化。
     fn clue(&mut self, uid: &str, now: i64, op: &ClueOp) -> ShardResult {
-        // 先物化（恢复失败时不要写一条无法重放的 WAL 记录）。
-        self.player_mut(uid).map_err(anyhow_to_shard)?;
-        let payload = op.to_payload();
-        self.log_record(now, uid, OP_CLUE, &payload);
         let clue = self.resources.clue.clone();
-        let package = self.resources.package.clone();
-        let player = self
-            .players
-            .get_mut(uid)
-            .expect("player entry was just ensured");
-        player.clue_response(now, op, &clue, package.as_deref())
+        self.commit_timed_building_request(uid, now, OP_CLUE, op.to_payload(), |player| {
+            player.clue_response(now, op, &clue)
+        })
     }
 
     /// 模块 #2：/building/gainIntimacy（先写 WAL，再给单名干员加信赖）。

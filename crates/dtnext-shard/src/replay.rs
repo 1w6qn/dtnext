@@ -3490,6 +3490,19 @@ impl<'a> Context<'a> {
                     );
                     return;
                 };
+                if payload["version"].as_i64() == Some(3) {
+                    let mut player = PlayerWorker::new(state.fork(), package.cloned());
+                    match player.clue_response(record.ts, &op, clue) {
+                        Ok(_) => *state = player.player,
+                        Err(error) => tracing::warn!(
+                            seq = record.seq,
+                            uid = %record.uid,
+                            ?error,
+                            "replay timed clue failed; skipping"
+                        ),
+                    }
+                    return;
+                }
                 if let Err(err) =
                     replay_clue(state, clue, &op, record.ts, package.map(|value| &**value))
                 {
