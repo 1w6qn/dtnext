@@ -403,6 +403,15 @@ impl<'a> Context<'a> {
             crisis,
             gacha,
         } = *self;
+        if matches!(record.op, OP_SETTLE_SALE | OP_DELIVERY_ORDER | OP_DELIVERY_BATCH_ORDER | OP_ACCELERATE_ORDER) {
+            let Some(payload) = record_payload(record) else { return };
+            if payload["version"].as_i64() == Some(3) {
+                if let Err(error) = replay_timed_trade(record, &payload, state, package.cloned(), trading) {
+                    tracing::warn!(seq = record.seq, uid = %record.uid, ?error, "replay timed trade failed");
+                }
+                return;
+            }
+        }
         if record.op == persist::OP_APRIL_FOOL_COMMIT {
             if let Some(payload) = record_payload(record) {
                 if let Err(error) = april_fool::replay(state, &payload) {
@@ -6405,6 +6414,31 @@ fn replay_recycle_record(
         _ => unreachable!("not a recycle room WAL operation"),
     }
     *state = prepared;
+    Ok(())
+}
+
+fn replay_timed_trade(
+    record: &Record,
+    payload: &serde_json::Value,
+    state: &mut PlayerState,
+    package: Option<Arc<Package>>,
+    trading: &TradingConstants,
+) -> Result<(), ShardError> {
+    let slots = |field: &str| {
+        payload[field].as_array().into_iter().flatten()
+            .filter_map(|item| item.as_str().map(str::to_owned)).collect::<Vec<_>>()
+    };
+    let required_slot = || payload["slotId"].as_str().ok_or_else(|| ShardError::from(RuleError::bad_request("缺少 slotId")));
+    let order_id = payload["orderId"].as_i64();
+    let mut player = PlayerWorker::new(state.fork(), package);
+    match record.op {
+        OP_SETTLE_SALE => player.settle_sale_response(record.ts, &slots("roomSlotIdList"), trading),
+        OP_DELIVERY_ORDER => player.delivery_order_response(record.ts, required_slot()?, order_id, trading),
+        OP_DELIVERY_BATCH_ORDER => player.delivery_batch_order_response(record.ts, &slots("slotList"), trading),
+        OP_ACCELERATE_ORDER => player.accelerate_order_response(record.ts, required_slot()?, order_id, payload["cost"].as_i64(), trading),
+        _ => unreachable!("not a timed trade operation"),
+    }?;
+    *state = player.player;
     Ok(())
 }
 

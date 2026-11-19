@@ -415,6 +415,16 @@ impl PlayerWorker {
         })
     }
 
+    fn accrue_before_trade(&mut self, trading: &TradingConstants, ts: i64) -> Result<(), RuleError> {
+        let package = self.package.as_deref();
+        if package.is_some() && dtnext_rules::accrue::building_clock(&mut self.player).is_some() {
+            dtnext_rules::accrue::accrue_building_outputs_to(&mut self.player, package, ts)
+        } else {
+            dtnext_rules::accrue_trading_with_package(&mut self.player, trading, package, ts)
+                .map(|_| ())
+        }
+    }
+
     /// 模块 #2：/building/settleSale —— 结算每个房间的全部库存订单，响应 {playerDataDelta}。
     pub(crate) fn settle_sale_response(
         &mut self,
@@ -422,16 +432,7 @@ impl PlayerWorker {
         room_slot_ids: &[String],
         trading: &TradingConstants,
     ) -> ShardResult {
-        {
-            let package = self.package.clone();
-            dtnext_rules::accrue_trading_with_package(
-                &mut self.player,
-                trading,
-                package.as_deref(),
-                ts,
-            )
-            .map_err(ShardError::from)?;
-        }
+        self.accrue_before_trade(trading, ts)?;
         let mission_items =
             delivery_mission_items(&mut self.player, room_slot_ids, DeliverySelection::All);
         let outcome = dtnext_rules::settle_sale(&mut self.player, trading, room_slot_ids, ts)
@@ -471,16 +472,7 @@ impl PlayerWorker {
         order_id: Option<i64>,
         trading: &TradingConstants,
     ) -> ShardResult {
-        {
-            let package = self.package.clone();
-            dtnext_rules::accrue_trading_with_package(
-                &mut self.player,
-                trading,
-                package.as_deref(),
-                ts,
-            )
-            .map_err(ShardError::from)?;
-        }
+        self.accrue_before_trade(trading, ts)?;
         let selection = order_id
             .map(DeliverySelection::Order)
             .unwrap_or(DeliverySelection::First);
@@ -524,16 +516,7 @@ impl PlayerWorker {
         slot_list: &[String],
         trading: &TradingConstants,
     ) -> ShardResult {
-        {
-            let package = self.package.clone();
-            dtnext_rules::accrue_trading_with_package(
-                &mut self.player,
-                trading,
-                package.as_deref(),
-                ts,
-            )
-            .map_err(ShardError::from)?;
-        }
+        self.accrue_before_trade(trading, ts)?;
         // 规则会清空库存，副手报告需要的完成订单数必须在调用前统计。
         let mission_items =
             delivery_mission_items(&mut self.player, slot_list, DeliverySelection::All);
@@ -592,17 +575,8 @@ impl PlayerWorker {
         cost: Option<i64>,
         trading: &TradingConstants,
     ) -> ShardResult {
-        {
-            let package = self.package.clone();
-            dtnext_rules::accrue_trading_with_package(
-                &mut self.player,
-                trading,
-                package.as_deref(),
-                ts,
-            )
-            .map_err(ShardError::from)?;
-        }
         if let Some(order_id) = order_id {
+            self.accrue_before_trade(trading, ts)?;
             let package = self.package.clone();
             let outcome = dtnext_rules::accelerate_order(
                 &mut self.player,
@@ -614,6 +588,9 @@ impl PlayerWorker {
                 package.as_deref(),
             )
             .map_err(ShardError::from)?;
+            if outcome.applied && dtnext_rules::accrue::building_clock(&mut self.player).is_some() {
+                dtnext_rules::recompute_char_scales_at(&mut self.player, package.as_deref(), ts)?;
+            }
             tracing::info!(
                 slot = slot_id,
                 order_id = order_id,

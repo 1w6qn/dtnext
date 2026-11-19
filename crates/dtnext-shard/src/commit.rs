@@ -166,6 +166,27 @@ impl ShardWorker {
         )
     }
 
+    pub(super) fn commit_timed_trade_request(
+        &mut self,
+        uid: &str,
+        now: i64,
+        op: u16,
+        mut payload: serde_json::Value,
+        action: impl FnOnce(&mut PlayerWorker) -> ShardResult,
+    ) -> ShardResult {
+        payload["version"] = serde_json::json!(3);
+        self.commit_staged_request(uid, |staged, _| {
+            let version = staged.player.version();
+            let reply = action(staged)?;
+            Ok((reply, staged.player.version() != version))
+        }, |worker, _, (reply, changed)| {
+            if changed {
+                worker.append_optional_checked_json(uid, now, op, &payload)?;
+            }
+            Ok(reply)
+        })
+    }
+
     /// 寻访随机结果由准备态返回到 WAL；响应编码失败时不提交任何玩家变更。
     pub(super) fn commit_gacha_request(
         &mut self,
