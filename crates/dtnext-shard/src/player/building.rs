@@ -671,8 +671,10 @@ impl PlayerWorker {
         now: i64,
         op: &ClueOp,
         clue: &ClueConstants,
-        package: Option<&Package>,
     ) -> ShardResult {
+        self.accrue_before_building_action(now)?;
+        let now = now.max(dtnext_rules::accrue::building_clock(&mut self.player).unwrap_or(now));
+        let package = self.package.clone();
         match op {
             ClueOp::Daily => {
                 let outcome = dtnext_rules::get_daily_clue(&mut self.player, clue, now)
@@ -691,7 +693,6 @@ impl PlayerWorker {
                 })
             }
             ClueOp::Send { clue_id, friend_id } => {
-                let package = self.package.clone();
                 let outcome = dtnext_rules::send_clue(
                     &mut self.player,
                     clue,
@@ -877,7 +878,7 @@ impl PlayerWorker {
                 })
             }
             ClueOp::StartInfoShare => {
-                dtnext_rules::start_info_share(&mut self.player, package, now)
+                dtnext_rules::start_info_share(&mut self.player, package.as_deref(), now)
                     .map_err(ShardError::from)?;
                 tracing::info!("startInfoShare");
                 let part = self.take_delta_part();
@@ -890,7 +891,7 @@ impl PlayerWorker {
                 // 访客列表由 reactor 侧（好友图）拼；这里只回 delta 内层片段。
                 let outcome = dtnext_rules::get_info_share_reward(
                     &mut self.player,
-                    package,
+                    package.as_deref(),
                     now,
                     *friend_count,
                 )

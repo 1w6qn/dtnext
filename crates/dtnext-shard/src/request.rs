@@ -2221,8 +2221,8 @@ pub enum ClueOp {
 
 impl ClueOp {
     /// WAL payload（{"op":..., 参数 camelCase}），重放按同一形状反解。
-    pub(super) fn to_payload(&self) -> Vec<u8> {
-        let value = match self {
+    pub(super) fn to_payload(&self) -> serde_json::Value {
+        match self {
             Self::Daily => serde_json::json!({ "op": "daily" }),
             Self::Send { clue_id, friend_id } => serde_json::json!({
                 "op": "send",
@@ -2257,8 +2257,7 @@ impl ClueOp {
                 "op": "infoShareReward",
                 "friendCount": friend_count,
             }),
-        };
-        serde_json::to_vec(&value).unwrap_or_default()
+        }
     }
 
     /// 从 WAL payload 反解（缺字段 → None，重放时跳过这条记录）。
