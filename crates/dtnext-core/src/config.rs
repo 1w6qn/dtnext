@@ -26,6 +26,9 @@ pub struct Config {
     /// 内容包目录（pkg/<content_hash>/）；缺省时 useItem 等模块不可用
     #[serde(default)]
     pub package: Option<String>,
+    /// 集成战略地图配置（JSON）；相对进程工作目录，缺省用内置地图。
+    #[serde(default)]
+    pub rlv2_map_path: Option<String>,
     /// 可选资源发布更新；不配置时维持原内容包与配置库启动行为。
     #[serde(default)]
     pub resource_update: Option<ResourceUpdateConfig>,
@@ -187,6 +190,7 @@ impl Default for Config {
             major_version: default_major_version(),
             log_dir: None,
             package: None,
+            rlv2_map_path: None,
             resource_update: None,
             max_players_per_shard: default_max_players_per_shard(),
             snapshot_interval_ms: default_snapshot_interval_ms(),

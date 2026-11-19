@@ -10,6 +10,9 @@ major_version = "446"
 # 初代危机合约 PRTS 归档：显式选择历史第 1..14 日；默认关闭，需要 log_dir。
 # rune_archive_day = 1
 
+# 集成战略地图配置；相对进程工作目录，缺省用内置地图。
+# rlv2_map_path = "config/rlv2-map.example.json"
+
 # 分片命令日志目录（M0 骨架）；缺省不写日志
 log_dir = "run/logs"
 

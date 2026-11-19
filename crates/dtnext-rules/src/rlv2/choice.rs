@@ -380,7 +380,7 @@ pub(super) fn advance_after_node_leave(
         .unwrap_or(0);
     let next_zone = zone + 1;
     let map_seed = seed(now, theme, &format!("zone|{next_zone}|{seed_event_index}"));
-    let generated = crate::rlv2_map::generate_zone(pkg, theme, next_zone, map_seed)?;
+    let (generated, truth) = super::generate_run_zone(state, pkg, theme, next_zone, map_seed)?;
     let mut map = current
         .get("map")
         .cloned()
@@ -448,6 +448,9 @@ pub(super) fn advance_after_node_leave(
             next_state = "PENDING";
         }
         _ => {}
+    }
+    if let Some(truth) = truth {
+        crate::ext::ext_set(state, &["rlv2", "truth", &next_zone.to_string()], truth)?;
     }
     player["state"] = json!(next_state);
     Ok(LeaveAdvance {

@@ -56,7 +56,17 @@ pub(super) fn apply(context: &Context<'_>, state: &mut PlayerState, record: &Rec
                     .and_then(serde_json::Value::as_str)
                     .map(str::to_string),
             };
-            if let Err(err) = dtnext_rules::rlv2::create_game(state, package, record.ts, &args) {
+            // 无快照的旧记录始终按内置规则重放，不读取当前启动配置。
+            let replay = (|| {
+                let config = payload
+                    .get("mapConfigV1")
+                    .map(|snapshot| {
+                        dtnext_rules::rlv2_map::RunMapConfig::from_snapshot(&args.theme, snapshot)
+                    })
+                    .transpose()?;
+                dtnext_rules::rlv2::create_game(state, package, record.ts, &args, config.as_ref())
+            })();
+            if let Err(err) = replay {
                 tracing::warn!(
                     seq = record.seq,
                     uid = %record.uid,
