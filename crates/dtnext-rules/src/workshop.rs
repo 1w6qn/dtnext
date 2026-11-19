@@ -22,7 +22,8 @@ use dtnext_data::Package;
 use dtnext_state::PlayerState;
 use serde_json::{json, Value};
 
-use crate::{active_buffs, ActiveBuff, RuleError};
+use crate::mood::active_buffs_with_slot_selection;
+use crate::{ActiveBuff, RuleError};
 
 const WORKSHOP_ROOM: &str = "WORKSHOP";
 
@@ -215,10 +216,28 @@ fn project_buff(out: &mut Value, buff: &ActiveBuff) {
     }
 }
 
-/// 按干员技能生成加工站投影（无相关技能 = 中性结构）。
+/// 无状态工具入口，按旧选档生成加工站投影（无相关技能 = 中性结构）。
 pub fn workshop_buff_for(package: &Package, char_id: &str, level: i64, phase: i64) -> Value {
+    workshop_buff_for_with_slot_selection(package, char_id, level, phase, false)
+}
+
+fn workshop_buff_for_with_slot_selection(
+    package: &Package,
+    char_id: &str,
+    level: i64,
+    phase: i64,
+    highest_per_slot: bool,
+) -> Value {
     let mut out = neutral_workshop_buff();
-    for buff in active_buffs(package, char_id, level, phase, WORKSHOP_ROOM, false) {
+    for buff in active_buffs_with_slot_selection(
+        package,
+        char_id,
+        level,
+        phase,
+        WORKSHOP_ROOM,
+        false,
+        highest_per_slot,
+    ) {
         project_buff(&mut out, &buff);
     }
     out
@@ -232,6 +251,7 @@ pub fn apply_workshop_projection(
     let Some(slot_keys) = state.object_keys(&["building", "rooms", WORKSHOP_ROOM]) else {
         return Ok(0);
     };
+    let highest_per_slot = crate::accrue::building_clock(state).is_some();
     let mut changed = 0_usize;
     for slot_id in slot_keys {
         let stationed = state
@@ -252,7 +272,13 @@ pub fn apply_workshop_projection(
                 let phase = state
                     .get_i64(&["troop", "chars", key.as_str(), "evolvePhase"])
                     .unwrap_or(0);
-                workshop_buff_for(package, &char_id, level, phase)
+                workshop_buff_for_with_slot_selection(
+                    package,
+                    &char_id,
+                    level,
+                    phase,
+                    highest_per_slot,
+                )
             }
             None => neutral_workshop_buff(),
         };

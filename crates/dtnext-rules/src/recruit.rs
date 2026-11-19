@@ -947,6 +947,28 @@ pub fn refresh_normal_tags(
     refresh_normal_tags_impl(state, package, slot_id, tags, stock, false)
 }
 
+/// 新版刷新请求先推进办公室库存，再消费次数；旧记录继续走不带时钟的入口。
+pub fn refresh_normal_tags_at(
+    state: &mut PlayerState,
+    package: &Package,
+    slot_id: i64,
+    tags: Option<&[i64]>,
+    stock: Option<Option<i64>>,
+    now: i64,
+) -> Result<RefreshOutcome, RuleError> {
+    check_slot_state(state, slot_id, &[1])?;
+    let clock = crate::accrue::building_clock(state);
+    let now = now.max(clock.unwrap_or(now));
+    if clock.is_some() {
+        crate::accrue::accrue_building_outputs_to(state, Some(package), now)?;
+    }
+    let outcome = refresh_normal_tags_impl(state, package, slot_id, tags, stock, false)?;
+    if clock.is_some() {
+        crate::accrue::refresh_hire_timeline(state, package, now)?;
+    }
+    Ok(outcome)
+}
+
 /// 旧 WAL op=116：保留历史未限制槽位状态、按数组长度判断进驻的语义。
 pub fn refresh_normal_tags_legacy(
     state: &mut PlayerState,

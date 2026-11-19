@@ -73,6 +73,8 @@
 
 基建由 `dtnext-rules/src/accrue/elapsed.rs` 按业务秒推进，分片负责完整 building 响应和 WAL。`dnExt.building.elapsedThrough` 防止重复或逆序同步再次结算；无人机的小数进度也保留在隐藏分区。导入档首次同步按现有房间基线结算；之后在已知心情、暖机、订单完成及分享截止边界先耗用旧速率，再重算技能。已接入的换班入口先推进再换人。旧 `OP_BUILDING_SYNC` 仅供历史记录重放；新记录使用 `OP_BUILDING_ELAPSED`。机制参考 [PRTS 罗德岛基建 r440697](kb/index.md#progression)，技能数值从内容包读取。仍有未覆盖的技能和状态变化入口，不视为官服全机制对齐。
 
+时钟启用后，技能按技能槽选取最高已解锁档，再匹配房间类型；否则旧 WAL 继续选取所有满足旧门槛的档位。办公室联络在 `accrue/hire.rs` 中消耗剩余工作量并填充刷新次数，速度和库存上限取 `HireData.Phases`；每次的基准工作量按参考的 12 小时，剩余量方向与官服导入样本的倒计时吻合。新标签刷新记录先推进时钟再消费记录的次数。
+
 集成战略保持 `dtnext-rules::rlv2` 的既有公开路径；场景选项与层推进见 `rlv2/choice.rs`，商店生成与交互见 `rlv2/shop.rs`，招募流程见 `rlv2/recruit.rs`，地图生成与局结算分别见 `rlv2_map.rs`、`rlv2_settle.rs`。
 
 ## 10. 资源面

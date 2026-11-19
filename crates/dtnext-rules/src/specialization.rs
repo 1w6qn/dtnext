@@ -31,7 +31,7 @@ use serde_json::{Map, Value};
 use dtnext_data::Package;
 use dtnext_state::PlayerState;
 
-use crate::mood::active_buffs;
+use crate::mood::active_buffs_with_slot_selection;
 use crate::RuleError;
 
 /// character_table 的表名/容器（与 room_speed 等模块同口径）。
@@ -368,9 +368,17 @@ fn training_time_reduction(
     let phase = state
         .get_i64(&["troop", "chars", key.as_str(), "evolvePhase"])
         .unwrap_or(0);
-    let has_reduction = active_buffs(package, &char_id, level, phase, TRAINING_ROOM_TYPE, false)
-        .iter()
-        .any(|buff| buff.buff_id.starts_with("train_spd_reduceTime"));
+    let has_reduction = active_buffs_with_slot_selection(
+        package,
+        &char_id,
+        level,
+        phase,
+        TRAINING_ROOM_TYPE,
+        false,
+        crate::accrue::building_clock(state).is_some(),
+    )
+    .iter()
+    .any(|buff| buff.buff_id.starts_with("train_spd_reduceTime"));
     if !has_reduction {
         return 0.0;
     }
@@ -412,13 +420,14 @@ fn wisdom_profession(
         .and_then(Value::as_i64)
         .unwrap_or(0);
     let dispersed = is_dispersed(state, inst);
-    let buffs = active_buffs(
+    let buffs = active_buffs_with_slot_selection(
         package,
         char_id,
         level,
         evolve,
         TRAINING_ROOM_TYPE,
         dispersed,
+        crate::accrue::building_clock(state).is_some(),
     );
     let buff = buffs
         .iter()

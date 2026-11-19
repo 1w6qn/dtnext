@@ -21,7 +21,7 @@ use std::collections::HashMap;
 use dtnext_data::Package;
 use dtnext_state::PlayerState;
 
-use crate::mood::{active_buffs, ActiveBuff, MOOD_AP_PER_POINT};
+use crate::mood::{active_buffs_with_slot_selection, ActiveBuff, MOOD_AP_PER_POINT};
 use crate::RuleError;
 
 /// 资源点产出上下文（数值口径，不含持有者个人状态）。
@@ -931,16 +931,18 @@ pub fn resource_pool_from_state(
 ) -> HashMap<String, i64> {
     let (chars, mut ctx) = stationed_chars(state);
     let mut by_inst: HashMap<i64, Vec<ActiveBuff>> = HashMap::new();
+    let highest_per_slot = crate::accrue::building_clock(state).is_some();
     for ch in &chars {
         by_inst.insert(
             ch.inst_id,
-            active_buffs(
+            active_buffs_with_slot_selection(
                 package,
                 &ch.char_id,
                 ch.level,
                 ch.evolve_phase,
                 &ch.room_type,
                 false,
+                highest_per_slot,
             ),
         );
     }
@@ -1105,14 +1107,16 @@ pub fn apply_resource_point_projection(
     let (chars, _ctx) = stationed_chars(state);
     let mut by_slot: HashMap<(String, String, i64), Vec<i64>> = HashMap::new();
     let mut active: HashMap<i64, Vec<ActiveBuff>> = HashMap::new();
+    let highest_per_slot = crate::accrue::building_clock(state).is_some();
     for ch in &chars {
-        let buffs = active_buffs(
+        let buffs = active_buffs_with_slot_selection(
             package,
             &ch.char_id,
             ch.level,
             ch.evolve_phase,
             &ch.room_type,
             false,
+            highest_per_slot,
         );
         by_slot
             .entry((ch.room_slot.clone(), ch.room_type.clone(), ch.level))

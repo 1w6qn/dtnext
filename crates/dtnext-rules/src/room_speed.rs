@@ -61,7 +61,9 @@ use serde_json::Value;
 use dtnext_data::Package;
 use dtnext_state::PlayerState;
 
-use crate::mood::{active_buffs, buff_group_key, parse_percent_values, ActiveBuff, MAX_AP};
+use crate::mood::{
+    active_buffs_with_slot_selection, buff_group_key, parse_percent_values, ActiveBuff, MAX_AP,
+};
 use crate::RuleError;
 
 /// 房间类型 -> (buff 字段名, 速度技能族前缀列表, 基础系数)。
@@ -1852,6 +1854,7 @@ pub fn apply_room_speed_projection(
     let slots = room_slots_of(state);
     let mut active: HashMap<i64, Vec<ActiveBuff>> = HashMap::new();
     let mut char_ids: HashMap<i64, String> = HashMap::new();
+    let highest_per_slot = crate::accrue::building_clock(state).is_some();
     for (_, room, _, members) in &slots {
         for inst in members {
             if active.contains_key(inst) {
@@ -1872,7 +1875,15 @@ pub fn apply_room_speed_projection(
                 .unwrap_or(MAX_AP);
             active.insert(
                 *inst,
-                active_buffs(package, &char_id, level, phase, room, ap <= 0),
+                active_buffs_with_slot_selection(
+                    package,
+                    &char_id,
+                    level,
+                    phase,
+                    room,
+                    ap <= 0,
+                    highest_per_slot,
+                ),
             );
             char_ids.insert(*inst, char_id);
         }
