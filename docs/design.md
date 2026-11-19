@@ -71,6 +71,8 @@
 
 规则显式接收状态、内容包与业务时间，不直接操作网络、磁盘或系统时钟。先完成业务校验再扣费、发奖或推进状态；有序输出与影响结果的遍历保持确定性。新实现同步接入实时处理和重放，替换完成后清理旧路径。
 
+基建由 `dtnext-rules/src/accrue/elapsed.rs` 按业务秒推进，分片负责完整 building 响应和 WAL。`dnExt.building.elapsedThrough` 防止重复或逆序同步再次结算；无人机的小数进度也保留在隐藏分区。导入档首次同步按现有房间基线结算；之后在已知心情、暖机、订单完成及分享截止边界先耗用旧速率，再重算技能。已接入的换班入口先推进再换人。旧 `OP_BUILDING_SYNC` 仅供历史记录重放；新记录使用 `OP_BUILDING_ELAPSED`。机制参考 [PRTS 罗德岛基建 r440697](kb/index.md#progression)，技能数值从内容包读取。仍有未覆盖的技能和状态变化入口，不视为官服全机制对齐。
+
 集成战略保持 `dtnext-rules::rlv2` 的既有公开路径；场景选项与层推进见 `rlv2/choice.rs`，商店生成与交互见 `rlv2/shop.rs`，招募流程见 `rlv2/recruit.rs`，地图生成与局结算分别见 `rlv2_map.rs`、`rlv2_settle.rs`。
 
 ## 10. 资源面

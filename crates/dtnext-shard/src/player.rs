@@ -22,8 +22,6 @@ pub(super) struct PlayerWorker {
     cache: Option<BodyCache>,
     /// /building/sync 响应缓存（与 syncData 缓存独立，318 号测例口径）。
     building_cache: Option<BodyCache>,
-    /// 最近一次已做时间线 tick 的 ts（同一秒重复请求不重复遍历房间树）。
-    building_ticked_ts: Option<i64>,
     /// 最近一次访问序号（LRU）。
     pub(super) last_used: u64,
 }
@@ -37,7 +35,7 @@ struct BodyCache {
 }
 
 impl PlayerWorker {
-    /// 接受已准备的状态；不重置 LRU 和同秒基建 tick 的游标。
+    /// 接受已准备的状态；不重置 LRU。
     pub(super) fn publish_state(&mut self, prepared: PlayerState) {
         self.player = prepared;
         self.invalidate_responses();
@@ -58,7 +56,6 @@ impl PlayerWorker {
             package,
             cache: None,
             building_cache: None,
-            building_ticked_ts: None,
             last_used: 0,
         }
     }

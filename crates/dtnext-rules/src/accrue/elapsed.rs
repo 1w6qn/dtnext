@@ -1,0 +1,289 @@
+use super::{accrue_char_ap, accrue_favor, accrue_training, accrue_warmup, BuildingConstants};
+use crate::clue::ClueConstants;
+use crate::ext::{ext_get, ext_get_i64, ext_set, ext_set_i64};
+use crate::manufacture::ManufactFormula;
+use crate::mood::{MAX_AP, MOOD_AP_PER_POINT};
+use crate::trading::TradingConstants;
+use crate::RuleError;
+use dtnext_data::Package;
+use dtnext_state::PlayerState;
+use serde_json::Value;
+use std::collections::HashMap;
+
+const CLOCK: &[&str] = &["building", "elapsedThrough"];
+const LABOR_PROGRESS: &[&str] = &["building", "laborProgress"];
+// 正常情况下限于房间库存与有限的暖机／心情档；挡住异常导入档造成的无界分段。
+const MAX_SEGMENTS: usize = 512;
+
+pub fn building_clock(state: &mut PlayerState) -> Option<i64> {
+    ext_get_i64(state, CLOCK)
+}
+
+/// 初次接管导入档时保留各房间的历史基线，之后在已知状态边界分段积分。
+pub fn advance_building(
+    state: &mut PlayerState,
+    package: Option<&Package>,
+    constants: &BuildingConstants,
+    formulas: &HashMap<String, ManufactFormula>,
+    trading: &TradingConstants,
+    clue: &ClueConstants,
+    now: i64,
+) -> anyhow::Result<bool> {
+    let clock = building_clock(state);
+    if clock.is_some_and(|last| last >= now) || !state.contains(&["building"]) {
+        return Ok(false);
+    }
+    let mut chars = state
+        .object_keys(&["building", "chars"])
+        .unwrap_or_default();
+    chars.sort_unstable();
+    for key in &chars {
+        let path = ["building", "chars", key, "lastApAddTime"];
+        if state.get_f64(&path).is_none() {
+            state.set_i64(&path, now)?;
+        }
+    }
+    let before: Vec<_> = chars.iter().map(|key| mood(state, key)).collect();
+    let mut cursor = clock.unwrap_or(now);
+    for _ in 0..MAX_SEGMENTS {
+        let next = if package.is_some() && cursor < now {
+            next_skill_boundary(state, cursor)
+                .unwrap_or(now)
+                .min(now)
+                .min(next_order_completion(state, trading, cursor).unwrap_or(now))
+        } else {
+            now
+        };
+        // 区间内先消费旧速率；到边界后更新心情、暖机以及所有相关技能投影。
+        let mut slots = state
+            .object_keys(&["building", "rooms", "MANUFACTURE"])
+            .unwrap_or_default();
+        slots.sort_unstable();
+        for slot in slots {
+            crate::accrue_manufacture(state, formulas, &slot, next)?;
+        }
+        crate::accrue_trading_with_package(state, trading, package, next)?;
+        accrue_training(state, next)?;
+        crate::accrue_meeting(state, package, clue, next)?;
+        advance_labor(state, constants, next)?;
+        accrue_char_ap(state, next)?;
+        accrue_warmup(state, next)?;
+        crate::meeting_board::accrue_info_share(state, package, next)?;
+        ext_set_i64(state, CLOCK, next)?;
+        if let Some(package) = package {
+            crate::recompute_char_scales_at(state, Some(package), next)?;
+        }
+        cursor = next;
+        if cursor == now {
+            break;
+        }
+    }
+    anyhow::ensure!(cursor == now, "基建时间线超过单次分段上限");
+    accrue_favor(state, constants, now)?;
+    if let Some(package) = package {
+        let recovered = chars
+            .iter()
+            .zip(before)
+            .filter(|(key, ap)| mood(state, key) > *ap)
+            .count();
+        if recovered > 0 {
+            crate::mission::on_recover_char_base_ap(state, package, recovered as i64)?;
+        }
+    }
+    Ok(true)
+}
+
+fn mood(state: &mut PlayerState, key: &str) -> f64 {
+    state
+        .get_f64(&["building", "chars", key, "ap"])
+        .unwrap_or(0.0)
+}
+
+/// 当前速率下下一次心情状态或暖机档位变化的业务秒。
+pub fn next_skill_boundary(state: &mut PlayerState, cursor: i64) -> Option<i64> {
+    let mut next = None;
+    let mut include = |at: i64| {
+        if at > cursor {
+            next = Some(next.map_or(at, |prev: i64| prev.min(at)));
+        }
+    };
+    for slot in state
+        .object_keys(&["building", "roomSlots"])
+        .unwrap_or_default()
+    {
+        let room = state
+            .get_str(&["building", "roomSlots", &slot, "roomId"])
+            .unwrap_or_default();
+        if room == "MEETING" {
+            if let Some(deadline) =
+                state.get_i64(&["building", "rooms", &room, &slot, "infoShare", "ts"])
+            {
+                include(deadline);
+            }
+        }
+        let ids = state.get(&["building", "roomSlots", &slot, "charInstIds"]);
+        for inst in ids
+            .as_ref()
+            .and_then(Value::as_array)
+            .into_iter()
+            .flatten()
+            .filter_map(Value::as_i64)
+            .filter(|id| *id > 0)
+        {
+            let key = inst.to_string();
+            let path = ["building", "chars", key.as_str()];
+            let ap = mood(state, &key);
+            let scale = state
+                .get_f64(&[path[0], path[1], path[2], "changeScale"])
+                .unwrap_or(0.0);
+            let Some(last) = state.get_f64(&[path[0], path[1], path[2], "lastApAddTime"]) else {
+                continue;
+            };
+            // 数据包中连续心情条件的档位，0／满心情含失活和宿舍目标重选。
+            for points in [0, 12, 18, 20, MAX_AP / MOOD_AP_PER_POINT] {
+                let threshold = (points * MOOD_AP_PER_POINT) as f64;
+                let delta = if scale < 0.0 && ap > threshold {
+                    (ap - threshold) / -scale
+                } else if scale > 0.0 && ap < threshold {
+                    (threshold - ap) / scale
+                } else if scale != 0.0 && ap == threshold && points > 0 && threshold < MAX_AP as f64
+                {
+                    1.0
+                } else {
+                    continue;
+                };
+                let at = (last + delta).ceil() as i64;
+                // 直接请求可能已更新这个房间的基线；不把它倒推到游标以前。
+                if at > cursor {
+                    include(at);
+                }
+            }
+            if ap <= 0.0
+                || !matches!(
+                    room.as_str(),
+                    "MANUFACTURE" | "TRADING" | "POWER" | "MEETING"
+                )
+            {
+                continue;
+            }
+            let warm = state
+                .get_i64(&[path[0], path[1], path[2], "warmupSec"])
+                .unwrap_or(0);
+            let last = state
+                .get_i64(&[path[0], path[1], path[2], "warmupTs"])
+                .unwrap_or(cursor);
+            // 各房间已有暖机技能在首 12 小时内走完所有整小时档位。
+            if (0..12 * 3600).contains(&warm) {
+                include(last.saturating_add(3600 - warm % 3600));
+            }
+        }
+    }
+    next
+}
+
+fn next_order_completion(
+    state: &mut PlayerState,
+    constants: &TradingConstants,
+    cursor: i64,
+) -> Option<i64> {
+    let mut next = None;
+    for slot in state
+        .object_keys(&["building", "rooms", "TRADING"])
+        .unwrap_or_default()
+    {
+        let path = ["building", "rooms", "TRADING", slot.as_str()];
+        let Some(room) = state.get(&path) else {
+            continue;
+        };
+        if room["state"].as_i64() != Some(1) {
+            continue;
+        }
+        let Some(stock) = room["stock"].as_array() else {
+            continue;
+        };
+        let level = state
+            .get_i64(&["building", "roomSlots", &slot, "level"])
+            .unwrap_or(1);
+        let limit = room["stockLimit"]
+            .as_i64()
+            .unwrap_or_else(|| constants.order_limit(level))
+            .max(1);
+        let pending = &room["next"];
+        let max = pending["maxPoint"].as_i64().unwrap_or(0);
+        if stock.len() as i64 >= limit || max <= 0 {
+            continue;
+        }
+        let point = pending["processPoint"]
+            .as_f64()
+            .filter(|p| (0.0..=max as f64).contains(p))
+            .unwrap_or(max as f64);
+        let speed = (1.0 + room["buff"]["speed"].as_f64().unwrap_or(0.0)).max(0.01);
+        let last = room["lastUpdateTime"].as_i64().unwrap_or(cursor);
+        let at = last
+            .saturating_add((point / speed).ceil() as i64)
+            .max(cursor.saturating_add(1));
+        next = Some(next.map_or(at, |prev: i64| prev.min(at)));
+    }
+    next
+}
+
+pub(crate) fn project_labor_speed(state: &mut PlayerState) -> Result<(), RuleError> {
+    if !state.contains(&["building", "status", "labor"]) {
+        return Ok(());
+    }
+    let mut slots = state
+        .object_keys(&["building", "rooms", "POWER"])
+        .unwrap_or_default();
+    slots.sort_unstable();
+    let mut speed = 0.0;
+    for slot in slots {
+        let staffed = state
+            .get(&["building", "roomSlots", &slot, "charInstIds"])
+            .and_then(|ids| {
+                ids.as_array()
+                    .map(|ids| ids.iter().any(|id| id.as_i64().is_some_and(|id| id > 0)))
+            })
+            .unwrap_or(false);
+        if staffed {
+            speed += state
+                .get_f64(&["building", "rooms", "POWER", &slot, "buff", "laborSpeed"])
+                .unwrap_or(0.0);
+        }
+    }
+    state.set_f64(
+        &["building", "status", "labor", "buffSpeed"],
+        (speed * 10_000.0).round() / 10_000.0,
+    )?;
+    Ok(())
+}
+
+fn advance_labor(
+    state: &mut PlayerState,
+    constants: &BuildingConstants,
+    now: i64,
+) -> Result<(), RuleError> {
+    let base = ["building", "status", "labor"];
+    let Some(labor) = state.get(&base).filter(Value::is_object) else {
+        return Ok(());
+    };
+    let last = labor["lastUpdateTime"].as_f64().unwrap_or(now as f64);
+    let elapsed = now as f64 - last;
+    if elapsed <= 0.0 {
+        return Ok(());
+    }
+    let previous = ext_get(state, LABOR_PROGRESS)
+        .and_then(|value| value.as_f64())
+        .unwrap_or(0.0);
+    let speed = 1.0 + labor["buffSpeed"].as_f64().unwrap_or(0.0).max(0.0);
+    let progress = previous + elapsed * speed / constants.labor_recover_time.max(1) as f64;
+    let whole = progress.floor();
+    let value = labor["value"].as_i64().unwrap_or(0);
+    let limit = labor["maxValue"].as_i64().unwrap_or(value);
+    state.set_i64(
+        &[base[0], base[1], base[2], "value"],
+        value.saturating_add(whole as i64).min(limit),
+    )?;
+    state.set_i64(&[base[0], base[1], base[2], "lastUpdateTime"], now)?;
+    ext_set(state, LABOR_PROGRESS, Value::from(progress - whole))?;
+    Ok(())
+}

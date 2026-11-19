@@ -26,6 +26,7 @@ use serde_json::{json, Value};
 
 use crate::ext::{ext_get_i64, ext_set_i64};
 use crate::mood::active_buffs;
+use crate::workshop_synth::load_char_names;
 use crate::RuleError;
 
 /// clue_data 表名与根记录类名。
@@ -368,17 +369,44 @@ fn buff_family(buff_id: &str) -> &str {
     }
 }
 
+/// 具名同房速度条件：返回条件前的基础描述、同伴名字和追加比例。
+fn named_roommate_speed(description: &str) -> Option<(&str, &str, f64)> {
+    let (base, tail) = description.split_once("当与")?;
+    let (partner, effect) = tail.split_once("一起工作时")?;
+    let partner = partner.trim();
+    let name = partner.strip_suffix("进驻会客室").unwrap_or(partner).trim();
+    let name = name.strip_suffix("干员").unwrap_or(name).trim();
+    let name = if let Some(tagged) = name.strip_prefix("<@cc.kw>") {
+        tagged.strip_suffix("</>")?.trim()
+    } else {
+        name
+    };
+    if name.is_empty() || name.contains(['<', '>', '，', ',', '；', ';', '。']) {
+        return None;
+    }
+    // 旧描述也可用纯文本名字，并沿用上文的速度主语而只写「额外提升」。
+    let effect = effect.trim_start_matches(|ch: char| ch.is_whitespace() || "，,：:".contains(ch));
+    let extra = effect
+        .strip_prefix("线索搜集速度额外提升")
+        .or_else(|| effect.strip_prefix("额外提升"))?
+        .split(['，', ',', '；', ';', '。'])
+        .next()?;
+    Some((base, name, percent_values(extra).into_iter().next()?))
+}
+
 /// 会客室后勤技能的线索搜集速度加成（同族取最高后求和）。
 ///
 /// - meet_spd&exchange 族：仅在「处于线索交流」（交流板有线索）时生效；
 /// - 描述含「只有自身处于工作状态」：房间只有 1 名干员时才生效；
 /// - 描述含「与其他干员进驻会客室一起工作时」：房间至少 2 名干员时才生效；
-/// - 「当与 X 一起工作时额外提升」的追加项不单独计入（只取基础提升值，参考实现同口径）。
+/// - elapsed 接管后，「当与 X 一起工作时额外提升」仅按同房在岗干员叠加。
 fn skill_speed_bonus(
     buffs: &[crate::mood::ActiveBuff],
     members: i64,
     in_exchange: bool,
     extra_recruit_slots: i64,
+    elapsed_clock_active: bool,
+    mut has_working_roommate: impl FnMut(&str) -> bool,
 ) -> f64 {
     let mut best: std::collections::BTreeMap<&str, f64> = std::collections::BTreeMap::new();
     for buff in buffs {
@@ -395,24 +423,38 @@ fn skill_speed_bonus(
         if description.contains("与其他干员进驻会客室一起工作时") && members < 2 {
             continue;
         }
-        let Some(anchor) = description.find("线索搜集速度") else {
-            continue;
-        };
-        let value = if description.contains("每个招募位") {
-            // 该族写作「每个招募位 … +5% 线索搜集速度」，数值在锚点之前。
-            percent_values(&description[..anchor])
-                .last()
-                .copied()
-                .or_else(|| percent_values(&description[anchor..]).into_iter().next())
+        // 无 marker 时仍解析原文，保留历史 WAL 的原有取值（包括纯条件档）。
+        let named = if elapsed_clock_active {
+            named_roommate_speed(description)
         } else {
-            percent_values(&description[anchor..]).into_iter().next()
+            None
         };
-        let Some(mut value) = value else {
-            continue;
+        let base = named.map_or(description, |(base, _, _)| base);
+        let per_slot = base.contains("每个招募位");
+        let value = base.find("线索搜集速度").and_then(|anchor| {
+            if per_slot {
+                // 该族写作「每个招募位 … +5% 线索搜集速度」，数值在锚点之前。
+                percent_values(&base[..anchor])
+                    .last()
+                    .copied()
+                    .or_else(|| percent_values(&base[anchor..]).into_iter().next())
+            } else {
+                percent_values(&base[anchor..]).into_iter().next()
+            }
+        });
+        let mut value = match (value, named) {
+            (Some(base), _) => base,
+            (None, Some(_)) => 0.0,
+            (None, None) => continue,
         };
-        if description.contains("每个招募位") {
+        if per_slot {
             // 不含初始招募位；办公室等级就是额外招募位数。
             value *= extra_recruit_slots.max(0) as f64;
+        }
+        if let Some((_, name, extra)) = named {
+            if has_working_roommate(name) {
+                value += extra;
+            }
         }
         let family = buff_family(&buff.buff_id);
         let entry = best.entry(family).or_insert(0.0);
@@ -694,6 +736,9 @@ fn meeting_speed_at(
     if members.is_empty() {
         return None;
     }
+    let elapsed_clock_active = crate::accrue::building_clock(state).is_some();
+    // 仅在具名技能需要比对同伴时建索引，同一次速度计算内复用。
+    let mut names = None;
     let in_exchange = room
         .get("board")
         .and_then(Value::as_object)
@@ -703,7 +748,7 @@ fn meeting_speed_at(
     let mut skill_bonus = 0.0;
     let extra_recruit_slots = crate::resource_points::extra_recruit_slots_from_state(state);
     let count = members.len() as i64;
-    for inst in members {
+    for &inst in &members {
         let key = inst.to_string();
         let Some(char_id) = state.get_str(&["troop", "chars", key.as_str(), "charId"]) else {
             continue;
@@ -720,7 +765,43 @@ fn meeting_speed_at(
         let dispersed = ap <= 0;
         deficit += char_clue_bonus(char_rarity_index(package, &char_id), phase, dispersed);
         let buffs = active_buffs(package, &char_id, char_level, phase, "MEETING", dispersed);
-        skill_bonus += skill_speed_bonus(&buffs, count, in_exchange, extra_recruit_slots);
+        skill_bonus += skill_speed_bonus(
+            &buffs,
+            count,
+            in_exchange,
+            extra_recruit_slots,
+            elapsed_clock_active,
+            |name| {
+                if count < 2
+                    || state
+                        .get_f64(&["building", "chars", &key, "ap"])
+                        .unwrap_or(1.0)
+                        <= 0.0
+                {
+                    return false;
+                }
+                let Some(partner_id) = names
+                    .get_or_insert_with(|| load_char_names(package))
+                    .id_by_name(name)
+                else {
+                    return false;
+                };
+                members.iter().any(|&other| {
+                    if other == inst {
+                        return false;
+                    }
+                    let key = other.to_string();
+                    state
+                        .get_f64(&["building", "chars", &key, "ap"])
+                        .unwrap_or(1.0)
+                        > 0.0
+                        && state
+                            .get_str(&["troop", "chars", &key, "charId"])
+                            .as_deref()
+                            == Some(partner_id)
+                })
+            },
+        );
     }
     skill_bonus += hire_clue_bonus(state, package, extra_recruit_slots);
     let total_comfort: i64 = state
