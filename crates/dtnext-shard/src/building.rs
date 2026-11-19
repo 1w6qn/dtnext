@@ -71,7 +71,7 @@ pub(super) fn tick_legacy(
         || training_accrual.changed()
         || meeting_accrual.changed
         || share_changed;
-    Ok(refresh_events(player, formulas, trading, ts, false)? || changed)
+    Ok(refresh_events(player, formulas, trading, ts, false, package)? || changed)
 }
 
 pub(super) fn tick_elapsed(
@@ -90,10 +90,12 @@ pub(super) fn tick_elapsed(
     }
     let favor_before = crate::building_report::assist_report_favor_snapshot(player);
     player.mark_partition_whole("building");
-    dtnext_rules::accrue::advance_building(player, package, constants, formulas, trading, clue, ts)?;
+    dtnext_rules::accrue::advance_building(
+        player, package, constants, formulas, trading, clue, ts,
+    )?;
     let favor_after = crate::building_report::assist_report_favor_snapshot(player);
     crate::building_report::assist_report_record_favor(player, ts, &favor_before, &favor_after);
-    refresh_events(player, formulas, trading, ts, true)?;
+    refresh_events(player, formulas, trading, ts, true, package)?;
     Ok(true)
 }
 
@@ -103,6 +105,7 @@ fn refresh_events(
     trading: &TradingConstants,
     ts: i64,
     elapsed: bool,
+    package: Option<&Package>,
 ) -> Result<bool> {
     let mut changed = false;
     // 只遍历键，再按标量叶子逐个读房间字段：不克隆 building.rooms（真实存档 32 KB，
@@ -145,12 +148,18 @@ fn refresh_events(
                     .is_some_and(|len| len as i64 >= limit);
                 // 满单时没有可交付的新生产事件；保留订单/进度，只停倒计时。
                 // 每次都按当前库存重算，交付腾出空位后可从 -1 恢复。
-                let timeline_exists = player.get_i64(&["building", "rooms", "TRADING", &slot_id, "next", "maxPoint"]).is_some_and(|max| max > 0);
+                let timeline_exists = player
+                    .get_i64(&["building", "rooms", "TRADING", &slot_id, "next", "maxPoint"])
+                    .is_some_and(|max| max > 0);
                 if elapsed && timeline_exists {
-                    let speed = 1.0 + player
-                        .get_f64(&["building", "rooms", "TRADING", &slot_id, "buff", "speed"])
-                        .unwrap_or(0.0);
-                    player.set_f64(&["building", "rooms", "TRADING", &slot_id, "next", "speed"], speed.max(0.01))?;
+                    let speed = 1.0
+                        + player
+                            .get_f64(&["building", "rooms", "TRADING", &slot_id, "buff", "speed"])
+                            .unwrap_or(0.0);
+                    player.set_f64(
+                        &["building", "rooms", "TRADING", &slot_id, "next", "speed"],
+                        speed.max(0.01),
+                    )?;
                 }
                 let next = if full {
                     -1
@@ -206,7 +215,7 @@ fn refresh_events(
     let earliest = future_cwts.iter().copied().min().unwrap_or(boundary);
     let mut target = boundary.min(earliest);
     if elapsed {
-        if let Some(next) = dtnext_rules::accrue::next_skill_boundary(player, ts) {
+        if let Some(next) = dtnext_rules::accrue::next_skill_boundary(player, ts, package) {
             target = target.min(next);
         }
     }

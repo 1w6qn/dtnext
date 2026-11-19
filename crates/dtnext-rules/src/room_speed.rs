@@ -396,6 +396,8 @@ struct RoomMemberContext<'a> {
     meeting_level_sum: i64,
     training_room_level: Option<i64>,
     formula_type_count: i64,
+    /// 当前制造配方的未加速 CostPoint（内容包秒）。
+    formula_work_seconds: Option<i64>,
     /// 当前制造站配方类型（`M_GOLD` 等）；用于 variable2 的 targets 过滤。
     formula_type: Option<&'a str>,
     /// 无人机上限（`building.status.labor.maxValue`），供每 10 架 +1% 充能消费。
@@ -1286,6 +1288,18 @@ fn member_speed_contributions(
                 training_room_speed_value(desc, context.training_room_level?)?,
                 0.0,
             )),
+            (Some(context), "manu_prod_cost_min") => {
+                let duration = context.formula_work_seconds?;
+                let threshold = number_after(desc, "达到")?.saturating_mul(3600);
+                let value = if duration >= threshold
+                    && buff_targets_match(&buff.targets, context.formula_type)
+                {
+                    percent_after(desc, desc.find("生产力")?)?
+                } else {
+                    0.0
+                };
+                Some((value, value))
+            }
             (Some(context), "manu_prod_spd&fraction") => {
                 Some((manufacture_member_speed_value(desc, context)?, 0.0))
             }
@@ -1633,6 +1647,19 @@ pub(crate) fn write_from_active(
             } else {
                 None
             };
+            let formula_work_seconds = if elapsed && room == "MANUFACTURE" {
+                state
+                    .get_str(&["building", "rooms", room, &slot, "formulaId"])
+                    .and_then(|id| {
+                        package
+                            .and_then(|package| {
+                                package.record("building_data", "ManufactFormulas", &id)
+                            })
+                            .and_then(|formula| formula.i64("CostPoint"))
+                    })
+            } else {
+                None
+            };
             let trade_order_limit = if room == "TRADING" {
                 state
                     .get_i64(&["building", "rooms", "TRADING", &slot, "buff", "limit"])
@@ -1679,6 +1706,7 @@ pub(crate) fn write_from_active(
                 elapsed,
                 meeting_level_sum,
                 training_room_level,
+                formula_work_seconds,
                 formula_type_count,
                 formula_type: room_formula_type.as_deref(),
                 labor_capacity,

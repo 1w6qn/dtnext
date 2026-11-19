@@ -47,7 +47,7 @@ pub fn advance_building(
     let mut cursor = clock.unwrap_or(now);
     for _ in 0..MAX_SEGMENTS {
         let next = if package.is_some() && cursor < now {
-            next_skill_boundary(state, cursor)
+            next_skill_boundary(state, cursor, package)
                 .unwrap_or(now)
                 .min(now)
                 .min(next_order_completion(state, trading, cursor).unwrap_or(now))
@@ -103,7 +103,11 @@ fn mood(state: &mut PlayerState, key: &str) -> f64 {
 }
 
 /// 当前速率下下一次心情状态或暖机档位变化的业务秒。
-pub fn next_skill_boundary(state: &mut PlayerState, cursor: i64) -> Option<i64> {
+pub fn next_skill_boundary(
+    state: &mut PlayerState,
+    cursor: i64,
+    package: Option<&Package>,
+) -> Option<i64> {
     let mut next = None;
     let mut include = |at: i64| {
         if at > cursor {
@@ -142,8 +146,51 @@ pub fn next_skill_boundary(state: &mut PlayerState, cursor: i64) -> Option<i64> 
             let Some(last) = state.get_f64(&[path[0], path[1], path[2], "lastApAddTime"]) else {
                 continue;
             };
-            // 数据包中连续心情条件的档位，0／满心情含失活和宿舍目标重选。
-            for points in [0, 12, 18, 20, MAX_AP / MOOD_AP_PER_POINT] {
+            // 固定边界处理失活、常见心情档位与满心情；额外阈值从当前激活技能描述读取。
+            let mut thresholds = vec![0, 12, 18, 20, MAX_AP / MOOD_AP_PER_POINT];
+            if let (Some(package), Some(char_id)) =
+                (package, state.get_str(&["troop", "chars", &key, "charId"]))
+            {
+                let level = state
+                    .get_i64(&["troop", "chars", &key, "level"])
+                    .unwrap_or(1);
+                let phase = state
+                    .get_i64(&["troop", "chars", &key, "evolvePhase"])
+                    .unwrap_or(0);
+                let buffs = crate::mood::active_buffs_with_slot_selection(
+                    package,
+                    &char_id,
+                    level,
+                    phase,
+                    &room,
+                    ap <= 0.0 && room != "DORMITORY",
+                    crate::accrue::building_clock(state).is_some(),
+                );
+                for buff in buffs {
+                    let desc = buff.description.as_str();
+                    let marker = ["当自身心情大于", "当自身心情处于", "心情<@cc.vup>"]
+                        .iter()
+                        .filter_map(|marker| desc.find(marker))
+                        .min();
+                    let Some(marker) = marker else { continue };
+                    let tail = &desc[marker..];
+                    let tag = ["<@cc.kw>", "<@cc.vup>", "<@cc.vdown>"]
+                        .iter()
+                        .filter_map(|tag| tail.find(tag).map(|at| (at, *tag)))
+                        .min_by_key(|(at, _)| *at);
+                    let Some((at, tag)) = tag else { continue };
+                    let value = &tail[at + tag.len()..];
+                    let Some(end) = value.find('<') else { continue };
+                    if let Ok(points) = value[..end].trim().parse::<f64>() {
+                        if points.is_finite() && points > 0.0 && points <= 24.0 {
+                            thresholds.push(points.round() as i64);
+                        }
+                    }
+                }
+            }
+            thresholds.sort_unstable();
+            thresholds.dedup();
+            for points in thresholds {
                 let threshold = (points * MOOD_AP_PER_POINT) as f64;
                 let delta = if scale < 0.0 && ap > threshold {
                     (ap - threshold) / -scale
