@@ -1134,15 +1134,10 @@ impl ShardWorker {
         slot_id: &str,
         strategy: &str,
     ) -> ShardResult {
-        self.player_mut(uid).map_err(anyhow_to_shard)?;
         let payload = serde_json::json!({ "slotId": slot_id, "strategy": strategy });
-        let payload = serde_json::to_vec(&payload).unwrap_or_default();
-        self.log_record(now, uid, OP_CHANGE_STRATEGY, &payload);
-        let player = self
-            .players
-            .get_mut(uid)
-            .expect("player entry was just ensured");
-        player.change_strategy_response(slot_id, strategy)
+        self.commit_timed_building_request(uid, now, OP_CHANGE_STRATEGY, payload, |player| {
+            player.change_strategy_response(now, slot_id, strategy)
+        })
     }
 
     /// 模块 #2：/building/changeSaleSolution（订单类型 + 库存上限，O_DIAMOND 有站级门控）。
@@ -1154,34 +1149,24 @@ impl ShardWorker {
         strategy: Option<&str>,
         stock_limit: Option<i64>,
     ) -> ShardResult {
-        self.player_mut(uid).map_err(anyhow_to_shard)?;
         let payload = serde_json::json!({
             "slotId": slot_id,
             "targetFormulaId": strategy,
             "solutionCount": stock_limit,
         });
-        let payload = serde_json::to_vec(&payload).unwrap_or_default();
-        self.log_record(now, uid, OP_CHANGE_SALE_SOLUTION, &payload);
         let trading = self.resources.trading;
-        let player = self
-            .players
-            .get_mut(uid)
-            .expect("player entry was just ensured");
-        player.change_sale_solution_response(slot_id, strategy, stock_limit, &trading)
+        self.commit_timed_building_request(uid, now, OP_CHANGE_SALE_SOLUTION, payload, |player| {
+            player.change_sale_solution_response(now, slot_id, strategy, stock_limit, &trading)
+        })
     }
 
     /// 模块 #2：/building/deleteOrder（按 instId 从订单队列删除）。
     fn delete_order(&mut self, uid: &str, now: i64, slot_id: &str, order_id: i64) -> ShardResult {
-        self.player_mut(uid).map_err(anyhow_to_shard)?;
         let payload = serde_json::json!({ "slotId": slot_id, "orderId": order_id });
-        let payload = serde_json::to_vec(&payload).unwrap_or_default();
-        self.log_record(now, uid, OP_DELETE_ORDER, &payload);
-        let player = self
-            .players
-            .get_mut(uid)
-            .expect("player entry was just ensured");
         let trading = self.resources.trading;
-        player.delete_order_response(now, slot_id, order_id, &trading)
+        self.commit_timed_building_request(uid, now, OP_DELETE_ORDER, payload, |player| {
+            player.delete_order_response(now, slot_id, order_id, &trading)
+        })
     }
 
     /// 模块 #2：/building/workshopDecomposition（家具分解 → 产物入库存）。
