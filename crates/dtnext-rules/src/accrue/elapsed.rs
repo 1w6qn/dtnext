@@ -1,4 +1,6 @@
-use super::{accrue_char_ap, accrue_favor, accrue_training, accrue_warmup, BuildingConstants};
+use super::{
+    accrue_char_ap, accrue_favor, accrue_training_with_package, accrue_warmup, BuildingConstants,
+};
 use crate::clue::ClueConstants;
 use crate::ext::{ext_get, ext_get_i64, ext_set, ext_set_i64};
 use crate::manufacture::ManufactFormula;
@@ -64,7 +66,7 @@ pub fn advance_building(
             crate::accrue_manufacture(state, formulas, &slot, next)?;
         }
         crate::accrue_trading_with_package(state, trading, package, next)?;
-        accrue_training(state, next)?;
+        accrue_training_with_package(state, package, next)?;
         crate::accrue_meeting(state, package, clue, next)?;
         if let Some(package) = package {
             super::hire::advance_hire(state, package, next)?;

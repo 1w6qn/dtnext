@@ -19,7 +19,8 @@
 //! 技能表则整体读改写当前职业的 skills（数组在该模型里本来就是 Raw 叶子）。
 //!
 //! 与参考实现的已知差异（README 记录）：
-//! - 训练教官消费 `warmupSec`：协助满 5 小时时下一次训练时长 -50%；
+//! - 同一组干员单次实际协助满 5 小时，在下一次训练开始时将基础时长减半；
+//!   旧 WAL 在启用实际协助计时前仍读取 `warmupSec`。
 //! - 武道（train_spd_bd&reduceTime）按技能前缀 + 累计上限 3 + 目标职业匹配实现，
 //!   与参考实现同口径（协助者心情 0 时不累计也不消耗）；
 //! - 训练推进挂在 /building/sync 的 tick 与领取请求前的按需结算上（两者等价）。
@@ -33,6 +34,10 @@ use dtnext_state::PlayerState;
 
 use crate::mood::active_buffs_with_slot_selection;
 use crate::RuleError;
+
+mod assistance;
+pub use assistance::{enable_training_assist, training_assist_enabled};
+pub(crate) use assistance::accrue_assistance;
 
 /// character_table 的表名/容器（与 room_speed 等模块同口径）。
 pub const CHARACTER_TABLE: &str = "character_table";
@@ -346,21 +351,36 @@ fn trainer_inst(room: &Value, slot_chars: &[i64]) -> i64 {
     }
 }
 
-/// 教官 `train_spd_reduceTime`：当前教官协助满 5 小时时，本次训练时长减免 50%。
+/// 教官 `train_spd_reduceTime`：同一学员单次协助满 5 小时，下一次减半。
 fn training_time_reduction(
     state: &mut PlayerState,
     package: &Package,
     room: &Value,
     slot_id: &str,
-) -> f64 {
+    trainee: i64,
+) -> Result<f64, RuleError> {
+    if training_assist_enabled(state) {
+        return assistance::consume_reduction(state, package, slot_id, room, trainee);
+    }
     let slot_chars = room_chars(state, slot_id);
     let trainer = trainer_inst(room, &slot_chars);
+    if !has_time_reduction(state, package, trainer) {
+        return Ok(0.0);
+    }
+    let key = char_key(trainer);
+    let warmup_sec = state
+        .get_i64(&["building", "chars", key.as_str(), "warmupSec"])
+        .unwrap_or(0);
+    Ok(if warmup_sec >= 5 * 3600 { 0.5 } else { 0.0 })
+}
+
+fn has_time_reduction(state: &mut PlayerState, package: &Package, trainer: i64) -> bool {
     if trainer <= 0 || is_dispersed(state, trainer) {
-        return 0.0;
+        return false;
     }
     let key = char_key(trainer);
     let Some(char_id) = state.get_str(&["troop", "chars", key.as_str(), "charId"]) else {
-        return 0.0;
+        return false;
     };
     let level = state
         .get_i64(&["troop", "chars", key.as_str(), "level"])
@@ -368,7 +388,7 @@ fn training_time_reduction(
     let phase = state
         .get_i64(&["troop", "chars", key.as_str(), "evolvePhase"])
         .unwrap_or(0);
-    let has_reduction = active_buffs_with_slot_selection(
+    active_buffs_with_slot_selection(
         package,
         &char_id,
         level,
@@ -378,18 +398,7 @@ fn training_time_reduction(
         crate::accrue::building_clock(state).is_some(),
     )
     .iter()
-    .any(|buff| buff.buff_id.starts_with("train_spd_reduceTime"));
-    if !has_reduction {
-        return 0.0;
-    }
-    let warmup_sec = state
-        .get_i64(&["building", "chars", key.as_str(), "warmupSec"])
-        .unwrap_or(0);
-    if warmup_sec >= 5 * 3600 {
-        0.5
-    } else {
-        0.0
-    }
+    .any(|buff| buff.buff_id.starts_with("train_spd_reduceTime"))
 }
 
 /// 干员是否涣散（心情 AP <= 0；缺失按不涣散处理）。
@@ -758,6 +767,51 @@ pub(crate) fn refresh_training_speeds(
     Ok(changed)
 }
 
+pub(crate) fn reconcile_training_staffing(state: &mut PlayerState) -> Result<(), RuleError> {
+    if training_assist_enabled(state) {
+        for (slot, room) in training_rooms(state).into_iter().flatten() {
+            assistance::invalidate_changed_pair(state, &slot, &room)?;
+            reconcile_room_seats(state, &slot, &room)?;
+        }
+    }
+    Ok(())
+}
+
+/// 房间工位是换班的共同事实来源；换教官时保留学员已经开始的训练。
+fn reconcile_room_seats(state: &mut PlayerState, slot: &str, room: &Value) -> Result<(), RuleError> {
+    if state
+        .get_str(&["building", "roomSlots", slot, "roomId"])
+        .as_deref()
+        != Some(TRAINING_ROOM_TYPE)
+    {
+        return Ok(());
+    }
+    let ids = room_chars(state, slot);
+    let trainer = ids.first().copied().filter(|id| *id > 0).unwrap_or(-1);
+    let trainee = ids.get(1).copied().filter(|id| *id > 0).unwrap_or(-1);
+    let running = trainee_state(room);
+    let path = |actor, field| ["building", "rooms", TRAINING_ROOMS_FIELD, slot, actor, field];
+    state.set_i64(&path("trainer", "charInstId"), trainer)?;
+    state.set_i64(
+        &path("trainer", "state"),
+        if trainer <= 0 {
+            0
+        } else if matches!(running, 1 | 2) {
+            running
+        } else {
+            3
+        },
+    )?;
+    if !matches!(running, 1 | 2) && trainee != trainee_inst(room) {
+        state.set_i64(&path("trainee", "charInstId"), trainee)?;
+        state.set_i64(&path("trainee", "state"), if trainee > 0 { 3 } else { 0 })?;
+        state.set_i64(&path("trainee", "targetSkill"), -1)?;
+        state.set_f64(&path("trainee", "processPoint"), 0.0)?;
+        state.set_f64(&path("trainee", "speed"), 1.0)?;
+    }
+    Ok(())
+}
+
 /// 写训练开始后的 trainee/trainer/lastUpdateTime（逐标量叶子）。
 fn write_training_start(
     state: &mut PlayerState,
@@ -828,7 +882,12 @@ pub fn upgrade_specialization(
     request: &UpgradeRequest,
     instant: bool,
 ) -> Result<SpecUpgradeOutcome, RuleError> {
-    // 训练时长修正依赖协助员暖机；先将旧班次结算至请求时刻。
+    let now = if training_assist_enabled(state) {
+        now.max(crate::accrue::building_clock(state).unwrap_or(now))
+    } else {
+        now
+    };
+    // 先结算在训计划和本次协助时间，再读取下一次训练的减免。
     if crate::accrue::building_clock(state).is_some() {
         crate::accrue::accrue_building_outputs_to(state, Some(package), now)?;
     }
@@ -940,6 +999,9 @@ pub fn upgrade_specialization(
         && matches!(room_state, 1 | 2);
     if instant && matching_plan && skill_state == 1 && complete_at > 0 {
         settle_skill(state, char_inst_id, target_skill, target_level)?;
+        if training_assist_enabled(state) && room_state == 1 {
+            assistance::clear(state, &slot_id)?;
+        }
         reset_trainee_waiting(state, &slot_id, char_inst_id, now)?;
         out.applied = true;
         out.instant = true;
@@ -1005,7 +1067,7 @@ pub fn upgrade_specialization(
         return Ok(out);
     }
 
-    let reduction = training_time_reduction(state, package, room, &slot_id);
+    let reduction = training_time_reduction(state, package, room, &slot_id, char_inst_id)?;
     let max_point = ((cond.lvl_up_time as f64 * (1.0 - reduction)).round() as i64).max(1);
     let effective_speed = effective_training_speed(state, &slot_id).max(0.01);
     let completion_seconds = (max_point as f64 / effective_speed).ceil() as i64;
@@ -1060,6 +1122,11 @@ fn complete_upgrade_specialization_prepared(
     char_inst_id: Option<i64>,
     target_skill: Option<i64>,
 ) -> Result<SpecCompleteOutcome, RuleError> {
+    let now = if training_assist_enabled(state) {
+        now.max(crate::accrue::building_clock(state).unwrap_or(now))
+    } else {
+        now
+    };
     let mut out = SpecCompleteOutcome::default();
     // 按需结算训练进度（与 /building/sync 的 accrue_training 同语义）。
     if crate::accrue::building_clock(state).is_some() {

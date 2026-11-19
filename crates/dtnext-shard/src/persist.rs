@@ -1383,6 +1383,8 @@ pub const BUILDING_ELAPSED_FIXED_ORDERS: u8 = 3;
 pub const BUILDING_ELAPSED_DORM_LOCK: u8 = 4;
 /// 版本 5 为建成的空白贸易站启动首单。
 pub const BUILDING_ELAPSED_TRADE_INIT: u8 = 5;
+/// 版本 6 用实际训练时间计算下一次专精的减时。
+pub const BUILDING_ELAPSED_TRAIN_ASSIST: u8 = 6;
 /// /building/settleRecycleRoom（payload: {roomSlotIdList}）。
 pub const OP_SETTLE_RECYCLE_ROOM: u16 = 282;
 /// /building/boostRecycleRoom（payload: {roomSlotId,costItemList}）。
