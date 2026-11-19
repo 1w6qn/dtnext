@@ -995,22 +995,14 @@ impl ShardWorker {
         player.clean_room_slot_response(now, room_slot_id, package.as_deref())
     }
 
-    /// 模块 #2：/building/settleSale（先写 WAL，再结算每个房间的全部贸易订单）。
+    /// 模块 #2：/building/settleSale（结算每个房间的全部贸易订单）。
     fn settle_sale(&mut self, uid: &str, now: i64, room_slot_ids: &[String]) -> ShardResult {
-        // 先物化（恢复失败时不要写一条无法重放的 WAL 记录）。
-        self.player_mut(uid).map_err(anyhow_to_shard)?;
-        let payload = serde_json::json!({ "version": 2, "roomSlotIdList": room_slot_ids });
-        let payload = serde_json::to_vec(&payload).unwrap_or_default();
-        self.log_record(now, uid, OP_SETTLE_SALE, &payload);
         let trading = self.resources.trading;
-        let player = self
-            .players
-            .get_mut(uid)
-            .expect("player entry was just ensured");
-        player.settle_sale_response(now, room_slot_ids, &trading)
+        self.commit_timed_trade_request(uid, now, OP_SETTLE_SALE, serde_json::json!({ "roomSlotIdList": room_slot_ids }),
+            |player| player.settle_sale_response(now, room_slot_ids, &trading))
     }
 
-    /// 模块 #2：/building/deliveryOrder（先写 WAL，再交付单笔贸易订单）。
+    /// 模块 #2：/building/deliveryOrder（交付单笔贸易订单）。
     fn delivery_order(
         &mut self,
         uid: &str,
@@ -1018,33 +1010,19 @@ impl ShardWorker {
         slot_id: &str,
         order_id: Option<i64>,
     ) -> ShardResult {
-        self.player_mut(uid).map_err(anyhow_to_shard)?;
-        let payload = serde_json::json!({ "version": 2, "slotId": slot_id, "orderId": order_id });
-        let payload = serde_json::to_vec(&payload).unwrap_or_default();
-        self.log_record(now, uid, OP_DELIVERY_ORDER, &payload);
         let trading = self.resources.trading;
-        let player = self
-            .players
-            .get_mut(uid)
-            .expect("player entry was just ensured");
-        player.delivery_order_response(now, slot_id, order_id, &trading)
+        self.commit_timed_trade_request(uid, now, OP_DELIVERY_ORDER, serde_json::json!({ "slotId": slot_id, "orderId": order_id }),
+            |player| player.delivery_order_response(now, slot_id, order_id, &trading))
     }
 
-    /// 模块 #2：/building/deliveryBatchOrder（先写 WAL，再批量交付贸易订单）。
+    /// 模块 #2：/building/deliveryBatchOrder（批量交付贸易订单）。
     fn delivery_batch_order(&mut self, uid: &str, now: i64, slot_list: &[String]) -> ShardResult {
-        self.player_mut(uid).map_err(anyhow_to_shard)?;
-        let payload = serde_json::json!({ "version": 2, "slotList": slot_list });
-        let payload = serde_json::to_vec(&payload).unwrap_or_default();
-        self.log_record(now, uid, OP_DELIVERY_BATCH_ORDER, &payload);
         let trading = self.resources.trading;
-        let player = self
-            .players
-            .get_mut(uid)
-            .expect("player entry was just ensured");
-        player.delivery_batch_order_response(now, slot_list, &trading)
+        self.commit_timed_trade_request(uid, now, OP_DELIVERY_BATCH_ORDER, serde_json::json!({ "slotList": slot_list }),
+            |player| player.delivery_batch_order_response(now, slot_list, &trading))
     }
 
-    /// 模块 #2：/building/accelerateOrder（先写 WAL，再用无人机推进订单生产）。
+    /// 模块 #2：/building/accelerateOrder（用无人机推进订单生产）。
     fn accelerate_order(
         &mut self,
         uid: &str,
@@ -1053,16 +1031,9 @@ impl ShardWorker {
         order_id: Option<i64>,
         cost: Option<i64>,
     ) -> ShardResult {
-        self.player_mut(uid).map_err(anyhow_to_shard)?;
-        let payload = serde_json::json!({ "slotId": slot_id, "orderId": order_id, "cost": cost });
-        let payload = serde_json::to_vec(&payload).unwrap_or_default();
-        self.log_record(now, uid, OP_ACCELERATE_ORDER, &payload);
         let trading = self.resources.trading;
-        let player = self
-            .players
-            .get_mut(uid)
-            .expect("player entry was just ensured");
-        player.accelerate_order_response(now, slot_id, order_id, cost, &trading)
+        self.commit_timed_trade_request(uid, now, OP_ACCELERATE_ORDER, serde_json::json!({ "slotId": slot_id, "orderId": order_id, "cost": cost }),
+            |player| player.accelerate_order_response(now, slot_id, order_id, cost, &trading))
     }
 
     /// 模块 #2：会客室/线索（先写 WAL，再按 op 调规则层；getClueBox/getMeetingroomReward 为 200）。
