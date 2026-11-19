@@ -3,8 +3,6 @@
 //! 管理线程不直接持有玩家状态；所有读都经 ControlRequest 发到目标分片，
 //! 由分片线程在玩家请求之间处理（公平性见 dtnext-shard 的 drain_control）。
 
-use std::collections::hash_map::DefaultHasher;
-use std::hash::{Hash, Hasher};
 use std::sync::Arc;
 use std::time::Duration;
 
@@ -13,36 +11,26 @@ use dtnext_manage::{
     CaptureStats, PlayerListEntry, PlayerMeta, ShardStat,
 };
 use dtnext_net::capture::{Capture, CaptureRecord, IngestItem};
-use dtnext_shard::{ControlHandle, ControlReply, ControlRequest, ControlResult, ControlStats};
+use dtnext_shard::{
+    ControlHandle, ControlReply, ControlRequest, ControlResult, ControlRouter, ControlStats,
+    ShardRouter,
+};
 
 /// 单次控制请求超时：管理面读路径必须短于 HTTP 超时（2s）。
 const CONTROL_TIMEOUT: Duration = Duration::from_millis(1500);
 
 pub struct RouterBackend {
-    handles: Vec<ControlHandle>,
-    shards: usize,
+    controls: ControlRouter,
     /// 服务端抓包环（与 dtnext-net reactor 共享同一个 Arc）。
     capture: Arc<Capture>,
 }
 
 impl RouterBackend {
-    pub fn new(handles: Vec<ControlHandle>, shards: usize, capture: Arc<Capture>) -> Self {
+    pub fn new(router: &ShardRouter, capture: Arc<Capture>) -> Self {
         Self {
-            handles,
-            shards: shards.max(1),
+            controls: router.control_router(),
             capture,
         }
-    }
-
-    /// 与 dtnext-shard::shard_id_for 相同的分片选择规则（DefaultHasher 取模）。
-    fn index(&self, uid: &str) -> usize {
-        let mut hasher = DefaultHasher::new();
-        uid.hash(&mut hasher);
-        (hasher.finish() as usize) % self.shards
-    }
-
-    fn handle(&self, uid: &str) -> &ControlHandle {
-        &self.handles[self.index(uid)]
     }
 }
 
@@ -147,12 +135,12 @@ fn capture_entry(record: CaptureRecord) -> CaptureEntry {
 #[allow(async_fn_in_trait)]
 impl Backend for RouterBackend {
     async fn shard_count(&self) -> usize {
-        self.shards
+        self.controls.len()
     }
 
     async fn shard_stats(&self) -> Vec<ShardStat> {
-        let mut out = Vec::with_capacity(self.handles.len());
-        for handle in &self.handles {
+        let mut out = Vec::with_capacity(self.controls.len());
+        for handle in self.controls.iter() {
             match stats(handle).await {
                 Ok(s) => out.push(ShardStat {
                     id: handle.id,
@@ -176,7 +164,7 @@ impl Backend for RouterBackend {
 
     async fn list_players(&self, limit: usize) -> Vec<PlayerListEntry> {
         let mut out = Vec::new();
-        for handle in &self.handles {
+        for handle in self.controls.iter() {
             if out.len() >= limit {
                 break;
             }
@@ -198,7 +186,7 @@ impl Backend for RouterBackend {
     }
 
     async fn player_meta(&self, uid: &str) -> Result<Option<PlayerMeta>, BackendError> {
-        let handle = self.handle(uid);
+        let handle = self.controls.handle_for(uid);
         Ok(player_meta(handle, uid).await?.map(|meta| PlayerMeta {
             uid: meta.uid,
             shard: handle.id,
@@ -208,7 +196,7 @@ impl Backend for RouterBackend {
     }
 
     async fn read_partition(&self, uid: &str, key: &str) -> Result<Option<Vec<u8>>, BackendError> {
-        let handle = self.handle(uid);
+        let handle = self.controls.handle_for(uid);
         read_partition(handle, uid, key).await
     }
 

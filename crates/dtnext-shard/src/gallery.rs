@@ -1,6 +1,6 @@
 //! 形艺特辑：候选态校验与编码完成后写版本化分区收据，再发布状态。
 use super::*;
-use serde_json::{json, Map, Value};
+use serde_json::{json, Value};
 
 impl ShardWorker {
     pub(super) fn gallery_command(
@@ -94,22 +94,8 @@ impl ShardWorker {
                 .set_value(&["dnExt", "galleryThumbnails"], Value::Object(images))
                 .map_err(anyhow_to_shard)?;
         }
-        let mut partitions = Map::new();
-        let keys = staged
-            .player
-            .persist_dirty_partitions()
-            .into_iter()
-            .map(str::to_string)
-            .collect::<Vec<_>>();
         let current = self.players.get_mut(uid).expect("gallery player prepared");
-        for key in keys {
-            let value = staged.player.get(&[&key]);
-            if value != current.player.get(&[&key]) {
-                if let Some(value) = value {
-                    partitions.insert(key, value);
-                }
-            }
-        }
+        let partitions = persist::changed_partitions(&mut current.player, &mut staged.player);
         let delta = staged.take_delta_part();
         let delta: Value =
             serde_json::from_slice(&[b"{".as_slice(), delta.as_bytes(), b"}".as_slice()].concat())

@@ -201,9 +201,6 @@ async fn main() -> anyhow::Result<()> {
     };
     let router =
         dtnext_shard::ShardRouter::spawn(shards, seed, options).context("spawn shard runtime")?;
-    // 管理面经控制通道读分片；必须在 router 交给 ServerState 前取句柄。
-    let control_handles = router.control_handles();
-    let shard_total = router.len();
     tracing::info!(
         shards,
         max_players_per_shard = cfg.max_players_per_shard,
@@ -230,6 +227,7 @@ async fn main() -> anyhow::Result<()> {
         dtnext_net::capture::DEFAULT_CAPACITY,
         dtnext_net::capture::DEFAULT_BODY_LIMIT,
     );
+    let backend = manage_backend::RouterBackend::new(&router, capture.clone());
     let state = Arc::new(dtnext_net::ServerState::new(
         cfg.server_uid.clone(),
         cfg.dev_secret.clone(),
@@ -237,7 +235,7 @@ async fn main() -> anyhow::Result<()> {
         auth_mode,
         router,
         social,
-        capture.clone(),
+        capture,
     ));
     let clock = Clock::new(frozen);
 
@@ -261,11 +259,6 @@ async fn main() -> anyhow::Result<()> {
                     token_fingerprint = %token.fingerprint(),
                     path = %token.path().display(),
                     "admin token ready"
-                );
-                let backend = manage_backend::RouterBackend::new(
-                    control_handles.clone(),
-                    shard_total,
-                    capture.clone(),
                 );
                 // 把实际绑定地址回填进上下文：/config 展示的是真实监听地址，
                 // 而不是可能为空的 [manage].listen（admin_listen 覆盖时）。

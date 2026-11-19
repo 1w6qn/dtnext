@@ -1,6 +1,6 @@
 //! 愚人节活动：校验/响应编码完成后追加分区收据，WAL 成功后发布候选态。
 use super::*;
-use serde_json::{json, Map, Value};
+use serde_json::{json, Value};
 
 impl ShardWorker {
     pub(super) fn april_fool_command(
@@ -40,22 +40,8 @@ impl ShardWorker {
                     .entry(key.clone()).or_insert_with(|| value.clone());
             }
         }
-        let keys: Vec<_> = staged
-            .player
-            .persist_dirty_partitions()
-            .into_iter()
-            .map(str::to_owned)
-            .collect();
         let current = self.players.get_mut(uid).expect("april player prepared");
-        let mut partitions = Map::new();
-        for key in keys {
-            let value = staged.player.get(&[&key]);
-            if value != current.player.get(&[&key]) {
-                if let Some(value) = value {
-                    partitions.insert(key, value);
-                }
-            }
-        }
+        let partitions = persist::changed_partitions(&mut current.player, &mut staged.player);
         let delta = staged.take_delta_part();
         let delta: Value = serde_json::from_str(&format!("{{{delta}}}"))
             .map_err(|error| ShardError::internal(error.to_string()))?;

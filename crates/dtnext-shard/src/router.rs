@@ -127,6 +127,26 @@ impl ControlHandle {
     }
 }
 
+/// 管理面控制通道集合；封装 UID 到控制句柄的分片路由。
+#[derive(Clone)]
+pub struct ControlRouter {
+    handles: Vec<ControlHandle>,
+}
+
+impl ControlRouter {
+    pub fn len(&self) -> usize {
+        self.handles.len()
+    }
+
+    pub fn iter(&self) -> impl Iterator<Item = &ControlHandle> {
+        self.handles.iter()
+    }
+
+    pub fn handle_for(&self, uid: &str) -> &ControlHandle {
+        &self.handles[shard_id_for(uid, self.handles.len())]
+    }
+}
+
 /// 分片路由表（uid → 分片）。
 pub struct ShardRouter {
     handles: Vec<ShardHandle>,
@@ -413,7 +433,7 @@ impl ShardRouter {
 
     /// 按 uid 选分片。
     pub fn handle_for(&self, uid: &str) -> &ShardHandle {
-        &self.handles[shard_id_for(uid, self.shards)]
+        &self.handles[self.shard_id_for(uid)]
     }
 
     /// 只读广播查询使用，调用方负责以分片索引遍历。
@@ -421,12 +441,14 @@ impl ShardRouter {
         self.handles.get(index)
     }
 
-    /// 管理面用：每条分片一个控制句柄（克隆后可跨线程持有）。
-    pub fn control_handles(&self) -> Vec<ControlHandle> {
-        self.controls.clone()
+    /// 管理面使用的控制通道路由器，与玩家请求共享同一 UID 分片算法。
+    pub fn control_router(&self) -> ControlRouter {
+        ControlRouter {
+            handles: self.controls.clone(),
+        }
     }
 
-    /// 按 uid 选分片索引（管理面把玩家详情路由到对应分片用）。
+    /// 按 uid 选分片索引。
     pub fn shard_id_for(&self, uid: &str) -> usize {
         shard_id_for(uid, self.shards)
     }
