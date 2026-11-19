@@ -55,6 +55,7 @@ impl PlayerWorker {
         input_capacity: i64,
         formulas: &HashMap<String, ManufactFormula>,
     ) -> std::result::Result<ShardReply, RuleError> {
+        let timed = self.accrue_before_building_action(ts)?;
         let outcome = dtnext_rules::settle_manufacture(
             &mut self.player,
             formulas,
@@ -63,6 +64,9 @@ impl PlayerWorker {
             input_capacity,
             ts,
         )?;
+        if timed {
+            self.refresh_manufacture_action(formulas, room_slot_ids, ts)?;
+        }
         if let Some(pkg) = self.package.clone() {
             // 任务事件：制造站生产（ManufactureItem）。
             dtnext_rules::mission_on_manufacture_settle(
@@ -415,14 +419,37 @@ impl PlayerWorker {
         })
     }
 
-    fn accrue_before_trade(&mut self, trading: &TradingConstants, ts: i64) -> Result<(), RuleError> {
+    fn accrue_before_building_action(&mut self, ts: i64) -> Result<bool, RuleError> {
         let package = self.package.as_deref();
-        if package.is_some() && dtnext_rules::accrue::building_clock(&mut self.player).is_some() {
-            dtnext_rules::accrue::accrue_building_outputs_to(&mut self.player, package, ts)
-        } else {
-            dtnext_rules::accrue_trading_with_package(&mut self.player, trading, package, ts)
-                .map(|_| ())
+        let timed = package.is_some() && dtnext_rules::accrue::building_clock(&mut self.player).is_some();
+        if timed {
+            dtnext_rules::accrue::accrue_building_outputs_to(&mut self.player, package, ts)?;
         }
+        Ok(timed)
+    }
+
+    fn accrue_before_trade(&mut self, trading: &TradingConstants, ts: i64) -> Result<(), RuleError> {
+        if !self.accrue_before_building_action(ts)? {
+            dtnext_rules::accrue_trading_with_package(&mut self.player, trading, self.package.as_deref(), ts)?;
+        }
+        Ok(())
+    }
+
+    fn refresh_manufacture_action(
+        &mut self,
+        formulas: &HashMap<String, ManufactFormula>,
+        slots: &[String],
+        now: i64,
+    ) -> Result<(), RuleError> {
+        dtnext_rules::recompute_char_scales_at(&mut self.player, self.package.as_deref(), now)?;
+        for slot in slots {
+            if let Some((next, _)) = crate::building::tick_manufacture(&mut self.player, formulas, slot, now)
+                .map_err(|error| RuleError::internal(error.to_string()))?
+            {
+                self.player.set_i64(&["building", "rooms", "MANUFACTURE", slot, "completeWorkTime"], next)?;
+            }
+        }
+        Ok(())
     }
 
     /// 模块 #2：/building/settleSale —— 结算每个房间的全部库存订单，响应 {playerDataDelta}。
@@ -893,15 +920,17 @@ impl PlayerWorker {
         input_capacity: i64,
         ts: i64,
     ) -> std::result::Result<ShardReply, RuleError> {
-        let outcome = dtnext_rules::change_manufacture_solution(
-            &mut self.player,
-            formulas,
-            room_slot_id,
-            target_formula_id,
-            solution_count,
-            input_capacity,
-            ts,
+        let package = self.package.as_deref();
+        let outcome = dtnext_rules::construction::apply_timed_change(
+            &mut self.player, package, ts,
+            |state| dtnext_rules::change_manufacture_solution(
+                state, formulas, room_slot_id, target_formula_id, solution_count, input_capacity, ts,
+            ),
+            |outcome| outcome.accepted,
         )?;
+        if outcome.accepted && dtnext_rules::accrue::building_clock(&mut self.player).is_some() {
+            self.refresh_manufacture_action(formulas, &[room_slot_id.to_owned()], ts)?;
+        }
         tracing::info!(
             room = room_slot_id,
             target = target_formula_id,
@@ -1411,24 +1440,14 @@ impl PlayerWorker {
         now: i64,
         slot_id: &str,
         cost: Option<i64>,
-        formula: Option<&ManufactFormula>,
+        formulas: &HashMap<String, ManufactFormula>,
         reduce_time_unit: i64,
     ) -> ShardResult {
-        let outcome = match formula {
-            Some(formula) => dtnext_rules::accelerate_solution_with(
-                &mut self.player,
-                formula,
-                slot_id,
-                cost,
-                reduce_time_unit,
-                now,
-            ),
-            None => Ok(dtnext_rules::AccelerateSolutionOutcome {
-                slot_id: slot_id.to_string(),
-                ..dtnext_rules::AccelerateSolutionOutcome::default()
-            }),
+        let timed = self.accrue_before_building_action(now)?;
+        let outcome = dtnext_rules::accelerate_solution(&mut self.player, formulas, slot_id, cost, reduce_time_unit, now)?;
+        if timed && outcome.applied {
+            self.refresh_manufacture_action(formulas, &[slot_id.to_owned()], now)?;
         }
-        .map_err(ShardError::from)?;
         tracing::info!(
             slot = outcome.slot_id,
             applied = outcome.applied,

@@ -269,7 +269,7 @@ fn refresh_events(
 ///
 /// 返回 `None` 表示该槽位不适用新逻辑（非运行中/配方未知），调用方退回旧的前移行为；
 /// 返回 `Some((next_cwt, changed))`，即使倒计时未改也必须计入下一事件候选。
-fn tick_manufacture(
+pub(super) fn tick_manufacture(
     player: &mut PlayerState,
     formulas: &HashMap<String, ManufactFormula>,
     slot_id: &str,
