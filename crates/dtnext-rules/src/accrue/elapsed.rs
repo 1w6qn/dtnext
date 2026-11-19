@@ -65,6 +65,9 @@ pub fn advance_building(
         crate::accrue_trading_with_package(state, trading, package, next)?;
         accrue_training(state, next)?;
         crate::accrue_meeting(state, package, clue, next)?;
+        if let Some(package) = package {
+            super::hire::advance_hire(state, package, next)?;
+        }
         advance_labor(state, constants, next)?;
         accrue_char_ap(state, next)?;
         accrue_warmup(state, next)?;

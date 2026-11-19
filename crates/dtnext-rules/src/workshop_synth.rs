@@ -45,7 +45,9 @@ use dtnext_data::{record::Record, Package};
 use dtnext_state::PlayerState;
 
 use crate::construction::ITEM_TYPE_GOLD;
-use crate::mood::{active_buffs, buff_group_key, parse_percent_values, MAX_AP, MOOD_AP_PER_POINT};
+use crate::mood::{
+    active_buffs_with_slot_selection, buff_group_key, parse_percent_values, MAX_AP, MOOD_AP_PER_POINT,
+};
 use crate::workshop::to_buff_type;
 use crate::{ActiveBuff, RuleError};
 
@@ -1127,9 +1129,15 @@ pub fn plan_workshop_synthesis(
     }
     let can_bonus = matches!(&workshop_char, Some((_, _, _, _, ap)) if *ap > 0);
     let buffs = match (&workshop_char, can_bonus) {
-        (Some((_, char_id, level, phase, _)), true) => {
-            active_buffs(package, char_id, *level, *phase, WORKSHOP_ROOM, false)
-        }
+        (Some((_, char_id, level, phase, _)), true) => active_buffs_with_slot_selection(
+            package,
+            char_id,
+            *level,
+            *phase,
+            WORKSHOP_ROOM,
+            false,
+            crate::accrue::building_clock(state).is_some(),
+        ),
         _ => Vec::new(),
     };
     // 概率上下文（宿舍心情/资源点）同时服务于成本侧「宿舍内每有 N 名」门槛，所以提前算一次。

@@ -193,19 +193,19 @@ fn replay_gacha_record(
             apply(&mut prepared, package, record.ts, slot, Some(&outcome)).map(|_| ())
         }
         OP_RECRUIT_REFRESH_TAGS => {
-            let apply = if v2 {
-                dtnext_rules::refresh_normal_tags
+            let stock = Some(payload.get("stock").and_then(serde_json::Value::as_i64));
+            if v2 && payload.get("hireElapsed").and_then(serde_json::Value::as_bool) == Some(true) {
+                dtnext_rules::recruit::refresh_normal_tags_at(
+                    &mut prepared, package, slot, Some(&tags), stock, record.ts,
+                ).map(|_| ())
             } else {
-                dtnext_rules::recruit::refresh_normal_tags_legacy
-            };
-            apply(
-                &mut prepared,
-                package,
-                slot,
-                Some(&tags),
-                Some(payload.get("stock").and_then(serde_json::Value::as_i64)),
-            )
-            .map(|_| ())
+                let apply = if v2 {
+                    dtnext_rules::refresh_normal_tags
+                } else {
+                    dtnext_rules::recruit::refresh_normal_tags_legacy
+                };
+                apply(&mut prepared, package, slot, Some(&tags), stock).map(|_| ())
+            }
         }
         OP_GACHA_ADVANCED => {
             if version == 3 {

@@ -511,7 +511,7 @@ pub fn sum_by_group_max(entries: &[DormBuffEntry]) -> f64 {
     best.values().sum()
 }
 
-/// 干员在指定房间类型下激活的技能行（门槛 + 房间类型过滤）。
+/// 无状态工具入口，保留旧规则：返回指定房间类型下所有已解锁技能行。
 pub fn active_buffs(
     package: &Package,
     char_id: &str,
@@ -519,6 +519,27 @@ pub fn active_buffs(
     evolve_phase: i64,
     room_type: &str,
     dispersed: bool,
+) -> Vec<ActiveBuff> {
+    active_buffs_with_slot_selection(
+        package,
+        char_id,
+        level,
+        evolve_phase,
+        room_type,
+        dispersed,
+        false,
+    )
+}
+
+/// `highest_per_slot` 仅在基建时钟已启用时为真；无时钟的旧 WAL 保留原选档。
+pub(crate) fn active_buffs_with_slot_selection(
+    package: &Package,
+    char_id: &str,
+    level: i64,
+    evolve_phase: i64,
+    room_type: &str,
+    dispersed: bool,
+    highest_per_slot: bool,
 ) -> Vec<ActiveBuff> {
     let mut out = Vec::new();
     if dispersed {
@@ -530,49 +551,57 @@ pub fn active_buffs(
     let Some(slots) = rec.list("BuffChar") else {
         return out;
     };
+    let load_buff = |(buff_id, (cond_phase, cond_level)): (&str, (i64, i64))| {
+        let buff = package.record(BUILDING_TABLE, BUFFS_CONTAINER, buff_id)?;
+        let buff_room = buff_room_type(&buff);
+        if buff_room.is_some_and(|flags| !room_type_matches(flags, room_type)) {
+            return None;
+        }
+        let mut targets = Vec::new();
+        if let Some(list) = buff.list("Targets") {
+            for k in 0..list.len() {
+                if let Some(target) = list.str(k) {
+                    targets.push(target.to_string());
+                }
+            }
+        }
+        Some(ActiveBuff {
+            buff_id: buff_id.to_string(),
+            description: buff.str("Description").unwrap_or_default().to_string(),
+            room_type: buff_room,
+            cond_level,
+            cond_phase,
+            targets,
+        })
+    };
     for i in 0..slots.len() {
         let Some(slot) = slots.table(i) else { continue };
         let Some(data) = slot.list("BuffData") else {
             continue;
         };
-        for j in 0..data.len() {
-            let Some(item) = data.table(j) else { continue };
-            let Some(buff_id) = item.str("BuffId") else {
-                continue;
-            };
+        let rows = (0..data.len()).filter_map(|j| {
+            let item = data.table(j)?;
+            let buff_id = item.str("BuffId")?;
             let cond = item.table("Cond");
             let (cond_level, cond_phase) = match cond {
                 Some(c) => (c.i64("Level").unwrap_or(0), c.i64("Phase").unwrap_or(0)),
                 None => (0, 0),
             };
-            if level < cond_level || evolve_phase < cond_phase {
-                continue;
-            }
-            let Some(buff) = package.record(BUILDING_TABLE, BUFFS_CONTAINER, buff_id) else {
-                continue;
-            };
-            let buff_room = buff_room_type(&buff);
-            if let Some(flags) = buff_room {
-                if !room_type_matches(flags, room_type) {
-                    continue;
-                }
-            }
-            let mut targets = Vec::new();
-            if let Some(list) = buff.list("Targets") {
-                for k in 0..list.len() {
-                    if let Some(target) = list.str(k) {
-                        targets.push(target.to_string());
-                    }
-                }
-            }
-            out.push(ActiveBuff {
-                buff_id: buff_id.to_string(),
-                description: buff.str("Description").unwrap_or_default().to_string(),
-                room_type: buff_room,
-                cond_level,
-                cond_phase,
-                targets,
-            });
+            Some((buff_id, (cond_phase, cond_level)))
+        });
+        if highest_per_slot {
+            // 按精英阶段、等级比较；同门槛取后项。房间过滤只作用于选中档。
+            let selected = rows
+                .filter(|&(_, condition)| condition <= (evolve_phase, level))
+                .max_by_key(|&(_, condition)| condition);
+            out.extend(selected.and_then(&load_buff));
+        } else {
+            out.extend(
+                rows.filter(|&(_, (cond_phase, cond_level))| {
+                    evolve_phase >= cond_phase && level >= cond_level
+                })
+                .filter_map(&load_buff),
+            );
         }
     }
     out
@@ -811,6 +840,7 @@ pub fn recompute_char_scales_at(
     let mut facts: HashMap<i64, (i64, i64, bool)> = HashMap::new();
     let mut char_ids: HashMap<i64, String> = HashMap::new();
     let mut active: HashMap<i64, Vec<ActiveBuff>> = HashMap::new();
+    let highest_per_slot = crate::accrue::building_clock(state).is_some();
     let mut insts: Vec<i64> = assigned.keys().copied().collect();
     insts.sort_unstable();
     for inst in insts {
@@ -832,7 +862,15 @@ pub fn recompute_char_scales_at(
         let dispersed = ap <= 0 && room_type != "DORMITORY";
         active.insert(
             inst,
-            active_buffs(package, &char_id, level, phase, &room_type, dispersed),
+            active_buffs_with_slot_selection(
+                package,
+                &char_id,
+                level,
+                phase,
+                &room_type,
+                dispersed,
+                highest_per_slot,
+            ),
         );
         facts.insert(inst, (level, phase, dispersed));
         char_ids.insert(inst, char_id);
@@ -1222,8 +1260,11 @@ pub fn recompute_char_scales_at(
             .as_ref()
             .map(|(_, projection)| projection),
     )?;
-    if crate::accrue::building_clock(state).is_some() {
+    if highest_per_slot {
         crate::accrue::project_labor_speed(state)?;
+        if now > 0 {
+            crate::accrue::refresh_hire_timeline(state, package, now)?;
+        }
     }
     // 训练 speed 是独立叶子，随房间 speed（含中枢训练加成）变化时同步刷新。
     crate::specialization::refresh_training_speeds(state, now)?;
@@ -2027,6 +2068,7 @@ pub fn apply_room_ap_cost_projection(
 ) -> Result<usize, RuleError> {
     let slots = cost_room_slots(state);
     let mut active: HashMap<i64, Vec<ActiveBuff>> = HashMap::new();
+    let highest_per_slot = crate::accrue::building_clock(state).is_some();
     for (_, room_type, members) in slots.iter() {
         for inst in members.iter().copied() {
             if active.contains_key(&inst) {
@@ -2045,7 +2087,15 @@ pub fn apply_room_ap_cost_projection(
             let ap = state
                 .get_i64(&["building", "chars", key.as_str(), "ap"])
                 .unwrap_or(MAX_AP);
-            let buffs = active_buffs(package, &char_id, level, phase, room_type, ap <= 0);
+            let buffs = active_buffs_with_slot_selection(
+                package,
+                &char_id,
+                level,
+                phase,
+                room_type,
+                ap <= 0,
+                highest_per_slot,
+            );
             active.insert(inst, buffs);
         }
     }
@@ -2101,6 +2151,7 @@ pub fn recompute_control_projection(
     let mut facts: Vec<(i64, String)> = Vec::new();
     let mut active: HashMap<i64, Vec<ActiveBuff>> = HashMap::new();
     let mut dorm_best: HashMap<String, f64> = HashMap::new();
+    let highest_per_slot = crate::accrue::building_clock(state).is_some();
     for inst in members {
         let key = inst.to_string();
         let Some(char_id) = state.get_str(&["troop", "chars", key.as_str(), "charId"]) else {
@@ -2115,7 +2166,15 @@ pub fn recompute_control_projection(
         let ap = state
             .get_i64(&["building", "chars", key.as_str(), "ap"])
             .unwrap_or(MAX_AP);
-        let buffs = active_buffs(package, &char_id, level, phase, "CONTROL", ap <= 0);
+        let buffs = active_buffs_with_slot_selection(
+            package,
+            &char_id,
+            level,
+            phase,
+            "CONTROL",
+            ap <= 0,
+            highest_per_slot,
+        );
         for buff in &buffs {
             if let Some(points) = parse_control_dorm_points(&buff.description) {
                 let group = buff_group_key(&buff.buff_id).to_string();
@@ -2171,6 +2230,7 @@ pub fn apply_dorm_mood_exchange(
     if ids.len() < 2 {
         return Ok(0);
     }
+    let highest_per_slot = crate::accrue::building_clock(state).is_some();
     let mut swaps = 0usize;
     for i in 1..ids.len() {
         let inst = ids[i];
@@ -2190,7 +2250,15 @@ pub fn apply_dorm_mood_exchange(
             .get_i64(&["troop", "chars", key.as_str(), "evolvePhase"])
             .unwrap_or(0);
         // 宿舍是休息语境：涣散干员也保留技能。
-        let active = active_buffs(package, &char_id, level, phase, "DORMITORY", false);
+        let active = active_buffs_with_slot_selection(
+            package,
+            &char_id,
+            level,
+            phase,
+            "DORMITORY",
+            false,
+            highest_per_slot,
+        );
         if !active
             .iter()
             .any(|buff| buff.buff_id.starts_with("dorm_exchangeAp"))

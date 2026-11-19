@@ -591,6 +591,7 @@ fn trade_order_traits(
     else {
         return TradeOrderTraits::default();
     };
+    let highest_per_slot = crate::accrue::building_clock(state).is_some();
     let mut traits = TradeOrderTraits::default();
     let mut pepe = false;
     let mut closure = false;
@@ -615,7 +616,15 @@ fn trade_order_traits(
         let warmup_sec = state
             .get_i64(&["building", "chars", &key, "warmupSec"])
             .unwrap_or(0);
-        let buffs = crate::mood::active_buffs(package, &char_id, level, phase, "TRADING", ap <= 0);
+        let buffs = crate::mood::active_buffs_with_slot_selection(
+            package,
+            &char_id,
+            level,
+            phase,
+            "TRADING",
+            ap <= 0,
+            highest_per_slot,
+        );
         let mut warmup_alpha = false;
         let mut warmup_beta = false;
         for buff in buffs {

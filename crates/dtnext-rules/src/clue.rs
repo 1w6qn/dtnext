@@ -25,7 +25,7 @@ use dtnext_state::PlayerState;
 use serde_json::{json, Value};
 
 use crate::ext::{ext_get_i64, ext_set_i64};
-use crate::mood::active_buffs;
+use crate::mood::active_buffs_with_slot_selection;
 use crate::workshop_synth::load_char_names;
 use crate::RuleError;
 
@@ -473,6 +473,7 @@ fn hire_clue_bonus(state: &mut PlayerState, package: &Package, extra_recruit_slo
     let Some(slot_keys) = state.object_keys(&["building", "roomSlots"]) else {
         return 0.0;
     };
+    let highest_per_slot = crate::accrue::building_clock(state).is_some();
     let mut best: std::collections::BTreeMap<String, f64> = std::collections::BTreeMap::new();
     for slot_id in slot_keys {
         if state
@@ -504,7 +505,15 @@ fn hire_clue_bonus(state: &mut PlayerState, package: &Package, extra_recruit_slo
             let ap = state
                 .get_i64(&["building", "chars", key.as_str(), "ap"])
                 .unwrap_or(1);
-            for buff in active_buffs(package, &char_id, char_level, phase, "HIRE", ap <= 0) {
+            for buff in active_buffs_with_slot_selection(
+                package,
+                &char_id,
+                char_level,
+                phase,
+                "HIRE",
+                ap <= 0,
+                highest_per_slot,
+            ) {
                 let description = buff.description.as_str();
                 if !description.contains("线索搜集速度") || !description.contains("每个招募位")
                 {
@@ -764,7 +773,15 @@ fn meeting_speed_at(
             .unwrap_or(1);
         let dispersed = ap <= 0;
         deficit += char_clue_bonus(char_rarity_index(package, &char_id), phase, dispersed);
-        let buffs = active_buffs(package, &char_id, char_level, phase, "MEETING", dispersed);
+        let buffs = active_buffs_with_slot_selection(
+            package,
+            &char_id,
+            char_level,
+            phase,
+            "MEETING",
+            dispersed,
+            elapsed_clock_active,
+        );
         skill_bonus += skill_speed_bonus(
             &buffs,
             count,

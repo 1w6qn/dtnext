@@ -2473,13 +2473,14 @@ impl ShardWorker {
                 .ok_or_else(|| ShardError::internal("内容包未加载，无法处理招募请求"))?;
             let outcome = {
                 let player = &mut *staged;
-                dtnext_rules::refresh_normal_tags(&mut player.player, &package, slot_id, None, None)
+                dtnext_rules::recruit::refresh_normal_tags_at(&mut player.player, &package, slot_id, None, None, now)
                     .map_err(ShardError::from)?
             };
             let payload = serde_json::to_vec(&serde_json::json!({
                 "slotId": slot_id,
                 "tags": outcome.tags,
                 "stock": outcome.stock,
+                "hireElapsed": true,
             }))
             .unwrap_or_default();
             *wal_payload = Some(
