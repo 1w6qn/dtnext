@@ -55,7 +55,9 @@
 //!   参考实现用房间局部池，本端按全局池实现并记录偏离。
 //! - `dorm_hireToRecAll`：固定恢复值 + 每个额外招募位（不含初始位，数量 = 办公室等级）额外恢复；
 //!   与办公室等级联动，随换班/建造重算。
-//! - 尚未实现：`&tag` 的逐目标阵营加成、阈值类条件技能（若/小于/指定干员入驻）与中枢 `&up`/`&faction2`/`aegir` 特例。
+//! - 宿舍 `&tag` 按目标的 TeamId 或术语名单求值，启用基建时钟后生效。全员技能的额外量
+//!   只进目标的 changeScale；单体技能按已选目标求值，并使用现有 `single` 投影。
+//! - 尚未实现：阈值类条件技能（若/小于/指定干员入驻）与中枢 `&up`/`&faction2`/`aegir` 特例。
 //!   中枢 `hire.spUp{base,up}` 与
 //!   `sSpeed`/`roomSpeed` 子字段**不做**：客户端反编译树
 //!   全树搜索 spUp/roomSpeed/speedUp 零命中（客户端不消费），无权威口径可对拍。
@@ -509,6 +511,59 @@ pub fn sum_by_group_max(entries: &[DormBuffEntry]) -> f64 {
         best.insert(entry.group.as_str(), value);
     }
     best.values().sum()
+}
+
+const DORM_ALL_TEAM_GROUP: &str = "dorm_rec_all&tag";
+const DORM_SINGLE_TEAM_GROUP: &str = "dorm_rec_single&tag";
+
+struct DormTeamRate {
+    laios: bool,
+    named_members: Vec<String>,
+    boosted: f64,
+}
+
+impl DormTeamRate {
+    fn parse(description: &str, package: &Package) -> Option<Self> {
+        let values = parse_vup_values(description);
+        let boosted = *values.first()? + *values.get(1)?;
+        let mut laios = false;
+        let mut named_members = Vec::new();
+        for term in description
+            .split("<$")
+            .skip(1)
+            .filter_map(|tail| tail.split_once('>').map(|(term, _)| term))
+        {
+            match term {
+                "cc.tag.dungeon" => laios = true,
+                // 狩猎小队跨 TeamId，不能把行动组或预备组全员算进去。
+                "cc.tag.mh" | "cc.tag.mh2" => {
+                    named_members.extend(crate::room_speed::term_member_names(package, term));
+                }
+                _ => {}
+            }
+        }
+        (laios || !named_members.is_empty()).then_some(Self {
+            laios,
+            named_members,
+            boosted,
+        })
+    }
+
+    fn max_for(rates: &[Self], package: &Package, char_id: &str) -> Option<f64> {
+        let character = package.record("character_table", "Characters", char_id)?;
+        let laios = character
+            .str("TeamId")
+            .is_some_and(|team| team.eq_ignore_ascii_case("laios"));
+        let name = character.str("Name");
+        rates
+            .iter()
+            .filter(|rate| {
+                (rate.laios && laios)
+                    || name.is_some_and(|name| rate.named_members.iter().any(|member| member == name))
+            })
+            .map(|rate| rate.boosted)
+            .reduce(f64::max)
+    }
 }
 
 /// 无状态工具入口，保留旧规则：返回指定房间类型下所有已解锁技能行。
@@ -966,6 +1021,8 @@ pub fn recompute_char_scales_at(
         }
         let mut all_entries: Vec<DormBuffEntry> = Vec::new();
         let mut single_entries: Vec<DormBuffEntry> = Vec::new();
+        let mut all_team_rates = Vec::new();
+        let mut single_team_rates = Vec::new();
         let mut shared_entries: Vec<DormBuffEntry> = Vec::new();
         let mut self_of: HashMap<i64, f64> = HashMap::new();
         let mut exclude_other: HashSet<i64> = HashSet::new();
@@ -994,6 +1051,19 @@ pub fn recompute_char_scales_at(
             if !split.single.is_empty() {
                 single_entries.extend(split.single);
                 single_owners.push(inst);
+            }
+            // 没有基建时钟的旧 WAL 仍只消费描述里的第一个数值。
+            if highest_per_slot {
+                for buff in buffs {
+                    let rates = match buff_group_key(&buff.buff_id) {
+                        DORM_ALL_TEAM_GROUP => &mut all_team_rates,
+                        DORM_SINGLE_TEAM_GROUP => &mut single_team_rates,
+                        _ => continue,
+                    };
+                    if let Some(rate) = DormTeamRate::parse(&buff.description, package) {
+                        rates.push(rate);
+                    }
+                }
             }
             let self_sum = sum_by_group_max(&split.self_only);
             if self_sum != 0.0 {
@@ -1032,6 +1102,21 @@ pub fn recompute_char_scales_at(
             .copied()
             .filter(|value| *value > f64::MIN)
             .sum();
+        let mut team_bonus_of = HashMap::new();
+        if let Some(&base) = best_by_group
+            .get(DORM_ALL_TEAM_GROUP)
+            .filter(|_| !all_team_rates.is_empty())
+        {
+            for inst in &info.members {
+                let boosted = char_ids
+                    .get(inst)
+                    .and_then(|id| DormTeamRate::max_for(&all_team_rates, package, id));
+                if let Some(boosted) = boosted.filter(|&boosted| boosted > base) {
+                    // 房间已计入同族基础档，只给目标补足到它的最高档。
+                    team_bonus_of.insert(*inst, boosted - base);
+                }
+            }
+        }
         // 资源点消费型恢复：同房间取最高后并入房间级加成（进 changeScale，也进投影 all）。
         let mut point_extra = 0.0_f64;
         for inst in info.members.iter().copied() {
@@ -1045,7 +1130,6 @@ pub fn recompute_char_scales_at(
             }
         }
         let all_bonus = all_bonus + point_extra;
-        let single_bonus = sum_by_group_max(&single_entries);
         let shared_total = sum_by_group_max(&shared_entries);
         let mut single_target = None;
         let mut lowest_ap = i64::MAX;
@@ -1058,6 +1142,17 @@ pub fn recompute_char_scales_at(
                 single_target = Some(inst);
             }
         }
+        if let Some(boosted) = single_target
+            .filter(|_| !single_team_rates.is_empty())
+            .and_then(|inst| char_ids.get(&inst))
+            .and_then(|id| DormTeamRate::max_for(&single_team_rates, package, id))
+        {
+            single_entries.push(DormBuffEntry {
+                group: DORM_SINGLE_TEAM_GROUP.to_string(),
+                value: boosted,
+            });
+        }
+        let single_bonus = sum_by_group_max(&single_entries);
         let unfull = unfull_count;
         let shared_per = if unfull > 0.0 {
             shared_total / unfull
@@ -1068,6 +1163,7 @@ pub fn recompute_char_scales_at(
             slot_id.clone(),
             DormInfo {
                 all_bonus,
+                team_bonus_of,
                 single_bonus,
                 single_target,
                 shared_per,
@@ -1121,6 +1217,9 @@ pub fn recompute_char_scales_at(
                                 + dorm_global;
                             if let Some(dorm) = dorm_info.get(slot_id) {
                                 points += dorm.all_bonus;
+                                if let Some(&extra) = dorm.team_bonus_of.get(&inst) {
+                                    points += extra;
+                                }
                                 points += dorm.self_of.get(&inst).copied().unwrap_or(0.0);
                                 if dorm.single_target == Some(inst) {
                                     points += dorm.single_bonus;
@@ -1312,6 +1411,7 @@ pub fn points_to_scale(points: f64) -> i64 {
 #[derive(Debug, Clone, Default)]
 struct DormInfo {
     all_bonus: f64,
+    team_bonus_of: HashMap<i64, f64>,
     single_bonus: f64,
     single_target: Option<i64>,
     shared_per: f64,

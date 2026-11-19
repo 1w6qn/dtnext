@@ -70,9 +70,9 @@ pub fn advance_building(
         }
         advance_labor(state, constants, next)?;
         accrue_char_ap(state, next)?;
+        ext_set_i64(state, CLOCK, next)?;
         accrue_warmup(state, next)?;
         crate::meeting_board::accrue_info_share(state, package, next)?;
-        ext_set_i64(state, CLOCK, next)?;
         if let Some(package) = package {
             crate::recompute_char_scales_at(state, Some(package), next)?;
         }

@@ -1126,7 +1126,7 @@ fn trade_limit_speed_value(buff_id: &str, description: &str, limit: i64) -> Opti
 }
 
 /// 暖机曲线：首小时基础值，此后每小时递增，最终封顶。
-fn ramp_speed_value(description: &str, warmup_sec: i64) -> Option<f64> {
+pub(crate) fn ramp_speed_value(description: &str, warmup_sec: i64) -> Option<f64> {
     if description.contains("单次工作时长达到") {
         let threshold = number_after(description, "达到")?.max(0) * 3600;
         if warmup_sec < threshold {

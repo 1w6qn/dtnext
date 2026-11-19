@@ -347,7 +347,11 @@ pub fn start_info_share_session(
     now: i64,
 ) -> Result<(), RuleError> {
     let constants = crate::clue::load_clue_constants(package);
-    crate::clue::accrue_meeting(state, Some(package), &constants, now)?;
+    if crate::accrue::building_clock(state).is_some() {
+        crate::accrue::accrue_building_outputs_to(state, Some(package), now)?;
+    } else {
+        crate::clue::accrue_meeting(state, Some(package), &constants, now)?;
+    }
     accrue_info_share(state, Some(package), now)?;
     let slot = meeting_slot(state).ok_or_else(|| RuleError::bad_request("会客室不存在"))?;
     let room = state
@@ -435,9 +439,13 @@ pub fn claim_info_share_reward(
     now: i64,
     expected_share: i64,
 ) -> Result<bool, RuleError> {
-    let constants = crate::clue::load_clue_constants(package);
-    crate::clue::accrue_meeting(state, Some(package), &constants, now)?;
-    crate::accrue::accrue_char_ap(state, now)?;
+    if crate::accrue::building_clock(state).is_some() {
+        crate::accrue::accrue_building_outputs_to(state, Some(package), now)?;
+    } else {
+        let constants = crate::clue::load_clue_constants(package);
+        crate::clue::accrue_meeting(state, Some(package), &constants, now)?;
+        crate::accrue::accrue_char_ap(state, now)?;
+    }
     accrue_info_share(state, Some(package), now)?;
     let Some(slot) = meeting_slot(state) else { return Ok(false); };
     let deadline = state.get_i64(&["building", "rooms", "MEETING", &slot, "infoShare", "ts"]).unwrap_or(0);
