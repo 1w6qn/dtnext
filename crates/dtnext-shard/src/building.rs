@@ -106,12 +106,16 @@ pub(super) fn tick_elapsed(
     let activate_trade_init = version >= crate::persist::BUILDING_ELAPSED_TRADE_INIT
         && package.is_some()
         && !dtnext_rules::trading::trade_init_enabled(player);
+    let activate_training = version >= crate::persist::BUILDING_ELAPSED_TRAIN_ASSIST
+        && package.is_some()
+        && !dtnext_rules::specialization::training_assist_enabled(player);
     if !activate_recycle
         && !activate_clue
         && !activate_warehouse
         && !activate_trade
         && !activate_dorm
         && !activate_trade_init
+        && !activate_training
         && clock.is_some_and(|last| last >= ts)
     {
         return Ok(false);
@@ -141,7 +145,14 @@ pub(super) fn tick_elapsed(
     if activate_trade_init {
         dtnext_rules::trading::enable_trade_init(player, ts)?;
     }
-    if activate_dorm || activate_trade_init || (activate_recycle && clock == Some(ts)) {
+    if activate_training {
+        dtnext_rules::specialization::enable_training_assist(player, ts)?;
+    }
+    if activate_dorm
+        || activate_trade_init
+        || activate_training
+        || (activate_recycle && clock == Some(ts))
+    {
         dtnext_rules::recompute_char_scales_at(player, package, ts)?;
     }
     let favor_after = crate::building_report::assist_report_favor_snapshot(player);

@@ -53,7 +53,7 @@ pub enum AssignReject {
     UnknownRoomSlot,
     /// 进驻人数超过房间等级上限。
     OverCapacity { assigned: i64, capacity: i64 },
-    /// 干员正在训练，不能派到非训练室。
+    /// 干员已有在训或待领取的计划，不能移出该训练位。
     TrainingLocked { inst_id: i64 },
 }
 
@@ -117,19 +117,20 @@ pub fn assign_char(
         }
     }
 
-    // 训练锁：正在训练的干员不能派到非训练室。
-    if room_id != TRAINING_ROOM {
-        if let Some(inst_id) = training_lock_conflict(state, char_inst_ids) {
-            tracing::warn!(
-                slot = room_slot_id,
-                inst_id,
-                "assignChar: char is training, rejected"
-            );
-            return Ok(AssignOutcome {
-                changed: false,
-                reject: Some(AssignReject::TrainingLocked { inst_id }),
-            });
-        }
+    let tracked = crate::specialization::training_assist_enabled(state);
+    let conflict = if tracked {
+        tracked_training_conflict(state, room_slot_id, char_inst_ids)
+    } else if room_id != TRAINING_ROOM {
+        training_lock_conflict(state, char_inst_ids)
+    } else {
+        None
+    };
+    if let Some(inst_id) = conflict {
+        tracing::warn!(slot = room_slot_id, inst_id, "assignChar: char is training, rejected");
+        return Ok(AssignOutcome {
+            changed: false,
+            reject: Some(AssignReject::TrainingLocked { inst_id }),
+        });
     }
 
     let wanted: HashSet<i64> = char_inst_ids.iter().copied().filter(|id| *id > 0).collect();
@@ -153,7 +154,7 @@ pub fn assign_char(
                         .any(|id| wanted.contains(&id))
                 })
     });
-    if target_same && !moved_from_other && room_id != TRAINING_ROOM {
+    if target_same && !moved_from_other && (tracked || room_id != TRAINING_ROOM) {
         return Ok(AssignOutcome::default());
     }
 
@@ -203,7 +204,7 @@ pub fn assign_char(
     }
 
     // 训练室：同步 trainer/trainee 结构（客户端据 state 渲染训练进度）。
-    if room_id == TRAINING_ROOM && char_inst_ids.len() >= 2 {
+    if !tracked && room_id == TRAINING_ROOM && char_inst_ids.len() >= 2 {
         changed |= sync_training_room(state, room_slot_id, char_inst_ids[0], char_inst_ids[1])?;
     }
 
@@ -239,6 +240,31 @@ fn training_lock_conflict(state: &mut PlayerState, char_inst_ids: &[i64]) -> Opt
         }
     }
     None
+}
+
+fn locked_trainees(state: &mut PlayerState) -> Vec<(String, i64)> {
+    state
+        .get(&["building", "rooms", TRAINING_ROOMS_FIELD])
+        .and_then(|rooms| rooms.as_object().cloned())
+        .into_iter()
+        .flatten()
+        .filter_map(|(slot, room)| {
+            let trainee = &room["trainee"];
+            let inst = trainee["charInstId"].as_i64().filter(|id| *id > 0)?;
+            matches!(trainee["state"].as_i64(), Some(1 | 2)).then_some((slot, inst))
+        })
+        .collect()
+}
+
+fn tracked_training_conflict(state: &mut PlayerState, slot: &str, ids: &[i64]) -> Option<i64> {
+    locked_trainees(state).into_iter().find_map(|(training_slot, inst)| {
+        let conflict = if training_slot == slot {
+            ids.get(1).copied() != Some(inst) || ids.first().copied() == Some(inst)
+        } else {
+            ids.contains(&inst)
+        };
+        conflict.then_some(inst)
+    })
 }
 
 /// 把拥有所有权的路径段转成借用切片（set_value 只接受 &[&str]）。
@@ -381,7 +407,11 @@ pub fn batch_change_work_char(
         auto: room_slot_id.is_none(),
         ..BatchOutcome::default()
     };
+    let tracked = crate::specialization::training_assist_enabled(state);
     for (sid, target) in targets {
+        if tracked && tracked_training_conflict(state, &sid, &target).is_some() {
+            continue;
+        }
         // 记录处理前的排班（用于统计变化干员数）。
         let before: Vec<serde_json::Value> = state
             .get(&["building", "roomSlots", sid.as_str(), "charInstIds"])
@@ -604,10 +634,19 @@ pub fn batch_rest_char(
 ) -> Result<RestOutcome, RuleError> {
     crate::accrue::accrue_building_outputs_to(state, package, now)?;
     let mut outcome = RestOutcome::default();
+    let locked: HashSet<i64> = if crate::specialization::training_assist_enabled(state) {
+        locked_trainees(state).into_iter().map(|(_, inst)| inst).collect()
+    } else {
+        HashSet::new()
+    };
 
     // 1) 显式列表：把这些人从所有房间清成 -1。
     if let Some(list) = char_inst_ids {
-        let wanted: HashSet<i64> = list.iter().copied().filter(|id| *id > 0).collect();
+        let wanted: HashSet<i64> = list
+            .iter()
+            .copied()
+            .filter(|id| *id > 0 && !locked.contains(id))
+            .collect();
         if !wanted.is_empty() {
             let mut keys: Vec<String> = room_slots(state).keys().cloned().collect();
             keys.sort();
@@ -662,7 +701,7 @@ pub fn batch_rest_char(
         .iter()
         .filter_map(|(key, entry)| {
             let inst_id: i64 = key.parse().ok()?;
-            if occupied.contains(&inst_id) {
+            if occupied.contains(&inst_id) || locked.contains(&inst_id) {
                 return None;
             }
             let ap = entry.get("ap").and_then(Value::as_i64).unwrap_or(0);
@@ -831,6 +870,11 @@ pub fn use_one_preset_queue(
         );
         return Ok(UsePresetOutcome::default());
     };
+    if crate::specialization::training_assist_enabled(state)
+        && tracked_training_conflict(state, room_slot_id, &group).is_some()
+    {
+        return Ok(UsePresetOutcome::default());
+    }
     let wanted: HashSet<i64> = group.iter().copied().filter(|id| *id > 0).collect();
     // 先按旧速度结算，再应用预设队列。
     crate::accrue::accrue_building_outputs_to(state, package, now)?;

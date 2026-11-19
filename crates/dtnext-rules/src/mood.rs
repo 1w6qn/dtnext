@@ -916,6 +916,7 @@ pub fn recompute_char_scales_at(
     let Some(package) = package else {
         return Ok(MoodOutcome::default());
     };
+    crate::specialization::reconcile_training_staffing(state)?;
     let Some(slot_keys) = state.object_keys(&["building", "roomSlots"]) else {
         return Ok(MoodOutcome::default());
     };

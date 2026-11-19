@@ -247,6 +247,14 @@ impl TrainingAccrual {
 /// 只推进 state===1（TRAINING）的房间，并刷新房间 lastUpdateTime（写标量叶子，
 /// 不整体覆盖 trainee 对象，避免 PlayerState 的 Raw 叶子塌陷）。
 pub fn accrue_training(player: &mut PlayerState, ts: i64) -> Result<TrainingAccrual> {
+    accrue_training_with_package(player, None, ts)
+}
+
+fn accrue_training_with_package(
+    player: &mut PlayerState,
+    package: Option<&Package>,
+    ts: i64,
+) -> Result<TrainingAccrual> {
     let mut out = TrainingAccrual::default();
     let Some(rooms) = player
         .get(&["building", "rooms", "TRAINING"])
@@ -312,6 +320,18 @@ pub fn accrue_training(player: &mut PlayerState, ts: i64) -> Result<TrainingAccr
         } else {
             complete_at > 0 && ts >= complete_at
         };
+        if let Some(package) = package {
+            let through = if completed && max_point > 0.0 && speed > 0.0 {
+                ts_f.min(last + ((max_point - before) / speed).max(0.0))
+            } else if completed && complete_at > 0 {
+                ts_f.min(complete_at as f64)
+            } else {
+                ts_f
+            };
+            crate::specialization::accrue_assistance(
+                player, package, &slot_id, room, (last, through),
+            )?;
+        }
         // 到顶后把进度钉在 maxPoint（与客户端展示一致，避免 28801/28800 这类溢出值）。
         let progress = if completed && max_point > 0.0 {
             max_point
