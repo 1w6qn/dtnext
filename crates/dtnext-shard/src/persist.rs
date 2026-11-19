@@ -1379,6 +1379,8 @@ pub const BUILDING_ELAPSED_CLUE_GUARANTEE: u8 = 1;
 pub const BUILDING_ELAPSED_WAREHOUSE: u8 = 2;
 /// 版本 3 在开始计时时锁定订单种类和基础时长。
 pub const BUILDING_ELAPSED_FIXED_ORDERS: u8 = 3;
+/// 版本 4 启用宿舍单体回复的目标锁定。
+pub const BUILDING_ELAPSED_DORM_LOCK: u8 = 4;
 /// /building/settleRecycleRoom（payload: {roomSlotIdList}）。
 pub const OP_SETTLE_RECYCLE_ROOM: u16 = 282;
 /// /building/boostRecycleRoom（payload: {roomSlotId,costItemList}）。
