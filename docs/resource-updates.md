@@ -67,7 +67,7 @@ key = "gacha/gacha_detail_table.json"
 source = "../run/resource-snapshots/gacha_detail_table.json"
 ```
 
-支持配置库键 `shop/*.json`、`gacha/*.json`、`depot/*.json`、`crisis/*.json`、`crisisV2/*.json`。目录不存在、配置源重复、下载失败、JSON 无效或必需形状不符时整批不发布。单文件大小限制为 64 MiB。
+支持配置库键 `shop/*.json`、`gacha/*.json`、`depot/*.json`、`crisis/*.json`、`crisisV2/*.json`。`shop/shop-schedule.json` 可配置商店列表生成器与窗口投影；缺失时使用兼容默认策略。目录不存在、配置源重复、下载失败、JSON 无效或必需形状不符时整批不发布。单文件大小限制为 64 MiB。
 
 优先级为目录快照 < 官服同步 < 显式 `[[json]]`。卡池详情官服同步会合并到目录基线，保留未更新的历史池；显式 JSON 则整表替换。响应信封的 `playerDataDelta` 不导入。
 
