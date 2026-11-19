@@ -111,9 +111,7 @@ impl ShardWorker {
             .players
             .get_mut(uid)
             .expect("prepared rune archive player");
-        current.player = staged.player;
-        current.cache = None;
-        current.building_cache = None;
+        current.publish_state(staged.player);
         Ok(reply)
     }
 }
