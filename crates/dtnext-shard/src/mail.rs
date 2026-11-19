@@ -1,0 +1,484 @@
+//! 邮箱 aux 存储、领取事务与收集记录。
+
+use super::*;
+use dtnext_mail::{MailItem, MailState};
+
+/// 状态库 aux 里邮箱行的 key 前缀（"mail:<uid>"）。
+const MAIL_ROW_PREFIX: &str = "mail:";
+/// 邮件 id 计数器（跨账号单调，起始 1000000）。
+const MAIL_SEQ_KEY: &str = "mail:seq";
+/// 旧邮件库导入标记（每个分片库一次）。
+const MAIL_IMPORTED_KEY: &str = "mail:imported";
+
+#[derive(Clone, Copy)]
+enum MailReplyKind {
+    Single,
+    Batch,
+    Remove,
+}
+
+impl ShardWorker {
+    // ---------- 邮件（状态库 aux 行 "mail:<uid>"；替代原 reactor 侧 data/mails.json） ----------
+
+    /// 读邮箱行；缺行返回 None（= 该账号尚未初始化）。
+    fn mail_row(&mut self, uid: &str) -> Result<Option<Vec<MailItem>>, ShardError> {
+        let Some(store) = self.store.as_ref() else {
+            return Err(ShardError::unavailable("邮件存储需要分片持久化"));
+        };
+        let bytes = store
+            .aux_get(&format!("{MAIL_ROW_PREFIX}{uid}"))
+            .map_err(anyhow_to_shard)?;
+        let Some(bytes) = bytes else {
+            return Ok(None);
+        };
+        match serde_json::from_slice::<Vec<MailItem>>(&bytes) {
+            Ok(list) => Ok(Some(list)),
+            Err(err) => Err(ShardError::internal(format!("邮件存储损坏：{err}"))),
+        }
+    }
+
+    /// 写邮箱行（整行覆盖；邮件量小，按行写即可）。
+    fn mail_save_row(&mut self, uid: &str, list: &[MailItem]) -> Result<(), ShardError> {
+        let bytes = serde_json::to_vec(list)
+            .map_err(|err| ShardError::internal(format!("encode mail row: {err}")))?;
+        let Some(store) = self.store.as_ref() else {
+            return Err(ShardError::unavailable("邮件存储需要分片持久化"));
+        };
+        store
+            .aux_set(&format!("{MAIL_ROW_PREFIX}{uid}"), &bytes)
+            .map_err(anyhow_to_shard)
+    }
+
+    /// 取邮箱行；首次访问按种子模板生成（跨账号单调 mailId，最小 1000000）。
+    fn mail_ensure_row(&mut self, uid: &str, now: i64) -> Result<Vec<MailItem>, ShardError> {
+        if let Some(list) = self.mail_row(uid)? {
+            return Ok(list);
+        }
+        let base = {
+            let Some(store) = self.store.as_ref() else {
+                return Err(ShardError::unavailable("邮件存储需要分片持久化"));
+            };
+            match store.aux_get(MAIL_SEQ_KEY).map_err(anyhow_to_shard)? {
+                Some(bytes) => serde_json::from_slice::<i64>(&bytes).unwrap_or(999_999),
+                None => 999_999,
+            }
+        };
+        let mut next = base;
+        let mut list = Vec::with_capacity(self.mail_seed.len());
+        for template in &self.mail_seed {
+            next += 1;
+            list.push(MailItem::from_template(uid, next, template, now));
+        }
+        self.mail_save_row(uid, &list)?;
+        if next != base {
+            if let Some(store) = self.store.as_ref() {
+                match serde_json::to_vec(&next) {
+                    Ok(bytes) => {
+                        if let Err(err) = store.aux_set(MAIL_SEQ_KEY, &bytes) {
+                            tracing::warn!(error = %err, "persist mail id counter failed");
+                        }
+                    }
+                    Err(err) => tracing::warn!(error = %err, "encode mail id counter failed"),
+                }
+            }
+        }
+        Ok(list)
+    }
+
+    /// 把旧邮件库（data/mails.json）一次性导入状态库；置导入标记后不再尝试。
+    pub(super) fn import_legacy_mail(&mut self, path: Option<&std::path::Path>) {
+        let Some(path) = path else {
+            return;
+        };
+        let Some(store) = self.store.as_ref() else {
+            return;
+        };
+        match store.aux_get(MAIL_IMPORTED_KEY) {
+            Ok(Some(_)) => return,
+            Ok(None) => {}
+            Err(err) => {
+                tracing::warn!(error = %err, "read mail import marker failed; skipping import");
+                return;
+            }
+        }
+        if !path.exists() {
+            if let Err(err) = store.aux_set(MAIL_IMPORTED_KEY, b"1") {
+                tracing::warn!(error = %err, "write mail import marker failed");
+            }
+            return;
+        }
+        let bytes = match std::fs::read(path) {
+            Ok(bytes) => bytes,
+            Err(err) => {
+                tracing::warn!(path = %path.display(), error = %err, "read legacy mail store failed");
+                return;
+            }
+        };
+        let state: MailState = match serde_json::from_slice(&bytes) {
+            Ok(state) => state,
+            Err(err) => {
+                tracing::warn!(path = %path.display(), error = %err, "parse legacy mail store failed; leaving file");
+                return;
+            }
+        };
+        let mut imported = 0usize;
+        let mut max_id = 0i64;
+        for (uid, list) in &state.user {
+            let row = match serde_json::to_vec(list) {
+                Ok(row) => row,
+                Err(err) => {
+                    tracing::warn!(uid = %uid, error = %err, "encode legacy mail row failed");
+                    continue;
+                }
+            };
+            match store.aux_set(&format!("{MAIL_ROW_PREFIX}{uid}"), &row) {
+                Ok(()) => imported += 1,
+                Err(err) => {
+                    tracing::warn!(uid = %uid, error = %err, "import legacy mail row failed");
+                    continue;
+                }
+            }
+            if let Some(id) = list.iter().map(|mail| mail.mail_id).max() {
+                max_id = max_id.max(id);
+            }
+        }
+        if max_id > 0 {
+            if let Ok(bytes) = serde_json::to_vec(&max_id) {
+                if let Err(err) = store.aux_set(MAIL_SEQ_KEY, &bytes) {
+                    tracing::warn!(error = %err, "import mail id counter failed");
+                }
+            }
+        }
+        if let Err(err) = store.aux_set(MAIL_IMPORTED_KEY, b"1") {
+            tracing::warn!(error = %err, "write mail import marker failed");
+        }
+        tracing::info!(
+            path = %path.display(),
+            users = imported,
+            "imported legacy mail store into state database"
+        );
+    }
+
+    /// /mail/getMetaInfoList：元信息（响应只有 result，没有 delta）。
+    pub(super) fn mail_meta(&mut self, uid: &str, now: i64) -> ShardResult {
+        let list = self.mail_ensure_row(uid, now)?;
+        let mut state = MailState::default();
+        state.user.insert(uid.to_string(), list);
+        let meta = state.meta_list(uid);
+        let payload = serde_json::json!({ "result": meta });
+        let bytes = serde_json::to_vec(&payload)
+            .map_err(|err| ShardError::internal(format!("encode mail meta: {err}")))?;
+        Ok(ShardReply {
+            bytes: Bytes::from(bytes),
+            gzip: false,
+        })
+    }
+
+    /// /mail/listMailBox：请求三列表任一命中即返回整封邮件。
+    pub(super) fn mail_list(
+        &mut self,
+        uid: &str,
+        now: i64,
+        mail_ids: &[i64],
+        sys_mail_ids: &[i64],
+        survey_mail_ids: &[String],
+    ) -> ShardResult {
+        let list = self.mail_ensure_row(uid, now)?;
+        let mut state = MailState::default();
+        state.user.insert(uid.to_string(), list);
+        let out = state.mailbox(uid, mail_ids, sys_mail_ids, survey_mail_ids);
+        let normal: Vec<_> = out.iter().filter(|mail| !mail.is_survey()).collect();
+        let surveys: Vec<_> = out.iter().filter_map(MailItem::as_survey_item).collect();
+        let normal = serde_json::to_vec(&normal)
+            .map_err(|err| ShardError::internal(format!("encode mail box: {err}")))?;
+        let surveys = serde_json::to_vec(&surveys)
+            .map_err(|err| ShardError::internal(format!("encode survey mail box: {err}")))?;
+        Ok(ShardReply {
+            bytes: Bytes::from(response::list_mail_box_body(&normal, &surveys, EMPTY_DELTA)),
+            gzip: false,
+        })
+    }
+
+    /// /mail/receiveMail：先在独立状态准备，再原子提交邮箱、奖励和收藏历史。
+    pub(super) fn mail_receive(
+        &mut self,
+        uid: &str,
+        now: i64,
+        mail_id: i64,
+        request_type: Option<&str>,
+    ) -> ShardResult {
+        let list = self.mail_ensure_row(uid, now)?;
+        let mut state = MailState::default();
+        state.user.insert(uid.to_string(), list);
+        let claim = state.receive(uid, mail_id, request_type, now);
+        if claim.claims.is_empty() {
+            return Ok(ShardReply {
+                bytes: Bytes::from(response::receive_mail_body(0, b"[]", EMPTY_DELTA)),
+                gzip: false,
+            });
+        }
+        let list = state.user.remove(uid).unwrap_or_default();
+        self.mail_commit(uid, now, &list, &list, &claim, MailReplyKind::Single)
+    }
+
+    /// /mail/receiveAllMail：所有邮件和奖励作为同一事务提交。
+    pub(super) fn mail_receive_all(
+        &mut self,
+        uid: &str,
+        now: i64,
+        mail_ids: &[i64],
+        sys_mail_ids: &[i64],
+        survey_mail_ids: &[String],
+    ) -> ShardResult {
+        let list = self.mail_ensure_row(uid, now)?;
+        let mut state = MailState::default();
+        state.user.insert(uid.to_string(), list);
+        let claim = state.receive_all(uid, mail_ids, sys_mail_ids, survey_mail_ids, now);
+        if claim.claims.is_empty() {
+            return Ok(ShardReply {
+                bytes: Bytes::from(response::receive_all_mail_body(b"[]", EMPTY_DELTA)),
+                gzip: false,
+            });
+        }
+        let list = state.user.remove(uid).unwrap_or_default();
+        self.mail_commit(uid, now, &list, &list, &claim, MailReplyKind::Batch)
+    }
+
+    /// /mail/removeAllReceivedMail：只删命中范围的已读邮件，保留独立收藏历史。
+    pub(super) fn mail_remove_all(
+        &mut self,
+        uid: &str,
+        now: i64,
+        mail_ids: &[i64],
+        sys_mail_ids: &[i64],
+        survey_mail_ids: &[String],
+    ) -> ShardResult {
+        let list = self.mail_ensure_row(uid, now)?;
+        let mut state = MailState::default();
+        state.user.insert(uid.to_string(), list.clone());
+        let removed = state.remove_all_received(uid, mail_ids, sys_mail_ids, survey_mail_ids);
+        if removed > 0 {
+            let remaining = state.user.remove(uid).unwrap_or_default();
+            return self.mail_commit(
+                uid,
+                now,
+                &remaining,
+                &list,
+                &dtnext_mail::MailClaim::default(),
+                MailReplyKind::Remove,
+            );
+        }
+        tracing::info!(removed, "removeAllReceivedMail");
+        Ok(ShardReply {
+            bytes: Bytes::from(response::remove_all_received_mail_body(EMPTY_DELTA)),
+            gzip: false,
+        })
+    }
+
+    /// 保守兼容旧邮箱：仅成功读过/领过的普通邮件可回填，绝不从展示目录造历史。
+    fn mail_collection_history(player: &mut PlayerState, list: &[MailItem]) -> BTreeSet<String> {
+        let mut ids: BTreeSet<String> = player
+            .get(&["dnExt", "mailCollection", "collections"])
+            .and_then(|value| value.as_array().cloned())
+            .unwrap_or_default()
+            .iter()
+            .filter_map(|value| value.as_str())
+            .filter(|id| !id.is_empty())
+            .map(str::to_owned)
+            .collect();
+        ids.extend(
+            list.iter()
+                .filter(|mail| !mail.is_survey() && (mail.receive_at != -1 || mail.state == 1))
+                .map(|mail| mail.collection_id.as_str())
+                .filter(|id| !id.is_empty())
+                .map(str::to_owned),
+        );
+        ids
+    }
+
+    /// 邮件与玩家奖励必须落在一个 redb Immediate 事务里，不能靠“标记后回滚”补偿。
+    fn mail_commit(
+        &mut self,
+        uid: &str,
+        now: i64,
+        inbox: &[MailItem],
+        archive_source: &[MailItem],
+        claim: &dtnext_mail::MailClaim,
+        kind: MailReplyKind,
+    ) -> ShardResult {
+        let package = self.package.clone();
+        let mut prepared = self.player_mut(uid).map_err(anyhow_to_shard)?.player.fork();
+        let claimed: HashSet<i64> = claim.claims.iter().map(|(id, _)| *id).collect();
+        let previously_read: Vec<_> = archive_source
+            .iter()
+            .filter(|mail| !claimed.contains(&mail.mail_id))
+            .cloned()
+            .collect();
+        let previous = Self::mail_collection_history(&mut prepared, &previously_read);
+        let history = Self::mail_collection_history(&mut prepared, archive_source);
+        let newly_unlocked: Vec<_> = history.difference(&previous).cloned().collect();
+        let rewards: Vec<_> = Self::mail_grant_items_from_rewards(&claim.items)
+            .into_iter()
+            .map(|item| dtnext_rules::RewardBundle::new(item.id, item.count, item.item_type))
+            .collect();
+        let outcome = dtnext_rules::grant::grant_rewards_with_chars(
+            &mut prepared,
+            package
+                .as_deref()
+                .ok_or_else(|| ShardError::unavailable("内容包未加载，无法领取附件"))?,
+            now,
+            &rewards,
+        )
+        .map_err(ShardError::from)?;
+        if !history.is_empty() {
+            prepared
+                .set_value(
+                    &["dnExt", "mailCollection", "collections"],
+                    serde_json::json!(history),
+                )
+                .map_err(anyhow_to_shard)?;
+        }
+        // 普通附件仍按 type+id 聚合；干员保留逐次 charGet，不能把获取明细合并掉。
+        let mut reward_items: Vec<serde_json::Value> = Vec::new();
+        for item in &outcome.reward_items {
+            if item.get("charGet").is_some_and(serde_json::Value::is_null) {
+                if let Some(existing) = reward_items.iter_mut().find(|existing| {
+                    existing.get("type") == item.get("type")
+                        && existing.get("id") == item.get("id")
+                        && existing
+                            .get("charGet")
+                            .is_some_and(serde_json::Value::is_null)
+                }) {
+                    existing["count"] = serde_json::json!(existing["count"]
+                        .as_i64()
+                        .unwrap_or(0)
+                        .saturating_add(item["count"].as_i64().unwrap_or(0)));
+                    continue;
+                }
+            }
+            reward_items.push(item.clone());
+        }
+        let items = serde_json::to_vec(&reward_items)
+            .map_err(|err| ShardError::internal(err.to_string()))?;
+        let mut staged = PlayerWorker::new(prepared, package);
+        let part = staged.take_delta_part();
+        let encoded = match kind {
+            MailReplyKind::Single => response::receive_mail_body(0, &items, part.as_bytes()),
+            MailReplyKind::Batch => response::receive_all_mail_body(&items, part.as_bytes()),
+            MailReplyKind::Remove => response::remove_all_received_mail_body(part.as_bytes()),
+        };
+        let bytes = if newly_unlocked.is_empty() {
+            encoded
+        } else {
+            let mut body: serde_json::Value = serde_json::from_slice(&encoded)
+                .map_err(|err| ShardError::internal(err.to_string()))?;
+            body["pushMessage"] = serde_json::json!(newly_unlocked
+                .iter()
+                .map(|id| serde_json::json!({
+                    "path": "unlockMailCollection", "payload": { "collectionId": id },
+                }))
+                .collect::<Vec<_>>());
+            serde_json::to_vec(&body).map_err(|err| ShardError::internal(err.to_string()))?
+        };
+        let parts = staged.player.take_full_partitions();
+        let row = serde_json::to_vec(inbox)
+            .map_err(|err| ShardError::internal(format!("encode mail row: {err}")))?;
+        let store = self
+            .store
+            .as_mut()
+            .ok_or_else(|| ShardError::unavailable("邮件存储需要分片持久化"))?;
+        // 当前工作区已经包含 seq < next_seq 的所有操作；与邮箱一起提交这个恢复边界。
+        store
+            .db
+            .save_player_and_aux_durable(
+                uid,
+                store.next_seq,
+                &parts,
+                &[],
+                &[(format!("{MAIL_ROW_PREFIX}{uid}"), row)],
+            )
+            .map_err(anyhow_to_shard)?;
+        store.dirty.remove(uid);
+        store.full_save.remove(uid);
+        let player = self.players.get_mut(uid).expect("player was prepared");
+        player.player = staged.player;
+        player.cache = None;
+        player.building_cache = None;
+        tracing::info!(
+            uid,
+            claims = claim.claims.len(),
+            items = outcome.items.len(),
+            "mail transaction committed"
+        );
+        Ok(ShardReply {
+            bytes: Bytes::from(bytes),
+            gzip: false,
+        })
+    }
+
+    /// 模块 #6：邮件附件发放（先写 WAL，再按条目入账）。
+    pub(super) fn mail_grant_items(
+        &mut self,
+        uid: &str,
+        now: i64,
+        items: &[MailGrantItem],
+        all: bool,
+    ) -> ShardResult {
+        self.player_mut(uid).map_err(anyhow_to_shard)?;
+        let payload_items: Vec<serde_json::Value> = items
+            .iter()
+            .map(|item| {
+                serde_json::json!({
+                    "type": item.item_type,
+                    "id": item.id,
+                    "count": item.count,
+                })
+            })
+            .collect();
+        let payload = serde_json::json!({ "items": payload_items });
+        let payload = serde_json::to_vec(&payload).unwrap_or_default();
+        self.log_record(now, uid, OP_GRANT_MAIL_ITEMS, &payload);
+        let rewards: Vec<dtnext_rules::RewardBundle> = items
+            .iter()
+            .map(|item| {
+                dtnext_rules::RewardBundle::new(item.id.clone(), item.count, item.item_type.clone())
+            })
+            .collect();
+        let player = self
+            .players
+            .get_mut(uid)
+            .expect("player entry was just ensured");
+        player.mail_grant_items_response(now, &rewards, all)
+    }
+
+    /// 邮件附件（MailReward）→ 分片入账条目（过滤空 id / 非正数量）。
+    fn mail_grant_items_from_rewards(items: &[dtnext_mail::MailReward]) -> Vec<MailGrantItem> {
+        items
+            .iter()
+            .filter(|item| item.count > 0 && !item.id.is_empty())
+            .map(|item| MailGrantItem {
+                id: item.id.clone(),
+                count: item.count,
+                item_type: item.ty.clone(),
+            })
+            .collect()
+    }
+    /// /mailCollection/getList：按玩家的独立历史读取；旧已读邮件仅作保守回填来源。
+    pub(super) fn mail_collection_snapshot(&mut self, uid: &str) -> ShardResult {
+        let inbox = self.mail_row(uid)?.unwrap_or_default();
+        let player = self.player_mut(uid).map_err(anyhow_to_shard)?;
+        let history = Self::mail_collection_history(&mut player.player, &inbox);
+        // 客户端可能比服务端内容包新；已拥有的记录不能再被旧展示目录过滤掉。
+        let collections: Vec<_> = history.into_iter().collect();
+        tracing::info!(count = collections.len(), "getMailCollectionList");
+        let body = serde_json::to_vec(&serde_json::json!({
+            "collections": collections,
+            "extra": Vec::<serde_json::Value>::new(),
+        }))
+        .map_err(|err| ShardError::internal(err.to_string()))?;
+        Ok(ShardReply {
+            bytes: Bytes::from(body),
+            gzip: false,
+        })
+    }
+}
