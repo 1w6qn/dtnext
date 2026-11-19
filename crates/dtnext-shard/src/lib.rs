@@ -597,23 +597,15 @@ impl ShardWorker {
         room_slot_ids: &[String],
         supplement: i64,
     ) -> ShardResult {
-        // 先物化（恢复失败时不要写一条无法重放的 WAL 记录）。
-        self.player_mut(uid).map_err(anyhow_to_shard)?;
         let payload = serde_json::json!({
             "roomSlotIdList": room_slot_ids,
             "supplement": supplement,
         });
-        let payload = serde_json::to_vec(&payload).unwrap_or_default();
-        self.log_record(now, uid, OP_SETTLE_MANUFACTURE, &payload);
-        let formulas = &self.resources.manufact_formulas;
-        let input_capacity = self.resources.manufact_input_capacity;
-        let player = self
-            .players
-            .get_mut(uid)
-            .expect("player entry was just ensured");
-        player
-            .settle_manufacture_response(now, room_slot_ids, supplement, input_capacity, formulas)
-            .map_err(ShardError::from)
+        let resources = self.resources.clone();
+        self.commit_timed_building_request(uid, now, OP_SETTLE_MANUFACTURE, payload, |player| {
+            player.settle_manufacture_response(now, room_slot_ids, supplement,
+                resources.manufact_input_capacity, &resources.manufact_formulas).map_err(ShardError::from)
+        })
     }
 
     /// 模块 #2：/building/assignChar（先写 WAL，再改房间槽位，响应带 delta）。
@@ -782,7 +774,7 @@ impl ShardWorker {
             .map_err(ShardError::from)
     }
 
-    /// 模块 #2：/building/changeManufactureSolution（先写 WAL，再结算+切配方，响应带 delta）。
+    /// 模块 #2：/building/changeManufactureSolution（结算旧配方并切换产线）。
     fn change_manufacture_solution(
         &mut self,
         uid: &str,
@@ -791,31 +783,23 @@ impl ShardWorker {
         target_formula_id: &str,
         solution_count: i64,
     ) -> ShardResult {
-        // 先物化（恢复失败时不要写一条无法重放的 WAL 记录）。
-        self.player_mut(uid).map_err(anyhow_to_shard)?;
         let payload = serde_json::json!({
             "roomSlotId": room_slot_id,
             "targetFormulaId": target_formula_id,
             "solutionCount": solution_count,
         });
-        let payload = serde_json::to_vec(&payload).unwrap_or_default();
-        self.log_record(now, uid, OP_CHANGE_MANUFACTURE_SOLUTION, &payload);
-        let player = self
-            .players
-            .get_mut(uid)
-            .expect("player entry was just ensured");
-        let formulas = &self.resources.manufact_formulas;
-        let input_capacity = self.resources.manufact_input_capacity;
-        player
-            .change_manufacture_solution_response(
-                formulas,
+        let resources = self.resources.clone();
+        self.commit_timed_building_request(uid, now, OP_CHANGE_MANUFACTURE_SOLUTION, payload, |player| {
+            player.change_manufacture_solution_response(
+                &resources.manufact_formulas,
                 room_slot_id,
                 target_formula_id,
                 solution_count,
-                input_capacity,
+                resources.manufact_input_capacity,
                 now,
             )
             .map_err(ShardError::from)
+        })
     }
 
     /// 模块 #2：/building/buildRoom（先写 WAL，再扣成本建房间，响应带 delta）。
@@ -998,7 +982,7 @@ impl ShardWorker {
     /// 模块 #2：/building/settleSale（结算每个房间的全部贸易订单）。
     fn settle_sale(&mut self, uid: &str, now: i64, room_slot_ids: &[String]) -> ShardResult {
         let trading = self.resources.trading;
-        self.commit_timed_trade_request(uid, now, OP_SETTLE_SALE, serde_json::json!({ "roomSlotIdList": room_slot_ids }),
+        self.commit_timed_building_request(uid, now, OP_SETTLE_SALE, serde_json::json!({ "roomSlotIdList": room_slot_ids }),
             |player| player.settle_sale_response(now, room_slot_ids, &trading))
     }
 
@@ -1011,14 +995,14 @@ impl ShardWorker {
         order_id: Option<i64>,
     ) -> ShardResult {
         let trading = self.resources.trading;
-        self.commit_timed_trade_request(uid, now, OP_DELIVERY_ORDER, serde_json::json!({ "slotId": slot_id, "orderId": order_id }),
+        self.commit_timed_building_request(uid, now, OP_DELIVERY_ORDER, serde_json::json!({ "slotId": slot_id, "orderId": order_id }),
             |player| player.delivery_order_response(now, slot_id, order_id, &trading))
     }
 
     /// 模块 #2：/building/deliveryBatchOrder（批量交付贸易订单）。
     fn delivery_batch_order(&mut self, uid: &str, now: i64, slot_list: &[String]) -> ShardResult {
         let trading = self.resources.trading;
-        self.commit_timed_trade_request(uid, now, OP_DELIVERY_BATCH_ORDER, serde_json::json!({ "slotList": slot_list }),
+        self.commit_timed_building_request(uid, now, OP_DELIVERY_BATCH_ORDER, serde_json::json!({ "slotList": slot_list }),
             |player| player.delivery_batch_order_response(now, slot_list, &trading))
     }
 
@@ -1032,7 +1016,7 @@ impl ShardWorker {
         cost: Option<i64>,
     ) -> ShardResult {
         let trading = self.resources.trading;
-        self.commit_timed_trade_request(uid, now, OP_ACCELERATE_ORDER, serde_json::json!({ "slotId": slot_id, "orderId": order_id, "cost": cost }),
+        self.commit_timed_building_request(uid, now, OP_ACCELERATE_ORDER, serde_json::json!({ "slotId": slot_id, "orderId": order_id, "cost": cost }),
             |player| player.accelerate_order_response(now, slot_id, order_id, cost, &trading))
     }
 
@@ -1315,31 +1299,16 @@ impl ShardWorker {
         slot_id: &str,
         cost: Option<i64>,
     ) -> ShardResult {
-        self.player_mut(uid).map_err(anyhow_to_shard)?;
         let payload = serde_json::json!({ "slotId": slot_id, "cost": cost });
-        let payload = serde_json::to_vec(&payload).unwrap_or_default();
-        self.log_record(now, uid, OP_ACCELERATE_SOLUTION, &payload);
-        let reduce_time_unit = self
-            .resources.package
+        let resources = self.resources.clone();
+        let reduce_time_unit = resources
+            .package
             .as_deref()
             .map(dtnext_rules::manufact_reduce_time_unit)
             .unwrap_or(dtnext_rules::DEFAULT_MANUFACT_REDUCE_TIME_UNIT);
-        let formula = {
-            let player = self
-                .players
-                .get_mut(uid)
-                .expect("player entry was just ensured");
-            player
-                .player
-                .get(&["building", "rooms", "MANUFACTURE", slot_id, "formulaId"])
-                .and_then(|value| value.as_str().map(str::to_string))
-                .and_then(|formula_id| self.resources.manufact_formulas.get(&formula_id).cloned())
-        };
-        let player = self
-            .players
-            .get_mut(uid)
-            .expect("player entry was just ensured");
-        player.accelerate_solution_response(now, slot_id, cost, formula.as_ref(), reduce_time_unit)
+        self.commit_timed_building_request(uid, now, OP_ACCELERATE_SOLUTION, payload, |player| {
+            player.accelerate_solution_response(now, slot_id, cost, &resources.manufact_formulas, reduce_time_unit)
+        })
     }
 
     /// 模块 #2：/building/upgradeSpecialization（开始/即时完成专精训练；WAL op=42）。

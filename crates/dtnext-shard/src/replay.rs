@@ -403,11 +403,11 @@ impl<'a> Context<'a> {
             crisis,
             gacha,
         } = *self;
-        if matches!(record.op, OP_SETTLE_SALE | OP_DELIVERY_ORDER | OP_DELIVERY_BATCH_ORDER | OP_ACCELERATE_ORDER) {
+        if matches!(record.op, OP_SETTLE_SALE | OP_DELIVERY_ORDER | OP_DELIVERY_BATCH_ORDER | OP_ACCELERATE_ORDER | OP_SETTLE_MANUFACTURE | OP_CHANGE_MANUFACTURE_SOLUTION | OP_ACCELERATE_SOLUTION) {
             let Some(payload) = record_payload(record) else { return };
             if payload["version"].as_i64() == Some(3) {
-                if let Err(error) = replay_timed_trade(record, &payload, state, package.cloned(), trading) {
-                    tracing::warn!(seq = record.seq, uid = %record.uid, ?error, "replay timed trade failed");
+                if let Err(error) = replay_timed_building(record, &payload, state, package.cloned(), trading, formulas) {
+                    tracing::warn!(seq = record.seq, uid = %record.uid, ?error, "replay timed building action failed");
                 }
                 return;
             }
@@ -6417,12 +6417,13 @@ fn replay_recycle_record(
     Ok(())
 }
 
-fn replay_timed_trade(
+fn replay_timed_building(
     record: &Record,
     payload: &serde_json::Value,
     state: &mut PlayerState,
     package: Option<Arc<Package>>,
     trading: &TradingConstants,
+    formulas: &HashMap<String, ManufactFormula>,
 ) -> Result<(), ShardError> {
     let slots = |field: &str| {
         payload[field].as_array().into_iter().flatten()
@@ -6430,13 +6431,18 @@ fn replay_timed_trade(
     };
     let required_slot = || payload["slotId"].as_str().ok_or_else(|| ShardError::from(RuleError::bad_request("缺少 slotId")));
     let order_id = payload["orderId"].as_i64();
+    let input_capacity = package.as_deref().map(dtnext_rules::manufact_input_capacity).unwrap_or(dtnext_rules::MANUFACT_INPUT_CAPACITY);
+    let reduce_time_unit = package.as_deref().map(dtnext_rules::manufact_reduce_time_unit).unwrap_or(dtnext_rules::DEFAULT_MANUFACT_REDUCE_TIME_UNIT);
     let mut player = PlayerWorker::new(state.fork(), package);
     match record.op {
         OP_SETTLE_SALE => player.settle_sale_response(record.ts, &slots("roomSlotIdList"), trading),
         OP_DELIVERY_ORDER => player.delivery_order_response(record.ts, required_slot()?, order_id, trading),
         OP_DELIVERY_BATCH_ORDER => player.delivery_batch_order_response(record.ts, &slots("slotList"), trading),
         OP_ACCELERATE_ORDER => player.accelerate_order_response(record.ts, required_slot()?, order_id, payload["cost"].as_i64(), trading),
-        _ => unreachable!("not a timed trade operation"),
+        OP_SETTLE_MANUFACTURE => player.settle_manufacture_response(record.ts, &slots("roomSlotIdList"), payload["supplement"].as_i64().unwrap_or(0), input_capacity, formulas).map_err(ShardError::from),
+        OP_CHANGE_MANUFACTURE_SOLUTION => player.change_manufacture_solution_response(formulas, payload["roomSlotId"].as_str().unwrap_or_default(), payload["targetFormulaId"].as_str().unwrap_or_default(), payload["solutionCount"].as_i64().unwrap_or(0), input_capacity, record.ts).map_err(ShardError::from),
+        OP_ACCELERATE_SOLUTION => player.accelerate_solution_response(record.ts, required_slot()?, payload["cost"].as_i64(), formulas, reduce_time_unit),
+        _ => unreachable!("not a timed building operation"),
     }?;
     *state = player.player;
     Ok(())

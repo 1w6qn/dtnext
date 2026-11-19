@@ -166,7 +166,7 @@ impl ShardWorker {
         )
     }
 
-    pub(super) fn commit_timed_trade_request(
+    pub(super) fn commit_timed_building_request(
         &mut self,
         uid: &str,
         now: i64,
