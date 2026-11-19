@@ -1375,6 +1375,8 @@ pub const OP_BUILDING_ELAPSED: u16 = 280;
 pub const OP_BUILDING_ELAPSED_RECYCLE: u16 = 281;
 /// op 281 的空载荷只启用回收站；版本 1 同时启用会客室保底。
 pub const BUILDING_ELAPSED_CLUE_GUARANTEE: u8 = 1;
+/// 版本 2 增加制造站仓库容量限制。
+pub const BUILDING_ELAPSED_WAREHOUSE: u8 = 2;
 /// /building/settleRecycleRoom（payload: {roomSlotIdList}）。
 pub const OP_SETTLE_RECYCLE_ROOM: u16 = 282;
 /// /building/boostRecycleRoom（payload: {roomSlotId,costItemList}）。
