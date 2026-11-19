@@ -33,6 +33,27 @@ use serde_json::Value;
 use crate::ext::{ext_get, ext_set_i64};
 use crate::RuleError;
 
+/// 房间布局变更前按旧速率结算；拒绝操作不提交候选态。
+pub fn apply_timed_change<T>(
+    state: &mut PlayerState,
+    package: Option<&Package>,
+    now: i64,
+    change: impl FnOnce(&mut PlayerState) -> Result<T, RuleError>,
+    applied: impl FnOnce(&T) -> bool,
+) -> Result<T, RuleError> {
+    let (Some(package), Some(clock)) = (package, crate::accrue::building_clock(state)) else {
+        return change(state);
+    };
+    let mut prepared = state.fork();
+    crate::accrue::accrue_building_outputs_to(&mut prepared, Some(package), now)?;
+    let outcome = change(&mut prepared)?;
+    if applied(&outcome) {
+        crate::accrue::refresh_staffing(&mut prepared, Some(package), now.max(clock))?;
+        *state = prepared;
+    }
+    Ok(outcome)
+}
+
 /// 房间与解锁条件的所在表（内容包 manifest 的字段名）。
 pub const BUILDING_TABLE: &str = "building_data";
 /// Rooms 容器（按 roomId 取记录）。

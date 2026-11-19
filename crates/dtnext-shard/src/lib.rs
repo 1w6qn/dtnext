@@ -784,6 +784,7 @@ impl ShardWorker {
         // 先物化（恢复失败时不要写一条无法重放的 WAL 记录）。
         self.player_mut(uid).map_err(anyhow_to_shard)?;
         let payload = serde_json::json!({
+            "version": 2,
             "roomSlotId": room_slot_id,
             "roomId": room_id,
         });
@@ -808,7 +809,7 @@ impl ShardWorker {
         target_level: i64,
     ) -> ShardResult {
         self.player_mut(uid).map_err(anyhow_to_shard)?;
-        let payload = serde_json::json!({ "version": 2,
+        let payload = serde_json::json!({ "version": 3,
             "roomSlotId": room_slot_id,
             "targetLevel": target_level,
         });
@@ -820,14 +821,17 @@ impl ShardWorker {
             .get_mut(uid)
             .expect("player entry was just ensured");
         player
-            .upgrade_room_response(room_slot_id, target_level, package)
+            .upgrade_room_response(now, room_slot_id, target_level, package)
             .map_err(ShardError::from)
     }
 
     /// 模块 #2：/building/completeUpgradeRoom（先写 WAL，再完成结算，响应 202 + delta）。
     fn complete_upgrade_room(&mut self, uid: &str, now: i64, room_slot_id: &str, target_level: i64) -> ShardResult {
         self.player_mut(uid).map_err(anyhow_to_shard)?;
-        let payload = serde_json::to_vec(&serde_json::json!({"version":2,"roomSlotId":room_slot_id,"targetLevel":target_level})).unwrap_or_default();
+        let payload = serde_json::to_vec(
+            &serde_json::json!({"version":3,"roomSlotId":room_slot_id,"targetLevel":target_level}),
+        )
+        .unwrap_or_default();
         self.log_record(now, uid, OP_COMPLETE_UPGRADE_ROOM, &payload);
         let package = self.resources.package.clone();
         let player = self
@@ -842,7 +846,7 @@ impl ShardWorker {
     /// 模块 #2：/building/degradeRoom（先写 WAL，再降级，响应带 delta）。
     fn degrade_room(&mut self, uid: &str, now: i64, room_slot_id: &str) -> ShardResult {
         self.player_mut(uid).map_err(anyhow_to_shard)?;
-        let payload = serde_json::json!({ "roomSlotId": room_slot_id });
+        let payload = serde_json::json!({ "version": 2, "roomSlotId": room_slot_id });
         let payload = serde_json::to_vec(&payload).unwrap_or_default();
         self.log_record(now, uid, OP_DEGRADE_ROOM, &payload);
         let package = self.resources.package.as_deref();
@@ -851,7 +855,7 @@ impl ShardWorker {
             .get_mut(uid)
             .expect("player entry was just ensured");
         player
-            .degrade_room_response(room_slot_id, package)
+            .degrade_room_response(now, room_slot_id, package)
             .map_err(ShardError::from)
     }
 

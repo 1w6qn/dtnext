@@ -6164,13 +6164,16 @@ impl<'a> Context<'a> {
                     );
                     return;
                 }
-                match dtnext_rules::build_room(
-                    state,
-                    package.map(|pkg| pkg.as_ref()),
-                    room_slot_id,
-                    room_id,
-                    record.ts,
-                ) {
+                let package = package.map(|pkg| pkg.as_ref());
+                let change = |state: &mut PlayerState| {
+                    dtnext_rules::build_room(state, package, room_slot_id, room_id, record.ts)
+                };
+                let result = if payload.get("version").and_then(serde_json::Value::as_i64) == Some(2) {
+                    dtnext_rules::construction::apply_timed_change(state, package, record.ts, change, |outcome| outcome.built)
+                } else {
+                    change(state)
+                };
+                match result {
                     Ok(_) => {}
                     Err(err) => tracing::warn!(
                         seq = record.seq,
@@ -6209,18 +6212,20 @@ impl<'a> Context<'a> {
                     );
                     return;
                 }
-                let upgrade =
-                    if payload.get("version").and_then(serde_json::Value::as_i64) == Some(2) {
-                        dtnext_rules::construction::upgrade_room
-                    } else {
-                        dtnext_rules::construction::upgrade_room_legacy
-                    };
-                match upgrade(
-                    state,
-                    package.map(|pkg| pkg.as_ref()),
-                    room_slot_id,
-                    target_level,
-                ) {
+                let version = payload.get("version").and_then(serde_json::Value::as_i64);
+                let package = package.map(|pkg| pkg.as_ref());
+                let upgrade = if matches!(version, Some(2 | 3)) {
+                    dtnext_rules::construction::upgrade_room
+                } else {
+                    dtnext_rules::construction::upgrade_room_legacy
+                };
+                let change = |state: &mut PlayerState| upgrade(state, package, room_slot_id, target_level);
+                let result = if version == Some(3) {
+                    dtnext_rules::construction::apply_timed_change(state, package, record.ts, change, |outcome| outcome.upgraded)
+                } else {
+                    change(state)
+                };
+                match result {
                     Ok(_) => {}
                     Err(err) => tracing::warn!(
                         seq = record.seq,
@@ -6242,7 +6247,7 @@ impl<'a> Context<'a> {
                     let Some(payload) = record_payload(record) else {
                         return;
                     };
-                    let (Some(2), Some(slot), Some(level)) = (
+                    let (Some(version @ (2 | 3)), Some(slot), Some(level)) = (
                         payload.get("version").and_then(serde_json::Value::as_i64),
                         payload
                             .get("roomSlotId")
@@ -6254,13 +6259,15 @@ impl<'a> Context<'a> {
                         tracing::warn!(seq=record.seq, uid=%record.uid, "invalid completeUpgradeRoom payload; skipping");
                         return;
                     };
-                    dtnext_rules::construction::complete_upgrade_room_targeted(
-                        state,
-                        package.map(|pkg| pkg.as_ref()),
-                        slot,
-                        level,
-                        record.ts,
-                    )
+                    let package = package.map(|pkg| pkg.as_ref());
+                    let change = |state: &mut PlayerState| {
+                        dtnext_rules::construction::complete_upgrade_room_targeted(state, package, slot, level, record.ts)
+                    };
+                    if version == 3 {
+                        dtnext_rules::construction::apply_timed_change(state, package, record.ts, change, |outcome| !outcome.completed.is_empty())
+                    } else {
+                        change(state)
+                    }
                 };
                 match result {
                     Ok(_) => {}
@@ -6297,11 +6304,14 @@ impl<'a> Context<'a> {
                     );
                     return;
                 }
-                match dtnext_rules::degrade_room(
-                    state,
-                    package.map(|pkg| pkg.as_ref()),
-                    room_slot_id,
-                ) {
+                let package = package.map(|pkg| pkg.as_ref());
+                let change = |state: &mut PlayerState| dtnext_rules::degrade_room(state, package, room_slot_id);
+                let result = if payload.get("version").and_then(serde_json::Value::as_i64) == Some(2) {
+                    dtnext_rules::construction::apply_timed_change(state, package, record.ts, change, |outcome| outcome.degraded)
+                } else {
+                    change(state)
+                };
+                match result {
                     Ok(_) => {}
                     Err(err) => tracing::warn!(
                         seq = record.seq,
