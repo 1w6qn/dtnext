@@ -12,7 +12,7 @@ impl ShardWorker {
         args: &Value,
     ) -> ShardResult {
         let state = self.player_mut(uid).map_err(anyhow_to_shard)?.player.fork();
-        let mut staged = PlayerWorker::new(state, self.package.clone());
+        let mut staged = PlayerWorker::new(state, self.resources.package.clone());
         // 序号随本次开战一同落 WAL，冻结时钟和进程重启均不会复用已接受的战斗号。
         let sequence = staged
             .player
@@ -21,7 +21,7 @@ impl ShardWorker {
         let battle_id = format!("april:{uid}:{sequence}");
         let mut result = dtnext_rules::april_fool::execute(
             &mut staged.player,
-            self.package.as_deref(),
+            self.resources.package.as_deref(),
             now,
             family,
             action,

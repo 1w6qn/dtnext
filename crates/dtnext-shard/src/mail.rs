@@ -65,8 +65,8 @@ impl ShardWorker {
             }
         };
         let mut next = base;
-        let mut list = Vec::with_capacity(self.mail_seed.len());
-        for template in &self.mail_seed {
+        let mut list = Vec::with_capacity(self.resources.mail_seed.len());
+        for template in &self.resources.mail_seed {
             next += 1;
             list.push(MailItem::from_template(uid, next, template, now));
         }
@@ -307,7 +307,7 @@ impl ShardWorker {
         claim: &dtnext_mail::MailClaim,
         kind: MailReplyKind,
     ) -> ShardResult {
-        let package = self.package.clone();
+        let package = self.resources.package.clone();
         let mut prepared = self.player_mut(uid).map_err(anyhow_to_shard)?.player.fork();
         let claimed: HashSet<i64> = claim.claims.iter().map(|(id, _)| *id).collect();
         let previously_read: Vec<_> = archive_source

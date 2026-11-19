@@ -12,6 +12,7 @@ mod rune;
 mod gallery;
 mod replay;
 mod request;
+mod resources;
 mod router;
 mod rlv2;
 mod runtime;
@@ -43,12 +44,8 @@ use bytes::Bytes;
 use dtnext_contract::encode::EMPTY_DELTA;
 use dtnext_contract::{errors, response};
 use dtnext_data::Package;
-use dtnext_mail::MailTemplate;
 use dtnext_rules::trading::{delivery_mission_items, DeliverySelection};
-use dtnext_rules::{
-    BlobSource, BuildingConstants, ClueConstants, FurnitureIndex, ManufactFormula, RuleError,
-    TradingConstants, WorkshopFormula,
-};
+use dtnext_rules::RuleError;
 
 /// 分片请求里对外暴露的规则枚举（net 层构造请求时无需再依赖 dtnext-rules）。
 pub use dtnext_rules::ReslockKind;
@@ -302,52 +299,8 @@ fn validate_control_token(value: &str, what: &str) -> std::result::Result<(), Co
 /// 一个分片执行线程：玩家 map + 种子 + 内容包 + 持久化。
 struct ShardWorker {
     seed: PlayerSeed,
-    package: Option<Arc<Package>>,
-    /// 仓库凭证表（data/depot/voucher.json，只读）；None = 干员凭证池为空。
-    voucher: Option<Arc<dtnext_rules::VoucherTable>>,
-    /// 商店静态售卖表（data/shop/*.json，只读）；None = 列表退化空。
-    shop: Option<Arc<dtnext_rules::ShopTables>>,
-    /// 模板商店静态表（data/shop/templateShop.json，只读）；None = 商店数据退化为空。
-    template_shop: Option<Arc<dtnext_rules::TemplateShopTables>>,
-    /// 危机合约静态地图表（data/crisis、data/crisisV2，只读）；None = 退化最小体。
-    crisis: Option<Arc<dtnext_rules::CrisisTables>>,
-    rune_archive: Arc<dtnext_rules::rune::Tables>,
-    /// 寻访静态卡池 + 详情表（data/gacha/gacha_detail_table.json，只读）；None = 寻访不可用。
-    gacha: Option<Arc<dtnext_rules::GachaTables>>,
-    /// 支付商品表（data/shop/AllProductList.json，只读）；None = 支付端点退化。
-    pay: Option<Arc<dtnext_rules::PayTables>>,
-    /// 旧支付订单文件（data/pay/orders.json）：仅在启动时做一次性导入，之后不再读写。
-    pay_orders_path: Option<PathBuf>,
-    /// 邮件种子模板（启动时从 mail_seed_file 载入）；空 = 不生成种子邮件。
-    mail_seed: Vec<MailTemplate>,
-    /// 重构符文静态表（内容包 crisis_v2_table 的 RecalRuneData）；缺包时为空表。
-    recal_rune: Arc<dtnext_rules::RecalRuneTables>,
-    /// 是否允许现金商品直接发货（默认 false）。    /// 训练场静态表（内容包 story_review_meta_table 的 TrainingCampData）；缺包时为空表。
-    training_ground: Arc<dtnext_rules::TrainingGroundTables>,
-
+    resources: Arc<resources::ShardResources>,
     shop_free_cash: bool,
-    /// 内容包里的制造配方（M2 生产累计）；缺包时为空表，tick 退回旧行为。
-    manufact_formulas: HashMap<String, ManufactFormula>,
-    /// 制造站单次排产上限（building_data.ManufactInputCapacity）。
-    manufact_input_capacity: i64,
-    /// 内容包里的加工站配方（B：加工站合成）；缺包时为空表，合成 no-op。
-    workshop_formulas: HashMap<String, WorkshopFormula>,
-    /// 内容包里的加工站蓄力表（charId → ws_bonus id）；缺包时为空表，蓄力不参与。
-    workshop_bonus: HashMap<String, Vec<String>>,
-    /// 物品目录（`item_table.Items` 的名称/稀有度）；`workshop_formula_drop` 替换产物用。
-    item_catalog: dtnext_rules::ItemCatalog,
-    /// 干员中文名 → charId 索引；合成概率具名条件（如「白铁进驻在宿舍」）用。
-    char_names: dtnext_rules::CharNameIndex,
-    /// 基建顶层常数（M2 被动结算：充能恢复、信赖）；缺包时用内置默认值。
-    building_constants: BuildingConstants,
-    /// 贸易站常数（赤金汇率、站级订单上限、加速单位）；缺包时用内置默认值。
-    trading: TradingConstants,
-    /// 会客室常数（线索库上限、信用奖励、过期天数、阵营）；缺包时用内置默认值。
-    clue: ClueConstants,
-    /// 家具目录（分解产物 id/数量、舒适度）；缺包时为空表，分解只做扣减。
-    furniture: Arc<FurnitureIndex>,
-    /// 信赖上限（favor_table.MaxFavor）；缺包时用官方默认 25570。
-    max_favor: i64,
     max_players: usize,
     players: HashMap<String, PlayerWorker>,
     /// 单调递增的访问序号，用于 LRU 淘汰。
@@ -370,30 +323,13 @@ struct ShardWorker {
 
 impl ShardWorker {
     fn new(
-        seed: PlayerSeed,
-        package: Option<Arc<Package>>,
-        voucher: Option<Arc<dtnext_rules::VoucherTable>>,
-        shop: Option<Arc<dtnext_rules::ShopTables>>,
-        template_shop: Option<Arc<dtnext_rules::TemplateShopTables>>,
-        crisis: Option<Arc<dtnext_rules::CrisisTables>>,
-        rune_archive: Arc<dtnext_rules::rune::Tables>,
-        gacha: Option<Arc<dtnext_rules::GachaTables>>,
-        pay: Option<Arc<dtnext_rules::PayTables>>,
-        pay_orders_path: Option<PathBuf>,
-        mail_seed: Vec<MailTemplate>,
-        mail_legacy_path: Option<PathBuf>,
-        recal_rune: Arc<dtnext_rules::RecalRuneTables>,
-        shop_free_cash: bool,
-        training_ground: Arc<dtnext_rules::TrainingGroundTables>,
-
-        max_players: usize,
-        log_dir: Option<&std::path::Path>,
         shard_id: usize,
-        snapshot_interval_ms: u64,
-        specialization_time_zero: bool,
+        seed: PlayerSeed,
+        resources: Arc<resources::ShardResources>,
+        settings: resources::ShardSettings,
     ) -> Self {
         let mut store = None;
-        if let Some(log_dir) = log_dir {
+        if let Some(log_dir) = settings.log_dir.as_deref() {
             match ShardStore::open(log_dir, shard_id) {
                 Ok(opened) => store = Some(opened),
                 Err(err) => tracing::warn!(
@@ -403,96 +339,27 @@ impl ShardWorker {
                 ),
             }
         }
-        let snapshot_interval = if snapshot_interval_ms > 0 {
-            Some(Duration::from_millis(snapshot_interval_ms))
+        let snapshot_interval = if settings.snapshot_interval_ms > 0 {
+            Some(Duration::from_millis(settings.snapshot_interval_ms))
         } else {
             None
         };
-        let manufact_formulas = package
-            .as_deref()
-            .map(dtnext_rules::load_manufact_formulas)
-            .unwrap_or_default();
-        let manufact_input_capacity = package
-            .as_deref()
-            .map(dtnext_rules::manufact_input_capacity)
-            .unwrap_or(dtnext_rules::MANUFACT_INPUT_CAPACITY);
-        let building_constants = package
-            .as_deref()
-            .map(dtnext_rules::load_building_constants)
-            .unwrap_or_default();
-        let trading = package
-            .as_deref()
-            .map(dtnext_rules::load_trading_constants)
-            .unwrap_or_default();
-        let clue = package
-            .as_deref()
-            .map(dtnext_rules::load_clue_constants)
-            .unwrap_or_default();
-        let furniture = Arc::new(
-            package
-                .as_deref()
-                .map(dtnext_rules::load_furniture_index)
-                .unwrap_or_default(),
-        );
-        let max_favor = package
-            .as_deref()
-            .map(dtnext_rules::load_max_favor)
-            .unwrap_or(dtnext_rules::DEFAULT_MAX_FAVOR);
-        let workshop_formulas = package
-            .as_deref()
-            .map(dtnext_rules::load_workshop_formulas)
-            .unwrap_or_default();
-        let workshop_bonus = package
-            .as_deref()
-            .map(dtnext_rules::load_workshop_bonus)
-            .unwrap_or_default();
-        let item_catalog = package
-            .as_deref()
-            .map(dtnext_rules::load_item_catalog)
-            .unwrap_or_default();
-        let char_names = package
-            .as_deref()
-            .map(dtnext_rules::load_char_names)
-            .unwrap_or_default();
         let mut worker = Self {
             seed,
-            package,
-            voucher,
-            shop,
-            template_shop,
-            crisis,
-            rune_archive,
-            gacha,
-            pay,
-            pay_orders_path,
-            mail_seed,
-            recal_rune,
-            manufact_formulas,
-            manufact_input_capacity,
-            training_ground,
-
-            workshop_formulas,
-            workshop_bonus,
-            item_catalog,
-            char_names,
-            building_constants,
-            trading,
-            clue,
-            furniture,
-            max_favor,
-            max_players,
+            resources,
+            max_players: settings.max_players,
             players: HashMap::new(),
             access_seq: 0,
             synthesis_seq: 0,
             store,
             snapshot_interval,
-            shop_free_cash,
-            specialization_time_zero,
+            shop_free_cash: settings.shop_free_cash,
+            specialization_time_zero: settings.specialization_time_zero,
             profile_baseline: None,
             board_baseline: None,
         };
-        worker.import_legacy_mail(mail_legacy_path.as_deref());
-        worker.import_legacy_pay_orders();
+        worker.import_legacy_mail(settings.mail_legacy_path.as_deref());
+        worker.import_legacy_pay_orders(settings.pay_orders_path.as_deref());
         worker
     }
 
@@ -511,7 +378,7 @@ impl ShardWorker {
 
     /// 周期重置有独立 WAL，确保跨日后的第一个业务事件写入新桶且恢复顺序一致。
     fn prepare_mission_period(&mut self, uid: &str, now: i64) -> Result<()> {
-        let Some(package) = self.package.clone() else {
+        let Some(package) = self.resources.package.clone() else {
             return Ok(());
         };
         let player = self.player_mut(uid)?;
@@ -571,7 +438,7 @@ impl ShardWorker {
 
     /// 与旧 syncData 记录分离，初始化/跨周只在有实际变化时追加日志。
     fn refresh_retro(&mut self, uid: &str, now: i64) -> Result<(), ShardError> {
-        let Some(package) = self.package.clone() else { return Ok(()); };
+        let Some(package) = self.resources.package.clone() else { return Ok(()); };
         let player = self.player_mut(uid).map_err(anyhow_to_shard)?;
         let mut prepared = player.player.fork();
         let outcome = dtnext_rules::retro_refresh::refresh(&mut prepared, &package, now)
@@ -591,7 +458,7 @@ impl ShardWorker {
         self.player_mut(uid).map_err(anyhow_to_shard)?;
         self.refresh_retro(uid, ts)?;
         self.log_record(ts, uid, OP_SYNC_DATA, &[]);
-        let package = self.package.clone();
+        let package = self.resources.package.clone();
         // 本轮 refresh_medals 首次点亮的勋章：只在本次响应里推一次。
         let mut finished_medals: Vec<String> = Vec::new();
         let player = self
@@ -653,11 +520,11 @@ impl ShardWorker {
             .players
             .get_mut(uid)
             .expect("player entry was just ensured");
-        let formulas = &self.manufact_formulas;
-        let constants = &self.building_constants;
-        let trading = &self.trading;
+        let formulas = &self.resources.manufact_formulas;
+        let constants = &self.resources.building_constants;
+        let trading = &self.resources.trading;
         player
-            .building_sync_response(ts, accept_gzip, formulas, constants, trading, &self.clue)
+            .building_sync_response(ts, accept_gzip, formulas, constants, trading, &self.resources.clue)
             .map_err(anyhow_to_shard)
     }
 
@@ -677,8 +544,8 @@ impl ShardWorker {
         });
         let payload = serde_json::to_vec(&payload).unwrap_or_default();
         self.log_record(now, uid, OP_SETTLE_MANUFACTURE, &payload);
-        let formulas = &self.manufact_formulas;
-        let input_capacity = self.manufact_input_capacity;
+        let formulas = &self.resources.manufact_formulas;
+        let input_capacity = self.resources.manufact_input_capacity;
         let player = self
             .players
             .get_mut(uid)
@@ -704,7 +571,7 @@ impl ShardWorker {
         });
         let payload = serde_json::to_vec(&payload).unwrap_or_default();
         self.log_record(now, uid, OP_ASSIGN_CHAR, &payload);
-        let package = self.package.clone();
+        let package = self.resources.package.clone();
         let player = self
             .players
             .get_mut(uid)
@@ -730,7 +597,7 @@ impl ShardWorker {
         });
         let payload = serde_json::to_vec(&payload).unwrap_or_default();
         self.log_record(now, uid, OP_BATCH_CHANGE_WORK_CHAR, &payload);
-        let package = self.package.clone();
+        let package = self.resources.package.clone();
         let player = self
             .players
             .get_mut(uid)
@@ -752,7 +619,7 @@ impl ShardWorker {
         let payload = serde_json::json!({ "charInstIdList": char_inst_ids });
         let payload = serde_json::to_vec(&payload).unwrap_or_default();
         self.log_record(now, uid, OP_BATCH_REST_CHAR, &payload);
-        let package = self.package.clone();
+        let package = self.resources.package.clone();
         let player = self
             .players
             .get_mut(uid)
@@ -769,7 +636,7 @@ impl ShardWorker {
         let payload = serde_json::json!({ "slotId": room_slot_id, "index": index });
         let payload = serde_json::to_vec(&payload).unwrap_or_default();
         self.log_record(now, uid, OP_USE_ONE_PRESET_QUEUE, &payload);
-        let package = self.package.clone();
+        let package = self.resources.package.clone();
         let player = self
             .players
             .get_mut(uid)
@@ -876,8 +743,8 @@ impl ShardWorker {
             .players
             .get_mut(uid)
             .expect("player entry was just ensured");
-        let formulas = &self.manufact_formulas;
-        let input_capacity = self.manufact_input_capacity;
+        let formulas = &self.resources.manufact_formulas;
+        let input_capacity = self.resources.manufact_input_capacity;
         player
             .change_manufacture_solution_response(
                 formulas,
@@ -906,7 +773,7 @@ impl ShardWorker {
         });
         let payload = serde_json::to_vec(&payload).unwrap_or_default();
         self.log_record(now, uid, OP_BUILD_ROOM, &payload);
-        let package = self.package.as_deref();
+        let package = self.resources.package.as_deref();
         let player = self
             .players
             .get_mut(uid)
@@ -931,7 +798,7 @@ impl ShardWorker {
         });
         let payload = serde_json::to_vec(&payload).unwrap_or_default();
         self.log_record(now, uid, OP_UPGRADE_ROOM, &payload);
-        let package = self.package.as_deref();
+        let package = self.resources.package.as_deref();
         let player = self
             .players
             .get_mut(uid)
@@ -946,7 +813,7 @@ impl ShardWorker {
         self.player_mut(uid).map_err(anyhow_to_shard)?;
         let payload = serde_json::to_vec(&serde_json::json!({"version":2,"roomSlotId":room_slot_id,"targetLevel":target_level})).unwrap_or_default();
         self.log_record(now, uid, OP_COMPLETE_UPGRADE_ROOM, &payload);
-        let package = self.package.clone();
+        let package = self.resources.package.clone();
         let player = self
             .players
             .get_mut(uid)
@@ -962,7 +829,7 @@ impl ShardWorker {
         let payload = serde_json::json!({ "roomSlotId": room_slot_id });
         let payload = serde_json::to_vec(&payload).unwrap_or_default();
         self.log_record(now, uid, OP_DEGRADE_ROOM, &payload);
-        let package = self.package.as_deref();
+        let package = self.resources.package.as_deref();
         let player = self
             .players
             .get_mut(uid)
@@ -979,7 +846,7 @@ impl ShardWorker {
         let payload = serde_json::json!({ "musicId": music_id });
         let payload = serde_json::to_vec(&payload).unwrap_or_default();
         self.log_record(now, uid, OP_CHANGE_BGM, &payload);
-        let package = self.package.clone();
+        let package = self.resources.package.clone();
         let player = self
             .players
             .get_mut(uid)
@@ -1020,7 +887,7 @@ impl ShardWorker {
         let payload = serde_json::json!({ "buyCount": buy_count, "costAp": cost_ap });
         let payload = serde_json::to_vec(&payload).unwrap_or_default();
         self.log_record(now, uid, OP_BUY_LABOR, &payload);
-        let package = self.package.clone();
+        let package = self.resources.package.clone();
         let player = self
             .players
             .get_mut(uid)
@@ -1055,7 +922,7 @@ impl ShardWorker {
         let payload = serde_json::json!({ "roomSlotId": room_slot_id });
         let payload = serde_json::to_vec(&payload).unwrap_or_default();
         self.log_record(now, uid, OP_CLEAN_ROOM_SLOT, &payload);
-        let package = self.package.clone();
+        let package = self.resources.package.clone();
         let player = self
             .players
             .get_mut(uid)
@@ -1070,7 +937,7 @@ impl ShardWorker {
         let payload = serde_json::json!({ "version": 2, "roomSlotIdList": room_slot_ids });
         let payload = serde_json::to_vec(&payload).unwrap_or_default();
         self.log_record(now, uid, OP_SETTLE_SALE, &payload);
-        let trading = self.trading;
+        let trading = self.resources.trading;
         let player = self
             .players
             .get_mut(uid)
@@ -1090,7 +957,7 @@ impl ShardWorker {
         let payload = serde_json::json!({ "version": 2, "slotId": slot_id, "orderId": order_id });
         let payload = serde_json::to_vec(&payload).unwrap_or_default();
         self.log_record(now, uid, OP_DELIVERY_ORDER, &payload);
-        let trading = self.trading;
+        let trading = self.resources.trading;
         let player = self
             .players
             .get_mut(uid)
@@ -1104,7 +971,7 @@ impl ShardWorker {
         let payload = serde_json::json!({ "version": 2, "slotList": slot_list });
         let payload = serde_json::to_vec(&payload).unwrap_or_default();
         self.log_record(now, uid, OP_DELIVERY_BATCH_ORDER, &payload);
-        let trading = self.trading;
+        let trading = self.resources.trading;
         let player = self
             .players
             .get_mut(uid)
@@ -1125,7 +992,7 @@ impl ShardWorker {
         let payload = serde_json::json!({ "slotId": slot_id, "orderId": order_id, "cost": cost });
         let payload = serde_json::to_vec(&payload).unwrap_or_default();
         self.log_record(now, uid, OP_ACCELERATE_ORDER, &payload);
-        let trading = self.trading;
+        let trading = self.resources.trading;
         let player = self
             .players
             .get_mut(uid)
@@ -1139,8 +1006,8 @@ impl ShardWorker {
         self.player_mut(uid).map_err(anyhow_to_shard)?;
         let payload = op.to_payload();
         self.log_record(now, uid, OP_CLUE, &payload);
-        let clue = self.clue.clone();
-        let package = self.package.clone();
+        let clue = self.resources.clue.clone();
+        let package = self.resources.package.clone();
         let player = self
             .players
             .get_mut(uid)
@@ -1151,10 +1018,10 @@ impl ShardWorker {
     /// 模块 #2：/building/gainIntimacy（先写 WAL，再给单名干员加信赖）。
     fn gain_intimacy(&mut self, uid: &str, now: i64, char_inst_id: i64) -> ShardResult {
         self.player_mut(uid).map_err(anyhow_to_shard)?;
-        let payload = serde_json::json!({ "version":2,"maxFavor":self.max_favor,"charInstId": char_inst_id });
+        let payload = serde_json::json!({ "version":2,"maxFavor":self.resources.max_favor,"charInstId": char_inst_id });
         let payload = serde_json::to_vec(&payload).unwrap_or_default();
         self.log_record(now, uid, OP_GAIN_INTIMACY, &payload);
-        let basic = self.max_favor;
+        let basic = self.resources.max_favor;
         let player = self
             .players
             .get_mut(uid)
@@ -1165,9 +1032,9 @@ impl ShardWorker {
     /// 模块 #2：/building/gainAllIntimacy（在岗 + 助战各加一次）。
     fn gain_all_intimacy(&mut self, uid: &str, now: i64) -> ShardResult {
         self.player_mut(uid).map_err(anyhow_to_shard)?;
-        let payload = serde_json::to_vec(&serde_json::json!({"version":2,"maxFavor":self.max_favor})).unwrap_or_default();
+        let payload = serde_json::to_vec(&serde_json::json!({"version":2,"maxFavor":self.resources.max_favor})).unwrap_or_default();
         self.log_record(now, uid, OP_GAIN_ALL_INTIMACY, &payload);
-        let basic = self.max_favor;
+        let basic = self.resources.max_favor;
         let player = self
             .players
             .get_mut(uid)
@@ -1178,9 +1045,9 @@ impl ShardWorker {
     /// 模块 #2：/building/gainAssistIntimacy（只领取指定干员的 assist 气泡）。
     fn gain_assist_intimacy(&mut self, uid: &str, now: i64, char_inst_id: i64) -> ShardResult {
         self.player_mut(uid).map_err(anyhow_to_shard)?;
-        let payload = serde_json::to_vec(&serde_json::json!({"version":3,"maxFavor":self.max_favor,"charInstId":char_inst_id})).unwrap_or_default();
+        let payload = serde_json::to_vec(&serde_json::json!({"version":3,"maxFavor":self.resources.max_favor,"charInstId":char_inst_id})).unwrap_or_default();
         self.log_record(now, uid, OP_GAIN_ASSIST_INTIMACY, &payload);
-        let basic = self.max_favor;
+        let basic = self.resources.max_favor;
         let player = self
             .players
             .get_mut(uid)
@@ -1196,7 +1063,7 @@ impl ShardWorker {
         char_inst_id: i64,
     ) -> ShardResult {
         self.player_mut(uid).map_err(anyhow_to_shard)?;
-        let max_favor = self.max_favor;
+        let max_favor = self.resources.max_favor;
         let payload = serde_json::json!({ "version":2,"charInstId": char_inst_id, "maxFavor": max_favor });
         let payload = serde_json::to_vec(&payload).unwrap_or_default();
         self.log_record(now, uid, OP_CONFIRM_PRIVATE_DORM_INTIMACY, &payload);
@@ -1274,7 +1141,7 @@ impl ShardWorker {
         });
         let payload = serde_json::to_vec(&payload).unwrap_or_default();
         self.log_record(now, uid, OP_CHANGE_SALE_SOLUTION, &payload);
-        let trading = self.trading;
+        let trading = self.resources.trading;
         let player = self
             .players
             .get_mut(uid)
@@ -1292,7 +1159,7 @@ impl ShardWorker {
             .players
             .get_mut(uid)
             .expect("player entry was just ensured");
-        let trading = self.trading;
+        let trading = self.resources.trading;
         player.delete_order_response(now, slot_id, order_id, &trading)
     }
 
@@ -1308,7 +1175,7 @@ impl ShardWorker {
         let payload = serde_json::json!({ "version": 2, "furniId": furni_id, "times": times });
         let payload = serde_json::to_vec(&payload).unwrap_or_default();
         self.log_record(now, uid, OP_WORKSHOP_DECOMPOSITION, &payload);
-        let furniture = self.furniture.clone();
+        let furniture = self.resources.furniture.clone();
         let player = self
             .players
             .get_mut(uid)
@@ -1351,7 +1218,7 @@ impl ShardWorker {
         });
         let payload = serde_json::to_vec(&payload).unwrap_or_default();
         self.log_record(now, uid, OP_SAVE_DIY_PRESET_SOLUTION, &payload);
-        let furniture = self.furniture.clone();
+        let furniture = self.resources.furniture.clone();
         let player = self
             .players
             .get_mut(uid)
@@ -1371,8 +1238,8 @@ impl ShardWorker {
         let payload = serde_json::json!({ "version": 2, "roomSlotId": room_slot_id, "solution": solution });
         let payload = serde_json::to_vec(&payload).unwrap_or_default();
         self.log_record(now, uid, OP_CHANGE_DIY_SOLUTION, &payload);
-        let furniture = self.furniture.clone();
-        let package = self.package.clone();
+        let furniture = self.resources.furniture.clone();
+        let package = self.resources.package.clone();
         let player = self
             .players
             .get_mut(uid)
@@ -1417,7 +1284,7 @@ impl ShardWorker {
         let payload = serde_json::to_vec(&payload).unwrap_or_default();
         self.log_record(now, uid, OP_ACCELERATE_SOLUTION, &payload);
         let reduce_time_unit = self
-            .package
+            .resources.package
             .as_deref()
             .map(dtnext_rules::manufact_reduce_time_unit)
             .unwrap_or(dtnext_rules::DEFAULT_MANUFACT_REDUCE_TIME_UNIT);
@@ -1430,7 +1297,7 @@ impl ShardWorker {
                 .player
                 .get(&["building", "rooms", "MANUFACTURE", slot_id, "formulaId"])
                 .and_then(|value| value.as_str().map(str::to_string))
-                .and_then(|formula_id| self.manufact_formulas.get(&formula_id).cloned())
+                .and_then(|formula_id| self.resources.manufact_formulas.get(&formula_id).cloned())
         };
         let player = self
             .players
@@ -1457,7 +1324,7 @@ impl ShardWorker {
         });
         let payload = serde_json::to_vec(&payload).unwrap_or_default();
         self.log_record(now, uid, OP_UPGRADE_SPECIALIZATION, &payload);
-        let package = self.package.clone();
+        let package = self.resources.package.clone();
         let player = self
             .players
             .get_mut(uid)
@@ -1487,7 +1354,7 @@ impl ShardWorker {
         });
         let payload = serde_json::to_vec(&payload).unwrap_or_default();
         self.log_record(now, uid, OP_COMPLETE_UPGRADE_SPECIALIZATION, &payload);
-        let package = self.package.clone();
+        let package = self.resources.package.clone();
         let player = self
             .players
             .get_mut(uid)
@@ -1597,7 +1464,7 @@ impl ShardWorker {
         });
         let payload = serde_json::to_vec(&payload).unwrap_or_default();
         self.log_record(now, uid, OP_UPGRADE_SKILL, &payload);
-        let package = self.package.clone();
+        let package = self.resources.package.clone();
         let player = self
             .players
             .get_mut(uid)
@@ -1617,7 +1484,7 @@ impl ShardWorker {
         let payload = serde_json::json!({ "charInstId": char_inst_id, "skinId": skin_id });
         let payload = serde_json::to_vec(&payload).unwrap_or_default();
         self.log_record(now, uid, OP_CHANGE_CHAR_SKIN, &payload);
-        let package = self.package.clone();
+        let package = self.resources.package.clone();
         let player = self
             .players
             .get_mut(uid)
@@ -1640,7 +1507,7 @@ impl ShardWorker {
         });
         let payload = serde_json::to_vec(&payload).unwrap_or_default();
         self.log_record(now, uid, OP_CHANGE_CHAR_TEMPLATE, &payload);
-        let package = self.package.clone();
+        let package = self.resources.package.clone();
         let player = self
             .players
             .get_mut(uid)
@@ -1660,7 +1527,7 @@ impl ShardWorker {
         let payload = serde_json::json!({ "skinId": skin_id, "isSpecial": is_special });
         let payload = serde_json::to_vec(&payload).unwrap_or_default();
         self.log_record(now, uid, OP_CHANGE_SKIN_SP_STATE, &payload);
-        let package = self.package.clone();
+        let package = self.resources.package.clone();
         let player = self
             .players
             .get_mut(uid)
@@ -1685,7 +1552,7 @@ impl ShardWorker {
         });
         let payload = serde_json::to_vec(&payload).unwrap_or_default();
         self.log_record(now, uid, OP_BOOST_POTENTIAL, &payload);
-        let package = self.package.clone();
+        let package = self.resources.package.clone();
         let player = self
             .players
             .get_mut(uid)
@@ -1705,7 +1572,7 @@ impl ShardWorker {
         let payload = serde_json::json!({ "charList": char_list, "voiceLan": voice_lan });
         let payload = serde_json::to_vec(&payload).unwrap_or_default();
         self.log_record(now, uid, OP_SET_CHAR_VOICE_LAN, &payload);
-        let package = self.package.clone();
+        let package = self.resources.package.clone();
         let player = self
             .players
             .get_mut(uid)
@@ -1719,7 +1586,7 @@ impl ShardWorker {
         let payload = serde_json::json!({ "voiceLan": voice_lan });
         let payload = serde_json::to_vec(&payload).unwrap_or_default();
         self.log_record(now, uid, OP_BATCH_SET_CHAR_VOICE_LAN, &payload);
-        let package = self.package.clone();
+        let package = self.resources.package.clone();
         let player = self
             .players
             .get_mut(uid)
@@ -1761,7 +1628,7 @@ impl ShardWorker {
         let payload = serde_json::json!({ "charInstId": char_inst_id, "expMats": mats });
         let payload = serde_json::to_vec(&payload).unwrap_or_default();
         self.log_record(now, uid, OP_UPGRADE_CHAR, &payload);
-        let package = self.package.clone();
+        let package = self.resources.package.clone();
         let player = self
             .players
             .get_mut(uid)
@@ -1784,7 +1651,7 @@ impl ShardWorker {
         });
         let payload = serde_json::to_vec(&payload).unwrap_or_default();
         self.log_record(now, uid, OP_EVOLVE_CHAR, &payload);
-        let package = self.package.clone();
+        let package = self.resources.package.clone();
         let player = self
             .players
             .get_mut(uid)
@@ -1805,7 +1672,7 @@ impl ShardWorker {
         let payload = serde_json::json!({ "charInstId": char_inst_id, "itemId": item_id, "instId": inst_id });
         let payload = serde_json::to_vec(&payload).unwrap_or_default();
         self.log_record(now, uid, OP_EVOLVE_CHAR_USE_ITEM, &payload);
-        let package = self.package.clone();
+        let package = self.resources.package.clone();
         let player = self
             .players
             .get_mut(uid)
@@ -1826,7 +1693,7 @@ impl ShardWorker {
         let payload = serde_json::json!({ "charInstId": char_inst_id, "itemId": item_id, "instId": inst_id });
         let payload = serde_json::to_vec(&payload).unwrap_or_default();
         self.log_record(now, uid, OP_UPGRADE_CHAR_LEVEL_MAX_USE_ITEM, &payload);
-        let package = self.package.clone();
+        let package = self.resources.package.clone();
         let player = self
             .players
             .get_mut(uid)
@@ -1853,7 +1720,7 @@ impl ShardWorker {
         });
         let payload = serde_json::to_vec(&payload).unwrap_or_default();
         self.log_record(now, uid, OP_UPGRADE_SPECIALIZED_SKILL_USE_ITEM, &payload);
-        let package = self.package.clone();
+        let package = self.resources.package.clone();
         let player = self
             .players
             .get_mut(uid)
@@ -1887,7 +1754,7 @@ impl ShardWorker {
         }
         let payload = serde_json::to_vec(&payload).unwrap_or_default();
         self.log_record(now, uid, OP_SET_EQUIPMENT, &payload);
-        let package = self.package.clone();
+        let package = self.resources.package.clone();
         let player = self
             .players
             .get_mut(uid)
@@ -1914,7 +1781,7 @@ impl ShardWorker {
         }
         let payload = serde_json::to_vec(&payload).unwrap_or_default();
         self.log_record(now, uid, OP_UNLOCK_EQUIPMENT, &payload);
-        let package = self.package.clone();
+        let package = self.resources.package.clone();
         let player = self
             .players
             .get_mut(uid)
@@ -1943,7 +1810,7 @@ impl ShardWorker {
         }
         let payload = serde_json::to_vec(&payload).unwrap_or_default();
         self.log_record(now, uid, OP_UPGRADE_EQUIPMENT, &payload);
-        let package = self.package.clone();
+        let package = self.resources.package.clone();
         let player = self
             .players
             .get_mut(uid)
@@ -1962,7 +1829,7 @@ impl ShardWorker {
         let payload = serde_json::json!({ "themeId": theme_id });
         let payload = serde_json::to_vec(&payload).unwrap_or_default();
         self.log_record(now, uid, OP_SET_HOME_THEME, &payload);
-        let package = self.package.clone();
+        let package = self.resources.package.clone();
         let player = self
             .players
             .get_mut(uid)
@@ -1976,7 +1843,7 @@ impl ShardWorker {
         let payload = serde_json::json!({ "bgId": bg_id });
         let payload = serde_json::to_vec(&payload).unwrap_or_default();
         self.log_record(now, uid, OP_SET_BACKGROUND, &payload);
-        let package = self.package.clone();
+        let package = self.resources.package.clone();
         let player = self
             .players
             .get_mut(uid)
@@ -2009,7 +1876,7 @@ impl ShardWorker {
         let payload = serde_json::json!({ "charId": char_id, "voiceLan": voice_lan });
         let payload = serde_json::to_vec(&payload).unwrap_or_default();
         self.log_record(now, uid, OP_NPC_AUDIO_CHANGE_LAN, &payload);
-        let package = self.package.clone();
+        let package = self.resources.package.clone();
         let player = self
             .players
             .get_mut(uid)
@@ -2023,7 +1890,7 @@ impl ShardWorker {
         let payload = serde_json::json!({ "instId": preset_id });
         let payload = serde_json::to_vec(&payload).unwrap_or_default();
         self.log_record(now, uid, OP_CHAR_ROTATION_SET_CURRENT, &payload);
-        let package = self.package.clone();
+        let package = self.resources.package.clone();
         let player = self
             .players
             .get_mut(uid)
@@ -2035,7 +1902,7 @@ impl ShardWorker {
     fn char_rotation_create_preset(&mut self, uid: &str, now: i64) -> ShardResult {
         self.player_mut(uid).map_err(anyhow_to_shard)?;
         self.log_record(now, uid, OP_CHAR_ROTATION_CREATE_PRESET, b"{}");
-        let package = self.package.clone();
+        let package = self.resources.package.clone();
         let player = self
             .players
             .get_mut(uid)
@@ -2069,7 +1936,7 @@ impl ShardWorker {
         let payload = serde_json::json!({ "instId": preset_id, "flag": flag, "data": data });
         let payload = serde_json::to_vec(&payload).unwrap_or_default();
         self.log_record(now, uid, OP_CHAR_ROTATION_UPDATE_PRESET, &payload);
-        let package = self.package.clone();
+        let package = self.resources.package.clone();
         let player = self
             .players
             .get_mut(uid)
@@ -2174,7 +2041,7 @@ impl ShardWorker {
         let payload = serde_json::json!({ "flag": flag, "content": content });
         let payload = serde_json::to_vec(&payload).unwrap_or_default();
         self.log_record(now, uid, OP_EDIT_NAME_CARD, &payload);
-        let package = self.package.clone();
+        let package = self.resources.package.clone();
         let player = self
             .players
             .get_mut(uid)
@@ -2373,7 +2240,7 @@ impl ShardWorker {
 
     /// 模块 #12：/gacha/cancelNormalGacha（WAL op=111）。
     fn recruit_cancel(&mut self, uid: &str, now: i64, slot_id: i64) -> ShardResult {
-        let package = self.package.clone();
+        let package = self.resources.package.clone();
         self.commit_gacha_request(uid, now, OP_RECRUIT_CANCEL, |staged, wal_payload| {
             let package = package
                 .clone()
@@ -2402,7 +2269,7 @@ impl ShardWorker {
 
     /// 模块 #12：/gacha/buyRecruitSlot（WAL op=112）。
     fn recruit_buy_slot(&mut self, uid: &str, now: i64, slot_id: i64) -> ShardResult {
-        let package = self.package.clone();
+        let package = self.resources.package.clone();
         self.commit_gacha_request(uid, now, OP_RECRUIT_BUY_SLOT, |staged, wal_payload| {
             let package = package
                 .clone()
@@ -2438,7 +2305,7 @@ impl ShardWorker {
         tag_list: &[i64],
         duration: i64,
     ) -> ShardResult {
-        let package = self.package.clone();
+        let package = self.resources.package.clone();
         self.commit_gacha_request(uid, now, OP_RECRUIT_NORMAL, |staged, wal_payload| {
             let package = package
                 .clone()
@@ -2479,7 +2346,7 @@ impl ShardWorker {
 
     /// 模块 #12：/gacha/boostNormalGacha（WAL op=114）。
     fn recruit_boost(&mut self, uid: &str, now: i64, slot_id: i64) -> ShardResult {
-        let package = self.package.clone();
+        let package = self.resources.package.clone();
         self.commit_gacha_request(uid, now, OP_RECRUIT_BOOST, |staged, wal_payload| {
             let package = package
                 .clone()
@@ -2507,7 +2374,7 @@ impl ShardWorker {
 
     /// 模块 #12：/gacha/finishNormalGacha（WAL op=115）。
     fn recruit_finish(&mut self, uid: &str, now: i64, slot_id: i64) -> ShardResult {
-        let package = self.package.clone();
+        let package = self.resources.package.clone();
         self.commit_gacha_request(uid, now, OP_RECRUIT_FINISH, |staged, wal_payload| {
             let package = package
                 .clone()
@@ -2586,7 +2453,7 @@ impl ShardWorker {
 
     /// 模块 #12：/gacha/refreshTags（WAL op=116）。
     fn recruit_refresh_tags(&mut self, uid: &str, now: i64, slot_id: i64) -> ShardResult {
-        let package = self.package.clone();
+        let package = self.resources.package.clone();
         self.commit_gacha_request(uid, now, OP_RECRUIT_REFRESH_TAGS, |staged, wal_payload| {
             let package = package
                 .clone()
@@ -2620,7 +2487,7 @@ impl ShardWorker {
     /// 模块 #15：/activity/getChainLogInReward（先写 WAL，再领连签当日奖励；WAL op=122）。
     fn chain_login_reward(&mut self, uid: &str, now: i64, index: i64) -> ShardResult {
         let package = self
-            .package
+            .resources.package
             .clone()
             .ok_or_else(|| ShardError::internal("内容包未加载，无法处理开服签到请求"))?;
         let reward = {
@@ -2650,7 +2517,7 @@ impl ShardWorker {
     /// 模块 #15：/activity/getChainLogInFinalRewards（先写 WAL，再领连签终奖；WAL op=123）。
     fn chain_login_final_rewards(&mut self, uid: &str, now: i64) -> ShardResult {
         let package = self
-            .package
+            .resources.package
             .clone()
             .ok_or_else(|| ShardError::internal("内容包未加载，无法处理开服签到请求"))?;
         let rewards = {
@@ -2678,7 +2545,7 @@ impl ShardWorker {
     /// 模块 #15：/activity/getOpenServerCheckInReward（先写 WAL，再领累计签到；WAL op=124）。
     fn open_server_checkin_reward(&mut self, uid: &str, now: i64, index: i64) -> ShardResult {
         let package = self
-            .package
+            .resources.package
             .clone()
             .ok_or_else(|| ShardError::internal("内容包未加载，无法处理开服签到请求"))?;
         let reward = {
@@ -2860,7 +2727,7 @@ impl ShardWorker {
     /// 模块 #16：/performanceStory/startStory（WAL op=128）。
     fn performance_story_start(&mut self, uid: &str, now: i64, story_id: &str) -> ShardResult {
         let prepared = self.player_mut(uid).map_err(anyhow_to_shard)?.player.fork();
-        let package = self.package.clone();
+        let package = self.resources.package.clone();
         let mut staged = PlayerWorker::new(prepared, package.clone());
         let changed = dtnext_rules::start_story(&mut staged.player, package.as_deref(), story_id)
             .map_err(ShardError::from)?;
@@ -2888,7 +2755,7 @@ impl ShardWorker {
 
     /// 模块 #16：/vecBreakV2/getSeasonRecord（只读）。
     fn vec_break_season_record(&mut self, uid: &str, now: i64) -> ShardResult {
-        let package = self.package.clone();
+        let package = self.resources.package.clone();
         let player = self.player_mut(uid).map_err(anyhow_to_shard)?;
         let seasons = dtnext_rules::season_record(&mut player.player, package.as_deref(), now)
             .map_err(ShardError::from)?;
@@ -2946,9 +2813,9 @@ impl ShardWorker {
                 "unknown shop list kind: {kind}"
             )));
         };
-        let package = self.package.clone();
-        let tables = self.shop.clone().unwrap_or_default();
-        let gacha = self.gacha.clone();
+        let package = self.resources.package.clone();
+        let tables = self.resources.shop.clone().unwrap_or_default();
+        let gacha = self.resources.gacha.clone();
         let mut prepared = self.player_mut(uid).map_err(anyhow_to_shard)?.player.fork();
         let mut rotated = false;
         if matches!(
@@ -3014,7 +2881,7 @@ impl ShardWorker {
         uid: &str,
         good_id_map: Option<serde_json::Value>,
     ) -> ShardResult {
-        let tables = self.shop.clone().unwrap_or_default();
+        let tables = self.resources.shop.clone().unwrap_or_default();
         let player = self.player_mut(uid).map_err(anyhow_to_shard)?;
         let body = tables.purchase_state(&mut player.player, good_id_map.as_ref());
         let count = body
@@ -3033,7 +2900,7 @@ impl ShardWorker {
 
     /// 模块 #19：/shop/getCashGoodPurchaseResult（只读；回填 CASH.info）。
     fn shop_cash_purchase_result(&mut self, uid: &str) -> ShardResult {
-        let tables = self.shop.clone().unwrap_or_default();
+        let tables = self.resources.shop.clone().unwrap_or_default();
         let player = self.player_mut(uid).map_err(anyhow_to_shard)?;
         let body = tables.cash_purchase_result(&mut player.player);
         let part = player.take_delta_part();
@@ -3046,7 +2913,7 @@ impl ShardWorker {
 
     /// 模块 #19：/shop/checkForbidden（只读；正常账号两个空数组）。
     fn shop_check_forbidden(&mut self, uid: &str) -> ShardResult {
-        let tables = self.shop.clone().unwrap_or_default();
+        let tables = self.resources.shop.clone().unwrap_or_default();
         let player = self.player_mut(uid).map_err(anyhow_to_shard)?;
         let body = tables.check_forbidden();
         let part = player.take_delta_part();
@@ -3127,9 +2994,9 @@ impl ShardWorker {
                 "shop kind {kind} has no buy endpoint"
             )));
         };
-        let package = self.package.clone();
-        let tables = self.shop.clone().unwrap_or_default();
-        let gacha = self.gacha.clone();
+        let package = self.resources.package.clone();
+        let tables = self.resources.shop.clone().unwrap_or_default();
+        let gacha = self.resources.gacha.clone();
         let (outcome, prepared) = {
             let player = self.player_mut(uid).map_err(anyhow_to_shard)?;
             let mut prepared = player.player.fork();
@@ -3173,8 +3040,8 @@ impl ShardWorker {
 
     /// 模块 #19：/shop/buyCashGood（外部支付未接入；shop_free_cash 关闭时业务拒绝）。
     fn shop_buy_cash_good(&mut self, uid: &str, now: i64, good_id: &str) -> ShardResult {
-        let package = self.package.clone();
-        let tables = self.shop.clone().unwrap_or_default();
+        let package = self.resources.package.clone();
+        let tables = self.resources.shop.clone().unwrap_or_default();
         let free_cash = self.shop_free_cash;
         let (outcome, prepared) = {
             let player = self.player_mut(uid).map_err(anyhow_to_shard)?;
@@ -3218,8 +3085,8 @@ impl ShardWorker {
         buy_count: i64,
         cost_type: Option<&str>,
     ) -> ShardResult {
-        let package = self.package.clone();
-        let tables = self.shop.clone().unwrap_or_default();
+        let package = self.resources.package.clone();
+        let tables = self.resources.shop.clone().unwrap_or_default();
         let (outcome, prepared) = {
             let player = self.player_mut(uid).map_err(anyhow_to_shard)?;
             let mut prepared = player.player.fork();
@@ -3272,8 +3139,8 @@ impl ShardWorker {
         goods: &serde_json::Value,
         cost_type: Option<&str>,
     ) -> ShardResult {
-        let package = self.package.clone();
-        let tables = self.shop.clone().unwrap_or_default();
+        let package = self.resources.package.clone();
+        let tables = self.resources.shop.clone().unwrap_or_default();
         let (outcome, prepared) = {
             let player = self.player_mut(uid).map_err(anyhow_to_shard)?;
             let mut prepared = player.player.fork();
@@ -3314,8 +3181,8 @@ impl ShardWorker {
 
     /// 模块 #19：/shop/buySkinGood（响应只有 delta；静态表价或 SS_<skinId> 动态价）。
     fn shop_buy_skin_good(&mut self, uid: &str, now: i64, good_id: &str) -> ShardResult {
-        let package = self.package.clone();
-        let tables = self.shop.clone().unwrap_or_default();
+        let package = self.resources.package.clone();
+        let tables = self.resources.shop.clone().unwrap_or_default();
         let (outcome, prepared) = {
             let player = self.player_mut(uid).map_err(anyhow_to_shard)?;
             let mut prepared = player.player.fork();
@@ -3351,8 +3218,8 @@ impl ShardWorker {
 
     /// 模块 #19：/shop/buyGPGood（外部支付未接入；shop_free_cash 关闭时业务拒绝）。
     fn shop_buy_gp_good(&mut self, uid: &str, now: i64, good_id: &str) -> ShardResult {
-        let package = self.package.clone();
-        let tables = self.shop.clone().unwrap_or_default();
+        let package = self.resources.package.clone();
+        let tables = self.resources.shop.clone().unwrap_or_default();
         let free_cash = self.shop_free_cash;
         let (outcome, prepared) = {
             let player = self.player_mut(uid).map_err(anyhow_to_shard)?;
@@ -3395,8 +3262,8 @@ impl ShardWorker {
         good_id: &str,
         ticket_id: &str,
     ) -> ShardResult {
-        let package = self.package.clone();
-        let tables = self.shop.clone().unwrap_or_default();
+        let package = self.resources.package.clone();
+        let tables = self.resources.shop.clone().unwrap_or_default();
         let (outcome, prepared) = {
             let player = self.player_mut(uid).map_err(anyhow_to_shard)?;
             let mut prepared = player.player.fork();
@@ -3446,7 +3313,7 @@ impl ShardWorker {
         classic: bool,
         char_inst_ids: &[String],
     ) -> ShardResult {
-        let Some(package) = self.package.clone() else {
+        let Some(package) = self.resources.package.clone() else {
             return Err(ShardError::internal("内容包未加载，无法分解潜能道具"));
         };
         let (outcome, prepared) = {
@@ -3503,8 +3370,8 @@ impl ShardWorker {
         item_id: Option<&str>,
         inst_id: Option<i64>,
     ) -> ShardResult {
-        let package = self.package.clone();
-        let tables = self.shop.clone().unwrap_or_default();
+        let package = self.resources.package.clone();
+        let tables = self.resources.shop.clone().unwrap_or_default();
         let (outcome, prepared) = {
             let player = self.player_mut(uid).map_err(anyhow_to_shard)?;
             let mut prepared = player.player.fork();
@@ -3549,7 +3416,7 @@ impl ShardWorker {
         action: impl FnOnce(&mut PlayerWorker, Option<&Package>) -> ShardResult,
     ) -> ShardResult {
         let initial = self.player_mut(uid).map_err(anyhow_to_shard)?.player.fork();
-        let package = self.package.clone();
+        let package = self.resources.package.clone();
         let mut staged = PlayerWorker::new(initial, package.clone());
         let reply = action(&mut staged, package.as_deref())?;
         let player = self.players.get_mut(uid).expect("crisis player prepared");
@@ -3570,7 +3437,7 @@ impl ShardWorker {
     }
 
     fn crisis_get_info(&mut self, uid: &str, now: i64) -> ShardResult {
-        let tables = self.crisis.clone().unwrap_or_default();
+        let tables = self.resources.crisis.clone().unwrap_or_default();
         self.crisis_transaction(uid, now, OP_CRISIS_GET_INFO, |player, _| {
             let out = dtnext_rules::v1_get_info(&mut player.player, &tables, now);
             let data = serde_json::to_vec(&out.data).map_err(|e| ShardError::internal(e.to_string()))?;
@@ -3579,7 +3446,7 @@ impl ShardWorker {
     }
 
     fn crisis_battle_start(&mut self, uid: &str, now: i64, stage_id: &str, rune: Vec<String>, used_assist: bool) -> ShardResult {
-        let tables = self.crisis.clone().unwrap_or_default();
+        let tables = self.resources.crisis.clone().unwrap_or_default();
         let battle_id = training_battle_id(now, uid);
         self.crisis_transaction(uid, now, OP_CRISIS_BATTLE_START, |player, _| {
             dtnext_rules::crisis::v1_battle_start_live(&mut player.player, &tables, now, stage_id, &rune, used_assist, &battle_id)
@@ -3590,7 +3457,7 @@ impl ShardWorker {
     }
 
     fn crisis_battle_finish(&mut self, uid: &str, now: i64, data: &str) -> ShardResult {
-        let tables = self.crisis.clone().unwrap_or_default();
+        let tables = self.resources.crisis.clone().unwrap_or_default();
         let season_id = tables.v1_season_id();
         self.crisis_transaction(uid, now, OP_CRISIS_BATTLE_FINISH, |player, package| {
             let before = crisis_assist_count(&mut player.player, "CrisisUseAssist", &season_id);
@@ -3605,7 +3472,7 @@ impl ShardWorker {
     }
 
     fn crisis_challenge_reward(&mut self, uid: &str, now: i64, season_id: &str, task_id: Option<&str>, point_id: Option<&str>, claim_all: bool) -> ShardResult {
-        let tables = self.crisis.clone().unwrap_or_default();
+        let tables = self.resources.crisis.clone().unwrap_or_default();
         let op = if claim_all { OP_CRISIS_CHALLENGE_REWARD_ALL } else if point_id.is_some() { OP_CRISIS_CHALLENGE_REWARD_POINT } else { OP_CRISIS_CHALLENGE_REWARD_TASK };
         self.crisis_transaction(uid, now, op, |player, _| {
             let state = &mut player.player;
@@ -3627,15 +3494,15 @@ impl ShardWorker {
     }
 
     fn crisis_get_good_list(&mut self, uid: &str, now: i64) -> ShardResult {
-        let tables = self.crisis.clone().unwrap_or_default();
-        let package = self.package.clone();
+        let tables = self.resources.crisis.clone().unwrap_or_default();
+        let package = self.resources.package.clone();
         let player = self.player_mut(uid).map_err(anyhow_to_shard)?;
         let body = dtnext_rules::crisis::shop::list(&mut player.player, package.as_deref(), &tables, now, false).map_err(ShardError::from)?;
         Self::crisis_good_list_bytes(&body, &player.take_delta_part(), false)
     }
 
     fn crisis_buy_goods(&mut self, uid: &str, now: i64, good_id: &str, count: i64, perm: Option<i64>) -> ShardResult {
-        let tables = self.crisis.clone().unwrap_or_default();
+        let tables = self.resources.crisis.clone().unwrap_or_default();
         self.crisis_transaction(uid, now, OP_CRISIS_BUY_GOODS, |player, package| {
             let out = dtnext_rules::crisis::shop::buy(&mut player.player, package, &tables, now, false, good_id, count, perm).map_err(ShardError::from)?;
             Self::tower_bytes(response::crisis_buy_goods_body(&Self::granted_items_json(&out.items)?, player.take_delta_part().as_bytes()))
@@ -3651,7 +3518,7 @@ impl ShardWorker {
     }
 
     fn crisis_unlock_map_rank(&mut self, uid: &str, now: i64, map_id: &str) -> ShardResult {
-        let tables = self.crisis.clone().unwrap_or_default();
+        let tables = self.resources.crisis.clone().unwrap_or_default();
         self.crisis_transaction(uid, now, OP_CRISIS_UNLOCK_MAP_RANK, |player, _| {
             dtnext_rules::crisis::v1_unlock_map_rank_live(&mut player.player, &tables, map_id).map_err(ShardError::from)?;
             Self::tower_bytes(response::crisis_unlock_map_rank_body(player.take_delta_part().as_bytes()))
@@ -3659,7 +3526,7 @@ impl ShardWorker {
     }
 
     fn crisis_unlock_rune(&mut self, uid: &str, now: i64, season_id: &str, rune_id: &str) -> ShardResult {
-        let tables = self.crisis.clone().unwrap_or_default();
+        let tables = self.resources.crisis.clone().unwrap_or_default();
         self.crisis_transaction(uid, now, OP_CRISIS_UNLOCK_RUNE, |player, _| {
             dtnext_rules::crisis::v1_unlock_rune_live(&mut player.player, &tables, season_id, rune_id).map_err(ShardError::from)?;
             Self::tower_bytes(response::crisis_unlock_rune_body(player.take_delta_part().as_bytes()))
@@ -3675,7 +3542,7 @@ impl ShardWorker {
     }
 
     fn crisis_v2_get_info(&mut self, uid: &str, now: i64) -> ShardResult {
-        let tables = self.crisis.clone().unwrap_or_default();
+        let tables = self.resources.crisis.clone().unwrap_or_default();
         self.crisis_transaction(uid, now, OP_CRISIS_V2_GET_INFO, |player, _| {
             let out = dtnext_rules::v2_get_info(&mut player.player, &tables, now);
             let info = serde_json::to_vec(&out.info).map_err(|e| ShardError::internal(e.to_string()))?;
@@ -3684,7 +3551,7 @@ impl ShardWorker {
     }
 
     fn crisis_v2_battle_start(&mut self, uid: &str, now: i64, map_id: &str, rune_slots: Vec<String>, used_assist: bool) -> ShardResult {
-        let tables = self.crisis.clone().unwrap_or_default();
+        let tables = self.resources.crisis.clone().unwrap_or_default();
         let battle_id = training_battle_id(now, uid);
         self.crisis_transaction(uid, now, OP_CRISIS_V2_BATTLE_START, |player, _| {
             dtnext_rules::crisis::v2_battle_start_live(&mut player.player, &tables, now, map_id, &rune_slots, used_assist, &battle_id)
@@ -3695,7 +3562,7 @@ impl ShardWorker {
     }
 
     fn crisis_v2_battle_finish(&mut self, uid: &str, now: i64, battle_data: &str, battle_log: &str) -> ShardResult {
-        let tables = self.crisis.clone().unwrap_or_default();
+        let tables = self.resources.crisis.clone().unwrap_or_default();
         let season_id = tables.v2_season_id();
         self.crisis_transaction(uid, now, OP_CRISIS_V2_BATTLE_FINISH, |player, package| {
             let before = crisis_assist_count(&mut player.player, "CrisisV2UseAssist", &season_id);
@@ -3720,15 +3587,15 @@ impl ShardWorker {
     }
 
     fn crisis_v2_get_good_list(&mut self, uid: &str, now: i64) -> ShardResult {
-        let tables = self.crisis.clone().unwrap_or_default();
-        let package = self.package.clone();
+        let tables = self.resources.crisis.clone().unwrap_or_default();
+        let package = self.resources.package.clone();
         let player = self.player_mut(uid).map_err(anyhow_to_shard)?;
         let body = dtnext_rules::crisis::shop::list(&mut player.player, package.as_deref(), &tables, now, true).map_err(ShardError::from)?;
         Self::crisis_good_list_bytes(&body, &player.take_delta_part(), true)
     }
 
     fn crisis_v2_buy_good(&mut self, uid: &str, now: i64, good_id: &str, count: i64, perm: Option<i64>) -> ShardResult {
-        let tables = self.crisis.clone().unwrap_or_default();
+        let tables = self.resources.crisis.clone().unwrap_or_default();
         self.crisis_transaction(uid, now, OP_CRISIS_V2_BUY_GOOD, |player, package| {
             let out = dtnext_rules::crisis::shop::buy(&mut player.player, package, &tables, now, true, good_id, count, perm).map_err(ShardError::from)?;
             Self::tower_bytes(response::crisis_v2_buy_good_body(&Self::granted_items_json(&out.items)?, player.take_delta_part().as_bytes()))
@@ -3736,7 +3603,7 @@ impl ShardWorker {
     }
 
     fn crisis_v2_confirm_missions(&mut self, uid: &str, now: i64, map_id: Option<&str>, missions: serde_json::Value) -> ShardResult {
-        let tables = self.crisis.clone().unwrap_or_default();
+        let tables = self.resources.crisis.clone().unwrap_or_default();
         self.crisis_transaction(uid, now, OP_CRISIS_V2_CONFIRM_MISSIONS, |player, package| {
             let out = dtnext_rules::v2_confirm_missions(&mut player.player, package, &tables, now, map_id, &missions).map_err(ShardError::from)?;
             let rewards = Self::granted_items_json(&out.items)?;
@@ -3778,8 +3645,8 @@ impl ShardWorker {
         use_tkt: i64,
         item_id: Option<&str>,
     ) -> ShardResult {
-        let package = self.package.clone();
-        let gacha = self.gacha.clone();
+        let package = self.resources.package.clone();
+        let gacha = self.resources.gacha.clone();
         self.commit_gacha_request(uid, now, OP_GACHA_ADVANCED, |staged, wal_payload| {
             let package = package
                 .clone()
@@ -3840,8 +3707,8 @@ impl ShardWorker {
         use_tkt: i64,
         item_list: &serde_json::Value,
     ) -> ShardResult {
-        let package = self.package.clone();
-        let gacha = self.gacha.clone();
+        let package = self.resources.package.clone();
+        let gacha = self.resources.gacha.clone();
         self.commit_gacha_request(uid, now, OP_GACHA_TEN_ADVANCED, |staged, wal_payload| {
             let package = package
                 .clone()
@@ -3905,7 +3772,7 @@ impl ShardWorker {
                 "未知卡池详情分组",
             )));
         }
-        let gacha = self.gacha.clone();
+        let gacha = self.resources.gacha.clone();
         let player = self.player_mut(uid).map_err(anyhow_to_shard)?;
         let detail = dtnext_rules::pool_detail(gacha.as_deref(), &mut player.player, pool_id)
             .map_err(ShardError::from)?;
@@ -3931,8 +3798,8 @@ impl ShardWorker {
         pool_id: &str,
         choose_char: &serde_json::Value,
     ) -> ShardResult {
-        let package = self.package.clone();
-        let gacha = self.gacha.clone();
+        let package = self.resources.package.clone();
+        let gacha = self.resources.gacha.clone();
         self.commit_gacha_request(uid, now, OP_GACHA_CHOOSE_POOL_UP, |staged, wal_payload| {
             let package = package
                 .clone()
@@ -3972,8 +3839,8 @@ impl ShardWorker {
 
     /// 模块 #21：/gacha/getFreeChar（限定池 300 抽赠送；WAL op=185）。
     fn gacha_free_char(&mut self, uid: &str, now: i64, pool_id: &str) -> ShardResult {
-        let package = self.package.clone();
-        let gacha = self.gacha.clone();
+        let package = self.resources.package.clone();
+        let gacha = self.resources.gacha.clone();
         self.commit_gacha_request(uid, now, OP_GACHA_FREE_CHAR, |staged, wal_payload| {
             let package = package
                 .clone()
@@ -4025,7 +3892,7 @@ impl ShardWorker {
     /// 模板商店列表只读；op189 只保留给历史补币日志恢复。
     fn template_shop_get_good_list(&mut self, uid: &str, now: i64, shop_id: &str) -> ShardResult {
         let tables = self
-            .template_shop
+            .resources.template_shop
             .as_deref()
             .ok_or_else(|| ShardError::unavailable("模板商店目录未加载"))?;
         let outcome = tables
@@ -4052,10 +3919,10 @@ impl ShardWorker {
         count: i64,
     ) -> ShardResult {
         let tables = self
-            .template_shop
+            .resources.template_shop
             .clone()
             .ok_or_else(|| ShardError::unavailable("模板商店目录未加载"))?;
-        let package = self.package.clone();
+        let package = self.resources.package.clone();
         let prepared = self.player_mut(uid).map_err(anyhow_to_shard)?.player.fork();
         let mut staged = PlayerWorker::new(prepared, package.clone());
         let outcome = tables
@@ -4123,7 +3990,7 @@ impl ShardWorker {
         provider_is_friend: bool,
         is_replay: bool,
     ) -> ShardResult {
-        let package = self.package.clone();
+        let package = self.resources.package.clone();
         let battle_id = training_battle_id(now, uid);
         let (outcome, mut prepared) = {
             let player = self.player_mut(uid).map_err(anyhow_to_shard)?;
@@ -4205,7 +4072,7 @@ impl ShardWorker {
         let Some(data) = data.map(str::trim).filter(|value| !value.is_empty()) else {
             return self.campaign_v2_battle_finish_shell(uid, 1);
         };
-        let package = self.package.clone();
+        let package = self.resources.package.clone();
         let (outcome, social_patch, prepared) = {
             let player = self.player_mut(uid).map_err(anyhow_to_shard)?;
             let mut prepared = player.player.fork();
@@ -4379,7 +4246,7 @@ impl ShardWorker {
         is_replay: bool,
         six_star_tags: Option<&[String]>,
     ) -> ShardResult {
-        let package = self.package.clone();
+        let package = self.resources.package.clone();
         let battle_id = training_battle_id(now, uid);
         let (outcome, prepared) = {
             let player = self.player_mut(uid).map_err(anyhow_to_shard)?;
@@ -4478,7 +4345,7 @@ impl ShardWorker {
         if wrong_entry {
             return self.quest_battle_finish_shell(uid, 1);
         }
-        let package = self.package.clone();
+        let package = self.resources.package.clone();
         let (outcome, social_patch, prepared) = {
             let player = self.player_mut(uid).map_err(anyhow_to_shard)?;
             let mut prepared = player.player.fork();
@@ -4631,7 +4498,7 @@ impl ShardWorker {
         stage_id: Option<&str>,
         squad: &serde_json::Value,
     ) -> ShardResult {
-        let package = self.package.clone();
+        let package = self.resources.package.clone();
         let battle_id = training_battle_id(now, uid);
         let mini = {
             let player = self.player_mut(uid).map_err(anyhow_to_shard)?;
@@ -4690,7 +4557,7 @@ impl ShardWorker {
         let Some(data) = data.map(str::trim).filter(|value| !value.is_empty()) else {
             return self.char_build_addon_battle_finish_shell(uid, 1);
         };
-        let package = self.package.clone();
+        let package = self.resources.package.clone();
         let (outcome, part) = {
             let player = self.player_mut(uid).map_err(anyhow_to_shard)?;
             let outcome = dtnext_rules::battle::paradox_battle_finish(
@@ -4843,7 +4710,7 @@ impl ShardWorker {
         now: i64,
         stage_id: Option<&str>,
     ) -> ShardResult {
-        let tables = self.training_ground.clone();
+        let tables = self.resources.training_ground.clone();
         let battle_id = training_battle_id(now, uid);
         let (started, prepared) = {
             let player = self.player_mut(uid).map_err(anyhow_to_shard)?;
@@ -4882,7 +4749,7 @@ impl ShardWorker {
         data: Option<&str>,
         is_cheat: Option<&str>,
     ) -> ShardResult {
-        let tables = self.training_ground.clone();
+        let tables = self.resources.training_ground.clone();
         let (outcome, prepared) = {
             let player = self.player_mut(uid).map_err(anyhow_to_shard)?;
             let mut prepared = player.player.fork();
@@ -4962,7 +4829,7 @@ impl ShardWorker {
         stage_id: Option<&str>,
         squad: &serde_json::Value,
     ) -> ShardResult {
-        let package = self.package.clone();
+        let package = self.resources.package.clone();
         let battle_id = training_battle_id(now, uid);
         let mini = {
             let player = self.player_mut(uid).map_err(anyhow_to_shard)?;
@@ -5043,7 +4910,7 @@ impl ShardWorker {
         activity_id: &str,
         buff_list: &[String],
     ) -> ShardResult {
-        let package = self.package.clone();
+        let package = self.resources.package.clone();
         if activity_id.trim().is_empty() {
             let part = self.tower_part(uid);
             return tower_plain_body(false, &part);
@@ -5081,7 +4948,7 @@ impl ShardWorker {
         stage_id: &str,
         squad_slots: &serde_json::Value,
     ) -> ShardResult {
-        let package = self.package.clone();
+        let package = self.resources.package.clone();
         if activity_id.trim().is_empty() {
             let part = self.tower_part(uid);
             return tower_plain_body(false, &part);
@@ -5140,7 +5007,7 @@ impl ShardWorker {
         stage_id: &str,
         squad: &serde_json::Value,
     ) -> ShardResult {
-        let package = self.package.clone();
+        let package = self.resources.package.clone();
         let battle_id = training_battle_id(now, uid);
         let started = {
             let player = self.player_mut(uid).map_err(anyhow_to_shard)?;
@@ -5183,7 +5050,7 @@ impl ShardWorker {
 
     /// /activity/vecBreakV2/defendBattleFinish（WAL op=204；有上下文才记）。
     fn vec_break_defend_finish(&mut self, uid: &str, now: i64) -> ShardResult {
-        let package = self.package.clone();
+        let package = self.resources.package.clone();
         let (outcome, part) = {
             let player = self.player_mut(uid).map_err(anyhow_to_shard)?;
             let outcome =
@@ -5235,7 +5102,7 @@ impl ShardWorker {
         stage_id: &str,
         squad: &serde_json::Value,
     ) -> ShardResult {
-        let package = self.package.clone();
+        let package = self.resources.package.clone();
         let battle_id = training_battle_id(now, uid);
         let started = {
             let player = self.player_mut(uid).map_err(anyhow_to_shard)?;
@@ -5285,7 +5152,7 @@ impl ShardWorker {
         let Some(data) = data.map(str::trim).filter(|value| !value.is_empty()) else {
             return self.vec_break_finish_shell(uid, 1);
         };
-        let package = self.package.clone();
+        let package = self.resources.package.clone();
         let (outcome, milestone, part) = {
             let player = self.player_mut(uid).map_err(anyhow_to_shard)?;
             let context =
@@ -5445,7 +5312,7 @@ impl ShardWorker {
         stage_id: &str,
         runes: &[String],
     ) -> ShardResult {
-        let tables = self.recal_rune.clone();
+        let tables = self.resources.recal_rune.clone();
         {
             let player = self.player_mut(uid).map_err(anyhow_to_shard)?;
             dtnext_rules::recal_rune_battle_start(
@@ -5482,7 +5349,7 @@ impl ShardWorker {
 
     /// 模块 #22：/recalRune/battleFinish（WAL op=187）。
     fn recal_rune_battle_finish(&mut self, uid: &str, now: i64, data: Option<&str>) -> ShardResult {
-        let tables = self.recal_rune.clone();
+        let tables = self.resources.recal_rune.clone();
         let (outcome, part) = {
             let player = self.player_mut(uid).map_err(anyhow_to_shard)?;
             let login_time = dtnext_rules::login_time_of(&mut player.player);
@@ -5538,8 +5405,8 @@ impl ShardWorker {
         season_id: &str,
         reward_type: i64,
     ) -> ShardResult {
-        let tables = self.recal_rune.clone();
-        let package = self.package.clone();
+        let tables = self.resources.recal_rune.clone();
+        let package = self.resources.package.clone();
         let (outcome, part) = {
             let player = self.player_mut(uid).map_err(anyhow_to_shard)?;
             let outcome = dtnext_rules::recal_rune_gain_season_reward(
@@ -5582,7 +5449,7 @@ impl ShardWorker {
     /// 凭证详情使用原生 plain 响应，不消费玩家 delta。
     fn depot_voucher_detail(&mut self, uid: &str, item_id: &str) -> ShardResult {
         self.player_mut(uid).map_err(anyhow_to_shard)?;
-        let body = dtnext_rules::voucher_info(self.package.as_deref(), self.voucher.as_deref(), item_id)
+        let body = dtnext_rules::voucher_info(self.resources.package.as_deref(), self.resources.voucher.as_deref(), item_id)
             .map(|info| dtnext_rules::detail_json(&info))
             .unwrap_or_else(|| serde_json::json!({}));
         Self::depot_plain_body(body)
@@ -5590,14 +5457,14 @@ impl ShardWorker {
 
     fn depot_char_gacha_info(&mut self, uid: &str, item_id: &str) -> ShardResult {
         self.player_mut(uid).map_err(anyhow_to_shard)?;
-        let info = dtnext_rules::char_info_json(self.package.as_deref(), self.voucher.as_deref(), item_id)
+        let info = dtnext_rules::char_info_json(self.resources.package.as_deref(), self.resources.voucher.as_deref(), item_id)
             .unwrap_or(serde_json::Value::Null);
         Self::depot_plain_body(serde_json::json!({ "info": info }))
     }
 
     fn depot_material_info(&mut self, uid: &str, item_id: &str) -> ShardResult {
         self.player_mut(uid).map_err(anyhow_to_shard)?;
-        let info = dtnext_rules::depot::material_info_json_with_table(self.package.as_deref(), self.voucher.as_deref(), item_id).unwrap_or(serde_json::Value::Null);
+        let info = dtnext_rules::depot::material_info_json_with_table(self.resources.package.as_deref(), self.resources.voucher.as_deref(), item_id).unwrap_or(serde_json::Value::Null);
         Self::depot_plain_body(serde_json::json!({ "info": info }))
     }
 
@@ -5618,7 +5485,7 @@ impl ShardWorker {
     ) -> ShardResult {
         let prepared = self.player_mut(uid).map_err(anyhow_to_shard)?.player.fork();
         let version = prepared.version();
-        let package = self.package.clone();
+        let package = self.resources.package.clone();
         let mut staged = PlayerWorker::new(prepared, package.clone());
         let (body, mut payload) = action(&mut staged.player, package.as_deref())?;
         let changed = staged.player.version() != version;
@@ -5642,7 +5509,7 @@ impl ShardWorker {
         &mut self, uid: &str, now: i64, item_id: &str,
         inst_id: Option<&str>, char_id: &str,
     ) -> ShardResult {
-        let voucher = self.voucher.clone();
+        let voucher = self.resources.voucher.clone();
         self.commit_depot_request(uid, now, OP_DEPOT_VOUCHER_GACHA, |state, package| {
             let outcome = dtnext_rules::depot::voucher_gacha_with_items(
                 state, package, voucher.as_deref(), now, item_id, inst_id, char_id,
@@ -5655,7 +5522,7 @@ impl ShardWorker {
     fn depot_use_char_voucher(
         &mut self, uid: &str, now: i64, item_id: &str, inst_id: Option<&str>,
     ) -> ShardResult {
-        let voucher = self.voucher.clone();
+        let voucher = self.resources.voucher.clone();
         let seq = self.store.as_ref().map(ShardStore::next_seq).unwrap_or(self.synthesis_seq.wrapping_add(1));
         self.commit_depot_request(uid, now, OP_DEPOT_USE_CHAR_VOUCHER, |state, package| {
             let package = package.ok_or_else(|| ShardError::internal("内容包缺失"))?;
@@ -5682,7 +5549,7 @@ impl ShardWorker {
         &mut self, uid: &str, now: i64, item_id: &str,
         inst_id: Option<&str>, count: Option<i64>,
     ) -> ShardResult {
-        let voucher = self.voucher.clone();
+        let voucher = self.resources.voucher.clone();
         let seq = self.store.as_ref().map(ShardStore::next_seq).unwrap_or(self.synthesis_seq.wrapping_add(1));
         self.commit_depot_request(uid, now, OP_DEPOT_USE_MATERIAL_VOUCHER, |state, package| {
             let package = package.ok_or_else(|| ShardError::internal("内容包缺失"))?;
@@ -5720,7 +5587,7 @@ impl ShardWorker {
         &mut self, uid: &str, now: i64, item_id: &str,
         inst_id: Option<&str>, voucher_count: Option<i64>, choices: &serde_json::Value,
     ) -> ShardResult {
-        let voucher = self.voucher.clone();
+        let voucher = self.resources.voucher.clone();
         self.commit_depot_request(uid, now, OP_DEPOT_USE_OPTION_VOUCHER, |state, package| {
             let outcome = dtnext_rules::depot::use_option_voucher_with_items(
                 state, package, voucher.as_deref(), now, item_id, inst_id, voucher_count, choices,
@@ -5798,7 +5665,7 @@ impl ShardWorker {
         index_list: &[i64],
     ) -> ShardResult {
         let package = self
-            .package
+            .resources.package
             .clone()
             .ok_or_else(|| ShardError::internal("内容包未加载，无法处理剿灭奖励请求"))?;
         let outcome = {
@@ -5839,7 +5706,7 @@ impl ShardWorker {
     /// 模块 #14：/campaignV2/getExMissionReward（先写 WAL，再领委托任务奖励；WAL op=120）。
     fn campaign_ex_mission_reward(&mut self, uid: &str, now: i64, mission_id: &str) -> ShardResult {
         let package = self
-            .package
+            .resources.package
             .clone()
             .ok_or_else(|| ShardError::internal("内容包未加载，无法处理剿灭委托请求"))?;
         let fee_add = {
@@ -5875,7 +5742,7 @@ impl ShardWorker {
         inst_id: Option<i64>,
     ) -> ShardResult {
         let package = self
-            .package
+            .resources.package
             .clone()
             .ok_or_else(|| ShardError::internal("内容包未加载，无法处理剿灭扫荡请求"))?;
         let outcome = {
@@ -5946,7 +5813,7 @@ impl ShardWorker {
         let payload = serde_json::json!({ "charId": char_id, "missionId": mission_id });
         let payload = serde_json::to_vec(&payload).unwrap_or_default();
         self.log_record(now, uid, OP_SP_CHAR_MISSION_REWARD, &payload);
-        let package = self.package.clone();
+        let package = self.resources.package.clone();
         let player = self
             .players
             .get_mut(uid)
@@ -5966,7 +5833,7 @@ impl ShardWorker {
         let payload = serde_json::json!({ "charId": char_id, "storyId": story_id });
         let payload = serde_json::to_vec(&payload).unwrap_or_default();
         self.log_record(now, uid, OP_ADDON_STORY_UNLOCK, &payload);
-        let package = self.package.clone();
+        let package = self.resources.package.clone();
         let player = self
             .players
             .get_mut(uid)
@@ -5995,14 +5862,14 @@ impl ShardWorker {
 
     /// 模块 #8：/quest/getAssistList 的职业查询（只读；缺内容包时逐项 null）。
     fn quest_char_professions(&mut self, char_ids: &[String]) -> ShardResult {
-        let professions: Vec<Option<String>> = match self.package.as_deref() {
+        let professions: Vec<Option<String>> = match self.resources.package.as_deref() {
             Some(package) => char_ids
                 .iter()
                 .map(|char_id| dtnext_rules::char_profession(package, char_id))
                 .collect(),
             None => vec![None; char_ids.len()],
         };
-        let display_limit = self.package.as_deref()
+        let display_limit = self.resources.package.as_deref()
             .and_then(|package| package.root_record("gamedata_const", "clz_Torappu_GameDataConsts"))
             .and_then(|root| root.i64("MaxSquadAssistDisplayNum"))
             .and_then(|limit| usize::try_from(limit).ok()).unwrap_or(0);
@@ -6068,7 +5935,7 @@ impl ShardWorker {
             "templateGroup": template_group,
         });
         let payload = serde_json::to_vec(&payload).unwrap_or_default();
-        let package = self.package.clone();
+        let package = self.resources.package.clone();
         let player = self
             .players
             .get_mut(uid)
@@ -6155,7 +6022,7 @@ impl ShardWorker {
     ) -> ShardResult {
         // 先物化（恢复失败时不要写一条无法重放的 WAL 记录）。
         self.player_mut(uid).map_err(anyhow_to_shard)?;
-        let Some(package) = self.package.clone() else {
+        let Some(package) = self.resources.package.clone() else {
             // 没有内容包就没有配方表，按 no-op 返回（保持客户端交互不报错）。
             let player = self
                 .players
@@ -6171,10 +6038,10 @@ impl ShardWorker {
             }
         };
         let plan = {
-            let formulas = &self.workshop_formulas;
-            let bonus = &self.workshop_bonus;
-            let items = &self.item_catalog;
-            let names = &self.char_names;
+            let formulas = &self.resources.workshop_formulas;
+            let bonus = &self.resources.workshop_bonus;
+            let items = &self.resources.item_catalog;
+            let names = &self.resources.char_names;
             let player = self
                 .players
                 .get_mut(uid)
@@ -6334,27 +6201,11 @@ impl ShardWorker {
             if self.players.len() >= self.max_players {
                 self.evict_lru();
             }
-            let replay_context = replay::Context {
-                package: self.package.as_ref(),
-                voucher: self.voucher.as_deref(),
-                formulas: &self.manufact_formulas,
-                workshop_formulas: &self.workshop_formulas,
-                workshop_bonus: &self.workshop_bonus,
-                item_catalog: &self.item_catalog,
-                char_names: &self.char_names,
-                constants: &self.building_constants,
-                trading: &self.trading,
-                clue: &self.clue,
-                furniture: self.furniture.as_ref(),
-                shop: self.shop.as_deref(),
-                crisis: self.crisis.as_deref(),
-                gacha: self.gacha.as_deref(),
-            };
             let mut state = match self.store.as_mut() {
                 Some(store) => store
                     .materialize(
                         &self.seed,
-                        &replay_context,
+                        &replay::Context::from_resources(&self.resources),
                         uid,
                     )
                     .with_context(|| format!("load player state for uid {uid}"))?,
@@ -6368,13 +6219,13 @@ impl ShardWorker {
                 },
             };
             if self.store.is_none() {
-                let repair = dtnext_rules::save_repair::prepare(&mut state, self.package.as_deref(), uid)?;
+                let repair = dtnext_rules::save_repair::prepare(&mut state, self.resources.package.as_deref(), uid)?;
                 repair.apply(&mut state)?;
                 state.clear_dirty();
             }
             self.players.insert(
                 uid.to_owned(),
-                PlayerWorker::new(state, self.package.clone()),
+                PlayerWorker::new(state, self.resources.package.clone()),
             );
         }
         let player = self

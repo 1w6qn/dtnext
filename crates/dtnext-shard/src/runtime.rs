@@ -1,6 +1,8 @@
 //! 每个分片线程的玩家优先事件循环与控制队列调度。
 
 use super::*;
+use crate::resources::{ShardResources, ShardSettings};
+
 mod rlv2;
 
 pub(super) fn run_shard(
@@ -8,52 +10,14 @@ pub(super) fn run_shard(
     seed: PlayerSeed,
     rx: Receiver<ShardRequest>,
     ctx_rx: Receiver<ControlRequest>,
-    log_dir: Option<PathBuf>,
-    package: Option<Arc<Package>>,
-    voucher: Option<Arc<dtnext_rules::VoucherTable>>,
-    shop: Option<Arc<dtnext_rules::ShopTables>>,
-    template_shop: Option<Arc<dtnext_rules::TemplateShopTables>>,
-    crisis: Option<Arc<dtnext_rules::CrisisTables>>,
-    rune_archive: Arc<dtnext_rules::rune::Tables>,
-    gacha: Option<Arc<dtnext_rules::GachaTables>>,
-    pay: Option<Arc<dtnext_rules::PayTables>>,
-    pay_orders_path: Option<PathBuf>,
-    mail_seed: Vec<MailTemplate>,
-    mail_legacy_path: Option<PathBuf>,
-    recal_rune: Arc<dtnext_rules::RecalRuneTables>,
-    shop_free_cash: bool,
-    training_ground: Arc<dtnext_rules::TrainingGroundTables>,
-
-    max_players: usize,
-    snapshot_interval_ms: u64,
-    specialization_time_zero: bool,
+    resources: Arc<ShardResources>,
+    settings: ShardSettings,
 ) {
-    let mut worker = ShardWorker::new(
-        seed,
-        package,
-        voucher,
-        shop,
-        template_shop,
-        crisis,
-        rune_archive,
-        gacha,
-        pay,
-        pay_orders_path,
-        mail_seed,
-        mail_legacy_path,
-        recal_rune,
-        shop_free_cash,
-        training_ground,
-        max_players,
-        log_dir.as_deref(),
-        id,
-        snapshot_interval_ms,
-        specialization_time_zero,
-    );
-    let mut requested_shutdown = false;
     // 空闲分片也要按间隔落快照：`recv` 只在有请求时返回，若一直静默就不会触发
     // maybe_snapshot，进程被 kill -9 时状态库还停留在旧快照。用带超时的 recv 轮询。
-    let poll_interval = Duration::from_millis((snapshot_interval_ms / 2).clamp(50, 1_000));
+    let poll_interval = Duration::from_millis((settings.snapshot_interval_ms / 2).clamp(50, 1_000));
+    let mut worker = ShardWorker::new(id, seed, resources, settings);
+    let mut requested_shutdown = false;
     loop {
         let req = match rx.recv_timeout(poll_interval) {
             Ok(req) => req,

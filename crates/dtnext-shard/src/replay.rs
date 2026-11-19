@@ -8,6 +8,11 @@ use crate::building_report::{
     assist_report_favor_snapshot, assist_report_gold, assist_report_record_favor,
 };
 use crate::persist::{OP_PAY_CONFIRM, Record};
+use crate::resources::ShardResources;
+use dtnext_rules::{
+    BuildingConstants, ClueConstants, FurnitureIndex, ManufactFormula, TradingConstants,
+    WorkshopFormula,
+};
 use dtnext_store::Store as PlayerDb;
 
 mod pay;
@@ -360,7 +365,26 @@ pub(super) struct Context<'a> {
     pub(super) gacha: Option<&'a dtnext_rules::GachaTables>,
 }
 
-impl Context<'_> {
+impl<'a> Context<'a> {
+    pub(super) fn from_resources(resources: &'a ShardResources) -> Self {
+        Self {
+            package: resources.package.as_ref(),
+            voucher: resources.voucher.as_deref(),
+            formulas: &resources.manufact_formulas,
+            workshop_formulas: &resources.workshop_formulas,
+            workshop_bonus: &resources.workshop_bonus,
+            item_catalog: &resources.item_catalog,
+            char_names: &resources.char_names,
+            constants: &resources.building_constants,
+            trading: &resources.trading,
+            clue: &resources.clue,
+            furniture: resources.furniture.as_ref(),
+            shop: resources.shop.as_deref(),
+            crisis: resources.crisis.as_deref(),
+            gacha: resources.gacha.as_deref(),
+        }
+    }
+
     /// 解释单条 WAL 记录；错误策略由对应操作分支保持原有语义。
     pub(super) fn apply(&self, db: &PlayerDb, state: &mut PlayerState, record: &Record) {
         let Self {
