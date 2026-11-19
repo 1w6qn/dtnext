@@ -2490,21 +2490,16 @@ pub(super) fn run_shard(
     tracing::info!(shard = id, "shard runtime stopped");
 }
 
-/// 处理一批管理面控制命令（最多 max 条），返回实际处理条数。
+/// 处理一批管理面控制命令（最多 max 条）。
 ///
 /// 只在玩家请求的间隙/超时空档调用，绝不放在 recv_timeout 之前：
 /// 玩家请求永远优先，控制命令不能把热路径挤到队尾。
-fn drain_control(worker: &mut ShardWorker, rx: &Receiver<ControlRequest>, max: usize) -> usize {
-    let mut handled = 0;
-    while handled < max {
+fn drain_control(worker: &mut ShardWorker, rx: &Receiver<ControlRequest>, max: usize) {
+    for _ in 0..max {
         match rx.try_recv() {
-            Ok(req) => {
-                worker.handle_control(req);
-                handled += 1;
-            }
+            Ok(req) => worker.handle_control(req),
             // 没有命令，或路由器已销毁（关停中）：立即停手。
             Err(TryRecvError::Empty | TryRecvError::Disconnected) => break,
         }
     }
-    handled
 }

@@ -152,7 +152,6 @@ pub struct ShardRouter {
     handles: Vec<ShardHandle>,
     /// 每条分片的管理面控制通道（与玩家请求通道彼此独立）。
     controls: Vec<ControlHandle>,
-    shards: usize,
     joins: Mutex<Vec<Option<JoinHandle<()>>>>,
 }
 
@@ -418,17 +417,16 @@ impl ShardRouter {
         Ok(Self {
             handles,
             controls,
-            shards,
             joins: Mutex::new(joins),
         })
     }
 
     pub fn len(&self) -> usize {
-        self.shards
+        self.handles.len()
     }
 
     pub fn is_empty(&self) -> bool {
-        self.shards == 0
+        self.handles.is_empty()
     }
 
     /// 按 uid 选分片。
@@ -450,7 +448,7 @@ impl ShardRouter {
 
     /// 按 uid 选分片索引。
     pub fn shard_id_for(&self, uid: &str) -> usize {
-        shard_id_for(uid, self.shards)
+        shard_id_for(uid, self.len())
     }
 
     /// 优雅关停：每片写最终快照并等线程退出。

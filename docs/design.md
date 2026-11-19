@@ -22,7 +22,7 @@
 | --- | --- |
 | 启动与配置 | `dtnext-bin` 组合各层，`dtnext-core` 提供配置、时钟和公共响应 |
 | 网络 | `dtnext-net` 使用 Tokio/HTTP 接入；`server.rs` 处理公共前置流程，社交、商店与集成战略分发分别见 `social_routes.rs`、`shop_routes.rs`、`rlv2_routes.rs` |
-| 分片 | `dtnext-shard` 按 uid 路由，每分片 OS 线程独占本片玩家状态；`request.rs` 定义通用玩家命令，`request/rlv2.rs` 定义集成战略类型化命令，`router.rs` 的 `ShardRouter`、`ControlRouter` 共用 UID 分片选择，`runtime.rs` 运行分片循环，`runtime/rlv2.rs` 负责集成战略命令分发，`persist.rs` 处理 WAL 与旧格式读取，`storage.rs` 封装状态库、WAL、物化恢复与快照生命周期，`commit.rs` 集中候选态提交入口并保留分支失败语义；`player/` 按同步、基建、进度、干员和资料职责实现 `PlayerWorker` 响应，`social.rs` 管理社交请求适配，`rlv2.rs`、`tower.rs` 分别处理集成战略与保全派驻，`building_report.rs` 聚合副手日报，`mail.rs` 管理邮箱行及领取事务，`pay.rs` 管理支付订单及端点，`replay/` 按支付和集成战略收拢对应 WAL 重放 |
+| 分片 | `dtnext-shard` 按 uid 路由，每分片 OS 线程独占本片玩家状态；`request.rs` 定义通用玩家命令，`request/rlv2.rs` 定义集成战略类型化命令，`router.rs` 的 `ShardRouter`、`ControlRouter` 共用 UID 分片选择，`runtime.rs` 运行分片循环，`runtime/rlv2.rs` 负责集成战略命令分发，`persist.rs` 处理 WAL 与旧格式读取，`storage.rs` 封装状态库、WAL、物化恢复与快照生命周期，`commit.rs` 集中候选态提交入口并保留分支失败语义；`player/` 按同步、基建、进度、干员和资料职责实现 `PlayerWorker` 响应，`social.rs` 管理社交请求适配，`rlv2.rs`、`tower.rs` 分别处理集成战略与保全派驻，`building_report.rs` 聚合副手日报，`mail.rs` 管理邮箱行及领取事务，`pay.rs` 管理支付订单及端点，`replay/` 存放按领域拆分的 WAL 重放实现 |
 | 规则 | `dtnext-rules` 处理业务状态变更，业务时间由调用方传入 |
 | 状态与落库 | `dtnext-state` 管理分区、脏位和投影，`dtnext-store` 封装 redb |
 | 共享数据 | `dtnext-data` 读取内容包，`dtnext-contract` 提供生成的契约 |
@@ -63,13 +63,13 @@
 - 邮件领取不靠两次写入或 WAL 补偿：`mail.rs` 的 `mail_commit` 在同一 redb 事务保存玩家分区、恢复序号和邮箱行，成功后才发布候选状态。独立发放附件仍走 `OP_GRANT_MAIL_ITEMS`。
 - 支付订单保存在状态库 aux 行；旧订单文件仅在启动时导入。确认发货通过 `OP_PAY_CONFIRM` 记录待重放结果，恢复时同步更新玩家状态和订单行。
 
-入口：`dtnext-shard/src/storage.rs` 的 `ShardStore`、快照与物化恢复，`dtnext-shard/src/replay.rs` 的只读 `Context` 与分发器，`dtnext-shard/src/replay/` 的领域 WAL 恢复，以及 `dtnext-shard/src/persist.rs` 和 `dtnext-store/src/lib.rs`。恢复要求同一规则语义、可用的数据版本及已记录的时间／随机输入。
+入口：`dtnext-shard/src/storage.rs` 的 `ShardStore`、快照与物化恢复，`dtnext-shard/src/replay.rs` 的只读 `Context` 与分发器，`dtnext-shard/src/replay/` 下的支付、集成战略与保全派驻重放模块，以及 `dtnext-shard/src/persist.rs` 和 `dtnext-store/src/lib.rs`。恢复要求同一规则语义、可用的数据版本及已记录的时间／随机输入。
 
 ## 9. 规则层
 
 规则显式接收状态、内容包与业务时间，不直接操作网络、磁盘或系统时钟。先完成业务校验再扣费、发奖或推进状态；有序输出与影响结果的遍历保持确定性。新实现同步接入实时处理和重放，替换完成后清理旧路径。
 
-集成战略保持 `dtnext-rules::rlv2` 的既有公开路径；场景选项与层推进实现见 `rlv2/choice.rs`，商店生成与交互见 `rlv2/shop.rs`，地图生成与局结算分别见 `rlv2_map.rs`、`rlv2_settle.rs`。
+集成战略保持 `dtnext-rules::rlv2` 的既有公开路径；场景选项与层推进见 `rlv2/choice.rs`，商店生成与交互见 `rlv2/shop.rs`，招募流程见 `rlv2/recruit.rs`，地图生成与局结算分别见 `rlv2_map.rs`、`rlv2_settle.rs`。
 
 ## 10. 资源面
 
