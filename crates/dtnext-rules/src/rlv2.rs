@@ -107,11 +107,18 @@ pub fn create_game(
     pkg: &Package,
     now: i64,
     args: &CreateGameArgs,
+    map_config: Option<&crate::rlv2_map::RunMapConfig>,
 ) -> Result<Vec<Value>, RuleError> {
     let theme = args.theme.as_str();
     let Some(detail) = pkg.record(RLV2_TABLE, RLV2_DETAILS, theme) else {
         return Err(RuleError::bad_request(format!("未知集成战略主题：{theme}")));
     };
+    let map_snapshot = map_config
+        .map(|config| {
+            config.validate(theme)?;
+            serde_json::to_value(config).map_err(|err| RuleError::internal(err.to_string()))
+        })
+        .transpose()?;
     let requested_mode = normalize_mode_name(args.mode.as_str())
         .ok_or_else(|| RuleError::bad_request(format!("未知集成战略模式：{}", args.mode)))?;
     // CHALLENGE（深入探索）只有该主题登记了专属 init 行时才保留模式；否则归一为 NORMAL
@@ -320,8 +327,11 @@ pub fn create_game(
     state.set_value(&["rlv2", "current"], current)?;
     // 新局重新生成迷雾真相，清掉上一局残留（dnExt 不随 current 覆盖）。
     clear_rlv2_truth(state)?;
-    // 结算摘要用的局内运行计数（dnExt.rlv2.run.*）随新局清零。
+    // 上一局的计数与地图配置一起随新局清理。
     crate::ext::ext_remove(state, &["rlv2", "run"])?;
+    if let Some(snapshot) = map_snapshot {
+        crate::ext::ext_set(state, &["rlv2", "run", "mapConfigV1"], snapshot)?;
+    }
     // pending e_N 是全局事件计数：新局从开局事件数开始（官服 e_6 即 6 个开局事件之后的第一个）。
     set_event_seq(state, initial_events)?;
 
@@ -628,8 +638,7 @@ pub fn finish_event(state: &mut PlayerState, pkg: &Package, now: i64) -> Result<
         .and_then(|value| value.as_i64())
         .unwrap_or(0);
     let map_seed = seed(now, theme.as_str(), &mode_grade.to_string());
-    let (generated, truth) =
-        crate::rlv2_map::generate_zone_with_truth(pkg, theme.as_str(), 1, map_seed)?;
+    let (generated, truth) = generate_run_zone(state, pkg, &theme, 1, map_seed)?;
     let mut map = state
         .get(&["rlv2", "current", "map"])
         .unwrap_or_else(|| json!({ "zones": {} }));
@@ -2782,6 +2791,20 @@ const HIDE_INVISIBLE: i64 = 1;
 /// dnExt 真相分区：dnExt.rlv2.truth.<zone_key> = {"nodes":{<index>:{type[,stage]}}}。
 fn truth_zone(state: &mut PlayerState, zone_key: &str) -> Option<Value> {
     crate::ext::ext_get(state, &["rlv2", "truth", zone_key])
+}
+
+fn generate_run_zone(
+    state: &mut PlayerState,
+    pkg: &Package,
+    theme: &str,
+    zone: i64,
+    seed: u64,
+) -> Result<(Value, Option<Value>), RuleError> {
+    let config = crate::ext::ext_get(state, &["rlv2", "run", "mapConfigV1"])
+        .as_ref()
+        .map(|snapshot| crate::rlv2_map::RunMapConfig::from_snapshot(theme, snapshot))
+        .transpose()?;
+    crate::rlv2_map::generate_zone(pkg, theme, zone, seed, config.as_ref())
 }
 
 /// 读一个节点的 shadow 真实 type/stage（旧存档无 truth 返回 None）。

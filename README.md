@@ -34,6 +34,8 @@ cargo run -p dtnext-bin -- --config config/dtnext.toml --package "data/pkg/<cont
 
 内容包由 `tools/data-package` 从官方资源构建，格式与生成流程见[数据清单](docs/data/01-tables.md)。[资源自动更新](docs/resource-updates.md)支持官方 Excel 下载、商店与卡池同步、校验发布及启动时导入。完整启动参数可用 `cargo run -p dtnext-bin -- --help` 查看。
 
+集成战略支持按主题和层号覆盖地图生成参数，见[地图配置](docs/rlv2-map.md)。
+
 ## PC 客户端接入
 
 游戏内按 **F8** 打开插件面板，选择“官服／私服切换”，点击对应服务器按钮即可清理旧会话并回到资源更新阶段；私服服务须事先启动。切换不需要退出游戏进程。

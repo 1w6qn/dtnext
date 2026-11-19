@@ -1,0 +1,16 @@
+{
+  "rogue_1": {
+    "2": {
+      "column_heights": [1, 2, 3, 2],
+      "forward_edge_percent": 40,
+      "vertical_edge_percent": 20,
+      "node_weight_multipliers": {"incident": 3, "treasure": 2}
+    }
+  },
+  "rogue_3": {
+    "1": {"node_weight_multipliers": {"battle_elite": 2}}
+  },
+  "rogue_6": {
+    "1": {"node_weight_multipliers": {"incident": 2}}
+  }
+}

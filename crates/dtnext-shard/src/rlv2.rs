@@ -14,10 +14,8 @@ impl ShardWorker {
         predefined_id: Option<&str>,
         activity_id: Option<&str>,
     ) -> ShardResult {
-        let package = self
-            .resources.package
-            .clone()
-            .ok_or_else(|| ShardError::internal("内容包未加载，无法处理集成战略请求"))?;
+        let resources = self.resources.clone();
+        let map_config = resources.rlv2_map.for_theme(theme);
         let args = dtnext_rules::rlv2::CreateGameArgs {
             theme: theme.to_string(),
             mode: mode.to_string(),
@@ -25,35 +23,47 @@ impl ShardWorker {
             predefined_id: predefined_id.map(str::to_string),
             activity_id: activity_id.map(str::to_string),
         };
-        let pushes = {
-            let player = self.player_mut(uid).map_err(anyhow_to_shard)?;
-            dtnext_rules::rlv2::create_game(&mut player.player, &package, now, &args)
-                .map_err(ShardError::from)?
-        };
-        let payload = serde_json::to_vec(&serde_json::json!({
+        let mut payload = serde_json::json!({
             "theme": theme,
             "mode": mode,
             "modeGrade": mode_grade,
             "predefinedId": predefined_id,
             "activityId": activity_id,
-        }))
-        .unwrap_or_default();
-        self.log_record(now, uid, OP_RLV2_CREATE_GAME, &payload);
+        });
+        if let Some(config) = map_config {
+            payload["mapConfigV1"] = serde_json::to_value(config)
+                .map_err(|err| ShardError::internal(err.to_string()))?;
+        }
+        let reply = self.commit_prepared_request(
+            uid,
+            now,
+            OP_RLV2_CREATE_GAME,
+            payload,
+            |player, package| {
+                let package = package
+                    .ok_or_else(|| ShardError::internal("内容包未加载，无法处理集成战略请求"))?;
+                let pushes = dtnext_rules::rlv2::create_game(
+                    &mut player.player,
+                    package,
+                    now,
+                    &args,
+                    map_config,
+                )
+                .map_err(ShardError::from)?;
+                let push_bytes = serde_json::to_vec(&pushes)
+                    .map_err(|err| ShardError::internal(err.to_string()))?;
+                let part = player.take_delta_part();
+                Ok(ShardReply {
+                    bytes: Bytes::from(response::rlv2_create_game_body(
+                        &push_bytes,
+                        part.as_bytes(),
+                    )),
+                    gzip: false,
+                })
+            },
+        )?;
         tracing::info!(theme, mode, mode_grade, "rlv2 createGame");
-        let push_bytes =
-            serde_json::to_vec(&pushes).map_err(|err| ShardError::internal(err.to_string()))?;
-        let player = self
-            .players
-            .get_mut(uid)
-            .expect("player entry was just ensured");
-        let part = player.take_delta_part();
-        Ok(ShardReply {
-            bytes: Bytes::from(response::rlv2_create_game_body(
-                &push_bytes,
-                part.as_bytes(),
-            )),
-            gzip: false,
-        })
+        Ok(reply)
     }
 
     /// 模块 #172：/rlv2/chooseInitialRelic（选开局分队藏品）。

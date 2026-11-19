@@ -24,6 +24,10 @@ use serde_json::{json, Map, Value};
 
 use crate::RuleError;
 
+mod config;
+use config::FloorConfig;
+pub use config::{MapConfig, RunMapConfig};
+
 const RLV2_TABLE: &str = "roguelike_topic_table";
 const RLV2_DETAILS: &str = "Details";
 
@@ -97,26 +101,23 @@ fn fnv1a(seed: u64, key: &str) -> u64 {
     hash
 }
 
-/// 生成第 zone 层地图节：{"zones":{<key>:{id,index,nodes,variation[,type]}}}。
-///
-/// - 第 1 层沿用切片 175 的固定形状（输出逐字节冻结，见 tmp/s180/NOTES.md）；
-/// - 第 2..7 层按参考实现排布 + 抓包观测投影（各主题上限：rogue_1=6、rogue_2=7、
-///   rogue_3=7、rogue_4=8、rogue_5=8、rogue_6=6），RNG 先按 (theme, zone) 派生，
-///   保证同一 (theme, zone, seed) 逐字节可复算。
-pub fn generate_zone(pkg: &Package, theme: &str, zone: i64, seed: u64) -> Result<Value, RuleError> {
-    generate_zone_with_truth(pkg, theme, zone, seed).map(|(public, _)| public)
+fn max_zone(theme: &str) -> Option<i64> {
+    match theme {
+        "rogue_1" | "rogue_6" => Some(6),
+        "rogue_2" | "rogue_3" => Some(7),
+        "rogue_4" | "rogue_5" => Some(8),
+        _ => None,
+    }
 }
 
-/// 同 generate_zone，并额外返回迷雾主题（rogue_3）的服务端真相：
-/// {"nodes":{<index>:{"type":..[,"stage":..]}}}；非迷雾主题返回 None。
-///
-/// 真相由调用方写入 dnExt.rlv2.truth.<zone_key>，永不下发客户端；公开层仍是
-/// 「入口列可见、其余列 type=256 + visibility」的官方线格式。
-pub fn generate_zone_with_truth(
+/// 生成公开地图与可选的迷雾真相，真相只能写入 dnExt。
+/// 保持首层和自定义层的真实类型及关卡；内置后续层保留旧 WAL 的恢复行为。
+pub(crate) fn generate_zone(
     pkg: &Package,
     theme: &str,
     zone: i64,
     seed: u64,
+    config: Option<&RunMapConfig>,
 ) -> Result<(Value, Option<Value>), RuleError> {
     if zone < 1 {
         return Err(RuleError::bad_request(format!("非法层号：{zone}")));
@@ -124,31 +125,27 @@ pub fn generate_zone_with_truth(
     let Some(detail) = pkg.record(RLV2_TABLE, RLV2_DETAILS, theme) else {
         return Err(RuleError::bad_request(format!("未知集成战略主题：{theme}")));
     };
-    let max_zone = match theme {
-        "rogue_1" => 6,
-        "rogue_2" => 7,
-        "rogue_3" => 7,
-        "rogue_4" => 8,
-        "rogue_5" => 8,
-        "rogue_6" => 6,
-        other => return Err(RuleError::bad_request(format!("未知集成战略主题：{other}"))),
-    };
+    let max_zone = max_zone(theme)
+        .ok_or_else(|| RuleError::bad_request(format!("未知集成战略主题：{theme}")))?;
     if zone > max_zone {
         return Err(RuleError::bad_request(format!(
             "主题 {theme} 只有 {max_zone} 层，请求第 {zone} 层"
         )));
     }
-    let mist = theme == "rogue_3";
+    let default = FloorConfig::default();
+    let override_rules = config.and_then(|config| config.floor(zone));
+    let rules = override_rules.unwrap_or(&default);
+    let mist = theme == "rogue_3" && (zone == 1 || override_rules.is_some());
     if zone == 1 {
         if theme == "rogue_6" {
-            return Ok((grid_rogue6(&detail, seed), None));
+            return Ok((grid_rogue6(&detail, seed, rules), None));
         }
         let grid = match theme {
-            "rogue_1" => grid_rogue1(&detail, seed),
-            "rogue_2" => grid_rogue2(&detail, seed),
-            "rogue_3" => grid_rogue3(&detail, seed),
-            "rogue_4" => grid_rogue4(&detail, seed),
-            "rogue_5" => grid_rogue5(&detail, seed),
+            "rogue_1" => grid_rogue1(&detail, seed, rules),
+            "rogue_2" => grid_rogue2(&detail, seed, rules),
+            "rogue_3" => grid_rogue3(&detail, seed, rules),
+            "rogue_4" => grid_rogue4(&detail, seed, rules),
+            "rogue_5" => grid_rogue5(&detail, seed, rules),
             other => return Err(RuleError::bad_request(format!("未知集成战略主题：{other}"))),
         };
         let truth = mist.then(|| grid.truth());
@@ -157,14 +154,14 @@ pub fn generate_zone_with_truth(
     // 第 >=2 层：先按 (theme, zone) 派生层内种子，生成器内部所有键控 RNG 都以此 seed 为根。
     let seed = fnv1a(seed, &format!("map|zone|{theme}|{zone}"));
     if theme == "rogue_6" {
-        return Ok((grid_rogue6_zone(&detail, zone, seed), None));
+        return Ok((grid_rogue6_zone(&detail, zone, seed, rules), None));
     }
     let grid = match theme {
-        "rogue_1" => grid_rogue1_zone(&detail, zone, seed),
-        "rogue_2" => grid_rogue2_zone(&detail, zone, seed),
-        "rogue_3" => grid_rogue3_zone(&detail, zone, seed),
-        "rogue_4" => grid_rogue4_zone(&detail, zone, seed),
-        "rogue_5" => grid_rogue5_zone(&detail, zone, seed),
+        "rogue_1" => grid_rogue1_zone(&detail, zone, seed, rules),
+        "rogue_2" => grid_rogue2_zone(&detail, zone, seed, rules),
+        "rogue_3" => grid_rogue3_zone(&detail, zone, seed, rules),
+        "rogue_4" => grid_rogue4_zone(&detail, zone, seed, rules),
+        "rogue_5" => grid_rogue5_zone(&detail, zone, seed, rules),
         other => return Err(RuleError::bad_request(format!("未知集成战略主题：{other}"))),
     };
     let truth = mist.then(|| grid.truth());
@@ -294,7 +291,16 @@ impl Grid {
     }
 
     /// 跨列边 + 同列纵向边。full=true 时逐列全连（rogue_4/5 的参考实现语义）。
-    fn build_edges(&mut self, full: bool, vertical: Vertical) {
+    fn build_edges(&mut self, full: bool, vertical: Vertical, rules: &FloorConfig) {
+        let full = full && rules.forward_edge_percent.is_none();
+        let forward = rules.forward_edge_percent.map_or(0.5, percent);
+        let vertical = match (vertical, rules.vertical_edge_percent) {
+            (Vertical::Chance(_), Some(p)) => Vertical::Chance(percent(p)),
+            (Vertical::ChanceFrom(start, _) | Vertical::From(start), Some(p)) => {
+                Vertical::ChanceFrom(start, percent(p))
+            }
+            (vertical, _) => vertical,
+        };
         for x in 0..self.heights.len().saturating_sub(1) {
             let cur = self.heights[x];
             let nxt = self.heights[x + 1];
@@ -309,7 +315,11 @@ impl Grid {
                     self.seed,
                     &format!("map|edge|{}|{}|{x}|{y}", self.key, self.zone),
                 );
-                let take = if nxt >= 2 && rng.chance(0.5) { 2 } else { 1 };
+                let take = if nxt >= 2 && rng.chance(forward) {
+                    2
+                } else {
+                    1
+                };
                 let mut cand: Vec<usize> = (0..nxt).collect();
                 cand.sort_by_key(|&ty| (y.abs_diff(ty), ty));
                 for &ty in cand.iter().take(take) {
@@ -447,23 +457,96 @@ fn pick_stage(rng: &mut Rng, pool: &[String]) -> Option<String> {
     }
 }
 
-fn pick_weighted(rng: &mut Rng, table: &[(i64, i64)]) -> i64 {
-    let total: i64 = table.iter().map(|(_, weight)| *weight).sum();
-    if total <= 0 {
-        return table.first().map(|(ty, _)| *ty).unwrap_or(INCIDENT);
-    }
+fn percent(value: u8) -> f64 {
+    f64::from(value) / 100.0
+}
+
+fn pick_weighted(rng: &mut Rng, table: &[(i64, i64)], rules: &FloorConfig) -> i64 {
+    let total: i64 = table
+        .iter()
+        .map(|&(ty, weight)| weight * rules.weight(ty))
+        .sum();
     let mut roll = rng.next_f64() * total as f64;
-    for (ty, weight) in table {
-        roll -= *weight as f64;
+    for &(ty, weight) in table {
+        roll -= (weight * rules.weight(ty)) as f64;
         if roll < 0.0 {
-            return *ty;
+            return ty;
         }
     }
     table.last().map(|(ty, _)| *ty).unwrap_or(INCIDENT)
 }
 
+fn pick_uniform(rng: &mut Rng, types: &[i64], rules: &FloorConfig) -> i64 {
+    if types.iter().all(|&ty| rules.weight(ty) == 1) {
+        types[rng.below(types.len())]
+    } else {
+        let weights: Vec<_> = types.iter().map(|&ty| (ty, 1)).collect();
+        pick_weighted(rng, &weights, rules)
+    }
+}
+
+fn column_weights(theme: &str, zone: i64) -> &'static [(i64, i64)] {
+    match (theme, zone) {
+        ("rogue_1", 1) => &[
+            (BATTLE_NORMAL, 60),
+            (BATTLE_ELITE, 15),
+            (INCIDENT, 20),
+            (TREASURE, 20),
+        ],
+        ("rogue_2", 1) => &[
+            (BATTLE_NORMAL, 60),
+            (BATTLE_ELITE, 15),
+            (INCIDENT, 20),
+            (WISH, 20),
+            (BATTLE_SHOP, 10),
+        ],
+        ("rogue_3", 1) => &[
+            (BATTLE_NORMAL, 60),
+            (BATTLE_ELITE, 15),
+            (INCIDENT, 20),
+            (ENTERTAINMENT, 10),
+        ],
+        ("rogue_1", 2..=5) => &[
+            (BATTLE_NORMAL, 60),
+            (BATTLE_ELITE, 15),
+            (INCIDENT, 20),
+            (TREASURE, 20),
+            (REST, 20),
+            (SHOP, 10),
+            (ENTERTAINMENT, 10),
+            (UNKNOWN, 10),
+        ],
+        ("rogue_2", 2..) => &[
+            (BATTLE_NORMAL, 60),
+            (BATTLE_ELITE, 15),
+            (INCIDENT, 20),
+            (WISH, 20),
+            (REST, 20),
+            (SACRIFICE, 10),
+            (EXPEDITION, 10),
+            (BATTLE_SHOP, 10),
+            (PORTAL, 10),
+        ],
+        ("rogue_3", 2..) => &[
+            (BATTLE_NORMAL, 60),
+            (BATTLE_ELITE, 15),
+            (INCIDENT, 20),
+            (WISH, 20),
+            (REST, 20),
+            (SACRIFICE, 10),
+            (EXPEDITION, 10),
+            (BATTLE_SHOP, 10),
+            (PORTAL, 10),
+            (STORY_HIDDEN, 10),
+            (ENTERTAINMENT, 10),
+            (UNKNOWN, 10),
+        ],
+        _ => &[],
+    }
+}
+
 /// rogue_1：6 列 13 节点；x0 起点战斗，x5 SHOP 终点。
-fn grid_rogue1(detail: &Record<'_>, seed: u64) -> Grid {
+fn grid_rogue1(detail: &Record<'_>, seed: u64, rules: &FloorConfig) -> Grid {
     let mut grid = Grid::new(seed, "1", 1, 1, vec![1, 3, 1, 4, 3, 1], None);
     // 抓包 res_2087 唯一样本：variation 恒 ["variation_1"]（幻觉层）。
     grid.variation = vec![String::from("variation_1")];
@@ -476,26 +559,18 @@ fn grid_rogue1(detail: &Record<'_>, seed: u64) -> Grid {
     for x in 1..=4 {
         for y in 0..grid.heights[x] {
             let mut rng = Rng::new(seed, &format!("map|node_type|rogue_1|1|{x}|{y}"));
-            let ty = pick_weighted(
-                &mut rng,
-                &[
-                    (BATTLE_NORMAL, 60),
-                    (BATTLE_ELITE, 15),
-                    (INCIDENT, 20),
-                    (TREASURE, 20),
-                ],
-            );
+            let ty = pick_weighted(&mut rng, column_weights("rogue_1", 1), rules);
             grid.set_type(x, y, ty);
         }
     }
     grid.set_type(5, 0, SHOP);
     grid.set_zone_end(5, 0);
-    grid.build_edges(false, Vertical::None);
+    grid.build_edges(false, Vertical::None, rules);
     grid
 }
 
 /// rogue_2：5 列 7/9 节点；x0 起点战斗，x4 BATTLE_SHOP 终点；variation 局多 1 条跨列 key 边。
-fn grid_rogue2(detail: &Record<'_>, seed: u64) -> Grid {
+fn grid_rogue2(detail: &Record<'_>, seed: u64, rules: &FloorConfig) -> Grid {
     let mut rng = Rng::new(seed, "map|y_size|rogue_2|1|2");
     let x2 = if rng.chance(0.5) { 3 } else { 1 };
     let mut grid = Grid::new(seed, "1", 1, 1, vec![1, 2, x2, 2, 1], None);
@@ -515,16 +590,13 @@ fn grid_rogue2(detail: &Record<'_>, seed: u64) -> Grid {
     for x in 1..=3 {
         for y in 0..grid.heights[x] {
             let mut rng = Rng::new(seed, &format!("map|node_type|rogue_2|1|{x}|{y}"));
-            let mut table = vec![
-                (BATTLE_NORMAL, 60),
-                (BATTLE_ELITE, 15),
-                (INCIDENT, 20),
-                (WISH, 20),
-            ];
-            if !shop_used {
-                table.push((BATTLE_SHOP, 10));
-            }
-            let ty = pick_weighted(&mut rng, &table);
+            let table = column_weights("rogue_2", 1);
+            let table = if shop_used {
+                &table[..table.len() - 1]
+            } else {
+                table
+            };
+            let ty = pick_weighted(&mut rng, table, rules);
             if ty == BATTLE_SHOP {
                 shop_used = true;
             }
@@ -537,18 +609,22 @@ fn grid_rogue2(detail: &Record<'_>, seed: u64) -> Grid {
     grid.set_type(4, 0, BATTLE_SHOP);
     assign_shop_stage(&mut grid, detail, "rogue_2", 1, 4, 0);
     grid.set_zone_end(4, 0);
-    grid.build_edges(false, Vertical::Chance(0.3));
+    grid.build_edges(false, Vertical::Chance(0.3), rules);
     if !grid.variation.is_empty() {
         let mut rng = Rng::new(seed, "map|variation_edge|rogue_2|1");
         let ty = rng.below(grid.heights[1]);
         grid.add_edge(0, 0, 1, ty, true);
+        // 覆盖边密度时，幻觉的锁路不能吃掉入口最后一条免费出边。
+        if rules.forward_edge_percent.is_some() && grid.next[0][0].iter().all(|edge| edge.2) {
+            grid.add_edge(0, 0, 1, 1 - ty, false);
+        }
     }
     grid
 }
 
 /// rogue_3：4 列 9/10 节点；x0 两个起点战斗（关卡不同），x3 两个 BATTLE_SHOP 终点；
 /// 非起点列按迷雾规则下发 type=256 + visibility。
-fn grid_rogue3(detail: &Record<'_>, seed: u64) -> Grid {
+fn grid_rogue3(detail: &Record<'_>, seed: u64, rules: &FloorConfig) -> Grid {
     // 抓包 6 份样本只有 2/3/2、2/3/3、2/2/3 三种列高组合（节点数 9 或 10），
     // 从不存在 2/2 的中间列：h1 偏向 3，h1=2 时 h2 强制 3。
     let mut rng = Rng::new(seed, "map|y_size|rogue_3|1|1");
@@ -576,21 +652,13 @@ fn grid_rogue3(detail: &Record<'_>, seed: u64) -> Grid {
     for x in 1..=2 {
         for y in 0..grid.heights[x] {
             let mut rng = Rng::new(seed, &format!("map|node_type|rogue_3|1|{x}|{y}"));
-            let ty = pick_weighted(
-                &mut rng,
-                &[
-                    (BATTLE_NORMAL, 60),
-                    (BATTLE_ELITE, 15),
-                    (INCIDENT, 20),
-                    (ENTERTAINMENT, 10),
-                ],
-            );
+            let ty = pick_weighted(&mut rng, column_weights("rogue_3", 1), rules);
             grid.set_type(x, y, ty);
         }
     }
     grid.set_type(3, 0, BATTLE_SHOP);
     grid.set_type(3, 1, BATTLE_SHOP);
-    grid.build_edges(false, Vertical::From(1));
+    grid.build_edges(false, Vertical::From(1), rules);
     // 隐藏战斗节点的关卡在生成时预分配（shadow）：finishBattleReward 只做拷贝，
     // WAL 重放（无 now）不产生 RNG。
     for x in 1..=2 {
@@ -637,7 +705,7 @@ fn hidden_kind_of(ty: i64) -> i64 {
 }
 
 /// rogue_4：萨卡兹固定布局 2/2/2/1，无 zone_end（照参考实现）。
-fn grid_rogue4(detail: &Record<'_>, seed: u64) -> Grid {
+fn grid_rogue4(detail: &Record<'_>, seed: u64, rules: &FloorConfig) -> Grid {
     let mut grid = Grid::new(seed, "1", 1, 1, vec![2, 2, 2, 1], None);
     let normal = stage_pool(detail, "ro4_n_1_");
     let layout: [[i64; 2]; 3] = [
@@ -664,12 +732,12 @@ fn grid_rogue4(detail: &Record<'_>, seed: u64) -> Grid {
             stage_idx += 1;
         }
     }
-    grid.build_edges(true, Vertical::None);
+    grid.build_edges(true, Vertical::None, rules);
     grid
 }
 
 /// rogue_5：岁界园 F1 硬编码 2/3/3/1；x3 PORTAL 终点。
-fn grid_rogue5(detail: &Record<'_>, seed: u64) -> Grid {
+fn grid_rogue5(detail: &Record<'_>, seed: u64, rules: &FloorConfig) -> Grid {
     let mut grid = Grid::new(seed, "1", 1, 1, vec![2, 3, 3, 1], None);
     let normal = stage_pool(detail, "ro5_n_1_");
     grid.set_type(0, 0, BATTLE_NORMAL);
@@ -694,7 +762,7 @@ fn grid_rogue5(detail: &Record<'_>, seed: u64) -> Grid {
             stage_idx += 1;
         }
     }
-    grid.build_edges(true, Vertical::None);
+    grid.build_edges(true, Vertical::None, rules);
     grid.set_zone_end(3, 0);
     grid
 }
@@ -746,25 +814,27 @@ fn node_id(x: usize, y: usize) -> String {
     format!("{}", x * 100 + y)
 }
 
+const ROGUE6_F1_NEAR: &[i64] = &[
+    BATTLE_NORMAL,
+    BATTLE_ELITE,
+    INCIDENT,
+    WISH,
+    SHOP,
+    EMPTY_GLADE,
+];
+const ROGUE6_F1_FAR: &[i64] = &[INCIDENT, WISH];
+
 fn pick_rogue6_type(
     d: usize,
     counts: &mut std::collections::BTreeMap<i64, i64>,
     seed: u64,
     key: &str,
+    rules: &FloorConfig,
 ) -> i64 {
-    let candidates: Vec<i64> = if d == 1 {
-        vec![BATTLE_NORMAL]
-    } else if (2..=4).contains(&d) {
-        vec![
-            BATTLE_NORMAL,
-            BATTLE_ELITE,
-            INCIDENT,
-            WISH,
-            SHOP,
-            EMPTY_GLADE,
-        ]
+    let candidates = if (2..=4).contains(&d) {
+        ROGUE6_F1_NEAR
     } else {
-        vec![INCIDENT, WISH]
+        ROGUE6_F1_FAR
     };
     let limits = [
         (EMPTY_GLADE, 3),
@@ -784,18 +854,14 @@ fn pick_rogue6_type(
                 .map_or(true, |(_, max)| counts.get(ty).copied().unwrap_or(0) < *max)
         })
         .collect();
-    let pool = if under.is_empty() {
-        &candidates
-    } else {
-        &under
-    };
+    let pool = if under.is_empty() { candidates } else { &under };
     let mut rng = Rng::new(seed, key);
-    let ty = pool[rng.below(pool.len())];
+    let ty = pick_uniform(&mut rng, pool, rules);
     *counts.entry(ty).or_insert(0) += 1;
     ty
 }
 
-fn grid_rogue6(detail: &Record<'_>, seed: u64) -> Value {
+fn grid_rogue6(detail: &Record<'_>, seed: u64, rules: &FloorConfig) -> Value {
     let mut adj: std::collections::BTreeMap<(usize, usize), Vec<(usize, usize)>> =
         std::collections::BTreeMap::new();
     for ((ax, ay), (bx, by)) in ROGUE6_F1_EDGES {
@@ -875,6 +941,7 @@ fn grid_rogue6(detail: &Record<'_>, seed: u64) -> Value {
                 &mut counts,
                 seed,
                 &format!("map|grid|type|rogue_6|1|{x}|{y}"),
+                rules,
             )
         };
         let stage = if ty == BATTLE_NORMAL {
@@ -970,14 +1037,18 @@ fn theme_number(theme: &str) -> &str {
     theme.strip_prefix("rogue_").unwrap_or(theme)
 }
 
-/// 按 (theme, zone, 列号) 键控生成每列节点数；层尾列由调用方单独追加。
+/// 按 (theme, zone, 列号) 键控生成每列节点数，可覆盖层尾前列高。
 fn zone_heights(
     seed: u64,
     theme: &str,
     zone: i64,
     columns: usize,
     max_branch: usize,
+    rules: &FloorConfig,
 ) -> Vec<usize> {
+    if let Some(heights) = &rules.column_heights {
+        return heights.clone();
+    }
     (0..columns)
         .map(|x| {
             let mut rng = Rng::new(seed, &format!("map|y_size|{theme}|{zone}|{x}"));
@@ -1053,13 +1124,14 @@ fn fill_mid_columns(
     theme: &str,
     zone: i64,
     seed: u64,
-    weights: &[(i64, i64)],
+    rules: &FloorConfig,
 ) {
+    let weights = column_weights(theme, zone);
     let columns = grid.heights.len().saturating_sub(1);
     for x in 0..columns {
         for y in 0..grid.heights[x] {
             let mut rng = Rng::new(seed, &format!("map|node_type|{theme}|{zone}|{x}|{y}"));
-            let ty = pick_weighted(&mut rng, weights);
+            let ty = pick_weighted(&mut rng, weights, rules);
             grid.set_type(x, y, ty);
             if ty == BATTLE_SHOP {
                 assign_shop_stage(grid, detail, theme, zone, x, y);
@@ -1086,7 +1158,7 @@ fn fill_tail(grid: &mut Grid, detail: &Record<'_>, theme: &str, zone: i64, tail:
 }
 
 /// rogue_1 第 2..5 层：参考实现 phantom-rules.ts:219-237（Ⅱ/Ⅳ 层尾=古堡馈赠 64，Ⅲ/Ⅴ 层尾=险路恶敌）。
-fn grid_rogue1_zone(detail: &Record<'_>, zone: i64, seed: u64) -> Grid {
+fn grid_rogue1_zone(detail: &Record<'_>, zone: i64, seed: u64, rules: &FloorConfig) -> Grid {
     // 第Ⅵ层（渴欲大厅）：参考实现 rogue1Zone6Nodes（phantom-rules.ts:244-251）固定直线
     // 诡意行商 → 安全的角落 → 1 战斗 → 险路恶敌。
     if zone == 6 {
@@ -1104,7 +1176,7 @@ fn grid_rogue1_zone(detail: &Record<'_>, zone: i64, seed: u64) -> Grid {
             grid.set_stage(3, 0, stage);
         }
         grid.set_zone_end(3, 0);
-        grid.build_edges(false, Vertical::None);
+        grid.build_edges(false, Vertical::None, rules);
         return grid;
     }
     let (columns, max_branch, tail_type) = match zone {
@@ -1115,28 +1187,18 @@ fn grid_rogue1_zone(detail: &Record<'_>, zone: i64, seed: u64) -> Grid {
         _ => (4, 3, TREASURE),
     };
     let tail = [tail_type];
-    let mut heights = zone_heights(seed, "rogue_1", zone, columns - 1, max_branch);
+    let mut heights = zone_heights(seed, "rogue_1", zone, columns - 1, max_branch, rules);
     heights.push(tail.len());
     let mut grid = Grid::new(seed, &zone.to_string(), zone, zone, heights, None);
-    let weights = [
-        (BATTLE_NORMAL, 60),
-        (BATTLE_ELITE, 15),
-        (INCIDENT, 20),
-        (TREASURE, 20),
-        (REST, 20),
-        (SHOP, 10),
-        (ENTERTAINMENT, 10),
-        (UNKNOWN, 10),
-    ];
-    fill_mid_columns(&mut grid, detail, "rogue_1", zone, seed, &weights);
+    fill_mid_columns(&mut grid, detail, "rogue_1", zone, seed, rules);
     fill_tail(&mut grid, detail, "rogue_1", zone, &tail);
-    grid.build_edges(false, Vertical::ChanceFrom(1, 0.3));
+    grid.build_edges(false, Vertical::ChanceFrom(1, 0.3), rules);
     grid
 }
 
 /// rogue_2 第 2..7 层：node-scenes.ts:178-226 排布 + 抓包层尾
 /// （z2/z4 两颗得偿所愿、z3/z5 险路恶敌、隐藏层 z7 险路恶敌单点；z6 无抓包，按 z7 投影）。
-fn grid_rogue2_zone(detail: &Record<'_>, zone: i64, seed: u64) -> Grid {
+fn grid_rogue2_zone(detail: &Record<'_>, zone: i64, seed: u64, rules: &FloorConfig) -> Grid {
     let (columns, max_branch, tail) = match zone {
         2 => (5usize, 3usize, vec![WISH, WISH]),
         3 => (6, 4, vec![BATTLE_BOSS]),
@@ -1146,29 +1208,18 @@ fn grid_rogue2_zone(detail: &Record<'_>, zone: i64, seed: u64) -> Grid {
         // zone_6 无样本，按同形状投影。
         _ => (4, 2, vec![BATTLE_BOSS]),
     };
-    let mut heights = zone_heights(seed, "rogue_2", zone, columns - 1, max_branch);
+    let mut heights = zone_heights(seed, "rogue_2", zone, columns - 1, max_branch, rules);
     heights.push(tail.len());
     let mut grid = Grid::new(seed, &zone.to_string(), zone, zone, heights, None);
-    let weights = [
-        (BATTLE_NORMAL, 60),
-        (BATTLE_ELITE, 15),
-        (INCIDENT, 20),
-        (WISH, 20),
-        (REST, 20),
-        (SACRIFICE, 10),
-        (EXPEDITION, 10),
-        (BATTLE_SHOP, 10),
-        (PORTAL, 10),
-    ];
-    fill_mid_columns(&mut grid, detail, "rogue_2", zone, seed, &weights);
+    fill_mid_columns(&mut grid, detail, "rogue_2", zone, seed, rules);
     fill_tail(&mut grid, detail, "rogue_2", zone, &tail);
-    grid.build_edges(false, Vertical::ChanceFrom(1, 0.3));
+    grid.build_edges(false, Vertical::ChanceFrom(1, 0.3), rules);
     grid
 }
 
 /// rogue_3 第 2..7 层：sami.ts:1072-1086 尺寸 + 抓包层尾（z2 两颗得偿所愿、z3/z5 险路恶敌、
 /// z4 得偿所愿×2 + 诡意行商×1）。非起点列同第 1 层一样按迷雾下发 type=256 + visibility。
-fn grid_rogue3_zone(detail: &Record<'_>, zone: i64, seed: u64) -> Grid {
+fn grid_rogue3_zone(detail: &Record<'_>, zone: i64, seed: u64, rules: &FloorConfig) -> Grid {
     let (columns, max_branch, tail) = match zone {
         2 => (4usize, 3usize, vec![WISH, WISH]),
         3 => (5, 4, vec![BATTLE_BOSS]),
@@ -1177,26 +1228,12 @@ fn grid_rogue3_zone(detail: &Record<'_>, zone: i64, seed: u64) -> Grid {
         6 => (4, 2, vec![WISH, WISH]),
         _ => (5, 1, vec![BATTLE_BOSS]),
     };
-    let mut heights = zone_heights(seed, "rogue_3", zone, columns - 1, max_branch);
+    let mut heights = zone_heights(seed, "rogue_3", zone, columns - 1, max_branch, rules);
     heights.push(tail.len());
     let mut grid = Grid::new(seed, &zone.to_string(), zone, zone, heights, None);
-    let weights = [
-        (BATTLE_NORMAL, 60),
-        (BATTLE_ELITE, 15),
-        (INCIDENT, 20),
-        (WISH, 20),
-        (REST, 20),
-        (SACRIFICE, 10),
-        (EXPEDITION, 10),
-        (BATTLE_SHOP, 10),
-        (PORTAL, 10),
-        (STORY_HIDDEN, 10),
-        (ENTERTAINMENT, 10),
-        (UNKNOWN, 10),
-    ];
-    fill_mid_columns(&mut grid, detail, "rogue_3", zone, seed, &weights);
+    fill_mid_columns(&mut grid, detail, "rogue_3", zone, seed, rules);
     fill_tail(&mut grid, detail, "rogue_3", zone, &tail);
-    grid.build_edges(false, Vertical::From(1));
+    grid.build_edges(false, Vertical::From(1), rules);
     // 迷雾：起点列（x=0）真实可读，其余列一律 type=256 + visibility（战斗 2 / 非战斗 1），
     // 与第 1 层一致；被遮蔽节点不带 stage（本引擎暂无「移动后揭示」写回，见 NOTES §风险）。
     for x in 0..grid.heights.len() {
@@ -1356,7 +1393,7 @@ fn rogue4_layout(zone: i64) -> R4Layout {
 
 /// rogue_4 第 2..8 层：按官方排布逐列铺类型，ANY 列随机（排除 forbidden）、required 补位、
 /// zone_4 前四列战斗列恰 2、末列 BOSS 指定关卡；逐列全连（各主题下一列节点数 ≤ maxBranches）。
-fn grid_rogue4_zone(detail: &Record<'_>, zone: i64, seed: u64) -> Grid {
+fn grid_rogue4_zone(detail: &Record<'_>, zone: i64, seed: u64, rules: &FloorConfig) -> Grid {
     let layout = rogue4_layout(zone);
     let heights: Vec<usize> = layout.columns.iter().map(|c| c.rows).collect();
     let mut grid = Grid::new(seed, &zone.to_string(), zone, zone, heights, None);
@@ -1407,7 +1444,7 @@ fn grid_rogue4_zone(detail: &Record<'_>, zone: i64, seed: u64) -> Grid {
                 ty = if pool.is_empty() {
                     INCIDENT
                 } else {
-                    pool[rng.below(pool.len())]
+                    pick_uniform(&mut rng, &pool, rules)
                 };
             }
             // 必现类型：首个非战斗、非必现的位置强制补一个。
@@ -1453,7 +1490,7 @@ fn grid_rogue4_zone(detail: &Record<'_>, zone: i64, seed: u64) -> Grid {
             }
         }
     }
-    grid.build_edges(true, Vertical::None);
+    grid.build_edges(true, Vertical::None, rules);
     // 参考实现按 maxBranches 截断出边（sarkaz-layout.ts:315-325）；本排布各列节点数均 ≤
     // maxBranches，截断不改变结果，但保留该语义以防后续排布变更。
     if layout.max_branches > 0 {
@@ -1472,7 +1509,7 @@ fn grid_rogue4_zone(detail: &Record<'_>, zone: i64, seed: u64) -> Grid {
 
 /// rogue_5 第 2..8 层：逐层硬编码（F2 得偿所愿×2 层尾；F3 险路恶敌；F4 误入奇境×2；
 /// F5 命运所指+险路恶敌；F6/F7 ED 专属直线；F8 两节点）。全部逐列全连。
-fn grid_rogue5_zone(detail: &Record<'_>, zone: i64, seed: u64) -> Grid {
+fn grid_rogue5_zone(detail: &Record<'_>, zone: i64, seed: u64, rules: &FloorConfig) -> Grid {
     let mut grid = match zone {
         2 => {
             let mut g = Grid::new(seed, "2", 2, 2, vec![2, 2, 2, 2], None);
@@ -1591,7 +1628,7 @@ fn grid_rogue5_zone(detail: &Record<'_>, zone: i64, seed: u64) -> Grid {
             }
         }
     }
-    grid.build_edges(true, Vertical::None);
+    grid.build_edges(true, Vertical::None, rules);
     grid
 }
 
@@ -2059,8 +2096,18 @@ fn rogue6_type_cap(ty: i64) -> i64 {
     }
 }
 
+fn rogue6_types(zone: i64) -> &'static [(i64, usize, usize)] {
+    match zone {
+        2 => ROGUE6_F2_TYPES,
+        3 => ROGUE6_F3_TYPES,
+        4 => ROGUE6_F4_TYPES,
+        5 => ROGUE6_F5_TYPES,
+        _ => ROGUE6_F6_TYPES,
+    }
+}
+
 /// rogue_6 第 2..6 层：按模板铺格 + BFS 距离规则投影。
-fn grid_rogue6_zone(detail: &Record<'_>, zone: i64, seed: u64) -> Value {
+fn grid_rogue6_zone(detail: &Record<'_>, zone: i64, seed: u64, rules: &FloorConfig) -> Value {
     let template = match zone {
         2 => &ROGUE6_F2_TEMPLATE,
         3 => &ROGUE6_F3_TEMPLATE,
@@ -2068,13 +2115,7 @@ fn grid_rogue6_zone(detail: &Record<'_>, zone: i64, seed: u64) -> Value {
         5 => &ROGUE6_F5_TEMPLATE,
         _ => &ROGUE6_F6_TEMPLATE,
     };
-    let types: &[(i64, usize, usize)] = match zone {
-        2 => ROGUE6_F2_TYPES,
-        3 => ROGUE6_F3_TYPES,
-        4 => ROGUE6_F4_TYPES,
-        5 => ROGUE6_F5_TYPES,
-        _ => ROGUE6_F6_TYPES,
-    };
+    let types = rogue6_types(zone);
     // 模板边按无向图建邻接，BFS 求距起点的边距离。
     let mut adj: std::collections::BTreeMap<(usize, usize), Vec<(usize, usize)>> =
         std::collections::BTreeMap::new();
@@ -2185,7 +2226,7 @@ fn grid_rogue6_zone(detail: &Record<'_>, zone: i64, seed: u64) -> Value {
                 seed,
                 &format!("map|grid|type|rogue_6|{zone}|{}|{}", slot.0, slot.1),
             );
-            pool[rng.below(pool.len())]
+            pick_uniform(&mut rng, &pool, rules)
         };
         *counts.entry(ty).or_insert(0) += 1;
         let (x, y) = *slot;

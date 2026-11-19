@@ -4,6 +4,7 @@ use std::collections::HashMap;
 use std::path::PathBuf;
 use std::sync::Arc;
 
+use anyhow::Context;
 use dtnext_data::Package;
 use dtnext_mail::MailTemplate;
 use dtnext_rules::{
@@ -16,6 +17,7 @@ use super::ShardOptions;
 /// 同一次启动的实时请求与恢复共享这份只读资源；玩家状态与存储不在此共享。
 pub(super) struct ShardResources {
     pub(super) package: Option<Arc<Package>>,
+    pub(super) rlv2_map: dtnext_rules::rlv2_map::MapConfig,
     /// 缺失时禁用干员凭证池，其余凭证照常。
     pub(super) voucher: Option<Arc<dtnext_rules::VoucherTable>>,
     pub(super) shop: Option<Arc<dtnext_rules::ShopTables>>,
@@ -44,6 +46,15 @@ pub(super) struct ShardResources {
 
 impl ShardResources {
     pub(super) fn load(options: &ShardOptions) -> anyhow::Result<Self> {
+        let rlv2_map = match options.rlv2_map_path.as_deref() {
+            Some(path) => {
+                let bytes = std::fs::read(path)
+                    .with_context(|| format!("read rlv2 map config: {}", path.display()))?;
+                dtnext_rules::rlv2_map::MapConfig::from_json(&bytes)
+                    .with_context(|| format!("parse rlv2 map config: {}", path.display()))?
+            }
+            None => dtnext_rules::rlv2_map::MapConfig::default(),
+        };
         // 静态配置统一从配置库（data/config.redb）读取；外置 JSON 只是首次导入来源。
         let config_store = options.config.as_deref();
         let load_blobs = |prefix: &str| -> dtnext_rules::MemorySource {
@@ -285,6 +296,7 @@ impl ShardResources {
 
         Ok(Self {
             package,
+            rlv2_map,
             voucher,
             shop,
             template_shop,
