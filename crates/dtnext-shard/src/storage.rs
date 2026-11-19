@@ -496,46 +496,11 @@ impl ShardWorker {
     }
 
     pub(super) fn snapshot(&mut self) -> Result<()> {
-        let ShardWorker {
-            seed,
-            package,
-            voucher,
-            shop,
-            crisis,
-            gacha,
-            manufact_formulas,
-            workshop_formulas,
-            workshop_bonus,
-            item_catalog,
-            char_names,
-            building_constants,
-            trading,
-            clue,
-            furniture,
-            players,
-            store,
-            ..
-        } = self;
-        let Some(store) = store.as_mut() else {
+        let Some(store) = self.store.as_mut() else {
             return Ok(());
         };
-        let replay_context = replay::Context {
-            package: package.as_ref(),
-            voucher: voucher.as_deref(),
-            formulas: manufact_formulas,
-            workshop_formulas,
-            workshop_bonus,
-            item_catalog,
-            char_names,
-            constants: building_constants,
-            trading,
-            clue,
-            furniture: furniture.as_ref(),
-            shop: shop.as_deref(),
-            crisis: crisis.as_deref(),
-            gacha: gacha.as_deref(),
-        };
-        store.snapshot(seed, &replay_context, players)
+        let context = replay::Context::from_resources(&self.resources);
+        store.snapshot(&self.seed, &context, &mut self.players)
     }
 
     /// 关停：写最终快照、压缩库文件并关闭 WAL。

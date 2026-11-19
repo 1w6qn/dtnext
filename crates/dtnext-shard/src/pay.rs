@@ -32,7 +32,7 @@ impl ShardWorker {
     }
 
     /// 把旧订单文件（data/pay/orders.json）一次性导入状态库；置标记后不再探测。
-    pub(super) fn import_legacy_pay_orders(&mut self) {
+    pub(super) fn import_legacy_pay_orders(&self, path: Option<&std::path::Path>) {
         let Some(store) = self.store.as_ref() else {
             return;
         };
@@ -58,7 +58,7 @@ impl ShardWorker {
                 return;
             }
         }
-        let Some(path) = self.pay_orders_path.clone() else {
+        let Some(path) = path else {
             if let Err(err) = store.aux_set(PAY_IMPORTED_KEY, b"1") {
                 tracing::warn!(error = %err, "write pay import marker failed");
             }
@@ -70,7 +70,7 @@ impl ShardWorker {
             }
             return;
         }
-        let orders = match std::fs::read(&path) {
+        let orders = match std::fs::read(path) {
             Ok(bytes) if bytes.iter().all(u8::is_ascii_whitespace) => Vec::new(),
             Ok(bytes) => match serde_json::from_slice::<Vec<dtnext_rules::PayOrder>>(&bytes) {
                 Ok(orders) => orders,
@@ -140,7 +140,7 @@ impl ShardWorker {
         store_id: i64,
         good_id: &str,
     ) -> ShardResult {
-        let pay = self.pay.clone();
+        let pay = self.resources.pay.clone();
         let uid_num = uid.parse::<i64>().unwrap_or(0);
         let default_pay = dtnext_rules::PayTables::default();
         if self.store.is_none() {
@@ -204,9 +204,9 @@ impl ShardWorker {
 
     /// 模块 #24：/pay/confirmOrder（发货成功才记 WAL op=191 并更新订单行）。
     pub(super) fn pay_confirm_order(&mut self, uid: &str, now: i64, order_id: &str) -> ShardResult {
-        let pay = self.pay.clone();
-        let shop = self.shop.clone();
-        let package = self.package.clone();
+        let pay = self.resources.pay.clone();
+        let shop = self.resources.shop.clone();
+        let package = self.resources.package.clone();
         // 私服免支付（fake）模式改为配置门控：默认 shop_free_cash=false 走 real 模式
         // （只认已支付订单），配置开启时保留免支付便利；异常礼包仍由 buy_cash_good
         // 的 fail-closed 校验拦截（CS_6 等不可售）。先复制出来，避免与 player_mut 借用冲突。

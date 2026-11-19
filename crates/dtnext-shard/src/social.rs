@@ -4,7 +4,7 @@ use super::*;
 
 impl ShardWorker {
     pub(super) fn prepare_social_period(&mut self, uid: &str, now: i64) -> Result<(), ShardError> {
-        if self.package.is_none() {
+        if self.resources.package.is_none() {
             return Ok(());
         }
         let player = self.player_mut(uid).map_err(anyhow_to_shard)?;
@@ -29,7 +29,7 @@ impl ShardWorker {
         take_delta: bool,
     ) -> ShardResult {
         let package = self
-            .package
+            .resources.package
             .clone()
             .ok_or_else(|| ShardError::internal("社交内容包未加载"))?;
         let player = self.player_mut(uid).map_err(anyhow_to_shard)?;
@@ -178,7 +178,7 @@ impl ShardWorker {
                     ),
                     None => dtnext_rules::social_profile(&mut player.player, uid),
                 };
-                if let Some(package) = self.package.as_ref() {
+                if let Some(package) = self.resources.package.as_ref() {
                     view["activity"] = dtnext_rules::social_sort::social_sort_activity(
                         &mut player.player,
                         package,
@@ -262,7 +262,7 @@ impl ShardWorker {
         let payload = serde_json::json!({ "friendId": friend_id });
         let payload = serde_json::to_vec(&payload).unwrap_or_default();
         self.log_record(now, uid, OP_VISIT_BUILDING, &payload);
-        let package = self.package.clone();
+        let package = self.resources.package.clone();
         let player = self
             .players
             .get_mut(uid)

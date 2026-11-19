@@ -1,0 +1,337 @@
+//! 启动时加载的共享只读资源与各分片的运行设置。
+
+use std::collections::HashMap;
+use std::path::PathBuf;
+use std::sync::Arc;
+
+use dtnext_data::Package;
+use dtnext_mail::MailTemplate;
+use dtnext_rules::{
+    BlobSource, BuildingConstants, ClueConstants, FurnitureIndex, ManufactFormula,
+    TradingConstants, WorkshopFormula,
+};
+
+use super::ShardOptions;
+
+/// 同一次启动的实时请求与恢复共享这份只读资源；玩家状态与存储不在此共享。
+pub(super) struct ShardResources {
+    pub(super) package: Option<Arc<Package>>,
+    /// 缺失时禁用干员凭证池，其余凭证照常。
+    pub(super) voucher: Option<Arc<dtnext_rules::VoucherTable>>,
+    pub(super) shop: Option<Arc<dtnext_rules::ShopTables>>,
+    pub(super) template_shop: Option<Arc<dtnext_rules::TemplateShopTables>>,
+    pub(super) crisis: Option<Arc<dtnext_rules::CrisisTables>>,
+    pub(super) rune_archive: Arc<dtnext_rules::rune::Tables>,
+    pub(super) gacha: Option<Arc<dtnext_rules::GachaTables>>,
+    pub(super) pay: Option<Arc<dtnext_rules::PayTables>>,
+    /// 配置库里的种子邮件模板；空表示不生成种子邮件。
+    pub(super) mail_seed: Vec<MailTemplate>,
+    pub(super) recal_rune: Arc<dtnext_rules::RecalRuneTables>,
+    pub(super) training_ground: Arc<dtnext_rules::TrainingGroundTables>,
+    /// 内容包缺失时保留原有的空表和常量默认值。
+    pub(super) manufact_formulas: HashMap<String, ManufactFormula>,
+    pub(super) manufact_input_capacity: i64,
+    pub(super) workshop_formulas: HashMap<String, WorkshopFormula>,
+    pub(super) workshop_bonus: HashMap<String, Vec<String>>,
+    pub(super) item_catalog: dtnext_rules::ItemCatalog,
+    pub(super) char_names: dtnext_rules::CharNameIndex,
+    pub(super) building_constants: BuildingConstants,
+    pub(super) trading: TradingConstants,
+    pub(super) clue: ClueConstants,
+    pub(super) furniture: Arc<FurnitureIndex>,
+    pub(super) max_favor: i64,
+}
+
+impl ShardResources {
+    pub(super) fn load(options: &ShardOptions) -> anyhow::Result<Self> {
+        // 静态配置统一从配置库（data/config.redb）读取；外置 JSON 只是首次导入来源。
+        let config_store = options.config.as_deref();
+        let load_blobs = |prefix: &str| -> dtnext_rules::MemorySource {
+            let mut source = dtnext_rules::MemorySource::new();
+            let Some(store) = config_store else {
+                return source;
+            };
+            match store.config_keys(prefix) {
+                Ok(keys) => {
+                    for key in keys {
+                        match store.config_get(&key) {
+                            Ok(Some(bytes)) => {
+                                if let Some(name) = key.strip_prefix(prefix) {
+                                    source.insert(name.to_string(), bytes);
+                                }
+                            }
+                            Ok(None) => {}
+                            Err(err) => {
+                                tracing::warn!(key = %key, error = %err, "read config row failed")
+                            }
+                        }
+                    }
+                }
+                Err(err) => tracing::warn!(prefix, error = %err, "list config keys failed"),
+            }
+            source
+        };
+        let shop_source = load_blobs("shop/");
+        let depot_source = load_blobs("depot/");
+        // 凭证表只读，一次性加载后各分片共享（缺失/非法 -> 干员凭证池禁用，其余凭证照常）。
+        let voucher = match depot_source.blob("voucher.json") {
+            Some(bytes) => match dtnext_rules::VoucherTable::from_json(&bytes) {
+                Ok(table) => {
+                    tracing::info!(entries = table.len(), "voucher table loaded (config db)");
+                    Some(Arc::new(table))
+                }
+                Err(err) => {
+                    tracing::warn!(
+                        error = %err,
+                        "voucher table invalid; char voucher pools disabled"
+                    );
+                    None
+                }
+            },
+            None => None,
+        };
+        let shop = match dtnext_rules::ShopTables::from_source(&shop_source) {
+            Ok(tables) => {
+                tracing::info!(
+                    loaded = tables.loaded_lists(),
+                    "shop static tables loaded (config db)"
+                );
+                Some(Arc::new(tables))
+            }
+            Err(err) => {
+                tracing::warn!(
+                    error = %err,
+                    "shop static tables invalid; shop lists disabled"
+                );
+                None
+            }
+        };
+        let template_shop = match dtnext_rules::TemplateShopTables::from_source(&shop_source) {
+            Ok(tables) => {
+                tracing::info!(
+                    shops = tables.shop_count(),
+                    "template shop static table loaded (config db)"
+                );
+                Some(Arc::new(tables))
+            }
+            Err(err) => {
+                tracing::warn!(
+                    error = %err,
+                    "template shop static table missing; templateShop endpoints degraded"
+                );
+                None
+            }
+        };
+        let pay = match dtnext_rules::PayTables::from_source(&shop_source) {
+            Ok(tables) => {
+                tracing::info!(
+                    products = tables.product_count(),
+                    "pay product table loaded (config db)"
+                );
+                Some(Arc::new(tables))
+            }
+            Err(err) => {
+                tracing::warn!(
+                    error = %err,
+                    "pay product table missing; pay endpoints degraded"
+                );
+                None
+            }
+        };
+        let crisis = if config_store.is_some() {
+            let v1_source = load_blobs("crisis/");
+            let v2_source = load_blobs("crisisV2/");
+            let tables = dtnext_rules::CrisisTables::from_source(
+                &v1_source,
+                &v2_source,
+                &options.crisis_v1_season,
+                &options.crisis_v2_season,
+            );
+            tracing::info!(
+                v1_loaded = tables.v1_data().is_some(),
+                v2_loaded = tables.v2_info().is_some(),
+                v1_season = %tables.v1_season,
+                v2_season = %tables.v2_season,
+                "crisis static tables loaded (config db)"
+            );
+            Some(Arc::new(tables))
+        } else {
+            None
+        };
+        let rune_archive = Arc::new(dtnext_rules::rune::Tables::bundled(
+            options.rune_archive_day,
+        )?);
+        let gacha = match (options.package.as_deref(), config_store) {
+            (Some(package), Some(store)) => {
+                let detail = match store.config_get("gacha/gacha_detail_table.json") {
+                    Ok(Some(bytes)) => serde_json::from_slice::<serde_json::Value>(&bytes).ok(),
+                    Ok(None) => None,
+                    Err(err) => {
+                        tracing::warn!(error = %err, "read gacha detail row failed");
+                        None
+                    }
+                };
+                let tables = dtnext_rules::GachaTables::load_with_detail(package, detail.as_ref());
+                tracing::info!(
+                    pools = tables.pool_count(),
+                    details = tables.detail_count(),
+                    "gacha static tables loaded (config db)"
+                );
+                Some(Arc::new(tables))
+            }
+            _ => None,
+        };
+        let recal_rune = Arc::new(
+            options
+                .package
+                .as_deref()
+                .map(dtnext_rules::RecalRuneTables::load)
+                .unwrap_or_default(),
+        );
+        if recal_rune.season_count() > 0 {
+            tracing::info!(
+                seasons = recal_rune.season_count(),
+                "recalRune static tables loaded"
+            );
+        }
+        let training_ground = Arc::new(
+            options
+                .package
+                .as_deref()
+                .map(dtnext_rules::TrainingGroundTables::load)
+                .unwrap_or_default(),
+        );
+        if training_ground.stage_count() > 0 {
+            tracing::info!(
+                stages = training_ground.stage_count(),
+                reward = training_ground
+                    .reward()
+                    .map(|item| item.id.as_str())
+                    .unwrap_or(""),
+                "trainingGround static tables loaded"
+            );
+        }
+        let mail_seed =
+            match config_store.and_then(|store| match store.config_get("mail/seed.json") {
+                Ok(bytes) => bytes,
+                Err(err) => {
+                    tracing::warn!(error = %err, "read mail seed row failed");
+                    None
+                }
+            }) {
+                Some(bytes) => match dtnext_mail::load_seed_bytes(&bytes) {
+                    Ok(seed) => {
+                        tracing::info!(
+                            templates = seed.len(),
+                            "mail seed templates loaded (config db)"
+                        );
+                        seed
+                    }
+                    Err(err) => {
+                        tracing::warn!(error = %err, "mail seed row invalid; no seed mail");
+                        Vec::new()
+                    }
+                },
+                None => Vec::new(),
+            };
+
+        let package = options.package.clone();
+        let manufact_formulas = package
+            .as_deref()
+            .map(dtnext_rules::load_manufact_formulas)
+            .unwrap_or_default();
+        let manufact_input_capacity = package
+            .as_deref()
+            .map(dtnext_rules::manufact_input_capacity)
+            .unwrap_or(dtnext_rules::MANUFACT_INPUT_CAPACITY);
+        let building_constants = package
+            .as_deref()
+            .map(dtnext_rules::load_building_constants)
+            .unwrap_or_default();
+        let trading = package
+            .as_deref()
+            .map(dtnext_rules::load_trading_constants)
+            .unwrap_or_default();
+        let clue = package
+            .as_deref()
+            .map(dtnext_rules::load_clue_constants)
+            .unwrap_or_default();
+        let furniture = Arc::new(
+            package
+                .as_deref()
+                .map(dtnext_rules::load_furniture_index)
+                .unwrap_or_default(),
+        );
+        let max_favor = package
+            .as_deref()
+            .map(dtnext_rules::load_max_favor)
+            .unwrap_or(dtnext_rules::DEFAULT_MAX_FAVOR);
+        let workshop_formulas = package
+            .as_deref()
+            .map(dtnext_rules::load_workshop_formulas)
+            .unwrap_or_default();
+        let workshop_bonus = package
+            .as_deref()
+            .map(dtnext_rules::load_workshop_bonus)
+            .unwrap_or_default();
+        let item_catalog = package
+            .as_deref()
+            .map(dtnext_rules::load_item_catalog)
+            .unwrap_or_default();
+        let char_names = package
+            .as_deref()
+            .map(dtnext_rules::load_char_names)
+            .unwrap_or_default();
+
+        Ok(Self {
+            package,
+            voucher,
+            shop,
+            template_shop,
+            crisis,
+            rune_archive,
+            gacha,
+            pay,
+            mail_seed,
+            recal_rune,
+            training_ground,
+            manufact_formulas,
+            manufact_input_capacity,
+            workshop_formulas,
+            workshop_bonus,
+            item_catalog,
+            char_names,
+            building_constants,
+            trading,
+            clue,
+            furniture,
+            max_favor,
+        })
+    }
+}
+
+/// 分片启动和运行参数，不携带规则数据或配置库连接。
+#[derive(Clone)]
+pub(super) struct ShardSettings {
+    pub(super) log_dir: Option<PathBuf>,
+    pub(super) pay_orders_path: Option<PathBuf>,
+    pub(super) mail_legacy_path: Option<PathBuf>,
+    pub(super) max_players: usize,
+    pub(super) snapshot_interval_ms: u64,
+    pub(super) shop_free_cash: bool,
+    pub(super) specialization_time_zero: bool,
+}
+
+impl From<ShardOptions> for ShardSettings {
+    fn from(options: ShardOptions) -> Self {
+        Self {
+            log_dir: options.log_dir,
+            pay_orders_path: options.pay_orders_path,
+            mail_legacy_path: options.mail_legacy_path,
+            max_players: options.max_players_per_shard.max(1),
+            snapshot_interval_ms: options.snapshot_interval_ms,
+            shop_free_cash: options.shop_free_cash,
+            specialization_time_zero: options.specialization_time_zero,
+        }
+    }
+}

@@ -10,7 +10,7 @@ impl ShardWorker {
         now: i64,
         request: &dtnext_contract::request::RuneStartBattleRequest,
     ) -> ShardResult {
-        let tables = self.rune_archive.clone();
+        let tables = self.resources.rune_archive.clone();
         let battle_id = training_battle_id(now, uid);
         self.commit_rune_archive(uid, now, |staged| {
             rune::battle_start(
@@ -50,7 +50,7 @@ impl ShardWorker {
         now: i64,
         data: Option<&str>,
     ) -> ShardResult {
-        let tables = self.rune_archive.clone();
+        let tables = self.resources.rune_archive.clone();
         self.commit_rune_archive(uid, now, |staged| {
             let out = rune::battle_finish(&mut staged.player, &tables, now, data)
                 .map_err(ShardError::from)?;
@@ -85,7 +85,7 @@ impl ShardWorker {
         action: impl FnOnce(&mut PlayerWorker) -> ShardResult,
     ) -> ShardResult {
         let prepared = self.player_mut(uid).map_err(anyhow_to_shard)?.player.fork();
-        let mut staged = PlayerWorker::new(prepared, self.package.clone());
+        let mut staged = PlayerWorker::new(prepared, self.resources.package.clone());
         let reply = action(&mut staged)?;
         let current = self
             .players

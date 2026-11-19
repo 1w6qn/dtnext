@@ -1,5 +1,6 @@
 //! 分片路由表、发送句柄与管理控制通道。
 
+use super::resources::{ShardResources, ShardSettings};
 use super::runtime::run_shard;
 use super::*;
 
@@ -161,199 +162,8 @@ impl ShardRouter {
         let shards = shards.max(1);
         // 启动前验证种子可加载，避免运行期才暴露坏存档。
         seed.load().context("validate player seed")?;
-        // 静态配置统一从配置库（data/config.redb）读取；外置 JSON 只是首次导入来源。
-        let config_store = options.config.clone();
-        let load_blobs = |prefix: &str| -> dtnext_rules::MemorySource {
-            let mut source = dtnext_rules::MemorySource::new();
-            let Some(store) = config_store.as_ref() else {
-                return source;
-            };
-            match store.config_keys(prefix) {
-                Ok(keys) => {
-                    for key in keys {
-                        match store.config_get(&key) {
-                            Ok(Some(bytes)) => {
-                                if let Some(name) = key.strip_prefix(prefix) {
-                                    source.insert(name.to_string(), bytes);
-                                }
-                            }
-                            Ok(None) => {}
-                            Err(err) => {
-                                tracing::warn!(key = %key, error = %err, "read config row failed")
-                            }
-                        }
-                    }
-                }
-                Err(err) => tracing::warn!(prefix, error = %err, "list config keys failed"),
-            }
-            source
-        };
-        let shop_source = load_blobs("shop/");
-        let depot_source = load_blobs("depot/");
-        // 凭证表只读，一次性加载后各分片共享（缺失/非法 -> 干员凭证池禁用，其余凭证照常）。
-        let voucher = match depot_source.blob("voucher.json") {
-            Some(bytes) => match dtnext_rules::VoucherTable::from_json(&bytes) {
-                Ok(table) => {
-                    tracing::info!(entries = table.len(), "voucher table loaded (config db)");
-                    Some(Arc::new(table))
-                }
-                Err(err) => {
-                    tracing::warn!(
-                        error = %err,
-                        "voucher table invalid; char voucher pools disabled"
-                    );
-                    None
-                }
-            },
-            None => None,
-        };
-        let shop = match dtnext_rules::ShopTables::from_source(&shop_source) {
-            Ok(tables) => {
-                tracing::info!(
-                    loaded = tables.loaded_lists(),
-                    "shop static tables loaded (config db)"
-                );
-                Some(Arc::new(tables))
-            }
-            Err(err) => {
-                tracing::warn!(
-                    error = %err,
-                    "shop static tables invalid; shop lists disabled"
-                );
-                None
-            }
-        };
-        let template_shop = match dtnext_rules::TemplateShopTables::from_source(&shop_source) {
-            Ok(tables) => {
-                tracing::info!(
-                    shops = tables.shop_count(),
-                    "template shop static table loaded (config db)"
-                );
-                Some(Arc::new(tables))
-            }
-            Err(err) => {
-                tracing::warn!(
-                    error = %err,
-                    "template shop static table missing; templateShop endpoints degraded"
-                );
-                None
-            }
-        };
-        let pay = match dtnext_rules::PayTables::from_source(&shop_source) {
-            Ok(tables) => {
-                tracing::info!(
-                    products = tables.product_count(),
-                    "pay product table loaded (config db)"
-                );
-                Some(Arc::new(tables))
-            }
-            Err(err) => {
-                tracing::warn!(
-                    error = %err,
-                    "pay product table missing; pay endpoints degraded"
-                );
-                None
-            }
-        };
-        let crisis = if config_store.is_some() {
-            let v1_source = load_blobs("crisis/");
-            let v2_source = load_blobs("crisisV2/");
-            let tables = dtnext_rules::CrisisTables::from_source(
-                &v1_source,
-                &v2_source,
-                &options.crisis_v1_season,
-                &options.crisis_v2_season,
-            );
-            tracing::info!(
-                v1_loaded = tables.v1_data().is_some(),
-                v2_loaded = tables.v2_info().is_some(),
-                v1_season = %tables.v1_season,
-                v2_season = %tables.v2_season,
-                "crisis static tables loaded (config db)"
-            );
-            Some(Arc::new(tables))
-        } else {
-            None
-        };
-        let rune_archive = Arc::new(dtnext_rules::rune::Tables::bundled(
-            options.rune_archive_day,
-        )?);
-        let gacha = match (options.package.as_deref(), config_store.as_ref()) {
-            (Some(package), Some(store)) => {
-                let detail = match store.config_get("gacha/gacha_detail_table.json") {
-                    Ok(Some(bytes)) => serde_json::from_slice::<serde_json::Value>(&bytes).ok(),
-                    Ok(None) => None,
-                    Err(err) => {
-                        tracing::warn!(error = %err, "read gacha detail row failed");
-                        None
-                    }
-                };
-                let tables = dtnext_rules::GachaTables::load_with_detail(package, detail.as_ref());
-                tracing::info!(
-                    pools = tables.pool_count(),
-                    details = tables.detail_count(),
-                    "gacha static tables loaded (config db)"
-                );
-                Some(Arc::new(tables))
-            }
-            _ => None,
-        };
-        let recal_rune = Arc::new(
-            options
-                .package
-                .as_deref()
-                .map(dtnext_rules::RecalRuneTables::load)
-                .unwrap_or_default(),
-        );
-        if recal_rune.season_count() > 0 {
-            tracing::info!(
-                seasons = recal_rune.season_count(),
-                "recalRune static tables loaded"
-            );
-        }
-        let training_ground = Arc::new(
-            options
-                .package
-                .as_deref()
-                .map(dtnext_rules::TrainingGroundTables::load)
-                .unwrap_or_default(),
-        );
-        if training_ground.stage_count() > 0 {
-            tracing::info!(
-                stages = training_ground.stage_count(),
-                reward = training_ground
-                    .reward()
-                    .map(|item| item.id.as_str())
-                    .unwrap_or(""),
-                "trainingGround static tables loaded"
-            );
-        }
-        let mail_seed =
-            match config_store
-                .as_ref()
-                .and_then(|store| match store.config_get("mail/seed.json") {
-                    Ok(bytes) => bytes,
-                    Err(err) => {
-                        tracing::warn!(error = %err, "read mail seed row failed");
-                        None
-                    }
-                }) {
-                Some(bytes) => match dtnext_mail::load_seed_bytes(&bytes) {
-                    Ok(seed) => {
-                        tracing::info!(
-                            templates = seed.len(),
-                            "mail seed templates loaded (config db)"
-                        );
-                        seed
-                    }
-                    Err(err) => {
-                        tracing::warn!(error = %err, "mail seed row invalid; no seed mail");
-                        Vec::new()
-                    }
-                },
-                None => Vec::new(),
-            };
-        let mail_legacy_path = options.mail_legacy_path.clone();
+        let resources = Arc::new(ShardResources::load(&options)?);
+        let settings = ShardSettings::from(options);
         let mut handles = Vec::with_capacity(shards);
         let mut controls = Vec::with_capacity(shards);
         let mut joins = Vec::with_capacity(shards);
@@ -363,52 +173,11 @@ impl ShardRouter {
             // 控制命令积压时只阻塞管理面，不给玩家热路径增加等待。
             let (ctx_tx, ctx_rx) = sync_channel::<ControlRequest>(32);
             let seed = seed.clone();
-            let log_dir = options.log_dir.clone();
-            let package = options.package.clone();
-            let voucher = voucher.clone();
-            let shop = shop.clone();
-            let template_shop = template_shop.clone();
-            let crisis = crisis.clone();
-            let rune_archive = rune_archive.clone();
-            let gacha = gacha.clone();
-            let pay = pay.clone();
-            let pay_orders_path = options.pay_orders_path.clone();
-            let mail_seed = mail_seed.clone();
-            let mail_legacy_path = mail_legacy_path.clone();
-            let recal_rune = recal_rune.clone();
-            let training_ground = training_ground.clone();
-            let shop_free_cash = options.shop_free_cash;
-            let max_players = options.max_players_per_shard.max(1);
-            let snapshot_interval_ms = options.snapshot_interval_ms;
-            let specialization_time_zero = options.specialization_time_zero;
+            let resources = Arc::clone(&resources);
+            let settings = settings.clone();
             let join = std::thread::Builder::new()
                 .name(format!("shard-{id}"))
-                .spawn(move || {
-                    run_shard(
-                        id,
-                        seed,
-                        rx,
-                        ctx_rx,
-                        log_dir,
-                        package,
-                        voucher,
-                        shop,
-                        template_shop,
-                        crisis,
-                        rune_archive,
-                        gacha,
-                        pay,
-                        pay_orders_path,
-                        mail_seed,
-                        mail_legacy_path,
-                        recal_rune,
-                        shop_free_cash,
-                        training_ground,
-                        max_players,
-                        snapshot_interval_ms,
-                        specialization_time_zero,
-                    )
-                })
+                .spawn(move || run_shard(id, seed, rx, ctx_rx, resources, settings))
                 .with_context(|| format!("spawn shard {id}"))?;
             handles.push(ShardHandle { id, tx });
             controls.push(ControlHandle { id, tx: ctx_tx });

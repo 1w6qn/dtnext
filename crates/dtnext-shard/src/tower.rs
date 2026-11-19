@@ -12,7 +12,7 @@ impl ShardWorker {
         is_hard: bool,
     ) -> ShardResult {
         let applied = {
-            let package = self.package.clone();
+            let package = self.resources.package.clone();
             let player = self.player_mut(uid).map_err(anyhow_to_shard)?;
             dtnext_rules::create_game(&mut player.player, package.as_deref(), tower, is_hard, now)
                 .map_err(ShardError::from)?
@@ -38,7 +38,7 @@ impl ShardWorker {
         god_card_id: &str,
     ) -> ShardResult {
         {
-            let package = self.package.clone();
+            let package = self.resources.package.clone();
             let player = self.player_mut(uid).map_err(anyhow_to_shard)?;
             dtnext_rules::init_god_card(&mut player.player, package.as_deref(), god_card_id)
                 .map_err(ShardError::from)?;
@@ -60,7 +60,7 @@ impl ShardWorker {
         tactical: &serde_json::Value,
     ) -> ShardResult {
         {
-            let package = self.package.clone();
+            let package = self.resources.package.clone();
             let player = self.player_mut(uid).map_err(anyhow_to_shard)?;
             dtnext_rules::init_game(&mut player.player, package.as_deref(), strategy, tactical)
                 .map_err(ShardError::from)?;
@@ -85,7 +85,7 @@ impl ShardWorker {
     ) -> ShardResult {
         let slots = tower_slots(slots);
         let applied = {
-            let package = self.package.clone();
+            let package = self.resources.package.clone();
             let player = self.player_mut(uid).map_err(anyhow_to_shard)?;
             dtnext_rules::init_card(&mut player.player, package.as_deref(), &slots)
                 .map_err(ShardError::from)?
@@ -131,7 +131,7 @@ impl ShardWorker {
     /// 模块 #18：/tower/battleFinish（WAL op=139；只记解密结论 + 种子）。
     pub(super) fn tower_battle_finish(&mut self, uid: &str, now: i64, data: &str) -> ShardResult {
         let seed = self.tower_seed_for(uid, now, "battleFinish");
-        let package = self.package.clone();
+        let package = self.resources.package.clone();
         let login_time = {
             let player = self.player_mut(uid).map_err(anyhow_to_shard)?;
             dtnext_rules::login_time_of(&mut player.player)
@@ -210,7 +210,7 @@ impl ShardWorker {
     ) -> ShardResult {
         let seed = self.tower_seed_for(uid, now, "recruit");
         {
-            let package = self.package.clone();
+            let package = self.resources.package.clone();
             let player = self.player_mut(uid).map_err(anyhow_to_shard)?;
             dtnext_rules::recruit(
                 &mut player.player,
@@ -242,7 +242,7 @@ impl ShardWorker {
         sub_god_card_id: &str,
     ) -> ShardResult {
         {
-            let package = self.package.clone();
+            let package = self.resources.package.clone();
             let player = self.player_mut(uid).map_err(anyhow_to_shard)?;
             dtnext_rules::choose_sub_god_card(
                 &mut player.player,
@@ -262,7 +262,7 @@ impl ShardWorker {
     /// 模块 #18：/tower/settleGame（WAL op=142；结算后清空对局）。
     pub(super) fn tower_settle_game(&mut self, uid: &str, now: i64) -> ShardResult {
         let outcome = {
-            let package = self.package.clone();
+            let package = self.resources.package.clone();
             let player = self.player_mut(uid).map_err(anyhow_to_shard)?;
             dtnext_rules::settle_game(&mut player.player, package.as_deref(), now)
                 .map_err(ShardError::from)?
@@ -288,7 +288,7 @@ impl ShardWorker {
         layers: &serde_json::Value,
     ) -> ShardResult {
         let items = {
-            let package = self.package.clone();
+            let package = self.resources.package.clone();
             let player = self.player_mut(uid).map_err(anyhow_to_shard)?;
             dtnext_rules::layer_reward(
                 &mut player.player,
@@ -325,7 +325,7 @@ impl ShardWorker {
         mission_ids: &[String],
     ) -> ShardResult {
         let items = {
-            let package = self.package.clone();
+            let package = self.resources.package.clone();
             let player = self.player_mut(uid).map_err(anyhow_to_shard)?;
             let wanted = if mission_ids.is_empty() {
                 None
@@ -363,7 +363,7 @@ impl ShardWorker {
         item_id: Option<&str>,
     ) -> ShardResult {
         let outcome = {
-            let package = self.package.clone();
+            let package = self.resources.package.clone();
             let player = self.player_mut(uid).map_err(anyhow_to_shard)?;
             dtnext_rules::sweep_game(
                 &mut player.player,

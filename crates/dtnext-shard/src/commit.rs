@@ -10,8 +10,8 @@ impl ShardWorker {
         before_publish: impl FnOnce(&mut Self, &mut PlayerState, T) -> ShardResult,
     ) -> ShardResult {
         let prepared = self.player_mut(uid).map_err(anyhow_to_shard)?.player.fork();
-        let mut staged = PlayerWorker::new(prepared, self.package.clone());
-        let result = action(&mut staged, self.package.as_deref())?;
+        let mut staged = PlayerWorker::new(prepared, self.resources.package.clone());
+        let result = action(&mut staged, self.resources.package.as_deref())?;
         let reply = before_publish(self, &mut staged.player, result)?;
         // 响应可能消费了既有待发 delta，即使业务值未变也要提交其发送边界。
         let player = self.players.get_mut(uid).expect("player was prepared");
