@@ -82,17 +82,28 @@ pub(super) fn tick_elapsed(
     clue: &ClueConstants,
     package: Option<&Package>,
     ts: i64,
+    enable_recycle: bool,
 ) -> Result<bool> {
-    if dtnext_rules::accrue::building_clock(player).is_some_and(|last| last >= ts)
-        || !player.contains(&["building"])
-    {
+    if !player.contains(&["building"]) {
         return Ok(false);
+    }
+    let clock = dtnext_rules::accrue::building_clock(player);
+    let activate = enable_recycle && package.is_some() && !dtnext_rules::recycle::enabled(player);
+    if !activate && clock.is_some_and(|last| last >= ts) {
+        return Ok(false);
+    }
+    let ts = ts.max(clock.unwrap_or(ts));
+    if activate {
+        dtnext_rules::recycle::enable(player, ts)?;
     }
     let favor_before = crate::building_report::assist_report_favor_snapshot(player);
     player.mark_partition_whole("building");
     dtnext_rules::accrue::advance_building(
         player, package, constants, formulas, trading, clue, ts,
     )?;
+    if activate && clock == Some(ts) {
+        dtnext_rules::recompute_char_scales_at(player, package, ts)?;
+    }
     let favor_after = crate::building_report::assist_report_favor_snapshot(player);
     crate::building_report::assist_report_record_favor(player, ts, &favor_before, &favor_after);
     refresh_events(player, formulas, trading, ts, true, package)?;
@@ -120,6 +131,15 @@ fn refresh_events(
             continue;
         };
         for slot_id in slot_keys {
+            if rtype == "RECYCLE" && elapsed && dtnext_rules::recycle::enabled(player) {
+                if let Some(next) = player
+                    .get_i64(&["building", "rooms", "RECYCLE", &slot_id, "completeWorkTime"])
+                    .filter(|next| *next > ts)
+                {
+                    future_cwts.push(next);
+                }
+                continue;
+            }
             if rtype == "MANUFACTURE" {
                 if let Some((next, did_change)) = tick_manufacture(player, formulas, &slot_id, ts)?
                 {

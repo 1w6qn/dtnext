@@ -75,6 +75,8 @@
 
 时钟启用后，技能按技能槽选取最高已解锁档，再匹配房间类型；否则旧 WAL 继续选取所有满足旧门槛的档位。办公室联络在 `accrue/hire.rs` 中消耗剩余工作量并填充刷新次数，速度和库存上限取 `HireData.Phases`；每次的基准工作量按参考的 12 小时，剩余量方向与官服导入样本的倒计时吻合。新标签刷新记录先推进时钟再消费记录的次数。
 
+回收站由 `recycle.rs` 推进，首次启用记录使用 `OP_BUILDING_ELAPSED_RECYCLE`，不追补启用前的生产时间。效能、材料投入时间、产出池与权重取当前 2.7.91 内容包；`curPoint`、`speed` 按客户端 `PlayerBuildingRecycle` 的 JSON 字段投影。提效小数剩余时长与抽取序号只存在 `dnExt`，抽样由稳定的玩家、房间、奖池与序号导出。池内 `TargetTags` 的过滤语义、额外池计数规则及提效软／硬上限口径未取得官服请求或存档对照；当前支持权重与累积阈值，不宣称完全对齐。房间分类与涣散规则参考 [PRTS 罗德岛基建 r440697](kb/index.md#progression)。
+
 集成战略保持 `dtnext-rules::rlv2` 的既有公开路径；场景选项与层推进见 `rlv2/choice.rs`，商店生成与交互见 `rlv2/shop.rs`，招募流程见 `rlv2/recruit.rs`，地图生成与局结算分别见 `rlv2_map.rs`、`rlv2_settle.rs`。
 
 ## 10. 资源面

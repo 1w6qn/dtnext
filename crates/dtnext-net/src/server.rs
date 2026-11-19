@@ -368,6 +368,42 @@ async fn handle_inner(
             .await;
             Ok(shard_reply(out, endpoint.status))
         }
+        Handler::SettleRecycleRoom => {
+            let Ok(req) = dtnext_contract::request::BuildingSettleRecycleRequest::parse(&body)
+            else {
+                return Ok(bad_request());
+            };
+            let now = clock.server_time_seconds();
+            let uid_for_shard = uid.clone();
+            let out = send_to_shard(&state, &uid, |reply| ShardRequest::SettleRecycleRoom {
+                uid: uid_for_shard,
+                now,
+                room_slot_ids: req.room_slot_id_list,
+                reply,
+            })
+            .await;
+            Ok(shard_reply(out, endpoint.status))
+        }
+        Handler::BoostRecycleRoom => {
+            let Ok(req) = dtnext_contract::request::BuildingBoostRecycleRequest::parse(&body)
+            else {
+                return Ok(bad_request());
+            };
+            let Some(costs) = dtnext_shard::parse_recycle_cost_items(&req.cost_item_list) else {
+                return Ok(bad_request());
+            };
+            let now = clock.server_time_seconds();
+            let uid_for_shard = uid.clone();
+            let out = send_to_shard(&state, &uid, |reply| ShardRequest::BoostRecycleRoom {
+                uid: uid_for_shard,
+                now,
+                room_slot_id: req.room_slot_id,
+                costs,
+                reply,
+            })
+            .await;
+            Ok(shard_reply(out, endpoint.status))
+        }
         Handler::BuildRoom => {
             let Some(req) = dtnext_contract::request::BuildingBuildRoomRequest::parse(&body).ok()
             else {

@@ -501,9 +501,9 @@ pub(crate) fn training_mood_cost(
         return 0.0;
     }
     let Some(target) = training_target(state, package, slot, members) else {
-        return 0.0;
+        return 1.0;
     };
-    buffs
+    1.0 + buffs
         .iter()
         .filter_map(|buff| {
             let desc = &buff.description;
@@ -522,7 +522,7 @@ pub(crate) fn training_mood_cost(
             }
             crate::mood::parse_mood_cost_points(desc)
         })
-        .sum()
+        .sum::<f64>()
 }
 
 fn sub_profession_name(package: &Package, sub_profession_id: &str) -> Option<String> {

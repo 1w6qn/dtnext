@@ -1036,6 +1036,82 @@
       }
     },
     {
+      "service": "building/settleRecycleRoom",
+      "path": "/building/settleRecycleRoom",
+      "method": "POST",
+      "request": "BuildingSettleRecycleRequest",
+      "response": "BuildingSettleRecycleResponse",
+      "envelope": "delta",
+      "priority": 1,
+      "status": 200,
+      "state": "implemented",
+      "source": "client-observed",
+      "handler": "settle-recycle-room",
+      "auth": true,
+      "body": {
+        "mode": "strict-object",
+        "fields": [
+          {
+            "name": "room_slot_id_list",
+            "wire": ["roomSlotIdList"],
+            "ty": "string-list",
+            "required": true
+          }
+        ]
+      },
+      "response_layout": {
+        "fields": [
+          {
+            "name": "rewards",
+            "kind": "json"
+          },
+          {
+            "name": "playerDataDelta",
+            "kind": "delta"
+          }
+        ]
+      }
+    },
+    {
+      "service": "building/boostRecycleRoom",
+      "path": "/building/boostRecycleRoom",
+      "method": "POST",
+      "request": "BuildingBoostRecycleRequest",
+      "response": "BuildingBoostRecycleResponse",
+      "envelope": "delta",
+      "priority": 1,
+      "status": 200,
+      "state": "implemented",
+      "source": "client-observed",
+      "handler": "boost-recycle-room",
+      "auth": true,
+      "body": {
+        "mode": "strict-object",
+        "fields": [
+          {
+            "name": "room_slot_id",
+            "wire": ["roomSlotId"],
+            "ty": "string",
+            "required": true
+          },
+          {
+            "name": "cost_item_list",
+            "wire": ["costItemList"],
+            "ty": "json",
+            "required": true
+          }
+        ]
+      },
+      "response_layout": {
+        "fields": [
+          {
+            "name": "playerDataDelta",
+            "kind": "delta"
+          }
+        ]
+      }
+    },
+    {
       "service": "building/sync",
       "path": "/building/sync",
       "method": "POST",

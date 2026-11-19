@@ -3,9 +3,25 @@
 //! 该模块定义网络层可构造的命令形状；请求处理和状态提交仍由分片运行时负责。
 
 use super::*;
+use dtnext_rules::grant::RewardBundle;
 
 mod rlv2;
 pub use rlv2::Rlv2Command;
+
+/// 解码 RECYCLE 加速的 ItemBundle 列表；任一条目畸形时拒绝整批。
+pub fn parse_recycle_cost_items(value: &serde_json::Value) -> Option<Vec<RewardBundle>> {
+    value
+        .as_array()?
+        .iter()
+        .map(|item| {
+            Some(RewardBundle::new(
+                item.get("id")?.as_str()?,
+                item.get("count")?.as_i64()?,
+                item.get("type")?.as_str()?,
+            ))
+        })
+        .collect()
+}
 
 /// 邮件附件入账条目（reactor → shard；与 rules::RewardBundle 同形）。
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -46,6 +62,19 @@ pub enum ShardRequest {
         now: i64,
         room_slot_ids: Vec<String>,
         supplement: i64,
+        reply: oneshot::Sender<ShardResult>,
+    },
+    SettleRecycleRoom {
+        uid: String,
+        now: i64,
+        room_slot_ids: Vec<String>,
+        reply: oneshot::Sender<ShardResult>,
+    },
+    BoostRecycleRoom {
+        uid: String,
+        now: i64,
+        room_slot_id: String,
+        costs: Vec<RewardBundle>,
         reply: oneshot::Sender<ShardResult>,
     },
     /// 模块 #2：房间交互（干员派驻/换班；WAL op=5）。
@@ -1906,6 +1935,8 @@ impl ShardRequest {
             | Self::BuildingSync { uid, ts: now, .. }
             | Self::EditNameCard { uid, now, .. }
             | Self::SettleManufacture { uid, now, .. }
+            | Self::SettleRecycleRoom { uid, now, .. }
+            | Self::BoostRecycleRoom { uid, now, .. }
             | Self::AssignChar { uid, now, .. }
             | Self::BatchChangeWorkChar { uid, now, .. }
             | Self::BatchRestChar { uid, now, .. }

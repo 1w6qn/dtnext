@@ -1371,3 +1371,9 @@ pub const OP_MAINLINE_CLUE: u16 = 278;
 pub const OP_PIN_SPECIAL_OPERATOR: u16 = 279;
 /// 基建按技能边界分段推进，业务时间取记录 ts；旧 OP_BUILDING_SYNC 保留旧结算顺序。
 pub const OP_BUILDING_ELAPSED: u16 = 280;
+/// 新版基建时钟首次启用回收站结算；旧记录不改变这个启用点。
+pub const OP_BUILDING_ELAPSED_RECYCLE: u16 = 281;
+/// /building/settleRecycleRoom（payload: {roomSlotIdList}）。
+pub const OP_SETTLE_RECYCLE_ROOM: u16 = 282;
+/// /building/boostRecycleRoom（payload: {roomSlotId,costItemList}）。
+pub const OP_BOOST_RECYCLE_ROOM: u16 = 283;

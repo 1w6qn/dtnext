@@ -14,6 +14,36 @@ use dtnext_rules::{ClueConstants, FurnitureIndex, ManufactFormula, RuleError, Tr
 use std::collections::HashMap;
 
 impl PlayerWorker {
+    pub(crate) fn settle_recycle_room_response(
+        &mut self,
+        package: &Package,
+        now: i64,
+        room_slot_ids: &[String],
+    ) -> ShardResult {
+        let rewards = dtnext_rules::recycle::settle(&mut self.player, package, now, room_slot_ids)?;
+        let rewards = Self::granted_items_json(&rewards)?;
+        let part = self.take_delta_part();
+        Ok(ShardReply {
+            bytes: Bytes::from(response::settle_recycle_room_body(&rewards, part.as_bytes())),
+            gzip: false,
+        })
+    }
+
+    pub(crate) fn boost_recycle_room_response(
+        &mut self,
+        package: &Package,
+        now: i64,
+        room_slot_id: &str,
+        costs: &[dtnext_rules::grant::RewardBundle],
+    ) -> ShardResult {
+        dtnext_rules::recycle::boost(&mut self.player, package, now, room_slot_id, costs)?;
+        let part = self.take_delta_part();
+        Ok(ShardReply {
+            bytes: Bytes::from(response::boost_recycle_room_body(part.as_bytes())),
+            gzip: false,
+        })
+    }
+
     /// 模块 #2：/building/settleManufacture —— 结算制造站产出，响应 {supplement, playerDataDelta}。
     ///
     /// supplement 对齐参考实现：值为结算的房间数（前端用它判断是否有房间被处理）。
