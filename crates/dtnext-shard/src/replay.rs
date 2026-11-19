@@ -7,6 +7,7 @@ use crate::building_report::{
     advance_delivery_missions, assist_report_add_manufacture, assist_report_add_trading,
     assist_report_favor_snapshot, assist_report_gold, assist_report_record_favor,
 };
+use crate::tower::tower_slots;
 
 /// 重放一条模组操作（op 77/78/79）：payload {charInstId, templateId?, equipId, targetLevel?}。
 fn replay_equipment(

@@ -22,7 +22,7 @@
 | --- | --- |
 | 启动与配置 | `dtnext-bin` 组合各层，`dtnext-core` 提供配置、时钟和公共响应 |
 | 网络 | `dtnext-net` 使用 Tokio/HTTP 接入；`server.rs` 处理公共前置流程，社交与商店分发分别见 `social_routes.rs`、`shop_routes.rs` |
-| 分片 | `dtnext-shard` 按 uid 路由，每分片 OS 线程独占本片玩家状态；`request.rs` 定义玩家命令，`router.rs` 管理路由句柄和控制通道，`runtime.rs` 运行分片循环，`rlv2.rs` 适配集成战略请求，`building_report.rs` 维护副手报告日聚合 |
+| 分片 | `dtnext-shard` 按 uid 路由，每分片 OS 线程独占本片玩家状态；`request.rs` 定义玩家命令，`router.rs` 管理路由句柄和控制通道，`runtime.rs` 运行分片循环；`rlv2.rs`、`tower.rs` 分别处理集成战略与保全派驻，`building_report.rs` 聚合副手日报，`mail.rs` 管理邮箱行及领取事务 |
 | 规则 | `dtnext-rules` 处理业务状态变更，业务时间由调用方传入 |
 | 状态与落库 | `dtnext-state` 管理分区、脏位和投影，`dtnext-store` 封装 redb |
 | 共享数据 | `dtnext-data` 读取内容包，`dtnext-contract` 提供生成的契约 |
@@ -60,6 +60,7 @@
 - 快照先落分区及持久化检查点，再回收已覆盖 WAL；恢复结合快照序号、玩家基线和日志尾部惰性重放。
 - `snapshot.bin`、`cold.log` 是旧格式迁移入口，保留它们不代表新路径仍写这些格式。
 - WAL 常规追加是 `flush`，不是每请求 `fsync`。请求成功不等同断电不丢；`append` 与 `append_checked` 的失败处理也不同。
+- 邮件领取不靠两次写入或 WAL 补偿：`mail.rs` 的 `mail_commit` 在同一 redb 事务保存玩家分区、恢复序号和邮箱行，成功后才发布候选状态。独立发放附件仍走 `OP_GRANT_MAIL_ITEMS`。
 
 入口：`dtnext-shard/src/lib.rs` 的 `ShardStore`、`snapshot`、`materialize`，`dtnext-shard/src/replay.rs` 的只读 `Context` 与 WAL 解释器，以及 `dtnext-shard/src/persist.rs` 和 `dtnext-store/src/lib.rs`。恢复要求同一规则语义、可用的数据版本及已记录的时间／随机输入。
 
