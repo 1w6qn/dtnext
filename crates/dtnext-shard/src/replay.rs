@@ -3868,19 +3868,31 @@ impl<'a> Context<'a> {
                     .get("solution")
                     .cloned()
                     .unwrap_or(serde_json::Value::Null);
-                let change =
-                    if payload.get("version").and_then(serde_json::Value::as_i64) == Some(2) {
+                let version = payload.get("version").and_then(serde_json::Value::as_i64);
+                let result = if version == Some(3) {
+                    dtnext_rules::diy::change_diy_solution_at(
+                        state,
+                        furniture,
+                        room_slot_id,
+                        &solution,
+                        package.map(|value| &**value),
+                        record.ts,
+                    )
+                } else {
+                    let change = if version == Some(2) {
                         dtnext_rules::diy::change_diy_solution
                     } else {
                         dtnext_rules::diy::change_diy_solution_legacy
                     };
-                if let Err(err) = change(
-                    state,
-                    furniture,
-                    room_slot_id,
-                    &solution,
-                    package.map(|value| &**value),
-                ) {
+                    change(
+                        state,
+                        furniture,
+                        room_slot_id,
+                        &solution,
+                        package.map(|value| &**value),
+                    )
+                };
+                if let Err(err) = result {
                     tracing::warn!(
                         seq = record.seq,
                         uid = %record.uid,

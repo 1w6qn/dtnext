@@ -91,6 +91,37 @@ pub fn change_diy_solution(
     Ok(out)
 }
 
+/// 先按旧宿舍氛围结算，再应用新方案并刷新受氛围影响的基建投影。
+pub fn change_diy_solution_at(
+    state: &mut PlayerState,
+    furniture: &FurnitureIndex,
+    room_slot_id: &str,
+    solution: &serde_json::Value,
+    package: Option<&dtnext_data::Package>,
+    now: i64,
+) -> Result<ChangeDiyOutcome> {
+    let room_type = state.get_str(&["building", "roomSlots", room_slot_id, "roomId"]);
+    let changes_comfort = room_type.as_deref() == Some("DORMITORY")
+        && room_slot_id != "slot_36"
+        && state
+            .get_i64(&["building", "rooms", "DORMITORY", room_slot_id, "comfort"])
+            .unwrap_or(0)
+            != furniture.solution_comfort(solution);
+    let Some(package) = package.filter(|_| changes_comfort) else {
+        return change_diy_solution(state, furniture, room_slot_id, solution, package);
+    };
+    Ok(crate::construction::apply_timed_change(
+        state,
+        Some(package),
+        now,
+        |candidate| {
+            change_diy_solution(candidate, furniture, room_slot_id, solution, Some(package))
+                .map_err(|error| crate::RuleError::internal(error.to_string()))
+        },
+        |outcome| outcome.applied,
+    )?)
+}
+
 fn solution_counts(solution: &serde_json::Value) -> Option<std::collections::BTreeMap<String, i64>> {
     let raw = solution.as_object()?;
     let mut counts = std::collections::BTreeMap::new();

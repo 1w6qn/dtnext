@@ -1395,17 +1395,18 @@ impl PlayerWorker {
     /// 模块 #2：/building/changeDiySolution。
     pub(crate) fn change_diy_solution_response(
         &mut self,
+        now: i64,
         room_slot_id: &str,
         solution: &serde_json::Value,
         furniture: &FurnitureIndex,
-        package: Option<&Package>,
     ) -> ShardResult {
-        let outcome = dtnext_rules::change_diy_solution(
+        let outcome = dtnext_rules::diy::change_diy_solution_at(
             &mut self.player,
             furniture,
             room_slot_id,
             solution,
-            package,
+            self.package.as_deref(),
+            now,
         )
         .map_err(anyhow_to_shard)?;
         tracing::info!(
