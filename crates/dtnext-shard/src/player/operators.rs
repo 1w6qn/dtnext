@@ -5,6 +5,7 @@ use crate::{ShardError, ShardReply, ShardResult};
 use bytes::Bytes;
 use dtnext_contract::response;
 use dtnext_data::Package;
+use dtnext_rules::char_growth::with_building_growth;
 
 impl PlayerWorker {
     /// 模块 #5：/charBuild/setDefaultSkill 的规则处理（默认技能 / -1 清空）。
@@ -218,11 +219,14 @@ impl PlayerWorker {
     /// 模块 #6：/charBuild/upgradeChar 的规则处理。
     pub(crate) fn upgrade_char_response(
         &mut self,
+        now: i64,
         char_inst_id: i64,
         exp_mats: &[(String, i64)],
         package: Option<&Package>,
     ) -> ShardResult {
-        let outcome = dtnext_rules::upgrade_char(&mut self.player, package, char_inst_id, exp_mats)
+        let outcome = with_building_growth(&mut self.player, package, char_inst_id, now, |state| {
+            dtnext_rules::upgrade_char(state, package, char_inst_id, exp_mats)
+        })
             .map_err(ShardError::from)?;
         tracing::info!(
             char_inst_id,
@@ -240,13 +244,15 @@ impl PlayerWorker {
     /// 模块 #6：/charBuild/evolveChar 的规则处理。
     pub(crate) fn evolve_char_response(
         &mut self,
+        now: i64,
         char_inst_id: i64,
         dest_evolve_phase: i64,
         package: Option<&Package>,
     ) -> ShardResult {
-        let outcome =
-            dtnext_rules::evolve_char(&mut self.player, package, char_inst_id, dest_evolve_phase)
-                .map_err(ShardError::from)?;
+        let outcome = with_building_growth(&mut self.player, package, char_inst_id, now, |state| {
+            dtnext_rules::evolve_char(state, package, char_inst_id, dest_evolve_phase)
+        })
+        .map_err(ShardError::from)?;
         tracing::info!(
             char_inst_id,
             dest_evolve_phase,
@@ -269,14 +275,9 @@ impl PlayerWorker {
         now: i64,
         package: Option<&Package>,
     ) -> ShardResult {
-        let outcome = dtnext_rules::evolve_char_use_item(
-            &mut self.player,
-            package,
-            char_inst_id,
-            item_id,
-            Some(inst_id),
-            now,
-        )
+        let outcome = with_building_growth(&mut self.player, package, char_inst_id, now, |state| {
+            dtnext_rules::evolve_char_use_item(state, package, char_inst_id, item_id, Some(inst_id), now)
+        })
         .map_err(ShardError::from)?;
         tracing::info!(char_inst_id, item = %item_id, changed = outcome.changed, "evolveCharUseItem");
         let part = self.take_delta_part();
@@ -295,14 +296,9 @@ impl PlayerWorker {
         now: i64,
         package: Option<&Package>,
     ) -> ShardResult {
-        let outcome = dtnext_rules::upgrade_char_level_max_use_item(
-            &mut self.player,
-            package,
-            char_inst_id,
-            item_id,
-            Some(inst_id),
-            now,
-        )
+        let outcome = with_building_growth(&mut self.player, package, char_inst_id, now, |state| {
+            dtnext_rules::upgrade_char_level_max_use_item(state, package, char_inst_id, item_id, Some(inst_id), now)
+        })
         .map_err(ShardError::from)?;
         tracing::info!(char_inst_id, item = %item_id, changed = outcome.changed, "upgradeCharLevelMaxUseItem");
         let part = self.take_delta_part();
