@@ -394,6 +394,46 @@ fn named_roommate_speed(description: &str) -> Option<(&str, &str, f64)> {
     Some((base, name, percent_values(extra).into_iter().next()?))
 }
 
+/// 会客室速度中的具名控制中枢条件（当前包为「若 X 进驻控制中枢」）。
+fn named_control_room_condition(description: &str) -> Option<&str> {
+    let tagged = description.split_once("若")?.1.strip_prefix("<@cc.kw>")?;
+    let (name, suffix) = tagged.split_once("</>")?;
+    suffix
+        .trim_start()
+        .starts_with("进驻控制中枢")
+        .then_some(name)
+}
+
+/// 读取指定房间已进驻干员的 charId。
+fn room_char_ids(state: &mut PlayerState, room_type: &str) -> Vec<String> {
+    let Some(slots) = state.object_keys(&["building", "roomSlots"]) else {
+        return Vec::new();
+    };
+    let mut char_ids = Vec::new();
+    for slot_id in slots {
+        if state
+            .get_str(&["building", "roomSlots", slot_id.as_str(), "roomId"])
+            .as_deref()
+            != Some(room_type)
+        {
+            continue;
+        }
+        let insts = state
+            .get(&["building", "roomSlots", slot_id.as_str(), "charInstIds"])
+            .and_then(|value| value.as_array().cloned())
+            .unwrap_or_default();
+        for inst in insts.iter().filter_map(Value::as_i64).filter(|id| *id > 0) {
+            let key = inst.to_string();
+            if let Some(char_id) = state.get_str(&["troop", "chars", key.as_str(), "charId"]) {
+                char_ids.push(char_id);
+            }
+        }
+    }
+    char_ids.sort_unstable();
+    char_ids.dedup();
+    char_ids
+}
+
 /// 会客室后勤技能的线索搜集速度加成（同族取最高后求和）。
 ///
 /// - meet_spd&exchange 族：仅在「处于线索交流」（交流板有线索）时生效；
@@ -402,10 +442,11 @@ fn named_roommate_speed(description: &str) -> Option<(&str, &str, f64)> {
 /// - elapsed 接管后，「当与 X 一起工作时额外提升」仅按同房在岗干员叠加。
 fn skill_speed_bonus(
     buffs: &[crate::mood::ActiveBuff],
-    members: i64,
+    condition_members: i64,
     in_exchange: bool,
     extra_recruit_slots: i64,
     warmup: Option<i64>,
+    control_condition_active: bool,
     mut has_working_roommate: impl FnMut(&str) -> bool,
 ) -> f64 {
     let mut best: std::collections::BTreeMap<&str, f64> = std::collections::BTreeMap::new();
@@ -417,10 +458,18 @@ fn skill_speed_bonus(
         if buff.buff_id.contains("exchange") && !in_exchange {
             continue;
         }
-        if description.contains("只有自身处于工作状态") && members != 1 {
+        // 条件只门控明示的速度效果；同一描述里的线索概率不在此处求值。
+        if buff.buff_id.starts_with("meet_spd_notOwned_P")
+            && warmup.is_some()
+            && !control_condition_active
+        {
             continue;
         }
-        if description.contains("与其他干员进驻会客室一起工作时") && members < 2 {
+        if description.contains("只有自身处于工作状态") && condition_members != 1 {
+            continue;
+        }
+        if description.contains("与其他干员进驻会客室一起工作时") && condition_members < 2
+        {
             continue;
         }
         // 无 marker 时仍解析原文，保留历史 WAL 的原有取值（包括纯条件档）。
@@ -442,7 +491,8 @@ fn skill_speed_bonus(
                 percent_values(&base[anchor..]).into_iter().next()
             }
         });
-        let ramped = warmup.filter(|_| buff.buff_id.starts_with("meet_spd_hast"))
+        let ramped = warmup
+            .filter(|_| buff.buff_id.starts_with("meet_spd_hast"))
             .and_then(|seconds| crate::room_speed::ramp_speed_value(description, seconds));
         let mut value = match (ramped.or(value), named) {
             (Some(base), _) => base,
@@ -755,13 +805,34 @@ fn meeting_speed_at(
     // 仅在具名技能需要比对同伴时建索引，同一次速度计算内复用。
     let mut names = None;
     let in_exchange = match clock {
-        Some(cursor) => room["infoShare"]["ts"].as_i64().is_some_and(|deadline| deadline > cursor),
-        None => room.get("board").and_then(Value::as_object).is_some_and(|board| !board.is_empty()),
+        Some(cursor) => room["infoShare"]["ts"]
+            .as_i64()
+            .is_some_and(|deadline| deadline > cursor),
+        None => room
+            .get("board")
+            .and_then(Value::as_object)
+            .is_some_and(|board| !board.is_empty()),
     };
     let mut deficit = 0.0;
     let mut skill_bonus = 0.0;
     let extra_recruit_slots = crate::resource_points::extra_recruit_slots_from_state(state);
     let count = members.len() as i64;
+    let working_count = members
+        .iter()
+        .filter(|inst| {
+            state
+                .get_f64(&["building", "chars", &inst.to_string(), "ap"])
+                .unwrap_or(1.0)
+                > 0.0
+        })
+        .count() as i64;
+    // 未写入 elapsed 游标的旧 WAL 沿用原按槽位人数判定。
+    let condition_members = if elapsed_clock_active {
+        working_count
+    } else {
+        count
+    };
+    let control_char_ids = room_char_ids(state, "CONTROL");
     for &inst in &members {
         let key = inst.to_string();
         let Some(char_id) = state.get_str(&["troop", "chars", key.as_str(), "charId"]) else {
@@ -787,12 +858,34 @@ fn meeting_speed_at(
             dispersed,
             elapsed_clock_active,
         );
+        let control_condition_active = buffs
+            .iter()
+            .filter(|buff| buff.buff_id.starts_with("meet_spd_notOwned_P"))
+            .all(|buff| {
+                let Some(name) = named_control_room_condition(&buff.description) else {
+                    return false;
+                };
+                let Some(char_id) = names
+                    .get_or_insert_with(|| load_char_names(package))
+                    .id_by_name(name)
+                else {
+                    return false;
+                };
+                control_char_ids
+                    .iter()
+                    .any(|stationed| stationed == char_id)
+            });
         skill_bonus += skill_speed_bonus(
             &buffs,
-            count,
+            condition_members,
             in_exchange,
             extra_recruit_slots,
-            elapsed_clock_active.then(|| state.get_i64(&["building", "chars", &key, "warmupSec"]).unwrap_or(0)),
+            elapsed_clock_active.then(|| {
+                state
+                    .get_i64(&["building", "chars", &key, "warmupSec"])
+                    .unwrap_or(0)
+            }),
+            control_condition_active,
             |name| {
                 if count < 2
                     || state
@@ -1075,8 +1168,7 @@ pub fn send_clue_auto(
 
 /// 可赠送的库存线索：必须尚未过期、未上板，且有可定位的真实 id。
 fn giftable_clue(clue: &Value, now: i64) -> bool {
-    clue
-        .get("id")
+    clue.get("id")
         .and_then(Value::as_str)
         .map(|id| !id.is_empty())
         .unwrap_or(false)
@@ -1098,11 +1190,7 @@ fn clue_uid(value: &Value) -> Option<String> {
 }
 
 /// 校验跨玩家投递对象；不以库存数量或裸 clue id 推测接收上限／全局唯一性。
-fn validate_clue_gift(
-    constants: &ClueConstants,
-    gift: &Value,
-    now: i64,
-) -> Result<(), RuleError> {
+fn validate_clue_gift(constants: &ClueConstants, gift: &Value, now: i64) -> Result<(), RuleError> {
     if !gift.is_object() || !giftable_clue(gift, now) {
         return Err(RuleError::bad_request("线索不存在、已过期或正在使用"));
     }
@@ -1185,8 +1273,7 @@ pub fn prepare_clue_gift(
         .and_then(Value::as_array)
         .cloned()
         .ok_or_else(|| RuleError::bad_request("自有线索库存不存在"))?;
-    let index = find_clue(&own, clue_id)
-        .ok_or_else(|| RuleError::bad_request("自有线索不存在"))?;
+    let index = find_clue(&own, clue_id).ok_or_else(|| RuleError::bad_request("自有线索不存在"))?;
     validate_clue_gift(constants, &own[index], now)?;
     let mut gift = own.remove(index);
     gift["ts"] = json!(now.saturating_add(constants.expiry_seconds()));
@@ -1598,13 +1685,18 @@ pub fn get_meetingroom_reward(state: &mut PlayerState) -> Result<MeetingRewardOu
     room["socialReward"] = json!({ "daily": 0, "search": 0 });
     // 新分享的发起者奖励由 shareReward 独立结算；领取普通产出信用不能清掉其到期红点。
     // 无本服会话标记的旧状态保留原语义，确保历史 OP_CLUE 重放一致。
-    let managed_share = room.get("infoShare").and_then(|value| value.get("ts"))
-        .and_then(Value::as_i64)
-        .is_some_and(|deadline| ext_get_i64(state, &["meetingBoard", "infoShare", "deadline"]) == Some(deadline));
-    if !managed_share && room
+    let managed_share = room
         .get("infoShare")
-        .map(|v| v.is_object())
-        .unwrap_or(false)
+        .and_then(|value| value.get("ts"))
+        .and_then(Value::as_i64)
+        .is_some_and(|deadline| {
+            ext_get_i64(state, &["meetingBoard", "infoShare", "deadline"]) == Some(deadline)
+        });
+    if !managed_share
+        && room
+            .get("infoShare")
+            .map(|v| v.is_object())
+            .unwrap_or(false)
     {
         room["infoShare"]["reward"] = json!(0);
     }

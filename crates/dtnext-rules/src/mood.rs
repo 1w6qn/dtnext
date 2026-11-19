@@ -20,6 +20,8 @@
 //!   global.apCost（各持有者最大）、apCost.<instId>（各持有者叠加）、其他设施 apCost、
 //!   dormitory.recover；派系条件按描述里的 `<$cc.g.sp>`/`<$cc.g.X>`/`<$cc.tag.X>`/
 //!   `<$cc.nation.X>` 对照 character_table.Characters 计数。真实存档复现 25/75/10/5。
+//!   启用 building_clock 后，控制室 `changeScale` 使用已计算的全员恢复 + 个人技能消耗/恢复，
+//!   其他设施应用各自 control apCost；投影里的 per-inst 展示汇总不再重复计入实际速率。
 //! - 中枢生产系数（control_prod/tra/meeting/hire/train 前缀）投影到
 //!   `rooms.CONTROL[slotId].buff` 的 `manufacture.speed` / `trading.speed` /
 //!   `meeting.speedUp` / `training.speed`（小数比例，如 +7% → 0.07；与房间 buff.speed 同口径），
@@ -559,7 +561,8 @@ impl DormTeamRate {
             .iter()
             .filter(|rate| {
                 (rate.laios && laios)
-                    || name.is_some_and(|name| rate.named_members.iter().any(|member| member == name))
+                    || name
+                        .is_some_and(|name| rate.named_members.iter().any(|member| member == name))
             })
             .map(|rate| rate.boosted)
             .reduce(f64::max)
@@ -1174,6 +1177,53 @@ pub fn recompute_char_scales_at(
         );
     }
 
+    // 时钟接管后，同一份中枢投影也用于计算实际心情速率。
+    let mut occupancy = RoomOccupancy::default();
+    for (_, info) in slots.iter() {
+        let chars = info
+            .members
+            .iter()
+            .filter_map(|inst| char_ids.get(inst).cloned())
+            .collect::<Vec<_>>();
+        if !chars.is_empty() {
+            occupancy.slots.push((info.room_type.clone(), chars));
+        }
+    }
+    let control_members: Vec<(i64, String)> = slots
+        .iter()
+        .filter(|(_, info)| info.room_type == "CONTROL")
+        .flat_map(|(_, info)| info.members.iter())
+        .filter_map(|inst| char_ids.get(inst).map(|char_id| (*inst, char_id.clone())))
+        .collect();
+    let control_room_members: Vec<(String, Vec<i64>)> = slots
+        .iter()
+        .map(|(_, info)| (info.room_type.clone(), info.members.clone()))
+        .collect();
+    let has_amiya = control_members.iter().any(|(_, id)| id == "char_002_amiya");
+    let has_reset_partner = control_members
+        .iter()
+        .any(|(_, id)| id == "char_4182_oblvns");
+    let control_projection = slots
+        .iter()
+        .find(|(_, info)| info.room_type == "CONTROL")
+        .map(|(control_slot, _)| {
+            (
+                control_slot.as_str(),
+                control_projection_from_active(
+                    &control_members,
+                    &active,
+                    package,
+                    dorm_global,
+                    &occupancy,
+                    &resource_pool,
+                    highest_per_slot,
+                ),
+            )
+        });
+    if let Some((control_slot, projection)) = &control_projection {
+        write_control_projection(state, control_slot, projection)?;
+    }
+
     let Some(char_keys) = state.object_keys(&["building", "chars"]) else {
         return Ok(MoodOutcome::default());
     };
@@ -1189,6 +1239,111 @@ pub fn recompute_char_scales_at(
             Some(index) => {
                 let (slot_id, info) = &slots[*index];
                 match info.room_type.as_str() {
+                    "CONTROL" if highest_per_slot => {
+                        let global = control_projection
+                            .as_ref()
+                            .map(|(_, projection)| projection.global_ap_cost)
+                            .unwrap_or(0);
+                        let mut personal = active.get(&inst).map_or(0, |buffs| {
+                            let eligible: Vec<ActiveBuff> = buffs
+                                .iter()
+                                .filter(|buff| {
+                                    (!buff.buff_id.starts_with("control_mp_cost&bd3")
+                                        || resource_pool.get("bd_mujica").copied().unwrap_or(0)
+                                            >= 40)
+                                        && !buff.buff_id.starts_with("control_mp_aegir1")
+                                        && !buff.buff_id.starts_with("control_clue_cost")
+                                        && !buff.buff_id.starts_with("control_mp&meet_spd")
+                                        && (!buff.buff_id.starts_with("control_meeting&mp_cost")
+                                            || control_members.iter().any(|(other, id)| {
+                                                *other != inst
+                                                    && char_in_faction(
+                                                        package,
+                                                        id,
+                                                        FactionKind::Group,
+                                                        "sargon",
+                                                    )
+                                            }))
+                                })
+                                .cloned()
+                                .collect();
+                            -points_to_scale(skill_mood_cost(&eligible))
+                        });
+                        if let Some(rate) = control_aegir_personal_rate(
+                            state,
+                            package,
+                            &control_room_members,
+                            &char_ids,
+                            inst,
+                            &active,
+                        ) {
+                            personal += points_to_scale(rate);
+                        }
+                        let is_sui = char_ids.get(&inst).is_some_and(|id| {
+                            char_in_faction(package, id, FactionKind::Group, "sui")
+                        });
+                        let facility_reset = is_sui
+                            && control_members.iter().any(|(holder, _)| {
+                                active.get(holder).is_some_and(|buffs| {
+                                    buffs.iter().any(|buff| {
+                                        buff.buff_id.starts_with("control_facCostReset")
+                                    })
+                                })
+                            });
+                        if facility_reset && personal < 0 {
+                            personal = 0;
+                        }
+                        if has_amiya {
+                            let double = control_members
+                                .iter()
+                                .filter_map(|(holder, _)| {
+                                    active
+                                        .get(holder)
+                                        .into_iter()
+                                        .flatten()
+                                        .filter(|buff| {
+                                            buff.buff_id.starts_with("control_mp_cost_double")
+                                        })
+                                        .filter_map(|buff| {
+                                            parse_vup_values(&buff.description).first().copied()
+                                        })
+                                        .max_by(f64::total_cmp)
+                                })
+                                .max_by(f64::total_cmp);
+                            let is_double_target =
+                                char_ids.get(&inst).is_some_and(|id| id == "char_002_amiya");
+                            let owns_double = active.get(&inst).is_some_and(|buffs| {
+                                buffs
+                                    .iter()
+                                    .any(|b| b.buff_id.starts_with("control_mp_cost_double"))
+                            });
+                            if let Some(double) = double.filter(|_| is_double_target || owns_double)
+                            {
+                                personal += points_to_scale(double);
+                            }
+                        }
+                        if has_reset_partner
+                            && active.get(&inst).is_some_and(|buffs| {
+                                buffs
+                                    .iter()
+                                    .any(|buff| buff.buff_id.starts_with("control_mp_cost_reset"))
+                            })
+                        {
+                            personal = personal.max(0);
+                        }
+                        global + personal
+                            - control_room_mood_penalty(&control_members, &active, inst)
+                    }
+                    "TRAINING" if highest_per_slot => active.get(&inst).map_or(0, |buffs| {
+                        -points_to_scale(crate::room_speed::training_mood_cost(
+                            state,
+                            package,
+                            slot_id,
+                            &info.members,
+                            inst,
+                            buffs,
+                        ))
+                    }),
                     "DORMITORY" => {
                         let comfort = state
                             .get_f64(&[
@@ -1255,6 +1410,24 @@ pub fn recompute_char_scales_at(
                                 scale += headcount_relief(info.members.len());
                             }
                             scale += points_to_scale(room_relief[*index]);
+                            if let Some((_, projection)) =
+                                control_projection.as_ref().filter(|_| highest_per_slot)
+                            {
+                                let control_room = match room_type {
+                                    "POWER" => "power",
+                                    "MANUFACTURE" => "manufacture",
+                                    "TRADING" => "trading",
+                                    "HIRE" => "hire",
+                                    "MEETING" => "meeting",
+                                    _ => "",
+                                };
+                                scale += projection
+                                    .room_ap_costs
+                                    .iter()
+                                    .find(|(name, _)| *name == control_room)
+                                    .map(|(_, value)| *value)
+                                    .unwrap_or(0);
+                            }
                             if let Some(buffs) = active.get(&inst) {
                                 scale -= points_to_scale(skill_mood_cost(buffs));
                             }
@@ -1278,56 +1451,6 @@ pub fn recompute_char_scales_at(
     for (slot_id, dorm) in dorm_info.iter() {
         write_dorm_projection(state, slot_id.as_str(), dorm, dorm_global)?;
     }
-    // 基建在岗干员分布（控制中枢生产系数里「每个进驻在制造站的 X 干员」类条件计数）。
-    // 复用上面已读到的 charId（不重复读 troop.chars）。
-    let mut occupancy = RoomOccupancy::default();
-    for (_, info) in slots.iter() {
-        let mut chars = Vec::with_capacity(info.members.len());
-        for inst in info.members.iter() {
-            if let Some(char_id) = char_ids.get(inst) {
-                chars.push(char_id.clone());
-            }
-        }
-        if chars.is_empty() {
-            continue;
-        }
-        occupancy.slots.push((info.room_type.clone(), chars));
-    }
-    // 控制中枢线格式投影（心情恢复 + 生产系数）。生产系数同时回灌到各房间 `buff.speed`，
-    // 否则换班重算会把官方存档里已包含的中枢全局效率抹掉，制造/贸易实际产出也会少算。
-    let control_projection = slots
-        .iter()
-        .find(|(_, info)| info.room_type == "CONTROL")
-        .map(|(control_slot, _)| {
-            let members: Vec<(i64, String)> = slots
-                .iter()
-                .find(|(slot_id, _)| slot_id == control_slot)
-                .map(|(_, info)| info.members.clone())
-                .unwrap_or_default()
-                .into_iter()
-                .filter_map(|inst| {
-                    let key = inst.to_string();
-                    state
-                        .get_str(&["troop", "chars", key.as_str(), "charId"])
-                        .map(|char_id| (inst, char_id))
-                })
-                .collect();
-            (
-                control_slot.as_str(),
-                control_projection_from_active(
-                    &members,
-                    &active,
-                    package,
-                    dorm_global,
-                    &occupancy,
-                    &resource_pool,
-                ),
-            )
-        });
-    if let Some((control_slot, projection)) = &control_projection {
-        write_control_projection(state, control_slot, projection)?;
-    }
-
     // 加工站房间 buff 投影（跟心情档位无关，但同样只依赖进驻干员，随换班一起刷新）。
     crate::workshop::apply_workshop_projection(state, package)?;
 
@@ -1375,6 +1498,96 @@ pub fn recompute_char_scales_at(
         changed,
         considered,
     })
+}
+
+fn control_aegir_personal_rate(
+    state: &mut PlayerState,
+    package: &Package,
+    rooms: &[(String, Vec<i64>)],
+    char_ids: &HashMap<i64, String>,
+    inst: i64,
+    active: &HashMap<i64, Vec<ActiveBuff>>,
+) -> Option<f64> {
+    let buffs = active.get(&inst)?;
+    let aegir = buffs
+        .iter()
+        .find(|buff| buff.buff_id.starts_with("control_mp_aegir1"))?;
+    let outside_dorm = rooms
+        .iter()
+        .filter(|(room, _)| room != "DORMITORY" && room != "PRIVATE")
+        .flat_map(|(_, members)| members.iter())
+        .filter(|other| {
+            char_ids
+                .get(other)
+                .is_some_and(|id| char_in_faction(package, id, FactionKind::Group, "abyssal"))
+        })
+        .count();
+    let values = parse_vup_values(&aegir.description);
+    if outside_dorm > 0 {
+        let drain = parse_mood_cost_points(&aegir.description)
+            .unwrap_or_else(|| values.first().copied().unwrap_or(0.0));
+        Some(-drain * outside_dorm as f64)
+    } else {
+        let dorm_full = rooms
+            .iter()
+            .filter(|(room, _)| room == "DORMITORY")
+            .flat_map(|(_, members)| members.iter())
+            .any(|other| {
+                char_ids
+                    .get(other)
+                    .is_some_and(|id| char_in_faction(package, id, FactionKind::Group, "abyssal"))
+                    && state
+                        .get_i64(&["building", "chars", &other.to_string(), "ap"])
+                        .unwrap_or(MAX_AP)
+                        >= MAX_AP
+            });
+        Some(
+            values.first().copied().unwrap_or(0.0)
+                + if dorm_full {
+                    values.get(1).copied().unwrap_or(0.0)
+                } else {
+                    0.0
+                },
+        )
+    }
+}
+
+fn control_room_mood_penalty(
+    members: &[(i64, String)],
+    active: &HashMap<i64, Vec<ActiveBuff>>,
+    target: i64,
+) -> i64 {
+    let mut rates: HashMap<&str, f64> = HashMap::new();
+    for (holder, _) in members {
+        let Some(buffs) = active.get(holder) else {
+            continue;
+        };
+        for buff in buffs {
+            let id = buff_group_key(&buff.buff_id);
+            let global = id == "control_clue_cost";
+            let others = id == "control_clue_cost&faction";
+            if !global && !others {
+                continue;
+            }
+            if others && *holder == target {
+                continue;
+            }
+            if global && !buff.description.contains("控制中枢内所有干员") {
+                continue;
+            }
+            if let Some(cost) = parse_mood_cost_points(&buff.description) {
+                let rate = rates.entry(id).or_insert(f64::MIN);
+                *rate = rate.max(cost);
+            }
+        }
+    }
+    points_to_scale(
+        rates
+            .values()
+            .copied()
+            .filter(|value| *value > f64::MIN)
+            .sum(),
+    )
 }
 
 /// 同组取已解锁最高档的心情消耗（点/小时，正数 = 消耗增加）。
@@ -1686,10 +1899,26 @@ fn control_coefficient_value(
     occupancy: &RoomOccupancy,
     package: &Package,
     pool: &HashMap<String, i64>,
+    elapsed: bool,
 ) -> Option<(&'static str, f64)> {
     let target = control_target_room(&buff.buff_id)?;
     let description = buff.description.as_str();
     let percentages = parse_percent_values(description);
+    if elapsed && buff.buff_id.starts_with("control_meeting&ord") {
+        let name = keyword_text(description.split_once("时，当")?.1)?;
+        let present = occupancy
+            .slots
+            .iter()
+            .filter(|(room, _)| room == "MEETING")
+            .flat_map(|(_, chars)| chars)
+            .any(|id| {
+                package
+                    .record("character_table", "Characters", id)
+                    .and_then(|record| record.str("Name"))
+                    == Some(name)
+            });
+        return Some((target, if present { *percentages.first()? } else { 0.0 }));
+    }
     if buff.buff_id.starts_with("control_prod_bd_spd") {
         let every = description.find("每有")?;
         let base = parse_percent_values(&description[..every])
@@ -1846,6 +2075,7 @@ fn control_projection_from_active(
     dorm_global: f64,
     occupancy: &RoomOccupancy,
     pool: &HashMap<String, i64>,
+    elapsed: bool,
 ) -> ControlProjection {
     let has_mowang = members
         .iter()
@@ -1865,12 +2095,34 @@ fn control_projection_from_active(
             let Some(base) = values.first().copied() else {
                 continue;
             };
-            if id.starts_with(CONTROL_MOOD_COST_PREFIX)
+            let global_recovery = id.starts_with(CONTROL_MOOD_COST_PREFIX)
+                || (elapsed
+                    && (id.starts_with("control_mp_aegir2")
+                        || id.starts_with("control_allCost_condChar")));
+            if global_recovery
                 && !id.starts_with("control_mp_cost_double")
                 && !id.starts_with("control_mp_cost_reset")
             {
                 if !desc.contains("控制中枢内") || desc.contains("每有") {
                     continue;
+                }
+                if id.starts_with("control_allCost_condChar") {
+                    let partner = desc
+                        .split_once("当与")
+                        .and_then(|(_, tail)| tail.split_once("<@cc.kw>"))
+                        .and_then(|(_, tail)| tail.split_once("</>"))
+                        .map(|(name, _)| name);
+                    let Some(partner) = partner else { continue };
+                    let paired = members.iter().any(|(other_inst, other_id)| {
+                        other_inst != inst
+                            && package
+                                .record("character_table", "Characters", other_id)
+                                .and_then(|record| record.str("Name"))
+                                == Some(partner)
+                    });
+                    if !paired {
+                        continue;
+                    }
                 }
                 let mut value = base;
                 if desc.contains("每个") {
@@ -1928,7 +2180,7 @@ fn control_projection_from_active(
                 continue;
             }
             let Some((target, value)) =
-                control_coefficient_value(buff, *inst, members, occupancy, package, pool)
+                control_coefficient_value(buff, *inst, members, occupancy, package, pool, elapsed)
             else {
                 continue;
             };
@@ -2301,6 +2553,7 @@ pub fn recompute_control_projection(
         dorm_global,
         &occupancy,
         &resource_pool,
+        highest_per_slot,
     );
     write_control_projection(state, slot_id.as_str(), &projection)?;
     Ok(projection)
