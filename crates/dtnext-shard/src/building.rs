@@ -97,9 +97,13 @@ pub(super) fn tick_elapsed(
     let activate_warehouse = version >= crate::persist::BUILDING_ELAPSED_WAREHOUSE
         && package.is_some()
         && !dtnext_rules::manufacture::warehouse_enabled(player);
+    let activate_trade = version >= crate::persist::BUILDING_ELAPSED_FIXED_ORDERS
+        && package.is_some()
+        && !dtnext_rules::trading::fixed_orders_enabled(player);
     if !activate_recycle
         && !activate_clue
         && !activate_warehouse
+        && !activate_trade
         && clock.is_some_and(|last| last >= ts)
     {
         return Ok(false);
@@ -118,6 +122,10 @@ pub(super) fn tick_elapsed(
     )?;
     if activate_warehouse {
         dtnext_rules::manufacture::enable_warehouse(player, ts)?;
+    }
+    if let Some(package) = package.filter(|_| activate_trade) {
+        dtnext_rules::trading::enable_fixed_orders(player, ts)?;
+        dtnext_rules::trading::prepare_fixed_orders(player, package)?;
     }
     if activate_recycle && clock == Some(ts) {
         dtnext_rules::recompute_char_scales_at(player, package, ts)?;
@@ -194,9 +202,11 @@ fn refresh_events(
                         + player
                             .get_f64(&["building", "rooms", "TRADING", &slot_id, "buff", "speed"])
                             .unwrap_or(0.0);
+                    let speed =
+                        dtnext_rules::trading::current_order_rate(player, &slot_id, speed - 1.0);
                     player.set_f64(
                         &["building", "rooms", "TRADING", &slot_id, "next", "speed"],
-                        speed.max(0.01),
+                        speed,
                     )?;
                 }
                 let next = if full {

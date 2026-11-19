@@ -300,7 +300,11 @@ fn next_order_completion(
             .as_f64()
             .filter(|p| (0.0..=max as f64).contains(p))
             .unwrap_or(max as f64);
-        let speed = (1.0 + room["buff"]["speed"].as_f64().unwrap_or(0.0)).max(0.01);
+        let speed = crate::trading::current_order_rate(
+            state,
+            &slot,
+            room["buff"]["speed"].as_f64().unwrap_or(0.0),
+        );
         let last = room["lastUpdateTime"].as_i64().unwrap_or(cursor);
         let at = last
             .saturating_add((point / speed).ceil() as i64)

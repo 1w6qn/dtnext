@@ -1377,6 +1377,8 @@ pub const OP_BUILDING_ELAPSED_RECYCLE: u16 = 281;
 pub const BUILDING_ELAPSED_CLUE_GUARANTEE: u8 = 1;
 /// 版本 2 增加制造站仓库容量限制。
 pub const BUILDING_ELAPSED_WAREHOUSE: u8 = 2;
+/// 版本 3 在开始计时时锁定订单种类和基础时长。
+pub const BUILDING_ELAPSED_FIXED_ORDERS: u8 = 3;
 /// /building/settleRecycleRoom（payload: {roomSlotIdList}）。
 pub const OP_SETTLE_RECYCLE_ROOM: u16 = 282;
 /// /building/boostRecycleRoom（payload: {roomSlotId,costItemList}）。

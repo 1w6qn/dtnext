@@ -525,6 +525,7 @@ impl ShardWorker {
             || !dtnext_rules::recycle::enabled(&mut player.player)
             || !dtnext_rules::clue::guarantee_enabled(&mut player.player)
             || !dtnext_rules::manufacture::warehouse_enabled(&mut player.player)
+            || !dtnext_rules::trading::fixed_orders_enabled(&mut player.player)
         {
             let mut prepared = player.player.fork();
             let resources = &self.resources;
@@ -537,7 +538,7 @@ impl ShardWorker {
                 resources.package.as_deref(),
                 ts,
                 true,
-                persist::BUILDING_ELAPSED_WAREHOUSE,
+                persist::BUILDING_ELAPSED_FIXED_ORDERS,
             )
             .map_err(anyhow_to_shard)?;
             if changed {
@@ -545,7 +546,7 @@ impl ShardWorker {
                     store
                         .append_checked(
                             ts, uid, persist::OP_BUILDING_ELAPSED_RECYCLE,
-                            &[persist::BUILDING_ELAPSED_WAREHOUSE],
+                            &[persist::BUILDING_ELAPSED_FIXED_ORDERS],
                         )
                         .map_err(anyhow_to_shard)?;
                 }
