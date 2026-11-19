@@ -19,251 +19,44 @@ pub(super) struct Context<'a> {
     pub(super) status: u16,
 }
 
-enum ShopCommand {
-    List {
-        kind: &'static str,
-        char_id_list: Option<Vec<String>>,
-    },
-    Purchase {
-        kind: &'static str,
-        good_id: String,
-        count: i64,
-    },
-    Special(ShopSpecialCommand),
-}
-
-enum ShopSpecialCommand {
-    PurchaseState {
-        good_id_map: serde_json::Value,
-    },
-    CashPurchaseResult,
-    CheckForbidden,
-    BuyCash {
-        good_id: String,
-    },
-    BuyFurni {
-        good_id: String,
-        buy_count: i64,
-        cost_type: Option<String>,
-    },
-    BuyFurniGroup {
-        group_id: Option<String>,
-        goods: serde_json::Value,
-        cost_type: Option<String>,
-    },
-    BuySkin {
-        good_id: String,
-    },
-    BuyGachaSkin {
-        good_id: String,
-    },
-    BuyGp {
-        good_id: String,
-    },
-    BuyGpWithTicket {
-        good_id: String,
-        ticket_id: String,
-    },
-    DecomposePotential {
-        classic: bool,
-        char_inst_ids: Vec<String>,
-    },
-    UseVoucherSkin {
-        good_id: String,
-        skin_id: Option<String>,
-        item_id: Option<String>,
-        inst_id: Option<i64>,
-    },
-}
-
-async fn send_shop_command(
+async fn send_shop_list(
     state: &ServerState,
     uid: &str,
-    command: ShopCommand,
     clock: Clock,
+    kind: &str,
+    char_id_list: Option<Vec<String>>,
 ) -> Option<dtnext_shard::ShardResult> {
-    match command {
-        ShopCommand::List { kind, char_id_list } => {
-            let uid_for_shard = uid.to_owned();
-            let now = clock.server_time_seconds();
-            send_to_shard(state, uid, |reply| ShardRequest::ShopList {
-                uid: uid_for_shard,
-                now,
-                kind: kind.to_owned(),
-                char_id_list,
-                reply,
-            })
-            .await
-        }
-        ShopCommand::Purchase {
-            kind,
-            good_id,
-            count,
-        } => {
-            let uid_for_shard = uid.to_owned();
-            let now = clock.server_time_seconds();
-            send_to_shard(state, uid, |reply| ShardRequest::ShopBuyGood {
-                uid: uid_for_shard,
-                now,
-                kind: kind.to_owned(),
-                good_id,
-                count,
-                reply,
-            })
-            .await
-        }
-        ShopCommand::Special(special) => match special {
-            ShopSpecialCommand::PurchaseState { good_id_map } => {
-                let uid_for_shard = uid.to_owned();
-                send_to_shard(state, uid, |reply| ShardRequest::ShopPurchaseState {
-                    uid: uid_for_shard,
-                    good_id_map: Some(good_id_map),
-                    reply,
-                })
-                .await
-            }
-            ShopSpecialCommand::CashPurchaseResult => {
-                let uid_for_shard = uid.to_owned();
-                send_to_shard(state, uid, |reply| ShardRequest::ShopCashPurchaseResult {
-                    uid: uid_for_shard,
-                    reply,
-                })
-                .await
-            }
-            ShopSpecialCommand::CheckForbidden => {
-                let uid_for_shard = uid.to_owned();
-                send_to_shard(state, uid, |reply| ShardRequest::ShopCheckForbidden {
-                    uid: uid_for_shard,
-                    reply,
-                })
-                .await
-            }
-            ShopSpecialCommand::BuyCash { good_id } => {
-                let uid_for_shard = uid.to_owned();
-                let now = clock.server_time_seconds();
-                send_to_shard(state, uid, |reply| ShardRequest::ShopBuyCashGood {
-                    uid: uid_for_shard,
-                    now,
-                    good_id,
-                    reply,
-                })
-                .await
-            }
-            ShopSpecialCommand::BuyFurni {
-                good_id,
-                buy_count,
-                cost_type,
-            } => {
-                let uid_for_shard = uid.to_owned();
-                let now = clock.server_time_seconds();
-                send_to_shard(state, uid, |reply| ShardRequest::ShopBuyFurniGood {
-                    uid: uid_for_shard,
-                    now,
-                    good_id,
-                    buy_count,
-                    cost_type,
-                    reply,
-                })
-                .await
-            }
-            ShopSpecialCommand::BuyFurniGroup {
-                group_id,
-                goods,
-                cost_type,
-            } => {
-                let uid_for_shard = uid.to_owned();
-                let now = clock.server_time_seconds();
-                send_to_shard(state, uid, |reply| ShardRequest::ShopBuyFurniGroup {
-                    uid: uid_for_shard,
-                    now,
-                    group_id,
-                    goods,
-                    cost_type,
-                    reply,
-                })
-                .await
-            }
-            ShopSpecialCommand::BuySkin { good_id } => {
-                let uid_for_shard = uid.to_owned();
-                let now = clock.server_time_seconds();
-                send_to_shard(state, uid, |reply| ShardRequest::ShopBuySkinGood {
-                    uid: uid_for_shard,
-                    now,
-                    good_id,
-                    reply,
-                })
-                .await
-            }
-            ShopSpecialCommand::BuyGachaSkin { good_id } => {
-                let uid_for_shard = uid.to_owned();
-                let now = clock.server_time_seconds();
-                send_to_shard(state, uid, |reply| ShardRequest::ShopBuyGachaSkinGood {
-                    uid: uid_for_shard,
-                    now,
-                    good_id,
-                    reply,
-                })
-                .await
-            }
-            ShopSpecialCommand::BuyGp { good_id } => {
-                let uid_for_shard = uid.to_owned();
-                let now = clock.server_time_seconds();
-                send_to_shard(state, uid, |reply| ShardRequest::ShopBuyGpGood {
-                    uid: uid_for_shard,
-                    now,
-                    good_id,
-                    reply,
-                })
-                .await
-            }
-            ShopSpecialCommand::BuyGpWithTicket { good_id, ticket_id } => {
-                let uid_for_shard = uid.to_owned();
-                let now = clock.server_time_seconds();
-                send_to_shard(state, uid, |reply| ShardRequest::ShopBuyGpGoodWithTicket {
-                    uid: uid_for_shard,
-                    now,
-                    good_id,
-                    ticket_id,
-                    reply,
-                })
-                .await
-            }
-            ShopSpecialCommand::DecomposePotential {
-                classic,
-                char_inst_ids,
-            } => {
-                let uid_for_shard = uid.to_owned();
-                let now = clock.server_time_seconds();
-                send_to_shard(state, uid, |reply| ShardRequest::ShopDecomposePotential {
-                    uid: uid_for_shard,
-                    now,
-                    classic,
-                    char_inst_ids,
-                    reply,
-                })
-                .await
-            }
-            ShopSpecialCommand::UseVoucherSkin {
-                good_id,
-                skin_id,
-                item_id,
-                inst_id,
-            } => {
-                let uid_for_shard = uid.to_owned();
-                let now = clock.server_time_seconds();
-                send_to_shard(state, uid, |reply| ShardRequest::ShopUseVoucherSkin {
-                    uid: uid_for_shard,
-                    now,
-                    good_id,
-                    skin_id,
-                    item_id,
-                    inst_id,
-                    reply,
-                })
-                .await
-            }
-        },
-    }
+    let now = clock.server_time_seconds();
+    let uid_for_shard = uid.to_owned();
+    send_to_shard(state, uid, |reply| ShardRequest::ShopList {
+        uid: uid_for_shard,
+        now,
+        kind: kind.to_owned(),
+        char_id_list,
+        reply,
+    })
+    .await
+}
+
+async fn send_shop_purchase(
+    state: &ServerState,
+    uid: &str,
+    clock: Clock,
+    kind: &str,
+    good_id: String,
+    count: i64,
+) -> Option<dtnext_shard::ShardResult> {
+    let now = clock.server_time_seconds();
+    let uid_for_shard = uid.to_owned();
+    send_to_shard(state, uid, |reply| ShardRequest::ShopBuyGood {
+        uid: uid_for_shard,
+        now,
+        kind: kind.to_owned(),
+        good_id,
+        count,
+        reply,
+    })
+    .await
 }
 
 pub(super) async fn dispatch(
@@ -287,249 +80,251 @@ pub(super) async fn dispatch(
         };
     }
 
-    let command = match handler {
+    let out = match handler {
         Handler::ShopLowGoodList => {
             let _ = parse!(dtnext_contract::request::GetLowGoodListRequest);
-            ShopCommand::List {
-                kind: "low",
-                char_id_list: None,
-            }
+            send_shop_list(state, uid, clock, "low", None).await
         }
         Handler::ShopHighGoodList => {
             let _ = parse!(dtnext_contract::request::GetHighGoodListRequest);
-            ShopCommand::List {
-                kind: "high",
-                char_id_list: None,
-            }
+            send_shop_list(state, uid, clock, "high", None).await
         }
         Handler::ShopClassicGoodList => {
             let _ = parse!(dtnext_contract::request::GetClassicGoodListRequest);
-            ShopCommand::List {
-                kind: "classic",
-                char_id_list: None,
-            }
+            send_shop_list(state, uid, clock, "classic", None).await
         }
         Handler::ShopExtraGoodList => {
             let _ = parse!(dtnext_contract::request::GetExtraGoodListRequest);
-            ShopCommand::List {
-                kind: "extra",
-                char_id_list: None,
-            }
+            send_shop_list(state, uid, clock, "extra", None).await
         }
         Handler::ShopLmtgsGoodList => {
             let _ = parse!(dtnext_contract::request::GetLMTGSGoodListRequest);
-            ShopCommand::List {
-                kind: "lmtgs",
-                char_id_list: None,
-            }
+            send_shop_list(state, uid, clock, "lmtgs", None).await
         }
         Handler::ShopEpgsGoodList => {
             let _ = parse!(dtnext_contract::request::GetEPGSGoodListRequest);
-            ShopCommand::List {
-                kind: "epgs",
-                char_id_list: None,
-            }
+            send_shop_list(state, uid, clock, "epgs", None).await
         }
         Handler::ShopRepGoodList => {
             let _ = parse!(dtnext_contract::request::GetREPGoodListRequest);
-            ShopCommand::List {
-                kind: "rep",
-                char_id_list: None,
-            }
+            send_shop_list(state, uid, clock, "rep", None).await
         }
         Handler::ShopSkinGoodList => {
             let request = parse!(dtnext_contract::request::GetSkinGoodListRequest);
-            ShopCommand::List {
-                kind: "skin",
-                char_id_list: request.char_id_list,
-            }
+            send_shop_list(state, uid, clock, "skin", request.char_id_list).await
         }
         Handler::ShopCashGoodList => {
             let _ = parse!(dtnext_contract::request::GetCashGoodListRequest);
-            ShopCommand::List {
-                kind: "cash",
-                char_id_list: None,
-            }
+            send_shop_list(state, uid, clock, "cash", None).await
         }
         Handler::ShopGpGoodList => {
             let _ = parse!(dtnext_contract::request::GetGPGoodListRequest);
-            ShopCommand::List {
-                kind: "gp",
-                char_id_list: None,
-            }
+            send_shop_list(state, uid, clock, "gp", None).await
         }
         Handler::ShopFurniGoodList => {
             let _ = parse!(dtnext_contract::request::GetFurniGoodListRequest);
-            ShopCommand::List {
-                kind: "furni",
-                char_id_list: None,
-            }
+            send_shop_list(state, uid, clock, "furni", None).await
         }
         Handler::ShopSocialGoodList => {
             let _ = parse!(dtnext_contract::request::GetSocialGoodListRequest);
-            ShopCommand::List {
-                kind: "social",
-                char_id_list: None,
-            }
+            send_shop_list(state, uid, clock, "social", None).await
         }
         Handler::ShopVoucherSkinGoodList => {
             let _ = parse!(dtnext_contract::request::GetVoucherSkinGoodListRequest);
-            ShopCommand::List {
-                kind: "voucher-skin",
-                char_id_list: None,
-            }
+            send_shop_list(state, uid, clock, "voucher-skin", None).await
         }
         Handler::ShopGoodPurchaseState => {
             let request = parse!(dtnext_contract::request::GetGoodPurchaseStateRequest);
-            ShopCommand::Special(ShopSpecialCommand::PurchaseState {
-                good_id_map: request.good_id_map,
+            let uid_for_shard = uid.to_owned();
+            send_to_shard(state, uid, |reply| ShardRequest::ShopPurchaseState {
+                uid: uid_for_shard,
+                good_id_map: Some(request.good_id_map),
+                reply,
             })
+            .await
         }
         Handler::ShopCashPurchaseResult => {
             let _ = parse!(dtnext_contract::request::GetCashGoodPurchaseResultRequest);
-            ShopCommand::Special(ShopSpecialCommand::CashPurchaseResult)
+            let uid_for_shard = uid.to_owned();
+            send_to_shard(state, uid, |reply| ShardRequest::ShopCashPurchaseResult {
+                uid: uid_for_shard,
+                reply,
+            })
+            .await
         }
         Handler::ShopCheckForbidden => {
             let _ = parse!(dtnext_contract::request::PlayerCheckForbiddenRequest);
-            ShopCommand::Special(ShopSpecialCommand::CheckForbidden)
+            let uid_for_shard = uid.to_owned();
+            send_to_shard(state, uid, |reply| ShardRequest::ShopCheckForbidden {
+                uid: uid_for_shard,
+                reply,
+            })
+            .await
         }
         Handler::ShopBuyLowGood => {
             let request = parse!(dtnext_contract::request::BuyLowGoodRequest);
-            ShopCommand::Purchase {
-                kind: "low",
-                good_id: request.good_id,
-                count: request.count,
-            }
+            send_shop_purchase(state, uid, clock, "low", request.good_id, request.count).await
         }
         Handler::ShopBuyHighGood => {
             let request = parse!(dtnext_contract::request::BuyHighGoodRequest);
-            ShopCommand::Purchase {
-                kind: "high",
-                good_id: request.good_id,
-                count: request.count,
-            }
+            send_shop_purchase(state, uid, clock, "high", request.good_id, request.count).await
         }
         Handler::ShopBuyClassicGood => {
             let request = parse!(dtnext_contract::request::BuyClassicGoodRequest);
-            ShopCommand::Purchase {
-                kind: "classic",
-                good_id: request.good_id,
-                count: request.count,
-            }
+            send_shop_purchase(state, uid, clock, "classic", request.good_id, request.count).await
         }
         Handler::ShopBuyExtraGood => {
             let request = parse!(dtnext_contract::request::BuyExtraGoodRequest);
-            ShopCommand::Purchase {
-                kind: "extra",
-                good_id: request.good_id,
-                count: request.count,
-            }
+            send_shop_purchase(state, uid, clock, "extra", request.good_id, request.count).await
         }
         Handler::ShopBuyLmtgsGood => {
             let request = parse!(dtnext_contract::request::BuyLMTGSGoodRequest);
-            ShopCommand::Purchase {
-                kind: "lmtgs",
-                good_id: request.good_id,
-                count: request.count,
-            }
+            send_shop_purchase(state, uid, clock, "lmtgs", request.good_id, request.count).await
         }
         Handler::ShopBuyEpgsGood => {
             let request = parse!(dtnext_contract::request::BuyEPGSGoodRequest);
-            ShopCommand::Purchase {
-                kind: "epgs",
-                good_id: request.good_id,
-                count: request.count,
-            }
+            send_shop_purchase(state, uid, clock, "epgs", request.good_id, request.count).await
         }
         Handler::ShopBuyRepGood => {
             let request = parse!(dtnext_contract::request::BuyREPGoodRequest);
-            ShopCommand::Purchase {
-                kind: "rep",
-                good_id: request.good_id,
-                count: request.count,
-            }
+            send_shop_purchase(state, uid, clock, "rep", request.good_id, request.count).await
         }
         Handler::ShopBuySocialGood => {
             let request = parse!(dtnext_contract::request::BuySocialGoodRequest);
-            ShopCommand::Purchase {
-                kind: "social",
-                good_id: request.good_id,
-                count: request.count,
-            }
+            send_shop_purchase(state, uid, clock, "social", request.good_id, request.count).await
         }
         Handler::ShopBuyCashGood => {
             let request = parse!(dtnext_contract::request::BuyCashGoodRequest);
-            ShopCommand::Special(ShopSpecialCommand::BuyCash {
+            let now = clock.server_time_seconds();
+            let uid_for_shard = uid.to_owned();
+            send_to_shard(state, uid, |reply| ShardRequest::ShopBuyCashGood {
+                uid: uid_for_shard,
+                now,
                 good_id: request.good_id,
+                reply,
             })
+            .await
         }
         Handler::ShopBuyFurniGood => {
             let request = parse!(dtnext_contract::request::BuildingBuyFurnitureGoodRequest);
-            ShopCommand::Special(ShopSpecialCommand::BuyFurni {
+            let now = clock.server_time_seconds();
+            let uid_for_shard = uid.to_owned();
+            send_to_shard(state, uid, |reply| ShardRequest::ShopBuyFurniGood {
+                uid: uid_for_shard,
+                now,
                 good_id: request.good_id,
                 buy_count: request.buy_count,
                 cost_type: request.cost_type,
+                reply,
             })
+            .await
         }
         Handler::ShopBuyFurniGroup => {
             let request = parse!(dtnext_contract::request::BuyFurnGroupRequest);
-            ShopCommand::Special(ShopSpecialCommand::BuyFurniGroup {
+            let now = clock.server_time_seconds();
+            let uid_for_shard = uid.to_owned();
+            send_to_shard(state, uid, |reply| ShardRequest::ShopBuyFurniGroup {
+                uid: uid_for_shard,
+                now,
                 group_id: request.group_id,
                 goods: request.goods,
                 cost_type: request.cost_type,
+                reply,
             })
+            .await
         }
         Handler::ShopBuySkinGood => {
             let request = parse!(dtnext_contract::request::BuySkinGoodRequest);
-            ShopCommand::Special(ShopSpecialCommand::BuySkin {
+            let now = clock.server_time_seconds();
+            let uid_for_shard = uid.to_owned();
+            send_to_shard(state, uid, |reply| ShardRequest::ShopBuySkinGood {
+                uid: uid_for_shard,
+                now,
                 good_id: request.good_id,
+                reply,
             })
+            .await
         }
         Handler::ShopBuyGachaSkinGood => {
             let request = parse!(dtnext_contract::request::BuyBlindboxRequest);
-            ShopCommand::Special(ShopSpecialCommand::BuyGachaSkin {
+            let now = clock.server_time_seconds();
+            let uid_for_shard = uid.to_owned();
+            send_to_shard(state, uid, |reply| ShardRequest::ShopBuyGachaSkinGood {
+                uid: uid_for_shard,
+                now,
                 good_id: request.good_id,
+                reply,
             })
+            .await
         }
         Handler::ShopBuyGpGood => {
             let request = parse!(dtnext_contract::request::BuyGPGoodRequest);
-            ShopCommand::Special(ShopSpecialCommand::BuyGp {
+            let now = clock.server_time_seconds();
+            let uid_for_shard = uid.to_owned();
+            send_to_shard(state, uid, |reply| ShardRequest::ShopBuyGpGood {
+                uid: uid_for_shard,
+                now,
                 good_id: request.good_id,
+                reply,
             })
+            .await
         }
         Handler::ShopBuyGpGoodWithTicket => {
             let request = parse!(dtnext_contract::request::BuyGpGoodWithTicketRequest);
-            ShopCommand::Special(ShopSpecialCommand::BuyGpWithTicket {
+            let now = clock.server_time_seconds();
+            let uid_for_shard = uid.to_owned();
+            send_to_shard(state, uid, |reply| ShardRequest::ShopBuyGpGoodWithTicket {
+                uid: uid_for_shard,
+                now,
                 good_id: request.good_id,
                 ticket_id: request.ticket_id,
+                reply,
             })
+            .await
         }
         Handler::ShopDecomposePotentialItem => {
             let request = parse!(dtnext_contract::request::DecomposePotentialItemRequest);
-            ShopCommand::Special(ShopSpecialCommand::DecomposePotential {
+            let now = clock.server_time_seconds();
+            let uid_for_shard = uid.to_owned();
+            send_to_shard(state, uid, |reply| ShardRequest::ShopDecomposePotential {
+                uid: uid_for_shard,
+                now,
                 classic: false,
                 char_inst_ids: request.char_inst_id_list,
+                reply,
             })
+            .await
         }
         Handler::ShopDecomposeClassicPotentialItem => {
             let request = parse!(dtnext_contract::request::DecomposeClassicPotentialItemRequest);
-            ShopCommand::Special(ShopSpecialCommand::DecomposePotential {
+            let now = clock.server_time_seconds();
+            let uid_for_shard = uid.to_owned();
+            send_to_shard(state, uid, |reply| ShardRequest::ShopDecomposePotential {
+                uid: uid_for_shard,
+                now,
                 classic: true,
                 char_inst_ids: request.char_inst_id_list,
+                reply,
             })
+            .await
         }
         Handler::ShopUseVoucherSkin => {
             let request = parse!(dtnext_contract::request::VoucherSkinUseRequest);
-            ShopCommand::Special(ShopSpecialCommand::UseVoucherSkin {
+            let now = clock.server_time_seconds();
+            let uid_for_shard = uid.to_owned();
+            send_to_shard(state, uid, |reply| ShardRequest::ShopUseVoucherSkin {
+                uid: uid_for_shard,
+                now,
                 good_id: request.good_id,
                 skin_id: request.skin_id,
                 item_id: request.item_id,
                 inst_id: request.inst_id,
+                reply,
             })
+            .await
         }
         _ => unreachable!("non-shop handler routed to shop routes"),
     };
 
-    let out = send_shop_command(state, uid, command, clock).await;
     Ok(shard_reply(out, status))
 }
