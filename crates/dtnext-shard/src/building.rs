@@ -161,6 +161,9 @@ pub(super) fn tick_elapsed(
     let activate_wisdom = version >= crate::persist::BUILDING_ELAPSED_TRAIN_WISDOM
         && package.is_some()
         && !dtnext_rules::specialization::training_wisdom_enabled(player);
+    let activate_control_expansion = version >= crate::persist::BUILDING_ELAPSED_CONTROL_EXPANSION
+        && package.is_some()
+        && !dtnext_rules::mood::control_expansion_enabled(player);
     if !activate_recycle
         && !activate_clue
         && !activate_warehouse
@@ -169,6 +172,7 @@ pub(super) fn tick_elapsed(
         && !activate_trade_init
         && !activate_training
         && !activate_wisdom
+        && !activate_control_expansion
         && clock.is_some_and(|last| last >= ts)
     {
         return Ok(false);
@@ -204,10 +208,14 @@ pub(super) fn tick_elapsed(
     if let Some(package) = package.filter(|_| activate_wisdom) {
         dtnext_rules::specialization::enable_training_wisdom(player, package, ts)?;
     }
+    if activate_control_expansion {
+        dtnext_rules::mood::enable_control_expansion(player, ts)?;
+    }
     if activate_dorm
         || activate_trade_init
         || activate_training
         || activate_wisdom
+        || activate_control_expansion
         || (activate_recycle && clock == Some(ts))
     {
         dtnext_rules::recompute_char_scales_at(player, package, ts)?;
