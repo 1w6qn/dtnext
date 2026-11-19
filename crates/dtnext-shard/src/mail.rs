@@ -1,6 +1,7 @@
 //! 邮箱 aux 存储、领取事务与收集记录。
 
 use super::*;
+use std::collections::HashSet;
 use dtnext_mail::{MailItem, MailState};
 
 /// 状态库 aux 里邮箱行的 key 前缀（"mail:<uid>"）。
@@ -380,7 +381,6 @@ impl ShardWorker {
                 .collect::<Vec<_>>());
             serde_json::to_vec(&body).map_err(|err| ShardError::internal(err.to_string()))?
         };
-        let parts = staged.player.take_full_partitions();
         let row = serde_json::to_vec(inbox)
             .map_err(|err| ShardError::internal(format!("encode mail row: {err}")))?;
         let store = self
@@ -389,17 +389,8 @@ impl ShardWorker {
             .ok_or_else(|| ShardError::unavailable("邮件存储需要分片持久化"))?;
         // 当前工作区已经包含 seq < next_seq 的所有操作；与邮箱一起提交这个恢复边界。
         store
-            .db
-            .save_player_and_aux_durable(
-                uid,
-                store.next_seq,
-                &parts,
-                &[],
-                &[(format!("{MAIL_ROW_PREFIX}{uid}"), row)],
-            )
+            .save_player_and_aux_durable(uid, &mut staged.player, (format!("{MAIL_ROW_PREFIX}{uid}"), row))
             .map_err(anyhow_to_shard)?;
-        store.dirty.remove(uid);
-        store.full_save.remove(uid);
         let player = self.players.get_mut(uid).expect("player was prepared");
         player.publish_state(staged.player);
         tracing::info!(

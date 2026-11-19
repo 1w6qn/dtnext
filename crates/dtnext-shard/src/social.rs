@@ -139,8 +139,7 @@ impl ShardWorker {
         let mut ids = std::collections::BTreeSet::new();
         ids.extend(self.players.keys().cloned());
         if let Some(store) = self.store.as_ref() {
-            ids.extend(store.pending.keys().cloned());
-            ids.extend(store.db.player_ids().map_err(anyhow_to_shard)?);
+            ids.extend(store.player_ids().map_err(anyhow_to_shard)?);
         }
         let bytes =
             serde_json::to_vec(&ids).map_err(|err| ShardError::internal(err.to_string()))?;
@@ -161,14 +160,7 @@ impl ShardWorker {
             // 详情查询不能把任意陌生 uid 伪装成种子账号。已有账号走正常恢复路径，
             // 读出快照和 WAL 的最新状态；不记登录/同步操作，也不写业务 WAL。
             let known = match self.store.as_ref() {
-                Some(store) => {
-                    store.pending.contains_key(uid)
-                        || store
-                            .db
-                            .load_player(uid)
-                            .map_err(anyhow_to_shard)?
-                            .is_some()
-                }
+                Some(store) => store.has_player(uid).map_err(anyhow_to_shard)?,
                 None => false,
             };
             if !known {

@@ -405,7 +405,7 @@ impl ShardWorker {
     /// 随机种子：WAL 序号 + now + tag 的 FNV-1a；重放不重算（种子已记入 payload）。
     fn tower_seed_for(&mut self, uid: &str, now: i64, tag: &str) -> u64 {
         let seq = match self.store.as_ref() {
-            Some(store) => store.next_seq,
+            Some(store) => store.next_seq(),
             None => {
                 self.synthesis_seq = self.synthesis_seq.wrapping_add(1);
                 self.synthesis_seq

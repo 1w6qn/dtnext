@@ -1,15 +1,5 @@
-//! 分片运行时（M1：多玩家 + 命令日志/快照持久化）。
-//!
-//! 设计见 docs/design.md §3、§8：
-//! - 每分片一个 OS 线程，独占本片玩家状态与日志，分片内无锁；
-//! - reactor 解析请求后按 uid 哈希投递，请求携带 uid，分片在本地 map 中取/建玩家；
-//! - 玩家状态按需从种子模板独立加载（不同玩家互不共享可变状态）；
-//! - 重响应（1.3MB 编码 + gzip）在分片线程完成，reactor 只做 IO；
-//! - 持久化：每个改变状态的操作先写 WAL 再改状态；定期快照（seq=S）后删除被覆盖的
-//!   WAL；启动读快照索引 + WAL 尾部，玩家首次访问时懒物化并重放自己的尾部记录；
-//! - LRU 淘汰的玩家状态先落 cold.log，再次访问/快照时可恢复。
-//!
-//! 仍未完成：类型化状态（M1 ③）、replay/校验工具、fsync 级耐久性（当前只 flush）。
+//! 每分片线程独占本片玩家状态并按 uid 执行命令。
+//! 请求循环见 `runtime`，状态库、WAL 与恢复生命周期见 `storage`，规则解释见 `replay`。
 
 mod building;
 mod april_fool;
@@ -28,6 +18,8 @@ mod runtime;
 mod building_report;
 mod tower;
 mod mail;
+mod storage;
+use storage::ShardStore;
 pub use dtnext_rules::social_profile::SocialProfileContext;
 pub use request::{ClueOp, MailGrantItem, ShardRequest};
 pub use router::{
@@ -36,13 +28,13 @@ pub use router::{
 };
 
 use std::collections::hash_map::DefaultHasher;
-use std::collections::{BTreeSet, HashMap, HashSet};
+use std::collections::{BTreeSet, HashMap};
 use std::hash::{Hash, Hasher};
 use std::path::PathBuf;
 use std::sync::mpsc::{sync_channel, Receiver, SyncSender, TryRecvError};
 use std::sync::{Arc, Mutex};
 use std::thread::JoinHandle;
-use std::time::{Duration, Instant};
+use std::time::Duration;
 
 use anyhow::{Context, Result};
 use bytes::Bytes;
@@ -59,7 +51,6 @@ use dtnext_rules::{
 /// 分片请求里对外暴露的规则枚举（net 层构造请求时无需再依赖 dtnext-rules）。
 pub use dtnext_rules::ReslockKind;
 use dtnext_state::PlayerState;
-use dtnext_store::Store as PlayerDb;
 use tokio::sync::oneshot;
 
 /// 状态库 aux 里的支付订单行（整份订单列表序列化为一条 JSON 数组）。
@@ -71,7 +62,7 @@ const PAY_IMPORTED_KEY: &str = "pay:imported";
 static TRAINING_BATTLE_SEQ: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(1);
 
 use persist::{
-    Record, WalWriter, OP_ADD_PRESET_QUEUE, OP_ASSIGN_CHAR, OP_BATCH_CHANGE_WORK_CHAR,
+    OP_ADD_PRESET_QUEUE, OP_ASSIGN_CHAR, OP_BATCH_CHANGE_WORK_CHAR,
     OP_BATCH_REST_CHAR, OP_BUILDING_SYNC, OP_BUILD_ROOM, OP_BUY_LABOR, OP_CHANGE_BGM,
     OP_CHANGE_MANUFACTURE_SOLUTION, OP_CLEAN_ROOM_SLOT, OP_COMPLETE_UPGRADE_ROOM, OP_DEGRADE_ROOM,
     OP_DELETE_PRESET_QUEUE, OP_EDIT_PRESET_QUEUE, OP_PAY_CONFIRM, OP_SETTLE_MANUFACTURE,
@@ -147,7 +138,7 @@ use persist::{
     OP_VEC_BREAK_SET_DEFEND, OP_VISIT_BUILDING, OP_WORKSHOP_DECOMPOSITION,
 };
 
-/// 每分片常驻玩家上限；超出按 LRU 淘汰（淘汰前先写 cold.log）。
+/// 每分片常驻玩家上限；超出时按 LRU 淘汰并持久化脏分区。
 pub const DEFAULT_MAX_PLAYERS_PER_SHARD: usize = 512;
 
 /// 默认快照间隔（毫秒）；0 表示禁用自动快照（仅关停/显式触发时写）。
@@ -297,26 +288,6 @@ fn shop_buy_op(kind: dtnext_rules::ShopListKind) -> Option<u16> {
         K::Social => OP_SHOP_BUY_SOCIAL_GOOD,
         _ => return None,
     })
-}
-
-/// 统计分片目录下 *.log（wal-<seq>.log 与 cold.log）的字节数之和；读目录失败按 0。
-fn store_log_bytes(dir: &std::path::Path) -> u64 {
-    let Ok(entries) = std::fs::read_dir(dir) else {
-        return 0;
-    };
-    let mut total = 0u64;
-    for entry in entries.flatten() {
-        let path = entry.path();
-        if path.extension().and_then(|ext| ext.to_str()) != Some("log") {
-            continue;
-        }
-        if let Ok(meta) = entry.metadata() {
-            if meta.is_file() {
-                total = total.saturating_add(meta.len());
-            }
-        }
-    }
-    total
 }
 
 /// 管理面输入校验：uid / 分区键不能为空，长度上限 64 字符。
@@ -6089,7 +6060,7 @@ impl ShardWorker {
         &mut self, uid: &str, now: i64, item_id: &str, inst_id: Option<&str>,
     ) -> ShardResult {
         let voucher = self.voucher.clone();
-        let seq = self.store.as_ref().map(|store| store.next_seq).unwrap_or(self.synthesis_seq.wrapping_add(1));
+        let seq = self.store.as_ref().map(ShardStore::next_seq).unwrap_or(self.synthesis_seq.wrapping_add(1));
         self.commit_depot_request(uid, now, OP_DEPOT_USE_CHAR_VOUCHER, |state, package| {
             let package = package.ok_or_else(|| ShardError::internal("内容包缺失"))?;
             let mut rng = dtnext_rules::VoucherRng::new(
@@ -6116,7 +6087,7 @@ impl ShardWorker {
         inst_id: Option<&str>, count: Option<i64>,
     ) -> ShardResult {
         let voucher = self.voucher.clone();
-        let seq = self.store.as_ref().map(|store| store.next_seq).unwrap_or(self.synthesis_seq.wrapping_add(1));
+        let seq = self.store.as_ref().map(ShardStore::next_seq).unwrap_or(self.synthesis_seq.wrapping_add(1));
         self.commit_depot_request(uid, now, OP_DEPOT_USE_MATERIAL_VOUCHER, |state, package| {
             let package = package.ok_or_else(|| ShardError::internal("内容包缺失"))?;
             let use_count = count.unwrap_or(1);
@@ -6602,7 +6573,7 @@ impl ShardWorker {
             return Ok(player.workshop_synthesis_reply(None));
         };
         let seq = match self.store.as_ref() {
-            Some(store) => store.next_seq,
+            Some(store) => store.next_seq(),
             None => {
                 self.synthesis_seq += 1;
                 self.synthesis_seq
@@ -6705,12 +6676,10 @@ impl ShardWorker {
     /// 分片概要：只做计数/元数据读取，不动玩家状态。
     fn control_stats(&self) -> ControlStats {
         let (store_ok, wal_bytes, log_dir) = match self.store.as_ref() {
-            // 读目录失败时 wal_bytes 记 0；store_ok 与 log_dir 仍如实给出，降级可见。
-            Some(store) => (
-                !store.wal_failed,
-                store_log_bytes(&store.dir),
-                Some(store.dir.to_string_lossy().into_owned()),
-            ),
+            Some(store) => {
+                let status = store.status();
+                (status.usable, status.wal_bytes, Some(status.log_dir))
+            }
             None => (false, 0, None),
         };
         ControlStats {
@@ -6766,7 +6735,7 @@ impl ShardWorker {
         Ok(ControlReply::Partition(Some(out)))
     }
 
-    /// 取玩家；不存在则先从持久化状态物化（快照/cold/种子 + 尾部 WAL 重放）。
+    /// 取玩家；不存在则从状态库或种子物化，并重放尾部 WAL。
     fn player_mut(&mut self, uid: &str) -> Result<&mut PlayerWorker> {
         self.access_seq += 1;
         let seq = self.access_seq;
@@ -6825,454 +6794,7 @@ impl ShardWorker {
         Ok(player)
     }
 
-    /// LRU 淘汰：状态先落 cold.log（含 base_seq），再次访问时可恢复。
-    fn evict_lru(&mut self) {
-        let victim = self
-            .players
-            .iter()
-            .min_by_key(|(_, player)| player.last_used)
-            .map(|(uid, _)| uid.clone());
-        let Some(uid) = victim else { return };
-        let Some(mut player) = self.players.remove(&uid) else {
-            return;
-        };
-        let mut persisted = false;
-        if let Some(store) = self.store.as_mut() {
-            // 只把改过的分区写进状态库（dungeon 263KB，而不是整玩家 1.3MB）。
-            let seq = store.next_seq;
-            // 淘汰后玩家不再有 WAL 之外的副本，落库必须 fsync（否则回收 WAL 后会丢状态）。
-            let parts = player.player.take_persist_partitions();
-            if !parts.is_empty() {
-                if let Err(err) = store.db.save_player_durable(&uid, seq, &parts, &[]) {
-                    tracing::warn!(uid = %uid, error = %err, "save evicted player partitions failed");
-                }
-            }
-            persisted = true;
-        }
-        tracing::warn!(
-            uid = %uid,
-            players = self.players.len(),
-            persisted,
-            "evict player state"
-        );
-    }
 
-    fn maybe_snapshot(&mut self) {
-        let (Some(store), Some(interval)) = (self.store.as_ref(), self.snapshot_interval) else {
-            return;
-        };
-        if store.next_seq == store.snapshot_seq {
-            return;
-        }
-        if store.last_snapshot_at.elapsed() < interval {
-            return;
-        }
-        if let Err(err) = self.snapshot() {
-            tracing::warn!(error = %err, "shard snapshot failed");
-        }
-    }
-
-    /// 写状态库 → 清 pending/dirty → 轮换 WAL。
-    ///
-    /// 只落「自上次快照以来写过 WAL 的玩家」的脏分区；只有 WAL 尾部、从未物化的玩家
-    /// （崩溃恢复后的待重放记录）临时物化后一并落库，之后才能安全删除旧 WAL 文件。
-    fn snapshot(&mut self) -> Result<()> {
-        let ShardWorker {
-            seed,
-            package,
-            voucher,
-            shop,
-            crisis,
-            gacha,
-            manufact_formulas,
-            workshop_formulas,
-            workshop_bonus,
-            item_catalog,
-            char_names,
-            building_constants,
-            trading,
-            clue,
-            furniture,
-            players,
-            store,
-            ..
-        } = self;
-        let Some(store) = store.as_mut() else {
-            return Ok(());
-        };
-        let seq = store.next_seq;
-        if seq == store.snapshot_seq {
-            return Ok(());
-        }
-        let replay_context = replay::Context {
-            package: package.as_ref(),
-            voucher: voucher.as_deref(),
-            formulas: manufact_formulas,
-            workshop_formulas,
-            workshop_bonus,
-            item_catalog,
-            char_names,
-            constants: building_constants,
-            trading,
-            clue,
-            furniture: furniture.as_ref(),
-            shop: shop.as_deref(),
-            crisis: crisis.as_deref(),
-            gacha: gacha.as_deref(),
-        };
-        let started = Instant::now();
-        let mut players_written = 0usize;
-        let mut partitions_written = 0usize;
-        let mut bytes_written = 0usize;
-        let dirty: Vec<String> = store.dirty.iter().cloned().collect();
-        for uid in dirty {
-            let Some(player) = players.get_mut(&uid) else {
-                continue;
-            };
-            let parts = if store.full_save.remove(&uid) {
-                player.player.take_full_partitions()
-            } else {
-                player.player.take_persist_partitions()
-            };
-            if parts.is_empty() {
-                continue;
-            }
-            partitions_written += parts.len();
-            bytes_written += parts.iter().map(|(_, bytes)| bytes.len()).sum::<usize>();
-            store
-                .db
-                .save_player(&uid, seq, &parts, &[])
-                .with_context(|| format!("save player {uid} partitions"))?;
-            players_written += 1;
-        }
-        let pending_uids: Vec<String> = store.pending.keys().cloned().collect();
-        for uid in pending_uids {
-            if players.contains_key(&uid) {
-                continue;
-            }
-            let mut state = store.materialize(
-                seed,
-                &replay_context,
-                &uid,
-            )?;
-            let parts = if store.full_save.remove(&uid) {
-                state.take_full_partitions()
-            } else {
-                state.take_persist_partitions()
-            };
-            if parts.is_empty() {
-                continue;
-            }
-            partitions_written += parts.len();
-            bytes_written += parts.iter().map(|(_, bytes)| bytes.len()).sum::<usize>();
-            store
-                .db
-                .save_player(&uid, seq, &parts, &[])
-                .with_context(|| format!("save pending player {uid} partitions"))?;
-            players_written += 1;
-        }
-        // 先把 `Durability::None` 提交的分区行落盘，再回收旧 WAL：否则 kill -9
-        // 会丢掉未 fsync 的提交，而对应 WAL 已经删掉，状态无法重放。
-        store.db.flush_durable(seq)?;
-        store.pending.clear();
-        store.wal.close();
-        persist::delete_wal_files_before(&store.dir, seq);
-        store.wal = WalWriter::create(&store.dir, store.shard_id, seq)?;
-        store.snapshot_seq = seq;
-        store.last_snapshot_at = Instant::now();
-        store.dirty.clear();
-        tracing::info!(
-            shard = store.shard_id,
-            seq,
-            players = players_written,
-            partitions = partitions_written,
-            bytes = bytes_written,
-            elapsed_ms = started.elapsed().as_millis() as u64,
-            "shard state store snapshot written"
-        );
-        Ok(())
-    }
-
-    /// 关停：写最终快照、压缩库文件并关闭 WAL。
-    fn shutdown(&mut self) {
-        if let Err(err) = self.snapshot() {
-            tracing::warn!(error = %err, "final shard snapshot failed");
-        }
-        if let Some(store) = self.store.as_mut() {
-            match store.db.compact() {
-                Ok(compacted) => {
-                    tracing::info!(shard = store.shard_id, compacted, "state store compacted")
-                }
-                Err(err) => tracing::warn!(error = %err, "state store compaction failed"),
-            }
-        }
-        self.close();
-    }
-
-    /// 只关闭 WAL（不写快照，等同崩溃现场）。
-    fn close(&mut self) {
-        if let Some(mut store) = self.store.take() {
-            store.wal.close();
-        }
-    }
-
-}
-
-/// 分片持久化状态：状态库（redb）+ WAL 尾部 + WAL 写入器。
-struct ShardStore {
-    dir: PathBuf,
-    shard_id: u32,
-    /// 玩家状态库（按分区分行；只写被改过的分区）。
-    db: PlayerDb,
-    /// 快照之后、尚未物化进 players 的 WAL 记录（按 uid 分组）。
-    pending: HashMap<String, Vec<Record>>,
-    wal: WalWriter,
-    /// 追加失败后可能存在半条记录；在恢复扫描前禁止继续向该尾部写入。
-    wal_failed: bool,
-    /// 下一条 WAL 记录的序号。
-    next_seq: u64,
-    /// 最近一次快照覆盖到的序号（< seq 的记录都已落库）。
-    snapshot_seq: u64,
-    last_snapshot_at: Instant,
-    /// 自上次快照以来写过 WAL 的玩家（快照只落这些玩家的脏分区）。
-    dirty: HashSet<String>,
-    /// 还没有状态库基线的玩家（首次落库要写全量分区，不能只写脏分区）。
-    full_save: HashSet<String>,
-}
-
-impl ShardStore {
-    fn open(log_dir: &std::path::Path, shard_id: usize) -> Result<Self> {
-        let dir = log_dir.join(format!("shard-{shard_id}"));
-        let mut recovery = persist::recover(&dir, shard_id as u32)?;
-        let db_path = dir.join(dtnext_store::PLAYER_DB_FILE);
-        let db = PlayerDb::open(&db_path, 32 * 1024 * 1024)
-            .with_context(|| format!("open state store {}", db_path.display()))?;
-        let imported = import_legacy_state(&db, &dir, &mut recovery)
-            .with_context(|| format!("import legacy state in {}", dir.display()))?;
-        // 真正的快照边界在状态库的 shard_meta 里：旧 recover() 只看 snapshot.bin（已迁走/删除），
-        // 否则会把早已落库的 WAL 记录当待重放，且新 WAL 从 0 开始编号，
-        // 导致 seq < base_seq 的新记录在下次启动被当作已覆盖而永久丢失。
-        let db_seq = db
-            .meta_get("snapshot_seq")?
-            .as_deref()
-            .and_then(dtnext_store::decode_seq)
-            .unwrap_or(0);
-        let base = recovery.snapshot_seq.max(db_seq);
-        for records in recovery.pending.values_mut() {
-            records.retain(|record| record.seq >= base);
-        }
-        recovery.pending.retain(|_, records| !records.is_empty());
-        let next_seq = base.max(recovery.next_seq);
-        if next_seq != recovery.next_seq {
-            recovery.wal.close();
-            recovery.wal = WalWriter::create(&dir, shard_id as u32, next_seq)?;
-        }
-        recovery.next_seq = next_seq;
-        recovery.snapshot_seq = base;
-        if imported > 0 {
-            tracing::info!(
-                shard = shard_id,
-                players = imported,
-                "imported legacy snapshot/cold into state store"
-            );
-        }
-        Ok(Self {
-            dir,
-            shard_id: shard_id as u32,
-            db,
-            pending: recovery.pending,
-            wal: recovery.wal,
-            wal_failed: false,
-            next_seq: recovery.next_seq,
-            snapshot_seq: recovery.snapshot_seq,
-            last_snapshot_at: Instant::now(),
-            dirty: HashSet::new(),
-            full_save: HashSet::new(),
-        })
-    }
-
-    /// 非玩家数据读取（邮件行等）。
-    fn aux_get(&self, key: &str) -> Result<Option<Vec<u8>>> {
-        self.db.aux_get(key)
-    }
-
-    /// 非玩家数据写入（立即 fsync；邮件行没有 WAL 重放兜底）。
-    fn aux_set(&self, key: &str, value: &[u8]) -> Result<()> {
-        self.db.aux_set_durable(key, value)
-    }
-
-    fn append(&mut self, ts: i64, uid: &str, op: u16, payload: &[u8]) {
-        if let Err(err) = self.append_checked(ts, uid, op, payload) {
-            tracing::warn!(
-                shard = self.shard_id,
-                error = %err,
-                "append wal failed"
-            );
-        }
-    }
-
-    /// 候选态提交不能吞掉追加错误：只有写入成功才能发布状态或确认待投递事件。
-    fn append_checked(&mut self, ts: i64, uid: &str, op: u16, payload: &[u8]) -> Result<()> {
-        if self.wal_failed {
-            anyhow::bail!("WAL append disabled after an earlier failure; recovery required");
-        }
-        if let Err(err) = self.wal.append(ts, uid, op, payload) {
-            self.wal_failed = true;
-            return Err(err);
-        }
-        self.next_seq = self.wal.seq();
-        self.dirty.insert(uid.to_string());
-        Ok(())
-    }
-
-    /// 物化一个玩家：状态库分区行 > 种子，然后按序重放 seq >= base_seq 的尾部记录。
-    fn materialize(
-        &mut self,
-        seed: &PlayerSeed,
-        context: &replay::Context<'_>,
-        uid: &str,
-    ) -> Result<PlayerState> {
-        let package = context.package;
-        let loaded = self
-            .db
-            .load_player(uid)
-            .with_context(|| format!("load state rows for uid {uid}"))?;
-        let (base_seq, mut state) = match loaded {
-            Some((base_seq, parts)) => (
-                base_seq,
-                PlayerState::from_parts(parts)
-                    .with_context(|| format!("rebuild state for uid {uid}"))?,
-            ),
-            None => {
-                // 种子里没有基线：标记首次落库写全量，否则只写脏分区会丢其余分区。
-                self.full_save.insert(uid.to_string());
-                let mut state = seed.load()
-                    .with_context(|| format!("load seed state for uid {uid}"))?;
-                if matches!(seed, PlayerSeed::Minimal)
-                    && self.pending.get(uid).is_none_or(|records| records.is_empty())
-                {
-                    dtnext_rules::gacha::initialize_fresh_gacha_pity(&mut state)?;
-                    // 独立来源日志先于其它玩家操作；即使首次寻访前崩溃，也不会丢失新建证明。
-                    self.append_checked(0, uid, persist::OP_GACHA_FRESH_ORIGIN,
-                        b"{\"version\":3,\"source\":\"minimal\"}")?;
-                }
-                (0u64, state)
-            }
-        };
-        // 旧存档把服务端扩展键（战斗凭证/回放/抽卡保底/每日刷新标记）塞在业务分区里：
-        // 物化时一次性搬进服务端专用分区 `dnExt`（幂等），再重放 WAL。
-        let migrated = dtnext_rules::migrate_extensions(&mut state);
-        if migrated > 0 {
-            tracing::info!(
-                shard = self.shard_id,
-                uid,
-                keys = migrated,
-                "migrated legacy extension keys into dnExt"
-            );
-        }
-        if let Some(records) = self.pending.get(uid) {
-            for record in records {
-                if record.seq >= base_seq {
-                    if record.op == persist::OP_SAVE_REPAIR {
-                        dtnext_rules::save_repair::replay(&mut state, &record.payload)
-                            .with_context(|| format!("replay save repair seq {} for uid {uid}", record.seq))?;
-                        continue;
-                    }
-                    context.apply(&self.db, &mut state, record);
-                }
-            }
-        }
-        let repair = dtnext_rules::save_repair::prepare(&mut state, package.map(Arc::as_ref), uid)?;
-        if !repair.is_empty() {
-            // WAL 必须成功才发布候选态；失败保留 pending，下一次物化仍能完整恢复。
-            self.wal.append(0, uid, persist::OP_SAVE_REPAIR, &repair.payload()?)?;
-            self.next_seq = self.wal.seq();
-            self.dirty.insert(uid.to_string());
-            repair.apply(&mut state)?;
-            tracing::warn!(shard = self.shard_id, uid, paths = ?repair.paths,
-                "repaired player save fields; originals retained in dnExt.saveRepair");
-        }
-        self.pending.remove(uid);
-        // 重放/加载产生的 delta 脏位不应跨进程（syncData 总是给全量）；
-        // 持久化脏位保留：重放出来的分区仍需要落库。
-        state.clear_dirty();
-        // 只读请求也可能首次物化并重放日志。快照按分片 dirty 集合枚举玩家，
-        // 仅保留分区脏位不足以保存重放结果，随后回收 WAL 会丢失这些修改。
-        if self.full_save.contains(uid) || !state.persist_dirty_partitions().is_empty() {
-            self.dirty.insert(uid.to_string());
-        }
-        Ok(state)
-    }
-}
-
-/// 把旧版 snapshot.bin / cold.log 一次性导入状态库，然后删除旧文件。
-///
-/// 旧快照的每个玩家 blob 拆成顶层分区行（base_seq = 快照 seq）；cold 行保留自己的
-/// base_seq（= 淘汰时的 WAL 序号）。返回导入的玩家数。
-fn import_legacy_state(
-    db: &PlayerDb,
-    dir: &std::path::Path,
-    recovery: &mut persist::Recovery,
-) -> Result<usize> {
-    let mut imported = 0usize;
-    let mut max_seq = 0u64;
-    if let Some(mut snapshot) = recovery.snapshot.take() {
-        let seq = snapshot.seq;
-        max_seq = max_seq.max(seq);
-        let uids: Vec<String> = snapshot.players.keys().cloned().collect();
-        for uid in uids {
-            let Some(blob) = snapshot.read_blob(&uid)? else {
-                continue;
-            };
-            let parts = dtnext_state::split_save_parts(&blob)
-                .with_context(|| format!("split legacy snapshot blob for uid {uid}"))?;
-            db.save_player(&uid, seq, &parts, &[])?;
-            imported += 1;
-        }
-        drop(snapshot);
-        let path = dir.join(persist::SNAPSHOT_FILE);
-        if path.exists() {
-            std::fs::remove_file(&path)
-                .with_context(|| format!("remove imported snapshot {}", path.display()))?;
-        }
-    }
-    if recovery.cold.len() > 0 {
-        let uids: Vec<String> = recovery.cold.uids().cloned().collect();
-        for uid in &uids {
-            if let Some((base_seq, _)) = recovery.cold.read(uid)? {
-                max_seq = max_seq.max(base_seq);
-            }
-        }
-        for uid in uids {
-            let Some((base_seq, blob)) = recovery.cold.read(&uid)? else {
-                continue;
-            };
-            let parts = dtnext_state::split_save_parts(&blob)
-                .with_context(|| format!("split legacy cold blob for uid {uid}"))?;
-            db.save_player(&uid, base_seq, &parts, &[])?;
-            imported += 1;
-        }
-        recovery.cold.clear()?;
-        let path = dir.join(persist::COLD_FILE);
-        if path.exists() {
-            std::fs::remove_file(&path)
-                .with_context(|| format!("remove imported cold store {}", path.display()))?;
-        }
-    }
-    if imported > 0 {
-        // 导入结果必须在删除旧 snapshot/cold 文件之前落盘：否则 kill -9 会同时失去
-        // DB 里的未持久化提交和已删除的旧文件。
-        db.flush_durable(max_seq)?;
-    }
-    // 旧文件即使为空（冷库没内容）也清掉，避免下次启动误判还有待导入数据。
-    for name in [persist::SNAPSHOT_FILE, persist::COLD_FILE] {
-        let path = dir.join(name);
-        if path.exists() {
-            std::fs::remove_file(&path)
-                .with_context(|| format!("remove imported legacy file {}", path.display()))?;
-        }
-    }
-    Ok(imported)
 }
 
 /// 空增量内层（与 `dtnext_contract::encode::EMPTY_DELTA` 一致）。
