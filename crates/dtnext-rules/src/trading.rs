@@ -369,9 +369,7 @@ pub fn refresh_trading_timeline(
                 .and_then(Value::as_f64)
                 .filter(|speed| speed.is_finite() && *speed > 0.0)
                 .unwrap_or(1.0);
-            let seconds = (point.max(0.0) / speed)
-                .ceil()
-                .max(1.0) as i64;
+            let seconds = (point.max(0.0) / speed).ceil().max(1.0) as i64;
             now.saturating_add(seconds)
         } else {
             -1
@@ -809,6 +807,23 @@ pub(crate) fn apply_trade_limit_projection(
     package: &Package,
 ) -> Result<usize, RuleError> {
     let constants = load_trading_constants(package);
+    let central_order_buffs: Vec<_> = if crate::accrue::building_clock(state).is_some() {
+        slots
+            .iter()
+            .filter(|(_, room, _, _)| room == "CONTROL")
+            .flat_map(|(_, _, _, members)| members)
+            .filter_map(|inst| active.get(inst))
+            .flatten()
+            .filter(|buff| buff.buff_id.starts_with("control_meeting&ord"))
+            .filter_map(|buff| {
+                let (_, clause) = buff.description.split_once("；当<@cc.kw>")?;
+                let (name, _) = clause.split_once("</>入驻贸易站时")?;
+                Some((name, direct_order_limit_points(clause)?))
+            })
+            .collect()
+    } else {
+        Vec::new()
+    };
     let mut written = 0;
     for (slot_id, room_type, level, members) in slots {
         if room_type != "TRADING" {
@@ -818,7 +833,12 @@ pub(crate) fn apply_trade_limit_projection(
             .iter()
             .filter_map(|inst| char_ids.get(inst).cloned())
             .collect();
-        let mut bonus = 0_i64;
+        let mut bonus = central_order_buffs
+            .iter()
+            .filter(|(name, _)| room_has_name(package, &room_chars, name))
+            .map(|(_, bonus)| *bonus)
+            .max()
+            .unwrap_or(0);
         for inst in members {
             let Some(buffs) = active.get(inst) else {
                 continue;

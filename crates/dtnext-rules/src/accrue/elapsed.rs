@@ -188,6 +188,18 @@ pub fn next_skill_boundary(
                 );
                 for buff in buffs {
                     let desc = buff.description.as_str();
+                    if buff.buff_id.starts_with("manu_prod_spd_reduce") {
+                        let maximum = MAX_AP / MOOD_AP_PER_POINT;
+                        if let Some(step) = desc
+                            .split_once("每有<@cc.kw>")
+                            .and_then(|(_, tail)| tail.split_once('<'))
+                            .and_then(|(value, _)| value.parse::<i64>().ok())
+                            .filter(|step| (1..=maximum).contains(step))
+                        {
+                            thresholds
+                                .extend((1..maximum).filter(|point| (maximum - point) % step == 0));
+                        }
+                    }
                     let marker = ["当自身心情大于", "当自身心情处于", "心情<@cc.vup>"]
                         .iter()
                         .filter_map(|marker| desc.find(marker))

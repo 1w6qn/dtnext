@@ -20,8 +20,8 @@
 //!   global.apCost（各持有者最大）、apCost.<instId>（各持有者叠加）、其他设施 apCost、
 //!   dormitory.recover；派系条件按描述里的 `<$cc.g.sp>`/`<$cc.g.X>`/`<$cc.tag.X>`/
 //!   `<$cc.nation.X>` 对照 character_table.Characters 计数。真实存档复现 25/75/10/5。
-//!   启用 building_clock 后，控制室 `changeScale` 使用已计算的全员恢复 + 个人技能消耗/恢复，
-//!   其他设施应用各自 control apCost；投影里的 per-inst 展示汇总不再重复计入实际速率。
+//!   启用 building_clock 后，实际速率使用基础消耗、有效进驻减耗和技能修正；
+//!   中枢全员恢复使用叠加总量，不再重复加上 global 的单份值。
 //! - 中枢生产系数（control_prod/tra/meeting/hire/train 前缀）投影到
 //!   `rooms.CONTROL[slotId].buff` 的 `manufacture.speed` / `trading.speed` /
 //!   `meeting.speedUp` / `training.speed`（小数比例，如 +7% → 0.07；与房间 buff.speed 同口径），
@@ -74,6 +74,7 @@ use crate::RuleError;
 pub const MAX_AP: i64 = 8_640_000;
 /// 工作房基础心情消耗（raw AP/秒，见模块文档的实测口径）。
 pub const WORK_BASE_SCALE: i64 = -65;
+const STANDARD_WORK_COST: i64 = 100;
 /// 宿舍基础恢复的结构项（点/小时）：1.5 + 0.1×等级 + 氛围×0.0004。
 pub const DORM_BASE_POINTS: f64 = 1.5;
 pub const DORM_PER_LEVEL_POINTS: f64 = 0.1;
@@ -936,13 +937,26 @@ pub fn recompute_char_scales_at(
 
     // 控制中枢 → 宿舍全局加成（同组取最高档）。
     let mut control_best: HashMap<String, f64> = HashMap::new();
+    let mut elite_dorm_recovery = 0.0_f64;
     for (inst, buffs) in active.iter() {
         if slots[assigned[inst]].1.room_type != "CONTROL" {
             continue;
         }
         for buff in buffs {
+            if highest_per_slot && buff.buff_id.starts_with("control_dorm_rec_tag") {
+                if let Some(points) = parse_control_dorm_points(&buff.description) {
+                    elite_dorm_recovery = elite_dorm_recovery.max(points);
+                }
+                continue;
+            }
             if let Some(points) = parse_control_dorm_points(&buff.description) {
-                let key = buff_group_key(&buff.buff_id).to_string();
+                let family = buff_group_key(&buff.buff_id);
+                let key = if highest_per_slot && family == "control_dorm_rec2" {
+                    "control_dorm_rec"
+                } else {
+                    family
+                }
+                .to_string();
                 let entry = control_best.entry(key).or_insert(f64::MIN);
                 if points > *entry {
                     *entry = points;
@@ -955,6 +969,11 @@ pub fn recompute_char_scales_at(
         .copied()
         .filter(|value| *value > f64::MIN)
         .sum();
+    let elite_dorm_names = if elite_dorm_recovery > 0.0 {
+        crate::room_speed::term_member_names(package, "cc.g.elite")
+    } else {
+        Vec::new()
+    };
 
     // 房间级修正：所有/全体干员心情消耗减免、消除心情消耗。
     let mut room_relief = vec![0.0_f64; slots.len()];
@@ -1195,6 +1214,24 @@ pub fn recompute_char_scales_at(
         .flat_map(|(_, info)| info.members.iter())
         .filter_map(|inst| char_ids.get(inst).map(|char_id| (*inst, char_id.clone())))
         .collect();
+    let working_count = |members: &[i64]| {
+        members
+            .iter()
+            .filter(|inst| facts.get(inst).is_some_and(|(_, _, dispersed)| !dispersed))
+            .count()
+    };
+    let root = package.root_record(BUILDING_TABLE, "clz_Torappu_BuildingData");
+    let control_relief = root
+        .and_then(|root| root.table("ControlData"))
+        .and_then(|control| control.i64("BasicCostBuff"))
+        .unwrap_or(-5)
+        .saturating_neg()
+        .saturating_mul(
+            control_members
+                .iter()
+                .filter(|(inst, _)| facts.get(inst).is_some_and(|(_, _, dispersed)| !dispersed))
+                .count() as i64,
+        );
     let control_room_members: Vec<(String, Vec<i64>)> = slots
         .iter()
         .map(|(_, info)| (info.room_type.clone(), info.members.clone()))
@@ -1242,8 +1279,13 @@ pub fn recompute_char_scales_at(
                     "CONTROL" if highest_per_slot => {
                         let global = control_projection
                             .as_ref()
-                            .map(|(_, projection)| projection.global_ap_cost)
-                            .unwrap_or(0);
+                            .and_then(|(_, projection)| {
+                                projection
+                                    .per_inst_ap_cost
+                                    .iter()
+                                    .find(|(target, _)| *target == inst)
+                            })
+                            .map_or(0, |(_, value)| *value);
                         let mut personal = active.get(&inst).map_or(0, |buffs| {
                             let eligible: Vec<ActiveBuff> = buffs
                                 .iter()
@@ -1252,6 +1294,7 @@ pub fn recompute_char_scales_at(
                                         || resource_pool.get("bd_mujica").copied().unwrap_or(0)
                                             >= 40)
                                         && !buff.buff_id.starts_with("control_mp_aegir1")
+                                        && !buff.buff_id.starts_with("control_mp_bd&trade")
                                         && !buff.buff_id.starts_with("control_clue_cost")
                                         && !buff.buff_id.starts_with("control_mp&meet_spd")
                                         && (!buff.buff_id.starts_with("control_meeting&mp_cost")
@@ -1269,6 +1312,57 @@ pub fn recompute_char_scales_at(
                                 .collect();
                             -points_to_scale(skill_mood_cost(&eligible))
                         });
+                        if let Some(buffs) = active.get(&inst) {
+                            for buff in buffs
+                                .iter()
+                                .filter(|buff| buff.buff_id.starts_with("control_mp_bd&trade"))
+                            {
+                                let desc = &buff.description;
+                                if let Some(step) = desc
+                                    .split_once("每有")
+                                    .and_then(|(_, tail)| parse_vup_values(tail).first().copied())
+                                    .filter(|step| *step > 0.0)
+                                {
+                                    let points =
+                                        resource_pool.get("bd_mujica").copied().unwrap_or(0).max(0)
+                                            as f64;
+                                    personal -= points_to_scale(
+                                        (points / step).floor()
+                                            * parse_mood_cost_points(desc).unwrap_or(0.0),
+                                    );
+                                }
+                            }
+                        }
+                        let name = char_ids
+                            .get(&inst)
+                            .and_then(|id| package.record("character_table", "Characters", id))
+                            .and_then(|record| record.str("Name"));
+                        for (other, _) in control_members.iter().filter(|(other, _)| *other != inst)
+                        {
+                            for buff in active.get(other).into_iter().flatten() {
+                                let desc = &buff.description;
+                                if buff.buff_id.starts_with("control_mp&meet_spd")
+                                    && keyword_text(desc).is_some_and(|target| Some(target) == name)
+                                {
+                                    personal -= points_to_scale(
+                                        parse_mood_cost_points(desc).unwrap_or(0.0),
+                                    );
+                                } else if buff.buff_id.starts_with("control_dorm_rec2") {
+                                    if let Some((_, clause)) = desc.split_once("；当与") {
+                                        if keyword_text(clause)
+                                            .is_some_and(|target| Some(target) == name)
+                                        {
+                                            personal += points_to_scale(
+                                                parse_vup_values(clause)
+                                                    .first()
+                                                    .copied()
+                                                    .unwrap_or(0.0),
+                                            );
+                                        }
+                                    }
+                                }
+                            }
+                        }
                         if let Some(rate) = control_aegir_personal_rate(
                             state,
                             package,
@@ -1331,11 +1425,11 @@ pub fn recompute_char_scales_at(
                         {
                             personal = personal.max(0);
                         }
-                        global + personal
+                        -STANDARD_WORK_COST + control_relief + global + personal
                             - control_room_mood_penalty(&control_members, &active, inst)
                     }
                     "RECYCLE" if crate::recycle::working(state, package, slot_id, now) => {
-                        -points_to_scale(1.0) + 5 * control_members.len() as i64
+                        -STANDARD_WORK_COST + control_relief
                             - active
                                 .get(&inst)
                                 .map_or(0, |buffs| points_to_scale(skill_mood_cost(buffs)))
@@ -1349,7 +1443,11 @@ pub fn recompute_char_scales_at(
                             inst,
                             buffs,
                         );
-                        if cost == 0.0 { 0 } else { -points_to_scale(cost) + 5 * control_members.len() as i64 }
+                        if cost == 0.0 {
+                            0
+                        } else {
+                            -points_to_scale(cost) + control_relief
+                        }
                     }),
                     "DORMITORY" => {
                         let comfort = state
@@ -1377,6 +1475,16 @@ pub fn recompute_char_scales_at(
                                 + DORM_PER_LEVEL_POINTS * info.level as f64
                                 + DORM_PER_COMFORT_POINTS * comfort
                                 + dorm_global;
+                            if char_ids
+                                .get(&inst)
+                                .and_then(|id| package.record("character_table", "Characters", id))
+                                .and_then(|record| record.str("Name"))
+                                .is_some_and(|name| {
+                                    elite_dorm_names.iter().any(|elite| elite == name)
+                                })
+                            {
+                                points += elite_dorm_recovery;
+                            }
                             if let Some(dorm) = dorm_info.get(slot_id) {
                                 points += dorm.all_bonus;
                                 if let Some(&extra) = dorm.team_bonus_of.get(&inst) {
@@ -1408,13 +1516,34 @@ pub fn recompute_char_scales_at(
                             points_to_scale(points)
                         }
                     }
+                    "WORKSHOP" if highest_per_slot => 0,
                     room_type if work_consumes(room_type) => {
                         if room_eliminate[*index] {
                             0
                         } else {
-                            let mut scale = WORK_BASE_SCALE;
-                            if room_type == "MANUFACTURE" || room_type == "TRADING" {
-                                scale += headcount_relief(info.members.len());
+                            let mut scale = if highest_per_slot {
+                                -STANDARD_WORK_COST + control_relief
+                            } else {
+                                WORK_BASE_SCALE
+                            };
+                            if matches!(room_type, "MANUFACTURE" | "TRADING") {
+                                let room_relief = if highest_per_slot {
+                                    let field = if room_type == "MANUFACTURE" {
+                                        "ManufactManpowerCostByNum"
+                                    } else {
+                                        "TradingManpowerCostByNum"
+                                    };
+                                    let count = working_count(&info.members);
+                                    root.and_then(|root| root.list(field))
+                                        .and_then(|list| {
+                                            list.i64(count.min(list.len().saturating_sub(1)))
+                                        })
+                                        .map(i64::saturating_neg)
+                                        .unwrap_or_else(|| headcount_relief(count))
+                                } else {
+                                    headcount_relief(info.members.len())
+                                };
+                                scale += room_relief;
                             }
                             scale += points_to_scale(room_relief[*index]);
                             if let Some((_, projection)) =
@@ -1717,6 +1846,12 @@ pub struct ControlProjection {
     pub trading_speed: f64,
     /// 人力办公室联络速度。
     pub hire_speed: f64,
+    /// 只比较办公室固有联络速度的全局阈值技能。
+    pub(crate) hire_threshold_bonus: Option<(f64, f64)>,
+    /// 仅作用于计算技能的设施计数，不改变真实房间或电力。
+    pub(crate) extra_power_facilities: i64,
+    /// 集群狩猎的每名制造站深海猎人效率和单站上限。
+    pub(crate) abyssal_manufacture: Option<(f64, f64)>,
     /// `buff.meeting.speedUp`：会客室线索搜集速度。
     pub meeting_speed_up: f64,
     /// `buff.training.speed`：训练室专精速度。
@@ -1746,6 +1881,7 @@ fn control_target_room(buff_id: &str) -> Option<&'static str> {
         ("control_train_spd", "TRAINING"),
         ("control_hire_", "HIRE"),
         ("control_mp_bd&trade", "TRADING"),
+        ("control_mp&meet_spd", "MEETING"),
     ];
     TABLE
         .iter()
@@ -1926,6 +2062,32 @@ fn control_coefficient_value(
                     == Some(name)
             });
         return Some((target, if present { *percentages.first()? } else { 0.0 }));
+    }
+    if elapsed && buff.buff_id.starts_with("control_meeting&mp_cost") {
+        let term = description
+            .split_once('；')
+            .map(|(first, _)| first)
+            .unwrap_or(description);
+        let (kind, faction) = parse_faction_term(term)?;
+        let count = occupancy.members_matching(package, kind, faction) as f64;
+        let rate = *percentages.first()?;
+        return Some((
+            target,
+            (count * rate).min(*percentages.get(1).unwrap_or(&f64::INFINITY)),
+        ));
+    }
+    if elapsed && buff.buff_id.starts_with("control_mp&meet_spd") {
+        let partner = keyword_text(description)?;
+        let matched = members
+            .iter()
+            .filter(|(inst, _)| *inst != self_inst)
+            .any(|(_, id)| {
+                package
+                    .record("character_table", "Characters", id)
+                    .and_then(|record| record.str("Name"))
+                    == Some(partner)
+            });
+        return Some((target, if matched { *percentages.first()? } else { 0.0 }));
     }
     if buff.buff_id.starts_with("control_prod_bd_spd") {
         let every = description.find("每有")?;
@@ -2151,6 +2313,19 @@ fn control_projection_from_active(
             }
             if desc.contains("其他设施") {
                 let mut value = base;
+                if elapsed && id.starts_with("control_mp_bd_cost_expand") {
+                    if let Some([step, extra, ..]) = desc
+                        .split_once("每有")
+                        .map(|(_, clause)| parse_vup_values(clause))
+                        .as_deref()
+                    {
+                        if *step > 0.0 {
+                            value += (pool.get("bd_b1").copied().unwrap_or(0).max(0) as f64 / step)
+                                .floor()
+                                * extra;
+                        }
+                    }
+                }
                 if desc.contains("魔王") && has_mowang {
                     if let Some(extra) = values.get(1).copied() {
                         value += extra;
@@ -2179,12 +2354,58 @@ fn control_projection_from_active(
     }
     // 生产系数（control_prod/tra/meeting/hire/train）：同种效果取最高后跨技能求和。
     let mut prod_best: HashMap<&'static str, HashMap<String, f64>> = HashMap::new();
+    let mut hire_threshold_bonus: Option<(f64, f64)> = None;
+    let mut extra_power_facilities = 0_i64;
+    let mut abyssal_manufacture: Option<(f64, f64)> = None;
     for (inst, _char_id) in members {
         let Some(buffs) = active.get(inst) else {
             continue;
         };
         for buff in buffs {
             if buff.buff_id.starts_with(CONTROL_MOOD_COST_PREFIX) {
+                continue;
+            }
+            let desc = buff.description.as_str();
+            if elapsed && buff.buff_id.starts_with("control_mp_aegir2") {
+                if let Some(term) = desc
+                    .split_once("<$cc.c.abyssal2_")
+                    .and_then(|(_, tail)| tail.split_once('>'))
+                    .map(|(code, _)| format!("cc.c.abyssal2_{code}"))
+                    .and_then(|term| package.record("gamedata_const", "TermDescriptionDict", &term))
+                    .and_then(|record| record.str("Description"))
+                {
+                    if let [per, cap, ..] = parse_percent_values(term).as_slice() {
+                        if abyssal_manufacture.is_none_or(|(previous, _)| *per > previous) {
+                            abyssal_manufacture = Some((*per, *cap));
+                        }
+                    }
+                }
+                continue;
+            }
+            if elapsed && buff_group_key(&buff.buff_id) == "control_hire_spd" {
+                if let [threshold, bonus, ..] = parse_percent_values(desc).as_slice() {
+                    if hire_threshold_bonus.is_none_or(|(_, previous)| *bonus > previous) {
+                        hire_threshold_bonus = Some((*threshold, *bonus));
+                    }
+                }
+                continue;
+            }
+            if elapsed && buff.buff_id.starts_with("control_pow_bot") {
+                if let Some(name) = keyword_text(desc) {
+                    if occupancy.slots.iter().any(|(room, chars)| {
+                        room == "POWER"
+                            && chars.iter().any(|id| {
+                                package
+                                    .record("character_table", "Characters", id)
+                                    .and_then(|record| record.str("Name"))
+                                    == Some(name)
+                            })
+                    }) {
+                        if let Some(count) = parse_vup_values(desc).first() {
+                            extra_power_facilities = extra_power_facilities.max(*count as i64);
+                        }
+                    }
+                }
                 continue;
             }
             let Some((target, value)) =
@@ -2224,6 +2445,9 @@ fn control_projection_from_active(
         manufacture_gold_speed: prod_totals.get("MANUFACTURE_GOLD").copied().unwrap_or(0.0),
         trading_speed: prod_totals.get("TRADING").copied().unwrap_or(0.0),
         hire_speed: prod_totals.get("HIRE").copied().unwrap_or(0.0),
+        hire_threshold_bonus,
+        extra_power_facilities,
+        abyssal_manufacture,
         meeting_speed_up: prod_totals.get("MEETING").copied().unwrap_or(0.0),
         training_speed: prod_totals.get("TRAINING").copied().unwrap_or(0.0),
     }

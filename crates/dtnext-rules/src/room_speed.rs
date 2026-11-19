@@ -388,6 +388,7 @@ fn stationed_term_count(char_ids: &HashMap<i64, String>, package: &Package, term
 /// 房间内条件技能需要的成员上下文。
 struct RoomMemberContext<'a> {
     room_chars: &'a [String],
+    mood_by_member: &'a HashMap<i64, f64>,
     working_room_chars: &'a [String],
     stationed: &'a HashMap<i64, String>,
     slots: &'a [(String, String, i64, Vec<i64>)],
@@ -1248,6 +1249,7 @@ fn warehouse_capacity_speed_value(buff_id: &str, description: &str, capacity: i6
 
 /// 单名干员提供的仓库容量加成（格），同组多档取绝对增量最大者。
 fn member_capacity_bonus(
+    inst: i64,
     buffs: &[ActiveBuff],
     members: i64,
     pool: &HashMap<String, i64>,
@@ -1256,7 +1258,13 @@ fn member_capacity_bonus(
     let mut best: HashMap<String, i64> = HashMap::new();
     for buff in buffs {
         let desc = buff.description.as_str();
-        if !desc.contains("仓库容量上限") && !buff.buff_id.starts_with("manu_skill_limit") {
+        let drop_capacity = context
+            .filter(|context| context.elapsed)
+            .filter(|_| buff_group_key(&buff.buff_id) == "manu_prod_spd_addition&cost");
+        if !desc.contains("仓库容量上限")
+            && !buff.buff_id.starts_with("manu_skill_limit")
+            && drop_capacity.is_none()
+        {
             continue;
         }
         let elapsed_skill_limit = context
@@ -1271,7 +1279,13 @@ fn member_capacity_bonus(
         ) {
             continue;
         }
-        let mut value = if let Some(context) = elapsed_skill_limit {
+        let mut value = if let Some(context) = drop_capacity {
+            if mood_drop(context, inst) > number_after(desc, "大于")? as f64 {
+                number_after(desc, "仓库容量")?
+            } else {
+                0
+            }
+        } else if let Some(context) = elapsed_skill_limit {
             manufacture_skill_capacity_value(desc, context)?
         } else if buff.buff_id.starts_with("manu_skill_limit") {
             let Some(context) = context else {
@@ -1316,6 +1330,7 @@ fn manufacture_capacity_bonus(
     for inst in members {
         let buffs = active.get(inst)?;
         total = total.saturating_add(member_capacity_bonus(
+            *inst,
             buffs,
             members.len() as i64,
             pool,
@@ -1553,10 +1568,17 @@ fn round4(value: f64) -> f64 {
     (value * 10_000.0).round() / 10_000.0
 }
 
-/// 某个成员在本房间的速度技能贡献：`(设施数量类, 普通类, 固定类)`。
-///
-/// 普通类参与最终 `buff.speed`；固定类额外用于 variable2 的房间级分母，因此计数乘算族与
-/// variable2 自身只记 0。这里不做跨成员汇总，避免 variable2 反馈到自身。
+/// 内容包 `cc.bd.costdrop`：心情上限与当前心情的差值。
+fn mood_drop(context: &RoomMemberContext<'_>, inst: i64) -> f64 {
+    let current = context
+        .mood_by_member
+        .get(&inst)
+        .copied()
+        .unwrap_or(MAX_AP as f64);
+    (MAX_AP as f64 - current).max(0.0) / crate::mood::MOOD_AP_PER_POINT as f64
+}
+
+/// 单名成员的（设施数量、普通、固定）效率；固定部分用于 variable2 的房间级分母。
 fn member_speed_contributions(
     inst: i64,
     buffs: &[ActiveBuff],
@@ -1616,6 +1638,20 @@ fn member_speed_contributions(
             }
             (Some(context), "manu_prod_spd&fraction") => {
                 Some((manufacture_member_speed_value(desc, context)?, 0.0))
+            }
+            (Some(context), "manu_prod_spd_addition&cost" | "manu_prod_spd_reduce") => {
+                let drop = mood_drop(context, inst);
+                let percents = parse_percent_values(desc);
+                let base = *percents.first()?;
+                let value = if group == "manu_prod_spd_reduce" {
+                    let step = number_after(desc, "每有")?.max(1) as f64;
+                    base + (drop / step).floor() * percents.get(1)?
+                } else if drop > number_after(desc, "大于")? as f64 {
+                    base
+                } else {
+                    0.0
+                };
+                Some((value, value))
             }
             (Some(context), "manu_skill_spd1") => {
                 let value = manufacture_skill_speed_value(desc, context)?;
@@ -1783,6 +1819,7 @@ fn speed_from_active(
     trade_stock_limit: i64,
     warmup_secs: &HashMap<i64, i64>,
     central_bonus: f64,
+    abyssal_bonus: f64,
     context: Option<&RoomMemberContext<'_>>,
 ) -> Option<RoomSpeed> {
     let manufacture_capacity = manufacture_capacity_bonus(members, active, pool, context)?;
@@ -1867,8 +1904,13 @@ fn speed_from_active(
             normal_total += *normal_value;
         }
     }
-    normal_total +=
-        station_scaled_room_bonus(members, &member_fixed, active, zeroing, &zeroers, context)?;
+    // 集群狩猎优先于配合意识，自动化系列的归零优先于集群狩猎。
+    if abyssal_bonus > 0.0 && !zeroing {
+        normal_total += abyssal_bonus;
+    } else {
+        normal_total +=
+            station_scaled_room_bonus(members, &member_fixed, active, zeroing, &zeroers, context)?;
+    }
     Some(RoomSpeed {
         speed: round4(base + normal_total + facility_total + central_bonus),
         s_speed: round4(facility_total),
@@ -1891,6 +1933,25 @@ pub(crate) fn write_from_active(
 ) -> Result<usize, RuleError> {
     // 首次 elapsed WAL 写入游标前仍须按旧规则投影，历史记录重放不变。
     let elapsed = crate::accrue::building_clock(state).is_some();
+    let abyssal = control
+        .and_then(|projection| projection.abyssal_manufacture)
+        .and_then(|(per, cap)| {
+            let package = package?;
+            let names = term_member_names(package, "cc.g.abyssal");
+            let matches = slots
+                .iter()
+                .filter(|(_, room, _, _)| room == "MANUFACTURE")
+                .flat_map(|(_, _, _, members)| members)
+                .filter_map(|inst| char_ids.get(inst))
+                .filter(|id| {
+                    package
+                        .record("character_table", "Characters", id)
+                        .and_then(|record| record.str("Name"))
+                        .is_some_and(|name| names.iter().any(|known| known == name))
+                })
+                .count();
+            Some((per * matches as f64, cap, names))
+        });
     let training_helpers: HashSet<_> = if elapsed {
         slots
             .iter()
@@ -1918,7 +1979,8 @@ pub(crate) fn write_from_active(
     let power_rooms = slots
         .iter()
         .filter(|(_, room_type, _, _)| room_type == "POWER")
-        .count() as i64;
+        .count() as i64
+        + control.map_or(0, |projection| projection.extra_power_facilities);
     let trading_rooms = slots
         .iter()
         .filter(|(_, room_type, _, _)| room_type == "TRADING")
@@ -1985,6 +2047,17 @@ pub(crate) fn write_from_active(
             let room_chars: Vec<String> = members
                 .iter()
                 .filter_map(|inst| char_ids.get(inst).cloned())
+                .collect();
+            let mood_by_member = members
+                .iter()
+                .map(|inst| {
+                    (
+                        *inst,
+                        state
+                            .get_f64(&["building", "chars", &inst.to_string(), "ap"])
+                            .unwrap_or(MAX_AP as f64),
+                    )
+                })
                 .collect();
             let working_room_chars: Vec<String> = members
                 .iter()
@@ -2057,6 +2130,7 @@ pub(crate) fn write_from_active(
                 .collect();
             let member_context = package.map(|package| RoomMemberContext {
                 room_chars: &room_chars,
+                mood_by_member: &mood_by_member,
                 working_room_chars: &working_room_chars,
                 stationed: char_ids,
                 slots,
@@ -2114,7 +2188,18 @@ pub(crate) fn write_from_active(
                 trading: trading_rooms,
                 members: members.len() as i64,
             };
-            let Some(outcome) = speed_from_active(
+            let abyssal_bonus = if room == "MANUFACTURE" {
+                abyssal
+                    .as_ref()
+                    .and_then(|(per, cap, names)| {
+                        let count = named_member_count(&room_chars, package?, names)?;
+                        Some((per * count as f64).min(*cap))
+                    })
+                    .unwrap_or(0.0)
+            } else {
+                0.0
+            };
+            let Some(mut outcome) = speed_from_active(
                 speed_members,
                 families,
                 base,
@@ -2129,10 +2214,18 @@ pub(crate) fn write_from_active(
                 trade_stock_limit,
                 &warmup_secs,
                 central_bonus,
+                abyssal_bonus,
                 member_context.as_ref(),
             ) else {
                 continue;
             };
+            if room == "HIRE" {
+                if let Some((threshold, bonus)) = control.and_then(|p| p.hire_threshold_bonus) {
+                    if round4(outcome.speed - central_bonus) < threshold {
+                        outcome.speed = round4(outcome.speed + bonus);
+                    }
+                }
+            }
             let current = state
                 .get(&["building", "rooms", room, &slot, "buff", field])
                 .and_then(|value| value.as_f64());
