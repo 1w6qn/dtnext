@@ -37,7 +37,7 @@
 3. 处理分支调用规则、准备响应，并按该分支的提交方式记录 WAL 和提交状态。
 4. 输出契约规定的响应，消费本次 delta，后续由分片负责快照。
 
-当前同时存在先记日志的旧分支和 `fork → 准备状态与响应 → WAL → 替换状态` 的准备态分支。新增写操作要明确失败边界并维护恢复路径；不能假定所有现存分支已经具备相同的原子提交语义。定位 `dtnext-shard/src/lib.rs` 中的处理分支与 `commit_*`。
+当前同时存在先记日志的旧分支和 `fork → 准备状态与响应 → WAL → 替换状态` 的准备态分支。新增写操作要明确失败边界并维护恢复路径；不能假定所有现存分支已经具备相同的原子提交语义。定位 `dtnext-shard/src/lib.rs` 中的处理分支与 `commit_*`；WAL 解释与状态恢复见 `dtnext-shard/src/replay.rs` 的 `Context::apply`。
 
 ## 5. 状态表示与 JSON 投影
 
@@ -61,7 +61,7 @@
 - `snapshot.bin`、`cold.log` 是旧格式迁移入口，保留它们不代表新路径仍写这些格式。
 - WAL 常规追加是 `flush`，不是每请求 `fsync`。请求成功不等同断电不丢；`append` 与 `append_checked` 的失败处理也不同。
 
-入口：`dtnext-shard/src/persist.rs` 的 `ShardStore`、`snapshot`、`materialize`，以及 `dtnext-store/src/lib.rs`。恢复要求同一规则语义、可用的数据版本及已记录的时间／随机输入。
+入口：`dtnext-shard/src/lib.rs` 的 `ShardStore`、`snapshot`、`materialize`，`dtnext-shard/src/replay.rs` 的只读 `Context` 与 WAL 解释器，以及 `dtnext-shard/src/persist.rs` 和 `dtnext-store/src/lib.rs`。恢复要求同一规则语义、可用的数据版本及已记录的时间／随机输入。
 
 ## 9. 规则层
 
