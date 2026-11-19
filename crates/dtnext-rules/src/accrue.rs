@@ -358,19 +358,13 @@ pub fn accrue_training(player: &mut PlayerState, ts: i64) -> Result<TrainingAccr
     Ok(out)
 }
 
-/// 在会改变房间 speed / stockLimit 的操作前，用旧速度把制造、贸易、训练推进到 `ts`。
-///
-/// 否则换班会改写 `buff.speed` 后，下一次 sync 会把整段历史时间按新速度追溯计算。
-/// 没有内容包时仍推进训练（训练算法不依赖内容包）。
-/// 维护在岗暖机工时：工作区（宿舍/中枢以外）按槽位累计，离岗或换槽位清零。
-///
-/// 扩展字段与参考实现一致：`building.chars[].warmupSec` / `warmupTs` / `warmupSlot`。
+/// 维护暖机工时。新时间线额外按座位判定是否重新进驻；旧 WAL 只按房间判断。
 pub fn accrue_warmup(state: &mut PlayerState, ts: i64) -> Result<bool, crate::RuleError> {
     let elapsed_clock = building_clock(state).is_some();
     let Some(slot_ids) = state.object_keys(&["building", "roomSlots"]) else {
         return Ok(false);
     };
-    let mut work_slot_of: HashMap<i64, String> = HashMap::new();
+    let mut work_slot_of: HashMap<i64, (String, i64)> = HashMap::new();
     for slot_id in slot_ids {
         let room_type = state.get_str(&["building", "roomSlots", &slot_id, "roomId"]);
         if matches!(room_type.as_deref(), Some("DORMITORY" | "CONTROL")) {
@@ -382,12 +376,10 @@ pub fn accrue_warmup(state: &mut PlayerState, ts: i64) -> Result<bool, crate::Ru
         else {
             continue;
         };
-        for inst in members
-            .iter()
-            .filter_map(Value::as_i64)
-            .filter(|inst| *inst > 0)
-        {
-            work_slot_of.insert(inst, slot_id.clone());
+        for (seat, member) in members.iter().enumerate() {
+            if let Some(inst) = member.as_i64().filter(|inst| *inst > 0) {
+                work_slot_of.insert(inst, (slot_id.clone(), seat as i64));
+            }
         }
     }
     let Some(char_keys) = state.object_keys(&["building", "chars"]) else {
@@ -400,7 +392,11 @@ pub fn accrue_warmup(state: &mut PlayerState, ts: i64) -> Result<bool, crate::Ru
         let base = ["building", "chars", key.as_str()];
         let sec_path: Vec<&str> = base.iter().copied().chain(["warmupSec"]).collect();
         let slot_path: Vec<&str> = base.iter().copied().chain(["warmupSlot"]).collect();
-        let Some(slot) = slot else {
+        let seat_path = ["building", "warmupSeat", key.as_str()];
+        let Some((slot, seat)) = slot else {
+            if elapsed_clock {
+                changed |= crate::ext::ext_remove(state, &seat_path)?;
+            }
             if state.get_i64(&sec_path).unwrap_or(0) != 0 {
                 state.set_i64(&sec_path, 0)?;
                 changed = true;
@@ -422,7 +418,9 @@ pub fn accrue_warmup(state: &mut PlayerState, ts: i64) -> Result<bool, crate::Ru
         let elapsed = ts.saturating_sub(last).max(0);
         let previous_sec = state.get_i64(&sec_path).unwrap_or(0).max(0);
         let same_slot = state.get_str(&slot_path).as_deref() == Some(slot.as_str());
-        let next_sec = if same_slot {
+        let same_seat = !elapsed_clock
+            || crate::ext::ext_get_i64(state, &seat_path).is_none_or(|previous| previous == seat);
+        let next_sec = if same_slot && same_seat {
             previous_sec.saturating_add(elapsed)
         } else {
             0
@@ -439,8 +437,27 @@ pub fn accrue_warmup(state: &mut PlayerState, ts: i64) -> Result<bool, crate::Ru
             state.set_i64(&ts_path, ts)?;
             changed = true;
         }
+        if elapsed_clock {
+            changed |= crate::ext::ext_set_i64(state, &seat_path, seat)?;
+        }
     }
     Ok(changed)
+}
+
+pub(crate) fn refresh_staffing(
+    state: &mut PlayerState,
+    package: Option<&Package>,
+    now: i64,
+) -> Result<(), crate::RuleError> {
+    let now = if let Some(cursor) = building_clock(state) {
+        let now = now.max(cursor);
+        accrue_warmup(state, now)?;
+        now
+    } else {
+        now
+    };
+    crate::mood::recompute_char_scales_at(state, package, now)?;
+    Ok(())
 }
 
 /// 在换班等改写速度之前，用旧速度推进制造/贸易/训练；导入档缺少

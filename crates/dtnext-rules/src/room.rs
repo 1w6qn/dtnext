@@ -213,7 +213,7 @@ pub fn assign_char(
     }
 
     // 换班后立即重算心情档位（官方客户端不等下一次 sync）。
-    crate::mood::recompute_char_scales_at(state, package, now)?;
+    crate::accrue::refresh_staffing(state, package, now)?;
 
     Ok(AssignOutcome {
         changed,
@@ -411,7 +411,7 @@ pub fn batch_change_work_char(
             outcome.changed_slots.push(sid);
         }
     }
-    crate::mood::recompute_char_scales_at(state, package, now)?;
+    crate::accrue::refresh_staffing(state, package, now)?;
     Ok(outcome)
 }
 
@@ -731,7 +731,7 @@ pub fn batch_rest_char(
     }
 
     outcome.changed = outcome.removed > 0 || outcome.filled > 0;
-    crate::mood::recompute_char_scales_at(state, package, now)?;
+    crate::accrue::refresh_staffing(state, package, now)?;
     Ok(outcome)
 }
 
@@ -854,7 +854,7 @@ pub fn use_one_preset_queue(
         chars = ?group,
         "useOnePresetQueue applied"
     );
-    crate::mood::recompute_char_scales_at(state, package, now)?;
+    crate::accrue::refresh_staffing(state, package, now)?;
 
     Ok(UsePresetOutcome {
         applied: true,

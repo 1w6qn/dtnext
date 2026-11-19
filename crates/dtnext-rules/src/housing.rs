@@ -318,7 +318,7 @@ pub fn clean_room_slot(
     )?;
     if changed {
         // 与 assignChar/batchRestChar 一致：写入口立即重算心情档位。
-        crate::mood::recompute_char_scales_at(state, package, now)?;
+        crate::accrue::refresh_staffing(state, package, now)?;
     }
     Ok(CleanRoomOutcome {
         changed,

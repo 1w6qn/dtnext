@@ -405,7 +405,7 @@ fn skill_speed_bonus(
     members: i64,
     in_exchange: bool,
     extra_recruit_slots: i64,
-    elapsed_clock_active: bool,
+    warmup: Option<i64>,
     mut has_working_roommate: impl FnMut(&str) -> bool,
 ) -> f64 {
     let mut best: std::collections::BTreeMap<&str, f64> = std::collections::BTreeMap::new();
@@ -424,7 +424,7 @@ fn skill_speed_bonus(
             continue;
         }
         // 无 marker 时仍解析原文，保留历史 WAL 的原有取值（包括纯条件档）。
-        let named = if elapsed_clock_active {
+        let named = if warmup.is_some() {
             named_roommate_speed(description)
         } else {
             None
@@ -442,7 +442,9 @@ fn skill_speed_bonus(
                 percent_values(&base[anchor..]).into_iter().next()
             }
         });
-        let mut value = match (value, named) {
+        let ramped = warmup.filter(|_| buff.buff_id.starts_with("meet_spd_hast"))
+            .and_then(|seconds| crate::room_speed::ramp_speed_value(description, seconds));
+        let mut value = match (ramped.or(value), named) {
             (Some(base), _) => base,
             (None, Some(_)) => 0.0,
             (None, None) => continue,
@@ -683,6 +685,9 @@ pub fn accrue_meeting(
             .get("lastUpdateTime")
             .and_then(Value::as_i64)
             .unwrap_or(now);
+        if now < last && crate::accrue::building_clock(state).is_some() {
+            continue;
+        }
         let elapsed = (now - last).max(0);
         let mut process = room
             .get("processPoint")
@@ -745,14 +750,14 @@ fn meeting_speed_at(
     if members.is_empty() {
         return None;
     }
-    let elapsed_clock_active = crate::accrue::building_clock(state).is_some();
+    let clock = crate::accrue::building_clock(state);
+    let elapsed_clock_active = clock.is_some();
     // 仅在具名技能需要比对同伴时建索引，同一次速度计算内复用。
     let mut names = None;
-    let in_exchange = room
-        .get("board")
-        .and_then(Value::as_object)
-        .map(|board| !board.is_empty())
-        .unwrap_or(false);
+    let in_exchange = match clock {
+        Some(cursor) => room["infoShare"]["ts"].as_i64().is_some_and(|deadline| deadline > cursor),
+        None => room.get("board").and_then(Value::as_object).is_some_and(|board| !board.is_empty()),
+    };
     let mut deficit = 0.0;
     let mut skill_bonus = 0.0;
     let extra_recruit_slots = crate::resource_points::extra_recruit_slots_from_state(state);
@@ -787,7 +792,7 @@ fn meeting_speed_at(
             count,
             in_exchange,
             extra_recruit_slots,
-            elapsed_clock_active,
+            elapsed_clock_active.then(|| state.get_i64(&["building", "chars", &key, "warmupSec"]).unwrap_or(0)),
             |name| {
                 if count < 2
                     || state
