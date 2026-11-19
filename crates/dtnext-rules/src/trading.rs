@@ -68,6 +68,7 @@ const DEFAULT_ORDER_SECONDS: i64 = 12600;
 const DIAMOND_ORDER_SECONDS: i64 = 7200;
 const PEPE_ORDER_SECONDS: i64 = 16200;
 const PENDING_ORDER_ENABLED: &[&str] = &["building", "fixedTradeOrders"];
+const TRADE_INIT_ENABLED: &[&str] = &["building", "initTradeOrders"];
 
 pub fn fixed_orders_enabled(state: &mut PlayerState) -> bool {
     crate::ext::ext_get_i64(state, PENDING_ORDER_ENABLED).is_some()
@@ -77,6 +78,15 @@ pub fn enable_fixed_orders(state: &mut PlayerState, now: i64) -> Result<(), Rule
     if !fixed_orders_enabled(state) {
         crate::ext::ext_set_i64(state, PENDING_ORDER_ENABLED, now)?;
     }
+    Ok(())
+}
+
+pub fn trade_init_enabled(state: &mut PlayerState) -> bool {
+    crate::ext::ext_get_i64(state, TRADE_INIT_ENABLED).is_some()
+}
+
+pub fn enable_trade_init(state: &mut PlayerState, now: i64) -> Result<(), RuleError> {
+    crate::ext::ext_set_i64(state, TRADE_INIT_ENABLED, now)?;
     Ok(())
 }
 
@@ -289,6 +299,10 @@ pub struct AccelerateOutcome {
 
 fn tr_path<'a>(slot_id: &'a str, field: &'a str) -> [&'a str; 5] {
     ["building", "rooms", "TRADING", slot_id, field]
+}
+
+fn tr_next_path<'a>(slot_id: &'a str, field: &'a str) -> [&'a str; 6] {
+    ["building", "rooms", "TRADING", slot_id, "next", field]
 }
 
 fn status_path<'a>(field: &'a str) -> [&'a str; 2] {
@@ -797,8 +811,12 @@ pub fn current_order_rate(state: &mut PlayerState, slot: &str, bonus: f64) -> f6
     order_rate(order.as_ref(), bonus)
 }
 
-/// 未开工的订单在生效阵容确定后锁定；不改写导入档已有的部分进度。
-pub fn prepare_fixed_orders(state: &mut PlayerState, package: &Package) -> Result<(), RuleError> {
+/// 建成的空白贸易站从当前时刻开始首单；已有订单在生效阵容确定后锁定。
+pub fn prepare_fixed_orders(
+    state: &mut PlayerState,
+    package: &Package,
+    now: i64,
+) -> Result<(), RuleError> {
     if !fixed_orders_enabled(state) {
         return Ok(());
     }
@@ -808,16 +826,39 @@ pub fn prepare_fixed_orders(state: &mut PlayerState, package: &Package) -> Resul
         .object_keys(&["building", "rooms", "TRADING"])
         .unwrap_or_default();
     slots.sort_unstable();
+    let initialize = now > 0 && trade_init_enabled(state);
+    let mut started = Vec::new();
     for slot in slots {
-        let Some(room) = state.get(&["building", "rooms", "TRADING", &slot]) else {
-            continue;
-        };
-        if room["state"].as_i64() != Some(1) {
+        if state.get_i64(&tr_path(&slot, "state")) != Some(1) {
             continue;
         }
         let level = state
             .get_i64(&["building", "roomSlots", &slot, "level"])
             .unwrap_or(1);
+        if initialize
+            && state.get_str(&["building", "roomSlots", &slot, "roomId"]).as_deref()
+                == Some("TRADING")
+            && state.get_i64(&["building", "roomSlots", &slot, "state"]) == Some(2)
+            && !state.contains(&tr_path(&slot, "next"))
+            && !state.contains(&tr_path(&slot, "stock"))
+        {
+            let strategy = tr_path(&slot, "strategy");
+            if state.get_str(&strategy).is_none() {
+                state.set_value(&strategy, json!("O_GOLD"))?;
+            }
+            let limit = tr_path(&slot, "stockLimit");
+            if state.get_i64(&limit).is_none() {
+                state.set_i64(&limit, constants.order_limit(level))?;
+            }
+            state.set_value(&tr_path(&slot, "stock"), Value::Array(Vec::new()))?;
+            state.set_i64(&tr_path(&slot, "lastUpdateTime"), now)?;
+            state.set_i64(&tr_next_path(&slot, "maxPoint"), DEFAULT_ORDER_SECONDS)?;
+            state.set_i64(&tr_next_path(&slot, "processPoint"), DEFAULT_ORDER_SECONDS)?;
+            started.push(slot.clone());
+        }
+        let Some(room) = state.get(&["building", "rooms", "TRADING", &slot]) else {
+            continue;
+        };
         let limit = room["stockLimit"]
             .as_i64()
             .unwrap_or_else(|| constants.order_limit(level))
@@ -844,33 +885,20 @@ pub fn prepare_fixed_orders(state: &mut PlayerState, package: &Package) -> Resul
             let order = generate_order(
                 uid, pending, level, strategy, traits, &constants, &mut work, true,
             );
-            state.set_i64(
-                &["building", "rooms", "TRADING", &slot, "next", "order"],
-                pending,
-            )?;
-            state.set_i64(
-                &[
-                    "building",
-                    "rooms",
-                    "TRADING",
-                    &slot,
-                    "next",
-                    "processPoint",
-                ],
-                work,
-            )?;
-            state.set_i64(
-                &["building", "rooms", "TRADING", &slot, "next", "maxPoint"],
-                work,
-            )?;
+            state.set_i64(&tr_next_path(&slot, "order"), pending)?;
+            state.set_i64(&tr_next_path(&slot, "processPoint"), work)?;
+            state.set_i64(&tr_next_path(&slot, "maxPoint"), work)?;
             crate::ext::ext_set(state, &pending_path(&slot), order.clone())?;
             plan = Some(order);
         }
         let bonus = room["buff"]["speed"].as_f64().unwrap_or(0.0);
         state.set_f64(
-            &["building", "rooms", "TRADING", &slot, "next", "speed"],
+            &tr_next_path(&slot, "speed"),
             order_rate(plan.as_ref(), bonus),
         )?;
+    }
+    if !started.is_empty() {
+        refresh_trading_timeline(state, &constants, &started, now)?;
     }
     Ok(())
 }

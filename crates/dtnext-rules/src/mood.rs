@@ -1933,7 +1933,7 @@ pub fn recompute_char_scales_at(
         control,
     )?;
     if highest_per_slot {
-        crate::trading::prepare_fixed_orders(state, package)?;
+        crate::trading::prepare_fixed_orders(state, package, now)?;
         crate::accrue::project_labor_speed(state)?;
         if now > 0 {
             crate::accrue::refresh_hire_timeline(state, package, now)?;
