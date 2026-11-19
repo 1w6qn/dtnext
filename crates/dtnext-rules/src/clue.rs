@@ -24,6 +24,7 @@ use dtnext_data::Package;
 use dtnext_state::PlayerState;
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
+use std::collections::HashMap;
 
 use crate::ext::{ext_get, ext_get_i64, ext_remove, ext_set, ext_set_i64};
 use crate::mood::{active_buffs_with_slot_selection, MAX_AP, MOOD_AP_PER_POINT};
@@ -462,11 +463,18 @@ fn skill_speed_bonus(
     warmup: Option<i64>,
     control_condition_active: bool,
     mut has_working_roommate: impl FnMut(&str) -> bool,
+    mut special_bonus: impl FnMut(&crate::mood::ActiveBuff) -> Option<f64>,
 ) -> f64 {
     let mut best: std::collections::BTreeMap<&str, f64> = std::collections::BTreeMap::new();
     for buff in buffs {
         let description = buff.description.as_str();
         if !description.contains("线索搜集速度") {
+            continue;
+        }
+        let family = buff_family(&buff.buff_id);
+        if let Some(value) = special_bonus(buff) {
+            let best = best.entry(family).or_default();
+            *best = best.max(value);
             continue;
         }
         if buff.buff_id.contains("exchange") && !in_exchange {
@@ -522,13 +530,85 @@ fn skill_speed_bonus(
                 value += extra;
             }
         }
-        let family = buff_family(&buff.buff_id);
         let entry = best.entry(family).or_insert(0.0);
         if value > *entry {
             *entry = value;
         }
     }
     best.values().sum()
+}
+
+fn meeting_special_speed(
+    state: &mut PlayerState,
+    package: &Package,
+    inst: i64,
+    members: &[i64],
+    buff: &crate::mood::ActiveBuff,
+    pool: &mut Option<HashMap<String, i64>>,
+) -> Option<f64> {
+    let desc = buff.description.as_str();
+    match buff_family(&buff.buff_id) {
+        "meet_spd_bd" => {
+            let every = desc.find('每')?;
+            let base = percent_values(&desc[..every])
+                .first()
+                .copied()
+                .unwrap_or(0.0);
+            let pool = pool.get_or_insert_with(|| {
+                crate::resource_points::resource_pool_from_state(state, package)
+            });
+            let extra =
+                crate::resource_points::resource_point_scaled_percent(&desc[every..], pool)?
+                    / 100.0;
+            Some(base + extra)
+        }
+        "meet_spd&sami" => {
+            let percents = percent_values(desc);
+            let base = *percents.first()?;
+            let has_partner = members
+                .iter()
+                .copied()
+                .filter(|other| *other != inst)
+                .any(|other| {
+                    let key = other.to_string();
+                    state
+                        .get_f64(&["building", "chars", &key, "ap"])
+                        .unwrap_or(1.0)
+                        > 0.0
+                        && state
+                            .get_str(&["troop", "chars", &key, "charId"])
+                            .is_some_and(|id| {
+                                crate::mood::matches_described_faction(package, &id, desc)
+                            })
+                });
+            Some(
+                base + if has_partner {
+                    percents.get(1).copied().unwrap_or(0.0)
+                } else {
+                    0.0
+                },
+            )
+        }
+        "meet_spd_ext&P" => {
+            let name = desc
+                .split_once("如果<@cc.kw>")?
+                .1
+                .split_once("</>进驻在宿舍")?
+                .0;
+            let matched = room_char_ids(state, "DORMITORY").iter().any(|id| {
+                package
+                    .record("character_table", "Characters", id)
+                    .and_then(|record| record.str("Name"))
+                    == Some(name)
+            });
+            Some(if matched {
+                *percent_values(desc).first()?
+            } else {
+                0.0
+            })
+        }
+        _ => None,
+    }
 }
 
 /// 人力办公室技能对会客室的全局线索速度加成。
@@ -1134,6 +1214,7 @@ fn meeting_speed_at(
         count
     };
     let control_char_ids = room_char_ids(state, "CONTROL");
+    let mut resource_pool = None;
     for &inst in &members {
         let key = inst.to_string();
         let Some(char_id) = state.get_str(&["troop", "chars", key.as_str(), "charId"]) else {
@@ -1176,6 +1257,18 @@ fn meeting_speed_at(
                     .iter()
                     .any(|stationed| stationed == char_id)
             });
+        // 各条件读同一段进驻和心情快照，先算特殊技能，避免两条回调同时借用状态。
+        let special: HashMap<_, _> = if elapsed_clock_active {
+            buffs
+                .iter()
+                .filter_map(|buff| {
+                    meeting_special_speed(state, package, inst, &members, buff, &mut resource_pool)
+                        .map(|value| (buff.buff_id.as_str(), value))
+                })
+                .collect()
+        } else {
+            HashMap::new()
+        };
         skill_bonus += skill_speed_bonus(
             &buffs,
             condition_members,
@@ -1217,6 +1310,7 @@ fn meeting_speed_at(
                             == Some(partner_id)
                 })
             },
+            |buff| special.get(buff.buff_id.as_str()).copied(),
         );
     }
     skill_bonus += hire_clue_bonus(state, package, extra_recruit_slots);

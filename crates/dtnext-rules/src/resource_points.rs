@@ -941,7 +941,7 @@ pub fn resource_pool_from_state(
                 ch.level,
                 ch.evolve_phase,
                 &ch.room_type,
-                false,
+                highest_per_slot && ch.ap <= 0 && ch.room_type != "DORMITORY",
                 highest_per_slot,
             ),
         );
