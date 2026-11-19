@@ -22,7 +22,7 @@
 | --- | --- |
 | 启动与配置 | `dtnext-bin` 组合各层，`dtnext-core` 提供配置、时钟和公共响应 |
 | 网络 | `dtnext-net` 使用 Tokio/HTTP 接入；`server.rs` 处理公共前置流程，社交、商店与集成战略分发分别见 `social_routes.rs`、`shop_routes.rs`、`rlv2_routes.rs` |
-| 分片 | `dtnext-shard` 按 uid 路由，每分片 OS 线程独占本片玩家状态；`request.rs` 定义玩家命令，`router.rs` 的 `ShardRouter`、`ControlRouter` 共用 UID 分片选择，`runtime.rs` 运行分片循环，`persist.rs` 处理 WAL 与旧格式读取，`storage.rs` 封装状态库、WAL、物化恢复与快照生命周期，`commit.rs` 集中候选态提交入口并保留分支失败语义；`player/` 按同步、基建、进度、干员和资料职责实现 `PlayerWorker` 响应，`social.rs` 管理社交请求适配，`rlv2.rs`、`tower.rs` 分别处理集成战略与保全派驻，`building_report.rs` 聚合副手日报，`mail.rs` 管理邮箱行及领取事务，`pay.rs` 管理支付订单及端点，`replay/` 按支付和集成战略收拢对应 WAL 重放 |
+| 分片 | `dtnext-shard` 按 uid 路由，每分片 OS 线程独占本片玩家状态；`request.rs` 定义通用玩家命令，`request/rlv2.rs` 定义集成战略类型化命令，`router.rs` 的 `ShardRouter`、`ControlRouter` 共用 UID 分片选择，`runtime.rs` 运行分片循环，`runtime/rlv2.rs` 负责集成战略命令分发，`persist.rs` 处理 WAL 与旧格式读取，`storage.rs` 封装状态库、WAL、物化恢复与快照生命周期，`commit.rs` 集中候选态提交入口并保留分支失败语义；`player/` 按同步、基建、进度、干员和资料职责实现 `PlayerWorker` 响应，`social.rs` 管理社交请求适配，`rlv2.rs`、`tower.rs` 分别处理集成战略与保全派驻，`building_report.rs` 聚合副手日报，`mail.rs` 管理邮箱行及领取事务，`pay.rs` 管理支付订单及端点，`replay/` 按支付和集成战略收拢对应 WAL 重放 |
 | 规则 | `dtnext-rules` 处理业务状态变更，业务时间由调用方传入 |
 | 状态与落库 | `dtnext-state` 管理分区、脏位和投影，`dtnext-store` 封装 redb |
 | 共享数据 | `dtnext-data` 读取内容包，`dtnext-contract` 提供生成的契约 |

@@ -1,6 +1,7 @@
 //! 每个分片线程的玩家优先事件循环与控制队列调度。
 
 use super::*;
+mod rlv2;
 
 pub(super) fn run_shard(
     id: usize,
@@ -76,6 +77,15 @@ pub(super) fn run_shard(
             }
         }
         match req {
+            ShardRequest::Rlv2 {
+                uid,
+                now,
+                command,
+                reply,
+            } => {
+                let out = rlv2::dispatch(&mut worker, &uid, now, command);
+                let _ = reply.send(out);
+            }
             ShardRequest::SyncData {
                 uid,
                 ts,
@@ -2459,224 +2469,6 @@ pub(super) fn run_shard(
                     data.as_deref(),
                     is_cheat.as_deref(),
                 );
-                let _ = reply.send(out);
-            }
-            ShardRequest::Rlv2CreateGame {
-                uid,
-                now,
-                theme,
-                mode,
-                mode_grade,
-                predefined_id,
-                activity_id,
-                reply,
-            } => {
-                let out = worker.rlv2_create_game(
-                    &uid,
-                    now,
-                    &theme,
-                    &mode,
-                    mode_grade,
-                    predefined_id.as_deref(),
-                    activity_id.as_deref(),
-                );
-                let _ = reply.send(out);
-            }
-            ShardRequest::Rlv2ChooseInitialRelic {
-                uid,
-                now,
-                select,
-                reply,
-            } => {
-                let out = worker.rlv2_choose_initial_relic(&uid, now, &select);
-                let _ = reply.send(out);
-            }
-            ShardRequest::Rlv2ChooseInitialRecruitSet {
-                uid,
-                now,
-                select,
-                reply,
-            } => {
-                let out = worker.rlv2_choose_initial_recruit_set(&uid, now, &select);
-                let _ = reply.send(out);
-            }
-            ShardRequest::Rlv2GiveUpGame { uid, now, reply } => {
-                let out = worker.rlv2_give_up_game(&uid, now);
-                let _ = reply.send(out);
-            }
-            ShardRequest::Rlv2FinishEvent { uid, now, reply } => {
-                let out = worker.rlv2_finish_event(&uid, now);
-                let _ = reply.send(out);
-            }
-            ShardRequest::Rlv2ConfirmPredict { uid, now, reply } => {
-                let out = worker.rlv2_confirm_predict(&uid, now);
-                let _ = reply.send(out);
-            }
-            ShardRequest::Rlv2MoveAndBattleStart {
-                uid,
-                now,
-                to,
-                reply,
-            } => {
-                let out = worker.rlv2_move_and_battle_start(&uid, now, &to);
-                let _ = reply.send(out);
-            }
-            ShardRequest::Rlv2BattleFinish {
-                uid,
-                now,
-                data,
-                reply,
-            } => {
-                let out = worker.rlv2_battle_finish(&uid, now, &data);
-                let _ = reply.send(out);
-            }
-            ShardRequest::Rlv2ChooseBattleReward {
-                uid,
-                now,
-                index,
-                sub,
-                reply,
-            } => {
-                let out = worker.rlv2_choose_battle_reward(&uid, now, index, sub);
-                let _ = reply.send(out);
-            }
-            ShardRequest::Rlv2FinishBattleReward { uid, now, reply } => {
-                let out = worker.rlv2_finish_battle_reward(&uid, now);
-                let _ = reply.send(out);
-            }
-            ShardRequest::Rlv2MoveTo {
-                uid,
-                now,
-                to,
-                reply,
-            } => {
-                let out = worker.rlv2_move_to(&uid, now, &to);
-                let _ = reply.send(out);
-            }
-            ShardRequest::Rlv2SelectChoice {
-                uid,
-                now,
-                choice,
-                reply,
-            } => {
-                let out = worker.rlv2_select_choice(&uid, now, &choice);
-                let _ = reply.send(out);
-            }
-            ShardRequest::Rlv2ActiveRecruitTicket {
-                uid,
-                now,
-                id,
-                reply,
-            } => {
-                let out = worker.rlv2_active_recruit_ticket(&uid, now, &id);
-                let _ = reply.send(out);
-            }
-            ShardRequest::Rlv2RecruitChar {
-                uid,
-                now,
-                ticket_index,
-                option_id,
-                reply,
-            } => {
-                let out = worker.rlv2_recruit_char(&uid, now, &ticket_index, &option_id);
-                let _ = reply.send(out);
-            }
-            ShardRequest::Rlv2CloseRecruitTicket {
-                uid,
-                now,
-                id,
-                reply,
-            } => {
-                let out = worker.rlv2_close_recruit_ticket(&uid, now, &id);
-                let _ = reply.send(out);
-            }
-            ShardRequest::Rlv2DiceChoice {
-                uid,
-                now,
-                choice,
-                reply,
-            } => {
-                let out = worker.rlv2_dice_choice(&uid, now, &choice);
-                let _ = reply.send(out);
-            }
-            ShardRequest::Rlv2GameSettle { uid, now, reply } => {
-                let out = worker.rlv2_game_settle(&uid, now);
-                let _ = reply.send(out);
-            }
-            ShardRequest::Rlv2ShopAction {
-                uid,
-                now,
-                buy,
-                recycle,
-                leave,
-                reply,
-            } => {
-                let out = worker.rlv2_shop_action(&uid, now, &buy, &recycle, leave);
-                let _ = reply.send(out);
-            }
-            ShardRequest::Rlv2RefreshShop { uid, now, reply } => {
-                let out = worker.rlv2_refresh_shop(&uid, now);
-                let _ = reply.send(out);
-            }
-            ShardRequest::Rlv2BankPut { uid, now, reply } => {
-                let out = worker.rlv2_bank_put(&uid, now);
-                let _ = reply.send(out);
-            }
-            ShardRequest::Rlv2BankWithdraw {
-                uid,
-                now,
-                count,
-                reply,
-            } => {
-                let out = worker.rlv2_bank_withdraw(&uid, now, count);
-                let _ = reply.send(out);
-            }
-            ShardRequest::Rlv2ConfirmTraderReturn { uid, now, reply } => {
-                let out = worker.rlv2_confirm_trader_return(&uid, now);
-                let _ = reply.send(out);
-            }
-            ShardRequest::Rlv2ShopBattleStart { uid, now, reply } => {
-                let out = worker.rlv2_shop_battle_start(&uid, now);
-                let _ = reply.send(out);
-            }
-            ShardRequest::Rlv2ReadEndingChange { uid, now, reply } => {
-                let out = worker.rlv2_read_ending_change(&uid, now);
-                let _ = reply.send(out);
-            }
-            ShardRequest::Rlv2SetPinned {
-                uid,
-                now,
-                id,
-                reply,
-            } => {
-                let out = worker.rlv2_set_pinned(&uid, now, id.as_deref());
-                let _ = reply.send(out);
-            }
-            ShardRequest::Rlv2ChooseInitialExploreTool {
-                uid,
-                now,
-                select,
-                reply,
-            } => {
-                let out = worker.rlv2_choose_initial_explore_tool(&uid, now, &select);
-                let _ = reply.send(out);
-            }
-            ShardRequest::Rlv2ConfirmZoneReward {
-                uid,
-                now,
-                item_type,
-                reply,
-            } => {
-                let out = worker.rlv2_confirm_zone_reward(&uid, now, &item_type);
-                let _ = reply.send(out);
-            }
-            ShardRequest::Rlv2RerollNode {
-                uid,
-                now,
-                node_index,
-                reply,
-            } => {
-                let out = worker.rlv2_reroll_node(&uid, now, &node_index);
                 let _ = reply.send(out);
             }
             ShardRequest::Shutdown { reply } => {
