@@ -933,6 +933,59 @@ fn stationed_name(context: &RoomMemberContext<'_>, name: &str, room: Option<&str
     })
 }
 
+#[derive(Default)]
+struct PowerLinks<'a> {
+    extra_facilities: i64,
+    manufacture_speed: std::collections::BTreeMap<&'a str, f64>,
+}
+
+fn power_links<'a>(
+    slots: &[(String, String, i64, Vec<i64>)],
+    active: &'a HashMap<i64, Vec<ActiveBuff>>,
+    char_ids: &HashMap<i64, String>,
+    package: &Package,
+) -> PowerLinks<'a> {
+    let stations: Vec<_> = slots
+        .iter()
+        .filter(|(_, room, _, _)| room == "POWER")
+        .collect();
+    let mut links = PowerLinks::default();
+    for (slot, _, _, members) in &stations {
+        for buff in members.iter().filter_map(|inst| active.get(inst)).flatten() {
+            let desc = &buff.description;
+            match buff_group_key(&buff.buff_id) {
+                "power_count" => {
+                    let Some(term) = description_term_id(desc) else {
+                        continue;
+                    };
+                    let others = stations
+                        .iter()
+                        .filter(|(other, _, _, _)| other != slot)
+                        .flat_map(|(_, _, _, members)| members)
+                        .filter_map(|inst| char_ids.get(inst).cloned())
+                        .collect::<Vec<_>>();
+                    if term_count(&others, package, &term) == 0 {
+                        links.extra_facilities = links
+                            .extra_facilities
+                            .max(number_after(desc, "额外").unwrap_or(0));
+                    }
+                }
+                "power_prod_spd_P" => {
+                    if let (Some(name), Some(speed)) = (
+                        keyword_after(desc, "进驻发电站时"),
+                        parse_percent_values(desc).first().copied(),
+                    ) {
+                        let bonus = links.manufacture_speed.entry(name).or_default();
+                        *bonus = bonus.max(speed);
+                    }
+                }
+                _ => {}
+            }
+        }
+    }
+    links
+}
+
 fn partner_speed_value(
     family: &str,
     desc: &str,
@@ -1933,6 +1986,10 @@ pub(crate) fn write_from_active(
 ) -> Result<usize, RuleError> {
     // 首次 elapsed WAL 写入游标前仍须按旧规则投影，历史记录重放不变。
     let elapsed = crate::accrue::building_clock(state).is_some();
+    let power_links = package
+        .filter(|_| elapsed)
+        .map(|package| power_links(slots, active, char_ids, package))
+        .unwrap_or_default();
     let abyssal = control
         .and_then(|projection| projection.abyssal_manufacture)
         .and_then(|(per, cap)| {
@@ -1980,7 +2037,8 @@ pub(crate) fn write_from_active(
         .iter()
         .filter(|(_, room_type, _, _)| room_type == "POWER")
         .count() as i64
-        + control.map_or(0, |projection| projection.extra_power_facilities);
+        + control.map_or(0, |projection| projection.extra_power_facilities)
+        + power_links.extra_facilities;
     let trading_rooms = slots
         .iter()
         .filter(|(_, room_type, _, _)| room_type == "TRADING")
@@ -2164,6 +2222,20 @@ pub(crate) fn write_from_active(
                     _ => 0.0,
                 })
                 .unwrap_or(0.0);
+            let power_bonus = if room == "MANUFACTURE" {
+                package.map_or(0.0, |package| {
+                    power_links
+                        .manufacture_speed
+                        .iter()
+                        .filter(|(name, _)| {
+                            named_member_count(&room_chars, package, &[*name]).unwrap_or(0) > 0
+                        })
+                        .map(|(_, bonus)| *bonus)
+                        .sum()
+                })
+            } else {
+                0.0
+            };
             // 基础系数：制造/贸易按在岗人数各加一次，其余房间每间只加一次（有在岗才加）。
             let basic = package
                 .and_then(|package| basic_speed_buff(package, room))
@@ -2213,7 +2285,7 @@ pub(crate) fn write_from_active(
                 trade_stock,
                 trade_stock_limit,
                 &warmup_secs,
-                central_bonus,
+                central_bonus + power_bonus,
                 abyssal_bonus,
                 member_context.as_ref(),
             ) else {
