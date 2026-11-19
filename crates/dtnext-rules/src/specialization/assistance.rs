@@ -33,7 +33,7 @@ fn read(state: &mut PlayerState, slot: &str) -> Option<Assistance> {
     serde_json::from_value(ext_get(state, &path(slot))?).ok()
 }
 
-fn pair(state: &mut PlayerState, slot: &str, room: &Value) -> Option<(i64, i64)> {
+pub(super) fn pair(state: &mut PlayerState, slot: &str, room: &Value) -> Option<(i64, i64)> {
     if state
         .get_str(&["building", "roomSlots", slot, "roomId"])
         .as_deref()

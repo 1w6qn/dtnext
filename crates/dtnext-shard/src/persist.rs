@@ -1385,6 +1385,8 @@ pub const BUILDING_ELAPSED_DORM_LOCK: u8 = 4;
 pub const BUILDING_ELAPSED_TRADE_INIT: u8 = 5;
 /// 版本 6 用实际训练时间计算下一次专精的减时。
 pub const BUILDING_ELAPSED_TRAIN_ASSIST: u8 = 6;
+/// 版本 7 在全程协助结束时按教官归属武道积分。
+pub const BUILDING_ELAPSED_TRAIN_WISDOM: u8 = 7;
 /// /building/settleRecycleRoom（payload: {roomSlotIdList}）。
 pub const OP_SETTLE_RECYCLE_ROOM: u16 = 282;
 /// /building/boostRecycleRoom（payload: {roomSlotId,costItemList}）。
