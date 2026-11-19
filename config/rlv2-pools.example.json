@@ -1,0 +1,29 @@
+{
+  "rogue_2": {
+    "scene": {
+      "scene_ro2_wish_enter": 2
+    },
+    "scene_choice": {
+      "choice_ro2_wish_1": 2
+    },
+    "stage_normal": {
+      "ro2_n_1_3": 2
+    },
+    "stage_elite": {
+      "ro2_e_1_3": 2
+    },
+    "stage_boss": {
+      "ro2_b_8": 2
+    },
+    "item_relic": {
+      "rogue_2_relic_grace_49": 3
+    },
+    "item_ticket": {
+      "rogue_2_recruit_ticket_tank": 2
+    },
+    "recruit_ticket": {
+      "rogue_2_recruit_ticket_tank": 2,
+      "rogue_2_recruit_ticket_caster": 1
+    }
+  }
+}

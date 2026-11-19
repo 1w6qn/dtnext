@@ -78,6 +78,7 @@ fn pick_recruit_tickets(
     select: &str,
     game_mode: &str,
     now: i64,
+    pool_config: Option<&RunPoolConfig>,
 ) -> Vec<String> {
     let _ = pkg;
     let pool = ticket_pool(detail, theme);
@@ -93,28 +94,32 @@ fn pick_recruit_tickets(
     let rng_seed = seed(now, theme, select);
     let desc = recruit_group_desc(detail, select).unwrap_or_default();
     if desc.is_empty() {
-        return pick_n(rng_seed, &base_pool, 3);
+        return pick_pool_n(rng_seed, &base_pool, 3, pool_config, PoolKind::RecruitTicket);
     }
     if desc.contains("随机") {
         if select.starts_with("recruit_group_m") || game_mode == "MONTH_TEAM" {
-            return pick_n(rng_seed, &base_pool, 2);
+            return pick_pool_n(rng_seed, &base_pool, 2, pool_config, PoolKind::RecruitTicket);
         }
         let preferred: Vec<String> = RANDOM_TICKETS
             .iter()
             .map(|suffix| ticket_id(theme, suffix))
             .filter(|id| pool.iter().any(|suffix| ticket_id(theme, suffix) == *id))
             .collect();
-        if preferred.len() == RANDOM_TICKETS.len() {
+        if preferred.len() == RANDOM_TICKETS.len() && pool_config.is_none() {
             return preferred;
         }
-        return pick_n(rng_seed, &base_pool, 3);
+        return pick_pool_n(rng_seed, &preferred, 3, pool_config, PoolKind::RecruitTicket);
     }
     // 按中文职业名在 Desc 里出现的先后顺序取券。
     let mut hits: Vec<(usize, String)> = Vec::new();
     for (cn, en) in PROFESSIONS {
         if let Some(pos) = desc.find(cn) {
             let id = ticket_id(theme, en);
-            if pool.iter().any(|suffix| ticket_id(theme, suffix) == id) {
+            if pool.iter().any(|suffix| ticket_id(theme, suffix) == id)
+                && pool_config
+                    .and_then(|config| config.weight(PoolKind::RecruitTicket, &id))
+                    != Some(0)
+            {
                 hits.push((pos, id));
             }
         }
@@ -128,7 +133,7 @@ fn pick_recruit_tickets(
         }
     }
     if out.is_empty() {
-        return pick_n(rng_seed, &base_pool, 3);
+        return pick_pool_n(rng_seed, &base_pool, 3, pool_config, PoolKind::RecruitTicket);
     }
     out
 }
@@ -147,6 +152,7 @@ pub fn choose_initial_recruit_set(
     let Some(theme) = current_theme(state) else {
         return Err(RuleError::bad_request("当前没有进行中的集成战略对局"));
     };
+    let pool_config = active_pool_config(state, &theme)?;
     let Some(game_mode) = state
         .get(&["rlv2", "current", "game", "mode"])
         .and_then(|v| v.as_str().map(str::to_string))
@@ -180,7 +186,15 @@ pub fn choose_initial_recruit_set(
     let Some(detail) = pkg.record(RLV2_TABLE, RLV2_DETAILS, &theme) else {
         return Err(RuleError::bad_request(format!("未知集成战略主题：{theme}")));
     };
-    let picked = pick_recruit_tickets(pkg, &theme, &detail, select, &game_mode, now);
+    let picked = pick_recruit_tickets(
+        pkg,
+        &theme,
+        &detail,
+        select,
+        &game_mode,
+        now,
+        pool_config.as_ref(),
+    );
 
     let mut inventory = state
         .get(&["rlv2", "current", "inventory"])

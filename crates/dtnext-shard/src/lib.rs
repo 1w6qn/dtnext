@@ -170,6 +170,8 @@ pub struct ShardOptions {
     pub config: Option<Arc<dtnext_store::Store>>,
     /// 集成战略地图配置路径；缺省用内置地图。
     pub rlv2_map_path: Option<PathBuf>,
+    /// 集成战略候选池权重配置路径；缺省所有候选等权。
+    pub rlv2_pool_path: Option<PathBuf>,
     /// 是否允许无支付凭证的现金商品/组合包直接发货（默认 false，仅供本地验证）。
     pub shop_free_cash: bool,
     /// 旧支付订单文件（data/pay/orders.json）：首次启动一次性导入分片状态库 aux，之后不读写。
@@ -199,6 +201,7 @@ impl Default for ShardOptions {
             package: None,
             config: None,
             rlv2_map_path: None,
+            rlv2_pool_path: None,
             shop_free_cash: false,
             pay_orders_path: None,
             crisis_v1_season: "cc1".to_string(),

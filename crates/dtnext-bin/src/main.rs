@@ -186,6 +186,7 @@ async fn main() -> anyhow::Result<()> {
         package,
         config: Some(config_store.clone()),
         rlv2_map_path: cfg.rlv2_map_path.map(std::path::PathBuf::from),
+        rlv2_pool_path: cfg.rlv2_pool_path.map(std::path::PathBuf::from),
         max_players_per_shard: cfg.max_players_per_shard.max(1),
         snapshot_interval_ms: cfg.snapshot_interval_ms,
         specialization_time_zero: cfg.specialization_time_zero,

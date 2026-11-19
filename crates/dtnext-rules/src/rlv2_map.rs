@@ -23,6 +23,7 @@ use dtnext_data::{Package, Record};
 use serde_json::{json, Map, Value};
 
 use crate::RuleError;
+use crate::rlv2_pools::{PoolKind, RunPoolConfig};
 
 mod config;
 use config::FloorConfig;
@@ -166,6 +167,111 @@ pub(crate) fn generate_zone(
     };
     let truth = mist.then(|| grid.truth());
     Ok((grid.into_zone(), truth))
+}
+
+/// 对已生成地图中的战斗关卡池应用每局配置。
+///
+/// 地图生成器的主题布局与关卡槽位规则保持内置实现；只有配置了对应 stage 池时，
+/// 才替换内容包候选中的抽样结果。这样不会改变未配置主题的旧字节结果。
+pub(crate) fn apply_stage_pool_config(
+    generated: &mut Value,
+    truth: Option<&mut Value>,
+    detail: &Record<'_>,
+    theme: &str,
+    zone: i64,
+    seed: u64,
+    config: &RunPoolConfig,
+) {
+    let zone_key = zone.to_string();
+    let Some(nodes) = generated
+        .get_mut("zones")
+        .and_then(|zones| zones.get_mut(&zone_key))
+        .and_then(|zone| zone.get_mut("nodes"))
+        .and_then(Value::as_object_mut)
+    else {
+        return;
+    };
+    let mut truth_nodes = truth
+        .and_then(|value| value.get_mut("nodes"))
+        .and_then(Value::as_object_mut);
+    for (index, node) in nodes.iter_mut() {
+        let public_type = node.get("type").and_then(Value::as_i64).unwrap_or(0);
+        let truth_type = truth_nodes
+            .as_ref()
+            .and_then(|map| map.get(index))
+            .and_then(|value| value.get("type"))
+            .and_then(Value::as_i64)
+            .unwrap_or(public_type);
+        let kind = if truth_type & BATTLE_BOSS != 0 {
+            PoolKind::StageBoss
+        } else if truth_type & BATTLE_ELITE != 0 {
+            PoolKind::StageElite
+        } else if truth_type & BATTLE_NORMAL != 0 {
+            PoolKind::StageNormal
+        } else {
+            continue;
+        };
+        if !config.has_pool(kind) {
+            continue;
+        }
+        let prefix_kind = match kind {
+            PoolKind::StageBoss => "b",
+            PoolKind::StageElite => "e",
+            PoolKind::StageNormal => "n",
+            _ => continue,
+        };
+        let pool = stage_pool(detail, &format!("ro{}_{prefix_kind}_{zone}_", theme_number(theme)));
+        let Some(stage) = weighted_stage(&pool, config, kind, seed, index) else {
+            node.as_object_mut().map(|object| object.remove("stage"));
+            if let Some(map) = truth_nodes.as_deref_mut() {
+                if let Some(value) = map.get_mut(index) {
+                    value.as_object_mut().map(|object| object.remove("stage"));
+                }
+            }
+            continue;
+        };
+        if public_type & (BATTLE_NORMAL | BATTLE_ELITE | BATTLE_BOSS) != 0 {
+            node["stage"] = json!(stage.clone());
+        } else if let Some(object) = node.as_object_mut() {
+            object.remove("stage");
+        }
+        if let Some(map) = truth_nodes.as_deref_mut() {
+            if let Some(value) = map.get_mut(index) {
+                if let Some(object) = value.as_object_mut() {
+                    object.insert("stage".into(), json!(stage));
+                }
+            }
+        }
+    }
+}
+
+fn weighted_stage(
+    pool: &[String],
+    config: &RunPoolConfig,
+    kind: PoolKind,
+    seed: u64,
+    key: &str,
+) -> Option<String> {
+    if pool.is_empty() {
+        return None;
+    }
+    let total: usize = pool
+        .iter()
+        .map(|id| usize::from(config.weight(kind, id).unwrap_or(1)))
+        .sum();
+    if total == 0 {
+        return None;
+    }
+    let mut rng = Rng::new(seed, &format!("map|stage-pool|{key}"));
+    let mut selected = rng.below(total);
+    for id in pool {
+        let weight = usize::from(config.weight(kind, id).unwrap_or(1));
+        if selected < weight {
+            return Some(id.clone());
+        }
+        selected -= weight;
+    }
+    None
 }
 
 /// 同列纵向边策略。

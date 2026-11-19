@@ -16,6 +16,7 @@ impl ShardWorker {
     ) -> ShardResult {
         let resources = self.resources.clone();
         let map_config = resources.rlv2_map.for_theme(theme);
+        let pool_config = resources.rlv2_pools.for_theme(theme);
         let args = dtnext_rules::rlv2::CreateGameArgs {
             theme: theme.to_string(),
             mode: mode.to_string(),
@@ -34,6 +35,10 @@ impl ShardWorker {
             payload["mapConfigV1"] = serde_json::to_value(config)
                 .map_err(|err| ShardError::internal(err.to_string()))?;
         }
+        if let Some(config) = pool_config {
+            payload["poolConfigV1"] = serde_json::to_value(config)
+                .map_err(|err| ShardError::internal(err.to_string()))?;
+        }
         let reply = self.commit_prepared_request(
             uid,
             now,
@@ -48,6 +53,7 @@ impl ShardWorker {
                     now,
                     &args,
                     map_config,
+                    pool_config,
                 )
                 .map_err(ShardError::from)?;
                 let push_bytes = serde_json::to_vec(&pushes)

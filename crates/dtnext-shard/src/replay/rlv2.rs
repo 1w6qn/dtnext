@@ -64,7 +64,23 @@ pub(super) fn apply(context: &Context<'_>, state: &mut PlayerState, record: &Rec
                         dtnext_rules::rlv2_map::RunMapConfig::from_snapshot(&args.theme, snapshot)
                     })
                     .transpose()?;
-                dtnext_rules::rlv2::create_game(state, package, record.ts, &args, config.as_ref())
+                let pool_config = payload
+                    .get("poolConfigV1")
+                    .map(|snapshot| {
+                        dtnext_rules::rlv2_pools::RunPoolConfig::from_snapshot(
+                            &args.theme,
+                            snapshot,
+                        )
+                    })
+                    .transpose()?;
+                dtnext_rules::rlv2::create_game(
+                    state,
+                    package,
+                    record.ts,
+                    &args,
+                    config.as_ref(),
+                    pool_config.as_ref(),
+                )
             })();
             if let Err(err) = replay {
                 tracing::warn!(

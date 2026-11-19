@@ -172,6 +172,7 @@ pub(super) fn dice_event_content(
     is_sancheck: bool,
     reroll_count: i64,
     reward: Vec<Value>,
+    pool_config: Option<&RunPoolConfig>,
 ) -> Value {
     let (_, mut result) = roll_dice_result(
         pkg,
@@ -181,6 +182,7 @@ pub(super) fn dice_event_content(
         detail,
         group,
         &format!("dice|{event_seq}"),
+        pool_config,
     );
     if !reward.is_empty() {
         result.insert("reward".into(), Value::Array(reward));
@@ -338,6 +340,7 @@ pub(super) fn advance_after_node_leave(
     player: &mut Value,
     seed_event_index: &str,
 ) -> Result<LeaveAdvance, RuleError> {
+    let pool_config = active_pool_config(state, theme)?;
     let unchanged = LeaveAdvance {
         map_changed: false,
         next_state: "WAIT_MOVE",
@@ -442,6 +445,7 @@ pub(super) fn advance_after_node_leave(
                     true,
                     reroll_count,
                     Vec::new(),
+                    pool_config.as_ref(),
                 ),
             }));
             set_event_seq(state, seq + 1)?;
@@ -482,6 +486,7 @@ pub fn select_choice(
     let Some(theme) = current_theme(state) else {
         return Err(RuleError::bad_request("当前没有进行中的集成战略对局"));
     };
+    let pool_config = active_pool_config(state, &theme)?;
     let Some(detail) = pkg.record(RLV2_TABLE, RLV2_DETAILS, &theme) else {
         return Err(RuleError::bad_request(format!("未知集成战略主题：{theme}")));
     };
@@ -680,6 +685,7 @@ pub fn select_choice(
                     false,
                     0,
                     dice_rewards,
+                    pool_config.as_ref(),
                 ),
             }));
             events.push(chain_scene_event(&detail, &data.next_scene, seq + 1));
