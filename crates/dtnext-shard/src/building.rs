@@ -16,7 +16,8 @@ use anyhow::Result;
 use dtnext_data::Package;
 use dtnext_rules::{
     accrue_manufacture, accrue_meeting, accrue_passive, accrue_training, next_daily_boundary,
-    BuildingConstants, ClueConstants, ManufactFormula, TradingConstants,
+    BuildingConstants, CharNameIndex, ClueConstants, ItemCatalog, ManufactFormula,
+    SynthesisOutcome, TradingConstants, WorkshopFormula, WorkshopRng,
 };
 use dtnext_state::PlayerState;
 
@@ -24,6 +25,54 @@ use dtnext_state::PlayerState;
 const FALLBACK_REFRESH_SECONDS: i64 = 600;
 /// 单次 tick 允许的最大前移（防止损坏存档里的荒谬值）。
 const MAX_REFRESH_SECONDS: i64 = 7 * 24 * 3600;
+
+/// 实时和 WAL 共享随机计划、产出和任务事件；旧记录不额外推进基建时钟。
+#[allow(clippy::too_many_arguments)]
+pub(super) fn apply_workshop(
+    state: &mut PlayerState,
+    formulas: &HashMap<String, WorkshopFormula>,
+    bonus: &HashMap<String, Vec<String>>,
+    items: &ItemCatalog,
+    names: &CharNameIndex,
+    package: &Package,
+    now: i64,
+    formula_id: &str,
+    times: i64,
+    rng: &mut impl WorkshopRng,
+    timed: bool,
+) -> Result<SynthesisOutcome, dtnext_rules::RuleError> {
+    let clock = if timed {
+        dtnext_rules::accrue::building_clock(state)
+    } else {
+        None
+    };
+    let now = now.max(clock.unwrap_or(now));
+    if clock.is_some() {
+        dtnext_rules::accrue::accrue_building_outputs_to(state, Some(package), now)?;
+    }
+    let Some(plan) = dtnext_rules::plan_workshop_synthesis(
+        state, formulas, bonus, items, names, package, formula_id, times, rng,
+    )? else {
+        return Ok(SynthesisOutcome::default());
+    };
+    let outcome = dtnext_rules::apply_workshop_synthesis(state, &plan)?;
+    let produced = plan.item_count.saturating_mul(plan.applied);
+    if produced > 0 {
+        let _ = dtnext_rules::mission_on_workshop_synthesis(state, package, &plan.item_id, produced);
+    }
+    if !plan.bonus.is_empty() {
+        let _ = dtnext_rules::mission_on_workshop_ex_bonus(state, package);
+    }
+    if plan.applied > 0 {
+        dtnext_rules::medal_progress::settle_event_counter_medals(
+            state, package, now, "BuildingWorkshopSynthesisGroupByID",
+        )?;
+        if clock.is_some() {
+            dtnext_rules::recompute_char_scales_at(state, Some(package), now)?;
+        }
+    }
+    Ok(outcome)
+}
 
 /// 仅用于重放旧的 OP_BUILDING_SYNC 记录。旧顺序为被动项、贸易、训练、会客、制造。
 pub(super) fn tick_legacy(

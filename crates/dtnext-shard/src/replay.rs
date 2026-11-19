@@ -2650,8 +2650,10 @@ impl<'a> Context<'a> {
                     times,
                 );
                 let mut rng = dtnext_rules::SeededRng::new(seed);
-                if let Err(err) = replay_workshop_synthesis(
-                    state,
+                let timed = payload.get("version").and_then(|value| value.as_i64()) == Some(2);
+                let mut prepared = timed.then(|| state.fork());
+                match building::apply_workshop(
+                    prepared.as_mut().unwrap_or(state),
                     workshop_formulas,
                     workshop_bonus,
                     item_catalog,
@@ -2661,13 +2663,19 @@ impl<'a> Context<'a> {
                     formula_id,
                     times,
                     &mut rng,
+                    timed,
                 ) {
-                    tracing::warn!(
+                    Ok(_) => {
+                        if let Some(prepared) = prepared {
+                            *state = prepared;
+                        }
+                    }
+                    Err(err) => tracing::warn!(
                         seq = record.seq,
                         uid = %record.uid,
                         error = %err,
                         "replay workshopSynthesis failed; skipping (original request did not apply)"
-                    );
+                    ),
                 }
             }
             OP_ASSIGN_CHAR => {
@@ -6526,51 +6534,6 @@ fn replay_clue(
         ClueOp::InfoShareReward { friend_count } => {
             dtnext_rules::get_info_share_reward(state, package, now, *friend_count)?;
         }
-    }
-    Ok(())
-}
-
-/// 重放一次加工站合成：与实时执行走同一套 plan/apply，随机种子由 WAL 记录推出。
-fn replay_workshop_synthesis(
-    state: &mut PlayerState,
-    formulas: &HashMap<String, WorkshopFormula>,
-    bonus: &HashMap<String, Vec<String>>,
-    items: &dtnext_rules::ItemCatalog,
-    char_names: &dtnext_rules::CharNameIndex,
-    package: &Package,
-    now: i64,
-    formula_id: &str,
-    times: i64,
-    rng: &mut impl dtnext_rules::WorkshopRng,
-) -> std::result::Result<(), anyhow::Error> {
-    match dtnext_rules::plan_workshop_synthesis(
-        state, formulas, bonus, items, char_names, package, formula_id, times, rng,
-    )? {
-        Some(plan) => {
-            dtnext_rules::apply_workshop_synthesis(state, &plan)?;
-            // 任务事件：与实时路径同口径（重放必须复演，否则 WAL 对拍不一致）。
-            let produced = plan.item_count.saturating_mul(plan.applied);
-            if produced > 0 {
-                let _ = dtnext_rules::mission_on_workshop_synthesis(
-                    state,
-                    package,
-                    &plan.item_id,
-                    produced,
-                );
-            }
-            if !plan.bonus.is_empty() {
-                let _ = dtnext_rules::mission_on_workshop_ex_bonus(state, package);
-            }
-            if plan.applied > 0 {
-                dtnext_rules::medal_progress::settle_event_counter_medals(
-                    state,
-                    package,
-                    now,
-                    "BuildingWorkshopSynthesisGroupByID",
-                )?;
-            }
-        }
-        None => {}
     }
     Ok(())
 }
