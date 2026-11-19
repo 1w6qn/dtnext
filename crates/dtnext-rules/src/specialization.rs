@@ -21,8 +21,7 @@
 //! 与参考实现的已知差异（README 记录）：
 //! - 同一组干员单次实际协助满 5 小时，在下一次训练开始时将基础时长减半；
 //!   旧 WAL 在启用实际协助计时前仍读取 `warmupSec`。
-//! - 武道（train_spd_bd&reduceTime）按技能前缀 + 累计上限 3 + 目标职业匹配实现，
-//!   与参考实现同口径（协助者心情 0 时不累计也不消耗）；
+//! - 武道由全程协助的教官在训练完成时累计，按教官实例存点，满点可即时完成近卫专一；
 //! - 训练推进挂在 /building/sync 的 tick 与领取请求前的按需结算上（两者等价）。
 //! - `trainee.speed = 1 + room.buff.speed`，`maxPoint` 保留基础秒数；skill
 //!   `completeUpgradeTime = now + ceil(maxPoint/speed)`，换班改变速度后按剩余点数重算 ETA。
@@ -36,8 +35,11 @@ use crate::mood::active_buffs_with_slot_selection;
 use crate::RuleError;
 
 mod assistance;
+mod wisdom;
 pub use assistance::{enable_training_assist, training_assist_enabled};
 pub(crate) use assistance::accrue_assistance;
+pub use wisdom::{enable_training_wisdom, training_wisdom_enabled};
+pub(crate) use wisdom::settle_assistance;
 
 /// character_table 的表名/容器（与 room_speed 等模块同口径）。
 pub const CHARACTER_TABLE: &str = "character_table";
@@ -428,14 +430,13 @@ fn wisdom_profession(
         .get("evolvePhase")
         .and_then(Value::as_i64)
         .unwrap_or(0);
-    let dispersed = is_dispersed(state, inst);
     let buffs = active_buffs_with_slot_selection(
         package,
         char_id,
         level,
         evolve,
         TRAINING_ROOM_TYPE,
-        dispersed,
+        false,
         crate::accrue::building_clock(state).is_some(),
     );
     let buff = buffs
@@ -767,11 +768,24 @@ pub(crate) fn refresh_training_speeds(
     Ok(changed)
 }
 
-pub(crate) fn reconcile_training_staffing(state: &mut PlayerState) -> Result<(), RuleError> {
+pub(crate) fn reconcile_training_staffing(
+    state: &mut PlayerState,
+    package: &Package,
+) -> Result<(), RuleError> {
     if training_assist_enabled(state) {
+        let track_wisdom = training_wisdom_enabled(state);
         for (slot, room) in training_rooms(state).into_iter().flatten() {
             assistance::invalidate_changed_pair(state, &slot, &room)?;
+            if track_wisdom {
+                wisdom::validate_plan(state, package, &slot, &room)?;
+            }
             reconcile_room_seats(state, &slot, &room)?;
+            if track_wisdom {
+                let current = state
+                    .get(&["building", "rooms", TRAINING_ROOMS_FIELD, &slot])
+                    .unwrap_or(Value::Null);
+                wisdom::project(state, package, &slot, &current)?;
+            }
         }
     }
     Ok(())
@@ -1001,6 +1015,9 @@ pub fn upgrade_specialization(
         settle_skill(state, char_inst_id, target_skill, target_level)?;
         if training_assist_enabled(state) && room_state == 1 {
             assistance::clear(state, &slot_id)?;
+            if training_wisdom_enabled(state) {
+                wisdom::cancel_plan(state, &slot_id)?;
+            }
         }
         reset_trainee_waiting(state, &slot_id, char_inst_id, now)?;
         out.applied = true;
@@ -1040,15 +1057,26 @@ pub fn upgrade_specialization(
     } else {
         None
     };
+    let track_wisdom = training_wisdom_enabled(state);
     if target_level == 1 {
         if let Some(profession) = wisdom {
             let matches = match profession {
                 Some(wanted) => char_profession(package, &char_id).is_some_and(|own| own == wanted),
                 None => true,
             };
-            if matches && wisdom_points(room) >= WISDOM_CAP {
+            let full = if track_wisdom {
+                assistance::pair(state, &slot_id, room) == Some((trainer, char_inst_id))
+                    && wisdom::points(state, trainer) >= wisdom::cap(package)
+            } else {
+                wisdom_points(room) >= WISDOM_CAP
+            };
+            if matches && full {
                 settle_skill(state, char_inst_id, target_skill, target_level)?;
-                set_wisdom(state, &slot_id, 0, false, true, None)?;
+                if track_wisdom {
+                    wisdom::consume(state, package, &slot_id, room, trainer)?;
+                } else {
+                    set_wisdom(state, &slot_id, 0, false, true, None)?;
+                }
                 reset_trainee_waiting(state, &slot_id, char_inst_id, now)?;
                 out.applied = true;
                 out.instant = true;
@@ -1079,6 +1107,9 @@ pub fn upgrade_specialization(
         Some(completion_seconds.max(1)),
     )?;
     write_training_start(state, &slot_id, char_inst_id, target_skill, now, max_point)?;
+    if track_wisdom {
+        wisdom::start_plan(state, package, &slot_id, room, char_inst_id, target_level)?;
+    }
     // 速度技能依赖刚写入的训练目标，先刷新再返回完成时刻。
     if crate::accrue::building_clock(state).is_some() {
         crate::recompute_char_scales_at(state, Some(package), now)?;
@@ -1216,10 +1247,12 @@ fn complete_upgrade_specialization_prepared(
     // 仅结算成功才复位 trainee（保留对象）。
     reset_trainee_waiting(state, &slot_id, inst, now)?;
     out.settled_level = settled_level;
-    // 武道累计：完整协助一次专精训练 → 按档位加点（上限 3）。
+    // 新记录在实际完训时已结算武道；旧记录仍按领取时的教官累计。
     let slot_chars = room_chars(state, &slot_id);
     let trainer = trainer_inst(&room, &slot_chars);
-    if trainer > 0 && !is_dispersed(state, trainer) {
+    if training_wisdom_enabled(state) {
+        out.wisdom_points = wisdom::points(state, trainer);
+    } else if trainer > 0 && !is_dispersed(state, trainer) {
         if let Some(_profession) = wisdom_profession(state, package, trainer) {
             let current = wisdom_points(&room);
             let next = (current + settled_level).min(WISDOM_CAP);

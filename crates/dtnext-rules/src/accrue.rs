@@ -331,6 +331,9 @@ fn accrue_training_with_package(
             crate::specialization::accrue_assistance(
                 player, package, &slot_id, room, (last, through),
             )?;
+            if completed {
+                crate::specialization::settle_assistance(player, package, &slot_id, room)?;
+            }
         }
         // 到顶后把进度钉在 maxPoint（与客户端展示一致，避免 28801/28800 这类溢出值）。
         let progress = if completed && max_point > 0.0 {
