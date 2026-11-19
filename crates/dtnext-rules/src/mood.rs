@@ -1626,6 +1626,7 @@ pub fn recompute_char_scales_at(
                                                 })
                                         })
                                         .flatten();
+                                    let room_workers = working_count(&info.members);
                                     scale -= points_to_scale(skill_mood_cost(buffs.iter().filter(
                                         |buff| {
                                             let family = buff_group_key(&buff.buff_id);
@@ -1639,6 +1640,73 @@ pub fn recompute_char_scales_at(
                                             }
                                             if room_type == "TRADING"
                                                 && matches!(family, "trade_cost" | "trade_cost&bd2")
+                                            {
+                                                return false;
+                                            }
+                                            if room_type == "MEETING" {
+                                                let desc = buff.description.as_str();
+                                                if desc.contains("只有自身处于工作状态")
+                                                    && room_workers != 1
+                                                    || desc
+                                                        .contains("与其他干员进驻会客室一起工作时")
+                                                        && room_workers < 2
+                                                {
+                                                    return false;
+                                                }
+                                                if family == "meet_spd&bd" && desc.contains("当与")
+                                                {
+                                                    return keyword_text(desc).is_some_and(
+                                                        |name| {
+                                                            info.members
+                                                                .iter()
+                                                                .filter(|other| **other != inst)
+                                                                .filter(|other| {
+                                                                    facts.get(other).is_some_and(
+                                                                        |(_, _, dispersed)| {
+                                                                            !dispersed
+                                                                        },
+                                                                    )
+                                                                })
+                                                                .filter_map(|other| {
+                                                                    char_ids.get(other)
+                                                                })
+                                                                .any(|id| {
+                                                                    package
+                                                                        .record(
+                                                                            "character_table",
+                                                                            "Characters",
+                                                                            id,
+                                                                        )
+                                                                        .and_then(|record| {
+                                                                            record.str("Name")
+                                                                        })
+                                                                        == Some(name)
+                                                                })
+                                                        },
+                                                    );
+                                                }
+                                                if family == "meet_spd&sami"
+                                                    && desc.contains("一起工作时")
+                                                {
+                                                    return info
+                                                        .members
+                                                        .iter()
+                                                        .filter(|other| **other != inst)
+                                                        .filter(|other| {
+                                                            facts.get(other).is_some_and(
+                                                                |(_, _, dispersed)| !dispersed,
+                                                            )
+                                                        })
+                                                        .filter_map(|other| char_ids.get(other))
+                                                        .any(|id| {
+                                                            matches_described_faction(
+                                                                package, id, desc,
+                                                            )
+                                                        });
+                                                }
+                                            }
+                                            if family == "hire_spd_cost&clue"
+                                                && buff.description.contains("每个招募位")
                                             {
                                                 return false;
                                             }
@@ -1672,6 +1740,22 @@ pub fn recompute_char_scales_at(
                                             true
                                         },
                                     )));
+                                    if room_type == "HIRE" {
+                                        let office_relief = buffs
+                                            .iter()
+                                            .filter(|buff| {
+                                                buff.buff_id.starts_with("hire_spd_cost&clue")
+                                                    && buff.description.contains("每个招募位")
+                                            })
+                                            .filter_map(|buff| {
+                                                parse_mood_cost_points(&buff.description)
+                                            })
+                                            .min_by(f64::total_cmp)
+                                            .unwrap_or(0.0);
+                                        scale -= points_to_scale(
+                                            office_relief * extra_recruit_slots as f64,
+                                        );
+                                    }
                                 } else {
                                     scale -= points_to_scale(skill_mood_cost(buffs));
                                 }
@@ -2333,6 +2417,11 @@ fn char_in_faction(package: &Package, char_id: &str, kind: FactionKind, term: &s
             .map(|nation| nation.eq_ignore_ascii_case(term))
             .unwrap_or(false),
     }
+}
+
+pub(crate) fn matches_described_faction(package: &Package, char_id: &str, desc: &str) -> bool {
+    parse_faction_term(desc)
+        .is_some_and(|(kind, term)| char_in_faction(package, char_id, kind, term))
 }
 
 /// 由中枢成员的激活技能行计算线格式投影值。
