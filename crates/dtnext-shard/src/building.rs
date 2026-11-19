@@ -83,25 +83,33 @@ pub(super) fn tick_elapsed(
     package: Option<&Package>,
     ts: i64,
     enable_recycle: bool,
+    enable_clue_guarantee: bool,
 ) -> Result<bool> {
     if !player.contains(&["building"]) {
         return Ok(false);
     }
     let clock = dtnext_rules::accrue::building_clock(player);
-    let activate = enable_recycle && package.is_some() && !dtnext_rules::recycle::enabled(player);
-    if !activate && clock.is_some_and(|last| last >= ts) {
+    let activate_recycle =
+        enable_recycle && package.is_some() && !dtnext_rules::recycle::enabled(player);
+    let activate_clue = enable_clue_guarantee
+        && package.is_some()
+        && !dtnext_rules::clue::guarantee_enabled(player);
+    if !activate_recycle && !activate_clue && clock.is_some_and(|last| last >= ts) {
         return Ok(false);
     }
     let ts = ts.max(clock.unwrap_or(ts));
-    if activate {
+    if activate_recycle {
         dtnext_rules::recycle::enable(player, ts)?;
+    }
+    if activate_clue {
+        dtnext_rules::clue::enable_guarantee(player, ts)?;
     }
     let favor_before = crate::building_report::assist_report_favor_snapshot(player);
     player.mark_partition_whole("building");
     dtnext_rules::accrue::advance_building(
         player, package, constants, formulas, trading, clue, ts,
     )?;
-    if activate && clock == Some(ts) {
+    if activate_recycle && clock == Some(ts) {
         dtnext_rules::recompute_char_scales_at(player, package, ts)?;
     }
     let favor_after = crate::building_report::assist_report_favor_snapshot(player);

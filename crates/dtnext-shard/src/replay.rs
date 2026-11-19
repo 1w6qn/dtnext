@@ -2475,6 +2475,8 @@ impl<'a> Context<'a> {
                     package.map(|value| &**value),
                     record.ts,
                     record.op == persist::OP_BUILDING_ELAPSED_RECYCLE,
+                    record.op == persist::OP_BUILDING_ELAPSED_RECYCLE
+                        && record.payload.as_slice() == [persist::BUILDING_ELAPSED_CLUE_GUARANTEE],
                 ) {
                     Ok(true) => *state = prepared,
                     Ok(false) => {}

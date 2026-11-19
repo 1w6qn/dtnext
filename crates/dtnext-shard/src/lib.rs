@@ -523,6 +523,7 @@ impl ShardWorker {
         let player = self.player_mut(uid).map_err(anyhow_to_shard)?;
         if !dtnext_rules::accrue::building_clock(&mut player.player).is_some_and(|last| last >= ts)
             || !dtnext_rules::recycle::enabled(&mut player.player)
+            || !dtnext_rules::clue::guarantee_enabled(&mut player.player)
         {
             let mut prepared = player.player.fork();
             let resources = &self.resources;
@@ -535,12 +536,13 @@ impl ShardWorker {
                 resources.package.as_deref(),
                 ts,
                 true,
+                true,
             )
             .map_err(anyhow_to_shard)?;
             if changed {
                 if let Some(store) = self.store.as_mut() {
                     store
-                        .append_checked(ts, uid, persist::OP_BUILDING_ELAPSED_RECYCLE, &[])
+                        .append_checked(ts, uid, persist::OP_BUILDING_ELAPSED_RECYCLE, &[persist::BUILDING_ELAPSED_CLUE_GUARANTEE])
                         .map_err(anyhow_to_shard)?;
                 }
                 self.players

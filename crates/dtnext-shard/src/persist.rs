@@ -1373,6 +1373,8 @@ pub const OP_PIN_SPECIAL_OPERATOR: u16 = 279;
 pub const OP_BUILDING_ELAPSED: u16 = 280;
 /// 新版基建时钟首次启用回收站结算；旧记录不改变这个启用点。
 pub const OP_BUILDING_ELAPSED_RECYCLE: u16 = 281;
+/// op 281 的空载荷只启用回收站；版本 1 同时启用会客室保底。
+pub const BUILDING_ELAPSED_CLUE_GUARANTEE: u8 = 1;
 /// /building/settleRecycleRoom（payload: {roomSlotIdList}）。
 pub const OP_SETTLE_RECYCLE_ROOM: u16 = 282;
 /// /building/boostRecycleRoom（payload: {roomSlotId,costItemList}）。

@@ -22,10 +22,11 @@
 
 use dtnext_data::Package;
 use dtnext_state::PlayerState;
+use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 
-use crate::ext::{ext_get_i64, ext_set_i64};
-use crate::mood::active_buffs_with_slot_selection;
+use crate::ext::{ext_get, ext_get_i64, ext_remove, ext_set, ext_set_i64};
+use crate::mood::{active_buffs_with_slot_selection, MAX_AP, MOOD_AP_PER_POINT};
 use crate::workshop_synth::load_char_names;
 use crate::RuleError;
 
@@ -279,6 +280,19 @@ pub const MEETING_PHASE_EFFICIENCY: [f64; 3] = [1.07, 1.09, 1.11];
 
 /// 每日线索边界标记（dnExt.clue.day，UTC+8 本地日序号）。
 const DAILY_CLUE_DAY: [&str; 2] = ["clue", "day"];
+const GUARANTEE_ENABLED_AT: &[&str] = &["clue", "guaranteeEnabledAt"];
+
+pub fn guarantee_enabled(state: &mut PlayerState) -> bool {
+    ext_get_i64(state, GUARANTEE_ENABLED_AT).is_some()
+}
+
+/// 只由新版 tick 启用；重复调用不移动起算时间。
+pub fn enable_guarantee(state: &mut PlayerState, now: i64) -> Result<(), RuleError> {
+    if !guarantee_enabled(state) {
+        ext_set_i64(state, GUARANTEE_ENABLED_AT, now)?;
+    }
+    Ok(())
+}
 
 /// 每日线索产出结果（供基建 tick 统计）。
 #[derive(Debug, Clone, Default, PartialEq)]
@@ -644,6 +658,272 @@ fn gathering_speed(package: &Package) -> i64 {
         .unwrap_or(100)
 }
 
+fn meeting_members(state: &mut PlayerState, slot: &str) -> Vec<i64> {
+    state
+        .get(&["building", "roomSlots", slot, "charInstIds"])
+        .and_then(|ids| ids.as_array().cloned())
+        .unwrap_or_default()
+        .into_iter()
+        .filter_map(|id| id.as_i64().filter(|id| *id > 0))
+        .collect()
+}
+
+#[derive(Clone, Copy, PartialEq, Eq, Deserialize, Serialize)]
+#[serde(rename_all = "UPPERCASE")]
+enum GuaranteeFaction {
+    Rhine,
+    Rhodes,
+}
+
+impl GuaranteeFaction {
+    fn as_str(self) -> &'static str {
+        match self {
+            Self::Rhine => "RHINE",
+            Self::Rhodes => "RHODES",
+        }
+    }
+}
+
+#[derive(Deserialize, Serialize)]
+struct SoloRun {
+    members: Vec<i64>,
+    inst: i64,
+    faction: GuaranteeFaction,
+    warmup_start: Option<i64>,
+    through: i64,
+    consumed: f64,
+}
+
+struct SoloConsumption {
+    run: SoloRun,
+    ap: f64,
+    ap_at: f64,
+    scale: f64,
+}
+
+impl SoloConsumption {
+    fn load(
+        state: &mut PlayerState,
+        package: &Package,
+        slot: &str,
+        enabled_at: i64,
+    ) -> Option<Self> {
+        let members = meeting_members(state, slot);
+        let mut sole = None;
+        for &inst in &members {
+            let key = inst.to_string();
+            if state
+                .get_f64(&["building", "chars", &key, "ap"])
+                .unwrap_or(1.0)
+                > 0.0
+            {
+                if sole.replace(inst).is_some() {
+                    return None;
+                }
+            }
+        }
+        let inst = sole?;
+        let key = inst.to_string();
+        let char_id = state.get_str(&["troop", "chars", &key, "charId"])?;
+        let level = state
+            .get_i64(&["troop", "chars", &key, "level"])
+            .unwrap_or(1);
+        let phase = state
+            .get_i64(&["troop", "chars", &key, "evolvePhase"])
+            .unwrap_or(0);
+        // 2.7.91 内容包：两档均为严格超过 16 心情，分别保证莱茵生命、罗德岛制药。
+        let faction = active_buffs_with_slot_selection(
+            package, &char_id, level, phase, "MEETING", false, true,
+        )
+        .iter()
+        .find_map(|buff| match buff.buff_id.as_str() {
+            "meet_spd&condChar_mustget[000]" => Some(GuaranteeFaction::Rhine),
+            "meet_spd&condChar_mustget[100]" => Some(GuaranteeFaction::Rhodes),
+            _ => None,
+        })?;
+        let base = ["building", "chars", key.as_str()];
+        let ap = state.get_f64(&[base[0], base[1], base[2], "ap"])?;
+        let ap_at = state.get_f64(&[base[0], base[1], base[2], "lastApAddTime"])?;
+        let scale = state
+            .get_f64(&[base[0], base[1], base[2], "changeScale"])
+            .unwrap_or(0.0);
+        if scale > 0.0 {
+            return None;
+        }
+        let warmup_start = if state
+            .get_str(&[base[0], base[1], base[2], "warmupSlot"])
+            .as_deref()
+            == Some(slot)
+        {
+            state
+                .get_i64(&[base[0], base[1], base[2], "warmupTs"])
+                .zip(state.get_i64(&[base[0], base[1], base[2], "warmupSec"]))
+                .map(|(ts, sec)| ts.saturating_sub(sec.max(0)))
+        } else {
+            None
+        };
+        let previous: Option<SoloRun> = ext_get(state, &["clue", "guaranteeRun", slot])
+            .and_then(|value| serde_json::from_value(value).ok());
+        let previous = previous.filter(|run| {
+            run.members == members
+                && run.inst == inst
+                && run.faction == faction
+                && run
+                    .warmup_start
+                    .zip(warmup_start)
+                    .is_none_or(|(old, new)| old == new)
+        });
+        let cursor = crate::accrue::building_clock(state).unwrap_or(enabled_at);
+        let through = previous
+            .as_ref()
+            .map_or(cursor, |run| run.through.max(cursor))
+            .max(enabled_at)
+            .max(warmup_start.unwrap_or(enabled_at));
+        let run = SoloRun {
+            members,
+            inst,
+            faction,
+            warmup_start,
+            through,
+            consumed: previous.map_or(0.0, |run| run.consumed),
+        };
+        Some(Self {
+            run,
+            ap,
+            ap_at,
+            scale,
+        })
+    }
+
+    fn ap_at(&self, time: i64) -> f64 {
+        let elapsed = time as f64 - self.ap_at;
+        if elapsed <= 0.0 || self.scale == 0.0 {
+            self.ap
+        } else {
+            (self.ap + elapsed * self.scale).clamp(0.0, MAX_AP as f64)
+        }
+    }
+}
+
+#[derive(Clone, Copy, Deserialize, Serialize)]
+struct PendingGuarantee {
+    faction: GuaranteeFaction,
+    /// 已被某一条满库滞留线索锁定；未锁定的保底不能用于先前完成的线索。
+    held: bool,
+}
+
+struct GuaranteeAccrual {
+    solo: Option<SoloConsumption>,
+    pending: Option<PendingGuarantee>,
+}
+
+impl GuaranteeAccrual {
+    fn load(state: &mut PlayerState, package: &Package, slot: &str, enabled_at: i64) -> Self {
+        Self {
+            solo: SoloConsumption::load(state, package, slot, enabled_at),
+            pending: ext_get(state, &["clue", "guaranteePending", slot])
+                .and_then(|value| serde_json::from_value(value).ok()),
+        }
+    }
+
+    fn accrue_to(&mut self, now: i64) {
+        let Some(solo) = &mut self.solo else { return };
+        if now <= solo.run.through {
+            return;
+        }
+        let after = solo.ap_at(now);
+        if self.pending.is_none() {
+            solo.run.consumed += (solo.ap_at(solo.run.through) - after).max(0.0);
+            if solo.run.consumed > (16 * MOOD_AP_PER_POINT) as f64 {
+                self.pending = Some(PendingGuarantee {
+                    faction: solo.run.faction,
+                    held: false,
+                });
+                solo.run.consumed = 0.0;
+            }
+        }
+        solo.run.through = now;
+        if after <= 0.0 {
+            self.solo = None;
+        }
+    }
+
+    fn finish_clue(&mut self, already_held: bool, full: bool) -> Option<&'static str> {
+        let pending = self
+            .pending
+            .as_mut()
+            .filter(|pending| pending.held == already_held)?;
+        if full {
+            pending.held = true;
+            None
+        } else {
+            let faction = pending.faction.as_str();
+            self.pending = None;
+            Some(faction)
+        }
+    }
+
+    fn store(self, state: &mut PlayerState, slot: &str) -> Result<bool, RuleError> {
+        let run_path = ["clue", "guaranteeRun", slot];
+        let run_changed = match self.solo.filter(|solo| solo.run.consumed > 0.0) {
+            Some(solo) => ext_set(state, &run_path, json!(solo.run))?,
+            None => ext_remove(state, &run_path)?,
+        };
+        let pending_path = ["clue", "guaranteePending", slot];
+        let pending_changed = match self.pending {
+            Some(pending) => ext_set(state, &pending_path, json!(pending))?,
+            None => ext_remove(state, &pending_path)?,
+        };
+        Ok(run_changed || pending_changed)
+    }
+}
+
+fn completion_delay(remaining: i64, speed: i64) -> i64 {
+    remaining / speed + i64::from(remaining % speed != 0)
+}
+
+/// 当前速率下下一个完成秒。满库时只推进到首条滞留；已有滞留则等空位。
+pub(crate) fn next_clue_completion(
+    state: &mut PlayerState,
+    package: &Package,
+    constants: &ClueConstants,
+    cursor: i64,
+) -> Option<i64> {
+    if ext_get_i64(state, GUARANTEE_ENABLED_AT)? > cursor {
+        return None;
+    }
+    let earliest = cursor.checked_add(1)?;
+    let threshold = CLUE_BASE_SECONDS.saturating_mul(gathering_speed(package));
+    let mut next = None;
+    for slot in state
+        .object_keys(&["building", "rooms", "MEETING"])
+        .unwrap_or_default()
+    {
+        let Some(room) = state.get(&["building", "rooms", "MEETING", &slot]) else {
+            continue;
+        };
+        let last = room["lastUpdateTime"].as_i64().unwrap_or(cursor);
+        let remaining = threshold.saturating_sub(room["processPoint"].as_i64().unwrap_or(0));
+        let at = if remaining <= 0 {
+            let own_count = room["ownStock"].as_array().map_or(0, Vec::len) as i64;
+            if own_count >= constants.inventory_limit {
+                continue;
+            }
+            last
+        } else {
+            let Some(speed) =
+                meeting_speed_at(state, package, &slot, &room).filter(|speed| speed.speed > 0)
+            else {
+                continue;
+            };
+            last.saturating_add(completion_delay(remaining, speed.speed))
+        }
+        .max(earliest);
+        next = Some(next.map_or(at, |old: i64| old.min(at)));
+    }
+    next
+}
+
 /// 每日线索边界：跨日时清掉上一日的 dailyReward（官方 4:00 重置），返回是否改动。
 fn refresh_daily_boundary(
     state: &mut PlayerState,
@@ -671,13 +951,15 @@ fn make_clue(
     constants: &ClueConstants,
     now: i64,
     salt: u64,
+    guaranteed: Option<&str>,
 ) -> Result<(Value, String), RuleError> {
     let uid = state
         .get_str(&["status", "uid"])
         .unwrap_or_else(|| "0".to_string());
     let nick_name = state.get_str(&["status", "nickName"]).unwrap_or_default();
     let nick_number = state.get_str(&["status", "nickNumber"]).unwrap_or_default();
-    let faction = pick_faction(constants, &uid, now, salt);
+    let faction =
+        guaranteed.map_or_else(|| pick_faction(constants, &uid, now, salt), str::to_owned);
     let number = 1 + (roll(&uid, now, salt ^ 0xF0) * 3.0) as i64;
     let serial = 1000 + (roll(&uid, now, salt ^ 0x0F) * 9000.0) as i64;
     let clue_id = format!("{uid}#{serial}#{now}");
@@ -709,8 +991,8 @@ pub fn accrue_meeting(
     let Some(slot_keys) = state.object_keys(&["building", "rooms", "MEETING"]) else {
         return Ok(outcome);
     };
-    let base = gathering_speed(package);
-    let threshold = CLUE_BASE_SECONDS.saturating_mul(base.max(1));
+    let threshold = CLUE_BASE_SECONDS.saturating_mul(gathering_speed(package));
+    let enabled_at = ext_get_i64(state, GUARANTEE_ENABLED_AT).filter(|&at| at < now);
     for slot_id in slot_keys {
         let Some(old) = state.get(&["building", "rooms", "MEETING", slot_id.as_str()]) else {
             continue;
@@ -719,49 +1001,73 @@ pub fn accrue_meeting(
         if refresh_daily_boundary(state, &mut room, now)? {
             outcome.changed = true;
         }
-        let speed = match meeting_speed_at(state, package, &slot_id, &room) {
-            Some(speed) => speed,
-            None => {
-                // 无干员：不搜集（官方「进驻干员后开始线索收集」），只落日边界。
-                if room != old {
-                    commit_room(state, &slot_id, &old, &room)?;
-                    refresh_clue_flag(state, &room)?;
-                }
-                continue;
-            }
-        };
-        outcome.speed = speed.speed;
         let last = room
             .get("lastUpdateTime")
             .and_then(Value::as_i64)
             .unwrap_or(now);
+        let initial = room["processPoint"].as_i64().unwrap_or(0);
+        let held = enabled_at.is_some() && initial >= threshold;
+        let speed = meeting_speed_at(state, package, &slot_id, &room);
+        if speed.is_none() && !held {
+            // 无干员不搜集，先前完成的滞留线索除外。
+            if let Some(at) = enabled_at {
+                let mut guarantee = GuaranteeAccrual::load(state, package, &slot_id, at);
+                guarantee.accrue_to(now);
+                outcome.changed |= guarantee.store(state, &slot_id)?;
+            }
+            if room != old {
+                commit_room(state, &slot_id, &old, &room)?;
+                refresh_clue_flag(state, &room)?;
+            }
+            continue;
+        }
+        let rate = speed.as_ref().map_or(0, |speed| speed.speed);
+        outcome.speed = rate;
         if now < last && crate::accrue::building_clock(state).is_some() {
             continue;
         }
-        let elapsed = (now - last).max(0);
-        let mut process = room
-            .get("processPoint")
-            .and_then(Value::as_i64)
-            .unwrap_or(0)
-            .saturating_add(elapsed.saturating_mul(speed.speed));
+        let mut guarantee =
+            enabled_at.map(|at| GuaranteeAccrual::load(state, package, &slot_id, at));
+        let mut process = if held {
+            // 空位出现的精确时刻不在 room 里；兑现时不补算停工期间的搜集进度。
+            threshold
+        } else {
+            initial.saturating_add(now.saturating_sub(last).max(0).saturating_mul(rate))
+        };
         let mut own = array_of(&room, "ownStock");
         let mut produced = 0usize;
+        let mut remaining = threshold.saturating_sub(initial);
         while process >= threshold {
-            if own.len() as i64 >= constants.inventory_limit {
+            let full = own.len() as i64 >= constants.inventory_limit;
+            let faction = guarantee.as_mut().and_then(|guarantee| {
+                // 与 elapsed 的完成边界共用业务秒向上取整，不能用整个 tick 的 AP 给较早的产物。
+                let completed_at = if held || rate <= 0 {
+                    now
+                } else {
+                    last.saturating_add(completion_delay(remaining, rate))
+                        .min(now)
+                };
+                guarantee.accrue_to(completed_at);
+                guarantee.finish_clue(held, full)
+            });
+            if full {
                 // 满库滞留：第 11 份完成后停工，进度停在阈值（腾出空位后自动入库）。
                 process = threshold;
                 break;
             }
             process -= threshold;
+            remaining = remaining.saturating_add(threshold);
             let salt = 1 + (own.len() as u64);
-            let (clue, _) = make_clue(state, constants, now, salt)?;
+            let (clue, _) = make_clue(state, constants, now, salt, faction)?;
             own.push(clue);
             produced += 1;
         }
         room["ownStock"] = Value::Array(own);
         room["processPoint"] = json!(process);
         room["lastUpdateTime"] = json!(now);
-        room["speed"] = json!(speed.speed);
+        if speed.is_some() {
+            room["speed"] = json!(rate);
+        }
         if produced > 0 {
             let credit = constants.output_basic_bonus.saturating_mul(produced as i64);
             add_social_point(state, credit)?;
@@ -772,6 +1078,10 @@ pub fn accrue_meeting(
             commit_room(state, &slot_id, &old, &room)?;
             refresh_clue_flag(state, &room)?;
             outcome.changed = true;
+        }
+        if let Some(mut guarantee) = guarantee {
+            guarantee.accrue_to(now);
+            outcome.changed |= guarantee.store(state, &slot_id)?;
         }
     }
     Ok(outcome)
@@ -787,16 +1097,7 @@ fn meeting_speed_at(
     let level = state
         .get_i64(&["building", "roomSlots", slot_id, "level"])
         .unwrap_or(1);
-    let members: Vec<i64> = state
-        .get(&["building", "roomSlots", slot_id, "charInstIds"])
-        .and_then(|value| value.as_array().cloned())
-        .map(|ids| {
-            ids.iter()
-                .filter_map(Value::as_i64)
-                .filter(|id| *id > 0)
-                .collect()
-        })
-        .unwrap_or_default();
+    let members = meeting_members(state, slot_id);
     if members.is_empty() {
         return None;
     }

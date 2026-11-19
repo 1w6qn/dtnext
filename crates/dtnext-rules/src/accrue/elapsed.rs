@@ -46,11 +46,12 @@ pub fn advance_building(
     let before: Vec<_> = chars.iter().map(|key| mood(state, key)).collect();
     let mut cursor = clock.unwrap_or(now);
     for _ in 0..MAX_SEGMENTS {
-        let next = if package.is_some() && cursor < now {
-            next_skill_boundary(state, cursor, package)
+        let next = if let Some(package) = package.filter(|_| cursor < now) {
+            next_skill_boundary(state, cursor, Some(package))
                 .unwrap_or(now)
                 .min(now)
                 .min(next_order_completion(state, trading, cursor).unwrap_or(now))
+                .min(crate::clue::next_clue_completion(state, package, clue, cursor).unwrap_or(now))
         } else {
             now
         };
