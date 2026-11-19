@@ -401,9 +401,7 @@ impl ShardWorker {
         store.dirty.remove(uid);
         store.full_save.remove(uid);
         let player = self.players.get_mut(uid).expect("player was prepared");
-        player.player = staged.player;
-        player.cache = None;
-        player.building_cache = None;
+        player.publish_state(staged.player);
         tracing::info!(
             uid,
             claims = claim.claims.len(),
@@ -478,6 +476,34 @@ impl ShardWorker {
         .map_err(|err| ShardError::internal(err.to_string()))?;
         Ok(ShardReply {
             bytes: Bytes::from(body),
+            gzip: false,
+        })
+    }
+}
+
+impl PlayerWorker {
+    /// 模块 #6：邮件附件发放的规则处理；按 all 拼 receiveMail/receiveAllMail 的完整响应体。
+    pub(super) fn mail_grant_items_response(
+        &mut self,
+        now: i64,
+        items: &[dtnext_rules::RewardBundle],
+        all: bool,
+    ) -> ShardResult {
+        let mut prepared = self.player.fork();
+        let granted =
+            dtnext_rules::grant_rewards(&mut prepared, self.package.as_deref(), now, items)
+                .map_err(ShardError::from)?;
+        tracing::info!(items = granted.len(), all, "mailGrantItems");
+        let items = Self::granted_items_json(&granted)?;
+        self.player = prepared;
+        let part = self.take_delta_part();
+        let bytes = if all {
+            response::receive_all_mail_body(&items, part.as_bytes())
+        } else {
+            response::receive_mail_body(0, &items, part.as_bytes())
+        };
+        Ok(ShardReply {
+            bytes: Bytes::from(bytes),
             gzip: false,
         })
     }

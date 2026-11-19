@@ -22,7 +22,7 @@
 | --- | --- |
 | 启动与配置 | `dtnext-bin` 组合各层，`dtnext-core` 提供配置、时钟和公共响应 |
 | 网络 | `dtnext-net` 使用 Tokio/HTTP 接入；`server.rs` 处理公共前置流程，社交与商店分发分别见 `social_routes.rs`、`shop_routes.rs` |
-| 分片 | `dtnext-shard` 按 uid 路由，每分片 OS 线程独占本片玩家状态；`request.rs` 定义玩家命令，`router.rs` 的 `ShardRouter`、`ControlRouter` 共用 UID 分片选择，`runtime.rs` 运行分片循环，`persist.rs` 集中持久化差异提取；`rlv2.rs`、`tower.rs` 分别处理集成战略与保全派驻，`building_report.rs` 聚合副手日报，`mail.rs` 管理邮箱行及领取事务 |
+| 分片 | `dtnext-shard` 按 uid 路由，每分片 OS 线程独占本片玩家状态；`request.rs` 定义玩家命令，`router.rs` 的 `ShardRouter`、`ControlRouter` 共用 UID 分片选择，`runtime.rs` 运行分片循环，`persist.rs` 集中持久化差异提取；`player/` 按同步、基建、进度、干员和资料职责实现 `PlayerWorker` 响应，`rlv2.rs`、`tower.rs` 分别处理集成战略与保全派驻，`building_report.rs` 聚合副手日报，`mail.rs` 管理邮箱行及领取事务 |
 | 规则 | `dtnext-rules` 处理业务状态变更，业务时间由调用方传入 |
 | 状态与落库 | `dtnext-state` 管理分区、脏位和投影，`dtnext-store` 封装 redb |
 | 共享数据 | `dtnext-data` 读取内容包，`dtnext-contract` 提供生成的契约 |
@@ -37,7 +37,7 @@
 3. 处理分支调用规则、准备响应，并按该分支的提交方式记录 WAL 和提交状态。
 4. 输出契约规定的响应，消费本次 delta，后续由分片负责快照。
 
-当前同时存在先记日志的旧分支和 `fork → 准备状态与响应 → WAL → 替换状态` 的准备态分支。新增写操作要明确失败边界并维护恢复路径；不能假定所有现存分支已经具备相同的原子提交语义。定位 `dtnext-shard/src/lib.rs` 中的处理分支与 `commit_*`；WAL 解释与状态恢复见 `dtnext-shard/src/replay.rs` 的 `Context::apply`。
+当前同时存在先记日志的旧分支和 `fork → 准备状态与响应 → WAL → 替换状态` 的准备态分支。新增写操作要明确失败边界并维护恢复路径；不能假定所有现存分支已经具备相同的原子提交语义。分片协调与 `commit_*` 在 `dtnext-shard/src/lib.rs`，规则响应与 delta 投影在 `dtnext-shard/src/player/`；WAL 解释与状态恢复见 `dtnext-shard/src/replay.rs` 的 `Context::apply`。
 
 ## 5. 状态表示与 JSON 投影
 

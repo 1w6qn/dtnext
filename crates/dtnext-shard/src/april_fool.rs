@@ -62,9 +62,7 @@ impl ShardWorker {
                 .map_err(anyhow_to_shard)?;
         }
         let current = self.players.get_mut(uid).expect("april player prepared");
-        current.player = staged.player;
-        current.cache = None;
-        current.building_cache = None;
+        current.publish_state(staged.player);
         Ok(ShardReply {
             bytes: Bytes::from(bytes),
             gzip: false,

@@ -1,0 +1,105 @@
+//! 单玩家工作区、响应缓存与增量投影。
+
+mod account;
+mod building;
+mod operators;
+mod progression;
+mod sync;
+
+use crate::ShardError;
+use anyhow::Result;
+use bytes::Bytes;
+use dtnext_contract::encode::EMPTY_DELTA;
+use dtnext_data::Package;
+use dtnext_state::PlayerState;
+use std::sync::Arc;
+
+/// 单玩家工作区。
+pub(super) struct PlayerWorker {
+    pub(super) player: PlayerState,
+    /// 共享只读内容包（mmap + schema）；分片内解码记录零拷贝。
+    pub(super) package: Option<Arc<Package>>,
+    cache: Option<BodyCache>,
+    /// /building/sync 响应缓存（与 syncData 缓存独立，318 号测例口径）。
+    building_cache: Option<BodyCache>,
+    /// 最近一次已做时间线 tick 的 ts（同一秒重复请求不重复遍历房间树）。
+    building_ticked_ts: Option<i64>,
+    /// 最近一次访问序号（LRU）。
+    pub(super) last_used: u64,
+}
+
+/// 全量 syncData 响应字节缓存：同 (ts, version) 直接复用，避免重复拼接与 gzip。
+struct BodyCache {
+    ts: i64,
+    version: u64,
+    identity: Bytes,
+    gzip: Option<Bytes>,
+}
+
+impl PlayerWorker {
+    /// 接受已准备的状态；不重置 LRU 和同秒基建 tick 的游标。
+    pub(super) fn publish_state(&mut self, prepared: PlayerState) {
+        self.player = prepared;
+        self.invalidate_responses();
+    }
+
+    pub(super) fn invalidate_responses(&mut self) {
+        self.invalidate_user_response();
+        self.building_cache = None;
+    }
+
+    pub(super) fn invalidate_user_response(&mut self) {
+        self.cache = None;
+    }
+
+    pub(super) fn new(player: PlayerState, package: Option<Arc<Package>>) -> Self {
+        Self {
+            player,
+            package,
+            cache: None,
+            building_cache: None,
+            building_ticked_ts: None,
+            last_used: 0,
+        }
+    }
+
+    /// 任务奖励列表序列化（响应里的 items 字段）。
+    pub(super) fn granted_items_json(
+        items: &[dtnext_rules::GrantedItem],
+    ) -> Result<Vec<u8>, ShardError> {
+        let values: Vec<serde_json::Value> = items.iter().map(|item| item.to_json()).collect();
+        serde_json::to_vec(&values).map_err(|err| ShardError::internal(err.to_string()))
+    }
+
+    /// 取出 delta 的 **内层**（去掉 `{"playerDataDelta":{` 与结尾 `}}`），供契约生成的
+    /// `response::*_body`（`Part::Delta`）重新拼信封；无脏分区时给空增量。
+    pub(super) fn take_delta_part(&mut self) -> String {
+        match self.player.take_delta_json() {
+            Some(json) => delta_part(&json).unwrap_or_else(|| {
+                tracing::warn!("unexpected delta shape; falling back to empty delta");
+                String::from_utf8_lossy(EMPTY_DELTA).into_owned()
+            }),
+            None => String::from_utf8_lossy(EMPTY_DELTA).into_owned(),
+        }
+    }
+
+    /// 同 `take_delta_part`，但把 forced 路径一起强制下发（即使是未标脏的整节）。
+    /// 官方 gameSettle 响应必须带 current 全量与 outer.<theme> 五节。
+    pub(super) fn take_delta_part_with_forced(&mut self, forced: &[&[&str]]) -> String {
+        match self.player.take_delta_json_with_forced(forced) {
+            Some(json) => delta_part(&json).unwrap_or_else(|| {
+                tracing::warn!("unexpected forced delta shape; falling back to empty delta");
+                String::from_utf8_lossy(EMPTY_DELTA).into_owned()
+            }),
+            None => String::from_utf8_lossy(EMPTY_DELTA).into_owned(),
+        }
+    }
+}
+
+/// 从 `{"playerDataDelta":{...}}` 里取出 brace-less 内层（`"modified":...,"deleted":...`）。
+fn delta_part(json: &str) -> Option<String> {
+    const PREFIX: &str = "{\"playerDataDelta\":{";
+    json.strip_prefix(PREFIX)?
+        .strip_suffix("}}")
+        .map(|inner| inner.to_string())
+}
