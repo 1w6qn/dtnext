@@ -83,7 +83,7 @@ pub(super) fn tick_elapsed(
     package: Option<&Package>,
     ts: i64,
     enable_recycle: bool,
-    enable_clue_guarantee: bool,
+    version: u8,
 ) -> Result<bool> {
     if !player.contains(&["building"]) {
         return Ok(false);
@@ -91,10 +91,17 @@ pub(super) fn tick_elapsed(
     let clock = dtnext_rules::accrue::building_clock(player);
     let activate_recycle =
         enable_recycle && package.is_some() && !dtnext_rules::recycle::enabled(player);
-    let activate_clue = enable_clue_guarantee
+    let activate_clue = version >= crate::persist::BUILDING_ELAPSED_CLUE_GUARANTEE
         && package.is_some()
         && !dtnext_rules::clue::guarantee_enabled(player);
-    if !activate_recycle && !activate_clue && clock.is_some_and(|last| last >= ts) {
+    let activate_warehouse = version >= crate::persist::BUILDING_ELAPSED_WAREHOUSE
+        && package.is_some()
+        && !dtnext_rules::manufacture::warehouse_enabled(player);
+    if !activate_recycle
+        && !activate_clue
+        && !activate_warehouse
+        && clock.is_some_and(|last| last >= ts)
+    {
         return Ok(false);
     }
     let ts = ts.max(clock.unwrap_or(ts));
@@ -109,6 +116,9 @@ pub(super) fn tick_elapsed(
     dtnext_rules::accrue::advance_building(
         player, package, constants, formulas, trading, clue, ts,
     )?;
+    if activate_warehouse {
+        dtnext_rules::manufacture::enable_warehouse(player, ts)?;
+    }
     if activate_recycle && clock == Some(ts) {
         dtnext_rules::recompute_char_scales_at(player, package, ts)?;
     }
@@ -281,7 +291,9 @@ fn tick_manufacture(
     let remain = player
         .get_i64(&slot_field(slot_id, "remainSolutionCnt"))
         .unwrap_or(accrual.remain_solution_cnt);
-    let next = if remain > 0 {
+    let has_space =
+        dtnext_rules::manufacture::warehouse_available(player, formula, slot_id, ts) != Some(0);
+    let next = if remain > 0 && has_space {
         let process_point = player
             .get_f64(&slot_field(slot_id, "processPoint"))
             .unwrap_or(accrual.process_point);

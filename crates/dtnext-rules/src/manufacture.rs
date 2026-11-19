@@ -72,6 +72,8 @@ pub struct ManufactFormula {
     pub count: i64,
     /// 一份方案所需生产点数。
     pub cost_point: i64,
+    /// 每份配方产物占用的制造站仓容（building_data.Weight）。
+    pub output_weight: i64,
     pub costs: Vec<ManufactCost>,
     /// 解锁要求（`RequireRooms`；RoomId 是 RoomType 位标志）；空 = 无要求。
     pub require_rooms: Vec<crate::formula_unlock::RoomRequirement>,
@@ -142,6 +144,7 @@ fn parse_formula(package: &Package, record: &Record<'_>) -> Option<ManufactFormu
         item_id,
         count: record.i64("Count").unwrap_or(1),
         cost_point: record.i64("CostPoint").unwrap_or(0),
+        output_weight: record.i64("Weight").unwrap_or(0),
         costs,
         require_rooms: crate::formula_unlock::parse_room_requirements(record),
         require_stages: crate::formula_unlock::parse_stage_requirements(record),
@@ -169,6 +172,48 @@ fn get_str(state: &mut PlayerState, slot_id: &str, field: &str) -> Option<String
     state
         .get(&path(slot_id, field))
         .and_then(|value| value.as_str().map(str::to_string))
+}
+
+const WAREHOUSE_ENABLED_AT: &[&str] = &["building", "manufactureWarehouseAt"];
+
+pub fn warehouse_enabled(state: &mut PlayerState) -> bool {
+    crate::ext::ext_get_i64(state, WAREHOUSE_ENABLED_AT).is_some()
+}
+
+pub fn enable_warehouse(state: &mut PlayerState, now: i64) -> Result<(), RuleError> {
+    if !warehouse_enabled(state) {
+        crate::ext::ext_set_i64(state, WAREHOUSE_ENABLED_AT, now)?;
+    }
+    Ok(())
+}
+
+/// 预计还能容纳的完整配方份数；旧存档语义或缺配置时不设仓容限制。
+pub fn warehouse_available(
+    state: &mut PlayerState,
+    formula: &ManufactFormula,
+    slot: &str,
+    timestamp: i64,
+) -> Option<i64> {
+    if crate::ext::ext_get_i64(state, WAREHOUSE_ENABLED_AT)? > timestamp
+        || formula.output_weight <= 0
+    {
+        return None;
+    }
+    let base = state
+        .get_i64(&path(slot, "capacity"))
+        .filter(|capacity| *capacity > 0)?;
+    let bonus = state
+        .get_i64(&["building", "rooms", "MANUFACTURE", slot, "buff", "capacity"])
+        .unwrap_or(0);
+    let stored = state
+        .get_i64(&path(slot, "outputSolutionCnt"))
+        .unwrap_or(0)
+        .max(0);
+    Some(
+        (base.saturating_add(bonus).max(0) / formula.output_weight)
+            .saturating_sub(stored)
+            .max(0),
+    )
 }
 
 /// 推进一个制造站槽位的生产（只写玩家状态，不结算物品）。
@@ -224,16 +269,26 @@ pub fn accrue_manufacture_with(
         return Ok(ManufactureAccrual::default());
     }
 
-    let process_point = state
+    let mut process_point = state
         .get(&path(slot_id, "processPoint"))
         .and_then(|v| v.as_f64())
         .unwrap_or(0.0);
-    let mut process_point = process_point + (elapsed as f64) * speed;
-    let produced_raw = (process_point / formula.cost_point as f64).floor() as i64;
-    let produced = produced_raw.min(remain);
-    if produced > 0 {
-        process_point -= (produced * formula.cost_point) as f64;
-    }
+    let availability = warehouse_available(state, formula, slot_id, last_update);
+    let work_limit = remain.min(availability.unwrap_or(remain));
+    let produced = if work_limit > 0 {
+        process_point += (elapsed as f64) * speed;
+        let produced = ((process_point / formula.cost_point as f64).floor() as i64).min(work_limit);
+        if produced > 0 {
+            process_point -= produced as f64 * formula.cost_point as f64;
+        }
+        if availability.is_some() && produced == work_limit {
+            // 满仓或计划耗尽之后的离线时间不应成为下一个方案的进度。
+            process_point = 0.0;
+        }
+        produced
+    } else {
+        0
+    };
     let output_solution_cnt = state
         .get_i64(&path(slot_id, "outputSolutionCnt"))
         .unwrap_or(0)
@@ -669,7 +724,9 @@ pub fn accelerate_solution_with(
         let remain = state
             .get_i64(&path(slot_id, "remainSolutionCnt"))
             .unwrap_or(0);
-        if remain <= 0 {
+        let available = warehouse_available(state, formula, slot_id, ts);
+        let work_limit = remain.min(available.unwrap_or(remain));
+        if work_limit <= 0 {
             // 计划已耗尽：不扣无人机、不写状态（参考实现会先扣后判，这里按更安全的口径）。
             return Ok(out);
         }
@@ -679,8 +736,10 @@ pub fn accelerate_solution_with(
             .unwrap_or(0.0)
             + (cost as f64) * per_drone;
         let mut produced = (process_point / formula.cost_point as f64).floor() as i64;
-        produced = produced.min(remain).max(0);
-        let process_point = if produced > 0 {
+        produced = produced.min(work_limit).max(0);
+        let process_point = if available.is_some() && produced == work_limit {
+            0.0
+        } else if produced > 0 {
             process_point - (produced * formula.cost_point) as f64
         } else {
             process_point
@@ -712,7 +771,7 @@ pub fn accelerate_solution_with(
     let remain = state
         .get_i64(&path(slot_id, "remainSolutionCnt"))
         .unwrap_or(0);
-    if remain <= 0 {
+    if remain <= 0 || warehouse_available(state, formula, slot_id, ts) == Some(0) {
         return Ok(out);
     }
     let output = state
