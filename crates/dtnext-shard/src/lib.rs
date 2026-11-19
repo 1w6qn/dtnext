@@ -5970,10 +5970,7 @@ impl ShardWorker {
             |player, _| player.use_item_response(now, item_id, inst_id, count))
     }
 
-    /// 模块 #2：/building/workshopSynthesis（先算计划 → 写 WAL → 执行，响应带 results + delta）。
-    ///
-    /// 计划阶段只读状态（校验/钳制成本、随机判定副产物与蓄力），随机种子绑在 WAL 记录的
-    /// (seq, ts) 上，重放时同一条记录得到同样的计划；执行阶段才写状态。
+    /// /building/workshopSynthesis：推进并合成于候选状态，种子由 WAL 序号与请求推导。
     fn workshop_synthesis(
         &mut self,
         uid: &str,
@@ -5998,71 +5995,39 @@ impl ShardWorker {
                 self.synthesis_seq
             }
         };
-        let plan = {
-            let formulas = &self.resources.workshop_formulas;
-            let bonus = &self.resources.workshop_bonus;
-            let items = &self.resources.item_catalog;
-            let names = &self.resources.char_names;
-            let player = self
-                .players
-                .get_mut(uid)
-                .expect("player entry was just ensured");
-            let seed = dtnext_rules::synthesis_seed(uid, seq, now, formula_id, times);
-            let mut rng = dtnext_rules::SeededRng::new(seed);
-            dtnext_rules::plan_workshop_synthesis(
-                &mut player.player,
-                formulas,
-                bonus,
-                items,
-                names,
-                package.as_ref(),
-                formula_id,
-                times,
-                &mut rng,
-            )
-            .map_err(ShardError::from)?
-        };
+        let mut prepared = self.players.get(uid).expect("prepared player").player.fork();
+        let seed = dtnext_rules::synthesis_seed(uid, seq, now, formula_id, times);
+        let mut rng = dtnext_rules::SeededRng::new(seed);
+        let outcome = building::apply_workshop(
+            &mut prepared,
+            &self.resources.workshop_formulas,
+            &self.resources.workshop_bonus,
+            &self.resources.item_catalog,
+            &self.resources.char_names,
+            &package,
+            now,
+            formula_id,
+            times,
+            &mut rng,
+            true,
+        )
+        .map_err(ShardError::from)?;
         let payload = serde_json::json!({
+            "version": 2,
             "formulaId": formula_id,
             "times": times,
         });
         let payload = serde_json::to_vec(&payload).unwrap_or_default();
-        self.log_record(now, uid, OP_WORKSHOP_SYNTHESIS, &payload);
+        if let Some(store) = self.store.as_mut() {
+            store
+                .append_checked(now, uid, OP_WORKSHOP_SYNTHESIS, &payload)
+                .map_err(anyhow_to_shard)?;
+        }
         let player = self
             .players
             .get_mut(uid)
             .expect("player entry was just ensured");
-        let outcome = match &plan {
-            Some(plan) => dtnext_rules::apply_workshop_synthesis(&mut player.player, plan)
-                .map_err(ShardError::from)?,
-            None => dtnext_rules::SynthesisOutcome::default(),
-        };
-        // 任务事件：合成产物（按产物总数）与副产物（每次触发 +1）。
-        // 实时路径直接走 plan/apply，绕过了 rules 的 workshop_synthesis 包装，必须在此派发。
-        if let Some(plan) = &plan {
-            let produced = plan.item_count.saturating_mul(plan.applied);
-            if produced > 0 {
-                let _ = dtnext_rules::mission_on_workshop_synthesis(
-                    &mut player.player,
-                    &package,
-                    &plan.item_id,
-                    produced,
-                );
-            }
-            if !plan.bonus.is_empty() {
-                let _ = dtnext_rules::mission_on_workshop_ex_bonus(&mut player.player, &package);
-            }
-            if plan.applied > 0 {
-                // 当前配方勋章均无奖励组；同响应更新进度/达成及集齐章，无额外完成推送。
-                dtnext_rules::medal_progress::settle_event_counter_medals(
-                    &mut player.player,
-                    &package,
-                    now,
-                    "BuildingWorkshopSynthesisGroupByID",
-                )
-                .map_err(ShardError::from)?;
-            }
-        }
+        player.publish_state(prepared);
         Ok(player.workshop_synthesis_reply(
             outcome
                 .item_id
