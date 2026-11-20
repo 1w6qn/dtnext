@@ -175,6 +175,10 @@ pub(super) fn tick_elapsed(
         version >= crate::persist::BUILDING_ELAPSED_WORKSHOP_DORM_THRESHOLD
             && package.is_some()
             && !dtnext_rules::workshop_synth::workshop_dorm_threshold_fix_enabled(player);
+    let activate_recycle_mood_cost =
+        version >= crate::persist::BUILDING_ELAPSED_RECYCLE_MOOD_COST
+            && package.is_some()
+            && !dtnext_rules::recycle::mood_cost_projection_enabled(player);
     if !activate_recycle
         && !activate_clue
         && !activate_warehouse
@@ -202,6 +206,7 @@ pub(super) fn tick_elapsed(
         && !activate_manufacture_partner_presence
         && !activate_dorm_self_count
         && !activate_workshop_dorm_threshold
+        && !activate_recycle_mood_cost
         && clock.is_some_and(|last| last >= ts)
     {
         return Ok(false);
@@ -298,6 +303,9 @@ pub(super) fn tick_elapsed(
     if activate_workshop_dorm_threshold {
         dtnext_rules::workshop_synth::enable_workshop_dorm_threshold_fix(player, ts)?;
     }
+    if activate_recycle_mood_cost {
+        dtnext_rules::recycle::enable_mood_cost_projection(player, ts)?;
+    }
     if activate_dorm
         || activate_trade_init
         || activate_training
@@ -317,6 +325,7 @@ pub(super) fn tick_elapsed(
         || activate_trade_partner_presence
         || activate_manufacture_partner_presence
         || activate_dorm_self_count
+        || activate_recycle_mood_cost
         || (activate_recycle && clock == Some(ts))
     {
         dtnext_rules::recompute_char_scales_at(player, package, ts)?;

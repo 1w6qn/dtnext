@@ -115,6 +115,8 @@
 
 载荷版本 26 修正加工站宿舍心情门槛：`workshop_formula_cost&dorm` 与 `workshop_formula_dorm` 的“心情 N 以下”包含恰好 N 点；阈值修正前的历史 WAL 继续使用严格小于比较。
 
+载荷版本 27 按 2.7.91 内容包，为 `recycle_spd&cost[100]/[110]` 投影 `rooms.RECYCLE[slot].buff.apCost.self`；其 `-0.1` 点/小时仍由既有基建心情速率结算，旧载荷不新增该线格式字段。
+
 宿舍单体恢复从载荷版本 4 起在 `dnExt` 记录目标及参与干员的工位；保留仍有效且未回满的目标，再按目标的具名或阵营条件选取最高效果。换座与满心情会重新选择目标，依据 [PRTS 罗德岛基建 r440697](kb/index.md#progression) 的进驻机制。
 
 新版 `OP_CHANGE_DIY_SOLUTION` 在合法装修改变普通宿舍氛围时先按旧氛围结算，再重算速率。等氛围装修不推进；旧 WAL 保留原结算顺序。
