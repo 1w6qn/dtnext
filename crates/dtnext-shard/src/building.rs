@@ -151,6 +151,9 @@ pub(super) fn tick_elapsed(
     let activate_workshop_ap_cost = version >= crate::persist::BUILDING_ELAPSED_WORKSHOP_AP_COST
         && package.is_some()
         && !dtnext_rules::workshop_synth::fixed_workshop_ap_cost_enabled(player);
+    let activate_dorm_measure_scope = version >= crate::persist::BUILDING_ELAPSED_DORM_MEASURE_SCOPE
+        && package.is_some()
+        && !dtnext_rules::mood::dorm_measure_scope_enabled(player);
     if !activate_recycle
         && !activate_clue
         && !activate_warehouse
@@ -172,6 +175,7 @@ pub(super) fn tick_elapsed(
         && !activate_timed_auto_preset
         && !activate_dorm_entry_order
         && !activate_workshop_ap_cost
+        && !activate_dorm_measure_scope
         && clock.is_some_and(|last| last >= ts)
     {
         return Ok(false);
@@ -246,6 +250,9 @@ pub(super) fn tick_elapsed(
     if activate_workshop_ap_cost {
         dtnext_rules::workshop_synth::enable_fixed_workshop_ap_cost(player, ts)?;
     }
+    if activate_dorm_measure_scope {
+        dtnext_rules::mood::enable_dorm_measure_scope(player, ts)?;
+    }
     if activate_dorm
         || activate_trade_init
         || activate_training
@@ -260,6 +267,7 @@ pub(super) fn tick_elapsed(
         || activate_dorm_skill_scopes
         || activate_precise_ap
         || activate_workshop_ap_cost
+        || activate_dorm_measure_scope
         || (activate_recycle && clock == Some(ts))
     {
         dtnext_rules::recompute_char_scales_at(player, package, ts)?;

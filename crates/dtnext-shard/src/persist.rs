@@ -1418,6 +1418,8 @@ pub const BUILDING_ELAPSED_TIMED_AUTO_PRESET: u8 = 18;
 pub const BUILDING_ELAPSED_DORM_ENTRY_ORDER: u8 = 19;
 /// 版本 20 接入加工站按配方适用的固定心情成本修正。
 pub const BUILDING_ELAPSED_WORKSHOP_AP_COST: u8 = 20;
+/// 版本 21 将车尔尼的宿舍恢复限制为一名未满心情的同宿舍干员。
+pub const BUILDING_ELAPSED_DORM_MEASURE_SCOPE: u8 = 21;
 /// /building/settleRecycleRoom（payload: {roomSlotIdList}）。
 pub const OP_SETTLE_RECYCLE_ROOM: u16 = 282;
 /// /building/boostRecycleRoom（payload: {roomSlotId,costItemList}）。
