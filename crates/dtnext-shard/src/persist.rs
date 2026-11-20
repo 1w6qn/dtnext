@@ -1397,6 +1397,8 @@ pub const BUILDING_ELAPSED_CLUE_IDLE: u8 = 10;
 pub const BUILDING_ELAPSED_HIRE_IDLE_MOOD: u8 = 11;
 /// 版本 12 只给符合派系人数门槛的贸易站应用对应中枢加成。
 pub const BUILDING_ELAPSED_CONTROL_TRADE_THRESHOLD: u8 = 12;
+/// 版本 13 按所在宿舍计算带有本房限定的资源点产出。
+pub const BUILDING_ELAPSED_LOCAL_DORM_POINTS: u8 = 13;
 /// /building/settleRecycleRoom（payload: {roomSlotIdList}）。
 pub const OP_SETTLE_RECYCLE_ROOM: u16 = 282;
 /// /building/boostRecycleRoom（payload: {roomSlotId,costItemList}）。

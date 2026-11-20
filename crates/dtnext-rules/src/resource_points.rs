@@ -24,12 +24,29 @@ use dtnext_state::PlayerState;
 use crate::mood::{active_buffs_with_slot_selection, ActiveBuff, MOOD_AP_PER_POINT};
 use crate::RuleError;
 
+const LOCAL_DORM_POINTS: &[&str] = &["building", "localDormPointsSince"];
+
+pub fn local_dorm_points_enabled(state: &mut PlayerState) -> bool {
+    crate::ext::ext_get_i64(state, LOCAL_DORM_POINTS).is_some()
+}
+
+pub fn enable_local_dorm_points(state: &mut PlayerState, now: i64) -> Result<(), RuleError> {
+    crate::ext::ext_set_i64(state, LOCAL_DORM_POINTS, now)?;
+    Ok(())
+}
+
+#[derive(Debug, Clone, Copy)]
+struct DormRoom {
+    level: i64,
+    occupants: i64,
+}
+
 /// 资源点产出上下文（数值口径，不含持有者个人状态）。
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct ResourcePointCtx {
-    /// 基建内宿舍在岗干员总数（`(该)宿舍内每有 N 名干员` 口径）。
+    /// 基建内宿舍在岗干员总数；「该宿舍」在新 WAL 单独按房间计算。
     pub dorm_occupants: i64,
-    /// 全宿舍等级之和（`当前宿舍每级提供 N 层/个` 口径）。
+    /// 有人宿舍等级之和，保留给历史「当前宿舍」规则重放。
     pub dorm_level_sum: i64,
     /// 除通道/电梯外每间设施等级之和（`manu_constrLv` 工程机器人口径）。
     pub facility_level_sum: i64,
@@ -293,9 +310,14 @@ pub fn resource_pool_from_active(
     package: Option<&Package>,
 ) -> HashMap<String, i64> {
     let ctx = ctx_from_active(state, slots, active, package);
+    let local = local_dorm_points_enabled(state);
     let mut pool: HashMap<String, i64> = HashMap::new();
     let mut rules: Vec<(i64, String, String)> = Vec::new();
-    for (_, _, _, members) in slots {
+    for (_, room_type, level, members) in slots {
+        let dorm = (local && room_type == "DORMITORY").then_some(DormRoom {
+            level: *level,
+            occupants: members.len() as i64,
+        });
         for inst in members {
             let Some(buffs) = active.get(inst) else {
                 continue;
@@ -304,7 +326,7 @@ pub fn resource_pool_from_active(
             let ap = state
                 .get_i64(&["building", "chars", key.as_str(), "ap"])
                 .unwrap_or(crate::mood::MAX_AP);
-            for (tag, value) in resource_point_produce(buffs, &ctx, Some(ap)) {
+            for (tag, value) in produce_for_room(buffs, &ctx, Some(ap), dorm) {
                 *pool.entry(tag).or_insert(0) += value;
             }
             rules.extend(transformation_rules(buffs));
@@ -325,6 +347,7 @@ pub struct StationedChar {
     pub level: i64,
     pub evolve_phase: i64,
     pub ap: i64,
+    dorm: Option<DormRoom>,
 }
 
 /// 扫一次 `roomSlots` 得到在岗干员与三个计数口径。
@@ -356,6 +379,14 @@ pub fn stationed_chars(state: &mut PlayerState) -> (Vec<StationedChar>, Resource
         let Some(list) = members.as_array() else {
             continue;
         };
+        let dorm = (room_type == "DORMITORY").then(|| DormRoom {
+            level,
+            occupants: list
+                .iter()
+                .filter_map(|value| value.as_i64())
+                .filter(|id| *id > 0)
+                .count() as i64,
+        });
         let mut dorm_members = 0i64;
         for inst in list.iter().filter_map(|value| value.as_i64()) {
             if inst <= 0 {
@@ -385,6 +416,7 @@ pub fn stationed_chars(state: &mut PlayerState) -> (Vec<StationedChar>, Resource
                 level: char_level,
                 evolve_phase,
                 ap,
+                dorm,
             });
         }
         if dorm_members > 0 {
@@ -651,6 +683,15 @@ pub fn resource_point_produce(
     ctx: &ResourcePointCtx,
     self_ap: Option<i64>,
 ) -> HashMap<String, i64> {
+    produce_for_room(buffs, ctx, self_ap, None)
+}
+
+fn produce_for_room(
+    buffs: &[ActiveBuff],
+    ctx: &ResourcePointCtx,
+    self_ap: Option<i64>,
+    dorm: Option<DormRoom>,
+) -> HashMap<String, i64> {
     let mut out: HashMap<String, i64> = HashMap::new();
     for buff in buffs {
         let desc = buff.description.as_str();
@@ -778,12 +819,15 @@ pub fn resource_point_produce(
                     continue;
                 };
                 let step = step.value as i64;
-                if step <= 0 || ctx.dorm_occupants <= 0 {
+                let occupants = dorm
+                    .filter(|_| cleaned.contains("该宿舍内每有"))
+                    .map_or(ctx.dorm_occupants, |dorm| dorm.occupants);
+                if step <= 0 || occupants <= 0 {
                     continue;
                 }
                 for tag in resource_tags(cleaned) {
                     if let Some(value) = value_for_tag(cleaned, tag) {
-                        let gain = (value as i64) * ctx.dorm_occupants / step;
+                        let gain = (value as i64) * occupants / step;
                         if gain != 0 {
                             *out.entry(tag.to_string()).or_insert(0) += gain;
                         }
@@ -796,8 +840,9 @@ pub fn resource_point_produce(
                 let Some(step) = first_number_after(cleaned, pos) else {
                     continue;
                 };
+                let level = dorm.map_or(ctx.dorm_level_sum, |dorm| dorm.level);
                 for tag in resource_tags(cleaned) {
-                    let gain = (step.value as i64) * ctx.dorm_level_sum;
+                    let gain = (step.value as i64) * level;
                     if gain != 0 {
                         *out.entry(tag.to_string()).or_insert(0) += gain;
                     }
@@ -930,6 +975,7 @@ pub fn resource_pool_from_state(
     package: &Package,
 ) -> HashMap<String, i64> {
     let (chars, mut ctx) = stationed_chars(state);
+    let local = local_dorm_points_enabled(state);
     let mut by_inst: HashMap<i64, Vec<ActiveBuff>> = HashMap::new();
     let highest_per_slot = crate::accrue::building_clock(state).is_some();
     for ch in &chars {
@@ -964,7 +1010,7 @@ pub fn resource_pool_from_state(
         let Some(buffs) = by_inst.get(&ch.inst_id) else {
             continue;
         };
-        for (tag, value) in resource_point_produce(buffs, &ctx, Some(ch.ap)) {
+        for (tag, value) in produce_for_room(buffs, &ctx, Some(ch.ap), ch.dorm.filter(|_| local)) {
             *pool.entry(tag).or_insert(0) += value;
         }
         rules.extend(transformation_rules(buffs));
@@ -994,8 +1040,13 @@ pub fn write_from_active(
     package: Option<&Package>,
 ) -> Result<usize, RuleError> {
     let ctx = ctx_from_active(state, slots, active, package);
+    let local = local_dorm_points_enabled(state);
     let mut produced: HashMap<(String, String), HashMap<String, i64>> = HashMap::new();
-    for (slot_id, room_type, _, members) in slots {
+    for (slot_id, room_type, level, members) in slots {
+        let dorm = (local && room_type == "DORMITORY").then_some(DormRoom {
+            level: *level,
+            occupants: members.len() as i64,
+        });
         for inst in members {
             let Some(buffs) = active.get(inst) else {
                 continue;
@@ -1004,7 +1055,7 @@ pub fn write_from_active(
             let ap = state
                 .get_i64(&["building", "chars", key.as_str(), "ap"])
                 .unwrap_or(crate::mood::MAX_AP);
-            let out = resource_point_produce(buffs, &ctx, Some(ap));
+            let out = produce_for_room(buffs, &ctx, Some(ap), dorm);
             if out.is_empty() {
                 continue;
             }
