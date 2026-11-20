@@ -32,7 +32,7 @@
 //! （`workshop_proc_probability&ext`，经 `CharNameIndex` 名字→charId 比对宿舍在岗）。资源点池读官方存档形态
 //! 在岗干员技能产出汇总（`resource_points`，含转化）；没有内容包时回退到 `rooms.*.*.buff.point` 存量求和。
 //! `workshop_formula_cost2`（概率 + 「N 以上 -X 心情」两段）与 `workshop_formula_cost&dorm`（宿舍心情门槛成本）
-//! 都在此实现：后者只统计宿舍内心情低于描述阈值的在岗干员，达到步长门槛才让成本规则生效。
+//! 都在此实现：后者依版本统计宿舍内低于或不高于描述阈值的干员，达到步长门槛才让成本规则生效。
 //! 资源点生产端已接：宿舍人数/等级、自身心情档位、无条件、工程机器人、控制中枢派系计数、每个招募位
 //! （办公室等级）、每个术语干员进驻宿舍/活动室以外设施的全局计数（见 `resource_points`）。
 //! 仍未实现（参考实现有、这里记录偏离）：`&bd` 后缀技能族——内容包 19 条 `&bd` buff 全部不是 WORKSHOP
@@ -58,6 +58,7 @@ const WORKSHOP_FORMULAS_FIELD: &str = "WorkshopFormulas";
 const FORMULA_TYPE_ENUM: &str = "enum__Torappu_BuildingData_FormulaItemType";
 const WORKSHOP_ROOM: &str = "WORKSHOP";
 const FIXED_WORKSHOP_AP_COST: &[&str] = &["building", "fixedWorkshopApCostSince"];
+const WORKSHOP_DORM_THRESHOLD_FIX: &[&str] = &["building", "workshopDormThresholdFixAt"];
 
 /// 未标记的旧 WAL 保留原成本解析与晶体概率作用域。
 pub fn fixed_workshop_ap_cost_enabled(state: &mut PlayerState) -> bool {
@@ -68,6 +69,22 @@ pub fn fixed_workshop_ap_cost_enabled(state: &mut PlayerState) -> bool {
 pub fn enable_fixed_workshop_ap_cost(state: &mut PlayerState, now: i64) -> Result<(), RuleError> {
     if !fixed_workshop_ap_cost_enabled(state) {
         crate::ext::ext_set_i64(state, FIXED_WORKSHOP_AP_COST, now)?;
+    }
+    Ok(())
+}
+
+/// 未标记的旧 WAL 保留严格小于阈值的历史比较。
+pub fn workshop_dorm_threshold_fix_enabled(state: &mut PlayerState) -> bool {
+    crate::ext::ext_get_i64(state, WORKSHOP_DORM_THRESHOLD_FIX).is_some()
+}
+
+/// 由分片在版本化 WAL 操作内启用；规则入口不自行迁移旧状态。
+pub fn enable_workshop_dorm_threshold_fix(
+    state: &mut PlayerState,
+    now: i64,
+) -> Result<(), RuleError> {
+    if !workshop_dorm_threshold_fix_enabled(state) {
+        crate::ext::ext_set_i64(state, WORKSHOP_DORM_THRESHOLD_FIX, now)?;
     }
     Ok(())
 }
@@ -880,13 +897,23 @@ pub struct WorkshopProbContext {
     pub dorm_aps: Vec<f64>,
     pub dorm_names: HashSet<String>,
     pub resource_points: HashMap<String, i64>,
+    pub dorm_mood_threshold_inclusive: bool,
 }
 
 impl WorkshopProbContext {
-    /// 宿舍内心情低于 `threshold_points` 点（1 点 = 360000 AP）的人数。
+    /// 按启用版本统计宿舍内低于或不高于阈值的人数（1 点 = 360000 AP）。
     pub fn dorm_low_mood(&self, threshold_points: i64) -> i64 {
         let threshold = threshold_points.saturating_mul(MOOD_AP_PER_POINT) as f64;
-        self.dorm_aps.iter().filter(|ap| **ap < threshold).count() as i64
+        self.dorm_aps
+            .iter()
+            .filter(|ap| {
+                if self.dorm_mood_threshold_inclusive {
+                    **ap <= threshold
+                } else {
+                    **ap < threshold
+                }
+            })
+            .count() as i64
     }
 
     /// 资源点存量；缺失按 0。
@@ -901,7 +928,10 @@ pub fn workshop_prob_context(
     names: &CharNameIndex,
     package: Option<&Package>,
 ) -> WorkshopProbContext {
-    let mut ctx = WorkshopProbContext::default();
+    let mut ctx = WorkshopProbContext {
+        dorm_mood_threshold_inclusive: workshop_dorm_threshold_fix_enabled(state),
+        ..WorkshopProbContext::default()
+    };
     if let Some(slot_ids) = state.object_keys(&["building", "roomSlots"]) {
         for slot_id in slot_ids {
             let room_id = state.get_str(&["building", "roomSlots", &slot_id, "roomId"]);
