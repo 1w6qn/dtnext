@@ -282,6 +282,7 @@ pub const MEETING_PHASE_EFFICIENCY: [f64; 3] = [1.07, 1.09, 1.11];
 /// 每日线索边界标记（dnExt.clue.day，UTC+8 本地日序号）。
 const DAILY_CLUE_DAY: [&str; 2] = ["clue", "day"];
 const GUARANTEE_ENABLED_AT: &[&str] = &["clue", "guaranteeEnabledAt"];
+const ELAPSED_IDLE: &[&str] = &["clue", "elapsedIdleSince"];
 
 pub fn guarantee_enabled(state: &mut PlayerState) -> bool {
     ext_get_i64(state, GUARANTEE_ENABLED_AT).is_some()
@@ -292,6 +293,15 @@ pub fn enable_guarantee(state: &mut PlayerState, now: i64) -> Result<(), RuleErr
     if !guarantee_enabled(state) {
         ext_set_i64(state, GUARANTEE_ENABLED_AT, now)?;
     }
+    Ok(())
+}
+
+pub fn elapsed_idle_enabled(state: &mut PlayerState) -> bool {
+    ext_get_i64(state, ELAPSED_IDLE).is_some()
+}
+
+pub fn enable_elapsed_idle(state: &mut PlayerState, now: i64) -> Result<(), RuleError> {
+    ext_set_i64(state, ELAPSED_IDLE, now)?;
     Ok(())
 }
 
@@ -963,7 +973,7 @@ fn completion_delay(remaining: i64, speed: i64) -> i64 {
 }
 
 /// 当前速率下下一个完成秒。满库时只推进到首条滞留；已有滞留则等空位。
-pub(crate) fn next_clue_completion(
+pub fn next_clue_completion(
     state: &mut PlayerState,
     package: &Package,
     constants: &ClueConstants,
@@ -1073,6 +1083,9 @@ pub fn accrue_meeting(
     };
     let threshold = CLUE_BASE_SECONDS.saturating_mul(gathering_speed(package));
     let enabled_at = ext_get_i64(state, GUARANTEE_ENABLED_AT).filter(|&at| at < now);
+    let earliest_work = ext_get_i64(state, ELAPSED_IDLE).map(|since| {
+        crate::accrue::building_clock(state).unwrap_or(since).max(since)
+    });
     for slot_id in slot_keys {
         let Some(old) = state.get(&["building", "rooms", "MEETING", slot_id.as_str()]) else {
             continue;
@@ -1085,11 +1098,15 @@ pub fn accrue_meeting(
             .get("lastUpdateTime")
             .and_then(Value::as_i64)
             .unwrap_or(now);
+        let last = last.max(earliest_work.unwrap_or(last));
         let initial = room["processPoint"].as_i64().unwrap_or(0);
         let held = enabled_at.is_some() && initial >= threshold;
         let speed = meeting_speed_at(state, package, &slot_id, &room);
         if speed.is_none() && !held {
             // 无干员不搜集，先前完成的滞留线索除外。
+            if earliest_work.is_some() && now >= last {
+                room["lastUpdateTime"] = json!(now);
+            }
             if let Some(at) = enabled_at {
                 let mut guarantee = GuaranteeAccrual::load(state, package, &slot_id, at);
                 guarantee.accrue_to(now);

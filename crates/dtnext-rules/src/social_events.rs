@@ -69,6 +69,9 @@ pub fn apply(
             if target == uid {
                 return Err(RuleError::bad_request("不能向自己赠送线索"));
             }
+            if crate::accrue::building_clock(state).is_some() {
+                crate::accrue::accrue_building_outputs_to(state, Some(package), now)?;
+            }
             state.set_value(&["status", "uid"], json!(uid))?;
             let constants = crate::clue::load_clue_constants(package);
             let manual = args.get("manual").and_then(Value::as_bool).unwrap_or(true);

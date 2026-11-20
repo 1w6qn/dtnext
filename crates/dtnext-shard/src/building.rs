@@ -167,6 +167,9 @@ pub(super) fn tick_elapsed(
     let activate_control_faction = version >= crate::persist::BUILDING_ELAPSED_CONTROL_FACTION_MOOD
         && package.is_some()
         && !dtnext_rules::mood::control_faction_mood_enabled(player);
+    let activate_clue_idle = version >= crate::persist::BUILDING_ELAPSED_CLUE_IDLE
+        && package.is_some()
+        && !dtnext_rules::clue::elapsed_idle_enabled(player);
     if !activate_recycle
         && !activate_clue
         && !activate_warehouse
@@ -177,6 +180,7 @@ pub(super) fn tick_elapsed(
         && !activate_wisdom
         && !activate_control_expansion
         && !activate_control_faction
+        && !activate_clue_idle
         && clock.is_some_and(|last| last >= ts)
     {
         return Ok(false);
@@ -217,6 +221,9 @@ pub(super) fn tick_elapsed(
     }
     if activate_control_faction {
         dtnext_rules::mood::enable_control_faction_mood(player, ts)?;
+    }
+    if activate_clue_idle {
+        dtnext_rules::clue::enable_elapsed_idle(player, ts)?;
     }
     if activate_dorm
         || activate_trade_init
@@ -363,6 +370,14 @@ fn refresh_events(
     if elapsed {
         if let Some(next) = dtnext_rules::accrue::next_skill_boundary(player, ts, package) {
             target = target.min(next);
+        }
+        if dtnext_rules::clue::elapsed_idle_enabled(player) {
+            if let Some(next) = package.and_then(|package| {
+                let constants = dtnext_rules::clue::load_clue_constants(package);
+                dtnext_rules::clue::next_clue_completion(player, package, &constants, ts)
+            }) {
+                target = target.min(next);
+            }
         }
     }
     if player.get_i64(&["event", "building"]) != Some(target) {
