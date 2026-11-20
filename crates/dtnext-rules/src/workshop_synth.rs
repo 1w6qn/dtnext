@@ -46,8 +46,8 @@ use dtnext_state::PlayerState;
 
 use crate::construction::ITEM_TYPE_GOLD;
 use crate::mood::{
-    active_buffs_with_slot_selection, buff_group_key, building_ap_fix_enabled, parse_percent_values,
-    read_building_ap, MAX_AP, MOOD_AP_PER_POINT,
+    active_buffs_with_slot_selection, buff_group_key, building_ap_fix_enabled,
+    parse_percent_values, read_building_ap, MAX_AP, MOOD_AP_PER_POINT,
 };
 use crate::workshop::to_buff_type;
 use crate::{ActiveBuff, RuleError};
@@ -57,6 +57,38 @@ const WORKSHOP_FORMULAS_FIELD: &str = "WorkshopFormulas";
 /// Excel FormulaType 枚举类（`F_EVOLVE` / `F_ASC` / …；勋章按组计数用）。
 const FORMULA_TYPE_ENUM: &str = "enum__Torappu_BuildingData_FormulaItemType";
 const WORKSHOP_ROOM: &str = "WORKSHOP";
+const FIXED_WORKSHOP_AP_COST: &[&str] = &["building", "fixedWorkshopApCostSince"];
+
+/// 未标记的旧 WAL 保留原成本解析与晶体概率作用域。
+pub fn fixed_workshop_ap_cost_enabled(state: &mut PlayerState) -> bool {
+    crate::ext::ext_get_i64(state, FIXED_WORKSHOP_AP_COST).is_some()
+}
+
+/// 由分片在版本化 WAL 操作内启用；规则入口不自行迁移旧状态。
+pub fn enable_fixed_workshop_ap_cost(state: &mut PlayerState, now: i64) -> Result<(), RuleError> {
+    if !fixed_workshop_ap_cost_enabled(state) {
+        crate::ext::ext_set_i64(state, FIXED_WORKSHOP_AP_COST, now)?;
+    }
+    Ok(())
+}
+
+/// 2.7.91 内容包：晶体元件、晶体电路、晶体电子单元；不是原始心情档位条件。
+pub(crate) fn crystal_workshop_skill(buff_id: &str) -> bool {
+    matches!(
+        buff_id,
+        "workshop_formula_cost5[000]" | "workshop_formula_device[070]"
+    )
+}
+
+pub(crate) fn workshop_skill_matches_formula(buff: &ActiveBuff, formula: &WorkshopFormula) -> bool {
+    (buff.targets.is_empty()
+        || buff
+            .targets
+            .iter()
+            .any(|target| to_buff_type(target) == formula.buff_type))
+        && (!crystal_workshop_skill(&buff.buff_id)
+            || matches!(formula.item_id.as_str(), "31033" | "31034" | "30145"))
+}
 
 /// 配方的一条材料成本（ItemBundle）。
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -207,7 +239,7 @@ pub fn formula_unlocked(state: &mut PlayerState, formula: &WorkshopFormula) -> b
 const AP_PER_POINT: i64 = MOOD_AP_PER_POINT;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-enum CostRuleKind {
+pub(crate) enum CostRuleKind {
     /// 心情消耗恒定为 N 点。
     Absolute,
     /// N 点档（或 N 点以上）±X 点。
@@ -217,14 +249,14 @@ enum CostRuleKind {
 }
 
 #[derive(Debug, Clone, PartialEq)]
-struct CostRule {
-    kind: CostRuleKind,
+pub(crate) struct CostRule {
+    pub(crate) kind: CostRuleKind,
     /// 触发档位（点）；Absolute 忽略。
-    need: f64,
+    pub(crate) need: f64,
     /// 是否为「N 以上」阈值档。
-    threshold: bool,
+    pub(crate) threshold: bool,
     /// Delta 的带符号增量 / Divide 的除数 / Absolute 的目标点数。
-    amount: f64,
+    pub(crate) amount: f64,
     /// 同组取最高用的组名（buffId 去 `[xxx]` 后缀）。
     group: String,
 }
@@ -253,7 +285,7 @@ fn clause_between<'a>(text: &'a str, anchor: &str) -> Option<&'a str> {
 }
 
 /// 解析单条技能描述为配方成本修正规则；非成本类返回 None。
-fn parse_cost_rule(description: &str, buff_id: &str) -> Option<CostRule> {
+pub(crate) fn parse_cost_rule(description: &str, buff_id: &str, fixed: bool) -> Option<CostRule> {
     let group = buff_group_key(buff_id).to_string();
     if description.contains("心情消耗恒定为") {
         let amount = tag_number_after(description, "心情消耗恒定为")?;
@@ -265,7 +297,29 @@ fn parse_cost_rule(description: &str, buff_id: &str) -> Option<CostRule> {
             group,
         });
     }
-    let need = tag_number_after(description, "心情消耗为")?;
+    let need = match tag_number_after(description, "心情消耗为") {
+        Some(need) => need,
+        None if fixed
+            && matches!(
+                buff_id,
+                "workshop_formula_cost[010]" | "workshop_formula_cost5[000]"
+            ) =>
+        {
+            let anchor = if description.contains("全部心情消耗") {
+                "全部心情消耗"
+            } else {
+                "相应配方全部"
+            };
+            return Some(CostRule {
+                kind: CostRuleKind::Delta,
+                need: 0.0,
+                threshold: true,
+                amount: tag_number_after(description, anchor)?,
+                group,
+            });
+        }
+        None => return None,
+    };
     let threshold = clause_between(description, "心情消耗为")
         .map(|clause| clause.contains("以上"))
         .unwrap_or(false);
@@ -307,9 +361,13 @@ fn collect_cost_rules(
     buffs: &[ActiveBuff],
     formula: &WorkshopFormula,
     ctx: &WorkshopProbContext,
+    fixed: bool,
 ) -> Vec<CostRule> {
     let mut by_group: HashMap<String, CostRule> = HashMap::new();
     for buff in buffs {
+        if fixed && !workshop_skill_matches_formula(buff, formula) {
+            continue;
+        }
         if !buff.targets.is_empty()
             && !buff
                 .targets
@@ -327,7 +385,7 @@ fn collect_cost_rules(
                 continue;
             }
         }
-        let Some(rule) = parse_cost_rule(&buff.description, &buff.buff_id) else {
+        let Some(rule) = parse_cost_rule(&buff.description, &buff.buff_id, fixed) else {
             continue;
         };
         let better = match by_group.get(&rule.group) {
@@ -343,7 +401,11 @@ fn collect_cost_rules(
             by_group.insert(rule.group.clone(), rule);
         }
     }
-    by_group.into_values().collect()
+    let mut rules: Vec<_> = by_group.into_values().collect();
+    if fixed {
+        rules.sort_by(|left, right| left.group.cmp(&right.group));
+    }
+    rules
 }
 
 /// 每次合成的有效心情消耗（raw AP，>= 0）。
@@ -357,8 +419,17 @@ pub fn effective_ap_cost_with(
     formula: &WorkshopFormula,
     ctx: &WorkshopProbContext,
 ) -> i64 {
+    effective_ap_cost_with_fix(buffs, formula, ctx, true)
+}
+
+fn effective_ap_cost_with_fix(
+    buffs: &[ActiveBuff],
+    formula: &WorkshopFormula,
+    ctx: &WorkshopProbContext,
+    fixed: bool,
+) -> i64 {
     let base = formula.ap_cost.max(0);
-    let rules = collect_cost_rules(buffs, formula, ctx);
+    let rules = collect_cost_rules(buffs, formula, ctx, fixed);
     if rules.is_empty() {
         return base;
     }
@@ -957,9 +1028,21 @@ pub fn extra_outcome_multiplier(
     formula: &WorkshopFormula,
     ctx: &WorkshopProbContext,
 ) -> f64 {
+    extra_outcome_multiplier_with_fix(buffs, formula, ctx, true)
+}
+
+fn extra_outcome_multiplier_with_fix(
+    buffs: &[ActiveBuff],
+    formula: &WorkshopFormula,
+    ctx: &WorkshopProbContext,
+    fixed: bool,
+) -> f64 {
     let formula_type = formula_type(formula);
     let mut best: HashMap<String, f64> = HashMap::new();
     for buff in buffs {
+        if fixed && !workshop_skill_matches_formula(buff, formula) {
+            continue;
+        }
         let Some(anchor) = buff.description.find("副产品的产出概率") else {
             continue;
         };
@@ -1143,9 +1226,10 @@ pub fn plan_workshop_synthesis(
     } else {
         WorkshopProbContext::default()
     };
+    let fixed_ap_cost = fixed_workshop_ap_cost_enabled(state);
     let (ap_cost_per, gold_cost_per) = if can_bonus {
         (
-            effective_ap_cost_with(&buffs, formula, &prob_ctx),
+            effective_ap_cost_with_fix(&buffs, formula, &prob_ctx, fixed_ap_cost),
             effective_gold_cost(&buffs, formula),
         )
     } else {
@@ -1211,7 +1295,7 @@ pub fn plan_workshop_synthesis(
     }
     // 副产物概率 = 配方基础概率 × 技能倍率（上限 1）。
     let multiplier = if can_bonus {
-        extra_outcome_multiplier(&buffs, formula, &prob_ctx)
+        extra_outcome_multiplier_with_fix(&buffs, formula, &prob_ctx, fixed_ap_cost)
     } else {
         1.0
     };
