@@ -62,7 +62,8 @@ use dtnext_data::Package;
 use dtnext_state::PlayerState;
 
 use crate::mood::{
-    active_buffs_with_slot_selection, buff_group_key, parse_percent_values, ActiveBuff, MAX_AP,
+    active_buffs_with_slot_selection, buff_group_key, parse_percent_values, read_building_ap,
+    ActiveBuff, MAX_AP,
 };
 use crate::RuleError;
 
@@ -2152,12 +2153,7 @@ pub(crate) fn write_from_active(
                 .collect();
             let working_room_chars: Vec<String> = members
                 .iter()
-                .filter(|inst| {
-                    state
-                        .get_i64(&["building", "chars", &inst.to_string(), "ap"])
-                        .unwrap_or(1)
-                        > 0
-                })
+                .filter(|inst| read_building_ap(state, &inst.to_string()).unwrap_or(1.0) > 0.0)
                 .filter_map(|inst| char_ids.get(inst).cloned())
                 .collect();
             let room_formula_type = if room == "MANUFACTURE" {
@@ -2468,9 +2464,7 @@ pub fn apply_room_speed_projection(
             let phase = state
                 .get_i64(&["troop", "chars", &key, "evolvePhase"])
                 .unwrap_or(0);
-            let ap = state
-                .get_i64(&["building", "chars", &key, "ap"])
-                .unwrap_or(MAX_AP);
+            let ap = read_building_ap(state, &key).unwrap_or(MAX_AP as f64);
             active.insert(
                 *inst,
                 active_buffs_with_slot_selection(
@@ -2479,7 +2473,7 @@ pub fn apply_room_speed_projection(
                     level,
                     phase,
                     room,
-                    ap <= 0,
+                    ap <= 0.0,
                     highest_per_slot,
                 ),
             );

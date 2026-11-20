@@ -188,6 +188,9 @@ pub(super) fn tick_elapsed(
     let activate_dorm_skill_scopes = version >= crate::persist::BUILDING_ELAPSED_DORM_SKILL_SCOPES
         && package.is_some()
         && !dtnext_rules::mood::dorm_skill_scope_fix_enabled(player);
+    let activate_precise_ap = version >= crate::persist::BUILDING_ELAPSED_PRECISE_AP
+        && package.is_some()
+        && !dtnext_rules::mood::building_ap_fix_enabled(player);
     if !activate_recycle
         && !activate_clue
         && !activate_warehouse
@@ -205,6 +208,7 @@ pub(super) fn tick_elapsed(
         && !activate_tendency
         && !activate_recycle_completion
         && !activate_dorm_skill_scopes
+        && !activate_precise_ap
         && clock.is_some_and(|last| last >= ts)
     {
         return Ok(false);
@@ -267,6 +271,9 @@ pub(super) fn tick_elapsed(
     if activate_dorm_skill_scopes {
         dtnext_rules::mood::enable_dorm_skill_scope_fix(player, ts)?;
     }
+    if activate_precise_ap {
+        dtnext_rules::mood::enable_building_ap_fix(player, ts)?;
+    }
     if activate_dorm
         || activate_trade_init
         || activate_training
@@ -279,6 +286,7 @@ pub(super) fn tick_elapsed(
         || activate_tendency
         || activate_recycle_completion
         || activate_dorm_skill_scopes
+        || activate_precise_ap
         || (activate_recycle && clock == Some(ts))
     {
         dtnext_rules::recompute_char_scales_at(player, package, ts)?;

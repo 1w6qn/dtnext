@@ -26,7 +26,7 @@ use serde_json::{json, Value};
 use std::collections::HashMap;
 
 use crate::ext::{ext_get, ext_get_i64, ext_remove, ext_set, ext_set_i64};
-use crate::mood::{active_buffs_with_slot_selection, MAX_AP, MOOD_AP_PER_POINT};
+use crate::mood::{active_buffs_with_slot_selection, read_building_ap, MAX_AP, MOOD_AP_PER_POINT};
 use crate::workshop_synth::load_char_names;
 use crate::RuleError;
 
@@ -660,16 +660,14 @@ fn hire_clue_bonus(state: &mut PlayerState, package: &Package, extra_recruit_slo
             let phase = state
                 .get_i64(&["troop", "chars", key.as_str(), "evolvePhase"])
                 .unwrap_or(0);
-            let ap = state
-                .get_i64(&["building", "chars", key.as_str(), "ap"])
-                .unwrap_or(1);
+            let ap = read_building_ap(state, &key).unwrap_or(1.0);
             for buff in active_buffs_with_slot_selection(
                 package,
                 &char_id,
                 char_level,
                 phase,
                 "HIRE",
-                ap <= 0,
+                ap <= 0.0,
                 highest_per_slot,
             ) {
                 let description = buff.description.as_str();
@@ -1253,10 +1251,8 @@ fn meeting_speed_at(
         let phase = state
             .get_i64(&["troop", "chars", key.as_str(), "evolvePhase"])
             .unwrap_or(0);
-        let ap = state
-            .get_i64(&["building", "chars", key.as_str(), "ap"])
-            .unwrap_or(1);
-        let dispersed = ap <= 0;
+        let ap = read_building_ap(state, &key).unwrap_or(1.0);
+        let dispersed = ap <= 0.0;
         deficit += char_clue_bonus(char_rarity_index(package, &char_id), phase, dispersed);
         let buffs = active_buffs_with_slot_selection(
             package,

@@ -20,6 +20,7 @@ use dtnext_data::Package;
 use dtnext_state::PlayerState;
 use serde_json::Value;
 
+use crate::mood::read_building_ap;
 use crate::RuleError;
 
 /// 房间容量所在表与容器字段（manifest 里的字段名）。
@@ -567,9 +568,9 @@ fn pick_highest_ap_preset(
         let mut sum = 0.0_f64;
         let mut dispersed = false;
         for inst_id in &members {
-            match char_ap(state, *inst_id) {
-                Some(ap) if ap > 0 => {
-                    sum += (ap as f64 / FULL_AP as f64).min(1.0);
+            match read_building_ap(state, &inst_id.to_string()) {
+                Some(ap) if ap > 0.0 => {
+                    sum += (ap / FULL_AP as f64).min(1.0);
                 }
                 Some(_) => {
                     dispersed = true;
@@ -593,14 +594,6 @@ fn pick_highest_ap_preset(
         }
     }
     best
-}
-
-/// 干员心情 AP（building.chars[instId].ap）；无记录返回 None。
-fn char_ap(state: &mut PlayerState, inst_id: i64) -> Option<i64> {
-    let inst = inst_id.to_string();
-    state
-        .get(&["building", "chars", inst.as_str(), "ap"])
-        .and_then(|value| value.as_i64())
 }
 
 // ==================== 批量休息（/building/batchRestChar） ====================
@@ -693,19 +686,17 @@ pub fn batch_rest_char(
             }
         }
     }
-    let chars = state
-        .get(&["building", "chars"])
-        .and_then(|value| value.as_object().cloned())
-        .unwrap_or_default();
-    let mut candidates: Vec<i64> = chars
-        .iter()
-        .filter_map(|(key, entry)| {
+    let mut candidates: Vec<i64> = state
+        .object_keys(&["building", "chars"])
+        .unwrap_or_default()
+        .into_iter()
+        .filter_map(|key| {
             let inst_id: i64 = key.parse().ok()?;
             if occupied.contains(&inst_id) || locked.contains(&inst_id) {
                 return None;
             }
-            let ap = entry.get("ap").and_then(Value::as_i64).unwrap_or(0);
-            (ap == 0).then_some(inst_id)
+            let ap = read_building_ap(state, &key).unwrap_or(0.0);
+            (ap == 0.0).then_some(inst_id)
         })
         .collect();
     candidates.sort_unstable();
@@ -752,7 +743,7 @@ pub fn batch_rest_char(
                 if locked {
                     continue;
                 }
-                if char_ap(state, next[index]).unwrap_or(0) >= FULL_AP {
+                if read_building_ap(state, &next[index].to_string()).unwrap_or(0.0) >= FULL_AP as f64 {
                     next[index] = candidates[cursor];
                     cursor += 1;
                     outcome.filled += 1;

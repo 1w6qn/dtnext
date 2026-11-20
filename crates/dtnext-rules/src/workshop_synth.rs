@@ -46,7 +46,8 @@ use dtnext_state::PlayerState;
 
 use crate::construction::ITEM_TYPE_GOLD;
 use crate::mood::{
-    active_buffs_with_slot_selection, buff_group_key, parse_percent_values, MAX_AP, MOOD_AP_PER_POINT,
+    active_buffs_with_slot_selection, buff_group_key, building_ap_fix_enabled, parse_percent_values,
+    read_building_ap, MAX_AP, MOOD_AP_PER_POINT,
 };
 use crate::workshop::to_buff_type;
 use crate::{ActiveBuff, RuleError};
@@ -803,9 +804,9 @@ fn dorm_mood_threshold(desc: &str) -> i64 {
 ///
 /// 资源点池由在岗干员的技能产出汇总（含转化，见 `resource_points` 模块）；
 /// 找不到内容包时回退为官方存档形态 `building.rooms.<type>.<slot>.buff.point` 的存量求和。
-#[derive(Debug, Clone, Default, PartialEq, Eq)]
+#[derive(Debug, Clone, Default, PartialEq)]
 pub struct WorkshopProbContext {
-    pub dorm_aps: Vec<i64>,
+    pub dorm_aps: Vec<f64>,
     pub dorm_names: HashSet<String>,
     pub resource_points: HashMap<String, i64>,
 }
@@ -813,7 +814,7 @@ pub struct WorkshopProbContext {
 impl WorkshopProbContext {
     /// 宿舍内心情低于 `threshold_points` 点（1 点 = 360000 AP）的人数。
     pub fn dorm_low_mood(&self, threshold_points: i64) -> i64 {
-        let threshold = threshold_points.saturating_mul(MOOD_AP_PER_POINT);
+        let threshold = threshold_points.saturating_mul(MOOD_AP_PER_POINT) as f64;
         self.dorm_aps.iter().filter(|ap| **ap < threshold).count() as i64
     }
 
@@ -848,9 +849,7 @@ pub fn workshop_prob_context(
                     continue;
                 }
                 let key = inst.to_string();
-                let ap = state
-                    .get_i64(&["building", "chars", &key, "ap"])
-                    .unwrap_or(MAX_AP);
+                let ap = read_building_ap(state, &key).unwrap_or(MAX_AP as f64);
                 ctx.dorm_aps.push(ap);
                 if let Some(char_id) = state.get_str(&["troop", "chars", &key, "charId"]) {
                     if let Some(name) = names.name_of(&char_id) {
@@ -1084,7 +1083,7 @@ pub fn plan_workshop_synthesis(
         return Ok(None);
     }
     // 加工站干员：(inst, charId, level, evolvePhase, ap)；槽位用于写 statistic。
-    let mut workshop_char: Option<(i64, String, i64, i64, i64)> = None;
+    let mut workshop_char = None;
     let mut workshop_slot: Option<String> = None;
     if let Some(slot_ids) = state.object_keys(&["building", "roomSlots"]) {
         for slot_id in slot_ids {
@@ -1119,15 +1118,13 @@ pub fn plan_workshop_synthesis(
             let phase = state
                 .get_i64(&["troop", "chars", &inst_key, "evolvePhase"])
                 .unwrap_or(0);
-            let ap = state
-                .get_i64(&["building", "chars", &inst_key, "ap"])
-                .unwrap_or(0);
+            let ap = read_building_ap(state, &inst_key).unwrap_or(0.0);
             workshop_char = Some((inst, char_id, level, phase, ap));
             workshop_slot = Some(slot_id);
             break;
         }
     }
-    let can_bonus = matches!(&workshop_char, Some((_, _, _, _, ap)) if *ap > 0);
+    let can_bonus = matches!(&workshop_char, Some((_, _, _, _, ap)) if *ap > 0.0);
     let buffs = match (&workshop_char, can_bonus) {
         (Some((_, char_id, level, phase, _)), true) => active_buffs_with_slot_selection(
             package,
@@ -1174,7 +1171,8 @@ pub fn plan_workshop_synthesis(
     }
     if let Some((_, _, _, _, ap)) = &workshop_char {
         if ap_cost_per > 0 {
-            affordable = affordable.min((*ap).max(0) / ap_cost_per);
+            // 单次消耗是整数 raw AP；仅计算可合成次数时舍去不足 1 raw AP 的部分。
+            affordable = affordable.min(ap.max(0.0) as i64 / ap_cost_per);
         }
     }
     if affordable <= 0 {
@@ -1389,20 +1387,27 @@ pub fn apply_workshop_synthesis(
     }
     if let Some(inst) = plan.workshop_char {
         let cost = plan.ap_cost_per * plan.applied;
-        if cost > 0 {
-            let key = inst.to_string();
-            let ap = state
-                .get_i64(&["building", "chars", &key, "ap"])
-                .unwrap_or(0);
-            state.set_i64(&["building", "chars", &key, "ap"], (ap - cost).max(0))?;
-        }
-        if plan.ap_restore > 0 {
-            let key = inst.to_string();
-            let ap = state
-                .get_i64(&["building", "chars", &key, "ap"])
-                .unwrap_or(0);
-            let restored = (ap + plan.ap_restore).min(MAX_AP);
-            state.set_i64(&["building", "chars", &key, "ap"], restored)?;
+        let key = inst.to_string();
+        let path = ["building", "chars", &key, "ap"];
+        if building_ap_fix_enabled(state) {
+            if cost > 0 {
+                let ap = state.get_f64(&path).unwrap_or(0.0);
+                state.set_f64(&path, (ap - cost as f64).max(0.0))?;
+            }
+            if plan.ap_restore > 0 {
+                let ap = state.get_f64(&path).unwrap_or(0.0);
+                state.set_f64(&path, (ap + plan.ap_restore as f64).min(MAX_AP as f64))?;
+            }
+        } else {
+            // 旧 WAL 必须按整数读取和写回，包括浮点值读不到时回退为 0。
+            if cost > 0 {
+                let ap = state.get_i64(&path).unwrap_or(0);
+                state.set_i64(&path, (ap - cost).max(0))?;
+            }
+            if plan.ap_restore > 0 {
+                let ap = state.get_i64(&path).unwrap_or(0);
+                state.set_i64(&path, (ap + plan.ap_restore).min(MAX_AP))?;
+            }
         }
     }
     let gained = plan.item_count * plan.applied;

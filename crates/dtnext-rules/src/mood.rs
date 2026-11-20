@@ -72,6 +72,28 @@ use crate::RuleError;
 
 /// 心情上限（raw AP）。
 pub const MAX_AP: i64 = 8_640_000;
+const BUILDING_AP_FIX: &[&str] = &["building", "preciseApReadSince"];
+
+pub fn building_ap_fix_enabled(state: &mut PlayerState) -> bool {
+    crate::ext::ext_get_i64(state, BUILDING_AP_FIX).is_some()
+}
+
+pub fn enable_building_ap_fix(state: &mut PlayerState, now: i64) -> Result<(), RuleError> {
+    crate::ext::ext_set_i64(state, BUILDING_AP_FIX, now)?;
+    Ok(())
+}
+
+/// 旧 WAL 保留整数读取语义；时间结算写出的浮点心情在新版继续参与技能计算。
+pub(crate) fn read_building_ap(state: &mut PlayerState, key: &str) -> Option<f64> {
+    let path = ["building", "chars", key, "ap"];
+    if let Some(ap) = state.get_i64(&path) {
+        Some(ap as f64)
+    } else if building_ap_fix_enabled(state) {
+        state.get_f64(&path)
+    } else {
+        None
+    }
+}
 /// 工作房基础心情消耗（raw AP/秒，见模块文档的实测口径）。
 pub const WORK_BASE_SCALE: i64 = -65;
 const STANDARD_WORK_COST: i64 = 100;
@@ -1059,11 +1081,9 @@ pub fn recompute_char_scales_at(
         let phase = state
             .get_i64(&["troop", "chars", key.as_str(), "evolvePhase"])
             .unwrap_or(0);
-        let ap = state
-            .get_i64(&["building", "chars", key.as_str(), "ap"])
-            .unwrap_or(MAX_AP);
+        let ap = read_building_ap(state, &key).unwrap_or(MAX_AP as f64);
         // 宿舍是休息语境：宿舍内涣散干员的宿舍技能仍生效（与参考实现一致）。
-        let dispersed = ap <= 0 && room_type != "DORMITORY";
+        let dispersed = ap <= 0.0 && room_type != "DORMITORY";
         active.insert(
             inst,
             active_buffs_with_slot_selection(
@@ -1241,12 +1261,10 @@ pub fn recompute_char_scales_at(
         let mut conditional_entries: Vec<DormConditional> = Vec::new();
         let mut individual_entries: Vec<(i64, DormIndividualEntry)> = Vec::new();
         let mut single_owners: Vec<i64> = Vec::new();
-        let mut aps: Vec<(i64, i64)> = Vec::new();
+        let mut aps: Vec<(i64, f64)> = Vec::new();
         for inst in info.members.iter().copied() {
             let key = inst.to_string();
-            let ap = state
-                .get_i64(&["building", "chars", key.as_str(), "ap"])
-                .unwrap_or(MAX_AP);
+            let ap = read_building_ap(state, &key).unwrap_or(MAX_AP as f64);
             aps.push((inst, ap));
             let Some(buffs) = active.get(&inst) else {
                 continue;
@@ -1298,7 +1316,7 @@ pub fn recompute_char_scales_at(
                 *slot = entry.value;
             }
         }
-        let unfull_count = aps.iter().filter(|(_, ap)| *ap < MAX_AP).count() as f64;
+        let unfull_count = aps.iter().filter(|(_, ap)| *ap < MAX_AP as f64).count() as f64;
         for cond in conditional_entries.iter() {
             let total = cond.base
                 + resolve_uniform(
@@ -1388,10 +1406,10 @@ pub fn recompute_char_scales_at(
         }
         let shared_total = sum_by_group_max(&shared_entries);
         let mut single_target = None;
-        let mut lowest_ap = i64::MAX;
+        let mut lowest_ap = f64::INFINITY;
         for (inst, ap) in aps.iter().copied() {
             if single_owners.contains(&inst)
-                || ap >= MAX_AP
+                || ap >= MAX_AP as f64
                 || (dorm_lock && exclude_other.contains(&inst))
             {
                 continue;
@@ -1409,7 +1427,7 @@ pub fn recompute_char_scales_at(
                 |inst| {
                     !single_owners.contains(&inst)
                         && !exclude_other.contains(&inst)
-                        && aps.iter().any(|&(id, ap)| id == inst && ap < MAX_AP)
+                        && aps.iter().any(|&(id, ap)| id == inst && ap < MAX_AP as f64)
                 },
                 single_target,
             )?;
@@ -1774,10 +1792,8 @@ pub fn recompute_char_scales_at(
                                     points += dorm.single_bonus;
                                 }
                                 let key = inst.to_string();
-                                let ap = state
-                                    .get_i64(&["building", "chars", key.as_str(), "ap"])
-                                    .unwrap_or(MAX_AP);
-                                if ap < MAX_AP {
+                                let ap = read_building_ap(state, &key).unwrap_or(MAX_AP as f64);
+                                if ap < MAX_AP as f64 {
                                     points += dorm.shared_per;
                                 }
                                 for cond in dorm.conditionals.iter() {
@@ -1786,7 +1802,7 @@ pub fn recompute_char_scales_at(
                                         extra,
                                     } = &cond.kind
                                     {
-                                        if ap < threshold_points * MOOD_AP_PER_POINT {
+                                        if ap < (threshold_points * MOOD_AP_PER_POINT) as f64 {
                                             points += *extra;
                                         }
                                     }
@@ -2113,10 +2129,8 @@ fn control_aegir_personal_rate(
                 char_ids
                     .get(other)
                     .is_some_and(|id| char_in_faction(package, id, FactionKind::Group, "abyssal"))
-                    && state
-                        .get_i64(&["building", "chars", &other.to_string(), "ap"])
-                        .unwrap_or(MAX_AP)
-                        >= MAX_AP
+                    && read_building_ap(state, &other.to_string()).unwrap_or(MAX_AP as f64)
+                        >= MAX_AP as f64
             });
         Some(
             values.first().copied().unwrap_or(0.0)
@@ -3317,16 +3331,14 @@ pub fn apply_room_ap_cost_projection(
             let phase = state
                 .get_i64(&["troop", "chars", key.as_str(), "evolvePhase"])
                 .unwrap_or(0);
-            let ap = state
-                .get_i64(&["building", "chars", key.as_str(), "ap"])
-                .unwrap_or(MAX_AP);
+            let ap = read_building_ap(state, &key).unwrap_or(MAX_AP as f64);
             let buffs = active_buffs_with_slot_selection(
                 package,
                 &char_id,
                 level,
                 phase,
                 room_type,
-                ap <= 0,
+                ap <= 0.0,
                 highest_per_slot,
             );
             active.insert(inst, buffs);
@@ -3396,16 +3408,14 @@ pub fn recompute_control_projection(
         let phase = state
             .get_i64(&["troop", "chars", key.as_str(), "evolvePhase"])
             .unwrap_or(0);
-        let ap = state
-            .get_i64(&["building", "chars", key.as_str(), "ap"])
-            .unwrap_or(MAX_AP);
+        let ap = read_building_ap(state, &key).unwrap_or(MAX_AP as f64);
         let buffs = active_buffs_with_slot_selection(
             package,
             &char_id,
             level,
             phase,
             "CONTROL",
-            ap <= 0,
+            ap <= 0.0,
             highest_per_slot,
         );
         for buff in &buffs {
@@ -3503,19 +3513,20 @@ pub fn apply_dorm_mood_exchange(
             continue;
         }
         let ap_path: [&str; 4] = ["building", "chars", key.as_str(), "ap"];
-        let my_ap = state.get_i64(&ap_path).unwrap_or(MAX_AP);
-        if my_ap < MAX_AP {
+        let my_ap = read_building_ap(state, &key).unwrap_or(MAX_AP as f64);
+        if my_ap < MAX_AP as f64 {
             continue;
         }
         let prev_key = prev.to_string();
         let prev_path: [&str; 4] = ["building", "chars", prev_key.as_str(), "ap"];
-        let prev_ap = state.get_i64(&prev_path).unwrap_or(MAX_AP);
-        state
-            .set_i64(&ap_path, prev_ap)
-            .map_err(|err| RuleError::internal(err.to_string()))?;
-        state
-            .set_i64(&prev_path, my_ap)
-            .map_err(|err| RuleError::internal(err.to_string()))?;
+        let prev_ap = read_building_ap(state, &prev_key).unwrap_or(MAX_AP as f64);
+        if building_ap_fix_enabled(state) {
+            state.set_f64(&ap_path, prev_ap)?;
+            state.set_f64(&prev_path, my_ap)?;
+        } else {
+            state.set_i64(&ap_path, prev_ap as i64)?;
+            state.set_i64(&prev_path, my_ap as i64)?;
+        }
         swaps += 1;
     }
     Ok(swaps)
