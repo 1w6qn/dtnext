@@ -1275,7 +1275,11 @@ impl PlayerWorker {
         .map_err(ShardError::from)?;
         if timed && outcome.changed {
             if let Some(package) = self.package.as_deref() {
-                dtnext_rules::trading::prepare_fixed_orders(&mut self.player, package, now)?;
+                if dtnext_rules::trading::long_order_mood_enabled(&mut self.player) {
+                    dtnext_rules::mood::refresh_trade_solution_mood(&mut self.player, package, now)?;
+                } else {
+                    dtnext_rules::trading::prepare_fixed_orders(&mut self.player, package, now)?;
+                }
             }
             dtnext_rules::refresh_trading_timeline(&mut self.player, trading, &[slot_id.to_owned()], now)?;
         }

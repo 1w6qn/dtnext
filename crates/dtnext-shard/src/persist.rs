@@ -1420,6 +1420,8 @@ pub const BUILDING_ELAPSED_DORM_ENTRY_ORDER: u8 = 19;
 pub const BUILDING_ELAPSED_WORKSHOP_AP_COST: u8 = 20;
 /// 版本 21 将车尔尼的宿舍恢复限制为一名未满心情的同宿舍干员。
 pub const BUILDING_ELAPSED_DORM_MEASURE_SCOPE: u8 = 21;
+/// 版本 22 按当前锁定订单应用贸易长单技能的个人心情减耗。
+pub const BUILDING_ELAPSED_TRADE_LONG_MOOD: u8 = 22;
 /// /building/settleRecycleRoom（payload: {roomSlotIdList}）。
 pub const OP_SETTLE_RECYCLE_ROOM: u16 = 282;
 /// /building/boostRecycleRoom（payload: {roomSlotId,costItemList}）。

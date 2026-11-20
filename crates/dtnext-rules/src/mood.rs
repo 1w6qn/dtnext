@@ -1037,6 +1037,24 @@ pub fn recompute_char_scales_at(
     package: Option<&Package>,
     now: i64,
 ) -> Result<MoodOutcome, RuleError> {
+    recompute_char_scales_inner(state, package, now, true)
+}
+
+/// 贸易方案手动设置的库存上限不能被自动房间投影覆盖。
+pub fn refresh_trade_solution_mood(
+    state: &mut PlayerState,
+    package: &Package,
+    now: i64,
+) -> Result<MoodOutcome, RuleError> {
+    recompute_char_scales_inner(state, Some(package), now, false)
+}
+
+fn recompute_char_scales_inner(
+    state: &mut PlayerState,
+    package: Option<&Package>,
+    now: i64,
+    project_room_outputs: bool,
+) -> Result<MoodOutcome, RuleError> {
     let Some(package) = package else {
         return Ok(MoodOutcome::default());
     };
@@ -1584,6 +1602,30 @@ pub fn recompute_char_scales_at(
     let Some(char_keys) = state.object_keys(&["building", "chars"]) else {
         return Ok(MoodOutcome::default());
     };
+    let control = control_projection.as_ref().map(|(_, projection)| projection);
+    let refresh_outputs = |state: &mut PlayerState| -> Result<(), RuleError> {
+        if project_room_outputs {
+            // 速度技能可能依赖刚重算的订单上限。
+            crate::trading::apply_trade_limit_projection(
+                state, &room_slots, &active, &char_ids, package, control,
+            )?;
+            crate::room_speed::write_from_active(
+                state, &room_slots, &active, &resource_pool, Some(package), &char_ids, control,
+            )?;
+        }
+        if highest_per_slot {
+            crate::trading::prepare_fixed_orders(state, package, now)?;
+        }
+        Ok(())
+    };
+    let scoped_trade_mood = crate::trading::long_order_mood_enabled(state);
+    if scoped_trade_mood {
+        // 先锁定下一单，再据其内容计算下一段心情费率。
+        refresh_outputs(state)?;
+    }
+    let trade_long_costs: Vec<bool> = slots.iter().map(|(slot, info)| {
+        allows_long_order_cost(state, slot, &info.room_type, scoped_trade_mood)
+    }).collect();
     let hire_idle_mood = crate::accrue::hire_idle_mood_enabled(state);
     let mut changed = 0_usize;
     let mut considered = 0_usize;
@@ -1918,7 +1960,8 @@ pub fn recompute_char_scales_at(
                                                 return false;
                                             }
                                             if room_type == "TRADING"
-                                                && matches!(family, "trade_cost" | "trade_cost&bd2")
+                                                && (matches!(family, "trade_cost" | "trade_cost&bd2")
+                                                    || (family == "trade_ord_long" && !trade_long_costs[*index]))
                                             {
                                                 return false;
                                             }
@@ -2076,30 +2119,10 @@ pub fn recompute_char_scales_at(
         .collect();
     write_room_ap_cost(state, &cost_slots, &active)?;
 
-    // 贸易订单上限 = 站级基础 + 当前干员技能增量；先写 limit，供「每个订单上限 +N%」速度技能消费。
-    let control = control_projection
-        .as_ref()
-        .map(|(_, projection)| projection);
-    crate::trading::apply_trade_limit_projection(
-        state,
-        &room_slots,
-        &active,
-        &char_ids,
-        package,
-        control,
-    )?;
-    // 房间生产系数投影（speed / laborSpeed）：官方下发的值会随换班变化，喂给客户端显示。
-    crate::room_speed::write_from_active(
-        state,
-        &room_slots,
-        &active,
-        &resource_pool,
-        Some(package),
-        &char_ids,
-        control,
-    )?;
+    if !scoped_trade_mood {
+        refresh_outputs(state)?;
+    }
     if highest_per_slot {
-        crate::trading::prepare_fixed_orders(state, package, now)?;
         crate::accrue::project_labor_speed(state)?;
         if now > 0 {
             crate::accrue::refresh_hire_timeline(state, package, now)?;
@@ -3263,19 +3286,32 @@ fn cost_room_slots(state: &mut PlayerState) -> Vec<(String, String, Vec<i64>)> {
 }
 
 /// 按已解析好的激活技能写入 `apCost.self`（热路径入口：复用 recompute 的 `active`）。
+fn allows_long_order_cost(
+    state: &mut PlayerState,
+    slot: &str,
+    room: &str,
+    scoped: bool,
+) -> bool {
+    !scoped || room != "TRADING" || crate::trading::long_order_mood_applies(state, slot)
+}
+
 fn write_room_ap_cost(
     state: &mut PlayerState,
     slots: &[(String, String, Vec<i64>)],
     active: &HashMap<i64, Vec<ActiveBuff>>,
 ) -> Result<usize, RuleError> {
     let mut changed = 0;
+    let scoped_trade_mood = crate::trading::long_order_mood_enabled(state);
     for (slot_id, room_type, members) in slots {
+        let long_cost = allows_long_order_cost(state, slot_id, room_type, scoped_trade_mood);
         let mut target: HashMap<i64, i64> = HashMap::new();
         for inst in members.iter().copied() {
             let Some(buffs) = active.get(&inst) else {
                 continue;
             };
-            let points = skill_mood_cost(buffs);
+            let points = skill_mood_cost(buffs.iter().filter(|buff| {
+                long_cost || buff_group_key(&buff.buff_id) != "trade_ord_long"
+            }));
             if points != 0.0 {
                 target.insert(inst, -points_to_scale(points));
             }
