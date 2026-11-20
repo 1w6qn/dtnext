@@ -71,6 +71,7 @@ const TRADE_PARTNER_PRESENCE: &[&str] = &["building", "tradePartnerPresence"];
 const TRADE_GOLD_LINE_GLOBAL: &[&str] = &["building", "tradeGoldLineGlobalAt"];
 const MULTI_RESOURCE_SPEED: &[&str] = &["building", "multiResourceSpeedSince"];
 const MANUFACTURE_TRADE_GOLD_SCOPE: &[&str] = &["building", "manufactureTradeGoldScopeSince"];
+const MANUFACTURE_FORMULA_SPEED_SCOPE: &[&str] = &["building", "manufactureFormulaSpeedScopeSince"];
 
 pub fn multi_resource_speed_enabled(state: &mut PlayerState) -> bool {
     crate::ext::ext_get_i64(state, MULTI_RESOURCE_SPEED).is_some()
@@ -93,6 +94,20 @@ pub fn enable_manufacture_trade_gold_scope(
 ) -> Result<(), RuleError> {
     if !manufacture_trade_gold_scope_enabled(state) {
         crate::ext::ext_set_i64(state, MANUFACTURE_TRADE_GOLD_SCOPE, now)?;
+    }
+    Ok(())
+}
+
+pub fn manufacture_formula_speed_scope_enabled(state: &mut PlayerState) -> bool {
+    crate::ext::ext_get_i64(state, MANUFACTURE_FORMULA_SPEED_SCOPE).is_some()
+}
+
+pub fn enable_manufacture_formula_speed_scope(
+    state: &mut PlayerState,
+    now: i64,
+) -> Result<(), RuleError> {
+    if !manufacture_formula_speed_scope_enabled(state) {
+        crate::ext::ext_set_i64(state, MANUFACTURE_FORMULA_SPEED_SCOPE, now)?;
     }
     Ok(())
 }
@@ -514,6 +529,7 @@ struct RoomMemberContext<'a> {
     elapsed: bool,
     multi_resource_speed: bool,
     manufacture_trade_gold_scope: bool,
+    manufacture_formula_speed_scope: bool,
     trade_partner_presence: bool,
     manufacture_partner_presence: bool,
     meeting_level_sum: i64,
@@ -2037,7 +2053,17 @@ fn member_speed_contributions(
             (value, value)
         };
         let group = group.to_string();
+        let formula_matches = context
+            .map(|context| buff_targets_match(&buff.targets, context.formula_type))
+            .unwrap_or_else(|| buff.targets.is_empty());
+        let formula_scope_matches = !context.is_some_and(|context| {
+            context.elapsed
+                && context.manufacture_formula_speed_scope
+                && buff.buff_id.starts_with("manu_formula_spd")
+                && !formula_matches
+        });
         if !station_scaled {
+            let normal_value = if formula_scope_matches { normal_value } else { 0.0 };
             let best = if facility {
                 best_facility.entry(group.clone()).or_insert(normal_value)
             } else {
@@ -2047,9 +2073,6 @@ fn member_speed_contributions(
                 *best = normal_value;
             }
         }
-        let formula_matches = context
-            .map(|context| buff_targets_match(&buff.targets, context.formula_type))
-            .unwrap_or_else(|| buff.targets.is_empty());
         if !station_scaled && !facility && formula_matches {
             let best = best_fixed.entry(group).or_insert(fixed_value);
             if fixed_value > *best {
@@ -2247,6 +2270,7 @@ pub(crate) fn write_from_active(
     let elapsed = crate::accrue::building_clock(state).is_some();
     let trade_partner_presence = trade_partner_presence_enabled(state);
     let manufacture_trade_gold_scope = manufacture_trade_gold_scope_enabled(state);
+    let manufacture_formula_speed_scope = manufacture_formula_speed_scope_enabled(state);
     let manufacture_partner_presence =
         crate::ext::ext_get_i64(state, &["building", "manufacturePartnerPresence"]).is_some();
     let power_links = package
@@ -2454,6 +2478,7 @@ pub(crate) fn write_from_active(
                 elapsed,
                 multi_resource_speed: multi_resource_speed_enabled(state),
                 manufacture_trade_gold_scope,
+                manufacture_formula_speed_scope,
                 trade_partner_presence,
                 manufacture_partner_presence,
                 meeting_level_sum,

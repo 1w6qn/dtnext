@@ -1438,6 +1438,8 @@ pub const BUILDING_ELAPSED_TRADE_GOLD_LINE_GLOBAL: u8 = 28;
 pub const BUILDING_ELAPSED_MULTI_RESOURCE_SPEED: u8 = 29;
 /// 版本 30 使 `manu_prod_spd&trade` 仅影响赤金制造配方。
 pub const BUILDING_ELAPSED_MANUFACTURE_TRADE_GOLD_SCOPE: u8 = 30;
+/// 版本 31 按内容包配方类型筛选 `manu_formula_spd` 生产力。
+pub const BUILDING_ELAPSED_MANUFACTURE_FORMULA_SPEED_SCOPE: u8 = 31;
 /// /building/settleRecycleRoom（payload: {roomSlotIdList}）。
 pub const OP_SETTLE_RECYCLE_ROOM: u16 = 282;
 /// /building/boostRecycleRoom（payload: {roomSlotId,costItemList}）。

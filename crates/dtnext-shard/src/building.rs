@@ -191,6 +191,10 @@ pub(super) fn tick_elapsed(
         version >= crate::persist::BUILDING_ELAPSED_MANUFACTURE_TRADE_GOLD_SCOPE
             && package.is_some()
             && !dtnext_rules::room_speed::manufacture_trade_gold_scope_enabled(player);
+    let activate_manufacture_formula_speed_scope =
+        version >= crate::persist::BUILDING_ELAPSED_MANUFACTURE_FORMULA_SPEED_SCOPE
+            && package.is_some()
+            && !dtnext_rules::room_speed::manufacture_formula_speed_scope_enabled(player);
     if !activate_recycle
         && !activate_clue
         && !activate_warehouse
@@ -222,6 +226,7 @@ pub(super) fn tick_elapsed(
         && !activate_trade_gold_line_global
         && !activate_multi_resource_speed
         && !activate_manufacture_trade_gold_scope
+        && !activate_manufacture_formula_speed_scope
         && clock.is_some_and(|last| last >= ts)
     {
         return Ok(false);
@@ -330,6 +335,9 @@ pub(super) fn tick_elapsed(
     if activate_manufacture_trade_gold_scope {
         dtnext_rules::room_speed::enable_manufacture_trade_gold_scope(player, ts)?;
     }
+    if activate_manufacture_formula_speed_scope {
+        dtnext_rules::room_speed::enable_manufacture_formula_speed_scope(player, ts)?;
+    }
     if activate_dorm
         || activate_trade_init
         || activate_training
@@ -353,6 +361,7 @@ pub(super) fn tick_elapsed(
         || activate_trade_gold_line_global
         || activate_multi_resource_speed
         || activate_manufacture_trade_gold_scope
+        || activate_manufacture_formula_speed_scope
         || (activate_recycle && clock == Some(ts))
     {
         dtnext_rules::recompute_char_scales_at(player, package, ts)?;
