@@ -1405,6 +1405,8 @@ pub const BUILDING_ELAPSED_CLUE_TENDENCY: u8 = 14;
 pub const BUILDING_ELAPSED_RECYCLE_COMPLETION: u8 = 15;
 /// 版本 16 修正宿舍自身、排除自身与具名联动恢复的技能作用域。
 pub const BUILDING_ELAPSED_DORM_SKILL_SCOPES: u8 = 16;
+/// 版本 17 使用结算后的实际心情，包括浮点值。
+pub const BUILDING_ELAPSED_PRECISE_AP: u8 = 17;
 /// /building/settleRecycleRoom（payload: {roomSlotIdList}）。
 pub const OP_SETTLE_RECYCLE_ROOM: u16 = 282;
 /// /building/boostRecycleRoom（payload: {roomSlotId,costItemList}）。

@@ -637,9 +637,7 @@ fn trade_order_traits(
         let phase = state
             .get_i64(&["troop", "chars", &key, "evolvePhase"])
             .unwrap_or(0);
-        let ap = state
-            .get_i64(&["building", "chars", &key, "ap"])
-            .unwrap_or(crate::mood::MAX_AP);
+        let ap = crate::mood::read_building_ap(state, &key).unwrap_or(crate::mood::MAX_AP as f64);
         let warmup_sec = state
             .get_i64(&["building", "chars", &key, "warmupSec"])
             .unwrap_or(0);
@@ -649,7 +647,7 @@ fn trade_order_traits(
             level,
             phase,
             "TRADING",
-            ap <= 0,
+            ap <= 0.0,
             highest_per_slot,
         );
         let mut warmup_alpha = false;

@@ -21,7 +21,9 @@ use std::collections::HashMap;
 use dtnext_data::Package;
 use dtnext_state::PlayerState;
 
-use crate::mood::{active_buffs_with_slot_selection, ActiveBuff, MOOD_AP_PER_POINT};
+use crate::mood::{
+    active_buffs_with_slot_selection, read_building_ap, ActiveBuff, MAX_AP, MOOD_AP_PER_POINT,
+};
 use crate::RuleError;
 
 const LOCAL_DORM_POINTS: &[&str] = &["building", "localDormPointsSince"];
@@ -323,9 +325,7 @@ pub fn resource_pool_from_active(
                 continue;
             };
             let key = inst.to_string();
-            let ap = state
-                .get_i64(&["building", "chars", key.as_str(), "ap"])
-                .unwrap_or(crate::mood::MAX_AP);
+            let ap = read_building_ap(state, &key).unwrap_or(MAX_AP as f64);
             for (tag, value) in produce_for_room(buffs, &ctx, Some(ap), dorm) {
                 *pool.entry(tag).or_insert(0) += value;
             }
@@ -346,7 +346,7 @@ pub struct StationedChar {
     pub char_id: String,
     pub level: i64,
     pub evolve_phase: i64,
-    pub ap: i64,
+    pub ap: f64,
     dorm: Option<DormRoom>,
 }
 
@@ -405,9 +405,7 @@ pub fn stationed_chars(state: &mut PlayerState) -> (Vec<StationedChar>, Resource
             let evolve_phase = state
                 .get_i64(&["troop", "chars", &key, "evolvePhase"])
                 .unwrap_or(0);
-            let ap = state
-                .get_i64(&["building", "chars", &key, "ap"])
-                .unwrap_or(crate::mood::MAX_AP);
+            let ap = read_building_ap(state, &key).unwrap_or(MAX_AP as f64);
             chars.push(StationedChar {
                 inst_id: inst,
                 room_slot: slot_id.clone(),
@@ -683,13 +681,13 @@ pub fn resource_point_produce(
     ctx: &ResourcePointCtx,
     self_ap: Option<i64>,
 ) -> HashMap<String, i64> {
-    produce_for_room(buffs, ctx, self_ap, None)
+    produce_for_room(buffs, ctx, self_ap.map(|ap| ap as f64), None)
 }
 
 fn produce_for_room(
     buffs: &[ActiveBuff],
     ctx: &ResourcePointCtx,
-    self_ap: Option<i64>,
+    self_ap: Option<f64>,
     dorm: Option<DormRoom>,
 ) -> HashMap<String, i64> {
     let mut out: HashMap<String, i64> = HashMap::new();
@@ -862,7 +860,7 @@ fn produce_for_room(
                 let Some(ap) = self_ap else {
                     continue;
                 };
-                let need = (threshold.value as i64) * MOOD_AP_PER_POINT;
+                let need = ((threshold.value as i64) * MOOD_AP_PER_POINT) as f64;
                 let ok = if greater { ap > need } else { ap <= need };
                 if !ok {
                     continue;
@@ -987,7 +985,7 @@ pub fn resource_pool_from_state(
                 ch.level,
                 ch.evolve_phase,
                 &ch.room_type,
-                highest_per_slot && ch.ap <= 0 && ch.room_type != "DORMITORY",
+                highest_per_slot && ch.ap <= 0.0 && ch.room_type != "DORMITORY",
                 highest_per_slot,
             ),
         );
@@ -1052,9 +1050,7 @@ pub fn write_from_active(
                 continue;
             };
             let key = inst.to_string();
-            let ap = state
-                .get_i64(&["building", "chars", key.as_str(), "ap"])
-                .unwrap_or(crate::mood::MAX_AP);
+            let ap = read_building_ap(state, &key).unwrap_or(MAX_AP as f64);
             let out = produce_for_room(buffs, &ctx, Some(ap), dorm);
             if out.is_empty() {
                 continue;
