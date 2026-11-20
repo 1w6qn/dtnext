@@ -1403,6 +1403,8 @@ pub const BUILDING_ELAPSED_LOCAL_DORM_POINTS: u8 = 13;
 pub const BUILDING_ELAPSED_CLUE_TENDENCY: u8 = 14;
 /// 版本 15 对齐回收站倒计时与产出结算的秒边界。
 pub const BUILDING_ELAPSED_RECYCLE_COMPLETION: u8 = 15;
+/// 版本 16 修正宿舍自身、排除自身与具名联动恢复的技能作用域。
+pub const BUILDING_ELAPSED_DORM_SKILL_SCOPES: u8 = 16;
 /// /building/settleRecycleRoom（payload: {roomSlotIdList}）。
 pub const OP_SETTLE_RECYCLE_ROOM: u16 = 282;
 /// /building/boostRecycleRoom（payload: {roomSlotId,costItemList}）。
