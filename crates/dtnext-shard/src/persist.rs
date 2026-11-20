@@ -1426,6 +1426,8 @@ pub const BUILDING_ELAPSED_TRADE_LONG_MOOD: u8 = 22;
 pub const BUILDING_ELAPSED_TRADE_PARTNER_PRESENCE: u8 = 23;
 /// 版本 24 按贸易站古米在岗条件应用制造站作战记录生产力。
 pub const BUILDING_ELAPSED_MANUFACTURE_PARTNER_PRESENCE: u8 = 24;
+/// 版本 25 按宿舍其他干员数量应用 `dorm_rec_oneself2` 自身恢复。
+pub const BUILDING_ELAPSED_DORM_SELF_COUNT: u8 = 25;
 /// /building/settleRecycleRoom（payload: {roomSlotIdList}）。
 pub const OP_SETTLE_RECYCLE_ROOM: u16 = 282;
 /// /building/boostRecycleRoom（payload: {roomSlotId,costItemList}）。

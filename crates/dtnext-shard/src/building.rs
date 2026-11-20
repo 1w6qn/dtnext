@@ -168,6 +168,9 @@ pub(super) fn tick_elapsed(
                 &["building", "manufacturePartnerPresence"],
             )
             .is_none();
+    let activate_dorm_self_count = version >= crate::persist::BUILDING_ELAPSED_DORM_SELF_COUNT
+        && package.is_some()
+        && !dtnext_rules::mood::dorm_self_count_fix_enabled(player);
     if !activate_recycle
         && !activate_clue
         && !activate_warehouse
@@ -193,6 +196,7 @@ pub(super) fn tick_elapsed(
         && !activate_trade_long_mood
         && !activate_trade_partner_presence
         && !activate_manufacture_partner_presence
+        && !activate_dorm_self_count
         && clock.is_some_and(|last| last >= ts)
     {
         return Ok(false);
@@ -283,6 +287,9 @@ pub(super) fn tick_elapsed(
             ts,
         )?;
     }
+    if activate_dorm_self_count {
+        dtnext_rules::mood::enable_dorm_self_count_fix(player, ts)?;
+    }
     if activate_dorm
         || activate_trade_init
         || activate_training
@@ -301,6 +308,7 @@ pub(super) fn tick_elapsed(
         || activate_trade_long_mood
         || activate_trade_partner_presence
         || activate_manufacture_partner_presence
+        || activate_dorm_self_count
         || (activate_recycle && clock == Some(ts))
     {
         dtnext_rules::recompute_char_scales_at(player, package, ts)?;
