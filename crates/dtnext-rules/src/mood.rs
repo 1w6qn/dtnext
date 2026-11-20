@@ -83,6 +83,7 @@ pub const DORM_PER_COMFORT_POINTS: f64 = 0.0004;
 const BUILDING_TABLE: &str = "building_data";
 const CHARS_CONTAINER: &str = "Chars";
 const BUFFS_CONTAINER: &str = "Buffs";
+const DORM_SCOPE_FIX: &[&str] = &["building", "dormSkillScopeFixAt"];
 
 /// 重算结果。
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
@@ -143,6 +144,19 @@ pub struct DormBuffEntry {
     pub value: f64,
 }
 
+#[derive(Debug, Clone, PartialEq)]
+enum DormIndividualTarget {
+    EveryoneExceptOwner,
+    Named(Vec<String>),
+}
+
+#[derive(Debug, Clone, PartialEq)]
+struct DormIndividualEntry {
+    group: String,
+    value: f64,
+    target: DormIndividualTarget,
+}
+
 /// 按作用域拆分后的宿舍技能列表。
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct DormBuffSplit {
@@ -154,6 +168,7 @@ pub struct DormBuffSplit {
     pub exclude_self: Vec<DormBuffEntry>,
     /// 条件/计数型宿舍技能（「每名 X 干员」「每有 N 名心情未满」「心情低于 N」…）。
     pub conditionals: Vec<DormConditional>,
+    individuals: Vec<DormIndividualEntry>,
 }
 
 /// 条件宿舍技能的计数来源。
@@ -200,10 +215,18 @@ pub fn classify_dorm_scope(buff_id: &str) -> DormScope {
 
 /// 描述里所有 `<@cc.vup>N</>` 数值（按出现顺序，点/小时）。
 pub fn parse_vup_values(description: &str) -> Vec<f64> {
+    parse_tagged_values(description, "<@cc.vup>")
+}
+
+fn parse_vdown_values(description: &str) -> Vec<f64> {
+    parse_tagged_values(description, "<@cc.vdown>")
+}
+
+fn parse_tagged_values(description: &str, marker: &str) -> Vec<f64> {
     let mut out = Vec::new();
     let mut rest = description;
-    while let Some(start) = rest.find("<@cc.vup>") {
-        let after = &rest[start + "<@cc.vup>".len()..];
+    while let Some(start) = rest.find(marker) {
+        let after = &rest[start + marker.len()..];
         let Some(end) = after.find('<') else { break };
         if let Ok(value) = after[..end].trim().parse::<f64>() {
             out.push(value);
@@ -357,6 +380,10 @@ fn count_entities(
 /// - 资源点行（含 `<$cc.bd_…>` 但没有「恢复」语义，如 `dorm_bd_num`）不是恢复技能；
 /// - `dorm_rec_single&oneself` 双数值：首个 = 单体目标、次个 = 自身。
 pub fn split_dorm_buffs(buffs: &[ActiveBuff]) -> DormBuffSplit {
+    split_dorm_buffs_with_scope_fix(buffs, None)
+}
+
+fn split_dorm_buffs_with_scope_fix(buffs: &[ActiveBuff], scope_package: Option<&Package>) -> DormBuffSplit {
     let mut out = DormBuffSplit::default();
     for buff in buffs {
         let id = buff.buff_id.as_str();
@@ -365,6 +392,51 @@ pub fn split_dorm_buffs(buffs: &[ActiveBuff]) -> DormBuffSplit {
             continue;
         }
         let group = buff_group_key(id).to_string();
+        if scope_package.is_some() && group == "dorm_rec_all&oneself" {
+            for clause in desc.split(['，', '；', '。']) {
+                if clause.contains("自身心情每小时恢复") {
+                    let value = parse_vup_values(clause)
+                        .first()
+                        .copied()
+                        .or_else(|| parse_vdown_values(clause).first().copied());
+                    if let Some(value) = value {
+                        out.self_only.push(DormBuffEntry {
+                            group: group.clone(),
+                            value,
+                        });
+                    }
+                } else if clause.contains("除自身以外所有干员") {
+                    if let Some(value) = parse_vup_values(clause).first().copied() {
+                        out.individuals.push(DormIndividualEntry {
+                            group: group.clone(),
+                            value,
+                            target: DormIndividualTarget::EveryoneExceptOwner,
+                        });
+                    }
+                } else if clause.contains("所有干员") {
+                    if let Some(value) = parse_vup_values(clause).first().copied() {
+                        out.all.push(DormBuffEntry {
+                            group: group.clone(),
+                            value,
+                        });
+                    }
+                }
+            }
+            continue;
+        }
+        if let Some(package) = scope_package.filter(|_| group == "dorm_rec_toone") {
+            if let Some((term, value)) = group_term_id(desc).zip(parse_vup_values(desc).first().copied()) {
+                let names = crate::room_speed::term_member_names(package, &term);
+                if !names.is_empty() {
+                    out.individuals.push(DormIndividualEntry {
+                        group,
+                        value,
+                        target: DormIndividualTarget::Named(names),
+                    });
+                }
+            }
+            continue;
+        }
         if id.starts_with("dorm_recExcludeOther") {
             let value = parse_vup_values(desc).first().copied().unwrap_or(0.0);
             out.exclude_self.push(DormBuffEntry { group, value });
@@ -578,6 +650,15 @@ const DORM_LOCK_ENABLED: &[&str] = &["building", "dormSingleLockAt"];
 
 pub fn dorm_lock_enabled(state: &mut PlayerState) -> bool {
     crate::ext::ext_get_i64(state, DORM_LOCK_ENABLED).is_some()
+}
+
+pub fn dorm_skill_scope_fix_enabled(state: &mut PlayerState) -> bool {
+    crate::ext::ext_get_i64(state, DORM_SCOPE_FIX).is_some()
+}
+
+pub fn enable_dorm_skill_scope_fix(state: &mut PlayerState, now: i64) -> Result<(), RuleError> {
+    crate::ext::ext_set_i64(state, DORM_SCOPE_FIX, now)?;
+    Ok(())
 }
 
 pub fn enable_dorm_lock(state: &mut PlayerState, now: i64) -> Result<(), RuleError> {
@@ -1143,6 +1224,7 @@ pub fn recompute_char_scales_at(
     }
     let extra_recruit_slots = crate::resource_points::extra_recruit_slots(&room_slots);
     let dorm_lock = crate::ext::ext_get_i64(state, DORM_LOCK_ENABLED).is_some_and(|at| now >= at);
+    let dorm_scope_fix = crate::ext::ext_get_i64(state, DORM_SCOPE_FIX).is_some_and(|at| now >= at);
 
     let mut dorm_info: HashMap<String, DormInfo> = HashMap::new();
     for (slot_id, info) in slots.iter() {
@@ -1157,6 +1239,7 @@ pub fn recompute_char_scales_at(
         let mut self_of: HashMap<i64, f64> = HashMap::new();
         let mut exclude_other: HashSet<i64> = HashSet::new();
         let mut conditional_entries: Vec<DormConditional> = Vec::new();
+        let mut individual_entries: Vec<(i64, DormIndividualEntry)> = Vec::new();
         let mut single_owners: Vec<i64> = Vec::new();
         let mut aps: Vec<(i64, i64)> = Vec::new();
         for inst in info.members.iter().copied() {
@@ -1168,7 +1251,7 @@ pub fn recompute_char_scales_at(
             let Some(buffs) = active.get(&inst) else {
                 continue;
             };
-            let split = split_dorm_buffs(buffs);
+            let split = split_dorm_buffs_with_scope_fix(buffs, dorm_scope_fix.then_some(package));
             if !split.exclude_self.is_empty() {
                 // 「自身恢复 N、但不叠加其他来源」：独占口径，忽略该干员的其他宿舍技能加成。
                 self_of.insert(inst, sum_by_group_max(&split.exclude_self));
@@ -1178,6 +1261,7 @@ pub fn recompute_char_scales_at(
             all_entries.extend(split.all);
             shared_entries.extend(split.shared);
             conditional_entries.extend(split.conditionals);
+            individual_entries.extend(split.individuals.into_iter().map(|entry| (inst, entry)));
             if !split.single.is_empty() {
                 single_entries.extend(split.single);
                 single_owners.push(inst);
@@ -1273,6 +1357,35 @@ pub fn recompute_char_scales_at(
             }
         }
         let all_bonus = all_bonus + point_extra;
+        let mut individual_bonus_of = HashMap::new();
+        for target in info.members.iter().filter(|_| !individual_entries.is_empty()) {
+            let target_name = char_ids
+                .get(target)
+                .and_then(|id| package.record("character_table", "Characters", id))
+                .and_then(|record| record.str("Name"));
+            let mut best = std::collections::BTreeMap::<&str, f64>::new();
+            for (owner, entry) in &individual_entries {
+                let applies = match &entry.target {
+                    DormIndividualTarget::EveryoneExceptOwner => owner != target,
+                    DormIndividualTarget::Named(names) => target_name
+                        .is_some_and(|name| names.iter().any(|candidate| candidate == name)),
+                };
+                if applies {
+                    let value = best.entry(entry.group.as_str()).or_insert(entry.value);
+                    *value = value.max(entry.value);
+                }
+            }
+            // 全员档已计入房间基值；同族定向档只补比基值高的部分。
+            let bonus = best
+                .into_iter()
+                .map(|(group, value)| {
+                    (value - best_by_group.get(group).copied().unwrap_or_default()).max(0.0)
+                })
+                .sum::<f64>();
+            if bonus != 0.0 {
+                individual_bonus_of.insert(*target, bonus);
+            }
+        }
         let shared_total = sum_by_group_max(&shared_entries);
         let mut single_target = None;
         let mut lowest_ap = i64::MAX;
@@ -1337,6 +1450,7 @@ pub fn recompute_char_scales_at(
             DormInfo {
                 all_bonus,
                 team_bonus_of,
+                individual_bonus_of,
                 single_bonus,
                 single_target,
                 shared_per,
@@ -1650,6 +1764,8 @@ pub fn recompute_char_scales_at(
                             }
                             if let Some(dorm) = dorm_info.get(slot_id) {
                                 points += dorm.all_bonus;
+                                points +=
+                                    dorm.individual_bonus_of.get(&inst).copied().unwrap_or(0.0);
                                 if let Some(&extra) = dorm.team_bonus_of.get(&inst) {
                                     points += extra;
                                 }
@@ -2086,6 +2202,7 @@ pub fn points_to_scale(points: f64) -> i64 {
 struct DormInfo {
     all_bonus: f64,
     team_bonus_of: HashMap<i64, f64>,
+    individual_bonus_of: HashMap<i64, f64>,
     single_bonus: f64,
     single_target: Option<i64>,
     shared_per: f64,
