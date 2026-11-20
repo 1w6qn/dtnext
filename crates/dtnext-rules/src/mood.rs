@@ -39,8 +39,8 @@
 //! - 房间心情消耗修正投影 `rooms.<type>.<slot>.buff.apCost.self`（制造/贸易/人力/发电/会客）：
 //!   值为「点/小时 × 100」的消耗减少量（`心情每小时消耗 +0.25` → `-25`，`-0.25` → `+25`），
 //!   同组取最高档后折算；换班迁移时旧房间同名条目写 0（delta 只表达路径改写），涣散后技能失效归零。
-//! - 宿舍「患难之交」（`dorm_exchangeAp`）：`assignChar` 换班后、重算档位前，满心情的进驻者
-//!   与列表中「前一位」互换 `ap`（`apply_dorm_mood_exchange`）。
+//! - 宿舍「患难之交」（`dorm_exchangeAp`）：满心情的进驻者与前一位进驻者互换 `ap`；
+//!   进驻顺序由 `room` 维护，旧 WAL 仍按座位顺序处理。
 //! - 宿舍 `dorm_recExcludeOther`（自身 +N/时、且无法获得其他来源恢复）：按独占口径只取自身点数，
 //!   不再叠加结构基础/氛围/中枢/其他宿舍技能（官方描述语义；参考实现把它当 all 处理会多算）。
 //! - 加工站房间 buff 投影（`rooms.WORKSHOP[slotId].buff`）在 `crate::workshop` 里：
@@ -3453,9 +3453,8 @@ pub fn recompute_control_projection(
     Ok(projection)
 }
 
-/// 宿舍「患难之交」（`dorm_exchangeAp`）：满心情的进驻者与「前一位」互换心情。
+/// 旧 WAL 的「患难之交」：按座位顺序互换心情。
 ///
-/// 官方语义（`app/game/modules/building/logic/chars.ts:756` `_applyDormMoodExchange`）：
 /// 从列表第 2 个位置起逐个检查，若该位置干员持有 `dorm_exchangeAp*` 技能且自身心情为满
 /// （`ap >= 8640000`，缺失按满心情处理），就与前一位（`charInstIds[i-1]`）互换 `ap`；
 /// 任一方为空位 `<= 0` 则跳过。由 `assignChar` 在换班后、重算心情档位前调用。
@@ -3480,54 +3479,52 @@ pub fn apply_dorm_mood_exchange(
     let highest_per_slot = crate::accrue::building_clock(state).is_some();
     let mut swaps = 0usize;
     for i in 1..ids.len() {
-        let inst = ids[i];
-        let prev = ids[i - 1];
-        if inst <= 0 || prev <= 0 {
-            continue;
-        }
-        // 技能归属：干员等级/精英化阶段影响门槛。
-        let key = inst.to_string();
-        let Some(char_id) = state.get_str(&["troop", "chars", key.as_str(), "charId"]) else {
-            continue;
-        };
-        let level = state
-            .get_i64(&["troop", "chars", key.as_str(), "level"])
-            .unwrap_or(1);
-        let phase = state
-            .get_i64(&["troop", "chars", key.as_str(), "evolvePhase"])
-            .unwrap_or(0);
-        // 宿舍是休息语境：涣散干员也保留技能。
-        let active = active_buffs_with_slot_selection(
-            package,
-            &char_id,
-            level,
-            phase,
-            "DORMITORY",
-            false,
-            highest_per_slot,
-        );
-        if !active
-            .iter()
-            .any(|buff| buff.buff_id.starts_with("dorm_exchangeAp"))
-        {
-            continue;
-        }
-        let ap_path: [&str; 4] = ["building", "chars", key.as_str(), "ap"];
-        let my_ap = read_building_ap(state, &key).unwrap_or(MAX_AP as f64);
-        if my_ap < MAX_AP as f64 {
-            continue;
-        }
-        let prev_key = prev.to_string();
-        let prev_path: [&str; 4] = ["building", "chars", prev_key.as_str(), "ap"];
-        let prev_ap = read_building_ap(state, &prev_key).unwrap_or(MAX_AP as f64);
-        if building_ap_fix_enabled(state) {
-            state.set_f64(&ap_path, prev_ap)?;
-            state.set_f64(&prev_path, my_ap)?;
-        } else {
-            state.set_i64(&ap_path, prev_ap as i64)?;
-            state.set_i64(&prev_path, my_ap as i64)?;
-        }
-        swaps += 1;
+        swaps += usize::from(exchange_dorm_pair(
+            state, package, ids[i], ids[i - 1], highest_per_slot,
+        )?);
     }
     Ok(swaps)
+}
+
+pub(crate) fn exchange_dorm_pair(
+    state: &mut PlayerState,
+    package: &Package,
+    inst: i64,
+    prev: i64,
+    highest_per_slot: bool,
+) -> Result<bool, RuleError> {
+    if inst <= 0 || prev <= 0 {
+        return Ok(false);
+    }
+    let key = inst.to_string();
+    let my_ap = read_building_ap(state, &key).unwrap_or(MAX_AP as f64);
+    if my_ap < MAX_AP as f64 {
+        return Ok(false);
+    }
+    let Some(char_id) = state.get_str(&["troop", "chars", &key, "charId"]) else {
+        return Ok(false);
+    };
+    let level = state.get_i64(&["troop", "chars", &key, "level"]).unwrap_or(1);
+    let phase = state.get_i64(&["troop", "chars", &key, "evolvePhase"]).unwrap_or(0);
+    let active = active_buffs_with_slot_selection(
+        package, &char_id, level, phase, "DORMITORY", false, highest_per_slot,
+    );
+    if !active
+        .iter()
+        .any(|buff| buff.buff_id.starts_with("dorm_exchangeAp"))
+    {
+        return Ok(false);
+    }
+    let prev_key = prev.to_string();
+    let prev_ap = read_building_ap(state, &prev_key).unwrap_or(MAX_AP as f64);
+    let ap_path = ["building", "chars", &key, "ap"];
+    let prev_path = ["building", "chars", &prev_key, "ap"];
+    if building_ap_fix_enabled(state) {
+        state.set_f64(&ap_path, prev_ap)?;
+        state.set_f64(&prev_path, my_ap)?;
+    } else {
+        state.set_i64(&ap_path, prev_ap as i64)?;
+        state.set_i64(&prev_path, my_ap as i64)?;
+    }
+    Ok(true)
 }

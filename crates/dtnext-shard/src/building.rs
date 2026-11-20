@@ -194,6 +194,9 @@ pub(super) fn tick_elapsed(
     let activate_timed_auto_preset = version >= crate::persist::BUILDING_ELAPSED_TIMED_AUTO_PRESET
         && package.is_some()
         && !dtnext_rules::room::timed_auto_preset_enabled(player);
+    let activate_dorm_entry_order = version >= crate::persist::BUILDING_ELAPSED_DORM_ENTRY_ORDER
+        && package.is_some()
+        && !dtnext_rules::room::dorm_entry_order_enabled(player);
     if !activate_recycle
         && !activate_clue
         && !activate_warehouse
@@ -213,6 +216,7 @@ pub(super) fn tick_elapsed(
         && !activate_dorm_skill_scopes
         && !activate_precise_ap
         && !activate_timed_auto_preset
+        && !activate_dorm_entry_order
         && clock.is_some_and(|last| last >= ts)
     {
         return Ok(false);
@@ -280,6 +284,9 @@ pub(super) fn tick_elapsed(
     }
     if activate_timed_auto_preset {
         dtnext_rules::room::enable_timed_auto_preset(player, ts)?;
+    }
+    if activate_dorm_entry_order {
+        dtnext_rules::room::enable_dorm_entry_order(player, ts)?;
     }
     if activate_dorm
         || activate_trade_init
