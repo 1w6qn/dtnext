@@ -1395,6 +1395,8 @@ pub const BUILDING_ELAPSED_CONTROL_FACTION_MOOD: u8 = 9;
 pub const BUILDING_ELAPSED_CLUE_IDLE: u8 = 10;
 /// 版本 11 在办公室联络次数满库时暂停心情消耗。
 pub const BUILDING_ELAPSED_HIRE_IDLE_MOOD: u8 = 11;
+/// 版本 12 只给符合派系人数门槛的贸易站应用对应中枢加成。
+pub const BUILDING_ELAPSED_CONTROL_TRADE_THRESHOLD: u8 = 12;
 /// /building/settleRecycleRoom（payload: {roomSlotIdList}）。
 pub const OP_SETTLE_RECYCLE_ROOM: u16 = 282;
 /// /building/boostRecycleRoom（payload: {roomSlotId,costItemList}）。

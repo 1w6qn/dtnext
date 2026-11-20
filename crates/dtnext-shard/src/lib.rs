@@ -534,6 +534,7 @@ impl ShardWorker {
             || !dtnext_rules::mood::control_faction_mood_enabled(&mut player.player)
             || !dtnext_rules::clue::elapsed_idle_enabled(&mut player.player)
             || !dtnext_rules::accrue::hire_idle_mood_enabled(&mut player.player)
+            || !dtnext_rules::mood::control_trade_threshold_enabled(&mut player.player)
         {
             let mut prepared = player.player.fork();
             let resources = &self.resources;
@@ -546,7 +547,7 @@ impl ShardWorker {
                 resources.package.as_deref(),
                 ts,
                 true,
-                persist::BUILDING_ELAPSED_HIRE_IDLE_MOOD,
+                persist::BUILDING_ELAPSED_CONTROL_TRADE_THRESHOLD,
             )
             .map_err(anyhow_to_shard)?;
             if changed {
@@ -554,7 +555,7 @@ impl ShardWorker {
                     store
                         .append_checked(
                             ts, uid, persist::OP_BUILDING_ELAPSED_RECYCLE,
-                            &[persist::BUILDING_ELAPSED_HIRE_IDLE_MOOD],
+                            &[persist::BUILDING_ELAPSED_CONTROL_TRADE_THRESHOLD],
                         )
                         .map_err(anyhow_to_shard)?;
                 }
