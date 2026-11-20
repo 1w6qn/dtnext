@@ -556,6 +556,7 @@ impl ShardWorker {
                 &mut player.player,
             )
             || !dtnext_rules::recycle::mood_cost_projection_enabled(&mut player.player)
+            || !dtnext_rules::room_speed::trade_gold_line_global_enabled(&mut player.player)
         {
             let mut prepared = player.player.fork();
             let resources = &self.resources;
@@ -568,7 +569,7 @@ impl ShardWorker {
                 resources.package.as_deref(),
                 ts,
                 true,
-                persist::BUILDING_ELAPSED_RECYCLE_MOOD_COST,
+                persist::BUILDING_ELAPSED_TRADE_GOLD_LINE_GLOBAL,
             )
             .map_err(anyhow_to_shard)?;
             if changed {
@@ -576,7 +577,7 @@ impl ShardWorker {
                     store
                         .append_checked(
                             ts, uid, persist::OP_BUILDING_ELAPSED_RECYCLE,
-                            &[persist::BUILDING_ELAPSED_RECYCLE_MOOD_COST],
+                            &[persist::BUILDING_ELAPSED_TRADE_GOLD_LINE_GLOBAL],
                         )
                         .map_err(anyhow_to_shard)?;
                 }

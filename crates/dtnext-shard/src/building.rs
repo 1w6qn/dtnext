@@ -179,6 +179,10 @@ pub(super) fn tick_elapsed(
         version >= crate::persist::BUILDING_ELAPSED_RECYCLE_MOOD_COST
             && package.is_some()
             && !dtnext_rules::recycle::mood_cost_projection_enabled(player);
+    let activate_trade_gold_line_global =
+        version >= crate::persist::BUILDING_ELAPSED_TRADE_GOLD_LINE_GLOBAL
+            && package.is_some()
+            && !dtnext_rules::room_speed::trade_gold_line_global_enabled(player);
     if !activate_recycle
         && !activate_clue
         && !activate_warehouse
@@ -207,6 +211,7 @@ pub(super) fn tick_elapsed(
         && !activate_dorm_self_count
         && !activate_workshop_dorm_threshold
         && !activate_recycle_mood_cost
+        && !activate_trade_gold_line_global
         && clock.is_some_and(|last| last >= ts)
     {
         return Ok(false);
@@ -306,6 +311,9 @@ pub(super) fn tick_elapsed(
     if activate_recycle_mood_cost {
         dtnext_rules::recycle::enable_mood_cost_projection(player, ts)?;
     }
+    if activate_trade_gold_line_global {
+        dtnext_rules::room_speed::enable_trade_gold_line_global(player, ts)?;
+    }
     if activate_dorm
         || activate_trade_init
         || activate_training
@@ -326,6 +334,7 @@ pub(super) fn tick_elapsed(
         || activate_manufacture_partner_presence
         || activate_dorm_self_count
         || activate_recycle_mood_cost
+        || activate_trade_gold_line_global
         || (activate_recycle && clock == Some(ts))
     {
         dtnext_rules::recompute_char_scales_at(player, package, ts)?;
