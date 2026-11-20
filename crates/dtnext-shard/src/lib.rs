@@ -546,6 +546,11 @@ impl ShardWorker {
             || !dtnext_rules::mood::dorm_measure_scope_enabled(&mut player.player)
             || !dtnext_rules::trading::long_order_mood_enabled(&mut player.player)
             || !dtnext_rules::room_speed::trade_partner_presence_enabled(&mut player.player)
+            || dtnext_rules::ext::ext_get_i64(
+                &mut player.player,
+                &["building", "manufacturePartnerPresence"],
+            )
+            .is_none()
         {
             let mut prepared = player.player.fork();
             let resources = &self.resources;
@@ -558,7 +563,7 @@ impl ShardWorker {
                 resources.package.as_deref(),
                 ts,
                 true,
-                persist::BUILDING_ELAPSED_TRADE_PARTNER_PRESENCE,
+                persist::BUILDING_ELAPSED_MANUFACTURE_PARTNER_PRESENCE,
             )
             .map_err(anyhow_to_shard)?;
             if changed {
@@ -566,7 +571,7 @@ impl ShardWorker {
                     store
                         .append_checked(
                             ts, uid, persist::OP_BUILDING_ELAPSED_RECYCLE,
-                            &[persist::BUILDING_ELAPSED_TRADE_PARTNER_PRESENCE],
+                            &[persist::BUILDING_ELAPSED_MANUFACTURE_PARTNER_PRESENCE],
                         )
                         .map_err(anyhow_to_shard)?;
                 }
