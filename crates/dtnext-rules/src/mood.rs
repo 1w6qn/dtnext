@@ -107,6 +107,7 @@ const CHARS_CONTAINER: &str = "Chars";
 const BUFFS_CONTAINER: &str = "Buffs";
 const DORM_SCOPE_FIX: &[&str] = &["building", "dormSkillScopeFixAt"];
 const DORM_MEASURE_SCOPE: &[&str] = &["building", "dormMeasureScopeAt"];
+const DORM_SELF_COUNT_FIX: &[&str] = &["building", "dormSelfCountFixAt"];
 
 /// 重算结果。
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
@@ -191,6 +192,8 @@ pub struct DormBuffSplit {
     pub exclude_self: Vec<DormBuffEntry>,
     /// 条件/计数型宿舍技能（「每名 X 干员」「每有 N 名心情未满」「心情低于 N」…）。
     pub conditionals: Vec<DormConditional>,
+    /// `dorm_rec_oneself2` 的第二段：按同宿舍其他干员数量追加给持有者自身。
+    self_per_other: Vec<DormBuffEntry>,
     individuals: Vec<DormIndividualEntry>,
 }
 
@@ -403,13 +406,14 @@ fn count_entities(
 /// - 资源点行（含 `<$cc.bd_…>` 但没有「恢复」语义，如 `dorm_bd_num`）不是恢复技能；
 /// - `dorm_rec_single&oneself` 双数值：首个 = 单体目标、次个 = 自身。
 pub fn split_dorm_buffs(buffs: &[ActiveBuff]) -> DormBuffSplit {
-    split_dorm_buffs_with_scope_fix(buffs, None, false)
+    split_dorm_buffs_with_scope_fix(buffs, None, false, false)
 }
 
 fn split_dorm_buffs_with_scope_fix(
     buffs: &[ActiveBuff],
     scope_package: Option<&Package>,
     dorm_measure_scope: bool,
+    dorm_self_count_fix: bool,
 ) -> DormBuffSplit {
     let mut out = DormBuffSplit::default();
     for buff in buffs {
@@ -479,6 +483,20 @@ fn split_dorm_buffs_with_scope_fix(
                 group,
                 value: values.get(1).copied().unwrap_or(0.0),
             });
+            continue;
+        }
+        if dorm_self_count_fix
+            && group == "dorm_rec_oneself2"
+            && desc.contains("其他干员")
+        {
+            let values = parse_vup_values(desc);
+            out.self_only.push(DormBuffEntry {
+                group: group.clone(),
+                value: values.first().copied().unwrap_or(0.0),
+            });
+            if let Some(value) = values.get(1).copied() {
+                out.self_per_other.push(DormBuffEntry { group, value });
+            }
             continue;
         }
         // 车尔尼的恢复使用普通单体目标锁；「小节」仍由资源点模块产出。
@@ -701,6 +719,15 @@ pub fn dorm_measure_scope_enabled(state: &mut PlayerState) -> bool {
 
 pub fn enable_dorm_measure_scope(state: &mut PlayerState, now: i64) -> Result<(), RuleError> {
     crate::ext::ext_set_i64(state, DORM_MEASURE_SCOPE, now)?;
+    Ok(())
+}
+
+pub fn dorm_self_count_fix_enabled(state: &mut PlayerState) -> bool {
+    crate::ext::ext_get_i64(state, DORM_SELF_COUNT_FIX).is_some()
+}
+
+pub fn enable_dorm_self_count_fix(state: &mut PlayerState, now: i64) -> Result<(), RuleError> {
+    crate::ext::ext_set_i64(state, DORM_SELF_COUNT_FIX, now)?;
     Ok(())
 }
 
@@ -1285,6 +1312,7 @@ fn recompute_char_scales_inner(
     let dorm_lock = crate::ext::ext_get_i64(state, DORM_LOCK_ENABLED).is_some_and(|at| now >= at);
     let dorm_scope_fix = crate::ext::ext_get_i64(state, DORM_SCOPE_FIX).is_some_and(|at| now >= at);
     let dorm_measure_scope = crate::ext::ext_get_i64(state, DORM_MEASURE_SCOPE).is_some_and(|at| now >= at);
+    let dorm_self_count_fix = crate::ext::ext_get_i64(state, DORM_SELF_COUNT_FIX).is_some_and(|at| now >= at);
 
     let mut dorm_info: HashMap<String, DormInfo> = HashMap::new();
     for (slot_id, info) in slots.iter() {
@@ -1313,6 +1341,7 @@ fn recompute_char_scales_inner(
                 buffs,
                 dorm_scope_fix.then_some(package),
                 dorm_measure_scope,
+                dorm_self_count_fix,
             );
             if !split.exclude_self.is_empty() {
                 // 「自身恢复 N、但不叠加其他来源」：独占口径，忽略该干员的其他宿舍技能加成。
@@ -1347,7 +1376,13 @@ fn recompute_char_scales_inner(
                     }
                 }
             }
-            let self_sum = sum_by_group_max(&split.self_only);
+            let self_sum = sum_by_group_max(&split.self_only)
+                + if dorm_self_count_fix {
+                    sum_by_group_max(&split.self_per_other)
+                        * info.members.len().saturating_sub(1) as f64
+                } else {
+                    0.0
+                };
             if self_sum != 0.0 {
                 self_of.insert(inst, self_sum);
             }
