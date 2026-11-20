@@ -353,12 +353,14 @@ impl PlayerWorker {
     /// 模块 #2：/building/buyLabor —— 费用不足/手数非法时按参考实现返回空 delta（200）。
     pub(crate) fn buy_labor_response(
         &mut self,
+        now: i64,
         buy_count: Option<i64>,
         cost_ap: Option<i64>,
-        package: Option<&Package>,
     ) -> ShardResult {
-        let outcome = dtnext_rules::buy_labor(&mut self.player, package, buy_count, cost_ap)
-            .map_err(ShardError::from)?;
+        let outcome = dtnext_rules::labor::buy_labor_at(
+            &mut self.player, self.package.as_deref(), now, buy_count, cost_ap,
+        )
+        .map_err(ShardError::from)?;
         tracing::info!(
             applied = outcome.applied,
             reject = ?outcome.reject,

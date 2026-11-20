@@ -4,7 +4,7 @@
 //! - 控制中枢等级 >= building_data.ApToLaborUnlockLevel（官方 4）时用理智兑换：
 //!   \`buyCount = costAp × ApToLaborRatio\`（官方 2，即 1 理智 = 2 架），反算 \`apCost = ceil(buyCount / ratio)\`；
 //! - 中枢未达解锁等级（或 ratio <= 0）时走旧口径：1 源石（androidDiamond）= 10 架；
-//! - \`building.status.labor.value\` 封顶 \`maxValue\`：溢出的无人机被丢弃、费用照扣（与参考实现一致）。
+//! - 新版请求先结算自然充能，兑换超过库存上限时不扣费；旧 WAL 保留溢出丢弃的逻辑。
 //!
 //! 与参考实现一致的「无变化」口径：手数非正、余额不足、缺 labor 对象都**不写状态**（空 delta），
 //! 不返回业务错误码（参考实现是 \`return;\` 直接返回）。
@@ -28,6 +28,8 @@ pub enum BuyLaborReject {
     InvalidCount,
     /// 理智（或源石）不足。
     NotEnoughResource,
+    /// 结算自然充能后，兑换量超过剩余容量。
+    Capacity,
     /// 存档里没有 \`building.status.labor\`（fail-closed）。
     NoLabor,
 }
@@ -109,6 +111,32 @@ pub fn buy_labor(
     buy_count: Option<i64>,
     cost_ap: Option<i64>,
 ) -> Result<BuyLaborOutcome, RuleError> {
+    buy_labor_inner(state, package, buy_count, cost_ap, false)
+}
+
+pub fn buy_labor_at(
+    state: &mut PlayerState,
+    package: Option<&Package>,
+    now: i64,
+    buy_count: Option<i64>,
+    cost_ap: Option<i64>,
+) -> Result<BuyLaborOutcome, RuleError> {
+    crate::construction::apply_timed_change(
+        state,
+        package,
+        now,
+        |candidate| buy_labor_inner(candidate, package, buy_count, cost_ap, true),
+        |outcome| outcome.applied,
+    )
+}
+
+fn buy_labor_inner(
+    state: &mut PlayerState,
+    package: Option<&Package>,
+    buy_count: Option<i64>,
+    cost_ap: Option<i64>,
+    strict_capacity: bool,
+) -> Result<BuyLaborOutcome, RuleError> {
     let constants = load_constants(package);
     let Some(value) = state.get(&["building", "status", "labor"]) else {
         return Ok(BuyLaborOutcome {
@@ -139,8 +167,17 @@ pub fn buy_labor(
         });
     };
 
-    if control_level(state) >= constants.unlock_level && constants.ratio > 0 {
-        let ap_cost = (count + constants.ratio - 1) / constants.ratio;
+    let with_ap = control_level(state) >= constants.unlock_level && constants.ratio > 0;
+    let units = if with_ap { count } else { count.saturating_mul(DIAMOND_TO_LABOR) };
+    if strict_capacity && units > max_value.saturating_sub(current) {
+        return Ok(BuyLaborOutcome {
+            reject: Some(BuyLaborReject::Capacity),
+            labor_value: current,
+            ..BuyLaborOutcome::default()
+        });
+    }
+    if with_ap {
+        let ap_cost = (count - 1) / constants.ratio + 1;
         let ap = state.get_i64(&["status", "ap"]).unwrap_or(0);
         if ap < ap_cost {
             return Ok(BuyLaborOutcome {
@@ -174,7 +211,7 @@ pub fn buy_labor(
     }
     state.set_i64(&["status", "androidDiamond"], diamonds - count)?;
     let next = current
-        .saturating_add(count.saturating_mul(DIAMOND_TO_LABOR))
+        .saturating_add(units)
         .min(max_value);
     if next != current {
         state.set_i64(&["building", "status", "labor", "value"], next)?;
