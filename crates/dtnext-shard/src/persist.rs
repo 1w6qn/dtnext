@@ -1389,6 +1389,8 @@ pub const BUILDING_ELAPSED_TRAIN_ASSIST: u8 = 6;
 pub const BUILDING_ELAPSED_TRAIN_WISDOM: u8 = 7;
 /// 版本 8 扩展「公事公办」覆盖的中枢回复技能。
 pub const BUILDING_ELAPSED_CONTROL_EXPANSION: u8 = 8;
+/// 版本 9 分开计算「坚毅随和」的全员与同派系回复。
+pub const BUILDING_ELAPSED_CONTROL_FACTION_MOOD: u8 = 9;
 /// /building/settleRecycleRoom（payload: {roomSlotIdList}）。
 pub const OP_SETTLE_RECYCLE_ROOM: u16 = 282;
 /// /building/boostRecycleRoom（payload: {roomSlotId,costItemList}）。

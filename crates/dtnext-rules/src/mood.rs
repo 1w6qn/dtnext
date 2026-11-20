@@ -1406,6 +1406,7 @@ pub fn recompute_char_scales_at(
                     &resource_pool,
                     highest_per_slot,
                     control_expansion_enabled(state),
+                    control_faction_mood_enabled(state),
                 ),
             )
         });
@@ -2280,6 +2281,7 @@ const MOWANG_CHARS: [&str; 2] = ["char_002_amiya", "char_1001_amiya2"];
 /// 控制中枢心情类 buff 前缀（`_double`/`_reset` 另有特判，不在此族）。
 const CONTROL_MOOD_COST_PREFIX: &str = "control_mp_cost";
 const CONTROL_EXPANSION: &[&str] = &["building", "controlMoodExpansionSince"];
+const CONTROL_FACTION_MOOD: &[&str] = &["building", "controlFactionMoodSince"];
 
 pub fn control_expansion_enabled(state: &mut PlayerState) -> bool {
     crate::ext::ext_get_i64(state, CONTROL_EXPANSION).is_some()
@@ -2287,6 +2289,15 @@ pub fn control_expansion_enabled(state: &mut PlayerState) -> bool {
 
 pub fn enable_control_expansion(state: &mut PlayerState, now: i64) -> Result<(), RuleError> {
     crate::ext::ext_set_i64(state, CONTROL_EXPANSION, now)?;
+    Ok(())
+}
+
+pub fn control_faction_mood_enabled(state: &mut PlayerState) -> bool {
+    crate::ext::ext_get_i64(state, CONTROL_FACTION_MOOD).is_some()
+}
+
+pub fn enable_control_faction_mood(state: &mut PlayerState, now: i64) -> Result<(), RuleError> {
+    crate::ext::ext_set_i64(state, CONTROL_FACTION_MOOD, now)?;
     Ok(())
 }
 
@@ -2703,11 +2714,13 @@ fn control_projection_from_active(
     pool: &HashMap<String, i64>,
     elapsed: bool,
     expand_control_skills: bool,
+    faction_recovery: bool,
 ) -> ControlProjection {
     let has_mowang = members
         .iter()
         .any(|(_, char_id)| MOWANG_CHARS.contains(&char_id.as_str()));
     let mut holder_totals: Vec<f64> = Vec::new();
+    let mut faction_bonus: HashMap<i64, f64> = HashMap::new();
     let mut other_facility = 0.0_f64;
     let mut partial_facility = 0.0_f64;
     let mut lonely = false;
@@ -2760,7 +2773,19 @@ fn control_projection_from_active(
                     }
                 }
                 let mut value = base;
-                if desc.contains("每个") {
+                if faction_recovery && buff_group_key(id) == "control_mp_cost&faction2" {
+                    let eligible: Vec<_> = members
+                        .iter()
+                        .filter(|(_, char_id)| matches_described_faction(package, char_id, desc))
+                        .map(|(inst, _)| *inst)
+                        .collect();
+                    let count = eligible.len() as f64;
+                    // 2.7.91 文案的 0.2 实为同派系追加量；全员量经 PRTS《吽》r446454 校注为 0.05。
+                    value = 0.05 * count;
+                    for member in eligible {
+                        *faction_bonus.entry(member).or_default() += base * count;
+                    }
+                } else if desc.contains("每个") {
                     if let Some((kind, term)) = parse_faction_term(desc) {
                         let count = members
                             .iter()
@@ -2914,7 +2939,10 @@ fn control_projection_from_active(
         global_ap_cost: points_to_scale(global_points),
         per_inst_ap_cost: members
             .iter()
-            .map(|(inst, _)| (*inst, points_to_scale(stacked_points)))
+            .map(|(inst, _)| {
+                let personal = faction_bonus.get(inst).copied().unwrap_or(0.0);
+                (*inst, points_to_scale(stacked_points + personal))
+            })
             .collect(),
         room_ap_costs,
         dorm_recover: points_to_scale(dorm_global),
@@ -3265,6 +3293,7 @@ pub fn recompute_control_projection(
         &resource_pool,
         highest_per_slot,
         control_expansion_enabled(state),
+        control_faction_mood_enabled(state),
     );
     write_control_projection(state, slot_id.as_str(), &projection)?;
     Ok(projection)
