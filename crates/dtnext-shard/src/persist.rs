@@ -1407,6 +1407,8 @@ pub const BUILDING_ELAPSED_RECYCLE_COMPLETION: u8 = 15;
 pub const BUILDING_ELAPSED_DORM_SKILL_SCOPES: u8 = 16;
 /// 版本 17 使用结算后的实际心情，包括浮点值。
 pub const BUILDING_ELAPSED_PRECISE_AP: u8 = 17;
+/// 版本 18 按请求时刻的心情排行自动换班预设。
+pub const BUILDING_ELAPSED_TIMED_AUTO_PRESET: u8 = 18;
 /// /building/settleRecycleRoom（payload: {roomSlotIdList}）。
 pub const OP_SETTLE_RECYCLE_ROOM: u16 = 282;
 /// /building/boostRecycleRoom（payload: {roomSlotId,costItemList}）。

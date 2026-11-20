@@ -540,6 +540,7 @@ impl ShardWorker {
             || !dtnext_rules::recycle::completion_fix_enabled(&mut player.player)
             || !dtnext_rules::mood::dorm_skill_scope_fix_enabled(&mut player.player)
             || !dtnext_rules::mood::building_ap_fix_enabled(&mut player.player)
+            || !dtnext_rules::room::timed_auto_preset_enabled(&mut player.player)
         {
             let mut prepared = player.player.fork();
             let resources = &self.resources;
@@ -552,7 +553,7 @@ impl ShardWorker {
                 resources.package.as_deref(),
                 ts,
                 true,
-                persist::BUILDING_ELAPSED_PRECISE_AP,
+                persist::BUILDING_ELAPSED_TIMED_AUTO_PRESET,
             )
             .map_err(anyhow_to_shard)?;
             if changed {
@@ -560,7 +561,7 @@ impl ShardWorker {
                     store
                         .append_checked(
                             ts, uid, persist::OP_BUILDING_ELAPSED_RECYCLE,
-                            &[persist::BUILDING_ELAPSED_PRECISE_AP],
+                            &[persist::BUILDING_ELAPSED_TIMED_AUTO_PRESET],
                         )
                         .map_err(anyhow_to_shard)?;
                 }
