@@ -48,7 +48,12 @@ pub(super) fn next_hire_full(
         else {
             continue;
         };
-        let work = (contact.cap - contact.stock - 1)
+        let until_full = if crate::clue::tendency::records_contacts(state, &slot) {
+            0
+        } else {
+            contact.cap - contact.stock - 1
+        };
+        let work = until_full
             .saturating_mul(CONTACT_POINTS)
             .saturating_add(contact.remaining);
         let last = state
@@ -153,6 +158,7 @@ pub(crate) fn advance_hire(
         };
         if stock != contact.stock {
             state.set_i64(&["building", "rooms", ROOM, &slot, "refreshCount"], stock)?;
+            crate::clue::tendency::record_contacts(state, package, &slot, stock - contact.stock)?;
         }
         state.set_i64(
             &["building", "rooms", ROOM, &slot, "processPoint"],

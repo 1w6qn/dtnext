@@ -14,8 +14,7 @@
 //! - 红点：pushFlags.hasClues = 存在 inUse=0 的线索。
 //!
 //! 与参考实现的已知差异：
-//! - 派系抽取用「均匀权重 + (uid, now, 库存) 派生的确定性伪随机」（参考实现按在岗干员技能加权、
-//!   用全局随机数）；WAL 重放凭 now 与库存复现同一张线索，delta 逐字一致。
+//! - 定时线索在新版时钟启用技能倾向，旧记录和每日线索仍使用均匀权重；随机来源可重放。
 //! - 历史 send_clue/send_clue_auto 保留自环语义供旧 WAL 重放；跨玩家发送使用独立的
 //!   prepare_clue_gift/accept_clue_gift，投递与跨玩家提交由外层协调。
 //! - getMeetingroomReward 按参考实现一次性发放 socialReward{daily+search} 并清零。
@@ -30,6 +29,9 @@ use crate::ext::{ext_get, ext_get_i64, ext_remove, ext_set, ext_set_i64};
 use crate::mood::{active_buffs_with_slot_selection, MAX_AP, MOOD_AP_PER_POINT};
 use crate::workshop_synth::load_char_names;
 use crate::RuleError;
+
+pub(crate) mod tendency;
+pub use tendency::{enable as enable_tendency, enabled as tendency_enabled};
 
 /// clue_data 表名与根记录类名。
 pub const CLUE_TABLE: &str = "clue_data";
@@ -945,7 +947,7 @@ impl GuaranteeAccrual {
             .filter(|pending| pending.held == already_held)?;
         if full {
             pending.held = true;
-            None
+            Some(pending.faction.as_str())
         } else {
             let faction = pending.faction.as_str();
             self.pending = None;
@@ -1083,6 +1085,7 @@ pub fn accrue_meeting(
     };
     let threshold = CLUE_BASE_SECONDS.saturating_mul(gathering_speed(package));
     let enabled_at = ext_get_i64(state, GUARANTEE_ENABLED_AT).filter(|&at| at < now);
+    let use_tendency = tendency_enabled(state);
     let earliest_work = ext_get_i64(state, ELAPSED_IDLE).map(|since| {
         crate::accrue::building_clock(state).unwrap_or(since).max(since)
     });
@@ -1136,17 +1139,25 @@ pub fn accrue_meeting(
         let mut remaining = threshold.saturating_sub(initial);
         while process >= threshold {
             let full = own.len() as i64 >= constants.inventory_limit;
+            let completed_at = if held || rate <= 0 {
+                now
+            } else {
+                last.saturating_add(completion_delay(remaining, rate)).min(now)
+            };
             let faction = guarantee.as_mut().and_then(|guarantee| {
                 // 与 elapsed 的完成边界共用业务秒向上取整，不能用整个 tick 的 AP 给较早的产物。
-                let completed_at = if held || rate <= 0 {
-                    now
-                } else {
-                    last.saturating_add(completion_delay(remaining, rate))
-                        .min(now)
-                };
                 guarantee.accrue_to(completed_at);
                 guarantee.finish_clue(held, full)
             });
+            let salt = 1 + own.len() as u64;
+            let weighted = if use_tendency {
+                tendency::complete(
+                    state, package, constants, &slot_id, &room,
+                    (completed_at, salt), faction, (held, full),
+                )?
+            } else {
+                None
+            };
             if full {
                 // 满库滞留：第 11 份完成后停工，进度停在阈值（腾出空位后自动入库）。
                 process = threshold;
@@ -1154,8 +1165,7 @@ pub fn accrue_meeting(
             }
             process -= threshold;
             remaining = remaining.saturating_add(threshold);
-            let salt = 1 + (own.len() as u64);
-            let (clue, _) = make_clue(state, constants, now, salt, faction)?;
+            let (clue, _) = make_clue(state, constants, now, salt, weighted.as_deref().or(faction))?;
             own.push(clue);
             produced += 1;
         }

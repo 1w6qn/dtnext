@@ -1953,6 +1953,7 @@ pub fn recompute_char_scales_at(
 
     // 资源点房间投影（官方线格式把技能产出落在持有者所在房间的 buff.point）。
     crate::resource_points::write_from_active(state, &room_slots, &active, Some(package))?;
+    crate::clue::tendency::reconcile(state, &room_slots, &active, now)?;
 
     Ok(MoodOutcome {
         changed,
