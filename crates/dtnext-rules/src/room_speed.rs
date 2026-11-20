@@ -70,6 +70,7 @@ use crate::RuleError;
 const TRADE_PARTNER_PRESENCE: &[&str] = &["building", "tradePartnerPresence"];
 const TRADE_GOLD_LINE_GLOBAL: &[&str] = &["building", "tradeGoldLineGlobalAt"];
 const MULTI_RESOURCE_SPEED: &[&str] = &["building", "multiResourceSpeedSince"];
+const MANUFACTURE_TRADE_GOLD_SCOPE: &[&str] = &["building", "manufactureTradeGoldScopeSince"];
 
 pub fn multi_resource_speed_enabled(state: &mut PlayerState) -> bool {
     crate::ext::ext_get_i64(state, MULTI_RESOURCE_SPEED).is_some()
@@ -78,6 +79,20 @@ pub fn multi_resource_speed_enabled(state: &mut PlayerState) -> bool {
 pub fn enable_multi_resource_speed(state: &mut PlayerState, now: i64) -> Result<(), RuleError> {
     if !multi_resource_speed_enabled(state) {
         crate::ext::ext_set_i64(state, MULTI_RESOURCE_SPEED, now)?;
+    }
+    Ok(())
+}
+
+pub fn manufacture_trade_gold_scope_enabled(state: &mut PlayerState) -> bool {
+    crate::ext::ext_get_i64(state, MANUFACTURE_TRADE_GOLD_SCOPE).is_some()
+}
+
+pub fn enable_manufacture_trade_gold_scope(
+    state: &mut PlayerState,
+    now: i64,
+) -> Result<(), RuleError> {
+    if !manufacture_trade_gold_scope_enabled(state) {
+        crate::ext::ext_set_i64(state, MANUFACTURE_TRADE_GOLD_SCOPE, now)?;
     }
     Ok(())
 }
@@ -498,6 +513,7 @@ struct RoomMemberContext<'a> {
     package: &'a Package,
     elapsed: bool,
     multi_resource_speed: bool,
+    manufacture_trade_gold_scope: bool,
     trade_partner_presence: bool,
     manufacture_partner_presence: bool,
     meeting_level_sum: i64,
@@ -1865,6 +1881,12 @@ fn member_speed_contributions(
         let facility = facility_family(&buff.buff_id);
         let group = buff_group_key(&buff.buff_id);
         let desc = buff.description.as_str();
+        let outside_gold_formula = group == "manu_prod_spd&trade"
+            && context.is_some_and(|context| {
+                context.elapsed
+                    && context.manufacture_trade_gold_scope
+                    && context.formula_type != Some("M_GOLD")
+            });
         let elapsed_value = match (context.filter(|context| context.elapsed), group) {
             (Some(context), group) if group.starts_with("train_spd") => {
                 // 此路径驱动实际进度，未知或空目标不能保留上一轮的技能速度。
@@ -1978,7 +2000,14 @@ fn member_speed_contributions(
                 0.0,
             )
         } else if facility {
-            (facility_count_value(&buff.description, counts)?, 0.0)
+            (
+                if outside_gold_formula {
+                    0.0
+                } else {
+                    facility_count_value(&buff.description, counts)?
+                },
+                0.0,
+            )
         } else if let Some(value) = ramp_speed_value(&buff.description, warmup_sec) {
             (value, value)
         } else if let Some(value) = conditional_speed_value(&buff.description, context) {
@@ -2217,6 +2246,7 @@ pub(crate) fn write_from_active(
     // 首次 elapsed WAL 写入游标前仍须按旧规则投影，历史记录重放不变。
     let elapsed = crate::accrue::building_clock(state).is_some();
     let trade_partner_presence = trade_partner_presence_enabled(state);
+    let manufacture_trade_gold_scope = manufacture_trade_gold_scope_enabled(state);
     let manufacture_partner_presence =
         crate::ext::ext_get_i64(state, &["building", "manufacturePartnerPresence"]).is_some();
     let power_links = package
@@ -2423,6 +2453,7 @@ pub(crate) fn write_from_active(
                 package,
                 elapsed,
                 multi_resource_speed: multi_resource_speed_enabled(state),
+                manufacture_trade_gold_scope,
                 trade_partner_presence,
                 manufacture_partner_presence,
                 meeting_level_sum,
