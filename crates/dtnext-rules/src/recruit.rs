@@ -963,7 +963,9 @@ pub fn refresh_normal_tags_at(
         crate::accrue::accrue_building_outputs_to(state, Some(package), now)?;
     }
     let outcome = refresh_normal_tags_impl(state, package, slot_id, tags, stock, false)?;
-    if clock.is_some() {
+    if clock.is_some() && outcome.stock.is_some() && crate::accrue::hire_idle_mood_enabled(state) {
+        crate::recompute_char_scales_at(state, Some(package), now)?;
+    } else if clock.is_some() {
         crate::accrue::refresh_hire_timeline(state, package, now)?;
     }
     Ok(outcome)

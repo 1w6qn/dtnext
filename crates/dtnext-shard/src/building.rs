@@ -170,6 +170,9 @@ pub(super) fn tick_elapsed(
     let activate_clue_idle = version >= crate::persist::BUILDING_ELAPSED_CLUE_IDLE
         && package.is_some()
         && !dtnext_rules::clue::elapsed_idle_enabled(player);
+    let activate_hire_idle = version >= crate::persist::BUILDING_ELAPSED_HIRE_IDLE_MOOD
+        && package.is_some()
+        && !dtnext_rules::accrue::hire_idle_mood_enabled(player);
     if !activate_recycle
         && !activate_clue
         && !activate_warehouse
@@ -181,6 +184,7 @@ pub(super) fn tick_elapsed(
         && !activate_control_expansion
         && !activate_control_faction
         && !activate_clue_idle
+        && !activate_hire_idle
         && clock.is_some_and(|last| last >= ts)
     {
         return Ok(false);
@@ -225,12 +229,16 @@ pub(super) fn tick_elapsed(
     if activate_clue_idle {
         dtnext_rules::clue::enable_elapsed_idle(player, ts)?;
     }
+    if activate_hire_idle {
+        dtnext_rules::accrue::enable_hire_idle_mood(player, ts)?;
+    }
     if activate_dorm
         || activate_trade_init
         || activate_training
         || activate_wisdom
         || activate_control_expansion
         || activate_control_faction
+        || activate_hire_idle
         || (activate_recycle && clock == Some(ts))
     {
         dtnext_rules::recompute_char_scales_at(player, package, ts)?;
