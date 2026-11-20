@@ -69,6 +69,18 @@ use crate::RuleError;
 
 const TRADE_PARTNER_PRESENCE: &[&str] = &["building", "tradePartnerPresence"];
 const TRADE_GOLD_LINE_GLOBAL: &[&str] = &["building", "tradeGoldLineGlobalAt"];
+const MULTI_RESOURCE_SPEED: &[&str] = &["building", "multiResourceSpeedSince"];
+
+pub fn multi_resource_speed_enabled(state: &mut PlayerState) -> bool {
+    crate::ext::ext_get_i64(state, MULTI_RESOURCE_SPEED).is_some()
+}
+
+pub fn enable_multi_resource_speed(state: &mut PlayerState, now: i64) -> Result<(), RuleError> {
+    if !multi_resource_speed_enabled(state) {
+        crate::ext::ext_set_i64(state, MULTI_RESOURCE_SPEED, now)?;
+    }
+    Ok(())
+}
 
 /// Content-package line providers share across trade stations from payload version 28;
 /// the source station does not consume its own generated lines.
@@ -173,13 +185,16 @@ fn count_based(description: &str) -> bool {
         .any(|needle| description.contains(needle))
 }
 
-/// 资源点消费：`每 N 点/个/瓶 <$cc.bd_x> … +M%` → `floor(池 / N) × M%`。
+/// 资源点消费：汇总描述中的固定百分比与每个 `每 N 点/个/瓶 <$cc.bd_x> … +M%` 子句。
 ///
 /// 与参考实现 `resource-points.ts#resourcePointScaledBonus` 同口径：步长可写成 `<@cc.vup>N</>` 或裸数字，
-/// 单位（点/个/瓶/层）可省略，百分比取标签之后 40 个字符内的第一个 `%` 数值。
-fn resource_scaled_bonus(description: &str, pool: &HashMap<String, i64>) -> Option<f64> {
-    let start = description.find("每")?;
-    let mut rest = &description[start + "每".len()..];
+/// 单位（点/个/瓶/层）可省略，百分比取资源标签后的当前子句。一个技能允许多个独立资源池条件。
+fn resource_scaled_bonus_legacy(
+    description: &str,
+    pool: &HashMap<String, i64>,
+) -> Option<f64> {
+    let start = description.find('每')?;
+    let mut rest = &description[start + '每'.len_utf8()..];
     rest = rest.strip_prefix("有").unwrap_or(rest);
     rest = rest.trim_start();
     let (step, after_step) = if let Some(after) = rest.strip_prefix("<@cc.vup>") {
@@ -201,15 +216,62 @@ fn resource_scaled_bonus(description: &str, pool: &HashMap<String, i64>) -> Opti
     }
     let tag_pos = after_step.find("<$cc.bd_")?;
     let tag_start = tag_pos + "<$cc.".len();
-    let tag_close = after_step[tag_start..].find(">")? + tag_start;
+    let tag_close = after_step[tag_start..].find('>')? + tag_start;
     let tag = &after_step[tag_start..tag_close];
     let tail: String = after_step[tag_close..].chars().take(40).collect();
     let percent = parse_percent_values(&tail).into_iter().next()?;
     let points = pool.get(tag).copied().unwrap_or(0).max(0) as f64;
-    if points <= 0.0 {
-        return Some(0.0);
-    }
     Some((points / step).floor() * percent)
+}
+
+fn resource_scaled_bonus_all(description: &str, pool: &HashMap<String, i64>) -> Option<f64> {
+    let clauses: Vec<_> = description.match_indices('每').map(|(index, _)| index).collect();
+    let first = *clauses.first()?;
+    let mut bonus = percent_before(description, first);
+    let mut matched = false;
+    for (index, start) in clauses.iter().copied().enumerate() {
+        let end = clauses.get(index + 1).copied().unwrap_or(description.len());
+        let clause = &description[start..end];
+        let rest = clause.strip_prefix('每')?.strip_prefix("有").unwrap_or(
+            clause.strip_prefix('每')?,
+        );
+        let rest = rest.trim_start();
+        let (step, after_step) = if let Some(after) = rest.strip_prefix("<@cc.vup>") {
+            let close = after.find("</>")?;
+            (after[..close].trim().parse::<f64>().ok()?, &after[close + "</>".len()..])
+        } else {
+            let digits: String = rest
+                .chars()
+                .take_while(|ch| ch.is_ascii_digit() || *ch == '.')
+                .collect();
+            if digits.is_empty() {
+                continue;
+            }
+            (digits.parse::<f64>().ok()?, &rest[digits.len()..])
+        };
+        if step <= 0.0 {
+            continue;
+        }
+        let Some(tag_pos) = after_step.find("<$cc.bd_") else {
+            continue;
+        };
+        let tag_start = tag_pos + "<$cc.".len();
+        let Some(tag_end) = after_step[tag_start..].find('>') else {
+            continue;
+        };
+        let tag_close = tag_start + tag_end;
+        let tag = &after_step[tag_start..tag_close];
+        let Some(percent) = parse_percent_values(&after_step[tag_close + 1..])
+            .into_iter()
+            .next()
+        else {
+            continue;
+        };
+        matched = true;
+        let points = pool.get(tag).copied().unwrap_or(0).max(0) as f64;
+        bonus += (points / step).floor() * percent;
+    }
+    matched.then_some(bonus)
 }
 
 /// 计数型技能的取值：返回 `None` 表示本族无法求值（整间跳过）。
@@ -219,6 +281,7 @@ fn count_scaled_value(
     dorm_level_total: i64,
     gold_lines: Option<i64>,
     extra_recruit_slots: i64,
+    multi_resource_speed: bool,
 ) -> Option<f64> {
     if description.contains("每间宿舍每级") {
         let percent = parse_percent_values(description).into_iter().next()?;
@@ -240,7 +303,11 @@ fn count_scaled_value(
             .next()?;
         return Some(per * extra_recruit_slots.max(0) as f64);
     }
-    resource_scaled_bonus(description, pool)
+    if multi_resource_speed {
+        resource_scaled_bonus_all(description, pool)
+    } else {
+        resource_scaled_bonus_legacy(description, pool)
+    }
 }
 
 /// 从 `building.roomSlots` 读 (槽位, 房间类型, 等级, 在岗实例) 列表。
@@ -430,6 +497,7 @@ struct RoomMemberContext<'a> {
     slots: &'a [(String, String, i64, Vec<i64>)],
     package: &'a Package,
     elapsed: bool,
+    multi_resource_speed: bool,
     trade_partner_presence: bool,
     manufacture_partner_presence: bool,
     meeting_level_sum: i64,
@@ -625,7 +693,10 @@ fn training_speed_value(
             return training_base_roster_value(description, context);
         }
         "train_spd_bd" => {
-            return resource_scaled_bonus(&description[description.find("每<@cc.vup>")?..], pool)
+            return resource_scaled_bonus_legacy(
+                &description[description.find("每<@cc.vup>")?..],
+                pool,
+            )
         }
         "train_spd"
         | "train_spd&profession"
@@ -1928,6 +1999,7 @@ fn member_speed_contributions(
                     dorm_levels,
                     room_gold,
                     extra_recruit_slots,
+                    context.is_some_and(|context| context.multi_resource_speed),
                 )?,
                 0.0,
             )
@@ -2350,6 +2422,7 @@ pub(crate) fn write_from_active(
                 slots,
                 package,
                 elapsed,
+                multi_resource_speed: multi_resource_speed_enabled(state),
                 trade_partner_presence,
                 manufacture_partner_presence,
                 meeting_level_sum,

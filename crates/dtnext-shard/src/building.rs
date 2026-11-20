@@ -183,6 +183,10 @@ pub(super) fn tick_elapsed(
         version >= crate::persist::BUILDING_ELAPSED_TRADE_GOLD_LINE_GLOBAL
             && package.is_some()
             && !dtnext_rules::room_speed::trade_gold_line_global_enabled(player);
+    let activate_multi_resource_speed =
+        version >= crate::persist::BUILDING_ELAPSED_MULTI_RESOURCE_SPEED
+            && package.is_some()
+            && !dtnext_rules::room_speed::multi_resource_speed_enabled(player);
     if !activate_recycle
         && !activate_clue
         && !activate_warehouse
@@ -212,6 +216,7 @@ pub(super) fn tick_elapsed(
         && !activate_workshop_dorm_threshold
         && !activate_recycle_mood_cost
         && !activate_trade_gold_line_global
+        && !activate_multi_resource_speed
         && clock.is_some_and(|last| last >= ts)
     {
         return Ok(false);
@@ -314,6 +319,9 @@ pub(super) fn tick_elapsed(
     if activate_trade_gold_line_global {
         dtnext_rules::room_speed::enable_trade_gold_line_global(player, ts)?;
     }
+    if activate_multi_resource_speed {
+        dtnext_rules::room_speed::enable_multi_resource_speed(player, ts)?;
+    }
     if activate_dorm
         || activate_trade_init
         || activate_training
@@ -335,6 +343,7 @@ pub(super) fn tick_elapsed(
         || activate_dorm_self_count
         || activate_recycle_mood_cost
         || activate_trade_gold_line_global
+        || activate_multi_resource_speed
         || (activate_recycle && clock == Some(ts))
     {
         dtnext_rules::recompute_char_scales_at(player, package, ts)?;
