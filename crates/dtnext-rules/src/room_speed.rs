@@ -67,6 +67,17 @@ use crate::mood::{
 };
 use crate::RuleError;
 
+const TRADE_PARTNER_PRESENCE: &[&str] = &["building", "tradePartnerPresence"];
+
+pub fn trade_partner_presence_enabled(state: &mut PlayerState) -> bool {
+    crate::ext::ext_get_i64(state, TRADE_PARTNER_PRESENCE).is_some()
+}
+
+pub fn enable_trade_partner_presence(state: &mut PlayerState, now: i64) -> Result<(), RuleError> {
+    crate::ext::ext_set_i64(state, TRADE_PARTNER_PRESENCE, now)?;
+    Ok(())
+}
+
 /// 房间类型 -> (buff 字段名, 速度技能族前缀列表, 基础系数)。
 ///
 /// 制造站有两族：通用生产力（`manu_prod_spd*`）与配方类型生产力（`manu_formula_spd*`，
@@ -396,6 +407,7 @@ struct RoomMemberContext<'a> {
     slots: &'a [(String, String, i64, Vec<i64>)],
     package: &'a Package,
     elapsed: bool,
+    trade_partner_presence: bool,
     meeting_level_sum: i64,
     training_room_level: Option<i64>,
     formula_type_count: i64,
@@ -1028,6 +1040,15 @@ fn partner_speed_value(
                 parse_percent_values(base).first().copied().unwrap_or(0.0),
                 stationed_name(context, name, Some(room)),
                 percent_after(condition, condition.find("则")?)?,
+            )
+        }
+        "trade_ord_spd&par" if context.trade_partner_presence => {
+            let (base, condition) = desc.split_once("；当前贸易站内存在")?;
+            let term = description_term_id(condition)?;
+            (
+                parse_percent_values(base).first().copied()?,
+                term_count(context.room_chars, context.package, &term) > 0,
+                percent_after(condition, condition.find("订单获取效率额外")?)?,
             )
         }
         "trade_ord_spd_ext" => {
@@ -2020,6 +2041,7 @@ pub(crate) fn write_from_active(
 ) -> Result<usize, RuleError> {
     // 首次 elapsed WAL 写入游标前仍须按旧规则投影，历史记录重放不变。
     let elapsed = crate::accrue::building_clock(state).is_some();
+    let trade_partner_presence = trade_partner_presence_enabled(state);
     let power_links = package
         .filter(|_| elapsed)
         .map(|package| power_links(slots, active, char_ids, package))
@@ -2223,6 +2245,7 @@ pub(crate) fn write_from_active(
                 slots,
                 package,
                 elapsed,
+                trade_partner_presence,
                 meeting_level_sum,
                 training_room_level,
                 formula_work_seconds,

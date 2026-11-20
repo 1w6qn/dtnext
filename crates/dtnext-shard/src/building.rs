@@ -157,6 +157,9 @@ pub(super) fn tick_elapsed(
     let activate_trade_long_mood = version >= crate::persist::BUILDING_ELAPSED_TRADE_LONG_MOOD
         && package.is_some()
         && !dtnext_rules::trading::long_order_mood_enabled(player);
+    let activate_trade_partner_presence = version >= crate::persist::BUILDING_ELAPSED_TRADE_PARTNER_PRESENCE
+        && package.is_some()
+        && !dtnext_rules::room_speed::trade_partner_presence_enabled(player);
     if !activate_recycle
         && !activate_clue
         && !activate_warehouse
@@ -180,6 +183,7 @@ pub(super) fn tick_elapsed(
         && !activate_workshop_ap_cost
         && !activate_dorm_measure_scope
         && !activate_trade_long_mood
+        && !activate_trade_partner_presence
         && clock.is_some_and(|last| last >= ts)
     {
         return Ok(false);
@@ -260,6 +264,9 @@ pub(super) fn tick_elapsed(
     if activate_trade_long_mood {
         dtnext_rules::trading::enable_long_order_mood(player, ts)?;
     }
+    if activate_trade_partner_presence {
+        dtnext_rules::room_speed::enable_trade_partner_presence(player, ts)?;
+    }
     if activate_dorm
         || activate_trade_init
         || activate_training
@@ -276,6 +283,7 @@ pub(super) fn tick_elapsed(
         || activate_workshop_ap_cost
         || activate_dorm_measure_scope
         || activate_trade_long_mood
+        || activate_trade_partner_presence
         || (activate_recycle && clock == Some(ts))
     {
         dtnext_rules::recompute_char_scales_at(player, package, ts)?;
