@@ -1440,6 +1440,8 @@ pub const BUILDING_ELAPSED_MULTI_RESOURCE_SPEED: u8 = 29;
 pub const BUILDING_ELAPSED_MANUFACTURE_TRADE_GOLD_SCOPE: u8 = 30;
 /// 版本 31 按内容包配方类型筛选 `manu_formula_spd` 生产力。
 pub const BUILDING_ELAPSED_MANUFACTURE_FORMULA_SPEED_SCOPE: u8 = 31;
+/// 版本 32 修正“消除自身心情消耗影响”仅抑制干员自耗技能，不清除房间基础消耗。
+pub const BUILDING_ELAPSED_MANUFACTURE_SELF_COST_SCOPE: u8 = 32;
 /// /building/settleRecycleRoom（payload: {roomSlotIdList}）。
 pub const OP_SETTLE_RECYCLE_ROOM: u16 = 282;
 /// /building/boostRecycleRoom（payload: {roomSlotId,costItemList}）。

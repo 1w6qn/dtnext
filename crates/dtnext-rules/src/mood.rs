@@ -74,6 +74,7 @@ use crate::RuleError;
 /// 心情上限（raw AP）。
 pub const MAX_AP: i64 = 8_640_000;
 const BUILDING_AP_FIX: &[&str] = &["building", "preciseApReadSince"];
+const MANUFACTURE_SELF_COST_ELIMINATION_FIX: &[&str] = &["building", "manufactureSelfCostEliminationFixAt"];
 
 pub fn building_ap_fix_enabled(state: &mut PlayerState) -> bool {
     crate::ext::ext_get_i64(state, BUILDING_AP_FIX).is_some()
@@ -83,6 +84,20 @@ pub fn enable_building_ap_fix(state: &mut PlayerState, now: i64) -> Result<(), R
     crate::ext::ext_set_i64(state, BUILDING_AP_FIX, now)?;
     Ok(())
 }
+pub fn manufacture_self_cost_elimination_fix_enabled(state: &mut PlayerState) -> bool {
+    crate::ext::ext_get_i64(state, MANUFACTURE_SELF_COST_ELIMINATION_FIX).is_some()
+}
+
+pub fn enable_manufacture_self_cost_elimination_fix(
+    state: &mut PlayerState,
+    now: i64,
+) -> Result<(), RuleError> {
+    if !manufacture_self_cost_elimination_fix_enabled(state) {
+        crate::ext::ext_set_i64(state, MANUFACTURE_SELF_COST_ELIMINATION_FIX, now)?;
+    }
+    Ok(())
+}
+
 
 /// 旧 WAL 保留整数读取语义；时间结算写出的浮点心情在新版继续参与技能计算。
 pub(crate) fn read_building_ap(state: &mut PlayerState, key: &str) -> Option<f64> {
@@ -1135,6 +1150,8 @@ fn recompute_char_scales_inner(
     let mut char_ids: HashMap<i64, String> = HashMap::new();
     let mut active: HashMap<i64, Vec<ActiveBuff>> = HashMap::new();
     let highest_per_slot = crate::accrue::building_clock(state).is_some();
+    let self_cost_elimination_fix =
+        highest_per_slot && manufacture_self_cost_elimination_fix_enabled(state);
     let mut insts: Vec<i64> = assigned.keys().copied().collect();
     insts.sort_unstable();
     for inst in insts {
@@ -1211,14 +1228,25 @@ fn recompute_char_scales_inner(
     // 房间级修正：所有/全体干员心情消耗减免、消除心情消耗。
     let mut room_relief = vec![0.0_f64; slots.len()];
     let mut room_eliminate = vec![false; slots.len()];
+    let mut room_self_cost_eliminate = vec![false; slots.len()];
     for (index, (_, info)) in slots.iter().enumerate() {
         for inst in info.members.iter().copied() {
             let Some(buffs) = active.get(&inst) else {
                 continue;
             };
             for buff in buffs {
-                if parse_mood_eliminate(&buff.description) {
+                if parse_mood_eliminate(&buff.description)
+                    && !(self_cost_elimination_fix
+                        && info.room_type == "MANUFACTURE"
+                        && buff.buff_id.starts_with("manu_cost_all"))
+                {
                     room_eliminate[index] = true;
+                }
+                if self_cost_elimination_fix
+                    && info.room_type == "MANUFACTURE"
+                    && buff.buff_id.starts_with("manu_cost_all")
+                {
+                    room_self_cost_eliminate[index] = true;
                 }
                 if let Some(points) = parse_room_wide_relief_points(&buff.description) {
                     room_relief[index] = room_relief[index].max(points);
@@ -1987,6 +2015,11 @@ fn recompute_char_scales_inner(
                                     let room_workers = working_count(&info.members);
                                     scale -= points_to_scale(skill_mood_cost(buffs.iter().filter(
                                         |buff| {
+                                            if room_type == "MANUFACTURE"
+                                                && room_self_cost_eliminate[*index]
+                                            {
+                                                return false;
+                                            }
                                             let family = buff_group_key(&buff.buff_id);
                                             if room_type == "MANUFACTURE"
                                                 && !crate::room_speed::buff_targets_match(
@@ -3353,16 +3386,28 @@ fn write_room_ap_cost(
 ) -> Result<usize, RuleError> {
     let mut changed = 0;
     let scoped_trade_mood = crate::trading::long_order_mood_enabled(state);
+    let self_cost_elimination_fix = manufacture_self_cost_elimination_fix_enabled(state);
     for (slot_id, room_type, members) in slots {
         let long_cost = allows_long_order_cost(state, slot_id, room_type, scoped_trade_mood);
+        let suppress_self_cost = self_cost_elimination_fix
+            && room_type == "MANUFACTURE"
+            && members
+                .iter()
+                .filter_map(|inst| active.get(inst))
+                .flatten()
+                .any(|buff| buff.buff_id.starts_with("manu_cost_all"));
         let mut target: HashMap<i64, i64> = HashMap::new();
         for inst in members.iter().copied() {
             let Some(buffs) = active.get(&inst) else {
                 continue;
             };
-            let points = skill_mood_cost(buffs.iter().filter(|buff| {
-                long_cost || buff_group_key(&buff.buff_id) != "trade_ord_long"
-            }));
+            let points = if suppress_self_cost {
+                0.0
+            } else {
+                skill_mood_cost(buffs.iter().filter(|buff| {
+                    long_cost || buff_group_key(&buff.buff_id) != "trade_ord_long"
+                }))
+            };
             if points != 0.0 {
                 target.insert(inst, -points_to_scale(points));
             }
