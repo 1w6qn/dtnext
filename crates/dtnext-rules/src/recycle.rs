@@ -13,6 +13,7 @@ const ROOM: &str = "RECYCLE";
 const TABLE: &str = "building_data";
 const BEAN: &str = "clz_Torappu_BuildingData";
 const ACTIVE: &[&str] = &["building", "recycleEnabledAt"];
+const COMPLETION_FIX: &[&str] = &["building", "recycleCompletionFixedAt"];
 const POOLS: &str = "RecycleRoomOutputPoolDatas";
 const ITEMS: &str = "RecycleRoomOutputPoolContentDatas";
 
@@ -34,6 +35,15 @@ pub fn enable(state: &mut PlayerState, now: i64) -> Result<(), RuleError> {
     if !enabled(state) {
         ext_set_i64(state, ACTIVE, now)?;
     }
+    Ok(())
+}
+
+pub fn completion_fix_enabled(state: &mut PlayerState) -> bool {
+    ext_get_i64(state, COMPLETION_FIX).is_some()
+}
+
+pub fn enable_completion_fix(state: &mut PlayerState, now: i64) -> Result<(), RuleError> {
+    ext_set_i64(state, COMPLETION_FIX, now)?;
     Ok(())
 }
 
@@ -230,6 +240,11 @@ fn round_speed(value: f64) -> f64 {
     (value * 10_000.0).round() / 10_000.0
 }
 
+fn same_completion_time(a: f64, b: f64, fixed: bool) -> bool {
+    // 累加的浮点尾差不应让整秒产出推迟一秒。
+    fixed && (a - b).abs() <= 1e-6
+}
+
 /// 先消费区间旧速度，只在完成一份产物时抽取；满仓不消耗剩余提效时间。
 pub(crate) fn advance(
     state: &mut PlayerState,
@@ -239,6 +254,7 @@ pub(crate) fn advance(
     let Some(enabled_at) = ext_get_i64(state, ACTIVE) else {
         return Ok(());
     };
+    let fixed = completion_fix_enabled(state);
     for slot in slots(state) {
         let last = state
             .get_i64(&room_path(&slot, "lastUpdateTime"))
@@ -258,8 +274,14 @@ pub(crate) fn advance(
         };
         let mut products = stock(state, &slot);
         let before = products.len();
-        let mut cursor = last.max(pool.start) as f64;
-        let end = now.min(pool.end.saturating_add(1)) as f64;
+        let start = last.max(pool.start);
+        let end = now.min(pool.end.saturating_add(1));
+        // 新口径在区间内计算小数秒，避免把它反复加到较大的 Unix 时间戳。
+        let (mut cursor, end) = if fixed {
+            (0.0, end.saturating_sub(start) as f64)
+        } else {
+            (start as f64, end as f64)
+        };
         let mut progress = state
             .get_f64(&room_path(&slot, "curPoint"))
             .unwrap_or(0.0)
@@ -273,7 +295,7 @@ pub(crate) fn advance(
             let rate = speed(phase, bonus, boosted).max(0.01);
             let remaining = (phase.work - progress).max(0.0) / rate;
             let span = (end - cursor).min(if boosted { boost } else { f64::INFINITY });
-            if remaining > span {
+            if remaining > span && !same_completion_time(remaining, span, fixed) {
                 progress += span * rate;
                 cursor += span;
                 if boosted {
@@ -286,9 +308,10 @@ pub(crate) fn advance(
             };
             products.push(item);
             progress = 0.0;
-            cursor += remaining;
+            let consumed = remaining.min(span);
+            cursor += consumed;
             if boosted {
-                boost = (boost - remaining).max(0.0);
+                boost = (boost - consumed).max(0.0);
             }
         }
         if products.len() != before {
@@ -355,6 +378,7 @@ pub(crate) fn project(
     if now < enabled_at {
         return Ok(());
     }
+    let fixed = completion_fix_enabled(state);
     let pool = pool(package, now);
     for slot in slots(state) {
         let Some(phase) = phase(state, package, &slot) else {
@@ -398,7 +422,13 @@ pub(crate) fn project(
         let work = (phase.work - progress).max(0.0);
         let boosted_seconds = boost.min(work / effective);
         let remaining = (work - boosted_seconds * effective).max(0.0);
-        let seconds = (boosted_seconds + remaining / speed(phase, bonus, false)).ceil() as i64;
+        let duration = boosted_seconds + remaining / speed(phase, bonus, false);
+        let nearest = duration.round();
+        let seconds = if same_completion_time(duration, nearest, fixed) {
+            nearest
+        } else {
+            duration.ceil()
+        } as i64;
         let next = if running {
             now.saturating_add(seconds.max(1))
         } else {

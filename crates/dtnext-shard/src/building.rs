@@ -182,6 +182,9 @@ pub(super) fn tick_elapsed(
     let activate_tendency = version >= crate::persist::BUILDING_ELAPSED_CLUE_TENDENCY
         && package.is_some()
         && !dtnext_rules::clue::tendency_enabled(player);
+    let activate_recycle_completion = version >= crate::persist::BUILDING_ELAPSED_RECYCLE_COMPLETION
+        && package.is_some()
+        && !dtnext_rules::recycle::completion_fix_enabled(player);
     if !activate_recycle
         && !activate_clue
         && !activate_warehouse
@@ -197,6 +200,7 @@ pub(super) fn tick_elapsed(
         && !activate_trade_threshold
         && !activate_dorm_points
         && !activate_tendency
+        && !activate_recycle_completion
         && clock.is_some_and(|last| last >= ts)
     {
         return Ok(false);
@@ -253,6 +257,9 @@ pub(super) fn tick_elapsed(
     if activate_tendency {
         dtnext_rules::clue::enable_tendency(player, ts)?;
     }
+    if activate_recycle_completion {
+        dtnext_rules::recycle::enable_completion_fix(player, ts)?;
+    }
     if activate_dorm
         || activate_trade_init
         || activate_training
@@ -263,6 +270,7 @@ pub(super) fn tick_elapsed(
         || activate_trade_threshold
         || activate_dorm_points
         || activate_tendency
+        || activate_recycle_completion
         || (activate_recycle && clock == Some(ts))
     {
         dtnext_rules::recompute_char_scales_at(player, package, ts)?;

@@ -1401,6 +1401,8 @@ pub const BUILDING_ELAPSED_CONTROL_TRADE_THRESHOLD: u8 = 12;
 pub const BUILDING_ELAPSED_LOCAL_DORM_POINTS: u8 = 13;
 /// 版本 14 在定时线索完成时结算技能倾向。
 pub const BUILDING_ELAPSED_CLUE_TENDENCY: u8 = 14;
+/// 版本 15 对齐回收站倒计时与产出结算的秒边界。
+pub const BUILDING_ELAPSED_RECYCLE_COMPLETION: u8 = 15;
 /// /building/settleRecycleRoom（payload: {roomSlotIdList}）。
 pub const OP_SETTLE_RECYCLE_ROOM: u16 = 282;
 /// /building/boostRecycleRoom（payload: {roomSlotId,costItemList}）。
