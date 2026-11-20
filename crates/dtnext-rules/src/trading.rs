@@ -69,6 +69,16 @@ const DIAMOND_ORDER_SECONDS: i64 = 7200;
 const PEPE_ORDER_SECONDS: i64 = 16200;
 const PENDING_ORDER_ENABLED: &[&str] = &["building", "fixedTradeOrders"];
 const TRADE_INIT_ENABLED: &[&str] = &["building", "initTradeOrders"];
+const LONG_ORDER_MOOD: &[&str] = &["building", "tradeLongOrderMood"];
+
+pub fn long_order_mood_enabled(state: &mut PlayerState) -> bool {
+    crate::ext::ext_get_i64(state, LONG_ORDER_MOOD).is_some()
+}
+
+pub fn enable_long_order_mood(state: &mut PlayerState, now: i64) -> Result<(), RuleError> {
+    crate::ext::ext_set_i64(state, LONG_ORDER_MOOD, now)?;
+    Ok(())
+}
 
 pub fn fixed_orders_enabled(state: &mut PlayerState) -> bool {
     crate::ext::ext_get_i64(state, PENDING_ORDER_ENABLED).is_some()
@@ -807,6 +817,34 @@ pub fn current_order_rate(state: &mut PlayerState, slot: &str, bonus: f64) -> f6
     let pending = state.get_i64(&["building", "rooms", "TRADING", slot, "next", "order"]);
     let order = pending.and_then(|id| fixed_order(state, slot, id));
     order_rate(order.as_ref(), bonus)
+}
+
+/// Under the versioned clock, only a locked, in-production long gold order qualifies.
+pub(crate) fn long_order_mood_applies(state: &mut PlayerState, slot: &str) -> bool {
+    if state.get_i64(&tr_path(slot, "state")) != Some(1) {
+        return false;
+    }
+    let Some(stock) = state.array_len(&tr_path(slot, "stock")) else {
+        return false;
+    };
+    let level = state.get_i64(&["building", "roomSlots", slot, "level"]).unwrap_or(1);
+    let limit = state.get_i64(&tr_path(slot, "stockLimit"))
+        .unwrap_or_else(|| TradingConstants::default().order_limit(level))
+        .max(1);
+    if stock as i64 >= limit {
+        return false;
+    }
+    let pending = state.get_i64(&tr_next_path(slot, "order"));
+    pending.and_then(|id| fixed_order(state, slot, id)).is_some_and(|order| {
+        order["type"].as_str() == Some("O_GOLD")
+            && order.get("special").is_none()
+            && order["delivery"].as_array().is_some_and(|items| {
+                items.iter().any(|item| {
+                    item["id"].as_str() == Some("3003")
+                        && item["count"].as_i64().is_some_and(|count| count > 3)
+                })
+            })
+    })
 }
 
 /// 建成的空白贸易站从当前时刻开始首单；已有订单在生效阵容确定后锁定。
