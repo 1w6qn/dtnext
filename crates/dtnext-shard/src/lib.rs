@@ -560,6 +560,7 @@ impl ShardWorker {
             || !dtnext_rules::room_speed::multi_resource_speed_enabled(&mut player.player)
             || !dtnext_rules::room_speed::manufacture_trade_gold_scope_enabled(&mut player.player)
             || !dtnext_rules::room_speed::manufacture_formula_speed_scope_enabled(&mut player.player)
+            || !dtnext_rules::mood::manufacture_self_cost_elimination_fix_enabled(&mut player.player)
         {
             let mut prepared = player.player.fork();
             let resources = &self.resources;
@@ -572,7 +573,7 @@ impl ShardWorker {
                 resources.package.as_deref(),
                 ts,
                 true,
-                persist::BUILDING_ELAPSED_MANUFACTURE_FORMULA_SPEED_SCOPE,
+                persist::BUILDING_ELAPSED_MANUFACTURE_SELF_COST_SCOPE,
             )
             .map_err(anyhow_to_shard)?;
             if changed {
@@ -580,7 +581,7 @@ impl ShardWorker {
                     store
                         .append_checked(
                             ts, uid, persist::OP_BUILDING_ELAPSED_RECYCLE,
-                            &[persist::BUILDING_ELAPSED_MANUFACTURE_FORMULA_SPEED_SCOPE],
+                            &[persist::BUILDING_ELAPSED_MANUFACTURE_SELF_COST_SCOPE],
                         )
                         .map_err(anyhow_to_shard)?;
                 }
