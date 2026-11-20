@@ -1409,6 +1409,8 @@ pub const BUILDING_ELAPSED_DORM_SKILL_SCOPES: u8 = 16;
 pub const BUILDING_ELAPSED_PRECISE_AP: u8 = 17;
 /// 版本 18 按请求时刻的心情排行自动换班预设。
 pub const BUILDING_ELAPSED_TIMED_AUTO_PRESET: u8 = 18;
+/// 版本 19 按宿舍进驻顺序触发「患难之交」。
+pub const BUILDING_ELAPSED_DORM_ENTRY_ORDER: u8 = 19;
 /// /building/settleRecycleRoom（payload: {roomSlotIdList}）。
 pub const OP_SETTLE_RECYCLE_ROOM: u16 = 282;
 /// /building/boostRecycleRoom（payload: {roomSlotId,costItemList}）。

@@ -211,7 +211,13 @@ pub fn assign_char(
 
     // 宿舍「患难之交」：满心情进驻者与前一位互换心情（官方在换班后、重算档位前做）。
     if room_id == DORMITORY_ROOM {
-        changed |= crate::mood::apply_dorm_mood_exchange(state, package, room_slot_id)? > 0;
+        if dorm_entry_order_enabled(state) {
+            changed |= apply_dorm_entries(
+                state, package, room_slot_id, &slot_members(slots.get(room_slot_id)), char_inst_ids,
+            )?;
+        } else {
+            changed |= crate::mood::apply_dorm_mood_exchange(state, package, room_slot_id)? > 0;
+        }
     }
 
     // 换班后立即重算心情档位（官方客户端不等下一次 sync）。
@@ -349,6 +355,74 @@ fn sync_training_room(
 /// 心情满值（与 accrue::MAX_CHAR_AP 同值，单位 AP）。
 pub const FULL_AP: i64 = 8_640_000;
 const TIMED_AUTO_PRESET: &[&str] = &["building", "timedAutoPresetSince"];
+const DORM_ENTRY_ORDER: &[&str] = &["building", "dormEntryOrderSince"];
+
+pub fn dorm_entry_order_enabled(state: &mut PlayerState) -> bool {
+    crate::ext::ext_get_i64(state, DORM_ENTRY_ORDER).is_some()
+}
+
+pub fn enable_dorm_entry_order(state: &mut PlayerState, now: i64) -> Result<(), RuleError> {
+    crate::ext::ext_set_i64(state, DORM_ENTRY_ORDER, now)?;
+    Ok(())
+}
+
+fn slot_members(slot: Option<&Value>) -> Vec<i64> {
+    slot.and_then(|slot| slot["charInstIds"].as_array())
+        .into_iter()
+        .flatten()
+        .map(|id| id.as_i64().unwrap_or(-1))
+        .collect()
+}
+
+fn apply_dorm_entries(
+    state: &mut PlayerState,
+    package: Option<&Package>,
+    slot: &str,
+    before: &[i64],
+    after: &[i64],
+) -> Result<bool, RuleError> {
+    let Some(package) = package else {
+        return Ok(false);
+    };
+    if before == after {
+        return Ok(false);
+    }
+    let path = ["building", "dormEntryOrder", slot];
+    let old_order = crate::ext::ext_get(state, &path);
+    let retained = |id: i64| {
+        id > 0 && after.iter().enumerate().any(|(seat, &next)| {
+            next == id && before.get(seat) == Some(&id)
+        })
+    };
+    // 保留未换位干员的进驻顺序；导入档缺少历史时用旧座位顺序作基线。
+    let mut order = Vec::with_capacity(after.len());
+    for id in old_order.as_ref().and_then(Value::as_array).into_iter().flatten()
+        .filter_map(Value::as_i64)
+        .chain(before.iter().copied())
+        .filter(|&id| retained(id))
+    {
+        if !order.contains(&id) {
+            order.push(id);
+        }
+    }
+    let highest_per_slot = crate::accrue::building_clock(state).is_some();
+    let mut exchanged = false;
+    for id in after.iter().copied().filter(|&id| id > 0 && !retained(id)) {
+        if order.contains(&id) {
+            continue;
+        }
+        if let Some(&previous) = order.last() {
+            exchanged |= crate::mood::exchange_dorm_pair(state, package, id, previous, highest_per_slot)?;
+        }
+        order.push(id);
+    }
+    if order.is_empty() {
+        crate::ext::ext_remove(state, &path)?;
+    } else {
+        crate::ext::ext_set(state, &path, serde_json::json!(order))?;
+    }
+    Ok(exchanged)
+}
 
 pub fn timed_auto_preset_enabled(state: &mut PlayerState) -> bool {
     crate::ext::ext_get_i64(state, TIMED_AUTO_PRESET).is_some()
@@ -487,6 +561,12 @@ fn apply_batch_change_work_char(
             &["building", "roomSlots", sid.as_str(), "charInstIds"],
             serde_json::Value::Array(list),
         )?;
+        if slots.get(&sid).and_then(|slot| slot["roomId"].as_str()) == Some(DORMITORY_ROOM)
+            && dorm_entry_order_enabled(state)
+        {
+            let old: Vec<_> = before.iter().map(|value| value.as_i64().unwrap_or(-1)).collect();
+            apply_dorm_entries(state, package, &sid, &old, &target)?;
+        }
         let changed = positional_changes(&before, &target);
         if changed > 0 {
             outcome.changed_count += changed;
@@ -807,6 +887,9 @@ pub fn batch_rest_char(
                     &["building", "roomSlots", sid.as_str(), "charInstIds"],
                     Value::Array(list),
                 )?;
+                if dorm_entry_order_enabled(state) {
+                    apply_dorm_entries(state, package, &sid, &ids, &next)?;
+                }
             }
         }
     }
@@ -948,6 +1031,12 @@ fn apply_auto_preset_queue(
         &["building", "roomSlots", room_slot_id, "charInstIds"],
         serde_json::Value::Array(group.iter().copied().map(serde_json::Value::from).collect()),
     )?;
+    let original = slots.get(room_slot_id);
+    if original.and_then(|slot| slot["roomId"].as_str()) == Some(DORMITORY_ROOM)
+        && dorm_entry_order_enabled(state)
+    {
+        apply_dorm_entries(state, package, room_slot_id, &slot_members(original), &group)?;
+    }
     tracing::info!(
         slot = room_slot_id,
         chars = ?group,
