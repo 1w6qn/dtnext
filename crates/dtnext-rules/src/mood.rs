@@ -106,6 +106,7 @@ const BUILDING_TABLE: &str = "building_data";
 const CHARS_CONTAINER: &str = "Chars";
 const BUFFS_CONTAINER: &str = "Buffs";
 const DORM_SCOPE_FIX: &[&str] = &["building", "dormSkillScopeFixAt"];
+const DORM_MEASURE_SCOPE: &[&str] = &["building", "dormMeasureScopeAt"];
 
 /// 重算结果。
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
@@ -402,10 +403,14 @@ fn count_entities(
 /// - 资源点行（含 `<$cc.bd_…>` 但没有「恢复」语义，如 `dorm_bd_num`）不是恢复技能；
 /// - `dorm_rec_single&oneself` 双数值：首个 = 单体目标、次个 = 自身。
 pub fn split_dorm_buffs(buffs: &[ActiveBuff]) -> DormBuffSplit {
-    split_dorm_buffs_with_scope_fix(buffs, None)
+    split_dorm_buffs_with_scope_fix(buffs, None, false)
 }
 
-fn split_dorm_buffs_with_scope_fix(buffs: &[ActiveBuff], scope_package: Option<&Package>) -> DormBuffSplit {
+fn split_dorm_buffs_with_scope_fix(
+    buffs: &[ActiveBuff],
+    scope_package: Option<&Package>,
+    dorm_measure_scope: bool,
+) -> DormBuffSplit {
     let mut out = DormBuffSplit::default();
     for buff in buffs {
         let id = buff.buff_id.as_str();
@@ -474,6 +479,13 @@ fn split_dorm_buffs_with_scope_fix(buffs: &[ActiveBuff], scope_package: Option<&
                 group,
                 value: values.get(1).copied().unwrap_or(0.0),
             });
+            continue;
+        }
+        // 车尔尼的恢复使用普通单体目标锁；「小节」仍由资源点模块产出。
+        if dorm_measure_scope && group == "dorm_rec_bd_n1_n3" {
+            if let Some(value) = parse_vup_values(desc).first().copied() {
+                out.single.push(DormBuffEntry { group, value });
+            }
             continue;
         }
         // 条件/计数型宿舍技能：基础值与计数部分拆开，「每名 X 干员」按基建内人数乘算。
@@ -680,6 +692,15 @@ pub fn dorm_skill_scope_fix_enabled(state: &mut PlayerState) -> bool {
 
 pub fn enable_dorm_skill_scope_fix(state: &mut PlayerState, now: i64) -> Result<(), RuleError> {
     crate::ext::ext_set_i64(state, DORM_SCOPE_FIX, now)?;
+    Ok(())
+}
+
+pub fn dorm_measure_scope_enabled(state: &mut PlayerState) -> bool {
+    crate::ext::ext_get_i64(state, DORM_MEASURE_SCOPE).is_some()
+}
+
+pub fn enable_dorm_measure_scope(state: &mut PlayerState, now: i64) -> Result<(), RuleError> {
+    crate::ext::ext_set_i64(state, DORM_MEASURE_SCOPE, now)?;
     Ok(())
 }
 
@@ -1245,6 +1266,7 @@ pub fn recompute_char_scales_at(
     let extra_recruit_slots = crate::resource_points::extra_recruit_slots(&room_slots);
     let dorm_lock = crate::ext::ext_get_i64(state, DORM_LOCK_ENABLED).is_some_and(|at| now >= at);
     let dorm_scope_fix = crate::ext::ext_get_i64(state, DORM_SCOPE_FIX).is_some_and(|at| now >= at);
+    let dorm_measure_scope = crate::ext::ext_get_i64(state, DORM_MEASURE_SCOPE).is_some_and(|at| now >= at);
 
     let mut dorm_info: HashMap<String, DormInfo> = HashMap::new();
     for (slot_id, info) in slots.iter() {
@@ -1269,7 +1291,11 @@ pub fn recompute_char_scales_at(
             let Some(buffs) = active.get(&inst) else {
                 continue;
             };
-            let split = split_dorm_buffs_with_scope_fix(buffs, dorm_scope_fix.then_some(package));
+            let split = split_dorm_buffs_with_scope_fix(
+                buffs,
+                dorm_scope_fix.then_some(package),
+                dorm_measure_scope,
+            );
             if !split.exclude_self.is_empty() {
                 // 「自身恢复 N、但不叠加其他来源」：独占口径，忽略该干员的其他宿舍技能加成。
                 self_of.insert(inst, sum_by_group_max(&split.exclude_self));
