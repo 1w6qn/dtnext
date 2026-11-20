@@ -1424,6 +1424,8 @@ pub const BUILDING_ELAPSED_DORM_MEASURE_SCOPE: u8 = 21;
 pub const BUILDING_ELAPSED_TRADE_LONG_MOOD: u8 = 22;
 /// 版本 23 按同站派系成员是否存在应用额外订单效率。
 pub const BUILDING_ELAPSED_TRADE_PARTNER_PRESENCE: u8 = 23;
+/// 版本 24 按贸易站古米在岗条件应用制造站作战记录生产力。
+pub const BUILDING_ELAPSED_MANUFACTURE_PARTNER_PRESENCE: u8 = 24;
 /// /building/settleRecycleRoom（payload: {roomSlotIdList}）。
 pub const OP_SETTLE_RECYCLE_ROOM: u16 = 282;
 /// /building/boostRecycleRoom（payload: {roomSlotId,costItemList}）。

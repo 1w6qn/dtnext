@@ -408,6 +408,7 @@ struct RoomMemberContext<'a> {
     package: &'a Package,
     elapsed: bool,
     trade_partner_presence: bool,
+    manufacture_partner_presence: bool,
     meeting_level_sum: i64,
     training_room_level: Option<i64>,
     formula_type_count: i64,
@@ -1726,6 +1727,17 @@ fn member_speed_contributions(
                 };
                 Some((value, value))
             }
+            (Some(context), "manu_formula_spd_P") => {
+                let value = if context.formula_type == Some("M_EXP")
+                    && context.manufacture_partner_presence
+                    && stationed_name(context, "古米", Some("TRADING"))
+                {
+                    parse_percent_values(desc).first().copied().unwrap_or(0.0)
+                } else {
+                    0.0
+                };
+                Some((value, value))
+            }
             (Some(context), "manu_prod_spd&fraction") => {
                 Some((manufacture_member_speed_value(desc, context)?, 0.0))
             }
@@ -2042,6 +2054,8 @@ pub(crate) fn write_from_active(
     // 首次 elapsed WAL 写入游标前仍须按旧规则投影，历史记录重放不变。
     let elapsed = crate::accrue::building_clock(state).is_some();
     let trade_partner_presence = trade_partner_presence_enabled(state);
+    let manufacture_partner_presence =
+        crate::ext::ext_get_i64(state, &["building", "manufacturePartnerPresence"]).is_some();
     let power_links = package
         .filter(|_| elapsed)
         .map(|package| power_links(slots, active, char_ids, package))
@@ -2246,6 +2260,7 @@ pub(crate) fn write_from_active(
                 package,
                 elapsed,
                 trade_partner_presence,
+                manufacture_partner_presence,
                 meeting_level_sum,
                 training_room_level,
                 formula_work_seconds,
