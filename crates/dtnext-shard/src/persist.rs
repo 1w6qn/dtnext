@@ -1434,6 +1434,8 @@ pub const BUILDING_ELAPSED_WORKSHOP_DORM_THRESHOLD: u8 = 26;
 pub const BUILDING_ELAPSED_RECYCLE_MOOD_COST: u8 = 27;
 /// 版本 28 将赤金产线提供技能跨贸易站共享，但不回馈提供者所在站。
 pub const BUILDING_ELAPSED_TRADE_GOLD_LINE_GLOBAL: u8 = 28;
+/// 版本 29 叠加解析一个生产技能描述中的多段资源点效率条件。
+pub const BUILDING_ELAPSED_MULTI_RESOURCE_SPEED: u8 = 29;
 /// /building/settleRecycleRoom（payload: {roomSlotIdList}）。
 pub const OP_SETTLE_RECYCLE_ROOM: u16 = 282;
 /// /building/boostRecycleRoom（payload: {roomSlotId,costItemList}）。
