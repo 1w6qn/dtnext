@@ -74,7 +74,10 @@ pub(super) fn apply_workshop(
     Ok(outcome)
 }
 
-/// 仅用于重放旧的 OP_BUILDING_SYNC 记录。旧顺序为被动项、贸易、训练、会客、制造。
+/// 旧 WAL 兼容路径：仅用于重放 `OP_BUILDING_SYNC` 记录。
+///
+/// 实时请求统一走 `tick_elapsed`；这里保留旧的被动项、贸易、训练、会客、制造顺序，
+/// 直到历史 WAL 迁移窗口结束。
 pub(super) fn tick_legacy(
     player: &mut PlayerState,
     formulas: &HashMap<String, ManufactFormula>,
