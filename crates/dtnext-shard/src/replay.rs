@@ -3006,12 +3006,13 @@ impl<'a> Context<'a> {
                 };
                 let buy_count = payload.get("buyCount").and_then(serde_json::Value::as_i64);
                 let cost_ap = payload.get("costAp").and_then(serde_json::Value::as_i64);
-                match dtnext_rules::buy_labor(
-                    state,
-                    package.map(|value| &**value),
-                    buy_count,
-                    cost_ap,
-                ) {
+                let package = package.map(|value| value.as_ref());
+                let result = if payload["version"].as_i64() == Some(3) {
+                    dtnext_rules::labor::buy_labor_at(state, package, record.ts, buy_count, cost_ap)
+                } else {
+                    dtnext_rules::buy_labor(state, package, buy_count, cost_ap)
+                };
+                match result {
                     Ok(_) => {}
                     Err(err) => tracing::warn!(
                         seq = record.seq,

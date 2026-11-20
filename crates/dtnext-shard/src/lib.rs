@@ -929,7 +929,7 @@ impl ShardWorker {
         player.set_building_assist_response(slot_type, char_inst_id)
     }
 
-    /// 模块 #2：/building/buyLabor（先写 WAL，再按中枢等级/常数兑换无人机）。
+    /// /building/buyLabor：兑换前结算已有无人机充能。
     fn buy_labor(
         &mut self,
         uid: &str,
@@ -937,17 +937,10 @@ impl ShardWorker {
         buy_count: Option<i64>,
         cost_ap: Option<i64>,
     ) -> ShardResult {
-        // 先物化（恢复失败时不要写一条无法重放的 WAL 记录）。
-        self.player_mut(uid).map_err(anyhow_to_shard)?;
         let payload = serde_json::json!({ "buyCount": buy_count, "costAp": cost_ap });
-        let payload = serde_json::to_vec(&payload).unwrap_or_default();
-        self.log_record(now, uid, OP_BUY_LABOR, &payload);
-        let package = self.resources.package.clone();
-        let player = self
-            .players
-            .get_mut(uid)
-            .expect("player entry was just ensured");
-        player.buy_labor_response(buy_count, cost_ap, package.as_deref())
+        self.commit_timed_building_request(uid, now, OP_BUY_LABOR, payload, |player| {
+            player.buy_labor_response(now, buy_count, cost_ap)
+        })
     }
 
     /// 模块 #2：/building/setPrivateDormOwner（先写 WAL，再迁移私人宿舍归属）。
