@@ -46,6 +46,7 @@ pub fn advance_building(
         }
     }
     let before: Vec<_> = chars.iter().map(|key| mood(state, key)).collect();
+    let track_contacts = crate::clue::tendency_enabled(state);
     let mut cursor = clock.unwrap_or(now);
     for _ in 0..MAX_SEGMENTS {
         let next = if let Some(package) = package.filter(|_| cursor < now) {
@@ -68,9 +69,14 @@ pub fn advance_building(
         }
         crate::accrue_trading_with_package(state, trading, package, next)?;
         accrue_training_with_package(state, package, next)?;
+        if let Some(package) = package.filter(|_| track_contacts) {
+            super::hire::advance_hire(state, package, next)?;
+        }
         crate::accrue_meeting(state, package, clue, next)?;
         if let Some(package) = package {
-            super::hire::advance_hire(state, package, next)?;
+            if !track_contacts {
+                super::hire::advance_hire(state, package, next)?;
+            }
             crate::recycle::advance(state, package, next)?;
         }
         advance_labor(state, constants, next)?;

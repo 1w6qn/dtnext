@@ -536,6 +536,7 @@ impl ShardWorker {
             || !dtnext_rules::accrue::hire_idle_mood_enabled(&mut player.player)
             || !dtnext_rules::mood::control_trade_threshold_enabled(&mut player.player)
             || !dtnext_rules::resource_points::local_dorm_points_enabled(&mut player.player)
+            || !dtnext_rules::clue::tendency_enabled(&mut player.player)
         {
             let mut prepared = player.player.fork();
             let resources = &self.resources;
@@ -548,7 +549,7 @@ impl ShardWorker {
                 resources.package.as_deref(),
                 ts,
                 true,
-                persist::BUILDING_ELAPSED_LOCAL_DORM_POINTS,
+                persist::BUILDING_ELAPSED_CLUE_TENDENCY,
             )
             .map_err(anyhow_to_shard)?;
             if changed {
@@ -556,7 +557,7 @@ impl ShardWorker {
                     store
                         .append_checked(
                             ts, uid, persist::OP_BUILDING_ELAPSED_RECYCLE,
-                            &[persist::BUILDING_ELAPSED_LOCAL_DORM_POINTS],
+                            &[persist::BUILDING_ELAPSED_CLUE_TENDENCY],
                         )
                         .map_err(anyhow_to_shard)?;
                 }

@@ -179,6 +179,9 @@ pub(super) fn tick_elapsed(
     let activate_dorm_points = version >= crate::persist::BUILDING_ELAPSED_LOCAL_DORM_POINTS
         && package.is_some()
         && !dtnext_rules::resource_points::local_dorm_points_enabled(player);
+    let activate_tendency = version >= crate::persist::BUILDING_ELAPSED_CLUE_TENDENCY
+        && package.is_some()
+        && !dtnext_rules::clue::tendency_enabled(player);
     if !activate_recycle
         && !activate_clue
         && !activate_warehouse
@@ -193,6 +196,7 @@ pub(super) fn tick_elapsed(
         && !activate_hire_idle
         && !activate_trade_threshold
         && !activate_dorm_points
+        && !activate_tendency
         && clock.is_some_and(|last| last >= ts)
     {
         return Ok(false);
@@ -246,6 +250,9 @@ pub(super) fn tick_elapsed(
     if activate_dorm_points {
         dtnext_rules::resource_points::enable_local_dorm_points(player, ts)?;
     }
+    if activate_tendency {
+        dtnext_rules::clue::enable_tendency(player, ts)?;
+    }
     if activate_dorm
         || activate_trade_init
         || activate_training
@@ -255,6 +262,7 @@ pub(super) fn tick_elapsed(
         || activate_hire_idle
         || activate_trade_threshold
         || activate_dorm_points
+        || activate_tendency
         || (activate_recycle && clock == Some(ts))
     {
         dtnext_rules::recompute_char_scales_at(player, package, ts)?;
