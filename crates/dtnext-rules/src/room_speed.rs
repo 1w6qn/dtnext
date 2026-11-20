@@ -68,6 +68,20 @@ use crate::mood::{
 use crate::RuleError;
 
 const TRADE_PARTNER_PRESENCE: &[&str] = &["building", "tradePartnerPresence"];
+const TRADE_GOLD_LINE_GLOBAL: &[&str] = &["building", "tradeGoldLineGlobalAt"];
+
+/// Content-package line providers share across trade stations from payload version 28;
+/// the source station does not consume its own generated lines.
+pub fn trade_gold_line_global_enabled(state: &mut PlayerState) -> bool {
+    crate::ext::ext_get_i64(state, TRADE_GOLD_LINE_GLOBAL).is_some()
+}
+
+pub fn enable_trade_gold_line_global(state: &mut PlayerState, now: i64) -> Result<(), RuleError> {
+    if !trade_gold_line_global_enabled(state) {
+        crate::ext::ext_set_i64(state, TRADE_GOLD_LINE_GLOBAL, now)?;
+    }
+    Ok(())
+}
 
 pub fn trade_partner_presence_enabled(state: &mut PlayerState) -> bool {
     crate::ext::ext_get_i64(state, TRADE_PARTNER_PRESENCE).is_some()
@@ -332,6 +346,15 @@ fn gold_line_value(description: &str, gold_lines: i64) -> f64 {
     };
     let step = number_after(description, "每有").unwrap_or(1).max(1) as i64;
     before + percent * ((gold_lines / step) as f64)
+}
+
+fn gold_line_provider_value(description: &str, gold_lines: i64) -> i64 {
+    let step = number_after(description, "每有").unwrap_or(0);
+    let extra = number_after(description, "额外提供").unwrap_or(0);
+    if step <= 0 || extra <= 0 {
+        return 0;
+    }
+    (gold_lines.max(0) / step).saturating_mul(extra)
 }
 
 /// 制造配方 → 配方类型（`BuffType`，如 `M_GOLD` = 赤金）。
@@ -1263,10 +1286,31 @@ fn durin_provider_lines(buffs: &[ActiveBuff], durin_count: i64) -> i64 {
     lines
 }
 
-/// 赤金生产线上下文：基础（赤金制造站数）+ 本基建在岗杜林族人数（产线提供技能的分母）。
+/// 赤金生产线上下文：制造站基础线、各贸易站杜林提供线，以及跨站共享的绮良/鸿雪提供线。
+#[derive(Debug, Clone, Copy, Default)]
+struct GoldLineProviders {
+    durin: i64,
+    global: i64,
+}
+
 struct GoldContext {
     base: i64,
-    durin: i64,
+    global: bool,
+    global_durin_lines: i64,
+    global_provider_lines: i64,
+    providers: HashMap<String, GoldLineProviders>,
+}
+
+impl GoldContext {
+    fn lines_for_slot(&self, slot: &str) -> i64 {
+        let own = self.providers.get(slot).copied().unwrap_or_default();
+        if !self.global {
+            return self.base.saturating_add(own.durin);
+        }
+        self.base
+            .saturating_add(self.global_durin_lines)
+            .saturating_add(self.global_provider_lines.saturating_sub(own.global))
+    }
 }
 
 fn gold_context(
@@ -1287,13 +1331,60 @@ fn gold_context(
                 })
             })
     });
+    let base = gold_line_base(state, package, slots);
+    let durin_count = if has_provider {
+        stationed_term_count(char_ids, package, DURIN_TERM)
+    } else {
+        0
+    };
+    let global = trade_gold_line_global_enabled(state);
+    let mut providers = HashMap::<String, GoldLineProviders>::new();
+    for (slot, _, _, members) in slots.iter().filter(|(_, room, _, _)| room == "TRADING") {
+        let mut lines = GoldLineProviders::default();
+        for buffs in members.iter().filter_map(|inst| active.get(inst)) {
+            lines.durin = lines
+                .durin
+                .saturating_add(durin_provider_lines(buffs, durin_count));
+        }
+        providers.insert(slot.clone(), lines);
+    }
+    if global {
+        let global_base = base.saturating_add(
+            providers
+                .values()
+                .map(|provider| provider.durin)
+                .fold(0_i64, i64::saturating_add),
+        );
+        for (slot, _, _, members) in slots.iter().filter(|(_, room, _, _)| room == "TRADING") {
+            let mut added = 0_i64;
+            for buff in members
+                .iter()
+                .filter_map(|inst| active.get(inst))
+                .flatten()
+                .filter(|buff| buff.buff_id.starts_with("trade_ord_line_gold"))
+            {
+                added = added
+                    .saturating_add(gold_line_provider_value(&buff.description, global_base));
+            }
+            if let Some(lines) = providers.get_mut(slot) {
+                lines.global = added;
+            }
+        }
+    }
+    let global_durin_lines = providers
+        .values()
+        .map(|provider| provider.durin)
+        .fold(0_i64, i64::saturating_add);
+    let global_provider_lines = providers
+        .values()
+        .map(|provider| provider.global)
+        .fold(0_i64, i64::saturating_add);
     GoldContext {
-        base: gold_line_base(state, package, slots),
-        durin: if has_provider {
-            stationed_term_count(char_ids, package, DURIN_TERM)
-        } else {
-            0
-        },
+        base,
+        global,
+        global_durin_lines,
+        global_provider_lines,
+        providers,
     }
 }
 /// 设施数量类技能族（`manu_prod_spd&power` / `&manu` / `&trade`）：官方把这些单独算进 `buff.sSpeed`，
@@ -2324,14 +2415,7 @@ pub(crate) fn write_from_active(
             } else {
                 basic
             };
-            let room_gold = gold.as_ref().map(|gold| {
-                gold.base
-                    + members
-                        .iter()
-                        .filter_map(|inst| active.get(inst))
-                        .map(|buffs| durin_provider_lines(buffs, gold.durin))
-                        .sum::<i64>()
-            });
+            let room_gold = gold.as_ref().map(|gold| gold.lines_for_slot(&slot));
             let facility = FacilityCounts {
                 power: power_rooms,
                 trading: trading_rooms,
