@@ -1428,6 +1428,8 @@ pub const BUILDING_ELAPSED_TRADE_PARTNER_PRESENCE: u8 = 23;
 pub const BUILDING_ELAPSED_MANUFACTURE_PARTNER_PRESENCE: u8 = 24;
 /// 版本 25 按宿舍其他干员数量应用 `dorm_rec_oneself2` 自身恢复。
 pub const BUILDING_ELAPSED_DORM_SELF_COUNT: u8 = 25;
+/// 版本 26 将加工站宿舍心情阈值从严格小于修正为含等于。
+pub const BUILDING_ELAPSED_WORKSHOP_DORM_THRESHOLD: u8 = 26;
 /// /building/settleRecycleRoom（payload: {roomSlotIdList}）。
 pub const OP_SETTLE_RECYCLE_ROOM: u16 = 282;
 /// /building/boostRecycleRoom（payload: {roomSlotId,costItemList}）。

@@ -552,6 +552,9 @@ impl ShardWorker {
             )
             .is_none()
             || !dtnext_rules::mood::dorm_self_count_fix_enabled(&mut player.player)
+            || !dtnext_rules::workshop_synth::workshop_dorm_threshold_fix_enabled(
+                &mut player.player,
+            )
         {
             let mut prepared = player.player.fork();
             let resources = &self.resources;
@@ -564,7 +567,7 @@ impl ShardWorker {
                 resources.package.as_deref(),
                 ts,
                 true,
-                persist::BUILDING_ELAPSED_DORM_SELF_COUNT,
+                persist::BUILDING_ELAPSED_WORKSHOP_DORM_THRESHOLD,
             )
             .map_err(anyhow_to_shard)?;
             if changed {
@@ -572,7 +575,7 @@ impl ShardWorker {
                     store
                         .append_checked(
                             ts, uid, persist::OP_BUILDING_ELAPSED_RECYCLE,
-                            &[persist::BUILDING_ELAPSED_DORM_SELF_COUNT],
+                            &[persist::BUILDING_ELAPSED_WORKSHOP_DORM_THRESHOLD],
                         )
                         .map_err(anyhow_to_shard)?;
                 }
