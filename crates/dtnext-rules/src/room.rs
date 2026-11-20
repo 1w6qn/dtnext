@@ -348,6 +348,38 @@ fn sync_training_room(
 
 /// 心情满值（与 accrue::MAX_CHAR_AP 同值，单位 AP）。
 pub const FULL_AP: i64 = 8_640_000;
+const TIMED_AUTO_PRESET: &[&str] = &["building", "timedAutoPresetSince"];
+
+pub fn timed_auto_preset_enabled(state: &mut PlayerState) -> bool {
+    crate::ext::ext_get_i64(state, TIMED_AUTO_PRESET).is_some()
+}
+
+pub fn enable_timed_auto_preset(state: &mut PlayerState, now: i64) -> Result<(), RuleError> {
+    crate::ext::ext_set_i64(state, TIMED_AUTO_PRESET, now)?;
+    Ok(())
+}
+
+fn with_current_preset_mood<T>(
+    state: &mut PlayerState,
+    package: Option<&Package>,
+    now: i64,
+    apply: impl FnOnce(&mut PlayerState) -> Result<(T, bool), RuleError>,
+) -> Result<T, RuleError> {
+    if package.is_none()
+        || !timed_auto_preset_enabled(state)
+        || !crate::accrue::building_clock(state).is_some_and(|clock| clock < now)
+    {
+        return apply(state).map(|(outcome, _)| outcome);
+    }
+    // 选组和换班都在同一个候选态；没有适用预设时不提交额外结算。
+    let mut prepared = state.fork();
+    crate::accrue::accrue_building_outputs_to(&mut prepared, package, now)?;
+    let (outcome, applied) = apply(&mut prepared)?;
+    if applied {
+        *state = prepared;
+    }
+    Ok(outcome)
+}
 
 /// 一次批量换班的结果。
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
@@ -368,6 +400,23 @@ pub fn batch_change_work_char(
     room_slot_id: Option<&str>,
     char_inst_ids: Option<&[i64]>,
 ) -> Result<BatchOutcome, RuleError> {
+    let apply = |state: &mut PlayerState| {
+        apply_batch_change_work_char(state, package, now, room_slot_id, char_inst_ids)
+    };
+    if room_slot_id.is_none() || char_inst_ids.is_none() {
+        with_current_preset_mood(state, package, now, apply)
+    } else {
+        apply(state).map(|(outcome, _)| outcome)
+    }
+}
+
+fn apply_batch_change_work_char(
+    state: &mut PlayerState,
+    package: Option<&Package>,
+    now: i64,
+    room_slot_id: Option<&str>,
+    char_inst_ids: Option<&[i64]>,
+) -> Result<(BatchOutcome, bool), RuleError> {
     let slots = room_slots(state);
     let mut targets: Vec<(String, Vec<i64>)> = Vec::new();
     match (room_slot_id, char_inst_ids) {
@@ -409,10 +458,12 @@ pub fn batch_change_work_char(
         ..BatchOutcome::default()
     };
     let tracked = crate::specialization::training_assist_enabled(state);
+    let mut applied = false;
     for (sid, target) in targets {
         if tracked && tracked_training_conflict(state, &sid, &target).is_some() {
             continue;
         }
+        applied = true;
         // 记录处理前的排班（用于统计变化干员数）。
         let before: Vec<serde_json::Value> = state
             .get(&["building", "roomSlots", sid.as_str(), "charInstIds"])
@@ -443,7 +494,7 @@ pub fn batch_change_work_char(
         }
     }
     crate::accrue::refresh_staffing(state, package, now)?;
-    Ok(outcome)
+    Ok((outcome, applied))
 }
 
 /// 当前 roomSlots 快照（键 → 槽位对象）。
@@ -846,8 +897,21 @@ pub fn use_one_preset_queue_at(
     })
 }
 
-/// 旧自动换班入口：应用房间预设队列里心情比例最高的一组，保留历史 WAL 语义。
+/// 自动换班入口：应用房间预设队列里心情比例最高的一组。
 pub fn use_one_preset_queue(
+    state: &mut PlayerState,
+    package: Option<&Package>,
+    now: i64,
+    room_slot_id: &str,
+) -> Result<UsePresetOutcome, RuleError> {
+    with_current_preset_mood(state, package, now, |state| {
+        let outcome = apply_auto_preset_queue(state, package, now, room_slot_id)?;
+        let applied = outcome.applied;
+        Ok((outcome, applied))
+    })
+}
+
+fn apply_auto_preset_queue(
     state: &mut PlayerState,
     package: Option<&Package>,
     now: i64,

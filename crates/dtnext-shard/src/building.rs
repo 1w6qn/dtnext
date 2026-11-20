@@ -191,6 +191,9 @@ pub(super) fn tick_elapsed(
     let activate_precise_ap = version >= crate::persist::BUILDING_ELAPSED_PRECISE_AP
         && package.is_some()
         && !dtnext_rules::mood::building_ap_fix_enabled(player);
+    let activate_timed_auto_preset = version >= crate::persist::BUILDING_ELAPSED_TIMED_AUTO_PRESET
+        && package.is_some()
+        && !dtnext_rules::room::timed_auto_preset_enabled(player);
     if !activate_recycle
         && !activate_clue
         && !activate_warehouse
@@ -209,6 +212,7 @@ pub(super) fn tick_elapsed(
         && !activate_recycle_completion
         && !activate_dorm_skill_scopes
         && !activate_precise_ap
+        && !activate_timed_auto_preset
         && clock.is_some_and(|last| last >= ts)
     {
         return Ok(false);
@@ -273,6 +277,9 @@ pub(super) fn tick_elapsed(
     }
     if activate_precise_ap {
         dtnext_rules::mood::enable_building_ap_fix(player, ts)?;
+    }
+    if activate_timed_auto_preset {
+        dtnext_rules::room::enable_timed_auto_preset(player, ts)?;
     }
     if activate_dorm
         || activate_trade_init
