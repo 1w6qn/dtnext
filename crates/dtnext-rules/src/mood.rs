@@ -1391,6 +1391,7 @@ pub fn recompute_char_scales_at(
     let has_reset_partner = control_members
         .iter()
         .any(|(_, id)| id == "char_4182_oblvns");
+    let local_trade_threshold = control_trade_threshold_enabled(state);
     let mut control_projection = slots
         .iter()
         .find(|(_, info)| info.room_type == "CONTROL")
@@ -1407,13 +1408,15 @@ pub fn recompute_char_scales_at(
                     highest_per_slot,
                     control_expansion_enabled(state),
                     control_faction_mood_enabled(state),
+                    local_trade_threshold,
                 ),
             )
         });
     if highest_per_slot {
         if let Some((_, projection)) = &mut control_projection {
-            projection.room_products =
-                control_room_products(&room_slots, &control_members, &active, &char_ids, package);
+            projection.room_products = control_room_products(
+                &room_slots, &control_members, &active, &char_ids, package, local_trade_threshold,
+            );
         }
     }
     if let Some((control_slot, projection)) = &control_projection {
@@ -2187,10 +2190,11 @@ pub(crate) struct ControlRoomProducts {
     pub order_limit: i64,
 }
 
-fn room_product_family(buff: &ActiveBuff) -> Option<&'static str> {
+fn room_product_family(buff: &ActiveBuff, local_trade_threshold: bool) -> Option<&'static str> {
     match buff_group_key(&buff.buff_id) {
         "control_mp_psk" | "control_prod_fraction" | "control_bd_spd" => Some("MANUFACTURE"),
         "control_tra_limit&spd" | "control_tra_limit&spd2" => Some("TRADING"),
+        "control_tra_limit&spd3" if local_trade_threshold => Some("TRADING"),
         _ => None,
     }
 }
@@ -2202,13 +2206,14 @@ fn control_room_products(
     active: &HashMap<i64, Vec<ActiveBuff>>,
     char_ids: &HashMap<i64, String>,
     package: &Package,
+    local_trade_threshold: bool,
 ) -> HashMap<String, ControlRoomProducts> {
     let modifiers: Vec<_> = control_members
         .iter()
         .filter_map(|(inst, _)| active.get(inst))
         .flatten()
         .filter_map(|buff| {
-            let target = room_product_family(buff)?;
+            let target = room_product_family(buff, local_trade_threshold)?;
             let desc = buff.description.as_str();
             let (kind, term) = parse_faction_term(desc)?;
             let tag = match kind {
@@ -2252,6 +2257,13 @@ fn control_room_products(
             let Some(speed) = percents.first() else {
                 continue;
             };
+            if buff_group_key(&buff.buff_id) == "control_tra_limit&spd3" {
+                let need = parse_vup_values(desc).first().copied().unwrap_or(0.0);
+                if need > 0.0 && count as f64 >= need {
+                    products.speed += speed;
+                }
+                continue;
+            }
             if buff.buff_id.starts_with("control_mp_psk") {
                 products.experience_speed += speed * count as f64;
                 products.gold_speed += percents.get(1).copied().unwrap_or(0.0) * count as f64;
@@ -2284,6 +2296,7 @@ const MOWANG_CHARS: [&str; 2] = ["char_002_amiya", "char_1001_amiya2"];
 const CONTROL_MOOD_COST_PREFIX: &str = "control_mp_cost";
 const CONTROL_EXPANSION: &[&str] = &["building", "controlMoodExpansionSince"];
 const CONTROL_FACTION_MOOD: &[&str] = &["building", "controlFactionMoodSince"];
+const CONTROL_TRADE_THRESHOLD: &[&str] = &["building", "controlTradeThresholdSince"];
 
 pub fn control_expansion_enabled(state: &mut PlayerState) -> bool {
     crate::ext::ext_get_i64(state, CONTROL_EXPANSION).is_some()
@@ -2300,6 +2313,15 @@ pub fn control_faction_mood_enabled(state: &mut PlayerState) -> bool {
 
 pub fn enable_control_faction_mood(state: &mut PlayerState, now: i64) -> Result<(), RuleError> {
     crate::ext::ext_set_i64(state, CONTROL_FACTION_MOOD, now)?;
+    Ok(())
+}
+
+pub fn control_trade_threshold_enabled(state: &mut PlayerState) -> bool {
+    crate::ext::ext_get_i64(state, CONTROL_TRADE_THRESHOLD).is_some()
+}
+
+pub fn enable_control_trade_threshold(state: &mut PlayerState, now: i64) -> Result<(), RuleError> {
+    crate::ext::ext_set_i64(state, CONTROL_TRADE_THRESHOLD, now)?;
     Ok(())
 }
 
@@ -2717,6 +2739,7 @@ fn control_projection_from_active(
     elapsed: bool,
     expand_control_skills: bool,
     faction_recovery: bool,
+    local_trade_threshold: bool,
 ) -> ControlProjection {
     let has_mowang = members
         .iter()
@@ -2866,7 +2889,7 @@ fn control_projection_from_active(
             if buff.buff_id.starts_with(CONTROL_MOOD_COST_PREFIX) {
                 continue;
             }
-            if elapsed && room_product_family(buff).is_some() {
+            if elapsed && room_product_family(buff, local_trade_threshold).is_some() {
                 continue;
             }
             let desc = buff.description.as_str();
@@ -3296,6 +3319,7 @@ pub fn recompute_control_projection(
         highest_per_slot,
         control_expansion_enabled(state),
         control_faction_mood_enabled(state),
+        control_trade_threshold_enabled(state),
     );
     write_control_projection(state, slot_id.as_str(), &projection)?;
     Ok(projection)
