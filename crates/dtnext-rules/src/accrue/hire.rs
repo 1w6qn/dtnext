@@ -1,6 +1,6 @@
 //! 人力办公室联络。存档 processPoint 是本次联络剩余工作量，不是累计量。
 
-use crate::ext::ext_get_i64;
+use crate::ext::{ext_get_i64, ext_set_i64};
 use crate::RuleError;
 use dtnext_data::Package;
 use dtnext_state::PlayerState;
@@ -9,6 +9,16 @@ use serde_json::Value;
 const ROOM: &str = "HIRE";
 // 办公室机制：基准 12 小时一次，100 点/秒。ResSpeed 只改变推进速度。
 const CONTACT_POINTS: i64 = 12 * 3600 * 100;
+const IDLE_MOOD: &[&str] = &["building", "hireIdleMoodSince"];
+
+pub fn hire_idle_mood_enabled(state: &mut PlayerState) -> bool {
+    ext_get_i64(state, IDLE_MOOD).is_some()
+}
+
+pub fn enable_hire_idle_mood(state: &mut PlayerState, now: i64) -> Result<(), RuleError> {
+    ext_set_i64(state, IDLE_MOOD, now)?;
+    Ok(())
+}
 
 struct Contact {
     speed: i64,
@@ -16,6 +26,39 @@ struct Contact {
     cap: i64,
     remaining: i64,
     staffed: bool,
+}
+
+/// 联络库满时技能仍由进驻决定，只停止工作消耗。
+pub(crate) fn hire_stock_full(state: &mut PlayerState, package: &Package, slot: &str) -> bool {
+    contact(state, package, slot).is_some_and(|contact| contact.stock >= contact.cap)
+}
+
+pub(super) fn next_hire_full(
+    state: &mut PlayerState,
+    package: &Package,
+    cursor: i64,
+) -> Option<i64> {
+    if !hire_idle_mood_enabled(state) {
+        return None;
+    }
+    let mut next = None;
+    for slot in state.object_keys(&["building", "rooms", ROOM]).unwrap_or_default() {
+        let Some(contact) = contact(state, package, &slot)
+            .filter(|contact| contact.staffed && contact.speed > 0 && contact.stock < contact.cap)
+        else {
+            continue;
+        };
+        let work = (contact.cap - contact.stock - 1)
+            .saturating_mul(CONTACT_POINTS)
+            .saturating_add(contact.remaining);
+        let last = state
+            .get_i64(&["building", "rooms", ROOM, &slot, "lastUpdateTime"])
+            .unwrap_or(cursor)
+            .max(cursor);
+        let at = last.saturating_add((work - 1) / contact.speed + 1);
+        next = Some(next.map_or(at, |old: i64| old.min(at)));
+    }
+    next
 }
 
 fn contact(state: &mut PlayerState, package: &Package, slot: &str) -> Option<Contact> {

@@ -1423,6 +1423,7 @@ pub fn recompute_char_scales_at(
     let Some(char_keys) = state.object_keys(&["building", "chars"]) else {
         return Ok(MoodOutcome::default());
     };
+    let hire_idle_mood = crate::accrue::hire_idle_mood_enabled(state);
     let mut changed = 0_usize;
     let mut considered = 0_usize;
     for key in char_keys {
@@ -1676,6 +1677,7 @@ pub fn recompute_char_scales_at(
                         }
                     }
                     "WORKSHOP" if highest_per_slot => 0,
+                    "HIRE" if hire_idle_mood && crate::accrue::hire_stock_full(state, package, slot_id) => 0,
                     room_type if work_consumes(room_type) => {
                         if room_eliminate[*index] {
                             0
