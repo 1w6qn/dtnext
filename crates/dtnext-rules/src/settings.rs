@@ -10,7 +10,6 @@
 //! - 业务拒绝用 `ShardError` 回 400 + `contracts/errors.json` 的静态 body；参考实现的消息带具体 id，
 //!   本端为了让 body 字节稳定（可进契约表）不带 id。
 //! - `type` 越界时参考实现会把 JS 数组撑成稀疏数组写进存档；本端 no-op + warn。
-//! - 不触发 SetBuildingAssist 任务事件（本项目没有任务系统）。
 
 use dtnext_data::Package;
 use dtnext_state::PlayerState;
@@ -98,6 +97,7 @@ pub enum AssistReject {
 pub struct SetAssistOutcome {
     pub changed: bool,
     pub reject: Option<AssistReject>,
+    pub settled_at: Option<i64>,
 }
 
 /// troop.chars 里是否有该实例（只取键名，不克隆整棵子树）。
@@ -108,17 +108,40 @@ pub fn char_inst_exists(state: &mut PlayerState, inst_id: i64) -> bool {
     keys.iter().any(|key| key.parse::<i64>() == Ok(inst_id))
 }
 
-/// /building/setBuildingAssist：把干员放到助战位 type（-1 清空），同一干员只能占一个位。
+/// 历史 WAL 直接写入副手名单，不补做信赖结算。
 pub fn set_building_assist(
     state: &mut PlayerState,
     package: Option<&Package>,
     slot_type: i64,
     char_inst_id: i64,
 ) -> Result<SetAssistOutcome, RuleError> {
+    set_building_assist_inner(state, package, slot_type, char_inst_id, None)
+}
+
+/// 实时换人先结算旧名单，再写入副手位（-1 清空）。
+pub fn set_building_assist_at(
+    state: &mut PlayerState,
+    package: Option<&Package>,
+    constants: &crate::BuildingConstants,
+    now: i64,
+    slot_type: i64,
+    char_inst_id: i64,
+) -> Result<SetAssistOutcome, RuleError> {
+    set_building_assist_inner(state, package, slot_type, char_inst_id, Some((constants, now)))
+}
+
+fn set_building_assist_inner(
+    state: &mut PlayerState,
+    package: Option<&Package>,
+    slot_type: i64,
+    char_inst_id: i64,
+    timing: Option<(&crate::BuildingConstants, i64)>,
+) -> Result<SetAssistOutcome, RuleError> {
     if char_inst_id != -1 && !char_inst_exists(state, char_inst_id) {
         return Ok(SetAssistOutcome {
             changed: false,
             reject: Some(AssistReject::UnknownCharInst(char_inst_id)),
+            settled_at: None,
         });
     }
     let Some(current) = state.get(&["building", "assist"]).and_then(|value| {
@@ -129,6 +152,7 @@ pub fn set_building_assist(
         return Ok(SetAssistOutcome {
             changed: false,
             reject: None,
+            settled_at: None,
         });
     };
     let mut assist = current;
@@ -141,6 +165,7 @@ pub fn set_building_assist(
         return Ok(SetAssistOutcome {
             changed: false,
             reject: None,
+            settled_at: None,
         });
     }
     let slot = slot_type as usize;
@@ -157,7 +182,11 @@ pub fn set_building_assist(
         assist[slot] = char_inst_id;
         changed = true;
     }
+    let mut settled_at = None;
     if changed {
+        if let Some((constants, now)) = timing {
+            settled_at = Some(crate::accrue::settle_assist_change(state, constants, char_inst_id, now)?);
+        }
         state.set_value(
             &["building", "assist"],
             Value::Array(assist.iter().map(|value| Value::from(*value)).collect()),
@@ -170,5 +199,6 @@ pub fn set_building_assist(
     Ok(SetAssistOutcome {
         changed,
         reject: None,
+        settled_at,
     })
 }

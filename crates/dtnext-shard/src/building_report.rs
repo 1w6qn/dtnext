@@ -28,7 +28,11 @@ fn assist_report_empty() -> serde_json::Value {
 ///
 /// 返回当前游戏日起点日界；跨多日只结算一次（按自然结束日 `start + 86400` 记账，中间缺失的
 /// 日界不伪造桶），窗口外旧桶就地清理。
-fn assist_report_advance(state: &mut PlayerState, now: i64) -> Option<i64> {
+fn assist_report_advance(
+    state: &mut PlayerState,
+    now: i64,
+    previous_roster: Option<&[(i64, f64)]>,
+) -> Option<i64> {
     let boundary = assist_report_day_boundary(now);
     let cur = dtnext_rules::ext_get(state, &ASSIST_REPORT_CUR);
     let start = cur
@@ -37,10 +41,18 @@ fn assist_report_advance(state: &mut PlayerState, now: i64) -> Option<i64> {
         .and_then(serde_json::Value::as_i64);
     if let (Some(cur), Some(start)) = (cur.as_ref(), start) {
         if start < boundary {
+            let current_roster;
+            let roster = match previous_roster {
+                Some(roster) => roster,
+                None => {
+                    current_roster = assist_report_favor_snapshot(state);
+                    &current_roster
+                }
+            };
             let bucket = serde_json::json!({
                 "manufacture": cur.get("manufacture").cloned().unwrap_or_else(|| serde_json::json!({})),
                 "trading": cur.get("trading").cloned().unwrap_or_else(|| serde_json::json!({})),
-                "favor": assist_report_final_favor(state, cur),
+                "favor": assist_report_final_favor(cur, roster),
             });
             let ts = (start + 86_400).to_string();
             let mut path = ASSIST_REPORT_DAYS.to_vec();
@@ -73,18 +85,17 @@ fn assist_report_advance(state: &mut PlayerState, now: i64) -> Option<i64> {
     Some(boundary)
 }
 
-/// 结算前给当日 `favor` 补齐当前在岗副手：官服桶里每个游戏日都会列出当时的副手
-/// （无变化时 `[v,v]`），因此没有观测记录的槽位用结算时的当前信赖值兜底。
+/// 给当日 `favor` 补齐缺少观测记录的副手（无变化时 `[v,v]`）。
 fn assist_report_final_favor(
-    state: &mut PlayerState,
     cur: &serde_json::Value,
+    roster: &[(i64, f64)],
 ) -> serde_json::Value {
     let mut favor = cur
         .get("favor")
         .and_then(serde_json::Value::as_object)
         .cloned()
         .unwrap_or_default();
-    for (id, value) in assist_report_favor_snapshot(state) {
+    for &(id, value) in roster {
         let inst = id.to_string();
         favor
             .entry(inst)
@@ -105,7 +116,7 @@ pub(super) fn assist_report_add_manufacture(
     if count <= 0 {
         return;
     }
-    if assist_report_advance(state, now).is_none() {
+    if assist_report_advance(state, now, None).is_none() {
         return;
     }
     let path = ["building", "assistReport", "cur", "manufacture", item_id];
@@ -130,7 +141,7 @@ pub(super) fn assist_report_add_trading(state: &mut PlayerState, now: i64, gold:
     if gold <= 0 && orders <= 0 {
         return;
     }
-    if assist_report_advance(state, now).is_none() {
+    if assist_report_advance(state, now, None).is_none() {
         return;
     }
     let path = ["building", "assistReport", "cur", "trading", "4001"];
@@ -196,8 +207,15 @@ fn assist_report_assist_ids(state: &mut PlayerState) -> Vec<i64> {
 /// `favorPoint` 在存档里是浮点叶子（`accrue_favor` 用 `leaf_f64` 累加），必须用 `get_f64` 读，
 /// 否则日内有一次 `+gain` 后整数读取会失败、报告退化成 0。
 pub(super) fn assist_report_favor_snapshot(state: &mut PlayerState) -> Vec<(i64, f64)> {
-    assist_report_assist_ids(state)
-        .into_iter()
+    let ids = assist_report_assist_ids(state);
+    assist_report_favor_for(state, ids)
+}
+
+fn assist_report_favor_for(
+    state: &mut PlayerState,
+    ids: impl IntoIterator<Item = i64>,
+) -> Vec<(i64, f64)> {
+    ids.into_iter()
         .map(|id| {
             let inst = id.to_string();
             let favor = state
@@ -218,9 +236,30 @@ pub(super) fn assist_report_record_favor(
     before: &[(i64, f64)],
     after: &[(i64, f64)],
 ) {
-    if assist_report_advance(state, now).is_none() {
+    if assist_report_advance(state, now, None).is_none() {
         return;
     }
+    assist_report_write_favor(state, before, after);
+}
+
+/// 换人后仍用换人前的名单补齐旧日桶，不能把新副手记入昨天。
+pub(super) fn assist_report_record_assist_change(
+    state: &mut PlayerState,
+    now: i64,
+    before: &[(i64, f64)],
+) {
+    if assist_report_advance(state, now, Some(before)).is_none() {
+        return;
+    }
+    let after = assist_report_favor_for(state, before.iter().map(|&(id, _)| id));
+    assist_report_write_favor(state, before, &after);
+}
+
+fn assist_report_write_favor(
+    state: &mut PlayerState,
+    before: &[(i64, f64)],
+    after: &[(i64, f64)],
+) {
     for ((id, before_favor), (_, after_favor)) in before.iter().zip(after.iter()) {
         let inst = id.to_string();
         let path = ["building", "assistReport", "cur", "favor", inst.as_str()];
@@ -259,8 +298,8 @@ pub(super) fn assist_report_read(
     now: i64,
     max_favor: i64,
 ) -> Vec<serde_json::Value> {
-    let boundary =
-        assist_report_advance(state, now).unwrap_or_else(|| assist_report_day_boundary(now));
+    let boundary = assist_report_advance(state, now, None)
+        .unwrap_or_else(|| assist_report_day_boundary(now));
     let current = assist_report_favor_snapshot(state);
     let mut reports = Vec::with_capacity(ASSIST_REPORT_DAY_SPAN as usize);
     for offset in [0i64, -86_400, -172_800, -259_200] {

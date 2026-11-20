@@ -97,7 +97,7 @@ pub const OP_USE_ONE_PRESET_QUEUE: u16 = 13;
 /// /building/changeBGM：payload {musicId}，重放按同一权威表校验后写 selected/inUse。
 pub const OP_CHANGE_BGM: u16 = 17;
 
-/// /building/setBuildingAssist：payload {type,charInstId}。
+/// 历史副手名单记录：payload {type,charInstId}。实时写入由 OP_USER_COMMIT_V2 保存分区结果。
 pub const OP_SET_BUILDING_ASSIST: u16 = 18;
 /// 模块 #2：/building/addPresetQueue（payload = {slotId,charInstIdList?}，ts=请求 now）。
 pub const OP_ADD_PRESET_QUEUE: u16 = 14;
@@ -1339,7 +1339,7 @@ pub const OP_RLV2_REROLL_NODE: u16 = 261;
 pub const OP_SET_ASSIST_CHAR_LIST_V2: u16 = 262;
 pub const OP_SET_CARD_SHOW_MEDAL_V2: u16 = 263;
 pub const OP_RECEIVE_SOCIAL_POINT_V2: u16 = 264;
-/// /user 已校验并编码成功的状态提交（payload {operation,partitions}）。
+/// 已校验并编码成功的玩家状态提交（payload {operation,partitions}）。
 /// 保存实际改变的分区，旧 op 继续按旧规则重放；拒绝请求不进入此日志。
 pub const OP_USER_COMMIT_V2: u16 = 265;
 /// 回溯初始化与周机会刷新；冻结实际分区，旧 syncData WAL 不追加新行为。

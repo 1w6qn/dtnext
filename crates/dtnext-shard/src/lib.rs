@@ -922,7 +922,7 @@ impl ShardWorker {
         player.change_bgm_response(music_id, package.as_deref())
     }
 
-    /// 模块 #2：/building/setBuildingAssist（先写 WAL，再写入助战位；未知实例 → 400）。
+    /// /building/setBuildingAssist：候选态先结算旧副手，再持久化实际变更分区。
     fn set_building_assist(
         &mut self,
         uid: &str,
@@ -930,16 +930,10 @@ impl ShardWorker {
         slot_type: i64,
         char_inst_id: i64,
     ) -> ShardResult {
-        // 先物化（恢复失败时不要写一条无法重放的 WAL 记录）。
-        self.player_mut(uid).map_err(anyhow_to_shard)?;
-        let payload = serde_json::json!({ "type": slot_type, "charInstId": char_inst_id });
-        let payload = serde_json::to_vec(&payload).unwrap_or_default();
-        self.log_record(now, uid, OP_SET_BUILDING_ASSIST, &payload);
-        let player = self
-            .players
-            .get_mut(uid)
-            .expect("player entry was just ensured");
-        player.set_building_assist_response(slot_type, char_inst_id)
+        let constants = self.resources.building_constants;
+        self.commit_user_request_checked(uid, now, OP_SET_BUILDING_ASSIST, |player, package| {
+            player.set_building_assist_response(package, &constants, now, slot_type, char_inst_id)
+        })
     }
 
     /// /building/buyLabor：兑换前结算已有无人机充能。

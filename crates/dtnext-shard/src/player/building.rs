@@ -3,7 +3,8 @@
 use super::PlayerWorker;
 use crate::building_report::{
     advance_delivery_missions, assist_report_add_manufacture, assist_report_add_trading,
-    assist_report_gold, assist_report_read,
+    assist_report_favor_snapshot, assist_report_gold, assist_report_read,
+    assist_report_record_assist_change,
 };
 use crate::{anyhow_to_shard, business_error, ClueOp, ShardError, ShardReply, ShardResult};
 use bytes::Bytes;
@@ -322,13 +323,18 @@ impl PlayerWorker {
     /// 模块 #2：/building/setBuildingAssist —— 未知实例按参考实现回 400（CHAR_INST_NOT_FOUND）。
     pub(crate) fn set_building_assist_response(
         &mut self,
+        package: Option<&Package>,
+        constants: &dtnext_rules::BuildingConstants,
+        now: i64,
         slot_type: i64,
         char_inst_id: i64,
     ) -> ShardResult {
-        let package = self.package.clone();
-        let outcome = dtnext_rules::set_building_assist(
+        let before = assist_report_favor_snapshot(&mut self.player);
+        let outcome = dtnext_rules::settings::set_building_assist_at(
             &mut self.player,
-            package.as_deref(),
+            package,
+            constants,
+            now,
             slot_type,
             char_inst_id,
         )
@@ -336,6 +342,9 @@ impl PlayerWorker {
         if let Some(reject) = outcome.reject {
             tracing::warn!(slot = slot_type, inst = char_inst_id, reject = ?reject, "setBuildingAssist rejected");
             return Err(business_error(errors::CHAR_INST_NOT_FOUND));
+        }
+        if let Some(at) = outcome.settled_at {
+            assist_report_record_assist_change(&mut self.player, at, &before);
         }
         tracing::info!(
             slot = slot_type,

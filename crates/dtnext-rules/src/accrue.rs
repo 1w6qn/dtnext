@@ -156,17 +156,9 @@ pub fn accrue_char_ap(player: &mut PlayerState, ts: i64) -> Result<(usize, usize
     Ok(player.advance_char_ap(ts as f64, MAX_CHAR_AP))
 }
 
-/// 干员信赖：在岗（roomSlots）+ 助战（assist）干员按 basicFavorPerDay/24h 累积，
-/// 写入 troop.chars[instId].favorPoint 与 troop.charGroup[charId].favorPoint（不封顶）。
-///
-/// 与 AP 一样只走标量叶子：不再逐人克隆 building.chars / troop.chars 对象
-/// （真实存档 48 个在岗目标，每人 2-3 次对象克隆在 tick 里累计约 0.5-1.5 ms）。
-fn accrue_favor(player: &mut PlayerState, constants: &BuildingConstants, ts: i64) -> Result<usize> {
-    let per_day = constants.basic_favor_per_day.max(0) as f64;
-    let per_sec = (per_day / 24.0).max(1.0) / 3600.0;
-    if per_sec <= 0.0 {
-        return Ok(0);
-    }
+const ASSIST_FAVOR_CHANGED_AT: &[&str] = &["building", "assistFavorChangedAt"];
+
+fn favor_targets(player: &mut PlayerState) -> Vec<i64> {
     let mut targets: Vec<i64> = Vec::new();
     let mut seen: HashSet<i64> = HashSet::new();
     if let Some(slot_keys) = player.object_keys(&["building", "roomSlots"]) {
@@ -194,9 +186,49 @@ fn accrue_favor(player: &mut PlayerState, constants: &BuildingConstants, ts: i64
             }
         }
     }
-    if targets.is_empty() {
-        return Ok(0);
+    targets
+}
+
+/// 先按旧名单结算；新成员此前既不在岗也不是副手时才重设起算点。
+pub(crate) fn settle_assist_change(
+    player: &mut PlayerState,
+    constants: &BuildingConstants,
+    incoming: i64,
+    ts: i64,
+) -> Result<i64> {
+    let ts = ts.max(building_clock(player).unwrap_or(ts))
+        .max(crate::ext::ext_get_i64(player, ASSIST_FAVOR_CHANGED_AT).unwrap_or(ts));
+    let targets = favor_targets(player);
+    let new_target = incoming > 0 && !targets.contains(&incoming);
+    accrue_favor_for(player, constants, ts, targets, true)?;
+    if new_target {
+        let inst = incoming.to_string();
+        let path = ["building", "favor", inst.as_str()];
+        let last = crate::ext::ext_get(player, &path).and_then(|v| v.as_f64());
+        if !last.is_some_and(|last| last >= ts as f64) {
+            crate::ext::ext_set(player, &path, Value::from(ts as f64))?;
+        }
     }
+    crate::ext::ext_set_i64(player, ASSIST_FAVOR_CHANGED_AT, ts)?;
+    Ok(ts)
+}
+
+/// 在岗与副手按时长累积；未发生新版换人的历史档保留原时间戳行为。
+fn accrue_favor(player: &mut PlayerState, constants: &BuildingConstants, ts: i64) -> Result<usize> {
+    let targets = favor_targets(player);
+    let forward_only = crate::ext::ext_get_i64(player, ASSIST_FAVOR_CHANGED_AT).is_some();
+    accrue_favor_for(player, constants, ts, targets, forward_only)
+}
+
+fn accrue_favor_for(
+    player: &mut PlayerState,
+    constants: &BuildingConstants,
+    ts: i64,
+    targets: Vec<i64>,
+    forward_only: bool,
+) -> Result<usize> {
+    let per_day = constants.basic_favor_per_day.max(0) as f64;
+    let per_sec = (per_day / 24.0).max(1.0) / 3600.0;
     let ts_f = ts as f64;
     let mut updated = 0usize;
     for inst in targets {
@@ -209,6 +241,9 @@ fn accrue_favor(player: &mut PlayerState, constants: &BuildingConstants, ts: i64
         let last = crate::ext::ext_get(player, &["building", "favor", inst_str])
             .and_then(|value| value.as_f64())
             .unwrap_or(ts_f);
+        if forward_only && last > ts_f {
+            continue;
+        }
         crate::ext::ext_set(player, &["building", "favor", inst_str], Value::from(ts_f))?;
         let elapsed = ts_f - last;
         if elapsed <= 0.0 {
