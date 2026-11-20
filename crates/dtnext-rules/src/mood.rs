@@ -36,7 +36,7 @@
 //!   （制造/贸易每名 `BasicSpeedBuff=0.01`，发电/人力/训练每间一次 0.05）再加中枢全局系数。
 //!   计数/条件族支持资源点、宿舍等级、赤金产线、设施数量、招募位等；无法求值的族仍整间跳过并保留官方值。
 //!   生产结算直接读回灌后的 `buff.speed`，训练叶子 `trainee.speed` 同步刷新。
-//! - 房间心情消耗修正投影 `rooms.<type>.<slot>.buff.apCost.self`（制造/贸易/人力/发电/会客）：
+//! - 房间心情消耗修正投影 `rooms.<type>.<slot>.buff.apCost.self`（制造/贸易/人力/发电/会客/回收）：
 //!   值为「点/小时 × 100」的消耗减少量（`心情每小时消耗 +0.25` → `-25`，`-0.25` → `+25`），
 //!   同组取最高档后折算；换班迁移时旧房间同名条目写 0（delta 只表达路径改写），涣散后技能失效归零。
 //! - 宿舍「患难之交」（`dorm_exchangeAp`）：满心情的进驻者与前一位进驻者互换 `ap`；
@@ -2141,9 +2141,13 @@ fn recompute_char_scales_inner(
     crate::workshop::apply_workshop_projection(state, package)?;
 
     // 房间级心情消耗修正投影（apCost.self，复用上面已解析的激活技能）。
+    let recycle_cost_projection = crate::recycle::mood_cost_projection_enabled(state);
     let cost_slots: Vec<(String, String, Vec<i64>)> = slots
         .iter()
-        .filter(|(_, info)| is_cost_room(&info.room_type))
+        .filter(|(_, info)| {
+            is_cost_room(&info.room_type)
+                && (info.room_type != "RECYCLE" || recycle_cost_projection)
+        })
         .map(|(slot_id, info)| {
             (
                 slot_id.clone(),
@@ -3282,11 +3286,18 @@ fn write_i64_count(state: &mut PlayerState, path: &[&str], value: i64) -> Result
 /// `trade_ord_spd&cost` 的 `心情每小时消耗 -0.25` → `+25`；`power_rec_spd&cost` 的
 /// `心情每小时消耗 -0.52` → `+52`。
 ///
-/// 只投影输出房的 `self` 子表：`all`（房间级全体减免）暂留，`single/exclude` 属宿舍
-/// （已由宿舍投影处理），`TRAINING` 的 `apCost` 是数字（不处理）。
+/// 只投影输出房的 `self` 子表；回收站从基建载荷版本 27 起启用。`all`（房间级全体减免）暂留，
+/// `single/exclude` 属宿舍（已由宿舍投影处理），`TRAINING` 的 `apCost` 是数字（不处理）。
 /// 换班/涣散后不在目标集合里的旧条目写 0 而不是删除：delta 只表达「改路径」，
 /// 写 0 与官方的「条目缺失」语义等价（客户端按 0 处理）。
-const COST_ROOM_TYPES: [&str; 5] = ["MANUFACTURE", "TRADING", "HIRE", "POWER", "MEETING"];
+const COST_ROOM_TYPES: [&str; 6] = [
+    "MANUFACTURE",
+    "TRADING",
+    "HIRE",
+    "POWER",
+    "MEETING",
+    "RECYCLE",
+];
 
 fn is_cost_room(room_type: &str) -> bool {
     COST_ROOM_TYPES.contains(&room_type)
@@ -3297,12 +3308,15 @@ fn cost_room_slots(state: &mut PlayerState) -> Vec<(String, String, Vec<i64>)> {
     let Some(slot_keys) = state.object_keys(&["building", "roomSlots"]) else {
         return Vec::new();
     };
+    let recycle_cost_projection = crate::recycle::mood_cost_projection_enabled(state);
     let mut out = Vec::new();
     for slot_id in slot_keys {
         let room_type = state
             .get_str(&["building", "roomSlots", slot_id.as_str(), "roomId"])
             .unwrap_or_default();
-        if !is_cost_room(&room_type) {
+        if !is_cost_room(&room_type)
+            || (room_type == "RECYCLE" && !recycle_cost_projection)
+        {
             continue;
         }
         let members: Vec<i64> = state

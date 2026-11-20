@@ -14,6 +14,7 @@ const TABLE: &str = "building_data";
 const BEAN: &str = "clz_Torappu_BuildingData";
 const ACTIVE: &[&str] = &["building", "recycleEnabledAt"];
 const COMPLETION_FIX: &[&str] = &["building", "recycleCompletionFixedAt"];
+const MOOD_COST_PROJECTION: &[&str] = &["building", "recycleMoodCostProjectionAt"];
 const POOLS: &str = "RecycleRoomOutputPoolDatas";
 const ITEMS: &str = "RecycleRoomOutputPoolContentDatas";
 
@@ -44,6 +45,17 @@ pub fn completion_fix_enabled(state: &mut PlayerState) -> bool {
 
 pub fn enable_completion_fix(state: &mut PlayerState, now: i64) -> Result<(), RuleError> {
     ext_set_i64(state, COMPLETION_FIX, now)?;
+    Ok(())
+}
+
+pub fn mood_cost_projection_enabled(state: &mut PlayerState) -> bool {
+    ext_get_i64(state, MOOD_COST_PROJECTION).is_some()
+}
+
+pub fn enable_mood_cost_projection(state: &mut PlayerState, now: i64) -> Result<(), RuleError> {
+    if !mood_cost_projection_enabled(state) {
+        ext_set_i64(state, MOOD_COST_PROJECTION, now)?;
+    }
     Ok(())
 }
 
