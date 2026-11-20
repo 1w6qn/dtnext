@@ -1391,6 +1391,8 @@ pub const BUILDING_ELAPSED_TRAIN_WISDOM: u8 = 7;
 pub const BUILDING_ELAPSED_CONTROL_EXPANSION: u8 = 8;
 /// 版本 9 分开计算「坚毅随和」的全员与同派系回复。
 pub const BUILDING_ELAPSED_CONTROL_FACTION_MOOD: u8 = 9;
+/// 版本 10 会客室空岗消费时间但不增加搜集进度。
+pub const BUILDING_ELAPSED_CLUE_IDLE: u8 = 10;
 /// /building/settleRecycleRoom（payload: {roomSlotIdList}）。
 pub const OP_SETTLE_RECYCLE_ROOM: u16 = 282;
 /// /building/boostRecycleRoom（payload: {roomSlotId,costItemList}）。
