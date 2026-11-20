@@ -18,11 +18,17 @@
 //! 未投影（参考实现同样不产生）：`frate`（加工站充能）、`fFix`（固定副产物）、`activeBonus`、
 //! `costFormula`（按配方 id 的减免）、以及条件/计数型技能（`workshop_formula_dorm`、
 //! `workshop_formula_drop`、`&ext`、`workshop_formula_frost` 资源点加成等）。
+//! 修正门控下与合成共用成本解析；晶体技能不再泛化到 `W_EVOLVE`。2.7.91 DTO 虽有
+//! `costFormula {formulaIds, reduction}` / `frate {fid, rate}`，但前者减免符号、后者附加概率
+//! 的口径尚无本版本实测，故晶体配方专属成本与概率暂不投影，不猜测客户端语义。
 use dtnext_data::Package;
 use dtnext_state::PlayerState;
 use serde_json::{json, Value};
 
 use crate::mood::active_buffs_with_slot_selection;
+use crate::workshop_synth::{
+    crystal_workshop_skill, fixed_workshop_ap_cost_enabled, parse_cost_rule, CostRuleKind,
+};
 use crate::{ActiveBuff, RuleError};
 
 const WORKSHOP_ROOM: &str = "WORKSHOP";
@@ -128,13 +134,13 @@ fn first_percent(text: &str) -> Option<f64> {
 }
 
 /// 单条技能对投影的贡献（就地修改 `out`）。
-fn project_buff(out: &mut Value, buff: &ActiveBuff) {
+fn project_buff(out: &mut Value, buff: &ActiveBuff, fixed_ap_cost: bool) {
     let description = buff.description.as_str();
     let types = buff_types(buff);
     let first_type = types.first().cloned().unwrap_or_default();
     // 副产物概率倍率（条件/计数型另在结算处理，这里只投影固定值）。
     if let Some(clause) = clause_after(description, "副产品的产出概率") {
-        if !clause.contains('每') {
+        if !clause.contains('每') && !(fixed_ap_cost && crystal_workshop_skill(&buff.buff_id)) {
             if let Some(percent) = first_percent(clause) {
                 for target in &types {
                     let path = ["rate", target.as_str()];
@@ -163,6 +169,43 @@ fn project_buff(out: &mut Value, buff: &ActiveBuff) {
         }
         return;
     }
+    if fixed_ap_cost && !description.contains("宿舍内每有") {
+        // 配方专属成本不能用只有单一配方类型的成本字段表达；宿舍投影保留旧路径。
+        if crystal_workshop_skill(&buff.buff_id) {
+            return;
+        }
+        let Some(rule) = parse_cost_rule(description, &buff.buff_id, true) else {
+            return;
+        };
+        match rule.kind {
+            CostRuleKind::Absolute => {
+                out["costForce"] = json!({"type": first_type, "cost": json_number(rule.amount)});
+            }
+            CostRuleKind::Divide => {
+                out["costDevide"] = json!({
+                    "type": first_type,
+                    "limit": rule.need.round() as i64,
+                    "denominator": json_number(rule.amount),
+                });
+            }
+            CostRuleKind::Delta if rule.threshold => {
+                out["costRe"] = json!({
+                    "type": first_type,
+                    "from": rule.need.round() as i64,
+                    "change": json_number(rule.amount),
+                });
+            }
+            CostRuleKind::Delta => {
+                out["cost"] = json!({
+                    "type": first_type,
+                    "limit": rule.need.round() as i64,
+                    "reduction": json_number(rule.amount.abs()),
+                });
+            }
+        }
+        return;
+    }
+    // 以下旧解析仅供未启用修正的状态/WAL 重放，保留历史投影。
     // 心情消耗恒定为 X。
     if description.contains("心情消耗恒定为") {
         if let Some(cost) = first_tag_number(
@@ -218,7 +261,7 @@ fn project_buff(out: &mut Value, buff: &ActiveBuff) {
 
 /// 无状态工具入口，按旧选档生成加工站投影（无相关技能 = 中性结构）。
 pub fn workshop_buff_for(package: &Package, char_id: &str, level: i64, phase: i64) -> Value {
-    workshop_buff_for_with_slot_selection(package, char_id, level, phase, false)
+    workshop_buff_for_with_slot_selection(package, char_id, level, phase, false, false)
 }
 
 fn workshop_buff_for_with_slot_selection(
@@ -227,6 +270,7 @@ fn workshop_buff_for_with_slot_selection(
     level: i64,
     phase: i64,
     highest_per_slot: bool,
+    fixed_ap_cost: bool,
 ) -> Value {
     let mut out = neutral_workshop_buff();
     for buff in active_buffs_with_slot_selection(
@@ -238,7 +282,7 @@ fn workshop_buff_for_with_slot_selection(
         false,
         highest_per_slot,
     ) {
-        project_buff(&mut out, &buff);
+        project_buff(&mut out, &buff, fixed_ap_cost);
     }
     out
 }
@@ -252,6 +296,7 @@ pub fn apply_workshop_projection(
         return Ok(0);
     };
     let highest_per_slot = crate::accrue::building_clock(state).is_some();
+    let fixed_ap_cost = fixed_workshop_ap_cost_enabled(state);
     let mut changed = 0_usize;
     for slot_id in slot_keys {
         let stationed = state
@@ -278,6 +323,7 @@ pub fn apply_workshop_projection(
                     level,
                     phase,
                     highest_per_slot,
+                    fixed_ap_cost,
                 )
             }
             None => neutral_workshop_buff(),

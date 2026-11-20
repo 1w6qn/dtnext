@@ -1411,6 +1411,8 @@ pub const BUILDING_ELAPSED_PRECISE_AP: u8 = 17;
 pub const BUILDING_ELAPSED_TIMED_AUTO_PRESET: u8 = 18;
 /// 版本 19 按宿舍进驻顺序触发「患难之交」。
 pub const BUILDING_ELAPSED_DORM_ENTRY_ORDER: u8 = 19;
+/// 版本 20 接入加工站按配方适用的固定心情成本修正。
+pub const BUILDING_ELAPSED_WORKSHOP_AP_COST: u8 = 20;
 /// /building/settleRecycleRoom（payload: {roomSlotIdList}）。
 pub const OP_SETTLE_RECYCLE_ROOM: u16 = 282;
 /// /building/boostRecycleRoom（payload: {roomSlotId,costItemList}）。
