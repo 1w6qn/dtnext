@@ -5,7 +5,7 @@
 use super::*;
 use crate::building_report::{
     advance_delivery_missions, assist_report_add_manufacture, assist_report_add_trading,
-    assist_report_favor_snapshot, assist_report_gold, assist_report_record_favor,
+    assist_report_gold,
 };
 use crate::persist::{OP_PAY_CONFIRM, Record};
 use crate::resources::ShardResources;
@@ -15,6 +15,7 @@ use dtnext_rules::{
 };
 use dtnext_store::Store as PlayerDb;
 
+mod building_legacy;
 mod pay;
 mod rlv2;
 mod tower;
@@ -382,6 +383,33 @@ impl<'a> Context<'a> {
             shop: resources.shop.as_deref(),
             crisis: resources.crisis.as_deref(),
             gacha: resources.gacha.as_deref(),
+        }
+    }
+
+    fn replay_building_elapsed(
+        &self,
+        state: &mut PlayerState,
+        record: &Record,
+        enable_recycle: bool,
+        version: u8,
+    ) {
+        let mut prepared = state.fork();
+        match building::tick_elapsed(
+            &mut prepared,
+            self.formulas,
+            self.constants,
+            self.trading,
+            self.clue,
+            self.package.map(Arc::as_ref),
+            record.ts,
+            enable_recycle,
+            version,
+        ) {
+            Ok(true) => *state = prepared,
+            Ok(false) => {}
+            Err(err) => {
+                tracing::warn!(seq = record.seq, uid = %record.uid, error = %err, "replay building elapsed failed")
+            }
         }
     }
 
@@ -2477,28 +2505,14 @@ impl<'a> Context<'a> {
                     ),
                 }
             }
-            persist::OP_BUILDING_ELAPSED | persist::OP_BUILDING_ELAPSED_RECYCLE => {
-                let mut prepared = state.fork();
-                match building::tick_elapsed(
-                    &mut prepared,
-                    formulas,
-                    constants,
-                    trading,
-                    clue,
-                    package.map(|value| &**value),
-                    record.ts,
-                    record.op == persist::OP_BUILDING_ELAPSED_RECYCLE,
-                    match (record.op, record.payload.as_slice()) {
-                        (persist::OP_BUILDING_ELAPSED_RECYCLE, [version]) => *version,
-                        _ => 0,
-                    },
-                ) {
-                    Ok(true) => *state = prepared,
-                    Ok(false) => {}
-                    Err(err) => {
-                        tracing::warn!(seq = record.seq, uid = %record.uid, error = %err, "replay building elapsed failed")
-                    }
-                }
+            persist::OP_BUILDING_SYNC => building_legacy::replay_sync(self, state, record),
+            persist::OP_BUILDING_ELAPSED => building_legacy::replay_elapsed(self, state, record),
+            persist::OP_BUILDING_ELAPSED_RECYCLE => {
+                let version = match record.payload.as_slice() {
+                    [version] => *version,
+                    _ => 0,
+                };
+                self.replay_building_elapsed(state, record, true, version);
             }
             persist::OP_SETTLE_RECYCLE_ROOM | persist::OP_BOOST_RECYCLE_ROOM => {
                 let result = match package {
@@ -2508,29 +2522,6 @@ impl<'a> Context<'a> {
                 if let Err(error) = result {
                     tracing::warn!(seq = record.seq, uid = %record.uid, %error, "replay recycle room failed; skipping");
                 }
-            }
-            persist::OP_BUILDING_SYNC => {
-                // 兼容历史 WAL；实时 /building/sync 已不再追加旧 op 3。
-                // tick 只依赖 (状态, ts)，重放幂等；副手报告的信赖日变化与实时路径同序取快照。
-                let favor_before = assist_report_favor_snapshot(state);
-                if let Err(err) = building::tick_legacy(
-                    state,
-                    formulas,
-                    constants,
-                    trading,
-                    clue,
-                    package.map(|value| &**value),
-                    record.ts,
-                ) {
-                    tracing::warn!(
-                        seq = record.seq,
-                        uid = %record.uid,
-                        error = %err,
-                        "replay building/sync tick failed; skipping"
-                    );
-                }
-                let favor_after = assist_report_favor_snapshot(state);
-                assist_report_record_favor(state, record.ts, &favor_before, &favor_after);
             }
             OP_SETTLE_MANUFACTURE => {
                 let payload = match serde_json::from_slice::<serde_json::Value>(&record.payload) {
