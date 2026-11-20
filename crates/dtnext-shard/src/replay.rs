@@ -2509,7 +2509,8 @@ impl<'a> Context<'a> {
                     tracing::warn!(seq = record.seq, uid = %record.uid, %error, "replay recycle room failed; skipping");
                 }
             }
-            OP_BUILDING_SYNC => {
+            persist::OP_BUILDING_SYNC => {
+                // 兼容历史 WAL；实时 /building/sync 已不再追加旧 op 3。
                 // tick 只依赖 (状态, ts)，重放幂等；副手报告的信赖日变化与实时路径同序取快照。
                 let favor_before = assist_report_favor_snapshot(state);
                 if let Err(err) = building::tick_legacy(
