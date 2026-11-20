@@ -1436,6 +1436,8 @@ pub const BUILDING_ELAPSED_RECYCLE_MOOD_COST: u8 = 27;
 pub const BUILDING_ELAPSED_TRADE_GOLD_LINE_GLOBAL: u8 = 28;
 /// 版本 29 叠加解析一个生产技能描述中的多段资源点效率条件。
 pub const BUILDING_ELAPSED_MULTI_RESOURCE_SPEED: u8 = 29;
+/// 版本 30 使 `manu_prod_spd&trade` 仅影响赤金制造配方。
+pub const BUILDING_ELAPSED_MANUFACTURE_TRADE_GOLD_SCOPE: u8 = 30;
 /// /building/settleRecycleRoom（payload: {roomSlotIdList}）。
 pub const OP_SETTLE_RECYCLE_ROOM: u16 = 282;
 /// /building/boostRecycleRoom（payload: {roomSlotId,costItemList}）。
