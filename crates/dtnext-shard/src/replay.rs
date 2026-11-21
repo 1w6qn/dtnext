@@ -2647,7 +2647,6 @@ impl<'a> Context<'a> {
                 );
                 let mut rng = dtnext_rules::SeededRng::new(seed);
                 let timed = version >= 2;
-                let exact_iron_scope = version >= 3;
                 let mut prepared = timed.then(|| state.fork());
                 match building::apply_workshop(
                     prepared.as_mut().unwrap_or(state),
@@ -2660,8 +2659,7 @@ impl<'a> Context<'a> {
                     formula_id,
                     times,
                     &mut rng,
-                    timed,
-                    exact_iron_scope,
+                    version,
                 ) {
                     Ok(_) => {
                         if let Some(prepared) = prepared {

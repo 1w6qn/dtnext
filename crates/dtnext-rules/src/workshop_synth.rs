@@ -16,9 +16,9 @@
 //! - 副产物（B 第十切片补齐）：配方 `ExtraOutcomeRate`（基础概率）× 进驻干员技能倍率
 //!   （`副产品的产出概率` 描述，同组取最高后连乘）→ 逐次合成的概率判定；命中后按
 //!   `ExtraOutcomeGroup` 的 `Weight` 加权抽一件。`ws_bonus` 蓄力（`WorkshopBonus` 表：
-//!   charId → `ws_bonus{tier}_{threshold}`）：每合成一次累积 1 点，满格后下一次必出副产物；
+//!   charId → `ws_bonus{tier}_{threshold}`）：未自然产出时按心情消耗积点，当次满额即产出；
 //!   `workshop_formula_recovery`（每 N 次没有副产物 → 恢复自身一次配方心情）落在
-//!   `rooms.WORKSHOP[slot].statistic.noAddition`；无进驻干员/涣散时概率锁定 0（但仍累积蓄力计数）。
+//!   `rooms.WORKSHOP[slot].statistic.noAddition`；无进驻干员/涣散时不产生副产物或蓄力。
 //!   命中副产物后还有 `workshop_formula_drop`：「产出 T{档} 品质的副产品时，副产品必定为 X」——
 //!   被抽中的副产物稀有度（`item_table.Items.Rarity`）等于档位时替换成指定物品（物品名按
 //!   `item_table.Items.Name` 索引换 itemId，索引缺失则保留原产物）。
@@ -856,6 +856,26 @@ fn ws_bonus_matches(package: &Package, bonus_id: &str, formula_type: &str) -> bo
         .any(|target| target.eq_ignore_ascii_case(formula_type))
 }
 
+fn ws_bonus_matches_active_skill(
+    buffs: &[ActiveBuff],
+    bonus_id: &str,
+    formula: &WorkshopFormula,
+) -> bool {
+    let (skill, eligible_cost) = match bonus_id {
+        "ws_bonus1_40" => (
+            "workshop_formula_bonus1",
+            (1..=4 * AP_PER_POINT).contains(&formula.ap_cost),
+        ),
+        "ws_bonus2_80" => ("workshop_formula_bonus2", formula.ap_cost == 8 * AP_PER_POINT),
+        _ => return false,
+    };
+    let kind = formula_type(formula);
+    eligible_cost
+        && buffs
+            .iter()
+            .any(|buff| buff_group_key(&buff.buff_id) == skill && targets_match(buff, &kind))
+}
+
 /// 文本里第一个 `<@cc.…>` 标签内的数值（标签文本到下一个 `<` 为止）。
 fn first_tag_number(text: &str) -> Option<f64> {
     let after_tag = &text[text.find("<@cc.")?..];
@@ -1205,7 +1225,7 @@ pub fn plan_workshop_synthesis(
     formula_id: &str,
     times: i64,
     rng: &mut impl WorkshopRng,
-    exact_iron_scope: bool,
+    version: i64,
 ) -> Result<Option<SynthesisPlan>, RuleError> {
     if times <= 0 {
         return Ok(None);
@@ -1213,6 +1233,8 @@ pub fn plan_workshop_synthesis(
     let Some(formula) = formulas.get(formula_id) else {
         return Ok(None);
     };
+    let exact_iron_scope = version >= 3;
+    let accurate_charge = version >= 4;
     if !formula_unlocked(state, formula) {
         return Ok(None);
     }
@@ -1321,21 +1343,40 @@ pub fn plan_workshop_synthesis(
     }
     let ftype = formula_type(formula);
     // ws_bonus 蓄力：只有进驻干员持有技能且配方类型匹配时参与。
+    let charge_skill_active = accurate_charge
+        && can_bonus
+        && buffs.iter().any(|buff| {
+            matches!(
+                buff_group_key(&buff.buff_id),
+                "workshop_formula_bonus1" | "workshop_formula_bonus2"
+            )
+        });
     let bonus_ids = match (&workshop_char, can_bonus) {
         (Some((_, char_id, _, _, _)), true) => bonus_map
             .get(char_id)
             .map(|ids| {
                 ids.iter()
-                    .filter(|id| ws_bonus_matches(package, id, &ftype))
+                    .filter(|id| {
+                        if accurate_charge {
+                            !formula.extra_outcome_group.is_empty()
+                                && ws_bonus_matches_active_skill(&buffs, id, formula)
+                        } else {
+                            ws_bonus_matches(package, id, &ftype)
+                        }
+                    })
                     .cloned()
                     .collect::<Vec<_>>()
             })
             .unwrap_or_default(),
         _ => Vec::new(),
     };
-    let mut bonus_active = state
-        .get_i64(&["building", "status", "workshop", "bonusActive"])
-        .unwrap_or(0);
+    let mut bonus_active = if accurate_charge && charge_skill_active {
+        1
+    } else {
+        state
+            .get_i64(&["building", "status", "workshop", "bonusActive"])
+            .unwrap_or(0)
+    };
     let mut bonus_entries: HashMap<String, (i64, i64)> = HashMap::new();
     if let Some(keys) = state.object_keys(&["building", "status", "workshop", "bonus"]) {
         for key in keys {
@@ -1378,7 +1419,12 @@ pub fn plan_workshop_synthesis(
     let mut no_bonus_crafts = 0i64;
     let mut touched: Vec<String> = Vec::new();
     for _ in 0..affordable {
-        let charged = bonus_active == 1;
+        let charged = !accurate_charge && bonus_active == 1;
+        let natural = accurate_charge
+            && can_bonus
+            && !formula.extra_outcome_group.is_empty()
+            && outcome_rate > 0.0
+            && rng.next_f64() < outcome_rate;
         let mut guaranteed = false;
         for bonus_id in &bonus_ids {
             let total = bonus_entries
@@ -1391,6 +1437,17 @@ pub fn plan_workshop_synthesis(
                 .unwrap_or(0);
             if !touched.iter().any(|id| id == bonus_id) {
                 touched.push(bonus_id.clone());
+            }
+            if accurate_charge {
+                let total = ws_bonus_threshold(bonus_id);
+                if !natural {
+                    let next = cur.clamp(0, total).saturating_add(ap_cost_per / AP_PER_POINT);
+                    guaranteed |= next >= total;
+                    bonus_entries.insert(bonus_id.clone(), (next % total, total));
+                } else if !bonus_entries.contains_key(bonus_id) {
+                    bonus_entries.insert(bonus_id.clone(), (0, total));
+                }
+                continue;
             }
             if charged {
                 if !guaranteed {
@@ -1413,7 +1470,11 @@ pub fn plan_workshop_synthesis(
         }
         let mut gained = false;
         if !formula.extra_outcome_group.is_empty() {
-            let roll = !charged && outcome_rate > 0.0 && rng.next_f64() < outcome_rate;
+            let roll = if accurate_charge {
+                natural
+            } else {
+                !charged && outcome_rate > 0.0 && rng.next_f64() < outcome_rate
+            };
             if can_bonus && (guaranteed || roll) {
                 let total_weight: i64 = formula
                     .extra_outcome_group
@@ -1484,7 +1545,7 @@ pub fn plan_workshop_synthesis(
         workshop_slot,
         bonus_active,
         bonus_state,
-        update_bonus: !bonus_ids.is_empty(),
+        update_bonus: charge_skill_active || !bonus_ids.is_empty(),
         no_addition,
     }))
 }
@@ -1619,7 +1680,7 @@ pub fn workshop_synthesis(
     let names = load_char_names(package);
     let mut rng = SeededRng::new(0);
     match plan_workshop_synthesis(
-        state, formulas, &bonus_map, &items, &names, package, formula_id, times, &mut rng, true,
+        state, formulas, &bonus_map, &items, &names, package, formula_id, times, &mut rng, 4,
     )? {
         Some(plan) => {
             let item_id = plan.item_id.clone();
