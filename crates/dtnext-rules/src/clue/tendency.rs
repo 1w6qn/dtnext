@@ -12,7 +12,9 @@ use std::collections::{BTreeMap, HashMap};
 
 const ENABLED: &[&str] = &["clue", "tendencySince"];
 const RUNS: &[&str] = &["clue", "tendencyRuns"];
-// 2024 年抓包只观察到附加权重 0.3；没有基础分布、暖机斜率或叠加上限的可靠数据。
+const SCOPE: &[&str] = &["clue", "tendencyScopeSince"];
+// 2024 年抓包只观察到附加权重 0.3；普通派系倾向的时间暖机和未命中累积
+// 仍沿用本仓已有口径。
 const STEP: f64 = 0.30;
 const MAX_STACKS: i64 = 10;
 
@@ -31,6 +33,15 @@ pub fn enabled(state: &mut PlayerState) -> bool {
 
 pub fn enable(state: &mut PlayerState, now: i64) -> Result<(), RuleError> {
     ext_set_i64(state, ENABLED, now)?;
+    Ok(())
+}
+
+pub fn scope_enabled(state: &mut PlayerState) -> bool {
+    ext_get_i64(state, SCOPE).is_some()
+}
+
+pub fn enable_scope(state: &mut PlayerState, now: i64) -> Result<(), RuleError> {
+    ext_set_i64(state, SCOPE, now)?;
     Ok(())
 }
 
@@ -247,11 +258,13 @@ fn choose(
     let meeting = workers(state, package, "MEETING", slot);
     let control = all_workers(state, package, "CONTROL");
     let offices = all_workers(state, package, "HIRE");
+    let revised_scope = scope_enabled(state);
     let mut runs = read_runs(state);
     let in_share = room["infoShare"]["ts"]
         .as_i64()
         .is_some_and(|end| end > now);
     let mut weights = vec![1.0; constants.factions.len()];
+    let mut meeting_tendencies = Vec::new();
     let mut misses = Vec::new();
     for worker in &meeting {
         for buff in &worker.buffs {
@@ -273,16 +286,23 @@ fn choose(
                             .and_then(|run| run.misses.get(faction))
                             .copied()
                             .unwrap_or(0);
-                        weights[index] += STEP * warmup(run, now) * count as f64;
+                        let contribution = STEP * warmup(run, now) * count as f64;
+                        weights[index] += contribution;
+                        if contribution > 0.0 {
+                            meeting_tendencies.push((index, contribution));
+                        }
                         misses.push((key, faction));
                     } else {
-                        weights[index] += STEP * warmup(run, now);
+                        let contribution = STEP * warmup(run, now);
+                        weights[index] += contribution;
+                        meeting_tendencies.push((index, contribution));
                     }
                 }
                 "meet_team&char" => {
                     for other in meeting.iter().filter(|other| other.inst != worker.inst) {
                         if let Some(index) = own_faction(package, constants, &other.char_id) {
                             weights[index] += STEP;
+                            meeting_tendencies.push((index, STEP));
                         }
                     }
                 }
@@ -310,19 +330,28 @@ fn choose(
             }
         }
     }
+    let mut control_meeting_boost = 0.0;
     for worker in &control {
         for buff in &worker.buffs {
             match buff_group_key(&buff.buff_id) {
                 "control_clue_cost&faction" => board_weights(constants, room, &mut weights, false),
                 "control_clue_cost" => {
-                    let step = if buff.description.contains("小幅提升") {
-                        STEP / 2.0
+                    if revised_scope {
+                        control_meeting_boost += if buff.description.contains("小幅提升") {
+                            0.5
+                        } else {
+                            1.0
+                        };
                     } else {
-                        STEP
-                    };
-                    for worker in &meeting {
-                        if let Some(index) = own_faction(package, constants, &worker.char_id) {
-                            weights[index] += step;
+                        let step = if buff.description.contains("小幅提升") {
+                            STEP / 2.0
+                        } else {
+                            STEP
+                        };
+                        for worker in &meeting {
+                            if let Some(index) = own_faction(package, constants, &worker.char_id) {
+                                weights[index] += step;
+                            }
                         }
                     }
                 }
@@ -341,6 +370,11 @@ fn choose(
                 }
                 _ => {}
             }
+        }
+    }
+    if revised_scope && control_meeting_boost > 0.0 {
+        for (index, contribution) in meeting_tendencies {
+            weights[index] += contribution * control_meeting_boost;
         }
     }
     let recruit_slots = crate::resource_points::extra_recruit_slots_from_state(state).clamp(0, 3);

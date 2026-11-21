@@ -207,6 +207,11 @@ pub(super) fn tick_elapsed(
         version >= crate::persist::BUILDING_ELAPSED_CONTROL_TRAINING_SCOPE
             && package.is_some()
             && !dtnext_rules::mood::control_training_scope_enabled(player);
+    let activate_clue_tendency_scope =
+        version >= crate::persist::BUILDING_ELAPSED_CLUE_TENDENCY_SCOPE
+            && package.is_some()
+            && (activate_tendency || dtnext_rules::clue::tendency_enabled(player))
+            && !dtnext_rules::clue::tendency_scope_enabled(player);
     if !activate_recycle
         && !activate_clue
         && !activate_warehouse
@@ -242,6 +247,7 @@ pub(super) fn tick_elapsed(
         && !activate_manufacture_self_cost_scope
         && !activate_facility_level_scope
         && !activate_control_training_scope
+        && !activate_clue_tendency_scope
         && clock.is_some_and(|last| last >= ts)
     {
         return Ok(false);
@@ -362,6 +368,9 @@ pub(super) fn tick_elapsed(
     if activate_control_training_scope {
         dtnext_rules::mood::enable_control_training_scope(player, ts)?;
     }
+    if activate_clue_tendency_scope {
+        dtnext_rules::clue::enable_tendency_scope(player, ts)?;
+    }
     if activate_dorm
         || activate_trade_init
         || activate_training
@@ -389,6 +398,7 @@ pub(super) fn tick_elapsed(
         || activate_manufacture_self_cost_scope
         || activate_facility_level_scope
         || activate_control_training_scope
+        || activate_clue_tendency_scope
         || (activate_recycle && clock == Some(ts))
     {
         dtnext_rules::recompute_char_scales_at(player, package, ts)?;

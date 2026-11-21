@@ -1446,6 +1446,8 @@ pub const BUILDING_ELAPSED_MANUFACTURE_SELF_COST_SCOPE: u8 = 32;
 pub const BUILDING_ELAPSED_FACILITY_LEVEL_SCOPE: u8 = 33;
 /// 版本 34 仅在训练室存在进行中的技能专精时应用 `control_train_spd`。
 pub const BUILDING_ELAPSED_CONTROL_TRAINING_SCOPE: u8 = 34;
+/// 版本 35 实现 `meet_team&char`，并只放大实际生效的会客室派系倾向。
+pub const BUILDING_ELAPSED_CLUE_TENDENCY_SCOPE: u8 = 35;
 /// /building/settleRecycleRoom（payload: {roomSlotIdList}）。
 pub const OP_SETTLE_RECYCLE_ROOM: u16 = 282;
 /// /building/boostRecycleRoom（payload: {roomSlotId,costItemList}）。

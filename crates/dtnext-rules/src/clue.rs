@@ -31,7 +31,10 @@ use crate::workshop_synth::load_char_names;
 use crate::RuleError;
 
 pub(crate) mod tendency;
-pub use tendency::{enable as enable_tendency, enabled as tendency_enabled};
+pub use tendency::{
+    enable as enable_tendency, enable_scope as enable_tendency_scope, enabled as tendency_enabled,
+    scope_enabled as tendency_scope_enabled,
+};
 
 /// clue_data 表名与根记录类名。
 pub const CLUE_TABLE: &str = "clue_data";
