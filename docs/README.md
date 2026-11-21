@@ -6,7 +6,7 @@
 | --- | --- | --- |
 | 改架构、请求执行或持久化 | [架构约束](design.md) | `crates/dtnext-shard`、`dtnext-state`、`dtnext-store` |
 | 生成内容包或查表 | [内容包](data/01-tables.md) | [资源格式](data/04-assets.md)、`tools/data-package` |
-| 修改玩家状态或落库 | [玩家状态](data/02-player-state.md) | [存档样本](data/02b-save-shape.md)、[运行时结构](data/05-runtime-structures.md) |
+| 修改玩家状态或落库 | [玩家状态](data/02-player-state.md) | [存档样本](data/02b-save-shape.md)、[持久化设计](design.md#8-持久化日志即事实) |
 | 维护端点与请求／响应 | [协议](data/03-protocol.md) | `contracts/`、`contract-gen` |
 | 改管理 API 或控制台 | [管理面约束](gui-design.md) | `crates/dtnext-manage`、`crates/dtnext-bin/src/manage_backend.rs` |
 | 查游戏业务依据和缺口 | [审计导航](audit/README.md) | [PRTS Wiki](https://prts.wiki/)、对应域的报告及 [research/](research/) 专题 |

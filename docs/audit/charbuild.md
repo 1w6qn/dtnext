@@ -4,7 +4,7 @@
 
 ## 摘要
 
-- 范围：`docs/audit/roster.md` 中 charBuild 家族此前未覆盖的 24 条路由（`roster.md:108-133`），契约侧 `crates/dtnext-contract/src/generated.rs:775-798` 全部 implemented=true。
+- 范围：本批核对当时已实现、此前未审计的 24 条 charBuild 路由，名单与判定见下文。
 - 方法：逐条对 `contracts/endpoints.json` + `crates/dtnext-net/src/server.rs` handler + rules/shard 实现 + 内容包实测（临时探针 `crates/dtnext-data/examples/tmp_charbuild_probe.rs`，跑完已删）核对；参考实现 `D:/develop/DoctorateTs/app/game/modules/character/char.ts`、`troop.ts` 只作线索。判据优先级：内容包数据 > PRTS wiki / 客户端契约 > 参考实现。
 - **结论：OK 19 / WEAK 5 / BUG 0 / DEV 0 / MISSING 0**（第一百六十轮对账：5 个「BUG→已修」行按统一口径计入 OK，修复证据见下文各行与细节）。24 条均有真实实现，无缺失路由；5 处 BUG 集中在「条件链可绕过」与「跳过中间消耗」，本轮已在 rules 层修复并补 `tmp/slice-charbuild/probe.mjs` 正反例。
 - 纪律：不改契约、不新增端点；改动仅 `crates/dtnext-rules/src/{char_growth.rs,char_ops.rs,battle.rs,specialization.rs}`（rules 层），未动 shard/net；无 `#[cfg(test)]`；Rust 文件保持 CRLF。

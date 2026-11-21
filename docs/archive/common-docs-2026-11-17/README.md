@@ -22,7 +22,7 @@
 | [02b-save-shape](../../data/02b-save-shape.md) | 真实存档形状快照（自动生成附录） |
 | [03-protocol](../../data/03-protocol.md) | 端点/请求/响应/错误码清单与契约生成器输入规格 |
 | [04-assets](../../data/04-assets.md) | 热更清单、.dat/AB/TextAsset、data-package、资源服务、mod 覆盖 |
-| [05-runtime-structures](../../data/05-runtime-structures.md) | 分片/玩家/日志/快照/缓存等运行时结构 |
+| 05-runtime-structures（旧草图已删除） | 分片与持久化的现行说明见[架构设计](../../design.md) |
 
 ## 构建与打包
 

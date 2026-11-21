@@ -47,7 +47,7 @@
 | `/crisis`、`/crisisV2` | [crisis-prts-2026-11-17](crisis-prts-2026-11-17.md); [crisis-2026-11-17](crisis-2026-11-17.md) |
 | `/rlv2` | [规则概览](rlv2.md)；[端点与专题映射](../research/rlv2-endpoint-map.md) |
 
-跨域问题可查看 [summary.md](summary.md)，旧路由清单见 [roster.md](roster.md)。它们同样是历史快照，先看目标报告的日期和范围。
+按路径查当前实现状态，看[端点契约](../../contracts/endpoints.json)；追溯旧审计判定，看[当期汇总](summary.md)。契约中的 `implemented` 不代表该路由已经过审计。
 
 ## 记录结论
 
