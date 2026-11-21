@@ -577,7 +577,7 @@ impl ShardWorker {
                 resources.package.as_deref(),
                 ts,
                 true,
-                persist::BUILDING_ELAPSED_CLUE_TENDENCY_SCOPE,
+                persist::BUILDING_ELAPSED_TRADE_ORDER_RARITY,
             )
             .map_err(anyhow_to_shard)?;
             if changed {
@@ -585,7 +585,7 @@ impl ShardWorker {
                     store
                         .append_checked(
                             ts, uid, persist::OP_BUILDING_ELAPSED_RECYCLE,
-                            &[persist::BUILDING_ELAPSED_CLUE_TENDENCY_SCOPE],
+                            &[persist::BUILDING_ELAPSED_TRADE_ORDER_RARITY],
                         )
                         .map_err(anyhow_to_shard)?;
                 }
