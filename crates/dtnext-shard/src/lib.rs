@@ -6022,10 +6022,11 @@ impl ShardWorker {
             times,
             &mut rng,
             true,
+            true,
         )
         .map_err(ShardError::from)?;
         let payload = serde_json::json!({
-            "version": 2,
+            "version": 3,
             "formulaId": formula_id,
             "times": times,
         });

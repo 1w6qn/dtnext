@@ -97,14 +97,31 @@ pub(crate) fn crystal_workshop_skill(buff_id: &str) -> bool {
     )
 }
 
-pub(crate) fn workshop_skill_matches_formula(buff: &ActiveBuff, formula: &WorkshopFormula) -> bool {
-    (buff.targets.is_empty()
-        || buff
-            .targets
-            .iter()
-            .any(|target| to_buff_type(target) == formula.buff_type))
-        && (!crystal_workshop_skill(&buff.buff_id)
-            || matches!(formula.item_id.as_str(), "31033" | "31034" | "30145"))
+fn iron_group_workshop_skill(buff_id: &str) -> bool {
+    matches!(
+        buff_id,
+        "workshop_formula_cost5[100]" | "workshop_formula_device[021]"
+    )
+}
+
+fn workshop_skill_matches_formula(
+    buff: &ActiveBuff,
+    formula: &WorkshopFormula,
+    fixed: bool,
+    exact_iron_scope: bool,
+) -> bool {
+    // The synthesis WAL gates item scope independently of the building clock.
+    (!fixed
+        || (buff.targets.is_empty()
+            || buff
+                .targets
+                .iter()
+                .any(|target| to_buff_type(target) == formula.buff_type))
+            && (!crystal_workshop_skill(&buff.buff_id)
+                || matches!(formula.item_id.as_str(), "31033" | "31034" | "30145")))
+        && (!exact_iron_scope
+            || !iron_group_workshop_skill(&buff.buff_id)
+            || formula.item_id == "30043")
 }
 
 /// 配方的一条材料成本（ItemBundle）。
@@ -379,10 +396,11 @@ fn collect_cost_rules(
     formula: &WorkshopFormula,
     ctx: &WorkshopProbContext,
     fixed: bool,
+    exact_iron_scope: bool,
 ) -> Vec<CostRule> {
     let mut by_group: HashMap<String, CostRule> = HashMap::new();
     for buff in buffs {
-        if fixed && !workshop_skill_matches_formula(buff, formula) {
+        if !workshop_skill_matches_formula(buff, formula, fixed, exact_iron_scope) {
             continue;
         }
         if !buff.targets.is_empty()
@@ -436,7 +454,7 @@ pub fn effective_ap_cost_with(
     formula: &WorkshopFormula,
     ctx: &WorkshopProbContext,
 ) -> i64 {
-    effective_ap_cost_with_fix(buffs, formula, ctx, true)
+    effective_ap_cost_with_fix(buffs, formula, ctx, true, true)
 }
 
 fn effective_ap_cost_with_fix(
@@ -444,9 +462,10 @@ fn effective_ap_cost_with_fix(
     formula: &WorkshopFormula,
     ctx: &WorkshopProbContext,
     fixed: bool,
+    exact_iron_scope: bool,
 ) -> i64 {
     let base = formula.ap_cost.max(0);
-    let rules = collect_cost_rules(buffs, formula, ctx, fixed);
+    let rules = collect_cost_rules(buffs, formula, ctx, fixed, exact_iron_scope);
     if rules.is_empty() {
         return base;
     }
@@ -1058,7 +1077,7 @@ pub fn extra_outcome_multiplier(
     formula: &WorkshopFormula,
     ctx: &WorkshopProbContext,
 ) -> f64 {
-    extra_outcome_multiplier_with_fix(buffs, formula, ctx, true)
+    extra_outcome_multiplier_with_fix(buffs, formula, ctx, true, true)
 }
 
 fn extra_outcome_multiplier_with_fix(
@@ -1066,11 +1085,12 @@ fn extra_outcome_multiplier_with_fix(
     formula: &WorkshopFormula,
     ctx: &WorkshopProbContext,
     fixed: bool,
+    exact_iron_scope: bool,
 ) -> f64 {
     let formula_type = formula_type(formula);
     let mut best: HashMap<String, f64> = HashMap::new();
     for buff in buffs {
-        if fixed && !workshop_skill_matches_formula(buff, formula) {
+        if !workshop_skill_matches_formula(buff, formula, fixed, exact_iron_scope) {
             continue;
         }
         let Some(anchor) = buff.description.find("副产品的产出概率") else {
@@ -1185,6 +1205,7 @@ pub fn plan_workshop_synthesis(
     formula_id: &str,
     times: i64,
     rng: &mut impl WorkshopRng,
+    exact_iron_scope: bool,
 ) -> Result<Option<SynthesisPlan>, RuleError> {
     if times <= 0 {
         return Ok(None);
@@ -1259,7 +1280,13 @@ pub fn plan_workshop_synthesis(
     let fixed_ap_cost = fixed_workshop_ap_cost_enabled(state);
     let (ap_cost_per, gold_cost_per) = if can_bonus {
         (
-            effective_ap_cost_with_fix(&buffs, formula, &prob_ctx, fixed_ap_cost),
+            effective_ap_cost_with_fix(
+                &buffs,
+                formula,
+                &prob_ctx,
+                fixed_ap_cost,
+                exact_iron_scope,
+            ),
             effective_gold_cost(&buffs, formula),
         )
     } else {
@@ -1325,7 +1352,13 @@ pub fn plan_workshop_synthesis(
     }
     // 副产物概率 = 配方基础概率 × 技能倍率（上限 1）。
     let multiplier = if can_bonus {
-        extra_outcome_multiplier_with_fix(&buffs, formula, &prob_ctx, fixed_ap_cost)
+        extra_outcome_multiplier_with_fix(
+            &buffs,
+            formula,
+            &prob_ctx,
+            fixed_ap_cost,
+            exact_iron_scope,
+        )
     } else {
         1.0
     };
@@ -1586,7 +1619,7 @@ pub fn workshop_synthesis(
     let names = load_char_names(package);
     let mut rng = SeededRng::new(0);
     match plan_workshop_synthesis(
-        state, formulas, &bonus_map, &items, &names, package, formula_id, times, &mut rng,
+        state, formulas, &bonus_map, &items, &names, package, formula_id, times, &mut rng, true,
     )? {
         Some(plan) => {
             let item_id = plan.item_id.clone();

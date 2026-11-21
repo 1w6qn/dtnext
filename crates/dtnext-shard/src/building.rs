@@ -40,6 +40,7 @@ pub(super) fn apply_workshop(
     times: i64,
     rng: &mut impl WorkshopRng,
     timed: bool,
+    exact_iron_scope: bool,
 ) -> Result<SynthesisOutcome, dtnext_rules::RuleError> {
     let clock = if timed {
         dtnext_rules::accrue::building_clock(state)
@@ -51,7 +52,16 @@ pub(super) fn apply_workshop(
         dtnext_rules::accrue::accrue_building_outputs_to(state, Some(package), now)?;
     }
     let Some(plan) = dtnext_rules::plan_workshop_synthesis(
-        state, formulas, bonus, items, names, package, formula_id, times, rng,
+        state,
+        formulas,
+        bonus,
+        items,
+        names,
+        package,
+        formula_id,
+        times,
+        rng,
+        exact_iron_scope,
     )? else {
         return Ok(SynthesisOutcome::default());
     };
