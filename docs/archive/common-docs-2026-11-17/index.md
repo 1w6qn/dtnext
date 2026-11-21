@@ -9,7 +9,7 @@
 | [docs/README.md](../../README.md) | [snapshot](README.md) | 55 -> 29 |
 | [docs/design.md](../../design.md) | [snapshot](design.md) | 2839 -> 88 |
 | [docs/gui-design.md](../../gui-design.md) | [snapshot](gui-design.md) | 44 -> 38 |
-| [docs/data/00-index.md](../../data/00-index.md) | [snapshot](data/00-index.md) | 129 -> 33 |
+| `docs/data/00-index.md`（现已并入[文档导航](../../README.md)） | [snapshot](data/00-index.md) | 129 -> 33 |
 | [docs/data/01-tables.md](../../data/01-tables.md) | [snapshot](data/01-tables.md) | 267 -> 47 |
 | [docs/data/02-player-state.md](../../data/02-player-state.md) | [snapshot](data/02-player-state.md) | 310 -> 44 |
 | [docs/data/03-protocol.md](../../data/03-protocol.md) | [snapshot](data/03-protocol.md) | 273 -> 51 |

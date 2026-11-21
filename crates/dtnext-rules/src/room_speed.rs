@@ -1258,20 +1258,17 @@ fn conditional_speed_value(
         let extra = percentages.get(1).copied().unwrap_or(0.0);
         return Some(first + extra * matched.len() as f64);
     }
-    // 贸易站内每名其他工作干员。
     if description.contains("贸易站内除自身以外每名处于工作状态的干员") {
         let context = context?;
         let others = context.working_room_chars.len().saturating_sub(1) as f64;
         return Some(first * others);
     }
-    // 「每有一个<派系>干员进驻贸易站」。
     if description.contains("每有一个") && description.contains("干员进驻贸易站") {
         let context = context?;
         let term = description_term_id(description)?;
         let count = term_count(context.working_room_chars, context.package, &term);
         return Some(first * count as f64);
     }
-    // 同房派系计数：「同个贸易站中每有 1 名<派系>干员」。
     if description.contains("同个贸易站中每有") {
         let context = context?;
         let term = description_term_id(description)?;
@@ -1293,14 +1290,12 @@ fn conditional_speed_value(
         }
         return Some(value);
     }
-    // 会客室等级：基础 + 每级额外，额外部分受上限约束。
     if description.contains("会客室每级") {
         let context = context?;
         let per_level = percentages.get(1).copied().unwrap_or(0.0);
         let cap = percentages.get(2).copied().unwrap_or(f64::INFINITY);
         return Some(first + (per_level * context.meeting_level_sum as f64).min(cap));
     }
-    // 制造站配方种类数：基础 + 每类配方额外。
     if description.contains("制造站每有") && description.contains("配方") {
         let context = context?;
         return Some(
@@ -1325,7 +1320,6 @@ fn conditional_speed_value(
         };
         return Some(base + per * rooms);
     }
-    // 同房干员/派系条件：「当与 X 在同一个制造/贸易站」。
     if description.contains("当与")
         && (description.contains("同一个制造站") || description.contains("同一个贸易站"))
     {

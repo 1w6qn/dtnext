@@ -1,6 +1,6 @@
 # 04 · 资源 / 热更 / 数据包结构
 
-> 目的：把「资源面 + 官方数据包」清点成可直接生成代码/工具的结构清单（配合 [00-index](00-index.md) 与 [design.md §7/§10](../design.md)）。
+> 目的：把「资源面 + 官方数据包」清点成可直接生成代码/工具的结构清单（配合[内容包说明](01-tables.md)与[架构设计](../design.md)）。
 > 口径：只读 `D:\develop\DoctorateTs` 与其 `reference/` 快照；未执行下载/解码/服务，未改任何文件。
 > 证据：【读码】源码/注释直接可见；【统计】本轮对 JSON/目录的只读量测；【文档】仓库既有归档所述（带日期）；【方案】本设计的提案；【推断】由证据推出未复现；【未验证】无环境复现。
 > 主快照：`reference/hotupdate/hot_update_list_26-10-29-15-35-15-96278206.json`（3,301,386 B，Windows；与 `data/config.json` 的 `version.windows.resVersion` 一致）。量测脚本口径见 §8。
