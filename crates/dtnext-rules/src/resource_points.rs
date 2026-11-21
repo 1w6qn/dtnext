@@ -12,9 +12,10 @@
 //! 负责全局池（含转化）。
 //!
 //! 已覆盖的生产口径：宿舍人数/宿舍等级、自身心情档位、无条件产出、工程机器人、控制中枢派系计数、
-//! `每个招募位`（不含初始位，数量 = 办公室等级）与 `每个<$cc.g.X>…干员进驻在宿舍和活动室以外的设施`
-//! （全局工作设施计数，按描述里的「最多 N 名」封顶）。未覆盖（记录偏离）：`每有 N 名<$cc.g.X>` 的中枢外
-//! 派系口径（数据里没有实例）。控制中枢的派系计数（`central_mp_bd*`）已覆盖。
+//! `每个招募位`（不含初始位，数量 = 办公室等级）、中枢外 `每有 N 名<$cc.g.X>` 派系计数，
+//! 以及 `每个<$cc.g.X>…干员进驻在宿舍和活动室以外的设施`（全局工作设施计数，按描述里的
+//! 「最多 N 名」封顶）。控制中枢的派系计数（`central_mp_bd*`）与中枢外计数使用不同上下文，
+//! 不会把控制中枢成员重复计入。
 
 use std::collections::HashMap;
 
@@ -27,6 +28,19 @@ use crate::mood::{
 use crate::RuleError;
 
 const LOCAL_DORM_POINTS: &[&str] = &["building", "localDormPointsSince"];
+const FACILITY_LEVEL_SCOPE: &[&str] = &["building", "facilityLevelScopeSince"];
+
+pub fn facility_level_scope_enabled(state: &mut PlayerState) -> bool {
+    crate::ext::ext_get_i64(state, FACILITY_LEVEL_SCOPE).is_some()
+}
+
+pub fn enable_facility_level_scope(state: &mut PlayerState, now: i64) -> Result<(), RuleError> {
+    if !facility_level_scope_enabled(state) {
+        crate::ext::ext_set_i64(state, FACILITY_LEVEL_SCOPE, now)?;
+    }
+    Ok(())
+}
+
 
 pub fn local_dorm_points_enabled(state: &mut PlayerState) -> bool {
     crate::ext::ext_get_i64(state, LOCAL_DORM_POINTS).is_some()
@@ -54,6 +68,8 @@ pub struct ResourcePointCtx {
     pub facility_level_sum: i64,
     /// 控制中枢内每个派系术语的命中人数（`中枢内每有 N 名<派系>干员` 口径）。
     pub control_factions: HashMap<String, i64>,
+    /// 控制中枢以外在岗干员里的派系术语命中人数（`每有 N 名<派系>干员` 口径）。
+    pub external_factions: HashMap<String, i64>,
     /// 宿舍与活动室以外的工作设施里，每个术语（`<$cc.g.X>`/`<$cc.tag.X>`）的命中人数（未封顶）。
     pub work_tag_counts: HashMap<String, i64>,
     /// 不含初始位的额外招募位数（= 办公室 HIRE 房间等级；未建造办公室为 0）。
@@ -61,10 +77,16 @@ pub struct ResourcePointCtx {
 }
 
 /// 从 (槽位, 房间类型, 等级, 在岗实例) 列表汇总产出口径三个计数。
-fn ctx_from_slots(slots: &[(String, String, i64, Vec<i64>)]) -> ResourcePointCtx {
+fn ctx_from_slots(
+    slots: &[(String, String, i64, Vec<i64>)],
+    exclude_private_facility_level: bool,
+) -> ResourcePointCtx {
     let mut ctx = ResourcePointCtx::default();
     for (_, room_type, level, members) in slots {
-        if room_type != "CORRIDOR" && room_type != "ELEVATOR" {
+        if room_type != "CORRIDOR"
+            && room_type != "ELEVATOR"
+            && (!exclude_private_facility_level || room_type != "PRIVATE")
+        {
             ctx.facility_level_sum += *level;
         }
         if room_type == "DORMITORY" && !members.is_empty() {
@@ -201,6 +223,74 @@ fn control_factions(
     out
 }
 
+/// `每有 N 名<$cc.g.X>` 资源点技能里的派系术语；控制中枢专用句式由 control_faction_term 处理。
+fn external_faction_term(description: &str) -> Option<String> {
+    if description.contains("中枢内每有") || description.contains("宿舍和活动室以外") {
+        return None;
+    }
+    let pos = description.find("每有")?;
+    let rest = &description[pos..];
+    let start = rest.find("<$cc.")? + "<$cc.".len();
+    let end = rest[start..].find('>')?;
+    let tag = &rest[start..start + end];
+    if tag.starts_with("g.") || tag.starts_with("tag.") {
+        Some(format!("cc.{tag}"))
+    } else {
+        None
+    }
+}
+
+/// 非控制中枢在岗干员里的派系术语命中人数。
+fn external_factions(
+    state: &mut PlayerState,
+    package: &Package,
+    members: &[i64],
+    active: &HashMap<i64, Vec<ActiveBuff>>,
+) -> HashMap<String, i64> {
+    let mut terms = Vec::new();
+    for buffs in active.values() {
+        for buff in buffs {
+            if let Some(term) = external_faction_term(&buff.description) {
+                if !terms.contains(&term) {
+                    terms.push(term);
+                }
+            }
+        }
+    }
+    if terms.is_empty() || members.is_empty() {
+        return HashMap::new();
+    }
+    let names: Vec<Option<String>> = members
+        .iter()
+        .map(|inst| {
+            let key = inst.to_string();
+            state
+                .get_str(&["troop", "chars", key.as_str(), "charId"])
+                .and_then(|char_id| {
+                    package
+                        .record("character_table", "Characters", &char_id)
+                        .and_then(|record| record.str("Name").map(str::to_string))
+                })
+        })
+        .collect();
+    terms
+        .into_iter()
+        .filter_map(|term| {
+            let term_members = crate::room_speed::term_member_names(package, &term);
+            if term_members.is_empty() {
+                return None;
+            }
+            let count = names
+                .iter()
+                .filter(|name| {
+                    name.as_deref()
+                        .is_some_and(|name| term_members.iter().any(|member| member == name))
+                })
+                .count() as i64;
+            Some((term, count))
+        })
+        .collect()
+}
 /// 「宿舍和活动室以外的设施」技能里的术语（`每个<$cc.g.sui>` → `cc.g.sui`）。
 fn work_facility_term(description: &str) -> Option<String> {
     let pos = description.find("宿舍和活动室以外")?;
@@ -279,7 +369,7 @@ fn ctx_from_active(
     active: &HashMap<i64, Vec<ActiveBuff>>,
     package: Option<&Package>,
 ) -> ResourcePointCtx {
-    let mut ctx = ctx_from_slots(slots);
+    let mut ctx = ctx_from_slots(slots, facility_level_scope_enabled(state));
     if let Some(package) = package {
         let mut members: Vec<i64> = Vec::new();
         for (_, room_type, _, list) in slots {
@@ -288,6 +378,17 @@ fn ctx_from_active(
             }
         }
         ctx.control_factions = control_factions(state, package, &members, active);
+        let mut external_members: Vec<i64> = Vec::new();
+        for (_, room_type, _, list) in slots {
+            if room_type != "CONTROL"
+                && room_type != "PRIVATE"
+                && room_type != "CORRIDOR"
+                && room_type != "ELEVATOR"
+            {
+                external_members.extend(list.iter().copied().filter(|inst| *inst > 0));
+            }
+        }
+        ctx.external_factions = external_factions(state, package, &external_members, active);
         let mut work_members: Vec<i64> = Vec::new();
         for (_, room_type, _, list) in slots {
             if room_type == "DORMITORY"
@@ -354,6 +455,7 @@ pub struct StationedChar {
 pub fn stationed_chars(state: &mut PlayerState) -> (Vec<StationedChar>, ResourcePointCtx) {
     let mut chars = Vec::new();
     let mut ctx = ResourcePointCtx::default();
+    let exclude_private_facility_level = facility_level_scope_enabled(state);
     let Some(slot_ids) = state.object_keys(&["building", "roomSlots"]) else {
         return (chars, ctx);
     };
@@ -367,7 +469,10 @@ pub fn stationed_chars(state: &mut PlayerState) -> (Vec<StationedChar>, Resource
         let level = state
             .get_i64(&["building", "roomSlots", &slot_id, "level"])
             .unwrap_or(1);
-        if room_type != "CORRIDOR" && room_type != "ELEVATOR" {
+        if room_type != "CORRIDOR"
+            && room_type != "ELEVATOR"
+            && (!exclude_private_facility_level || room_type != "PRIVATE")
+        {
             ctx.facility_level_sum += level;
         }
         if room_type == "HIRE" {
@@ -792,6 +897,33 @@ fn produce_for_room(
                 }
                 continue;
             }
+            // 0.7) 中枢外派系计数：`每有 N 名<$cc.g.X>干员 → +M`。
+            if cleaned.contains("每有") && cleaned.contains("名<$cc.") {
+                let Some(term) = external_faction_term(cleaned) else {
+                    continue;
+                };
+                let count = ctx.external_factions.get(&term).copied().unwrap_or(0);
+                let Some(step) = step_after_phrase(cleaned, "每有").filter(|step| *step > 0)
+                else {
+                    continue;
+                };
+                let cap = plain_number_after(cleaned, "最多")
+                    .unwrap_or(i64::MAX)
+                    .max(0);
+                let count = count.min(cap);
+                if count <= 0 {
+                    continue;
+                }
+                for tag in resource_tags(cleaned) {
+                    if let Some(value) = value_for_tag(cleaned, tag) {
+                        let gain = (value as i64) * (count / step);
+                        if gain != 0 {
+                            *out.entry(tag.to_string()).or_insert(0) += gain;
+                        }
+                    }
+                }
+                continue;
+            }
             if cleaned.contains("名<$cc.") {
                 continue;
             }
@@ -996,6 +1128,17 @@ pub fn resource_pool_from_state(
         .map(|ch| ch.inst_id)
         .collect();
     ctx.control_factions = control_factions(state, package, &control_members, &by_inst);
+    let external_members: Vec<i64> = chars
+        .iter()
+        .filter(|ch| {
+            ch.room_type != "CONTROL"
+                && ch.room_type != "PRIVATE"
+                && ch.room_type != "CORRIDOR"
+                && ch.room_type != "ELEVATOR"
+        })
+        .map(|ch| ch.inst_id)
+        .collect();
+    ctx.external_factions = external_factions(state, package, &external_members, &by_inst);
     let work_members: Vec<i64> = chars
         .iter()
         .filter(|ch| ch.room_type != "DORMITORY" && ch.room_type != "PRIVATE")
