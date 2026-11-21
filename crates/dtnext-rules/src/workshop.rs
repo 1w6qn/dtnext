@@ -14,8 +14,10 @@
 //! - `心情消耗为 N 以上的配方全部除以 X` → `costDevide {type, limit: N, denominator: X}`；
 //! - `心情消耗为 N 的配方全部 ±X`（无「以上」）→ `cost {type, limit: N, reduction: |X|}`；
 //! - `心情消耗为 N 以上的配方全部 ±X` → `costRe {type, from: N, change: X}`。
+//! - 九色鹿「因果/业报」→ `activeBonus` 的 `apCond` / `bonusNeed` 配置；计数仍保存在
+//!   `building.status.workshop.bonus`，不写入房间 buff。
 //!
-//! 未投影（参考实现同样不产生）：`frate`（加工站充能）、`fFix`（固定副产物）、`activeBonus`、
+//! 未投影（参考实现同样不产生）：`frate`（加工站充能）、`fFix`（固定副产物）、
 //! `costFormula`（按配方 id 的减免）、以及条件/计数型技能（`workshop_formula_dorm`、
 //! `workshop_formula_drop`、`&ext`、`workshop_formula_frost` 资源点加成等）。
 //! 修正门控下与合成共用成本解析；晶体技能不再泛化到 `W_EVOLVE`。2.7.91 DTO 虽有
@@ -27,7 +29,8 @@ use serde_json::{json, Value};
 
 use crate::mood::active_buffs_with_slot_selection;
 use crate::workshop_synth::{
-    crystal_workshop_skill, fixed_workshop_ap_cost_enabled, parse_cost_rule, CostRuleKind,
+    crystal_workshop_skill, fixed_workshop_ap_cost_enabled, fixed_workshop_charge_enabled,
+    load_workshop_bonus, parse_cost_rule, ws_bonus_threshold, CostRuleKind,
 };
 use crate::{ActiveBuff, RuleError};
 
@@ -261,7 +264,7 @@ fn project_buff(out: &mut Value, buff: &ActiveBuff, fixed_ap_cost: bool) {
 
 /// 无状态工具入口，按旧选档生成加工站投影（无相关技能 = 中性结构）。
 pub fn workshop_buff_for(package: &Package, char_id: &str, level: i64, phase: i64) -> Value {
-    workshop_buff_for_with_slot_selection(package, char_id, level, phase, false, false)
+    workshop_buff_for_with_slot_selection(package, char_id, level, phase, false, false, json!({}))
 }
 
 fn workshop_buff_for_with_slot_selection(
@@ -271,6 +274,7 @@ fn workshop_buff_for_with_slot_selection(
     phase: i64,
     highest_per_slot: bool,
     fixed_ap_cost: bool,
+    active_bonus: Value,
 ) -> Value {
     let mut out = neutral_workshop_buff();
     for buff in active_buffs_with_slot_selection(
@@ -284,7 +288,64 @@ fn workshop_buff_for_with_slot_selection(
     ) {
         project_buff(&mut out, &buff, fixed_ap_cost);
     }
+    out["activeBonus"] = active_bonus;
     out
+}
+
+fn active_bonus_projection(
+    package: &Package,
+    char_id: &str,
+    level: i64,
+    phase: i64,
+    highest_per_slot: bool,
+) -> Value {
+    let Some(bonus_ids) = load_workshop_bonus(package).remove(char_id) else {
+        return json!({});
+    };
+    let buffs = active_buffs_with_slot_selection(
+        package,
+        char_id,
+        level,
+        phase,
+        WORKSHOP_ROOM,
+        false,
+        highest_per_slot,
+    );
+    let mut projected = serde_json::Map::new();
+    for bonus_id in bonus_ids {
+        let (skill, ap_cond) = match bonus_id.as_str() {
+            "ws_bonus1_40" => (
+                "workshop_formula_bonus1",
+                4 * crate::mood::MOOD_AP_PER_POINT,
+            ),
+            "ws_bonus2_80" => (
+                "workshop_formula_bonus2",
+                8 * crate::mood::MOOD_AP_PER_POINT,
+            ),
+            _ => continue,
+        };
+        let active = buffs.iter().any(|buff| {
+            crate::mood::buff_group_key(&buff.buff_id) == skill
+                && ["F_BUILDING", "F_EVOLVE", "F_ASC", "F_SKILL"]
+                    .iter()
+                    .all(|target| {
+                        buff.targets
+                            .iter()
+                            .any(|actual| actual.eq_ignore_ascii_case(target))
+                    })
+        });
+        if !active {
+            continue;
+        }
+        projected
+            .entry(skill.to_string())
+            .or_insert_with(|| json!({}))[bonus_id] = json!([{
+            "formulaType": "all",
+            "apCond": ap_cond,
+            "bonusNeed": ws_bonus_threshold(&bonus_id),
+        }]);
+    }
+    Value::Object(projected)
 }
 
 /// 重算所有加工站槽位的 `rooms.WORKSHOP[slotId].buff`；返回发生写入的槽位数。
@@ -292,11 +353,13 @@ pub fn apply_workshop_projection(
     state: &mut PlayerState,
     package: &Package,
 ) -> Result<usize, RuleError> {
-    let Some(slot_keys) = state.object_keys(&["building", "rooms", WORKSHOP_ROOM]) else {
-        return Ok(0);
-    };
+    let slot_keys = state
+        .object_keys(&["building", "rooms", WORKSHOP_ROOM])
+        .unwrap_or_default();
     let highest_per_slot = crate::accrue::building_clock(state).is_some();
     let fixed_ap_cost = fixed_workshop_ap_cost_enabled(state);
+    let charge_projection = fixed_workshop_charge_enabled(state);
+    let mut any_charge_skill = false;
     let mut changed = 0_usize;
     for slot_id in slot_keys {
         let stationed = state
@@ -307,24 +370,40 @@ pub fn apply_workshop_projection(
         let projection = match stationed {
             Some(inst) => {
                 let key = inst.to_string();
-                let Some(char_id) = state.get_str(&["troop", "chars", key.as_str(), "charId"])
-                else {
-                    continue;
-                };
-                let level = state
-                    .get_i64(&["troop", "chars", key.as_str(), "level"])
-                    .unwrap_or(1);
-                let phase = state
-                    .get_i64(&["troop", "chars", key.as_str(), "evolvePhase"])
-                    .unwrap_or(0);
-                workshop_buff_for_with_slot_selection(
-                    package,
-                    &char_id,
-                    level,
-                    phase,
-                    highest_per_slot,
-                    fixed_ap_cost,
-                )
+                match state.get_str(&["troop", "chars", key.as_str(), "charId"]) {
+                    Some(char_id) => {
+                        let level = state
+                            .get_i64(&["troop", "chars", key.as_str(), "level"])
+                            .unwrap_or(1);
+                        let phase = state
+                            .get_i64(&["troop", "chars", key.as_str(), "evolvePhase"])
+                            .unwrap_or(0);
+                        let active_bonus = if charge_projection {
+                            active_bonus_projection(
+                                package,
+                                &char_id,
+                                level,
+                                phase,
+                                highest_per_slot,
+                            )
+                        } else {
+                            json!({})
+                        };
+                        any_charge_skill |= active_bonus
+                            .as_object()
+                            .is_some_and(|value| !value.is_empty());
+                        workshop_buff_for_with_slot_selection(
+                            package,
+                            &char_id,
+                            level,
+                            phase,
+                            highest_per_slot,
+                            fixed_ap_cost,
+                            active_bonus,
+                        )
+                    }
+                    None => neutral_workshop_buff(),
+                }
             }
             None => neutral_workshop_buff(),
         };
@@ -336,6 +415,16 @@ pub fn apply_workshop_projection(
             .set_value(&path, projection)
             .map_err(|err| RuleError::internal(err.to_string()))?;
         changed += 1;
+    }
+    if charge_projection {
+        let path = ["building", "status", "workshop", "bonusActive"];
+        let active = i64::from(any_charge_skill);
+        if state.get_i64(&path) != Some(active) {
+            state
+                .set_i64(&path, active)
+                .map_err(|err| RuleError::internal(err.to_string()))?;
+            changed += 1;
+        }
     }
     Ok(changed)
 }

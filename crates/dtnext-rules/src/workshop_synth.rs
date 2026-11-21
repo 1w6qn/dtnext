@@ -59,6 +59,7 @@ const FORMULA_TYPE_ENUM: &str = "enum__Torappu_BuildingData_FormulaItemType";
 const WORKSHOP_ROOM: &str = "WORKSHOP";
 const FIXED_WORKSHOP_AP_COST: &[&str] = &["building", "fixedWorkshopApCostSince"];
 const WORKSHOP_DORM_THRESHOLD_FIX: &[&str] = &["building", "workshopDormThresholdFixAt"];
+const FIXED_WORKSHOP_CHARGE: &[&str] = &["building", "fixedWorkshopChargeSince"];
 
 /// 未标记的旧 WAL 保留原成本解析与晶体概率作用域。
 pub fn fixed_workshop_ap_cost_enabled(state: &mut PlayerState) -> bool {
@@ -72,6 +73,18 @@ pub fn enable_fixed_workshop_ap_cost(state: &mut PlayerState, now: i64) -> Resul
     }
     Ok(())
 }
+
+pub fn fixed_workshop_charge_enabled(state: &mut PlayerState) -> bool {
+    crate::ext::ext_get_i64(state, FIXED_WORKSHOP_CHARGE).is_some()
+}
+
+pub fn enable_fixed_workshop_charge(state: &mut PlayerState, now: i64) -> Result<(), RuleError> {
+    if !fixed_workshop_charge_enabled(state) {
+        crate::ext::ext_set_i64(state, FIXED_WORKSHOP_CHARGE, now)?;
+    }
+    Ok(())
+}
+
 
 /// 未标记的旧 WAL 保留严格小于阈值的历史比较。
 pub fn workshop_dorm_threshold_fix_enabled(state: &mut PlayerState) -> bool {
@@ -1686,6 +1699,8 @@ pub fn workshop_synthesis(
             let item_id = plan.item_id.clone();
             let produced = plan.item_count.saturating_mul(plan.applied);
             let outcome = apply_workshop_synthesis(state, &plan)?;
+            enable_fixed_workshop_charge(state, 1)?;
+            crate::workshop::apply_workshop_projection(state, package)?;
             if produced > 0 {
                 // 任务事件：加工站合成（WorkshopSynthesis 分支 0，按产物数量累计）。
                 crate::mission::on_workshop_synthesis(state, package, &item_id, produced)?;
