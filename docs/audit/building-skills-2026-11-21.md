@@ -54,6 +54,7 @@
 2. **会客室倾向**：当前 `tendency.rs` 使用固定步长 `0.30`、最多 10 层；基础权重、暖机斜率、叠加上限及部分已拥有/未拥有倾向没有可靠官服对照。载荷版本 35 已修正 `meet_team&char` 的同伴来源，并将 `control_clue_cost` 限定为放大会客室实际产生的倾向；这只收口作用域，不校准概率参数。
 3. **加工站 DTO**：`frate`、`fFix`、`activeBonus`、按配方的 `costFormula` 未完整投影；条件技能在合成结算中有实现，不应据 DTO 空字段误判为全完成。合成 WAL 版本 3 已将铁匠天赋的成本与余料利用的副产物概率同时限定到异铁组产物 `30043`；版本 1/2 保留原作用域。
    - 2.7.91 内容包对照：配方 `26`（`30043`）与配方 `29`（`30033`）的基础心情成本都是 2 点；同时启用两条异铁组技能后，前者变为 1 点、副产物倍率 1.9，后者仍是 2 点、倍率 1.0。探针覆盖当前规则函数；历史 WAL 兼容仅经代码核对，未做整条日志回放。
+   - 九色鹿蓄力已由合成 WAL v4 修正。官服进驻响应 `building_assignChar_res_1159.json` 与合成响应 `building_workshopSynthesis_res_1173.json` 显示：`activeBonus` 是技能配置，`status.workshop.bonus` 才是计数。因果的 `apCond` 为 `1440000` raw AP、`bonusNeed` 为 `40`；尚无非空业报投影样本。`frate`、`costFormula`、`fFix.asRarity` 也没有非空样本，暂不据字段名猜测数值语义。
 4. **回收站边界**：`TargetTags` 过滤、额外池计数、软/硬上限缺少官服请求或存档对照。请求与 `productList` 未记录日常产物的输入来源，不能据字段名推断过滤对象。
 5. **贸易概率**：2.7.91 的 `ShopFormulas` 是空的兑换配方表，不提供订单权重；`OrderLimit`（6/8/10）与 `OrderRarity`（1/2/3）是不同字段。基建载荷版本 36 的新常规订单使用后者选择权重表，当前包的普通订单行为不变。`trade_ord_wt&cost` 共 5 条 α、3 条 β，判档与内容包描述一致；现有暖机阈值和峰值表参考 [PRTS 贸易站 r448466](https://prts.wiki/w/罗德岛基建/贸易站?oldid=448466)，完整的中间时段曲线、低等级站和更多组合仍无可靠分布。
 6. **建造时长数据**：当前包 `BuildCost.Time` 探针为缺失，代码以最小 1 秒兜底；这属于内容解码/数据证据问题，不能当作技能实现完成。
@@ -286,8 +287,8 @@
 | TRAINING | `train_spd&profession` | 26 | **A** | 专精速度、职业/标签条件、协助暖机减时与分支条件已接入。 |
 | TRAINING | `train_spd&profession2` | 30 | **A** | 专精速度、职业/标签条件、协助暖机减时与分支条件已接入。 |
 | TRAINING | `train_spd&profession3` | 15 | **A** | 专精速度、职业/标签条件、协助暖机减时与分支条件已接入。 |
-| WORKSHOP | `workshop_formula_bonus1` | 1 | **B** | 合成结算已接入；房间 DTO 的 frate、fFix、activeBonus、costFormula 等未完整投影，条件类不作全量显示对齐。 |
-| WORKSHOP | `workshop_formula_bonus2` | 1 | **B** | 合成结算已接入；房间 DTO 的 frate、fFix、activeBonus、costFormula 等未完整投影，条件类不作全量显示对齐。 |
+| WORKSHOP | `workshop_formula_bonus1` | 1 | **B** | v4 因果按实际心情消耗和自然落空积点，满 40 点当次保底并保留余量；`activeBonus` 形状已取证、尚未投影。 |
+| WORKSHOP | `workshop_formula_bonus2` | 1 | **B** | v4 业报需精二以及基础 8 点配方，满 80 点当次保底；没有非空 `activeBonus` 实测。 |
 | WORKSHOP | `workshop_formula_cost` | 3 | **B** | 合成结算已接入；房间 DTO 的 frate、fFix、activeBonus、costFormula 等未完整投影，条件类不作全量显示对齐。 |
 | WORKSHOP | `workshop_formula_cost&dorm` | 1 | **B** | 合成结算已接入；房间 DTO 的 frate、fFix、activeBonus、costFormula 等未完整投影，条件类不作全量显示对齐。 |
 | WORKSHOP | `workshop_formula_cost2` | 3 | **B** | 合成结算已接入；房间 DTO 的 frate、fFix、activeBonus、costFormula 等未完整投影，条件类不作全量显示对齐。 |

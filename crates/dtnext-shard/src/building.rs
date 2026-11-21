@@ -39,10 +39,9 @@ pub(super) fn apply_workshop(
     formula_id: &str,
     times: i64,
     rng: &mut impl WorkshopRng,
-    timed: bool,
-    exact_iron_scope: bool,
+    version: i64,
 ) -> Result<SynthesisOutcome, dtnext_rules::RuleError> {
-    let clock = if timed {
+    let clock = if version >= 2 {
         dtnext_rules::accrue::building_clock(state)
     } else {
         None
@@ -61,7 +60,7 @@ pub(super) fn apply_workshop(
         formula_id,
         times,
         rng,
-        exact_iron_scope,
+        version,
     )? else {
         return Ok(SynthesisOutcome::default());
     };
