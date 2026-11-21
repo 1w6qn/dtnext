@@ -65,6 +65,10 @@ pub(super) fn apply_workshop(
         return Ok(SynthesisOutcome::default());
     };
     let outcome = dtnext_rules::apply_workshop_synthesis(state, &plan)?;
+    if version >= 4 {
+        dtnext_rules::workshop_synth::enable_fixed_workshop_charge(state, now)?;
+        dtnext_rules::workshop::apply_workshop_projection(state, package)?;
+    }
     let produced = plan.item_count.saturating_mul(plan.applied);
     if produced > 0 {
         let _ = dtnext_rules::mission_on_workshop_synthesis(state, package, &plan.item_id, produced);
