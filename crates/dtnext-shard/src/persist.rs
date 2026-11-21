@@ -1442,6 +1442,8 @@ pub const BUILDING_ELAPSED_MANUFACTURE_TRADE_GOLD_SCOPE: u8 = 30;
 pub const BUILDING_ELAPSED_MANUFACTURE_FORMULA_SPEED_SCOPE: u8 = 31;
 /// 版本 32 修正“消除自身心情消耗影响”仅抑制干员自耗技能，不清除房间基础消耗。
 pub const BUILDING_ELAPSED_MANUFACTURE_SELF_COST_SCOPE: u8 = 32;
+/// 版本 33 修正 `manu_constrLv` 的设施等级和排除活动室。
+pub const BUILDING_ELAPSED_FACILITY_LEVEL_SCOPE: u8 = 33;
 /// /building/settleRecycleRoom（payload: {roomSlotIdList}）。
 pub const OP_SETTLE_RECYCLE_ROOM: u16 = 282;
 /// /building/boostRecycleRoom（payload: {roomSlotId,costItemList}）。
