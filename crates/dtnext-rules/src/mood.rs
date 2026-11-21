@@ -1590,12 +1590,17 @@ fn recompute_char_scales_inner(
 
     // 时钟接管后，同一份中枢投影也用于计算实际心情速率。
     let mut occupancy = RoomOccupancy::default();
-    for (_, info) in slots.iter() {
+    for (slot_id, info) in slots.iter() {
         let chars = info
             .members
             .iter()
             .filter_map(|inst| char_ids.get(inst).cloned())
             .collect::<Vec<_>>();
+        if info.room_type == "TRAINING"
+            && training_specialization_active(state, slot_id, &info.members)
+        {
+            occupancy.training_specialization = true;
+        }
         if !chars.is_empty() {
             occupancy.slots.push((info.room_type.clone(), chars));
         }
@@ -1629,6 +1634,7 @@ fn recompute_char_scales_inner(
         .map(|(_, info)| (info.room_type.clone(), info.members.clone()))
         .collect();
     let has_amiya = control_members.iter().any(|(_, id)| id == "char_002_amiya");
+    let control_training_scope = highest_per_slot && control_training_scope_enabled(state);
     let has_reset_partner = control_members
         .iter()
         .any(|(_, id)| id == "char_4182_oblvns");
@@ -1645,6 +1651,7 @@ fn recompute_char_scales_inner(
                     package,
                     dorm_global,
                     &occupancy,
+                    control_training_scope,
                     &resource_pool,
                     highest_per_slot,
                     control_expansion_enabled(state),
@@ -2552,6 +2559,7 @@ const CONTROL_MOOD_COST_PREFIX: &str = "control_mp_cost";
 const CONTROL_EXPANSION: &[&str] = &["building", "controlMoodExpansionSince"];
 const CONTROL_FACTION_MOOD: &[&str] = &["building", "controlFactionMoodSince"];
 const CONTROL_TRADE_THRESHOLD: &[&str] = &["building", "controlTradeThresholdSince"];
+const CONTROL_TRAINING_SCOPE: &[&str] = &["building", "controlTrainingScopeSince"];
 
 pub fn control_expansion_enabled(state: &mut PlayerState) -> bool {
     crate::ext::ext_get_i64(state, CONTROL_EXPANSION).is_some()
@@ -2579,6 +2587,17 @@ pub fn enable_control_trade_threshold(state: &mut PlayerState, now: i64) -> Resu
     crate::ext::ext_set_i64(state, CONTROL_TRADE_THRESHOLD, now)?;
     Ok(())
 }
+pub fn control_training_scope_enabled(state: &mut PlayerState) -> bool {
+    crate::ext::ext_get_i64(state, CONTROL_TRAINING_SCOPE).is_some()
+}
+
+pub fn enable_control_training_scope(state: &mut PlayerState, now: i64) -> Result<(), RuleError> {
+    if !control_training_scope_enabled(state) {
+        crate::ext::ext_set_i64(state, CONTROL_TRAINING_SCOPE, now)?;
+    }
+    Ok(())
+}
+
 
 /// 控制中枢全局生产系数：buffId 前缀 → 目标房间（与参考实现 `CONTROL_TARGET_PREFIX` 同口径）。
 fn control_target_room(buff_id: &str) -> Option<&'static str> {
@@ -2626,7 +2645,22 @@ fn room_name_to_type(text: &str) -> Option<&'static str> {
 struct RoomOccupancy {
     /// 每个房间槽位：(房间类型, 在岗干员 charId)。
     slots: Vec<(String, Vec<String>)>,
+    training_specialization: bool,
 }
+fn training_specialization_active(state: &mut PlayerState, slot: &str, members: &[i64]) -> bool {
+    if state.get_i64(&["building", "rooms", "TRAINING", slot, "trainee", "state"]) != Some(1) {
+        return false;
+    }
+    state
+        .get_i64(&["building", "rooms", "TRAINING", slot, "trainee", "charInstId"])
+        .filter(|inst| members.contains(inst))
+        .is_some_and(|_| {
+            state
+                .get_i64(&["building", "rooms", "TRAINING", slot, "trainee", "targetSkill"])
+                .is_some_and(|skill| (0..=2).contains(&skill))
+        })
+}
+
 
 impl RoomOccupancy {
     fn members(&self) -> impl Iterator<Item = &str> + '_ {
@@ -2757,10 +2791,19 @@ fn control_coefficient_value(
     package: &Package,
     pool: &HashMap<String, i64>,
     elapsed: bool,
+    control_training_scope: bool,
 ) -> Option<(&'static str, f64)> {
     let target = control_target_room(&buff.buff_id)?;
     let description = buff.description.as_str();
     let percentages = parse_percent_values(description);
+    if buff.buff_id.starts_with("control_train_spd") && control_training_scope {
+        let value = if occupancy.training_specialization {
+            percentages.first().copied()?
+        } else {
+            0.0
+        };
+        return Some((target, value));
+    }
     if elapsed && buff.buff_id.starts_with("control_meeting&ord") {
         let name = keyword_text(description.split_once("时，当")?.1)?;
         let present = occupancy
@@ -2990,6 +3033,7 @@ fn control_projection_from_active(
     package: &Package,
     dorm_global: f64,
     occupancy: &RoomOccupancy,
+    control_training_scope: bool,
     pool: &HashMap<String, i64>,
     elapsed: bool,
     expand_control_skills: bool,
@@ -3190,8 +3234,16 @@ fn control_projection_from_active(
                 }
                 continue;
             }
-            let Some((target, value)) =
-                control_coefficient_value(buff, *inst, members, occupancy, package, pool, elapsed)
+            let Some((target, value)) = control_coefficient_value(
+                buff,
+                *inst,
+                members,
+                occupancy,
+                package,
+                pool,
+                elapsed,
+                control_training_scope,
+            )
             else {
                 continue;
             };
@@ -3545,6 +3597,11 @@ pub fn recompute_control_projection(
         if room_type == "CONTROL" && control_slot.is_none() {
             control_slot = Some((slot_id.clone(), members.clone()));
         }
+        if room_type == "TRAINING"
+            && training_specialization_active(state, &slot_id, &members)
+        {
+            occupancy.training_specialization = true;
+        }
         room_slots.push((slot_id, room_type.clone(), level, members));
         occupancy.slots.push((room_type, chars));
     }
@@ -3595,12 +3652,14 @@ pub fn recompute_control_projection(
         &active,
         Some(package),
     );
+    let control_training_scope = highest_per_slot && control_training_scope_enabled(state);
     let projection = control_projection_from_active(
         &facts,
         &active,
         package,
         dorm_global,
         &occupancy,
+        control_training_scope,
         &resource_pool,
         highest_per_slot,
         control_expansion_enabled(state),
