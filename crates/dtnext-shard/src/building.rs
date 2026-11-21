@@ -203,6 +203,10 @@ pub(super) fn tick_elapsed(
         version >= crate::persist::BUILDING_ELAPSED_FACILITY_LEVEL_SCOPE
             && package.is_some()
             && !dtnext_rules::resource_points::facility_level_scope_enabled(player);
+    let activate_control_training_scope =
+        version >= crate::persist::BUILDING_ELAPSED_CONTROL_TRAINING_SCOPE
+            && package.is_some()
+            && !dtnext_rules::mood::control_training_scope_enabled(player);
     if !activate_recycle
         && !activate_clue
         && !activate_warehouse
@@ -237,6 +241,7 @@ pub(super) fn tick_elapsed(
         && !activate_manufacture_formula_speed_scope
         && !activate_manufacture_self_cost_scope
         && !activate_facility_level_scope
+        && !activate_control_training_scope
         && clock.is_some_and(|last| last >= ts)
     {
         return Ok(false);
@@ -354,6 +359,9 @@ pub(super) fn tick_elapsed(
     if activate_facility_level_scope {
         dtnext_rules::resource_points::enable_facility_level_scope(player, ts)?;
     }
+    if activate_control_training_scope {
+        dtnext_rules::mood::enable_control_training_scope(player, ts)?;
+    }
     if activate_dorm
         || activate_trade_init
         || activate_training
@@ -380,6 +388,7 @@ pub(super) fn tick_elapsed(
         || activate_manufacture_formula_speed_scope
         || activate_manufacture_self_cost_scope
         || activate_facility_level_scope
+        || activate_control_training_scope
         || (activate_recycle && clock == Some(ts))
     {
         dtnext_rules::recompute_char_scales_at(player, package, ts)?;

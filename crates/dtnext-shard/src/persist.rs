@@ -1444,6 +1444,8 @@ pub const BUILDING_ELAPSED_MANUFACTURE_FORMULA_SPEED_SCOPE: u8 = 31;
 pub const BUILDING_ELAPSED_MANUFACTURE_SELF_COST_SCOPE: u8 = 32;
 /// 版本 33 修正 `manu_constrLv` 的设施等级和排除活动室。
 pub const BUILDING_ELAPSED_FACILITY_LEVEL_SCOPE: u8 = 33;
+/// 版本 34 仅在训练室存在进行中的技能专精时应用 `control_train_spd`。
+pub const BUILDING_ELAPSED_CONTROL_TRAINING_SCOPE: u8 = 34;
 /// /building/settleRecycleRoom（payload: {roomSlotIdList}）。
 pub const OP_SETTLE_RECYCLE_ROOM: u16 = 282;
 /// /building/boostRecycleRoom（payload: {roomSlotId,costItemList}）。
