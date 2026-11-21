@@ -1,0 +1,315 @@
+# DoctorateNext 基建技能逐组复核报告
+
+> 复核日期：2026-11-21（Asia/Shanghai）。这是基于当前源码、内容包和既有审计证据的静态逐组报告；它不把“已解析 Buff”或“存在通用 fallback”直接等同于官服一比一完成。
+
+## 结论
+
+目标“基建按时间差推进”主链路已落地，入口为 `crates/dtnext-rules/src/accrue/elapsed.rs`，按业务时间分段处理心情、暖机、制造、贸易、训练、线索、招募、回收站和跨设施边界。当前内容包的 778 条 `building_data.Buffs` 记录归并为 240 个去档位技能组，覆盖 10 类设施。
+
+严格静态口径下，本报告把主效果已接入且没有已知结构性缺口的组标为 **A**，把主效果已接入但有字段、概率、作用域或官服证据边界的组标为 **B**，把目前只能依赖启发式或没有可靠参数校准的组标为 **C**。A 不是“已证明所有客户端字段与官服逐字节一致”。
+
+| 等级 | 技能组 | 内容包条目 | 解释 |
+| --- | ---: | ---: | --- |
+| A | 137 | 476 | 主效果已进入当前规则链 |
+| B | 92 | 275 | 已接入，但有明确边界或未完整投影 |
+| C | 11 | 27 | 启发式/未校准，不计作完整实现 |
+| 合计 | 240 | 778 | 10 类设施 |
+
+按这个保守口径，**可计入主效果已接入**的是 137 组、476 条（57.1% 的组、61.2% 的内容包条目）；这不是“官服完整实现率”，而是本轮代码级覆盖统计。
+
+## 资源与清理状态
+
+- 内容包：`D:/develop/DoctorateNext/data/pkg/7b477ef37290279afe6453925b661b3fb9f882d5934cb8e0e3d204ed2627d793`。
+- `run`：不存在；`target`：不存在。
+- `tmp` 当前只保留 `tmp/rust` 和 `tmp/data`；本轮提取器和清单放在仓库外 `C:/Users/1/.codex/tmp/building-skill-audit`，不进入仓库。
+- 用户已有未提交改动未触碰；本轮没有恢复或重建 `run`、`target`，也没有重复跑全仓测试。
+
+## 设施统计
+
+| 设施 | 技能组 | 内容包条目 | A | B | C |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| CONTROL | 52 | 90 | 0 | 49 | 3 |
+| DORMITORY | 27 | 88 | 25 | 2 | 0 |
+| HIRE | 12 | 47 | 8 | 3 | 1 |
+| MANUFACTURE | 39 | 113 | 37 | 2 | 0 |
+| MEETING | 21 | 77 | 0 | 14 | 7 |
+| POWER | 12 | 42 | 12 | 0 | 0 |
+| RECYCLE | 1 | 6 | 0 | 1 | 0 |
+| TRADING | 40 | 96 | 39 | 1 | 0 |
+| TRAINING | 16 | 110 | 16 | 0 | 0 |
+| WORKSHOP | 20 | 109 | 0 | 20 | 0 |
+
+## 关键代码证据
+
+- 时间差分段：`crates/dtnext-rules/src/accrue/elapsed.rs`；下一技能/暖机/订单/线索/招募边界会被选为推进边界。
+- 心情与中枢投影：`crates/dtnext-rules/src/mood.rs`；宿舍目标、全局恢复、心情消耗、控制中枢全局系数在此汇总。
+- 房间速率与跨设施条件：`crates/dtnext-rules/src/room_speed.rs`；制造、贸易、发电、人力、训练及中枢回灌均从这里进入房间 `buff`。
+- 会客室搜集与倾向：`crates/dtnext-rules/src/clue.rs`、`crates/dtnext-rules/src/clue/tendency.rs`；速度条件与倾向概率是两条不同证据链。
+- 加工站结算：`crates/dtnext-rules/src/workshop_synth.rs`；房间展示投影：`crates/dtnext-rules/src/workshop.rs`。
+- 回收站：`crates/dtnext-rules/src/recycle.rs`；使用内容包池和稳定抽样，但仍有 `TargetTags` 与额外池边界未校准。
+
+## 仍未闭合的范围
+
+1. **控制中枢字段投影**：`hire.spUp{base,up}`、`sSpeed`、`roomSpeed` 等子字段没有完整投影；当前主要保证规则计算和生产消费链，不声称客户端所有展示字段齐全。
+2. **会客室倾向**：当前 `tendency.rs` 使用固定步长 `0.30`、最多 10 层；基础权重、暖机斜率、叠加上限及部分已拥有/未拥有倾向没有可靠官服对照。
+3. **加工站 DTO**：`frate`、`fFix`、`activeBonus`、按配方的 `costFormula` 未完整投影；条件技能在合成结算中有实现，不应据 DTO 空字段误判为全完成。
+4. **回收站边界**：`TargetTags` 过滤、额外池计数、软/硬上限缺少官服请求或存档对照。
+5. **贸易概率**：`trade_ord_wt&cost` 的暖机与心情条件已接入，但普通订单商品/概率分布仍是固定表，内容包 `ShopFormulas`/`OrderRarity` 没有完整消费。
+6. **建造时长数据**：当前包 `BuildCost.Time` 探针为缺失，代码以最小 1 秒兜底；这属于内容解码/数据证据问题，不能当作技能实现完成。
+7. **精确基建信赖生成**：当前仍按时长直接积累 `favor`，尚未实现 normal/assist/private 气泡生成和 04:00/16:00 刷新全语义。
+8. **旧 WAL**：旧基建 WAL 读取器仍保留在 `crates/dtnext-shard/src/replay/building_legacy.rs`；只有确认部署分片、快照和备份不再需要旧记录后才能删除。
+
+## 逐组清单
+
+状态定义：A = 主效果已接入；B = 已接入但有边界；C = 启发式或未校准。每行按去掉 `[档位]` 后缀的技能组统计，`条目` 是该组在内容包中的档位行数。
+
+| 设施 | 技能组 | 条目 | 状态 | 复核结论 |
+| --- | --- | ---: | :---: | --- |
+| CONTROL | `control_allCost_condChar` | 1 | **B** | 中枢效果已进入心情/全局速度/资源点消费链；但 hire.spUp、sSpeed、roomSpeed 等客户端字段未完整投影。 |
+| CONTROL | `control_bd_spd` | 1 | **B** | 中枢效果已进入心情/全局速度/资源点消费链；但 hire.spUp、sSpeed、roomSpeed 等客户端字段未完整投影。 |
+| CONTROL | `control_clue_cost` | 3 | **C** | 会客室派系倾向采用固定权重步长；官服基础分布与叠加上限未校准。 |
+| CONTROL | `control_clue_cost&faction` | 1 | **C** | 未拥有线索倾向采用固定权重步长；官服基础分布与叠加上限未校准。 |
+| CONTROL | `control_clue_faction` | 1 | **C** | 指定派系倾向采用固定权重步长和暖机；概率斜率/上限未官服对照。 |
+| CONTROL | `control_costToBD` | 1 | **B** | 中枢效果已进入心情/全局速度/资源点消费链；但 hire.spUp、sSpeed、roomSpeed 等客户端字段未完整投影。 |
+| CONTROL | `control_dorm_bd` | 1 | **B** | 中枢效果已进入心情/全局速度/资源点消费链；但 hire.spUp、sSpeed、roomSpeed 等客户端字段未完整投影。 |
+| CONTROL | `control_dorm_rec` | 3 | **B** | 中枢效果已进入心情/全局速度/资源点消费链；但 hire.spUp、sSpeed、roomSpeed 等客户端字段未完整投影。 |
+| CONTROL | `control_dorm_rec_tag` | 1 | **B** | 中枢效果已进入心情/全局速度/资源点消费链；但 hire.spUp、sSpeed、roomSpeed 等客户端字段未完整投影。 |
+| CONTROL | `control_dorm_rec2` | 1 | **B** | 中枢效果已进入心情/全局速度/资源点消费链；但 hire.spUp、sSpeed、roomSpeed 等客户端字段未完整投影。 |
+| CONTROL | `control_facCostReset` | 1 | **B** | 中枢效果已进入心情/全局速度/资源点消费链；但 hire.spUp、sSpeed、roomSpeed 等客户端字段未完整投影。 |
+| CONTROL | `control_hire_spd` | 1 | **B** | 中枢效果已进入心情/全局速度/资源点消费链；但 hire.spUp、sSpeed、roomSpeed 等客户端字段未完整投影。 |
+| CONTROL | `control_hire_spd_all` | 1 | **B** | 中枢效果已进入心情/全局速度/资源点消费链；但 hire.spUp、sSpeed、roomSpeed 等客户端字段未完整投影。 |
+| CONTROL | `control_hire_spd&bd` | 1 | **B** | 中枢效果已进入心情/全局速度/资源点消费链；但 hire.spUp、sSpeed、roomSpeed 等客户端字段未完整投影。 |
+| CONTROL | `control_meeting_bd` | 1 | **B** | 中枢效果已进入心情/全局速度/资源点消费链；但 hire.spUp、sSpeed、roomSpeed 等客户端字段未完整投影。 |
+| CONTROL | `control_meeting_spd&bd` | 1 | **B** | 中枢效果已进入心情/全局速度/资源点消费链；但 hire.spUp、sSpeed、roomSpeed 等客户端字段未完整投影。 |
+| CONTROL | `control_meeting&mp_cost` | 2 | **B** | 中枢效果已进入心情/全局速度/资源点消费链；但 hire.spUp、sSpeed、roomSpeed 等客户端字段未完整投影。 |
+| CONTROL | `control_meeting&ord` | 2 | **B** | 中枢效果已进入心情/全局速度/资源点消费链；但 hire.spUp、sSpeed、roomSpeed 等客户端字段未完整投影。 |
+| CONTROL | `control_mp_aegir1` | 1 | **B** | 中枢效果已进入心情/全局速度/资源点消费链；但 hire.spUp、sSpeed、roomSpeed 等客户端字段未完整投影。 |
+| CONTROL | `control_mp_aegir2` | 2 | **B** | 中枢效果已进入心情/全局速度/资源点消费链；但 hire.spUp、sSpeed、roomSpeed 等客户端字段未完整投影。 |
+| CONTROL | `control_mp_bd` | 2 | **B** | 中枢效果已进入心情/全局速度/资源点消费链；但 hire.spUp、sSpeed、roomSpeed 等客户端字段未完整投影。 |
+| CONTROL | `control_mp_bd_cost_expand` | 1 | **B** | 中枢效果已进入心情/全局速度/资源点消费链；但 hire.spUp、sSpeed、roomSpeed 等客户端字段未完整投影。 |
+| CONTROL | `control_mp_bd&trade` | 1 | **B** | 中枢效果已进入心情/全局速度/资源点消费链；但 hire.spUp、sSpeed、roomSpeed 等客户端字段未完整投影。 |
+| CONTROL | `control_mp_bd2` | 1 | **B** | 中枢效果已进入心情/全局速度/资源点消费链；但 hire.spUp、sSpeed、roomSpeed 等客户端字段未完整投影。 |
+| CONTROL | `control_mp_cost` | 15 | **B** | 中枢效果已进入心情/全局速度/资源点消费链；但 hire.spUp、sSpeed、roomSpeed 等客户端字段未完整投影。 |
+| CONTROL | `control_mp_cost_double` | 2 | **B** | 中枢效果已进入心情/全局速度/资源点消费链；但 hire.spUp、sSpeed、roomSpeed 等客户端字段未完整投影。 |
+| CONTROL | `control_mp_cost_reset` | 1 | **B** | 中枢效果已进入心情/全局速度/资源点消费链；但 hire.spUp、sSpeed、roomSpeed 等客户端字段未完整投影。 |
+| CONTROL | `control_mp_cost&bd_up` | 1 | **B** | 中枢效果已进入心情/全局速度/资源点消费链；但 hire.spUp、sSpeed、roomSpeed 等客户端字段未完整投影。 |
+| CONTROL | `control_mp_cost&bd1` | 1 | **B** | 中枢效果已进入心情/全局速度/资源点消费链；但 hire.spUp、sSpeed、roomSpeed 等客户端字段未完整投影。 |
+| CONTROL | `control_mp_cost&bd2` | 2 | **B** | 中枢效果已进入心情/全局速度/资源点消费链；但 hire.spUp、sSpeed、roomSpeed 等客户端字段未完整投影。 |
+| CONTROL | `control_mp_cost&bd3` | 1 | **B** | 中枢效果已进入心情/全局速度/资源点消费链；但 hire.spUp、sSpeed、roomSpeed 等客户端字段未完整投影。 |
+| CONTROL | `control_mp_cost&faction` | 5 | **B** | 中枢效果已进入心情/全局速度/资源点消费链；但 hire.spUp、sSpeed、roomSpeed 等客户端字段未完整投影。 |
+| CONTROL | `control_mp_cost&faction2` | 1 | **B** | 中枢效果已进入心情/全局速度/资源点消费链；但 hire.spUp、sSpeed、roomSpeed 等客户端字段未完整投影。 |
+| CONTROL | `control_mp_expand_double` | 1 | **B** | 中枢效果已进入心情/全局速度/资源点消费链；但 hire.spUp、sSpeed、roomSpeed 等客户端字段未完整投影。 |
+| CONTROL | `control_mp_lonely` | 1 | **B** | 中枢效果已进入心情/全局速度/资源点消费链；但 hire.spUp、sSpeed、roomSpeed 等客户端字段未完整投影。 |
+| CONTROL | `control_mp_psk` | 1 | **B** | 中枢效果已进入心情/全局速度/资源点消费链；但 hire.spUp、sSpeed、roomSpeed 等客户端字段未完整投影。 |
+| CONTROL | `control_mp&meet_spd` | 1 | **B** | 中枢效果已进入心情/全局速度/资源点消费链；但 hire.spUp、sSpeed、roomSpeed 等客户端字段未完整投影。 |
+| CONTROL | `control_pow_bot` | 1 | **B** | 中枢效果已进入心情/全局速度/资源点消费链；但 hire.spUp、sSpeed、roomSpeed 等客户端字段未完整投影。 |
+| CONTROL | `control_prod_bd_spd` | 2 | **B** | 中枢效果已进入心情/全局速度/资源点消费链；但 hire.spUp、sSpeed、roomSpeed 等客户端字段未完整投影。 |
+| CONTROL | `control_prod_fraction` | 1 | **B** | 中枢效果已进入心情/全局速度/资源点消费链；但 hire.spUp、sSpeed、roomSpeed 等客户端字段未完整投影。 |
+| CONTROL | `control_prod_spd` | 3 | **B** | 中枢效果已进入心情/全局速度/资源点消费链；但 hire.spUp、sSpeed、roomSpeed 等客户端字段未完整投影。 |
+| CONTROL | `control_prod_tra_spd` | 1 | **B** | 中枢效果已进入心情/全局速度/资源点消费链；但 hire.spUp、sSpeed、roomSpeed 等客户端字段未完整投影。 |
+| CONTROL | `control_token_prod_spd` | 1 | **B** | 中枢效果已进入心情/全局速度/资源点消费链；但 hire.spUp、sSpeed、roomSpeed 等客户端字段未完整投影。 |
+| CONTROL | `control_token_prod_spd2` | 1 | **B** | 中枢效果已进入心情/全局速度/资源点消费链；但 hire.spUp、sSpeed、roomSpeed 等客户端字段未完整投影。 |
+| CONTROL | `control_token_prod_spd3` | 1 | **B** | 中枢效果已进入心情/全局速度/资源点消费链；但 hire.spUp、sSpeed、roomSpeed 等客户端字段未完整投影。 |
+| CONTROL | `control_token_tra_spd` | 1 | **B** | 中枢效果已进入心情/全局速度/资源点消费链；但 hire.spUp、sSpeed、roomSpeed 等客户端字段未完整投影。 |
+| CONTROL | `control_tra_limit&spd` | 2 | **B** | 中枢效果已进入心情/全局速度/资源点消费链；但 hire.spUp、sSpeed、roomSpeed 等客户端字段未完整投影。 |
+| CONTROL | `control_tra_limit&spd2` | 1 | **B** | 中枢效果已进入心情/全局速度/资源点消费链；但 hire.spUp、sSpeed、roomSpeed 等客户端字段未完整投影。 |
+| CONTROL | `control_tra_limit&spd3` | 1 | **B** | 中枢效果已进入心情/全局速度/资源点消费链；但 hire.spUp、sSpeed、roomSpeed 等客户端字段未完整投影。 |
+| CONTROL | `control_tra_spd` | 4 | **B** | 中枢效果已进入心情/全局速度/资源点消费链；但 hire.spUp、sSpeed、roomSpeed 等客户端字段未完整投影。 |
+| CONTROL | `control_train_spd` | 3 | **B** | 中枢效果已进入心情/全局速度/资源点消费链；但 hire.spUp、sSpeed、roomSpeed 等客户端字段未完整投影。 |
+| CONTROL | `control_upMeetingSpeed` | 2 | **B** | 中枢效果已进入心情/全局速度/资源点消费链；但 hire.spUp、sSpeed、roomSpeed 等客户端字段未完整投影。 |
+| DORMITORY | `dorm_bd_num` | 1 | **A** | 心情恢复、目标选择、资源点/人数/等级条件和入住顺序已进入时间差结算。 |
+| DORMITORY | `dorm_exchangeAp` | 1 | **A** | 心情恢复、目标选择、资源点/人数/等级条件和入住顺序已进入时间差结算。 |
+| DORMITORY | `dorm_hireToRecAll` | 4 | **A** | 心情恢复、目标选择、资源点/人数/等级条件和入住顺序已进入时间差结算。 |
+| DORMITORY | `dorm_powToRecAll` | 2 | **A** | 心情恢复、目标选择、资源点/人数/等级条件和入住顺序已进入时间差结算。 |
+| DORMITORY | `dorm_rec_all` | 18 | **A** | 心情恢复、目标选择、资源点/人数/等级条件和入住顺序已进入时间差结算。 |
+| DORMITORY | `dorm_rec_all&bd` | 1 | **B** | 资源点恢复已接入，但当前按全基建资源池；参考实现按房间局部池，作用域差异保留。 |
+| DORMITORY | `dorm_rec_all&group` | 1 | **A** | 心情恢复、目标选择、资源点/人数/等级条件和入住顺序已进入时间差结算。 |
+| DORMITORY | `dorm_rec_all&lv` | 2 | **A** | 心情恢复、目标选择、资源点/人数/等级条件和入住顺序已进入时间差结算。 |
+| DORMITORY | `dorm_rec_all&oneself` | 8 | **A** | 心情恢复、目标选择、资源点/人数/等级条件和入住顺序已进入时间差结算。 |
+| DORMITORY | `dorm_rec_all&profession` | 1 | **A** | 心情恢复、目标选择、资源点/人数/等级条件和入住顺序已进入时间差结算。 |
+| DORMITORY | `dorm_rec_all&single` | 1 | **A** | 心情恢复、目标选择、资源点/人数/等级条件和入住顺序已进入时间差结算。 |
+| DORMITORY | `dorm_rec_all&tag` | 1 | **A** | 心情恢复、目标选择、资源点/人数/等级条件和入住顺序已进入时间差结算。 |
+| DORMITORY | `dorm_rec_all&tired` | 2 | **A** | 心情恢复、目标选择、资源点/人数/等级条件和入住顺序已进入时间差结算。 |
+| DORMITORY | `dorm_rec_all&unfull` | 3 | **A** | 心情恢复、目标选择、资源点/人数/等级条件和入住顺序已进入时间差结算。 |
+| DORMITORY | `dorm_rec_bd_dungeon` | 1 | **A** | 心情恢复、目标选择、资源点/人数/等级条件和入住顺序已进入时间差结算。 |
+| DORMITORY | `dorm_rec_bd_n1` | 2 | **A** | 心情恢复、目标选择、资源点/人数/等级条件和入住顺序已进入时间差结算。 |
+| DORMITORY | `dorm_rec_bd_n1_n2` | 1 | **A** | 心情恢复、目标选择、资源点/人数/等级条件和入住顺序已进入时间差结算。 |
+| DORMITORY | `dorm_rec_bd_n1_n3` | 1 | **A** | 心情恢复、目标选择、资源点/人数/等级条件和入住顺序已进入时间差结算。 |
+| DORMITORY | `dorm_rec_oneself` | 8 | **A** | 心情恢复、目标选择、资源点/人数/等级条件和入住顺序已进入时间差结算。 |
+| DORMITORY | `dorm_rec_oneself2` | 2 | **A** | 心情恢复、目标选择、资源点/人数/等级条件和入住顺序已进入时间差结算。 |
+| DORMITORY | `dorm_rec_single` | 9 | **A** | 心情恢复、目标选择、资源点/人数/等级条件和入住顺序已进入时间差结算。 |
+| DORMITORY | `dorm_rec_single_P` | 3 | **A** | 心情恢复、目标选择、资源点/人数/等级条件和入住顺序已进入时间差结算。 |
+| DORMITORY | `dorm_rec_single_power` | 3 | **A** | 心情恢复、目标选择、资源点/人数/等级条件和入住顺序已进入时间差结算。 |
+| DORMITORY | `dorm_rec_single&oneself` | 9 | **A** | 心情恢复、目标选择、资源点/人数/等级条件和入住顺序已进入时间差结算。 |
+| DORMITORY | `dorm_rec_single&tag` | 1 | **A** | 心情恢复、目标选择、资源点/人数/等级条件和入住顺序已进入时间差结算。 |
+| DORMITORY | `dorm_rec_toone` | 1 | **B** | 按内容包术语名单选同宿舍目标；“推进之王必须同住”等独立条件未官服对照。 |
+| DORMITORY | `dorm_recExcludeOther` | 1 | **A** | 心情恢复、目标选择、资源点/人数/等级条件和入住顺序已进入时间差结算。 |
+| HIRE | `hire_spd` | 10 | **A** | 联络速度、招募位、满库停工和跨会客速度链已接入。 |
+| HIRE | `hire_spd_bd_n1` | 1 | **B** | 资源点转换和心情耗尽清空路径已接入；跨状态边界的官服存档证据不足。 |
+| HIRE | `hire_spd_bd_n1_n1` | 3 | **B** | 联络速度与招募位资源转换已接入；资源点累计/刷新边界未单独对拍。 |
+| HIRE | `hire_spd_blitz` | 1 | **B** | 多资源点联络速度已接入；依赖资源池投影，内容包外部刷新边界未单独对拍。 |
+| HIRE | `hire_spd_cost` | 15 | **A** | 联络速度、招募位、满库停工和跨会客速度链已接入。 |
+| HIRE | `hire_spd_cost&char` | 2 | **A** | 联络速度、招募位、满库停工和跨会客速度链已接入。 |
+| HIRE | `hire_spd_cost&clue` | 2 | **A** | 联络速度、招募位、满库停工和跨会客速度链已接入。 |
+| HIRE | `hire_spd_cost&extra` | 1 | **A** | 联络速度、招募位、满库停工和跨会客速度链已接入。 |
+| HIRE | `hire_spd_dorm&lv` | 2 | **A** | 联络速度、招募位、满库停工和跨会客速度链已接入。 |
+| HIRE | `hire_spd_tag` | 1 | **A** | 联络速度、招募位、满库停工和跨会客速度链已接入。 |
+| HIRE | `hire_spd&clue` | 6 | **A** | 联络速度、招募位、满库停工和跨会客速度链已接入。 |
+| HIRE | `hire_spd&clue2` | 3 | **C** | 办公室产出次数驱动线索倾向已接入；概率参数仍受 tendency.rs 启发式限制。 |
+| MANUFACTURE | `manu_bd_to_bd` | 1 | **A** | 生产力、配方 Targets、仓容、暖机、资源点和跨设施条件已接入。 |
+| MANUFACTURE | `manu_constrLv` | 1 | **A** | 生产力、配方 Targets、仓容、暖机、资源点和跨设施条件已接入。 |
+| MANUFACTURE | `manu_cost` | 1 | **A** | 生产力、配方 Targets、仓容、暖机、资源点和跨设施条件已接入。 |
+| MANUFACTURE | `manu_cost_all` | 1 | **A** | 生产力、配方 Targets、仓容、暖机、资源点和跨设施条件已接入。 |
+| MANUFACTURE | `manu_formula_cost` | 1 | **A** | 生产力、配方 Targets、仓容、暖机、资源点和跨设施条件已接入。 |
+| MANUFACTURE | `manu_formula_limit` | 3 | **A** | 生产力、配方 Targets、仓容、暖机、资源点和跨设施条件已接入。 |
+| MANUFACTURE | `manu_formula_spd` | 18 | **A** | 生产力、配方 Targets、仓容、暖机、资源点和跨设施条件已接入。 |
+| MANUFACTURE | `manu_formula_spd_P` | 1 | **A** | 生产力、配方 Targets、仓容、暖机、资源点和跨设施条件已接入。 |
+| MANUFACTURE | `manu_formula_spd&bd` | 2 | **A** | 生产力、配方 Targets、仓容、暖机、资源点和跨设施条件已接入。 |
+| MANUFACTURE | `manu_formula_spd&cost` | 2 | **A** | 生产力、配方 Targets、仓容、暖机、资源点和跨设施条件已接入。 |
+| MANUFACTURE | `manu_formula_spd&cost_bd` | 2 | **A** | 生产力、配方 Targets、仓容、暖机、资源点和跨设施条件已接入。 |
+| MANUFACTURE | `manu_formula_spd&dorm&lv` | 1 | **A** | 生产力、配方 Targets、仓容、暖机、资源点和跨设施条件已接入。 |
+| MANUFACTURE | `manu_formula_spd&limit&cost` | 3 | **A** | 生产力、配方 Targets、仓容、暖机、资源点和跨设施条件已接入。 |
+| MANUFACTURE | `manu_prod_bd` | 1 | **A** | 生产力、配方 Targets、仓容、暖机、资源点和跨设施条件已接入。 |
+| MANUFACTURE | `manu_prod_cost_min` | 1 | **A** | 生产力、配方 Targets、仓容、暖机、资源点和跨设施条件已接入。 |
+| MANUFACTURE | `manu_prod_limit&cost` | 11 | **A** | 生产力、配方 Targets、仓容、暖机、资源点和跨设施条件已接入。 |
+| MANUFACTURE | `manu_prod_spd` | 12 | **A** | 生产力、配方 Targets、仓容、暖机、资源点和跨设施条件已接入。 |
+| MANUFACTURE | `manu_prod_spd_addition` | 5 | **A** | 生产力、配方 Targets、仓容、暖机、资源点和跨设施条件已接入。 |
+| MANUFACTURE | `manu_prod_spd_addition&cost` | 1 | **B** | 生产力与心情落差条件已接入；同技能的容量/边界显示仍依赖通用投影，缺独立官服对拍。 |
+| MANUFACTURE | `manu_prod_spd_bd` | 8 | **A** | 生产力、配方 Targets、仓容、暖机、资源点和跨设施条件已接入。 |
+| MANUFACTURE | `manu_prod_spd_bd_n1` | 1 | **A** | 生产力、配方 Targets、仓容、暖机、资源点和跨设施条件已接入。 |
+| MANUFACTURE | `manu_prod_spd_double` | 2 | **A** | 生产力、配方 Targets、仓容、暖机、资源点和跨设施条件已接入。 |
+| MANUFACTURE | `manu_prod_spd_reduce` | 1 | **B** | 生产力和心情落差扣减进入通用计算；负向叠加与同组选择缺少独立官服样本。 |
+| MANUFACTURE | `manu_prod_spd_train&lv` | 1 | **A** | 生产力、配方 Targets、仓容、暖机、资源点和跨设施条件已接入。 |
+| MANUFACTURE | `manu_prod_spd_variable` | 1 | **A** | 生产力、配方 Targets、仓容、暖机、资源点和跨设施条件已接入。 |
+| MANUFACTURE | `manu_prod_spd_variable2` | 1 | **A** | 生产力、配方 Targets、仓容、暖机、资源点和跨设施条件已接入。 |
+| MANUFACTURE | `manu_prod_spd_variable3` | 1 | **A** | 生产力、配方 Targets、仓容、暖机、资源点和跨设施条件已接入。 |
+| MANUFACTURE | `manu_prod_spd&bd` | 1 | **A** | 生产力、配方 Targets、仓容、暖机、资源点和跨设施条件已接入。 |
+| MANUFACTURE | `manu_prod_spd&fraction` | 1 | **A** | 生产力、配方 Targets、仓容、暖机、资源点和跨设施条件已接入。 |
+| MANUFACTURE | `manu_prod_spd&limit` | 2 | **A** | 生产力、配方 Targets、仓容、暖机、资源点和跨设施条件已接入。 |
+| MANUFACTURE | `manu_prod_spd&limit&bd` | 1 | **A** | 生产力、配方 Targets、仓容、暖机、资源点和跨设施条件已接入。 |
+| MANUFACTURE | `manu_prod_spd&limit&cost` | 10 | **A** | 生产力、配方 Targets、仓容、暖机、资源点和跨设施条件已接入。 |
+| MANUFACTURE | `manu_prod_spd&manu` | 2 | **A** | 生产力、配方 Targets、仓容、暖机、资源点和跨设施条件已接入。 |
+| MANUFACTURE | `manu_prod_spd&power` | 3 | **A** | 生产力、配方 Targets、仓容、暖机、资源点和跨设施条件已接入。 |
+| MANUFACTURE | `manu_prod_spd&trade` | 2 | **A** | 生产力、配方 Targets、仓容、暖机、资源点和跨设施条件已接入。 |
+| MANUFACTURE | `manu_skill_change` | 1 | **A** | 生产力、配方 Targets、仓容、暖机、资源点和跨设施条件已接入。 |
+| MANUFACTURE | `manu_skill_limit` | 1 | **A** | 生产力、配方 Targets、仓容、暖机、资源点和跨设施条件已接入。 |
+| MANUFACTURE | `manu_skill_spd1` | 3 | **A** | 生产力、配方 Targets、仓容、暖机、资源点和跨设施条件已接入。 |
+| MANUFACTURE | `manu_token_prod_spd` | 2 | **A** | 生产力、配方 Targets、仓容、暖机、资源点和跨设施条件已接入。 |
+| MEETING | `meet_flag` | 5 | **C** | 线索倾向/已拥有或未拥有偏好进入 tendency.rs 启发式；基础分布、暖机斜率、叠加上限未取得可靠官服对照。 |
+| MEETING | `meet_spd` | 14 | **B** | 搜集速度与条件分支已接入；线索概率/倾向仍受 heuristic 参数与缺少官服分布约束。 |
+| MEETING | `meet_spd_bd` | 3 | **B** | 搜集速度与条件分支已接入；线索概率/倾向仍受 heuristic 参数与缺少官服分布约束。 |
+| MEETING | `meet_spd_condChar` | 1 | **B** | 搜集速度与条件分支已接入；线索概率/倾向仍受 heuristic 参数与缺少官服分布约束。 |
+| MEETING | `meet_spd_ext&P` | 1 | **B** | 搜集速度与条件分支已接入；线索概率/倾向仍受 heuristic 参数与缺少官服分布约束。 |
+| MEETING | `meet_spd_hast` | 1 | **B** | 搜集速度与条件分支已接入；线索概率/倾向仍受 heuristic 参数与缺少官服分布约束。 |
+| MEETING | `meet_spd_notOwned` | 6 | **C** | 线索倾向/已拥有或未拥有偏好进入 tendency.rs 启发式；基础分布、暖机斜率、叠加上限未取得可靠官服对照。 |
+| MEETING | `meet_spd_notOwned_P` | 1 | **C** | 线索倾向/已拥有或未拥有偏好进入 tendency.rs 启发式；基础分布、暖机斜率、叠加上限未取得可靠官服对照。 |
+| MEETING | `meet_spd_notOwned&exchange` | 1 | **C** | 线索倾向/已拥有或未拥有偏好进入 tendency.rs 启发式；基础分布、暖机斜率、叠加上限未取得可靠官服对照。 |
+| MEETING | `meet_spd_Owned` | 1 | **C** | 线索倾向/已拥有或未拥有偏好进入 tendency.rs 启发式；基础分布、暖机斜率、叠加上限未取得可靠官服对照。 |
+| MEETING | `meet_spd&bd` | 4 | **B** | 搜集速度与条件分支已接入；线索概率/倾向仍受 heuristic 参数与缺少官服分布约束。 |
+| MEETING | `meet_spd&clue` | 1 | **B** | 搜集速度与条件分支已接入；线索概率/倾向仍受 heuristic 参数与缺少官服分布约束。 |
+| MEETING | `meet_spd&condChar_mustget` | 2 | **B** | 搜集速度与条件分支已接入；线索概率/倾向仍受 heuristic 参数与缺少官服分布约束。 |
+| MEETING | `meet_spd&cost` | 3 | **B** | 搜集速度与条件分支已接入；线索概率/倾向仍受 heuristic 参数与缺少官服分布约束。 |
+| MEETING | `meet_spd&cost_char` | 1 | **B** | 搜集速度与条件分支已接入；线索概率/倾向仍受 heuristic 参数与缺少官服分布约束。 |
+| MEETING | `meet_spd&cost_condChar` | 6 | **B** | 搜集速度与条件分支已接入；线索概率/倾向仍受 heuristic 参数与缺少官服分布约束。 |
+| MEETING | `meet_spd&exchange` | 3 | **B** | 搜集速度与条件分支已接入；线索概率/倾向仍受 heuristic 参数与缺少官服分布约束。 |
+| MEETING | `meet_spd&sami` | 5 | **B** | 搜集速度与条件分支已接入；线索概率/倾向仍受 heuristic 参数与缺少官服分布约束。 |
+| MEETING | `meet_spd&team` | 13 | **B** | 搜集速度与条件分支已接入；线索概率/倾向仍受 heuristic 参数与缺少官服分布约束。 |
+| MEETING | `meet_team` | 4 | **C** | 线索倾向/已拥有或未拥有偏好进入 tendency.rs 启发式；基础分布、暖机斜率、叠加上限未取得可靠官服对照。 |
+| MEETING | `meet_team&char` | 1 | **C** | 线索倾向/已拥有或未拥有偏好进入 tendency.rs 启发式；基础分布、暖机斜率、叠加上限未取得可靠官服对照。 |
+| POWER | `power_count` | 1 | **A** | 无人机充能、资源/派系/设施条件和暖机已接入。 |
+| POWER | `power_prod_spd_P` | 1 | **A** | 无人机充能、资源/派系/设施条件和暖机已接入。 |
+| POWER | `power_rec_drone` | 1 | **A** | 无人机充能、资源/派系/设施条件和暖机已接入。 |
+| POWER | `power_rec_rhine` | 1 | **A** | 无人机充能、资源/派系/设施条件和暖机已接入。 |
+| POWER | `power_rec_spd` | 28 | **A** | 无人机充能、资源/派系/设施条件和暖机已接入。 |
+| POWER | `power_rec_spd_ext&faction` | 1 | **A** | 无人机充能、资源/派系/设施条件和暖机已接入。 |
+| POWER | `power_rec_spd_ext&tag` | 1 | **A** | 无人机充能、资源/派系/设施条件和暖机已接入。 |
+| POWER | `power_rec_spd_P` | 2 | **A** | 无人机充能、资源/派系/设施条件和暖机已接入。 |
+| POWER | `power_rec_spd_P2` | 1 | **A** | 无人机充能、资源/派系/设施条件和暖机已接入。 |
+| POWER | `power_rec_spd&addition` | 2 | **A** | 无人机充能、资源/派系/设施条件和暖机已接入。 |
+| POWER | `power_rec_spd&cost` | 2 | **A** | 无人机充能、资源/派系/设施条件和暖机已接入。 |
+| POWER | `power_rec_spd&dorm&lv` | 1 | **A** | 无人机充能、资源/派系/设施条件和暖机已接入。 |
+| RECYCLE | `recycle_spd&cost` | 6 | **B** | 时间差、提效、权重与累积阈值已接入；TargetTags、额外池计数及软/硬上限未取得官服对照。 |
+| TRADING | `trade_cost` | 1 | **A** | 订单效率、订单上限、特殊订单与违约/投资结算已接入。 |
+| TRADING | `trade_cost&bd2` | 2 | **A** | 订单效率、订单上限、特殊订单与违约/投资结算已接入。 |
+| TRADING | `trade_ord_against` | 2 | **A** | 订单效率、订单上限、特殊订单与违约/投资结算已接入。 |
+| TRADING | `trade_ord_closure` | 1 | **A** | 订单效率、订单上限、特殊订单与违约/投资结算已接入。 |
+| TRADING | `trade_ord_law` | 1 | **A** | 订单效率、订单上限、特殊订单与违约/投资结算已接入。 |
+| TRADING | `trade_ord_limit_count` | 1 | **A** | 订单效率、订单上限、特殊订单与违约/投资结算已接入。 |
+| TRADING | `trade_ord_limit_diff` | 1 | **A** | 订单效率、订单上限、特殊订单与违约/投资结算已接入。 |
+| TRADING | `trade_ord_limit&cost` | 1 | **A** | 订单效率、订单上限、特殊订单与违约/投资结算已接入。 |
+| TRADING | `trade_ord_limit&cost_P` | 4 | **A** | 订单效率、订单上限、特殊订单与违约/投资结算已接入。 |
+| TRADING | `trade_ord_limit&trade&lv` | 2 | **A** | 订单效率、订单上限、特殊订单与违约/投资结算已接入。 |
+| TRADING | `trade_ord_line_durin` | 1 | **A** | 订单效率、订单上限、特殊订单与违约/投资结算已接入。 |
+| TRADING | `trade_ord_line_gold` | 2 | **A** | 订单效率、订单上限、特殊订单与违约/投资结算已接入。 |
+| TRADING | `trade_ord_long` | 2 | **A** | 订单效率、订单上限、特殊订单与违约/投资结算已接入。 |
+| TRADING | `trade_ord_par&per` | 2 | **A** | 订单效率、订单上限、特殊订单与违约/投资结算已接入。 |
+| TRADING | `trade_ord_pepe` | 1 | **A** | 订单效率、订单上限、特殊订单与违约/投资结算已接入。 |
+| TRADING | `trade_ord_spd` | 8 | **A** | 订单效率、订单上限、特殊订单与违约/投资结算已接入。 |
+| TRADING | `trade_ord_spd_bd` | 3 | **A** | 订单效率、订单上限、特殊订单与违约/投资结算已接入。 |
+| TRADING | `trade_ord_spd_bd_n1` | 1 | **A** | 订单效率、订单上限、特殊订单与违约/投资结算已接入。 |
+| TRADING | `trade_ord_spd_bd_n2` | 1 | **A** | 订单效率、订单上限、特殊订单与违约/投资结算已接入。 |
+| TRADING | `trade_ord_spd_ext` | 4 | **A** | 订单效率、订单上限、特殊订单与违约/投资结算已接入。 |
+| TRADING | `trade_ord_spd_par` | 2 | **A** | 订单效率、订单上限、特殊订单与违约/投资结算已接入。 |
+| TRADING | `trade_ord_spd_variable` | 1 | **A** | 订单效率、订单上限、特殊订单与违约/投资结算已接入。 |
+| TRADING | `trade_ord_spd_variable2` | 2 | **A** | 订单效率、订单上限、特殊订单与违约/投资结算已接入。 |
+| TRADING | `trade_ord_spd_variable3` | 1 | **A** | 订单效率、订单上限、特殊订单与违约/投资结算已接入。 |
+| TRADING | `trade_ord_spd&cost` | 1 | **A** | 订单效率、订单上限、特殊订单与违约/投资结算已接入。 |
+| TRADING | `trade_ord_spd&cost_P` | 1 | **A** | 订单效率、订单上限、特殊订单与违约/投资结算已接入。 |
+| TRADING | `trade_ord_spd&dorm&lv` | 2 | **A** | 订单效率、订单上限、特殊订单与违约/投资结算已接入。 |
+| TRADING | `trade_ord_spd&formula` | 1 | **A** | 订单效率、订单上限、特殊订单与违约/投资结算已接入。 |
+| TRADING | `trade_ord_spd&gold` | 3 | **A** | 订单效率、订单上限、特殊订单与违约/投资结算已接入。 |
+| TRADING | `trade_ord_spd&limit` | 15 | **A** | 订单效率、订单上限、特殊订单与违约/投资结算已接入。 |
+| TRADING | `trade_ord_spd&limit_tag` | 1 | **A** | 订单效率、订单上限、特殊订单与违约/投资结算已接入。 |
+| TRADING | `trade_ord_spd&limit&bd` | 1 | **A** | 订单效率、订单上限、特殊订单与违约/投资结算已接入。 |
+| TRADING | `trade_ord_spd&meet` | 2 | **A** | 订单效率、订单上限、特殊订单与违约/投资结算已接入。 |
+| TRADING | `trade_ord_spd&multiPar` | 2 | **A** | 订单效率、订单上限、特殊订单与违约/投资结算已接入。 |
+| TRADING | `trade_ord_spd&par` | 2 | **A** | 订单效率、订单上限、特殊订单与违约/投资结算已接入。 |
+| TRADING | `trade_ord_spd&share` | 5 | **A** | 订单效率、订单上限、特殊订单与违约/投资结算已接入。 |
+| TRADING | `trade_ord_spd&tag` | 3 | **A** | 订单效率、订单上限、特殊订单与违约/投资结算已接入。 |
+| TRADING | `trade_ord_spd&wt` | 1 | **A** | 订单效率、订单上限、特殊订单与违约/投资结算已接入。 |
+| TRADING | `trade_ord_vodfox` | 1 | **A** | 订单效率、订单上限、特殊订单与违约/投资结算已接入。 |
+| TRADING | `trade_ord_wt&cost` | 8 | **B** | 暖机与心情消耗已接入；普通贸易订单商品/概率分布仍按固定表，未恢复 ShopFormulas/OrderRarity 全语义。 |
+| TRAINING | `train_cost&profession` | 6 | **A** | 专精速度、职业/标签条件、协助暖机减时与分支条件已接入。 |
+| TRAINING | `train_spd` | 4 | **A** | 专精速度、职业/标签条件、协助暖机减时与分支条件已接入。 |
+| TRAINING | `train_spd_bd` | 1 | **A** | 专精速度、职业/标签条件、协助暖机减时与分支条件已接入。 |
+| TRAINING | `train_spd_bd&reduceTime` | 1 | **A** | 专精速度、职业/标签条件、协助暖机减时与分支条件已接入。 |
+| TRAINING | `train_spd_branches` | 1 | **A** | 专精速度、职业/标签条件、协助暖机减时与分支条件已接入。 |
+| TRAINING | `train_spd_doubleProf` | 9 | **A** | 专精速度、职业/标签条件、协助暖机减时与分支条件已接入。 |
+| TRAINING | `train_spd_doubleProf2` | 2 | **A** | 专精速度、职业/标签条件、协助暖机减时与分支条件已接入。 |
+| TRAINING | `train_spd_doubleProf3` | 3 | **A** | 专精速度、职业/标签条件、协助暖机减时与分支条件已接入。 |
+| TRAINING | `train_spd_power` | 1 | **A** | 专精速度、职业/标签条件、协助暖机减时与分支条件已接入。 |
+| TRAINING | `train_spd_power_down` | 1 | **A** | 专精速度、职业/标签条件、协助暖机减时与分支条件已接入。 |
+| TRAINING | `train_spd_reduceTime` | 2 | **A** | 专精速度、职业/标签条件、协助暖机减时与分支条件已接入。 |
+| TRAINING | `train_spd_tag` | 7 | **A** | 专精速度、职业/标签条件、协助暖机减时与分支条件已接入。 |
+| TRAINING | `train_spd&level` | 1 | **A** | 专精速度、职业/标签条件、协助暖机减时与分支条件已接入。 |
+| TRAINING | `train_spd&profession` | 26 | **A** | 专精速度、职业/标签条件、协助暖机减时与分支条件已接入。 |
+| TRAINING | `train_spd&profession2` | 30 | **A** | 专精速度、职业/标签条件、协助暖机减时与分支条件已接入。 |
+| TRAINING | `train_spd&profession3` | 15 | **A** | 专精速度、职业/标签条件、协助暖机减时与分支条件已接入。 |
+| WORKSHOP | `workshop_formula_bonus1` | 1 | **B** | 合成结算已接入；房间 DTO 的 frate、fFix、activeBonus、costFormula 等未完整投影，条件类不作全量显示对齐。 |
+| WORKSHOP | `workshop_formula_bonus2` | 1 | **B** | 合成结算已接入；房间 DTO 的 frate、fFix、activeBonus、costFormula 等未完整投影，条件类不作全量显示对齐。 |
+| WORKSHOP | `workshop_formula_cost` | 3 | **B** | 合成结算已接入；房间 DTO 的 frate、fFix、activeBonus、costFormula 等未完整投影，条件类不作全量显示对齐。 |
+| WORKSHOP | `workshop_formula_cost&dorm` | 1 | **B** | 合成结算已接入；房间 DTO 的 frate、fFix、activeBonus、costFormula 等未完整投影，条件类不作全量显示对齐。 |
+| WORKSHOP | `workshop_formula_cost2` | 3 | **B** | 合成结算已接入；房间 DTO 的 frate、fFix、activeBonus、costFormula 等未完整投影，条件类不作全量显示对齐。 |
+| WORKSHOP | `workshop_formula_cost3` | 16 | **B** | 合成结算已接入；房间 DTO 的 frate、fFix、activeBonus、costFormula 等未完整投影，条件类不作全量显示对齐。 |
+| WORKSHOP | `workshop_formula_cost4` | 3 | **B** | 合成结算已接入；房间 DTO 的 frate、fFix、activeBonus、costFormula 等未完整投影，条件类不作全量显示对齐。 |
+| WORKSHOP | `workshop_formula_cost5` | 2 | **B** | 合成结算已接入；房间 DTO 的 frate、fFix、activeBonus、costFormula 等未完整投影，条件类不作全量显示对齐。 |
+| WORKSHOP | `workshop_formula_device` | 9 | **B** | 合成结算已接入；房间 DTO 的 frate、fFix、activeBonus、costFormula 等未完整投影，条件类不作全量显示对齐。 |
+| WORKSHOP | `workshop_formula_dorm` | 3 | **B** | 合成结算已接入；房间 DTO 的 frate、fFix、activeBonus、costFormula 等未完整投影，条件类不作全量显示对齐。 |
+| WORKSHOP | `workshop_formula_drop` | 4 | **B** | 合成结算已接入；房间 DTO 的 frate、fFix、activeBonus、costFormula 等未完整投影，条件类不作全量显示对齐。 |
+| WORKSHOP | `workshop_formula_free` | 1 | **B** | 合成结算已接入；房间 DTO 的 frate、fFix、activeBonus、costFormula 等未完整投影，条件类不作全量显示对齐。 |
+| WORKSHOP | `workshop_formula_frost` | 1 | **B** | 合成结算已接入；房间 DTO 的 frate、fFix、activeBonus、costFormula 等未完整投影，条件类不作全量显示对齐。 |
+| WORKSHOP | `workshop_formula_lolxh` | 1 | **B** | 合成结算已接入；房间 DTO 的 frate、fFix、activeBonus、costFormula 等未完整投影，条件类不作全量显示对齐。 |
+| WORKSHOP | `workshop_formula_probability` | 41 | **B** | 合成结算已接入；房间 DTO 的 frate、fFix、activeBonus、costFormula 等未完整投影，条件类不作全量显示对齐。 |
+| WORKSHOP | `workshop_formula_recovery` | 1 | **B** | 合成结算已接入；房间 DTO 的 frate、fFix、activeBonus、costFormula 等未完整投影，条件类不作全量显示对齐。 |
+| WORKSHOP | `workshop_formula_rub` | 1 | **B** | 合成结算已接入；房间 DTO 的 frate、fFix、activeBonus、costFormula 等未完整投影，条件类不作全量显示对齐。 |
+| WORKSHOP | `workshop_proc_cost` | 1 | **B** | 合成结算已接入；房间 DTO 的 frate、fFix、activeBonus、costFormula 等未完整投影，条件类不作全量显示对齐。 |
+| WORKSHOP | `workshop_proc_probability` | 14 | **B** | 合成结算已接入；房间 DTO 的 frate、fFix、activeBonus、costFormula 等未完整投影，条件类不作全量显示对齐。 |
+| WORKSHOP | `workshop_proc_probability&ext` | 2 | **B** | 合成结算已接入；房间 DTO 的 frate、fFix、activeBonus、costFormula 等未完整投影，条件类不作全量显示对齐。 |
+
+## 复核判定
+
+- 当前状态应保持 **进行中/部分完成**，不能把 778 条内容包技能宣布为 778 条逻辑均已实现。
+- 时间差推进主链路可作为下一轮增量工作的基线；优先级应为：会客室倾向参数、加工站 DTO/晶体字段、回收站池语义、控制中枢展示字段、贸易概率数据源。
+- 本报告只记录当前源码和当前内容包能支持的结论；缺少官服证据的地方保留 B/C，不用猜测填平。
+
+生成依据：`building_data.Buffs` manifest/index、`dtnext-rules` 当前实现、`docs/audit/building.md`、`docs/audit/building-2026-11-17.md`、`docs/design.md`.
