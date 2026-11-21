@@ -22,7 +22,7 @@
 - 内容包：`D:/develop/DoctorateNext/data/pkg/7b477ef37290279afe6453925b661b3fb9f882d5934cb8e0e3d204ed2627d793`。
 - `run`：不存在；`target`：不存在。
 - `tmp` 当前只保留 `tmp/rust` 和 `tmp/data`；本轮提取器和清单放在仓库外 `C:/Users/1/.codex/tmp/building-skill-audit`，不进入仓库。
-- 用户已有未提交改动未触碰；本轮没有恢复或重建 `run`、`target`，也没有重复跑全仓测试。
+- 用户已有未提交改动保留；加工站补审仅执行一次 `cargo check --offline -p dtnext-shard` 和定向配方探针，构建产物与探针随后清理。未跑全仓测试。
 
 ## 设施统计
 
@@ -52,8 +52,9 @@
 
 1. **控制中枢字段投影**：`hire.spUp{base,up}`、`sSpeed`、`roomSpeed` 等子字段没有完整投影；当前主要保证规则计算和生产消费链，不声称客户端所有展示字段齐全。
 2. **会客室倾向**：当前 `tendency.rs` 使用固定步长 `0.30`、最多 10 层；基础权重、暖机斜率、叠加上限及部分已拥有/未拥有倾向没有可靠官服对照。载荷版本 35 已修正 `meet_team&char` 的同伴来源，并将 `control_clue_cost` 限定为放大会客室实际产生的倾向；这只收口作用域，不校准概率参数。
-3. **加工站 DTO**：`frate`、`fFix`、`activeBonus`、按配方的 `costFormula` 未完整投影；条件技能在合成结算中有实现，不应据 DTO 空字段误判为全完成。
-4. **回收站边界**：`TargetTags` 过滤、额外池计数、软/硬上限缺少官服请求或存档对照。
+3. **加工站 DTO**：`frate`、`fFix`、`activeBonus`、按配方的 `costFormula` 未完整投影；条件技能在合成结算中有实现，不应据 DTO 空字段误判为全完成。合成 WAL 版本 3 已将铁匠天赋的成本与余料利用的副产物概率同时限定到异铁组产物 `30043`；版本 1/2 保留原作用域。
+   - 2.7.91 内容包对照：配方 `26`（`30043`）与配方 `29`（`30033`）的基础心情成本都是 2 点；同时启用两条异铁组技能后，前者变为 1 点、副产物倍率 1.9，后者仍是 2 点、倍率 1.0。探针覆盖当前规则函数；历史 WAL 兼容仅经代码核对，未做整条日志回放。
+4. **回收站边界**：`TargetTags` 过滤、额外池计数、软/硬上限缺少官服请求或存档对照。请求与 `productList` 未记录日常产物的输入来源，不能据字段名推断过滤对象。
 5. **贸易概率**：`trade_ord_wt&cost` 的暖机与心情条件已接入，但普通订单商品/概率分布仍是固定表，内容包 `ShopFormulas`/`OrderRarity` 没有完整消费。
 6. **建造时长数据**：当前包 `BuildCost.Time` 探针为缺失，代码以最小 1 秒兜底；这属于内容解码/数据证据问题，不能当作技能实现完成。
 7. **精确基建信赖生成**：当前仍按时长直接积累 `favor`，尚未实现 normal/assist/private 气泡生成和 04:00/16:00 刷新全语义。
@@ -292,8 +293,8 @@
 | WORKSHOP | `workshop_formula_cost2` | 3 | **B** | 合成结算已接入；房间 DTO 的 frate、fFix、activeBonus、costFormula 等未完整投影，条件类不作全量显示对齐。 |
 | WORKSHOP | `workshop_formula_cost3` | 16 | **B** | 合成结算已接入；房间 DTO 的 frate、fFix、activeBonus、costFormula 等未完整投影，条件类不作全量显示对齐。 |
 | WORKSHOP | `workshop_formula_cost4` | 3 | **B** | 合成结算已接入；房间 DTO 的 frate、fFix、activeBonus、costFormula 等未完整投影，条件类不作全量显示对齐。 |
-| WORKSHOP | `workshop_formula_cost5` | 2 | **B** | 合成结算已接入；房间 DTO 的 frate、fFix、activeBonus、costFormula 等未完整投影，条件类不作全量显示对齐。 |
-| WORKSHOP | `workshop_formula_device` | 9 | **B** | 合成结算已接入；房间 DTO 的 frate、fFix、activeBonus、costFormula 等未完整投影，条件类不作全量显示对齐。 |
+| WORKSHOP | `workshop_formula_cost5` | 2 | **B** | 合成 WAL 版本 3 将 `workshop_formula_cost5[100]` 限定异铁组产物 `30043`；版本 1/2 保持历史行为。房间 DTO 字段仍未完整投影。 |
+| WORKSHOP | `workshop_formula_device` | 9 | **B** | 合成 WAL 版本 3 将 `workshop_formula_device[021]` 限定异铁组产物 `30043`；版本 1/2 保持历史行为。房间 DTO 字段仍未完整投影。 |
 | WORKSHOP | `workshop_formula_dorm` | 3 | **B** | 合成结算已接入；房间 DTO 的 frate、fFix、activeBonus、costFormula 等未完整投影，条件类不作全量显示对齐。 |
 | WORKSHOP | `workshop_formula_drop` | 4 | **B** | 合成结算已接入；房间 DTO 的 frate、fFix、activeBonus、costFormula 等未完整投影，条件类不作全量显示对齐。 |
 | WORKSHOP | `workshop_formula_free` | 1 | **B** | 合成结算已接入；房间 DTO 的 frate、fFix、activeBonus、costFormula 等未完整投影，条件类不作全量显示对齐。 |
