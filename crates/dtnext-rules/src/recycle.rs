@@ -1,8 +1,9 @@
 //! 回收站按已完成房间的业务时间累计。线格式见 2.7.91 PlayerBuildingRecycle。
 
 use crate::ext::{ext_get, ext_get_i64, ext_set, ext_set_i64};
+use crate::building_skills::ActiveBuff;
 use crate::grant::{grant_rewards, RewardBundle};
-use crate::mood::{self, ActiveBuff};
+use crate::mood;
 use crate::{GrantedItem, RuleError};
 use dtnext_data::{Package, Record};
 use dtnext_state::PlayerState;

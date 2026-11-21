@@ -31,7 +31,7 @@ use serde_json::{Map, Value};
 use dtnext_data::Package;
 use dtnext_state::PlayerState;
 
-use crate::mood::active_buffs_with_slot_selection;
+use crate::building_skills::active_buffs_with_slot_selection;
 use crate::RuleError;
 
 mod assistance;

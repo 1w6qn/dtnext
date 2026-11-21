@@ -26,7 +26,8 @@ use serde_json::{json, Value};
 use std::collections::HashMap;
 
 use crate::ext::{ext_get, ext_get_i64, ext_remove, ext_set, ext_set_i64};
-use crate::mood::{active_buffs_with_slot_selection, read_building_ap, MAX_AP, MOOD_AP_PER_POINT};
+use crate::building_skills::{active_buffs_with_slot_selection, ActiveBuff};
+use crate::mood::{read_building_ap, MAX_AP, MOOD_AP_PER_POINT};
 use crate::workshop_synth::load_char_names;
 use crate::RuleError;
 
@@ -471,14 +472,14 @@ fn room_char_ids(state: &mut PlayerState, room_type: &str) -> Vec<String> {
 /// - 描述含「与其他干员进驻会客室一起工作时」：房间至少 2 名干员时才生效；
 /// - elapsed 接管后，「当与 X 一起工作时额外提升」仅按同房在岗干员叠加。
 fn skill_speed_bonus(
-    buffs: &[crate::mood::ActiveBuff],
+    buffs: &[ActiveBuff],
     condition_members: i64,
     in_exchange: bool,
     extra_recruit_slots: i64,
     warmup: Option<i64>,
     control_condition_active: bool,
     mut has_working_roommate: impl FnMut(&str) -> bool,
-    mut special_bonus: impl FnMut(&crate::mood::ActiveBuff) -> Option<f64>,
+    mut special_bonus: impl FnMut(&ActiveBuff) -> Option<f64>,
 ) -> f64 {
     let mut best: std::collections::BTreeMap<&str, f64> = std::collections::BTreeMap::new();
     for buff in buffs {
@@ -558,7 +559,7 @@ fn meeting_special_speed(
     package: &Package,
     inst: i64,
     members: &[i64],
-    buff: &crate::mood::ActiveBuff,
+    buff: &ActiveBuff,
     pool: &mut Option<HashMap<String, i64>>,
 ) -> Option<f64> {
     let desc = buff.description.as_str();

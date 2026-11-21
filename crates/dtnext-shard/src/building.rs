@@ -26,6 +26,14 @@ const FALLBACK_REFRESH_SECONDS: i64 = 600;
 /// 单次 tick 允许的最大前移（防止损坏存档里的荒谬值）。
 const MAX_REFRESH_SECONDS: i64 = 7 * 24 * 3600;
 
+pub(super) struct BuildingTickResources<'a> {
+    pub(super) formulas: &'a HashMap<String, ManufactFormula>,
+    pub(super) constants: &'a BuildingConstants,
+    pub(super) trading: &'a TradingConstants,
+    pub(super) clue: &'a ClueConstants,
+    pub(super) package: Option<&'a Package>,
+}
+
 /// 实时和 WAL 共享随机计划、产出和任务事件；旧记录不额外推进基建时钟。
 #[allow(clippy::too_many_arguments)]
 pub(super) fn apply_workshop(
@@ -89,15 +97,18 @@ pub(super) fn apply_workshop(
 
 pub(super) fn tick_elapsed(
     player: &mut PlayerState,
-    formulas: &HashMap<String, ManufactFormula>,
-    constants: &BuildingConstants,
-    trading: &TradingConstants,
-    clue: &ClueConstants,
-    package: Option<&Package>,
+    resources: BuildingTickResources<'_>,
     ts: i64,
     enable_recycle: bool,
     version: u8,
 ) -> Result<bool> {
+    let BuildingTickResources {
+        formulas,
+        constants,
+        trading,
+        clue,
+        package,
+    } = resources;
     if !player.contains(&["building"]) {
         return Ok(false);
     }

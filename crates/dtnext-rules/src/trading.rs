@@ -28,6 +28,8 @@
 
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 
+use crate::building_skills::{active_buffs_with_slot_selection, buff_group_key, ActiveBuff};
+
 use dtnext_data::Package;
 use dtnext_state::PlayerState;
 use serde_json::{json, Value};
@@ -677,7 +679,7 @@ fn trade_order_traits(
         let warmup_sec = state
             .get_i64(&["building", "chars", &key, "warmupSec"])
             .unwrap_or(0);
-        let buffs = crate::mood::active_buffs_with_slot_selection(
+        let buffs = active_buffs_with_slot_selection(
             package,
             &char_id,
             level,
@@ -706,7 +708,7 @@ fn trade_order_traits(
                         .unwrap_or(0)
                         .max(0),
                 );
-            } else if crate::mood::buff_group_key(id) == "trade_ord_spd&wt" {
+            } else if buff_group_key(id) == "trade_ord_spd&wt" {
                 traits.force_two = true;
             } else if id.starts_with("trade_ord_wt&cost") {
                 if id.contains("[01") {
@@ -1032,7 +1034,7 @@ fn room_has_name(package: &Package, room_chars: &[String], name: &str) -> bool {
 pub(crate) fn apply_trade_limit_projection(
     state: &mut PlayerState,
     slots: &[(String, String, i64, Vec<i64>)],
-    active: &HashMap<i64, Vec<crate::mood::ActiveBuff>>,
+    active: &HashMap<i64, Vec<ActiveBuff>>,
     char_ids: &HashMap<i64, String>,
     package: &Package,
     control: Option<&crate::mood::ControlProjection>,
@@ -1116,7 +1118,7 @@ pub(crate) fn apply_trade_limit_projection(
                         value = 0;
                     }
                 }
-                let group = crate::mood::buff_group_key(id).to_string();
+                let group = buff_group_key(id).to_string();
                 let entry = best.entry(group).or_insert(i64::MIN);
                 // 同组多档（如锏 +20%/-2 与 +25%/-6）按绝对增量取最高档；
                 // 若按有符号最大值会比较成 -2，反而选错低档。

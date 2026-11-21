@@ -3,6 +3,7 @@ use super::{
 };
 use crate::clue::ClueConstants;
 use crate::ext::{ext_get, ext_get_i64, ext_set, ext_set_i64};
+use crate::building_skills::active_buffs_with_slot_selection;
 use crate::manufacture::ManufactFormula;
 use crate::mood::{MAX_AP, MOOD_AP_PER_POINT};
 use crate::trading::TradingConstants;
@@ -187,7 +188,7 @@ pub fn next_skill_boundary(
                 let phase = state
                     .get_i64(&["troop", "chars", &key, "evolvePhase"])
                     .unwrap_or(0);
-                let buffs = crate::mood::active_buffs_with_slot_selection(
+                let buffs = active_buffs_with_slot_selection(
                     package,
                     &char_id,
                     level,

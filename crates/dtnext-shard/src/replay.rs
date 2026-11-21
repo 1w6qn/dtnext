@@ -396,11 +396,13 @@ impl<'a> Context<'a> {
         let mut prepared = state.fork();
         match building::tick_elapsed(
             &mut prepared,
-            self.formulas,
-            self.constants,
-            self.trading,
-            self.clue,
-            self.package.map(Arc::as_ref),
+            building::BuildingTickResources {
+                formulas: self.formulas,
+                constants: self.constants,
+                trading: self.trading,
+                clue: self.clue,
+                package: self.package.map(Arc::as_ref),
+            },
             record.ts,
             enable_recycle,
             version,

@@ -70,6 +70,11 @@ use dtnext_data::Package;
 use dtnext_state::PlayerState;
 
 use crate::RuleError;
+pub use crate::building_skills::{
+    active_buffs, buff_group_key, normalize_room_type, room_flag_of, ActiveBuff,
+};
+pub(crate) use crate::building_skills::active_buffs_with_slot_selection;
+use crate::building_skills::{BUFFS_CONTAINER, BUILDING_TABLE};
 
 /// 心情上限（raw AP）。
 pub const MAX_AP: i64 = 8_640_000;
@@ -118,9 +123,6 @@ pub const DORM_BASE_POINTS: f64 = 1.5;
 pub const DORM_PER_LEVEL_POINTS: f64 = 0.1;
 pub const DORM_PER_COMFORT_POINTS: f64 = 0.0004;
 
-const BUILDING_TABLE: &str = "building_data";
-const CHARS_CONTAINER: &str = "Chars";
-const BUFFS_CONTAINER: &str = "Buffs";
 const DORM_SCOPE_FIX: &[&str] = &["building", "dormSkillScopeFixAt"];
 const DORM_MEASURE_SCOPE: &[&str] = &["building", "dormMeasureScopeAt"];
 const DORM_SELF_COUNT_FIX: &[&str] = &["building", "dormSelfCountFixAt"];
@@ -132,19 +134,6 @@ pub struct MoodOutcome {
     pub changed: usize,
     /// 参与计算的干员数（building.chars 中的条目数）。
     pub considered: usize,
-}
-
-/// 一条激活的基建技能（buff 行 + 已满足的门槛）。
-#[derive(Debug, Clone)]
-pub struct ActiveBuff {
-    pub buff_id: String,
-    pub description: String,
-    /// 房间类型位标志（缺失 = 不限房间）。
-    pub room_type: Option<i64>,
-    pub cond_level: i64,
-    pub cond_phase: i64,
-    /// 适用配方类型（`F_*`；加工站投影换算为 `W_*`）；空 = 不限。
-    pub targets: Vec<String>,
 }
 
 /// 工作房是否消耗心情（CONTROL/TRAINING/其他不消耗）。
@@ -798,188 +787,6 @@ fn lock_dorm_single_target(
         crate::ext::ext_remove(state, &path)?;
     }
     Ok(chosen)
-}
-
-/// 无状态工具入口，保留旧规则：返回指定房间类型下所有已解锁技能行。
-pub fn active_buffs(
-    package: &Package,
-    char_id: &str,
-    level: i64,
-    evolve_phase: i64,
-    room_type: &str,
-    dispersed: bool,
-) -> Vec<ActiveBuff> {
-    active_buffs_with_slot_selection(
-        package,
-        char_id,
-        level,
-        evolve_phase,
-        room_type,
-        dispersed,
-        false,
-    )
-}
-
-/// `highest_per_slot` 仅在基建时钟已启用时为真；无时钟的旧 WAL 保留原选档。
-pub(crate) fn active_buffs_with_slot_selection(
-    package: &Package,
-    char_id: &str,
-    level: i64,
-    evolve_phase: i64,
-    room_type: &str,
-    dispersed: bool,
-    highest_per_slot: bool,
-) -> Vec<ActiveBuff> {
-    let mut out = Vec::new();
-    if dispersed {
-        return out;
-    }
-    let Some(rec) = package.record(BUILDING_TABLE, CHARS_CONTAINER, char_id) else {
-        return out;
-    };
-    let Some(slots) = rec.list("BuffChar") else {
-        return out;
-    };
-    let load_buff = |(buff_id, (cond_phase, cond_level)): (&str, (i64, i64))| {
-        let buff = package.record(BUILDING_TABLE, BUFFS_CONTAINER, buff_id)?;
-        let buff_room = buff_room_type(&buff);
-        if buff_room.is_some_and(|flags| !room_type_matches(flags, room_type)) {
-            return None;
-        }
-        let mut targets = Vec::new();
-        if let Some(list) = buff.list("Targets") {
-            for k in 0..list.len() {
-                if let Some(target) = list.str(k) {
-                    targets.push(target.to_string());
-                }
-            }
-        }
-        Some(ActiveBuff {
-            buff_id: buff_id.to_string(),
-            description: buff.str("Description").unwrap_or_default().to_string(),
-            room_type: buff_room,
-            cond_level,
-            cond_phase,
-            targets,
-        })
-    };
-    for i in 0..slots.len() {
-        let Some(slot) = slots.table(i) else { continue };
-        let Some(data) = slot.list("BuffData") else {
-            continue;
-        };
-        let rows = (0..data.len()).filter_map(|j| {
-            let item = data.table(j)?;
-            let buff_id = item.str("BuffId")?;
-            let cond = item.table("Cond");
-            let (cond_level, cond_phase) = match cond {
-                Some(c) => (c.i64("Level").unwrap_or(0), c.i64("Phase").unwrap_or(0)),
-                None => (0, 0),
-            };
-            Some((buff_id, (cond_phase, cond_level)))
-        });
-        if highest_per_slot {
-            // 按精英阶段、等级比较；同门槛取后项。房间过滤只作用于选中档。
-            let selected = rows
-                .filter(|&(_, condition)| condition <= (evolve_phase, level))
-                .max_by_key(|&(_, condition)| condition);
-            out.extend(selected.and_then(&load_buff));
-        } else {
-            out.extend(
-                rows.filter(|&(_, (cond_phase, cond_level))| {
-                    evolve_phase >= cond_phase && level >= cond_level
-                })
-                .filter_map(&load_buff),
-            );
-        }
-    }
-    out
-}
-
-/// buff 行的房间类型（位标志；字符串形态的旧表也兼容）。
-fn buff_room_type(rec: &dtnext_data::Record<'_>) -> Option<i64> {
-    if let Some(flags) = rec.i64("RoomType") {
-        return Some(flags);
-    }
-    rec.str("RoomType").and_then(room_flag_of)
-}
-
-/// 房间类型位标志匹配：任意位命中即适用。
-fn room_type_matches(flags: i64, room_type: &str) -> bool {
-    if flags <= 0 {
-        return true;
-    }
-    let Some(flag) = room_flag_of(room_type) else {
-        return false;
-    };
-    flags == flag || (flags & flag) != 0
-}
-
-/// 房间类型名 → 位标志。
-pub fn room_flag_of(room_type: &str) -> Option<i64> {
-    let table = [
-        (1_i64, "CONTROL"),
-        (2, "POWER"),
-        (4, "MANUFACTURE"),
-        (8, "SHOP"),
-        (16, "DORMITORY"),
-        (32, "MEETING"),
-        (64, "HIRE"),
-        (128, "ELEVATOR"),
-        (256, "CORRIDOR"),
-        (512, "TRADING"),
-        (1024, "WORKSHOP"),
-        (2048, "TRAINING"),
-        (4096, "PRIVATE"),
-        (8192, "RECYCLE"),
-    ];
-    table
-        .iter()
-        .find(|(_, name)| *name == room_type)
-        .map(|(f, _)| *f)
-}
-
-/// 房间类型归一化：官方表混用字符串（"MANUFACTURE"）与位标志数值（4）。
-pub fn normalize_room_type(raw: &str) -> String {
-    let trimmed = raw.trim();
-    if trimmed.is_empty() {
-        return String::new();
-    }
-    if let Ok(flag) = trimmed.parse::<i64>() {
-        return room_type_of_flag(flag).unwrap_or_default().to_string();
-    }
-    trimmed.to_ascii_uppercase()
-}
-
-fn room_type_of_flag(flag: i64) -> Option<&'static str> {
-    let table = [
-        (1_i64, "CONTROL"),
-        (2, "POWER"),
-        (4, "MANUFACTURE"),
-        (8, "SHOP"),
-        (16, "DORMITORY"),
-        (32, "MEETING"),
-        (64, "HIRE"),
-        (128, "ELEVATOR"),
-        (256, "CORRIDOR"),
-        (512, "TRADING"),
-        (1024, "WORKSHOP"),
-        (2048, "TRAINING"),
-        (4096, "PRIVATE"),
-        (8192, "RECYCLE"),
-    ];
-    table
-        .iter()
-        .find(|(f, _)| *f == flag)
-        .map(|(_, name)| *name)
-}
-
-/// buff 组键：去掉 \`[000]\` 之类的档位后缀，同组内只取最高档。
-pub fn buff_group_key(buff_id: &str) -> &str {
-    match buff_id.find('[') {
-        Some(idx) => &buff_id[..idx],
-        None => buff_id,
-    }
 }
 
 /// 从描述里解析「心情每小时消耗」的修正量（点/小时，正数 = 消耗增加）。

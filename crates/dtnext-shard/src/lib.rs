@@ -521,78 +521,34 @@ impl ShardWorker {
     /// 模块 #2：/building/sync（时间线 tick + 完整 building + 独立缓存）。
     fn building_sync(&mut self, uid: &str, ts: i64, accept_gzip: bool) -> ShardResult {
         let player = self.player_mut(uid).map_err(anyhow_to_shard)?;
-        if !dtnext_rules::accrue::building_clock(&mut player.player).is_some_and(|last| last >= ts)
-            || !dtnext_rules::recycle::enabled(&mut player.player)
-            || !dtnext_rules::clue::guarantee_enabled(&mut player.player)
-            || !dtnext_rules::manufacture::warehouse_enabled(&mut player.player)
-            || !dtnext_rules::trading::fixed_orders_enabled(&mut player.player)
-            || !dtnext_rules::mood::dorm_lock_enabled(&mut player.player)
-            || !dtnext_rules::trading::trade_init_enabled(&mut player.player)
-            || !dtnext_rules::specialization::training_assist_enabled(&mut player.player)
-            || !dtnext_rules::specialization::training_wisdom_enabled(&mut player.player)
-            || !dtnext_rules::mood::control_expansion_enabled(&mut player.player)
-            || !dtnext_rules::mood::control_faction_mood_enabled(&mut player.player)
-            || !dtnext_rules::clue::elapsed_idle_enabled(&mut player.player)
-            || !dtnext_rules::accrue::hire_idle_mood_enabled(&mut player.player)
-            || !dtnext_rules::mood::control_trade_threshold_enabled(&mut player.player)
-            || !dtnext_rules::resource_points::local_dorm_points_enabled(&mut player.player)
-            || !dtnext_rules::clue::tendency_enabled(&mut player.player)
-            || !dtnext_rules::recycle::completion_fix_enabled(&mut player.player)
-            || !dtnext_rules::mood::dorm_skill_scope_fix_enabled(&mut player.player)
-            || !dtnext_rules::mood::building_ap_fix_enabled(&mut player.player)
-            || !dtnext_rules::room::timed_auto_preset_enabled(&mut player.player)
-            || !dtnext_rules::room::dorm_entry_order_enabled(&mut player.player)
-            || !dtnext_rules::workshop_synth::fixed_workshop_ap_cost_enabled(&mut player.player)
-            || !dtnext_rules::mood::dorm_measure_scope_enabled(&mut player.player)
-            || !dtnext_rules::trading::long_order_mood_enabled(&mut player.player)
-            || !dtnext_rules::room_speed::trade_partner_presence_enabled(&mut player.player)
-            || dtnext_rules::ext::ext_get_i64(
-                &mut player.player,
-                &["building", "manufacturePartnerPresence"],
-            )
-            .is_none()
-            || !dtnext_rules::mood::dorm_self_count_fix_enabled(&mut player.player)
-            || !dtnext_rules::workshop_synth::workshop_dorm_threshold_fix_enabled(
-                &mut player.player,
-            )
-            || !dtnext_rules::recycle::mood_cost_projection_enabled(&mut player.player)
-            || !dtnext_rules::room_speed::trade_gold_line_global_enabled(&mut player.player)
-            || !dtnext_rules::room_speed::multi_resource_speed_enabled(&mut player.player)
-            || !dtnext_rules::room_speed::manufacture_trade_gold_scope_enabled(&mut player.player)
-            || !dtnext_rules::room_speed::manufacture_formula_speed_scope_enabled(&mut player.player)
-            || !dtnext_rules::mood::manufacture_self_cost_elimination_fix_enabled(&mut player.player)
-            || !dtnext_rules::resource_points::facility_level_scope_enabled(&mut player.player)
-            || !dtnext_rules::mood::control_training_scope_enabled(&mut player.player)
-            || (dtnext_rules::clue::tendency_enabled(&mut player.player)
-                && !dtnext_rules::clue::tendency_scope_enabled(&mut player.player))
-        {
-            let mut prepared = player.player.fork();
-            let resources = &self.resources;
-            let changed = building::tick_elapsed(
-                &mut prepared,
-                &resources.manufact_formulas,
-                &resources.building_constants,
-                &resources.trading,
-                &resources.clue,
-                resources.package.as_deref(),
-                ts,
-                true,
-                persist::BUILDING_ELAPSED_TRADE_ORDER_RARITY,
-            )
-            .map_err(anyhow_to_shard)?;
-            if changed {
-                if let Some(store) = self.store.as_mut() {
-                    store
-                        .append_checked(
-                            ts, uid, persist::OP_BUILDING_ELAPSED_RECYCLE,
-                            &[persist::BUILDING_ELAPSED_TRADE_ORDER_RARITY],
-                        )
-                        .map_err(anyhow_to_shard)?;
-                }
-                self.players
-                    .get_mut(uid)
-                    .expect("prepared building player")
-                    .publish_state(prepared);
+        let mut prepared = player.player.fork();
+        let resources = &self.resources;
+        let changed = building::tick_elapsed(
+            &mut prepared,
+            building::BuildingTickResources {
+                formulas: &resources.manufact_formulas,
+                constants: &resources.building_constants,
+                trading: &resources.trading,
+                clue: &resources.clue,
+                package: resources.package.as_deref(),
+            },
+            ts,
+            true,
+            persist::BUILDING_ELAPSED_TRADE_ORDER_RARITY,
+        )
+        .map_err(anyhow_to_shard)?;
+        if changed {
+            if let Some(store) = self.store.as_mut() {
+                store
+                    .append_checked(
+                        ts, uid, persist::OP_BUILDING_ELAPSED_RECYCLE,
+                        &[persist::BUILDING_ELAPSED_TRADE_ORDER_RARITY],
+                    )
+                    .map_err(anyhow_to_shard)?;
+            self.players
+                .get_mut(uid)
+                .expect("prepared building player")
+                .publish_state(prepared);
             }
         }
         let player = self.players.get_mut(uid).expect("prepared building player");
