@@ -6,7 +6,7 @@
 //!   有效速度 = 1 + room.buff.speed（buff.speed 由 room_speed 投影按在岗干员重算，
 //!   真实存档实证：slot_24 0.78/1.78、slot_14 0.93/1.93、slot_6 0.48/1.48）。
 //! - 贵金属订单：3003 x N -> 4001 x N*rate（rate 官方 500，building_data.goldItems["3003"]），
-//!   交付数按站级概率分布抽取（Lv1 {2:100}、Lv2 {2:60,3:40}、Lv3 {2:30,3:50,4:20}），
+//!   常规交付数按内容包 `OrderRarity` 选择权重档（1 {2:100}、2 {2:60,3:40}、3 {2:30,3:50,4:20}），
 //!   订单整周期随交付数变化：2/3/4 赤金 = 8640/12600/16560 秒（官方存档 next.maxPoint 实证）。
 //! - 开采协力策略 O_DIAMOND：3141 x2 -> 4003 x20（官方 Lv3 策略）。
 //! - 特殊订单：O_DIAMOND 优先；佩佩零交付 -> GOLD x2 rate，可露希尔 3003 x2 -> GOLD x3 rate；
@@ -47,7 +47,7 @@ pub const DEFAULT_ORDER_LIMITS: [i64; 3] = [6, 8, 10];
 /// 开采协力策略解锁等级缺省值（官方 building_data.tradingStrategyUnlockLevel = 3）。
 pub const DEFAULT_STRATEGY_UNLOCK_LEVEL: i64 = 3;
 
-/// 站级订单交付数概率分布（权重之和 100）。
+/// 普通订单各档交付数权重；2.7.91 内容包仅给档位，权重取 PRTS 贸易站 r448466。
 const DISTRIBUTION: [&[(i64, i64)]; 3] = [
     &[(2, 100)],
     &[(2, 60), (3, 40)],
@@ -70,6 +70,16 @@ const PEPE_ORDER_SECONDS: i64 = 16200;
 const PENDING_ORDER_ENABLED: &[&str] = &["building", "fixedTradeOrders"];
 const TRADE_INIT_ENABLED: &[&str] = &["building", "initTradeOrders"];
 const LONG_ORDER_MOOD: &[&str] = &["building", "tradeLongOrderMood"];
+const TRADE_ORDER_RARITY: &[&str] = &["building", "tradeOrderRarity"];
+
+pub fn order_rarity_enabled(state: &mut PlayerState) -> bool {
+    crate::ext::ext_get_i64(state, TRADE_ORDER_RARITY).is_some()
+}
+
+pub fn enable_order_rarity(state: &mut PlayerState, now: i64) -> Result<(), RuleError> {
+    crate::ext::ext_set_i64(state, TRADE_ORDER_RARITY, now)?;
+    Ok(())
+}
 
 pub fn long_order_mood_enabled(state: &mut PlayerState) -> bool {
     crate::ext::ext_get_i64(state, LONG_ORDER_MOOD).is_some()
@@ -106,6 +116,7 @@ pub struct TradingConstants {
     pub gold_rate: i64,
     pub reduce_time_unit: i64,
     pub order_limits: [i64; 3],
+    order_rarities: [i64; 3],
     /// 「开采协力」（O_DIAMOND）策略解锁需要的贸易站等级（官方 3）。
     pub strategy_unlock_level: i64,
 }
@@ -116,6 +127,7 @@ impl Default for TradingConstants {
             gold_rate: DEFAULT_GOLD_RATE,
             reduce_time_unit: DEFAULT_REDUCE_TIME_UNIT,
             order_limits: DEFAULT_ORDER_LIMITS,
+            order_rarities: [1, 2, 3],
             strategy_unlock_level: DEFAULT_STRATEGY_UNLOCK_LEVEL,
         }
     }
@@ -126,6 +138,10 @@ impl TradingConstants {
     pub fn order_limit(&self, level: i64) -> i64 {
         let idx = (level.clamp(1, 3) - 1) as usize;
         self.order_limits[idx].max(1)
+    }
+
+    fn order_rarity(&self, level: i64) -> i64 {
+        self.order_rarities[(level.clamp(1, 3) - 1) as usize]
     }
 
     /// 加速一架无人机的秒数（至少 1）。
@@ -157,6 +173,12 @@ pub fn load_trading_constants(package: &Package) -> TradingConstants {
                 };
                 if let Some(limit) = phase.i64("OrderLimit").filter(|value| *value > 0) {
                     out.order_limits[i] = limit;
+                }
+                if let Some(rarity) = phase
+                    .i64("OrderRarity")
+                    .filter(|value| (1..=DISTRIBUTION.len() as i64).contains(value))
+                {
+                    out.order_rarities[i] = rarity;
                 }
             }
         }
@@ -572,7 +594,7 @@ fn pick_from(table: &[(i64, i64)], value: f64) -> i64 {
 }
 
 /// 按暖机激活人数选择订单交付数分布。
-fn pick_count(level: i64, alpha: i64, beta: i64, value: f64) -> i64 {
+fn pick_count(rarity: i64, alpha: i64, beta: i64, value: f64) -> i64 {
     if beta >= 1 {
         return pick_from(WARMUP_BETA_DISTRIBUTION, value);
     }
@@ -582,7 +604,7 @@ fn pick_count(level: i64, alpha: i64, beta: i64, value: f64) -> i64 {
     if alpha == 1 {
         return pick_from(WARMUP_ALPHA_DISTRIBUTION, value);
     }
-    pick_from(DISTRIBUTION[(level.clamp(1, 3) - 1) as usize], value)
+    pick_from(DISTRIBUTION[(rarity - 1) as usize], value)
 }
 
 /// 交付数对应的订单整周期秒数。
@@ -611,6 +633,7 @@ struct TradeOrderTraits {
     force_two: bool,
     warmup_alpha: i64,
     warmup_beta: i64,
+    use_order_rarity: bool,
 }
 
 /// 当前贸易站在岗干员提供的订单生成特征；佩佩优先于可露希尔。
@@ -622,14 +645,17 @@ fn trade_order_traits(
     let Some(package) = package else {
         return TradeOrderTraits::default();
     };
+    let mut traits = TradeOrderTraits {
+        use_order_rarity: order_rarity_enabled(state),
+        ..TradeOrderTraits::default()
+    };
     let Some(members) = state
         .get(&["building", "roomSlots", slot_id, "charInstIds"])
         .and_then(|value| value.as_array().cloned())
     else {
-        return TradeOrderTraits::default();
+        return traits;
     };
     let highest_per_slot = crate::accrue::building_clock(state).is_some();
-    let mut traits = TradeOrderTraits::default();
     let mut pepe = false;
     let mut closure = false;
     for inst in members
@@ -755,8 +781,13 @@ fn generate_order(
             "special": "closure",
         });
     }
+    let rarity = if fixed && traits.use_order_rarity {
+        constants.order_rarity(level)
+    } else {
+        level.clamp(1, 3)
+    };
     let mut count = pick_count(
-        level,
+        rarity,
         traits.warmup_alpha,
         traits.warmup_beta,
         roll(uid, inst_id),

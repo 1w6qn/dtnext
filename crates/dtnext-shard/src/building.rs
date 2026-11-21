@@ -222,6 +222,9 @@ pub(super) fn tick_elapsed(
             && package.is_some()
             && (activate_tendency || dtnext_rules::clue::tendency_enabled(player))
             && !dtnext_rules::clue::tendency_scope_enabled(player);
+    let activate_trade_order_rarity = version >= crate::persist::BUILDING_ELAPSED_TRADE_ORDER_RARITY
+        && package.is_some()
+        && !dtnext_rules::trading::order_rarity_enabled(player);
     if !activate_recycle
         && !activate_clue
         && !activate_warehouse
@@ -258,6 +261,7 @@ pub(super) fn tick_elapsed(
         && !activate_facility_level_scope
         && !activate_control_training_scope
         && !activate_clue_tendency_scope
+        && !activate_trade_order_rarity
         && clock.is_some_and(|last| last >= ts)
     {
         return Ok(false);
@@ -380,6 +384,9 @@ pub(super) fn tick_elapsed(
     }
     if activate_clue_tendency_scope {
         dtnext_rules::clue::enable_tendency_scope(player, ts)?;
+    }
+    if activate_trade_order_rarity {
+        dtnext_rules::trading::enable_order_rarity(player, ts)?;
     }
     if activate_dorm
         || activate_trade_init
