@@ -71,7 +71,9 @@
 
 规则显式接收状态、内容包与业务时间，不直接操作网络、磁盘或系统时钟。先完成业务校验再扣费、发奖或推进状态；有序输出与影响结果的遍历保持确定性。新实现同步接入实时处理和重放，替换完成后清理旧路径。
 
-基建由 `dtnext-rules/src/accrue/elapsed.rs` 按业务秒推进，分片负责完整 building 响应和 WAL。`dnExt.building.elapsedThrough` 防止重复或逆序同步再次结算；无人机的小数进度也保留在隐藏分区。导入档首次同步按现有房间基线结算；之后在已知心情、暖机、订单完成及分享截止边界先耗用旧速率，再重算技能。已接入的换班入口先推进再换人。实时路径不再追加旧 `OP_BUILDING_SYNC` 或无版本的 `OP_BUILDING_ELAPSED`；两者的兼容逻辑集中在 `dtnext-shard/src/replay/building_legacy.rs`，实时路径只写带版本的 `OP_BUILDING_ELAPSED_RECYCLE`。删除旧读取器前，须确认所有部署分片与仍支持恢复的备份都没有超出分片快照序号及玩家基线序号的旧基建记录。机制参考 [PRTS 罗德岛基建 r440697](kb/index.md#progression)，技能数值从内容包读取。仍有未覆盖的技能和状态变化入口，不视为官服全机制对齐。
+基建由 `dtnext-rules/src/accrue/elapsed.rs` 按业务秒推进；`dtnext-shard/src/building.rs` 统一协调 tick 的内容包输入、WAL 版本迁移和客户端下一事件时间线，实时同步与 WAL 重放共用同一入口，设施规则仍归各自规则模块。分片负责完整 building 响应和 WAL，只有 tick 确认状态变化后才追加记录。`dnExt.building.elapsedThrough` 防止重复或逆序同步再次结算；无人机的小数进度也保留在隐藏分区。导入档首次同步按现有房间基线结算；之后在已知心情、暖机、订单完成及分享截止边界先耗用旧速率，再重算技能。已接入的换班入口先推进再换人。实时路径不再追加旧 `OP_BUILDING_SYNC` 或无版本的 `OP_BUILDING_ELAPSED`；两者的兼容逻辑集中在 `dtnext-shard/src/replay/building_legacy.rs`，实时路径只写带版本的 `OP_BUILDING_ELAPSED_RECYCLE`。删除旧读取器前，须确认所有部署分片与仍支持恢复的备份都没有超出分片快照序号及玩家基线序号的旧基建记录。机制参考 [PRTS 罗德岛基建 r440697](kb/index.md#progression)，技能数值从内容包读取。仍有未覆盖的技能和状态变化入口，不视为官服全机制对齐。
+
+基建技能的共同内容包解析、房间适用性、档位选择和技能族归一化由 `dtnext-rules/src/building_skills.rs` 提供；效果由所属领域计算，心情/中枢在 `mood.rs`，生产效率在 `room_speed.rs`，线索倾向在 `clue/tendency.rs`，加工站投影与合成分别在 `workshop.rs` / `workshop_synth.rs`。不把不同语义硬塞进通用文本脚本：已有效果类型通过领域规则表登记新技能族；出现新效果类型时，在对应领域增加一个有类型的效果与计算分支。技能规则只接收解析后的技能、内容包、状态及业务时间，时间推进仍先结算旧效果，再应用新投影。当前会客室倾向表只整理分发，不改变其未校准概率参数；缺少官服依据的概率不作为已对齐实现。
 
 时钟启用后，技能按技能槽选取最高已解锁档，再匹配房间类型；否则旧 WAL 继续选取所有满足旧门槛的档位。办公室联络在 `accrue/hire.rs` 中消耗剩余工作量并填充刷新次数，速度和库存上限取 `HireData.Phases`；每次的基准工作量按参考的 12 小时，剩余量方向与官服导入样本的倒计时吻合。新标签刷新记录先推进时钟再消费记录的次数。
 

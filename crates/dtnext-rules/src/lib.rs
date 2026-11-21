@@ -7,6 +7,7 @@ pub mod accrue;
 pub mod april_fool;
 pub mod battle;
 pub mod blob_source;
+pub mod building_skills;
 pub mod business_card;
 pub mod cg_gallery;
 mod calendar;

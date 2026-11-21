@@ -27,7 +27,7 @@ use dtnext_data::Package;
 use dtnext_state::PlayerState;
 use serde_json::{json, Value};
 
-use crate::mood::active_buffs_with_slot_selection;
+use crate::building_skills::{active_buffs_with_slot_selection, buff_group_key};
 use crate::workshop_synth::{
     crystal_workshop_skill, fixed_workshop_ap_cost_enabled, fixed_workshop_charge_enabled,
     load_workshop_bonus, parse_cost_rule, ws_bonus_threshold, CostRuleKind,
@@ -325,7 +325,7 @@ fn active_bonus_projection(
             _ => continue,
         };
         let active = buffs.iter().any(|buff| {
-            crate::mood::buff_group_key(&buff.buff_id) == skill
+            buff_group_key(&buff.buff_id) == skill
                 && ["F_BUILDING", "F_EVOLVE", "F_ASC", "F_SKILL"]
                     .iter()
                     .all(|target| {

@@ -1,8 +1,8 @@
 //! 定时线索的倾向。技能作用域和触发取内容包；权重换算是本服策略，不是官服概率表。
 
 use super::{roll, ClueConstants, CLUE_BASE_SECONDS, CLUE_ROOT_CLASS, CLUE_TABLE};
+use crate::building_skills::{active_buffs_with_slot_selection, ActiveBuff};
 use crate::ext::{ext_get, ext_get_i64, ext_remove, ext_set, ext_set_i64};
-use crate::mood::{active_buffs_with_slot_selection, buff_group_key, ActiveBuff};
 use crate::RuleError;
 use dtnext_data::Package;
 use dtnext_state::PlayerState;
@@ -17,6 +17,120 @@ const SCOPE: &[&str] = &["clue", "tendencyScopeSince"];
 // 仍沿用本仓已有口径。
 const STEP: f64 = 0.30;
 const MAX_STACKS: i64 = 10;
+
+#[derive(Clone, Copy)]
+enum TendencyEffect {
+    NamedFaction { misses: bool },
+    CoworkerFactions,
+    Board { owned: bool, during_share: bool },
+    UnownedBoardWithPartner(&'static str),
+    ControlMeetingAffinity,
+    ControlFaction,
+    HireContacts,
+}
+
+struct TendencySkillRule {
+    room: &'static str,
+    family: &'static str,
+    tracks_run: bool,
+    effect: TendencyEffect,
+}
+
+const SKILL_RULES: &[TendencySkillRule] = &[
+    TendencySkillRule {
+        room: "MEETING",
+        family: "meet_team",
+        tracks_run: true,
+        effect: TendencyEffect::NamedFaction { misses: false },
+    },
+    TendencySkillRule {
+        room: "MEETING",
+        family: "meet_spd&team",
+        tracks_run: true,
+        effect: TendencyEffect::NamedFaction { misses: false },
+    },
+    TendencySkillRule {
+        room: "MEETING",
+        family: "meet_flag",
+        tracks_run: true,
+        effect: TendencyEffect::NamedFaction { misses: true },
+    },
+    TendencySkillRule {
+        room: "MEETING",
+        family: "meet_team&char",
+        tracks_run: false,
+        effect: TendencyEffect::CoworkerFactions,
+    },
+    TendencySkillRule {
+        room: "MEETING",
+        family: "meet_spd_Owned",
+        tracks_run: false,
+        effect: TendencyEffect::Board {
+            owned: true,
+            during_share: false,
+        },
+    },
+    TendencySkillRule {
+        room: "MEETING",
+        family: "meet_spd_notOwned&exchange",
+        tracks_run: false,
+        effect: TendencyEffect::Board {
+            owned: false,
+            during_share: true,
+        },
+    },
+    TendencySkillRule {
+        room: "MEETING",
+        family: "meet_spd_notOwned",
+        tracks_run: false,
+        effect: TendencyEffect::Board {
+            owned: false,
+            during_share: false,
+        },
+    },
+    TendencySkillRule {
+        room: "MEETING",
+        family: "meet_spd_notOwned_P",
+        tracks_run: false,
+        effect: TendencyEffect::Board {
+            owned: false,
+            during_share: false,
+        },
+    },
+    TendencySkillRule {
+        room: "MEETING",
+        family: "meet_spd&bd",
+        tracks_run: false,
+        effect: TendencyEffect::UnownedBoardWithPartner("虎狼丸"),
+    },
+    TendencySkillRule {
+        room: "CONTROL",
+        family: "control_clue_cost&faction",
+        tracks_run: false,
+        effect: TendencyEffect::Board {
+            owned: false,
+            during_share: false,
+        },
+    },
+    TendencySkillRule {
+        room: "CONTROL",
+        family: "control_clue_cost",
+        tracks_run: false,
+        effect: TendencyEffect::ControlMeetingAffinity,
+    },
+    TendencySkillRule {
+        room: "CONTROL",
+        family: "control_clue_faction",
+        tracks_run: true,
+        effect: TendencyEffect::ControlFaction,
+    },
+    TendencySkillRule {
+        room: "HIRE",
+        family: "hire_spd&clue2",
+        tracks_run: true,
+        effect: TendencyEffect::HireContacts,
+    },
+];
 
 #[derive(Debug, Default, PartialEq, Serialize, Deserialize)]
 struct Run {
@@ -65,13 +179,14 @@ fn run_key(slot: &str, seat: usize, inst: i64, buff: &ActiveBuff) -> String {
 }
 
 fn uses_run(room: &str, buff: &ActiveBuff) -> bool {
-    let family = buff_group_key(&buff.buff_id);
-    match room {
-        "CONTROL" => family == "control_clue_faction",
-        "HIRE" => family == "hire_spd&clue2",
-        "MEETING" => matches!(family, "meet_flag" | "meet_team" | "meet_spd&team"),
-        _ => false,
-    }
+    tendency_skill_rule(room, buff).is_some_and(|rule| rule.tracks_run)
+}
+
+fn tendency_skill_rule(room: &str, buff: &ActiveBuff) -> Option<&'static TendencySkillRule> {
+    let family = buff.family().as_str();
+    SKILL_RULES
+        .iter()
+        .find(|rule| rule.room == room && rule.family == family)
 }
 
 fn seats(state: &mut PlayerState, slot: &str) -> Vec<(usize, i64)> {
@@ -268,37 +383,35 @@ fn choose(
     let mut misses = Vec::new();
     for worker in &meeting {
         for buff in &worker.buffs {
-            let family = buff_group_key(&buff.buff_id);
-            let desc = &buff.description;
-            match family {
-                "meet_team" | "meet_spd&team" | "meet_flag" => {
-                    let Some(faction) = named_faction(package, desc) else {
-                        continue;
-                    };
-                    let Some(index) = constants.factions.iter().position(|item| item == faction)
+            let Some(rule) = tendency_skill_rule("MEETING", buff) else {
+                continue;
+            };
+            match rule.effect {
+                TendencyEffect::NamedFaction { misses: track_misses } => {
+                    let Some(index) = named_faction(package, &buff.description)
+                        .and_then(|kind| constants.factions.iter().position(|item| item == kind))
                     else {
                         continue;
                     };
+                    let expected = constants.factions[index].as_str();
                     let key = run_key(&worker.slot, worker.seat, worker.inst, buff);
                     let run = runs.get(&key);
-                    if family == "meet_flag" {
+                    let contribution = if track_misses {
                         let count = run
-                            .and_then(|run| run.misses.get(faction))
+                            .and_then(|run| run.misses.get(expected))
                             .copied()
                             .unwrap_or(0);
-                        let contribution = STEP * warmup(run, now) * count as f64;
-                        weights[index] += contribution;
-                        if contribution > 0.0 {
-                            meeting_tendencies.push((index, contribution));
-                        }
-                        misses.push((key, faction));
+                        misses.push((key, expected));
+                        STEP * warmup(run, now) * count as f64
                     } else {
-                        let contribution = STEP * warmup(run, now);
-                        weights[index] += contribution;
+                        STEP * warmup(run, now)
+                    };
+                    weights[index] += contribution;
+                    if contribution > 0.0 || !track_misses {
                         meeting_tendencies.push((index, contribution));
                     }
                 }
-                "meet_team&char" => {
+                TendencyEffect::CoworkerFactions => {
                     for other in meeting.iter().filter(|other| other.inst != worker.inst) {
                         if let Some(index) = own_faction(package, constants, &other.char_id) {
                             weights[index] += STEP;
@@ -306,21 +419,22 @@ fn choose(
                         }
                     }
                 }
-                "meet_spd_Owned" => board_weights(constants, room, &mut weights, true),
-                "meet_spd_notOwned&exchange" if in_share => {
-                    board_weights(constants, room, &mut weights, false)
+                TendencyEffect::Board {
+                    owned,
+                    during_share,
+                } if !during_share || in_share => {
+                    board_weights(constants, room, &mut weights, owned);
                 }
-                "meet_spd_notOwned" | "meet_spd_notOwned_P" => {
-                    board_weights(constants, room, &mut weights, false)
-                }
-                "meet_spd&bd" if desc.contains("尚未拥有的线索") => {
+                TendencyEffect::UnownedBoardWithPartner(partner_name)
+                    if buff.description.contains("尚未拥有的线索") =>
+                {
                     let paired = buff.buff_id != "meet_spd&bd[999]"
                         || meeting.iter().any(|other| {
                             other.inst != worker.inst
                                 && package
                                     .record("character_table", "Characters", &other.char_id)
                                     .and_then(|row| row.str("Name"))
-                                    == Some("虎狼丸")
+                                    == Some(partner_name)
                         });
                     if paired {
                         board_weights(constants, room, &mut weights, false);
@@ -333,9 +447,14 @@ fn choose(
     let mut control_meeting_boost = 0.0;
     for worker in &control {
         for buff in &worker.buffs {
-            match buff_group_key(&buff.buff_id) {
-                "control_clue_cost&faction" => board_weights(constants, room, &mut weights, false),
-                "control_clue_cost" => {
+            let Some(rule) = tendency_skill_rule("CONTROL", buff) else {
+                continue;
+            };
+            match rule.effect {
+                TendencyEffect::Board { owned, .. } => {
+                    board_weights(constants, room, &mut weights, owned);
+                }
+                TendencyEffect::ControlMeetingAffinity => {
                     if revised_scope {
                         control_meeting_boost += if buff.description.contains("小幅提升") {
                             0.5
@@ -355,7 +474,7 @@ fn choose(
                         }
                     }
                 }
-                "control_clue_faction" => {
+                TendencyEffect::ControlFaction => {
                     if let Some(index) =
                         named_faction(package, &buff.description).and_then(|kind| {
                             constants
@@ -379,7 +498,13 @@ fn choose(
     }
     let recruit_slots = crate::resource_points::extra_recruit_slots_from_state(state).clamp(0, 3);
     for worker in &offices {
-        for buff in worker.buffs.iter().filter(|buff| uses_run("HIRE", buff)) {
+        for buff in &worker.buffs {
+            if !matches!(
+                tendency_skill_rule("HIRE", buff).map(|rule| rule.effect),
+                Some(TendencyEffect::HireContacts)
+            ) {
+                continue;
+            }
             if let Some(index) = named_faction(package, &buff.description).and_then(|kind| {
                 constants
                     .factions
