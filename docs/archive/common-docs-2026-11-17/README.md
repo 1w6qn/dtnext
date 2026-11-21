@@ -16,7 +16,7 @@
 
 | 文档 | 内容 |
 | --- | --- |
-| [00-index](../../data/00-index.md) | 全景、规模快照、口径修正、生成 vs 手写、验收清单 |
+| [00-index](data/00-index.md) | 全景、规模快照、口径修正、生成 vs 手写、验收清单 |
 | [01-tables](../../data/01-tables.md) | 官方游戏表（63 JSON / 61 FBS / FBO）逐表清单、关键表结构、索引、data-package 契约 |
 | [02-player-state](../../data/02-player-state.md) | 玩家状态树（52 分区）、字段表、内存预算、dirty 与未知字段策略 |
 | [02b-save-shape](../../data/02b-save-shape.md) | 真实存档形状快照（自动生成附录） |

@@ -65,14 +65,4 @@ pwsh -NoProfile -File scripts/start-client.ps1 -Mode Private
 
 ## 开发与文档
 
-开发约定、验证方式及契约生成命令见 [AGENTS.md](AGENTS.md)。按任务查阅：
-
-- [架构设计](docs/design.md) · [管理面约束](docs/gui-design.md)
-- [数据与状态结构](docs/data/00-index.md) · [协议清单](docs/data/03-protocol.md)
-- [PRTS 机制知识库](docs/kb/index.md) · [知识库同步工具](tools/prts-kb/README.md)
-- [行为调研](docs/research/) · [语义审计](docs/audit/README.md)
-- [IL2CPP 元数据工具](tools/il2cpp-metadata/README.md) · [运行时桥](tools/il2cpp-bridge/README.md)
-- [APK 改包流程](docs/apk-workflow.md) · [性能记录](docs/perf/)
-- [历史实施记录](docs/archive/readme-2026-11-16.md)（原 README 归档，含工具用法、故障排查与阶段验收）
-
-历史文档中的阶段、计数和性能数字属于对应日期的快照，当前实现以源码、配置和实际验证结果为准。
+开发约定与契约生成命令见 [AGENTS.md](AGENTS.md)；架构、数据、协议、客户端工具与历史记录见[文档导航](docs/README.md)。
