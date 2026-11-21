@@ -15,6 +15,7 @@
 | 域 | 专题报告 |
 | --- | --- |
 | `/building` | [building-2026-11-17](building-2026-11-17.md) |
+| 基建技能覆盖 | [building-skills-2026-11-21](building-skills-2026-11-21.md) |
 | `/gallery` | [gallery-2026-11-17](gallery-2026-11-17.md) |
 | `/user` | [user-2026-11-16](user-2026-11-16.md) |
 | `/gacha` | [gacha-2026-11-17](gacha-2026-11-17.md) |
