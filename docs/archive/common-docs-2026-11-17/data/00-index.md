@@ -16,7 +16,7 @@
 | 02b | 真实存档形状快照 | [02b-save-shape.md](../../../data/02b-save-shape.md) | 1.json 自动分析 | 52 分区 / 1,319,181B | 快照 | 自动生成附录 |
 | 03 | 协议与端点 | [03-protocol.md](../../../data/03-protocol.md) | 客户端反编译 + ServiceCode + 抓包 + docs/api.md | 348 service code（347 唯一）/ 763 请求类 / 702 响应类 / 791 游戏路由（含 219 活动） | 随客户端版本 | 生成 contract crate |
 | 04 | 资源/热更/数据包 | [04-assets.md](../../../data/04-assets.md) | hot_update_list（versionId/abInfos/manifestName/manifestVersion/packInfos）+ .dat/AB/TextAsset + resource_manifest.fbs | 清单 3.3MB（15,623 abInfos / 80 packInfos；totalSize 合计 ≈25.4GB） | 每次热更 | 构建期 + 资源面 |
-| 05 | 服务端运行时结构 | [05-runtime-structures.md](../../../data/05-runtime-structures.md) | 本设计 | 见文档 | 代码演进 | 手写（少量生成） |
+| 05 | 服务端运行时结构 | 旧草图已删除，现见[架构设计](../../../design.md) | 本设计 | 见文档 | 代码演进 | 手写（少量生成） |
 
 ### 1.1 规模快照（2026-11-03 于本机只读统计）
 

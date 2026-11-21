@@ -1,10 +1,8 @@
-# 已实现路由语义对齐审计：总览
+# 路由语义审计：历史批次汇总
 
 > 2026-11-17：`/mission` 6 条与 `/medal` 2 条已完成本轮原生模型、数字实例发奖、失败原子性及新旧 WAL 闭环复核；见 [当前专题报告](mission-medal-2026-11-17.md)。下文阶段记录继续保留历史判据与当时缺口。
 
-> 范围：333 条 `implemented` 路由的语义比对（**全部已审计**：335 行判定，含跨模块重复判定；按路径去重覆盖 implemented 333 条）。
-> 判据优先级：**内容包数据 > prts.wiki（官方公告）> 参考实现（DoctorateTs，只作线索，可能简化或写错）**。
-> 逐路由判定见 `battle.md` / `economy.md` / `building.md` / `session.md` / `storyreview.md` / `charbuild.md` / `rlv2.md` / `gapaudit.md`，路由清单见 `roster.md`。
+> 本批次核对了当时已实现的 333 条路由，不能据此判断后续新增或变更的路由。当前实现见[端点契约](../../contracts/endpoints.json)，行为依据及各专题入口见[审计导航](README.md)。
 
 ## 一、总体结论
 
@@ -23,7 +21,7 @@
 | char（/char/changeMarkStar） | 1 | 1 | 0 | 0 | 0 | 0 |
 | **合计** | **335** | **201** | **120** | **1** | **0** | **13** |
 
-（335 行含跨模块重复判定（misc 的 admin×2/templateTrap/performanceStory 与 battle 对应行重复计数）；按路径去重后覆盖 implemented 333 条，详见 `roster.md`。**全部 implemented 路由均已审计。**）
+335 行判定中，misc 的 admin×2、templateTrap、performanceStory 也计入了 battle；按路径去重后，本批覆盖 333 条。
 
 判定档定义：OK=语义与权威依据一致；WEAK=方向对但缺校验/字段/边界；DEV=偏离权威依据；
 BUG=会造成可见错误结果（多发/少发/永久不可用）；MISSING=整块语义或数据源缺失。
@@ -572,7 +570,7 @@ BUG=会造成可见错误结果（多发/少发/永久不可用）；MISSING=整
 - 结论：P0 已由四之四十九落地；P1 需事件族 10 模板 / 18 枚（复用战报管线，补 `totalHeal` 透传与累计键）；P2 4 模板 / 6 枚（口径与落盘件）；P3 46 模板 / 81 枚无数据源，不造桩。
 ## 四之五十一、第一百三十三切片（misc 族 9 路由审计：reslock / admin / templateTrap / performanceStory / survey）
 
-- 审计面：`roster.md` 剩余未覆盖的 9 条路由全部审完，新建 [misc.md](misc.md)（162 行）。判定 **OK 4 / WEAK 5 / DEV 0 / BUG 0 / MISSING 0**，0 代码改动。
+- 审计面：本批剩余 9 条路由的判定见 [misc.md](misc.md)：**OK 4 / WEAK 5 / DEV 0 / BUG 0 / MISSING 0**，0 代码改动。
 - reslock 4（新增面）：`lockInventory`/`unlockInventory` OK（资格 578 件与客户端 `canReslock` 同源、归零保留与官服库存惯例一致、SIGKILL WAL 重放全绿）；`lockConsumable`/`unlockConsumable` WEAK（官方 reslock 容器无样本，ts 复制/缺失实例重建语义未取证）。
 - 复核 5（battle.md 已判）：`templateTrap`/`performanceStory` OK、`survey`/`admin/cheat`/`admin/getVersion` WEAK，维持原判。
 - 验证：`tmp/slice-misc/probe.mjs` **87 断言全绿**（A 22 / B 17 / C 15 / D 12 / E 9 / F 8 / G 4）。

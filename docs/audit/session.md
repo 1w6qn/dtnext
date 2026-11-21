@@ -4,7 +4,7 @@
 
 > `/setting`、`/story` 的 2026-11-16 原生调用和恢复复核见[联合报告](setting-survey-story-2026-11-16.md)。省电 wire 保持 0/1；finishStory 现按内容包发教学完成奖并推进引导，不再恒空奖励。下文其它历史统计口径保留。
 
-- 范围：`roster.md` 家族 session（user 23、social 13、mail 5+1、invite 4、businessCard 2、auth/account/online/setting/story/captcha 各 1-4），共 58 条。
+- 范围：本批核对 58 条会话相关路由（user 23、social 13、mail 5+1、invite 4、businessCard 2、auth/account/online/setting/story/captcha 各 1-4）。
 - 方法：原静态审计逐条对 `contracts/endpoints.json` + `crates/dtnext-net/src/server.rs` handler + rules/shard 实现 + 2.7.71 客户端反编译 wire 类 + 内容包实测数据。2026-11-16 的邮件两域追加 PC 2.7.91 原生契约、隔离请求、真实客户端与冷恢复验证，见[邮件](mail-2026-11-16.md)和[收藏](mailCollection-2026-11-16.md)报告。判据优先级：内容包数据、客户端契约与实测抓包；参考实现只作线索。
 - 档位：OK=可直接用；WEAK=可用但语义/校验不足，单账号开发可接受；DEV=与官方或客户端契约不符，会功能缺失/错乱；BUG=崩溃/必然错误；MISSING=无实际实现。未跑真机=标"未验证"。
 
