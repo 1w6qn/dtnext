@@ -1,0 +1,449 @@
+use super::exploration::{refresh_cursor_fog, set_vision_value, vision_max, vision_value};
+use super::*;
+
+/// 发放一件战斗奖励物品（官方分发表按 items[id].type 走，参考实现 inventory.ts:338-680）。
+///
+/// 已落地类型：GOLD/HP/HPMAX/POPULATION/EXP/SQUAD_CAPACITY/SHIELD/KEY_POINT/DICE_POINT/
+/// RELIC/RECRUIT_TICKET/UPGRADE_TICKET/LOCKED_TREASURE/CAPSULE/BP_POINT；
+/// 机制计数类（ACTIVE_TOOL/CUSTOM_TICKET/FRAGMENT 等）统一落 inventory.consumable（WEAK：
+/// rogue_4 构想按缕存在 module.fragment，本实现没有该模块的状态机）。
+pub(super) fn grant_reward_item(
+    state: &mut PlayerState,
+    pkg: &Package,
+    theme: &str,
+    detail: &Record<'_>,
+    player: &mut Value,
+    current: &mut Value,
+    item: &Value,
+    now: i64,
+) -> Result<(), RuleError> {
+    let id = item.get("id").and_then(Value::as_str).unwrap_or("");
+    let count = item.get("count").and_then(Value::as_i64).unwrap_or(1);
+    let actual = item.get("_actual_id").and_then(Value::as_str);
+    let kind = roguelike_item_type(pkg, detail, id).unwrap_or_else(|| "NONE".to_string());
+    match kind.as_str() {
+        "GOLD" => add_property_i64(player, "gold", count),
+        "HP" => {
+            add_hp(player, "current", count);
+            clamp_hp_current(player);
+        }
+        "HPMAX" => {
+            add_hp(player, "current", count);
+            add_hp(player, "max", count);
+        }
+        "POPULATION" => {
+            let key = if count >= 0 { "max" } else { "cost" };
+            let delta = if count >= 0 { count } else { -count };
+            if let Some(property) = player.get("property").and_then(Value::as_object).cloned() {
+                let mut property = property;
+                let mut pop = property
+                    .get("population")
+                    .and_then(Value::as_object)
+                    .cloned()
+                    .unwrap_or_default();
+                let cur = pop.get(key).and_then(Value::as_i64).unwrap_or(0);
+                pop.insert(key.to_string(), json!(cur.saturating_add(delta)));
+                property.insert("population".into(), Value::Object(pop));
+                player["property"] = Value::Object(property);
+            }
+        }
+        "EXP" => {
+            let rows = super::battle::player_level_table(detail);
+            add_property_i64(player, "exp", count);
+            if let Some(mut property) = player.get("property").and_then(Value::as_object).cloned() {
+                let mut level = property.get("level").and_then(Value::as_i64).unwrap_or(1);
+                let max_level = property
+                    .get("maxLevel")
+                    .and_then(Value::as_i64)
+                    .unwrap_or(i64::MAX);
+                let mut exp = property.get("exp").and_then(Value::as_i64).unwrap_or(0);
+                while level < max_level {
+                    let Some(row) = rows.iter().find(|row| row.level == level + 1) else {
+                        break;
+                    };
+                    if row.exp <= 0 || exp < row.exp {
+                        break;
+                    }
+                    exp -= row.exp;
+                    level += 1;
+                    if row.population_up != 0 {
+                        if let Some(pop) = property
+                            .get("population")
+                            .and_then(Value::as_object)
+                            .cloned()
+                        {
+                            let mut pop = pop;
+                            let cur = pop.get("max").and_then(Value::as_i64).unwrap_or(0);
+                            pop.insert("max".into(), json!(cur.saturating_add(row.population_up)));
+                            property.insert("population".into(), Value::Object(pop));
+                        }
+                    }
+                    if row.squad_capacity_up != 0 {
+                        let cur = property
+                            .get("capacity")
+                            .and_then(Value::as_i64)
+                            .unwrap_or(0);
+                        property.insert(
+                            "capacity".into(),
+                            json!(cur.saturating_add(row.squad_capacity_up)),
+                        );
+                    }
+                    if row.max_hp_up != 0 {
+                        if let Some(hp) = property.get("hp").and_then(Value::as_object).cloned() {
+                            let mut hp = hp;
+                            let cur = hp.get("max").and_then(Value::as_i64).unwrap_or(0);
+                            hp.insert("max".into(), json!(cur.saturating_add(row.max_hp_up)));
+                            let cur = hp.get("current").and_then(Value::as_i64).unwrap_or(0);
+                            hp.insert("current".into(), json!(cur.saturating_add(row.max_hp_up)));
+                            property.insert("hp".into(), Value::Object(hp));
+                        }
+                    }
+                }
+                property.insert("level".into(), json!(level));
+                property.insert("exp".into(), json!(exp));
+                player["property"] = Value::Object(property);
+            }
+        }
+        "SQUAD_CAPACITY" => add_property_i64(player, "capacity", count),
+        "SHIELD" => add_property_i64(player, "shield", count),
+        "RELIC" => add_inventory_relic(current, actual.unwrap_or(id), now),
+        "LOCKED_TREASURE" => {
+            // 官方钥匙路径：只有奖励带 _actual_id（客户端已开出的藏品 id）才扣钥匙并发藏品；
+            // 没有 _actual_id 时秘匣留在背包等客户端后续开启（WEAK：骰子路径未实现）。
+            if let Some(relic_id) = actual {
+                let consts = detail.table("GameConst");
+                let key_id = consts
+                    .as_ref()
+                    .and_then(|c| c.str("ChestKeyItemId"))
+                    .map(str::to_string)
+                    .unwrap_or_else(|| format!("{theme}_key"));
+                let key_cnt = consts
+                    .as_ref()
+                    .and_then(|c| c.i64("ChestKeyCnt"))
+                    .unwrap_or(1);
+                let mut inv = inventory_obj(current);
+                let mut consumable = inv
+                    .get("consumable")
+                    .and_then(Value::as_object)
+                    .cloned()
+                    .unwrap_or_default();
+                let have = consumable.get(&key_id).and_then(Value::as_i64).unwrap_or(0);
+                if key_cnt > 0 && have >= key_cnt {
+                    consumable.insert(key_id.clone(), json!(have - key_cnt));
+                    inv["consumable"] = Value::Object(consumable);
+                    current["inventory"] = inv;
+                    add_inventory_relic(current, relic_id, now);
+                }
+            }
+        }
+        "RECRUIT_TICKET" | "UPGRADE_TICKET" | "CUSTOM_TICKET"
+            if kind != "CUSTOM_TICKET" || id.ends_with("_candle") =>
+        {
+            gain_recruit_ticket(state, player, current, id, now)?;
+        }
+        "VISION" => {
+            // 抗干扰指数是 module.vision 资源，不是背包消耗品（官方 inventory.ts:703）。
+            if let Some(module) = current.get_mut("module") {
+                let max = vision_max(pkg, theme);
+                let value = vision_value(module) + count;
+                set_vision_value(module, value, max);
+            }
+        }
+        "KEY_POINT" | "ACTIVE_TOOL" | "CUSTOM_TICKET" | "FRAGMENT" | "TOTEM" | "TOTEM_EFFECT"
+        | "SCRAP" | "COPPER" | "COPPER_BUFF" | "COPPER_DRAW_NUM" | "DIVINATION_KIT"
+        | "EXPLORE_TOOL" | "MAX_WEIGHT" => {
+            consumable_add(current, id, count);
+        }
+        "DICE_POINT" => {
+            // module 与 buff 也是 current 的兄弟节点（官方存档形状）。
+            if let Some(dice) = current
+                .get_mut("module")
+                .and_then(|m| m.get_mut("dice"))
+                .and_then(Value::as_object_mut)
+            {
+                let cur = dice.get("count").and_then(Value::as_i64).unwrap_or(0);
+                dice.insert("count".into(), json!((cur + count).max(0)));
+            }
+        }
+        "CAPSULE" => {
+            if !id.is_empty() {
+                if let Some(buff) = current.get_mut("buff").and_then(Value::as_object_mut) {
+                    buff.insert(
+                        "capsule".into(),
+                        json!({ "id": id, "ts": now, "active": false }),
+                    );
+                }
+            }
+        }
+        "BP_POINT" => {
+            let path = ["rlv2", theme, "bp", "point"];
+            let refs: Vec<&str> = path.to_vec();
+            let cur = state.get(&refs).and_then(|v| v.as_i64()).unwrap_or(0);
+            state.set_value(&refs, json!(cur.saturating_add(count)))?;
+        }
+        "NONE" | "BAND" | "GROW_POINT" | "RL_BP" | "RL_GP" => {}
+        _ => consumable_add(current, id, count),
+    }
+    Ok(())
+}
+
+/// 领取一组战斗奖励（/rlv2/chooseBattleReward，切片 178）。
+///
+/// 官方语义（docs/research/rlv2-combat-loop.md §2.3 + 76 份 choose 抓包）：
+/// - 请求 {index,sub}：index 选组、sub 选组内子项（同组多子项只在「多张券二选一」出现）；
+/// - 只把该组 done 置 1 并发该子项 items；已选组/未知组按参考实现静默返回（不改档，返回 false）；
+/// - 返回 true 表示确实改了档，shard 只在 true 时写 WAL（QA20 M3）；
+/// - 发到招募券时前插 RECRUIT pending；EXP 走无三星加成的升级循环。
+pub fn choose_battle_reward(
+    state: &mut PlayerState,
+    pkg: &Package,
+    now: i64,
+    index: i64,
+    sub: i64,
+) -> Result<bool, RuleError> {
+    let Some(theme) = current_theme(state) else {
+        return Err(RuleError::bad_request("当前没有进行中的集成战略对局"));
+    };
+    let pool_config = active_pool_config(state, &theme)?;
+    let Some(detail) = pkg.record(RLV2_TABLE, RLV2_DETAILS, &theme) else {
+        return Err(RuleError::bad_request(format!("未知集成战略主题：{theme}")));
+    };
+    let Some(mut current) = state.get(&["rlv2", "current"]) else {
+        return Err(RuleError::bad_request("当前没有进行中的集成战略对局"));
+    };
+    let Some(mut player) = current.get("player").cloned() else {
+        return Err(RuleError::bad_request("当前没有进行中的集成战略对局"));
+    };
+    let idle = matches!(
+        player.get("state").and_then(Value::as_str),
+        None | Some("") | Some("NONE")
+    );
+    if idle {
+        return Err(RuleError::bad_request("当前没有进行中的集成战略对局"));
+    }
+    let mut pending = player
+        .get("pending")
+        .and_then(Value::as_array)
+        .cloned()
+        .unwrap_or_default();
+    let Some(pos) = pending
+        .iter()
+        .position(|event| event.get("type").and_then(Value::as_str) == Some("BATTLE_REWARD"))
+    else {
+        return Ok(false);
+    };
+    let Some(rewards) = pending[pos]
+        .get("content")
+        .and_then(|c| c.get("battleReward"))
+        .and_then(|b| b.get("rewards"))
+        .and_then(Value::as_array)
+        .cloned()
+    else {
+        return Ok(false);
+    };
+    let Some(group_pos) = rewards
+        .iter()
+        .position(|group| group.get("index").and_then(Value::as_i64) == Some(index))
+    else {
+        return Ok(false);
+    };
+    let group = &rewards[group_pos];
+    if group.get("done").and_then(Value::as_i64).unwrap_or(0) != 0 {
+        return Ok(false);
+    }
+    let Some(items) = group.get("items").and_then(Value::as_array) else {
+        return Ok(false);
+    };
+    // QA19 M1：sub 必须精确命中组内 item；不允许回退 items.first()（参考实现 reward.ts:21-22 不匹配即 no-op）。
+    let Some(item) = items
+        .iter()
+        .find(|item| item.get("sub").and_then(Value::as_i64) == Some(sub))
+        .cloned()
+    else {
+        return Ok(false);
+    };
+    if let Some(group) = pending[pos]
+        .get_mut("content")
+        .and_then(|c| c.get_mut("battleReward"))
+        .and_then(|b| b.get_mut("rewards"))
+        .and_then(Value::as_array_mut)
+        .and_then(|rewards| rewards.get_mut(group_pos))
+    {
+        group["done"] = json!(1);
+    }
+    player["pending"] = Value::Array(pending);
+    grant_reward_item(
+        state,
+        pkg,
+        &theme,
+        &detail,
+        &mut player,
+        &mut current,
+        &item,
+        now,
+    )?;
+    // 漂流秘匣：选到 LOCKED_TREASURE 立刻开一次 g9 骰子（抓包 302/324：sub=1 的
+    // rogue_2_treasure → count-1 且 pending[0]=DICE group9）；次数不足则不掷。
+    let treasure = roguelike_item_type(
+        pkg,
+        &detail,
+        item.get("id").and_then(Value::as_str).unwrap_or(""),
+    )
+    .unwrap_or_default();
+    if theme.as_str() == "rogue_2" && treasure == "LOCKED_TREASURE" {
+        let left = current
+            .get("module")
+            .and_then(|module| module.get("dice"))
+            .and_then(|dice| dice.get("count"))
+            .and_then(Value::as_i64)
+            .unwrap_or(0);
+        if left > 0 {
+            if let Some(dice) = current
+                .get_mut("module")
+                .and_then(|module| module.get_mut("dice"))
+                .and_then(Value::as_object_mut)
+            {
+                dice.insert("count".into(), json!(left - 1));
+            }
+            let seq = next_event_index(state)?;
+            let content = dice_event_content(
+                pkg,
+                &theme,
+                now,
+                seq,
+                &current,
+                &detail,
+                "rogue_2_dicegroup_9",
+                false,
+                0,
+                Vec::new(),
+                pool_config.as_ref(),
+            );
+            let mut pending_now = player
+                .get("pending")
+                .and_then(Value::as_array)
+                .cloned()
+                .unwrap_or_default();
+            let insert_at = pending_now
+                .iter()
+                .position(|event| {
+                    event.get("type").and_then(Value::as_str) == Some("BATTLE_REWARD")
+                })
+                .unwrap_or(0);
+            pending_now.insert(
+                insert_at,
+                json!({ "index": format!("e_{seq}"), "type": "DICE", "content": content }),
+            );
+            player["pending"] = Value::Array(pending_now);
+            player["state"] = json!("PENDING");
+            set_event_seq(state, seq + 1)?;
+        }
+    }
+    current["player"] = player;
+    // 选到抗干扰指数等奖励后按当前 cursor 重算可见列（官方 1681 vision2→3 扩列）。
+    refresh_cursor_fog(state, &mut current)?;
+    state.set_value(&["rlv2", "current"], current)?;
+    Ok(true)
+}
+
+/// 结束战斗奖励界面（/rlv2/finishBattleReward，切片 178）。
+///
+/// 官方 51 份 finish 抓包：49 份 state=WAIT_MOVE + pending 清空并展开 map；另有 2 份在层终点
+/// 立刻转入 PENDING（DICE/PREDICT）。层末判断与 leaveShop/selectChoice 共用同一 helper。
+pub fn finish_battle_reward(
+    state: &mut PlayerState,
+    pkg: &Package,
+    now: i64,
+) -> Result<(), RuleError> {
+    let Some(mut current) = state.get(&["rlv2", "current"]) else {
+        return Err(RuleError::bad_request("当前没有进行中的集成战略对局"));
+    };
+    let Some(theme) = current_theme(state) else {
+        return Err(RuleError::bad_request("当前没有进行中的集成战略对局"));
+    };
+    let Some(detail) = pkg.record(RLV2_TABLE, RLV2_DETAILS, &theme) else {
+        return Err(RuleError::bad_request(format!("未知集成战略主题：{theme}")));
+    };
+    let Some(mut player) = current.get("player").cloned() else {
+        return Err(RuleError::bad_request("当前没有进行中的集成战略对局"));
+    };
+    let idle = matches!(
+        player.get("state").and_then(Value::as_str),
+        None | Some("") | Some("NONE")
+    );
+    if idle {
+        return Err(RuleError::bad_request("当前没有进行中的集成战略对局"));
+    }
+    let mut pending = player
+        .get("pending")
+        .and_then(Value::as_array)
+        .cloned()
+        .unwrap_or_default();
+    let Some(pos) = pending
+        .iter()
+        .position(|event| event.get("type").and_then(Value::as_str) == Some("BATTLE_REWARD"))
+    else {
+        return Err(RuleError::bad_request("当前没有待领取的战斗奖励"));
+    };
+    let event_index = pending[pos]
+        .get("index")
+        .and_then(Value::as_str)
+        .unwrap_or_default()
+        .to_string();
+    pending.remove(pos);
+    let has_battle_shop = pending
+        .iter()
+        .any(|event| event.get("type").and_then(Value::as_str) == Some("BATTLE_SHOP"));
+    player["pending"] = Value::Array(pending);
+    player["state"] = json!(if has_battle_shop {
+        "PENDING"
+    } else {
+        "WAIT_MOVE"
+    });
+
+    let mut map_changed = false;
+    let still_pending = player
+        .get("pending")
+        .and_then(Value::as_array)
+        .map(|pending| !pending.is_empty())
+        .unwrap_or(false);
+    if !still_pending {
+        let advance = advance_after_node_leave(
+            state,
+            pkg,
+            now,
+            &theme,
+            &detail,
+            &mut current,
+            &mut player,
+            &event_index,
+        )?;
+        map_changed = advance.map_changed;
+        if advance.map_changed {
+            let mut pending = player
+                .get("pending")
+                .and_then(Value::as_array)
+                .cloned()
+                .unwrap_or_default();
+            pending.extend(advance.events);
+            player["pending"] = Value::Array(pending);
+            player["state"] = json!(advance.next_state);
+        }
+    }
+
+    current["player"] = player.clone();
+    state.set_value(&["rlv2", "current", "player"], player)?;
+    // 官方 1687/1701：清事件后按 visited ∪ [cursor_x, cursor_x+vision-1] 重算迷雾，
+    // 可见的战斗节点补齐预分配关卡（第二场战斗可直接开）。
+    if let Some(mut refreshed) = state.get(&["rlv2", "current"]) {
+        refresh_cursor_fog(state, &mut refreshed)?;
+        if map_changed || refreshed.get("map") != current.get("map") {
+            state.set_value(&["rlv2", "current", "map"], refreshed["map"].clone())?;
+        }
+    }
+    Ok(())
+}
+
+// ---------------------------------------------------------------------------
+// 场景选项结算（切片 182：/rlv2/selectChoice）
+// ---------------------------------------------------------------------------

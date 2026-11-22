@@ -1,0 +1,507 @@
+use super::exploration::{clear_rlv2_truth, set_vision_value, vision_max, vision_value};
+use super::*;
+
+/// createGame：整体覆盖 current 八节，随后生成开局 pending 事件链；返回 pushMessage 列表。
+pub fn create_game(
+    state: &mut PlayerState,
+    pkg: &Package,
+    now: i64,
+    args: &CreateGameArgs,
+    map_config: Option<&crate::rlv2_map::RunMapConfig>,
+    pool_config: Option<&RunPoolConfig>,
+) -> Result<Vec<Value>, RuleError> {
+    let theme = args.theme.as_str();
+    let Some(detail) = pkg.record(RLV2_TABLE, RLV2_DETAILS, theme) else {
+        return Err(RuleError::bad_request(format!("未知集成战略主题：{theme}")));
+    };
+    let map_snapshot = map_config
+        .map(|config| {
+            config.validate(theme)?;
+            serde_json::to_value(config).map_err(|err| RuleError::internal(err.to_string()))
+        })
+        .transpose()?;
+    let pool_snapshot = pool_config
+        .filter(|config| !config.is_empty())
+        .map(|config| {
+            config.validate(theme)?;
+            serde_json::to_value(config).map_err(|err| RuleError::internal(err.to_string()))
+        })
+        .transpose()?;
+    let requested_mode = normalize_mode_name(args.mode.as_str())
+        .ok_or_else(|| RuleError::bad_request(format!("未知集成战略模式：{}", args.mode)))?;
+    // CHALLENGE（深入探索）只有该主题登记了专属 init 行时才保留模式；否则归一为 NORMAL
+    // （参考实现 game-init.ts 同口径：rogue_6 没有 CHALLENGE 行）。
+    let mut mode = requested_mode;
+    if mode == "CHALLENGE"
+        && find_init_row(
+            &detail,
+            mode,
+            args.mode_grade,
+            args.predefined_id.as_deref(),
+        )
+        .is_none()
+    {
+        mode = "NORMAL";
+    }
+    let Some(init) = find_init_row(
+        &detail,
+        mode,
+        args.mode_grade,
+        args.predefined_id.as_deref(),
+    ) else {
+        return Err(RuleError::bad_request(format!(
+            "未知集成战略难度：{}/{}",
+            args.mode, args.mode_grade
+        )));
+    };
+    // property.level/exp 官方 create 不重置（跨局沿用），覆盖前先取旧值。
+    let previous = state.get(&["rlv2", "current", "player", "property"]);
+    ensure_outer_theme(state, pkg, theme, &detail, &init)?;
+
+    // 官方 createGame 会把 outer.record.last 刷成本次开局时间（抓包 outer 的 record 就是
+    // 唯一的「必带」节之一）。
+    state.set_value(&["rlv2", "outer", theme, "record", "last"], json!(now))?;
+    let record = state
+        .get(&["rlv2", "outer", theme, "record"])
+        .unwrap_or(Value::Null);
+    let support = has_reached_zone3(&record);
+    let legacy: Vec<String> = record
+        .get("legacy")
+        .and_then(Value::as_array)
+        .map(|rows| {
+            rows.iter()
+                .filter_map(|v| v.as_str().map(str::to_string))
+                .collect()
+        })
+        .unwrap_or_default();
+    let gift_items = init_gift_items(pkg, theme, &legacy);
+    let explore_tool_items = challenge_explore_tool_items(&detail, &mode);
+
+    let mut total_step = 3i64;
+    if !gift_items.is_empty() {
+        total_step += 1;
+    }
+    if support {
+        total_step += 1;
+    }
+    if explore_tool_items.is_some() {
+        total_step += 1;
+    }
+    let mut pending: Vec<Value> = Vec::new();
+    let mut step = 1i64;
+    pending.push(pending_event(
+        "GAME_INIT_RELIC",
+        step,
+        json!({
+            "initRelic": {
+                "step": [step, total_step],
+                "items": init_relic_items(state, theme, &detail, &init),
+            }
+        }),
+    ));
+    step += 1;
+    if !gift_items.is_empty() {
+        pending.push(pending_event(
+            "GAME_INIT_GIFT",
+            step,
+            json!({ "initGift": { "step": [step, total_step], "items": gift_items } }),
+        ));
+        step += 1;
+    }
+    if support {
+        pending.push(pending_event(
+            "GAME_INIT_SUPPORT",
+            step,
+            json!({
+                "initSupport": {
+                    "step": [step, total_step],
+                    "scene": {
+                        "id": startbuff_scene(theme),
+                        "choices": startbuff_choices(pkg, theme, &detail, now, pool_config),
+                    }
+                }
+            }),
+        ));
+        step += 1;
+    }
+    pending.push(pending_event(
+        "GAME_INIT_RECRUIT_SET",
+        step,
+        json!({
+            "initRecruitSet": {
+                "step": [step, total_step],
+                "option": vec_strings(&init, "InitialRecruitGroup"),
+            }
+        }),
+    ));
+    step += 1;
+    pending.push(pending_event(
+        "GAME_INIT_RECRUIT",
+        step,
+        json!({
+            "initRecruit": {
+                "step": [step, total_step],
+                "tickets": [],
+                "showChar": [],
+                "team": null,
+            }
+        }),
+    ));
+    step += 1;
+    if let Some(items) = explore_tool_items {
+        pending.push(pending_event(
+            "GAME_INIT_EXPLORE_TOOL",
+            step,
+            json!({
+                "initExploreTool": {
+                    "step": [step, total_step],
+                    "items": items,
+                }
+            }),
+        ));
+    }
+
+    let player = json!({
+        "state": "INIT",
+        "property": init_property(&init, previous.as_ref()),
+        "cursor": { "zone": 0, "position": null },
+        "trace": [],
+        "pending": pending,
+        "status": { "bankPut": 0 },
+        "toEnding": default_ending(theme),
+        "chgEnding": false,
+        "hpShowState": "NORMAL",
+    });
+
+    let mut game = Map::new();
+    game.insert("mode".into(), json!(mode));
+    game.insert(
+        "predefined".into(),
+        match args.predefined_id.as_deref() {
+            Some(id) if !id.is_empty() => json!(id),
+            _ => Value::Null,
+        },
+    );
+    game.insert("theme".into(), json!(theme));
+    // 官方抓包 outer 只有 support（该账号 legacy 为空）；legacy 非空才写，避免伪造历史。
+    let outer_game = if legacy.is_empty() {
+        json!({ "support": support })
+    } else {
+        json!({ "support": support, "legacy": legacy })
+    };
+    game.insert("outer".into(), outer_game);
+    game.insert("start".into(), json!(now));
+    game.insert("modeGrade".into(), json!(args.mode_grade));
+    game.insert(
+        "equivalentGrade".into(),
+        json!(equivalent_grade(&detail, mode, args.mode_grade)),
+    );
+    if let Some(activity) = args.activity_id.as_deref().filter(|a| !a.is_empty()) {
+        game.insert("activity".into(), json!(activity));
+    }
+
+    // 外 buff 解锁表（P5：初始掷骰次数叠加 display_dice_point）。
+    let unlocked = state.get(&["rlv2", "outer", theme, "buff", "unlocked"]);
+    let current = json!({
+        "player": player,
+        "map": { "zones": {} },
+        "troop": {
+            "chars": {},
+            "expedition": [],
+            "expeditionDetails": {},
+            "expeditionReturn": null,
+            "hasExpeditionReturn": false,
+        },
+        "inventory": {
+            "relic": {},
+            "recruit": {},
+            "trap": null,
+            "consumable": {},
+            "exploreTool": {},
+        },
+        "game": Value::Object(game),
+        "buff": { "tmpHP": 0, "capsule": null, "squadBuff": [] },
+        "record": { "brief": null },
+        "module": module_state(
+            pkg,
+            theme,
+            mode,
+            args.mode_grade,
+            args.predefined_id.as_deref(),
+            unlocked.as_ref(),
+        ),
+    });
+    let initial_events = pending.len() as i64;
+    state.set_value(&["rlv2", "current"], current)?;
+    // 新局重新生成迷雾真相，清掉上一局残留（dnExt 不随 current 覆盖）。
+    clear_rlv2_truth(state)?;
+    // 上一局的计数与地图配置一起随新局清理。
+    crate::ext::ext_remove(state, &["rlv2", "run"])?;
+    if let Some(snapshot) = map_snapshot {
+        crate::ext::ext_set(state, &["rlv2", "run", "mapConfigV1"], snapshot)?;
+    }
+    if let Some(snapshot) = pool_snapshot {
+        crate::ext::ext_set(state, &["rlv2", "run", "poolConfigV1"], snapshot)?;
+    }
+    // pending e_N 是全局事件计数：新局从开局事件数开始（官服 e_6 即 6 个开局事件之后的第一个）。
+    set_event_seq(state, initial_events)?;
+
+    // 官方 createGame 不写 pinned（pinned 只在客户端换主题时置位），这里不动它。
+    let mut pushes = Vec::new();
+    // 黑流树海（rogue_6）createGame 官方必带 rlv2ScrapLimit（参考实现 game-init.ts 同口径）。
+    if theme == "rogue_6" {
+        pushes.push(json!({ "path": "rlv2ScrapLimit", "payload": {} }));
+    }
+    Ok(pushes)
+}
+
+/// 选择开局分队（GAME_INIT_RELIC 事件）。无 pending / 非法 select 时静默 no-op
+/// （官方：chooseInitialRelic 非法 select 不报错）。
+pub fn choose_initial_relic(
+    state: &mut PlayerState,
+    pkg: &Package,
+    now: i64,
+    select: &str,
+) -> Result<(), RuleError> {
+    let Some(theme) = current_theme(state) else {
+        return Err(RuleError::bad_request("当前没有进行中的集成战略对局"));
+    };
+    let pool_config = active_pool_config(state, &theme)?;
+    let Some(mut player) = state.get(&["rlv2", "current", "player"]) else {
+        return Err(RuleError::bad_request("当前没有进行中的集成战略对局"));
+    };
+    let pending = player
+        .get("pending")
+        .and_then(Value::as_array)
+        .cloned()
+        .unwrap_or_default();
+    let Some(event_index) = pending
+        .iter()
+        .position(|e| e.get("type").and_then(Value::as_str) == Some("GAME_INIT_RELIC"))
+    else {
+        return Ok(());
+    };
+    let Some(relic) = pending[event_index]
+        .get("content")
+        .and_then(|c| c.get("initRelic"))
+        .and_then(|c| c.get("items"))
+        .and_then(|items| items.get(select))
+    else {
+        return Ok(());
+    };
+    let relic_id = relic
+        .get("id")
+        .and_then(Value::as_str)
+        .unwrap_or_default()
+        .to_string();
+    if relic_id.is_empty() {
+        return Ok(());
+    }
+    let count = relic.get("count").and_then(Value::as_i64).unwrap_or(1);
+    // 岁影回音（rogue_5_band_23）实际授予 ^bandId_\d+$ 组合变体之一；内容包里有变体才替换。
+    let granted_id = pick_band_grant(pkg, &theme, &relic_id, now, select, pool_config.as_ref());
+
+    let mut inventory = state
+        .get(&["rlv2", "current", "inventory"])
+        .unwrap_or_else(|| json!({ "relic": {}, "recruit": {} }));
+    let mut relic_map = inventory
+        .get("relic")
+        .and_then(Value::as_object)
+        .cloned()
+        .unwrap_or_default();
+    let index = next_slot_index(relic_map.keys(), "r_", 0);
+    relic_map.insert(
+        index.clone(),
+        json!({ "index": index, "id": granted_id, "count": count, "ts": now }),
+    );
+    if let Some(obj) = inventory.as_object_mut() {
+        obj.insert("relic".into(), Value::Object(relic_map));
+    }
+
+    // 分队效果里能直接落 current 的三类：set_dice / level_limitation_up / immediate_reward。
+    // recruit_cost、upgrade_cost、battle_extra_reward 等属对局内 buff 注册表（切片 173+）。
+    let mut property = player.get("property").cloned().unwrap_or_else(|| json!({}));
+    let mut module = state
+        .get(&["rlv2", "current", "module"])
+        .unwrap_or_else(|| json!({}));
+    if let Some(buffs) = relic_buffs(pkg, &theme, &granted_id) {
+        for buff in buffs {
+            match buff.key.as_str() {
+                "set_dice" => {
+                    if let Some(id) = buff.text("id") {
+                        let mut dice = module
+                            .get("dice")
+                            .and_then(Value::as_object)
+                            .cloned()
+                            .unwrap_or_default();
+                        dice.insert("id".into(), json!(id));
+                        if !dice.contains_key("count") {
+                            dice.insert("count".into(), json!(1));
+                        }
+                        if let Some(obj) = module.as_object_mut() {
+                            obj.insert("dice".into(), Value::Object(dice));
+                        }
+                    }
+                }
+                "level_limitation_up" => {
+                    // 内容包 blackboard 键是 up（不是 delta）。
+                    let up = buff.num("up").unwrap_or(0.0) as i64;
+                    let cur = property
+                        .get("maxLevel")
+                        .and_then(Value::as_i64)
+                        .unwrap_or(10);
+                    if let Some(obj) = property.as_object_mut() {
+                        obj.insert("maxLevel".into(), json!(cur + up));
+                    }
+                }
+                "immediate_reward" => {
+                    let (Some(id), Some(amount)) = (buff.text("id"), buff.num("count")) else {
+                        continue;
+                    };
+                    if id.ends_with("_vision") {
+                        // 抗干扰指数（分队开局 vision=3，官方 1045/1651 抓包）。
+                        let max = vision_max(pkg, &theme);
+                        let value = vision_value(&module) + amount as i64;
+                        set_vision_value(&mut module, value, max);
+                    } else {
+                        apply_resource_gain(&mut property, &id, amount as i64);
+                    }
+                }
+                _ => {}
+            }
+        }
+    }
+    if let Some(obj) = player.as_object_mut() {
+        obj.insert("property".into(), property);
+        let rest: Vec<Value> = pending
+            .iter()
+            .enumerate()
+            .filter(|(i, _)| *i != event_index)
+            .map(|(_, e)| e.clone())
+            .collect();
+        obj.insert("pending".into(), Value::Array(rest));
+    }
+    state.set_value(&["rlv2", "current", "player"], player)?;
+    state.set_value(&["rlv2", "current", "inventory"], inventory)?;
+    state.set_value(&["rlv2", "current", "module"], module)?;
+    Ok(())
+}
+
+/// 选择深入调查开局探索工具（GAME_INIT_EXPLORE_TOOL）。
+///
+/// `select` 是 pending `initExploreTool.items` 的字典键；选项快照是权威来源，
+/// 选择时不重读内容包、不推进 eventSeq。无对局/无 pending/非法键均静默 no-op。
+pub fn choose_initial_explore_tool(
+    state: &mut PlayerState,
+    now: i64,
+    select: &str,
+) -> Result<bool, RuleError> {
+    let Some(mut current) = state.get(&["rlv2", "current"]) else {
+        return Ok(false);
+    };
+    let Some(mut player) = current.get("player").cloned() else {
+        return Ok(false);
+    };
+    let mut pending = player
+        .get("pending")
+        .and_then(Value::as_array)
+        .cloned()
+        .unwrap_or_default();
+    let Some(position) = pending.iter().position(|event| {
+        event.get("type").and_then(Value::as_str) == Some("GAME_INIT_EXPLORE_TOOL")
+    }) else {
+        return Ok(false);
+    };
+    let Some((item_id, count)) = pending[position]
+        .get("content")
+        .and_then(|content| content.get("initExploreTool"))
+        .and_then(|event| event.get("items"))
+        .and_then(Value::as_object)
+        .and_then(|items| items.get(select))
+        .and_then(|item| {
+            let id = item.get("id")?.as_str()?.to_string();
+            let count = item.get("count").and_then(Value::as_i64).unwrap_or(1);
+            Some((id, count))
+        })
+    else {
+        return Ok(false);
+    };
+    pending.remove(position);
+    player["pending"] = Value::Array(pending);
+    player["state"] = json!("WAIT_MOVE");
+    current["player"] = player.clone();
+    add_explore_tool(&mut current, &item_id, count, now);
+    state.set_value(&["rlv2", "current", "player"], player)?;
+    if let Some(inventory) = current.get("inventory").cloned() {
+        state.set_value(&["rlv2", "current", "inventory"], inventory)?;
+    }
+    Ok(true)
+}
+
+/// 放弃当前对局（切片 186 阶段 2）：写 current.record.brief + GAME_SETTLE pending。
+///
+/// 官方抓包（rlv2_giveUpGame_response262.json）：响应 delta 是 current.player（state=PENDING、
+/// pending 只剩一条 GAME_SETTLE）+ current.record={brief}；GAME_SETTLE.content =
+/// {success:0,result:{brief,record},detailStr,popReport:false}。放弃不直接清 current，
+/// 由随后的 /rlv2/gameSettle 消费这个 pending（阶段 1 的 game_settle 已实现）。
+/// 无对局（无 current.game）时保持旧语义 NoRun（不写档、shard 不写 WAL）。
+pub fn give_up_game(
+    state: &mut PlayerState,
+    pkg: &Package,
+    now: i64,
+) -> Result<GiveUpOutcome, RuleError> {
+    if current_theme(state).is_none() {
+        return Ok(GiveUpOutcome::NoRun);
+    }
+    let summary = crate::rlv2_settle::build_summary(state, pkg, now, 0)?;
+    let detail_str = crate::rlv2_settle::build_detail_str(
+        state,
+        &summary.theme,
+        &summary.brief,
+        &summary.record,
+    );
+    let event_index = next_event_index(state)?;
+    let event = json!({
+        "index": format!("e_{event_index}"),
+        "type": "GAME_SETTLE",
+        "content": {
+            "success": 0,
+            "result": { "brief": summary.brief.clone(), "record": summary.record },
+            "detailStr": detail_str,
+            "popReport": false,
+        }
+    });
+    state.set_value(&["rlv2", "current", "player", "pending"], json!([event]))?;
+    state.set_value(&["rlv2", "current", "player", "state"], json!("PENDING"))?;
+    state.set_value(
+        &["rlv2", "current", "record"],
+        json!({ "brief": summary.brief }),
+    )?;
+    Ok(GiveUpOutcome::Cleared)
+}
+
+/// `/rlv2/setPinned`：设置或取消全局置顶主题。
+///
+/// `id=null`/空串取消置顶并写 JSON null；非空 id 必须是内容包已登记主题。
+/// 该字段位于 `rlv2.pinned`，不依赖当前对局，也不修改 current/outer。
+pub fn set_pinned(
+    state: &mut PlayerState,
+    pkg: &Package,
+    id: Option<&str>,
+) -> Result<bool, RuleError> {
+    let target = match id {
+        None | Some("") => Value::Null,
+        Some(theme) => {
+            if pkg.record(RLV2_TABLE, RLV2_DETAILS, theme).is_none() {
+                return Err(RuleError::bad_request(format!("未知集成战略主题：{theme}")));
+            }
+            json!(theme)
+        }
+    };
+    let before = state.get(&["rlv2", "pinned"]).unwrap_or(Value::Null);
+    if before == target {
+        return Ok(false);
+    }
+    state.set_value(&["rlv2", "pinned"], target)?;
+    Ok(true)
+}

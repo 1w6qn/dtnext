@@ -1,6 +1,7 @@
 //! 集成战略 V2 场景选项结算与层推进。
 
 use super::*;
+use super::exploration::{generate_run_zone, node_position_is, refresh_cursor_fog};
 
 /// 内容包 RoguelikeGameChoiceType 的枚举值（schema enum__Torappu_RoguelikeGameChoiceType）。
 const CHOICE_LEAVE: i64 = 1;
@@ -383,7 +384,7 @@ pub(super) fn advance_after_node_leave(
         .unwrap_or(0);
     let next_zone = zone + 1;
     let map_seed = seed(now, theme, &format!("zone|{next_zone}|{seed_event_index}"));
-    let (generated, truth) = super::generate_run_zone(state, pkg, theme, next_zone, map_seed)?;
+    let (generated, truth) = generate_run_zone(state, pkg, theme, next_zone, map_seed)?;
     let mut map = current
         .get("map")
         .cloned()

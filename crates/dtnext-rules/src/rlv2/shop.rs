@@ -401,7 +401,7 @@ fn buy_shop_good(
         let item = json!({ "id": item_id, "type": "ITEM", "count": 1 });
         grant_reward_item(state, pkg, theme, detail, player, current, &item, now)?;
     }
-    crate::rlv2_settle::run_counter_add(state, &["shopBuy"], 1);
+    super::common::run_counter_add(state, &["shopBuy"], 1);
     Ok(true)
 }
 
@@ -450,7 +450,7 @@ fn recycle_shop_good(
     if let Some(recycle_count) = shop.get("recycleCount").and_then(Value::as_i64) {
         shop["recycleCount"] = json!((recycle_count - 1).max(0));
     }
-    crate::rlv2_settle::run_counter_add(state, &["shopSell"], 1);
+    super::common::run_counter_add(state, &["shopSell"], 1);
     true
 }
 
@@ -795,7 +795,7 @@ pub fn refresh_shop(state: &mut PlayerState, pkg: &Package, now: i64) -> Result<
                 state.set_value(&["rlv2", "current", "module"], module)?;
             }
         }
-        crate::rlv2_settle::run_counter_add(state, &["shopRefresh"], 1);
+        super::common::run_counter_add(state, &["shopRefresh"], 1);
         return Ok(true);
     }
 
@@ -830,7 +830,7 @@ pub fn refresh_shop(state: &mut PlayerState, pkg: &Package, now: i64) -> Result<
             state.set_value(&["rlv2", "current", "inventory"], inventory)?;
         }
     }
-    crate::rlv2_settle::run_counter_add(state, &["shopRefresh"], 1);
+    super::common::run_counter_add(state, &["shopRefresh"], 1);
     Ok(true)
 }
 

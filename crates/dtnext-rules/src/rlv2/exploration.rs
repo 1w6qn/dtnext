@@ -1,0 +1,1147 @@
+use super::*;
+
+/// 进入第 1 层（/rlv2/finishEvent，切片 175）。
+///
+/// 状态机（tmp/rlv2/zone1-captures.md §5）：
+/// - 无 current.game → 400「当前没有进行中的集成战略对局」；
+/// - state 已不是 INIT（已进层）→ 400（官方没有重复调用抓包，本仓选择拒绝，见 tmp/s177/NOTES.md）；
+/// - pending 队首为 GAME_INIT_MODE_RELIC（HARD/CHALLENGE 提前调用）→ 只弹出该条，state 保持 INIT，
+///   不生成地图、不改 cursor/trace；
+/// - 其余：清空 pending，cursor={zone:1,position:null}，trace=[]，写 map.zones；
+///   rogue_1/2 → WAIT_MOVE；rogue_3 → PENDING + PREDICT {predict:{}}。
+///
+/// 地图 seed 由 (now, theme, modeGrade) 的 FNV-1a 派生：实时与 WAL 重放（record.ts 作 now）复算一致。
+pub fn finish_event(state: &mut PlayerState, pkg: &Package, now: i64) -> Result<(), RuleError> {
+    let Some(theme) = current_theme(state) else {
+        return Err(RuleError::bad_request("当前没有进行中的集成战略对局"));
+    };
+    let Some(mut player) = state.get(&["rlv2", "current", "player"]) else {
+        return Err(RuleError::bad_request("当前没有进行中的集成战略对局"));
+    };
+    if player.get("state").and_then(Value::as_str) != Some("INIT") {
+        return Err(RuleError::bad_request("集成战略对局已进入地图"));
+    }
+    let pending: Vec<Value> = player
+        .get("pending")
+        .and_then(Value::as_array)
+        .cloned()
+        .unwrap_or_default();
+    let mode_relic = pending
+        .first()
+        .and_then(|event| event.get("type"))
+        .and_then(Value::as_str)
+        == Some("GAME_INIT_MODE_RELIC");
+    if mode_relic {
+        let rest = pending.into_iter().skip(1).collect::<Vec<_>>();
+        player["pending"] = Value::Array(rest);
+        state.set_value(&["rlv2", "current", "player"], player)?;
+        return Ok(());
+    }
+    let consumed = pending.len() as i64;
+    let event_seq = crate::ext::ext_get_i64(state, &["rlv2", "eventSeq"]).unwrap_or(consumed);
+    let mode_grade = state
+        .get(&["rlv2", "current", "game", "modeGrade"])
+        .and_then(|value| value.as_i64())
+        .unwrap_or(0);
+    let map_seed = seed(now, theme.as_str(), &mode_grade.to_string());
+    let (generated, truth) = generate_run_zone(state, pkg, &theme, 1, map_seed)?;
+    let mut map = state
+        .get(&["rlv2", "current", "map"])
+        .unwrap_or_else(|| json!({ "zones": {} }));
+    if map.get("zones").and_then(Value::as_object).is_none() {
+        map["zones"] = json!({});
+    }
+    merge_generated_zones(&mut map, &generated);
+    // 迷雾主题：难度 >=12 进层先 -1，再按新 vision 揭示入口列（官方 1671 grade15→vision2 仅 x0）。
+    let mut module = state
+        .get(&["rlv2", "current", "module"])
+        .unwrap_or_else(|| json!({}));
+    if truth.is_some() {
+        apply_zone_vision_penalty(state, pkg, theme.as_str(), 1, &mut module);
+        crate::ext::ext_set(
+            state,
+            &["rlv2", "truth", "1"],
+            truth.clone().unwrap_or(Value::Null),
+        )?;
+        reveal_entry_layer(state, "1", &mut map, vision_value(&module))?;
+    }
+    let (next_state, next_pending, next_seq) = if theme == "rogue_3" {
+        (
+            "PENDING",
+            vec![json!({
+                "index": format!("e_{event_seq}"),
+                "type": "PREDICT",
+                "content": { "predict": {} }
+            })],
+            event_seq + 1,
+        )
+    } else {
+        ("WAIT_MOVE", Vec::new(), event_seq)
+    };
+    player["state"] = json!(next_state);
+    player["cursor"] = json!({ "zone": 1, "position": null });
+    player["trace"] = json!([]);
+    player["pending"] = Value::Array(next_pending);
+    state.set_value(&["rlv2", "current", "player"], player)?;
+    state.set_value(&["rlv2", "current", "map"], map)?;
+    state.set_value(&["rlv2", "current", "module"], module)?;
+    set_event_seq(state, next_seq)?;
+    Ok(())
+}
+
+/// 确认预测（/rlv2/confirmPredict，切片 176）。
+///
+/// 官方 15 份抓包：请求恒空体，响应只有 `playerDataDelta`，`modified.rlv2.current` 只含
+/// `player`/`record`/`map`；状态从 `PENDING` + `pending=[PREDICT]` 变为 `WAIT_MOVE` + `pending=[]`，
+/// 其余 player 字段不变。本实现只写 `current.player`（record/map 与进层时相同，属上下文节）。
+pub fn confirm_predict(state: &mut PlayerState) -> Result<(), RuleError> {
+    let Some(mut player) = state.get(&["rlv2", "current", "player"]) else {
+        return Err(RuleError::bad_request("当前没有进行中的集成战略对局"));
+    };
+    // 真实档无对局时 current.player.state == "NONE"（其余 player 字段是默认值），
+    // 因此「有没有对局」只能看 state，不能只看 current.player 是否存在。
+    let idle = matches!(
+        player.get("state").and_then(Value::as_str),
+        None | Some("") | Some("NONE")
+    );
+    if idle {
+        return Err(RuleError::bad_request("当前没有进行中的集成战略对局"));
+    }
+    let mut pending = player
+        .get("pending")
+        .and_then(Value::as_array)
+        .cloned()
+        .unwrap_or_default();
+    let Some(pos) = pending
+        .iter()
+        .position(|event| event.get("type").and_then(Value::as_str) == Some("PREDICT"))
+    else {
+        return Err(RuleError::bad_request("当前没有待确认的预测"));
+    };
+    pending.remove(pos);
+    player["pending"] = Value::Array(pending);
+    player["state"] = json!("WAIT_MOVE");
+    state.set_value(&["rlv2", "current", "player"], player)?;
+    Ok(())
+}
+
+/// `/rlv2/readEndingChange`：确认玩家已看过结局变化提示。
+///
+/// 官方抓包（2025-01-20T09-51-25-506Z）请求为空，响应只写 current.player：
+/// `chgEnding=true → false`、`state=WAIT_MOVE`，pending/cursor/trace 均不变。
+pub fn read_ending_change(state: &mut PlayerState) -> Result<bool, RuleError> {
+    let Some(mut player) = state.get(&["rlv2", "current", "player"]) else {
+        return Err(RuleError::bad_request("当前没有进行中的集成战略对局"));
+    };
+    let idle = matches!(
+        player.get("state").and_then(Value::as_str),
+        None | Some("") | Some("NONE")
+    );
+    if idle {
+        return Err(RuleError::bad_request("当前没有进行中的集成战略对局"));
+    }
+    let mut changed = false;
+    if player.get("chgEnding") != Some(&json!(false)) {
+        player["chgEnding"] = json!(false);
+        changed = true;
+    }
+    if player.get("state").and_then(Value::as_str) != Some("WAIT_MOVE") {
+        player["state"] = json!("WAIT_MOVE");
+        changed = true;
+    }
+    if changed {
+        state.set_value(&["rlv2", "current", "player"], player)?;
+    }
+    Ok(changed)
+}
+
+/// `/rlv2/confirmZoneReward`：消费区域奖励展示通知。
+///
+/// 官方抓包里 `zoneReward` 是在物品已经入包后的纯展示队列；确认接口不发奖、
+/// 不动 inventory/outer，只删除 `player.zoneReward[itemType]` 并把 state 回
+/// `WAIT_MOVE`。响应通过 `deleted` 路径让客户端真正移除旧键。
+pub fn confirm_zone_reward(state: &mut PlayerState, item_type: &str) -> Result<bool, RuleError> {
+    if item_type.is_empty() {
+        return Err(RuleError::bad_request("区域奖励类型不能为空"));
+    }
+    if current_theme(state).is_none() {
+        return Err(RuleError::bad_request("当前没有进行中的集成战略对局"));
+    }
+    let Some(player) = state.get(&["rlv2", "current", "player"]) else {
+        return Err(RuleError::bad_request("当前没有进行中的集成战略对局"));
+    };
+    let idle = matches!(
+        player.get("state").and_then(Value::as_str),
+        None | Some("") | Some("NONE")
+    );
+    if idle {
+        return Err(RuleError::bad_request("当前没有进行中的集成战略对局"));
+    }
+
+    let mut changed = false;
+    if player.get("state").and_then(Value::as_str) != Some("WAIT_MOVE") {
+        changed |= state.set_value(&["rlv2", "current", "player", "state"], json!("WAIT_MOVE"))?;
+    }
+    let reward_path = ["rlv2", "current", "player", "zoneReward", item_type];
+    if state.contains(&reward_path) {
+        changed |= state.remove_value_with_delta(&reward_path)?;
+    }
+    Ok(changed)
+}
+
+/// 内容包 `rollNodeData.groups` 的节点类型名 → 客户端位标志。
+fn roll_node_type(name: &str) -> Option<i64> {
+    Some(match name {
+        "BATTLE_NORMAL" => 1,
+        "BATTLE_ELITE" => 2,
+        "BATTLE_BOSS" => 4,
+        "SHOP" => 8,
+        "REST" => 16,
+        "INCIDENT" => 32,
+        "TREASURE" => 64,
+        "ENTERTAINMENT" => 128,
+        "UNKNOWN" => 256,
+        "WISH" => 512,
+        "SACRIFICE" => 1_024,
+        "EXPEDITION" => 2_048,
+        "BATTLE_SHOP" => 4_096,
+        "PORTAL" => 8_192,
+        "MISSION" => 16_384,
+        "STORY" => 32_768,
+        "STORY_HIDDEN" => 65_536,
+        "ALCHEMY" => 131_072,
+        "DUEL" => 262_144,
+        "STASHED_RECRUIT" => 524_288,
+        "SPECIAL_ZONE" => 1_048_576,
+        "SCRAP_SHOP" => 2_097_152,
+        "DOOR" => 4_194_304,
+        "FINAL" => 8_388_608,
+        "EVACUATE" => 16_777_216,
+        "EMPLOY" => 33_554_432,
+        "LIGHT" => 67_108_864,
+        "BATTLE_SAVAGE" => 134_217_728,
+        "EMPTY" => 268_435_456,
+        _ => return None,
+    })
+}
+
+/// 从当前 zone 的内容包刷新组中选一个与旧类型不同的可生成节点。
+fn pick_roll_node_type(
+    detail: &Record<'_>,
+    zone_id: &str,
+    current_type: i64,
+    rng: &mut SeededRng,
+) -> Option<i64> {
+    let groups = detail
+        .table("rollNodeData")?
+        .table(zone_id)?
+        .table("groups")?;
+    // rogue_4 PRTS：险路恶敌/去伪存真不可刷新生成；兴致盎然/命运所指也不会因刷新生成。
+    let blocked = [4, 128, 32_768, 65_536, 131_072];
+    let names = [
+        "BATTLE_NORMAL",
+        "BATTLE_ELITE",
+        "BATTLE_BOSS",
+        "SHOP",
+        "REST",
+        "INCIDENT",
+        "TREASURE",
+        "ENTERTAINMENT",
+        "UNKNOWN",
+        "WISH",
+        "SACRIFICE",
+        "EXPEDITION",
+        "BATTLE_SHOP",
+        "PORTAL",
+        "MISSION",
+        "STORY",
+        "STORY_HIDDEN",
+        "ALCHEMY",
+        "DUEL",
+        "STASHED_RECRUIT",
+        "SPECIAL_ZONE",
+        "SCRAP_SHOP",
+        "DOOR",
+        "FINAL",
+        "EVACUATE",
+        "EMPLOY",
+        "LIGHT",
+        "BATTLE_SAVAGE",
+        "EMPTY",
+    ];
+    let mut candidates = Vec::new();
+    for name in names {
+        let Some(ty) = roll_node_type(name) else {
+            continue;
+        };
+        if ty == current_type || blocked.contains(&ty) || groups.table(name).is_none() {
+            continue;
+        }
+        candidates.push(ty);
+    }
+    if candidates.is_empty() && current_type != 1 {
+        candidates.push(1);
+    }
+    if candidates.is_empty() {
+        return None;
+    }
+    Some(candidates[rng_below(rng, candidates.len())])
+}
+
+/// 重掷后的战斗关卡：内容包 Stages 顺序是唯一池来源。
+fn reroll_stage(detail: &Record<'_>, zone: i64, ty: i64, rng: &mut SeededRng) -> Option<String> {
+    let prefix = match ty {
+        1 => format!("ro4_n_{zone}_"),
+        2 => format!("ro4_e_{zone}_"),
+        _ => return None,
+    };
+    let mut pool = Vec::new();
+    let stages = detail.list("Stages")?;
+    for i in 0..stages.len() {
+        let Some(stage) = stages.table(i).and_then(|row| row.str("Key")) else {
+            continue;
+        };
+        if stage.starts_with(&prefix) {
+            pool.push(stage.to_string());
+        }
+    }
+    if pool.is_empty() {
+        None
+    } else {
+        Some(pool[rng_below(rng, pool.len())].clone())
+    }
+}
+
+/// `/rlv2/rerollNode`：rogue_4「变化」节点的保守完整语义。
+///
+/// 官方存档确认刷新字段为 `{usedCount,count,cost}`；内容包 `rollNodeData` 给出
+/// 当前 zone 的可生成类型，`GameConst.refreshNodeItemId` 给出消耗。当前只开放
+/// rogue_4 标准地图 zone：严格校验后扣构想、`usedCount+1`、换型并重选战斗 stage。
+/// 没有官方 reroll 响应抓包，权重/buff 与其它主题仍标 WEAK。
+pub fn reroll_node(
+    state: &mut PlayerState,
+    pkg: &Package,
+    now: i64,
+    node_index: &str,
+) -> Result<bool, RuleError> {
+    let Some(theme) = current_theme(state) else {
+        return Err(RuleError::bad_request("当前没有进行中的集成战略对局"));
+    };
+    if theme != "rogue_4" || node_index.is_empty() {
+        return Ok(false);
+    }
+    let Some(detail) = pkg.record(RLV2_TABLE, RLV2_DETAILS, &theme) else {
+        return Ok(false);
+    };
+    let Some(current) = state.get(&["rlv2", "current"]) else {
+        return Ok(false);
+    };
+    let Some(player) = current.get("player") else {
+        return Ok(false);
+    };
+    if player.get("state").and_then(Value::as_str) != Some("WAIT_MOVE")
+        || player
+            .get("pending")
+            .and_then(Value::as_array)
+            .is_some_and(|pending| !pending.is_empty())
+    {
+        return Ok(false);
+    }
+    let Some(zone) = player.pointer("/cursor/zone").and_then(Value::as_i64) else {
+        return Ok(false);
+    };
+    let Some(zones) = current.pointer("/map/zones").and_then(Value::as_object) else {
+        return Ok(false);
+    };
+    let Some((zone_key, map_zone)) = zones.iter().find(|(key, value)| {
+        key.as_str() == zone.to_string() || value.get("index").and_then(Value::as_i64) == Some(zone)
+    }) else {
+        return Ok(false);
+    };
+    let Some(zone_id) = map_zone.get("id").and_then(Value::as_str) else {
+        return Ok(false);
+    };
+    let Some(mut node) = map_zone.pointer(&format!("/nodes/{node_index}")).cloned() else {
+        return Ok(false);
+    };
+    let Some(current_type) = node.get("type").and_then(Value::as_i64) else {
+        return Ok(false);
+    };
+    if matches!(current_type, 4 | 131_072) {
+        return Ok(false);
+    }
+    let Some(refresh) = node.get("refresh").and_then(Value::as_object) else {
+        return Ok(false);
+    };
+    let used_count = refresh
+        .get("usedCount")
+        .and_then(Value::as_i64)
+        .unwrap_or(0)
+        .max(0);
+    let raw_count = refresh.get("count").and_then(Value::as_i64).unwrap_or(1);
+    // 参考实现地图曾用 99 作为生成器占位；官方 rogue_4 基础次数为 1。
+    let max_count = if raw_count >= 90 { 1 } else { raw_count.max(0) };
+    if used_count >= max_count {
+        return Ok(false);
+    }
+    let cost = refresh
+        .get("cost")
+        .and_then(Value::as_i64)
+        .unwrap_or(0)
+        .max(0);
+    let cost_item_id = detail
+        .table("GameConst")
+        .and_then(|consts| consts.str("refreshNodeItemId"))
+        .unwrap_or_default()
+        .to_string();
+    if cost > 0 && cost_item_id.is_empty() {
+        return Ok(false);
+    }
+
+    // 先规划成本；任一资源不足都在写状态前失败。
+    let mut fragment_slots = Vec::new();
+    let mut consumable_debit = 0i64;
+    if cost > 0 {
+        let fragments = current
+            .pointer("/module/fragment/fragments")
+            .and_then(Value::as_object);
+        let mut slots: Vec<String> = fragments
+            .map(|map| {
+                map.iter()
+                    .filter(|(_, row)| {
+                        row.get("id").and_then(Value::as_str) == Some(cost_item_id.as_str())
+                            && row.get("used").and_then(Value::as_bool) != Some(true)
+                    })
+                    .map(|(slot, _)| slot.clone())
+                    .collect()
+            })
+            .unwrap_or_default();
+        slots.sort();
+        fragment_slots.extend(slots.into_iter().take(cost as usize));
+        let remain = cost.saturating_sub(fragment_slots.len() as i64);
+        if remain > 0 {
+            let have = current
+                .pointer(&format!("/inventory/consumable/{cost_item_id}"))
+                .and_then(Value::as_i64)
+                .unwrap_or(0);
+            if have < remain {
+                return Ok(false);
+            }
+            consumable_debit = remain;
+        }
+    }
+
+    let mut rng = SeededRng::new(seed(
+        now,
+        &theme,
+        &format!("reroll-node|{zone_id}|{node_index}|{used_count}"),
+    ));
+    let Some(mut next_type) = pick_roll_node_type(&detail, zone_id, current_type, &mut rng) else {
+        return Ok(false);
+    };
+    let mut next_stage = reroll_stage(&detail, zone, next_type, &mut rng);
+    if matches!(next_type, 1 | 2) && next_stage.is_none() && current_type != 1 {
+        next_type = 1;
+        next_stage = reroll_stage(&detail, zone, next_type, &mut rng);
+    }
+    if matches!(next_type, 1 | 2) && next_stage.is_none() {
+        return Ok(false);
+    }
+    if let Some(object) = node.as_object_mut() {
+        object.insert("type".into(), json!(next_type));
+        if let Some(stage) = next_stage {
+            object.insert("stage".into(), json!(stage));
+        } else {
+            object.remove("stage");
+        }
+        let refresh = object
+            .entry("refresh".to_string())
+            .or_insert_with(|| json!({}));
+        if let Some(refresh) = refresh.as_object_mut() {
+            refresh.insert("usedCount".into(), json!(used_count + 1));
+        }
+    }
+
+    state.set_value(
+        &[
+            "rlv2", "current", "map", "zones", zone_key, "nodes", node_index,
+        ],
+        node,
+    )?;
+    for slot in &fragment_slots {
+        state.set_value(
+            &[
+                "rlv2",
+                "current",
+                "module",
+                "fragment",
+                "fragments",
+                slot,
+                "used",
+            ],
+            json!(true),
+        )?;
+    }
+    if consumable_debit > 0 {
+        let path = [
+            "rlv2",
+            "current",
+            "inventory",
+            "consumable",
+            cost_item_id.as_str(),
+        ];
+        let have = state.get_i64(&path).unwrap_or(0);
+        state.set_i64(&path, (have - consumable_debit).max(0))?;
+    }
+    Ok(true)
+}
+
+// ---------------------------------------------------------------------------
+
+/// 普通移动（/rlv2/moveTo，切片 181）。
+///
+/// 官方口径（docs/research/rlv2-move-scene.md §1）：
+/// - 只有 WAIT_MOVE 且 pending 为空时客户端才发；响应是标准 delta，只写
+///   `rlv2.current.player` 与 `rlv2.current.map`；
+/// - 同层推进：to 必须在当前节点 next 内；key=true 的竖边要扣
+///   gameConst.UnlockRouteItemId × UnlockRouteItemCount（不足拒绝）；新层入口
+///   （cursor.position=null）只能选该层最小 x 列（抓包主题为 x=0）；
+/// - 落点节点补 fts（首次）与 visibility=0，cursor=to、trace 追加、state=PENDING，
+///   事件序号用服务端私有的全局计数器（ext rlv2.eventSeq，WAL 重放一致）；
+/// - 战斗节点不能走 moveTo（客户端会走 /rlv2/moveAndBattleStart），这里显式 400；
+/// - 落点事件只有两种形状：BATTLE_SHOP（商店）与 SCENE（其余事件）。
+///
+/// 确定性：场景/商店的随机全部由 (now, theme, type, event_index) 派生，WAL 重放用
+/// record.ts 作 now 复算一致；pending 全文随状态落盘，不依赖重放时的内容包顺序。
+pub fn move_to(
+    state: &mut PlayerState,
+    pkg: &Package,
+    now: i64,
+    to: &Value,
+) -> Result<(), RuleError> {
+    let Some(theme) = current_theme(state) else {
+        return Err(RuleError::bad_request("当前没有进行中的集成战略对局"));
+    };
+    let pool_config = active_pool_config(state, &theme)?;
+    let Some(mut current) = state.get(&["rlv2", "current"]) else {
+        return Err(RuleError::bad_request("当前没有进行中的集成战略对局"));
+    };
+    {
+        let Some(player) = current.get("player") else {
+            return Err(RuleError::bad_request("当前没有进行中的集成战略对局"));
+        };
+        if player.get("state").and_then(Value::as_str) != Some("WAIT_MOVE") {
+            return Err(RuleError::bad_request("当前不处于可移动状态"));
+        }
+        let busy = player
+            .get("pending")
+            .and_then(Value::as_array)
+            .map(|pending| !pending.is_empty())
+            .unwrap_or(false);
+        if busy {
+            return Err(RuleError::bad_request("当前还有未处理的事件"));
+        }
+    }
+    let (zone, from) = {
+        let Some(cursor) = current
+            .get("player")
+            .and_then(|player| player.get("cursor"))
+        else {
+            return Err(RuleError::bad_request("当前不在地图层"));
+        };
+        let zone = cursor.get("zone").and_then(Value::as_i64).unwrap_or(0);
+        if zone <= 0 {
+            return Err(RuleError::bad_request("当前不在地图层"));
+        }
+        (zone, cursor.get("position").cloned().unwrap_or(Value::Null))
+    };
+    let (Some(x), Some(y)) = (
+        to.get("x").and_then(Value::as_i64),
+        to.get("y").and_then(Value::as_i64),
+    ) else {
+        return Err(RuleError::bad_request("目标坐标不完整"));
+    };
+    let Some(detail) = pkg.record(RLV2_TABLE, RLV2_DETAILS, &theme) else {
+        return Err(RuleError::bad_request(format!("未知集成战略主题：{theme}")));
+    };
+    let zone_key = zone.to_string();
+    let nodes = current
+        .get("map")
+        .and_then(|map| map.get("zones"))
+        .and_then(|zones| zones.get(&zone_key))
+        .and_then(|zone| zone.get("nodes"))
+        .and_then(Value::as_object)
+        .ok_or_else(|| RuleError::bad_request("当前层地图不存在"))?;
+    // 新层入口列：题目生成的层起点列（抓包主题恒为 x=0；rogue_6 固定模板起点在非 0 列）。
+    let entry_x = nodes
+        .iter()
+        .filter_map(|(_, node)| {
+            node.get("pos")
+                .and_then(|pos| pos.get("x"))
+                .and_then(Value::as_i64)
+        })
+        .min()
+        .unwrap_or(0);
+    let node_index = nodes
+        .iter()
+        .find(|(_, node)| node_position_is(node, x, y))
+        .map(|(index, _)| index.clone())
+        .ok_or_else(|| RuleError::bad_request("目标节点不存在"))?;
+    let target = nodes
+        .get(&node_index)
+        .cloned()
+        .ok_or_else(|| RuleError::bad_request("目标节点不存在"))?;
+    // 迷雾节点以服务端私有 shadow 的真实类型判定（公开 type=256 无信息量）。
+    let truth = truth_node(state, &zone_key, &node_index);
+    let public_type = target.get("type").and_then(Value::as_i64).unwrap_or(0);
+    let node_type = truth.as_ref().map(|(ty, _)| *ty).unwrap_or(public_type);
+    let hidden_battle = target.get("visibility").and_then(Value::as_i64) == Some(HIDE_BATTLE);
+    if node_type & 0b111 != 0 || public_type & 0b111 != 0 || hidden_battle {
+        return Err(RuleError::bad_request(
+            "目标节点需要开战，请使用 /rlv2/moveAndBattleStart",
+        ));
+    }
+    // 同层邻接（position=null 是新层入口：只允许入口列）。
+    let key_edge = check_reachable(nodes, &from, x, y, entry_x)?;
+    // 锁路扣费（rogue_3 的钥匙是抗干扰指数本身，官方 1703）。
+    let key_spend = if key_edge {
+        spend_route_key(pkg, &theme, &detail, &mut current)?
+    } else {
+        None
+    };
+    // 落点事件（BATTLE_SHOP / SCENE）。银行档位从 outer[theme].bank.reward 读。
+    let event_index = next_event_index(state)?;
+    let reward_keys = state
+        .get(&["rlv2", "outer", &theme, "bank", "reward"])
+        .and_then(|value| {
+            value
+                .as_object()
+                .map(|rewards| rewards.keys().cloned().collect::<Vec<_>>())
+        })
+        .unwrap_or_default();
+    let event = if node_type == EV_BATTLE_SHOP || node_type == EV_SHOP {
+        let shop = build_shop_content(
+            &detail,
+            &theme,
+            zone,
+            &target,
+            &reward_keys,
+            now,
+            event_index,
+            0,
+            pool_config.as_ref(),
+        );
+        json!({
+            "index": format!("e_{event_index}"),
+            "type": "BATTLE_SHOP",
+            "content": { "battleShop": shop },
+        })
+    } else {
+        let scene = build_scene_content(
+            &detail,
+            &theme,
+            node_type,
+            now,
+            event_index,
+            pool_config.as_ref(),
+        )?;
+        json!({
+            "index": format!("e_{event_index}"),
+            "type": "SCENE",
+            "content": { "scene": scene },
+        })
+    };
+    {
+        let Some(player) = current.get_mut("player") else {
+            return Err(RuleError::bad_request("当前没有进行中的集成战略对局"));
+        };
+        let mut trace = player
+            .get("trace")
+            .and_then(Value::as_array)
+            .cloned()
+            .unwrap_or_default();
+        let to = json!({ "x": x, "y": y });
+        trace.push(json!({ "zone": zone, "position": to }));
+        player["state"] = json!("PENDING");
+        player["cursor"] = json!({ "zone": zone, "position": to });
+        player["trace"] = Value::Array(trace);
+        player["pending"] = json!([event]);
+    }
+    {
+        let node = current
+            .get_mut("map")
+            .and_then(|map| map.get_mut("zones"))
+            .and_then(|zones| zones.get_mut(&zone_key))
+            .and_then(|zone| zone.get_mut("nodes"))
+            .and_then(|nodes| nodes.get_mut(node_index.as_str()))
+            .ok_or_else(|| RuleError::bad_request("目标节点不存在"))?;
+        if node.get("fts").is_none() {
+            node["fts"] = json!(now);
+        }
+        // 只有带迷雾的主题（节点本来就序列化 visibility）才在落点揭示为可见；
+        // rogue_1/2/4/5 的节点没有 visibility 字段，官方存档里也不会因移动新增。
+        if node.get("visibility").is_some() {
+            node["visibility"] = json!(0);
+            node["type"] = json!(node_type);
+        }
+    }
+    // moveTo 只额外揭示目标列（官方 1719/1725），不点亮下一列。
+    {
+        let mut map = current
+            .get("map")
+            .cloned()
+            .ok_or_else(|| RuleError::bad_request("当前没有地图"))?;
+        recompute_fog(state, &zone_key, &mut map, &[x])?;
+        current["map"] = map;
+    }
+    // 官方 delta 只带被改动的 current 分区（player/map，锁路时再加 inventory），
+    // 逐个路径写回；整块写 current 会让 delta 带出全部 8 个分区。
+    let player = current
+        .get("player")
+        .cloned()
+        .ok_or_else(|| RuleError::bad_request("当前没有进行中的集成战略对局"))?;
+    state.set_value(&["rlv2", "current", "player"], player)?;
+    let map = current
+        .get("map")
+        .cloned()
+        .ok_or_else(|| RuleError::bad_request("当前没有地图"))?;
+    state.set_value(&["rlv2", "current", "map"], map)?;
+    if let Some(spend) = &key_spend {
+        match spend {
+            RouteKeySpend::Vision => {
+                if let Some(module) = current.get("module").cloned() {
+                    state.set_value(&["rlv2", "current", "module"], module)?;
+                }
+            }
+            RouteKeySpend::Consumable => {
+                if let Some(inventory) = current.get("inventory").cloned() {
+                    state.set_value(&["rlv2", "current", "inventory"], inventory)?;
+                }
+            }
+        }
+    }
+    Ok(())
+}
+
+/// 节点 pos 是否等于 (x,y)。
+pub(super) fn node_position_is(node: &Value, x: i64, y: i64) -> bool {
+    node.get("pos")
+        .and_then(|pos| pos.get("x"))
+        .and_then(Value::as_i64)
+        == Some(x)
+        && node
+            .get("pos")
+            .and_then(|pos| pos.get("y"))
+            .and_then(Value::as_i64)
+            == Some(y)
+}
+
+/// 校验 to 是否从 from 可达；返回该边是否 key 边（新层入口只允许入口列）。
+pub(super) fn check_reachable(
+    nodes: &Map<String, Value>,
+    from: &Value,
+    x: i64,
+    y: i64,
+    entry_x: i64,
+) -> Result<bool, RuleError> {
+    match from {
+        Value::Object(position) => {
+            let (Some(cx), Some(cy)) = (
+                position.get("x").and_then(Value::as_i64),
+                position.get("y").and_then(Value::as_i64),
+            ) else {
+                return Err(RuleError::bad_request("当前位置无效"));
+            };
+            if cx == x && cy == y {
+                return Err(RuleError::bad_request("已经在该节点"));
+            }
+            let current_node = nodes
+                .values()
+                .find(|node| node_position_is(node, cx, cy))
+                .ok_or_else(|| RuleError::bad_request("当前节点不存在"))?;
+            let next = current_node
+                .get("next")
+                .and_then(Value::as_array)
+                .cloned()
+                .unwrap_or_default();
+            for edge in &next {
+                if edge.get("x").and_then(Value::as_i64) == Some(x)
+                    && edge.get("y").and_then(Value::as_i64) == Some(y)
+                {
+                    return Ok(edge.get("key").and_then(Value::as_bool).unwrap_or(false));
+                }
+            }
+            Err(RuleError::bad_request("目标节点不可达"))
+        }
+        _ => {
+            if x != entry_x {
+                return Err(RuleError::bad_request("新层入口只能选择第一列节点"));
+            }
+            Ok(false)
+        }
+    }
+}
+
+/// 清空本局迷雾真相（createGame / giveUp 时调用；新局重新生成）。
+pub(super) fn clear_rlv2_truth(state: &mut PlayerState) -> Result<(), RuleError> {
+    crate::ext::ext_remove(state, &["rlv2", "truth"])?;
+    Ok(())
+}
+
+// ---------------------------------------------------------------------------
+// 迷雾（rogue_3）shadow / vision 公共设施（切片 183）
+// ---------------------------------------------------------------------------
+
+/// 本仓 RoguelikeEventType::UNKNOWN（迷雾节点的公开 type）。
+const EV_UNKNOWN: i64 = 256;
+/// 迷雾 visibility：HIDE_BATTLE。
+pub(super) const HIDE_BATTLE: i64 = 2;
+/// 迷雾 visibility：HIDE_INVISIBLE。
+const HIDE_INVISIBLE: i64 = 1;
+
+/// dnExt 真相分区：dnExt.rlv2.truth.<zone_key> = {"nodes":{<index>:{type[,stage]}}}。
+fn truth_zone(state: &mut PlayerState, zone_key: &str) -> Option<Value> {
+    crate::ext::ext_get(state, &["rlv2", "truth", zone_key])
+}
+
+pub(super) fn generate_run_zone(
+    state: &mut PlayerState,
+    pkg: &Package,
+    theme: &str,
+    zone: i64,
+    seed: u64,
+) -> Result<(Value, Option<Value>), RuleError> {
+    let config = crate::ext::ext_get(state, &["rlv2", "run", "mapConfigV1"])
+        .as_ref()
+        .map(|snapshot| crate::rlv2_map::RunMapConfig::from_snapshot(theme, snapshot))
+        .transpose()?;
+    let pool_config = crate::ext::ext_get(state, &["rlv2", "run", "poolConfigV1"])
+        .as_ref()
+        .map(|snapshot| RunPoolConfig::from_snapshot(theme, snapshot))
+        .transpose()?;
+    let (mut generated, mut truth) =
+        crate::rlv2_map::generate_zone(pkg, theme, zone, seed, config.as_ref())?;
+    if let Some(pool_config) = pool_config.as_ref() {
+        if let Some(detail) = pkg.record(RLV2_TABLE, RLV2_DETAILS, theme) {
+            crate::rlv2_map::apply_stage_pool_config(
+                &mut generated,
+                truth.as_mut(),
+                &detail,
+                theme,
+                zone,
+                seed,
+                pool_config,
+            );
+        }
+    }
+    Ok((generated, truth))
+}
+
+/// 读一个节点的 shadow 真实 type/stage（旧存档无 truth 返回 None）。
+pub(super) fn truth_node(
+    state: &mut PlayerState,
+    zone_key: &str,
+    node_index: &str,
+) -> Option<(i64, Option<String>)> {
+    let zone = truth_zone(state, zone_key)?;
+    let node = zone.get("nodes")?.get(node_index)?;
+    let ty = node.get("type").and_then(Value::as_i64)?;
+    let stage = node
+        .get("stage")
+        .and_then(Value::as_str)
+        .map(str::to_string);
+    Some((ty, stage))
+}
+
+/// module.vision.value（module 是 current.module；非 rogue_3 / 旧档缺省 0）。
+pub(super) fn vision_value(module: &Value) -> i64 {
+    module
+        .get("vision")
+        .and_then(|vision| vision.get("value"))
+        .and_then(Value::as_i64)
+        .unwrap_or(0)
+}
+
+/// current.module.vision.value。
+fn current_vision(current: &Value) -> i64 {
+    current.get("module").map(vision_value).unwrap_or(0)
+}
+
+/// 内容包 modules.<theme>.vision.moduleConsts.MaxVision。
+pub(super) fn vision_max(pkg: &Package, theme: &str) -> Option<i64> {
+    let module = pkg.record(RLV2_TABLE, RLV2_MODULES, theme)?;
+    let vision = module.table("Vision")?;
+    vision.table("ModuleConsts")?.i64("MaxVision")
+}
+
+/// 写 module.vision：夹在 [0, max]、isMax=到达上限（官方 chaos.ts:411-416 同口径；
+/// WEAK：rogue_3_relic_res_12 的 vision_limitation_up 解除上限未实现）。
+pub(super) fn set_vision_value(module: &mut Value, value: i64, max: Option<i64>) {
+    let Some(vision) = module.get_mut("vision").and_then(Value::as_object_mut) else {
+        return;
+    };
+    let value = value.max(0);
+    let value = match max {
+        Some(max) => value.min(max.max(0)),
+        None => value,
+    };
+    vision.insert("value".into(), json!(value));
+    if let Some(max) = max {
+        vision.insert("isMax".into(), json!(value >= max));
+    }
+}
+
+/// rogue_3 难度 >=12：进入第 1/3/5 层时抗干扰指数 -1（抓包 grade15 进层 vision 2）。
+fn apply_zone_vision_penalty(
+    state: &mut PlayerState,
+    pkg: &Package,
+    theme: &str,
+    zone: i64,
+    module: &mut Value,
+) {
+    if theme != "rogue_3" || !matches!(zone, 1 | 3 | 5) {
+        return;
+    }
+    let grade = state
+        .get(&["rlv2", "current", "game", "modeGrade"])
+        .and_then(|value| value.as_i64())
+        .unwrap_or(0);
+    if grade < 12 {
+        return;
+    }
+    let Some(max) = vision_max(pkg, theme) else {
+        return;
+    };
+    let value = vision_value(module);
+    set_vision_value(module, value - 1, Some(max));
+}
+
+/// 节点 pos.x。
+pub(super) fn node_pos_x(node: &Value) -> Option<i64> {
+    node.get("pos")
+        .and_then(|pos| pos.get("x"))
+        .and_then(Value::as_i64)
+}
+
+/// 层内已访问列：列内任一节点 fts>0（官方已访问列不回退）。
+fn visited_columns(nodes: &Map<String, Value>) -> Vec<i64> {
+    let mut out: Vec<i64> = Vec::new();
+    for node in nodes.values() {
+        if node.get("fts").and_then(Value::as_i64).unwrap_or(0) > 0 {
+            if let Some(x) = node_pos_x(node) {
+                if !out.contains(&x) {
+                    out.push(x);
+                }
+            }
+        }
+    }
+    out
+}
+
+/// 层内 BOSS 列：shadow 真实 type 含 BATTLE_BOSS（官方任意时刻 BOSS 列可见）。
+fn boss_columns(truth: &Value) -> Vec<i64> {
+    let mut out: Vec<i64> = Vec::new();
+    let Some(nodes) = truth.get("nodes").and_then(Value::as_object) else {
+        return out;
+    };
+    for (index, node) in nodes {
+        let ty = node.get("type").and_then(Value::as_i64).unwrap_or(0);
+        if ty & 0b100 == 0 {
+            continue;
+        }
+        let Some(x) = index.parse::<i64>().ok().map(|value| value / 100) else {
+            continue;
+        };
+        if !out.contains(&x) {
+            out.push(x);
+        }
+    }
+    out
+}
+
+/// 按「可见列集合」重算一层迷雾（可见性可回退：官方 1701→1703）。
+///
+/// - visible_columns：本次动作保证可见的列；
+/// - 已访问列（fts>0）与 BOSS 列恒可见；
+/// - 可见节点恢复 shadow 真实 type + visibility=0，BOSS 补 stage，其余节点保留已分配 stage；
+/// - 不可见节点重写 type=256 + visibility(战斗 2 / 非战斗 1) 并清 stage；
+/// - 无 truth（非 rogue_3 / 旧存档）时 no-op。返回地图是否变化。
+pub(super) fn recompute_fog(
+    state: &mut PlayerState,
+    zone_key: &str,
+    map: &mut Value,
+    visible_columns: &[i64],
+) -> Result<bool, RuleError> {
+    let Some(truth) = truth_zone(state, zone_key) else {
+        return Ok(false);
+    };
+    let truth_nodes = truth
+        .get("nodes")
+        .and_then(Value::as_object)
+        .cloned()
+        .unwrap_or_default();
+    let Some(nodes) = map
+        .get_mut("zones")
+        .and_then(|zones| zones.get_mut(zone_key))
+        .and_then(|zone| zone.get_mut("nodes"))
+        .and_then(Value::as_object_mut)
+    else {
+        return Ok(false);
+    };
+    let before = Value::Object(nodes.clone());
+    let visited = visited_columns(nodes);
+    let boss = boss_columns(&truth);
+    for (index, node) in nodes.iter_mut() {
+        let Some(x) = node_pos_x(node) else {
+            continue;
+        };
+        let has_visibility = node.get("visibility").is_some();
+        let truth_node = truth_nodes.get(index);
+        let real_ty = truth_node
+            .and_then(|value| value.get("type"))
+            .and_then(Value::as_i64)
+            .unwrap_or_else(|| node.get("type").and_then(Value::as_i64).unwrap_or(0));
+        let visible = visible_columns.contains(&x) || visited.contains(&x) || boss.contains(&x);
+        if visible {
+            node["type"] = json!(real_ty);
+            if has_visibility {
+                node["visibility"] = json!(0);
+            }
+            if node.get("stage").is_none() && real_ty & 0b111 != 0 {
+                if let Some(stage) = truth_node
+                    .and_then(|value| value.get("stage"))
+                    .and_then(Value::as_str)
+                {
+                    node["stage"] = json!(stage);
+                }
+            }
+        } else {
+            let kind = if real_ty & 0b111 != 0 {
+                HIDE_BATTLE
+            } else {
+                HIDE_INVISIBLE
+            };
+            node["type"] = json!(EV_UNKNOWN);
+            if has_visibility {
+                node["visibility"] = json!(kind);
+            }
+            if let Some(object) = node.as_object_mut() {
+                object.remove("stage");
+            }
+        }
+    }
+    Ok(Value::Object(nodes.clone()) != before)
+}
+
+/// 进层初始揭示：入口列起 max(1, vision-1) 列（vision3→2 列、vision2→1 列）。
+fn reveal_entry_layer(
+    state: &mut PlayerState,
+    zone_key: &str,
+    map: &mut Value,
+    vision: i64,
+) -> Result<bool, RuleError> {
+    let Some(nodes) = map
+        .get("zones")
+        .and_then(|zones| zones.get(zone_key))
+        .and_then(|zone| zone.get("nodes"))
+        .and_then(Value::as_object)
+    else {
+        return Ok(false);
+    };
+    let entry_x = nodes.values().filter_map(node_pos_x).min().unwrap_or(0);
+    let count = (vision - 1).max(1);
+    let visible: Vec<i64> = (entry_x..entry_x + count).collect();
+    recompute_fog(state, zone_key, map, &visible)
+}
+
+/// 按 current 里 cursor 的位置刷新迷雾（chooseBattleReward/selectChoice 结算后）。
+pub(super) fn refresh_cursor_fog(
+    state: &mut PlayerState,
+    current: &mut Value,
+) -> Result<(), RuleError> {
+    let Some(zone) = current
+        .get("player")
+        .and_then(|player| player.get("cursor"))
+        .and_then(|cursor| cursor.get("zone"))
+        .and_then(Value::as_i64)
+    else {
+        return Ok(());
+    };
+    if zone <= 0 {
+        return Ok(());
+    }
+    let Some(cx) = current
+        .get("player")
+        .and_then(|player| player.get("cursor"))
+        .and_then(|cursor| cursor.get("position"))
+        .and_then(|position| position.get("x"))
+        .and_then(Value::as_i64)
+    else {
+        return Ok(());
+    };
+    let Some(mut map) = current.get("map").cloned() else {
+        return Ok(());
+    };
+    let vision = current_vision(current);
+    let visible: Vec<i64> = (cx..cx + vision.max(1)).collect();
+    recompute_fog(state, &zone.to_string(), &mut map, &visible)?;
+    current["map"] = map;
+    Ok(())
+}
+
+/// 锁路扣费结果。
+pub(super) enum RouteKeySpend {
+    /// 扣的是抗干扰指数（module.vision，已在 spend_route_key 内写回）。
+    Vision,
+    /// 扣的是 inventory.consumable 里的普通道具。
+    Consumable,
+}
+
+/// 扣锁路费用（官方 gameConst.UnlockRouteItemId × UnlockRouteItemCount）。
+///
+/// rogue_3 的 key 物品是 VISION 资源本身（module.vision），其它主题仍走背包消耗品；
+/// 未配置 key 物品时返回 None。
+pub(super) fn spend_route_key(
+    pkg: &Package,
+    theme: &str,
+    detail: &Record<'_>,
+    current: &mut Value,
+) -> Result<Option<RouteKeySpend>, RuleError> {
+    let game_const = detail.table("GameConst");
+    let item_id = game_const
+        .as_ref()
+        .and_then(|consts| consts.str("UnlockRouteItemId"))
+        .unwrap_or_default()
+        .to_string();
+    if item_id.is_empty() {
+        return Ok(None);
+    }
+    let count = game_const
+        .as_ref()
+        .and_then(|consts| consts.i64("UnlockRouteItemCount"))
+        .unwrap_or(1)
+        .max(1);
+    if item_id.ends_with("_vision") {
+        let Some(module) = current.get_mut("module") else {
+            return Ok(None);
+        };
+        let have = vision_value(module);
+        if have < count {
+            return Err(RuleError::bad_request("钥匙不足，无法开启该路线"));
+        }
+        let max = vision_max(pkg, theme);
+        set_vision_value(module, have - count, max);
+        return Ok(Some(RouteKeySpend::Vision));
+    }
+    let have = current
+        .get("inventory")
+        .and_then(|inventory| inventory.get("consumable"))
+        .and_then(|consumable| consumable.get(&item_id))
+        .and_then(Value::as_i64)
+        .unwrap_or(0);
+    if have < count {
+        return Err(RuleError::bad_request("钥匙不足，无法开启该路线"));
+    }
+    consumable_add(current, &item_id, -count);
+    Ok(Some(RouteKeySpend::Consumable))
+}
