@@ -55,7 +55,10 @@ pub fn advance_building(
                 .unwrap_or(now)
                 .min(now)
                 .min(next_order_completion(state, trading, cursor).unwrap_or(now))
-                .min(crate::clue::next_clue_completion(state, package, clue, cursor).unwrap_or(now))
+                .min(
+                    crate::clue::next_clue_completion(state, package, clue, cursor)?
+                        .unwrap_or(now),
+                )
                 .min(super::hire::next_hire_full(state, package, cursor).unwrap_or(now))
         } else {
             now

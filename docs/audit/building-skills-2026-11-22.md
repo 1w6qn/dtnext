@@ -1,6 +1,6 @@
 # DoctorateNext 基建技能逐组复核报告
 
-> 复核日期：2026-11-21（Asia/Shanghai）。这是基于当前源码、内容包和既有审计证据的静态逐组报告；它不把“已解析 Buff”或“存在通用 fallback”直接等同于官服一比一完成。
+> 复核日期：2026-11-22（Asia/Shanghai）。这是基于当前源码、内容包和既有审计证据的静态逐组报告；它不把“已解析 Buff”或“存在通用 fallback”直接等同于官服一比一完成。
 
 ## 结论
 
@@ -17,12 +17,15 @@
 
 按这个保守口径，**可计入主效果已接入**的是 137 组、476 条（57.1% 的组、61.2% 的内容包条目）；这不是“官服完整实现率”，而是本轮代码级覆盖统计。
 
+本轮修正了两处可由现有证据确认的规则：资源点转换保留来源点数，按 `M/N` 比例沿无环转换链派生目标点数；宿舍 `dorm_rec_all&tired` 的“X 点以下”现在包含恰好 X 点。覆盖计数仍采用主效果接入定义，不代表所有房间投影、概率参数或状态作用域都已对齐。
+
+2026-11-23 增补：逐条检查 2.7.91 技能描述后，新增时钟载荷版本 37 的活动室范围修正。描述明确排除活动室人员的中枢线索速度、宿舍阵营/职业计数、办公室/贸易站设施计数、发电充能、全基建生产技能和杜林赤金产线现按 `PRIVATE` 槽位排除；版本 37 之前的 WAL 保持原范围。版本 38 修正 `trade_ord_spd&wt` 固定两件交付订单仍按原随机数量计时的问题，旧版本保留原周期。既有 `manu_constrLv`、资源点、训练室和指定工作场所规则沿用各自范围实现。以上修正不改变本报告 A/B/C 覆盖统计，也不校准概率或回收池参数。
+
 ## 资源与清理状态
 
 - 内容包：`D:/develop/DoctorateNext/data/pkg/7b477ef37290279afe6453925b661b3fb9f882d5934cb8e0e3d204ed2627d793`。
-- `run`：不存在；`target`：不存在。
-- `tmp` 当前只保留 `tmp/rust` 和 `tmp/data`；本轮提取器和清单放在仓库外 `C:/Users/1/.codex/tmp/building-skill-audit`，不进入仓库。
-- 用户已有未提交改动保留；加工站补审仅执行一次 `cargo check --offline -p dtnext-shard` 和定向配方探针，构建产物与探针随后清理。未跑全仓测试。
+- 检查（2026-11-23）：`cargo check --offline --all-targets -p dtnext-rules` 与 `cargo check --offline -p dtnext-shard` 通过；按仓库约定未运行自动化测试。
+- 仅用于字面量扫描的临时覆盖示例及补丁探针已清理；保留用户已有未提交改动。
 
 ## 设施统计
 
@@ -46,12 +49,13 @@
 - 房间速率与跨设施条件：`crates/dtnext-rules/src/room_speed.rs`；制造、贸易、发电、人力、训练及中枢回灌均从这里进入房间 `buff`。
 - 会客室搜集与倾向：`crates/dtnext-rules/src/clue.rs`、`crates/dtnext-rules/src/clue/tendency.rs`；速度条件与倾向概率是两条不同证据链。
 - 加工站结算：`crates/dtnext-rules/src/workshop_synth.rs`；房间展示投影：`crates/dtnext-rules/src/workshop.rs`。
+- 资源点产出与跨设施消费池：`crates/dtnext-rules/src/resource_points.rs`；转换关系由有类型的 `ResourceConversion` 表示并按依赖顺序投影。
 - 回收站：`crates/dtnext-rules/src/recycle.rs`；使用内容包池和稳定抽样，但仍有 `TargetTags` 与额外池边界未校准。
 
 ## 仍未闭合的范围
 
 1. **控制中枢字段投影**：`hire.spUp{base,up}`、`sSpeed`、`roomSpeed` 等子字段没有完整投影；当前主要保证规则计算和生产消费链，不声称客户端所有展示字段齐全。
-2. **会客室倾向**：当前 `tendency.rs` 使用固定步长 `0.30`、最多 10 层；基础权重、暖机斜率、叠加上限及部分已拥有/未拥有倾向没有可靠官服对照。载荷版本 35 已修正 `meet_team&char` 的同伴来源，并将 `control_clue_cost` 限定为放大会客室实际产生的倾向；这只收口作用域，不校准概率参数。
+2. **会客室倾向**：当前 `tendency.rs` 使用固定步长 `0.30`、最多 10 层；基础权重、暖机斜率、叠加上限及部分已拥有/未拥有倾向没有可靠官服对照。内容包描述没有说明“已拥有”按库存还是线索板判定，当前按板处理，待官服存档确认。载荷版本 35 已修正 `meet_team&char` 的同伴来源，并将 `control_clue_cost` 限定为放大会客室实际产生的倾向；这只收口作用域，不校准概率参数。
 3. **加工站 DTO**：`activeBonus` 已投影九色鹿的已证实配置；`frate`、`fFix`、按配方的 `costFormula` 仍没有非空官服样本，不猜测数值。条件技能在合成结算中有实现，不应据 DTO 空字段误判为全完成。合成 WAL 版本 3 已将铁匠天赋的成本与余料利用的副产物概率同时限定到异铁组产物 `30043`；版本 1/2 保留原作用域。
    - 2.7.91 内容包对照：配方 `26`（`30043`）与配方 `29`（`30033`）的基础心情成本都是 2 点；同时启用两条异铁组技能后，前者变为 1 点、副产物倍率 1.9，后者仍是 2 点、倍率 1.0。探针覆盖当前规则函数；历史 WAL 兼容仅经代码核对，未做整条日志回放。
    - 九色鹿蓄力已由合成 WAL v4 修正。官服进驻响应 `building_assignChar_res_1159.json` 与合成响应 `building_workshopSynthesis_res_1173.json` 显示：`activeBonus` 是技能配置，`status.workshop.bonus` 才是计数。因果的 `apCond` 为 `1440000` raw AP、`bonusNeed` 为 `40`；服务端已按同一结构投影，业报使用已知的 8 点/80 点档位。`frate`、`costFormula`、`fFix.asRarity` 仍没有非空样本，暂不据字段名猜测数值语义。
@@ -60,6 +64,7 @@
 6. **建造时长数据**：当前包 `BuildCost.Time` 探针为缺失，代码以最小 1 秒兜底；这属于内容解码/数据证据问题，不能当作技能实现完成。
 7. **精确基建信赖生成**：当前仍按时长直接积累 `favor`，尚未实现 normal/assist/private 气泡生成和 04:00/16:00 刷新全语义。
 8. **旧 WAL**：旧基建 WAL 读取器仍保留在 `crates/dtnext-shard/src/replay/building_legacy.rs`；只有确认部署分片、快照和备份不再需要旧记录后才能删除。
+9. **宿舍作用域与投影**：描述明确排除活动室使用者的全基建计数已由时钟载荷版本 37 修正。`dorm_rec_all&bd` 当前消费全基建资源池，参考实现按宿舍局部池，但 2.7.91 技能描述没有限定池范围；`dorm_rec_toone` 是否要求摩根同住也未由描述/PRTS 明确。`apCost.self`、`exclude` 与撤空会客室后的 `speed` 字段缺少有技能/空房官服存档，暂不推断投影语义。
 
 ## 逐组清单
 
@@ -161,7 +166,7 @@
 | MANUFACTURE | `manu_bd_to_bd` | 1 | **A** | 生产力、配方 Targets、仓容、暖机、资源点和跨设施条件已接入。 |
 | MANUFACTURE | `manu_constrLv` | 1 | **A** | 生产力、配方 Targets、仓容、暖机、资源点和跨设施条件已接入。 |
 | MANUFACTURE | `manu_cost` | 1 | **A** | 生产力、配方 Targets、仓容、暖机、资源点和跨设施条件已接入。 |
-| MANUFACTURE | `manu_cost_all` | 1 | **A** | 生产力、配方 Targets、仓容、暖机、资源点和跨设施条件已接入。 |
+| MANUFACTURE | `manu_cost_all` | 1 | **A** | 时钟 v32 起只抑制当前制造站干员自身耗心技能，不清零房间基础消耗；旧 WAL 仍按其版本口径重放。 |
 | MANUFACTURE | `manu_formula_cost` | 1 | **A** | 生产力、配方 Targets、仓容、暖机、资源点和跨设施条件已接入。 |
 | MANUFACTURE | `manu_formula_limit` | 3 | **A** | 生产力、配方 Targets、仓容、暖机、资源点和跨设施条件已接入。 |
 | MANUFACTURE | `manu_formula_spd` | 18 | **A** | 生产力、配方 Targets、仓容、暖机、资源点和跨设施条件已接入。 |
@@ -270,7 +275,7 @@
 | TRADING | `trade_ord_spd&tag` | 3 | **A** | 订单效率、订单上限、特殊订单与违约/投资结算已接入。 |
 | TRADING | `trade_ord_spd&wt` | 1 | **A** | 订单效率、订单上限、特殊订单与违约/投资结算已接入。 |
 | TRADING | `trade_ord_vodfox` | 1 | **A** | 订单效率、订单上限、特殊订单与违约/投资结算已接入。 |
-| TRADING | `trade_ord_wt&cost` | 8 | **B** | 5 条 α、3 条 β；暖机阈值和峰值概率已接入，阈值前曲线、低等级站及未实测组合未校准。 |
+| TRADING | `trade_ord_wt&cost` | 8 | **B** | 5 条 α、3 条 β；暖机阈值和峰值概率已接入。版本 38 按固定后的交付数计时；阈值前曲线、低等级站及未实测组合未校准。 |
 | TRAINING | `train_cost&profession` | 6 | **A** | 专精速度、职业/标签条件、协助暖机减时与分支条件已接入。 |
 | TRAINING | `train_spd` | 4 | **A** | 专精速度、职业/标签条件、协助暖机减时与分支条件已接入。 |
 | TRAINING | `train_spd_bd` | 1 | **A** | 专精速度、职业/标签条件、协助暖机减时与分支条件已接入。 |

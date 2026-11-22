@@ -30,8 +30,19 @@ fn run(package: &Package, include_activity: bool, scoped: bool) -> anyhow::Resul
     ];
     let marker = ext::ext_get_i64(&mut state, &["building", "facilityLevelScopeSince"]).is_some();
     println!("SCOPE_MARKER={marker}");
-    let cold = resource_points::resource_pool_from_state(&mut state, package).get("bd_malist").copied().unwrap_or(0);
-    let active_pool = resource_points::resource_pool_from_active(&mut state, &slots, &active, Some(package)).get("bd_malist").copied().unwrap_or(0);
+    let cold = resource_points::resource_pool_from_state(&mut state, package)?
+        .get("bd_malist")
+        .copied()
+        .unwrap_or(0);
+    let active_pool = resource_points::resource_pool_from_active(
+        &mut state,
+        &slots,
+        &active,
+        Some(package),
+    )?
+    .get("bd_malist")
+    .copied()
+    .unwrap_or(0);
     Ok((cold, active_pool))
 }
 fn main()->anyhow::Result<()> {

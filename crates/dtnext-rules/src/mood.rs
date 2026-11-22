@@ -48,7 +48,7 @@
 //!   配方级心情消耗由 `workshop_synth` 在合成时结算，不经本模块的房间 `apCost.self` 投影。
 //! - 宿舍条件/计数型技能（本文件 `DormConditionKind`）：`&profession`（基建内每名职业关键词
 //!   干员，如「行医」→ 子职业 `wandermedic`）、`&group`（`<$cc.g.X>` 术语 → GroupId 计数，如「岁」）、
-//!   `&tired`（心情低于 N 点（1 点 = 360000 AP）的成员额外加成）、`&unfull`（每名心情未满成员加成）、
+//!   `&tired`（心情不高于 N 点（1 点 = 360000 AP）的成员额外加成）、`&unfull`（每名心情未满成员加成）、
 //!   `&lv`（当前宿舍每级加成）、`dorm_powToRecAll`（每间发电站加成）；均带「最多生效 N 名」上限，
 //!   同组（去 `[xxx]` 后缀）按折算后的总值取最高。计数范围是「基建内全部在岗干员」（不含副手/活动室
 //!   使用者的差异未建模）。
@@ -219,8 +219,8 @@ pub enum DormConditionKind {
     PerLevel { per: f64 },
     /// 每有 1 名心情未满的宿舍成员提供 `per` 点/时。
     PerUnfull { per: f64 },
-    /// 心情低于 `threshold_points` 点的成员额外 `extra` 点/时（1 点 = 360000 AP）。
-    MoodBelow { threshold_points: i64, extra: f64 },
+    /// 心情不高于 `threshold_points` 点的成员额外 `extra` 点/时（1 点 = 360000 AP）。
+    MoodAtMost { threshold_points: i64, extra: f64 },
 }
 
 /// 一条条件宿舍技能：`base` 是与成员无关的基础加成，`kind` 给出计数/条件部分。
@@ -351,7 +351,7 @@ fn resolve_uniform(
     extra_recruit_slots: i64,
 ) -> f64 {
     match &cond.kind {
-        DormConditionKind::MoodBelow { .. } => 0.0,
+        DormConditionKind::MoodAtMost { .. } => 0.0,
         DormConditionKind::PerLevel { per } => *per * level as f64,
         DormConditionKind::PerUnfull { per } => *per * unfull,
         DormConditionKind::RoomCount { room, per } => {
@@ -530,7 +530,7 @@ fn split_dorm_buffs_with_scope_fix(
             out.conditionals.push(DormConditional {
                 group,
                 base,
-                kind: DormConditionKind::MoodBelow {
+                kind: DormConditionKind::MoodAtMost {
                     threshold_points: threshold.round() as i64,
                     extra,
                 },
@@ -1063,9 +1063,20 @@ fn recompute_char_scales_inner(
     }
 
     // 宿舍作用域：# 每个宿舍槽位的房间级/单体/自身/均分修正。
+    let activity_room_exclusion =
+        crate::building_skills::activity_room_exclusion_enabled(state);
     let stationed: Vec<(i64, String)> = {
-        let mut insts: Vec<i64> = char_ids.keys().copied().collect();
+        let mut insts: Vec<i64> = if activity_room_exclusion {
+            slots
+                .iter()
+                .filter(|(_, info)| info.room_type != "PRIVATE")
+                .flat_map(|(_, info)| info.members.iter().copied())
+                .collect()
+        } else {
+            char_ids.keys().copied().collect()
+        };
         insts.sort_unstable();
+        insts.dedup();
         insts
             .into_iter()
             .filter_map(|inst| char_ids.get(&inst).map(|id| (inst, id.clone())))
@@ -1101,7 +1112,7 @@ fn recompute_char_scales_inner(
         &room_slots,
         &active,
         Some(package),
-    );
+    )?;
     if highest_per_slot {
         let points = resource_pool.get("bd_b1").copied().unwrap_or(0).max(0) as f64;
         for (index, (_, info)) in slots
@@ -1459,6 +1470,7 @@ fn recompute_char_scales_inner(
                     dorm_global,
                     &occupancy,
                     control_training_scope,
+                    activity_room_exclusion,
                     &resource_pool,
                     highest_per_slot,
                     control_expansion_enabled(state),
@@ -1744,12 +1756,12 @@ fn recompute_char_scales_inner(
                                     points += dorm.shared_per;
                                 }
                                 for cond in dorm.conditionals.iter() {
-                                    if let DormConditionKind::MoodBelow {
+                                    if let DormConditionKind::MoodAtMost {
                                         threshold_points,
                                         extra,
                                     } = &cond.kind
                                     {
-                                        if ap < (threshold_points * MOOD_AP_PER_POINT) as f64 {
+                                        if ap <= (threshold_points * MOOD_AP_PER_POINT) as f64 {
                                             points += *extra;
                                         }
                                     }
@@ -2483,6 +2495,21 @@ impl RoomOccupancy {
             .count()
     }
 
+    fn members_matching_except_room(
+        &self,
+        package: &Package,
+        kind: FactionKind,
+        term: &str,
+        excluded_room: &str,
+    ) -> usize {
+        self.slots
+            .iter()
+            .filter(|(room, _)| room != excluded_room)
+            .flat_map(|(_, chars)| chars)
+            .filter(|char_id| char_in_faction(package, char_id, kind, term))
+            .count()
+    }
+
     /// 指定房间类型内属于该派系的人数（各槽位合计）。
     fn room_members_matching(
         &self,
@@ -2599,6 +2626,7 @@ fn control_coefficient_value(
     pool: &HashMap<String, i64>,
     elapsed: bool,
     control_training_scope: bool,
+    activity_room_exclusion: bool,
 ) -> Option<(&'static str, f64)> {
     let target = control_target_room(&buff.buff_id)?;
     let description = buff.description.as_str();
@@ -2632,7 +2660,11 @@ fn control_coefficient_value(
             .map(|(first, _)| first)
             .unwrap_or(description);
         let (kind, faction) = parse_faction_term(term)?;
-        let count = occupancy.members_matching(package, kind, faction) as f64;
+        let count = if activity_room_exclusion {
+            occupancy.members_matching_except_room(package, kind, faction, "PRIVATE")
+        } else {
+            occupancy.members_matching(package, kind, faction)
+        } as f64;
         let rate = *percentages.first()?;
         return Some((
             target,
@@ -2841,6 +2873,7 @@ fn control_projection_from_active(
     dorm_global: f64,
     occupancy: &RoomOccupancy,
     control_training_scope: bool,
+    activity_room_exclusion: bool,
     pool: &HashMap<String, i64>,
     elapsed: bool,
     expand_control_skills: bool,
@@ -3050,6 +3083,7 @@ fn control_projection_from_active(
                 pool,
                 elapsed,
                 control_training_scope,
+                activity_room_exclusion,
             )
             else {
                 continue;
@@ -3458,8 +3492,10 @@ pub fn recompute_control_projection(
         &room_slots,
         &active,
         Some(package),
-    );
+    )?;
     let control_training_scope = highest_per_slot && control_training_scope_enabled(state);
+    let activity_room_exclusion =
+        crate::building_skills::activity_room_exclusion_enabled(state);
     let projection = control_projection_from_active(
         &facts,
         &active,
@@ -3467,6 +3503,7 @@ pub fn recompute_control_projection(
         dorm_global,
         &occupancy,
         control_training_scope,
+        activity_room_exclusion,
         &resource_pool,
         highest_per_slot,
         control_expansion_enabled(state),

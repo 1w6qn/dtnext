@@ -73,6 +73,7 @@ const PENDING_ORDER_ENABLED: &[&str] = &["building", "fixedTradeOrders"];
 const TRADE_INIT_ENABLED: &[&str] = &["building", "initTradeOrders"];
 const LONG_ORDER_MOOD: &[&str] = &["building", "tradeLongOrderMood"];
 const TRADE_ORDER_RARITY: &[&str] = &["building", "tradeOrderRarity"];
+const TRADE_ORDER_DURATION_SCOPE: &[&str] = &["building", "tradeOrderDurationScope"];
 
 pub fn order_rarity_enabled(state: &mut PlayerState) -> bool {
     crate::ext::ext_get_i64(state, TRADE_ORDER_RARITY).is_some()
@@ -80,6 +81,15 @@ pub fn order_rarity_enabled(state: &mut PlayerState) -> bool {
 
 pub fn enable_order_rarity(state: &mut PlayerState, now: i64) -> Result<(), RuleError> {
     crate::ext::ext_set_i64(state, TRADE_ORDER_RARITY, now)?;
+    Ok(())
+}
+
+pub fn order_duration_scope_enabled(state: &mut PlayerState) -> bool {
+    crate::ext::ext_get_i64(state, TRADE_ORDER_DURATION_SCOPE).is_some()
+}
+
+pub fn enable_order_duration_scope(state: &mut PlayerState, now: i64) -> Result<(), RuleError> {
+    crate::ext::ext_set_i64(state, TRADE_ORDER_DURATION_SCOPE, now)?;
     Ok(())
 }
 
@@ -633,6 +643,8 @@ struct TradeOrderTraits {
     against_extra: i64,
     long_bonus: i64,
     force_two: bool,
+    /// Use the post-skill delivery count for fixed-order duration after the WAL boundary.
+    duration_uses_final_count: bool,
     warmup_alpha: i64,
     warmup_beta: i64,
     use_order_rarity: bool,
@@ -649,6 +661,7 @@ fn trade_order_traits(
     };
     let mut traits = TradeOrderTraits {
         use_order_rarity: order_rarity_enabled(state),
+        duration_uses_final_count: order_duration_scope_enabled(state),
         ..TradeOrderTraits::default()
     };
     let Some(members) = state
@@ -808,7 +821,13 @@ fn generate_order(
     } else {
         0
     };
-    *max_point = order_seconds(if fixed { duration_count } else { count });
+    // Older fixed-order WAL keeps the pre-skill cycle length for forced-two orders.
+    let duration_count = if fixed && !(traits.force_two && traits.duration_uses_final_count) {
+        duration_count
+    } else {
+        count
+    };
+    *max_point = order_seconds(duration_count);
     let mut order = json!({
         "instId": inst_id,
         "delivery": [{ "id": "3003", "type": "MATERIAL", "count": count }],

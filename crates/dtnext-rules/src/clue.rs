@@ -561,26 +561,35 @@ fn meeting_special_speed(
     members: &[i64],
     buff: &ActiveBuff,
     pool: &mut Option<HashMap<String, i64>>,
-) -> Option<f64> {
+) -> Result<Option<f64>, RuleError> {
     let desc = buff.description.as_str();
     match buff_family(&buff.buff_id) {
         "meet_spd_bd" => {
-            let every = desc.find('每')?;
+            let Some(every) = desc.find('每') else {
+                return Ok(None);
+            };
             let base = percent_values(&desc[..every])
                 .first()
                 .copied()
                 .unwrap_or(0.0);
-            let pool = pool.get_or_insert_with(|| {
-                crate::resource_points::resource_pool_from_state(state, package)
-            });
-            let extra =
-                crate::resource_points::resource_point_scaled_percent(&desc[every..], pool)?
-                    / 100.0;
-            Some(base + extra)
+            if pool.is_none() {
+                *pool = Some(crate::resource_points::resource_pool_from_state(state, package)?);
+            }
+            let Some(pool) = pool.as_ref() else {
+                return Ok(None);
+            };
+            let Some(extra) =
+                crate::resource_points::resource_point_scaled_percent(&desc[every..], pool)
+            else {
+                return Ok(None);
+            };
+            Ok(Some(base + extra / 100.0))
         }
         "meet_spd&sami" => {
             let percents = percent_values(desc);
-            let base = *percents.first()?;
+            let Some(base) = percents.first().copied() else {
+                return Ok(None);
+            };
             let has_partner = members
                 .iter()
                 .copied()
@@ -597,33 +606,38 @@ fn meeting_special_speed(
                                 crate::mood::matches_described_faction(package, &id, desc)
                             })
                 });
-            Some(
+            Ok(Some(
                 base + if has_partner {
                     percents.get(1).copied().unwrap_or(0.0)
                 } else {
                     0.0
                 },
-            )
+            ))
         }
         "meet_spd_ext&P" => {
-            let name = desc
-                .split_once("如果<@cc.kw>")?
-                .1
-                .split_once("</>进驻在宿舍")?
-                .0;
+            let Some(name) = desc
+                .split_once("如果<@cc.kw>")
+                .and_then(|(_, rest)| rest.split_once("</>进驻在宿舍"))
+                .map(|(name, _)| name)
+            else {
+                return Ok(None);
+            };
             let matched = room_char_ids(state, "DORMITORY").iter().any(|id| {
                 package
                     .record("character_table", "Characters", id)
                     .and_then(|record| record.str("Name"))
                     == Some(name)
             });
-            Some(if matched {
-                *percent_values(desc).first()?
+            let Some(value) = percent_values(desc).first().copied() else {
+                return Ok(None);
+            };
+            Ok(Some(if matched {
+                value
             } else {
                 0.0
-            })
+            }))
         }
-        _ => None,
+        _ => Ok(None),
     }
 }
 
@@ -729,11 +743,22 @@ fn phase_efficiency(level: i64) -> f64 {
 }
 
 /// 会客室线索搜集速度（取首个 MEETING 槽位；无干员/无内容包返回 None）。
-pub fn meeting_speed(state: &mut PlayerState, package: Option<&Package>) -> Option<MeetingSpeed> {
-    let package = package?;
-    let slot_keys = state.object_keys(&["building", "rooms", "MEETING"])?;
-    let slot_id = slot_keys.first()?.clone();
-    let room = state.get(&["building", "rooms", "MEETING", slot_id.as_str()])?;
+pub fn meeting_speed(
+    state: &mut PlayerState,
+    package: Option<&Package>,
+) -> Result<Option<MeetingSpeed>, RuleError> {
+    let Some(package) = package else {
+        return Ok(None);
+    };
+    let Some(slot_keys) = state.object_keys(&["building", "rooms", "MEETING"]) else {
+        return Ok(None);
+    };
+    let Some(slot_id) = slot_keys.first().cloned() else {
+        return Ok(None);
+    };
+    let Some(room) = state.get(&["building", "rooms", "MEETING", slot_id.as_str()]) else {
+        return Ok(None);
+    };
     meeting_speed_at(state, package, &slot_id, &room)
 }
 
@@ -982,11 +1007,16 @@ pub fn next_clue_completion(
     package: &Package,
     constants: &ClueConstants,
     cursor: i64,
-) -> Option<i64> {
-    if ext_get_i64(state, GUARANTEE_ENABLED_AT)? > cursor {
-        return None;
+) -> Result<Option<i64>, RuleError> {
+    let Some(enabled_at) = ext_get_i64(state, GUARANTEE_ENABLED_AT) else {
+        return Ok(None);
+    };
+    if enabled_at > cursor {
+        return Ok(None);
     }
-    let earliest = cursor.checked_add(1)?;
+    let Some(earliest) = cursor.checked_add(1) else {
+        return Ok(None);
+    };
     let threshold = CLUE_BASE_SECONDS.saturating_mul(gathering_speed(package));
     let mut next = None;
     for slot in state
@@ -1006,7 +1036,7 @@ pub fn next_clue_completion(
             last
         } else {
             let Some(speed) =
-                meeting_speed_at(state, package, &slot, &room).filter(|speed| speed.speed > 0)
+                meeting_speed_at(state, package, &slot, &room)?.filter(|speed| speed.speed > 0)
             else {
                 continue;
             };
@@ -1015,7 +1045,7 @@ pub fn next_clue_completion(
         .max(earliest);
         next = Some(next.map_or(at, |old: i64| old.min(at)));
     }
-    next
+    Ok(next)
 }
 
 /// 每日线索边界：跨日时清掉上一日的 dailyReward（官方 4:00 重置），返回是否改动。
@@ -1106,7 +1136,7 @@ pub fn accrue_meeting(
         let last = last.max(earliest_work.unwrap_or(last));
         let initial = room["processPoint"].as_i64().unwrap_or(0);
         let held = enabled_at.is_some() && initial >= threshold;
-        let speed = meeting_speed_at(state, package, &slot_id, &room);
+        let speed = meeting_speed_at(state, package, &slot_id, &room)?;
         if speed.is_none() && !held {
             // 无干员不搜集，先前完成的滞留线索除外。
             if earliest_work.is_some() && now >= last {
@@ -1202,13 +1232,13 @@ fn meeting_speed_at(
     package: &Package,
     slot_id: &str,
     room: &Value,
-) -> Option<MeetingSpeed> {
+) -> Result<Option<MeetingSpeed>, RuleError> {
     let level = state
         .get_i64(&["building", "roomSlots", slot_id, "level"])
         .unwrap_or(1);
     let members = meeting_members(state, slot_id);
     if members.is_empty() {
-        return None;
+        return Ok(None);
     }
     let clock = crate::accrue::building_clock(state);
     let elapsed_clock_active = clock.is_some();
@@ -1285,17 +1315,16 @@ fn meeting_speed_at(
                     .any(|stationed| stationed == char_id)
             });
         // 各条件读同一段进驻和心情快照，先算特殊技能，避免两条回调同时借用状态。
-        let special: HashMap<_, _> = if elapsed_clock_active {
-            buffs
-                .iter()
-                .filter_map(|buff| {
-                    meeting_special_speed(state, package, inst, &members, buff, &mut resource_pool)
-                        .map(|value| (buff.buff_id.as_str(), value))
-                })
-                .collect()
-        } else {
-            HashMap::new()
-        };
+        let mut special = HashMap::new();
+        if elapsed_clock_active {
+            for buff in &buffs {
+                if let Some(value) =
+                    meeting_special_speed(state, package, inst, &members, buff, &mut resource_pool)?
+                {
+                    special.insert(buff.buff_id.as_str(), value);
+                }
+            }
+        }
         skill_bonus += skill_speed_bonus(
             &buffs,
             condition_members,
@@ -1357,11 +1386,11 @@ fn meeting_speed_at(
         + skill_bonus
         + control_meeting_speed_up(state);
     let speed = (gathering_speed(package) as f64 * multiplier).round() as i64;
-    Some(MeetingSpeed {
+    Ok(Some(MeetingSpeed {
         speed,
         multiplier,
         skill_bonus,
-    })
+    }))
 }
 fn array_of<'a>(room: &'a Value, key: &str) -> Vec<Value> {
     room.get(key)
