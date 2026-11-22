@@ -214,7 +214,7 @@
 - 暖机基座与消费方已补齐（第二百一十八切片）：工作区在岗累计、离岗/换槽清零；制造/发电 ramp 按小时折算；贸易 α/β 3h/5h 阈值切换高品质订单分布。芬 0/1/2/20h = 0.21/0.22/0.23/0.26；Bibeak 4h→2 赤金、5h→3 赤金。
 - 训练教官暖机减时已补齐（第二百一十九切片）：`train_spd_reduceTime` 在教官暖机满 5h 时把本次起训 `maxPoint` 按 50% 折算，速度仍只取房间 speed。Amiya 专一 + Irene：0h/5h 完成时间 28800/14400 秒。
 - 制造单次工作时长阈值已补齐（第二百二十切片）：`manu_prod_cost_min` 在 `warmupSec >= 12h` 时计入 +10% 生产力。Mcnist 作战记录公式下 0/11h 速度 0.31、12/20h 速度 0.41。
-- 贸易：不对无 `next` 的旧档静态补单。基建载荷 v36 起，新常规订单用内容包 `OrderRarity` 选择概率档；概率数值仍取 PRTS，`ShopFormulas` 是空的兑换表。暖机证据边界见[基建技能逐组复核](building-skills-2026-11-21.md#仍未闭合的范围)。
+- 贸易：不对无 `next` 的旧档静态补单。基建载荷 v36 起，新常规订单用内容包 `OrderRarity` 选择概率档；概率数值仍取 PRTS，`ShopFormulas` 是空的兑换表。暖机证据边界见[基建技能逐组复核](building-skills-2026-11-22.md#仍未闭合的范围)。
 
 ## 未验证 / 风险
 - BuildCost.Time 在 13 类房间全部读到 None（探针），导致 buildRoom 用 now+1s 瞬时建成。schema 中该字段是 long，参考实现也用 Math.max(1, time)，因此不列 BUG；**但若官方数据本应有值，则可能是 dtnext-data 对 long/嵌套字段的解码缺失**，建议单独用另一个读取路径（如 enum_name/低级 API）复核 building_data.Rooms.Phases.BuildCost.Time，这会影响建造节奏。

@@ -534,7 +534,7 @@ impl ShardWorker {
             },
             ts,
             true,
-            persist::BUILDING_ELAPSED_TRADE_ORDER_RARITY,
+            persist::BUILDING_ELAPSED_TRADE_ORDER_DURATION_SCOPE,
         )
         .map_err(anyhow_to_shard)?;
         if changed {
@@ -542,7 +542,7 @@ impl ShardWorker {
                 store
                     .append_checked(
                         ts, uid, persist::OP_BUILDING_ELAPSED_RECYCLE,
-                        &[persist::BUILDING_ELAPSED_TRADE_ORDER_RARITY],
+                        &[persist::BUILDING_ELAPSED_TRADE_ORDER_DURATION_SCOPE],
                     )
                     .map_err(anyhow_to_shard)?;
             self.players

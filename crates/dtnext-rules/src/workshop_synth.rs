@@ -979,7 +979,7 @@ pub fn workshop_prob_context(
     state: &mut PlayerState,
     names: &CharNameIndex,
     package: Option<&Package>,
-) -> WorkshopProbContext {
+) -> Result<WorkshopProbContext, RuleError> {
     let mut ctx = WorkshopProbContext {
         dorm_mood_threshold_inclusive: workshop_dorm_threshold_fix_enabled(state),
         ..WorkshopProbContext::default()
@@ -1014,7 +1014,7 @@ pub fn workshop_prob_context(
     }
     // 资源点：优先用技能产出汇总（生产端 + 转化）；没有内容包时回退到官方存档存量。
     if let Some(package) = package {
-        ctx.resource_points = crate::resource_points::resource_pool_from_state(state, package);
+        ctx.resource_points = crate::resource_points::resource_pool_from_state(state, package)?;
     } else if let Some(room_types) = state.object_keys(&["building", "rooms"]) {
         for room_type in room_types {
             let Some(slot_ids) = state.object_keys(&["building", "rooms", &room_type]) else {
@@ -1044,7 +1044,7 @@ pub fn workshop_prob_context(
             }
         }
     }
-    ctx
+    Ok(ctx)
 }
 
 /// 描述里依赖资源点 / 具名干员的概率加成（百分点换算成小数）。
@@ -1308,7 +1308,7 @@ pub fn plan_workshop_synthesis(
     };
     // 概率上下文（宿舍心情/资源点）同时服务于成本侧「宿舍内每有 N 名」门槛，所以提前算一次。
     let prob_ctx = if can_bonus {
-        workshop_prob_context(state, names, Some(package))
+        workshop_prob_context(state, names, Some(package))?
     } else {
         WorkshopProbContext::default()
     };

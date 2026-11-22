@@ -1450,6 +1450,10 @@ pub const BUILDING_ELAPSED_CONTROL_TRAINING_SCOPE: u8 = 34;
 pub const BUILDING_ELAPSED_CLUE_TENDENCY_SCOPE: u8 = 35;
 /// 版本 36 由内容包贸易站相位选择新普通订单的权重档位。
 pub const BUILDING_ELAPSED_TRADE_ORDER_RARITY: u8 = 36;
+/// 版本 37 按技能描述排除活动室人员，修正基建计数型技能范围。
+pub const BUILDING_ELAPSED_ACTIVITY_ROOM_EXCLUSION: u8 = 37;
+/// 版本 38 使固定两件交付订单按实际交付数选择周期。
+pub const BUILDING_ELAPSED_TRADE_ORDER_DURATION_SCOPE: u8 = 38;
 /// /building/settleRecycleRoom（payload: {roomSlotIdList}）。
 pub const OP_SETTLE_RECYCLE_ROOM: u16 = 282;
 /// /building/boostRecycleRoom（payload: {roomSlotId,costItemList}）。

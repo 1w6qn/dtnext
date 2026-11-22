@@ -3,7 +3,7 @@
 //! 官方机制（真实内容包 `building_data.Buffs` 共 10 类资源点、约 50 条技能）：
 //! - 产出：`该宿舍内每有 N 名干员 → +M`、`当自身心情大于/处于 N 时 → +M`、无条件 `<$cc.bd_x>…+M`、
 //!   `基建内除活动室外每间设施每级 +1 个工程机器人（上限 64）`、`当前宿舍每级提供 N 层/个 <资源>`；
-//! - 转化：`每 N 点 X 转化为 M 点 Y`（可链式，最多 4 轮至稳定）；
+//! - 转化：`每 N 点 X 转化为 M 点 Y`（不消耗 X；沿无环依赖按当前数量派生 Y）；
 //! - 消费：`每 N 点 X … +Y%`（本模块不算，由各消费方用自己的倍数换算，例如加工站 frost）。
 //!
 //! 资源池是**基建全局**口径（产出方与消费方常不在同一房间）：把全部在岗干员的产出汇总、套用转化后返回；
@@ -17,7 +17,7 @@
 //! 「最多 N 名」封顶）。控制中枢的派系计数（`central_mp_bd*`）与中枢外计数使用不同上下文，
 //! 不会把控制中枢成员重复计入。
 
-use std::collections::HashMap;
+use std::collections::{BTreeMap, BTreeSet, HashMap};
 
 use dtnext_data::Package;
 use dtnext_state::PlayerState;
@@ -412,11 +412,11 @@ pub fn resource_pool_from_active(
     slots: &[(String, String, i64, Vec<i64>)],
     active: &HashMap<i64, Vec<ActiveBuff>>,
     package: Option<&Package>,
-) -> HashMap<String, i64> {
+) -> Result<HashMap<String, i64>, RuleError> {
     let ctx = ctx_from_active(state, slots, active, package);
     let local = local_dorm_points_enabled(state);
     let mut pool: HashMap<String, i64> = HashMap::new();
-    let mut rules: Vec<(i64, String, String)> = Vec::new();
+    let mut rules = Vec::new();
     for (_, room_type, level, members) in slots {
         let dorm = (local && room_type == "DORMITORY").then_some(DormRoom {
             level: *level,
@@ -434,9 +434,9 @@ pub fn resource_pool_from_active(
             rules.extend(transformation_rules(buffs));
         }
     }
-    apply_rules(&mut pool, &rules);
+    apply_rules(&mut pool, &rules)?;
     pool.retain(|_, value| *value > 0);
-    pool
+    Ok(pool)
 }
 
 /// 该玩家在岗干员的一条资源池输入。
@@ -1034,7 +1034,7 @@ fn resource_tag_after(text: &str, from: usize) -> Option<&str> {
 }
 
 /// 从全部描述里提取「每 N 点/层/个 X 转化为 M 点 Y」规则。
-fn transformation_rules(buffs: &[ActiveBuff]) -> Vec<(i64, String, String)> {
+fn transformation_rules(buffs: &[ActiveBuff]) -> Vec<ResourceConversion> {
     let mut rules = Vec::new();
     for buff in buffs {
         let desc = buff.description.as_str();
@@ -1052,8 +1052,8 @@ fn transformation_rules(buffs: &[ActiveBuff]) -> Vec<(i64, String, String)> {
             let Some(per) = first_number_after(head, per_pos) else {
                 continue;
             };
-            let per_value = per.value as i64;
-            if per_value <= 0 {
+            let input_points = per.value as i64;
+            if input_points <= 0 {
                 continue;
             }
             let Some(from_tag) = resource_tag_after(head, per_pos) else {
@@ -1066,45 +1066,100 @@ fn transformation_rules(buffs: &[ActiveBuff]) -> Vec<(i64, String, String)> {
             let Some(to_tag) = resource_tag_after(tail, 0) else {
                 continue;
             };
-            if from_tag == to_tag {
+            let output_points = multiplier.value as i64;
+            if output_points <= 0 || from_tag == to_tag {
                 continue;
             }
-            rules.push((per_value, from_tag.to_string(), to_tag.to_string()));
-            let _ = multiplier;
+            rules.push(ResourceConversion {
+                input_points,
+                source: from_tag.to_string(),
+                output_points,
+                target: to_tag.to_string(),
+            });
         }
     }
     rules
 }
 
-/// 套用转化规则（最多 4 轮，直到不再变化）。
-fn apply_rules(pool: &mut HashMap<String, i64>, rules: &[(i64, String, String)]) {
-    for _ in 0..4 {
-        let mut changed = false;
-        for (per, from, to) in rules {
-            let have = pool.get(from).copied().unwrap_or(0);
-            if have < *per {
-                continue;
-            }
-            let gained = have / per;
-            let spent = gained * per;
-            if gained <= 0 {
-                continue;
-            }
-            pool.insert(from.clone(), have - spent);
-            *pool.entry(to.clone()).or_insert(0) += gained;
-            changed = true;
-        }
-        if !changed {
-            break;
+#[derive(Debug, Clone)]
+struct ResourceConversion {
+    input_points: i64,
+    source: String,
+    output_points: i64,
+    target: String,
+}
+
+/// Convert intermediate products as derived values; source points remain available to other skills.
+fn apply_rules(pool: &mut HashMap<String, i64>, rules: &[ResourceConversion]) -> Result<(), RuleError> {
+    let mut outgoing = BTreeMap::<String, Vec<&ResourceConversion>>::new();
+    let mut edges = BTreeMap::<String, BTreeSet<String>>::new();
+    let mut indegree = BTreeMap::<String, usize>::new();
+    for rule in rules {
+        outgoing.entry(rule.source.clone()).or_default().push(rule);
+        indegree.entry(rule.source.clone()).or_default();
+        indegree.entry(rule.target.clone()).or_default();
+        if edges
+            .entry(rule.source.clone())
+            .or_default()
+            .insert(rule.target.clone())
+        {
+            *indegree.entry(rule.target.clone()).or_default() += 1;
         }
     }
+    for conversions in outgoing.values_mut() {
+        conversions.sort_by(|left, right| {
+            (&left.target, left.input_points, left.output_points).cmp(&(
+                &right.target,
+                right.input_points,
+                right.output_points,
+            ))
+        });
+    }
+
+    let mut ready: BTreeSet<String> = indegree
+        .iter()
+        .filter_map(|(tag, degree)| (*degree == 0).then_some(tag.clone()))
+        .collect();
+    let mut converted = pool.clone();
+    let mut visited = 0;
+    while let Some(source) = ready.iter().next().cloned() {
+        ready.remove(&source);
+        visited += 1;
+        let available = converted.get(&source).copied().unwrap_or(0).max(0);
+        if let Some(conversions) = outgoing.get(&source) {
+            for rule in conversions {
+                let gained = (available / rule.input_points).saturating_mul(rule.output_points);
+                if gained > 0 {
+                    let target = converted.entry(rule.target.clone()).or_default();
+                    *target = target.saturating_add(gained);
+                }
+            }
+        }
+        if let Some(targets) = edges.get(&source) {
+            for target in targets {
+                let degree = indegree
+                    .get_mut(target)
+                    .ok_or_else(|| RuleError::internal("基建资源转化图索引不完整"))?;
+                *degree -= 1;
+                if *degree == 0 {
+                    ready.insert(target.clone());
+                }
+            }
+        }
+    }
+
+    if visited != indegree.len() {
+        return Err(RuleError::internal("基建资源点转化关系存在循环"));
+    }
+    *pool = converted;
+    Ok(())
 }
 
 /// 基建内全部在岗干员产出的资源点汇总（含转化）。
 pub fn resource_pool_from_state(
     state: &mut PlayerState,
     package: &Package,
-) -> HashMap<String, i64> {
+) -> Result<HashMap<String, i64>, RuleError> {
     let (chars, mut ctx) = stationed_chars(state);
     let local = local_dorm_points_enabled(state);
     let mut by_inst: HashMap<i64, Vec<ActiveBuff>> = HashMap::new();
@@ -1147,7 +1202,7 @@ pub fn resource_pool_from_state(
         .collect();
     ctx.work_tag_counts = work_tag_counts(state, package, &by_inst, &work_members);
     let mut pool: HashMap<String, i64> = HashMap::new();
-    let mut rules: Vec<(i64, String, String)> = Vec::new();
+    let mut rules = Vec::new();
     for ch in &chars {
         let Some(buffs) = by_inst.get(&ch.inst_id) else {
             continue;
@@ -1157,15 +1212,18 @@ pub fn resource_pool_from_state(
         }
         rules.extend(transformation_rules(buffs));
     }
-    apply_rules(&mut pool, &rules);
+    apply_rules(&mut pool, &rules)?;
     pool.retain(|_, value| *value > 0);
-    pool
+    Ok(pool)
 }
 
 /// 把一组技能的转化规则套到已有资源池上（供测试与房间投影复用）。
-pub fn apply_transformations(pool: &mut HashMap<String, i64>, buffs: &[ActiveBuff]) {
+pub fn apply_transformations(
+    pool: &mut HashMap<String, i64>,
+    buffs: &[ActiveBuff],
+) -> Result<(), RuleError> {
     let rules = transformation_rules(buffs);
-    apply_rules(pool, &rules);
+    apply_rules(pool, &rules)
 }
 
 /// 房间投影：把每名在岗干员的产出写回其所在房间的 `buff.point`（官方线格式口径）。

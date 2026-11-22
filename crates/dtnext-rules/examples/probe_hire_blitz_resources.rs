@@ -110,7 +110,7 @@ fn project(
         room_speed::enable_multi_resource_speed(&mut state, 1)?;
     }
     room_speed::apply_room_speed_projection(&mut state, Some(package))?;
-    let pool = dtnext_rules::resource_points::resource_pool_from_state(&mut state, package);
+    let pool = dtnext_rules::resource_points::resource_pool_from_state(&mut state, package)?;
     let speed = state
         .get_f64(&["building", "rooms", "HIRE", "hire", "buff", "speed"])
         .unwrap_or(0.0);

@@ -520,6 +520,36 @@ fn stationed_term_count(char_ids: &HashMap<i64, String>, package: &Package, term
         .count() as i64
 }
 
+fn stationed_term_count_scoped(
+    slots: &[(String, String, i64, Vec<i64>)],
+    char_ids: &HashMap<i64, String>,
+    package: &Package,
+    term_id: &str,
+    exclude_activity_room: bool,
+) -> i64 {
+    if !exclude_activity_room {
+        return stationed_term_count(char_ids, package, term_id);
+    }
+    let names = term_member_names(package, term_id);
+    if names.is_empty() {
+        return 0;
+    }
+    let mut seen = HashSet::new();
+    slots
+        .iter()
+        .filter(|(_, room, _, _)| room != "PRIVATE")
+        .flat_map(|(_, _, _, members)| members)
+        .filter(|inst| seen.insert(**inst))
+        .filter_map(|inst| char_ids.get(inst))
+        .filter(|char_id| {
+            package
+                .record("character_table", "Characters", char_id)
+                .and_then(|record| record.str("Name"))
+                .is_some_and(|name| names.iter().any(|candidate| candidate == name))
+        })
+        .count() as i64
+}
+
 /// 房间内条件技能需要的成员上下文。
 struct RoomMemberContext<'a> {
     room_chars: &'a [String],
@@ -529,6 +559,7 @@ struct RoomMemberContext<'a> {
     slots: &'a [(String, String, i64, Vec<i64>)],
     package: &'a Package,
     elapsed: bool,
+    activity_room_exclusion: bool,
     multi_resource_speed: bool,
     manufacture_trade_gold_scope: bool,
     manufacture_formula_speed_scope: bool,
@@ -979,10 +1010,15 @@ fn same_room_named_speed_value(description: &str, context: &RoomMemberContext<'_
 }
 
 /// 有至少一名命中术语的干员进驻的设施槽位数（同房多人只计一间）。
-fn rooms_with_term(context: &RoomMemberContext<'_>, term_id: &str) -> i64 {
+fn rooms_with_term(
+    context: &RoomMemberContext<'_>,
+    term_id: &str,
+    exclude_activity_room: bool,
+) -> i64 {
     context
         .slots
         .iter()
+        .filter(|(_, room, _, _)| !exclude_activity_room || room != "PRIVATE")
         .filter(|(_, _, _, members)| {
             let chars: Vec<String> = members
                 .iter()
@@ -1223,7 +1259,13 @@ fn conditional_speed_value(
     {
         let context = context?;
         let term = description_term_id(description)?;
-        let count = stationed_term_count(context.stationed, context.package, &term)
+        let count = stationed_term_count_scoped(
+            context.slots,
+            context.stationed,
+            context.package,
+            &term,
+            context.activity_room_exclusion && description.contains("活动室"),
+        )
             .saturating_sub(1)
             .min(number_after(description, "最多").unwrap_or(5).max(0));
         return Some(first + percentages.get(1).copied().unwrap_or(0.0) * count as f64);
@@ -1308,7 +1350,11 @@ fn conditional_speed_value(
     if description.contains("每有一间") && description.contains("设施") {
         let context = context?;
         let term = description_term_id(description)?;
-        let rooms = rooms_with_term(context, &term);
+        let rooms = rooms_with_term(
+            context,
+            &term,
+            context.activity_room_exclusion && description.contains("活动室"),
+        );
         let cap = number_after(description, "最多").unwrap_or(rooms).max(0);
         let rooms = rooms.min(cap) as f64;
         let base = parse_percent_values(&description[..description.find("每有一间")?])
@@ -1357,7 +1403,13 @@ fn conditional_speed_value(
     if description.contains("基建内") && personnel_count {
         let context = context?;
         let term = description_term_id(description)?;
-        let count = stationed_term_count(context.stationed, context.package, &term);
+        let count = stationed_term_count_scoped(
+            context.slots,
+            context.stationed,
+            context.package,
+            &term,
+            context.activity_room_exclusion && description.contains("活动室"),
+        );
         let cap = number_after(description, "最多").unwrap_or(count).max(0);
         let count = count.min(cap) as f64;
         return Some(first + percentages.get(1).copied().unwrap_or(0.0) * count);
@@ -1431,8 +1483,26 @@ fn gold_context(
             })
     });
     let base = gold_line_base(state, package, slots);
+    let activity_room_exclusion =
+        crate::building_skills::activity_room_exclusion_enabled(state);
+    let durin_excludes_activity = slots
+        .iter()
+        .filter(|(_, room, _, _)| room == "TRADING")
+        .flat_map(|(_, _, _, members)| members)
+        .filter_map(|inst| active.get(inst))
+        .flatten()
+        .any(|buff| {
+            buff.buff_id.starts_with("trade_ord_line_durin")
+                && buff.description.contains("活动室")
+        });
     let durin_count = if has_provider {
-        stationed_term_count(char_ids, package, DURIN_TERM)
+        stationed_term_count_scoped(
+            slots,
+            char_ids,
+            package,
+            DURIN_TERM,
+            activity_room_exclusion && durin_excludes_activity,
+        )
     } else {
         0
     };
@@ -2472,6 +2542,8 @@ pub(crate) fn write_from_active(
                 slots,
                 package,
                 elapsed,
+                activity_room_exclusion:
+                    crate::building_skills::activity_room_exclusion_enabled(state),
                 multi_resource_speed: multi_resource_speed_enabled(state),
                 manufacture_trade_gold_scope,
                 manufacture_formula_speed_scope,
@@ -2728,7 +2800,7 @@ pub fn apply_room_speed_projection(
         }
     }
     let pool =
-        crate::resource_points::resource_pool_from_active(state, &slots, &active, Some(package));
+        crate::resource_points::resource_pool_from_active(state, &slots, &active, Some(package))?;
     write_from_active(
         state,
         &slots,

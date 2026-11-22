@@ -1,10 +1,26 @@
 //! Active skill selection shared by facility-specific evaluators.
 
+use crate::ext::{ext_get_i64, ext_set_i64};
+use crate::RuleError;
 use dtnext_data::Package;
+use dtnext_state::PlayerState;
 
 pub(crate) const BUILDING_TABLE: &str = "building_data";
 const CHARS_CONTAINER: &str = "Chars";
 pub(crate) const BUFFS_CONTAINER: &str = "Buffs";
+const ACTIVITY_ROOM_EXCLUSION: &[&str] = &["building", "activityRoomExclusionAt"];
+
+pub fn activity_room_exclusion_enabled(state: &mut PlayerState) -> bool {
+    ext_get_i64(state, ACTIVITY_ROOM_EXCLUSION).is_some()
+}
+
+pub fn enable_activity_room_exclusion(
+    state: &mut PlayerState,
+    now: i64,
+) -> Result<(), RuleError> {
+    ext_set_i64(state, ACTIVITY_ROOM_EXCLUSION, now)?;
+    Ok(())
+}
 
 /// Normalized family name shared by all level rows of one skill.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]

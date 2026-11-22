@@ -239,6 +239,14 @@ pub(super) fn tick_elapsed(
     let activate_trade_order_rarity = version >= crate::persist::BUILDING_ELAPSED_TRADE_ORDER_RARITY
         && package.is_some()
         && !dtnext_rules::trading::order_rarity_enabled(player);
+    let activate_activity_room_exclusion =
+        version >= crate::persist::BUILDING_ELAPSED_ACTIVITY_ROOM_EXCLUSION
+            && package.is_some()
+            && !dtnext_rules::building_skills::activity_room_exclusion_enabled(player);
+    let activate_trade_order_duration_scope =
+        version >= crate::persist::BUILDING_ELAPSED_TRADE_ORDER_DURATION_SCOPE
+            && package.is_some()
+            && !dtnext_rules::trading::order_duration_scope_enabled(player);
     if !activate_recycle
         && !activate_clue
         && !activate_warehouse
@@ -276,6 +284,8 @@ pub(super) fn tick_elapsed(
         && !activate_control_training_scope
         && !activate_clue_tendency_scope
         && !activate_trade_order_rarity
+        && !activate_activity_room_exclusion
+        && !activate_trade_order_duration_scope
         && clock.is_some_and(|last| last >= ts)
     {
         return Ok(false);
@@ -292,6 +302,12 @@ pub(super) fn tick_elapsed(
     dtnext_rules::accrue::advance_building(
         player, package, constants, formulas, trading, clue, ts,
     )?;
+    if activate_activity_room_exclusion {
+        dtnext_rules::building_skills::enable_activity_room_exclusion(player, ts)?;
+    }
+    if activate_trade_order_duration_scope {
+        dtnext_rules::trading::enable_order_duration_scope(player, ts)?;
+    }
     if activate_warehouse {
         dtnext_rules::manufacture::enable_warehouse(player, ts)?;
     }
@@ -430,6 +446,8 @@ pub(super) fn tick_elapsed(
         || activate_facility_level_scope
         || activate_control_training_scope
         || activate_clue_tendency_scope
+        || activate_activity_room_exclusion
+        || activate_trade_order_duration_scope
         || (activate_recycle && clock == Some(ts))
     {
         dtnext_rules::recompute_char_scales_at(player, package, ts)?;
@@ -571,11 +589,13 @@ pub(super) fn refresh_events(
             target = target.min(next);
         }
         if dtnext_rules::clue::elapsed_idle_enabled(player) {
-            if let Some(next) = package.and_then(|package| {
+            if let Some(package) = package {
                 let constants = dtnext_rules::clue::load_clue_constants(package);
-                dtnext_rules::clue::next_clue_completion(player, package, &constants, ts)
-            }) {
-                target = target.min(next);
+                if let Some(next) =
+                    dtnext_rules::clue::next_clue_completion(player, package, &constants, ts)?
+                {
+                    target = target.min(next);
+                }
             }
         }
     }
