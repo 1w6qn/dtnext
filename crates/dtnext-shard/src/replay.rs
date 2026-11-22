@@ -7,13 +7,26 @@ use crate::building_report::{
     advance_delivery_missions, assist_report_add_manufacture, assist_report_add_trading,
     assist_report_gold,
 };
-use crate::persist::{OP_PAY_CONFIRM, Record};
+use crate::persist::{Record, OP_PAY_CONFIRM};
 use crate::resources::ShardResources;
 use dtnext_rules::{
     BuildingConstants, ClueConstants, FurnitureIndex, ManufactFormula, TradingConstants,
     WorkshopFormula,
 };
 use dtnext_store::Store as PlayerDb;
+
+fn is_stationed_instance(state: &mut PlayerState, target: i64) -> bool {
+    state
+        .object_keys(&["building", "roomSlots"])
+        .unwrap_or_default()
+        .iter()
+        .any(|slot| {
+            state
+                .get(&["building", "roomSlots", slot, "charInstIds"])
+                .and_then(|ids| ids.as_array().cloned())
+                .is_some_and(|ids| ids.iter().any(|id| id.as_i64() == Some(target)))
+        })
+}
 
 mod building_legacy;
 mod pay;
@@ -195,10 +208,21 @@ fn replay_gacha_record(
         }
         OP_RECRUIT_REFRESH_TAGS => {
             let stock = Some(payload.get("stock").and_then(serde_json::Value::as_i64));
-            if v2 && payload.get("hireElapsed").and_then(serde_json::Value::as_bool) == Some(true) {
+            if v2
+                && payload
+                    .get("hireElapsed")
+                    .and_then(serde_json::Value::as_bool)
+                    == Some(true)
+            {
                 dtnext_rules::recruit::refresh_normal_tags_at(
-                    &mut prepared, package, slot, Some(&tags), stock, record.ts,
-                ).map(|_| ())
+                    &mut prepared,
+                    package,
+                    slot,
+                    Some(&tags),
+                    stock,
+                    record.ts,
+                )
+                .map(|_| ())
             } else {
                 let apply = if v2 {
                     dtnext_rules::refresh_normal_tags
@@ -415,6 +439,39 @@ impl<'a> Context<'a> {
         }
     }
 
+    fn replay_current_building_skill_scope(
+        &self,
+        state: &mut PlayerState,
+        record: &Record,
+    ) -> bool {
+        if self.package.is_none() {
+            return true;
+        }
+        let mut prepared = state.fork();
+        match building::tick_elapsed(
+            &mut prepared,
+            building::BuildingTickResources {
+                formulas: self.formulas,
+                constants: self.constants,
+                trading: self.trading,
+                clue: self.clue,
+                package: self.package.map(Arc::as_ref),
+            },
+            record.ts,
+            true,
+            persist::BUILDING_ELAPSED_CONTROL_STATIC_SKILL_SCOPE,
+        ) {
+            Ok(_) => {
+                *state = prepared;
+                true
+            }
+            Err(err) => {
+                tracing::warn!(seq = record.seq, uid = %record.uid, error = %err, "replay building skill scope initialization failed");
+                false
+            }
+        }
+    }
+
     /// 解释单条 WAL 记录；错误策略由对应操作分支保持原有语义。
     pub(super) fn apply(&self, db: &PlayerDb, state: &mut PlayerState, record: &Record) {
         let Self {
@@ -433,14 +490,47 @@ impl<'a> Context<'a> {
             crisis,
             gacha,
         } = *self;
-        if matches!(record.op,
-            OP_SETTLE_SALE | OP_DELIVERY_ORDER | OP_DELIVERY_BATCH_ORDER | OP_ACCELERATE_ORDER
-            | OP_CHANGE_STRATEGY | OP_CHANGE_SALE_SOLUTION | OP_DELETE_ORDER
-            | OP_SETTLE_MANUFACTURE | OP_CHANGE_MANUFACTURE_SOLUTION | OP_ACCELERATE_SOLUTION
+        let skill_scope = record_payload(record).filter(|payload| {
+            payload
+                .get("buildingSkillScopeVersion")
+                .and_then(serde_json::Value::as_i64)
+                == Some(1)
+        });
+        let scope_applies = skill_scope.as_ref().is_some_and(|payload| {
+            payload
+                .get("buildingSkillScopeInstId")
+                .and_then(serde_json::Value::as_i64)
+                .is_none_or(|inst| is_stationed_instance(state, inst))
+        });
+        if scope_applies && !self.replay_current_building_skill_scope(state, record)
+        {
+            return;
+        }
+        if matches!(
+            record.op,
+            OP_SETTLE_SALE
+                | OP_DELIVERY_ORDER
+                | OP_DELIVERY_BATCH_ORDER
+                | OP_ACCELERATE_ORDER
+                | OP_CHANGE_STRATEGY
+                | OP_CHANGE_SALE_SOLUTION
+                | OP_DELETE_ORDER
+                | OP_SETTLE_MANUFACTURE
+                | OP_CHANGE_MANUFACTURE_SOLUTION
+                | OP_ACCELERATE_SOLUTION
         ) {
-            let Some(payload) = record_payload(record) else { return };
+            let Some(payload) = record_payload(record) else {
+                return;
+            };
             if payload["version"].as_i64() == Some(3) {
-                if let Err(error) = replay_timed_building(record, &payload, state, package.cloned(), trading, formulas) {
+                if let Err(error) = replay_timed_building(
+                    record,
+                    &payload,
+                    state,
+                    package.cloned(),
+                    trading,
+                    formulas,
+                ) {
                     tracing::warn!(seq = record.seq, uid = %record.uid, ?error, "replay timed building action failed");
                 }
                 return;
@@ -4215,13 +4305,32 @@ impl<'a> Context<'a> {
                 let Some(package) = package else {
                     return;
                 };
-                if let Err(err) = dtnext_rules::change_char_template(
+                match dtnext_rules::change_char_template(
                     state,
                     Some(&**package),
                     char_inst_id,
                     template_id,
                 ) {
-                    tracing::warn!(seq = record.seq, uid = %record.uid, error = %err, "replay changeCharTemplate failed; skipping");
+                    Ok(outcome)
+                        if outcome.changed
+                            && payload
+                                .get("buildingSkillScopeVersion")
+                                .and_then(serde_json::Value::as_i64)
+                                == Some(1)
+                            && dtnext_rules::accrue::building_clock(state).is_some() =>
+                    {
+                        if let Err(err) = dtnext_rules::recompute_char_scales_at(
+                            state,
+                            Some(&**package),
+                            record.ts,
+                        ) {
+                            tracing::warn!(seq = record.seq, uid = %record.uid, error = %err, "replay changeCharTemplate projection failed");
+                        }
+                    }
+                    Ok(_) => {}
+                    Err(err) => {
+                        tracing::warn!(seq = record.seq, uid = %record.uid, error = %err, "replay changeCharTemplate failed; skipping");
+                    }
                 }
             }
             OP_CHANGE_SKIN_SP_STATE => {
@@ -6234,11 +6343,18 @@ impl<'a> Context<'a> {
                 let change = |state: &mut PlayerState| {
                     dtnext_rules::build_room(state, package, room_slot_id, room_id, record.ts)
                 };
-                let result = if payload.get("version").and_then(serde_json::Value::as_i64) == Some(2) {
-                    dtnext_rules::construction::apply_timed_change(state, package, record.ts, change, |outcome| outcome.built)
-                } else {
-                    change(state)
-                };
+                let result =
+                    if payload.get("version").and_then(serde_json::Value::as_i64) == Some(2) {
+                        dtnext_rules::construction::apply_timed_change(
+                            state,
+                            package,
+                            record.ts,
+                            change,
+                            |outcome| outcome.built,
+                        )
+                    } else {
+                        change(state)
+                    };
                 match result {
                     Ok(_) => {}
                     Err(err) => tracing::warn!(
@@ -6285,9 +6401,16 @@ impl<'a> Context<'a> {
                 } else {
                     dtnext_rules::construction::upgrade_room_legacy
                 };
-                let change = |state: &mut PlayerState| upgrade(state, package, room_slot_id, target_level);
+                let change =
+                    |state: &mut PlayerState| upgrade(state, package, room_slot_id, target_level);
                 let result = if version == Some(3) {
-                    dtnext_rules::construction::apply_timed_change(state, package, record.ts, change, |outcome| outcome.upgraded)
+                    dtnext_rules::construction::apply_timed_change(
+                        state,
+                        package,
+                        record.ts,
+                        change,
+                        |outcome| outcome.upgraded,
+                    )
                 } else {
                     change(state)
                 };
@@ -6327,10 +6450,18 @@ impl<'a> Context<'a> {
                     };
                     let package = package.map(|pkg| pkg.as_ref());
                     let change = |state: &mut PlayerState| {
-                        dtnext_rules::construction::complete_upgrade_room_targeted(state, package, slot, level, record.ts)
+                        dtnext_rules::construction::complete_upgrade_room_targeted(
+                            state, package, slot, level, record.ts,
+                        )
                     };
                     if version == 3 {
-                        dtnext_rules::construction::apply_timed_change(state, package, record.ts, change, |outcome| !outcome.completed.is_empty())
+                        dtnext_rules::construction::apply_timed_change(
+                            state,
+                            package,
+                            record.ts,
+                            change,
+                            |outcome| !outcome.completed.is_empty(),
+                        )
                     } else {
                         change(state)
                     }
@@ -6371,12 +6502,21 @@ impl<'a> Context<'a> {
                     return;
                 }
                 let package = package.map(|pkg| pkg.as_ref());
-                let change = |state: &mut PlayerState| dtnext_rules::degrade_room(state, package, room_slot_id);
-                let result = if payload.get("version").and_then(serde_json::Value::as_i64) == Some(2) {
-                    dtnext_rules::construction::apply_timed_change(state, package, record.ts, change, |outcome| outcome.degraded)
-                } else {
-                    change(state)
+                let change = |state: &mut PlayerState| {
+                    dtnext_rules::degrade_room(state, package, room_slot_id)
                 };
+                let result =
+                    if payload.get("version").and_then(serde_json::Value::as_i64) == Some(2) {
+                        dtnext_rules::construction::apply_timed_change(
+                            state,
+                            package,
+                            record.ts,
+                            change,
+                            |outcome| outcome.degraded,
+                        )
+                    } else {
+                        change(state)
+                    };
                 match result {
                     Ok(_) => {}
                     Err(err) => tracing::warn!(
@@ -6462,25 +6602,89 @@ fn replay_timed_building(
     formulas: &HashMap<String, ManufactFormula>,
 ) -> Result<(), ShardError> {
     let slots = |field: &str| {
-        payload[field].as_array().into_iter().flatten()
-            .filter_map(|item| item.as_str().map(str::to_owned)).collect::<Vec<_>>()
+        payload[field]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .filter_map(|item| item.as_str().map(str::to_owned))
+            .collect::<Vec<_>>()
     };
-    let required_slot = || payload["slotId"].as_str().ok_or_else(|| ShardError::from(RuleError::bad_request("缺少 slotId")));
+    let required_slot = || {
+        payload["slotId"]
+            .as_str()
+            .ok_or_else(|| ShardError::from(RuleError::bad_request("缺少 slotId")))
+    };
     let order_id = payload["orderId"].as_i64();
-    let input_capacity = package.as_deref().map(dtnext_rules::manufact_input_capacity).unwrap_or(dtnext_rules::MANUFACT_INPUT_CAPACITY);
-    let reduce_time_unit = package.as_deref().map(dtnext_rules::manufact_reduce_time_unit).unwrap_or(dtnext_rules::DEFAULT_MANUFACT_REDUCE_TIME_UNIT);
+    let input_capacity = package
+        .as_deref()
+        .map(dtnext_rules::manufact_input_capacity)
+        .unwrap_or(dtnext_rules::MANUFACT_INPUT_CAPACITY);
+    let reduce_time_unit = package
+        .as_deref()
+        .map(dtnext_rules::manufact_reduce_time_unit)
+        .unwrap_or(dtnext_rules::DEFAULT_MANUFACT_REDUCE_TIME_UNIT);
     let mut player = PlayerWorker::new(state.fork(), package);
     match record.op {
         OP_SETTLE_SALE => player.settle_sale_response(record.ts, &slots("roomSlotIdList"), trading),
-        OP_DELIVERY_ORDER => player.delivery_order_response(record.ts, required_slot()?, order_id, trading),
-        OP_DELIVERY_BATCH_ORDER => player.delivery_batch_order_response(record.ts, &slots("slotList"), trading),
-        OP_ACCELERATE_ORDER => player.accelerate_order_response(record.ts, required_slot()?, order_id, payload["cost"].as_i64(), trading),
-        OP_CHANGE_STRATEGY => player.change_strategy_response(record.ts, required_slot()?, payload["strategy"].as_str().ok_or_else(|| ShardError::from(RuleError::bad_request("缺少 strategy")))?),
-        OP_CHANGE_SALE_SOLUTION => player.change_sale_solution_response(record.ts, required_slot()?, payload["targetFormulaId"].as_str(), payload["solutionCount"].as_i64(), trading),
-        OP_DELETE_ORDER => player.delete_order_response(record.ts, required_slot()?, order_id.ok_or_else(|| ShardError::from(RuleError::bad_request("缺少 orderId")))?, trading),
-        OP_SETTLE_MANUFACTURE => player.settle_manufacture_response(record.ts, &slots("roomSlotIdList"), payload["supplement"].as_i64().unwrap_or(0), input_capacity, formulas).map_err(ShardError::from),
-        OP_CHANGE_MANUFACTURE_SOLUTION => player.change_manufacture_solution_response(formulas, payload["roomSlotId"].as_str().unwrap_or_default(), payload["targetFormulaId"].as_str().unwrap_or_default(), payload["solutionCount"].as_i64().unwrap_or(0), input_capacity, record.ts).map_err(ShardError::from),
-        OP_ACCELERATE_SOLUTION => player.accelerate_solution_response(record.ts, required_slot()?, payload["cost"].as_i64(), formulas, reduce_time_unit),
+        OP_DELIVERY_ORDER => {
+            player.delivery_order_response(record.ts, required_slot()?, order_id, trading)
+        }
+        OP_DELIVERY_BATCH_ORDER => {
+            player.delivery_batch_order_response(record.ts, &slots("slotList"), trading)
+        }
+        OP_ACCELERATE_ORDER => player.accelerate_order_response(
+            record.ts,
+            required_slot()?,
+            order_id,
+            payload["cost"].as_i64(),
+            trading,
+        ),
+        OP_CHANGE_STRATEGY => player.change_strategy_response(
+            record.ts,
+            required_slot()?,
+            payload["strategy"]
+                .as_str()
+                .ok_or_else(|| ShardError::from(RuleError::bad_request("缺少 strategy")))?,
+        ),
+        OP_CHANGE_SALE_SOLUTION => player.change_sale_solution_response(
+            record.ts,
+            required_slot()?,
+            payload["targetFormulaId"].as_str(),
+            payload["solutionCount"].as_i64(),
+            trading,
+        ),
+        OP_DELETE_ORDER => player.delete_order_response(
+            record.ts,
+            required_slot()?,
+            order_id.ok_or_else(|| ShardError::from(RuleError::bad_request("缺少 orderId")))?,
+            trading,
+        ),
+        OP_SETTLE_MANUFACTURE => player
+            .settle_manufacture_response(
+                record.ts,
+                &slots("roomSlotIdList"),
+                payload["supplement"].as_i64().unwrap_or(0),
+                input_capacity,
+                formulas,
+            )
+            .map_err(ShardError::from),
+        OP_CHANGE_MANUFACTURE_SOLUTION => player
+            .change_manufacture_solution_response(
+                formulas,
+                payload["roomSlotId"].as_str().unwrap_or_default(),
+                payload["targetFormulaId"].as_str().unwrap_or_default(),
+                payload["solutionCount"].as_i64().unwrap_or(0),
+                input_capacity,
+                record.ts,
+            )
+            .map_err(ShardError::from),
+        OP_ACCELERATE_SOLUTION => player.accelerate_solution_response(
+            record.ts,
+            required_slot()?,
+            payload["cost"].as_i64(),
+            formulas,
+            reduce_time_unit,
+        ),
         _ => unreachable!("not a timed building operation"),
     }?;
     *state = player.player;

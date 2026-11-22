@@ -247,6 +247,10 @@ pub(super) fn tick_elapsed(
         version >= crate::persist::BUILDING_ELAPSED_TRADE_ORDER_DURATION_SCOPE
             && package.is_some()
             && !dtnext_rules::trading::order_duration_scope_enabled(player);
+    let activate_control_static_skill_scope =
+        version >= crate::persist::BUILDING_ELAPSED_CONTROL_STATIC_SKILL_SCOPE
+            && package.is_some()
+            && !dtnext_rules::mood::control_static_skill_scope_enabled(player);
     if !activate_recycle
         && !activate_clue
         && !activate_warehouse
@@ -286,6 +290,7 @@ pub(super) fn tick_elapsed(
         && !activate_trade_order_rarity
         && !activate_activity_room_exclusion
         && !activate_trade_order_duration_scope
+        && !activate_control_static_skill_scope
         && clock.is_some_and(|last| last >= ts)
     {
         return Ok(false);
@@ -307,6 +312,9 @@ pub(super) fn tick_elapsed(
     }
     if activate_trade_order_duration_scope {
         dtnext_rules::trading::enable_order_duration_scope(player, ts)?;
+    }
+    if activate_control_static_skill_scope {
+        dtnext_rules::mood::enable_control_static_skill_scope(player, ts)?;
     }
     if activate_warehouse {
         dtnext_rules::manufacture::enable_warehouse(player, ts)?;
@@ -448,6 +456,7 @@ pub(super) fn tick_elapsed(
         || activate_clue_tendency_scope
         || activate_activity_room_exclusion
         || activate_trade_order_duration_scope
+        || activate_control_static_skill_scope
         || (activate_recycle && clock == Some(ts))
     {
         dtnext_rules::recompute_char_scales_at(player, package, ts)?;

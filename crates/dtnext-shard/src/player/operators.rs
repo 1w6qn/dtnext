@@ -90,6 +90,15 @@ impl PlayerWorker {
             template_id,
         )
         .map_err(ShardError::from)?;
+        if outcome.changed {
+            if let (Some(package), Some(now)) = (
+                package,
+                dtnext_rules::accrue::building_clock(&mut self.player),
+            ) {
+                dtnext_rules::recompute_char_scales_at(&mut self.player, Some(package), now)
+                    .map_err(ShardError::from)?;
+            }
+        }
         tracing::info!(
             char_inst_id,
             template = %template_id,
@@ -227,7 +236,7 @@ impl PlayerWorker {
         let outcome = with_building_growth(&mut self.player, package, char_inst_id, now, |state| {
             dtnext_rules::upgrade_char(state, package, char_inst_id, exp_mats)
         })
-            .map_err(ShardError::from)?;
+        .map_err(ShardError::from)?;
         tracing::info!(
             char_inst_id,
             mats = exp_mats.len(),
@@ -276,7 +285,14 @@ impl PlayerWorker {
         package: Option<&Package>,
     ) -> ShardResult {
         let outcome = with_building_growth(&mut self.player, package, char_inst_id, now, |state| {
-            dtnext_rules::evolve_char_use_item(state, package, char_inst_id, item_id, Some(inst_id), now)
+            dtnext_rules::evolve_char_use_item(
+                state,
+                package,
+                char_inst_id,
+                item_id,
+                Some(inst_id),
+                now,
+            )
         })
         .map_err(ShardError::from)?;
         tracing::info!(char_inst_id, item = %item_id, changed = outcome.changed, "evolveCharUseItem");
@@ -297,7 +313,14 @@ impl PlayerWorker {
         package: Option<&Package>,
     ) -> ShardResult {
         let outcome = with_building_growth(&mut self.player, package, char_inst_id, now, |state| {
-            dtnext_rules::upgrade_char_level_max_use_item(state, package, char_inst_id, item_id, Some(inst_id), now)
+            dtnext_rules::upgrade_char_level_max_use_item(
+                state,
+                package,
+                char_inst_id,
+                item_id,
+                Some(inst_id),
+                now,
+            )
         })
         .map_err(ShardError::from)?;
         tracing::info!(char_inst_id, item = %item_id, changed = outcome.changed, "upgradeCharLevelMaxUseItem");

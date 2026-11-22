@@ -1454,6 +1454,8 @@ pub const BUILDING_ELAPSED_TRADE_ORDER_RARITY: u8 = 36;
 pub const BUILDING_ELAPSED_ACTIVITY_ROOM_EXCLUSION: u8 = 37;
 /// 版本 38 使固定两件交付订单按实际交付数选择周期。
 pub const BUILDING_ELAPSED_TRADE_ORDER_DURATION_SCOPE: u8 = 38;
+/// 版本 39 初始化直达基建/干员操作中的新控制中枢技能投影。
+pub const BUILDING_ELAPSED_CONTROL_STATIC_SKILL_SCOPE: u8 = 39;
 /// /building/settleRecycleRoom（payload: {roomSlotIdList}）。
 pub const OP_SETTLE_RECYCLE_ROOM: u16 = 282;
 /// /building/boostRecycleRoom（payload: {roomSlotId,costItemList}）。

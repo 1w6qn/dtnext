@@ -64,7 +64,7 @@
 //!   中枢 `hire.spUp{base,up}` 与
 //!   `sSpeed`/`roomSpeed` 子字段**不做**：客户端反编译树
 //!   全树搜索 spUp/roomSpeed/speedUp 零命中（客户端不消费），无权威口径可对拍。
-use std::collections::{HashMap, HashSet};
+use std::collections::{BTreeMap, HashMap, HashSet};
 
 use dtnext_data::Package;
 use dtnext_state::PlayerState;
@@ -1453,6 +1453,7 @@ fn recompute_char_scales_inner(
         .collect();
     let has_amiya = control_members.iter().any(|(_, id)| id == "char_002_amiya");
     let control_training_scope = highest_per_slot && control_training_scope_enabled(state);
+    let control_static_skill_scope = control_static_skill_scope_enabled(state);
     let has_reset_partner = control_members
         .iter()
         .any(|(_, id)| id == "char_4182_oblvns");
@@ -1471,6 +1472,7 @@ fn recompute_char_scales_inner(
                     &occupancy,
                     control_training_scope,
                     activity_room_exclusion,
+                    control_static_skill_scope,
                     &resource_pool,
                     highest_per_slot,
                     control_expansion_enabled(state),
@@ -1479,10 +1481,16 @@ fn recompute_char_scales_inner(
                 ),
             )
         });
-    if highest_per_slot {
+    if highest_per_slot || control_static_skill_scope {
         if let Some((_, projection)) = &mut control_projection {
             projection.room_products = control_room_products(
-                &room_slots, &control_members, &active, &char_ids, package, local_trade_threshold,
+                &room_slots,
+                &control_members,
+                &active,
+                &char_ids,
+                package,
+                local_trade_threshold,
+                control_static_skill_scope && !highest_per_slot,
             );
         }
     }
@@ -1530,7 +1538,7 @@ fn recompute_char_scales_inner(
             Some(index) => {
                 let (slot_id, info) = &slots[*index];
                 match info.room_type.as_str() {
-                    "CONTROL" if highest_per_slot => {
+                    "CONTROL" if highest_per_slot || control_static_skill_scope => {
                         let global = control_projection
                             .as_ref()
                             .and_then(|(_, projection)| {
@@ -2288,11 +2296,38 @@ fn control_room_products(
     char_ids: &HashMap<i64, String>,
     package: &Package,
     local_trade_threshold: bool,
+    select_highest_per_family: bool,
 ) -> HashMap<String, ControlRoomProducts> {
-    let modifiers: Vec<_> = control_members
-        .iter()
-        .filter_map(|(inst, _)| active.get(inst))
-        .flatten()
+    let source: Vec<&ActiveBuff> = if select_highest_per_family {
+        let mut selected = BTreeMap::<(i64, String), &ActiveBuff>::new();
+        for (inst, _) in control_members {
+            for buff in active.get(inst).into_iter().flatten() {
+                if room_product_family(buff, local_trade_threshold).is_none() {
+                    continue;
+                }
+                let key = (*inst, buff.family().as_str().to_owned());
+                selected
+                    .entry(key)
+                    .and_modify(|previous| {
+                        if (buff.cond_phase, buff.cond_level, buff.buff_id.as_str())
+                            > (previous.cond_phase, previous.cond_level, previous.buff_id.as_str())
+                        {
+                            *previous = buff;
+                        }
+                    })
+                    .or_insert(buff);
+            }
+        }
+        selected.into_values().collect()
+    } else {
+        control_members
+            .iter()
+            .filter_map(|(inst, _)| active.get(inst))
+            .flatten()
+            .collect()
+    };
+    let modifiers: Vec<_> = source
+        .into_iter()
         .filter_map(|buff| {
             let target = room_product_family(buff, local_trade_threshold)?;
             let desc = buff.description.as_str();
@@ -2379,6 +2414,7 @@ const CONTROL_EXPANSION: &[&str] = &["building", "controlMoodExpansionSince"];
 const CONTROL_FACTION_MOOD: &[&str] = &["building", "controlFactionMoodSince"];
 const CONTROL_TRADE_THRESHOLD: &[&str] = &["building", "controlTradeThresholdSince"];
 const CONTROL_TRAINING_SCOPE: &[&str] = &["building", "controlTrainingScopeSince"];
+const CONTROL_STATIC_SKILL_SCOPE: &[&str] = &["building", "controlStaticSkillScopeSince"];
 
 pub fn control_expansion_enabled(state: &mut PlayerState) -> bool {
     crate::ext::ext_get_i64(state, CONTROL_EXPANSION).is_some()
@@ -2414,6 +2450,21 @@ pub fn enable_control_training_scope(state: &mut PlayerState, now: i64) -> Resul
     if !control_training_scope_enabled(state) {
         crate::ext::ext_set_i64(state, CONTROL_TRAINING_SCOPE, now)?;
     }
+    Ok(())
+}
+
+pub fn control_static_skill_scope_enabled(state: &mut PlayerState) -> bool {
+    crate::ext::ext_get_i64(state, CONTROL_STATIC_SKILL_SCOPE).is_some()
+}
+
+pub fn enable_control_static_skill_scope(
+    state: &mut PlayerState,
+    now: i64,
+) -> Result<(), RuleError> {
+    if !control_static_skill_scope_enabled(state) {
+        crate::ext::ext_set_i64(state, CONTROL_STATIC_SKILL_SCOPE, now)?;
+    }
+    crate::building_skills::enable_activity_room_exclusion(state, now)?;
     Ok(())
 }
 
@@ -2627,10 +2678,12 @@ fn control_coefficient_value(
     elapsed: bool,
     control_training_scope: bool,
     activity_room_exclusion: bool,
+    control_static_skill_scope: bool,
 ) -> Option<(&'static str, f64)> {
     let target = control_target_room(&buff.buff_id)?;
     let description = buff.description.as_str();
     let percentages = parse_percent_values(description);
+    let current_control_scope = elapsed || control_static_skill_scope;
     if buff.buff_id.starts_with("control_train_spd") && control_training_scope {
         let value = if occupancy.training_specialization {
             percentages.first().copied()?
@@ -2639,7 +2692,7 @@ fn control_coefficient_value(
         };
         return Some((target, value));
     }
-    if elapsed && buff.buff_id.starts_with("control_meeting&ord") {
+    if current_control_scope && buff.buff_id.starts_with("control_meeting&ord") {
         let name = keyword_text(description.split_once("时，当")?.1)?;
         let present = occupancy
             .slots
@@ -2654,7 +2707,7 @@ fn control_coefficient_value(
             });
         return Some((target, if present { *percentages.first()? } else { 0.0 }));
     }
-    if elapsed && buff.buff_id.starts_with("control_meeting&mp_cost") {
+    if current_control_scope && buff.buff_id.starts_with("control_meeting&mp_cost") {
         let term = description
             .split_once('；')
             .map(|(first, _)| first)
@@ -2671,7 +2724,7 @@ fn control_coefficient_value(
             (count * rate).min(*percentages.get(1).unwrap_or(&f64::INFINITY)),
         ));
     }
-    if elapsed && buff.buff_id.starts_with("control_mp&meet_spd") {
+    if current_control_scope && buff.buff_id.starts_with("control_mp&meet_spd") {
         let partner = keyword_text(description)?;
         let matched = members
             .iter()
@@ -2720,7 +2773,7 @@ fn control_coefficient_value(
     }
     // 数量门槛类：「如果有 2 台以上<tag>进驻在发电站」。
     if description.contains("台以上") {
-        let met = if elapsed {
+        let met = if current_control_scope {
             let (prefix, _) = description.split_once("台以上")?;
             let need = keyword_text(prefix)?.parse::<usize>().ok()?;
             let count = occupancy
@@ -2874,12 +2927,14 @@ fn control_projection_from_active(
     occupancy: &RoomOccupancy,
     control_training_scope: bool,
     activity_room_exclusion: bool,
+    control_static_skill_scope: bool,
     pool: &HashMap<String, i64>,
     elapsed: bool,
     expand_control_skills: bool,
     faction_recovery: bool,
     local_trade_threshold: bool,
 ) -> ControlProjection {
+    let current_control_scope = elapsed || control_static_skill_scope;
     let has_mowang = members
         .iter()
         .any(|(_, char_id)| MOWANG_CHARS.contains(&char_id.as_str()));
@@ -2908,7 +2963,7 @@ fn control_projection_from_active(
                 continue;
             };
             let global_recovery = id.starts_with(CONTROL_MOOD_COST_PREFIX)
-                || (elapsed
+                || (current_control_scope
                     && (id.starts_with("control_mp_aegir2")
                         || id.starts_with("control_allCost_condChar")));
             if global_recovery
@@ -2976,7 +3031,7 @@ fn control_projection_from_active(
             }
             if desc.contains("其他设施") {
                 let mut value = base;
-                if elapsed && id.starts_with("control_mp_bd_cost_expand") {
+                if current_control_scope && id.starts_with("control_mp_bd_cost_expand") {
                     if let Some([step, extra, ..]) = desc
                         .split_once("每有")
                         .map(|(_, clause)| parse_vup_values(clause))
@@ -3028,11 +3083,11 @@ fn control_projection_from_active(
             if buff.buff_id.starts_with(CONTROL_MOOD_COST_PREFIX) {
                 continue;
             }
-            if elapsed && room_product_family(buff, local_trade_threshold).is_some() {
+            if current_control_scope && room_product_family(buff, local_trade_threshold).is_some() {
                 continue;
             }
             let desc = buff.description.as_str();
-            if elapsed && buff.buff_id.starts_with("control_mp_aegir2") {
+            if current_control_scope && buff.buff_id.starts_with("control_mp_aegir2") {
                 if let Some(term) = desc
                     .split_once("<$cc.c.abyssal2_")
                     .and_then(|(_, tail)| tail.split_once('>'))
@@ -3048,7 +3103,7 @@ fn control_projection_from_active(
                 }
                 continue;
             }
-            if elapsed && buff_group_key(&buff.buff_id) == "control_hire_spd" {
+            if current_control_scope && buff_group_key(&buff.buff_id) == "control_hire_spd" {
                 if let [threshold, bonus, ..] = parse_percent_values(desc).as_slice() {
                     if hire_threshold_bonus.is_none_or(|(_, previous)| *bonus > previous) {
                         hire_threshold_bonus = Some((*threshold, *bonus));
@@ -3056,7 +3111,7 @@ fn control_projection_from_active(
                 }
                 continue;
             }
-            if elapsed && buff.buff_id.starts_with("control_pow_bot") {
+            if current_control_scope && buff.buff_id.starts_with("control_pow_bot") {
                 if let Some(name) = keyword_text(desc) {
                     if occupancy.slots.iter().any(|(room, chars)| {
                         room == "POWER"
@@ -3084,6 +3139,7 @@ fn control_projection_from_active(
                 elapsed,
                 control_training_scope,
                 activity_room_exclusion,
+                control_static_skill_scope,
             )
             else {
                 continue;
@@ -3496,6 +3552,7 @@ pub fn recompute_control_projection(
     let control_training_scope = highest_per_slot && control_training_scope_enabled(state);
     let activity_room_exclusion =
         crate::building_skills::activity_room_exclusion_enabled(state);
+    let control_static_skill_scope = control_static_skill_scope_enabled(state);
     let projection = control_projection_from_active(
         &facts,
         &active,
@@ -3504,6 +3561,7 @@ pub fn recompute_control_projection(
         &occupancy,
         control_training_scope,
         activity_room_exclusion,
+        control_static_skill_scope,
         &resource_pool,
         highest_per_slot,
         control_expansion_enabled(state),
