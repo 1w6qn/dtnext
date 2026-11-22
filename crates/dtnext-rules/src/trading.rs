@@ -59,7 +59,7 @@ const DISTRIBUTION: [&[(i64, i64)]; 3] = [
 /// 贸易暖机阈值（秒）：α 3 小时、β 5 小时。
 const WARMUP_ALPHA_SECONDS: i64 = 3 * 3600;
 const WARMUP_BETA_SECONDS: i64 = 5 * 3600;
-/// 暖机订单分布：4/3/2 赤金。
+/// PRTS r448466 实测暖机峰值分布：α、α+α 与 α+β。α+β 的具体叠加模型未确认，按实测分布采样。
 const WARMUP_ALPHA_DISTRIBUTION: &[(i64, i64)] = &[(4, 55), (3, 30), (2, 15)];
 const WARMUP_ALPHA_ALPHA_DISTRIBUTION: &[(i64, i64)] = &[(4, 65), (3, 22), (2, 13)];
 const WARMUP_BETA_DISTRIBUTION: &[(i64, i64)] = &[(4, 85), (3, 10), (2, 5)];
