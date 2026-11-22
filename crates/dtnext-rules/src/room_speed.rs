@@ -2344,6 +2344,9 @@ pub(crate) fn write_from_active(
         .map(|package| power_links(slots, active, char_ids, package))
         .unwrap_or_default();
     let abyssal = control
+        .filter(|_| {
+            elapsed || crate::mood::control_static_skill_scope_enabled(state)
+        })
         .and_then(|projection| projection.abyssal_manufacture)
         .and_then(|(per, cap)| {
             let package = package?;

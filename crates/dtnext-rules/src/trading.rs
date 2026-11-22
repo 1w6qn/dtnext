@@ -1059,7 +1059,9 @@ pub(crate) fn apply_trade_limit_projection(
     control: Option<&crate::mood::ControlProjection>,
 ) -> Result<usize, RuleError> {
     let constants = load_trading_constants(package);
-    let central_order_buffs: Vec<_> = if crate::accrue::building_clock(state).is_some() {
+    let central_order_buffs: Vec<_> = if crate::accrue::building_clock(state).is_some()
+        || crate::mood::control_static_skill_scope_enabled(state)
+    {
         slots
             .iter()
             .filter(|(_, room, _, _)| room == "CONTROL")

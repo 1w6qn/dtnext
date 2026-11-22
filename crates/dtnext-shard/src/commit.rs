@@ -1,6 +1,45 @@
 //! 候选玩家状态的提交策略；各入口保留其既有 WAL 与失败语义。
 
 use super::*;
+use crate::resources::ShardResources;
+
+fn initialize_current_building_skill_scope(
+    player: &mut PlayerState,
+    resources: &ShardResources,
+    now: i64,
+) -> Result<(), ShardError> {
+    if resources.package.is_none() {
+        return Ok(());
+    }
+    building::tick_elapsed(
+        player,
+        building::BuildingTickResources {
+            formulas: &resources.manufact_formulas,
+            constants: &resources.building_constants,
+            trading: &resources.trading,
+            clue: &resources.clue,
+            package: resources.package.as_deref(),
+        },
+        now,
+        true,
+        persist::BUILDING_ELAPSED_CONTROL_STATIC_SKILL_SCOPE,
+    )
+    .map(|_| ())
+    .map_err(anyhow_to_shard)
+}
+
+fn is_stationed_instance(player: &mut PlayerState, target: i64) -> bool {
+    player
+        .object_keys(&["building", "roomSlots"])
+        .unwrap_or_default()
+        .iter()
+        .any(|slot| {
+            player
+                .get(&["building", "roomSlots", slot, "charInstIds"])
+                .and_then(|ids| ids.as_array().cloned())
+                .is_some_and(|ids| ids.iter().any(|id| id.as_i64() == Some(target)))
+        })
+}
 
 impl ShardWorker {
     fn commit_staged_request<T>(
@@ -57,6 +96,54 @@ impl ShardWorker {
         self.commit_user_partitions(uid, now, operation, true, action)
     }
 
+    pub(super) fn commit_operator_growth_request(
+        &mut self,
+        uid: &str,
+        now: i64,
+        operation: u16,
+        char_inst_id: i64,
+        action: impl Fn(&mut PlayerWorker, Option<&Package>) -> ShardResult,
+    ) -> ShardResult {
+        let resources = self.resources.clone();
+        self.commit_staged_request(
+            uid,
+            move |staged, package| {
+                let original = staged.player.fork();
+                let stationed = is_stationed_instance(&mut staged.player, char_inst_id);
+                let before_scope = staged.player.version();
+                if stationed && package.is_some() {
+                    initialize_current_building_skill_scope(
+                        &mut staged.player,
+                        &resources,
+                        now,
+                    )?;
+                }
+                let after_scope = staged.player.version();
+                let migrated = after_scope != before_scope;
+                let reply = action(staged, package)?;
+                if migrated && staged.player.version() == after_scope {
+                    staged.player = original;
+                    return action(staged, package);
+                }
+                Ok(reply)
+            },
+            |worker, staged, reply| {
+                let player = worker.players.get_mut(uid).expect("player was prepared");
+                let partitions = persist::changed_partitions(&mut player.player, staged);
+                if !partitions.is_empty() {
+                    let payload = serde_json::json!({"operation": operation, "partitions": partitions});
+                    worker.append_optional_checked_json(
+                        uid,
+                        now,
+                        persist::OP_USER_COMMIT_V2,
+                        &payload,
+                    )?;
+                }
+                Ok(reply)
+            },
+        )
+    }
+
     fn commit_user_partitions(
         &mut self,
         uid: &str,
@@ -71,7 +158,12 @@ impl ShardWorker {
             if !partitions.is_empty() {
                 let payload = serde_json::json!({"operation": operation, "partitions": partitions});
                 if checked {
-                    worker.append_optional_checked_json(uid, now, persist::OP_USER_COMMIT_V2, &payload)?;
+                    worker.append_optional_checked_json(
+                        uid,
+                        now,
+                        persist::OP_USER_COMMIT_V2,
+                        &payload,
+                    )?;
                 } else {
                     let bytes = serde_json::to_vec(&payload)
                         .map_err(|error| ShardError::internal(error.to_string()))?;
@@ -141,6 +233,50 @@ impl ShardWorker {
         })
     }
 
+    pub(super) fn commit_building_scope_request(
+        &mut self,
+        uid: &str,
+        now: i64,
+        op: u16,
+        mut payload: serde_json::Value,
+        scope_inst: Option<i64>,
+        action: impl Fn(&mut PlayerWorker, Option<&Package>) -> ShardResult,
+    ) -> ShardResult {
+        let resources = self.resources.clone();
+        self.commit_staged_request(
+            uid,
+            move |staged, package| {
+                let should_initialize = scope_inst
+                    .is_none_or(|inst| is_stationed_instance(&mut staged.player, inst));
+                let original = staged.player.fork();
+                let before_scope = staged.player.version();
+                if should_initialize && package.is_some() {
+                    initialize_current_building_skill_scope(&mut staged.player, &resources, now)?;
+                }
+                let after_scope = staged.player.version();
+                let migrated = should_initialize && after_scope != before_scope;
+                let reply = action(staged, package)?;
+                if migrated && staged.player.version() == after_scope {
+                    staged.player = original;
+                    return Ok((action(staged, package)?, false));
+                }
+                Ok((reply, migrated))
+            },
+            |worker, _, (reply, migrated)| {
+                if migrated {
+                    payload["buildingSkillScopeVersion"] = serde_json::json!(1);
+                    if let Some(inst) = scope_inst {
+                        payload["buildingSkillScopeInstId"] = serde_json::json!(inst);
+                    }
+                }
+                let bytes = serde_json::to_vec(&payload)
+                    .map_err(|error| ShardError::internal(error.to_string()))?;
+                worker.log_record(now, uid, op, &bytes);
+                Ok(reply)
+            },
+        )
+    }
+
     pub(super) fn commit_recycle_request(
         &mut self,
         uid: &str,
@@ -175,16 +311,25 @@ impl ShardWorker {
         action: impl FnOnce(&mut PlayerWorker) -> ShardResult,
     ) -> ShardResult {
         payload["version"] = serde_json::json!(3);
-        self.commit_staged_request(uid, |staged, _| {
-            let version = staged.player.version();
-            let reply = action(staged)?;
-            Ok((reply, staged.player.version() != version))
-        }, |worker, _, (reply, changed)| {
-            if changed {
-                worker.append_optional_checked_json(uid, now, op, &payload)?;
-            }
-            Ok(reply)
-        })
+        payload["buildingSkillScopeVersion"] = serde_json::json!(1);
+        let resources = self.resources.clone();
+        self.commit_staged_request(
+            uid,
+            move |staged, package| {
+                let version = staged.player.version();
+                if package.is_some() {
+                    initialize_current_building_skill_scope(&mut staged.player, &resources, now)?;
+                }
+                let reply = action(staged)?;
+                Ok((reply, staged.player.version() != version))
+            },
+            |worker, _, (reply, changed)| {
+                if changed {
+                    worker.append_optional_checked_json(uid, now, op, &payload)?;
+                }
+                Ok(reply)
+            },
+        )
     }
 
     /// 寻访随机结果由准备态返回到 WAL；响应编码失败时不提交任何玩家变更。
