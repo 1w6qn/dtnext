@@ -36,6 +36,7 @@ use dtnext_state::PlayerState;
 use serde_json::{json, Map, Value};
 
 use crate::RuleError;
+use crate::rlv2::common::{default_ending, mode_id};
 
 const RLV2_TABLE: &str = "roguelike_topic_table";
 const RLV2_DETAILS: &str = "Details";
@@ -353,19 +354,6 @@ fn factor_json(factor: f64) -> Value {
         json!(factor as i64)
     } else {
         json!(factor)
-    }
-}
-
-/// ModeId 数值（schema enum Torappu.RoguelikeTopicMode；与 rlv2.rs 的私有 mode_id 同口径，
-/// 阶段 1 不改 rlv2.rs，故本地重复一份，阶段 2 再合并）。
-fn mode_id(mode: &str) -> i64 {
-    match mode {
-        "EASY" => 1,
-        "NORMAL" => 2,
-        "HARD" => 3,
-        "MONTH_TEAM" => 5,
-        "CHALLENGE" => 6,
-        _ => 2,
     }
 }
 
@@ -841,7 +829,7 @@ pub fn build_summary(
             .and_then(Value::as_str)
             .filter(|ending| !ending.is_empty())
             .map(str::to_string)
-            .unwrap_or_else(|| settle_default_ending(&theme))
+            .unwrap_or_else(|| default_ending(&theme))
     } else {
         String::new()
     };
@@ -1012,15 +1000,6 @@ fn run_counter(state: &mut PlayerState, path: &[&str]) -> i64 {
     crate::ext::ext_get_i64(state, path).unwrap_or(0)
 }
 
-/// dnExt.rlv2.run.* 运行计数累加（阶段 2 写点：battle_finish 的 battles/killEnemy/
-/// perfectBattle；其余计数暂未采集，见 NOTES 的 V1 缺口清单）。
-pub fn run_counter_add(state: &mut PlayerState, path: &[&str], delta: i64) {
-    let mut full: Vec<&str> = vec!["rlv2", "run"];
-    full.extend_from_slice(path);
-    let current = crate::ext::ext_get_i64(state, &full).unwrap_or(0);
-    let _ = crate::ext::ext_set_i64(state, &full, current + delta);
-}
-
 /// 键尾数字（槽位/编队序）：r_12 → 12；非数字结尾排在最前并保持原顺序。
 fn slot_number(key: &str) -> i64 {
     let digits: String = key
@@ -1186,17 +1165,6 @@ fn char_profession(pkg: &Package, char_id: &str) -> Option<String> {
         .record(CHARACTER_TABLE, CHARACTERS_CONTAINER, char_id)?
         .i64("Profession")?;
     pkg.enum_name(PROFESSION_ENUM, value).map(str::to_string)
-}
-
-/// 默认结局键（与 rlv2::default_ending 同口径；本模块阶段 2 不能改 rlv2.rs，先就地复制）。
-fn settle_default_ending(theme: &str) -> String {
-    let num = theme.strip_prefix("rogue_").unwrap_or("1");
-    let num: i64 = num.parse().unwrap_or(1);
-    if num <= 1 {
-        String::from("ro_ending_1")
-    } else {
-        format!("ro{num}_ending_1")
-    }
 }
 
 /// brief.innerMission / innerMissionProcess：局内委托对象 `{tmpl, progress}` 变换为
