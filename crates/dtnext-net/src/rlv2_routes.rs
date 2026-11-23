@@ -86,6 +86,7 @@ pub(super) async fn dispatch(
             Rlv2Command::MoveAndBattleStart {
                 to: req.to,
                 stage_id: req.stage_id,
+                squad: req.squad,
             }
         }
         Handler::Rlv2MoveTo => Rlv2Command::MoveTo {

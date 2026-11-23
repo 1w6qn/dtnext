@@ -315,12 +315,15 @@ pub fn start_queued_battle(
     pkg: &Package,
     now: i64,
     stage_id: &str,
+    squad: &Value,
 ) -> Result<String, RuleError> {
     let Some(theme) = current_theme(state) else {
         return Err(RuleError::bad_request("当前没有进行中的集成战略对局"));
     };
     if theme == "rogue_6" && super::blackstream::hunt_waiting(state) {
-        return super::blackstream::start_hunt(state, now, stage_id, None);
+        let battle_id = super::blackstream::start_hunt(state, now, stage_id, None)?;
+        super::mercenary::record_squad(state, squad)?;
+        return Ok(battle_id);
     }
     let Some(mut player) = state.get(&["rlv2", "current", "player"]) else {
         return Err(RuleError::bad_request("当前没有进行中的集成战略对局"));
@@ -476,6 +479,9 @@ pub fn start_queued_battle(
         }),
     )?;
     if story_battle { super::blackstream_story::battle_started(state)?; }
+    if theme == "rogue_6" {
+        super::mercenary::record_squad(state, squad)?;
+    }
     Ok(battle_id)
 }
 
@@ -646,6 +652,9 @@ fn battle_finish_inner(
                 outcome.perfect() && outcome.leaked_enemies == 0,
             )?;
             scrap::save(state, &current)?;
+        }
+        if let Some(leave) = super::mercenary::retire(state, &snapshot)? {
+            push_messages.push(leave);
         }
     }
     if hunt {

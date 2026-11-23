@@ -832,7 +832,8 @@ pub fn build_summary(
 
     // troop.chars 推导：干员列表、招募数、招募类型分布、职业分布。
     let troop_chars = collect_troop_chars(&troop);
-    let cnt_recruit_char = troop_chars.len() as i64;
+    let cnt_recruit_char = troop_chars.len() as i64
+        + run_counter(state, &["rlv2", "run", "retiredMercenaries"]);
     let mut cnt_recruit_free = 0i64;
     let mut cnt_recruit_assist = 0i64;
     let mut cnt_recruit_npc = 0i64;

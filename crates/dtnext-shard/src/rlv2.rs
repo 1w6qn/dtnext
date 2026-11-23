@@ -256,8 +256,9 @@ impl ShardWorker {
         uid: &str,
         now: i64,
         stage_id: &str,
+        squad: &serde_json::Value,
     ) -> ShardResult {
-        let payload = serde_json::json!({ "to": null, "stageId": stage_id });
+        let payload = serde_json::json!({ "to": null, "stageId": stage_id, "squad": squad });
         self.commit_prepared_request(
             uid,
             now,
@@ -274,6 +275,7 @@ impl ShardWorker {
                         &package,
                         now,
                         stage_id,
+                        squad,
                     )
                     .map_err(ShardError::from)?
                 };

@@ -38,10 +38,9 @@ pub fn expedition_choice(
             .filter(|inst| !inst.is_empty())
             .ok_or_else(|| RuleError::bad_request("请选择一名本局干员"))?;
         let troop = &mut current["troop"];
-        if troop
-            .get("chars")
-            .and_then(|chars| chars.get(inst))
-            .is_none()
+        if troop["chars"].get(inst).is_none_or(|ch| {
+            ch["type"].as_str() == Some(super::mercenary::STATE)
+        })
             || troop
                 .get("expedition")
                 .and_then(Value::as_array)

@@ -257,7 +257,7 @@ fn roll_node_type(name: &str) -> Option<i64> {
         "DOOR" => 4_194_304,
         "FINAL" => 8_388_608,
         "EVACUATE" => 16_777_216,
-        "EMPLOY" => 33_554_432,
+        "EMPLOY" => super::mercenary::NODE,
         "LIGHT" => 67_108_864,
         "BATTLE_SAVAGE" => 134_217_728,
         "EMPTY" => 268_435_456,
@@ -697,28 +697,39 @@ pub(super) fn move_to_event(
                 .map(|rewards| rewards.keys().cloned().collect::<Vec<_>>())
         })
         .unwrap_or_default();
+    let employ = theme == "rogue_6" && node_type == super::mercenary::NODE;
     let event = if node_type == EV_BATTLE_SHOP
         || node_type == EV_SHOP
+        || employ
         || (theme == "rogue_6" && node_type == super::shop::RL06_SCRAP_SHOP)
     {
-        let mut shop = build_shop_content(
-            &detail,
-            &theme,
-            zone,
-            &target,
-            &reward_keys,
-            now,
-            event_index,
-            0,
-            pool_config.as_ref(),
-        );
-        if theme == "rogue_6" {
-            if let Some(previous) = crate::ext::ext_get(
+        let previous = if theme == "rogue_6" {
+            crate::ext::ext_get(
                 state,
                 &["rlv2", "run", "scrapShops", &zone_key, &node_index],
-            ) {
-                shop = previous;
-            } else {
+            )
+        } else {
+            None
+        };
+        let shop = if employ {
+            super::shop::build_employ_shop(
+                state, pkg, &detail, &current, zone, now, event_index, previous,
+            )
+        } else if let Some(previous) = previous {
+            previous
+        } else {
+            let mut shop = build_shop_content(
+                &detail,
+                &theme,
+                zone,
+                &target,
+                &reward_keys,
+                now,
+                event_index,
+                0,
+                pool_config.as_ref(),
+            );
+            if theme == "rogue_6" {
                 super::shop::configure_rl06_shop(
                     state,
                     pkg,
@@ -731,7 +742,8 @@ pub(super) fn move_to_event(
                     0,
                 );
             }
-        }
+            shop
+        };
         json!({
             "index": format!("e_{event_index}"),
             "type": "BATTLE_SHOP",

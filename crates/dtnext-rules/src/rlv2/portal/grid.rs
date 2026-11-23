@@ -34,7 +34,7 @@ const SECRET_SHOP: i64 = 2_097_152;
 const TUNNEL: i64 = 4_194_304;
 const VISIBLE_END: i64 = 8_388_608;
 const VISIBLE_PATH: i64 = 16_777_216;
-const EMERGENCY_AID: i64 = 33_554_432;
+const EMERGENCY_AID: i64 = super::super::mercenary::NODE;
 const RAIN_VIEW: i64 = 67_108_864;
 const RESIDENT: i64 = 134_217_728;
 const GLADE: i64 = 268_435_456;
@@ -1371,6 +1371,7 @@ enum Terminal<'a> {
     Battle {
         stage_id: &'a str,
         battle_id: &'a str,
+        squad: &'a Value,
     },
 }
 
@@ -1422,7 +1423,7 @@ fn execute_route(
                     &plan.destination,
                 )?;
             }
-            Terminal::Battle { battle_id, .. } => {
+            Terminal::Battle { battle_id, squad, .. } => {
                 super::super::battle::start_battle_at_node(
                     &mut candidate,
                     pkg,
@@ -1433,6 +1434,7 @@ fn execute_route(
                     .ok_or_else(|| RuleError::internal("网格战斗启动后缺少战斗状态"))?;
                 battle["battleId"] = json!(battle_id);
                 crate::ext::ext_set(&mut candidate, &["rlv2", "battle"], battle)?;
+                super::super::mercenary::record_squad(&mut candidate, squad)?;
             }
         }
         Some(temporary)
@@ -1463,7 +1465,7 @@ pub(crate) fn move_and_battle_start(
     now: i64,
     route: &Value,
     stage_id: &str,
-    _squad: &Value,
+    squad: &Value,
     battle_id: &str,
 ) -> Result<Vec<Value>, RuleError> {
     execute_route(
@@ -1474,6 +1476,7 @@ pub(crate) fn move_and_battle_start(
         Terminal::Battle {
             stage_id,
             battle_id,
+            squad,
         },
     )
 }
