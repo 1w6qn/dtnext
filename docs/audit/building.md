@@ -1,13 +1,13 @@
 # building 审计
 
-> 2026-11-17 当前复核见 [基建补修与恢复报告](building-2026-11-17.md)。本页保留历史判据；其中线索投递、访客、分享奖励、信赖领取等结论已被后续实现更新，不能直接当作当前缺口清单。本轮原生网络、模型及界面实测已通过；精确信赖自动生成与技能升级日志兼容仍在进行。
+> 2026-11-17 当前复核见 [基建补修与恢复报告](building-2026-11-17.md)。本页保留历史判据；其中线索投递、访客、分享奖励、信赖领取等结论已被后续实现更新，不能直接当作当前缺口清单。本轮原生网络、模型及界面实测已通过；技能升级日志兼容仍在进行。
 
 范围：当时的 63 条 /building/* 路由，加跨模块的 /homeTheme/change、/background/setBackground、/npcAudio/changeLan、/setting/perf/setLowPower，共 67 条。
 判据优先级：内容包 data/pkg/7b477e.../ 第一权威 > prts.wiki > 参考实现（只作线索）。探针：crates/dtnext-data/examples/tmp_building_probe.rs（跑完已删除），读取 building_data / clue_data / favor_table / display_meta_table 根记录与房间 bean。
 
 ## 摘要
 
-- 结论：**OK 54 / WEAK 11 / DEV 0 / BUG 0 / MISSING 2**（67 条全覆盖；第一百六十七切片把 `/building/getAssistReport` 的自身基建日聚合落地（制造数量/生产秒、贸易龙门币/订单数、副手信赖 4 天桶，官服受控实验定「日内冻结、04:00 结算」）⇒ WEAK→OK；第一百六十五切片把 `/building/getAssistReport` 的时间桶对齐官服（本地 04:00 日界 + 连续 0/-1/-2/-3 天）⇒ DEV→WEAK（结构已与官服一致）；第一百五十四/一百五十五轮复核把 `/building/buildRoom`（MaxCount/capacity 早已实现）与 `/building/changeManufactureSolution`（`RequireRooms`/`RequireStages` 已校验）两行由 DEV 改判 OK ⇒ OK 51→53、DEV 3→1；第一百四十一切片把 DEV-7 已修的 `/building/getDailyClue` 行由 DEV 改判 OK；第一百四十二切片复核把 DEV-4 加速单位、DEV-6 分解副产物两行由 DEV 改判 OK——前者是陈旧判定，后者本轮实现且官方数据为空；第一百五十三轮把 DEV-8 `changeDiySolution` 改判 WEAK（内容包 `IsOnly` 全 0、`EnableRoomType` 全空 ⇒ 原判据不成立，参考实现也不校验）；第一百五十五切片修 DEV-5 `workshopSynthesis` 资源点生产端并改判 OK）。
+- 结论：**OK 56 / WEAK 9 / DEV 0 / BUG 0 / MISSING 2**（67 条全覆盖；版本 40 把 `/building/gainIntimacy`、`/building/gainAllIntimacy` 从逐秒累积改为消费信赖气泡 ⇒ 两行 WEAK→OK；第一百六十七切片把 `/building/getAssistReport` 的自身基建日聚合落地（制造数量/生产秒、贸易龙门币/订单数、副手信赖 4 天桶，官服受控实验定「日内冻结、04:00 结算」）⇒ WEAK→OK；第一百六十五切片把 `/building/getAssistReport` 的时间桶对齐官服（本地 04:00 日界 + 连续 0/-1/-2/-3 天）⇒ DEV→WEAK（结构已与官服一致）；第一百五十四/一百五十五轮复核把 `/building/buildRoom`（MaxCount/capacity 早已实现）与 `/building/changeManufactureSolution`（`RequireRooms`/`RequireStages` 已校验）两行由 DEV 改判 OK ⇒ OK 51→53、DEV 3→1；第一百四十一切片把 DEV-7 已修的 `/building/getDailyClue` 行由 DEV 改判 OK；第一百四十二切片复核把 DEV-4 加速单位、DEV-6 分解副产物两行由 DEV 改判 OK——前者是陈旧判定，后者本轮实现且官方数据为空；第一百五十三轮把 DEV-8 `changeDiySolution` 改判 WEAK（内容包 `IsOnly` 全 0、`EnableRoomType` 全空 ⇒ 原判据不成立，参考实现也不校验）；第一百五十五切片修 DEV-5 `workshopSynthesis` 资源点生产端并改判 OK）。
 - 总体判断：结算、排班、线索收发、留言板、主题/背景/语音、专精、购买无人机等主干语义与数据/参考实现一致；问题集中在**效率公式的硬编码、房间容量与配方解锁校验缺失、助战报告空壳、家具分解副产物缺失、跨玩家线索投递缺失**。
 - TOP 5 需要修：
   1. /building/assignChar（及 batchChangeWorkChar/useOnePresetQueue/sync 展示）——基础效率固定 +0.03/+0.05，应按「在岗人数 × 内容包 BasicSpeedBuff」；数据 Manufact/Trading=0.01、Hire/Meeting/Training/Power=0.05。
@@ -74,8 +74,8 @@
 | /building/changeDiySolution | CustomData.Furnitures Comfort/IsOnly/EnableRoomType | crates/dtnext-rules/src/diy.rs:42-120 | WEAK | 写 diySolution+按 Comfort 求和（slot_36 不重算），不校验家具拥有/唯一/房型；第一百四十轮复核：内容包 2,918 条家具 `IsOnly=true` 0 条、`EnableRoomType` 全空（Quantity 是持有上限非摆放限制），参考实现也不校验 ⇒ 原 DEV 判据不成立，改记 WEAK |
 | /building/upgradeDiyLevel | 官方 DIY 等级语义（待证） | diy.rs:22-29 | WEAK | 简化：不扣资源不算等级，只刷 event.building 到下一个 04:00/16:00 边界；参考同简化 |
 | /building/saveDiyPresetSolution | 参考 building.schema.ts:390-400 | diy.rs:122-223 | OK | key=name 或 solutionId，fail-closed 校验家具存在，只保留墙纸/地板/地毯/其他 |
-| /building/gainIntimacy | BasicFavorPerDay=720 | intimacy.rs:39-42, 184+ | WEAK | 每次固定 +12（=720/60），不按实际在岗时长；参考同 |
-| /building/gainAllIntimacy | 在岗+助战信赖 | intimacy.rs:184-202、shard:18503-18517 | WEAK | normal/assist 正确，private_related 恒传 0；见 WEAK 说明 |
+| /building/gainIntimacy | BasicFavorPerDay=720 | intimacy.rs:39-42, 184+ | OK | 消费该干员的 normal 气泡（add 即 favorPoint 增量）；气泡由时钟载荷版本 40 在每日 04:00 生成。旧 WAL 仍按固定 +12 重放。 |
+| /building/gainAllIntimacy | 在岗+助战+活动室气泡 | intimacy.rs:184-202、shard:18503-18517 | OK | normal/assist/private 三类气泡分别消费；旧 WAL 的 private_related 恒 0。 |
 | /building/gainAssistIntimacy | 助战信赖 | intimacy.rs:205-217 | OK | 只对 assist 列表加信赖 |
 | /building/getAssistReport | 官方 4 桶（本地 04:00 日界连续 0/-1/-2/-3 天）+ 自身基建日聚合 | crates/dtnext-shard/src/lib.rs:19486-19516、20175-20504 | OK | 第一百六十七切片：`dnExt.building.assistReport` 两层（`cur` 当前日累计不下发、`days.<ts>` 已结算桶，`ts`=该游戏日结束的 04:00），跨 04:00 才结算，读端固定 4 桶、缺桶空对象不伪造；官服受控实验（授权账号）证实「日内冻结、04:00 结算」、`time=方案数×CostPoint`（3003: 18×4320=77760）；制造/贸易/信赖数据源全在自身存档；残留：离线跨多日只入 1 桶、`favor.before`=当日首次观测 |
 | /building/getThumbnailUrl | 参考 misc.ts:586-588 | server.rs:742、shard:18572-18578 | OK | 返回 url:[]，与参考和 CS 字段（string[]）一致 |
@@ -190,8 +190,7 @@
 - /building/getMeetingroomReward：一次发放并清零，与参考一致；官方 CreditFormula.Initiative/Passive 在包内为空（len=0），公式只能写死 100/100/10。
 - /building/getClueFriendList、/building/getInfoShareVisitorsNum、/building/getRecentVisitors、/building/visitBuilding：无社交图，全部用好友 profiles/好友数伪造访客与好友列表。
 - /building/upgradeDiyLevel：不扣资源不算等级，只刷事件边界；参考同简化，官方是否服务端算等级待证。
-- /building/gainIntimacy：每次固定 12（BasicFavorPerDay 720/60），不按实际在岗时长；参考同。
-- /building/gainAllIntimacy：private_related 恒 0（shard:18503-18517）。
+- 基建信赖：版本 40 起 live 路径按 04:00/16:00 生成气泡并在领取时消费；旧 WAL 的固定 +12 与 `private_related=0` 属历史重放口径，不再代表新请求。
 - /building/cleanRoomSlot：清槽后立即重算心情，参考等客户端 sync；影响极小。
 - 招募位联动已覆盖（第二百切片）：额外招募位数 = 办公室等级；宿舍 `dorm_hireToRecAll`、办公室 `hire_spd_cost&extra` / `hire_spd&clue`、会客室 `meet_spd&clue` 与办公室全局线索速度均按该计数计算。真实档基线仍零写入。
 - 中枢全局生产系数已回灌（第二百零一切片）：制造/贸易/训练加入对应房间 `buff.speed`，会客加入 `meeting.speedUp`，训练叶子随房间 speed 刷新；此前中枢字段存在但实际产出不消费，属计算链路缺口，端点判定不变。
@@ -217,7 +216,7 @@
 - 贸易：不对无 `next` 的旧档静态补单。基建载荷 v36 起，新常规订单用内容包 `OrderRarity` 选择概率档；概率数值仍取 PRTS，`ShopFormulas` 是空的兑换表。暖机证据边界见[基建技能逐组复核](building-skills-2026-11-22.md#仍未闭合的范围)。
 
 ## 未验证 / 风险
-- BuildCost.Time 在 13 类房间全部读到 None（探针），导致 buildRoom 用 now+1s 瞬时建成。schema 中该字段是 long，参考实现也用 Math.max(1, time)，因此不列 BUG；**但若官方数据本应有值，则可能是 dtnext-data 对 long/嵌套字段的解码缺失**，建议单独用另一个读取路径（如 enum_name/低级 API）复核 building_data.Rooms.Phases.BuildCost.Time，这会影响建造节奏。
+- BuildCost.Time：现行内容包 13 类房间各相位均解码为 0（schema 为 `long`，同结构的 `Items`/`Labor` 非空，排除 long/嵌套解码缺失），buildRoom 的 now+1s 瞬时建成因此无实际时长偏差；换包出现非零值时会直接采用。
 - getClueBox 响应字段名：契约 response_layout 写 clue_box，实际 generated.rs:7613-7618 输出 box；需以真实客户端抓包确认，暂按 box 判定 OK。
 - 会客室线索产出公式、贸易订单概率/周期、宿舍心情恢复、加工站心情消耗的精确官方数值，未逐一跑 prts.wiki 对照；本报告以内容包字段为准，参考实现交叉验证，标「待证」处需 wiki 或抓包补证。
 - 助战报告字段形状已由本轮官服抓包验证（`manufacture` **物品 id**→{count,time}、`trading` 4001→{count,order}、`favor`→[{charInstId,favorChange:[a,b]}]）；`time=95999` ≈26.7h 说明是多条产线累计秒数，精确口径与日归属见 DEV-9 残留。

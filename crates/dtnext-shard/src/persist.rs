@@ -1456,6 +1456,8 @@ pub const BUILDING_ELAPSED_ACTIVITY_ROOM_EXCLUSION: u8 = 37;
 pub const BUILDING_ELAPSED_TRADE_ORDER_DURATION_SCOPE: u8 = 38;
 /// 版本 39 初始化直达基建/干员操作中的新控制中枢技能投影。
 pub const BUILDING_ELAPSED_CONTROL_STATIC_SKILL_SCOPE: u8 = 39;
+/// 版本 40 在 04:00/16:00 生成 normal/assist/private 信赖气泡，替代逐秒累积。
+pub const BUILDING_ELAPSED_FAVOR_BUBBLES: u8 = 40;
 /// /building/settleRecycleRoom（payload: {roomSlotIdList}）。
 pub const OP_SETTLE_RECYCLE_ROOM: u16 = 282;
 /// /building/boostRecycleRoom（payload: {roomSlotId,costItemList}）。

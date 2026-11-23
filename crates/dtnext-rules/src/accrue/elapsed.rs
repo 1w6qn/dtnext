@@ -97,7 +97,11 @@ pub fn advance_building(
         }
     }
     anyhow::ensure!(cursor == now, "基建时间线超过单次分段上限");
-    accrue_favor(state, constants, now)?;
+    if crate::intimacy::favor_bubbles_enabled(state) {
+        crate::intimacy::accrue_favor_bubbles(state, package, now)?;
+    } else {
+        accrue_favor(state, constants, now)?;
+    }
     if let Some(package) = package {
         let recovered = chars
             .iter()
