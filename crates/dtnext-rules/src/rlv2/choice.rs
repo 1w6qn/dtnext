@@ -13,6 +13,7 @@ const CHOICE_EXPEDITION_ALL: i64 = 15;
 const CHOICE_EXPEDITION_RETURN_ALL: i64 = 16;
 const CHOICE_JUMP_PROB: i64 = 22;
 const CHOICE_JUMP: i64 = 23;
+const CHOICE_ZONE_END: i64 = 24;
 
 /// /rlv2/selectChoice 的规则层结果：本次实际发放的道具（响应顶层 items 数组）。
 #[derive(Debug, Clone, Default)]
@@ -64,17 +65,58 @@ fn find_choice(detail: &Record<'_>, id: &str) -> Option<ChoiceData> {
 
 /// 描述里 `<@roX.get>N</>` 的数量（官方发奖计数）；无数字（如「特别」）按 1。
 fn description_get_count(description: &str) -> i64 {
-    if let Some(idx) = description.find("get>") {
-        let digits: String = description[idx + 4..]
-            .trim_start_matches('+')
-            .chars()
-            .take_while(|c| c.is_ascii_digit())
-            .collect();
-        if let Ok(value) = digits.parse::<i64>() {
+    let mut offset = 0;
+    while let Some(relative) = description[offset..].find("get>") {
+        let start = offset + relative + 4;
+        let end = description[start..]
+            .find("</>")
+            .map(|relative| start + relative)
+            .unwrap_or(description.len());
+        let text = description[start..end].trim();
+        if let Ok(value) = text.parse::<i64>() {
             return value.max(0);
         }
+        if let Some(digits) = text
+            .strip_prefix("+")
+            .filter(|digits| digits.chars().all(|character| character.is_ascii_digit()))
+        {
+            if let Ok(value) = digits.parse::<i64>() {
+                return value.max(0);
+            }
+        }
+        offset = end.saturating_add(3).min(description.len());
     }
     1
+}
+
+fn description_get_effects(description: &str) -> Vec<(String, String)> {
+    let mut effects = Vec::new();
+    let mut offset = 0;
+    while let Some(relative) = description[offset..].find("get>") {
+        let start = offset + relative + 4;
+        let Some(relative_end) = description[start..].find("</>") else {
+            break;
+        };
+        let end = start + relative_end;
+        let context_end = description[end + 3..]
+            .find("<@")
+            .map(|relative| end + 3 + relative)
+            .unwrap_or(description.len());
+        effects.push((
+            description[start..end].trim().to_string(),
+            description[end + 3..context_end].to_string(),
+        ));
+        offset = context_end;
+    }
+    effects
+}
+
+fn add_choice_reward(rewards: &mut Vec<(String, i64)>, id: String, count: i64) {
+    if let Some((_, existing)) = rewards.iter_mut().find(|(existing, _)| existing == &id) {
+        *existing = existing.saturating_add(count);
+    } else {
+        rewards.push((id, count));
+    }
 }
 
 /// 内容包 Items（dict<string, RoguelikeGameItemData>）里是否存在该 id。
@@ -94,19 +136,68 @@ fn item_exists(detail: &Record<'_>, item_id: &str) -> bool {
 ///
 /// WEAK：内容包没有 choice→道具映射；icon 命名（key/hpmax/gold/population/...）与
 /// 描述 get 计数是从 24 份 selectChoice 抓包反推的，进阶券/抗干扰指数用描述兜底。
-fn choice_deterministic_item(
+fn choice_deterministic_items(
     theme: &str,
     detail: &Record<'_>,
     choice: &ChoiceData,
-) -> Option<(String, i64)> {
-    if !choice.item_id.is_empty() {
-        return Some((
-            choice.item_id.clone(),
-            description_get_count(&choice.description),
-        ));
+    choice_id: &str,
+    now: i64,
+    pool_config: Option<&RunPoolConfig>,
+) -> Vec<(String, i64)> {
+    let mut rewards = Vec::<(String, i64)>::new();
+    let effects = description_get_effects(&choice.description);
+    for (value, context) in &effects {
+        let suffix = if context.contains("目标生命上限") {
+            Some("hpmax")
+        } else if context.contains("目标生命") || context.contains("生命值") {
+            Some("hp")
+        } else if context.contains("源石锭") {
+            Some("gold")
+        } else if context.contains("希望") {
+            Some("population")
+        } else if context.contains("护盾") {
+            Some("shield")
+        } else if context.contains("掷骰次数") {
+            Some("dice")
+        } else if context.contains("抗干扰指数") {
+            Some("vision")
+        } else if context.contains("密文板") {
+            Some("totem")
+        } else if context.contains("思绪") || context.contains("构想") {
+            Some("fragment")
+        } else if context.contains("进阶券") {
+            Some("upgrade_ticket_all")
+        } else if context.contains("票券") && theme == "rogue_5" {
+            Some("divinationkit")
+        } else {
+            None
+        };
+        if let Some(suffix) = suffix {
+            let id = format!("{theme}_{suffix}");
+            if item_exists(detail, &id) {
+                let count = value.parse::<i64>().unwrap_or(1).max(0);
+                add_choice_reward(&mut rewards, id, count);
+            }
+        }
     }
+    if !choice.item_id.is_empty() && item_exists(detail, &choice.item_id) {
+        if !rewards.iter().any(|(id, _)| id == &choice.item_id) {
+            add_choice_reward(
+                &mut rewards,
+                choice.item_id.clone(),
+                effects
+                    .first()
+                    .and_then(|(value, _)| value.parse::<i64>().ok())
+                    .unwrap_or_else(|| description_get_count(&choice.description)),
+            );
+        }
+    }
+    if !rewards.is_empty() {
+        return rewards;
+    }
+
     let icon = choice.func_icon.as_str();
-    let mut suffix = match icon {
+    let suffix = match icon {
         "key" => "key",
         "hpmax" => "hpmax",
         "gold" => "gold",
@@ -117,25 +208,235 @@ fn choice_deterministic_item(
         "dice" => "dice",
         "upgrade_ticket" => "upgrade_ticket_all",
         "squad_capacity" => "squad_capacity",
+        "fragment" => "fragment",
         _ => icon.strip_prefix("initial_reward_").unwrap_or(""),
     };
-    if suffix.is_empty() {
-        if choice.description.contains("进阶券") {
-            suffix = "upgrade_ticket_all";
-        } else if choice.description.contains("抗干扰指数") {
-            suffix = "vision";
+    if choice.description.contains("终结的骨架")
+        && choice.description.contains("无终之钥")
+        && theme == "rogue_4"
+    {
+        return ["rogue_4_relic_final_7", "rogue_4_relic_final_11"]
+            .into_iter()
+            .filter(|id| item_exists(detail, id))
+            .map(|id| (id.to_string(), 1))
+            .collect();
+    }
+
+    if !suffix.is_empty() && suffix != "unknown" {
+        let candidate = format!("{theme}_{suffix}");
+        if item_exists(detail, &candidate) {
+            return vec![(candidate, description_get_count(&choice.description))];
         }
     }
-    if suffix.is_empty() || suffix == "unknown" {
-        return None;
-    }
-    let candidate = format!("{theme}_{suffix}");
-    if item_exists(detail, &candidate) {
-        Some((candidate, description_get_count(&choice.description)))
+    let random_kind = if choice.description.contains("密文板") || icon == "totem" {
+        Some("totem")
+    } else if choice.description.contains("收藏品") {
+        Some("relic")
+    } else if choice.description.contains("招募券") && choice.description.contains("随机") {
+        Some("ticket")
+    } else if choice.description.contains("随机") && (icon == "fragment" || choice.description.contains("思绪")) {
+        Some("fragment")
     } else {
         None
+    };
+    let Some(kind) = random_kind else {
+        return Vec::new();
+    };
+    let pool = item_pool(detail, theme, kind);
+    if pool.is_empty() {
+        return Vec::new();
     }
+    let mut rng = SeededRng::new(seed(now, theme, &format!("choice-reward|{choice_id}")));
+    let selected = pool_pick_indices(
+        &mut rng,
+        &pool,
+        description_get_count(&choice.description).max(1) as usize,
+        pool_config,
+        item_pool_kind(kind),
+    );
+    selected
+        .into_iter()
+        .filter_map(|index| pool.get(index).cloned())
+        .map(|id| {
+            let count = effects
+                .iter()
+                .find(|(_, context)| {
+                    (kind == "totem" && context.contains("密文板"))
+                        || (kind == "relic" && context.contains("收藏品"))
+                        || (kind == "fragment" && context.contains("思绪"))
+                })
+                .and_then(|(value, _)| value.parse::<i64>().ok())
+                .unwrap_or(1);
+            (id, count)
+        })
+        .collect()
 }
+
+fn tagged_loss(description: &str) -> Option<String> {
+    let start = description.find("lose>")? + "lose>".len();
+    let end = description[start..].find("</>")? + start;
+    Some(description[start..end].to_string())
+}
+
+fn numeric_loss(description: &str) -> Option<i64> {
+    let loss = tagged_loss(description)?;
+    let digits: String = loss.chars().take_while(char::is_ascii_digit).collect();
+    digits.parse().ok()
+}
+
+fn apply_choice_cost(
+    pkg: &Package,
+    theme: &str,
+    current: &mut Value,
+    player: &mut Value,
+    choice: &ChoiceData,
+) -> Result<(), RuleError> {
+    let Some(loss) = tagged_loss(&choice.description) else {
+        return Ok(());
+    };
+    if choice.description.contains("麻烦") {
+        return Ok(());
+    }
+    if choice.description.contains("绝望") || choice.description.contains("源私钥") {
+        return Err(RuleError::bad_request("该选项需要尚未接入的收藏品效果"));
+    }
+    let amount = numeric_loss(&choice.description).unwrap_or(0);
+    if choice.description.contains("提升") && choice.description.contains("坍缩值") {
+        let value = current.pointer("/module/chaos/value").and_then(Value::as_i64).unwrap_or(0);
+        let maximum = current.pointer("/module/chaos/curMaxValue").and_then(Value::as_i64).unwrap_or(i64::MAX);
+        current["module"]["chaos"]["value"] = json!(value.saturating_add(amount).min(maximum));
+        return Ok(());
+    }
+    if choice.description.contains("源石锭") {
+        let gold = player.pointer("/property/gold").and_then(Value::as_i64).unwrap_or(0);
+        let cost = if loss.contains("全部") || loss.contains("所有") {
+            gold
+        } else if loss.contains("一半") {
+            (gold + 1) / 2
+        } else {
+            amount
+        };
+        return debit_property(player, "gold", cost);
+    }
+    if choice.description.contains("目标生命上限") {
+        return debit_hp_max(player, amount.max(1));
+    }
+    if choice.description.contains("目标生命") {
+        let current_hp = player.pointer("/property/hp/current").and_then(Value::as_i64).unwrap_or(0);
+        let cost = if loss.contains("一半") { (current_hp + 1) / 2 } else { amount };
+        return debit_hp(player, cost, choice.description.contains("至少保留"));
+    }
+    if choice.description.contains("希望") {
+        return debit_population(
+            player,
+            amount,
+            choice.description.contains("及等量上限"),
+        );
+    }
+    if choice.description.contains("掷骰次数") {
+        return debit_module(current, &["dice", "count"], amount.max(1));
+    }
+    if choice.description.contains("灯火") {
+        return debit_module(current, &["san", "sanity"], amount);
+    }
+    if choice.description.contains("抗干扰指数") {
+        let value = current.pointer("/module/vision/value").and_then(Value::as_i64).unwrap_or(0);
+        if value < amount {
+            return Err(RuleError::bad_request("抗干扰指数不足"));
+        }
+        if let Some(module) = current.get_mut("module") {
+            exploration::set_vision_value(module, value - amount, exploration::vision_max(pkg, theme));
+        }
+        return Ok(());
+    }
+    if choice.description.contains("护盾") {
+        return debit_property(player, "shield", amount);
+    }
+    if choice.description.contains("构想") || choice.description.contains("思绪") {
+        return consume_fragments(current, amount.max(1));
+    }
+    if choice.description.contains("概率") {
+        return Ok(());
+    }
+    Err(RuleError::bad_request("该选项包含尚未支持的资源消耗"))
+}
+
+fn debit_property(player: &mut Value, field: &str, amount: i64) -> Result<(), RuleError> {
+    let balance = player.pointer(&format!("/property/{field}")).and_then(Value::as_i64).unwrap_or(0);
+    if amount < 0 || balance < amount {
+        return Err(RuleError::bad_request(format!("{field} 不足")));
+    }
+    if amount > 0 {
+        player["property"][field] = json!(balance - amount);
+    }
+    Ok(())
+}
+
+fn debit_hp(player: &mut Value, amount: i64, keep_one: bool) -> Result<(), RuleError> {
+    let balance = player.pointer("/property/hp/current").and_then(Value::as_i64).unwrap_or(0);
+    if amount < 0 || balance - amount < i64::from(keep_one) {
+        return Err(RuleError::bad_request("目标生命不足"));
+    }
+    player["property"]["hp"]["current"] = json!(balance - amount);
+    Ok(())
+}
+
+fn debit_hp_max(player: &mut Value, amount: i64) -> Result<(), RuleError> {
+    let maximum = player.pointer("/property/hp/max").and_then(Value::as_i64).unwrap_or(0);
+    let current = player.pointer("/property/hp/current").and_then(Value::as_i64).unwrap_or(0);
+    if amount < 0 || maximum <= amount || current > maximum - amount {
+        return Err(RuleError::bad_request("目标生命上限不足"));
+    }
+    player["property"]["hp"]["max"] = json!(maximum - amount);
+    Ok(())
+}
+
+fn debit_population(player: &mut Value, amount: i64, reduce_max: bool) -> Result<(), RuleError> {
+    let cost = player.pointer("/property/population/cost").and_then(Value::as_i64).unwrap_or(0);
+    let maximum = player.pointer("/property/population/max").and_then(Value::as_i64).unwrap_or(0);
+    if amount < 0 || cost < amount || (reduce_max && maximum < amount) {
+        return Err(RuleError::bad_request("希望不足"));
+    }
+    player["property"]["population"]["cost"] = json!(cost - amount);
+    if reduce_max {
+        player["property"]["population"]["max"] = json!(maximum - amount);
+    }
+    Ok(())
+}
+
+fn debit_module(current: &mut Value, path: &[&str], amount: i64) -> Result<(), RuleError> {
+    let (last, prefix) = path.split_last().ok_or_else(|| RuleError::bad_request("模块资源路径缺失"))?;
+    let target = prefix.iter().try_fold(&mut current["module"], |value, key| {
+        value.get_mut(*key).ok_or_else(|| RuleError::bad_request("模块资源不足"))
+    })?;
+    let balance = target.get(*last).and_then(Value::as_i64).unwrap_or(0);
+    if amount < 0 || balance < amount {
+        return Err(RuleError::bad_request("模块资源不足"));
+    }
+    target[*last] = json!(balance - amount);
+    Ok(())
+}
+
+fn consume_fragments(current: &mut Value, amount: i64) -> Result<(), RuleError> {
+    let fragments = current.pointer_mut("/module/fragment/fragments")
+        .and_then(Value::as_object_mut)
+        .ok_or_else(|| RuleError::bad_request("构想不足"))?;
+    let mut slots: Vec<String> = fragments.iter()
+        .filter(|(_, fragment)| fragment.get("used").and_then(Value::as_bool) != Some(true))
+        .map(|(slot, _)| slot.clone())
+        .collect();
+    slots.sort();
+    if amount < 0 || slots.len() < amount as usize {
+        return Err(RuleError::bad_request("构想不足"));
+    }
+    for slot in slots.into_iter().take(amount as usize) {
+        if let Some(fragment) = fragments.get_mut(&slot) {
+            fragment["used"] = json!(true);
+        }
+    }
+    Ok(())
+}
+
 
 /// 发一件道具并记入响应 items。
 fn grant_choice_item(
@@ -204,37 +505,28 @@ pub(super) fn dice_event_content(
 /// scene_<base>_<n> / scene_<base>_enter → 家族 choice_<base>_*；只展示
 /// NextSceneId 为空的终结选项；没有候选时只给 choice_leave。独立场景
 /// （independent=true 的战后奖励链）不在此规则内（WEAK）。
-fn chain_scene_content(detail: &Record<'_>, scene_id: &str) -> Value {
-    let stem = scene_id.strip_prefix("scene_").unwrap_or(scene_id);
-    let stem = stem.strip_suffix("_enter").unwrap_or(stem);
-    let stem = stem.trim_end_matches(|c: char| c.is_ascii_digit());
-    let stem = stem.trim_end_matches('_');
-    let prefix = format!("choice_{stem}_");
+fn chain_scene_content(
+    detail: &Record<'_>,
+    current: &Value,
+    player: &Value,
+    source_choice: &str,
+    scene_id: &str,
+) -> Value {
     let mut choices = Map::new();
     let mut additional = Map::new();
-    if let Some(list) = detail.list("Choices") {
-        for i in 0..list.len() {
-            let Some(entry) = list.table(i) else {
-                continue;
-            };
-            let Some(id) = entry.str("Key") else {
-                continue;
-            };
-            if !id.starts_with(&prefix) {
-                continue;
-            }
-            let Some(value) = entry.table("Value") else {
-                continue;
-            };
-            if value.i64("Type").unwrap_or(0) == CHOICE_LEAVE {
-                continue;
-            }
-            if !value.str("NextSceneId").unwrap_or_default().is_empty() {
-                continue;
-            }
-            choices.insert(id.to_string(), json!(1));
-            additional.insert(id.to_string(), json!({ "rewards": [] }));
-        }
+    let configured = encounter::followup_choices(detail, source_choice);
+    let configured = if configured.is_empty() {
+        encounter::scene_choices(detail, scene_id)
+    } else {
+        configured
+    };
+    for id in configured {
+        let Some(choice) = detail_choices(detail).into_iter().find(|choice| choice.id == id) else {
+            continue;
+        };
+        let enabled = scene_choice_available(current, player, detail, &choice);
+        choices.insert(id.clone(), json!(i64::from(enabled)));
+        additional.insert(id, json!({ "rewards": [] }));
     }
     if choices.is_empty() {
         choices.insert("choice_leave".into(), json!(1));
@@ -249,12 +541,83 @@ fn chain_scene_content(detail: &Record<'_>, scene_id: &str) -> Value {
 }
 
 /// 生成一条 SCENE pending 事件（index 用新分配的 e_N）。
-fn chain_scene_event(detail: &Record<'_>, scene_id: &str, event_seq: i64) -> Value {
+fn chain_scene_event(
+    detail: &Record<'_>,
+    current: &Value,
+    player: &Value,
+    source_choice: &str,
+    scene_id: &str,
+    event_seq: i64,
+) -> Value {
     json!({
         "index": format!("e_{event_seq}"),
         "type": "SCENE",
-        "content": { "scene": chain_scene_content(detail, scene_id) },
+        "content": {
+            "scene": chain_scene_content(
+                detail,
+                current,
+                player,
+                source_choice,
+                scene_id,
+            )
+        },
     })
+}
+
+fn incident_scene_event_index(current: &Value, player: &Value) -> Option<String> {
+    let cursor = player.get("cursor")?;
+    let zone = cursor.get("zone").and_then(Value::as_i64)?.to_string();
+    let position = cursor.get("position")?;
+    let x = position.get("x").and_then(Value::as_i64)?;
+    let y = position.get("y").and_then(Value::as_i64)?;
+    let nodes = current
+        .get("map")?
+        .get("zones")?
+        .get(&zone)?
+        .get("nodes")?
+        .as_object()?;
+    nodes.iter().find_map(|(index, node)| {
+        let pos = node.get("pos")?;
+        (pos.get("x").and_then(Value::as_i64) == Some(x)
+            && pos.get("y").and_then(Value::as_i64) == Some(y)
+            && node.get("type").and_then(Value::as_i64) == Some(32))
+        .then(|| index.clone())
+    })
+}
+
+fn stage_exists(detail: &Record<'_>, stage_id: &str) -> bool {
+    detail.list("Stages").is_some_and(|stages| {
+        (0..stages.len()).any(|index| {
+            stages.table(index).and_then(|entry| entry.str("Key")) == Some(stage_id)
+        })
+    })
+}
+
+fn incident_battle_stage(
+    detail: &Record<'_>,
+    theme: &str,
+    choice_id: &str,
+    description: &str,
+) -> Option<String> {
+    let theme_number = theme.strip_prefix("rogue_")?;
+    let prefix = format!("choice_ro{theme_number}_");
+    let family = choice_id
+        .strip_prefix(&prefix)
+        .or_else(|| choice_id.strip_prefix("choice_"))?;
+    let family = family.strip_prefix("bat")?;
+    let node_number = family.split('_').next()?.parse::<usize>().ok()?;
+    let normal = format!("ro{theme_number}_t_{node_number}");
+    let elite = format!("ro{theme_number}_e_t_{node_number}");
+    let difficult = description.contains("艰难") || description.contains("极其");
+    if difficult && stage_exists(detail, &elite) {
+        Some(elite)
+    } else if stage_exists(detail, &normal) {
+        Some(normal)
+    } else if stage_exists(detail, &elite) {
+        Some(elite)
+    } else {
+        None
+    }
 }
 
 /// 当前 cursor 所在节点及索引：(zone 键, 节点 index, zone, x, y, 节点对象)。
@@ -474,11 +837,23 @@ pub(super) fn advance_after_node_leave(
 /// - NEXT/TRADE/TRADE_PROB 等带 NextSceneId → 链式 SCENE（只出终结选项）；
 /// - WISH → DICE（预 roll 奖励进 result.reward）+ 链式 SCENE；
 /// - EXPEDITION → EXPEDITION + 原 SCENE（复用原事件 index）；
-/// - FuncIconId=battle → BATTLE {state:0}；
-/// - TELEPORT/JUMP：本切片未支持（400，特区地图未生成）。
+/// - 事件选项按 Choices/Items 和描述结算，随机物品固定写入 choiceAdditional/reward；
+/// - type=32 遭遇战选择排队 BATTLE {state:0}，stage 从内容包可推导时预写入节点。
 ///
-/// WEAK：迷雾揭示/邻接补 stage/费用扣除（描述 lose>）/任务奖励/独立场景链不做。
+/// WEAK：TELEPORT/JUMP 特殊区、MISSION 进度和部分主题专属效果仍未实现；续幕筛选按内容包编号规则推导。
 pub fn select_choice(
+    state: &mut PlayerState,
+    pkg: &Package,
+    now: i64,
+    choice: &str,
+) -> Result<SelectChoiceOutcome, RuleError> {
+    let mut candidate = state.fork();
+    let outcome = select_choice_inner(&mut candidate, pkg, now, choice)?;
+    *state = candidate;
+    Ok(outcome)
+}
+
+fn select_choice_inner(
     state: &mut PlayerState,
     pkg: &Package,
     now: i64,
@@ -528,6 +903,8 @@ pub fn select_choice(
         .and_then(Value::as_str)
         .unwrap_or_default()
         .to_string();
+    let is_incident = event_type == "SCENE"
+        && incident_scene_event_index(&current, &player).as_deref() == Some(event_index.as_str());
     // 普通场景把 scene 放在 content.scene；开局支援事件是 content.initSupport.scene。
     let scene = match event_type.as_str() {
         "GAME_INIT_SUPPORT" => event
@@ -553,15 +930,25 @@ pub fn select_choice(
     let Some(data) = find_choice(&detail, choice) else {
         return Err(RuleError::bad_request(format!("未知的场景选项：{choice}")));
     };
+    if !super::scene_choice_available_id(
+        &current,
+        &player,
+        &detail,
+        choice,
+    ) {
+        return Err(RuleError::bad_request("该场景选项的持有条件未满足"));
+    }
     if matches!(data.ty, CHOICE_TELEPORT | CHOICE_JUMP | CHOICE_JUMP_PROB) {
         return Err(RuleError::bad_request(
-            "传送/时空类场景选项暂未支持（WEAK，见 tmp/s183/NOTES.md）",
+            "该选项需要特殊区域地图，目前无法进入",
         ));
     }
     let is_wish = matches!(data.ty, CHOICE_WISH | CHOICE_WISH_ALL);
     let mut current = current;
     let mut player = player;
     let inventory_before = current.get("inventory").cloned();
+    let module_before = current.get("module").cloned();
+    let buff_before = current.get("buff").cloned();
     let mut items: Vec<Value> = Vec::new();
     let mut dice_rewards: Vec<Value> = Vec::new();
     let mut additional_rewards: Vec<Value> = scene
@@ -574,19 +961,42 @@ pub fn select_choice(
     if is_wish {
         dice_rewards = std::mem::take(&mut additional_rewards);
     } else {
-        if let Some((item_id, count)) = choice_deterministic_item(&theme, &detail, &data) {
-            let item = json!({ "id": item_id, "type": "ITEM", "count": count });
-            grant_choice_item(
-                state,
-                pkg,
+        if is_incident {
+            apply_choice_cost(pkg, &theme, &mut current, &mut player, &data)?;
+        }
+        let previewed_rewards = !additional_rewards.is_empty();
+        let deterministic_items = if previewed_rewards && data.item_id.is_empty() {
+            Vec::new()
+        } else {
+            choice_deterministic_items(
                 &theme,
                 &detail,
-                &mut player,
-                &mut current,
-                item,
+                &data,
+                choice,
                 now,
-                &mut items,
-            )?;
+                pool_config.as_ref(),
+            )
+        };
+        let mut granted_ids = Vec::new();
+        if !deterministic_items.is_empty() {
+            for (item_id, count) in deterministic_items {
+                if items.iter().any(|item| item.get("id").and_then(Value::as_str) == Some(item_id.as_str())) {
+                    continue;
+                }
+                granted_ids.push(item_id.clone());
+                let item = json!({ "id": item_id, "type": "ITEM", "count": count });
+                grant_choice_item(
+                    state,
+                    pkg,
+                    &theme,
+                    &detail,
+                    &mut player,
+                    &mut current,
+                    item,
+                    now,
+                    &mut items,
+                )?;
+            }
         } else if event_type == "GAME_INIT_SUPPORT" && data.func_icon.ends_with("_unknown") {
             // 开局支援的「随机收藏品」：内容包没有支援选项奖励池（WEAK）。
             let pool = item_pool(&detail, &theme, "relic");
@@ -612,7 +1022,22 @@ pub fn select_choice(
             }
         }
         for reward in additional_rewards {
-            if reward.get("type").and_then(Value::as_str) != Some("ITEM") {
+            let is_item = reward.get("type").and_then(Value::as_str) == Some("ITEM")
+                || reward.get("type").and_then(Value::as_i64) == Some(1);
+            if !is_item {
+                continue;
+            }
+            if reward
+                .get("id")
+                .and_then(Value::as_str)
+                .is_some_and(|id| granted_ids.iter().any(|granted| granted == id))
+            {
+                continue;
+            }
+            if items.iter().any(|item| {
+                item.get("id").and_then(Value::as_str)
+                    == reward.get("id").and_then(Value::as_str)
+            }) {
                 continue;
             }
             grant_choice_item(
@@ -631,8 +1056,9 @@ pub fn select_choice(
     let mut map_changed = false;
     let mut next_state = "WAIT_MOVE";
     let mut events: Vec<Value> = Vec::new();
+    let choice_dice_group = group_for_choice(pkg, &theme, choice);
     match data.ty {
-        CHOICE_LEAVE => {
+        CHOICE_LEAVE | CHOICE_ZONE_END if data.func_icon != "battle" => {
             // 官方 89 份 selectChoice：层推进发生在当前节点位于本层最后一列时；
             // leaveShop 复用同一 helper，避免两套层末判断漂移。
             let advance = advance_after_node_leave(
@@ -669,7 +1095,8 @@ pub fn select_choice(
             next_state = "PENDING";
         }
         CHOICE_WISH | CHOICE_WISH_ALL => {
-            let group = group_for_choice(pkg, &theme, choice)
+            let group = choice_dice_group
+                .clone()
                 .unwrap_or_else(|| "rogue_2_dicegroup_8".to_string());
             let seq = next_event_index(state)?;
             events.push(json!({
@@ -689,12 +1116,36 @@ pub fn select_choice(
                     pool_config.as_ref(),
                 ),
             }));
-            events.push(chain_scene_event(&detail, &data.next_scene, seq + 1));
+            events.push(chain_scene_event(
+                &detail,
+                &current,
+                &player,
+                choice,
+                &data.next_scene,
+                seq + 1,
+            ));
             set_event_seq(state, seq + 2)?;
             next_state = "PENDING";
         }
         _ => {
-            if data.func_icon == "battle" {
+            if data.func_icon == "battle" && data.next_scene.is_empty() {
+                if is_incident {
+                    if let (Some(stage), Some((zone_key, node_index, _, _, _, _))) = (
+                        incident_battle_stage(&detail, &theme, choice, &data.description),
+                        cursor_node_with_index(&current),
+                    ) {
+                        if let Some(node) = current
+                            .get_mut("map")
+                            .and_then(|map| map.get_mut("zones"))
+                            .and_then(|zones| zones.get_mut(&zone_key))
+                            .and_then(|zone| zone.get_mut("nodes"))
+                            .and_then(|nodes| nodes.get_mut(&node_index))
+                        {
+                            node["stage"] = json!(stage);
+                            map_changed = true;
+                        }
+                    }
+                }
                 let seq = next_event_index(state)?;
                 events.push(json!({
                     "index": format!("e_{seq}"),
@@ -703,9 +1154,47 @@ pub fn select_choice(
                 }));
                 set_event_seq(state, seq + 1)?;
                 next_state = "PENDING";
+            } else if let Some(group) = choice_dice_group.filter(|_| {
+                data.ty == 4 && theme == "rogue_2"
+            }) {
+                let seq = next_event_index(state)?;
+                events.push(json!({
+                    "index": format!("e_{seq}"),
+                    "type": "DICE",
+                    "content": dice_event_content(
+                        pkg,
+                        &theme,
+                        now,
+                        seq,
+                        &current,
+                        &detail,
+                        &group,
+                        false,
+                        0,
+                        Vec::new(),
+                        pool_config.as_ref(),
+                    ),
+                }));
+                events.push(chain_scene_event(
+                    &detail,
+                    &current,
+                    &player,
+                    choice,
+                    &data.next_scene,
+                    seq + 1,
+                ));
+                set_event_seq(state, seq + 2)?;
+                next_state = "PENDING";
             } else if !data.next_scene.is_empty() {
                 let seq = next_event_index(state)?;
-                events.push(chain_scene_event(&detail, &data.next_scene, seq));
+                events.push(chain_scene_event(
+                    &detail,
+                    &current,
+                    &player,
+                    choice,
+                    &data.next_scene,
+                    seq,
+                ));
                 set_event_seq(state, seq + 1)?;
                 next_state = "PENDING";
             }
@@ -746,6 +1235,16 @@ pub fn select_choice(
     if current.get("inventory") != inventory_before.as_ref() {
         if let Some(inventory) = current.get("inventory").cloned() {
             state.set_value(&["rlv2", "current", "inventory"], inventory)?;
+        }
+    }
+    if current.get("module") != module_before.as_ref() {
+        if let Some(module) = current.get("module").cloned() {
+            state.set_value(&["rlv2", "current", "module"], module)?;
+        }
+    }
+    if current.get("buff") != buff_before.as_ref() {
+        if let Some(buff) = current.get("buff").cloned() {
+            state.set_value(&["rlv2", "current", "buff"], buff)?;
         }
     }
     Ok(SelectChoiceOutcome { items })

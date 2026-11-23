@@ -80,7 +80,8 @@ impl ShardWorker {
         select: &str,
     ) -> ShardResult {
         let package = self
-            .resources.package
+            .resources
+            .package
             .clone()
             .ok_or_else(|| ShardError::internal("内容包未加载，无法处理集成战略请求"))?;
         {
@@ -111,7 +112,8 @@ impl ShardWorker {
         select: &str,
     ) -> ShardResult {
         let package = self
-            .resources.package
+            .resources
+            .package
             .clone()
             .ok_or_else(|| ShardError::internal("内容包未加载，无法处理集成战略请求"))?;
         {
@@ -145,7 +147,8 @@ impl ShardWorker {
     /// 无对局回 result="ok" 且不写 WAL/不写状态）。
     pub(super) fn rlv2_give_up_game(&mut self, uid: &str, now: i64) -> ShardResult {
         let package = self
-            .resources.package
+            .resources
+            .package
             .clone()
             .ok_or_else(|| ShardError::internal("内容包未加载，无法处理集成战略请求"))?;
         let outcome = {
@@ -183,7 +186,8 @@ impl ShardWorker {
     /// 模块 #175：/rlv2/finishEvent（进入第 1 层；官方响应顶层只有 playerDataDelta）。
     pub(super) fn rlv2_finish_event(&mut self, uid: &str, now: i64) -> ShardResult {
         let package = self
-            .resources.package
+            .resources
+            .package
             .clone()
             .ok_or_else(|| ShardError::internal("内容包未加载，无法处理集成战略请求"))?;
         {
@@ -212,7 +216,8 @@ impl ShardWorker {
         to: &serde_json::Value,
     ) -> ShardResult {
         let package = self
-            .resources.package
+            .resources
+            .package
             .clone()
             .ok_or_else(|| ShardError::internal("内容包未加载，无法处理集成战略请求"))?;
         let battle_id = {
@@ -242,10 +247,51 @@ impl ShardWorker {
         })
     }
 
+    pub(super) fn rlv2_start_queued_battle(
+        &mut self,
+        uid: &str,
+        now: i64,
+        stage_id: &str,
+    ) -> ShardResult {
+        let payload = serde_json::json!({ "to": null, "stageId": stage_id });
+        self.commit_prepared_request(
+            uid,
+            now,
+            OP_RLV2_MOVE_AND_BATTLE_START,
+            payload,
+            move |worker, _| {
+                let package = worker
+                    .package
+                    .clone()
+                    .ok_or_else(|| ShardError::internal("内容包未加载，无法处理集成战略请求"))?;
+                let battle_id = {
+                    dtnext_rules::rlv2::start_queued_battle(
+                        &mut worker.player,
+                        &package,
+                        now,
+                        stage_id,
+                    )
+                    .map_err(ShardError::from)?
+                };
+                let part = worker.take_delta_part();
+                let battle_id_bytes =
+                    serde_json::to_vec(&battle_id).unwrap_or_else(|_| b"\"\"".to_vec());
+                Ok(ShardReply {
+                    bytes: Bytes::from(response::rlv2_move_and_battle_start_body(
+                        &battle_id_bytes,
+                        part.as_bytes(),
+                    )),
+                    gzip: false,
+                })
+            },
+        )
+    }
+
     /// 模块 #177：/rlv2/battleFinish（解密战报、结算经验与 pending；官方响应只有 playerDataDelta）。
     pub(super) fn rlv2_battle_finish(&mut self, uid: &str, now: i64, data: &str) -> ShardResult {
         let package = self
-            .resources.package
+            .resources
+            .package
             .clone()
             .ok_or_else(|| ShardError::internal("内容包未加载，无法处理集成战略请求"))?;
         let outcome = {
@@ -288,7 +334,8 @@ impl ShardWorker {
         sub: i64,
     ) -> ShardResult {
         let package = self
-            .resources.package
+            .resources
+            .package
             .clone()
             .ok_or_else(|| ShardError::internal("内容包未加载，无法处理集成战略请求"))?;
         let changed = {
@@ -316,7 +363,8 @@ impl ShardWorker {
     /// 模块 #178：/rlv2/finishBattleReward（清 BATTLE_REWARD 回到 WAIT_MOVE）。
     pub(super) fn rlv2_finish_battle_reward(&mut self, uid: &str, now: i64) -> ShardResult {
         let package = self
-            .resources.package
+            .resources
+            .package
             .clone()
             .ok_or_else(|| ShardError::internal("内容包未加载，无法处理集成战略请求"))?;
         {
@@ -345,7 +393,8 @@ impl ShardWorker {
         to: &serde_json::Value,
     ) -> ShardResult {
         let package = self
-            .resources.package
+            .resources
+            .package
             .clone()
             .ok_or_else(|| ShardError::internal("内容包未加载，无法处理集成战略请求"))?;
         {
@@ -370,7 +419,8 @@ impl ShardWorker {
     /// 模块 #182：/rlv2/selectChoice（场景选项结算；官方响应顶层 items + playerDataDelta）。
     pub(super) fn rlv2_select_choice(&mut self, uid: &str, now: i64, choice: &str) -> ShardResult {
         let package = self
-            .resources.package
+            .resources
+            .package
             .clone()
             .ok_or_else(|| ShardError::internal("内容包未加载，无法处理集成战略请求"))?;
         let outcome = {
@@ -420,7 +470,8 @@ impl ShardWorker {
         id: &str,
     ) -> ShardResult {
         let package = self
-            .resources.package
+            .resources
+            .package
             .clone()
             .ok_or_else(|| ShardError::internal("内容包未加载，无法处理集成战略请求"))?;
         let changed = {
@@ -511,17 +562,6 @@ impl ShardWorker {
         })
     }
 
-    /// 切片 186：/rlv2/diceChoice（LEAVE/REROLL；响应只有 playerDataDelta）。
-    pub(super) fn rlv2_dice_choice(&mut self, uid: &str, now: i64, choice: &str) -> ShardResult {
-        let package = self
-            .resources.package
-            .clone()
-            .ok_or_else(|| ShardError::internal("内容包未加载，无法处理集成战略请求"))?;
-        let changed = {
-            let player = self.player_mut(uid).map_err(anyhow_to_shard)?;
-            dtnext_rules::rlv2::dice_choice(&mut player.player, &package, now, choice)
-                .map_err(ShardError::from)?
-        };
     pub(super) fn rlv2_get_ticket_assist_list(
         &mut self,
         uid: &str,
@@ -680,6 +720,18 @@ impl ShardWorker {
         })
     }
 
+    /// 切片 186：/rlv2/diceChoice（LEAVE/REROLL；响应只有 playerDataDelta）。
+    pub(super) fn rlv2_dice_choice(&mut self, uid: &str, now: i64, choice: &str) -> ShardResult {
+        let package = self
+            .resources
+            .package
+            .clone()
+            .ok_or_else(|| ShardError::internal("内容包未加载，无法处理集成战略请求"))?;
+        let changed = {
+            let player = self.player_mut(uid).map_err(anyhow_to_shard)?;
+            dtnext_rules::rlv2::dice_choice(&mut player.player, &package, now, choice)
+                .map_err(ShardError::from)?
+        };
         if changed {
             let payload =
                 serde_json::to_vec(&serde_json::json!({ "choice": choice })).unwrap_or_default();
@@ -700,7 +752,8 @@ impl ShardWorker {
     /// 阶段 2：/rlv2/gameSettle（消费 pending 里的 GAME_SETTLE；响应 game/outer/playerDataDelta）。
     pub(super) fn rlv2_game_settle(&mut self, uid: &str, now: i64) -> ShardResult {
         let package = self
-            .resources.package
+            .resources
+            .package
             .clone()
             .ok_or_else(|| ShardError::internal("内容包未加载，无法处理集成战略请求"))?;
         let (outcome, outer_before) = {
@@ -752,7 +805,8 @@ impl ShardWorker {
         leave: bool,
     ) -> ShardResult {
         let package = self
-            .resources.package
+            .resources
+            .package
             .clone()
             .ok_or_else(|| ShardError::internal("内容包未加载，无法处理集成战略请求"))?;
         let changed = {
@@ -790,7 +844,8 @@ impl ShardWorker {
     /// 商店刷新：direct 立即换货；r2 dice 模式先生成 DICE，待 LEAVE 换货。
     pub(super) fn rlv2_refresh_shop(&mut self, uid: &str, now: i64) -> ShardResult {
         let package = self
-            .resources.package
+            .resources
+            .package
             .clone()
             .ok_or_else(|| ShardError::internal("内容包未加载，无法处理集成战略请求"))?;
         let changed = {
@@ -816,7 +871,8 @@ impl ShardWorker {
     /// /rlv2/bankPut：投入 1 源石锭并结算 BankRewards。
     pub(super) fn rlv2_bank_put(&mut self, uid: &str, now: i64) -> ShardResult {
         let package = self
-            .resources.package
+            .resources
+            .package
             .clone()
             .ok_or_else(|| ShardError::internal("内容包未加载，无法处理集成战略请求"))?;
         let changed = {
@@ -847,7 +903,8 @@ impl ShardWorker {
         count: Option<i64>,
     ) -> ShardResult {
         let package = self
-            .resources.package
+            .resources
+            .package
             .clone()
             .ok_or_else(|| ShardError::internal("内容包未加载，无法处理集成战略请求"))?;
         let changed = {
@@ -875,7 +932,8 @@ impl ShardWorker {
     /// /rlv2/confirmTraderReturn：发放商人返回礼物并清 status。
     pub(super) fn rlv2_confirm_trader_return(&mut self, uid: &str, now: i64) -> ShardResult {
         let package = self
-            .resources.package
+            .resources
+            .package
             .clone()
             .ok_or_else(|| ShardError::internal("内容包未加载，无法处理集成战略请求"))?;
         let changed = {
@@ -939,7 +997,8 @@ impl ShardWorker {
         node_index: &str,
     ) -> ShardResult {
         let package = self
-            .resources.package
+            .resources
+            .package
             .clone()
             .ok_or_else(|| ShardError::internal("内容包未加载，无法处理集成战略请求"))?;
         let changed = {
@@ -967,7 +1026,8 @@ impl ShardWorker {
     /// /rlv2/shopBattleStart：排队 BATTLE 并把商店转为战后零价拾取状态。
     pub(super) fn rlv2_shop_battle_start(&mut self, uid: &str, now: i64) -> ShardResult {
         let package = self
-            .resources.package
+            .resources
+            .package
             .clone()
             .ok_or_else(|| ShardError::internal("内容包未加载，无法处理集成战略请求"))?;
         let changed = {
@@ -1014,7 +1074,8 @@ impl ShardWorker {
     /// /rlv2/setPinned：设置/取消全局置顶主题。
     pub(super) fn rlv2_set_pinned(&mut self, uid: &str, now: i64, id: Option<&str>) -> ShardResult {
         let package = self
-            .resources.package
+            .resources
+            .package
             .clone()
             .ok_or_else(|| ShardError::internal("内容包未加载，无法处理集成战略请求"))?;
         let changed = {

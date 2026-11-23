@@ -19,7 +19,10 @@ pub enum Rlv2Command {
     /// /rlv2/confirmPredict（WAL op=219；确认预测，payload 空）。
     ConfirmPredict,
     /// /rlv2/moveAndBattleStart（WAL op=220；payload {to,battleId}）。
-    MoveAndBattleStart { to: serde_json::Value },
+    MoveAndBattleStart {
+        to: serde_json::Value,
+        stage_id: Option<String>,
+    },
     /// /rlv2/battleFinish（WAL op=221；payload 为解密后的权威战报结果）。
     BattleFinish { data: String },
     /// /rlv2/chooseBattleReward（WAL op=222；payload {index,sub}）。

@@ -259,6 +259,166 @@ pub fn move_and_battle_start(
     Ok(battle_id)
 }
 
+/// 启动当前游标上的 ENCOUNTER（type=32）排队战斗，不移动地图游标。
+pub fn start_queued_battle(
+    state: &mut PlayerState,
+    pkg: &Package,
+    now: i64,
+    stage_id: &str,
+) -> Result<String, RuleError> {
+    let Some(theme) = current_theme(state) else {
+        return Err(RuleError::bad_request("当前没有进行中的集成战略对局"));
+    };
+    let Some(mut player) = state.get(&["rlv2", "current", "player"]) else {
+        return Err(RuleError::bad_request("当前没有进行中的集成战略对局"));
+    };
+    if player.get("state").and_then(Value::as_str) != Some("PENDING") {
+        return Err(RuleError::bad_request("当前没有待启动的战斗事件"));
+    }
+    let mut pending = player
+        .get("pending")
+        .and_then(Value::as_array)
+        .cloned()
+        .unwrap_or_default();
+    let Some(event_index) = pending.iter().position(|event| {
+        event.get("type").and_then(Value::as_str) == Some("BATTLE")
+    }) else {
+        return Err(RuleError::bad_request("当前没有待启动的战斗事件"));
+    };
+    if event_index != 0 {
+        return Err(RuleError::bad_request("当前还有未处理的事件"));
+    }
+    let battle = pending[event_index]
+        .get("content")
+        .and_then(|content| content.get("battle"))
+        .ok_or_else(|| RuleError::bad_request("战斗事件数据无效"))?;
+    if battle.get("state").and_then(Value::as_i64) != Some(0) {
+        return Err(RuleError::bad_request("当前战斗事件已启动"));
+    }
+
+    let cursor = player
+        .get("cursor")
+        .ok_or_else(|| RuleError::bad_request("当前游标不存在"))?;
+    let zone = cursor
+        .get("zone")
+        .and_then(Value::as_i64)
+        .filter(|zone| *zone > 0)
+        .ok_or_else(|| RuleError::bad_request("当前不在地图层"))?;
+    let position = cursor
+        .get("position")
+        .and_then(Value::as_object)
+        .ok_or_else(|| RuleError::bad_request("当前游标位置无效"))?;
+    let (Some(x), Some(y)) = (
+        position.get("x").and_then(Value::as_i64),
+        position.get("y").and_then(Value::as_i64),
+    ) else {
+        return Err(RuleError::bad_request("当前游标位置无效"));
+    };
+    let mut map = state
+        .get(&["rlv2", "current", "map"])
+        .ok_or_else(|| RuleError::bad_request("当前没有地图"))?;
+    let zone_key = zone.to_string();
+    let nodes = map
+        .get("zones")
+        .and_then(|zones| zones.get(&zone_key))
+        .and_then(|zone| zone.get("nodes"))
+        .and_then(Value::as_object)
+        .ok_or_else(|| RuleError::bad_request("当前层地图不存在"))?;
+    let (node_index, node_stage) = nodes
+        .iter()
+        .find(|(_, node)| {
+            node.get("pos").and_then(|pos| pos.get("x")).and_then(Value::as_i64)
+                == Some(x)
+                && node
+                    .get("pos")
+                    .and_then(|pos| pos.get("y"))
+                    .and_then(Value::as_i64)
+                    == Some(y)
+                && node.get("type").and_then(Value::as_i64) == Some(32)
+        })
+        .map(|(index, node)| {
+            (
+                index.clone(),
+                node.get("stage")
+                    .and_then(Value::as_str)
+                    .filter(|stage| !stage.is_empty())
+                    .map(str::to_string),
+            )
+        })
+        .ok_or_else(|| RuleError::bad_request("当前游标不在不期而遇节点"))?;
+    let stage_missing = node_stage.is_none();
+    let stage = match (node_stage, stage_id.is_empty()) {
+        (Some(stage), false) if stage != stage_id => {
+            return Err(RuleError::bad_request("当前遭遇节点关卡与请求不匹配"));
+        }
+        (Some(stage), _) => stage,
+        (None, false) => stage_id.to_string(),
+        (None, true) => return Err(RuleError::bad_request("当前遭遇节点缺少关卡信息")),
+    };
+    let detail = pkg
+        .record(super::RLV2_TABLE, super::RLV2_DETAILS, &theme)
+        .ok_or_else(|| RuleError::bad_request(format!("未知集成战略主题：{theme}")))?;
+    let stage_exists = detail.list("Stages").is_some_and(|stages| {
+        (0..stages.len()).any(|index| {
+            stages
+                .table(index)
+                .and_then(|entry| entry.str("Key"))
+                == Some(stage.as_str())
+        })
+    });
+    if !stage_exists {
+        return Err(RuleError::bad_request("当前遭遇战关卡不属于该主题"));
+    }
+
+    if stage_missing {
+        if let Some(node) = map
+            .get_mut("zones")
+            .and_then(|zones| zones.get_mut(&zone_key))
+            .and_then(|zone| zone.get_mut("nodes"))
+            .and_then(|nodes| nodes.get_mut(&node_index))
+        {
+            node["stage"] = json!(stage);
+        }
+    }
+
+    let battle_id = battle_id_for(now, &theme, zone, x, y);
+    let battle = pending[event_index]
+        .get_mut("content")
+        .and_then(|content| content.get_mut("battle"))
+        .and_then(Value::as_object_mut)
+        .ok_or_else(|| RuleError::bad_request("战斗事件数据无效"))?;
+    battle.insert("state".to_string(), json!(1));
+    for (key, value) in [
+        ("chestCnt", json!(0)),
+        ("goldTrapCnt", json!(0)),
+        ("diceRoll", json!([])),
+        ("boxInfo", json!({})),
+        ("tmpChar", json!([])),
+        ("sanity", json!(0)),
+        ("unKeepBuff", json!([])),
+    ] {
+        battle.entry(key.to_string()).or_insert(value);
+    }
+    player["pending"] = Value::Array(pending);
+    state.set_value(&["rlv2", "current", "player"], player)?;
+    if stage_missing {
+        state.set_value(&["rlv2", "current", "map"], map)?;
+    }
+    crate::ext::ext_set(
+        state,
+        &["rlv2", "battle"],
+        json!({
+            "battleId": battle_id,
+            "stage": stage,
+            "zone": zone,
+            "position": { "x": x, "y": y },
+            "node": node_index,
+            "ts": now,
+        }),
+    )?;
+    Ok(battle_id)
+}
+
 // ---------------------------------------------------------------------------
 // 移动与落点事件（切片 181）
 // ---------------------------------------------------------------------------

@@ -641,6 +641,8 @@ pub fn move_to(
             &detail,
             &theme,
             node_type,
+            &current,
+            current.get("player").unwrap_or(&Value::Null),
             now,
             event_index,
             pool_config.as_ref(),

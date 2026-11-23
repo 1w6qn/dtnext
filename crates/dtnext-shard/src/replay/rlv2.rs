@@ -187,9 +187,18 @@ pub(super) fn apply(context: &Context<'_>, state: &mut PlayerState, record: &Rec
                 .get("to")
                 .cloned()
                 .unwrap_or_else(|| serde_json::json!({}));
-            if let Err(err) =
+            let replay = if to.is_null() {
+                let stage_id = payload
+                    .get("stageId")
+                    .and_then(serde_json::Value::as_str)
+                    .unwrap_or_default();
+                dtnext_rules::rlv2::start_queued_battle(state, package, record.ts, stage_id)
+                    .map(|_| ())
+            } else {
                 dtnext_rules::rlv2::move_and_battle_start(state, package, record.ts, &to)
-            {
+                    .map(|_| ())
+            };
+            if let Err(err) = replay {
                 tracing::warn!(
                     seq = record.seq,
                     uid = %record.uid,
