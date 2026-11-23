@@ -4,7 +4,9 @@
 > 证据分级：**[抓包]** 官方客户端与私服交互抓包（tmp/movescene/pairs.json 等）；**[内容包]** data/package/torappu 解包 excel；**[dump]** 客户端 dump.cs 线格式；**[参考]** DoctorateTs 参考实现；**[推断]** 由上述证据归纳，未直接证实。
 > 抓包资产：D:/develop/DoctorateTs/reference/tmp 下 103 个 rlv2_moveTo 文件；配对与聚合产物见 tmp/movescene/（pairs.json / scenes.json / shops.json / rows.json）。
 
-> **实施状态（第一百八十一切片，2026-11-13）**：`/rlv2/moveTo` 已实现（`crates/dtnext-rules/src/rlv2.rs:879`，WAL op=224，契约 321/317）。已落地：next 邻接与 key 竖边扣费、入口列 `position=null`、SCENE（家族子集 + `choiceAdditional` 预 roll）、BATTLE_SHOP 形状、delta 只写 `current{player,map}`。未落地/仍 WEAK：`selectChoice` 与 zone_end 层推进（moveTo 只产事件）、迷雾 `visibility=2`、BATTLE_SHOP 商品无内容包来源、rogue_1/4/5/6 无抓包按同规则投影。验证 `tmp/s182/probe.mjs` 94/0。
+> **实施状态更新（2026-11-23）**：`moveTo`（WAL op=224）、`selectChoice`（op=225）及 zone 推进已接通；选项效果、随机奖励和续幕由显式内容包、事件状态与确定性种子驱动。`type=32` 不期而遇已能生成 SCENE、结算可识别的描述成本/道具奖励、串接续幕，并通过 `/rlv2/moveAndBattleStart` 的 `to:null` 启动遭遇战（复用 op=220，WAL 重放同规则）。规则不读取参考侧 `event_choices.json`。事件子集和个别主题专属效果仍为 WEAK，详见 §6。
+
+> **不期而遇抓包闭环（2025-01-20）**：`scene_ro4_bat5_enter`（type=32）→ `choice_ro4_bat5_1` → `scene_ro4_bat5_1` → `choice_ro4_bat5_3` → `BATTLE`（stage `ro4_t_5`）→ `to:null` → `battleFinish` / 奖励 / `finishBattleReward`。同日 `ro4_duel_2/3` 的两条 `to:null` 流程来自 type=262144「狭路相逢」，不计入不期而遇证据。抓包客户端与本机内容包标记版本不同，场景/选项/关卡映射需以各自样本边界理解。
 
 ## 0 结论速览
 
@@ -17,7 +19,7 @@
 7. **choiceAdditional.rewards 在生成 SCENE 时预 roll 并定格**（不能按 reference 全空实现）：chest/task/wish 等随机奖励项在服务端生成场景时就写入 choiceAdditional[choice].rewards [抓包][参考]。
 8. **BATTLE_SHOP 的 id/方法字段全为服务端约定**：id 观测 zone_1_shop / default_shop / zone_6_shop，内容包 grep 0 命中；goods 为 1 招募券 + 1 战术道具 + 分层藏品（+可选 vision/totem/boss 藏品），价格表可从内容包 items.type/rarity 推导；bank 解锁态决定 canBattle/showRefresh；_retainDiscount 是服务端私有键（客户端 dump 无）[抓包][内容包][dump]。
 9. **pending index e_N 是全局事件创建计数**，不是移动步数：抓包序列 e_15→e_17→e_35→e_36(PREDICT)→e_37、e_50，包含 PREDICT/战斗等非移动事件；wire 里没有计数字段，服务端必须私有持久化（否则崩溃重放会重号）[抓包][参考]。
-10. **本仓现状**：/rlv2/moveTo 在契约里 implemented:false；rlv2_map::generate_zone 只实现第 1 层且 zone.id 硬编码 zone_1；WAL 无 move op。实现需要 3 个切片（见 §7），其中地图生成/场景子集两条是主要工作量 [本仓]。
+10. **现行实现边界**：地图生成、`moveTo`、`selectChoice`、层末推进和 WAL 重放已实现；本调研的历史契约/切片编号仅描述 2026-11-13 之前状态。SCENE 子集和预 roll 仍有抓包拟合部分，内容包未给出完整 scene→choice 图。
 
 ## 1 移动合法性与地图更新
 
@@ -310,6 +312,14 @@ build_scene(node):
 - 本仓已有 zone1 生成证据（tmp/rlv2/zone1-captures.md），可扩展到 2..7 层，但每层布局仍需更多抓包回归；特殊区布局完全无证据。
 
 ## 6 未验证 / 风险
+
+以下 R1-R10 是 2026-11-13 调研时的风险快照；已实施项以本节 6.1 和现行 [rlv2 审计](../audit/rlv2.md) 为准。
+
+### 6.1 不期而遇实现补充（2026-11-23）
+
+- **已闭合样本**：2025-01-20 `scene_ro4_bat5_enter`（地图 type=32）→ `choice_ro4_bat5_1` → `scene_ro4_bat5_1`（只展示 `choice_ro4_bat5_3`）→ `BATTLE` → `/rlv2/moveAndBattleStart` `{to:null,stageId:"ro4_t_5"}` → `BATTLE_REWARD` → `finishBattleReward` 回原 cursor 的 `WAIT_MOVE`。入口/续幕选项及 stage 由 `D:/develop/DoctorateTs/reference/tmp/rlv2/` 配对抓包确认；内容包元信息为 2.7.91，抓包客户端版本未证明相同。
+- **节点与战斗约束**：`to:null` 仅在 cursor 对应 type=32 节点且有 state=0 的 BATTLE pending 时接受；请求 stage 必须属于当前主题，若地图已有 stage 则必须匹配。stage 缺失时由请求补入 map，客户端 stage 的主题内合法性是当前可验证边界。
+- **未闭合处**：官方包没有完整的 scene→choice 图。本实现按 `ChoiceScenes`/`Choices`/`Items` 生成入口候选、描述成本与奖励；续幕编号映射和 scene 子集存在推断。不同主题全部事件分支尚无完整闭环抓包；`TELEPORT/JUMP`、特殊区及 MISSION 进度仍不在本次实现范围。`ro4_duel_2/3` 属 type=262144「狭路相逢」，不作为 type=32 证据。
 
 | # | 风险 | 影响 | 缓解 |
 |---|---|---|---|

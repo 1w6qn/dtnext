@@ -149,7 +149,38 @@ pub(super) fn grant_reward_item(
                 set_vision_value(module, value, max);
             }
         }
-        "KEY_POINT" | "ACTIVE_TOOL" | "CUSTOM_TICKET" | "FRAGMENT" | "TOTEM" | "TOTEM_EFFECT"
+        "CHAOS_PURIFY" => {
+            if let Some(chaos) = current.get_mut("module").and_then(|module| module.get_mut("chaos")) {
+                let value = chaos.get("value").and_then(Value::as_i64).unwrap_or(0);
+                chaos["value"] = json!(value.saturating_sub(count).max(0));
+            }
+        }
+        "TOTEM" => {
+            if let Some(totem) = current.get_mut("module").and_then(|module| module.get_mut("totem")) {
+                let mut pieces = totem.get("totemPiece").and_then(Value::as_array).cloned().unwrap_or_default();
+                for _ in 0..count.max(0) {
+                    let index = pieces
+                        .iter()
+                        .filter_map(|piece| piece.get("index").and_then(Value::as_str))
+                        .filter_map(|index| index.strip_prefix("t_")?.parse::<usize>().ok())
+                        .max()
+                        .map_or(pieces.len() + 1, |index| index + 1);
+                    pieces.push(json!({
+                        "id": id,
+                        "index": format!("t_{index}"),
+                        "used": false,
+                        "ts": now,
+                    }));
+                }
+                totem["totemPiece"] = Value::Array(pieces);
+            }
+        }
+        "FRAGMENT" if theme == "rogue_4" => {
+            for _ in 0..count.max(0) {
+                super::add_shop_fragment(current, theme, id, now);
+            }
+        }
+        "KEY_POINT" | "ACTIVE_TOOL" | "CUSTOM_TICKET" | "FRAGMENT" | "TOTEM_EFFECT"
         | "SCRAP" | "COPPER" | "COPPER_BUFF" | "COPPER_DRAW_NUM" | "DIVINATION_KIT"
         | "EXPLORE_TOOL" | "MAX_WEIGHT" => {
             consumable_add(current, id, count);

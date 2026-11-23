@@ -14,6 +14,7 @@ mod battle_reward;
 mod choice;
 pub(crate) mod common;
 mod dice;
+mod encounter;
 mod exploration;
 mod recruit;
 mod run;
@@ -32,7 +33,7 @@ use dice::{
 
 pub use battle::{
     BattleFinishOutcome, BattleOutcome, battle_finish, battle_finish_with_data,
-    move_and_battle_start,
+    move_and_battle_start, start_queued_battle,
 };
 pub use battle_reward::{choose_battle_reward, finish_battle_reward};
 pub use choice::{SelectChoiceOutcome, select_choice};
@@ -120,11 +121,14 @@ const EV_STORY: i64 = 32_768;
 const EV_STORY_HIDDEN: i64 = 65_536;
 
 /// 内容包 Choices 的一行（选场景子集/预 roll 奖励用）。
+#[derive(Clone)]
 struct ChoiceRow {
     id: String,
     ty: i64,
+    next_scene: String,
     func_icon: String,
     locked: String,
+    description: String,
 }
 
 /// 读内容包 Choices 全表（保持内容包顺序）。
@@ -151,11 +155,147 @@ fn detail_choices(detail: &Record<'_>) -> Vec<ChoiceRow> {
         out.push(ChoiceRow {
             id: id.to_string(),
             ty: value.i64("Type").unwrap_or(0),
+            next_scene: value.str("NextSceneId").unwrap_or_default().to_string(),
             func_icon,
             locked: value.str("LockedCoverDesc").unwrap_or_default().to_string(),
+            description: value.str("Description").unwrap_or_default().to_string(),
         });
     }
     out
+}
+
+fn scene_choice_available(
+    current: &Value,
+    player: &Value,
+    detail: &Record<'_>,
+    choice: &ChoiceRow,
+) -> bool {
+    let condition = if !choice.locked.is_empty() {
+        choice.locked.as_str()
+    } else {
+        choice.description.as_str()
+    };
+    if condition.contains("抗干扰指数大于") {
+        let required = condition
+            .split_once("lose>")
+            .and_then(|(_, rest)| rest.split_once("</>").map(|(value, _)| value))
+            .and_then(|value| value.parse::<i64>().ok())
+            .unwrap_or(i64::MAX);
+        return current
+            .pointer("/module/vision/value")
+            .and_then(Value::as_i64)
+            .unwrap_or(0)
+            > required;
+    }
+    if condition.contains("持有") || condition.contains("至少") {
+        let Some((_, rest)) = condition.split_once("get>") else {
+            return false;
+        };
+        let Some((name, _)) = rest.split_once("</>") else {
+            return false;
+        };
+        let Some(items) = detail.list("Items") else {
+            return false;
+        };
+        let item_id = (0..items.len()).find_map(|index| {
+            let item = items.table(index)?;
+            let value = item.table("Value")?;
+            (value.str("Name") == Some(name)).then(|| item.str("Key").map(str::to_string)).flatten()
+        });
+        let Some(item_id) = item_id else {
+            return false;
+        };
+        let inventory = current.get("inventory");
+        return inventory
+            .and_then(|inventory| inventory.pointer(&format!("/consumable/{item_id}")))
+            .and_then(Value::as_i64)
+            .unwrap_or(0)
+            > 0
+            || inventory
+                .and_then(|inventory| inventory.get("relic"))
+                .and_then(Value::as_object)
+                .is_some_and(|relics| {
+                    relics.values().any(|relic| relic.get("id").and_then(Value::as_str) == Some(&item_id))
+                });
+    }
+    if !choice.locked.is_empty() {
+        return false;
+    }
+    choice_costs_affordable(current, player, &choice.description)
+}
+
+fn choice_costs_affordable(current: &Value, player: &Value, description: &str) -> bool {
+    let mut offset = 0;
+    while let Some(relative) = description[offset..].find("lose>") {
+        let start = offset + relative + "lose>".len();
+        let Some(relative_end) = description[start..].find("</>") else {
+            return false;
+        };
+        let end = start + relative_end;
+        let token = description[start..end].trim();
+        let context_end = description[end + 3..]
+            .find("<@")
+            .map(|relative| end + 3 + relative)
+            .unwrap_or(description.len());
+        let context = &description[end + 3..context_end];
+        let amount = token.parse::<i64>().ok();
+        if token.ends_with('%') || context.contains("概率") {
+            offset = context_end;
+            continue;
+        }
+        let balance = if context.contains("源石锭") {
+            player.pointer("/property/gold").and_then(Value::as_i64).unwrap_or(0)
+        } else if context.contains("目标生命上限") {
+            player.pointer("/property/hp/max").and_then(Value::as_i64).unwrap_or(0)
+        } else if context.contains("目标生命") || context.contains("生命值") {
+            player.pointer("/property/hp/current").and_then(Value::as_i64).unwrap_or(0)
+        } else if context.contains("希望") {
+            player.pointer("/property/population/cost").and_then(Value::as_i64).unwrap_or(0)
+        } else if context.contains("掷骰次数") {
+            current.pointer("/module/dice/count").and_then(Value::as_i64).unwrap_or(0)
+        } else if context.contains("抗干扰指数") {
+            current.pointer("/module/vision/value").and_then(Value::as_i64).unwrap_or(0)
+        } else if context.contains("灯火") {
+            current.pointer("/module/san/sanity").and_then(Value::as_i64).unwrap_or(0)
+        } else if context.contains("护盾") {
+            player.pointer("/property/shield").and_then(Value::as_i64).unwrap_or(0)
+        } else if context.contains("构想") || context.contains("思绪") {
+            current.pointer("/module/fragment/fragments")
+                .and_then(Value::as_object)
+                .map(|fragments| fragments.values().filter(|fragment| fragment.get("used").and_then(Value::as_bool) != Some(true)).count() as i64)
+                .unwrap_or(0)
+        } else {
+            return false;
+        };
+        let cost = match token {
+            "全部" => balance,
+            "一半" => (balance + 1) / 2,
+            _ => amount.unwrap_or(i64::MAX),
+        };
+        if cost < 0 || balance < cost {
+            return false;
+        }
+        if context.contains("至少保留") && balance - cost < 1 {
+            return false;
+        }
+        if context.contains("目标生命上限") && balance <= cost {
+            return false;
+        }
+        offset = context_end;
+    }
+    true
+}
+
+pub(super) fn scene_choice_available_id(
+    current: &Value,
+    player: &Value,
+    detail: &Record<'_>,
+    choice_id: &str,
+) -> bool {
+    detail_choices(detail)
+        .iter()
+        .find(|choice| choice.id == choice_id)
+        .is_some_and(|choice| scene_choice_available(current, player, detail, choice))
 }
 
 /// 主题序号（"rogue_3" -> 3）。
@@ -189,11 +329,11 @@ fn item_pool(detail: &Record<'_>, theme: &str, kind: &str) -> Vec<String> {
             "relic" => {
                 ty == 9 && rarity >= 2 && key.starts_with(&prefix) && !key.contains("_boss_")
             }
-            "totem" => ty == 25,
-            "ticket" => ty == 7,
-            "tool" => ty == 13,
-            "vision" => ty == 28,
-            "fragment" => ty == 33,
+            "totem" => ty == 25 && key.starts_with(&prefix),
+            "ticket" => ty == 7 && key.starts_with(&prefix),
+            "tool" => ty == 13 && key.starts_with(&prefix),
+            "vision" => ty == 28 && key.starts_with(&prefix),
+            "fragment" => ty == 33 && key.starts_with(&prefix),
             "boss_relic" => ty == 9 && key.contains("_boss_"),
             _ => false,
         };
@@ -316,6 +456,8 @@ fn build_scene_content(
     detail: &Record<'_>,
     theme: &str,
     node_type: i64,
+    current: &Value,
+    player: &Value,
     now: i64,
     event_index: i64,
     pool_config: Option<&RunPoolConfig>,
@@ -339,40 +481,45 @@ fn build_scene_content(
         .unwrap_or("")
         .to_string();
     let family_prefix = format!("choice_{stem}_");
-    let family: Vec<ChoiceRow> = detail_choices(detail)
-        .into_iter()
+    let all_choices = detail_choices(detail);
+    let family: Vec<ChoiceRow> = all_choices
+        .iter()
         .filter(|choice| choice.id.starts_with(&family_prefix) && choice.ty != 1)
         .filter(|choice| {
             pool_config
                 .and_then(|config| config.weight(PoolKind::SceneChoice, &choice.id))
                 != Some(0)
         })
+        .cloned()
         .collect();
-    let count = if family.is_empty() {
-        0
-    } else {
-        1 + rng_below(&mut rng, family.len().min(4))
-    };
-    let choice_ids: Vec<String> = family.iter().map(|choice| choice.id.clone()).collect();
-    let chosen = pool_pick_indices(
-        &mut rng,
-        &choice_ids,
-        count,
-        pool_config,
-        PoolKind::SceneChoice,
-    );
-    let mut choices = Map::new();
-    let mut additional = Map::new();
-    for take in chosen {
-        let Some(choice) = family.get(take) else {
-            continue;
-        };
-        let locked = !choice.locked.is_empty();
-        let value = if locked && rng_chance(&mut rng, 0.5) {
+    let exact = encounter::scene_choices(detail, &scene_id);
+    let selected: Vec<ChoiceRow> = if exact.is_empty() {
+        let count = if family.is_empty() {
             0
         } else {
-            1
+            1 + rng_below(&mut rng, family.len().min(4))
         };
+        let choice_ids: Vec<String> = family.iter().map(|choice| choice.id.clone()).collect();
+        pool_pick_indices(
+            &mut rng,
+            &choice_ids,
+            count,
+            pool_config,
+            PoolKind::SceneChoice,
+        )
+        .into_iter()
+        .filter_map(|index| family.get(index).cloned())
+        .collect()
+    } else {
+        exact
+            .iter()
+            .filter_map(|id| all_choices.iter().find(|choice| choice.id == *id).cloned())
+            .collect()
+    };
+    let mut choices = Map::new();
+    let mut additional = Map::new();
+    for choice in &selected {
+        let value = i64::from(scene_choice_available(current, player, detail, choice));
         choices.insert(choice.id.clone(), json!(value));
         let rewards = if value == 0 {
             Vec::new()
@@ -393,6 +540,7 @@ fn build_scene_content(
         "id": scene_id,
         "choices": choices,
         "choiceAdditional": additional,
+        "independent": false,
     }))
 }
 
@@ -414,7 +562,14 @@ fn roll_choice_rewards(
     }
     let kind = match choice.func_icon.as_str() {
         "relic" => "relic",
-        "unknown" => "totem",
+        "totem" => "totem",
+        "unknown" if choice.description.contains("密文板") => "totem",
+        "unknown"
+            if choice.description.contains("随机收藏品")
+                || choice.description.contains("随机神秘收藏品") =>
+        {
+            "relic"
+        }
         _ => return Vec::new(),
     };
     let mut pool_kind = item_pool_kind(kind);
@@ -539,9 +694,9 @@ fn pick_pool_n(
         .collect()
 }
 
-/// SeededRng 的概率判定。
-fn rng_chance(rng: &mut SeededRng, p: f64) -> bool {
-    rng.next_f64() < p
+/// SeededRng 的概率判定，供跨模块规则共用。
+pub(super) fn rng_chance(rng: &mut SeededRng, probability: f64) -> bool {
+    rng.next_f64() < probability
 }
 
 // 内容包读取

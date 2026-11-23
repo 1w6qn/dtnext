@@ -161,7 +161,7 @@
 
 训练室从载荷版本 6 起记录同一对干员在单次训练中的实际协助时长。艾丽妮、逻各斯协助满 5 小时后，同一学员下一次训练的基础时长减半；任一方移出工位即失效。版本 7 在实际完训时给全程协助且未涣散的左乐按专精档位累计武道，满点可消耗一次使近卫专一即时完成。导入档不追补历史协助；已攒武道按教官实例保留，离岗是否清零及恰在完训秒涣散的官服口径仍待实测。
 
-集成战略保持 `dtnext-rules::rlv2` 的既有公开路径；该模块为稳定门面。规则按开局 `rlv2/run.rs`、行进与迷雾 `rlv2/exploration.rs`、战斗与奖励 `rlv2/battle.rs` / `rlv2/battle_reward.rs`、骰子 `rlv2/dice.rs`、商店与投资 `rlv2/shop.rs` / `rlv2/trader.rs`、招募 `rlv2/recruit.rs` 组织；场景选项见 `rlv2/choice.rs`。跨阶段事件序号、业务种子、模式映射、默认结局与局内计数位于 `rlv2/common.rs`。地图生成与最终结算分别见 `rlv2_map.rs`、`rlv2_settle.rs`；分片请求和 WAL 重放继续调用同一公开规则路径。
+集成战略保持 `dtnext-rules::rlv2` 的既有公开路径；该模块为稳定门面。规则按开局 `rlv2/run.rs`、行进与迷雾 `rlv2/exploration.rs`、战斗与奖励 `rlv2/battle.rs` / `rlv2/battle_reward.rs`、场景生成与选项结算 `rlv2/encounter.rs` / `rlv2/choice.rs`、骰子 `rlv2/dice.rs`、商店与投资 `rlv2/shop.rs` / `rlv2/trader.rs`、招募 `rlv2/recruit.rs` 组织。事件映射读取显式传入的内容包，不在规则层做运行时文件 IO；跨阶段事件序号、业务种子、模式映射、默认结局与局内计数位于 `rlv2/common.rs`。地图生成与最终结算分别见 `rlv2_map.rs`、`rlv2_settle.rs`；分片请求和 WAL 重放继续调用同一公开规则路径。
 
 ## 10. 资源面
 

@@ -81,9 +81,13 @@ pub(super) async fn dispatch(
         Handler::Rlv2SetPinned => Rlv2Command::SetPinned {
             id: parse!(RoguelikePinTopicRequest).id,
         },
-        Handler::Rlv2MoveAndBattleStart => Rlv2Command::MoveAndBattleStart {
-            to: parse!(RoguelikeStartBattleRequest).to,
-        },
+        Handler::Rlv2MoveAndBattleStart => {
+            let req = parse!(RoguelikeStartBattleRequest);
+            Rlv2Command::MoveAndBattleStart {
+                to: req.to,
+                stage_id: req.stage_id,
+            }
+        }
         Handler::Rlv2MoveTo => Rlv2Command::MoveTo {
             to: parse!(RoguelikeMoveToRequest).to,
         },
