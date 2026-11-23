@@ -16095,6 +16095,38 @@
       }
     },
     {
+      "service": "rlv2/expeditionChoice",
+      "path": "/rlv2/expeditionChoice",
+      "method": "POST",
+      "request": "RoguelikeExpeditionRequest",
+      "response": "RoguelikeExpeditionResponse",
+      "envelope": "delta",
+      "priority": 1,
+      "status": 200,
+      "state": "implemented",
+      "source": "client-decompiled",
+      "body": {"mode":"strict-object","fields":[{"name":"choice","wire":["choice"],"ty":"string"},{"name":"leave","wire":["leave"],"ty":"bool"}]},
+      "handler": "rlv2-expedition-choice",
+      "auth": true,
+      "response_layout": {"fields":[{"name":"result","kind":"i64","source":"compat"},{"name":"playerDataDelta","kind":"delta"}]}
+    },
+    {
+      "service": "rlv2/game/confirmExpeditonReturn",
+      "path": "/rlv2/game/confirmExpeditonReturn",
+      "method": "POST",
+      "request": "RoguelikeExpedReturnRequest",
+      "response": "RoguelikeExpedReturnResponse",
+      "envelope": "delta",
+      "priority": 1,
+      "status": 200,
+      "state": "implemented",
+      "source": "client-decompiled",
+      "body": {"mode":"optional-object","fields":[]},
+      "handler": "rlv2-confirm-expedition-return",
+      "auth": true,
+      "response_layout": {"fields":[{"name":"playerDataDelta","kind":"delta"}]}
+    },
+    {
       "service": "rlv2/normal/unlockBuff",
       "path": "/rlv2/normal/unlockBuff",
       "method": "POST",

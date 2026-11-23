@@ -44,7 +44,11 @@ pub fn finish_event(state: &mut PlayerState, pkg: &Package, now: i64) -> Result<
         .and_then(|value| value.as_i64())
         .unwrap_or(0);
     let map_seed = seed(now, theme.as_str(), &mode_grade.to_string());
-    let (generated, truth) = generate_run_zone(state, pkg, &theme, 1, map_seed)?;
+    let (generated, truth) = if theme == "rogue_6" {
+        (Value::Null, None)
+    } else {
+        generate_run_zone(state, pkg, &theme, 1, map_seed)?
+    };
     let mut map = state
         .get(&["rlv2", "current", "map"])
         .unwrap_or_else(|| json!({ "zones": {} }));
@@ -56,27 +60,15 @@ pub fn finish_event(state: &mut PlayerState, pkg: &Package, now: i64) -> Result<
     let mut module = state
         .get(&["rlv2", "current", "module"])
         .unwrap_or_else(|| json!({}));
-    let cursor = if theme == "rogue_6" {
-        let unlocked = state.get(&["rlv2", "outer", &theme, "buff", "unlocked"]);
-        let bonus = i64::from(buff_unlocked(unlocked.as_ref(), "rogue_6_outbuff_37"));
-        scrap::grid_floor(
-            &mut module,
-            &generated,
-            1,
-            crate::rlv2_map::rogue6_start(1),
-            bonus,
-        )?
-    } else {
-        json!({"zone":1,"position":null})
-    };
+    let mut cursor = json!({"zone":1,"position":null});
     if theme == "rogue_6" {
         let detail = pkg
             .record(RLV2_TABLE, RLV2_DETAILS, &theme)
             .ok_or_else(|| RuleError::internal("黑流树海主题缺失"))?;
-        let mut current = json!({
-            "module":module,
-            "inventory":state.get(&["rlv2", "current", "inventory"]).unwrap_or_else(|| json!({})),
-        });
+        let mut current = state.get(&["rlv2", "current"]).ok_or_else(|| RuleError::internal("当前对局状态缺失"))?;
+        let unlocked = state.get(&["rlv2", "outer", &theme, "buff", "unlocked"]);
+        let bonus = i64::from(buff_unlocked(unlocked.as_ref(), "rogue_6_outbuff_37"));
+        cursor = super::blackstream::enter_floor(state, pkg, &mut current, 1, now, map_seed, bonus, false)?;
         for item in pending
             .iter()
             .filter_map(|event| {
@@ -97,6 +89,7 @@ pub fn finish_event(state: &mut PlayerState, pkg: &Package, now: i64) -> Result<
                 now,
             )?;
         }
+        map = current["map"].take();
         module = current["module"].take();
         state.set_value(
             &["rlv2", "current", "inventory"],
@@ -755,7 +748,18 @@ pub(super) fn move_to_event(
                 &node_index,
             ],
         );
-        let scene = if let Some(scene_id) = pinned_scene.as_ref().and_then(Value::as_str) {
+        let fate_scene = if theme == "rogue_6" {
+            super::blackstream::fifth_floor_scene(state, zone, &node_index).or_else(|| {
+                if node_type == 32 && (1001..=1003).contains(&zone)
+                    && !super::blackstream::has_relic(&current, super::blackstream_effects::SANDBOX_ALPHA)
+                {
+                    let mut rng = SeededRng::new(seed(now, &theme, &format!("informant|{zone}|{node_index}|{event_index}")));
+                    if rng_below(&mut rng, 10) < 4 { return Some("scene_ro6_bomb1_enter"); }
+                }
+                None
+            })
+        } else { None };
+        let scene = if let Some(scene_id) = pinned_scene.as_ref().and_then(Value::as_str).or(fate_scene) {
             super::choice::pinned_scene_content(
                 &detail,
                 &current,

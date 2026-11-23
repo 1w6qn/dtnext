@@ -888,18 +888,16 @@ pub(super) fn advance_after_node_leave(
     {
         return Ok(unchanged);
     }
+    let mut chased = false;
     if theme == "rogue_6" {
         if super::portal::in_grid_portal(state, zone) {
-            let changed = super::portal::grid_leave_if_exhausted(state, current, player, zone)?;
-            return Ok(LeaveAdvance {
-                map_changed: changed,
-                ..unchanged
-            });
+            return Ok(unchanged);
         }
+        chased = super::blackstream::take_hunt_clear(state, zone)?;
         let node_type = node.get("type").and_then(Value::as_i64);
         let beaten_boss =
             node_type == Some(4) && node.get("zone_end").and_then(Value::as_bool) == Some(true);
-        if !beaten_boss && !matches!(node_type, Some(8_388_608 | 16_777_216)) {
+        if !chased && !beaten_boss && !matches!(node_type, Some(8_388_608 | 16_777_216)) {
             return Ok(unchanged);
         }
     } else if cursor_x < last_column {
@@ -938,45 +936,38 @@ pub(super) fn advance_after_node_leave(
             events: Vec::new(),
         });
     }
+    let recalled = theme == "rogue_6" && (1000..1004).contains(&zone)
+        && super::blackstream::take_recall(state, current)?;
     let next_zone = if theme == "rogue_6" && (1000..1006).contains(&zone) {
-        zone - 998
+        zone - 998 - i64::from(recalled)
     } else {
         zone + 1
     };
     let map_seed = seed(now, theme, &format!("zone|{next_zone}|{seed_event_index}"));
-    let (generated, truth) = generate_run_zone(state, pkg, theme, next_zone, map_seed)?;
-    let mut map = current
-        .get("map")
-        .cloned()
-        .unwrap_or_else(|| json!({ "zones": {} }));
-    merge_generated_zones(&mut map, &generated);
-    current["map"] = map;
-    player["cursor"] = if theme == "rogue_6" {
-        let remain = current
-            .pointer("/module/gridZone/stepRemain")
-            .and_then(Value::as_i64)
-            .unwrap_or(0);
-        let extra = if node.get("type").and_then(Value::as_i64) == Some(16_777_216) {
+    if theme == "rogue_6" {
+        let remain = current.pointer("/module/gridZone/stepRemain").and_then(Value::as_i64).unwrap_or(0).max(0);
+        let extra = if chased {
+            -1
+        } else if node.get("type").and_then(Value::as_i64) == Some(16_777_216) {
             remain
         } else {
-            let hope = player
-                .pointer("/property/population/max")
-                .and_then(Value::as_i64)
-                .unwrap_or(0);
+            let hope = player.pointer("/property/population/max").and_then(Value::as_i64).unwrap_or(0);
             player["property"]["population"]["max"] = json!(hope.saturating_add(remain));
             0
         };
         scrap::on_new_floor(state, pkg, current, now)?;
-        scrap::grid_floor(
-            &mut current["module"],
-            &generated,
-            next_zone,
-            crate::rlv2_map::rogue6_start(next_zone),
-            extra,
-        )?
-    } else {
-        json!({ "zone": next_zone, "position": null })
-    };
+        if !recalled {
+            super::blackstream_expedition::on_new_floor(state, pkg, current, player, now)?;
+        }
+        player["cursor"] = super::blackstream::enter_floor(state, pkg, current, next_zone, now, map_seed, extra, recalled)?;
+        player["state"] = json!("WAIT_MOVE");
+        return Ok(LeaveAdvance {map_changed:true,..unchanged});
+    }
+    let (generated, truth) = generate_run_zone(state, pkg, theme, next_zone, map_seed)?;
+    let mut map = current.get("map").cloned().unwrap_or_else(|| json!({"zones":{}}));
+    merge_generated_zones(&mut map, &generated);
+    current["map"] = map;
+    player["cursor"] = json!({ "zone": next_zone, "position": null });
 
     let mut events = Vec::new();
     let mut next_state = "WAIT_MOVE";
@@ -1155,6 +1146,26 @@ fn select_choice_inner(
     if !super::scene_choice_available_id(&current, &player, &detail, choice) {
         return Err(RuleError::bad_request("该场景选项的持有条件未满足"));
     }
+    if theme == "rogue_6" && super::blackstream_story::handles(choice) {
+        let mut current = current;
+        let mut player = player;
+        let mut change = super::blackstream_story::resolve(
+            state, pkg, &detail, &mut current, &mut player, now, choice, &data.next_scene, &data.item_id,
+        )?;
+        let mut pending = pending;
+        pending.remove(pos);
+        pending.append(&mut change.events);
+        player["state"] = json!(if pending.is_empty() { "WAIT_MOVE" } else { "PENDING" });
+        player["pending"] = json!(pending);
+        let after = super::blackstream::after_action(state, pkg, now, &mut current, &mut player)?;
+        state.set_value(&["rlv2", "current", "player"], player)?;
+        state.set_value(&["rlv2", "current", "inventory"], current["inventory"].take())?;
+        state.set_value(&["rlv2", "current", "module"], current["module"].take())?;
+        if after || change.map_changed {
+            state.set_value(&["rlv2", "current", "map"], current["map"].take())?;
+        }
+        return Ok(SelectChoiceOutcome { items: Vec::new(), push_messages: change.pushes });
+    }
     let portal_target = if data.ty == CHOICE_TELEPORT && theme == "rogue_3" {
         portal_scene_destination(&detail, &current, choice)
     } else {
@@ -1232,7 +1243,8 @@ fn select_choice_inner(
     } else {
         if is_incident
             || is_portal
-            || (theme == "rogue_6" && data.description.contains("零件箱容量"))
+            || (theme == "rogue_6" && (data.description.contains("零件箱容量")
+                || matches!(choice, "choice_ro6_final1_8" | "choice_ro6_final1_10")))
         {
             if grid_entry
                 && choice
@@ -1528,7 +1540,9 @@ fn select_choice_inner(
                 "type": "EXPEDITION",
                 "content": {
                     "expedition": {
-                        "_originEventIndex": event_index,
+                        "type": if theme == "rogue_6" && matches!(choice, "choice_ro6_scout_1" | "choice_ro6_scout_3") { "ENDING_RELIC" } else { "NORMAL" },
+                        "priceId": "",
+                        "cost": 0,
                         "_choiceId": choice,
                     }
                 },
@@ -1708,12 +1722,7 @@ fn select_choice_inner(
     player["state"] = json!(next_state);
     player["pending"] = Value::Array(pending);
     if theme == "rogue_6" {
-        let zone = player
-            .pointer("/cursor/zone")
-            .and_then(Value::as_i64)
-            .unwrap_or(0);
-        map_changed |=
-            super::portal::grid_leave_if_exhausted(state, &mut current, &mut player, zone)?;
+        map_changed |= super::blackstream::after_action(state, pkg, now, &mut current, &mut player)?;
     }
     state.set_value(&["rlv2", "current", "player"], player)?;
     if map_changed {

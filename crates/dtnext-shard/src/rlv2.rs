@@ -1135,6 +1135,25 @@ impl ShardWorker {
         })
     }
 
+    pub(super) fn rlv2_expedition_choice(&mut self, uid: &str, now: i64, choice: Option<&str>, leave: bool) -> ShardResult {
+        self.commit_prepared_request(uid, now, crate::persist::OP_RLV2_EXPEDITION_CHOICE,
+            serde_json::json!({"choice":choice,"leave":leave}), |player, package| {
+                let package = package.ok_or_else(|| ShardError::internal("内容包未加载，无法处理先行一步"))?;
+                dtnext_rules::rlv2::expedition_choice(&mut player.player, package, now, choice, leave).map_err(ShardError::from)?;
+                let part = player.take_delta_part();
+                Ok(ShardReply{bytes:Bytes::from(response::rlv2_expedition_choice_body(1, part.as_bytes())),gzip:false})
+        })
+    }
+
+    pub(super) fn rlv2_confirm_expedition_return(&mut self, uid: &str, now: i64) -> ShardResult {
+        self.commit_prepared_request(uid, now, crate::persist::OP_RLV2_CONFIRM_EXPEDITION_RETURN,
+            serde_json::json!({}), |player, _| {
+                dtnext_rules::rlv2::confirm_expedition_return(&mut player.player).map_err(ShardError::from)?;
+                let part = player.take_delta_part();
+                Ok(ShardReply{bytes:Bytes::from(response::rlv2_confirm_expedition_return_body(part.as_bytes())),gzip:false})
+        })
+    }
+
     pub(super) fn rlv2_scrap_change_vehicle(
         &mut self,
         uid: &str,
@@ -1383,8 +1402,9 @@ impl ShardWorker {
             now,
             OP_RLV2_GRID_ZONE_EMPTY_STEP,
             serde_json::json!({}),
-            |player, _| {
-                dtnext_rules::rlv2::grid_empty_step(&mut player.player)
+            |player, package| {
+                let package = package.ok_or_else(|| ShardError::internal("内容包未加载，无法处理网格行动"))?;
+                dtnext_rules::rlv2::grid_empty_step(&mut player.player, package, now)
                     .map_err(ShardError::from)?;
                 let part = player.take_delta_part();
                 Ok(ShardReply {
@@ -1405,8 +1425,9 @@ impl ShardWorker {
             now,
             OP_RLV2_GRID_ZONE_READ_STEP_ZERO,
             serde_json::json!({}),
-            |player, _| {
-                dtnext_rules::rlv2::grid_read_step_zero(&mut player.player)
+            |player, package| {
+                let package = package.ok_or_else(|| ShardError::internal("内容包未加载，无法确认网格行动"))?;
+                dtnext_rules::rlv2::grid_read_step_zero(&mut player.player, package, now)
                     .map_err(ShardError::from)?;
                 let part = player.take_delta_part();
                 Ok(ShardReply {

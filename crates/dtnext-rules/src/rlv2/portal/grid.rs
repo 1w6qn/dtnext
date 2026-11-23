@@ -1,11 +1,19 @@
-use crate::RuleError;
 use crate::rlv2::common::seed;
 use crate::rlv2::scrap;
+use crate::rlv2_map::rogue6::{
+    position as template_position, rogue6_portal_templates, Rogue6Construction,
+};
 use crate::workshop_synth::{SeededRng, WorkshopRng};
+use crate::RuleError;
 use dtnext_data::{Package, Record};
 use dtnext_state::PlayerState;
-use serde_json::{Map, Value, json};
+use serde_json::{json, Map, Value};
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
+
+mod dynamics;
+pub(in crate::rlv2) use dynamics::{
+    initialize_zone_dynamics, is_wandering_resident, settle_resident_victory,
+};
 
 const PORTAL_PATH: &[&str] = &["rlv2", "run", "gridPortal"];
 
@@ -32,319 +40,6 @@ const RESIDENT: i64 = 134_217_728;
 const GLADE: i64 = 268_435_456;
 
 #[derive(Clone, Copy)]
-struct Template {
-    families: &'static [usize],
-    action: i64,
-    start: (usize, usize),
-    slots: &'static [(usize, usize)],
-    fixed: &'static [((usize, usize), i64)],
-    edges: &'static [((usize, usize), (usize, usize))],
-}
-
-// Hidden-zone constructions are the Rogue 6 treehole templates from DoctorateTs
-// blackstream-data.ts; portal selection follows blackstream-model.ts metadata.
-const TEMPLATES: &[Template] = &[
-    Template {
-        families: &[1, 2, 3, 4],
-        action: 2,
-        start: (3, 0),
-        slots: &[(0, 0), (1, 0), (2, 0), (3, 0), (4, 0), (5, 0), (6, 0)],
-        fixed: &[],
-        edges: &[
-            ((0, 0), (1, 0)),
-            ((1, 0), (2, 0)),
-            ((2, 0), (3, 0)),
-            ((3, 0), (4, 0)),
-            ((4, 0), (5, 0)),
-            ((5, 0), (6, 0)),
-        ],
-    },
-    Template {
-        families: &[1, 2, 3, 4],
-        action: 2,
-        start: (3, 3),
-        slots: &[
-            (3, 0),
-            (2, 1),
-            (3, 1),
-            (1, 2),
-            (2, 2),
-            (3, 2),
-            (0, 3),
-            (1, 3),
-            (2, 3),
-            (3, 3),
-        ],
-        fixed: &[],
-        edges: &[
-            ((3, 0), (3, 1)),
-            ((2, 1), (3, 1)),
-            ((2, 1), (2, 2)),
-            ((3, 1), (3, 2)),
-            ((1, 2), (2, 2)),
-            ((1, 2), (1, 3)),
-            ((2, 2), (3, 2)),
-            ((2, 2), (2, 3)),
-            ((3, 2), (3, 3)),
-            ((0, 3), (1, 3)),
-            ((1, 3), (2, 3)),
-            ((2, 3), (3, 3)),
-        ],
-    },
-    Template {
-        families: &[1, 2, 3, 4],
-        action: 2,
-        start: (1, 1),
-        slots: &[
-            (0, 0),
-            (1, 0),
-            (2, 0),
-            (0, 1),
-            (1, 1),
-            (2, 1),
-            (0, 2),
-            (1, 2),
-            (2, 2),
-        ],
-        fixed: &[],
-        edges: &[
-            ((0, 0), (1, 0)),
-            ((0, 0), (0, 1)),
-            ((1, 0), (2, 0)),
-            ((1, 0), (1, 1)),
-            ((2, 0), (2, 1)),
-            ((0, 1), (1, 1)),
-            ((0, 1), (0, 2)),
-            ((1, 1), (2, 1)),
-            ((1, 1), (1, 2)),
-            ((2, 1), (2, 2)),
-            ((0, 2), (1, 2)),
-            ((1, 2), (2, 2)),
-        ],
-    },
-    Template {
-        families: &[1, 2, 3, 4],
-        action: 3,
-        start: (0, 1),
-        slots: &[
-            (1, 0),
-            (2, 0),
-            (0, 1),
-            (1, 1),
-            (2, 1),
-            (3, 1),
-            (4, 1),
-            (1, 2),
-            (2, 2),
-        ],
-        fixed: &[],
-        edges: &[
-            ((1, 0), (2, 0)),
-            ((1, 0), (1, 1)),
-            ((2, 0), (2, 1)),
-            ((0, 1), (1, 1)),
-            ((1, 1), (2, 1)),
-            ((1, 1), (1, 2)),
-            ((2, 1), (3, 1)),
-            ((2, 1), (2, 2)),
-            ((3, 1), (4, 1)),
-            ((1, 2), (2, 2)),
-        ],
-    },
-    Template {
-        families: &[5],
-        action: 2,
-        start: (2, 3),
-        slots: &[
-            (0, 0),
-            (1, 0),
-            (2, 0),
-            (3, 0),
-            (4, 0),
-            (0, 1),
-            (1, 1),
-            (2, 1),
-            (3, 1),
-            (4, 1),
-            (0, 2),
-            (1, 2),
-            (2, 2),
-            (3, 2),
-            (4, 2),
-            (2, 3),
-        ],
-        fixed: &[],
-        edges: &[
-            ((0, 0), (1, 0)),
-            ((0, 0), (0, 1)),
-            ((1, 0), (2, 0)),
-            ((1, 0), (1, 1)),
-            ((2, 0), (3, 0)),
-            ((2, 0), (2, 1)),
-            ((3, 0), (4, 0)),
-            ((3, 0), (3, 1)),
-            ((4, 0), (4, 1)),
-            ((0, 1), (1, 1)),
-            ((0, 1), (0, 2)),
-            ((1, 1), (2, 1)),
-            ((1, 1), (1, 2)),
-            ((2, 1), (3, 1)),
-            ((2, 1), (2, 2)),
-            ((3, 1), (4, 1)),
-            ((3, 1), (3, 2)),
-            ((4, 1), (4, 2)),
-            ((0, 2), (1, 2)),
-            ((1, 2), (2, 2)),
-            ((2, 2), (3, 2)),
-            ((2, 2), (2, 3)),
-            ((3, 2), (4, 2)),
-        ],
-    },
-    Template {
-        families: &[6],
-        action: 2,
-        start: (0, 0),
-        slots: &[
-            (0, 0),
-            (1, 0),
-            (2, 0),
-            (0, 1),
-            (1, 1),
-            (2, 1),
-            (3, 1),
-            (4, 1),
-            (0, 2),
-            (1, 2),
-            (2, 2),
-            (3, 2),
-            (4, 2),
-            (0, 3),
-            (1, 3),
-            (2, 3),
-            (3, 3),
-            (4, 3),
-            (1, 4),
-            (2, 4),
-            (3, 4),
-            (4, 4),
-        ],
-        fixed: &[((2, 2), RESIDENT)],
-        edges: &[
-            ((0, 0), (1, 0)),
-            ((0, 0), (0, 1)),
-            ((1, 0), (2, 0)),
-            ((1, 0), (1, 1)),
-            ((2, 0), (2, 1)),
-            ((0, 1), (1, 1)),
-            ((0, 1), (0, 2)),
-            ((1, 1), (2, 1)),
-            ((1, 1), (1, 2)),
-            ((2, 1), (3, 1)),
-            ((2, 1), (2, 2)),
-            ((3, 1), (4, 1)),
-            ((3, 1), (3, 2)),
-            ((4, 1), (4, 2)),
-            ((0, 2), (1, 2)),
-            ((0, 2), (0, 3)),
-            ((1, 2), (2, 2)),
-            ((1, 2), (1, 3)),
-            ((2, 2), (3, 2)),
-            ((2, 2), (2, 3)),
-            ((3, 2), (4, 2)),
-            ((3, 2), (3, 3)),
-            ((4, 2), (4, 3)),
-            ((0, 3), (1, 3)),
-            ((1, 3), (2, 3)),
-            ((1, 3), (1, 4)),
-            ((2, 3), (3, 3)),
-            ((2, 3), (2, 4)),
-            ((3, 3), (4, 3)),
-            ((3, 3), (3, 4)),
-            ((4, 3), (4, 4)),
-            ((1, 4), (2, 4)),
-            ((2, 4), (3, 4)),
-            ((3, 4), (4, 4)),
-        ],
-    },
-    Template {
-        families: &[7],
-        action: 2,
-        start: (0, 1),
-        slots: &[
-            (0, 0),
-            (1, 0),
-            (2, 0),
-            (3, 0),
-            (4, 0),
-            (0, 1),
-            (1, 1),
-            (2, 1),
-            (3, 1),
-            (4, 1),
-        ],
-        fixed: &[((4, 0), SHOP)],
-        edges: &[
-            ((0, 0), (1, 0)),
-            ((0, 0), (0, 1)),
-            ((1, 0), (2, 0)),
-            ((1, 0), (1, 1)),
-            ((2, 0), (3, 0)),
-            ((2, 0), (2, 1)),
-            ((3, 0), (4, 0)),
-            ((3, 0), (3, 1)),
-            ((4, 0), (4, 1)),
-            ((0, 1), (1, 1)),
-            ((1, 1), (2, 1)),
-            ((2, 1), (3, 1)),
-            ((3, 1), (4, 1)),
-        ],
-    },
-    Template {
-        families: &[8],
-        action: 2,
-        start: (0, 0),
-        slots: &[(0, 0), (1, 0), (2, 0), (3, 0), (4, 0), (5, 0)],
-        fixed: &[],
-        edges: &[
-            ((0, 0), (1, 0)),
-            ((1, 0), (2, 0)),
-            ((2, 0), (3, 0)),
-            ((3, 0), (4, 0)),
-            ((4, 0), (5, 0)),
-        ],
-    },
-    Template {
-        families: &[9],
-        action: 2,
-        start: (0, 1),
-        slots: &[
-            (0, 0),
-            (1, 0),
-            (2, 0),
-            (0, 1),
-            (1, 1),
-            (2, 1),
-            (0, 2),
-            (1, 2),
-            (2, 2),
-        ],
-        fixed: &[],
-        edges: &[
-            ((0, 0), (1, 0)),
-            ((0, 0), (0, 1)),
-            ((1, 0), (2, 0)),
-            ((2, 0), (2, 1)),
-            ((0, 1), (1, 1)),
-            ((0, 1), (0, 2)),
-            ((1, 1), (2, 1)),
-            ((2, 1), (2, 2)),
-            ((0, 2), (1, 2)),
-            ((1, 2), (2, 2)),
-        ],
-    },
-];
-
-#[derive(Clone, Copy)]
 struct TypeRule {
     kind: i64,
     min_distance: usize,
@@ -352,8 +47,7 @@ struct TypeRule {
     max_count: Option<usize>,
 }
 
-// Rogue 6 layer-six distance/count rules, in content-table order. The TS portal
-// generator calls pickTypeByRules with an empty count map for every open slot.
+// 黑潭未取得完整官方分布；使用构造快照的距离和数量范围。
 const PORTAL_RULES: &[TypeRule] = &[
     TypeRule {
         kind: PORTAL,
@@ -506,14 +200,13 @@ fn random_index(rng: &mut SeededRng, len: usize) -> usize {
     ((rng.next_f64() * len as f64) as usize).min(len.saturating_sub(1))
 }
 
-fn pick_template(family: usize, rng: &mut SeededRng) -> Result<&'static Template, RuleError> {
-    let candidates = TEMPLATES
-        .iter()
-        .filter(|template| template.families.contains(&family))
-        .collect::<Vec<_>>();
-    let index = random_index(rng, candidates.len());
+fn pick_template(
+    family: usize,
+    rng: &mut SeededRng,
+) -> Result<&'static Rogue6Construction, RuleError> {
+    let candidates = rogue6_portal_templates(family as u8).collect::<Vec<_>>();
     candidates
-        .get(index)
+        .get(random_index(rng, candidates.len()))
         .copied()
         .ok_or_else(|| RuleError::internal("黑潭构造模板缺失"))
 }
@@ -553,14 +246,16 @@ fn stage_ids(detail: &Record<'_>) -> Vec<String> {
     ids
 }
 
-fn distances(template: &Template) -> BTreeMap<(usize, usize), usize> {
+fn distances(template: &Rogue6Construction) -> BTreeMap<(usize, usize), usize> {
     let mut adjacent = BTreeMap::<(usize, usize), Vec<(usize, usize)>>::new();
     for &(a, b) in template.edges {
+        let (a, b) = (template_position(a), template_position(b));
         adjacent.entry(a).or_default().push(b);
         adjacent.entry(b).or_default().push(a);
     }
-    let mut result = BTreeMap::from([(template.start, 0)]);
-    let mut pending = VecDeque::from([template.start]);
+    let start = template_position(template.start);
+    let mut result = BTreeMap::from([(start, 0)]);
+    let mut pending = VecDeque::from([start]);
     while let Some(node) = pending.pop_front() {
         let next_distance = result[&node] + 1;
         for &next in adjacent.get(&node).into_iter().flatten() {
@@ -573,22 +268,19 @@ fn distances(template: &Template) -> BTreeMap<(usize, usize), usize> {
     result
 }
 
-fn pick_type(distance: usize, rng: &mut SeededRng) -> i64 {
+fn pick_type(distance: usize, counts: &BTreeMap<i64, usize>, rng: &mut SeededRng) -> i64 {
     let candidates = PORTAL_RULES
         .iter()
-        .filter(|rule| distance >= rule.min_distance && distance <= rule.max_distance)
+        .filter(|rule| {
+            (rule.min_distance..=rule.max_distance).contains(&distance)
+                && rule
+                    .max_count
+                    .is_none_or(|max| counts.get(&rule.kind).copied().unwrap_or_default() < max)
+        })
+        .filter(|rule| rule.kind != TUNNEL)
         .collect::<Vec<_>>();
-    let under_limit = candidates
-        .iter()
-        .copied()
-        .filter(|rule| rule.max_count.is_none_or(|max| 0 < max))
-        .collect::<Vec<_>>();
-    let pool = if under_limit.is_empty() {
-        candidates
-    } else {
-        under_limit
-    };
-    pool.get(random_index(rng, pool.len()))
+    candidates
+        .get(random_index(rng, candidates.len()))
         .map(|rule| rule.kind)
         .unwrap_or(GLADE)
 }
@@ -620,7 +312,7 @@ fn is_revisitable(kind: i64) -> bool {
 }
 
 fn build_zones(
-    template: &Template,
+    template: &Rogue6Construction,
     zone_key: i64,
     zone_id: &str,
     variation: &str,
@@ -628,23 +320,44 @@ fn build_zones(
     rng: &mut SeededRng,
 ) -> (Value, Value) {
     let dist = distances(template);
-    let mut kinds = BTreeMap::from([(template.start, GLADE)]);
+    let start = template_position(template.start);
+    let mut kinds = BTreeMap::from([(start, GLADE)]);
+    let mut counts = BTreeMap::new();
     for &(slot, kind) in template.fixed {
-        kinds.insert(slot, kind);
+        kinds.insert(template_position(slot), kind);
+        *counts.entry(kind).or_default() += 1;
     }
     for &slot in template.slots {
+        let slot = template_position(slot);
         if kinds.contains_key(&slot) {
             continue;
         }
         let kind = dist
             .get(&slot)
-            .map(|distance| pick_type(*distance, rng))
+            .map(|distance| pick_type(*distance, &counts, rng))
             .unwrap_or(GLADE);
         kinds.insert(slot, kind);
+        *counts.entry(kind).or_default() += 1;
+    }
+
+    if counts.get(&TUNNEL).copied().unwrap_or(0) == 0 && random_index(rng, 4) == 0 {
+        let mut candidates: Vec<_> = kinds
+            .iter()
+            .filter_map(|(slot, kind)| {
+                (*slot != start && *kind == GLADE && dist.contains_key(slot)).then_some(*slot)
+            })
+            .collect();
+        if candidates.len() >= 2 {
+            let first = candidates.swap_remove(random_index(rng, candidates.len()));
+            let second = candidates.swap_remove(random_index(rng, candidates.len()));
+            kinds.insert(first, TUNNEL);
+            kinds.insert(second, TUNNEL);
+        }
     }
 
     let mut adjacent = BTreeMap::<(usize, usize), Vec<(usize, usize)>>::new();
     for &(a, b) in template.edges {
+        let (a, b) = (template_position(a), template_position(b));
         adjacent.entry(a).or_default().push(b);
         adjacent.entry(b).or_default().push(a);
     }
@@ -656,11 +369,7 @@ fn build_zones(
     let mut map_nodes = Map::new();
     for (&(x, y), &kind) in &kinds {
         let id = format!("{}", x * 100 + y);
-        let state = if (x, y) == template.start || is_initially_lit(kind) {
-            2
-        } else {
-            0
-        };
+        let state = if (x, y) == start { 2 } else { 0 };
         let mut content = Map::new();
         if is_shop(kind) {
             content.insert("shop".into(), json!({ "goods": [] }));
@@ -670,10 +379,10 @@ fn build_zones(
             json!({ "content": Value::Object(content), "state": state, "show": true }),
         );
 
-        let initial_show = (x, y) == template.start
+        let initial_show = (x, y) == start
             || is_map_initially_visible(kind)
             || adjacent
-                .get(&template.start)
+                .get(&start)
                 .is_some_and(|nodes| nodes.contains(&(x, y)));
         let visibility = if initial_show {
             0
@@ -791,8 +500,11 @@ pub(in crate::rlv2) fn enter(
     let mut rng = SeededRng::new(random_seed);
     let variation = pick_variation(detail, family, &mut rng)?;
     let template = pick_template(family, &mut rng)?;
-    let stages = stage_ids(detail);
-    let (module_zone, map_zone) = build_zones(
+    let stages = stage_ids(detail)
+        .into_iter()
+        .filter(|id| id.starts_with("ro6_t_"))
+        .collect::<Vec<_>>();
+    let (module_zone, mut map_zone) = build_zones(
         template,
         zone_key,
         &format!("zone_portal_normal_{family}"),
@@ -800,7 +512,12 @@ pub(in crate::rlv2) fn enter(
         &stages,
         &mut rng,
     );
-    let (start_x, start_y) = template.start;
+    dynamics::reveal_portal_viewpoints(
+        &mut map_zone,
+        &module_zone,
+        dynamics::view_radius(state, current),
+    );
+    let (start_x, start_y) = template_position(template.start);
     let portal = json!({
         "returnZone": return_zone,
         "returnNode": return_node,
@@ -811,7 +528,7 @@ pub(in crate::rlv2) fn enter(
     let mut current_candidate = current.clone();
     let mut player_candidate = player.clone();
     current_candidate["module"]["gridZone"]["zones"][&module_key] = module_zone;
-    current_candidate["module"]["gridZone"]["stepRemain"] = json!(template.action);
+    current_candidate["module"]["gridZone"]["stepRemain"] = json!(template.action.unwrap_or(2));
     current_candidate["module"]["gridZone"]["needConfirmStepZero"] = json!(true);
     current_candidate["map"]["zones"][&zone_key_str] = map_zone;
     if let Some(source_node) = current_candidate.pointer_mut(&format!(
@@ -935,7 +652,10 @@ struct MovePlan {
     module_key: String,
     origin: String,
     destination: Value,
+    tunnel_exit: Option<String>,
+    base_kind: i64,
     kind: i64,
+    wandering_resident: bool,
     stage: Option<String>,
     remaining_ap: i64,
     vehicle: Option<VehicleMove>,
@@ -1016,6 +736,7 @@ fn plan_vehicle(
     requested: &[String],
     map_nodes: &Map<String, Value>,
     grid_nodes: &Map<String, Value>,
+    occupied: &BTreeMap<String, String>,
 ) -> Result<Option<VehicleMove>, RuleError> {
     let Some(active) = current.pointer("/module/scrap/activeVehicle") else {
         return Ok(None);
@@ -1088,7 +809,16 @@ fn plan_vehicle(
             || !can_land(grid_node, kind)
             || !(0..filters.len())
                 .filter_map(|index| filters.str(index))
-                .any(|filter| accepts_vehicle_node(filter, kind))
+                .any(|filter| {
+                    accepts_vehicle_node(
+                        filter,
+                        if occupied.contains_key(id) {
+                            RESIDENT
+                        } else {
+                            kind
+                        },
+                    )
+                })
         {
             return false;
         }
@@ -1141,6 +871,7 @@ fn plan_vehicle(
 }
 
 fn prepare_route(
+    state: &mut PlayerState,
     pkg: &Package,
     current: &Value,
     now: i64,
@@ -1190,6 +921,7 @@ fn prepare_route(
         .pointer("/nodes")
         .and_then(Value::as_object)
         .ok_or_else(|| RuleError::bad_request("当前网格地图节点无效"))?;
+    let occupied = dynamics::bandits(state, &map_key);
     if !map_nodes
         .get(&origin)
         .is_some_and(|node| has_node_index(&origin, node))
@@ -1212,13 +944,13 @@ fn prepare_route(
         return Err(RuleError::bad_request("不能再次进入已解决的网格节点"));
     }
 
-    let vehicle = plan_vehicle(
-        pkg, current, now, &map_key, &origin, position, &ids, map_nodes, grid_nodes,
+    let mut vehicle = plan_vehicle(
+        pkg, current, now, &map_key, &origin, position, &ids, map_nodes, grid_nodes, &occupied,
     )?;
     let (route, cost) = if let Some(vehicle) = &vehicle {
         (vec![vehicle.destination.clone()], vehicle.cost)
     } else {
-        validate_walk(&origin, &ids, map_nodes, grid_nodes)?;
+        validate_walk(&origin, &ids, map_nodes, grid_nodes, &occupied)?;
         let cost = ids.len() as i64;
         (ids, cost)
     };
@@ -1227,15 +959,33 @@ fn prepare_route(
         .get(last)
         .ok_or_else(|| RuleError::internal("移动计划的落点不在网格地图中"))?;
     let grid_node = &grid_nodes[last];
-    let kind = vehicle
+    let resident_stage = occupied.get(last);
+    if resident_stage.is_some() {
+        if let Some(vehicle) = &mut vehicle {
+            vehicle.change_kind = None;
+        }
+    }
+    let base_kind = vehicle
         .as_ref()
         .and_then(|vehicle| vehicle.change_kind)
         .or_else(|| node_kind(map_node, grid_node))
         .ok_or_else(|| RuleError::bad_request("目标网格节点类型无效"))?;
-    if last == &origin && !matches!(kind, GLADE | TUNNEL) {
+    let kind = if resident_stage.is_some() {
+        BATTLE_NORMAL
+    } else {
+        base_kind
+    };
+    if last == &origin && kind != GLADE {
         return Err(RuleError::bad_request("已经在该节点"));
     }
-    let stage = if vehicle
+    let tunnel_exit = if kind == TUNNEL {
+        dynamics::tunnel_exit(map_nodes, grid_nodes, last)
+    } else {
+        None
+    };
+    let stage = if let Some(stage) = resident_stage {
+        Some(stage.clone())
+    } else if vehicle
         .as_ref()
         .is_some_and(|vehicle| vehicle.change_kind.is_some())
     {
@@ -1260,7 +1010,10 @@ fn prepare_route(
         module_key,
         origin,
         destination: map_node["pos"].clone(),
+        tunnel_exit,
+        base_kind,
         kind,
+        wandering_resident: resident_stage.is_some(),
         stage,
         remaining_ap,
         vehicle,
@@ -1284,6 +1037,7 @@ fn validate_walk(
     route: &[String],
     map_nodes: &Map<String, Value>,
     grid_nodes: &Map<String, Value>,
+    occupied: &BTreeMap<String, String>,
 ) -> Result<(), RuleError> {
     let mut previous = origin;
     for (index, id) in route.iter().enumerate() {
@@ -1300,11 +1054,15 @@ fn validate_walk(
             return Err(RuleError::bad_request("网格路线包含不可达节点"));
         }
         let grid_node = &grid_nodes[id];
-        if index + 1 < route.len()
-            && grid_node.get("state").and_then(Value::as_i64) != Some(2)
-            && node_kind(&map_nodes[id], grid_node) != Some(GLADE)
-        {
-            return Err(RuleError::bad_request("网格路线经过尚未解锁的节点"));
+        if index + 1 < route.len() {
+            if occupied.contains_key(id) {
+                return Err(RuleError::bad_request("不能越过流窜居民占领的节点"));
+            }
+            if grid_node.get("state").and_then(Value::as_i64) != Some(2)
+                && !matches!(node_kind(&map_nodes[id], grid_node), Some(GLADE | TUNNEL))
+            {
+                return Err(RuleError::bad_request("网格路线经过尚未解锁的节点"));
+            }
         }
         previous = id;
     }
@@ -1315,7 +1073,15 @@ fn same_position(left: &Value, right: &Value) -> bool {
     left.get("x") == right.get("x") && left.get("y") == right.get("y")
 }
 
-fn enable_temporary_edge(state: &mut PlayerState, plan: &MovePlan) -> Result<Value, RuleError> {
+struct TemporaryEdge {
+    next: Value,
+    covered_stage: Option<Value>,
+}
+
+fn enable_temporary_edge(
+    state: &mut PlayerState,
+    plan: &MovePlan,
+) -> Result<TemporaryEdge, RuleError> {
     let mut map = state
         .get(&["rlv2", "current", "map"])
         .ok_or_else(|| RuleError::bad_request("当前地图缺失"))?;
@@ -1326,6 +1092,7 @@ fn enable_temporary_edge(state: &mut PlayerState, plan: &MovePlan) -> Result<Val
     let target = nodes
         .get_mut(plan.destination_id())
         .ok_or_else(|| RuleError::bad_request("目标网格节点不存在"))?;
+    let covered_stage = target.get("stage").cloned();
     // 通用终点处理读取地图投影；网格实时节点类型和关卡才是本次落点依据。
     target["type"] = json!(plan.kind);
     target["visibility"] = json!(0);
@@ -1347,7 +1114,10 @@ fn enable_temporary_edge(state: &mut PlayerState, plan: &MovePlan) -> Result<Val
     // 此边只供通用终点处理读取，实际移动已在计划里校验过。
     from["next"] = json!([plan.destination]);
     state.set_value(&["rlv2", "current", "map"], map)?;
-    Ok(original)
+    Ok(TemporaryEdge {
+        next: original,
+        covered_stage,
+    })
 }
 
 fn finish_grid_route(
@@ -1355,7 +1125,7 @@ fn finish_grid_route(
     pkg: &Package,
     plan: &MovePlan,
     now: i64,
-    original_next: Option<Value>,
+    temporary: Option<TemporaryEdge>,
 ) -> Result<Vec<Value>, RuleError> {
     let Some(mut current) = state.get(&["rlv2", "current"]) else {
         return Err(RuleError::bad_request("当前对局状态缺失"));
@@ -1368,11 +1138,25 @@ fn finish_grid_route(
     let module_key = &plan.module_key;
     let zone = plan.zone;
     let last = plan.destination_id();
-    if let Some(original_next) = original_next {
+    let landing = plan.tunnel_exit.as_deref().unwrap_or(last);
+    let radius = dynamics::view_radius(state, &current) + 1;
+    if let Some(temporary) = temporary {
         let node = map
             .pointer_mut(&format!("/zones/{map_key}/nodes/{}", plan.origin))
             .ok_or_else(|| RuleError::internal("移动后原网格节点缺失"))?;
-        node["next"] = original_next;
+        node["next"] = temporary.next;
+        if plan.wandering_resident {
+            let target = &mut map["zones"][map_key]["nodes"][last];
+            target["type"] = json!(plan.base_kind);
+            if let Some(stage) = temporary.covered_stage {
+                target["stage"] = stage;
+            } else {
+                target
+                    .as_object_mut()
+                    .expect("validated map node")
+                    .remove("stage");
+            }
+        }
     }
     let mut changed = BTreeSet::from([last.to_string()]);
     let mut passed = BTreeSet::from([plan.origin.as_str()]);
@@ -1386,31 +1170,65 @@ fn finish_grid_route(
             changed.insert(id.to_string());
             map_node["type"] = json!(GLADE);
             map_node["visibility"] = json!(0);
-            map_node.as_object_mut().map(|node| node.remove("stage"));
-            grid_node["content"] = json!({"kind": GLADE});
+            if map_node
+                .as_object_mut()
+                .and_then(|node| node.remove("stage"))
+                .is_some()
+            {
+                state.remove_value_with_delta(&[
+                    "rlv2", "current", "map", "zones", map_key, "nodes", id, "stage",
+                ])?;
+            }
+            if grid_node.pointer("/content/savage").is_some() {
+                state.remove_value_with_delta(&[
+                    "rlv2", "current", "module", "gridZone", "zones", module_key, "nodes", id,
+                    "content", "savage",
+                ])?;
+            }
+            grid_node["content"] = json!({});
             grid_node["state"] = json!(2);
         }
     }
     let mut reveal = BTreeSet::new();
-    for id in &plan.route {
+    let ordinary_zone = (1000..=1005).contains(&zone);
+    let mut weather = crate::rlv2::blackstream::active_weather(&current, zone);
+    let mut rain_ap = false;
+    for id in plan.route.iter().chain(plan.tunnel_exit.iter()) {
         let map_node = &mut map["zones"][map_key]["nodes"][id];
         map_node["fts"] = json!(now);
         let grid_node = &mut current["module"]["gridZone"]["zones"][module_key]["nodes"][id];
-        let kind = node_kind(map_node, grid_node).unwrap_or(GLADE);
-        grid_node["state"] = json!(if id == last && is_revisitable(kind) && kind != GLADE {
+        let kind = if id == last {
+            plan.base_kind
+        } else {
+            node_kind(map_node, grid_node).unwrap_or(GLADE)
+        };
+        if kind == RAIN_VIEW && grid_node["state"].as_i64() != Some(2) {
+            rain_ap = true;
+        }
+        let next_state = if (id == last || id == landing) && is_revisitable(kind) && kind != GLADE {
             1
         } else {
             2
-        });
+        };
+        if grid_node["state"].as_i64() != Some(next_state) {
+            grid_node["state"] = json!(next_state);
+            changed.insert(id.clone());
+        }
         reveal.insert(id.clone());
-        if let Some(edges) = map_node.get("next").and_then(Value::as_array) {
+        if kind == RAIN_VIEW {
+            let nodes = map["zones"][map_key]["nodes"]
+                .as_object()
+                .expect("validated map nodes");
+            reveal.extend(dynamics::nearby(nodes, id, radius + 1).cloned());
+        } else {
             reveal.extend(
-                edges
-                    .iter()
-                    .filter_map(node_index)
-                    .map(|index| index.to_string()),
+                dynamics::neighbours(map_node)
+                    .filter(|neighbour| !weather.blocks_natural_reveal(neighbour)),
             );
         }
+    }
+    if rain_ap {
+        current["module"]["gridZone"]["stepRemain"] = json!(plan.remaining_ap.saturating_add(1));
     }
     for id in reveal {
         if let Some(map_node) = map["zones"][map_key]["nodes"].get_mut(&id) {
@@ -1430,6 +1248,20 @@ fn finish_grid_route(
         current["module"]["gridZone"]["zones"][module_key]["nodes"][last]["content"] = content;
         map["zones"][map_key]["nodes"][last]["type"] = json!(plan.kind);
     }
+    if let Some(exit) = &plan.tunnel_exit {
+        changed.insert(exit.clone());
+    }
+    if plan.route.iter().any(|id| id != &plan.origin) {
+        dynamics::step_bandits(
+            state,
+            &mut map,
+            &mut current["module"],
+            map_key,
+            landing,
+            now,
+            &mut changed,
+        )?;
+    }
     let revealed: Vec<_> = plan
         .hidden_before
         .iter()
@@ -1447,11 +1279,14 @@ fn finish_grid_route(
         // 通用终点已追加落点；用完整实际路线替换这一条。
         trace.pop();
     }
-    trace.extend(plan.route.iter().map(|id| {
+    trace.extend(plan.route.iter().chain(plan.tunnel_exit.iter()).map(|id| {
         let position = &map["zones"][map_key]["nodes"][id]["pos"];
         json!({"zone": zone, "position": position})
     }));
     player["trace"] = Value::Array(trace);
+    if plan.tunnel_exit.is_some() {
+        player["cursor"]["position"] = map["zones"][map_key]["nodes"][landing]["pos"].clone();
+    }
     current["map"] = map;
     current["player"] = player.clone();
     let mut pushes = scrap::movement_effects(
@@ -1467,6 +1302,19 @@ fn finish_grid_route(
             .as_ref()
             .map(|vehicle| vehicle.inst_id.as_str()),
     )?;
+    if ordinary_zone {
+        crate::rlv2::blackstream::weather_move(
+            pkg,
+            &mut current,
+            &mut player,
+            &mut weather,
+            plan.route
+                .iter()
+                .chain(plan.tunnel_exit.iter())
+                .filter(|id| *id != &plan.origin)
+                .map(String::as_str),
+        )?;
+    }
     if let Some(shop) = player.pointer_mut("/pending/0/content/battleShop") {
         // 商店先建立终点事件，回收报价则以移动后的库存和估价为准。
         let detail = pkg
@@ -1489,7 +1337,7 @@ fn finish_grid_route(
     );
     pushes.push(json!({"path":"rlv2NodeArrive","payload":{"nodeType":plan.kind}}));
     pushes.push(json!({"path":"rlv2NodeChange","payload":{"nodeList":changed}}));
-    leave_if_exhausted(state, &mut current, &mut player, zone)?;
+    crate::rlv2::blackstream::after_action(state, pkg, now, &mut current, &mut player)?;
     scrap::removal_delta(state, &current)?;
     state.set_value(&["rlv2", "current", "map"], current["map"].take())?;
     state.set_value(&["rlv2", "current", "module"], current["module"].take())?;
@@ -1554,7 +1402,7 @@ fn execute_route(
     let current = state
         .get(&["rlv2", "current"])
         .ok_or_else(|| RuleError::bad_request("当前对局状态缺失"))?;
-    let plan = prepare_route(pkg, &current, now, route)?;
+    let plan = prepare_route(state, pkg, &current, now, route)?;
     terminal.validate(&plan)?;
 
     // 终点处理会写入事件序号、战斗私有状态等；候选状态失败时整体丢弃。
@@ -1563,8 +1411,8 @@ fn execute_route(
         &["rlv2", "current", "module", "gridZone", "stepRemain"],
         plan.remaining_ap,
     )?;
-    let original_next = if plan.opens_event() {
-        let original_next = enable_temporary_edge(&mut candidate, &plan)?;
+    let temporary = if plan.opens_event() {
+        let temporary = enable_temporary_edge(&mut candidate, &plan)?;
         match terminal {
             Terminal::Move => {
                 super::super::exploration::move_to_event(
@@ -1587,7 +1435,7 @@ fn execute_route(
                 crate::ext::ext_set(&mut candidate, &["rlv2", "battle"], battle)?;
             }
         }
-        Some(original_next)
+        Some(temporary)
     } else {
         candidate.set_value(
             &["rlv2", "current", "player", "cursor", "position"],
@@ -1595,7 +1443,7 @@ fn execute_route(
         )?;
         None
     };
-    let pushes = finish_grid_route(&mut candidate, pkg, &plan, now, original_next)?;
+    let pushes = finish_grid_route(&mut candidate, pkg, &plan, now, temporary)?;
     *state = candidate;
     Ok(pushes)
 }
@@ -1630,7 +1478,11 @@ pub(crate) fn move_and_battle_start(
     )
 }
 
-pub(crate) fn empty_step(state: &mut PlayerState) -> Result<(), RuleError> {
+pub(crate) fn empty_step(
+    state: &mut PlayerState,
+    pkg: &Package,
+    now: i64,
+) -> Result<(), RuleError> {
     let mut current = state
         .get(&["rlv2", "current"])
         .ok_or_else(|| RuleError::bad_request("当前没有进行中的集成战略对局"))?;
@@ -1655,12 +1507,9 @@ pub(crate) fn empty_step(state: &mut PlayerState) -> Result<(), RuleError> {
         return Err(RuleError::bad_request("网格行动力不足"));
     }
     current["module"]["gridZone"]["stepRemain"] = json!(remain - 1);
-    let zone = player
-        .pointer("/cursor/zone")
-        .and_then(Value::as_i64)
-        .unwrap_or(0);
     let mut candidate = state.fork();
-    if leave_if_exhausted(&mut candidate, &mut current, &mut player, zone)? {
+    if crate::rlv2::blackstream::after_action(&mut candidate, pkg, now, &mut current, &mut player)?
+    {
         candidate.set_value(&["rlv2", "current", "map"], current["map"].take())?;
         candidate.set_value(&["rlv2", "current", "player"], player)?;
     }
@@ -1669,7 +1518,11 @@ pub(crate) fn empty_step(state: &mut PlayerState) -> Result<(), RuleError> {
     Ok(())
 }
 
-pub(crate) fn read_step_zero(state: &mut PlayerState) -> Result<(), RuleError> {
+pub(crate) fn read_step_zero(
+    state: &mut PlayerState,
+    pkg: &Package,
+    now: i64,
+) -> Result<(), RuleError> {
     let mut current = state
         .get(&["rlv2", "current"])
         .ok_or_else(|| RuleError::bad_request("当前没有进行中的集成战略对局"))?;
@@ -1687,14 +1540,20 @@ pub(crate) fn read_step_zero(state: &mut PlayerState) -> Result<(), RuleError> {
     {
         return Ok(());
     }
-    current["module"]["gridZone"]["needConfirmStepZero"] = json!(false);
-    state.set_value(&["rlv2", "current", "module"], current["module"].clone())?;
-    let pending = player
-        .get("pending")
-        .and_then(Value::as_array)
-        .is_some_and(|pending| !pending.is_empty());
     let mut player = player;
-    player["state"] = json!(if pending { "PENDING" } else { "WAIT_MOVE" });
-    state.set_value(&["rlv2", "current", "player"], player)?;
+    let mut candidate = state.fork();
+    current["module"]["gridZone"]["needConfirmStepZero"] = json!(false);
+    player["state"] = json!(if has_pending(&player) {
+        "PENDING"
+    } else {
+        "WAIT_MOVE"
+    });
+    if crate::rlv2::blackstream::after_action(&mut candidate, pkg, now, &mut current, &mut player)?
+    {
+        candidate.set_value(&["rlv2", "current", "map"], current["map"].take())?;
+    }
+    candidate.set_value(&["rlv2", "current", "module"], current["module"].take())?;
+    candidate.set_value(&["rlv2", "current", "player"], player)?;
+    *state = candidate;
     Ok(())
 }

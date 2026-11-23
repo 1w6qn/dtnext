@@ -40,6 +40,11 @@ pub fn leave_special_zone(state: &mut PlayerState) -> Result<(), RuleError> {
         .get("player")
         .cloned()
         .ok_or_else(|| RuleError::bad_request("当前没有进行中的集成战略对局"))?;
+    if current.pointer("/game/theme").and_then(Value::as_str) == Some("rogue_6")
+        && player.get("pending").and_then(Value::as_array).is_some_and(|events| !events.is_empty())
+    {
+        return Err(RuleError::bad_request("请先完成黑潭当前节点"));
+    }
     if !leave_special(state, &mut current, &mut player)? {
         return Err(RuleError::bad_request("当前不在可离开的特殊区域"));
     }
@@ -55,6 +60,8 @@ pub fn leave_special_zone(state: &mut PlayerState) -> Result<(), RuleError> {
     }
     Ok(())
 }
+
+pub(super) use grid::{initialize_zone_dynamics, settle_resident_victory, is_wandering_resident};
 
 pub(super) use grid::{is_portal as in_grid_portal, leave_if_exhausted as grid_leave_if_exhausted};
 
@@ -76,15 +83,36 @@ pub fn grid_move_and_battle_start(
     squad: &Value,
     battle_id: &str,
 ) -> Result<Vec<Value>, RuleError> {
+    let hunt = super::blackstream::hunt_waiting(state);
+    let story = !hunt && super::blackstream_story::battle_event(state).is_some();
+    if hunt || story {
+        let current = state.get(&["rlv2", "current"]).ok_or_else(|| RuleError::internal("对局状态缺失"))?;
+        let (_, node, ..) = cursor_node_with_index(&current).ok_or_else(|| RuleError::internal("待战斗节点位置缺失"))?;
+        let same_node = route.as_array().is_some_and(|route|
+            route.is_empty() || (route.len() == 1 && route[0].as_str() == Some(node.as_str())));
+        if !same_node { return Err(RuleError::bad_request("待战斗事件不能移动至其它节点")); }
+        let mut candidate = state.fork();
+        if hunt {
+            super::blackstream::start_hunt(&mut candidate, now, stage_id, Some(battle_id))?;
+        } else {
+            super::battle::start_queued_battle(&mut candidate, pkg, now, stage_id)?;
+            let mut battle = crate::ext::ext_get(&mut candidate, &["rlv2", "battle"])
+                .ok_or_else(|| RuleError::internal("待战斗事件缺少战斗状态"))?;
+            battle["battleId"] = json!(battle_id);
+            crate::ext::ext_set(&mut candidate, &["rlv2", "battle"], battle)?;
+        }
+        *state = candidate;
+        return Ok(Vec::new());
+    }
     grid::move_and_battle_start(state, pkg, now, route, stage_id, squad, battle_id)
 }
 
-pub fn grid_empty_step(state: &mut PlayerState) -> Result<(), RuleError> {
-    grid::empty_step(state)
+pub fn grid_empty_step(state: &mut PlayerState, pkg: &Package, now: i64) -> Result<(), RuleError> {
+    grid::empty_step(state, pkg, now)
 }
 
-pub fn grid_read_step_zero(state: &mut PlayerState) -> Result<(), RuleError> {
-    grid::read_step_zero(state)
+pub fn grid_read_step_zero(state: &mut PlayerState, pkg: &Package, now: i64) -> Result<(), RuleError> {
+    grid::read_step_zero(state, pkg, now)
 }
 
 pub(super) fn grid_entry_target(detail: &Record<'_>, choice: &str) -> Option<(String, usize)> {

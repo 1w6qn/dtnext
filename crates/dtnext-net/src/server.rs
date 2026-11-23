@@ -270,6 +270,8 @@ async fn handle_inner(
             | Handler::Rlv2ScrapChangeVehicle
             | Handler::Rlv2ScrapLoseScrap
             | Handler::Rlv2ScrapIdentify
+            | Handler::Rlv2ExpeditionChoice
+            | Handler::Rlv2ConfirmExpeditionReturn
             | Handler::Rlv2UnlockBuff
             | Handler::Rlv2SacrificeChoice
             | Handler::Rlv2SpecialZoneLeave

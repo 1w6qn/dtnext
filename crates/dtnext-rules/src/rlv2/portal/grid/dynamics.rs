@@ -1,0 +1,380 @@
+use super::*;
+
+const THEME: &str = "rogue_6";
+const SPLIT: &str = "rogue_6_difficulty_1";
+const BANDIT_STAGES: &[&str] = &["ro6_t_8", "ro6_t_9"];
+const CAMP_STAGES: &[&str] = &["ro6_t_10", "ro6_t_11"];
+
+type Bandits = BTreeMap<String, String>;
+
+fn grade(current: &Value) -> i64 {
+    current
+        .pointer("/game/equivalentGrade")
+        .and_then(Value::as_i64)
+        .or_else(|| current.pointer("/game/modeGrade").and_then(Value::as_i64))
+        .unwrap_or(0)
+}
+
+pub(super) fn view_radius(state: &mut PlayerState, current: &Value) -> usize {
+    let unlocked = state.get(&["rlv2", "outer", THEME, "buff", "unlocked"]);
+    if grade(current) >= 3 && crate::rlv2::buff_unlocked(unlocked.as_ref(), SPLIT) {
+        2
+    } else {
+        1
+    }
+}
+
+pub(super) fn nearby<'a>(
+    nodes: &'a Map<String, Value>,
+    center: &str,
+    radius: usize,
+) -> impl Iterator<Item = &'a String> {
+    let center = nodes.get(center).and_then(|node| node_index(&node["pos"]));
+    nodes.iter().filter_map(move |(id, node)| {
+        let center = center?;
+        let pos = node_index(&node["pos"])?;
+        let distance = (pos / 100).abs_diff(center / 100) + (pos % 100).abs_diff(center % 100);
+        (distance <= radius as u64).then_some(id)
+    })
+}
+
+pub(super) fn neighbours(node: &Value) -> impl Iterator<Item = String> + '_ {
+    node["next"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter_map(node_index)
+        .map(|id| id.to_string())
+}
+
+pub(super) fn tunnel_exit(
+    nodes: &Map<String, Value>,
+    grid: &Map<String, Value>,
+    entry: &str,
+) -> Option<String> {
+    let mut tunnels = nodes.iter().filter_map(|(id, node)| {
+        (has_node_index(id, node) && node_kind(node, grid.get(id)?) == Some(TUNNEL)).then_some(id)
+    });
+    let (a, b) = (tunnels.next()?, tunnels.next()?);
+    if tunnels.next().is_some() {
+        return None;
+    }
+    if a == entry {
+        Some(b.clone())
+    } else if b == entry {
+        Some(a.clone())
+    } else {
+        None
+    }
+}
+
+fn bandit_path(zone_key: &str) -> [&str; 4] {
+    ["rlv2", "run", "gridBandits", zone_key]
+}
+
+pub(super) fn bandits(state: &mut PlayerState, zone_key: &str) -> Bandits {
+    crate::ext::ext_get(state, &bandit_path(zone_key))
+        .and_then(|value| serde_json::from_value(value).ok())
+        .unwrap_or_default()
+}
+
+pub(in crate::rlv2) fn is_wandering_resident(
+    state: &mut PlayerState,
+    zone: i64,
+    node_id: &str,
+) -> bool {
+    let key = zone.to_string();
+    let [a, b, c, d] = bandit_path(&key);
+    state
+        .get_str(&[crate::ext::EXT, a, b, c, d, node_id])
+        .is_some()
+}
+
+fn nodes_mut<'a>(
+    map: &'a mut Value,
+    module: &'a mut Value,
+    zone_key: &str,
+) -> Result<(&'a mut Map<String, Value>, &'a mut Map<String, Value>), RuleError> {
+    let nodes = map
+        .pointer_mut(&format!("/zones/{zone_key}/nodes"))
+        .and_then(Value::as_object_mut)
+        .ok_or_else(|| RuleError::internal("当前网格区域地图缺失"))?;
+    let grid = module
+        .pointer_mut(&format!("/gridZone/zones/zone_{zone_key}/nodes"))
+        .and_then(Value::as_object_mut)
+        .ok_or_else(|| RuleError::internal("当前网格区域节点缺失"))?;
+    Ok((nodes, grid))
+}
+
+fn reveal_initial_viewpoints(
+    nodes: &mut Map<String, Value>,
+    grid: &Map<String, Value>,
+    radius: usize,
+) {
+    let revealed: BTreeSet<_> = nodes
+        .iter()
+        .filter(|(id, node)| {
+            grid.get(*id).and_then(|cell| node_kind(node, cell)) == Some(RAIN_VIEW)
+        })
+        .flat_map(|(id, _)| nearby(nodes, id, radius).cloned())
+        .collect();
+    for id in revealed {
+        nodes[&id]["visibility"] = json!(0);
+    }
+}
+
+pub(super) fn reveal_portal_viewpoints(map_zone: &mut Value, grid_zone: &Value, radius: usize) {
+    if let Some((nodes, grid)) = map_zone["nodes"]
+        .as_object_mut()
+        .zip(grid_zone["nodes"].as_object())
+    {
+        reveal_initial_viewpoints(nodes, grid, radius);
+    }
+}
+
+fn stage_pool<'a>(detail: &Record<'_>, ids: &'a [&'a str]) -> Vec<&'a str> {
+    ids.iter()
+        .copied()
+        .filter(|id| contains_key(detail, "Stages", id))
+        .collect()
+}
+
+// PRTS r450683：据点五步以内的出生点是天然空地，不是 DoctorateTs 的相邻事件节点。
+fn nearby_glades(
+    nodes: &Map<String, Value>,
+    grid: &Map<String, Value>,
+    camps: &[String],
+    start: &str,
+) -> Vec<String> {
+    let mut remaining: VecDeque<_> = camps.iter().map(|id| (id.clone(), 0)).collect();
+    let mut seen: BTreeSet<_> = camps.iter().cloned().collect();
+    let mut glades = BTreeSet::new();
+    while let Some((id, distance)) = remaining.pop_front() {
+        if distance == 5 {
+            continue;
+        }
+        let Some(node) = nodes.get(&id) else { continue };
+        for next in neighbours(node) {
+            if !seen.insert(next.clone()) {
+                continue;
+            }
+            if let Some((node, grid_node)) = nodes.get(&next).zip(grid.get(&next)) {
+                if next != start
+                    && node_kind(node, grid_node) == Some(GLADE)
+                    && grid_node["state"].as_i64() != Some(2)
+                {
+                    glades.insert(next.clone());
+                }
+                remaining.push_back((next, distance + 1));
+            }
+        }
+    }
+    glades.into_iter().collect()
+}
+
+/// 在已生成地图及 gridZone 投影上初始化动态；调用方仍负责提交候选状态。
+pub(in crate::rlv2) fn initialize_zone_dynamics(
+    state: &mut PlayerState,
+    detail: &Record<'_>,
+    current: &mut Value,
+    zone: i64,
+    start: (usize, usize),
+    now: i64,
+    recalled: bool,
+) -> Result<(), RuleError> {
+    let zone_key = zone.to_string();
+    let path = bandit_path(&zone_key);
+    if crate::ext::ext_get(state, &path).is_some() {
+        return Ok(());
+    }
+    let eligible = grade(current) >= 4 && (1001..=1004).contains(&zone);
+    let radius = view_radius(state, current);
+    let run_start = current
+        .pointer("/game/start")
+        .and_then(Value::as_i64)
+        .unwrap_or(0);
+    let mut rng = SeededRng::new(seed(now, THEME, &format!("grid|spawn|{run_start}|{zone}")));
+    let current = current
+        .as_object_mut()
+        .ok_or_else(|| RuleError::internal("当前对局状态无效"))?;
+    let mut map = current
+        .get("map")
+        .cloned()
+        .ok_or_else(|| RuleError::internal("当前地图缺失"))?;
+    let (nodes, grid) = nodes_mut(
+        &mut map,
+        current
+            .get_mut("module")
+            .ok_or_else(|| RuleError::internal("当前模块缺失"))?,
+        &zone_key,
+    )?;
+    let camps_pool = stage_pool(detail, CAMP_STAGES);
+    let mut camps = Vec::new();
+    for (id, node) in nodes.iter_mut() {
+        let Some(grid_node) = grid.get_mut(id) else {
+            continue;
+        };
+        match node_kind(node, grid_node) {
+            Some(TUNNEL) => {
+                node["visibility"] = json!(0);
+            }
+            Some(RESIDENT) if eligible && !camps_pool.is_empty() => {
+                let stage = camps_pool[random_index(&mut rng, camps_pool.len())];
+                node["stage"] = json!(stage);
+                grid_node["content"]["savage"] = json!({"stageId": stage});
+                camps.push(id.clone());
+                node["visibility"] = json!(0);
+            }
+            Some(RESIDENT) => {
+                node["type"] = json!(GLADE);
+                node.as_object_mut().expect("grid map node").remove("stage");
+                grid_node["content"] = json!({});
+            }
+            _ => {}
+        }
+    }
+    reveal_initial_viewpoints(nodes, grid, radius);
+    let stages = stage_pool(detail, BANDIT_STAGES);
+    let mut occupied = Bandits::new();
+    if !camps.is_empty() && !stages.is_empty() {
+        let start = format!("{}", start.0 * 100 + start.1);
+        let mut glades = nearby_glades(nodes, grid, &camps, &start);
+        let limit = if recalled {
+            random_index(&mut rng, 4)
+        } else {
+            3
+        };
+        for _ in 0..limit.min(glades.len()) {
+            let index = random_index(&mut rng, glades.len());
+            let id = glades.swap_remove(index);
+            let stage = stages[random_index(&mut rng, stages.len())];
+            grid[&id]["content"]["savage"] = json!({"stageId": stage});
+            nodes[&id]["visibility"] = json!(0);
+            occupied.insert(id, stage.to_string());
+        }
+    }
+    current.insert("map".into(), map);
+    crate::ext::ext_set(state, &path, json!(occupied))?;
+    Ok(())
+}
+
+fn remove_savage_delta(
+    state: &mut PlayerState,
+    module_key: &str,
+    id: &str,
+) -> Result<(), RuleError> {
+    state.remove_value_with_delta(&[
+        "rlv2", "current", "module", "gridZone", "zones", module_key, "nodes", id, "content",
+        "savage",
+    ])?;
+    Ok(())
+}
+
+pub(super) fn step_bandits(
+    state: &mut PlayerState,
+    map: &mut Value,
+    module: &mut Value,
+    zone_key: &str,
+    player_id: &str,
+    now: i64,
+    changed: &mut BTreeSet<String>,
+) -> Result<(), RuleError> {
+    let before = bandits(state, zone_key);
+    if before.is_empty() {
+        return Ok(());
+    }
+    let (nodes, grid) = nodes_mut(map, module, zone_key)?;
+    let mut rng = SeededRng::new(seed(
+        now,
+        THEME,
+        &format!("grid|wander|{zone_key}|{player_id}"),
+    ));
+    let module_key = format!("zone_{zone_key}");
+    let mut occupied = before.clone();
+    for (from, stage) in &before {
+        // 不动玩家正在交战的覆盖；其他居民仍可移动。避免同一次响应内删后又加同一投影。
+        if from == player_id {
+            continue;
+        }
+        let Some(node) = nodes.get(from) else {
+            continue;
+        };
+        let candidates: BTreeSet<_> = neighbours(node)
+            .filter(|id| {
+                id != player_id
+                    && !before.contains_key(id)
+                    && !occupied.contains_key(id)
+                    && nodes.get(id).zip(grid.get(id)).is_some_and(|(node, grid)| {
+                        // 不能因驱逐把本层必须通过的终点改成空地。
+                        node["zone_end"].as_bool() != Some(true)
+                            && grid["state"].as_i64() != Some(2)
+                            && node_kind(node, grid)
+                                .is_some_and(|kind| kind != RESIDENT && !is_revisitable(kind))
+                    })
+            })
+            .collect();
+        if candidates.is_empty() {
+            continue;
+        }
+        let index = random_index(&mut rng, candidates.len());
+        let to = candidates.into_iter().nth(index).expect("resident target");
+        if let Some(content) = grid
+            .get_mut(from)
+            .and_then(|node| node.get_mut("content"))
+            .and_then(Value::as_object_mut)
+        {
+            content.remove("savage");
+        }
+        remove_savage_delta(state, &module_key, from)?;
+        nodes[&to]["visibility"] = json!(0);
+        grid[&to]["content"]["savage"] = json!({"stageId": stage});
+        occupied.remove(from);
+        occupied.insert(to.clone(), stage.clone());
+        changed.extend([from.clone(), to]);
+    }
+    crate::ext::ext_set(state, &bandit_path(zone_key), json!(occupied))?;
+    Ok(())
+}
+
+/// 战斗胜利成立后，由公共战斗结算（含 WAL）调用；普通战斗不变更网格。
+pub(in crate::rlv2) fn settle_resident_victory(
+    state: &mut PlayerState,
+    zone: i64,
+    node_id: &str,
+) -> Result<Vec<Value>, RuleError> {
+    let zone_key = zone.to_string();
+    let module_key = format!("zone_{zone_key}");
+    let camp = state.get_i64(&[
+        "rlv2", "current", "map", "zones", &zone_key, "nodes", node_id, "type",
+    ]) == Some(RESIDENT);
+    let mut occupied = bandits(state, &zone_key);
+    let mut cleared = BTreeSet::new();
+    if camp {
+        cleared.extend(occupied.keys().cloned());
+        occupied.clear();
+    } else if !occupied.contains_key(node_id) {
+        return Ok(Vec::new());
+    } else {
+        occupied.remove(node_id);
+    }
+    cleared.insert(node_id.to_owned());
+    let mut candidate = state.fork();
+    for id in &cleared {
+        candidate.set_i64(
+            &[
+                "rlv2", "current", "map", "zones", &zone_key, "nodes", id, "type",
+            ],
+            GLADE,
+        )?;
+        candidate.remove_value_with_delta(&[
+            "rlv2", "current", "map", "zones", &zone_key, "nodes", id, "stage",
+        ])?;
+        remove_savage_delta(&mut candidate, &module_key, id)?;
+    }
+    crate::ext::ext_set(&mut candidate, &bandit_path(&zone_key), json!(occupied))?;
+    *state = candidate;
+    Ok(vec![
+        json!({"path":"rlv2SettleBandit","payload":{}}),
+        json!({"path":"rlv2NodeChange","payload":{"nodeList":cleared}}),
+    ])
+}

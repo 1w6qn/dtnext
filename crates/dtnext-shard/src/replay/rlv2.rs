@@ -15,7 +15,7 @@ use crate::persist::{
     OP_RLV2_GRID_ZONE_EMPTY_STEP, OP_RLV2_GRID_ZONE_MOVE_AND_BATTLE_START,
     OP_RLV2_GRID_ZONE_MOVE_TO, OP_RLV2_GRID_ZONE_READ_STEP_ZERO,
     OP_RLV2_SCRAP_CHANGE_VEHICLE, OP_RLV2_SCRAP_DISCARD, OP_RLV2_SCRAP_IDENTIFY,
-    OP_RLV2_SCRAP_SACRIFICE_CHOICE,
+    OP_RLV2_SCRAP_SACRIFICE_CHOICE, OP_RLV2_EXPEDITION_CHOICE, OP_RLV2_CONFIRM_EXPEDITION_RETURN,
     OP_RLV2_SPECIAL_ZONE_LEAVE, OP_RLV2_UNLOCK_BUFF, OP_RLV2_USE_STASHED_TICKET,
 };
 use dtnext_state::PlayerState;
@@ -30,7 +30,7 @@ pub(super) fn is_op(op: u16) -> bool {
             | OP_RLV2_SCRAP_DISCARD
             | OP_RLV2_SCRAP_IDENTIFY
             | OP_RLV2_SCRAP_SACRIFICE_CHOICE
-            | OP_RLV2_UNLOCK_BUFF
+            | OP_RLV2_UNLOCK_BUFF | OP_RLV2_EXPEDITION_CHOICE | OP_RLV2_CONFIRM_EXPEDITION_RETURN
     )
 }
 
@@ -737,6 +737,21 @@ pub(super) fn apply(context: &Context<'_>, state: &mut PlayerState, record: &Rec
                 );
             }
         }
+        OP_RLV2_EXPEDITION_CHOICE => {
+            let (Some(package), Some(payload)) = (package, record_payload(record)) else { return; };
+            let choice = payload.get("choice").and_then(serde_json::Value::as_str);
+            let leave = payload.get("leave").and_then(serde_json::Value::as_bool).unwrap_or(false);
+            let mut candidate = state.fork();
+            match dtnext_rules::rlv2::expedition_choice(&mut candidate, package, record.ts, choice, leave) {
+                Ok(()) => *state = candidate,
+                Err(err) => tracing::warn!(seq=record.seq, uid=%record.uid, error=%err, "replay rlv2 expeditionChoice failed"),
+            }
+        }
+        OP_RLV2_CONFIRM_EXPEDITION_RETURN => {
+            if let Err(err) = dtnext_rules::rlv2::confirm_expedition_return(state) {
+                tracing::warn!(seq=record.seq, uid=%record.uid, error=%err, "replay rlv2 confirmExpeditionReturn failed");
+            }
+        }
         OP_RLV2_UNLOCK_BUFF => {
             let (Some(package), Some(payload)) = (package, record_payload(record)) else {
                 return;
@@ -870,7 +885,8 @@ pub(super) fn apply(context: &Context<'_>, state: &mut PlayerState, record: &Rec
             }
         }
         OP_RLV2_GRID_ZONE_EMPTY_STEP => {
-            if let Err(err) = dtnext_rules::rlv2::grid_empty_step(state) {
+            let Some(package) = package else { return; };
+            if let Err(err) = dtnext_rules::rlv2::grid_empty_step(state, package, record.ts) {
                 tracing::warn!(
                     seq = record.seq,
                     uid = %record.uid,
@@ -880,7 +896,8 @@ pub(super) fn apply(context: &Context<'_>, state: &mut PlayerState, record: &Rec
             }
         }
         OP_RLV2_GRID_ZONE_READ_STEP_ZERO => {
-            if let Err(err) = dtnext_rules::rlv2::grid_read_step_zero(state) {
+            let Some(package) = package else { return; };
+            if let Err(err) = dtnext_rules::rlv2::grid_read_step_zero(state, package, record.ts) {
                 tracing::warn!(
                     seq = record.seq,
                     uid = %record.uid,

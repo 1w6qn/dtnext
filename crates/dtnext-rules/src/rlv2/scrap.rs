@@ -841,6 +841,17 @@ pub(super) fn apply_leak_penalty(current: &Value, player: &mut Value, leaked: i6
     (shield, hp)
 }
 
+pub(super) fn appreciate_natural(pkg: &Package, current: &mut Value, amount: i64) -> Result<(), RuleError> {
+    if amount == 0 { return Ok(()); }
+    if let Some(items) = scrap_mut(current)?.get_mut("inventory").and_then(Value::as_object_mut) {
+        for item in items.values_mut() {
+            let natural = item.get("id").and_then(Value::as_str).and_then(|id| kind(pkg, id)) == Some(Kind::Goods);
+            if natural { add_value(item, amount); }
+        }
+    }
+    Ok(())
+}
+
 pub(super) fn on_battle(current: &mut Value, perfect: bool) -> Result<Vec<Value>, RuleError> {
     let mut destroyed = Vec::new();
     if let Some(items) = scrap_mut(current)?
@@ -1309,53 +1320,6 @@ pub(super) fn legacy_mode_gifts(
         .collect()
 }
 
-pub(super) fn grid_floor(
-    module: &mut Value,
-    generated: &Value,
-    floor: i64,
-    start: (usize, usize),
-    extra_ap: i64,
-) -> Result<Value, RuleError> {
-    let index = 999 + floor;
-    let key = index.to_string();
-    let start_key = (100 * start.0 + start.1).to_string();
-    let nodes = generated
-        .pointer(&format!("/zones/{key}/nodes"))
-        .and_then(Value::as_object)
-        .ok_or_else(|| RuleError::internal("黑流树海普通区域地图缺失"))?;
-    if !nodes.contains_key(&start_key) {
-        return Err(RuleError::internal("黑流树海普通区域起点缺失"));
-    }
-    let mut projected = Map::new();
-    for (id, node) in nodes {
-        let ty = node.get("type").and_then(Value::as_i64).unwrap_or(0);
-        let mut content = json!({});
-        if ty == 134_217_728 {
-            if let Some(stage) = node.get("stage") {
-                content["savage"] = json!({"stageId":stage});
-            }
-        } else if matches!(ty, 8 | 4096 | SECRET_SHOP | 33_554_432) {
-            content["shop"] = json!({"goods":[]});
-        }
-        projected.insert(
-            id.clone(),
-            json!({"content":content,"state":if *id==start_key {2} else {0},"show":true}),
-        );
-    }
-    module["gridZone"]["zones"][format!("zone_{key}")] = json!({"nodes":projected});
-    // 本地 PRTS r450683：基础区域行动力依次为 5/6/7/8/8；末层使用 8 作为未取证回退。
-    module["gridZone"]["stepRemain"] = json!(
-        match floor {
-            1 => 5,
-            2 => 6,
-            3 => 7,
-            _ => 8,
-        } + extra_ap
-    );
-    module["gridZone"]["needConfirmStepZero"] = json!(true);
-    Ok(json!({"zone":index,"position":{"x":start.0,"y":start.1}}))
-}
-
 pub(super) fn battle_rewards(
     state: &mut PlayerState,
     pkg: &Package,
@@ -1445,11 +1409,7 @@ pub fn scrap_sacrifice_choice(
             "PENDING"
         });
         player["pending"] = Value::Array(pending);
-        let zone = player
-            .pointer("/cursor/zone")
-            .and_then(Value::as_i64)
-            .unwrap_or(0);
-        if super::portal::grid_leave_if_exhausted(state, &mut current, &mut player, zone)? {
+        if super::blackstream::after_action(state, pkg, now, &mut current, &mut player)? {
             state.set_value(&["rlv2", "current", "module"], current["module"].take())?;
             state.set_value(&["rlv2", "current", "map"], current["map"].take())?;
         }
@@ -1513,11 +1473,7 @@ pub fn scrap_sacrifice_choice(
             "PENDING"
         });
         player["pending"] = Value::Array(pending);
-        let zone = player
-            .pointer("/cursor/zone")
-            .and_then(Value::as_i64)
-            .unwrap_or(0);
-        if super::portal::grid_leave_if_exhausted(state, &mut current, &mut player, zone)? {
+        if super::blackstream::after_action(state, pkg, now, &mut current, &mut player)? {
             state.set_value(&["rlv2", "current", "module"], current["module"].take())?;
             state.set_value(&["rlv2", "current", "map"], current["map"].take())?;
         }

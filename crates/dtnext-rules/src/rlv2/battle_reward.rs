@@ -415,6 +415,17 @@ pub fn finish_battle_reward(
     pkg: &Package,
     now: i64,
 ) -> Result<(), RuleError> {
+    let mut candidate = state.fork();
+    finish_battle_reward_inner(&mut candidate, pkg, now)?;
+    *state = candidate;
+    Ok(())
+}
+
+fn finish_battle_reward_inner(
+    state: &mut PlayerState,
+    pkg: &Package,
+    now: i64,
+) -> Result<(), RuleError> {
     let Some(mut current) = state.get(&["rlv2", "current"]) else {
         return Err(RuleError::bad_request("当前没有进行中的集成战略对局"));
     };
@@ -445,17 +456,18 @@ pub fn finish_battle_reward(
     else {
         return Err(RuleError::bad_request("当前没有待领取的战斗奖励"));
     };
+    if theme == "rogue_6" && pos != 0 {
+        return Err(RuleError::bad_request("当前还有未完成的奖励事件"));
+    }
     let event_index = pending[pos]
         .get("index")
         .and_then(Value::as_str)
         .unwrap_or_default()
         .to_string();
     pending.remove(pos);
-    let has_battle_shop = pending
-        .iter()
-        .any(|event| event.get("type").and_then(Value::as_str) == Some("BATTLE_SHOP"));
+    let still_pending = !pending.is_empty();
     player["pending"] = Value::Array(pending);
-    player["state"] = json!(if has_battle_shop {
+    player["state"] = json!(if still_pending {
         "PENDING"
     } else {
         "WAIT_MOVE"
@@ -491,6 +503,9 @@ pub fn finish_battle_reward(
         }
     }
 
+    if theme == "rogue_6" {
+        map_changed |= super::blackstream::after_action(state, pkg, now, &mut current, &mut player)?;
+    }
     current["player"] = player.clone();
     state.set_value(&["rlv2", "current", "player"], player)?;
     if map_changed {

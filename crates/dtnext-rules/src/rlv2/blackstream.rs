@@ -1,0 +1,683 @@
+//! RL06 地图生命周期：节点外追猎与区域推进。
+use super::blackstream_effects::{
+    self as effects, FateScene, FifthFloorFate, PractopiaRoll, Weather,
+};
+use super::*;
+use crate::rlv2_map::rogue6::{generate_rogue6_floor, Rogue6FloorOptions, Rogue6Route};
+
+const THEME: &str = "rogue_6";
+const HUNT: &[&str] = &["rlv2", "run", "gridHunt"];
+const HUNT_CLEARED: &[&str] = &["rlv2", "run", "gridHuntCleared"];
+const HUNT_MEDAL: &str = "rogue_6_relic_fight_30";
+
+pub(super) fn has_relic(current: &Value, id: &str) -> bool {
+    current
+        .pointer("/inventory/relic")
+        .and_then(Value::as_object)
+        .is_some_and(|items| {
+            items
+                .values()
+                .any(|item| item.get("id").and_then(Value::as_str) == Some(id))
+        })
+}
+
+pub(super) fn alternate_final_floor(current: &Value) -> bool {
+    has_relic(current, "rogue_6_relic_final_3") || has_relic(current, "rogue_6_relic_final_8")
+}
+
+pub(super) fn ending_for_stage(stage: &str) -> Option<&'static str> {
+    match stage {
+        "ro6_b_4" | "ro6_b_4_b" => Some("ro6_ending_1"),
+        "ro6_b_5" | "ro6_b_5_b" => Some("ro6_ending_2"),
+        "ro6_b_6" => Some("ro6_ending_3"),
+        "ro6_b_7" | "ro6_b_7_b" => Some("ro6_ending_4"),
+        _ => None,
+    }
+}
+
+pub(super) fn hunt_waiting(state: &mut PlayerState) -> bool {
+    crate::ext::ext_get(state, HUNT).is_some()
+}
+
+fn hunt_stage(detail: &Record<'_>, current: &Value, zone: i64, now: i64) -> Option<(String, bool)> {
+    let stages = detail.list("Stages")?;
+    let ids = (0..stages.len())
+        .filter_map(|index| stages.table(index)?.str("Key"))
+        .collect::<Vec<_>>();
+    if let Some(stage) = current
+        .pointer(&format!("/map/zones/{zone}/nodes"))
+        .and_then(Value::as_object)
+        .into_iter()
+        .flat_map(|nodes| nodes.values())
+        .filter(|node| {
+            node.get("type").and_then(Value::as_i64) == Some(4)
+                && node.get("zone_end").and_then(Value::as_bool) == Some(true)
+        })
+        .find_map(|node| node.get("stage").and_then(Value::as_str))
+    {
+        let variant = if let Some(base) = stage.strip_suffix("_dlc1") {
+            format!("{base}_b_dlc1")
+        } else {
+            format!("{stage}_b")
+        };
+        return Some((
+            if ids.contains(&variant.as_str()) {
+                variant
+            } else {
+                stage.to_owned()
+            },
+            true,
+        ));
+    }
+
+    let family: &[&str] = match zone {
+        1000 => &["ro6_c_1", "ro6_c_1_b", "ro6_c_1_c"],
+        1001 => &["ro6_c_2", "ro6_c_3", "ro6_c_4", "ro6_c_8"],
+        _ => &["ro6_c_5", "ro6_c_6", "ro6_c_7", "ro6_c_9"],
+    };
+    let candidates = family
+        .iter()
+        .copied()
+        .filter(|id| ids.contains(id))
+        .collect::<Vec<_>>();
+    let mut rng = SeededRng::new(seed(now, THEME, &format!("hunt|{zone}")));
+    candidates
+        .get(rng_below(&mut rng, candidates.len()))
+        .map(|id| (id.to_string(), false))
+}
+
+pub(super) fn after_action(
+    state: &mut PlayerState,
+    pkg: &Package,
+    now: i64,
+    current: &mut Value,
+    player: &mut Value,
+) -> Result<bool, RuleError> {
+    if current.pointer("/game/theme").and_then(Value::as_str) != Some(THEME)
+        || player.get("state").and_then(Value::as_str) != Some("WAIT_MOVE")
+        || player
+            .get("pending")
+            .and_then(Value::as_array)
+            .is_none_or(|events| !events.is_empty())
+        || current
+            .pointer("/module/gridZone/stepRemain")
+            .and_then(Value::as_i64)
+            != Some(0)
+    {
+        return Ok(false);
+    }
+    let mut zone = player
+        .pointer("/cursor/zone")
+        .and_then(Value::as_i64)
+        .unwrap_or_default();
+    let returned = super::portal::grid_leave_if_exhausted(state, current, player, zone)?;
+    if returned {
+        if current
+            .pointer("/module/gridZone/stepRemain")
+            .and_then(Value::as_i64)
+            != Some(0)
+        {
+            return Ok(true);
+        }
+        zone = player
+            .pointer("/cursor/zone")
+            .and_then(Value::as_i64)
+            .unwrap_or_default();
+    }
+    if !(1000..=1005).contains(&zone)
+        || hunt_waiting(state)
+        || crate::ext::ext_get_i64(state, HUNT_CLEARED) == Some(zone)
+    {
+        return Ok(returned);
+    }
+    let detail = pkg
+        .record(RLV2_TABLE, RLV2_DETAILS, THEME)
+        .ok_or_else(|| RuleError::internal("黑流树海主题缺失"))?;
+    let (stage, boss) = hunt_stage(&detail, current, zone, now)
+        .ok_or_else(|| RuleError::internal("当前区域缺少追猎关卡"))?;
+    let position = &player["cursor"]["position"];
+    let x = position
+        .get("x")
+        .and_then(Value::as_i64)
+        .ok_or_else(|| RuleError::internal("追猎缺少当前位置"))?;
+    let y = position
+        .get("y")
+        .and_then(Value::as_i64)
+        .ok_or_else(|| RuleError::internal("追猎缺少当前位置"))?;
+    let node_id = (x * 100 + y).to_string();
+    let node = current
+        .pointer_mut(&format!("/map/zones/{zone}/nodes/{node_id}"))
+        .ok_or_else(|| RuleError::internal("追猎当前位置不在地图中"))?;
+    let seq = next_event_index(state)?;
+    let event = format!("e_{seq}");
+    // 客户端从当前焦点节点装载关卡。临时投影追猎关卡，规则不按该节点触发效果。
+    crate::ext::ext_set(
+        state,
+        HUNT,
+        json!({
+            "zone":zone,"node":node_id,"stage":stage,"boss":boss,"event":event,"original":node.clone()
+        }),
+    )?;
+    node["stage"] = json!(stage);
+    node["type"] = json!(if boss { 4 } else { 1 });
+    node["visibility"] = json!(0);
+    player["pending"] = json!([{"index":event,"type":"BATTLE","content":{"battle":{"state":0}}}]);
+    player["state"] = json!("PENDING");
+    current["module"]["gridZone"]["needConfirmStepZero"] = json!(true);
+    set_event_seq(state, seq + 1)?;
+    Ok(true)
+}
+
+pub(super) fn start_hunt(
+    state: &mut PlayerState,
+    now: i64,
+    requested: &str,
+    id_override: Option<&str>,
+) -> Result<String, RuleError> {
+    let hunt = crate::ext::ext_get(state, HUNT)
+        .ok_or_else(|| RuleError::bad_request("没有待启动的追猎"))?;
+    let stage = hunt
+        .get("stage")
+        .and_then(Value::as_str)
+        .unwrap_or_default();
+    if requested != stage || stage.is_empty() {
+        return Err(RuleError::bad_request("请求关卡与当前追猎不匹配"));
+    }
+    let mut player = state
+        .get(&["rlv2", "current", "player"])
+        .ok_or_else(|| RuleError::internal("缺少玩家状态"))?;
+    let event = player
+        .pointer_mut("/pending/0")
+        .ok_or_else(|| RuleError::bad_request("追猎尚未就绪"))?;
+    if event.get("index") != hunt.get("event")
+        || event
+            .pointer("/content/battle/state")
+            .and_then(Value::as_i64)
+            != Some(0)
+    {
+        return Err(RuleError::bad_request("追猎尚未就绪或已经启动"));
+    }
+    let zone = hunt["zone"].as_i64().unwrap_or_default();
+    let node_id = hunt["node"]
+        .as_str()
+        .and_then(|id| id.parse::<i64>().ok())
+        .ok_or_else(|| RuleError::internal("追猎节点状态无效"))?;
+    let id = id_override.map(str::to_owned).unwrap_or_else(|| {
+        let salt = format!("hunt|{zone}|{node_id}|{}", hunt["event"]);
+        battle_id_for(
+            now,
+            &format!("{THEME}|{salt}"),
+            zone,
+            node_id / 100,
+            node_id % 100,
+        )
+    });
+    event["content"]["battle"] = json!({
+        "state":1,"chestCnt":0,"goldTrapCnt":0,"diceRoll":[],"boxInfo":{},"tmpChar":[],"sanity":0,"unKeepBuff":[]
+    });
+    crate::ext::ext_set(
+        state,
+        &["rlv2", "battle"],
+        json!({
+            "battleId":id,"stage":stage,"zone":zone,"node":hunt["node"],"ts":now,
+            "position":{"x":node_id / 100,"y":node_id % 100},"hunt":true,"huntBoss":hunt["boss"]
+        }),
+    )?;
+    state.set_value(&["rlv2", "current", "player"], player)?;
+    state.set_value(
+        &[
+            "rlv2",
+            "current",
+            "module",
+            "gridZone",
+            "needConfirmStepZero",
+        ],
+        json!(false),
+    )?;
+    Ok(id)
+}
+
+pub(super) fn finish_hunt(
+    state: &mut PlayerState,
+    victory: bool,
+    now: i64,
+) -> Result<(), RuleError> {
+    let hunt =
+        crate::ext::ext_get(state, HUNT).ok_or_else(|| RuleError::internal("追猎上下文缺失"))?;
+    let zone = hunt["zone"]
+        .as_i64()
+        .ok_or_else(|| RuleError::internal("追猎区域缺失"))?;
+    let zone_key = zone.to_string();
+    let node = hunt["node"]
+        .as_str()
+        .ok_or_else(|| RuleError::internal("追猎节点缺失"))?;
+    let original = &hunt["original"];
+    if original.get("stage").is_none() {
+        state.remove_value_with_delta(&[
+            "rlv2", "current", "map", "zones", &zone_key, "nodes", node, "stage",
+        ])?;
+    }
+    state.set_value(
+        &["rlv2", "current", "map", "zones", &zone_key, "nodes", node],
+        original.clone(),
+    )?;
+    crate::ext::ext_remove(state, HUNT)?;
+    if victory {
+        crate::ext::ext_set_i64(state, HUNT_CLEARED, zone)?;
+        run_counter_add(state, &["huntWins"], 1);
+        let mut current = state
+            .get(&["rlv2", "current"])
+            .ok_or_else(|| RuleError::internal("追猎对局缺失"))?;
+        if !has_relic(&current, HUNT_MEDAL) {
+            add_inventory_relic(&mut current, HUNT_MEDAL, now);
+            state.set_value(
+                &["rlv2", "current", "inventory", "relic"],
+                current["inventory"]["relic"].take(),
+            )?;
+        }
+    }
+    Ok(())
+}
+
+pub(super) fn take_hunt_clear(state: &mut PlayerState, zone: i64) -> Result<bool, RuleError> {
+    if crate::ext::ext_get_i64(state, HUNT_CLEARED) != Some(zone) {
+        return Ok(false);
+    }
+    crate::ext::ext_remove(state, HUNT_CLEARED)?;
+    Ok(true)
+}
+
+pub(super) fn hunt_reward(detail: &Record<'_>, now: i64, stage: &str) -> Vec<Value> {
+    let tickets = [
+        "pioneer", "warrior", "tank", "sniper", "caster", "support", "medic", "special",
+    ]
+    .into_iter()
+    .map(|class| format!("{THEME}_recruit_ticket_{class}"))
+    .filter(|id| scrap::row(detail, "Items", id).is_some())
+    .collect::<Vec<_>>();
+    let mut rng = SeededRng::new(seed(now, THEME, &format!("hunt-ticket|{stage}")));
+    tickets
+        .get(rng_below(&mut rng, tickets.len()))
+        .map(|id| vec![json!({"index":0,"done":0,"items":[{"sub":0,"id":id,"count":1}]})])
+        .unwrap_or_default()
+}
+
+fn relics(current: &Value) -> impl Iterator<Item = &str> {
+    current
+        .pointer("/inventory/relic")
+        .and_then(Value::as_object)
+        .into_iter()
+        .flat_map(|items| items.values())
+        .filter_map(|item| item.get("id")?.as_str())
+}
+
+fn grade(current: &Value) -> i64 {
+    current
+        .pointer("/game/equivalentGrade")
+        .or_else(|| current.pointer("/game/modeGrade"))
+        .and_then(Value::as_i64)
+        .unwrap_or(0)
+}
+
+fn route(current: &Value) -> Rogue6Route {
+    if has_relic(current, "rogue_6_relic_final_8") {
+        Rogue6Route::Replicate
+    } else if has_relic(current, "rogue_6_relic_final_3") {
+        Rogue6Route::Reconcile
+    } else if has_relic(current, effects::SANDBOX_ALPHA)
+        || has_relic(current, effects::SANDBOX_BETA)
+    {
+        Rogue6Route::Reshape
+    } else {
+        Rogue6Route::Reboot
+    }
+}
+
+fn weather_roll(
+    state: &mut PlayerState,
+    current: &Value,
+    floor: i64,
+) -> Result<PractopiaRoll<'static>, RuleError> {
+    for (id, effect) in [
+        (
+            "rogue_6_next_weather_1",
+            PractopiaRoll::ForcedType("rogue_6_weather_8"),
+        ),
+        (
+            "rogue_6_next_weather_2",
+            PractopiaRoll::ForcedType("rogue_6_weather_10"),
+        ),
+        ("rogue_6_bad_weather_force", PractopiaRoll::Guaranteed),
+    ] {
+        let path = ["rlv2", "run", "weatherUsed", id];
+        if has_relic(current, id) && crate::ext::ext_get_i64(state, &path).is_none() {
+            crate::ext::ext_set_i64(state, &path, floor)?;
+            return Ok(effect);
+        }
+    }
+    Ok(PractopiaRoll::Natural)
+}
+
+pub(super) fn enter_floor(
+    state: &mut PlayerState,
+    pkg: &Package,
+    current: &mut Value,
+    floor: i64,
+    now: i64,
+    map_seed: u64,
+    extra_ap: i64,
+    recalled: bool,
+) -> Result<Value, RuleError> {
+    let mode_grade = grade(current);
+    let route = route(current);
+    let config = crate::ext::ext_get(state, &["rlv2", "run", "mapConfigV1"])
+        .as_ref()
+        .map(|v| crate::rlv2_map::RunMapConfig::from_snapshot(THEME, v))
+        .transpose()?;
+    let unlocked = state.get(&["rlv2", "outer", THEME, "buff", "unlocked"]);
+    let mut layout = generate_rogue6_floor(
+        pkg,
+        floor,
+        map_seed,
+        config.as_ref(),
+        Rogue6FloorOptions {
+            mode_grade,
+            route,
+            pilgrimage: has_relic(current, "rogue_6_relic_final_7"),
+            portal_unlocked: buff_unlocked(unlocked.as_ref(), "rogue_6_outbuff_7"),
+            scout_unlocked: buff_unlocked(unlocked.as_ref(), "rogue_6_outbuff_9"),
+        },
+    )?;
+    let detail = pkg
+        .record(RLV2_TABLE, RLV2_DETAILS, THEME)
+        .ok_or_else(|| RuleError::internal("黑流树海主题缺失"))?;
+    if let Some(config) = active_pool_config(state, THEME)? {
+        crate::rlv2_map::apply_stage_pool_config(
+            &mut layout.map,
+            None,
+            &detail,
+            THEME,
+            floor,
+            map_seed,
+            &config,
+        );
+    }
+    let zone = floor + 999;
+    let key = zone.to_string();
+    if recalled {
+        invalidate_floor(state, current, &layout.map, &key)?;
+    }
+    let nodes = layout
+        .map
+        .pointer_mut(&format!("/zones/{zone}/nodes"))
+        .and_then(Value::as_object_mut)
+        .ok_or_else(|| RuleError::internal("黑流树海区域地图缺失"))?;
+    if let Some((x, y)) = layout.fate_box {
+        if let Some(fate) = effects::assign_fifth_floor_fate(nodes, &(100 * x + y).to_string()) {
+            if let Some((node, buoy)) = fate.marker(
+                has_relic(current, effects::SANDBOX_ALPHA)
+                    && has_relic(current, effects::SANDBOX_BETA),
+                false,
+            ) {
+                attach(&mut nodes[node], buoy);
+            }
+            crate::ext::ext_set(state, effects::FATE_PRIVATE_PATH, json!(fate))?;
+        }
+    }
+    let weather = effects::generate_practopia(
+        pkg,
+        nodes,
+        floor,
+        mode_grade,
+        seed(now, THEME, &format!("weather|{map_seed}")),
+        weather_roll(state, current, floor)?,
+    );
+    let module = current
+        .get_mut("module")
+        .ok_or_else(|| RuleError::internal("黑流树海模块缺失"))?;
+    module["weather"] = json!(weather.unwrap_or_default());
+    let start = layout.start;
+    let start_id = (start.0 * 100 + start.1).to_string();
+    let projected: Map<String, Value> = nodes
+        .iter()
+        .map(|(id, node)| {
+            let content = match node.get("type").and_then(Value::as_i64) {
+                Some(8 | 4096 | 2_097_152 | 33_554_432) => json!({"shop":{"goods":[]}}),
+                Some(134_217_728) if node.get("stage").is_some() => {
+                    json!({"savage":{"stageId":node["stage"]}})
+                }
+                _ => json!({}),
+            };
+            (
+                id.clone(),
+                json!({"content":content,"state":if *id == start_id {2} else {0},"show":true}),
+            )
+        })
+        .collect();
+    module["gridZone"]["zones"][format!("zone_{key}")] = json!({"nodes":projected});
+    module["gridZone"]["stepRemain"] = json!(layout.initial_ap.saturating_add(extra_ap).max(1));
+    module["gridZone"]["needConfirmStepZero"] = json!(true);
+    merge_generated_zones(&mut current["map"], &layout.map);
+    super::portal::initialize_zone_dynamics(state, &detail, current, zone, start, now, recalled)?;
+    if floor == 6 {
+        if let Some(nodes) = current["map"]["zones"][&key]["nodes"].as_object() {
+            let story = nodes
+                .iter()
+                .find(|(_, node)| node.get("type").and_then(Value::as_i64) == Some(32_768));
+            if let Some((id, _)) = story {
+                let scene = if route == Rogue6Route::Replicate {
+                    FateScene::RedButton
+                } else {
+                    FateScene::TuningRitual
+                };
+                crate::ext::ext_set(
+                    state,
+                    &["rlv2", "portal", "pinnedScenes", &key, id],
+                    json!(scene.id()),
+                )?;
+            }
+        }
+    }
+    Ok(json!({"zone":zone,"position":{"x":start.0,"y":start.1}}))
+}
+
+pub(super) fn take_recall(state: &mut PlayerState, current: &mut Value) -> Result<bool, RuleError> {
+    let slot = current
+        .pointer("/inventory/relic")
+        .and_then(Value::as_object)
+        .and_then(|relics| {
+            relics.iter().find(|(_, relic)| {
+                relic.get("id").and_then(Value::as_str) == Some("rogue_6_relic_artifact_5")
+            })
+        })
+        .map(|(slot, _)| slot.clone());
+    let Some(slot) = slot else {
+        return Ok(false);
+    };
+    current["inventory"]["relic"]
+        .as_object_mut()
+        .expect("validated relic inventory")
+        .remove(&slot);
+    state.remove_value_with_delta(&["rlv2", "current", "inventory", "relic", &slot])?;
+    Ok(true)
+}
+
+fn invalidate_floor(
+    state: &mut PlayerState,
+    current: &Value,
+    generated: &Value,
+    key: &str,
+) -> Result<(), RuleError> {
+    let grid_key = format!("zone_{key}");
+    let old = current
+        .pointer(&format!("/map/zones/{key}/nodes"))
+        .and_then(Value::as_object);
+    let next = generated
+        .pointer(&format!("/zones/{key}/nodes"))
+        .and_then(Value::as_object)
+        .ok_or_else(|| RuleError::internal("追忆重建地图缺失"))?;
+    if let Some(old) = old {
+        for (id, node) in old {
+            let base = ["rlv2", "current", "map", "zones", key, "nodes", id];
+            let grid = [
+                "rlv2", "current", "module", "gridZone", "zones", &grid_key, "nodes", id,
+            ];
+            if let Some(new) = next.get(id) {
+                for name in node.as_object().into_iter().flat_map(|node| node.keys()) {
+                    if !new.get(name).is_some() {
+                        state.remove_value_with_delta(&[&base[..], &[name]].concat())?;
+                    }
+                }
+                if new.get("type").and_then(Value::as_i64) != Some(134_217_728) {
+                    state.remove_value_with_delta(&[&grid[..], &["content", "savage"]].concat())?;
+                }
+                if !matches!(
+                    new.get("type").and_then(Value::as_i64),
+                    Some(8 | 4096 | 2_097_152 | 33_554_432)
+                ) {
+                    state.remove_value_with_delta(&[&grid[..], &["content", "shop"]].concat())?;
+                }
+            } else {
+                state.remove_value_with_delta(&base)?;
+                state.remove_value_with_delta(&grid)?;
+            }
+        }
+    }
+    for path in [
+        ["rlv2", "run", "gridBandits", key],
+        ["rlv2", "run", "scrapShops", key],
+        ["rlv2", "run", "scrapSoldAtShop", key],
+        ["rlv2", "portal", "pinnedScenes", key],
+    ] {
+        crate::ext::ext_remove(state, &path)?;
+    }
+    crate::ext::ext_remove(state, effects::FATE_PRIVATE_PATH)?;
+    Ok(())
+}
+
+fn attach(node: &mut Value, id: &str) {
+    if !node["attach"].is_array() {
+        node["attach"] = json!([]);
+    }
+    let tags = node["attach"].as_array_mut().expect("initialized attach");
+    if !tags.iter().any(|tag| tag.as_str() == Some(id)) {
+        tags.push(json!(id));
+    }
+}
+
+fn fate(state: &mut PlayerState) -> Option<FifthFloorFate> {
+    serde_json::from_value(crate::ext::ext_get(state, effects::FATE_PRIVATE_PATH)?).ok()
+}
+
+pub(super) fn fifth_floor_scene(
+    state: &mut PlayerState,
+    zone: i64,
+    node: &str,
+) -> Option<&'static str> {
+    if zone != 1004 {
+        return None;
+    }
+    Some(fate(state)?.scene(node)?.id())
+}
+
+pub(super) fn mark_fate(
+    state: &mut PlayerState,
+    current: &mut Value,
+) -> Result<Option<Value>, RuleError> {
+    let Some(fate) = fate(state) else {
+        return Ok(None);
+    };
+    let Some((id, buoy)) = fate.marker(false, true) else {
+        return Ok(None);
+    };
+    let node = current
+        .pointer_mut(&format!("/map/zones/1004/nodes/{id}"))
+        .ok_or_else(|| RuleError::internal("目标命运节点缺失"))?;
+    attach(node, buoy);
+    Ok(Some(
+        json!({"path":"rlv2NodeChange","payload":{"nodeList":[id]}}),
+    ))
+}
+
+pub(super) fn active_weather(current: &Value, zone: i64) -> Weather {
+    if (1000..=1005).contains(&zone) {
+        current
+            .pointer("/module/weather")
+            .cloned()
+            .and_then(|value| serde_json::from_value(value).ok())
+            .unwrap_or_default()
+    } else {
+        Weather::default()
+    }
+}
+
+pub(super) fn weather_move<'a>(
+    pkg: &Package,
+    current: &mut Value,
+    player: &mut Value,
+    weather: &mut Weather,
+    route: impl IntoIterator<Item = &'a str>,
+) -> Result<(), RuleError> {
+    let ignores = ["rogue_6_band_16", "rogue_6_band_25"]
+        .iter()
+        .any(|id| has_relic(current, id));
+    let impact = weather.advance_route(route, ignores);
+    impact.apply_to_property(&mut player["property"]);
+    scrap::appreciate_natural(pkg, current, impact.natural_scrap_value_gain)?;
+    current["module"]["weather"] = json!(weather);
+    Ok(())
+}
+
+pub(super) fn clear_weather(
+    state: &mut PlayerState,
+    pkg: &Package,
+    zone: i64,
+    node: &str,
+    now: i64,
+) -> Result<Vec<Value>, RuleError> {
+    let Some(mut current) = state.get(&["rlv2", "current"]) else {
+        return Ok(Vec::new());
+    };
+    let mut weather = active_weather(&current, zone);
+    let Some(clear) = weather.clear_on_source_destroyed(node) else {
+        return Ok(Vec::new());
+    };
+    let detail = pkg
+        .record(RLV2_TABLE, RLV2_DETAILS, THEME)
+        .ok_or_else(|| RuleError::internal("黑流树海主题缺失"))?;
+    let buffs = relics(&current)
+        .flat_map(|id| relic_buffs(pkg, THEME, id).unwrap_or_default())
+        .filter(|buff| buff.key == "immediate_reward_on_weather_clear")
+        .collect::<Vec<_>>();
+    for buff in buffs {
+        let count = (buff.num("count").unwrap_or(1.) as i64).clamp(0, 8);
+        match buff.text("id").as_deref() {
+            Some("rogue_6_ap") => {
+                let ap = current
+                    .pointer("/module/gridZone/stepRemain")
+                    .and_then(Value::as_i64)
+                    .unwrap_or_default();
+                current["module"]["gridZone"]["stepRemain"] = json!(ap.saturating_add(count));
+            }
+            Some("pool_treasure") => {
+                let pool = item_pool(&detail, THEME, "relic");
+                for id in pick_n(
+                    seed(now, THEME, &format!("clear-weather|{zone}|{node}")),
+                    &pool,
+                    count as usize,
+                ) {
+                    add_inventory_relic(&mut current, &id, now);
+                }
+            }
+            _ => {}
+        }
+    }
+    current["module"]["weather"] = json!(weather);
+    state.set_value(&["rlv2", "current", "module"], current["module"].take())?;
+    state.set_value(
+        &["rlv2", "current", "inventory"],
+        current["inventory"].take(),
+    )?;
+    run_counter_add(state, &["weatherCleared"], 1);
+    Ok(vec![clear.push_message()])
+}
