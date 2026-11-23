@@ -201,8 +201,10 @@ pub(super) fn apply(context: &Context<'_>, state: &mut PlayerState, record: &Rec
                     .get("stageId")
                     .and_then(serde_json::Value::as_str)
                     .unwrap_or_default();
-                dtnext_rules::rlv2::start_queued_battle(state, package, record.ts, stage_id)
-                    .map(|_| ())
+                dtnext_rules::rlv2::start_queued_battle(
+                    state, package, record.ts, stage_id, &payload["squad"],
+                )
+                .map(|_| ())
             } else {
                 dtnext_rules::rlv2::move_and_battle_start(state, package, record.ts, &to)
                     .map(|_| ())

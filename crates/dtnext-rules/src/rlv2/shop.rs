@@ -5,6 +5,47 @@ use super::*;
 pub(super) const RL06_SCRAP_SHOP: i64 = 2_097_152;
 const RL06_REFRESH_LIMIT: i64 = 4;
 const RL06_REFRESH_STEP: i64 = 4;
+const EMPLOY_LIMIT: i64 = 3;
+
+pub(super) fn build_employ_shop(
+    state: &mut PlayerState,
+    pkg: &Package,
+    detail: &Record<'_>,
+    current: &Value,
+    zone: i64,
+    now: i64,
+    event: i64,
+    previous: Option<Value>,
+) -> Value {
+    let mut shop = previous.unwrap_or_else(|| {
+        json!({
+        "id": format!("zone_{zone}_shop"),
+        "bank": {"open": false, "canPut": false, "canWithdraw": false, "withdraw": 0, "cost": 0},
+        "canBattle": false, "hasBoss": false, "recycleCount": 0,
+        "refreshMethod": "direct", "showRefresh": true, "refreshCnt": RL06_REFRESH_LIMIT,
+        "refreshCost": super::mercenary::refresh_cost(pkg, current, RL06_REFRESH_STEP),
+        "hasBuyLimit": true, "buyLimit": EMPLOY_LIMIT,
+        })
+    });
+    // 每次进店换名单；同一地图节点的限购与付费刷新余额保持不变。
+    shop["goods"] = json!(employ_goods(state, pkg, detail, current, now, event, 0));
+    shop
+}
+
+fn employ_goods(
+    state: &mut PlayerState,
+    pkg: &Package,
+    detail: &Record<'_>,
+    current: &Value,
+    now: i64,
+    event: i64,
+    generation: i64,
+) -> Vec<Value> {
+    let gold = shop_gold_id(detail, "rogue_6");
+    let unlocked = state.get(&["rlv2", "outer", "rogue_6", "buff", "unlocked"]);
+    let discounted = buff_unlocked(unlocked.as_ref(), "rogue_6_outbuff_60");
+    super::mercenary::goods(pkg, detail, current, &gold, now, event, generation, discounted)
+}
 
 /// BATTLE_SHOP 事件内容（ShopContent 投影）。
 ///
@@ -600,6 +641,55 @@ fn buy_shop_good(
     Ok(true)
 }
 
+fn hire_shop_good(
+    state: &mut PlayerState,
+    pkg: &Package,
+    detail: &Record<'_>,
+    player: &mut Value,
+    current: &mut Value,
+    shop: &mut Value,
+    select: &str,
+) -> Result<bool, RuleError> {
+    let remaining = shop["buyLimit"].as_i64().unwrap_or(0);
+    if remaining <= 0 {
+        return Ok(false);
+    }
+    let Some(goods) = shop["goods"].as_array_mut() else {
+        return Ok(false);
+    };
+    let Some(position) = good_position(goods, select) else {
+        return Ok(false);
+    };
+    let good = &mut goods[position];
+    let Some(id) = good["itemId"].as_str() else {
+        return Ok(false);
+    };
+    let Some(cost) = good["priceCount"].as_i64().filter(|cost| *cost >= 0) else {
+        return Ok(false);
+    };
+    let gold = shop_gold_id(detail, "rogue_6");
+    if good["count"].as_i64() != Some(1)
+        || good["priceId"].as_str() != Some(&gold)
+        || super::mercenary::in_troop(current, id, false)
+    {
+        return Ok(false);
+    }
+    let Some(chars) = current.pointer("/troop/chars").and_then(Value::as_object) else {
+        return Err(RuleError::internal("对局编队缺失"));
+    };
+    let inst = super::recruit::next_troop_inst(state, chars)?;
+    let Some(character) = super::mercenary::character(pkg, id, inst) else {
+        return Err(RuleError::internal("佣兵养成数据缺失"));
+    };
+    if !pay_shop_price(player, current, detail, "rogue_6", &gold, cost) {
+        return Ok(false);
+    }
+    current["troop"]["chars"][inst.to_string()] = character;
+    good["count"] = json!(0);
+    shop["buyLimit"] = json!(remaining - 1);
+    Ok(true)
+}
+
 /// 回收店里的一次报价：移除对应 recycleGoods 条目、金币入账、recycleCount--。
 fn recycle_shop_good(
     theme: &str,
@@ -803,6 +893,9 @@ fn apply_shop_action(
     let Some(mut shop) = shop_content(&pending[shop_position]) else {
         return Err(RuleError::bad_request("商店事件内容缺失"));
     };
+    let employ = theme == "rogue_6"
+        && cursor_node(&current)
+            .is_some_and(|(_, node)| node["type"].as_i64() == Some(super::mercenary::NODE));
 
     let inventory_before = current.get("inventory").cloned();
     let module_before = current.get("module").cloned();
@@ -812,23 +905,28 @@ fn apply_shop_action(
     let mut ticket_indexes = Vec::new();
     let mut pushes = Vec::new();
     for select in buy {
-        if buy_shop_good(
-            state,
-            pkg,
-            &theme,
-            &detail,
-            now,
-            &mut player,
-            &mut current,
-            &mut shop,
-            select,
-            &mut ticket_indexes,
-            &mut pushes,
-        )? {
+        let purchased = if employ {
+            hire_shop_good(state, pkg, &detail, &mut player, &mut current, &mut shop, select)?
+        } else {
+            buy_shop_good(
+                state,
+                pkg,
+                &theme,
+                &detail,
+                now,
+                &mut player,
+                &mut current,
+                &mut shop,
+                select,
+                &mut ticket_indexes,
+                &mut pushes,
+            )?
+        };
+        if purchased {
             bought += 1;
         }
     }
-    for recycle_index in recycle {
+    for recycle_index in recycle.iter().filter(|_| !employ) {
         let recycled = if theme == "rogue_6" {
             recycle_rl06_scrap(
                 state,
@@ -851,7 +949,7 @@ fn apply_shop_action(
     if bought == 0 && sold == 0 && !leave {
         return Ok((false, Vec::new()));
     }
-    if theme == "rogue_6" {
+    if theme == "rogue_6" && !employ {
         sync_rl06_scrap_recycle(&mut shop, &current, &detail);
     }
 
@@ -951,6 +1049,12 @@ fn apply_shop_action(
     }
 
     state.set_value(&["rlv2", "current", "player"], player)?;
+    if employ && bought > 0 {
+        state.set_value(
+            &["rlv2", "current", "troop", "chars"],
+            current["troop"]["chars"].take(),
+        )?;
+    }
     if current.get("inventory") != inventory_before.as_ref() {
         if let Some(inventory) = current.get("inventory").cloned() {
             state.set_value(&["rlv2", "current", "inventory"], inventory)?;
@@ -966,7 +1070,7 @@ fn apply_shop_action(
             state.set_value(&["rlv2", "current", "map"], map)?;
         }
     }
-    if bought > 0 {
+    if bought > 0 && !employ {
         run_counter_add(state, &["shopBuy"], bought);
     }
     if sold > 0 {
@@ -1041,6 +1145,16 @@ pub(super) fn refresh_rl06_shelf(
         .and_then(|(_, node)| node.get("type").and_then(Value::as_i64))
         .ok_or_else(|| RuleError::internal("当前商店节点缺失"))?;
     let generation = RL06_REFRESH_LIMIT - remaining + 1;
+    if node_type == super::mercenary::NODE {
+        shop["goods"] = json!(employ_goods(state, pkg, detail, current, now, seq, generation));
+        shop["refreshCnt"] = json!(remaining - 1);
+        shop["refreshCost"] = json!(super::mercenary::refresh_cost(
+            pkg,
+            current,
+            RL06_REFRESH_STEP * (generation + 1),
+        ));
+        return Ok(true);
+    }
     let mut rebuilt =
         rebuild_shop_for_event(state, now, "rogue_6", detail, current, seq, generation)
             .ok_or_else(|| RuleError::internal("无法刷新黑流树海商店"))?;
@@ -1064,6 +1178,18 @@ pub(super) fn refresh_rl06_shelf(
 
 /// `/rlv2/refreshShop`：r2 先扣骰子并生成 DICE（延迟换货），其余主题直接换货。
 pub fn refresh_shop(state: &mut PlayerState, pkg: &Package, now: i64) -> Result<bool, RuleError> {
+    if current_theme(state).as_deref() != Some("rogue_6") {
+        return apply_refresh_shop(state, pkg, now);
+    }
+    let mut candidate = state.fork();
+    let changed = apply_refresh_shop(&mut candidate, pkg, now)?;
+    if changed {
+        *state = candidate;
+    }
+    Ok(changed)
+}
+
+fn apply_refresh_shop(state: &mut PlayerState, pkg: &Package, now: i64) -> Result<bool, RuleError> {
     let Some(theme) = current_theme(state) else {
         return Err(RuleError::bad_request("当前没有进行中的集成战略对局"));
     };

@@ -22,6 +22,7 @@ pub(crate) mod development;
 mod dice;
 mod encounter;
 mod exploration;
+mod mercenary;
 mod portal;
 mod recruit;
 mod run;

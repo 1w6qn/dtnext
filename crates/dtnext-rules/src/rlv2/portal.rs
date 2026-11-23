@@ -94,8 +94,9 @@ pub fn grid_move_and_battle_start(
         let mut candidate = state.fork();
         if hunt {
             super::blackstream::start_hunt(&mut candidate, now, stage_id, Some(battle_id))?;
+            super::mercenary::record_squad(&mut candidate, squad)?;
         } else {
-            super::battle::start_queued_battle(&mut candidate, pkg, now, stage_id)?;
+            super::battle::start_queued_battle(&mut candidate, pkg, now, stage_id, squad)?;
             let mut battle = crate::ext::ext_get(&mut candidate, &["rlv2", "battle"])
                 .ok_or_else(|| RuleError::internal("待战斗事件缺少战斗状态"))?;
             battle["battleId"] = json!(battle_id);

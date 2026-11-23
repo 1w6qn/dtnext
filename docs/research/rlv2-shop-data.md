@@ -263,6 +263,15 @@ r3 刷新是否消耗其他资源：抓包未观测到扣 gold；`bank.cost=1` �
 
 ## 7. 当前仓库实现对照
 
+### RL06 应急助力
+
+依据：PRTS [黑流树海 r450683](../kb/index.md#玩法与活动)（2026-11-16）的「应急助力」「应急雇佣」；2.7.91 内容包的 `CHARACTER`、`PredefinedChars`、`rogue_6_outbuff_60` 与藏品效果；2.7.71/2.7.81 的 `ShopContent`、`RL06EmployShopConfirmBtnView`、`RoguelikeCharState`，以及 2.7.91 的网格开战编队结构。
+
+- `EMPLOY` 落点生成 `BATTLE_SHOP.content.battleShop`。每次进店抽取最多 8 名干员：2–3 名免费专属干员（先特派、后预备），其余基础价 4 锭。网格只公开商品 ID；结账按货架实例下标。不能回收零件、使用银行或发起商店战。
+- `hasBuyLimit=true`；`buyLimit` 初始为 3，每次成交递减。付费刷新最多 4 次，依次 4/8/12/16 锭，不受「脊髓」或两类行商的难度加价影响；「团结阵线分队」刷新免费。「舌」按内容配置生成折扣栏位，「同行者」半价。重访换名单但保留节点的剩余雇佣、刷新次数。
+- 干员以已进阶的 `MERCENARY` 直接入队，不消耗希望，不发招募券，也不计入行商购买委托。在队期间不能重复招募或派去「先行一步」。完成战斗时仅开战编队中的佣兵离队，下发删除 delta 与 `rlv2MercenaryLeave`。战斗编队快照、已离队实例 ID 下界和节点存档均只写入 `dnExt`，实时和 WAL 复用同一规则。
+- 缺少官服应急助力实包：折扣叠加与取整、佣兵的具体养成模板及重访计数尚未对拍。「似曾相识棋盒」的进层赠员不属于节点交易，本次未实现。
+
 ### 7.1 已有部分
 
 - `crates/dtnext-rules/src/rlv2.rs:1491-1600` `build_shop_content`：moveTo 落点生成 BATTLE_SHOP。

@@ -23,6 +23,21 @@ const PROFESSIONS: [(&str, &str); 8] = [
 
 /// 随机组优先用的三张券（参考实现：5star + quad_melee + quad_ranged 都在包里才用）。
 const RANDOM_TICKETS: [&str; 3] = ["5star", "quad_melee", "quad_ranged"];
+pub(super) const RETIRED_TROOP_INST: &[&str] = &["rlv2", "run", "retiredTroopInst"];
+
+pub(super) fn next_troop_inst(
+    state: &mut PlayerState,
+    chars: &Map<String, Value>,
+) -> Result<i64, RuleError> {
+    let retired = crate::ext::ext_get(state, RETIRED_TROOP_INST)
+        .and_then(|value| value.as_i64())
+        .unwrap_or(0);
+    chars.keys()
+        .filter_map(|key| key.parse::<i64>().ok())
+        .fold(retired, i64::max)
+        .checked_add(1)
+        .ok_or_else(|| RuleError::internal("对局干员实例编号已耗尽"))
+}
 
 fn ticket_pool(detail: &Record<'_>, theme: &str) -> Vec<String> {
     let Some(tickets) = detail.list("RecruitTickets") else {
@@ -454,7 +469,9 @@ pub fn get_ticket_assist_list(
         let Some(char_id) = source.get("charId").and_then(Value::as_str) else {
             continue;
         };
-        if crate::quest::char_profession(pkg, char_id).as_deref() != Some(profession) {
+        if super::mercenary::in_troop(&current, char_id, true)
+            || crate::quest::char_profession(pkg, char_id).as_deref() != Some(profession)
+        {
             continue;
         }
         let recruit = if let Some(recruit) = entry.get("recruit") {
@@ -623,7 +640,9 @@ pub fn recruit_assist_char(
     }) else {
         return Ok(RecruitOutcome::empty());
     };
-    if crate::quest::char_profession(pkg, assist_char_id).as_deref() != Some(profession) {
+    if super::mercenary::in_troop(&current, assist_char_id, true)
+        || crate::quest::char_profession(pkg, assist_char_id).as_deref() != Some(profession)
+    {
         return Ok(RecruitOutcome::empty());
     }
     let Some(mut result) = cached.get("recruit").cloned() else {
@@ -647,7 +666,7 @@ pub fn recruit_assist_char(
         .and_then(Value::as_object)
         .cloned()
         .unwrap_or_default();
-    let troop_index = troop_chars.len() as i64 + 1;
+    let troop_index = next_troop_inst(state, &troop_chars)?;
     let mut troop_char = result.clone();
     if let Some(object) = troop_char.as_object_mut() {
         for key in [
@@ -1141,6 +1160,9 @@ pub fn active_recruit_ticket(
             let Some(char_id) = source.get("charId").and_then(Value::as_str) else {
                 continue;
             };
+            if super::mercenary::in_troop(&current, char_id, true) {
+                continue;
+            }
             let Some(data) = pkg.record(CHARACTER_TABLE, CHARS_CONTAINER, char_id) else {
                 continue;
             };
@@ -1267,6 +1289,9 @@ pub fn recruit_char(
     else {
         return Ok(RecruitOutcome::empty());
     };
+    if result["charId"].as_str().is_some_and(|id| super::mercenary::in_troop(&current, id, true)) {
+        return Ok(RecruitOutcome::empty());
+    }
     // 官方 chars[].instId 就是请求的 optionId（候选序号）；防御性补齐。
     result["instId"] = json!(option_id);
     let mut player = current.get("player").cloned().unwrap_or_else(|| json!({}));
@@ -1285,7 +1310,7 @@ pub fn recruit_char(
         .and_then(Value::as_object)
         .cloned()
         .unwrap_or_default();
-    let troop_no = troop_chars.len() as i64 + 1;
+    let troop_no = next_troop_inst(state, &troop_chars)?;
     let mut troop_char = result.clone();
     if let Some(object) = troop_char.as_object_mut() {
         for key in ["isUpgrade", "isCure", "population", "troopInstId"] {
