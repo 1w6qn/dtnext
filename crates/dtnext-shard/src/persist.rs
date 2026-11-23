@@ -1462,3 +1462,11 @@ pub const BUILDING_ELAPSED_FAVOR_BUBBLES: u8 = 40;
 pub const OP_SETTLE_RECYCLE_ROOM: u16 = 282;
 /// /building/boostRecycleRoom（payload: {roomSlotId,costItemList}）。
 pub const OP_BOOST_RECYCLE_ROOM: u16 = 283;
+/// /rlv2/getTicketAssistList；冻结已筛选的助战资料，恢复时不重读跨玩家资料。
+pub const OP_RLV2_GET_TICKET_ASSIST_LIST: u16 = 284;
+/// /rlv2/recruitAssistChar；结果从招募券上已冻结的助战列表读取。
+pub const OP_RLV2_RECRUIT_ASSIST_CHAR: u16 = 285;
+/// /rlv2/stashRecruitTicket（payload {index}）。
+pub const OP_RLV2_STASH_RECRUIT_TICKET: u16 = 286;
+/// /rlv2/useStashedTicket（payload {id}；record.ts 决定重建候选）。
+pub const OP_RLV2_USE_STASHED_TICKET: u16 = 287;

@@ -39,6 +39,23 @@ pub enum Rlv2Command {
     },
     /// /rlv2/closeRecruitTicket（WAL op=228；payload {id}）。
     CloseRecruitTicket { id: String },
+    /// /rlv2/getTicketAssistList（WAL op=284；payload 含已筛选的社交候选快照）。
+    GetTicketAssistList {
+        ticket_index: String,
+        profession: String,
+        assist_list: Vec<serde_json::Value>,
+    },
+    /// /rlv2/recruitAssistChar（WAL op=285；实际助战资料从票中已记录的列表读取）。
+    RecruitAssistChar {
+        ticket_index: String,
+        profession: String,
+        assist_uid: String,
+        assist_char_id: String,
+    },
+    /// /rlv2/stashRecruitTicket（WAL op=286；payload {index}）。
+    StashRecruitTicket { index: String },
+    /// /rlv2/useStashedTicket（WAL op=287；payload {id}）。
+    UseStashedTicket { id: String },
     /// /rlv2/diceChoice（WAL op=229；payload {choice}）。
     DiceChoice { choice: String },
     /// /rlv2/gameSettle（阶段 2；WAL op=230，payload 空）。

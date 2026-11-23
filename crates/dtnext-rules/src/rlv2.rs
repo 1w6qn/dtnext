@@ -46,7 +46,8 @@ use choice::{
 };
 pub use recruit::{
     RecruitOutcome, active_recruit_ticket, choose_initial_recruit_set, close_recruit_ticket,
-    recruit_char,
+    get_ticket_assist_list, recruit_assist_char, recruit_char, stash_recruit_ticket,
+    use_stashed_ticket,
 };
 pub use run::{
     choose_initial_explore_tool, choose_initial_relic, create_game, give_up_game, set_pinned,

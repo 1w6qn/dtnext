@@ -48,6 +48,34 @@ pub(super) fn dispatch(
             option_id,
         } => worker.rlv2_recruit_char(uid, now, &ticket_index, &option_id),
         Rlv2Command::CloseRecruitTicket { id } => worker.rlv2_close_recruit_ticket(uid, now, &id),
+        Rlv2Command::GetTicketAssistList {
+            ticket_index,
+            profession,
+            assist_list,
+        } => worker.rlv2_get_ticket_assist_list(
+            uid,
+            now,
+            &ticket_index,
+            &profession,
+            &assist_list,
+        ),
+        Rlv2Command::RecruitAssistChar {
+            ticket_index,
+            profession,
+            assist_uid,
+            assist_char_id,
+        } => worker.rlv2_recruit_assist_char(
+            uid,
+            now,
+            &ticket_index,
+            &profession,
+            &assist_uid,
+            &assist_char_id,
+        ),
+        Rlv2Command::StashRecruitTicket { index } => {
+            worker.rlv2_stash_recruit_ticket(uid, now, &index)
+        }
+        Rlv2Command::UseStashedTicket { id } => worker.rlv2_use_stashed_ticket(uid, now, &id),
         Rlv2Command::DiceChoice { choice } => worker.rlv2_dice_choice(uid, now, &choice),
         Rlv2Command::GameSettle => worker.rlv2_game_settle(uid, now),
         Rlv2Command::ShopAction {

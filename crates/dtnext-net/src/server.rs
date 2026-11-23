@@ -248,6 +248,10 @@ async fn handle_inner(
             | Handler::Rlv2ActiveRecruitTicket
             | Handler::Rlv2RecruitChar
             | Handler::Rlv2CloseRecruitTicket
+            | Handler::Rlv2GetTicketAssistList
+            | Handler::Rlv2RecruitAssistChar
+            | Handler::Rlv2StashRecruitTicket
+            | Handler::Rlv2UseStashedTicket
             | Handler::Rlv2DiceChoice
             | Handler::Rlv2GameSettle
             | Handler::Rlv2ShopAction

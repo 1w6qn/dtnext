@@ -552,6 +552,8 @@ pub enum Handler {
     Rlv2FinishEvent,
     /// `rlv2-game-settle`
     Rlv2GameSettle,
+    /// `rlv2-get-ticket-assist-list`
+    Rlv2GetTicketAssistList,
     /// `rlv2-give-up-game`
     Rlv2GiveUpGame,
     /// `rlv2-leave-shop`
@@ -562,6 +564,8 @@ pub enum Handler {
     Rlv2MoveTo,
     /// `rlv2-read-ending-change`
     Rlv2ReadEndingChange,
+    /// `rlv2-recruit-assist-char`
+    Rlv2RecruitAssistChar,
     /// `rlv2-recruit-char`
     Rlv2RecruitChar,
     /// `rlv2-refresh-shop`
@@ -576,6 +580,10 @@ pub enum Handler {
     Rlv2ShopAction,
     /// `rlv2-shop-battle-start`
     Rlv2ShopBattleStart,
+    /// `rlv2-stash-recruit-ticket`
+    Rlv2StashRecruitTicket,
+    /// `rlv2-use-stashed-ticket`
+    Rlv2UseStashedTicket,
     /// `rune-battle-finish`
     RuneBattleFinish,
     /// `rune-battle-start`
@@ -800,7 +808,7 @@ pub struct Endpoint {
     pub client_types: bool,
 }
 
-pub const ENDPOINT_COUNT: usize = 372;
+pub const ENDPOINT_COUNT: usize = 376;
 
 pub static ENDPOINTS: &[Endpoint] = &[
     Endpoint { service: "/account/login", path: "/account/login", method: Method::Post, request: Some("LoginRequest"), response: "LoginResponse", envelope: EnvelopeKind::Plain, priority: 0, status: 200, implemented: true, source: "client-observed", handler: Some(Handler::Login), auth: false, client_surface: true, client_types: true },
@@ -1063,11 +1071,13 @@ pub static ENDPOINTS: &[Endpoint] = &[
     Endpoint { service: "/rlv2/finishBattleReward", path: "/rlv2/finishBattleReward", method: Method::Post, request: Some("RoguelikeFinishRewardRequest"), response: "RoguelikeFinishRewardResponse", envelope: EnvelopeKind::Delta, priority: 1, status: 200, implemented: true, source: "client-observed", handler: Some(Handler::Rlv2FinishBattleReward), auth: true, client_surface: true, client_types: false },
     Endpoint { service: "/rlv2/finishEvent", path: "/rlv2/finishEvent", method: Method::Post, request: Some("RoguelikeFinishEventRequest"), response: "RoguelikeFinishEventResponse", envelope: EnvelopeKind::Delta, priority: 1, status: 200, implemented: true, source: "client-observed", handler: Some(Handler::Rlv2FinishEvent), auth: true, client_surface: true, client_types: false },
     Endpoint { service: "/rlv2/gameSettle", path: "/rlv2/gameSettle", method: Method::Post, request: Some("RoguelikeTopicGameSettleRequest"), response: "RoguelikeTopicGameSettleResponse", envelope: EnvelopeKind::Delta, priority: 1, status: 200, implemented: true, source: "client-observed", handler: Some(Handler::Rlv2GameSettle), auth: true, client_surface: false, client_types: false },
+    Endpoint { service: "/rlv2/getTicketAssistList", path: "/rlv2/getTicketAssistList", method: Method::Post, request: Some("RoguelikeGetTicketAssistListRequest"), response: "RoguelikeGetTicketAssistListResponse", envelope: EnvelopeKind::Delta, priority: 1, status: 200, implemented: true, source: "client-observed", handler: Some(Handler::Rlv2GetTicketAssistList), auth: true, client_surface: true, client_types: false },
     Endpoint { service: "/rlv2/giveUpGame", path: "/rlv2/giveUpGame", method: Method::Post, request: Some("RoguelikeTopicGiveUpGameRequest"), response: "RoguelikeTopicGiveUpGameResponse", envelope: EnvelopeKind::Delta, priority: 1, status: 200, implemented: true, source: "client-observed", handler: Some(Handler::Rlv2GiveUpGame), auth: true, client_surface: false, client_types: false },
     Endpoint { service: "/rlv2/leaveShop", path: "/rlv2/leaveShop", method: Method::Post, request: None, response: "RoguelikeShopLeaveResponse", envelope: EnvelopeKind::Delta, priority: 1, status: 200, implemented: true, source: "client-observed", handler: Some(Handler::Rlv2LeaveShop), auth: true, client_surface: false, client_types: false },
     Endpoint { service: "/rlv2/moveAndBattleStart", path: "/rlv2/moveAndBattleStart", method: Method::Post, request: Some("RoguelikeStartBattleRequest"), response: "RoguelikeStartBattleResponse", envelope: EnvelopeKind::Delta, priority: 1, status: 200, implemented: true, source: "client-observed", handler: Some(Handler::Rlv2MoveAndBattleStart), auth: true, client_surface: true, client_types: false },
     Endpoint { service: "/rlv2/moveTo", path: "/rlv2/moveTo", method: Method::Post, request: Some("RoguelikeMoveToRequest"), response: "RoguelikeMoveToResponse", envelope: EnvelopeKind::Delta, priority: 1, status: 200, implemented: true, source: "client-observed", handler: Some(Handler::Rlv2MoveTo), auth: true, client_surface: true, client_types: false },
     Endpoint { service: "/rlv2/readEndingChange", path: "/rlv2/readEndingChange", method: Method::Post, request: Some("RoguelikeReadEndingChangeRequest"), response: "RoguelikeReadEndingChangeResponse", envelope: EnvelopeKind::Delta, priority: 1, status: 200, implemented: true, source: "client-observed", handler: Some(Handler::Rlv2ReadEndingChange), auth: true, client_surface: false, client_types: false },
+    Endpoint { service: "/rlv2/recruitAssistChar", path: "/rlv2/recruitAssistChar", method: Method::Post, request: Some("RoguelikeRecruitAssistCharRequest"), response: "RoguelikeRecruitAssistCharResponse", envelope: EnvelopeKind::Delta, priority: 1, status: 200, implemented: true, source: "client-observed", handler: Some(Handler::Rlv2RecruitAssistChar), auth: true, client_surface: true, client_types: false },
     Endpoint { service: "/rlv2/recruitChar", path: "/rlv2/recruitChar", method: Method::Post, request: Some("RoguelikeRecruitCharRequest"), response: "RoguelikeRecruitCharResponse", envelope: EnvelopeKind::Delta, priority: 1, status: 200, implemented: true, source: "client-observed", handler: Some(Handler::Rlv2RecruitChar), auth: true, client_surface: true, client_types: false },
     Endpoint { service: "/rlv2/refreshShop", path: "/rlv2/refreshShop", method: Method::Post, request: None, response: "RoguelikeShopRefreshResponse", envelope: EnvelopeKind::Delta, priority: 1, status: 200, implemented: true, source: "client-observed", handler: Some(Handler::Rlv2RefreshShop), auth: true, client_surface: false, client_types: false },
     Endpoint { service: "/rlv2/rerollNode", path: "/rlv2/rerollNode", method: Method::Post, request: Some("RoguelikeRollNodeRequest"), response: "RoguelikeRollNodeResponse", envelope: EnvelopeKind::Delta, priority: 1, status: 200, implemented: true, source: "client-observed", handler: Some(Handler::Rlv2RerollNode), auth: true, client_surface: false, client_types: false },
@@ -1075,6 +1085,8 @@ pub static ENDPOINTS: &[Endpoint] = &[
     Endpoint { service: "/rlv2/setPinned", path: "/rlv2/setPinned", method: Method::Post, request: Some("RoguelikePinTopicRequest"), response: "RoguelikePinTopicResponse", envelope: EnvelopeKind::Delta, priority: 1, status: 200, implemented: true, source: "client-observed", handler: Some(Handler::Rlv2SetPinned), auth: true, client_surface: false, client_types: false },
     Endpoint { service: "/rlv2/shopAction", path: "/rlv2/shopAction", method: Method::Post, request: Some("RoguelikeShopActionRequest"), response: "RoguelikeShopActionResponse", envelope: EnvelopeKind::Delta, priority: 1, status: 200, implemented: true, source: "client-observed", handler: Some(Handler::Rlv2ShopAction), auth: true, client_surface: false, client_types: false },
     Endpoint { service: "/rlv2/shopBattleStart", path: "/rlv2/shopBattleStart", method: Method::Post, request: Some("RoguelikeShopBattleRequest"), response: "RoguelikeShopBattleResponse", envelope: EnvelopeKind::Delta, priority: 1, status: 200, implemented: true, source: "client-observed", handler: Some(Handler::Rlv2ShopBattleStart), auth: true, client_surface: false, client_types: false },
+    Endpoint { service: "/rlv2/stashRecruitTicket", path: "/rlv2/stashRecruitTicket", method: Method::Post, request: Some("RoguelikeStashTicketRequest"), response: "RoguelikeStashTicketResponse", envelope: EnvelopeKind::Delta, priority: 1, status: 200, implemented: true, source: "client-observed", handler: Some(Handler::Rlv2StashRecruitTicket), auth: true, client_surface: true, client_types: false },
+    Endpoint { service: "/rlv2/useStashedTicket", path: "/rlv2/useStashedTicket", method: Method::Post, request: Some("RoguelikeStashedTicketUseRequest"), response: "RoguelikeStashedTicketUseResponse", envelope: EnvelopeKind::Delta, priority: 1, status: 200, implemented: true, source: "client-observed", handler: Some(Handler::Rlv2UseStashedTicket), auth: true, client_surface: true, client_types: false },
     Endpoint { service: "/rune/battleFinish", path: "/rune/battleFinish", method: Method::Post, request: Some("RuneFinishBattleRequest"), response: "RuneFinishBattleResponse", envelope: EnvelopeKind::Delta, priority: 1, status: 200, implemented: true, source: "client-decompiled", handler: Some(Handler::RuneBattleFinish), auth: true, client_surface: true, client_types: true },
     Endpoint { service: "/rune/battleStart", path: "/rune/battleStart", method: Method::Post, request: Some("RuneStartBattleRequest"), response: "RuneStartBattleResponse", envelope: EnvelopeKind::Delta, priority: 1, status: 200, implemented: true, source: "client-decompiled", handler: Some(Handler::RuneBattleStart), auth: true, client_surface: true, client_types: true },
     Endpoint { service: "/setting/perf/setLowPower", path: "/setting/perf/setLowPower", method: Method::Post, request: Some("SetLowPowerRequest"), response: "SetLowPowerResponse", envelope: EnvelopeKind::Delta, priority: 1, status: 200, implemented: true, source: "client-observed", handler: Some(Handler::SetLowPower), auth: true, client_surface: true, client_types: false },
@@ -1468,14 +1480,14 @@ pub mod surface {
         ServiceCode { code: "ROGUELIKE_FINISH_REWARD", path: "/rlv2/finishBattleReward", kind: MatchKind::Exact, refs: 4, implemented: true },
         ServiceCode { code: "ROGUELIKE_FINISH_EVENT", path: "/rlv2/finishEvent", kind: MatchKind::Exact, refs: 0, implemented: true },
         ServiceCode { code: "ROGUELIKE_EXPEDITION_RETURN_CHOICE", path: "/rlv2/game/confirmExpeditonReturn", kind: MatchKind::Exact, refs: 0, implemented: false },
-        ServiceCode { code: "ROGUELIKE_GET_TICKET_ASSIST_LIST", path: "/rlv2/getTicketAssistList", kind: MatchKind::Exact, refs: 0, implemented: false },
+        ServiceCode { code: "ROGUELIKE_GET_TICKET_ASSIST_LIST", path: "/rlv2/getTicketAssistList", kind: MatchKind::Exact, refs: 0, implemented: true },
         ServiceCode { code: "ROGUELIKE_BATTLE_START", path: "/rlv2/moveAndBattleStart", kind: MatchKind::Exact, refs: 1, implemented: true },
         ServiceCode { code: "ROGUELIKE_MOVE_TO", path: "/rlv2/moveTo", kind: MatchKind::Segment, refs: 0, implemented: true },
         ServiceCode { code: "ROGUELIKE_READ_MISSION_TIP", path: "/rlv2/nodeMission/closeTip", kind: MatchKind::Segment, refs: 0, implemented: false },
         ServiceCode { code: "ROGUELIKE_CONFIRM_NODE_MISSION", path: "/rlv2/nodeMission/confirm", kind: MatchKind::Segment, refs: 0, implemented: false },
         ServiceCode { code: "ROGUELIKE_GIVE_UP_NODE_MISSION", path: "/rlv2/nodeMission/giveUp", kind: MatchKind::Segment, refs: 0, implemented: false },
         ServiceCode { code: "ROGUELIKE_ENDING_CHANGE_READ", path: "/rlv2/readEndingChange", kind: MatchKind::Exact, refs: 0, implemented: true },
-        ServiceCode { code: "ROGUELIKE_RECRUIT_ASSIST_CHAR", path: "/rlv2/recruitAssistChar", kind: MatchKind::Exact, refs: 0, implemented: false },
+        ServiceCode { code: "ROGUELIKE_RECRUIT_ASSIST_CHAR", path: "/rlv2/recruitAssistChar", kind: MatchKind::Exact, refs: 0, implemented: true },
         ServiceCode { code: "ROGUELIKE_RECRUIT_CHAR", path: "/rlv2/recruitChar", kind: MatchKind::Exact, refs: 0, implemented: true },
         ServiceCode { code: "ROGUELIKE_SHOP_REFRESH", path: "/rlv2/refreshShop", kind: MatchKind::Exact, refs: 0, implemented: true },
         ServiceCode { code: "ROGUELIKE_ROLL_NODE", path: "/rlv2/rerollNode", kind: MatchKind::Exact, refs: 0, implemented: true },
@@ -1485,9 +1497,9 @@ pub mod surface {
         ServiceCode { code: "ROGUELIKE_SHOP_ACTION", path: "/rlv2/shopAction", kind: MatchKind::Segment, refs: 0, implemented: true },
         ServiceCode { code: "ROGUELIKE_SHOP_BATTLE_START", path: "/rlv2/shopBattleStart", kind: MatchKind::Exact, refs: 0, implemented: true },
         ServiceCode { code: "ROGUELIKE_SPECIAL_ZONE_LEAVE", path: "/rlv2/specialZone/leave", kind: MatchKind::Exact, refs: 0, implemented: false },
-        ServiceCode { code: "ROGUELIKE_STASH_TICKET", path: "/rlv2/stashRecruitTicket", kind: MatchKind::Exact, refs: 0, implemented: false },
+        ServiceCode { code: "ROGUELIKE_STASH_TICKET", path: "/rlv2/stashRecruitTicket", kind: MatchKind::Exact, refs: 0, implemented: true },
         ServiceCode { code: "ROGUELIKE_UPGRADE_NODE", path: "/rlv2/upgradeNode", kind: MatchKind::Exact, refs: 0, implemented: false },
-        ServiceCode { code: "ROGUELIKE_USE_STASHED_TICKET", path: "/rlv2/useStashedTicket", kind: MatchKind::Exact, refs: 0, implemented: false },
+        ServiceCode { code: "ROGUELIKE_USE_STASHED_TICKET", path: "/rlv2/useStashedTicket", kind: MatchKind::Exact, refs: 0, implemented: true },
         ServiceCode { code: "ROGUELIKE_SELECT_INITIAL_CHOICE", path: "/roguelike/chooseInitialScene", kind: MatchKind::Missing, refs: 0, implemented: false },
         ServiceCode { code: "ROGUELIKE_UPGRADE_CHAR", path: "/roguelike/upgradeChar", kind: MatchKind::Segment, refs: 0, implemented: false },
         ServiceCode { code: "RUNE_BATTLE_FINISH", path: "/rune/battleFinish", kind: MatchKind::Exact, refs: 0, implemented: true },
@@ -6585,6 +6597,25 @@ pub mod request {
         }
     }
 
+    /// /rlv2/getTicketAssistList 的请求体（RoguelikeGetTicketAssistListRequest；body mode optional-object）。
+    #[derive(Debug, Clone, Default, PartialEq)]
+    pub struct RoguelikeGetTicketAssistListRequest {
+        pub ticket_index: String,
+        pub profession: String,
+    }
+
+    impl RoguelikeGetTicketAssistListRequest {
+        pub const BODY_MODE: BodyMode = BodyMode::OptionalObject;
+
+        pub fn parse(bytes: &[u8]) -> Result<Self, BodyError> {
+            let body = Body::parse(bytes, Self::BODY_MODE)?;
+            Ok(Self {
+                ticket_index: body.required_string(&["ticketIndex"])?,
+                profession: body.required_string(&["profession"])?,
+            })
+        }
+    }
+
     /// /rlv2/giveUpGame 的请求体（RoguelikeTopicGiveUpGameRequest；body mode optional-object）。
     #[derive(Debug, Clone, Default, PartialEq)]
     pub struct RoguelikeTopicGiveUpGameRequest {
@@ -6648,6 +6679,29 @@ pub mod request {
         pub fn parse(bytes: &[u8]) -> Result<Self, BodyError> {
             let _body = Body::parse(bytes, Self::BODY_MODE)?;
             Ok(Self::default())
+        }
+    }
+
+    /// /rlv2/recruitAssistChar 的请求体（RoguelikeRecruitAssistCharRequest；body mode optional-object）。
+    #[derive(Debug, Clone, Default, PartialEq)]
+    pub struct RoguelikeRecruitAssistCharRequest {
+        pub ticket_index: String,
+        pub profession: String,
+        pub assist_uid: String,
+        pub assist_char_id: String,
+    }
+
+    impl RoguelikeRecruitAssistCharRequest {
+        pub const BODY_MODE: BodyMode = BodyMode::OptionalObject;
+
+        pub fn parse(bytes: &[u8]) -> Result<Self, BodyError> {
+            let body = Body::parse(bytes, Self::BODY_MODE)?;
+            Ok(Self {
+                ticket_index: body.required_string(&["ticketIndex"])?,
+                profession: body.required_string(&["profession"])?,
+                assist_uid: body.required_string(&["assistUid"])?,
+                assist_char_id: body.required_string(&["assistCharId"])?,
+            })
         }
     }
 
@@ -6753,6 +6807,40 @@ pub mod request {
         pub fn parse(bytes: &[u8]) -> Result<Self, BodyError> {
             let _body = Body::parse(bytes, Self::BODY_MODE)?;
             Ok(Self::default())
+        }
+    }
+
+    /// /rlv2/stashRecruitTicket 的请求体（RoguelikeStashTicketRequest；body mode optional-object）。
+    #[derive(Debug, Clone, Default, PartialEq)]
+    pub struct RoguelikeStashTicketRequest {
+        pub index: String,
+    }
+
+    impl RoguelikeStashTicketRequest {
+        pub const BODY_MODE: BodyMode = BodyMode::OptionalObject;
+
+        pub fn parse(bytes: &[u8]) -> Result<Self, BodyError> {
+            let body = Body::parse(bytes, Self::BODY_MODE)?;
+            Ok(Self {
+                index: body.required_string(&["index"])?,
+            })
+        }
+    }
+
+    /// /rlv2/useStashedTicket 的请求体（RoguelikeStashedTicketUseRequest；body mode optional-object）。
+    #[derive(Debug, Clone, Default, PartialEq)]
+    pub struct RoguelikeStashedTicketUseRequest {
+        pub id: String,
+    }
+
+    impl RoguelikeStashedTicketUseRequest {
+        pub const BODY_MODE: BodyMode = BodyMode::OptionalObject;
+
+        pub fn parse(bytes: &[u8]) -> Result<Self, BodyError> {
+            let body = Body::parse(bytes, Self::BODY_MODE)?;
+            Ok(Self {
+                id: body.required_string(&["id"])?,
+            })
         }
     }
 
@@ -10713,6 +10801,13 @@ pub mod response {
         ])
     }
 
+    /// /rlv2/getTicketAssistList 的响应体（成功状态 200）。
+    pub fn rlv2_get_ticket_assist_list_body(delta: &[u8]) -> Vec<u8> {
+        body(&[
+            ("playerDataDelta", Part::Delta(delta)),
+        ])
+    }
+
     /// /rlv2/giveUpGame 的响应体（成功状态 200）。
     pub fn rlv2_give_up_game_body(result: &[u8], delta: &[u8]) -> Vec<u8> {
         body(&[
@@ -10746,6 +10841,14 @@ pub mod response {
     /// /rlv2/readEndingChange 的响应体（成功状态 200）。
     pub fn rlv2_read_ending_change_body(delta: &[u8]) -> Vec<u8> {
         body(&[
+            ("playerDataDelta", Part::Delta(delta)),
+        ])
+    }
+
+    /// /rlv2/recruitAssistChar 的响应体（成功状态 200）。
+    pub fn rlv2_recruit_assist_char_body(chars: &[u8], delta: &[u8]) -> Vec<u8> {
+        body(&[
+            ("chars", Part::Json(chars)),
             ("playerDataDelta", Part::Delta(delta)),
         ])
     }
@@ -10796,6 +10899,20 @@ pub mod response {
 
     /// /rlv2/shopBattleStart 的响应体（成功状态 200）。
     pub fn rlv2_shop_battle_start_body(delta: &[u8]) -> Vec<u8> {
+        body(&[
+            ("playerDataDelta", Part::Delta(delta)),
+        ])
+    }
+
+    /// /rlv2/stashRecruitTicket 的响应体（成功状态 200）。
+    pub fn rlv2_stash_recruit_ticket_body(delta: &[u8]) -> Vec<u8> {
+        body(&[
+            ("playerDataDelta", Part::Delta(delta)),
+        ])
+    }
+
+    /// /rlv2/useStashedTicket 的响应体（成功状态 200）。
+    pub fn rlv2_use_stashed_ticket_body(delta: &[u8]) -> Vec<u8> {
         body(&[
             ("playerDataDelta", Part::Delta(delta)),
         ])
@@ -11361,5 +11478,5 @@ pub mod response {
     }
 
     /// 生成的响应体编码函数数量。
-    pub const RESPONSE_COUNT: usize = 321;
+    pub const RESPONSE_COUNT: usize = 325;
 }
