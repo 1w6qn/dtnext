@@ -582,6 +582,13 @@ pub fn move_to(
         })
         .min()
         .unwrap_or(0);
+    let is_portal_zone = current
+        .get("map")
+        .and_then(|map| map.get("zones"))
+        .and_then(|zones| zones.get(&zone_key))
+        .and_then(|zone| zone.get("id"))
+        .and_then(Value::as_str)
+        .is_some_and(|id| id.starts_with("zone_s_"));
     let node_index = nodes
         .iter()
         .find(|(_, node)| node_position_is(node, x, y))
@@ -596,19 +603,38 @@ pub fn move_to(
     let public_type = target.get("type").and_then(Value::as_i64).unwrap_or(0);
     let node_type = truth.as_ref().map(|(ty, _)| *ty).unwrap_or(public_type);
     let hidden_battle = target.get("visibility").and_then(Value::as_i64) == Some(HIDE_BATTLE);
-    if node_type & 0b111 != 0 || public_type & 0b111 != 0 || hidden_battle {
+    if node_type & 0b111 != 0 || public_type & 0b111 != 0 || (hidden_battle && !is_portal_zone) {
         return Err(RuleError::bad_request(
             "目标节点需要开战，请使用 /rlv2/moveAndBattleStart",
         ));
     }
-    // 同层邻接（position=null 是新层入口：只允许入口列）。
-    let key_edge = check_reachable(nodes, &from, x, y, entry_x)?;
+    let portal_entry = if is_portal_zone && from.is_null() && x > entry_x {
+        nodes
+            .iter()
+            .find(|(_, node)| node_position_is(node, entry_x, 0))
+            .map(|(index, node)| {
+                (
+                    index.clone(),
+                    node.get("pos").cloned().unwrap_or(Value::Null),
+                )
+            })
+    } else {
+        None
+    };
+    // portal 子图可从入口节点直接选后续列；官服 trace 同时记录自动经过的入口节点。
+    let reach_from = portal_entry
+        .as_ref()
+        .map(|(_, position)| position)
+        .unwrap_or(&from);
+    let key_edge = check_reachable(nodes, reach_from, x, y, entry_x)?;
     // 锁路扣费（rogue_3 的钥匙是抗干扰指数本身，官方 1703）。
     let key_spend = if key_edge {
         spend_route_key(pkg, &theme, &detail, &mut current)?
     } else {
         None
     };
+    let module_before_move = current.get("module").cloned();
+    super::portal::visit_sky(&mut current, zone, &node_index)?;
     // 落点事件（BATTLE_SHOP / SCENE）。银行档位从 outer[theme].bank.reward 读。
     let event_index = next_event_index(state)?;
     let reward_keys = state
@@ -637,16 +663,35 @@ pub fn move_to(
             "content": { "battleShop": shop },
         })
     } else {
-        let scene = build_scene_content(
-            &detail,
-            &theme,
-            node_type,
-            &current,
-            current.get("player").unwrap_or(&Value::Null),
-            now,
-            event_index,
-            pool_config.as_ref(),
-        )?;
+        let pinned_scene = crate::ext::ext_get(
+            state,
+            &[
+                "rlv2",
+                "portal",
+                "pinnedScenes",
+                &zone.to_string(),
+                &node_index,
+            ],
+        );
+        let scene = if let Some(scene_id) = pinned_scene.as_ref().and_then(Value::as_str) {
+            super::choice::pinned_scene_content(
+                &detail,
+                &current,
+                current.get("player").unwrap_or(&Value::Null),
+                scene_id,
+            )
+        } else {
+            build_scene_content(
+                &detail,
+                &theme,
+                node_type,
+                &current,
+                current.get("player").unwrap_or(&Value::Null),
+                now,
+                event_index,
+                pool_config.as_ref(),
+            )?
+        };
         json!({
             "index": format!("e_{event_index}"),
             "type": "SCENE",
@@ -662,6 +707,9 @@ pub fn move_to(
             .and_then(Value::as_array)
             .cloned()
             .unwrap_or_default();
+        if let Some((_, position)) = &portal_entry {
+            trace.push(json!({ "zone": zone, "position": position }));
+        }
         let to = json!({ "x": x, "y": y });
         trace.push(json!({ "zone": zone, "position": to }));
         player["state"] = json!("PENDING");
@@ -670,6 +718,18 @@ pub fn move_to(
         player["pending"] = json!([event]);
     }
     {
+        if let Some((entry_index, _)) = &portal_entry {
+            let entry_node = current
+                .get_mut("map")
+                .and_then(|map| map.get_mut("zones"))
+                .and_then(|zones| zones.get_mut(&zone_key))
+                .and_then(|zone| zone.get_mut("nodes"))
+                .and_then(|nodes| nodes.get_mut(entry_index))
+                .ok_or_else(|| RuleError::bad_request("传送区域入口节点不存在"))?;
+            if entry_node.get("fts").is_none() {
+                entry_node["fts"] = json!(now);
+            }
+        }
         let node = current
             .get_mut("map")
             .and_then(|map| map.get_mut("zones"))
@@ -720,6 +780,11 @@ pub fn move_to(
                     state.set_value(&["rlv2", "current", "inventory"], inventory)?;
                 }
             }
+        }
+    }
+    if current.get("module") != module_before_move.as_ref() {
+        if let Some(module) = current.get("module").cloned() {
+            state.set_value(&["rlv2", "current", "module"], module)?;
         }
     }
     Ok(())
@@ -974,6 +1039,12 @@ pub(super) fn recompute_fog(
     map: &mut Value,
     visible_columns: &[i64],
 ) -> Result<bool, RuleError> {
+    let is_portal_zone = map
+        .get("zones")
+        .and_then(|zones| zones.get(zone_key))
+        .and_then(|zone| zone.get("id"))
+        .and_then(Value::as_str)
+        .is_some_and(|id| id.starts_with("zone_s_"));
     let Some(truth) = truth_zone(state, zone_key) else {
         return Ok(false);
     };
@@ -1009,6 +1080,9 @@ pub(super) fn recompute_fog(
             if has_visibility {
                 node["visibility"] = json!(0);
             }
+            if is_portal_zone && real_ty == EV_EXPEDITION {
+                node["attach"] = json!(["node_effect_B_E5_a"]);
+            }
             if node.get("stage").is_none() && real_ty & 0b111 != 0 {
                 if let Some(stage) = truth_node
                     .and_then(|value| value.get("stage"))
@@ -1029,6 +1103,9 @@ pub(super) fn recompute_fog(
             }
             if let Some(object) = node.as_object_mut() {
                 object.remove("stage");
+                if is_portal_zone {
+                    object.remove("attach");
+                }
             }
         }
     }

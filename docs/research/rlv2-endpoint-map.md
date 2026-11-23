@@ -4,6 +4,7 @@
 - 范围：主题 roguelike_2..roguelike_6（rlv2）HTTP 端点全量、pending 事件全量、缺失端点的阻塞分级与串行实现建议
 - 证据等级：A＝抓包实测或源码可逐行核对；B＝参考实现/文档结论，与抓包不冲突；C＝按命名/枚举/客户端类推断，未实测
 - 并行提示：写作时 task-137（diceChoice 取证）、task-139（招募链实现）等切片在并行推进；本表「本仓状态」是写作时快照，后续提交可能改变（尤其 P0-1 招募族）。
+- **状态增补（2026-11-23）**：rogue_3/4/5/6 Portal 基础流程已实现；`specialZone/leave` 与四条 `/rlv2/gridZone/*` 进入契约、WAL 和重放。本文计数和结论先行均是 2026-11-13 的历史快照，不代表当前源码覆盖率。
 - 结论先行：客户端 2.7.71 共 63 条 rlv2 路由，线上 2.7.91 再拆出 2 条，合计 65 条；本仓写作时仅实现 12 条。**后续进展（第一百八十四/一百八十五/一百八十六切片）**：招募链 3 条与 `/rlv2/diceChoice`（LEAVE/REROLL）已实现（**16 条 implemented、49 条未实现，契约 326 endpoints/322 covered**），`gameSettle` 规则核心已交付但端点未接网；商店族（shopAction/buyGoods/leaveShop/refreshShop）仍未实现。Lead 的 e2e 探针实测：新局第二场战斗后的 wish 场景 `selectChoice` 会立刻压入 `[DICE, SCENE]`；diceChoice 落地后该卡点已通（LEAVE 消费 DICE、SCENE 保留），**下一卡点是商店族与 gameSettle 接线**。详见 §3。
 
 ## 0 计数对账
@@ -51,10 +52,10 @@
 | /rlv2/moveAndBattleStart | RoguelikeStartBattleRequest{to,stageId,squad}（客户端无 Response 类，用 DefaultStartBattleResponse；契约内部名 RoguelikeStartBattleResponse） | delta + 顶层 battleId | 56/56/1 | 已实现 | 移动并产生 BATTLE | 是 |
 | /rlv2/battleFinish | RoguelikeFinishBattleRequest{data,battleLog,battleData} | RoguelikeFinishBattleResponse（: CommonFinishBattleResponse） | 56/56/1 | 已实现（WEAK） | 普通胜利产生 BATTLE_REWARD；boss/失败产生 GAME_SETTLE | 是 |
 | /rlv2/finishBattleReward | 空体（契约内部名 RoguelikeFinishRewardRequest/Response；客户端无专类，死类 RoguelikeFinishNode* 无调用点） | delta | 51/51/1 | 已实现（WEAK） | 清 BATTLE_REWARD 回 WAIT_MOVE；2/51 样本清完转 DICE/PREDICT | 是（层末例外未实现） |
-| /rlv2/gridZone/moveTo | RoguelikeStepMoveToRequest{route[]} | RoguelikeStepMoveToResponse（delta） | 0/0/0 | 未实现 | RL06 主题的移动路径（替代 /rlv2/moveTo） | 条件（仅 rogue_6） |
-| /rlv2/gridZone/moveAndBattleStart | RoguelikeStepMoveToAndStartBattleRequest{route,stageId,squad} | RoguelikeStepMoveToAndStartBattleResponse（: DefaultStartBattleResponse）+ battleId | 0/0/0 | 未实现 | RL06 移动并产生 BATTLE | 条件（仅 rogue_6） |
-| /rlv2/gridZone/emptyStep | RoguelikeEmptyStepRequest（空体） | RoguelikeEmptyStepResponse（delta） | 0/0/0 | 未实现 | RL06 步数确认（stepRemain=0、needConfirmStepZero） | 条件（仅 rogue_6） |
-| /rlv2/gridZone/readStepZero | RoguelikeReadStepZeroRequest（空体） | RoguelikeReadStepZeroResponse（delta） | 0/0/0 | 未实现 | RL06 起点确认并产生追猎 BATTLE | 条件（仅 rogue_6） |
+| /rlv2/gridZone/moveTo | RoguelikeStepMoveToRequest{route[]} | RoguelikeStepMoveToResponse（delta） | 0/0/0 | 已实现（步行路径；载具规则待补） | RL06 主题的移动路径（替代 /rlv2/moveTo） | 条件（仅 rogue_6） |
+| /rlv2/gridZone/moveAndBattleStart | RoguelikeStepMoveToAndStartBattleRequest{route,stageId,squad} | RoguelikeStepMoveToAndStartBattleResponse（: DefaultStartBattleResponse）+ battleId | 0/0/0 | 已实现（WEAK） | RL06 移动并产生 BATTLE | 条件（仅 rogue_6） |
+| /rlv2/gridZone/emptyStep | RoguelikeEmptyStepRequest（空体） | RoguelikeEmptyStepResponse（delta） | 0/0/0 | 已实现（WEAK） | RL06 步数确认（stepRemain=0、needConfirmStepZero） | 条件（仅 rogue_6） |
+| /rlv2/gridZone/readStepZero | RoguelikeReadStepZeroRequest（空体） | RoguelikeReadStepZeroResponse（delta） | 0/0/0 | 已实现（WEAK） | RL06 起点确认 | 条件（仅 rogue_6） |
 
 ### 1.3 战斗奖励与商店（10 条）
 
@@ -85,7 +86,7 @@
 | /rlv2/rerollNode | RoguelikeRollNodeRequest{nodeIndex} | RoguelikeRollNodeResponse（delta） | 0/0/0 | 已实现（rogue_4，WEAK） | 节点重抽；内容包 rollNodeData + 构想成本 | 条件（地图带 refresh 时） |
 | /rlv2/upgradeNode | RoguelikeUpgradeNodeRequest{nodeType} | RoguelikeUpgradeNodeResponse（delta） | 0/0/0 | 未实现 | 节点升级（nodeUpgrade 主题） | 否（可选） |
 | /rlv2/confirmZoneReward | RoguelikeZoneRewardRequest{itemType} | RoguelikeZoneRewardResponse（delta） | 2/2/0 | 已实现 | 区域奖励展示通知消费（不发奖） | 条件（zoneReward 界面出现时） |
-| /rlv2/specialZone/leave | RoguelikeSpecialZoneLeaveRequest（空体） | delta | 0/0/0 | 未实现 | 离开特殊区 | 条件 |
+| /rlv2/specialZone/leave | RoguelikeSpecialZoneLeaveRequest（空体） | delta | 0/0/0 | 已实现（WEAK） | 离开 rogue_3/4/5/6 特殊区 | 条件 |
 
 ### 1.5 结算与元流程（10 条）
 

@@ -1,0 +1,240 @@
+use super::super::*;
+pub(in crate::rlv2) fn destination(theme: &str, choice: &str) -> Option<String> {
+    if theme != "rogue_4" {
+        return None;
+    }
+    let suffix = choice.strip_prefix("choice_ro4_")?;
+    let (family, _) = suffix.split_once('_')?;
+    let zone = match family.strip_prefix("nportal") {
+        Some(index) => format!("zone_portal_normal_{index}"),
+        None => match family.strip_prefix("eportal") {
+            Some(index) => format!("zone_portal_end_{index}"),
+            None if family == "normal8" => "zone_portal_revival".to_string(),
+            None => return None,
+        },
+    };
+    Some(zone)
+}
+
+pub(in crate::rlv2) fn enter_hidden(
+    state: &mut PlayerState,
+    pkg: &Package,
+    detail: &Record<'_>,
+    current: &mut Value,
+    player: &mut Value,
+    target: &str,
+    choice: &str,
+    now: i64,
+) -> Result<Option<Value>, RuleError> {
+    let mut target = target.to_string();
+    if target == "zone_portal_revival" {
+        let floor = player
+            .pointer("/cursor/zone")
+            .and_then(Value::as_i64)
+            .unwrap_or(1)
+            .clamp(1, 7);
+        target = format!(
+            "zone_portal_revival_{}",
+            if floor <= 3 {
+                3
+            } else if floor == 4 {
+                4
+            } else {
+                5
+            }
+        );
+    }
+    let zone_data = pkg
+        .record("roguelike_topic_table", "Zones", &target)
+        .ok_or_else(|| RuleError::bad_request("隐藏区域不在内容包中"))?;
+    if !zone_data.bool("isHiddenZone").unwrap_or(false) {
+        return Err(RuleError::bad_request("目标区域不是隐藏区域"));
+    }
+    let zones = detail
+        .table("GameConst")
+        .and_then(|constant| constant.list("PortalZones"))
+        .ok_or_else(|| RuleError::internal("隐藏区域索引表缺失"))?;
+    let index = (0..zones.len())
+        .find(|&index| zones.str(index) == Some(target.as_str()))
+        .ok_or_else(|| RuleError::bad_request("隐藏区域未登记到传送区域表"))?;
+    const HIDDEN_ZONE_NUMBER: [(&str, i64); 13] = [
+        ("zone_portal_normal_1", 4001),
+        ("zone_portal_revival_3", 4002),
+        ("zone_portal_travel_1", 4003),
+        ("zone_portal_end_1", 4004),
+        ("zone_portal_normal_2", 4005),
+        ("zone_portal_normal_3", 4006),
+        ("zone_portal_normal_4", 4007),
+        ("zone_portal_normal_5", 4008),
+        ("zone_portal_normal_6", 4009),
+        ("zone_portal_revival_4", 4010),
+        ("zone_portal_revival_5", 4011),
+        ("zone_portal_end_2", 4012),
+        ("zone_portal_end_3", 4013),
+    ];
+    let source_zone = player
+        .pointer("/cursor/zone")
+        .and_then(Value::as_i64)
+        .ok_or_else(|| RuleError::bad_request("当前来源区域无效"))?;
+    let source_position = player
+        .pointer("/cursor/position")
+        .cloned()
+        .filter(Value::is_object)
+        .ok_or_else(|| RuleError::bad_request("当前来源位置无效"))?;
+    let target_key = HIDDEN_ZONE_NUMBER
+        .get(index)
+        .filter(|(zone_id, _)| *zone_id == target)
+        .map(|(_, number)| *number)
+        .ok_or_else(|| RuleError::internal("隐藏区域键映射无效"))?;
+    let target_floor = target
+        .strip_prefix("zone_portal_normal_")
+        .and_then(|value| value.parse::<i64>().ok())
+        .or_else(|| {
+            target
+                .strip_prefix("zone_portal_end_")
+                .and_then(|value| value.parse().ok())
+        })
+        .or_else(|| {
+            target
+                .strip_prefix("zone_portal_revival_")
+                .and_then(|value| value.parse().ok())
+        })
+        .or_else(|| {
+            target
+                .strip_prefix("zone_portal_travel_")
+                .and_then(|value| value.parse().ok())
+        })
+        .unwrap_or(1);
+    let layout_index = if target == "zone_portal_end_1" || target == "zone_portal_end_2" {
+        4
+    } else if target.starts_with("zone_portal_revival_") {
+        0
+    } else {
+        (seed(now, "rogue_4", &format!("hidden|{choice}")) % 4) as usize
+    };
+    let source_floor = if source_zone >= 1000 {
+        state
+            .get(&[
+                "rlv2",
+                "current",
+                "map",
+                "zones",
+                &source_zone.to_string(),
+                "id",
+            ])
+            .and_then(|value| {
+                value
+                    .as_str()
+                    .and_then(|id| id.rsplit('_').next()?.parse::<i64>().ok())
+            })
+            .unwrap_or(target_floor)
+    } else {
+        source_zone.clamp(1, 7)
+    };
+    let rng_seed = seed(
+        now,
+        "rogue_4",
+        &format!("hidden-layout|{target}|{layout_index}"),
+    );
+    let map_zone = crate::rlv2_map::generate_rogue4_hidden_zone(
+        detail,
+        &target,
+        target_key,
+        source_floor,
+        rng_seed,
+        layout_index,
+    )
+    .ok_or_else(|| RuleError::internal("隐藏区域地图生成失败"))?;
+    let map = current
+        .get_mut("map")
+        .ok_or_else(|| RuleError::bad_request("当前地图缺失"))?;
+    map["zones"][target_key.to_string()] = map_zone;
+    crate::ext::ext_set(
+        state,
+        &["rlv2", "portal", "hidden", &target_key.to_string()],
+        json!({"returnZone":source_zone,"returnPosition":source_position}),
+    )?;
+    for y in 0..2 {
+        crate::ext::ext_remove(
+            state,
+            &[
+                "rlv2",
+                "portal",
+                "pinnedScenes",
+                &target_key.to_string(),
+                &(100 + y).to_string(),
+            ],
+        )?;
+        if layout_index == 4 {
+            crate::ext::ext_set(
+                state,
+                &[
+                    "rlv2",
+                    "portal",
+                    "pinnedScenes",
+                    &target_key.to_string(),
+                    &(100 + y).to_string(),
+                ],
+                json!("scene_ro4_end2_enter"),
+            )?;
+        }
+    }
+    player["cursor"] = json!({"zone":target_key,"position":null});
+    let relics = [
+        "rogue_4_relic_encounter_1",
+        "rogue_4_relic_encounter_2",
+        "rogue_4_relic_encounter_3",
+        "rogue_4_relic_encounter_4",
+        "rogue_4_relic_encounter_5",
+        "rogue_4_relic_encounter_6",
+        "rogue_4_relic_encounter_7",
+        "rogue_4_relic_encounter_8",
+    ];
+    let held = current
+        .pointer("/inventory/relic")
+        .and_then(Value::as_object)
+        .map(|items| {
+            items
+                .values()
+                .filter_map(|item| item.get("id").and_then(Value::as_str))
+                .collect::<Vec<_>>()
+        })
+        .unwrap_or_default();
+    let eligible = relics
+        .iter()
+        .filter(|id| !held.contains(id))
+        .copied()
+        .collect::<Vec<_>>();
+    let reward = (!eligible.is_empty())
+        .then(|| eligible[(rng_seed as usize) % eligible.len()])
+        .map(|id| {
+            super::super::add_inventory_relic(current, id, now);
+            json!({"id":id,"type":"ITEM","count":1})
+        });
+    Ok(reward)
+}
+
+pub(in crate::rlv2) fn leave(
+    state: &mut PlayerState,
+    _current: &mut Value,
+    player: &mut Value,
+    zone: i64,
+) -> Result<bool, RuleError> {
+    let Some(map_id) = state
+        .get(&["rlv2", "current", "map", "zones", &zone.to_string(), "id"])
+        .and_then(|value| value.as_str().map(str::to_owned))
+    else {
+        return Ok(false);
+    };
+    if !map_id.starts_with("zone_portal_") {
+        return Ok(false);
+    }
+    let Some(origin) = crate::ext::ext_get(state, &["rlv2", "portal", "hidden", &zone.to_string()])
+    else {
+        return Err(RuleError::bad_request("隐藏区域缺少来源位置"));
+    };
+    player["cursor"] =
+        json!({"zone":origin.get("returnZone"),"position":origin.get("returnPosition")});
+    crate::ext::ext_remove(state, &["rlv2", "portal", "hidden", &zone.to_string()])?;
+    Ok(true)
+}

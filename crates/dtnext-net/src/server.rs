@@ -266,7 +266,12 @@ async fn handle_inner(
             | Handler::Rlv2RerollNode
             | Handler::Rlv2BattleFinish
             | Handler::Rlv2ChooseBattleReward
-            | Handler::Rlv2FinishBattleReward => {
+            | Handler::Rlv2FinishBattleReward
+            | Handler::Rlv2SpecialZoneLeave
+            | Handler::Rlv2GridZoneMoveTo
+            | Handler::Rlv2GridZoneMoveAndBattleStart
+            | Handler::Rlv2GridZoneEmptyStep
+            | Handler::Rlv2GridZoneReadStepZero => {
             rlv2_routes::dispatch(
                 handler,
                 rlv2_routes::Context {

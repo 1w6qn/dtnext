@@ -175,6 +175,32 @@ pub(super) async fn dispatch(
         Handler::Rlv2RerollNode => Rlv2Command::RerollNode {
             node_index: parse!(RoguelikeRollNodeRequest).node_index,
         },
+        Handler::Rlv2SpecialZoneLeave => {
+            parse!(RoguelikeSpecialZoneLeaveRequest);
+            Rlv2Command::LeaveSpecialZone
+        }
+        Handler::Rlv2GridZoneMoveTo => {
+            let req = parse!(RoguelikeStepMoveToRequest);
+            Rlv2Command::GridZoneMoveTo {
+                route: serde_json::json!(req.route),
+            }
+        }
+        Handler::Rlv2GridZoneMoveAndBattleStart => {
+            let req = parse!(RoguelikeStepMoveToAndStartBattleRequest);
+            Rlv2Command::GridZoneMoveAndBattleStart {
+                route: serde_json::json!(req.route),
+                stage_id: req.stage_id,
+                squad: req.squad,
+            }
+        }
+        Handler::Rlv2GridZoneEmptyStep => {
+            parse!(RoguelikeEmptyStepRequest);
+            Rlv2Command::GridZoneEmptyStep
+        }
+        Handler::Rlv2GridZoneReadStepZero => {
+            parse!(RoguelikeReadStepZeroRequest);
+            Rlv2Command::GridZoneReadStepZero
+        }
         Handler::Rlv2BattleFinish => Rlv2Command::BattleFinish {
             data: parse!(RoguelikeFinishBattleRequest).data,
         },

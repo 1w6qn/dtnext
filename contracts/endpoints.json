@@ -18154,6 +18154,137 @@
           }
         ]
       }
+    },
+    {
+      "service": "rlv2/specialZone/leave",
+      "path": "/rlv2/specialZone/leave",
+      "method": "POST",
+      "request": "RoguelikeSpecialZoneLeaveRequest",
+      "response": "RoguelikeSpecialZoneLeaveResponse",
+      "envelope": "delta",
+      "priority": 1,
+      "status": 200,
+      "state": "implemented",
+      "source": "client-decompiled",
+      "type_source": "internal",
+      "body": { "mode": "optional-object", "fields": [] },
+      "handler": "rlv2-special-zone-leave",
+      "auth": true,
+      "response_layout": {
+        "fields": [
+          { "name": "playerDataDelta", "kind": "delta" }
+        ]
+      }
+    },
+    {
+      "service": "rlv2/gridZone/moveTo",
+      "path": "/rlv2/gridZone/moveTo",
+      "method": "POST",
+      "request": "RoguelikeStepMoveToRequest",
+      "response": "RoguelikeStepMoveToResponse",
+      "envelope": "delta",
+      "priority": 1,
+      "status": 200,
+      "state": "implemented",
+      "source": "client-decompiled",
+      "type_source": "internal",
+      "surface": "generic",
+      "body": {
+        "mode": "optional-object",
+        "fields": [
+          { "name": "route", "wire": ["route"], "ty": "string-list", "required": true }
+        ]
+      },
+      "handler": "rlv2-grid-zone-move-to",
+      "auth": true,
+      "response_layout": {
+        "fields": [
+          { "name": "playerDataDelta", "kind": "delta" }
+        ]
+      }
+    },
+    {
+      "service": "rlv2/gridZone/moveAndBattleStart",
+      "path": "/rlv2/gridZone/moveAndBattleStart",
+      "method": "POST",
+      "request": "RoguelikeStepMoveToAndStartBattleRequest",
+      "response": "RoguelikeStepMoveToAndStartBattleResponse",
+      "envelope": "delta",
+      "priority": 1,
+      "status": 200,
+      "state": "implemented",
+      "source": "client-decompiled",
+      "type_source": "internal",
+      "surface": "generic",
+      "body": {
+        "mode": "optional-object",
+        "fields": [
+          { "name": "route", "wire": ["route"], "ty": "string-list", "required": true },
+          { "name": "stage_id", "wire": ["stageId"], "ty": "string", "required": true },
+          { "name": "squad", "wire": ["squad"], "ty": "json", "required": true }
+        ]
+      },
+      "handler": "rlv2-grid-zone-move-and-battle-start",
+      "auth": true,
+      "response_layout": {
+        "fields": [
+          { "name": "result", "kind": "i64" },
+          { "name": "battle_id", "wire": "battleId", "kind": "json" },
+          { "name": "is_ap_protect", "wire": "isApProtect", "kind": "bool" },
+          { "name": "ap_fail_return", "wire": "apFailReturn", "kind": "i64" },
+          {
+            "name": "notify_power_score_not_enough_if_failed",
+            "wire": "notifyPowerScoreNotEnoughIfFailed",
+            "kind": "bool"
+          },
+          { "name": "in_ap_protect_period", "wire": "inApProtectPeriod", "kind": "bool" },
+          { "name": "playerDataDelta", "kind": "delta" }
+        ]
+      }
+    },
+    {
+      "service": "rlv2/gridZone/emptyStep",
+      "path": "/rlv2/gridZone/emptyStep",
+      "method": "POST",
+      "request": "RoguelikeEmptyStepRequest",
+      "response": "RoguelikeEmptyStepResponse",
+      "envelope": "delta",
+      "priority": 1,
+      "status": 200,
+      "state": "implemented",
+      "source": "client-decompiled",
+      "type_source": "internal",
+      "surface": "generic",
+      "body": { "mode": "optional-object", "fields": [] },
+      "handler": "rlv2-grid-zone-empty-step",
+      "auth": true,
+      "response_layout": {
+        "fields": [
+          { "name": "playerDataDelta", "kind": "delta" }
+        ]
+      }
+    },
+    {
+      "service": "rlv2/gridZone/readStepZero",
+      "path": "/rlv2/gridZone/readStepZero",
+      "method": "POST",
+      "request": "RoguelikeReadStepZeroRequest",
+      "response": "RoguelikeReadStepZeroResponse",
+      "envelope": "delta",
+      "priority": 1,
+      "status": 200,
+      "state": "implemented",
+      "source": "client-decompiled",
+      "type_source": "internal",
+      "surface": "generic",
+      "body": { "mode": "optional-object", "fields": [] },
+      "handler": "rlv2-grid-zone-read-step-zero",
+      "auth": true,
+      "response_layout": {
+        "fields": [
+          { "name": "playerDataDelta", "kind": "delta" }
+        ]
+      }
     }
   ]
 }

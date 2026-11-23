@@ -16,6 +16,7 @@ pub(crate) mod common;
 mod dice;
 mod encounter;
 mod exploration;
+mod portal;
 mod recruit;
 mod run;
 mod shop;
@@ -36,6 +37,10 @@ pub use battle::{
     move_and_battle_start, start_queued_battle,
 };
 pub use battle_reward::{choose_battle_reward, finish_battle_reward};
+pub use portal::{
+    grid_empty_step, grid_move_and_battle_start, grid_move_to, grid_read_step_zero,
+    leave_special_zone,
+};
 pub use choice::{SelectChoiceOutcome, select_choice};
 pub use dice::dice_choice;
 pub use exploration::{

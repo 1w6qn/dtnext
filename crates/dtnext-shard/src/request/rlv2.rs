@@ -90,4 +90,18 @@ pub enum Rlv2Command {
     ConfirmZoneReward { item_type: String },
     /// /rlv2/rerollNode（WAL op=261；payload {nodeIndex}）。
     RerollNode { node_index: String },
+    /// /rlv2/specialZone/leave（WAL op=288；空载荷）。
+    LeaveSpecialZone,
+    /// /rlv2/gridZone/moveTo（WAL op=289；载荷 {route}）。
+    GridZoneMoveTo { route: serde_json::Value },
+    /// /rlv2/gridZone/moveAndBattleStart（WAL op=290；载荷 route/stageId/squad/battleId）。
+    GridZoneMoveAndBattleStart {
+        route: serde_json::Value,
+        stage_id: String,
+        squad: serde_json::Value,
+    },
+    /// /rlv2/gridZone/emptyStep（WAL op=291；空载荷）。
+    GridZoneEmptyStep,
+    /// /rlv2/gridZone/readStepZero（WAL op=292；空载荷）。
+    GridZoneReadStepZero,
 }

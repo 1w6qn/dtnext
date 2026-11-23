@@ -1,7 +1,7 @@
-# rlv2 zoneReward / specialZone / sky / gridZone 运行时状态与端点语义（只读调研）
+# rlv2 zoneReward / specialZone / sky / gridZone 运行时语义与实现状态
 
 - 生成日期：2026-11-15
-- 工作区：D:/develop/DoctorateNext；本文只读调查，未改任何产品代码、未 git 提交。
+- 工作区：D:/develop/DoctorateNext；调研创建于 2026-11-15，实施状态更新至 2026-11-23。
 - 范围：`/rlv2/confirmZoneReward`、`/rlv2/specialZone/leave` 两条端点，以及它们依赖的 zoneReward、sky（RL05 岁兽残境）、gridZone（RL06 黑潭/网格区）运行时状态。
 - 证据等级：**【抓包】** 官方 2.7.71 真实客户端请求/响应；**【客户端】** 2.7.71 反编译树或 2.7.81 dump 逐行可核对；**【读码】** 本仓 Rust 或参考实现源码；**【内容包】** 2.7.71 内容包；**【推断】** 由上述证据推导但无直接样本；**【未验证】** 无任何可核对证据。
 - 抓包目录：`D:/develop/DoctorateTs/reference/tmp/`。客户端树：`D:/develop/DoctorateTs/reference/client-src/Assembly-CSharp/`；2.7.81 dump：`D:/develop/DoctorateTs/reference/com.hypergryph.arknights_2.7.81.cs`；另有 pc_x64 dump：`D:/develop/DoctorateTs/reference/Arknights_timer/game_data/reference/pc_x64/dump.cs`。
@@ -10,24 +10,23 @@
 
 1. **两条端点的 wire 都很薄，真正的成本在运行时状态与 delta 删除能力。** `confirmZoneReward` 请求只有一个 `itemType`，响应只有 `playerDataDelta`；`specialZone/leave` 是空请求体。但本仓 `crates/dtnext-state/src/lib.rs:234-317` 的 delta 生成器固定输出 `"deleted":{}`（:315），而官方 `confirmZoneReward` 用 `deleted.rlv2.current.player.zoneReward=["RELIC"]` 清展示键——只写空对象 `zoneReward:{}` 不会让客户端移除旧键，对话框会反复出现。【抓包】【读码】
 2. **zoneReward 是「物品已入包之后的展示通知」通用机制，不是发奖入口。** 抓包里非空 zoneReward 的两条样本，物品都已在同一响应的 `inventory` 中；`confirmZoneReward` 不清背包、不发 `items`、不写 `outer`。【抓包】
-3. **本仓目前没有任何 zoneReward 生产者，也没有 sky/gridZone 的地图生成、进入、移动、离开逻辑。** `current.player` 初始化缺 `zoneReward/traderReturn`（`crates/dtnext-rules/src/rlv2.rs:210-220`）；`selectChoice` 对 `CHOICE_TELEPORT` 直接 400（`rlv2.rs:5473-5477`）；`module.sky`/`module.gridZone` 只有空骨架（`rlv2.rs:3193-3215`）。【读码】
+3. **2026-11-23 实现进展：** rogue_3 所有可解析 portal 目标均可生成地图（除两种抓包布局外以对应楼层图作 WEAK 回退）；rogue_4 隐藏区、rogue_5 岁兽残境、rogue_6 黑潭已接入选项、地图、移动或离开路径。官方 `specialZone/leave` 及四条 `gridZone/*` 路由已接契约、WAL 与重放。zoneReward 自然生产仍缺；portal 模板权重、加工品载具移动及客户端推送仍有未验证边界。【读码】
 4. **specialZone/leave 没有官方抓包，官方客户端只暴露了 leave 一条路由常量**（`ServiceCode.cs:959`），没有 specialZone/enter 或 specialZone/moveTo；参考实现中的这两个路由是自造的。服务端要处理的只是「离开时把状态复位」。【客户端】【推断】
 5. **sky/gridZone 的官方线格式已可从 dump 确认**；参考实现的 `activeZone/returnZone/returnNode/portal` 是服务端扩展键（客户端按 Newtonsoft 忽略未知字段），不是官方字段。官方客户端靠 `current.map.zones[cursor.zone].type == "SP"` + `module.sky.zones[cursor.zone]` 判定是否自定义区（`RL05DungeonSpZonePlugin.cs:39-119`）。【客户端】【推断】
-6. **切片建议：T1 = confirmZoneReward + delta 删除能力（唯一无争议部分）；T2 = zoneReward 生产（官方抽取池未知，WEAK）；T3 = specialZone/leave 最小复位；T4 = sky 最小闭环；T5 = gridZone portal。** 详细拆分与优先级见 §7。T1 本身不会解除 e2e 主线卡点（没有生产者时客户端根本不会弹 zoneReward 对话框），必须和 T2 或特殊区一起才有端到端可见效果。
-7. **2026-11-16 进展：T1 已落地。** `/rlv2/confirmZoneReward` 已接契约/rules/shard WAL/net，
-   状态层新增官方 `deleted` 投影；T2 的自然 producer 与 T3-T5 仍待后续切片。
+6. **当前状态**：confirmZoneReward 与 delta 删除、specialZone/leave、rogue_3/4/5/6 特殊区基础流程已实现；zoneReward 自然生产仍缺证据与实现。未验证项见 §6.5 与 §8。
+7. **实施进度**：`confirmZoneReward` 已接契约/rules/shard WAL/net，状态层支持官方 `deleted` 投影；specialZone 与 gridZone 规则、契约、WAL 和重放接线于 2026-11-23 落地，边界见 §6.5。
 
 ## 1. 端点总览与当前基线
 
-`contracts/endpoints.json` 中 `/rlv2/*` 当前 19 条，全部 `state=implemented`（17 条原有 + 2.7.91 的 `/rlv2/buyGoods`、`/rlv2/leaveShop`）。本文两条端点**都不在** `contracts/endpoints.json`；`generated.rs` 的 ServiceCode 表中有路径但 `implemented:false`，TypeMapping 为 `EnvelopeKind::Plain` 且无请求/响应类（`crates/dtnext-contract/src/generated.rs:1331`、:1354、:1717）。【读码】
+本文最初调查时，两条端点都不在契约；截至 2026-11-23，`confirmZoneReward`、`specialZone/leave` 及四条 `gridZone/*` 已有契约、handler 与 WAL 重放接线。【读码】
 
 | path | 方法 | 请求类 | 响应类 | 抓包 | 本仓契约 | 运行时状态 |
 | --- | --- | --- | --- | --- | --- | --- |
 | `/rlv2/confirmZoneReward` | POST | `RoguelikeZoneRewardRequest{itemType}` | `RoguelikeZoneRewardResponse : PlayerDeltaResponse` | 2 请求 / 2 响应 | 已实现（delta + deleted 投影） | 消费已实现；自然生产者仍缺 |
-| `/rlv2/specialZone/leave` | POST | `RoguelikeSpecialZoneLeaveRequest{}` | `RoguelikeSpecialZoneLeaveResponse : PlayerDeltaResponse` | 0 | 无（ServiceCode implemented:false） | 缺 sky/gridZone 全部逻辑 |
-| `/rlv2/moveTo` | POST | `RoguelikeMoveToRequest{to:{x,y}}` | delta | 有（普通层） | 已实现 | 无特殊区分支 |
-| `/rlv2/moveAndBattleStart` | POST | 普通战斗请求 | `DefaultStartBattleResponse` | 有 | 已实现 | 无特殊区分支 |
-| `/rlv2/gridZone/*`（6 条） | POST | `RoguelikeStep*Request` | delta / battle | 0 | 无 | 缺 gridZone 全部逻辑 |
+| `/rlv2/specialZone/leave` | POST | `RoguelikeSpecialZoneLeaveRequest{}` | `RoguelikeSpecialZoneLeaveResponse : PlayerDeltaResponse` | 0 | 已实现 | rogue_3/4/5/6 恢复来源位置；无抓包 |
+| `/rlv2/moveTo` | POST | `RoguelikeMoveToRequest{to:{x,y}}` | delta | 有（普通层） | 已实现 | rogue_3/4/5 特殊区分支 |
+| `/rlv2/moveAndBattleStart` | POST | 普通战斗请求 | `DefaultStartBattleResponse` | 有 | 已实现 | 特殊区战斗复用 |
+| `/rlv2/gridZone/{moveTo,moveAndBattleStart,emptyStep,readStepZero}` | POST | `RoguelikeStep*Request` | delta / battle | 0 | 已实现（WEAK） | rogue_6 portal 步行路径与节点基础战斗；载具/push 未闭环 |
 
 补充：官方 2.7.71 `ServiceCode.cs:857` 的 `ROGUELIKE_MOVE_TO = "rlv2/moveTo"`（无前导斜杠）、`:914 ROGUELIKE_BATTLE_START = "/rlv2/moveAndBattleStart"`；特殊区没有单独的 movement 路由常量。【客户端】
 
@@ -205,7 +204,7 @@ state = "WAIT_MOVE";
 ### 3.5 本仓实现差距
 
 - 无 handler/契约/WAL；无 `module.sky.activeZone`、`gridZone.portal` 的运行时状态（见 §4/§5），也无可离开的特殊区。
-- `selectChoice` 对 `CHOICE_TELEPORT` 直接 400（`rlv2.rs:5473-5477`），隐藏层/岁兽残境/黑潭入口全不可达 ⇒ 当前即使实现 leave，也没有任何对局能走到「在特殊区里」的状态。
+- `selectChoice` 已支持两个 rogue_3 `zone_s` portal 目标及其移动/返回；其它 TELEPORT/JUMP 目标仍拒绝。rogue_4 隐藏区和 rogue_5/6 sky/gridZone 仍无地图与专属状态，不能用 rogue_3 portal 规则替代。
 - 若只做最小端点：读当前 `module.sky`/`gridZone`，无特殊区时返回 400 `BAD_REQUEST`「当前不在特殊区域」或幂等 WAIT_MOVE（须选一并标 UNVERIFIED）；真正可用必须和 §4/§5 的进入逻辑一起做。
 
 ## 4. sky（RL05 岁兽残境）运行时状态
@@ -246,8 +245,8 @@ state = "WAIT_MOVE";
 ### 4.5 本仓差距
 
 - `crates/dtnext-rules/src/rlv2.rs:3193-3208`：仅当内容包 module 有 `Sky` 表时初始化 `module.sky = {zones:{},activeZone:null,returnZone:0,returnNode:null,secretOnceUsed:[],curNode:null,allRewardDone:[],enterCount:0,skyBattleWins:0}`；没有任何生成/进入/移动/离开。
-- `selectChoice` 的 TELEPORT 直接 400；普通 `select_choice` 的「误入奇境」选项（sky 入口）目前也不会进入 sky。
-- 缺少：sky 地图生成（按 nodeData/列数）、SP 区 map 节点+zoneType、进入选项结算、移动分支、节点事件（SHOP/BATTLE/REST 等）、离开复位。
+- 已接入：内容包登记的 sky TELEPORT 选项、确定性 SP 地图和 `module.sky.zones`、普通 `moveTo` / `moveAndBattleStart` 的 AP 与节点状态推进、`specialZone/leave` 返回源坐标。
+- 未确认：地图类型权重、全部事件节点的官方结算细节与 sky AP 耗尽语义。当前地图权重参考现有数据实现，缺少官服抓包佐证。
 
 ## 5. gridZone（RL06 黑潭/网格区）运行时状态
 
@@ -272,9 +271,8 @@ state = "WAIT_MOVE";
 
 ### 5.3 本仓差距
 
-- `rlv2.rs:3210-3215` 仅初始化 `module.gridZone={zones:{},stepRemain:20,needConfirmStepZero:false}`（无 portal 扩展、无生成）。
-- 6 条 `/rlv2/gridZone/*` 均不在契约；`selectChoice` 的 portal 选项、`/rlv2/moveTo` 的网格区分支都不存在。
-- 缺少：grid 地图生成、stepRemain/needConfirmStepZero 初始值、portal 进入/离开、6 条移动/战斗/读步端点、scrap 载具与加工品消耗。
+- 已接入：rogue_6 `portal1..9` 的内容包选项、MOVE 型加工品扣除、9 类确定性隐藏模板、stepRemain、`gridZone/moveTo`、`moveAndBattleStart`、`emptyStep`、`readStepZero` 与 `specialZone/leave`；新端点由同一规则 API 承担实时和 WAL 重放。
+- 边界：网格路径支持步行邻接移动；完整 MOVE 载具范围/次数/随机传送规则、居民与隧道副作用、`rlv2NodeArrive` / `rlv2NodeChange` push 尚未闭环。gridZone 路由没有官方抓包样本，遵循客户端类和内容包/本地实现的推断。
 
 ## 6. 六问答案
 
@@ -293,58 +291,26 @@ state = "WAIT_MOVE";
 ### 6.3 本仓 Rust 当前有什么、缺哪些生产者
 
 - 有：`current` 八节骨架、`module.sky/gridZone` 空初始化（`rlv2.rs:3193-3215`）、普通层生成与层推进（`rlv2_map.rs` / `rlv2.rs:5553-5668`）、物品入包/发放工具（`add_inventory_relic`、`grant_reward_item`）。
-- 缺：zoneReward 字段与任何写入、delta deleted、特殊区入口（TELEPORT/portal/误入奇境）、sky/gridZone 地图生成、SP zoneType、特殊区移动分支、离开端点、6 条 gridZone 端点、portal 扩展状态。
+- 缺：zoneReward 自然生产者与奖励池规则；网格载具全规则和 push。rogue_3/4/5/6 特殊区入口、地图、移动/战斗基本流程、离开端点及四条 gridZone 路由已接通。
 
 ### 6.4 端点 wire 与 delta 粒度
 
 - `confirmZoneReward`：请求 `{"itemType":"RELIC"}`；响应只有 `playerDataDelta`，`modified.rlv2.current.player` 全量 + `deleted.rlv2.current.player.zoneReward=["RELIC"]`；无 items/inventory/pushMessage。【抓包】
-- `specialZone/leave`：请求 `{}`；响应仅 `playerDataDelta`（推断）；delta 预计为 `modified.rlv2.current.player + module.sky/gridZone + 可能 map/record`，`deleted` 是否存在未验证。
+- `specialZone/leave`：请求 `{}`；响应仅 `playerDataDelta`（按响应类推断）；实现按分区写回 player/map/module，隐藏区来源状态在 dnExt。
 
-### 6.5 最小可落地实现 vs 完整实现
+### 6.5 已知实现边界（2026-11-23）
 
-| 端点 | 最小可落地 | 完整实现 | 主要差距 |
-| --- | --- | --- | --- |
-| confirmZoneReward | 契约+handler+rules：读 `player.zoneReward`，有该 key 则删 key、state=WAIT_MOVE；delta 支持 forced deleted | 正确生产（层末/隐藏层/多种 itemType）+ 官方抽取池与数量 | delta deleted 跨 crate、生产者、官方规则 |
-| specialZone/leave | 空体端点，读 `module.sky.activeZone`/`gridZone.portal`，复位并回 WAIT_MOVE | sky/gridZone 完整进出与移动 | 无入口/无地图生成，端点无状态可操作 |
-| sky | 单区域生成 + SP map zone + 进入/离开 + 节点基础事件 | 12 类节点、双区（是非/今昔）、AP、战斗/商店/宝箱、奖励 | 移动路由未验证、内容包节点数据完整映射 |
-| gridZone | portal 单区进入/离开 + stepRemain | 6 条移动/战斗/读步 + scrap/载具 + 模板 | portal 官方表示未知、Step 请求族完整语义 |
+| 主题/流程 | 已实现 | 未验证或未闭环 |
+| --- | --- | --- |
+| zoneReward | confirm 与官方 delta 删除 | 自然生产时机、奖池成员、数量及 itemType |
+| rogue_3 | 所有可解析 `zone_s_*` portal 目标；两种抓包布局精确生成，其它按对应楼层图回退 | 非样本特殊区布局/节点分布 |
+| rogue_4 | normal/end/revival 隐藏入口、固定布局、来源位置返回、ED3 pinned scene | 全部入口场景概率与非样本地图抓包 |
+| rogue_5 | 内容包登记入口、SP 地图、普通移动/战斗、AP、离开 | 12 类节点权重和效果无抓包；sky AP 耗尽行为 |
+| rogue_6 | portal1..9 模板、MOVE 加工品扣除、步行路径、战斗/零步/离开端点 | MOVE 载具约束、居民/隧道副作用、`rlv2NodeArrive` / `rlv2NodeChange` push |
 
-### 6.6 建议切片与风险
+Portal 特殊状态仅在 `dnExt` 保存服务端返回信息；`module.sky`、`module.gridZone` 中对应客户端状态按其线格式投影。`specialZone/leave` 与四条 gridZone 路由已进入契约和 WAL，规则实时/重放共用。
 
-见 §7、§8。
-
-## 7. 切片建议（下一批）
-
-按「独立可做、验证成本、对 e2e 的边际价值」排序：
-
-### T1（P0，可独立小步）：confirmZoneReward + delta 强制删除
-
-- 改动面：`dtnext-state` 增加 forced-deleted 路径能力（或响应层拼装），`dtnext-rules` 新增规则函数（读/删 zoneReward、state=WAIT_MOVE），`dtnext-shard` handler + WAL，`contracts/endpoints.json` 加条目并重生成 `generated.rs`。
-- 验证：种子用户构造 `current.player.zoneReward={"RELIC":[...]}`（物品已在 `inventory.relic`），POST 后断言响应 `deleted.rlv2.current.player.zoneReward=["RELIC"]`、`modified.current.player.state=WAIT_MOVE`、inventory 不变；重复 confirm 幂等；坏 body 400；后续 syncData 不含 zoneReward key；SIGKILL 重启一致。
-- 风险：跨 crate 改 delta 生成器会影响所有端点，必须保证 `deleted` 在无删除时仍精确输出 `{}`，逐字节对拍现有响应；WAL 重放要复现同一删除路径。
-
-### T2（P0/P1，依赖 T1）：zoneReward 生产
-
-- 先做通用写入辅助 `push_zone_reward(current,item_type,items)` + 在「层推进且当前层没有 zoneReward」时调用；候选规则只能按参考实现均匀抽 1 件 RELIC（WEAK）。
-- 风险：会改变真实档 syncData 与官服不一致（官服真实档当前没有未知 zoneReward 残留），且抽取池/数量没有官方证据；建议**默认不生产**，或仅在明确要求「完整还原客户端展示流程」时小范围开启，并把规则集中在一个函数里便于以后替换。
-- 另一种更有证据的生产者是隐藏层入口（rogue_4 TELEPORT），但那需要先实现 TELEPORT/隐藏层，属于更大的独立切片。
-
-### T3（P0/P1，依赖 T1/T4/T5）：specialZone/leave 最小复位
-
-- 空体端点 + 契约 + handler；按 `module.sky.activeZone` / `gridZone.portal` 分支复位并回 WAIT_MOVE；无特殊区时 400 或幂等 WAIT_MOVE（二选一，标 UNVERIFIED）。
-- 在 T4/T5 之前只能靠种子状态验证；实现成本低，可先落端点与复位函数。
-
-### T4（P1，2-3 天）：sky 最小闭环
-
-- 读 `modules.<theme>.sky` 生成单区域；在「误入奇境」选项结算分支进入（`module.sky.zones[key]` + `map.zones[key].type="SP"` + cursor.zone=key）；复用 `/rlv2/moveTo` 的 SP 分支做移动；`specialZone/leave` 离开；先支持 BATTLE/SHOP 两类节点，其余节点类型后续补。
-- 验证：用真实客户端或抓包回放确认 `RL05DungeonSpZonePlugin` 能渲染（SP 类型 + nodes 对齐）、移动/离开 delta、SIGKILL 重放。
-
-### T5（P2，2-3 天）：gridZone portal 最小闭环
-
-- 生成 portal zone（3000+）、处理 rogue_6 portal 选项、`/rlv2/moveTo` 的 grid 分支、`specialZone/leave` 的 portal 分支；然后补 6 条 `gridZone/*` 端点（emptyStep/moveTo/moveAndBattleStart/readStepZero 优先）。
-- 官方 portal 在 wire 中的表示【未验证】，需要真机或更多抓包；参考实现用扩展键只能作为内部状态。
-
-### 明确不建议现在做
+### 明确不建议
 
 - 不要按参考实现把 `/rlv2/specialZone/enter`、`/rlv2/specialZone/moveTo` 加进契约：官方客户端没有这两个路由常量，加了也没有客户端会调用。
 - 不要把 `z0` 写成官方 itemType key；抓包已证明官方用 `RELIC`。
@@ -354,13 +320,13 @@ state = "WAIT_MOVE";
 1. **官方区域奖励抽取规则未知**：没有 zoneReward 产生时服务端的池/权重/数量证据；参考实现明确说池未公开、均匀取样。【WEAK】
 2. **层末生产未直接证实**：非空 zoneReward 的两条样本中，一条是隐藏层入口（已定性），另一条（alchemy leave=1）可能包含 alchemy 自身奖励，无法只凭抓包认定「层末必给」。【WEAK】
 3. **itemType 的 RECRUIT_TICKET/UPGRADE_TICKET 触发条件未知**：客户端有对话框配置，但没有抓包样本证明何时使用。【WEAK】
-4. **specialZone/leave 无抓包**：请求/响应形状、delta 分区、重复调用行为、无特殊区时的错误语义全部未验证；参考实现三兄弟分支是唯一语义来源。【推断/未验证】
-5. **sky 移动路由未验证**：官方客户端只有 `rlv2/moveTo` 常量，推测特殊区复用该端点；需要真机确认请求体与服务器分流依据。【推断】
+4. **specialZone/leave 无抓包**：响应 delta 与重复调用行为仍未验证；当前实现只对有特殊区状态的对局接受请求。【推断/未验证】
+5. **sky 移动路由未验证**：官方客户端只有 `rlv2/moveTo` 常量；当前实现复用该请求体按 SP zone 分流。【推断】
 6. **gridZone portal 的官方表示未知**：客户端 wire 只有 `zones/stepRemain/needConfirmStepZero`；参考实现的 `portal` 是服务端扩展，官方客户端如何表示「在黑潭中」没有证据。【WEAK】
-7. **SP 区 type 字段必须正确**：官方客户端用 `map.zones[cursor.zone].type=="SP"` 选择自定义区插件；本仓 `rlv2_map.rs:945/1880` 硬编码 `type=0`，实现 sky/grid 时必须改生成器或进入后覆写，否则客户端按普通区渲染。【客户端】【读码】
-8. **delta deleted 跨 crate 风险**：`dtnext-state` 是所有响应共用的 delta 生成器；改动必须保持无删除时输出完全不变，否则会破坏现有逐字节对拍与缓存。【读码】
+7. **SP 区 type 字段必须正确**：客户端按 `map.zones[cursor.zone].type=="SP"` 选择 sky 插件；生成器已为 sky 地图写 `SP`，普通 map zone 不应沿用该标志。【客户端】【读码】
+8. **delta deleted 跨 crate 风险**：zoneReward 删除已接入通用 delta 投影；无删除时仍须保持 `deleted:{}` 形状。【读码】
 9. **真实档字节一致性**：在 `createGame` 初始化或登录时给人造 `zoneReward/traderReturn` 空对象会改变 syncData；应只在非空时写、且不主动初始化。【读码】【推断】
-10. **WAL 重放**：confirm/leave 都是状态变更；若不在 WAL 中记录，kill -9 后重放会与 live 不一致；若记录，需要保证 deleted 路径可重算。【读码】【推断】
+10. **WAL 重放**：confirm、leave 与 gridZone 路由均接入 WAL；规则依赖相同业务时间和种子重算，仍需后续真实存档重启验证。【读码】【推断】
 11. **参考实现不是官服**：TS 的 `z0` key、`specialZone/enter|moveTo` 自造路由、`activeZone/portal` 扩展键都说明它只可作语义参考；不要直接移植形状。【读码】
 
 ## 9. 检索与证据文件清单
@@ -374,7 +340,7 @@ state = "WAIT_MOVE";
 ### 本次检索命令（可复现）
 
 - 抓包扫描：在 `D:/develop/DoctorateTs/reference/tmp` 下遍历 JSON，匹配 `"zoneReward"` 非空对象；`confirmZoneReward` 走 `request_rlv2/confirmZoneReward` 与 `rlv2/confirmZoneReward` 目录。
-- 本仓状态：`grep -rn "zoneReward\|specialZone\|gridZone\|activeZone" crates --include=*.rs`（命中仅契约生成物、rlv2.rs 初始化、rlv2_map.rs 注释）。
+- 本仓状态：截至 2026-11-23，rules/contract/shard/net 对应实现位于 `rlv2/portal.rs`、`rlv2/portal/{hidden,sky,grid}.rs` 与 `/rlv2/gridZone/*` 命令处理。
 - 客户端类：在 `reference/client-src/Assembly-CSharp` 中 `grep -rn "RoguelikeZoneReward\|RoguelikeSpecialZoneLeave\|ROGUELIKE_SPECIAL_ZONE_LEAVE" `。
 - 参考实现：在 `D:/develop/dts-perf-base-r2/app/game/modules/roguelike` 中 `grep -rn "zoneReward\|specialZoneLeave\|checkZoneEnd\|enterPortalZone\|sky.leave" `。
 
@@ -382,7 +348,7 @@ state = "WAIT_MOVE";
 
 1. `specialZone/leave` 的精确 delta（尤其是否带 `deleted`）与重复调用行为。
 2. 官方区域奖励的池、数量、itemType 选择规则；是否与层难度/主题/隐藏层有关。
-3. sky 区内的移动是否复用 `/rlv2/moveTo`、请求 `to` 坐标如何映射到 sky 节点 id。
+3. sky 区节点类型/布局权重与 AP 耗尽时机的精确官服行为。
 4. gridZone portal 在官方 wire 中的表示，以及官方客户端如何从 `GridMapData` 判定当前在黑潭。
 5. `confirmZoneReward` 在同一 key 已消费后再次调用是否 400/幂等。
 6. 真实官服档中 `current.player` 为空字典字段（zoneReward/traderReturn）是否被省略（影响本仓初始化与 syncData 字节）。
