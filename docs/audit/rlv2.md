@@ -1,10 +1,10 @@
-# 集成战略 rlv2（23 条路由）语义审计
+# 集成战略 rlv2（27 条路由）语义审计
 
-> 范围：第一百七十二切片新建的 4 条 implemented 路由——`/rlv2/createGame`、`/rlv2/chooseInitialRelic`、`/rlv2/chooseInitialRecruitSet`、`/rlv2/giveUpGame`；第 5 条 `/rlv2/finishEvent` 由第一百七十五切片实现并审计，第 6 条 `/rlv2/confirmPredict` 由第一百七十六切片实现并审计，第 7/8 条 `/rlv2/moveAndBattleStart` 与 `/rlv2/battleFinish` 由第一百七十七切片实现并审计；第 9/10 条 `/rlv2/chooseBattleReward` 与 `/rlv2/finishBattleReward` 由第一百七十八切片实现并审计，并回填第一百七十七切片的奖励骨架；第 11 条 `/rlv2/moveTo` 由第一百八十一切片实现并审计，第 12 条 `/rlv2/selectChoice` 由第一百八十二切片实现并审计；第 13/14/15 条 `/rlv2/activeRecruitTicket`、`/rlv2/recruitChar`、`/rlv2/closeRecruitTicket` 由第一百八十四切片实现并审计；第一百八十五切片交付 `gameSettle` 规则核心（`crates/dtnext-rules/src/rlv2_settle.rs`），阶段2 由同切片接网（`/rlv2/gameSettle` 端点 + giveUpGame/battleFinish 写 `GAME_SETTLE` pending）；第 16 条 `/rlv2/diceChoice` 由第一百八十六切片实现并审计（LEAVE/REROLL）；第 17 条 `/rlv2/gameSettle` 由第一百八十五切片阶段2 实现并审计。
+> 范围：集成战略已实现路由的行为审计。2026-11-23 新增助战列表、助战招募、存票与取票四条招募券操作，见细节 18。机制按 PRTS Wiki《集成战略》r448680（2026-11-08）校核；助战招募抓包 response102 含 `chars` 与 `playerDataDelta`，优先于反编译类的 delta-only 形状；本次未执行真实客户端回归。
 > 方法（五源对照）：契约 `contracts/endpoints.json` + 2.7.71 客户端反编译类（wire 权威）+ 内容包 `roguelike_topic_table` 实测（数据权威）+ 官方真实客户端抓包 `D:/develop/DoctorateTs/reference/tmp/rlv2_*.json`（行为权威）+ 参考实现 `D:/develop/DoctorateTs/app/game/modules/roguelike/`（只作线索）；实现侧读 `crates/dtnext-rules/src/rlv2.rs`、`crates/dtnext-shard/src/lib.rs`、`crates/dtnext-net/src/server.rs`；行为证据来自切片172 探针 `tmp/s174/probe.mjs` 54 断言与本切片 `tmp/s176/probe.mjs`、切片176 `tmp/s178/probe.mjs` 43 断言、切片177 `tmp/s179/probe.mjs` 90 断言、切片178 `tmp/s181/probe.mjs` 37 断言、切片181 `tmp/s182/probe.mjs` 94 断言、切片182 `tmp/s183/probe.mjs` 66 断言、切片183 `tmp/s184/probe.mjs` 71 断言、切片186 `tmp/s187/probe.mjs` 109 断言。
 > 判据优先级：**内容包数据 ≈ 官方抓包 > 客户端 wire > 参考实现**。参考实现的错误注释与「官服抓包校准」记录可作为抓包结论的旁证，但不算独立证据。
 > 档位：OK=语义与权威依据一致；WEAK=方向对但缺分支/字段/边界；DEV=偏离权威依据；BUG=会造成可见错误结果；MISSING=整块语义缺失。
-> 说明：本条只读审计；切片172 的实现未改动（本切片只改了 giveUpGame 无对局时的 `result` 形状与契约元数据，见「附：本切片顺带修正」）。
+> 说明：历史切片事实保留原证据口径；本次增补当前招募券 assist/stash 流程与待复核边界。
 > 2026-11-16 增补：商店主闭环已接通 `/rlv2/shopAction`、`/rlv2/buyGoods`、
 > `/rlv2/leaveShop`、`/rlv2/refreshShop`；详细证据与剩余 WEAK 见
 > `docs/audit/rlv2-shop-action-2026-11-16.md`。
@@ -31,9 +31,9 @@
 
 | 审计面 | 覆盖路由 | OK | WEAK | DEV | BUG | MISSING |
 | --- | --- | --- | --- | --- | --- | --- |
-| rlv2（原开局/战斗/招募/结算链 17 条 + 2026-11-16 新增 6 条） | 23 | 3 | 20 | 0 | 0 | 0 |
+| rlv2（原开局/战斗/招募/结算链 17 条 + 2026-11-16 新增 6 条 + 2026-11-23 招募券 4 条） | 27 | 3 | 24 | 0 | 0 | 0 |
 
-一句话：**23 条路由的 wire 形状与存档形状与官方抓包逐值一致，无 DEV/BUG/MISSING**；20 条 WEAK 各有明确边界——`giveUpGame` 对局中放弃已写 `GAME_SETTLE` pending（第一百八十五切片阶段2 补齐，`detailStr` 未采集字段为结构性空值）、`finishEvent` 不写 `record`/`module`/`innerMission`（依赖预测/迷雾/节点任务）、`confirmPredict` 的 delta 只写 `player`（官方把内容不变的 `record`/`map` 也放进 `modified`，语义等价但不逐字节一致）、`moveAndBattleStart` 的 `diceRoll`/`boxInfo` 只是骨架且 stage 选择规则为推断、`battleFinish` 的战斗奖励组只发空骨架、`chooseBattleReward` 只消费不生成奖励、`finishBattleReward` 不处理层终点转 PENDING 的 2/51 样本、`moveTo` 的 SCENE 选项子集与 BATTLE_SHOP 商品是抓包拟合、`selectChoice` 的链式场景 choices 靠 family 拟合且 DICE/EXPEDITION/TELEPORT 只有形状（迷雾/vision 已由第一百八十三切片补齐，见细节 13）、招募链三条的候选随机/希望曲线/close 语义为抓包+参考实现拟合（见细节 14）、`diceChoice` 的 REROLL 不重生成 mutation/reward 且生成器仍是占位（见细节 16）、`gameSettle` 的 CHALLENGE 形状只有单份抓包且 `detailStr` 未采集字段为空（见细节 17）；新增六条中商店战、结局提示、置顶、初始探索工具、区域奖励与节点重掷均保留各自未覆盖边界。
+一句话：**27 条路由均无已知 DEV/BUG/MISSING；24 条 WEAK 均有明确边界**。新增招募券四操作因助战资料投影缺少逐字段客户端回归、存票端点无配对抓包而判 WEAK；其它既有边界见下列细节。
 
 TOP 遗留（按优先级）：
 
@@ -76,6 +76,10 @@ TOP 遗留（按优先级）：
 
 | 22 | /rlv2/confirmZoneReward | `RoguelikeZoneRewardRequest{itemType:string}`；`RoguelikeZoneRewardResponse : PlayerDeltaResponse`；契约 envelope delta、response_layout 只有 `playerDataDelta` | `rlv2.rs:confirm_zone_reward`；状态删除投影 `dtnext-state`；shard `Rlv2ConfirmZoneReward`（op260）；net `Handler::Rlv2ConfirmZoneReward` | **WEAK** | 官方两份配对样本：`itemType=RELIC`，响应 `modified.rlv2.current.player` 全量 + `deleted.rlv2.current.player.zoneReward=["RELIC"]`；state→`WAIT_MOVE`，不改 inventory/outer。实现删除指定 key 并保留其它 key/pending/cursor/trace；重复确认幂等。WEAK：自然 producer、重复/多 key 连续样本未取证。 |
 | 23 | /rlv2/rerollNode | `RoguelikeRollNodeRequest{nodeIndex:string}`；`RoguelikeRollNodeResponse : PlayerDeltaResponse`；契约 envelope delta | `rlv2.rs:reroll_node`；shard `Rlv2RerollNode`（op261）；net `Handler::Rlv2RerollNode` | **WEAK** | 官方 syncData 确认 rogue_4 节点 `refresh={usedCount,count,cost}`；内容包 `rollNodeData.<zone>.groups` 提供候选类型、`GameConst.refreshNodeItemId` 提供构想消耗。实现仅对 rogue_4 WAIT_MOVE/pending 空状态启用，换型、扣一枚未使用构想、usedCount+1、战斗关卡按 Stages 前缀重选。WEAK：零抓包、权重/buff/通宝强制类型与其它主题未实现。 |
+| 24 | /rlv2/getTicketAssistList | `RoguelikeGetTicketAssistListRequest{ticketIndex,profession}`；响应只有 `PlayerDeltaResponse` | `rlv2/recruit.rs:get_ticket_assist_list`；shard op=284、`replay/rlv2.rs` 冻结资料重放；net `rlv2_routes.rs:ticket_assist_profiles` 读好友资料并按内容包职业筛选 | **WEAK** | 14 组请求/11 组响应；仅 `player.state=INIT`、`needAssist=true`、state=1 且票允许该职业时写 `assistList[profession]`，每项为 `{orig,recruit}`，`needAssist` 保持原值。WAL payload 包含完整候选快照，不在重放时重新读取好友资料。WEAK：`powerScore` 暂用既有社交路由占位值，真实客户端回归未做。 |
+| 25 | /rlv2/recruitAssistChar | `RoguelikeRecruitAssistCharRequest{ticketIndex,profession,assistUid,assistCharId}`；抓包响应含 `chars` 与 `playerDataDelta` | `rlv2/recruit.rs:recruit_assist_char`；shard op=285 + 确定性重放；net 只转发请求 | **WEAK** | 消费已缓存的 `{orig,recruit}` 候选，校验初始招募阶段、票资格、职业、uid、charId；信赖置内容包上限并校验希望后累加 `population.cost`，票置 state=2、移除该票 RECRUIT、写 troop 并计入 `assistRecruits`。response102 的 `chars[0]` 与票 result 一致，troop 实例使用局内序号。WEAK：尚未执行真实客户端回归。 |
+| 26 | /rlv2/stashRecruitTicket | `RoguelikeStashTicketRequest{index}`；响应 delta | `rlv2/recruit.rs:stash_recruit_ticket`；shard op=286 + 重放；内容包 `StashableTickets`/`GameConst.recruitStashMaxNum` | **WEAK** | 只允许内容包可存的非初始、未完成票；达到主题上限或映射缺失时空 delta；成功后添加存票 id、关闭原票并移除其 RECRUIT。此端点没有配对抓包。 |
+| 27 | /rlv2/useStashedTicket | `RoguelikeStashedTicketUseRequest{id}`；响应 delta | `rlv2/recruit.rs:use_stashed_ticket`；shard op=287 + `record.ts` 重放；随后复用 `active_recruit_ticket` 生成候选 | **WEAK** | 接受原票 index 或存票 id；消费一张存票，创建并激活新票。候选由主账号干员池与记录时间确定性复算。此端点没有配对抓包，主题数据与重复取票语义未做真实客户端回归。 |
 
 ## 细节
 
@@ -365,3 +369,10 @@ TOP 遗留（按优先级）：
 - 数据：122 份商店快照离线复算——r2 141 条 3 违例（全部 0 元特殊快照）、r3 371 条 0 违例、r4 417 条 0 违例；r4 recycle 332 条/24 唯一 item 形状 0 违例。
 - 探针：`tmp/s188/probe.mjs` **224 断言 / 0 FAIL**（真实档 syncData 两次逐字节一致、r2/r3/r4 各店 goods 逐件核对、r3 半价店 boss 藏品 1→1 证明 ceil、r4 recycle/withdrawLimit 全核对）；Lead 在 settle+shop 合并树上复跑 224/0、回归 s182 94/0。
 - 遗留 WEAK：r4 goods 仍 5 件（抓包 9/10 且含 FRAGMENT，属后续切片）、recycle 售价 1/2 无包内来源、r2 rd 触发规则未知、r1/r5/r6 无抓包沿用旧口径、baseCost 例外（`_double_` 券 5 等）未做。
+
+### 18) 招募券助战与存取（2026-11-23）
+
+- **助战列表**：按 PRTS 通用规则仅在初始招募阶段开放；`getTicketAssistList` 由网络层从好友与已登记社交账号读取助战资料，按内容包职业和 `MaxSquadAssistDisplayNum` 筛选。规则层还要求票 `needAssist=true`、state=1 且 `ProfessionList` 包含该职业，写入 `assistList[profession]` 的 `{orig,recruit}` 快照并保留 `needAssist` 原值。WAL op=284 冻结完整筛选结果，重放不查询社交数据。
+- **助战招募**：`recruitAssistChar` 只从票内已冻结名单中取 `recruit` 投影，校验初始招募阶段、票资格、职业、UID、干员与希望后，按内容包信赖上限置满信赖并消费对应希望；随后移除 RECRUIT、追加 troop 干员并累加 `dnExt.rlv2.run.assistRecruits`。WAL op=285 记录四个请求字段；response102 抓包的 `chars` 与 `playerDataDelta` 均已实现，`troopInstId` 保持候选值，troop 内 `instId` 使用局内序号。
+- **存票闭环**：op=286 按 `StashableTickets` 与 `GameConst.recruitStashMaxNum` 存入变体 id，关闭原票并移除对应 pending；op=287 接受原票索引或存票 id，消费一张并创建/激活新票，候选用 `record.ts` 重放。规则位于 `crates/dtnext-rules/src/rlv2/recruit.rs`，协议分发在 `crates/dtnext-net/src/rlv2_routes.rs`，分片写入与恢复在 `crates/dtnext-shard/src/rlv2.rs` / `src/replay/rlv2.rs`。
+- **剩余 WEAK**：`powerScore` 暂沿用现有社交助战路由的占位值；stash/use 没有配对抓包；真实客户端流程未回归。本轮通过 rules/shard/net 编译与 `contract.ps1 -Check`，不以编译结果替代行为验证。PRTS 证据采用集成战略通用规则页 r448680（2026-11-08），具体主题仍以内容包为准。

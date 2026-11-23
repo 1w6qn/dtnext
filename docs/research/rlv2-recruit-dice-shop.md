@@ -5,7 +5,7 @@
 > 相关：rlv2-combat-loop.md、rlv2-battle-reward.md、rlv2-move-scene.md（BATTLE_SHOP 生成）、rlv2-game-settle.md（结算全量）。本文不重复。
 > 计数口径：文中 N 对/N 份指可成功配对的请求-响应；原始目录文件数含响应文件、旧命名与重复，故大于任务描述里的请求数。
 
-> **实施状态**：写作时本文 16 条任务路由（nodeMission 拆 3 个端点后共 18 个 HTTP 路由）本仓**全部未实现**。后续进展：**`gameSettle` 已由第一百八十五切片阶段2 接网、BATTLE_SHOP 价格口径由第一百八十七切片对齐（消费端点 buyGoods/leaveShop 由切片188 落地中）**；**招募链 3 条已由第一百八十四切片实现并审计**（`/rlv2/activeRecruitTicket`、`/rlv2/recruitChar`、`/rlv2/closeRecruitTicket`，WAL op=226/227/228，契约 325 endpoints/321 covered；`tmp/s185/probe.mjs` 106/0）；`gameSettle` 的**规则核心**已由第一百八十五切片交付（`rlv2_settle.rs`，6 份抓包 48/0，未接网）；`/rlv2/diceChoice` 的 wire/LEAVE/REROLL 取证见 `rlv2-dice-choice.md`（待实现），商店的官方 wire 与价格公式见 `rlv2-shop-data.md`。其余（diceChoice/buyGoods/leaveShop/battlePass/useTotem/gameSettle 端点）仍未实现。
+> **实施状态（2026-11-23）**：招募券常规激活/招募/关闭、助战列表/助战招募、特殊主题存票/取票均已接入契约、rules、shard、HTTP 与 WAL 重放。助战候选按 `{orig,recruit}` 形状缓存并随 WAL 冻结；仅初始招募阶段且 `needAssist=true` 的票允许助战，入队时按内容包信赖上限置满信赖并正常消耗希望。机制按 PRTS Wiki《集成战略》r448680（2026-11-08）校核，具体主题差异仍以内容包为准。response102 抓包显示助战招募返回顶层 `chars` 与 `playerDataDelta`，优先于反编译类 delta-only 形状。存票端点无配对抓包，按参考实现与内容包字段实现并标为 WEAK。其余专题的实施情况见对应审计文档与当前契约。
 
 ## §0 结论速览
 
@@ -145,23 +145,29 @@ PENDING(GAME_SETTLE) --gameSettle--> current 八节 null + outer 记账
 }}}},"deleted":{}}}
 ~~~
 
-- 仅 state=1；写 ticket.assistList[profession]、starFriendAssistList、needAssist=false；社交失败降级 [] 不报错。
-- 无内容包；单账号返回空列表即可。成本 S，不阻塞。WAL 可轻量/不 log（写空数组幂等）。
-- 未验证：assistList 条目结构、空列表是否影响客户端。
+- 仅初始招募阶段、`needAssist=true`、state=1 且该票允许请求职业时写入 `ticket.assistList[profession]`；每项含完整 `orig` 名片和按内容包构造的 `recruit` 干员快照，`needAssist` 保持原值。候选来自好友和已登记社交账号；资料不可用时按空列表处理。
+- 空结果也是票状态变更，使用 WAL op=284。payload 冻结完整候选快照，重放不重新读取可能变化的社交资料。
+- 响应类继承 `PlayerDeltaResponse`，没有独立顶层名单字段；名单保存在招募券并由 delta 下发。
+- 仍 WEAK：`powerScore` 暂用现有社交助战路由的占位值；尚未做真实客户端流程回归。
 
 #### 2.1.4 POST /rlv2/recruitAssistChar
 
-请求 {"ticketIndex":"t_1","profession":"MEDIC","assistUid":"221094565","assistCharId":"char_1035_wisdel"}；响应骨架 {"chars":[{"type":"ASSIST","charId":"char_1035_wisdel","instId":"6"}],"playerDataDelta":{"modified":{"rlv2":{"current":{"inventory":{"recruit":{"t_1":{"state":2,"result":{"charId":"char_1035_wisdel"},"list":[],"assistList":[]}}},"troop":{"chars":{"1":{"charId":"char_1035_wisdel","type":"ASSIST"}}},"pending":[GAME_INIT_RECRUIT]}}}}}。[抓包 6/5]
+请求 {"ticketIndex":"t_1","profession":"MEDIC","assistUid":"221094565","assistCharId":"char_1035_wisdel"}；成功消费该票对应的助战快照、置 state=2、清空 list/assistList、保存 result 和新增 `troop.chars` 实例，并移除该票的 RECRUIT pending。[抓包 6/5]
 
-- 校验好友名片、assistCharList 含该 id、职业匹配；成功后按 recruitChar 的 done 路径；runProgress.assistRecruits+1。
-- 单账号不可达；建议先做「校验失败→200 空 delta」，有社交数据再接。成本 M，不阻塞。WAL payload 4 字段，结果确定。
-- 未验证：好友校验、assist 属性快照；单账号无法端到端。
+- 校验请求 UID/干员必须出现在此票按 profession 缓存的名单中，且客户端内容包职业匹配；成功后从 `recruit` 快照取干员、按内容包信赖上限置满信赖、校验并扣除对应希望、添加本局 troop 并累加 `dnExt.rlv2.run.assistRecruits`。
+- response102 抓包实际返回 `chars` 和 `playerDataDelta`，并将 `player.property.population.cost` 增加候选 `population`；`chars[0]`、票 result 使用候选 `recruit` 投影，troop 版本剥离消耗和展示字段并分配局内序号。WAL op=285 只存四个请求字段，完整资料已由前序 op=284 写入票并冻结。
+- 仍 WEAK：`powerScore` 暂用既有社交助战路由占位值；尚未完成真实好友客户端回归。
 
 #### 2.1.5 POST /rlv2/closeRecruitTicket
 
 请求 {"id":"t_41"}；响应骨架 {"playerDataDelta":{"modified":{"rlv2":{"current":{"inventory":{"recruit":{"t_41":{"state":3,"list":[]}}},"player":{"state":"PENDING","pending":[]},"record":{}}}}}；参考：ticket.state=3、list=[]，票保留，不发放/不删票。[抓包仅 2 请求/1 对，t_41 不在快照、t_4 样本 state=2/result null 矛盾 → WEAK]
 
 - 成本 S，不阻塞；WAL 新 op {id}，state=3 再关 no-op。未验证：是否应移除该票 RECRUIT pending（建议保留，按参考）。
+
+#### 2.1.6 POST /rlv2/stashRecruitTicket 与 2.1.7 POST /rlv2/useStashedTicket
+
+- 两端点仅在有 `StashableTickets` 数据的主题可用；按 `GameConst.recruitStashMaxNum` 限制存量，存票时关闭原票并移除其 RECRUIT pending，取票时消耗一张存票、生成新票并立即激活。
+- 存票 WAL op=286，取票 WAL op=287；取票用 WAL `record.ts` 复算候选。详细字段、主题范围和未确认边界集中记录于 [rlv2-meta-flow.md §2.9-2.10](rlv2-meta-flow.md)。目前没有配对抓包，按参考实现与内容包实现，判为 WEAK。
 
 ### 2.2 骰子
 

@@ -331,6 +331,562 @@ pub struct RecruitOutcome {
     pub changed: bool,
 }
 
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct TicketAssistOutcome {
+    pub assist_list: Vec<Value>,
+    pub changed: bool,
+}
+
+fn profession_id(profession: &str) -> Option<i64> {
+    match profession {
+        "WARRIOR" => Some(0),
+        "SNIPER" => Some(1),
+        "TANK" => Some(2),
+        "MEDIC" => Some(3),
+        "SUPPORT" => Some(4),
+        "CASTER" => Some(5),
+        "SPECIAL" => Some(6),
+        "PIONEER" => Some(7),
+        _ => None,
+    }
+}
+
+fn ticket_allows_profession(info: &Record<'_>, profession: &str) -> bool {
+    let Some(id) = profession_id(profession) else {
+        return false;
+    };
+    info.list("ProfessionList").is_some_and(|list| {
+        (0..list.len()).any(|index| list.i64(index) == Some(id))
+    })
+}
+
+fn ticket_allows_assist(current: &Value, ticket: &Value) -> bool {
+    current
+        .get("player")
+        .and_then(|player| player.get("state"))
+        .and_then(Value::as_str)
+        == Some("INIT")
+        && ticket.get("needAssist").and_then(Value::as_bool) == Some(true)
+}
+
+fn stashed_ticket_id(detail: &Record<'_>, ticket_id: &str) -> Option<String> {
+    let tickets = detail.list("StashableTickets")?;
+    for index in 0..tickets.len() {
+        let entry = tickets.table(index)?;
+        if entry.str("Key") != Some(ticket_id) {
+            continue;
+        }
+        let value = entry.table("Value")?;
+        return value
+            .str("StashedTicketId")
+            .or_else(|| value.str("stashedTicketId"))
+            .map(str::to_string);
+    }
+    None
+}
+
+/// 按职业缓存助战资料，供后续选择与 WAL 重放使用。
+pub fn get_ticket_assist_list(
+    state: &mut PlayerState,
+    pkg: &Package,
+    ticket_index: &str,
+    profession: &str,
+    assist_list: &[Value],
+) -> Result<TicketAssistOutcome, RuleError> {
+    let Some(theme) = current_theme(state) else {
+        return Err(RuleError::bad_request("当前没有进行中的集成战略对局"));
+    };
+    let Some(ticket_id) = state
+        .get(&["rlv2", "current", "inventory", "recruit", ticket_index, "id"])
+        .and_then(|value| value.as_str().map(str::to_string))
+    else {
+        return Ok(TicketAssistOutcome::default());
+    };
+    let Some(detail) = pkg.record(RLV2_TABLE, RLV2_DETAILS, &theme) else {
+        return Err(RuleError::bad_request(format!("未知集成战略主题：{theme}")));
+    };
+    let Some(info) = recruit_ticket_info(&detail, &ticket_id) else {
+        return Ok(TicketAssistOutcome::default());
+    };
+    if !ticket_allows_profession(&info, profession) {
+        return Ok(TicketAssistOutcome::default());
+    }
+    let Some(mut current) = state.get(&["rlv2", "current"]) else {
+        return Ok(TicketAssistOutcome::default());
+    };
+    let Some(mut ticket) = current
+        .get("inventory")
+        .and_then(|value| value.get("recruit"))
+        .and_then(|value| value.get(ticket_index))
+        .cloned()
+    else {
+        return Ok(TicketAssistOutcome::default());
+    };
+    if ticket.get("state").and_then(Value::as_i64) != Some(1)
+        || !ticket_allows_assist(&current, &ticket)
+    {
+        return Ok(TicketAssistOutcome::default());
+    }
+
+    let max_levels = pkg
+        .root_record(GAME_DATA_TABLE, GAME_DATA_CLASS)
+        .and_then(|record| record.int_lists("MaxLevel"))
+        .unwrap_or_default();
+    let mut snapshot = Vec::with_capacity(assist_list.len());
+    for entry in assist_list {
+        let Some(orig) = entry.get("orig") else {
+            continue;
+        };
+        let Some(slot) = orig
+            .get("assistSlotIndex")
+            .and_then(Value::as_u64)
+            .and_then(|index| usize::try_from(index).ok())
+        else {
+            continue;
+        };
+        let Some(source) = orig
+            .get("assistCharList")
+            .and_then(Value::as_array)
+            .and_then(|entries| entries.get(slot))
+        else {
+            continue;
+        };
+        let Some(char_id) = source.get("charId").and_then(Value::as_str) else {
+            continue;
+        };
+        if crate::quest::char_profession(pkg, char_id).as_deref() != Some(profession) {
+            continue;
+        }
+        let recruit = if let Some(recruit) = entry.get("recruit") {
+            if recruit.get("charId").and_then(Value::as_str) != Some(char_id) {
+                continue;
+            }
+            recruit.clone()
+        } else {
+            let Some(recruit) = build_assist_recruit_candidate(
+                pkg,
+                &theme,
+                snapshot.len(),
+                source,
+                &max_levels,
+            ) else {
+                continue;
+            };
+            recruit
+        };
+        snapshot.push(json!({ "orig": orig, "recruit": recruit }));
+    }
+
+    let mut assists = ticket
+        .get("assistList")
+        .and_then(Value::as_object)
+        .cloned()
+        .unwrap_or_default();
+    let assist_list_value = Value::Array(snapshot.clone());
+    let changed = assists.get(profession) != Some(&assist_list_value);
+    if changed {
+        assists.insert(profession.to_string(), assist_list_value);
+        ticket["assistList"] = Value::Object(assists);
+        current["inventory"]["recruit"][ticket_index] = ticket;
+        state.set_value(&["rlv2", "current", "inventory"], current["inventory"].clone())?;
+    }
+    Ok(TicketAssistOutcome {
+        assist_list: snapshot,
+        changed,
+    })
+}
+
+fn build_assist_recruit_candidate(
+    pkg: &Package,
+    theme: &str,
+    index: usize,
+    source: &Value,
+    max_levels: &[Vec<i64>],
+) -> Option<Value> {
+    let char_id = source.get("charId").and_then(Value::as_str)?;
+    let character = pkg.record(CHARACTER_TABLE, CHARS_CONTAINER, char_id)?;
+    let rarity = character.i64("Rarity").unwrap_or(-1);
+    let source_evolve = source
+        .get("evolvePhase")
+        .and_then(Value::as_i64)
+        .unwrap_or(0);
+    let mut evolve_phase = source_evolve;
+    let mut level = source.get("level").and_then(Value::as_i64).unwrap_or(1);
+    if source_evolve == 2 {
+        evolve_phase = 1;
+        level = max_levels
+            .get(usize::try_from(rarity).ok()?)
+            .and_then(|row| row.get(1))
+            .copied()
+            .unwrap_or(1);
+    }
+    let mut candidate = json!({
+        "instId": index.to_string(),
+        "type": "ASSIST",
+        "population": recruit_population_for(theme, rarity),
+        "isUpgrade": false,
+        "charId": char_id,
+        "evolvePhase": evolve_phase,
+        "level": level,
+        "exp": 0,
+        "favorPoint": source.get("favorPoint").map(value_round_i64).unwrap_or(0),
+        "potentialRank": source.get("potentialRank").and_then(Value::as_i64).unwrap_or(0),
+        "mainSkillLvl": source.get("mainSkillLvl").and_then(Value::as_i64).unwrap_or(1),
+        "skills": source.get("skills").cloned().unwrap_or_else(|| json!([])),
+        "defaultSkillIndex": source.get("skillIndex").and_then(Value::as_i64).unwrap_or(0).max(0),
+        "skin": source.get("skinId").cloned().unwrap_or(Value::Null),
+        "upgradeLimited": true,
+        "upgradePhase": 0,
+        "charBuff": [],
+        "isCure": false,
+        "troopInstId": "0",
+    });
+    if let Some(object) = candidate.as_object_mut() {
+        for field in ["currentEquip", "equip"] {
+            if let Some(value) = source.get(field).filter(|value| !value.is_null()) {
+                object.insert(field.to_string(), value.clone());
+            }
+        }
+    }
+    Some(candidate)
+}
+
+/// 仅从 getTicketAssistList 已落盘的快照中消费助战选择。
+pub fn recruit_assist_char(
+    state: &mut PlayerState,
+    pkg: &Package,
+    ticket_index: &str,
+    profession: &str,
+    assist_uid: &str,
+    assist_char_id: &str,
+) -> Result<RecruitOutcome, RuleError> {
+    let Some(theme) = current_theme(state) else {
+        return Err(RuleError::bad_request("当前没有进行中的集成战略对局"));
+    };
+    let Some(detail) = pkg.record(RLV2_TABLE, RLV2_DETAILS, &theme) else {
+        return Err(RuleError::bad_request(format!("未知集成战略主题：{theme}")));
+    };
+    let Some(mut current) = state.get(&["rlv2", "current"]) else {
+        return Err(RuleError::bad_request("当前没有进行中的集成战略对局"));
+    };
+    let Some(mut inventory) = current.get("inventory").cloned() else {
+        return Ok(RecruitOutcome::empty());
+    };
+    let Some(mut recruit) = inventory.get("recruit").and_then(Value::as_object).cloned() else {
+        return Ok(RecruitOutcome::empty());
+    };
+    let Some(mut ticket) = recruit.get(ticket_index).cloned() else {
+        return Ok(RecruitOutcome::empty());
+    };
+    if ticket.get("state").and_then(Value::as_i64) == Some(2) {
+        let result = ticket.get("result").cloned().unwrap_or(Value::Null);
+        return Ok(if result.is_null() {
+            RecruitOutcome::empty()
+        } else {
+            RecruitOutcome {
+                chars: vec![result],
+                changed: false,
+            }
+        });
+    }
+    if ticket.get("state").and_then(Value::as_i64) != Some(1) {
+        return Ok(RecruitOutcome::empty());
+    }
+    if !ticket_allows_assist(&current, &ticket) {
+        return Ok(RecruitOutcome::empty());
+    }
+    let ticket_id = ticket.get("id").and_then(Value::as_str).unwrap_or_default();
+    let Some(info) = recruit_ticket_info(&detail, ticket_id) else {
+        return Ok(RecruitOutcome::empty());
+    };
+    if !ticket_allows_profession(&info, profession) {
+        return Ok(RecruitOutcome::empty());
+    }
+    let Some(entries) = ticket
+        .get("assistList")
+        .and_then(|value| value.get(profession))
+        .and_then(Value::as_array)
+    else {
+        return Ok(RecruitOutcome::empty());
+    };
+    let Some(cached) = entries.iter().find(|entry| {
+        entry
+            .get("orig")
+            .and_then(|orig| orig.get("uid"))
+            .and_then(Value::as_str)
+            == Some(assist_uid)
+            && entry
+                .get("recruit")
+                .and_then(|recruit| recruit.get("charId"))
+                .and_then(Value::as_str)
+                == Some(assist_char_id)
+    }) else {
+        return Ok(RecruitOutcome::empty());
+    };
+    if crate::quest::char_profession(pkg, assist_char_id).as_deref() != Some(profession) {
+        return Ok(RecruitOutcome::empty());
+    }
+    let Some(mut result) = cached.get("recruit").cloned() else {
+        return Ok(RecruitOutcome::empty());
+    };
+    result["favorPoint"] = json!(crate::intimacy::load_max_favor(pkg));
+    let mut player = current.get("player").cloned().unwrap_or_else(|| json!({}));
+    let cost = result
+        .get("population")
+        .and_then(Value::as_i64)
+        .unwrap_or(0)
+        .max(0);
+    add_recruit_population(&mut player, cost)?;
+
+    let mut troop = current
+        .get("troop")
+        .cloned()
+        .unwrap_or_else(|| json!({ "chars": {} }));
+    let mut troop_chars = troop
+        .get("chars")
+        .and_then(Value::as_object)
+        .cloned()
+        .unwrap_or_default();
+    let troop_index = troop_chars.len() as i64 + 1;
+    let mut troop_char = result.clone();
+    if let Some(object) = troop_char.as_object_mut() {
+        for key in [
+            "population",
+            "troopInstId",
+            "isUpgrade",
+            "isCure",
+            "currentEquip",
+            "equip",
+        ] {
+            object.remove(key);
+        }
+        object.insert("instId".into(), json!(troop_index.to_string()));
+    }
+    troop_chars.insert(troop_index.to_string(), troop_char);
+    troop["chars"] = Value::Object(troop_chars);
+
+    ticket["state"] = json!(2);
+    ticket["list"] = json!([]);
+    ticket["assistList"] = json!({});
+    ticket["result"] = result.clone();
+    recruit.insert(ticket_index.to_string(), ticket);
+    inventory["recruit"] = Value::Object(recruit);
+    current["inventory"] = inventory;
+    current["troop"] = troop;
+
+    let mut pending = player
+        .get("pending")
+        .and_then(Value::as_array)
+        .cloned()
+        .unwrap_or_default();
+    pending.retain(|event| {
+        let is_recruit = event.get("type").and_then(Value::as_str) == Some("RECRUIT");
+        let same_ticket = event
+            .get("content")
+            .and_then(|content| content.get("recruit"))
+            .and_then(|recruit| recruit.get("ticket"))
+            .and_then(Value::as_str)
+            == Some(ticket_index);
+        !(is_recruit && same_ticket)
+    });
+    player["pending"] = Value::Array(pending);
+    state.set_value(&["rlv2", "current", "player"], player)?;
+    state.set_value(&["rlv2", "current", "inventory"], current["inventory"].clone())?;
+    state.set_value(&["rlv2", "current", "troop"], current["troop"].clone())?;
+    super::common::run_counter_add(state, &["assistRecruits"], 1);
+    Ok(RecruitOutcome {
+        chars: vec![result],
+        changed: true,
+    })
+}
+
+fn add_recruit_population(player: &mut Value, cost: i64) -> Result<(), RuleError> {
+    let hope = player
+        .get("property")
+        .and_then(|property| property.get("population"))
+        .cloned();
+    let max_hope = hope
+        .as_ref()
+        .and_then(|value| value.get("max"))
+        .and_then(Value::as_i64)
+        .unwrap_or(0);
+    let used_hope = hope
+        .as_ref()
+        .and_then(|value| value.get("cost"))
+        .and_then(Value::as_i64)
+        .unwrap_or(0);
+    let available = max_hope.saturating_sub(used_hope);
+    if cost > available {
+        return Err(RuleError::bad_request(format!(
+            "希望不足：招募需要 {cost}，当前可用 {available}"
+        )));
+    }
+    if cost > 0 {
+        let mut hope = hope.unwrap_or_else(|| json!({ "cost": 0, "max": 0 }));
+        hope["cost"] = json!(used_hope.saturating_add(cost));
+        if let Some(property) = player.get_mut("property").and_then(Value::as_object_mut) {
+            property.insert("population".into(), hope);
+        }
+    }
+    Ok(())
+}
+
+/// 将未使用的非初始招募券收纳到后续对局可用的存票区。
+pub fn stash_recruit_ticket(
+    state: &mut PlayerState,
+    pkg: &Package,
+    ticket_index: &str,
+) -> Result<bool, RuleError> {
+    let Some(theme) = current_theme(state) else {
+        return Err(RuleError::bad_request("当前没有进行中的集成战略对局"));
+    };
+    let Some(detail) = pkg.record(RLV2_TABLE, RLV2_DETAILS, &theme) else {
+        return Err(RuleError::bad_request(format!("未知集成战略主题：{theme}")));
+    };
+    let Some(mut current) = state.get(&["rlv2", "current"]) else {
+        return Ok(false);
+    };
+    let Some(mut inventory) = current.get("inventory").cloned() else {
+        return Ok(false);
+    };
+    let Some(mut recruit) = inventory.get("recruit").and_then(Value::as_object).cloned() else {
+        return Ok(false);
+    };
+    let Some(mut ticket) = recruit.get(ticket_index).cloned() else {
+        return Ok(false);
+    };
+    let state_value = ticket.get("state").and_then(Value::as_i64).unwrap_or(0);
+    if state_value >= 2 || ticket.get("from").and_then(Value::as_str) == Some("initial") {
+        return Ok(false);
+    }
+    let ticket_id = ticket.get("id").and_then(Value::as_str).unwrap_or_default();
+    let Some(stashed_id) = stashed_ticket_id(&detail, ticket_id) else {
+        return Ok(false);
+    };
+    let limit = detail
+        .table("GameConst")
+        .and_then(|row| row.i64("recruitStashMaxNum"))
+        .or_else(|| {
+            detail
+                .table("GameConst")
+                .and_then(|row| row.i64("RecruitStashMaxNum"))
+        })
+        .or_else(|| inventory.get("stashRecruitLimit").and_then(Value::as_i64))
+        .unwrap_or(0)
+        .max(0) as usize;
+    let mut stash = inventory
+        .get("stashRecruit")
+        .and_then(Value::as_array)
+        .cloned()
+        .unwrap_or_default();
+    if limit == 0 || stash.len() >= limit {
+        return Ok(false);
+    }
+    stash.push(json!(stashed_id));
+    inventory["stashRecruit"] = Value::Array(stash);
+    ticket["state"] = json!(3);
+    ticket["list"] = json!([]);
+    recruit.insert(ticket_index.to_string(), ticket);
+    inventory["recruit"] = Value::Object(recruit);
+    current["inventory"] = inventory;
+    let mut player = current.get("player").cloned().unwrap_or_else(|| json!({}));
+    let mut pending = player
+        .get("pending")
+        .and_then(Value::as_array)
+        .cloned()
+        .unwrap_or_default();
+    pending.retain(|event| {
+        event.get("type").and_then(Value::as_str) != Some("RECRUIT")
+            || event
+                .get("content")
+                .and_then(|content| content.get("recruit"))
+                .and_then(|recruit| recruit.get("ticket"))
+                .and_then(Value::as_str)
+                != Some(ticket_index)
+    });
+    player["pending"] = Value::Array(pending);
+    current["player"] = player;
+    state.set_value(&["rlv2", "current", "inventory"], current["inventory"].clone())?;
+    state.set_value(&["rlv2", "current", "player"], current["player"].clone())?;
+    Ok(true)
+}
+
+/// 取出一张存票并立即激活；候选使用业务时间确定性生成。
+pub fn use_stashed_ticket(
+    state: &mut PlayerState,
+    pkg: &Package,
+    now: i64,
+    id: &str,
+) -> Result<bool, RuleError> {
+    let Some(theme) = current_theme(state) else {
+        return Err(RuleError::bad_request("当前没有进行中的集成战略对局"));
+    };
+    let Some(detail) = pkg.record(RLV2_TABLE, RLV2_DETAILS, &theme) else {
+        return Err(RuleError::bad_request(format!("未知集成战略主题：{theme}")));
+    };
+    let Some(mut current) = state.get(&["rlv2", "current"]) else {
+        return Ok(false);
+    };
+    let Some(mut inventory) = current.get("inventory").cloned() else {
+        return Ok(false);
+    };
+    let stash = inventory
+        .get("stashRecruit")
+        .and_then(Value::as_array)
+        .cloned()
+        .unwrap_or_default();
+    let (stored_id, position) = if let Some(position) = stash
+        .iter()
+        .position(|ticket| ticket.as_str() == Some(id))
+    {
+        (id.to_string(), position)
+    } else {
+        let Some(ticket) = inventory
+            .get("recruit")
+            .and_then(|value| value.get(id))
+            .and_then(Value::as_object)
+        else {
+            return Ok(false);
+        };
+        let ticket_id = ticket.get("id").and_then(Value::as_str).unwrap_or_default();
+        let Some(mapped_id) = stashed_ticket_id(&detail, ticket_id) else {
+            return Ok(false);
+        };
+        let Some(position) = stash.iter().position(|ticket| ticket.as_str() == Some(&mapped_id))
+        else {
+            return Ok(false);
+        };
+        (mapped_id, position)
+    };
+    let Some(info) = recruit_ticket_info(&detail, &stored_id) else {
+        return Ok(false);
+    };
+    let can_activate = info
+        .list("ProfessionList")
+        .is_some_and(|list| !list.is_empty() && profession_mask(&list) != 0)
+        && info.list("RarityList").is_some();
+    if !can_activate {
+        return Ok(false);
+    }
+    let mut remaining = stash;
+    remaining.remove(position);
+    inventory["stashRecruit"] = Value::Array(remaining);
+    current["inventory"] = inventory;
+    state.set_value(&["rlv2", "current", "inventory"], current["inventory"].clone())?;
+
+    let ticket_index = add_recruit_ticket_entry(&mut current, &stored_id, now);
+    if let Some(ticket) = current
+        .get_mut("inventory")
+        .and_then(|value| value.get_mut("recruit"))
+        .and_then(|value| value.get_mut(&ticket_index))
+    {
+        ticket["from"] = json!("stash");
+        ticket["needAssist"] = json!(true);
+    }
+    state.set_value(&["rlv2", "current", "inventory"], current["inventory"].clone())?;
+    Ok(active_recruit_ticket(state, pkg, now, &ticket_index)?)
+}
+
 impl RecruitOutcome {
     fn empty() -> Self {
         Self {
@@ -712,39 +1268,13 @@ pub fn recruit_char(
     };
     // 官方 chars[].instId 就是请求的 optionId（候选序号）；防御性补齐。
     result["instId"] = json!(option_id);
+    let mut player = current.get("player").cloned().unwrap_or_else(|| json!({}));
     let cost = result
         .get("population")
         .and_then(Value::as_i64)
         .unwrap_or(0)
         .max(0);
-    let mut player = current.get("player").cloned().unwrap_or_else(|| json!({}));
-    let hope = player
-        .get("property")
-        .and_then(|property| property.get("population"))
-        .cloned();
-    let max_hope = hope
-        .as_ref()
-        .and_then(|value| value.get("max"))
-        .and_then(Value::as_i64)
-        .unwrap_or(0);
-    let used_hope = hope
-        .as_ref()
-        .and_then(|value| value.get("cost"))
-        .and_then(Value::as_i64)
-        .unwrap_or(0);
-    let available = max_hope.saturating_sub(used_hope);
-    if cost > available {
-        return Err(RuleError::bad_request(format!(
-            "希望不足：招募需要 {cost}，当前可用 {available}"
-        )));
-    }
-    if cost > 0 {
-        let mut hope = hope.unwrap_or_else(|| json!({ "cost": 0, "max": 0 }));
-        hope["cost"] = json!(used_hope.saturating_add(cost));
-        if let Some(property) = player.get_mut("property").and_then(Value::as_object_mut) {
-            property.insert("population".into(), hope);
-        }
-    }
+    add_recruit_population(&mut player, cost)?;
     let mut troop = current
         .get("troop")
         .cloned()

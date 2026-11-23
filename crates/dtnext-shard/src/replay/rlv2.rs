@@ -7,16 +7,21 @@ use crate::persist::{
     OP_RLV2_CHOOSE_INITIAL_RECRUIT_SET, OP_RLV2_CHOOSE_INITIAL_RELIC, OP_RLV2_CLOSE_RECRUIT_TICKET,
     OP_RLV2_CONFIRM_PREDICT, OP_RLV2_CONFIRM_TRADER_RETURN, OP_RLV2_CONFIRM_ZONE_REWARD,
     OP_RLV2_CREATE_GAME, OP_RLV2_DICE_CHOICE, OP_RLV2_FINISH_BATTLE_REWARD, OP_RLV2_FINISH_EVENT,
-    OP_RLV2_GAME_SETTLE, OP_RLV2_GIVE_UP_GAME, OP_RLV2_MOVE_AND_BATTLE_START, OP_RLV2_MOVE_TO,
+    OP_RLV2_GAME_SETTLE, OP_RLV2_GET_TICKET_ASSIST_LIST, OP_RLV2_GIVE_UP_GAME,
+    OP_RLV2_MOVE_AND_BATTLE_START, OP_RLV2_MOVE_TO,
     OP_RLV2_READ_ENDING_CHANGE, OP_RLV2_RECRUIT_CHAR, OP_RLV2_REFRESH_SHOP, OP_RLV2_REROLL_NODE,
-    OP_RLV2_SELECT_CHOICE, OP_RLV2_SET_PINNED, OP_RLV2_SHOP_ACTION, OP_RLV2_SHOP_BATTLE_START,
+    OP_RLV2_RECRUIT_ASSIST_CHAR, OP_RLV2_SELECT_CHOICE, OP_RLV2_SET_PINNED,
+    OP_RLV2_SHOP_ACTION, OP_RLV2_SHOP_BATTLE_START, OP_RLV2_STASH_RECRUIT_TICKET,
+    OP_RLV2_USE_STASHED_TICKET,
 };
 use dtnext_state::PlayerState;
 
 pub(super) fn is_op(op: u16) -> bool {
     matches!(
         op,
-        OP_RLV2_CREATE_GAME..=OP_RLV2_GAME_SETTLE | OP_RLV2_SHOP_ACTION..=OP_RLV2_REROLL_NODE
+        OP_RLV2_CREATE_GAME..=OP_RLV2_GAME_SETTLE
+            | OP_RLV2_SHOP_ACTION..=OP_RLV2_REROLL_NODE
+            | OP_RLV2_GET_TICKET_ASSIST_LIST..=OP_RLV2_USE_STASHED_TICKET
     )
 }
 
@@ -366,6 +371,122 @@ pub(super) fn apply(context: &Context<'_>, state: &mut PlayerState, record: &Rec
                     uid = %record.uid,
                     error = %err,
                     "replay rlv2 closeRecruitTicket failed"
+                );
+            }
+        }
+        OP_RLV2_GET_TICKET_ASSIST_LIST => {
+            let Some(payload) = record_payload(record) else {
+                return;
+            };
+            let Some(package) = package else {
+                return;
+            };
+            let ticket_index = payload
+                .get("ticketIndex")
+                .and_then(serde_json::Value::as_str)
+                .unwrap_or_default();
+            let profession = payload
+                .get("profession")
+                .and_then(serde_json::Value::as_str)
+                .unwrap_or_default();
+            let assist_list = payload
+                .get("assistList")
+                .and_then(serde_json::Value::as_array)
+                .cloned()
+                .unwrap_or_default();
+            if let Err(err) = dtnext_rules::rlv2::get_ticket_assist_list(
+                state,
+                package,
+                ticket_index,
+                profession,
+                &assist_list,
+            ) {
+                tracing::warn!(
+                    seq = record.seq,
+                    uid = %record.uid,
+                    error = %err,
+                    "replay rlv2 getTicketAssistList failed"
+                );
+            }
+        }
+        OP_RLV2_RECRUIT_ASSIST_CHAR => {
+            let Some(payload) = record_payload(record) else {
+                return;
+            };
+            let Some(package) = package else {
+                return;
+            };
+            let ticket_index = payload
+                .get("ticketIndex")
+                .and_then(serde_json::Value::as_str)
+                .unwrap_or_default();
+            let profession = payload
+                .get("profession")
+                .and_then(serde_json::Value::as_str)
+                .unwrap_or_default();
+            let assist_uid = payload
+                .get("assistUid")
+                .and_then(serde_json::Value::as_str)
+                .unwrap_or_default();
+            let assist_char_id = payload
+                .get("assistCharId")
+                .and_then(serde_json::Value::as_str)
+                .unwrap_or_default();
+            if let Err(err) = dtnext_rules::rlv2::recruit_assist_char(
+                state,
+                package,
+                ticket_index,
+                profession,
+                assist_uid,
+                assist_char_id,
+            ) {
+                tracing::warn!(
+                    seq = record.seq,
+                    uid = %record.uid,
+                    error = %err,
+                    "replay rlv2 recruitAssistChar failed"
+                );
+            }
+        }
+        OP_RLV2_STASH_RECRUIT_TICKET => {
+            let Some(payload) = record_payload(record) else {
+                return;
+            };
+            let Some(package) = package else {
+                return;
+            };
+            let index = payload
+                .get("index")
+                .and_then(serde_json::Value::as_str)
+                .unwrap_or_default();
+            if let Err(err) = dtnext_rules::rlv2::stash_recruit_ticket(state, package, index) {
+                tracing::warn!(
+                    seq = record.seq,
+                    uid = %record.uid,
+                    error = %err,
+                    "replay rlv2 stashRecruitTicket failed"
+                );
+            }
+        }
+        OP_RLV2_USE_STASHED_TICKET => {
+            let Some(payload) = record_payload(record) else {
+                return;
+            };
+            let Some(package) = package else {
+                return;
+            };
+            let id = payload
+                .get("id")
+                .and_then(serde_json::Value::as_str)
+                .unwrap_or_default();
+            if let Err(err) =
+                dtnext_rules::rlv2::use_stashed_ticket(state, package, record.ts, id)
+            {
+                tracing::warn!(
+                    seq = record.seq,
+                    uid = %record.uid,
+                    error = %err,
+                    "replay rlv2 useStashedTicket failed"
                 );
             }
         }
