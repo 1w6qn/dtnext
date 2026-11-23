@@ -31,10 +31,17 @@ pub(super) fn followup_choices(detail: &Record<'_>, choice_id: &str) -> Vec<Stri
 }
 
 pub(super) fn scene_choices(detail: &Record<'_>, scene_id: &str) -> Vec<String> {
+    if let Some((stem, choices)) = super::blackstream_story::scene_options(scene_id) {
+        return choices.iter().map(|id| format!("choice_ro6_{stem}_{id}")).collect();
+    }
+
     let (stem, suffixes): (&str, &[u8]) = match scene_id {
         "scene_ro6_sacrifice1_enter" => ("ro6_sacrifice1", &[5, 11]),
         "scene_ro6_sacrifice2_enter" => ("ro6_sacrifice2", &[5, 11]),
-        "scene_ro6_final1_enter" => ("ro6_final1", &[1]),
+        "scene_ro6_scout_enter" => ("ro6_scout", &[1, 2]),
+        "scene_ro6_final1_enter" => ("ro6_final1", &[1, 8]),
+        "scene_ro6_final1_4" => ("ro6_final1", &[3]),
+        "scene_ro6_final1_6" => ("ro6_final1", &[3]),
         "scene_ro6_final1_3" => ("ro6_final1", &[3]),
         "scene_ro6_evacuate_enter" => ("ro6_evacuate", &[1, 2]),
         "scene_ro6_evacuate2_enter" => ("ro6_evacuate2", &[1, 2]),

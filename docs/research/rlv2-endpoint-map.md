@@ -54,8 +54,8 @@
 | /rlv2/finishBattleReward | 空体（契约内部名 RoguelikeFinishRewardRequest/Response；客户端无专类，死类 RoguelikeFinishNode* 无调用点） | delta | 51/51/1 | 已实现（WEAK） | 清 BATTLE_REWARD 回 WAIT_MOVE；2/51 样本清完转 DICE/PREDICT | 是（层末例外未实现） |
 | /rlv2/gridZone/moveTo | RoguelikeStepMoveToRequest{route[]} | RoguelikeStepMoveToResponse（delta、pushMessage） | 0/0/0 | 已实现（步行与载具） | RL06 主题的移动路径（替代 /rlv2/moveTo） | 条件（仅 rogue_6） |
 | /rlv2/gridZone/moveAndBattleStart | RoguelikeStepMoveToAndStartBattleRequest{route,stageId,squad} | RoguelikeStepMoveToAndStartBattleResponse（: DefaultStartBattleResponse）+ battleId、pushMessage | 0/0/0 | 已实现（WEAK） | RL06 移动并产生 BATTLE | 条件（仅 rogue_6） |
-| /rlv2/gridZone/emptyStep | RoguelikeEmptyStepRequest（空体） | RoguelikeEmptyStepResponse（delta） | 0/0/0 | 已实现（WEAK） | RL06 步数确认（stepRemain=0、needConfirmStepZero） | 条件（仅 rogue_6） |
-| /rlv2/gridZone/readStepZero | RoguelikeReadStepZeroRequest（空体） | RoguelikeReadStepZeroResponse（delta） | 0/0/0 | 已实现（WEAK） | RL06 起点确认 | 条件（仅 rogue_6） |
+| /rlv2/gridZone/emptyStep | RoguelikeEmptyStepRequest（空体） | RoguelikeEmptyStepResponse（delta） | 0/0/0 | 已实现（WEAK） | 消耗 1 行动力，耗尽时检查回黑潭入口或生成追猎 | 条件（仅 rogue_6） |
+| /rlv2/gridZone/readStepZero | RoguelikeReadStepZeroRequest（空体） | RoguelikeReadStepZeroResponse（delta） | 0/0/0 | 已实现（WEAK） | 确认入层或行动力耗尽提示 | 条件（仅 rogue_6） |
 
 ### 1.3 战斗奖励与商店（10 条）
 
@@ -78,8 +78,8 @@
 | /rlv2/selectChoice | RoguelikeSelectChoiceRequest{choice} | RoguelikeSelectChoiceResponse（delta+items） | 89/89/1 | 已实现（WEAK） | 消费 SCENE / GAME_INIT_SUPPORT；战斗类 choice 插 BATTLE，事件类可链式生成 SCENE | 是 |
 | /rlv2/diceChoice | RoguelikeDiceChoiceRequest{choice} | RoguelikeDiceChoiceResponse（delta） | 19/19/1 | 已实现（WEAK） | 消费 DICE（主题骰子/战斗判定） | 条件（DICE 出现时，实测 19 例） |
 | /rlv2/sacrificeChoice | RoguelikeSacrificeRequest{choice,leave} | RoguelikeSacrificeResponse（delta、pushMessage） | 0/0/0 | 仅 rogue_6 零件 | 按实例交换零件或离开 | 条件（节点出现时） |
-| /rlv2/expeditionChoice | RoguelikeExpeditionRequest{choice,leave} | RoguelikeExpeditionResponse（delta） | 2/2/1 | 未实现 | 消费 EXPEDITION（实测 2 例） | 条件 |
-| /rlv2/game/confirmExpeditonReturn | RoguelikeExpedReturnRequest（空体） | RoguelikeExpedReturnResponse（delta） | 2/2/1 | 未实现 | 远征归位 | 条件 |
+| /rlv2/expeditionChoice | RoguelikeExpeditionRequest{choice,leave} | RoguelikeExpeditionResponse（delta） | 2/2/1 | 仅 rogue_6 | 选择一名干员派遣或离开 | 条件 |
+| /rlv2/game/confirmExpeditonReturn | RoguelikeExpedReturnRequest（空体） | RoguelikeExpedReturnResponse（delta） | 2/2/1 | 仅 rogue_6 | 确认下一层的归队结果 | 条件 |
 | /rlv2/nodeMission/confirm | RoguelikeConfirmNodeMissionRequest（空体） | delta | 1/1/0 | 未实现 | 任务节点确认 | 条件 |
 | /rlv2/nodeMission/giveUp | RoguelikeGiveUpNodeMissionRequest（空体） | delta | 0/0/0 | 未实现 | 放弃任务 | 否（可选） |
 | /rlv2/nodeMission/closeTip | RoguelikeReadMissionTipRequest（空体） | delta | 1/1/0 | 未实现 | 关闭任务提示 | 否 |

@@ -288,6 +288,15 @@ pub(super) fn configure_rl06_shop(
             &format!("scrapShop|{event_index}|{refresh_generation}"),
         ));
         append_scrap_goods(goods, &data, "GoodsScrapData", 2, &gold_id, &mut rng);
+        let zone = current.pointer("/player/cursor/zone").and_then(Value::as_i64).unwrap_or(0);
+        let beta = super::blackstream_effects::SANDBOX_BETA;
+        if !secret && (1000..=1002).contains(&zone)
+            && !super::blackstream::has_relic(current, beta)
+            && !goods.iter().any(|good| good.get("itemId").and_then(Value::as_str) == Some(beta))
+        {
+            goods.push(json!({"index":goods.len().to_string(),"itemId":beta,"count":1,
+                "priceId":gold_id,"priceCount":1,"origCost":1,"displayPriceChg":false,"_retainDiscount":1}));
+        }
         if secret {
             append_scrap_goods(goods, &data, "MoveScrapData", 1, &gold_id, &mut rng);
             append_scrap_goods(goods, &data, "PassiveScrapData", 1, &gold_id, &mut rng);
@@ -904,6 +913,12 @@ fn apply_shop_action(
         }
     }
 
+    if theme == "rogue_6" {
+        if player.get("pending").and_then(Value::as_array).is_some_and(|pending| !pending.is_empty()) {
+            player["state"] = json!("PENDING");
+        }
+        map_changed |= super::blackstream::after_action(state, pkg, now, &mut current, &mut player)?;
+    }
     current["player"] = player.clone();
     scrap::removal_delta(state, &current)?;
     // 招募激活会重新读取 current；先保存同一笔交易里的零件箱与节点变更，避免被旧快照覆盖。

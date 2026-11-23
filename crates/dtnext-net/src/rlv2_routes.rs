@@ -134,6 +134,14 @@ pub(super) async fn dispatch(
         Handler::Rlv2DiceChoice => Rlv2Command::DiceChoice {
             choice: parse!(RoguelikeDiceChoiceRequest).choice,
         },
+        Handler::Rlv2ExpeditionChoice => {
+            let req = parse!(RoguelikeExpeditionRequest);
+            Rlv2Command::ExpeditionChoice { choice: req.choice, leave: req.leave.unwrap_or(false) }
+        }
+        Handler::Rlv2ConfirmExpeditionReturn => {
+            parse!(RoguelikeExpedReturnRequest);
+            Rlv2Command::ConfirmExpeditionReturn
+        }
         Handler::Rlv2UnlockBuff => {
             let req = parse!(RoguelikeTopicUnlockBuffRequest);
             Rlv2Command::UnlockBuff {

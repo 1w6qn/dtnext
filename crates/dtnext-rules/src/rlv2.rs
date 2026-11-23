@@ -11,6 +11,11 @@ use crate::workshop_synth::{SeededRng, WorkshopRng};
 
 mod battle;
 mod battle_reward;
+mod blackstream;
+mod blackstream_effects;
+mod blackstream_expedition;
+pub use blackstream_expedition::{expedition_choice, confirm_expedition_return};
+mod blackstream_story;
 mod choice;
 pub(crate) mod common;
 pub(crate) mod development;
@@ -183,6 +188,9 @@ fn scene_choice_available(
     detail: &Record<'_>,
     choice: &ChoiceRow,
 ) -> bool {
+    if blackstream_story::handles(&choice.id) {
+        return blackstream_story::allowed(current, &choice.id);
+    }
     let condition = if !choice.locked.is_empty() {
         choice.locked.as_str()
     } else {

@@ -8,13 +8,13 @@
     "request_classes": 747,
     "response_classes": 686,
     "paths": 364,
-    "both": 251,
+    "both": 253,
     "request_only": 3,
     "response_only": 2,
-    "unmatched": 108,
+    "unmatched": 106,
     "bind_pairs": 13,
     "bind_hits": 13,
-    "manual_overrides": 109
+    "manual_overrides": 111
   },
   "ground_truth": [
     {
@@ -5793,9 +5793,34 @@
     },
     {
       "path": "/rlv2/expeditionChoice",
-      "request": null,
-      "response": null,
-      "envelope": "plain"
+      "request": {
+        "class": "RoguelikeExpeditionRequest",
+        "confidence": "manual-override",
+        "base": null,
+        "fields": [
+          {
+            "name": "choice",
+            "ty": "string"
+          },
+          {
+            "name": "leave",
+            "ty": "bool"
+          }
+        ]
+      },
+      "response": {
+        "class": "RoguelikeExpeditionResponse",
+        "confidence": "manual-override",
+        "base": "PlayerDeltaResponse",
+        "fields": [
+          {
+            "name": "playerDataDelta",
+            "ty": "PlayerDataDelta"
+          }
+        ]
+      },
+      "envelope": "delta",
+      "evidence": "2.7.71 Torappu/RoguelikeExpeditionRequest.cs 与 RoguelikeExpeditionResponse.cs；2.7.81 类型一致。"
     },
     {
       "path": "/rlv2/finishBattleReward",
@@ -5811,9 +5836,25 @@
     },
     {
       "path": "/rlv2/game/confirmExpeditonReturn",
-      "request": null,
-      "response": null,
-      "envelope": "plain"
+      "request": {
+        "class": "RoguelikeExpedReturnRequest",
+        "confidence": "manual-override",
+        "base": null,
+        "fields": []
+      },
+      "response": {
+        "class": "RoguelikeExpedReturnResponse",
+        "confidence": "manual-override",
+        "base": "PlayerDeltaResponse",
+        "fields": [
+          {
+            "name": "playerDataDelta",
+            "ty": "PlayerDataDelta"
+          }
+        ]
+      },
+      "envelope": "delta",
+      "evidence": "2.7.71 Torappu/RoguelikeExpedReturnRequest.cs 与 RoguelikeExpedReturnResponse.cs；2.7.81 类型一致。"
     },
     {
       "path": "/rlv2/getTicketAssistList",

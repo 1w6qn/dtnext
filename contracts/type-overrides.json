@@ -1028,6 +1028,19 @@
       "evidence": "2.7.71 客户端 Torappu/RoguelikeRollNodeRequest.cs 的 nodeIndex:string，RoguelikeRollNodeResponse.cs 继承 PlayerDeltaResponse；路径与类名可精确对应但旧扫描未绑定。"
     },
     {
+      "path": "/rlv2/expeditionChoice",
+      "request": "RoguelikeExpeditionRequest",
+      "response": "RoguelikeExpeditionResponse",
+      "request_fields": [{"name":"choice","ty":"string"},{"name":"leave","ty":"bool"}],
+      "evidence": "2.7.71 Torappu/RoguelikeExpeditionRequest.cs 与 RoguelikeExpeditionResponse.cs；2.7.81 类型一致。"
+    },
+    {
+      "path": "/rlv2/game/confirmExpeditonReturn",
+      "request": "RoguelikeExpedReturnRequest",
+      "response": "RoguelikeExpedReturnResponse",
+      "evidence": "2.7.71 Torappu/RoguelikeExpedReturnRequest.cs 与 RoguelikeExpedReturnResponse.cs；2.7.81 类型一致。"
+    },
+    {
       "path": "/rlv2/normal/unlockBuff",
       "request": "RoguelikeTopicUnlockBuffRequest",
       "response": "RoguelikeTopicUnlockBuffResponse",

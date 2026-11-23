@@ -319,6 +319,9 @@ pub fn start_queued_battle(
     let Some(theme) = current_theme(state) else {
         return Err(RuleError::bad_request("当前没有进行中的集成战略对局"));
     };
+    if theme == "rogue_6" && super::blackstream::hunt_waiting(state) {
+        return super::blackstream::start_hunt(state, now, stage_id, None);
+    }
     let Some(mut player) = state.get(&["rlv2", "current", "player"]) else {
         return Err(RuleError::bad_request("当前没有进行中的集成战略对局"));
     };
@@ -365,6 +368,9 @@ pub fn start_queued_battle(
     ) else {
         return Err(RuleError::bad_request("当前游标位置无效"));
     };
+    let story_battle = theme == "rogue_6"
+        && super::blackstream_story::battle_event(state).as_deref() == pending[event_index].get("index").and_then(Value::as_str)
+        && pending[event_index].get("index").and_then(Value::as_str).is_some();
     let mut map = state
         .get(&["rlv2", "current", "map"])
         .ok_or_else(|| RuleError::bad_request("当前没有地图"))?;
@@ -387,7 +393,7 @@ pub fn start_queued_battle(
                     .and_then(|pos| pos.get("y"))
                     .and_then(Value::as_i64)
                     == Some(y)
-                && node.get("type").and_then(Value::as_i64) == Some(32)
+                && (story_battle || node.get("type").and_then(Value::as_i64) == Some(32))
         })
         .map(|(index, node)| {
             (
@@ -431,6 +437,9 @@ pub fn start_queued_battle(
         }
     }
 
+    if story_battle && stage_missing {
+        return Err(RuleError::internal("命运节点缺少已选关卡"));
+    }
     let battle_id = battle_id_for(now, &theme, zone, x, y);
     let battle = pending[event_index]
         .get_mut("content")
@@ -466,6 +475,7 @@ pub fn start_queued_battle(
             "ts": now,
         }),
     )?;
+    if story_battle { super::blackstream_story::battle_started(state)?; }
     Ok(battle_id)
 }
 
@@ -525,6 +535,18 @@ pub fn battle_finish(
     now: i64,
     outcome: &BattleOutcome,
 ) -> Result<BattleFinishOutcome, RuleError> {
+    let mut candidate = state.fork();
+    let result = battle_finish_inner(&mut candidate, pkg, now, outcome)?;
+    *state = candidate;
+    Ok(result)
+}
+
+fn battle_finish_inner(
+    state: &mut PlayerState,
+    pkg: &Package,
+    now: i64,
+    outcome: &BattleOutcome,
+) -> Result<BattleFinishOutcome, RuleError> {
     let Some(theme) = current_theme(state) else {
         return Err(RuleError::bad_request("当前没有进行中的集成战略对局"));
     };
@@ -573,8 +595,16 @@ pub fn battle_finish(
         .and_then(|node| node.get("zone_end"))
         .and_then(Value::as_bool)
         .unwrap_or(false);
+    let stage = snapshot.get("stage").and_then(Value::as_str).unwrap_or_default();
+    let hunt = snapshot.get("hunt").and_then(Value::as_bool) == Some(true);
+    let hunt_boss = snapshot.get("huntBoss").and_then(Value::as_bool) == Some(true);
+    let ending = if theme == "rogue_6" {
+        super::blackstream::ending_for_stage(stage)
+    } else { None };
     let final_battle = if theme == "rogue_6" {
-        zone >= 1004 && (zone_end || node_type & 4 != 0)
+        let current = state.get(&["rlv2", "current"]).ok_or_else(|| RuleError::internal("对局状态缺失"))?;
+        matches!(ending, Some("ro6_ending_3" | "ro6_ending_4"))
+            || (zone == 1004 && ending.is_some() && !super::blackstream::alternate_final_floor(&current))
     } else {
         zone_end || node_type & 4 != 0
     };
@@ -582,7 +612,9 @@ pub fn battle_finish(
     let mut scrap_damage = (0, 0);
     // 局内运行计数（阶段 2）：GAME_SETTLE 摘要的 cntBattle*/cntKillEnemy/cntPerfectBattle
     // 不能由 trace 推导（官方与到达数有偏差），在战斗结束时累加到 dnExt.rlv2.run.*。
-    let battle_slot = if node_type & 4 != 0 {
+    let battle_slot = if hunt && !hunt_boss {
+        None
+    } else if node_type & 4 != 0 {
         Some("boss")
     } else if node_type & 2 != 0 {
         Some("elite")
@@ -616,13 +648,27 @@ pub fn battle_finish(
             scrap::save(state, &current)?;
         }
     }
+    if hunt {
+        super::blackstream::finish_hunt(state, victory, now)?;
+    }
+    if theme == "rogue_6" && victory && !hunt {
+        let wandering = super::portal::is_wandering_resident(state, zone, &node_index);
+        push_messages.extend(super::portal::settle_resident_victory(state, zone, &node_index)?);
+        if !wandering {
+            push_messages.extend(super::blackstream::clear_weather(state, pkg, zone, &node_index, now)?);
+        }
+    }
     let event = if victory && !final_battle {
         let Some(detail) = pkg.record(RLV2_TABLE, RLV2_DETAILS, &theme) else {
             return Err(RuleError::bad_request(format!("未知集成战略主题：{theme}")));
         };
         let rows = player_level_table(&detail);
         let mut property = player.get("property").cloned().unwrap_or_else(|| json!({}));
-        let mut earn = apply_battle_exp(&mut property, &rows, outcome.perfect());
+        let mut earn = if hunt && !hunt_boss {
+            json!({"damage":0,"hp":0,"shield":0,"exp":0,"populationMax":0,"squadCapacity":0,"maxHpUp":0})
+        } else {
+            apply_battle_exp(&mut property, &rows, outcome.perfect())
+        };
         if scrap_damage != (0, 0) {
             earn["damage"] = json!(scrap_damage.0.saturating_add(scrap_damage.1));
             earn["shield"] = json!(-scrap_damage.0);
@@ -634,7 +680,9 @@ pub fn battle_finish(
             "type": "BATTLE_REWARD",
             "content": { "battleReward": {
                 "earn": earn,
-                "rewards": if theme == "rogue_6" {
+                "rewards": if hunt && !hunt_boss {
+                    super::blackstream::hunt_reward(&detail, now, stage)
+                } else if theme == "rogue_6" {
                     scrap::battle_rewards(state, pkg, &detail, now, &snapshot)
                 } else { Vec::new() },
                 "show": "1",
@@ -648,6 +696,12 @@ pub fn battle_finish(
                 &["rlv2", "current", "player", "property"],
                 player["property"].clone(),
             )?;
+        }
+        if victory {
+            if let Some(ending) = ending {
+                player["toEnding"] = json!(ending);
+                state.set_value(&["rlv2", "current", "player", "toEnding"], json!(ending))?;
+            }
         }
         let summary = crate::rlv2_settle::build_summary(state, pkg, now, success)?;
         let detail_str = crate::rlv2_settle::build_detail_str(

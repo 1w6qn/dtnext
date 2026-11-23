@@ -1490,3 +1490,5 @@ pub const OP_RLV2_SCRAP_IDENTIFY: u16 = 295;
 pub const OP_RLV2_SCRAP_SACRIFICE_CHOICE: u16 = 296;
 /// /rlv2/normal/unlockBuff（payload {theme,buff}）。
 pub const OP_RLV2_UNLOCK_BUFF: u16 = 297;
+pub const OP_RLV2_EXPEDITION_CHOICE: u16 = 298;
+pub const OP_RLV2_CONFIRM_EXPEDITION_RETURN: u16 = 299;

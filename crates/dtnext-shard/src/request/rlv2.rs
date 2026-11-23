@@ -1,5 +1,7 @@
 /// 集成战略命令参数。WAL 操作号与协议载荷说明保留在对应变体上。
 pub enum Rlv2Command {
+    ExpeditionChoice { choice: Option<String>, leave: bool },
+    ConfirmExpeditionReturn,
     /// /rlv2/createGame（WAL op=214）。
     CreateGame {
         theme: String,
