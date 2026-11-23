@@ -19,6 +19,7 @@ const CHOICE_ZONE_END: i64 = 24;
 #[derive(Debug, Clone, Default)]
 pub struct SelectChoiceOutcome {
     pub items: Vec<Value>,
+    pub push_messages: Vec<Value>,
 }
 
 /// 内容包 Choices 一行的结算字段。
@@ -292,6 +293,7 @@ fn apply_choice_cost(
     current: &mut Value,
     player: &mut Value,
     choice: &ChoiceData,
+    now: i64,
 ) -> Result<(), RuleError> {
     let Some(loss) = tagged_loss(&choice.description) else {
         return Ok(());
@@ -314,6 +316,35 @@ fn apply_choice_cost(
             .unwrap_or(i64::MAX);
         current["module"]["chaos"]["value"] = json!(value.saturating_add(amount).min(maximum));
         return Ok(());
+    }
+    if theme == "rogue_6" {
+        if loss == "笼控器" {
+            return scrap::consume_named(current, "rogue_6_scrap_G_12");
+        }
+        if choice.description.contains("零件箱容量") && loss.starts_with('-') {
+            scrap::adjust_limit(current, loss.parse::<i64>().unwrap_or(-1))?;
+            return Ok(());
+        }
+        if choice.description.contains("加工品") && choice.description.contains("消耗随机") {
+            return scrap::consume_by_kind(
+                pkg,
+                current,
+                scrap::Kind::Move,
+                amount.max(1) as usize,
+                now,
+                Some(&choice.description),
+            );
+        }
+        if choice.description.contains("自然物") && choice.description.contains("消耗随机") {
+            return scrap::consume_by_kind(
+                pkg,
+                current,
+                scrap::Kind::Goods,
+                amount.max(1) as usize,
+                now,
+                Some(&choice.description),
+            );
+        }
     }
     if choice.description.contains("源石锭") {
         let gold = player
@@ -484,55 +515,6 @@ fn consume_fragments(current: &mut Value, amount: i64) -> Result<(), RuleError> 
     Ok(())
 }
 
-fn consume_grid_portal_scrap(current: &mut Value) -> Result<(), RuleError> {
-    let inventory = current
-        .pointer("/module/scrap/inventory")
-        .and_then(Value::as_object)
-        .ok_or_else(|| RuleError::bad_request("零件箱中没有可用加工品"))?;
-    let candidate = inventory
-        .iter()
-        .filter(|(_, item)| {
-            item.get("id")
-                .and_then(Value::as_str)
-                .is_some_and(|id| id.contains("_scrap_M_"))
-        })
-        .min_by(|(left_key, left), (right_key, right)| {
-            left.get("value")
-                .and_then(Value::as_i64)
-                .unwrap_or(i64::MAX)
-                .cmp(
-                    &right
-                        .get("value")
-                        .and_then(Value::as_i64)
-                        .unwrap_or(i64::MAX),
-                )
-                .then_with(|| left_key.cmp(right_key))
-        })
-        .map(|(key, item)| {
-            (
-                key.clone(),
-                item.get("instId")
-                    .and_then(Value::as_str)
-                    .unwrap_or(key)
-                    .to_string(),
-            )
-        })
-        .ok_or_else(|| RuleError::bad_request("零件箱中没有可用加工品"))?;
-    current["module"]["scrap"]["inventory"]
-        .as_object_mut()
-        .ok_or_else(|| RuleError::bad_request("零件箱状态无效"))?
-        .remove(&candidate.0);
-    if current
-        .pointer("/module/scrap/activeVehicle/instId")
-        .and_then(Value::as_str)
-        == Some(candidate.1.as_str())
-    {
-        current["module"]["scrap"]["activeVehicle"] = json!({"isWalk":true});
-    }
-    Ok(())
-}
-
-/// 发一件道具并记入响应 items。
 fn grant_choice_item(
     state: &mut PlayerState,
     pkg: &Package,
@@ -543,14 +525,14 @@ fn grant_choice_item(
     item: Value,
     now: i64,
     items: &mut Vec<Value>,
-) -> Result<(), RuleError> {
-    grant_reward_item(state, pkg, theme, detail, player, current, &item, now)?;
+) -> Result<Vec<Value>, RuleError> {
+    let pushes = grant_reward_item(state, pkg, theme, detail, player, current, &item, now)?;
     // 官方响应 items 是 RoguelikeItemBundle {id,count}（抓包 11/44 份带 items，均无 type 字段）。
     items.push(json!({
         "id": item.get("id").cloned().unwrap_or(Value::Null),
         "count": item.get("count").cloned().unwrap_or(json!(1)),
     }));
-    Ok(())
+    Ok(pushes)
 }
 
 /// DICE 事件内容（官方形状见 tmp/s183/pairs_raw.json 的 DICE 行）。
@@ -906,7 +888,21 @@ pub(super) fn advance_after_node_leave(
     {
         return Ok(unchanged);
     }
-    if cursor_x < last_column {
+    if theme == "rogue_6" {
+        if super::portal::in_grid_portal(state, zone) {
+            let changed = super::portal::grid_leave_if_exhausted(state, current, player, zone)?;
+            return Ok(LeaveAdvance {
+                map_changed: changed,
+                ..unchanged
+            });
+        }
+        let node_type = node.get("type").and_then(Value::as_i64);
+        let beaten_boss =
+            node_type == Some(4) && node.get("zone_end").and_then(Value::as_bool) == Some(true);
+        if !beaten_boss && !matches!(node_type, Some(8_388_608 | 16_777_216)) {
+            return Ok(unchanged);
+        }
+    } else if cursor_x < last_column {
         return Ok(unchanged);
     }
     if super::portal::leave_hidden(state, current, player, zone)? {
@@ -942,7 +938,11 @@ pub(super) fn advance_after_node_leave(
             events: Vec::new(),
         });
     }
-    let next_zone = zone + 1;
+    let next_zone = if theme == "rogue_6" && (1000..1006).contains(&zone) {
+        zone - 998
+    } else {
+        zone + 1
+    };
     let map_seed = seed(now, theme, &format!("zone|{next_zone}|{seed_event_index}"));
     let (generated, truth) = generate_run_zone(state, pkg, theme, next_zone, map_seed)?;
     let mut map = current
@@ -951,7 +951,32 @@ pub(super) fn advance_after_node_leave(
         .unwrap_or_else(|| json!({ "zones": {} }));
     merge_generated_zones(&mut map, &generated);
     current["map"] = map;
-    player["cursor"] = json!({ "zone": next_zone, "position": null });
+    player["cursor"] = if theme == "rogue_6" {
+        let remain = current
+            .pointer("/module/gridZone/stepRemain")
+            .and_then(Value::as_i64)
+            .unwrap_or(0);
+        let extra = if node.get("type").and_then(Value::as_i64) == Some(16_777_216) {
+            remain
+        } else {
+            let hope = player
+                .pointer("/property/population/max")
+                .and_then(Value::as_i64)
+                .unwrap_or(0);
+            player["property"]["population"]["max"] = json!(hope.saturating_add(remain));
+            0
+        };
+        scrap::on_new_floor(state, pkg, current, now)?;
+        scrap::grid_floor(
+            &mut current["module"],
+            &generated,
+            next_zone,
+            crate::rlv2_map::rogue6_start(next_zone),
+            extra,
+        )?
+    } else {
+        json!({ "zone": next_zone, "position": null })
+    };
 
     let mut events = Vec::new();
     let mut next_state = "WAIT_MOVE";
@@ -1193,6 +1218,7 @@ fn select_choice_inner(
     let module_before = current.get("module").cloned();
     let buff_before = current.get("buff").cloned();
     let mut items: Vec<Value> = Vec::new();
+    let mut push_messages = Vec::new();
     let mut dice_rewards: Vec<Value> = Vec::new();
     let mut additional_rewards: Vec<Value> = scene
         .get("choiceAdditional")
@@ -1204,24 +1230,66 @@ fn select_choice_inner(
     if is_wish {
         dice_rewards = std::mem::take(&mut additional_rewards);
     } else {
-        if is_incident || is_portal {
+        if is_incident
+            || is_portal
+            || (theme == "rogue_6" && data.description.contains("零件箱容量"))
+        {
             if grid_entry
                 && choice
                     .rsplit_once('_')
                     .and_then(|(_, suffix)| suffix.parse::<i64>().ok())
                     .is_some_and(|suffix| (1..=3).contains(&suffix))
             {
-                consume_grid_portal_scrap(&mut current)?;
+                scrap::consume_by_kind(pkg, &mut current, scrap::Kind::Move, 1, now, None)?;
             } else if !grid_entry {
-                apply_choice_cost(pkg, &theme, &mut current, &mut player, &data)?;
+                apply_choice_cost(pkg, &theme, &mut current, &mut player, &data, now)?;
             }
         }
         let previewed_rewards = !additional_rewards.is_empty();
-        let deterministic_items = if previewed_rewards && data.item_id.is_empty() {
+        let mut deterministic_items = if previewed_rewards && data.item_id.is_empty() {
             Vec::new()
         } else {
             choice_deterministic_items(&theme, &detail, &data, choice, now, pool_config.as_ref())
         };
+        if theme == "rogue_6" {
+            let grade = current
+                .pointer("/game/modeGrade")
+                .and_then(Value::as_i64)
+                .unwrap_or(0);
+            for (count, effect) in description_get_effects(&data.description) {
+                if grade >= 16
+                    && choice.starts_with("choice_ro6_final")
+                    && effect.contains("加工品")
+                {
+                    continue;
+                }
+                let kind = if effect.contains("加工品") || effect.contains("珍贵的加工品")
+                {
+                    Some(scrap::Kind::Move)
+                } else if effect.contains("自然物") {
+                    Some(scrap::Kind::Goods)
+                } else {
+                    None
+                };
+                if let Some(kind) = kind {
+                    let count = count
+                        .trim_end_matches('件')
+                        .parse::<i64>()
+                        .unwrap_or(1)
+                        .clamp(1, 8);
+                    for n in 0..count {
+                        if let Some(item) = scrap::random_id(
+                            pkg,
+                            |ty| ty == kind,
+                            now,
+                            &format!("{choice}|{event_index}|{n}"),
+                        ) {
+                            add_choice_reward(&mut deterministic_items, item, 1);
+                        }
+                    }
+                }
+            }
+        }
         let mut granted_ids = Vec::new();
         if !deterministic_items.is_empty() {
             for (item_id, count) in deterministic_items {
@@ -1233,7 +1301,7 @@ fn select_choice_inner(
                 }
                 granted_ids.push(item_id.clone());
                 let item = json!({ "id": item_id, "type": "ITEM", "count": count });
-                grant_choice_item(
+                push_messages.extend(grant_choice_item(
                     state,
                     pkg,
                     &theme,
@@ -1243,7 +1311,7 @@ fn select_choice_inner(
                     item,
                     now,
                     &mut items,
-                )?;
+                )?);
             }
         } else if event_type == "GAME_INIT_SUPPORT" && data.func_icon.ends_with("_unknown") {
             // 开局支援的「随机收藏品」：内容包没有支援选项奖励池（WEAK）。
@@ -1256,7 +1324,7 @@ fn select_choice_inner(
                     "type": "ITEM",
                     "count": 1,
                 });
-                grant_choice_item(
+                push_messages.extend(grant_choice_item(
                     state,
                     pkg,
                     &theme,
@@ -1266,7 +1334,7 @@ fn select_choice_inner(
                     item,
                     now,
                     &mut items,
-                )?;
+                )?);
             }
         }
         for reward in additional_rewards {
@@ -1287,7 +1355,7 @@ fn select_choice_inner(
             }) {
                 continue;
             }
-            grant_choice_item(
+            push_messages.extend(grant_choice_item(
                 state,
                 pkg,
                 &theme,
@@ -1297,7 +1365,7 @@ fn select_choice_inner(
                 reward,
                 now,
                 &mut items,
-            )?;
+            )?);
         }
     }
     let mut map_changed = false;
@@ -1305,16 +1373,40 @@ fn select_choice_inner(
     let mut events: Vec<Value> = Vec::new();
     let choice_dice_group = group_for_choice(pkg, &theme, choice);
     match data.ty {
-        _ if grid_entry => {
-            let mut zone_key = 3000_i64;
-            if let Some(zones) = current.pointer("/map/zones").and_then(Value::as_object) {
-                for key in zones.keys().filter_map(|key| key.parse::<i64>().ok()) {
-                    if (3000..3900).contains(&key) {
-                        zone_key = zone_key.max(key + 1);
-                    }
-                }
+        6 if theme == "rogue_6" && data.func_icon == "sacrifice_scrap" => {
+            let seq = next_event_index(state)?;
+            let unlocked = state.get(&["rlv2", "outer", &theme, "buff", "unlocked"]);
+            if !buff_unlocked(unlocked.as_ref(), "rogue_6_outbuff_8") {
+                return Err(RuleError::bad_request("尚未解锁零件交换"));
             }
-            super::portal::enter_grid(&detail, &mut current, &mut player, choice, zone_key, now)?;
+            let count = 1 + i64::from(buff_unlocked(unlocked.as_ref(), "rogue_6_outbuff_32"));
+            let event_id = format!("e_{seq}");
+            crate::ext::ext_set_i64(
+                state,
+                &["rlv2", "run", "scrapExchangeRemaining", &event_id],
+                count,
+            )?;
+            events.push(json!({
+                "index":event_id,
+                "type":"SACRIFICE",
+                "content":{"sacrifice":{"type":3,"priceId":"","cost":0,"_choiceId":choice}},
+            }));
+            set_event_seq(state, seq + 1)?;
+            next_state = "PENDING";
+        }
+        _ if grid_entry => {
+            let seq = ["rlv2", "run", "gridPortalSeq"];
+            let zone_key = crate::ext::ext_get_i64(state, &seq).unwrap_or(3000);
+            super::portal::enter_grid(
+                state,
+                &detail,
+                &mut current,
+                &mut player,
+                choice,
+                zone_key,
+                now,
+            )?;
+            crate::ext::ext_set_i64(state, &seq, zone_key + 1)?;
             map_changed = true;
             next_state = "PENDING";
         }
@@ -1537,7 +1629,12 @@ fn select_choice_inner(
                 ));
                 set_event_seq(state, seq + 2)?;
                 next_state = "PENDING";
-            } else if !data.next_scene.is_empty() {
+            } else if !data.next_scene.is_empty()
+                && !(theme == "rogue_6"
+                    && data.func_icon == "leave"
+                    && (choice.starts_with("choice_ro6_evacuate")
+                        || choice.starts_with("choice_ro6_sacrifice")))
+            {
                 let seq = next_event_index(state)?;
                 events.push(chain_scene_event(
                     &detail,
@@ -1550,6 +1647,35 @@ fn select_choice_inner(
                 set_event_seq(state, seq + 1)?;
                 next_state = "PENDING";
             }
+        }
+    }
+    if theme == "rogue_6" && !grid_entry && events.is_empty() && !map_changed {
+        let exit_selected = choice.starts_with("choice_ro6_final")
+            || (choice.starts_with("choice_ro6_evacuate") && data.func_icon != "leave");
+        let portal_has_ended = super::portal::in_grid_portal(
+            state,
+            player
+                .pointer("/cursor/zone")
+                .and_then(Value::as_i64)
+                .unwrap_or(0),
+        ) && current
+            .pointer("/module/gridZone/stepRemain")
+            .and_then(Value::as_i64)
+            == Some(0);
+        if exit_selected && !portal_has_ended {
+            let advance = advance_after_node_leave(
+                state,
+                pkg,
+                now,
+                &theme,
+                &detail,
+                &mut current,
+                &mut player,
+                &event_index,
+            )?;
+            map_changed = advance.map_changed;
+            events = advance.events;
+            next_state = advance.next_state;
         }
     }
     // 开局支援选项只是 INIT 序列中的一步：清掉 SUPPORT 事件后仍停在 INIT（官方 n=1654/2054）。
@@ -1568,9 +1694,27 @@ fn select_choice_inner(
     {
         pending.remove(pos);
     }
+    if theme == "rogue_6" && event_type == "GAME_INIT_SUPPORT" {
+        for support in pending
+            .iter_mut()
+            .filter_map(|event| event.pointer_mut("/content/initSupport/scene/choices"))
+        {
+            if let Some(choices) = support.as_object_mut() {
+                choices.remove(choice);
+            }
+        }
+    }
     pending.extend(events);
     player["state"] = json!(next_state);
     player["pending"] = Value::Array(pending);
+    if theme == "rogue_6" {
+        let zone = player
+            .pointer("/cursor/zone")
+            .and_then(Value::as_i64)
+            .unwrap_or(0);
+        map_changed |=
+            super::portal::grid_leave_if_exhausted(state, &mut current, &mut player, zone)?;
+    }
     state.set_value(&["rlv2", "current", "player"], player)?;
     if map_changed {
         if let Some(map) = current.get("map").cloned() {
@@ -1590,6 +1734,7 @@ fn select_choice_inner(
         }
     }
     if current.get("module") != module_before.as_ref() {
+        scrap::removal_delta(state, &current)?;
         if let Some(module) = current.get("module").cloned() {
             state.set_value(&["rlv2", "current", "module"], module)?;
         }
@@ -1599,5 +1744,8 @@ fn select_choice_inner(
             state.set_value(&["rlv2", "current", "buff"], buff)?;
         }
     }
-    Ok(SelectChoiceOutcome { items })
+    Ok(SelectChoiceOutcome {
+        items,
+        push_messages,
+    })
 }

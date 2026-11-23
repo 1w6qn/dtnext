@@ -15542,6 +15542,7 @@
       "auth": true,
       "response_layout": {
         "fields": [
+          { "name": "push_message", "wire": "pushMessage", "kind": "json" },
           {
             "name": "playerDataDelta",
             "kind": "delta"
@@ -15704,6 +15705,7 @@
       "auth": true,
       "response_layout": {
         "fields": [
+          { "name": "push_message", "wire": "pushMessage", "kind": "json" },
           {
             "name": "items",
             "kind": "json"
@@ -15772,6 +15774,7 @@
       "auth": true,
       "response_layout": {
         "fields": [
+          { "name": "push_message", "wire": "pushMessage", "kind": "json" },
           {
             "name": "playerDataDelta",
             "kind": "delta"
@@ -16092,6 +16095,59 @@
       }
     },
     {
+      "service": "rlv2/normal/unlockBuff",
+      "path": "/rlv2/normal/unlockBuff",
+      "method": "POST",
+      "request": "RoguelikeTopicUnlockBuffRequest",
+      "response": "RoguelikeTopicUnlockBuffResponse",
+      "envelope": "delta",
+      "priority": 1,
+      "status": 200,
+      "state": "implemented",
+      "source": "client-decompiled",
+      "body": {
+        "mode": "strict-object",
+        "fields": [
+          { "name": "theme", "wire": ["theme"], "ty": "string", "required": true },
+          { "name": "buff", "wire": ["buff"], "ty": "string", "required": true }
+        ]
+      },
+      "handler": "rlv2-unlock-buff",
+      "auth": true,
+      "response_layout": {
+        "fields": [
+          { "name": "playerDataDelta", "kind": "delta" }
+        ]
+      }
+    },
+    {
+      "service": "rlv2/sacrificeChoice",
+      "path": "/rlv2/sacrificeChoice",
+      "method": "POST",
+      "request": "RoguelikeSacrificeRequest",
+      "response": "RoguelikeSacrificeResponse",
+      "envelope": "delta",
+      "priority": 1,
+      "status": 200,
+      "state": "implemented",
+      "source": "client-decompiled",
+      "body": {
+        "mode": "strict-object",
+        "fields": [
+          { "name": "choice", "wire": ["choice"], "ty": "string" },
+          { "name": "leave", "wire": ["leave"], "ty": "bool" }
+        ]
+      },
+      "handler": "rlv2-sacrifice-choice",
+      "auth": true,
+      "response_layout": {
+        "fields": [
+          { "name": "push_message", "wire": "pushMessage", "kind": "json" },
+          { "name": "playerDataDelta", "kind": "delta" }
+        ]
+      }
+    },
+    {
       "service": "rlv2/gameSettle",
       "path": "/rlv2/gameSettle",
       "method": "POST",
@@ -16248,6 +16304,7 @@
       "auth": true,
       "response_layout": {
         "fields": [
+          { "name": "push_message", "wire": "pushMessage", "kind": "json" },
           {
             "name": "playerDataDelta",
             "kind": "delta"
@@ -18177,6 +18234,93 @@
       }
     },
     {
+      "service": "rlv2/scrap/changeVehicle",
+      "path": "/rlv2/scrap/changeVehicle",
+      "method": "POST",
+      "request": "RoguelikeChangeVehicleRequest",
+      "response": "RoguelikeChangeVehicleResponse",
+      "envelope": "delta",
+      "priority": 1,
+      "status": 200,
+      "state": "implemented",
+      "source": "client-decompiled",
+      "body": {
+        "mode": "strict-object",
+        "fields": [
+          { "name": "scrap_inst_id", "wire": ["scrapInstId"], "ty": "string" },
+          { "name": "to_walk", "wire": ["toWalk"], "ty": "bool", "required": true }
+        ]
+      },
+      "handler": "rlv2-scrap-change-vehicle",
+      "auth": true,
+      "response_layout": {
+        "fields": [
+          { "name": "push_message", "wire": "pushMessage", "kind": "json" },
+          { "name": "playerDataDelta", "kind": "delta" }
+        ]
+      }
+    },
+    {
+      "service": "rlv2/scrap/loseScrap",
+      "path": "/rlv2/scrap/loseScrap",
+      "method": "POST",
+      "request": "RoguelikeDiscardScrapRequest",
+      "response": "RoguelikeDiscardScrapResponse",
+      "envelope": "delta",
+      "priority": 1,
+      "status": 200,
+      "state": "implemented",
+      "source": "client-decompiled",
+      "body": {
+        "mode": "strict-object",
+        "fields": [
+          { "name": "inst_id", "wire": ["instId"], "ty": "string", "required": true }
+        ]
+      },
+      "handler": "rlv2-scrap-lose-scrap",
+      "auth": true,
+      "response_layout": {
+        "fields": [
+          { "name": "push_message", "wire": "pushMessage", "kind": "json" },
+          { "name": "playerDataDelta", "kind": "delta" }
+        ]
+      }
+    },
+    {
+      "service": "rlv2/scrap/identify",
+      "path": "/rlv2/scrap/identify",
+      "method": "POST",
+      "request": "RoguelikeSeedIdentifyRequest",
+      "response": "RoguelikeSeedIdentifyResponse",
+      "envelope": "delta",
+      "priority": 1,
+      "status": 200,
+      "state": "implemented",
+      "source": "client-decompiled",
+      "body": {
+        "mode": "strict-object",
+        "fields": [
+          {
+            "name": "count",
+            "wire": ["count"],
+            "ty": "i64",
+            "required": true,
+            "check": { "min": -2147483648, "max": 2147483647 }
+          }
+        ]
+      },
+      "handler": "rlv2-scrap-identify",
+      "auth": true,
+      "response_layout": {
+        "fields": [
+          { "name": "scrap", "kind": "json" },
+          { "name": "legacy", "kind": "json" },
+          { "name": "push_message", "wire": "pushMessage", "kind": "json" },
+          { "name": "playerDataDelta", "kind": "delta" }
+        ]
+      }
+    },
+    {
       "service": "rlv2/gridZone/moveTo",
       "path": "/rlv2/gridZone/moveTo",
       "method": "POST",
@@ -18199,6 +18343,7 @@
       "auth": true,
       "response_layout": {
         "fields": [
+          { "name": "push_message", "wire": "pushMessage", "kind": "json" },
           { "name": "playerDataDelta", "kind": "delta" }
         ]
       }
@@ -18228,6 +18373,7 @@
       "auth": true,
       "response_layout": {
         "fields": [
+          { "name": "push_message", "wire": "pushMessage", "kind": "json" },
           { "name": "result", "kind": "i64" },
           { "name": "battle_id", "wire": "battleId", "kind": "json" },
           { "name": "is_ap_protect", "wire": "isApProtect", "kind": "bool" },

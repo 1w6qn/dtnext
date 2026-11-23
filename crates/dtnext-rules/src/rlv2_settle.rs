@@ -16,7 +16,7 @@
 //! 已知 WEAK（无源处，等阶段 2/3 再修）：
 //! - buff 效率 6/6 抓包都是 1.2000000000000002，来源不明（参考实现非 rogue_6 为 1），先常量化；
 //! - buff.score 上限按真实存档实测常量（rogue_2=22400 / rogue_3=20000 / rogue_1 按 22400）；
-//! - buff.pointOwned 结算后不变（6/6 gp=0；官方非满科技树会涨，阶段 D）；
+//! - 黑流树海常规行动按内容包比例累计演化算子；其它主题沿用 6/6 样本的 gp=0。
 //! - HARD 难度在内容包 Difficulties 里没有 ModeDifficulty=3 行，2125 抓包 factor=1.2，等于
 //!   普通难度 Grade=4 的 1.2：先按「HARD 回退到 (NORMAL, 4)」处理（单样本 WEAK）；
 //! - detailStr 用纯 Rust zlib stored block（0x78 0x01，不压缩）而不是 deflate：客户端 inflate
@@ -29,11 +29,11 @@
 //!
 //! 行尾沿用仓库约定 CRLF；本文件不引入新依赖。
 
-use base64::engine::general_purpose::STANDARD as BASE64;
 use base64::Engine as _;
+use base64::engine::general_purpose::STANDARD as BASE64;
 use dtnext_data::{Package, Record};
 use dtnext_state::PlayerState;
-use serde_json::{json, Map, Value};
+use serde_json::{Map, Value, json};
 
 use crate::RuleError;
 use crate::rlv2::common::{default_ending, mode_id};
@@ -136,6 +136,37 @@ pub fn game_settle(
         .get(&["rlv2", "outer", &theme])
         .unwrap_or_else(|| Value::Object(Map::new()));
     let mut outer = ensure_outer_sections(outer_before);
+    if theme == "rogue_6" {
+        let legacy = current
+            .pointer("/inventory/relic")
+            .and_then(Value::as_object)
+            .into_iter()
+            .flat_map(|relics| relics.values())
+            .filter_map(|relic| relic.get("id").and_then(Value::as_str))
+            .filter(|id| match *id {
+                "rogue_6_legacy_03" | "rogue_6_legacy_04" | "rogue_6_legacy_05"
+                | "rogue_6_legacy_06" | "rogue_6_legacy_07" | "rogue_6_legacy_08"
+                | "rogue_6_legacy_09" => current.pointer("/map/zones/1002").is_some(),
+                "rogue_6_legacy_10" => success != 1,
+                id => id.starts_with("rogue_6_legacy_"),
+            })
+            .collect::<std::collections::BTreeSet<_>>();
+        outer["record"]["legacy"] = json!(legacy);
+        if current.pointer("/map/zones/1002").is_some() {
+            crate::ext::ext_set_i64(
+                state,
+                &["rlv2", "progress", "rogue_6", "supportUnlocked"],
+                1,
+            )?;
+        }
+        if let Some(Value::Object(discovered)) =
+            crate::ext::ext_get(state, &["rlv2", "run", "scrapDiscovered"])
+        {
+            for id in discovered.keys() {
+                outer["collect"]["scrap"][id] = json!({"state":2,"progress":[]});
+            }
+        }
+    }
     let bp_from = outer_get_i64(&outer, "bp", "point");
     let buff_score_before = outer_get_i64(&outer, "buff", "score");
     let point_owned_before = outer_get_i64(&outer, "buff", "pointOwned");
@@ -161,7 +192,32 @@ pub fn game_settle(
     let buff_score_after =
         (buff_score_before.saturating_add(score_i64)).min(buff_score_cap(&theme));
 
-    // ---- 写 outer 两节（其余三节保持原值，阶段 2 强制下发）----
+    if theme == "rogue_6" && mode == "NORMAL" {
+        let growth_left =
+            crate::rlv2::development::remaining_growth_cost(pkg, outer.pointer("/buff/unlocked"));
+        let ratio = pkg
+            .record(RLV2_TABLE, RLV2_DETAILS, &theme)
+            .and_then(|detail| detail.table("GameConst"))
+            .and_then(|constants| constants.i64("GpScoreRatio"))
+            .filter(|ratio| *ratio > 0)
+            .unwrap_or(200);
+        let path = ["rlv2", "progress", "rogue_6", "operatorRemainder"];
+        let saved = crate::ext::ext_get_i64(state, &path).unwrap_or(0).max(0);
+        let available = growth_left.saturating_sub(point_owned_before).max(0);
+        let total = saved.saturating_add(score_i64.max(0));
+        let earned = (total / ratio).min(available);
+        let point_owned = point_owned_before.saturating_add(earned);
+        let remainder = if earned == available {
+            0
+        } else {
+            total % ratio
+        };
+        crate::ext::ext_set_i64(state, &path, remainder)?;
+        outer["buff"]["pointOwned"] = json!(point_owned);
+        score["gp"] = json!(earned);
+        score["gpChange"] = json!([point_owned_before, point_owned]);
+    }
+    // ---- 写入局外结算态 ----
     if let Some(bp) = outer.get_mut("bp").and_then(Value::as_object_mut) {
         bp.insert("point".into(), json!(bp_to));
     }
@@ -190,7 +246,6 @@ pub fn game_settle(
     }
 
     // ---- 清 current（八节 null，与官方响应一致）----
-    let _ = point_owned_before;
     state.set_value(
         &["rlv2", "current"],
         json!({
@@ -964,7 +1019,7 @@ pub fn build_settle_outer(outer_before: &Value, outer_after: &Value) -> Value {
     let point_after = outer_get_i64(outer_after, "bp", "point");
     let gp = outer_get_i64(outer_after, "buff", "pointOwned")
         - outer_get_i64(outer_before, "buff", "pointOwned");
-    json!({
+    let mut result = json!({
         "mission": {
             "before": outer_mission_list(outer_before),
             "after": outer_mission_list(outer_after),
@@ -975,7 +1030,25 @@ pub fn build_settle_outer(outer_before: &Value, outer_after: &Value) -> Value {
         "relicUnlock": [],
         "totemUnlock": [],
         "gp": gp,
-    })
+    });
+    if let Some(rows) = outer_after
+        .pointer("/collect/scrap")
+        .and_then(Value::as_object)
+    {
+        let previous = outer_before
+            .pointer("/collect/scrap")
+            .and_then(Value::as_object);
+        let unlocked = rows
+            .iter()
+            .filter_map(|(id, item)| {
+                let attained = |item: &Value| item.get("state").and_then(Value::as_i64) == Some(2);
+                (attained(item) && !previous.and_then(|rows| rows.get(id)).is_some_and(attained))
+                    .then_some(id)
+            })
+            .collect::<Vec<_>>();
+        result["scrapUnlock"] = json!(unlocked);
+    }
+    result
 }
 
 fn bp_entry(before: i64, after: i64) -> Value {

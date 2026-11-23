@@ -267,6 +267,11 @@ async fn handle_inner(
             | Handler::Rlv2BattleFinish
             | Handler::Rlv2ChooseBattleReward
             | Handler::Rlv2FinishBattleReward
+            | Handler::Rlv2ScrapChangeVehicle
+            | Handler::Rlv2ScrapLoseScrap
+            | Handler::Rlv2ScrapIdentify
+            | Handler::Rlv2UnlockBuff
+            | Handler::Rlv2SacrificeChoice
             | Handler::Rlv2SpecialZoneLeave
             | Handler::Rlv2GridZoneMoveTo
             | Handler::Rlv2GridZoneMoveAndBattleStart

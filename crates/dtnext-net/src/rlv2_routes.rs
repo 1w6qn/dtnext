@@ -134,6 +134,20 @@ pub(super) async fn dispatch(
         Handler::Rlv2DiceChoice => Rlv2Command::DiceChoice {
             choice: parse!(RoguelikeDiceChoiceRequest).choice,
         },
+        Handler::Rlv2UnlockBuff => {
+            let req = parse!(RoguelikeTopicUnlockBuffRequest);
+            Rlv2Command::UnlockBuff {
+                theme: req.theme,
+                buff: req.buff,
+            }
+        }
+        Handler::Rlv2SacrificeChoice => {
+            let req = parse!(RoguelikeSacrificeRequest);
+            Rlv2Command::ScrapSacrificeChoice {
+                choice: req.choice,
+                leave: req.leave.unwrap_or(false),
+            }
+        }
         Handler::Rlv2GameSettle => {
             parse!(RoguelikeTopicGameSettleRequest);
             Rlv2Command::GameSettle
@@ -174,6 +188,24 @@ pub(super) async fn dispatch(
         },
         Handler::Rlv2RerollNode => Rlv2Command::RerollNode {
             node_index: parse!(RoguelikeRollNodeRequest).node_index,
+        },
+        Handler::Rlv2ScrapChangeVehicle => {
+            let req = parse!(RoguelikeChangeVehicleRequest);
+            let inst_id = if req.to_walk {
+                None
+            } else {
+                let Some(inst_id) = req.scrap_inst_id else {
+                    return Ok(bad_request());
+                };
+                Some(inst_id)
+            };
+            Rlv2Command::ScrapChangeVehicle { inst_id }
+        }
+        Handler::Rlv2ScrapLoseScrap => Rlv2Command::ScrapDiscard {
+            inst_id: parse!(RoguelikeDiscardScrapRequest).inst_id,
+        },
+        Handler::Rlv2ScrapIdentify => Rlv2Command::ScrapIdentify {
+            count: parse!(RoguelikeSeedIdentifyRequest).count,
         },
         Handler::Rlv2SpecialZoneLeave => {
             parse!(RoguelikeSpecialZoneLeaveRequest);

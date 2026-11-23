@@ -16,7 +16,8 @@ pub(super) fn grant_reward_item(
     current: &mut Value,
     item: &Value,
     now: i64,
-) -> Result<(), RuleError> {
+) -> Result<Vec<Value>, RuleError> {
+    let mut pushes = Vec::new();
     let id = item.get("id").and_then(Value::as_str).unwrap_or("");
     let count = item.get("count").and_then(Value::as_i64).unwrap_or(1);
     let actual = item.get("_actual_id").and_then(Value::as_str);
@@ -106,7 +107,24 @@ pub(super) fn grant_reward_item(
         }
         "SQUAD_CAPACITY" => add_property_i64(player, "capacity", count),
         "SHIELD" => add_property_i64(player, "shield", count),
-        "RELIC" => add_inventory_relic(current, actual.unwrap_or(id), now),
+        "RELIC" | "LEGACY" => add_inventory_relic(current, actual.unwrap_or(id), now),
+        "SCRAP" if theme == "rogue_6" => {
+            for _ in 0..count.max(0) {
+                pushes.extend(scrap::gain(state, pkg, current, id, now)?);
+            }
+            run_counter_add(state, &["items"], count.max(0));
+        }
+        "MAX_WEIGHT" if theme == "rogue_6" => {
+            pushes.extend(scrap::adjust_limit(current, count)?);
+        }
+        "SPECIAL_ZONE_AP" if theme == "rogue_6" => {
+            let remaining = current
+                .pointer("/module/gridZone/stepRemain")
+                .and_then(Value::as_i64)
+                .unwrap_or(0);
+            current["module"]["gridZone"]["stepRemain"] =
+                json!(remaining.saturating_add(count).max(0));
+        }
         "LOCKED_TREASURE" => {
             // 官方钥匙路径：只有奖励带 _actual_id（客户端已开出的藏品 id）才扣钥匙并发藏品；
             // 没有 _actual_id 时秘匣留在背包等客户端后续开启（WEAK：骰子路径未实现）。
@@ -150,14 +168,24 @@ pub(super) fn grant_reward_item(
             }
         }
         "CHAOS_PURIFY" => {
-            if let Some(chaos) = current.get_mut("module").and_then(|module| module.get_mut("chaos")) {
+            if let Some(chaos) = current
+                .get_mut("module")
+                .and_then(|module| module.get_mut("chaos"))
+            {
                 let value = chaos.get("value").and_then(Value::as_i64).unwrap_or(0);
                 chaos["value"] = json!(value.saturating_sub(count).max(0));
             }
         }
         "TOTEM" => {
-            if let Some(totem) = current.get_mut("module").and_then(|module| module.get_mut("totem")) {
-                let mut pieces = totem.get("totemPiece").and_then(Value::as_array).cloned().unwrap_or_default();
+            if let Some(totem) = current
+                .get_mut("module")
+                .and_then(|module| module.get_mut("totem"))
+            {
+                let mut pieces = totem
+                    .get("totemPiece")
+                    .and_then(Value::as_array)
+                    .cloned()
+                    .unwrap_or_default();
                 for _ in 0..count.max(0) {
                     let index = pieces
                         .iter()
@@ -180,9 +208,9 @@ pub(super) fn grant_reward_item(
                 super::add_shop_fragment(current, theme, id, now);
             }
         }
-        "KEY_POINT" | "ACTIVE_TOOL" | "CUSTOM_TICKET" | "FRAGMENT" | "TOTEM_EFFECT"
-        | "SCRAP" | "COPPER" | "COPPER_BUFF" | "COPPER_DRAW_NUM" | "DIVINATION_KIT"
-        | "EXPLORE_TOOL" | "MAX_WEIGHT" => {
+        "KEY_POINT" | "ACTIVE_TOOL" | "CUSTOM_TICKET" | "FRAGMENT" | "TOTEM_EFFECT" | "SCRAP"
+        | "COPPER" | "COPPER_BUFF" | "COPPER_DRAW_NUM" | "DIVINATION_KIT" | "EXPLORE_TOOL"
+        | "MAX_WEIGHT" => {
             consumable_add(current, id, count);
         }
         "DICE_POINT" => {
@@ -215,7 +243,7 @@ pub(super) fn grant_reward_item(
         "NONE" | "BAND" | "GROW_POINT" | "RL_BP" | "RL_GP" => {}
         _ => consumable_add(current, id, count),
     }
-    Ok(())
+    Ok(pushes)
 }
 
 /// 领取一组战斗奖励（/rlv2/chooseBattleReward，切片 178）。
@@ -231,7 +259,7 @@ pub fn choose_battle_reward(
     now: i64,
     index: i64,
     sub: i64,
-) -> Result<bool, RuleError> {
+) -> Result<(bool, Vec<Value>), RuleError> {
     let Some(theme) = current_theme(state) else {
         return Err(RuleError::bad_request("当前没有进行中的集成战略对局"));
     };
@@ -261,7 +289,7 @@ pub fn choose_battle_reward(
         .iter()
         .position(|event| event.get("type").and_then(Value::as_str) == Some("BATTLE_REWARD"))
     else {
-        return Ok(false);
+        return Ok((false, Vec::new()));
     };
     let Some(rewards) = pending[pos]
         .get("content")
@@ -270,20 +298,20 @@ pub fn choose_battle_reward(
         .and_then(Value::as_array)
         .cloned()
     else {
-        return Ok(false);
+        return Ok((false, Vec::new()));
     };
     let Some(group_pos) = rewards
         .iter()
         .position(|group| group.get("index").and_then(Value::as_i64) == Some(index))
     else {
-        return Ok(false);
+        return Ok((false, Vec::new()));
     };
     let group = &rewards[group_pos];
     if group.get("done").and_then(Value::as_i64).unwrap_or(0) != 0 {
-        return Ok(false);
+        return Ok((false, Vec::new()));
     }
     let Some(items) = group.get("items").and_then(Value::as_array) else {
-        return Ok(false);
+        return Ok((false, Vec::new()));
     };
     // QA19 M1：sub 必须精确命中组内 item；不允许回退 items.first()（参考实现 reward.ts:21-22 不匹配即 no-op）。
     let Some(item) = items
@@ -291,7 +319,7 @@ pub fn choose_battle_reward(
         .find(|item| item.get("sub").and_then(Value::as_i64) == Some(sub))
         .cloned()
     else {
-        return Ok(false);
+        return Ok((false, Vec::new()));
     };
     if let Some(group) = pending[pos]
         .get_mut("content")
@@ -303,7 +331,7 @@ pub fn choose_battle_reward(
         group["done"] = json!(1);
     }
     player["pending"] = Value::Array(pending);
-    grant_reward_item(
+    let pushes = grant_reward_item(
         state,
         pkg,
         &theme,
@@ -373,8 +401,9 @@ pub fn choose_battle_reward(
     current["player"] = player;
     // 选到抗干扰指数等奖励后按当前 cursor 重算可见列（官方 1681 vision2→3 扩列）。
     refresh_cursor_fog(state, &mut current)?;
+    scrap::removal_delta(state, &current)?;
     state.set_value(&["rlv2", "current"], current)?;
-    Ok(true)
+    Ok((true, pushes))
 }
 
 /// 结束战斗奖励界面（/rlv2/finishBattleReward，切片 178）。
@@ -464,6 +493,13 @@ pub fn finish_battle_reward(
 
     current["player"] = player.clone();
     state.set_value(&["rlv2", "current", "player"], player)?;
+    if map_changed {
+        scrap::removal_delta(state, &current)?;
+        state.set_value(&["rlv2", "current", "map"], current["map"].clone())?;
+        if theme == "rogue_6" {
+            state.set_value(&["rlv2", "current", "module"], current["module"].clone())?;
+        }
+    }
     // 官方 1687/1701：清事件后按 visited ∪ [cursor_x, cursor_x+vision-1] 重算迷雾，
     // 可见的战斗节点补齐预分配关卡（第二场战斗可直接开）。
     if let Some(mut refreshed) = state.get(&["rlv2", "current"]) {

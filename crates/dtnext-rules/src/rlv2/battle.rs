@@ -12,6 +12,7 @@ use super::*;
 pub struct BattleOutcome {
     pub complete_state: i64,
     pub kill_cnt: i64,
+    pub leaked_enemies: i64,
     pub interrupt: bool,
     pub give_up: bool,
 }
@@ -27,10 +28,11 @@ impl BattleOutcome {
 }
 
 /// 战斗结算后的走向（供 shard 记录日志/审计）。
-#[derive(Debug, Clone, Copy)]
+#[derive(Debug, Clone)]
 pub struct BattleFinishOutcome {
     pub victory: bool,
     pub final_battle: bool,
+    pub push_messages: Vec<Value>,
 }
 
 /// 内容包 PlayerLevelTable 的一行（达到该级所需经验与该级效果）。
@@ -50,6 +52,18 @@ pub(super) struct LevelRow {
 /// - cursor=to、trace 追加一条、state=PENDING，pending 前插 BATTLE；
 /// - 请求里的 stageId/squad 官方参考实现不消费，本实现同样忽略（WEAK：官服是否校验未知）。
 pub fn move_and_battle_start(
+    state: &mut PlayerState,
+    pkg: &Package,
+    now: i64,
+    to: &Value,
+) -> Result<String, RuleError> {
+    if current_theme(state).as_deref() == Some("rogue_6") {
+        return Err(RuleError::bad_request("黑流树海必须使用网格移动开战"));
+    }
+    start_battle_at_node(state, pkg, now, to)
+}
+
+pub(super) fn start_battle_at_node(
     state: &mut PlayerState,
     pkg: &Package,
     now: i64,
@@ -140,6 +154,7 @@ pub fn move_and_battle_start(
         || public_type & 0b111 != 0
         || node_type == 262_144
         || public_type == 262_144
+        || (theme == "rogue_6" && (node_type == 134_217_728 || public_type == 134_217_728))
         || visibility == Some(HIDE_BATTLE);
     if !is_battle {
         return Err(RuleError::bad_request("目标节点不是战斗节点"));
@@ -474,6 +489,18 @@ pub fn battle_finish_with_data(
             .and_then(Value::as_i64)
             .unwrap_or(0),
         kill_cnt: report.get("killCnt").and_then(Value::as_i64).unwrap_or(0),
+        leaked_enemies: report
+            .pointer("/battleData/stats/enemyStats")
+            .and_then(Value::as_array)
+            .into_iter()
+            .flatten()
+            .filter(|entry| {
+                entry.pointer("/Key/counterType").is_some_and(|kind| {
+                    kind.as_i64() == Some(2) || kind.as_str() == Some("REACH_EXIT")
+                })
+            })
+            .filter_map(|entry| entry.get("Value").and_then(Value::as_i64))
+            .fold(0_i64, |sum, count| sum.saturating_add(count.max(0))),
         interrupt: report
             .get("interrupt")
             .and_then(Value::as_bool)
@@ -546,8 +573,13 @@ pub fn battle_finish(
         .and_then(|node| node.get("zone_end"))
         .and_then(Value::as_bool)
         .unwrap_or(false);
-    let final_battle = zone_end || node_type & 4 != 0;
-    let victory = outcome.victory();
+    let final_battle = if theme == "rogue_6" {
+        zone >= 1004 && (zone_end || node_type & 4 != 0)
+    } else {
+        zone_end || node_type & 4 != 0
+    };
+    let mut victory = outcome.victory();
+    let mut scrap_damage = (0, 0);
     // 局内运行计数（阶段 2）：GAME_SETTLE 摘要的 cntBattle*/cntKillEnemy/cntPerfectBattle
     // 不能由 trace 推导（官方与到达数有偏差），在战斗结束时累加到 dnExt.rlv2.run.*。
     let battle_slot = if node_type & 4 != 0 {
@@ -565,26 +597,58 @@ pub fn battle_finish(
     run_counter_add(state, &["perfectBattle"], i64::from(outcome.perfect()));
     run_counter_add(state, &["killEnemy"], outcome.kill_cnt);
     let event_index = next_event_index(state)?;
+    let mut push_messages = Vec::new();
+    if theme == "rogue_6" {
+        if let Some(mut current) = state.get(&["rlv2", "current"]) {
+            scrap_damage = scrap::apply_leak_penalty(&current, &mut player, outcome.leaked_enemies);
+            if scrap_damage.1 > 0
+                && player
+                    .pointer("/property/hp/current")
+                    .and_then(Value::as_i64)
+                    == Some(0)
+            {
+                victory = false;
+            }
+            push_messages = scrap::on_battle(
+                &mut current,
+                outcome.perfect() && outcome.leaked_enemies == 0,
+            )?;
+            scrap::save(state, &current)?;
+        }
+    }
     let event = if victory && !final_battle {
         let Some(detail) = pkg.record(RLV2_TABLE, RLV2_DETAILS, &theme) else {
             return Err(RuleError::bad_request(format!("未知集成战略主题：{theme}")));
         };
         let rows = player_level_table(&detail);
         let mut property = player.get("property").cloned().unwrap_or_else(|| json!({}));
-        let earn = apply_battle_exp(&mut property, &rows, outcome.perfect());
+        let mut earn = apply_battle_exp(&mut property, &rows, outcome.perfect());
+        if scrap_damage != (0, 0) {
+            earn["damage"] = json!(scrap_damage.0.saturating_add(scrap_damage.1));
+            earn["shield"] = json!(-scrap_damage.0);
+            earn["hp"] = json!(-scrap_damage.1);
+        }
         player["property"] = property;
         json!({
             "index": format!("e_{event_index}"),
             "type": "BATTLE_REWARD",
             "content": { "battleReward": {
                 "earn": earn,
-                "rewards": [],
+                "rewards": if theme == "rogue_6" {
+                    scrap::battle_rewards(state, pkg, &detail, now, &snapshot)
+                } else { Vec::new() },
                 "show": "1",
                 "state": 0,
             } }
         })
     } else {
         let success = if victory { 1 } else { 0 };
+        if scrap_damage != (0, 0) {
+            state.set_value(
+                &["rlv2", "current", "player", "property"],
+                player["property"].clone(),
+            )?;
+        }
         let summary = crate::rlv2_settle::build_summary(state, pkg, now, success)?;
         let detail_str = crate::rlv2_settle::build_detail_str(
             state,
@@ -616,6 +680,7 @@ pub fn battle_finish(
     Ok(BattleFinishOutcome {
         victory,
         final_battle,
+        push_messages,
     })
 }
 

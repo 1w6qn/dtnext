@@ -13,12 +13,14 @@ mod battle;
 mod battle_reward;
 mod choice;
 pub(crate) mod common;
+pub(crate) mod development;
 mod dice;
 mod encounter;
 mod exploration;
 mod portal;
 mod recruit;
 mod run;
+mod scrap;
 mod shop;
 mod trader;
 
@@ -37,28 +39,34 @@ pub use battle::{
     move_and_battle_start, start_queued_battle,
 };
 pub use battle_reward::{choose_battle_reward, finish_battle_reward};
-pub use portal::{
-    grid_empty_step, grid_move_and_battle_start, grid_move_to, grid_read_step_zero,
-    leave_special_zone,
-};
 pub use choice::{SelectChoiceOutcome, select_choice};
+use choice::{
+    advance_after_node_leave, cursor_node, cursor_node_with_index, dice_event_content,
+    merge_generated_zones,
+};
+pub use development::unlock_buff;
 pub use dice::dice_choice;
 pub use exploration::{
     confirm_predict, confirm_zone_reward, finish_event, move_to, read_ending_change, reroll_node,
 };
-use choice::{
-    advance_after_node_leave, cursor_node, cursor_node_with_index, dice_event_content,
-    merge_generated_zones,
+pub use portal::{
+    grid_empty_step, grid_move_and_battle_start, grid_move_to, grid_read_step_zero,
+    leave_special_zone,
 };
 pub use recruit::{
     RecruitOutcome, active_recruit_ticket, choose_initial_recruit_set, close_recruit_ticket,
     get_ticket_assist_list, recruit_assist_char, recruit_char, stash_recruit_ticket,
     use_stashed_ticket,
 };
+use recruit::{add_recruit_ticket_entry, gain_recruit_ticket};
 pub use run::{
     choose_initial_explore_tool, choose_initial_relic, create_game, give_up_game, set_pinned,
 };
-use recruit::{add_recruit_ticket_entry, gain_recruit_ticket};
+pub use scrap::{
+    ScrapIdentifyOutcome, scrap_change_vehicle, scrap_discard, scrap_identify,
+    scrap_sacrifice_choice,
+};
+pub use shop::shop_action_with_pushes;
 use shop::{
     build_shop_content, find_shop_event, pending_has_battle, rebuild_shop_for_event,
     replace_shop_content, shop_content,
@@ -192,7 +200,13 @@ fn scene_choice_available(
             .unwrap_or(0)
             > required;
     }
-    if condition.contains("持有") || condition.contains("至少") {
+    if condition.contains("持有")
+        && (condition.contains("get>笼控器</>") || condition.contains("lose>笼控器</>"))
+    {
+        return scrap::has_instance(current, "rogue_6_scrap_G_12");
+    }
+    if condition.contains("持有") || (condition.contains("至少") && !condition.contains("至少保留"))
+    {
         let Some((_, rest)) = condition.split_once("get>") else {
             return false;
         };
@@ -205,7 +219,9 @@ fn scene_choice_available(
         let item_id = (0..items.len()).find_map(|index| {
             let item = items.table(index)?;
             let value = item.table("Value")?;
-            (value.str("Name") == Some(name)).then(|| item.str("Key").map(str::to_string)).flatten()
+            (value.str("Name") == Some(name))
+                .then(|| item.str("Key").map(str::to_string))
+                .flatten()
         });
         let Some(item_id) = item_id else {
             return false;
@@ -220,8 +236,11 @@ fn scene_choice_available(
                 .and_then(|inventory| inventory.get("relic"))
                 .and_then(Value::as_object)
                 .is_some_and(|relics| {
-                    relics.values().any(|relic| relic.get("id").and_then(Value::as_str) == Some(&item_id))
-                });
+                    relics
+                        .values()
+                        .any(|relic| relic.get("id").and_then(Value::as_str) == Some(&item_id))
+                })
+            || scrap::has_instance(current, &item_id);
     }
     if !choice.locked.is_empty() {
         return false;
@@ -248,34 +267,76 @@ fn choice_costs_affordable(current: &Value, player: &Value, description: &str) -
             offset = context_end;
             continue;
         }
+        if description[..start].ends_with("零件箱容量<@ro6.lose>") {
+            offset = context_end;
+            continue;
+        }
         let balance = if context.contains("源石锭") {
-            player.pointer("/property/gold").and_then(Value::as_i64).unwrap_or(0)
-        } else if context.contains("目标生命上限") {
-            player.pointer("/property/hp/max").and_then(Value::as_i64).unwrap_or(0)
-        } else if context.contains("目标生命") || context.contains("生命值") {
-            player.pointer("/property/hp/current").and_then(Value::as_i64).unwrap_or(0)
-        } else if context.contains("希望") {
-            player.pointer("/property/population/cost").and_then(Value::as_i64).unwrap_or(0)
-        } else if context.contains("掷骰次数") {
-            current.pointer("/module/dice/count").and_then(Value::as_i64).unwrap_or(0)
-        } else if context.contains("抗干扰指数") {
-            current.pointer("/module/vision/value").and_then(Value::as_i64).unwrap_or(0)
-        } else if context.contains("灯火") {
-            current.pointer("/module/san/sanity").and_then(Value::as_i64).unwrap_or(0)
-        } else if context.contains("护盾") {
-            player.pointer("/property/shield").and_then(Value::as_i64).unwrap_or(0)
-        } else if context.contains("构想") || context.contains("思绪") {
-            current.pointer("/module/fragment/fragments")
-                .and_then(Value::as_object)
-                .map(|fragments| fragments.values().filter(|fragment| fragment.get("used").and_then(Value::as_bool) != Some(true)).count() as i64)
+            player
+                .pointer("/property/gold")
+                .and_then(Value::as_i64)
                 .unwrap_or(0)
+        } else if context.contains("目标生命上限") {
+            player
+                .pointer("/property/hp/max")
+                .and_then(Value::as_i64)
+                .unwrap_or(0)
+        } else if context.contains("目标生命") || context.contains("生命值") {
+            player
+                .pointer("/property/hp/current")
+                .and_then(Value::as_i64)
+                .unwrap_or(0)
+        } else if context.contains("希望") {
+            player
+                .pointer("/property/population/cost")
+                .and_then(Value::as_i64)
+                .unwrap_or(0)
+        } else if context.contains("掷骰次数") {
+            current
+                .pointer("/module/dice/count")
+                .and_then(Value::as_i64)
+                .unwrap_or(0)
+        } else if context.contains("抗干扰指数") {
+            current
+                .pointer("/module/vision/value")
+                .and_then(Value::as_i64)
+                .unwrap_or(0)
+        } else if context.contains("灯火") {
+            current
+                .pointer("/module/san/sanity")
+                .and_then(Value::as_i64)
+                .unwrap_or(0)
+        } else if context.contains("护盾") {
+            player
+                .pointer("/property/shield")
+                .and_then(Value::as_i64)
+                .unwrap_or(0)
+        } else if context.contains("构想") || context.contains("思绪") {
+            current
+                .pointer("/module/fragment/fragments")
+                .and_then(Value::as_object)
+                .map(|fragments| {
+                    fragments
+                        .values()
+                        .filter(|fragment| {
+                            fragment.get("used").and_then(Value::as_bool) != Some(true)
+                        })
+                        .count() as i64
+                })
+                .unwrap_or(0)
+        } else if context.contains("加工品") {
+            scrap::count_by_prefix(current, "rogue_6_scrap_M_")
+        } else if context.contains("自然物") {
+            scrap::count_by_prefix(current, "rogue_6_scrap_G_")
         } else {
             return false;
         };
         let cost = match token {
             "全部" => balance,
             "一半" => (balance + 1) / 2,
-            _ => amount.unwrap_or(i64::MAX),
+            _ => amount
+                .or_else(|| token.strip_suffix('件')?.parse().ok())
+                .unwrap_or(i64::MAX),
         };
         if cost < 0 || balance < cost {
             return false;
@@ -396,6 +457,8 @@ fn scene_pool(detail: &Record<'_>, theme: &str, node_type: i64) -> Vec<String> {
         EV_WISH => Some("wish"),
         EV_SACRIFICE => Some("sacrifice"),
         EV_PORTAL => Some("portal"),
+        8_388_608 if theme == "rogue_6" => Some("final"),
+        16_777_216 if theme == "rogue_6" => Some("evacuate"),
         EV_EXPEDITION => Some("expedition"),
         EV_STORY | EV_STORY_HIDDEN => Some("story"),
         _ => None,
@@ -458,6 +521,7 @@ fn scene_pool(detail: &Record<'_>, theme: &str, node_type: i64) -> Vec<String> {
 /// 子集权重与节点→场景映射，这里按抓包规律拟合（1~4 项、剔除 LEAVE、locked 项可现 0、
 /// 随机奖励类预 roll）。确定性由 (now, theme, event_index) 派生，WAL 重放一致。
 fn build_scene_content(
+    state: &mut PlayerState,
     detail: &Record<'_>,
     theme: &str,
     node_type: i64,
@@ -491,8 +555,7 @@ fn build_scene_content(
         .iter()
         .filter(|choice| choice.id.starts_with(&family_prefix) && choice.ty != 1)
         .filter(|choice| {
-            pool_config
-                .and_then(|config| config.weight(PoolKind::SceneChoice, &choice.id))
+            pool_config.and_then(|config| config.weight(PoolKind::SceneChoice, &choice.id))
                 != Some(0)
         })
         .cloned()
@@ -523,21 +586,26 @@ fn build_scene_content(
     };
     let mut choices = Map::new();
     let mut additional = Map::new();
+    let scrap_exchange_unlocked = if theme == "rogue_6" && node_type == EV_SACRIFICE {
+        let unlocked = state.get(&["rlv2", "outer", theme, "buff", "unlocked"]);
+        buff_unlocked(unlocked.as_ref(), "rogue_6_outbuff_8")
+            && current
+                .pointer("/module/scrap/inventory")
+                .and_then(Value::as_object)
+                .is_some_and(|items| !items.is_empty())
+    } else {
+        false
+    };
     for choice in &selected {
+        if choice.func_icon == "sacrifice_scrap" && !scrap_exchange_unlocked {
+            continue;
+        }
         let value = i64::from(scene_choice_available(current, player, detail, choice));
         choices.insert(choice.id.clone(), json!(value));
         let rewards = if value == 0 {
             Vec::new()
         } else {
-            roll_choice_rewards(
-                detail,
-                theme,
-                &stem,
-                choice,
-                now,
-                event_index,
-                pool_config,
-            )
+            roll_choice_rewards(detail, theme, &stem, choice, now, event_index, pool_config)
         };
         additional.insert(choice.id.clone(), json!({ "rewards": rewards }));
     }
@@ -629,7 +697,8 @@ fn pool_index(
     if ids.is_empty() {
         return None;
     }
-    let weighted = config.is_some_and(|config| ids.iter().any(|id| config.weight(kind, id).is_some()));
+    let weighted =
+        config.is_some_and(|config| ids.iter().any(|id| config.weight(kind, id).is_some()));
     if !weighted {
         return Some(rng_below(rng, ids.len()));
     }
@@ -661,7 +730,8 @@ fn pool_pick_indices(
     if ids.is_empty() || count == 0 {
         return Vec::new();
     }
-    let weighted = config.is_some_and(|config| ids.iter().any(|id| config.weight(kind, id).is_some()));
+    let weighted =
+        config.is_some_and(|config| ids.iter().any(|id| config.weight(kind, id).is_some()));
     if !weighted {
         let mut indices: Vec<usize> = (0..ids.len()).collect();
         for i in (1..indices.len()).rev() {

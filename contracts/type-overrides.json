@@ -1028,6 +1028,72 @@
       "evidence": "2.7.71 客户端 Torappu/RoguelikeRollNodeRequest.cs 的 nodeIndex:string，RoguelikeRollNodeResponse.cs 继承 PlayerDeltaResponse；路径与类名可精确对应但旧扫描未绑定。"
     },
     {
+      "path": "/rlv2/normal/unlockBuff",
+      "request": "RoguelikeTopicUnlockBuffRequest",
+      "response": "RoguelikeTopicUnlockBuffResponse",
+      "request_fields": [
+        { "name": "theme", "ty": "string" },
+        { "name": "buff", "ty": "string" }
+      ],
+      "response_fields": [
+        { "name": "playerDataDelta", "ty": "PlayerDataDelta" },
+        { "name": "pushMessage", "ty": "List<PlayerPushMessage>" }
+      ],
+      "evidence": "2.7.71 客户端 Torappu.UI.RoguelikeTopic/RoguelikeTopicService.cs 的 UNLOCK_BUFF 及同目录请求/响应；2.7.81 dump:329814–329829 同样为 theme:string、buff:string，响应仅继承 PlayerDeltaResponse。"
+    },
+    {
+      "path": "/rlv2/sacrificeChoice",
+      "request": "RoguelikeSacrificeRequest",
+      "response": "RoguelikeSacrificeResponse",
+      "response_fields": [
+        { "name": "playerDataDelta", "ty": "PlayerDataDelta" },
+        { "name": "pushMessage", "ty": "List<PlayerPushMessage>" }
+      ],
+      "evidence": "2.7.71 客户端 Torappu.Network/ServiceCode.cs 的 ROGUELIKE_SACRIFICE_CHOICE；Torappu/RoguelikeSacrificeRequest.cs 声明 choice:string、leave:bool，RoguelikeSacrificeResponse 仅继承 PlayerDeltaResponse。"
+    },
+    {
+      "path": "/rlv2/scrap/changeVehicle",
+      "request": "RoguelikeChangeVehicleRequest",
+      "response": "RoguelikeChangeVehicleResponse",
+      "request_fields": [
+        { "name": "scrapInstId", "ty": "string" },
+        { "name": "toWalk", "ty": "bool" }
+      ],
+      "response_fields": [
+        { "name": "playerDataDelta", "ty": "PlayerDataDelta" },
+        { "name": "pushMessage", "ty": "List<PlayerPushMessage>" }
+      ],
+      "evidence": "2.7.71 客户端 Torappu.UI.Roguelike/RL06Service.cs 的 CHANGE_VEHICLE 及同目录 RoguelikeChangeVehicleRequest/Response；响应仅继承 PlayerDeltaResponse。"
+    },
+    {
+      "path": "/rlv2/scrap/loseScrap",
+      "request": "RoguelikeDiscardScrapRequest",
+      "response": "RoguelikeDiscardScrapResponse",
+      "request_fields": [
+        { "name": "instId", "ty": "string" }
+      ],
+      "response_fields": [
+        { "name": "playerDataDelta", "ty": "PlayerDataDelta" },
+        { "name": "pushMessage", "ty": "List<PlayerPushMessage>" }
+      ],
+      "evidence": "2.7.71 客户端 Torappu.UI.Roguelike/RL06Service.cs 的 LOSE_SCRAP 及同目录 RoguelikeDiscardScrapRequest/Response；响应仅继承 PlayerDeltaResponse。"
+    },
+    {
+      "path": "/rlv2/scrap/identify",
+      "request": "RoguelikeSeedIdentifyRequest",
+      "response": "RoguelikeSeedIdentifyResponse",
+      "request_fields": [
+        { "name": "count", "ty": "int" }
+      ],
+      "response_fields": [
+        { "name": "playerDataDelta", "ty": "PlayerDataDelta" },
+        { "name": "pushMessage", "ty": "List<PlayerPushMessage>" },
+        { "name": "scrap", "ty": "List<RoguelikeItemBundle>" },
+        { "name": "legacy", "ty": "List<RoguelikeItemBundle>" }
+      ],
+      "evidence": "2.7.71 客户端 Torappu.UI.Roguelike/RL06Service.cs 的 SEED_IDENTIFY 及同目录 RoguelikeSeedIdentifyRequest/Response；PlayerDeltaResponse 提供继承字段。"
+    },
+    {
       "path": "/campaignV2/battleStart",
       "request": "CampaignStartBattleRequest",
       "response": "CampaignStartBattleResponse",

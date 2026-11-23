@@ -10,7 +10,7 @@
 
 1. **两条端点的 wire 都很薄，真正的成本在运行时状态与 delta 删除能力。** `confirmZoneReward` 请求只有一个 `itemType`，响应只有 `playerDataDelta`；`specialZone/leave` 是空请求体。但本仓 `crates/dtnext-state/src/lib.rs:234-317` 的 delta 生成器固定输出 `"deleted":{}`（:315），而官方 `confirmZoneReward` 用 `deleted.rlv2.current.player.zoneReward=["RELIC"]` 清展示键——只写空对象 `zoneReward:{}` 不会让客户端移除旧键，对话框会反复出现。【抓包】【读码】
 2. **zoneReward 是「物品已入包之后的展示通知」通用机制，不是发奖入口。** 抓包里非空 zoneReward 的两条样本，物品都已在同一响应的 `inventory` 中；`confirmZoneReward` 不清背包、不发 `items`、不写 `outer`。【抓包】
-3. **2026-11-23 实现进展：** rogue_3 所有可解析 portal 目标均可生成地图（除两种抓包布局外以对应楼层图作 WEAK 回退）；rogue_4 隐藏区、rogue_5 岁兽残境、rogue_6 黑潭已接入选项、地图、移动或离开路径。官方 `specialZone/leave` 及四条 `gridZone/*` 路由已接契约、WAL 与重放。zoneReward 自然生产仍缺；portal 模板权重、加工品载具移动及客户端推送仍有未验证边界。【读码】
+3. **2026-11-23 实现进展：** rogue_3 所有可解析 portal 目标均可生成地图（除两种抓包布局外以对应楼层图作 WEAK 回退）；rogue_4 隐藏区、rogue_5 岁兽残境、rogue_6 黑潭已接入选项、地图、移动或离开路径。官方 `specialZone/leave` 及四条 `gridZone/*` 路由已接契约、WAL 与重放。zoneReward 自然生产仍缺；零件与载具现状见 §5.3。【读码】
 4. **specialZone/leave 没有官方抓包，官方客户端只暴露了 leave 一条路由常量**（`ServiceCode.cs:959`），没有 specialZone/enter 或 specialZone/moveTo；参考实现中的这两个路由是自造的。服务端要处理的只是「离开时把状态复位」。【客户端】【推断】
 5. **sky/gridZone 的官方线格式已可从 dump 确认**；参考实现的 `activeZone/returnZone/returnNode/portal` 是服务端扩展键（客户端按 Newtonsoft 忽略未知字段），不是官方字段。官方客户端靠 `current.map.zones[cursor.zone].type == "SP"` + `module.sky.zones[cursor.zone]` 判定是否自定义区（`RL05DungeonSpZonePlugin.cs:39-119`）。【客户端】【推断】
 6. **当前状态**：confirmZoneReward 与 delta 删除、specialZone/leave、rogue_3/4/5/6 特殊区基础流程已实现；zoneReward 自然生产仍缺证据与实现。未验证项见 §6.5 与 §8。
@@ -26,7 +26,7 @@
 | `/rlv2/specialZone/leave` | POST | `RoguelikeSpecialZoneLeaveRequest{}` | `RoguelikeSpecialZoneLeaveResponse : PlayerDeltaResponse` | 0 | 已实现 | rogue_3/4/5/6 恢复来源位置；无抓包 |
 | `/rlv2/moveTo` | POST | `RoguelikeMoveToRequest{to:{x,y}}` | delta | 有（普通层） | 已实现 | rogue_3/4/5 特殊区分支 |
 | `/rlv2/moveAndBattleStart` | POST | 普通战斗请求 | `DefaultStartBattleResponse` | 有 | 已实现 | 特殊区战斗复用 |
-| `/rlv2/gridZone/{moveTo,moveAndBattleStart,emptyStep,readStepZero}` | POST | `RoguelikeStep*Request` | delta / battle | 0 | 已实现（WEAK） | rogue_6 portal 步行路径与节点基础战斗；载具/push 未闭环 |
+| `/rlv2/gridZone/{moveTo,moveAndBattleStart,emptyStep,readStepZero}` | POST | `RoguelikeStep*Request` | delta / battle | 0 | 已实现（WEAK） | rogue_6 普通区域与黑潭：步行、载具、节点战斗、网格推送 |
 
 补充：官方 2.7.71 `ServiceCode.cs:857` 的 `ROGUELIKE_MOVE_TO = "rlv2/moveTo"`（无前导斜杠）、`:914 ROGUELIKE_BATTLE_START = "/rlv2/moveAndBattleStart"`；特殊区没有单独的 movement 路由常量。【客户端】
 
@@ -269,10 +269,13 @@ state = "WAIT_MOVE";
 - 离开：`grid_zone.ts:1131-1149 leavePortal()`：删 `map.zones[portal.zoneKey]` 与内部 `zones[zone_<key>]`、cursor 回 returnZone/returnNode、portal=null、stepRemain=returnStepRemain、needConfirmStepZero=true、WAIT_MOVE。
 - 移动/战斗：官方有专门路由族 `/rlv2/gridZone/emptyStep`、`/moveTo`、`/moveAndBattleStart`、`/readStepZero`（`RL06Service.cs:9-27`），请求类 `RoguelikeStepMoveToRequest` 等（2.7.81 dump `:1017420-1017441`）；参考实现对应 `grid-nav.ts`。【客户端】【读码】
 
-### 5.3 本仓差距
+### 5.3 零件与网格实现边界
 
 - 已接入：rogue_6 `portal1..9` 的内容包选项、MOVE 型加工品扣除、9 类确定性隐藏模板、stepRemain、`gridZone/moveTo`、`moveAndBattleStart`、`emptyStep`、`readStepZero` 与 `specialZone/leave`；新端点由同一规则 API 承担实时和 WAL 重放。
-- 边界：网格路径支持步行邻接移动；完整 MOVE 载具范围/次数/随机传送规则、居民与隧道副作用、`rlv2NodeArrive` / `rlv2NodeChange` push 尚未闭环。gridZone 路由没有官方抓包样本，遵循客户端类和内容包/本地实现的推断。
+- 零件箱：实例获得、换装、丢弃与损毁，超载时禁移动；载具按内容包校验范围、落点类型、行动力和耐久。网格结算发节点到达／变化推送，黑潭退出时显式删除临时地图和节点状态。
+- 交易与成长：两类行商购买、估价回收、按节点保留库存；生命游戏控制刷新／出售／交换权限。种子培育写入本局零件或下局襁褓增益，结算登记配件目录并累计演化算子。
+- 版本依据：客户端 2.7.71 / 2.7.81 类字段，2.7.91 内容包，PRTS [黑流树海 r450683](../kb/index.md#玩法与活动)（2026-11-16），部分分队池采用路标档案馆 2026-08-17 观测成员及权重。
+- 未实测：培育权重、部分货架构成与零售价、战斗零件掉落权重及推送组合；部分关联机制（普通区域行动力耗尽后的追猎、流窜居民、隧道及特殊藏品联动）不在本轮闭环内。失与得仅接零件交换，不涵盖其他献祭类型。
 
 ## 6. 六问答案
 
@@ -291,7 +294,7 @@ state = "WAIT_MOVE";
 ### 6.3 本仓 Rust 当前有什么、缺哪些生产者
 
 - 有：`current` 八节骨架、`module.sky/gridZone` 空初始化（`rlv2.rs:3193-3215`）、普通层生成与层推进（`rlv2_map.rs` / `rlv2.rs:5553-5668`）、物品入包/发放工具（`add_inventory_relic`、`grant_reward_item`）。
-- 缺：zoneReward 自然生产者与奖励池规则；网格载具全规则和 push。rogue_3/4/5/6 特殊区入口、地图、移动/战斗基本流程、离开端点及四条 gridZone 路由已接通。
+- 缺：zoneReward 自然生产者与奖励池规则；rogue_6 网格剩余边界见 §5.3。rogue_3/4/5/6 特殊区入口、地图、移动/战斗基本流程、离开端点及四条 gridZone 路由已接通。
 
 ### 6.4 端点 wire 与 delta 粒度
 
@@ -306,7 +309,7 @@ state = "WAIT_MOVE";
 | rogue_3 | 所有可解析 `zone_s_*` portal 目标；两种抓包布局精确生成，其它按对应楼层图回退 | 非样本特殊区布局/节点分布 |
 | rogue_4 | normal/end/revival 隐藏入口、固定布局、来源位置返回、ED3 pinned scene | 全部入口场景概率与非样本地图抓包 |
 | rogue_5 | 内容包登记入口、SP 地图、普通移动/战斗、AP、离开 | 12 类节点权重和效果无抓包；sky AP 耗尽行为 |
-| rogue_6 | portal1..9 模板、MOVE 加工品扣除、步行路径、战斗/零步/离开端点 | MOVE 载具约束、居民/隧道副作用、`rlv2NodeArrive` / `rlv2NodeChange` push |
+| rogue_6 | portal1..9、步行及载具、部件操作、战斗/零步/离开端点、网格推送 | 详见 §5.3 |
 
 Portal 特殊状态仅在 `dnExt` 保存服务端返回信息；`module.sky`、`module.gridZone` 中对应客户端状态按其线格式投影。`specialZone/leave` 与四条 gridZone 路由已进入契约和 WAL，规则实时/重放共用。
 

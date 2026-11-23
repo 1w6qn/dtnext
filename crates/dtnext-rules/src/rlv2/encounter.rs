@@ -31,6 +31,25 @@ pub(super) fn followup_choices(detail: &Record<'_>, choice_id: &str) -> Vec<Stri
 }
 
 pub(super) fn scene_choices(detail: &Record<'_>, scene_id: &str) -> Vec<String> {
+    let (stem, suffixes): (&str, &[u8]) = match scene_id {
+        "scene_ro6_sacrifice1_enter" => ("ro6_sacrifice1", &[5, 11]),
+        "scene_ro6_sacrifice2_enter" => ("ro6_sacrifice2", &[5, 11]),
+        "scene_ro6_final1_enter" => ("ro6_final1", &[1]),
+        "scene_ro6_final1_3" => ("ro6_final1", &[3]),
+        "scene_ro6_evacuate_enter" => ("ro6_evacuate", &[1, 2]),
+        "scene_ro6_evacuate2_enter" => ("ro6_evacuate2", &[1, 2]),
+        "scene_ro6_evacuate3_enter" => ("ro6_evacuate3", &[1, 2]),
+        "scene_ro6_evacuate_1" => ("ro6_evacuate", &[4]),
+        "scene_ro6_evacuate2_1" => ("ro6_evacuate2", &[4]),
+        "scene_ro6_evacuate3_1" => ("ro6_evacuate3", &[4]),
+        _ => ("", &[]),
+    };
+    if !suffixes.is_empty() {
+        return suffixes
+            .iter()
+            .map(|suffix| format!("choice_{stem}_{suffix}"))
+            .collect();
+    }
     if scene_id.ends_with("_enter") {
         return Vec::new();
     }
@@ -68,10 +87,20 @@ pub(super) fn scene_choices(detail: &Record<'_>, scene_id: &str) -> Vec<String> 
                         .copied()
                         .filter(|choice| {
                             choice.next_scene == next_scene
-                                && choice.id.rsplit('_').next().and_then(|value| value.parse::<usize>().ok()).is_some()
+                                && choice
+                                    .id
+                                    .rsplit('_')
+                                    .next()
+                                    .and_then(|value| value.parse::<usize>().ok())
+                                    .is_some()
                         })
                         .max_by_key(|choice| {
-                            choice.id.rsplit('_').next().and_then(|value| value.parse::<usize>().ok()).unwrap_or(0)
+                            choice
+                                .id
+                                .rsplit('_')
+                                .next()
+                                .and_then(|value| value.parse::<usize>().ok())
+                                .unwrap_or(0)
                         });
                     let mut result = vec![first.id.clone()];
                     if let Some(last) = last {

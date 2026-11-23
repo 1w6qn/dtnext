@@ -233,6 +233,56 @@ impl ShardWorker {
         })
     }
 
+    pub(super) fn commit_rlv2_scrap_request(
+        &mut self,
+        uid: &str,
+        now: i64,
+        op: u16,
+        payload: serde_json::Value,
+        action: impl FnOnce(&mut PlayerWorker, &Package) -> ShardResult,
+    ) -> ShardResult {
+        self.commit_staged_request(
+            uid,
+            |staged, package| {
+                let package = package
+                    .ok_or_else(|| ShardError::internal("内容包未加载，无法处理集成战略请求"))?;
+                action(staged, package)
+            },
+            |worker, _, reply| {
+                worker.append_optional_checked_json(uid, now, op, &payload)?;
+                Ok(reply)
+            },
+        )
+    }
+
+    pub(super) fn commit_rlv2_development_request(
+        &mut self,
+        uid: &str,
+        now: i64,
+        payload: serde_json::Value,
+        action: impl FnOnce(&mut PlayerWorker, &Package) -> Result<(bool, ShardReply), ShardError>,
+    ) -> ShardResult {
+        self.commit_staged_request(
+            uid,
+            |staged, package| {
+                let package = package
+                    .ok_or_else(|| ShardError::internal("内容包未加载，无法处理集成战略请求"))?;
+                action(staged, package)
+            },
+            |worker, _, (changed, reply)| {
+                if changed {
+                    worker.append_optional_checked_json(
+                        uid,
+                        now,
+                        persist::OP_RLV2_UNLOCK_BUFF,
+                        &payload,
+                    )?;
+                }
+                Ok(reply)
+            },
+        )
+    }
+
     pub(super) fn commit_building_scope_request(
         &mut self,
         uid: &str,

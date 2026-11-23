@@ -56,6 +56,53 @@ pub fn finish_event(state: &mut PlayerState, pkg: &Package, now: i64) -> Result<
     let mut module = state
         .get(&["rlv2", "current", "module"])
         .unwrap_or_else(|| json!({}));
+    let cursor = if theme == "rogue_6" {
+        let unlocked = state.get(&["rlv2", "outer", &theme, "buff", "unlocked"]);
+        let bonus = i64::from(buff_unlocked(unlocked.as_ref(), "rogue_6_outbuff_37"));
+        scrap::grid_floor(
+            &mut module,
+            &generated,
+            1,
+            crate::rlv2_map::rogue6_start(1),
+            bonus,
+        )?
+    } else {
+        json!({"zone":1,"position":null})
+    };
+    if theme == "rogue_6" {
+        let detail = pkg
+            .record(RLV2_TABLE, RLV2_DETAILS, &theme)
+            .ok_or_else(|| RuleError::internal("黑流树海主题缺失"))?;
+        let mut current = json!({
+            "module":module,
+            "inventory":state.get(&["rlv2", "current", "inventory"]).unwrap_or_else(|| json!({})),
+        });
+        for item in pending
+            .iter()
+            .filter_map(|event| {
+                event
+                    .pointer("/content/initGift/items")
+                    .and_then(Value::as_array)
+            })
+            .flatten()
+        {
+            grant_reward_item(
+                state,
+                pkg,
+                &theme,
+                &detail,
+                &mut player,
+                &mut current,
+                item,
+                now,
+            )?;
+        }
+        module = current["module"].take();
+        state.set_value(
+            &["rlv2", "current", "inventory"],
+            current["inventory"].take(),
+        )?;
+    }
     if truth.is_some() {
         apply_zone_vision_penalty(state, pkg, theme.as_str(), 1, &mut module);
         crate::ext::ext_set(
@@ -79,7 +126,7 @@ pub fn finish_event(state: &mut PlayerState, pkg: &Package, now: i64) -> Result<
         ("WAIT_MOVE", Vec::new(), event_seq)
     };
     player["state"] = json!(next_state);
-    player["cursor"] = json!({ "zone": 1, "position": null });
+    player["cursor"] = cursor;
     player["trace"] = json!([]);
     player["pending"] = Value::Array(next_pending);
     state.set_value(&["rlv2", "current", "player"], player)?;
@@ -519,6 +566,18 @@ pub fn move_to(
     now: i64,
     to: &Value,
 ) -> Result<(), RuleError> {
+    if current_theme(state).as_deref() == Some("rogue_6") {
+        return Err(RuleError::bad_request("黑流树海必须使用网格移动"));
+    }
+    move_to_event(state, pkg, now, to)
+}
+
+pub(super) fn move_to_event(
+    state: &mut PlayerState,
+    pkg: &Package,
+    now: i64,
+    to: &Value,
+) -> Result<(), RuleError> {
     let Some(theme) = current_theme(state) else {
         return Err(RuleError::bad_request("当前没有进行中的集成战略对局"));
     };
@@ -645,8 +704,11 @@ pub fn move_to(
                 .map(|rewards| rewards.keys().cloned().collect::<Vec<_>>())
         })
         .unwrap_or_default();
-    let event = if node_type == EV_BATTLE_SHOP || node_type == EV_SHOP {
-        let shop = build_shop_content(
+    let event = if node_type == EV_BATTLE_SHOP
+        || node_type == EV_SHOP
+        || (theme == "rogue_6" && node_type == super::shop::RL06_SCRAP_SHOP)
+    {
+        let mut shop = build_shop_content(
             &detail,
             &theme,
             zone,
@@ -657,6 +719,26 @@ pub fn move_to(
             0,
             pool_config.as_ref(),
         );
+        if theme == "rogue_6" {
+            if let Some(previous) = crate::ext::ext_get(
+                state,
+                &["rlv2", "run", "scrapShops", &zone_key, &node_index],
+            ) {
+                shop = previous;
+            } else {
+                super::shop::configure_rl06_shop(
+                    state,
+                    pkg,
+                    &current,
+                    &detail,
+                    &mut shop,
+                    node_type,
+                    now,
+                    event_index,
+                    0,
+                );
+            }
+        }
         json!({
             "index": format!("e_{event_index}"),
             "type": "BATTLE_SHOP",
@@ -682,6 +764,7 @@ pub fn move_to(
             )
         } else {
             build_scene_content(
+                state,
                 &detail,
                 &theme,
                 node_type,

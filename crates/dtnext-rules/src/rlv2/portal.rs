@@ -20,7 +20,7 @@ pub(super) fn leave_special(
         .pointer("/cursor/zone")
         .and_then(Value::as_i64)
         .unwrap_or(0);
-    if grid::leave(current, player, zone)? {
+    if grid::leave(state, current, player, zone)? {
         return Ok(true);
     }
     if sky::leave(current, player, zone)? {
@@ -56,12 +56,14 @@ pub fn leave_special_zone(state: &mut PlayerState) -> Result<(), RuleError> {
     Ok(())
 }
 
+pub(super) use grid::{is_portal as in_grid_portal, leave_if_exhausted as grid_leave_if_exhausted};
+
 pub fn grid_move_to(
     state: &mut PlayerState,
     pkg: &Package,
     now: i64,
     route: &Value,
-) -> Result<(), RuleError> {
+) -> Result<Vec<Value>, RuleError> {
     grid::move_to(state, pkg, now, route)
 }
 
@@ -73,7 +75,7 @@ pub fn grid_move_and_battle_start(
     stage_id: &str,
     squad: &Value,
     battle_id: &str,
-) -> Result<(), RuleError> {
+) -> Result<Vec<Value>, RuleError> {
     grid::move_and_battle_start(state, pkg, now, route, stage_id, squad, battle_id)
 }
 
@@ -90,6 +92,7 @@ pub(super) fn grid_entry_target(detail: &Record<'_>, choice: &str) -> Option<(St
 }
 
 pub(super) fn enter_grid(
+    state: &mut PlayerState,
     detail: &Record<'_>,
     current: &mut Value,
     player: &mut Value,
@@ -97,5 +100,5 @@ pub(super) fn enter_grid(
     zone: i64,
     now: i64,
 ) -> Result<(), RuleError> {
-    grid::enter(detail, current, player, choice, zone, now)
+    grid::enter(state, detail, current, player, choice, zone, now)
 }

@@ -52,8 +52,8 @@
 | /rlv2/moveAndBattleStart | RoguelikeStartBattleRequest{to,stageId,squad}（客户端无 Response 类，用 DefaultStartBattleResponse；契约内部名 RoguelikeStartBattleResponse） | delta + 顶层 battleId | 56/56/1 | 已实现 | 移动并产生 BATTLE | 是 |
 | /rlv2/battleFinish | RoguelikeFinishBattleRequest{data,battleLog,battleData} | RoguelikeFinishBattleResponse（: CommonFinishBattleResponse） | 56/56/1 | 已实现（WEAK） | 普通胜利产生 BATTLE_REWARD；boss/失败产生 GAME_SETTLE | 是 |
 | /rlv2/finishBattleReward | 空体（契约内部名 RoguelikeFinishRewardRequest/Response；客户端无专类，死类 RoguelikeFinishNode* 无调用点） | delta | 51/51/1 | 已实现（WEAK） | 清 BATTLE_REWARD 回 WAIT_MOVE；2/51 样本清完转 DICE/PREDICT | 是（层末例外未实现） |
-| /rlv2/gridZone/moveTo | RoguelikeStepMoveToRequest{route[]} | RoguelikeStepMoveToResponse（delta） | 0/0/0 | 已实现（步行路径；载具规则待补） | RL06 主题的移动路径（替代 /rlv2/moveTo） | 条件（仅 rogue_6） |
-| /rlv2/gridZone/moveAndBattleStart | RoguelikeStepMoveToAndStartBattleRequest{route,stageId,squad} | RoguelikeStepMoveToAndStartBattleResponse（: DefaultStartBattleResponse）+ battleId | 0/0/0 | 已实现（WEAK） | RL06 移动并产生 BATTLE | 条件（仅 rogue_6） |
+| /rlv2/gridZone/moveTo | RoguelikeStepMoveToRequest{route[]} | RoguelikeStepMoveToResponse（delta、pushMessage） | 0/0/0 | 已实现（步行与载具） | RL06 主题的移动路径（替代 /rlv2/moveTo） | 条件（仅 rogue_6） |
+| /rlv2/gridZone/moveAndBattleStart | RoguelikeStepMoveToAndStartBattleRequest{route,stageId,squad} | RoguelikeStepMoveToAndStartBattleResponse（: DefaultStartBattleResponse）+ battleId、pushMessage | 0/0/0 | 已实现（WEAK） | RL06 移动并产生 BATTLE | 条件（仅 rogue_6） |
 | /rlv2/gridZone/emptyStep | RoguelikeEmptyStepRequest（空体） | RoguelikeEmptyStepResponse（delta） | 0/0/0 | 已实现（WEAK） | RL06 步数确认（stepRemain=0、needConfirmStepZero） | 条件（仅 rogue_6） |
 | /rlv2/gridZone/readStepZero | RoguelikeReadStepZeroRequest（空体） | RoguelikeReadStepZeroResponse（delta） | 0/0/0 | 已实现（WEAK） | RL06 起点确认 | 条件（仅 rogue_6） |
 
@@ -62,7 +62,7 @@
 | 路由 | 请求类 | 响应类（额外顶层） | 抓包 req/res/裸 | 本仓 | 触发的 pending / UI 动作 | 阻塞主循环 |
 | --- | --- | --- | --- | --- | --- | --- |
 | /rlv2/chooseBattleReward | RoguelikeSelectRewardRequest{index,sub} | RoguelikeSelectRewardResponse（delta） | 186/186/1 | 已实现（WEAK） | 消费 BATTLE_REWARD 的奖励组；招募券组会插入 RECRUIT | 是 |
-| /rlv2/shopAction | RoguelikeShopActionRequest{buy[],recycle[],leave} | RoguelikeShopActionResponse（delta） | 0/0/0（2.7.71 路由；线上不再使用） | 未实现 | 2.7.71 商店统一入口（买/卖/离开） | 否（2.7.91 已拆分，见下两行） |
+| /rlv2/shopAction | RoguelikeShopActionRequest{buy[],recycle[],leave} | RoguelikeShopActionResponse（delta） | 0/0/0（2.7.71 路由；线上不再使用） | 已实现 | 2.7.71 商店统一入口（买/卖/离开） | 否（2.7.91 已拆分，见下两行） |
 | /rlv2/buyGoods | RoguelikeShopActionRequest 同型（{select[],leave}） | RoguelikeShopActionResponse 同型（delta） | 36/36/1 | 未实现 | 购买商品（招募票/藏品/主动道具/探索工具） | 否（可选购买；离开必须下一行） |
 | /rlv2/leaveShop | 空体 | delta | 10/10/1 | 未实现 | 清商店 pending；触发层推进（x>1 换层）或回起点 | 是（P0-3） |
 | /rlv2/refreshShop | RoguelikeShopRefreshRequest（空体） | RoguelikeShopRefreshResponse（delta） | 8/8/1 | 未实现 | 刷新 goods | 否（可选） |
@@ -77,7 +77,7 @@
 | --- | --- | --- | --- | --- | --- | --- |
 | /rlv2/selectChoice | RoguelikeSelectChoiceRequest{choice} | RoguelikeSelectChoiceResponse（delta+items） | 89/89/1 | 已实现（WEAK） | 消费 SCENE / GAME_INIT_SUPPORT；战斗类 choice 插 BATTLE，事件类可链式生成 SCENE | 是 |
 | /rlv2/diceChoice | RoguelikeDiceChoiceRequest{choice} | RoguelikeDiceChoiceResponse（delta） | 19/19/1 | 已实现（WEAK） | 消费 DICE（主题骰子/战斗判定） | 条件（DICE 出现时，实测 19 例） |
-| /rlv2/sacrificeChoice | RoguelikeSacrificeRequest{choice,leave} | RoguelikeSacrificeResponse（delta） | 0/0/0 | 未实现 | 消费 SACRIFICE | 条件（节点出现时） |
+| /rlv2/sacrificeChoice | RoguelikeSacrificeRequest{choice,leave} | RoguelikeSacrificeResponse（delta、pushMessage） | 0/0/0 | 仅 rogue_6 零件 | 按实例交换零件或离开 | 条件（节点出现时） |
 | /rlv2/expeditionChoice | RoguelikeExpeditionRequest{choice,leave} | RoguelikeExpeditionResponse（delta） | 2/2/1 | 未实现 | 消费 EXPEDITION（实测 2 例） | 条件 |
 | /rlv2/game/confirmExpeditonReturn | RoguelikeExpedReturnRequest（空体） | RoguelikeExpedReturnResponse（delta） | 2/2/1 | 未实现 | 远征归位 | 条件 |
 | /rlv2/nodeMission/confirm | RoguelikeConfirmNodeMissionRequest（空体） | delta | 1/1/0 | 未实现 | 任务节点确认 | 条件 |
@@ -99,7 +99,7 @@
 | /rlv2/battlePass/buyReward | {theme,reward,cost}（类名未取证） | delta | 0/0/0 | 未实现 | 购买战令奖励 | 否 |
 | /rlv2/setSeed | {theme,activityId,seed}（类名未取证） | delta | 0/0/0 | 未实现 | 设置对局种子（每日种子/自选种子） | 否 |
 | /rlv2/setPinned | RoguelikePinTopicRequest{id:string\|null} | RoguelikePinTopicResponse（delta） | 0/0/0 | 已实现（WEAK） | 设置/取消全局置顶主题 | 否 |
-| /rlv2/normal/unlockBuff | {theme,buff}（类名未取证） | delta | 0/0/0 | 未实现 | 解锁主题加成 | 否 |
+| /rlv2/normal/unlockBuff | RoguelikeTopicUnlockBuffRequest{theme,buff} | delta | 0/0/0 | 仅 rogue_6 | 点亮生命游戏节点 | 否 |
 | /rlv2/normal/refreshMission | {theme,index}（类名未取证） | delta | 0/0/0 | 未实现 | 刷新主题任务 | 否 |
 | /rlv2/readEndingChange | RoguelikeReadEndingChangeRequest（空体） | RoguelikeReadEndingChangeResponse（delta） | 4/4/0 | 已实现（WEAK） | 清 chgEnding 并回 WAIT_MOVE | 否 |
 
@@ -117,9 +117,9 @@
 | /rlv2/copper/confirmDraw | RoguelikeConfirmDrawCopperRequest/Response（空体） | delta | 0/0/0 | 未实现 | 确认投币（消费 DRAW_COPPER） | 条件（投钱检定必确认） |
 | /rlv2/copper/redraw | RoguelikeRedrawCopperRequest/Response（空体） | delta + copper[],divineEventId | 0/0/0 | 未实现 | 重投通宝（产生 DRAW_COPPER） | 否（可选） |
 | /rlv2/copper/gild | RoguelikeGildRequest/Response{choice,leave} | delta | 0/0/0 | 未实现 | 镀通宝（产生 GILD_COPPER） | 否（可选） |
-| /rlv2/scrap/changeVehicle | RoguelikeChangeVehicleRequest/Response | delta | 0/0/0 | 未实现 | 换载具（rogue_6） | 否（可选） |
-| /rlv2/scrap/loseScrap | RoguelikeDiscardScrapRequest/Response | delta | 0/0/0 | 未实现 | 丢废品 | 否（可选） |
-| /rlv2/scrap/identify | RoguelikeSeedIdentifyRequest/Response | delta | 0/0/0 | 未实现 | 鉴定种子 | 否（可选） |
+| /rlv2/scrap/changeVehicle | RoguelikeChangeVehicleRequest{scrapInstId,toWalk} | delta、pushMessage | 0/0/0 | 已实现 | 搭载加工品或切回步行 | 否（可选） |
+| /rlv2/scrap/loseScrap | RoguelikeDiscardScrapRequest{instId} | delta、pushMessage | 0/0/0 | 已实现 | 丢弃零件；具备回收权限时在店内出售 | 否（可选） |
+| /rlv2/scrap/identify | RoguelikeSeedIdentifyRequest{count} | delta、pushMessage、scrap[]、legacy[] | 0/0/0 | 已实现 | 秘境行商培育种子 | 否（可选） |
 
 注：客户端还存在 RoguelikeCloseRecruitCharRequest/Response 两个类文件，但全仓无调用点、也无路由字面量——按死类处理，不计入 65 条。
 
@@ -146,7 +146,7 @@ wire 上 pending 是数组，元素 {index,type,content}：index 为 e_<n> 全�
 | SHOP(14) | shop{ShopContent，与 battleShop 同构} | 未观测（参考实现按节点 type=8 生成） | shopAction；2.7.91 为 buyGoods/leaveShop/refreshShop（C） | 0 | rogue_1 类主题进店 |
 | GAME_SETTLE(15) | {success,result{brief{},record{}},detailStr{},popReport{}} | battleFinish（boss 胜/失败）；giveUpGame（对局中） | gameSettle（A，4 例）；之后 battlePass/getReward | 4-6 | 结算页卡死、无法开新局（P0-2） |
 | DICE(16) | dice{result{diceRoll,diceEventId,diceRuleGroupId},rerollCount,_history...} | 未观测（参考 battle.ts DICE 模块） | diceChoice（B） | 19 | 骰子判定界面卡死（主题机制） |
-| SACRIFICE(17) | sacrifice{type,priceId,cost,_choiceId} | 未观测 | sacrificeChoice（B） | 0 | 献祭节点卡死 |
+| SACRIFICE(17) | sacrifice{type,priceId,cost,_choiceId} | 未观测 | sacrificeChoice（B） | 0 | rogue_6 零件交换已接入；其它献祭类型未实现 |
 | EXPEDITION(18) | expedition{_originEventIndex,_choiceId} | 未观测 | expeditionChoice（A，2 例）；game/confirmExpeditonReturn 归位 | 2 | 远征节点卡死 |
 | BATTLE_SHOP(19) | battleShop{bank{...},id,goods[],canBattle,hasBoss,showRefresh,refreshCnt,...} | moveTo（落商店节点） | shopAction / buyGoods+leaveShop+refreshShop；shopBattleStart、bankPut/bankWithdraw、confirmTraderReturn（A） | 50-72 | 进商店即卡死（P0-3） |
 | PREDICT(20) | predict{} | 层推进（rogue_3）；finishBattleReward 层末 2 例 | confirmPredict（A，15 例） | 15 | 层推进卡死（本仓已实现） |
