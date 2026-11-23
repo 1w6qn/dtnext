@@ -1,6 +1,6 @@
 use super::exploration::{
-    check_reachable, node_pos_x, recompute_fog, spend_route_key, truth_node, RouteKeySpend,
-    HIDE_BATTLE,
+    HIDE_BATTLE, RouteKeySpend, check_reachable, node_pos_x, recompute_fog, spend_route_key,
+    truth_node,
 };
 use super::*;
 
@@ -136,13 +136,32 @@ pub fn move_and_battle_start(
         None => (public_type, None),
     };
     // 战斗节点：官方事件位标志 BATTLE_NORMAL=1 / BATTLE_ELITE=2 / BATTLE_BOSS=4。
-    let is_battle =
-        node_type & 0b111 != 0 || public_type & 0b111 != 0 || visibility == Some(HIDE_BATTLE);
+    let is_battle = node_type & 0b111 != 0
+        || public_type & 0b111 != 0
+        || node_type == 262_144
+        || public_type == 262_144
+        || visibility == Some(HIDE_BATTLE);
     if !is_battle {
         return Err(RuleError::bad_request("目标节点不是战斗节点"));
     }
     let Some(detail) = pkg.record(RLV2_TABLE, RLV2_DETAILS, &theme) else {
         return Err(RuleError::bad_request(format!("未知集成战略主题：{theme}")));
+    };
+    let stage_zone = if map
+        .pointer(&format!("/zones/{zone_key}/type"))
+        .and_then(Value::as_str)
+        == Some("SP")
+    {
+        state
+            .get(&["rlv2", "current", "module", "sky", "returnZone"])
+            .and_then(|value| value.as_i64())
+            .or_else(|| {
+                crate::ext::ext_get(state, &["rlv2", "portal", "hidden", &zone_key])
+                    .and_then(|origin| origin.get("returnZone").and_then(Value::as_i64))
+            })
+            .unwrap_or(zone)
+    } else {
+        zone
     };
     let stage_id = match public_stage.or(truth_stage) {
         Some(stage) => stage,
@@ -155,7 +174,16 @@ pub fn move_and_battle_start(
             if ty & 0b111 == 0 {
                 return Err(RuleError::bad_request("迷雾节点缺少关卡信息，请先进入该层"));
             }
-            pick_battle_stage(&detail, &theme, zone, x, y, ty, now, pool_config.as_ref())?
+            pick_battle_stage(
+                &detail,
+                &theme,
+                stage_zone,
+                x,
+                y,
+                ty,
+                now,
+                pool_config.as_ref(),
+            )?
         }
     };
     // 邻接校验与锁路扣费（1703：key 边扣 vision，不扣 consumable）。
@@ -180,6 +208,8 @@ pub fn move_and_battle_start(
     } else {
         None
     };
+    let module_before_sky_move = current.get("module").cloned();
+    super::portal::visit_sky(&mut current, zone, &node_index)?;
     if let Some(spend) = &key_spend {
         match spend {
             RouteKeySpend::Vision => {
@@ -207,7 +237,7 @@ pub fn move_and_battle_start(
         if node.get("visibility").is_some() {
             node["visibility"] = json!(0);
         }
-        if node_type & 0b111 != 0 {
+        if node_type & 0b111 != 0 || node_type == 262_144 {
             node["type"] = json!(node_type);
         }
     }
@@ -244,6 +274,11 @@ pub fn move_and_battle_start(
     }]);
     state.set_value(&["rlv2", "current", "player"], player)?;
     state.set_value(&["rlv2", "current", "map"], map)?;
+    if current.get("module") != module_before_sky_move.as_ref() {
+        if let Some(module) = current.get("module").cloned() {
+            state.set_value(&["rlv2", "current", "module"], module)?;
+        }
+    }
     crate::ext::ext_set(
         state,
         &["rlv2", "battle"],
@@ -280,9 +315,10 @@ pub fn start_queued_battle(
         .and_then(Value::as_array)
         .cloned()
         .unwrap_or_default();
-    let Some(event_index) = pending.iter().position(|event| {
-        event.get("type").and_then(Value::as_str) == Some("BATTLE")
-    }) else {
+    let Some(event_index) = pending
+        .iter()
+        .position(|event| event.get("type").and_then(Value::as_str) == Some("BATTLE"))
+    else {
         return Err(RuleError::bad_request("当前没有待启动的战斗事件"));
     };
     if event_index != 0 {
@@ -327,7 +363,9 @@ pub fn start_queued_battle(
     let (node_index, node_stage) = nodes
         .iter()
         .find(|(_, node)| {
-            node.get("pos").and_then(|pos| pos.get("x")).and_then(Value::as_i64)
+            node.get("pos")
+                .and_then(|pos| pos.get("x"))
+                .and_then(Value::as_i64)
                 == Some(x)
                 && node
                     .get("pos")
@@ -360,10 +398,7 @@ pub fn start_queued_battle(
         .ok_or_else(|| RuleError::bad_request(format!("未知集成战略主题：{theme}")))?;
     let stage_exists = detail.list("Stages").is_some_and(|stages| {
         (0..stages.len()).any(|index| {
-            stages
-                .table(index)
-                .and_then(|entry| entry.str("Key"))
-                == Some(stage.as_str())
+            stages.table(index).and_then(|entry| entry.str("Key")) == Some(stage.as_str())
         })
     });
     if !stage_exists {

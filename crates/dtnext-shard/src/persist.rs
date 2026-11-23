@@ -1470,3 +1470,13 @@ pub const OP_RLV2_RECRUIT_ASSIST_CHAR: u16 = 285;
 pub const OP_RLV2_STASH_RECRUIT_TICKET: u16 = 286;
 /// /rlv2/useStashedTicket（payload {id}；record.ts 决定重建候选）。
 pub const OP_RLV2_USE_STASHED_TICKET: u16 = 287;
+/// /rlv2/specialZone/leave（payload 空）。
+pub const OP_RLV2_SPECIAL_ZONE_LEAVE: u16 = 288;
+/// /rlv2/gridZone/moveTo（payload {route}）。
+pub const OP_RLV2_GRID_ZONE_MOVE_TO: u16 = 289;
+/// /rlv2/gridZone/moveAndBattleStart（payload {route,stageId,squad,battleId}）。
+pub const OP_RLV2_GRID_ZONE_MOVE_AND_BATTLE_START: u16 = 290;
+/// /rlv2/gridZone/emptyStep（payload 空）。
+pub const OP_RLV2_GRID_ZONE_EMPTY_STEP: u16 = 291;
+/// /rlv2/gridZone/readStepZero（payload 空）。
+pub const OP_RLV2_GRID_ZONE_READ_STEP_ZERO: u16 = 292;

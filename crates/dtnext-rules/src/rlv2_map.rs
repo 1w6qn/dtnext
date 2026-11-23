@@ -20,7 +20,7 @@
 //! - 跨列 dy 允许大于 1（抓包规则），不是参考实现的「y-1/y/y+1」。
 
 use dtnext_data::{Package, Record};
-use serde_json::{json, Map, Value};
+use serde_json::{Map, Value, json};
 
 use crate::RuleError;
 use crate::rlv2_pools::{PoolKind, RunPoolConfig};
@@ -169,6 +169,218 @@ pub(crate) fn generate_zone(
     Ok((grid.into_zone(), truth))
 }
 
+/// 生成抓包确认的 rogue_3 深埋迷境布局。
+pub(crate) fn generate_rogue3_portal_zone(
+    detail: &Record<'_>,
+    zone_id: &str,
+    zone_index: i64,
+    seed: u64,
+    pool_config: Option<&RunPoolConfig>,
+) -> Option<(Value, Value)> {
+    let (floor, heights) = match zone_id {
+        "zone_s_3_1a_1" => (3, vec![2, 3]),
+        "zone_s_2_2a_2" => (2, vec![2, 2, 2]),
+        _ => {
+            let mut parts = zone_id.split('_');
+            if parts.next() != Some("zone") || parts.next() != Some("s") {
+                return None;
+            }
+            let floor = parts.next()?.parse::<i64>().ok()?;
+            if !(2..=6).contains(&floor) {
+                return None;
+            }
+            let mut grid = grid_rogue3_zone(detail, floor, seed, &FloorConfig::default());
+            grid.key = zone_index.to_string();
+            grid.index = zone_index;
+            let truth = grid.truth();
+            let mut zone = grid.into_zone_with_id(zone_id);
+            zone["index"] = json!(zone_index);
+            return Some((zone, truth));
+        }
+    };
+    let key = zone_index.to_string();
+    let mut grid = Grid::new(seed, &key, zone_index, zone_index, heights, None);
+    match zone_id {
+        "zone_s_3_1a_1" => {
+            for (x, y, ty) in [(0, 0, BATTLE_ELITE), (0, 1, BATTLE_NORMAL)] {
+                grid.set_type(x, y, ty);
+                if let Some(stage) = portal_stage(
+                    detail,
+                    floor,
+                    ty,
+                    seed,
+                    zone_index,
+                    &format!("{x}:{y}"),
+                    pool_config,
+                ) {
+                    grid.set_stage(x, y, stage);
+                }
+            }
+
+            let mut type_rng = Rng::new(seed, &format!("portal|types|{zone_index}"));
+            let node_100 = if type_rng.below(2) == 0 {
+                EXPEDITION
+            } else {
+                BATTLE_ELITE
+            };
+            let node_101 = if type_rng.below(2) == 0 {
+                EXPEDITION
+            } else {
+                BATTLE_NORMAL
+            };
+            for (y, ty) in [(0, node_100), (1, node_101), (2, BATTLE_ELITE)] {
+                grid.set_type(1, y, ty);
+                if let Some(stage) = portal_stage(
+                    detail,
+                    floor,
+                    ty,
+                    seed,
+                    zone_index,
+                    &format!("1:{y}"),
+                    pool_config,
+                ) {
+                    grid.set_stage(1, y, stage);
+                }
+                grid.mask_node(1, y, 2);
+                grid.set_zone_end(1, y);
+            }
+            grid.add_edge(0, 0, 1, 0, false);
+            grid.add_edge(0, 0, 1, 1, false);
+            grid.add_edge(0, 1, 1, 2, false);
+        }
+        "zone_s_2_2a_2" => {
+            grid.set_type(0, 0, INCIDENT);
+            grid.set_type(0, 1, REST);
+            for y in 0..2 {
+                grid.set_type(1, y, INCIDENT);
+                grid.mask_node(1, y, 1);
+                grid.set_type(2, y, REST);
+                grid.mask_node(2, y, 1);
+                grid.set_zone_end(2, y);
+                grid.add_edge(0, y, 1, y, false);
+                grid.add_edge(1, y, 2, y, false);
+            }
+        }
+        _ => return None,
+    }
+    let truth = grid.truth();
+    Some((grid.into_zone_with_id(zone_id), truth))
+}
+
+pub(crate) fn generate_rogue4_hidden_zone(
+    detail: &Record<'_>,
+    zone_id: &str,
+    zone_index: i64,
+    source_floor: i64,
+    seed: u64,
+    layout_index: usize,
+) -> Option<Value> {
+    const NORMAL: i64 = 16;
+    const SHOP: i64 = 8;
+    const BATTLE: i64 = 1;
+    const ELITE: i64 = 2;
+    const DUEL: i64 = 262_144;
+    const INCIDENT: i64 = 32;
+    const WISH: i64 = 512;
+    const STORY: i64 = 32_768;
+    const BOSS: i64 = 4;
+    let layouts: &[&[&[i64]]] = &[
+        &[&[NORMAL], &[SHOP], &[BATTLE, BATTLE], &[INCIDENT]],
+        &[&[DUEL], &[WISH], &[ELITE]],
+        &[&[BATTLE, BATTLE], &[WISH], &[ELITE]],
+        &[&[BATTLE], &[WISH], &[ELITE]],
+        &[&[ELITE, ELITE], &[STORY, STORY], &[BOSS]],
+    ];
+    let layout = *layouts.get(layout_index)?;
+    let heights = layout.iter().map(|column| column.len()).collect::<Vec<_>>();
+    let mut grid = Grid::new(
+        seed,
+        &zone_index.to_string(),
+        zone_index,
+        zone_index,
+        heights,
+        None,
+    );
+    let mut normal = stage_pool(detail, &format!("ro4_n_{source_floor}_"));
+    let mut elite = stage_pool(detail, &format!("ro4_e_{source_floor}_"));
+    let boss = stage_pool(detail, &format!("ro4_b_{source_floor}"));
+    if normal.is_empty() {
+        normal = stage_pool(detail, "ro4_n_");
+    }
+    if elite.is_empty() {
+        elite = stage_pool(detail, "ro4_e_");
+    }
+    let mut boss = boss;
+    if boss.is_empty() {
+        boss = stage_pool(detail, "ro4_b_");
+    }
+    let ed3_boss = if layout_index == 4 {
+        stage_pool(detail, "ro4_t_7").into_iter().next()
+    } else {
+        None
+    };
+    for (x, column) in layout.iter().enumerate() {
+        for (y, ty) in column.iter().enumerate() {
+            grid.set_type(x, y, *ty);
+            if x + 1 == layout.len() {
+                grid.set_zone_end(x, y);
+            }
+            let pool = match ty {
+                &BATTLE => &normal,
+                &ELITE | &DUEL => &elite,
+                &BOSS => &boss,
+                _ => continue,
+            };
+            if *ty == BOSS {
+                if let Some(stage) = ed3_boss.as_ref() {
+                    grid.set_stage(x, y, stage.clone());
+                    continue;
+                }
+            }
+            let mut rng = Rng::new(seed, &format!("hidden-stage|{x}|{y}"));
+            if let Some(stage) = pick_stage(&mut rng, pool) {
+                grid.set_stage(x, y, stage);
+            }
+        }
+    }
+    for x in 0..layout.len().saturating_sub(1) {
+        for y in 0..layout[x].len() {
+            for next_y in 0..layout[x + 1].len() {
+                grid.add_edge(x, y, x + 1, next_y, false);
+            }
+        }
+    }
+    Some(grid.into_zone_with_id(zone_id))
+}
+
+fn portal_stage(
+    detail: &Record<'_>,
+    floor: i64,
+    node_type: i64,
+    seed: u64,
+    zone_index: i64,
+    node_key: &str,
+    pool_config: Option<&RunPoolConfig>,
+) -> Option<String> {
+    let (prefix, kind) = match node_type {
+        BATTLE_NORMAL => ("n", PoolKind::StageNormal),
+        BATTLE_ELITE => ("e", PoolKind::StageElite),
+        _ => return None,
+    };
+    let pool = stage_pool(detail, &format!("ro3_{prefix}_{floor}_"));
+    if let Some(config) = pool_config.filter(|config| config.has_pool(kind)) {
+        return weighted_stage(
+            &pool,
+            config,
+            kind,
+            seed,
+            &format!("portal|stage|{zone_index}|{node_key}"),
+        );
+    }
+    let mut rng = Rng::new(seed, &format!("portal|stage|{zone_index}|{node_key}"));
+    pick_stage(&mut rng, &pool)
+}
+
 /// 对已生成地图中的战斗关卡池应用每局配置。
 ///
 /// 地图生成器的主题布局与关卡槽位规则保持内置实现；只有配置了对应 stage 池时，
@@ -220,7 +432,10 @@ pub(crate) fn apply_stage_pool_config(
             PoolKind::StageNormal => "n",
             _ => continue,
         };
-        let pool = stage_pool(detail, &format!("ro{}_{prefix_kind}_{zone}_", theme_number(theme)));
+        let pool = stage_pool(
+            detail,
+            &format!("ro{}_{prefix_kind}_{zone}_", theme_number(theme)),
+        );
         let Some(stage) = weighted_stage(&pool, config, kind, seed, index) else {
             node.as_object_mut().map(|object| object.remove("stage"));
             if let Some(map) = truth_nodes.as_deref_mut() {
@@ -484,6 +699,11 @@ impl Grid {
     }
 
     fn into_zone(self) -> Value {
+        let id = format!("zone_{}", self.zone);
+        self.into_zone_with_id(&id)
+    }
+
+    fn into_zone_with_id(self, zone_id: &str) -> Value {
         let mut nodes = Map::new();
         for x in 0..self.heights.len() {
             for y in 0..self.heights[x] {
@@ -524,7 +744,7 @@ impl Grid {
             }
         }
         let mut zone = Map::new();
-        zone.insert("id".into(), json!(format!("zone_{}", self.zone)));
+        zone.insert("id".into(), json!(zone_id));
         zone.insert("index".into(), json!(self.index));
         zone.insert("nodes".into(), Value::Object(nodes));
         zone.insert("variation".into(), json!(self.variation));
@@ -803,11 +1023,7 @@ fn list_assign_battle_stage(
 
 /// 迷雾态 visibility 枚举：战斗位（NORMAL/ELITE/BOSS）=2，其余=1。
 fn hidden_kind_of(ty: i64) -> i64 {
-    if ty & 0b111 != 0 {
-        2
-    } else {
-        1
-    }
+    if ty & 0b111 != 0 { 2 } else { 1 }
 }
 
 /// rogue_4：萨卡兹固定布局 2/2/2/1，无 zone_end（照参考实现）。

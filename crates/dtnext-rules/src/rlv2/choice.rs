@@ -1,7 +1,7 @@
 //! 集成战略 V2 场景选项结算与层推进。
 
-use super::*;
 use super::exploration::{generate_run_zone, node_position_is, refresh_cursor_fog};
+use super::*;
 
 /// 内容包 RoguelikeGameChoiceType 的枚举值（schema enum__Torappu_RoguelikeGameChoiceType）。
 const CHOICE_LEAVE: i64 = 1;
@@ -234,7 +234,9 @@ fn choice_deterministic_items(
         Some("relic")
     } else if choice.description.contains("招募券") && choice.description.contains("随机") {
         Some("ticket")
-    } else if choice.description.contains("随机") && (icon == "fragment" || choice.description.contains("思绪")) {
+    } else if choice.description.contains("随机")
+        && (icon == "fragment" || choice.description.contains("思绪"))
+    {
         Some("fragment")
     } else {
         None
@@ -302,13 +304,22 @@ fn apply_choice_cost(
     }
     let amount = numeric_loss(&choice.description).unwrap_or(0);
     if choice.description.contains("提升") && choice.description.contains("坍缩值") {
-        let value = current.pointer("/module/chaos/value").and_then(Value::as_i64).unwrap_or(0);
-        let maximum = current.pointer("/module/chaos/curMaxValue").and_then(Value::as_i64).unwrap_or(i64::MAX);
+        let value = current
+            .pointer("/module/chaos/value")
+            .and_then(Value::as_i64)
+            .unwrap_or(0);
+        let maximum = current
+            .pointer("/module/chaos/curMaxValue")
+            .and_then(Value::as_i64)
+            .unwrap_or(i64::MAX);
         current["module"]["chaos"]["value"] = json!(value.saturating_add(amount).min(maximum));
         return Ok(());
     }
     if choice.description.contains("源石锭") {
-        let gold = player.pointer("/property/gold").and_then(Value::as_i64).unwrap_or(0);
+        let gold = player
+            .pointer("/property/gold")
+            .and_then(Value::as_i64)
+            .unwrap_or(0);
         let cost = if loss.contains("全部") || loss.contains("所有") {
             gold
         } else if loss.contains("一半") {
@@ -322,16 +333,19 @@ fn apply_choice_cost(
         return debit_hp_max(player, amount.max(1));
     }
     if choice.description.contains("目标生命") {
-        let current_hp = player.pointer("/property/hp/current").and_then(Value::as_i64).unwrap_or(0);
-        let cost = if loss.contains("一半") { (current_hp + 1) / 2 } else { amount };
+        let current_hp = player
+            .pointer("/property/hp/current")
+            .and_then(Value::as_i64)
+            .unwrap_or(0);
+        let cost = if loss.contains("一半") {
+            (current_hp + 1) / 2
+        } else {
+            amount
+        };
         return debit_hp(player, cost, choice.description.contains("至少保留"));
     }
     if choice.description.contains("希望") {
-        return debit_population(
-            player,
-            amount,
-            choice.description.contains("及等量上限"),
-        );
+        return debit_population(player, amount, choice.description.contains("及等量上限"));
     }
     if choice.description.contains("掷骰次数") {
         return debit_module(current, &["dice", "count"], amount.max(1));
@@ -340,12 +354,19 @@ fn apply_choice_cost(
         return debit_module(current, &["san", "sanity"], amount);
     }
     if choice.description.contains("抗干扰指数") {
-        let value = current.pointer("/module/vision/value").and_then(Value::as_i64).unwrap_or(0);
+        let value = current
+            .pointer("/module/vision/value")
+            .and_then(Value::as_i64)
+            .unwrap_or(0);
         if value < amount {
             return Err(RuleError::bad_request("抗干扰指数不足"));
         }
         if let Some(module) = current.get_mut("module") {
-            exploration::set_vision_value(module, value - amount, exploration::vision_max(pkg, theme));
+            exploration::set_vision_value(
+                module,
+                value - amount,
+                exploration::vision_max(pkg, theme),
+            );
         }
         return Ok(());
     }
@@ -362,7 +383,10 @@ fn apply_choice_cost(
 }
 
 fn debit_property(player: &mut Value, field: &str, amount: i64) -> Result<(), RuleError> {
-    let balance = player.pointer(&format!("/property/{field}")).and_then(Value::as_i64).unwrap_or(0);
+    let balance = player
+        .pointer(&format!("/property/{field}"))
+        .and_then(Value::as_i64)
+        .unwrap_or(0);
     if amount < 0 || balance < amount {
         return Err(RuleError::bad_request(format!("{field} 不足")));
     }
@@ -373,7 +397,10 @@ fn debit_property(player: &mut Value, field: &str, amount: i64) -> Result<(), Ru
 }
 
 fn debit_hp(player: &mut Value, amount: i64, keep_one: bool) -> Result<(), RuleError> {
-    let balance = player.pointer("/property/hp/current").and_then(Value::as_i64).unwrap_or(0);
+    let balance = player
+        .pointer("/property/hp/current")
+        .and_then(Value::as_i64)
+        .unwrap_or(0);
     if amount < 0 || balance - amount < i64::from(keep_one) {
         return Err(RuleError::bad_request("目标生命不足"));
     }
@@ -382,8 +409,14 @@ fn debit_hp(player: &mut Value, amount: i64, keep_one: bool) -> Result<(), RuleE
 }
 
 fn debit_hp_max(player: &mut Value, amount: i64) -> Result<(), RuleError> {
-    let maximum = player.pointer("/property/hp/max").and_then(Value::as_i64).unwrap_or(0);
-    let current = player.pointer("/property/hp/current").and_then(Value::as_i64).unwrap_or(0);
+    let maximum = player
+        .pointer("/property/hp/max")
+        .and_then(Value::as_i64)
+        .unwrap_or(0);
+    let current = player
+        .pointer("/property/hp/current")
+        .and_then(Value::as_i64)
+        .unwrap_or(0);
     if amount < 0 || maximum <= amount || current > maximum - amount {
         return Err(RuleError::bad_request("目标生命上限不足"));
     }
@@ -392,8 +425,14 @@ fn debit_hp_max(player: &mut Value, amount: i64) -> Result<(), RuleError> {
 }
 
 fn debit_population(player: &mut Value, amount: i64, reduce_max: bool) -> Result<(), RuleError> {
-    let cost = player.pointer("/property/population/cost").and_then(Value::as_i64).unwrap_or(0);
-    let maximum = player.pointer("/property/population/max").and_then(Value::as_i64).unwrap_or(0);
+    let cost = player
+        .pointer("/property/population/cost")
+        .and_then(Value::as_i64)
+        .unwrap_or(0);
+    let maximum = player
+        .pointer("/property/population/max")
+        .and_then(Value::as_i64)
+        .unwrap_or(0);
     if amount < 0 || cost < amount || (reduce_max && maximum < amount) {
         return Err(RuleError::bad_request("希望不足"));
     }
@@ -405,10 +444,16 @@ fn debit_population(player: &mut Value, amount: i64, reduce_max: bool) -> Result
 }
 
 fn debit_module(current: &mut Value, path: &[&str], amount: i64) -> Result<(), RuleError> {
-    let (last, prefix) = path.split_last().ok_or_else(|| RuleError::bad_request("模块资源路径缺失"))?;
-    let target = prefix.iter().try_fold(&mut current["module"], |value, key| {
-        value.get_mut(*key).ok_or_else(|| RuleError::bad_request("模块资源不足"))
-    })?;
+    let (last, prefix) = path
+        .split_last()
+        .ok_or_else(|| RuleError::bad_request("模块资源路径缺失"))?;
+    let target = prefix
+        .iter()
+        .try_fold(&mut current["module"], |value, key| {
+            value
+                .get_mut(*key)
+                .ok_or_else(|| RuleError::bad_request("模块资源不足"))
+        })?;
     let balance = target.get(*last).and_then(Value::as_i64).unwrap_or(0);
     if amount < 0 || balance < amount {
         return Err(RuleError::bad_request("模块资源不足"));
@@ -418,10 +463,12 @@ fn debit_module(current: &mut Value, path: &[&str], amount: i64) -> Result<(), R
 }
 
 fn consume_fragments(current: &mut Value, amount: i64) -> Result<(), RuleError> {
-    let fragments = current.pointer_mut("/module/fragment/fragments")
+    let fragments = current
+        .pointer_mut("/module/fragment/fragments")
         .and_then(Value::as_object_mut)
         .ok_or_else(|| RuleError::bad_request("构想不足"))?;
-    let mut slots: Vec<String> = fragments.iter()
+    let mut slots: Vec<String> = fragments
+        .iter()
         .filter(|(_, fragment)| fragment.get("used").and_then(Value::as_bool) != Some(true))
         .map(|(slot, _)| slot.clone())
         .collect();
@@ -437,6 +484,53 @@ fn consume_fragments(current: &mut Value, amount: i64) -> Result<(), RuleError> 
     Ok(())
 }
 
+fn consume_grid_portal_scrap(current: &mut Value) -> Result<(), RuleError> {
+    let inventory = current
+        .pointer("/module/scrap/inventory")
+        .and_then(Value::as_object)
+        .ok_or_else(|| RuleError::bad_request("零件箱中没有可用加工品"))?;
+    let candidate = inventory
+        .iter()
+        .filter(|(_, item)| {
+            item.get("id")
+                .and_then(Value::as_str)
+                .is_some_and(|id| id.contains("_scrap_M_"))
+        })
+        .min_by(|(left_key, left), (right_key, right)| {
+            left.get("value")
+                .and_then(Value::as_i64)
+                .unwrap_or(i64::MAX)
+                .cmp(
+                    &right
+                        .get("value")
+                        .and_then(Value::as_i64)
+                        .unwrap_or(i64::MAX),
+                )
+                .then_with(|| left_key.cmp(right_key))
+        })
+        .map(|(key, item)| {
+            (
+                key.clone(),
+                item.get("instId")
+                    .and_then(Value::as_str)
+                    .unwrap_or(key)
+                    .to_string(),
+            )
+        })
+        .ok_or_else(|| RuleError::bad_request("零件箱中没有可用加工品"))?;
+    current["module"]["scrap"]["inventory"]
+        .as_object_mut()
+        .ok_or_else(|| RuleError::bad_request("零件箱状态无效"))?
+        .remove(&candidate.0);
+    if current
+        .pointer("/module/scrap/activeVehicle/instId")
+        .and_then(Value::as_str)
+        == Some(candidate.1.as_str())
+    {
+        current["module"]["scrap"]["activeVehicle"] = json!({"isWalk":true});
+    }
+    Ok(())
+}
 
 /// 发一件道具并记入响应 items。
 fn grant_choice_item(
@@ -521,7 +615,10 @@ fn chain_scene_content(
         configured
     };
     for id in configured {
-        let Some(choice) = detail_choices(detail).into_iter().find(|choice| choice.id == id) else {
+        let Some(choice) = detail_choices(detail)
+            .into_iter()
+            .find(|choice| choice.id == id)
+        else {
             continue;
         };
         let enabled = scene_choice_available(current, player, detail, &choice);
@@ -538,6 +635,15 @@ fn chain_scene_content(
         "choiceAdditional": additional,
         "independent": false,
     })
+}
+
+pub(super) fn pinned_scene_content(
+    detail: &Record<'_>,
+    current: &Value,
+    player: &Value,
+    scene_id: &str,
+) -> Value {
+    chain_scene_content(detail, current, player, "", scene_id)
 }
 
 /// 生成一条 SCENE pending 事件（index 用新分配的 e_N）。
@@ -585,11 +691,56 @@ fn incident_scene_event_index(current: &Value, player: &Value) -> Option<String>
     })
 }
 
+fn portal_scene_destination(
+    detail: &Record<'_>,
+    current: &Value,
+    choice: &str,
+) -> Option<(String, i64)> {
+    let (_, node) = cursor_node(current)?;
+    if node.get("type").and_then(Value::as_i64) != Some(EV_PORTAL) {
+        return None;
+    }
+    let selector = choice.strip_prefix("choice_ro3_portal")?;
+    let (portal, option) = selector.rsplit_once('_')?;
+    option.parse::<u8>().ok()?;
+    let portal_zones = detail.table("GameConst")?.list("PortalZones")?;
+    if portal == "sample" {
+        let index = (0..portal_zones.len()).find(|&index| {
+            portal_zones
+                .str(index)
+                .is_some_and(|zone| zone.starts_with("zone_s_"))
+        })?;
+        return Some((portal_zones.str(index)?.to_string(), 8 + index as i64));
+    }
+    let portal = portal.strip_prefix('0')?.as_bytes();
+    if portal.len() != 4 || portal[1] != b'0' {
+        return None;
+    }
+    let floor = portal[0];
+    let branch = portal[2];
+    let letter = portal[3];
+    if !(b'2'..=b'6').contains(&floor)
+        || !(b'1'..=b'3').contains(&branch)
+        || !(b'a'..=b'e').contains(&letter)
+    {
+        return None;
+    }
+    let zone_id = format!(
+        "zone_s_{}_{}{}_{}",
+        char::from(floor),
+        char::from(branch),
+        char::from(letter),
+        char::from(branch)
+    );
+    (0..portal_zones.len())
+        .find(|&index| portal_zones.str(index) == Some(zone_id.as_str()))
+        .map(|index| (zone_id, 8 + index as i64))
+}
+
 fn stage_exists(detail: &Record<'_>, stage_id: &str) -> bool {
     detail.list("Stages").is_some_and(|stages| {
-        (0..stages.len()).any(|index| {
-            stages.table(index).and_then(|entry| entry.str("Key")) == Some(stage_id)
-        })
+        (0..stages.len())
+            .any(|index| stages.table(index).and_then(|entry| entry.str("Key")) == Some(stage_id))
     })
 }
 
@@ -736,15 +887,61 @@ pub(super) fn advance_after_node_leave(
                 .unwrap_or(cursor_x)
         })
         .unwrap_or(cursor_x);
-    if cursor_x < last_column {
-        return Ok(unchanged);
-    }
-
     let zone = player
         .get("cursor")
         .and_then(|cursor| cursor.get("zone"))
         .and_then(Value::as_i64)
         .unwrap_or(0);
+    if let Some(position) = player.pointer("/cursor/position") {
+        if let (Some(x), Some(y)) = (
+            position.get("x").and_then(Value::as_i64),
+            position.get("y").and_then(Value::as_i64),
+        ) {
+            super::portal::finish_sky(current, zone, &(x * 100 + y).to_string())?;
+        }
+    }
+    if current
+        .pointer(&format!("/module/sky/zones/{zone}"))
+        .is_some()
+    {
+        return Ok(unchanged);
+    }
+    if cursor_x < last_column {
+        return Ok(unchanged);
+    }
+    if super::portal::leave_hidden(state, current, player, zone)? {
+        return Ok(LeaveAdvance {
+            map_changed: false,
+            next_state: "WAIT_MOVE",
+            events: Vec::new(),
+        });
+    }
+    let is_portal_zone = current
+        .get("map")
+        .and_then(|map| map.get("zones"))
+        .and_then(|zones| zones.get(&zone_key))
+        .and_then(|zone| zone.get("id"))
+        .and_then(Value::as_str)
+        .is_some_and(|id| id.starts_with("zone_s_"));
+    if is_portal_zone {
+        let origin = player
+            .get("trace")
+            .and_then(Value::as_array)
+            .and_then(|trace| {
+                trace.iter().rev().find_map(|entry| {
+                    let origin_zone = entry.get("zone").and_then(Value::as_i64)?;
+                    let position = entry.get("position")?.as_object()?;
+                    (origin_zone != zone).then(|| (origin_zone, Value::Object(position.clone())))
+                })
+            })
+            .ok_or_else(|| RuleError::bad_request("传送区域缺少返回位置"))?;
+        player["cursor"] = json!({ "zone": origin.0, "position": origin.1 });
+        return Ok(LeaveAdvance {
+            map_changed: false,
+            next_state: "WAIT_MOVE",
+            events: Vec::new(),
+        });
+    }
     let next_zone = zone + 1;
     let map_seed = seed(now, theme, &format!("zone|{next_zone}|{seed_event_index}"));
     let (generated, truth) = generate_run_zone(state, pkg, theme, next_zone, map_seed)?;
@@ -930,19 +1127,65 @@ fn select_choice_inner(
     let Some(data) = find_choice(&detail, choice) else {
         return Err(RuleError::bad_request(format!("未知的场景选项：{choice}")));
     };
-    if !super::scene_choice_available_id(
-        &current,
-        &player,
-        &detail,
-        choice,
-    ) {
+    if !super::scene_choice_available_id(&current, &player, &detail, choice) {
         return Err(RuleError::bad_request("该场景选项的持有条件未满足"));
     }
-    if matches!(data.ty, CHOICE_TELEPORT | CHOICE_JUMP | CHOICE_JUMP_PROB) {
+    let portal_target = if data.ty == CHOICE_TELEPORT && theme == "rogue_3" {
+        portal_scene_destination(&detail, &current, choice)
+    } else {
+        None
+    };
+    let hidden_target = if data.ty == CHOICE_TELEPORT {
+        super::portal::hidden_destination(&theme, choice)
+    } else {
+        None
+    };
+    let grid_target = if theme == "rogue_6" {
+        super::portal::grid_entry_target(&detail, choice)
+    } else {
+        None
+    };
+    let grid_entry = grid_target.is_some();
+    let rogue2_teleport =
+        data.ty == CHOICE_TELEPORT && theme == "rogue_2" && choice == "choice_ro2_teleport_3";
+    let sky_entry = data.ty == CHOICE_TELEPORT
+        && theme == "rogue_5"
+        && super::portal::sky_entry_supported(choice);
+    let is_portal = portal_target.is_some()
+        || hidden_target.is_some()
+        || sky_entry
+        || rogue2_teleport
+        || grid_entry;
+    if matches!(data.ty, CHOICE_TELEPORT | CHOICE_JUMP | CHOICE_JUMP_PROB) && !is_portal {
         return Err(RuleError::bad_request(
             "该选项需要特殊区域地图，目前无法进入",
         ));
     }
+    let portal_generated = if let Some((zone_id, zone_index)) = &portal_target {
+        let zone_key = zone_index.to_string();
+        let exists = current
+            .get("map")
+            .and_then(|map| map.get("zones"))
+            .and_then(|zones| zones.get(&zone_key))
+            .is_some();
+        if exists {
+            None
+        } else {
+            let portal_seed = seed(now, &theme, &format!("portal|{choice}|{zone_id}"));
+            Some(
+                crate::rlv2_map::generate_rogue3_portal_zone(
+                    &detail,
+                    zone_id,
+                    *zone_index,
+                    portal_seed,
+                    pool_config.as_ref(),
+                )
+                .ok_or_else(|| RuleError::bad_request("该传送入口对应的特殊区域布局尚未取证"))?,
+            )
+        }
+    } else {
+        None
+    };
     let is_wish = matches!(data.ty, CHOICE_WISH | CHOICE_WISH_ALL);
     let mut current = current;
     let mut player = player;
@@ -961,26 +1204,31 @@ fn select_choice_inner(
     if is_wish {
         dice_rewards = std::mem::take(&mut additional_rewards);
     } else {
-        if is_incident {
-            apply_choice_cost(pkg, &theme, &mut current, &mut player, &data)?;
+        if is_incident || is_portal {
+            if grid_entry
+                && choice
+                    .rsplit_once('_')
+                    .and_then(|(_, suffix)| suffix.parse::<i64>().ok())
+                    .is_some_and(|suffix| (1..=3).contains(&suffix))
+            {
+                consume_grid_portal_scrap(&mut current)?;
+            } else if !grid_entry {
+                apply_choice_cost(pkg, &theme, &mut current, &mut player, &data)?;
+            }
         }
         let previewed_rewards = !additional_rewards.is_empty();
         let deterministic_items = if previewed_rewards && data.item_id.is_empty() {
             Vec::new()
         } else {
-            choice_deterministic_items(
-                &theme,
-                &detail,
-                &data,
-                choice,
-                now,
-                pool_config.as_ref(),
-            )
+            choice_deterministic_items(&theme, &detail, &data, choice, now, pool_config.as_ref())
         };
         let mut granted_ids = Vec::new();
         if !deterministic_items.is_empty() {
             for (item_id, count) in deterministic_items {
-                if items.iter().any(|item| item.get("id").and_then(Value::as_str) == Some(item_id.as_str())) {
+                if items
+                    .iter()
+                    .any(|item| item.get("id").and_then(Value::as_str) == Some(item_id.as_str()))
+                {
                     continue;
                 }
                 granted_ids.push(item_id.clone());
@@ -1035,8 +1283,7 @@ fn select_choice_inner(
                 continue;
             }
             if items.iter().any(|item| {
-                item.get("id").and_then(Value::as_str)
-                    == reward.get("id").and_then(Value::as_str)
+                item.get("id").and_then(Value::as_str) == reward.get("id").and_then(Value::as_str)
             }) {
                 continue;
             }
@@ -1058,6 +1305,111 @@ fn select_choice_inner(
     let mut events: Vec<Value> = Vec::new();
     let choice_dice_group = group_for_choice(pkg, &theme, choice);
     match data.ty {
+        _ if grid_entry => {
+            let mut zone_key = 3000_i64;
+            if let Some(zones) = current.pointer("/map/zones").and_then(Value::as_object) {
+                for key in zones.keys().filter_map(|key| key.parse::<i64>().ok()) {
+                    if (3000..3900).contains(&key) {
+                        zone_key = zone_key.max(key + 1);
+                    }
+                }
+            }
+            super::portal::enter_grid(&detail, &mut current, &mut player, choice, zone_key, now)?;
+            map_changed = true;
+            next_state = "PENDING";
+        }
+        CHOICE_TELEPORT if is_portal => {
+            if let Some((_, zone_index)) = portal_target.as_ref() {
+                if let Some((generated, truth)) = portal_generated {
+                    let mut map = current
+                        .get("map")
+                        .cloned()
+                        .unwrap_or_else(|| json!({ "zones": {} }));
+                    merge_generated_zones(&mut map, &generated);
+                    current["map"] = map;
+                    crate::ext::ext_set(state, &["rlv2", "truth", &zone_index.to_string()], truth)?;
+                    map_changed = true;
+                }
+                player["cursor"] = json!({ "zone": zone_index, "position": null });
+            } else if let Some(target) = hidden_target.as_deref() {
+                if let Some(reward) = super::portal::enter_hidden(
+                    state,
+                    pkg,
+                    &detail,
+                    &mut current,
+                    &mut player,
+                    target,
+                    choice,
+                    now,
+                )? {
+                    items.push(reward);
+                }
+                map_changed = true;
+            } else if sky_entry {
+                super::portal::enter_sky(pkg, &detail, &mut current, &mut player, choice, now)?;
+                map_changed = true;
+            } else if rogue2_teleport {
+                let source_zone = player
+                    .pointer("/cursor/zone")
+                    .and_then(Value::as_i64)
+                    .unwrap_or(0);
+                let target_zone = source_zone + 2;
+                let map_seed = seed(now, &theme, &format!("teleport|{choice}|{event_index}"));
+                let (generated, truth) =
+                    generate_run_zone(state, pkg, &theme, target_zone, map_seed)?;
+                let mut map = current
+                    .get("map")
+                    .cloned()
+                    .unwrap_or_else(|| json!({"zones":{}}));
+                merge_generated_zones(&mut map, &generated);
+                current["map"] = map;
+                if let Some(truth) = truth {
+                    crate::ext::ext_set(
+                        state,
+                        &["rlv2", "truth", &target_zone.to_string()],
+                        truth,
+                    )?;
+                }
+                player["cursor"] = json!({"zone":target_zone,"position":null});
+                let sanity = current
+                    .pointer("/module/san/sanity")
+                    .and_then(Value::as_i64)
+                    .unwrap_or(100);
+                let base = sancheck_group(pkg, &theme, sanity)
+                    .unwrap_or_else(|| "rogue_2_dicegroup_1".to_string());
+                let mode = current
+                    .pointer("/game/mode")
+                    .and_then(Value::as_str)
+                    .unwrap_or_default();
+                let group = if mode == "CHALLENGE" {
+                    challenge_group(&base).unwrap_or(base)
+                } else {
+                    base
+                };
+                let reroll_count = if free_reroll_available(
+                    state
+                        .get(&["rlv2", "outer", &theme, "buff", "unlocked"])
+                        .as_ref(),
+                    &player,
+                ) {
+                    1
+                } else {
+                    0
+                };
+                let seq = next_event_index(state)?;
+                events.push(json!({
+                    "index": format!("e_{seq}"),
+                    "type": "DICE",
+                    "content": dice_event_content(pkg, &theme, now, seq, &current, &detail, &group, true, reroll_count, Vec::new(), pool_config.as_ref()),
+                }));
+                set_event_seq(state, seq + 1)?;
+                next_state = "PENDING";
+                map_changed = true;
+            }
+            if !rogue2_teleport {
+                next_state = "WAIT_MOVE";
+            }
+        }
         CHOICE_LEAVE | CHOICE_ZONE_END if data.func_icon != "battle" => {
             // 官方 89 份 selectChoice：层推进发生在当前节点位于本层最后一列时；
             // leaveShop 复用同一 helper，避免两套层末判断漂移。
@@ -1154,9 +1506,9 @@ fn select_choice_inner(
                 }));
                 set_event_seq(state, seq + 1)?;
                 next_state = "PENDING";
-            } else if let Some(group) = choice_dice_group.filter(|_| {
-                data.ty == 4 && theme == "rogue_2"
-            }) {
+            } else if let Some(group) =
+                choice_dice_group.filter(|_| data.ty == 4 && theme == "rogue_2")
+            {
                 let seq = next_event_index(state)?;
                 events.push(json!({
                     "index": format!("e_{seq}"),

@@ -1129,4 +1129,143 @@ impl ShardWorker {
             gzip: false,
         })
     }
+
+    pub(super) fn rlv2_leave_special_zone(&mut self, uid: &str, now: i64) -> ShardResult {
+        self.commit_prepared_request(
+            uid,
+            now,
+            OP_RLV2_SPECIAL_ZONE_LEAVE,
+            serde_json::json!({}),
+            |player, _| {
+                dtnext_rules::rlv2::leave_special_zone(&mut player.player)
+                    .map_err(ShardError::from)?;
+                let part = player.take_delta_part();
+                Ok(ShardReply {
+                    bytes: Bytes::from(response::rlv2_special_zone_leave_body(part.as_bytes())),
+                    gzip: false,
+                })
+            },
+        )
+    }
+
+    pub(super) fn rlv2_grid_zone_move_to(
+        &mut self,
+        uid: &str,
+        now: i64,
+        route: &serde_json::Value,
+    ) -> ShardResult {
+        let payload = serde_json::json!({ "route": route });
+        self.commit_prepared_request(
+            uid,
+            now,
+            OP_RLV2_GRID_ZONE_MOVE_TO,
+            payload,
+            |player, package| {
+                let package = package
+                    .ok_or_else(|| ShardError::internal("内容包未加载，无法处理网格区域移动"))?;
+                dtnext_rules::rlv2::grid_move_to(&mut player.player, package, now, route)
+                    .map_err(ShardError::from)?;
+                let part = player.take_delta_part();
+                Ok(ShardReply {
+                    bytes: Bytes::from(response::rlv2_grid_zone_move_to_body(part.as_bytes())),
+                    gzip: false,
+                })
+            },
+        )
+    }
+
+    pub(super) fn rlv2_grid_zone_move_and_battle_start(
+        &mut self,
+        uid: &str,
+        now: i64,
+        route: &serde_json::Value,
+        stage_id: &str,
+        squad: &serde_json::Value,
+    ) -> ShardResult {
+        let battle_id = training_battle_id(now, uid);
+        let payload = serde_json::json!({
+            "route": route,
+            "stageId": stage_id,
+            "squad": squad,
+            "battleId": battle_id,
+        });
+        self.commit_prepared_request(
+            uid,
+            now,
+            OP_RLV2_GRID_ZONE_MOVE_AND_BATTLE_START,
+            payload,
+            move |player, package| {
+                let package = package.ok_or_else(|| {
+                    ShardError::internal("内容包未加载，无法处理网格区域战斗")
+                })?;
+                dtnext_rules::rlv2::grid_move_and_battle_start(
+                    &mut player.player,
+                    package,
+                    now,
+                    route,
+                    stage_id,
+                    squad,
+                    &battle_id,
+                )
+                .map_err(ShardError::from)?;
+                let part = player.take_delta_part();
+                let battle_id_bytes = serde_json::to_vec(&battle_id)
+                    .map_err(|error| ShardError::internal(error.to_string()))?;
+                Ok(ShardReply {
+                    bytes: Bytes::from(response::rlv2_grid_zone_move_and_battle_start_body(
+                        0,
+                        &battle_id_bytes,
+                        false,
+                        0,
+                        false,
+                        false,
+                        part.as_bytes(),
+                    )),
+                    gzip: false,
+                })
+            },
+        )
+    }
+
+    pub(super) fn rlv2_grid_zone_empty_step(&mut self, uid: &str, now: i64) -> ShardResult {
+        self.commit_prepared_request(
+            uid,
+            now,
+            OP_RLV2_GRID_ZONE_EMPTY_STEP,
+            serde_json::json!({}),
+            |player, _| {
+                dtnext_rules::rlv2::grid_empty_step(&mut player.player)
+                    .map_err(ShardError::from)?;
+                let part = player.take_delta_part();
+                Ok(ShardReply {
+                    bytes: Bytes::from(response::rlv2_grid_zone_empty_step_body(part.as_bytes())),
+                    gzip: false,
+                })
+            },
+        )
+    }
+
+    pub(super) fn rlv2_grid_zone_read_step_zero(
+        &mut self,
+        uid: &str,
+        now: i64,
+    ) -> ShardResult {
+        self.commit_prepared_request(
+            uid,
+            now,
+            OP_RLV2_GRID_ZONE_READ_STEP_ZERO,
+            serde_json::json!({}),
+            |player, _| {
+                dtnext_rules::rlv2::grid_read_step_zero(&mut player.player)
+                    .map_err(ShardError::from)?;
+                let part = player.take_delta_part();
+                Ok(ShardReply {
+                    bytes: Bytes::from(response::rlv2_grid_zone_read_step_zero_body(
+                        part.as_bytes(),
+                    )),
+                    gzip: false,
+                })
+            },
+        )
+    }
 }

@@ -12,7 +12,9 @@ use crate::persist::{
     OP_RLV2_READ_ENDING_CHANGE, OP_RLV2_RECRUIT_CHAR, OP_RLV2_REFRESH_SHOP, OP_RLV2_REROLL_NODE,
     OP_RLV2_RECRUIT_ASSIST_CHAR, OP_RLV2_SELECT_CHOICE, OP_RLV2_SET_PINNED,
     OP_RLV2_SHOP_ACTION, OP_RLV2_SHOP_BATTLE_START, OP_RLV2_STASH_RECRUIT_TICKET,
-    OP_RLV2_USE_STASHED_TICKET,
+    OP_RLV2_GRID_ZONE_EMPTY_STEP, OP_RLV2_GRID_ZONE_MOVE_AND_BATTLE_START,
+    OP_RLV2_GRID_ZONE_MOVE_TO, OP_RLV2_GRID_ZONE_READ_STEP_ZERO,
+    OP_RLV2_SPECIAL_ZONE_LEAVE, OP_RLV2_USE_STASHED_TICKET,
 };
 use dtnext_state::PlayerState;
 
@@ -21,7 +23,7 @@ pub(super) fn is_op(op: u16) -> bool {
         op,
         OP_RLV2_CREATE_GAME..=OP_RLV2_GAME_SETTLE
             | OP_RLV2_SHOP_ACTION..=OP_RLV2_REROLL_NODE
-            | OP_RLV2_GET_TICKET_ASSIST_LIST..=OP_RLV2_USE_STASHED_TICKET
+            | OP_RLV2_GET_TICKET_ASSIST_LIST..=OP_RLV2_GRID_ZONE_READ_STEP_ZERO
     )
 }
 
@@ -724,6 +726,85 @@ pub(super) fn apply(context: &Context<'_>, state: &mut PlayerState, record: &Rec
                     uid = %record.uid,
                     error = %err,
                     "replay rlv2 rerollNode failed"
+                );
+            }
+        }
+        OP_RLV2_SPECIAL_ZONE_LEAVE => {
+            if let Err(err) = dtnext_rules::rlv2::leave_special_zone(state) {
+                tracing::warn!(seq = record.seq, uid = %record.uid, error = %err, "replay rlv2 specialZone/leave failed");
+            }
+        }
+        OP_RLV2_GRID_ZONE_MOVE_TO => {
+            let Some(payload) = record_payload(record) else {
+                return;
+            };
+            let Some(package) = package else {
+                return;
+            };
+            let route = payload
+                .get("route")
+                .cloned()
+                .unwrap_or_else(|| serde_json::json!([]));
+            if let Err(err) = dtnext_rules::rlv2::grid_move_to(state, package, record.ts, &route) {
+                tracing::warn!(
+                    seq = record.seq,
+                    uid = %record.uid,
+                    error = %err,
+                    "replay rlv2 gridZone/moveTo failed"
+                );
+            }
+        }
+        OP_RLV2_GRID_ZONE_MOVE_AND_BATTLE_START => {
+            let Some(payload) = record_payload(record) else {
+                return;
+            };
+            let Some(package) = package else {
+                return;
+            };
+            let route = payload
+                .get("route")
+                .cloned()
+                .unwrap_or_else(|| serde_json::json!([]));
+            let stage_id = payload
+                .get("stageId")
+                .and_then(serde_json::Value::as_str)
+                .unwrap_or_default();
+            let squad = payload
+                .get("squad")
+                .cloned()
+                .unwrap_or(serde_json::Value::Null);
+            let battle_id = payload
+                .get("battleId")
+                .and_then(serde_json::Value::as_str)
+                .unwrap_or_default();
+            if let Err(err) = dtnext_rules::rlv2::grid_move_and_battle_start(
+                state, package, record.ts, &route, stage_id, &squad, battle_id,
+            ) {
+                tracing::warn!(
+                    seq = record.seq,
+                    uid = %record.uid,
+                    error = %err,
+                    "replay rlv2 gridZone/moveAndBattleStart failed"
+                );
+            }
+        }
+        OP_RLV2_GRID_ZONE_EMPTY_STEP => {
+            if let Err(err) = dtnext_rules::rlv2::grid_empty_step(state) {
+                tracing::warn!(
+                    seq = record.seq,
+                    uid = %record.uid,
+                    error = %err,
+                    "replay rlv2 gridZone/emptyStep failed"
+                );
+            }
+        }
+        OP_RLV2_GRID_ZONE_READ_STEP_ZERO => {
+            if let Err(err) = dtnext_rules::rlv2::grid_read_step_zero(state) {
+                tracing::warn!(
+                    seq = record.seq,
+                    uid = %record.uid,
+                    error = %err,
+                    "replay rlv2 gridZone/readStepZero failed"
                 );
             }
         }

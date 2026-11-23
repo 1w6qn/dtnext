@@ -4,7 +4,7 @@
 > 证据分级：**[抓包]** 官方客户端与私服交互抓包（tmp/movescene/pairs.json 等）；**[内容包]** data/package/torappu 解包 excel；**[dump]** 客户端 dump.cs 线格式；**[参考]** DoctorateTs 参考实现；**[推断]** 由上述证据归纳，未直接证实。
 > 抓包资产：D:/develop/DoctorateTs/reference/tmp 下 103 个 rlv2_moveTo 文件；配对与聚合产物见 tmp/movescene/（pairs.json / scenes.json / shops.json / rows.json）。
 
-> **实施状态更新（2026-11-23）**：`moveTo`（WAL op=224）、`selectChoice`（op=225）及 zone 推进已接通；选项效果、随机奖励和续幕由显式内容包、事件状态与确定性种子驱动。`type=32` 不期而遇已能生成 SCENE、结算可识别的描述成本/道具奖励、串接续幕，并通过 `/rlv2/moveAndBattleStart` 的 `to:null` 启动遭遇战（复用 op=220，WAL 重放同规则）。规则不读取参考侧 `event_choices.json`。事件子集和个别主题专属效果仍为 WEAK，详见 §6。
+> **实施状态更新（2026-11-23）**：`moveTo`（WAL op=224）、`selectChoice`（op=225）及 zone 推进已接通；选项效果、随机奖励和续幕由显式内容包、事件状态与确定性种子驱动。`type=32` 不期而遇已能生成 SCENE、结算可识别的描述成本/道具奖励、串接续幕，并通过 `/rlv2/moveAndBattleStart` 的 `to:null` 启动遭遇战（复用 op=220，WAL 重放同规则）。Portal 已接入 rogue_2 的时空跳层、rogue_3 深埋迷境、rogue_4 诡谲断章、rogue_5 岁兽残识与 rogue_6 黑潭；rogue_3 仅两种布局有直接抓包，其余按楼层地图 WEAK 回退；rogue_4 隐藏布局与 rogue_5 sky 权重也缺抓包验证。rogue_6 载具移动规则和节点 push 尚未闭环。规则不读取参考侧 `event_choices.json`。
 
 > **不期而遇抓包闭环（2025-01-20）**：`scene_ro4_bat5_enter`（type=32）→ `choice_ro4_bat5_1` → `scene_ro4_bat5_1` → `choice_ro4_bat5_3` → `BATTLE`（stage `ro4_t_5`）→ `to:null` → `battleFinish` / 奖励 / `finishBattleReward`。同日 `ro4_duel_2/3` 的两条 `to:null` 流程来自 type=262144「狭路相逢」，不计入不期而遇证据。抓包客户端与本机内容包标记版本不同，场景/选项/关卡映射需以各自样本边界理解。
 
@@ -51,7 +51,7 @@ PlayerRoguelikePlayerState：NONE=0 / INIT=1 / PENDING=2 / WAIT_MOVE=3（dump.cs
 
 - 抓包中普通移动的 to 恒在 next 中；未观测到越格/回头/跳跃样本，因此“官方是否也校验 next”只有参考实现旁证（强）。
 - 参考实现仅当当前位置节点的 next 里找不到 to 时静默不处理（先校验 activeTheme），不区分“非法目标”错误码。
-- 特殊区（zone_s_*）的移动可能由 CustomZonePlugin 接管（可直连/传送），普通网格规则不适用；抓包仅有返回普通层的样本（portal0301a/portal0202a 场景），细节未取证。
+- rogue_3 portal 特区（`zone_s_*`）由 CustomZonePlugin 接管，首步可从入口节点直达后续列。2026-11-23 抓包补齐两种布局的进入、移动和返回；其它 `zone_s_*` 布局仍未取证，不能套用这两种模板。
 
 ### 1.4 落点节点的变化（响应 delta 观测）
 
@@ -182,7 +182,7 @@ moveTo(1818)           -> 落 z3 入口 (0,2)，pending BATTLE_SHOP default_shop
 ### 2.5 强制场景与 attach
 
 - 抓包：req2014 落 type=32768 STORY 节点（attach=node_effect_boss）→ 直接 scene_ro3_story2_enter；req1818 落 BATTLE_SHOP 节点（attach=node_effect_G_E2_a）→ default_shop。推断 attach 决定“特殊场景/特殊商店”而不走随机 [推断，中]。
-- 内容包 zone_s_* 特殊区（rogue_3 330 条）有独立 zone 规则；进入这些区的节点事件可能强制特定场景（未取证）。
+- 内容包 `gameConst.portalZones` 提供特殊区 id；map key 为 `8 + portalZones` 下标。已确认 `choice_ro3_portal0301a_2` → `zone_s_3_1a_1`（key 9），`choice_ro3_portal0202a_7` → `zone_s_2_2a_2`（key 88）；其它目标的地图布局/场景关联仍未取证。
 
 ### 2.6 pending index e_N
 
@@ -309,7 +309,7 @@ build_scene(node):
 | 事件序号上限/层数 | 部分 | gameConst 内相关键（未细查） | 需补查 |
 
 - 内容包 details.rogue_2 59 个 key、details.rogue_3 zones 337（330 个 zone_s_*）；choices 271 条全部字段已 dump 过，确认无隐藏关联字段 [内容包]。
-- 本仓已有 zone1 生成证据（tmp/rlv2/zone1-captures.md），可扩展到 2..7 层，但每层布局仍需更多抓包回归；特殊区布局完全无证据。
+- 本仓已有 zone1 生成证据（tmp/rlv2/zone1-captures.md），可扩展到 2..7 层，但每层布局仍需更多抓包回归；特殊区目前只有上述两个布局样本。
 
 ## 6 未验证 / 风险
 
@@ -319,7 +319,13 @@ build_scene(node):
 
 - **已闭合样本**：2025-01-20 `scene_ro4_bat5_enter`（地图 type=32）→ `choice_ro4_bat5_1` → `scene_ro4_bat5_1`（只展示 `choice_ro4_bat5_3`）→ `BATTLE` → `/rlv2/moveAndBattleStart` `{to:null,stageId:"ro4_t_5"}` → `BATTLE_REWARD` → `finishBattleReward` 回原 cursor 的 `WAIT_MOVE`。入口/续幕选项及 stage 由 `D:/develop/DoctorateTs/reference/tmp/rlv2/` 配对抓包确认；内容包元信息为 2.7.91，抓包客户端版本未证明相同。
 - **节点与战斗约束**：`to:null` 仅在 cursor 对应 type=32 节点且有 state=0 的 BATTLE pending 时接受；请求 stage 必须属于当前主题，若地图已有 stage 则必须匹配。stage 缺失时由请求补入 map，客户端 stage 的主题内合法性是当前可验证边界。
-- **未闭合处**：官方包没有完整的 scene→choice 图。本实现按 `ChoiceScenes`/`Choices`/`Items` 生成入口候选、描述成本与奖励；续幕编号映射和 scene 子集存在推断。不同主题全部事件分支尚无完整闭环抓包；`TELEPORT/JUMP`、特殊区及 MISSION 进度仍不在本次实现范围。`ro4_duel_2/3` 属 type=262144「狭路相逢」，不作为 type=32 证据。
+- **未闭合处**：官方包没有完整的 scene→choice 图。本实现按 `ChoiceScenes`/`Choices`/`Items` 生成入口候选、描述成本与奖励；续幕编号映射和 scene 子集存在推断。不同主题全部事件分支尚无完整闭环抓包；非 Portal 的 `JUMP/JUMP_PROB` 与 MISSION 进度仍未覆盖。`ro4_duel_2/3` 属 type=262144「狭路相逢」，不作为 type=32 证据。
+
+### 6.2 rogue_3 portal 特殊区（2026-11-23）
+
+- **进入证据**：`choice_ro3_portal0301a_2` 把 cursor 置为 `{zone:9,position:null}` 并加入 `zone_s_3_1a_1`；`choice_ro3_portal0202a_7` 对应 key 88 与 `zone_s_2_2a_2`。两项均从 `gameConst.portalZones` 按 `8 + 下标` 定位。内容包描述要求消耗 1 点 vision；第一条响应观察到 3→2，进入时 trace 不追加节点。
+- **移动/返回证据**：zone 9 从 null cursor 直达 `(1,0)` 时 trace 还记录自动经过的 `(0,0)`；zone 88 从 null cursor 进入 `(0,1)` 时只记录目标。特殊区末列选择 `choice_leave` 后 cursor 回到 trace 中最近的普通区位置，`map.zones` 保留特殊区。
+- **实现边界**：上述两个布局按抓包生成；其余合法 `zone_s_*` 目标使用对应普通层地图结构回退，未验证官方是否同形。zone 9 隐藏终点类型按已观测候选作确定性选择。证据文件：`D:/develop/DoctorateTs/reference/tmp/rlv2_selectChoice_res_1867.json`、`res_1891.json`、`res_1895.json`、`res_2337.json`、`res_2339.json`、`res_2355.json`。
 
 | # | 风险 | 影响 | 缓解 |
 |---|---|---|---|

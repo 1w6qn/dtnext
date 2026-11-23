@@ -103,5 +103,18 @@ pub(super) fn dispatch(
             worker.rlv2_confirm_zone_reward(uid, now, &item_type)
         }
         Rlv2Command::RerollNode { node_index } => worker.rlv2_reroll_node(uid, now, &node_index),
+        Rlv2Command::LeaveSpecialZone => worker.rlv2_leave_special_zone(uid, now),
+        Rlv2Command::GridZoneMoveTo { route } => {
+            worker.rlv2_grid_zone_move_to(uid, now, &route)
+        }
+        Rlv2Command::GridZoneMoveAndBattleStart {
+            route,
+            stage_id,
+            squad,
+        } => worker.rlv2_grid_zone_move_and_battle_start(
+            uid, now, &route, &stage_id, &squad,
+        ),
+        Rlv2Command::GridZoneEmptyStep => worker.rlv2_grid_zone_empty_step(uid, now),
+        Rlv2Command::GridZoneReadStepZero => worker.rlv2_grid_zone_read_step_zero(uid, now),
     }
 }
