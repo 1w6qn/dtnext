@@ -64,7 +64,10 @@ pub fn create_game(
     let record = state
         .get(&["rlv2", "outer", theme, "record"])
         .unwrap_or(Value::Null);
-    let support = has_reached_zone3(&record);
+    let support = has_reached_zone3(&record)
+        || (theme == "rogue_6"
+            && crate::ext::ext_get_i64(state, &["rlv2", "progress", theme, "supportUnlocked"])
+                == Some(1));
     let legacy: Vec<String> = record
         .get("legacy")
         .and_then(Value::as_array)
@@ -74,7 +77,21 @@ pub fn create_game(
                 .collect()
         })
         .unwrap_or_default();
-    let gift_items = init_gift_items(pkg, theme, &legacy);
+    let mut gift_items = init_gift_items(pkg, theme, &legacy);
+    let mut support_choices = startbuff_choices(pkg, theme, &detail, now, pool_config);
+    let mut extra_support = 0;
+    if theme == "rogue_6" {
+        gift_items.extend(scrap::legacy_mode_gifts(
+            pkg,
+            &legacy,
+            mode,
+            args.mode_grade,
+        ));
+        if support {
+            extra_support =
+                scrap::apply_legacy_choices(pkg, &legacy, &mut support_choices, &detail);
+        }
+    }
     let explore_tool_items = challenge_explore_tool_items(&detail, &mode);
 
     let mut total_step = 3i64;
@@ -82,7 +99,7 @@ pub fn create_game(
         total_step += 1;
     }
     if support {
-        total_step += 1;
+        total_step += 1 + extra_support;
     }
     if explore_tool_items.is_some() {
         total_step += 1;
@@ -108,7 +125,7 @@ pub fn create_game(
         ));
         step += 1;
     }
-    if support {
+    for _ in 0..if support { 1 + extra_support } else { 0 } {
         pending.push(pending_event(
             "GAME_INIT_SUPPORT",
             step,
@@ -117,7 +134,7 @@ pub fn create_game(
                     "step": [step, total_step],
                     "scene": {
                         "id": startbuff_scene(theme),
-                        "choices": startbuff_choices(pkg, theme, &detail, now, pool_config),
+                        "choices": support_choices,
                     }
                 }
             }),
@@ -202,7 +219,7 @@ pub fn create_game(
 
     // 外 buff 解锁表（P5：初始掷骰次数叠加 display_dice_point）。
     let unlocked = state.get(&["rlv2", "outer", theme, "buff", "unlocked"]);
-    let current = json!({
+    let mut current = json!({
         "player": player,
         "map": { "zones": {} },
         "troop": {
@@ -232,11 +249,22 @@ pub fn create_game(
         ),
     });
     let initial_events = pending.len() as i64;
-    state.set_value(&["rlv2", "current"], current)?;
     // 新局重新生成迷雾真相，清掉上一局残留（dnExt 不随 current 覆盖）。
     clear_rlv2_truth(state)?;
     // 上一局的计数与地图配置一起随新局清理。
     crate::ext::ext_remove(state, &["rlv2", "run"])?;
+    if theme == "rogue_6" {
+        scrap::initialise(
+            state,
+            pkg,
+            &mut current,
+            &detail,
+            mode,
+            args.mode_grade,
+            now,
+        )?;
+    }
+    state.set_value(&["rlv2", "current"], current)?;
     if let Some(snapshot) = map_snapshot {
         crate::ext::ext_set(state, &["rlv2", "run", "mapConfigV1"], snapshot)?;
     }
@@ -324,6 +352,12 @@ pub fn choose_initial_relic(
     let mut module = state
         .get(&["rlv2", "current", "module"])
         .unwrap_or_else(|| json!({}));
+    if theme == "rogue_6" {
+        let mut current = json!({"module":module,"inventory":inventory});
+        scrap::apply_band(state, pkg, &mut current, &granted_id, now)?;
+        module = current["module"].take();
+        inventory = current["inventory"].take();
+    }
     if let Some(buffs) = relic_buffs(pkg, &theme, &granted_id) {
         for buff in buffs {
             match buff.key.as_str() {

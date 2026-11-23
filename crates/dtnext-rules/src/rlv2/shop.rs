@@ -2,6 +2,10 @@
 
 use super::*;
 
+pub(super) const RL06_SCRAP_SHOP: i64 = 2_097_152;
+const RL06_REFRESH_LIMIT: i64 = 4;
+const RL06_REFRESH_STEP: i64 = 4;
+
 /// BATTLE_SHOP 事件内容（ShopContent 投影）。
 ///
 /// WEAK：id/withdrawMethod/refreshMethod/折扣触发均无内容包来源（§3），这里按抓包
@@ -45,20 +49,60 @@ pub(super) fn build_shop_content(
         &format!("shop|{zone}|{event_index}|{refresh_generation}"),
     ));
     let mut specs: Vec<(String, i64)> = Vec::new();
-    take_shop_item(detail, theme, "ticket", 4, &mut rng, &mut specs, pool_config);
+    take_shop_item(
+        detail,
+        theme,
+        "ticket",
+        4,
+        &mut rng,
+        &mut specs,
+        pool_config,
+    );
     take_shop_item(detail, theme, "relic", 8, &mut rng, &mut specs, pool_config);
     take_shop_item(detail, theme, "tool", 8, &mut rng, &mut specs, pool_config);
     take_shop_item(detail, theme, "relic", 8, &mut rng, &mut specs, pool_config);
-    take_shop_item(detail, theme, "relic", 12, &mut rng, &mut specs, pool_config);
+    take_shop_item(
+        detail,
+        theme,
+        "relic",
+        12,
+        &mut rng,
+        &mut specs,
+        pool_config,
+    );
     if theme_no == 3 {
-        take_shop_item(detail, theme, "relic", 16, &mut rng, &mut specs, pool_config);
+        take_shop_item(
+            detail,
+            theme,
+            "relic",
+            16,
+            &mut rng,
+            &mut specs,
+            pool_config,
+        );
     }
     if has("bank_reward_4") {
-        take_shop_item(detail, theme, "vision", 12, &mut rng, &mut specs, pool_config);
+        take_shop_item(
+            detail,
+            theme,
+            "vision",
+            12,
+            &mut rng,
+            &mut specs,
+            pool_config,
+        );
         take_shop_item(detail, theme, "totem", 8, &mut rng, &mut specs, pool_config);
     }
     if has("bank_reward_2") {
-        take_shop_item(detail, theme, "boss_relic", 1, &mut rng, &mut specs, pool_config);
+        take_shop_item(
+            detail,
+            theme,
+            "boss_relic",
+            1,
+            &mut rng,
+            &mut specs,
+            pool_config,
+        );
     }
     for reward in ["bank_reward_3", "bank_reward_5"] {
         if has(reward) {
@@ -100,11 +144,7 @@ pub(super) fn build_shop_content(
             // - r3/r4：无论全价/半价都写 1，折扣由 displayPriceChg 表达（§7.2#3）；
             // - r1（无抓包）：半价店写 0.5，其余 1。
             let retain = if theme_no == 2 {
-                if ratio == 1.0 {
-                    json!(1)
-                } else {
-                    json!(ratio)
-                }
+                if ratio == 1.0 { json!(1) } else { json!(ratio) }
             } else if theme_no == 3 || theme_no == 4 {
                 json!(1)
             } else if half {
@@ -138,12 +178,9 @@ pub(super) fn build_shop_content(
             };
             (0..count)
                 .filter_map(|index| {
-                    let Some(pick) = pool_index(
-                        &mut rng,
-                        &pool,
-                        pool_config,
-                        PoolKind::ItemFragment,
-                    ) else {
+                    let Some(pick) =
+                        pool_index(&mut rng, &pool, pool_config, PoolKind::ItemFragment)
+                    else {
                         return None;
                     };
                     let item_id = pool[pick].clone();
@@ -197,6 +234,159 @@ pub(super) fn build_shop_content(
         shop["recycleCount"] = json!(5);
     }
     shop
+}
+
+fn shop_gold_id(detail: &Record<'_>, theme: &str) -> String {
+    detail
+        .table("GameConst")
+        .and_then(|consts| {
+            consts
+                .str("GoldItemId")
+                .or_else(|| consts.str("goldItemId"))
+        })
+        .filter(|id| !id.is_empty())
+        .map(str::to_owned)
+        .unwrap_or_else(|| format!("{theme}_gold"))
+}
+
+/// 补齐黑流树海的主题货架。秘境行商只交易零件；普通行商保留常规商品。
+pub(super) fn configure_rl06_shop(
+    state: &mut PlayerState,
+    pkg: &Package,
+    current: &Value,
+    detail: &Record<'_>,
+    shop: &mut Value,
+    node_type: i64,
+    now: i64,
+    event_index: i64,
+    refresh_generation: i64,
+) {
+    let theme = "rogue_6";
+    let secret = node_type == RL06_SCRAP_SHOP;
+    if !secret && !matches!(node_type, EV_SHOP | EV_BATTLE_SHOP) {
+        return;
+    }
+    let Some(data) = pkg
+        .record(RLV2_TABLE, RLV2_MODULES, theme)
+        .and_then(|module| module.table("Scrap"))
+    else {
+        return;
+    };
+    let gold_id = shop_gold_id(detail, theme);
+    if secret {
+        shop["goods"] = json!([]);
+        shop["bank"]["open"] = json!(false);
+        shop["bank"]["canPut"] = json!(false);
+        shop["bank"]["canWithdraw"] = json!(false);
+        shop["canBattle"] = json!(false);
+        shop["hasBoss"] = json!(false);
+    }
+    if let Some(goods) = shop.get_mut("goods").and_then(Value::as_array_mut) {
+        let mut rng = SeededRng::new(seed(
+            now,
+            theme,
+            &format!("scrapShop|{event_index}|{refresh_generation}"),
+        ));
+        append_scrap_goods(goods, &data, "GoodsScrapData", 2, &gold_id, &mut rng);
+        if secret {
+            append_scrap_goods(goods, &data, "MoveScrapData", 1, &gold_id, &mut rng);
+            append_scrap_goods(goods, &data, "PassiveScrapData", 1, &gold_id, &mut rng);
+        }
+    }
+    // PRTS r450683：秘境行商自带回收，诡意行商需要生命游戏「额叶」。
+    let unlocked = state.get(&["rlv2", "outer", theme, "buff", "unlocked"]);
+    if refresh_generation == 0 {
+        let enabled = buff_unlocked(unlocked.as_ref(), "rogue_6_outbuff_10");
+        shop["refreshCnt"] = json!(if enabled { RL06_REFRESH_LIMIT } else { 0 });
+        shop["showRefresh"] = json!(enabled);
+        shop["refreshCost"] = json!(rl06_refresh_base(current));
+    }
+    if secret || buff_unlocked(unlocked.as_ref(), "rogue_6_outbuff_11") {
+        shop["recycleGoods"] = json!([]);
+        sync_rl06_scrap_recycle(shop, current, detail);
+    } else {
+        shop["recycleCount"] = json!(0);
+    }
+}
+
+fn append_scrap_goods(
+    goods: &mut Vec<Value>,
+    data: &Record<'_>,
+    table: &str,
+    count: usize,
+    gold_id: &str,
+    rng: &mut SeededRng,
+) {
+    let Some(rows) = data.list(table) else {
+        return;
+    };
+    let mut candidates: Vec<_> = (0..rows.len())
+        .filter_map(|i| {
+            let row = rows.table(i)?;
+            let id = row.str("Key")?;
+            let sell_price = row.table("Value")?.i64("SellPrice")?.max(0);
+            Some((id, sell_price))
+        })
+        .collect();
+    for _ in 0..count.min(candidates.len()) {
+        let index = rng_below(rng, candidates.len());
+        let (item_id, sell_price) = candidates.swap_remove(index);
+        // 内容包只有 SellPrice，没有货架零售价。保留买卖价差；多生苔藓的取得效果
+        // 还会直接赠送三件零件，不能只按自身的基础估价定价。
+        let markup = if item_id == "rogue_6_scrap_G_07" {
+            15
+        } else {
+            5
+        };
+        let price = sell_price.saturating_add(markup);
+        goods.push(json!({
+            "index": goods.len().to_string(),
+            "itemId": item_id,
+            "count": 1,
+            "priceId": gold_id,
+            "priceCount": price,
+            "origCost": price,
+            "displayPriceChg": false,
+            "ban": 0,
+            "_retainDiscount": 1,
+        }));
+    }
+}
+
+/// 客户端用 recycleGoods[].index 反查 scrap.inventory；回收报价是实例当前估价，
+/// 不能从物品 ID 合并，也不能用内容包的初始估价覆盖已经变化的 value。
+pub(super) fn sync_rl06_scrap_recycle(shop: &mut Value, current: &Value, detail: &Record<'_>) {
+    if !shop.get("recycleGoods").is_some_and(Value::is_array) {
+        return;
+    }
+    let gold_id = shop_gold_id(detail, "rogue_6");
+    let mut recycle = Vec::new();
+    if let Some(inventory) = current
+        .pointer("/module/scrap/inventory")
+        .and_then(Value::as_object)
+    {
+        for (inst_id, scrap) in inventory {
+            let Some(item_id) = scrap.get("id").and_then(Value::as_str) else {
+                continue;
+            };
+            let Some(value) = scrap.get("value").and_then(Value::as_i64) else {
+                continue;
+            };
+            let price = value.max(0);
+            recycle.push(json!({
+                "index": inst_id,
+                "itemId": item_id,
+                "count": 1,
+                "priceId": gold_id,
+                "priceCount": price,
+                "origCost": price,
+                "displayPriceChg": false,
+                "ban": 0,
+            }));
+        }
+    }
+    shop["recycleCount"] = json!(recycle.len());
+    shop["recycleGoods"] = Value::Array(recycle);
 }
 
 /// 定位 BATTLE_SHOP pending（旧版参考实现的 SHOP 形状也兼容）。
@@ -256,13 +446,12 @@ fn shop_index(value: &str) -> Option<usize> {
 /// 商品下标优先按数组位置；旧快照允许 index 字段与位置不一致时按 index 字段兜底。
 fn good_position(goods: &[Value], select: &str) -> Option<usize> {
     let wanted = shop_index(select)?;
-    if goods
-        .get(wanted)
-        .and_then(|good| good.get("index"))
-        .and_then(Value::as_str)
-        .map(|index| shop_index(index) == Some(wanted))
-        .unwrap_or(true)
-    {
+    if goods.get(wanted).is_some_and(|good| {
+        good.get("index")
+            .and_then(Value::as_str)
+            .map(|index| shop_index(index) == Some(wanted))
+            .unwrap_or(true)
+    }) {
         return Some(wanted);
     }
     goods
@@ -284,12 +473,7 @@ fn pay_shop_price(
         return true;
     }
     let game_const = detail.table("GameConst");
-    let gold_id = game_const
-        .as_ref()
-        .and_then(|consts| consts.str("goldItemId"))
-        .filter(|value| !value.is_empty())
-        .map(str::to_string)
-        .unwrap_or_else(|| format!("{theme}_gold"));
+    let gold_id = shop_gold_id(detail, theme);
     let hp_id = game_const
         .as_ref()
         .and_then(|consts| consts.str("hpItemId"))
@@ -353,6 +537,7 @@ fn buy_shop_good(
     shop: &mut Value,
     select: &str,
     ticket_indexes: &mut Vec<String>,
+    pushes: &mut Vec<Value>,
 ) -> Result<bool, RuleError> {
     let Some(goods) = shop.get_mut("goods").and_then(Value::as_array_mut) else {
         return Ok(false);
@@ -388,7 +573,9 @@ fn buy_shop_good(
     let is_ticket = kind == "RECRUIT_TICKET"
         || kind == "UPGRADE_TICKET"
         || (kind == "CUSTOM_TICKET" && item_id.ends_with("_candle"));
-    if is_ticket {
+    if theme == "rogue_6" && kind == "SCRAP" {
+        pushes.extend(super::scrap::gain(state, pkg, current, &item_id, now)?);
+    } else if is_ticket {
         let index = add_recruit_ticket_entry(current, &item_id, now);
         ticket_indexes.push(index);
     } else if kind == "ACTIVE_TOOL" {
@@ -401,13 +588,11 @@ fn buy_shop_good(
         let item = json!({ "id": item_id, "type": "ITEM", "count": 1 });
         grant_reward_item(state, pkg, theme, detail, player, current, &item, now)?;
     }
-    super::common::run_counter_add(state, &["shopBuy"], 1);
     Ok(true)
 }
 
 /// 回收店里的一次报价：移除对应 recycleGoods 条目、金币入账、recycleCount--。
 fn recycle_shop_good(
-    state: &mut PlayerState,
     theme: &str,
     detail: &Record<'_>,
     player: &mut Value,
@@ -433,10 +618,7 @@ fn recycle_shop_good(
         .get("priceId")
         .and_then(Value::as_str)
         .unwrap_or_default();
-    let gold_id = detail
-        .table("GameConst")
-        .and_then(|consts| consts.str("goldItemId").map(str::to_string))
-        .unwrap_or_else(|| format!("{theme}_gold"));
+    let gold_id = shop_gold_id(detail, theme);
     if price_id != gold_id {
         return false;
     }
@@ -450,8 +632,48 @@ fn recycle_shop_good(
     if let Some(recycle_count) = shop.get("recycleCount").and_then(Value::as_i64) {
         shop["recycleCount"] = json!((recycle_count - 1).max(0));
     }
-    super::common::run_counter_add(state, &["shopSell"], 1);
     true
+}
+
+fn recycle_rl06_scrap(
+    state: &mut PlayerState,
+    pkg: &Package,
+    current: &mut Value,
+    player: &mut Value,
+    shop: &mut Value,
+    inst_id: &str,
+    now: i64,
+    event_index: &str,
+    pushes: &mut Vec<Value>,
+) -> Result<bool, RuleError> {
+    let listed = shop
+        .get("recycleGoods")
+        .and_then(Value::as_array)
+        .is_some_and(|goods| {
+            goods.iter().any(|good| {
+                good.get("index").and_then(Value::as_str) == Some(inst_id)
+                    && good.get("count").and_then(Value::as_i64) == Some(1)
+            })
+        });
+    let owned = current
+        .pointer("/module/scrap/inventory")
+        .is_some_and(|inventory| inventory.get(inst_id).is_some());
+    if !listed || !owned {
+        return Ok(false);
+    }
+    let free_refresh = scrap::sale_refreshes_shop(current, inst_id);
+    pushes.extend(scrap::sell(state, pkg, current, player, inst_id, now)?);
+    if free_refresh {
+        let detail = pkg
+            .record(RLV2_TABLE, RLV2_DETAILS, "rogue_6")
+            .ok_or_else(|| RuleError::internal("黑流树海主题缺失"))?;
+        let seq = event_index
+            .strip_prefix("e_")
+            .and_then(|s| s.parse().ok())
+            .ok_or_else(|| RuleError::internal("商店事件缺少 index"))?;
+        refresh_rl06_shelf(state, pkg, current, &detail, shop, now, seq)?;
+    }
+    Ok(true)
 }
 
 /// 基于当前 cursor 节点重建同 index 的 ShopContent（用于 direct refresh / r2 DICE 后换货）。
@@ -507,6 +729,37 @@ pub fn shop_action(
     recycle: &[String],
     leave: bool,
 ) -> Result<bool, RuleError> {
+    shop_action_with_pushes(state, pkg, now, buy, recycle, leave).map(|(changed, _)| changed)
+}
+
+pub fn shop_action_with_pushes(
+    state: &mut PlayerState,
+    pkg: &Package,
+    now: i64,
+    buy: &[String],
+    recycle: &[String],
+    leave: bool,
+) -> Result<(bool, Vec<Value>), RuleError> {
+    if current_theme(state).as_deref() != Some("rogue_6") {
+        return apply_shop_action(state, pkg, now, buy, recycle, leave);
+    }
+    // 同一结账可包含招募与零件交易；后续动作失败时不提交已写入的分区和计数。
+    let mut candidate = state.fork();
+    let outcome = apply_shop_action(&mut candidate, pkg, now, buy, recycle, leave)?;
+    if outcome.0 {
+        *state = candidate;
+    }
+    Ok(outcome)
+}
+
+fn apply_shop_action(
+    state: &mut PlayerState,
+    pkg: &Package,
+    now: i64,
+    buy: &[String],
+    recycle: &[String],
+    leave: bool,
+) -> Result<(bool, Vec<Value>), RuleError> {
     let Some(theme) = current_theme(state) else {
         return Err(RuleError::bad_request("当前没有进行中的集成战略对局"));
     };
@@ -525,10 +778,10 @@ pub fn shop_action(
         .cloned()
         .unwrap_or_default();
     if pending_has_battle(&pending) {
-        return Ok(false);
+        return Ok((false, Vec::new()));
     }
     let Some(shop_position) = find_shop_event(&pending) else {
-        return Ok(false);
+        return Ok((false, Vec::new()));
     };
     let event_index = pending[shop_position]
         .get("index")
@@ -545,10 +798,12 @@ pub fn shop_action(
     let inventory_before = current.get("inventory").cloned();
     let module_before = current.get("module").cloned();
     let map_before = current.get("map").cloned();
-    let mut changed = false;
+    let mut bought = 0;
+    let mut sold = 0;
     let mut ticket_indexes = Vec::new();
+    let mut pushes = Vec::new();
     for select in buy {
-        changed |= buy_shop_good(
+        if buy_shop_good(
             state,
             pkg,
             &theme,
@@ -559,22 +814,50 @@ pub fn shop_action(
             &mut shop,
             select,
             &mut ticket_indexes,
-        )?;
+            &mut pushes,
+        )? {
+            bought += 1;
+        }
     }
     for recycle_index in recycle {
-        changed |= recycle_shop_good(
-            state,
-            &theme,
-            &detail,
-            &mut player,
-            &mut shop,
-            recycle_index,
-        );
+        let recycled = if theme == "rogue_6" {
+            recycle_rl06_scrap(
+                state,
+                pkg,
+                &mut current,
+                &mut player,
+                &mut shop,
+                recycle_index,
+                now,
+                &event_index,
+                &mut pushes,
+            )?
+        } else {
+            recycle_shop_good(&theme, &detail, &mut player, &mut shop, recycle_index)
+        };
+        if recycled {
+            sold += 1;
+        }
     }
-    if !changed && !leave {
-        return Ok(false);
+    if bought == 0 && sold == 0 && !leave {
+        return Ok((false, Vec::new()));
+    }
+    if theme == "rogue_6" {
+        sync_rl06_scrap_recycle(&mut shop, &current, &detail);
     }
 
+    if theme == "rogue_6" {
+        if let Some((zone, node, ..)) = cursor_node_with_index(&current) {
+            project_rl06_shelf(&mut current, &zone, &node, &shop);
+            if leave {
+                crate::ext::ext_set(
+                    state,
+                    &["rlv2", "run", "scrapShops", &zone, &node],
+                    shop.clone(),
+                )?;
+            }
+        }
+    }
     if let Some(event) = pending
         .iter_mut()
         .find(|event| event.get("index").and_then(Value::as_str) == Some(event_index.as_str()))
@@ -585,7 +868,6 @@ pub fn shop_action(
         pending.retain(|event| {
             event.get("index").and_then(Value::as_str) != Some(event_index.as_str())
         });
-        changed = true;
     }
     player["pending"] = Value::Array(pending);
     player["state"] = json!(if leave { "WAIT_MOVE" } else { "PENDING" });
@@ -623,12 +905,22 @@ pub fn shop_action(
     }
 
     current["player"] = player.clone();
-    // 激活商店招募券：先把已扣费/已售罄的玩家与背包写入，再复用 activeRecruitTicket
-    // 的候选生成逻辑；每个券只插入一个 RECRUIT pending。
+    scrap::removal_delta(state, &current)?;
+    // 招募激活会重新读取 current；先保存同一笔交易里的零件箱与节点变更，避免被旧快照覆盖。
     if !ticket_indexes.is_empty() {
         state.set_value(&["rlv2", "current", "player"], player.clone())?;
         if let Some(inventory) = current.get("inventory").cloned() {
             state.set_value(&["rlv2", "current", "inventory"], inventory)?;
+        }
+        if current.get("module") != module_before.as_ref() {
+            if let Some(module) = current.get("module").cloned() {
+                state.set_value(&["rlv2", "current", "module"], module)?;
+            }
+        }
+        if current.get("map") != map_before.as_ref() {
+            if let Some(map) = current.get("map").cloned() {
+                state.set_value(&["rlv2", "current", "map"], map)?;
+            }
         }
         for ticket_index in ticket_indexes {
             active_recruit_ticket(state, pkg, now, &ticket_index)?;
@@ -659,7 +951,13 @@ pub fn shop_action(
             state.set_value(&["rlv2", "current", "map"], map)?;
         }
     }
-    Ok(changed)
+    if bought > 0 {
+        run_counter_add(state, &["shopBuy"], bought);
+    }
+    if sold > 0 {
+        run_counter_add(state, &["shopSell"], sold);
+    }
+    Ok((true, pushes))
 }
 
 /// 2.7.91 兼容：`buyGoods {select,leave}` → 统一 shopAction。
@@ -676,6 +974,77 @@ pub fn buy_goods(
 /// `/rlv2/leaveShop`：空 request，清商店并按层末规则推进。
 pub fn leave_shop(state: &mut PlayerState, pkg: &Package, now: i64) -> Result<bool, RuleError> {
     shop_action(state, pkg, now, &[], &[], true)
+}
+
+pub(super) fn project_rl06_shelf(current: &mut Value, zone: &str, node: &str, shop: &Value) {
+    let goods = shop
+        .get("goods")
+        .and_then(Value::as_array)
+        .into_iter()
+        .flatten()
+        .filter(|good| {
+            good.get("count")
+                .and_then(Value::as_i64)
+                .is_some_and(|count| count > 0)
+        })
+        .filter_map(|good| good.get("itemId").and_then(Value::as_str));
+    if let Some(content) = current.pointer_mut(&format!(
+        "/module/gridZone/zones/zone_{zone}/nodes/{node}/content"
+    )) {
+        content["shop"]["goods"] = json!(goods.collect::<Vec<_>>());
+    }
+}
+
+fn rl06_refresh_base(current: &Value) -> i64 {
+    // 黑流树海难度 16 的规则是固定抬高两类行商的每次刷新售价 4 锭。
+    let grade = current
+        .pointer("/game/modeGrade")
+        .and_then(Value::as_i64)
+        .unwrap_or(0);
+    if grade >= 16 {
+        2 * RL06_REFRESH_STEP
+    } else {
+        RL06_REFRESH_STEP
+    }
+}
+
+/// 刷新只更新本节点的货架，不能重开银行、回收或战斗。
+pub(super) fn refresh_rl06_shelf(
+    state: &mut PlayerState,
+    pkg: &Package,
+    current: &Value,
+    detail: &Record<'_>,
+    shop: &mut Value,
+    now: i64,
+    seq: i64,
+) -> Result<bool, RuleError> {
+    let remaining = shop.get("refreshCnt").and_then(Value::as_i64).unwrap_or(0);
+    if remaining <= 0 {
+        return Ok(false);
+    }
+    let node_type = cursor_node(current)
+        .and_then(|(_, node)| node.get("type").and_then(Value::as_i64))
+        .ok_or_else(|| RuleError::internal("当前商店节点缺失"))?;
+    let generation = RL06_REFRESH_LIMIT - remaining + 1;
+    let mut rebuilt =
+        rebuild_shop_for_event(state, now, "rogue_6", detail, current, seq, generation)
+            .ok_or_else(|| RuleError::internal("无法刷新黑流树海商店"))?;
+    configure_rl06_shop(
+        state,
+        pkg,
+        current,
+        detail,
+        &mut rebuilt,
+        node_type,
+        now,
+        seq,
+        generation,
+    );
+    shop["goods"] = rebuilt["goods"].take();
+    shop["refreshCnt"] = json!(remaining - 1);
+    shop["refreshCost"] = json!(rl06_refresh_base(current) + RL06_REFRESH_STEP * generation);
+    run_counter_add(state, &["shopRefresh"], 1);
+    Ok(true)
 }
 
 /// `/rlv2/refreshShop`：r2 先扣骰子并生成 DICE（延迟换货），其余主题直接换货。
@@ -799,7 +1168,29 @@ pub fn refresh_shop(state: &mut PlayerState, pkg: &Package, now: i64) -> Result<
         return Ok(true);
     }
 
-    // direct：r3/r4 抓包刷新不扣 gold；r5/r6 若有 shopRefreshCostId，按 1 次消耗。
+    if theme == "rogue_6" {
+        let mut shop = shop;
+        let cost = shop
+            .get("refreshCost")
+            .and_then(Value::as_i64)
+            .unwrap_or(RL06_REFRESH_STEP);
+        let gold = shop_gold_id(&detail, &theme);
+        if !pay_shop_price(&mut player, &mut current, &detail, &theme, &gold, cost) {
+            return Ok(false);
+        }
+        if !refresh_rl06_shelf(state, pkg, &current, &detail, &mut shop, now, event_index)? {
+            return Ok(false);
+        }
+        if let Some((zone, node, ..)) = cursor_node_with_index(&current) {
+            project_rl06_shelf(&mut current, &zone, &node, &shop);
+            state.set_value(&["rlv2", "current", "module"], current["module"].take())?;
+        }
+        replace_shop_content(&mut pending[shop_position], shop);
+        player["pending"] = Value::Array(pending);
+        state.set_value(&["rlv2", "current", "player"], player)?;
+        return Ok(true);
+    }
+    // direct：r3/r4 抓包刷新不扣 gold；其他主题若有 shopRefreshCostId，按 1 次消耗。
     let cost_id = detail
         .table("GameConst")
         .and_then(|consts| consts.str("shopRefreshCostId"))

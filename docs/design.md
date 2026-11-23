@@ -163,6 +163,8 @@
 
 集成战略保持 `dtnext-rules::rlv2` 的既有公开路径；该模块为稳定门面。规则按开局 `rlv2/run.rs`、行进与迷雾 `rlv2/exploration.rs`、战斗与奖励 `rlv2/battle.rs` / `rlv2/battle_reward.rs`、场景生成与选项结算 `rlv2/encounter.rs` / `rlv2/choice.rs`、特殊区域 `rlv2/portal/{hidden,sky,grid}.rs`、骰子 `rlv2/dice.rs`、商店与投资 `rlv2/shop.rs` / `rlv2/trader.rs`、招募 `rlv2/recruit.rs` 组织。portal 门面协调主题路由与生命周期；主题模块拥有专属地图/节点状态，公共移动、战斗请求由现有 exploration/battle 规则执行。客户端可见状态写在 current map/module，返回位置等服务端控制状态写入 dnExt。事件映射读取显式传入的内容包，不在规则层做运行时文件 IO；跨阶段事件序号、业务种子、模式映射、默认结局与局内计数位于 `rlv2/common.rs`。地图生成与最终结算分别见 `rlv2_map.rs`、`rlv2_settle.rs`；分片请求和 WAL 重放继续调用同一公开规则路径。
 
+黑流树海的零件归 `rlv2/scrap.rs`：开局与发奖创建实例，网格行进先校验行动力、目标和载具，再应用耐久、场景与零件效果；商店、交换和培育围绕同一实例库存结算。公开零件数据只放 `current.module.scrap`，实例序号、节点货架快照、交换次数、黑潭返回点和演化算子结余写入 `dnExt.rlv2`；移除实例及区域需发送显式 delta 删除。内容包提供定义与初始估价，版本证据和未核实的概率见[零件与网格实现边界](research/rlv2-zone-reward.md#53-零件与网格实现边界)。
+
 ## 10. 资源面
 
 资源发布 ID、内容包 hash 与客户端资源版本不是同一个标识。下载、发布和启动导入见[资源更新](resource-updates.md)，不要把游戏 API 的 JSON/gzip 处理直接套到资源请求。

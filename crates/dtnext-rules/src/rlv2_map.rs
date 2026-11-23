@@ -2429,14 +2429,26 @@ fn rogue6_types(zone: i64) -> &'static [(i64, usize, usize)] {
 }
 
 /// rogue_6 第 2..6 层：按模板铺格 + BFS 距离规则投影。
-fn grid_rogue6_zone(detail: &Record<'_>, zone: i64, seed: u64, rules: &FloorConfig) -> Value {
-    let template = match zone {
+fn rogue6_template(zone: i64) -> &'static Rogue6Template {
+    match zone {
         2 => &ROGUE6_F2_TEMPLATE,
         3 => &ROGUE6_F3_TEMPLATE,
         4 => &ROGUE6_F4_TEMPLATE,
         5 => &ROGUE6_F5_TEMPLATE,
         _ => &ROGUE6_F6_TEMPLATE,
-    };
+    }
+}
+
+pub(crate) fn rogue6_start(zone: i64) -> (usize, usize) {
+    if zone == 1 {
+        ROGUE6_F1_START
+    } else {
+        rogue6_template(zone).start
+    }
+}
+
+fn grid_rogue6_zone(detail: &Record<'_>, zone: i64, seed: u64, rules: &FloorConfig) -> Value {
+    let template = rogue6_template(zone);
     let types = rogue6_types(zone);
     // 模板边按无向图建邻接，BFS 求距起点的边距离。
     let mut adj: std::collections::BTreeMap<(usize, usize), Vec<(usize, usize)>> =

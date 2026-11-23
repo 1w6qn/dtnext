@@ -14,7 +14,9 @@ use crate::persist::{
     OP_RLV2_SHOP_ACTION, OP_RLV2_SHOP_BATTLE_START, OP_RLV2_STASH_RECRUIT_TICKET,
     OP_RLV2_GRID_ZONE_EMPTY_STEP, OP_RLV2_GRID_ZONE_MOVE_AND_BATTLE_START,
     OP_RLV2_GRID_ZONE_MOVE_TO, OP_RLV2_GRID_ZONE_READ_STEP_ZERO,
-    OP_RLV2_SPECIAL_ZONE_LEAVE, OP_RLV2_USE_STASHED_TICKET,
+    OP_RLV2_SCRAP_CHANGE_VEHICLE, OP_RLV2_SCRAP_DISCARD, OP_RLV2_SCRAP_IDENTIFY,
+    OP_RLV2_SCRAP_SACRIFICE_CHOICE,
+    OP_RLV2_SPECIAL_ZONE_LEAVE, OP_RLV2_UNLOCK_BUFF, OP_RLV2_USE_STASHED_TICKET,
 };
 use dtnext_state::PlayerState;
 
@@ -24,6 +26,11 @@ pub(super) fn is_op(op: u16) -> bool {
         OP_RLV2_CREATE_GAME..=OP_RLV2_GAME_SETTLE
             | OP_RLV2_SHOP_ACTION..=OP_RLV2_REROLL_NODE
             | OP_RLV2_GET_TICKET_ASSIST_LIST..=OP_RLV2_GRID_ZONE_READ_STEP_ZERO
+            | OP_RLV2_SCRAP_CHANGE_VEHICLE
+            | OP_RLV2_SCRAP_DISCARD
+            | OP_RLV2_SCRAP_IDENTIFY
+            | OP_RLV2_SCRAP_SACRIFICE_CHOICE
+            | OP_RLV2_UNLOCK_BUFF
     )
 }
 
@@ -225,6 +232,7 @@ pub(super) fn apply(context: &Context<'_>, state: &mut PlayerState, record: &Rec
                     .get("killCnt")
                     .and_then(serde_json::Value::as_i64)
                     .unwrap_or(0),
+                leaked_enemies: payload.get("leakedEnemies").and_then(serde_json::Value::as_i64).unwrap_or(0),
                 interrupt: payload
                     .get("interrupt")
                     .and_then(serde_json::Value::as_bool)
@@ -726,6 +734,79 @@ pub(super) fn apply(context: &Context<'_>, state: &mut PlayerState, record: &Rec
                     uid = %record.uid,
                     error = %err,
                     "replay rlv2 rerollNode failed"
+                );
+            }
+        }
+        OP_RLV2_UNLOCK_BUFF => {
+            let (Some(package), Some(payload)) = (package, record_payload(record)) else {
+                return;
+            };
+            let (Some(theme), Some(buff)) = (
+                payload.get("theme").and_then(serde_json::Value::as_str),
+                payload.get("buff").and_then(serde_json::Value::as_str),
+            ) else {
+                return;
+            };
+            if let Err(err) = dtnext_rules::rlv2::unlock_buff(state, package, theme, buff) {
+                tracing::warn!(
+                    seq = record.seq,
+                    uid = %record.uid,
+                    error = %err,
+                    "replay rlv2 unlockBuff failed"
+                );
+            }
+        }
+        OP_RLV2_SCRAP_CHANGE_VEHICLE
+        | OP_RLV2_SCRAP_DISCARD
+        | OP_RLV2_SCRAP_IDENTIFY
+        | OP_RLV2_SCRAP_SACRIFICE_CHOICE => {
+            use dtnext_rules::rlv2;
+            use serde_json::Value;
+
+            let (Some(package), Some(payload)) = (package, record_payload(record)) else {
+                return;
+            };
+            let result = match record.op {
+                OP_RLV2_SCRAP_CHANGE_VEHICLE => {
+                    let inst_id = match payload.get("instId") {
+                        Some(Value::Null) => None,
+                        Some(Value::String(id)) => Some(id.as_str()),
+                        _ => return,
+                    };
+                    rlv2::scrap_change_vehicle(state, package, inst_id).map(drop)
+                }
+                OP_RLV2_SCRAP_DISCARD => {
+                    let Some(inst_id) = payload.get("instId").and_then(Value::as_str) else {
+                        return;
+                    };
+                    rlv2::scrap_discard(state, package, record.ts, inst_id).map(drop)
+                }
+                OP_RLV2_SCRAP_IDENTIFY => {
+                    let Some(count) = payload.get("count").and_then(Value::as_i64) else {
+                        return;
+                    };
+                    rlv2::scrap_identify(state, package, record.ts, count).map(drop)
+                }
+                OP_RLV2_SCRAP_SACRIFICE_CHOICE => {
+                    let choice = match payload.get("choice") {
+                        Some(Value::Null) => None,
+                        Some(Value::String(id)) => Some(id.as_str()),
+                        _ => return,
+                    };
+                    let Some(leave) = payload.get("leave").and_then(Value::as_bool) else {
+                        return;
+                    };
+                    rlv2::scrap_sacrifice_choice(state, package, record.ts, choice, leave).map(drop)
+                }
+                _ => unreachable!(),
+            };
+            if let Err(err) = result {
+                tracing::warn!(
+                    seq = record.seq,
+                    uid = %record.uid,
+                    op = record.op,
+                    error = %err,
+                    "replay rlv2 scrap operation failed"
                 );
             }
         }

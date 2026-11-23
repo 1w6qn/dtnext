@@ -1480,3 +1480,13 @@ pub const OP_RLV2_GRID_ZONE_MOVE_AND_BATTLE_START: u16 = 290;
 pub const OP_RLV2_GRID_ZONE_EMPTY_STEP: u16 = 291;
 /// /rlv2/gridZone/readStepZero（payload 空）。
 pub const OP_RLV2_GRID_ZONE_READ_STEP_ZERO: u16 = 292;
+/// /rlv2/scrap/changeVehicle（payload {instId}；null 表示步行）。
+pub const OP_RLV2_SCRAP_CHANGE_VEHICLE: u16 = 293;
+/// /rlv2/scrap/loseScrap（payload {instId}）。
+pub const OP_RLV2_SCRAP_DISCARD: u16 = 294;
+/// /rlv2/scrap/identify（payload {count}；以 record.ts 重算结果）。
+pub const OP_RLV2_SCRAP_IDENTIFY: u16 = 295;
+/// /rlv2/sacrificeChoice 的 rogue_6 废品交换（payload {choice,leave}）。
+pub const OP_RLV2_SCRAP_SACRIFICE_CHOICE: u16 = 296;
+/// /rlv2/normal/unlockBuff（payload {theme,buff}）。
+pub const OP_RLV2_UNLOCK_BUFF: u16 = 297;

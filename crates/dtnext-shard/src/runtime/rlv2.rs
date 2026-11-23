@@ -103,6 +103,15 @@ pub(super) fn dispatch(
             worker.rlv2_confirm_zone_reward(uid, now, &item_type)
         }
         Rlv2Command::RerollNode { node_index } => worker.rlv2_reroll_node(uid, now, &node_index),
+        Rlv2Command::ScrapChangeVehicle { inst_id } => {
+            worker.rlv2_scrap_change_vehicle(uid, now, inst_id.as_deref())
+        }
+        Rlv2Command::ScrapDiscard { inst_id } => worker.rlv2_scrap_discard(uid, now, &inst_id),
+        Rlv2Command::ScrapIdentify { count } => worker.rlv2_scrap_identify(uid, now, count),
+        Rlv2Command::ScrapSacrificeChoice { choice, leave } => {
+            worker.rlv2_scrap_sacrifice_choice(uid, now, choice.as_deref(), leave)
+        }
+        Rlv2Command::UnlockBuff { theme, buff } => worker.rlv2_unlock_buff(uid, now, &theme, &buff),
         Rlv2Command::LeaveSpecialZone => worker.rlv2_leave_special_zone(uid, now),
         Rlv2Command::GridZoneMoveTo { route } => {
             worker.rlv2_grid_zone_move_to(uid, now, &route)

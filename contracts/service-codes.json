@@ -1,6 +1,6 @@
 {
  "version": 1,
- "source": "reference/arknights-2.7.71-csharp · Assembly-CSharp/Torappu.Network/ServiceCode.cs（2026-11-03 只读抽取），并补入 PC 2.7.91 回收站服务码",
+ "source": "reference/arknights-2.7.71-csharp · Assembly-CSharp/Torappu.Network/ServiceCode.cs（2026-11-03 只读抽取）与 RL06Service.cs 废品服务码，并补入 PC 2.7.91 回收站服务码",
  "note": "客户端 ServiceCode 面（含服务端补充项）。path 已归一化（trim + 补前导 /），raw_path 保留原始字面量（含无前导斜杠、尾随空格等畸形）；match 表示该路径与客户端常量的对应方式：exact 精确常量、segment 段拼接、loose 宽松匹配、missing 客户端无此常量（服务端独有）；refs 为同批路由统计命中条数。",
  "codes": [
   {
@@ -1755,9 +1755,37 @@
    "refs": 0
   },
   {
+   "code": "UNLOCK_BUFF",
+   "path": "/rlv2/normal/unlockBuff",
+   "raw_path": "/rlv2/normal/unlockBuff",
+   "match": "exact",
+   "refs": 0
+  },
+  {
    "code": "ROGUELIKE_SACRIFICE_CHOICE",
    "path": "/rlv2/sacrificeChoice",
    "raw_path": "/rlv2/sacrificeChoice",
+   "match": "exact",
+   "refs": 0
+  },
+  {
+   "code": "RL06_CHANGE_VEHICLE",
+   "path": "/rlv2/scrap/changeVehicle",
+   "raw_path": "/rlv2/scrap/changeVehicle",
+   "match": "exact",
+   "refs": 0
+  },
+  {
+   "code": "RL06_LOSE_SCRAP",
+   "path": "/rlv2/scrap/loseScrap",
+   "raw_path": "/rlv2/scrap/loseScrap",
+   "match": "exact",
+   "refs": 0
+  },
+  {
+   "code": "RL06_SEED_IDENTIFY",
+   "path": "/rlv2/scrap/identify",
+   "raw_path": "/rlv2/scrap/identify",
    "match": "exact",
    "refs": 0
   },

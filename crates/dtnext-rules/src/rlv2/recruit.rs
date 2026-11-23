@@ -693,6 +693,7 @@ pub fn recruit_assist_char(
     state.set_value(&["rlv2", "current", "player"], player)?;
     state.set_value(&["rlv2", "current", "inventory"], current["inventory"].clone())?;
     state.set_value(&["rlv2", "current", "troop"], current["troop"].clone())?;
+    scrap::on_recruit(state)?;
     super::common::run_counter_add(state, &["assistRecruits"], 1);
     Ok(RecruitOutcome {
         chars: vec![result],
@@ -1327,6 +1328,9 @@ pub fn recruit_char(
     state.set_value(&["rlv2", "current", "player"], player)?;
     state.set_value(&["rlv2", "current", "inventory"], inventory)?;
     state.set_value(&["rlv2", "current", "troop"], troop)?;
+    if result.get("isUpgrade").and_then(Value::as_bool) != Some(true) {
+        scrap::on_recruit(state)?;
+    }
     Ok(RecruitOutcome {
         chars: vec![result],
         changed: true,
