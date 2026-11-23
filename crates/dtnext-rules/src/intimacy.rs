@@ -1,12 +1,24 @@
 //! 干员信赖（/building/gainIntimacy、/building/gainAllIntimacy、/building/gainAssistIntimacy、
-//! /building/confirmPrivateDormIntimacy）。
+//! /building/confirmPrivateDormIntimacy）与基建信赖气泡生成。
 //!
 //! 新请求只消费 `building.chars[instId].bubble.{normal,assist,private}.add`：
 //! - 客户端 `PlayerBuildingCharBubble.IsEmpty` 按 add < 0 判空，0 也是待领取气泡；
 //! - 所选种类消费后 add=-1、ts=0；私人宿舍还要求 owners/privateRooms 双向关联；
 //! - 消费现有 add 后同步 troop.chars / charGroup，封顶且不降低导入档已有的更高信赖。
 //! - 官服 syncData_res_1004 与 gainAllIntimacy_res_1068：五名助理准确增加 add（125/500），
-//!   且消费后 add=-1、ts=0；不推断生成、时长或日界公式，也不重复运行 accrue_favor。
+//!   且消费后 add=-1、ts=0。
+//!
+//! 气泡生成（时钟载荷 v40 起，`building.favorBubblesSince` 标记）按 PRTS《信赖值》：
+//! - normal：每日 04:00；按全部宿舍氛围总值，单次上限 100；
+//! - assist：每日 04:00/16:00；`building.assist[0]` 为中枢副手按全部宿舍总值、上限 500，
+//!   `[1..]` 为楼层副手（B1→B4，按布局楼层解锁顺序）按该层宿舍氛围，单间上限 125；
+//! - private：每日 04:00/16:00；按所属活动室氛围，单次上限 125；
+//! - 未领取的气泡在下一次同种生成时覆盖；生成只写 add/ts，不直接改 favorPoint。
+//!
+//! 点数换算：真实官服档活动室氛围 3000 → private.add=93，而 5000/楼层 5000/宿舍总值 20000
+//! 分别落在 125/125/500 上限。`floor(氛围 / 32)` 同时满足该非封顶样本与全部封顶样本，
+//! 因此三种气泡共用 1/32 的线性换算；normal/assist 没有非封顶官服样本，该共用费率仍是
+//! 本轮推断。
 //!
 //! 下列旧函数仅保留历史 WAL 行为（旧段均检查点化后才可移除），正常请求使用 consume_*：
 //! 旧行为来自 DoctorateTs app/game/modules/building/logic/chars.ts：
@@ -18,14 +30,19 @@
 //!
 //! 一手证据：2.7.71 C# PlayerBuildingCharBubble.cs / PlayerBuildingChar.cs；
 //! 2.7.91 本机 IsEmpty RVA 0x2263960（mov eax,[rcx+0x10]; shr eax,31; ret）；
-//! 真实导入档 DoctorateTs/data/user/databases/1.json（add=-1/正数及独立三类气泡）。
+//! 真实导入档 DoctorateTs/data/user/databases/1.json（add=-1/正数及独立三类气泡；
+//! 活动室 3000→93、5000→125，楼层副手 125、中枢副手 500，ts 均为 16:00 本地边界）；
+//! PRTS《信赖值》r430483 与《控制中枢》r448307（气泡种类、刷新时间、上限与副手位解锁顺序）。
 
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 
 use anyhow::Result;
 use dtnext_data::Package;
 use dtnext_state::PlayerState;
 use serde_json::Value;
+
+use crate::ext::{ext_get_i64, ext_set_i64};
+use crate::RuleError;
 
 /// `favor_table` 根记录类名（字段 `MaxFavor`，官方 25570）。
 const FAVOR_TABLE: &str = "favor_table";
@@ -34,6 +51,27 @@ const FAVOR_ROOT_CLASS: &str = "clz_Torappu_FavorTable";
 pub const DEFAULT_MAX_FAVOR: i64 = 25570;
 /// 旧 WAL 的固定领取基准分母（参考实现 `basicFavorPerDay / 60`）。
 const FAVOR_PER_GAIN_DIVISOR: f64 = 60.0;
+
+/// 气泡生成游标（上次结算到的业务秒）；无标记时沿用旧的按时长累积。
+const BUBBLES: &[&str] = &["building", "favorBubblesSince"];
+/// 气泡点数 = floor(氛围 / 32)；32 由真实官服档活动室 3000→93 的唯一非封顶样本确定。
+const FAVOR_BUBBLE_DIVISOR: i64 = 32;
+const NORMAL_BUBBLE_CAP: i64 = 100;
+const ASSIST_MAIN_BUBBLE_CAP: i64 = 500;
+const ASSIST_FLOOR_BUBBLE_CAP: i64 = 125;
+const PRIVATE_BUBBLE_CAP: i64 = 125;
+
+/// 是否已切换到官服信赖气泡生成（旧 WAL 与旧档没有该标记，继续按时长累积）。
+pub fn favor_bubbles_enabled(state: &mut PlayerState) -> bool {
+    ext_get_i64(state, BUBBLES).is_some()
+}
+
+/// 安装气泡生成并只从当前时刻起算；不追溯生成启用前已经过的刷新点。
+///
+/// 游标取 `now - 1`，使恰在 04:00/16:00 的首次同步仍能生成该边界的气泡。
+pub fn enable_favor_bubbles(state: &mut PlayerState, now: i64) -> Result<(), RuleError> {
+    ext_set_i64(state, BUBBLES, now.saturating_sub(1)).map(|_| ())
+}
 
 /// 从内容包读信赖上限（缺表/缺字段回退 25570）。
 pub fn load_max_favor(package: &Package) -> i64 {
@@ -190,6 +228,25 @@ fn assist_inst_ids(state: &mut PlayerState) -> Vec<i64> {
         }
     }
     out
+}
+
+/// 带槽位序号的副手名单：0 为中枢副手，1.. 为 B1→B4，空槽 -1 不改变后续槽位。
+fn assist_slots(state: &mut PlayerState) -> Vec<(usize, i64)> {
+    let Some(assist) = state
+        .get(&["building", "assist"])
+        .and_then(|value| value.as_array().cloned())
+    else {
+        return Vec::new();
+    };
+    let mut seen = HashSet::new();
+    assist
+        .iter()
+        .enumerate()
+        .filter_map(|(slot, id)| {
+            let inst = id.as_i64()?;
+            (inst > 0 && seen.insert(inst)).then_some((slot, inst))
+        })
+        .collect()
 }
 
 /// 旧 WAL 专用 `/building/gainAllIntimacy`：在岗 + 助战干员各加固定信赖。
@@ -362,6 +419,253 @@ fn private_dorm_owner(state: &mut PlayerState, char_inst_id: i64) -> bool {
             .and_then(|value| value.as_array().cloned())
             .is_some_and(|owners| owners.iter().any(|id| id.as_i64() == Some(char_inst_id)))
     })
+}
+
+/// 按已过去的重置点生成三类信赖气泡；返回写入（或刷新 ts）的气泡数。
+///
+/// 只保留最后一个 04:00 的 normal 与最后一个 04:00/16:00 的 assist/private：
+/// 期间未领取的同种气泡本来就会被依次覆盖，压缩生成不改变最终 add/ts。
+pub fn accrue_favor_bubbles(
+    state: &mut PlayerState,
+    package: Option<&Package>,
+    now: i64,
+) -> Result<usize> {
+    let Some(cursor) = ext_get_i64(state, BUBBLES) else {
+        return Ok(0);
+    };
+    let Some(package) = package else {
+        return Ok(0);
+    };
+    if now <= cursor {
+        return Ok(0);
+    }
+    let latest = crate::reset::latest_daily_boundary(now);
+    let latest_dawn = crate::reset::latest_game_day_start(now);
+    let mut written = 0usize;
+    if latest_dawn > cursor {
+        let points = bubble_points(total_dorm_comfort(state), NORMAL_BUBBLE_CAP);
+        for inst in stationed_inst_ids(state) {
+            if write_bubble(state, inst, "normal", points, latest_dawn)? {
+                written += 1;
+            }
+        }
+    }
+    if latest > cursor {
+        let total = total_dorm_comfort(state);
+        let floors = dorm_comfort_by_floor(state, package);
+        for (slot, inst) in assist_slots(state) {
+            let (comfort, cap) = if slot == 0 {
+                (total, ASSIST_MAIN_BUBBLE_CAP)
+            } else {
+                (
+                    floors.get(&(slot as i64 - 1)).copied().unwrap_or(0),
+                    ASSIST_FLOOR_BUBBLE_CAP,
+                )
+            };
+            if write_bubble(
+                state,
+                inst,
+                "assist",
+                bubble_points(comfort, cap),
+                latest,
+            )? {
+                written += 1;
+            }
+        }
+        for (inst, comfort) in private_room_owners(state) {
+            if write_bubble(
+                state,
+                inst,
+                "private",
+                bubble_points(comfort, PRIVATE_BUBBLE_CAP),
+                latest,
+            )? {
+                written += 1;
+            }
+        }
+    }
+    ext_set_i64(state, BUBBLES, now)?;
+    Ok(written)
+}
+
+fn bubble_points(comfort: i64, cap: i64) -> i64 {
+    (comfort.max(0) / FAVOR_BUBBLE_DIVISOR).min(cap.max(0))
+}
+
+fn write_bubble(
+    state: &mut PlayerState,
+    char_inst_id: i64,
+    kind: &str,
+    points: i64,
+    ts: i64,
+) -> Result<bool> {
+    let key = char_inst_id.to_string();
+    if !state.contains(&["building", "chars", key.as_str()]) {
+        return Ok(false);
+    }
+    let add = ["building", "chars", key.as_str(), "bubble", kind, "add"];
+    let at = ["building", "chars", key.as_str(), "bubble", kind, "ts"];
+    if state.get_i64(&add) == Some(points) && state.get_i64(&at) == Some(ts) {
+        return Ok(false);
+    }
+    state.set_i64(&add, points)?;
+    state.set_i64(&at, ts)?;
+    Ok(true)
+}
+
+fn total_dorm_comfort(state: &mut PlayerState) -> i64 {
+    let mut slots = state
+        .object_keys(&["building", "rooms", "DORMITORY"])
+        .unwrap_or_default();
+    slots.sort_unstable();
+    slots
+        .iter()
+        .map(|slot| {
+            state
+                .get_i64(&["building", "rooms", "DORMITORY", slot.as_str(), "comfort"])
+                .unwrap_or(0)
+                .max(0)
+        })
+        .sum()
+}
+
+/// 进驻任意设施（活动室除外）的干员；按槽位键排序保证实时与重放同序。
+fn stationed_inst_ids(state: &mut PlayerState) -> Vec<i64> {
+    let mut slots = state
+        .object_keys(&["building", "roomSlots"])
+        .unwrap_or_default();
+    slots.sort_unstable();
+    let mut seen = HashSet::new();
+    let mut out = Vec::new();
+    for slot in slots {
+        if state
+            .get_str(&["building", "roomSlots", slot.as_str(), "roomId"])
+            .as_deref()
+            == Some("PRIVATE")
+        {
+            continue;
+        }
+        let Some(members) = state
+            .get(&["building", "roomSlots", slot.as_str(), "charInstIds"])
+            .and_then(|value| value.as_array().cloned())
+        else {
+            continue;
+        };
+        for inst in members
+            .iter()
+            .filter_map(Value::as_i64)
+            .filter(|inst| *inst > 0)
+        {
+            if seen.insert(inst) {
+                out.push(inst);
+            }
+        }
+    }
+    out
+}
+
+fn private_room_owners(state: &mut PlayerState) -> Vec<(i64, i64)> {
+    let mut slots = state
+        .object_keys(&["building", "rooms", "PRIVATE"])
+        .unwrap_or_default();
+    slots.sort_unstable();
+    let mut owners = Vec::new();
+    for slot in slots {
+        let comfort = state
+            .get_i64(&["building", "rooms", "PRIVATE", slot.as_str(), "comfort"])
+            .unwrap_or(0);
+        let Some(list) = state
+            .get(&["building", "rooms", "PRIVATE", slot.as_str(), "owners"])
+            .and_then(|value| value.as_array().cloned())
+        else {
+            continue;
+        };
+        let mut ids: Vec<i64> = list
+            .iter()
+            .filter_map(Value::as_i64)
+            .filter(|inst| *inst > 0)
+            .collect();
+        ids.sort_unstable();
+        ids.dedup();
+        owners.extend(ids.into_iter().map(|inst| (inst, comfort)));
+    }
+    owners
+}
+
+/// 楼层副手顺序对应的宿舍氛围：楼层从布局 `Storeys[]` 的地下楼层（B1→B4）按解锁等级排序，
+/// 与 PRTS《控制中枢》的副手位解锁顺序及客户端按楼层偏移取宿舍一致。
+fn dorm_comfort_by_floor(state: &mut PlayerState, package: &Package) -> HashMap<i64, i64> {
+    let ranks = layout_dorm_storey_rank(package);
+    let mut slots = state
+        .object_keys(&["building", "rooms", "DORMITORY"])
+        .unwrap_or_default();
+    slots.sort_unstable();
+    let mut comforts = HashMap::new();
+    for slot in slots {
+        let Some(rank) = ranks.get(&slot).copied() else {
+            continue;
+        };
+        let comfort = state
+            .get_i64(&["building", "rooms", "DORMITORY", slot.as_str(), "comfort"])
+            .unwrap_or(0)
+            .max(0);
+        comforts.insert(rank, comfort);
+    }
+    comforts
+}
+
+/// 宿舍槽位 → 地下楼层序号（B1=0 … B4=3），取自内容包 `building_data.Layouts` 的唯一布局。
+fn layout_dorm_storey_rank(package: &Package) -> HashMap<String, i64> {
+    let mut ranks = HashMap::new();
+    let Some(layout_id) = package.keys("building_data", "Layouts").and_then(|mut keys| {
+        keys.sort_unstable();
+        keys.into_iter().next()
+    }) else {
+        return ranks;
+    };
+    let Some(layout) = package.record("building_data", "Layouts", &layout_id) else {
+        return ranks;
+    };
+    let mut storeys: Vec<(String, i64, i64)> = Vec::new();
+    if let Some(list) = layout.list("Storeys") {
+        for index in 0..list.len() {
+            let Some(storey) = list.table(index).and_then(|entry| entry.table("Value")) else {
+                continue;
+            };
+            let Some(id) = storey.str("Id") else {
+                continue;
+            };
+            let basement = storey.i64("Type") == Some(1) || id.starts_with('B');
+            if !basement {
+                continue;
+            }
+            storeys.push((
+                id.to_owned(),
+                storey.i64("UnlockControlLevel").unwrap_or(i64::MAX),
+                storey.i64("YOffset").unwrap_or(0),
+            ));
+        }
+    }
+    storeys.sort_by(|a, b| a.1.cmp(&b.1).then_with(|| b.2.cmp(&a.2)));
+    let storey_rank: HashMap<String, i64> = storeys
+        .into_iter()
+        .enumerate()
+        .map(|(rank, (id, _, _))| (id, rank as i64))
+        .collect();
+    if let Some(list) = layout.list("Slots") {
+        for index in 0..list.len() {
+            let Some(slot) = list.table(index).and_then(|entry| entry.table("Value")) else {
+                continue;
+            };
+            let (Some(id), Some(storey)) = (slot.str("Id"), slot.str("StoreyId")) else {
+                continue;
+            };
+            if let Some(rank) = storey_rank.get(storey) {
+                ranks.insert(id.to_owned(), *rank);
+            }
+        }
+    }
+    ranks
 }
 
 fn empty_intimacy(char_inst_id: i64) -> IntimacyOutcome {

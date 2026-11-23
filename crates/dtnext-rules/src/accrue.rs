@@ -193,11 +193,17 @@ fn favor_targets(player: &mut PlayerState) -> Vec<i64> {
 pub(crate) fn settle_assist_change(
     player: &mut PlayerState,
     constants: &BuildingConstants,
+    package: Option<&Package>,
     incoming: i64,
     ts: i64,
 ) -> Result<i64> {
     let ts = ts.max(building_clock(player).unwrap_or(ts))
         .max(crate::ext::ext_get_i64(player, ASSIST_FAVOR_CHANGED_AT).unwrap_or(ts));
+    if crate::intimacy::favor_bubbles_enabled(player) {
+        // 气泡模式按刷新点生成，不写逐秒累积基准。
+        crate::intimacy::accrue_favor_bubbles(player, package, ts)?;
+        return Ok(ts);
+    }
     let targets = favor_targets(player);
     let new_target = incoming > 0 && !targets.contains(&incoming);
     accrue_favor_for(player, constants, ts, targets, true)?;

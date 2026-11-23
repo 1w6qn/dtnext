@@ -185,7 +185,13 @@ fn set_building_assist_inner(
     let mut settled_at = None;
     if changed {
         if let Some((constants, now)) = timing {
-            settled_at = Some(crate::accrue::settle_assist_change(state, constants, char_inst_id, now)?);
+            settled_at = Some(crate::accrue::settle_assist_change(
+                state,
+                constants,
+                package,
+                char_inst_id,
+                now,
+            )?);
         }
         state.set_value(
             &["building", "assist"],

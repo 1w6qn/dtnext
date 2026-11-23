@@ -251,6 +251,9 @@ pub(super) fn tick_elapsed(
         version >= crate::persist::BUILDING_ELAPSED_CONTROL_STATIC_SKILL_SCOPE
             && package.is_some()
             && !dtnext_rules::mood::control_static_skill_scope_enabled(player);
+    let activate_favor_bubbles = version >= crate::persist::BUILDING_ELAPSED_FAVOR_BUBBLES
+        && package.is_some()
+        && !dtnext_rules::intimacy::favor_bubbles_enabled(player);
     if !activate_recycle
         && !activate_clue
         && !activate_warehouse
@@ -291,6 +294,7 @@ pub(super) fn tick_elapsed(
         && !activate_activity_room_exclusion
         && !activate_trade_order_duration_scope
         && !activate_control_static_skill_scope
+        && !activate_favor_bubbles
         && clock.is_some_and(|last| last >= ts)
     {
         return Ok(false);
@@ -301,6 +305,9 @@ pub(super) fn tick_elapsed(
     }
     if activate_clue {
         dtnext_rules::clue::enable_guarantee(player, ts)?;
+    }
+    if activate_favor_bubbles {
+        dtnext_rules::intimacy::enable_favor_bubbles(player, ts)?;
     }
     let favor_before = crate::building_report::assist_report_favor_snapshot(player);
     player.mark_partition_whole("building");

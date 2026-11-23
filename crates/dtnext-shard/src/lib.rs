@@ -530,7 +530,7 @@ impl ShardWorker {
             },
             ts,
             true,
-            persist::BUILDING_ELAPSED_CONTROL_STATIC_SKILL_SCOPE,
+            persist::BUILDING_ELAPSED_FAVOR_BUBBLES,
         )
         .map_err(anyhow_to_shard)?;
         if changed {
@@ -538,7 +538,7 @@ impl ShardWorker {
                 store
                     .append_checked(
                         ts, uid, persist::OP_BUILDING_ELAPSED_RECYCLE,
-                        &[persist::BUILDING_ELAPSED_CONTROL_STATIC_SKILL_SCOPE],
+                        &[persist::BUILDING_ELAPSED_FAVOR_BUBBLES],
                     )
                     .map_err(anyhow_to_shard)?;
             }
