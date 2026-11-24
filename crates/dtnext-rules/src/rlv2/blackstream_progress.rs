@@ -193,7 +193,32 @@ fn open_clear_bands(state: &mut PlayerState, outer: &mut Value, detail: &Record<
     }
 }
 
+fn sync_grid_zone_ids(state: &mut PlayerState) -> Result<(), RuleError> {
+    let Some(current) = state.get(&["rlv2", "current"]) else {
+        return Ok(());
+    };
+    if current["game"]["theme"].as_str() != Some(THEME) {
+        return Ok(());
+    }
+    let path = ["rlv2", "current", "module", "gridZone", "zones"];
+    let zones = &current["module"]["gridZone"]["zones"];
+    for (index, zone) in current["map"]["zones"].as_object().into_iter().flatten() {
+        let Some(id) = zone["id"].as_str() else { continue };
+        let old = format!("zone_{index}");
+        if id != old {
+            if let Some(grid) = zones.get(&old) {
+                if zones.get(id).is_none() {
+                    state.set_value(&[&path[..], &[id]].concat(), grid.clone())?;
+                }
+                state.remove_value_with_delta(&[&path[..], &[&old]].concat())?;
+            }
+        }
+    }
+    Ok(())
+}
+
 pub(crate) fn sync(state: &mut PlayerState, pkg: &Package, now: i64) -> Result<(), RuleError> {
+    sync_grid_zone_ids(state)?;
     let Some(detail) = pkg.record(RLV2_TABLE, RLV2_DETAILS, THEME) else {
         return Ok(());
     };

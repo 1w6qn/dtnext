@@ -549,7 +549,9 @@ pub(super) fn resolve(
             "choice_ro6_end2_2" | "choice_ro6_end4_2" => {
                 let (zone, node, ..) = cursor_node_with_index(current)
                     .ok_or_else(|| RuleError::internal("命运节点位置缺失"))?;
-                current["module"]["gridZone"]["zones"][format!("zone_{zone}")]["nodes"][&node]["state"] =
+                let zone_id = current["map"]["zones"][&zone]["id"].as_str()
+                    .ok_or_else(|| RuleError::internal("命运区域缺少 ID"))?.to_owned();
+                current["module"]["gridZone"]["zones"][&zone_id]["nodes"][&node]["state"] =
                     json!(1);
                 if choice == "choice_ro6_end2_2" {
                     out.pushes

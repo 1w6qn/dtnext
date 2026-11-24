@@ -86,12 +86,14 @@ fn nodes_mut<'a>(
     module: &'a mut Value,
     zone_key: &str,
 ) -> Result<(&'a mut Map<String, Value>, &'a mut Map<String, Value>), RuleError> {
+    let zone_id = map["zones"][zone_key]["id"].as_str()
+        .ok_or_else(|| RuleError::internal("网格区域缺少 ID"))?.to_owned();
     let nodes = map
         .pointer_mut(&format!("/zones/{zone_key}/nodes"))
         .and_then(Value::as_object_mut)
         .ok_or_else(|| RuleError::internal("当前网格区域地图缺失"))?;
     let grid = module
-        .pointer_mut(&format!("/gridZone/zones/zone_{zone_key}/nodes"))
+        .pointer_mut(&format!("/gridZone/zones/{zone_id}/nodes"))
         .and_then(Value::as_object_mut)
         .ok_or_else(|| RuleError::internal("当前网格区域节点缺失"))?;
     Ok((nodes, grid))
@@ -284,13 +286,14 @@ pub(super) fn step_bandits(
     }
     let eye = module.pointer("/weather/eye").and_then(Value::as_str).map(str::to_owned);
     let ordinary = zone_key.parse::<i64>().is_ok_and(|zone| (1000..=1005).contains(&zone));
+    let module_key = map["zones"][zone_key]["id"].as_str()
+        .ok_or_else(|| RuleError::internal("网格区域缺少 ID"))?.to_owned();
     let (nodes, grid) = nodes_mut(map, module, zone_key)?;
     let mut rng = SeededRng::new(seed(
         now,
         THEME,
         &format!("grid|wander|{zone_key}|{player_id}"),
     ));
-    let module_key = format!("zone_{zone_key}");
     let mut occupied = before.clone();
     for (from, stage) in &before {
         // 不动玩家正在交战的覆盖；其他居民仍可移动。避免同一次响应内删后又加同一投影。
@@ -345,7 +348,6 @@ pub(in crate::rlv2) fn settle_resident_victory(
     node_id: &str,
 ) -> Result<Vec<Value>, RuleError> {
     let zone_key = zone.to_string();
-    let module_key = format!("zone_{zone_key}");
     let camp = state.get_i64(&[
         "rlv2", "current", "map", "zones", &zone_key, "nodes", node_id, "type",
     ]) == Some(RESIDENT);
@@ -360,6 +362,9 @@ pub(in crate::rlv2) fn settle_resident_victory(
         occupied.remove(node_id);
     }
     cleared.insert(node_id.to_owned());
+    let module_key = state.get(&["rlv2", "current", "map", "zones", &zone_key, "id"])
+        .and_then(|id| id.as_str().map(str::to_owned))
+        .ok_or_else(|| RuleError::internal("网格区域缺少 ID"))?;
     let mut candidate = state.fork();
     for id in &cleared {
         candidate.set_i64(

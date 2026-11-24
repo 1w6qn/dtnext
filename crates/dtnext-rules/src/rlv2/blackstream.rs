@@ -418,6 +418,8 @@ pub(super) fn enter_floor(
     if recalled {
         invalidate_floor(state, current, &layout.map, &key)?;
     }
+    let grid_key = layout.map["zones"][&key]["id"].as_str()
+        .ok_or_else(|| RuleError::internal("黑流树海区域缺少 ID"))?.to_owned();
     let nodes = layout
         .map
         .pointer_mut(&format!("/zones/{zone}/nodes"))
@@ -511,7 +513,7 @@ pub(super) fn enter_floor(
             )
         })
         .collect();
-    module["gridZone"]["zones"][format!("zone_{key}")] = json!({"nodes":projected});
+    module["gridZone"]["zones"][&grid_key] = json!({"nodes":projected});
     module["gridZone"]["stepRemain"] = json!(layout.initial_ap.saturating_add(extra_ap).max(1));
     module["gridZone"]["needConfirmStepZero"] = json!(false);
     merge_generated_zones(&mut current["map"], &layout.map);
@@ -562,7 +564,11 @@ fn invalidate_floor(
     generated: &Value,
     key: &str,
 ) -> Result<(), RuleError> {
-    let grid_key = format!("zone_{key}");
+    let grid_key = current["map"]["zones"][key]["id"].as_str()
+        .ok_or_else(|| RuleError::internal("追忆区域缺少 ID"))?;
+    if generated["zones"][key]["id"].as_str() != Some(grid_key) {
+        state.remove_value_with_delta(&["rlv2", "current", "module", "gridZone", "zones", grid_key])?;
+    }
     let old = current
         .pointer(&format!("/map/zones/{key}/nodes"))
         .and_then(Value::as_object);
@@ -574,7 +580,7 @@ fn invalidate_floor(
         for (id, node) in old {
             let base = ["rlv2", "current", "map", "zones", key, "nodes", id];
             let grid = [
-                "rlv2", "current", "module", "gridZone", "zones", &grid_key, "nodes", id,
+                "rlv2", "current", "module", "gridZone", "zones", grid_key, "nodes", id,
             ];
             if let Some(new) = next.get(id) {
                 for name in node.as_object().into_iter().flat_map(|node| node.keys()) {
