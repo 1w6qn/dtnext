@@ -20,8 +20,7 @@ fn normal_grades<'a>(detail: &Record<'a>) -> impl Iterator<Item = (i64, Record<'
         (0..list.len()).filter_map(move |i| {
             let row = list.table(i)?;
             (row.i64("ModeDifficulty") == Some(mode_id("NORMAL")))
-                .then(|| row.i64("Grade").map(|grade| (grade, row)))
-                .flatten()
+                .then(|| (row.i64("Grade").unwrap_or(0), row))
         })
     })
 }

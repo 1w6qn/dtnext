@@ -99,16 +99,29 @@ if (-not $install.originalSha256 -or
 }
 if ($EnableSaveImport -and -not $PSBoundParameters.ContainsKey('SeedSave')) { $SeedSave = $null }
 $seedConfig = if ($SeedSave) { 'seed_save = ' + (Toml-String (Resolve-Path -LiteralPath $SeedSave).Path) }
-if (-not $Package) {
+$resourceRoot = Join-Path $repo 'data/resources'
+$useResourceRelease = -not $Package -and (Test-Path -LiteralPath (Join-Path $resourceRoot 'current.json') -PathType Leaf)
+if (-not $Package -and -not $useResourceRelease) {
     $packages = @(Get-ChildItem -LiteralPath (Join-Path $repo 'data/pkg') -Directory |
         Where-Object { Test-Path -LiteralPath (Join-Path $_.FullName 'manifest.json') } |
         Sort-Object LastWriteTime -Descending)
     if ($packages.Count -eq 0) { throw '没有可用内容包，请指定 Package。' }
     $Package = $packages[0].FullName
 }
-$Package = (Resolve-Path -LiteralPath $Package).Path
-if (-not (Test-Path -LiteralPath (Join-Path $Package 'manifest.json') -PathType Leaf)) {
-    throw '所选目录不是内容包。'
+$packageConfig = if ($Package) {
+    $Package = (Resolve-Path -LiteralPath $Package).Path
+    if (-not (Test-Path -LiteralPath (Join-Path $Package 'manifest.json') -PathType Leaf)) {
+        throw '所选目录不是内容包。'
+    }
+    'package = ' + (Toml-String $Package)
+}
+$releaseConfig = if ($useResourceRelease) {
+    @"
+[resource_update]
+root = $(Toml-String $resourceRoot)
+on_start = false
+required = true
+"@
 }
 New-Item -ItemType Directory -Force -Path $WorkDir | Out-Null
 $WorkDir = (Resolve-Path -LiteralPath $WorkDir).Path
@@ -147,7 +160,7 @@ server_uid = "1"
 dev_secret = "1"
 major_version = "446"
 $seedConfig
-package = $(Toml-String $Package)
+$packageConfig
 log_dir = "state/logs"
 config_path = "state/config.redb"
 social_path = "state/social.redb"
@@ -170,6 +183,7 @@ control_db = "state/control.redb"
 health_public = true
 enable_console = true
 max_body_bytes = 65536
+$releaseConfig
 "@
 $state = [ordered]@{
     startedAt = (Get-Date).ToString('o')

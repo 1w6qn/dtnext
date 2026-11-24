@@ -12,6 +12,8 @@ pwsh -NoProfile -File scripts/start-client.ps1 -Mode Private -SeedSave "<player.
 
 `Private` 复用 `start-client-service.ps1`：构建服务与桥、备份配置、启动隔离服务，就绪后启动游戏。游戏端口默认 8443，管理端口默认 8444，监听本机回环；已有合适产物可追加 `-SkipBuild` 复用。
 
+省略 `-Package` 时优先使用 `data/resources/current.json` 指向的已发布内容包及配套配置。没有发布时从 `data/pkg` 选择最近修改的内容包。显式指定 `-Package` 可使用独立内容包。
+
 原私服入口 `pwsh -NoProfile -File scripts/start-client-service.ps1` 仍可用，但它带有本机默认种子路径；换环境时显式传入 `-SeedSave`，不要依赖该路径。
 
 ## 游戏内切换与恢复官服
