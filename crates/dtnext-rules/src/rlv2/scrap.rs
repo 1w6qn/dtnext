@@ -352,6 +352,7 @@ pub(super) fn gain(
                 .ok_or_else(|| RuleError::internal("零件实例编号已耗尽"))?,
         )?;
         crate::ext::ext_set_i64(state, &["rlv2", "run", "scrapDiscovered", next], 1)?;
+        count_exploration_item(state, THEME, 1);
         pushes.push(push("rlv2GotRandScrap", json!({"idList":[next]})));
     }
     if overloaded(current) {
@@ -552,7 +553,7 @@ pub(super) fn sell(
                     &pool,
                     2,
                 ) {
-                    add_inventory_relic(current, &id, now);
+                    gain_exploration_relic(state, current, "rogue_6", &id, now);
                 }
             }
         }
@@ -999,7 +1000,10 @@ pub(super) fn movement_effects(
                         .unwrap_or(0)
                         > 0 =>
                 {
-                    add_property_i64(player, "gold", -1);
+                    if player.pointer("/property/gold").and_then(Value::as_i64).unwrap_or(0) > 0 {
+                        add_property_i64(player, "gold", -1);
+                        run_counter_add(state, &["goldSpent"], 1);
+                    }
                     3
                 }
                 Some("rogue_6_scrap_G_15") if !battling => 2,
@@ -1167,7 +1171,7 @@ pub(super) fn movement_effects(
                                 &format!("passive|{inst}|{feature}|{n}"),
                             ));
                             if let Some(id) = pool.get(rng_below(&mut rng, pool.len())) {
-                                add_inventory_relic(current, id, now);
+                                gain_exploration_relic(state, current, "rogue_6", id, now);
                             }
                         } else {
                             pushes.extend(grant_reward_item(

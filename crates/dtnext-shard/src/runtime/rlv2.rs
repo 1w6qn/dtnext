@@ -121,6 +121,9 @@ pub(super) fn dispatch(
             worker.rlv2_scrap_sacrifice_choice(uid, now, choice.as_deref(), leave)
         }
         Rlv2Command::UnlockBuff { theme, buff } => worker.rlv2_unlock_buff(uid, now, &theme, &buff),
+        Rlv2Command::RefreshMonthMission { theme, index } => worker.rlv2_refresh_month_mission(uid, now, &theme, index),
+        Rlv2Command::ClaimSamples { theme, rewards } => worker.rlv2_claim_samples(uid, now, &theme, &rewards),
+        Rlv2Command::PurchaseLevels { theme, reward, cost } => worker.rlv2_purchase_levels(uid, now, &theme, &reward, cost),
         Rlv2Command::LeaveSpecialZone => worker.rlv2_leave_special_zone(uid, now),
         Rlv2Command::GridZoneMoveTo { route } => {
             worker.rlv2_grid_zone_move_to(uid, now, &route)

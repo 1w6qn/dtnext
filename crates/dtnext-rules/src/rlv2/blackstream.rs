@@ -273,7 +273,7 @@ pub(super) fn finish_hunt(
             .get(&["rlv2", "current"])
             .ok_or_else(|| RuleError::internal("追猎对局缺失"))?;
         if !has_relic(&current, HUNT_MEDAL) {
-            add_inventory_relic(&mut current, HUNT_MEDAL, now);
+            gain_exploration_relic(state, &mut current, "rogue_6", HUNT_MEDAL, now);
             state.set_value(
                 &["rlv2", "current", "inventory", "relic"],
                 current["inventory"]["relic"].take(),
@@ -523,7 +523,7 @@ pub(super) fn enter_floor(
     module["gridZone"]["stepRemain"] = json!(layout.initial_ap.saturating_add(extra_ap).max(1));
     module["gridZone"]["needConfirmStepZero"] = json!(true);
     merge_generated_zones(&mut current["map"], &layout.map);
-    super::portal::initialize_zone_dynamics(state, &detail, current, zone, start, now, recalled)?;
+    super::portal::initialize_zone_dynamics(state, pkg, &detail, current, zone, start, now, recalled)?;
     if floor == 6 {
         if let Some(nodes) = current["map"]["zones"][&key]["nodes"].as_object() {
             let story = nodes
@@ -748,7 +748,7 @@ pub(super) fn clear_weather(
                     &pool,
                     count as usize,
                 ) {
-                    add_inventory_relic(&mut current, &id, now);
+                    gain_exploration_relic(state, &mut current, "rogue_6", &id, now);
                 }
             }
             _ => {}

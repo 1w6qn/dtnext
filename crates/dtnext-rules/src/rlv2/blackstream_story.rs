@@ -146,7 +146,7 @@ pub(super) fn resolve(
             .remove(&slot);
         state.remove_value_with_delta(&["rlv2", "current", "inventory", "relic", &slot])?;
         if !reward.is_empty() {
-            add_inventory_relic(current, reward, now);
+            gain_exploration_relic(state, current, "rogue_6", reward, now);
         }
     }
     let stage = match choice {
@@ -165,18 +165,19 @@ pub(super) fn resolve(
         match choice {
             "choice_ro6_end1_1" => {
                 add_property_i64(player, "gold", -50);
+                run_counter_add(state, &["goldSpent"], 50);
                 if let Some(push) = super::blackstream::mark_fate(state, current)? {
                     out.pushes.push(push);
                     out.map_changed = true;
                 }
             }
             "choice_ro6_end1_2" => {
-                reward_relic(detail, current, player, &mut out.pushes, now, choice, false)
+                reward_relic(state, detail, current, player, &mut out.pushes, now, choice, false)
             }
             "choice_ro6_bomb1_1" => {
                 let id = super::blackstream_effects::SANDBOX_ALPHA;
                 if !super::blackstream::has_relic(current, id) {
-                    add_inventory_relic(current, id, now);
+                    gain_exploration_relic(state, current, "rogue_6", id, now);
                 }
             }
             "choice_ro6_bomb1_2" => {
@@ -189,10 +190,12 @@ pub(super) fn resolve(
             }
             "choice_ro6_wish_3" | "choice_ro6_wish_8" => {
                 add_property_i64(player, "gold", -4);
+                run_counter_add(state, &["goldSpent"], 4);
             }
             choice if choice.starts_with("choice_ro6_wish_") => {
                 let premium = !matches!(choice, "choice_ro6_wish_1" | "choice_ro6_wish_2");
                 reward_relic(
+                    state,
                     detail,
                     current,
                     player,
@@ -217,6 +220,7 @@ pub(super) fn resolve(
 }
 
 fn reward_relic(
+    state: &mut PlayerState,
     detail: &Record<'_>,
     current: &mut Value,
     player: &mut Value,
@@ -245,7 +249,7 @@ fn reward_relic(
         &preferred
     };
     if let Some(id) = pick_n(seed(now, "rogue_6", salt), pool, 1).pop() {
-        add_inventory_relic(current, &id, now);
+        gain_exploration_relic(state, current, "rogue_6", &id, now);
         pushes.push(json!({"path":"rlv2GotRandRelic","payload":{"idList":[id]}}));
     } else {
         add_property_i64(player, "gold", 8);

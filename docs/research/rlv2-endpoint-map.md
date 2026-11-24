@@ -95,12 +95,12 @@
 | /rlv2/giveUpGame | RoguelikeTopicGiveUpGameRequest（空体） | RoguelikeTopicGiveUpGameResponse（delta + result:ok） | 4/4/1 | 已实现（WEAK） | 弃局；对局中应先产生并结算 GAME_SETTLE（本仓缺失） | 是（放弃流程） |
 | /rlv2/gameSettle | 空体 | RoguelikeTopicGameSettleResponse（delta + 顶层 game,outer） | 6/6/1 | 未实现 | 消费 GAME_SETTLE，写 outer/record，清 current | 是（P0-2） |
 | /rlv2/finishGame | 空体（客户端无专类） | delta | 0/0/0 | 未实现 | 结束主题/关闭结局（未观测） | 否 |
-| /rlv2/battlePass/getReward | 空体/通用（类名未取证） | delta + items | 1/1/1 | 未实现 | 结算后领战令奖励 | 否（待验证是否阻断新开） |
-| /rlv2/battlePass/buyReward | {theme,reward,cost}（类名未取证） | delta | 0/0/0 | 未实现 | 购买战令奖励 | 否 |
+| /rlv2/battlePass/getReward | RoguelikeTopicBpGetRewardRequest{theme,rewards} | delta + items | 1/1/1 | 已实现 | 结算后领战令奖励 | 否（待验证是否阻断新开） |
+| /rlv2/battlePass/buyReward | RoguelikeTopicBattlePassPurchaseRequest{theme,reward,cost} | delta + items | 0/0/0 | 已实现 | 购买战令奖励 | 否 |
 | /rlv2/setSeed | {theme,activityId,seed}（类名未取证） | delta | 0/0/0 | 未实现 | 设置对局种子（每日种子/自选种子） | 否 |
 | /rlv2/setPinned | RoguelikePinTopicRequest{id:string\|null} | RoguelikePinTopicResponse（delta） | 0/0/0 | 已实现（WEAK） | 设置/取消全局置顶主题 | 否 |
 | /rlv2/normal/unlockBuff | RoguelikeTopicUnlockBuffRequest{theme,buff} | delta | 0/0/0 | 仅 rogue_6 | 点亮生命游戏节点 | 否 |
-| /rlv2/normal/refreshMission | {theme,index}（类名未取证） | delta | 0/0/0 | 未实现 | 刷新主题任务 | 否 |
+| /rlv2/normal/refreshMission | RoguelikeTopicRefreshMissionRequest{theme,index} | delta | 0/0/0 | 仅 rogue_6 | 刷新主题任务 | 否 |
 | /rlv2/readEndingChange | RoguelikeReadEndingChangeRequest（空体） | RoguelikeReadEndingChangeResponse（delta） | 4/4/0 | 已实现（WEAK） | 清 chgEnding 并回 WAIT_MOVE | 否 |
 
 ### 1.6 主题专属（RL03-RL06，13 条）

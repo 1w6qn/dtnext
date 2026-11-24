@@ -23,7 +23,12 @@ pub(super) fn grant_reward_item(
     let actual = item.get("_actual_id").and_then(Value::as_str);
     let kind = roguelike_item_type(pkg, detail, id).unwrap_or_else(|| "NONE".to_string());
     match kind.as_str() {
-        "GOLD" => add_property_i64(player, "gold", count),
+        "GOLD" => {
+            add_property_i64(player, "gold", count);
+            if theme == "rogue_6" && count < 0 {
+                run_counter_add(state, &["goldSpent"], count.saturating_neg());
+            }
+        }
         "HP" => {
             add_hp(player, "current", count);
             clamp_hp_current(player);
@@ -100,6 +105,10 @@ pub(super) fn grant_reward_item(
                         }
                     }
                 }
+                if theme == "rogue_6" {
+                    let before = property.get("level").and_then(Value::as_i64).unwrap_or(1);
+                    run_counter_add(state, &["levelUps"], (level - before).max(0));
+                }
                 property.insert("level".into(), json!(level));
                 property.insert("exp".into(), json!(exp));
                 player["property"] = Value::Object(property);
@@ -107,12 +116,11 @@ pub(super) fn grant_reward_item(
         }
         "SQUAD_CAPACITY" => add_property_i64(player, "capacity", count),
         "SHIELD" => add_property_i64(player, "shield", count),
-        "RELIC" | "LEGACY" => add_inventory_relic(current, actual.unwrap_or(id), now),
+        "RELIC" | "LEGACY" => gain_exploration_relic(state, current, theme, actual.unwrap_or(id), now),
         "SCRAP" if theme == "rogue_6" => {
             for _ in 0..count.max(0) {
                 pushes.extend(scrap::gain(state, pkg, current, id, now)?);
             }
-            run_counter_add(state, &["items"], count.max(0));
         }
         "MAX_WEIGHT" if theme == "rogue_6" => {
             pushes.extend(scrap::adjust_limit(current, count)?);
@@ -150,7 +158,7 @@ pub(super) fn grant_reward_item(
                     consumable.insert(key_id.clone(), json!(have - key_cnt));
                     inv["consumable"] = Value::Object(consumable);
                     current["inventory"] = inv;
-                    add_inventory_relic(current, relic_id, now);
+                    gain_exploration_relic(state, current, theme, relic_id, now);
                 }
             }
         }
@@ -208,6 +216,15 @@ pub(super) fn grant_reward_item(
                 super::add_shop_fragment(current, theme, id, now);
             }
         }
+        "ACTIVE_TOOL" if theme == "rogue_6" && count > 0 => {
+            add_active_tool(current, id, now);
+            count_exploration_item(state, theme, 1);
+            run_counter_add(state, &["activeTools"], 1);
+        }
+        "EXPLORE_TOOL" if theme == "rogue_6" && count > 0 => {
+            add_explore_tool(current, id, count, now);
+            count_exploration_item(state, theme, count);
+        }
         "KEY_POINT" | "ACTIVE_TOOL" | "CUSTOM_TICKET" | "FRAGMENT" | "TOTEM_EFFECT" | "SCRAP"
         | "COPPER" | "COPPER_BUFF" | "COPPER_DRAW_NUM" | "DIVINATION_KIT" | "EXPLORE_TOOL"
         | "MAX_WEIGHT" => {
@@ -235,10 +252,10 @@ pub(super) fn grant_reward_item(
             }
         }
         "BP_POINT" => {
-            let path = ["rlv2", theme, "bp", "point"];
-            let refs: Vec<&str> = path.to_vec();
-            let cur = state.get(&refs).and_then(|v| v.as_i64()).unwrap_or(0);
-            state.set_value(&refs, json!(cur.saturating_add(count)))?;
+            let path = ["rlv2", "outer", theme, "bp", "point"];
+            let cur = state.get_i64(&path).unwrap_or(0);
+            let cap = sample_cap(pkg, theme, now).unwrap_or(i64::MAX);
+            state.set_i64(&path, cur.saturating_add(count).min(cap).max(cur))?;
         }
         "NONE" | "BAND" | "GROW_POINT" | "RL_BP" | "RL_GP" => {}
         _ => consumable_add(current, id, count),

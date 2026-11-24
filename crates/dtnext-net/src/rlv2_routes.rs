@@ -150,6 +150,18 @@ pub(super) async fn dispatch(
                 buff: req.buff,
             }
         }
+        Handler::Rlv2RefreshMonthMission => {
+            let req = parse!(RoguelikeTopicRefreshMissionRequest);
+            Rlv2Command::RefreshMonthMission { theme: req.theme, index: req.index }
+        }
+        Handler::Rlv2ClaimSamples => {
+            let req = parse!(RoguelikeTopicBpGetRewardRequest);
+            Rlv2Command::ClaimSamples { theme: req.theme, rewards: req.rewards }
+        }
+        Handler::Rlv2PurchaseLevels => {
+            let req = parse!(RoguelikeTopicBattlePassPurchaseRequest);
+            Rlv2Command::PurchaseLevels { theme: req.theme, reward: req.reward, cost: req.cost }
+        }
         Handler::Rlv2SacrificeChoice => {
             let req = parse!(RoguelikeSacrificeRequest);
             Rlv2Command::ScrapSacrificeChoice {

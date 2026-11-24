@@ -273,6 +273,9 @@ async fn handle_inner(
             | Handler::Rlv2ExpeditionChoice
             | Handler::Rlv2ConfirmExpeditionReturn
             | Handler::Rlv2UnlockBuff
+            | Handler::Rlv2RefreshMonthMission
+            | Handler::Rlv2ClaimSamples
+            | Handler::Rlv2PurchaseLevels
             | Handler::Rlv2SacrificeChoice
             | Handler::Rlv2SpecialZoneLeave
             | Handler::Rlv2GridZoneMoveTo

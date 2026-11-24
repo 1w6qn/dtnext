@@ -463,6 +463,7 @@ fn build_zones(
 // selected scene's pending-event removal and PENDING transition.
 pub(in crate::rlv2) fn enter(
     state: &mut PlayerState,
+    pkg: &Package,
     detail: &Record<'_>,
     current: &mut Value,
     player: &mut Value,
@@ -560,7 +561,7 @@ pub(in crate::rlv2) fn enter(
     dynamics::reveal_portal_viewpoints(
         &mut map_zone,
         &module_zone,
-        dynamics::view_radius(state, current),
+        dynamics::view_radius(state, pkg, current),
     );
     let (start_x, start_y) = template_position(template.start);
     let portal = json!({
@@ -578,7 +579,7 @@ pub(in crate::rlv2) fn enter(
     current_candidate["module"]["gridZone"]["needConfirmStepZero"] = json!(true);
     current_candidate["map"]["zones"][&zone_key_str] = map_zone;
     if family == 6 {
-        dynamics::initialize_zone_dynamics(state, detail, &mut current_candidate, zone_key, (start_x, start_y), now, false)?;
+        dynamics::initialize_zone_dynamics(state, pkg, detail, &mut current_candidate, zone_key, (start_x, start_y), now, false)?;
     }
     if let Some(source_node) = current_candidate.pointer_mut(&format!(
         "/module/gridZone/zones/zone_{return_zone}/nodes/{return_node}"
@@ -708,6 +709,7 @@ pub(in crate::rlv2) fn leave(
     for branch in ["gridBandits", "scrapShops", "scrapSoldAtShop", "storeroomShops", "domainCompleted"] {
         crate::ext::ext_remove(state, &["rlv2", "run", branch, &zone_key])?;
     }
+    super::super::run_counter_add(state, &["passedZones"], 1);
     *current = current_candidate;
     *player = player_candidate;
     Ok(true)
@@ -1293,7 +1295,7 @@ fn finish_grid_route(
     let mut weather = crate::rlv2::blackstream::active_weather(&current, zone);
     let last = plan.destination_id();
     let landing = plan.tunnel_exit.as_deref().unwrap_or(last);
-    let radius = dynamics::view_radius(state, &current) + 1;
+    let radius = dynamics::view_radius(state, pkg, &current) + 1;
     if let Some(temporary) = temporary {
         let node = map
             .pointer_mut(&format!("/zones/{map_key}/nodes/{}", plan.origin))
@@ -1310,6 +1312,12 @@ fn finish_grid_route(
                     .expect("validated map node")
                     .remove("stage");
             }
+        }
+    }
+    for id in plan.route.iter().chain(plan.tunnel_exit.iter()) {
+        let kind = if id == last { Some(plan.kind) } else { map["zones"][map_key]["nodes"][id]["type"].as_i64() };
+        if let Some(kind) = kind {
+            super::super::monthly::visit_node(state, pkg, kind);
         }
     }
     let mut changed = BTreeSet::from([last.to_string()]);
@@ -1673,6 +1681,7 @@ pub(crate) fn empty_step(
     }
     current["module"]["gridZone"]["stepRemain"] = json!(remain - 1);
     let mut candidate = state.fork();
+    super::super::run_counter_add(&mut candidate, &["emptySteps"], 1);
     if crate::rlv2::blackstream::after_action(&mut candidate, pkg, now, &mut current, &mut player)?
     {
         candidate.set_value(&["rlv2", "current", "map"], current["map"].take())?;

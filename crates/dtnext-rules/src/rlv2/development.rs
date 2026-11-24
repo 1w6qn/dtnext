@@ -2,20 +2,16 @@
 
 use dtnext_data::{List, Package, Record};
 use dtnext_state::PlayerState;
-use serde_json::{Value, json};
+use serde_json::{json, Value};
 
-use super::{RLV2_TABLE, buff_unlocked, current_theme};
+use super::{buff_unlocked, current_theme, RLV2_TABLE};
 use crate::RuleError;
 
 const THEME: &str = "rogue_6";
 const BUFF_PATH: &[&str] = &["rlv2", "outer", THEME, "buff"];
 
 fn developments(pkg: &Package) -> Option<List<'_>> {
-    pkg.root_record(RLV2_TABLE, "clz_Torappu_RoguelikeTopicTable")?
-        .table("CustomizeData")?
-        .table("Rl06")?
-        .table("CommonDevelopment")?
-        .list("Developments")
+    common(pkg)?.list("Developments")
 }
 
 fn nodes<'a>(list: List<'a>) -> impl Iterator<Item = (&'a str, Record<'a>)> {
@@ -30,28 +26,203 @@ fn growth_cost(id: &str, node: &Record<'_>) -> Option<i64> {
     (id.starts_with("rogue_6_outbuff_") && cost > 0).then_some(cost)
 }
 
-pub(crate) fn remaining_growth_cost(pkg: &Package, unlocked: Option<&Value>) -> i64 {
+fn common(pkg: &Package) -> Option<Record<'_>> {
+    pkg.root_record(RLV2_TABLE, "clz_Torappu_RoguelikeTopicTable")?
+        .table("CustomizeData")?
+        .table("Rl06")?
+        .table("CommonDevelopment")
+}
+
+fn open(pkg: &Package, node: &Record<'_>, now: i64) -> bool {
+    let Some(enroll) = node.str("EnrollId").filter(|id| !id.is_empty()) else {
+        return true;
+    };
+    pkg.record(RLV2_TABLE, "Details", THEME)
+        .and_then(|detail| super::scrap::row(&detail, "Enrolls", enroll))
+        .and_then(|row| row.i64("EnrollTime"))
+        .is_some_and(|start| now >= start)
+}
+
+pub(crate) fn remaining_growth_cost(pkg: &Package, unlocked: Option<&Value>, now: i64) -> i64 {
     developments(pkg)
         .into_iter()
         .flat_map(nodes)
         .filter(|(id, _)| !buff_unlocked(unlocked, id))
+        .filter(|(_, node)| open(pkg, node, now))
         .filter_map(|(id, node)| growth_cost(id, &node))
         .fold(0, i64::saturating_add)
 }
 
-fn front_reached(node: &Record<'_>, unlocked: &Value, root_allowed: bool) -> bool {
-    let Some(front) = node.list("FrontNodeId") else {
+fn front_reached(
+    node: &Record<'_>,
+    unlocked: &Value,
+    root_allowed: bool,
+    require_all: bool,
+) -> bool {
+    let Some(front) = node.list("FrontNodeId").filter(|front| !front.is_empty()) else {
         return root_allowed;
     };
-    (root_allowed && front.is_empty())
-        || (0..front.len()).any(|i| front.str(i).is_some_and(|id| buff_unlocked(Some(unlocked), id)))
+    let reached = |i| {
+        front
+            .str(i)
+            .is_some_and(|id| buff_unlocked(Some(unlocked), id))
+    };
+    if require_all {
+        (0..front.len()).all(reached)
+    } else {
+        (0..front.len()).any(reached)
+    }
+}
+
+pub(super) const SPLIT: &str = "rogue_6_difficulty_1";
+pub(super) const OVIPAROUS: &str = "rogue_6_difficulty_2";
+pub(super) const VIVIPAROUS: &str = "rogue_6_difficulty_3";
+const DIFFICULTY: [&str; 3] = [SPLIT, OVIPAROUS, VIVIPAROUS];
+
+pub(super) fn difficulty_active(
+    pkg: &Package,
+    current: &Value,
+    unlocked: Option<&Value>,
+    id: &str,
+) -> bool {
+    current.pointer("/game/mode").and_then(Value::as_str) == Some("NORMAL")
+        && buff_unlocked(unlocked, id)
+        && common(pkg)
+            .and_then(|def| super::scrap::row(&def, "DevelopmentsDifficultyNodeInfos", id))
+            .and_then(|row| row.i64("EnableGrade"))
+            .zip(current.pointer("/game/modeGrade").and_then(Value::as_i64))
+            .is_some_and(|(min, grade)| grade >= min)
+}
+
+pub(super) fn display_values(pkg: &Package, unlocked: Option<&Value>, key: &str) -> Vec<i64> {
+    developments(pkg)
+        .into_iter()
+        .flat_map(nodes)
+        .filter(|(id, _)| buff_unlocked(unlocked, id))
+        .flat_map(|(_, row)| row.list("BuffDisplayInfo"))
+        .flat_map(|rows| (0..rows.len()).filter_map(move |i| rows.table(i)))
+        .filter(|row| row.str("DisplayType") == Some(key))
+        .filter_map(|row| row.i64("DisplayNum"))
+        .collect()
+}
+
+pub(crate) fn sample_efficiency(pkg: &Package, current: &Value, unlocked: Option<&Value>) -> i64 {
+    100 + display_values(pkg, unlocked, "display_grow_point")
+        .into_iter()
+        .sum::<i64>()
+        + 2 * DIFFICULTY
+            .iter()
+            .filter(|id| difficulty_active(pkg, current, unlocked, id))
+            .count() as i64
+}
+
+pub(super) fn upgrade_band(
+    pkg: &Package,
+    current: &Value,
+    unlocked: Option<&Value>,
+    id: &str,
+) -> Option<&'static str> {
+    let active = |id| buff_unlocked(unlocked, id);
+    match id {
+        "rogue_6_band_1" if difficulty_active(pkg, current, unlocked, SPLIT) => {
+            Some("rogue_6_band_2")
+        }
+        "rogue_6_band_4" if difficulty_active(pkg, current, unlocked, OVIPAROUS) => {
+            Some("rogue_6_band_5")
+        }
+        "rogue_6_band_6" if difficulty_active(pkg, current, unlocked, VIVIPAROUS) => {
+            Some("rogue_6_band_7")
+        }
+        "rogue_6_band_15" if active("rogue_6_outbuff_55") => Some("rogue_6_band_25"),
+        "rogue_6_band_15" if active("rogue_6_outbuff_43") => Some("rogue_6_band_16"),
+        "rogue_6_band_17" if active("rogue_6_outbuff_57") => Some("rogue_6_band_26"),
+        "rogue_6_band_17" if active("rogue_6_outbuff_45") => Some("rogue_6_band_18"),
+        "rogue_6_band_19" if active("rogue_6_outbuff_56") => Some("rogue_6_band_27"),
+        "rogue_6_band_19" if active("rogue_6_outbuff_44") => Some("rogue_6_band_20"),
+        _ => None,
+    }
+}
+
+fn variant_gate(id: &str) -> Option<&'static str> {
+    match id {
+        "rogue_6_band_2" => Some(SPLIT),
+        "rogue_6_band_5" => Some(OVIPAROUS),
+        "rogue_6_band_7" => Some(VIVIPAROUS),
+        "rogue_6_band_16" => Some("rogue_6_outbuff_43"),
+        "rogue_6_band_18" => Some("rogue_6_outbuff_45"),
+        "rogue_6_band_20" => Some("rogue_6_outbuff_44"),
+        "rogue_6_band_25" => Some("rogue_6_outbuff_55"),
+        "rogue_6_band_26" => Some("rogue_6_outbuff_57"),
+        "rogue_6_band_27" => Some("rogue_6_outbuff_56"),
+        _ => None,
+    }
+}
+
+pub(super) fn band_gate(id: &str) -> Option<&'static str> {
+    match id {
+        "rogue_6_band_15" => Some("rogue_6_outbuff_15"),
+        "rogue_6_band_17" => Some("rogue_6_outbuff_17"),
+        "rogue_6_band_19" => Some("rogue_6_outbuff_16"),
+        _ => None,
+    }
+}
+
+pub(super) fn run_unlocked(state: &mut PlayerState) -> Option<Value> {
+    crate::ext::ext_get(state, &["rlv2", "run", "lifeGame"])
+        .or_else(|| state.get(&["rlv2", "outer", THEME, "buff", "unlocked"]))
+}
+
+pub(super) fn apply_initial(pkg: &Package, unlocked: Option<&Value>, player: &mut Value) {
+    for (display, prop) in [
+        ("display_gold", "gold"),
+        ("display_pro", "shield"),
+        ("display_squad_capacity", "capacity"),
+    ] {
+        super::add_property_i64(
+            player,
+            prop,
+            display_values(pkg, unlocked, display).into_iter().sum(),
+        );
+    }
+}
+
+pub(super) fn battle_runes(state: &mut PlayerState, pkg: &Package) -> Vec<Value> {
+    let unlocked = run_unlocked(state);
+    let vals = |key| {
+        display_values(pkg, unlocked.as_ref(), key)
+            .into_iter()
+            .sum::<i64>()
+    };
+    let chars = [
+        ("atk", vals("display_bat_attack")),
+        ("def", vals("display_bat_def")),
+        ("max_hp", vals("display_bat_max_hp")),
+    ];
+    let mut out = Vec::new();
+    if chars.iter().any(|(_, num)| *num > 0) {
+        let blackboard: Vec<_> = chars
+            .into_iter()
+            .filter(|(_, num)| *num > 0)
+            .map(|(key, num)| json!({"key":key,"value":num as f64/100.0,"valueStr":null}))
+            .collect();
+        out.push(json!({"key":"char_attribute_mul","blackboard":blackboard}));
+    }
+    let limit = vals("display_bat_char_limit");
+    if limit > 0 {
+        out.push(json!({"key":"level_char_limit_add","blackboard":[{"key":"value","value":limit,"valueStr":null}]}));
+    }
+    out
 }
 
 fn unlock_difficulty_links(list: List<'_>, unlocked: &mut Value) {
     // PRTS r450683：溯游节点接通不花算子；EnableGrade 只限制探索中的效果。
     while let Some(id) = nodes(list)
-        .filter(|(id, node)| id.starts_with("rogue_6_difficulty_") && node.i64("NodeType") == Some(3))
-        .find(|(id, node)| !buff_unlocked(Some(unlocked), id) && front_reached(node, unlocked, false))
+        .filter(|(id, node)| {
+            id.starts_with("rogue_6_difficulty_") && node.i64("NodeType") == Some(3)
+        })
+        .find(|(id, node)| {
+            !buff_unlocked(Some(unlocked), id) && front_reached(node, unlocked, false, false)
+        })
         .map(|(id, _)| id)
     {
         unlocked[id] = json!(1);
@@ -63,6 +234,7 @@ pub fn unlock_buff(
     pkg: &Package,
     theme: &str,
     buff_id: &str,
+    now: i64,
 ) -> Result<bool, RuleError> {
     if theme != THEME || current_theme(state).is_some() {
         return Ok(false);
@@ -73,7 +245,7 @@ pub fn unlock_buff(
     let Some((id, node)) = nodes(list).find(|(id, _)| *id == buff_id) else {
         return Ok(false);
     };
-    let Some(cost) = growth_cost(id, &node) else {
+    let Some(cost) = growth_cost(id, &node).filter(|_| open(pkg, &node, now)) else {
         return Ok(false);
     };
     let Some(mut buff) = state.get(BUFF_PATH).filter(Value::is_object) else {
@@ -89,7 +261,12 @@ pub fn unlock_buff(
         return Ok(false);
     }
     unlock_difficulty_links(list, &mut unlocked);
-    if !front_reached(&node, &unlocked, true) {
+    let require_all = pkg
+        .record(RLV2_TABLE, super::RLV2_DETAILS, theme)
+        .and_then(|detail| detail.table("DetailConst"))
+        .and_then(|constants| constants.bool("NeedAllFrontNode"))
+        .unwrap_or(false);
+    if !front_reached(&node, &unlocked, true, require_all) {
         return Ok(false);
     }
     let total_cost = buff
@@ -102,7 +279,35 @@ pub fn unlock_buff(
     unlock_difficulty_links(list, &mut unlocked);
     buff["pointOwned"] = json!(owned - cost);
     buff["pointCost"] = json!(total_cost);
-    buff["unlocked"] = unlocked;
+    buff["unlocked"] = unlocked.clone();
     state.set_value(BUFF_PATH, buff)?;
+    for band in [
+        "rogue_6_band_2",
+        "rogue_6_band_5",
+        "rogue_6_band_7",
+        "rogue_6_band_15",
+        "rogue_6_band_16",
+        "rogue_6_band_17",
+        "rogue_6_band_18",
+        "rogue_6_band_19",
+        "rogue_6_band_20",
+        "rogue_6_band_25",
+        "rogue_6_band_26",
+        "rogue_6_band_27",
+    ] {
+        if band_gate(band)
+            .or_else(|| variant_gate(band))
+            .is_some_and(|gate| buff_unlocked(Some(&unlocked), gate))
+            && state
+                .get_i64(&["rlv2", "outer", THEME, "collect", "band", band, "state"])
+                .unwrap_or(0)
+                == 0
+        {
+            state.set_value(
+                &["rlv2", "outer", THEME, "collect", "band", band],
+                json!({"state":1,"progress":null}),
+            )?;
+        }
+    }
     Ok(true)
 }

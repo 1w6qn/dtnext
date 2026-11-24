@@ -1755,6 +1755,27 @@
    "refs": 0
   },
   {
+   "code": "REFRESH_MISSION",
+   "path": "/rlv2/normal/refreshMission",
+   "raw_path": "/rlv2/normal/refreshMission",
+   "kind": "exact",
+   "refs": 0
+  },
+  {
+   "code": "BATTLEPASS_GET_REWARD",
+   "path": "/rlv2/battlePass/getReward",
+   "raw_path": "/rlv2/battlePass/getReward",
+   "match": "exact",
+   "refs": 0
+  },
+  {
+   "code": "BATTLEPASS_PURCHASE",
+   "path": "/rlv2/battlePass/buyReward",
+   "raw_path": "/rlv2/battlePass/buyReward",
+   "match": "exact",
+   "refs": 0
+  },
+  {
    "code": "UNLOCK_BUFF",
    "path": "/rlv2/normal/unlockBuff",
    "raw_path": "/rlv2/normal/unlockBuff",

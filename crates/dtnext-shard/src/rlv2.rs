@@ -4,6 +4,7 @@ use super::*;
 use crate::persist::{
     OP_RLV2_SCRAP_CHANGE_VEHICLE, OP_RLV2_SCRAP_DISCARD, OP_RLV2_SCRAP_IDENTIFY,
     OP_RLV2_SCRAP_SACRIFICE_CHOICE,
+    OP_RLV2_CLAIM_SAMPLES, OP_RLV2_PURCHASE_LEVELS, OP_RLV2_REFRESH_MONTH_MISSION, OP_RLV2_UNLOCK_BUFF,
 };
 
 impl ShardWorker {
@@ -312,7 +313,9 @@ impl ShardWorker {
             "leakedEnemies": report.leaked_enemies,
             "interrupt": report.interrupt,
             "giveUp": report.give_up,
-            "deployed": report.deployed,
+            "deployments": report.deployments,
+            "skillTriggers": report.skill_triggers,
+            "enemyKills": report.enemy_kills,
         }))
         .unwrap_or_default();
         self.log_record(now, uid, OP_RLV2_BATTLE_FINISH, &payload);
@@ -757,52 +760,35 @@ impl ShardWorker {
         })
     }
 
-    /// 阶段 2：/rlv2/gameSettle（消费 pending 里的 GAME_SETTLE；响应 game/outer/playerDataDelta）。
+    /// /rlv2/gameSettle：结算、领取委托报酬与清理当前局同一提交。
     pub(super) fn rlv2_game_settle(&mut self, uid: &str, now: i64) -> ShardResult {
-        let package = self
-            .resources
-            .package
-            .clone()
-            .ok_or_else(|| ShardError::internal("内容包未加载，无法处理集成战略请求"))?;
-        let (outcome, outer_before) = {
-            let player = self.player_mut(uid).map_err(anyhow_to_shard)?;
-            let theme = player
-                .player
-                .get(&["rlv2", "current", "game", "theme"])
-                .and_then(|value| value.as_str().map(str::to_string));
-            let outer_before = theme
-                .as_ref()
-                .and_then(|theme| player.player.get(&["rlv2", "outer", theme.as_str()]))
-                .unwrap_or_else(|| serde_json::json!({}));
-            let outcome = dtnext_rules::rlv2_settle::game_settle(&mut player.player, &package, now)
-                .map_err(ShardError::from)?;
-            (outcome, outer_before)
-        };
-        let outer = dtnext_rules::rlv2_settle::build_settle_outer(&outer_before, &outcome.outer);
-        self.log_record(now, uid, OP_RLV2_GAME_SETTLE, &[]);
-        tracing::info!(theme = %outcome.theme, "rlv2 gameSettle");
-        let game_bytes = serde_json::to_vec(&outcome.game).unwrap_or_default();
-        let outer_bytes = serde_json::to_vec(&outer).unwrap_or_default();
-        // 官方结算 delta 恒带 current 全量（八节 null）与 outer.<theme> 五节全量。
-        let forced: [&[&str]; 2] = [
-            &["rlv2", "current"],
-            &["rlv2", "outer", outcome.theme.as_str()],
-        ];
-        let player = self
-            .players
-            .get_mut(uid)
-            .expect("player entry was just ensured");
-        let part = player.take_delta_part_with_forced(&forced);
-        Ok(ShardReply {
-            bytes: Bytes::from(response::rlv2_game_settle_body(
-                &game_bytes,
-                &outer_bytes,
-                part.as_bytes(),
-            )),
-            gzip: false,
-        })
+        self.commit_rlv2_progression_request(
+            uid, now, OP_RLV2_GAME_SETTLE, serde_json::json!({}),
+            |staged, package| {
+                let theme = staged.player.get(&["rlv2", "current", "game", "theme"])
+                    .and_then(|value| value.as_str().map(str::to_string));
+                let outer_before = theme.as_deref()
+                    .and_then(|theme| staged.player.get(&["rlv2", "outer", theme]))
+                    .unwrap_or_else(|| serde_json::json!({}));
+                let outcome = dtnext_rules::rlv2_settle::game_settle(&mut staged.player, package, now)
+                    .map_err(ShardError::from)?;
+                let outer = dtnext_rules::rlv2_settle::build_settle_outer(
+                    &outer_before, &outcome.outer, outcome.mission_samples,
+                );
+                let game_bytes = serde_json::to_vec(&outcome.game).unwrap_or_default();
+                let outer_bytes = serde_json::to_vec(&outer).unwrap_or_default();
+                let forced: [&[&str]; 2] = [
+                    &["rlv2", "current"],
+                    &["rlv2", "outer", outcome.theme.as_str()],
+                ];
+                let part = staged.take_delta_part_with_forced(&forced);
+                Ok((true, ShardReply {
+                    bytes: Bytes::from(response::rlv2_game_settle_body(&game_bytes, &outer_bytes, part.as_bytes())),
+                    gzip: false,
+                }))
+            },
+        )
     }
-
     /// 商店统一动作：2.7.71 shopAction 与 2.7.91 buyGoods/leaveShop 共用。
     pub(super) fn rlv2_shop_action(
         &mut self,
@@ -1217,12 +1203,13 @@ impl ShardWorker {
         theme: &str,
         buff: &str,
     ) -> ShardResult {
-        self.commit_rlv2_development_request(
+        self.commit_rlv2_progression_request(
             uid,
             now,
+            OP_RLV2_UNLOCK_BUFF,
             serde_json::json!({ "theme": theme, "buff": buff }),
             |player, package| {
-                let changed = dtnext_rules::rlv2::unlock_buff(&mut player.player, package, theme, buff)
+                let changed = dtnext_rules::rlv2::unlock_buff(&mut player.player, package, theme, buff, now)
                     .map_err(ShardError::from)?;
                 let part = player.take_delta_part();
                 Ok((
@@ -1234,6 +1221,57 @@ impl ShardWorker {
                 ))
             },
         )
+    }
+
+    pub(super) fn rlv2_refresh_month_mission(
+        &mut self, uid: &str, now: i64, theme: &str, index: i64,
+    ) -> ShardResult {
+        self.commit_rlv2_progression_request(
+            uid, now, OP_RLV2_REFRESH_MONTH_MISSION, serde_json::json!({"theme":theme,"index":index}),
+            |staged, package| {
+                let changed = dtnext_rules::rlv2::refresh_month_mission(&mut staged.player, package, now, theme, index)
+                    .map_err(ShardError::from)?;
+                let part = staged.take_delta_part();
+                Ok((changed, ShardReply {
+                    bytes: Bytes::from(response::rlv2_refresh_month_mission_body(part.as_bytes())),
+                    gzip: false,
+                }))
+            },
+        )
+    }
+
+    pub(super) fn rlv2_claim_samples(
+        &mut self, uid: &str, now: i64, theme: &str, rewards: &[String],
+    ) -> ShardResult {
+        self.commit_rlv2_progression_request(uid, now, OP_RLV2_CLAIM_SAMPLES,
+            serde_json::json!({"theme":theme,"rewards":rewards}), |player, pkg| {
+                let version = player.player.version();
+                let items = dtnext_rules::rlv2::claim_samples(&mut player.player, pkg, now, theme, rewards)
+                    .map_err(ShardError::from)?;
+                let changed = version != player.player.version();
+                let part = player.take_delta_part();
+                Ok((changed, ShardReply {
+                    bytes: Bytes::from(response::rlv2_claim_samples_body(&rlv2_push_bytes(&items), part.as_bytes())),
+                    gzip: false,
+                }))
+            })
+    }
+
+    pub(super) fn rlv2_purchase_levels(
+        &mut self, uid: &str, now: i64, theme: &str, reward: &str, cost: i64,
+    ) -> ShardResult {
+        self.commit_rlv2_progression_request(uid, now, OP_RLV2_PURCHASE_LEVELS,
+            serde_json::json!({"theme":theme,"reward":reward,"cost":cost}), |player, pkg| {
+                let version = player.player.version();
+                let items = dtnext_rules::rlv2::purchase_levels(&mut player.player, pkg, now, theme, reward, cost)
+                    .map_err(ShardError::from)?;
+                let changed = version != player.player.version();
+                let part = player.take_delta_part();
+                Ok((changed, ShardReply {
+                    bytes: Bytes::from(response::rlv2_purchase_levels_body(&rlv2_push_bytes(&items), part.as_bytes())),
+                    gzip: false,
+                }))
+            })
     }
 
     pub(super) fn rlv2_scrap_identify(&mut self, uid: &str, now: i64, count: i64) -> ShardResult {

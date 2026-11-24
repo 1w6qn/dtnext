@@ -3,6 +3,84 @@
   "note": "启发式（路径分词 vs 类名）匹配不到的路径，由人工核对反编译客户端后补上。每条必须带 evidence。",
   "overrides": [
     {
+      "path": "/rlv2/normal/refreshMission",
+      "request": "RoguelikeTopicRefreshMissionRequest",
+      "response": "RoguelikeTopicRefreshMissionResponse",
+      "request_fields": [
+        {
+          "name": "theme",
+          "ty": "string"
+        },
+        {
+          "name": "index",
+          "ty": "int"
+        }
+      ],
+      "response_fields": [
+        {
+          "name": "playerDataDelta",
+          "ty": "PlayerDataDelta"
+        }
+      ],
+      "evidence": "2.7.71 Torappu.UI.RoguelikeTopic 的 RoguelikeTopicService.REFRESH_MISSION 及同名 DTO。"
+    },
+    {
+      "path": "/rlv2/battlePass/getReward",
+      "request": "RoguelikeTopicBpGetRewardRequest",
+      "response": "RoguelikeTopicBpGetRewardResponse",
+      "evidence": "2.7.71 Torappu.UI.RoguelikeTopic 同名 DTO；官服抓包 rlv2_battlePass_getReward_request267/response266，包含 theme、rewards；响应继承 PlayerDeltaResponse 并返回 items。",
+      "request_fields": [
+        {
+          "name": "theme",
+          "ty": "string"
+        },
+        {
+          "name": "rewards",
+          "ty": "List<string>"
+        }
+      ],
+      "response_fields": [
+        {
+          "name": "playerDataDelta",
+          "ty": "PlayerDataDelta"
+        },
+        {
+          "name": "items",
+          "ty": "List<ItemGet>"
+        }
+      ]
+    },
+    {
+      "path": "/rlv2/battlePass/buyReward",
+      "request": "RoguelikeTopicBattlePassPurchaseRequest",
+      "response": "RoguelikeTopicBattlePassPurchaseResponse",
+      "evidence": "2.7.71 Torappu.UI.RoguelikeTopic 同名 DTO；请求 theme/reward/cost，响应继承 PlayerDeltaResponse 并返回 items。",
+      "request_fields": [
+        {
+          "name": "theme",
+          "ty": "string"
+        },
+        {
+          "name": "reward",
+          "ty": "string"
+        },
+        {
+          "name": "cost",
+          "ty": "int"
+        }
+      ],
+      "response_fields": [
+        {
+          "name": "playerDataDelta",
+          "ty": "PlayerDataDelta"
+        },
+        {
+          "name": "items",
+          "ty": "List<ItemGet>"
+        }
+      ]
+    },
+    {
       "path": "/user/auth",
       "request": "AuthRequest",
       "response": "AuthResponse",

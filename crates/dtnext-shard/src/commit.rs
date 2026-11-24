@@ -255,10 +255,11 @@ impl ShardWorker {
         )
     }
 
-    pub(super) fn commit_rlv2_development_request(
+    pub(super) fn commit_rlv2_progression_request(
         &mut self,
         uid: &str,
         now: i64,
+        op: u16,
         payload: serde_json::Value,
         action: impl FnOnce(&mut PlayerWorker, &Package) -> Result<(bool, ShardReply), ShardError>,
     ) -> ShardResult {
@@ -274,7 +275,7 @@ impl ShardWorker {
                     worker.append_optional_checked_json(
                         uid,
                         now,
-                        persist::OP_RLV2_UNLOCK_BUFF,
+                        op,
                         &payload,
                     )?;
                 }

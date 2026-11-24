@@ -54,9 +54,28 @@ pub fn create_game(
             args.mode, args.mode_grade
         )));
     };
+    let practitioner = if theme == "rogue_6" && mode == "MONTH_TEAM" {
+        let id = args.predefined_id.as_deref().unwrap_or("");
+        let played = crate::ext::ext_get_i64(state, &["rlv2", "progress", theme, "playedNormal"]) == Some(1)
+            || state.get_i64(&["rlv2", "outer", theme, "buff", "score"]).unwrap_or(0) > 0;
+        if !played {
+            return Err(RuleError::bad_request("请先完成一次常规行动"));
+        }
+        let char_id = super::monthly::practitioner(pkg, &detail, id, now)
+            .ok_or_else(|| RuleError::bad_request("该实践者列表未开放"))?;
+        let mut character = super::mercenary::character(pkg, char_id, 1)
+            .ok_or_else(|| RuleError::internal("实践者养成数据缺失"))?;
+        character["type"] = json!("MONTHLY");
+        Some(character)
+    } else {
+        None
+    };
     // property.level/exp 官方 create 不重置（跨局沿用），覆盖前先取旧值。
     let previous = state.get(&["rlv2", "current", "player", "property"]);
     ensure_outer_theme(state, pkg, theme, &detail, &init)?;
+    if theme == "rogue_6" && mode == "NORMAL" {
+        super::monthly::initialise_missions(state, pkg, now)?;
+    }
 
     // 官方 createGame 会把 outer.record.last 刷成本次开局时间（抓包 outer 的 record 就是
     // 唯一的「必带」节之一）。
@@ -112,7 +131,7 @@ pub fn create_game(
         json!({
             "initRelic": {
                 "step": [step, total_step],
-                "items": init_relic_items(state, theme, &detail, &init),
+                "items": init_relic_items(state, pkg, theme, mode, args.mode_grade, &detail, &init),
             }
         }),
     ));
@@ -178,7 +197,7 @@ pub fn create_game(
         ));
     }
 
-    let player = json!({
+    let mut player = json!({
         "state": "INIT",
         "property": init_property(&init, previous.as_ref()),
         "cursor": { "zone": 0, "position": null },
@@ -219,6 +238,9 @@ pub fn create_game(
 
     // 外 buff 解锁表（P5：初始掷骰次数叠加 display_dice_point）。
     let unlocked = state.get(&["rlv2", "outer", theme, "buff", "unlocked"]);
+    if theme == "rogue_6" {
+        super::development::apply_initial(pkg, unlocked.as_ref(), &mut player);
+    }
     let mut current = json!({
         "player": player,
         "map": { "zones": {} },
@@ -252,8 +274,12 @@ pub fn create_game(
     // 新局重新生成迷雾真相，清掉上一局残留（dnExt 不随 current 覆盖）。
     clear_rlv2_truth(state)?;
     // 上一局的计数与地图配置一起随新局清理。
+    if let Some(character) = practitioner {
+        current["troop"]["chars"]["1"] = character;
+    }
     crate::ext::ext_remove(state, &["rlv2", "run"])?;
     if theme == "rogue_6" {
+        crate::ext::ext_set(state, &["rlv2", "run", "lifeGame"], unlocked.unwrap_or_else(|| json!({})))?;
         scrap::initialise(
             state,
             pkg,
@@ -392,7 +418,12 @@ pub fn choose_initial_relic(
                     let (Some(id), Some(amount)) = (buff.text("id"), buff.num("count")) else {
                         continue;
                     };
-                    if id.ends_with("_vision") {
+                    if theme == "rogue_6" && pkg.record(RLV2_TABLE, RLV2_DETAILS, &theme)
+                        .is_some_and(|detail| roguelike_item_type(pkg, &detail, &id).as_deref() == Some("RELIC")) {
+                        let mut current = json!({"inventory":inventory});
+                        add_inventory_relic(&mut current, &id, now);
+                        inventory = current["inventory"].take();
+                    } else if id.ends_with("_vision") {
                         // 抗干扰指数（分队开局 vision=3，官方 1045/1651 抓包）。
                         let max = vision_max(pkg, &theme);
                         let value = vision_value(&module) + amount as i64;
@@ -400,6 +431,10 @@ pub fn choose_initial_relic(
                     } else {
                         apply_resource_gain(&mut property, &id, amount as i64);
                     }
+                }
+                "item_cover_set" if theme == "rogue_6" && buff.text("id").as_deref() == Some("rogue_6_hp") => {
+                    let hp = buff.num("count").unwrap_or(1.0) as i64;
+                    property["hp"] = json!({"current":hp,"max":hp});
                 }
                 _ => {}
             }

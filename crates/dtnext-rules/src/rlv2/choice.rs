@@ -9,6 +9,7 @@ const CHOICE_TELEPORT: i64 = 7;
 const CHOICE_EXPEDITION: i64 = 8;
 const CHOICE_WISH: i64 = 9;
 const CHOICE_WISH_ALL: i64 = 12;
+const CHOICE_USE_STASHED_TICKET: i64 = 14;
 const CHOICE_EXPEDITION_ALL: i64 = 15;
 const CHOICE_EXPEDITION_RETURN_ALL: i64 = 16;
 const CHOICE_JUMP_PROB: i64 = 22;
@@ -288,6 +289,7 @@ fn numeric_loss(description: &str) -> Option<i64> {
 }
 
 fn apply_choice_cost(
+    state: &mut PlayerState,
     pkg: &Package,
     theme: &str,
     current: &mut Value,
@@ -362,7 +364,9 @@ fn apply_choice_cost(
         } else {
             amount
         };
-        return debit_property(player, "gold", cost);
+        debit_property(player, "gold", cost)?;
+        if theme == "rogue_6" { run_counter_add(state, &["goldSpent"], cost); }
+        return Ok(());
     }
     if choice.description.contains("目标生命上限") {
         return debit_hp_max(player, amount.max(1));
@@ -950,6 +954,13 @@ pub(super) fn advance_after_node_leave(
     let map_seed = seed(now, theme, &format!("zone|{next_zone}|{seed_event_index}"));
     if theme == "rogue_6" {
         let remain = current.pointer("/module/gridZone/stepRemain").and_then(Value::as_i64).unwrap_or(0).max(0);
+        let unlocked = super::development::run_unlocked(state);
+        if !chased && matches!(node["type"].as_i64(), Some(8_388_608 | 16_777_216))
+            && super::development::difficulty_active(pkg, current, unlocked.as_ref(), super::development::VIVIPAROUS)
+        {
+            add_hp(player, "max", 2);
+            add_hp(player, "current", 2);
+        }
         let extra = if chased {
             -1
         } else if node.get("type").and_then(Value::as_i64) == Some(16_777_216) {
@@ -964,6 +975,7 @@ pub(super) fn advance_after_node_leave(
             super::blackstream_expedition::on_new_floor(state, pkg, current, player, now)?;
         }
         player["cursor"] = super::blackstream::enter_floor(state, pkg, current, next_zone, now, map_seed, extra, recalled, chased)?;
+        run_counter_add(state, &["passedZones"], 1);
         player["state"] = json!("WAIT_MOVE");
         return Ok(LeaveAdvance {map_changed:true,..unchanged});
     }
@@ -1109,6 +1121,15 @@ fn select_choice_inner(
     }) else {
         return Err(RuleError::bad_request("当前没有待处理的场景选项"));
     };
+    if theme == "rogue_6" && pending[..pos].iter().any(|event| {
+        event["type"].as_str() == Some("USE_STASHED_TICKET")
+            || (event["type"].as_str() == Some("RECRUIT")
+                && event.pointer("/content/recruit/ticket").and_then(Value::as_str).is_some_and(|id| {
+                    current["inventory"]["recruit"][id]["from"].as_str() == Some("stash")
+                }))
+    }) {
+        return Err(RuleError::bad_request("请先处理留存券招募"));
+    }
     let event = pending[pos].clone();
     let event_type = event
         .get("type")
@@ -1262,7 +1283,7 @@ fn select_choice_inner(
             if grid_payment {
                 scrap::consume_by_kind(pkg, &mut current, scrap::Kind::Move, 1, now, None)?;
             } else if !grid_entry {
-                apply_choice_cost(pkg, &theme, &mut current, &mut player, &data, now)?;
+                apply_choice_cost(state, pkg, &theme, &mut current, &mut player, &data, now)?;
             }
         }
         let previewed_rewards = !additional_rewards.is_empty();
@@ -1398,6 +1419,28 @@ fn select_choice_inner(
     let mut events: Vec<Value> = Vec::new();
     let choice_dice_group = group_for_choice(pkg, &theme, choice);
     match data.ty {
+        CHOICE_USE_STASHED_TICKET if theme == "rogue_6" => {
+            if choice == "choice_ro6_rest_7" {
+                let unlocked = super::development::run_unlocked(state);
+                if !buff_unlocked(unlocked.as_ref(), "rogue_6_outbuff_59") {
+                    return Err(RuleError::bad_request("尚未解锁安全角落的留存券招募"));
+                }
+            }
+            let count = current.pointer("/inventory/stashRecruit")
+                .and_then(Value::as_array).map_or(0, Vec::len);
+            if count == 0 {
+                return Err(RuleError::bad_request("没有可用的留存招募券"));
+            }
+            let seq = next_event_index(state)?;
+            events.push(json!({
+                "index": format!("e_{seq}"),
+                "type": "USE_STASHED_TICKET",
+                "content": {"useStashedTicket": {"count": count, "recruitCostAdd": 0}},
+            }));
+            events.push(chain_scene_event(&detail, &current, &player, choice, &data.next_scene, seq + 1));
+            set_event_seq(state, seq + 2)?;
+            next_state = "PENDING";
+        }
         6 if theme == "rogue_6" && data.func_icon == "sacrifice_scrap" => {
             let seq = next_event_index(state)?;
             let unlocked = state.get(&["rlv2", "outer", &theme, "buff", "unlocked"]);
@@ -1424,6 +1467,7 @@ fn select_choice_inner(
             let zone_key = crate::ext::ext_get_i64(state, &seq).unwrap_or(3000);
             super::portal::enter_grid(
                 state,
+                pkg,
                 &detail,
                 &mut current,
                 &mut player,

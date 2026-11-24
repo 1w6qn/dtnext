@@ -97,7 +97,7 @@ pub(super) fn on_new_floor(
     player["property"]["population"]["max"] = json!(hope.saturating_add(2));
     let relic = "rogue_6_relic_final_3";
     if !super::blackstream::has_relic(current, relic) {
-        add_inventory_relic(current, relic, now);
+        gain_exploration_relic(state, current, "rogue_6", relic, now);
         rewards.push(json!({"id":relic,"count":1,"instId":""}));
     }
     let unlocked = state.get(&["rlv2", "outer", THEME, "buff", "unlocked"]);

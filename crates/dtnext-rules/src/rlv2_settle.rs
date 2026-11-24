@@ -25,7 +25,7 @@
 //!   battle/scenes/shop/initial 细项留空，完整 run-log detailStr 另开切片；
 //! - game.challenge 只按 mode==CHALLENGE 生成空 items + mission{before=brief.innerMission,...}，
 //!   706 单样本；
-//! - record 不改写（官方还写 modeCnt/endingCnt/stageCnt/bandCnt/collect/history，阶段 D）。
+//! - 黑流树海另结算生命游戏、源流样本、本月委托与实践者报酬。
 //!
 //! 行尾沿用仓库约定 CRLF；本文件不引入新依赖。
 
@@ -41,9 +41,6 @@ use crate::rlv2::common::{default_ending, mode_id};
 const RLV2_TABLE: &str = "roguelike_topic_table";
 const RLV2_DETAILS: &str = "Details";
 const RLV2_MODULES: &str = "Modules";
-
-/// 结算响应的 outer 主题固定五节（官方 playerDataDelta 即使值没变也强制下发）。
-const OUTER_SECTIONS: [&str; 5] = ["bank", "buff", "bp", "collect", "record"];
 
 /// 通过层数档位分（下标 = 通过层数，>7 按 7 截取）。rogue_6 第 1 档为 40（参考实现实测）。
 const ZONE_SCORES: [i64; 8] = [0, 30, 80, 150, 270, 400, 550, 650];
@@ -68,7 +65,7 @@ pub struct GameSettleOutcome {
     pub theme: String,
     pub game: Value,
     pub outer: Value,
-    pub delta_sections: Vec<String>,
+    pub mission_samples: i64,
 }
 
 /// 消费 current.player.pending 里的 GAME_SETTLE，返回结算响应三段，并清空 current。
@@ -83,7 +80,16 @@ pub struct GameSettleOutcome {
 pub fn game_settle(
     state: &mut PlayerState,
     pkg: &Package,
-    _now: i64,
+    now: i64,
+) -> Result<GameSettleOutcome, RuleError> {
+    let mut candidate = state.fork();
+    let outcome = game_settle_inner(&mut candidate, pkg, now)?;
+    *state = candidate;
+    Ok(outcome)
+}
+
+fn game_settle_inner(
+    state: &mut PlayerState, pkg: &Package, now: i64,
 ) -> Result<GameSettleOutcome, RuleError> {
     let current = state.get(&["rlv2", "current"]).ok_or_else(no_run)?;
     if current.is_null() {
@@ -136,7 +142,8 @@ pub fn game_settle(
         .get(&["rlv2", "outer", &theme])
         .unwrap_or_else(|| Value::Object(Map::new()));
     let mut outer = ensure_outer_sections(outer_before);
-    if theme == "rogue_6" {
+    if theme == "rogue_6" && mode == "NORMAL" {
+        crate::ext::ext_set_i64(state, &["rlv2", "progress", "rogue_6", "playedNormal"], 1)?;
         let legacy = current
             .pointer("/inventory/relic")
             .and_then(Value::as_object)
@@ -181,20 +188,27 @@ pub fn game_settle(
         .and_then(|bp| bp.get("cnt"))
         .and_then(Value::as_i64)
         .unwrap_or(0);
-    let bp_cap = milestone_cap(pkg, &theme);
+    let bp_cap = crate::rlv2::sample_cap(pkg, &theme, now);
     let bp_to = match bp_cap {
-        Some(cap) => bp_from.saturating_add(bp_gain).min(cap),
+        Some(cap) => bp_from.saturating_add(bp_gain).min(cap).max(bp_from),
         None => bp_from.saturating_add(bp_gain),
     };
     if let Some(bp) = score.get_mut("bp").and_then(Value::as_object_mut) {
         bp.insert("to".into(), json!(bp_to));
+        if theme == "rogue_6" {
+            bp.insert("cnt".into(), json!(bp_to - bp_from));
+        }
     }
-    let buff_score_after =
-        (buff_score_before.saturating_add(score_i64)).min(buff_score_cap(&theme));
+    let buff_score_after = if theme == "rogue_6" {
+        buff_score_before.saturating_add(if mode == "NORMAL" { score_i64 } else { 0 })
+    } else {
+        buff_score_before.saturating_add(score_i64).min(buff_score_cap(&theme))
+    };
+    score["accumulation"] = json!([buff_score_before, buff_score_after]);
 
     if theme == "rogue_6" && mode == "NORMAL" {
         let growth_left =
-            crate::rlv2::development::remaining_growth_cost(pkg, outer.pointer("/buff/unlocked"));
+            crate::rlv2::development::remaining_growth_cost(pkg, outer.pointer("/buff/unlocked"), now);
         let ratio = pkg
             .record(RLV2_TABLE, RLV2_DETAILS, &theme)
             .and_then(|detail| detail.table("GameConst"))
@@ -216,10 +230,43 @@ pub fn game_settle(
         outer["buff"]["pointOwned"] = json!(point_owned);
         score["gp"] = json!(earned);
         score["gpChange"] = json!([point_owned_before, point_owned]);
+        if success == 1 {
+            let unlocked = outer.pointer("/buff/unlocked");
+            let bonus = [21, 58, 62, 63, 64].into_iter().filter(|i| {
+                unlocked.and_then(|rows| rows.get(format!("rogue_6_outbuff_{i}")))
+                    .is_some_and(|value| value.as_i64().unwrap_or(0) > 0 || value.as_bool() == Some(true))
+            }).count() as i64 * 5;
+            if bonus != 0 {
+                let cap = pkg.record(RLV2_TABLE, RLV2_DETAILS, &theme)
+                    .and_then(|detail| detail.table("GameConst"))
+                    .and_then(|row| row.i64("BankMaxGold")).unwrap_or(999);
+                let current = outer_get_i64(&outer, "bank", "current");
+                let after = current.saturating_add(bonus).min(cap).max(current);
+                outer["bank"]["current"] = json!(after);
+                outer["bank"]["record"] = json!(outer_get_i64(&outer, "bank", "record").max(after));
+            }
+        }
+    }
+    let mut final_points = bp_to;
+    let mut mission_samples = 0;
+    let mut month_team = None;
+    if theme == "rogue_6" {
+        let start = current.pointer("/game/start").and_then(Value::as_i64).unwrap_or(now);
+        let cap = bp_cap.unwrap_or(i64::MAX);
+        if mode == "NORMAL" {
+            mission_samples = crate::rlv2::monthly::settle_missions(
+                state, pkg, now, start, &mut outer, success == 1, cap.saturating_sub(bp_to).max(0),
+            )?;
+            final_points = bp_to.saturating_add(mission_samples);
+        } else if mode == "MONTH_TEAM" {
+            let id = current.pointer("/game/predefined").and_then(Value::as_str).unwrap_or_default();
+            month_team = crate::rlv2::monthly::settle_practitioner(state, pkg, now, start, id, &mut outer, bp_from, cap)?;
+            final_points = month_team.as_ref().and_then(|team| team.pointer("/bp/to")).and_then(Value::as_i64).unwrap_or(bp_from);
+        }
     }
     // ---- 写入局外结算态 ----
     if let Some(bp) = outer.get_mut("bp").and_then(Value::as_object_mut) {
-        bp.insert("point".into(), json!(bp_to));
+        bp.insert("point".into(), json!(final_points));
     }
     if let Some(buff) = outer.get_mut("buff").and_then(Value::as_object_mut) {
         buff.insert("score".into(), json!(buff_score_after));
@@ -230,7 +277,12 @@ pub fn game_settle(
     let mut game = Map::new();
     game.insert("brief".into(), brief.clone());
     game.insert("record".into(), record.clone());
-    game.insert("score".into(), score);
+    if theme != "rogue_6" || mode != "MONTH_TEAM" {
+        game.insert("score".into(), score);
+    }
+    if let Some(month_team) = month_team {
+        game.insert("monthTeam".into(), month_team);
+    }
     if mode == "CHALLENGE" {
         game.insert(
             "challenge".into(),
@@ -266,7 +318,7 @@ pub fn game_settle(
         theme,
         game: Value::Object(game),
         outer,
-        delta_sections: OUTER_SECTIONS.iter().map(|name| name.to_string()).collect(),
+        mission_samples,
     })
 }
 
@@ -285,7 +337,13 @@ fn build_score(
     outer: &Value,
 ) -> Result<Value, RuleError> {
     let cnt_zone = record_i64(record, "cntZone");
-    let zone_tier = (cnt_zone - if success == 1 { 0 } else { 1 }).clamp(0, 7) as usize;
+    let rl06 = theme == "rogue_6";
+    let zone_tier = if rl06 {
+        crate::ext::ext_get_i64(state, &["rlv2", "run", "passedZones"])
+            .unwrap_or(0).saturating_add(i64::from(success == 1)).clamp(0, 7)
+    } else {
+        (cnt_zone - if success == 1 { 0 } else { 1 }).clamp(0, 7)
+    } as usize;
     let table = if theme == "rogue_6" {
         ZONE_SCORES_ROGUE6
     } else {
@@ -308,10 +366,16 @@ fn build_score(
     let normal = record_i64(record, "cntBattleNormal");
     let elite = record_i64(record, "cntBattleElite");
     let boss = record_i64(record, "cntBattleBoss");
-    let items = progress_items(state, current);
-    let recruits = progress_recruits(state, current);
+    let (steps, items, recruits) = if rl06 {
+        let get = |state: &mut PlayerState, key| {
+            crate::ext::ext_get_i64(state, &["rlv2", "run", key]).unwrap_or(0)
+        };
+        (steps.saturating_add(get(state, "emptySteps")), get(state, "items"), get(state, "recruits"))
+    } else {
+        (steps, progress_items(state, current), progress_recruits(state, current))
+    };
     let detail = json!([
-        [zone_tier as i64, zone_score],
+        [if rl06 { zone_tier.min(6) } else { zone_tier } as i64, zone_score],
         [steps, steps],
         [normal, normal.saturating_mul(10)],
         [elite, elite.saturating_mul(20)],
@@ -331,7 +395,12 @@ fn build_score(
     let bp_from = outer_get_i64(outer, "bp", "point");
     let buff_score_before = outer_get_i64(outer, "buff", "score");
     let point_owned = outer_get_i64(outer, "buff", "pointOwned");
-    let bp_cnt = (score as f64 * BUFF_EFFICIENCY).floor() as i64;
+    let (efficiency, bp_cnt) = if theme == "rogue_6" {
+        let percent = crate::rlv2::development::sample_efficiency(pkg, current, outer.pointer("/buff/unlocked"));
+        (percent as f64 / 100.0, if mode == "NORMAL" { score.saturating_mul(percent) / 100 } else { 0 })
+    } else {
+        (BUFF_EFFICIENCY, (score as f64 * BUFF_EFFICIENCY).floor() as i64)
+    };
     let accumulation_after = buff_score_before
         .saturating_add(score)
         .min(buff_score_cap(theme));
@@ -339,7 +408,7 @@ fn build_score(
         "detail": detail,
         "scoreFactor": factor_json(factor),
         "score": score,
-        "buff": BUFF_EFFICIENCY,
+        "buff": efficiency,
         "bp": { "cnt": bp_cnt, "from": bp_from, "to": bp_from },
         "gp": 0,
         "gpChange": [point_owned, point_owned],
@@ -412,22 +481,6 @@ fn factor_json(factor: f64) -> Value {
     }
 }
 
-/// 内容包 Milestones 的 TokenNum 最大值（bp.point 上限）；无 Milestones 返回 None。
-fn milestone_cap(pkg: &Package, theme: &str) -> Option<i64> {
-    let detail = pkg.record(RLV2_TABLE, RLV2_DETAILS, theme)?;
-    let rows = detail.list("Milestones")?;
-    let mut cap: Option<i64> = None;
-    for index in 0..rows.len() {
-        let Some(row) = rows.table(index) else {
-            continue;
-        };
-        let Some(token) = row.i64("TokenNum") else {
-            continue;
-        };
-        cap = Some(cap.map_or(token, |current| current.max(token)));
-    }
-    cap
-}
 
 /// 物品计数（行 5）：优先 dnExt.rlv2.record.items（阶段 2 由局内写路径累加），
 /// 缺失时按参考实现口径回退「藏品键数 + 战术道具键数」。
@@ -1024,10 +1077,9 @@ pub fn build_summary(
 
 /// 结算响应顶层 outer（官方抓包 7 键）。
 ///
-/// mission.before/after 取局外本月委托槽位映射后的 mission 列表（本仓未实现月度
-/// 委托，恒空）；*Bp 的 from/to 是结算前后 BP 点数；gp 是演化算子净变化。
-pub fn build_settle_outer(outer_before: &Value, outer_after: &Value) -> Value {
-    let point_before = outer_get_i64(outer_before, "bp", "point");
+/// mission.before/after 投影委托槽，只有委托的新入账计入 missionBp；
+/// 常规探索和实践者报酬分别由 game.score 和 game.monthTeam 展示。
+pub fn build_settle_outer(outer_before: &Value, outer_after: &Value, mission_samples: i64) -> Value {
     let point_after = outer_get_i64(outer_after, "bp", "point");
     let gp = outer_get_i64(outer_after, "buff", "pointOwned")
         - outer_get_i64(outer_before, "buff", "pointOwned");
@@ -1036,9 +1088,9 @@ pub fn build_settle_outer(outer_before: &Value, outer_after: &Value) -> Value {
             "before": outer_mission_list(outer_before),
             "after": outer_mission_list(outer_after),
         },
-        "missionBp": bp_entry(point_before, point_after),
-        "relicBp": bp_entry(point_before, point_after),
-        "totemBp": bp_entry(point_before, point_after),
+        "missionBp": bp_entry(point_after - mission_samples, point_after),
+        "relicBp": bp_entry(point_after, point_after),
+        "totemBp": bp_entry(point_after, point_after),
         "relicUnlock": [],
         "totemUnlock": [],
         "gp": gp,
