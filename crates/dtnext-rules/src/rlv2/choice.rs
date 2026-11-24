@@ -318,6 +318,10 @@ fn apply_choice_cost(
         return Ok(());
     }
     if theme == "rogue_6" {
+        if choice.description.contains("种子") && choice.description.contains("希望的沃土") {
+            let seed = scrap::seed_id(pkg).ok_or_else(|| RuleError::internal("种子配置缺失"))?;
+            return scrap::consume_named(current, seed);
+        }
         if loss == "笼控器" {
             return scrap::consume_named(current, "rogue_6_scrap_G_12");
         }
@@ -959,7 +963,7 @@ pub(super) fn advance_after_node_leave(
         if !recalled {
             super::blackstream_expedition::on_new_floor(state, pkg, current, player, now)?;
         }
-        player["cursor"] = super::blackstream::enter_floor(state, pkg, current, next_zone, now, map_seed, extra, recalled)?;
+        player["cursor"] = super::blackstream::enter_floor(state, pkg, current, next_zone, now, map_seed, extra, recalled, chased)?;
         player["state"] = json!("WAIT_MOVE");
         return Ok(LeaveAdvance {map_changed:true,..unchanged});
     }
@@ -1181,7 +1185,16 @@ fn select_choice_inner(
     } else {
         None
     };
-    let grid_entry = grid_target.is_some();
+    let grid_entry = grid_target.is_some() && choice.ends_with("_4");
+    let grid_payment = grid_target.is_some() && !grid_entry;
+    if grid_entry {
+        let paid_scene = choice.strip_suffix("_4")
+            .and_then(|id| id.strip_prefix("choice_"))
+            .map(|stem| format!("scene_{stem}_1"));
+        if paid_scene.as_deref() != scene["id"].as_str() {
+            return Err(RuleError::bad_request("请先消耗加工品再进入黑潭"));
+        }
+    }
     let rogue2_teleport =
         data.ty == CHOICE_TELEPORT && theme == "rogue_2" && choice == "choice_ro2_teleport_3";
     let sky_entry = data.ty == CHOICE_TELEPORT
@@ -1191,7 +1204,7 @@ fn select_choice_inner(
         || hidden_target.is_some()
         || sky_entry
         || rogue2_teleport
-        || grid_entry;
+        || grid_target.is_some();
     if matches!(data.ty, CHOICE_TELEPORT | CHOICE_JUMP | CHOICE_JUMP_PROB) && !is_portal {
         return Err(RuleError::bad_request(
             "该选项需要特殊区域地图，目前无法进入",
@@ -1246,12 +1259,7 @@ fn select_choice_inner(
             || (theme == "rogue_6" && (data.description.contains("零件箱容量")
                 || matches!(choice, "choice_ro6_final1_8" | "choice_ro6_final1_10")))
         {
-            if grid_entry
-                && choice
-                    .rsplit_once('_')
-                    .and_then(|(_, suffix)| suffix.parse::<i64>().ok())
-                    .is_some_and(|suffix| (1..=3).contains(&suffix))
-            {
+            if grid_payment {
                 scrap::consume_by_kind(pkg, &mut current, scrap::Kind::Move, 1, now, None)?;
             } else if !grid_entry {
                 apply_choice_cost(pkg, &theme, &mut current, &mut player, &data, now)?;
@@ -1264,6 +1272,11 @@ fn select_choice_inner(
             choice_deterministic_items(&theme, &detail, &data, choice, now, pool_config.as_ref())
         };
         if theme == "rogue_6" {
+            if matches!(choice, "choice_ro6_normal3_1" | "choice_ro6_normal3_2")
+                && !deterministic_items.iter().any(|(id, _)| id == "rogue_6_next_weather_1")
+            {
+                add_choice_reward(&mut deterministic_items, "rogue_6_next_weather_1".into(), 1);
+            }
             let grade = current
                 .pointer("/game/modeGrade")
                 .and_then(Value::as_i64)
@@ -1420,6 +1433,12 @@ fn select_choice_inner(
             )?;
             crate::ext::ext_set_i64(state, &seq, zone_key + 1)?;
             map_changed = true;
+            next_state = "WAIT_MOVE";
+        }
+        _ if grid_payment => {
+            let seq = next_event_index(state)?;
+            events.push(chain_scene_event(&detail, &current, &player, choice, &data.next_scene, seq));
+            set_event_seq(state, seq + 1)?;
             next_state = "PENDING";
         }
         CHOICE_TELEPORT if is_portal => {
@@ -1586,7 +1605,25 @@ fn select_choice_inner(
             next_state = "PENDING";
         }
         _ => {
-            if data.func_icon == "battle" && data.next_scene.is_empty() {
+            let duel_stage = if theme == "rogue_6" && data.func_icon == "duel" {
+                match choice {
+                    "choice_ro6_sala1_3" => Some("ro6_duel_1"),
+                    "choice_ro6_sala2_3" => Some("ro6_duel_2"),
+                    _ => None,
+                }
+            } else {
+                None
+            };
+            if (data.func_icon == "battle" || duel_stage.is_some()) && data.next_scene.is_empty() {
+                if let Some(stage) = duel_stage {
+                    let (zone, node, _, _, _, map_node) = cursor_node_with_index(&current)
+                        .filter(|(_, _, _, _, _, node)| node["type"].as_i64() == Some(262_144))
+                        .ok_or_else(|| RuleError::bad_request("当前不在狭路相逢节点"))?;
+                    if map_node["stage"].as_str() != Some(stage) {
+                        current["map"]["zones"][&zone]["nodes"][&node]["stage"] = json!(stage);
+                        map_changed = true;
+                    }
+                }
                 if is_incident {
                     if let (Some(stage), Some((zone_key, node_index, _, _, _, _))) = (
                         incident_battle_stage(&detail, &theme, choice, &data.description),

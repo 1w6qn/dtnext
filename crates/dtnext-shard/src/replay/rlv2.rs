@@ -243,6 +243,8 @@ pub(super) fn apply(context: &Context<'_>, state: &mut PlayerState, record: &Rec
                     .get("giveUp")
                     .and_then(serde_json::Value::as_bool)
                     .unwrap_or(false),
+                deployed: payload["deployed"].as_array().into_iter().flatten()
+                    .filter_map(serde_json::Value::as_str).map(str::to_owned).collect(),
             };
             if let Err(err) = dtnext_rules::rlv2::battle_finish(state, package, record.ts, &outcome)
             {

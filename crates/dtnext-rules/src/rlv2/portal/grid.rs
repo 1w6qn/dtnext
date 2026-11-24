@@ -147,14 +147,15 @@ const PORTAL_RULES: &[TypeRule] = &[
     },
 ];
 
-fn portal_choice(detail: &Record<'_>, choice: &str) -> Option<(usize, usize)> {
+fn portal_choice(detail: &Record<'_>, choice: &str) -> Option<(usize, Option<usize>)> {
     let selector = choice.strip_prefix("choice_ro6_portal")?;
     let (family, suffix) = selector.rsplit_once('_')?;
     let suffix = suffix.parse::<usize>().ok()?;
-    let family = family
-        .strip_suffix('a')
-        .or_else(|| family.strip_suffix('b'))
-        .unwrap_or(family);
+    let variant = family.as_bytes().last().and_then(|ch| match ch {
+        b'a'..=b'c' => Some(usize::from(*ch - b'a') + 1),
+        _ => None,
+    });
+    let family = if variant.is_some() { &family[..family.len() - 1] } else { family };
     if family.is_empty() || !family.bytes().all(|byte| byte.is_ascii_digit()) {
         return None;
     }
@@ -164,8 +165,8 @@ fn portal_choice(detail: &Record<'_>, choice: &str) -> Option<(usize, usize)> {
     }
     let choice_type = find_choice_type(detail, choice)?;
     match suffix {
-        1..=3 if choice_type == CHOICE_SCRAP_PAY_SHOW => Some((family, suffix)),
-        4 if choice_type == CHOICE_TELEPORT => Some((family, suffix)),
+        1..=3 if choice_type == CHOICE_SCRAP_PAY_SHOW => Some((family, variant)),
+        4 if choice_type == CHOICE_TELEPORT => Some((family, variant)),
         _ => None,
     }
 }
@@ -185,8 +186,20 @@ pub(in crate::rlv2) fn resolve_target(
     detail: &Record<'_>,
     choice: &str,
 ) -> Option<(String, usize)> {
-    let (family, _) = portal_choice(detail, choice)?;
-    Some((format!("zone_portal_normal_{family}"), family))
+    let (family, variant) = portal_choice(detail, choice)?;
+    let id = match variant {
+        Some(n) => format!("zone_portal_normal_{family}_{n}"),
+        None => format!("zone_portal_normal_{family}"),
+    };
+    contains_key(detail, "Zones", &id).then_some((id, family))
+}
+
+pub(in crate::rlv2) fn portal_family_available(family: usize, zone: i64) -> bool {
+    match family {
+        7 | 8 => (1003..=1004).contains(&zone),
+        9 => zone == 1002,
+        _ => true,
+    }
 }
 
 fn contains_key(detail: &Record<'_>, list_name: &str, key: &str) -> bool {
@@ -231,6 +244,24 @@ fn pick_variation(
         return Err(RuleError::internal("黑潭乌托邦效果数据缺失"));
     }
     Ok(available[random_index(rng, available.len())].clone())
+}
+
+fn blind_spot_types(detail: &Record<'_>, zone_id: &str) -> Vec<i64> {
+    crate::rlv2::scrap::row(detail, "RollNodeData", zone_id)
+        .and_then(|row| row.list("Groups"))
+        .map(|rows| {
+            (0..rows.len())
+                .filter_map(|index| match rows.table(index)?.str("Key")? {
+                    "INCIDENT" => Some(INCIDENT),
+                    "BATTLE_NORMAL" => Some(BATTLE_NORMAL),
+                    "BATTLE_ELITE" => Some(BATTLE_ELITE),
+                    "BATTLE_SHOP" => Some(SHOP),
+                    "WISH" => Some(WISH),
+                    _ => None,
+                })
+                .collect()
+        })
+        .unwrap_or_default()
 }
 
 fn stage_ids(detail: &Record<'_>) -> Vec<String> {
@@ -311,11 +342,26 @@ fn is_revisitable(kind: i64) -> bool {
     )
 }
 
+fn portal_stage<'a>(stages: &'a [String], kind: i64, rng: &mut SeededRng) -> Option<&'a str> {
+    let pool = stages.iter().map(String::as_str).filter(|id| match kind {
+        BATTLE_NORMAL => matches!(*id, "ro6_t_1" | "ro6_t_2" | "ro6_t_3" | "ro6_t_4" | "ro6_t_5"),
+        BATTLE_ELITE => id.starts_with("ro6_e_t_"),
+        BATTLE_BOSS => matches!(*id, "ro6_t_13" | "ro6_t_14" | "ro6_t_15"),
+        RESIDENT => matches!(*id, "ro6_t_10" | "ro6_t_11"),
+        DUEL => id.starts_with("ro6_duel_"),
+        SHOP => matches!(*id, "ro6_t_6" | "ro6_t_7"),
+        _ => false,
+    }).collect::<Vec<_>>();
+    pool.get(random_index(rng, pool.len())).copied()
+}
+
 fn build_zones(
     template: &Rogue6Construction,
     zone_key: i64,
     zone_id: &str,
     variation: &str,
+    family: usize,
+    blind_spot: &[i64],
     stages: &[String],
     rng: &mut SeededRng,
 ) -> (Value, Value) {
@@ -332,27 +378,17 @@ fn build_zones(
         if kinds.contains_key(&slot) {
             continue;
         }
-        let kind = dist
-            .get(&slot)
-            .map(|distance| pick_type(*distance, &counts, rng))
-            .unwrap_or(GLADE);
+        let kind = match family {
+            1..=4 => if random_index(rng, 3) == 0 { BATTLE_ELITE } else { BATTLE_NORMAL },
+            5 => blind_spot.get(random_index(rng, blind_spot.len())).copied().unwrap_or(GLADE),
+            7 => BATTLE_NORMAL,
+            8 => DUEL,
+            9 => SACRIFICE,
+            6 if random_index(rng, 3) != 0 => GLADE,
+            _ => dist.get(&slot).map(|distance| pick_type(*distance, &counts, rng)).unwrap_or(GLADE),
+        };
         kinds.insert(slot, kind);
         *counts.entry(kind).or_default() += 1;
-    }
-
-    if counts.get(&TUNNEL).copied().unwrap_or(0) == 0 && random_index(rng, 4) == 0 {
-        let mut candidates: Vec<_> = kinds
-            .iter()
-            .filter_map(|(slot, kind)| {
-                (*slot != start && *kind == GLADE && dist.contains_key(slot)).then_some(*slot)
-            })
-            .collect();
-        if candidates.len() >= 2 {
-            let first = candidates.swap_remove(random_index(rng, candidates.len()));
-            let second = candidates.swap_remove(random_index(rng, candidates.len()));
-            kinds.insert(first, TUNNEL);
-            kinds.insert(second, TUNNEL);
-        }
     }
 
     let mut adjacent = BTreeMap::<(usize, usize), Vec<(usize, usize)>>::new();
@@ -367,6 +403,7 @@ fn build_zones(
 
     let mut module_nodes = Map::new();
     let mut map_nodes = Map::new();
+    let city_stage = (family == 7).then(|| portal_stage(stages, BATTLE_NORMAL, rng)).flatten();
     for (&(x, y), &kind) in &kinds {
         let id = format!("{}", x * 100 + y);
         let state = if (x, y) == start { 2 } else { 0 };
@@ -403,11 +440,10 @@ fn build_zones(
         map_node.insert("next".into(), json!(next));
         map_node.insert("type".into(), json!(kind));
         map_node.insert("visibility".into(), json!(visibility));
-        if is_battle(kind) && !stages.is_empty() {
-            map_node.insert(
-                "stage".into(),
-                json!(stages[random_index(rng, stages.len())]),
-            );
+        if let Some(stage) = city_stage.filter(|_| kind == BATTLE_NORMAL)
+            .or_else(|| portal_stage(stages, kind, rng))
+        {
+            map_node.insert("stage".into(), json!(stage));
         }
         map_nodes.insert(id, Value::Object(map_node));
     }
@@ -437,7 +473,7 @@ pub(in crate::rlv2) fn enter(
     if current.pointer("/game/theme").and_then(Value::as_str) != Some("rogue_6") {
         return Err(RuleError::bad_request("黑潭仅适用于 rogue_6"));
     }
-    let (family, _) = portal_choice(detail, choice)
+    let (zone_id, family) = resolve_target(detail, choice)
         .ok_or_else(|| RuleError::bad_request("该选项不是黑潭入口"))?;
     if !(3000..3900).contains(&zone_key) {
         return Err(RuleError::bad_request("黑潭区域索引无效"));
@@ -473,6 +509,9 @@ pub(in crate::rlv2) fn enter(
         .get("zone")
         .and_then(Value::as_i64)
         .ok_or_else(|| RuleError::bad_request("当前玩家区域无效"))?;
+    if !portal_family_available(family, return_zone) {
+        return Err(RuleError::bad_request("该乌托邦不会出现在当前层"));
+    }
     let position = cursor
         .get("position")
         .ok_or_else(|| RuleError::bad_request("当前玩家位置无效"))?;
@@ -490,6 +529,9 @@ pub(in crate::rlv2) fn enter(
         .checked_mul(100)
         .and_then(|value| value.checked_add(return_y))
         .ok_or_else(|| RuleError::bad_request("当前玩家坐标溢出"))?;
+    if current["map"]["zones"][return_zone.to_string()]["nodes"][return_node.to_string()]["type"].as_i64() != Some(PORTAL) {
+        return Err(RuleError::bad_request("当前节点不是黑潭入口"));
+    }
     let return_step_remain = grid.get("stepRemain").and_then(Value::as_i64).unwrap_or(20);
 
     let random_seed = seed(
@@ -500,15 +542,18 @@ pub(in crate::rlv2) fn enter(
     let mut rng = SeededRng::new(random_seed);
     let variation = pick_variation(detail, family, &mut rng)?;
     let template = pick_template(family, &mut rng)?;
-    let stages = stage_ids(detail)
-        .into_iter()
-        .filter(|id| id.starts_with("ro6_t_"))
-        .collect::<Vec<_>>();
+    let stages = stage_ids(detail);
+    let blind_spot = blind_spot_types(detail, &zone_id);
+    if family == 5 && blind_spot.is_empty() {
+        return Err(RuleError::internal("全知者盲区缺少节点池"));
+    }
     let (module_zone, mut map_zone) = build_zones(
         template,
         zone_key,
-        &format!("zone_portal_normal_{family}"),
+        &zone_id,
         &variation,
+        family,
+        &blind_spot,
         &stages,
         &mut rng,
     );
@@ -528,9 +573,13 @@ pub(in crate::rlv2) fn enter(
     let mut current_candidate = current.clone();
     let mut player_candidate = player.clone();
     current_candidate["module"]["gridZone"]["zones"][&module_key] = module_zone;
-    current_candidate["module"]["gridZone"]["stepRemain"] = json!(template.action.unwrap_or(2));
+    current_candidate["module"]["gridZone"]["stepRemain"] =
+        json!(template.action.unwrap_or(if (7..=9).contains(&family) { 3 } else { 2 }));
     current_candidate["module"]["gridZone"]["needConfirmStepZero"] = json!(true);
     current_candidate["map"]["zones"][&zone_key_str] = map_zone;
+    if family == 6 {
+        dynamics::initialize_zone_dynamics(state, detail, &mut current_candidate, zone_key, (start_x, start_y), now, false)?;
+    }
     if let Some(source_node) = current_candidate.pointer_mut(&format!(
         "/module/gridZone/zones/zone_{return_zone}/nodes/{return_node}"
     )) {
@@ -543,6 +592,7 @@ pub(in crate::rlv2) fn enter(
     cursor.insert("zone".into(), json!(zone_key));
     cursor.insert("position".into(), json!({ "x": start_x, "y": start_y }));
 
+    crate::rlv2::blackstream::discover_domain(state, "buff", &variation)?;
     crate::ext::ext_set(state, PORTAL_PATH, portal)?;
     *current = current_candidate;
     *player = player_candidate;
@@ -551,6 +601,39 @@ pub(in crate::rlv2) fn enter(
 
 pub(in crate::rlv2) fn is_portal(state: &mut PlayerState, zone: i64) -> bool {
     crate::ext::ext_get_i64(state, &["rlv2", "run", "gridPortal", "zoneKey"]) == Some(zone)
+}
+
+pub(in crate::rlv2) fn variation(current: &Value, zone: i64) -> Option<&str> {
+    (3000..3900).contains(&zone).then_some(())?;
+    current["map"]["zones"][zone.to_string()]["variation"].get(0)?.as_str()
+}
+
+/// 在待办耗尽时结算落点，不能重复从已完成的商店或事件领取奖励。
+pub(in crate::rlv2) fn complete_domain_node(
+    state: &mut PlayerState,
+    current: &Value,
+    player: &mut Value,
+) -> Result<(), RuleError> {
+    let zone = player.pointer("/cursor/zone").and_then(Value::as_i64).unwrap_or(0);
+    let Some(var) = variation(current, zone) else { return Ok(()) };
+    let Some(node) = player.pointer("/cursor/position").and_then(node_index) else { return Ok(()) };
+    let (zone, node) = (zone.to_string(), node.to_string());
+    let cell = &current["map"]["zones"][&zone]["nodes"][&node];
+    if cell.get("fts").is_none() {
+        return Ok(());
+    }
+    let kind = cell["type"].as_i64().unwrap_or(0);
+    let gold = match var {
+        "variation_7" if kind != GLADE => 10,
+        "variation_9" if kind == SACRIFICE => 5,
+        _ => return Ok(()),
+    };
+    let path = ["rlv2", "run", "domainCompleted", &zone, &node];
+    if crate::ext::ext_get_i64(state, &path).is_none() {
+        crate::ext::ext_set_i64(state, &path, 1)?;
+        crate::rlv2::add_property_i64(player, "gold", gold);
+    }
+    Ok(())
 }
 
 pub(in crate::rlv2) fn leave(
@@ -620,7 +703,11 @@ pub(in crate::rlv2) fn leave(
         "zones",
         &module_key,
     ])?;
+    crate::rlv2::blackstream_battle::clear_duel_locks(state, &mut current_candidate)?;
     crate::ext::ext_remove(state, PORTAL_PATH)?;
+    for branch in ["gridBandits", "scrapShops", "scrapSoldAtShop", "storeroomShops", "domainCompleted"] {
+        crate::ext::ext_remove(state, &["rlv2", "run", branch, &zone_key])?;
+    }
     *current = current_candidate;
     *player = player_candidate;
     Ok(true)
@@ -662,6 +749,66 @@ struct MovePlan {
     hidden_before: BTreeSet<String>,
 }
 
+fn refresh_blind_spot(
+    state: &mut PlayerState,
+    detail: &Record<'_>,
+    plan: &MovePlan,
+    map: &mut Value,
+    module: &mut Value,
+    now: i64,
+    changed: &mut BTreeSet<String>,
+) -> Result<(), RuleError> {
+    let zone = &mut map["zones"][&plan.map_key];
+    if zone["variation"].get(0).and_then(Value::as_str) != Some("variation_5") {
+        return Ok(());
+    }
+    let config_id = zone["id"].as_str().unwrap_or_default();
+    let node_types = blind_spot_types(detail, config_id);
+    if node_types.is_empty() {
+        return Ok(());
+    }
+    let stages = stage_ids(detail);
+    let step_path = ["rlv2", "run", "gridPortal", "steps"];
+    let step = crate::ext::ext_get_i64(state, &step_path).unwrap_or(0).saturating_add(1);
+    let mut rng = SeededRng::new(seed(now, "rogue_6", &format!("blind-spot|{}|{step}", plan.zone)));
+    let nodes = zone["nodes"].as_object_mut().ok_or_else(|| RuleError::internal("黑潭网格缺失"))?;
+    let grid = module["gridZone"]["zones"][&plan.module_key]["nodes"]
+        .as_object_mut().ok_or_else(|| RuleError::internal("黑潭节点缺失"))?;
+    for (id, cell) in nodes {
+        let cell_state = &mut grid[id];
+        let old_kind = node_kind(cell, cell_state).unwrap_or(GLADE);
+        if cell.get("fts").is_some()
+            || cell_state["state"].as_i64() != Some(0)
+            || matches!(old_kind, TUNNEL | RAIN_VIEW)
+        {
+            continue;
+        }
+        let kind = node_types[random_index(&mut rng, node_types.len())];
+        let stage = portal_stage(&stages, kind, &mut rng);
+        if old_kind == kind && cell["stage"].as_str() == stage {
+            continue;
+        }
+        cell["type"] = json!(kind);
+        if cell["visibility"].as_i64() != Some(0) {
+            cell["visibility"] = json!(if is_battle(kind) { 2 } else { 1 });
+        }
+        if let Some(stage) = stage {
+            cell["stage"] = json!(stage);
+        } else if cell.as_object_mut().and_then(|row| row.remove("stage")).is_some() {
+            state.remove_value_with_delta(&["rlv2", "current", "map", "zones", &plan.map_key, "nodes", id, "stage"])?;
+        }
+        if is_shop(kind) {
+            cell_state["content"]["shop"] = json!({"goods":[]});
+        } else if cell_state["content"].as_object_mut().and_then(|row| row.remove("shop")).is_some() {
+            state.remove_value_with_delta(&["rlv2", "current", "module", "gridZone", "zones",
+                &plan.module_key, "nodes", id, "content", "shop"])?;
+        }
+        changed.insert(id.clone());
+    }
+    crate::ext::ext_set_i64(state, &step_path, step)?;
+    Ok(())
+}
+
 impl MovePlan {
     fn destination_id(&self) -> &str {
         self.route.last().expect("validated grid route")
@@ -696,7 +843,7 @@ fn node_kind(map_node: &Value, grid_node: &Value) -> Option<i64> {
 }
 
 fn can_land(grid_node: &Value, kind: i64) -> bool {
-    grid_node.get("resolved").and_then(Value::as_bool) != Some(true) || is_revisitable(kind)
+    grid_node["state"].as_i64() != Some(2) || is_revisitable(kind)
 }
 
 fn has_pending(player: &Value) -> bool {
@@ -970,6 +1117,11 @@ fn prepare_route(
         .and_then(|vehicle| vehicle.change_kind)
         .or_else(|| node_kind(map_node, grid_node))
         .ok_or_else(|| RuleError::bad_request("目标网格节点类型无效"))?;
+    if vehicle.as_ref().is_some_and(|move_| move_.change_kind.is_some())
+        && crate::rlv2::blackstream::active_weather(current, zone).is_eye(last)
+    {
+        return Err(RuleError::bad_request("不能改写实托邦的理想源节点"));
+    }
     let kind = if resident_stage.is_some() {
         BATTLE_NORMAL
     } else {
@@ -1137,6 +1289,8 @@ fn finish_grid_route(
     let map_key = &plan.map_key;
     let module_key = &plan.module_key;
     let zone = plan.zone;
+    let ordinary_zone = (1000..=1005).contains(&zone);
+    let mut weather = crate::rlv2::blackstream::active_weather(&current, zone);
     let last = plan.destination_id();
     let landing = plan.tunnel_exit.as_deref().unwrap_or(last);
     let radius = dynamics::view_radius(state, &current) + 1;
@@ -1166,7 +1320,9 @@ fn finish_grid_route(
         let map_node = &mut map["zones"][map_key]["nodes"][id];
         let grid_node = &mut current["module"]["gridZone"]["zones"][module_key]["nodes"][id];
         let kind = node_kind(map_node, grid_node).unwrap_or(GLADE);
-        if !is_revisitable(kind) && kind != GLADE {
+        if !is_revisitable(kind) && kind != GLADE
+            && !(ordinary_zone && weather.is_eye(id))
+        {
             changed.insert(id.to_string());
             map_node["type"] = json!(GLADE);
             map_node["visibility"] = json!(0);
@@ -1190,8 +1346,6 @@ fn finish_grid_route(
         }
     }
     let mut reveal = BTreeSet::new();
-    let ordinary_zone = (1000..=1005).contains(&zone);
-    let mut weather = crate::rlv2::blackstream::active_weather(&current, zone);
     let mut rain_ap = false;
     for id in plan.route.iter().chain(plan.tunnel_exit.iter()) {
         let map_node = &mut map["zones"][map_key]["nodes"][id];
@@ -1261,6 +1415,11 @@ fn finish_grid_route(
             now,
             &mut changed,
         )?;
+        if !ordinary_zone {
+            let detail = pkg.record(crate::rlv2::RLV2_TABLE, crate::rlv2::RLV2_DETAILS, "rogue_6")
+                .ok_or_else(|| RuleError::internal("黑流树海主题缺失"))?;
+            refresh_blind_spot(state, &detail, plan, &mut map, &mut current["module"], now, &mut changed)?;
+        }
     }
     let revealed: Vec<_> = plan
         .hidden_before
@@ -1377,7 +1536,7 @@ enum Terminal<'a> {
 
 impl Terminal<'_> {
     fn validate(&self, plan: &MovePlan) -> Result<(), RuleError> {
-        let is_battle = is_battle(plan.kind);
+        let is_battle = is_battle(plan.kind) && plan.kind != DUEL;
         match self {
             Self::Move if is_battle => Err(RuleError::bad_request("战斗节点必须使用网格战斗入口")),
             Self::Battle { .. } if !is_battle => {
@@ -1446,6 +1605,9 @@ fn execute_route(
         None
     };
     let pushes = finish_grid_route(&mut candidate, pkg, &plan, now, temporary)?;
+    if let Terminal::Battle { squad, .. } = terminal {
+        crate::rlv2::blackstream_battle::prepare(&mut candidate, pkg, squad)?;
+    }
     *state = candidate;
     Ok(pushes)
 }

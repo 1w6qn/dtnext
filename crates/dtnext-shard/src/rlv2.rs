@@ -312,6 +312,7 @@ impl ShardWorker {
             "leakedEnemies": report.leaked_enemies,
             "interrupt": report.interrupt,
             "giveUp": report.give_up,
+            "deployed": report.deployed,
         }))
         .unwrap_or_default();
         self.log_record(now, uid, OP_RLV2_BATTLE_FINISH, &payload);

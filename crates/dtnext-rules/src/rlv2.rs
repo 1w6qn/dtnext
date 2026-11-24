@@ -12,6 +12,7 @@ use crate::workshop_synth::{SeededRng, WorkshopRng};
 mod battle;
 mod battle_reward;
 mod blackstream;
+mod blackstream_battle;
 mod blackstream_effects;
 mod blackstream_expedition;
 pub use blackstream_expedition::{expedition_choice, confirm_expedition_return};
@@ -191,6 +192,9 @@ fn scene_choice_available(
 ) -> bool {
     if blackstream_story::handles(&choice.id) {
         return blackstream_story::allowed(current, &choice.id);
+    }
+    if choice.id == "choice_ro6_normal3_2" {
+        return scrap::has_instance(current, "rogue_6_scrap_G_01");
     }
     let condition = if !choice.locked.is_empty() {
         choice.locked.as_str()
@@ -466,6 +470,7 @@ fn scene_pool(detail: &Record<'_>, theme: &str, node_type: i64) -> Vec<String> {
         EV_WISH => Some("wish"),
         EV_SACRIFICE => Some("sacrifice"),
         EV_PORTAL => Some("portal"),
+        262_144 if theme == "rogue_6" => Some("sala"),
         8_388_608 if theme == "rogue_6" => Some("final"),
         16_777_216 if theme == "rogue_6" => Some("evacuate"),
         EV_EXPEDITION => Some("expedition"),
@@ -503,6 +508,7 @@ fn scene_pool(detail: &Record<'_>, theme: &str, node_type: i64) -> Vec<String> {
         "_story",
         "_portal",
         "_sacrifice",
+        "_sala",
         "_rest",
         "_chest",
         "_wish",
@@ -540,7 +546,16 @@ fn build_scene_content(
     event_index: i64,
     pool_config: Option<&RunPoolConfig>,
 ) -> Result<Value, RuleError> {
-    let scenes = scene_pool(detail, theme, node_type);
+    let mut scenes = scene_pool(detail, theme, node_type);
+    if theme == "rogue_6" && node_type == EV_PORTAL {
+        let zone = player.pointer("/cursor/zone").and_then(Value::as_i64).unwrap_or(0);
+        scenes.retain(|id| {
+            id.strip_prefix("scene_ro6_portal")
+                .and_then(|tail| tail.as_bytes().first().copied())
+                .filter(u8::is_ascii_digit)
+                .is_some_and(|n| portal::portal_family_available(usize::from(n - b'0'), zone))
+        });
+    }
     if scenes.is_empty() {
         return Err(RuleError::bad_request("该主题没有可用的场景事件"));
     }

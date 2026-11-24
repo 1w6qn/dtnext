@@ -68,7 +68,7 @@ pub fn finish_event(state: &mut PlayerState, pkg: &Package, now: i64) -> Result<
         let mut current = state.get(&["rlv2", "current"]).ok_or_else(|| RuleError::internal("当前对局状态缺失"))?;
         let unlocked = state.get(&["rlv2", "outer", &theme, "buff", "unlocked"]);
         let bonus = i64::from(buff_unlocked(unlocked.as_ref(), "rogue_6_outbuff_37"));
-        cursor = super::blackstream::enter_floor(state, pkg, &mut current, 1, now, map_seed, bonus, false)?;
+        cursor = super::blackstream::enter_floor(state, pkg, &mut current, 1, now, map_seed, bonus, false, false)?;
         for item in pending
             .iter()
             .filter_map(|event| {
@@ -655,7 +655,9 @@ pub(super) fn move_to_event(
     let public_type = target.get("type").and_then(Value::as_i64).unwrap_or(0);
     let node_type = truth.as_ref().map(|(ty, _)| *ty).unwrap_or(public_type);
     let hidden_battle = target.get("visibility").and_then(Value::as_i64) == Some(HIDE_BATTLE);
-    if node_type & 0b111 != 0 || public_type & 0b111 != 0 || (hidden_battle && !is_portal_zone) {
+    if node_type & 0b111 != 0 || public_type & 0b111 != 0
+        || (hidden_battle && !is_portal_zone && !(theme == "rogue_6" && node_type == 262_144))
+    {
         return Err(RuleError::bad_request(
             "目标节点需要开战，请使用 /rlv2/moveAndBattleStart",
         ));
@@ -730,17 +732,26 @@ pub(super) fn move_to_event(
                 pool_config.as_ref(),
             );
             if theme == "rogue_6" {
-                super::shop::configure_rl06_shop(
+                let lost = super::shop::configure_rl06_shop(
                     state,
                     pkg,
                     &current,
                     &detail,
                     &mut shop,
+                    &zone_key,
+                    &node_index,
                     node_type,
                     now,
                     event_index,
                     0,
                 );
+                if lost != 0 {
+                    crate::ext::ext_set_i64(
+                        state,
+                        &["rlv2", "run", "storeroomShops", &zone_key, &node_index],
+                        lost as i64,
+                    )?;
+                }
             }
             shop
         };
@@ -771,7 +782,16 @@ pub(super) fn move_to_event(
                 None
             })
         } else { None };
-        let scene = if let Some(scene_id) = pinned_scene.as_ref().and_then(Value::as_str).or(fate_scene) {
+        let duel_scene = if theme == "rogue_6" && node_type == 262_144 {
+            match target["stage"].as_str() {
+                Some("ro6_duel_1") => Some("scene_ro6_sala1_enter"),
+                Some("ro6_duel_2") => Some("scene_ro6_sala2_enter"),
+                _ => None,
+            }
+        } else {
+            None
+        };
+        let scene = if let Some(scene_id) = pinned_scene.as_ref().and_then(Value::as_str).or(fate_scene).or(duel_scene) {
             super::choice::pinned_scene_content(
                 &detail,
                 &current,
