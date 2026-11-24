@@ -74,7 +74,7 @@ impl<'a> Archive<'a> {
             && game["mode"].as_str() == Some("NORMAL")
             && rows(self.detail, "Difficulties").any(|row| {
                 row.i64("ModeDifficulty") == Some(super::mode_id("NORMAL"))
-                    && row.i64("Grade") == game["modeGrade"].as_i64()
+                    && Some(row.i64("Grade").unwrap_or(0)) == game["modeGrade"].as_i64()
                     && row.bool("CanUnlockItem") == Some(true)
             })
     }
