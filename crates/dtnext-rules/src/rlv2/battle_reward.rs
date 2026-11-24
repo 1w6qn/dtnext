@@ -38,6 +38,9 @@ pub(super) fn grant_reward_item(
             add_hp(player, "max", count);
         }
         "POPULATION" => {
+            if theme == "rogue_6" && count > 0 {
+                run_counter_add(state, &["hopeGained"], count);
+            }
             let key = if count >= 0 { "max" } else { "cost" };
             let delta = if count >= 0 { count } else { -count };
             if let Some(property) = player.get("property").and_then(Value::as_object).cloned() {
@@ -54,6 +57,7 @@ pub(super) fn grant_reward_item(
             }
         }
         "EXP" => {
+            let before = player["property"]["level"].as_i64().unwrap_or(1);
             let rows = super::battle::player_level_table(detail);
             add_property_i64(player, "exp", count);
             if let Some(mut property) = player.get("property").and_then(Value::as_object).cloned() {
@@ -73,6 +77,7 @@ pub(super) fn grant_reward_item(
                     exp -= row.exp;
                     level += 1;
                     if row.population_up != 0 {
+                        if theme == "rogue_6" { run_counter_add(state, &["hopeGained"], row.population_up); }
                         if let Some(pop) = property
                             .get("population")
                             .and_then(Value::as_object)
@@ -106,20 +111,30 @@ pub(super) fn grant_reward_item(
                     }
                 }
                 if theme == "rogue_6" {
-                    let before = property.get("level").and_then(Value::as_i64).unwrap_or(1);
                     run_counter_add(state, &["levelUps"], (level - before).max(0));
                 }
                 property.insert("level".into(), json!(level));
                 property.insert("exp".into(), json!(exp));
                 player["property"] = Value::Object(property);
+                if theme == "rogue_6" {
+                    super::blackstream_relics::triggers::level_rewards(pkg, current, player, before);
+                    super::blackstream_relic_archive::record_max(state, "maxCapacity", player["property"]["capacity"].as_i64().unwrap_or(0))?;
+                }
             }
         }
-        "SQUAD_CAPACITY" => add_property_i64(player, "capacity", count),
+        "SQUAD_CAPACITY" => {
+            add_property_i64(player, "capacity", count);
+            if theme == "rogue_6" {
+                super::blackstream_relic_archive::record_max(state, "maxCapacity", player["property"]["capacity"].as_i64().unwrap_or(0))?;
+            }
+        },
         "SHIELD" => add_property_i64(player, "shield", count),
         "RELIC" | "LEGACY" => {
             let id = actual.unwrap_or(id);
             if theme == "rogue_6" {
-                super::blackstream_difficulty::gain_relic(state, pkg, current, player, id, now);
+                if count > 0 {
+                    pushes.extend(super::blackstream_relics::gain(state, pkg, detail, current, player, id, now)?);
+                }
             } else {
                 gain_exploration_relic(state, current, theme, id, now);
             }
@@ -225,6 +240,7 @@ pub(super) fn grant_reward_item(
         }
         "ACTIVE_TOOL" if theme == "rogue_6" && count > 0 => {
             add_active_tool(current, id, now);
+            super::blackstream_relic_archive::mark_attained(state, pkg, current, id, now)?;
             count_exploration_item(state, theme, 1);
             run_counter_add(state, &["activeTools"], 1);
         }

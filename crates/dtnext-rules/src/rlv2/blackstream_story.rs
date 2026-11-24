@@ -57,6 +57,8 @@ pub(super) fn show_choice(
     now: i64,
 ) -> bool {
     match choice {
+        "choice_ro6_normal2_1" => scrap::has_instance(current, "rogue_6_scrap_G_12"),
+        "choice_ro6_normal5_3" => has_relic(current, super::blackstream_relics::SOURCE_KEY),
         "choice_ro6_final1_8" | "choice_ro6_final1_10" => {
             matches!(
                 current["player"]["cursor"]["zone"].as_i64(),
@@ -72,6 +74,9 @@ pub(super) fn show_choice(
                 && base_routes_unlocked(state, current)
         }
         "choice_ro6_end2_5" => has_relic(current, PACT),
+        "choice_ro6_wish_6" | "choice_ro6_wish_7" | "choice_ro6_wish_11" => {
+            has_relic(current, "rogue_6_relic_legacy_113")
+        }
         "choice_ro6_end1_1" => !current["map"]["zones"]["1004"]["nodes"]
             .as_object()
             .into_iter()
@@ -139,10 +144,32 @@ pub(super) fn filter_options(
             scene["choiceAdditional"]["choice_ro6_sacrifice2_20"] = json!({"rewards":[]});
         }
     }
+    configure_wish(state, detail, current, scene, now);
     if matches!(scene["id"].as_str(), Some("scene_ro6_end4_enter"))
         && !explorer_available(state, current)
     {
         scene["choices"]["choice_ro6_end4_1"] = json!(0);
+    }
+}
+
+fn configure_wish(state: &mut PlayerState, detail: &Record<'_>, current: &Value, scene: &mut Value, now: i64) {
+    let Some(stage) = scene["id"].as_str() else { return };
+    let options: &[&str] = match stage {
+        "scene_ro6_wish_enter" => &["1", "2", "6"],
+        "scene_ro6_wish_2" => &["4", "5", "7"],
+        "scene_ro6_wish_3" => &["9", "10", "11"],
+        _ => return,
+    };
+    let code = if stage == "scene_ro6_wish_enter" { "node_wish_relic" } else { "node_wish_relic_advanced" };
+    let salt = format!("wish|{stage}|{}", current["player"]["cursor"]);
+    let picked = super::blackstream_relics::draw(state, detail, current, code, now, &salt, options.len());
+    for (i, suffix) in options.iter().enumerate() {
+        let choice = format!("choice_ro6_wish_{suffix}");
+        if scene["choices"][&choice].as_i64() != Some(1) { continue; }
+        let item = picked.get(i).cloned().or_else(|| super::blackstream_relics::fallback(current));
+        if let Some(id) = item {
+            scene["choiceAdditional"][choice] = json!({"rewards":[{"id":id,"type":"ITEM","count":1}]});
+        }
     }
 }
 
@@ -402,7 +429,7 @@ pub(super) fn scene_options(scene: &str) -> Option<(&'static str, &'static [u8])
     })
 }
 
-fn queue_battle(
+pub(super) fn queue_battle(
     state: &mut PlayerState,
     current: &mut Value,
     detail: &Record<'_>,
@@ -463,6 +490,7 @@ pub(super) fn resolve(
     choice: &str,
     next: &str,
     reward: &str,
+    preview: Option<&str>,
 ) -> Result<StoryChange, RuleError> {
     if !allowed(current, choice) {
         return Err(RuleError::bad_request("不满足命运节点的选项条件"));
@@ -533,14 +561,14 @@ pub(super) fn resolve(
                 let gold = player["property"]["gold"].as_i64().unwrap_or(0).max(0);
                 add_property_i64(player, "gold", -gold);
                 run_counter_add(state, &["goldSpent"], gold);
-                gain_exploration_relic(state, current, THEME, reward, now);
+                out.pushes.extend(super::blackstream_relics::gain(state, pkg, detail, current, player, reward, now)?);
             }
             "choice_ro6_sacrifice2_20" => {
                 scrap::consume_by_kind(pkg, current, scrap::Kind::Goods, 2, now, Some(choice))?;
                 scrap::removal_delta(state, current)?;
             }
             "choice_ro6_sacrifice2_21" | "choice_ro6_end5_3" => {
-                gain_exploration_relic(state, current, THEME, reward, now);
+                out.pushes.extend(super::blackstream_relics::gain(state, pkg, detail, current, player, reward, now)?);
             }
             "choice_ro6_end5_1" => {
                 reward_relic(
@@ -553,7 +581,7 @@ pub(super) fn resolve(
                     now,
                     choice,
                     true,
-                );
+                )?;
             }
             "choice_ro6_revive_3" => {
                 crate::ext::ext_set_i64(state, RESCUE_SEEN, 1)?;
@@ -566,7 +594,7 @@ pub(super) fn resolve(
                 let maximum = player["property"]["hp"]["max"].as_i64().unwrap_or(0);
                 add_hp(player, "max", -(maximum / 2));
                 clamp_hp_current(player);
-                gain_exploration_relic(state, current, THEME, OMEN, now);
+                out.pushes.extend(super::blackstream_relics::gain(state, pkg, detail, current, player, OMEN, now)?);
             }
             "choice_ro6_end4_1" if !explorer_available(state, current) => {
                 return Err(RuleError::bad_request("探险者不在，不能调查大红按钮"));
@@ -579,21 +607,23 @@ pub(super) fn resolve(
                     out.map_changed = true;
                 }
             }
-            "choice_ro6_end1_2" => reward_relic(
-                state,
-                pkg,
-                detail,
-                current,
-                player,
-                &mut out.pushes,
-                now,
-                choice,
-                false,
-            ),
+            "choice_ro6_end1_2" => {
+                reward_relic(
+                    state,
+                    pkg,
+                    detail,
+                    current,
+                    player,
+                    &mut out.pushes,
+                    now,
+                    choice,
+                    false,
+                )?;
+            }
             "choice_ro6_bomb1_1" => {
                 let id = super::blackstream_effects::SANDBOX_ALPHA;
                 if !super::blackstream::has_relic(current, id) {
-                    gain_exploration_relic(state, current, "rogue_6", id, now);
+                    out.pushes.extend(super::blackstream_relics::gain(state, pkg, detail, current, player, id, now)?);
                 }
             }
             "choice_ro6_bomb1_2" => {
@@ -609,18 +639,9 @@ pub(super) fn resolve(
                 run_counter_add(state, &["goldSpent"], 4);
             }
             choice if choice.starts_with("choice_ro6_wish_") => {
-                let premium = !matches!(choice, "choice_ro6_wish_1" | "choice_ro6_wish_2");
-                reward_relic(
-                    state,
-                    pkg,
-                    detail,
-                    current,
-                    player,
-                    &mut out.pushes,
-                    now,
-                    choice,
-                    premium,
-                );
+                if let Some(id) = preview {
+                    out.pushes.extend(super::blackstream_relics::gain(state, pkg, detail, current, player, id, now)?);
+                }
             }
             _ => {}
         }
@@ -649,32 +670,16 @@ fn reward_relic(
     now: i64,
     salt: &str,
     premium: bool,
-) {
-    let available = item_pool(detail, "rogue_6", "relic")
-        .into_iter()
-        .filter(|id| !has_relic(current, id))
-        .collect::<Vec<_>>();
-    let preferred = available
-        .iter()
-        .filter(|id| {
-            !premium
-                || scrap::row(detail, "Items", id)
-                    .and_then(|r| r.i64("Rarity"))
-                    .is_some_and(|r| r >= 3)
-        })
-        .cloned()
-        .collect::<Vec<_>>();
-    let pool = if preferred.is_empty() {
-        &available
-    } else {
-        &preferred
-    };
-    if let Some(id) = pick_n(seed(now, "rogue_6", salt), pool, 1).pop() {
-        let id = super::blackstream_difficulty::gain_relic(state, pkg, current, player, &id, now);
+) -> Result<(), RuleError> {
+    let pool = if premium { "pool_treasure" } else { "node_story_curiosity_and_death" };
+    if let Some(id) = super::blackstream_relics::draw(state, detail, current, pool, now, salt, 1)
+        .pop().or_else(|| super::blackstream_relics::fallback(current))
+    {
+        pushes.extend(super::blackstream_relics::gain(state, pkg, detail, current, player, &id, now)?);
+        let id = super::blackstream_difficulty::relic_variant(pkg, current, &id).unwrap_or(&id);
         pushes.push(json!({"path":"rlv2GotRandRelic","payload":{"idList":[id]}}));
-    } else {
-        add_property_i64(player, "gold", 8);
     }
+    Ok(())
 }
 
 pub(super) fn battle_started(state: &mut PlayerState) -> Result<(), RuleError> {

@@ -271,6 +271,11 @@ fn game_settle_inner(
             final_points = month_team.as_ref().and_then(|team| team.pointer("/bp/to")).and_then(Value::as_i64).unwrap_or(bp_from);
         }
     }
+    if theme == "rogue_6" {
+        crate::rlv2::blackstream_relic_archive::settle(
+            state, pkg, &mut outer, &current, &brief, &record, success == 1, now,
+        )?;
+    }
     // ---- 写入局外结算态 ----
     if let Some(bp) = outer.get_mut("bp").and_then(Value::as_object_mut) {
         bp.insert("point".into(), json!(final_points));

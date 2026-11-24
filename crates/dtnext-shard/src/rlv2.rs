@@ -322,6 +322,8 @@ impl ShardWorker {
             "jiyuan": report.jiyuan,
             "blackstreamDogExits": report.blackstream_dog_exits,
             "blackstreamEndingFacts": report.blackstream_ending_facts,
+            "blackstreamArtifactKills": report.blackstream_artifact_kills,
+            "blackstreamHpLeft": report.blackstream_hp_left,
         }))
         .unwrap_or_default();
         self.log_record(now, uid, OP_RLV2_BATTLE_FINISH, &payload);

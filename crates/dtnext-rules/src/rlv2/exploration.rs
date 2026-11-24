@@ -96,6 +96,7 @@ pub fn finish_event(state: &mut PlayerState, pkg: &Package, now: i64) -> Result<
         }
         super::training_effects::first_floor(state, pkg, &mut current)?;
         let entered = cursor["zone"].as_i64().unwrap_or_default();
+        super::blackstream_relics::triggers::enter_floor(state, pkg, &mut current, &mut player, "zone_1", now)?;
         super::blackstream_bands::on_enter_floor(state, pkg, &mut current, &mut player, entered, false, now)?;
         state.set_value(&["rlv2", "current", "troop"], current["troop"].take())?;
         crate::ext::ext_set_i64(state, &["rlv2", "run", "exploring"], 1)?;

@@ -66,7 +66,7 @@ fn find_choice(detail: &Record<'_>, id: &str) -> Option<ChoiceData> {
 }
 
 /// 描述里 `<@roX.get>N</>` 的数量（官方发奖计数）；无数字（如「特别」）按 1。
-fn description_get_count(description: &str) -> i64 {
+pub(super) fn description_get_count(description: &str) -> i64 {
     let mut offset = 0;
     while let Some(relative) = description[offset..].find("get>") {
         let start = offset + relative + 4;
@@ -139,6 +139,8 @@ fn item_exists(detail: &Record<'_>, item_id: &str) -> bool {
 /// WEAK：内容包没有 choice→道具映射；icon 命名（key/hpmax/gold/population/...）与
 /// 描述 get 计数是从 24 份 selectChoice 抓包反推的，进阶券/抗干扰指数用描述兜底。
 fn choice_deterministic_items(
+    state: &mut PlayerState,
+    current: &Value,
     theme: &str,
     detail: &Record<'_>,
     choice: &ChoiceData,
@@ -246,7 +248,13 @@ fn choice_deterministic_items(
     let Some(kind) = random_kind else {
         return Vec::new();
     };
-    let pool = item_pool(detail, theme, kind);
+    let pool = if theme == "rogue_6" && kind == "relic" {
+        let source = if choice_id.starts_with("choice_ro6_startbuff_") { choice_id }
+            else { super::blackstream_relics::encounter_pool("", choice_id) };
+        let mut candidates = super::blackstream_relics::pool(state, detail, current, source);
+        if candidates.is_empty() { candidates.extend(super::blackstream_relics::fallback(current)); }
+        candidates
+    } else { item_pool(detail, theme, kind) };
     if pool.is_empty() {
         return Vec::new();
     }
@@ -303,7 +311,16 @@ fn apply_choice_cost(
     if choice.description.contains("麻烦") {
         return Ok(());
     }
-    if choice.description.contains("绝望") || choice.description.contains("源私钥") {
+    if theme == "rogue_6" && loss == "源私钥" {
+        let slot = super::blackstream_relics::instances(current)
+            .find(|(_, item)| item["id"].as_str() == Some(super::blackstream_relics::SOURCE_KEY))
+            .map(|(slot, _)| slot.to_owned())
+            .ok_or_else(|| RuleError::bad_request("缺少源私钥"))?;
+        current["inventory"]["relic"].as_object_mut().expect("validated relic inventory").remove(&slot);
+        state.remove_value_with_delta(&["rlv2", "current", "inventory", "relic", &slot])?;
+        return Ok(());
+    }
+    if choice.description.contains("绝望") {
         return Err(RuleError::bad_request("该选项需要尚未接入的收藏品效果"));
     }
     let amount = numeric_loss(&choice.description).unwrap_or(0);
@@ -324,8 +341,14 @@ fn apply_choice_cost(
             let seed = scrap::seed_id(pkg).ok_or_else(|| RuleError::internal("种子配置缺失"))?;
             return scrap::consume_named(current, seed);
         }
-        if loss == "笼控器" {
+        if loss == "笼控器" && !choice.description.starts_with("持有") {
             return scrap::consume_named(current, "rogue_6_scrap_G_12");
+        }
+        if loss == "笼控器" {
+            return Ok(());
+        }
+        if choice.description.contains("行动力") && choice.description.starts_with("消耗") {
+            return debit_module(current, &["gridZone", "stepRemain"], amount.max(1));
         }
         if choice.description.contains("零件箱容量") && loss.starts_with('-') {
             scrap::adjust_limit(current, loss.parse::<i64>().unwrap_or(-1))?;
@@ -366,6 +389,15 @@ fn apply_choice_cost(
         };
         debit_property(player, "gold", cost)?;
         if theme == "rogue_6" { run_counter_add(state, &["goldSpent"], cost); }
+        return Ok(());
+    }
+    if choice.description.contains("目标生命值上限") && theme == "rogue_6" {
+        let maximum = player["property"]["hp"]["max"].as_i64().unwrap_or(0);
+        if amount <= 0 || maximum <= amount {
+            return Err(RuleError::bad_request("目标生命上限不足"));
+        }
+        add_hp(player, "max", -amount);
+        clamp_hp_current(player);
         return Ok(());
     }
     if choice.description.contains("目标生命上限") {
@@ -851,6 +883,20 @@ pub(super) fn advance_after_node_leave(
     player: &mut Value,
     seed_event_index: &str,
 ) -> Result<LeaveAdvance, RuleError> {
+    advance_after_exit(state, pkg, now, theme, detail, current, player, seed_event_index, false)
+}
+
+fn advance_after_exit(
+    state: &mut PlayerState,
+    pkg: &Package,
+    now: i64,
+    theme: &str,
+    detail: &Record<'_>,
+    current: &mut Value,
+    player: &mut Value,
+    seed_event_index: &str,
+    quiet_room: bool,
+) -> Result<LeaveAdvance, RuleError> {
     let pool_config = active_pool_config(state, theme)?;
     let unchanged = LeaveAdvance {
         map_changed: false,
@@ -912,7 +958,7 @@ pub(super) fn advance_after_node_leave(
         let node_type = node.get("type").and_then(Value::as_i64);
         let beaten_boss =
             node_type == Some(4) && node.get("zone_end").and_then(Value::as_bool) == Some(true);
-        if !chased && !beaten_boss && !matches!(node_type, Some(8_388_608 | 16_777_216)) {
+        if !quiet_room && !chased && !beaten_boss && !matches!(node_type, Some(8_388_608 | 16_777_216)) {
             return Ok(unchanged);
         }
     } else if cursor_x < last_column {
@@ -972,24 +1018,32 @@ pub(super) fn advance_after_node_leave(
             add_hp(player, "max", 2);
             add_hp(player, "current", 2);
         }
-        let extra = if chased {
+        let extra = if quiet_room {
+            0
+        } else if chased {
             -1
         } else if node.get("type").and_then(Value::as_i64) == Some(16_777_216) {
             remain
         } else {
             let hope = player.pointer("/property/population/max").and_then(Value::as_i64).unwrap_or(0);
             player["property"]["population"]["max"] = json!(hope.saturating_add(remain));
+            run_counter_add(state, &["hopeGained"], remain);
             0
         };
         super::blackstream_difficulty::apply_floor_toll(pkg, current, player);
         scrap::on_new_floor(state, pkg, current, now)?;
-        let pushes = if recalled {
-            Vec::new()
-        } else {
-            super::blackstream_expedition::on_new_floor(state, pkg, current, player, now)?
-        };
+        super::blackstream_relics::triggers::finish_cache(state, pkg, current, player, now)?;
+        let mut pushes = Vec::new();
+        if !recalled {
+            super::blackstream_relic_archive::record_floor_clear(state, pkg, current, zone);
+            pushes.extend(super::blackstream_expedition::on_new_floor(state, pkg, current, player, now)?);
+        }
         player["cursor"] = super::blackstream::enter_floor(state, pkg, current, next_zone, now, map_seed, extra, recalled, chased)?;
         let entered = player["cursor"]["zone"].as_i64().unwrap_or(0);
+        let id = current["map"]["zones"][entered.to_string()]["id"].as_str().unwrap_or_default();
+        let id = if recalled && id == "zone_4" { "zone_4_1" } else { id }.to_owned();
+        pushes.extend(super::blackstream_relics::triggers::enter_floor(state, pkg, current, player, &id, now)?);
+        state.set_value(&["rlv2", "current", "inventory"], current["inventory"].clone())?;
         if super::blackstream_bands::on_enter_floor(state, pkg, current, player, entered, recalled, now)? {
             state.set_value(&["rlv2", "current", "troop"], current["troop"].clone())?;
         }
@@ -1197,9 +1251,18 @@ fn select_choice_inner(
     if value == 0 {
         return Err(RuleError::bad_request("该场景选项当前不可选择"));
     }
-    let Some(data) = find_choice(&detail, choice) else {
+    let Some(mut data) = find_choice(&detail, choice) else {
         return Err(RuleError::bad_request(format!("未知的场景选项：{choice}")));
     };
+    let quiet_room = theme == "rogue_6" && scene["id"].as_str()
+        .is_some_and(|id| id.starts_with("scene_ro6_surprise_"));
+    if quiet_room {
+        if let Some(next) = super::blackstream_relics::surprise::next_scene(choice, now, &event_index) {
+            data.next_scene = next.to_owned();
+        } else if choice == "choice_ro6_surprise_1" {
+            data.item_id = super::blackstream_relics::SOURCE_KEY.into();
+        }
+    }
     if (theme == "rogue_5" && (!super::training_effects::choice_available(state, choice)
         || !super::jiyuan::show_choice(state, &current, choice)))
         || (theme == "rogue_6" && !super::blackstream_story::show_choice(state, &detail, &current, choice, now))
@@ -1210,10 +1273,13 @@ fn select_choice_inner(
     if theme == "rogue_6" && super::blackstream_story::handles(choice) {
         let mut current = current;
         let mut player = player;
+        let preview = scene["choiceAdditional"][choice]["rewards"][0]["id"].as_str();
         let mut change = super::blackstream_story::resolve(
-            state, pkg, &detail, &mut current, &mut player, now, choice, &data.next_scene, &data.item_id,
+            state, pkg, &detail, &mut current, &mut player, now, choice, &data.next_scene, &data.item_id, preview,
         )?;
-        let mut pending = pending;
+        let mut pending = player["pending"].as_array().cloned().unwrap_or_default();
+        let pos = pending.iter().position(|event| event["index"].as_str() == Some(&event_index))
+            .ok_or_else(|| RuleError::internal("黑流树海场景事件缺失"))?;
         pending.remove(pos);
         for event in &mut change.events {
             if let Some(scene) = event.pointer_mut("/content/scene") {
@@ -1317,6 +1383,7 @@ fn select_choice_inner(
         dice_rewards = std::mem::take(&mut additional_rewards);
     } else {
         if is_incident
+            || (theme == "rogue_6" && event_type == "GAME_INIT_SUPPORT")
             || is_portal
             || (theme == "rogue_5" && matches!(choice, "choice_ro5_bosslokk_4" | "choice_ro5_heaven3_1"))
             || (theme == "rogue_6" && (data.description.contains("零件箱容量")
@@ -1332,7 +1399,7 @@ fn select_choice_inner(
         let mut deterministic_items = if previewed_rewards && data.item_id.is_empty() {
             Vec::new()
         } else {
-            choice_deterministic_items(&theme, &detail, &data, choice, now, pool_config.as_ref())
+            choice_deterministic_items(state, &current, &theme, &detail, &data, choice, now, pool_config.as_ref())
         };
         if theme == "rogue_5" {
             if let Some((item, count)) = super::jiyuan::entry_ap(&detail, &data.item_id) {
@@ -1365,7 +1432,11 @@ fn select_choice_inner(
                 } else {
                     None
                 };
-                if let Some(kind) = kind {
+                if quiet_room && effect.contains("珍贵的加工品") {
+                    if let Some(item) = super::blackstream_relics::surprise::rare_vehicle(pkg, &detail, now, &event_index) {
+                        add_choice_reward(&mut deterministic_items, item, 1);
+                    }
+                } else if let Some(kind) = kind {
                     let count = count
                         .trim_end_matches('件')
                         .parse::<i64>()
@@ -1409,7 +1480,9 @@ fn select_choice_inner(
             }
         } else if event_type == "GAME_INIT_SUPPORT" && data.func_icon.ends_with("_unknown") {
             // 开局支援的「随机收藏品」：内容包没有支援选项奖励池（WEAK）。
-            let pool = item_pool(&detail, &theme, "relic");
+            let pool = if theme == "rogue_6" {
+                super::blackstream_relics::random_pool(state, &detail, &current)
+            } else { item_pool(&detail, &theme, "relic") };
             if !pool.is_empty() {
                 let mut rng = SeededRng::new(seed(now, &theme, &format!("support|{choice}")));
                 let pick = rng_below(&mut rng, pool.len());
@@ -1533,6 +1606,23 @@ fn select_choice_inner(
             set_event_seq(state, seq + 1)?;
             next_state = "PENDING";
         }
+        6 if theme == "rogue_6" && data.func_icon == "sacrifice" => {
+            events.push(super::blackstream_relic_exchange::enqueue(
+                state, &detail, &current, &event, choice,
+            )?);
+            next_state = "PENDING";
+        }
+        10 if theme == "rogue_6"
+            && super::blackstream_relic_exchange::finish_after_reward(state, choice) =>
+        {
+            if player["pending"].as_array().is_some_and(|pending| {
+                pending
+                    .iter()
+                    .any(|event| event["index"].as_str() != Some(event_index.as_str()))
+            }) {
+                next_state = "PENDING";
+            }
+        }
         _ if grid_entry => {
             let seq = ["rlv2", "run", "gridPortalSeq"];
             let zone_key = crate::ext::ext_get_i64(state, &seq).unwrap_or(3000);
@@ -1651,7 +1741,12 @@ fn select_choice_inner(
         CHOICE_LEAVE | CHOICE_ZONE_END if data.func_icon != "battle" => {
             // 官方 89 份 selectChoice：层推进发生在当前节点位于本层最后一列时；
             // leaveShop 复用同一 helper，避免两套层末判断漂移。
-            let advance = advance_after_node_leave(
+            if quiet_room {
+                push_messages.extend(super::blackstream_relics::grant_effect(
+                    state, pkg, &detail, &mut current, &mut player, "rogue_6_next_weather_2", 1, now, &event_index,
+                )?);
+            }
+            let advance = advance_after_exit(
                 state,
                 pkg,
                 now,
@@ -1660,6 +1755,7 @@ fn select_choice_inner(
                 &mut current,
                 &mut player,
                 &event_index,
+                quiet_room,
             )?;
             map_changed = advance.map_changed;
             next_state = advance.next_state;
@@ -1784,12 +1880,22 @@ fn select_choice_inner(
                     }
                 }
                 let seq = next_event_index(state)?;
-                events.push(json!({
-                    "index": format!("e_{seq}"),
-                    "type": "BATTLE",
-                    "content": { "battle": { "state": 0 } },
-                }));
-                set_event_seq(state, seq + 1)?;
+                if theme == "rogue_6" && choice == "choice_ro6_normal2_2" {
+                    let stages = ["ro6_t_13", "ro6_t_14", "ro6_t_15", "ro6_t_16"];
+                    let mut rng = SeededRng::new(seed(now, &theme, &format!("{choice}|{event_index}")));
+                    let stage = stages[rng_below(&mut rng, stages.len())];
+                    let event = super::blackstream_story::queue_battle(state, &mut current, &detail, stage, seq)?;
+                    crate::ext::ext_set(state, super::blackstream_relics::HUNT_MARK_EVENT, event["index"].clone())?;
+                    events.push(event);
+                    map_changed = true;
+                } else {
+                    events.push(json!({
+                        "index": format!("e_{seq}"),
+                        "type": "BATTLE",
+                        "content": { "battle": { "state": 0 } },
+                    }));
+                    set_event_seq(state, seq + 1)?;
+                }
                 next_state = "PENDING";
             } else if let Some(group) =
                 choice_dice_group.filter(|_| data.ty == 4 && theme == "rogue_2")

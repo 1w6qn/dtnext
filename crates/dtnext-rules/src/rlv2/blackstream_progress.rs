@@ -240,7 +240,7 @@ pub(crate) fn sync(state: &mut PlayerState, pkg: &Package, now: i64) -> Result<(
             outer["collect"].take(),
         )?;
     }
-    Ok(())
+    super::blackstream_relic_archive::sync(state, pkg, now)
 }
 
 fn unlock_professions(pkg: &Package, outer: &mut Value, current: &Value) {

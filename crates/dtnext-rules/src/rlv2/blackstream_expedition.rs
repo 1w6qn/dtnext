@@ -116,9 +116,11 @@ pub(super) fn on_new_floor(
         .and_then(Value::as_i64)
         .unwrap_or(0);
     player["property"]["population"]["max"] = json!(hope.saturating_add(2));
+    run_counter_add(state, &["hopeGained"], 2);
     let ending = current["troop"]["expeditionDetails"][&inst].as_i64() == Some(ENDING);
     if ending && !super::blackstream::has_relic(current, BEACON) {
-        gain_exploration_relic(state, current, THEME, BEACON, now);
+        let detail = pkg.record(RLV2_TABLE, RLV2_DETAILS, THEME).ok_or_else(|| RuleError::internal("黑流树海主题缺失"))?;
+        pushes.extend(super::blackstream_relics::gain(state, pkg, &detail, current, player, BEACON, now)?);
         rewards.push(json!({"id":BEACON,"count":1,"instId":""}));
         if !super::blackstream::has_relic(current, PACT) {
             pushes.extend(story::notify_ending(player, "ro6_ending_3"));
