@@ -996,6 +996,13 @@ pub enum ShardRequest {
         ids: Vec<String>,
         reply: oneshot::Sender<ShardResult>,
     },
+    UnlockSpecialOperatorNode {
+        uid: String,
+        now: i64,
+        inst_id: String,
+        node_id: String,
+        reply: oneshot::Sender<ShardResult>,
+    },
     /// /troop/pinSpecialOperator（WAL op=279）。
     PinSpecialOperator {
         uid: String,
@@ -2046,6 +2053,7 @@ impl ShardRequest {
             | Self::MainlineClueUnlock { uid, now, .. }
             | Self::MainlineClueRead { uid, now, .. }
             | Self::MainlineClueRewards { uid, now, .. }
+            | Self::UnlockSpecialOperatorNode { uid, now, .. }
             | Self::PinSpecialOperator { uid, now, .. }
             | Self::TeamCollectionReward { uid, now, .. }
             | Self::StoryReviewMarkAcceKnown { uid, now, .. }

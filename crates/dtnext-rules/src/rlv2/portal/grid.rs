@@ -1575,6 +1575,15 @@ fn execute_route(
 
     // 终点处理会写入事件序号、战斗私有状态等；候选状态失败时整体丢弃。
     let mut candidate = state.fork();
+    let cost = current["module"]["gridZone"]["stepRemain"].as_i64().unwrap_or(0) - plan.remaining_ap;
+    crate::rlv2::training::spent(&mut candidate, &current, "moveAp", cost)?;
+    if plan.wandering_resident {
+        crate::rlv2::training::spent(&mut candidate, &current, "bandits", 1)?;
+    } else if plan.opens_event() {
+        crate::rlv2::training::nonbattle_node(
+            &mut candidate, &current, plan.zone, plan.destination_id(), plan.kind,
+        )?;
+    }
     candidate.set_i64(
         &["rlv2", "current", "module", "gridZone", "stepRemain"],
         plan.remaining_ap,
@@ -1682,6 +1691,7 @@ pub(crate) fn empty_step(
     current["module"]["gridZone"]["stepRemain"] = json!(remain - 1);
     let mut candidate = state.fork();
     super::super::run_counter_add(&mut candidate, &["emptySteps"], 1);
+    crate::rlv2::training::spent(&mut candidate, &current, "moveAp", 1)?;
     if crate::rlv2::blackstream::after_action(&mut candidate, pkg, now, &mut current, &mut player)?
     {
         candidate.set_value(&["rlv2", "current", "map"], current["map"].take())?;

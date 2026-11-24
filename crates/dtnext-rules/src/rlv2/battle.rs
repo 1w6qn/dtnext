@@ -18,6 +18,7 @@ pub struct BattleOutcome {
     pub deployments: std::collections::BTreeMap<String, i64>,
     pub skill_triggers: std::collections::BTreeMap<String, i64>,
     pub enemy_kills: std::collections::BTreeMap<String, i64>,
+    pub radian_kill_event: i64,
 }
 
 impl BattleOutcome {
@@ -276,6 +277,7 @@ pub(super) fn start_battle_at_node(
     player["state"] = json!("PENDING");
     player["cursor"] = json!({ "zone": zone, "position": to });
     player["trace"] = Value::Array(trace);
+    let runes = super::training_effects::battle_runes(state, pkg, &theme, zone);
     player["pending"] = json!([{
         "index": format!("e_{event_index}"),
         "type": "BATTLE",
@@ -287,7 +289,7 @@ pub(super) fn start_battle_at_node(
             "boxInfo": {},
             "tmpChar": [],
             "sanity": sanity,
-            "unKeepBuff": [],
+            "unKeepBuff": runes,
         } }
     }]);
     state.set_value(&["rlv2", "current", "player"], player)?;
@@ -295,6 +297,9 @@ pub(super) fn start_battle_at_node(
     if current.get("module") != module_before_sky_move.as_ref() {
         if let Some(module) = current.get("module").cloned() {
             state.set_value(&["rlv2", "current", "module"], module)?;
+        }
+        if theme == "rogue_5" && current.pointer(&format!("/module/sky/zones/{zone_key}")).is_some() {
+            super::training::spent(state, &current, "spZoneSteps", 1)?;
         }
     }
     crate::ext::ext_set(
@@ -479,7 +484,7 @@ fn start_queued_battle_inner(
         ("boxInfo", json!({})),
         ("tmpChar", json!([])),
         ("sanity", json!(0)),
-        ("unKeepBuff", json!([])),
+        ("unKeepBuff", json!(super::training_effects::battle_runes(state, pkg, &theme, zone))),
     ] {
         battle.entry(key.to_string()).or_insert(value);
     }
@@ -569,6 +574,7 @@ pub fn battle_finish_with_data(
         deployments: counts(&report, "charStats", "charId", Some("SPAWN")),
         skill_triggers: counts(&report, "skillTrigStats", "skillId", None),
         enemy_kills: counts(&report, "enemyStats", "enemyId", Some("HP_ZERO")),
+        radian_kill_event: super::training::stage_event_count(&report),
     };
     let finish = battle_finish(state, pkg, now, &outcome)?;
     Ok((outcome, finish))
@@ -648,13 +654,21 @@ fn battle_finish_inner(
     let stage = snapshot.get("stage").and_then(Value::as_str).unwrap_or_default();
     let hunt = snapshot.get("hunt").and_then(Value::as_bool) == Some(true);
     let hunt_boss = snapshot.get("huntBoss").and_then(Value::as_bool) == Some(true);
-    let ending = if theme == "rogue_6" {
-        super::blackstream::ending_for_stage(stage)
-    } else { None };
+    let ending = match theme.as_str() {
+        "rogue_5" => super::training::jiyuan_ending(pkg, stage),
+        "rogue_6" => super::blackstream::ending_for_stage(stage).map(str::to_owned),
+        _ => None,
+    };
     let final_battle = if theme == "rogue_6" {
         let current = state.get(&["rlv2", "current"]).ok_or_else(|| RuleError::internal("对局状态缺失"))?;
-        matches!(ending, Some("ro6_ending_3" | "ro6_ending_4"))
+        matches!(ending.as_deref(), Some("ro6_ending_3" | "ro6_ending_4"))
             || (zone == 1004 && ending.is_some() && !super::blackstream::alternate_final_floor(&current))
+    } else if theme == "rogue_5" {
+        let continued = zone == 5 && state.get(&["rlv2", "current"]).is_some_and(|current| {
+            super::blackstream::has_relic(&current, "rogue_5_relic_final_1")
+                || super::blackstream::has_relic(&current, "rogue_5_relic_final_6")
+        });
+        ending.is_some() && !continued
     } else {
         zone_end || node_type & 4 != 0
     };
@@ -736,6 +750,10 @@ fn battle_finish_inner(
         if let Some(slot) = battle_slot {
             run_counter_add(state, &["battles", slot], 1);
         }
+    }
+    if victory && matches!(theme.as_str(), "rogue_5" | "rogue_6") {
+        let current = state.get(&["rlv2", "current"]).ok_or_else(|| RuleError::internal("对局状态缺失"))?;
+        super::training::victory(state, &current, &snapshot, node_type, zone, &node_index, outcome.radian_kill_event)?;
     }
     if hunt {
         super::blackstream::finish_hunt(state, victory, now)?;

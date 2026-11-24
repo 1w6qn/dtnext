@@ -3,6 +3,28 @@
   "note": "启发式（路径分词 vs 类名）匹配不到的路径，由人工核对反编译客户端后补上。每条必须带 evidence。",
   "overrides": [
     {
+      "path": "/troop/SpecialOperatorUnlockNode",
+      "request": "SpecialOperatorBoardUnlockNodeRequest",
+      "response": "PlayerDeltaResponse",
+      "request_fields": [
+        {
+          "name": "instId",
+          "ty": "string"
+        },
+        {
+          "name": "nodeId",
+          "ty": "string"
+        }
+      ],
+      "response_fields": [
+        {
+          "name": "playerDataDelta",
+          "ty": "PlayerDataDelta"
+        }
+      ],
+      "evidence": "PC 2.7.91 SpecialOperatorBoardService.UNLOCK_NODE / SpecialOperatorBoardUnlockNodeRequest；官服抓包 R-1787477989284-0439 返回 troop.spOperator 的 delta。"
+    },
+    {
       "path": "/rlv2/normal/refreshMission",
       "request": "RoguelikeTopicRefreshMissionRequest",
       "response": "RoguelikeTopicRefreshMissionResponse",

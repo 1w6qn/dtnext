@@ -248,6 +248,7 @@ pub(super) fn apply(context: &Context<'_>, state: &mut PlayerState, record: &Rec
                 deployments: serde_json::from_value(payload["deployments"].clone()).unwrap_or_default(),
                 skill_triggers: serde_json::from_value(payload["skillTriggers"].clone()).unwrap_or_default(),
                 enemy_kills: serde_json::from_value(payload["enemyKills"].clone()).unwrap_or_default(),
+                radian_kill_event: payload["radianKillEvent"].as_i64().unwrap_or(0),
             };
             if let Err(err) = dtnext_rules::rlv2::battle_finish(state, package, record.ts, &outcome)
             {
@@ -374,7 +375,8 @@ pub(super) fn apply(context: &Context<'_>, state: &mut PlayerState, record: &Rec
                 .get("optionId")
                 .and_then(serde_json::Value::as_str)
                 .unwrap_or_default();
-            if let Err(err) = dtnext_rules::rlv2::recruit_char(state, ticket_index, option_id) {
+            let Some(package) = package else { return };
+            if let Err(err) = dtnext_rules::rlv2::recruit_char(state, package, record.ts, ticket_index, option_id) {
                 tracing::warn!(
                     seq = record.seq,
                     uid = %record.uid,
@@ -461,6 +463,7 @@ pub(super) fn apply(context: &Context<'_>, state: &mut PlayerState, record: &Rec
             if let Err(err) = dtnext_rules::rlv2::recruit_assist_char(
                 state,
                 package,
+                record.ts,
                 ticket_index,
                 profession,
                 assist_uid,

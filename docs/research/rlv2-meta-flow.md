@@ -35,6 +35,15 @@
 - 更新期从 `Updates` 取月委托有效期，按 `MonthMission` 等级内权重抽 1A、1B、2C；月初覆盖，最多刷新 4 次。常规行动先入账探索样本，未封顶时另结算 `outer.missionBp`。实践者按 `MonthSquad` 的开放时间和指定部署／技能触发跨局累计，首次达标按内容包发放报酬；常驻后不再发其中的样本。不把实践者对局算作常规行动；实践随行录和各期专属开局藏品不在这条报酬实现内。
 - `bp`、`buff`、`mission`、`monthTeam` 保持客户端原生结构。开局成长快照、算子余数及本局计数位于隐藏分区。领奖／购买／刷新分别使用 WAL op 300／301／302；战报部署次数、技能触发及有效击杀的聚合值写入战斗 WAL，实时与重放共用规则。
 
+### 特勤培训（当前实现）
+
+国服 2.7.91 的 `SpecialOperatorTable` 将电弧（RL05）和机械师（RL06）绑定到各自主题。节点由 `OperatorDetailData` 规定阶段、等级、前置、任务及目标值；没有材料消费，也没有独立详情或重置端点。已持有干员才累计培训进度。
+
+- 常规行动每分换 27 经验，未到当前精英阶段上限的经验按 `SpecialOperatorExpMap` 升级；满级溢出丢弃。从 `gameSettle.outer.spOperatorInfo[]` 发送前后等级、经验。周任务在任务板开放后，按 `SoCharMissionGroupInfo` 及周周期维护；单领、批领复用现行任务端点，奖励直接进入置顶特勤干员，不进仓库，满级时可切换对象再领。机制依据：[电弧](https://prts.wiki/w/Raidian#特勤培训)、[机械师](https://prts.wiki/w/机械师#特勤培训)、[任务列表](https://prts.wiki/w/任务列表)。
+- `POST /troop/SpecialOperatorUnlockNode {instId,nodeId}` 校验节点所属、前置和任务实际完成值；满进度的进行中任务也可点亮。记录写入 `troop.spOperator[charId][type][nodeId]`，等级、精英化、技能、模组和 `master` 投影写回干员原有字段。`/troop/pinSpecialOperator {instId}` 写 `mission.pinnedSpecialOperator=charId`。协议形状以 2.7.91 DTO 以及点亮回包 R-1787477989284-0439 为准。
+- 局内事实以实际模式、难度、结局和分队记录，不能用高难度的不同结局串联完成定向条件。精通随新局冻结：战斗型用 `master` 投影；招募、后备、层数效果按对应内容包规则兑现。任务累计与快照存 `dnExt`，节点点亮走用户分区 WAL；探索及战报事实沿 RLV2 WAL 重放。
+- 界园现仍未覆盖黑白入玄／无中生有的完整剧情取物链，以及明烛试炼、借用库存和以战伺烛等秉烛来源。相应培训条件不会以普通通关或通用击杀替代；未作官方客户端端到端对拍。
+
 ### 1.2 /rlv2/useTotem（萨米「密文板」宣告）
 
 #### 1.2.1 路由与客户端类【A】

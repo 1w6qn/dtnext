@@ -66,6 +66,7 @@ pub struct GameSettleOutcome {
     pub game: Value,
     pub outer: Value,
     pub mission_samples: i64,
+    pub sp_operator_info: Vec<Value>,
 }
 
 /// 消费 current.player.pending 里的 GAME_SETTLE，返回结算响应三段，并清空 current。
@@ -272,6 +273,14 @@ fn game_settle_inner(
         buff.insert("score".into(), json!(buff_score_after));
     }
     state.set_value(&["rlv2", "outer", &theme], outer.clone())?;
+    crate::rlv2::training::settle(state, &current, &brief, success == 1)?;
+    crate::mission::sync_special_training(state, pkg)?;
+    let sp_operator_info = if crate::rlv2::training::owned_at_start(state, &theme) {
+        crate::special_operator::settle_exp(state, pkg, &theme, &mode, score_i64)?
+    } else {
+        Vec::new()
+    };
+    crate::mission::on_rlv2_settled(state, pkg, now, &theme)?;
 
     // ---- game ----
     let mut game = Map::new();
@@ -319,6 +328,7 @@ fn game_settle_inner(
         game: Value::Object(game),
         outer,
         mission_samples,
+        sp_operator_info,
     })
 }
 

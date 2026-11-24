@@ -18302,6 +18302,49 @@
       }
     },
     {
+      "service": "troop/SpecialOperatorUnlockNode",
+      "path": "/troop/SpecialOperatorUnlockNode",
+      "method": "POST",
+      "request": "SpecialOperatorBoardUnlockNodeRequest",
+      "response": "PlayerDeltaResponse",
+      "envelope": "delta",
+      "priority": 1,
+      "status": 200,
+      "state": "implemented",
+      "source": "client-observed",
+      "auth": true,
+      "body": {
+        "mode": "strict-object",
+        "fields": [
+          {
+            "name": "inst_id",
+            "wire": [
+              "instId"
+            ],
+            "ty": "string",
+            "required": true
+          },
+          {
+            "name": "node_id",
+            "wire": [
+              "nodeId"
+            ],
+            "ty": "string",
+            "required": true
+          }
+        ]
+      },
+      "handler": "troop-unlock-special-operator-node",
+      "response_layout": {
+        "fields": [
+          {
+            "name": "playerDataDelta",
+            "kind": "delta"
+          }
+        ]
+      }
+    },
+    {
       "service": "troop/pinSpecialOperator",
       "path": "/troop/pinSpecialOperator",
       "method": "POST",

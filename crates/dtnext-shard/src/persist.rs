@@ -1371,6 +1371,8 @@ pub const OP_CG_COLLECTION: u16 = 277;
 pub const OP_MAINLINE_CLUE: u16 = 278;
 /// /troop/pinSpecialOperator；置顶 charId 变更由 OP_USER_COMMIT_V2 冻结实际分区。
 pub const OP_PIN_SPECIAL_OPERATOR: u16 = 279;
+/// 特勤节点。本次写入的分区随 OP_USER_COMMIT_V2 提交。
+pub const OP_UNLOCK_SPECIAL_OPERATOR_NODE: u16 = 303;
 /// 历史 WAL 操作码：基建按技能边界分段推进，业务时间取记录 ts。
 ///
 /// 仅供迁移窗口内的历史重放；实时请求统一追加带版本的

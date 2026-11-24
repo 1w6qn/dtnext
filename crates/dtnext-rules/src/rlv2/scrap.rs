@@ -355,6 +355,7 @@ pub(super) fn gain(
         count_exploration_item(state, THEME, 1);
         pushes.push(push("rlv2GotRandScrap", json!({"idList":[next]})));
     }
+    super::training::scraps_gained(state, current, pushes.len() as i64)?;
     if overloaded(current) {
         pushes.push(push("rlv2ScrapLimit", json!({})));
     }

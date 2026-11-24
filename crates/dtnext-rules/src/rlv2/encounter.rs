@@ -46,6 +46,14 @@ pub(super) fn scene_choices(detail: &Record<'_>, scene_id: &str) -> Vec<String> 
     }
 
     let (stem, suffixes): (&str, &[u8]) = match scene_id {
+        "scene_ro5_end1_enter" => ("ro5_end1", &[1, 2]),
+        "scene_ro5_double5_enter" => ("ro5_double5", &[1, 2, 3]),
+        "scene_ro5_double5_2" => ("ro5_double5", &[4, 7, 8]),
+        "scene_ro5_double5_3" => ("ro5_double5", &[4, 7, 8]),
+        "scene_ro5_double5_4" => ("ro5_double5", &[5, 6, 7, 8]),
+        "scene_ro5_double5b_enter" => ("ro5_double5b", &[1, 2, 3]),
+        "scene_ro5_double5b_2" => ("ro5_double5b", &[4, 5]),
+        "scene_ro5_double5b_3" => ("ro5_double5b", &[4, 6]),
         "scene_ro6_sala1_enter" => ("ro6_sala1", &[1, 2]),
         "scene_ro6_sala2_enter" => ("ro6_sala2", &[1, 2]),
         "scene_ro6_sala1_1" => ("ro6_sala1", &[3]),

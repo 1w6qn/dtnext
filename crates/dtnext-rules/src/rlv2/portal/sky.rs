@@ -366,6 +366,7 @@ fn stored_ap(current: &mut Value, item_id: &str) -> i64 {
 }
 
 pub(in crate::rlv2) fn enter(
+    state: &mut PlayerState,
     pkg: &Package,
     detail: &Record<'_>,
     current: &mut Value,
@@ -421,8 +422,23 @@ pub(in crate::rlv2) fn enter(
         "rogue_5",
         &format!("sky|{choice}|{zone_id}|{zone_key}"),
     ));
-    let (sky_zone, map_zone, origin) =
-        make_zones(zone_id, zone_key, layout, columns, ap, &subtypes, &mut rng)?;
+    let (bonus, reveal) = super::super::training_effects::sky_bonus(state, current);
+    let (mut sky_zone, map_zone, origin) = make_zones(
+        zone_id, zone_key, layout, columns, ap.saturating_add(bonus), &subtypes, &mut rng,
+    )?;
+    if reveal {
+        if let Some(nodes) = sky_zone["nodes"].as_object_mut() {
+            let hidden: Vec<_> = nodes.iter().filter(|(_, node)| node["state"].as_i64() == Some(0))
+                .map(|(id, _)| id.clone()).collect();
+            if !hidden.is_empty() {
+                let index = (rng.next_f64() * hidden.len() as f64) as usize;
+                nodes.get_mut(&hidden[index]).expect("hidden sky node")["state"] = json!(SKY_UNLOCK);
+            }
+        }
+    }
+    if bonus > 0 {
+        crate::ext::ext_set_i64(state, &["rlv2", "run", "trainingSkyBonus"], 1)?;
+    }
 
     let mut current_candidate = current.clone();
     let mut player_candidate = player.clone();

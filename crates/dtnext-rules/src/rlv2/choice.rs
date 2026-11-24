@@ -948,6 +948,10 @@ pub(super) fn advance_after_node_leave(
         && super::blackstream::take_recall(state, current)?;
     let next_zone = if theme == "rogue_6" && (1000..1006).contains(&zone) {
         zone - 998 - i64::from(recalled)
+    } else if theme == "rogue_5" && zone == 5
+        && super::blackstream::has_relic(current, "rogue_5_relic_final_6")
+    {
+        7
     } else {
         zone + 1
     };
@@ -975,6 +979,9 @@ pub(super) fn advance_after_node_leave(
             super::blackstream_expedition::on_new_floor(state, pkg, current, player, now)?;
         }
         player["cursor"] = super::blackstream::enter_floor(state, pkg, current, next_zone, now, map_seed, extra, recalled, chased)?;
+        if !recalled {
+            super::training::pass_zone(state, current, zone)?;
+        }
         run_counter_add(state, &["passedZones"], 1);
         player["state"] = json!("WAIT_MOVE");
         return Ok(LeaveAdvance {map_changed:true,..unchanged});
@@ -1049,6 +1056,7 @@ pub(super) fn advance_after_node_leave(
     if let Some(truth) = truth {
         crate::ext::ext_set(state, &["rlv2", "truth", &next_zone.to_string()], truth)?;
     }
+    super::training::pass_zone(state, current, zone)?;
     player["state"] = json!(next_state);
     Ok(LeaveAdvance {
         map_changed: true,
@@ -1168,7 +1176,9 @@ fn select_choice_inner(
     let Some(data) = find_choice(&detail, choice) else {
         return Err(RuleError::bad_request(format!("未知的场景选项：{choice}")));
     };
-    if !super::scene_choice_available_id(&current, &player, &detail, choice) {
+    if (theme == "rogue_5" && !super::training_effects::choice_available(state, choice))
+        || !super::scene_choice_available_id(&current, &player, &detail, choice)
+    {
         return Err(RuleError::bad_request("该场景选项的持有条件未满足"));
     }
     if theme == "rogue_6" && super::blackstream_story::handles(choice) {
@@ -1415,6 +1425,22 @@ fn select_choice_inner(
         }
     }
     let mut map_changed = false;
+    if theme == "rogue_5" && scene["id"].as_str() == Some("scene_ro5_end1_enter")
+        && matches!(choice, "choice_ro5_end1_1" | "choice_ro5_end1_3")
+    {
+        let Some(source) = current.pointer_mut("/map/zones/5/nodes").and_then(Value::as_object_mut) else {
+            return Err(RuleError::internal("见字祠地图缺失"));
+        };
+        let selected = if choice == "choice_ro5_end1_3" { "ro5_b_5_b" } else { "ro5_b_5" };
+        for node in source.values_mut().filter(|node| node["zone_end"].as_bool() == Some(true)) {
+            node["stage"] = json!(selected);
+            map_changed = true;
+        }
+        player["toEnding"] = json!(if super::blackstream::has_relic(&current, "rogue_5_relic_final_6") {
+            "ro5_ending_4"
+        } else { "ro5_ending_2" });
+        player["chgEnding"] = json!(true);
+    }
     let mut next_state = "WAIT_MOVE";
     let mut events: Vec<Value> = Vec::new();
     let choice_dice_group = group_for_choice(pkg, &theme, choice);
@@ -1513,7 +1539,7 @@ fn select_choice_inner(
                 }
                 map_changed = true;
             } else if sky_entry {
-                super::portal::enter_sky(pkg, &detail, &mut current, &mut player, choice, now)?;
+                super::portal::enter_sky(state, pkg, &detail, &mut current, &mut player, choice, now)?;
                 map_changed = true;
             } else if rogue2_teleport {
                 let source_zone = player

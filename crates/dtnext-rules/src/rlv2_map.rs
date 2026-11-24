@@ -1686,9 +1686,13 @@ fn grid_rogue5_zone(detail: &Record<'_>, zone: i64, seed: u64, rules: &FloorConf
             g
         }
     };
-    // 战斗关卡：按列序依次取 ro5_n_{zone}_ 池（参考实现 pickStage 顺序），BOSS 取 ro5_b_{zone} 首个。
     let normal = stage_pool(detail, &format!("ro5_n_{zone}_"));
-    let boss = first_stage(detail, &format!("ro5_b_{zone}"));
+    // 第五层默认为破岁阵祀；祠堂口改写为昔字如烟，不能直接以层号选关卡。
+    let boss = match zone {
+        3 => first_stage(detail, "ro5_b_1"),
+        5 => first_stage(detail, "ro5_b_4"),
+        _ => first_stage(detail, &format!("ro5_b_{zone}")),
+    };
     let mut idx = 0usize;
     for x in 0..grid.heights.len() {
         for y in 0..grid.heights[x] {

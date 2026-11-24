@@ -1900,6 +1900,14 @@ fn target_of(meta: &MissionDef) -> i64 {
         "HasEquipment" => param(3),
         // 专精分支 1 是「等级达到即完成 1 次」，target 恒 1。
         "UpgradeSpecialization" if branch == "1" => 1,
+        "Rlv2PassZoneSpec" | "Rlv2CandleTimes" | "Rlv2SpZoneSteps" | "Rlv2MeetBandit"
+        | "Rlv2MoveCostAp" => param(4),
+        "Rlv2PassNodeSpec" => param(5),
+        "Rlv2BandGradeCnt" | "Rlv2EndingBandGradeCnt" | "Rlv2RecruitSpecificChar"
+        | "Rlv2UpgradeSpecificChar" => param(3),
+        "Rlv2StageSimpleEventMore" => param(6),
+        "Rlv2GainItem" if branch == "1" => param(1),
+        "Rlv2ShopRecycle" => param(2),
         // GainTeamChar：官方存档 target 恒 1，真实门槛在 Param[1]（见 set_team_char_node）。
         "GainTeamChar" | "Rlv2SettleGameTimes" => 1,
         // 其余「Param[1] = 目标值」的模板族（日常/周常/特勤与养成/基建单目标）。
@@ -2186,27 +2194,87 @@ fn seed_special_operator(
         let Some(id) = entry.str("Key").filter(|key| !key.is_empty()) else {
             continue;
         };
-        // 归属干员：NodeUnlockMissionData 的 Value 是一条 MissionData，MissionGroup 即 charId。
-        let owner = entry
-            .table("Value")
-            .and_then(|value| value.str("MissionGroup").map(str::to_string))
-            .unwrap_or_default();
-        if !owned.contains(&owner) {
+        let Some(row) = entry.table("Value") else { continue };
+        let meta = meta_from_record(pkg, id, &row, Some(SPECIAL_OPERATOR_MISSION_TYPE));
+        if !owned.contains(&meta.mission_group) || !conditions_met(state, pkg, &meta) {
             continue;
         }
-        if state
-            .get(&["mission", "missions", SPECIAL_OPERATOR_MISSION_TYPE, id])
-            .is_some()
+        let phase = state_of(state, &meta.ty, id);
+        if phase >= MISSION_STATE_ACTIVE {
+            continue;
+        }
+        if set_node(state, &meta, MISSION_STATE_ACTIVE, target_of(&meta), 0)? {
+            touched += 1;
+        }
+    }
+    Ok(touched)
+}
+
+/// 任务仅在干员已持有时开放；已确认进度不能被回算覆盖。
+pub(crate) fn sync_special_training(state: &mut PlayerState, pkg: &Package) -> Result<(), RuleError> {
+    let owned = owned_special_operators(state, pkg);
+    if owned.is_empty() { return Ok(()) }
+    seed_special_operator(state, pkg, &owned)?;
+    let Some(root) = pkg.root_record(SPECIAL_OPERATOR_TABLE, SPECIAL_OPERATOR_CLASS) else { return Ok(()) };
+    let Some(rows) = root.list(SPECIAL_OPERATOR_MISSION_FIELD) else { return Ok(()) };
+    let totals: std::collections::BTreeMap<_, _> = owned.iter()
+        .map(|id| (id, crate::rlv2::training::training_progress(state, id))).collect();
+    for entry in (0..rows.len()).filter_map(|i| rows.table(i)) {
+        let (Some(id), Some(row)) = (entry.str("Key"), entry.table("Value")) else { continue };
+        let meta = meta_from_record(pkg, id, &row, Some(SPECIAL_OPERATOR_MISSION_TYPE));
+        let Some(total) = totals.get(&meta.mission_group) else { continue };
+        if state_of(state, &meta.ty, id) != MISSION_STATE_ACTIVE || !conditions_met(state, pkg, &meta) {
+            continue;
+        }
+        let target = target_of(&meta);
+        let value = progress_of(state, &meta).first().map_or(0, |&(_, value)| value);
+        let available = crate::special_operator::training_value(pkg, &meta.template, &meta.param, total);
+        if available > value {
+            set_node(state, &meta, MISSION_STATE_ACTIVE, target, available)?;
+        }
+    }
+    Ok(())
+}
+
+pub(crate) fn special_training_completed(
+    state: &mut PlayerState, pkg: &Package, char_id: &str, mission: &str,
+) -> bool {
+    special_operator_mission(pkg, mission).is_some_and(|meta| {
+        meta.mission_group == char_id
+            && state_of(state, &meta.ty, mission) >= MISSION_STATE_ACTIVE
+            && progress_of(state, &meta).first().is_some_and(|&(_, actual)| actual >= target_of(&meta))
+    })
+}
+
+pub(crate) fn sync_special_weekly(state: &mut PlayerState, pkg: &Package, now: i64) -> Result<(), RuleError> {
+    let owned = owned_special_operators(state, pkg);
+    seed_special_operator_weekly(state, pkg, now, false, &owned)?;
+    Ok(())
+}
+
+pub(crate) fn on_rlv2_settled(
+    state: &mut PlayerState, pkg: &Package, now: i64, theme: &str,
+) -> Result<(), RuleError> {
+    if owned_special_operators(state, pkg).is_empty() {
+        return Ok(());
+    }
+    refresh_mission_period(state, pkg, now)?;
+    sync_special_weekly(state, pkg, now)?;
+    for id in active_special_operator_weekly_ids(pkg, now) {
+        let Some(meta) = meta_of(pkg, &id) else { continue };
+        if !(meta.template == "Rlv2SettleGameTimes"
+            || (meta.template == "Rlv2SettleGame" && param_at(&meta, 2) == theme))
+            || state_of(state, &meta.ty, &id) != MISSION_STATE_ACTIVE
         {
             continue;
         }
-        state.set_value(
-            &["mission", "missions", SPECIAL_OPERATOR_MISSION_TYPE, id],
-            json!({ "state": MISSION_STATE_LOCKED, "progress": [] }),
-        )?;
-        touched += 1;
+        let target = target_of(&meta);
+        let value = progress_of(state, &meta).first().map_or(0, |&(_, value)| value);
+        if value < target {
+            set_node(state, &meta, MISSION_STATE_ACTIVE, target, value + 1)?;
+        }
     }
-    Ok(touched)
+    Ok(())
 }
 
 /// 上一次周期刷新时间（官方字段 `status.lastRefreshTs`；0 = 从未刷新）。
@@ -2920,7 +2988,7 @@ fn confirm_data_only_mission(
 ) -> Result<(), RuleError> {
     if let Some(meta) = special_operator_mission(pkg, mission_id) {
         if state_of(state, &meta.ty, mission_id) != MISSION_STATE_ACTIVE
-            || !progress_full(state, &meta)
+            || !special_training_completed(state, pkg, &meta.mission_group, mission_id)
             || !conditions_met(state, pkg, &meta)
             || !owned_special_operators(state, pkg).contains(&meta.mission_group)
         {
@@ -3016,6 +3084,26 @@ fn confirm_one_version(
         return Ok(());
     }
     if !progress_full(state, &meta) {
+        return Ok(());
+    }
+    if meta.ty == SPECIAL_OPERATOR_WEEKLY_MISSION_TYPE {
+        let Some(char_id) = crate::special_operator::pinned_recipient(state, pkg) else { return Ok(()) };
+        if !crate::special_operator::can_gain_exp(state, pkg, &char_id) {
+            return Ok(());
+        }
+        let amount = meta.rewards.iter().filter(|reward| reward.item_type == "SO_CHAR_EXP")
+            .fold(0i64, |sum, reward| sum.saturating_add(reward.count));
+        if amount <= 0 { return Ok(()) }
+        crate::special_operator::gain_exp(state, pkg, &char_id, amount)?;
+        for reward in meta.rewards.iter().filter(|reward| reward.item_type == "SO_CHAR_EXP") {
+            merge_items(&mut out.items, vec![GrantedItem {
+                id: reward.id.clone(), count: reward.count, ty: reward.item_type.clone(),
+            }]);
+            out.reward_items.push(json!({"id":reward.id,"count":reward.count,"type":reward.item_type}));
+        }
+        let target = target_of(&meta);
+        write_node(state, &meta, MISSION_STATE_CLAIMED, target, target)?;
+        out.changed = true;
         return Ok(());
     }
     let progress = progress_of(state, &meta);

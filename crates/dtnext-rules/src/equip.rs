@@ -364,6 +364,9 @@ pub fn unlock_equipment(
     let Some(def) = load_equip(package, equip_id) else {
         return Ok(EquipOutcome::empty(char_inst_id));
     };
+    if crate::special_operator::is_special_operator(package, &def.char_id) {
+        return Ok(EquipOutcome::empty(char_inst_id));
+    }
     let Some(char) = char_object(state, char_inst_id) else {
         return Ok(EquipOutcome::empty(char_inst_id));
     };
@@ -412,6 +415,9 @@ pub fn upgrade_equipment(
     let Some(def) = load_equip(package, equip_id) else {
         return Ok(EquipOutcome::empty(char_inst_id));
     };
+    if crate::special_operator::is_special_operator(package, &def.char_id) {
+        return Ok(EquipOutcome::empty(char_inst_id));
+    }
     let Some(char) = char_object(state, char_inst_id) else {
         return Ok(EquipOutcome::empty(char_inst_id));
     };

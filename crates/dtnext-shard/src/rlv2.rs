@@ -316,6 +316,7 @@ impl ShardWorker {
             "deployments": report.deployments,
             "skillTriggers": report.skill_triggers,
             "enemyKills": report.enemy_kills,
+            "radianKillEvent": report.radian_kill_event,
         }))
         .unwrap_or_default();
         self.log_record(now, uid, OP_RLV2_BATTLE_FINISH, &payload);
@@ -514,9 +515,11 @@ impl ShardWorker {
         ticket_index: &str,
         option_id: &str,
     ) -> ShardResult {
+        let package = self.resources.package.clone()
+            .ok_or_else(|| ShardError::internal("内容包未加载，无法招募干员"))?;
         let outcome = {
             let player = self.player_mut(uid).map_err(anyhow_to_shard)?;
-            dtnext_rules::rlv2::recruit_char(&mut player.player, ticket_index, option_id)
+            dtnext_rules::rlv2::recruit_char(&mut player.player, &package, now, ticket_index, option_id)
                 .map_err(ShardError::from)?
         };
         if outcome.changed {
@@ -636,6 +639,7 @@ impl ShardWorker {
             dtnext_rules::rlv2::recruit_assist_char(
                 &mut player.player,
                 &package,
+                now,
                 ticket_index,
                 profession,
                 assist_uid,
@@ -772,9 +776,12 @@ impl ShardWorker {
                     .unwrap_or_else(|| serde_json::json!({}));
                 let outcome = dtnext_rules::rlv2_settle::game_settle(&mut staged.player, package, now)
                     .map_err(ShardError::from)?;
-                let outer = dtnext_rules::rlv2_settle::build_settle_outer(
+                let mut outer = dtnext_rules::rlv2_settle::build_settle_outer(
                     &outer_before, &outcome.outer, outcome.mission_samples,
                 );
+                if !outcome.sp_operator_info.is_empty() {
+                    outer["spOperatorInfo"] = serde_json::Value::Array(outcome.sp_operator_info);
+                }
                 let game_bytes = serde_json::to_vec(&outcome.game).unwrap_or_default();
                 let outer_bytes = serde_json::to_vec(&outer).unwrap_or_default();
                 let forced: [&[&str]; 2] = [

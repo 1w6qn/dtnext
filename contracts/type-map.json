@@ -7,14 +7,14 @@
     "classes": 24518,
     "request_classes": 747,
     "response_classes": 686,
-    "paths": 367,
-    "both": 256,
+    "paths": 368,
+    "both": 257,
     "request_only": 3,
     "response_only": 2,
     "unmatched": 106,
     "bind_pairs": 13,
     "bind_hits": 13,
-    "manual_overrides": 114
+    "manual_overrides": 115
   },
   "ground_truth": [
     {
@@ -8548,6 +8548,37 @@
       },
       "envelope": "delta",
       "evidence": "PC 2.7.91 installed global-metadata.dat + GameAssembly.dll offline type query; cross-checked 2.7.71 Assembly-CSharp/Torappu/CommonStartBattleRequest.cs, CommonStartBattleResponse.cs, CommonFinishBattleRequest.cs, CommonFinishBattleResponse.cs and corresponding derived classes. Explicit outer fields avoid nested-class scanner truncation; all responses inherit PlayerDeltaResponse. Native namespace Torappu.UI.TrainingCamp; start has no own response fields."
+    },
+    {
+      "path": "/troop/SpecialOperatorUnlockNode",
+      "request": {
+        "class": "SpecialOperatorBoardUnlockNodeRequest",
+        "confidence": "manual-override",
+        "base": null,
+        "fields": [
+          {
+            "name": "instId",
+            "ty": "string"
+          },
+          {
+            "name": "nodeId",
+            "ty": "string"
+          }
+        ]
+      },
+      "response": {
+        "class": "PlayerDeltaResponse",
+        "confidence": "manual-override",
+        "base": "IPlayerPushMsgResponse",
+        "fields": [
+          {
+            "name": "playerDataDelta",
+            "ty": "PlayerDataDelta"
+          }
+        ]
+      },
+      "envelope": "delta",
+      "evidence": "PC 2.7.91 SpecialOperatorBoardService.UNLOCK_NODE / SpecialOperatorBoardUnlockNodeRequest；官服抓包 R-1787477989284-0439 返回 troop.spOperator 的 delta。"
     },
     {
       "path": "/troop/pinSpecialOperator",

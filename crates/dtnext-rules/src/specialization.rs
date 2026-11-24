@@ -98,6 +98,8 @@ pub enum SpecReject {
     NoTrainee,
     /// 干员不存在。
     NoChar,
+    /// 特勤干员只通过特勤培训提升专精。
+    SpecialOperator,
     /// 技能下标越界。
     NoSkill,
     /// 技能未解锁（skill.unlock != 1）。
@@ -126,6 +128,7 @@ impl SpecReject {
         match self {
             Self::NoTrainee => "no-trainee",
             Self::NoChar => "no-char",
+            Self::SpecialOperator => "special-operator",
             Self::NoSkill => "no-skill",
             Self::SkillLocked => "skill-locked",
             Self::NeedElite => "need-elite",
@@ -239,6 +242,12 @@ fn number(value: &Value) -> Option<f64> {
 
 fn char_key(inst: i64) -> String {
     inst.to_string()
+}
+
+fn is_special_trainee(state: &mut PlayerState, package: &Package, inst: i64) -> bool {
+    state
+        .get_str(&["troop", "chars", &char_key(inst), "charId"])
+        .is_some_and(|char_id| crate::special_operator::is_special_operator(package, &char_id))
 }
 
 fn path_refs(segments: &[String]) -> Vec<&str> {
@@ -896,6 +905,18 @@ pub fn upgrade_specialization(
     request: &UpgradeRequest,
     instant: bool,
 ) -> Result<SpecUpgradeOutcome, RuleError> {
+    let mut out = SpecUpgradeOutcome::default();
+    let mut target_skill = request.skill_index.filter(|value| *value >= 0);
+    // 自动推导只匹配 WAITING 工位；时间推进不会改变这类工位的学员。
+    let trainee = request.char_inst_id.or_else(|| {
+        let rooms = training_rooms(state)?;
+        find_room(&rooms, None, target_skill, true).map(|(_, room)| trainee_inst(room))
+    });
+    if let Some(inst) = trainee.filter(|&inst| is_special_trainee(state, package, inst)) {
+        out.char_inst_id = inst;
+        out.reject = Some(SpecReject::SpecialOperator);
+        return Ok(out);
+    }
     let now = if training_assist_enabled(state) {
         now.max(crate::accrue::building_clock(state).unwrap_or(now))
     } else {
@@ -905,7 +926,6 @@ pub fn upgrade_specialization(
     if crate::accrue::building_clock(state).is_some() {
         crate::accrue::accrue_building_outputs_to(state, Some(package), now)?;
     }
-    let mut out = SpecUpgradeOutcome::default();
     let Some(rooms) = training_rooms(state) else {
         out.reject = Some(SpecReject::NoTrainee);
         return Ok(out);
@@ -914,7 +934,6 @@ pub fn upgrade_specialization(
         out.reject = Some(SpecReject::NoTrainee);
         return Ok(out);
     }
-    let mut target_skill = request.skill_index.filter(|value| *value >= 0);
     // 训练室推导：显式 charInstId 优先；否则找 WAITING 且 targetSkill 匹配的 trainee。
     let derived = find_room(&rooms, request.char_inst_id, target_skill, true);
     let char_inst_id = request
@@ -1224,7 +1243,12 @@ fn complete_upgrade_specialization_prepared(
         out.reject = Some(SpecReject::NoChar);
         return Ok(out);
     };
-    let _ = troop_char;
+    if crate::char_ops::char_id_of(troop_char)
+        .is_some_and(|char_id| crate::special_operator::is_special_operator(package, &char_id))
+    {
+        out.reject = Some(SpecReject::SpecialOperator);
+        return Ok(out);
+    }
     let Some(skill) = read_skill(state, inst, skill_index) else {
         out.reject = Some(SpecReject::NoSkill);
         return Ok(out);

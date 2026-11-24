@@ -89,6 +89,8 @@ pub fn finish_event(state: &mut PlayerState, pkg: &Package, now: i64) -> Result<
                 now,
             )?;
         }
+        super::training_effects::first_floor(state, pkg, &mut current)?;
+        state.set_value(&["rlv2", "current", "troop"], current["troop"].take())?;
         crate::ext::ext_set_i64(state, &["rlv2", "run", "exploring"], 1)?;
         map = current["map"].take();
         module = current["module"].take();
@@ -912,6 +914,14 @@ pub(super) fn move_to_event(
     if current.get("module") != module_before_move.as_ref() {
         if let Some(module) = current.get("module").cloned() {
             state.set_value(&["rlv2", "current", "module"], module)?;
+        }
+    }
+    if theme == "rogue_5" {
+        super::training::nonbattle_node(state, &current, zone, &node_index, node_type)?;
+        if current.get("module") != module_before_move.as_ref()
+            && current.pointer(&format!("/module/sky/zones/{zone_key}")).is_some()
+        {
+            super::training::spent(state, &current, "spZoneSteps", 1)?;
         }
     }
     Ok(())
