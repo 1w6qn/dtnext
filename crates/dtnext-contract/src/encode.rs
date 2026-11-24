@@ -5,6 +5,7 @@
 //! - \`i64\`：十进制整数；
 //! - \`bool\`：\`true\`/\`false\`；
 //! - \`json\`：调用方给已经序列化好的 JSON 片段（数组/对象/空对象 \`{}\`），按原样嵌入；
+//! - \`optional-json\`：序列化好的 JSON 片段，\`None\` 时省略整个字段；
 //! - \`delta\`：调用方给 **去掉最外层大括号** 的增量（\`"modified":{...},"deleted":{...}\`），
 //!   编码为 \`"<name>":{<inner>}\`。空增量用 [\`EMPTY_DELTA\`]。
 
@@ -16,6 +17,7 @@ pub enum Part<'a> {
     I64(i64),
     Bool(bool),
     Json(&'a [u8]),
+    OptionalJson(Option<&'a [u8]>),
     Delta(&'a [u8]),
 }
 
@@ -26,7 +28,10 @@ pub enum Part<'a> {
 pub fn body(parts: &[(&str, Part<'_>)]) -> Vec<u8> {
     let mut out = Vec::with_capacity(32 + parts.len() * 16);
     out.push(b'{');
-    for (index, (name, part)) in parts.iter().enumerate() {
+    let fields = parts
+        .iter()
+        .filter(|(_, part)| !matches!(part, Part::OptionalJson(None)));
+    for (index, (name, part)) in fields.enumerate() {
         if index > 0 {
             out.push(b',');
         }
@@ -36,7 +41,8 @@ pub fn body(parts: &[(&str, Part<'_>)]) -> Vec<u8> {
         match part {
             Part::I64(value) => out.extend_from_slice(value.to_string().as_bytes()),
             Part::Bool(value) => out.extend_from_slice(if *value { b"true" } else { b"false" }),
-            Part::Json(raw) => out.extend_from_slice(raw),
+            Part::Json(raw) | Part::OptionalJson(Some(raw)) => out.extend_from_slice(raw),
+            Part::OptionalJson(None) => unreachable!(),
             Part::Delta(inner) => {
                 out.push(b'{');
                 out.extend_from_slice(inner);
