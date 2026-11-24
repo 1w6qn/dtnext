@@ -90,6 +90,8 @@ pub fn finish_event(state: &mut PlayerState, pkg: &Package, now: i64) -> Result<
             )?;
         }
         super::training_effects::first_floor(state, pkg, &mut current)?;
+        let entered = cursor["zone"].as_i64().unwrap_or_default();
+        super::blackstream_bands::on_enter_floor(state, pkg, &mut current, &mut player, entered, false, now)?;
         state.set_value(&["rlv2", "current", "troop"], current["troop"].take())?;
         crate::ext::ext_set_i64(state, &["rlv2", "run", "exploring"], 1)?;
         map = current["map"].take();
@@ -822,6 +824,9 @@ pub(super) fn move_to_event(
                 pool_config.as_ref(),
             )?
         };
+        if theme == "rogue_6" {
+            super::blackstream_difficulty::project_exit_choices(pkg, &current, &mut scene);
+        }
         if theme == "rogue_5" {
             super::jiyuan::filter_scene(state, &current, &mut scene);
         }

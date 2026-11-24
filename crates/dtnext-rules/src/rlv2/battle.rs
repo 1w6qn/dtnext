@@ -20,6 +20,7 @@ pub struct BattleOutcome {
     pub enemy_kills: std::collections::BTreeMap<String, i64>,
     pub radian_kill_event: i64,
     pub jiyuan: super::jiyuan::JiyuanBattleFacts,
+    pub blackstream_dog_exits: i64,
 }
 
 impl BattleOutcome {
@@ -594,6 +595,7 @@ pub fn battle_finish_with_data(
         enemy_kills: counts(&report, "enemyStats", "enemyId", Some("HP_ZERO")),
         radian_kill_event: super::training::stage_event_count(&report),
         jiyuan: super::jiyuan::battle_report(&report),
+        blackstream_dog_exits: super::blackstream_difficulty::dog_exit_count(&report),
     };
     let finish = battle_finish(state, pkg, now, &outcome)?;
     Ok((outcome, finish))
@@ -691,6 +693,12 @@ fn battle_finish_inner(
         zone_end || node_type & 4 != 0
     };
     let duel = theme == "rogue_6" && stage.starts_with("ro6_duel_");
+    let rl06_base = if theme == "rogue_6" {
+        let region = if (1000..=1005).contains(&zone) { zone } else {
+            crate::ext::ext_get_i64(state, &["rlv2", "run", "gridPortal", "returnZone"]).unwrap_or(1000)
+        };
+        super::blackstream_bands::battle_base_rewards(stage, region - 999, node_type, hunt)
+    } else { None };
     let candle_trial = theme == "rogue_5" && super::jiyuan::trial(stage);
     let jiyuan_duel = theme == "rogue_5" && super::jiyuan::duel(stage);
     let mut victory = if duel {
@@ -724,6 +732,14 @@ fn battle_finish_inner(
     let mut push_messages = Vec::new();
     if theme == "rogue_6" {
         if let Some(mut current) = state.get(&["rlv2", "current"]) {
+            if !duel && !outcome.give_up && !outcome.interrupt && outcome.blackstream_dog_exits > 0 {
+                let before = current["module"]["gridZone"]["stepRemain"].clone();
+                super::blackstream_difficulty::apply_battle_ap_penalty(pkg, &mut current, outcome.blackstream_dog_exits);
+                let after = &current["module"]["gridZone"]["stepRemain"];
+                if *after != before {
+                    state.set_value(&["rlv2", "current", "module", "gridZone", "stepRemain"], after.clone())?;
+                }
+            }
             if !duel {
                 scrap_damage = scrap::apply_leak_penalty(&current, &mut player, outcome.leaked_enemies);
             }
@@ -802,7 +818,9 @@ fn battle_finish_inner(
         let wandering = super::portal::is_wandering_resident(state, zone, &node_index);
         push_messages.extend(super::portal::settle_resident_victory(state, zone, &node_index)?);
         if !wandering {
-            push_messages.extend(super::blackstream::clear_weather(state, pkg, zone, &node_index, now)?);
+            push_messages.extend(super::blackstream::clear_weather(
+                state, pkg, &mut player, zone, &node_index, now,
+            )?);
         }
     }
     let mut recovered = 0;
@@ -829,13 +847,18 @@ fn battle_finish_inner(
         };
         let rows = player_level_table(&detail);
         let mut property = player.get("property").cloned().unwrap_or_else(|| json!({}));
-        let mut earn = if (hunt && !hunt_boss) || candle_trial || jiyuan_duel || !victory {
+        let mut earn = if candle_trial || jiyuan_duel || !victory {
             json!({"damage":0,"hp":0,"shield":0,"exp":0,"populationMax":0,"squadCapacity":0,"maxHpUp":0})
         } else {
             let unlocked = (theme == "rogue_6").then(|| super::development::run_unlocked(state)).flatten();
-            let exp_bonus = super::development::display_values(pkg, unlocked.as_ref(), "display_exp");
+            let mut exp_bonus = super::development::display_values(pkg, unlocked.as_ref(), "display_exp");
+            if theme == "rogue_6" {
+                if let Some(current) = state.get(&["rlv2", "current"]) {
+                    exp_bonus.extend(super::blackstream_bands::failure_support_exp(pkg, &current));
+                }
+            }
             let before = property["level"].as_i64().unwrap_or(1);
-            let earn = apply_battle_exp(&mut property, &rows, outcome.perfect(), &exp_bonus);
+            let earn = apply_battle_exp(&mut property, &rows, outcome.perfect(), &exp_bonus, rl06_base.map(|(exp, _)| exp));
             if theme == "rogue_6" {
                 run_counter_add(state, &["levelUps"], (property["level"].as_i64().unwrap_or(before) - before).max(0));
             }
@@ -850,21 +873,11 @@ fn battle_finish_inner(
         if recovered > 0 {
             earn["hp"] = json!(earn["hp"].as_i64().unwrap_or(0) + recovered);
         }
-        if theme == "rogue_6" && victory {
+        if theme == "rogue_6" && (victory || duel || recovered > 0)
+            && !outcome.give_up && !outcome.interrupt
+        {
             if let Some(current) = state.get(&["rlv2", "current"]) {
-                let before = property.pointer("/hp/current").and_then(Value::as_i64).unwrap_or(0);
-                let boosted = super::blackstream::has_relic(&current, "rogue_6_band_2");
-                if boosted || super::blackstream::has_relic(&current, "rogue_6_band_1") {
-                    let max = property.pointer("/hp/max").and_then(Value::as_i64).unwrap_or(before);
-                    let after = before.saturating_add(1).min(max);
-                    property["hp"]["current"] = json!(after);
-                    earn["hp"] = json!(earn["hp"].as_i64().unwrap_or(0) + after - before);
-                    let shield = property["shield"].as_i64().unwrap_or(0);
-                    if boosted && shield < 5 {
-                        property["shield"] = json!(shield + 1);
-                        earn["shield"] = json!(earn["shield"].as_i64().unwrap_or(0) + 1);
-                    }
-                }
+                super::blackstream_bands::command_recovery(pkg, &current, &mut property, &mut earn);
             }
         }
         player["property"] = property;
@@ -876,9 +889,24 @@ fn battle_finish_inner(
                 "rewards": if !victory {
                     Vec::new()
                 } else if hunt && !hunt_boss {
-                    super::blackstream::hunt_reward(&detail, now, stage)
+                    let mut rewards = super::blackstream::hunt_reward(&detail, now, stage);
+                    if let Some((_, gold)) = rl06_base {
+                        rewards.push(json!({"index":rewards.len(),"done":0,"items":[{"id":"rogue_6_gold","count":gold,"sub":0}]}));
+                    }
+                    rewards
                 } else if theme == "rogue_6" {
                     let mut rewards = scrap::battle_rewards(state, pkg, &detail, now, &snapshot);
+                    let battle_id = snapshot["battleId"].as_str().unwrap_or_default();
+                    super::blackstream_bands::ordinary_battle_rewards(
+                        &detail, stage, rl06_base.map_or(0, |(_, gold)| gold), now, battle_id, &mut rewards,
+                    );
+                    if let Some(current) = state.get(&["rlv2", "current"]) {
+                        if let Some(reward) = super::blackstream_bands::geology_battle_reward(
+                            state, pkg, &current, now, battle_id, rewards.len(),
+                        ) {
+                            rewards.push(reward);
+                        }
+                    }
                     if snapshot["fertileHope"].as_bool() == Some(true) {
                         if let Some(id) = scrap::random_id(pkg, |_| true, now, &format!("fertile|{}", snapshot["battleId"])) {
                             rewards.push(json!({"index":rewards.len(),"done":0,"items":[{"id":id,"count":1,"sub":0}]}));
@@ -947,7 +975,7 @@ fn battle_finish_inner(
 /// 基础经验 = 达到下一级所需经验（+三星 3），达到阈值逐级升级并扣该级需求；
 /// 每级把 populationUp/squadCapacityUp/maxHpUp 加到对应属性；earn 是实际增量。
 /// WEAK：不叠藏品/分队经验加成（up_reward），内容包没有该口径的权威表。
-fn apply_battle_exp(property: &mut Value, rows: &[LevelRow], perfect: bool, bonuses: &[i64]) -> Value {
+fn apply_battle_exp(property: &mut Value, rows: &[LevelRow], perfect: bool, bonuses: &[i64], base: Option<i64>) -> Value {
     let mut level = property.get("level").and_then(Value::as_i64).unwrap_or(1);
     let max_level = property
         .get("maxLevel")
@@ -958,7 +986,7 @@ fn apply_battle_exp(property: &mut Value, rows: &[LevelRow], perfect: bool, bonu
         .find(|row| row.level == level + 1)
         .map(|row| row.exp)
         .unwrap_or(10);
-    let basic = next_req + if perfect { 3 } else { 0 };
+    let basic = base.unwrap_or(next_req + if perfect { 3 } else { 0 });
     let (multiplier, divisor) = bonuses.iter().fold((1i64, 1i64), |(n, d), p| {
         (n.saturating_mul(100 + p), d.saturating_mul(100))
     });

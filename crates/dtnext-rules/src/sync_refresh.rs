@@ -62,6 +62,7 @@ pub fn refresh_sync(
         });
     }
     // 刷新本身可能在末尾（`clear_pending_finished`、首次写 fts）改状态。
+    crate::rlv2::blackstream_progress::sync(state, pkg, now)?;
     refresh_missions(state, pkg, now)?;
     let medals = refresh_medals(state, pkg, now)?;
     // 记下「刷新后的版本号」：紧接着的写门控会让版本 +1，下次判定用 `stored.v + 1`。

@@ -145,7 +145,7 @@ fn game_settle_inner(
     let mut outer = ensure_outer_sections(outer_before);
     if theme == "rogue_6" && mode == "NORMAL" {
         crate::ext::ext_set_i64(state, &["rlv2", "progress", "rogue_6", "playedNormal"], 1)?;
-        let legacy = current
+        let mut legacy = current
             .pointer("/inventory/relic")
             .and_then(Value::as_object)
             .into_iter()
@@ -155,11 +155,15 @@ fn game_settle_inner(
                 "rogue_6_legacy_03" | "rogue_6_legacy_04" | "rogue_6_legacy_05"
                 | "rogue_6_legacy_06" | "rogue_6_legacy_07" | "rogue_6_legacy_08"
                 | "rogue_6_legacy_09" => current.pointer("/map/zones/1002").is_some(),
-                "rogue_6_legacy_10" => success != 1,
+                crate::rlv2::blackstream_progress::FAILURE_SUPPORT => false,
                 id => id.starts_with("rogue_6_legacy_"),
             })
             .collect::<std::collections::BTreeSet<_>>();
+        if success != 1 && mode_grade <= 3 {
+            legacy.insert(crate::rlv2::blackstream_progress::FAILURE_SUPPORT);
+        }
         outer["record"]["legacy"] = json!(legacy);
+        crate::rlv2::blackstream_progress::settle(state, pkg, &mut outer, &current, &brief, success == 1, now);
         if current.pointer("/map/zones/1002").is_some() {
             crate::ext::ext_set_i64(
                 state,

@@ -1,3 +1,4 @@
+use crate::rlv2::blackstream_bands as bands;
 use crate::rlv2::common::seed;
 use crate::rlv2::scrap;
 use crate::rlv2_map::rogue6::{
@@ -1314,6 +1315,22 @@ fn finish_grid_route(
             }
         }
     }
+    bands::record_geology_nodes(
+        state,
+        pkg,
+        &current,
+        plan.route
+            .iter()
+            .chain(plan.tunnel_exit.iter())
+            .filter(|id| *id != &plan.origin)
+            .filter_map(|id| {
+                if id == last {
+                    Some(plan.base_kind)
+                } else {
+                    map["zones"][map_key]["nodes"][id]["type"].as_i64()
+                }
+            }),
+    )?;
     for id in plan.route.iter().chain(plan.tunnel_exit.iter()) {
         let kind = if id == last { Some(plan.kind) } else { map["zones"][map_key]["nodes"][id]["type"].as_i64() };
         if let Some(kind) = kind {
@@ -1429,6 +1446,20 @@ fn finish_grid_route(
             refresh_blind_spot(state, &detail, plan, &mut map, &mut current["module"], now, &mut changed)?;
         }
     }
+    if plan.vehicle.is_some() {
+        let nodes = map["zones"][map_key]["nodes"]
+            .as_object_mut()
+            .expect("validated map nodes");
+        let move_seed = seed(
+            now,
+            "rogue_6",
+            &format!("band-vehicle|{zone}|{}|{landing}", plan.origin),
+        );
+        for id in bands::vehicle_reveals(pkg, &current, nodes, move_seed) {
+            nodes[&id]["visibility"] = json!(0);
+            changed.insert(id);
+        }
+    }
     let revealed: Vec<_> = plan
         .hidden_before
         .iter()
@@ -1502,6 +1533,8 @@ fn finish_grid_route(
             })
             .cloned(),
     );
+    bands::project_geology(state, pkg, &mut current);
+    bands::on_zone_revealed(state, pkg, &current, &mut player, zone, &current["map"])?;
     pushes.push(json!({"path":"rlv2NodeArrive","payload":{"nodeType":plan.kind}}));
     pushes.push(json!({"path":"rlv2NodeChange","payload":{"nodeList":changed}}));
     crate::rlv2::blackstream::after_action(state, pkg, now, &mut current, &mut player)?;

@@ -335,6 +335,19 @@ pub(super) fn configure_rl06_shop(
             theme,
             &format!("scrapShop|{event_index}|{refresh_generation}"),
         ));
+        if !secret {
+            let effects = super::blackstream_bands::recruit_effect(pkg, current, 0);
+            if let Some(ticket) = ["pool_recruit_2", "pool_shop_upgrade_1"].into_iter()
+                .find_map(|slot| effects.shop_slot_pool(slot))
+                .and_then(|pool| super::blackstream_bands::tactical_shop_ticket(detail, pool))
+            {
+                if let Some(slot) = goods.iter_mut().find(|good| good["itemId"].as_str()
+                    .is_some_and(|item| item.starts_with("rogue_6_recruit_ticket_")))
+                {
+                    slot["itemId"] = json!(ticket);
+                }
+            }
+        }
         append_scrap_goods(goods, &data, "GoodsScrapData", 2, &gold_id, &mut rng);
         let zone = current.pointer("/player/cursor/zone").and_then(Value::as_i64).unwrap_or(0);
         let beta = super::blackstream_effects::SANDBOX_BETA;
@@ -361,7 +374,7 @@ pub(super) fn configure_rl06_shop(
         let enabled = buff_unlocked(unlocked.as_ref(), "rogue_6_outbuff_10");
         shop["refreshCnt"] = json!(if enabled { RL06_REFRESH_LIMIT } else { 0 });
         shop["showRefresh"] = json!(enabled);
-        shop["refreshCost"] = json!(rl06_refresh_base(current));
+        shop["refreshCost"] = json!(rl06_refresh_base(pkg, current));
     }
     if secret || buff_unlocked(unlocked.as_ref(), "rogue_6_outbuff_11") {
         shop["recycleGoods"] = json!([]);
@@ -1156,17 +1169,8 @@ pub(super) fn project_rl06_shelf(current: &mut Value, zone: &str, node: &str, sh
     }
 }
 
-fn rl06_refresh_base(current: &Value) -> i64 {
-    // 黑流树海难度 16 的规则是固定抬高两类行商的每次刷新售价 4 锭。
-    let grade = current
-        .pointer("/game/modeGrade")
-        .and_then(Value::as_i64)
-        .unwrap_or(0);
-    if grade >= 16 {
-        2 * RL06_REFRESH_STEP
-    } else {
-        RL06_REFRESH_STEP
-    }
+fn rl06_refresh_base(pkg: &Package, current: &Value) -> i64 {
+    RL06_REFRESH_STEP + super::blackstream_difficulty::shop_refresh_surcharge(pkg, current)
 }
 
 /// 刷新只更新本节点的货架，不能重开银行、回收或战斗。
@@ -1218,7 +1222,7 @@ pub(super) fn refresh_rl06_shelf(
     trim_storeroom_shelf(&mut rebuilt, lost.clamp(0, 3) as usize);
     shop["goods"] = rebuilt["goods"].take();
     shop["refreshCnt"] = json!(remaining - 1);
-    shop["refreshCost"] = json!(rl06_refresh_base(current) + RL06_REFRESH_STEP * generation);
+    shop["refreshCost"] = json!(rl06_refresh_base(pkg, current) + RL06_REFRESH_STEP * generation);
     run_counter_add(state, &["shopRefresh"], 1);
     Ok(true)
 }

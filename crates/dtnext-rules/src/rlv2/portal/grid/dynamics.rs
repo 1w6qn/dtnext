@@ -6,14 +6,6 @@ const CAMP_STAGES: &[&str] = &["ro6_t_10", "ro6_t_11"];
 
 type Bandits = BTreeMap<String, String>;
 
-fn grade(current: &Value) -> i64 {
-    current
-        .pointer("/game/equivalentGrade")
-        .and_then(Value::as_i64)
-        .or_else(|| current.pointer("/game/modeGrade").and_then(Value::as_i64))
-        .unwrap_or(0)
-}
-
 pub(super) fn view_radius(state: &mut PlayerState, pkg: &Package, current: &Value) -> usize {
     let unlocked = crate::rlv2::development::run_unlocked(state);
     if crate::rlv2::development::difficulty_active(pkg, current, unlocked.as_ref(), crate::rlv2::development::SPLIT) {
@@ -189,7 +181,10 @@ pub(in crate::rlv2) fn initialize_zone_dynamics(
     }
     let undead = current["map"]["zones"][&zone_key]["variation"]
         .as_array().is_some_and(|ids| ids.iter().any(|id| id.as_str() == Some("variation_6")));
-    let eligible = undead || grade(current) >= 4 && (1001..=1004).contains(&zone);
+    let eligible = undead
+        || (1001..=1004).contains(&zone)
+            && crate::rlv2::blackstream_difficulty::DifficultyEffects::for_run(pkg, current)
+                .resident_camps;
     let radius = view_radius(state, pkg, current);
     let run_start = current
         .pointer("/game/start")
