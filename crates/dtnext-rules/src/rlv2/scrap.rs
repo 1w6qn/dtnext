@@ -223,41 +223,9 @@ pub(super) fn initialise(
     now: i64,
 ) -> Result<(), RuleError> {
     let seed = seed_id(pkg).ok_or_else(|| RuleError::internal("缺少黑流树海种子配置"))?;
-    let mode = mode_id(mode);
-    let capacity_delta = detail
-        .list("Difficulties")
-        .map(|rows| {
-            (0..rows.len())
-                .filter_map(|i| rows.table(i))
-                .filter_map(|e| {
-                    let r = e.table("Value").unwrap_or(e);
-                    (r.i64("ModeDifficulty") == Some(mode)
-                        && r.i64("Grade").is_some_and(|g| g > 0 && g <= grade))
-                    .then_some(r)
-                })
-                .map(|r| {
-                    ["RuleDesc", "AddDesc"]
-                        .into_iter()
-                        .find_map(|field| {
-                            let (_, tail) = r.str(field)?.split_once("零件箱的初始容量")?;
-                            let tail = tail.trim_start();
-                            let (negative, tail) = if let Some(rest) = tail.strip_prefix('-') {
-                                (true, rest)
-                            } else {
-                                (false, tail.strip_prefix('+')?)
-                            };
-                            let number: String =
-                                tail.chars().take_while(char::is_ascii_digit).collect();
-                            number
-                                .parse::<i64>()
-                                .ok()
-                                .map(|n| if negative { -n } else { n })
-                        })
-                        .unwrap_or(0)
-                })
-                .sum::<i64>()
-        })
-        .unwrap_or(0);
+    let capacity_delta = super::blackstream_difficulty::DifficultyEffects::for_mode(
+        pkg, *detail, mode, grade,
+    ).scrap_capacity_delta;
     adjust_limit(current, capacity_delta)?;
     let unlocked = state.get(&["rlv2", "outer", THEME, "buff", "unlocked"]);
     let bonus = ["rogue_6_outbuff_25", "rogue_6_outbuff_35"]
@@ -554,7 +522,7 @@ pub(super) fn sell(
                     &pool,
                     2,
                 ) {
-                    gain_exploration_relic(state, current, "rogue_6", &id, now);
+                    super::blackstream_difficulty::gain_relic(state, pkg, current, player, &id, now);
                 }
             }
         }
@@ -1172,7 +1140,7 @@ pub(super) fn movement_effects(
                                 &format!("passive|{inst}|{feature}|{n}"),
                             ));
                             if let Some(id) = pool.get(rng_below(&mut rng, pool.len())) {
-                                gain_exploration_relic(state, current, "rogue_6", id, now);
+                                super::blackstream_difficulty::gain_relic(state, pkg, current, player, id, now);
                             }
                         } else {
                             pushes.extend(grant_reward_item(

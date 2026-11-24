@@ -116,7 +116,14 @@ pub(super) fn grant_reward_item(
         }
         "SQUAD_CAPACITY" => add_property_i64(player, "capacity", count),
         "SHIELD" => add_property_i64(player, "shield", count),
-        "RELIC" | "LEGACY" => gain_exploration_relic(state, current, theme, actual.unwrap_or(id), now),
+        "RELIC" | "LEGACY" => {
+            let id = actual.unwrap_or(id);
+            if theme == "rogue_6" {
+                super::blackstream_difficulty::gain_relic(state, pkg, current, player, id, now);
+            } else {
+                gain_exploration_relic(state, current, theme, id, now);
+            }
+        }
         "SCRAP" if theme == "rogue_6" => {
             for _ in 0..count.max(0) {
                 pushes.extend(scrap::gain(state, pkg, current, id, now)?);

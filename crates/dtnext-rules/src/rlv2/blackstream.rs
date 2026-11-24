@@ -1,4 +1,5 @@
 //! RL06 地图生命周期：节点外追猎与区域推进。
+use super::blackstream_difficulty::{self as difficulty, DifficultyEffects};
 use super::blackstream_effects::{
     self as effects, FateScene, FifthFloorFate, PractopiaRoll, Weather,
 };
@@ -315,14 +316,6 @@ fn relics(current: &Value) -> impl Iterator<Item = &str> {
         .filter_map(|item| item.get("id")?.as_str())
 }
 
-fn grade(current: &Value) -> i64 {
-    current
-        .pointer("/game/equivalentGrade")
-        .or_else(|| current.pointer("/game/modeGrade"))
-        .and_then(Value::as_i64)
-        .unwrap_or(0)
-}
-
 fn route(current: &Value) -> Rogue6Route {
     if has_relic(current, "rogue_6_relic_final_8") {
         Rogue6Route::Replicate
@@ -401,7 +394,7 @@ pub(super) fn enter_floor(
     recalled: bool,
     from_hunt: bool,
 ) -> Result<Value, RuleError> {
-    let mode_grade = grade(current);
+    let difficulty = DifficultyEffects::for_run(pkg, current);
     let route = route(current);
     let config = crate::ext::ext_get(state, &["rlv2", "run", "mapConfigV1"])
         .as_ref()
@@ -414,7 +407,7 @@ pub(super) fn enter_floor(
         map_seed,
         config.as_ref(),
         Rogue6FloorOptions {
-            mode_grade,
+            mode_grade: difficulty.map_grade(),
             route,
             pilgrimage: has_relic(current, "rogue_6_relic_final_7"),
             portal_unlocked: buff_unlocked(unlocked.as_ref(), "rogue_6_outbuff_7"),
@@ -462,7 +455,7 @@ pub(super) fn enter_floor(
         pkg,
         nodes,
         floor,
-        mode_grade,
+        difficulty.weather_grade,
         seed(now, THEME, &format!("weather|{map_seed}")),
         roll,
     ).unwrap_or_default();
@@ -543,6 +536,7 @@ pub(super) fn enter_floor(
             }
         }
     }
+    difficulty::count_region_entry(state, floor, recalled)?;
     Ok(json!({"zone":zone,"position":{"x":start.0,"y":start.1}}))
 }
 
@@ -709,6 +703,7 @@ pub(super) fn weather_move<'a>(
 pub(super) fn clear_weather(
     state: &mut PlayerState,
     pkg: &Package,
+    player: &mut Value,
     zone: i64,
     node: &str,
     now: i64,
@@ -748,7 +743,7 @@ pub(super) fn clear_weather(
                     &pool,
                     count as usize,
                 ) {
-                    gain_exploration_relic(state, &mut current, "rogue_6", &id, now);
+                    difficulty::gain_relic(state, pkg, &mut current, player, &id, now);
                 }
             }
             _ => {}

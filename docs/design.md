@@ -165,6 +165,8 @@
 
 集成战略局外成长拆分为 `rlv2/development.rs`（生命游戏树及开局增益快照）、`rlv2/battle_pass.rs`（时段上限与里程碑领奖／购买）、`rlv2/monthly.rs`（更新期委托和实践者报酬）。探索结算是几条进度来源的汇合点，但分别计账；玩家可见的累计、领奖标记与委托槽写入对应的 `outer` 节，局内统计与跨局算子余数只存 `dnExt`。战斗 WAL 保存委托需要的归并统计，不保存整份客户端战报。机制与版本依据见[集成战略局外进度](research/rlv2-meta-flow.md#11-源流堆栈生命游戏与更新期任务当前实现)。
 
+黑流树海的局外保密等级与分队资格由 `rlv2/blackstream_progress.rs` 投影，局内难度与分队效果由 `blackstream_difficulty.rs`、`blackstream_bands.rs` 提供，地图、招募、商店和战斗各自消费对应效果。详见 [RL06 保密等级与分队](research/rlv2-meta-flow.md#rl06-保密等级与分队当前实现)。
+
 特勤培训归 `special_operator.rs` 管理干员节点、经验和养成投影，`mission.rs` 维护任务接取、值、周期及领奖，`rlv2/training.rs` 只负责可信局内事实和按实际模式／难度／结局累计。`training_effects.rs` 从开局快照给出局内希望、后备、招募奖励和战斗精通。细节见[特勤培训](research/rlv2-meta-flow.md#特勤培训当前实现)。
 
 黑流树海的零件归 `rlv2/scrap.rs`：开局与发奖创建实例，网格行进先校验行动力、目标和载具，再应用耐久、场景与零件效果；商店、交换和培育围绕同一实例库存结算。公开零件数据只放 `current.module.scrap`，实例序号、节点货架快照、交换次数、黑潭返回点和演化算子结余写入 `dnExt.rlv2`；移除实例及区域需发送显式 delta 删除。内容包提供定义与初始估价，版本证据和未核实的概率见[零件与网格实现边界](research/rlv2-zone-reward.md#53-零件与网格实现边界)。

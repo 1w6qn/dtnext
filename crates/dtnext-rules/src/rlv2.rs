@@ -15,10 +15,13 @@ pub(crate) use battle_pass::sample_cap;
 pub use battle_pass::{claim_samples, purchase_levels};
 mod battle_reward;
 mod blackstream;
+mod blackstream_bands;
 mod blackstream_battle;
+mod blackstream_difficulty;
 mod blackstream_effects;
 mod blackstream_expedition;
 pub use blackstream_expedition::{expedition_choice, confirm_expedition_return};
+pub(crate) mod blackstream_progress;
 mod blackstream_story;
 mod choice;
 pub(crate) mod common;
@@ -1044,10 +1047,9 @@ fn ensure_outer_theme(
             .find(|(key, _)| key == &id)
             .map(|(_, row)| row.band_level)
             .unwrap_or(0);
-        band.insert(
-            id,
-            json!({ "state": if level == 0 { 1 } else { 0 }, "progress": null }),
-        );
+        let unlocked = level == 0
+            && !(theme == "rogue_6" && blackstream_progress::conditional_band(&id));
+        band.insert(id, json!({"state": i64::from(unlocked), "progress": null}));
     }
     collect.insert("band".into(), Value::Object(band));
     outer.insert("collect".into(), Value::Object(collect));

@@ -530,10 +530,15 @@ fn grant_choice_item(
     detail: &Record<'_>,
     player: &mut Value,
     current: &mut Value,
-    item: Value,
+    mut item: Value,
     now: i64,
     items: &mut Vec<Value>,
 ) -> Result<Vec<Value>, RuleError> {
+    if let Some(variant) = item["id"].as_str()
+        .and_then(|id| super::blackstream_difficulty::relic_variant(pkg, current, id))
+    {
+        item["id"] = json!(variant);
+    }
     let pushes = grant_reward_item(state, pkg, theme, detail, player, current, &item, now)?;
     // 官方响应 items 是 RoguelikeItemBundle {id,count}（抓包 11/44 份带 items，均无 type 字段）。
     items.push(json!({
@@ -972,11 +977,16 @@ pub(super) fn advance_after_node_leave(
             player["property"]["population"]["max"] = json!(hope.saturating_add(remain));
             0
         };
+        super::blackstream_difficulty::apply_floor_toll(pkg, current, player);
         scrap::on_new_floor(state, pkg, current, now)?;
         if !recalled {
             super::blackstream_expedition::on_new_floor(state, pkg, current, player, now)?;
         }
         player["cursor"] = super::blackstream::enter_floor(state, pkg, current, next_zone, now, map_seed, extra, recalled, chased)?;
+        let entered = player["cursor"]["zone"].as_i64().unwrap_or(0);
+        if super::blackstream_bands::on_enter_floor(state, pkg, current, player, entered, recalled, now)? {
+            state.set_value(&["rlv2", "current", "troop"], current["troop"].clone())?;
+        }
         if !recalled {
             super::training::pass_zone(state, current, zone)?;
         }
@@ -1326,12 +1336,9 @@ fn select_choice_inner(
             {
                 add_choice_reward(&mut deterministic_items, "rogue_6_next_weather_1".into(), 1);
             }
-            let grade = current
-                .pointer("/game/modeGrade")
-                .and_then(Value::as_i64)
-                .unwrap_or(0);
+            let no_exit_scrap = super::blackstream_difficulty::exit_scrap_disabled(pkg, &current);
             for (count, effect) in description_get_effects(&data.description) {
-                if grade >= 16
+                if no_exit_scrap
                     && choice.starts_with("choice_ro6_final")
                     && effect.contains("加工品")
                 {
@@ -1873,6 +1880,13 @@ fn select_choice_inner(
         {
             if let Some(choices) = support.as_object_mut() {
                 choices.remove(choice);
+            }
+        }
+    }
+    if theme == "rogue_6" {
+        for event in &mut events {
+            if let Some(scene) = event.pointer_mut("/content/scene") {
+                super::blackstream_difficulty::project_exit_choices(pkg, &current, scene);
             }
         }
     }

@@ -320,6 +320,7 @@ impl ShardWorker {
             "enemyKills": report.enemy_kills,
             "radianKillEvent": report.radian_kill_event,
             "jiyuan": report.jiyuan,
+            "blackstreamDogExits": report.blackstream_dog_exits,
         }))
         .unwrap_or_default();
         self.log_record(now, uid, OP_RLV2_BATTLE_FINISH, &payload);

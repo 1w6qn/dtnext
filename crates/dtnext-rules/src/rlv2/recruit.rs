@@ -361,7 +361,7 @@ fn profession_id(profession: &str) -> Option<i64> {
         "SUPPORT" => Some(4),
         "CASTER" => Some(5),
         "SPECIAL" => Some(6),
-        "PIONEER" => Some(7),
+        "PIONEER" => Some(9),
         _ => None,
     }
 }
@@ -447,6 +447,8 @@ pub fn get_ticket_assist_list(
         .root_record(GAME_DATA_TABLE, GAME_DATA_CLASS)
         .and_then(|record| record.int_lists("MaxLevel"))
         .unwrap_or_default();
+    let effects = band_recruit_effect(state, pkg, &current);
+    let initial = ticket["from"].as_str() == Some("initial");
     let mut snapshot = Vec::with_capacity(assist_list.len());
     for entry in assist_list {
         let Some(orig) = entry.get("orig") else {
@@ -493,7 +495,10 @@ pub fn get_ticket_assist_list(
         };
         if let Some(rarity) = pkg.record(CHARACTER_TABLE, CHARS_CONTAINER, char_id).and_then(|row| row.i64("Rarity")) {
             let base = recruit_population_for(&theme, rarity);
-            recruit["population"] = json!(super::training_effects::hope_cost(state, pkg, &theme, char_id, base, false));
+            let base = base + difficulty_hope_delta(pkg, &current, rarity, initial);
+            let cost = super::training_effects::hope_cost(state, pkg, &theme, char_id,
+                base + effects.hope_delta(pkg, char_id, false), false);
+            recruit["population"] = json!(cost.max(0));
         }
         super::training_effects::project_char(state, &theme, char_id, &mut recruit);
         snapshot.push(json!({ "orig": orig, "recruit": recruit }));
@@ -999,6 +1004,23 @@ impl RecruitOutcome {
 
 /// 招募候选的希望在内容包里没有表（report §3 / tmp/s185 NOTES 标 WEAK）：
 /// rogue_5/6 是 [0,0,0,0,2,6]，其余主题 [0,0,0,2,3,6]（参考实现 recruit.ts:221-233）。
+fn band_recruit_effect(
+    state: &mut PlayerState, pkg: &Package, current: &Value,
+) -> super::blackstream_bands::RecruitEffects {
+    let used = crate::ext::ext_get_i64(state, super::blackstream_bands::DIRECT_RECRUITS_USED).unwrap_or(0);
+    super::blackstream_bands::recruit_effect(pkg, current, used)
+}
+
+fn owned_operator(state: &mut PlayerState, result: &Value) -> Option<Value> {
+    let id = result["charId"].as_str()?;
+    state.get(&["troop", "chars"])?.as_object()?.values()
+        .find(|ch| ch["charId"].as_str() == Some(id)).cloned()
+}
+
+fn difficulty_hope_delta(pkg: &Package, current: &Value, rarity: i64, initial: bool) -> i64 {
+    if initial { 0 } else { super::blackstream_difficulty::recruit_hope_surcharge(pkg, current, rarity) }
+}
+
 fn recruit_population_for(theme: &str, rarity_idx: i64) -> i64 {
     let table = if theme == "rogue_5" || theme == "rogue_6" {
         [0, 0, 0, 0, 2, 6]
@@ -1052,16 +1074,12 @@ fn mark_candle_ticket(result: &mut Value, pkg: &Package, theme: &str, ticket: &s
     true
 }
 
-/// 招募券的 ProfessionList 是 ProfessionID 枚举（WARRIOR=0/SNIPER=1/TANK=2/...），
-/// 而 character_table.Characters[].Profession 是 ProfessionCategory 位掩码（1<<ProfessionID，
-/// 如 CASTER=32）。两者不能直接相等比较，先折成位掩码再按位匹配。
+/// ProfessionCategory is the mask of ProfessionID; PIONEER uses bit 9.
 fn profession_mask(list: &List<'_>) -> i64 {
     let mut mask = 0i64;
     for i in 0..list.len() {
-        if let Some(id) = list.i64(i) {
-            if (0..63).contains(&id) {
-                mask |= 1i64 << id;
-            }
+        if let Some(id) = list.i64(i).filter(|id| (0..=9).contains(id)) {
+            mask |= 1 << id;
         }
     }
     mask
@@ -1248,6 +1266,9 @@ pub fn active_recruit_ticket(
         .and_then(|record| record.int_lists("MaxLevel"))
         .unwrap_or_default();
     let mut rows: Vec<(i64, Value)> = Vec::new();
+    let initial = ticket["from"].as_str() == Some("initial");
+    let effects = band_recruit_effect(state, pkg, &current);
+    let mut owned = std::collections::BTreeMap::new();
     let training_theme = matches!(theme.as_str(), "rogue_5" | "rogue_6");
     let candle_discount = if theme == "rogue_5" && ticket["from"].as_str() == Some("stash") { 2 } else { 0 };
     if let Some(chars) = state
@@ -1284,6 +1305,7 @@ pub fn active_recruit_ticket(
                     let costs = if theme == "rogue_6" { [0, 0, 0, 1, 2, 3] } else { [0, 0, 0, 1, 1, 3] };
                     let base = if ticket_id.contains("_upgrade_ticket_") { 0 }
                         else { costs.get(rarity as usize).copied().unwrap_or(0) };
+                    let base = base + effects.hope_delta(pkg, char_id, true);
                     let cost = super::training_effects::hope_cost(state, pkg, &theme, char_id, base, true);
                     let mut result = build_recruit_candidate(&source, rows.len(), rarity, cost.saturating_sub(candle_discount).max(0), &max_levels);
                     for field in ["evolvePhase", "level", "exp"] {
@@ -1304,13 +1326,14 @@ pub fn active_recruit_ticket(
             if ticket_id.contains("_upgrade_ticket_") && training_theme {
                 continue;
             }
-            let population = super::training_effects::hope_cost(
-                state, pkg, &theme, char_id, recruit_population_for(&theme, rarity), false,
-            );
+            let base = recruit_population_for(&theme, rarity) + effects.hope_delta(pkg, char_id, false)
+                + difficulty_hope_delta(pkg, &current, rarity, initial);
+            let population = super::training_effects::hope_cost(state, pkg, &theme, char_id, base, false);
             let index = rows.len();
             let mut result = build_recruit_candidate(&source, index, rarity, population.saturating_sub(candle_discount).max(0), &max_levels);
             super::training_effects::project_char(state, &theme, char_id, &mut result);
             mark_candle_ticket(&mut result, pkg, &theme, &ticket_id);
+            if theme == "rogue_6" { owned.insert(char_id.to_owned(), source); }
             rows.push((rarity, result));
         }
     }
@@ -1349,7 +1372,12 @@ pub fn active_recruit_ticket(
                 rows[third].1["type"] = json!("THIRD_LOW");
             }
     }
-    let list: Vec<Value> = rows.into_iter().map(|(_, value)| value).collect();
+    let list: Vec<Value> = rows.into_iter().map(|(_, mut value)| {
+        if let Some(source) = value["charId"].as_str().and_then(|id| owned.get(id)) {
+            effects.project_direct_recruit(pkg, source, &mut value);
+        }
+        value
+    }).collect();
     ticket["state"] = json!(1);
     ticket["list"] = Value::Array(list);
     ticket["result"] = json!(null);
@@ -1460,6 +1488,18 @@ fn recruit_char_inner(
         }
         None
     };
+    if current["game"]["theme"].as_str() == Some("rogue_6") && !upgrade {
+        let effects = band_recruit_effect(state, pkg, &current);
+        if let Some(source) = owned_operator(state, &result) {
+            effects.reconcile_direct_recruit(pkg, &source, &mut result);
+            if effects.consume_direct_recruit(pkg, &result) {
+                effects.project_direct_recruit(pkg, &source, &mut result);
+                let key = super::blackstream_bands::DIRECT_RECRUITS_USED;
+                let used = crate::ext::ext_get_i64(state, key).unwrap_or(0);
+                crate::ext::ext_set_i64(state, key, used.saturating_add(1))?;
+            }
+        }
+    }
     // 官方 chars[].instId 就是请求的 optionId（候选序号）；防御性补齐。
     result["instId"] = json!(option_id);
     let mut player = current.get("player").cloned().unwrap_or_else(|| json!({}));

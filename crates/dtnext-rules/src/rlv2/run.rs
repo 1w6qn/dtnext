@@ -54,6 +54,13 @@ pub fn create_game(
             args.mode, args.mode_grade
         )));
     };
+    if theme == "rogue_6" {
+        if mode == "NORMAL" {
+            super::blackstream_progress::check_entry(state, &detail, args.mode_grade, now)?;
+        } else if args.mode_grade != init.i64("ModeGrade").unwrap_or(0) {
+            return Err(RuleError::bad_request("该行动模式不支持此保密等级"));
+        }
+    }
     let practitioner = if theme == "rogue_6" && mode == "MONTH_TEAM" {
         let id = args.predefined_id.as_deref().unwrap_or("");
         let played = crate::ext::ext_get_i64(state, &["rlv2", "progress", theme, "playedNormal"]) == Some(1)
@@ -75,6 +82,7 @@ pub fn create_game(
     ensure_outer_theme(state, pkg, theme, &detail, &init)?;
     if theme == "rogue_6" && mode == "NORMAL" {
         super::monthly::initialise_missions(state, pkg, now)?;
+        super::blackstream_progress::sync(state, pkg, now)?;
     }
 
     // 官方 createGame 会把 outer.record.last 刷成本次开局时间（抓包 outer 的 record 就是

@@ -172,7 +172,7 @@ pub(super) fn resolve(
                 }
             }
             "choice_ro6_end1_2" => {
-                reward_relic(state, detail, current, player, &mut out.pushes, now, choice, false)
+                reward_relic(state, pkg, detail, current, player, &mut out.pushes, now, choice, false)
             }
             "choice_ro6_bomb1_1" => {
                 let id = super::blackstream_effects::SANDBOX_ALPHA;
@@ -196,6 +196,7 @@ pub(super) fn resolve(
                 let premium = !matches!(choice, "choice_ro6_wish_1" | "choice_ro6_wish_2");
                 reward_relic(
                     state,
+                    pkg,
                     detail,
                     current,
                     player,
@@ -221,6 +222,7 @@ pub(super) fn resolve(
 
 fn reward_relic(
     state: &mut PlayerState,
+    pkg: &Package,
     detail: &Record<'_>,
     current: &mut Value,
     player: &mut Value,
@@ -249,7 +251,7 @@ fn reward_relic(
         &preferred
     };
     if let Some(id) = pick_n(seed(now, "rogue_6", salt), pool, 1).pop() {
-        gain_exploration_relic(state, current, "rogue_6", &id, now);
+        let id = super::blackstream_difficulty::gain_relic(state, pkg, current, player, &id, now);
         pushes.push(json!({"path":"rlv2GotRandRelic","payload":{"idList":[id]}}));
     } else {
         add_property_i64(player, "gold", 8);

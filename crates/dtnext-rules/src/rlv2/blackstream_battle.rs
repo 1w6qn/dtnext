@@ -177,6 +177,8 @@ pub(super) fn prepare(
     let hunt = snapshot["hunt"].as_bool() == Some(true);
     let main = if hunt { None } else { weather.main_at(node) };
     let mut runes = battle_runes(main, utopia);
+    runes.extend(super::blackstream_difficulty::battle_runes(state, pkg, &current, zone));
+    runes.extend(super::blackstream_bands::battle_runes(pkg, &current));
     runes.extend(super::development::battle_runes(state, pkg));
     for id in ["rogue_6_band_6", "rogue_6_band_7"] {
         if super::blackstream::has_relic(&current, id) {
