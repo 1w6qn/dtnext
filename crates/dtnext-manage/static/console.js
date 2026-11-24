@@ -1,519 +1,712 @@
-// DoctorateNext 管理控制台（Phase 1）：原生 JS，无构建、无 CDN。
-// 鉴权流程：token → POST session/ticket（一次性票据）→ POST session/login（Cookie + 内存 CSRF）。
 "use strict";
-(function () {
-  var csrfKey = "dtnext-admin-csrf";
-  var state = { csrf: sessionStorage.getItem(csrfKey) || "", uid: null, partitions: [], timer: 0 };
-  var capture = { paused: false, timer: 0, seq: null };
-  var toastTimer = 0;
 
-  function $(id) { return document.getElementById(id); }
-  function setText(id, text) { var el = $(id); if (el) el.textContent = text; }
+const csrfKey = "dtnext-admin-csrf";
+const state = {
+  page: null,
+  csrf: sessionStorage.getItem(csrfKey) || "",
+  requests: new AbortController(),
+  overviewTimer: 0,
+  overviewLoading: false,
+  playerRequest: 0,
+  partitionRequest: 0,
+  uid: null,
+};
+const capture = {
+  paused: false,
+  loaded: false,
+  timer: 0,
+  query: "limit=100",
+  listRequest: 0,
+  loading: false,
+  detailRequest: 0,
+  seq: null,
+};
+const pages = Array.from(document.querySelectorAll("[data-page]"));
+const numberFormat = new Intl.NumberFormat("zh-CN");
+const timeFormat = new Intl.DateTimeFormat("zh-CN", { timeStyle: "medium" });
+let toastTimer;
 
-  function setCsrf(token) {
-    state.csrf = token;
-    if (token) sessionStorage.setItem(csrfKey, token);
-    else sessionStorage.removeItem(csrfKey);
-  }
+function $(id) { return document.getElementById(id); }
+function setText(id, value) { $(id).textContent = value; }
 
-  function showLogin() {
-    $("loginPanel").hidden = false;
-    $("app").hidden = true;
-    $("logoutBtn").hidden = true;
-    $("loginError").hidden = true;
-    $("tokenInput").value = "";
-    $("tokenInput").focus();
-  }
+function setCsrf(token) {
+  state.csrf = token;
+  if (token) sessionStorage.setItem(csrfKey, token);
+  else sessionStorage.removeItem(csrfKey);
+}
 
-  function showApp() {
-    $("loginPanel").hidden = true;
-    $("app").hidden = false;
-    $("logoutBtn").hidden = false;
-  }
+async function request(path, options = {}) {
+  const headers = new Headers(options.headers);
+  if (options.method === "POST" && state.csrf) headers.set("X-CSRF-Token", state.csrf);
+  const signal = state.requests.signal;
+  const response = await fetch("/admin/v1" + path, {
+    ...options, headers, credentials: "same-origin", signal,
+  });
+  const payload = await response.json().catch(() => null);
+  signal.throwIfAborted();
+  if (response.ok && payload?.ok) return payload.data;
+  const error = new Error(payload?.error?.msg || "请求失败（HTTP " + response.status + "）");
+  error.auth = response.status === 401 || payload?.error?.code === "ADMIN_FORBIDDEN_CSRF";
+  throw error;
+}
 
-  function toast(message) {
-    var el = $("toast");
-    el.textContent = message;
-    el.hidden = false;
-    clearTimeout(toastTimer);
-    toastTimer = setTimeout(function () { el.hidden = true; }, 4000);
-  }
-  // 统一请求：同源凭据；非 GET 带 CSRF；401 标记为鉴权错误由调用方处理。
-  async function request(path, options) {
-    var init = Object.assign({}, options || {});
-    init.credentials = "same-origin";
-    init.headers = Object.assign({}, init.headers || {});
-    var method = (init.method || "GET").toUpperCase();
-    if (method !== "GET" && state.csrf) init.headers["X-CSRF-Token"] = state.csrf;
-    var resp = await fetch("/admin/v1" + path, init);
-    var payload = null;
-    try { payload = await resp.json(); } catch (_) { payload = null; }
-    if (resp.status === 401) {
-      setCsrf("");
-      var authError = new Error("未登录或凭据已失效");
-      authError.auth = true;
-      throw authError;
-    }
-    if (payload && payload.ok === true) return payload.data;
-    var info = (payload && payload.error) || {};
-    throw new Error(info.msg || ("请求失败（HTTP " + resp.status + "）"));
-  }
-  function handle(error) {
-    if (error && error.auth) { stopTimer(); showLogin(); return; }
-    toast((error && error.message) || String(error));
-  }
+function toast(message, error = false) {
+  $("toast").classList.toggle("error", error);
+  setText("toast", message);
+  clearTimeout(toastTimer);
+  toastTimer = setTimeout(() => setText("toast", ""), 4500);
+}
 
-  // ---- 登录 / 登出 ----
-  async function login(token) {
-    var ticket = await request("/session/ticket", {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ token: token }),
-    });
-    var session = await request("/session/login", {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ ticket: ticket.ticket }),
-    });
-    setCsrf(session.csrf);
-  }
-
-  async function logout() {
-    try { await request("/session/logout", { method: "POST" }); } catch (_) { /* 会话可能已过期 */ }
+function handle(error) {
+  if (error.name === "AbortError") return;
+  if (error.auth) {
     setCsrf("");
-    state.uid = null;
-    state.partitions = [];
-    $("saveImportForm").reset();
-    $("saveImportStatus").hidden = true;
-    stopTimer();
-    stopCaptureTimer();
+    showLogin("请重新登录管理控制台。");
+  } else {
+    toast(error.message || "请求失败", true);
+  }
+}
+
+function showLogin(message = "") {
+  state.requests.abort();
+  clearInterval(state.overviewTimer);
+  clearInterval(capture.timer);
+  if ($("confirmDialog").open) $("confirmDialog").close("cancel");
+  $("app").hidden = true;
+  $("loginPanel").hidden = false;
+  document.title = "登录控制台 · DoctorateNext";
+  $("tokenInput").value = "";
+  setText("loginError", message);
+  $("loginError").hidden = !message;
+  setText("toast", "");
+  $("tokenInput").focus();
+}
+
+function showApp() {
+  $("loginPanel").hidden = true;
+  $("app").hidden = false;
+  showPage();
+  state.overviewTimer = setInterval(() => {
+    if (!document.hidden) refreshOverview();
+  }, 10000);
+}
+
+async function login(event) {
+  event.preventDefault();
+  const token = $("tokenInput").value.trim();
+  const button = $("loginBtn");
+  if (!token || button.disabled) return;
+  button.disabled = true;
+  $("loginError").hidden = true;
+  state.requests = new AbortController();
+  try {
+    await authenticate(token);
+    $("tokenInput").value = "";
+    resetWorkspace();
+    showApp();
+    refreshOverview();
+  } catch (error) {
+    showLogin(error.auth ? "管理 token 无效或登录票据已过期。" : error.message);
+  } finally {
+    button.disabled = false;
+  }
+}
+
+async function authenticate(token) {
+  const headers = { "Content-Type": "application/json" };
+  const { ticket } = await request("/session/ticket", {
+    method: "POST", headers, body: JSON.stringify({ token }),
+  });
+  const session = await request("/session/login", {
+    method: "POST", headers, body: JSON.stringify({ ticket }),
+  });
+  setCsrf(session.csrf);
+}
+
+async function logout() {
+  const button = $("logoutBtn");
+  button.disabled = true;
+  try {
+    await request("/session/logout", { method: "POST" });
+    setCsrf("");
     showLogin();
+  } catch (error) {
+    handle(error);
+  } finally {
+    button.disabled = false;
   }
+}
 
-  // ---- 概览 ----
-  function formatUptime(seconds) {
-    var s = Math.max(0, Math.floor(seconds || 0)), d = Math.floor(s / 86400);
-    var h = Math.floor((s % 86400) / 3600), m = Math.floor((s % 3600) / 60);
-    if (d > 0) return d + " 天 " + h + " 时";
-    if (h > 0) return h + " 时 " + m + " 分";
-    return m + " 分 " + (s % 60) + " 秒";
+function resetWorkspace() {
+  state.page = null;
+  closePlayer();
+  closeCapture();
+  $("searchForm").reset();
+  $("captureFilters").reset();
+  $("saveImportForm").reset();
+  $("saveImportForm").hidden = true;
+  $("saveImportReadonly").hidden = true;
+  $("saveImportStatus").hidden = true;
+  setImportOpen(false);
+  setText("playerCount", "");
+  $("playerRows").replaceChildren(rowMessage(2, "输入 UID 以查找玩家"));
+  setText("captureMeta", "环形缓冲区");
+  $("captureRows").replaceChildren(rowMessage(8, "正在读取抓包记录…"));
+  capture.query = captureQuery();
+  capture.loaded = false;
+  capture.loading = false;
+  setCapturePaused(false);
+  for (const id of ["cardPlayers", "cardShards", "cardStore", "cardSessions", "cardVersion", "uptime", "readonlyText"]) {
+    setText(id, "—");
   }
+  $("cardStore").className = "";
+  setHealth("连接中");
+  setText("shardCount", "");
+  setText("overviewUpdated", "每 10 秒自动刷新");
+  $("shardRows").replaceChildren(rowMessage(4, "正在读取分片…"));
+}
 
-  function formatBytes(n) {
-    var v = Number(n) || 0;
-    if (v < 1024) return v + " B";
-    if (v < 1024 * 1024) return (v / 1024).toFixed(1) + " KiB";
-    return (v / (1024 * 1024)).toFixed(2) + " MiB";
+function showPage(focus = false) {
+  if ($("app").hidden) return;
+  const active = pages.find((link) => link.hash === location.hash) || pages[0];
+  const page = active.dataset.page;
+  if (state.page === page) return;
+  if ($("confirmDialog").open) $("confirmDialog").close("cancel");
+  state.page = page;
+  for (const link of pages) {
+    $(link.dataset.page).hidden = link !== active;
+    if (link === active) link.setAttribute("aria-current", "page");
+    else link.removeAttribute("aria-current");
   }
-
-  function renderOverview(o) {
-    setText("cardPlayers", String(o.players));
-    setText("cardShards", String(o.shardCount));
-    setText("cardSessions", String(o.sessions));
-    setText("cardVersion", o.version);
-    var store = $("cardStore");
-    store.textContent = o.storeDegraded ? "降级" : "正常";
-    store.className = o.storeDegraded ? "warn" : "ok";
-    setText("uptime", formatUptime(o.uptimeSec));
-    setText("readonlyText", o.readonly ? "只读" : "可写");
-    $("saveImportForm").hidden = o.readonly;
-    $("saveImportReadonly").hidden = !o.readonly;
-    setText("shardCount", String(o.shardCount));
-    setText("healthText", o.storeDegraded ? "存储降级" : "正常");
-    $("healthDot").className = o.storeDegraded ? "dot err" : "dot ok";
-  }
-
-  function cell(text) {
-    var td = document.createElement("td");
-    td.textContent = text;
-    return td;
-  }
-
-  function rowMessage(cols, text) {
-    var tr = document.createElement("tr");
-    var td = cell(text);
-    td.colSpan = cols;
-    td.className = "muted";
-    tr.appendChild(td);
-    return tr;
-  }
-
-  function renderShards(shards) {
-    var tbody = $("shardRows");
-    tbody.textContent = "";
-    if (!shards || shards.length === 0) { tbody.appendChild(rowMessage(4, "没有分片")); return; }
-    shards.forEach(function (s) {
-      var tr = document.createElement("tr");
-      tr.appendChild(cell(String(s.id)));
-      tr.appendChild(cell(String(s.players)));
-      var statusCell = cell("");
-      var badge = document.createElement("span");
-      badge.className = "badge " + (s.storeOk ? "ok" : "warn");
-      badge.textContent = s.storeOk ? "正常" : "降级";
-      statusCell.appendChild(badge);
-      tr.appendChild(statusCell);
-      tr.appendChild(cell(formatBytes(s.walBytes)));
-      tbody.appendChild(tr);
-    });
-  }
-
-  async function refresh() {
-    var results = await Promise.all([request("/health"), request("/overview"), request("/shards")]);
-    renderOverview(results[1]);
-    renderShards(results[2].shards);
-  }
-
-  // ---- 玩家 ----
-  function renderPlayers(data) {
-    var tbody = $("playerRows");
-    tbody.textContent = "";
-    if (!data.items || data.items.length === 0) {
-      tbody.appendChild(rowMessage(2, data.truncated ? "命中过多，请细化 uid 前缀" : "没有匹配的玩家"));
-      return;
-    }
-    data.items.forEach(function (p) {
-      var tr = document.createElement("tr");
-      tr.dataset.uid = p.uid;
-      tr.appendChild(cell(p.uid));
-      tr.appendChild(cell(String(p.shard)));
-      tbody.appendChild(tr);
-    });
-    if (data.truncated) toast("结果已截断：共 " + data.total + " 条命中，仅显示前 " + data.items.length + " 条");
-  }
-
-  async function search() {
-    var q = $("qInput").value.trim();
-    try {
-      renderPlayers(await request("/players?q=" + encodeURIComponent(q) + "&limit=50"));
-    } catch (error) { handle(error); }
-  }
-
-  function markActiveRow(uid) {
-    var rows = $("playerRows").querySelectorAll("tr[data-uid]");
-    for (var i = 0; i < rows.length; i += 1) {
-      rows[i].classList.toggle("active", rows[i].dataset.uid === uid);
-    }
-  }
-
-  function renderPartitions() {
-    var list = $("partitionList");
-    list.textContent = "";
-    if (state.partitions.length === 0) {
-      var li = document.createElement("li");
-      li.className = "muted";
-      li.textContent = "没有分区";
-      list.appendChild(li);
-      return;
-    }
-    state.partitions.forEach(function (key) {
-      var li = document.createElement("li");
-      var btn = document.createElement("button");
-      btn.type = "button";
-      btn.textContent = key;
-      btn.dataset.key = key;
-      li.appendChild(btn);
-      list.appendChild(li);
-    });
-  }
-
-  async function openPlayer(uid) {
-    try {
-      var meta = await request("/players/" + encodeURIComponent(uid));
-      state.uid = meta.uid;
-      $("saveImportUid").value = meta.uid;
-      state.partitions = meta.partitions || [];
-      $("detailPanel").hidden = false;
-      setText("detailUid", meta.uid);
-      setText("detailShard", String(meta.shard));
-      setText("detailVersion", String(meta.version));
-      setText("partitionMeta", "");
-      $("partitionView").textContent = "选择分区以查看内容";
-      renderPartitions();
-      markActiveRow(uid);
-    } catch (error) { handle(error); }
-  }
-
-  async function importSave() {
-    var uid = $("saveImportUid").value.trim();
-    var file = $("saveImportFile").files[0];
-    var btn = $("saveImportBtn");
-    var status = $("saveImportStatus");
-    if (!uid || !file || btn.disabled) return;
-    status.hidden = false;
-    if (!state.csrf) {
-      status.textContent = "请重新登录管理台后导入。";
-      return;
-    }
-    btn.disabled = true;
-    status.textContent = "正在读取预览…";
-    try {
-      var path = "/players/" + encodeURIComponent(uid) + "/import-save?mode=";
-      var options = { method: "POST", headers: { "Content-Type": "application/json" }, body: file };
-      var preview = await request(path + "preview", options);
-      var mode = preview.existed ? "replace" : "create";
-      var action = preview.existed ? "覆盖已有存档" : "创建存档";
-      var source = [preview.nickname, preview.sourceUid && ("官服 UID " + preview.sourceUid),
-        preview.level != null && ("Lv." + preview.level)].filter(Boolean).join(" · ");
-      if (!window.confirm(action + "\n目标私服 UID " + preview.uid + "\n来源 " + (source || file.name))) {
-        status.textContent = "已取消导入。";
-        return;
-      }
-      status.textContent = "正在导入…";
-      await request(path + mode, options);
-      $("saveImportFile").value = "";
-      status.textContent = "已导入到私服 UID " + uid + "。请重新登录游戏以加载存档。";
-      if (state.uid === uid) await openPlayer(uid);
-    } catch (error) {
-      if (error.auth) handle(error);
-      else status.textContent = error.message || "导入失败";
-    } finally {
-      btn.disabled = false;
-    }
-  }
-
-  async function loadPartition(key, btn) {
-    var buttons = $("partitionList").querySelectorAll("button");
-    for (var i = 0; i < buttons.length; i += 1) buttons[i].classList.remove("active");
-    btn.classList.add("active");
-    try {
-      var path = "/players/" + encodeURIComponent(state.uid) + "/partitions/" + encodeURIComponent(key);
-      var data = await request(path);
-      var view = (data.json === null || data.json === undefined)
-        ? (data.textPreview || "（空内容）")
-        : JSON.stringify(data.json, null, 2);
-      $("partitionView").textContent = view;
-      setText("partitionMeta", key + " · " + formatBytes(data.rawLen));
-    } catch (error) { handle(error); }
-  }
-  // ---- 抓包（服务端 HTTP，内存环） ----
-  function captureQuery() {
-    var parts = ["limit=100"];
-    var text = $("captureText").value.trim();
-    if (text) parts.push("text=" + encodeURIComponent(text));
-    var source = $("captureSource").value;
-    if (source) parts.push("source=" + encodeURIComponent(source));
-    var status = $("captureStatus").value;
-    if (status) parts.push("status=" + encodeURIComponent(status));
-    return parts.join("&");
-  }
-
-  function captureSourceLabel(source) {
-    if (source === "server") return "本服";
-    if (source === "official-pc") return "官方客户端";
-    return source || "外部";
-  }
-
-  function captureCell(text, className) {
-    var td = cell(text);
-    if (className) td.className = className;
-    return td;
-  }
-
-  function renderCapture(data) {
-    var tbody = $("captureRows");
-    tbody.textContent = "";
-    var items = (data && data.items) || [];
-    var stats = (data && data.stats) || {};
-    setText("captureMeta", "本服 HTTP + 客户端上报 · 环内 " + (stats.stored || 0) + "/" +
-      (stats.capacity || 0) + " · 已淘汰 " + (stats.dropped || 0));
-    if (items.length === 0) {
-      tbody.appendChild(rowMessage(8, capture.paused ? "已暂停轮询" : "暂无记录，先在客户端触发一次请求"));
-      return;
-    }
-    items.forEach(function (item) {
-      var tr = document.createElement("tr");
-      tr.dataset.seq = String(item.seq);
-      if (capture.seq === item.seq) tr.className = "active";
-      tr.appendChild(cell(String(item.seq)));
-      tr.appendChild(captureCell(captureSourceLabel(item.source), "mono"));
-      tr.appendChild(cell(new Date(item.atMs).toLocaleTimeString()));
-      tr.appendChild(captureCell(item.method, "mono"));
-      tr.appendChild(cell(item.path));
-      tr.appendChild(captureCell(String(item.status), item.status < 400 ? "ok" : (item.status < 500 ? "warn" : "err")));
-      tr.appendChild(cell(item.durationMs + " ms"));
-      tr.appendChild(cell(formatBytes(item.reqBytes) + " → " + formatBytes(item.respBytes)));
-      tbody.appendChild(tr);
-    });
-  }
-
-  function prettyBody(text) {
-    if (!text) return "（无）";
-    try { return JSON.stringify(JSON.parse(text), null, 2); } catch (_) { return text; }
-  }
-
-  async function refreshCapture(force) {
-    if (capture.paused && !force) return;
-    try {
-      renderCapture(await request("/capture?" + captureQuery()));
-    } catch (error) { handle(error); }
-  }
-
-  async function openCapture(seq) {
-    capture.seq = seq;
-    try {
-      var data = await request("/capture/" + seq);
-      var item = data.item;
-      $("captureDetail").hidden = false;
-      setText("captureSeq", "#" + item.seq);
-      setText("captureOrigin", captureSourceLabel(item.source));
-      setText("captureMethod", item.method);
-      setText("capturePath", item.path + (item.query ? "?" + item.query : ""));
-      setText("captureStatusText", String(item.status));
-      setText("captureDuration", item.durationMs + " ms");
-      setText("captureUid", item.uid || "-");
-      setText("captureUa", item.userAgent || "-");
-      var truncated = item.reqTruncated || item.respTruncated ? "（body 超限未记录）" : "";
-      setText("captureNote", item.note || (truncated ? "body 超限未记录" : "-"));
-      setText("captureReqMeta", formatBytes(item.reqBytes) + (item.reqTruncated ? " · 超限" : ""));
-      setText("captureRespMeta", formatBytes(item.respBytes) + (item.respTruncated ? " · 超限" : ""));
-      $("captureReqBody").textContent = prettyBody(item.reqBody);
-      $("captureRespBody").textContent = prettyBody(item.respBody);
-      var rows = $("captureRows").querySelectorAll("tr[data-seq]");
-      for (var i = 0; i < rows.length; i += 1) {
-        rows[i].classList.toggle("active", rows[i].dataset.seq === String(seq));
-      }
-    } catch (error) { handle(error); }
-  }
-
-  async function clearCapture() {
-    try {
-      var out = await request("/capture/clear", { method: "POST" });
-      capture.seq = null;
-      $("captureDetail").hidden = true;
-      toast("已清空 " + out.cleared + " 条抓包记录");
-      await refreshCapture(true);
-    } catch (error) { handle(error); }
-  }
-
-  function exportCapture() {
-    request("/capture/export").then(function (data) {
-      var lines = (data.items || []).map(function (item) {
-        return JSON.stringify({
-          seq: item.seq,
-          at: new Date(item.atMs).toISOString(),
-          method: item.method,
-          path: item.path,
-          query: item.query,
-          status: item.status,
-          durationMs: item.durationMs,
-          uid: item.uid,
-          userAgent: item.userAgent,
-          reqBody: item.reqBody,
-          respBody: item.respBody,
-          note: item.note
-        });
-      });
-      var blob = new Blob([lines.join("\n") + "\n"], { type: "application/x-ndjson" });
-      var url = URL.createObjectURL(blob);
-      var link = document.createElement("a");
-      link.href = url;
-      link.download = "dtnext-capture.jsonl";
-      document.body.appendChild(link);
-      link.click();
-      document.body.removeChild(link);
-      setTimeout(function () { URL.revokeObjectURL(url); }, 1000);
-      toast("已导出 " + lines.length + " 条抓包记录");
-    }).catch(handle);
-  }
-
-  function startCaptureTimer() {
-    stopCaptureTimer();
-    capture.timer = setInterval(function () {
-      if (document.hidden) return;
-      refreshCapture();
+  setText("currentPage", active.textContent);
+  document.title = active.textContent + " · DoctorateNext";
+  clearInterval(capture.timer);
+  if (page === "capture") {
+    if (!capture.loaded || !capture.paused) refreshCapture(!capture.loaded);
+    capture.timer = setInterval(() => {
+      if (!document.hidden && !capture.paused) refreshCapture();
     }, 3000);
   }
+  if (focus) {
+    $(page + "Title").focus({ preventScroll: true });
+    window.scrollTo(0, 0);
+  }
+}
 
-  function stopCaptureTimer() {
-    if (capture.timer) { clearInterval(capture.timer); capture.timer = 0; }
-  }
-  // ---- 自动刷新 ----
-  function stopTimer() {
-    if (state.timer) { clearInterval(state.timer); state.timer = 0; }
-  }
+function applyTheme(dark) {
+  document.documentElement.dataset.theme = dark ? "dark" : "light";
+  $("themeBtn").setAttribute("aria-pressed", String(dark));
+  $("themeBtn").title = dark ? "切换浅色模式" : "切换深色模式";
+}
 
-  function startTimer() {
-    stopTimer();
-    state.timer = setInterval(function () {
-      if (document.hidden) return;
-      refresh().catch(handle);
-    }, 10000);
+function formatUptime(seconds) {
+  const s = Math.max(0, Math.floor(seconds || 0));
+  const d = Math.floor(s / 86400);
+  const h = Math.floor(s % 86400 / 3600);
+  const m = Math.floor(s % 3600 / 60);
+  if (d > 0) return d + " 天 " + h + " 小时";
+  if (h > 0) return h + " 小时 " + m + " 分";
+  return m + " 分 " + (s % 60) + " 秒";
+}
+
+function formatBytes(n) {
+  const size = Number(n) || 0;
+  if (size < 1024) return size + " B";
+  if (size < 1024 ** 2) return (size / 1024).toFixed(1) + " KiB";
+  return (size / 1024 ** 2).toFixed(2) + " MiB";
+}
+
+function setHealth(text, status = "") {
+  setText("healthText", text);
+  $("healthDot").className = "dot " + status;
+}
+
+function renderOverview(overview) {
+  setText("cardPlayers", numberFormat.format(overview.players));
+  setText("cardShards", numberFormat.format(overview.shardCount));
+  setText("cardSessions", numberFormat.format(overview.sessions));
+  setText("cardVersion", overview.version);
+  setText("cardStore", overview.storeDegraded ? "降级" : "正常");
+  $("cardStore").className = overview.storeDegraded ? "warn" : "ok";
+  setText("uptime", formatUptime(overview.uptimeSec));
+  setText("readonlyText", overview.readonly ? "只读" : "可写");
+  $("saveImportForm").hidden = overview.readonly;
+  $("saveImportReadonly").hidden = !overview.readonly;
+  setText("shardCount", "共 " + numberFormat.format(overview.shardCount) + " 个分片");
+  setHealth(overview.storeDegraded ? "存储降级" : "存储正常", overview.storeDegraded ? "err" : "ok");
+  setText("overviewUpdated", "更新于 " + timeFormat.format(Date.now()) + " · 每 10 秒刷新");
+  renderShards(overview.shards);
+}
+
+async function refreshOverview(manual = false) {
+  const button = $("refreshBtn");
+  if (state.overviewLoading) return;
+  state.overviewLoading = true;
+  if (manual) button.disabled = true;
+  try {
+    renderOverview(await request("/overview"));
+  } catch (error) {
+    if (error.name !== "AbortError" && !error.auth) setHealth("连接异常", "err");
+    if (manual || error.auth) handle(error);
+  } finally {
+    state.overviewLoading = false;
+    button.disabled = false;
   }
-  // ---- 事件绑定（CSP：无内联事件） ----
-  $("loginForm").addEventListener("submit", async function (event) {
-    event.preventDefault();
-    var token = $("tokenInput").value.trim();
-    if (!token) return;
-    var btn = $("loginBtn");
-    btn.disabled = true;
-    try {
-      await login(token);
-      $("loginError").hidden = true;
-      showApp();
-      await refresh();
-      startTimer();
-      refreshCapture();
-      startCaptureTimer();
-    } catch (error) {
-      var box = $("loginError");
-      box.textContent = (error && error.message) || "登录失败";
-      box.hidden = false;
-    } finally {
-      btn.disabled = false;
+}
+
+function cell(value, className = "") {
+  const td = document.createElement("td");
+  td.textContent = value;
+  td.className = className;
+  return td;
+}
+
+function rowMessage(columns, message) {
+  const tr = document.createElement("tr");
+  const td = cell(message, "empty-cell");
+  td.colSpan = columns;
+  tr.append(td);
+  return tr;
+}
+
+function badgeCell(text, color) {
+  const td = cell("");
+  const badge = document.createElement("span");
+  badge.className = "badge " + color;
+  badge.textContent = text;
+  td.append(badge);
+  return td;
+}
+
+function actionCell(value, controls, className = "") {
+  const td = cell("", className);
+  const button = document.createElement("button");
+  button.type = "button";
+  button.className = "row-link mono";
+  button.textContent = value;
+  button.setAttribute("aria-controls", controls);
+  button.setAttribute("aria-expanded", "false");
+  td.append(button);
+  return td;
+}
+
+function renderShards(shards) {
+  const rows = shards.map((shard) => {
+    const tr = document.createElement("tr");
+    tr.append(cell(shard.id, "mono"), cell(numberFormat.format(shard.players), "number"),
+      badgeCell(shard.storeOk ? "正常" : "降级", shard.storeOk ? "ok" : "warn"),
+      cell(formatBytes(shard.walBytes), "mono number"));
+    return tr;
+  });
+  $("shardRows").replaceChildren(...(rows.length ? rows : [rowMessage(4, "暂无分片")]));
+}
+
+function selectRow(id, key, selected) {
+  let previous;
+  for (const row of $(id).querySelectorAll("tr[data-" + key + "]")) {
+    const button = row.querySelector("button");
+    if (row.classList.contains("active")) previous = button;
+    const current = row.dataset[key] === selected;
+    row.classList.toggle("active", current);
+    button.setAttribute("aria-expanded", String(current));
+  }
+  return previous;
+}
+
+async function searchPlayers(event) {
+  event.preventDefault();
+  const button = $("searchBtn");
+  if (button.disabled) return;
+  const query = new URLSearchParams({ q: $("qInput").value.trim(), limit: "50" });
+  closePlayer();
+  setText("playerCount", "");
+  $("playerRows").replaceChildren(rowMessage(2, "正在搜索…"));
+  button.disabled = true;
+  try {
+    const result = await request("/players?" + query);
+    const rows = result.items.map((player) => {
+      const tr = document.createElement("tr");
+      tr.dataset.uid = player.uid;
+      tr.append(actionCell(player.uid, "detailPanel"), cell(player.shard, "number"));
+      return tr;
+    });
+    const empty = result.truncated ? "当前样本中没有匹配的玩家" : "没有匹配的玩家";
+    $("playerRows").replaceChildren(...(rows.length ? rows : [rowMessage(2, empty)]));
+    setText("playerCount", result.truncated
+      ? "显示 " + rows.length + " 条 · 搜索范围受限"
+      : "共 " + numberFormat.format(result.total) + " 条");
+  } catch (error) {
+    if (!error.auth && error.name !== "AbortError") {
+      $("playerRows").replaceChildren(rowMessage(2, "搜索失败，请重试"));
     }
-  });
+    handle(error);
+  } finally {
+    button.disabled = false;
+  }
+}
 
-  $("logoutBtn").addEventListener("click", logout);
-  $("refreshBtn").addEventListener("click", function () { refresh().catch(handle); });
-  $("searchForm").addEventListener("submit", function (event) {
-    event.preventDefault();
-    search();
+function closePlayer(focus = false) {
+  const previous = selectRow("playerRows", "uid", null);
+  state.playerRequest += 1;
+  state.partitionRequest += 1;
+  state.uid = null;
+  $("detailPanel").hidden = true;
+  if (focus) (previous || $("qInput")).focus();
+}
+
+async function openPlayer(uid, focus = true) {
+  const selection = ++state.playerRequest;
+  try {
+    const player = await request("/players/" + encodeURIComponent(uid));
+    if (selection !== state.playerRequest) return;
+    state.uid = player.uid;
+    state.partitionRequest += 1;
+    $("saveImportUid").value = player.uid;
+    $("detailPanel").hidden = false;
+    setText("detailUid", player.uid);
+    setText("detailShard", player.shard);
+    setText("detailVersion", player.version);
+    setText("partitionMeta", "");
+    setText("partitionView", "选择分区以查看内容");
+    renderPartitions(player.partitions || []);
+    selectRow("playerRows", "uid", player.uid);
+    if (focus && state.page === "players") $("playerDetailTitle").focus();
+  } catch (error) {
+    handle(error);
+  }
+}
+
+function renderPartitions(partitions) {
+  const entries = partitions.map((key) => {
+    const li = document.createElement("li");
+    const button = document.createElement("button");
+    button.type = "button";
+    button.textContent = key;
+    button.dataset.key = key;
+    button.setAttribute("aria-pressed", "false");
+    li.append(button);
+    return li;
   });
-  $("saveImportForm").addEventListener("submit", function (event) {
-    event.preventDefault();
-    importSave();
-  });
-  $("playerRows").addEventListener("click", function (event) {
-    var row = event.target.closest("tr[data-uid]");
-    if (row) openPlayer(row.dataset.uid);
-  });
-  $("partitionList").addEventListener("click", function (event) {
-    var btn = event.target.closest("button[data-key]");
-    if (btn && state.uid) loadPartition(btn.dataset.key, btn);
-  });
-  // ---- 抓包事件 ----
-  $("captureRefreshBtn").addEventListener("click", function () { refreshCapture(true); });
-  $("captureText").addEventListener("keydown", function (event) {
-    if (event.key === "Enter") { event.preventDefault(); refreshCapture(true); }
-  });
-  $("captureStatus").addEventListener("change", function () { refreshCapture(true); });
-  $("captureSource").addEventListener("change", function () { refreshCapture(true); });
-  $("capturePauseBtn").addEventListener("click", function () {
-    capture.paused = !capture.paused;
-    $("capturePauseBtn").textContent = capture.paused ? "继续" : "暂停";
-    if (!capture.paused) refreshCapture(true);
-  });
-  $("captureClearBtn").addEventListener("click", clearCapture);
-  $("captureExportBtn").addEventListener("click", exportCapture);
-  $("captureRows").addEventListener("click", function (event) {
-    var row = event.target.closest("tr[data-seq]");
-    if (row) openCapture(Number(row.dataset.seq));
-  });
-  // ---- 启动 ----
-  (async function boot() {
-    try {
-      await refresh();
-      showApp();
-      startTimer();
-      refreshCapture();
-      startCaptureTimer();
-    } catch (error) {
-      if (error && error.auth) {
-        showLogin();
-      } else {
-        showApp();
-        toast((error && error.message) || "管理面不可用");
-      }
+  if (!entries.length) {
+    const li = document.createElement("li");
+    li.className = "muted";
+    li.textContent = "暂无分区";
+    entries.push(li);
+  }
+  $("partitionList").replaceChildren(...entries);
+}
+
+async function loadPartition(button) {
+  const selection = ++state.partitionRequest;
+  const key = button.dataset.key;
+  for (const item of $("partitionList").querySelectorAll("button")) {
+    item.setAttribute("aria-pressed", String(item === button));
+  }
+  setText("partitionMeta", key);
+  setText("partitionView", "正在读取分区…");
+  try {
+    const path = "/players/" + encodeURIComponent(state.uid) + "/partitions/" + encodeURIComponent(key);
+    const data = await request(path);
+    if (selection !== state.partitionRequest) return;
+    setText("partitionView", data.json == null ? (data.textPreview || "（空内容）") : JSON.stringify(data.json, null, 2));
+    setText("partitionMeta", key + " · " + formatBytes(data.rawLen));
+  } catch (error) {
+    if (selection === state.partitionRequest && !error.auth && error.name !== "AbortError") {
+      setText("partitionView", error.message);
+    } else {
+      handle(error);
     }
-  })();
-})();
+  }
+}
+
+function setImportOpen(open) {
+  $("saveImportToggle").setAttribute("aria-expanded", String(open));
+  $("saveImportPanel").hidden = !open;
+}
+
+function confirmAction(title, message, label, danger) {
+  const dialog = $("confirmDialog");
+  if (dialog.open) return Promise.resolve(false);
+  setText("confirmTitle", title);
+  setText("confirmMessage", message);
+  setText("confirmBtn", label);
+  $("confirmBtn").className = danger ? "danger" : "primary";
+  dialog.returnValue = "cancel";
+  dialog.showModal();
+  return new Promise((resolve) => {
+    dialog.addEventListener("close", () => resolve(dialog.returnValue === "confirm"), { once: true });
+  });
+}
+
+function importStatus(message, error = false) {
+  const status = $("saveImportStatus");
+  status.classList.toggle("error", error);
+  status.textContent = message;
+  status.hidden = false;
+}
+
+async function importSave(event) {
+  event.preventDefault();
+  const uid = $("saveImportUid").value.trim();
+  const file = $("saveImportFile").files[0];
+  const button = $("saveImportBtn");
+  if (!uid || !file || button.disabled) return;
+  if (!state.csrf) {
+    importStatus("请重新登录管理控制台后再导入。", true);
+    return;
+  }
+  button.disabled = true;
+  importStatus("正在读取预览…");
+  try {
+    const path = "/players/" + encodeURIComponent(uid) + "/import-save?mode=";
+    const options = { method: "POST", headers: { "Content-Type": "application/json" }, body: file };
+    const preview = await request(path + "preview", options);
+    const action = preview.existed ? "覆盖存档" : "创建存档";
+    const source = [preview.nickname, preview.sourceUid && ("官服 UID " + preview.sourceUid),
+      preview.level != null && ("Lv." + preview.level)].filter(Boolean).join(" · ");
+    const message = "目标私服 UID " + preview.uid + "\n来源 " + (source || file.name);
+    if (state.page !== "players" || !await confirmAction("确认" + action, message, action, preview.existed)) {
+      importStatus("已取消导入。");
+      return;
+    }
+    importStatus("正在导入…");
+    await request(path + (preview.existed ? "replace" : "create"), options);
+    $("saveImportFile").value = "";
+    importStatus("已导入到私服 UID " + uid + "。请重新登录游戏以加载存档。");
+    if (state.uid === uid) await openPlayer(uid, false);
+  } catch (error) {
+    if (error.auth || error.name === "AbortError") handle(error);
+    else importStatus(error.message || "导入失败", true);
+  } finally {
+    button.disabled = false;
+  }
+}
+
+function captureQuery() {
+  const query = new URLSearchParams({ limit: "100" });
+  const text = $("captureText").value.trim();
+  const source = $("captureSource").value;
+  const status = $("captureStatus").value;
+  if (text) query.set("text", text);
+  if (source) query.set("source", source);
+  if (status) query.set("status", status);
+  return query.toString();
+}
+
+function captureSource(source) {
+  if (source === "server") return "本服";
+  if (source === "official-pc") return "官方客户端";
+  return source || "外部";
+}
+
+function renderCapture({ items, stats }) {
+  const tbody = $("captureRows");
+  const focusedSeq = tbody.contains(document.activeElement) ? document.activeElement.closest("tr").dataset.seq : null;
+  setText("captureMeta", "缓冲区 " + numberFormat.format(stats.stored) + " / " + numberFormat.format(stats.capacity) +
+    " · 已淘汰 " + numberFormat.format(stats.dropped));
+  const rows = items.map((item) => {
+    const tr = document.createElement("tr");
+    tr.dataset.seq = String(item.seq);
+    const path = cell("", "mono path");
+    const pathText = document.createElement("span");
+    pathText.textContent = pathText.title = item.path;
+    path.append(pathText);
+    tr.append(actionCell("#" + item.seq, "captureDetail"),
+      cell(captureSource(item.source), "wide-col"), cell(timeFormat.format(item.atMs), "wide-col mono"),
+      cell(item.method, "mono"), path,
+      badgeCell(item.status, item.status < 400 ? "ok" : item.status < 500 ? "warn" : "err"),
+      cell(item.durationMs + " ms", "number wide-col"), cell(formatBytes(item.reqBytes) + " / " + formatBytes(item.respBytes), "mono number wide-col"));
+    return tr;
+  });
+  const message = capture.query === "limit=100" ? "暂无抓包记录" : "没有符合筛选条件的请求";
+  tbody.replaceChildren(...(rows.length ? rows : [rowMessage(8, message)]));
+  selectRow("captureRows", "seq", capture.seq);
+  if (focusedSeq) {
+    const previous = rows.find((row) => row.dataset.seq === focusedSeq);
+    (previous?.querySelector("button") || $("captureRefreshBtn")).focus({ preventScroll: true });
+  }
+}
+
+async function refreshCapture(force = false) {
+  if (capture.loading && !force) return;
+  const selection = ++capture.listRequest;
+  capture.loading = true;
+  try {
+    const data = await request("/capture?" + capture.query);
+    if (selection !== capture.listRequest) return;
+    renderCapture(data);
+    capture.loaded = true;
+  } catch (error) {
+    if (selection !== capture.listRequest) return;
+    if (!capture.loaded && !error.auth && error.name !== "AbortError") {
+      $("captureRows").replaceChildren(rowMessage(8, "读取失败，请刷新重试"));
+    }
+    if (force || error.auth) handle(error);
+  } finally {
+    if (selection === capture.listRequest) capture.loading = false;
+  }
+}
+
+function applyCaptureFilters() {
+  capture.query = captureQuery();
+  refreshCapture(true);
+}
+
+function setCapturePaused(paused) {
+  capture.paused = paused;
+  setText("capturePauseBtn", paused ? "继续" : "暂停");
+}
+
+function prettyBody(text) {
+  if (!text) return "（无）";
+  try { return JSON.stringify(JSON.parse(text), null, 2); }
+  catch (_) { return text; }
+}
+
+function closeCapture(focus = false) {
+  const previous = selectRow("captureRows", "seq", null);
+  capture.detailRequest += 1;
+  capture.seq = null;
+  $("captureDetail").hidden = true;
+  if (focus) (previous || $("captureRefreshBtn")).focus();
+}
+
+async function openCapture(seq) {
+  const selection = ++capture.detailRequest;
+  try {
+    const { item } = await request("/capture/" + seq);
+    if (selection !== capture.detailRequest) return;
+    capture.seq = seq;
+    $("captureDetail").hidden = false;
+    setText("captureSeq", "#" + item.seq);
+    setText("captureOrigin", captureSource(item.source));
+    setText("captureTime", new Date(item.atMs).toLocaleString("zh-CN"));
+    setText("captureMethod", item.method);
+    setText("capturePath", item.path + (item.query ? "?" + item.query : ""));
+    setText("captureStatusText", item.status);
+    setText("captureDuration", item.durationMs + " ms");
+    setText("captureUid", item.uid || "—");
+    setText("captureUa", item.userAgent || "—");
+    setText("captureNote", item.note || (item.reqTruncated || item.respTruncated ? "正文超限，未记录" : "—"));
+    setText("captureReqMeta", formatBytes(item.reqBytes) + (item.reqTruncated ? " · 超限" : ""));
+    setText("captureRespMeta", formatBytes(item.respBytes) + (item.respTruncated ? " · 超限" : ""));
+    setText("captureReqBody", prettyBody(item.reqBody));
+    setText("captureRespBody", prettyBody(item.respBody));
+    selectRow("captureRows", "seq", seq);
+    if (state.page === "capture") $("captureDetailTitle").focus();
+  } catch (error) {
+    handle(error);
+  }
+}
+
+async function clearCapture() {
+  const button = $("captureClearBtn");
+  if (button.disabled || !await confirmAction("清空抓包记录", "将清空缓冲区中的全部抓包记录。", "清空记录", true)) return;
+  button.disabled = true;
+  try {
+    const result = await request("/capture/clear", { method: "POST" });
+    closeCapture();
+    toast("已清空 " + numberFormat.format(result.cleared) + " 条抓包记录");
+    await refreshCapture(true);
+  } catch (error) {
+    handle(error);
+  } finally {
+    button.disabled = false;
+  }
+}
+
+async function exportCapture() {
+  const button = $("captureExportBtn");
+  button.disabled = true;
+  try {
+    const { items } = await request("/capture/export");
+    const lines = items.map((item) => JSON.stringify({
+      seq: item.seq,
+      at: new Date(item.atMs).toISOString(),
+      method: item.method,
+      path: item.path,
+      query: item.query,
+      status: item.status,
+      durationMs: item.durationMs,
+      uid: item.uid,
+      userAgent: item.userAgent,
+      reqBody: item.reqBody,
+      respBody: item.respBody,
+      note: item.note,
+    }));
+    const blob = new Blob([lines.join("\n") + "\n"], { type: "application/x-ndjson" });
+    const url = URL.createObjectURL(blob);
+    const link = document.createElement("a");
+    link.href = url;
+    link.download = "dtnext-capture.jsonl";
+    document.body.append(link);
+    link.click();
+    link.remove();
+    setTimeout(() => URL.revokeObjectURL(url), 1000);
+    toast("已导出 " + lines.length + " 条抓包记录");
+  } catch (error) {
+    handle(error);
+  } finally {
+    button.disabled = false;
+  }
+}
+
+$("themeBtn").addEventListener("click", () => {
+  const dark = document.documentElement.dataset.theme !== "dark";
+  localStorage.setItem("dtnext-admin-theme", dark ? "dark" : "light");
+  applyTheme(dark);
+});
+applyTheme(localStorage.getItem("dtnext-admin-theme") === "dark");
+document.querySelector(".skip-link").addEventListener("click", (event) => {
+  event.preventDefault();
+  $("mainContent").focus();
+});
+window.addEventListener("hashchange", () => showPage(true));
+$("loginForm").addEventListener("submit", login);
+$("logoutBtn").addEventListener("click", logout);
+$("refreshBtn").addEventListener("click", () => refreshOverview(true));
+$("searchForm").addEventListener("submit", searchPlayers);
+$("saveImportToggle").addEventListener("click", () => {
+  setImportOpen($("saveImportPanel").hidden);
+  if (!$("saveImportPanel").hidden && !$("saveImportForm").hidden) $("saveImportUid").focus();
+});
+$("saveImportForm").addEventListener("submit", importSave);
+$("playerRows").addEventListener("click", (event) => {
+  const row = event.target.closest("tr[data-uid]");
+  if (row) openPlayer(row.dataset.uid);
+});
+$("closePlayerBtn").addEventListener("click", () => closePlayer(true));
+$("partitionList").addEventListener("click", (event) => {
+  const button = event.target.closest("button[data-key]");
+  if (button && state.uid) loadPartition(button);
+});
+$("captureFilters").addEventListener("submit", (event) => {
+  event.preventDefault();
+  applyCaptureFilters();
+});
+$("captureSource").addEventListener("change", applyCaptureFilters);
+$("captureStatus").addEventListener("change", applyCaptureFilters);
+$("captureRefreshBtn").addEventListener("click", applyCaptureFilters);
+$("capturePauseBtn").addEventListener("click", () => {
+  setCapturePaused(!capture.paused);
+  if (!capture.paused) refreshCapture(true);
+});
+$("captureClearBtn").addEventListener("click", clearCapture);
+$("captureExportBtn").addEventListener("click", exportCapture);
+$("captureRows").addEventListener("click", (event) => {
+  const row = event.target.closest("tr[data-seq]");
+  if (row) openCapture(row.dataset.seq);
+});
+$("closeCaptureBtn").addEventListener("click", () => closeCapture(true));
+
+async function boot() {
+  try {
+    const overview = await request("/overview");
+    renderOverview(overview);
+    showApp();
+  } catch (error) {
+    if (error.auth) setCsrf("");
+    showLogin(error.auth ? "" : error.message);
+  }
+}
+boot();
