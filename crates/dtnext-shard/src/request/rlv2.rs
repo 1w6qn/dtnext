@@ -99,6 +99,9 @@ pub enum Rlv2Command {
     ScrapSacrificeChoice { choice: Option<String>, leave: bool },
     /// /rlv2/normal/unlockBuff（WAL op=297；载荷 {theme,buff}）。
     UnlockBuff { theme: String, buff: String },
+    RefreshMonthMission { theme: String, index: i64 },
+    ClaimSamples { theme: String, rewards: Vec<String> },
+    PurchaseLevels { theme: String, reward: String, cost: i64 },
     /// /rlv2/specialZone/leave（WAL op=288；空载荷）。
     LeaveSpecialZone,
     /// /rlv2/gridZone/moveTo（WAL op=289；载荷 {route}）。

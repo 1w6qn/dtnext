@@ -233,6 +233,12 @@ pub fn grant_reward(
             )?;
             Ok(true)
         }
+        "HOME_THEME" => {
+            if !state.contains(&["homeTheme", "themes", id]) {
+                state.set_value(&["homeTheme", "themes", id], serde_json::json!({"unlock": now}))?;
+            }
+            Ok(true)
+        }
         "PLAYER_AVATAR" => {
             // 参考实现 inventory.ts:646-651：头像按 id 写 { ts: now, src: "other" }。
             state.set_value(

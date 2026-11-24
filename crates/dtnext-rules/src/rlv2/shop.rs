@@ -324,6 +324,11 @@ pub(super) fn configure_rl06_shop(
         shop["canBattle"] = json!(false);
         shop["hasBoss"] = json!(false);
     }
+    if current.pointer("/game/mode").and_then(Value::as_str) == Some("MONTH_TEAM") {
+        shop["bank"]["open"] = json!(false);
+        shop["bank"]["canPut"] = json!(false);
+        shop["bank"]["canWithdraw"] = json!(false);
+    }
     if let Some(goods) = shop.get_mut("goods").and_then(Value::as_array_mut) {
         let mut rng = SeededRng::new(seed(
             now,
@@ -343,6 +348,11 @@ pub(super) fn configure_rl06_shop(
         if secret {
             append_scrap_goods(goods, &data, "MoveScrapData", 1, &gold_id, &mut rng);
             append_scrap_goods(goods, &data, "PassiveScrapData", 1, &gold_id, &mut rng);
+        } else {
+            let unlocked = super::development::run_unlocked(state);
+            if super::development::difficulty_active(pkg, current, unlocked.as_ref(), super::development::OVIPAROUS) {
+                append_scrap_goods(goods, &data, "GoodsScrapData", 2, &gold_id, &mut rng);
+            }
         }
     }
     // PRTS r450683：秘境行商自带回收，诡意行商需要生命游戏「额叶」。
@@ -527,6 +537,7 @@ fn good_position(goods: &[Value], select: &str) -> Option<usize> {
 /// 商店购买支付：gold/hp 走 player.property，其它 priceId 走 inventory.consumable。
 /// 余额不足时返回 false 且不改任何状态（官方静默 no-op）。
 fn pay_shop_price(
+    state: &mut PlayerState,
     player: &mut Value,
     current: &mut Value,
     detail: &Record<'_>,
@@ -554,6 +565,7 @@ fn pay_shop_price(
             return false;
         }
         property.insert("gold".into(), json!(gold - price_count));
+        if theme == "rogue_6" { run_counter_add(state, &["goldSpent"], price_count); }
         return true;
     }
     if !hp_id.is_empty() && price_id == hp_id {
@@ -626,7 +638,7 @@ fn buy_shop_good(
         .unwrap_or_default()
         .to_string();
     let price_count = good.get("priceCount").and_then(Value::as_i64).unwrap_or(0);
-    if item_id.is_empty() || !pay_shop_price(player, current, detail, theme, &price_id, price_count)
+    if item_id.is_empty() || !pay_shop_price(state, player, current, detail, theme, &price_id, price_count)
     {
         return Ok(false);
     }
@@ -645,8 +657,13 @@ fn buy_shop_good(
         ticket_indexes.push(index);
     } else if kind == "ACTIVE_TOOL" {
         add_active_tool(current, &item_id, now);
+        if theme == "rogue_6" {
+            count_exploration_item(state, theme, 1);
+            run_counter_add(state, &["activeTools"], 1);
+        }
     } else if kind == "EXPLORE_TOOL" {
         add_explore_tool(current, &item_id, 1, now);
+        count_exploration_item(state, theme, 1);
     } else if kind == "FRAGMENT" && theme_number(theme) == 4 {
         add_shop_fragment(current, theme, &item_id, now);
     } else {
@@ -696,11 +713,12 @@ fn hire_shop_good(
     let Some(character) = super::mercenary::character(pkg, id, inst) else {
         return Err(RuleError::internal("佣兵养成数据缺失"));
     };
-    if !pay_shop_price(player, current, detail, "rogue_6", &gold, cost) {
+    if !pay_shop_price(state, player, current, detail, "rogue_6", &gold, cost) {
         return Ok(false);
     }
     current["troop"]["chars"][inst.to_string()] = character;
     good["count"] = json!(0);
+    run_counter_add(state, &["hiredChars"], 1);
     shop["buyLimit"] = json!(remaining - 1);
     Ok(true)
 }
@@ -1336,7 +1354,7 @@ fn apply_refresh_shop(state: &mut PlayerState, pkg: &Package, now: i64) -> Resul
             .and_then(Value::as_i64)
             .unwrap_or(RL06_REFRESH_STEP);
         let gold = shop_gold_id(&detail, &theme);
-        if !pay_shop_price(&mut player, &mut current, &detail, &theme, &gold, cost) {
+        if !pay_shop_price(state, &mut player, &mut current, &detail, &theme, &gold, cost) {
             return Ok(false);
         }
         if !refresh_rl06_shelf(state, pkg, &current, &detail, &mut shop, now, event_index)? {
@@ -1358,7 +1376,7 @@ fn apply_refresh_shop(state: &mut PlayerState, pkg: &Package, now: i64) -> Resul
         .unwrap_or_default()
         .to_string();
     if !cost_id.is_empty()
-        && !pay_shop_price(&mut player, &mut current, &detail, &theme, &cost_id, 1)
+        && !pay_shop_price(state, &mut player, &mut current, &detail, &theme, &cost_id, 1)
     {
         return Ok(false);
     }

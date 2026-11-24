@@ -17,6 +17,7 @@ use crate::persist::{
     OP_RLV2_SCRAP_CHANGE_VEHICLE, OP_RLV2_SCRAP_DISCARD, OP_RLV2_SCRAP_IDENTIFY,
     OP_RLV2_SCRAP_SACRIFICE_CHOICE, OP_RLV2_EXPEDITION_CHOICE, OP_RLV2_CONFIRM_EXPEDITION_RETURN,
     OP_RLV2_SPECIAL_ZONE_LEAVE, OP_RLV2_UNLOCK_BUFF, OP_RLV2_USE_STASHED_TICKET,
+    OP_RLV2_CLAIM_SAMPLES, OP_RLV2_PURCHASE_LEVELS, OP_RLV2_REFRESH_MONTH_MISSION,
 };
 use dtnext_state::PlayerState;
 
@@ -31,6 +32,7 @@ pub(super) fn is_op(op: u16) -> bool {
             | OP_RLV2_SCRAP_IDENTIFY
             | OP_RLV2_SCRAP_SACRIFICE_CHOICE
             | OP_RLV2_UNLOCK_BUFF | OP_RLV2_EXPEDITION_CHOICE | OP_RLV2_CONFIRM_EXPEDITION_RETURN
+            | OP_RLV2_CLAIM_SAMPLES | OP_RLV2_PURCHASE_LEVELS | OP_RLV2_REFRESH_MONTH_MISSION
     )
 }
 
@@ -243,8 +245,9 @@ pub(super) fn apply(context: &Context<'_>, state: &mut PlayerState, record: &Rec
                     .get("giveUp")
                     .and_then(serde_json::Value::as_bool)
                     .unwrap_or(false),
-                deployed: payload["deployed"].as_array().into_iter().flatten()
-                    .filter_map(serde_json::Value::as_str).map(str::to_owned).collect(),
+                deployments: serde_json::from_value(payload["deployments"].clone()).unwrap_or_default(),
+                skill_triggers: serde_json::from_value(payload["skillTriggers"].clone()).unwrap_or_default(),
+                enemy_kills: serde_json::from_value(payload["enemyKills"].clone()).unwrap_or_default(),
             };
             if let Err(err) = dtnext_rules::rlv2::battle_finish(state, package, record.ts, &outcome)
             {
@@ -756,6 +759,29 @@ pub(super) fn apply(context: &Context<'_>, state: &mut PlayerState, record: &Rec
                 tracing::warn!(seq=record.seq, uid=%record.uid, error=%err, "replay rlv2 confirmExpeditionReturn failed");
             }
         }
+        OP_RLV2_REFRESH_MONTH_MISSION => {
+            let (Some(payload), Some(package)) = (record_payload(record), package) else { return };
+            let theme = payload["theme"].as_str().unwrap_or_default();
+            let index = payload["index"].as_i64().unwrap_or(-1);
+            if let Err(err) = dtnext_rules::rlv2::refresh_month_mission(state, package, record.ts, theme, index) {
+                tracing::warn!(seq = record.seq, ?err, "replay rlv2 refreshMission failed");
+            }
+        }
+        OP_RLV2_CLAIM_SAMPLES | OP_RLV2_PURCHASE_LEVELS => {
+            let (Some(package), Some(payload)) = (package, record_payload(record)) else { return };
+            let Some(theme) = payload["theme"].as_str() else { return };
+            let result = if record.op == OP_RLV2_CLAIM_SAMPLES {
+                let Some(ids) = payload["rewards"].as_array() else { return };
+                let ids: Vec<_> = ids.iter().filter_map(serde_json::Value::as_str).map(str::to_owned).collect();
+                dtnext_rules::rlv2::claim_samples(state, package, record.ts, theme, &ids)
+            } else {
+                let (Some(target), Some(cost)) = (payload["reward"].as_str(), payload["cost"].as_i64()) else { return };
+                dtnext_rules::rlv2::purchase_levels(state, package, record.ts, theme, target, cost)
+            };
+            if let Err(err) = result {
+                tracing::warn!(seq=record.seq, uid=%record.uid, error=%err, "replay rlv2 battle pass failed");
+            }
+        }
         OP_RLV2_UNLOCK_BUFF => {
             let (Some(package), Some(payload)) = (package, record_payload(record)) else {
                 return;
@@ -766,7 +792,7 @@ pub(super) fn apply(context: &Context<'_>, state: &mut PlayerState, record: &Rec
             ) else {
                 return;
             };
-            if let Err(err) = dtnext_rules::rlv2::unlock_buff(state, package, theme, buff) {
+            if let Err(err) = dtnext_rules::rlv2::unlock_buff(state, package, theme, buff, record.ts) {
                 tracing::warn!(
                     seq = record.seq,
                     uid = %record.uid,

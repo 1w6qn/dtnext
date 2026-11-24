@@ -177,6 +177,19 @@ pub(super) fn prepare(
     let hunt = snapshot["hunt"].as_bool() == Some(true);
     let main = if hunt { None } else { weather.main_at(node) };
     let mut runes = battle_runes(main, utopia);
+    runes.extend(super::development::battle_runes(state, pkg));
+    for id in ["rogue_6_band_6", "rogue_6_band_7"] {
+        if super::blackstream::has_relic(&current, id) {
+            if let Some(buffs) = relic_buffs(pkg, THEME, id) {
+                for buff in buffs.iter().filter(|buff| buff.key == "char_attribute_mul") {
+                    let attributes: Vec<_> = ["atk", "def", "max_hp"].into_iter()
+                        .filter_map(|key| Some((key, buff.num(key)?))).collect();
+                    runes.push(attr_rune(&buff.key, &attributes));
+                }
+            }
+            break;
+        }
+    }
     if !runes.is_empty() {
         let mut player = current["player"].clone();
         let buffs = player

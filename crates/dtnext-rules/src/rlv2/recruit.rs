@@ -687,7 +687,22 @@ pub fn recruit_assist_char(
     ticket["state"] = json!(2);
     ticket["list"] = json!([]);
     ticket["assistList"] = json!({});
+    if theme == "rogue_6" {
+        let upgraded = result["isUpgrade"].as_bool() == Some(true);
+        run_counter_add(state, &["hopeSpent"], cost);
+        if upgraded {
+            run_counter_add(state, &["upgradedChars"], 1);
+        } else {
+            run_counter_add(state, &["hiredChars"], 1);
+        }
+        if result["type"].as_str() == Some("FREE") || ticket["id"].as_str().is_some_and(|id| id.contains("_temp_")) {
+            run_counter_add(state, &["tempRecruits"], 1);
+        }
+    }
     ticket["result"] = result.clone();
+    if theme == "rogue_6" && ticket["from"].as_str() != Some("initial") {
+        run_counter_add(state, &["recruits"], 1);
+    }
     recruit.insert(ticket_index.to_string(), ticket);
     inventory["recruit"] = Value::Object(recruit);
     current["inventory"] = inventory;
@@ -838,6 +853,20 @@ pub fn use_stashed_ticket(
     now: i64,
     id: &str,
 ) -> Result<bool, RuleError> {
+    let mut candidate = state.fork();
+    let changed = use_stashed_ticket_inner(&mut candidate, pkg, now, id)?;
+    if changed {
+        *state = candidate;
+    }
+    Ok(changed)
+}
+
+fn use_stashed_ticket_inner(
+    state: &mut PlayerState,
+    pkg: &Package,
+    now: i64,
+    id: &str,
+) -> Result<bool, RuleError> {
     let Some(theme) = current_theme(state) else {
         return Err(RuleError::bad_request("当前没有进行中的集成战略对局"));
     };
@@ -846,6 +875,28 @@ pub fn use_stashed_ticket(
     };
     let Some(mut current) = state.get(&["rlv2", "current"]) else {
         return Ok(false);
+    };
+    let pending_use = if theme == "rogue_6" {
+        let Some(events) = current.pointer_mut("/player/pending").and_then(Value::as_array_mut) else {
+            return Ok(false);
+        };
+        if events.first().and_then(|event| event["type"].as_str()) != Some("USE_STASHED_TICKET") {
+            return Ok(false);
+        }
+        if id.is_empty() {
+            events.remove(0);
+            let has_pending = !events.is_empty();
+            current["player"]["state"] = json!(if has_pending { "PENDING" } else { "WAIT_MOVE" });
+            state.set_value(&["rlv2", "current", "player"], current["player"].take())?;
+            return Ok(true);
+        }
+        let count = events[0]["content"]["useStashedTicket"]["count"].as_i64().unwrap_or(0);
+        if count <= 0 {
+            return Ok(false);
+        }
+        Some(count)
+    } else {
+        None
     };
     let Some(mut inventory) = current.get("inventory").cloned() else {
         return Ok(false);
@@ -890,6 +941,15 @@ pub fn use_stashed_ticket(
     }
     let mut remaining = stash;
     remaining.remove(position);
+    if let Some(count) = pending_use {
+        let events = current["player"]["pending"].as_array_mut().expect("用券事件已校验");
+        if count <= 1 || remaining.is_empty() {
+            events.remove(0);
+        } else {
+            events[0]["content"]["useStashedTicket"]["count"] = json!(count - 1);
+        }
+        state.set_value(&["rlv2", "current", "player"], current["player"].clone())?;
+    }
     inventory["stashRecruit"] = Value::Array(remaining);
     current["inventory"] = inventory;
     state.set_value(&["rlv2", "current", "inventory"], current["inventory"].clone())?;
@@ -904,7 +964,7 @@ pub fn use_stashed_ticket(
         ticket["needAssist"] = json!(true);
     }
     state.set_value(&["rlv2", "current", "inventory"], current["inventory"].clone())?;
-    Ok(active_recruit_ticket(state, pkg, now, &ticket_index)?)
+    active_recruit_ticket(state, pkg, now, &ticket_index)
 }
 
 impl RecruitOutcome {
@@ -1323,7 +1383,24 @@ pub fn recruit_char(
     current["troop"] = troop;
     ticket["state"] = json!(2);
     ticket["list"] = json!([]);
+    if current.pointer("/game/theme").and_then(Value::as_str) == Some("rogue_6") {
+        let upgraded = result["isUpgrade"].as_bool() == Some(true);
+        run_counter_add(state, &["hopeSpent"], cost);
+        if upgraded {
+            run_counter_add(state, &["upgradedChars"], 1);
+        } else {
+            run_counter_add(state, &["hiredChars"], 1);
+        }
+        if result["type"].as_str() == Some("FREE") || ticket["id"].as_str().is_some_and(|id| id.contains("_temp_")) {
+            run_counter_add(state, &["tempRecruits"], 1);
+        }
+    }
     ticket["result"] = result.clone();
+    if current.pointer("/game/theme").and_then(Value::as_str) == Some("rogue_6")
+        && ticket["from"].as_str() != Some("initial")
+    {
+        run_counter_add(state, &["recruits"], 1);
+    }
     recruit.insert(ticket_index.to_string(), ticket);
     inventory["recruit"] = Value::Object(recruit);
     current["inventory"] = inventory;
@@ -1367,7 +1444,7 @@ pub fn close_recruit_ticket(state: &mut PlayerState, id: &str) -> Result<bool, R
     if current_theme(state).is_none() {
         return Err(RuleError::bad_request("当前没有进行中的集成战略对局"));
     }
-    let Some(current) = state.get(&["rlv2", "current"]) else {
+    let Some(mut current) = state.get(&["rlv2", "current"]) else {
         return Err(RuleError::bad_request("当前没有进行中的集成战略对局"));
     };
     let Some(mut inventory) = current.get("inventory").cloned() else {
@@ -1382,10 +1459,20 @@ pub fn close_recruit_ticket(state: &mut PlayerState, id: &str) -> Result<bool, R
     if ticket.get("state").and_then(Value::as_i64) == Some(3) {
         return Ok(false);
     }
+    let stashed = ticket["from"].as_str() == Some("stash");
     ticket["state"] = json!(3);
     ticket["list"] = json!([]);
     recruit.insert(id.to_string(), ticket);
     inventory["recruit"] = Value::Object(recruit);
     state.set_value(&["rlv2", "current", "inventory"], inventory)?;
+    if stashed && current.pointer("/game/theme").and_then(Value::as_str) == Some("rogue_6") {
+        if let Some(pending) = current.pointer_mut("/player/pending").and_then(Value::as_array_mut) {
+            pending.retain(|event| {
+                event["type"].as_str() != Some("RECRUIT")
+                    || event.pointer("/content/recruit/ticket").and_then(Value::as_str) != Some(id)
+            });
+            state.set_value(&["rlv2", "current", "player"], current["player"].take())?;
+        }
+    }
     Ok(true)
 }

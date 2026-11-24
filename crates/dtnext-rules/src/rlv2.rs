@@ -10,6 +10,9 @@ use crate::rlv2_pools::{PoolKind, RunPoolConfig};
 use crate::workshop_synth::{SeededRng, WorkshopRng};
 
 mod battle;
+mod battle_pass;
+pub(crate) use battle_pass::sample_cap;
+pub use battle_pass::{claim_samples, purchase_levels};
 mod battle_reward;
 mod blackstream;
 mod blackstream_battle;
@@ -24,6 +27,8 @@ mod dice;
 mod encounter;
 mod exploration;
 mod mercenary;
+pub(crate) mod monthly;
+pub use monthly::refresh_month_mission;
 mod portal;
 mod recruit;
 mod run;
@@ -610,8 +615,8 @@ fn build_scene_content(
     };
     let mut choices = Map::new();
     let mut additional = Map::new();
+    let unlocked = (theme == "rogue_6").then(|| development::run_unlocked(state)).flatten();
     let scrap_exchange_unlocked = if theme == "rogue_6" && node_type == EV_SACRIFICE {
-        let unlocked = state.get(&["rlv2", "outer", theme, "buff", "unlocked"]);
         buff_unlocked(unlocked.as_ref(), "rogue_6_outbuff_8")
             && current
                 .pointer("/module/scrap/inventory")
@@ -621,6 +626,9 @@ fn build_scene_content(
         false
     };
     for choice in &selected {
+        if choice.id == "choice_ro6_rest_7" && !buff_unlocked(unlocked.as_ref(), "rogue_6_outbuff_59") {
+            continue;
+        }
         if choice.func_icon == "sacrifice_scrap" && !scrap_exchange_unlocked {
             continue;
         }
@@ -632,6 +640,14 @@ fn build_scene_content(
             roll_choice_rewards(detail, theme, &stem, choice, now, event_index, pool_config)
         };
         additional.insert(choice.id.clone(), json!({ "rewards": rewards }));
+    }
+    if theme == "rogue_6" && node_type == EV_REST
+        && buff_unlocked(unlocked.as_ref(), "rogue_6_outbuff_59")
+    {
+        let has_ticket = current.pointer("/inventory/stashRecruit").and_then(Value::as_array)
+            .is_some_and(|tickets| !tickets.is_empty());
+        choices.insert("choice_ro6_rest_7".into(), json!(i64::from(has_ticket)));
+        additional.insert("choice_ro6_rest_7".into(), json!({"rewards":[]}));
     }
     Ok(json!({
         "id": scene_id,
@@ -995,6 +1011,13 @@ fn ensure_outer_theme(
         }
     }
     for id in band_ids {
+        if theme == "rogue_6" {
+            if let Some(gate) = development::band_gate(&id) {
+                let open = buff_unlocked(outer.get("buff").and_then(|buff| buff.get("unlocked")), gate);
+                band.insert(id, json!({"state": i64::from(open), "progress":null}));
+                continue;
+            }
+        }
         if band.contains_key(&id) {
             continue;
         }
@@ -1069,7 +1092,10 @@ fn band_ref_rows(detail: &Record<'_>) -> Vec<(String, BandRefRow)> {
 /// 基础 10 + band_14/18/22）。这里两个条件都实现，fresh 账号因此只看到基础 10 个。
 fn init_relic_items(
     state: &mut PlayerState,
+    pkg: &Package,
     theme: &str,
+    mode: &str,
+    grade: i64,
     detail: &Record<'_>,
     init: &Record<'_>,
 ) -> Value {
@@ -1079,6 +1105,15 @@ fn init_relic_items(
         .and_then(|v| v.as_object().cloned())
         .unwrap_or_default();
     let band_refs = band_ref_rows(detail);
+    if theme == "rogue_6" {
+        let unlocked = state.get(&["rlv2", "outer", theme, "buff", "unlocked"]);
+        let game = json!({"game":{"mode":mode,"modeGrade":grade}});
+        return Value::Object(ids.into_iter().filter(|id| {
+            band_refs.iter().find(|(key, _)| key == id).is_none_or(|(_, row)| row.band_level == 0)
+                && band.get(id).and_then(|row| row["state"].as_i64()) == Some(1)
+        }).map(|id| development::upgrade_band(pkg, &game, unlocked.as_ref(), &id).map(str::to_owned).unwrap_or(id))
+            .enumerate().map(|(i, id)| (i.to_string(), json!({"id":id,"count":1}))).collect());
+    }
     let max_level: std::collections::HashMap<String, i64> = {
         let mut map: std::collections::HashMap<String, i64> = std::collections::HashMap::new();
         for (id, row) in &band_refs {
@@ -1776,6 +1811,20 @@ fn add_inventory_relic(current: &mut Value, relic_id: &str, now: i64) {
     );
     inv["relic"] = Value::Object(relics);
     current["inventory"] = inv;
+}
+
+fn count_exploration_item(state: &mut PlayerState, theme: &str, count: i64) {
+    if theme == "rogue_6" && crate::ext::ext_get_i64(state, &["rlv2", "run", "exploring"]) == Some(1) {
+        run_counter_add(state, &["items"], count);
+    }
+}
+
+fn gain_exploration_relic(state: &mut PlayerState, current: &mut Value, theme: &str, id: &str, now: i64) {
+    if !id.is_empty() {
+        add_inventory_relic(current, id, now);
+        count_exploration_item(state, theme, 1);
+        if theme == "rogue_6" { run_counter_add(state, &["gainedRelics"], 1); }
+    }
 }
 
 /// 机制物品计数（官方钥匙/战术道具/定制券等都记在 inventory.consumable[id]，有 0 下限）。

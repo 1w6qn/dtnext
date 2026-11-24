@@ -7,14 +7,14 @@
     "classes": 24518,
     "request_classes": 747,
     "response_classes": 686,
-    "paths": 364,
-    "both": 253,
+    "paths": 367,
+    "both": 256,
     "request_only": 3,
     "response_only": 2,
     "unmatched": 106,
     "bind_pairs": 13,
     "bind_hits": 13,
-    "manual_overrides": 111
+    "manual_overrides": 114
   },
   "ground_truth": [
     {
@@ -5680,6 +5680,80 @@
       "envelope": "delta"
     },
     {
+      "path": "/rlv2/battlePass/buyReward",
+      "request": {
+        "class": "RoguelikeTopicBattlePassPurchaseRequest",
+        "confidence": "manual-override",
+        "base": null,
+        "fields": [
+          {
+            "name": "theme",
+            "ty": "string"
+          },
+          {
+            "name": "reward",
+            "ty": "string"
+          },
+          {
+            "name": "cost",
+            "ty": "int"
+          }
+        ]
+      },
+      "response": {
+        "class": "RoguelikeTopicBattlePassPurchaseResponse",
+        "confidence": "manual-override",
+        "base": "PlayerDeltaResponse",
+        "fields": [
+          {
+            "name": "playerDataDelta",
+            "ty": "PlayerDataDelta"
+          },
+          {
+            "name": "items",
+            "ty": "List<ItemGet>"
+          }
+        ]
+      },
+      "envelope": "delta",
+      "evidence": "2.7.71 Torappu.UI.RoguelikeTopic 同名 DTO；请求 theme/reward/cost，响应继承 PlayerDeltaResponse 并返回 items。"
+    },
+    {
+      "path": "/rlv2/battlePass/getReward",
+      "request": {
+        "class": "RoguelikeTopicBpGetRewardRequest",
+        "confidence": "manual-override",
+        "base": null,
+        "fields": [
+          {
+            "name": "theme",
+            "ty": "string"
+          },
+          {
+            "name": "rewards",
+            "ty": "List<string>"
+          }
+        ]
+      },
+      "response": {
+        "class": "RoguelikeTopicBpGetRewardResponse",
+        "confidence": "manual-override",
+        "base": "PlayerDeltaResponse",
+        "fields": [
+          {
+            "name": "playerDataDelta",
+            "ty": "PlayerDataDelta"
+          },
+          {
+            "name": "items",
+            "ty": "List<ItemGet>"
+          }
+        ]
+      },
+      "envelope": "delta",
+      "evidence": "2.7.71 Torappu.UI.RoguelikeTopic 同名 DTO；官服抓包 rlv2_battlePass_getReward_request267/response266，包含 theme、rewards；响应继承 PlayerDeltaResponse 并返回 items。"
+    },
+    {
       "path": "/rlv2/chooseBattleReward",
       "request": null,
       "response": null,
@@ -5891,6 +5965,37 @@
       "request": null,
       "response": null,
       "envelope": "plain"
+    },
+    {
+      "path": "/rlv2/normal/refreshMission",
+      "request": {
+        "class": "RoguelikeTopicRefreshMissionRequest",
+        "confidence": "manual-override",
+        "base": null,
+        "fields": [
+          {
+            "name": "theme",
+            "ty": "string"
+          },
+          {
+            "name": "index",
+            "ty": "int"
+          }
+        ]
+      },
+      "response": {
+        "class": "RoguelikeTopicRefreshMissionResponse",
+        "confidence": "manual-override",
+        "base": "PlayerDeltaResponse",
+        "fields": [
+          {
+            "name": "playerDataDelta",
+            "ty": "PlayerDataDelta"
+          }
+        ]
+      },
+      "envelope": "delta",
+      "evidence": "2.7.71 Torappu.UI.RoguelikeTopic 的 RoguelikeTopicService.REFRESH_MISSION 及同名 DTO。"
     },
     {
       "path": "/rlv2/normal/unlockBuff",

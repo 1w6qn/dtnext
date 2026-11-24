@@ -89,6 +89,7 @@ pub fn finish_event(state: &mut PlayerState, pkg: &Package, now: i64) -> Result<
                 now,
             )?;
         }
+        crate::ext::ext_set_i64(state, &["rlv2", "run", "exploring"], 1)?;
         map = current["map"].take();
         module = current["module"].take();
         state.set_value(
@@ -835,6 +836,13 @@ pub(super) fn move_to_event(
         player["cursor"] = json!({ "zone": zone, "position": to });
         player["trace"] = Value::Array(trace);
         player["pending"] = json!([event]);
+        if theme == "rogue_6" && node_type == EV_REST {
+            let unlocked = super::development::run_unlocked(state);
+            if target.get("fts").is_none() && buff_unlocked(unlocked.as_ref(), "rogue_6_outbuff_31") {
+                add_hp(player, "current", 3);
+                clamp_hp_current(player);
+            }
+        }
     }
     {
         if let Some((entry_index, _)) = &portal_entry {

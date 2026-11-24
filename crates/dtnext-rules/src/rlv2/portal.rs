@@ -127,6 +127,7 @@ pub(super) fn grid_entry_target(detail: &Record<'_>, choice: &str) -> Option<(St
 
 pub(super) fn enter_grid(
     state: &mut PlayerState,
+    pkg: &Package,
     detail: &Record<'_>,
     current: &mut Value,
     player: &mut Value,
@@ -134,5 +135,5 @@ pub(super) fn enter_grid(
     zone: i64,
     now: i64,
 ) -> Result<(), RuleError> {
-    grid::enter(state, detail, current, player, choice, zone, now)
+    grid::enter(state, pkg, detail, current, player, choice, zone, now)
 }

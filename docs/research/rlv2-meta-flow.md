@@ -8,117 +8,32 @@
 
 ## 0. 结论先行
 
-1. **A1 /rlv2/battlePass/getReward 适合做成一个独立小切片**：不需要 current 对局，只读外层 `outer.<theme>.bp` 与 `details.<theme>.milestones`，写 `bp.reward` 并回 `items`；无 pending、无状态机。按参考实现，未知主题/无 bp 应返回空 items，不报 500。
+1. **源流堆栈与生命游戏已实现**，当前行为与证据见 §1.1；此处其余条目保留为历史调研。
 2. **A2 /rlv2/useTotem 是中等切片，不能只按「消耗两块板」实现**：请求固定是 2 个图腾实例（1 布局 + 1 本因），响应顶层 `nodeIndex` 是本次实际命中的节点；布局决定选点规则，本因决定挂什么效果；还要处理协语、世相板对、坍缩值、used/affix 消耗。可先做「校验 + 选点 + 挂效果 + 消耗 + 回 nodeIndex」，节点效果由客户端按 mark 表现，不需要在服务端跑战斗数值。
 3. **B 十一条里，对 e2e 主线最有价值的是 `confirmZoneReward` 与 `specialZone/leave`**；但本仓 Rust 当前没有 `zoneReward` / 特殊区运行时状态（crates 下 grep 只命中契约生成物），完整语义要同时补状态生产者，不只是加 handler。若只为解除客户端卡 pending，可先做「清 pending + 回 WAIT_MOVE」的最小实现并在代码里标 TODO。
 4. **低风险快赢**：`setPinned`（写 `rlv2.pinned`，校验主题存在）、`nodeMission/giveUp`（nodeMission.state=3，回 WAIT_MOVE）、`chooseInitialExploreTool`（消费 GAME_INIT_EXPLORE_TOOL pending，发一件调查装备）。
 5. **当前 e2e 的 EXPEDITION 卡点仍应由 194 切片解除**（`/rlv2/expeditionChoice` + `/rlv2/game/confirmExpeditonReturn`）。本清单不建议重复做 EXPEDITION；194 之后下一批按 §3 的优先级取。
 6. 基线差异：派发说明写「当前 17 条已实现」；本次读取主工作区 `contracts/endpoints.json` 时 /rlv2 已有 **19 条 state=implemented**（17 条 + 2.7.91 的 `/rlv2/buyGoods`、`/rlv2/leaveShop`，应是其它切片已加入）。A/B 的 13 条仍全部不在契约，计数不受影响。
 
-## 1. A 类：有官方抓包、当前未实现（完整 spec）
+## 1. 有客户端证据的端点
 
-### 1.1 /rlv2/battlePass/getReward（战令/月度小队里程碑领奖）
+### 1.1 源流堆栈、生命游戏与更新期任务（当前实现）
 
-#### 1.1.1 路由与客户端类【A】
+规则以国服 2.7.91 内容包、2.7.71/2.7.91 客户端 DTO 及 [PRTS 黑流树海快照 r450683](https://prts.wiki/w/沉沦者的黑流树海) 为依据。快照与包更新进度不一致时，以实际加载的包为准。下文其余节仍为 2026-11-15 调查记录，不代表当前覆盖率。
 
-| 项 | 值 |
-| --- | --- |
-| path / method | `/rlv2/battlePass/getReward`，POST |
-| 客户端路由常量 | `Torappu.UI.RoguelikeTopic/RoguelikeTopicService.cs:27 BATTLEPASS_GET_REWARD` |
-| 请求类 | `Torappu.UI.RoguelikeTopic/RoguelikeTopicBpGetRewardRequest`：`public string theme;`、`public List<string> rewards;` |
-| 响应类 | `Torappu.UI.RoguelikeTopic/RoguelikeTopicBpGetRewardResponse : PlayerDeltaResponse`：额外 `public List<ItemGet> items;` |
-| ServiceCode | 不在 `ServiceCode.cs` 的 348 常量表里；只在主题服务类与抓包出现（m08644 已指出） |
-| 契约状态 | `contracts/endpoints.json` 无此 path；`generated.rs` 也无对应 ServiceCode/TypeMapping |
+| POST 路由 | 请求体 | 响应与记账 |
+| --- | --- | --- |
+| `/rlv2/battlePass/getReward` | `{theme,rewards:[bp_level_N,...]}` | `items + playerDataDelta`；批量只发达标、开放、未领的档位，`bp.reward[id]=1`，不扣累计样本。 |
+| `/rlv2/battlePass/buyReward` | `{theme,reward:bp_level_N,cost}` | `items + playerDataDelta`；服务端按当前/目标等级重算价格，扣 `status.androidDiamond`，保留已有档内样本并发放此次跨过的未领奖励。 |
+| `/rlv2/normal/unlockBuff` | `{theme,buff}` | `playerDataDelta`；仅 RL06 局外可点亮，校验开放批次、前置与算子余额。 |
+| `/rlv2/normal/refreshMission` | `{theme,index}` | `playerDataDelta`；RL06 初始化当前期，或按槽位刷新一条未完成的同级委托。 |
 
-#### 1.1.2 抓包样本【A】
-
-目录：`D:/develop/DoctorateTs/reference/tmp/`
-
-- 请求：`rlv2_battlePass_getReward_request267.json`（73 B）
-  `{"theme":"rogue_2","rewards":["bp_level_165"]}`
-- 单奖响应：`rlv2_battlePass_getReward_response266.json`（8897 B）
-  `items=[{"type":"MATERIAL","id":"31054","count":3}]`；`playerDataDelta.modified.inventory.31054=22`（绝对值，不是 +3）；`modified.rlv2.outer.rogue_2.bp={point:59248, reward:{bp_level_1..bp_level_165 全量字典，每个 1}}`。
-- 另一份多奖响应：`rlv2_battlePass_getReward.json`（9411 B，未配套请求文件）
-  `items=[30155×1, 4001×50000, 2004×20, 31024×3, 3302×10]`；`bp.point=58848`；`bp.reward` 只到 `bp_level_164`。
-- 抓包口径：2 份响应、1 份请求；第一份是单奖，第二份证明一次请求可返回多个 items。没有「拒绝/未达成」样本。
-
-#### 1.1.3 请求字段与响应形状
-
-请求：
-
-```json
-{"theme":"<主题 id，如 rogue_2>","rewards":["bp_level_165","..."]}
-```
-
-- `theme` 必填；客户端不校验主题是否存在，服务端要兜底。
-- `rewards` 是里程碑 id 数组；元素来自 `details.<theme>.milestones[].id`，不是等级数字。
-
-响应（A 级抓包）：
-
-```json
-{
-  "items": [{"type":"MATERIAL","id":"31054","count":3}],
-  "playerDataDelta": {
-    "modified": {
-      "inventory": {"31054": 22},
-      "rlv2": {"outer": {"rogue_2": {"bp": {"point": 59248, "reward": {"bp_level_1":1, "...":1}}}}}
-    }
-  }
-}
-```
-
-- `items` 是**本次实际领取**的物品，不是全部可领取项；每个元素形如 `{type,id,count}`。
-- `playerDataDelta.modified.inventory.<itemId>` 是领取后的**绝对值**（抓包 31054 从 19 → 22，delta 直接给 22）。
-- `playerDataDelta.modified.rlv2.outer.<theme>.bp` 是外层进度：`point` 是已累计的战令点数，`reward` 是「已领取里程碑 → 1」的字典。抓包显示 `reward` 是**全量字典**（165 个键），不是只给本次新增的键；实现时若走仓库的 delta 生成器，应确认它序列化的是取代整个 bp 对象，而不是只写单个键。
-- `bp.point` 在本端点**不变**（59248 与请求前相同，第二个样本 58848 也是既有进度）；本端点不扣点数、不加点数。
-
-#### 1.1.4 可判定语义（按参考实现 + 抓包交叉）【A/B】
-
-参考实现：`D:/develop/DoctorateTs/app/game/modules/roguelike/battle-nav.ts:893-923 battlePassGetReward`。
-
-逐条：
-
-1. 取 `milestones = details[theme]?.milestones ?? []`；若 `outer[theme]?.bp` 不存在，直接返回 `{items: []}`（不报 500）。【B，2026-10-09 修复注释】
-2. 对请求里的每个 `rewards[i]`：
-   - 找不到同 id 的 milestone → 跳过；
-   - `bp.reward[rewardId]` 已存在 → 跳过（已领取，幂等）；
-   - `milestone.tokenNum` 不是有限数字 → 跳过（配置异常防御）；
-   - `(bp.point ?? 0) < milestone.tokenNum` → 跳过（未达成）；
-   - 通过则 `bp.reward[rewardId] = 1`。
-3. 若 `milestone.itemCount > 0`，把 `{type: milestone.itemType, id: milestone.itemID, count: milestone.itemCount}` 追加到本次 items。
-4. 最后逐项 `gainItem`（往玩家库存加物品），响应把本次 items 回给客户端。
-5. **没有整体失败**：一个奖励不合法只跳过该条，其余仍可领取；不因未知主题/未知里程碑抛业务错误。
-6. 重复请求同一条奖励：第一次写 `bp.reward`，第二次因已存在而跳过，items 为空；不会重复发物品。
-
-#### 1.1.5 数据来源表
-
-`D:/develop/DoctorateTs/data/excel/roguelike_topic_table.json`：
-
-- `details.<theme>.milestones[]`：每项字段 `id`（`bp_level_N`）、`level`、`tokenNum`、`nextTokenNum`、`itemID`、`itemType`、`itemCount`、`isGoodPrize`、`isGrandPrize`、`isReturnDisplay`、`returnSortId`。
-- 实测 `details.rogue_2.milestones` 的 `bp_level_165` = `{level:165, tokenNum:59000, nextTokenNum:59400, itemID:"31054", itemType:"MATERIAL", itemCount:3}`；`bp_level_1` = `{tokenNum:200, itemID:"4001", itemType:"GOLD", itemCount:20000}`。
-- `grandPrizes` 不是本端点的数据源；它由 `/rlv2/battlePass/buyReward` 使用（本清单不展开）。
-- 玩家状态：`rlv2.outer.<theme>.bp = {point:int, reward:dict<string,int>}`；`outer` 的 9 个固定节为 `bank,bp,buff,collect,mission,challenge,monthTeam,record,activity`。
-
-#### 1.1.6 校验与副作用
-
-- 校验：主题存在；`bp` 存在；reward id 在 milestones 中；未领过；`tokenNum` 合法；`point >= tokenNum`。
-- 副作用：`bp.reward[id]=1`；库存增加 `itemCount`（`itemCount<=0` 不发物品但仍算领取）；响应 items 只含本次新领。
-- 不修改：`bp.point`、`current`、`outer` 其他节、任务/关卡状态。
-- 幂等性：已领的 reward 再请求 → 跳过；响应 items 空、delta 空（或仅全量 bp 原样）。
-- 拒绝语义：参考实现没有业务错误；未知 theme/缺 bp 返回空 items。是否应返回 400 属未验证项（官方可能静默）。
-
-#### 1.1.7 未验证 / 风险
-
-- 【未验证】未知 theme 或缺 bp 时，官方是空 items 还是 400/业务码；抓包只有成功样本，TS 的空 items 是参考实现口径。
-- 【未验证】一次请求多个 rewards 时，`bp.reward` 的 delta 是全量字典还是只新增键；抓包单奖样本是全量字典，但无法区分「服务端只写一个键、delta 序列化整个对象」与「服务端逐个写全量」。
-- 【未验证】`tokenNum` 与 `point` 的关系是否为「point 是累计 token 数」；抓包是 59248/58848 与 milestone tokenNum 59000 的对比，符合累计量口径。
-- 【风险】如果仓库 delta 生成器按字段级 diff 输出 `bp.reward.<id>=1`，客户端可能只看到新增键；建议按现有 `outer.bp` 全对象 delta 口径实现，并用探针对拍全量字典。
-
-#### 1.1.8 建议切片
-
-独立 P1 小切片：新增 contract 路由 + 请求/响应布局 + 规则函数 + handler；无 current 依赖、无 pending、无 WAL 新操作。适合先于 A2 做，作为「外层进度类」端点的样板。
-
----
+- `MilestoneUpdates` 的 `UpdateTime/MaxBpCount` 控制累计和领奖；领取内容读 `Milestones.ItemID/ItemType/ItemCount`，不读展示用的 `GrandPrizes`。当前包预载 2026-12-01 04:00（北京时间）的 Lv125／43,000，上线前仍按 Lv110／37,000。RL06 购买开放时间为 2027-03-01 04:00（北京时间，`Topics.FullStoredTime`）。
+- 官服 `rlv2_battlePass_getReward_request267/response266` 确认请求为主题及档位列表，样本不扣除；另一份同路由响应确认一次可领多档。发奖走通用入账：干员带 `charGet`，家具收藏包展开，界面主题写 `homeTheme.themes[id].unlock`，时装、技巧集、模组箱按各自类型发放。购买按客户端确认页 `dstBpId` 与跨档预览实现，暂没有官服购买响应，未验证预先达标但未领的旧档是否会同时下发。
+- 常规行动累计通过层数（含走出黑潭）、网格步数、胜场、非开局招募／进阶及得到的物品。失去物品不倒扣；初始库存和培育的襁褓生灵不计入物品分。结算先乘难度，再乘生命游戏的样本转换效率。算子使用转换前探索分，内容包比率为 200:1，不足部分留待下一局，已持有与当次所得合计不超过当前开放未点亮节点的总消耗。
+- 生命游戏读取 `CommonDevelopment` 及 `Enrolls`，黑流树海普通节点按内容包 `NeedAllFrontNode=false` 接通；三个溯游节点任一前置接通、无需算子，分别仅在常规行动的 3／6／9 级以上生效。开局冻结解锁表，投影初始资源、种子、分队、战斗属性／部署、经验、地图和商店、休息回血／留存券、过层生命及通关投资到账。
+- 更新期从 `Updates` 取月委托有效期，按 `MonthMission` 等级内权重抽 1A、1B、2C；月初覆盖，最多刷新 4 次。常规行动先入账探索样本，未封顶时另结算 `outer.missionBp`。实践者按 `MonthSquad` 的开放时间和指定部署／技能触发跨局累计，首次达标按内容包发放报酬；常驻后不再发其中的样本。不把实践者对局算作常规行动；实践随行录和各期专属开局藏品不在这条报酬实现内。
+- `bp`、`buff`、`mission`、`monthTeam` 保持客户端原生结构。开局成长快照、算子余数及本局计数位于隐藏分区。领奖／购买／刷新分别使用 WAL op 300／301／302；战报部署次数、技能触发及有效击杀的聚合值写入战斗 WAL，实时与重放共用规则。
 
 ### 1.2 /rlv2/useTotem（萨米「密文板」宣告）
 

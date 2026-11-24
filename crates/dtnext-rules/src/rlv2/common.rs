@@ -84,5 +84,5 @@ pub(crate) fn run_counter_add(state: &mut PlayerState, path: &[&str], delta: i64
     let mut full: Vec<&str> = vec!["rlv2", "run"];
     full.extend_from_slice(path);
     let current = crate::ext::ext_get_i64(state, &full).unwrap_or(0);
-    let _ = crate::ext::ext_set_i64(state, &full, current + delta);
+    let _ = crate::ext::ext_set_i64(state, &full, current.saturating_add(delta));
 }

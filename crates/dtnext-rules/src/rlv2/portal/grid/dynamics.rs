@@ -1,7 +1,6 @@
 use super::*;
 
 const THEME: &str = "rogue_6";
-const SPLIT: &str = "rogue_6_difficulty_1";
 const BANDIT_STAGES: &[&str] = &["ro6_t_8", "ro6_t_9"];
 const CAMP_STAGES: &[&str] = &["ro6_t_10", "ro6_t_11"];
 
@@ -15,9 +14,9 @@ fn grade(current: &Value) -> i64 {
         .unwrap_or(0)
 }
 
-pub(super) fn view_radius(state: &mut PlayerState, current: &Value) -> usize {
-    let unlocked = state.get(&["rlv2", "outer", THEME, "buff", "unlocked"]);
-    if grade(current) >= 3 && crate::rlv2::buff_unlocked(unlocked.as_ref(), SPLIT) {
+pub(super) fn view_radius(state: &mut PlayerState, pkg: &Package, current: &Value) -> usize {
+    let unlocked = crate::rlv2::development::run_unlocked(state);
+    if crate::rlv2::development::difficulty_active(pkg, current, unlocked.as_ref(), crate::rlv2::development::SPLIT) {
         2
     } else {
         1
@@ -175,6 +174,7 @@ fn nearby_glades(
 /// 在已生成地图及 gridZone 投影上初始化动态；调用方仍负责提交候选状态。
 pub(in crate::rlv2) fn initialize_zone_dynamics(
     state: &mut PlayerState,
+    pkg: &Package,
     detail: &Record<'_>,
     current: &mut Value,
     zone: i64,
@@ -190,7 +190,7 @@ pub(in crate::rlv2) fn initialize_zone_dynamics(
     let undead = current["map"]["zones"][&zone_key]["variation"]
         .as_array().is_some_and(|ids| ids.iter().any(|id| id.as_str() == Some("variation_6")));
     let eligible = undead || grade(current) >= 4 && (1001..=1004).contains(&zone);
-    let radius = view_radius(state, current);
+    let radius = view_radius(state, pkg, current);
     let run_start = current
         .pointer("/game/start")
         .and_then(Value::as_i64)
