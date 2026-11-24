@@ -188,8 +188,9 @@ pub fn read_ending_change(state: &mut PlayerState) -> Result<bool, RuleError> {
         player["chgEnding"] = json!(false);
         changed = true;
     }
-    if player.get("state").and_then(Value::as_str) != Some("WAIT_MOVE") {
-        player["state"] = json!("WAIT_MOVE");
+    let ready = if player["pending"].as_array().is_some_and(|entries| !entries.is_empty()) { "PENDING" } else { "WAIT_MOVE" };
+    if player.get("state").and_then(Value::as_str) != Some(ready) {
+        player["state"] = json!(ready);
         changed = true;
     }
     if changed {
@@ -702,6 +703,7 @@ pub(super) fn move_to_event(
                 .map(|rewards| rewards.keys().cloned().collect::<Vec<_>>())
         })
         .unwrap_or_default();
+    let sky_shop = theme == "rogue_5" && super::jiyuan::is_sky_shop(&current, &zone_key, &node_index);
     let employ = theme == "rogue_6" && node_type == super::mercenary::NODE;
     let event = if node_type == EV_BATTLE_SHOP
         || node_type == EV_SHOP
@@ -716,7 +718,11 @@ pub(super) fn move_to_event(
         } else {
             None
         };
-        let shop = if employ {
+        let shop = if sky_shop {
+            let shop = super::jiyuan::sky_shop(state, &current, &detail, &zone_key, &node_index, now)?;
+            super::jiyuan::project_sky_shelf(&mut current, &zone_key, &node_index, &shop);
+            shop
+        } else if employ {
             super::shop::build_employ_shop(
                 state, pkg, &detail, &current, zone, now, event_index, previous,
             )
@@ -784,6 +790,8 @@ pub(super) fn move_to_event(
                 }
                 None
             })
+        } else if theme == "rogue_5" {
+            super::jiyuan::scene(state, &current, zone, &node_index, node_type)
         } else { None };
         let duel_scene = if theme == "rogue_6" && node_type == 262_144 {
             match target["stage"].as_str() {
@@ -794,7 +802,7 @@ pub(super) fn move_to_event(
         } else {
             None
         };
-        let scene = if let Some(scene_id) = pinned_scene.as_ref().and_then(Value::as_str).or(fate_scene).or(duel_scene) {
+        let mut scene = if let Some(scene_id) = pinned_scene.as_ref().and_then(Value::as_str).or(fate_scene).or(duel_scene) {
             super::choice::pinned_scene_content(
                 &detail,
                 &current,
@@ -814,6 +822,9 @@ pub(super) fn move_to_event(
                 pool_config.as_ref(),
             )?
         };
+        if theme == "rogue_5" {
+            super::jiyuan::filter_scene(state, &current, &mut scene);
+        }
         json!({
             "index": format!("e_{event_index}"),
             "type": "SCENE",

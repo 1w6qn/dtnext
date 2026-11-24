@@ -897,7 +897,7 @@ fn use_stashed_ticket_inner(
     let Some(mut current) = state.get(&["rlv2", "current"]) else {
         return Ok(false);
     };
-    let pending_use = if theme == "rogue_6" {
+    let pending_use = if matches!(theme.as_str(), "rogue_5" | "rogue_6") {
         let Some(events) = current.pointer_mut("/player/pending").and_then(Value::as_array_mut) else {
             return Ok(false);
         };
@@ -982,7 +982,7 @@ fn use_stashed_ticket_inner(
         .and_then(|value| value.get_mut(&ticket_index))
     {
         ticket["from"] = json!("stash");
-        ticket["needAssist"] = json!(true);
+        ticket["needAssist"] = json!(theme != "rogue_5");
     }
     state.set_value(&["rlv2", "current", "inventory"], current["inventory"].clone())?;
     active_recruit_ticket(state, pkg, now, &ticket_index)
@@ -1219,6 +1219,14 @@ pub fn active_recruit_ticket(
         .and_then(Value::as_str)
         .unwrap_or("")
         .to_string();
+    if theme == "rogue_5" && ticket_id == super::jiyuan::BORROW_TICKET {
+        let choices = super::jiyuan::candle_candidates(&current);
+        ticket["state"] = json!(1);
+        ticket["list"] = json!(choices);
+        ticket["result"] = Value::Null;
+        state.set_value(&["rlv2", "current", "inventory", "recruit", id], ticket)?;
+        return Ok(true);
+    }
     let Some(info) = recruit_ticket_info(&detail, &ticket_id) else {
         return Ok(false);
     };
@@ -1241,6 +1249,7 @@ pub fn active_recruit_ticket(
         .unwrap_or_default();
     let mut rows: Vec<(i64, Value)> = Vec::new();
     let training_theme = matches!(theme.as_str(), "rogue_5" | "rogue_6");
+    let candle_discount = if theme == "rogue_5" && ticket["from"].as_str() == Some("stash") { 2 } else { 0 };
     if let Some(chars) = state
         .get(&["troop", "chars"])
         .and_then(|value| value.as_object().cloned())
@@ -1276,7 +1285,7 @@ pub fn active_recruit_ticket(
                     let base = if ticket_id.contains("_upgrade_ticket_") { 0 }
                         else { costs.get(rarity as usize).copied().unwrap_or(0) };
                     let cost = super::training_effects::hope_cost(state, pkg, &theme, char_id, base, true);
-                    let mut result = build_recruit_candidate(&source, rows.len(), rarity, cost, &max_levels);
+                    let mut result = build_recruit_candidate(&source, rows.len(), rarity, cost.saturating_sub(candle_discount).max(0), &max_levels);
                     for field in ["evolvePhase", "level", "exp"] {
                         result[field] = source[field].clone();
                     }
@@ -1299,7 +1308,7 @@ pub fn active_recruit_ticket(
                 state, pkg, &theme, char_id, recruit_population_for(&theme, rarity), false,
             );
             let index = rows.len();
-            let mut result = build_recruit_candidate(&source, index, rarity, population, &max_levels);
+            let mut result = build_recruit_candidate(&source, index, rarity, population.saturating_sub(candle_discount).max(0), &max_levels);
             super::training_effects::project_char(state, &theme, char_id, &mut result);
             mark_candle_ticket(&mut result, pkg, &theme, &ticket_id);
             rows.push((rarity, result));
@@ -1422,8 +1431,19 @@ fn recruit_char_inner(
     else {
         return Ok(RecruitOutcome::empty());
     };
+    let candle_only = current["game"]["theme"].as_str() == Some("rogue_5")
+        && ticket["id"].as_str() == Some(super::jiyuan::BORROW_TICKET);
     let upgrade = result["isUpgrade"].as_bool() == Some(true);
-    let existing = if upgrade {
+    let existing = if candle_only {
+        let inst = result["troopInstId"].as_str().unwrap_or_default().to_owned();
+        let Some(ch) = current["troop"]["chars"].get(&inst)
+            .filter(|ch| ch["charId"] == result["charId"] && !super::jiyuan::candled(ch))
+        else { return Ok(RecruitOutcome::empty()); };
+        result = ch.clone();
+        super::jiyuan::set_candle(&mut result);
+        super::jiyuan::borrow_candle(state)?;
+        Some(inst)
+    } else if upgrade {
         let inst = result["troopInstId"].as_str().unwrap_or_default().to_owned();
         let Some(ch) = current["troop"]["chars"].get(&inst)
             .filter(|ch| ch["charId"] == result["charId"] && ch["upgradeLimited"].as_bool() == Some(true))
@@ -1496,7 +1516,9 @@ fn recruit_char_inner(
     inventory["recruit"] = Value::Object(recruit);
     current["inventory"] = inventory;
     let module_before = current["module"].clone();
-    super::training_effects::after_recruit(state, pkg, &mut current, &mut player, &result, now)?;
+    if !candle_only {
+        super::training_effects::after_recruit(state, pkg, &mut current, &mut player, &result, now)?;
+    }
     if current["module"] != module_before {
         state.set_value(&["rlv2", "current", "module"], current["module"].clone())?;
     }
@@ -1526,13 +1548,21 @@ fn recruit_char_inner(
     state.set_value(&["rlv2", "current", "player"], player)?;
     state.set_value(&["rlv2", "current", "inventory"], inventory)?;
     state.set_value(&["rlv2", "current", "troop"], troop)?;
-    if result.get("isUpgrade").and_then(Value::as_bool) != Some(true) {
+    if !candle_only && !upgrade {
         scrap::on_recruit(state)?;
     }
     let candle = result["charBuff"].as_array().is_some_and(|buffs| {
         buffs.iter().any(|buff| buff.as_str() == Some("rogue_5_candle_1"))
     });
-    super::training::recruit(state, &current, &result, candle)?;
+    if candle_only {
+        if current["game"]["mode"].as_str() == Some("NORMAL") {
+            if let Some(id) = result["charId"].as_str() {
+                super::training::candle_acquired(state, id)?;
+            }
+        }
+    } else {
+        super::training::recruit(state, &current, &result, candle)?;
+    }
     Ok(RecruitOutcome {
         chars: vec![result],
         changed: true,
@@ -1564,8 +1594,10 @@ pub fn close_recruit_ticket(state: &mut PlayerState, id: &str) -> Result<bool, R
     ticket["list"] = json!([]);
     recruit.insert(id.to_string(), ticket);
     inventory["recruit"] = Value::Object(recruit);
+    let theme = current.pointer("/game/theme").and_then(Value::as_str);
+    let borrowed = inventory["recruit"][id]["id"].as_str() == Some(super::jiyuan::BORROW_TICKET);
     state.set_value(&["rlv2", "current", "inventory"], inventory)?;
-    if stashed && current.pointer("/game/theme").and_then(Value::as_str) == Some("rogue_6") {
+    if (stashed && matches!(theme, Some("rogue_5" | "rogue_6"))) || (borrowed && theme == Some("rogue_5")) {
         if let Some(pending) = current.pointer_mut("/player/pending").and_then(Value::as_array_mut) {
             pending.retain(|event| {
                 event["type"].as_str() != Some("RECRUIT")

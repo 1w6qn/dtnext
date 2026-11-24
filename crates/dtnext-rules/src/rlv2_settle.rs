@@ -207,16 +207,16 @@ fn game_settle_inner(
     };
     score["accumulation"] = json!([buff_score_before, buff_score_after]);
 
-    if theme == "rogue_6" && mode == "NORMAL" {
+    if matches!(theme.as_str(), "rogue_5" | "rogue_6") && mode == "NORMAL" {
         let growth_left =
-            crate::rlv2::development::remaining_growth_cost(pkg, outer.pointer("/buff/unlocked"), now);
+            crate::rlv2::development::remaining_growth_cost(pkg, &theme, outer.pointer("/buff/unlocked"), now);
         let ratio = pkg
             .record(RLV2_TABLE, RLV2_DETAILS, &theme)
             .and_then(|detail| detail.table("GameConst"))
             .and_then(|constants| constants.i64("GpScoreRatio"))
             .filter(|ratio| *ratio > 0)
             .unwrap_or(200);
-        let path = ["rlv2", "progress", "rogue_6", "operatorRemainder"];
+        let path = ["rlv2", "progress", &theme, "operatorRemainder"];
         let saved = crate::ext::ext_get_i64(state, &path).unwrap_or(0).max(0);
         let available = growth_left.saturating_sub(point_owned_before).max(0);
         let total = saved.saturating_add(score_i64.max(0));
@@ -231,7 +231,7 @@ fn game_settle_inner(
         outer["buff"]["pointOwned"] = json!(point_owned);
         score["gp"] = json!(earned);
         score["gpChange"] = json!([point_owned_before, point_owned]);
-        if success == 1 {
+        if theme == "rogue_6" && success == 1 {
             let unlocked = outer.pointer("/buff/unlocked");
             let bonus = [21, 58, 62, 63, 64].into_iter().filter(|i| {
                 unlocked.and_then(|rows| rows.get(format!("rogue_6_outbuff_{i}")))
@@ -273,6 +273,9 @@ fn game_settle_inner(
         buff.insert("score".into(), json!(buff_score_after));
     }
     state.set_value(&["rlv2", "outer", &theme], outer.clone())?;
+    if theme == "rogue_5" && success == 1 {
+        crate::rlv2::jiyuan::record_ending(state, &brief)?;
+    }
     crate::rlv2::training::settle(state, &current, &brief, success == 1)?;
     crate::mission::sync_special_training(state, pkg)?;
     let sp_operator_info = if crate::rlv2::training::owned_at_start(state, &theme) {

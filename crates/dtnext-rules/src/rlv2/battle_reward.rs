@@ -490,6 +490,7 @@ fn finish_battle_reward_inner(
         "WAIT_MOVE"
     });
 
+    let module_before = current.get("module").cloned();
     let mut map_changed = false;
     let still_pending = player
         .get("pending")
@@ -531,6 +532,9 @@ fn finish_battle_reward_inner(
         if theme == "rogue_6" {
             state.set_value(&["rlv2", "current", "module"], current["module"].clone())?;
         }
+    }
+    if theme == "rogue_5" && current.get("module") != module_before.as_ref() {
+        state.set_value(&["rlv2", "current", "module"], current["module"].clone())?;
     }
     // 官方 1687/1701：清事件后按 visited ∪ [cursor_x, cursor_x+vision-1] 重算迷雾，
     // 可见的战斗节点补齐预分配关卡（第二场战斗可直接开）。

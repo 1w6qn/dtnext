@@ -78,7 +78,7 @@
 | /rlv2/selectChoice | RoguelikeSelectChoiceRequest{choice} | RoguelikeSelectChoiceResponse（delta+items） | 89/89/1 | 已实现（WEAK） | 消费 SCENE / GAME_INIT_SUPPORT；战斗类 choice 插 BATTLE，事件类可链式生成 SCENE | 是 |
 | /rlv2/diceChoice | RoguelikeDiceChoiceRequest{choice} | RoguelikeDiceChoiceResponse（delta） | 19/19/1 | 已实现（WEAK） | 消费 DICE（主题骰子/战斗判定） | 条件（DICE 出现时，实测 19 例） |
 | /rlv2/sacrificeChoice | RoguelikeSacrificeRequest{choice,leave} | RoguelikeSacrificeResponse（delta、pushMessage） | 0/0/0 | 仅 rogue_6 零件 | 按实例交换零件或离开 | 条件（节点出现时） |
-| /rlv2/expeditionChoice | RoguelikeExpeditionRequest{choice,leave} | RoguelikeExpeditionResponse（delta） | 2/2/1 | 仅 rogue_6 | 选择一名干员派遣或离开 | 条件 |
+| /rlv2/expeditionChoice | RoguelikeExpeditionRequest{choice,leave} | RoguelikeExpeditionResponse（delta） | 2/2/1 | rogue_5/6 | 选择一名干员派遣、引烛、入卷或离开 | 条件 |
 | /rlv2/game/confirmExpeditonReturn | RoguelikeExpedReturnRequest（空体） | RoguelikeExpedReturnResponse（delta） | 2/2/1 | 仅 rogue_6 | 确认下一层的归队结果 | 条件 |
 | /rlv2/nodeMission/confirm | RoguelikeConfirmNodeMissionRequest（空体） | delta | 1/1/0 | 未实现 | 任务节点确认 | 条件 |
 | /rlv2/nodeMission/giveUp | RoguelikeGiveUpNodeMissionRequest（空体） | delta | 0/0/0 | 未实现 | 放弃任务 | 否（可选） |

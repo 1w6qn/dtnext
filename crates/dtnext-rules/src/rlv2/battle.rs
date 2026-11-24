@@ -19,6 +19,7 @@ pub struct BattleOutcome {
     pub skill_triggers: std::collections::BTreeMap<String, i64>,
     pub enemy_kills: std::collections::BTreeMap<String, i64>,
     pub radian_kill_event: i64,
+    pub jiyuan: super::jiyuan::JiyuanBattleFacts,
 }
 
 impl BattleOutcome {
@@ -54,15 +55,18 @@ pub(super) struct LevelRow {
 /// - to 是权威输入：按坐标找当前层节点，取节点 stage 为实际关卡；
 /// - 响应顶层额外回 battleId，目标节点补 fts=now；
 /// - cursor=to、trace 追加一条、state=PENDING，pending 前插 BATTLE；
-/// - 请求里的 stageId/squad 官方参考实现不消费，本实现同样忽略（WEAK：官服是否校验未知）。
+/// - 关卡以地图赋值为准；界园额外校验剧情暂离的干员不可编入战斗。
 pub fn move_and_battle_start(
     state: &mut PlayerState,
     pkg: &Package,
     now: i64,
     to: &Value,
+    squad: &Value,
 ) -> Result<String, RuleError> {
-    if current_theme(state).as_deref() == Some("rogue_6") {
-        return Err(RuleError::bad_request("黑流树海必须使用网格移动开战"));
+    match current_theme(state).as_deref() {
+        Some("rogue_6") => return Err(RuleError::bad_request("黑流树海必须使用网格移动开战")),
+        Some("rogue_5") => super::jiyuan::validate_squad(state, squad)?,
+        _ => {}
     }
     start_battle_at_node(state, pkg, now, to)
 }
@@ -156,8 +160,7 @@ pub(super) fn start_battle_at_node(
     // 战斗节点：官方事件位标志 BATTLE_NORMAL=1 / BATTLE_ELITE=2 / BATTLE_BOSS=4。
     let is_battle = node_type & 0b111 != 0
         || public_type & 0b111 != 0
-        || node_type == 262_144
-        || public_type == 262_144
+        || (theme != "rogue_5" && (node_type == 262_144 || public_type == 262_144))
         || (theme == "rogue_6" && (node_type == 134_217_728 || public_type == 134_217_728))
         || visibility == Some(HIDE_BATTLE);
     if !is_battle {
@@ -292,6 +295,9 @@ pub(super) fn start_battle_at_node(
             "unKeepBuff": runes,
         } }
     }]);
+    if theme == "rogue_5" {
+        player["pending"][0]["content"]["battle"]["enemyHpInfo"] = super::jiyuan::enemy_hp_info(state);
+    }
     state.set_value(&["rlv2", "current", "player"], player)?;
     state.set_value(&["rlv2", "current", "map"], map)?;
     if current.get("module") != module_before_sky_move.as_ref() {
@@ -326,6 +332,9 @@ pub fn start_queued_battle(
     squad: &Value,
 ) -> Result<String, RuleError> {
     let mut candidate = state.fork();
+    if current_theme(&mut candidate).as_deref() == Some("rogue_5") {
+        super::jiyuan::validate_squad(&mut candidate, squad)?;
+    }
     let id = start_queued_battle_inner(&mut candidate, pkg, now, stage_id, squad)?;
     *state = candidate;
     Ok(id)
@@ -419,6 +428,7 @@ fn start_queued_battle_inner(
                     .and_then(Value::as_i64)
                     == Some(y)
                 && (story_battle
+                    || (theme == "rogue_5" && super::jiyuan::queued_stage(node["stage"].as_str().unwrap_or_default()))
                     || node["type"].as_i64() == Some(32)
                     || (theme == "rogue_6" && node["type"].as_i64() == Some(262_144)))
         })
@@ -474,7 +484,12 @@ fn start_queued_battle_inner(
         .and_then(Value::as_object_mut)
         .ok_or_else(|| RuleError::bad_request("战斗事件数据无效"))?;
     battle.insert("state".to_string(), json!(1));
-    if theme == "rogue_6" && stage.starts_with("ro6_duel_") {
+    if theme == "rogue_5" {
+        battle.insert("enemyHpInfo".into(), super::jiyuan::enemy_hp_info(state));
+    }
+    if (theme == "rogue_6" && stage.starts_with("ro6_duel_"))
+        || (theme == "rogue_5" && (super::jiyuan::trial(&stage) || super::jiyuan::duel(&stage)))
+    {
         battle.insert("isFailProtect".into(), json!(true));
     }
     for (key, value) in [
@@ -505,6 +520,9 @@ fn start_queued_battle_inner(
             "ts": now,
         }),
     )?;
+    if theme == "rogue_5" && (super::jiyuan::trial(&stage) || super::jiyuan::duel(&stage)) {
+        crate::ext::ext_set(state, &["rlv2", "battle", "candleSquad"], json!(super::jiyuan::squad_members(squad)))?;
+    }
     if story_battle { super::blackstream_story::battle_started(state)?; }
     if theme == "rogue_6" {
         super::mercenary::record_squad(state, squad)?;
@@ -575,6 +593,7 @@ pub fn battle_finish_with_data(
         skill_triggers: counts(&report, "skillTrigStats", "skillId", None),
         enemy_kills: counts(&report, "enemyStats", "enemyId", Some("HP_ZERO")),
         radian_kill_event: super::training::stage_event_count(&report),
+        jiyuan: super::jiyuan::battle_report(&report),
     };
     let finish = battle_finish(state, pkg, now, &outcome)?;
     Ok((outcome, finish))
@@ -665,18 +684,22 @@ fn battle_finish_inner(
             || (zone == 1004 && ending.is_some() && !super::blackstream::alternate_final_floor(&current))
     } else if theme == "rogue_5" {
         let continued = zone == 5 && state.get(&["rlv2", "current"]).is_some_and(|current| {
-            super::blackstream::has_relic(&current, "rogue_5_relic_final_1")
-                || super::blackstream::has_relic(&current, "rogue_5_relic_final_6")
+            super::jiyuan::continues(&current, zone)
         });
         ending.is_some() && !continued
     } else {
         zone_end || node_type & 4 != 0
     };
     let duel = theme == "rogue_6" && stage.starts_with("ro6_duel_");
+    let candle_trial = theme == "rogue_5" && super::jiyuan::trial(stage);
+    let jiyuan_duel = theme == "rogue_5" && super::jiyuan::duel(stage);
     let mut victory = if duel {
         outcome.perfect() && !outcome.give_up && !outcome.interrupt
+    } else if jiyuan_duel {
+        outcome.jiyuan.duel_result == 3 && outcome.victory() && !outcome.give_up && !outcome.interrupt
     } else {
-        outcome.victory() && (theme != "rogue_6" || (!outcome.give_up && !outcome.interrupt))
+        outcome.victory()
+            && (!matches!(theme.as_str(), "rogue_5" | "rogue_6") || (!outcome.give_up && !outcome.interrupt))
     };
     let mut scrap_damage = (0, 0);
     // 局内运行计数（阶段 2）：GAME_SETTLE 摘要的 cntBattle*/cntKillEnemy/cntPerfectBattle
@@ -755,6 +778,23 @@ fn battle_finish_inner(
         let current = state.get(&["rlv2", "current"]).ok_or_else(|| RuleError::internal("对局状态缺失"))?;
         super::training::victory(state, &current, &snapshot, node_type, zone, &node_index, outcome.radian_kill_event)?;
     }
+    if theme == "rogue_5" && !outcome.give_up && !outcome.interrupt {
+        if let Some(detail) = pkg.record(RLV2_TABLE, RLV2_DETAILS, &theme) {
+            super::jiyuan::settle_stele(
+                state, &detail, outcome.jiyuan.body_defeated, outcome.jiyuan.body_hp, now,
+            )?;
+        }
+    }
+    if victory {
+        let candle_chars: &[String] = if candle_trial {
+            &outcome.jiyuan.candle_survivors
+        } else if theme == "rogue_5" && matches!(stage, "ro5_duel_3" | "ro5_duel_4") {
+            &outcome.jiyuan.duel_candle_chars
+        } else {
+            &[]
+        };
+        super::jiyuan::apply_battle_candles(state, &snapshot, candle_chars)?;
+    }
     if hunt {
         super::blackstream::finish_hunt(state, victory, now)?;
     }
@@ -783,13 +823,13 @@ fn battle_finish_inner(
             crate::ext::ext_set_i64(state, &fail_protect, 1)?;
         }
     }
-    let event = if (victory && !final_battle) || duel || recovered > 0 {
+    let event = if (victory && !final_battle) || duel || candle_trial || jiyuan_duel || recovered > 0 {
         let Some(detail) = pkg.record(RLV2_TABLE, RLV2_DETAILS, &theme) else {
             return Err(RuleError::bad_request(format!("未知集成战略主题：{theme}")));
         };
         let rows = player_level_table(&detail);
         let mut property = player.get("property").cloned().unwrap_or_else(|| json!({}));
-        let mut earn = if (hunt && !hunt_boss) || !victory {
+        let mut earn = if (hunt && !hunt_boss) || candle_trial || jiyuan_duel || !victory {
             json!({"damage":0,"hp":0,"shield":0,"exp":0,"populationMax":0,"squadCapacity":0,"maxHpUp":0})
         } else {
             let unlocked = (theme == "rogue_6").then(|| super::development::run_unlocked(state)).flatten();
@@ -845,6 +885,8 @@ fn battle_finish_inner(
                         }
                     }
                     rewards
+                } else if theme == "rogue_5" {
+                    super::jiyuan::battle_rewards(&detail, stage, outcome.kill_cnt, now, snapshot["battleId"].as_str().unwrap_or_default())
                 } else { Vec::new() },
                 "show": "1",
                 "state": 0,

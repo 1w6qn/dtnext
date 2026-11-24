@@ -26,6 +26,7 @@ pub(crate) mod development;
 mod dice;
 mod encounter;
 mod exploration;
+pub(crate) mod jiyuan;
 mod mercenary;
 pub(crate) mod monthly;
 pub use monthly::refresh_month_mission;
@@ -198,6 +199,9 @@ fn scene_choice_available(
     detail: &Record<'_>,
     choice: &ChoiceRow,
 ) -> bool {
+    if let Some(available) = jiyuan::choice_condition(current, player, &choice.id) {
+        return available;
+    }
     if blackstream_story::handles(&choice.id) {
         return blackstream_story::allowed(current, &choice.id);
     }
@@ -415,6 +419,7 @@ fn item_pool(detail: &Record<'_>, theme: &str, kind: &str) -> Vec<String> {
         let matched = match kind {
             "relic" => {
                 ty == 9 && rarity >= 2 && key.starts_with(&prefix) && !key.contains("_boss_")
+                    && !(theme == "rogue_5" && key.starts_with("rogue_5_relic_final_"))
             }
             "totem" => ty == 25 && key.starts_with(&prefix),
             "ticket" => ty == 7 && key.starts_with(&prefix),
@@ -529,7 +534,12 @@ fn scene_pool(detail: &Record<'_>, theme: &str, node_type: i64) -> Vec<String> {
     ];
     let generic: Vec<String> = base
         .iter()
-        .filter(|scene| !special.iter().any(|needle| scene.contains(needle)))
+        .filter(|scene| {
+            !special.iter().any(|needle| scene.contains(needle))
+                && !(theme == "rogue_5" && [
+                    "_heaven3_", "_bosslokk_", "_camp1_", "_camp2_", "_end1_", "_end2_", "_end3_",
+                ].iter().any(|key| scene.contains(key)))
+        })
         .cloned()
         .collect();
     if !generic.is_empty() {
@@ -555,11 +565,7 @@ fn build_scene_content(
     pool_config: Option<&RunPoolConfig>,
 ) -> Result<Value, RuleError> {
     let mut scenes = scene_pool(detail, theme, node_type);
-    if theme == "rogue_5" && node_type == EV_STORY
-        && player.pointer("/cursor/zone").and_then(Value::as_i64) == Some(5)
-    {
-        scenes = vec!["scene_ro5_end1_enter".into()];
-    }
+
     if theme == "rogue_6" && node_type == EV_PORTAL {
         let zone = player.pointer("/cursor/zone").and_then(Value::as_i64).unwrap_or(0);
         scenes.retain(|id| {
@@ -634,7 +640,8 @@ fn build_scene_content(
         false
     };
     for choice in &selected {
-        if theme == "rogue_5" && !training_effects::choice_available(state, &choice.id) {
+        if theme == "rogue_5" && (!training_effects::choice_available(state, &choice.id)
+            || !jiyuan::show_choice(state, current, &choice.id)) {
             continue;
         }
         if choice.id == "choice_ro6_rest_7" && !buff_unlocked(unlocked.as_ref(), "rogue_6_outbuff_59") {

@@ -552,7 +552,7 @@ fn pay_shop_price(
     let gold_id = shop_gold_id(detail, theme);
     let hp_id = game_const
         .as_ref()
-        .and_then(|consts| consts.str("hpItemId"))
+        .and_then(|consts| consts.str("HpItemId"))
         .unwrap_or_default()
         .to_string();
 
@@ -996,6 +996,14 @@ fn apply_shop_action(
                     &["rlv2", "run", "scrapShops", &zone, &node],
                     shop.clone(),
                 )?;
+            }
+        }
+    }
+    if theme == "rogue_5" {
+        if let Some((zone, node, ..)) = cursor_node_with_index(&current) {
+            if super::jiyuan::is_sky_shop(&current, &zone, &node) {
+                super::jiyuan::save_sky_shop(state, &zone, &node, &shop)?;
+                super::jiyuan::project_sky_shelf(&mut current, &zone, &node, &shop);
             }
         }
     }

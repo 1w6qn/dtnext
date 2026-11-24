@@ -208,7 +208,7 @@ pub(super) fn apply(context: &Context<'_>, state: &mut PlayerState, record: &Rec
                 )
                 .map(|_| ())
             } else {
-                dtnext_rules::rlv2::move_and_battle_start(state, package, record.ts, &to)
+                dtnext_rules::rlv2::move_and_battle_start(state, package, record.ts, &to, &payload["squad"])
                     .map(|_| ())
             };
             if let Err(err) = replay {
@@ -249,6 +249,7 @@ pub(super) fn apply(context: &Context<'_>, state: &mut PlayerState, record: &Rec
                 skill_triggers: serde_json::from_value(payload["skillTriggers"].clone()).unwrap_or_default(),
                 enemy_kills: serde_json::from_value(payload["enemyKills"].clone()).unwrap_or_default(),
                 radian_kill_event: payload["radianKillEvent"].as_i64().unwrap_or(0),
+                jiyuan: serde_json::from_value(payload["jiyuan"].clone()).unwrap_or_default(),
             };
             if let Err(err) = dtnext_rules::rlv2::battle_finish(state, package, record.ts, &outcome)
             {
@@ -859,7 +860,8 @@ pub(super) fn apply(context: &Context<'_>, state: &mut PlayerState, record: &Rec
             }
         }
         OP_RLV2_SPECIAL_ZONE_LEAVE => {
-            if let Err(err) = dtnext_rules::rlv2::leave_special_zone(state) {
+            let Some(package) = package else { return; };
+            if let Err(err) = dtnext_rules::rlv2::leave_special_zone(state, package, record.ts) {
                 tracing::warn!(seq = record.seq, uid = %record.uid, error = %err, "replay rlv2 specialZone/leave failed");
             }
         }
