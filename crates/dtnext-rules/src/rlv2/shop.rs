@@ -1331,12 +1331,13 @@ pub(super) fn project_rl06_shelf(current: &mut Value, zone: &str, node: &str, sh
                 .is_some_and(|count| count > 0)
         })
         .filter_map(|good| good.get("itemId").and_then(Value::as_str));
-    if let Some(content) = current.pointer_mut(&format!(
-        "/module/gridZone/zones/zone_{zone}/nodes/{node}/content"
-    )) {
+    let Some(zone_id) = current["map"]["zones"][zone]["id"].as_str() else { return };
+    let path = format!("/module/gridZone/zones/{zone_id}/nodes/{node}/content");
+    if let Some(content) = current.pointer_mut(&path) {
         content["shop"]["goods"] = json!(goods.collect::<Vec<_>>());
     }
 }
+
 
 fn rl06_refresh_base(pkg: &Package, current: &Value) -> i64 {
     RL06_REFRESH_STEP + super::blackstream_difficulty::shop_refresh_surcharge(pkg, current)

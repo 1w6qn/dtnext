@@ -485,7 +485,7 @@ pub(in crate::rlv2) fn enter(
         return Err(RuleError::bad_request("黑潭区域索引无效"));
     }
     let zone_key_str = zone_key.to_string();
-    let module_key = format!("zone_{zone_key}");
+    let module_key = zone_id.clone();
     let grid = current
         .pointer("/module/gridZone")
         .ok_or_else(|| RuleError::bad_request("当前对局没有网格区域模块"))?;
@@ -586,8 +586,10 @@ pub(in crate::rlv2) fn enter(
     if family == 6 {
         dynamics::initialize_zone_dynamics(state, pkg, detail, &mut current_candidate, zone_key, (start_x, start_y), now, false)?;
     }
+    let return_id = current["map"]["zones"][return_zone.to_string()]["id"].as_str()
+        .ok_or_else(|| RuleError::internal("黑潭返回区域缺少 ID"))?;
     if let Some(source_node) = current_candidate.pointer_mut(&format!(
-        "/module/gridZone/zones/zone_{return_zone}/nodes/{return_node}"
+        "/module/gridZone/zones/{return_id}/nodes/{return_node}"
     )) {
         source_node["state"] = json!(2);
     }
@@ -667,7 +669,8 @@ pub(in crate::rlv2) fn leave(
         .and_then(Value::as_i64)
         .unwrap_or(0);
     let zone_key = zone.to_string();
-    let module_key = format!("zone_{zone}");
+    let module_key = current["map"]["zones"][&zone_key]["id"].as_str()
+        .ok_or_else(|| RuleError::internal("黑潭区域缺少 ID"))?;
     let mut current_candidate = current.clone();
     let mut player_candidate = player.clone();
 
@@ -681,7 +684,7 @@ pub(in crate::rlv2) fn leave(
         .pointer_mut("/module/gridZone/zones")
         .and_then(Value::as_object_mut)
     {
-        zones.remove(&module_key);
+        zones.remove(module_key);
     }
     current_candidate["module"]["gridZone"]["stepRemain"] = json!(return_step_remain);
     current_candidate["module"]["gridZone"]["needConfirmStepZero"] = json!(true);
@@ -707,7 +710,7 @@ pub(in crate::rlv2) fn leave(
         "module",
         "gridZone",
         "zones",
-        &module_key,
+        module_key,
     ])?;
     crate::rlv2::blackstream_battle::clear_duel_locks(state, &mut current_candidate)?;
     crate::ext::ext_remove(state, PORTAL_PATH)?;
@@ -1060,10 +1063,11 @@ fn prepare_route(
         .and_then(Value::as_object)
         .ok_or_else(|| RuleError::bad_request("当前网格地图不存在"))?;
     let map_key = zone.to_string();
-    let module_key = format!("zone_{zone}");
     let zone_map = zones
         .get(&map_key)
         .ok_or_else(|| RuleError::bad_request("当前网格地图不存在"))?;
+    let module_key = zone_map["id"].as_str()
+        .ok_or_else(|| RuleError::internal("网格区域缺少 ID"))?.to_owned();
     let module_zone = current
         .pointer(&format!("/module/gridZone/zones/{module_key}"))
         .ok_or_else(|| RuleError::bad_request("当前网格节点状态不存在"))?;
