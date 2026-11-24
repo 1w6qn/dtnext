@@ -349,9 +349,11 @@ pub(super) fn configure_rl06_shop(
             }
         }
         append_scrap_goods(goods, &data, "GoodsScrapData", 2, &gold_id, &mut rng);
-        let zone = current.pointer("/player/cursor/zone").and_then(Value::as_i64).unwrap_or(0);
+        let zone: i64 = zone.parse().unwrap_or(0);
         let beta = super::blackstream_effects::SANDBOX_BETA;
         if !secret && (1000..=1002).contains(&zone)
+            && super::blackstream_story::base_routes_unlocked(state, current)
+            && rng_below(&mut rng, 4) != 0
             && !super::blackstream::has_relic(current, beta)
             && !goods.iter().any(|good| good.get("itemId").and_then(Value::as_str) == Some(beta))
         {
@@ -1053,6 +1055,7 @@ fn apply_shop_action(
                 &event_index,
             )?;
             map_changed = advance.map_changed;
+            pushes.extend(advance.pushes);
             if advance.map_changed {
                 let mut pending = player
                     .get("pending")

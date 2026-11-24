@@ -21,6 +21,7 @@ pub struct BattleOutcome {
     pub radian_kill_event: i64,
     pub jiyuan: super::jiyuan::JiyuanBattleFacts,
     pub blackstream_dog_exits: i64,
+    pub blackstream_ending_facts: i64,
 }
 
 impl BattleOutcome {
@@ -596,6 +597,7 @@ pub fn battle_finish_with_data(
         radian_kill_event: super::training::stage_event_count(&report),
         jiyuan: super::jiyuan::battle_report(&report),
         blackstream_dog_exits: super::blackstream_difficulty::dog_exit_count(&report),
+        blackstream_ending_facts: super::blackstream_story::battle_facts(pkg, &report),
     };
     let finish = battle_finish(state, pkg, now, &outcome)?;
     Ok((outcome, finish))
@@ -677,13 +679,14 @@ fn battle_finish_inner(
     let hunt_boss = snapshot.get("huntBoss").and_then(Value::as_bool) == Some(true);
     let ending = match theme.as_str() {
         "rogue_5" => super::training::jiyuan_ending(pkg, stage),
-        "rogue_6" => super::blackstream::ending_for_stage(stage).map(str::to_owned),
+        "rogue_6" => {
+            let current = state.get(&["rlv2", "current"]).ok_or_else(|| RuleError::internal("对局状态缺失"))?;
+            super::blackstream_story::stage_ending(stage, zone, &current).map(str::to_owned)
+        }
         _ => None,
     };
     let final_battle = if theme == "rogue_6" {
-        let current = state.get(&["rlv2", "current"]).ok_or_else(|| RuleError::internal("对局状态缺失"))?;
-        matches!(ending.as_deref(), Some("ro6_ending_3" | "ro6_ending_4"))
-            || (zone == 1004 && ending.is_some() && !super::blackstream::alternate_final_floor(&current))
+        ending.is_some()
     } else if theme == "rogue_5" {
         let continued = zone == 5 && state.get(&["rlv2", "current"]).is_some_and(|current| {
             super::jiyuan::continues(&current, zone)
@@ -692,12 +695,13 @@ fn battle_finish_inner(
     } else {
         zone_end || node_type & 4 != 0
     };
+    let island = theme == "rogue_6" && !hunt && super::blackstream_story::is_island(state, &zone.to_string(), &node_index);
     let duel = theme == "rogue_6" && stage.starts_with("ro6_duel_");
     let rl06_base = if theme == "rogue_6" {
         let region = if (1000..=1005).contains(&zone) { zone } else {
             crate::ext::ext_get_i64(state, &["rlv2", "run", "gridPortal", "returnZone"]).unwrap_or(1000)
         };
-        super::blackstream_bands::battle_base_rewards(stage, region - 999, node_type, hunt)
+        super::blackstream_bands::battle_base_rewards(stage, region - 999 + i64::from(island), node_type, hunt)
     } else { None };
     let candle_trial = theme == "rogue_5" && super::jiyuan::trial(stage);
     let jiyuan_duel = theme == "rogue_5" && super::jiyuan::duel(stage);
@@ -785,7 +789,12 @@ fn battle_finish_inner(
             }
         }
     }
-    if theme == "rogue_6" && victory && stage != "ro6_b_5" {
+    if theme == "rogue_6" && !outcome.give_up && !outcome.interrupt {
+        push_messages.extend(super::blackstream_story::after_battle(
+            state, pkg, &mut player, stage, island, victory, outcome.blackstream_ending_facts, now,
+        )?);
+    }
+    if theme == "rogue_6" && victory && !matches!(stage, "ro6_b_5" | "ro6_b_5_b") {
         if let Some(slot) = battle_slot {
             run_counter_add(state, &["battles", slot], 1);
         }
@@ -906,6 +915,9 @@ fn battle_finish_inner(
                         ) {
                             rewards.push(reward);
                         }
+                    }
+                    if !hunt {
+                        super::blackstream_story::extra_battle_reward(state, &detail, stage, island, now, battle_id, &mut rewards);
                     }
                     if snapshot["fertileHope"].as_bool() == Some(true) {
                         if let Some(id) = scrap::random_id(pkg, |_| true, now, &format!("fertile|{}", snapshot["battleId"])) {

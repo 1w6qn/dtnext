@@ -352,6 +352,7 @@ struct Rlv2Theme {
     stage_sum: i64,
     /// `record.endingCnt` 常规/实践者列表两模式下已达成结局 id 的去重并集（Rlv2EndingCollect）。
     ending_modes: HashSet<String>,
+    ending_grade: HashMap<String, i64>,
     /// `collect.relic` 里 state == 2（已收藏）的收藏品数（Rlv2CollectRelic）。
     relics_owned: i64,
     /// `monthTeam.reward` 的委托报酬键数（Rlv2GetTeamReward）。
@@ -378,6 +379,15 @@ fn load_rlv2(state: &mut PlayerState) -> HashMap<String, Rlv2Theme> {
                 if let Some(Value::Object(endings)) = modes.get(mode) {
                     row.ending_modes.extend(endings.keys().cloned());
                 }
+            }
+        }
+        if theme == "rogue_6" {
+            for mode in ["NORMAL", "MONTH_TEAM"] {
+                let endings = crate::rlv2::blackstream_progress::ending_clears(state, &entry, mode);
+                if let Some(grade) = endings.values().map(|ending| ending.grade).max() {
+                    row.ending_grade.insert(mode.into(), grade);
+                }
+                row.ending_modes.extend(endings.into_keys());
             }
         }
         if let Some(Value::Object(relics)) = entry.get("collect").and_then(|v| v.get("relic")) {
@@ -1822,6 +1832,15 @@ fn evaluate_progress(
             let row = ctx.rlv2_theme(state, theme)?;
             Some((row.ending_modes.len() as i64, target))
         }
+        "Rlv2EndingWithModeGrade" if param.first().is_some_and(|theme| theme == "rogue_6") => {
+            let target = param_num(param, 2, 0);
+            if target <= 0 { return None; }
+            let row = ctx.rlv2_theme(state, "rogue_6")?;
+            let best = param.get(1)?.split(',')
+                .filter_map(|mode| row.ending_grade.get(mode))
+                .copied().max().unwrap_or(0);
+            Some((best, target))
+        }
         "Rlv2CollectRelic" => {
             // param = [主题, 收藏品数]；进度 = collect.relic 里 state == 2（已收进编目）的件数。
             let theme = param.first().map(String::as_str).unwrap_or("");
@@ -2910,6 +2929,7 @@ enum MedalScope<'a> {
         season_id: &'a str,
     },
     ActivityShop(&'a str),
+    Rl06Ending,
 }
 
 impl MedalScope<'_> {
@@ -2918,7 +2938,7 @@ impl MedalScope<'_> {
     }
 
     fn needs_baselines(self) -> bool {
-        !matches!(self, Self::StoryGroup(_))
+        !matches!(self, Self::StoryGroup(_) | Self::Rl06Ending)
     }
 
     fn includes(self, pkg: &Package, def: &MedalDef) -> bool {
@@ -2938,6 +2958,10 @@ impl MedalScope<'_> {
                 def.template == template
                     && def.params.first().map(String::as_str) == Some(season_id)
             }
+            Self::Rl06Ending => {
+                matches!(def.template.as_str(), "Rlv2EndingCollect" | "Rlv2EndingWithModeGrade")
+                    && def.params.first().is_some_and(|theme| theme == "rogue_6")
+            }
             Self::ActivityShop(shop) => {
                 def.template == "ActivityCoinCost"
                     && def
@@ -2948,6 +2972,13 @@ impl MedalScope<'_> {
             }
         }
     }
+}
+
+pub(crate) fn settle_rl06_ending_medals(
+    state: &mut PlayerState, pkg: &Package, now: i64,
+) -> Result<(), RuleError> {
+    refresh_medals_inner(state, pkg, now, MedalScope::Rl06Ending)?;
+    Ok(())
 }
 
 pub fn refresh_medals(

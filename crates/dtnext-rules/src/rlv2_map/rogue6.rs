@@ -3,11 +3,12 @@
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
 
 use super::{
-    fnv1a, pick_stage, pick_weighted, stage_pool, FloorConfig, Rng, RunMapConfig, BATTLE_BOSS,
-    BATTLE_ELITE, BATTLE_NORMAL, BATTLE_SHOP, DUEL, EMERGENCY_AID, EMPTY_GLADE, EXPEDITION,
-    INCIDENT, PORTAL, RAIN_VIEW, RESIDENT, REST, RLV2_DETAILS, RLV2_TABLE, SACRIFICE, SECRET_SHOP,
-    SHOP, STORY, TUNNEL, VISIBLE_END, VISIBLE_PATH, WISH,
+    fnv1a, pick_stage, pick_weighted, stage_pool, weighted_stage, FloorConfig, Rng, RunMapConfig,
+    BATTLE_BOSS, BATTLE_ELITE, BATTLE_NORMAL, BATTLE_SHOP, DUEL, EMERGENCY_AID, EMPTY_GLADE,
+    EXPEDITION, INCIDENT, PORTAL, RAIN_VIEW, RESIDENT, REST, RLV2_DETAILS, RLV2_TABLE, SACRIFICE,
+    SECRET_SHOP, SHOP, STORY, TUNNEL, VISIBLE_END, VISIBLE_PATH, WISH,
 };
+use crate::rlv2_pools::{PoolKind, RunPoolConfig};
 use crate::RuleError;
 use dtnext_data::{Package, Record};
 use serde_json::{json, Map, Value};
@@ -18,7 +19,7 @@ mod data;
 pub enum Rogue6Route {
     #[default]
     Reboot,
-    /// 持有沙盘，V 层生成三个命运所指；首领替换由剧情处理。
+    /// 维度重构；首领替换由剧情处理。
     Reshape,
     /// 取得怦然信标（final_3），VI 层进入源流交汇处。
     Reconcile,
@@ -34,6 +35,12 @@ pub struct Rogue6FloorOptions {
     pub route: Rogue6Route,
     /// 谒日之祈升级第 III 层首领为 DLC1 版本。
     pub pilgrimage: bool,
+    /// 持有谒日之祈、尚未取得祭日之契时，由调用方开启。
+    pub sunset_island: bool,
+    /// 持有任一沙盘；与终层路线独立。
+    pub sandbox: bool,
+    /// 持有生命蓝图；仅在 Replicate 的第 VI 层换用强化首领。
+    pub blueprint: bool,
 }
 
 pub struct Rogue6Floor {
@@ -43,6 +50,53 @@ pub struct Rogue6Floor {
     pub initial_ap: i64,
     /// V 层「窥视箱中」的真实坐标；只可存服务端状态，不能下发。
     pub fate_box: Option<(usize, usize)>,
+    /// 熄日余径「大红按钮」节点 ID，用于在服务端绑定剧情。
+    pub island_story: Option<String>,
+    /// 熄日余径全部节点 ID，含大红按钮；不属于主图的随机节点池。
+    pub island_nodes: Vec<String>,
+}
+
+impl Rogue6Floor {
+    /// 覆盖主图普通／紧急作战权重，不动余径与剧情首领。
+    pub(crate) fn apply_stage_pool_config(
+        &mut self,
+        detail: &Record<'_>,
+        seed: u64,
+        config: &RunPoolConfig,
+    ) {
+        let Some(zone) = self.map["zones"]
+            .as_object_mut()
+            .and_then(|zones| zones.values_mut().next())
+        else {
+            return;
+        };
+        let Some(zone_id) = zone["id"]
+            .as_str()
+            .and_then(|id| id.strip_prefix("zone_"))
+            .and_then(|id| id.parse().ok())
+        else {
+            return;
+        };
+        let Some(nodes) = zone["nodes"].as_object_mut() else {
+            return;
+        };
+        let stages = CombatPools::new(detail, zone_id, false);
+        for (id, node) in nodes {
+            let (kind, pool) = match node["type"].as_i64() {
+                Some(BATTLE_NORMAL) => (PoolKind::StageNormal, &stages.normal),
+                Some(BATTLE_ELITE) => (PoolKind::StageElite, &stages.elite),
+                _ => continue,
+            };
+            if self.island_nodes.contains(id) || !config.has_pool(kind) {
+                continue;
+            }
+            if let Some(stage) = weighted_stage(pool, config, kind, seed, id) {
+                node["stage"] = json!(stage);
+            } else if let Some(node) = node.as_object_mut() {
+                node.remove("stage");
+            }
+        }
+    }
 }
 
 /// 坐标使用客户端节点 ID 编码（x * 100 + y）。
@@ -58,6 +112,12 @@ pub struct Rogue6Construction {
     pub edges: &'static [(u16, u16)],
     pub action: Option<i64>,
     pub portal_families: &'static [u8],
+}
+
+struct SunsetConstruction {
+    story: u16,
+    slots: &'static [u16],
+    edges: &'static [(u16, u16)],
 }
 
 /// 黑潭的来源构造；这里只暴露数据，不触发进出黑潭或覆盖主地图。
@@ -94,9 +154,18 @@ pub fn generate_rogue6_floor(
         .and_then(|config| config.floor(floor))
         .unwrap_or(&default);
     let seed = fnv1a(seed, &format!("map|zone|rogue_6|{floor}"));
-    let pool = data::FLOORS[ix];
-    let template = &pool[Rng::new(seed, "construction").below(pool.len())];
-    build_floor(&detail, ix, seed, rules, options, template)
+    let zone_id = if floor == 6 && options.route == Rogue6Route::Replicate {
+        7
+    } else {
+        ix + 1
+    };
+    let template = if zone_id == 7 {
+        &data::BLINDNESS
+    } else {
+        let pool = data::FLOORS[ix];
+        &pool[Rng::new(seed, "construction").below(pool.len())]
+    };
+    build_floor(&detail, ix, zone_id, seed, rules, options, template)
 }
 
 // config.rs 仍以这些入口验证节点倍率；旧「shop」键只在 I 层曾被接受。
@@ -126,20 +195,21 @@ struct Layout {
     distances: BTreeMap<u16, usize>,
 }
 
+fn adjacency(slots: &[u16], edges: &[(u16, u16)]) -> BTreeMap<u16, Vec<u16>> {
+    let mut adjacent: BTreeMap<_, Vec<_>> = slots.iter().map(|&node| (node, Vec::new())).collect();
+    for &(a, b) in edges {
+        adjacent.get_mut(&a).unwrap().push(b);
+        adjacent.get_mut(&b).unwrap().push(a);
+    }
+    for neighbors in adjacent.values_mut() {
+        neighbors.sort_unstable();
+    }
+    adjacent
+}
+
 impl Layout {
     fn new(template: &Rogue6Construction) -> Self {
-        let mut adjacent: BTreeMap<u16, Vec<u16>> = template
-            .slots
-            .iter()
-            .map(|&node| (node, Vec::new()))
-            .collect();
-        for &(a, b) in template.edges {
-            adjacent.get_mut(&a).unwrap().push(b);
-            adjacent.get_mut(&b).unwrap().push(a);
-        }
-        for neighbors in adjacent.values_mut() {
-            neighbors.sort_unstable();
-        }
+        let adjacent = adjacency(template.slots, template.edges);
         let mut distances = BTreeMap::from([(template.start, 0)]);
         let mut queue = VecDeque::from([template.start]);
         while let Some(node) = queue.pop_front() {
@@ -277,6 +347,7 @@ impl Allocation<'_> {
 fn build_floor(
     detail: &Record<'_>,
     ix: usize,
+    zone_id: usize,
     seed: u64,
     rules: &FloorConfig,
     options: Rogue6FloorOptions,
@@ -300,7 +371,11 @@ fn build_floor(
         nodes: BTreeMap::from([(template.start, EMPTY_GLADE)]),
         counts: BTreeMap::new(), // 「起点」与随机林间空地分别计数。
         free: layout.distances.clone(),
-        distances: data::DISTANCES[ix],
+        distances: if zone_id == 7 {
+            data::BLINDNESS_DISTANCES
+        } else {
+            data::DISTANCES[ix]
+        },
         limits: data::COUNTS.get(ix).copied().unwrap_or_default(),
         allow_resident: options.mode_grade >= 4 && (2..=5).contains(&floor),
         portal_unlocked: options.portal_unlocked,
@@ -326,7 +401,7 @@ fn build_floor(
             allocation.place(node, BATTLE_NORMAL);
         }
     }
-    let fate_box = if floor == 5 && options.route == Rogue6Route::Reshape {
+    let fate_box = if floor == 5 && options.sandbox {
         let mut rng = Rng::new(seed, "fate");
         let mut candidates = allocation.free.keys().copied().collect::<Vec<_>>();
         let mut selected = Vec::with_capacity(3);
@@ -366,8 +441,7 @@ fn build_floor(
         }
     }
 
-    let normal = stage_pool(detail, &format!("ro6_n_{floor}_"));
-    let elite = stage_pool(detail, &format!("ro6_e_{floor}_"));
+    let stages = CombatPools::new(detail, zone_id, false);
     let duels = stage_pool(detail, "ro6_duel_");
     let boss = if template.terminal_type == BATTLE_BOSS {
         Some(boss_stage(detail, floor, seed, options)?)
@@ -376,57 +450,167 @@ fn build_floor(
     };
     let mut projected = Map::new();
     for (node, kind) in nodes {
-        let (x, y) = position(node);
         let mut stage_rng = Rng::new(seed, &format!("stage|{node}"));
         let stage = match kind {
             BATTLE_BOSS => boss.clone(),
-            BATTLE_NORMAL | RESIDENT => pick_stage(&mut stage_rng, &normal),
-            BATTLE_ELITE => pick_stage(&mut stage_rng, &elite),
+            BATTLE_NORMAL | BATTLE_ELITE | RESIDENT => stages.pick(&mut stage_rng, kind),
             DUEL => pick_stage(&mut stage_rng, &duels),
             BATTLE_SHOP | SHOP => Some(if floor <= 2 { "ro6_t_6" } else { "ro6_t_7" }.to_owned()),
             _ => None,
         };
-        let visibility = if visible.contains(&node) {
-            0
-        } else if is_battle(kind) {
-            2
-        } else {
-            1
-        };
-        let next = layout.adjacent[&node]
-            .iter()
-            .map(|&id| {
-                let (x, y) = position(id);
-                json!({"x":x,"y":y})
-            })
-            .collect::<Vec<_>>();
-        let index = node.to_string();
-        let mut value = json!({
-            "index":index, "pos":{"x":x,"y":y}, "next":next, "type":kind, "visibility":visibility
-        });
-        if let Some(stage) = stage {
-            value["stage"] = json!(stage);
-        }
-        if template.terminals.contains(&node) || kind == VISIBLE_PATH {
-            value["zone_end"] = json!(true);
-        }
-        projected.insert(index, value);
+        project_node(
+            &mut projected,
+            node,
+            kind,
+            layout.adjacent[&node].iter().copied(),
+            stage,
+            visible.contains(&node),
+            template.terminals.contains(&node) || kind == VISIBLE_PATH,
+        );
     }
-    let id = if floor == 6 && options.route == Rogue6Route::Replicate {
-        7
+    let (island_story, island_nodes) = if options.sunset_island && (3..=5).contains(&floor) {
+        let (story, nodes) = append_sunset_island(
+            detail,
+            floor,
+            seed,
+            template.grid_shape,
+            &duels,
+            &mut projected,
+        )?;
+        (Some(story), nodes)
     } else {
-        floor
+        (None, Vec::new())
     };
     let key = 999 + floor;
     let map = json!({"zones": {
-        key.to_string(): {"id": format!("zone_{id}"), "index":key, "nodes":projected, "variation":[], "type":0}
+        key.to_string(): {"id": format!("zone_{zone_id}"), "index":key, "nodes":projected, "variation":[], "type":0}
     }});
     Ok(Rogue6Floor {
         map,
         start: position(template.start),
         initial_ap,
         fate_box,
+        island_story,
+        island_nodes,
     })
+}
+
+fn project_node(
+    projected: &mut Map<String, Value>,
+    node: u16,
+    kind: i64,
+    neighbors: impl Iterator<Item = u16>,
+    stage: Option<String>,
+    revealed: bool,
+    zone_end: bool,
+) {
+    let (x, y) = position(node);
+    let visibility = if revealed {
+        0
+    } else if is_battle(kind) {
+        2
+    } else {
+        1
+    };
+    let next = neighbors
+        .map(|id| {
+            let (x, y) = position(id);
+            json!({"x":x,"y":y})
+        })
+        .collect::<Vec<_>>();
+    let index = node.to_string();
+    let mut value = json!({
+        "index":index, "pos":{"x":x,"y":y}, "next":next, "type":kind, "visibility":visibility
+    });
+    if let Some(stage) = stage {
+        value["stage"] = json!(stage);
+    }
+    if zone_end {
+        value["zone_end"] = json!(true);
+    }
+    projected.insert(index, value);
+}
+
+fn append_sunset_island(
+    detail: &Record<'_>,
+    floor: usize,
+    seed: u64,
+    (main_cols, main_rows): (usize, usize),
+    duels: &[String],
+    projected: &mut Map<String, Value>,
+) -> Result<(String, Vec<String>), RuleError> {
+    let ix = floor - 3;
+    let mut rng = Rng::new(seed, "sunset-island");
+    let templates = data::SUNSET[ix];
+    let template = &templates[rng.below(templates.len())];
+    // x 从主图宽度再右移一格；地图表中本地 y=0 对齐三行岛屿的第一行。
+    let offset = ((main_cols + 1) * 100 + rng.below(main_rows - 2)) as u16;
+    let neighbors = adjacency(template.slots, template.edges);
+    let mut kinds = data::SUNSET_TYPES[ix].to_vec();
+    kinds.resize(template.slots.len() - 1, EMPTY_GLADE);
+    let stages = CombatPools::new(detail, data::SUNSET_STAGE_TIERS[ix], true);
+    if stages.normal.is_empty() || stages.elite.is_empty() {
+        return Err(RuleError::internal(format!(
+            "黑流树海第 {floor} 层缺少熄日余径 DLC1 关卡"
+        )));
+    }
+    let mut island_nodes = Vec::with_capacity(template.slots.len());
+    for (local, next) in neighbors {
+        let node = local + offset;
+        let kind = if local == template.story {
+            STORY
+        } else {
+            kinds.swap_remove(rng.below(kinds.len()))
+        };
+        let mut stage_rng = Rng::new(seed, &format!("stage|{node}"));
+        let stage = match kind {
+            BATTLE_NORMAL | BATTLE_ELITE => stages.pick(&mut stage_rng, kind),
+            DUEL => pick_stage(&mut stage_rng, duels),
+            BATTLE_SHOP => Some("ro6_t_7".to_owned()),
+            _ => None,
+        };
+        project_node(
+            projected,
+            node,
+            kind,
+            next.into_iter().map(|id| id + offset),
+            stage,
+            matches!(kind, STORY | EMPTY_GLADE),
+            false,
+        );
+        island_nodes.push(node.to_string());
+    }
+    Ok(((template.story + offset).to_string(), island_nodes))
+}
+
+struct CombatPools {
+    normal: Vec<String>,
+    elite: Vec<String>,
+}
+
+impl CombatPools {
+    fn new(detail: &Record<'_>, tier: usize, dlc: bool) -> Self {
+        let load = |kind| {
+            let mut pool = stage_pool(detail, &format!("ro6_{kind}_{tier}_"));
+            pool.retain(|id| id.ends_with("_dlc1") == dlc);
+            pool
+        };
+        Self {
+            normal: load("n"),
+            elite: load("e"),
+        }
+    }
+
+    fn pick(&self, rng: &mut Rng, kind: i64) -> Option<String> {
+        pick_stage(
+            rng,
+            if kind == BATTLE_ELITE {
+                &self.elite
+            } else {
+                &self.normal
+            },
+        )
+    }
 }
 
 fn is_battle(kind: i64) -> bool {
@@ -439,7 +623,7 @@ fn boss_stage(
     seed: u64,
     options: Rogue6FloorOptions,
 ) -> Result<String, RuleError> {
-    // ro6_b_* 的编号不是层号；_b 是追猎变体，不进入常规首领池。
+    // ro6_b_* 的编号不是层号；熄日的 _b 变体由生命蓝图指定。
     let stages = stage_pool(detail, "ro6_b_");
     let base = match floor {
         3 => {
@@ -447,6 +631,7 @@ fn boss_stage(
             pool[Rng::new(seed, "boss").below(pool.len())]
         }
         5 => "ro6_b_4",
+        6 if options.route == Rogue6Route::Replicate && options.blueprint => "ro6_b_7_b",
         6 if options.route == Rogue6Route::Replicate => "ro6_b_7",
         6 => "ro6_b_6",
         _ => {

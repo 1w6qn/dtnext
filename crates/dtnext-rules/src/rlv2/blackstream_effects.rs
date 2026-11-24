@@ -322,11 +322,12 @@ pub(crate) struct FifthFloorFate {
 pub(crate) fn assign_fifth_floor_fate(
     nodes: &mut Map<String, Value>,
     selected_box: &str,
+    island_story: Option<&str>,
 ) -> Option<FifthFloorFate> {
     let mut ids: Vec<_> = nodes
         .iter()
-        .filter(|(_, node)| {
-            matches!(
+        .filter(|(id, node)| {
+            Some(id.as_str()) != island_story && matches!(
                 node.get("type").and_then(Value::as_i64),
                 Some(STORY | STORY_HIDDEN)
             )

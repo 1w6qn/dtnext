@@ -321,6 +321,7 @@ impl ShardWorker {
             "radianKillEvent": report.radian_kill_event,
             "jiyuan": report.jiyuan,
             "blackstreamDogExits": report.blackstream_dog_exits,
+            "blackstreamEndingFacts": report.blackstream_ending_facts,
         }))
         .unwrap_or_default();
         self.log_record(now, uid, OP_RLV2_BATTLE_FINISH, &payload);
@@ -383,11 +384,11 @@ impl ShardWorker {
             .package
             .clone()
             .ok_or_else(|| ShardError::internal("内容包未加载，无法处理集成战略请求"))?;
-        {
+        let pushes = {
             let player = self.player_mut(uid).map_err(anyhow_to_shard)?;
             dtnext_rules::rlv2::finish_battle_reward(&mut player.player, &package, now)
-                .map_err(ShardError::from)?;
-        }
+                .map_err(ShardError::from)?
+        };
         self.log_record(now, uid, OP_RLV2_FINISH_BATTLE_REWARD, &[]);
         tracing::info!("rlv2 finishBattleReward");
         let player = self
@@ -396,7 +397,7 @@ impl ShardWorker {
             .expect("player entry was just ensured");
         let part = player.take_delta_part();
         Ok(ShardReply {
-            bytes: Bytes::from(response::rlv2_finish_battle_reward_body(part.as_bytes())),
+            bytes: Bytes::from(response::rlv2_finish_battle_reward_body(&rlv2_push_bytes(&pushes), part.as_bytes())),
             gzip: false,
         })
     }

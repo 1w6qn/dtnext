@@ -11161,8 +11161,9 @@ pub mod response {
     }
 
     /// /rlv2/finishBattleReward 的响应体（成功状态 200）。
-    pub fn rlv2_finish_battle_reward_body(delta: &[u8]) -> Vec<u8> {
+    pub fn rlv2_finish_battle_reward_body(push_message: &[u8], delta: &[u8]) -> Vec<u8> {
         body(&[
+            ("pushMessage", Part::Json(push_message)),
             ("playerDataDelta", Part::Delta(delta)),
         ])
     }

@@ -1011,7 +1011,7 @@ fn band_recruit_effect(
     super::blackstream_bands::recruit_effect(pkg, current, used)
 }
 
-fn owned_operator(state: &mut PlayerState, result: &Value) -> Option<Value> {
+pub(super) fn owned_operator(state: &mut PlayerState, result: &Value) -> Option<Value> {
     let id = result["charId"].as_str()?;
     state.get(&["troop", "chars"])?.as_object()?.values()
         .find(|ch| ch["charId"].as_str() == Some(id)).cloned()

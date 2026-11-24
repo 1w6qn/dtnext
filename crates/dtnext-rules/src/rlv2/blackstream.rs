@@ -3,6 +3,7 @@ use super::blackstream_difficulty::{self as difficulty, DifficultyEffects};
 use super::blackstream_effects::{
     self as effects, FateScene, FifthFloorFate, PractopiaRoll, Weather,
 };
+use super::blackstream_story::{self as story, BEACON, BLUEPRINT, PACT, PILGRIMAGE};
 use super::*;
 use crate::rlv2_map::rogue6::{generate_rogue6_floor, Rogue6FloorOptions, Rogue6Route};
 
@@ -20,20 +21,6 @@ pub(super) fn has_relic(current: &Value, id: &str) -> bool {
                 .values()
                 .any(|item| item.get("id").and_then(Value::as_str) == Some(id))
         })
-}
-
-pub(super) fn alternate_final_floor(current: &Value) -> bool {
-    has_relic(current, "rogue_6_relic_final_3") || has_relic(current, "rogue_6_relic_final_8")
-}
-
-pub(super) fn ending_for_stage(stage: &str) -> Option<&'static str> {
-    match stage {
-        "ro6_b_4" | "ro6_b_4_b" => Some("ro6_ending_1"),
-        "ro6_b_5" | "ro6_b_5_b" => Some("ro6_ending_2"),
-        "ro6_b_6" => Some("ro6_ending_3"),
-        "ro6_b_7" | "ro6_b_7_b" => Some("ro6_ending_4"),
-        _ => None,
-    }
 }
 
 pub(super) fn hunt_waiting(state: &mut PlayerState) -> bool {
@@ -317,14 +304,10 @@ fn relics(current: &Value) -> impl Iterator<Item = &str> {
 }
 
 fn route(current: &Value) -> Rogue6Route {
-    if has_relic(current, "rogue_6_relic_final_8") {
+    if has_relic(current, PACT) {
         Rogue6Route::Replicate
-    } else if has_relic(current, "rogue_6_relic_final_3") {
+    } else if has_relic(current, BEACON) {
         Rogue6Route::Reconcile
-    } else if has_relic(current, effects::SANDBOX_ALPHA)
-        || has_relic(current, effects::SANDBOX_BETA)
-    {
-        Rogue6Route::Reshape
     } else {
         Rogue6Route::Reboot
     }
@@ -409,7 +392,10 @@ pub(super) fn enter_floor(
         Rogue6FloorOptions {
             mode_grade: difficulty.map_grade(),
             route,
-            pilgrimage: has_relic(current, "rogue_6_relic_final_7"),
+            pilgrimage: has_relic(current, PILGRIMAGE),
+            sunset_island: has_relic(current, PILGRIMAGE) && !has_relic(current, PACT),
+            sandbox: has_relic(current, effects::SANDBOX_ALPHA) || has_relic(current, effects::SANDBOX_BETA),
+            blueprint: has_relic(current, BLUEPRINT),
             portal_unlocked: buff_unlocked(unlocked.as_ref(), "rogue_6_outbuff_7"),
             scout_unlocked: buff_unlocked(unlocked.as_ref(), "rogue_6_outbuff_9"),
         },
@@ -418,15 +404,7 @@ pub(super) fn enter_floor(
         .record(RLV2_TABLE, RLV2_DETAILS, THEME)
         .ok_or_else(|| RuleError::internal("黑流树海主题缺失"))?;
     if let Some(config) = active_pool_config(state, THEME)? {
-        crate::rlv2_map::apply_stage_pool_config(
-            &mut layout.map,
-            None,
-            &detail,
-            THEME,
-            floor,
-            map_seed,
-            &config,
-        );
+        layout.apply_stage_pool_config(&detail, map_seed, &config);
     }
     let zone = floor + 999;
     let key = zone.to_string();
@@ -438,8 +416,13 @@ pub(super) fn enter_floor(
         .pointer_mut(&format!("/zones/{zone}/nodes"))
         .and_then(Value::as_object_mut)
         .ok_or_else(|| RuleError::internal("黑流树海区域地图缺失"))?;
+    story::register_island(state, &key, &layout.island_nodes)?;
+    if let Some(id) = layout.island_story.as_deref() {
+        crate::ext::ext_set(state, &["rlv2", "portal", "pinnedScenes", &key, id], json!(FateScene::RedButton.id()))?;
+    }
+    story::prepare_clues(state, current, nodes, floor, map_seed);
     if let Some((x, y)) = layout.fate_box {
-        if let Some(fate) = effects::assign_fifth_floor_fate(nodes, &(100 * x + y).to_string()) {
+        if let Some(fate) = effects::assign_fifth_floor_fate(nodes, &(100 * x + y).to_string(), layout.island_story.as_deref()) {
             if let Some((node, buoy)) = fate.marker(
                 has_relic(current, effects::SANDBOX_ALPHA)
                     && has_relic(current, effects::SANDBOX_BETA),
@@ -517,17 +500,13 @@ pub(super) fn enter_floor(
     module["gridZone"]["needConfirmStepZero"] = json!(true);
     merge_generated_zones(&mut current["map"], &layout.map);
     super::portal::initialize_zone_dynamics(state, pkg, &detail, current, zone, start, now, recalled)?;
-    if floor == 6 {
+    if floor == 6 && route == Rogue6Route::Reconcile {
         if let Some(nodes) = current["map"]["zones"][&key]["nodes"].as_object() {
             let story = nodes
                 .iter()
                 .find(|(_, node)| node.get("type").and_then(Value::as_i64) == Some(32_768));
             if let Some((id, _)) = story {
-                let scene = if route == Rogue6Route::Replicate {
-                    FateScene::RedButton
-                } else {
-                    FateScene::TuningRitual
-                };
+                let scene = FateScene::TuningRitual;
                 crate::ext::ext_set(
                     state,
                     &["rlv2", "portal", "pinnedScenes", &key, id],
@@ -615,7 +594,7 @@ fn invalidate_floor(
     Ok(())
 }
 
-fn attach(node: &mut Value, id: &str) {
+pub(super) fn attach(node: &mut Value, id: &str) {
     if !node["attach"].is_array() {
         node["attach"] = json!([]);
     }
@@ -653,6 +632,9 @@ pub(super) fn mark_fate(
     let node = current
         .pointer_mut(&format!("/map/zones/1004/nodes/{id}"))
         .ok_or_else(|| RuleError::internal("目标命运节点缺失"))?;
+    if node["attach"].as_array().is_some_and(|tags| tags.iter().any(|tag| tag.as_str() == Some(buoy))) {
+        return Ok(None);
+    }
     attach(node, buoy);
     Ok(Some(
         json!({"path":"rlv2NodeChange","payload":{"nodeList":[id]}}),

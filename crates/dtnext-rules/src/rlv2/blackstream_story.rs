@@ -1,5 +1,24 @@
-//! RL06 命运所指：剧情选项和地图转战斗。
-use super::*;
+//! 黑流树海结局：资格、剧情节点、关卡事实和奖励。
+use super::{blackstream::has_relic, *};
+
+mod battle;
+pub(super) use battle::{after_battle, battle_facts, battle_runes, extra_battle_reward};
+
+const THEME: &str = "rogue_6";
+pub(super) const BEACON: &str = "rogue_6_relic_final_3";
+pub(super) const PILGRIMAGE: &str = "rogue_6_relic_final_7";
+pub(super) const PACT: &str = "rogue_6_relic_final_8";
+pub(super) const OMEN: &str = "rogue_6_relic_final_9";
+pub(super) const BLUEPRINT: &str = "rogue_6_relic_final_10";
+const EXPLORER: &[&str] = &["rlv2", "run", "sunsetExplorer"];
+const INFORMANT: &[&str] = &["rlv2", "run", "informantResolved"];
+const RESCUE_SEEN: &[&str] = &["rlv2", "run", "sunsetRescueSeen"];
+const INCIDENT: i64 = 32;
+const NORMAL_BATTLE: i64 = 1;
+const AUTOPSY: &str = "ro6_t_12";
+const ASH_PIT: &str = "ro6_s_1";
+const ISLANDS: &[&str] = &["rlv2", "run", "sunsetNodes"];
+const WEAKENINGS: &[&str] = &["rlv2", "run", "tuningRitual"];
 
 const BATTLE: &[&str] = &["rlv2", "run", "gridStoryBattle"];
 
@@ -7,6 +26,297 @@ pub(super) fn battle_event(state: &mut PlayerState) -> Option<String> {
     crate::ext::ext_get(state, BATTLE)?
         .as_str()
         .map(str::to_owned)
+}
+
+pub(super) fn base_routes_unlocked(state: &mut PlayerState, current: &Value) -> bool {
+    current["game"]["mode"].as_str() == Some("NORMAL")
+        && super::blackstream_progress::has_clear(state, "NORMAL", "ro6_ending_1")
+}
+
+fn pilgrimage_unlocked(
+    state: &mut PlayerState,
+    detail: &Record<'_>,
+    current: &Value,
+    now: i64,
+) -> bool {
+    let Some(start) = scrap::row(detail, "Enrolls", "rogue_6_enroll_1")
+        .and_then(|row| row.i64("EnrollTime"))
+        .filter(|start| *start <= now)
+    else {
+        return false;
+    };
+    current["game"]["mode"].as_str() == Some("NORMAL")
+        && super::blackstream_progress::has_clear_since(state, start)
+}
+
+pub(super) fn show_choice(
+    state: &mut PlayerState,
+    detail: &Record<'_>,
+    current: &Value,
+    choice: &str,
+    now: i64,
+) -> bool {
+    match choice {
+        "choice_ro6_final1_8" | "choice_ro6_final1_10" => {
+            matches!(
+                current["player"]["cursor"]["zone"].as_i64(),
+                Some(1000 | 1001)
+            ) && !has_relic(current, PILGRIMAGE)
+                && pilgrimage_unlocked(state, detail, current, now)
+        }
+        "choice_ro6_scout_3" => {
+            matches!(
+                current["player"]["cursor"]["zone"].as_i64(),
+                Some(1001..=1003)
+            ) && !has_relic(current, BEACON)
+                && base_routes_unlocked(state, current)
+        }
+        "choice_ro6_end2_5" => has_relic(current, PACT),
+        "choice_ro6_end1_1" => !current["map"]["zones"]["1004"]["nodes"]
+            .as_object()
+            .into_iter()
+            .flat_map(|nodes| nodes.values())
+            .any(|node| {
+                node["attach"]
+                    .as_array()
+                    .into_iter()
+                    .flatten()
+                    .any(|id| id.as_str() == Some("rogue_6_bubble_03"))
+            }),
+        _ => true,
+    }
+}
+
+pub(super) fn filter_options(
+    state: &mut PlayerState,
+    detail: &Record<'_>,
+    current: &Value,
+    scene: &mut Value,
+    now: i64,
+) {
+    let hidden: Vec<_> = scene["choices"]
+        .as_object()
+        .into_iter()
+        .flat_map(|rows| rows.keys())
+        .filter(|id| !show_choice(state, detail, current, id, now))
+        .cloned()
+        .collect();
+    for id in hidden {
+        if let Some(choices) = scene["choices"].as_object_mut() {
+            choices.remove(&id);
+        }
+        if let Some(data) = scene["choiceAdditional"].as_object_mut() {
+            data.remove(&id);
+        }
+    }
+    if scene["id"]
+        .as_str()
+        .is_some_and(|id| id.starts_with("scene_ro6_sacrifice"))
+    {
+        let marked = cursor_node_with_index(current).is_some_and(|(_, _, _, _, _, node)| {
+            node["attach"].as_array().is_some_and(|ids| {
+                ids.iter()
+                    .any(|id| id.as_str() == Some("rogue_6_bubble_06"))
+            })
+        });
+        if marked
+            && !has_relic(current, "rogue_6_relic_final_6")
+            && scene["id"]
+                .as_str()
+                .is_some_and(|id| id.ends_with("_enter"))
+        {
+            let count = current["module"]["scrap"]["inventory"]
+                .as_object()
+                .into_iter()
+                .flat_map(|items| items.values())
+                .filter(|item| {
+                    item["id"]
+                        .as_str()
+                        .is_some_and(|id| id.starts_with("rogue_6_scrap_G_"))
+                })
+                .count();
+            scene["choices"]["choice_ro6_sacrifice2_20"] = json!(i64::from(count >= 2));
+            scene["choiceAdditional"]["choice_ro6_sacrifice2_20"] = json!({"rewards":[]});
+        }
+    }
+    if matches!(scene["id"].as_str(), Some("scene_ro6_end4_enter"))
+        && !explorer_available(state, current)
+    {
+        scene["choices"]["choice_ro6_end4_1"] = json!(0);
+    }
+}
+
+pub(crate) fn stage_ending(stage: &str, zone: i64, current: &Value) -> Option<&'static str> {
+    match (zone, stage) {
+        (1004, "ro6_b_4" | "ro6_b_4_b") if !continues(current) => Some("ro6_ending_1"),
+        (1004, "ro6_b_5" | "ro6_b_5_b") if !continues(current) => Some("ro6_ending_2"),
+        (1005, "ro6_b_6") if has_relic(current, BEACON) && !has_relic(current, PACT) => {
+            Some("ro6_ending_3")
+        }
+        (1005, "ro6_b_7" | "ro6_b_7_b") if has_relic(current, PACT) => Some("ro6_ending_4"),
+        _ => None,
+    }
+}
+
+pub(super) fn continues(current: &Value) -> bool {
+    has_relic(current, BEACON) || has_relic(current, PACT)
+}
+
+pub(super) fn notify_ending(player: &mut Value, ending: &str) -> Option<Value> {
+    if player["toEnding"].as_str() == Some(ending) {
+        return None;
+    }
+    player["toEnding"] = json!(ending);
+    player["chgEnding"] = json!(true);
+    Some(json!({"path":"rlv2ChangeEnding","payload":{}}))
+}
+
+fn explorer_available(state: &mut PlayerState, current: &Value) -> bool {
+    if has_relic(current, PACT) {
+        return false;
+    }
+    match crate::ext::ext_get_i64(state, EXPLORER).unwrap_or(0) {
+        0 => true,
+        1 => has_relic(current, OMEN),
+        _ => false,
+    }
+}
+
+pub(super) fn register_island(
+    state: &mut PlayerState,
+    zone: &str,
+    nodes: &[String],
+) -> Result<(), RuleError> {
+    crate::ext::ext_set(state, &[ISLANDS, &[zone]].concat(), json!(nodes))?;
+    Ok(())
+}
+
+pub(super) fn is_island(state: &mut PlayerState, zone: &str, node: &str) -> bool {
+    crate::ext::ext_get(state, &[ISLANDS, &[zone]].concat()).is_some_and(|nodes| {
+        nodes
+            .as_array()
+            .into_iter()
+            .flatten()
+            .any(|entry| entry.as_str() == Some(node))
+    })
+}
+
+pub(super) fn stage_scene(
+    state: &mut PlayerState,
+    current: &Value,
+    node: &Value,
+    kind: i64,
+) -> Option<&'static str> {
+    if kind != INCIDENT {
+        return None;
+    }
+    let marked = node["attach"].as_array();
+    if marked
+        .into_iter()
+        .flatten()
+        .any(|id| id.as_str() == Some("rogue_6_bubble_02"))
+    {
+        return Some("scene_ro6_bomb1_enter");
+    }
+    if marked
+        .into_iter()
+        .flatten()
+        .any(|id| id.as_str() == Some("rogue_6_bubble_05"))
+    {
+        return Some("scene_ro6_chimera2_enter");
+    }
+    if marked.is_some() {
+        return None;
+    }
+    if crate::ext::ext_get_i64(state, EXPLORER) == Some(1)
+        && crate::ext::ext_get_i64(state, RESCUE_SEEN).is_none()
+        && !has_relic(current, OMEN)
+        && !has_relic(current, PACT)
+    {
+        return Some("scene_ro6_revive_enter");
+    }
+    if has_relic(current, PILGRIMAGE)
+        && !has_relic(current, BLUEPRINT)
+        && node["fts"].is_null()
+        && matches!(
+            current["player"]["cursor"]["zone"].as_i64(),
+            Some(1002..=1005)
+        )
+        && rng_below(
+            &mut SeededRng::new(seed(
+                0,
+                THEME,
+                &format!(
+                    "blueprint|{}|{}|{}",
+                    current["game"]["start"], current["player"]["cursor"]["zone"], node["index"]
+                ),
+            )),
+            4,
+        ) == 0
+    {
+        return Some("scene_ro6_end5_enter");
+    }
+    None
+}
+
+pub(super) fn prepare_clues(
+    state: &mut PlayerState,
+    current: &Value,
+    nodes: &mut Map<String, Value>,
+    floor: i64,
+    map_seed: u64,
+) {
+    let mut rng = SeededRng::new(map_seed ^ 0x616d_6f72_7068);
+    let choose = |rng: &mut SeededRng, nodes: &Map<String, Value>, kind| {
+        let candidates: Vec<_> = nodes
+            .iter()
+            .filter(|(_, node)| {
+                node["type"].as_i64() == Some(kind)
+                    && node["attach"].is_null()
+                    && !node["stage"]
+                        .as_str()
+                        .is_some_and(|stage| stage.ends_with("_dlc1"))
+            })
+            .map(|(id, _)| id.clone())
+            .collect();
+        candidates.get(rng_below(rng, candidates.len())).cloned()
+    };
+    if (2..=4).contains(&floor)
+        && base_routes_unlocked(state, current)
+        && !has_relic(current, super::blackstream_effects::SANDBOX_ALPHA)
+        && crate::ext::ext_get_i64(state, INFORMANT).is_none()
+    {
+        if let Some(id) = choose(&mut rng, nodes, INCIDENT) {
+            super::blackstream::attach(&mut nodes[&id], "rogue_6_bubble_02");
+        }
+    }
+    if (3..=5).contains(&floor) && has_relic(current, BEACON) {
+        for (kind, relic, marker, stage) in [
+            (INCIDENT, "rogue_6_relic_final_4", "rogue_6_bubble_05", None),
+            (
+                NORMAL_BATTLE,
+                "rogue_6_relic_final_5",
+                "rogue_6_bubble_04",
+                Some(AUTOPSY),
+            ),
+            (
+                EV_SACRIFICE,
+                "rogue_6_relic_final_6",
+                "rogue_6_bubble_06",
+                None,
+            ),
+        ] {
+            if !has_relic(current, relic) {
+                if let Some(id) = choose(&mut rng, nodes, kind) {
+                    let node = &mut nodes[&id];
+                    super::blackstream::attach(node, marker);
+                    if let Some(stage) = stage {
+                        node["stage"] = json!(stage);
+                    }
+                }
+            }
+        }
+    }
 }
 
 fn ritual_cost(choice: &str) -> Option<&'static str> {
@@ -22,7 +332,7 @@ fn ritual_cost(choice: &str) -> Option<&'static str> {
 }
 
 pub(super) fn allowed(current: &Value, choice: &str) -> bool {
-    let has = |id| super::blackstream::has_relic(current, id);
+    let has = |id| has_relic(current, id);
     match choice {
         "choice_ro6_end1_1" => {
             current
@@ -31,7 +341,26 @@ pub(super) fn allowed(current: &Value, choice: &str) -> bool {
                 .unwrap_or(0)
                 >= 50
         }
-        "choice_ro6_end2_5" => has("rogue_6_relic_final_8"),
+        "choice_ro6_end2_5" => has(PACT),
+        "choice_ro6_final1_8" | "choice_ro6_final1_10" => {
+            current["player"]["property"]["gold"].as_i64().unwrap_or(0) >= 10
+        }
+        "choice_ro6_revive_1" => {
+            current["player"]["property"]["hp"]["max"]
+                .as_i64()
+                .unwrap_or(0)
+                >= 2
+        }
+        "choice_ro6_scout_1" | "choice_ro6_scout_3" => {
+            current["troop"]["expedition"]
+                .as_array()
+                .is_none_or(Vec::is_empty)
+                && current["troop"]["chars"].as_object().is_some_and(|chars| {
+                    chars
+                        .values()
+                        .any(|ch| ch["type"].as_str() != Some(super::mercenary::STATE))
+                })
+        }
         "choice_ro6_wish_3" | "choice_ro6_wish_8" => {
             current
                 .pointer("/player/property/gold")
@@ -58,6 +387,13 @@ pub(super) fn scene_options(scene: &str) -> Option<(&'static str, &'static [u8])
         "scene_ro6_end3_4" => ("end3", &[9, 10, 11]),
         "scene_ro6_end4_enter" => ("end4", &[1, 2]),
         "scene_ro6_end4_1" => ("end4", &[3]),
+        "scene_ro6_end5_enter" => ("end5", &[1, 3, 5]),
+        "scene_ro6_end5_1" => ("end5", &[2]),
+        "scene_ro6_end5_2" => ("end5", &[4]),
+        "scene_ro6_revive_enter" => ("revive", &[1, 3]),
+        "scene_ro6_revive_1" => ("revive", &[2]),
+        "scene_ro6_chimera2_enter" => ("chimera2", &[1, 2]),
+        "scene_ro6_sacrifice2_20" => ("sacrifice2", &[21]),
         "scene_ro6_bomb1_enter" => ("bomb1", &[1, 2, 3]),
         "scene_ro6_wish_enter" => ("wish", &[1, 2, 3, 6]),
         "scene_ro6_wish_2" => ("wish", &[4, 5, 7]),
@@ -81,7 +417,7 @@ fn queue_battle(
     let map_node = &mut current["map"]["zones"][&zone]["nodes"][&node];
     map_node["stage"] = json!(stage);
     map_node["visibility"] = json!(0);
-    if super::blackstream::ending_for_stage(stage).is_some() {
+    if matches!(stage, "ro6_b_5" | "ro6_b_5_b") {
         map_node["type"] = json!(4);
         map_node["zone_end"] = json!(true);
     }
@@ -104,10 +440,17 @@ pub(super) fn handles(choice: &str) -> bool {
         "choice_ro6_end3_",
         "choice_ro6_end4_",
         "choice_ro6_bomb1_",
+        "choice_ro6_end5_",
+        "choice_ro6_chimera2_",
+        "choice_ro6_revive_",
         "choice_ro6_wish_",
     ]
     .iter()
     .any(|prefix| choice.starts_with(prefix))
+        || matches!(
+            choice,
+            "choice_ro6_sacrifice2_20" | "choice_ro6_sacrifice2_21" | "choice_ro6_scout_4"
+        )
 }
 
 pub(super) fn resolve(
@@ -146,23 +489,88 @@ pub(super) fn resolve(
             .remove(&slot);
         state.remove_value_with_delta(&["rlv2", "current", "inventory", "relic", &slot])?;
         if !reward.is_empty() {
-            gain_exploration_relic(state, current, "rogue_6", reward, now);
+            let mut path = WEAKENINGS.to_vec();
+            path.push(reward);
+            crate::ext::ext_set_i64(state, &path, 1)?;
         }
     }
     let stage = match choice {
         "choice_ro6_end2_3" => Some("ro6_b_5"),
         "choice_ro6_end2_6" => Some("ro6_b_5_b"),
-        "choice_ro6_end4_3" => Some("ro6_s_1"),
-        _ if matches!(next, "scene_ro6_end3_2" | "scene_ro6_end3_5") => Some("ro6_b_6"),
+        "choice_ro6_end4_3" => Some(ASH_PIT),
         _ => None,
     };
     if let Some(stage) = stage {
+        if stage == ASH_PIT && !explorer_available(state, current) {
+            return Err(RuleError::bad_request("探险者不在，不能进入灰坑"));
+        }
+        if choice == "choice_ro6_end2_6" && !has_relic(current, PACT) {
+            return Err(RuleError::bad_request("缺少祭日之契"));
+        }
         let seq = next_event_index(state)?;
         out.events
             .push(queue_battle(state, current, detail, stage, seq)?);
         out.map_changed = true;
     } else {
         match choice {
+            "choice_ro6_end2_1" | "choice_ro6_end2_4" | "choice_ro6_end2_7"
+                if !continues(current) =>
+            {
+                out.pushes.extend(notify_ending(player, "ro6_ending_2"));
+            }
+            "choice_ro6_end2_2" | "choice_ro6_end4_2" => {
+                let (zone, node, ..) = cursor_node_with_index(current)
+                    .ok_or_else(|| RuleError::internal("命运节点位置缺失"))?;
+                current["module"]["gridZone"]["zones"][format!("zone_{zone}")]["nodes"][&node]["state"] =
+                    json!(1);
+                if choice == "choice_ro6_end2_2" {
+                    out.pushes
+                        .extend(super::blackstream::mark_fate(state, current)?);
+                    out.map_changed = true;
+                }
+            }
+            "choice_ro6_chimera2_1" => {
+                let gold = player["property"]["gold"].as_i64().unwrap_or(0).max(0);
+                add_property_i64(player, "gold", -gold);
+                run_counter_add(state, &["goldSpent"], gold);
+                gain_exploration_relic(state, current, THEME, reward, now);
+            }
+            "choice_ro6_sacrifice2_20" => {
+                scrap::consume_by_kind(pkg, current, scrap::Kind::Goods, 2, now, Some(choice))?;
+                scrap::removal_delta(state, current)?;
+            }
+            "choice_ro6_sacrifice2_21" | "choice_ro6_end5_3" => {
+                gain_exploration_relic(state, current, THEME, reward, now);
+            }
+            "choice_ro6_end5_1" => {
+                reward_relic(
+                    state,
+                    pkg,
+                    detail,
+                    current,
+                    player,
+                    &mut out.pushes,
+                    now,
+                    choice,
+                    true,
+                );
+            }
+            "choice_ro6_revive_3" => {
+                crate::ext::ext_set_i64(state, RESCUE_SEEN, 1)?;
+            }
+            "choice_ro6_revive_1" => {
+                crate::ext::ext_set_i64(state, RESCUE_SEEN, 1)?;
+                if crate::ext::ext_get_i64(state, EXPLORER) != Some(1) || has_relic(current, OMEN) {
+                    return Err(RuleError::bad_request("当前没有走散的探险者可救援"));
+                }
+                let maximum = player["property"]["hp"]["max"].as_i64().unwrap_or(0);
+                add_hp(player, "max", -(maximum / 2));
+                clamp_hp_current(player);
+                gain_exploration_relic(state, current, THEME, OMEN, now);
+            }
+            "choice_ro6_end4_1" if !explorer_available(state, current) => {
+                return Err(RuleError::bad_request("探险者不在，不能调查大红按钮"));
+            }
             "choice_ro6_end1_1" => {
                 add_property_i64(player, "gold", -50);
                 run_counter_add(state, &["goldSpent"], 50);
@@ -171,9 +579,17 @@ pub(super) fn resolve(
                     out.map_changed = true;
                 }
             }
-            "choice_ro6_end1_2" => {
-                reward_relic(state, pkg, detail, current, player, &mut out.pushes, now, choice, false)
-            }
+            "choice_ro6_end1_2" => reward_relic(
+                state,
+                pkg,
+                detail,
+                current,
+                player,
+                &mut out.pushes,
+                now,
+                choice,
+                false,
+            ),
             "choice_ro6_bomb1_1" => {
                 let id = super::blackstream_effects::SANDBOX_ALPHA;
                 if !super::blackstream::has_relic(current, id) {
@@ -208,6 +624,9 @@ pub(super) fn resolve(
             }
             _ => {}
         }
+        if choice.starts_with("choice_ro6_bomb1_") {
+            crate::ext::ext_set_i64(state, INFORMANT, 1)?;
+        }
         if scene_options(next).is_some() {
             let seq = next_event_index(state)?;
             out.events
@@ -233,7 +652,7 @@ fn reward_relic(
 ) {
     let available = item_pool(detail, "rogue_6", "relic")
         .into_iter()
-        .filter(|id| !super::blackstream::has_relic(current, id))
+        .filter(|id| !has_relic(current, id))
         .collect::<Vec<_>>();
     let preferred = available
         .iter()

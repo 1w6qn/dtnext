@@ -170,6 +170,12 @@ pub(super) fn prepare(
     let current = state
         .get(&["rlv2", "current"])
         .ok_or_else(|| RuleError::internal("对局状态缺失"))?;
+    if let Some(away) = current["troop"]["expedition"].as_array() {
+        let selected = squad_instances(squad);
+        if away.iter().filter_map(Value::as_str).any(|id| selected.contains(id)) {
+            return Err(RuleError::bad_request("先行探索中的干员不能出战"));
+        }
+    }
     let zone = snapshot["zone"].as_i64().unwrap_or(0);
     let node = snapshot["node"].as_str().unwrap_or_default();
     let utopia = portal::utopia_variation(&current, zone);
@@ -177,6 +183,9 @@ pub(super) fn prepare(
     let hunt = snapshot["hunt"].as_bool() == Some(true);
     let main = if hunt { None } else { weather.main_at(node) };
     let mut runes = battle_runes(main, utopia);
+    let stage = snapshot["stage"].as_str().unwrap_or_default();
+    let island = !hunt && super::blackstream_story::is_island(state, &zone.to_string(), node);
+    runes.extend(super::blackstream_story::battle_runes(state, pkg, &current, stage, island));
     runes.extend(super::blackstream_difficulty::battle_runes(state, pkg, &current, zone));
     runes.extend(super::blackstream_bands::battle_runes(pkg, &current));
     runes.extend(super::development::battle_runes(state, pkg));

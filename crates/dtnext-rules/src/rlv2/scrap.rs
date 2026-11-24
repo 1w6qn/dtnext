@@ -25,7 +25,7 @@ fn entry<'a>(data: &Record<'a>, list: &str, id: &str) -> Option<Record<'a>> {
         .find(|entry| entry.str("Key") == Some(id))
 }
 
-pub(super) fn row<'a>(data: &Record<'a>, list: &str, id: &str) -> Option<Record<'a>> {
+pub(crate) fn row<'a>(data: &Record<'a>, list: &str, id: &str) -> Option<Record<'a>> {
     entry(data, list, id)?.table("Value")
 }
 
@@ -1028,7 +1028,7 @@ pub(super) fn movement_effects(
         }
         _ => {}
     }
-    if used + 1 == count {
+    if used + 1 == count || has_relic_buff(pkg, current, "scrap_broken_on_use") {
         remove(current, inst)?;
         pushes.push(broke(&id));
         pushes.push(vehicle_change());

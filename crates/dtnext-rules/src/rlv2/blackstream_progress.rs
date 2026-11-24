@@ -1,6 +1,7 @@
 //! 黑流树海局外难度、分队资格与结局勋章记录。
 use super::*;
 use crate::char_ops::{CHARACTER_TABLE, CHARS_CONTAINER};
+use std::collections::BTreeMap;
 
 const THEME: &str = "rogue_6";
 const OUTER: &[&str] = &["rlv2", "outer", THEME];
@@ -108,21 +109,83 @@ pub(super) fn conditional_band(id: &str) -> bool {
     )
 }
 
-fn open_clear_bands(outer: &mut Value, detail: &Record<'_>, now: i64) {
+const CLEARS: &[&str] = &["rlv2", "progress", THEME, "endings"];
+
+#[derive(Clone, Copy, Default, serde::Serialize, serde::Deserialize)]
+pub(crate) struct EndingClear {
+    pub(crate) count: i64,
+    pub(crate) grade: i64,
+    last: i64,
+}
+
+pub(crate) fn ending_clears(
+    state: &mut PlayerState,
+    outer: &Value,
+    mode: &str,
+) -> BTreeMap<String, EndingClear> {
+    let mut clears: BTreeMap<String, EndingClear> =
+        crate::ext::ext_get(state, &[CLEARS, &[mode]].concat())
+            .and_then(|rows| serde_json::from_value(rows).ok())
+            .unwrap_or_default();
+    if mode == "NORMAL" {
+        // 分队记录是持久的通关事实，也覆盖导入账号。
+        let mut counts = BTreeMap::<String, i64>::new();
+        for (band, entries) in outer["record"]["bandCnt"].as_object().into_iter().flatten() {
+            for (id, n) in entries.as_object().into_iter().flatten() {
+                if !id.starts_with("ro6_ending_") {
+                    continue;
+                }
+                let total = counts.entry(id.clone()).or_default();
+                *total = total.saturating_add(n.as_i64().unwrap_or(0).max(0));
+                let row = clears.entry(id.clone()).or_default();
+                row.grade = row
+                    .grade
+                    .max(outer["record"]["bandGrade"][band][id].as_i64().unwrap_or(0));
+            }
+        }
+        for (id, count) in counts {
+            let row = clears.entry(id).or_default();
+            row.count = row.count.max(count);
+        }
+    }
+    for entry in outer["record"]["history"].as_array().into_iter().flatten() {
+        if entry["result"].as_i64() != Some(1) || entry["mode"].as_str() != Some(mode) {
+            continue;
+        }
+        if let Some(id) = entry["ending"]
+            .as_str()
+            .filter(|id| id.starts_with("ro6_ending_"))
+        {
+            let row = clears.entry(id.to_owned()).or_default();
+            row.count = row.count.max(1);
+            row.grade = row.grade.max(entry["modeGrade"].as_i64().unwrap_or(0));
+            row.last = row.last.max(entry["endTs"].as_i64().unwrap_or(0));
+        }
+    }
+    clears.retain(|_, row| row.count > 0);
+    clears
+}
+
+pub(super) fn has_clear(state: &mut PlayerState, mode: &str, ending: &str) -> bool {
+    let outer = state.get(OUTER).unwrap_or(Value::Null);
+    ending_clears(state, &outer, mode).contains_key(ending)
+}
+
+pub(super) fn has_clear_since(state: &mut PlayerState, release: i64) -> bool {
+    let outer = state.get(OUTER).unwrap_or(Value::Null);
+    completed_since(state, &outer, release)
+}
+
+fn completed_since(state: &mut PlayerState, outer: &Value, release: i64) -> bool {
+    ending_clears(state, outer, "NORMAL")
+        .values()
+        .any(|row| row.last >= release)
+}
+
+fn open_clear_bands(state: &mut PlayerState, outer: &mut Value, detail: &Record<'_>, now: i64) {
     let release =
         scrap::row(detail, "Enrolls", "rogue_6_enroll_1").and_then(|row| row.i64("EnrollTime"));
-    if release.is_some_and(|release| {
-        now >= release
-            && outer["record"]["history"]
-                .as_array()
-                .into_iter()
-                .flatten()
-                .any(|row| {
-                    row["result"].as_i64() == Some(1)
-                        && row["mode"].as_str() == Some("NORMAL")
-                        && row["endTs"].as_i64().is_some_and(|ended| ended >= release)
-                })
-    }) {
+    if release.is_some_and(|release| now >= release && completed_since(state, outer, release)) {
         for id in ["rogue_6_band_23", "rogue_6_band_24"] {
             if !unlocked_band(outer, id) {
                 outer["collect"]["band"][id] = json!({"state":1,"progress":null});
@@ -170,7 +233,7 @@ pub(crate) fn sync(state: &mut PlayerState, pkg: &Package, now: i64) -> Result<(
         outer["collect"]["band"]["rogue_6_band_22"] = json!({"state":1,"progress":null});
     }
     sync_grades(&mut outer, &detail, now);
-    open_clear_bands(&mut outer, &detail, now);
+    open_clear_bands(state, &mut outer, &detail, now);
     if outer["collect"] != before {
         state.set_value(
             &["rlv2", "outer", THEME, "collect"],
@@ -246,16 +309,39 @@ pub(crate) fn settle(
     brief: &Value,
     success: bool,
     now: i64,
-) {
-    if brief["mode"].as_str() != Some("NORMAL") {
-        return;
-    }
+) -> Result<(), RuleError> {
+    let Some(mode @ ("NORMAL" | "MONTH_TEAM")) = brief["mode"].as_str() else {
+        return Ok(());
+    };
     let Some(detail) = pkg.record(RLV2_TABLE, RLV2_DETAILS, THEME) else {
-        return;
+        return Ok(());
     };
     let grade = brief["modeGrade"].as_i64().unwrap_or(0);
     let band = brief["band"].as_str().unwrap_or_default();
     let ending = brief["ending"].as_str().unwrap_or_default();
+    if success {
+        if scrap::row(&detail, "Endings", ending).is_none() {
+            return Err(RuleError::internal("黑流树海结算缺少有效结局"));
+        }
+        let mut clears = ending_clears(state, outer, mode);
+        let row = clears.entry(ending.to_owned()).or_default();
+        row.count = row.count.saturating_add(1);
+        row.grade = row.grade.max(grade);
+        row.last = row.last.max(brief["endTs"].as_i64().unwrap_or(now));
+        crate::ext::ext_set(state, &[CLEARS, &[mode]].concat(), json!(clears))?;
+        let count = ["NORMAL", "MONTH_TEAM"]
+            .into_iter()
+            .filter_map(|mode| {
+                ending_clears(state, outer, mode)
+                    .get(ending)
+                    .map(|row| row.count)
+            })
+            .fold(0_i64, i64::saturating_add);
+        project_ending_archive(outer, &detail, ending, count, now);
+    }
+    if mode != "NORMAL" {
+        return Ok(());
+    }
     if let Some(Value::Object(stages)) = crate::ext::ext_get(state, &["rlv2", "run", "wonStages"]) {
         for (stage, count) in stages {
             let slot = &mut outer["record"]["stageCnt"][stage];
@@ -277,7 +363,6 @@ pub(crate) fn settle(
         *slot = json!(slot.as_i64().unwrap_or(0).saturating_add(1));
         let slot = &mut outer["record"]["bandGrade"][&root][ending];
         *slot = json!(slot.as_i64().unwrap_or(grade).max(grade));
-        outer["collect"]["endBook"][ending] = json!({"state":2,"progress":null});
         unlock_professions(pkg, outer, current);
     }
     if let Some(used) = outer.pointer_mut(&format!("/collect/modeGrade/NORMAL/{grade}/state")) {
@@ -291,14 +376,60 @@ pub(crate) fn settle(
     }
     if let Some(rows) = history.as_array_mut() {
         rows.push(json!({
-            "seed":current["game"]["seed"].as_str().unwrap_or_default(), "bandId":band,
+            "seed":brief["seed"], "bandId":band,
             "mode":"NORMAL", "modeGrade":grade, "ending":ending,
             "failEnding":brief["failEnding"].as_str().unwrap_or_default(),
-            "result":i64::from(success), "endTs":now
+            "result":i64::from(success), "endTs":brief["endTs"]
         }));
         let excess = rows.len().saturating_sub(100);
         rows.drain(..excess);
     }
     sync_grades(outer, &detail, now);
-    open_clear_bands(outer, &detail, now);
+    open_clear_bands(state, outer, &detail, now);
+    Ok(())
+}
+
+fn project_ending_archive(
+    outer: &mut Value,
+    detail: &Record<'_>,
+    ending: &str,
+    count: i64,
+    now: i64,
+) {
+    let books = detail
+        .table("ArchiveComp")
+        .and_then(|row| row.table("Endbook"))
+        .and_then(|row| row.list("Endbook"));
+    let Some(books) = books else { return };
+    let Some(book) = (0..books.len())
+        .filter_map(|i| books.table(i)?.table("Value"))
+        .find(|book| book.str("EndingId") == Some(ending))
+    else {
+        return;
+    };
+    if let Some(cg) = book.str("CgId").filter(|id| !id.is_empty()) {
+        let row = &mut outer["collect"]["pic"][cg];
+        if row.as_i64().unwrap_or(0) < 1 {
+            *row = json!(1);
+        }
+    }
+    let Some(items) = book.list("ClientEndbookItemDatas") else {
+        return;
+    };
+    for item in (0..items.len()).filter_map(|i| items.table(i)) {
+        // 只有明确为重复见证结局的条目能从结算计数推进。
+        if item.i64("SortId") != Some(3) || !opened(detail, item.str("EnrollId"), now) {
+            continue;
+        }
+        if let Some(id) = item.str("EndBookId") {
+            let row = &mut outer["collect"]["endBook"][id];
+            if row["state"].as_i64() != Some(2) {
+                *row = if count >= 3 {
+                    json!({"state":1,"progress":null})
+                } else {
+                    json!({"state":0,"progress":[count]})
+                };
+            }
+        }
+    }
 }
