@@ -97,7 +97,8 @@ if (-not $install.originalSha256 -or
     (Hash (Join-Path $GameDir 'd3dcompiler_47_orig.dll')) -ne $install.originalSha256) {
     throw '客户端原始转发 DLL 与安装记录不符，拒绝启动未确认的客户端。'
 }
-$SeedSave = (Resolve-Path -LiteralPath $SeedSave).Path
+if ($EnableSaveImport -and -not $PSBoundParameters.ContainsKey('SeedSave')) { $SeedSave = $null }
+$seedConfig = if ($SeedSave) { 'seed_save = ' + (Toml-String (Resolve-Path -LiteralPath $SeedSave).Path) }
 if (-not $Package) {
     $packages = @(Get-ChildItem -LiteralPath (Join-Path $repo 'data/pkg') -Directory |
         Where-Object { Test-Path -LiteralPath (Join-Path $_.FullName 'manifest.json') } |
@@ -145,7 +146,7 @@ auth_mode = "single"
 server_uid = "1"
 dev_secret = "1"
 major_version = "446"
-seed_save = $(Toml-String $SeedSave)
+$seedConfig
 package = $(Toml-String $Package)
 log_dir = "state/logs"
 config_path = "state/config.redb"

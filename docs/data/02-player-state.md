@@ -35,6 +35,18 @@
 
 ## 官服存档导入
 
+### 通过账号密码登录导入
+
+先用 `scripts/start-client.ps1 -Mode Private -EnableSaveImport` 启动本机私服和装有本项目桥的 PC 客户端。首次使用须让脚本构建新版桥。用 F8 切换到官服，停在原生登录界面，然后在仓库根目录运行：
+
+```powershell
+pwsh -NoProfile -File scripts/import-official-save.ps1 -Uid 1
+```
+
+看到登录提示后，在游戏的官方登录界面输入账号密码，完成客户端要求的验证并进入大厅。脚本预览本次登录取得的玩家存档，输入 `IMPORT` 后写入所选私服 UID。切回私服并登录即可加载。密码和验证只在官方客户端处理，脚本通过本机管理面提交玩家存档。使用其他 `WorkDir` 启动私服时，通过 `-LaunchPath` 指定对应的 `launch.state.json`。
+
+### 从已有 JSON 导入
+
 准备官服 `/account/syncData` 的完整 JSON 响应或其中的 `user` 对象。服务器启用 `log_dir`，并在 `[manage]` 配置 `readonly = false` 后，打开管理台 `/console`，在「玩家 → 导入官服存档」填写目标私服 UID、选择文件并预览。`single` 模式使用配置的 `server_uid`，`dev` 模式使用登录时的 UID。覆盖前退出该私服账号的客户端，导入后重新登录以拉取新存档。
 
 导入以文件为基准整档创建或覆盖，`status.uid` 写为目标私服 UID。输入中的 `dnExt` 会丢弃，私服按常规加载规则修复必要字段。好友关系、邮件和支付订单在玩家存档之外。官服当前活动内进行中的会话可能依赖官服服务端状态。`seed_save` 仍是给缺少本地基线的玩家使用的启动模板。
