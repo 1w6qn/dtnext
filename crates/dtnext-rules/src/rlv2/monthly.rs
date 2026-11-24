@@ -198,7 +198,13 @@ fn task_progress(state: &mut PlayerState, row: &Record<'_>, won: bool) -> Option
         "PassFloor" => return Some(run_count(state, "passedZones") + i64::from(won)),
         "GainItem" if parameter == "RELIC" => "gainedRelics",
         "GainItem" if parameter == "ACTIVE_TOOL" => "activeTools",
-        "GainCharacter" => "hiredChars",
+        "GainCharacter" => {
+            // hiredChars already includes temporary recruits; tempRecruits is their subset.
+            return Some(
+                run_count(state, "hiredChars")
+                    .saturating_add(run_count(state, "assistRecruits")),
+            );
+        }
         "KillEnemy" => "killEnemy",
         "PassNode" => "visitedNodes",
         "AccelerateCharacter" => "upgradedChars",
