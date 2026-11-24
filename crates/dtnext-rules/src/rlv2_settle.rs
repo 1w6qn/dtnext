@@ -143,6 +143,9 @@ fn game_settle_inner(
         .get(&["rlv2", "outer", &theme])
         .unwrap_or_else(|| Value::Object(Map::new()));
     let mut outer = ensure_outer_sections(outer_before);
+    if theme == "rogue_6" {
+        crate::rlv2::blackstream_progress::settle(state, pkg, &mut outer, &current, &brief, success == 1, now)?;
+    }
     if theme == "rogue_6" && mode == "NORMAL" {
         crate::ext::ext_set_i64(state, &["rlv2", "progress", "rogue_6", "playedNormal"], 1)?;
         let mut legacy = current
@@ -163,7 +166,6 @@ fn game_settle_inner(
             legacy.insert(crate::rlv2::blackstream_progress::FAILURE_SUPPORT);
         }
         outer["record"]["legacy"] = json!(legacy);
-        crate::rlv2::blackstream_progress::settle(state, pkg, &mut outer, &current, &brief, success == 1, now);
         if current.pointer("/map/zones/1002").is_some() {
             crate::ext::ext_set_i64(
                 state,
@@ -277,6 +279,9 @@ fn game_settle_inner(
         buff.insert("score".into(), json!(buff_score_after));
     }
     state.set_value(&["rlv2", "outer", &theme], outer.clone())?;
+    if theme == "rogue_6" && success == 1 {
+        crate::medal_progress::settle_rl06_ending_medals(state, pkg, now)?;
+    }
     if theme == "rogue_5" && success == 1 {
         crate::rlv2::jiyuan::record_ending(state, &brief)?;
     }
@@ -948,8 +953,18 @@ pub fn build_summary(
         .unwrap_or_default();
     let squad_buff = buff.get("squadBuff").cloned().unwrap_or_else(|| json!([]));
 
-    // 结局：成功时读 player.toEnding（createGame 已按主题写入默认结局）。
-    let ending = if success == 1 {
+    // 黑流树海的预告目标可变化；实际结局只取当场终战。
+    let ending = if success == 1 && theme == "rogue_6" {
+        let stage = crate::ext::ext_get(state, &["rlv2", "battle", "stage"]);
+        let actual = stage.as_ref().and_then(Value::as_str)
+            .and_then(|stage| crate::rlv2::blackstream_story::stage_ending(stage, battle_zone.unwrap_or_default(), &current))
+            .ok_or_else(|| RuleError::internal("黑流树海胜利结算没有结局关卡"))?;
+        let detail = pkg.record(RLV2_TABLE, RLV2_DETAILS, &theme).ok_or_else(|| RuleError::internal("黑流树海主题缺失"))?;
+        if crate::rlv2::scrap::row(&detail, "Endings", actual).is_none() {
+            return Err(RuleError::internal("黑流树海结局不在内容包中"));
+        }
+        actual.to_owned()
+    } else if success == 1 {
         player
             .get("toEnding")
             .and_then(Value::as_str)
@@ -971,9 +986,10 @@ pub fn build_summary(
         .filter(|start| *start > 0)
         .unwrap_or(now);
     let cursor_zone = cursor.get("zone").and_then(Value::as_i64).unwrap_or(1);
-    let end_zone_id = battle_zone
-        .map(|zone| format!("zone_{zone}"))
-        .unwrap_or_else(|| format!("zone_{cursor_zone}"));
+    let ended_zone = battle_zone.unwrap_or(cursor_zone);
+    let end_zone_id = (theme == "rogue_6")
+        .then(|| current["map"]["zones"][ended_zone.to_string()]["id"].as_str())
+        .flatten().map(str::to_owned).unwrap_or_else(|| format!("zone_{ended_zone}"));
 
     // endProperty：公共四键 + 主题附加（证据见函数文档）。
     let mut end_property = Map::new();
@@ -1010,6 +1026,11 @@ pub fn build_summary(
     brief.insert("startTs".into(), json!(start_ts));
     brief.insert("endTs".into(), json!(now));
     brief.insert("endZoneId".into(), json!(end_zone_id));
+    if theme == "rogue_6" {
+        let seed = crate::ext::ext_get(state, &["rlv2","run","seed"]).unwrap_or_else(|| json!(""));
+        brief.insert("seed".into(), seed);
+        brief.insert("failEnding".into(), json!(""));
+    }
     brief.insert("endProperty".into(), Value::Object(end_property));
     brief.insert("innerMission".into(), json!(inner_mission));
     brief.insert("innerMissionProcess".into(), inner_mission_process);

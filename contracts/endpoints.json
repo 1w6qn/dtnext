@@ -15570,6 +15570,7 @@
       "auth": true,
       "response_layout": {
         "fields": [
+          { "name": "push_message", "wire": "pushMessage", "kind": "json" },
           {
             "name": "playerDataDelta",
             "kind": "delta"

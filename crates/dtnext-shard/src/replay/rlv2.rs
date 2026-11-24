@@ -251,6 +251,7 @@ pub(super) fn apply(context: &Context<'_>, state: &mut PlayerState, record: &Rec
                 radian_kill_event: payload["radianKillEvent"].as_i64().unwrap_or(0),
                 jiyuan: serde_json::from_value(payload["jiyuan"].clone()).unwrap_or_default(),
                 blackstream_dog_exits: payload["blackstreamDogExits"].as_i64().unwrap_or(0),
+                blackstream_ending_facts: payload["blackstreamEndingFacts"].as_i64().unwrap_or(0),
             };
             if let Err(err) = dtnext_rules::rlv2::battle_finish(state, package, record.ts, &outcome)
             {

@@ -343,6 +343,10 @@ fn is_revisitable(kind: i64) -> bool {
     )
 }
 
+fn deferred_story(node: &Value, grid: &Value) -> bool {
+    node["type"].as_i64() == Some(32_768) && grid["state"].as_i64() == Some(1)
+}
+
 fn portal_stage<'a>(stages: &'a [String], kind: i64, rng: &mut SeededRng) -> Option<&'a str> {
     let pool = stages.iter().map(String::as_str).filter(|id| match kind {
         BATTLE_NORMAL => matches!(*id, "ro6_t_1" | "ro6_t_2" | "ro6_t_3" | "ro6_t_4" | "ro6_t_5"),
@@ -1215,6 +1219,7 @@ fn validate_walk(
             }
             if grid_node.get("state").and_then(Value::as_i64) != Some(2)
                 && !matches!(node_kind(&map_nodes[id], grid_node), Some(GLADE | TUNNEL))
+                && !deferred_story(&map_nodes[id], grid_node)
             {
                 return Err(RuleError::bad_request("网格路线经过尚未解锁的节点"));
             }
@@ -1346,6 +1351,7 @@ fn finish_grid_route(
         let grid_node = &mut current["module"]["gridZone"]["zones"][module_key]["nodes"][id];
         let kind = node_kind(map_node, grid_node).unwrap_or(GLADE);
         if !is_revisitable(kind) && kind != GLADE
+            && !deferred_story(map_node, grid_node)
             && !(ordinary_zone && weather.is_eye(id))
         {
             changed.insert(id.to_string());

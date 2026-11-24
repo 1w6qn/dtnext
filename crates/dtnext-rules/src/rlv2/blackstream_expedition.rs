@@ -1,7 +1,11 @@
 //! 黑流树海「先行一步」：派遣、下一层归队、确认已读。
 use super::*;
 
+use super::blackstream_story::{self as story, BEACON, PACT};
+
 const THEME: &str = "rogue_6";
+const NORMAL: i64 = 0;
+const ENDING: i64 = 6;
 
 pub fn expedition_choice(
     state: &mut PlayerState,
@@ -35,18 +39,19 @@ pub fn expedition_choice(
         .get("_choiceId")
         .and_then(Value::as_str)
         .unwrap_or_default();
-    let ending = matches!(choice_id, "choice_ro6_scout_1" | "choice_ro6_scout_3");
-    if !ending {
-        return Err(RuleError::bad_request("当前没有可派遣的黑流树海节点"));
+    let order = match choice_id {
+        "choice_ro6_scout_1" => NORMAL,
+        "choice_ro6_scout_3" if story::base_routes_unlocked(state, &current) => ENDING,
+        _ => return Err(RuleError::bad_request("当前没有可派遣的黑流树海节点")),
+    };
+    if !leave && choice.is_none_or(str::is_empty) {
+        return Err(RuleError::bad_request("请选择一名本局干员"));
     }
-    if !leave {
-        let inst = choice
-            .filter(|inst| !inst.is_empty())
-            .ok_or_else(|| RuleError::bad_request("请选择一名本局干员"))?;
+    if let Some(inst) = choice.filter(|_| !leave) {
         let troop = &mut current["troop"];
-        if troop["chars"].get(inst).is_none_or(|ch| {
-            ch["type"].as_str() == Some(super::mercenary::STATE)
-        })
+        if troop["chars"]
+            .get(inst)
+            .is_none_or(|ch| ch["type"].as_str() == Some(super::mercenary::STATE))
             || troop
                 .get("expedition")
                 .and_then(Value::as_array)
@@ -55,18 +60,27 @@ pub fn expedition_choice(
             return Err(RuleError::bad_request("该干员无法派遣或已有干员在外探索"));
         }
         troop["expedition"] = json!([inst]);
-        troop["expeditionDetails"][inst] = json!(6);
+        troop["expeditionDetails"][inst] = json!(order);
         state.set_value(&["rlv2", "current", "troop"], troop.clone())?;
         run_counter_add(state, &["expeditions"], 1);
     }
     pending.remove(0);
-    if pending
-        .first()
-        .and_then(|event| event.pointer("/content/scene/id"))
-        .and_then(Value::as_str)
-        == Some("scene_ro6_scout_enter")
+    if let Some(event) = pending
+        .first_mut()
+        .filter(|event| event["content"]["scene"]["id"].as_str() == Some("scene_ro6_scout_enter"))
     {
-        pending.remove(0);
+        if !leave {
+            let detail = pkg
+                .record(RLV2_TABLE, RLV2_DETAILS, THEME)
+                .ok_or_else(|| RuleError::internal("黑流树海主题缺失"))?;
+            let scene = if order == ENDING {
+                "scene_ro6_scout_3"
+            } else {
+                "scene_ro6_scout_2"
+            };
+            event["content"]["scene"] =
+                super::choice::pinned_scene_content(&detail, &current, &current["player"], scene);
+        }
     }
     player["state"] = json!(if pending.is_empty() {
         "WAIT_MOVE"
@@ -87,26 +101,30 @@ pub(super) fn on_new_floor(
     current: &mut Value,
     player: &mut Value,
     now: i64,
-) -> Result<(), RuleError> {
+) -> Result<Vec<Value>, RuleError> {
     let Some(inst) = current
         .pointer("/troop/expedition/0")
         .and_then(Value::as_str)
         .map(str::to_owned)
     else {
-        return Ok(());
+        return Ok(Vec::new());
     };
+    let mut pushes = Vec::new();
     let mut rewards = vec![json!({"id":"rogue_6_population","count":2,"instId":""})];
     let hope = player
         .pointer("/property/population/max")
         .and_then(Value::as_i64)
         .unwrap_or(0);
     player["property"]["population"]["max"] = json!(hope.saturating_add(2));
-    let relic = "rogue_6_relic_final_3";
-    if !super::blackstream::has_relic(current, relic) {
-        gain_exploration_relic(state, current, "rogue_6", relic, now);
-        rewards.push(json!({"id":relic,"count":1,"instId":""}));
+    let ending = current["troop"]["expeditionDetails"][&inst].as_i64() == Some(ENDING);
+    if ending && !super::blackstream::has_relic(current, BEACON) {
+        gain_exploration_relic(state, current, THEME, BEACON, now);
+        rewards.push(json!({"id":BEACON,"count":1,"instId":""}));
+        if !super::blackstream::has_relic(current, PACT) {
+            pushes.extend(story::notify_ending(player, "ro6_ending_3"));
+        }
     }
-    let unlocked = state.get(&["rlv2", "outer", THEME, "buff", "unlocked"]);
+    let unlocked = super::development::run_unlocked(state);
     if buff_unlocked(unlocked.as_ref(), "rogue_6_outbuff_33") {
         if let Some(id) = scrap::random_id(
             pkg,
@@ -118,18 +136,35 @@ pub(super) fn on_new_floor(
             rewards.push(json!({"id":id,"count":1,"instId":""}));
         }
     }
+    let mut upgraded = false;
+    if !ending {
+        let operator = &mut current["troop"]["chars"][&inst];
+        if operator["upgradeLimited"].as_bool() == Some(true) {
+            if let Some(owned) = super::recruit::owned_operator(state, operator)
+                .filter(|owned| owned["evolvePhase"].as_i64() == Some(2))
+            {
+                for key in ["evolvePhase", "level", "exp"] {
+                    operator[key] = owned[key].clone();
+                }
+                operator["upgradeLimited"] = json!(false);
+                operator["upgradePhase"] = json!(1);
+                run_counter_add(state, &["upgradeChar"], 1);
+                upgraded = true;
+            }
+        }
+    }
     let troop = &mut current["troop"];
     troop["expedition"] = json!([]);
     troop["expeditionDetails"] = json!({});
     state.remove_value_with_delta(&["rlv2", "current", "troop", "expeditionDetails", &inst])?;
-    troop["expeditionReturn"] = json!({"charList":[{"instId":inst,"isUpgrade":false,"isCure":false,"isCandle":false}],"rewards":rewards});
+    troop["expeditionReturn"] = json!({"charList":[{"instId":inst,"isUpgrade":upgraded,"isCure":false,"isCandle":false}],"rewards":rewards});
     troop["hasExpeditionReturn"] = json!(true);
     state.set_value(&["rlv2", "current", "troop"], troop.clone())?;
     state.set_value(
         &["rlv2", "current", "inventory"],
         current["inventory"].clone(),
     )?;
-    Ok(())
+    Ok(pushes)
 }
 
 pub fn confirm_expedition_return(state: &mut PlayerState) -> Result<(), RuleError> {

@@ -43,7 +43,12 @@ pub fn finish_event(state: &mut PlayerState, pkg: &Package, now: i64) -> Result<
         .get(&["rlv2", "current", "game", "modeGrade"])
         .and_then(|value| value.as_i64())
         .unwrap_or(0);
-    let map_seed = seed(now, theme.as_str(), &mode_grade.to_string());
+    let map_seed = if theme == "rogue_6" {
+        crate::ext::ext_get(state, &["rlv2", "run", "seed"]).as_ref()
+            .and_then(Value::as_str).and_then(|seed| u64::from_str_radix(seed, 16).ok())
+    } else {
+        None
+    }.unwrap_or_else(|| seed(now, theme.as_str(), &mode_grade.to_string()));
     let (generated, truth) = if theme == "rogue_6" {
         (Value::Null, None)
     } else {
@@ -185,20 +190,20 @@ pub fn read_ending_change(state: &mut PlayerState) -> Result<bool, RuleError> {
     if idle {
         return Err(RuleError::bad_request("当前没有进行中的集成战略对局"));
     }
-    let mut changed = false;
-    if player.get("chgEnding") != Some(&json!(false)) {
-        player["chgEnding"] = json!(false);
-        changed = true;
+    if player["chgEnding"].as_bool() != Some(true) {
+        return Ok(false);
     }
-    let ready = if player["pending"].as_array().is_some_and(|entries| !entries.is_empty()) { "PENDING" } else { "WAIT_MOVE" };
-    if player.get("state").and_then(Value::as_str) != Some(ready) {
+    player["chgEnding"] = json!(false);
+    if matches!(player["state"].as_str(), Some("WAIT_MOVE" | "PENDING")) {
+        let ready = if player["pending"].as_array().is_some_and(|entries| !entries.is_empty()) {
+            "PENDING"
+        } else {
+            "WAIT_MOVE"
+        };
         player["state"] = json!(ready);
-        changed = true;
     }
-    if changed {
-        state.set_value(&["rlv2", "current", "player"], player)?;
-    }
-    Ok(changed)
+    state.set_value(&["rlv2", "current", "player"], player)?;
+    Ok(true)
 }
 
 /// `/rlv2/confirmZoneReward`：消费区域奖励展示通知。
@@ -783,15 +788,8 @@ pub(super) fn move_to_event(
             ],
         );
         let fate_scene = if theme == "rogue_6" {
-            super::blackstream::fifth_floor_scene(state, zone, &node_index).or_else(|| {
-                if node_type == 32 && (1001..=1003).contains(&zone)
-                    && !super::blackstream::has_relic(&current, super::blackstream_effects::SANDBOX_ALPHA)
-                {
-                    let mut rng = SeededRng::new(seed(now, &theme, &format!("informant|{zone}|{node_index}|{event_index}")));
-                    if rng_below(&mut rng, 10) < 4 { return Some("scene_ro6_bomb1_enter"); }
-                }
-                None
-            })
+            super::blackstream::fifth_floor_scene(state, zone, &node_index)
+                .or_else(|| super::blackstream_story::stage_scene(state, &current, &target, node_type))
         } else if theme == "rogue_5" {
             super::jiyuan::scene(state, &current, zone, &node_index, node_type)
         } else { None };
@@ -826,6 +824,8 @@ pub(super) fn move_to_event(
         };
         if theme == "rogue_6" {
             super::blackstream_difficulty::project_exit_choices(pkg, &current, &mut scene);
+            current["player"]["cursor"] = json!({"zone":zone,"position":to});
+            super::blackstream_story::filter_options(state, &detail, &current, &mut scene, now);
         }
         if theme == "rogue_5" {
             super::jiyuan::filter_scene(state, &current, &mut scene);

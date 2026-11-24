@@ -22,7 +22,7 @@ mod blackstream_effects;
 mod blackstream_expedition;
 pub use blackstream_expedition::{expedition_choice, confirm_expedition_return};
 pub(crate) mod blackstream_progress;
-mod blackstream_story;
+pub(crate) mod blackstream_story;
 mod choice;
 pub(crate) mod common;
 pub(crate) mod development;
@@ -36,7 +36,7 @@ pub use monthly::refresh_month_mission;
 mod portal;
 mod recruit;
 mod run;
-mod scrap;
+pub(crate) mod scrap;
 mod shop;
 mod trader;
 pub(crate) mod training;
@@ -205,7 +205,9 @@ fn scene_choice_available(
     if let Some(available) = jiyuan::choice_condition(current, player, &choice.id) {
         return available;
     }
-    if blackstream_story::handles(&choice.id) {
+    if blackstream_story::handles(&choice.id)
+        || matches!(choice.id.as_str(), "choice_ro6_scout_1" | "choice_ro6_scout_3" | "choice_ro6_final1_8" | "choice_ro6_final1_10")
+    {
         return blackstream_story::allowed(current, &choice.id);
     }
     if choice.id == "choice_ro6_normal3_2" {
@@ -422,7 +424,8 @@ fn item_pool(detail: &Record<'_>, theme: &str, kind: &str) -> Vec<String> {
         let matched = match kind {
             "relic" => {
                 ty == 9 && rarity >= 2 && key.starts_with(&prefix) && !key.contains("_boss_")
-                    && !(theme == "rogue_5" && key.starts_with("rogue_5_relic_final_"))
+                    && !(matches!(theme, "rogue_5" | "rogue_6")
+                        && key.strip_prefix(&prefix).is_some_and(|id| id.starts_with("relic_final_")))
             }
             "totem" => ty == 25 && key.starts_with(&prefix),
             "ticket" => ty == 7 && key.starts_with(&prefix),
@@ -539,6 +542,8 @@ fn scene_pool(detail: &Record<'_>, theme: &str, node_type: i64) -> Vec<String> {
         .iter()
         .filter(|scene| {
             !special.iter().any(|needle| scene.contains(needle))
+                && !(theme == "rogue_6" && ["_bomb1_", "_chimera2_", "_revive_", "_end1_", "_end2_", "_end3_", "_end4_", "_end5_"]
+                    .iter().any(|key| scene.contains(key)))
                 && !(theme == "rogue_5" && [
                     "_heaven3_", "_bosslokk_", "_camp1_", "_camp2_", "_end1_", "_end2_", "_end3_",
                 ].iter().any(|key| scene.contains(key)))

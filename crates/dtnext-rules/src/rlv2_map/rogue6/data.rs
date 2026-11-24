@@ -985,6 +985,180 @@ pub(super) static FLOOR_6: &[Rogue6Construction] = &[
     },
 ];
 
+// 路标档案馆「黑流树海地图规划」6.2；两块悬空区保留原始连线。
+#[rustfmt::skip]
+pub(super) static BLINDNESS: Rogue6Construction = Rogue6Construction {
+    id: "floor-6-02",
+    source_id: "maintainer-blindness-20261022",
+    grid_shape: (5, 4),
+    start: 203,
+    terminals: &[201],
+    terminal_type: BATTLE_BOSS,
+    fixed: &[
+        (0, INCIDENT), (1, BATTLE_ELITE), (3, BATTLE_NORMAL), (100, WISH),
+        (300, BATTLE_SHOP), (400, BATTLE_ELITE), (403, BATTLE_NORMAL),
+    ],
+    slots: &[0, 1, 3, 100, 102, 103, 201, 202, 203, 300, 302, 303, 400, 401, 403],
+    edges: &[
+        (0, 1), (0, 100), (3, 103), (102, 103), (102, 202), (103, 203),
+        (201, 202), (202, 203), (202, 302), (203, 303), (300, 400), (302, 303),
+        (303, 403), (400, 401),
+    ],
+    action: Some(5),
+    portal_families: &[],
+};
+
+pub(super) const BLINDNESS_DISTANCES: &[(i64, usize, usize)] = &[
+    (BATTLE_NORMAL, 1, OPEN),
+    (REST, 1, OPEN),
+    (INCIDENT, 1, OPEN),
+];
+
+// 路标档案馆「黑流树海地图规划」S3.1–S5.5；节点 ID 为岛内局部坐标。
+#[rustfmt::skip]
+pub(super) const SUNSET: [&[SunsetConstruction]; 3] = [
+    &[
+        // S3.1
+        SunsetConstruction {
+            story: 201,
+            slots: &[0, 1, 100, 101, 102, 200, 201],
+            edges: &[
+                (0, 1), (0, 100), (1, 101), (100, 200), (101, 102), (101, 201),
+                (200, 201),
+            ],
+        },
+        // S3.2
+        SunsetConstruction {
+            story: 101,
+            slots: &[0, 1, 2, 100, 101, 102, 200, 201],
+            edges: &[
+                (0, 1), (0, 100), (1, 2), (2, 102), (100, 200), (101, 201),
+                (200, 201),
+            ],
+        },
+        // S3.3
+        SunsetConstruction {
+            story: 201,
+            slots: &[0, 1, 100, 101, 102, 201],
+            edges: &[
+                (0, 100), (1, 101), (100, 101), (101, 102), (101, 201),
+            ],
+        },
+    ],
+    &[
+        // S4.1
+        SunsetConstruction {
+            story: 101,
+            slots: &[0, 1, 2, 100, 101, 102, 201, 202],
+            edges: &[
+                (0, 1), (0, 100), (1, 2), (2, 102), (100, 101), (101, 102),
+                (101, 201), (102, 202), (201, 202),
+            ],
+        },
+        // S4.2
+        SunsetConstruction {
+            story: 201,
+            slots: &[0, 1, 2, 100, 101, 102, 200, 201, 202],
+            edges: &[
+                (0, 1), (0, 100), (2, 102), (100, 101), (100, 200), (101, 102),
+                (102, 202), (200, 201), (201, 202),
+            ],
+        },
+        // S4.3
+        SunsetConstruction {
+            story: 202,
+            slots: &[0, 1, 2, 100, 101, 102, 200, 201, 202],
+            edges: &[
+                (0, 1), (0, 100), (1, 2), (1, 101), (100, 200), (101, 102),
+                (101, 201), (102, 202), (201, 202),
+            ],
+        },
+        // S4.4
+        SunsetConstruction {
+            story: 201,
+            slots: &[0, 1, 100, 101, 102, 200, 201, 202],
+            edges: &[
+                (0, 1), (0, 100), (1, 101), (100, 200), (101, 102), (101, 201),
+                (102, 202), (200, 201), (201, 202),
+            ],
+        },
+    ],
+    &[
+        // S5.1
+        SunsetConstruction {
+            story: 200,
+            slots: &[0, 1, 2, 100, 101, 102, 200, 201, 202],
+            edges: &[
+                (0, 1), (0, 100), (1, 2), (1, 101), (100, 200), (101, 102),
+                (101, 201), (102, 202), (201, 202),
+            ],
+        },
+        // S5.2
+        SunsetConstruction {
+            story: 200,
+            slots: &[0, 1, 2, 100, 101, 102, 200, 201, 202],
+            edges: &[
+                (0, 100), (1, 2), (1, 101), (2, 102), (100, 101), (100, 200),
+                (101, 102), (101, 201), (200, 201), (201, 202),
+            ],
+        },
+        // S5.3
+        SunsetConstruction {
+            story: 101,
+            slots: &[0, 1, 2, 100, 101, 102, 200, 201, 202],
+            edges: &[
+                (0, 1), (0, 100), (1, 101), (2, 102), (100, 101), (100, 200),
+                (101, 102), (101, 201), (102, 202), (200, 201), (201, 202),
+            ],
+        },
+        // S5.4
+        SunsetConstruction {
+            story: 101,
+            slots: &[0, 1, 2, 100, 101, 102, 200, 201, 202],
+            edges: &[
+                (0, 1), (0, 100), (1, 101), (2, 102), (100, 101), (100, 200),
+                (101, 102), (102, 202), (200, 201), (201, 202),
+            ],
+        },
+        // S5.5
+        SunsetConstruction {
+            story: 201,
+            slots: &[0, 1, 2, 100, 101, 102, 200, 201, 202],
+            edges: &[
+                (0, 1), (0, 100), (1, 2), (1, 101), (2, 102), (100, 101),
+                (101, 102), (101, 201), (102, 202), (200, 201),
+            ],
+        },
+    ],
+];
+
+// 路标档案馆观察的固定配额；除命运所指固定在模板槽位，其余随机放置，空格补林间空地。
+pub(super) const SUNSET_TYPES: [&[i64]; 3] = [
+    &[BATTLE_NORMAL, BATTLE_ELITE, INCIDENT, REST, WISH],
+    &[
+        BATTLE_NORMAL,
+        BATTLE_NORMAL,
+        BATTLE_ELITE,
+        INCIDENT,
+        REST,
+        WISH,
+    ],
+    &[
+        BATTLE_NORMAL,
+        BATTLE_ELITE,
+        BATTLE_ELITE,
+        INCIDENT,
+        WISH,
+        SACRIFICE,
+        BATTLE_SHOP,
+        DUEL,
+    ],
+];
+
+// PRTS「区域 → 盲目者所见」：优先取下一层的余径版本。2.7.91 无 n/e_6_*_dlc1，
+// 因此 V 层取实际存在的最高层 DLC1 池，不回退成常规终层关卡。
+pub(super) const SUNSET_STAGE_TIERS: [usize; 3] = [4, 5, 5];
+
 #[rustfmt::skip]
 pub(super) static PORTALS: &[Rogue6Construction] = &[
     Rogue6Construction {

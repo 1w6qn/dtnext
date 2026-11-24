@@ -438,18 +438,18 @@ pub fn finish_battle_reward(
     state: &mut PlayerState,
     pkg: &Package,
     now: i64,
-) -> Result<(), RuleError> {
+) -> Result<Vec<Value>, RuleError> {
     let mut candidate = state.fork();
-    finish_battle_reward_inner(&mut candidate, pkg, now)?;
+    let pushes = finish_battle_reward_inner(&mut candidate, pkg, now)?;
     *state = candidate;
-    Ok(())
+    Ok(pushes)
 }
 
 fn finish_battle_reward_inner(
     state: &mut PlayerState,
     pkg: &Package,
     now: i64,
-) -> Result<(), RuleError> {
+) -> Result<Vec<Value>, RuleError> {
     let Some(mut current) = state.get(&["rlv2", "current"]) else {
         return Err(RuleError::bad_request("当前没有进行中的集成战略对局"));
     };
@@ -499,6 +499,7 @@ fn finish_battle_reward_inner(
 
     let module_before = current.get("module").cloned();
     let mut map_changed = false;
+    let mut pushes = Vec::new();
     let still_pending = player
         .get("pending")
         .and_then(Value::as_array)
@@ -516,6 +517,7 @@ fn finish_battle_reward_inner(
             &event_index,
         )?;
         map_changed = advance.map_changed;
+        pushes = advance.pushes;
         if advance.map_changed {
             let mut pending = player
                 .get("pending")
@@ -551,7 +553,7 @@ fn finish_battle_reward_inner(
             state.set_value(&["rlv2", "current", "map"], refreshed["map"].clone())?;
         }
     }
-    Ok(())
+    Ok(pushes)
 }
 
 // ---------------------------------------------------------------------------

@@ -838,6 +838,7 @@ pub(super) struct LeaveAdvance {
     pub(super) map_changed: bool,
     pub(super) next_state: &'static str,
     pub(super) events: Vec<Value>,
+    pub(super) pushes: Vec<Value>,
 }
 
 pub(super) fn advance_after_node_leave(
@@ -855,6 +856,7 @@ pub(super) fn advance_after_node_leave(
         map_changed: false,
         next_state: "WAIT_MOVE",
         events: Vec::new(),
+        pushes: Vec::new(),
     };
     let Some((zone_key, node)) = cursor_node(current) else {
         return Ok(unchanged);
@@ -921,6 +923,7 @@ pub(super) fn advance_after_node_leave(
             map_changed: false,
             next_state: "WAIT_MOVE",
             events: Vec::new(),
+            pushes: Vec::new(),
         });
     }
     let is_portal_zone = current
@@ -947,6 +950,7 @@ pub(super) fn advance_after_node_leave(
             map_changed: false,
             next_state: "WAIT_MOVE",
             events: Vec::new(),
+            pushes: Vec::new(),
         });
     }
     let recalled = theme == "rogue_6" && (1000..1004).contains(&zone)
@@ -979,9 +983,11 @@ pub(super) fn advance_after_node_leave(
         };
         super::blackstream_difficulty::apply_floor_toll(pkg, current, player);
         scrap::on_new_floor(state, pkg, current, now)?;
-        if !recalled {
-            super::blackstream_expedition::on_new_floor(state, pkg, current, player, now)?;
-        }
+        let pushes = if recalled {
+            Vec::new()
+        } else {
+            super::blackstream_expedition::on_new_floor(state, pkg, current, player, now)?
+        };
         player["cursor"] = super::blackstream::enter_floor(state, pkg, current, next_zone, now, map_seed, extra, recalled, chased)?;
         let entered = player["cursor"]["zone"].as_i64().unwrap_or(0);
         if super::blackstream_bands::on_enter_floor(state, pkg, current, player, entered, recalled, now)? {
@@ -992,7 +998,7 @@ pub(super) fn advance_after_node_leave(
         }
         run_counter_add(state, &["passedZones"], 1);
         player["state"] = json!("WAIT_MOVE");
-        return Ok(LeaveAdvance {map_changed:true,..unchanged});
+        return Ok(LeaveAdvance {map_changed:true,pushes,..unchanged});
     }
     let (mut generated, truth) = generate_run_zone(state, pkg, theme, next_zone, map_seed)?;
     if theme == "rogue_5" {
@@ -1074,6 +1080,7 @@ pub(super) fn advance_after_node_leave(
         map_changed: true,
         next_state,
         events,
+        pushes: Vec::new(),
     })
 }
 
@@ -1152,7 +1159,7 @@ fn select_choice_inner(
     }) {
         return Err(RuleError::bad_request("请先处理当前招募券"));
     }
-    if theme == "rogue_5" && pending[..pos].iter().any(|event| event["type"].as_str() == Some("EXPEDITION")) {
+    if matches!(theme.as_str(), "rogue_5" | "rogue_6") && pending[..pos].iter().any(|event| event["type"].as_str() == Some("EXPEDITION")) {
         return Err(RuleError::bad_request("请先处理先行一步"));
     }
     let event = pending[pos].clone();
@@ -1195,6 +1202,7 @@ fn select_choice_inner(
     };
     if (theme == "rogue_5" && (!super::training_effects::choice_available(state, choice)
         || !super::jiyuan::show_choice(state, &current, choice)))
+        || (theme == "rogue_6" && !super::blackstream_story::show_choice(state, &detail, &current, choice, now))
         || !super::scene_choice_available_id(&current, &player, &detail, choice)
     {
         return Err(RuleError::bad_request("该场景选项的持有条件未满足"));
@@ -1207,7 +1215,12 @@ fn select_choice_inner(
         )?;
         let mut pending = pending;
         pending.remove(pos);
-        pending.append(&mut change.events);
+        for event in &mut change.events {
+            if let Some(scene) = event.pointer_mut("/content/scene") {
+                super::blackstream_story::filter_options(state, &detail, &current, scene, now);
+            }
+        }
+        pending.splice(pos..pos, change.events);
         player["state"] = json!(if pending.is_empty() { "WAIT_MOVE" } else { "PENDING" });
         player["pending"] = json!(pending);
         let after = super::blackstream::after_action(state, pkg, now, &mut current, &mut player)?;
@@ -1651,6 +1664,7 @@ fn select_choice_inner(
             map_changed = advance.map_changed;
             next_state = advance.next_state;
             events = advance.events;
+            push_messages.extend(advance.pushes);
         }
         CHOICE_EXPEDITION_ALL | CHOICE_EXPEDITION_RETURN_ALL
             if theme == "rogue_5" && matches!(choice, "choice_ro5_end2_1" | "choice_ro5_end3_1") =>
@@ -1669,7 +1683,7 @@ fn select_choice_inner(
                 "content": {
                     "expedition": {
                         "type": match choice {
-                            "choice_ro6_scout_1" | "choice_ro6_scout_3" => "ENDING_RELIC",
+                            "choice_ro6_scout_3" => "ENDING_RELIC",
                             "choice_ro5_scout_4" | "choice_ro5_scout_5" => "GUIDED",
                             "choice_ro5_scout_3" => "CANDLE",
                             _ => "NORMAL",
@@ -1854,6 +1868,7 @@ fn select_choice_inner(
             )?;
             map_changed = advance.map_changed;
             events = advance.events;
+            push_messages.extend(advance.pushes);
             next_state = advance.next_state;
         }
     }
@@ -1887,6 +1902,7 @@ fn select_choice_inner(
         for event in &mut events {
             if let Some(scene) = event.pointer_mut("/content/scene") {
                 super::blackstream_difficulty::project_exit_choices(pkg, &current, scene);
+                super::blackstream_story::filter_options(state, &detail, &current, scene, now);
             }
         }
     }
