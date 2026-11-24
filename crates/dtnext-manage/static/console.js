@@ -2,12 +2,19 @@
 // 鉴权流程：token → POST session/ticket（一次性票据）→ POST session/login（Cookie + 内存 CSRF）。
 "use strict";
 (function () {
-  var state = { csrf: "", uid: null, partitions: [], timer: 0 };
+  var csrfKey = "dtnext-admin-csrf";
+  var state = { csrf: sessionStorage.getItem(csrfKey) || "", uid: null, partitions: [], timer: 0 };
   var capture = { paused: false, timer: 0, seq: null };
   var toastTimer = 0;
 
   function $(id) { return document.getElementById(id); }
   function setText(id, text) { var el = $(id); if (el) el.textContent = text; }
+
+  function setCsrf(token) {
+    state.csrf = token;
+    if (token) sessionStorage.setItem(csrfKey, token);
+    else sessionStorage.removeItem(csrfKey);
+  }
 
   function showLogin() {
     $("loginPanel").hidden = false;
@@ -42,7 +49,7 @@
     var payload = null;
     try { payload = await resp.json(); } catch (_) { payload = null; }
     if (resp.status === 401) {
-      state.csrf = "";
+      setCsrf("");
       var authError = new Error("未登录或凭据已失效");
       authError.auth = true;
       throw authError;
@@ -68,14 +75,16 @@
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({ ticket: ticket.ticket }),
     });
-    state.csrf = session.csrf;
+    setCsrf(session.csrf);
   }
 
   async function logout() {
     try { await request("/session/logout", { method: "POST" }); } catch (_) { /* 会话可能已过期 */ }
-    state.csrf = "";
+    setCsrf("");
     state.uid = null;
     state.partitions = [];
+    $("saveImportForm").reset();
+    $("saveImportStatus").hidden = true;
     stopTimer();
     stopCaptureTimer();
     showLogin();
@@ -107,6 +116,8 @@
     store.className = o.storeDegraded ? "warn" : "ok";
     setText("uptime", formatUptime(o.uptimeSec));
     setText("readonlyText", o.readonly ? "只读" : "可写");
+    $("saveImportForm").hidden = o.readonly;
+    $("saveImportReadonly").hidden = !o.readonly;
     setText("shardCount", String(o.shardCount));
     setText("healthText", o.storeDegraded ? "存储降级" : "正常");
     $("healthDot").className = o.storeDegraded ? "dot err" : "dot ok";
@@ -209,6 +220,7 @@
     try {
       var meta = await request("/players/" + encodeURIComponent(uid));
       state.uid = meta.uid;
+      $("saveImportUid").value = meta.uid;
       state.partitions = meta.partitions || [];
       $("detailPanel").hidden = false;
       setText("detailUid", meta.uid);
@@ -219,6 +231,44 @@
       renderPartitions();
       markActiveRow(uid);
     } catch (error) { handle(error); }
+  }
+
+  async function importSave() {
+    var uid = $("saveImportUid").value.trim();
+    var file = $("saveImportFile").files[0];
+    var btn = $("saveImportBtn");
+    var status = $("saveImportStatus");
+    if (!uid || !file || btn.disabled) return;
+    status.hidden = false;
+    if (!state.csrf) {
+      status.textContent = "请重新登录管理台后导入。";
+      return;
+    }
+    btn.disabled = true;
+    status.textContent = "正在读取预览…";
+    try {
+      var path = "/players/" + encodeURIComponent(uid) + "/import-save?mode=";
+      var options = { method: "POST", headers: { "Content-Type": "application/json" }, body: file };
+      var preview = await request(path + "preview", options);
+      var mode = preview.existed ? "replace" : "create";
+      var action = preview.existed ? "覆盖已有存档" : "创建存档";
+      var source = [preview.nickname, preview.sourceUid && ("官服 UID " + preview.sourceUid),
+        preview.level != null && ("Lv." + preview.level)].filter(Boolean).join(" · ");
+      if (!window.confirm(action + "\n目标私服 UID " + preview.uid + "\n来源 " + (source || file.name))) {
+        status.textContent = "已取消导入。";
+        return;
+      }
+      status.textContent = "正在导入…";
+      await request(path + mode, options);
+      $("saveImportFile").value = "";
+      status.textContent = "已导入到私服 UID " + uid + "。请重新登录游戏以加载存档。";
+      if (state.uid === uid) await openPlayer(uid);
+    } catch (error) {
+      if (error.auth) handle(error);
+      else status.textContent = error.message || "导入失败";
+    } finally {
+      btn.disabled = false;
+    }
   }
 
   async function loadPartition(key, btn) {
@@ -418,6 +468,10 @@
   $("searchForm").addEventListener("submit", function (event) {
     event.preventDefault();
     search();
+  });
+  $("saveImportForm").addEventListener("submit", function (event) {
+    event.preventDefault();
+    importSave();
   });
   $("playerRows").addEventListener("click", function (event) {
     var row = event.target.closest("tr[data-uid]");

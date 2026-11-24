@@ -18,14 +18,13 @@ impl ShardHandle {
 }
 
 // ---------------------------------------------------------------------------
-// 管理面只读控制通道（docs/gui-design.md 约束 3：读 = 分片控制通道）
+// 管理面控制通道（见 docs/gui-design.md）
 //
 // 每条分片除玩家请求通道外，另有一条小深度的有界控制队列。管理线程不持有玩家
 // 状态指针，只把 ControlRequest 投进来，由分片线程在玩家请求的空隙里执行。
-// 控制命令全部只读；失败只影响该条回包，不会改变分片状态或中断分片循环。
 // ---------------------------------------------------------------------------
 
-/// 管理面读命令入口。
+/// 管理面命令入口。
 pub enum ControlRequest {
     /// 分片概要：玩家数、容量、持久化状态与 WAL 字节数。
     Stats {
@@ -46,6 +45,12 @@ pub enum ControlRequest {
         uid: String,
         key: String,
         reply: tokio::sync::oneshot::Sender<ControlResult>,
+    },
+    ImportSave {
+        uid: String,
+        body: Bytes,
+        mode: SaveImportMode,
+        reply: oneshot::Sender<std::result::Result<SaveImport, SaveImportError>>,
     },
     /// 健康探针：确认分片线程仍在转。
     Ping {
@@ -126,6 +131,11 @@ impl ControlHandle {
             .send(req)
             .map_err(|_| format!("shard {} control channel is gone", self.id))
     }
+
+    /// 大请求在队列满时立即失败，避免堵住管理线程。
+    pub fn try_send(&self, req: ControlRequest) -> std::result::Result<(), String> {
+        self.tx.try_send(req).map_err(|err| err.to_string())
+    }
 }
 
 /// 管理面控制通道集合；封装 UID 到控制句柄的分片路由。
@@ -169,7 +179,7 @@ impl ShardRouter {
         let mut joins = Vec::with_capacity(shards);
         for id in 0..shards {
             let (tx, rx) = sync_channel(1024);
-            // 管理面读通道：与玩家请求通道相互独立的小深度有界队列（深度 32）。
+            // 管理面控制通道：与玩家请求通道相互独立的小深度有界队列（深度 32）。
             // 控制命令积压时只阻塞管理面，不给玩家热路径增加等待。
             let (ctx_tx, ctx_rx) = sync_channel::<ControlRequest>(32);
             let seed = seed.clone();

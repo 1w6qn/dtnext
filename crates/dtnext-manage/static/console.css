@@ -46,6 +46,10 @@ tbody tr[data-uid]:hover { background: #22262e; }
 tbody tr.active { background: #223047; }
 .search { display: flex; gap: 8px; }
 .search input { width: 240px; }
+.save-import { margin-bottom: 12px; }
+.save-import summary { cursor: pointer; color: var(--accent); }
+.save-import form { margin-top: 10px; }
+.save-import form[hidden] { display: none; }
 .split { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1.2fr); gap: 16px; align-items: start; }
 .detail { border: 1px solid var(--line); border-radius: 8px; padding: 12px; background: #181b21; min-height: 220px; }
 dl { display: grid; grid-template-columns: 60px 1fr; gap: 6px 10px; margin: 0; }

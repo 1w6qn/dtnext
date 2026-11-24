@@ -3,6 +3,7 @@
 param(
     [ValidateRange(1024, 65535)][int]$Port = 8443,
     [ValidateRange(1024, 65535)][int]$ManagePort = 8444,
+    [switch]$EnableSaveImport,
     [string]$GameDir,
     [string]$SeedSave = 'D:/develop/DoctorateTs/data/user/databases/1.json',
     [string]$Package,
@@ -162,7 +163,7 @@ gacha_detail_path = $(Toml-String (Join-Path $repo 'data/gacha/gacha_detail_tabl
 filter = "info"
 [manage]
 listen = "127.0.0.1:$ManagePort"
-readonly = true
+readonly = $((-not $EnableSaveImport).ToString().ToLowerInvariant())
 token_file = "state/admin-token"
 control_db = "state/control.redb"
 health_public = true

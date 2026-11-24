@@ -1,6 +1,6 @@
 //! 管理面后端：把 dtnext_manage::Backend 桥接到分片控制通道。
 //!
-//! 管理线程不直接持有玩家状态；所有读都经 ControlRequest 发到目标分片，
+//! 管理线程不直接持有玩家状态；玩家读写都经 ControlRequest 发到目标分片，
 //! 由分片线程在玩家请求之间处理（公平性见 dtnext-shard 的 drain_control）。
 
 use std::sync::Arc;
@@ -8,7 +8,8 @@ use std::time::Duration;
 
 use dtnext_manage::{
     Backend, BackendError, CaptureEntry, CaptureIngest, CaptureIngestItem, CaptureQuery,
-    CaptureStats, PlayerListEntry, PlayerMeta, ShardStat,
+    CaptureStats, PlayerListEntry, PlayerMeta, SaveImport, SaveImportError, SaveImportMode,
+    ShardStat,
 };
 use dtnext_net::capture::{Capture, CaptureRecord, IngestItem};
 use dtnext_shard::{
@@ -198,6 +199,47 @@ impl Backend for RouterBackend {
     async fn read_partition(&self, uid: &str, key: &str) -> Result<Option<Vec<u8>>, BackendError> {
         let handle = self.controls.handle_for(uid);
         read_partition(handle, uid, key).await
+    }
+
+    async fn import_save(
+        &self,
+        uid: &str,
+        body: bytes::Bytes,
+        mode: SaveImportMode,
+    ) -> Result<SaveImport, SaveImportError> {
+        use dtnext_shard::{SaveImportError as ShardError, SaveImportMode as ShardMode};
+        let mode = match mode {
+            SaveImportMode::Preview => ShardMode::Preview,
+            SaveImportMode::Create => ShardMode::Create,
+            SaveImportMode::Replace => ShardMode::Replace,
+        };
+        let (reply, result) = tokio::sync::oneshot::channel();
+        self.controls
+            .handle_for(uid)
+            .try_send(ControlRequest::ImportSave {
+                uid: uid.to_owned(),
+                body,
+                mode,
+                reply,
+            })
+            .map_err(|err| SaveImportError::Unavailable(BackendError(err)))?;
+        // 提交成功与否由分片确认。读路径的短超时会让客户误以为可重试覆盖。
+        match result.await {
+            Ok(Ok(import)) => Ok(SaveImport {
+                source_uid: import.source_uid,
+                nickname: import.nickname,
+                level: import.level,
+                existed: import.existed,
+            }),
+            Ok(Err(ShardError::Invalid(message))) => Err(SaveImportError::Invalid(message)),
+            Ok(Err(ShardError::Conflict(message))) => Err(SaveImportError::Conflict(message)),
+            Ok(Err(ShardError::Storage(err))) => Err(SaveImportError::Unavailable(BackendError(
+                format!("{err:#}"),
+            ))),
+            Err(_) => Err(SaveImportError::Unavailable(BackendError(
+                "shard control channel closed".into(),
+            ))),
+        }
     }
 
     async fn capture_list(&self, query: CaptureQuery) -> (Vec<CaptureEntry>, CaptureStats) {

@@ -19,6 +19,7 @@ mod rlv2;
 mod router;
 mod rune;
 mod runtime;
+mod save_import;
 mod shop_wal;
 mod storage;
 mod tower;
@@ -29,6 +30,7 @@ pub use router::{
     ControlError, ControlHandle, ControlPlayer, ControlPlayerMeta, ControlReply, ControlRequest,
     ControlResult, ControlRouter, ControlStats, ShardHandle, ShardRouter,
 };
+pub use save_import::{SaveImport, SaveImportError, SaveImportMode};
 use storage::ShardStore;
 
 use std::collections::hash_map::DefaultHasher;
@@ -6775,7 +6777,7 @@ impl ShardWorker {
         ))
     }
 
-    /// 执行一条管理面控制命令（只读；失败只回错误，不改变分片状态）。
+    /// 在所属分片执行一条管理面控制命令。
     fn handle_control(&mut self, req: ControlRequest) {
         match req {
             ControlRequest::Ping { reply } => {
@@ -6792,6 +6794,11 @@ impl ShardWorker {
             }
             ControlRequest::ReadPartition { uid, key, reply } => {
                 let _ = reply.send(self.control_read_partition(&uid, &key));
+            }
+            ControlRequest::ImportSave { uid, body, mode, reply } => {
+                if !reply.is_closed() {
+                    let _ = reply.send(self.control_import_save(&uid, &body, mode));
+                }
             }
         }
     }
@@ -6864,7 +6871,7 @@ impl ShardWorker {
         let seq = self.access_seq;
         if !self.players.contains_key(uid) {
             if self.players.len() >= self.max_players {
-                self.evict_lru();
+                self.evict_lru()?;
             }
             let mut state = match self.store.as_mut() {
                 Some(store) => store

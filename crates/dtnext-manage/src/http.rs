@@ -5,7 +5,7 @@
 //! - 失败 \`{"ok":false,"requestId":...,"error":{"code":"ADMIN_*","msg":"中文简述"}}\`
 //! - Bearer token = operator（全部端点）；浏览器走 ticket → 会话 Cookie，写端点另需 CSRF。
 //!
-//! 本模块不直接触碰分片状态：所有读都经 \`Backend\`（由 dtnext-bin 注入的控制通道）。
+//! 本模块通过 \`Backend\` 访问分片状态（由 dtnext-bin 注入控制通道）。
 
 use std::collections::HashMap;
 use std::convert::Infallible;
@@ -24,7 +24,10 @@ use serde_json::{json, Value};
 use tokio::net::TcpListener;
 
 use crate::auth;
-use crate::backend::{Backend, BackendError, CaptureEntry, CaptureIngest, CaptureQuery, ShardStat};
+use crate::backend::{
+    Backend, BackendError, CaptureEntry, CaptureIngest, CaptureQuery, SaveImportError,
+    SaveImportMode, ShardStat,
+};
 use crate::session::{rand_hex, Role, Session};
 use crate::ManageContext;
 
@@ -34,6 +37,7 @@ const TICKET_TTL: Duration = Duration::from_secs(60);
 const BACKEND_TIMEOUT: Duration = Duration::from_secs(2);
 /// 分区内容直接返回的上限，超过走 413。
 const PARTITION_LIMIT: usize = 256 * 1024;
+const SAVE_IMPORT_LIMIT: usize = 8 * 1024 * 1024;
 /// 非 JSON 分区的文本预览长度（字符）。
 const PREVIEW_CHARS: usize = 2_000;
 const DEFAULT_PLAYER_LIMIT: usize = 50;
@@ -164,6 +168,26 @@ async fn route<B: Backend>(
         .collect();
     let is_read = method == Method::GET || method == Method::HEAD;
 
+    if let [players, uid, action] = segs.as_slice() {
+        if players == "players" && action == "import-save" {
+            only_post(&method)?;
+            require_write(state, &headers)?;
+            let mode = match query_param(&query, "mode").as_deref() {
+                Some("preview") => SaveImportMode::Preview,
+                Some("create") => SaveImportMode::Create,
+                Some("replace") => SaveImportMode::Replace,
+                _ => {
+                    return Err(ApiError::invalid_param(
+                        "mode 必须为 preview、create 或 replace",
+                    ))
+                }
+            };
+            check_declared_len(&headers, SAVE_IMPORT_LIMIT)?;
+            let body = read_body(incoming, SAVE_IMPORT_LIMIT).await?;
+            return import_save(state, uid, body, mode, rid).await;
+        }
+    }
+
     // 只有可能带体的方法才读取，且先看 content-length 再限量读取。
     let body = if is_read {
         Bytes::new()
@@ -257,6 +281,41 @@ async fn route<B: Backend>(
 // ---------------------------------------------------------------------------
 // 端点
 // ---------------------------------------------------------------------------
+
+async fn import_save<B: Backend>(
+    state: &State<B>,
+    uid: &str,
+    body: Bytes,
+    mode: SaveImportMode,
+    rid: &str,
+) -> Result<Response<Full<Bytes>>, ApiError> {
+    let imported = state
+        .ctx
+        .backend
+        .import_save(uid, body, mode)
+        .await
+        .map_err(|err| match err {
+            SaveImportError::Invalid(message) => ApiError::invalid_param(message),
+            SaveImportError::Conflict(message) => {
+                ApiError::new(StatusCode::CONFLICT, "ADMIN_SAVE_CONFLICT", message)
+            }
+            SaveImportError::Unavailable(err) => {
+                tracing::warn!(uid, error = %err, "admin import save failed");
+                ApiError::shard_unavailable()
+            }
+        })?;
+    Ok(json_ok(
+        rid,
+        json!({
+            "uid": uid,
+            "sourceUid": imported.source_uid,
+            "nickname": imported.nickname,
+            "level": imported.level,
+            "existed": imported.existed,
+            "applied": mode != SaveImportMode::Preview,
+        }),
+    ))
+}
 
 async fn health<B: Backend>(
     state: &State<B>,
@@ -813,9 +872,8 @@ fn verify_csrf(caller: &Caller, headers: &HeaderMap) -> Result<(), ApiError> {
     }
 }
 
-/// 写端点守卫（Phase 2 写命令沿用）：readonly 一律 403（即使 Bearer）；
+/// 玩家写端点守卫：readonly 一律 403（即使 Bearer）；
 /// 否则 Bearer 放行，Cookie 会话需 CSRF。
-#[allow(dead_code)]
 fn require_write<B: Backend>(state: &State<B>, headers: &HeaderMap) -> Result<Caller, ApiError> {
     if state.ctx.readonly {
         return Err(ApiError::new(
