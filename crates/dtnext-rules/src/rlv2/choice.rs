@@ -1179,6 +1179,11 @@ fn select_choice_inner(
     let Some(current) = state.get(&["rlv2", "current"]) else {
         return Err(RuleError::bad_request("当前没有进行中的集成战略对局"));
     };
+    if theme == "rogue_6" && current["player"]["state"].as_str() == Some("INIT") {
+        return super::blackstream_opening::choose_support(
+            state, pkg, &detail, current, choice, now, pool_config.as_ref(),
+        );
+    }
     let Some(player) = current.get("player").cloned() else {
         return Err(RuleError::bad_request("当前没有进行中的集成战略对局"));
     };
@@ -1383,7 +1388,6 @@ fn select_choice_inner(
         dice_rewards = std::mem::take(&mut additional_rewards);
     } else {
         if is_incident
-            || (theme == "rogue_6" && event_type == "GAME_INIT_SUPPORT")
             || is_portal
             || (theme == "rogue_5" && matches!(choice, "choice_ro5_bosslokk_4" | "choice_ro5_heaven3_1"))
             || (theme == "rogue_6" && (data.description.contains("零件箱容量")
@@ -1993,16 +1997,6 @@ fn select_choice_inner(
         .position(|event| event.get("index").and_then(Value::as_str) == Some(event_index.as_str()))
     {
         pending.remove(pos);
-    }
-    if theme == "rogue_6" && event_type == "GAME_INIT_SUPPORT" {
-        for support in pending
-            .iter_mut()
-            .filter_map(|event| event.pointer_mut("/content/initSupport/scene/choices"))
-        {
-            if let Some(choices) = support.as_object_mut() {
-                choices.remove(choice);
-            }
-        }
     }
     if theme == "rogue_6" {
         for event in &mut events {

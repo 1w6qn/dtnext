@@ -907,14 +907,23 @@ pub(super) fn on_new_floor(
             pushes.extend(gain(state, pkg, current, id, now)?);
         }
     }
+    let floor = current.pointer("/player/cursor/zone").and_then(Value::as_i64).unwrap_or(0);
+    pushes.extend(grant_floor_scrap(state, pkg, current, floor, now)?);
+    Ok(pushes)
+}
+
+pub(super) fn grant_floor_scrap(
+    state: &mut PlayerState,
+    pkg: &Package,
+    current: &mut Value,
+    floor: i64,
+    now: i64,
+) -> Result<Vec<Value>, RuleError> {
+    let mut pushes = Vec::new();
     for buff in effective_buffs(pkg, current, "zone_into_reward") {
         if buff.text("id").as_deref() != Some("pool_scrap_6") {
             continue;
         }
-        let floor = current
-            .pointer("/player/cursor/zone")
-            .and_then(Value::as_i64)
-            .unwrap_or(0);
         if let Some(id) = draw_scrap_pool(pkg, "pool_scrap_6", now, &format!("floor-scrap|{floor}"))
         {
             pushes.extend(gain(state, pkg, current, &id, now)?);

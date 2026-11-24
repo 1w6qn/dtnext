@@ -11173,8 +11173,9 @@ pub mod response {
     }
 
     /// /rlv2/finishEvent 的响应体（成功状态 200）。
-    pub fn rlv2_finish_event_body(delta: &[u8]) -> Vec<u8> {
+    pub fn rlv2_finish_event_body(push_message: Option<&[u8]>, delta: &[u8]) -> Vec<u8> {
         body(&[
+            ("pushMessage", Part::OptionalJson(push_message)),
             ("playerDataDelta", Part::Delta(delta)),
         ])
     }

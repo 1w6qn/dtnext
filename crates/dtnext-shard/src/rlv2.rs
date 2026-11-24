@@ -44,14 +44,12 @@ impl ShardWorker {
             payload["poolConfigV1"] = serde_json::to_value(config)
                 .map_err(|err| ShardError::internal(err.to_string()))?;
         }
-        let reply = self.commit_prepared_request(
+        let reply = self.commit_rlv2_progression_request(
             uid,
             now,
             OP_RLV2_CREATE_GAME,
             payload,
             |player, package| {
-                let package = package
-                    .ok_or_else(|| ShardError::internal("内容包未加载，无法处理集成战略请求"))?;
                 let pushes = dtnext_rules::rlv2::create_game(
                     &mut player.player,
                     package,
@@ -64,13 +62,13 @@ impl ShardWorker {
                 let push_bytes = serde_json::to_vec(&pushes)
                     .map_err(|err| ShardError::internal(err.to_string()))?;
                 let part = player.take_delta_part();
-                Ok(ShardReply {
+                Ok((true, ShardReply {
                     bytes: Bytes::from(response::rlv2_create_game_body(
                         &push_bytes,
                         part.as_bytes(),
                     )),
                     gzip: false,
-                })
+                }))
             },
         )?;
         tracing::info!(theme, mode, mode_grade, "rlv2 createGame");
@@ -84,29 +82,23 @@ impl ShardWorker {
         now: i64,
         select: &str,
     ) -> ShardResult {
-        let package = self
-            .resources
-            .package
-            .clone()
-            .ok_or_else(|| ShardError::internal("内容包未加载，无法处理集成战略请求"))?;
-        {
-            let player = self.player_mut(uid).map_err(anyhow_to_shard)?;
-            dtnext_rules::rlv2::choose_initial_relic(&mut player.player, &package, now, select)
-                .map_err(ShardError::from)?;
-        }
-        let payload =
-            serde_json::to_vec(&serde_json::json!({ "select": select })).unwrap_or_default();
-        self.log_record(now, uid, OP_RLV2_CHOOSE_INITIAL_RELIC, &payload);
-        tracing::info!(select, "rlv2 chooseInitialRelic");
-        let player = self
-            .players
-            .get_mut(uid)
-            .expect("player entry was just ensured");
-        let part = player.take_delta_part();
-        Ok(ShardReply {
-            bytes: Bytes::from(response::rlv2_choose_initial_relic_body(part.as_bytes())),
-            gzip: false,
-        })
+        self.commit_rlv2_progression_request(
+            uid,
+            now,
+            OP_RLV2_CHOOSE_INITIAL_RELIC,
+            serde_json::json!({"select":select}),
+            |player, package| {
+                let before = player.player.version();
+                dtnext_rules::rlv2::choose_initial_relic(&mut player.player, package, now, select)
+                    .map_err(ShardError::from)?;
+                let changed = player.player.version() != before;
+                let part = player.take_delta_part();
+                Ok((changed, ShardReply {
+                    bytes: Bytes::from(response::rlv2_choose_initial_relic_body(part.as_bytes())),
+                    gzip: false,
+                }))
+            },
+        )
     }
 
     /// 模块 #172：/rlv2/chooseInitialRecruitSet（选开局招募组并发券）。
@@ -116,101 +108,71 @@ impl ShardWorker {
         now: i64,
         select: &str,
     ) -> ShardResult {
-        let package = self
-            .resources
-            .package
-            .clone()
-            .ok_or_else(|| ShardError::internal("内容包未加载，无法处理集成战略请求"))?;
-        {
-            let player = self.player_mut(uid).map_err(anyhow_to_shard)?;
-            dtnext_rules::rlv2::choose_initial_recruit_set(
-                &mut player.player,
-                &package,
-                now,
-                select,
-            )
-            .map_err(ShardError::from)?;
-        }
-        let payload =
-            serde_json::to_vec(&serde_json::json!({ "select": select })).unwrap_or_default();
-        self.log_record(now, uid, OP_RLV2_CHOOSE_INITIAL_RECRUIT_SET, &payload);
-        tracing::info!(select, "rlv2 chooseInitialRecruitSet");
-        let player = self
-            .players
-            .get_mut(uid)
-            .expect("player entry was just ensured");
-        let part = player.take_delta_part();
-        Ok(ShardReply {
-            bytes: Bytes::from(response::rlv2_choose_initial_recruit_set_body(
-                part.as_bytes(),
-            )),
-            gzip: false,
-        })
+        self.commit_rlv2_progression_request(
+            uid,
+            now,
+            OP_RLV2_CHOOSE_INITIAL_RECRUIT_SET,
+            serde_json::json!({"select":select}),
+            |player, package| {
+                let before = player.player.version();
+                dtnext_rules::rlv2::choose_initial_recruit_set(&mut player.player, package, now, select)
+                    .map_err(ShardError::from)?;
+                let changed = player.player.version() != before;
+                let part = player.take_delta_part();
+                Ok((changed, ShardReply {
+                    bytes: Bytes::from(response::rlv2_choose_initial_recruit_set_body(part.as_bytes())),
+                    gzip: false,
+                }))
+            },
+        )
     }
 
-    /// 模块 #172 / 切片 186：/rlv2/giveUpGame（阶段 2 写 current.record.brief + GAME_SETTLE pending；
-    /// 无对局回 result="ok" 且不写 WAL/不写状态）。
+    /// /rlv2/giveUpGame：取消准备或生成正式探索的待结算事件。
     pub(super) fn rlv2_give_up_game(&mut self, uid: &str, now: i64) -> ShardResult {
-        let package = self
-            .resources
-            .package
-            .clone()
-            .ok_or_else(|| ShardError::internal("内容包未加载，无法处理集成战略请求"))?;
-        let outcome = {
-            let player = self.player_mut(uid).map_err(anyhow_to_shard)?;
-            dtnext_rules::rlv2::give_up_game(&mut player.player, &package, now)
-                .map_err(ShardError::from)?
-        };
-        let result = match outcome {
-            dtnext_rules::rlv2::GiveUpOutcome::Cleared => {
-                self.log_record(now, uid, OP_RLV2_GIVE_UP_GAME, &[]);
-                tracing::info!("rlv2 giveUpGame");
-                serde_json::Value::String(String::from("ok"))
-            }
-            // 官方 wire 的 result 恒为字符串 "ok"（抓包 rlv2_giveUpGame_response90.json）；
-            // 无对局时客户端本来不会调用，这里也回 ok 保持形状一致，且不写 WAL/不写状态。
-            dtnext_rules::rlv2::GiveUpOutcome::NoRun => {
-                serde_json::Value::String(String::from("ok"))
-            }
-        };
-        let result_bytes = serde_json::to_vec(&result).unwrap_or_default();
-        let player = self
-            .players
-            .get_mut(uid)
-            .expect("player entry was just ensured");
-        let part = player.take_delta_part();
-        Ok(ShardReply {
-            bytes: Bytes::from(response::rlv2_give_up_game_body(
-                &result_bytes,
-                part.as_bytes(),
-            )),
-            gzip: false,
-        })
+        self.commit_rlv2_progression_request(
+            uid,
+            now,
+            OP_RLV2_GIVE_UP_GAME,
+            serde_json::json!({}),
+            |player, package| {
+                let outcome = dtnext_rules::rlv2::give_up_game(&mut player.player, package, now)
+                    .map_err(ShardError::from)?;
+                let changed = matches!(outcome, dtnext_rules::rlv2::GiveUpOutcome::Cleared);
+                let part = player.take_delta_part();
+                Ok((changed, ShardReply {
+                    bytes: Bytes::from(response::rlv2_give_up_game_body(b"\"ok\"", part.as_bytes())),
+                    gzip: false,
+                }))
+            },
+        )
     }
 
-    /// 模块 #175：/rlv2/finishEvent（进入第 1 层；官方响应顶层只有 playerDataDelta）。
+    /// /rlv2/finishEvent：确认当前开局事件，进层时按节点变化附带推送。
     pub(super) fn rlv2_finish_event(&mut self, uid: &str, now: i64) -> ShardResult {
-        let package = self
-            .resources
-            .package
-            .clone()
-            .ok_or_else(|| ShardError::internal("内容包未加载，无法处理集成战略请求"))?;
-        {
-            let player = self.player_mut(uid).map_err(anyhow_to_shard)?;
-            dtnext_rules::rlv2::finish_event(&mut player.player, &package, now)
-                .map_err(ShardError::from)?;
-        }
-        self.log_record(now, uid, OP_RLV2_FINISH_EVENT, &[]);
-        tracing::info!("rlv2 finishEvent");
-        let player = self
-            .players
-            .get_mut(uid)
-            .expect("player entry was just ensured");
-        let part = player.take_delta_part();
-        Ok(ShardReply {
-            bytes: Bytes::from(response::rlv2_finish_event_body(part.as_bytes())),
-            gzip: false,
-        })
+        self.commit_rlv2_progression_request(
+            uid,
+            now,
+            OP_RLV2_FINISH_EVENT,
+            serde_json::json!({}),
+            |player, package| {
+                let version = player.player.version();
+                let pushes = dtnext_rules::rlv2::finish_event(&mut player.player, package, now)
+                    .map_err(ShardError::from)?;
+                let changed = player.player.version() != version;
+                let push_bytes = (!pushes.is_empty()).then(|| rlv2_push_bytes(&pushes));
+                let part = player.take_delta_part();
+                Ok((
+                    changed,
+                    ShardReply {
+                        bytes: Bytes::from(response::rlv2_finish_event_body(
+                            push_bytes.as_deref(),
+                            part.as_bytes(),
+                        )),
+                        gzip: false,
+                    },
+                ))
+            },
+        )
     }
 
     /// 模块 #177：/rlv2/moveAndBattleStart（移动开战；官方响应顶层 battleId + playerDataDelta）。
@@ -437,31 +399,29 @@ impl ShardWorker {
 
     /// 模块 #182：/rlv2/selectChoice（场景选项结算；官方响应顶层 items + playerDataDelta）。
     pub(super) fn rlv2_select_choice(&mut self, uid: &str, now: i64, choice: &str) -> ShardResult {
-        let package = self
-            .resources
-            .package
-            .clone()
-            .ok_or_else(|| ShardError::internal("内容包未加载，无法处理集成战略请求"))?;
-        let outcome = {
-            let player = self.player_mut(uid).map_err(anyhow_to_shard)?;
-            dtnext_rules::rlv2::select_choice(&mut player.player, &package, now, choice)
-                .map_err(ShardError::from)?
-        };
-        let payload =
-            serde_json::to_vec(&serde_json::json!({ "choice": choice })).unwrap_or_default();
-        self.log_record(now, uid, OP_RLV2_SELECT_CHOICE, &payload);
-        tracing::info!(choice, items = outcome.items.len(), "rlv2 selectChoice");
-        let items = serde_json::to_vec(&outcome.items).unwrap_or_else(|_| b"[]".to_vec());
-        let player = self
-            .players
-            .get_mut(uid)
-            .expect("player entry was just ensured");
-        let part = player.take_delta_part();
-        Ok(ShardReply {
-            bytes: Bytes::from(response::rlv2_select_choice_body(&rlv2_push_bytes(&outcome.push_messages), &items, part.as_bytes())),
-            gzip: false,
-        })
+        self.commit_rlv2_progression_request(
+            uid,
+            now,
+            OP_RLV2_SELECT_CHOICE,
+            serde_json::json!({"choice":choice}),
+            |player, package| {
+                let before = player.player.version();
+                let outcome = dtnext_rules::rlv2::select_choice(&mut player.player, package, now, choice)
+                    .map_err(ShardError::from)?;
+                let changed = player.player.version() != before;
+                let items = serde_json::to_vec(&outcome.items)
+                    .map_err(|err| ShardError::internal(err.to_string()))?;
+                let part = player.take_delta_part();
+                Ok((changed, ShardReply {
+                    bytes: Bytes::from(response::rlv2_select_choice_body(
+                        &rlv2_push_bytes(&outcome.push_messages), &items, part.as_bytes(),
+                    )),
+                    gzip: false,
+                }))
+            },
+        )
     }
+
     /// 模块 #176：/rlv2/confirmPredict（确认预测；官方响应顶层只有 playerDataDelta）。
     pub(super) fn rlv2_confirm_predict(&mut self, uid: &str, now: i64) -> ShardResult {
         {
