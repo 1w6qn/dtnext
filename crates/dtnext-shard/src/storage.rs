@@ -30,7 +30,7 @@ pub(super) struct ShardStore {
     last_snapshot_at: Instant,
     /// 自上次快照以来写过 WAL 的玩家（快照只落这些玩家的脏分区）。
     dirty: HashSet<String>,
-    /// 还没有状态库基线的玩家（首次落库要写全量分区，不能只写脏分区）。
+    /// 需要写入完整基线的玩家，包括新账号和整档导入。
     full_save: HashSet<String>,
 }
 
@@ -154,6 +154,43 @@ impl ShardStore {
         Ok(())
     }
 
+    pub(super) fn append_save_import(
+        &mut self,
+        uid: &str,
+        payload: Vec<u8>,
+        resident: bool,
+    ) -> Result<()> {
+        let seq = self.next_seq;
+        self.append_checked(0, uid, persist::OP_SAVE_IMPORT, &payload)?;
+        if resident {
+            self.full_save.insert(uid.to_owned());
+        } else {
+            self.pending
+                .entry(uid.to_owned())
+                .or_default()
+                .push(Record {
+                    seq,
+                    ts: 0,
+                    uid: uid.to_owned(),
+                    op: persist::OP_SAVE_IMPORT,
+                    payload,
+                });
+        }
+        Ok(())
+    }
+
+    fn removed_partitions(&self, uid: &str, state: &PlayerState) -> Result<Vec<String>> {
+        let Some((_, existing)) = self.db.load_player(uid)? else {
+            return Ok(Vec::new());
+        };
+        let incoming: HashSet<_> = state.partition_keys().collect();
+        Ok(existing
+            .into_iter()
+            .map(|(key, _)| key)
+            .filter(|key| !incoming.contains(key.as_str()))
+            .collect())
+    }
+
     /// 已物化的候选态包含 seq < next_seq 的操作；基线和辅助行在同一事务提交。
     pub(super) fn save_player_and_aux_durable(
         &mut self,
@@ -161,21 +198,33 @@ impl ShardStore {
         state: &mut PlayerState,
         row: (String, Vec<u8>),
     ) -> Result<()> {
+        let removed = if self.full_save.contains(uid) {
+            self.removed_partitions(uid, state)?
+        } else {
+            Vec::new()
+        };
         let parts = state.take_full_partitions();
         self.db
-            .save_player_and_aux_durable(uid, self.next_seq, &parts, &[], &[row])?;
+            .save_player_and_aux_durable(uid, self.next_seq, &parts, &removed, &[row])?;
         self.dirty.remove(uid);
         self.full_save.remove(uid);
         Ok(())
     }
 
-    fn save_evicted(&self, uid: &str, state: &mut PlayerState) -> Result<()> {
-        // 淘汰后玩家不再有驻留副本，只落脏分区并立即持久化。
-        let parts = state.take_persist_partitions();
-        if !parts.is_empty() {
-            self.db
-                .save_player_durable(uid, self.next_seq, &parts, &[])?;
-        }
+    fn save_evicted(&mut self, uid: &str, state: &PlayerState) -> Result<()> {
+        // 提交失败时保留驻留状态以及它的脏位。
+        let mut pending = state.fork();
+        let (parts, removed) = if self.full_save.contains(uid) {
+            (
+                pending.take_full_partitions(),
+                self.removed_partitions(uid, state)?,
+            )
+        } else {
+            (pending.take_persist_partitions(), Vec::new())
+        };
+        self.db
+            .save_player_durable(uid, self.next_seq, &parts, &removed)?;
+        self.full_save.remove(uid);
         Ok(())
     }
 
@@ -240,15 +289,17 @@ impl ShardStore {
         state: &mut PlayerState,
         written: &mut SnapshotStats,
     ) -> Result<()> {
-        let parts = if self.full_save.remove(uid) {
-            state.take_full_partitions()
+        let (parts, removed) = if self.full_save.contains(uid) {
+            let removed = self.removed_partitions(uid, state)?;
+            (state.take_full_partitions(), removed)
         } else {
-            state.take_persist_partitions()
+            (state.take_persist_partitions(), Vec::new())
         };
         if parts.is_empty() {
             return Ok(());
         }
-        self.db.save_player(uid, seq, &parts, &[])?;
+        self.db.save_player(uid, seq, &parts, &removed)?;
+        self.full_save.remove(uid);
         written.players += 1;
         written.partitions += parts.len();
         written.bytes += parts.iter().map(|(_, bytes)| bytes.len()).sum::<usize>();
@@ -324,6 +375,14 @@ impl ShardStore {
         if let Some(records) = self.pending.get(uid) {
             for record in records {
                 if record.seq >= base_seq {
+                    if record.op == persist::OP_SAVE_IMPORT {
+                        state = PlayerState::from_save_shared(Arc::new(record.payload.clone()))
+                            .with_context(|| {
+                                format!("replay save import seq {} for uid {uid}", record.seq)
+                            })?;
+                        self.full_save.insert(uid.to_owned());
+                        continue;
+                    }
                     if record.op == persist::OP_SAVE_REPAIR {
                         dtnext_rules::save_repair::replay(&mut state, &record.payload)
                             .with_context(|| {
@@ -458,29 +517,26 @@ fn import_legacy_state(
 
 impl ShardWorker {
     /// LRU 淘汰：持久化启用时将离开内存的分区写入状态库。
-    pub(super) fn evict_lru(&mut self) {
+    pub(super) fn evict_lru(&mut self) -> Result<()> {
         let victim = self
             .players
             .iter()
             .min_by_key(|(_, player)| player.last_used)
             .map(|(uid, _)| uid.clone());
-        let Some(uid) = victim else { return };
-        let Some(mut player) = self.players.remove(&uid) else {
-            return;
-        };
-        let mut persisted = false;
+        let Some(uid) = victim else { return Ok(()) };
         if let Some(store) = self.store.as_mut() {
-            if let Err(err) = store.save_evicted(&uid, &mut player.player) {
-                tracing::warn!(uid = %uid, error = %err, "save evicted player partitions failed");
-            }
-            persisted = true;
+            store
+                .save_evicted(&uid, &self.players[&uid].player)
+                .with_context(|| format!("save evicted player {uid}"))?;
         }
+        self.players.remove(&uid);
         tracing::warn!(
             uid = %uid,
             players = self.players.len(),
-            persisted,
+            persisted = self.store.is_some(),
             "evict player state"
         );
+        Ok(())
     }
 
     pub(super) fn maybe_snapshot(&mut self) {

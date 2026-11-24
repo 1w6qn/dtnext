@@ -1,4 +1,4 @@
-//! 管理面后端抽象：管理线程只通过本 trait 读取分片/玩家信息，不持有玩家状态。
+//! 管理面后端抽象。管理线程通过本 trait 访问分片，不持有玩家状态。
 //!
 //! 实现方在 dtnext-bin（桥接 ShardRouter 的控制通道）。本 crate 不依赖 dtnext-shard，
 //! 便于 HTTP/鉴权层独立编译与审查。
@@ -118,7 +118,27 @@ impl fmt::Display for BackendError {
 
 impl std::error::Error for BackendError {}
 
-/// 管理面只读后端。读操作必须是有界的；实现方负责超时与背压。
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub enum SaveImportMode {
+    Preview,
+    Create,
+    Replace,
+}
+
+pub struct SaveImport {
+    pub source_uid: Option<String>,
+    pub nickname: Option<String>,
+    pub level: Option<i64>,
+    pub existed: bool,
+}
+
+pub enum SaveImportError {
+    Invalid(&'static str),
+    Conflict(&'static str),
+    Unavailable(BackendError),
+}
+
+/// 管理面后端。实现方负责有界调用与背压。
 #[allow(async_fn_in_trait)]
 pub trait Backend: Send + Sync {
     async fn shard_count(&self) -> usize;
@@ -128,6 +148,12 @@ pub trait Backend: Send + Sync {
     async fn player_meta(&self, uid: &str) -> Result<Option<PlayerMeta>, BackendError>;
     /// 读取单个分区的原始 JSON 字节；分区不存在返回 Ok(None)。
     async fn read_partition(&self, uid: &str, key: &str) -> Result<Option<Vec<u8>>, BackendError>;
+    async fn import_save(
+        &self,
+        uid: &str,
+        body: bytes::Bytes,
+        mode: SaveImportMode,
+    ) -> Result<SaveImport, SaveImportError>;
 
     /// 服务端 HTTP 抓包（内存环，最新优先）+ 环统计。
     async fn capture_list(&self, query: CaptureQuery) -> (Vec<CaptureEntry>, CaptureStats);

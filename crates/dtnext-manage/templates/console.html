@@ -56,6 +56,18 @@
         <button type="submit">搜索</button>
       </form>
     </div>
+    <details class="save-import">
+      <summary>导入官服存档</summary>
+      <p id="saveImportReadonly" class="muted" hidden>导入需要在服务端配置中设置 [manage] readonly = false。</p>
+      <form class="controls" id="saveImportForm" autocomplete="off" hidden>
+        <label for="saveImportUid">目标 UID</label>
+        <input id="saveImportUid" maxlength="64" spellcheck="false" required>
+        <label for="saveImportFile">存档 JSON</label>
+        <input id="saveImportFile" type="file" accept=".json,application/json" required>
+        <button type="submit" id="saveImportBtn">预览导入</button>
+      </form>
+      <p id="saveImportStatus" class="muted" role="status" hidden></p>
+    </details>
     <div class="split">
       <table class="players">
         <thead><tr><th>uid</th><th>分片</th></tr></thead>

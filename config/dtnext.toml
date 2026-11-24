@@ -41,7 +41,7 @@ filter = "info"
 # 关闭方式：删掉本段或注释 listen，或命令行 --admin-listen ""。
 [manage]
 listen = "127.0.0.1:8444"
-# 只读模式：G0/G1 尚无写端点，保持 true；启用写命令后可按需关闭
+# 只读模式：通过管理台导入官服存档时设为 false
 readonly = true
 # 管理 token 文件（首次启动自动生成，权限 0600）；客户端用 Bearer 或 /admin/v1/session/login 换 Cookie
 token_file = "run/admin-token"
@@ -51,7 +51,7 @@ session_ttl_sec = 3600
 allowed_origins = ""
 # 是否暴露内置 Web 控制台（/console）
 enable_console = true
-# 请求体上限（字节）
+# 常规管理请求体上限（字节）；存档导入使用独立的 8 MiB 上限
 max_body_bytes = 65536
 # 管理审计日志（JSONL）；缺省不写
 # audit_path = "run/admin-audit.jsonl"

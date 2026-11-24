@@ -441,11 +441,18 @@ impl WalWriter {
         self.seq
     }
 
-    /// 追加一条记录（只 flush，不 fsync；kill -9 依赖 OS 缓存仍在页缓存里）。
+    /// 常规请求只 flush，整档导入在回包前同步 WAL。
     pub fn append(&mut self, ts: i64, uid: &str, op: u16, payload: &[u8]) -> Result<()> {
         let frame = encode_frame(self.seq, ts, uid, op, payload);
         let file = self.file.as_mut().context("wal writer is closed")?;
-        if let Err(error) = file.write_all(&frame).and_then(|_| file.flush()) {
+        let result = file.write_all(&frame).and_then(|_| {
+            if op == OP_SAVE_IMPORT {
+                file.sync_all()
+            } else {
+                file.flush()
+            }
+        });
+        if let Err(error) = result {
             // 可能已写入半帧；关闭 writer，禁止在坏尾部之后继续追加并确认新状态。
             self.close();
             return Err(error).with_context(|| format!("append wal {}", self.path.display()));
@@ -1497,3 +1504,5 @@ pub const OP_RLV2_CONFIRM_EXPEDITION_RETURN: u16 = 299;
 pub const OP_RLV2_CLAIM_SAMPLES: u16 = 300;
 pub const OP_RLV2_PURCHASE_LEVELS: u16 = 301;
 pub const OP_RLV2_REFRESH_MONTH_MISSION: u16 = 302;
+/// 官服存档导入后的完整玩家镜像，包含经校验的目标 UID。
+pub const OP_SAVE_IMPORT: u16 = 304;
