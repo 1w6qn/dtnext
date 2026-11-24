@@ -513,7 +513,7 @@ pub(super) fn enter_floor(
         .collect();
     module["gridZone"]["zones"][format!("zone_{key}")] = json!({"nodes":projected});
     module["gridZone"]["stepRemain"] = json!(layout.initial_ap.saturating_add(extra_ap).max(1));
-    module["gridZone"]["needConfirmStepZero"] = json!(true);
+    module["gridZone"]["needConfirmStepZero"] = json!(false);
     merge_generated_zones(&mut current["map"], &layout.map);
     super::portal::initialize_zone_dynamics(state, pkg, &detail, current, zone, start, now, recalled)?;
     if floor == 6 && route == Rogue6Route::Reconcile {

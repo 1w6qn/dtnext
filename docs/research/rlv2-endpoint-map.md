@@ -55,7 +55,7 @@
 | /rlv2/gridZone/moveTo | RoguelikeStepMoveToRequest{route[]} | RoguelikeStepMoveToResponse（delta、pushMessage） | 0/0/0 | 已实现（步行与载具） | RL06 主题的移动路径（替代 /rlv2/moveTo） | 条件（仅 rogue_6） |
 | /rlv2/gridZone/moveAndBattleStart | RoguelikeStepMoveToAndStartBattleRequest{route,stageId,squad} | RoguelikeStepMoveToAndStartBattleResponse（: DefaultStartBattleResponse）+ battleId、pushMessage | 0/0/0 | 已实现（WEAK） | RL06 移动并产生 BATTLE | 条件（仅 rogue_6） |
 | /rlv2/gridZone/emptyStep | RoguelikeEmptyStepRequest（空体） | RoguelikeEmptyStepResponse（delta） | 0/0/0 | 已实现（WEAK） | 消耗 1 行动力，耗尽时检查回黑潭入口或生成追猎 | 条件（仅 rogue_6） |
-| /rlv2/gridZone/readStepZero | RoguelikeReadStepZeroRequest（空体） | RoguelikeReadStepZeroResponse（delta） | 0/0/0 | 已实现（WEAK） | 确认入层或行动力耗尽提示 | 条件（仅 rogue_6） |
+| /rlv2/gridZone/readStepZero | RoguelikeReadStepZeroRequest（空体） | RoguelikeReadStepZeroResponse（delta） | 0/0/0 | 已实现（WEAK） | 确认行动力耗尽提示。普通区域初始化时清除提示标志，客户端 `CheckIsNeedShowStepZeroDialog` 在 `WAIT_MOVE` 直接读取该标志。 | 条件（仅 rogue_6） |
 
 ### 1.3 战斗奖励与商店（10 条）
 
