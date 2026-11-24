@@ -1285,7 +1285,7 @@ fn apply_start(state: &mut PlayerState, writes: &StartWrites<'_>) -> Result<(), 
 #[derive(Debug, Clone, Default)]
 pub struct BattleStartOptions<'a> {
     pub use_practice_ticket: bool,
-    /// 助战干员 id（客户端 assistFriend 对象里的 charInstId；无则 None）。
+    /// 助战干员的形态 ID（无助战时为 None）。
     pub assist_friend: Option<&'a str>,
     /// 是否代理作战（客户端 isReplay）。
     pub is_replay: bool,
@@ -2129,8 +2129,6 @@ fn battle_finish_checked(
     outcome.medals = medal_outcome.achieved;
     outcome.medal_counters = medal_outcome.counters;
     outcome.medal_vals = medal_outcome.vals;
-    // 模组（uniequip）解锁任务：按本场战报统计推进在场（非助战）干员所属模组的未完成任务。
-    // 只在本场确实推进时写 `equipment.missions`；结果同时交给 shard 记 WAL op 211 以便崩溃重放。
     if complete_state >= 2 {
         if let Some(stats) = report
             .get("battleData")
@@ -2143,7 +2141,7 @@ fn battle_finish_checked(
                     stage_id: &stage.stage_id,
                     complete_state,
                     squad: &squad,
-                    assist_inst: pending.get("assistFriend").and_then(Value::as_str),
+                    assist_char: pending.get("assistFriend").and_then(Value::as_str),
                     stats,
                 },
             )?;

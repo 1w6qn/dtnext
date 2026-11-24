@@ -1,44 +1,19 @@
 //! 模组（uniequip）解锁任务引擎：按战斗结算推进 `equipment.missions[missionId].{value,target}`。
 //!
-//! 数据（内容包第一权威）：
-//! - `uniequip_table.MissionList` 978 条任务：`Template` + `ParamList` + `UniEquipId`；
-//! - `uniequip_table.EquipDict.<equipId>` 的 `CharId` 绑定本体、`TmplId` 区分职业形态；
-//! - 客户端 `Torappu.PlayerEquipment.missions: ListDict<string, PlayerEquipMission{value,target}>`
-//!   （reference/client-src/Assembly-CSharp/Torappu/PlayerEquipment.cs、PlayerEquipMission.cs）
-//!   与真实官服存档 `equipment: {}` 一致：只有发生进度事件才建条目，登录/同步不凭空播种。
+//! 内容包 `MissionList` 定义累计型、场次型和指定关卡的一次性任务，`EquipDict.TmplId`
+//! 区分同一干员的职业形态。只有结算产生实际进度时才建立任务条目。
 //!
-//! 语义：官方在战斗胜利结算里按战报统计推进（参考实现
-//! D:/develop/DoctorateTs/app/game/modules/equipmentMission/equipmentMission.ts 是简化版：
-//! 多个模板用「全队击杀代理 / 置满兜底 / 编队成员数」等近似，本模块按内容包 `Desc` 文案与
-//! 客户端战报字段重写，冲突处以数据/客户端为准，差异见下方注释）。三类模板：
-//! - SUM（累计型）：`value += 本场统计`，target 取模板参数阈值；超过目标不夹取；
-//! - FIELD（场次型）：本场满足条件 `value += 1`，target = 要求的战斗场次（param[0]）；
-//! - ONCE（一次性）：本场满足「指定关卡三星 + 干员上场 + 统计阈值」→ 直接完成（target = 1）。
-//!
-//! 覆盖率 30/32 模板、962/978 条任务；`EquipmentDeployCharOrder`（12 条，要求「第一位部署
-//! 的干员是 X」）与 `EquipmentDeployOneNoEvac`（4 条，同样依赖部署顺序）需要逐干员部署顺序，
-//! 客户端战报 `battleData.stats` 只有 `charStats` 计数（SPAWN/DEAD/WITHDRAW）与 `charList`
-//! 私有嵌套结构（无公开字段语义证据），不伪造进度，保持不推进（见 `SKIPPED_TEMPLATES`）。
-//!
-//! 战斗统计来源（客户端 `battleData.stats`，见 DoctorateTs `data/battledata.json` 实测样本）：
-//! - `totalDamage`：全队总伤害；
-//! - `charAdvancedStats.<charId>.{outputDamageTotal, outputElementDamageTotal[], outputEpBreakCnt[]}`：
-//!   逐干员伤害 / 按元素伤害 / 按元素爆发次数；
-//! - `charStats[]`：`{Key:{charId,counterType},Value}`，counterType ∈ SPAWN/DEAD/WITHDRAW；
+//! 客户端战报 `battleData.stats`：
+//! - `charAdvancedStats.<charId>` 中 `outputDamageTotal` 是总伤害，`outputDamageByTypeTotal`
+//!   按 HP 伤害类型计数，`outputElementDamageTotal` 和 `outputEpBreakCnt` 按元素计损伤与爆发；
+//! - `charList.<charInstId>` 是客户端发出的压缩行，依次在 [4] 记录总伤害和损伤，在 [5] 记录
+//!   爆发次数，在 [6] 记录各类 HP 伤害。`OUTPUT_DAMAGE_TOTAL,<id>` 是任务专用有符号累计值；
+//! - `charStats[]` 按计数键首次插入顺序存放 SPAWN/DEAD/WITHDRAW。首次部署只比较干员 SPAWN；
 //! - `skillTrigStats[]`：`{Key:{charId,skillId},Value}` 技能施放次数；
-//! - `extraBattleInfo{}`：复合键统计（如 `KILL_COUNT,char_4123_ela`、`DEATHDETAIL,<charId>,<id>`），
-//!   本模块按「键名包含参数」求和（与 mission.rs 对同一字段的既有口径一致）；
-//! - `enemyStats[]`：击杀类模板改读 `extraBattleInfo` 的 `KILL_COUNT,<charId>`（逐干员真实归因，
-//!   比参考实现的「全队击杀代理」更贴近 `Desc` 文案「由非助战 X 累计歼灭 N」）。
+//! - `extraBattleInfo{}`：复合键统计（如逐干员 `KILL_COUNT,<charId>`），任务参数的分号
+//!   分隔备选键，逗号分隔键字段，`*` 匹配一个字段。
 //!
-//! 缺字段降级：所需统计不存在（无 charStats / skillTrigStats / charAdvancedStats 对应字段）
-//! 时本场**不推进**（fail-closed），不猜测、不置满。
-//!
-//! 写档只发生在「本场确实推进了某条未完成任务」时：不命中模板、干员不在场、模组任务已完成、
-//! 干员未拥有（不在编队即不拥有）都不写条目。live 与 WAL 重放共用 `apply_advances`。
-//!
-//! 推送：参考实现推进后 push `equipmentMission`；本仓 battleFinish 响应契约没有 pushMessage
-//! 字段（contracts/endpoints.json），故只落 delta，不新增推送（与 medalFinish 同口径）。
+//! WAL 保存本场推进后的绝对值，实时结算与重放共用写档逻辑。
 
 use std::collections::{HashMap, HashSet};
 use std::sync::{Arc, Mutex};
@@ -74,8 +49,8 @@ pub struct EquipBattleInput<'a> {
     pub complete_state: i64,
     /// battleStart 凭证里的编队快照（`{slots:[{charInstId}]}`）。
     pub squad: &'a Value,
-    /// 助战干员的 charInstId（若非助战）；助战干员不计入「非助战上场」。
-    pub assist_inst: Option<&'a str>,
+    /// 助战干员的战斗形态 ID。助战独立于开战编队的自有槽位。
+    pub assist_char: Option<&'a str>,
     /// 解密战报的 `battleData.stats`。
     pub stats: &'a Value,
 }
@@ -204,19 +179,22 @@ fn split_ids(text: &str) -> Vec<String> {
 struct StatView {
     /// 逐干员总伤害（outputDamageTotal 向上取整，官方进度是整数）。
     char_damage: HashMap<String, i64>,
-    /// 逐干员按元素伤害（outputElementDamageTotal 数组）。
+    /// 逐干员按 HP 伤害类型统计的伤害（outputDamageByTypeTotal 数组）。
+    char_damage_by_type: HashMap<String, Vec<i64>>,
+    /// 逐干员按元素统计的损伤（outputElementDamageTotal 数组）。
     char_element_damage: HashMap<String, Vec<i64>>,
     /// 逐干员按元素爆发次数（outputEpBreakCnt 数组）。
     char_element_burst: HashMap<String, Vec<i64>>,
     /// (charId, skillId) → 技能施放次数。
     skill_casts: HashMap<(String, String), i64>,
-    /// charId → SPAWN / DEAD 计数（WITHDRAW 不参与任何已实现模板）。
+    /// ListCounterPool 保留不同键首次出现的顺序，重复部署只增加原位计数。
+    first_deployed: Option<String>,
     deploy: HashMap<String, i64>,
     dead: HashMap<String, i64>,
+    withdrawn: HashMap<String, i64>,
     /// extraBattleInfo 的数值统计（复合键 → 计数）。
     extra: HashMap<String, i64>,
     /// 是否存在对应统计（区分「本场 0」与「无该字段」）。
-    has_advanced: bool,
     has_char_stats: bool,
     has_skill_stats: bool,
     has_extra: bool,
@@ -233,29 +211,44 @@ fn number_i64(value: Option<&Value>) -> i64 {
     }
 }
 
-fn dims(value: Option<&Value>) -> Vec<i64> {
+fn damage_i64(value: Option<&Value>) -> i64 {
+    // 客户端累计 HP/EP 变动，输出总伤害可能以负值记录。
+    value
+        .and_then(|value| {
+            value
+                .as_f64()
+                .or_else(|| value.as_str()?.trim().parse().ok())
+        })
+        .filter(|value| value.is_finite())
+        .map_or(0, |value| value.abs().ceil() as i64)
+}
+
+fn stat_values(value: Option<&Value>, convert: fn(Option<&Value>) -> i64) -> Vec<i64> {
     value
         .and_then(Value::as_array)
-        .map(|items| items.iter().map(|item| number_i64(Some(item))).collect())
+        .map(|items| items.iter().map(|item| convert(Some(item))).collect())
         .unwrap_or_default()
 }
 
 impl StatView {
-    fn parse(stats: &Value) -> Self {
+    fn parse(stats: &Value, inst_by_char: &HashMap<String, i64>) -> Self {
         let mut view = StatView::default();
         if let Some(advanced) = stats.get("charAdvancedStats").and_then(Value::as_object) {
             for (char_id, entry) in advanced {
                 if let Some(entry) = entry.as_object() {
-                    view.has_advanced = true;
-                    let damage = number_i64(entry.get("outputDamageTotal"));
-                    if damage > 0 {
-                        view.char_damage.insert(char_id.clone(), damage);
+                    if let Some(damage) = entry.get("outputDamageTotal") {
+                        view.char_damage
+                            .insert(char_id.clone(), damage_i64(Some(damage)));
                     }
-                    let element = dims(entry.get("outputElementDamageTotal"));
+                    let by_type = stat_values(entry.get("outputDamageByTypeTotal"), damage_i64);
+                    if !by_type.is_empty() {
+                        view.char_damage_by_type.insert(char_id.clone(), by_type);
+                    }
+                    let element = stat_values(entry.get("outputElementDamageTotal"), damage_i64);
                     if !element.is_empty() {
                         view.char_element_damage.insert(char_id.clone(), element);
                     }
-                    let burst = dims(entry.get("outputEpBreakCnt"));
+                    let burst = stat_values(entry.get("outputEpBreakCnt"), number_i64);
                     if !burst.is_empty() {
                         view.char_element_burst.insert(char_id.clone(), burst);
                     }
@@ -278,11 +271,21 @@ impl StatView {
                     .unwrap_or("");
                 let value = number_i64(row.get("Value")).max(0);
                 let slot = match counter {
-                    "SPAWN" => &mut view.deploy,
+                    "SPAWN" => {
+                        if value > 0
+                            && char_id.starts_with("char_")
+                            && view.first_deployed.is_none()
+                        {
+                            view.first_deployed = Some(char_id.to_owned());
+                        }
+                        &mut view.deploy
+                    }
                     "DEAD" => &mut view.dead,
+                    "WITHDRAW" => &mut view.withdrawn,
                     _ => continue,
                 };
-                *slot.entry(char_id.to_string()).or_insert(0) += value;
+                let count = slot.entry(char_id.to_owned()).or_default();
+                *count = count.saturating_add(value);
             }
         }
         if let Some(rows) = stats.get("skillTrigStats").and_then(Value::as_array) {
@@ -302,22 +305,69 @@ impl StatView {
                     continue;
                 };
                 let value = number_i64(row.get("Value")).max(0);
-                *view
+                let count = view
                     .skill_casts
                     .entry((char_id.to_string(), skill_id.to_string()))
-                    .or_insert(0) += value;
+                    .or_default();
+                *count = count.saturating_add(value);
             }
         }
         if let Some(info) = stats.get("extraBattleInfo").and_then(Value::as_object) {
             view.has_extra = !info.is_empty();
             for (name, value) in info {
+                if let Some(id) = name.strip_prefix("OUTPUT_DAMAGE_TOTAL,") {
+                    let damage = number_i64(Some(value)).saturating_neg().max(0);
+                    view.char_damage.insert(id.to_owned(), damage);
+                    continue;
+                }
                 let value = number_i64(Some(value)).max(0);
                 if value > 0 {
-                    *view.extra.entry(name.clone()).or_insert(0) += value;
+                    view.extra.insert(name.clone(), value);
                 }
             }
         }
+        if let Some(rows) = stats.get("charList").and_then(Value::as_object) {
+            for (char_id, inst) in inst_by_char {
+                let Some(row) = rows.get(&inst.to_string()).and_then(Value::as_array) else {
+                    continue;
+                };
+                view.read_packed_char_stats(char_id, row);
+            }
+        }
         view
+    }
+
+    fn read_packed_char_stats(&mut self, char_id: &str, row: &[Value]) {
+        // BattleStats._GetCharCommonLogList 先写三个伤害区间/快照字段和编队元数据。
+        if let Some((total, elements)) = row
+            .get(4)
+            .and_then(Value::as_array)
+            .and_then(|values| values.split_first())
+        {
+            self.char_damage
+                .entry(char_id.to_owned())
+                .or_insert_with(|| damage_i64(Some(total)));
+            if !elements.is_empty() {
+                self.char_element_damage
+                    .entry(char_id.to_owned())
+                    .or_insert_with(|| {
+                        elements
+                            .iter()
+                            .map(|value| damage_i64(Some(value)))
+                            .collect()
+                    });
+            }
+        }
+        if let Some(bursts) = row.get(5).filter(|value| value.is_array()) {
+            self.char_element_burst
+                .entry(char_id.to_owned())
+                .or_insert_with(|| stat_values(Some(bursts), number_i64));
+        }
+        if let Some(by_type) = row.get(6).filter(|value| value.is_array()) {
+            self.char_damage_by_type
+                .entry(char_id.to_owned())
+                .or_insert_with(|| stat_values(Some(by_type), damage_i64));
+        }
     }
 
     fn damage(&self, char_id: &str) -> Option<i64> {
@@ -325,22 +375,30 @@ impl StatView {
     }
 
     fn damage_sum(&self, ids: &[String]) -> Option<i64> {
-        if !self.has_advanced {
-            return None;
-        }
-        Some(ids.iter().filter_map(|id| self.damage(id)).sum())
+        ids.iter()
+            .filter_map(|id| self.damage(id))
+            .reduce(i64::saturating_add)
     }
 
-    fn element_damage(&self, char_id: &str, index: usize) -> Option<i64> {
+    fn damage_by_type(&self, char_id: &str, damage_type: i64) -> Option<i64> {
+        let index = usize::try_from(damage_type).ok()?;
+        self.char_damage_by_type
+            .get(char_id)
+            .and_then(|values| values.get(index).copied())
+    }
+
+    fn element_damage(&self, char_id: &str, element: i64) -> Option<i64> {
+        let index = usize::try_from(element).ok()?.checked_sub(1)?;
         self.char_element_damage
             .get(char_id)
-            .and_then(|dims| dims.get(index).copied())
+            .and_then(|values| values.get(index).copied())
     }
 
-    fn element_burst(&self, char_id: &str, index: usize) -> Option<i64> {
+    fn element_burst(&self, char_id: &str, element: i64) -> Option<i64> {
+        let index = usize::try_from(element).ok()?.checked_sub(1)?;
         self.char_element_burst
             .get(char_id)
-            .and_then(|dims| dims.get(index).copied())
+            .and_then(|values| values.get(index).copied())
     }
 
     fn skill_casts(&self, char_id: &str, skill_ids: &[String]) -> Option<i64> {
@@ -355,7 +413,7 @@ impl StatView {
                         .get(&(char_id.to_string(), skill.clone()))
                         .copied()
                 })
-                .sum(),
+                .fold(0, i64::saturating_add),
         )
     }
 
@@ -366,6 +424,17 @@ impl StatView {
         Some(self.deploy.get(char_id).copied().unwrap_or(0))
     }
 
+    fn deploy_sum(&self, ids: &[String]) -> Option<i64> {
+        if (!self.has_char_stats && !self.has_extra) || ids.is_empty() {
+            return None;
+        }
+        Some(ids.iter().fold(0i64, |total, id| {
+            let manual = self.deploy.get(id).copied().unwrap_or(0);
+            let automatic = self.extra.get(&format!("SPAWN,{id}")).copied().unwrap_or(0);
+            total.saturating_add(manual).saturating_add(automatic)
+        }))
+    }
+
     fn dead_count(&self, char_id: &str) -> Option<i64> {
         if !self.has_char_stats {
             return None;
@@ -373,28 +442,51 @@ impl StatView {
         Some(self.dead.get(char_id).copied().unwrap_or(0))
     }
 
-    /// 复合键统计求和：键名包含 needle。缺统计字段返回 None（fail-closed）。
-    fn extra_sum(&self, needle: &str) -> Option<i64> {
-        if !self.has_extra || needle.is_empty() {
+    fn extra_sum(&self, spec: &str) -> Option<i64> {
+        let patterns: Vec<Vec<&str>> = spec
+            .split(';')
+            .map(str::trim)
+            .filter(|pattern| !pattern.is_empty())
+            .map(|pattern| pattern.split(',').collect())
+            .collect();
+        if !self.has_extra || patterns.is_empty() {
             return None;
         }
         Some(
             self.extra
                 .iter()
-                .filter(|(name, _)| name.contains(needle))
-                .map(|(_, value)| *value)
-                .sum(),
+                .filter(|(name, _)| {
+                    patterns.iter().any(|pattern| {
+                        let mut fields = name.split(',');
+                        pattern.iter().all(|part| {
+                            fields
+                                .next()
+                                .is_some_and(|field| *part == "*" || *part == field)
+                        }) && fields.next().is_none()
+                    })
+                })
+                .fold(0i64, |total, (_, value)| total.saturating_add(*value)),
         )
     }
 
     /// 逐干员击杀数：`extraBattleInfo` 的 `KILL_COUNT,<charId>` 复合键。
     fn kill_count(&self, char_id: &str) -> Option<i64> {
-        if char_id.is_empty() {
+        if !self.has_extra || char_id.is_empty() {
             return None;
         }
-        let needle = format!("KILL_COUNT,{char_id}");
-        self.extra_sum(&needle)
+        let key = format!("KILL_COUNT,{char_id}");
+        Some(self.extra.get(&key).copied().unwrap_or(0))
     }
+
+    fn kill_sum(&self, ids: &[String]) -> Option<i64> {
+        ids.iter().try_fold(0i64, |total, id| {
+            Some(total.saturating_add(self.kill_count(id)?))
+        })
+    }
+}
+
+fn fall_down_event(spec: &str) -> bool {
+    spec.starts_with("SIMPLE,") && spec.ends_with(",fall_down")
 }
 
 // ---------------------------------------------------------------------------
@@ -404,30 +496,33 @@ impl StatView {
 struct BattleCtx {
     stage_id: String,
     complete_state: i64,
-    /// 非助战在场干员 charId（编队槽位 → troop.chars → charId，排除助战实例）。
-    on_field: HashSet<String>,
-    /// 编队全部成员 charId（能解析的；含助战方干员若可解析）。
-    squad_char_ids: Vec<String>,
-    /// 编队槽位数（含无法解析的助战成员，用于「至多 N 人」计数）。
+    assist_char: Option<String>,
+    /// 编队槽位数，含助战。
     member_count: usize,
     /// 存在无法解析的助战成员（编成属性约束无法逐人校验时 fail-closed）。
     has_unresolved_member: bool,
-    /// 在场干员 charId → 干员实例 id（读模组锁定状态用）。
+    /// 自有干员形态 ID → 实例 ID。
     inst_by_char: HashMap<String, i64>,
 }
 
 impl BattleCtx {
     fn build(state: &mut PlayerState, package: &Package, input: &EquipBattleInput<'_>) -> Self {
-        let assist = input.assist_inst.unwrap_or("");
         let mut ctx = BattleCtx {
             stage_id: input.stage_id.to_string(),
             complete_state: input.complete_state,
-            on_field: HashSet::new(),
-            squad_char_ids: Vec::new(),
+            assist_char: None,
             member_count: 0,
             has_unresolved_member: false,
             inst_by_char: HashMap::new(),
         };
+        if let Some(assist) = input.assist_char {
+            ctx.member_count += 1;
+            if assist.starts_with("char_") {
+                ctx.assist_char = Some(assist.to_owned());
+            } else {
+                ctx.has_unresolved_member = true;
+            }
+        }
         let Some(slots) = input.squad.get("slots").and_then(Value::as_array) else {
             return ctx;
         };
@@ -440,20 +535,13 @@ impl BattleCtx {
             }
             ctx.member_count += 1;
             let inst_text = inst.to_string();
-            let is_assist = !assist.is_empty() && assist == inst_text;
             let char_id = state
                 .get(&["troop", "chars", inst_text.as_str(), "charId"])
                 .and_then(|value| value.as_str().map(str::to_string));
             let Some(char_id) = char_id else {
-                // 助战干员不在本方 troop.chars；计入成员数但无法校验属性。
-                if is_assist {
-                    ctx.has_unresolved_member = true;
-                }
+                ctx.has_unresolved_member = true;
                 continue;
             };
-            if is_assist {
-                continue;
-            }
             // PlayerSquadMemberProto.currentTmpl 是开战编队选择，不受结算时角色页切换影响。
             // 空值表示基础形态；非空形态必须属于本体，不能借请求模板伪装成另一名干员。
             let selected = slot
@@ -479,8 +567,6 @@ impl BattleCtx {
                 }
             }
             let char_id = selected.to_string();
-            ctx.squad_char_ids.push(char_id.clone());
-            ctx.on_field.insert(char_id.clone());
             ctx.inst_by_char.insert(char_id, inst);
         }
         ctx
@@ -496,7 +582,7 @@ impl BattleCtx {
     /// 「其他成员」数（编队成员 - 本任务干员本人）。
     fn other_members(&self, char_id: &str) -> usize {
         self.member_count
-            .saturating_sub(usize::from(self.on_field.contains(char_id)))
+            .saturating_sub(usize::from(self.inst_by_char.contains_key(char_id)))
     }
 
     /// 其他成员（不含任务干员）的 charId 清单；有无法解析成员时返回 None（无法校验）。
@@ -505,10 +591,11 @@ impl BattleCtx {
             return None;
         }
         Some(
-            self.squad_char_ids
-                .iter()
-                .filter(|id| id.as_str() != char_id)
+            self.inst_by_char
+                .keys()
                 .map(String::as_str)
+                .filter(|id| *id != char_id)
+                .chain(self.assist_char.as_deref())
                 .collect(),
         )
     }
@@ -521,6 +608,7 @@ impl BattleCtx {
 fn char_attr(package: &Package, char_id: &str, field: &str) -> Option<i64> {
     package
         .record(CHARACTER_TABLE, CHARACTERS_CONTAINER, char_id)
+        .or_else(|| package.record(crate::char_ops::CHAR_PATCH_TABLE, "PatchChars", char_id))
         .and_then(|rec| rec.i64(field))
 }
 
@@ -579,11 +667,8 @@ const FIELD_TEMPLATES: &[&str] = &[
     "EquipmentSquadProStage",
     "EquipmentSquadStarStage",
     "EquipmentDeployCharAndKillCnt",
+    "EquipmentDeployCharOrder",
 ];
-
-/// 需要「第一位部署干员」的模板：客户端战报 `charStats` 只有计数没有部署顺序，
-/// 无可靠 wire 字段证据 → 不推进（不伪造进度）。共 16 条任务。
-const SKIPPED_TEMPLATES: &[&str] = &["EquipmentDeployCharOrder", "EquipmentDeployOneNoEvac"];
 
 fn kind_of(template: &str) -> Kind {
     if SUM_TEMPLATES.contains(&template) {
@@ -726,16 +811,13 @@ fn advance_for(
     stats: &StatView,
 ) -> Option<Advance> {
     let template = def.template.as_str();
-    if SKIPPED_TEMPLATES.contains(&template) {
-        return None;
-    }
     let params = def.params.as_slice();
     let char_id = def.char_id.as_str();
     let kind = kind_of(template);
     let required_stage = param_text(params, 1);
     match kind {
         Kind::Once => {
-            // 一次性：指定关卡三星 + 必须本人在场（非助战上场）。
+            // 指定关卡三星。落穴条件只要求编入任务干员。
             if ctx.complete_state < 3 {
                 return None;
             }
@@ -751,7 +833,9 @@ fn advance_for(
                     return None;
                 }
             }
-            if !ctx.deployed(stats, char_id) {
+            let needs_deploy =
+                template != "EquipmentEventStageMore" || !fall_down_event(param_text(params, 3));
+            if needs_deploy && !ctx.deployed(stats, char_id) {
                 return None;
             }
         }
@@ -764,7 +848,12 @@ fn advance_for(
     let hit = match template {
         // ===== SUM（累计型）=====
         "EquipmentDamageTotal" => {
-            let value = stats.damage(char_id)?;
+            let element = param_num(params, 2, 0);
+            let value = if element == 0 {
+                stats.damage(char_id)?
+            } else {
+                stats.element_damage(char_id, element)?
+            };
             return (value > 0).then_some(Advance::Sum(value));
         }
         "EquipmentDamageTotalWithToken" => {
@@ -776,13 +865,13 @@ fn advance_for(
             return (value > 0).then_some(Advance::Sum(value));
         }
         "EquipmentDamageTypeTotal" => {
-            let index = param_num(params, 2, 0).max(0) as usize;
-            let value = stats.element_damage(char_id, index)?;
+            let damage_type = param_num(params, 2, 0);
+            let value = stats.damage_by_type(char_id, damage_type)?;
             return (value > 0).then_some(Advance::Sum(value));
         }
         "EquipmentElementBurst" => {
-            let index = param_num(params, 2, 0).max(0) as usize;
-            let value = stats.element_burst(char_id, index)?;
+            let element = param_num(params, 2, 0);
+            let value = stats.element_burst(char_id, element)?;
             return (value > 0).then_some(Advance::Sum(value));
         }
         "EquipmentSkillCast" => {
@@ -792,17 +881,12 @@ fn advance_for(
         }
         "EquipmentDeployTotal" => {
             let tokens = split_list(param_text(params, 1));
-            if !stats.has_char_stats || tokens.is_empty() {
-                return None;
-            }
-            let value: i64 = tokens
-                .iter()
-                .map(|token| stats.deploy.get(token).copied().unwrap_or(0))
-                .sum();
+            let value = stats.deploy_sum(&tokens)?;
             return (value > 0).then_some(Advance::Sum(value));
         }
         "EquipmentCharKilled" => {
-            let value = stats.kill_count(char_id)?;
+            let ids = split_ids(param_text(params, 0));
+            let value = stats.kill_sum(&ids)?;
             return (value > 0).then_some(Advance::Sum(value));
         }
         "EquipmentEventTotal" => {
@@ -825,12 +909,7 @@ fn advance_for(
             if !ctx.deployed(stats, char_id) {
                 return None;
             }
-            let value: Option<i64> = ids
-                .iter()
-                .map(|id| stats.kill_count(id))
-                .collect::<Option<Vec<i64>>>()
-                .map(|values| values.into_iter().sum());
-            value.map(|value| value >= threshold)?
+            stats.kill_sum(&ids).map(|value| value >= threshold)?
         }
         "EquipmentSkillCastBattle" => {
             let skills = split_list(param_text(params, 1));
@@ -849,19 +928,12 @@ fn advance_for(
             if !ctx.deployed(stats, char_id) {
                 return None;
             }
-            if !stats.has_char_stats || tokens.is_empty() {
-                return None;
-            }
-            let value: i64 = tokens
-                .iter()
-                .map(|token| stats.deploy.get(token).copied().unwrap_or(0))
-                .sum();
-            value >= need
+            stats.deploy_sum(&tokens)? >= need
         }
         "EquipmentEventBattleMore" => {
             let key = param_text(params, 2);
             let threshold = param_num(params, 3, 1);
-            if !ctx.deployed(stats, char_id) {
+            if !fall_down_event(key) && !ctx.deployed(stats, char_id) {
                 return None;
             }
             stats.extra_sum(key).map(|value| value >= threshold)?
@@ -879,25 +951,32 @@ fn advance_for(
             let kills = stats.kill_count(char_id)?;
             deploy >= deploy_need && kills >= kill_need
         }
+        "EquipmentDeployCharOrder" => {
+            param_num(params, 1, 0) == 1 && stats.first_deployed.as_deref() == Some(char_id)
+        }
         // ===== ONCE（一次性）=====
+        "EquipmentDeployOneNoEvac" => {
+            param_num(params, 3, 0) == 1
+                && stats.first_deployed.as_deref() == Some(char_id)
+                && stats.dead_count(char_id)? == 0
+                && stats.withdrawn.get(char_id).copied().unwrap_or(0) == 0
+        }
         "EquipmentSquadPro"
         | "EquipmentSquadPos"
         | "EquipmentSquadStar"
         | "EquipmentSquadNum"
         | "EquipmentSquadProEx" => squad_rule_hit(package, template, params, char_id, ctx, 3)?,
         "EquipmentSquadNoAnyDead" => {
-            let members = ctx.other_char_ids(char_id)?;
-            let mut any = vec![char_id];
-            any.extend(members);
-            let mut dead_total = 0i64;
-            for id in any {
-                dead_total += stats.dead_count(id)?;
-            }
-            dead_total == 0
+            stats.has_char_stats
+                && !stats
+                    .dead
+                    .iter()
+                    .any(|(id, count)| id.starts_with("char_") && *count > 0)
         }
         "EquipmentCharKilledStage" => {
             let threshold = param_num(params, 3, 1);
-            stats.kill_count(char_id).map(|value| value >= threshold)?
+            let ids = split_ids(param_text(params, 2));
+            stats.kill_sum(&ids).map(|value| value >= threshold)?
         }
         "EquipmentEventStageMore" => {
             let key = param_text(params, 3);
@@ -921,26 +1000,26 @@ fn advance_for(
         }
         "EquipmentDamageStage" => {
             let threshold = param_num(params, 3, 0);
-            let type_index = param_num(params, 4, 0);
-            let value = if type_index > 0 {
-                stats.element_damage(char_id, type_index as usize)?
-            } else {
+            let element = param_num(params, 4, 0);
+            let value = if element == 0 {
                 stats.damage(char_id)?
+            } else {
+                stats.element_damage(char_id, element)?
             };
             value >= threshold
         }
         "EquipmentDamageTypeStage" => {
             let threshold = param_num(params, 3, 0);
-            let index = param_num(params, 4, 0).max(0) as usize;
+            let damage_type = param_num(params, 4, 0);
             stats
-                .element_damage(char_id, index)
+                .damage_by_type(char_id, damage_type)
                 .map(|value| value >= threshold)?
         }
         "EquipmentElementBurstStage" => {
             let threshold = param_num(params, 3, 1);
-            let index = param_num(params, 4, 0).max(0) as usize;
+            let element = param_num(params, 4, 0);
             stats
-                .element_burst(char_id, index)
+                .element_burst(char_id, element)
                 .map(|value| value >= threshold)?
         }
         "EquipmentStageDeployCntAndSpec" => {
@@ -952,7 +1031,7 @@ fn advance_for(
                 .deploy
                 .iter()
                 .filter(|(id, count)| {
-                    **count > 0 && !id.starts_with("token_") && id.as_str() != char_id
+                    **count > 0 && id.starts_with("char_") && id.as_str() != char_id
                 })
                 .count() as i64;
             deployers <= max_others
@@ -1072,16 +1151,20 @@ pub fn record_battle_progress(
     }
     let index = mission_index(package);
     let ctx = BattleCtx::build(state, package, input);
-    if ctx.on_field.is_empty() {
+    if ctx.inst_by_char.is_empty() {
         return Ok(Vec::new());
     }
-    let stats = StatView::parse(input.stats);
+    let stats = StatView::parse(input.stats, &ctx.inst_by_char);
     let mut advances: Vec<EquipMissionAdvance> = Vec::new();
     let mut seen: HashSet<String> = HashSet::new();
     // 按 charId 排序遍历，保证 WAL payload 顺序确定（HashSet 迭代顺序不稳定）。
-    let mut on_field: Vec<&String> = ctx.on_field.iter().collect();
-    on_field.sort();
-    for char_id in on_field {
+    let mut own_members: Vec<_> = ctx.inst_by_char.iter().collect();
+    own_members.sort_unstable_by(|(left, _), (right, _)| left.cmp(right));
+    for (char_id, inst) in own_members {
+        // 战报的逐干员计数不区分同形态自有和助战实例。
+        if ctx.assist_char.as_ref() == Some(char_id) {
+            continue;
+        }
         let Some(indices) = index.by_char.get(char_id) else {
             continue;
         };
@@ -1102,12 +1185,7 @@ pub fn record_battle_progress(
                 continue;
             }
             // 已解锁模组不再推进任务（真实官服档：已解锁模组的任务条目为空）。
-            if ctx
-                .inst_by_char
-                .get(char_id)
-                .copied()
-                .is_some_and(|inst| equip_unlocked(state, inst, &def.equip_id))
-            {
+            if equip_unlocked(state, *inst, &def.equip_id) {
                 continue;
             }
             let Some(advance) = advance_for(package, def, &ctx, &stats) else {
@@ -1122,7 +1200,7 @@ pub fn record_battle_progress(
                     if delta <= 0 {
                         continue;
                     }
-                    current.saturating_add(delta)
+                    current.saturating_add(delta).min(target)
                 }
                 (Kind::Sum, Advance::Hit) => continue,
                 (_, Advance::Sum(_)) => continue,

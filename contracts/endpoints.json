@@ -13357,6 +13357,11 @@
             "source": "client"
           },
           {
+            "name": "push_message",
+            "wire": "pushMessage",
+            "kind": "optional-json"
+          },
+          {
             "name": "playerDataDelta",
             "kind": "delta"
           }
@@ -13647,6 +13652,11 @@
             "wire": "pryResult",
             "kind": "json",
             "source": "compat"
+          },
+          {
+            "name": "push_message",
+            "wire": "pushMessage",
+            "kind": "optional-json"
           },
           {
             "name": "playerDataDelta",
@@ -14931,6 +14941,11 @@
             "source": "compat"
           },
           {
+            "name": "push_message",
+            "wire": "pushMessage",
+            "kind": "optional-json"
+          },
+          {
             "name": "playerDataDelta",
             "kind": "delta"
           }
@@ -15149,6 +15164,11 @@
             "wire": "pryResult",
             "kind": "json",
             "source": "compat"
+          },
+          {
+            "name": "push_message",
+            "wire": "pushMessage",
+            "kind": "optional-json"
           },
           {
             "name": "playerDataDelta",

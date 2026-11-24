@@ -3482,17 +3482,7 @@ async fn handle_inner(
             }
             let provider_is_friend = provider_uid.as_ref()
                 .is_some_and(|provider| state.social().read(|social| social.has_friend(&uid, provider)));
-            let assist_friend = req
-                .assist_friend
-                .get("charInstId")
-                .and_then(serde_json::Value::as_i64)
-                .map(|id| id.to_string())
-                .or_else(|| {
-                    req.assist_friend
-                        .as_str()
-                        .filter(|text| !text.is_empty())
-                        .map(str::to_string)
-                });
+            let assist_friend = start_battle_assist(&req.assist_friend);
             let is_replay = req.is_replay.unwrap_or(false);
             let six_star_tags = req
                 .extra
@@ -3761,17 +3751,7 @@ async fn handle_inner(
             }
             let provider_is_friend = provider_uid.as_ref()
                 .is_some_and(|provider| state.social().read(|social| social.has_friend(&uid, provider)));
-            let assist_friend = req
-                .assist_friend
-                .get("charInstId")
-                .and_then(serde_json::Value::as_i64)
-                .map(|id| id.to_string())
-                .or_else(|| {
-                    req.assist_friend
-                        .as_str()
-                        .filter(|text| !text.is_empty())
-                        .map(str::to_string)
-                });
+            let assist_friend = start_battle_assist(&req.assist_friend);
             let is_replay = req.is_replay.unwrap_or(false);
             let out = send_to_shard(&state, &uid, |reply| ShardRequest::CampaignV2BattleStart {
                 uid: uid_for_shard,
@@ -5100,6 +5080,24 @@ fn mail_type_text(value: &serde_json::Value) -> Result<Option<String>, ()> {
         _ => return Err(()),
     };
     Ok(Some(name.to_owned()))
+}
+
+/// 普通开战的助战形态来自 SquadFriendData.assistChar，实例号与本方编队无关。
+fn start_battle_assist(friend: &serde_json::Value) -> Option<String> {
+    use serde_json::Value;
+
+    if let Some(char) = friend.get("assistChar") {
+        return ["currentTmpl", "charId"]
+            .into_iter()
+            .filter_map(|field| char.get(field).and_then(Value::as_str))
+            .find(|id| !id.is_empty())
+            .map(str::to_owned);
+    }
+    friend
+        .as_str()
+        .filter(|text| !text.is_empty())
+        .map(str::to_owned)
+        .or_else(|| friend.get("charInstId")?.as_i64().map(|id| id.to_string()))
 }
 
 /// 危机合约战斗请求里的「是否使用助战」（`assistFriend` 非 null / 非空串）。

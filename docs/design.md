@@ -177,6 +177,12 @@ RL06 普通区域构造集中在 `rlv2_map/rogue6.rs`，选中模板一次性返
 
 理想域按区域投影：常规层使用 `module.weather`，黑潭使用当前区域的 `variation`，不把母层天气带入黑潭。路线、商店和节点完成规则由服务端执行；`rlv2/blackstream_battle.rs` 将本场效果合并到客户端原生 `unKeepBuff`，并为消耗螺旋校验编队。两条开战入口、战报结算及 WAL 重放共用这一边界。参见[理想域实现与证据](research/rlv2-zone-reward.md#54-rl06-理想域乌托邦与实托邦)。
 
+### 模组任务
+
+`equipment_mission.rs` 按开战编队的职业形态和胜利战报匹配 `uniequip_table.MissionList`。任务归属限定自有干员，编成限制纳入助战。首部署取 `charStats` 中按首次插入顺序排列的首个干员 `SPAWN`，要求全程留场时再校验该干员的 `DEAD` 和 `WITHDRAW`。伤害优先读取任务专用聚合值，其余按干员实例读取压缩战报。所需统计缺失时保留原进度。
+
+结算把累计值限制在目标内，写入 `equipment.missions` 和 WAL op 211。任务首次达标时，响应发送 `equipmentMission` 推送。现有解锁入口继续校验任务和消耗。2026-10-29 内容包包含 32 种模板、978 条任务。首部署顺序由 PC 客户端 2.7.91 与三组同战官服结算及回放交叉验证。官服结算响应 1583、1601 对证了召唤物伤害归因、目标上限和通知时机。机制入口见 [PRTS 干员模组一览](kb/index.md#progression)。
+
 ## 10. 资源面
 
 资源发布 ID、内容包 hash 与客户端资源版本不是同一个标识。下载、发布和启动导入见[资源更新](resource-updates.md)，不要把游戏 API 的 JSON/gzip 处理直接套到资源请求。

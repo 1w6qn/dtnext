@@ -441,6 +441,25 @@ impl ShardWorker {
         self.log_record(ts, uid, OP_EQUIP_MISSION_PROGRESS, &payload);
     }
 
+    fn equipment_mission_push(missions: &[dtnext_rules::EquipMissionAdvance]) -> Option<Vec<u8>> {
+        let mission_ids: Vec<&str> = missions
+            .iter()
+            .filter(|mission| mission.value >= mission.target)
+            .map(|mission| mission.mission_id.as_str())
+            .collect();
+        if mission_ids.is_empty() {
+            return None;
+        }
+        Some(
+            serde_json::json!([{
+                "path": "equipmentMission",
+                "payload": { "idList": mission_ids },
+            }])
+            .to_string()
+            .into_bytes(),
+        )
+    }
+
     /// 与旧 syncData 记录分离，初始化/跨周只在有实际变化时追加日志。
     fn refresh_retro(&mut self, uid: &str, now: i64) -> Result<(), ShardError> {
         let Some(package) = self.resources.package.clone() else {
@@ -4598,6 +4617,7 @@ impl ShardWorker {
             complete_state = outcome.complete_state,
             "campaignV2 battleFinish"
         );
+        let push_message = Self::equipment_mission_push(&outcome.equip_missions);
         Self::tower_bytes(response::campaign_v2_battle_finish_body(
             outcome.result,
             outcome.ap_fail_return,
@@ -4617,6 +4637,7 @@ impl ShardWorker {
             &diamonds,
             outcome.campaign_fee_before,
             outcome.campaign_fee_after,
+            push_message.as_deref(),
             part.as_bytes(),
         ))
     }
@@ -4643,6 +4664,7 @@ impl ShardWorker {
             b"[]",
             0,
             0,
+            None,
             part.as_bytes(),
         ))
     }
@@ -4903,6 +4925,7 @@ impl ShardWorker {
             complete_state = outcome.complete_state,
             "quest battleFinish"
         );
+        let push_message = Self::equipment_mission_push(&outcome.equip_missions);
         Self::tower_bytes(response::quest_battle_finish_body(
             outcome.result,
             outcome.ap_fail_return,
@@ -4917,6 +4940,7 @@ impl ShardWorker {
             b"[]",
             false,
             b"[]",
+            push_message.as_deref(),
             part.as_bytes(),
         ))
     }
@@ -4938,6 +4962,7 @@ impl ShardWorker {
             b"[]",
             false,
             b"[]",
+            None,
             part.as_bytes(),
         ))
     }
@@ -5090,6 +5115,7 @@ impl ShardWorker {
             complete_state = outcome.complete_state,
             "charBuild addonStage battleFinish"
         );
+        let push_message = Self::equipment_mission_push(&outcome.equip_missions);
         Self::tower_bytes(response::char_build_addon_battle_finish_body(
             outcome.result,
             outcome.ap_fail_return,
@@ -5104,6 +5130,7 @@ impl ShardWorker {
             b"[]",
             false,
             b"[]",
+            push_message.as_deref(),
             part.as_bytes(),
         ))
     }
@@ -5125,6 +5152,7 @@ impl ShardWorker {
             b"[]",
             false,
             b"[]",
+            None,
             part.as_bytes(),
         ))
     }
@@ -5747,6 +5775,7 @@ impl ShardWorker {
             ms_after = milestone.ms_after,
             "vecBreak battleFinish"
         );
+        let push_message = Self::equipment_mission_push(&outcome.equip_missions);
         Self::tower_bytes(response::vec_break_v2_battle_finish_body(
             outcome.result,
             outcome.ap_fail_return,
@@ -5764,6 +5793,7 @@ impl ShardWorker {
             milestone.ms_before,
             milestone.ms_after,
             now,
+            push_message.as_deref(),
             part.as_bytes(),
         ))
     }
@@ -5788,6 +5818,7 @@ impl ShardWorker {
             0,
             0,
             0,
+            None,
             part.as_bytes(),
         ))
     }

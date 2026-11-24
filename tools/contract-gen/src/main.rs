@@ -234,7 +234,7 @@ struct ResponseFieldDef {
     /// JSON 顶层字段名；与参数名不同时用它（例如 Rust 关键字 "box"）。
     #[serde(default)]
     wire: Option<String>,
-    /// i64 | bool | json | delta
+    /// i64 | bool | json | optional-json | delta
     kind: String,
     /// client（默认，必须是客户端响应类字段）| compat（客户端类没有、为兼容保留）。
     #[serde(default)]
@@ -246,6 +246,7 @@ enum RespKind {
     I64,
     Bool,
     Json,
+    OptionalJson,
     Delta,
 }
 
@@ -255,6 +256,7 @@ impl RespKind {
             "i64" => RespKind::I64,
             "bool" => RespKind::Bool,
             "json" => RespKind::Json,
+            "optional-json" => RespKind::OptionalJson,
             "delta" => RespKind::Delta,
             other => bail!("unsupported response field kind: {other}"),
         })
@@ -265,6 +267,7 @@ impl RespKind {
             RespKind::I64 => "i64",
             RespKind::Bool => "bool",
             RespKind::Json => "&[u8]",
+            RespKind::OptionalJson => "Option<&[u8]>",
             RespKind::Delta => "&[u8]",
         }
     }
@@ -274,6 +277,7 @@ impl RespKind {
             RespKind::I64 => "Part::I64",
             RespKind::Bool => "Part::Bool",
             RespKind::Json => "Part::Json",
+            RespKind::OptionalJson => "Part::OptionalJson",
             RespKind::Delta => "Part::Delta",
         }
     }
@@ -1255,7 +1259,7 @@ fn check_response_layout(
                     );
                 }
             }
-            RespKind::Json => {}
+            RespKind::Json | RespKind::OptionalJson => {}
         }
     }
     Ok(())
