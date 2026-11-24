@@ -34,8 +34,22 @@ pub(super) fn scene_choices(detail: &Record<'_>, scene_id: &str) -> Vec<String> 
     if let Some((stem, choices)) = super::blackstream_story::scene_options(scene_id) {
         return choices.iter().map(|id| format!("choice_ro6_{stem}_{id}")).collect();
     }
+    if let Some(selector) = scene_id.strip_prefix("scene_ro6_portal") {
+        if let Some((family, branch)) = selector.rsplit_once('_') {
+            let stem = format!("choice_ro6_portal{family}");
+            return match branch {
+                "enter" => [1, 2, 3, 5, 6].into_iter().map(|n| format!("{stem}_{n}")).collect(),
+                "1" => vec![format!("{stem}_4")],
+                _ => vec!["choice_leave".into()],
+            };
+        }
+    }
 
     let (stem, suffixes): (&str, &[u8]) = match scene_id {
+        "scene_ro6_sala1_enter" => ("ro6_sala1", &[1, 2]),
+        "scene_ro6_sala2_enter" => ("ro6_sala2", &[1, 2]),
+        "scene_ro6_sala1_1" => ("ro6_sala1", &[3]),
+        "scene_ro6_sala2_1" => ("ro6_sala2", &[3]),
         "scene_ro6_sacrifice1_enter" => ("ro6_sacrifice1", &[5, 11]),
         "scene_ro6_sacrifice2_enter" => ("ro6_sacrifice2", &[5, 11]),
         "scene_ro6_scout_enter" => ("ro6_scout", &[1, 2]),

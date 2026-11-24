@@ -64,6 +64,8 @@ pub fn leave_special_zone(state: &mut PlayerState) -> Result<(), RuleError> {
 pub(super) use grid::{initialize_zone_dynamics, settle_resident_victory, is_wandering_resident};
 
 pub(super) use grid::{is_portal as in_grid_portal, leave_if_exhausted as grid_leave_if_exhausted};
+pub(super) use grid::portal_family_available;
+pub(super) use grid::{complete_domain_node, variation as utopia_variation};
 
 pub fn grid_move_to(
     state: &mut PlayerState,
@@ -84,8 +86,10 @@ pub fn grid_move_and_battle_start(
     battle_id: &str,
 ) -> Result<Vec<Value>, RuleError> {
     let hunt = super::blackstream::hunt_waiting(state);
-    let story = !hunt && super::blackstream_story::battle_event(state).is_some();
-    if hunt || story {
+    let queued = state.get(&["rlv2", "current", "player", "pending"])
+        .and_then(|pending| pending.pointer("/0/content/battle/state").and_then(Value::as_i64))
+        == Some(0);
+    if hunt || queued {
         let current = state.get(&["rlv2", "current"]).ok_or_else(|| RuleError::internal("对局状态缺失"))?;
         let (_, node, ..) = cursor_node_with_index(&current).ok_or_else(|| RuleError::internal("待战斗节点位置缺失"))?;
         let same_node = route.as_array().is_some_and(|route|
@@ -95,6 +99,7 @@ pub fn grid_move_and_battle_start(
         if hunt {
             super::blackstream::start_hunt(&mut candidate, now, stage_id, Some(battle_id))?;
             super::mercenary::record_squad(&mut candidate, squad)?;
+            super::blackstream_battle::prepare(&mut candidate, pkg, squad)?;
         } else {
             super::battle::start_queued_battle(&mut candidate, pkg, now, stage_id, squad)?;
             let mut battle = crate::ext::ext_get(&mut candidate, &["rlv2", "battle"])

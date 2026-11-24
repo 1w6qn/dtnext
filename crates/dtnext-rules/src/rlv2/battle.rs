@@ -8,13 +8,14 @@ use super::*;
 // ---------------------------------------------------------------------------
 
 /// 一场战斗的权威结果：battleFinish 请求里的 data（AES 战报）解密后得到。
-#[derive(Debug, Clone, Copy)]
+#[derive(Debug, Clone)]
 pub struct BattleOutcome {
     pub complete_state: i64,
     pub kill_cnt: i64,
     pub leaked_enemies: i64,
     pub interrupt: bool,
     pub give_up: bool,
+    pub deployed: std::collections::BTreeSet<String>,
 }
 
 impl BattleOutcome {
@@ -309,8 +310,21 @@ pub(super) fn start_battle_at_node(
     Ok(battle_id)
 }
 
-/// 启动当前游标上的 ENCOUNTER（type=32）排队战斗，不移动地图游标。
+/// 启动当前节点排队的战斗，不移动地图游标。
 pub fn start_queued_battle(
+    state: &mut PlayerState,
+    pkg: &Package,
+    now: i64,
+    stage_id: &str,
+    squad: &Value,
+) -> Result<String, RuleError> {
+    let mut candidate = state.fork();
+    let id = start_queued_battle_inner(&mut candidate, pkg, now, stage_id, squad)?;
+    *state = candidate;
+    Ok(id)
+}
+
+fn start_queued_battle_inner(
     state: &mut PlayerState,
     pkg: &Package,
     now: i64,
@@ -323,6 +337,7 @@ pub fn start_queued_battle(
     if theme == "rogue_6" && super::blackstream::hunt_waiting(state) {
         let battle_id = super::blackstream::start_hunt(state, now, stage_id, None)?;
         super::mercenary::record_squad(state, squad)?;
+        super::blackstream_battle::prepare(state, pkg, squad)?;
         return Ok(battle_id);
     }
     let Some(mut player) = state.get(&["rlv2", "current", "player"]) else {
@@ -396,7 +411,9 @@ pub fn start_queued_battle(
                     .and_then(|pos| pos.get("y"))
                     .and_then(Value::as_i64)
                     == Some(y)
-                && (story_battle || node.get("type").and_then(Value::as_i64) == Some(32))
+                && (story_battle
+                    || node["type"].as_i64() == Some(32)
+                    || (theme == "rogue_6" && node["type"].as_i64() == Some(262_144)))
         })
         .map(|(index, node)| {
             (
@@ -450,6 +467,9 @@ pub fn start_queued_battle(
         .and_then(Value::as_object_mut)
         .ok_or_else(|| RuleError::bad_request("战斗事件数据无效"))?;
     battle.insert("state".to_string(), json!(1));
+    if theme == "rogue_6" && stage.starts_with("ro6_duel_") {
+        battle.insert("isFailProtect".into(), json!(true));
+    }
     for (key, value) in [
         ("chestCnt", json!(0)),
         ("goldTrapCnt", json!(0)),
@@ -481,6 +501,7 @@ pub fn start_queued_battle(
     if story_battle { super::blackstream_story::battle_started(state)?; }
     if theme == "rogue_6" {
         super::mercenary::record_squad(state, squad)?;
+        super::blackstream_battle::prepare(state, pkg, squad)?;
     }
     Ok(battle_id)
 }
@@ -525,6 +546,15 @@ pub fn battle_finish_with_data(
             .get("giveUp")
             .and_then(Value::as_bool)
             .unwrap_or(false),
+        deployed: report.pointer("/battleData/stats/charStats")
+            .and_then(Value::as_array)
+            .into_iter()
+            .flatten()
+            .filter(|row| row.pointer("/Key/counterType").is_some_and(|kind| {
+                kind.as_i64() == Some(0) || kind.as_str() == Some("SPAWN")
+            }))
+            .filter_map(|row| row.pointer("/Key/charId").and_then(Value::as_str).map(str::to_owned))
+            .collect(),
     };
     let finish = battle_finish(state, pkg, now, &outcome)?;
     Ok((outcome, finish))
@@ -614,7 +644,8 @@ fn battle_finish_inner(
     } else {
         zone_end || node_type & 4 != 0
     };
-    let mut victory = outcome.victory();
+    let duel = theme == "rogue_6" && stage.starts_with("ro6_duel_");
+    let mut victory = if duel { outcome.perfect() && !outcome.give_up && !outcome.interrupt } else { outcome.victory() };
     let mut scrap_damage = (0, 0);
     // 局内运行计数（阶段 2）：GAME_SETTLE 摘要的 cntBattle*/cntKillEnemy/cntPerfectBattle
     // 不能由 trace 推导（官方与到达数有偏差），在战斗结束时累加到 dnExt.rlv2.run.*。
@@ -638,7 +669,9 @@ fn battle_finish_inner(
     let mut push_messages = Vec::new();
     if theme == "rogue_6" {
         if let Some(mut current) = state.get(&["rlv2", "current"]) {
-            scrap_damage = scrap::apply_leak_penalty(&current, &mut player, outcome.leaked_enemies);
+            if !duel {
+                scrap_damage = scrap::apply_leak_penalty(&current, &mut player, outcome.leaked_enemies);
+            }
             if scrap_damage.1 > 0
                 && player
                     .pointer("/property/hp/current")
@@ -656,6 +689,9 @@ fn battle_finish_inner(
         if let Some(leave) = super::mercenary::retire(state, &snapshot)? {
             push_messages.push(leave);
         }
+        if duel && victory {
+            super::blackstream_battle::lock_deployed(state, pkg, &snapshot, &outcome.deployed)?;
+        }
     }
     if hunt {
         super::blackstream::finish_hunt(state, victory, now)?;
@@ -667,13 +703,13 @@ fn battle_finish_inner(
             push_messages.extend(super::blackstream::clear_weather(state, pkg, zone, &node_index, now)?);
         }
     }
-    let event = if victory && !final_battle {
+    let event = if (victory && !final_battle) || duel {
         let Some(detail) = pkg.record(RLV2_TABLE, RLV2_DETAILS, &theme) else {
             return Err(RuleError::bad_request(format!("未知集成战略主题：{theme}")));
         };
         let rows = player_level_table(&detail);
         let mut property = player.get("property").cloned().unwrap_or_else(|| json!({}));
-        let mut earn = if hunt && !hunt_boss {
+        let mut earn = if (hunt && !hunt_boss) || (duel && !victory) {
             json!({"damage":0,"hp":0,"shield":0,"exp":0,"populationMax":0,"squadCapacity":0,"maxHpUp":0})
         } else {
             apply_battle_exp(&mut property, &rows, outcome.perfect())
@@ -689,10 +725,18 @@ fn battle_finish_inner(
             "type": "BATTLE_REWARD",
             "content": { "battleReward": {
                 "earn": earn,
-                "rewards": if hunt && !hunt_boss {
+                "rewards": if duel && !victory {
+                    Vec::new()
+                } else if hunt && !hunt_boss {
                     super::blackstream::hunt_reward(&detail, now, stage)
                 } else if theme == "rogue_6" {
-                    scrap::battle_rewards(state, pkg, &detail, now, &snapshot)
+                    let mut rewards = scrap::battle_rewards(state, pkg, &detail, now, &snapshot);
+                    if snapshot["fertileHope"].as_bool() == Some(true) {
+                        if let Some(id) = scrap::random_id(pkg, |_| true, now, &format!("fertile|{}", snapshot["battleId"])) {
+                            rewards.push(json!({"index":rewards.len(),"done":0,"items":[{"id":id,"count":1,"sub":0}]}));
+                        }
+                    }
+                    rewards
                 } else { Vec::new() },
                 "show": "1",
                 "state": 0,

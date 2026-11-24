@@ -665,6 +665,10 @@ fn counter_key(template: &str, param: &[String]) -> Option<String> {
         | "BuildingManufactureProductTimes"
         | "BuildingRecycleProductCount"
         | "TotalCheckinCount" => Some(template.to_string()),
+        "Rlv2KillWeather" => {
+            let theme = param.first().filter(|id| !id.is_empty())?;
+            Some(format!("{template}|{theme}"))
+        }
         "BuildingWorkshopSynthesisGroupByID" => {
             // 保留旧存储键供分类/迁移识别；新求值只读已知去重配方集合。
             let group = param.get(1).map(String::as_str).unwrap_or("");
@@ -819,6 +823,18 @@ fn bump_counter(state: &mut PlayerState, key: &str, delta: i64) {
     }
     let next = counter_value(state, key).saturating_add(delta);
     let _ = crate::ext::ext_set_i64(state, &["medal", "counters", key], next);
+}
+
+pub(crate) fn record_rlv2_weather_clear(
+    state: &mut PlayerState,
+    pkg: &Package,
+    now: i64,
+    theme: &str,
+) -> Result<(), RuleError> {
+    let template = "Rlv2KillWeather";
+    bump_counter(state, &format!("{template}|{theme}"), 1);
+    settle_event_counter_medals(state, pkg, now, template)?;
+    Ok(())
 }
 
 // —— 事件侧点亮集合（pendingFinished） ——
@@ -1779,6 +1795,10 @@ fn evaluate_progress(
                 .get(&["dungeon", "sixStar", "groups", group, "point"])
                 .and_then(|value| value.as_i64())?;
             Some((point, target))
+        }
+        "Rlv2KillWeather" => {
+            counter_progress(ctx, state, template, param, param_num(param, 1, 0))
+                .and_then(progress_pair)
         }
         "Rlv2PassNode" => {
             // param = [主题, 节点数]。进度 = record.stageCnt 各关通关次数合计

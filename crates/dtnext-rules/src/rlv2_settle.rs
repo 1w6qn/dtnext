@@ -1001,6 +1001,17 @@ pub fn build_summary(
         "rogue_3" => {
             record.insert("totemList".into(), json!(totem_list));
         }
+        "rogue_6" => {
+            for (domain, key) in [
+                ("main", "cntWeatherMainGain"),
+                ("sub", "cntWeatherSubGain"),
+                ("clear", "cntWeatherMainClear"),
+            ] {
+                let counts = crate::ext::ext_get(state, &["rlv2", "run", "domains", domain])
+                    .unwrap_or_else(|| json!({}));
+                record.insert(key.into(), counts);
+            }
+        }
         _ => {}
     }
 

@@ -5,7 +5,7 @@ use std::collections::BTreeMap;
 
 use dtnext_data::{Package, Record};
 use serde::{Deserialize, Serialize};
-use serde_json::{json, Map, Value};
+use serde_json::{Map, Value, json};
 
 const BATTLE_NORMAL: i64 = 1;
 const BATTLE_ELITE: i64 = 2;
@@ -15,6 +15,7 @@ const BLACKSTREAM_VEINS: &str = "rogue_6_weather_1";
 const FERTILE_HOPE: &str = "rogue_6_weather_8";
 const DIFFUSE_FOG: &str = "rogue_6_weather_9";
 const BEAUTIFUL_NEW_LAND: &str = "rogue_6_weather_10";
+const STOREROOM: &str = "rogue_6_weather_5";
 const BETTERMENT: &str = "rogue_6_subweather_4";
 
 pub(crate) const FATE_PRIVATE_PATH: &[&str] = &["rlv2", "run", "blackstreamFate"];
@@ -55,8 +56,7 @@ pub(crate) fn practopia_chance(floor: i64, grade: i64) -> u8 {
         .unwrap_or(0)
 }
 
-/// 在常规层地图已选好关卡后调用。未知的官方理念权重用等权近似；
-/// 「美丽新大地」的自然权重未确认，暂只接受事件指定；不为理想源重写其他节点。
+/// 在常规层地图已选好关卡后调用。常见理念等权；美丽新大地单独走低权重。
 pub(crate) fn generate_practopia(
     pkg: &Package,
     nodes: &Map<String, Value>,
@@ -88,13 +88,14 @@ pub(crate) fn generate_practopia(
     let catalog = pkg
         .record("roguelike_topic_table", "Modules", "rogue_6")?
         .table("Weather")?;
+    let rare = forced.is_none() && crate::random::next_f64(&mut seed) < 0.01;
     let main = weather_ids(catalog, "MainWeatherData", |row| {
         let kind = row.str("Type").unwrap_or_default();
         !kind.is_empty()
             && row.i64("Level") == Some(level)
             && !(floor == 1 && kind == BLACKSTREAM_VEINS)
             && forced.map_or_else(
-                || !row.bool("IsPositive").unwrap_or(false) && kind != BEAUTIFUL_NEW_LAND,
+                || !row.bool("IsPositive").unwrap_or(false) && (kind == BEAUTIFUL_NEW_LAND) == rare,
                 |forced| kind == forced,
             )
     });
@@ -211,6 +212,42 @@ impl PolicyImpact {
 }
 
 impl Weather {
+    pub(crate) fn covered_nodes(&self) -> impl Iterator<Item = &str> {
+        self.effect_area.keys().map(String::as_str)
+    }
+
+    pub(crate) fn main_at(&self, node: &str) -> Option<&str> {
+        (!self.current_main.is_empty() && self.effect_area.contains_key(node))
+            .then_some(self.current_main.as_str())
+    }
+
+    pub(crate) fn archive_entries(&self) -> [(&'static str, &str); 2] {
+        [("main", &self.current_main), ("sub", &self.current_sub)]
+    }
+
+    pub(crate) fn fertile_at(&self, node: &str) -> bool {
+        self.main_is(FERTILE_HOPE) && self.effect_area.contains_key(node)
+    }
+
+    pub(crate) fn storeroom_at(&self, node: &str) -> Option<(usize, i64)> {
+        if !self.main_is(STOREROOM) {
+            return None;
+        }
+        match self.main_at(node)?.rsplit_once('_')?.1 {
+            "a" => Some((1, 90)),
+            "b" => Some((2, 70)),
+            "c" => Some((3, 50)),
+            _ => None,
+        }
+    }
+
+    pub(crate) fn is_eye(&self, node: &str) -> bool {
+        !self.current_main.is_empty()
+            && !self.eye.is_empty()
+            && self.eye == node
+            && !self.main_is(FERTILE_HOPE)
+    }
+
     fn main_is(&self, kind: &str) -> bool {
         self.current_main
             .rsplit_once('_')
@@ -233,10 +270,10 @@ impl Weather {
             return impact;
         }
         for node in route {
-            self.weather_step = self.weather_step.saturating_add(1);
             if !self.effect_area.contains_key(node) {
                 continue;
             }
+            self.weather_step = self.weather_step.saturating_add(1);
             match self.current_sub.as_str() {
                 BETTERMENT => impact.natural_scrap_value_gain += 2,
                 _ if ignores_negative_policy => {}
@@ -252,11 +289,7 @@ impl Weather {
     /// 仅在普通实托邦的理想源被实际摧毁时调用；离层重置不等于消除。
     /// 返回值供客户端提示、奖励和图鉴／勋章计数使用；重复调用不会再次成功。
     pub(crate) fn clear_on_source_destroyed(&mut self, node: &str) -> Option<WeatherClear> {
-        if self.current_main.is_empty()
-            || self.eye.is_empty()
-            || self.eye != node
-            || self.main_is(FERTILE_HOPE)
-        {
+        if !self.is_eye(node) {
             return None;
         }
         let old = std::mem::take(self);

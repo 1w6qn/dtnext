@@ -297,21 +297,23 @@ pub(super) fn configure_rl06_shop(
     current: &Value,
     detail: &Record<'_>,
     shop: &mut Value,
+    zone: &str,
+    node: &str,
     node_type: i64,
     now: i64,
     event_index: i64,
     refresh_generation: i64,
-) {
+) -> usize {
     let theme = "rogue_6";
     let secret = node_type == RL06_SCRAP_SHOP;
     if !secret && !matches!(node_type, EV_SHOP | EV_BATTLE_SHOP) {
-        return;
+        return 0;
     }
     let Some(data) = pkg
         .record(RLV2_TABLE, RLV2_MODULES, theme)
         .and_then(|module| module.table("Scrap"))
     else {
-        return;
+        return 0;
     };
     let gold_id = shop_gold_id(detail, theme);
     if secret {
@@ -356,6 +358,19 @@ pub(super) fn configure_rl06_shop(
         sync_rl06_scrap_recycle(shop, current, detail);
     } else {
         shop["recycleCount"] = json!(0);
+    }
+    if refresh_generation == 0 {
+        if let Some((lost, _)) = super::blackstream::storeroom_at(current, zone, node) {
+            trim_storeroom_shelf(shop, lost);
+            return lost;
+        }
+    }
+    0
+}
+
+fn trim_storeroom_shelf(shop: &mut Value, lost: usize) {
+    if let Some(goods) = shop.get_mut("goods").and_then(Value::as_array_mut) {
+        goods.truncate(goods.len().saturating_sub(lost));
     }
 }
 
@@ -422,7 +437,7 @@ pub(super) fn sync_rl06_scrap_recycle(shop: &mut Value, current: &Value, detail:
             let Some(value) = scrap.get("value").and_then(Value::as_i64) else {
                 continue;
             };
-            let price = value.max(0);
+            let price = super::blackstream::scrap_sale_value(current, value);
             recycle.push(json!({
                 "index": inst_id,
                 "itemId": item_id,
@@ -1141,9 +1156,9 @@ pub(super) fn refresh_rl06_shelf(
     if remaining <= 0 {
         return Ok(false);
     }
-    let node_type = cursor_node(current)
-        .and_then(|(_, node)| node.get("type").and_then(Value::as_i64))
+    let (zone, node, _, _, _, map_node) = cursor_node_with_index(current)
         .ok_or_else(|| RuleError::internal("当前商店节点缺失"))?;
+    let node_type = map_node["type"].as_i64().unwrap_or(0);
     let generation = RL06_REFRESH_LIMIT - remaining + 1;
     if node_type == super::mercenary::NODE {
         shop["goods"] = json!(employ_goods(state, pkg, detail, current, now, seq, generation));
@@ -1164,11 +1179,16 @@ pub(super) fn refresh_rl06_shelf(
         current,
         detail,
         &mut rebuilt,
+        &zone,
+        &node,
         node_type,
         now,
         seq,
         generation,
     );
+    let lost = crate::ext::ext_get_i64(state, &["rlv2", "run", "storeroomShops", &zone, &node])
+        .unwrap_or(0);
+    trim_storeroom_shelf(&mut rebuilt, lost.clamp(0, 3) as usize);
     shop["goods"] = rebuilt["goods"].take();
     shop["refreshCnt"] = json!(remaining - 1);
     shop["refreshCost"] = json!(rl06_refresh_base(current) + RL06_REFRESH_STEP * generation);

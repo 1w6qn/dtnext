@@ -46,7 +46,7 @@ pub(super) fn move_definition<'a>(pkg: &'a Package, id: &str) -> Option<Record<'
     row(&module_definition(pkg)?, "MoveScrapData", id)
 }
 
-fn seed_id(pkg: &Package) -> Option<&str> {
+pub(super) fn seed_id(pkg: &Package) -> Option<&str> {
     module_definition(pkg)?
         .table("ModuleConsts")?
         .str("IdentifyScrapId")
@@ -521,13 +521,14 @@ pub(super) fn sell(
     inst_id: &str,
     now: i64,
 ) -> Result<Vec<Value>, RuleError> {
+    let price = inventory(current)
+        .and_then(|items| items.get(inst_id))
+        .and_then(|item| item.get("value"))
+        .and_then(Value::as_i64)
+        .unwrap_or(0);
+    let price = super::blackstream::scrap_sale_value(current, price);
     let (item, active) = remove(current, inst_id)?;
     let mut pushes = Vec::new();
-    let price = item
-        .get("value")
-        .and_then(Value::as_i64)
-        .unwrap_or(0)
-        .max(0);
     let id = item.get("id").and_then(Value::as_str).unwrap_or_default();
     add_property_i64(player, "gold", price);
     if active {

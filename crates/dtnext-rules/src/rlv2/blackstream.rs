@@ -99,7 +99,11 @@ pub(super) fn after_action(
             .get("pending")
             .and_then(Value::as_array)
             .is_none_or(|events| !events.is_empty())
-        || current
+    {
+        return Ok(false);
+    }
+    super::portal::complete_domain_node(state, current, player)?;
+    if current
             .pointer("/module/gridZone/stepRemain")
             .and_then(Value::as_i64)
             != Some(0)
@@ -336,7 +340,7 @@ fn route(current: &Value) -> Rogue6Route {
 fn weather_roll(
     state: &mut PlayerState,
     current: &Value,
-    floor: i64,
+    from_hunt: bool,
 ) -> Result<PractopiaRoll<'static>, RuleError> {
     for (id, effect) in [
         (
@@ -350,12 +354,40 @@ fn weather_roll(
         ("rogue_6_bad_weather_force", PractopiaRoll::Guaranteed),
     ] {
         let path = ["rlv2", "run", "weatherUsed", id];
-        if has_relic(current, id) && crate::ext::ext_get_i64(state, &path).is_none() {
-            crate::ext::ext_set_i64(state, &path, floor)?;
+        let supplied = current.pointer("/inventory/consumable")
+            .and_then(|items| items[id].as_i64()).unwrap_or(0);
+        let used = crate::ext::ext_get_i64(state, &path).unwrap_or(0);
+        if used < supplied.max(i64::from(has_relic(current, id))) {
+            crate::ext::ext_set_i64(state, &path, used + 1)?;
             return Ok(effect);
         }
     }
+    if from_hunt && has_relic(current, "rogue_6_band_25") {
+        return Ok(PractopiaRoll::Guaranteed);
+    }
     Ok(PractopiaRoll::Natural)
+}
+
+pub(super) fn discover_domain(
+    state: &mut PlayerState,
+    section: &str,
+    id: &str,
+) -> Result<(), RuleError> {
+    if id.is_empty() {
+        return Ok(());
+    }
+    let mut path = vec!["rlv2", "outer", THEME, "collect"];
+    if section == "buff" {
+        path.push("buff");
+    } else {
+        path.extend(["weather", section]);
+    }
+    path.push(id);
+    if state.get(&path).and_then(|row| row["state"].as_i64()) != Some(2) {
+        state.set_value(&path, json!({"state":2,"progress":null}))?;
+    }
+    run_counter_add(state, &["domains", section, id], 1);
+    Ok(())
 }
 
 pub(super) fn enter_floor(
@@ -367,6 +399,7 @@ pub(super) fn enter_floor(
     map_seed: u64,
     extra_ap: i64,
     recalled: bool,
+    from_hunt: bool,
 ) -> Result<Value, RuleError> {
     let mode_grade = grade(current);
     let route = route(current);
@@ -424,20 +457,52 @@ pub(super) fn enter_floor(
             crate::ext::ext_set(state, effects::FATE_PRIVATE_PATH, json!(fate))?;
         }
     }
+    let roll = weather_roll(state, current, from_hunt)?;
     let weather = effects::generate_practopia(
         pkg,
         nodes,
         floor,
         mode_grade,
         seed(now, THEME, &format!("weather|{map_seed}")),
-        weather_roll(state, current, floor)?,
-    );
+        roll,
+    ).unwrap_or_default();
+    let previous = current.pointer("/module/weather").cloned()
+        .and_then(|value| serde_json::from_value::<Weather>(value).ok()).unwrap_or_default();
+    for id in previous.covered_nodes().filter(|id| weather.main_at(id).is_none()) {
+        state.remove_value_with_delta(&["rlv2", "current", "module", "weather", "effectArea", id])?;
+    }
+    for (section, id) in weather.archive_entries() {
+        discover_domain(state, section, id)?;
+    }
+    let (sx, sy) = layout.start;
+    let start_id = (sx * 100 + sy).to_string();
+    let mut native_reveal = std::collections::BTreeSet::from([start_id.clone()]);
+    for (id, node) in nodes.iter() {
+        if matches!(node["type"].as_i64(), Some(4 | 4_194_304 | 8_388_608 | 32_768 | 67_108_864 | 268_435_456)) {
+            native_reveal.insert(id.clone());
+        }
+        if node["type"].as_i64() == Some(67_108_864) {
+            let pos = &node["pos"];
+            let (Some(x), Some(y)) = (pos["x"].as_i64(), pos["y"].as_i64()) else { continue };
+            native_reveal.extend(nodes.iter().filter_map(|(id, node)| {
+                let pos = &node["pos"];
+                (x.abs_diff(pos["x"].as_i64()?) + y.abs_diff(pos["y"].as_i64()?) <= 1)
+                    .then_some(id.clone())
+            }));
+        }
+    }
+    if floor < 6 {
+        for (id, node) in nodes.iter_mut() {
+            if weather.blocks_natural_reveal(id) && !native_reveal.contains(id) {
+                node["visibility"] = json!(if matches!(node["type"].as_i64(), Some(1 | 2 | 262_144 | 134_217_728)) { 2 } else { 1 });
+            }
+        }
+    }
     let module = current
         .get_mut("module")
         .ok_or_else(|| RuleError::internal("黑流树海模块缺失"))?;
-    module["weather"] = json!(weather.unwrap_or_default());
+    module["weather"] = json!(weather);
     let start = layout.start;
-    let start_id = (start.0 * 100 + start.1).to_string();
     let projected: Map<String, Value> = nodes
         .iter()
         .map(|(id, node)| {
@@ -546,6 +611,7 @@ fn invalidate_floor(
     for path in [
         ["rlv2", "run", "gridBandits", key],
         ["rlv2", "run", "scrapShops", key],
+        ["rlv2", "run", "storeroomShops", key],
         ["rlv2", "run", "scrapSoldAtShop", key],
         ["rlv2", "portal", "pinnedScenes", key],
     ] {
@@ -611,6 +677,17 @@ pub(super) fn active_weather(current: &Value, zone: i64) -> Weather {
     }
 }
 
+pub(super) fn storeroom_at(current: &Value, zone: &str, node: &str) -> Option<(usize, i64)> {
+    active_weather(current, zone.parse().ok()?).storeroom_at(node)
+}
+
+pub(super) fn scrap_sale_value(current: &Value, value: i64) -> i64 {
+    let percent = cursor_node_with_index(current)
+        .and_then(|(zone, node, ..)| storeroom_at(current, &zone, &node))
+        .map_or(100, |(_, percent)| percent);
+    value.max(0).saturating_mul(percent) / 100
+}
+
 pub(super) fn weather_move<'a>(
     pkg: &Package,
     current: &mut Value,
@@ -618,9 +695,10 @@ pub(super) fn weather_move<'a>(
     weather: &mut Weather,
     route: impl IntoIterator<Item = &'a str>,
 ) -> Result<(), RuleError> {
-    let ignores = ["rogue_6_band_16", "rogue_6_band_25"]
-        .iter()
-        .any(|id| has_relic(current, id));
+    let ignores = relics(current)
+        .flat_map(|id| relic_buffs(pkg, THEME, id).unwrap_or_default())
+        .any(|buff| buff.key == "ban_buff"
+            && buff.text("buff_key").as_deref() == Some("immediate_cost_on_weather_step"));
     let impact = weather.advance_route(route, ignores);
     impact.apply_to_property(&mut player["property"]);
     scrap::appreciate_natural(pkg, current, impact.natural_scrap_value_gain)?;
@@ -639,9 +717,13 @@ pub(super) fn clear_weather(
         return Ok(Vec::new());
     };
     let mut weather = active_weather(&current, zone);
+    let covered: Vec<_> = weather.covered_nodes().map(str::to_owned).collect();
     let Some(clear) = weather.clear_on_source_destroyed(node) else {
         return Ok(Vec::new());
     };
+    for id in &covered {
+        state.remove_value_with_delta(&["rlv2", "current", "module", "weather", "effectArea", id])?;
+    }
     let detail = pkg
         .record(RLV2_TABLE, RLV2_DETAILS, THEME)
         .ok_or_else(|| RuleError::internal("黑流树海主题缺失"))?;
@@ -679,5 +761,9 @@ pub(super) fn clear_weather(
         current["inventory"].take(),
     )?;
     run_counter_add(state, &["weatherCleared"], 1);
+    run_counter_add(state, &["domains", "clear", &clear.main_id], 1);
+    if matches!(current.pointer("/game/mode").and_then(Value::as_str), Some("NORMAL" | "MONTH_TEAM")) {
+        crate::medal_progress::record_rlv2_weather_clear(state, pkg, now, THEME)?;
+    }
     Ok(vec![clear.push_message()])
 }

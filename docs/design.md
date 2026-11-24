@@ -169,6 +169,8 @@ RL06 普通区域构造集中在 `rlv2_map/rogue6.rs`，选中模板一次性返
 
 应急助力复用商店请求与节点存档，由 `rlv2/mercenary.rs` 提供佣兵名单、入队结构和战后退队规则。开战从本局编队选出佣兵实例写入私有战斗快照；结算按快照删除局内干员，不依赖战报里的部署统计。佣兵规则和取证见[应急助力](research/rlv2-shop-data.md#rl06-应急助力)。
 
+理想域按区域投影：常规层使用 `module.weather`，黑潭使用当前区域的 `variation`，不把母层天气带入黑潭。路线、商店和节点完成规则由服务端执行；`rlv2/blackstream_battle.rs` 将本场效果合并到客户端原生 `unKeepBuff`，并为消耗螺旋校验编队。两条开战入口、战报结算及 WAL 重放共用这一边界。参见[理想域实现与证据](research/rlv2-zone-reward.md#54-rl06-理想域乌托邦与实托邦)。
+
 ## 10. 资源面
 
 资源发布 ID、内容包 hash 与客户端资源版本不是同一个标识。下载、发布和启动导入见[资源更新](resource-updates.md)，不要把游戏 API 的 JSON/gzip 处理直接套到资源请求。

@@ -187,7 +187,9 @@ pub(in crate::rlv2) fn initialize_zone_dynamics(
     if crate::ext::ext_get(state, &path).is_some() {
         return Ok(());
     }
-    let eligible = grade(current) >= 4 && (1001..=1004).contains(&zone);
+    let undead = current["map"]["zones"][&zone_key]["variation"]
+        .as_array().is_some_and(|ids| ids.iter().any(|id| id.as_str() == Some("variation_6")));
+    let eligible = undead || grade(current) >= 4 && (1001..=1004).contains(&zone);
     let radius = view_radius(state, current);
     let run_start = current
         .pointer("/game/start")
@@ -239,7 +241,9 @@ pub(in crate::rlv2) fn initialize_zone_dynamics(
     if !camps.is_empty() && !stages.is_empty() {
         let start = format!("{}", start.0 * 100 + start.1);
         let mut glades = nearby_glades(nodes, grid, &camps, &start);
-        let limit = if recalled {
+        let limit = if undead {
+            6
+        } else if recalled {
             random_index(&mut rng, 4)
         } else {
             3
@@ -283,6 +287,8 @@ pub(super) fn step_bandits(
     if before.is_empty() {
         return Ok(());
     }
+    let eye = module.pointer("/weather/eye").and_then(Value::as_str).map(str::to_owned);
+    let ordinary = zone_key.parse::<i64>().is_ok_and(|zone| (1000..=1005).contains(&zone));
     let (nodes, grid) = nodes_mut(map, module, zone_key)?;
     let mut rng = SeededRng::new(seed(
         now,
@@ -302,6 +308,7 @@ pub(super) fn step_bandits(
         let candidates: BTreeSet<_> = neighbours(node)
             .filter(|id| {
                 id != player_id
+                    && !(ordinary && eye.as_deref() == Some(id.as_str()))
                     && !before.contains_key(id)
                     && !occupied.contains_key(id)
                     && nodes.get(id).zip(grid.get(id)).is_some_and(|(node, grid)| {
@@ -309,7 +316,7 @@ pub(super) fn step_bandits(
                         node["zone_end"].as_bool() != Some(true)
                             && grid["state"].as_i64() != Some(2)
                             && node_kind(node, grid)
-                                .is_some_and(|kind| kind != RESIDENT && !is_revisitable(kind))
+                                    .is_some_and(|kind| kind != RESIDENT && (kind == GLADE || !is_revisitable(kind)))
                     })
             })
             .collect();
