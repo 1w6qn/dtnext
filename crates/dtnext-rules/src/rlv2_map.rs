@@ -426,8 +426,8 @@ pub(crate) fn apply_stage_pool_config(
         } else {
             continue;
         };
-        // RL06 首领来自线路，不能被通用池覆盖成另一结局。
-        if (theme == "rogue_6" && kind == PoolKind::StageBoss) || !config.has_pool(kind) {
+        // RL05/06 首领来自剧情线路，不能被通用池换成另一结局。
+        if (matches!(theme, "rogue_5" | "rogue_6") && kind == PoolKind::StageBoss) || !config.has_pool(kind) {
             continue;
         }
         let prefix_kind = match kind {
@@ -1612,7 +1612,7 @@ fn grid_rogue5_zone(detail: &Record<'_>, zone: i64, seed: u64, rules: &FloorConf
             g.set_type(0, 1, INCIDENT);
             g.set_type(1, 0, BATTLE_NORMAL);
             g.set_type(1, 1, INCIDENT);
-            g.set_type(2, 0, BATTLE_NORMAL);
+            g.set_type(2, 0, BATTLE_ELITE);
             g.set_type(2, 1, BATTLE_NORMAL);
             g.set_type(3, 0, INCIDENT);
             g.set_type(3, 1, BATTLE_NORMAL);
@@ -1629,7 +1629,7 @@ fn grid_rogue5_zone(detail: &Record<'_>, zone: i64, seed: u64, rules: &FloorConf
             g.set_type(2, 0, INCIDENT);
             g.set_type(2, 1, BATTLE_NORMAL);
             g.set_type(3, 0, BATTLE_NORMAL);
-            g.set_type(3, 1, WISH);
+            g.set_type(3, 1, EXPEDITION);
             g.set_type(4, 0, PORTAL);
             g.set_type(4, 1, PORTAL);
             g.set_zone_end(4, 0);
@@ -1649,7 +1649,7 @@ fn grid_rogue5_zone(detail: &Record<'_>, zone: i64, seed: u64, rules: &FloorConf
             g.set_type(2, 1, INCIDENT);
             g.set_type(2, 2, REST);
             g.set_type(3, 0, BATTLE_NORMAL);
-            g.set_type(3, 1, WISH);
+            g.set_type(3, 1, ROGUE5_STASHED);
             g.set_type(3, 2, SACRIFICE);
             g.set_type(4, 0, STORY);
             g.set_type(5, 0, BATTLE_BOSS);
@@ -1687,6 +1687,8 @@ fn grid_rogue5_zone(detail: &Record<'_>, zone: i64, seed: u64, rules: &FloorConf
         }
     };
     let normal = stage_pool(detail, &format!("ro5_n_{zone}_"));
+    let elite = stage_pool(detail, &format!("ro5_e_{zone}_"));
+    let mut rng = Rng::new(seed, "rogue_5|elite");
     // 第五层默认为破岁阵祀；祠堂口改写为昔字如烟，不能直接以层号选关卡。
     let boss = match zone {
         3 => first_stage(detail, "ro5_b_1"),
@@ -1702,6 +1704,11 @@ fn grid_rogue5_zone(detail: &Record<'_>, zone: i64, seed: u64, rules: &FloorConf
                         let stage = normal[idx % normal.len()].clone();
                         grid.set_stage(x, y, stage);
                         idx += 1;
+                    }
+                }
+                BATTLE_ELITE => {
+                    if let Some(stage) = pick_stage(&mut rng, &elite) {
+                        grid.set_stage(x, y, stage);
                     }
                 }
                 BATTLE_BOSS => {

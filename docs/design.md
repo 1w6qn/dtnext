@@ -161,7 +161,7 @@
 
 训练室从载荷版本 6 起记录同一对干员在单次训练中的实际协助时长。艾丽妮、逻各斯协助满 5 小时后，同一学员下一次训练的基础时长减半；任一方移出工位即失效。版本 7 在实际完训时给全程协助且未涣散的左乐按专精档位累计武道，满点可消耗一次使近卫专一即时完成。导入档不追补历史协助；已攒武道按教官实例保留，离岗是否清零及恰在完训秒涣散的官服口径仍待实测。
 
-集成战略保持 `dtnext-rules::rlv2` 的既有公开路径；该模块为稳定门面。规则按开局 `rlv2/run.rs`、行进与迷雾 `rlv2/exploration.rs`、战斗与奖励 `rlv2/battle.rs` / `rlv2/battle_reward.rs`、场景生成与选项结算 `rlv2/encounter.rs` / `rlv2/choice.rs`、特殊区域 `rlv2/portal/{hidden,sky,grid}.rs`、骰子 `rlv2/dice.rs`、商店与投资 `rlv2/shop.rs` / `rlv2/trader.rs`、招募 `rlv2/recruit.rs` 组织。portal 门面协调主题路由与生命周期；主题模块拥有专属地图/节点状态，公共移动、战斗请求由现有 exploration/battle 规则执行。客户端可见状态写在 current map/module，返回位置等服务端控制状态写入 dnExt。事件映射读取显式传入的内容包，不在规则层做运行时文件 IO；跨阶段事件序号、业务种子、模式映射、默认结局与局内计数位于 `rlv2/common.rs`。地图生成与最终结算分别见 `rlv2_map.rs`、`rlv2_settle.rs`；分片请求和 WAL 重放继续调用同一公开规则路径。
+集成战略保持 `dtnext-rules::rlv2` 的既有公开路径；该模块为稳定门面。规则按开局 `rlv2/run.rs`、行进与迷雾 `rlv2/exploration.rs`、战斗与奖励 `rlv2/battle.rs` / `rlv2/battle_reward.rs`、场景生成与选项结算 `rlv2/encounter.rs` / `rlv2/choice.rs`、特殊区域 `rlv2/portal/{hidden,sky,grid}.rs`、骰子 `rlv2/dice.rs`、商店与投资 `rlv2/shop.rs` / `rlv2/trader.rs`、招募 `rlv2/recruit.rs` 组织。portal 门面协调主题路由与生命周期；主题模块拥有专属地图/节点状态，公共移动、战斗请求由现有 exploration/battle 规则执行。客户端可见状态写在 current map/module，返回位置等服务端控制状态写入 dnExt。事件映射读取显式传入的内容包，不在规则层做运行时文件 IO；跨阶段事件序号、业务种子、模式映射、默认结局与局内计数位于 `rlv2/common.rs`。地图生成与最终结算分别见 `rlv2_map.rs`、`rlv2_settle.rs`；分片请求和 WAL 重放继续调用同一公开规则路径。 界园的结局资格、剧情编队和秉烛由 `rlv2/jiyuan.rs` 接收探索与战报事实；培训模块只消费已确认的业务结果，不从普通击杀或完成状态反推特殊事件。
 
 集成战略局外成长拆分为 `rlv2/development.rs`（生命游戏树及开局增益快照）、`rlv2/battle_pass.rs`（时段上限与里程碑领奖／购买）、`rlv2/monthly.rs`（更新期委托和实践者报酬）。探索结算是几条进度来源的汇合点，但分别计账；玩家可见的累计、领奖标记与委托槽写入对应的 `outer` 节，局内统计与跨局算子余数只存 `dnExt`。战斗 WAL 保存委托需要的归并统计，不保存整份客户端战报。机制与版本依据见[集成战略局外进度](research/rlv2-meta-flow.md#11-源流堆栈生命游戏与更新期任务当前实现)。
 

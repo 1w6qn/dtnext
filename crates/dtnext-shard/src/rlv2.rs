@@ -219,6 +219,7 @@ impl ShardWorker {
         uid: &str,
         now: i64,
         to: &serde_json::Value,
+        squad: &serde_json::Value,
     ) -> ShardResult {
         let package = self
             .resources
@@ -227,11 +228,12 @@ impl ShardWorker {
             .ok_or_else(|| ShardError::internal("内容包未加载，无法处理集成战略请求"))?;
         let battle_id = {
             let player = self.player_mut(uid).map_err(anyhow_to_shard)?;
-            dtnext_rules::rlv2::move_and_battle_start(&mut player.player, &package, now, to)
+            dtnext_rules::rlv2::move_and_battle_start(&mut player.player, &package, now, to, squad)
                 .map_err(ShardError::from)?
         };
         let payload = serde_json::to_vec(&serde_json::json!({
             "to": to,
+            "squad": squad,
             "battleId": battle_id,
         }))
         .unwrap_or_default();
@@ -317,6 +319,7 @@ impl ShardWorker {
             "skillTriggers": report.skill_triggers,
             "enemyKills": report.enemy_kills,
             "radianKillEvent": report.radian_kill_event,
+            "jiyuan": report.jiyuan,
         }))
         .unwrap_or_default();
         self.log_record(now, uid, OP_RLV2_BATTLE_FINISH, &payload);
@@ -1352,8 +1355,9 @@ impl ShardWorker {
             now,
             OP_RLV2_SPECIAL_ZONE_LEAVE,
             serde_json::json!({}),
-            |player, _| {
-                dtnext_rules::rlv2::leave_special_zone(&mut player.player)
+            |player, package| {
+                let package = package.ok_or_else(|| ShardError::internal("内容包未加载，无法离开特殊区域"))?;
+                dtnext_rules::rlv2::leave_special_zone(&mut player.player, package, now)
                     .map_err(ShardError::from)?;
                 let part = player.take_delta_part();
                 Ok(ShardReply {

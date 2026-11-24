@@ -8,7 +8,6 @@ use super::{buff_unlocked, current_theme, RLV2_TABLE};
 use crate::RuleError;
 
 const THEME: &str = "rogue_6";
-const BUFF_PATH: &[&str] = &["rlv2", "outer", THEME, "buff"];
 
 fn developments(pkg: &Package) -> Option<List<'_>> {
     common(pkg)?.list("Developments")
@@ -21,9 +20,9 @@ fn nodes<'a>(list: List<'a>) -> impl Iterator<Item = (&'a str, Record<'a>)> {
     })
 }
 
-fn growth_cost(id: &str, node: &Record<'_>) -> Option<i64> {
+fn growth_cost(theme: &str, id: &str, node: &Record<'_>) -> Option<i64> {
     let cost = node.i64("TokenCost")?;
-    (id.starts_with("rogue_6_outbuff_") && cost > 0).then_some(cost)
+    (id.strip_prefix(theme).is_some_and(|id| id.starts_with("_outbuff_")) && cost > 0).then_some(cost)
 }
 
 fn common(pkg: &Package) -> Option<Record<'_>> {
@@ -33,23 +32,32 @@ fn common(pkg: &Package) -> Option<Record<'_>> {
         .table("CommonDevelopment")
 }
 
-fn open(pkg: &Package, node: &Record<'_>, now: i64) -> bool {
+fn theme_developments<'a>(pkg: &'a Package, theme: &str) -> Option<List<'a>> {
+    match theme {
+        "rogue_5" => pkg.root_record(RLV2_TABLE, "clz_Torappu_RoguelikeTopicTable")?
+            .table("CustomizeData")?.table("Rl05")?.table("CommonDevelopment")?.list("Developments"),
+        THEME => developments(pkg),
+        _ => None,
+    }
+}
+
+fn open(pkg: &Package, theme: &str, node: &Record<'_>, now: i64) -> bool {
     let Some(enroll) = node.str("EnrollId").filter(|id| !id.is_empty()) else {
         return true;
     };
-    pkg.record(RLV2_TABLE, "Details", THEME)
+    pkg.record(RLV2_TABLE, "Details", theme)
         .and_then(|detail| super::scrap::row(&detail, "Enrolls", enroll))
         .and_then(|row| row.i64("EnrollTime"))
         .is_some_and(|start| now >= start)
 }
 
-pub(crate) fn remaining_growth_cost(pkg: &Package, unlocked: Option<&Value>, now: i64) -> i64 {
-    developments(pkg)
+pub(crate) fn remaining_growth_cost(pkg: &Package, theme: &str, unlocked: Option<&Value>, now: i64) -> i64 {
+    theme_developments(pkg, theme)
         .into_iter()
         .flat_map(nodes)
         .filter(|(id, _)| !buff_unlocked(unlocked, id))
-        .filter(|(_, node)| open(pkg, node, now))
-        .filter_map(|(id, node)| growth_cost(id, &node))
+        .filter(|(_, node)| open(pkg, theme, node, now))
+        .filter_map(|(id, node)| growth_cost(theme, id, &node))
         .fold(0, i64::saturating_add)
 }
 
@@ -218,7 +226,7 @@ fn unlock_difficulty_links(list: List<'_>, unlocked: &mut Value) {
     // PRTS r450683：溯游节点接通不花算子；EnableGrade 只限制探索中的效果。
     while let Some(id) = nodes(list)
         .filter(|(id, node)| {
-            id.starts_with("rogue_6_difficulty_") && node.i64("NodeType") == Some(3)
+            node.i64("NodeType") == Some(3) && id.contains("_difficulty_")
         })
         .find(|(id, node)| {
             !buff_unlocked(Some(unlocked), id) && front_reached(node, unlocked, false, false)
@@ -236,19 +244,20 @@ pub fn unlock_buff(
     buff_id: &str,
     now: i64,
 ) -> Result<bool, RuleError> {
-    if theme != THEME || current_theme(state).is_some() {
+    if !matches!(theme, "rogue_5" | THEME) || current_theme(state).is_some() {
         return Ok(false);
     }
-    let Some(list) = developments(pkg) else {
-        return Err(RuleError::internal("黑流树海生命游戏内容缺失"));
+    let Some(list) = theme_developments(pkg, theme) else {
+        return Err(RuleError::internal("集成战略局外成长内容缺失"));
     };
     let Some((id, node)) = nodes(list).find(|(id, _)| *id == buff_id) else {
         return Ok(false);
     };
-    let Some(cost) = growth_cost(id, &node).filter(|_| open(pkg, &node, now)) else {
+    let Some(cost) = growth_cost(theme, id, &node).filter(|_| open(pkg, theme, &node, now)) else {
         return Ok(false);
     };
-    let Some(mut buff) = state.get(BUFF_PATH).filter(Value::is_object) else {
+    let path = ["rlv2", "outer", theme, "buff"];
+    let Some(mut buff) = state.get(&path).filter(Value::is_object) else {
         return Ok(false);
     };
     let mut unlocked = buff
@@ -280,7 +289,10 @@ pub fn unlock_buff(
     buff["pointOwned"] = json!(owned - cost);
     buff["pointCost"] = json!(total_cost);
     buff["unlocked"] = unlocked.clone();
-    state.set_value(BUFF_PATH, buff)?;
+    state.set_value(&path, buff)?;
+    if theme != THEME {
+        return Ok(true);
+    }
     for band in [
         "rogue_6_band_2",
         "rogue_6_band_5",

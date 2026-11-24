@@ -32,7 +32,14 @@ pub(super) fn leave_special(
     Ok(false)
 }
 
-pub fn leave_special_zone(state: &mut PlayerState) -> Result<(), RuleError> {
+pub fn leave_special_zone(state: &mut PlayerState, pkg: &Package, now: i64) -> Result<(), RuleError> {
+    let mut candidate = state.fork();
+    leave_special_zone_inner(&mut candidate, pkg, now)?;
+    *state = candidate;
+    Ok(())
+}
+
+fn leave_special_zone_inner(state: &mut PlayerState, pkg: &Package, now: i64) -> Result<(), RuleError> {
     let mut current = state
         .get(&["rlv2", "current"])
         .ok_or_else(|| RuleError::bad_request("当前没有进行中的集成战略对局"))?;
@@ -45,12 +52,25 @@ pub fn leave_special_zone(state: &mut PlayerState) -> Result<(), RuleError> {
     {
         return Err(RuleError::bad_request("请先完成黑潭当前节点"));
     }
+    if current.pointer("/game/theme").and_then(Value::as_str) == Some("rogue_5")
+        && (player["pending"].as_array().is_some_and(|events| !events.is_empty())
+            || player["state"].as_str() != Some("WAIT_MOVE"))
+    {
+        return Err(RuleError::bad_request("请先完成岁兽残识当前节点"));
+    }
     if !leave_special(state, &mut current, &mut player)? {
         return Err(RuleError::bad_request("当前不在可离开的特殊区域"));
     }
     player["state"] = json!("WAIT_MOVE");
     player["pending"] = json!([]);
     current["player"] = player.clone();
+    if current.pointer("/game/theme").and_then(Value::as_str) == Some("rogue_5") {
+        let detail = pkg.record(RLV2_TABLE, RLV2_DETAILS, "rogue_5")
+            .ok_or_else(|| RuleError::internal("界园内容包缺失"))?;
+        let advance = advance_after_node_leave(state, pkg, now, "rogue_5", &detail, &mut current, &mut player, "sky-return")?;
+        player["state"] = json!(advance.next_state);
+        player["pending"] = json!(advance.events);
+    }
     state.set_value(&["rlv2", "current", "player"], player)?;
     if let Some(map) = current.get("map").cloned() {
         state.set_value(&["rlv2", "current", "map"], map)?;

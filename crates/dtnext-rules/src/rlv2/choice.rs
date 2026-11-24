@@ -637,7 +637,7 @@ pub(super) fn pinned_scene_content(
 }
 
 /// 生成一条 SCENE pending 事件（index 用新分配的 e_N）。
-fn chain_scene_event(
+pub(super) fn chain_scene_event(
     detail: &Record<'_>,
     current: &Value,
     player: &Value,
@@ -948,10 +948,8 @@ pub(super) fn advance_after_node_leave(
         && super::blackstream::take_recall(state, current)?;
     let next_zone = if theme == "rogue_6" && (1000..1006).contains(&zone) {
         zone - 998 - i64::from(recalled)
-    } else if theme == "rogue_5" && zone == 5
-        && super::blackstream::has_relic(current, "rogue_5_relic_final_6")
-    {
-        7
+    } else if theme == "rogue_5" {
+        super::jiyuan::next_floor(current, zone)
     } else {
         zone + 1
     };
@@ -986,7 +984,11 @@ pub(super) fn advance_after_node_leave(
         player["state"] = json!("WAIT_MOVE");
         return Ok(LeaveAdvance {map_changed:true,..unchanged});
     }
-    let (generated, truth) = generate_run_zone(state, pkg, theme, next_zone, map_seed)?;
+    let (mut generated, truth) = generate_run_zone(state, pkg, theme, next_zone, map_seed)?;
+    if theme == "rogue_5" {
+        super::jiyuan::prepare_floor(state, current, &mut generated, next_zone);
+        super::jiyuan::on_new_floor(state, current)?;
+    }
     let mut map = current.get("map").cloned().unwrap_or_else(|| json!({"zones":{}}));
     merge_generated_zones(&mut map, &generated);
     current["map"] = map;
@@ -1077,7 +1079,7 @@ pub(super) fn advance_after_node_leave(
 /// - 事件选项按 Choices/Items 和描述结算，随机物品固定写入 choiceAdditional/reward；
 /// - type=32 遭遇战选择排队 BATTLE {state:0}，stage 从内容包可推导时预写入节点。
 ///
-/// WEAK：TELEPORT/JUMP 特殊区、MISSION 进度和部分主题专属效果仍未实现；续幕筛选按内容包编号规则推导。
+/// 普通续幕按内容包编号规则推导；已知主题剧情与特殊区域使用各自的状态推进。
 pub fn select_choice(
     state: &mut PlayerState,
     pkg: &Package,
@@ -1129,14 +1131,19 @@ fn select_choice_inner(
     }) else {
         return Err(RuleError::bad_request("当前没有待处理的场景选项"));
     };
-    if theme == "rogue_6" && pending[..pos].iter().any(|event| {
+    if matches!(theme.as_str(), "rogue_5" | "rogue_6") && pending[..pos].iter().any(|event| {
         event["type"].as_str() == Some("USE_STASHED_TICKET")
             || (event["type"].as_str() == Some("RECRUIT")
                 && event.pointer("/content/recruit/ticket").and_then(Value::as_str).is_some_and(|id| {
-                    current["inventory"]["recruit"][id]["from"].as_str() == Some("stash")
+                    let ticket = &current["inventory"]["recruit"][id];
+                    ticket["from"].as_str() == Some("stash")
+                        || ticket["id"].as_str() == Some(super::jiyuan::BORROW_TICKET)
                 }))
     }) {
-        return Err(RuleError::bad_request("请先处理留存券招募"));
+        return Err(RuleError::bad_request("请先处理当前招募券"));
+    }
+    if theme == "rogue_5" && pending[..pos].iter().any(|event| event["type"].as_str() == Some("EXPEDITION")) {
+        return Err(RuleError::bad_request("请先处理先行一步"));
     }
     let event = pending[pos].clone();
     let event_type = event
@@ -1176,7 +1183,8 @@ fn select_choice_inner(
     let Some(data) = find_choice(&detail, choice) else {
         return Err(RuleError::bad_request(format!("未知的场景选项：{choice}")));
     };
-    if (theme == "rogue_5" && !super::training_effects::choice_available(state, choice))
+    if (theme == "rogue_5" && (!super::training_effects::choice_available(state, choice)
+        || !super::jiyuan::show_choice(state, &current, choice)))
         || !super::scene_choice_available_id(&current, &player, &detail, choice)
     {
         return Err(RuleError::bad_request("该场景选项的持有条件未满足"));
@@ -1287,6 +1295,7 @@ fn select_choice_inner(
     } else {
         if is_incident
             || is_portal
+            || (theme == "rogue_5" && matches!(choice, "choice_ro5_bosslokk_4" | "choice_ro5_heaven3_1"))
             || (theme == "rogue_6" && (data.description.contains("零件箱容量")
                 || matches!(choice, "choice_ro6_final1_8" | "choice_ro6_final1_10")))
         {
@@ -1302,6 +1311,15 @@ fn select_choice_inner(
         } else {
             choice_deterministic_items(&theme, &detail, &data, choice, now, pool_config.as_ref())
         };
+        if theme == "rogue_5" {
+            if let Some((item, count)) = super::jiyuan::entry_ap(&detail, &data.item_id) {
+                deterministic_items.retain(|(id, _)| id != &data.item_id);
+                add_choice_reward(&mut deterministic_items, item, count);
+            }
+            if choice == "choice_ro5_heaven3_1" {
+                add_choice_reward(&mut deterministic_items, "rogue_5_relic_final_3".into(), 1);
+            }
+        }
         if theme == "rogue_6" {
             if matches!(choice, "choice_ro6_normal3_1" | "choice_ro6_normal3_2")
                 && !deterministic_items.iter().any(|(id, _)| id == "rogue_6_next_weather_1")
@@ -1425,6 +1443,10 @@ fn select_choice_inner(
         }
     }
     let mut map_changed = false;
+    if theme == "rogue_5" && choice == "choice_ro5_scout_6" {
+        player["toEnding"] = json!("ro5_ending_4");
+        player["chgEnding"] = json!(true);
+    }
     if theme == "rogue_5" && scene["id"].as_str() == Some("scene_ro5_end1_enter")
         && matches!(choice, "choice_ro5_end1_1" | "choice_ro5_end1_3")
     {
@@ -1445,7 +1467,7 @@ fn select_choice_inner(
     let mut events: Vec<Value> = Vec::new();
     let choice_dice_group = group_for_choice(pkg, &theme, choice);
     match data.ty {
-        CHOICE_USE_STASHED_TICKET if theme == "rogue_6" => {
+        CHOICE_USE_STASHED_TICKET if matches!(theme.as_str(), "rogue_5" | "rogue_6") => {
             if choice == "choice_ro6_rest_7" {
                 let unlocked = super::development::run_unlocked(state);
                 if !buff_unlocked(unlocked.as_ref(), "rogue_6_outbuff_59") {
@@ -1461,7 +1483,10 @@ fn select_choice_inner(
             events.push(json!({
                 "index": format!("e_{seq}"),
                 "type": "USE_STASHED_TICKET",
-                "content": {"useStashedTicket": {"count": count, "recruitCostAdd": 0}},
+                "content": {"useStashedTicket": {
+                    "count": if theme == "rogue_5" { 1 } else { count },
+                    "recruitCostAdd": if theme == "rogue_5" { -2 } else { 0 }
+                }},
             }));
             events.push(chain_scene_event(&detail, &current, &player, choice, &data.next_scene, seq + 1));
             set_event_seq(state, seq + 2)?;
@@ -1617,10 +1642,17 @@ fn select_choice_inner(
                 &event_index,
             )?;
             map_changed = advance.map_changed;
-            if map_changed {
-                next_state = advance.next_state;
-                events = advance.events;
-            }
+            next_state = advance.next_state;
+            events = advance.events;
+        }
+        CHOICE_EXPEDITION_ALL | CHOICE_EXPEDITION_RETURN_ALL
+            if theme == "rogue_5" && matches!(choice, "choice_ro5_end2_1" | "choice_ro5_end3_1") =>
+        {
+            super::jiyuan::final_roster(state, &mut current, choice)?;
+            let seq = next_event_index(state)?;
+            events.push(chain_scene_event(&detail, &current, &player, choice, &data.next_scene, seq));
+            set_event_seq(state, seq + 1)?;
+            next_state = "PENDING";
         }
         CHOICE_EXPEDITION | CHOICE_EXPEDITION_ALL | CHOICE_EXPEDITION_RETURN_ALL => {
             let seq = next_event_index(state)?;
@@ -1629,9 +1661,14 @@ fn select_choice_inner(
                 "type": "EXPEDITION",
                 "content": {
                     "expedition": {
-                        "type": if theme == "rogue_6" && matches!(choice, "choice_ro6_scout_1" | "choice_ro6_scout_3") { "ENDING_RELIC" } else { "NORMAL" },
-                        "priceId": "",
-                        "cost": 0,
+                        "type": match choice {
+                            "choice_ro6_scout_1" | "choice_ro6_scout_3" => "ENDING_RELIC",
+                            "choice_ro5_scout_4" | "choice_ro5_scout_5" => "GUIDED",
+                            "choice_ro5_scout_3" => "CANDLE",
+                            _ => "NORMAL",
+                        },
+                        "priceId": if choice == "choice_ro5_scout_3" { "rogue_5_hp" } else { "" },
+                        "cost": i64::from(choice == "choice_ro5_scout_3"),
                         "_choiceId": choice,
                     }
                 },
@@ -1684,7 +1721,21 @@ fn select_choice_inner(
             } else {
                 None
             };
-            if (data.func_icon == "battle" || duel_stage.is_some()) && data.next_scene.is_empty() {
+            let jiyuan_stage = if theme == "rogue_5" {
+                super::jiyuan::choice_stage(pkg, choice, &current, now, &event_index)?
+            } else {
+                None
+            };
+            if (data.func_icon == "battle" || duel_stage.is_some() || jiyuan_stage.is_some()) && data.next_scene.is_empty() {
+                if let Some(stage) = jiyuan_stage {
+                    if !stage_exists(&detail, &stage) {
+                        return Err(RuleError::internal("界园遭遇战关卡不在内容包中"));
+                    }
+                    let (zone, node, ..) = cursor_node_with_index(&current)
+                        .ok_or_else(|| RuleError::bad_request("遭遇战节点位置缺失"))?;
+                    current["map"]["zones"][&zone]["nodes"][&node]["stage"] = json!(stage);
+                    map_changed = true;
+                }
                 if let Some(stage) = duel_stage {
                     let (zone, node, _, _, _, map_node) = cursor_node_with_index(&current)
                         .filter(|(_, _, _, _, _, node)| node["type"].as_i64() == Some(262_144))
@@ -1694,7 +1745,7 @@ fn select_choice_inner(
                         map_changed = true;
                     }
                 }
-                if is_incident {
+                if is_incident && !super::jiyuan::choice_battle(choice) {
                     if let (Some(stage), Some((zone_key, node_index, _, _, _, _))) = (
                         incident_battle_stage(&detail, &theme, choice, &data.description),
                         cursor_node_with_index(&current),
@@ -1826,6 +1877,9 @@ fn select_choice_inner(
         }
     }
     pending.extend(events);
+    if theme == "rogue_5" && next_state == "WAIT_MOVE" && !pending.is_empty() {
+        next_state = "PENDING";
+    }
     player["state"] = json!(next_state);
     player["pending"] = Value::Array(pending);
     if theme == "rogue_6" {

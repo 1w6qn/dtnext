@@ -208,7 +208,7 @@ pub(super) fn recruit(
     Ok(())
 }
 
-fn candle_acquired(state: &mut PlayerState, char_id: &str) -> Result<(), RuleError> {
+pub(super) fn candle_acquired(state: &mut PlayerState, char_id: &str) -> Result<(), RuleError> {
     let path = ["rlv2", "run", "training", "candleChars", char_id];
     if crate::ext::ext_get_i64(state, &path).is_none() {
         crate::ext::ext_set_i64(state, &path, 1)?;
@@ -236,8 +236,13 @@ pub(super) fn candle_buff_for_ticket<'a>(
 }
 
 pub(super) fn stage_event_count(report: &Value) -> i64 {
-    let matches =
-        |key: &str| key == RADIAN_EVENT || key.strip_prefix("SIMPLE,") == Some(RADIAN_EVENT);
+    let matches = |key: &str| {
+        if key == RADIAN_EVENT {
+            return true;
+        }
+        let Some(rest) = key.strip_prefix("SIMPLE,") else { return false; };
+        rest == RADIAN_EVENT || rest.split_once(',').is_some_and(|(_, event)| event == RADIAN_EVENT)
+    };
     let event = &report["battleData"]["stats"]["extraBattleInfo"];
     let keyed = event
         .as_object()

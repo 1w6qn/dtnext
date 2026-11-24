@@ -26,35 +26,35 @@ const BATTLE: NodeKind = NodeKind {
 };
 const TRIAL_GATE: NodeKind = NodeKind {
     name: "TRIAL_GATE",
-    value: 3,
+    value: 4,
 };
 const INCIDENT: NodeKind = NodeKind {
     name: "INCIDENT",
-    value: 4,
+    value: 8,
 };
 const TREASURE: NodeKind = NodeKind {
     name: "TREASURE",
-    value: 5,
+    value: 16,
 };
 const SHOP: NodeKind = NodeKind {
     name: "SHOP",
-    value: 6,
+    value: 32,
 };
 const SACRIFICE: NodeKind = NodeKind {
     name: "SACRIFICE",
-    value: 7,
+    value: 64,
 };
 const ENTERTAINMENT: NodeKind = NodeKind {
     name: "ENTERTAINMENT",
-    value: 8,
+    value: 128,
 };
 const MARKET: NodeKind = NodeKind {
     name: "MARKET",
-    value: 9,
+    value: 256,
 };
 const INCIDENT_BOSS_ONLY: NodeKind = NodeKind {
     name: "INCIDENT_BOSS_ONLY",
-    value: 12,
+    value: 2048,
 };
 
 // PRTS 快照未收录该布局权重；此分布复用本地参考实现，属于待实测确认的行为。
@@ -98,7 +98,7 @@ pub(super) fn entry_supported(choice: &str) -> bool {
 }
 
 fn is_repeatable(kind: NodeKind) -> bool {
-    matches!(kind.value, 6 | 7 | 8 | 9)
+    matches!(kind.name, "SHOP" | "SACRIFICE" | "ENTERTAINMENT" | "MARKET")
 }
 
 fn node_key(x: i64, y: i64) -> String {
@@ -124,7 +124,7 @@ fn shuffled<T>(values: &mut [T], rng: &mut SeededRng) {
     }
 }
 
-fn sky_subtypes(sky_data: &Record<'_>) -> BTreeMap<String, Vec<i64>> {
+fn sky_subtypes(pkg: &Package, sky_data: &Record<'_>) -> BTreeMap<String, Vec<i64>> {
     let mut out = BTreeMap::<String, Vec<i64>>::new();
     let Some(rows) = sky_data.list("SubTypeData") else {
         return out;
@@ -133,10 +133,12 @@ fn sky_subtypes(sky_data: &Record<'_>) -> BTreeMap<String, Vec<i64>> {
         let Some(row) = rows.table(index) else {
             continue;
         };
-        let (Some(kind), Some(subtype)) = (row.str("evtType"), row.i64("subTypeId")) else {
+        let (Some(kind), Some(subtype)) = (row.i64("EvtType"), row.i64("SubTypeId")) else {
             continue;
         };
-        out.entry(kind.to_string()).or_default().push(subtype);
+        if let Some(name) = pkg.enum_name("enum__Torappu_RoguelikeSkyZoneNodeType", kind) {
+            out.entry(name.to_owned()).or_default().push(subtype);
+        }
     }
     out
 }
@@ -226,6 +228,25 @@ fn layout_kinds(
             kinds.insert(key, kind);
         }
     }
+    if layout == Layout::Feishi {
+        let decision = kinds.iter().find(|(_, kind)| kind.name == INCIDENT_BOSS_ONLY.name).map(|(&key, _)| key);
+        if let Some(decision) = decision.filter(|key| {
+            (*key / 100 - start_x).abs() + (*key % 100 - start_y).abs() < 2
+        }) {
+            let far = (start_x + 2) * 100 + start_y;
+            if let Some(other) = kinds.get(&far).copied() {
+                kinds.insert(decision, other);
+                kinds.insert(far, INCIDENT_BOSS_ONLY);
+            }
+        }
+        // 是非境入口只给 3 点基础烛火；保留一处可达的早期易与供收集无封长盒。
+        let shop = kinds.iter().find(|(_, kind)| kind.name == SHOP.name).map(|(&key, _)| key);
+        let near = start_x * 100 + start_y + 1;
+        if let (Some(shop), Some(other)) = (shop, kinds.get(&near).copied()) {
+            kinds.insert(shop, other);
+            kinds.insert(near, SHOP);
+        }
+    }
     Ok(kinds)
 }
 
@@ -247,7 +268,7 @@ fn next_zone_key(current: &Value, sky: &Value, zone_id: &str) -> Result<i64, Rul
         }
     }
 
-    let mut max_key = 0_i64;
+    let mut max_key = 8_i64;
     for zones in [sky.get("zones"), current.pointer("/map/zones")]
         .into_iter()
         .flatten()
@@ -388,13 +409,13 @@ pub(in crate::rlv2) fn enter(
         .ok_or_else(|| RuleError::internal("岁兽残识模块数据缺失"))?;
     let constants = module.table("ModuleConsts");
     let columns = constants
-        .and_then(|record| record.i64("skyMaxColumns"))
+        .and_then(|record| record.i64("SkyMaxColumns"))
         .unwrap_or(7);
     let ap_item = constants
-        .and_then(|record| record.str("skyApItemId"))
+        .and_then(|record| record.str("SkyApItemId"))
         .unwrap_or("rogue_5_sky_ap")
         .to_string();
-    let subtypes = sky_subtypes(&module);
+    let subtypes = sky_subtypes(pkg, &module);
 
     let sky = current
         .pointer("/module/sky")
@@ -451,7 +472,6 @@ pub(in crate::rlv2) fn enter(
     current_candidate["module"]["sky"]["curNode"] = json!(origin);
     current_candidate["module"]["sky"]["returnZone"] = json!(return_zone);
     current_candidate["module"]["sky"]["returnNode"] = json!(return_position.to_string());
-    current_candidate["map"]["zones"][zone_key.to_string()]["zone_end"] = json!(true);
     let enters = current_candidate
         .pointer("/module/sky/enterCount")
         .and_then(Value::as_i64)

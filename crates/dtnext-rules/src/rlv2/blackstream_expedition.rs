@@ -13,6 +13,12 @@ pub fn expedition_choice(
     let mut current = state
         .get(&["rlv2", "current"])
         .ok_or_else(|| RuleError::bad_request("当前没有进行中的探索"))?;
+    if current.pointer("/game/theme").and_then(Value::as_str) == Some("rogue_5") {
+        let mut candidate = state.fork();
+        super::jiyuan::expedition_choice(&mut candidate, pkg, current, choice, leave)?;
+        *state = candidate;
+        return Ok(());
+    }
     if current.pointer("/game/theme").and_then(Value::as_str) != Some(THEME) {
         return Err(RuleError::bad_request("当前主题尚不支持先行一步"));
     }
@@ -127,7 +133,7 @@ pub(super) fn on_new_floor(
 }
 
 pub fn confirm_expedition_return(state: &mut PlayerState) -> Result<(), RuleError> {
-    if current_theme(state).as_deref() != Some(THEME) {
+    if !matches!(current_theme(state).as_deref(), Some("rogue_5" | THEME)) {
         return Err(RuleError::bad_request("当前主题尚不支持先行一步"));
     }
     if state

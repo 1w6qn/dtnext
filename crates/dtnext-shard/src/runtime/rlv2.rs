@@ -44,7 +44,7 @@ pub(super) fn dispatch(
                     uid, now, stage_id.as_deref().unwrap_or_default(), &squad,
                 )
             } else {
-                worker.rlv2_move_and_battle_start(uid, now, &to)
+                worker.rlv2_move_and_battle_start(uid, now, &to, &squad)
             }
         }
         Rlv2Command::BattleFinish { data } => worker.rlv2_battle_finish(uid, now, &data),

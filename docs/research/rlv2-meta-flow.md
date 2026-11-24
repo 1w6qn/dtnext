@@ -42,7 +42,9 @@
 - 常规行动每分换 27 经验，未到当前精英阶段上限的经验按 `SpecialOperatorExpMap` 升级；满级溢出丢弃。从 `gameSettle.outer.spOperatorInfo[]` 发送前后等级、经验。周任务在任务板开放后，按 `SoCharMissionGroupInfo` 及周周期维护；单领、批领复用现行任务端点，奖励直接进入置顶特勤干员，不进仓库，满级时可切换对象再领。机制依据：[电弧](https://prts.wiki/w/Raidian#特勤培训)、[机械师](https://prts.wiki/w/机械师#特勤培训)、[任务列表](https://prts.wiki/w/任务列表)。
 - `POST /troop/SpecialOperatorUnlockNode {instId,nodeId}` 校验节点所属、前置和任务实际完成值；满进度的进行中任务也可点亮。记录写入 `troop.spOperator[charId][type][nodeId]`，等级、精英化、技能、模组和 `master` 投影写回干员原有字段。`/troop/pinSpecialOperator {instId}` 写 `mission.pinnedSpecialOperator=charId`。协议形状以 2.7.91 DTO 以及点亮回包 R-1787477989284-0439 为准。
 - 局内事实以实际模式、难度、结局和分队记录，不能用高难度的不同结局串联完成定向条件。精通随新局冻结：战斗型用 `master` 投影；招募、后备、层数效果按对应内容包规则兑现。任务累计与快照存 `dnExt`，节点点亮走用户分区 WAL；探索及战报事实沿 RLV2 WAL 重放。
-- 界园现仍未覆盖黑白入玄／无中生有的完整剧情取物链，以及明烛试炼、借用库存和以战伺烛等秉烛来源。相应培训条件不会以普通通关或通用击杀替代；未作官方客户端端到端对拍。
+- 界园任务的真实来源：留存券、借用司岁台库存、引烛归队、明烛试炼和以战伺烛都会记录首次燃烛。借库只改现有干员，不消耗希望，也不记为招募或进阶。依据 2.7.91 Windows 客户端，明烛试炼认 `survive_candle_battle`；以战伺烛只认 `rlv2_duel_result=3` 和 `duel_candle_battle` 的正式上擂名单，平局即使战报标为 WIN 也不发。名单与本场编队核对，摘要进入战斗结算 WAL。
+- 定向结局按 [PRTS 界园专题 r442918](https://prts.wiki/index.php?oldid=442918) 和 [事件表 r447233](https://prts.wiki/index.php?oldid=447233) 接入：依律镇抚后可在抉择付 30 源石锭取隐蝶墨；岁躯剩余比例用 `ATTRIBUTE,...,HP_RATIO` 上报并投影到下场 `BATTLE.enemyHpInfo`，仅 `fifty_percent_hp` / `be_killed` 触发换墨化残碑。奉碑行仪改写长卷留痕战斗。长卷留痕后可从执棋取忘生珍珑，打分明、领云与漆、进入始末陵；无封长盒从首个易与购买，入卷取无墨长卷后转进明灭顶。终战仅按允许参战的局内编队开战，最终以实际首领记结局。
+- 上述流转未作客户端端到端对拍；榆蝶的概率／投钱替代分支、今昔境的额外入卷机会和岁兽残识的生成权重不视为官服完整覆盖。
 
 ### 1.2 /rlv2/useTotem（萨米「密文板」宣告）
 
