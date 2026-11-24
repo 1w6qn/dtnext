@@ -474,7 +474,7 @@ pub fn get_ticket_assist_list(
         {
             continue;
         }
-        let recruit = if let Some(recruit) = entry.get("recruit") {
+        let mut recruit = if let Some(recruit) = entry.get("recruit") {
             if recruit.get("charId").and_then(Value::as_str) != Some(char_id) {
                 continue;
             }
@@ -491,6 +491,11 @@ pub fn get_ticket_assist_list(
             };
             recruit
         };
+        if let Some(rarity) = pkg.record(CHARACTER_TABLE, CHARS_CONTAINER, char_id).and_then(|row| row.i64("Rarity")) {
+            let base = recruit_population_for(&theme, rarity);
+            recruit["population"] = json!(super::training_effects::hope_cost(state, pkg, &theme, char_id, base, false));
+        }
+        super::training_effects::project_char(state, &theme, char_id, &mut recruit);
         snapshot.push(json!({ "orig": orig, "recruit": recruit }));
     }
 
@@ -572,10 +577,21 @@ fn build_assist_recruit_candidate(
 pub fn recruit_assist_char(
     state: &mut PlayerState,
     pkg: &Package,
+    now: i64,
     ticket_index: &str,
     profession: &str,
     assist_uid: &str,
     assist_char_id: &str,
+) -> Result<RecruitOutcome, RuleError> {
+    let mut candidate = state.fork();
+    let outcome = recruit_assist_char_inner(&mut candidate, pkg, now, ticket_index, profession, assist_uid, assist_char_id)?;
+    if outcome.changed { *state = candidate; }
+    Ok(outcome)
+}
+
+fn recruit_assist_char_inner(
+    state: &mut PlayerState, pkg: &Package, now: i64, ticket_index: &str,
+    profession: &str, assist_uid: &str, assist_char_id: &str,
 ) -> Result<RecruitOutcome, RuleError> {
     let Some(theme) = current_theme(state) else {
         return Err(RuleError::bad_request("当前没有进行中的集成战略对局"));
@@ -648,7 +664,9 @@ pub fn recruit_assist_char(
     let Some(mut result) = cached.get("recruit").cloned() else {
         return Ok(RecruitOutcome::empty());
     };
+    let candle = mark_candle_ticket(&mut result, pkg, &theme, ticket_id);
     result["favorPoint"] = json!(crate::intimacy::load_max_favor(pkg));
+    super::training_effects::project_char(state, &theme, assist_char_id, &mut result);
     let mut player = current.get("player").cloned().unwrap_or_else(|| json!({}));
     let cost = result
         .get("population")
@@ -707,6 +725,11 @@ pub fn recruit_assist_char(
     inventory["recruit"] = Value::Object(recruit);
     current["inventory"] = inventory;
     current["troop"] = troop;
+    let module_before = current["module"].clone();
+    super::training_effects::after_recruit(state, pkg, &mut current, &mut player, &result, now)?;
+    if current["module"] != module_before {
+        state.set_value(&["rlv2", "current", "module"], current["module"].clone())?;
+    }
 
     let mut pending = player
         .get("pending")
@@ -728,6 +751,7 @@ pub fn recruit_assist_char(
     state.set_value(&["rlv2", "current", "inventory"], current["inventory"].clone())?;
     state.set_value(&["rlv2", "current", "troop"], current["troop"].clone())?;
     scrap::on_recruit(state)?;
+    super::training::recruit(state, &current, &result, candle)?;
     super::common::run_counter_add(state, &["assistRecruits"], 1);
     Ok(RecruitOutcome {
         chars: vec![result],
@@ -798,17 +822,14 @@ pub fn stash_recruit_ticket(
     let Some(stashed_id) = stashed_ticket_id(&detail, ticket_id) else {
         return Ok(false);
     };
-    let limit = detail
-        .table("GameConst")
-        .and_then(|row| row.i64("recruitStashMaxNum"))
-        .or_else(|| {
-            detail
-                .table("GameConst")
-                .and_then(|row| row.i64("RecruitStashMaxNum"))
-        })
-        .or_else(|| inventory.get("stashRecruitLimit").and_then(Value::as_i64))
-        .unwrap_or(0)
-        .max(0) as usize;
+    if ticket["from"].as_str() == Some("stash") {
+        return Ok(false);
+    }
+    let limit = if matches!(theme.as_str(), "rogue_5" | "rogue_6") {
+        super::training_effects::stash_limit(&detail, &theme, &inventory, 0)
+    } else {
+        detail.table("GameConst").and_then(|row| row.i64("RecruitStashMaxNum")).unwrap_or(0)
+    }.max(0) as usize;
     let mut stash = inventory
         .get("stashRecruit")
         .and_then(Value::as_array)
@@ -1019,6 +1040,18 @@ fn list_contains_i64(list: &List<'_>, value: i64) -> bool {
     false
 }
 
+fn mark_candle_ticket(result: &mut Value, pkg: &Package, theme: &str, ticket: &str) -> bool {
+    let Some(buff) = super::training::candle_buff_for_ticket(pkg, theme, ticket) else {
+        return false;
+    };
+    let mut buffs = result["charBuff"].as_array().cloned().unwrap_or_default();
+    if !buffs.iter().any(|value| value.as_str() == Some(buff)) {
+        buffs.push(json!(buff));
+        result["charBuff"] = json!(buffs);
+    }
+    true
+}
+
 /// 招募券的 ProfessionList 是 ProfessionID 枚举（WARRIOR=0/SNIPER=1/TANK=2/...），
 /// 而 character_table.Characters[].Profession 是 ProfessionCategory 位掩码（1<<ProfessionID，
 /// 如 CASTER=32）。两者不能直接相等比较，先折成位掩码再按位匹配。
@@ -1052,7 +1085,7 @@ fn value_to_string(value: &Value) -> String {
 
 /// 主账号干员 → 招募候选（官方抓包 res1049：候选是源干员字段的裁剪拷贝，
 /// 保留 skills/equip/currentEquip，去掉 gainTime/voiceLan/currentTmpl/tmpl）。
-fn build_recruit_candidate(
+pub(super) fn build_recruit_candidate(
     source: &Value,
     index: usize,
     rarity_idx: i64,
@@ -1207,6 +1240,7 @@ pub fn active_recruit_ticket(
         .and_then(|record| record.int_lists("MaxLevel"))
         .unwrap_or_default();
     let mut rows: Vec<(i64, Value)> = Vec::new();
+    let training_theme = matches!(theme.as_str(), "rogue_5" | "rogue_6");
     if let Some(chars) = state
         .get(&["troop", "chars"])
         .and_then(|value| value.as_object().cloned())
@@ -1220,9 +1254,6 @@ pub fn active_recruit_ticket(
             let Some(char_id) = source.get("charId").and_then(Value::as_str) else {
                 continue;
             };
-            if super::mercenary::in_troop(&current, char_id, true) {
-                continue;
-            }
             let Some(data) = pkg.record(CHARACTER_TABLE, CHARS_CONTAINER, char_id) else {
                 continue;
             };
@@ -1234,12 +1265,44 @@ pub fn active_recruit_ticket(
             if !list_contains_i64(&rarities, rarity) {
                 continue;
             }
-            let population = recruit_population_for(&theme, rarity);
+            if let Some((inst, existing)) = current["troop"]["chars"].as_object()
+                .and_then(|chars| chars.iter().find(|(_, ch)| ch["charId"].as_str() == Some(char_id)
+                    && ch["type"].as_str() != Some(super::mercenary::STATE)))
+            {
+                if training_theme && existing["upgradeLimited"].as_bool() == Some(true)
+                    && source["evolvePhase"].as_i64() == Some(2)
+                {
+                    let costs = if theme == "rogue_6" { [0, 0, 0, 1, 2, 3] } else { [0, 0, 0, 1, 1, 3] };
+                    let base = if ticket_id.contains("_upgrade_ticket_") { 0 }
+                        else { costs.get(rarity as usize).copied().unwrap_or(0) };
+                    let cost = super::training_effects::hope_cost(state, pkg, &theme, char_id, base, true);
+                    let mut result = build_recruit_candidate(&source, rows.len(), rarity, cost, &max_levels);
+                    for field in ["evolvePhase", "level", "exp"] {
+                        result[field] = source[field].clone();
+                    }
+                    result["charBuff"] = existing["charBuff"].as_array().cloned().map(Value::Array).unwrap_or_else(|| json!([]));
+                    result["upgradeLimited"] = json!(false);
+                    result["upgradePhase"] = json!(1);
+                    result["isUpgrade"] = json!(true);
+                    result["troopInstId"] = json!(inst);
+                    result["type"] = json!("UPGRADE");
+                    super::training_effects::project_char(state, &theme, char_id, &mut result);
+                    mark_candle_ticket(&mut result, pkg, &theme, &ticket_id);
+                    rows.push((rarity, result));
+                }
+                continue;
+            }
+            if ticket_id.contains("_upgrade_ticket_") && training_theme {
+                continue;
+            }
+            let population = super::training_effects::hope_cost(
+                state, pkg, &theme, char_id, recruit_population_for(&theme, rarity), false,
+            );
             let index = rows.len();
-            rows.push((
-                rarity,
-                build_recruit_candidate(&source, index, rarity, population, &max_levels),
-            ));
+            let mut result = build_recruit_candidate(&source, index, rarity, population, &max_levels);
+            super::training_effects::project_char(state, &theme, char_id, &mut result);
+            mark_candle_ticket(&mut result, pkg, &theme, &ticket_id);
+            rows.push((rarity, result));
         }
     }
     // FREE：extraFreeRarity 命中的候选中按确定性 rng 挑一个（参考实现用 random()，这里不能）。
@@ -1255,7 +1318,8 @@ pub fn active_recruit_ticket(
         let candidates: Vec<usize> = rows
             .iter()
             .enumerate()
-            .filter(|(_, (rarity, _))| free_rarities.contains(rarity))
+            .filter(|(_, (rarity, result))| free_rarities.contains(rarity)
+                && result["isUpgrade"].as_bool() != Some(true))
             .map(|(index, _)| index)
             .collect();
         if !candidates.is_empty() {
@@ -1272,7 +1336,9 @@ pub fn active_recruit_ticket(
         let mut order: Vec<usize> = (0..rows.len()).collect();
         order.sort_by_key(|index| (rarities[*index], *index));
         let third = order[2];
-        rows[third].1["type"] = json!("THIRD_LOW");
+            if rows[third].1["isUpgrade"].as_bool() != Some(true) {
+                rows[third].1["type"] = json!("THIRD_LOW");
+            }
     }
     let list: Vec<Value> = rows.into_iter().map(|(_, value)| value).collect();
     ticket["state"] = json!(1);
@@ -1306,9 +1372,16 @@ pub fn active_recruit_ticket(
 /// 候选已在 active 落档，这里只做选择消费（抓包 res1051）：chars[0] 是候选原样（instId 保留
 /// 选项号），troop.chars 用 1 基顺序号新增并去掉 isUpgrade/isCure/population/troopInstId。
 pub fn recruit_char(
-    state: &mut PlayerState,
-    ticket_index: &str,
-    option_id: &str,
+    state: &mut PlayerState, pkg: &Package, now: i64, ticket_index: &str, option_id: &str,
+) -> Result<RecruitOutcome, RuleError> {
+    let mut candidate = state.fork();
+    let outcome = recruit_char_inner(&mut candidate, pkg, now, ticket_index, option_id)?;
+    if outcome.changed { *state = candidate; }
+    Ok(outcome)
+}
+
+fn recruit_char_inner(
+    state: &mut PlayerState, pkg: &Package, now: i64, ticket_index: &str, option_id: &str,
 ) -> Result<RecruitOutcome, RuleError> {
     if current_theme(state).is_none() {
         return Err(RuleError::bad_request("当前没有进行中的集成战略对局"));
@@ -1349,9 +1422,24 @@ pub fn recruit_char(
     else {
         return Ok(RecruitOutcome::empty());
     };
-    if result["charId"].as_str().is_some_and(|id| super::mercenary::in_troop(&current, id, true)) {
-        return Ok(RecruitOutcome::empty());
-    }
+    let upgrade = result["isUpgrade"].as_bool() == Some(true);
+    let existing = if upgrade {
+        let inst = result["troopInstId"].as_str().unwrap_or_default().to_owned();
+        let Some(ch) = current["troop"]["chars"].get(&inst)
+            .filter(|ch| ch["charId"] == result["charId"] && ch["upgradeLimited"].as_bool() == Some(true))
+        else { return Ok(RecruitOutcome::empty()); };
+        let mut buffs = result["charBuff"].as_array().cloned().unwrap_or_default();
+        for buff in ch["charBuff"].as_array().into_iter().flatten() {
+            if !buffs.contains(buff) { buffs.push(buff.clone()); }
+        }
+        result["charBuff"] = json!(buffs);
+        Some(inst)
+    } else {
+        if result["charId"].as_str().is_some_and(|id| super::mercenary::in_troop(&current, id, false)) {
+            return Ok(RecruitOutcome::empty());
+        }
+        None
+    };
     // 官方 chars[].instId 就是请求的 optionId（候选序号）；防御性补齐。
     result["instId"] = json!(option_id);
     let mut player = current.get("player").cloned().unwrap_or_else(|| json!({}));
@@ -1370,15 +1458,18 @@ pub fn recruit_char(
         .and_then(Value::as_object)
         .cloned()
         .unwrap_or_default();
-    let troop_no = next_troop_inst(state, &troop_chars)?;
+    let troop_no = match existing {
+        Some(inst) => inst,
+        None => next_troop_inst(state, &troop_chars)?.to_string(),
+    };
     let mut troop_char = result.clone();
     if let Some(object) = troop_char.as_object_mut() {
         for key in ["isUpgrade", "isCure", "population", "troopInstId"] {
             object.remove(key);
         }
-        object.insert("instId".into(), json!(troop_no));
+        object.insert("instId".into(), json!(troop_no.parse::<i64>().unwrap_or_default()));
     }
-    troop_chars.insert(troop_no.to_string(), troop_char);
+    troop_chars.insert(troop_no, troop_char);
     troop["chars"] = Value::Object(troop_chars);
     current["troop"] = troop;
     ticket["state"] = json!(2);
@@ -1404,6 +1495,11 @@ pub fn recruit_char(
     recruit.insert(ticket_index.to_string(), ticket);
     inventory["recruit"] = Value::Object(recruit);
     current["inventory"] = inventory;
+    let module_before = current["module"].clone();
+    super::training_effects::after_recruit(state, pkg, &mut current, &mut player, &result, now)?;
+    if current["module"] != module_before {
+        state.set_value(&["rlv2", "current", "module"], current["module"].clone())?;
+    }
     let mut pending = player
         .get("pending")
         .and_then(Value::as_array)
@@ -1433,6 +1529,10 @@ pub fn recruit_char(
     if result.get("isUpgrade").and_then(Value::as_bool) != Some(true) {
         scrap::on_recruit(state)?;
     }
+    let candle = result["charBuff"].as_array().is_some_and(|buffs| {
+        buffs.iter().any(|buff| buff.as_str() == Some("rogue_5_candle_1"))
+    });
+    super::training::recruit(state, &current, &result, candle)?;
     Ok(RecruitOutcome {
         chars: vec![result],
         changed: true,

@@ -440,6 +440,9 @@ pub fn upgrade_char(
     let Some(char_id) = char_id_of(&char) else {
         return Ok(GrowthOutcome::empty(char_inst_id));
     };
+    if crate::special_operator::is_special_operator(package, &char_id) {
+        return Ok(GrowthOutcome::empty(char_inst_id));
+    }
     let phase = char_i64(&char, "evolvePhase").unwrap_or(0).max(0);
     let Some(max_level) = phase_max_level(package, &char_id, phase) else {
         return Ok(GrowthOutcome::empty(char_inst_id));
@@ -561,6 +564,9 @@ pub fn evolve_char(
     let Some(char_id) = char_id_of(&char) else {
         return Ok(GrowthOutcome::empty(char_inst_id));
     };
+    if crate::special_operator::is_special_operator(package, &char_id) {
+        return Ok(GrowthOutcome::empty(char_inst_id));
+    }
     let current_phase = char_i64(&char, "evolvePhase").unwrap_or(0).max(0);
     if dest_evolve_phase <= current_phase || dest_evolve_phase < 1 {
         return Ok(GrowthOutcome::empty(char_inst_id));
@@ -673,6 +679,9 @@ fn prepare_voucher(
 ) -> Option<(Map<String, Value>, String, VoucherBalance)> {
     let char = char_object(state, char_inst_id)?;
     let char_id = char_id_of(&char)?;
+    if crate::special_operator::is_special_operator(package, &char_id) {
+        return None;
+    }
     let rarity = rarity_index(package, &char_id)?;
     if !voucher_matches(package, item_id, family, rarity) {
         return None;

@@ -35,6 +35,9 @@ mod run;
 mod scrap;
 mod shop;
 mod trader;
+pub(crate) mod training;
+mod training_effects;
+pub use training::training_progress;
 
 use battle::battle_id_for;
 use battle_reward::grant_reward_item;
@@ -552,6 +555,11 @@ fn build_scene_content(
     pool_config: Option<&RunPoolConfig>,
 ) -> Result<Value, RuleError> {
     let mut scenes = scene_pool(detail, theme, node_type);
+    if theme == "rogue_5" && node_type == EV_STORY
+        && player.pointer("/cursor/zone").and_then(Value::as_i64) == Some(5)
+    {
+        scenes = vec!["scene_ro5_end1_enter".into()];
+    }
     if theme == "rogue_6" && node_type == EV_PORTAL {
         let zone = player.pointer("/cursor/zone").and_then(Value::as_i64).unwrap_or(0);
         scenes.retain(|id| {
@@ -626,6 +634,9 @@ fn build_scene_content(
         false
     };
     for choice in &selected {
+        if theme == "rogue_5" && !training_effects::choice_available(state, &choice.id) {
+            continue;
+        }
         if choice.id == "choice_ro6_rest_7" && !buff_unlocked(unlocked.as_ref(), "rogue_6_outbuff_59") {
             continue;
         }
@@ -1111,7 +1122,9 @@ fn init_relic_items(
         return Value::Object(ids.into_iter().filter(|id| {
             band_refs.iter().find(|(key, _)| key == id).is_none_or(|(_, row)| row.band_level == 0)
                 && band.get(id).and_then(|row| row["state"].as_i64()) == Some(1)
-        }).map(|id| development::upgrade_band(pkg, &game, unlocked.as_ref(), &id).map(str::to_owned).unwrap_or(id))
+        }).map(|id| training_effects::account_band(state, pkg, theme, &id)
+            .or_else(|| development::upgrade_band(pkg, &game, unlocked.as_ref(), &id))
+            .map(str::to_owned).unwrap_or(id))
             .enumerate().map(|(i, id)| (i.to_string(), json!({"id":id,"count":1}))).collect());
     }
     let max_level: std::collections::HashMap<String, i64> = {
@@ -1131,6 +1144,14 @@ fn init_relic_items(
     let mut items = Map::new();
     let mut slot = 0i64;
     for id in ids {
+        if theme == "rogue_5" && matches!(id.as_str(), "rogue_5_band_3" | "rogue_5_band_4") {
+            if id == "rogue_5_band_3" {
+                let granted = training_effects::account_band(state, pkg, theme, &id).unwrap_or(&id);
+                items.insert(slot.to_string(), json!({"id":granted,"count":1}));
+                slot += 1;
+            }
+            continue;
+        }
         if !band.is_empty() {
             let Some(entry) = band.get(&id) else { continue };
             let unlocked = entry.get("state").and_then(Value::as_i64) == Some(1);

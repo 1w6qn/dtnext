@@ -277,7 +277,12 @@ pub fn create_game(
     if let Some(character) = practitioner {
         current["troop"]["chars"]["1"] = character;
     }
+    if matches!(theme, "rogue_5" | "rogue_6") {
+        current["inventory"]["stashRecruit"] = json!([]);
+        current["inventory"]["stashRecruitLimit"] = json!(super::training_effects::stash_limit(&detail, theme, &current["inventory"], 0));
+    }
     crate::ext::ext_remove(state, &["rlv2", "run"])?;
+    super::training_effects::snapshot(state, pkg, theme)?;
     if theme == "rogue_6" {
         crate::ext::ext_set(state, &["rlv2", "run", "lifeGame"], unlocked.unwrap_or_else(|| json!({})))?;
         scrap::initialise(
@@ -372,6 +377,9 @@ pub fn choose_initial_relic(
         obj.insert("relic".into(), Value::Object(relic_map));
     }
 
+    let mut troop = state.get(&["rlv2", "current", "troop"]).unwrap_or_else(|| json!({"chars":{}}));
+    super::training_effects::apply_band(state, pkg, &theme, &granted_id, &mut troop)?;
+
     // 分队效果里能直接落 current 的三类：set_dice / level_limitation_up / immediate_reward。
     // recruit_cost、upgrade_cost、battle_extra_reward 等属对局内 buff 注册表（切片 173+）。
     let mut property = player.get("property").cloned().unwrap_or_else(|| json!({}));
@@ -418,7 +426,11 @@ pub fn choose_initial_relic(
                     let (Some(id), Some(amount)) = (buff.text("id"), buff.num("count")) else {
                         continue;
                     };
-                    if theme == "rogue_6" && pkg.record(RLV2_TABLE, RLV2_DETAILS, &theme)
+                    if theme == "rogue_5" && id.ends_with("_stash_recruit_limit") {
+                        if let Some(detail) = pkg.record(RLV2_TABLE, RLV2_DETAILS, &theme) {
+                            super::training_effects::adjust_stash(&detail, &mut inventory, amount as i64);
+                        }
+                    } else if theme == "rogue_6" && pkg.record(RLV2_TABLE, RLV2_DETAILS, &theme)
                         .is_some_and(|detail| roguelike_item_type(pkg, &detail, &id).as_deref() == Some("RELIC")) {
                         let mut current = json!({"inventory":inventory});
                         add_inventory_relic(&mut current, &id, now);
@@ -453,6 +465,7 @@ pub fn choose_initial_relic(
     state.set_value(&["rlv2", "current", "player"], player)?;
     state.set_value(&["rlv2", "current", "inventory"], inventory)?;
     state.set_value(&["rlv2", "current", "module"], module)?;
+    state.set_value(&["rlv2", "current", "troop"], troop)?;
     Ok(())
 }
 

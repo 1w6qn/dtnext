@@ -80,6 +80,7 @@ pub mod social_events;
 pub mod building_events;
 pub mod social_sort;
 pub mod sp_char;
+pub mod special_operator;
 pub mod specialization;
 pub mod story_review;
 pub mod sync_refresh;
@@ -319,7 +320,7 @@ pub use six_star::{
     accrue_six_star_point, confirm_six_star_reward, edit_stage_six_star_tag,
 };
 pub use sp_char::{
-    addon_story_unlock, get_sp_char_mission_reward, pin_special_operator, SpCharMissionOutcome,
+    addon_story_unlock, get_sp_char_mission_reward, SpCharMissionOutcome,
 };
 pub use specialization::{
     complete_upgrade_specialization, spec_cond, upgrade_specialization, SpecCompleteOutcome,

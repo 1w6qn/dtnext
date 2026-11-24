@@ -2554,6 +2554,17 @@ async fn handle_inner(
             .await;
             Ok(shard_reply(out, endpoint.status))
         }
+        Handler::TroopUnlockSpecialOperatorNode => {
+            let Ok(req) = dtnext_contract::request::SpecialOperatorBoardUnlockNodeRequest::parse(&body) else {
+                return Ok(bad_request());
+            };
+            let now = clock.server_time_seconds();
+            let uid_for_shard = uid.clone();
+            let out = send_to_shard(&state, &uid, |reply| ShardRequest::UnlockSpecialOperatorNode {
+                uid: uid_for_shard, now, inst_id: req.inst_id, node_id: req.node_id, reply,
+            }).await;
+            Ok(shard_reply(out, endpoint.status))
+        }
         Handler::TroopPinSpecialOperator => {
             let Some(req) =
                 dtnext_contract::request::ChangePinnedSpecialOperatorRequest::parse(&body).ok()

@@ -202,6 +202,10 @@ pub fn grant_char(
             state.set_i64(&["dexNav", "character", char_id, "classicCount"], 1)?;
         }
         create_char(state, package, now, inst_id, char_id)?;
+        if crate::special_operator::is_special_operator(package, char_id) {
+            crate::mission::sync_special_training(state, package)?;
+            crate::mission::sync_special_weekly(state, package, now)?;
+        }
         state.set_i64(&["troop", "curCharInstId"], inst_id + 1)?;
         if classic {
             push_grant(

@@ -2222,9 +2222,23 @@ impl ShardWorker {
         })
     }
 
+    fn unlock_special_operator_node(&mut self, uid: &str, now: i64, inst_id: &str, node_id: &str) -> ShardResult {
+        self.commit_user_request_checked(uid, now, persist::OP_UNLOCK_SPECIAL_OPERATOR_NODE, |player, package| {
+            let package = package.ok_or_else(|| ShardError::internal("内容包未加载"))?;
+            dtnext_rules::special_operator::unlock_training_node(&mut player.player, package, inst_id, node_id)
+                .map_err(ShardError::from)?;
+            let part = player.take_delta_part();
+            Ok(ShardReply {
+                bytes: Bytes::from(response::troop_unlock_special_operator_node_body(part.as_bytes())),
+                gzip: false,
+            })
+        })
+    }
+
     fn pin_special_operator(&mut self, uid: &str, now: i64, inst_id: &str) -> ShardResult {
-        self.commit_user_request(uid, now, OP_PIN_SPECIAL_OPERATOR, |player, _package| {
-            let changed = dtnext_rules::pin_special_operator(&mut player.player, inst_id)
+        self.commit_user_request(uid, now, OP_PIN_SPECIAL_OPERATOR, |player, package| {
+            let package = package.ok_or_else(|| ShardError::internal("内容包未加载"))?;
+            let changed = dtnext_rules::special_operator::pin(&mut player.player, package, inst_id)
                 .map_err(ShardError::from)?;
             tracing::info!(inst_id, changed, "pinSpecialOperator");
             let part = player.take_delta_part();

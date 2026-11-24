@@ -1286,6 +1286,10 @@ pub(super) fn run_shard(
                 let out = worker.mainline_clue_rewards(&uid, now, &ids);
                 let _ = reply.send(out);
             }
+            ShardRequest::UnlockSpecialOperatorNode { uid, now, inst_id, node_id, reply } => {
+                let out = worker.unlock_special_operator_node(&uid, now, &inst_id, &node_id);
+                let _ = reply.send(out);
+            }
             ShardRequest::PinSpecialOperator {
                 uid,
                 now,

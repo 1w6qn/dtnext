@@ -710,12 +710,13 @@ fn hire_shop_good(
         return Err(RuleError::internal("对局编队缺失"));
     };
     let inst = super::recruit::next_troop_inst(state, chars)?;
-    let Some(character) = super::mercenary::character(pkg, id, inst) else {
+    let Some(mut character) = super::mercenary::character(pkg, id, inst) else {
         return Err(RuleError::internal("佣兵养成数据缺失"));
     };
     if !pay_shop_price(state, player, current, detail, "rogue_6", &gold, cost) {
         return Ok(false);
     }
+    super::training_effects::project_char(state, "rogue_6", id, &mut character);
     current["troop"]["chars"][inst.to_string()] = character;
     good["count"] = json!(0);
     run_counter_add(state, &["hiredChars"], 1);

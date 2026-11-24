@@ -2399,6 +2399,13 @@
    "refs": 1
   },
   {
+   "code": "SPECIAL_OPERATOR_UNLOCK_NODE",
+   "path": "/troop/SpecialOperatorUnlockNode",
+   "raw_path": "/troop/SpecialOperatorUnlockNode",
+   "match": "exact",
+   "refs": 0
+  },
+  {
    "code": "CHANGE_PINNED_SPECIAL_OPERATOR",
    "path": "/troop/pinSpecialOperator",
    "raw_path": "/troop/pinSpecialOperator",
