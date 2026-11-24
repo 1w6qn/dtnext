@@ -67,6 +67,7 @@ function S:change(key,value,reset)
   if reset then config,err=dtnext.config_reset('local-service')
   else config,err=dtnext.config_set('local-service',key,value) end
   if not config then notify(err); return false,tostring(err) end
+  if DTNEXT_OFFICIAL_SAVE then DTNEXT_OFFICIAL_SAVE:cancel() end
   mgr.config=config
   self.sequence=self.sequence+1
   self.pending={target=copy(config.plugins['local-service']),started=B.clock(),from=mode(before.enabled)}
@@ -167,6 +168,7 @@ function mgr:Apply(id)
   return apply(self,id)
 end
 function mgr:Update()
+  if DTNEXT_OFFICIAL_SAVE then DTNEXT_OFFICIAL_SAVE:update() end
   local ok,err=pcall(S.update,S)
   if not ok then S.phase='error'; S.error=tostring(err); notify(S.error) end
   return update(self)

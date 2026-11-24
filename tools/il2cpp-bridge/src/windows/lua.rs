@@ -1275,6 +1275,7 @@ const LUA_PLUGINS: &[(&str, &str)] = &[
         "local-service",
         include_str!("../../lua/plugins/local_service.lua"),
     ),
+    ("official-save", include_str!("../../lua/official_save.lua")),
     ("server-switch", include_str!("../../lua/server_switch.lua")),
     ("overlay", include_str!("../../lua/overlay.lua")),
     ("unity-log", include_str!("../../lua/plugins/unity_log.lua")),

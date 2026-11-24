@@ -33,7 +33,7 @@ pwsh -NoProfile -File scripts/start-client.ps1 -Mode Official
 | `SeedSave`、`Package` | 玩家种子和内容包；未指定包时从 `data/pkg` 选择 |
 | `WorkDir` | 隔离目录，默认 `run/client-service`；切换到另一份存档时使用新目录 |
 | `Port`、`ManagePort` | 不同的可用本机端口 |
-| `EnableSaveImport` | 开启管理台[官服存档导入](data/02-player-state.md#官服存档导入)，目标 UID 为 `1` |
+| `EnableSaveImport` | 开启[官服存档导入](data/02-player-state.md#官服存档导入)，目标 UID 为 `1`。未传 `SeedSave` 时使用内置初始存档 |
 | `GameDir`、`InstallStatePath` | 匹配的游戏目录与桥安装状态 |
 | `BuildTargetDir` | 构建输出，默认 `target/client-service-build` |
 | `SkipBuild`、`ServerExe`、`BridgeDll`、`BridgeExe` | 复用指定产物 |
