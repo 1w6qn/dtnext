@@ -22,6 +22,8 @@ pub struct BattleOutcome {
     pub jiyuan: super::jiyuan::JiyuanBattleFacts,
     pub blackstream_dog_exits: i64,
     pub blackstream_ending_facts: i64,
+    pub blackstream_artifact_kills: i64,
+    pub blackstream_hp_left: Option<i64>,
 }
 
 impl BattleOutcome {
@@ -407,6 +409,8 @@ fn start_queued_battle_inner(
     let story_battle = theme == "rogue_6"
         && super::blackstream_story::battle_event(state).as_deref() == pending[event_index].get("index").and_then(Value::as_str)
         && pending[event_index].get("index").and_then(Value::as_str).is_some();
+    let hunt_mark = story_battle && crate::ext::ext_get(state, super::blackstream_relics::HUNT_MARK_EVENT)
+        .is_some_and(|index| index.as_str() == pending[event_index]["index"].as_str());
     let mut map = state
         .get(&["rlv2", "current", "map"])
         .ok_or_else(|| RuleError::bad_request("当前没有地图"))?;
@@ -520,12 +524,16 @@ fn start_queued_battle_inner(
             "position": { "x": x, "y": y },
             "node": node_index,
             "ts": now,
+            "huntMark": hunt_mark,
         }),
     )?;
     if theme == "rogue_5" && (super::jiyuan::trial(&stage) || super::jiyuan::duel(&stage)) {
         crate::ext::ext_set(state, &["rlv2", "battle", "candleSquad"], json!(super::jiyuan::squad_members(squad)))?;
     }
     if story_battle { super::blackstream_story::battle_started(state)?; }
+    if hunt_mark {
+        crate::ext::ext_remove(state, super::blackstream_relics::HUNT_MARK_EVENT)?;
+    }
     if theme == "rogue_6" {
         super::mercenary::record_squad(state, squad)?;
         super::blackstream_battle::prepare(state, pkg, squad)?;
@@ -598,6 +606,9 @@ pub fn battle_finish_with_data(
         jiyuan: super::jiyuan::battle_report(&report),
         blackstream_dog_exits: super::blackstream_difficulty::dog_exit_count(&report),
         blackstream_ending_facts: super::blackstream_story::battle_facts(pkg, &report),
+        blackstream_artifact_kills: super::blackstream_relics::triggers::artifact_kills(&report),
+        blackstream_hp_left: report.pointer("/battleData/stats/leftHp").and_then(Value::as_i64)
+            .filter(|left| *left >= 0),
     };
     let finish = battle_finish(state, pkg, now, &outcome)?;
     Ok((outcome, finish))
@@ -635,7 +646,7 @@ fn battle_finish_inner(
     if player.get("state").and_then(Value::as_str) != Some("PENDING") {
         return Err(RuleError::bad_request("当前没有进行中的集成战略战斗"));
     }
-    let mut pending = player
+    let pending = player
         .get("pending")
         .and_then(Value::as_array)
         .cloned()
@@ -646,6 +657,7 @@ fn battle_finish_inner(
     else {
         return Err(RuleError::bad_request("当前没有进行中的集成战略战斗"));
     };
+    let battle_event = pending[position]["index"].as_str().map(str::to_owned);
     let Some(snapshot) = crate::ext::ext_get(state, &["rlv2", "battle"]) else {
         return Err(RuleError::bad_request("战斗上下文已丢失"));
     };
@@ -713,7 +725,8 @@ fn battle_finish_inner(
         outcome.victory()
             && (!matches!(theme.as_str(), "rogue_5" | "rogue_6") || (!outcome.give_up && !outcome.interrupt))
     };
-    let mut scrap_damage = (0, 0);
+    let mut battle_damage = (0_i64, 0_i64);
+    let mut observed_hp_loss = None;
     // 局内运行计数（阶段 2）：GAME_SETTLE 摘要的 cntBattle*/cntKillEnemy/cntPerfectBattle
     // 不能由 trace 推导（官方与到达数有偏差），在战斗结束时累加到 dnExt.rlv2.run.*。
     let battle_slot = if hunt && !hunt_boss {
@@ -745,15 +758,37 @@ fn battle_finish_inner(
                 }
             }
             if !duel {
-                scrap_damage = scrap::apply_leak_penalty(&current, &mut player, outcome.leaked_enemies);
+                let hp = player["property"]["hp"]["current"].as_i64().unwrap_or(0).max(0);
+                let shield = player["property"]["shield"].as_i64().unwrap_or(0).max(0);
+                if !outcome.give_up && !outcome.interrupt {
+                    if let Some(left) = outcome.blackstream_hp_left {
+                        let loss = hp.saturating_add(shield).saturating_sub(left).max(0);
+                        let hp_loss = loss.saturating_sub(shield);
+                        battle_damage = (loss.min(shield), hp_loss);
+                        add_property_i64(&mut player, "shield", -battle_damage.0);
+                        add_hp(&mut player, "current", -hp_loss);
+                        observed_hp_loss = Some(hp_loss);
+                    } else if outcome.perfect() {
+                        observed_hp_loss = Some(0);
+                    }
+                    let extra = scrap::apply_leak_penalty(&current, &mut player, outcome.leaked_enemies);
+                    battle_damage.0 = battle_damage.0.saturating_add(extra.0);
+                    battle_damage.1 = battle_damage.1.saturating_add(extra.1);
+                    observed_hp_loss = observed_hp_loss.map(|loss| loss.saturating_add(extra.1));
+                }
             }
-            if scrap_damage.1 > 0
+            if battle_damage.1 > 0
                 && player
                     .pointer("/property/hp/current")
                     .and_then(Value::as_i64)
                     == Some(0)
             {
                 victory = false;
+            }
+            if !outcome.give_up && !outcome.interrupt {
+                super::blackstream_relic_archive::record_battle(
+                    state, pkg, &current, &snapshot, stage, victory, observed_hp_loss,
+                )?;
             }
             push_messages = scrap::on_battle(
                 &mut current,
@@ -820,8 +855,19 @@ fn battle_finish_inner(
         };
         super::jiyuan::apply_battle_candles(state, &snapshot, candle_chars)?;
     }
+    if theme == "rogue_6" && !outcome.give_up && !outcome.interrupt {
+        let mut current = state.get(&["rlv2", "current"]).ok_or_else(|| RuleError::internal("对局状态缺失"))?;
+        let before = current["inventory"].clone();
+        push_messages.extend(super::blackstream_relics::triggers::battle_layers(
+            state, pkg, &mut current, &mut player, stage, snapshot["battleId"].as_str().unwrap_or_default(),
+            victory, outcome.perfect() && battle_damage.1 == 0, hunt, outcome.blackstream_artifact_kills, now,
+        )?);
+        if current["inventory"] != before {
+            state.set_value(&["rlv2", "current", "inventory"], current["inventory"].take())?;
+        }
+    }
     if hunt {
-        super::blackstream::finish_hunt(state, victory, now)?;
+        push_messages.extend(super::blackstream::finish_hunt(state, pkg, &mut player, victory, now)?);
     }
     if theme == "rogue_6" && victory && !hunt {
         let wandering = super::portal::is_wandering_resident(state, zone, &node_index);
@@ -839,7 +885,7 @@ fn battle_finish_inner(
         && !final_battle && !zone_end && !duel && !hunt && node_type & 4 == 0
         && crate::ext::ext_get_i64(state, &fail_protect).unwrap_or(0) == 0
         && state.get(&["rlv2", "current"])
-            .is_some_and(|current| super::blackstream::has_relic(&current, "rogue_6_relic_legacy_94"))
+            .is_some_and(|current| !super::blackstream_relics::buffs(pkg, &current, "battle_fail_protect").is_empty())
     {
         let before = player.pointer("/property/hp/current").and_then(Value::as_i64).unwrap_or(0);
         add_hp(&mut player, "current", 1);
@@ -848,6 +894,10 @@ fn battle_finish_inner(
         if after > before {
             recovered = after - before;
             crate::ext::ext_set_i64(state, &fail_protect, 1)?;
+            if let Some(mut current) = state.get(&["rlv2", "current"]) {
+                super::blackstream_relics::mark_used(&mut current, "rogue_6_relic_legacy_94");
+                state.set_value(&["rlv2", "current", "inventory", "relic"], current["inventory"]["relic"].take())?;
+            }
         }
     }
     let event = if (victory && !final_battle) || duel || candle_trial || jiyuan_duel || recovered > 0 {
@@ -863,19 +913,21 @@ fn battle_finish_inner(
             let mut exp_bonus = super::development::display_values(pkg, unlocked.as_ref(), "display_exp");
             if theme == "rogue_6" {
                 if let Some(current) = state.get(&["rlv2", "current"]) {
-                    exp_bonus.extend(super::blackstream_bands::failure_support_exp(pkg, &current));
+                    exp_bonus.extend(super::blackstream_relics::reward_bonus(pkg, &current, "rogue_6_exp"));
                 }
             }
             let before = property["level"].as_i64().unwrap_or(1);
             let earn = apply_battle_exp(&mut property, &rows, outcome.perfect(), &exp_bonus, rl06_base.map(|(exp, _)| exp));
             if theme == "rogue_6" {
                 run_counter_add(state, &["levelUps"], (property["level"].as_i64().unwrap_or(before) - before).max(0));
+                run_counter_add(state, &["hopeGained"], earn["populationMax"].as_i64().unwrap_or(0));
+                super::blackstream_relic_archive::record_max(state, "maxCapacity", property["capacity"].as_i64().unwrap_or(0))?;
             }
             earn
         };
-        if scrap_damage != (0, 0) {
-            earn["damage"] = json!(scrap_damage.0.saturating_add(scrap_damage.1));
-            for (key, damage) in [("shield", scrap_damage.0), ("hp", scrap_damage.1)] {
+        if battle_damage != (0, 0) {
+            earn["damage"] = json!(battle_damage.0.saturating_add(battle_damage.1));
+            for (key, damage) in [("shield", battle_damage.0), ("hp", battle_damage.1)] {
                 earn[key] = json!(earn[key].as_i64().unwrap_or(0).saturating_sub(damage));
             }
         }
@@ -889,7 +941,19 @@ fn battle_finish_inner(
                 super::blackstream_bands::command_recovery(pkg, &current, &mut property, &mut earn);
             }
         }
+        let before_level = player["property"]["level"].as_i64().unwrap_or(1);
         player["property"] = property;
+        if theme == "rogue_6" {
+            if let Some(current) = state.get(&["rlv2", "current"]) {
+                super::blackstream_relics::triggers::level_rewards(pkg, &current, &mut player, before_level);
+            }
+        }
+        let gold = rl06_base.map_or(0, |(_, gold)| gold);
+        let gold = if theme == "rogue_6" && victory {
+            state.get(&["rlv2", "current"]).map_or(gold, |current| {
+                super::blackstream_relics::triggers::battle_gold(state, pkg, &current, gold)
+            })
+        } else { gold };
         json!({
             "index": format!("e_{event_index}"),
             "type": "BATTLE_REWARD",
@@ -899,7 +963,7 @@ fn battle_finish_inner(
                     Vec::new()
                 } else if hunt && !hunt_boss {
                     let mut rewards = super::blackstream::hunt_reward(&detail, now, stage);
-                    if let Some((_, gold)) = rl06_base {
+                    if gold > 0 {
                         rewards.push(json!({"index":rewards.len(),"done":0,"items":[{"id":"rogue_6_gold","count":gold,"sub":0}]}));
                     }
                     rewards
@@ -907,9 +971,17 @@ fn battle_finish_inner(
                     let mut rewards = scrap::battle_rewards(state, pkg, &detail, now, &snapshot);
                     let battle_id = snapshot["battleId"].as_str().unwrap_or_default();
                     super::blackstream_bands::ordinary_battle_rewards(
-                        &detail, stage, rl06_base.map_or(0, |(_, gold)| gold), now, battle_id, &mut rewards,
+                        &detail, stage, gold, now, battle_id, &mut rewards,
                     );
                     if let Some(current) = state.get(&["rlv2", "current"]) {
+                        let hunt_mark = super::blackstream_relics::HUNT_MARK;
+                        if snapshot["huntMark"].as_bool() == Some(true)
+                            && !super::blackstream::has_relic(&current, hunt_mark)
+                        {
+                            rewards.push(json!({"index":rewards.len(),"done":0,"items":[{"id":hunt_mark,"count":1,"sub":0}]}));
+                        }
+                        super::blackstream_relics::triggers::battle_drops(state, pkg, &detail, &current,
+                            &snapshot, stage, node_type, zone, now, &mut rewards);
                         if let Some(reward) = super::blackstream_bands::geology_battle_reward(
                             state, pkg, &current, now, battle_id, rewards.len(),
                         ) {
@@ -934,7 +1006,7 @@ fn battle_finish_inner(
         })
     } else {
         let success = if victory { 1 } else { 0 };
-        if scrap_damage != (0, 0) {
+        if battle_damage != (0, 0) {
             state.set_value(
                 &["rlv2", "current", "player", "property"],
                 player["property"].clone(),
@@ -969,8 +1041,12 @@ fn battle_finish_inner(
             }
         })
     };
+    let pending = player["pending"].as_array_mut()
+        .ok_or_else(|| RuleError::internal("战斗结算时待办队列缺失"))?;
+    let position = pending.iter().position(|event| event["type"].as_str() == Some("BATTLE")
+        && event["index"].as_str() == battle_event.as_deref())
+        .ok_or_else(|| RuleError::internal("战斗结算时待办事件缺失"))?;
     pending[position] = event;
-    player["pending"] = Value::Array(pending);
     player["state"] = json!("PENDING");
     state.set_value(&["rlv2", "current", "player"], player)?;
     crate::ext::ext_remove(state, &["rlv2", "battle"])?;

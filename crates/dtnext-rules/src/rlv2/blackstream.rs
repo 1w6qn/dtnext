@@ -91,12 +91,13 @@ pub(super) fn after_action(
         return Ok(false);
     }
     super::portal::complete_domain_node(state, current, player)?;
+    let cache = super::blackstream_relics::triggers::finish_cache(state, pkg, current, player, now)?;
     if current
             .pointer("/module/gridZone/stepRemain")
             .and_then(Value::as_i64)
             != Some(0)
     {
-        return Ok(false);
+        return Ok(cache);
     }
     let mut zone = player
         .pointer("/cursor/zone")
@@ -120,7 +121,7 @@ pub(super) fn after_action(
         || hunt_waiting(state)
         || crate::ext::ext_get_i64(state, HUNT_CLEARED) == Some(zone)
     {
-        return Ok(returned);
+        return Ok(returned || cache);
     }
     let detail = pkg
         .record(RLV2_TABLE, RLV2_DETAILS, THEME)
@@ -153,6 +154,7 @@ pub(super) fn after_action(
     node["stage"] = json!(stage);
     node["type"] = json!(if boss { 4 } else { 1 });
     node["visibility"] = json!(0);
+    super::blackstream_relics::triggers::start_hunt_layers(state, pkg, current)?;
     player["pending"] = json!([{"index":event,"type":"BATTLE","content":{"battle":{"state":0}}}]);
     player["state"] = json!("PENDING");
     current["module"]["gridZone"]["needConfirmStepZero"] = json!(true);
@@ -231,9 +233,12 @@ pub(super) fn start_hunt(
 
 pub(super) fn finish_hunt(
     state: &mut PlayerState,
+    pkg: &Package,
+    player: &mut Value,
     victory: bool,
     now: i64,
-) -> Result<(), RuleError> {
+) -> Result<Vec<Value>, RuleError> {
+    let mut pushes = Vec::new();
     let hunt =
         crate::ext::ext_get(state, HUNT).ok_or_else(|| RuleError::internal("追猎上下文缺失"))?;
     let zone = hunt["zone"]
@@ -261,14 +266,16 @@ pub(super) fn finish_hunt(
             .get(&["rlv2", "current"])
             .ok_or_else(|| RuleError::internal("追猎对局缺失"))?;
         if !has_relic(&current, HUNT_MEDAL) {
-            gain_exploration_relic(state, &mut current, "rogue_6", HUNT_MEDAL, now);
+            let detail = pkg.record(RLV2_TABLE, RLV2_DETAILS, THEME)
+                .ok_or_else(|| RuleError::internal("黑流树海主题缺失"))?;
+            pushes.extend(super::blackstream_relics::gain(state, pkg, &detail, &mut current, player, HUNT_MEDAL, now)?);
             state.set_value(
                 &["rlv2", "current", "inventory", "relic"],
                 current["inventory"]["relic"].take(),
             )?;
         }
     }
-    Ok(())
+    Ok(pushes)
 }
 
 pub(super) fn take_hunt_clear(state: &mut PlayerState, zone: i64) -> Result<bool, RuleError> {
@@ -472,6 +479,15 @@ pub(super) fn enter_floor(
             if weather.blocks_natural_reveal(id) && !native_reveal.contains(id) {
                 node["visibility"] = json!(if matches!(node["type"].as_i64(), Some(1 | 2 | 262_144 | 134_217_728)) { 2 } else { 1 });
             }
+        }
+    }
+    let zone_id = if recalled && floor == 4 { "zone_4_1".to_owned() }
+        else if floor == 6 && route == Rogue6Route::Replicate { "zone_7".to_owned() }
+        else { format!("zone_{floor}") };
+    super::blackstream_relics::triggers::prepare_nodes(pkg, current, &zone_id, nodes, map_seed);
+    if recalled {
+        for branch in ["relicCache", "relicShopNodes"] {
+            crate::ext::ext_remove(state, &["rlv2", "run", branch, &key])?;
         }
     }
     let module = current
@@ -708,6 +724,7 @@ pub(super) fn clear_weather(
         .flat_map(|id| relic_buffs(pkg, THEME, id).unwrap_or_default())
         .filter(|buff| buff.key == "immediate_reward_on_weather_clear")
         .collect::<Vec<_>>();
+    let mut messages = vec![clear.push_message()];
     for buff in buffs {
         let count = (buff.num("count").unwrap_or(1.) as i64).clamp(0, 8);
         match buff.text("id").as_deref() {
@@ -719,14 +736,10 @@ pub(super) fn clear_weather(
                 current["module"]["gridZone"]["stepRemain"] = json!(ap.saturating_add(count));
             }
             Some("pool_treasure") => {
-                let pool = item_pool(&detail, THEME, "relic");
-                for id in pick_n(
-                    seed(now, THEME, &format!("clear-weather|{zone}|{node}")),
-                    &pool,
-                    count as usize,
-                ) {
-                    difficulty::gain_relic(state, pkg, &mut current, player, &id, now);
-                }
+                messages.extend(super::blackstream_relics::grant_effect(
+                    state, pkg, &detail, &mut current, player, "pool_treasure",
+                    count, now, &format!("clear-weather|{zone}|{node}"),
+                )?);
             }
             _ => {}
         }
@@ -742,5 +755,5 @@ pub(super) fn clear_weather(
     if matches!(current.pointer("/game/mode").and_then(Value::as_str), Some("NORMAL" | "MONTH_TEAM")) {
         crate::medal_progress::record_rlv2_weather_clear(state, pkg, now, THEME)?;
     }
-    Ok(vec![clear.push_message()])
+    Ok(messages)
 }

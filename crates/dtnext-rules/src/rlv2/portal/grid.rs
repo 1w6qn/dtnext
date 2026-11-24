@@ -1336,6 +1336,15 @@ fn finish_grid_route(
                 }
             }),
     )?;
+    crate::rlv2::blackstream_relics::triggers::record_visit_kinds(
+        state, pkg, plan.route.iter().chain(plan.tunnel_exit.iter())
+            .filter(|id| *id != &plan.origin)
+            .filter_map(|id| if id == last {
+                Some(plan.base_kind)
+            } else {
+                map["zones"][map_key]["nodes"][id]["type"].as_i64()
+            }),
+    )?;
     for id in plan.route.iter().chain(plan.tunnel_exit.iter()) {
         let kind = if id == last { Some(plan.kind) } else { map["zones"][map_key]["nodes"][id]["type"].as_i64() };
         if let Some(kind) = kind {
@@ -1519,6 +1528,10 @@ fn finish_grid_route(
                 .map(String::as_str),
         )?;
     }
+    pushes.extend(crate::rlv2::blackstream_relics::triggers::shop_visit(
+        state, pkg, &mut current, &mut player, map_key, last, plan.kind, now,
+    )?);
+    crate::rlv2::blackstream_relics::triggers::dynamic_layers(state, pkg, &mut current);
     if let Some(shop) = player.pointer_mut("/pending/0/content/battleShop") {
         // 商店先建立终点事件，回收报价则以移动后的库存和估价为准。
         let detail = pkg
@@ -1528,6 +1541,7 @@ fn finish_grid_route(
                 "rogue_6",
             )
             .ok_or_else(|| RuleError::internal("黑流树海主题缺失"))?;
+        super::super::shop::sync_rl06_merchant_shelf(pkg, &detail, &current, shop);
         super::super::shop::sync_rl06_scrap_recycle(shop, &current, &detail);
         super::super::shop::project_rl06_shelf(&mut current, map_key, last, shop);
     }
@@ -1614,6 +1628,18 @@ fn execute_route(
 
     // 终点处理会写入事件序号、战斗私有状态等；候选状态失败时整体丢弃。
     let mut candidate = state.fork();
+    if matches!(terminal, Terminal::Move) {
+        use crate::rlv2::blackstream_relics::surprise;
+        if let Some(vehicle) = plan.vehicle.as_ref().filter(|vehicle| {
+            current["module"]["scrap"]["inventory"][&vehicle.inst_id]["id"].as_str()
+                == Some("rogue_6_scrap_M_07")
+                && surprise::roll(now, plan.zone, &plan.origin, &vehicle.inst_id)
+        }) {
+            let pushes = surprise::enter(&mut candidate, pkg, current, &vehicle.inst_id, now)?;
+            *state = candidate;
+            return Ok(pushes);
+        }
+    }
     let cost = current["module"]["gridZone"]["stepRemain"].as_i64().unwrap_or(0) - plan.remaining_ap;
     crate::rlv2::training::spent(&mut candidate, &current, "moveAp", cost)?;
     if plan.wandering_resident {

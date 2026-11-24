@@ -292,6 +292,8 @@ pub fn create_game(
     crate::ext::ext_remove(state, &["rlv2", "run"])?;
     super::training_effects::snapshot(state, pkg, theme)?;
     if theme == "rogue_6" {
+        let relics = super::blackstream_relic_archive::unlock_snapshot(state, pkg, now);
+        crate::ext::ext_set(state, super::blackstream_relics::UNLOCKS, json!(relics))?;
         let uid = state.get(&["status", "uid"]).unwrap_or(Value::Null);
         let run_seed = seed(now, theme, &format!("run|{uid}|{}", args.mode_grade));
         crate::ext::ext_set(state, &["rlv2", "run", "seed"], json!(format!("{run_seed:016x}")))?;

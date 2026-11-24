@@ -338,18 +338,6 @@ pub(super) fn ordinary_battle_rewards(
     }
 }
 
-pub(super) fn failure_support_exp(pkg: &Package, current: &Value) -> Vec<i64> {
-    held_buffs(pkg, current, FAILURE_RELIC)
-        .into_iter()
-        .filter(|buff| {
-            buff.key == "up_reward"
-                && buff_text(buff, "id") == Some("rogue_6_exp")
-                && buff_text(buff, "mask") == Some("battle")
-        })
-        .filter_map(|buff| Some((buff.num("up")? * 100.).round() as i64))
-        .collect()
-}
-
 /// 合并进两条开战路径共用的 unKeepBuff；只投影已有路径未处理的随队藏品。
 pub(super) fn command_recovery(
     pkg: &Package,
@@ -687,14 +675,7 @@ pub(super) fn geology_battle_reward(
         return None;
     }
     let detail = pkg.record(RLV2_TABLE, RLV2_DETAILS, THEME)?;
-    let pool: Vec<_> = item_pool(&detail, THEME, "relic")
-        .into_iter()
-        .filter(|id| {
-            !id.starts_with("rogue_6_relic_final_")
-                && !matches!(id.as_str(), TREAD | CHESSBOX | GEOLOGY_NOTES)
-                && !has_relic(current, id)
-        })
-        .collect();
-    let id = pool.get(rng_below(&mut rng, pool.len()))?;
+    let id = super::blackstream_relics::draw(state, &detail, current, "drop_extra_pool",
+        now, &format!("band-geology-drop|{battle_id}"), 1).pop()?;
     Some(json!({"index":reward_index, "done":0, "items":[{"id":id,"count":1,"sub":0}]}))
 }

@@ -690,6 +690,18 @@ fn recruit_assist_char_inner(
         .cloned()
         .unwrap_or_default();
     let troop_index = next_troop_inst(state, &troop_chars)?;
+    if current["game"]["theme"].as_str() == Some("rogue_6") {
+        current["inventory"] = inventory;
+        let upgrade = result["isUpgrade"].as_bool() == Some(true);
+        super::blackstream_relics::bind_recruit(
+            pkg,
+            &mut current,
+            ticket["id"].as_str().unwrap_or_default(),
+            upgrade,
+            &mut result,
+        );
+        inventory = current["inventory"].take();
+    }
     let mut troop_char = result.clone();
     if let Some(object) = troop_char.as_object_mut() {
         for key in [
@@ -1271,8 +1283,30 @@ pub fn active_recruit_ticket(
     let mut owned = std::collections::BTreeMap::new();
     let training_theme = matches!(theme.as_str(), "rogue_5" | "rogue_6");
     let candle_discount = if theme == "rogue_5" && ticket["from"].as_str() == Some("stash") { 2 } else { 0 };
-    if let Some(chars) = state
-        .get(&["troop", "chars"])
+    let temporary = theme == "rogue_6"
+        && matches!(ticket_id.as_str(), "rogue_6_recruit_ticket_temp_5_up" | "rogue_6_recruit_ticket_temp_6_up");
+    if temporary {
+        let rarity = if ticket_id.ends_with("_5_up") { 4 } else { 5 };
+        let mut pool: Vec<_> = pkg.keys(CHARACTER_TABLE, CHARS_CONTAINER).unwrap_or_default()
+            .into_iter().filter(|char_id| {
+                char_id.starts_with("char_") && !super::mercenary::in_troop(&current, char_id, false)
+                    && pkg.record(CHARACTER_TABLE, CHARS_CONTAINER, char_id).is_some_and(|ch| {
+                        ch.i64("Rarity") == Some(rarity) && ch.i64("Profession").is_some_and(|role| role & professions != 0)
+                            && ch.bool("IsNotObtainable") != Some(true)
+                    })
+            }).map(|id| id.to_string()).collect();
+        pool.sort_unstable();
+        if let Some(id) = pick_n(seed(now, &theme, &format!("relic-temp|{id}")), &pool, 1).pop() {
+            if let Some(mut ch) = super::mercenary::character(pkg, &id, 0) {
+                ch["type"] = json!("FREE");
+                ch["population"] = json!(0);
+                ch["isUpgrade"] = json!(false);
+                super::training_effects::project_char(state, &theme, &id, &mut ch);
+                rows.push((rarity, ch));
+            }
+        }
+    }
+    if let Some(chars) = (!temporary).then(|| state.get(&["troop", "chars"])).flatten()
         .and_then(|value| value.as_object().cloned())
     {
         let mut entries: Vec<(i64, String, Value)> = chars
@@ -1336,6 +1370,9 @@ pub fn active_recruit_ticket(
             if theme == "rogue_6" { owned.insert(char_id.to_owned(), source); }
             rows.push((rarity, result));
         }
+    }
+    if temporary && rows.is_empty() {
+        return Err(RuleError::bad_request("没有符合条件的临时干员"));
     }
     // FREE：extraFreeRarity 命中的候选中按确定性 rng 挑一个（参考实现用 random()，这里不能）。
     let free_rarities: Vec<i64> = info
@@ -1522,6 +1559,13 @@ fn recruit_char_inner(
         Some(inst) => inst,
         None => next_troop_inst(state, &troop_chars)?.to_string(),
     };
+    if current["game"]["theme"].as_str() == Some("rogue_6") {
+        current["inventory"] = inventory;
+        super::blackstream_relics::bind_recruit(
+            pkg, &mut current, ticket["id"].as_str().unwrap_or_default(), upgrade, &mut result,
+        );
+        inventory = current["inventory"].take();
+    }
     let mut troop_char = result.clone();
     if let Some(object) = troop_char.as_object_mut() {
         for key in ["isUpgrade", "isCure", "population", "troopInstId"] {

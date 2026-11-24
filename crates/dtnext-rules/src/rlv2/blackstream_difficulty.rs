@@ -248,29 +248,6 @@ pub(super) fn relic_variant<'a>(pkg: &'a Package, current: &Value, id: &str) -> 
     None
 }
 
-pub(super) fn gain_relic(
-    state: &mut PlayerState,
-    pkg: &Package,
-    current: &mut Value,
-    player: &mut Value,
-    id: &str,
-    now: i64,
-) -> String {
-    let variant = relic_variant(pkg, current, id);
-    let id = variant.unwrap_or(id);
-    if variant.is_some() {
-        for buff in super::relic_buffs(pkg, THEME, id).unwrap_or_default() {
-            if buff.key == "immediate_reward" {
-                if let (Some(item), Some(count)) = (buff.text("id"), buff.num("count")) {
-                    super::apply_resource_gain(&mut player["property"], &item, count as i64);
-                }
-            }
-        }
-    }
-    super::gain_exploration_relic(state, current, THEME, id, now);
-    id.to_owned()
-}
-
 pub(super) fn count_region_entry(
     state: &mut PlayerState,
     floor: i64,

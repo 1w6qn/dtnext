@@ -133,7 +133,9 @@ pub(in crate::rlv2) fn after_battle(
         && explorer_available(state, &current)
     {
         let id = constants.str("ShadvrFinalRelicId").unwrap_or(PACT);
-        gain_exploration_relic(state, &mut current, THEME, id, now);
+        let detail = pkg.record(RLV2_TABLE, RLV2_DETAILS, THEME)
+            .ok_or_else(|| RuleError::internal("黑流树海主题缺失"))?;
+        pushes.extend(crate::rlv2::blackstream_relics::gain(state, pkg, &detail, &mut current, player, id, now)?);
         state.set_value(
             &["rlv2", "current", "inventory"],
             current["inventory"].take(),
@@ -166,7 +168,7 @@ pub(in crate::rlv2) fn extra_battle_reward(
         && stage.ends_with("_dlc1")
         && explorer_available(state, &current)
     {
-        let pool: Vec<_> = item_pool(detail, THEME, "relic")
+        let pool: Vec<_> = crate::rlv2::blackstream_relics::random_pool(state, detail, &current)
             .into_iter()
             .filter(|id| !has_relic(&current, id))
             .collect();

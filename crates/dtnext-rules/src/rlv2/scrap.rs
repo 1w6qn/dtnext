@@ -163,7 +163,7 @@ pub(super) fn random_id(
     ids.get(rng_below(&mut rng, ids.len())).cloned()
 }
 
-fn draw_scrap_pool(pkg: &Package, pool: &str, now: i64, salt: &str) -> Option<String> {
+pub(super) fn draw_scrap_pool(pkg: &Package, pool: &str, now: i64, salt: &str) -> Option<String> {
     // 路标档案馆 2026-08-17 观测池；百分比转换为整数权重，成员仍需存在于当前内容包。
     const MOVE: &[u64] = &[2164, 2345, 2221, 467, 896, 439, 582, 296, 210, 315, 57, 10];
     const REGION: &[u64] = &[1260, 1164, 1326, 229, 372, 315, 496, 219, 372, 515, 48, 57];
@@ -277,7 +277,7 @@ pub(super) fn gain(
     let definition =
         module_definition(pkg).ok_or_else(|| RuleError::internal("黑流树海零件定义缺失"))?;
     let kind = kind(pkg, id).ok_or_else(|| RuleError::bad_request("未知零件"))?;
-    let extra_value = i64::from(has_relic_buff(pkg, current, "scrap_fill_up"));
+    let extra_value = 0;
     let mut pushes = Vec::new();
     let bonus = if id == "rogue_6_scrap_G_07" { 3 } else { 0 };
     for next in std::iter::once(id).chain(std::iter::repeat_n("rogue_6_scrap_G_08", bonus)) {
@@ -474,9 +474,7 @@ fn at_shop(current: &Value) -> Option<(String, String, i64)> {
         .pointer("/player/pending")
         .and_then(Value::as_array)?;
     if !matches!(node_type, 8 | 4096 | SECRET_SHOP)
-        || !pending
-            .iter()
-            .any(|v| v.get("type").and_then(Value::as_str) == Some("BATTLE_SHOP"))
+        || pending.first().and_then(|event| event["type"].as_str()) != Some("BATTLE_SHOP")
     {
         return None;
     }
@@ -510,7 +508,7 @@ pub(super) fn sell(
             let detail = pkg
                 .record(RLV2_TABLE, RLV2_DETAILS, THEME)
                 .ok_or_else(|| RuleError::internal("黑流树海主题缺失"))?;
-            let pool = item_pool(&detail, THEME, "relic")
+            let pool = super::blackstream_relics::random_pool(state, &detail, current)
                 .into_iter()
                 .filter(|id| row(&detail, "Items", id).and_then(|r| r.i64("Rarity")) == Some(4))
                 .collect::<Vec<_>>();
@@ -522,7 +520,7 @@ pub(super) fn sell(
                     &pool,
                     2,
                 ) {
-                    super::blackstream_difficulty::gain_relic(state, pkg, current, player, &id, now);
+                    pushes.extend(super::blackstream_relics::gain(state, pkg, &detail, current, player, &id, now)?);
                 }
             }
         }
@@ -589,6 +587,12 @@ pub fn scrap_discard(
         sell(state, pkg, &mut current, &mut player, inst_id, now)?
     } else {
         let (item, active) = remove(&mut current, inst_id)?;
+        let value = item["value"].as_i64().unwrap_or(0).max(0);
+        for buff in super::blackstream_relics::buffs(pkg, &current, "scrap_discard_reward") {
+            if buff.text("id").as_deref() == Some("rogue_6_gold") {
+                add_property_i64(&mut player, "gold", (value as f64 * buff.num("ratio_value").unwrap_or(0.)).ceil() as i64);
+            }
+        }
         if active {
             vec![
                 broke(item.get("id").and_then(Value::as_str).unwrap_or_default()),
@@ -634,8 +638,8 @@ pub fn scrap_discard(
     if player != current["player"] {
         state.set_value(&["rlv2", "current", "player"], player)?;
     }
-    if let Some(relics) = current.pointer("/inventory/relic") {
-        state.set_value(&["rlv2", "current", "inventory", "relic"], relics.clone())?;
+    if current["inventory"].is_object() {
+        state.set_value(&["rlv2", "current", "inventory"], current["inventory"].clone())?;
     }
     Ok(pushes)
 }
@@ -1131,30 +1135,10 @@ pub(super) fn movement_effects(
         match buff.key.as_str() {
             "immediate_reward" => {
                 if let Some(id) = buff.text("id") {
-                    for n in 0..(buff.num("count").unwrap_or(1.) as i64).clamp(0, 32) {
-                        if id.starts_with("pool_") {
-                            let pool = item_pool(&detail, THEME, "relic");
-                            let mut rng = SeededRng::new(seed(
-                                now,
-                                THEME,
-                                &format!("passive|{inst}|{feature}|{n}"),
-                            ));
-                            if let Some(id) = pool.get(rng_below(&mut rng, pool.len())) {
-                                super::blackstream_difficulty::gain_relic(state, pkg, current, player, id, now);
-                            }
-                        } else {
-                            pushes.extend(grant_reward_item(
-                                state,
-                                pkg,
-                                THEME,
-                                &detail,
-                                player,
-                                current,
-                                &json!({"id":id,"count":1}),
-                                now,
-                            )?);
-                        }
-                    }
+                    let count = buff.num("count").unwrap_or(1.) as i64;
+                    pushes.extend(super::blackstream_relics::grant_effect(
+                        state, pkg, &detail, current, player, &id, count, now, &format!("passive|{inst}|{feature}"),
+                    )?);
                 }
             }
             "battle_extra_drop" if battling => {
@@ -1336,9 +1320,12 @@ pub(super) fn battle_rewards(
         .and_then(Value::as_i64)
         .unwrap_or(0)
         .clamp(0, 9);
-    let relics = item_pool(detail, THEME, "relic");
+    let current = state.get(&["rlv2","current"]).unwrap_or_default();
+    let mut relics = super::blackstream_relics::random_pool(state, detail, &current);
     for _ in 0..extra {
-        if let Some(id) = relics.get(rng_below(&mut rng, relics.len())) {
+        let id = (!relics.is_empty()).then(|| { let i = rng_below(&mut rng, relics.len()); relics.swap_remove(i) })
+            .or_else(|| super::blackstream_relics::fallback(&current));
+        if let Some(id) = id {
             let index = rewards.len();
             rewards.push(json!({"index":index,"done":0,"items":[{"id":id,"count":1,"sub":0}]}));
         }
@@ -1363,10 +1350,16 @@ pub fn scrap_sacrifice_choice(
         .iter()
         .position(|e| {
             e.get("type").and_then(Value::as_str) == Some("SACRIFICE")
-                && e.pointer("/content/sacrifice/type")
-                    .is_some_and(|t| t.as_i64() == Some(3) || t.as_str() == Some("SCRAP"))
+                && (super::blackstream_relic_exchange::is_relic(e)
+                    || e.pointer("/content/sacrifice/type")
+                        .is_some_and(|t| t.as_i64() == Some(3) || t.as_str() == Some("SCRAP")))
         })
-        .ok_or_else(|| RuleError::bad_request("当前没有可结算的零件交换"))?;
+        .ok_or_else(|| RuleError::bad_request("当前没有可结算的失与得交换"))?;
+    if super::blackstream_relic_exchange::is_relic(&pending[index]) {
+        return super::blackstream_relic_exchange::resolve(
+            state, pkg, &current, index, now, choice, leave,
+        );
+    }
     let mut pending = pending.clone();
     let event_id = pending[index]
         .get("index")

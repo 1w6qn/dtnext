@@ -22,6 +22,9 @@ mod blackstream_effects;
 mod blackstream_expedition;
 pub use blackstream_expedition::{expedition_choice, confirm_expedition_return};
 pub(crate) mod blackstream_progress;
+pub(crate) mod blackstream_relic_archive;
+mod blackstream_relic_exchange;
+mod blackstream_relics;
 pub(crate) mod blackstream_story;
 mod choice;
 pub(crate) mod common;
@@ -210,8 +213,15 @@ fn scene_choice_available(
     {
         return blackstream_story::allowed(current, &choice.id);
     }
-    if choice.id == "choice_ro6_normal3_2" {
-        return scrap::has_instance(current, "rogue_6_scrap_G_01");
+    match choice.id.as_str() {
+        "choice_ro6_normal3_2" => return scrap::has_instance(current, "rogue_6_scrap_G_01"),
+        "choice_ro6_normal5_1" => {
+            return current["module"]["gridZone"]["stepRemain"].as_i64().unwrap_or(0) >= 3;
+        }
+        "choice_ro6_normal5_3" => {
+            return blackstream::has_relic(current, blackstream_relics::SOURCE_KEY);
+        }
+        _ => {}
     }
     let condition = if !choice.locked.is_empty() {
         choice.locked.as_str()
@@ -541,8 +551,10 @@ fn scene_pool(detail: &Record<'_>, theme: &str, node_type: i64) -> Vec<String> {
     let generic: Vec<String> = base
         .iter()
         .filter(|scene| {
-            !special.iter().any(|needle| scene.contains(needle))
-                && !(theme == "rogue_6" && ["_bomb1_", "_chimera2_", "_revive_", "_end1_", "_end2_", "_end3_", "_end4_", "_end5_"]
+            (!special.iter().any(|needle| scene.contains(needle))
+                || (theme == "rogue_6" && node_type == 32
+                    && matches!(scene.as_str(), "scene_ro6_task1_enter" | "scene_ro6_task2_enter")))
+                && !(theme == "rogue_6" && ["_bomb1_", "_chimera2_", "_revive_", "_end1_", "_end2_", "_end3_", "_end4_", "_end5_", "_surprise_"]
                     .iter().any(|key| scene.contains(key)))
                 && !(theme == "rogue_5" && [
                     "_heaven3_", "_bosslokk_", "_camp1_", "_camp2_", "_end1_", "_end2_", "_end3_",
@@ -574,6 +586,16 @@ fn build_scene_content(
 ) -> Result<Value, RuleError> {
     let mut scenes = scene_pool(detail, theme, node_type);
 
+    if theme == "rogue_6" && node_type == 32 {
+        let zone = player.pointer("/cursor/zone").and_then(Value::as_i64).unwrap_or(0);
+        scenes.retain(|id| match id.as_str() {
+            "scene_ro6_normal2_enter" => (1002..=1004).contains(&zone),
+            "scene_ro6_normal5_enter" => zone == 1003,
+            "scene_ro6_task1_enter" => (1003..=1004).contains(&zone),
+            "scene_ro6_task2_enter" => (1001..=1003).contains(&zone),
+            _ => true,
+        });
+    }
     if theme == "rogue_6" && node_type == EV_PORTAL {
         let zone = player.pointer("/cursor/zone").and_then(Value::as_i64).unwrap_or(0);
         scenes.retain(|id| {
@@ -663,7 +685,7 @@ fn build_scene_content(
         let rewards = if value == 0 {
             Vec::new()
         } else {
-            roll_choice_rewards(detail, theme, &stem, choice, now, event_index, pool_config)
+            roll_choice_rewards(state, detail, theme, current, &stem, choice, now, event_index, pool_config)
         };
         additional.insert(choice.id.clone(), json!({ "rewards": rewards }));
     }
@@ -688,8 +710,10 @@ fn build_scene_content(
 /// WEAK：内容包没有奖励池映射，按 DisplayData.FuncIconId 归类；ro2 task 场景的
 /// MISSION 奖励池（rogue_2_task_*）不在内容包 Items 里，暂不预 roll。
 fn roll_choice_rewards(
+    state: &mut PlayerState,
     detail: &Record<'_>,
     theme: &str,
+    current: &Value,
     stem: &str,
     choice: &ChoiceRow,
     now: i64,
@@ -712,7 +736,12 @@ fn roll_choice_rewards(
         _ => return Vec::new(),
     };
     let mut pool_kind = item_pool_kind(kind);
-    let mut pool = item_pool(detail, theme, kind);
+    let mut pool = if theme == "rogue_6" && kind == "relic" {
+        let source = blackstream_relics::encounter_pool(stem, &choice.id);
+        let mut pool = blackstream_relics::pool(state, detail, current, source);
+        if pool.is_empty() { pool.extend(blackstream_relics::fallback(current)); }
+        pool
+    } else { item_pool(detail, theme, kind) };
     if pool.is_empty() && kind == "totem" {
         pool = item_pool(detail, theme, "relic");
         pool_kind = PoolKind::ItemRelic;
@@ -725,14 +754,12 @@ fn roll_choice_rewards(
         theme,
         &format!("reward|{event_index}|{}", choice.id),
     ));
-    let Some(index) = pool_index(&mut rng, &pool, pool_config, pool_kind) else {
-        return Vec::new();
-    };
-    vec![json!({
-        "id": pool[index],
-        "type": "ITEM",
-        "count": 1,
-    })]
+    let count = if theme == "rogue_6" && kind == "relic" {
+        choice::description_get_count(&choice.description).clamp(1, 10) as usize
+    } else { 1 };
+    pool_pick_indices(&mut rng, &pool, count, pool_config, pool_kind).into_iter().map(|index| json!({
+        "id":pool[index],"type":"ITEM","count":1
+    })).collect()
 }
 
 /// SeededRng 的 [0, n) 取样。

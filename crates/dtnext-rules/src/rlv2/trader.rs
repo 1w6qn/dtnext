@@ -137,15 +137,17 @@ pub fn bank_put(state: &mut PlayerState, pkg: &Package, now: i64) -> Result<bool
             let reward_id = bank_reward_field_str(&row, "RewardId", "rewardId").unwrap_or_default();
             let threshold =
                 bank_reward_field_i64(&row, "UnlockGoldCnt", "unlockGoldCnt").unwrap_or(i64::MAX);
-            if reward_id.is_empty() || total_put < threshold || rewards.contains_key(&reward_id) {
+            let reward_type = bank_reward_type(pkg, &row);
+            let relic_unlock = theme == "rogue_6" && reward_type == "UNLOCK_ITEM";
+            let progress = if relic_unlock { record } else { total_put };
+            if reward_id.is_empty() || progress < threshold || rewards.contains_key(&reward_id) {
                 continue;
             }
             rewards.insert(reward_id.clone(), json!(1));
-            let reward_type = bank_reward_type(pkg, &row);
             match reward_type.as_str() {
                 "UNLOCK_WITHDRAW" => can_withdraw = true,
                 "UNLOCK_SHOP_BATTLE" => can_battle = true,
-                "UNLOCK_ITEM" => {
+                "UNLOCK_ITEM" if !relic_unlock => {
                     let desc = bank_reward_field_str(&row, "Desc", "desc").unwrap_or_default();
                     let name = desc
                         .split_once('【')
@@ -184,6 +186,9 @@ pub fn bank_put(state: &mut PlayerState, pkg: &Package, now: i64) -> Result<bool
     current["player"] = player.clone();
     state.set_value(&["rlv2", "current", "player"], player)?;
     state.set_value(&["rlv2", "outer", theme.as_str(), "bank"], bank)?;
+    if theme == "rogue_6" {
+        super::blackstream_relic_archive::sync(state, pkg, now)?;
+    }
     if current.get("inventory") != inventory_before.as_ref() {
         if let Some(inventory) = current.get("inventory").cloned() {
             state.set_value(&["rlv2", "current", "inventory"], inventory)?;

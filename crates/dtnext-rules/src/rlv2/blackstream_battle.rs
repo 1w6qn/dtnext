@@ -167,7 +167,7 @@ pub(super) fn prepare(
 ) -> Result<(), RuleError> {
     let mut snapshot = crate::ext::ext_get(state, BATTLE)
         .ok_or_else(|| RuleError::internal("理想域缺少开战状态"))?;
-    let current = state
+    let mut current = state
         .get(&["rlv2", "current"])
         .ok_or_else(|| RuleError::internal("对局状态缺失"))?;
     if let Some(away) = current["troop"]["expedition"].as_array() {
@@ -176,6 +176,12 @@ pub(super) fn prepare(
             return Err(RuleError::bad_request("先行探索中的干员不能出战"));
         }
     }
+    snapshot["relicSquad"] = json!(squad_instances(squad));
+    let before = current["inventory"]["relic"].clone();
+    super::blackstream_relics::triggers::dynamic_layers(state, pkg, &mut current);
+    if current["inventory"]["relic"] != before {
+        state.set_value(&["rlv2", "current", "inventory", "relic"], current["inventory"]["relic"].clone())?;
+    }
     let zone = snapshot["zone"].as_i64().unwrap_or(0);
     let node = snapshot["node"].as_str().unwrap_or_default();
     let utopia = portal::utopia_variation(&current, zone);
@@ -183,6 +189,7 @@ pub(super) fn prepare(
     let hunt = snapshot["hunt"].as_bool() == Some(true);
     let main = if hunt { None } else { weather.main_at(node) };
     let mut runes = battle_runes(main, utopia);
+    runes.extend(super::blackstream_relics::triggers::floor_entry_runes(state, pkg));
     let stage = snapshot["stage"].as_str().unwrap_or_default();
     let island = !hunt && super::blackstream_story::is_island(state, &zone.to_string(), node);
     runes.extend(super::blackstream_story::battle_runes(state, pkg, &current, stage, island));
