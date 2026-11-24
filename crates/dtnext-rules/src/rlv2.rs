@@ -16,6 +16,7 @@ pub use battle_pass::{claim_samples, purchase_levels};
 mod battle_reward;
 mod blackstream;
 mod blackstream_bands;
+pub(crate) mod blackstream_opening;
 mod blackstream_battle;
 mod blackstream_difficulty;
 mod blackstream_effects;
@@ -109,7 +110,7 @@ pub struct CreateGameArgs {
     pub activity_id: Option<String>,
 }
 
-/// 放弃对局的结果：无对局时官方回 200 result=1（不是 400）。
+/// 放弃请求是否改变了对局。
 pub enum GiveUpOutcome {
     Cleared,
     NoRun,
@@ -1146,8 +1147,6 @@ fn init_relic_items(
     state: &mut PlayerState,
     pkg: &Package,
     theme: &str,
-    mode: &str,
-    grade: i64,
     detail: &Record<'_>,
     init: &Record<'_>,
 ) -> Value {
@@ -1157,17 +1156,6 @@ fn init_relic_items(
         .and_then(|v| v.as_object().cloned())
         .unwrap_or_default();
     let band_refs = band_ref_rows(detail);
-    if theme == "rogue_6" {
-        let unlocked = state.get(&["rlv2", "outer", theme, "buff", "unlocked"]);
-        let game = json!({"game":{"mode":mode,"modeGrade":grade}});
-        return Value::Object(ids.into_iter().filter(|id| {
-            band_refs.iter().find(|(key, _)| key == id).is_none_or(|(_, row)| row.band_level == 0)
-                && band.get(id).and_then(|row| row["state"].as_i64()) == Some(1)
-        }).map(|id| training_effects::account_band(state, pkg, theme, &id)
-            .or_else(|| development::upgrade_band(pkg, &game, unlocked.as_ref(), &id))
-            .map(str::to_owned).unwrap_or(id))
-            .enumerate().map(|(i, id)| (i.to_string(), json!({"id":id,"count":1}))).collect());
-    }
     let max_level: std::collections::HashMap<String, i64> = {
         let mut map: std::collections::HashMap<String, i64> = std::collections::HashMap::new();
         for (id, row) in &band_refs {
@@ -1561,7 +1549,7 @@ fn module_state(
     if module.table("GridZone").is_some() {
         out.insert(
             "gridZone".into(),
-            json!({ "zones": {}, "stepRemain": 20, "needConfirmStepZero": false }),
+            json!({ "zones": {}, "stepRemain": 0, "needConfirmStepZero": false }),
         );
     }
     if module.table("Weather").is_some() {

@@ -1285,9 +1285,9 @@ pub const OP_RLV2_CREATE_GAME: u16 = 214;
 pub const OP_RLV2_CHOOSE_INITIAL_RELIC: u16 = 215;
 /// /rlv2/chooseInitialRecruitSet（payload {select}）。
 pub const OP_RLV2_CHOOSE_INITIAL_RECRUIT_SET: u16 = 216;
-/// /rlv2/giveUpGame（payload 空）。
+/// /rlv2/giveUpGame（无业务参数）。
 pub const OP_RLV2_GIVE_UP_GAME: u16 = 217;
-/// /rlv2/finishEvent（进入第 1 层，payload 空；重放用 record.ts 作 now 派生地图 seed）。
+/// /rlv2/finishEvent（确认开局事件或进入第 1 层，无业务参数；重放使用请求时间）。
 pub const OP_RLV2_FINISH_EVENT: u16 = 218;
 /// /rlv2/confirmPredict（确认预测，payload 空）。
 pub const OP_RLV2_CONFIRM_PREDICT: u16 = 219;

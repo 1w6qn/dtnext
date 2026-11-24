@@ -500,17 +500,16 @@ pub(super) fn enter_floor(
     let projected: Map<String, Value> = nodes
         .iter()
         .map(|(id, node)| {
-            let content = match node.get("type").and_then(Value::as_i64) {
-                Some(8 | 4096 | 2_097_152 | 33_554_432) => json!({"shop":{"goods":[]}}),
+            let kind = node.get("type").and_then(Value::as_i64);
+            let content = match kind {
+                Some(8 | 4096 | 2_097_152 | 33_554_432) if floor > 1 => json!({"shop":{"goods":[]}}),
                 Some(134_217_728) if node.get("stage").is_some() => {
                     json!({"savage":{"stageId":node["stage"]}})
                 }
                 _ => json!({}),
             };
-            (
-                id.clone(),
-                json!({"content":content,"state":if *id == start_id {2} else {0},"show":true}),
-            )
+            let visited = *id == start_id || kind == Some(268_435_456);
+            (id.clone(), json!({"content":content,"state":if visited {2} else {0},"show":true}))
         })
         .collect();
     module["gridZone"]["zones"][&grid_key] = json!({"nodes":projected});

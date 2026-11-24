@@ -60,6 +60,24 @@ fn buff_score_cap(theme: &str) -> i64 {
     }
 }
 
+pub(crate) fn clear_current(state: &mut PlayerState) -> Result<(), RuleError> {
+    crate::ext::ext_remove(state, &["rlv2", "truth"])?;
+    state.set_value(
+        &["rlv2", "current"],
+        json!({
+            "player": Value::Null,
+            "record": Value::Null,
+            "map": Value::Null,
+            "troop": Value::Null,
+            "inventory": Value::Null,
+            "game": Value::Null,
+            "buff": Value::Null,
+            "module": Value::Null,
+        }),
+    )?;
+    Ok(())
+}
+
 /// 结算结果：响应 game / outer 与阶段 2 需要强制下发的 outer 节名。
 pub struct GameSettleOutcome {
     pub theme: String,
@@ -147,32 +165,9 @@ fn game_settle_inner(
         crate::rlv2::blackstream_progress::settle(state, pkg, &mut outer, &current, &brief, success == 1, now)?;
     }
     if theme == "rogue_6" && mode == "NORMAL" {
-        crate::ext::ext_set_i64(state, &["rlv2", "progress", "rogue_6", "playedNormal"], 1)?;
-        let mut legacy = current
-            .pointer("/inventory/relic")
-            .and_then(Value::as_object)
-            .into_iter()
-            .flat_map(|relics| relics.values())
-            .filter_map(|relic| relic.get("id").and_then(Value::as_str))
-            .filter(|id| match *id {
-                "rogue_6_legacy_03" | "rogue_6_legacy_04" | "rogue_6_legacy_05"
-                | "rogue_6_legacy_06" | "rogue_6_legacy_07" | "rogue_6_legacy_08"
-                | "rogue_6_legacy_09" => current.pointer("/map/zones/1002").is_some(),
-                crate::rlv2::blackstream_progress::FAILURE_SUPPORT => false,
-                id => id.starts_with("rogue_6_legacy_"),
-            })
-            .collect::<std::collections::BTreeSet<_>>();
-        if success != 1 && mode_grade <= 3 {
-            legacy.insert(crate::rlv2::blackstream_progress::FAILURE_SUPPORT);
-        }
-        outer["record"]["legacy"] = json!(legacy);
-        if current.pointer("/map/zones/1002").is_some() {
-            crate::ext::ext_set_i64(
-                state,
-                &["rlv2", "progress", "rogue_6", "supportUnlocked"],
-                1,
-            )?;
-        }
+        crate::rlv2::blackstream_opening::settle_normal_opening(
+            state, &current, &mut outer, mode_grade, success == 1,
+        )?;
         if let Some(Value::Object(discovered)) =
             crate::ext::ext_get(state, &["rlv2", "run", "scrapDiscovered"])
         {
@@ -323,22 +318,7 @@ fn game_settle_inner(
         );
     }
 
-    // ---- 清 current（八节 null，与官方响应一致）----
-    state.set_value(
-        &["rlv2", "current"],
-        json!({
-            "player": Value::Null,
-            "record": Value::Null,
-            "map": Value::Null,
-            "troop": Value::Null,
-            "inventory": Value::Null,
-            "game": Value::Null,
-            "buff": Value::Null,
-            "module": Value::Null,
-        }),
-    )?;
-    // 迷雾真相与新局无关（giveUp / createGame 也清），避免下一局复用旧 shadow。
-    let _ = crate::ext::ext_remove(state, &["rlv2", "truth"]);
+    clear_current(state)?;
 
     Ok(GameSettleOutcome {
         theme,

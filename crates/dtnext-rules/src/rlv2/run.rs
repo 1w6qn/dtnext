@@ -10,6 +10,20 @@ pub fn create_game(
     map_config: Option<&crate::rlv2_map::RunMapConfig>,
     pool_config: Option<&RunPoolConfig>,
 ) -> Result<Vec<Value>, RuleError> {
+    let mut candidate = state.fork();
+    let pushes = create_game_inner(&mut candidate, pkg, now, args, map_config, pool_config)?;
+    *state = candidate;
+    Ok(pushes)
+}
+
+fn create_game_inner(
+    state: &mut PlayerState,
+    pkg: &Package,
+    now: i64,
+    args: &CreateGameArgs,
+    map_config: Option<&crate::rlv2_map::RunMapConfig>,
+    pool_config: Option<&RunPoolConfig>,
+) -> Result<Vec<Value>, RuleError> {
     let theme = args.theme.as_str();
     let Some(detail) = pkg.record(RLV2_TABLE, RLV2_DETAILS, theme) else {
         return Err(RuleError::bad_request(format!("未知集成战略主题：{theme}")));
@@ -29,10 +43,8 @@ pub fn create_game(
         .transpose()?;
     let requested_mode = normalize_mode_name(args.mode.as_str())
         .ok_or_else(|| RuleError::bad_request(format!("未知集成战略模式：{}", args.mode)))?;
-    // CHALLENGE（深入探索）只有该主题登记了专属 init 行时才保留模式；否则归一为 NORMAL
-    // （参考实现 game-init.ts 同口径：rogue_6 没有 CHALLENGE 行）。
     let mut mode = requested_mode;
-    if mode == "CHALLENGE"
+    if theme != "rogue_6" && mode == "CHALLENGE"
         && find_init_row(
             &detail,
             mode,
@@ -54,31 +66,12 @@ pub fn create_game(
             args.mode, args.mode_grade
         )));
     };
-    if theme == "rogue_6" {
-        if mode == "NORMAL" {
-            super::blackstream_progress::check_entry(state, &detail, args.mode_grade, now)?;
-        } else if args.mode_grade != init.i64("ModeGrade").unwrap_or(0) {
-            return Err(RuleError::bad_request("该行动模式不支持此保密等级"));
-        }
-    }
-    let practitioner = if theme == "rogue_6" && mode == "MONTH_TEAM" {
-        let id = args.predefined_id.as_deref().unwrap_or("");
-        let played = crate::ext::ext_get_i64(state, &["rlv2", "progress", theme, "playedNormal"]) == Some(1)
-            || state.get_i64(&["rlv2", "outer", theme, "buff", "score"]).unwrap_or(0) > 0;
-        if !played {
-            return Err(RuleError::bad_request("请先完成一次常规行动"));
-        }
-        let char_id = super::monthly::practitioner(pkg, &detail, id, now)
-            .ok_or_else(|| RuleError::bad_request("该实践者列表未开放"))?;
-        let mut character = super::mercenary::character(pkg, char_id, 1)
-            .ok_or_else(|| RuleError::internal("实践者养成数据缺失"))?;
-        character["type"] = json!("MONTHLY");
-        Some(character)
+    let practitioner = if theme == "rogue_6" {
+        super::blackstream_opening::check_entry(state, pkg, &detail, args, mode, now)?
     } else {
         None
     };
-    // property.level/exp 官方 create 不重置（跨局沿用），覆盖前先取旧值。
-    let previous = state.get(&["rlv2", "current", "player", "property"]);
+    let previous = (theme != "rogue_6").then(|| state.get(&["rlv2", "current", "player", "property"])).flatten();
     ensure_outer_theme(state, pkg, theme, &detail, &init)?;
     if theme == "rogue_6" && mode == "NORMAL" {
         super::monthly::initialise_missions(state, pkg, now)?;
@@ -88,13 +81,135 @@ pub fn create_game(
     // 官方 createGame 会把 outer.record.last 刷成本次开局时间（抓包 outer 的 record 就是
     // 唯一的「必带」节之一）。
     state.set_value(&["rlv2", "outer", theme, "record", "last"], json!(now))?;
+    let mut game = Map::new();
+    game.insert("mode".into(), json!(mode));
+    game.insert(
+        "predefined".into(),
+        match args.predefined_id.as_deref() {
+            Some(id) if !id.is_empty() => json!(id),
+            _ => Value::Null,
+        },
+    );
+    game.insert("theme".into(), json!(theme));
+    game.insert("start".into(), json!(now));
+    game.insert("modeGrade".into(), json!(args.mode_grade));
+    game.insert(
+        "equivalentGrade".into(),
+        json!(equivalent_grade(&detail, mode, args.mode_grade)),
+    );
+    if let Some(activity) = args.activity_id.as_deref().filter(|a| !a.is_empty()) {
+        game.insert("activity".into(), json!(activity));
+    }
+
+    clear_rlv2_truth(state)?;
+    crate::ext::ext_remove(state, &["rlv2", "run"])?;
+    let mut game = Value::Object(game);
+    let pending = if theme == "rogue_6" {
+        super::blackstream_opening::prepare(state, pkg, &detail, &init, &mut game, pool_config, practitioner)?
+    } else {
+        let (pending, outer) = legacy_opening_pending(state, pkg, theme, mode, &detail, &init, now, pool_config);
+        game["outer"] = outer;
+        pending
+    };
+    let initial_events = pending.len() as i64;
+    let mut player = json!({
+        "state": "INIT",
+        "property": init_property(&init, previous.as_ref()),
+        "cursor": { "zone": 0, "position": null },
+        "trace": [],
+        "pending": pending,
+        "status": { "bankPut": 0 },
+        "toEnding": default_ending(theme),
+        "chgEnding": false,
+    });
+
+    let unlocked = state.get(&["rlv2", "outer", theme, "buff", "unlocked"]);
+    if theme == "rogue_6" {
+        player["property"]["hpShowState"] = json!("NORMAL");
+        super::development::apply_initial(pkg, unlocked.as_ref(), &mut player);
+    } else {
+        player["hpShowState"] = json!("NORMAL");
+    }
+    let mut current = json!({
+        "player": player,
+        "map": { "zones": {} },
+        "troop": {
+            "chars": {},
+            "expedition": [],
+            "expeditionDetails": {},
+            "expeditionReturn": null,
+            "hasExpeditionReturn": false,
+        },
+        "inventory": {
+            "relic": {},
+            "recruit": {},
+            "trap": null,
+            "consumable": {},
+            "exploreTool": {},
+        },
+        "game": game,
+        "buff": { "tmpHP": 0, "capsule": null, "squadBuff": [] },
+        "record": { "brief": null },
+        "module": module_state(
+            pkg,
+            theme,
+            mode,
+            args.mode_grade,
+            args.predefined_id.as_deref(),
+            unlocked.as_ref(),
+        ),
+    });
+    if matches!(theme, "rogue_5" | "rogue_6") {
+        current["inventory"]["stashRecruit"] = json!([]);
+        current["inventory"]["stashRecruitLimit"] = json!(super::training_effects::stash_limit(&detail, theme, &current["inventory"], 0));
+    }
+    super::training_effects::snapshot(state, pkg, theme)?;
+    if theme == "rogue_6" {
+        let relics = super::blackstream_relic_archive::unlock_snapshot(state, pkg, now);
+        crate::ext::ext_set(state, super::blackstream_relics::UNLOCKS, json!(relics))?;
+        crate::ext::ext_set(state, &["rlv2", "run", "lifeGame"], unlocked.unwrap_or_else(|| json!({})))?;
+        scrap::initialise(
+            state,
+            pkg,
+            &mut current,
+            &detail,
+            mode,
+            args.mode_grade,
+            now,
+        )?;
+    }
+    state.set_value(&["rlv2", "current"], current)?;
+    if let Some(snapshot) = map_snapshot {
+        crate::ext::ext_set(state, &["rlv2", "run", "mapConfigV1"], snapshot)?;
+    }
+    if let Some(snapshot) = pool_snapshot {
+        crate::ext::ext_set(state, &["rlv2", "run", "poolConfigV1"], snapshot)?;
+    }
+    // pending e_N 是全局事件计数：新局从开局事件数开始（官服 e_6 即 6 个开局事件之后的第一个）。
+    set_event_seq(state, initial_events)?;
+
+    // 官方 createGame 不写 pinned（pinned 只在客户端换主题时置位），这里不动它。
+    Ok(if theme == "rogue_6" {
+        vec![json!({ "path": "rlv2ScrapLimit", "payload": {} })]
+    } else {
+        Vec::new()
+    })
+}
+
+fn legacy_opening_pending(
+    state: &mut PlayerState,
+    pkg: &Package,
+    theme: &str,
+    mode: &str,
+    detail: &Record<'_>,
+    init: &Record<'_>,
+    now: i64,
+    pool_config: Option<&RunPoolConfig>,
+) -> (Vec<Value>, Value) {
     let record = state
         .get(&["rlv2", "outer", theme, "record"])
         .unwrap_or(Value::Null);
-    let support = has_reached_zone3(&record)
-        || (theme == "rogue_6"
-            && crate::ext::ext_get_i64(state, &["rlv2", "progress", theme, "supportUnlocked"])
-                == Some(1));
+    let support = has_reached_zone3(&record);
     let legacy: Vec<String> = record
         .get("legacy")
         .and_then(Value::as_array)
@@ -104,29 +219,16 @@ pub fn create_game(
                 .collect()
         })
         .unwrap_or_default();
-    let mut gift_items = init_gift_items(pkg, theme, &legacy);
-    let mut support_choices = startbuff_choices(pkg, theme, &detail, now, pool_config);
-    let mut extra_support = 0;
-    if theme == "rogue_6" {
-        gift_items.extend(scrap::legacy_mode_gifts(
-            pkg,
-            &legacy,
-            mode,
-            args.mode_grade,
-        ));
-        if support {
-            extra_support =
-                scrap::apply_legacy_choices(pkg, &legacy, &mut support_choices, &detail);
-        }
-    }
-    let explore_tool_items = challenge_explore_tool_items(&detail, &mode);
+    let gift_items = init_gift_items(pkg, theme, &legacy);
+    let support_choices = startbuff_choices(pkg, theme, detail, now, pool_config);
+    let explore_tool_items = challenge_explore_tool_items(detail, mode);
 
     let mut total_step = 3i64;
     if !gift_items.is_empty() {
         total_step += 1;
     }
     if support {
-        total_step += 1 + extra_support;
+        total_step += 1;
     }
     if explore_tool_items.is_some() {
         total_step += 1;
@@ -139,7 +241,7 @@ pub fn create_game(
         json!({
             "initRelic": {
                 "step": [step, total_step],
-                "items": init_relic_items(state, pkg, theme, mode, args.mode_grade, &detail, &init),
+                "items": init_relic_items(state, pkg, theme, detail, init),
             }
         }),
     ));
@@ -152,7 +254,7 @@ pub fn create_game(
         ));
         step += 1;
     }
-    for _ in 0..if support { 1 + extra_support } else { 0 } {
+    if support {
         pending.push(pending_event(
             "GAME_INIT_SUPPORT",
             step,
@@ -174,7 +276,7 @@ pub fn create_game(
         json!({
             "initRecruitSet": {
                 "step": [step, total_step],
-                "option": vec_strings(&init, "InitialRecruitGroup"),
+                "option": vec_strings(init, "InitialRecruitGroup"),
             }
         }),
     ));
@@ -205,126 +307,12 @@ pub fn create_game(
         ));
     }
 
-    let mut player = json!({
-        "state": "INIT",
-        "property": init_property(&init, previous.as_ref()),
-        "cursor": { "zone": 0, "position": null },
-        "trace": [],
-        "pending": pending,
-        "status": { "bankPut": 0 },
-        "toEnding": default_ending(theme),
-        "chgEnding": false,
-        "hpShowState": "NORMAL",
-    });
-
-    let mut game = Map::new();
-    game.insert("mode".into(), json!(mode));
-    game.insert(
-        "predefined".into(),
-        match args.predefined_id.as_deref() {
-            Some(id) if !id.is_empty() => json!(id),
-            _ => Value::Null,
-        },
-    );
-    game.insert("theme".into(), json!(theme));
-    // 官方抓包 outer 只有 support（该账号 legacy 为空）；legacy 非空才写，避免伪造历史。
-    let outer_game = if legacy.is_empty() {
+    let outer = if legacy.is_empty() {
         json!({ "support": support })
     } else {
         json!({ "support": support, "legacy": legacy })
     };
-    game.insert("outer".into(), outer_game);
-    game.insert("start".into(), json!(now));
-    game.insert("modeGrade".into(), json!(args.mode_grade));
-    game.insert(
-        "equivalentGrade".into(),
-        json!(equivalent_grade(&detail, mode, args.mode_grade)),
-    );
-    if let Some(activity) = args.activity_id.as_deref().filter(|a| !a.is_empty()) {
-        game.insert("activity".into(), json!(activity));
-    }
-
-    // 外 buff 解锁表（P5：初始掷骰次数叠加 display_dice_point）。
-    let unlocked = state.get(&["rlv2", "outer", theme, "buff", "unlocked"]);
-    if theme == "rogue_6" {
-        super::development::apply_initial(pkg, unlocked.as_ref(), &mut player);
-    }
-    let mut current = json!({
-        "player": player,
-        "map": { "zones": {} },
-        "troop": {
-            "chars": {},
-            "expedition": [],
-            "expeditionDetails": {},
-            "expeditionReturn": null,
-            "hasExpeditionReturn": false,
-        },
-        "inventory": {
-            "relic": {},
-            "recruit": {},
-            "trap": null,
-            "consumable": {},
-            "exploreTool": {},
-        },
-        "game": Value::Object(game),
-        "buff": { "tmpHP": 0, "capsule": null, "squadBuff": [] },
-        "record": { "brief": null },
-        "module": module_state(
-            pkg,
-            theme,
-            mode,
-            args.mode_grade,
-            args.predefined_id.as_deref(),
-            unlocked.as_ref(),
-        ),
-    });
-    let initial_events = pending.len() as i64;
-    // 新局重新生成迷雾真相，清掉上一局残留（dnExt 不随 current 覆盖）。
-    clear_rlv2_truth(state)?;
-    // 上一局的计数与地图配置一起随新局清理。
-    if let Some(character) = practitioner {
-        current["troop"]["chars"]["1"] = character;
-    }
-    if matches!(theme, "rogue_5" | "rogue_6") {
-        current["inventory"]["stashRecruit"] = json!([]);
-        current["inventory"]["stashRecruitLimit"] = json!(super::training_effects::stash_limit(&detail, theme, &current["inventory"], 0));
-    }
-    crate::ext::ext_remove(state, &["rlv2", "run"])?;
-    super::training_effects::snapshot(state, pkg, theme)?;
-    if theme == "rogue_6" {
-        let relics = super::blackstream_relic_archive::unlock_snapshot(state, pkg, now);
-        crate::ext::ext_set(state, super::blackstream_relics::UNLOCKS, json!(relics))?;
-        let uid = state.get(&["status", "uid"]).unwrap_or(Value::Null);
-        let run_seed = seed(now, theme, &format!("run|{uid}|{}", args.mode_grade));
-        crate::ext::ext_set(state, &["rlv2", "run", "seed"], json!(format!("{run_seed:016x}")))?;
-        crate::ext::ext_set(state, &["rlv2", "run", "lifeGame"], unlocked.unwrap_or_else(|| json!({})))?;
-        scrap::initialise(
-            state,
-            pkg,
-            &mut current,
-            &detail,
-            mode,
-            args.mode_grade,
-            now,
-        )?;
-    }
-    state.set_value(&["rlv2", "current"], current)?;
-    if let Some(snapshot) = map_snapshot {
-        crate::ext::ext_set(state, &["rlv2", "run", "mapConfigV1"], snapshot)?;
-    }
-    if let Some(snapshot) = pool_snapshot {
-        crate::ext::ext_set(state, &["rlv2", "run", "poolConfigV1"], snapshot)?;
-    }
-    // pending e_N 是全局事件计数：新局从开局事件数开始（官服 e_6 即 6 个开局事件之后的第一个）。
-    set_event_seq(state, initial_events)?;
-
-    // 官方 createGame 不写 pinned（pinned 只在客户端换主题时置位），这里不动它。
-    let mut pushes = Vec::new();
-    // 黑流树海（rogue_6）createGame 官方必带 rlv2ScrapLimit（参考实现 game-init.ts 同口径）。
-    if theme == "rogue_6" {
-        pushes.push(json!({ "path": "rlv2ScrapLimit", "payload": {} }));
-    }
-    Ok(pushes)
+    (pending, outer)
 }
 
 /// 选择开局分队（GAME_INIT_RELIC 事件）。无 pending / 非法 select 时静默 no-op
@@ -338,6 +326,9 @@ pub fn choose_initial_relic(
     let Some(theme) = current_theme(state) else {
         return Err(RuleError::bad_request("当前没有进行中的集成战略对局"));
     };
+    if theme == "rogue_6" {
+        return super::blackstream_opening::choose_band(state, pkg, now, select);
+    }
     let pool_config = active_pool_config(state, &theme)?;
     let Some(mut player) = state.get(&["rlv2", "current", "player"]) else {
         return Err(RuleError::bad_request("当前没有进行中的集成战略对局"));
@@ -399,12 +390,6 @@ pub fn choose_initial_relic(
     let mut module = state
         .get(&["rlv2", "current", "module"])
         .unwrap_or_else(|| json!({}));
-    if theme == "rogue_6" {
-        let mut current = json!({"module":module,"inventory":inventory});
-        scrap::apply_band(state, pkg, &mut current, &granted_id, now)?;
-        module = current["module"].take();
-        inventory = current["inventory"].take();
-    }
     if let Some(buffs) = relic_buffs(pkg, &theme, &granted_id) {
         for buff in buffs {
             match buff.key.as_str() {
@@ -443,11 +428,6 @@ pub fn choose_initial_relic(
                         if let Some(detail) = pkg.record(RLV2_TABLE, RLV2_DETAILS, &theme) {
                             super::training_effects::adjust_stash(&detail, &mut inventory, amount as i64);
                         }
-                    } else if theme == "rogue_6" && pkg.record(RLV2_TABLE, RLV2_DETAILS, &theme)
-                        .is_some_and(|detail| roguelike_item_type(pkg, &detail, &id).as_deref() == Some("RELIC")) {
-                        let mut current = json!({"inventory":inventory});
-                        add_inventory_relic(&mut current, &id, now);
-                        inventory = current["inventory"].take();
                     } else if id.ends_with("_vision") {
                         // 抗干扰指数（分队开局 vision=3，官方 1045/1651 抓包）。
                         let max = vision_max(pkg, &theme);
@@ -456,10 +436,6 @@ pub fn choose_initial_relic(
                     } else {
                         apply_resource_gain(&mut property, &id, amount as i64);
                     }
-                }
-                "item_cover_set" if theme == "rogue_6" && buff.text("id").as_deref() == Some("rogue_6_hp") => {
-                    let hp = buff.num("count").unwrap_or(1.0) as i64;
-                    property["hp"] = json!({"current":hp,"max":hp});
                 }
                 _ => {}
             }
@@ -533,20 +509,20 @@ pub fn choose_initial_explore_tool(
     Ok(true)
 }
 
-/// 放弃当前对局（切片 186 阶段 2）：写 current.record.brief + GAME_SETTLE pending。
-///
-/// 官方抓包（rlv2_giveUpGame_response262.json）：响应 delta 是 current.player（state=PENDING、
-/// pending 只剩一条 GAME_SETTLE）+ current.record={brief}；GAME_SETTLE.content =
-/// {success:0,result:{brief,record},detailStr,popReport:false}。放弃不直接清 current，
-/// 由随后的 /rlv2/gameSettle 消费这个 pending（阶段 1 的 game_settle 已实现）。
-/// 无对局（无 current.game）时保持旧语义 NoRun（不写档、shard 不写 WAL）。
+/// 准备阶段取消黑流树海对局，正式探索放弃时生成 GAME_SETTLE。
 pub fn give_up_game(
     state: &mut PlayerState,
     pkg: &Package,
     now: i64,
 ) -> Result<GiveUpOutcome, RuleError> {
-    if current_theme(state).is_none() {
+    let Some(theme) = current_theme(state) else {
         return Ok(GiveUpOutcome::NoRun);
+    };
+    if theme == "rogue_6"
+        && state.get(&["rlv2", "current", "player", "state"]).as_ref().and_then(Value::as_str) == Some("INIT")
+    {
+        super::blackstream_opening::abort(state)?;
+        return Ok(GiveUpOutcome::Cleared);
     }
     let summary = crate::rlv2_settle::build_summary(state, pkg, now, 0)?;
     let detail_str = crate::rlv2_settle::build_detail_str(

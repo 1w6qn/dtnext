@@ -15517,6 +15517,11 @@
       "response_layout": {
         "fields": [
           {
+            "name": "push_message",
+            "wire": "pushMessage",
+            "kind": "optional-json"
+          },
+          {
             "name": "playerDataDelta",
             "kind": "delta"
           }

@@ -11,10 +11,13 @@ use super::*;
 ///   rogue_1/2 → WAIT_MOVE；rogue_3 → PENDING + PREDICT {predict:{}}。
 ///
 /// 地图 seed 由 (now, theme, modeGrade) 的 FNV-1a 派生：实时与 WAL 重放（record.ts 作 now）复算一致。
-pub fn finish_event(state: &mut PlayerState, pkg: &Package, now: i64) -> Result<(), RuleError> {
+pub fn finish_event(state: &mut PlayerState, pkg: &Package, now: i64) -> Result<Vec<Value>, RuleError> {
     let Some(theme) = current_theme(state) else {
         return Err(RuleError::bad_request("当前没有进行中的集成战略对局"));
     };
+    if theme == "rogue_6" {
+        return super::blackstream_opening::finish_event(state, pkg, now);
+    }
     let Some(mut player) = state.get(&["rlv2", "current", "player"]) else {
         return Err(RuleError::bad_request("当前没有进行中的集成战略对局"));
     };
@@ -35,7 +38,7 @@ pub fn finish_event(state: &mut PlayerState, pkg: &Package, now: i64) -> Result<
         let rest = pending.into_iter().skip(1).collect::<Vec<_>>();
         player["pending"] = Value::Array(rest);
         state.set_value(&["rlv2", "current", "player"], player)?;
-        return Ok(());
+        return Ok(Vec::new());
     }
     let consumed = pending.len() as i64;
     let event_seq = crate::ext::ext_get_i64(state, &["rlv2", "eventSeq"]).unwrap_or(consumed);
@@ -43,17 +46,8 @@ pub fn finish_event(state: &mut PlayerState, pkg: &Package, now: i64) -> Result<
         .get(&["rlv2", "current", "game", "modeGrade"])
         .and_then(|value| value.as_i64())
         .unwrap_or(0);
-    let map_seed = if theme == "rogue_6" {
-        crate::ext::ext_get(state, &["rlv2", "run", "seed"]).as_ref()
-            .and_then(Value::as_str).and_then(|seed| u64::from_str_radix(seed, 16).ok())
-    } else {
-        None
-    }.unwrap_or_else(|| seed(now, theme.as_str(), &mode_grade.to_string()));
-    let (generated, truth) = if theme == "rogue_6" {
-        (Value::Null, None)
-    } else {
-        generate_run_zone(state, pkg, &theme, 1, map_seed)?
-    };
+    let map_seed = seed(now, &theme, &mode_grade.to_string());
+    let (generated, truth) = generate_run_zone(state, pkg, &theme, 1, map_seed)?;
     let mut map = state
         .get(&["rlv2", "current", "map"])
         .unwrap_or_else(|| json!({ "zones": {} }));
@@ -65,48 +59,6 @@ pub fn finish_event(state: &mut PlayerState, pkg: &Package, now: i64) -> Result<
     let mut module = state
         .get(&["rlv2", "current", "module"])
         .unwrap_or_else(|| json!({}));
-    let mut cursor = json!({"zone":1,"position":null});
-    if theme == "rogue_6" {
-        let detail = pkg
-            .record(RLV2_TABLE, RLV2_DETAILS, &theme)
-            .ok_or_else(|| RuleError::internal("黑流树海主题缺失"))?;
-        let mut current = state.get(&["rlv2", "current"]).ok_or_else(|| RuleError::internal("当前对局状态缺失"))?;
-        let unlocked = state.get(&["rlv2", "outer", &theme, "buff", "unlocked"]);
-        let bonus = i64::from(buff_unlocked(unlocked.as_ref(), "rogue_6_outbuff_37"));
-        cursor = super::blackstream::enter_floor(state, pkg, &mut current, 1, now, map_seed, bonus, false, false)?;
-        for item in pending
-            .iter()
-            .filter_map(|event| {
-                event
-                    .pointer("/content/initGift/items")
-                    .and_then(Value::as_array)
-            })
-            .flatten()
-        {
-            grant_reward_item(
-                state,
-                pkg,
-                &theme,
-                &detail,
-                &mut player,
-                &mut current,
-                item,
-                now,
-            )?;
-        }
-        super::training_effects::first_floor(state, pkg, &mut current)?;
-        let entered = cursor["zone"].as_i64().unwrap_or_default();
-        super::blackstream_relics::triggers::enter_floor(state, pkg, &mut current, &mut player, "zone_1", now)?;
-        super::blackstream_bands::on_enter_floor(state, pkg, &mut current, &mut player, entered, false, now)?;
-        state.set_value(&["rlv2", "current", "troop"], current["troop"].take())?;
-        crate::ext::ext_set_i64(state, &["rlv2", "run", "exploring"], 1)?;
-        map = current["map"].take();
-        module = current["module"].take();
-        state.set_value(
-            &["rlv2", "current", "inventory"],
-            current["inventory"].take(),
-        )?;
-    }
     if truth.is_some() {
         apply_zone_vision_penalty(state, pkg, theme.as_str(), 1, &mut module);
         crate::ext::ext_set(
@@ -130,14 +82,14 @@ pub fn finish_event(state: &mut PlayerState, pkg: &Package, now: i64) -> Result<
         ("WAIT_MOVE", Vec::new(), event_seq)
     };
     player["state"] = json!(next_state);
-    player["cursor"] = cursor;
+    player["cursor"] = json!({"zone":1,"position":null});
     player["trace"] = json!([]);
     player["pending"] = Value::Array(next_pending);
     state.set_value(&["rlv2", "current", "player"], player)?;
     state.set_value(&["rlv2", "current", "map"], map)?;
     state.set_value(&["rlv2", "current", "module"], module)?;
     set_event_seq(state, next_seq)?;
-    Ok(())
+    Ok(Vec::new())
 }
 
 /// 确认预测（/rlv2/confirmPredict，切片 176）。
