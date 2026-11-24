@@ -386,7 +386,7 @@ pub fn unlock_equipment(
     }
     let costs = def.costs.get(&1).cloned().unwrap_or_default();
     if !costs_affordable(state, &costs) {
-        return Ok(EquipOutcome::empty(char_inst_id));
+        return Err(RuleError::bad_request("解锁模组所需材料不足"));
     }
     entry.insert("hide".to_string(), json!(0));
     entry.insert("locked".to_string(), json!(0));
