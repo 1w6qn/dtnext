@@ -6,7 +6,7 @@ use dtnext_data::{Package, Record};
 use dtnext_state::PlayerState;
 use serde_json::{Map, Value};
 
-use crate::grant::{grant_rewards, RewardBundle};
+use crate::grant::{RewardBundle, grant_rewards};
 use crate::{GrantedItem, RuleError};
 
 const TABLE: &str = "activity_table";
@@ -543,55 +543,70 @@ fn require_dyn_act_config(package: &Package, activity_id: &str) -> Result<Value,
     Ok(decoded)
 }
 
-fn collect_dyn_reward_candidates(value: &Value, out: &mut Vec<(String, i64)>) {
-    match value {
-        Value::Array(values) => {
-            for value in values {
-                collect_dyn_reward_candidates(value, out);
-            }
-        }
-        Value::Object(object) => {
-            if let Some(id) = object
-                .get("id")
-                .and_then(Value::as_str)
-                .filter(|id| !id.is_empty())
-            {
-                let count = object
-                    .get("count")
-                    .and_then(Value::as_i64)
-                    .filter(|count| *count > 0)
-                    .unwrap_or(1);
-                out.push((id.to_string(), count));
-            }
-            for value in object.values() {
-                collect_dyn_reward_candidates(value, out);
-            }
-        }
-        _ => {}
-    }
-}
-
-fn dyn_act_rewards(package: &Package, activity_id: &str) -> Result<Vec<RewardBundle>, RuleError> {
+fn dyn_act_rewards(
+    package: &Package,
+    activity_id: &str,
+) -> Result<(Vec<RewardBundle>, i64), RuleError> {
     let decoded = require_dyn_act_config(package, activity_id)?;
-    let mut candidates = Vec::new();
-    collect_dyn_reward_candidates(&decoded, &mut candidates);
-    let mut seen = std::collections::BTreeSet::new();
-    let rewards = candidates
-        .into_iter()
-        .filter_map(|(id, count)| {
-            if !seen.insert(id.clone()) {
-                return None;
-            }
-            crate::item::item_type_name(package, &id)
-                .map(|item_type| RewardBundle::new(id, count, item_type))
+    let day_count = decoded
+        .get("dayCount")
+        .and_then(Value::as_i64)
+        .filter(|count| (1..=MAX_CHECKIN_INDEX).contains(count))
+        .ok_or_else(|| RuleError::internal(format!("活动 {activity_id} 的 dayCount 无效")))?;
+    let reward_rows = decoded
+        .get("rewardItemPerDay")
+        .and_then(Value::as_object)
+        .ok_or_else(|| bad_request(format!("活动 {activity_id} 缺少 rewardItemPerDay 配置")))?;
+    let mut entries = reward_rows
+        .iter()
+        .map(|(key, value)| {
+            key.parse::<usize>()
+                .map(|index| (index, value))
+                .map_err(|_| RuleError::internal(format!("活动 {activity_id} 奖励索引无效")))
         })
-        .collect::<Vec<_>>();
-    if rewards.is_empty() {
-        return Err(bad_request(format!(
-            "活动 {activity_id} 的动态配置没有可发放物品"
+        .collect::<Result<Vec<_>, _>>()?;
+    entries.sort_by_key(|(index, _)| *index);
+    if entries.is_empty()
+        || entries
+            .iter()
+            .enumerate()
+            .any(|(expected, (actual, _))| expected != *actual)
+    {
+        return Err(RuleError::internal(format!(
+            "活动 {activity_id} 的每日奖励列表不完整"
         )));
     }
-    Ok(rewards)
+
+    let mut rewards = Vec::with_capacity(entries.len());
+    for (_, value) in entries {
+        let item = value
+            .as_object()
+            .ok_or_else(|| RuleError::internal(format!("活动 {activity_id} 奖励条目无效")))?;
+        let id = item
+            .get("id")
+            .and_then(Value::as_str)
+            .filter(|id| !id.trim().is_empty())
+            .ok_or_else(|| RuleError::internal(format!("活动 {activity_id} 奖励缺少物品 id")))?;
+        let count = item
+            .get("count")
+            .and_then(Value::as_i64)
+            .filter(|count| *count > 0)
+            .ok_or_else(|| RuleError::internal(format!("活动 {activity_id} 奖励数量无效")))?;
+        let configured_type = item
+            .get("type")
+            .and_then(Value::as_str)
+            .filter(|item_type| !item_type.trim().is_empty())
+            .ok_or_else(|| RuleError::internal(format!("活动 {activity_id} 奖励缺少物品类型")))?;
+        let item_type = crate::item::item_type_name(package, id)
+            .ok_or_else(|| RuleError::internal(format!("活动 {activity_id} 奖励物品未知: {id}")))?;
+        if item_type != configured_type {
+            return Err(RuleError::internal(format!(
+                "活动 {activity_id} 奖励物品类型不匹配: {id}"
+            )));
+        }
+        rewards.push(RewardBundle::new(id, count, item_type));
+    }
+    Ok((rewards, day_count))
 }
 
 fn checkin_access_claim(
@@ -602,7 +617,7 @@ fn checkin_access_claim(
 ) -> Result<Map<String, Value>, RuleError> {
     require_type(package, activity_id, "CHECKIN_ACCESS")?;
     activity_window(package, activity_id, now)?;
-    let rewards = dyn_act_rewards(package, activity_id)?;
+    let (rewards, max_rewards) = dyn_act_rewards(package, activity_id)?;
     let existing = state.get(&["activity", "CHECKIN_ACCESS", activity_id]);
     let mut activity = state_object(existing, "解锁签到")?;
     let last_ts = match activity.get("lastTs") {
@@ -626,16 +641,16 @@ fn checkin_access_claim(
     if rewards_count < 0 {
         return Err(RuleError::internal("活动签到次数无效"));
     }
+    if rewards_count >= max_rewards {
+        return Ok(response_field("items", &[]));
+    }
 
     let mut prepared = state.fork();
     let items = grant_rewards(&mut prepared, Some(package), now, &rewards)?;
     if items.is_empty() {
         return Err(RuleError::internal("动态签到奖励未实际发放"));
     }
-    activity.insert(
-        "rewardsCount".to_string(),
-        Value::from(rewards_count.saturating_add(1)),
-    );
+    activity.insert("rewardsCount".to_string(), Value::from(rewards_count + 1));
     activity
         .entry("currentStatus".to_string())
         .or_insert_with(|| Value::from(0));
