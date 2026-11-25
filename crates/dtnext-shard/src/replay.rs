@@ -84,7 +84,7 @@ fn replay_equipment(
         );
     }
 }
-/// 随机干员与刷新标签从 WAL 读取；新旧业务语义分别重放，失败不提交半个操作。
+/// 公开招募版本 3 从 WAL 读取抽取结果，准备态成功后才提交。
 fn replay_gacha_record(
     package: Option<&Arc<Package>>,
     gacha: Option<&dtnext_rules::GachaTables>,
@@ -106,6 +106,24 @@ fn replay_gacha_record(
             seq = record.seq,
             version,
             "unsupported gacha WAL version; state unchanged"
+        );
+        return;
+    }
+    let is_recruit = matches!(
+        record.op,
+        OP_RECRUIT_SYNC
+            | OP_RECRUIT_CANCEL
+            | OP_RECRUIT_BUY_SLOT
+            | OP_RECRUIT_NORMAL
+            | OP_RECRUIT_BOOST
+            | OP_RECRUIT_FINISH
+            | OP_RECRUIT_REFRESH_TAGS
+    );
+    if is_recruit && version != 3 {
+        tracing::warn!(
+            seq = record.seq,
+            version,
+            "unsupported public recruitment WAL version; state unchanged"
         );
         return;
     }
@@ -142,59 +160,36 @@ fn replay_gacha_record(
     let mut prepared = state.fork();
     let result = match record.op {
         OP_RECRUIT_SYNC => dtnext_rules::sync_normal_gacha(&mut prepared, record.ts).map(|_| ()),
-        OP_RECRUIT_CANCEL => if v2 {
-            dtnext_rules::cancel_normal_gacha(&mut prepared, package, record.ts, slot, Some(&tags))
-        } else {
-            dtnext_rules::recruit::cancel_normal_gacha_legacy(
-                &mut prepared,
-                package,
-                slot,
-                Some(&tags),
-            )
-        }
+        OP_RECRUIT_CANCEL => dtnext_rules::cancel_normal_gacha(
+            &mut prepared,
+            package,
+            record.ts,
+            slot,
+            0,
+            Some(&tags),
+        )
         .map(|_| ()),
         OP_RECRUIT_BUY_SLOT => {
-            let apply = if v2 {
-                dtnext_rules::buy_recruit_slot
-            } else {
-                dtnext_rules::recruit::buy_recruit_slot_legacy
-            };
-            apply(&mut prepared, package, slot, Some(&tags)).map(|_| ())
+            dtnext_rules::buy_recruit_slot(&mut prepared, package, slot, 0, Some(&tags)).map(|_| ())
         }
-        OP_RECRUIT_NORMAL => {
-            let apply = if v2 {
-                dtnext_rules::normal_gacha
-            } else {
-                dtnext_rules::recruit::normal_gacha_legacy
-            };
-            apply(
-                &mut prepared,
-                package,
-                record.ts,
-                slot,
-                &integers("tagList"),
-                payload
-                    .get("duration")
-                    .and_then(serde_json::Value::as_i64)
-                    .unwrap_or_default(),
-                Some(&tags),
-            )
-            .map(|_| ())
-        }
+        OP_RECRUIT_NORMAL => dtnext_rules::normal_gacha(
+            &mut prepared,
+            package,
+            record.ts,
+            slot,
+            &integers("tagList"),
+            payload
+                .get("duration")
+                .and_then(serde_json::Value::as_i64)
+                .unwrap_or_default(),
+            0,
+            Some(&tags),
+        )
+        .map(|_| ()),
         OP_RECRUIT_BOOST => {
-            let apply = if v2 {
-                dtnext_rules::boost_normal_gacha
-            } else {
-                dtnext_rules::recruit::boost_normal_gacha_legacy
-            };
-            apply(&mut prepared, package, record.ts, slot).map(|_| ())
+            dtnext_rules::boost_normal_gacha(&mut prepared, record.ts, slot).map(|_| ())
         }
         OP_RECRUIT_FINISH => {
-            let apply = if v2 {
-                dtnext_rules::finish_normal_gacha
-            } else {
-                dtnext_rules::recruit::finish_normal_gacha_legacy
-            };
             let outcome = dtnext_rules::FinishRecord {
                 char_id: payload
                     .get("charId")
@@ -204,33 +199,28 @@ fn replay_gacha_record(
                 filter_tags: integers("filterTags"),
                 tags,
             };
-            apply(&mut prepared, package, record.ts, slot, Some(&outcome)).map(|_| ())
+            dtnext_rules::finish_normal_gacha(
+                &mut prepared,
+                package,
+                record.ts,
+                slot,
+                0,
+                Some(&outcome),
+            )
+            .map(|_| ())
         }
         OP_RECRUIT_REFRESH_TAGS => {
             let stock = Some(payload.get("stock").and_then(serde_json::Value::as_i64));
-            if v2
-                && payload
-                    .get("hireElapsed")
-                    .and_then(serde_json::Value::as_bool)
-                    == Some(true)
-            {
-                dtnext_rules::recruit::refresh_normal_tags_at(
-                    &mut prepared,
-                    package,
-                    slot,
-                    Some(&tags),
-                    stock,
-                    record.ts,
-                )
-                .map(|_| ())
-            } else {
-                let apply = if v2 {
-                    dtnext_rules::refresh_normal_tags
-                } else {
-                    dtnext_rules::recruit::refresh_normal_tags_legacy
-                };
-                apply(&mut prepared, package, slot, Some(&tags), stock).map(|_| ())
-            }
+            dtnext_rules::recruit::refresh_normal_tags_at(
+                &mut prepared,
+                package,
+                slot,
+                Some(&tags),
+                stock,
+                record.ts,
+                0,
+            )
+            .map(|_| ())
         }
         OP_GACHA_ADVANCED => {
             if version == 3 {

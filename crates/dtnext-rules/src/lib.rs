@@ -285,7 +285,7 @@ pub use recal_rune::{
 };
 pub use recruit::{
     boost_normal_gacha, buy_recruit_slot, cancel_normal_gacha, finish_normal_gacha, normal_gacha,
-    refresh_normal_tags, sync_normal_gacha, FinishOutcome, FinishRecord, RefreshOutcome,
+    sync_normal_gacha, FinishOutcome, FinishRecord, RefreshOutcome,
 };
 pub use reset::{next_daily_boundary, GAME_RESET_UTC_OFFSET_SECONDS};
 pub use reslock::{
