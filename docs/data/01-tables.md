@@ -31,6 +31,12 @@ data/pkg/<content_hash>/
 
 `schema.json` 与索引由索引步骤补充，不应仅凭目录存在就推断字段查询可用。工具会报告缺表，`build` 并非缺表即失败；需要判断某项能力时，看它实际依赖的表与索引。
 
+卫戍协议共享与赛季结构可从匹配版本的 C# 类型声明补全 `activity_table` schema，再运行上述索引命令。脚本保留其他机制已有的 schema，覆盖 AutoChess 可达类型、嵌套版本字典和相关枚举。
+
+```powershell
+pwsh -NoProfile -File scripts/autochess-schema.ps1 -Reference "<客户端类型声明.cs>"
+```
+
 ## 运行期查询
 
 `Package::open` 打开内容包，FBO 和索引使用 mmap，JSON 表保留自身读取路径。常用接口为 `record`、`record_list`、`root_record`、`keys`、`enum_name`。

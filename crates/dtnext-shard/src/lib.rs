@@ -2,6 +2,7 @@
 //! 请求循环见 `runtime`，状态库、WAL 与恢复生命周期见 `storage`，规则解释见 `replay`。
 
 mod april_fool;
+mod autochess;
 mod building;
 mod persist;
 mod player;
@@ -485,6 +486,7 @@ impl ShardWorker {
         // 先确保状态已物化（恢复失败时不要写一条无法重放的 WAL 记录）。
         self.player_mut(uid).map_err(anyhow_to_shard)?;
         self.refresh_retro(uid, ts)?;
+        self.refresh_autochess(uid, ts)?;
         self.log_record(ts, uid, OP_SYNC_DATA, &[]);
         let package = self.resources.package.clone();
         // 本轮 refresh_medals 首次点亮的勋章：只在本次响应里推一次。

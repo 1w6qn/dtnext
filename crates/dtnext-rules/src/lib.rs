@@ -6,6 +6,7 @@
 pub mod accrue;
 pub mod activity_checkin;
 pub mod april_fool;
+pub mod autochess;
 pub mod battle;
 pub mod blob_source;
 pub mod building_skills;

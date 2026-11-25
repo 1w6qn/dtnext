@@ -46,7 +46,7 @@
 
 ## 原生客户端契约与现状
 
-当前工作区已登记 24 条 `planned` HTTP 契约，并有内容读取和棋池规则草稿，尚待模块接入、编译和客户端核对。网络路由、分片投递、局内服务与整局恢复仍需实现。`/autoChessPerm` 是 2.7.92 元数据字面量表确认的 HTTP 前缀，存档分区为小写 `autochessPerm`。2.7.71 的 `/activity/autochessSeason/*` 用于历史版本。下表列出当前元数据中 24 条已定位路径，方法、信封和结果码按本文后述证据范围确认。
+当前已登记 24 条 HTTP 契约，其中 11 条接入内容、规则、玩家分片与网络分发，包括同步、部署／自选／移除棋池成员、教程开始／完成、兑换三入口及主题／语音选择。玩家变更复用准备态提交和 `OP_USER_COMMIT_V2`。其余 13 条端点以及局内服务、整局恢复仍需实现。`/autoChessPerm` 是 2.7.92 元数据字面量表确认的 HTTP 前缀，存档分区为小写 `autochessPerm`。2.7.71 的 `/activity/autochessSeason/*` 用于历史版本。下表列出当前元数据中 24 条已定位路径，方法、信封和结果码按本文后述证据范围确认。
 
 | 用途 | `/autoChessPerm/` 后缀 |
 | --- | --- |
@@ -63,7 +63,7 @@
 
 ### 原生 Socket 已确认部分
 
-2026-11-26 离线读取当前安装版 `GameAssembly.dll` 与元数据，对照本机 `DoctorateTs/reference/client-src/Assembly-CSharp/` 方法体树。该旧树的文档基线为 2.7.71，存在错误 IL，本文逐项说明安装版已复核的范围。复现时还需固定安装版二进制哈希。
+2026-11-26 离线读取当前安装版 `GameAssembly.dll` 与元数据，对照本机 `DoctorateTs/reference/client-src/Assembly-CSharp/` 方法体树。安装版 DLL SHA-256 为 `CF7956BF88A61986859EF55C026D231713E2D12CF69FFD9A19779AB491CF76FF`。该旧树的文档基线为 2.7.71，存在错误 IL，本文逐项说明安装版已复核的范围。
 
 | 项目 | 已确认布局与证据 |
 | --- | --- |
@@ -73,7 +73,7 @@
 | 场景票据 | `sceneID:String2 → address:String2 → token:String2`。当前安装版 `STSceneInfo` 读取方法，RVA `0x20d5200`。 |
 | 已复核消息 ID | 全量同步 300、相位变更 302、加载完成 303、休整状态 306、准备 307、刷新 315、购买 317、冻结 319、升级 321、装备 323、销毁 325、站位 327、队伍状态 802、队伍开始匹配 813。当前安装版 metadata 常量与旧树对应项一致。 |
 
-旧树 `Torappu.DataStream/ByteArray.cs` 的 `String2` 使用 `u16` 长度前缀，默认字节序为大端。当前版还需核对 UTF 编码、字节序、容器计数、nullable 标记、IRRP 请求关联号及嵌套字段。新增 DIY、盟约分组等消息需以 2.7.91 之后的方法体补齐。
+当前安装版已核实大端整数、单字节布尔值、UTF-8 字节长度 `u16` 前缀的 `String2`、`u16` 数量的 `List2`，nullable 读取数量并消费对应对象，IRRP 在载荷前加 `i32` 请求关联号。基础编解码及队伍状态、准备、匹配、简报、策略、盟约分组、自选等消息已编入 `dtnext-net::autochess`。购买的 `slotId` 和准备的 `readyType` 均按单字节传输。复杂战斗下行投影、推送时序和完整连接服务仍需补齐。
 
 旧树 `AutoChessModeChoiceState._OnConfirmSingleModeStartGame` 调用 `CreateTeam`。`AutoChessTeamStatus` 包含场景票据，`AutoChessTeamServer` 随后进入战斗服务。这支持把 `HTTP ticket → Team Socket → 简报／策略状态 → Scene ticket → Battle Socket` 纳入个人与联合共用的接入设计，当前版具体分支和推送时序仍待实测。实现个人闭环前应具备最小队伍与场景服务。
 
@@ -129,7 +129,9 @@
 
 工作包 3 的首轮交付顺序为最小场景全量投影、合法经营动作、首轮战斗接续、极速终局与恢复，再补齐个人等级、全部效果和特殊终局。工作包 5 可在最小队伍接入形成后独立推进邀请、权限、匹配与交接，工作包 6 汇合共用局内规则与正式联合队伍。
 
-当前契约登记仍处于草稿状态。生成器要求 `response_layout` 绑定已实现端点，接入时需按实际处理能力更新状态并生成响应。棋池草稿涉及的移除、模组和自选去重规则也需与本文证据缺口一起核对。各工作包的完成条件同时覆盖原生入口、状态变化及相应恢复路径。
+当前已实现端点带生成的响应布局，其余保持 `planned`。棋池涉及的移除、模组和自选去重规则仍需与本文证据缺口一起核对。季店已按安装版 `AutoChessSeasonShopProvider.GetCurShop`（RVA `0x28e96e0`）使用 `shopId` 作为存档键，`TemplateShopPage.HandlerBuyRequest`（RVA `0x1788700`）证实购买余额读取 `PlayerTemplateShop.coin`。常规店复用正式模板商店目录，当前发布配置尚缺相应条目。新主题初始 `voiceLan=0`，SINGLE 主题的语言选择仍需补客户端证据。
+
+本轮独立暂存快照的 `cargo check -p dtnext-net` 已通过。真实包临时探针完成首次同步 141 个固定棋位、稳定重复同步、主题选择、季店列表、扣费与超库存拒绝、累计主题／家具发货与重复领奖、教程凭证及空战报拒绝。临时探针已删除，尚未完成原生客户端闭环和进程重启恢复。各工作包的完成条件同时覆盖原生入口、状态变化及相应恢复路径。
 
 ### 首批取证顺序
 

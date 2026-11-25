@@ -41,6 +41,9 @@ pub(super) fn run_shard(
             }
         }
         match req {
+            ShardRequest::AutoChess { uid, now, action, args, reply } => {
+                let _ = reply.send(worker.autochess_command(&uid, now, action, &args));
+            }
             ShardRequest::Rlv2 {
                 uid,
                 now,
