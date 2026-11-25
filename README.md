@@ -51,6 +51,8 @@ pwsh -NoProfile -File scripts/start-client.ps1 -Mode Official
 pwsh -NoProfile -File scripts/start-client.ps1 -Mode Private
 ```
 
+Windows 下也可双击仓库根目录的 `start-private.cmd` 执行私服构建与启动；额外参数会转交给 `start-client.ps1`。
+
 追加 `-ConfigureOnly` 可只保存连接模式，随后手动启动游戏；私服服务须另行就绪。模式会保存在客户端插件配置中，后续普通启动沿用该模式。原 `start-client-service.ps1` 仍作为私服启动入口保留，存档与日志隔离在 `run/client-service`。参数、备份与验证边界见[切换说明](docs/client-server-switching.md)；私服前置条件见[客户端接入说明](docs/client-service-2026-11-16.md)。
 
 ## 代码导航
