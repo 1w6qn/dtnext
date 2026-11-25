@@ -71,7 +71,7 @@
 
 规则显式接收状态、内容包与业务时间，不直接操作网络、磁盘或系统时钟。先完成业务校验再扣费、发奖或推进状态；有序输出与影响结果的遍历保持确定性。新实现同步接入实时处理和重放，替换完成后清理旧路径。
 
-活动登录与签到领取由 `dtnext-rules/src/activity_checkin.rs` 按 `activity_table` 配置和玩家领取状态处理，覆盖普通登录、普通/全服签到、开关签到、解锁日签与签到对决。奖励及领取标记在同一候选状态中提交，使用 `OP_USER_COMMIT_V2` 冻结实际分区。全服行为奖励读取已有 `allRecord`，参考实现也没有它的进度写入入口；视频签到、Bless 动态奖励与 OpenServer V3 目前没有可验证的档位领取状态或客户端领取 API，不伪造进度或奖励。开服连签与累计签到由 `open_server.rs` 按 `open_server_table` 结算；04:00 游戏日推进挂在 `syncData` 会话刷新中，三个奖励领取端点复用候选状态提交。
+活动登录与签到领取由 `dtnext-rules/src/activity_checkin.rs` 按 `activity_table` 配置和玩家领取状态处理，覆盖普通登录、普通/全服签到、开关签到、解锁日签与签到对决。解锁日签从 `dynActs.rewardItemPerDay` 读取奖励，并以 `dayCount` 限制总领取次数；2026 七周年专享月卡按 [PRTS 活动公告](https://prts.wiki/w/%E4%B8%83%E5%91%A8%E5%B9%B4%E4%B8%93%E4%BA%AB%E6%9C%88%E5%8D%A1) 每日 04:00 刷新、漏领不累计、最多领取 30 次。奖励及领取标记在同一候选状态中提交，使用 `OP_USER_COMMIT_V2` 冻结实际分区。全服行为奖励读取已有 `allRecord`，参考实现也没有它的进度写入入口；视频签到、Bless 动态奖励与 OpenServer V3 目前没有可验证的档位领取状态或客户端领取 API，不伪造进度或奖励。开服连签与累计签到由 `open_server.rs` 按 `open_server_table` 结算；04:00 游戏日推进挂在 `syncData` 会话刷新中，三个奖励领取端点复用候选状态提交。
 
 公开招募由 `dtnext-rules/src/recruit.rs` 管理 `recruit.normal.slots` 的空闲、进行中、可领取三态；候选名单、标签、时长档和费用取本次调用的内容包。分片提供随机种子并以 WAL op110–116 保存抽取结果，版本 3 重放只应用记录的标签、干员和划词；标签刷新先推进办公室产出，再核验进驻和联络次数。已完成招募的取消请求保留结果。适用规则依据 PRTS《公开招募》r430506（2026-10-01）及内容包；未有可核实语义的 `specialTagId` 扩展值和 `boost.buy` 非零值由网络层拒绝。
 

@@ -1,12 +1,12 @@
-//! `dynActs.<id>.base64` 中已确认的长度型动态活动字段。
+//! `dynActs.<id>.base64` 中已确认的动态活动字段。
 //!
 //! 语法依据 `D:/develop/DoctorateTs/app/game/modules/activities/shared/dyn-act-decode.ts`：
-//! 解码后从偏移 4 开始读取重复的 `[ASCII 名称 NUL][u32 LE 字节长度][值字节]`。
-//! 值可为同格式的嵌套条目，或 ASCII NUL 字符串。这里不把长度字段改按偏移解释，
-//! 非字符串且不能解析为嵌套条目的值会被忽略。
+//! 解码后从偏移 4 开始读取重复的 `[类型标记][ASCII 名称 NUL][值]`。已确认的字符串和
+//! 嵌套字段在名称后带 `[u32 LE 字节长度][值字节]`。`act1access`、`act2access`、
+//! `act3access` 样本中，类型标记 `0x12` 表示 little-endian i64。
 
-use base64::engine::general_purpose::STANDARD;
 use base64::Engine as _;
+use base64::engine::general_purpose::STANDARD;
 use serde_json::{Map, Value};
 
 const MAX_DECODED_BYTES: usize = 1024 * 1024;
@@ -62,6 +62,29 @@ fn read_entries(
             cursor += 1;
             continue;
         };
+
+        let marker = cursor
+            .checked_sub(1)
+            .and_then(|index| bytes.get(index))
+            .copied()
+            .unwrap_or_default();
+        if marker == 0x12 {
+            let Some(value_end) = length_at.checked_add(8) else {
+                break;
+            };
+            if value_end > end {
+                break;
+            }
+            *remaining_entries -= 1;
+            let value = i64::from_le_bytes(
+                bytes[length_at..value_end]
+                    .try_into()
+                    .expect("eight-byte integer was bounds-checked"),
+            );
+            fields.insert(name, Value::from(value));
+            cursor = value_end;
+            continue;
+        }
 
         let Some(length_end) = length_at.checked_add(4) else {
             break;
