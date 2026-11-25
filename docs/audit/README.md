@@ -46,6 +46,7 @@
 | `/rune` | [rune-restore-2026-11-17](rune-restore-2026-11-17.md) |
 | `/crisis`、`/crisisV2` | [crisis-prts-2026-11-17](crisis-prts-2026-11-17.md); [crisis-2026-11-17](crisis-2026-11-17.md) |
 | `/rlv2` | [规则概览](rlv2.md)；[端点与专题映射](../research/rlv2-endpoint-map.md) |
+| `/autoChessPerm` | [卫戍协议·规程版本证据与实施计划](../research/stronghold-spec.md) |
 
 按路径查当前实现状态，看[端点契约](../../contracts/endpoints.json)；追溯旧审计判定，看[当期汇总](summary.md)。契约中的 `implemented` 不代表该路由已经过审计。
 
