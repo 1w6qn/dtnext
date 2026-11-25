@@ -8,13 +8,13 @@
     "request_classes": 747,
     "response_classes": 686,
     "paths": 368,
-    "both": 257,
+    "both": 263,
     "request_only": 3,
     "response_only": 2,
-    "unmatched": 106,
+    "unmatched": 100,
     "bind_pairs": 13,
     "bind_hits": 13,
-    "manual_overrides": 115
+    "manual_overrides": 127
   },
   "ground_truth": [
     {
@@ -8247,39 +8247,69 @@
     {
       "path": "/tower/battleFinish",
       "request": {
-        "class": "HandBookAddonStageBattleFinishRequest",
-        "confidence": "suffix",
+        "class": "ClimbTowerBattleFinishRequest",
+        "confidence": "manual-override",
         "base": "CommonFinishBattleRequest",
-        "fields": []
+        "fields": [
+          {
+            "name": "data",
+            "ty": "string"
+          }
+        ]
       },
       "response": {
-        "class": "HandBookAddonStageBattleFinishResponse",
-        "confidence": "suffix",
-        "base": "CommonFinishBattleResponse",
+        "class": "ClimbTowerBattleFinishResponse",
+        "confidence": "manual-override",
+        "base": "DefaultFinishBattleResponse",
         "fields": [
           {
             "name": "playerDataDelta",
             "ty": "PlayerDataDelta"
           },
           {
+            "name": "goldScale",
+            "ty": "float"
+          },
+          {
+            "name": "expScale",
+            "ty": "float"
+          },
+          {
             "name": "firstRewards",
             "ty": "List<RewardModel>"
+          },
+          {
+            "name": "unlockStages",
+            "ty": "string[]"
+          },
+          {
+            "name": "pryResult",
+            "ty": "List<PryResult>"
+          },
+          {
+            "name": "alert",
+            "ty": "List<ServiceAlertStruct>"
+          },
+          {
+            "name": "suggestFriend",
+            "ty": "bool"
+          },
+          {
+            "name": "extra",
+            "ty": "FinishBattleResponseExtraData"
           }
         ]
       },
-      "envelope": "delta"
+      "envelope": "delta",
+      "evidence": "PC 2.7.71 Torappu.UI.ClimbTower.ClimbTowerBattleFinishRequest 继承 CommonFinishBattleRequest，ClimbTowerBattleFinishResponse 继承 DefaultFinishBattleResponse，ServiceCode.CLIMB_TOWER_BATTLE_FINISH；路径后缀启发式误配 HandBookAddonStage。"
     },
     {
       "path": "/tower/battleStart",
       "request": {
-        "class": "HandBookAddonStageBattleStartRequest",
-        "confidence": "suffix",
+        "class": "ClimbTowerBattleStartRequest",
+        "confidence": "manual-override",
         "base": null,
         "fields": [
-          {
-            "name": "charId",
-            "ty": "string"
-          },
           {
             "name": "stageId",
             "ty": "string"
@@ -8287,17 +8317,13 @@
           {
             "name": "squad",
             "ty": "CommonStartBattleRequest.SquadModel"
-          },
-          {
-            "name": "stageType",
-            "ty": "StageType"
           }
         ]
       },
       "response": {
-        "class": "HandBookAddonStageBattleStartResponse",
-        "confidence": "suffix",
-        "base": "CommonStartBattleResponse",
+        "class": "ClimbTowerBattleStartResponse",
+        "confidence": "manual-override",
+        "base": "DefaultStartBattleResponse",
         "fields": [
           {
             "name": "playerDataDelta",
@@ -8310,28 +8336,44 @@
           {
             "name": "battleId",
             "ty": "string"
+          },
+          {
+            "name": "isApProtect",
+            "ty": "bool"
+          },
+          {
+            "name": "apFailReturn",
+            "ty": "int"
+          },
+          {
+            "name": "notifyPowerScoreNotEnoughIfFailed",
+            "ty": "bool"
+          },
+          {
+            "name": "inApProtectPeriod",
+            "ty": "bool"
           }
         ]
       },
-      "envelope": "delta"
+      "envelope": "delta",
+      "evidence": "PC 2.7.71 Torappu.UI.ClimbTower.ClimbTowerBattleStartRequest/Response，响应继承 DefaultStartBattleResponse，ServiceCode.CLIMB_TOWER_BATTLE_START；路径后缀启发式误配 HandBookAddonStage。"
     },
     {
       "path": "/tower/chooseSubGodCard",
-      "request": null,
-      "response": null,
-      "envelope": "plain"
-    },
-    {
-      "path": "/tower/createGame",
       "request": {
-        "class": "Act12D6CreateGameRequest",
-        "confidence": "suffix",
+        "class": "ClimbTowerRecruitSubGodCardRequest",
+        "confidence": "manual-override",
         "base": null,
-        "fields": []
+        "fields": [
+          {
+            "name": "subGodCardId",
+            "ty": "string"
+          }
+        ]
       },
       "response": {
-        "class": "Act12D6CreateGameResponse",
-        "confidence": "suffix",
+        "class": "ClimbTowerRecruitSubGodCardResponse",
+        "confidence": "manual-override",
         "base": "PlayerDeltaResponse",
         "fields": [
           {
@@ -8340,25 +8382,91 @@
           }
         ]
       },
-      "envelope": "delta"
+      "envelope": "delta",
+      "evidence": "PC 2.7.71 Torappu.UI.ClimbTower.ClimbTowerRecruitSubGodCardRequest/Response 与 ServiceCode.CLIMB_TOWER_RECRUTE_SUB_GOD_CARD。"
+    },
+    {
+      "path": "/tower/createGame",
+      "request": {
+        "class": "ClimbTowerCreateGameRequest",
+        "confidence": "manual-override",
+        "base": null,
+        "fields": [
+          {
+            "name": "tower",
+            "ty": "string"
+          },
+          {
+            "name": "isHard",
+            "ty": "bool"
+          }
+        ]
+      },
+      "response": {
+        "class": "ClimbTowerCreateGameResponse",
+        "confidence": "manual-override",
+        "base": "PlayerDeltaResponse",
+        "fields": [
+          {
+            "name": "playerDataDelta",
+            "ty": "PlayerDataDelta"
+          }
+        ]
+      },
+      "envelope": "delta",
+      "evidence": "PC 2.7.71 Torappu.UI.ClimbTower 的 ClimbTowerCreateGameRequest/Response 与 ServiceCode.CLIMB_TOWER_CREATE_GAME；路径后缀启发式误配 Act12D6。"
     },
     {
       "path": "/tower/initCard",
-      "request": null,
-      "response": null,
-      "envelope": "plain"
+      "request": {
+        "class": "ClimbTowerInitSquadRequest",
+        "confidence": "manual-override",
+        "base": null,
+        "fields": [
+          {
+            "name": "slots",
+            "ty": "List<RequestSquadSlot>"
+          },
+          {
+            "name": "assist",
+            "ty": "List<ClimbTowerInitSquadRequest.AssistData>"
+          }
+        ]
+      },
+      "response": {
+        "class": "ClimbTowerInitSquadResponse",
+        "confidence": "manual-override",
+        "base": "PlayerDeltaResponse",
+        "fields": [
+          {
+            "name": "playerDataDelta",
+            "ty": "PlayerDataDelta"
+          }
+        ]
+      },
+      "envelope": "delta",
+      "evidence": "PC 2.7.71 Torappu.UI.ClimbTower.ClimbTowerInitSquadRequest/Response；请求含 slots 与助战列表 assist，ServiceCode.CLIMB_TOWER_INIT_SQUAD。"
     },
     {
       "path": "/tower/initGame",
       "request": {
         "class": "ClimbTowerInitGameRequest",
-        "confidence": "suffix",
+        "confidence": "manual-override",
         "base": null,
-        "fields": []
+        "fields": [
+          {
+            "name": "strategy",
+            "ty": "string"
+          },
+          {
+            "name": "tactical",
+            "ty": "TowerTactical"
+          }
+        ]
       },
       "response": {
         "class": "ClimbTowerInitGameResponse",
-        "confidence": "suffix",
+        "confidence": "manual-override",
         "base": "PlayerDeltaResponse",
         "fields": [
           {
@@ -8367,19 +8475,25 @@
           }
         ]
       },
-      "envelope": "delta"
+      "envelope": "delta",
+      "evidence": "PC 2.7.71 Torappu.UI.ClimbTower 的 ClimbTowerInitGameRequest/Response 与 ServiceCode.CLIMB_TOWER_INIT_GAME；保留其 tactical/strategy DTO。"
     },
     {
       "path": "/tower/initGodCard",
       "request": {
         "class": "ClimbTowerInitGodCardRequest",
-        "confidence": "suffix",
+        "confidence": "manual-override",
         "base": null,
-        "fields": []
+        "fields": [
+          {
+            "name": "godCardId",
+            "ty": "string"
+          }
+        ]
       },
       "response": {
         "class": "ClimbTowerInitGodCardResponse",
-        "confidence": "suffix",
+        "confidence": "manual-override",
         "base": "PlayerDeltaResponse",
         "fields": [
           {
@@ -8388,37 +8502,113 @@
           }
         ]
       },
-      "envelope": "delta"
+      "envelope": "delta",
+      "evidence": "PC 2.7.71 Torappu.UI.ClimbTower 的 ClimbTowerInitGodCardRequest/Response 与 ServiceCode.CLIMB_TOWER_INIT_GOD_CARD；按保全派驻领域类型显式绑定。"
     },
     {
       "path": "/tower/layerReward",
-      "request": null,
-      "response": null,
-      "envelope": "plain"
+      "request": {
+        "class": "ClimbTowerLayerFirstPassRewardRequest",
+        "confidence": "manual-override",
+        "base": null,
+        "fields": [
+          {
+            "name": "tower",
+            "ty": "string"
+          },
+          {
+            "name": "layers",
+            "ty": "List<int>"
+          }
+        ]
+      },
+      "response": {
+        "class": "ClimbTowerLayerFirstPassRewardResponse",
+        "confidence": "manual-override",
+        "base": "PlayerDeltaResponse",
+        "fields": [
+          {
+            "name": "playerDataDelta",
+            "ty": "PlayerDataDelta"
+          }
+        ]
+      },
+      "envelope": "delta",
+      "evidence": "PC 2.7.71 Torappu.UI.ClimbTower.ClimbTowerLayerFirstPassRewardRequest/Response 与 ServiceCode.CLIMB_TOWER_LAYER_FIRST_PASS_REWARD。"
     },
     {
       "path": "/tower/recruit",
-      "request": null,
-      "response": null,
-      "envelope": "plain"
+      "request": {
+        "class": "ClimbTowerHalftimeRecruitRequest",
+        "confidence": "manual-override",
+        "base": null,
+        "fields": [
+          {
+            "name": "groupId",
+            "ty": "string"
+          },
+          {
+            "name": "charId",
+            "ty": "string"
+          },
+          {
+            "name": "giveUp",
+            "ty": "bool"
+          }
+        ]
+      },
+      "response": {
+        "class": "ClimbTowerHalftimeRecruitResponse",
+        "confidence": "manual-override",
+        "base": "PlayerDeltaResponse",
+        "fields": [
+          {
+            "name": "playerDataDelta",
+            "ty": "PlayerDataDelta"
+          }
+        ]
+      },
+      "envelope": "delta",
+      "evidence": "PC 2.7.71 Torappu.UI.ClimbTower.ClimbTowerHalftimeRecruitRequest/Response 与 ServiceCode.CLIMB_TOWER_HALFTIME_RECRUIT。"
     },
     {
       "path": "/tower/seasonMissonsAward",
-      "request": null,
-      "response": null,
-      "envelope": "plain"
+      "request": {
+        "class": "ClimbTowerSeasonMissionAwardRequest",
+        "confidence": "manual-override",
+        "base": null,
+        "fields": [
+          {
+            "name": "missionIds",
+            "ty": "List<string>"
+          }
+        ]
+      },
+      "response": {
+        "class": "ClimbTowerSeasonMissionAwardResponse",
+        "confidence": "manual-override",
+        "base": "PlayerDeltaResponse",
+        "fields": [
+          {
+            "name": "playerDataDelta",
+            "ty": "PlayerDataDelta"
+          }
+        ]
+      },
+      "envelope": "delta",
+      "evidence": "PC 2.7.71 ServiceCode.CLIMB_TOWER_SEASON_MISSION_AWARD 使用真实拼写 /tower/seasonMissonsAward，并对应 Torappu.UI.ClimbTower 的同名请求/响应 DTO。"
     },
     {
       "path": "/tower/settleGame",
       "request": {
-        "class": "ExploreSettleGameRequest",
-        "confidence": "suffix",
+        "class": "ClimbTowerSettleGameRequest",
+        "confidence": "manual-override",
         "base": null,
         "fields": []
       },
       "response": {
-        "class": "ExploreSettleGameResponse",
-        "confidence": "suffix",
+        "class": "ClimbTowerSettleGameResponse",
+        "confidence": "manual-override",
         "base": "PlayerDeltaResponse",
         "fields": [
           {
@@ -8427,13 +8617,47 @@
           }
         ]
       },
-      "envelope": "delta"
+      "envelope": "delta",
+      "evidence": "PC 2.7.71 Torappu.UI.ClimbTower.ClimbTowerSettleGameRequest/Response 与 ServiceCode.CLIMB_TOWER_SETTLE_GAME；路径后缀启发式误配 Explore。"
     },
     {
       "path": "/tower/sweepGame",
-      "request": null,
-      "response": null,
-      "envelope": "plain"
+      "request": {
+        "class": "ClimbTowerSweepRequest",
+        "confidence": "manual-override",
+        "base": null,
+        "fields": [
+          {
+            "name": "tower",
+            "ty": "string"
+          },
+          {
+            "name": "isHard",
+            "ty": "bool"
+          },
+          {
+            "name": "itemId",
+            "ty": "string"
+          },
+          {
+            "name": "instIds",
+            "ty": "List<int>"
+          }
+        ]
+      },
+      "response": {
+        "class": "ClimbTowerSweepResponse",
+        "confidence": "manual-override",
+        "base": "PlayerDeltaResponse",
+        "fields": [
+          {
+            "name": "playerDataDelta",
+            "ty": "PlayerDataDelta"
+          }
+        ]
+      },
+      "envelope": "delta",
+      "evidence": "PC 2.7.71 Torappu.UI.ClimbTower.ClimbTowerSweepRequest/Response 与 ServiceCode.CLIMB_TOWER_SWEEP；完整响应含奖励区间、时间、区域、模式和 best。"
     },
     {
       "path": "/trainingGround/battleFinish",

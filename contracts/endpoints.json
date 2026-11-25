@@ -8963,6 +8963,15 @@
             "ty": "json",
             "required": true,
             "source": "client"
+          },
+          {
+            "name": "assist",
+            "wire": [
+              "assist"
+            ],
+            "ty": "json",
+            "required": false,
+            "source": "client"
           }
         ]
       },
@@ -8996,7 +9005,18 @@
         ]
       },
       "handler": "tower-battle-start",
-      "auth": true
+      "auth": true,
+      "response_layout": {
+        "fields": [
+          { "name": "result", "kind": "i64" },
+          { "name": "battle_id", "wire": "battleId", "kind": "json" },
+          { "name": "ap_fail_return", "wire": "apFailReturn", "kind": "i64" },
+          { "name": "is_ap_protect", "wire": "isApProtect", "kind": "i64" },
+          { "name": "in_ap_protect_period", "wire": "inApProtectPeriod", "kind": "bool" },
+          { "name": "notify_power_score_not_enough_if_failed", "wire": "notifyPowerScoreNotEnoughIfFailed", "kind": "bool" },
+          { "name": "playerDataDelta", "kind": "delta" }
+        ]
+      }
     },
     {
       "method": "POST",

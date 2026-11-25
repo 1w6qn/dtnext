@@ -112,11 +112,7 @@ impl ShardWorker {
                 let stationed = is_stationed_instance(&mut staged.player, char_inst_id);
                 let before_scope = staged.player.version();
                 if stationed && package.is_some() {
-                    initialize_current_building_skill_scope(
-                        &mut staged.player,
-                        &resources,
-                        now,
-                    )?;
+                    initialize_current_building_skill_scope(&mut staged.player, &resources, now)?;
                 }
                 let after_scope = staged.player.version();
                 let migrated = after_scope != before_scope;
@@ -131,7 +127,8 @@ impl ShardWorker {
                 let player = worker.players.get_mut(uid).expect("player was prepared");
                 let partitions = persist::changed_partitions(&mut player.player, staged);
                 if !partitions.is_empty() {
-                    let payload = serde_json::json!({"operation": operation, "partitions": partitions});
+                    let payload =
+                        serde_json::json!({"operation": operation, "partitions": partitions});
                     worker.append_optional_checked_json(
                         uid,
                         now,
@@ -233,6 +230,25 @@ impl ShardWorker {
         })
     }
 
+    /// Tower 规则和响应先在候选状态完成；有 WAL 载荷时检查追加结果后才发布。
+    pub(super) fn commit_tower_request(
+        &mut self,
+        uid: &str,
+        now: i64,
+        op: u16,
+        action: impl FnOnce(
+            &mut PlayerWorker,
+            Option<&Package>,
+        ) -> Result<(ShardReply, Option<serde_json::Value>), ShardError>,
+    ) -> ShardResult {
+        self.commit_staged_request(uid, action, |worker, _, (reply, payload)| {
+            if let Some(payload) = payload {
+                worker.append_optional_checked_json(uid, now, op, &payload)?;
+            }
+            Ok(reply)
+        })
+    }
+
     pub(super) fn commit_rlv2_scrap_request(
         &mut self,
         uid: &str,
@@ -272,12 +288,7 @@ impl ShardWorker {
             },
             |worker, _, (changed, reply)| {
                 if changed {
-                    worker.append_optional_checked_json(
-                        uid,
-                        now,
-                        op,
-                        &payload,
-                    )?;
+                    worker.append_optional_checked_json(uid, now, op, &payload)?;
                 }
                 Ok(reply)
             },
@@ -297,8 +308,8 @@ impl ShardWorker {
         self.commit_staged_request(
             uid,
             move |staged, package| {
-                let should_initialize = scope_inst
-                    .is_none_or(|inst| is_stationed_instance(&mut staged.player, inst));
+                let should_initialize =
+                    scope_inst.is_none_or(|inst| is_stationed_instance(&mut staged.player, inst));
                 let original = staged.player.fork();
                 let before_scope = staged.player.version();
                 if should_initialize && package.is_some() {

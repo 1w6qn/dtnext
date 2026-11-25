@@ -87,8 +87,20 @@ pub(super) fn apply(package: Option<&Arc<Package>>, state: &mut PlayerState, rec
             let Some(payload) = record_payload(record) else {
                 return;
             };
+            if payload
+                .get("towerVersion")
+                .and_then(serde_json::Value::as_i64)
+                != Some(2)
+            {
+                return;
+            }
             let slots = tower_slots(&payload["slots"]);
-            if let Err(err) = dtnext_rules::init_card(state, package.map(|value| &**value), &slots)
+            let assist = payload
+                .get("assist")
+                .cloned()
+                .unwrap_or_else(|| serde_json::json!([]));
+            if let Err(err) =
+                dtnext_rules::init_card(state, package.map(|value| &**value), &slots, &assist)
             {
                 tracing::warn!(
                     seq = record.seq,
@@ -106,7 +118,11 @@ pub(super) fn apply(package: Option<&Arc<Package>>, state: &mut PlayerState, rec
                 .get("stageId")
                 .and_then(serde_json::Value::as_str)
                 .unwrap_or_default();
-            if let Err(err) = dtnext_rules::battle_start(state, stage_id) {
+            let battle_id = payload
+                .get("battleId")
+                .and_then(serde_json::Value::as_str)
+                .unwrap_or_default();
+            if let Err(err) = dtnext_rules::battle_start(state, stage_id, battle_id) {
                 tracing::warn!(
                     seq = record.seq,
                     uid = %record.uid,
@@ -278,15 +294,28 @@ pub(super) fn apply(package: Option<&Arc<Package>>, state: &mut PlayerState, rec
             let Some(payload) = record_payload(record) else {
                 return;
             };
+            if payload
+                .get("towerVersion")
+                .and_then(serde_json::Value::as_i64)
+                != Some(2)
+            {
+                return;
+            }
             let tower = payload.get("tower").and_then(serde_json::Value::as_str);
             let is_hard = payload.get("isHard").and_then(serde_json::Value::as_bool);
             let item_id = payload.get("itemId").and_then(serde_json::Value::as_str);
+            let inst_ids: Vec<i64> = payload
+                .get("instIds")
+                .and_then(serde_json::Value::as_array)
+                .map(|list| list.iter().filter_map(serde_json::Value::as_i64).collect())
+                .unwrap_or_default();
             if let Err(err) = dtnext_rules::sweep_game(
                 state,
                 package.map(|value| &**value),
                 tower,
                 is_hard,
                 item_id,
+                &inst_ids,
                 record.ts,
             ) {
                 tracing::warn!(

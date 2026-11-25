@@ -6985,13 +6985,6 @@ impl ShardWorker {
     }
 }
 
-/// 空增量内层（与 `dtnext_contract::encode::EMPTY_DELTA` 一致）。
-const EMPTY_DELTA_PART: &str = r#""modified":{},"deleted":{}"#;
-
-fn is_empty_part(part: &str) -> bool {
-    part == EMPTY_DELTA_PART
-}
-
 /// 十连道具消耗：接受 [{id,count}] 数组或 {id:count} 字典。
 fn gacha_item_pairs(value: &serde_json::Value) -> Vec<(String, i64)> {
     let mut out = Vec::new();

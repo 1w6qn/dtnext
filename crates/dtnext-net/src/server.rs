@@ -4195,6 +4195,7 @@ async fn handle_inner(
                 uid: uid_for_shard,
                 now,
                 slots: req.slots,
+                assist: req.assist,
                 reply,
             })
             .await;
@@ -4334,12 +4335,18 @@ async fn handle_inner(
             };
             let now = clock.server_time_seconds();
             let uid_for_shard = uid.clone();
+            let inst_ids = req
+                .inst_ids
+                .as_array()
+                .map(|ids| ids.iter().filter_map(serde_json::Value::as_i64).collect())
+                .unwrap_or_default();
             let out = send_to_shard(&state, &uid, |reply| ShardRequest::TowerSweepGame {
                 uid: uid_for_shard,
                 now,
                 tower: req.tower,
                 is_hard: req.is_hard,
                 item_id: req.item_id,
+                inst_ids,
                 reply,
             })
             .await;

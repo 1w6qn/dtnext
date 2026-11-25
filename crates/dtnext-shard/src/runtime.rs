@@ -1946,9 +1946,10 @@ pub(super) fn run_shard(
                 uid,
                 now,
                 slots,
+                assist,
                 reply,
             } => {
-                let out = worker.tower_init_card(&uid, now, &slots);
+                let out = worker.tower_init_card(&uid, now, &slots, &assist);
                 let _ = reply.send(out);
             }
             ShardRequest::TowerBattleStart {
@@ -2017,6 +2018,7 @@ pub(super) fn run_shard(
                 tower,
                 is_hard,
                 item_id,
+                inst_ids,
                 reply,
             } => {
                 let out = worker.tower_sweep_game(
@@ -2025,6 +2027,7 @@ pub(super) fn run_shard(
                     tower.as_deref(),
                     is_hard,
                     item_id.as_deref(),
+                    &inst_ids,
                 );
                 let _ = reply.send(out);
             }
