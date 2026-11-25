@@ -1,7 +1,7 @@
 //! 模组（uniequip）解锁任务引擎：按战斗结算推进 `equipment.missions[missionId].{value,target}`。
 //!
 //! 内容包 `MissionList` 定义累计型、场次型和指定关卡的一次性任务，`EquipDict.TmplId`
-//! 区分同一干员的职业形态。只有结算产生实际进度时才建立任务条目。
+//! 区分同一干员的职业形态。同步时为可见的未解锁模组播种进度条目，战斗结算只推进实际命中的任务。
 //!
 //! 客户端战报 `battleData.stats`：
 //! - `charAdvancedStats.<charId>` 中 `outputDamageTotal` 是总伤害，`outputDamageByTypeTotal`
@@ -68,6 +68,11 @@ struct MissionDef {
     equip_id: String,
     /// 战斗中的职业形态（EquipDict.TmplId，未设置时为 CharId）。
     char_id: String,
+    /// 干员本体（EquipDict.CharId）。
+    owner_char_id: String,
+    /// 模组所属形态（EquipDict.TmplId，未设置时为本体）。
+    equip_template_id: String,
+    show_phase: i64,
 }
 
 struct MissionIndex {
@@ -111,27 +116,32 @@ fn mission_index(package: &Package) -> Arc<MissionIndex> {
                 continue;
             }
             let equip_id = rec.str("UniEquipId").unwrap_or("").to_string();
-            let char_id = package
-                .record(UNIEQUIP_TABLE, EQUIP_CONTAINER, &equip_id)
-                .and_then(|equip| {
-                    equip
-                        .str("TmplId")
-                        .filter(|id| !id.is_empty())
-                        .or_else(|| equip.str("CharId"))
-                        .map(str::to_string)
-                })
-                .unwrap_or_default();
-            if char_id.is_empty() {
+            let Some(equip) = package.record(UNIEQUIP_TABLE, EQUIP_CONTAINER, &equip_id) else {
+                continue;
+            };
+            let owner_char_id = equip.str("CharId").unwrap_or_default().to_string();
+            if owner_char_id.is_empty() {
                 continue;
             }
+            let equip_template_id = equip
+                .str("TmplId")
+                .filter(|id| !id.is_empty())
+                .unwrap_or(&owner_char_id)
+                .to_string();
             let index = defs.len();
-            by_char.entry(char_id.clone()).or_default().push(index);
+            by_char
+                .entry(equip_template_id.clone())
+                .or_default()
+                .push(index);
             defs.push(MissionDef {
                 id,
                 template,
                 params: str_list(&rec, "ParamList"),
                 equip_id,
-                char_id,
+                char_id: equip_template_id.clone(),
+                owner_char_id,
+                equip_template_id,
+                show_phase: equip.i64("ShowEvolvePhase").unwrap_or(2),
             });
         }
     }
@@ -1085,6 +1095,102 @@ pub fn apply_advances(
         )?;
     }
     Ok(())
+}
+
+struct OwnedEquipProfile {
+    owner_char_id: String,
+    evolve_phase: i64,
+    unlocked_equips: HashSet<String>,
+}
+
+/// 为客户端可见的未解锁模组任务补齐初始进度，否则客户端找不到任务条目时不会设置本地描述文本。
+pub fn seed_owned_missions(state: &mut PlayerState, package: &Package) -> Result<usize, RuleError> {
+    let Some(instances) = state.object_keys(&["troop", "chars"]) else {
+        return Ok(0);
+    };
+    let mut profiles: HashMap<String, Vec<OwnedEquipProfile>> = HashMap::new();
+    for inst in instances {
+        let Some(char) = state.get(&["troop", "chars", inst.as_str()]) else {
+            continue;
+        };
+        let Some(char) = char.as_object() else {
+            continue;
+        };
+        let Some(owner_char_id) = char.get("charId").and_then(Value::as_str) else {
+            continue;
+        };
+        let evolve_phase = char.get("evolvePhase").and_then(Value::as_i64).unwrap_or(0);
+        let mut add_profile = |template_id: &str, profile: &Value| {
+            let unlocked_equips = profile
+                .get("equip")
+                .and_then(Value::as_object)
+                .into_iter()
+                .flat_map(|equips| equips.iter())
+                .filter_map(|(equip_id, entry)| {
+                    (entry.get("locked").and_then(Value::as_i64) == Some(0))
+                        .then(|| equip_id.clone())
+                })
+                .collect();
+            profiles
+                .entry(template_id.to_string())
+                .or_default()
+                .push(OwnedEquipProfile {
+                    owner_char_id: owner_char_id.to_string(),
+                    evolve_phase,
+                    unlocked_equips,
+                });
+        };
+        let templates = char.get("tmpl").and_then(Value::as_object);
+        if let Some(templates) = templates {
+            for (template_id, profile) in templates {
+                if profile.is_object() {
+                    add_profile(template_id, profile);
+                }
+            }
+        }
+        if !templates.is_some_and(|templates| templates.contains_key(owner_char_id)) {
+            add_profile(owner_char_id, &Value::Object(char.clone()));
+        }
+    }
+
+    let index = mission_index(package);
+    let mut advances = Vec::new();
+    for def in &index.defs {
+        let is_locked_and_visible = profiles
+            .get(&def.equip_template_id)
+            .is_some_and(|profiles| {
+                profiles.iter().any(|profile| {
+                    profile.owner_char_id == def.owner_char_id
+                        && profile.evolve_phase >= def.show_phase
+                        && !profile.unlocked_equips.contains(&def.equip_id)
+                })
+            });
+        if !is_locked_and_visible {
+            continue;
+        }
+        let target = target_of(&def.template, &def.params);
+        if target <= 0 {
+            continue;
+        }
+        let current = state
+            .get_i64(&["equipment", "missions", def.id.as_str(), "value"])
+            .unwrap_or(0);
+        let saved_target = state
+            .get_i64(&["equipment", "missions", def.id.as_str(), "target"])
+            .unwrap_or(0);
+        if state.contains(&["equipment", "missions", def.id.as_str()]) && saved_target >= target {
+            continue;
+        }
+        advances.push(EquipMissionAdvance {
+            mission_id: def.id.clone(),
+            value: current,
+            target,
+        });
+    }
+    advances.sort_by(|left, right| left.mission_id.cmp(&right.mission_id));
+    let count = advances.len();
+    apply_advances(state, &advances)?;
+    Ok(count)
 }
 
 /// 一个未完成任务的当前进度：达到 target 视为已完成，跳过（不重复写）。

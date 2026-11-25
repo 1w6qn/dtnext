@@ -38,7 +38,7 @@ TOP 5 修复（本轮全部已落地）：
 | 15 | /charBuild/setCharVoiceLan | voice_lang enum | `dtnext-rules/src/char_ops.rs:518-541` | WEAK | 同 batchSetCharVoiceLan：写值不校验枚举。 |
 | 16 | /charBuild/setDefaultSkill | character_table.Skills + unlock | `dtnext-rules/src/char_ops.rs:210-247` | OK | 校验实例、技能索引、技能已解锁（`state=0/unlock=1`），写 `defaultSkillIndex`。 |
 | 17 | /charBuild/setEquipment | uniequip_table.EquipDict + 归属 | `dtnext-rules/src/equip.rs:415-451` | OK | 校验模组已解锁（`locked==0`）、归属（`owned_by` 支持异格模板），写 `currentEquip`。 |
-| 18 | /charBuild/unlockEquipment | uniequip_table 归属/条件/任务/材料 | `dtnext-rules/src/equip.rs:350-400` | OK | 校验 CharId 归属 + `UnlockEvolvePhase/UnlockLevel/UnlockFavors` + `MissionList` 完成 + 第 1 档 `ItemCost`；材料不足返回 400，已解锁重试无增量；实测 924 条模组 phase=2、Lv40~60、信赖 0/2732/10070。 |
+| 18 | /charBuild/unlockEquipment | uniequip_table 归属/条件/任务/材料 | `dtnext-rules/src/equip.rs`、`equipment_mission.rs`、`sync_refresh.rs` | OK | 校验 CharId 归属 + `UnlockEvolvePhase/UnlockLevel/UnlockFavors` + `MissionList` 完成 + 第 1 档 `ItemCost`；syncData 为已持有干员可见的未解锁模组播种 `value:0/target`，解锁后清除任务进度；已解锁重试无增量。内容包实测 924 条模组 phase=2、Lv40~60、信赖 0/2732/10070。 |
 | 19 | /charBuild/upgradeChar | gamedata_const.CharacterExpMap/UpgradeCostMap | `dtnext-rules/src/char_growth.rs:382-477` | WEAK | 经验/金币曲线数据驱动正确；已满级仍会消耗经验卡（溢出经验清零），且非经验卡道具也参与消耗（只判 ExpItems.GainExp>0 才有效，但仍扣）。影响小，建议满级前置拒绝。 |
 | 20 | /charBuild/upgradeCharLevelMaxUseItem | gamedata_const.CharacterUpgradeCostMap + 券 | `dtnext-rules/src/char_growth.rs:619-642` | OK | 已满级仍扣 1 张直升券。见「细节 5」。 |
 | 21 | /charBuild/upgradeEquipment | uniequip_table.ItemCost 逐档 | `dtnext-rules/src/equip.rs:365-413` | OK | 校验 `locked==0`、`target>old && target<=max_level`、目标档 `condition_ok`，累计 `old+1..target` 各档材料后升级。 |
