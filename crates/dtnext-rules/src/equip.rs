@@ -386,7 +386,7 @@ pub fn unlock_equipment(
     }
     let costs = def.costs.get(&1).cloned().unwrap_or_default();
     if !costs_affordable(state, &costs) {
-        return Err(RuleError::bad_request("解锁模组所需材料不足"));
+        return Ok(EquipOutcome::empty(char_inst_id));
     }
     entry.insert("hide".to_string(), json!(0));
     entry.insert("locked".to_string(), json!(0));
@@ -394,6 +394,9 @@ pub fn unlock_equipment(
     let target = Target { node, ..target };
     write_target(state, char_inst_id, &target)?;
     pay_costs(state, &costs)?;
+    for mission_id in &def.missions {
+        state.remove_value_with_delta(&["equipment", "missions", mission_id.as_str()])?;
+    }
     Ok(EquipOutcome::done(char_inst_id))
 }
 
