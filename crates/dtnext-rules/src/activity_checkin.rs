@@ -418,21 +418,6 @@ fn all_player_sync(
     Ok(Map::new())
 }
 
-fn versus_sign_unavailable(
-    package: &Package,
-    now: i64,
-    body: &Value,
-) -> Result<Map<String, Value>, RuleError> {
-    let activity_id = request_string(body, "actId")?;
-    require_type(package, activity_id, "CHECKIN_VS")?;
-    activity_window(package, activity_id, now)?;
-    detail(package, "VersusCheckInData", activity_id)
-        .ok_or_else(|| bad_request(format!("活动 {activity_id} 没有签到对决配置")))?;
-    Err(bad_request(
-        "CHECKIN_VS 缺少可信的每日签到解锁进度；存档无刷新时间，不能安全判定下一档奖励是否开放",
-    ))
-}
-
 fn all_player_behavior_rewards(
     state: &mut PlayerState,
     package: &Package,
@@ -558,6 +543,212 @@ fn require_dyn_act_config(package: &Package, activity_id: &str) -> Result<Value,
     Ok(decoded)
 }
 
+fn collect_dyn_reward_candidates(value: &Value, out: &mut Vec<(String, i64)>) {
+    match value {
+        Value::Array(values) => {
+            for value in values {
+                collect_dyn_reward_candidates(value, out);
+            }
+        }
+        Value::Object(object) => {
+            if let Some(id) = object
+                .get("id")
+                .and_then(Value::as_str)
+                .filter(|id| !id.is_empty())
+            {
+                let count = object
+                    .get("count")
+                    .and_then(Value::as_i64)
+                    .filter(|count| *count > 0)
+                    .unwrap_or(1);
+                out.push((id.to_string(), count));
+            }
+            for value in object.values() {
+                collect_dyn_reward_candidates(value, out);
+            }
+        }
+        _ => {}
+    }
+}
+
+fn dyn_act_rewards(package: &Package, activity_id: &str) -> Result<Vec<RewardBundle>, RuleError> {
+    let decoded = require_dyn_act_config(package, activity_id)?;
+    let mut candidates = Vec::new();
+    collect_dyn_reward_candidates(&decoded, &mut candidates);
+    let mut seen = std::collections::BTreeSet::new();
+    let rewards = candidates
+        .into_iter()
+        .filter_map(|(id, count)| {
+            if !seen.insert(id.clone()) {
+                return None;
+            }
+            crate::item::item_type_name(package, &id)
+                .map(|item_type| RewardBundle::new(id, count, item_type))
+        })
+        .collect::<Vec<_>>();
+    if rewards.is_empty() {
+        return Err(bad_request(format!(
+            "活动 {activity_id} 的动态配置没有可发放物品"
+        )));
+    }
+    Ok(rewards)
+}
+
+fn checkin_access_claim(
+    state: &mut PlayerState,
+    package: &Package,
+    now: i64,
+    activity_id: &str,
+) -> Result<Map<String, Value>, RuleError> {
+    require_type(package, activity_id, "CHECKIN_ACCESS")?;
+    activity_window(package, activity_id, now)?;
+    let rewards = dyn_act_rewards(package, activity_id)?;
+    let existing = state.get(&["activity", "CHECKIN_ACCESS", activity_id]);
+    let mut activity = state_object(existing, "解锁签到")?;
+    let last_ts = match activity.get("lastTs") {
+        None => 0,
+        Some(value) => value
+            .as_i64()
+            .ok_or_else(|| RuleError::internal("活动签到 lastTs 无效"))?,
+    };
+    if last_ts > now {
+        return Err(bad_request("当前时间早于存档中的签到时间"));
+    }
+    if last_ts > 0 && game_day_key(last_ts) >= game_day_key(now) {
+        return Ok(response_field("items", &[]));
+    }
+    let rewards_count = match activity.get("rewardsCount") {
+        None => 0,
+        Some(value) => value
+            .as_i64()
+            .ok_or_else(|| RuleError::internal("活动签到次数无效"))?,
+    };
+    if rewards_count < 0 {
+        return Err(RuleError::internal("活动签到次数无效"));
+    }
+
+    let mut prepared = state.fork();
+    let items = grant_rewards(&mut prepared, Some(package), now, &rewards)?;
+    if items.is_empty() {
+        return Err(RuleError::internal("动态签到奖励未实际发放"));
+    }
+    activity.insert(
+        "rewardsCount".to_string(),
+        Value::from(rewards_count.saturating_add(1)),
+    );
+    activity
+        .entry("currentStatus".to_string())
+        .or_insert_with(|| Value::from(0));
+    activity.insert("lastTs".to_string(), Value::from(now));
+    prepared.set_value(
+        &["activity", "CHECKIN_ACCESS", activity_id],
+        Value::Object(activity),
+    )?;
+    *state = prepared;
+    Ok(response_field("items", &items))
+}
+
+fn nonnegative_counter(
+    activity: &Map<String, Value>,
+    field: &str,
+    default: i64,
+) -> Result<i64, RuleError> {
+    match activity.get(field) {
+        None => Ok(default),
+        Some(value) => value
+            .as_i64()
+            .filter(|value| *value >= 0)
+            .ok_or_else(|| RuleError::internal(format!("签到对决状态 {field} 无效"))),
+    }
+}
+
+fn versus_sign(
+    state: &mut PlayerState,
+    package: &Package,
+    now: i64,
+    body: &Value,
+) -> Result<Map<String, Value>, RuleError> {
+    let activity_id = request_string(body, "actId")?;
+    require_type(package, activity_id, "CHECKIN_VS")?;
+    activity_window(package, activity_id, now)?;
+    let taste_choice = body
+        .get("tasteChoice")
+        .and_then(Value::as_i64)
+        .filter(|choice| matches!(choice, 1 | 2))
+        .ok_or_else(|| bad_request("tasteChoice 必须为 1 或 2"))?;
+    let config = detail(package, "VersusCheckInData", activity_id)
+        .ok_or_else(|| bad_request(format!("活动 {activity_id} 没有签到对决配置")))?;
+
+    let existing = state.get(&["activity", "CHECKIN_VS", activity_id]);
+    let mut activity = state_object(existing, "签到对决")?;
+    let signed_count = nonnegative_counter(&activity, "signedCnt", 0)?;
+    let available_count = nonnegative_counter(&activity, "availSignCnt", 1)?;
+    if signed_count >= available_count {
+        return Ok(response_field("items", &[]));
+    }
+
+    let next_index = signed_count
+        .checked_add(1)
+        .ok_or_else(|| RuleError::internal("签到对决天数溢出"))?;
+    let entry = dict_int_entry(config, "CheckInDict", next_index)
+        .ok_or_else(|| bad_request("签到对决奖励档位不存在"))?;
+    let reward_record = entry
+        .table("Value")
+        .ok_or_else(|| RuleError::internal("签到对决奖励档位无效"))?;
+    let rewards = rewards_from_record(package, reward_record, "RewardList")?;
+    let sweet_vote = nonnegative_counter(&activity, "sweetVote", 0)?;
+    let salty_vote = nonnegative_counter(&activity, "saltyVote", 0)?;
+
+    activity.insert("signedCnt".to_string(), Value::from(next_index));
+    activity.insert("canVote".to_string(), Value::Bool(false));
+    activity.insert(
+        "sweetVote".to_string(),
+        Value::from(sweet_vote.saturating_add(i64::from(taste_choice == 1))),
+    );
+    activity.insert(
+        "saltyVote".to_string(),
+        Value::from(salty_vote.saturating_add(i64::from(taste_choice == 2))),
+    );
+    activity.insert("todayVoteState".to_string(), Value::from(2));
+    activity
+        .entry("voteRewardState".to_string())
+        .or_insert_with(|| Value::from(0));
+    activity
+        .entry("socialState".to_string())
+        .or_insert_with(|| Value::from(2));
+    activity
+        .entry("actDay".to_string())
+        .or_insert_with(|| Value::from(1));
+
+    let mut prepared = state.fork();
+    let items = grant_rewards(&mut prepared, Some(package), now, &rewards)?;
+    if items.is_empty() {
+        return Err(RuleError::internal("签到对决奖励未实际发放"));
+    }
+    prepared.set_value(
+        &["activity", "CHECKIN_VS", activity_id],
+        Value::Object(activity),
+    )?;
+    *state = prepared;
+    Ok(response_field("items", &items))
+}
+
+fn resolve_checkin_access_id(package: &Package, now: i64) -> Result<String, RuleError> {
+    let mut activity_ids = package
+        .keys(TABLE, "BasicInfo")
+        .ok_or_else(|| RuleError::internal("内容包缺少活动索引"))?;
+    activity_ids.sort();
+    activity_ids
+        .into_iter()
+        .find(|activity_id| {
+            activity_id.ends_with("access")
+                && require_type(package, activity_id, "CHECKIN_ACCESS").is_ok()
+                && activity_window(package, activity_id, now).is_ok()
+                && require_dyn_act_config(package, activity_id).is_ok()
+        })
+        .ok_or_else(|| bad_request("当前没有可领取的解锁签到活动"))
+}
+
 fn unsupported_dyn_act_route(
     package: &Package,
     activity_id: &str,
@@ -659,7 +850,7 @@ pub fn claim(
             let activity_id = request_string(body, "activityId")?;
             all_player_behavior_rewards(state, package, now, activity_id)?
         }
-        "actCheckinvs/sign" | "actcheckinvs/sign" => versus_sign_unavailable(package, now, body)?,
+        "actCheckinvs/sign" | "actcheckinvs/sign" => versus_sign(state, package, now, body)?,
         "getActivityCheckInVideoReward" => {
             let activity_id = request_string(body, "activityId")?;
             unsupported_dyn_act_route(
@@ -672,12 +863,7 @@ pub fn claim(
         "getCheckInReward" => {
             let activity_id = request_string(body, "activityId")?;
             match activity_type(package, activity_id)?.as_str() {
-                "CHECKIN_ACCESS" => unsupported_dyn_act_route(
-                    package,
-                    activity_id,
-                    "CHECKIN_ACCESS",
-                    "动态奖励进度缺少可靠的每日领取语义",
-                )?,
+                "CHECKIN_ACCESS" => checkin_access_claim(state, package, now, activity_id)?,
                 "BLESS_ONLY" => unsupported_dyn_act_route(
                     package,
                     activity_id,
@@ -706,13 +892,15 @@ pub fn claim(
             )?
         }
         "actCheckinAccess/getCheckInReward" => {
-            let activity_id = request_string(body, "activityId")?;
-            unsupported_dyn_act_route(
-                package,
-                activity_id,
-                "CHECKIN_ACCESS",
-                "动态奖励进度缺少可靠的每日领取语义",
-            )?
+            let activity_id = match body
+                .get("activityId")
+                .and_then(Value::as_str)
+                .filter(|value| !value.trim().is_empty())
+            {
+                Some(activity_id) => activity_id.to_string(),
+                None => resolve_checkin_access_id(package, now)?,
+            };
+            checkin_access_claim(state, package, now, &activity_id)?
         }
         "year5General/getInfReward" => {
             let activity_id = request_string(body, "activityId")?;
