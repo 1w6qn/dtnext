@@ -10,8 +10,8 @@
 //!   chainLogin {isAvailable, nowIndex, history[7]}、checkIn {isAvailable, history[14]}，
 //!   history[i] == 1 表示「该档已达成、未领取」，领取后置 0。
 //!
-//! 参考实现靠事件总线的 refresh:daily 在登录时推进；本实现改为**请求时惰性刷新**，并在
-//! openServer 分区里新增 openServerRefreshDay（day key，客户端忽略未知字段）作为刷新标记：
+//! 参考实现靠事件总线的 refresh:daily 在登录时推进；本实现把惰性刷新放在 syncData 的
+//! 会话刷新流程中，领奖入口只做同一规则的幂等校验。刷新日锚存于隐藏分区 dnExt：
 //! - 活动生效且首次访问：初始化结构，连签推进一天（history 追加 1）、累计签到追加一天；
 //! - 跨天（day key 变大）：连签若间隔 >1 天则重新计算（nowIndex=-1、history=[]）再推进一天；
 //!   累计签到只追加一天（与参考实现每个登录日一次刷新一致）；
@@ -180,7 +180,7 @@ fn ensure_daily(
     map: &mut Map<String, Value>,
     package: &Package,
     now: i64,
-) -> bool {
+) -> Result<bool, RuleError> {
     let schedule_id = active_schedule_id(package, now);
     let active = schedule_id.is_some();
 
@@ -220,7 +220,7 @@ fn ensure_daily(
     }
 
     if !active {
-        return false;
+        return Ok(false);
     }
 
     let day = day_key(now);
@@ -228,18 +228,33 @@ fn ensure_daily(
     let stored = ext_get(state, &["openServer", "refreshDay"]).and_then(|value| value.as_i64());
     match stored {
         None => {
-            let _ = ext_set(state, &["openServer", "refreshDay"], Value::from(day));
+            ext_set(state, &["openServer", "refreshDay"], Value::from(day))?;
             advance_chain_login(object_mut(map, "chainLogin"), 0);
             advance_checkin(object_mut(map, "checkIn"));
         }
         Some(previous) if day > previous => {
-            let _ = ext_set(state, &["openServer", "refreshDay"], Value::from(day));
+            ext_set(state, &["openServer", "refreshDay"], Value::from(day))?;
             advance_chain_login(object_mut(map, "chainLogin"), day - previous);
             advance_checkin(object_mut(map, "checkIn"));
         }
         Some(_) => {}
     }
-    true
+    Ok(true)
+}
+
+/// 登录同步时惰性推进开服连签与累计签到。04:00 游戏日锚保证同日幂等。
+pub fn refresh_daily(
+    state: &mut PlayerState,
+    package: &Package,
+    now: i64,
+) -> Result<bool, RuleError> {
+    let mut prepared = state.fork();
+    let mut map = read_partition(&mut prepared);
+    let active = ensure_daily(&mut prepared, &mut map, package, now)?;
+    write_partition(&mut prepared, &map)?;
+    let changed = prepared.version() != state.version();
+    *state = prepared;
+    Ok(active && changed)
 }
 
 fn history_slot(map: &Map<String, Value>, key: &str, index: usize) -> Option<i64> {
@@ -268,9 +283,10 @@ fn prepare(
     now: i64,
     container: &str,
     index: usize,
-) -> (Map<String, Value>, bool, Option<GrantedItem>) {
-    let mut map = read_partition(state);
-    let active = ensure_daily(state, &mut map, package, now);
+) -> Result<(Map<String, Value>, bool, Option<GrantedItem>), RuleError> {
+    let mut prepared = state.fork();
+    let mut map = read_partition(&mut prepared);
+    let active = ensure_daily(&mut prepared, &mut map, package, now)?;
     let reward = if active {
         active_schedule_id(package, now)
             .and_then(|id| data_record(package, &id))
@@ -278,7 +294,9 @@ fn prepare(
     } else {
         None
     };
-    (map, active, reward)
+    write_partition(&mut prepared, &map)?;
+    *state = prepared;
+    Ok((map, active, reward))
 }
 
 /// 领取连签第 index 天奖励；不可领取返回 None（活动未生效 / 未达成 / 已领取 / 未知档位）。
@@ -292,7 +310,7 @@ pub fn chain_login_reward(
         return Ok(None);
     }
     let (mut map, _active, reward) =
-        prepare(state, package, now, CHAIN_LOGIN_CONTAINER, index as usize);
+        prepare(state, package, now, CHAIN_LOGIN_CONTAINER, index as usize)?;
     let Some(reward) = reward else {
         write_partition(state, &map)?;
         return Ok(None);
@@ -319,7 +337,7 @@ pub fn chain_login_final_rewards(
         now,
         CHAIN_LOGIN_CONTAINER,
         CHAIN_FINAL_INDEX,
-    );
+    )?;
     let Some(reward) = reward else {
         write_partition(state, &map)?;
         return Ok(Vec::new());
@@ -345,7 +363,7 @@ pub fn open_server_checkin_reward(
         return Ok(None);
     }
     let (mut map, _active, reward) =
-        prepare(state, package, now, CHECKIN_CONTAINER, index as usize);
+        prepare(state, package, now, CHECKIN_CONTAINER, index as usize)?;
     let Some(reward) = reward else {
         write_partition(state, &map)?;
         return Ok(None);

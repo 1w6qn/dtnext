@@ -51,6 +51,7 @@ pub fn refresh_sync(
     pkg: &Package,
     now: i64,
 ) -> Result<SyncRefresh, RuleError> {
+    crate::open_server::refresh_daily(state, pkg, now)?;
     // 存档可能跨过活动窗口；大厅对 APRIL_FOOL 直接使用玩家 isOpen，
     // 不能把旧种子的 true 原样下发。轻量窗口投影须先于 60s 回算门控。
     crate::april_fool::refresh(state, pkg, now)?;

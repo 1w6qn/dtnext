@@ -1300,6 +1300,14 @@ pub enum ShardRequest {
         index: i64,
         reply: oneshot::Sender<ShardResult>,
     },
+    /// 活动登录与签到领取；响应字段按契约路由路径决定。
+    ActivityCheckin {
+        uid: String,
+        now: i64,
+        path: String,
+        body: serde_json::Value,
+        reply: oneshot::Sender<ShardResult>,
+    },
     /// 模块 #15：/invite/switchInviteAccept（WAL op=125）。
     InviteSwitchAccept {
         uid: String,
@@ -2091,6 +2099,7 @@ impl ShardRequest {
             | Self::ActivityChainLogInReward { uid, now, .. }
             | Self::ActivityChainLogInFinalRewards { uid, now, .. }
             | Self::ActivityOpenServerCheckInReward { uid, now, .. }
+            | Self::ActivityCheckin { uid, now, .. }
             | Self::InviteSwitchAccept { uid, now, .. }
             | Self::InviteProcess { uid, now, .. }
             | Self::TemplateTrapSetSquad { uid, now, .. }

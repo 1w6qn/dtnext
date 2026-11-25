@@ -59,11 +59,11 @@ use tokio::sync::oneshot;
 static TRAINING_BATTLE_SEQ: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(1);
 
 use persist::{
-    OP_ACCELERATE_ORDER, OP_ACCELERATE_SOLUTION, OP_ADDON_STORY_UNLOCK, OP_AUTO_CONFIRM_MISSIONS,
+    OP_ACCELERATE_ORDER, OP_ACCELERATE_SOLUTION, OP_ACTIVITY_CHECKIN, OP_ADDON_STORY_UNLOCK, OP_AUTO_CONFIRM_MISSIONS,
     OP_BATCH_SET_CHAR_VOICE_LAN, OP_BIND_NICK_NAME, OP_BOOST_POTENTIAL, OP_BUY_AP,
     OP_CAMPAIGN_BATTLE_SWEEP, OP_CAMPAIGN_BREAK_REWARD, OP_CAMPAIGN_EX_MISSION_REWARD,
     OP_CAMPAIGN_V2_BATTLE_FINISH, OP_CAMPAIGN_V2_BATTLE_START, OP_CG_COLLECTION,
-    OP_CHAIN_LOGIN_FINAL_REWARDS, OP_CHAIN_LOGIN_REWARD, OP_CHANGE_AVATAR, OP_CHANGE_CHAR_SKIN,
+    OP_CHANGE_AVATAR, OP_CHANGE_CHAR_SKIN,
     OP_CHANGE_CHAR_TEMPLATE, OP_CHANGE_DIY_SOLUTION, OP_CHANGE_MARK_STAR, OP_CHANGE_PRESET_NAME,
     OP_CHANGE_RESUME, OP_CHANGE_SALE_SOLUTION, OP_CHANGE_SECRETARY, OP_CHANGE_SKIN_SP_STATE,
     OP_CHANGE_SQUAD_NAME, OP_CHANGE_STRATEGY, OP_CHAR_BUILD_ADDON_FINISH,
@@ -87,7 +87,7 @@ use persist::{
     OP_GET_COW_LEVEL_REWARD, OP_GET_MAINLINE_CACHE, OP_GET_MAINLINE_RECORD_REWARDS,
     OP_GRANT_MAIL_ITEMS, OP_INVITE_PROCESS, OP_INVITE_SWITCH_ACCEPT, OP_LONG_TERM_CHECK_IN_REWARD,
     OP_MAINLINE_CLUE, OP_MEDAL_BATTLE_ACHIEVE, OP_MEDAL_REWARD, OP_MEDAL_SET_CUSTOM,
-    OP_NPC_AUDIO_CHANGE_LAN, OP_OPEN_SERVER_CHECKIN_REWARD, OP_PERFORMANCE_STORY_START,
+    OP_NPC_AUDIO_CHANGE_LAN, OP_PERFORMANCE_STORY_START,
     OP_PIN_SPECIAL_OPERATOR, OP_QUEST_BATTLE_FINISH, OP_QUEST_BATTLE_START, OP_QUEST_SAVE_REPLAY,
     OP_RECAL_RUNE_BATTLE_FINISH, OP_RECAL_RUNE_BATTLE_START, OP_RECAL_RUNE_SEASON_REWARD,
     OP_RECEIVE_SOCIAL_POINT, OP_RECRUIT_BOOST, OP_RECRUIT_BUY_SLOT, OP_RECRUIT_CANCEL,
@@ -2148,6 +2148,18 @@ impl ShardWorker {
         })
     }
 
+    fn activity_checkin(
+        &mut self,
+        uid: &str,
+        now: i64,
+        path: &str,
+        body: &serde_json::Value,
+    ) -> ShardResult {
+        self.commit_user_request(uid, now, OP_ACTIVITY_CHECKIN, |player, package| {
+            player.activity_checkin_response(now, path, body, package)
+        })
+    }
+
     fn cg_get_collection(&mut self, uid: &str) -> ShardResult {
         let list = {
             let player = self.player_mut(uid).map_err(anyhow_to_shard)?;
@@ -2661,109 +2673,25 @@ impl ShardWorker {
         })
     }
 
-    /// 模块 #13：/retro/unlockRetroBlock（WAL op=117）。
-    /// 模块 #15：/activity/getChainLogInReward（先写 WAL，再领连签当日奖励；WAL op=122）。
+    /// 开服连签奖励以已验证分区写入当前 WAL 镜像。
     fn chain_login_reward(&mut self, uid: &str, now: i64, index: i64) -> ShardResult {
-        let package = self
-            .resources
-            .package
-            .clone()
-            .ok_or_else(|| ShardError::internal("内容包未加载，无法处理开服签到请求"))?;
-        let reward = {
-            let player = self.player_mut(uid).map_err(anyhow_to_shard)?;
-            dtnext_rules::chain_login_reward(&mut player.player, &package, now, index)
-                .map_err(ShardError::from)?
-        };
-        let payload =
-            serde_json::to_vec(&serde_json::json!({ "index": index })).unwrap_or_default();
-        self.log_record(now, uid, OP_CHAIN_LOGIN_REWARD, &payload);
-        tracing::info!(index, claimed = reward.is_some(), "getChainLogInReward");
-        let reward_json = Self::single_item_json(reward.as_ref())?;
-        let player = self
-            .players
-            .get_mut(uid)
-            .expect("player entry was just ensured");
-        let part = player.take_delta_part();
-        Ok(ShardReply {
-            bytes: Bytes::from(response::activity_get_chain_log_in_reward_body(
-                &reward_json,
-                part.as_bytes(),
-            )),
-            gzip: false,
+        self.commit_user_request(uid, now, OP_ACTIVITY_CHECKIN, |player, package| {
+            player.chain_login_reward_response(now, index, package)
         })
     }
 
-    /// 模块 #15：/activity/getChainLogInFinalRewards（先写 WAL，再领连签终奖；WAL op=123）。
+    /// 开服连签终奖以已验证分区写入当前 WAL 镜像。
     fn chain_login_final_rewards(&mut self, uid: &str, now: i64) -> ShardResult {
-        let package = self
-            .resources
-            .package
-            .clone()
-            .ok_or_else(|| ShardError::internal("内容包未加载，无法处理开服签到请求"))?;
-        let rewards = {
-            let player = self.player_mut(uid).map_err(anyhow_to_shard)?;
-            dtnext_rules::chain_login_final_rewards(&mut player.player, &package, now)
-                .map_err(ShardError::from)?
-        };
-        self.log_record(now, uid, OP_CHAIN_LOGIN_FINAL_REWARDS, b"{}");
-        tracing::info!(items = rewards.len(), "getChainLogInFinalRewards");
-        let rewards_json = Self::granted_items_json(&rewards)?;
-        let player = self
-            .players
-            .get_mut(uid)
-            .expect("player entry was just ensured");
-        let part = player.take_delta_part();
-        Ok(ShardReply {
-            bytes: Bytes::from(response::activity_get_chain_log_in_final_rewards_body(
-                &rewards_json,
-                part.as_bytes(),
-            )),
-            gzip: false,
+        self.commit_user_request(uid, now, OP_ACTIVITY_CHECKIN, |player, package| {
+            player.chain_login_final_rewards_response(now, package)
         })
     }
 
-    /// 模块 #15：/activity/getOpenServerCheckInReward（先写 WAL，再领累计签到；WAL op=124）。
+    /// 开服累计签到奖励以已验证分区写入当前 WAL 镜像。
     fn open_server_checkin_reward(&mut self, uid: &str, now: i64, index: i64) -> ShardResult {
-        let package = self
-            .resources
-            .package
-            .clone()
-            .ok_or_else(|| ShardError::internal("内容包未加载，无法处理开服签到请求"))?;
-        let reward = {
-            let player = self.player_mut(uid).map_err(anyhow_to_shard)?;
-            dtnext_rules::open_server_checkin_reward(&mut player.player, &package, now, index)
-                .map_err(ShardError::from)?
-        };
-        let payload =
-            serde_json::to_vec(&serde_json::json!({ "index": index })).unwrap_or_default();
-        self.log_record(now, uid, OP_OPEN_SERVER_CHECKIN_REWARD, &payload);
-        tracing::info!(
-            index,
-            claimed = reward.is_some(),
-            "getOpenServerCheckInReward"
-        );
-        let reward_json = Self::single_item_json(reward.as_ref())?;
-        let player = self
-            .players
-            .get_mut(uid)
-            .expect("player entry was just ensured");
-        let part = player.take_delta_part();
-        Ok(ShardReply {
-            bytes: Bytes::from(response::activity_get_open_server_check_in_reward_body(
-                &reward_json,
-                part.as_bytes(),
-            )),
-            gzip: false,
+        self.commit_user_request(uid, now, OP_ACTIVITY_CHECKIN, |player, package| {
+            player.open_server_checkin_reward_response(now, index, package)
         })
-    }
-
-    /// 单个奖励序列化（None → JSON null）。
-    fn single_item_json(item: Option<&dtnext_rules::GrantedItem>) -> Result<Vec<u8>, ShardError> {
-        match item {
-            Some(item) => serde_json::to_vec(&item.to_json())
-                .map_err(|err| ShardError::internal(err.to_string())),
-            None => Ok(b"null".to_vec()),
-        }
     }
 
     /// 模块 #15：/invite/switchInviteAccept（WAL op=125）。

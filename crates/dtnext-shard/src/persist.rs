@@ -1080,12 +1080,6 @@ pub const OP_CAMPAIGN_EX_MISSION_REWARD: u16 = 120;
 
 /// 模块 #14：/campaignV2/battleSweep（{stageId,itemId,instId}）。
 pub const OP_CAMPAIGN_BATTLE_SWEEP: u16 = 121;
-/// 开服签到：领取连签当日奖励（payload {index}）。
-pub const OP_CHAIN_LOGIN_REWARD: u16 = 122;
-/// 开服签到：领取连签终奖（payload {}）。
-pub const OP_CHAIN_LOGIN_FINAL_REWARDS: u16 = 123;
-/// 开服签到：领取累计签到第 index 档（payload {index}）。
-pub const OP_OPEN_SERVER_CHECKIN_REWARD: u16 = 124;
 /// 邀请：开关接受邀请（payload {inviteType, inviteId, operate}）。
 pub const OP_INVITE_SWITCH_ACCEPT: u16 = 125;
 /// 邀请：处理（删除）一条邀请（payload {inviteType, inviteId, fromUid, fromIdx}）。
@@ -1506,3 +1500,5 @@ pub const OP_RLV2_PURCHASE_LEVELS: u16 = 301;
 pub const OP_RLV2_REFRESH_MONTH_MISSION: u16 = 302;
 /// 官服存档导入后的完整玩家镜像，包含经校验的目标 UID。
 pub const OP_SAVE_IMPORT: u16 = 304;
+/// 活动登录与签到；已提交分区由 OP_USER_COMMIT_V2 冻结并恢复。
+pub const OP_ACTIVITY_CHECKIN: u16 = 305;

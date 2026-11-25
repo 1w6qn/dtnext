@@ -40,6 +40,8 @@ pub enum Handler {
     SyncPushMessage,
     /// `sync-status`
     SyncStatus,
+    /// `activity-checkin`
+    ActivityCheckin,
     /// `activity-arcade-battle-finish`
     ActivityArcadeBattleFinish,
     /// `activity-arcade-battle-start`
@@ -840,26 +842,43 @@ pub struct Endpoint {
     pub client_types: bool,
 }
 
-pub const ENDPOINT_COUNT: usize = 392;
+pub const ENDPOINT_COUNT: usize = 409;
 
 pub static ENDPOINTS: &[Endpoint] = &[
     Endpoint { service: "/account/login", path: "/account/login", method: Method::Post, request: Some("LoginRequest"), response: "LoginResponse", envelope: EnvelopeKind::Plain, priority: 0, status: 200, implemented: true, source: "client-observed", handler: Some(Handler::Login), auth: false, client_surface: true, client_types: true },
     Endpoint { service: "/account/syncData", path: "/account/syncData", method: Method::Post, request: Some("SyncDataRequest"), response: "SyncDataResponse", envelope: EnvelopeKind::Init, priority: 0, status: 200, implemented: true, source: "client-observed", handler: Some(Handler::SyncData), auth: true, client_surface: true, client_types: true },
     Endpoint { service: "/account/syncPushMessage", path: "/account/syncPushMessage", method: Method::Post, request: Some("SyncPushMessageRequest"), response: "PlayerDeltaResponse", envelope: EnvelopeKind::Delta, priority: 0, status: 200, implemented: true, source: "client-observed", handler: Some(Handler::SyncPushMessage), auth: true, client_surface: true, client_types: false },
     Endpoint { service: "/account/syncStatus", path: "/account/syncStatus", method: Method::Post, request: Some("PlayerSyncStatusRequest"), response: "PlayerSyncStatusResponse", envelope: EnvelopeKind::Delta, priority: 0, status: 200, implemented: true, source: "client-observed", handler: Some(Handler::SyncStatus), auth: true, client_surface: true, client_types: true },
+    Endpoint { service: "/actcheckinvs/sign", path: "/actcheckinvs/sign", method: Method::Post, request: Some("ActivityCheckInVsRootSignRequest"), response: "ActivityCheckInResponse", envelope: EnvelopeKind::Delta, priority: 1, status: 200, implemented: true, source: "client-observed", handler: Some(Handler::ActivityCheckin), auth: true, client_surface: false, client_types: false },
+    Endpoint { service: "/activity/actBlessOnly/changeFestivalChar", path: "/activity/actBlessOnly/changeFestivalChar", method: Method::Post, request: Some("ActivityBlessingFestivalCharRequest"), response: "ActivityCheckInResponse", envelope: EnvelopeKind::Delta, priority: 1, status: 200, implemented: true, source: "client-observed", handler: Some(Handler::ActivityCheckin), auth: true, client_surface: false, client_types: false },
+    Endpoint { service: "/activity/actBlessOnly/getCheckInReward", path: "/activity/actBlessOnly/getCheckInReward", method: Method::Post, request: Some("ActivityBlessingCheckInRequest"), response: "ActivityCheckInResponse", envelope: EnvelopeKind::Delta, priority: 1, status: 200, implemented: true, source: "client-observed", handler: Some(Handler::ActivityCheckin), auth: true, client_surface: false, client_types: false },
+    Endpoint { service: "/activity/actCheckinAccess/getCheckInReward", path: "/activity/actCheckinAccess/getCheckInReward", method: Method::Post, request: Some("ActivityAccessCheckInRequest"), response: "ActivityCheckInResponse", envelope: EnvelopeKind::Delta, priority: 1, status: 200, implemented: true, source: "client-observed", handler: Some(Handler::ActivityCheckin), auth: true, client_surface: false, client_types: false },
+    Endpoint { service: "/activity/actCheckinvs/sign", path: "/activity/actCheckinvs/sign", method: Method::Post, request: Some("ActivityCheckInVsSignRequest"), response: "ActivityCheckInResponse", envelope: EnvelopeKind::Delta, priority: 1, status: 200, implemented: true, source: "client-observed", handler: Some(Handler::ActivityCheckin), auth: true, client_surface: false, client_types: false },
     Endpoint { service: "/activity/arcade/battleFinish", path: "/activity/arcade/battleFinish", method: Method::Post, request: Some("ActivityMiniBattleFinishRequest"), response: "ActivityMiniBattleFinishResponse", envelope: EnvelopeKind::Delta, priority: 1, status: 200, implemented: true, source: "client-decompiled", handler: Some(Handler::ActivityArcadeBattleFinish), auth: true, client_surface: true, client_types: false },
     Endpoint { service: "/activity/arcade/battleStart", path: "/activity/arcade/battleStart", method: Method::Post, request: Some("ActivityMiniBattleStartRequest"), response: "ActivityMiniBattleStartResponse", envelope: EnvelopeKind::Delta, priority: 1, status: 200, implemented: true, source: "client-decompiled", handler: Some(Handler::ActivityArcadeBattleStart), auth: true, client_surface: true, client_types: false },
+    Endpoint { service: "/activity/changeFestivalChar", path: "/activity/changeFestivalChar", method: Method::Post, request: Some("ActivityFestivalCharRequest"), response: "ActivityCheckInResponse", envelope: EnvelopeKind::Delta, priority: 1, status: 200, implemented: true, source: "client-observed", handler: Some(Handler::ActivityCheckin), auth: true, client_surface: false, client_types: false },
+    Endpoint { service: "/activity/checkinAllPlayer/getActivityCheckInReward", path: "/activity/checkinAllPlayer/getActivityCheckInReward", method: Method::Post, request: Some("ActivityAllPlayerCheckInRequest"), response: "ActivityCheckInResponse", envelope: EnvelopeKind::Delta, priority: 1, status: 200, implemented: true, source: "client-observed", handler: Some(Handler::ActivityCheckin), auth: true, client_surface: false, client_types: false },
+    Endpoint { service: "/activity/checkinAllPlayer/getAllBehaviorReward", path: "/activity/checkinAllPlayer/getAllBehaviorReward", method: Method::Post, request: Some("ActivityAllPlayerBehaviorRewardRequest"), response: "ActivityCheckInResponse", envelope: EnvelopeKind::Delta, priority: 1, status: 200, implemented: true, source: "client-observed", handler: Some(Handler::ActivityCheckin), auth: true, client_surface: false, client_types: false },
+    Endpoint { service: "/activity/checkinAllPlayer/syncBehaviorData", path: "/activity/checkinAllPlayer/syncBehaviorData", method: Method::Post, request: Some("ActivityAllPlayerBehaviorSyncRequest"), response: "ActivityCheckInResponse", envelope: EnvelopeKind::Delta, priority: 1, status: 200, implemented: true, source: "client-observed", handler: Some(Handler::ActivityCheckin), auth: true, client_surface: false, client_types: false },
     Endpoint { service: "/activity/football/battleFinish", path: "/activity/football/battleFinish", method: Method::Post, request: Some("FootballBattleFinishRequest"), response: "FootballBattleFinishResponse", envelope: EnvelopeKind::Delta, priority: 1, status: 200, implemented: true, source: "client-decompiled", handler: Some(Handler::ActivityFootballBattleFinish), auth: true, client_surface: true, client_types: false },
     Endpoint { service: "/activity/football/battleStart", path: "/activity/football/battleStart", method: Method::Post, request: Some("FootballBattleStartRequest"), response: "FootballBattleStartResponse", envelope: EnvelopeKind::Delta, priority: 1, status: 200, implemented: true, source: "client-decompiled", handler: Some(Handler::ActivityFootballBattleStart), auth: true, client_surface: true, client_types: false },
+    Endpoint { service: "/activity/getActivityCheckInReward", path: "/activity/getActivityCheckInReward", method: Method::Post, request: Some("ActivityCheckInRequest"), response: "ActivityCheckInResponse", envelope: EnvelopeKind::Delta, priority: 1, status: 200, implemented: true, source: "client-observed", handler: Some(Handler::ActivityCheckin), auth: true, client_surface: false, client_types: false },
+    Endpoint { service: "/activity/getActivityCheckInVideoReward", path: "/activity/getActivityCheckInVideoReward", method: Method::Post, request: Some("ActivityCheckInVideoRewardRequest"), response: "ActivityCheckInResponse", envelope: EnvelopeKind::Delta, priority: 1, status: 200, implemented: true, source: "client-observed", handler: Some(Handler::ActivityCheckin), auth: true, client_surface: false, client_types: false },
     Endpoint { service: "/activity/getChainLogInFinalRewards", path: "/activity/getChainLogInFinalRewards", method: Method::Post, request: Some("GetChainLogInFinalRewardsRequest"), response: "GetChainLogInFinalRewardsResponse", envelope: EnvelopeKind::Delta, priority: 1, status: 200, implemented: true, source: "client-observed", handler: Some(Handler::ActivityGetChainLogInFinalRewards), auth: true, client_surface: true, client_types: false },
     Endpoint { service: "/activity/getChainLogInReward", path: "/activity/getChainLogInReward", method: Method::Post, request: Some("GetChainLogInRewardRequest"), response: "GetChainLogInRewardResponse", envelope: EnvelopeKind::Delta, priority: 1, status: 200, implemented: true, source: "client-observed", handler: Some(Handler::ActivityGetChainLogInReward), auth: true, client_surface: true, client_types: false },
+    Endpoint { service: "/activity/getCheckInReward", path: "/activity/getCheckInReward", method: Method::Post, request: Some("ActivityCheckInAccessRequest"), response: "ActivityCheckInResponse", envelope: EnvelopeKind::Delta, priority: 1, status: 200, implemented: true, source: "client-observed", handler: Some(Handler::ActivityCheckin), auth: true, client_surface: false, client_types: false },
     Endpoint { service: "/activity/getOpenServerCheckInReward", path: "/activity/getOpenServerCheckInReward", method: Method::Post, request: Some("GetOpenServerCheckInRewardRequest"), response: "GetOpenServerCheckInRewardResponse", envelope: EnvelopeKind::Delta, priority: 1, status: 200, implemented: true, source: "client-observed", handler: Some(Handler::ActivityGetOpenServerCheckInReward), auth: true, client_surface: true, client_types: false },
+    Endpoint { service: "/activity/getSwitchOnlyReward", path: "/activity/getSwitchOnlyReward", method: Method::Post, request: Some("ActivitySwitchCheckInRequest"), response: "ActivityCheckInResponse", envelope: EnvelopeKind::Delta, priority: 1, status: 200, implemented: true, source: "client-observed", handler: Some(Handler::ActivityCheckin), auth: true, client_surface: false, client_types: false },
+    Endpoint { service: "/activity/loginOnly/getReward", path: "/activity/loginOnly/getReward", method: Method::Post, request: Some("ActivityLoginOnlyRewardRequest"), response: "ActivityCheckInResponse", envelope: EnvelopeKind::Delta, priority: 1, status: 200, implemented: true, source: "client-observed", handler: Some(Handler::ActivityCheckin), auth: true, client_surface: false, client_types: false },
+    Endpoint { service: "/activity/loginOnlyUnique/getReward", path: "/activity/loginOnlyUnique/getReward", method: Method::Post, request: Some("ActivityLoginOnlyUniqueRewardRequest"), response: "ActivityCheckInResponse", envelope: EnvelopeKind::Delta, priority: 1, status: 200, implemented: true, source: "client-observed", handler: Some(Handler::ActivityCheckin), auth: true, client_surface: false, client_types: false },
+    Endpoint { service: "/activity/prayOnly/getReward", path: "/activity/prayOnly/getReward", method: Method::Post, request: Some("ActivityPrayOnlyRewardRequest"), response: "ActivityCheckInResponse", envelope: EnvelopeKind::Delta, priority: 1, status: 200, implemented: true, source: "client-observed", handler: Some(Handler::ActivityCheckin), auth: true, client_surface: false, client_types: false },
     Endpoint { service: "/activity/vecBreakV2/battleFinish", path: "/activity/vecBreakV2/battleFinish", method: Method::Post, request: Some("VecBreakV2OffenseFinishBattleRequest"), response: "VecBreakV2FinishBattleResponse", envelope: EnvelopeKind::Delta, priority: 1, status: 200, implemented: true, source: "client-decompiled", handler: Some(Handler::VecBreakV2BattleFinish), auth: true, client_surface: true, client_types: false },
     Endpoint { service: "/activity/vecBreakV2/battleStart", path: "/activity/vecBreakV2/battleStart", method: Method::Post, request: Some("VecBreakV2OffenseStartBattleRequest"), response: "VecBreakV2StartBattleResponse", envelope: EnvelopeKind::Delta, priority: 1, status: 200, implemented: true, source: "client-decompiled", handler: Some(Handler::VecBreakV2BattleStart), auth: true, client_surface: true, client_types: false },
     Endpoint { service: "/activity/vecBreakV2/changeBuffList", path: "/activity/vecBreakV2/changeBuffList", method: Method::Post, request: Some("VecBreakV2ChangeBuffRequest"), response: "VecBreakV2ChangeBuffResponse", envelope: EnvelopeKind::Delta, priority: 1, status: 200, implemented: true, source: "client-decompiled", handler: Some(Handler::VecBreakV2ChangeBuffList), auth: true, client_surface: true, client_types: false },
     Endpoint { service: "/activity/vecBreakV2/defendBattleFinish", path: "/activity/vecBreakV2/defendBattleFinish", method: Method::Post, request: Some("VecBreakV2DefendFinishBattleRequest"), response: "VecBreakV2DefendFinishBattleResponse", envelope: EnvelopeKind::Delta, priority: 1, status: 200, implemented: true, source: "client-decompiled", handler: Some(Handler::VecBreakV2DefendFinish), auth: true, client_surface: true, client_types: false },
     Endpoint { service: "/activity/vecBreakV2/defendBattleStart", path: "/activity/vecBreakV2/defendBattleStart", method: Method::Post, request: Some("VecBreakV2DefendStartBattleRequest"), response: "VecBreakV2StartBattleResponse", envelope: EnvelopeKind::Delta, priority: 1, status: 200, implemented: true, source: "client-decompiled", handler: Some(Handler::VecBreakV2DefendStart), auth: true, client_surface: true, client_types: false },
     Endpoint { service: "/activity/vecBreakV2/setDefend", path: "/activity/vecBreakV2/setDefend", method: Method::Post, request: Some("VecBreakV2SetDefendRequest"), response: "VecBreakV2SetDefendResponse", envelope: EnvelopeKind::Delta, priority: 1, status: 200, implemented: true, source: "client-decompiled", handler: Some(Handler::VecBreakV2SetDefend), auth: true, client_surface: true, client_types: false },
+    Endpoint { service: "/activity/year5General/getInfReward", path: "/activity/year5General/getInfReward", method: Method::Post, request: Some("ActivityYear5InfoRewardRequest"), response: "ActivityCheckInResponse", envelope: EnvelopeKind::Delta, priority: 1, status: 200, implemented: true, source: "client-observed", handler: Some(Handler::ActivityCheckin), auth: true, client_surface: false, client_types: false },
     Endpoint { service: "/admin/cheat", path: "/admin/cheat", method: Method::Post, request: Some("CheatRequest"), response: "CheatResponse", envelope: EnvelopeKind::Plain, priority: 1, status: 200, implemented: true, source: "client-observed", handler: Some(Handler::AdminCheat), auth: true, client_surface: true, client_types: false },
     Endpoint { service: "/admin/getVersion", path: "/admin/getVersion", method: Method::Post, request: None, response: "AdminVersionResponse", envelope: EnvelopeKind::Plain, priority: 1, status: 200, implemented: true, source: "client-observed", handler: Some(Handler::AdminGetVersion), auth: true, client_surface: true, client_types: false },
     Endpoint { service: "/aprilFool/act3fun/battleFinish", path: "/aprilFool/act3fun/battleFinish", method: Method::Post, request: Some("Act3FunBattleFinishRequest"), response: "Act3FunBattleFinishResponse", envelope: EnvelopeKind::Delta, priority: 1, status: 200, implemented: true, source: "client-decompiled", handler: Some(Handler::AprilFoolAct3BattleFinish), auth: true, client_surface: false, client_types: false },
@@ -2184,6 +2203,86 @@ pub mod request {
         }
     }
 
+    /// /actcheckinvs/sign 的请求体（ActivityCheckInVsRootSignRequest；body mode strict-object）。
+    #[derive(Debug, Clone, Default, PartialEq)]
+    pub struct ActivityCheckInVsRootSignRequest {
+        pub act_id: String,
+        pub taste_choice: i64,
+    }
+
+    impl ActivityCheckInVsRootSignRequest {
+        pub const BODY_MODE: BodyMode = BodyMode::StrictObject;
+
+        pub fn parse(bytes: &[u8]) -> Result<Self, BodyError> {
+            let body = Body::parse(bytes, Self::BODY_MODE)?;
+            Ok(Self {
+                act_id: body.required_string(&["actId"])?,
+                taste_choice: body.required_i64(&["tasteChoice"])?,
+            })
+        }
+    }
+
+    /// /activity/actBlessOnly/changeFestivalChar 的请求体（ActivityBlessingFestivalCharRequest；body mode optional-object）。
+    #[derive(Debug, Clone, Default, PartialEq)]
+    pub struct ActivityBlessingFestivalCharRequest {
+    }
+
+    impl ActivityBlessingFestivalCharRequest {
+        pub const BODY_MODE: BodyMode = BodyMode::OptionalObject;
+
+        pub fn parse(bytes: &[u8]) -> Result<Self, BodyError> {
+            let _body = Body::parse(bytes, Self::BODY_MODE)?;
+            Ok(Self::default())
+        }
+    }
+
+    /// /activity/actBlessOnly/getCheckInReward 的请求体（ActivityBlessingCheckInRequest；body mode optional-object）。
+    #[derive(Debug, Clone, Default, PartialEq)]
+    pub struct ActivityBlessingCheckInRequest {
+    }
+
+    impl ActivityBlessingCheckInRequest {
+        pub const BODY_MODE: BodyMode = BodyMode::OptionalObject;
+
+        pub fn parse(bytes: &[u8]) -> Result<Self, BodyError> {
+            let _body = Body::parse(bytes, Self::BODY_MODE)?;
+            Ok(Self::default())
+        }
+    }
+
+    /// /activity/actCheckinAccess/getCheckInReward 的请求体（ActivityAccessCheckInRequest；body mode optional-object）。
+    #[derive(Debug, Clone, Default, PartialEq)]
+    pub struct ActivityAccessCheckInRequest {
+    }
+
+    impl ActivityAccessCheckInRequest {
+        pub const BODY_MODE: BodyMode = BodyMode::OptionalObject;
+
+        pub fn parse(bytes: &[u8]) -> Result<Self, BodyError> {
+            let _body = Body::parse(bytes, Self::BODY_MODE)?;
+            Ok(Self::default())
+        }
+    }
+
+    /// /activity/actCheckinvs/sign 的请求体（ActivityCheckInVsSignRequest；body mode strict-object）。
+    #[derive(Debug, Clone, Default, PartialEq)]
+    pub struct ActivityCheckInVsSignRequest {
+        pub act_id: String,
+        pub taste_choice: i64,
+    }
+
+    impl ActivityCheckInVsSignRequest {
+        pub const BODY_MODE: BodyMode = BodyMode::StrictObject;
+
+        pub fn parse(bytes: &[u8]) -> Result<Self, BodyError> {
+            let body = Body::parse(bytes, Self::BODY_MODE)?;
+            Ok(Self {
+                act_id: body.required_string(&["actId"])?,
+                taste_choice: body.required_i64(&["tasteChoice"])?,
+            })
+        }
+    }
+
     /// /activity/arcade/battleFinish 的请求体（ActivityMiniBattleFinishRequest；body mode optional-object）。
     #[derive(Debug, Clone, Default, PartialEq)]
     pub struct ActivityMiniBattleFinishRequest {
@@ -2215,6 +2314,80 @@ pub mod request {
                 activity_id: body.string(&["activityId"])?,
                 stage_id: body.string(&["stageId"])?,
                 squad: body.json(&["squad"])?,
+            })
+        }
+    }
+
+    /// /activity/changeFestivalChar 的请求体（ActivityFestivalCharRequest；body mode strict-object）。
+    #[derive(Debug, Clone, Default, PartialEq)]
+    pub struct ActivityFestivalCharRequest {
+        pub activity_id: String,
+        pub index: i64,
+        pub new_char: String,
+    }
+
+    impl ActivityFestivalCharRequest {
+        pub const BODY_MODE: BodyMode = BodyMode::StrictObject;
+
+        pub fn parse(bytes: &[u8]) -> Result<Self, BodyError> {
+            let body = Body::parse(bytes, Self::BODY_MODE)?;
+            Ok(Self {
+                activity_id: body.required_string(&["activityId"])?,
+                index: body.required_i64(&["index"])?,
+                new_char: body.required_string(&["newChar"])?,
+            })
+        }
+    }
+
+    /// /activity/checkinAllPlayer/getActivityCheckInReward 的请求体（ActivityAllPlayerCheckInRequest；body mode strict-object）。
+    #[derive(Debug, Clone, Default, PartialEq)]
+    pub struct ActivityAllPlayerCheckInRequest {
+        pub activity_id: String,
+        pub index: i64,
+    }
+
+    impl ActivityAllPlayerCheckInRequest {
+        pub const BODY_MODE: BodyMode = BodyMode::StrictObject;
+
+        pub fn parse(bytes: &[u8]) -> Result<Self, BodyError> {
+            let body = Body::parse(bytes, Self::BODY_MODE)?;
+            Ok(Self {
+                activity_id: body.required_string(&["activityId"])?,
+                index: body.required_i64(&["index"])?,
+            })
+        }
+    }
+
+    /// /activity/checkinAllPlayer/getAllBehaviorReward 的请求体（ActivityAllPlayerBehaviorRewardRequest；body mode strict-object）。
+    #[derive(Debug, Clone, Default, PartialEq)]
+    pub struct ActivityAllPlayerBehaviorRewardRequest {
+        pub activity_id: String,
+    }
+
+    impl ActivityAllPlayerBehaviorRewardRequest {
+        pub const BODY_MODE: BodyMode = BodyMode::StrictObject;
+
+        pub fn parse(bytes: &[u8]) -> Result<Self, BodyError> {
+            let body = Body::parse(bytes, Self::BODY_MODE)?;
+            Ok(Self {
+                activity_id: body.required_string(&["activityId"])?,
+            })
+        }
+    }
+
+    /// /activity/checkinAllPlayer/syncBehaviorData 的请求体（ActivityAllPlayerBehaviorSyncRequest；body mode strict-object）。
+    #[derive(Debug, Clone, Default, PartialEq)]
+    pub struct ActivityAllPlayerBehaviorSyncRequest {
+        pub activity_id: String,
+    }
+
+    impl ActivityAllPlayerBehaviorSyncRequest {
+        pub const BODY_MODE: BodyMode = BodyMode::StrictObject;
+
+        pub fn parse(bytes: &[u8]) -> Result<Self, BodyError> {
+            let body = Body::parse(bytes, Self::BODY_MODE)?;
+            Ok(Self {
+                activity_id: body.required_string(&["activityId"])?,
             })
         }
     }
@@ -2263,6 +2436,44 @@ pub mod request {
         }
     }
 
+    /// /activity/getActivityCheckInReward 的请求体（ActivityCheckInRequest；body mode strict-object）。
+    #[derive(Debug, Clone, Default, PartialEq)]
+    pub struct ActivityCheckInRequest {
+        pub activity_id: String,
+        pub index: i64,
+        pub dyn_opt: Option<String>,
+    }
+
+    impl ActivityCheckInRequest {
+        pub const BODY_MODE: BodyMode = BodyMode::StrictObject;
+
+        pub fn parse(bytes: &[u8]) -> Result<Self, BodyError> {
+            let body = Body::parse(bytes, Self::BODY_MODE)?;
+            Ok(Self {
+                activity_id: body.required_string(&["activityId"])?,
+                index: body.required_i64(&["index"])?,
+                dyn_opt: body.string(&["dynOpt"])?,
+            })
+        }
+    }
+
+    /// /activity/getActivityCheckInVideoReward 的请求体（ActivityCheckInVideoRewardRequest；body mode strict-object）。
+    #[derive(Debug, Clone, Default, PartialEq)]
+    pub struct ActivityCheckInVideoRewardRequest {
+        pub activity_id: String,
+    }
+
+    impl ActivityCheckInVideoRewardRequest {
+        pub const BODY_MODE: BodyMode = BodyMode::StrictObject;
+
+        pub fn parse(bytes: &[u8]) -> Result<Self, BodyError> {
+            let body = Body::parse(bytes, Self::BODY_MODE)?;
+            Ok(Self {
+                activity_id: body.required_string(&["activityId"])?,
+            })
+        }
+    }
+
     /// /activity/getChainLogInFinalRewards 的请求体（GetChainLogInFinalRewardsRequest；body mode optional-object）。
     #[derive(Debug, Clone, Default, PartialEq)]
     pub struct GetChainLogInFinalRewardsRequest {
@@ -2294,6 +2505,23 @@ pub mod request {
         }
     }
 
+    /// /activity/getCheckInReward 的请求体（ActivityCheckInAccessRequest；body mode strict-object）。
+    #[derive(Debug, Clone, Default, PartialEq)]
+    pub struct ActivityCheckInAccessRequest {
+        pub activity_id: String,
+    }
+
+    impl ActivityCheckInAccessRequest {
+        pub const BODY_MODE: BodyMode = BodyMode::StrictObject;
+
+        pub fn parse(bytes: &[u8]) -> Result<Self, BodyError> {
+            let body = Body::parse(bytes, Self::BODY_MODE)?;
+            Ok(Self {
+                activity_id: body.required_string(&["activityId"])?,
+            })
+        }
+    }
+
     /// /activity/getOpenServerCheckInReward 的请求体（GetOpenServerCheckInRewardRequest；body mode optional-object）。
     #[derive(Debug, Clone, Default, PartialEq)]
     pub struct GetOpenServerCheckInRewardRequest {
@@ -2307,6 +2535,76 @@ pub mod request {
             let body = Body::parse(bytes, Self::BODY_MODE)?;
             Ok(Self {
                 index: body.required_i64(&["index"])?,
+            })
+        }
+    }
+
+    /// /activity/getSwitchOnlyReward 的请求体（ActivitySwitchCheckInRequest；body mode strict-object）。
+    #[derive(Debug, Clone, Default, PartialEq)]
+    pub struct ActivitySwitchCheckInRequest {
+        pub activity_id: String,
+        pub reward: String,
+    }
+
+    impl ActivitySwitchCheckInRequest {
+        pub const BODY_MODE: BodyMode = BodyMode::StrictObject;
+
+        pub fn parse(bytes: &[u8]) -> Result<Self, BodyError> {
+            let body = Body::parse(bytes, Self::BODY_MODE)?;
+            Ok(Self {
+                activity_id: body.required_string(&["activityId"])?,
+                reward: body.required_string(&["reward"])?,
+            })
+        }
+    }
+
+    /// /activity/loginOnly/getReward 的请求体（ActivityLoginOnlyRewardRequest；body mode strict-object）。
+    #[derive(Debug, Clone, Default, PartialEq)]
+    pub struct ActivityLoginOnlyRewardRequest {
+        pub activity_id: String,
+    }
+
+    impl ActivityLoginOnlyRewardRequest {
+        pub const BODY_MODE: BodyMode = BodyMode::StrictObject;
+
+        pub fn parse(bytes: &[u8]) -> Result<Self, BodyError> {
+            let body = Body::parse(bytes, Self::BODY_MODE)?;
+            Ok(Self {
+                activity_id: body.required_string(&["activityId"])?,
+            })
+        }
+    }
+
+    /// /activity/loginOnlyUnique/getReward 的请求体（ActivityLoginOnlyUniqueRewardRequest；body mode strict-object）。
+    #[derive(Debug, Clone, Default, PartialEq)]
+    pub struct ActivityLoginOnlyUniqueRewardRequest {
+        pub activity_id: String,
+    }
+
+    impl ActivityLoginOnlyUniqueRewardRequest {
+        pub const BODY_MODE: BodyMode = BodyMode::StrictObject;
+
+        pub fn parse(bytes: &[u8]) -> Result<Self, BodyError> {
+            let body = Body::parse(bytes, Self::BODY_MODE)?;
+            Ok(Self {
+                activity_id: body.required_string(&["activityId"])?,
+            })
+        }
+    }
+
+    /// /activity/prayOnly/getReward 的请求体（ActivityPrayOnlyRewardRequest；body mode strict-object）。
+    #[derive(Debug, Clone, Default, PartialEq)]
+    pub struct ActivityPrayOnlyRewardRequest {
+        pub activity_id: String,
+    }
+
+    impl ActivityPrayOnlyRewardRequest {
+        pub const BODY_MODE: BodyMode = BodyMode::StrictObject;
+
+        pub fn parse(bytes: &[u8]) -> Result<Self, BodyError> {
+            let body = Body::parse(bytes, Self::BODY_MODE)?;
+            Ok(Self {
+                activity_id: body.required_string(&["activityId"])?,
             })
         }
     }
@@ -2431,6 +2729,23 @@ pub mod request {
                 activity_id: body.required_string(&["activityId"])?,
                 stage_id: body.required_string(&["stageId"])?,
                 squad_slots: body.required_json(&["squadSlots"])?,
+            })
+        }
+    }
+
+    /// /activity/year5General/getInfReward 的请求体（ActivityYear5InfoRewardRequest；body mode strict-object）。
+    #[derive(Debug, Clone, Default, PartialEq)]
+    pub struct ActivityYear5InfoRewardRequest {
+        pub activity_id: String,
+    }
+
+    impl ActivityYear5InfoRewardRequest {
+        pub const BODY_MODE: BodyMode = BodyMode::StrictObject;
+
+        pub fn parse(bytes: &[u8]) -> Result<Self, BodyError> {
+            let body = Body::parse(bytes, Self::BODY_MODE)?;
+            Ok(Self {
+                activity_id: body.required_string(&["activityId"])?,
             })
         }
     }

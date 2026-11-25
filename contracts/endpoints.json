@@ -8018,6 +8018,373 @@
       }
     },
     {
+      "service": "activity/getActivityCheckInReward",
+      "path": "/activity/getActivityCheckInReward",
+      "method": "POST",
+      "request": "ActivityCheckInRequest",
+      "response": "ActivityCheckInResponse",
+      "envelope": "delta",
+      "priority": 1,
+      "status": 200,
+      "state": "implemented",
+      "source": "client-observed",
+      "surface": "generic",
+      "type_source": "internal",
+      "body": {
+        "mode": "strict-object",
+        "fields": [
+          { "name": "activity_id", "wire": ["activityId"], "ty": "string", "required": true, "source": "client" },
+          { "name": "index", "wire": ["index"], "ty": "i64", "required": true, "source": "client" },
+          { "name": "dyn_opt", "wire": ["dynOpt"], "ty": "string", "required": false, "source": "client" }
+        ]
+      },
+      "handler": "activity-checkin",
+      "auth": true
+    },
+    {
+      "service": "activity/actCheckinvs/sign",
+      "path": "/activity/actCheckinvs/sign",
+      "method": "POST",
+      "request": "ActivityCheckInVsSignRequest",
+      "response": "ActivityCheckInResponse",
+      "envelope": "delta",
+      "priority": 1,
+      "status": 200,
+      "state": "implemented",
+      "source": "client-observed",
+      "surface": "generic",
+      "type_source": "internal",
+      "body": {
+        "mode": "strict-object",
+        "fields": [
+          { "name": "act_id", "wire": ["actId"], "ty": "string", "required": true, "source": "client" },
+          { "name": "taste_choice", "wire": ["tasteChoice"], "ty": "i64", "required": true, "source": "client" }
+        ]
+      },
+      "handler": "activity-checkin",
+      "auth": true
+    },
+    {
+      "service": "activity/getSwitchOnlyReward",
+      "path": "/activity/getSwitchOnlyReward",
+      "method": "POST",
+      "request": "ActivitySwitchCheckInRequest",
+      "response": "ActivityCheckInResponse",
+      "envelope": "delta",
+      "priority": 1,
+      "status": 200,
+      "state": "implemented",
+      "source": "client-observed",
+      "surface": "generic",
+      "type_source": "internal",
+      "body": {
+        "mode": "strict-object",
+        "fields": [
+          { "name": "activity_id", "wire": ["activityId"], "ty": "string", "required": true, "source": "client" },
+          { "name": "reward", "wire": ["reward"], "ty": "string", "required": true, "source": "client" }
+        ]
+      },
+      "handler": "activity-checkin",
+      "auth": true
+    },
+    {
+      "service": "activity/loginOnly/getReward",
+      "path": "/activity/loginOnly/getReward",
+      "method": "POST",
+      "request": "ActivityLoginOnlyRewardRequest",
+      "response": "ActivityCheckInResponse",
+      "envelope": "delta",
+      "priority": 1,
+      "status": 200,
+      "state": "implemented",
+      "source": "client-observed",
+      "surface": "generic",
+      "type_source": "internal",
+      "body": {
+        "mode": "strict-object",
+        "fields": [
+          { "name": "activity_id", "wire": ["activityId"], "ty": "string", "required": true, "source": "client" }
+        ]
+      },
+      "handler": "activity-checkin",
+      "auth": true
+    },
+    {
+      "service": "activity/prayOnly/getReward",
+      "path": "/activity/prayOnly/getReward",
+      "method": "POST",
+      "request": "ActivityPrayOnlyRewardRequest",
+      "response": "ActivityCheckInResponse",
+      "envelope": "delta",
+      "priority": 1,
+      "status": 200,
+      "state": "implemented",
+      "source": "client-observed",
+      "surface": "generic",
+      "type_source": "internal",
+      "body": {
+        "mode": "strict-object",
+        "fields": [
+          { "name": "activity_id", "wire": ["activityId"], "ty": "string", "required": true, "source": "client" }
+        ]
+      },
+      "handler": "activity-checkin",
+      "auth": true
+    },
+    {
+      "service": "activity/loginOnlyUnique/getReward",
+      "path": "/activity/loginOnlyUnique/getReward",
+      "method": "POST",
+      "request": "ActivityLoginOnlyUniqueRewardRequest",
+      "response": "ActivityCheckInResponse",
+      "envelope": "delta",
+      "priority": 1,
+      "status": 200,
+      "state": "implemented",
+      "source": "client-observed",
+      "surface": "generic",
+      "type_source": "internal",
+      "body": {
+        "mode": "strict-object",
+        "fields": [
+          { "name": "activity_id", "wire": ["activityId"], "ty": "string", "required": true, "source": "client" }
+        ]
+      },
+      "handler": "activity-checkin",
+      "auth": true
+    },
+    {
+      "service": "activity/getActivityCheckInVideoReward",
+      "path": "/activity/getActivityCheckInVideoReward",
+      "method": "POST",
+      "request": "ActivityCheckInVideoRewardRequest",
+      "response": "ActivityCheckInResponse",
+      "envelope": "delta",
+      "priority": 1,
+      "status": 200,
+      "state": "implemented",
+      "source": "client-observed",
+      "surface": "generic",
+      "type_source": "internal",
+      "body": {
+        "mode": "strict-object",
+        "fields": [
+          { "name": "activity_id", "wire": ["activityId"], "ty": "string", "required": true, "source": "client" }
+        ]
+      },
+      "handler": "activity-checkin",
+      "auth": true
+    },
+    {
+      "service": "activity/checkinAllPlayer/getActivityCheckInReward",
+      "path": "/activity/checkinAllPlayer/getActivityCheckInReward",
+      "method": "POST",
+      "request": "ActivityAllPlayerCheckInRequest",
+      "response": "ActivityCheckInResponse",
+      "envelope": "delta",
+      "priority": 1,
+      "status": 200,
+      "state": "implemented",
+      "source": "client-observed",
+      "surface": "generic",
+      "type_source": "internal",
+      "body": {
+        "mode": "strict-object",
+        "fields": [
+          { "name": "activity_id", "wire": ["activityId"], "ty": "string", "required": true, "source": "client" },
+          { "name": "index", "wire": ["index"], "ty": "i64", "required": true, "source": "client" }
+        ]
+      },
+      "handler": "activity-checkin",
+      "auth": true
+    },
+    {
+      "service": "activity/checkinAllPlayer/syncBehaviorData",
+      "path": "/activity/checkinAllPlayer/syncBehaviorData",
+      "method": "POST",
+      "request": "ActivityAllPlayerBehaviorSyncRequest",
+      "response": "ActivityCheckInResponse",
+      "envelope": "delta",
+      "priority": 1,
+      "status": 200,
+      "state": "implemented",
+      "source": "client-observed",
+      "surface": "generic",
+      "type_source": "internal",
+      "body": {
+        "mode": "strict-object",
+        "fields": [
+          { "name": "activity_id", "wire": ["activityId"], "ty": "string", "required": true, "source": "client" }
+        ]
+      },
+      "handler": "activity-checkin",
+      "auth": true
+    },
+    {
+      "service": "activity/checkinAllPlayer/getAllBehaviorReward",
+      "path": "/activity/checkinAllPlayer/getAllBehaviorReward",
+      "method": "POST",
+      "request": "ActivityAllPlayerBehaviorRewardRequest",
+      "response": "ActivityCheckInResponse",
+      "envelope": "delta",
+      "priority": 1,
+      "status": 200,
+      "state": "implemented",
+      "source": "client-observed",
+      "surface": "generic",
+      "type_source": "internal",
+      "body": {
+        "mode": "strict-object",
+        "fields": [
+          { "name": "activity_id", "wire": ["activityId"], "ty": "string", "required": true, "source": "client" }
+        ]
+      },
+      "handler": "activity-checkin",
+      "auth": true
+    },
+    {
+      "service": "activity/getCheckInReward",
+      "path": "/activity/getCheckInReward",
+      "method": "POST",
+      "request": "ActivityCheckInAccessRequest",
+      "response": "ActivityCheckInResponse",
+      "envelope": "delta",
+      "priority": 1,
+      "status": 200,
+      "state": "implemented",
+      "source": "client-observed",
+      "surface": "generic",
+      "type_source": "internal",
+      "body": {
+        "mode": "strict-object",
+        "fields": [
+          { "name": "activity_id", "wire": ["activityId"], "ty": "string", "required": true, "source": "client" }
+        ]
+      },
+      "handler": "activity-checkin",
+      "auth": true
+    },
+    {
+      "service": "activity/changeFestivalChar",
+      "path": "/activity/changeFestivalChar",
+      "method": "POST",
+      "request": "ActivityFestivalCharRequest",
+      "response": "ActivityCheckInResponse",
+      "envelope": "delta",
+      "priority": 1,
+      "status": 200,
+      "state": "implemented",
+      "source": "client-observed",
+      "surface": "generic",
+      "type_source": "internal",
+      "body": {
+        "mode": "strict-object",
+        "fields": [
+          { "name": "activity_id", "wire": ["activityId"], "ty": "string", "required": true, "source": "client" },
+          { "name": "index", "wire": ["index"], "ty": "i64", "required": true, "source": "client" },
+          { "name": "new_char", "wire": ["newChar"], "ty": "string", "required": true, "source": "client" }
+        ]
+      },
+      "handler": "activity-checkin",
+      "auth": true
+    },
+    {
+      "service": "activity/actBlessOnly/getCheckInReward",
+      "path": "/activity/actBlessOnly/getCheckInReward",
+      "method": "POST",
+      "request": "ActivityBlessingCheckInRequest",
+      "response": "ActivityCheckInResponse",
+      "envelope": "delta",
+      "priority": 1,
+      "status": 200,
+      "state": "implemented",
+      "source": "client-observed",
+      "surface": "generic",
+      "type_source": "internal",
+      "body": { "mode": "optional-object", "fields": [] },
+      "handler": "activity-checkin",
+      "auth": true
+    },
+    {
+      "service": "activity/actBlessOnly/changeFestivalChar",
+      "path": "/activity/actBlessOnly/changeFestivalChar",
+      "method": "POST",
+      "request": "ActivityBlessingFestivalCharRequest",
+      "response": "ActivityCheckInResponse",
+      "envelope": "delta",
+      "priority": 1,
+      "status": 200,
+      "state": "implemented",
+      "source": "client-observed",
+      "surface": "generic",
+      "type_source": "internal",
+      "body": { "mode": "optional-object", "fields": [] },
+      "handler": "activity-checkin",
+      "auth": true
+    },
+    {
+      "service": "activity/actCheckinAccess/getCheckInReward",
+      "path": "/activity/actCheckinAccess/getCheckInReward",
+      "method": "POST",
+      "request": "ActivityAccessCheckInRequest",
+      "response": "ActivityCheckInResponse",
+      "envelope": "delta",
+      "priority": 1,
+      "status": 200,
+      "state": "implemented",
+      "source": "client-observed",
+      "surface": "generic",
+      "type_source": "internal",
+      "body": { "mode": "optional-object", "fields": [] },
+      "handler": "activity-checkin",
+      "auth": true
+    },
+    {
+      "service": "activity/year5General/getInfReward",
+      "path": "/activity/year5General/getInfReward",
+      "method": "POST",
+      "request": "ActivityYear5InfoRewardRequest",
+      "response": "ActivityCheckInResponse",
+      "envelope": "delta",
+      "priority": 1,
+      "status": 200,
+      "state": "implemented",
+      "source": "client-observed",
+      "surface": "generic",
+      "type_source": "internal",
+      "body": {
+        "mode": "strict-object",
+        "fields": [
+          { "name": "activity_id", "wire": ["activityId"], "ty": "string", "required": true, "source": "client" }
+        ]
+      },
+      "handler": "activity-checkin",
+      "auth": true
+    },
+    {
+      "service": "actcheckinvs/sign",
+      "path": "/actcheckinvs/sign",
+      "method": "POST",
+      "request": "ActivityCheckInVsRootSignRequest",
+      "response": "ActivityCheckInResponse",
+      "envelope": "delta",
+      "priority": 1,
+      "status": 200,
+      "state": "implemented",
+      "source": "client-observed",
+      "surface": "generic",
+      "type_source": "internal",
+      "body": {
+        "mode": "strict-object",
+        "fields": [
+          { "name": "act_id", "wire": ["actId"], "ty": "string", "required": true, "source": "client" },
+          { "name": "taste_choice", "wire": ["tasteChoice"], "ty": "i64", "required": true, "source": "client" }
+        ]
+      },
+      "handler": "activity-checkin",
+      "auth": true
+    },
+    {
       "service": "invite/refreshInviteList",
       "path": "/invite/refreshInviteList",
       "method": "POST",
