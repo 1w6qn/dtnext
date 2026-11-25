@@ -68,7 +68,7 @@
 
 响应：成功 `PlayerDeltaResponse`；失败 `{"result":1,"playerDataDelta":{...}}`。
 
-写档：`ensureTowerState`；`status.state = "STANDBY"`；`outer.squad = [{charInstId,skillIndex:(skillIndex??0),currentEquip:(空串→null)}]`；`current.cards[String(1..N)]` = 干员快照 {charId,currentEquip,defaultSkillIndex(=slot.skillIndex??char.defaultSkillIndex??0),equip,evolvePhase,favorPoint,instId,level,mainSkillLvl,potentialRank,relation(=charInstId),skills,skin,type:"CHAR"}。
+写档：`ensureTowerState`；`status.state = "STANDBY"`；`outer.squad = [{charInstId,skillIndex:(skillIndex??0),currentEquip:(空串→null)}]`；`current.cards[String(1..N)]` = 干员快照 {charId,currentEquip,defaultSkillIndex(=slot.skillIndex??char.defaultSkillIndex??0),equip,evolvePhase,favorPoint,instId,level,mainSkillLvl,potentialRank,relation(=charInstId),skills,skin,type:"CHAR"}。客户端 `assist` 数组限 `DetailConst.AssistCharLimit`，助战占用标记存 `dnExt.tower.assistUsed`，不进入客户端投影。
 
 校验：每个 `charInstId` 必须存在于 `troop.chars`，否则 400 `CHAR_INST_NOT_FOUND`；`currentEquip` 非空时必须命中 `uniequip_table.equipDict`，否则 400 `TOWER_EQUIP_UNKNOWN`。
 
@@ -442,28 +442,30 @@ END --settleGame--> NONE（current 全清）
 ### 8.1 奖励周期（对应 R9/R17）
 
 - `season.period` = 「本月 16 日 04:00（UTC+8）起、共 4 个周期」的窗口：`PERIOD_CYCLE_LEN=4`、`PERIOD_REFRESH_DAY=16`、`PERIOD_REFRESH_HOUR=4`、`LOCAL_TZ_OFFSET=8h`，日期换算用 Hinnant `civil_from_days`/`days_from_civil`（`crates/dtnext-rules/src/tower.rs` 的 `period_start/period_end/cycles_since`）。
-- `cur = cycles_since(season.start) % 4 + 1`；`termTs = period_end(start)`；`items = {LowerItemId: LowerItemLimit, HigherItemId: HigherItemLimit}`（`DetailConst`：`mod_update_token_1/60`、`mod_update_token_2/24`）。
+- `cur = cycles_since(anchor) % 4`，0 基（`anchor` 是赛季内第一个 16 日 04:00 边界）；`termTs = period_end(start)`；`items` 是稀疏的本奖励周期已入库数，缺键为 0。
 - `ensure_period` 在读档时补齐：`termTs`/`cur`/`items`/`len` 任一不符即重写 `items`；同一派驻周期内 `cur` 每月严格 +1，`termTs` 变化且 `cur` 不再增大（含跳过整期后 4→2/3）即判为跨派驻周期，清 `outer.towers[*].reward[]`（层领奖记录按周期作废，`best/hardBest` 保留）。挂载点：`createGame/settleGame/layerReward/seasonMissonsAward/sweepGame` + `syncData`/WAL 重放的 `refresh_period`。
 - 冻结 1760000000 实测：season_9 第 2 周期，`termTs=1760558399`、`items 60/24`、`cur=2/len=4`。
 
 ### 8.2 报酬 tally 与 battleFinish（对应 R14）
 
 - 层报酬来自 `levels[layerId].DropInfo.DisplayDropInfo`（`ItemId`/`MinCount`/`MaxCount`，另可回退 `Key` 作 ItemId）；官方数据 `MinCount==MaxCount`，实现取 `min>0?min:max`。
-- 通关后逐层累加进 `current.reward{low,high}`（`mod_update_token_1`→low、`_2`→high，按 `DetailConst` 限额封顶），响应回 `drop[{itemId,before,after,max}]`——`before/after` 是**层内累计值**，不是库存；`reward{low,high}.{from,to}` 为同一份累计区间；`isNewRecord=(coord+1)>best/hardBest`；`trap` 已解析，`offer/show` 仍恒空。
+- 通关后逐层累加进隐藏 `dnExt.tower.currentReward{low,high}`（`mod_update_token_1`→low、`_2`→high，按 `DetailConst` 限额封顶），响应回 `drop[{itemId,before,after,max}]`——`before/after` 是本次任务累计值，不是库存；`reward{low,high}.{from,to}` 为同一份累计区间；`isNewRecord=(coord+1)>best/hardBest`；`trap` 已解析，`offer/show` 仍恒空。
 - `tower_n_07` 六层累计 20/10（L1 只有 token1，drop 仅 1 条但 reward 仍两段）。
 
 ### 8.3 settle / sweep 入库（对应 R7/R6/R22）
 
-- `settleGame`：`RewardInfoList` 首通奖按层另发（幂等标记 `outer.towers[*].reward[]`），累计 tally 按本期 `items` 剩余额度截断后入库，然后清 `current.reward`——**两条路径不共用额度**；`claim_layer_rewards` 不再按 60/24 库存封顶（周期清理记录不占本期额度）。
-- `sweepGame`：逐层累加同一份 `DisplayDropInfo` 后按额度入库；`sweep_tally` 是纯计算（返回实发条目，由 `sweep_game` 与周期清理记录一起 `grant`），避免 settle 后首次 sweep 双发。
+- `settleGame`：`RewardInfoList` 首通奖按层另发（幂等标记 `outer.towers[*].reward[]`），隐藏 tally 按本期 `items` 剩余额度截断后入库并从 `dnExt` 清除——两条路径不共用额度；周期清理记录不占本期额度。
+- `sweepGame`：需当前派驻周期区域、普通/应急各自的无助战纪录达到 `SweepOpenOrdinaryLayer` / `SweepOpenDifficultLayer`，开放时间取 `SweepStartTime`，固定消耗请求所列的 2 张 `EXTERMINATION_AGENT` 实例并校验余量与期限。只扫到对应模式已清层数，逐层累加 `DisplayDropInfo` 后按奖励周期额度入库；周期清理记录奖与任务报酬 tally 分开发放。
 - 额度耗尽后 sweep 仍成功但实发 0（`from==to`），与参考实现「区间由库存算」外观一致。
+- 派驻周期任务随 `seasonInfos` 当前周期 id 轮换；对 `replicatedTowers`，绑定该区域的 `TowerSettlePass` 任务按历史 best 自动完成，周期清理记录领取继续使用该塔 `best/hardBest` 和清空后的 `reward[]`。
 
 ### 8.4 仍不确定 / 有意保留
 
-- **周期假设**：4 期一循环、16 日 04:00 换期、回绕才清层记录，均来自 `DetailConst`/赛季表结构推断（R9 的 `recordNoResetStartTime` 未使用）；官方是否真在这个边界清层记录无法从离线包确认。
-- `itemId` 缺省不扣扫荡费保留「代理卡」语义（R7）：官方内容包没有对应代理卡物品，这是唯一自洽解释，非漏实现。
-- `DetailConst` 其余字段仍未消费：`SweepStartTime`（1733364000，早于所有测试时钟）、`unlockLevelId`、`assistCharLimit`、`curseCards`、`replicatedTowers`。
-- `battleFinish.offer/show` 恒空、`battleStart` 不返回 `DefaultStartBattleResponse`（R14 剩余项）；客户端不消费，待真机抓包确认。
+- **周期假设**：4 期一循环、16 日 04:00 换期及周期清理记录在派驻周期刷新时重置，与 PRTS 页面 r434086（2026-10-04）及内容包字段对齐；极端离线跨过多个派驻周期的记录边界仍未通过客户端样本确认。
+- `unlockLevelId` 和 `unlockModuleNumRequirement` 仍由客户端终端解锁流程控制，本服务端没有独立的 `/tower` 解锁端点校验。
+- `curseCards` 记录关卡相关的失控导能元件及 trap id。战斗效果由客户端作战模拟执行，服务端只保存 battleFinish 上报的 trap 展示数据，不重演战斗效果。
+- 旧档尚无 `dnExt.tower.noAssistRecords` 时，以官服 `canSweep/canSweepHard` 解锁位回退历史纪录；新纪录按普通/应急模式分别保存。
+- `battleStart` 已返回 `DefaultStartBattleResponse` 字段并把 battleId 写入 pending 凭证/WAL；`battleFinish.offer/show` 仍恒空，客户端是否消费仍待真机抓包确认。
 - 验证口径：真实存档 + 冻结 1760000000 + 125 项断言（详细清单见 `docs/perf/2026-11-04-m2-building-sync.md` 第一百零六切片）。
 
 ---

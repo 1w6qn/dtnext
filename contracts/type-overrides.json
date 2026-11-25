@@ -2290,6 +2290,122 @@
         }
       ],
       "evidence": "PC 2.7.91 Arknights_timer/game_data/reference/pc_x64/dump.cs:751109–751133：Torappu.UI.TemplateShop.TemplateBuyGoodRequest 声明 shopId:string、goodId:string、count:int；TemplateBuyGoodResponse 继承 PlayerDeltaResponse，仅自有 itemList:List<RewardItemModel>，没有 result。PlayerDeltaResponse 在同文件:124571–124577 声明 playerDataDelta:PlayerDataDelta 与 pushMessage:List<PlayerPushMessage>。类名以 Template 而非 TemplateShop 开头，UI 子目录的启发式映射未命中，显式补全字段。"
+    },
+    {
+      "path": "/tower/createGame",
+      "request": "ClimbTowerCreateGameRequest",
+      "response": "ClimbTowerCreateGameResponse",
+      "request_fields": [
+        { "name": "tower", "ty": "string" },
+        { "name": "isHard", "ty": "bool" }
+      ],
+      "evidence": "PC 2.7.71 Torappu.UI.ClimbTower 的 ClimbTowerCreateGameRequest/Response 与 ServiceCode.CLIMB_TOWER_CREATE_GAME；路径后缀启发式误配 Act12D6。"
+    },
+    {
+      "path": "/tower/initGodCard",
+      "request": "ClimbTowerInitGodCardRequest",
+      "response": "ClimbTowerInitGodCardResponse",
+      "request_fields": [
+        { "name": "godCardId", "ty": "string" }
+      ],
+      "evidence": "PC 2.7.71 Torappu.UI.ClimbTower 的 ClimbTowerInitGodCardRequest/Response 与 ServiceCode.CLIMB_TOWER_INIT_GOD_CARD；按保全派驻领域类型显式绑定。"
+    },
+    {
+      "path": "/tower/initGame",
+      "request": "ClimbTowerInitGameRequest",
+      "response": "ClimbTowerInitGameResponse",
+      "request_fields": [
+        { "name": "strategy", "ty": "string" },
+        { "name": "tactical", "ty": "TowerTactical" }
+      ],
+      "evidence": "PC 2.7.71 Torappu.UI.ClimbTower 的 ClimbTowerInitGameRequest/Response 与 ServiceCode.CLIMB_TOWER_INIT_GAME；保留其 tactical/strategy DTO。"
+    },
+    {
+      "path": "/tower/initCard",
+      "request": "ClimbTowerInitSquadRequest",
+      "response": "ClimbTowerInitSquadResponse",
+      "request_fields": [
+        { "name": "slots", "ty": "List<RequestSquadSlot>" },
+        { "name": "assist", "ty": "List<ClimbTowerInitSquadRequest.AssistData>" }
+      ],
+      "evidence": "PC 2.7.71 Torappu.UI.ClimbTower.ClimbTowerInitSquadRequest/Response；请求含 slots 与助战列表 assist，ServiceCode.CLIMB_TOWER_INIT_SQUAD。"
+    },
+    {
+      "path": "/tower/battleStart",
+      "request": "ClimbTowerBattleStartRequest",
+      "response": "ClimbTowerBattleStartResponse",
+      "request_fields": [
+        { "name": "stageId", "ty": "string" },
+        { "name": "squad", "ty": "CommonStartBattleRequest.SquadModel" }
+      ],
+      "evidence": "PC 2.7.71 Torappu.UI.ClimbTower.ClimbTowerBattleStartRequest/Response，响应继承 DefaultStartBattleResponse，ServiceCode.CLIMB_TOWER_BATTLE_START；路径后缀启发式误配 HandBookAddonStage。"
+    },
+    {
+      "path": "/tower/battleFinish",
+      "request": "ClimbTowerBattleFinishRequest",
+      "response": "ClimbTowerBattleFinishResponse",
+      "request_fields": [
+        { "name": "data", "ty": "string" }
+      ],
+      "evidence": "PC 2.7.71 Torappu.UI.ClimbTower.ClimbTowerBattleFinishRequest 继承 CommonFinishBattleRequest，ClimbTowerBattleFinishResponse 继承 DefaultFinishBattleResponse，ServiceCode.CLIMB_TOWER_BATTLE_FINISH；路径后缀启发式误配 HandBookAddonStage。"
+    },
+    {
+      "path": "/tower/recruit",
+      "request": "ClimbTowerHalftimeRecruitRequest",
+      "response": "ClimbTowerHalftimeRecruitResponse",
+      "request_fields": [
+        { "name": "groupId", "ty": "string" },
+        { "name": "charId", "ty": "string" },
+        { "name": "giveUp", "ty": "bool" }
+      ],
+      "evidence": "PC 2.7.71 Torappu.UI.ClimbTower.ClimbTowerHalftimeRecruitRequest/Response 与 ServiceCode.CLIMB_TOWER_HALFTIME_RECRUIT。"
+    },
+    {
+      "path": "/tower/chooseSubGodCard",
+      "request": "ClimbTowerRecruitSubGodCardRequest",
+      "response": "ClimbTowerRecruitSubGodCardResponse",
+      "request_fields": [
+        { "name": "subGodCardId", "ty": "string" }
+      ],
+      "evidence": "PC 2.7.71 Torappu.UI.ClimbTower.ClimbTowerRecruitSubGodCardRequest/Response 与 ServiceCode.CLIMB_TOWER_RECRUTE_SUB_GOD_CARD。"
+    },
+    {
+      "path": "/tower/settleGame",
+      "request": "ClimbTowerSettleGameRequest",
+      "response": "ClimbTowerSettleGameResponse",
+      "request_fields": [],
+      "evidence": "PC 2.7.71 Torappu.UI.ClimbTower.ClimbTowerSettleGameRequest/Response 与 ServiceCode.CLIMB_TOWER_SETTLE_GAME；路径后缀启发式误配 Explore。"
+    },
+    {
+      "path": "/tower/layerReward",
+      "request": "ClimbTowerLayerFirstPassRewardRequest",
+      "response": "ClimbTowerLayerFirstPassRewardResponse",
+      "request_fields": [
+        { "name": "tower", "ty": "string" },
+        { "name": "layers", "ty": "List<int>" }
+      ],
+      "evidence": "PC 2.7.71 Torappu.UI.ClimbTower.ClimbTowerLayerFirstPassRewardRequest/Response 与 ServiceCode.CLIMB_TOWER_LAYER_FIRST_PASS_REWARD。"
+    },
+    {
+      "path": "/tower/seasonMissonsAward",
+      "request": "ClimbTowerSeasonMissionAwardRequest",
+      "response": "ClimbTowerSeasonMissionAwardResponse",
+      "request_fields": [
+        { "name": "missionIds", "ty": "List<string>" }
+      ],
+      "evidence": "PC 2.7.71 ServiceCode.CLIMB_TOWER_SEASON_MISSION_AWARD 使用真实拼写 /tower/seasonMissonsAward，并对应 Torappu.UI.ClimbTower 的同名请求/响应 DTO。"
+    },
+    {
+      "path": "/tower/sweepGame",
+      "request": "ClimbTowerSweepRequest",
+      "response": "ClimbTowerSweepResponse",
+      "request_fields": [
+        { "name": "tower", "ty": "string" },
+        { "name": "isHard", "ty": "bool" },
+        { "name": "itemId", "ty": "string" },
+        { "name": "instIds", "ty": "List<int>" }
+      ],
+      "evidence": "PC 2.7.71 Torappu.UI.ClimbTower.ClimbTowerSweepRequest/Response 与 ServiceCode.CLIMB_TOWER_SWEEP；完整响应含奖励区间、时间、区域、模式和 best。"
     }
   ]
 }

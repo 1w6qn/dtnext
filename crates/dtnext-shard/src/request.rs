@@ -1445,6 +1445,7 @@ pub enum ShardRequest {
         uid: String,
         now: i64,
         slots: serde_json::Value,
+        assist: serde_json::Value,
         reply: oneshot::Sender<ShardResult>,
     },
     /// 模块 #18：/tower/battleStart（WAL op=138）。
@@ -1504,6 +1505,7 @@ pub enum ShardRequest {
         tower: Option<String>,
         is_hard: Option<bool>,
         item_id: Option<String>,
+        inst_ids: Vec<i64>,
         reply: oneshot::Sender<ShardResult>,
     },
     /// 模块 #19：/shop/* 列表投影（只读；kind 选商店）。

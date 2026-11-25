@@ -24,6 +24,7 @@ use aes::cipher::{block_padding::Pkcs7, BlockDecryptMut, KeyIvInit};
 use dtnext_data::{Package, Record};
 use dtnext_state::PlayerState;
 use serde_json::{json, Map, Value};
+use std::collections::BTreeMap;
 
 use crate::ext::{ext_get, ext_remove, ext_set};
 use crate::item::{deduct, grant, GrantedItem};
@@ -52,6 +53,10 @@ const BATTLE_KEY_PREFIX: &str = "pM6Umv*^hVQuB6t&";
 /// 当前对局里 `battleStart` 记录、`battleFinish` 消费的战斗凭证键
 /// （落在服务端专用分区 `dnExt.tower.pending`，不下发客户端）。
 const PENDING_BATTLE: &str = "pending";
+const ASSIST_USED: &str = "assistUsed";
+const NO_ASSIST_RECORDS: &str = "noAssistRecords";
+const CURRENT_REWARD: &str = "currentReward";
+const SWEEP_ITEM: &str = "EXTERMINATION_AGENT";
 
 /// 本局已失败次数（`dnExt.tower.runFailures`）与「无失误通关」标记
 /// （`dnExt.tower.noMistake.<towerId>`）。隐藏勋章要求整局没有出现过失败，
@@ -175,6 +180,10 @@ struct DetailConst {
     squad_mem_start: i64,
     recruit_times: i64,
     recruit_choice: i64,
+    assist_limit: i64,
+    sweep_start: i64,
+    sweep_open_normal: i64,
+    sweep_open_hard: i64,
 }
 
 impl Default for DetailConst {
@@ -188,6 +197,10 @@ impl Default for DetailConst {
             squad_mem_start: 0,
             recruit_times: 2,
             recruit_choice: 5,
+            assist_limit: 1,
+            sweep_start: 0,
+            sweep_open_normal: 1,
+            sweep_open_hard: 1,
         }
     }
 }
@@ -223,6 +236,18 @@ fn detail_const(package: Option<&Package>) -> DetailConst {
     }
     if let Some(value) = detail.i64("CharRecruitChoiceCount") {
         out.recruit_choice = value.max(1);
+    }
+    if let Some(value) = detail.i64("AssistCharLimit") {
+        out.assist_limit = value.max(0);
+    }
+    if let Some(value) = detail.i64("SweepStartTime") {
+        out.sweep_start = value.max(0);
+    }
+    if let Some(value) = detail.i64("SweepOpenOrdinaryLayer") {
+        out.sweep_open_normal = value.max(1);
+    }
+    if let Some(value) = detail.i64("SweepOpenDifficultLayer") {
+        out.sweep_open_hard = value.max(1);
     }
     out
 }
@@ -355,6 +380,7 @@ struct SeasonInfo {
     start: i64,
     end: i64,
     towers: Vec<String>,
+    replicated_towers: Vec<String>,
 }
 
 fn season_infos(package: Option<&Package>) -> Vec<SeasonInfo> {
@@ -374,6 +400,7 @@ fn season_infos(package: Option<&Package>) -> Vec<SeasonInfo> {
             start: record.i64("StartTs").unwrap_or(0),
             end: record.i64("EndTs").unwrap_or(0),
             towers: list_strings(record, "Towers"),
+            replicated_towers: list_strings(record, "ReplicatedTowers"),
         });
     }
     out
@@ -562,12 +589,11 @@ fn level_drops(package: Option<&Package>, level_id: &str) -> Vec<LevelDrop> {
     out
 }
 
-/// 任务酬劳统计（`tower.current.reward`）的当前值 `(low, high)`。
-fn current_tally(root: &Value) -> (i64, i64) {
-    (
-        at_i64(&root["current"]["reward"], "low").max(0),
-        at_i64(&root["current"]["reward"], "high").max(0),
-    )
+/// 任务酬劳统计保存在 dnExt，旧的客户端分区值只用于一次性迁入。
+fn current_tally(state: &mut PlayerState, root: &Value) -> (i64, i64) {
+    let tally = ext_get(state, &["tower", CURRENT_REWARD])
+        .unwrap_or_else(|| root["current"]["reward"].clone());
+    (at_i64(&tally, "low").max(0), at_i64(&tally, "high").max(0))
 }
 
 /// 把一层的作战报酬并入任务酬劳统计，返回本层的 drop 明细（受本周期额度上限截断）。
@@ -575,18 +601,18 @@ fn current_tally(root: &Value) -> (i64, i64) {
 /// 官方数据里每层 `MinCount == MaxCount`（逐层值与 `RewardInfoList` 完全一致），
 /// 因此取 `MinCount` 即可；区间非空时按 `MinCount` 取保守下界（见 docs/research/tower-spec.md）。
 fn accumulate_level_drops(
+    state: &mut PlayerState,
     root: &mut Value,
     package: Option<&Package>,
     level_id: &str,
-) -> Vec<TallyDrop> {
+) -> Result<Vec<TallyDrop>, RuleError> {
     let detail = detail_const(package);
-    // 额度上限按「已入库数」扣减：官方在掉落时用 `current.reward + items` 与 limit 比较，
-    // 超出部分不入本次统计（`accumulate_level_drops` 的 before/after 都是本次任务的累计值）。
+    // 额度上限按「已入库数」扣减，超出部分不入本次任务统计。
     let used_low = at_i64(&root["season"]["period"]["items"], &detail.lower_item).max(0);
     let used_high = at_i64(&root["season"]["period"]["items"], &detail.higher_item).max(0);
     let room_low = (detail.lower_limit - used_low).max(0);
     let room_high = (detail.higher_limit - used_high).max(0);
-    let (mut low, mut high) = current_tally(root);
+    let (mut low, mut high) = current_tally(state, root);
     let mut out = Vec::new();
     for entry in level_drops(package, level_id) {
         let mut drop = TallyDrop {
@@ -614,10 +640,12 @@ fn accumulate_level_drops(
         }
         out.push(drop);
     }
-    let reward = &mut root["current"]["reward"];
-    reward["low"] = json!(low);
-    reward["high"] = json!(high);
-    out
+    ext_set(
+        state,
+        &["tower", CURRENT_REWARD],
+        json!({ "low": low, "high": high }),
+    )?;
+    Ok(out)
 }
 
 /// 结算任务酬劳统计：按本周期「剩余可入库数」（limit - 已入库）发放，超出部分作废，
@@ -629,8 +657,12 @@ fn settle_tally(
     now: i64,
 ) -> Result<Vec<GrantedItem>, RuleError> {
     let detail = detail_const(package);
-    let (low, high) = current_tally(root);
+    let (low, high) = current_tally(state, root);
+    if let Some(current) = root["current"].as_object_mut() {
+        current.remove("reward");
+    }
     if low == 0 && high == 0 {
+        let _ = ext_remove(state, &["tower", CURRENT_REWARD]);
         return Ok(Vec::new());
     }
     let used_low = at_i64(&root["season"]["period"]["items"], &detail.lower_item).max(0);
@@ -639,7 +671,6 @@ fn settle_tally(
     let take_high = high.min((detail.higher_limit - used_high).max(0));
     root["season"]["period"]["items"][&detail.lower_item] = json!(used_low + take_low);
     root["season"]["period"]["items"][&detail.higher_item] = json!(used_high + take_high);
-    root["current"]["reward"] = json!({ "high": 0, "low": 0 });
     let mut granted = Vec::new();
     if take_low > 0 {
         grant(state, now, &detail.lower_item, "MATERIAL", take_low)?;
@@ -657,6 +688,7 @@ fn settle_tally(
             ty: "MATERIAL".to_string(),
         });
     }
+    let _ = ext_remove(state, &["tower", CURRENT_REWARD]);
     Ok(granted)
 }
 /// 扫荡（常态事务代理卡）跳过整塔作战时的作战报酬：逐层按 `MinCount` 累加，按当期额度入库。
@@ -670,11 +702,15 @@ fn sweep_tally(
     root: &mut Value,
     tower_id: &str,
     is_hard: bool,
+    cleared_layers: i64,
 ) -> Vec<GrantedItem> {
     let detail = detail_const(package);
     let mut low = 0i64;
     let mut high = 0i64;
-    for level_id in tower_levels(package, tower_id, is_hard) {
+    for level_id in tower_levels(package, tower_id, is_hard)
+        .into_iter()
+        .take(cleared_layers.max(0) as usize)
+    {
         for entry in level_drops(package, &level_id) {
             let gain = if entry.min > 0 { entry.min } else { entry.max };
             if entry.item_id == detail.lower_item {
@@ -809,7 +845,6 @@ fn empty_current() -> Value {
         "godCard": { "id": "", "subGodCardId": "" },
         "halftime": { "count": 0, "candidate": [], "canGiveUp": false },
         "trap": [],
-        "reward": { "high": 0, "low": 0 },
     })
 }
 
@@ -859,6 +894,16 @@ fn read_tower(state: &mut PlayerState) -> Value {
 }
 
 fn store_tower(state: &mut PlayerState, root: Value) -> Result<bool, RuleError> {
+    let mut root = root;
+    let legacy_reward = root["current"].get("reward").cloned();
+    if let Some(reward) = legacy_reward {
+        if ext_get(state, &["tower", CURRENT_REWARD]).is_none() {
+            ext_set(state, &["tower", CURRENT_REWARD], reward)?;
+        }
+        if let Some(current) = root["current"].as_object_mut() {
+            current.remove("reward");
+        }
+    }
     Ok(state.set_value(&["tower"], root)?)
 }
 
@@ -873,6 +918,8 @@ pub fn refresh_period(
 ) -> Result<bool, RuleError> {
     let mut root = read_tower(state);
     ensure_period(package, &mut root, now);
+    let tower_history = root["outer"]["towers"].clone();
+    ensure_season_missions(package, &mut root["season"], &tower_history, now);
     store_tower(state, root)
 }
 
@@ -984,6 +1031,8 @@ pub fn create_game(
     root["current"] = current;
     store_tower(state, root)?;
     ext_set(state, &["tower", RUN_FAILURES], json!(0))?;
+    let _ = ext_remove(state, &["tower", CURRENT_REWARD]);
+    ext_set(state, &["tower", ASSIST_USED], json!(false))?;
     Ok(true)
 }
 
@@ -1044,11 +1093,33 @@ pub fn init_card(
     state: &mut PlayerState,
     package: Option<&Package>,
     slots: &[TowerSlot],
+    assist: &Value,
 ) -> Result<bool, RuleError> {
     let mut root = read_tower(state);
     require_state(&root, "INIT_CARD")?;
     if slots.is_empty() {
         return Ok(false);
+    }
+    if !assist.is_null() && !assist.is_array() {
+        return Err(RuleError::bad_request("assist 必须是数组"));
+    }
+    let assist_list = assist.as_array().cloned().unwrap_or_default();
+    if assist_list.len() as i64 > detail_const(package).assist_limit {
+        return Err(RuleError::bad_request("助战干员数量超过保全派驻限制"));
+    }
+    for entry in &assist_list {
+        let uid = entry.get("uid").and_then(Value::as_str).unwrap_or("");
+        let char_id = entry.get("charId").and_then(Value::as_str).unwrap_or("");
+        let template_id = entry.get("templateId");
+        if uid.is_empty()
+            || char_id.is_empty()
+            || template_id.is_some_and(|value| !value.is_null() && !value.is_string())
+            || package
+                .and_then(|pkg| pkg.record(CHARACTER_TABLE, CHARS_CONTAINER, char_id))
+                .is_none()
+        {
+            return Err(RuleError::bad_request("保全派驻助战数据无效"));
+        }
     }
     let chars = state.get(&["troop", "chars"]).unwrap_or_else(|| json!({}));
     let chars = chars.as_object().cloned().unwrap_or_default();
@@ -1078,6 +1149,11 @@ pub fn init_card(
     root["current"]["status"]["state"] = json!("STANDBY");
     root["outer"]["squad"] = Value::Array(squad);
     root["current"]["cards"] = Value::Object(cards);
+    ext_set(
+        state,
+        &["tower", ASSIST_USED],
+        json!(!assist_list.is_empty()),
+    )?;
     store_tower(state, root)?;
     Ok(true)
 }
@@ -1127,7 +1203,11 @@ fn char_card_from(
     card
 }
 /// /tower/battleStart —— 记录坐标与尝试次数，并登记本场战斗凭证。
-pub fn battle_start(state: &mut PlayerState, stage_id: &str) -> Result<(), RuleError> {
+pub fn battle_start(
+    state: &mut PlayerState,
+    stage_id: &str,
+    battle_id: &str,
+) -> Result<(), RuleError> {
     let mut root = read_tower(state);
     require_state(&root, "STANDBY")?;
     let layer = root["current"]["layer"]
@@ -1143,7 +1223,7 @@ pub fn battle_start(state: &mut PlayerState, stage_id: &str) -> Result<(), RuleE
     ext_set(
         state,
         &["tower", PENDING_BATTLE],
-        json!({ "stageId": stage_id }),
+        json!({ "stageId": stage_id, "battleId": battle_id }),
     )?;
     store_tower(state, root)?;
     Ok(())
@@ -1225,13 +1305,13 @@ fn apply_battle_result(
     };
     let tower_id = at_str(&root["current"]["status"], "tower").to_string();
     let is_hard = at_bool(&root["current"]["status"], "isHard");
-    let (tally_low_before, tally_high_before) = current_tally(&root);
+    let (tally_low_before, tally_high_before) = current_tally(state, &root);
     let mut finished_tower = false;
     if passed {
         let layer_count = layer.len();
         // 层作战报酬先记入「任务酬劳统计」（settleGame 时按周期剩余可入库数发放）。
-        out.drop = accumulate_level_drops(&mut root, package, &stage_id);
-        let (tally_low_after, tally_high_after) = current_tally(&root);
+        out.drop = accumulate_level_drops(state, &mut root, package, &stage_id)?;
+        let (tally_low_after, tally_high_after) = current_tally(state, &root);
         out.reward = SweepReward {
             low_from: tally_low_before,
             low_to: tally_low_after,
@@ -1454,7 +1534,8 @@ pub fn recruit(
     }
     let candidate = build_recruit_candidate(state, package, &root["current"]["cards"], seed);
     root["current"]["halftime"]["candidate"] = candidate;
-    ensure_season_missions(package, &mut root["season"], now);
+    let tower_history = root["outer"]["towers"].clone();
+    ensure_season_missions(package, &mut root["season"], &tower_history, now);
     if let Some(profession) = recruited_profession.as_deref() {
         advance_recruit_mission(package, &mut root["season"], profession);
     }
@@ -1533,6 +1614,9 @@ pub fn settle_game(
         cleared_layers: cleared,
         granted: Vec::new(),
     };
+    let assisted = ext_get(state, &["tower", ASSIST_USED])
+        .and_then(|value| value.as_bool())
+        .unwrap_or(true);
     if !tower.is_empty() && cleared > 0 {
         // 周期清理记录（8 档 token，不计入奖励周期可入库额度）
         let mut rec = outer_tower_record(&mut root, &tower);
@@ -1550,25 +1634,34 @@ pub fn settle_game(
         if let Some(slot) = outer_towers_mut(&mut root).get_mut(&tower) {
             *slot = rec;
         }
+        if !assisted {
+            let detail = detail_const(package);
+            let mode = if is_hard { "hardBest" } else { "best" };
+            let path = ["tower", NO_ASSIST_RECORDS, tower.as_str(), mode];
+            let previous = ext_get(state, &path)
+                .and_then(|value| value.as_i64())
+                .unwrap_or(0);
+            let no_assist_best = previous.max(cleared);
+            ext_set(state, &path, json!(no_assist_best))?;
+            let open_layer = if is_hard {
+                detail.sweep_open_hard
+            } else {
+                detail.sweep_open_normal
+            };
+            if now >= detail.sweep_start && no_assist_best >= open_layer {
+                let field = if is_hard { "canSweepHard" } else { "canSweep" };
+                root["outer"]["towers"][&tower][field] = json!(true);
+            }
+        }
         if full_clear && is_training_tower(package, &tower) {
             root["outer"]["training"][&tower] = json!(1);
         }
         let season = current_season(package, now);
-        let in_season = season
-            .as_ref()
-            .map(|info| info.towers.iter().any(|id| id == &tower))
-            .unwrap_or(false);
-        if full_clear && in_season {
-            if is_hard {
-                root["outer"]["towers"][&tower]["canSweepHard"] = json!(true);
-            } else {
-                root["outer"]["towers"][&tower]["canSweep"] = json!(true);
-            }
-        }
         if full_clear {
             root["outer"]["hasTowerPass"] = json!(1);
             if let Some(info) = season.as_ref() {
-                ensure_season_missions(package, &mut root["season"], now);
+                let tower_history = root["outer"]["towers"].clone();
+                ensure_season_missions(package, &mut root["season"], &tower_history, now);
                 if !god_card.is_empty() && at_str(&root["season"], "id") == info.id {
                     push_unique(
                         &mut root["season"]["passWithGodCard"][&god_card],
@@ -1587,7 +1680,8 @@ pub fn settle_game(
             && now >= detail_const(package).squad_mem_start
         {
             if let Some(info) = season.as_ref() {
-                ensure_season_missions(package, &mut root["season"], now);
+                let tower_history = root["outer"]["towers"].clone();
+                ensure_season_missions(package, &mut root["season"], &tower_history, now);
                 if at_str(&root["season"], "id") == info.id {
                     let slots = &mut root["season"]["slots"];
                     if let Some(map) = slots.as_object_mut() {
@@ -1601,7 +1695,8 @@ pub fn settle_game(
             }
         }
         // 赛季任务推进（结算类模板）
-        ensure_season_missions(package, &mut root["season"], now);
+        let tower_history = root["outer"]["towers"].clone();
+        ensure_season_missions(package, &mut root["season"], &tower_history, now);
         let profiles = squad_profiles(state, package, &root["outer"]["squad"]);
         let context = SettleContext {
             god_card: god_card.clone(),
@@ -1619,6 +1714,7 @@ pub fn settle_game(
     // 任务酬劳统计入库（受当期奖励周期剩余可入库数限制，超出部分作废；prts.wiki 保全派驻）。
     let mut tally_granted = settle_tally(state, package, &mut root, now)?;
     outcome.granted.append(&mut tally_granted);
+    let _ = ext_remove(state, &["tower", ASSIST_USED]);
     // 无论成败都清空对局（参考实现语义：layer/cards/godCard/halftime/trap 全空）。
     root["current"] = empty_current();
     store_tower(state, root)?;
@@ -1660,6 +1756,13 @@ pub fn layer_reward(
         }
         wanted.sort_unstable();
         wanted.dedup();
+    }
+    if wanted.is_empty()
+        && current_season(package, now)
+            .is_some_and(|season| season.replicated_towers.iter().any(|id| id == &tower_id))
+    {
+        let historical_best = at_i64(&root["outer"]["towers"][&tower_id], "best");
+        wanted.extend(1..=historical_best.max(0));
     }
     if wanted.is_empty() {
         return Ok(Vec::new());
@@ -1710,7 +1813,8 @@ pub fn season_mission_award(
 ) -> Result<Vec<GrantedItem>, RuleError> {
     let mut root = read_tower(state);
     ensure_period(package, &mut root, now);
-    ensure_season_missions(package, &mut root["season"], now);
+    let tower_history = root["outer"]["towers"].clone();
+    ensure_season_missions(package, &mut root["season"], &tower_history, now);
     let wanted: Vec<String> = match mission_ids {
         Some(ids) if !ids.is_empty() => ids.to_vec(),
         _ => missions_of(&root["season"]),
@@ -1739,13 +1843,14 @@ pub fn season_mission_award(
     Ok(granted)
 }
 
-/// /tower/sweepGame —— 全层首通扫荡（需 canSweep/canSweepHard；itemId 存在才扣费）。
+/// /tower/sweepGame —— 按无助战纪录跳过对应层数并立即结算。
 pub fn sweep_game(
     state: &mut PlayerState,
     package: Option<&Package>,
     tower: Option<&str>,
     is_hard: Option<bool>,
     item_id: Option<&str>,
+    inst_ids: &[i64],
     now: i64,
 ) -> Result<TowerSweepOutcome, RuleError> {
     let mut root = read_tower(state);
@@ -1758,6 +1863,12 @@ pub fn sweep_game(
         .to_string();
     let hard = is_hard.unwrap_or(false);
     if tower_id.is_empty() {
+        return Ok(TowerSweepOutcome::default());
+    }
+    let Some(season) = current_season(package, now) else {
+        return Ok(TowerSweepOutcome::default());
+    };
+    if !season.towers.iter().any(|id| id == &tower_id) {
         return Ok(TowerSweepOutcome::default());
     }
     let rec = root["outer"]["towers"][&tower_id].clone();
@@ -1773,26 +1884,67 @@ pub fn sweep_game(
         return Ok(TowerSweepOutcome::default());
     }
     let detail = detail_const(package);
+    if now < detail.sweep_start {
+        return Ok(TowerSweepOutcome::default());
+    }
+    let best_field = if hard { "hardBest" } else { "best" };
+    let best = at_i64(&rec, best_field).max(0);
+    let open_layer = if hard {
+        detail.sweep_open_hard
+    } else {
+        detail.sweep_open_normal
+    };
+    let no_assist_best = ext_get(
+        state,
+        &["tower", NO_ASSIST_RECORDS, tower_id.as_str(), best_field],
+    )
+    .and_then(|value| value.as_i64())
+    .unwrap_or_else(|| if unlocked { best } else { 0 });
+    if best < open_layer || no_assist_best < open_layer {
+        return Ok(TowerSweepOutcome::default());
+    }
     let cost = detail.sweep_cost.max(0);
-    if let Some(item) = item_id.map(str::trim).filter(|value| !value.is_empty()) {
-        if cost > 0 {
-            let ty = package
-                .and_then(|pkg| crate::item::item_type_name(pkg, item))
-                .unwrap_or_else(|| "MATERIAL".to_string());
-            if deduct(state, &ty, item, item, None, cost).is_err() {
-                return Ok(TowerSweepOutcome::default());
-            }
+    if item_id.map(str::trim) != Some(SWEEP_ITEM) || inst_ids.len() != cost as usize {
+        return Ok(TowerSweepOutcome::default());
+    }
+    let item_type = package
+        .and_then(|pkg| crate::item::item_type_name(pkg, SWEEP_ITEM))
+        .unwrap_or_else(|| "EXTERMINATION_AGENT".to_string());
+    if item_type != "EXTERMINATION_AGENT" || inst_ids.iter().any(|inst| *inst <= 0) {
+        return Ok(TowerSweepOutcome::default());
+    }
+    let mut instance_costs = BTreeMap::new();
+    for inst_id in inst_ids {
+        *instance_costs.entry(*inst_id).or_insert(0i64) += 1;
+    }
+    let item_name = package
+        .and_then(|pkg| pkg.record("item_table", "Items", SWEEP_ITEM))
+        .and_then(|record| record.str("Name"))
+        .unwrap_or("常态事务代理卡");
+    for (inst_id, count) in &instance_costs {
+        let inst = inst_id.to_string();
+        let held = state
+            .get_i64(&["consumable", SWEEP_ITEM, inst.as_str(), "count"])
+            .unwrap_or(0);
+        let expires = state
+            .get_i64(&["consumable", SWEEP_ITEM, inst.as_str(), "ts"])
+            .unwrap_or(-1);
+        if held < *count || (expires > 0 && expires <= now) {
+            return Ok(TowerSweepOutcome::default());
         }
+    }
+    for (inst_id, count) in instance_costs {
+        let inst = inst_id.to_string();
+        deduct(state, &item_type, item_name, SWEEP_ITEM, Some(&inst), count)?;
     }
     let low_before = state.inventory_count(&detail.lower_item);
     let high_before = state.inventory_count(&detail.higher_item);
     // 代理卡（常态事务）：跳过作战并立即结算相应报酬，受当期可入库额度限制。
-    let skipped = sweep_tally(package, &mut root, &tower_id, hard);
+    let skipped = sweep_tally(package, &mut root, &tower_id, hard, best);
     let level_count = tower_levels(package, &tower_id, hard).len() as i64;
-    let layers: Vec<i64> = (1..=level_count).collect();
+    let layers: Vec<i64> = (1..=best.min(level_count)).collect();
     let mut rec = outer_tower_record(&mut root, &tower_id);
     let granted = claim_layer_rewards(package, &mut rec, &layers, hard);
-    let best = at_i64(&rec, "best");
     if let Some(slot) = outer_towers_mut(&mut root).get_mut(&tower_id) {
         *slot = rec;
     }
@@ -1920,12 +2072,20 @@ fn normalize_layers(package: Option<&Package>, layers: Option<&Value>) -> Vec<i6
     out
 }
 
-/// 懒建立赛季任务表：`season.id` 只在为空时按当期赛季设置，之后不换代（R9）。
-fn ensure_season_missions(package: Option<&Package>, season: &mut Value, now: i64) {
-    if at_str(season, "id").is_empty() {
-        if let Some(info) = current_season(package, now) {
+/// 按当前派驻周期重建任务，并把复刻区域的历史通关投影进对应任务。
+fn ensure_season_missions(
+    package: Option<&Package>,
+    season: &mut Value,
+    tower_history: &Value,
+    now: i64,
+) {
+    if let Some(info) = current_season(package, now) {
+        if at_str(season, "id") != info.id {
             season["id"] = json!(info.id);
             season["finishTs"] = json!(info.end);
+            season["missions"] = json!({});
+            season["passWithGodCard"] = json!({});
+            season["slots"] = json!({});
         }
     }
     let season_id = at_str(season, "id").to_string();
@@ -1953,6 +2113,26 @@ fn ensure_season_missions(package: Option<&Package>, season: &mut Value, now: i6
             }
             if !entry.get("hasRecv").map(Value::is_boolean).unwrap_or(false) {
                 entry["hasRecv"] = json!(false);
+            }
+        }
+    }
+    if let Some(info) = current_season(package, now) {
+        for mission_id in mission_ids_of_group(package, &season_id) {
+            let Some(def) = mission_def(package, &mission_id) else {
+                continue;
+            };
+            if def.template != "TowerSettlePass" {
+                continue;
+            }
+            let tower_id = def.param.get(1).map(String::as_str).unwrap_or("");
+            if !info.replicated_towers.iter().any(|tower| tower == tower_id) {
+                continue;
+            }
+            let total = tower_levels(package, tower_id, false).len() as i64;
+            let best = at_i64(&tower_history[tower_id], "best");
+            if total > 0 && best >= total {
+                season["missions"][&mission_id]["value"] =
+                    json!(at_i64(&season["missions"][&mission_id], "target").max(1));
             }
         }
     }
