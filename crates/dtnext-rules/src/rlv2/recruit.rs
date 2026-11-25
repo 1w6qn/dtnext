@@ -1,9 +1,10 @@
 //! 集成战略 V2 招募券发放与招募生命周期。
 
 use super::*;
-use crate::char_growth::{GAME_DATA_CLASS, GAME_DATA_TABLE, char_equips, official_skills};
+use crate::char_growth::{char_equips, official_skills, GAME_DATA_CLASS, GAME_DATA_TABLE};
 use crate::char_ops::{CHARACTER_TABLE, CHARS_CONTAINER};
 use dtnext_data::List;
+use std::collections::{BTreeMap, BTreeSet};
 
 // ---------------------------------------------------------------------------
 // 招募券
@@ -27,6 +28,7 @@ const RL06_RANDOM_TICKET: &str = "rogue_6_recruit_ticket_5star";
 const RL06_GROUND_TICKETS: [&str; 4] = ["pioneer", "warrior", "tank", "special"];
 const RL06_RANGED_TICKETS: [&str; 4] = ["sniper", "caster", "support", "medic"];
 pub(super) const RETIRED_TROOP_INST: &[&str] = &["rlv2", "run", "retiredTroopInst"];
+const RECRUIT_EFFECT_STATE: &[&str] = &["rlv2", "run", "recruitEffects"];
 
 pub(super) fn next_troop_inst(
     state: &mut PlayerState,
@@ -35,7 +37,8 @@ pub(super) fn next_troop_inst(
     let retired = crate::ext::ext_get(state, RETIRED_TROOP_INST)
         .and_then(|value| value.as_i64())
         .unwrap_or(0);
-    chars.keys()
+    chars
+        .keys()
         .filter_map(|key| key.parse::<i64>().ok())
         .fold(retired, i64::max)
         .checked_add(1)
@@ -63,6 +66,27 @@ fn ticket_pool(detail: &Record<'_>, theme: &str) -> Vec<String> {
     }
     out.sort();
     out
+}
+
+pub(super) fn battle_recruit_ticket_pool(detail: &Record<'_>, theme: &str) -> Vec<String> {
+    ticket_pool(detail, theme)
+        .into_iter()
+        .filter(|suffix| {
+            PROFESSIONS
+                .iter()
+                .any(|(_, profession)| suffix == profession)
+                || matches!(suffix.as_str(), "all" | "quad_melee" | "quad_ranged")
+                || matches!(
+                    suffix.as_str(),
+                    "double_1" | "double_2" | "double_3" | "double_4"
+                )
+                || matches!(
+                    suffix.as_str(),
+                    "all_discount" | "quad_melee_discount" | "quad_ranged_discount"
+                )
+        })
+        .map(|suffix| ticket_id(theme, &suffix))
+        .collect()
 }
 
 fn ticket_id(theme: &str, suffix: &str) -> String {
@@ -112,11 +136,23 @@ fn pick_recruit_tickets(
     let rng_seed = seed(now, theme, select);
     let desc = recruit_group_desc(detail, select).unwrap_or_default();
     if desc.is_empty() {
-        return pick_pool_n(rng_seed, &base_pool, 3, pool_config, PoolKind::RecruitTicket);
+        return pick_pool_n(
+            rng_seed,
+            &base_pool,
+            3,
+            pool_config,
+            PoolKind::RecruitTicket,
+        );
     }
     if desc.contains("随机") {
         if select.starts_with("recruit_group_m") || game_mode == "MONTH_TEAM" {
-            return pick_pool_n(rng_seed, &base_pool, 2, pool_config, PoolKind::RecruitTicket);
+            return pick_pool_n(
+                rng_seed,
+                &base_pool,
+                2,
+                pool_config,
+                PoolKind::RecruitTicket,
+            );
         }
         let preferred: Vec<String> = RANDOM_TICKETS
             .iter()
@@ -126,7 +162,13 @@ fn pick_recruit_tickets(
         if preferred.len() == RANDOM_TICKETS.len() && pool_config.is_none() {
             return preferred;
         }
-        return pick_pool_n(rng_seed, &preferred, 3, pool_config, PoolKind::RecruitTicket);
+        return pick_pool_n(
+            rng_seed,
+            &preferred,
+            3,
+            pool_config,
+            PoolKind::RecruitTicket,
+        );
     }
     // 按中文职业名在 Desc 里出现的先后顺序取券。
     let mut hits: Vec<(usize, String)> = Vec::new();
@@ -134,8 +176,7 @@ fn pick_recruit_tickets(
         if let Some(pos) = desc.find(cn) {
             let id = ticket_id(theme, en);
             if pool.iter().any(|suffix| ticket_id(theme, suffix) == id)
-                && pool_config
-                    .and_then(|config| config.weight(PoolKind::RecruitTicket, &id))
+                && pool_config.and_then(|config| config.weight(PoolKind::RecruitTicket, &id))
                     != Some(0)
             {
                 hits.push((pos, id));
@@ -151,7 +192,88 @@ fn pick_recruit_tickets(
         }
     }
     if out.is_empty() {
-        return pick_pool_n(rng_seed, &base_pool, 3, pool_config, PoolKind::RecruitTicket);
+        return pick_pool_n(
+            rng_seed,
+            &base_pool,
+            3,
+            pool_config,
+            PoolKind::RecruitTicket,
+        );
+    }
+    out
+}
+
+fn initial_recruit_bonus_tickets(
+    pkg: &Package,
+    theme: &str,
+    detail: &Record<'_>,
+    current: &Value,
+    now: i64,
+    group: &str,
+    pool_config: Option<&RunPoolConfig>,
+) -> Vec<String> {
+    let Some(relics) = current
+        .pointer("/inventory/relic")
+        .and_then(Value::as_object)
+    else {
+        return Vec::new();
+    };
+    let mut entries: Vec<_> = relics.iter().collect();
+    entries.sort_by(|left, right| left.0.cmp(right.0));
+    let mut out = Vec::new();
+    for (slot, item) in entries {
+        if item["used"].as_bool() == Some(true) {
+            continue;
+        }
+        let Some(id) = item["id"].as_str() else {
+            continue;
+        };
+        let Some(buffs) = relic_buffs(pkg, theme, id) else {
+            continue;
+        };
+        for buff in buffs
+            .into_iter()
+            .filter(|buff| buff.key == "initial_recruit_reward")
+        {
+            let Some(reward) = buff.text("id") else {
+                continue;
+            };
+            let count = buff.num("count").unwrap_or(1.0).max(0.0).min(10.0) as usize;
+            if count == 0 {
+                continue;
+            }
+            if let Some(pool_suffix) = reward.strip_prefix("pool_init_recruit_random_") {
+                if !matches!(pool_suffix, "sp" | "vip" | "spband") {
+                    continue;
+                }
+                let mut pool: Vec<String> = ticket_pool(detail, theme)
+                    .into_iter()
+                    .map(|suffix| ticket_id(theme, &suffix))
+                    .filter(|ticket| {
+                        let ticket_class = if pool_suffix == "spband" {
+                            "sp"
+                        } else {
+                            pool_suffix
+                        };
+                        ticket.ends_with(&format!("_{ticket_class}"))
+                    })
+                    .collect();
+                pool.sort();
+                out.extend(pick_pool_n(
+                    seed(
+                        now,
+                        theme,
+                        &format!("initial-recruit|{group}|{slot}|{reward}"),
+                    ),
+                    &pool,
+                    count,
+                    pool_config,
+                    PoolKind::RecruitTicket,
+                ));
+            } else if recruit_ticket_info(detail, &reward).is_some() {
+                out.extend(std::iter::repeat_n(reward, count));
+            }
+        }
     }
     out
 }
@@ -175,7 +297,10 @@ fn blackstream_initial_tickets(
     let missing_ticket = || RuleError::internal("黑流树海开局招募券配置缺失");
     if let Some(fixed) = fixed {
         let tickets: Vec<_> = fixed.map(|role| ticket_id("rogue_6", role)).into();
-        if tickets.iter().any(|id| recruit_ticket_info(detail, id).is_none()) {
+        if tickets
+            .iter()
+            .any(|id| recruit_ticket_info(detail, id).is_none())
+        {
             return Err(missing_ticket());
         }
         return Ok(tickets);
@@ -188,14 +313,21 @@ fn blackstream_initial_tickets(
         }
         tickets.push(RL06_RANDOM_TICKET.to_owned());
     }
-    for (kind, roles) in [("ground", RL06_GROUND_TICKETS), ("ranged", RL06_RANGED_TICKETS)] {
+    for (kind, roles) in [
+        ("ground", RL06_GROUND_TICKETS),
+        ("ranged", RL06_RANGED_TICKETS),
+    ] {
         let candidates: Vec<_> = roles
             .map(|role| ticket_id("rogue_6", role))
             .into_iter()
             .filter(|id| recruit_ticket_info(detail, id).is_some())
             .collect();
         let chosen = pick_pool_n(
-            seed(run_seed as i64, "rogue_6", &format!("initial-recruit|{group}|{kind}")),
+            seed(
+                run_seed as i64,
+                "rogue_6",
+                &format!("initial-recruit|{group}|{kind}"),
+            ),
             &candidates,
             1,
             pool_config,
@@ -208,11 +340,16 @@ fn blackstream_initial_tickets(
     Ok(tickets)
 }
 
-fn show_blackstream_practitioner(current: &Value, detail: &Record<'_>, init: &mut Map<String, Value>) {
+fn show_blackstream_practitioner(
+    current: &Value,
+    detail: &Record<'_>,
+    init: &mut Map<String, Value>,
+) {
     let Some(team) = current.pointer("/game/predefined").and_then(Value::as_str) else {
         return;
     };
-    let Some(chars) = scrap::row(detail, "MonthSquad", team).and_then(|row| row.list("TeamChars")) else {
+    let Some(chars) = scrap::row(detail, "MonthSquad", team).and_then(|row| row.list("TeamChars"))
+    else {
         return;
     };
     let show = (0..chars.len())
@@ -242,6 +379,19 @@ pub fn choose_initial_recruit_set(
     now: i64,
     select: &str,
 ) -> Result<(), RuleError> {
+    let mut candidate = state.fork();
+    if choose_initial_recruit_set_inner(&mut candidate, pkg, now, select)? {
+        *state = candidate;
+    }
+    Ok(())
+}
+
+fn choose_initial_recruit_set_inner(
+    state: &mut PlayerState,
+    pkg: &Package,
+    now: i64,
+    select: &str,
+) -> Result<bool, RuleError> {
     let Some(theme) = current_theme(state) else {
         return Err(RuleError::bad_request("当前没有进行中的集成战略对局"));
     };
@@ -262,23 +412,29 @@ pub fn choose_initial_recruit_set(
         .unwrap_or_default();
     let is_blackstream = theme == "rogue_6";
     let is_monthly = game_mode == "MONTH_TEAM";
-    if is_blackstream
-        && (player["state"].as_str() != Some("INIT")
-            || (select == "recruit_group_random" && !super::blackstream_opening::random_group_unlocked(state))
-            || pending.first().is_none_or(|event| {
-                event["type"].as_str() != Some("GAME_INIT_RECRUIT_SET")
-                    || !event.pointer("/content/initRecruitSet/option")
+    let Some(first) = pending.first() else {
+        return Ok(false);
+    };
+    if player["state"].as_str() != Some("INIT")
+        || first["type"].as_str() != Some("GAME_INIT_RECRUIT_SET")
+        || !first
+            .pointer("/content/initRecruitSet/option")
                         .and_then(Value::as_array)
                         .is_some_and(|options| options.iter().any(|value| value.as_str() == Some(select)))
-            }))
     {
-        return Ok(());
+        return Ok(false);
+    }
+    if is_blackstream
+        && select == "recruit_group_random"
+        && !super::blackstream_opening::random_group_unlocked(state)
+    {
+        return Ok(false);
     }
     let Some(recruit_index) = pending
         .iter()
         .position(|e| e.get("type").and_then(Value::as_str) == Some("GAME_INIT_RECRUIT"))
     else {
-        return Ok(());
+        return Ok(false);
     };
     let tickets_empty = pending[recruit_index]
         .get("content")
@@ -288,17 +444,44 @@ pub fn choose_initial_recruit_set(
         .map(|t| t.is_empty())
         .unwrap_or(false);
     if !tickets_empty {
-        return Ok(());
+        return Ok(false);
     }
     let Some(detail) = pkg.record(RLV2_TABLE, RLV2_DETAILS, &theme) else {
         return Err(RuleError::bad_request(format!("未知集成战略主题：{theme}")));
     };
     let current = state.get(&["rlv2", "current"]).unwrap_or(Value::Null);
-    let picked = if is_blackstream {
-        blackstream_initial_tickets(state, &current, &detail, select, is_monthly, pool_config.as_ref())?
+    let mut picked = if is_blackstream {
+        blackstream_initial_tickets(
+            state,
+            &current,
+            &detail,
+            select,
+            is_monthly,
+            pool_config.as_ref(),
+        )?
     } else {
-        pick_recruit_tickets(pkg, &theme, &detail, select, &game_mode, now, pool_config.as_ref())
+        pick_recruit_tickets(
+            pkg,
+            &theme,
+            &detail,
+            select,
+            &game_mode,
+            now,
+            pool_config.as_ref(),
+        )
     };
+    picked.extend(initial_recruit_bonus_tickets(
+        pkg,
+        &theme,
+        &detail,
+        &current,
+        now,
+        select,
+        pool_config.as_ref(),
+    ));
+    if picked.is_empty() {
+        return Err(RuleError::internal("开局招募组合没有可用招募券"));
+    }
 
     let mut inventory = state
         .get(&["rlv2", "current", "inventory"])
@@ -354,10 +537,274 @@ pub fn choose_initial_recruit_set(
         obj.insert("pending".into(), Value::Array(rest));
     }
     if is_blackstream {
-        crate::ext::ext_set(state, &["rlv2", "run", "initialRecruitGroup"], json!(select))?;
+        crate::ext::ext_set(
+            state,
+            &["rlv2", "run", "initialRecruitGroup"],
+            json!(select),
+        )?;
     }
     state.set_value(&["rlv2", "current", "player"], player)?;
     state.set_value(&["rlv2", "current", "inventory"], inventory)?;
+    Ok(true)
+}
+
+fn has_recruit_pending(player: &Value, ticket_index: &str) -> bool {
+    player
+        .get("pending")
+        .and_then(Value::as_array)
+        .is_some_and(|pending| {
+            pending.iter().any(|event| {
+                event["type"].as_str() == Some("RECRUIT")
+                    && event
+                        .pointer("/content/recruit/ticket")
+                        .and_then(Value::as_str)
+                        == Some(ticket_index)
+            })
+        })
+}
+
+fn ensure_recruit_pending(
+    state: &mut PlayerState,
+    player: &mut Value,
+    ticket_index: &str,
+) -> Result<bool, RuleError> {
+    if has_recruit_pending(player, ticket_index) {
+        return Ok(false);
+    }
+    let event_index = next_event_index(state)?;
+    let mut pending = player
+        .get("pending")
+        .and_then(Value::as_array)
+        .cloned()
+        .unwrap_or_default();
+    pending.insert(
+        0,
+        json!({
+            "index": format!("e_{event_index}"),
+            "type": "RECRUIT",
+            "content": { "recruit": { "ticket": ticket_index } },
+        }),
+    );
+    player["pending"] = Value::Array(pending);
+    Ok(true)
+}
+
+fn unavailable_once_relics(state: &mut PlayerState, ticket_index: &str) -> Vec<String> {
+    let effects = crate::ext::ext_get(state, RECRUIT_EFFECT_STATE).unwrap_or_else(|| json!({}));
+    let mut slots = effects["onceSpent"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter_map(Value::as_str)
+        .map(str::to_owned)
+        .collect::<Vec<_>>();
+    if let Some(reservations) = effects["onceReserved"].as_object() {
+        for (reserved_ticket, reserved_slots) in reservations {
+            if reserved_ticket == ticket_index {
+                continue;
+            }
+            slots.extend(
+                reserved_slots
+                    .as_array()
+                    .into_iter()
+                    .flatten()
+                    .filter_map(Value::as_str)
+                    .map(str::to_owned),
+            );
+        }
+    }
+    slots.sort();
+    slots.dedup();
+    slots
+}
+
+fn reserved_limited_direct_tickets(state: &mut PlayerState, ticket_index: &str) -> i64 {
+    crate::ext::ext_get(state, RECRUIT_EFFECT_STATE)
+        .and_then(|effects| {
+            effects
+                .get("limitedDirect")
+                .and_then(Value::as_object)
+                .map(|tickets| {
+                    tickets
+                        .iter()
+                        .filter(|(ticket, options)| {
+                            ticket.as_str() != ticket_index
+                                && options
+                                    .as_array()
+                                    .is_some_and(|options| !options.is_empty())
+                        })
+                        .count() as i64
+                })
+        })
+        .unwrap_or(0)
+}
+
+fn save_ticket_recruit_effects(
+    state: &mut PlayerState,
+    ticket_index: &str,
+    once_slots_by_option: &BTreeMap<String, Vec<String>>,
+    limited_direct_options: &[String],
+    replace_prefix: Option<&str>,
+) -> Result<bool, RuleError> {
+    if replace_prefix.is_none()
+        && once_slots_by_option.is_empty()
+        && limited_direct_options.is_empty()
+    {
+        return Ok(false);
+    }
+    let mut effects = crate::ext::ext_get(state, RECRUIT_EFFECT_STATE).unwrap_or_else(|| {
+        json!({
+            "onceSpent": [],
+            "onceReserved": {},
+            "onceOptions": {},
+            "limitedDirect": {},
+        })
+    });
+    let before = effects.clone();
+    let mut once_options = effects["onceOptions"]
+        .as_object()
+        .cloned()
+        .unwrap_or_default();
+    let mut ticket_options = once_options
+        .get(ticket_index)
+        .and_then(Value::as_object)
+        .cloned()
+        .unwrap_or_default();
+    if let Some(prefix) = replace_prefix {
+        ticket_options.retain(|option, _| !option.starts_with(prefix));
+    }
+    for (option, slots) in once_slots_by_option {
+        let mut option_slots = ticket_options
+            .get(option)
+            .and_then(Value::as_array)
+            .cloned()
+            .unwrap_or_default();
+        for slot in slots {
+            if !option_slots
+                .iter()
+                .any(|value| value.as_str() == Some(slot))
+            {
+                option_slots.push(json!(slot));
+            }
+        }
+        ticket_options.insert(option.clone(), Value::Array(option_slots));
+    }
+    let mut reserved_slots = BTreeSet::new();
+    for slots in ticket_options.values().filter_map(Value::as_array) {
+        reserved_slots.extend(slots.iter().filter_map(Value::as_str).map(str::to_owned));
+    }
+    if ticket_options.is_empty() {
+        once_options.remove(ticket_index);
+    } else {
+        once_options.insert(ticket_index.to_owned(), Value::Object(ticket_options));
+    }
+    effects["onceOptions"] = Value::Object(once_options);
+
+    let mut reservations = effects["onceReserved"]
+        .as_object()
+        .cloned()
+        .unwrap_or_default();
+    if reserved_slots.is_empty() {
+        reservations.remove(ticket_index);
+    } else {
+        reservations.insert(
+            ticket_index.to_owned(),
+            Value::Array(reserved_slots.into_iter().map(Value::String).collect()),
+        );
+    }
+    effects["onceReserved"] = Value::Object(reservations);
+
+    let mut limited_direct = effects["limitedDirect"]
+        .as_object()
+        .cloned()
+        .unwrap_or_default();
+    let mut options = limited_direct
+        .get(ticket_index)
+        .and_then(Value::as_array)
+        .cloned()
+        .unwrap_or_default();
+    if let Some(prefix) = replace_prefix {
+        options.retain(|value| {
+            !value
+                .as_str()
+                .is_some_and(|option| option.starts_with(prefix))
+        });
+    }
+    for option in limited_direct_options {
+        if !options.iter().any(|value| value.as_str() == Some(option)) {
+            options.push(json!(option));
+        }
+    }
+    if options.is_empty() {
+        limited_direct.remove(ticket_index);
+    } else {
+        limited_direct.insert(ticket_index.to_owned(), Value::Array(options));
+    }
+    effects["limitedDirect"] = Value::Object(limited_direct);
+    if before == effects {
+        return Ok(false);
+    }
+    crate::ext::ext_set(state, RECRUIT_EFFECT_STATE, effects)?;
+    Ok(true)
+}
+
+fn finish_ticket_recruit_effects(
+    state: &mut PlayerState,
+    ticket_index: &str,
+    option_id: Option<&str>,
+    recruited: bool,
+) -> Result<(), RuleError> {
+    let Some(mut effects) = crate::ext::ext_get(state, RECRUIT_EFFECT_STATE) else {
+        return Ok(());
+    };
+    let once_slots = option_id
+        .and_then(|option| {
+            effects["onceOptions"]
+                .get(ticket_index)
+                .and_then(|options| options.get(option))
+        })
+        .and_then(Value::as_array)
+        .cloned()
+        .unwrap_or_default();
+    let mut once_spent = effects["onceSpent"].as_array().cloned().unwrap_or_default();
+    if recruited {
+        for slot in once_slots {
+            if !once_spent.iter().any(|value| value == &slot) {
+                once_spent.push(slot);
+            }
+        }
+        effects["onceSpent"] = Value::Array(once_spent);
+    }
+    if let Some(reservations) = effects["onceReserved"].as_object_mut() {
+        reservations.remove(ticket_index);
+    }
+    if let Some(options) = effects["onceOptions"].as_object_mut() {
+        options.remove(ticket_index);
+    }
+    let limited_direct = effects["limitedDirect"]
+        .get(ticket_index)
+        .and_then(Value::as_array)
+        .is_some_and(|options| {
+            recruited
+                && option_id.is_some_and(|option_id| {
+                    options
+                        .iter()
+                        .any(|value| value.as_str() == Some(option_id))
+                })
+        });
+    if let Some(options) = effects["limitedDirect"].as_object_mut() {
+        options.remove(ticket_index);
+    }
+    crate::ext::ext_set(state, RECRUIT_EFFECT_STATE, effects)?;
+    if limited_direct {
+        let used = crate::ext::ext_get_i64(state, super::blackstream_bands::DIRECT_RECRUITS_USED)
+            .unwrap_or(0);
+        crate::ext::ext_set_i64(
+            state,
+            super::blackstream_bands::DIRECT_RECRUITS_USED,
+            used.saturating_add(1),
+        )?;
+    }
     Ok(())
 }
 
@@ -392,13 +839,12 @@ pub(super) fn add_recruit_ticket_entry(current: &mut Value, ticket_id: &str, now
     index
 }
 
-/// 招募券入账：inventory.recruit 的槽位 t_1/t_2/...，并前插 RECRUIT pending 事件。
+/// 招募券入账：inventory.recruit 的槽位 t_1/t_2/...，并确保存在对应 RECRUIT pending。
 ///
 /// 官方抓包（chooseBattleReward 2025-01-20T08-26-03）：选到招募券时 inventory.recruit 新增
 /// t_N（state=1 且 list 是服务端摇出的候选），pending 头部插入
-/// {index:"e_N",type:"RECRUIT",content:{recruit:{ticket:"t_N"}}}。
-/// 本实现没有候选生成器（招募流程未实现），只按「开局券」形状写 state=0/list=[]，
-/// 由后续招募端点补齐候选（WEAK）。
+/// {index:"e_N",type:"RECRUIT",content:{recruit:{ticket:"t_N"}}}。本实现先记录待激活票，
+/// 后由 activeRecruitTicket 生成并冻结候选。
 pub(super) fn gain_recruit_ticket(
     state: &mut PlayerState,
     player: &mut Value,
@@ -414,22 +860,121 @@ pub(super) fn gain_recruit_ticket(
     {
         ticket["from"] = json!("battle");
     }
-    let event_index = next_event_index(state)?;
-    let mut pending = player
-        .get("pending")
+    ensure_recruit_pending(state, player, &index)?;
+    Ok(())
+}
+
+fn stash_recruit_pool(detail: &Record<'_>, theme: &str, pool_id: &str) -> Vec<String> {
+    let Some(tickets) = detail.list("StashableTickets") else {
+        return Vec::new();
+    };
+    let special_only = matches!(pool_id, "pool_recruit_band_23_2" | "pool_recruit_spband");
+    let mut pool = (0..tickets.len())
+        .filter_map(|index| tickets.table(index)?.str("Key").map(str::to_owned))
+        .filter(|id| id.starts_with(&format!("{theme}_recruit_ticket_")))
+        .filter(|id| !special_only || id.ends_with("_sp"))
+        .collect::<Vec<_>>();
+    pool.sort();
+    pool
+}
+
+pub(super) fn reward_stashed_recruit_on_floor(
+    state: &mut PlayerState,
+    pkg: &Package,
+    detail: &Record<'_>,
+    current: &mut Value,
+    zone: i64,
+    now: i64,
+) -> Result<bool, RuleError> {
+    let Some(theme) = current.pointer("/game/theme").and_then(Value::as_str) else {
+        return Ok(false);
+    };
+    if theme != "rogue_5" {
+        return Ok(false);
+    }
+    let mut inventory = current
+        .get("inventory")
+        .cloned()
+        .unwrap_or_else(|| json!({}));
+    let Some(relics) = inventory.get("relic").and_then(Value::as_object) else {
+        return Ok(false);
+    };
+    let mut entries: Vec<_> = relics.iter().collect();
+    entries.sort_by(|left, right| left.0.cmp(right.0));
+    let limit = super::training_effects::stash_limit(detail, theme, &inventory, 0).max(0) as usize;
+    let mut stash = inventory
+        .get("stashRecruit")
         .and_then(Value::as_array)
         .cloned()
         .unwrap_or_default();
-    pending.insert(
-        0,
-        json!({
-            "index": format!("e_{event_index}"),
-            "type": "RECRUIT",
-            "content": { "recruit": { "ticket": index } },
-        }),
-    );
-    player["pending"] = Value::Array(pending);
-    Ok(())
+    if stash.len() >= limit {
+        return Ok(false);
+    }
+    let pool_config = active_pool_config(state, theme)?;
+    let mut changed = false;
+    for (slot, relic) in entries {
+        if relic["used"].as_bool() == Some(true) {
+            continue;
+        }
+        let Some(id) = relic["id"].as_str() else {
+            continue;
+        };
+        let Some(buffs) = relic_buffs(pkg, theme, id) else {
+            continue;
+        };
+        for (buff_index, buff) in buffs.iter().enumerate() {
+            if buff.key != "zone_into_reward_stash_recruit" {
+                continue;
+            }
+            let Some(pool_id) = buff.text("id") else {
+                continue;
+            };
+            let pool = stash_recruit_pool(detail, theme, &pool_id);
+            let count = buff
+                .num("count")
+                .map(|count| {
+                    if count.is_finite() {
+                        (count.max(0.0) as usize).min(15)
+                    } else {
+                        0
+                    }
+                })
+                .unwrap_or(1);
+            if count == 0 {
+                continue;
+            }
+            for draw in 0..count {
+                if stash.len() >= limit {
+                    break;
+                }
+                let Some(ticket_id) = pick_pool_n(
+                    seed(
+                        now,
+                        theme,
+                        &format!("floor-stash|{zone}|{slot}|{buff_index}|{draw}"),
+                    ),
+                    &pool,
+                    1,
+                    pool_config.as_ref(),
+                    PoolKind::RecruitTicket,
+                )
+                .into_iter()
+                .next() else {
+                    break;
+                };
+                let Some(stashed_id) = stashed_ticket_id(detail, &ticket_id) else {
+                    continue;
+                };
+                stash.push(json!(stashed_id));
+                changed = true;
+            }
+        }
+    }
+    if changed {
+        inventory["stashRecruit"] = Value::Array(stash);
+        current["inventory"] = inventory;
+    }
+    Ok(changed)
 }
 
 /// 招募链结果（切片 184）：顶层 chars + 是否真的改了档（false = 200 空 delta，不写 WAL）。
@@ -465,13 +1010,13 @@ fn ticket_allows_profession(info: &Record<'_>, profession: &str) -> bool {
     let Some(id) = profession_id(profession) else {
         return false;
     };
-    info.list("ProfessionList").is_some_and(|list| {
-        (0..list.len()).any(|index| list.i64(index) == Some(id))
-    })
+    info.list("ProfessionList")
+        .is_some_and(|list| (0..list.len()).any(|index| list.i64(index) == Some(id)))
 }
 
 fn ticket_allows_rarity(info: &Record<'_>, rarity: i64) -> bool {
-    info.list("RarityList").is_some_and(|rarities| list_contains_i64(&rarities, rarity))
+    info.list("RarityList")
+        .is_some_and(|rarities| list_contains_i64(&rarities, rarity))
 }
 
 fn blackstream_initial_ticket_ready(current: &Value, id: &str) -> bool {
@@ -483,15 +1028,22 @@ fn blackstream_initial_ticket_ready(current: &Value, id: &str) -> bool {
     };
     let Some(tickets) = events.iter().find_map(|event| {
         (event["type"].as_str() == Some("GAME_INIT_RECRUIT"))
-            .then(|| event.pointer("/content/initRecruit/tickets").and_then(Value::as_array))
+            .then(|| {
+                event
+                    .pointer("/content/initRecruit/tickets")
+                    .and_then(Value::as_array)
+            })
             .flatten()
     }) else {
         return false;
     };
     tickets.iter().any(|ticket| ticket.as_str() == Some(id))
-        && events.first().is_some_and(|event| match event["type"].as_str() {
+        && events
+            .first()
+            .is_some_and(|event| match event["type"].as_str() {
             Some("GAME_INIT_RECRUIT") => true,
-            Some("RECRUIT") => event.pointer("/content/recruit/ticket")
+                Some("RECRUIT") => event
+                    .pointer("/content/recruit/ticket")
                 .is_some_and(|front| tickets.contains(front)),
             _ => false,
         })
@@ -505,23 +1057,31 @@ fn ticket_allows_assist(current: &Value, ticket: &Value) -> bool {
         == Some("INIT")
         && ticket.get("needAssist").and_then(Value::as_bool) == Some(true)
         && (current.pointer("/game/theme").and_then(Value::as_str) != Some("rogue_6")
-            || ticket["index"].as_str().is_some_and(|id| blackstream_initial_ticket_ready(current, id)))
+            || ticket["index"]
+                .as_str()
+                .is_some_and(|id| blackstream_initial_ticket_ready(current, id)))
 }
 
 fn stashed_ticket_id(detail: &Record<'_>, ticket_id: &str) -> Option<String> {
-    let tickets = detail.list("StashableTickets")?;
+    if let Some(tickets) = detail.list("StashableTickets") {
     for index in 0..tickets.len() {
-        let entry = tickets.table(index)?;
+            let Some(entry) = tickets.table(index) else {
+                continue;
+            };
         if entry.str("Key") != Some(ticket_id) {
             continue;
         }
         let value = entry.table("Value")?;
-        return value
+            if let Some(id) = value
             .str("StashedTicketId")
             .or_else(|| value.str("stashedTicketId"))
-            .map(str::to_string);
+            {
+                return Some(id.to_string());
     }
-    None
+        }
+    }
+    let fallback = format!("{ticket_id}_candle");
+    recruit_ticket_info(detail, &fallback).map(|_| fallback)
 }
 
 /// 按职业缓存助战资料，供后续选择与 WAL 重放使用。
@@ -532,11 +1092,34 @@ pub fn get_ticket_assist_list(
     profession: &str,
     assist_list: &[Value],
 ) -> Result<TicketAssistOutcome, RuleError> {
+    let mut candidate = state.fork();
+    let outcome =
+        get_ticket_assist_list_inner(&mut candidate, pkg, ticket_index, profession, assist_list)?;
+    if outcome.changed {
+        *state = candidate;
+    }
+    Ok(outcome)
+}
+
+fn get_ticket_assist_list_inner(
+    state: &mut PlayerState,
+    pkg: &Package,
+    ticket_index: &str,
+    profession: &str,
+    assist_list: &[Value],
+) -> Result<TicketAssistOutcome, RuleError> {
     let Some(theme) = current_theme(state) else {
         return Err(RuleError::bad_request("当前没有进行中的集成战略对局"));
     };
     let Some(ticket_id) = state
-        .get(&["rlv2", "current", "inventory", "recruit", ticket_index, "id"])
+        .get(&[
+            "rlv2",
+            "current",
+            "inventory",
+            "recruit",
+            ticket_index,
+            "id",
+        ])
         .and_then(|value| value.as_str().map(str::to_string))
     else {
         return Ok(TicketAssistOutcome::default());
@@ -571,11 +1154,15 @@ pub fn get_ticket_assist_list(
         .root_record(GAME_DATA_TABLE, GAME_DATA_CLASS)
         .and_then(|record| record.int_lists("MaxLevel"))
         .unwrap_or_default();
-    let effects = band_recruit_effect(state, pkg, &current);
+    let band_effects = band_recruit_effect(state, pkg, &current);
     let initial = ticket["from"].as_str() == Some("initial");
     let mut snapshot = Vec::with_capacity(assist_list.len());
+    let mut once_slots_by_option = BTreeMap::new();
     for entry in assist_list {
         let Some(orig) = entry.get("orig") else {
+            continue;
+        };
+        let Some(uid) = orig.get("uid").and_then(Value::as_str) else {
             continue;
         };
         let Some(slot) = orig
@@ -600,7 +1187,8 @@ pub fn get_ticket_assist_list(
         {
             continue;
         }
-        let rarity = pkg.record(CHARACTER_TABLE, CHARS_CONTAINER, char_id)
+        let rarity = pkg
+            .record(CHARACTER_TABLE, CHARS_CONTAINER, char_id)
             .and_then(|row| row.i64("Rarity"));
         if theme == "rogue_6" && !rarity.is_some_and(|rarity| ticket_allows_rarity(&info, rarity)) {
             continue;
@@ -611,13 +1199,9 @@ pub fn get_ticket_assist_list(
             }
             recruit.clone()
         } else {
-            let Some(recruit) = build_assist_recruit_candidate(
-                pkg,
-                &theme,
-                snapshot.len(),
-                source,
-                &max_levels,
-            ) else {
+            let Some(recruit) =
+                build_assist_recruit_candidate(pkg, &theme, snapshot.len(), source, &max_levels)
+            else {
                 continue;
             };
             recruit
@@ -625,8 +1209,28 @@ pub fn get_ticket_assist_list(
         if let Some(rarity) = rarity {
             let base = recruit_population_for(&theme, rarity);
             let base = base + difficulty_hope_delta(pkg, &current, rarity, initial);
-            let cost = super::training_effects::hope_cost(state, pkg, &theme, char_id,
-                base + effects.hope_delta(pkg, char_id, false), false);
+            let effects = candidate_effects(
+                state,
+                pkg,
+                &current,
+                char_id,
+                false,
+                0,
+                ticket_index,
+                &format!("assist:{profession}:{uid}:{char_id}"),
+            );
+            let effect_key = format!("assist:{profession}:{uid}:{char_id}");
+            if !effects.recruit_cost_once_slots.is_empty() {
+                once_slots_by_option.insert(effect_key.clone(), effects.recruit_cost_once_slots);
+            }
+            let cost = super::training_effects::hope_cost(
+                state,
+                pkg,
+                &theme,
+                char_id,
+                base + band_effects.hope_delta(pkg, char_id, false) + effects.cost_delta,
+                false,
+            );
             recruit["population"] = json!(cost.max(0));
         }
         super::training_effects::project_char(state, &theme, char_id, &mut recruit);
@@ -639,16 +1243,27 @@ pub fn get_ticket_assist_list(
         .cloned()
         .unwrap_or_default();
     let assist_list_value = Value::Array(snapshot.clone());
-    let changed = assists.get(profession) != Some(&assist_list_value);
-    if changed {
+    let list_changed = assists.get(profession) != Some(&assist_list_value);
+    if list_changed {
         assists.insert(profession.to_string(), assist_list_value);
         ticket["assistList"] = Value::Object(assists);
         current["inventory"]["recruit"][ticket_index] = ticket;
-        state.set_value(&["rlv2", "current", "inventory"], current["inventory"].clone())?;
+        state.set_value(
+            &["rlv2", "current", "inventory"],
+            current["inventory"].clone(),
+        )?;
     }
+    let effects_changed = (list_changed || !snapshot.is_empty())
+        && save_ticket_recruit_effects(
+            state,
+            ticket_index,
+            &once_slots_by_option,
+            &[],
+            Some(&format!("assist:{profession}:")),
+        )?;
     Ok(TicketAssistOutcome {
         assist_list: snapshot,
-        changed,
+        changed: list_changed || effects_changed,
     })
 }
 
@@ -718,14 +1333,29 @@ pub fn recruit_assist_char(
     assist_char_id: &str,
 ) -> Result<RecruitOutcome, RuleError> {
     let mut candidate = state.fork();
-    let outcome = recruit_assist_char_inner(&mut candidate, pkg, now, ticket_index, profession, assist_uid, assist_char_id)?;
-    if outcome.changed { *state = candidate; }
+    let outcome = recruit_assist_char_inner(
+        &mut candidate,
+        pkg,
+        now,
+        ticket_index,
+        profession,
+        assist_uid,
+        assist_char_id,
+    )?;
+    if outcome.changed {
+        *state = candidate;
+    }
     Ok(outcome)
 }
 
 fn recruit_assist_char_inner(
-    state: &mut PlayerState, pkg: &Package, now: i64, ticket_index: &str,
-    profession: &str, assist_uid: &str, assist_char_id: &str,
+    state: &mut PlayerState,
+    pkg: &Package,
+    now: i64,
+    ticket_index: &str,
+    profession: &str,
+    assist_uid: &str,
+    assist_char_id: &str,
 ) -> Result<RecruitOutcome, RuleError> {
     let Some(theme) = current_theme(state) else {
         return Err(RuleError::bad_request("当前没有进行中的集成战略对局"));
@@ -792,7 +1422,9 @@ fn recruit_assist_char_inner(
     };
     if super::mercenary::in_troop(&current, assist_char_id, true)
         || crate::quest::char_profession(pkg, assist_char_id).as_deref() != Some(profession)
-        || (theme == "rogue_6" && !pkg.record(CHARACTER_TABLE, CHARS_CONTAINER, assist_char_id)
+        || (theme == "rogue_6"
+            && !pkg
+                .record(CHARACTER_TABLE, CHARS_CONTAINER, assist_char_id)
             .and_then(|row| row.i64("Rarity"))
             .is_some_and(|rarity| ticket_allows_rarity(&info, rarity)))
     {
@@ -862,7 +1494,11 @@ fn recruit_assist_char_inner(
         } else {
             run_counter_add(state, &["hiredChars"], 1);
         }
-        if result["type"].as_str() == Some("FREE") || ticket["id"].as_str().is_some_and(|id| id.contains("_temp_")) {
+        if result["type"].as_str() == Some("FREE")
+            || ticket["id"]
+                .as_str()
+                .is_some_and(|id| id.contains("_temp_"))
+        {
             run_counter_add(state, &["tempRecruits"], 1);
         }
     }
@@ -897,11 +1533,22 @@ fn recruit_assist_char_inner(
     });
     player["pending"] = Value::Array(pending);
     state.set_value(&["rlv2", "current", "player"], player)?;
-    state.set_value(&["rlv2", "current", "inventory"], current["inventory"].clone())?;
+    state.set_value(
+        &["rlv2", "current", "inventory"],
+        current["inventory"].clone(),
+    )?;
     state.set_value(&["rlv2", "current", "troop"], current["troop"].clone())?;
     scrap::on_recruit(state)?;
     super::training::recruit(state, &current, &result, candle)?;
     super::common::run_counter_add(state, &["assistRecruits"], 1);
+    finish_ticket_recruit_effects(
+        state,
+        ticket_index,
+        Some(&format!(
+            "assist:{profession}:{assist_uid}:{assist_char_id}"
+        )),
+        true,
+    )?;
     Ok(RecruitOutcome {
         chars: vec![result],
         changed: true,
@@ -945,6 +1592,19 @@ pub fn stash_recruit_ticket(
     pkg: &Package,
     ticket_index: &str,
 ) -> Result<bool, RuleError> {
+    let mut candidate = state.fork();
+    let changed = stash_recruit_ticket_inner(&mut candidate, pkg, ticket_index)?;
+    if changed {
+        *state = candidate;
+    }
+    Ok(changed)
+}
+
+fn stash_recruit_ticket_inner(
+    state: &mut PlayerState,
+    pkg: &Package,
+    ticket_index: &str,
+) -> Result<bool, RuleError> {
     let Some(theme) = current_theme(state) else {
         return Err(RuleError::bad_request("当前没有进行中的集成战略对局"));
     };
@@ -977,8 +1637,12 @@ pub fn stash_recruit_ticket(
     let limit = if matches!(theme.as_str(), "rogue_5" | "rogue_6") {
         super::training_effects::stash_limit(&detail, &theme, &inventory, 0)
     } else {
-        detail.table("GameConst").and_then(|row| row.i64("RecruitStashMaxNum")).unwrap_or(0)
-    }.max(0) as usize;
+        detail
+            .table("GameConst")
+            .and_then(|row| row.i64("RecruitStashMaxNum"))
+            .unwrap_or(0)
+    }
+    .max(0) as usize;
     let mut stash = inventory
         .get("stashRecruit")
         .and_then(Value::as_array)
@@ -992,6 +1656,7 @@ pub fn stash_recruit_ticket(
     ticket["state"] = json!(3);
     ticket["list"] = json!([]);
     recruit.insert(ticket_index.to_string(), ticket);
+    finish_ticket_recruit_effects(state, ticket_index, None, false)?;
     inventory["recruit"] = Value::Object(recruit);
     current["inventory"] = inventory;
     let mut player = current.get("player").cloned().unwrap_or_else(|| json!({}));
@@ -1011,7 +1676,10 @@ pub fn stash_recruit_ticket(
     });
     player["pending"] = Value::Array(pending);
     current["player"] = player;
-    state.set_value(&["rlv2", "current", "inventory"], current["inventory"].clone())?;
+    state.set_value(
+        &["rlv2", "current", "inventory"],
+        current["inventory"].clone(),
+    )?;
     state.set_value(&["rlv2", "current", "player"], current["player"].clone())?;
     Ok(true)
 }
@@ -1047,7 +1715,10 @@ fn use_stashed_ticket_inner(
         return Ok(false);
     };
     let pending_use = if matches!(theme.as_str(), "rogue_5" | "rogue_6") {
-        let Some(events) = current.pointer_mut("/player/pending").and_then(Value::as_array_mut) else {
+        let Some(events) = current
+            .pointer_mut("/player/pending")
+            .and_then(Value::as_array_mut)
+        else {
             return Ok(false);
         };
         if events.first().and_then(|event| event["type"].as_str()) != Some("USE_STASHED_TICKET") {
@@ -1060,7 +1731,9 @@ fn use_stashed_ticket_inner(
             state.set_value(&["rlv2", "current", "player"], current["player"].take())?;
             return Ok(true);
         }
-        let count = events[0]["content"]["useStashedTicket"]["count"].as_i64().unwrap_or(0);
+        let count = events[0]["content"]["useStashedTicket"]["count"]
+            .as_i64()
+            .unwrap_or(0);
         if count <= 0 {
             return Ok(false);
         }
@@ -1076,10 +1749,8 @@ fn use_stashed_ticket_inner(
         .and_then(Value::as_array)
         .cloned()
         .unwrap_or_default();
-    let (stored_id, position) = if let Some(position) = stash
-        .iter()
-        .position(|ticket| ticket.as_str() == Some(id))
-    {
+    let (stored_id, position) =
+        if let Some(position) = stash.iter().position(|ticket| ticket.as_str() == Some(id)) {
         (id.to_string(), position)
     } else {
         let Some(ticket) = inventory
@@ -1093,7 +1764,9 @@ fn use_stashed_ticket_inner(
         let Some(mapped_id) = stashed_ticket_id(&detail, ticket_id) else {
             return Ok(false);
         };
-        let Some(position) = stash.iter().position(|ticket| ticket.as_str() == Some(&mapped_id))
+            let Some(position) = stash
+                .iter()
+                .position(|ticket| ticket.as_str() == Some(&mapped_id))
         else {
             return Ok(false);
         };
@@ -1112,7 +1785,9 @@ fn use_stashed_ticket_inner(
     let mut remaining = stash;
     remaining.remove(position);
     if let Some(count) = pending_use {
-        let events = current["player"]["pending"].as_array_mut().expect("用券事件已校验");
+        let events = current["player"]["pending"]
+            .as_array_mut()
+            .expect("用券事件已校验");
         if count <= 1 || remaining.is_empty() {
             events.remove(0);
         } else {
@@ -1122,7 +1797,10 @@ fn use_stashed_ticket_inner(
     }
     inventory["stashRecruit"] = Value::Array(remaining);
     current["inventory"] = inventory;
-    state.set_value(&["rlv2", "current", "inventory"], current["inventory"].clone())?;
+    state.set_value(
+        &["rlv2", "current", "inventory"],
+        current["inventory"].clone(),
+    )?;
 
     let ticket_index = add_recruit_ticket_entry(&mut current, &stored_id, now);
     if let Some(ticket) = current
@@ -1133,7 +1811,10 @@ fn use_stashed_ticket_inner(
         ticket["from"] = json!("stash");
         ticket["needAssist"] = json!(theme != "rogue_5");
     }
-    state.set_value(&["rlv2", "current", "inventory"], current["inventory"].clone())?;
+    state.set_value(
+        &["rlv2", "current", "inventory"],
+        current["inventory"].clone(),
+    )?;
     active_recruit_ticket(state, pkg, now, &ticket_index)
 }
 
@@ -1149,20 +1830,90 @@ impl RecruitOutcome {
 /// 招募候选的希望在内容包里没有表（report §3 / tmp/s185 NOTES 标 WEAK）：
 /// rogue_5/6 是 [0,0,0,0,2,6]，其余主题 [0,0,0,2,3,6]（参考实现 recruit.ts:221-233）。
 fn band_recruit_effect(
-    state: &mut PlayerState, pkg: &Package, current: &Value,
+    state: &mut PlayerState,
+    pkg: &Package,
+    current: &Value,
 ) -> super::blackstream_bands::RecruitEffects {
-    let used = crate::ext::ext_get_i64(state, super::blackstream_bands::DIRECT_RECRUITS_USED).unwrap_or(0);
+    let used =
+        crate::ext::ext_get_i64(state, super::blackstream_bands::DIRECT_RECRUITS_USED).unwrap_or(0);
     super::blackstream_bands::recruit_effect(pkg, current, used)
 }
 
 pub(super) fn owned_operator(state: &mut PlayerState, result: &Value) -> Option<Value> {
     let id = result["charId"].as_str()?;
-    state.get(&["troop", "chars"])?.as_object()?.values()
-        .find(|ch| ch["charId"].as_str() == Some(id)).cloned()
+    state
+        .get(&["troop", "chars"])?
+        .as_object()?
+        .values()
+        .find(|ch| ch["charId"].as_str() == Some(id))
+        .cloned()
 }
 
 fn difficulty_hope_delta(pkg: &Package, current: &Value, rarity: i64, initial: bool) -> i64 {
-    if initial { 0 } else { super::blackstream_difficulty::recruit_hope_surcharge(pkg, current, rarity) }
+    if initial {
+        0
+    } else {
+        super::blackstream_difficulty::recruit_hope_surcharge(pkg, current, rarity)
+    }
+}
+
+fn recruit_zone_id(current: &Value) -> Option<String> {
+    let zone = current.pointer("/cursor/zone")?;
+    if let Some(zone) = zone.as_str() {
+        if zone.starts_with("zone_") || zone.starts_with("portal_zone_") {
+            return Some(zone.to_owned());
+        }
+        return zone.parse::<i64>().ok().map(|zone| format!("zone_{zone}"));
+    }
+    zone.as_i64().map(|zone| format!("zone_{zone}"))
+}
+
+fn candidate_effects(
+    state: &mut PlayerState,
+    pkg: &Package,
+    current: &Value,
+    char_id: &str,
+    upgrading: bool,
+    now: i64,
+    ticket_index: &str,
+    candidate_key: &str,
+) -> super::recruit_effects::CandidateEffects {
+    let theme = current
+        .pointer("/game/theme")
+        .and_then(Value::as_str)
+        .unwrap_or_default();
+    if theme == "rogue_6" {
+        return super::recruit_effects::CandidateEffects::default();
+    }
+    let excluded_once_slots = unavailable_once_relics(state, ticket_index);
+    let limited_direct_used =
+        crate::ext::ext_get_i64(state, super::blackstream_bands::DIRECT_RECRUITS_USED)
+            .unwrap_or(0)
+            .saturating_add(reserved_limited_direct_tickets(state, ticket_index));
+    super::recruit_effects::candidate_effects(
+        pkg,
+        current,
+        char_id,
+        upgrading,
+        recruit_zone_id(current).as_deref(),
+        seed(
+            now,
+            theme,
+            &format!("recruit-effect|{ticket_index}|{candidate_key}"),
+        ),
+        limited_direct_used,
+        &excluded_once_slots,
+    )
+}
+
+fn project_direct_upgrade(source: &Value, candidate: &mut Value) {
+    for field in ["evolvePhase", "level", "exp"] {
+        if let Some(value) = source.get(field) {
+            candidate[field] = value.clone();
+        }
+    }
+    candidate["upgradeLimited"] = json!(false);
+    candidate["upgradePhase"] = json!(1);
 }
 
 fn recruit_population_for(theme: &str, rarity_idx: i64) -> i64 {
@@ -1343,28 +2094,37 @@ pub(super) fn build_recruit_candidate(
     Value::Object(obj)
 }
 
-fn blackstream_temporary_char(
+fn temporary_recruit_char(
     pkg: &Package,
     current: &Value,
     rarity: i64,
     professions: i64,
     rng_seed: u64,
 ) -> Option<String> {
-    let mut pool = pkg.keys(CHARACTER_TABLE, CHARS_CONTAINER).unwrap_or_default()
+    let mut pool = pkg
+        .keys(CHARACTER_TABLE, CHARS_CONTAINER)
+        .unwrap_or_default()
         .into_iter()
-        .filter(|id| id.starts_with("char_") && !id.contains("amiya")
+        .filter(|id| {
+            id.starts_with("char_")
+                && !id.contains("amiya")
             && !super::mercenary::in_troop(current, id, false)
-            && pkg.record(CHARACTER_TABLE, CHARS_CONTAINER, id).is_some_and(|ch| {
+                && pkg
+                    .record(CHARACTER_TABLE, CHARS_CONTAINER, id)
+                    .is_some_and(|ch| {
                 ch.i64("Rarity") == Some(rarity)
-                    && ch.i64("Profession").is_some_and(|profession| profession & professions != 0)
+                            && ch
+                                .i64("Profession")
+                                .is_some_and(|profession| profession & professions != 0)
                     && ch.bool("IsNotObtainable") != Some(true)
-            }))
+                    })
+        })
         .collect::<Vec<_>>();
     pool.sort_unstable();
     pick_n(rng_seed, &pool, 1).pop()
 }
 
-fn blackstream_temporary_candidate(
+fn temporary_recruit_candidate(
     pkg: &Package,
     char_id: &str,
     index: usize,
@@ -1381,7 +2141,9 @@ fn blackstream_temporary_candidate(
         candidate
     };
     let phase = candidate["evolvePhase"].as_i64().unwrap_or(1);
-    for (skill, (_, unlock)) in candidate["skills"].as_array_mut()?.iter_mut()
+    for (skill, (_, unlock)) in candidate["skills"]
+        .as_array_mut()?
+        .iter_mut()
         .zip(official_skills(pkg, char_id))
     {
         skill["unlock"] = json!(i64::from(unlock <= phase));
@@ -1390,11 +2152,20 @@ fn blackstream_temporary_candidate(
     let equips = char_equips(pkg, char_id);
     if let Some(equip) = equips.last() {
         candidate["currentEquip"] = json!(equip.uid);
-        candidate["equip"] = Value::Object(equips.iter().map(|equip| (
-            equip.uid.clone(), json!({"hide":0,"locked":0,"level":if equip.free_unlock { 1 } else { 3 }}),
-        )).collect());
+        candidate["equip"] = Value::Object(
+            equips
+                .iter()
+                .map(|equip| {
+                    (
+                        equip.uid.clone(),
+                        json!({"hide":0,"locked":0,"level":if equip.free_unlock { 1 } else { 3 }}),
+                    )
+                })
+                .collect(),
+        );
     }
-    let potential = pkg.record(CHARACTER_TABLE, CHARS_CONTAINER, char_id)
+    let potential = pkg
+        .record(CHARACTER_TABLE, CHARS_CONTAINER, char_id)
         .and_then(|row| row.i64("MaxPotentialLevel"))
         .unwrap_or(6);
     candidate["instId"] = json!(index.to_string());
@@ -1410,10 +2181,24 @@ fn blackstream_temporary_candidate(
 
 /// /rlv2/activeRecruitTicket（切片 184）：state0 → 1，生成候选 list 并前插 RECRUIT pending。
 ///
-/// 候选池是主账号 troop.chars（非对局内 troop），按票的 ProfessionList/RarityList 过滤；
+/// 候选池由主账号 troop.chars 和票配置 ExtraCharIds 组成，账号干员按 ProfessionList/RarityList 过滤；
 /// 随机只有 FREE（extraFreeRarity 命中项里挑一个）与 THIRD_LOW（稀有度第 3 低），
 /// 用 now+theme+票号派生 FNV 种子（禁止 rand()；WAL 重放 record.ts 复算一致）。
 pub fn active_recruit_ticket(
+    state: &mut PlayerState,
+    pkg: &Package,
+    now: i64,
+    id: &str,
+) -> Result<bool, RuleError> {
+    let mut candidate = state.fork();
+    let changed = active_recruit_ticket_inner(&mut candidate, pkg, now, id)?;
+    if changed {
+        *state = candidate;
+    }
+    Ok(changed)
+}
+
+fn active_recruit_ticket_inner(
     state: &mut PlayerState,
     pkg: &Package,
     now: i64,
@@ -1438,11 +2223,19 @@ pub fn active_recruit_ticket(
         return Ok(false);
     };
     let ticket_state = ticket.get("state").and_then(Value::as_i64).unwrap_or(0);
-    if ticket_state != 0 {
-        return Ok(false);
-    }
     let initial = ticket["from"].as_str() == Some("initial");
     if theme == "rogue_6" && initial && !blackstream_initial_ticket_ready(&current, id) {
+        return Ok(false);
+    }
+    if ticket_state == 1 {
+        let mut player = current.get("player").cloned().unwrap_or_else(|| json!({}));
+        if !ensure_recruit_pending(state, &mut player, id)? {
+            return Ok(false);
+        }
+        state.set_value(&["rlv2", "current", "player"], player)?;
+        return Ok(true);
+    }
+    if ticket_state != 0 {
         return Ok(false);
     }
     let ticket_id = ticket
@@ -1479,23 +2272,46 @@ pub fn active_recruit_ticket(
         .and_then(|record| record.int_lists("MaxLevel"))
         .unwrap_or_default();
     let mut rows: Vec<(i64, Value)> = Vec::new();
+    let mut once_slots_by_option = BTreeMap::new();
+    let mut limited_direct_options = Vec::new();
     let effects = band_recruit_effect(state, pkg, &current);
     let mut owned = std::collections::BTreeMap::new();
     let training_theme = matches!(theme.as_str(), "rogue_5" | "rogue_6");
-    let candle_discount = if theme == "rogue_5" && ticket["from"].as_str() == Some("stash") { 2 } else { 0 };
-    let temporary = theme == "rogue_6"
-        && matches!(ticket_id.as_str(), "rogue_6_recruit_ticket_temp_5_up" | "rogue_6_recruit_ticket_temp_6_up");
+    let candle_discount = if theme == "rogue_5" && ticket["from"].as_str() == Some("stash") {
+        2
+    } else {
+        0
+    };
+    let temporary = ticket_id.contains("_recruit_ticket_temp_");
     let guaranteed = theme == "rogue_6" && initial && ticket_id == RL06_RANDOM_TICKET;
-    let temp_rarity = if temporary && ticket_id.ends_with("_6_up") { 5 } else { 4 };
+    let temp_rarity = if guaranteed {
+        4
+    } else {
+        rarities.i64(0).unwrap_or(5)
+    };
+    let direct_temporary = theme == "rogue_6" && temporary && ticket_id.ends_with("_up");
     let temp_char = if temporary || guaranteed {
-        let run_seed = super::blackstream_opening::run_seed(state, &current);
-        Some(blackstream_temporary_char(pkg, &current, temp_rarity, professions,
-            seed(run_seed as i64, &theme, &format!("recruit-temp|{id}")))
-            .ok_or_else(|| RuleError::bad_request("没有符合条件的临时干员"))?)
+        let run_seed = if theme == "rogue_6" {
+            super::blackstream_opening::run_seed(state, &current) as i64
+        } else {
+            now
+        };
+        Some(
+            temporary_recruit_char(
+                pkg,
+                &current,
+                temp_rarity,
+                professions,
+                seed(run_seed, &theme, &format!("recruit-temp|{id}")),
+            )
+            .ok_or_else(|| RuleError::bad_request("没有符合条件的临时干员"))?,
+        )
     } else {
         None
     };
-    if let Some(chars) = (!temporary).then(|| state.get(&["troop", "chars"])).flatten()
+    if let Some(chars) = (!temporary)
+        .then(|| state.get(&["troop", "chars"]))
+        .flatten()
         .and_then(|value| value.as_object().cloned())
     {
         let mut entries: Vec<(i64, String, Value)> = chars
@@ -1521,23 +2337,57 @@ pub fn active_recruit_ticket(
             if !list_contains_i64(&rarities, rarity) {
                 continue;
             }
-            if let Some((inst, existing)) = current["troop"]["chars"].as_object()
-                .and_then(|chars| chars.iter().find(|(_, ch)| ch["charId"].as_str() == Some(char_id)
-                    && ch["type"].as_str() != Some(super::mercenary::STATE)))
+            if let Some((inst, existing)) =
+                current["troop"]["chars"].as_object().and_then(|chars| {
+                    chars.iter().find(|(_, ch)| {
+                        ch["charId"].as_str() == Some(char_id)
+                            && ch["type"].as_str() != Some(super::mercenary::STATE)
+                    })
+                })
             {
-                if training_theme && existing["upgradeLimited"].as_bool() == Some(true)
+                if training_theme
+                    && existing["upgradeLimited"].as_bool() == Some(true)
                     && source["evolvePhase"].as_i64() == Some(2)
                 {
-                    let costs = if theme == "rogue_6" { [0, 0, 0, 1, 2, 3] } else { [0, 0, 0, 1, 1, 3] };
-                    let base = if ticket_id.contains("_upgrade_ticket_") { 0 }
-                        else { costs.get(rarity as usize).copied().unwrap_or(0) };
-                    let base = base + effects.hope_delta(pkg, char_id, true);
-                    let cost = super::training_effects::hope_cost(state, pkg, &theme, char_id, base, true);
-                    let mut result = build_recruit_candidate(&source, rows.len(), rarity, cost.saturating_sub(candle_discount).max(0), &max_levels);
+                    let costs = if theme == "rogue_6" {
+                        [0, 0, 0, 1, 2, 3]
+                    } else {
+                        [0, 0, 0, 1, 1, 3]
+                    };
+                    let base = if ticket_id.contains("_upgrade_ticket_") {
+                        0
+                    } else {
+                        costs.get(rarity as usize).copied().unwrap_or(0)
+                    };
+                    let recruit_effects = candidate_effects(
+                        state,
+                        pkg,
+                        &current,
+                        char_id,
+                        true,
+                        now,
+                        id,
+                        &format!("upgrade:{char_id}"),
+                    );
+                    let base =
+                        base + effects.hope_delta(pkg, char_id, true) + recruit_effects.cost_delta;
+                    let cost =
+                        super::training_effects::hope_cost(state, pkg, &theme, char_id, base, true);
+                    let mut result = build_recruit_candidate(
+                        &source,
+                        rows.len(),
+                        rarity,
+                        cost.saturating_sub(candle_discount).max(0),
+                        &max_levels,
+                    );
                     for field in ["evolvePhase", "level", "exp"] {
                         result[field] = source[field].clone();
                     }
-                    result["charBuff"] = existing["charBuff"].as_array().cloned().map(Value::Array).unwrap_or_else(|| json!([]));
+                    result["charBuff"] = existing["charBuff"]
+                        .as_array()
+                        .cloned()
+                        .map(Value::Array)
+                        .unwrap_or_else(|| json!([]));
                     result["upgradeLimited"] = json!(false);
                     result["upgradePhase"] = json!(1);
                     result["isUpgrade"] = json!(true);
@@ -1552,33 +2402,85 @@ pub fn active_recruit_ticket(
             if ticket_id.contains("_upgrade_ticket_") && training_theme {
                 continue;
             }
-            let base = recruit_population_for(&theme, rarity) + effects.hope_delta(pkg, char_id, false)
-                + difficulty_hope_delta(pkg, &current, rarity, initial);
-            let population = super::training_effects::hope_cost(state, pkg, &theme, char_id, base, false);
             let index = rows.len();
-            let mut result = build_recruit_candidate(&source, index, rarity, population.saturating_sub(candle_discount).max(0), &max_levels);
+            let recruit_effects = candidate_effects(
+                state,
+                pkg,
+                &current,
+                char_id,
+                false,
+                now,
+                id,
+                &format!("operator:{char_id}"),
+            );
+            if !recruit_effects.recruit_cost_once_slots.is_empty() {
+                once_slots_by_option.insert(
+                    index.to_string(),
+                    recruit_effects.recruit_cost_once_slots.clone(),
+                );
+            }
+            let base = recruit_population_for(&theme, rarity)
+                + effects.hope_delta(pkg, char_id, false)
+                + recruit_effects.cost_delta
+                + difficulty_hope_delta(pkg, &current, rarity, initial);
+            let population =
+                super::training_effects::hope_cost(state, pkg, &theme, char_id, base, false);
+            let mut result = build_recruit_candidate(
+                &source,
+                index,
+                rarity,
+                population.saturating_sub(candle_discount).max(0),
+                &max_levels,
+            );
             super::training_effects::project_char(state, &theme, char_id, &mut result);
+            if recruit_effects.direct_upgrade {
+                project_direct_upgrade(&source, &mut result);
+            }
+            if recruit_effects.limited_direct_upgrade {
+                limited_direct_options.push(index.to_string());
+            }
             mark_candle_ticket(&mut result, pkg, &theme, &ticket_id);
-            if theme == "rogue_6" { owned.insert(char_id.to_owned(), source); }
+            if theme == "rogue_6" {
+                owned.insert(char_id.to_owned(), source);
+            }
             rows.push((rarity, result));
         }
     }
     if let Some(char_id) = temp_char {
-        let mut candidate = blackstream_temporary_candidate(pkg, &char_id, rows.len(), temp_rarity, temporary, &max_levels)
+        let mut candidate = temporary_recruit_candidate(
+            pkg,
+            &char_id,
+            rows.len(),
+            temp_rarity,
+            direct_temporary,
+            &max_levels,
+        )
             .ok_or_else(|| RuleError::internal("临时招募干员养成数据缺失"))?;
         super::training_effects::project_char(state, &theme, &char_id, &mut candidate);
         rows.push((temp_rarity, candidate));
     }
-    if theme == "rogue_6" {
-        if let Some(reserves) = info.list("ExtraCharIds") {
-            for char_id in (0..reserves.len()).filter_map(|i| reserves.str(i)) {
-                if rows.iter().any(|(_, candidate)| candidate["charId"].as_str() == Some(char_id)) {
+    if let Some(extras) = info.list("ExtraCharIds") {
+        for char_id in (0..extras.len()).filter_map(|index| extras.str(index)) {
+            if theme != "rogue_6" && super::mercenary::in_troop(&current, char_id, false) {
+                continue;
+            }
+            if rows
+                .iter()
+                .any(|(_, candidate)| candidate["charId"].as_str() == Some(char_id))
+            {
                     continue;
                 }
-                let Some(rarity) = pkg.record(CHARACTER_TABLE, CHARS_CONTAINER, char_id)
-                    .and_then(|row| row.i64("Rarity")) else { continue };
-                let Some(source) = super::mercenary::character(pkg, char_id, 0) else { continue };
-                let mut candidate = build_recruit_candidate(&source, rows.len(), rarity, 0, &max_levels);
+            let Some(rarity) = pkg
+                .record(CHARACTER_TABLE, CHARS_CONTAINER, char_id)
+                .and_then(|row| row.i64("Rarity"))
+            else {
+                continue;
+            };
+            let Some(source) = super::mercenary::character(pkg, char_id, 0) else {
+                continue;
+            };
+            let mut candidate =
+                build_recruit_candidate(&source, rows.len(), rarity, 0, &max_levels);
                 candidate["type"] = json!("THIRD_LOW");
                 candidate["favorPoint"] = json!(crate::intimacy::load_max_favor(pkg));
                 candidate["mainSkillLvl"] = json!(7);
@@ -1587,7 +2489,6 @@ pub fn active_recruit_ticket(
                 rows.push((rarity, candidate));
             }
         }
-    }
     // FREE：extraFreeRarity 命中的候选中按确定性 rng 挑一个（参考实现用 random()，这里不能）。
     let free_rarities: Vec<i64> = info
         .list("ExtraFreeRarity")
@@ -1601,8 +2502,9 @@ pub fn active_recruit_ticket(
         let candidates: Vec<usize> = rows
             .iter()
             .enumerate()
-            .filter(|(_, (rarity, result))| free_rarities.contains(rarity)
-                && result["isUpgrade"].as_bool() != Some(true))
+            .filter(|(_, (rarity, result))| {
+                free_rarities.contains(rarity) && result["isUpgrade"].as_bool() != Some(true)
+            })
             .map(|(index, _)| index)
             .collect();
         if !candidates.is_empty() {
@@ -1623,33 +2525,29 @@ pub fn active_recruit_ticket(
                 rows[third].1["type"] = json!("THIRD_LOW");
             }
     }
-    let list: Vec<Value> = rows.into_iter().map(|(_, mut value)| {
+    let list: Vec<Value> = rows
+        .into_iter()
+        .map(|(_, mut value)| {
         if let Some(source) = value["charId"].as_str().and_then(|id| owned.get(id)) {
             effects.project_direct_recruit(pkg, source, &mut value);
         }
         value
-    }).collect();
+        })
+        .collect();
     ticket["state"] = json!(1);
     ticket["list"] = Value::Array(list);
     ticket["result"] = json!(null);
     recruit.insert(id.to_string(), ticket);
     inventory["recruit"] = Value::Object(recruit);
     let mut player = current.get("player").cloned().unwrap_or_else(|| json!({}));
-    let event_index = next_event_index(state)?;
-    let mut pending = player
-        .get("pending")
-        .and_then(Value::as_array)
-        .cloned()
-        .unwrap_or_default();
-    pending.insert(
-        0,
-        json!({
-            "index": format!("e_{event_index}"),
-            "type": "RECRUIT",
-            "content": { "recruit": { "ticket": id } },
-        }),
-    );
-    player["pending"] = Value::Array(pending);
+    ensure_recruit_pending(state, &mut player, id)?;
+    save_ticket_recruit_effects(
+        state,
+        id,
+        &once_slots_by_option,
+        &limited_direct_options,
+        None,
+    )?;
     state.set_value(&["rlv2", "current", "player"], player)?;
     state.set_value(&["rlv2", "current", "inventory"], inventory)?;
     Ok(true)
@@ -1660,16 +2558,26 @@ pub fn active_recruit_ticket(
 /// 候选已在 active 落档，这里只做选择消费（抓包 res1051）：chars[0] 是候选原样（instId 保留
 /// 选项号），troop.chars 用 1 基顺序号新增并去掉 isUpgrade/isCure/population/troopInstId。
 pub fn recruit_char(
-    state: &mut PlayerState, pkg: &Package, now: i64, ticket_index: &str, option_id: &str,
+    state: &mut PlayerState,
+    pkg: &Package,
+    now: i64,
+    ticket_index: &str,
+    option_id: &str,
 ) -> Result<RecruitOutcome, RuleError> {
     let mut candidate = state.fork();
     let outcome = recruit_char_inner(&mut candidate, pkg, now, ticket_index, option_id)?;
-    if outcome.changed { *state = candidate; }
+    if outcome.changed {
+        *state = candidate;
+    }
     Ok(outcome)
 }
 
 fn recruit_char_inner(
-    state: &mut PlayerState, pkg: &Package, now: i64, ticket_index: &str, option_id: &str,
+    state: &mut PlayerState,
+    pkg: &Package,
+    now: i64,
+    ticket_index: &str,
+    option_id: &str,
 ) -> Result<RecruitOutcome, RuleError> {
     if current_theme(state).is_none() {
         return Err(RuleError::bad_request("当前没有进行中的集成战略对局"));
@@ -1701,7 +2609,8 @@ fn recruit_char_inner(
         return Ok(RecruitOutcome::empty());
     }
     let is_blackstream = current.pointer("/game/theme").and_then(Value::as_str) == Some("rogue_6");
-    if is_blackstream && ticket["from"].as_str() == Some("initial")
+    if is_blackstream
+        && ticket["from"].as_str() == Some("initial")
         && !blackstream_initial_ticket_ready(&current, ticket_index)
     {
         return Ok(RecruitOutcome::empty());
@@ -1720,34 +2629,51 @@ fn recruit_char_inner(
         && ticket["id"].as_str() == Some(super::jiyuan::BORROW_TICKET);
     let upgrade = result["isUpgrade"].as_bool() == Some(true);
     let existing = if candle_only {
-        let inst = result["troopInstId"].as_str().unwrap_or_default().to_owned();
-        let Some(ch) = current["troop"]["chars"].get(&inst)
+        let inst = result["troopInstId"]
+            .as_str()
+            .unwrap_or_default()
+            .to_owned();
+        let Some(ch) = current["troop"]["chars"]
+            .get(&inst)
             .filter(|ch| ch["charId"] == result["charId"] && !super::jiyuan::candled(ch))
-        else { return Ok(RecruitOutcome::empty()); };
+        else {
+            return Ok(RecruitOutcome::empty());
+        };
         result = ch.clone();
         super::jiyuan::set_candle(&mut result);
         super::jiyuan::borrow_candle(state)?;
         Some(inst)
     } else if upgrade {
-        let inst = result["troopInstId"].as_str().unwrap_or_default().to_owned();
-        let Some(ch) = current["troop"]["chars"].get(&inst)
-            .filter(|ch| ch["charId"] == result["charId"] && ch["upgradeLimited"].as_bool() == Some(true))
-        else { return Ok(RecruitOutcome::empty()); };
+        let inst = result["troopInstId"]
+            .as_str()
+            .unwrap_or_default()
+            .to_owned();
+        let Some(ch) = current["troop"]["chars"].get(&inst).filter(|ch| {
+            ch["charId"] == result["charId"] && ch["upgradeLimited"].as_bool() == Some(true)
+        }) else {
+            return Ok(RecruitOutcome::empty());
+        };
         let mut buffs = result["charBuff"].as_array().cloned().unwrap_or_default();
         for buff in ch["charBuff"].as_array().into_iter().flatten() {
-            if !buffs.contains(buff) { buffs.push(buff.clone()); }
+            if !buffs.contains(buff) {
+                buffs.push(buff.clone());
+            }
         }
         result["charBuff"] = json!(buffs);
         Some(inst)
     } else {
         if let Some(char_id) = result["charId"].as_str() {
             if super::mercenary::in_troop(&current, char_id, false) {
-                let reserve = is_blackstream && ticket["id"].as_str()
+                let reserve = is_blackstream
+                    && ticket["id"]
+                        .as_str()
                     .and_then(|id| {
                         let detail = pkg.record(RLV2_TABLE, RLV2_DETAILS, "rogue_6")?;
                         recruit_ticket_info(&detail, id)?.list("ExtraCharIds")
                     })
-                    .is_some_and(|reserves| (0..reserves.len()).any(|index| reserves.str(index) == Some(char_id)));
+                        .is_some_and(|reserves| {
+                            (0..reserves.len()).any(|index| reserves.str(index) == Some(char_id))
+                        });
                 if !reserve {
                     return Ok(RecruitOutcome::empty());
                 }
@@ -1792,7 +2718,11 @@ fn recruit_char_inner(
     if current["game"]["theme"].as_str() == Some("rogue_6") {
         current["inventory"] = inventory;
         super::blackstream_relics::bind_recruit(
-            pkg, &mut current, ticket["id"].as_str().unwrap_or_default(), upgrade, &mut result,
+            pkg,
+            &mut current,
+            ticket["id"].as_str().unwrap_or_default(),
+            upgrade,
+            &mut result,
         );
         inventory = current["inventory"].take();
     }
@@ -1801,7 +2731,10 @@ fn recruit_char_inner(
         for key in ["isUpgrade", "isCure", "population", "troopInstId"] {
             object.remove(key);
         }
-        object.insert("instId".into(), json!(troop_no.parse::<i64>().unwrap_or_default()));
+        object.insert(
+            "instId".into(),
+            json!(troop_no.parse::<i64>().unwrap_or_default()),
+        );
     }
     troop_chars.insert(troop_no, troop_char);
     troop["chars"] = Value::Object(troop_chars);
@@ -1816,7 +2749,11 @@ fn recruit_char_inner(
         } else {
             run_counter_add(state, &["hiredChars"], 1);
         }
-        if result["type"].as_str() == Some("FREE") || ticket["id"].as_str().is_some_and(|id| id.contains("_temp_")) {
+        if result["type"].as_str() == Some("FREE")
+            || ticket["id"]
+                .as_str()
+                .is_some_and(|id| id.contains("_temp_"))
+        {
             run_counter_add(state, &["tempRecruits"], 1);
         }
     }
@@ -1831,7 +2768,14 @@ fn recruit_char_inner(
     current["inventory"] = inventory;
     let module_before = current["module"].clone();
     if !candle_only {
-        super::training_effects::after_recruit(state, pkg, &mut current, &mut player, &result, now)?;
+        super::training_effects::after_recruit(
+            state,
+            pkg,
+            &mut current,
+            &mut player,
+            &result,
+            now,
+        )?;
     }
     if current["module"] != module_before {
         state.set_value(&["rlv2", "current", "module"], current["module"].clone())?;
@@ -1862,11 +2806,14 @@ fn recruit_char_inner(
     state.set_value(&["rlv2", "current", "player"], player)?;
     state.set_value(&["rlv2", "current", "inventory"], inventory)?;
     state.set_value(&["rlv2", "current", "troop"], troop)?;
+    finish_ticket_recruit_effects(state, ticket_index, Some(option_id), true)?;
     if !candle_only && !upgrade {
         scrap::on_recruit(state)?;
     }
     let candle = result["charBuff"].as_array().is_some_and(|buffs| {
-        buffs.iter().any(|buff| buff.as_str() == Some("rogue_5_candle_1"))
+        buffs
+            .iter()
+            .any(|buff| buff.as_str() == Some("rogue_5_candle_1"))
     });
     if candle_only {
         if current["game"]["mode"].as_str() == Some("NORMAL") {
@@ -1885,6 +2832,15 @@ fn recruit_char_inner(
 
 /// 放弃招募时保留票据与已产生的招募结果。
 pub fn close_recruit_ticket(state: &mut PlayerState, id: &str) -> Result<bool, RuleError> {
+    let mut candidate = state.fork();
+    let changed = close_recruit_ticket_inner(&mut candidate, id)?;
+    if changed {
+        *state = candidate;
+    }
+    Ok(changed)
+}
+
+fn close_recruit_ticket_inner(state: &mut PlayerState, id: &str) -> Result<bool, RuleError> {
     if current_theme(state).is_none() {
         return Err(RuleError::bad_request("当前没有进行中的集成战略对局"));
     }
@@ -1904,7 +2860,8 @@ pub fn close_recruit_ticket(state: &mut PlayerState, id: &str) -> Result<bool, R
         return Ok(false);
     }
     let theme = current.pointer("/game/theme").and_then(Value::as_str);
-    let blackstream_initial = theme == Some("rogue_6") && ticket["from"].as_str() == Some("initial");
+    let blackstream_initial =
+        theme == Some("rogue_6") && ticket["from"].as_str() == Some("initial");
     if blackstream_initial && !blackstream_initial_ticket_ready(&current, id) {
         return Ok(false);
     }
@@ -1912,16 +2869,24 @@ pub fn close_recruit_ticket(state: &mut PlayerState, id: &str) -> Result<bool, R
     ticket["state"] = json!(3);
     ticket["list"] = json!([]);
     recruit.insert(id.to_string(), ticket);
+    finish_ticket_recruit_effects(state, id, None, false)?;
     inventory["recruit"] = Value::Object(recruit);
     let borrowed = inventory["recruit"][id]["id"].as_str() == Some(super::jiyuan::BORROW_TICKET);
     state.set_value(&["rlv2", "current", "inventory"], inventory)?;
-    if blackstream_initial || (stashed && matches!(theme, Some("rogue_5" | "rogue_6")))
+    if blackstream_initial
+        || (stashed && matches!(theme, Some("rogue_5" | "rogue_6")))
         || (borrowed && theme == Some("rogue_5"))
     {
-        if let Some(pending) = current.pointer_mut("/player/pending").and_then(Value::as_array_mut) {
+        if let Some(pending) = current
+            .pointer_mut("/player/pending")
+            .and_then(Value::as_array_mut)
+        {
             pending.retain(|event| {
                 event["type"].as_str() != Some("RECRUIT")
-                    || event.pointer("/content/recruit/ticket").and_then(Value::as_str) != Some(id)
+                    || event
+                        .pointer("/content/recruit/ticket")
+                        .and_then(Value::as_str)
+                        != Some(id)
             });
             state.set_value(&["rlv2", "current", "player"], current["player"].take())?;
         }

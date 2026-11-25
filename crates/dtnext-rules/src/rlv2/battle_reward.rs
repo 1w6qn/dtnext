@@ -1,6 +1,220 @@
 use super::exploration::{refresh_cursor_fog, set_vision_value, vision_max, vision_value};
 use super::*;
 
+pub(super) fn recruit_ticket_variant(
+    pkg: &Package,
+    current: &Value,
+    theme: &str,
+    ticket_id: &str,
+    source: &str,
+) -> String {
+    let mut relics: Vec<_> = current["inventory"]["relic"]
+        .as_object()
+        .into_iter()
+        .flat_map(|relics| relics.iter())
+        .collect();
+    relics.sort_by(|left, right| left.0.cmp(right.0));
+    for (_, relic) in relics {
+        if relic["used"].as_bool() == Some(true) {
+            continue;
+        }
+        let Some(id) = relic["id"].as_str() else {
+            continue;
+        };
+        let Some(buffs) = relic_buffs(pkg, theme, id) else {
+            continue;
+        };
+        if let Some(variant) = buffs.into_iter().find_map(|buff| {
+            if buff.key != "change_reward" || buff.text("from").as_deref() != Some(ticket_id) {
+                return None;
+            }
+            let mask = buff.text("mask").unwrap_or_default();
+            if !mask.is_empty() && !mask.split(',').map(str::trim).any(|entry| entry == source) {
+                return None;
+            }
+            buff.text("to")
+        }) {
+            return variant;
+        }
+    }
+    ticket_id.to_owned()
+}
+
+pub(super) fn append_recruit_ticket_rewards(
+    state: &mut PlayerState,
+    pkg: &Package,
+    detail: &Record<'_>,
+    theme: &str,
+    now: i64,
+    battle_id: &str,
+    rewards: &mut Vec<Value>,
+) -> Result<(), RuleError> {
+    if theme == "rogue_6" {
+        return Ok(());
+    }
+    let Some(current) = state.get(&["rlv2", "current"]) else {
+        return Ok(());
+    };
+    let pool = super::recruit::battle_recruit_ticket_pool(detail, theme);
+    if pool.is_empty() {
+        return Ok(());
+    }
+    let pool_config = super::active_pool_config(state, theme)?;
+    let ticket_group = rewards.iter().position(|group| {
+        group["items"].as_array().is_some_and(|items| {
+            items.iter().any(|item| {
+                item["id"]
+                    .as_str()
+                    .is_some_and(|id| id.starts_with(&format!("{theme}_recruit_ticket_")))
+            })
+        })
+    });
+    let ticket_group = match ticket_group {
+        Some(index) => index,
+        None => {
+            let Some(ticket) = pick_pool_n(
+                seed(now, theme, &format!("battle-recruit|{battle_id}|base")),
+                &pool,
+                1,
+                pool_config.as_ref(),
+                PoolKind::RecruitTicket,
+            )
+            .pop() else {
+                return Ok(());
+            };
+            let index = rewards.len();
+            rewards.push(json!({
+                "index": index,
+                "items": [{"sub":0,"id":ticket,"count":1}],
+                "done": 0,
+            }));
+            index
+        }
+    };
+    if let Some(items) = rewards
+        .get_mut(ticket_group)
+        .and_then(|group| group.get_mut("items"))
+        .and_then(Value::as_array_mut)
+    {
+        for item in items {
+            if let Some(ticket_id) = item["id"].as_str() {
+                item["id"] = json!(recruit_ticket_variant(
+                    pkg, &current, theme, ticket_id, "battle",
+                ));
+            }
+        }
+    }
+    let mut extra_options = 0usize;
+    let mut extra_tickets = 0usize;
+    let mut relics: Vec<_> = current["inventory"]["relic"]
+        .as_object()
+        .into_iter()
+        .flat_map(|relics| relics.iter())
+        .collect();
+    relics.sort_by(|left, right| left.0.cmp(right.0));
+    for (slot, relic) in relics {
+        if relic["used"].as_bool() == Some(true) {
+            continue;
+        }
+        let Some(id) = relic["id"].as_str() else {
+            continue;
+        };
+        let Some(buffs) = relic_buffs(pkg, theme, id) else {
+            continue;
+        };
+        for (index, buff) in buffs.iter().enumerate() {
+            match buff.key.as_str() {
+                "battle_extra_recruit_ticket" => {
+                    extra_options = extra_options.saturating_add(
+                        buff.num("count")
+                            .filter(|count| count.is_finite() && *count > 0.0)
+                            .map(|count| count as usize)
+                            .unwrap_or(0)
+                            .min(8),
+                    );
+                }
+                "battle_extra_recruit" => {
+                    let probability = buff.num("up").unwrap_or(0.0).clamp(0.0, 1.0);
+                    let mut buff_rng = SeededRng::new(seed(
+                        now,
+                        theme,
+                        &format!("battle-extra-recruit|{battle_id}|{slot}|{index}"),
+                    ));
+                    if rng_chance(&mut buff_rng, probability) {
+                        extra_tickets = extra_tickets.saturating_add(1);
+                    }
+                }
+                _ => {}
+            }
+        }
+    }
+    if extra_options > 0 {
+        let Some(items) = rewards
+            .get_mut(ticket_group)
+            .and_then(|group| group.get_mut("items"))
+            .and_then(Value::as_array_mut)
+        else {
+            return Ok(());
+        };
+        let existing: Vec<_> = items
+            .iter()
+            .filter_map(|item| item["id"].as_str())
+            .map(str::to_owned)
+            .collect();
+        let candidates: Vec<_> = pool
+            .iter()
+            .filter(|id| !existing.iter().any(|item| item == *id))
+            .cloned()
+            .collect();
+        let additions = pick_pool_n(
+            seed(
+                now,
+                theme,
+                &format!("battle-recruit|{battle_id}|extra-options"),
+            ),
+            &candidates,
+            extra_options,
+            pool_config.as_ref(),
+            PoolKind::RecruitTicket,
+        );
+        for id in additions {
+            let id = recruit_ticket_variant(pkg, &current, theme, &id, "battle");
+            if items
+                .iter()
+                .any(|item| item["id"].as_str() == Some(id.as_str()))
+            {
+                continue;
+            }
+            let sub = items.len();
+            items.push(json!({"sub":sub,"id":id,"count":1}));
+        }
+    }
+    for extra in 0..extra_tickets {
+        let Some(ticket) = pick_pool_n(
+            seed(
+                now,
+                theme,
+                &format!("battle-extra-ticket|{battle_id}|{extra}"),
+            ),
+            &pool,
+            1,
+            pool_config.as_ref(),
+            PoolKind::RecruitTicket,
+        )
+        .pop() else {
+            break;
+        };
+        let ticket = recruit_ticket_variant(pkg, &current, theme, &ticket, "battle");
+        let index = rewards.len();
+        rewards.push(json!({
+            "index": index,
+            "items": [{"sub":0,"id":ticket,"count":1}],
+            "done": 0,
+        }));
+    }
+    Ok(())
+}
+
 /// 发放一件战斗奖励物品（官方分发表按 items[id].type 走，参考实现 inventory.ts:338-680）。
 ///
 /// 已落地类型：GOLD/HP/HPMAX/POPULATION/EXP/SQUAD_CAPACITY/SHIELD/KEY_POINT/DICE_POINT/
@@ -77,7 +291,9 @@ pub(super) fn grant_reward_item(
                     exp -= row.exp;
                     level += 1;
                     if row.population_up != 0 {
-                        if theme == "rogue_6" { run_counter_add(state, &["hopeGained"], row.population_up); }
+                        if theme == "rogue_6" {
+                            run_counter_add(state, &["hopeGained"], row.population_up);
+                        }
                         if let Some(pop) = property
                             .get("population")
                             .and_then(Value::as_object)
@@ -117,26 +333,48 @@ pub(super) fn grant_reward_item(
                 property.insert("exp".into(), json!(exp));
                 player["property"] = Value::Object(property);
                 if theme == "rogue_6" {
-                    super::blackstream_relics::triggers::level_rewards(pkg, current, player, before);
-                    super::blackstream_relic_archive::record_max(state, "maxCapacity", player["property"]["capacity"].as_i64().unwrap_or(0))?;
+                    super::blackstream_relics::triggers::level_rewards(
+                        pkg, current, player, before,
+                    );
+                    super::blackstream_relic_archive::record_max(
+                        state,
+                        "maxCapacity",
+                        player["property"]["capacity"].as_i64().unwrap_or(0),
+                    )?;
                 }
             }
         }
         "SQUAD_CAPACITY" => {
             add_property_i64(player, "capacity", count);
             if theme == "rogue_6" {
-                super::blackstream_relic_archive::record_max(state, "maxCapacity", player["property"]["capacity"].as_i64().unwrap_or(0))?;
+                super::blackstream_relic_archive::record_max(
+                    state,
+                    "maxCapacity",
+                    player["property"]["capacity"].as_i64().unwrap_or(0),
+                )?;
             }
-        },
+            }
         "SHIELD" => add_property_i64(player, "shield", count),
         "RELIC" | "LEGACY" => {
             let id = actual.unwrap_or(id);
             if theme == "rogue_6" {
                 if count > 0 {
-                    pushes.extend(super::blackstream_relics::gain(state, pkg, detail, current, player, id, now)?);
+                    pushes.extend(super::blackstream_relics::gain(
+                        state, pkg, detail, current, player, id, now,
+                    )?);
                 }
             } else {
                 gain_exploration_relic(state, current, theme, id, now);
+            }
+            if count > 0 {
+                let mut troop = current
+                    .get("troop")
+                    .cloned()
+                    .unwrap_or_else(|| json!({ "chars": {} }));
+                for _ in 0..count.min(10) {
+                    super::training_effects::apply_band(state, pkg, theme, id, &mut troop)?;
+                }
+                current["troop"] = troop;
             }
         }
         "SCRAP" if theme == "rogue_6" => {
@@ -547,7 +785,8 @@ fn finish_battle_reward_inner(
     }
 
     if theme == "rogue_6" {
-        map_changed |= super::blackstream::after_action(state, pkg, now, &mut current, &mut player)?;
+        map_changed |=
+            super::blackstream::after_action(state, pkg, now, &mut current, &mut player)?;
     }
     current["player"] = player.clone();
     state.set_value(&["rlv2", "current", "player"], player)?;

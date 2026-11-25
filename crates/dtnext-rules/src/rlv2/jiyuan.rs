@@ -475,6 +475,7 @@ pub(super) fn is_sky_shop(current: &Value, zone: &str, node: &str) -> bool {
 
 pub(super) fn sky_shop(
     state: &mut PlayerState,
+    pkg: &Package,
     current: &Value,
     detail: &Record<'_>,
     zone: &str,
@@ -489,6 +490,8 @@ pub(super) fn sky_shop(
     crate::ext::ext_set_i64(state, &visited, 1)?;
     let mut shop = build_shop_content(
         detail,
+        pkg,
+        current,
         THEME,
         zone.parse().unwrap_or_default(),
         &Value::Null,

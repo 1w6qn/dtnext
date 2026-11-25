@@ -7,6 +7,8 @@
 
 > **实施状态（2026-11-23）**：招募券常规激活/招募/关闭、助战列表/助战招募、特殊主题存票/取票均已接入契约、rules、shard、HTTP 与 WAL 重放。助战候选按 `{orig,recruit}` 形状缓存并随 WAL 冻结；仅初始招募阶段且 `needAssist=true` 的票允许助战，入队时按内容包信赖上限置满信赖并正常消耗希望。机制按 PRTS Wiki《集成战略》r448680（2026-11-08）校核，具体主题差异仍以内容包为准。response102 抓包显示助战招募返回顶层 `chars` 与 `playerDataDelta`，优先于反编译类 delta-only 形状。存票端点无配对抓包，按参考实现与内容包字段实现并标为 WEAK。其余专题的实施情况见对应审计文档与当前契约。
 
+> **实施增补（2026-11-25）**：补齐候选级一次性招募费用、跨票限次直升预留、主题临时/固定干员候选和 Rogue5 逐层留存券；战斗与商店招募券使用内容包 `change_reward` 改写，战斗候选包含有奖励样本依据的职业、双/四职业及折扣票。Rogue5 通宝 TAKE_OUT 的投出状态尚未接入，故 `copper_buff_S_4_*` 战斗改券效果不生效；战斗池权重和候选概率仍为 WEAK。
+
 ## §0 结论速览
 
 1. 全部 greenfield；契约必须由 endpoints.json + contract-gen 生成，不能手改 generated.rs。[读码]
@@ -103,7 +105,10 @@ PENDING(GAME_SETTLE) --gameSettle--> current 八节 null + outer 记账
 
 - 票不存在/state=2|3/state1 已有同票 RECRUIT → 200 空 delta。合法：state0→1、result null、list 长度 26/27/44/52/56 因票/主题而异、前插 RECRUIT、e_N 递增，GAME_INIT_RECRUIT 保留。
 - 候选对象字段见 §4.1；本仓已有 gain_recruit_ticket（rlv2.rs:3346）建 state0 票，本路由在其上补候选生成。
-- 内容包：details.<theme>.recruitTickets/items、detailConst.playerLevelTable；干员池来自全局角色表+票的 extraCharIds（无独立表，WEAK）。
+- 内容包：details.<theme>.recruitTickets/items、detailConst.playerLevelTable；候选由账号 `troop.chars` 按 `ProfessionList/RarityList` 筛选，再追加该票 `ExtraCharIds` 中未重复的特殊干员。六个主题均使用这一内容包字段。
+- 激活会复用已存在的同票 `RECRUIT` 待办，避免战斗奖励发票后重复入队；state=1 但待办缺失时保留已冻结候选并补回待办，不重新抽取。
+- 藏品修正以候选为单位冻结到 `dnExt`：`recruit_cost_once` 只在招募对应候选后消费，放弃释放预留；一次性槽不因选择同票其他候选而消耗。`limited_direct_upgrade` 在开票时预留跨票限额，招募成功后递增限次计数。
+- `ExtraCharIds` 合并前会去重，并过滤已在队伍中的主题固定干员；RL06 票配置允许的预设干员例外沿用原规则。
 - 成本 M，不阻塞移动；WAL 新 op，payload {id}；随机 list 必须用持久 now/计数作种子，不能 rand()。
 - 未验证：候选数量/池过滤规则、希望曲线（§3）、官方是否允许一次生成多票。
 
@@ -168,6 +173,10 @@ PENDING(GAME_SETTLE) --gameSettle--> current 八节 null + outer 记账
 
 - 两端点仅在有 `StashableTickets` 数据的主题可用；按 `GameConst.recruitStashMaxNum` 限制存量，存票时关闭原票并移除其 RECRUIT pending，取票时消耗一张存票、生成新票并立即激活。
 - 存票 WAL op=286，取票 WAL op=287；取票用 WAL `record.ts` 复算候选。详细字段、主题范围和未确认边界集中记录于 [rlv2-meta-flow.md §2.9-2.10](rlv2-meta-flow.md)。目前没有配对抓包，按参考实现与内容包实现，判为 WEAK。
+
+### 战斗招募券组的候选池
+
+基础招募券组和 `battle_extra_recruit_ticket` 从内容包当前主题的普通职业券、双职业/四职业券及折扣券构造候选池，排除仅存档展示和非战斗发券用的 `_candle`、`_init`、VIP 与临时券。额外选项在改写前不放回抽取，并在应用 `change_reward` 后去除重复项。候选池类别依据内容包与战斗奖励样本，权重和主题/节点分布尚无权威表，属于 WEAK。战斗奖励其它类别的完整生成见 [rlv2-battle-reward-gen.md](rlv2-battle-reward-gen.md)。
 
 ### 2.2 骰子
 

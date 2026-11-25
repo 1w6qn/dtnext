@@ -56,6 +56,8 @@ fn employ_goods(
 /// 1 券 + 1 战术道具 + 分层藏品，bank 档位决定 bank/canBattle/showRefresh。
 pub(super) fn build_shop_content(
     detail: &Record<'_>,
+    pkg: &Package,
+    current: &Value,
     theme: &str,
     zone: i64,
     node: &Value,
@@ -166,6 +168,17 @@ pub(super) fn build_shop_content(
         .iter()
         .enumerate()
         .map(|(index, (item_id, cost))| {
+            let item_id = if item_id.contains("_recruit_ticket_") {
+                super::battle_reward::recruit_ticket_variant(
+                    pkg,
+                    current,
+                    theme,
+                    item_id,
+                    "shop",
+                )
+            } else {
+                item_id.clone()
+            };
             let base = *cost;
             // 折扣比例（priceCount = ceil(origCost * ratio)）：
             // - r2：按件 rd ∈ {0.4, 1, 1.5}（抓包 141 条里 14/111/13 条；0 只出现在全零清空快照）；
@@ -969,6 +982,7 @@ fn recycle_rl06_scrap(
 /// 基于当前 cursor 节点重建同 index 的 ShopContent（用于 direct refresh / r2 DICE 后换货）。
 pub(super) fn rebuild_shop_for_event(
     state: &mut PlayerState,
+    pkg: &Package,
     now: i64,
     theme: &str,
     detail: &Record<'_>,
@@ -993,6 +1007,8 @@ pub(super) fn rebuild_shop_for_event(
         .unwrap_or_default();
     let mut shop = build_shop_content(
         detail,
+        pkg,
+        current,
         theme,
         zone,
         &node,
@@ -1401,7 +1417,7 @@ pub(super) fn refresh_rl06_shelf(
         return Ok(true);
     }
     let mut rebuilt =
-        rebuild_shop_for_event(state, now, "rogue_6", detail, current, seq, generation)
+        rebuild_shop_for_event(state, pkg, now, "rogue_6", detail, current, seq, generation)
             .ok_or_else(|| RuleError::internal("无法刷新黑流树海商店"))?;
     configure_rl06_shop(
         state,
@@ -1594,7 +1610,7 @@ fn apply_refresh_shop(state: &mut PlayerState, pkg: &Package, now: i64) -> Resul
         return Ok(false);
     }
     let Some(rebuilt) =
-        rebuild_shop_for_event(state, now, &theme, &detail, &current, event_index, 1)
+        rebuild_shop_for_event(state, pkg, now, &theme, &detail, &current, event_index, 1)
     else {
         return Ok(false);
     };

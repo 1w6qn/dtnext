@@ -138,6 +138,7 @@ pub fn dice_choice(
                 if let Some(shop_event_index) = shop_event_index {
                     if let Some(rebuilt) = rebuild_shop_for_event(
                         state,
+                        pkg,
                         now,
                         &theme,
                         &detail,

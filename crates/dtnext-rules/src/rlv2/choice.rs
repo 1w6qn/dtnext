@@ -1063,6 +1063,16 @@ fn advance_after_exit(
     merge_generated_zones(&mut map, &generated);
     current["map"] = map;
     player["cursor"] = json!({ "zone": next_zone, "position": null });
+    if theme == "rogue_5" {
+        super::recruit::reward_stashed_recruit_on_floor(
+            state,
+            pkg,
+            detail,
+            current,
+            next_zone,
+            now,
+        )?;
+    }
 
     let mut events = Vec::new();
     let mut next_state = "WAIT_MOVE";
