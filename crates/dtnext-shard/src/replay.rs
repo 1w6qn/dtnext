@@ -5472,65 +5472,6 @@ impl<'a> Context<'a> {
                     );
                 }
             }
-            OP_CHAIN_LOGIN_REWARD => {
-                let Some(payload) = record_payload(record) else {
-                    return;
-                };
-                let Some(package) = package else {
-                    return;
-                };
-                let index = payload
-                    .get("index")
-                    .and_then(serde_json::Value::as_i64)
-                    .unwrap_or(-1);
-                if let Err(err) =
-                    dtnext_rules::chain_login_reward(state, &**package, record.ts, index)
-                {
-                    tracing::warn!(
-                        seq = record.seq,
-                        uid = %record.uid,
-                        error = %err,
-                        "replay getChainLogInReward failed; skipping"
-                    );
-                }
-            }
-            OP_CHAIN_LOGIN_FINAL_REWARDS => {
-                let Some(package) = package else {
-                    return;
-                };
-                if let Err(err) =
-                    dtnext_rules::chain_login_final_rewards(state, &**package, record.ts)
-                {
-                    tracing::warn!(
-                        seq = record.seq,
-                        uid = %record.uid,
-                        error = %err,
-                        "replay getChainLogInFinalRewards failed; skipping"
-                    );
-                }
-            }
-            OP_OPEN_SERVER_CHECKIN_REWARD => {
-                let Some(payload) = record_payload(record) else {
-                    return;
-                };
-                let Some(package) = package else {
-                    return;
-                };
-                let index = payload
-                    .get("index")
-                    .and_then(serde_json::Value::as_i64)
-                    .unwrap_or(-1);
-                if let Err(err) =
-                    dtnext_rules::open_server_checkin_reward(state, &**package, record.ts, index)
-                {
-                    tracing::warn!(
-                        seq = record.seq,
-                        uid = %record.uid,
-                        error = %err,
-                        "replay getOpenServerCheckInReward failed; skipping"
-                    );
-                }
-            }
             OP_INVITE_SWITCH_ACCEPT => {
                 let Some(payload) = record_payload(record) else {
                     return;

@@ -4,6 +4,7 @@
 //! 便于回放与确定性测试。M0 只接 useItem；后续模块按同一形状叠加。
 
 pub mod accrue;
+pub mod activity_checkin;
 pub mod april_fool;
 pub mod battle;
 pub mod blob_source;

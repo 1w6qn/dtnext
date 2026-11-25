@@ -6,6 +6,16 @@ use bytes::Bytes;
 use dtnext_contract::response;
 use dtnext_data::Package;
 
+fn single_item_json(
+    item: Option<&dtnext_rules::GrantedItem>,
+) -> Result<Vec<u8>, ShardError> {
+    match item {
+        Some(item) => serde_json::to_vec(&item.to_json())
+            .map_err(|error| ShardError::internal(error.to_string())),
+        None => Ok(b"null".to_vec()),
+    }
+}
+
 impl PlayerWorker {
     /// 模块 #2：会客室/线索 11 个端点（响应形状由契约生成；200 端点带 box/rewards 字段）。
     /// /mission/confirmMission：C# ConfirmMissionResponse 只声明增量信封。
@@ -326,6 +336,110 @@ impl PlayerWorker {
                 &subscription,
                 part.as_bytes(),
             )),
+            gzip: false,
+        })
+    }
+
+    pub(crate) fn chain_login_reward_response(
+        &mut self,
+        now: i64,
+        index: i64,
+        package: Option<&Package>,
+    ) -> ShardResult {
+        let package = package
+            .ok_or_else(|| ShardError::internal("内容包未加载，无法处理开服签到请求"))?;
+        let reward = dtnext_rules::chain_login_reward(&mut self.player, package, now, index)
+            .map_err(ShardError::from)?;
+        tracing::info!(index, claimed = reward.is_some(), "getChainLogInReward");
+        let reward = single_item_json(reward.as_ref())?;
+        let part = self.take_delta_part();
+        Ok(ShardReply {
+            bytes: Bytes::from(response::activity_get_chain_log_in_reward_body(
+                &reward,
+                part.as_bytes(),
+            )),
+            gzip: false,
+        })
+    }
+
+    pub(crate) fn chain_login_final_rewards_response(
+        &mut self,
+        now: i64,
+        package: Option<&Package>,
+    ) -> ShardResult {
+        let package = package
+            .ok_or_else(|| ShardError::internal("内容包未加载，无法处理开服签到请求"))?;
+        let rewards = dtnext_rules::chain_login_final_rewards(&mut self.player, package, now)
+            .map_err(ShardError::from)?;
+        tracing::info!(items = rewards.len(), "getChainLogInFinalRewards");
+        let rewards = Self::granted_items_json(&rewards)?;
+        let part = self.take_delta_part();
+        Ok(ShardReply {
+            bytes: Bytes::from(response::activity_get_chain_log_in_final_rewards_body(
+                &rewards,
+                part.as_bytes(),
+            )),
+            gzip: false,
+        })
+    }
+
+    pub(crate) fn open_server_checkin_reward_response(
+        &mut self,
+        now: i64,
+        index: i64,
+        package: Option<&Package>,
+    ) -> ShardResult {
+        let package = package
+            .ok_or_else(|| ShardError::internal("内容包未加载，无法处理开服签到请求"))?;
+        let reward =
+            dtnext_rules::open_server_checkin_reward(&mut self.player, package, now, index)
+                .map_err(ShardError::from)?;
+        tracing::info!(
+            index,
+            claimed = reward.is_some(),
+            "getOpenServerCheckInReward"
+        );
+        let reward = single_item_json(reward.as_ref())?;
+        let part = self.take_delta_part();
+        Ok(ShardReply {
+            bytes: Bytes::from(response::activity_get_open_server_check_in_reward_body(
+                &reward,
+                part.as_bytes(),
+            )),
+            gzip: false,
+        })
+    }
+
+    pub(crate) fn activity_checkin_response(
+        &mut self,
+        now: i64,
+        path: &str,
+        body: &serde_json::Value,
+        package: Option<&Package>,
+    ) -> ShardResult {
+        let package = package.ok_or_else(|| {
+            ShardError::internal("内容包未加载，无法处理活动登录或签到请求")
+        })?;
+        let fields = dtnext_rules::activity_checkin::claim(
+            &mut self.player,
+            package,
+            now,
+            path,
+            body,
+        )
+        .map_err(ShardError::from)?;
+        let mut response = fields
+            .as_object()
+            .cloned()
+            .ok_or_else(|| ShardError::internal("活动签到规则返回了非对象响应"))?;
+        let part = self.take_delta_part();
+        let delta = serde_json::from_str(&format!("{{{part}}}"))
+            .map_err(|error| ShardError::internal(error.to_string()))?;
+        response.insert("playerDataDelta".to_string(), delta);
+        let bytes = serde_json::to_vec(&serde_json::Value::Object(response))
+            .map_err(|error| ShardError::internal(error.to_string()))?;
+        Ok(ShardReply {
+            bytes: Bytes::from(bytes),
             gzip: false,
         })
     }

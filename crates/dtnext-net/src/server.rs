@@ -2766,6 +2766,26 @@ async fn handle_inner(
             .await;
             Ok(shard_reply(out, endpoint.status))
         }
+        Handler::ActivityCheckin => {
+            let Some(body) = serde_json::from_slice::<serde_json::Value>(&body)
+                .ok()
+                .filter(serde_json::Value::is_object)
+            else {
+                return Ok(bad_request());
+            };
+            let now = clock.server_time_seconds();
+            let uid_for_shard = uid.clone();
+            let path_for_shard = path.clone();
+            let out = send_to_shard(&state, &uid, |reply| ShardRequest::ActivityCheckin {
+                uid: uid_for_shard,
+                now,
+                path: path_for_shard,
+                body,
+                reply,
+            })
+            .await;
+            Ok(shard_reply(out, endpoint.status))
+        }
         Handler::InviteRefreshList => {
             let Some(_req) = dtnext_contract::request::InvitedRefreshRequest::parse(&body).ok()
             else {

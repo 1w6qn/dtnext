@@ -1734,6 +1734,16 @@ pub(super) fn run_shard(
                 let out = worker.open_server_checkin_reward(&uid, now, index);
                 let _ = reply.send(out);
             }
+            ShardRequest::ActivityCheckin {
+                uid,
+                now,
+                path,
+                body,
+                reply,
+            } => {
+                let out = worker.activity_checkin(&uid, now, &path, &body);
+                let _ = reply.send(out);
+            }
             ShardRequest::InviteSwitchAccept {
                 uid,
                 now,
