@@ -11,12 +11,9 @@
 //!   重置槽位（同 cancel）并发干员（char_grant::grant_char，from=NORMAL）；
 //! - refreshTags：只有 HIRE 房间有干员进驻且剩余次数 > 0 时才扣次数并刷新 tags。
 //!
-//! 随机结果（刷新出的 tags、生成出的干员与划词）必须写进 WAL payload，重放时直接套用记录值，
-//! 避免重放重新随机导致状态分叉。
+//! 随机种子由调用方提供；标签、干员结果与划词写入 WAL，重放时直接套用记录值。
 
 use std::collections::{BTreeMap, BTreeSet};
-use std::sync::OnceLock;
-use std::time::{SystemTime, UNIX_EPOCH};
 
 use dtnext_data::Package;
 use dtnext_state::PlayerState;
@@ -45,7 +42,7 @@ const TAG_COUNT: usize = 5;
 const MIN_RECRUIT_SECONDS: i64 = 3_600;
 const MAX_SELECTED_TAGS: usize = 3;
 
-/// 可招募干员的数据（进程内只加载一次）。
+/// 从本次请求的内容包解析出的公开招募数据。
 struct RecruitChar {
     char_id: String,
     tags: Vec<i64>,
@@ -57,9 +54,8 @@ struct RecruitData {
     by_rarity: Vec<Vec<usize>>,
     rarity_table: BTreeMap<i64, (i64, i64)>,
     special_table: BTreeMap<i64, Vec<i64>>,
+    candidate_tags: Vec<i64>,
 }
-
-static RECRUIT_DATA: OnceLock<RecruitData> = OnceLock::new();
 
 /// 去掉文本里的标签（形如 <@rc.em>...</>），返回可见文本。
 fn strip_markup(line: &str) -> String {
@@ -119,72 +115,73 @@ fn profession_tag(name: &str) -> Option<i64> {
     }
 }
 
-fn load(package: &Package) -> RecruitData {
+fn load(package: &Package) -> Result<RecruitData, RuleError> {
     let mut tag_name = BTreeMap::new();
     let mut name2tag: BTreeMap<String, i64> = BTreeMap::new();
     let mut rarity_table = BTreeMap::new();
     let mut special_table = BTreeMap::new();
     let mut recruitable = BTreeMap::new();
-    if let Some(root) = package.root_record(GACHA_TABLE, GACHA_CLASS) {
-        if let Some(tags) = root.list(GACHA_TAGS) {
-            for index in 0..tags.len() {
-                let Some(tag) = tags.table(index) else {
-                    continue;
-                };
-                let Some(id) = tag.i64("TagId") else {
-                    continue;
-                };
-                // 参考实现 slice(0, -2)：去掉末尾的男性/女性干员标签（1012/1013）。
-                if id == 1012 || id == 1013 {
-                    continue;
-                }
-                let Some(name) = tag.str("TagName") else {
-                    continue;
-                };
-                tag_name.insert(id, name.to_string());
-                name2tag.insert(name.to_string(), id);
+    let root = package
+        .root_record(GACHA_TABLE, GACHA_CLASS)
+        .ok_or_else(|| RuleError::bad_request("内容包缺少公开招募配置"))?;
+    if let Some(tags) = root.list(GACHA_TAGS) {
+        for index in 0..tags.len() {
+            let Some(tag) = tags.table(index) else {
+                continue;
+            };
+            let Some(id) = tag.i64("TagId") else {
+                continue;
+            };
+            // 内容包末尾两项是男性/女性干员标签，不参与公开招募。
+            if id == 1012 || id == 1013 {
+                continue;
             }
+            let Some(name) = tag.str("TagName") else {
+                continue;
+            };
+            tag_name.insert(id, name.to_string());
+            name2tag.insert(name.to_string(), id);
         }
-        if let Some(entries) = root.list(GACHA_RARITY_TABLE) {
-            for index in 0..entries.len() {
-                let Some(entry) = entries.table(index) else {
-                    continue;
-                };
-                let Some(minutes) = entry.i64("Key") else {
-                    continue;
-                };
-                let Some(value) = entry.table("Value") else {
-                    continue;
-                };
-                let start = value.i64("RarityStart").unwrap_or(0);
-                let end = value.i64("RarityEnd").unwrap_or(0);
-                rarity_table.insert(minutes, (start, end));
-            }
+    }
+    if let Some(entries) = root.list(GACHA_RARITY_TABLE) {
+        for index in 0..entries.len() {
+            let Some(entry) = entries.table(index) else {
+                continue;
+            };
+            let Some(minutes) = entry.i64("Key") else {
+                continue;
+            };
+            let Some(value) = entry.table("Value") else {
+                continue;
+            };
+            let start = value.i64("RarityStart").unwrap_or(0);
+            let end = value.i64("RarityEnd").unwrap_or(0);
+            rarity_table.insert(minutes, (start, end));
         }
-        if let Some(entries) = root.list(GACHA_SPECIAL_TABLE) {
-            for index in 0..entries.len() {
-                let Some(entry) = entries.table(index) else {
-                    continue;
-                };
-                let Some(tag) = entry.i64("Key") else {
-                    continue;
-                };
-                let mut rarities = Vec::new();
-                if let Some(list) = entry.list("Value") {
-                    for item in 0..list.len() {
-                        if let Some(value) = list.i64(item) {
-                            rarities.push(value);
-                        }
+    }
+    if let Some(entries) = root.list(GACHA_SPECIAL_TABLE) {
+        for index in 0..entries.len() {
+            let Some(entry) = entries.table(index) else {
+                continue;
+            };
+            let Some(tag) = entry.i64("Key") else {
+                continue;
+            };
+            let mut rarities = Vec::new();
+            if let Some(list) = entry.list("Value") {
+                for item in 0..list.len() {
+                    if let Some(value) = list.i64(item) {
+                        rarities.push(value);
                     }
                 }
-                if !rarities.is_empty() {
-                    special_table.insert(tag, rarities);
-                }
+            }
+            if !rarities.is_empty() {
+                special_table.insert(tag, rarities);
             }
         }
-        if let Some(detail) = root.str(GACHA_DETAIL) {
-            recruitable = parse_recruitable(detail);
-        }
+    }
+    if let Some(detail) = root.str(GACHA_DETAIL) {
+        recruitable = parse_recruitable(detail);
     }
 
     let mut chars = Vec::new();
@@ -247,47 +244,55 @@ fn load(package: &Package) -> RecruitData {
         by_rarity[rarity as usize].push(index);
     }
 
-    RecruitData {
+    let candidate_tags: BTreeSet<i64> = chars
+        .iter()
+        .flat_map(|character| character.tags.iter().copied())
+        .collect();
+    if tag_name.len() < TAG_COUNT
+        || chars.is_empty()
+        || rarity_table.is_empty()
+        || special_table.is_empty()
+    {
+        return Err(RuleError::bad_request("公开招募候选数据不完整"));
+    }
+    Ok(RecruitData {
         tag_name,
         chars,
         by_rarity,
         rarity_table,
         special_table,
-    }
+        candidate_tags: candidate_tags.into_iter().collect(),
+    })
 }
 
-fn data(package: &Package) -> &'static RecruitData {
-    RECRUIT_DATA.get_or_init(|| load(package))
-}
-
-/// 确定性要求不高的小随机源：splitmix64。
+/// 调用方提供种子的 SplitMix64 随机源。
 struct Rng {
     state: u64,
 }
 
 impl Rng {
-    fn new() -> Self {
-        let nanos = SystemTime::now()
-            .duration_since(UNIX_EPOCH)
-            .map(|value| value.as_nanos() as u64)
-            .unwrap_or(0x9E3779B97F4A7C15);
-        let pid = std::process::id() as u64;
-        Self {
-            state: nanos ^ (pid << 32) ^ 0x9E3779B97F4A7C15,
-        }
+    fn new(seed: u64) -> Self {
+        Self { state: seed }
     }
 
     fn bounded(&mut self, bound: usize) -> usize {
         if bound == 0 {
             return 0;
         }
-        (crate::random::next_u64(&mut self.state) % bound as u64) as usize
+        let bound = bound as u64;
+        let threshold = bound.wrapping_neg() % bound;
+        loop {
+            let value = crate::random::next_u64(&mut self.state);
+            if value >= threshold {
+                return (value % bound) as usize;
+            }
+        }
     }
 
     /// 按权重抽一个 key（有放回）。
     fn weighted(&mut self, weights: &[(i64, f64)]) -> i64 {
         let total: f64 = weights.iter().map(|(_, weight)| *weight).sum();
-        let mut point = (crate::random::next_u64(&mut self.state) as f64 / u64::MAX as f64) * total;
+        let mut point = crate::random::next_f64(&mut self.state) * total;
         for (key, weight) in weights {
             if point < *weight {
                 return *key;
@@ -311,7 +316,7 @@ impl Rng {
 }
 
 /// 刷新一组标签（参考实现 RecruitTools.refreshTagList）。
-fn refresh_tags(data: &RecruitData, rng: &mut Rng) -> Vec<i64> {
+fn refresh_tags(data: &RecruitData, rng: &mut Rng) -> Result<Vec<i64>, RuleError> {
     let weights: [(i64, f64); 6] = [
         (5, 0.210417),
         (4, 0.523127),
@@ -321,7 +326,7 @@ fn refresh_tags(data: &RecruitData, rng: &mut Rng) -> Vec<i64> {
         (0, 0.554183),
     ];
     let mut tags: BTreeSet<i64> = BTreeSet::new();
-    while tags.len() < TAG_COUNT {
+    for _ in 0..128 {
         for _ in 0..10 {
             let rarity = rng.weighted(&weights).clamp(0, 5) as usize;
             let pool = &data.by_rarity[rarity];
@@ -333,34 +338,52 @@ fn refresh_tags(data: &RecruitData, rng: &mut Rng) -> Vec<i64> {
                 tags.insert(*tag);
             }
         }
-        if tags.is_empty() {
+        if tags.len() >= TAG_COUNT {
             break;
         }
+    }
+    if tags.len() < TAG_COUNT {
+        tags.extend(data.candidate_tags.iter().copied());
+    }
+    if tags.len() < TAG_COUNT {
+        return Err(RuleError::bad_request("可公开招募标签不足五个"));
     }
     let pool: Vec<i64> = tags.into_iter().collect();
     let mut picked = rng.sample(&pool, TAG_COUNT);
     picked.sort();
-    picked
+    Ok(picked)
 }
 
-/// 计算稀有度范围：duration 分钟 -> RecruitRarityTable，540 分钟起用特殊标签覆盖。
-fn rarity_range(data: &RecruitData, minutes: i64, selected: &[i64]) -> (i64, i64) {
+/// 按内容包时长表取稀有度，并扩展有效特殊标签对应的稀有度。
+fn rarity_range(
+    data: &RecruitData,
+    minutes: i64,
+    selected: &[i64],
+) -> Result<(i64, i64), RuleError> {
     let range = data
         .rarity_table
         .get(&minutes)
         .copied()
-        .or_else(|| data.rarity_table.get(&540).copied())
-        .unwrap_or((0, 3));
-    if minutes >= 540 {
-        for (tag, rarities) in &data.special_table {
-            if selected.contains(tag) {
-                let first = *rarities.first().unwrap_or(&range.0);
-                let last = *rarities.last().unwrap_or(&range.1);
-                return (first, last);
-            }
-        }
+        .ok_or_else(|| RuleError::bad_request("内容包缺少该招募时长的稀有度配置"))?;
+    let special_rarity = selected
+        .iter()
+        .filter_map(|tag| {
+            data.special_table
+                .get(tag)
+                .and_then(|rarities| rarities.iter().max())
+                .copied()
+        })
+        .max();
+    if minutes == 540 {
+        return match special_rarity {
+            Some(rarity) => Ok((rarity, rarity)),
+            None => Ok((range.0, range.1.min(4))),
+        };
     }
-    range
+    Ok((
+        range.0,
+        special_rarity.map_or(range.1, |rarity| range.1.max(rarity)),
+    ))
 }
 
 /// 生成一次招募结果：(干员 id, 需要划掉（结果干员不具备）的玩家标签)。
@@ -373,10 +396,25 @@ fn generate_valid_tags(
     if data.chars.is_empty() {
         return Err(RuleError::bad_request("内容包缺少可公开招募的干员"));
     }
-    let pick_count = rng.bounded(4);
-    let selected = rng.sample(tag_list, pick_count);
-    let minutes = ((duration as f64) / 60.0).round() as i64;
-    let (start, end) = rarity_range(data, minutes, &selected);
+    let pick_count = rng.bounded(tag_list.len().min(MAX_SELECTED_TAGS) + 1);
+    let mut selected: BTreeSet<i64> = rng.sample(tag_list, pick_count).into_iter().collect();
+    let minutes = duration / 60;
+    if minutes == 540 {
+        if let Some((tag, _)) = tag_list
+            .iter()
+            .filter_map(|tag| {
+                data.special_table
+                    .get(tag)
+                    .and_then(|rarities| rarities.iter().max())
+                    .map(|rarity| (*tag, *rarity))
+            })
+            .max_by_key(|(_, rarity)| *rarity)
+        {
+            selected.insert(tag);
+        }
+    }
+    let selected: Vec<i64> = selected.into_iter().collect();
+    let (start, end) = rarity_range(data, minutes, &selected)?;
     let mut matched: Vec<(usize, usize)> = Vec::new();
     for rarity in start.max(0)..=end.clamp(0, 5) {
         let Some(pool) = data.by_rarity.get(rarity as usize) else {
@@ -504,13 +542,14 @@ fn write_empty_slot(
     Ok(changed)
 }
 
-fn tags_or_random(tags: Option<&[i64]>, package: &Package) -> Vec<i64> {
-    match tags {
-        Some(recorded) => recorded.to_vec(),
-        None => {
-            let mut rng = Rng::new();
-            refresh_tags(data(package), &mut rng)
-        }
+fn tags_from_record_or_draw(
+    recorded: Option<&[i64]>,
+    data: &RecruitData,
+    rng: &mut Rng,
+) -> Result<Vec<i64>, RuleError> {
+    match recorded {
+        Some(tags) => Ok(tags.to_vec()),
+        None => refresh_tags(data, rng),
     }
 }
 
@@ -533,30 +572,30 @@ pub fn sync_normal_gacha(state: &mut PlayerState, now: i64) -> Result<bool, Rule
     Ok(changed)
 }
 
-/// 取消招募 / 重置槽位（tags 为 None 时随机刷新，为重放时传入记录值）。
+/// 取消招募。自然完成或已完成的槽位保留结果，不再清空。
 pub fn cancel_normal_gacha(
     state: &mut PlayerState,
     package: &Package,
     now: i64,
     slot_id: i64,
-    tags: Option<&[i64]>,
+    seed: u64,
+    recorded_tags: Option<&[i64]>,
 ) -> Result<Vec<i64>, RuleError> {
-    check_slot_state(state, slot_id, &[2])?;
+    check_slot_state(state, slot_id, &[2, 3])?;
     let finish_at = read_slot_i64(state, slot_id, "realFinishTs").unwrap_or(-1);
-    if finish_at != -1 && finish_at <= now {
-        return Err(RuleError::bad_request("招募已经完成，无法取消"));
+    if read_slot_i64(state, slot_id, "state") == Some(3) {
+        return Ok(read_slot_tags(state, slot_id));
     }
-    cancel_normal_gacha_legacy(state, package, slot_id, tags)
-}
-
-/// 旧 WAL op=111：保留历史上任意槽位重置语义，不用于实时请求。
-pub fn cancel_normal_gacha_legacy(
-    state: &mut PlayerState,
-    package: &Package,
-    slot_id: i64,
-    tags: Option<&[i64]>,
-) -> Result<Vec<i64>, RuleError> {
-    let tags = tags_or_random(tags, package);
+    if finish_at < 0 || now < 0 {
+        return Err(RuleError::bad_request("招募槽位时间无效"));
+    }
+    if finish_at <= now {
+        write_slot_i64(state, slot_id, "state", 3)?;
+        return Ok(read_slot_tags(state, slot_id));
+    }
+    let data = load(package)?;
+    let mut rng = Rng::new(seed);
+    let tags = tags_from_record_or_draw(recorded_tags, &data, &mut rng)?;
     write_empty_slot(state, slot_id, &tags)?;
     Ok(tags)
 }
@@ -588,12 +627,13 @@ fn hire_room_level(state: &mut PlayerState) -> i64 {
 ///
 /// 解锁条件来自内容包 `gamedata_const.normalRecruitLockedString`（4 条，与 4 个招募位一一对应）：
 /// 前两个招募位要求通关 0-2（`dungeon.stages[main_00-02].state >= 2`），第 3 / 第 4 个分别要求
-/// 人力办公室 2 / 3 级。禁止重置招募中/可领取的槽位；旧 WAL 使用 legacy 入口。
+/// 人力办公室 2 / 3 级。禁止覆盖招募中或可领取的槽位。
 pub fn buy_recruit_slot(
     state: &mut PlayerState,
     package: &Package,
     slot_id: i64,
-    tags: Option<&[i64]>,
+    seed: u64,
+    recorded_tags: Option<&[i64]>,
 ) -> Result<Vec<i64>, RuleError> {
     if slot_exists(state, slot_id) {
         check_slot_state(state, slot_id, &[0, 1])?;
@@ -603,19 +643,6 @@ pub fn buy_recruit_slot(
         }
     }
     check_recruit_slot_unlock(state, slot_id)?;
-    buy_recruit_slot_legacy(state, package, slot_id, tags)
-}
-
-/// 旧 WAL op=112：保留已有槽位直接置为空闲的历史行为。
-pub fn buy_recruit_slot_legacy(
-    state: &mut PlayerState,
-    package: &Package,
-    slot_id: i64,
-    tags: Option<&[i64]>,
-) -> Result<Vec<i64>, RuleError> {
-    if tags.is_none() {
-        check_recruit_slot_unlock(state, slot_id)?;
-    }
     let existing = state
         .object_keys(&["recruit", "normal", "slots"])
         .map(|keys| keys.len() as i64)
@@ -623,14 +650,11 @@ pub fn buy_recruit_slot_legacy(
     if slot_id < 0 || slot_id > existing {
         return Err(RuleError::bad_request(format!("未知招募位: {slot_id}")));
     }
-    if slot_exists(state, slot_id) {
-        write_slot_i64(state, slot_id, "state", 1)?;
-        Ok(read_slot_tags(state, slot_id))
-    } else {
-        let tags = tags_or_random(tags, package);
-        write_empty_slot(state, slot_id, &tags)?;
-        Ok(tags)
-    }
+    let data = load(package)?;
+    let mut rng = Rng::new(seed);
+    let tags = tags_from_record_or_draw(recorded_tags, &data, &mut rng)?;
+    write_empty_slot(state, slot_id, &tags)?;
+    Ok(tags)
 }
 
 /// 校验招募位是否已解锁（内容包规则：0/1 通关 0-2；2/3 办公室 2/3 级）。
@@ -732,7 +756,8 @@ pub fn normal_gacha(
     slot_id: i64,
     tag_list: &[i64],
     duration: i64,
-    tags: Option<&[i64]>,
+    seed: u64,
+    recorded_tags: Option<&[i64]>,
 ) -> Result<Vec<i64>, RuleError> {
     check_slot_state(state, slot_id, &[1])?;
     if tag_list.len() > MAX_SELECTED_TAGS
@@ -750,23 +775,12 @@ pub fn normal_gacha(
     }
     check_recruit_balance(state, "recruitLicense", 1, "招聘许可")?;
     check_recruit_balance(state, "gold", gold, "龙门币")?;
+    let data = load(package)?;
+    let mut rng = Rng::new(seed);
+    let tags = tags_from_record_or_draw(recorded_tags, &data, &mut rng)?;
     if gold > 0 {
         deduct(state, "GOLD", "龙门币", "4001", None, gold)?;
     }
-    normal_gacha_legacy(state, package, now, slot_id, tag_list, duration, tags)
-}
-
-/// 旧 WAL op=113：只扣许可，不补扣本轮新增的数据表费用，也不追加实时请求校验。
-pub fn normal_gacha_legacy(
-    state: &mut PlayerState,
-    package: &Package,
-    now: i64,
-    slot_id: i64,
-    tag_list: &[i64],
-    duration: i64,
-    tags: Option<&[i64]>,
-) -> Result<Vec<i64>, RuleError> {
-    let tags = tags_or_random(tags, package);
     let select: Vec<Value> = tag_list
         .iter()
         .map(|tag| json!({ "tagId": tag, "pick": 1 }))
@@ -795,7 +809,6 @@ pub fn normal_gacha_legacy(
 /// 加急完成招募：尚未到期时消耗 1 张加急许可，到期或已加急则不重复消费。
 pub fn boost_normal_gacha(
     state: &mut PlayerState,
-    package: &Package,
     now: i64,
     slot_id: i64,
 ) -> Result<(), RuleError> {
@@ -811,19 +824,6 @@ pub fn boost_normal_gacha(
     }
     check_slot_state(state, slot_id, &[2])?;
     check_recruit_balance(state, "instantFinishTicket", 1, "加急许可")?;
-    boost_normal_gacha_legacy(state, package, now, slot_id)
-}
-
-/// 旧 WAL op=114：保留历史 state=2 时无条件扣一张许可的语义。
-pub fn boost_normal_gacha_legacy(
-    state: &mut PlayerState,
-    _package: &Package,
-    now: i64,
-    slot_id: i64,
-) -> Result<(), RuleError> {
-    if !slot_exists(state, slot_id) || read_slot_i64(state, slot_id, "state") != Some(2) {
-        return Ok(());
-    }
     write_slot_i64(state, slot_id, "realFinishTs", now)?;
     write_slot_i64(state, slot_id, "state", 3)?;
     deduct(
@@ -860,20 +860,10 @@ pub fn finish_normal_gacha(
     package: &Package,
     now: i64,
     slot_id: i64,
+    seed: u64,
     recorded: Option<&FinishRecord>,
 ) -> Result<FinishOutcome, RuleError> {
     check_slot_state(state, slot_id, &[2, 3])?;
-    finish_normal_gacha_legacy(state, package, now, slot_id, recorded)
-}
-
-/// 旧 WAL op=115：记录的干员、划词和新标签照原记录结算，不补充状态限制。
-pub fn finish_normal_gacha_legacy(
-    state: &mut PlayerState,
-    package: &Package,
-    now: i64,
-    slot_id: i64,
-    recorded: Option<&FinishRecord>,
-) -> Result<FinishOutcome, RuleError> {
     if !slot_exists(state, slot_id) {
         return Err(RuleError::bad_request(format!("招募槽位 {slot_id} 不存在")));
     }
@@ -890,13 +880,13 @@ pub fn finish_normal_gacha_legacy(
     }
     let select = read_select_tags(state, slot_id);
     let tag_list: Vec<i64> = select.iter().map(|(tag, _)| *tag).collect();
+    let data = load(package)?;
     let record = match recorded {
         Some(record) => record.clone(),
         None => {
-            let mut rng = Rng::new();
-            let (char_id, filter_tags) =
-                generate_valid_tags(data(package), &mut rng, duration, &tag_list)?;
-            let tags = refresh_tags(data(package), &mut rng);
+            let mut rng = Rng::new(seed);
+            let (char_id, filter_tags) = generate_valid_tags(&data, &mut rng, duration, &tag_list)?;
+            let tags = refresh_tags(&data, &mut rng)?;
             FinishRecord {
                 char_id,
                 filter_tags,
@@ -935,19 +925,7 @@ pub struct RefreshOutcome {
     pub stock: Option<i64>,
 }
 
-/// 刷新招募标签：需要 HIRE 房间有干员进驻且次数 > 0。
-pub fn refresh_normal_tags(
-    state: &mut PlayerState,
-    package: &Package,
-    slot_id: i64,
-    tags: Option<&[i64]>,
-    stock: Option<Option<i64>>,
-) -> Result<RefreshOutcome, RuleError> {
-    check_slot_state(state, slot_id, &[1])?;
-    refresh_normal_tags_impl(state, package, slot_id, tags, stock, false)
-}
-
-/// 新版刷新请求先推进办公室库存，再消费次数；旧记录继续走不带时钟的入口。
+/// 刷新招募标签前推进办公室产出，再按实际进驻与人脉库存结算。
 pub fn refresh_normal_tags_at(
     state: &mut PlayerState,
     package: &Package,
@@ -955,6 +933,7 @@ pub fn refresh_normal_tags_at(
     tags: Option<&[i64]>,
     stock: Option<Option<i64>>,
     now: i64,
+    seed: u64,
 ) -> Result<RefreshOutcome, RuleError> {
     check_slot_state(state, slot_id, &[1])?;
     let clock = crate::accrue::building_clock(state);
@@ -962,7 +941,7 @@ pub fn refresh_normal_tags_at(
     if clock.is_some() {
         crate::accrue::accrue_building_outputs_to(state, Some(package), now)?;
     }
-    let outcome = refresh_normal_tags_impl(state, package, slot_id, tags, stock, false)?;
+    let outcome = refresh_normal_tags_impl(state, package, slot_id, tags, stock, seed)?;
     if clock.is_some() && outcome.stock.is_some() && crate::accrue::hire_idle_mood_enabled(state) {
         crate::recompute_char_scales_at(state, Some(package), now)?;
     } else if clock.is_some() {
@@ -971,24 +950,13 @@ pub fn refresh_normal_tags_at(
     Ok(outcome)
 }
 
-/// 旧 WAL op=116：保留历史未限制槽位状态、按数组长度判断进驻的语义。
-pub fn refresh_normal_tags_legacy(
-    state: &mut PlayerState,
-    package: &Package,
-    slot_id: i64,
-    tags: Option<&[i64]>,
-    stock: Option<Option<i64>>,
-) -> Result<RefreshOutcome, RuleError> {
-    refresh_normal_tags_impl(state, package, slot_id, tags, stock, true)
-}
-
 fn refresh_normal_tags_impl(
     state: &mut PlayerState,
     package: &Package,
     slot_id: i64,
     tags: Option<&[i64]>,
     stock: Option<Option<i64>>,
-    legacy: bool,
+    seed: u64,
 ) -> Result<RefreshOutcome, RuleError> {
     if !slot_exists(state, slot_id) {
         return Ok(RefreshOutcome {
@@ -997,27 +965,24 @@ fn refresh_normal_tags_impl(
             stock: None,
         });
     }
-    let Some(rooms) = state.object_keys(&["building", "rooms", "HIRE"]) else {
+    let Some(mut rooms) = state.object_keys(&["building", "rooms", "HIRE"]) else {
         return Ok(RefreshOutcome {
             changed: false,
             tags: read_slot_tags(state, slot_id),
             stock: None,
         });
     };
+    rooms.sort();
     let mut hire_room: Option<String> = None;
     for room in rooms {
         let occupants = state
             .get(&["building", "roomSlots", room.as_str(), "charInstIds"])
             .and_then(|value| value.as_array().cloned())
             .map(|items| {
-                if legacy {
-                    items.len()
-                } else {
-                    items
-                        .iter()
-                        .filter(|item| item.as_i64().is_some_and(|id| id > 0))
-                        .count()
-                }
+                items
+                    .iter()
+                    .filter(|item| item.as_i64().is_some_and(|id| id > 0))
+                    .count()
             })
             .unwrap_or(0);
         if occupants > 0 {
@@ -1038,10 +1003,6 @@ fn refresh_normal_tags_impl(
         None => {
             let current = state
                 .get_i64(&["building", "rooms", "HIRE", room.as_str(), "refreshCount"])
-                .or_else(|| {
-                    // 旧存档的刷新次数兼容字段（已迁进 dnExt）。
-                    crate::ext::ext_get_i64(state, &["building", "hireRefresh", room.as_str()])
-                })
                 .unwrap_or(0);
             if current <= 0 {
                 None
@@ -1062,7 +1023,9 @@ fn refresh_normal_tags_impl(
         next_stock,
     )?;
 
-    let tags = tags_or_random(tags, package);
+    let data = load(package)?;
+    let mut rng = Rng::new(seed);
+    let tags = tags_from_record_or_draw(tags, &data, &mut rng)?;
     write_slot_value(state, slot_id, "tags", json!(tags))?;
     Ok(RefreshOutcome {
         changed: true,
@@ -1073,7 +1036,9 @@ fn refresh_normal_tags_impl(
 
 /// 标签 id → 名称（响应/调试用）。
 pub fn tag_names(package: &Package, tags: &[i64]) -> Vec<String> {
-    let data = data(package);
+    let Ok(data) = load(package) else {
+        return vec![String::new(); tags.len()];
+    };
     tags.iter()
         .map(|tag| data.tag_name.get(tag).cloned().unwrap_or_default())
         .collect()

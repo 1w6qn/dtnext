@@ -1047,25 +1047,25 @@ pub const OP_SP_CHAR_MISSION_REWARD: u16 = 108;
 /// 模块 #11：/charBuild/addonStory/unlock（payload = {charId,storyId}，ts=请求 now）。
 pub const OP_ADDON_STORY_UNLOCK: u16 = 109;
 
-/// 模块 #12：/gacha/syncNormalGacha（payload = {}，ts=请求 now）。
+/// 模块 #12：/gacha/syncNormalGacha（payload = {gachaVersion:3}，ts=请求 now）。
 pub const OP_RECRUIT_SYNC: u16 = 110;
 
-/// 模块 #12：/gacha/cancelNormalGacha（payload = {slotId,tags}，tags 为重放用的刷新结果）。
+/// 模块 #12：/gacha/cancelNormalGacha（版本 3 payload 记录 {slotId,tags}）。
 pub const OP_RECRUIT_CANCEL: u16 = 111;
 
-/// 模块 #12：/gacha/buyRecruitSlot（payload = {slotId,tags}）。
+/// 模块 #12：/gacha/buyRecruitSlot（版本 3 payload 记录 {slotId,tags}）。
 pub const OP_RECRUIT_BUY_SLOT: u16 = 112;
 
-/// 模块 #12：/gacha/normalGacha（payload = {slotId,tagList,duration,tags}）。
+/// 模块 #12：/gacha/normalGacha（版本 3 payload 记录 {slotId,tagList,duration,tags}）。
 pub const OP_RECRUIT_NORMAL: u16 = 113;
 
-/// 模块 #12：/gacha/boostNormalGacha（payload = {slotId}）。
+/// 模块 #12：/gacha/boostNormalGacha（版本 3 payload 记录 {slotId}）。
 pub const OP_RECRUIT_BOOST: u16 = 114;
 
-/// 模块 #12：/gacha/finishNormalGacha（payload = {slotId,charId,filterTags,tags}）。
+/// 模块 #12：/gacha/finishNormalGacha（版本 3 payload 记录 {slotId,charId,filterTags,tags}）。
 pub const OP_RECRUIT_FINISH: u16 = 115;
 
-/// 模块 #12：/gacha/refreshTags（payload = {slotId,tags,stock}，stock=null 表示未消耗人脉）。
+/// 模块 #12：/gacha/refreshTags（版本 3 payload 含 {slotId,tags,stock,hireElapsed}）。
 pub const OP_RECRUIT_REFRESH_TAGS: u16 = 116;
 /// 模块 #13：/retro/unlockRetroBlock（{retroId}）。
 pub const OP_RETRO_UNLOCK_BLOCK: u16 = 117;

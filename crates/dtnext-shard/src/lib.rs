@@ -98,18 +98,17 @@ use persist::{
     OP_RLV2_CHOOSE_INITIAL_RELIC, OP_RLV2_CLOSE_RECRUIT_TICKET, OP_RLV2_CONFIRM_PREDICT,
     OP_RLV2_CONFIRM_TRADER_RETURN, OP_RLV2_CONFIRM_ZONE_REWARD, OP_RLV2_CREATE_GAME,
     OP_RLV2_DICE_CHOICE, OP_RLV2_FINISH_BATTLE_REWARD, OP_RLV2_FINISH_EVENT, OP_RLV2_GAME_SETTLE,
-    OP_RLV2_GET_TICKET_ASSIST_LIST, OP_RLV2_GIVE_UP_GAME, OP_RLV2_MOVE_AND_BATTLE_START,
-    OP_RLV2_GRID_ZONE_EMPTY_STEP, OP_RLV2_GRID_ZONE_MOVE_AND_BATTLE_START,
-    OP_RLV2_GRID_ZONE_MOVE_TO, OP_RLV2_GRID_ZONE_READ_STEP_ZERO, OP_RLV2_MOVE_TO,
-    OP_RLV2_SPECIAL_ZONE_LEAVE,
-    OP_RLV2_READ_ENDING_CHANGE, OP_RLV2_RECRUIT_CHAR, OP_RLV2_REFRESH_SHOP, OP_RLV2_REROLL_NODE,
-    OP_RLV2_RECRUIT_ASSIST_CHAR, OP_RLV2_SELECT_CHOICE, OP_RLV2_SET_PINNED,
-    OP_RLV2_SHOP_ACTION, OP_RLV2_SHOP_BATTLE_START, OP_RLV2_STASH_RECRUIT_TICKET,
-    OP_RLV2_USE_STASHED_TICKET,
-    OP_RUNE_BATTLE_FINISH, OP_RUNE_BATTLE_START, OP_SAVE_DIY_PRESET_SOLUTION, OP_SETTLE_SALE,
-    OP_SET_ASSIST_CHAR_LIST, OP_SET_BACKGROUND, OP_SET_CARD_SHOW_MEDAL, OP_SET_CHAR_VOICE_LAN,
-    OP_SET_DEFAULT_SKILL, OP_SET_EQUIPMENT, OP_SET_HOME_THEME, OP_SET_LOW_POWER, OP_SET_PUSH_FLAG,
-    OP_SHOP_BUY_CASH_GOOD, OP_SHOP_BUY_CLASSIC_GOOD, OP_SHOP_BUY_EPGS_GOOD, OP_SHOP_BUY_EXTRA_GOOD,
+    OP_RLV2_GET_TICKET_ASSIST_LIST, OP_RLV2_GIVE_UP_GAME, OP_RLV2_GRID_ZONE_EMPTY_STEP,
+    OP_RLV2_GRID_ZONE_MOVE_AND_BATTLE_START, OP_RLV2_GRID_ZONE_MOVE_TO,
+    OP_RLV2_GRID_ZONE_READ_STEP_ZERO, OP_RLV2_MOVE_AND_BATTLE_START, OP_RLV2_MOVE_TO,
+    OP_RLV2_READ_ENDING_CHANGE, OP_RLV2_RECRUIT_ASSIST_CHAR, OP_RLV2_RECRUIT_CHAR,
+    OP_RLV2_REFRESH_SHOP, OP_RLV2_REROLL_NODE, OP_RLV2_SELECT_CHOICE, OP_RLV2_SET_PINNED,
+    OP_RLV2_SHOP_ACTION, OP_RLV2_SHOP_BATTLE_START, OP_RLV2_SPECIAL_ZONE_LEAVE,
+    OP_RLV2_STASH_RECRUIT_TICKET, OP_RLV2_USE_STASHED_TICKET, OP_RUNE_BATTLE_FINISH,
+    OP_RUNE_BATTLE_START, OP_SAVE_DIY_PRESET_SOLUTION, OP_SETTLE_SALE, OP_SET_ASSIST_CHAR_LIST,
+    OP_SET_BACKGROUND, OP_SET_CARD_SHOW_MEDAL, OP_SET_CHAR_VOICE_LAN, OP_SET_DEFAULT_SKILL,
+    OP_SET_EQUIPMENT, OP_SET_HOME_THEME, OP_SET_LOW_POWER, OP_SET_PUSH_FLAG, OP_SHOP_BUY_CASH_GOOD,
+    OP_SHOP_BUY_CLASSIC_GOOD, OP_SHOP_BUY_EPGS_GOOD, OP_SHOP_BUY_EXTRA_GOOD,
     OP_SHOP_BUY_FURNI_GOOD, OP_SHOP_BUY_FURNI_GROUP, OP_SHOP_BUY_GACHA_SKIN_GOOD,
     OP_SHOP_BUY_GP_GOOD, OP_SHOP_BUY_GP_GOOD_WITH_TICKET, OP_SHOP_BUY_HIGH_GOOD,
     OP_SHOP_BUY_LMTGS_GOOD, OP_SHOP_BUY_LOW_GOOD, OP_SHOP_BUY_REP_GOOD, OP_SHOP_BUY_SKIN_GOOD,
@@ -130,10 +129,10 @@ use persist::{
 };
 use persist::{
     OP_ADD_PRESET_QUEUE, OP_ASSIGN_CHAR, OP_BATCH_CHANGE_WORK_CHAR, OP_BATCH_REST_CHAR,
-    OP_BUILD_ROOM, OP_BUY_LABOR, OP_CHANGE_BGM, OP_CHANGE_MANUFACTURE_SOLUTION,
-    OP_CLEAN_ROOM_SLOT, OP_COMPLETE_UPGRADE_ROOM, OP_DEGRADE_ROOM, OP_DELETE_PRESET_QUEUE,
-    OP_EDIT_PRESET_QUEUE, OP_SETTLE_MANUFACTURE, OP_SET_BUILDING_ASSIST, OP_SET_PRIVATE_DORM_OWNER,
-    OP_SYNC_DATA, OP_TEMPLATE_SHOP_BUY, OP_TEMPLATE_SHOP_GET, OP_TRAINING_GROUND_BATTLE_FINISH,
+    OP_BUILD_ROOM, OP_BUY_LABOR, OP_CHANGE_BGM, OP_CHANGE_MANUFACTURE_SOLUTION, OP_CLEAN_ROOM_SLOT,
+    OP_COMPLETE_UPGRADE_ROOM, OP_DEGRADE_ROOM, OP_DELETE_PRESET_QUEUE, OP_EDIT_PRESET_QUEUE,
+    OP_SETTLE_MANUFACTURE, OP_SET_BUILDING_ASSIST, OP_SET_PRIVATE_DORM_OWNER, OP_SYNC_DATA,
+    OP_TEMPLATE_SHOP_BUY, OP_TEMPLATE_SHOP_GET, OP_TRAINING_GROUND_BATTLE_FINISH,
     OP_TRAINING_GROUND_BATTLE_START, OP_UPGRADE_ROOM, OP_USE_ITEM, OP_USE_ONE_PRESET_QUEUE,
     OP_WORKSHOP_SYNTHESIS,
 };
@@ -563,7 +562,9 @@ impl ShardWorker {
             if let Some(store) = self.store.as_mut() {
                 store
                     .append_checked(
-                        ts, uid, persist::OP_BUILDING_ELAPSED_RECYCLE,
+                        ts,
+                        uid,
+                        persist::OP_BUILDING_ELAPSED_RECYCLE,
                         &[persist::BUILDING_ELAPSED_FAVOR_BUBBLES],
                     )
                     .map_err(anyhow_to_shard)?;
@@ -682,12 +683,7 @@ impl ShardWorker {
             None,
             |player, package| {
                 player
-                    .batch_change_work_char_response(
-                        now,
-                        room_slot_id,
-                        char_inst_ids,
-                        package,
-                    )
+                    .batch_change_work_char_response(now, room_slot_id, char_inst_ids, package)
                     .map_err(ShardError::from)
             },
         )
@@ -2243,17 +2239,35 @@ impl ShardWorker {
         })
     }
 
-    fn unlock_special_operator_node(&mut self, uid: &str, now: i64, inst_id: &str, node_id: &str) -> ShardResult {
-        self.commit_user_request_checked(uid, now, persist::OP_UNLOCK_SPECIAL_OPERATOR_NODE, |player, package| {
-            let package = package.ok_or_else(|| ShardError::internal("内容包未加载"))?;
-            dtnext_rules::special_operator::unlock_training_node(&mut player.player, package, inst_id, node_id)
+    fn unlock_special_operator_node(
+        &mut self,
+        uid: &str,
+        now: i64,
+        inst_id: &str,
+        node_id: &str,
+    ) -> ShardResult {
+        self.commit_user_request_checked(
+            uid,
+            now,
+            persist::OP_UNLOCK_SPECIAL_OPERATOR_NODE,
+            |player, package| {
+                let package = package.ok_or_else(|| ShardError::internal("内容包未加载"))?;
+                dtnext_rules::special_operator::unlock_training_node(
+                    &mut player.player,
+                    package,
+                    inst_id,
+                    node_id,
+                )
                 .map_err(ShardError::from)?;
-            let part = player.take_delta_part();
-            Ok(ShardReply {
-                bytes: Bytes::from(response::troop_unlock_special_operator_node_body(part.as_bytes())),
-                gzip: false,
-            })
-        })
+                let part = player.take_delta_part();
+                Ok(ShardReply {
+                    bytes: Bytes::from(response::troop_unlock_special_operator_node_body(
+                        part.as_bytes(),
+                    )),
+                    gzip: false,
+                })
+            },
+        )
     }
 
     fn pin_special_operator(&mut self, uid: &str, now: i64, inst_id: &str) -> ShardResult {
@@ -2358,7 +2372,9 @@ impl ShardWorker {
                 dtnext_rules::sync_normal_gacha(&mut player.player, now)
                     .map_err(ShardError::from)?
             };
-            *wal_payload = Some(serde_json::json!({}));
+            if changed {
+                *wal_payload = Some(serde_json::json!({ "gachaVersion": 3 }));
+            }
             tracing::info!(changed, "syncNormalGacha");
             let player = &mut *staged;
             let part = player.take_delta_part();
@@ -2376,14 +2392,23 @@ impl ShardWorker {
             let package = package
                 .clone()
                 .ok_or_else(|| ShardError::internal("内容包未加载，无法处理招募请求"))?;
+            let seed = rand::random::<u64>();
             let tags = {
                 let player = &mut *staged;
-                dtnext_rules::cancel_normal_gacha(&mut player.player, &package, now, slot_id, None)
-                    .map_err(ShardError::from)?
+                dtnext_rules::cancel_normal_gacha(
+                    &mut player.player,
+                    &package,
+                    now,
+                    slot_id,
+                    seed,
+                    None,
+                )
+                .map_err(ShardError::from)?
             };
-            let payload =
-                serde_json::to_vec(&serde_json::json!({ "slotId": slot_id, "tags": tags }))
-                    .unwrap_or_default();
+            let payload = serde_json::to_vec(
+                &serde_json::json!({ "gachaVersion": 3, "slotId": slot_id, "tags": tags }),
+            )
+            .unwrap_or_default();
             *wal_payload = Some(
                 serde_json::from_slice(&payload)
                     .map_err(|error| ShardError::internal(error.to_string()))?,
@@ -2405,14 +2430,16 @@ impl ShardWorker {
             let package = package
                 .clone()
                 .ok_or_else(|| ShardError::internal("内容包未加载，无法处理招募请求"))?;
+            let seed = rand::random::<u64>();
             let tags = {
                 let player = &mut *staged;
-                dtnext_rules::buy_recruit_slot(&mut player.player, &package, slot_id, None)
+                dtnext_rules::buy_recruit_slot(&mut player.player, &package, slot_id, seed, None)
                     .map_err(ShardError::from)?
             };
-            let payload =
-                serde_json::to_vec(&serde_json::json!({ "slotId": slot_id, "tags": tags }))
-                    .unwrap_or_default();
+            let payload = serde_json::to_vec(
+                &serde_json::json!({ "gachaVersion": 3, "slotId": slot_id, "tags": tags }),
+            )
+            .unwrap_or_default();
             *wal_payload = Some(
                 serde_json::from_slice(&payload)
                     .map_err(|error| ShardError::internal(error.to_string()))?,
@@ -2441,6 +2468,7 @@ impl ShardWorker {
             let package = package
                 .clone()
                 .ok_or_else(|| ShardError::internal("内容包未加载，无法处理招募请求"))?;
+            let seed = rand::random::<u64>();
             let tags = {
                 let player = &mut *staged;
                 dtnext_rules::normal_gacha(
@@ -2450,11 +2478,13 @@ impl ShardWorker {
                     slot_id,
                     tag_list,
                     duration,
+                    seed,
                     None,
                 )
                 .map_err(ShardError::from)?
             };
             let payload = serde_json::to_vec(&serde_json::json!({
+                "gachaVersion": 3,
                 "slotId": slot_id,
                 "tagList": tag_list,
                 "duration": duration,
@@ -2477,18 +2507,15 @@ impl ShardWorker {
 
     /// 模块 #12：/gacha/boostNormalGacha（WAL op=114）。
     fn recruit_boost(&mut self, uid: &str, now: i64, slot_id: i64) -> ShardResult {
-        let package = self.resources.package.clone();
         self.commit_gacha_request(uid, now, OP_RECRUIT_BOOST, |staged, wal_payload| {
-            let package = package
-                .clone()
-                .ok_or_else(|| ShardError::internal("内容包未加载，无法处理招募请求"))?;
             {
                 let player = &mut *staged;
-                dtnext_rules::boost_normal_gacha(&mut player.player, &package, now, slot_id)
+                dtnext_rules::boost_normal_gacha(&mut player.player, now, slot_id)
                     .map_err(ShardError::from)?;
             }
             let payload =
-                serde_json::to_vec(&serde_json::json!({ "slotId": slot_id })).unwrap_or_default();
+                serde_json::to_vec(&serde_json::json!({ "gachaVersion": 3, "slotId": slot_id }))
+                    .unwrap_or_default();
             *wal_payload = Some(
                 serde_json::from_slice(&payload)
                     .map_err(|error| ShardError::internal(error.to_string()))?,
@@ -2510,12 +2537,21 @@ impl ShardWorker {
             let package = package
                 .clone()
                 .ok_or_else(|| ShardError::internal("内容包未加载，无法处理招募请求"))?;
+            let seed = rand::random::<u64>();
             let outcome = {
                 let player = &mut *staged;
-                dtnext_rules::finish_normal_gacha(&mut player.player, &package, now, slot_id, None)
-                    .map_err(ShardError::from)?
+                dtnext_rules::finish_normal_gacha(
+                    &mut player.player,
+                    &package,
+                    now,
+                    slot_id,
+                    seed,
+                    None,
+                )
+                .map_err(ShardError::from)?
             };
             let payload = serde_json::to_vec(&serde_json::json!({
+                "gachaVersion": 3,
                 "slotId": slot_id,
                 "charId": outcome.record.char_id,
                 "filterTags": outcome.record.filter_tags,
@@ -2589,6 +2625,7 @@ impl ShardWorker {
             let package = package
                 .clone()
                 .ok_or_else(|| ShardError::internal("内容包未加载，无法处理招募请求"))?;
+            let seed = rand::random::<u64>();
             let outcome = {
                 let player = &mut *staged;
                 dtnext_rules::recruit::refresh_normal_tags_at(
@@ -2598,10 +2635,12 @@ impl ShardWorker {
                     None,
                     None,
                     now,
+                    seed,
                 )
                 .map_err(ShardError::from)?
             };
             let payload = serde_json::to_vec(&serde_json::json!({
+                "gachaVersion": 3,
                 "slotId": slot_id,
                 "tags": outcome.tags,
                 "stock": outcome.stock,
