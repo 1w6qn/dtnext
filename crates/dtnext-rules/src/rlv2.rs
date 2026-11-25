@@ -3,11 +3,11 @@
 
 use dtnext_data::{Package, Record};
 use dtnext_state::PlayerState;
-use serde_json::{Map, Value, json};
+use serde_json::{json, Map, Value};
 
-use crate::RuleError;
 use crate::rlv2_pools::{PoolKind, RunPoolConfig};
 use crate::workshop_synth::{SeededRng, WorkshopRng};
+use crate::RuleError;
 
 mod battle;
 mod battle_pass;
@@ -16,12 +16,12 @@ pub use battle_pass::{claim_samples, purchase_levels};
 mod battle_reward;
 mod blackstream;
 mod blackstream_bands;
-pub(crate) mod blackstream_opening;
 mod blackstream_battle;
 mod blackstream_difficulty;
 mod blackstream_effects;
 mod blackstream_expedition;
-pub use blackstream_expedition::{expedition_choice, confirm_expedition_return};
+pub(crate) mod blackstream_opening;
+pub use blackstream_expedition::{confirm_expedition_return, expedition_choice};
 pub(crate) mod blackstream_progress;
 pub(crate) mod blackstream_relic_archive;
 mod blackstream_relic_exchange;
@@ -39,6 +39,7 @@ pub(crate) mod monthly;
 pub use monthly::refresh_month_mission;
 mod portal;
 mod recruit;
+mod recruit_effects;
 mod run;
 pub(crate) mod scrap;
 mod shop;
@@ -58,15 +59,15 @@ use dice::{
 };
 
 pub use battle::{
-    BattleFinishOutcome, BattleOutcome, battle_finish, battle_finish_with_data,
-    move_and_battle_start, start_queued_battle,
+    battle_finish, battle_finish_with_data, move_and_battle_start, start_queued_battle,
+    BattleFinishOutcome, BattleOutcome,
 };
 pub use battle_reward::{choose_battle_reward, finish_battle_reward};
-pub use choice::{SelectChoiceOutcome, select_choice};
 use choice::{
     advance_after_node_leave, cursor_node, cursor_node_with_index, dice_event_content,
     merge_generated_zones,
 };
+pub use choice::{select_choice, SelectChoiceOutcome};
 pub use development::unlock_buff;
 pub use dice::dice_choice;
 pub use exploration::{
@@ -77,17 +78,17 @@ pub use portal::{
     leave_special_zone,
 };
 pub use recruit::{
-    RecruitOutcome, active_recruit_ticket, choose_initial_recruit_set, close_recruit_ticket,
+    active_recruit_ticket, choose_initial_recruit_set, close_recruit_ticket,
     get_ticket_assist_list, recruit_assist_char, recruit_char, stash_recruit_ticket,
-    use_stashed_ticket,
+    use_stashed_ticket, RecruitOutcome,
 };
 use recruit::{add_recruit_ticket_entry, gain_recruit_ticket};
 pub use run::{
     choose_initial_explore_tool, choose_initial_relic, create_game, give_up_game, set_pinned,
 };
 pub use scrap::{
-    ScrapIdentifyOutcome, scrap_change_vehicle, scrap_discard, scrap_identify,
-    scrap_sacrifice_choice,
+    scrap_change_vehicle, scrap_discard, scrap_identify, scrap_sacrifice_choice,
+    ScrapIdentifyOutcome,
 };
 pub use shop::shop_action_with_pushes;
 use shop::{
@@ -210,14 +211,23 @@ fn scene_choice_available(
         return available;
     }
     if blackstream_story::handles(&choice.id)
-        || matches!(choice.id.as_str(), "choice_ro6_scout_1" | "choice_ro6_scout_3" | "choice_ro6_final1_8" | "choice_ro6_final1_10")
+        || matches!(
+            choice.id.as_str(),
+            "choice_ro6_scout_1"
+                | "choice_ro6_scout_3"
+                | "choice_ro6_final1_8"
+                | "choice_ro6_final1_10"
+        )
     {
         return blackstream_story::allowed(current, &choice.id);
     }
     match choice.id.as_str() {
         "choice_ro6_normal3_2" => return scrap::has_instance(current, "rogue_6_scrap_G_01"),
         "choice_ro6_normal5_1" => {
-            return current["module"]["gridZone"]["stepRemain"].as_i64().unwrap_or(0) >= 3;
+            return current["module"]["gridZone"]["stepRemain"]
+                .as_i64()
+                .unwrap_or(0)
+                >= 3;
         }
         "choice_ro6_normal5_3" => {
             return blackstream::has_relic(current, blackstream_relics::SOURCE_KEY);
@@ -434,9 +444,14 @@ fn item_pool(detail: &Record<'_>, theme: &str, kind: &str) -> Vec<String> {
         let rarity = value.i64("Rarity").unwrap_or(0);
         let matched = match kind {
             "relic" => {
-                ty == 9 && rarity >= 2 && key.starts_with(&prefix) && !key.contains("_boss_")
+                ty == 9
+                    && rarity >= 2
+                    && key.starts_with(&prefix)
+                    && !key.contains("_boss_")
                     && !(matches!(theme, "rogue_5" | "rogue_6")
-                        && key.strip_prefix(&prefix).is_some_and(|id| id.starts_with("relic_final_")))
+                        && key
+                            .strip_prefix(&prefix)
+                            .is_some_and(|id| id.starts_with("relic_final_")))
             }
             "totem" => ty == 25 && key.starts_with(&prefix),
             "ticket" => ty == 7 && key.starts_with(&prefix),
@@ -553,20 +568,49 @@ fn scene_pool(detail: &Record<'_>, theme: &str, node_type: i64) -> Vec<String> {
         .iter()
         .filter(|scene| {
             (!special.iter().any(|needle| scene.contains(needle))
-                || (theme == "rogue_6" && node_type == 32
-                    && matches!(scene.as_str(), "scene_ro6_task1_enter" | "scene_ro6_task2_enter")))
-                && !(theme == "rogue_6" && ["_bomb1_", "_chimera2_", "_revive_", "_end1_", "_end2_", "_end3_", "_end4_", "_end5_", "_surprise_"]
-                    .iter().any(|key| scene.contains(key)))
-                && !(theme == "rogue_5" && [
-                    "_heaven3_", "_bosslokk_", "_camp1_", "_camp2_", "_end1_", "_end2_", "_end3_",
-                ].iter().any(|key| scene.contains(key)))
+                || (theme == "rogue_6"
+                    && node_type == 32
+                    && matches!(
+                        scene.as_str(),
+                        "scene_ro6_task1_enter" | "scene_ro6_task2_enter"
+                    )))
+                && !(theme == "rogue_6"
+                    && [
+                        "_bomb1_",
+                        "_chimera2_",
+                        "_revive_",
+                        "_end1_",
+                        "_end2_",
+                        "_end3_",
+                        "_end4_",
+                        "_end5_",
+                        "_surprise_",
+                    ]
+                    .iter()
+                    .any(|key| scene.contains(key)))
+                && !(theme == "rogue_5"
+                    && [
+                        "_heaven3_",
+                        "_bosslokk_",
+                        "_camp1_",
+                        "_camp2_",
+                        "_end1_",
+                        "_end2_",
+                        "_end3_",
+                    ]
+                    .iter()
+                    .any(|key| scene.contains(key)))
         })
         .cloned()
         .collect();
     if !generic.is_empty() {
         return generic;
     }
-    if base.is_empty() { all } else { base }
+    if base.is_empty() {
+        all
+    } else {
+        base
+    }
 }
 
 /// SCENE 事件内容：按节点类型挑场景族 → 随机场景 → choices 子集 → 预 roll 奖励。
@@ -588,7 +632,10 @@ fn build_scene_content(
     let mut scenes = scene_pool(detail, theme, node_type);
 
     if theme == "rogue_6" && node_type == 32 {
-        let zone = player.pointer("/cursor/zone").and_then(Value::as_i64).unwrap_or(0);
+        let zone = player
+            .pointer("/cursor/zone")
+            .and_then(Value::as_i64)
+            .unwrap_or(0);
         scenes.retain(|id| match id.as_str() {
             "scene_ro6_normal2_enter" => (1002..=1004).contains(&zone),
             "scene_ro6_normal5_enter" => zone == 1003,
@@ -598,7 +645,10 @@ fn build_scene_content(
         });
     }
     if theme == "rogue_6" && node_type == EV_PORTAL {
-        let zone = player.pointer("/cursor/zone").and_then(Value::as_i64).unwrap_or(0);
+        let zone = player
+            .pointer("/cursor/zone")
+            .and_then(Value::as_i64)
+            .unwrap_or(0);
         scenes.retain(|id| {
             id.strip_prefix("scene_ro6_portal")
                 .and_then(|tail| tail.as_bytes().first().copied())
@@ -660,7 +710,9 @@ fn build_scene_content(
     };
     let mut choices = Map::new();
     let mut additional = Map::new();
-    let unlocked = (theme == "rogue_6").then(|| development::run_unlocked(state)).flatten();
+    let unlocked = (theme == "rogue_6")
+        .then(|| development::run_unlocked(state))
+        .flatten();
     let scrap_exchange_unlocked = if theme == "rogue_6" && node_type == EV_SACRIFICE {
         buff_unlocked(unlocked.as_ref(), "rogue_6_outbuff_8")
             && current
@@ -671,11 +723,15 @@ fn build_scene_content(
         false
     };
     for choice in &selected {
-        if theme == "rogue_5" && (!training_effects::choice_available(state, &choice.id)
-            || !jiyuan::show_choice(state, current, &choice.id)) {
+        if theme == "rogue_5"
+            && (!training_effects::choice_available(state, &choice.id)
+                || !jiyuan::show_choice(state, current, &choice.id))
+        {
             continue;
         }
-        if choice.id == "choice_ro6_rest_7" && !buff_unlocked(unlocked.as_ref(), "rogue_6_outbuff_59") {
+        if choice.id == "choice_ro6_rest_7"
+            && !buff_unlocked(unlocked.as_ref(), "rogue_6_outbuff_59")
+        {
             continue;
         }
         if choice.func_icon == "sacrifice_scrap" && !scrap_exchange_unlocked {
@@ -686,14 +742,27 @@ fn build_scene_content(
         let rewards = if value == 0 {
             Vec::new()
         } else {
-            roll_choice_rewards(state, detail, theme, current, &stem, choice, now, event_index, pool_config)
+            roll_choice_rewards(
+                state,
+                detail,
+                theme,
+                current,
+                &stem,
+                choice,
+                now,
+                event_index,
+                pool_config,
+            )
         };
         additional.insert(choice.id.clone(), json!({ "rewards": rewards }));
     }
-    if theme == "rogue_6" && node_type == EV_REST
+    if theme == "rogue_6"
+        && node_type == EV_REST
         && buff_unlocked(unlocked.as_ref(), "rogue_6_outbuff_59")
     {
-        let has_ticket = current.pointer("/inventory/stashRecruit").and_then(Value::as_array)
+        let has_ticket = current
+            .pointer("/inventory/stashRecruit")
+            .and_then(Value::as_array)
             .is_some_and(|tickets| !tickets.is_empty());
         choices.insert("choice_ro6_rest_7".into(), json!(i64::from(has_ticket)));
         additional.insert("choice_ro6_rest_7".into(), json!({"rewards":[]}));
@@ -740,9 +809,13 @@ fn roll_choice_rewards(
     let mut pool = if theme == "rogue_6" && kind == "relic" {
         let source = blackstream_relics::encounter_pool(stem, &choice.id);
         let mut pool = blackstream_relics::pool(state, detail, current, source);
-        if pool.is_empty() { pool.extend(blackstream_relics::fallback(current)); }
+        if pool.is_empty() {
+            pool.extend(blackstream_relics::fallback(current));
+        }
         pool
-    } else { item_pool(detail, theme, kind) };
+    } else {
+        item_pool(detail, theme, kind)
+    };
     if pool.is_empty() && kind == "totem" {
         pool = item_pool(detail, theme, "relic");
         pool_kind = PoolKind::ItemRelic;
@@ -757,10 +830,17 @@ fn roll_choice_rewards(
     ));
     let count = if theme == "rogue_6" && kind == "relic" {
         choice::description_get_count(&choice.description).clamp(1, 10) as usize
-    } else { 1 };
-    pool_pick_indices(&mut rng, &pool, count, pool_config, pool_kind).into_iter().map(|index| json!({
+    } else {
+        1
+    };
+    pool_pick_indices(&mut rng, &pool, count, pool_config, pool_kind)
+        .into_iter()
+        .map(|index| {
+            json!({
         "id":pool[index],"type":"ITEM","count":1
-    })).collect()
+            })
+        })
+        .collect()
 }
 
 /// SeededRng 的 [0, n) 取样。
@@ -1067,7 +1147,10 @@ fn ensure_outer_theme(
     for id in band_ids {
         if theme == "rogue_6" {
             if let Some(gate) = development::band_gate(&id) {
-                let open = buff_unlocked(outer.get("buff").and_then(|buff| buff.get("unlocked")), gate);
+                let open = buff_unlocked(
+                    outer.get("buff").and_then(|buff| buff.get("unlocked")),
+                    gate,
+                );
                 band.insert(id, json!({"state": i64::from(open), "progress":null}));
                 continue;
             }
@@ -1080,8 +1163,8 @@ fn ensure_outer_theme(
             .find(|(key, _)| key == &id)
             .map(|(_, row)| row.band_level)
             .unwrap_or(0);
-        let unlocked = level == 0
-            && !(theme == "rogue_6" && blackstream_progress::conditional_band(&id));
+        let unlocked =
+            level == 0 && !(theme == "rogue_6" && blackstream_progress::conditional_band(&id));
         band.insert(id, json!({"state": i64::from(unlocked), "progress": null}));
     }
     collect.insert("band".into(), Value::Object(band));
@@ -1864,16 +1947,26 @@ fn add_inventory_relic(current: &mut Value, relic_id: &str, now: i64) {
 }
 
 fn count_exploration_item(state: &mut PlayerState, theme: &str, count: i64) {
-    if theme == "rogue_6" && crate::ext::ext_get_i64(state, &["rlv2", "run", "exploring"]) == Some(1) {
+    if theme == "rogue_6"
+        && crate::ext::ext_get_i64(state, &["rlv2", "run", "exploring"]) == Some(1)
+    {
         run_counter_add(state, &["items"], count);
     }
 }
 
-fn gain_exploration_relic(state: &mut PlayerState, current: &mut Value, theme: &str, id: &str, now: i64) {
+fn gain_exploration_relic(
+    state: &mut PlayerState,
+    current: &mut Value,
+    theme: &str,
+    id: &str,
+    now: i64,
+) {
     if !id.is_empty() {
         add_inventory_relic(current, id, now);
         count_exploration_item(state, theme, 1);
-        if theme == "rogue_6" { run_counter_add(state, &["gainedRelics"], 1); }
+        if theme == "rogue_6" {
+            run_counter_add(state, &["gainedRelics"], 1);
+        }
     }
 }
 

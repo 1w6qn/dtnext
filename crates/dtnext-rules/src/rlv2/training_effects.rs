@@ -276,12 +276,6 @@ pub(super) fn apply_band(
     band: &str,
     troop: &mut Value,
 ) -> Result<(), RuleError> {
-    if !matches!(
-        band,
-        "rogue_5_band_3" | "rogue_5_band_4" | "rogue_6_band_3" | "rogue_6_band_22"
-    ) {
-        return Ok(());
-    }
     for buff in relic_buffs(pkg, theme, band).unwrap_or_default() {
         if buff.key != "immediate_recruit" {
             continue;

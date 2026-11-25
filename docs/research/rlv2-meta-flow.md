@@ -300,19 +300,21 @@
 
 - 请求类：`RoguelikeStashTicketRequest { string index; }`；响应 delta。
 - 参考实现：`recruit-flow.ts:92-108`。
-- 语义：`index` 是招募票实例 id；票不存在/state=2 已招募/state=3 已关闭/from=initial 初始票 → 拒绝；留存上限（官方 `recruitStashMaxNum`，rogue_5/6=15；TS 用 `inventory.stashRecruitLimit`，缺省 3）满则拒绝；按 `details.<theme>.stashableTickets[ticket.id].stashedTicketId` 映射（缺省 `<ticket.id>_candle`），把 stashed id 追加到 `inventory.stashRecruit`，原票 state=3/list=[]，移除该票 RECRUIT pending。
+- 当前实现：`index` 是招募票实例 id；已招募、已关闭、初始票及已存票拒绝。留存上限读取本局快照和 `GameConst`，票映射读取 `StashableTickets`，缺项时仅在对应 `_candle` 变体存在时采用该后缀。成功后原票 state=3/list=[]，并移除同票 RECRUIT pending。一次性招募效果在存票时释放。
 - 数据表：`details.<theme>.stashableTickets`（仅 rogue_5=43 条、rogue_6=47 条非空；rogue_1-4 为空）、`gameConst.recruitStashMaxNum`（rogue_5/6=15）、`recruitTickets/upgradeTickets`。
-- 风险：rogue_1-4 没有存票表 → 该端点对它们应拒绝或空操作；TS 的 fallback 3 与内容包 15 不一致，需以官方字段为准。
-- 建议：P2，与 useStashedTicket 成对做；只对 rogue_5/6 有意义。
+- WAL op=286；真实存票端点仍缺少配对抓包，按参考实现和内容包标为 WEAK。
 
 ### 2.10 /rlv2/useStashedTicket
 
 - 请求类：`RoguelikeStashedTicketUseRequest { string id; }`；响应 delta。
 - 参考实现：`recruit-flow.ts:110-167`。
-- 语义：`id` 可以是旧票实例键或 stashed 变体 id；按 `stashableTickets[ticket.id].stashedTicketId` 解析出 `storedId`；在 `inventory.stashRecruit` 中找到并消费一张；从 `recruitTickets/upgradeTickets` 校验 storedId 可生成；发新票、激活并创建 RECRUIT pending；参考实现用 per-manager FIFO 队列避免并发重复消费。
+- 当前实现：`id` 可为旧票实例键或存票变体 id；在 `inventory.stashRecruit` 找到并消费一张，校验变体存在对应普通票定义后创建新票、生成并冻结候选、插入 RECRUIT pending。候选的时间种子使用 WAL `record.ts`，重放不重抽。玩家命令由所属分片串行处理。
 - 数据表：同 2.9；只 rogue_5/6 非空。
-- 风险：并发/重复请求的幂等是主要坑；参考实现专门加了队列。Rust 侧如果单玩家串行（协议 seqnum）可简化，但仍要校验 stash 记录。
-- 建议：与 stashRecruitTicket 同一 P2 切片。
+- WAL op=287；真实取票端点仍缺少配对抓包，按参考实现和内容包标为 WEAK。
+
+### 界园逐层留存招募券
+
+`zone_into_reward_stash_recruit` 在每次进入新层时检查 `inventory.stashRecruitLimit`，从 buff 指定的券池抽取并追加 `_candle` 变体，达到上限后停止。`pool_recruit_1` 使用 `StashableTickets` 全池，`pool_recruit_band_23_2` 与 `pool_recruit_spband` 仅使用 `_sp` 券。抽取按业务时间、目标层、藏品槽、buff 序号及抽取序号派生确定性种子，消费已有的 `RecruitTicket` 权重配置。开局进入第 1 层及后续层推进均复用该规则，WAL 重放产生相同留存券。池概率没有官方表，属于内容包受限的 WEAK 实现。
 
 ### 2.11 /rlv2/upgradeNode
 

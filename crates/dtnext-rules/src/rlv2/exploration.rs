@@ -88,6 +88,26 @@ pub fn finish_event(state: &mut PlayerState, pkg: &Package, now: i64) -> Result<
     state.set_value(&["rlv2", "current", "player"], player)?;
     state.set_value(&["rlv2", "current", "map"], map)?;
     state.set_value(&["rlv2", "current", "module"], module)?;
+    if theme == "rogue_5" {
+        let detail = pkg
+            .record(RLV2_TABLE, RLV2_DETAILS, &theme)
+            .ok_or_else(|| RuleError::internal("界园内容包缺失"))?;
+        if let Some(mut current) = state.get(&["rlv2", "current"]) {
+            if super::recruit::reward_stashed_recruit_on_floor(
+                state,
+                pkg,
+                &detail,
+                &mut current,
+                1,
+                now,
+            )? {
+                state.set_value(
+                    &["rlv2", "current", "inventory"],
+                    current["inventory"].clone(),
+                )?;
+            }
+        }
+    }
     set_event_seq(state, next_seq)?;
     Ok(Vec::new())
 }
@@ -679,7 +699,15 @@ pub(super) fn move_to_event(
             None
         };
         let shop = if sky_shop {
-            let shop = super::jiyuan::sky_shop(state, &current, &detail, &zone_key, &node_index, now)?;
+            let shop = super::jiyuan::sky_shop(
+                state,
+                pkg,
+                &current,
+                &detail,
+                &zone_key,
+                &node_index,
+                now,
+            )?;
             super::jiyuan::project_sky_shelf(&mut current, &zone_key, &node_index, &shop);
             shop
         } else if employ {
@@ -691,6 +719,8 @@ pub(super) fn move_to_event(
         } else {
             let mut shop = build_shop_content(
                 &detail,
+                pkg,
+                &current,
                 &theme,
                 zone,
                 &target,

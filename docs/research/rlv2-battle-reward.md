@@ -197,7 +197,7 @@ boxGoldOf(theme, boxInfo, gameConst) 按 boxInfo 的箱型累加；再加 extraG
 | rogue_6 废品 | boss 2 件；其它 random()<0.5 给 1 件 | 抓包无 rogue_6 样本，WEAK |
 | rogue_6 藏品 | 普通 40%、boss/居民据点 100%；boss 2 件 | 同上 |
 | rogue_6 额外 drop_extra | chance=min(0.2+步数*0.02, 0.6) | 步数来自 band_21 trace 或 layer_meet_node_types，WEAK |
-| 招募券（非 rogue_6） | 基础组必出；battle_extra_recruit 每个 buff 按 up 概率追加 | 官方为同组多选，参考实现拆组（抓包，参考错） |
+| 招募券（非 rogue_6） | 基础组必出；`battle_extra_recruit_ticket` 扩充同组选项，`battle_extra_recruit` 按 up 概率追加独立掉券 | 组结构按抓包，池候选由内容包约束；概率/权重 WEAK |
 | boss 三选一 | 每个 boss_extra_3_in_1 buff 抽最多 3 件 | 官方多选组 2-3 项，池来源待对拍 |
 
 ### 4.3 各主题细节
@@ -219,7 +219,7 @@ boxGoldOf(theme, boxInfo, gameConst) 按 boxInfo 的箱型累加；再加 extraG
 2. 宝箱金币组（dropGroupIndex("无主的财富")，通常 index1）。
 3. rogue_5 通宝（dropGroupIndex("通宝馈赠")，通常 index4）。
 4. rogue_6 废品（每组一个 index，sub 为废品序号）。
-5. 招募券：rogue_6 基础 8 职业券；battle_extra_recruit_ticket buff 追加同组选项（sub 递增）；非 rogue_6 每个 battle_extra_recruit buff 独立按 up 概率追加一张券（**抓包不支持**）。
+5. 招募券：Rogue1–5 基础组从主题可用存票券池抽取，`battle_extra_recruit_ticket` 在同组选项中不放回追加 `count` 张，`battle_extra_recruit` 按每个 buff 的 `up` 概率追加独立掉券；Rogue6 沿用专属规则（`battle_extra_recruit_ticket` 为职业多选）。池成员由内容包限制，具体概率和权重 WEAK。
 6. boss 的 boss_extra_3_in_1：每个 buff 一组，最多 3 件不重复（**抓包支持多选组，但组内 sub 数量/来源需对拍**）。
 7. 非 rogue_6：碎片 1 件（无条件）+ 藏品（boss 100%/2 件、非 boss 40%/1 件）+ rogue_3 图腾若干独立组。
 8. rogue_6：藏品（boss/居民据点 100%、其它 40%；boss 2 件）+ 额外 drop_extra_pool + ro6_duel 零件。
