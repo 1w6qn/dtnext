@@ -1502,3 +1502,4 @@ pub const OP_RLV2_REFRESH_MONTH_MISSION: u16 = 302;
 pub const OP_SAVE_IMPORT: u16 = 304;
 /// 活动登录与签到；已提交分区由 OP_USER_COMMIT_V2 冻结并恢复。
 pub const OP_ACTIVITY_CHECKIN: u16 = 305;
+pub const OP_AUTOCHESS: u16 = 307;

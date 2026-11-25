@@ -1,0 +1,726 @@
+use std::collections::{BTreeMap, BTreeSet};
+
+use dtnext_data::{Package, Record};
+use dtnext_state::PlayerState;
+use serde_json::{json, Map, Value};
+
+use super::data::AutoChessData;
+use crate::RuleError;
+
+const OWN: i64 = 0;
+const BACK_UP: i64 = 1;
+const ASSIST: i64 = 2;
+const DIY: i64 = 3;
+const PRESET: i64 = 4;
+
+type Squad = Map<String, Value>;
+type Roster = BTreeMap<String, Value>;
+
+fn text<'a>(value: &'a Value, field: &str) -> &'a str {
+    value.get(field).and_then(Value::as_str).unwrap_or("")
+}
+
+fn integer(value: &Value, field: &str) -> Option<i64> {
+    value.get(field).and_then(Value::as_i64)
+}
+
+fn ordinal(value: &Value, prefix: &str) -> Option<i64> {
+    value.as_i64().or_else(|| {
+        let name = value.as_str()?;
+        name.strip_prefix(prefix)?.parse::<i64>().ok()
+    })
+}
+
+fn chess_type(package: &Package, row: &Value) -> Result<&'static str, RuleError> {
+    let kind = row
+        .get("chessType")
+        .ok_or_else(|| RuleError::internal("missing chess type"))?;
+    let name = kind
+        .as_str()
+        .or_else(|| package.enum_name("enum__Torappu_AutoChessChessType", kind.as_i64()?));
+    match name {
+        Some("NORMAL") => Ok("NORMAL"),
+        Some("DIY") => Ok("DIY"),
+        Some("PRESET") => Ok("PRESET"),
+        _ => Err(RuleError::internal("unknown AutoChess chess type")),
+    }
+}
+
+fn roster(state: &mut PlayerState) -> Result<Roster, RuleError> {
+    let chars = state.get(&["troop", "chars"]).unwrap_or_else(|| json!({}));
+    let chars = chars
+        .as_object()
+        .ok_or_else(|| RuleError::internal("invalid troop chars"))?;
+    let mut owned = BTreeMap::new();
+    for character in chars.values() {
+        let id = text(character, "charId");
+        if !id.is_empty() {
+            owned
+                .entry(id.to_string())
+                .or_insert_with(|| character.clone());
+        }
+    }
+    Ok(owned)
+}
+
+fn profile<'a>(character: &'a Value, template: &str) -> Option<&'a Value> {
+    let template = if template.is_empty() {
+        text(character, "charId")
+    } else {
+        template
+    };
+    if let Some(value) = character.get("tmpl").and_then(|value| value.get(template)) {
+        return value.as_object().map(|_| value);
+    }
+    (template == text(character, "charId")).then_some(character)
+}
+
+fn definition<'a>(package: &'a Package, char_id: &str, template: &str) -> Option<Record<'a>> {
+    if template.is_empty() || template == char_id {
+        package.record("character_table", "Characters", char_id)
+    } else {
+        package.record("char_patch_table", "PatchChars", template)
+    }
+}
+
+fn effect(data: &AutoChessData, character: &Value) -> Result<String, RuleError> {
+    let phase = integer(character, "evolvePhase").unwrap_or(0);
+    let level = integer(character, "level").unwrap_or(1);
+    let rows = data
+        .shared
+        .get("cultivateEffectList")
+        .and_then(Value::as_array)
+        .ok_or_else(|| RuleError::internal("missing AutoChess cultivate effects"))?;
+    let mut selected = None;
+    for row in rows {
+        let required_phase = row
+            .get("evolvePhase")
+            .and_then(|value| ordinal(value, "PHASE_"))
+            .ok_or_else(|| RuleError::internal("invalid cultivate phase"))?;
+        let required_level = integer(row, "charLevel")
+            .ok_or_else(|| RuleError::internal("invalid cultivate level"))?;
+        let threshold = (required_phase, required_level);
+        if (phase, level) >= threshold && selected.as_ref().is_none_or(|(old, _)| threshold > *old)
+        {
+            selected = Some((threshold, text(row, "effectId").to_string()));
+        }
+    }
+    Ok(selected.map(|(_, id)| id).unwrap_or_default())
+}
+
+fn skill_allowed(
+    package: &Package,
+    season: &Value,
+    chess_id: &str,
+    slot: &Value,
+    index: i64,
+) -> bool {
+    let Ok(index) = usize::try_from(index) else {
+        return false;
+    };
+    let Some(definition) = definition(package, text(slot, "charId"), text(slot, "tmplId")) else {
+        return false;
+    };
+    let Some(skill) = definition
+        .list("Skills")
+        .and_then(|skills| skills.table(index))
+    else {
+        return false;
+    };
+    let Some(status) = season
+        .get("charChessDataDict")
+        .and_then(|rows| rows.get(chess_id))
+        .and_then(|row| row.get("status"))
+    else {
+        return false;
+    };
+    let Some(phase) = status
+        .get("evolvePhase")
+        .and_then(|value| ordinal(value, "PHASE_"))
+    else {
+        return false;
+    };
+    let level = integer(status, "charLevel").unwrap_or(1);
+    let condition = skill
+        .table("InitialUnlockCond")
+        .or_else(|| skill.table("UnlockCond"));
+    let required_phase = condition.and_then(|row| row.i64("Phase")).unwrap_or(0);
+    let required_level = condition.and_then(|row| row.i64("Level")).unwrap_or(1);
+    (phase, level) >= (required_phase, required_level)
+}
+
+fn equip_allowed(package: &Package, slot: &Value, equip_id: &str, owned: &Roster) -> bool {
+    if equip_id.is_empty() {
+        return true;
+    }
+    let Some(equip) = package.record("uniequip_table", "EquipDict", equip_id) else {
+        return false;
+    };
+    let char_id = text(slot, "charId");
+    let template = text(slot, "tmplId");
+    let equip_template = equip
+        .str("TmplId")
+        .filter(|id| !id.is_empty())
+        .unwrap_or(char_id);
+    let target_template = if template.is_empty() {
+        char_id
+    } else {
+        template
+    };
+    if equip.str("CharId") != Some(char_id) || equip_template != target_template {
+        return false;
+    }
+    if integer(slot, "type") != Some(OWN)
+        && (integer(slot, "type") != Some(DIY) || !text(slot, "diyBackupChessId").is_empty())
+    {
+        return true;
+    }
+    let Some(character) = owned.get(char_id) else {
+        return false;
+    };
+    let Some(equip_state) = profile(character, template)
+        .and_then(|profile| profile.get("equip"))
+        .and_then(|equips| equips.get(equip_id))
+    else {
+        return false;
+    };
+    integer(equip_state, "locked") == Some(0) && integer(equip_state, "level").unwrap_or(0) > 0
+}
+
+fn slot_value(previous: Option<&Value>, chess_id: &str) -> Value {
+    let mut slot = previous
+        .and_then(Value::as_object)
+        .cloned()
+        .unwrap_or_default();
+    for (name, value) in [
+        ("chessId", json!(chess_id)),
+        ("charId", json!("")),
+        ("tmplId", json!("")),
+        ("diyBackupChessId", json!("")),
+        ("cultivateEffect", json!("")),
+        ("currentEquip", json!("")),
+        ("skin", json!("")),
+        ("type", json!(OWN)),
+        ("potentialRank", json!(0)),
+        ("skillIndex", json!(0)),
+        (
+            "assistInfo",
+            json!({"uid":"","nickName":"","nickNumber":"","alias":""}),
+        ),
+    ] {
+        slot.entry(name.to_string()).or_insert(value);
+    }
+    Value::Object(slot)
+}
+
+fn fixed_slot(
+    package: &Package,
+    data: &AutoChessData,
+    season: &Value,
+    owned: &Roster,
+    chess_id: &str,
+    row: &Value,
+    previous: Option<&Value>,
+) -> Result<Value, RuleError> {
+    let char_id = text(row, "charId");
+    let template = text(row, "tmplId");
+    if char_id.is_empty() {
+        return Err(RuleError::internal(
+            "fixed AutoChess chess has no character",
+        ));
+    }
+    let character = owned
+        .get(char_id)
+        .filter(|character| profile(character, template).is_some());
+    let preset = chess_type(package, row)? == "PRESET";
+    let assist = character.is_none()
+        && !preset
+        && previous.is_some_and(|slot| {
+            integer(slot, "type") == Some(ASSIST)
+                && text(slot, "charId") == char_id
+                && slot
+                    .get("assistInfo")
+                    .is_some_and(|info| !text(info, "uid").is_empty())
+        });
+    if assist {
+        return Ok(previous.cloned().expect("assist requires previous slot"));
+    }
+    let mut slot = slot_value(previous, chess_id);
+    let backup = character.is_none() && !preset;
+    slot["chessId"] = json!(chess_id);
+    slot["charId"] = json!(if backup {
+        text(row, "backupCharId")
+    } else {
+        char_id
+    });
+    slot["tmplId"] = json!(if backup {
+        text(row, "backupTmplId")
+    } else {
+        template
+    });
+    if text(&slot, "charId").is_empty()
+        || definition(package, text(&slot, "charId"), text(&slot, "tmplId")).is_none()
+    {
+        return Err(RuleError::internal(
+            "missing AutoChess character definition",
+        ));
+    }
+    slot["type"] = json!(if backup {
+        BACK_UP
+    } else if character.is_some() {
+        OWN
+    } else {
+        PRESET
+    });
+    slot["diyBackupChessId"] = json!("");
+    slot["potentialRank"] = json!(character
+        .and_then(|value| integer(value, "potentialRank"))
+        .unwrap_or_else(|| integer(row, "backupCharPotRank").unwrap_or(0)));
+    slot["cultivateEffect"] = json!(match character {
+        Some(value) => effect(data, value)?,
+        None => String::new(),
+    });
+    if let Some(character) = character {
+        let current = profile(character, template).unwrap_or(character);
+        slot["skin"] = json!(current
+            .get("skinId")
+            .or_else(|| current.get("skin"))
+            .and_then(Value::as_str)
+            .unwrap_or(""));
+    } else {
+        slot["skin"] = json!("");
+    }
+    let identity_changed = previous.is_none_or(|old| {
+        text(old, "charId") != text(&slot, "charId")
+            || text(old, "tmplId") != text(&slot, "tmplId")
+            || old.get("type") != slot.get("type")
+    });
+    if identity_changed {
+        slot["assistInfo"] = json!({"uid":"","nickName":"","nickNumber":"","alias":""});
+    }
+    let default_skill = integer(
+        row,
+        if backup {
+            "backupCharSkillIndex"
+        } else {
+            "defaultSkillIndex"
+        },
+    )
+    .ok_or_else(|| RuleError::internal("missing default AutoChess skill"))?;
+    if backup
+        || identity_changed
+        || !skill_allowed(
+            package,
+            season,
+            chess_id,
+            &slot,
+            integer(&slot, "skillIndex").unwrap_or(-1),
+        )
+    {
+        slot["skillIndex"] = json!(default_skill);
+    }
+    if !skill_allowed(
+        package,
+        season,
+        chess_id,
+        &slot,
+        integer(&slot, "skillIndex").unwrap_or(-1),
+    ) {
+        return Err(RuleError::internal("invalid AutoChess default skill"));
+    }
+    if backup
+        || identity_changed
+        || !equip_allowed(package, &slot, text(&slot, "currentEquip"), owned)
+    {
+        let equip_id = text(
+            row,
+            if backup {
+                "backupCharUniEquipId"
+            } else {
+                "defaultUniEquipId"
+            },
+        );
+        slot["currentEquip"] = json!(if equip_allowed(package, &slot, equip_id, owned) {
+            equip_id
+        } else {
+            ""
+        });
+    }
+    Ok(slot)
+}
+
+fn context<'a>(
+    state: &mut PlayerState,
+    data: &'a AutoChessData,
+    act_id: &str,
+    version: &str,
+) -> Result<(&'a Value, Squad, Roster), RuleError> {
+    let season = data
+        .season(act_id, version)
+        .ok_or_else(|| RuleError::bad_request("unknown AutoChess season"))?;
+    let current = state
+        .get(&["autochessPerm", "seasons", act_id, "chessSquad"])
+        .unwrap_or_else(|| json!({}));
+    let squad = current
+        .as_object()
+        .cloned()
+        .ok_or_else(|| RuleError::internal("invalid AutoChess chess squad"))?;
+    Ok((season, squad, roster(state)?))
+}
+
+fn diy_slot(
+    package: &Package,
+    data: &AutoChessData,
+    season: &Value,
+    owned: &Roster,
+    chess_id: &str,
+    request: &Value,
+    previous: Option<&Value>,
+    reconcile: bool,
+) -> Result<Value, RuleError> {
+    let rows = season
+        .get("charShopChessDatas")
+        .and_then(Value::as_object)
+        .ok_or_else(|| RuleError::internal("missing AutoChess chess catalogue"))?;
+    let allowed = season
+        .get("diyChessDict")
+        .and_then(Value::as_object)
+        .ok_or_else(|| RuleError::internal("missing DIY rarity catalogue"))?;
+    let rarity = allowed
+        .get(chess_id)
+        .and_then(|value| {
+            ordinal(value, "TIER_").map(|number| {
+                if value.is_string() {
+                    number - 1
+                } else {
+                    number
+                }
+            })
+        })
+        .ok_or_else(|| RuleError::bad_request("unknown DIY slot"))?;
+    let row = rows
+        .get(chess_id)
+        .filter(|row| row.get("isHidden").and_then(Value::as_bool) != Some(true))
+        .ok_or_else(|| RuleError::bad_request("unknown DIY chess"))?;
+    if chess_type(package, row)? != "DIY" {
+        return Err(RuleError::bad_request("slot is not DIY"));
+    }
+    let char_id = text(request, "diyChar");
+    let fixed = rows.values().any(|row| {
+        row.get("isHidden").and_then(Value::as_bool) != Some(true) && text(row, "charId") == char_id
+    });
+    if char_id.is_empty() || fixed {
+        return Err(RuleError::bad_request("invalid DIY character"));
+    }
+    let original = match request.get("origChessId") {
+        None | Some(Value::Null) => "",
+        Some(Value::String(value)) => value,
+        _ => return Err(RuleError::bad_request("invalid origChessId")),
+    };
+    let system = season
+        .get("constData")
+        .and_then(|value| value.get("systemCustomChar"))
+        .and_then(Value::as_array)
+        .is_some_and(|chars| chars.iter().any(|value| value.as_str() == Some(char_id)));
+    let mut slot = slot_value(previous, chess_id);
+    slot["chessId"] = json!(chess_id);
+    slot["type"] = json!(DIY);
+    slot["charId"] = json!(char_id);
+    slot["tmplId"] = json!("");
+    slot["diyBackupChessId"] = json!(original);
+    slot["skin"] = json!("");
+    if system {
+        let backup = rows
+            .get(original)
+            .filter(|backup| {
+                text(backup, "backupCharId") == char_id
+                    && integer(backup, "chessLevel") == integer(row, "chessLevel")
+            })
+            .ok_or_else(|| RuleError::bad_request("invalid DIY backup origin"))?;
+        slot["tmplId"] = json!(text(backup, "backupTmplId"));
+        slot["skillIndex"] = json!(integer(backup, "backupCharSkillIndex")
+            .ok_or_else(|| RuleError::internal("missing backup skill"))?);
+        slot["currentEquip"] = json!(text(backup, "backupCharUniEquipId"));
+        slot["potentialRank"] = json!(integer(backup, "backupCharPotRank").unwrap_or(0));
+        slot["cultivateEffect"] = json!("");
+        if !reconcile {
+            deploy(package, season, owned, chess_id, &mut slot, request)?;
+        }
+    } else {
+        let character = owned
+            .get(char_id)
+            .ok_or_else(|| RuleError::bad_request("DIY character is not owned"))?;
+        let definition = definition(package, char_id, "")
+            .ok_or_else(|| RuleError::bad_request("unknown DIY character"))?;
+        if definition.i64("Rarity") != Some(rarity) || !original.is_empty() {
+            return Err(RuleError::bad_request("invalid DIY rarity or origin"));
+        }
+        slot["potentialRank"] = json!(integer(character, "potentialRank").unwrap_or(0));
+        slot["cultivateEffect"] = json!(effect(data, character)?);
+        let current = profile(character, "")
+            .ok_or_else(|| RuleError::internal("invalid character profile"))?;
+        slot["skin"] = json!(current
+            .get("skinId")
+            .or_else(|| current.get("skin"))
+            .and_then(Value::as_str)
+            .unwrap_or(""));
+        let mut request = request.clone();
+        if reconcile {
+            let index = integer(&request, "skillIndex").unwrap_or(-1);
+            if !skill_allowed(package, season, chess_id, &slot, index) {
+                request["skillIndex"] = json!(integer(row, "defaultSkillIndex")
+                    .ok_or_else(|| RuleError::internal("missing DIY default skill"))?);
+            }
+            if !equip_allowed(package, &slot, text(&request, "currentEquip"), owned) {
+                request["currentEquip"] = json!("");
+            }
+        }
+        deploy(package, season, owned, chess_id, &mut slot, &request)?;
+    }
+    if previous.is_none_or(|old| {
+        text(old, "charId") != char_id || text(old, "tmplId") != text(&slot, "tmplId")
+    }) {
+        slot["assistInfo"] = json!({"uid":"","nickName":"","nickNumber":"","alias":""});
+    }
+    Ok(slot)
+}
+
+fn refresh(
+    package: &Package,
+    data: &AutoChessData,
+    season: &Value,
+    squad: &mut Squad,
+    owned: &Roster,
+) -> Result<(Vec<String>, Vec<String>), RuleError> {
+    let rows = season
+        .get("charShopChessDatas")
+        .and_then(Value::as_object)
+        .ok_or_else(|| RuleError::internal("missing AutoChess chess catalogue"))?;
+    let mut changed = Vec::new();
+    let mut diy_changed = Vec::new();
+    let mut keys: Vec<_> = rows.keys().collect();
+    keys.sort();
+    for chess_id in keys {
+        let row = &rows[chess_id];
+        if row.get("isHidden").and_then(Value::as_bool) == Some(true) {
+            continue;
+        }
+        if chess_type(package, row)? == "DIY" {
+            if let Some(previous) = squad.get(chess_id) {
+                if !previous.is_object() {
+                    return Err(RuleError::internal("invalid DIY squad slot"));
+                }
+                if text(previous, "charId").is_empty() {
+                    continue;
+                }
+                let request = json!({
+                    "diyChar": text(previous, "charId"),
+                    "origChessId": text(previous, "diyBackupChessId"),
+                    "skillIndex": integer(previous, "skillIndex"),
+                    "currentEquip": text(previous, "currentEquip"),
+                });
+                let updated = match diy_slot(
+                    package,
+                    data,
+                    season,
+                    owned,
+                    chess_id,
+                    &request,
+                    Some(previous),
+                    true,
+                ) {
+                    Ok(slot) => slot,
+                    Err(RuleError::BadRequest(_)) => {
+                        let mut cleared = slot_value(Some(previous), chess_id);
+                        for name in [
+                            "charId",
+                            "tmplId",
+                            "diyBackupChessId",
+                            "cultivateEffect",
+                            "currentEquip",
+                            "skin",
+                        ] {
+                            cleared[name] = json!("");
+                        }
+                        cleared["type"] = json!(DIY);
+                        cleared["potentialRank"] = json!(0);
+                        cleared["skillIndex"] = json!(0);
+                        cleared["assistInfo"] =
+                            json!({"uid":"","nickName":"","nickNumber":"","alias":""});
+                        cleared
+                    }
+                    Err(error) => return Err(error),
+                };
+                if &updated != previous {
+                    squad.insert(chess_id.clone(), updated);
+                    diy_changed.push(chess_id.clone());
+                }
+            }
+            continue;
+        }
+        let slot = fixed_slot(
+            package,
+            data,
+            season,
+            owned,
+            chess_id,
+            row,
+            squad.get(chess_id),
+        )?;
+        if squad.get(chess_id) != Some(&slot) {
+            squad.insert(chess_id.clone(), slot);
+            changed.push(chess_id.clone());
+        }
+    }
+    Ok((changed, diy_changed))
+}
+
+pub fn sync(
+    state: &mut PlayerState,
+    package: &Package,
+    data: &AutoChessData,
+    act_id: &str,
+    version: &str,
+) -> Result<(Vec<String>, Vec<String>), RuleError> {
+    let (season, mut squad, owned) = context(state, data, act_id, version)?;
+    let changes = refresh(package, data, season, &mut squad, &owned)?;
+    state.set_value(
+        &["autochessPerm", "seasons", act_id, "chessSquad"],
+        Value::Object(squad),
+    )?;
+    Ok(changes)
+}
+
+fn deploy(
+    package: &Package,
+    season: &Value,
+    owned: &Roster,
+    chess_id: &str,
+    slot: &mut Value,
+    request: &Value,
+) -> Result<(), RuleError> {
+    let index = integer(request, "skillIndex")
+        .ok_or_else(|| RuleError::bad_request("invalid skillIndex"))?;
+    let equip = match request.get("currentEquip") {
+        None | Some(Value::Null) => "",
+        Some(Value::String(value)) => value,
+        _ => return Err(RuleError::bad_request("invalid currentEquip")),
+    };
+    if (integer(slot, "type") == Some(BACK_UP) || !text(slot, "diyBackupChessId").is_empty())
+        && (integer(slot, "skillIndex") != Some(index) || text(slot, "currentEquip") != equip)
+    {
+        return Err(RuleError::bad_request("backup deployment is fixed"));
+    }
+    if !skill_allowed(package, season, chess_id, slot, index)
+        || !equip_allowed(package, slot, equip, owned)
+    {
+        return Err(RuleError::bad_request(
+            "unavailable AutoChess skill or equipment",
+        ));
+    }
+    slot["skillIndex"] = json!(index);
+    slot["currentEquip"] = json!(equip);
+    Ok(())
+}
+
+pub fn execute(
+    state: &mut PlayerState,
+    package: &Package,
+    data: &AutoChessData,
+    act_id: &str,
+    version: &str,
+    action: &str,
+    args: &Value,
+) -> Result<Value, RuleError> {
+    let (season, mut squad, owned) = context(state, data, act_id, version)?;
+    refresh(package, data, season, &mut squad, &owned)?;
+    let rows = season
+        .get("charShopChessDatas")
+        .and_then(Value::as_object)
+        .ok_or_else(|| RuleError::internal("missing AutoChess chess catalogue"))?;
+    match action {
+        "setChessPoolDeploy" => {
+            let requests = args
+                .get("chessPool")
+                .and_then(Value::as_object)
+                .ok_or_else(|| RuleError::bad_request("invalid chessPool"))?;
+            for (chess_id, request) in requests {
+                let row = rows
+                    .get(chess_id)
+                    .filter(|row| row.get("isHidden").and_then(Value::as_bool) != Some(true))
+                    .ok_or_else(|| RuleError::bad_request("unknown chess slot"))?;
+                if chess_type(package, row)? == "DIY" && !squad.contains_key(chess_id) {
+                    return Err(RuleError::bad_request("unassigned DIY slot"));
+                }
+                let slot = squad
+                    .get_mut(chess_id)
+                    .ok_or_else(|| RuleError::bad_request("missing chess slot"))?;
+                deploy(package, season, &owned, chess_id, slot, request)?;
+            }
+        }
+        "setChessPoolDiyChar" => {
+            let requests = args
+                .get("diyChessPool")
+                .and_then(Value::as_object)
+                .ok_or_else(|| RuleError::bad_request("invalid diyChessPool"))?;
+            let allowed = season
+                .get("diyChessDict")
+                .and_then(Value::as_object)
+                .ok_or_else(|| RuleError::internal("missing DIY rarity catalogue"))?;
+            for (chess_id, request) in requests {
+                let slot = diy_slot(
+                    package,
+                    data,
+                    season,
+                    &owned,
+                    chess_id,
+                    request,
+                    squad.get(chess_id),
+                    false,
+                )?;
+                squad.insert(chess_id.clone(), slot);
+            }
+            let mut seen = BTreeSet::new();
+            for (chess_id, slot) in &squad {
+                if allowed.contains_key(chess_id)
+                    && !text(slot, "charId").is_empty()
+                    && !seen.insert((
+                        rows.get(chess_id)
+                            .and_then(|row| integer(row, "chessLevel")),
+                        text(slot, "charId"),
+                    ))
+                {
+                    return Err(RuleError::bad_request("duplicate DIY character in tier"));
+                }
+            }
+        }
+        "removeChessPoolChar" => {
+            let chess_id = text(args, "chessId");
+            let row = rows
+                .get(chess_id)
+                .ok_or_else(|| RuleError::bad_request("unknown chess slot"))?;
+            if chess_type(package, row)? == "DIY" {
+                if squad.remove(chess_id).is_none() {
+                    return Err(RuleError::bad_request("unassigned DIY slot"));
+                }
+            } else if squad.get(chess_id).and_then(|slot| integer(slot, "type")) == Some(ASSIST) {
+                squad.insert(
+                    chess_id.to_string(),
+                    fixed_slot(package, data, season, &owned, chess_id, row, None)?,
+                );
+            } else {
+                return Err(RuleError::bad_request("fixed chess slot cannot be removed"));
+            }
+        }
+        _ => {
+            return Err(RuleError::bad_request(
+                "unknown AutoChess chess-pool action",
+            ))
+        }
+    }
+    state.set_value(
+        &["autochessPerm", "seasons", act_id, "chessSquad"],
+        Value::Object(squad),
+    )?;
+    Ok(json!({}))
+}

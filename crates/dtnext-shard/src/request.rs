@@ -1921,6 +1921,13 @@ pub enum ShardRequest {
         command: Rlv2Command,
         reply: oneshot::Sender<ShardResult>,
     },
+    AutoChess {
+        uid: String,
+        now: i64,
+        action: &'static str,
+        args: serde_json::Value,
+        reply: oneshot::Sender<ShardResult>,
+    },
     /// 形艺特辑业务与缩略图读取不推进无关周期。
     GalleryCommand {
         uid: String,
@@ -2164,7 +2171,8 @@ impl ShardRequest {
             | Self::VecBreakOffenseStart { uid, now, .. }
             | Self::VecBreakOffenseFinish { uid, now, .. }
             | Self::Rlv2 { uid, now, .. } => Some((uid.as_str(), *now)),
-            Self::GalleryCommand { .. }
+            Self::AutoChess { .. }
+            | Self::GalleryCommand { .. }
             | Self::GalleryThumbnail { .. }
             | Self::GetThumbnailUrl { .. }
             | Self::SocialPlayerIds { .. }

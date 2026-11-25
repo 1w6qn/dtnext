@@ -21,6 +21,9 @@ mod social_routes;
 #[path = "shop_routes.rs"]
 mod shop_routes;
 
+#[path = "autochess_routes.rs"]
+mod autochess_routes;
+
 #[path = "rlv2_routes.rs"]
 mod rlv2_routes;
 
@@ -197,6 +200,19 @@ async fn handle_inner(
     }
 
     match handler {
+        Handler::AutoChessSyncInfo
+        | Handler::AutoChessSetChessPoolDeploy
+        | Handler::AutoChessSetChessPoolDiyChar
+        | Handler::AutoChessRemoveChessPoolChar
+        | Handler::AutoChessStartGuideBattle
+        | Handler::AutoChessFinishGuideBattle
+        | Handler::AutoChessGetGoodList
+        | Handler::AutoChessBuyGood
+        | Handler::AutoChessRecvAccumulativePrize
+        | Handler::AutoChessChooseSkin
+        | Handler::AutoChessChooseSkinVoice => {
+            autochess_routes::dispatch(handler, &state, &uid, &body, clock).await
+        }
         Handler::SendClue
         | Handler::SendClueAuto
         | Handler::StartInfoShare

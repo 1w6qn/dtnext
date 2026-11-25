@@ -17,6 +17,7 @@ use super::ShardOptions;
 /// 同一次启动的实时请求与恢复共享这份只读资源；玩家状态与存储不在此共享。
 pub(super) struct ShardResources {
     pub(super) package: Option<Arc<Package>>,
+    pub(super) autochess: Option<Arc<dtnext_rules::autochess::AutoChessData>>,
     pub(super) rlv2_map: dtnext_rules::rlv2_map::MapConfig,
     pub(super) rlv2_pools: dtnext_rules::rlv2_pools::PoolConfig,
     /// 缺失时禁用干员凭证池，其余凭证照常。
@@ -257,6 +258,9 @@ impl ShardResources {
             };
 
         let package = options.package.clone();
+        let autochess = package.as_deref()
+            .and_then(dtnext_rules::autochess::AutoChessData::load)
+            .map(Arc::new);
         let manufact_formulas = package
             .as_deref()
             .map(dtnext_rules::load_manufact_formulas)
@@ -306,6 +310,7 @@ impl ShardResources {
 
         Ok(Self {
             package,
+            autochess,
             rlv2_map,
             rlv2_pools,
             voucher,

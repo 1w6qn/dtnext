@@ -100,6 +100,28 @@ pub enum Handler {
     AprilFoolAct7BattleStart,
     /// `server-time-auth`
     ServerTimeAuth,
+    /// `auto-chess-buy-good`
+    AutoChessBuyGood,
+    /// `auto-chess-choose-skin`
+    AutoChessChooseSkin,
+    /// `auto-chess-choose-skin-voice`
+    AutoChessChooseSkinVoice,
+    /// `auto-chess-finish-guide-battle`
+    AutoChessFinishGuideBattle,
+    /// `auto-chess-get-good-list`
+    AutoChessGetGoodList,
+    /// `auto-chess-recv-accumulative-prize`
+    AutoChessRecvAccumulativePrize,
+    /// `auto-chess-remove-chess-pool-char`
+    AutoChessRemoveChessPoolChar,
+    /// `auto-chess-set-chess-pool-deploy`
+    AutoChessSetChessPoolDeploy,
+    /// `auto-chess-set-chess-pool-diy-char`
+    AutoChessSetChessPoolDiyChar,
+    /// `auto-chess-start-guide-battle`
+    AutoChessStartGuideBattle,
+    /// `auto-chess-sync-info`
+    AutoChessSyncInfo,
     /// `set-background`
     SetBackground,
     /// `accelerate-order`
@@ -842,7 +864,7 @@ pub struct Endpoint {
     pub client_types: bool,
 }
 
-pub const ENDPOINT_COUNT: usize = 409;
+pub const ENDPOINT_COUNT: usize = 433;
 
 pub static ENDPOINTS: &[Endpoint] = &[
     Endpoint { service: "/account/login", path: "/account/login", method: Method::Post, request: Some("LoginRequest"), response: "LoginResponse", envelope: EnvelopeKind::Plain, priority: 0, status: 200, implemented: true, source: "client-observed", handler: Some(Handler::Login), auth: false, client_surface: true, client_types: true },
@@ -895,6 +917,30 @@ pub static ENDPOINTS: &[Endpoint] = &[
     Endpoint { service: "/aprilFool/act7fun/battleFinish", path: "/aprilFool/act7fun/battleFinish", method: Method::Post, request: Some("Act7FunBattleFinishRequest"), response: "Act7FunBattleFinishResponse", envelope: EnvelopeKind::Delta, priority: 1, status: 200, implemented: true, source: "client-decompiled", handler: Some(Handler::AprilFoolAct7BattleFinish), auth: true, client_surface: false, client_types: false },
     Endpoint { service: "/aprilFool/act7fun/battleStart", path: "/aprilFool/act7fun/battleStart", method: Method::Post, request: Some("Act7FunBattleStartRequst"), response: "Act7FunBattleStartResponse", envelope: EnvelopeKind::Delta, priority: 1, status: 200, implemented: true, source: "client-decompiled", handler: Some(Handler::AprilFoolAct7BattleStart), auth: true, client_surface: false, client_types: false },
     Endpoint { service: "/general/v1/server_time", path: "/auth/general/v1/server_time", method: Method::Get, request: None, response: "ServerTimeResponse", envelope: EnvelopeKind::Plain, priority: 0, status: 200, implemented: true, source: "client-observed", handler: Some(Handler::ServerTimeAuth), auth: false, client_surface: false, client_types: false },
+    Endpoint { service: "/autoChessPerm/buyGood", path: "/autoChessPerm/buyGood", method: Method::Post, request: Some("TemplateBuyGoodRequest"), response: "TemplateBuyGoodResponse", envelope: EnvelopeKind::Delta, priority: 1, status: 200, implemented: true, source: "client-inferred", handler: Some(Handler::AutoChessBuyGood), auth: true, client_surface: false, client_types: false },
+    Endpoint { service: "/autoChessPerm/chooseSkin", path: "/autoChessPerm/chooseSkin", method: Method::Post, request: Some("AutoChessChooseSkinRequest"), response: "AutoChessChooseSkinResponse", envelope: EnvelopeKind::Delta, priority: 1, status: 200, implemented: true, source: "client-decompiled", handler: Some(Handler::AutoChessChooseSkin), auth: true, client_surface: false, client_types: false },
+    Endpoint { service: "/autoChessPerm/chooseSkinVoice", path: "/autoChessPerm/chooseSkinVoice", method: Method::Post, request: Some("AutoChessChooseSkinVoiceRequest"), response: "AutoChessChooseSkinVoiceResponse", envelope: EnvelopeKind::Delta, priority: 1, status: 200, implemented: true, source: "client-decompiled", handler: Some(Handler::AutoChessChooseSkinVoice), auth: true, client_surface: false, client_types: false },
+    Endpoint { service: "/autoChessPerm/createTeam", path: "/autoChessPerm/createTeam", method: Method::Post, request: Some("AutoChessCreateTeamRequest"), response: "AutoChessCreateTeamResponse", envelope: EnvelopeKind::Delta, priority: 1, status: 200, implemented: false, source: "client-decompiled", handler: None, auth: true, client_surface: false, client_types: false },
+    Endpoint { service: "/autoChessPerm/finishGuideBattle", path: "/autoChessPerm/finishGuideBattle", method: Method::Post, request: Some("AutoChessTrainingBattleFinishRequest"), response: "AutoChessTrainingBattleFinishResponse", envelope: EnvelopeKind::Delta, priority: 1, status: 200, implemented: true, source: "client-decompiled", handler: Some(Handler::AutoChessFinishGuideBattle), auth: true, client_surface: false, client_types: false },
+    Endpoint { service: "/autoChessPerm/getFriendCharAssistList", path: "/autoChessPerm/getFriendCharAssistList", method: Method::Post, request: Some("AutoChessGetFriendAssistListRequest"), response: "AutoChessGetFriendAssistListResponse", envelope: EnvelopeKind::Delta, priority: 1, status: 200, implemented: false, source: "client-decompiled", handler: None, auth: true, client_surface: false, client_types: false },
+    Endpoint { service: "/autoChessPerm/getGoodList", path: "/autoChessPerm/getGoodList", method: Method::Post, request: Some("TemplateGetGoodListRequest"), response: "TemplateGetGoodListResponse", envelope: EnvelopeKind::Plain, priority: 1, status: 200, implemented: true, source: "client-inferred", handler: Some(Handler::AutoChessGetGoodList), auth: true, client_surface: false, client_types: false },
+    Endpoint { service: "/autoChessPerm/getSceneInfo", path: "/autoChessPerm/getSceneInfo", method: Method::Post, request: Some("ActAutoChessGetSceneInfoRequest"), response: "ActAutoChessGetSceneInfoResponse", envelope: EnvelopeKind::Delta, priority: 1, status: 200, implemented: false, source: "client-decompiled", handler: None, auth: true, client_surface: false, client_types: false },
+    Endpoint { service: "/autoChessPerm/joinTeam", path: "/autoChessPerm/joinTeam", method: Method::Post, request: Some("AutoChessJoinTeamRequest"), response: "AutoChessJoinTeamResponse", envelope: EnvelopeKind::Delta, priority: 1, status: 200, implemented: false, source: "client-decompiled", handler: None, auth: true, client_surface: false, client_types: false },
+    Endpoint { service: "/autoChessPerm/multiBattleFinish", path: "/autoChessPerm/multiBattleFinish", method: Method::Post, request: Some("AutoChessMultiBattleFinishRequest"), response: "AutoChessMultiBattleFinishResponse", envelope: EnvelopeKind::Delta, priority: 1, status: 200, implemented: false, source: "client-decompiled", handler: None, auth: true, client_surface: false, client_types: false },
+    Endpoint { service: "/autoChessPerm/multiBattleStart", path: "/autoChessPerm/multiBattleStart", method: Method::Post, request: Some("AutoChessMultiBattleStartRequest"), response: "AutoChessMultiBattleStartResponse", envelope: EnvelopeKind::Delta, priority: 1, status: 200, implemented: false, source: "client-decompiled", handler: None, auth: true, client_surface: false, client_types: false },
+    Endpoint { service: "/autoChessPerm/queryMatch", path: "/autoChessPerm/queryMatch", method: Method::Post, request: Some("AutoChessQueryMatchRequest"), response: "AutoChessQueryMatchResponse", envelope: EnvelopeKind::Delta, priority: 1, status: 200, implemented: false, source: "client-decompiled", handler: None, auth: true, client_surface: false, client_types: false },
+    Endpoint { service: "/autoChessPerm/quitGame", path: "/autoChessPerm/quitGame", method: Method::Post, request: Some("AutoChessQuitGameRequest"), response: "AutoChessQuitGameResponse", envelope: EnvelopeKind::Delta, priority: 1, status: 200, implemented: false, source: "client-decompiled", handler: None, auth: true, client_surface: false, client_types: false },
+    Endpoint { service: "/autoChessPerm/recvAccumulativePrize", path: "/autoChessPerm/recvAccumulativePrize", method: Method::Post, request: Some("TemplateRecvAccumulativePrizeRequest"), response: "TemplateBuyGoodResponse", envelope: EnvelopeKind::Delta, priority: 1, status: 200, implemented: true, source: "client-inferred", handler: Some(Handler::AutoChessRecvAccumulativePrize), auth: true, client_surface: false, client_types: false },
+    Endpoint { service: "/autoChessPerm/removeChessPoolChar", path: "/autoChessPerm/removeChessPoolChar", method: Method::Post, request: Some("AutoChessRemoveChessPoolCharRequest"), response: "AutoChessRemoveChessPoolCharResponse", envelope: EnvelopeKind::Delta, priority: 1, status: 200, implemented: true, source: "client-decompiled", handler: Some(Handler::AutoChessRemoveChessPoolChar), auth: true, client_surface: false, client_types: false },
+    Endpoint { service: "/autoChessPerm/report", path: "/autoChessPerm/report", method: Method::Post, request: Some("ActivityReportPlayerRequest"), response: "ActivityReportPlayerResponse", envelope: EnvelopeKind::Delta, priority: 1, status: 200, implemented: false, source: "client-inferred", handler: None, auth: true, client_surface: false, client_types: false },
+    Endpoint { service: "/autoChessPerm/setChessPoolAssist", path: "/autoChessPerm/setChessPoolAssist", method: Method::Post, request: Some("AutoChessSetFriendAssistRequest"), response: "AutoChessSetFriendAssistResponse", envelope: EnvelopeKind::Delta, priority: 1, status: 200, implemented: false, source: "client-decompiled", handler: None, auth: true, client_surface: false, client_types: false },
+    Endpoint { service: "/autoChessPerm/setChessPoolDeploy", path: "/autoChessPerm/setChessPoolDeploy", method: Method::Post, request: Some("AutoChessSetChessPoolDeployRequest"), response: "AutoChessSetChessPoolDeployResponse", envelope: EnvelopeKind::Delta, priority: 1, status: 200, implemented: true, source: "client-decompiled", handler: Some(Handler::AutoChessSetChessPoolDeploy), auth: true, client_surface: false, client_types: false },
+    Endpoint { service: "/autoChessPerm/setChessPoolDiyChar", path: "/autoChessPerm/setChessPoolDiyChar", method: Method::Post, request: Some("AutoChessSetChessPoolDiyCharRequest"), response: "AutoChessSetChessPoolDiyCharResponse", envelope: EnvelopeKind::Delta, priority: 1, status: 200, implemented: true, source: "client-decompiled", handler: Some(Handler::AutoChessSetChessPoolDiyChar), auth: true, client_surface: false, client_types: false },
+    Endpoint { service: "/autoChessPerm/settleGame", path: "/autoChessPerm/settleGame", method: Method::Post, request: Some("AutoChessSettleGameRequest"), response: "AutoChessSettleGameResponse", envelope: EnvelopeKind::Delta, priority: 1, status: 200, implemented: false, source: "client-decompiled", handler: None, auth: true, client_surface: false, client_types: false },
+    Endpoint { service: "/autoChessPerm/settleLike", path: "/autoChessPerm/settleLike", method: Method::Post, request: Some("AutoChessSettleLikeRequest"), response: "AutoChessSettleLikeResponse", envelope: EnvelopeKind::Delta, priority: 1, status: 200, implemented: false, source: "client-decompiled", handler: None, auth: true, client_surface: false, client_types: false },
+    Endpoint { service: "/autoChessPerm/startGuideBattle", path: "/autoChessPerm/startGuideBattle", method: Method::Post, request: Some("AutoChessTrainingBattleStartRequest"), response: "AutoChessTrainingBattleStartResponse", envelope: EnvelopeKind::Delta, priority: 1, status: 200, implemented: true, source: "client-decompiled", handler: Some(Handler::AutoChessStartGuideBattle), auth: true, client_surface: false, client_types: false },
+    Endpoint { service: "/autoChessPerm/startMatch", path: "/autoChessPerm/startMatch", method: Method::Post, request: Some("AutoChessStartMatchRequest"), response: "AutoChessStartMatchResponse", envelope: EnvelopeKind::Delta, priority: 1, status: 200, implemented: false, source: "client-decompiled", handler: None, auth: true, client_surface: false, client_types: false },
+    Endpoint { service: "/autoChessPerm/syncInfo", path: "/autoChessPerm/syncInfo", method: Method::Post, request: Some("ActAutoChessSyncInfoRequest"), response: "ActAutoChessSyncInfoResponse", envelope: EnvelopeKind::Delta, priority: 1, status: 200, implemented: true, source: "client-decompiled", handler: Some(Handler::AutoChessSyncInfo), auth: true, client_surface: false, client_types: false },
     Endpoint { service: "/background/setBackground", path: "/background/setBackground", method: Method::Post, request: Some("SetBackgroundRequest"), response: "SetBackgroundResponse", envelope: EnvelopeKind::Delta, priority: 1, status: 200, implemented: true, source: "client-observed", handler: Some(Handler::SetBackground), auth: true, client_surface: true, client_types: false },
     Endpoint { service: "/building/accelerateOrder", path: "/building/accelerateOrder", method: Method::Post, request: Some("BuildingTradingLaborAccelRequest"), response: "BuildingTradingLaborAccelResponse", envelope: EnvelopeKind::Delta, priority: 1, status: 202, implemented: true, source: "client-observed", handler: Some(Handler::AccelerateOrder), auth: true, client_surface: true, client_types: true },
     Endpoint { service: "/building/accelerateSolution", path: "/building/accelerateSolution", method: Method::Post, request: Some("BuildingManufactLaborAccelRequest"), response: "BuildingManufactLaborAccelResponse", envelope: EnvelopeKind::Delta, priority: 1, status: 202, implemented: true, source: "client-observed", handler: Some(Handler::AccelerateSolution), auth: true, client_surface: true, client_types: false },
@@ -2993,6 +3039,470 @@ pub mod request {
             let body = Body::parse(bytes, Self::BODY_MODE)?;
             Ok(Self {
                 stage_id: body.required_string(&["stageId"])?,
+            })
+        }
+    }
+
+    /// /autoChessPerm/buyGood 的请求体（TemplateBuyGoodRequest；body mode optional-object）。
+    #[derive(Debug, Clone, Default, PartialEq)]
+    pub struct TemplateBuyGoodRequest {
+        pub shop_id: String,
+        pub good_id: String,
+        pub count: i64,
+    }
+
+    impl TemplateBuyGoodRequest {
+        pub const BODY_MODE: BodyMode = BodyMode::OptionalObject;
+
+        pub fn parse(bytes: &[u8]) -> Result<Self, BodyError> {
+            let body = Body::parse(bytes, Self::BODY_MODE)?;
+            Ok(Self {
+                shop_id: crate::body::require_string("shopId", body.required_string(&["shopId"])?, true, None)?,
+                good_id: crate::body::require_string("goodId", body.required_string(&["goodId"])?, true, None)?,
+                count: crate::body::require_i64_in("count", body.required_i64(&["count"])?, Some(1i64), Some(2147483647i64))?,
+            })
+        }
+    }
+
+    /// /autoChessPerm/chooseSkin 的请求体（AutoChessChooseSkinRequest；body mode strict-object）。
+    #[derive(Debug, Clone, Default, PartialEq)]
+    pub struct AutoChessChooseSkinRequest {
+        pub skin_id: String,
+    }
+
+    impl AutoChessChooseSkinRequest {
+        pub const BODY_MODE: BodyMode = BodyMode::StrictObject;
+
+        pub fn parse(bytes: &[u8]) -> Result<Self, BodyError> {
+            let body = Body::parse(bytes, Self::BODY_MODE)?;
+            Ok(Self {
+                skin_id: body.required_string(&["skinId"])?,
+            })
+        }
+    }
+
+    /// /autoChessPerm/chooseSkinVoice 的请求体（AutoChessChooseSkinVoiceRequest；body mode strict-object）。
+    #[derive(Debug, Clone, Default, PartialEq)]
+    pub struct AutoChessChooseSkinVoiceRequest {
+        pub skin_id: String,
+        pub voice_lan: i64,
+    }
+
+    impl AutoChessChooseSkinVoiceRequest {
+        pub const BODY_MODE: BodyMode = BodyMode::StrictObject;
+
+        pub fn parse(bytes: &[u8]) -> Result<Self, BodyError> {
+            let body = Body::parse(bytes, Self::BODY_MODE)?;
+            Ok(Self {
+                skin_id: body.required_string(&["skinId"])?,
+                voice_lan: body.required_i64(&["voiceLan"])?,
+            })
+        }
+    }
+
+    /// /autoChessPerm/createTeam 的请求体（AutoChessCreateTeamRequest；body mode strict-object）。
+    #[derive(Debug, Clone, Default, PartialEq)]
+    pub struct AutoChessCreateTeamRequest {
+        pub activity_id: String,
+        pub mode_id: String,
+        pub match_opt: i64,
+        pub match_flag: bool,
+    }
+
+    impl AutoChessCreateTeamRequest {
+        pub const BODY_MODE: BodyMode = BodyMode::StrictObject;
+
+        pub fn parse(bytes: &[u8]) -> Result<Self, BodyError> {
+            let body = Body::parse(bytes, Self::BODY_MODE)?;
+            Ok(Self {
+                activity_id: body.required_string(&["activityId"])?,
+                mode_id: body.required_string(&["modeId"])?,
+                match_opt: body.required_i64(&["matchOpt"])?,
+                match_flag: body.required_bool(&["matchFlag"])?,
+            })
+        }
+    }
+
+    /// /autoChessPerm/finishGuideBattle 的请求体（AutoChessTrainingBattleFinishRequest；body mode strict-object）。
+    #[derive(Debug, Clone, Default, PartialEq)]
+    pub struct AutoChessTrainingBattleFinishRequest {
+        pub activity_id: String,
+        pub data: Option<String>,
+        pub battle_data: serde_json::Value,
+    }
+
+    impl AutoChessTrainingBattleFinishRequest {
+        pub const BODY_MODE: BodyMode = BodyMode::StrictObject;
+
+        pub fn parse(bytes: &[u8]) -> Result<Self, BodyError> {
+            let body = Body::parse(bytes, Self::BODY_MODE)?;
+            Ok(Self {
+                activity_id: body.required_string(&["activityId"])?,
+                data: body.string(&["data"])?,
+                battle_data: body.json(&["battleData"])?,
+            })
+        }
+    }
+
+    /// /autoChessPerm/getFriendCharAssistList 的请求体（AutoChessGetFriendAssistListRequest；body mode strict-object）。
+    #[derive(Debug, Clone, Default, PartialEq)]
+    pub struct AutoChessGetFriendAssistListRequest {
+        pub act_id: String,
+        pub char_id: String,
+    }
+
+    impl AutoChessGetFriendAssistListRequest {
+        pub const BODY_MODE: BodyMode = BodyMode::StrictObject;
+
+        pub fn parse(bytes: &[u8]) -> Result<Self, BodyError> {
+            let body = Body::parse(bytes, Self::BODY_MODE)?;
+            Ok(Self {
+                act_id: body.required_string(&["actId"])?,
+                char_id: body.required_string(&["charId"])?,
+            })
+        }
+    }
+
+    /// /autoChessPerm/getGoodList 的请求体（TemplateGetGoodListRequest；body mode optional-object）。
+    #[derive(Debug, Clone, Default, PartialEq)]
+    pub struct TemplateGetGoodListRequest {
+        pub shop_id: String,
+    }
+
+    impl TemplateGetGoodListRequest {
+        pub const BODY_MODE: BodyMode = BodyMode::OptionalObject;
+
+        pub fn parse(bytes: &[u8]) -> Result<Self, BodyError> {
+            let body = Body::parse(bytes, Self::BODY_MODE)?;
+            Ok(Self {
+                shop_id: crate::body::require_string("shopId", body.required_string(&["shopId"])?, true, None)?,
+            })
+        }
+    }
+
+    /// /autoChessPerm/getSceneInfo 的请求体（ActAutoChessGetSceneInfoRequest；body mode strict-object）。
+    #[derive(Debug, Clone, Default, PartialEq)]
+    pub struct ActAutoChessGetSceneInfoRequest {
+        pub act_id: String,
+        pub game_id: String,
+    }
+
+    impl ActAutoChessGetSceneInfoRequest {
+        pub const BODY_MODE: BodyMode = BodyMode::StrictObject;
+
+        pub fn parse(bytes: &[u8]) -> Result<Self, BodyError> {
+            let body = Body::parse(bytes, Self::BODY_MODE)?;
+            Ok(Self {
+                act_id: body.required_string(&["actId"])?,
+                game_id: body.required_string(&["gameId"])?,
+            })
+        }
+    }
+
+    /// /autoChessPerm/joinTeam 的请求体（AutoChessJoinTeamRequest；body mode strict-object）。
+    #[derive(Debug, Clone, Default, PartialEq)]
+    pub struct AutoChessJoinTeamRequest {
+        pub activity_id: String,
+        pub team_id: String,
+    }
+
+    impl AutoChessJoinTeamRequest {
+        pub const BODY_MODE: BodyMode = BodyMode::StrictObject;
+
+        pub fn parse(bytes: &[u8]) -> Result<Self, BodyError> {
+            let body = Body::parse(bytes, Self::BODY_MODE)?;
+            Ok(Self {
+                activity_id: body.required_string(&["activityId"])?,
+                team_id: body.required_string(&["teamId"])?,
+            })
+        }
+    }
+
+    /// /autoChessPerm/multiBattleFinish 的请求体（AutoChessMultiBattleFinishRequest；body mode strict-object）。
+    #[derive(Debug, Clone, Default, PartialEq)]
+    pub struct AutoChessMultiBattleFinishRequest {
+        pub activity_id: String,
+        pub scene_id: String,
+        pub data: Option<String>,
+        pub battle_data: serde_json::Value,
+    }
+
+    impl AutoChessMultiBattleFinishRequest {
+        pub const BODY_MODE: BodyMode = BodyMode::StrictObject;
+
+        pub fn parse(bytes: &[u8]) -> Result<Self, BodyError> {
+            let body = Body::parse(bytes, Self::BODY_MODE)?;
+            Ok(Self {
+                activity_id: body.required_string(&["activityId"])?,
+                scene_id: body.required_string(&["sceneId"])?,
+                data: body.string(&["data"])?,
+                battle_data: body.json(&["battleData"])?,
+            })
+        }
+    }
+
+    /// /autoChessPerm/multiBattleStart 的请求体（AutoChessMultiBattleStartRequest；body mode strict-object）。
+    #[derive(Debug, Clone, Default, PartialEq)]
+    pub struct AutoChessMultiBattleStartRequest {
+        pub activity_id: String,
+        pub scene_id: String,
+    }
+
+    impl AutoChessMultiBattleStartRequest {
+        pub const BODY_MODE: BodyMode = BodyMode::StrictObject;
+
+        pub fn parse(bytes: &[u8]) -> Result<Self, BodyError> {
+            let body = Body::parse(bytes, Self::BODY_MODE)?;
+            Ok(Self {
+                activity_id: body.required_string(&["activityId"])?,
+                scene_id: body.required_string(&["sceneId"])?,
+            })
+        }
+    }
+
+    /// /autoChessPerm/queryMatch 的请求体（AutoChessQueryMatchRequest；body mode strict-object）。
+    #[derive(Debug, Clone, Default, PartialEq)]
+    pub struct AutoChessQueryMatchRequest {
+        pub activity_id: String,
+        pub need_leave: i64,
+    }
+
+    impl AutoChessQueryMatchRequest {
+        pub const BODY_MODE: BodyMode = BodyMode::StrictObject;
+
+        pub fn parse(bytes: &[u8]) -> Result<Self, BodyError> {
+            let body = Body::parse(bytes, Self::BODY_MODE)?;
+            Ok(Self {
+                activity_id: body.required_string(&["activityId"])?,
+                need_leave: body.required_i64(&["needLeave"])?,
+            })
+        }
+    }
+
+    /// /autoChessPerm/quitGame 的请求体（AutoChessQuitGameRequest；body mode strict-object）。
+    #[derive(Debug, Clone, Default, PartialEq)]
+    pub struct AutoChessQuitGameRequest {
+        pub activity_id: String,
+        pub game_id: String,
+    }
+
+    impl AutoChessQuitGameRequest {
+        pub const BODY_MODE: BodyMode = BodyMode::StrictObject;
+
+        pub fn parse(bytes: &[u8]) -> Result<Self, BodyError> {
+            let body = Body::parse(bytes, Self::BODY_MODE)?;
+            Ok(Self {
+                activity_id: body.required_string(&["activityId"])?,
+                game_id: body.required_string(&["gameId"])?,
+            })
+        }
+    }
+
+    /// /autoChessPerm/recvAccumulativePrize 的请求体（TemplateRecvAccumulativePrizeRequest；body mode strict-object）。
+    #[derive(Debug, Clone, Default, PartialEq)]
+    pub struct TemplateRecvAccumulativePrizeRequest {
+        pub shop_id: String,
+    }
+
+    impl TemplateRecvAccumulativePrizeRequest {
+        pub const BODY_MODE: BodyMode = BodyMode::StrictObject;
+
+        pub fn parse(bytes: &[u8]) -> Result<Self, BodyError> {
+            let body = Body::parse(bytes, Self::BODY_MODE)?;
+            Ok(Self {
+                shop_id: body.required_string(&["shopId"])?,
+            })
+        }
+    }
+
+    /// /autoChessPerm/removeChessPoolChar 的请求体（AutoChessRemoveChessPoolCharRequest；body mode strict-object）。
+    #[derive(Debug, Clone, Default, PartialEq)]
+    pub struct AutoChessRemoveChessPoolCharRequest {
+        pub act_id: String,
+        pub chess_id: String,
+    }
+
+    impl AutoChessRemoveChessPoolCharRequest {
+        pub const BODY_MODE: BodyMode = BodyMode::StrictObject;
+
+        pub fn parse(bytes: &[u8]) -> Result<Self, BodyError> {
+            let body = Body::parse(bytes, Self::BODY_MODE)?;
+            Ok(Self {
+                act_id: body.required_string(&["actId"])?,
+                chess_id: body.required_string(&["chessId"])?,
+            })
+        }
+    }
+
+    /// /autoChessPerm/report 的请求体（ActivityReportPlayerRequest；body mode strict-object）。
+    #[derive(Debug, Clone, Default, PartialEq)]
+    pub struct ActivityReportPlayerRequest {
+        pub activity_id: String,
+        pub uid: String,
+        pub reasons: Vec<String>,
+    }
+
+    impl ActivityReportPlayerRequest {
+        pub const BODY_MODE: BodyMode = BodyMode::StrictObject;
+
+        pub fn parse(bytes: &[u8]) -> Result<Self, BodyError> {
+            let body = Body::parse(bytes, Self::BODY_MODE)?;
+            Ok(Self {
+                activity_id: body.required_string(&["activityId"])?,
+                uid: body.required_string(&["uid"])?,
+                reasons: body.required_string_list(&["reasons"])?,
+            })
+        }
+    }
+
+    /// /autoChessPerm/setChessPoolAssist 的请求体（AutoChessSetFriendAssistRequest；body mode strict-object）。
+    #[derive(Debug, Clone, Default, PartialEq)]
+    pub struct AutoChessSetFriendAssistRequest {
+        pub act_id: String,
+        pub assist_chess_id: String,
+        pub assist_uid: String,
+    }
+
+    impl AutoChessSetFriendAssistRequest {
+        pub const BODY_MODE: BodyMode = BodyMode::StrictObject;
+
+        pub fn parse(bytes: &[u8]) -> Result<Self, BodyError> {
+            let body = Body::parse(bytes, Self::BODY_MODE)?;
+            Ok(Self {
+                act_id: body.required_string(&["actId"])?,
+                assist_chess_id: body.required_string(&["assistChessId"])?,
+                assist_uid: body.required_string(&["assistUid"])?,
+            })
+        }
+    }
+
+    /// /autoChessPerm/setChessPoolDeploy 的请求体（AutoChessSetChessPoolDeployRequest；body mode strict-object）。
+    #[derive(Debug, Clone, Default, PartialEq)]
+    pub struct AutoChessSetChessPoolDeployRequest {
+        pub act_id: String,
+        pub chess_pool: serde_json::Value,
+    }
+
+    impl AutoChessSetChessPoolDeployRequest {
+        pub const BODY_MODE: BodyMode = BodyMode::StrictObject;
+
+        pub fn parse(bytes: &[u8]) -> Result<Self, BodyError> {
+            let body = Body::parse(bytes, Self::BODY_MODE)?;
+            Ok(Self {
+                act_id: body.required_string(&["actId"])?,
+                chess_pool: body.required_json(&["chessPool"])?,
+            })
+        }
+    }
+
+    /// /autoChessPerm/setChessPoolDiyChar 的请求体（AutoChessSetChessPoolDiyCharRequest；body mode strict-object）。
+    #[derive(Debug, Clone, Default, PartialEq)]
+    pub struct AutoChessSetChessPoolDiyCharRequest {
+        pub act_id: String,
+        pub diy_chess_pool: serde_json::Value,
+    }
+
+    impl AutoChessSetChessPoolDiyCharRequest {
+        pub const BODY_MODE: BodyMode = BodyMode::StrictObject;
+
+        pub fn parse(bytes: &[u8]) -> Result<Self, BodyError> {
+            let body = Body::parse(bytes, Self::BODY_MODE)?;
+            Ok(Self {
+                act_id: body.required_string(&["actId"])?,
+                diy_chess_pool: body.required_json(&["diyChessPool"])?,
+            })
+        }
+    }
+
+    /// /autoChessPerm/settleGame 的请求体（AutoChessSettleGameRequest；body mode strict-object）。
+    #[derive(Debug, Clone, Default, PartialEq)]
+    pub struct AutoChessSettleGameRequest {
+        pub activity_id: String,
+        pub quit_battle: bool,
+    }
+
+    impl AutoChessSettleGameRequest {
+        pub const BODY_MODE: BodyMode = BodyMode::StrictObject;
+
+        pub fn parse(bytes: &[u8]) -> Result<Self, BodyError> {
+            let body = Body::parse(bytes, Self::BODY_MODE)?;
+            Ok(Self {
+                activity_id: body.required_string(&["activityId"])?,
+                quit_battle: body.required_bool(&["quitBattle"])?,
+            })
+        }
+    }
+
+    /// /autoChessPerm/settleLike 的请求体（AutoChessSettleLikeRequest；body mode strict-object）。
+    #[derive(Debug, Clone, Default, PartialEq)]
+    pub struct AutoChessSettleLikeRequest {
+        pub activity_id: String,
+        pub uid: String,
+    }
+
+    impl AutoChessSettleLikeRequest {
+        pub const BODY_MODE: BodyMode = BodyMode::StrictObject;
+
+        pub fn parse(bytes: &[u8]) -> Result<Self, BodyError> {
+            let body = Body::parse(bytes, Self::BODY_MODE)?;
+            Ok(Self {
+                activity_id: body.required_string(&["activityId"])?,
+                uid: body.required_string(&["uid"])?,
+            })
+        }
+    }
+
+    /// /autoChessPerm/startGuideBattle 的请求体（AutoChessTrainingBattleStartRequest；body mode strict-object）。
+    #[derive(Debug, Clone, Default, PartialEq)]
+    pub struct AutoChessTrainingBattleStartRequest {
+        pub activity_id: String,
+        pub stage_id: String,
+    }
+
+    impl AutoChessTrainingBattleStartRequest {
+        pub const BODY_MODE: BodyMode = BodyMode::StrictObject;
+
+        pub fn parse(bytes: &[u8]) -> Result<Self, BodyError> {
+            let body = Body::parse(bytes, Self::BODY_MODE)?;
+            Ok(Self {
+                activity_id: body.required_string(&["activityId"])?,
+                stage_id: body.required_string(&["stageId"])?,
+            })
+        }
+    }
+
+    /// /autoChessPerm/startMatch 的请求体（AutoChessStartMatchRequest；body mode strict-object）。
+    #[derive(Debug, Clone, Default, PartialEq)]
+    pub struct AutoChessStartMatchRequest {
+        pub activity_id: String,
+        pub option: serde_json::Value,
+    }
+
+    impl AutoChessStartMatchRequest {
+        pub const BODY_MODE: BodyMode = BodyMode::StrictObject;
+
+        pub fn parse(bytes: &[u8]) -> Result<Self, BodyError> {
+            let body = Body::parse(bytes, Self::BODY_MODE)?;
+            Ok(Self {
+                activity_id: body.required_string(&["activityId"])?,
+                option: body.required_json(&["option"])?,
+            })
+        }
+    }
+
+    /// /autoChessPerm/syncInfo 的请求体（ActAutoChessSyncInfoRequest；body mode strict-object）。
+    #[derive(Debug, Clone, Default, PartialEq)]
+    pub struct ActAutoChessSyncInfoRequest {
+        pub act_id: String,
+    }
+
+    impl ActAutoChessSyncInfoRequest {
+        pub const BODY_MODE: BodyMode = BodyMode::StrictObject;
+
+        pub fn parse(bytes: &[u8]) -> Result<Self, BodyError> {
+            let body = Body::parse(bytes, Self::BODY_MODE)?;
+            Ok(Self {
+                act_id: body.required_string(&["actId"])?,
             })
         }
     }
@@ -8484,44 +8994,6 @@ pub mod request {
         }
     }
 
-    /// /templateShop/buyGood 的请求体（TemplateBuyGoodRequest；body mode optional-object）。
-    #[derive(Debug, Clone, Default, PartialEq)]
-    pub struct TemplateBuyGoodRequest {
-        pub shop_id: String,
-        pub good_id: String,
-        pub count: i64,
-    }
-
-    impl TemplateBuyGoodRequest {
-        pub const BODY_MODE: BodyMode = BodyMode::OptionalObject;
-
-        pub fn parse(bytes: &[u8]) -> Result<Self, BodyError> {
-            let body = Body::parse(bytes, Self::BODY_MODE)?;
-            Ok(Self {
-                shop_id: crate::body::require_string("shopId", body.required_string(&["shopId"])?, true, None)?,
-                good_id: crate::body::require_string("goodId", body.required_string(&["goodId"])?, true, None)?,
-                count: crate::body::require_i64_in("count", body.required_i64(&["count"])?, Some(1i64), Some(2147483647i64))?,
-            })
-        }
-    }
-
-    /// /templateShop/getGoodList 的请求体（TemplateGetGoodListRequest；body mode optional-object）。
-    #[derive(Debug, Clone, Default, PartialEq)]
-    pub struct TemplateGetGoodListRequest {
-        pub shop_id: String,
-    }
-
-    impl TemplateGetGoodListRequest {
-        pub const BODY_MODE: BodyMode = BodyMode::OptionalObject;
-
-        pub fn parse(bytes: &[u8]) -> Result<Self, BodyError> {
-            let body = Body::parse(bytes, Self::BODY_MODE)?;
-            Ok(Self {
-                shop_id: crate::body::require_string("shopId", body.required_string(&["shopId"])?, true, None)?,
-            })
-        }
-    }
-
     /// /templateTrap/setTrapSquad 的请求体（SetTemplateTrapRequest；body mode optional-object）。
     #[derive(Debug, Clone, Default, PartialEq)]
     pub struct SetTemplateTrapRequest {
@@ -9716,6 +10188,110 @@ pub mod response {
             ("apFailReturn", Part::I64(ap_fail_return)),
             ("notifyPowerScoreNotEnoughIfFailed", Part::Bool(notify_power_score_not_enough_if_failed)),
             ("inApProtectPeriod", Part::Bool(in_ap_protect_period)),
+            ("playerDataDelta", Part::Delta(delta)),
+        ])
+    }
+
+    /// /autoChessPerm/buyGood 的响应体（成功状态 200）。
+    pub fn auto_chess_buy_good_body(item_list: &[u8], push_message: &[u8], delta: &[u8]) -> Vec<u8> {
+        body(&[
+            ("itemList", Part::Json(item_list)),
+            ("pushMessage", Part::Json(push_message)),
+            ("playerDataDelta", Part::Delta(delta)),
+        ])
+    }
+
+    /// /autoChessPerm/chooseSkin 的响应体（成功状态 200）。
+    pub fn auto_chess_choose_skin_body(push_message: &[u8], delta: &[u8]) -> Vec<u8> {
+        body(&[
+            ("pushMessage", Part::Json(push_message)),
+            ("playerDataDelta", Part::Delta(delta)),
+        ])
+    }
+
+    /// /autoChessPerm/chooseSkinVoice 的响应体（成功状态 200）。
+    pub fn auto_chess_choose_skin_voice_body(push_message: &[u8], delta: &[u8]) -> Vec<u8> {
+        body(&[
+            ("pushMessage", Part::Json(push_message)),
+            ("playerDataDelta", Part::Delta(delta)),
+        ])
+    }
+
+    /// /autoChessPerm/finishGuideBattle 的响应体（成功状态 200）。
+    pub fn auto_chess_finish_guide_battle_body(result: i64, ap_fail_return: i64, item_return: &[u8], rewards: &[u8], unusual_rewards: &[u8], override_rewards: &[u8], additional_rewards: &[u8], diamond_material_rewards: &[u8], furniture_rewards: &[u8], push_message: &[u8], delta: &[u8]) -> Vec<u8> {
+        body(&[
+            ("result", Part::I64(result)),
+            ("apFailReturn", Part::I64(ap_fail_return)),
+            ("itemReturn", Part::Json(item_return)),
+            ("rewards", Part::Json(rewards)),
+            ("unusualRewards", Part::Json(unusual_rewards)),
+            ("overrideRewards", Part::Json(override_rewards)),
+            ("additionalRewards", Part::Json(additional_rewards)),
+            ("diamondMaterialRewards", Part::Json(diamond_material_rewards)),
+            ("furnitureRewards", Part::Json(furniture_rewards)),
+            ("pushMessage", Part::Json(push_message)),
+            ("playerDataDelta", Part::Delta(delta)),
+        ])
+    }
+
+    /// /autoChessPerm/getGoodList 的响应体（成功状态 200）。
+    pub fn auto_chess_get_good_list_body(data: &[u8], next_sync_time: i64) -> Vec<u8> {
+        body(&[
+            ("data", Part::Json(data)),
+            ("nextSyncTime", Part::I64(next_sync_time)),
+        ])
+    }
+
+    /// /autoChessPerm/recvAccumulativePrize 的响应体（成功状态 200）。
+    pub fn auto_chess_recv_accumulative_prize_body(item_list: &[u8], push_message: &[u8], delta: &[u8]) -> Vec<u8> {
+        body(&[
+            ("itemList", Part::Json(item_list)),
+            ("pushMessage", Part::Json(push_message)),
+            ("playerDataDelta", Part::Delta(delta)),
+        ])
+    }
+
+    /// /autoChessPerm/removeChessPoolChar 的响应体（成功状态 200）。
+    pub fn auto_chess_remove_chess_pool_char_body(push_message: &[u8], delta: &[u8]) -> Vec<u8> {
+        body(&[
+            ("pushMessage", Part::Json(push_message)),
+            ("playerDataDelta", Part::Delta(delta)),
+        ])
+    }
+
+    /// /autoChessPerm/setChessPoolDeploy 的响应体（成功状态 200）。
+    pub fn auto_chess_set_chess_pool_deploy_body(push_message: &[u8], delta: &[u8]) -> Vec<u8> {
+        body(&[
+            ("pushMessage", Part::Json(push_message)),
+            ("playerDataDelta", Part::Delta(delta)),
+        ])
+    }
+
+    /// /autoChessPerm/setChessPoolDiyChar 的响应体（成功状态 200）。
+    pub fn auto_chess_set_chess_pool_diy_char_body(push_message: &[u8], delta: &[u8]) -> Vec<u8> {
+        body(&[
+            ("pushMessage", Part::Json(push_message)),
+            ("playerDataDelta", Part::Delta(delta)),
+        ])
+    }
+
+    /// /autoChessPerm/startGuideBattle 的响应体（成功状态 200）。
+    pub fn auto_chess_start_guide_battle_body(result: i64, battle_id: &[u8], push_message: &[u8], delta: &[u8]) -> Vec<u8> {
+        body(&[
+            ("result", Part::I64(result)),
+            ("battleId", Part::Json(battle_id)),
+            ("pushMessage", Part::Json(push_message)),
+            ("playerDataDelta", Part::Delta(delta)),
+        ])
+    }
+
+    /// /autoChessPerm/syncInfo 的响应体（成功状态 200）。
+    pub fn auto_chess_sync_info_body(changed: &[u8], diy_changed: &[u8], battle_info: &[u8], push_message: &[u8], delta: &[u8]) -> Vec<u8> {
+        body(&[
+            ("changed", Part::Json(changed)),
+            ("diyChanged", Part::Json(diy_changed)),
+            ("battleInfo", Part::Json(battle_info)),
+            ("pushMessage", Part::Json(push_message)),
             ("playerDataDelta", Part::Delta(delta)),
         ])
     }
@@ -12303,5 +12879,5 @@ pub mod response {
     }
 
     /// 生成的响应体编码函数数量。
-    pub const RESPONSE_COUNT: usize = 342;
+    pub const RESPONSE_COUNT: usize = 353;
 }

@@ -19013,6 +19013,1162 @@
           { "name": "playerDataDelta", "kind": "delta" }
         ]
       }
+    },
+    {
+      "service": "autoChessPerm/syncInfo",
+      "path": "/autoChessPerm/syncInfo",
+      "method": "POST",
+      "request": "ActAutoChessSyncInfoRequest",
+      "response": "ActAutoChessSyncInfoResponse",
+      "envelope": "delta",
+      "priority": 1,
+      "status": 200,
+      "state": "implemented",
+      "source": "client-decompiled",
+      "type_source": "internal",
+      "surface": "generic",
+      "body": {
+        "mode": "strict-object",
+        "fields": [
+          {
+            "name": "act_id",
+            "wire": [
+              "actId"
+            ],
+            "ty": "string",
+            "required": true
+          }
+        ]
+      },
+      "handler": "auto-chess-sync-info",
+      "auth": true,
+      "response_layout": {
+        "fields": [
+          {
+            "name": "changed",
+            "kind": "json"
+          },
+          {
+            "name": "diy_changed",
+            "wire": "diyChanged",
+            "kind": "json"
+          },
+          {
+            "name": "battle_info",
+            "wire": "battleInfo",
+            "kind": "json"
+          },
+          {
+            "name": "push_message",
+            "wire": "pushMessage",
+            "kind": "json"
+          },
+          {
+            "name": "playerDataDelta",
+            "kind": "delta"
+          }
+        ]
+      },
+      "note": "Paths follow PC 2.7.92 metadata literals #1957-1980. DTO fields follow DoctorateTs/reference/com.hypergryph.arknights_2.7.91.cs:546630-546675. POST is captured for eight paths and inferred from service use for the rest. Required request fields are server validation choices. PlayerDeltaResponse:26227-26234 declares playerDataDelta and pushMessage."
+    },
+    {
+      "service": "autoChessPerm/getSceneInfo",
+      "path": "/autoChessPerm/getSceneInfo",
+      "method": "POST",
+      "request": "ActAutoChessGetSceneInfoRequest",
+      "response": "ActAutoChessGetSceneInfoResponse",
+      "envelope": "delta",
+      "priority": 1,
+      "status": 200,
+      "state": "planned",
+      "source": "client-decompiled",
+      "type_source": "internal",
+      "surface": "generic",
+      "body": {
+        "mode": "strict-object",
+        "fields": [
+          {
+            "name": "act_id",
+            "wire": [
+              "actId"
+            ],
+            "ty": "string",
+            "required": true
+          },
+          {
+            "name": "game_id",
+            "wire": [
+              "gameId"
+            ],
+            "ty": "string",
+            "required": true
+          }
+        ]
+      },
+      "auth": true
+    },
+    {
+      "service": "autoChessPerm/quitGame",
+      "path": "/autoChessPerm/quitGame",
+      "method": "POST",
+      "request": "AutoChessQuitGameRequest",
+      "response": "AutoChessQuitGameResponse",
+      "envelope": "delta",
+      "priority": 1,
+      "status": 200,
+      "state": "planned",
+      "source": "client-decompiled",
+      "type_source": "internal",
+      "surface": "generic",
+      "body": {
+        "mode": "strict-object",
+        "fields": [
+          {
+            "name": "activity_id",
+            "wire": [
+              "activityId"
+            ],
+            "ty": "string",
+            "required": true
+          },
+          {
+            "name": "game_id",
+            "wire": [
+              "gameId"
+            ],
+            "ty": "string",
+            "required": true
+          }
+        ]
+      },
+      "auth": true
+    },
+    {
+      "service": "autoChessPerm/setChessPoolDeploy",
+      "path": "/autoChessPerm/setChessPoolDeploy",
+      "method": "POST",
+      "request": "AutoChessSetChessPoolDeployRequest",
+      "response": "AutoChessSetChessPoolDeployResponse",
+      "envelope": "delta",
+      "priority": 1,
+      "status": 200,
+      "state": "implemented",
+      "source": "client-decompiled",
+      "type_source": "internal",
+      "surface": "generic",
+      "body": {
+        "mode": "strict-object",
+        "fields": [
+          {
+            "name": "act_id",
+            "wire": [
+              "actId"
+            ],
+            "ty": "string",
+            "required": true
+          },
+          {
+            "name": "chess_pool",
+            "wire": [
+              "chessPool"
+            ],
+            "ty": "json",
+            "required": true
+          }
+        ]
+      },
+      "handler": "auto-chess-set-chess-pool-deploy",
+      "auth": true,
+      "response_layout": {
+        "fields": [
+          {
+            "name": "push_message",
+            "wire": "pushMessage",
+            "kind": "json"
+          },
+          {
+            "name": "playerDataDelta",
+            "kind": "delta"
+          }
+        ]
+      },
+      "note": "PC 2.7.91 DTO:461025-461054. chessPool is Dictionary<string,Deploy>; Deploy declares skillIndex:int and currentEquip:string. Nested validation belongs to the rule handler."
+    },
+    {
+      "service": "autoChessPerm/setChessPoolDiyChar",
+      "path": "/autoChessPerm/setChessPoolDiyChar",
+      "method": "POST",
+      "request": "AutoChessSetChessPoolDiyCharRequest",
+      "response": "AutoChessSetChessPoolDiyCharResponse",
+      "envelope": "delta",
+      "priority": 1,
+      "status": 200,
+      "state": "implemented",
+      "source": "client-decompiled",
+      "type_source": "internal",
+      "surface": "generic",
+      "body": {
+        "mode": "strict-object",
+        "fields": [
+          {
+            "name": "act_id",
+            "wire": [
+              "actId"
+            ],
+            "ty": "string",
+            "required": true
+          },
+          {
+            "name": "diy_chess_pool",
+            "wire": [
+              "diyChessPool"
+            ],
+            "ty": "json",
+            "required": true
+          }
+        ]
+      },
+      "handler": "auto-chess-set-chess-pool-diy-char",
+      "auth": true,
+      "response_layout": {
+        "fields": [
+          {
+            "name": "push_message",
+            "wire": "pushMessage",
+            "kind": "json"
+          },
+          {
+            "name": "playerDataDelta",
+            "kind": "delta"
+          }
+        ]
+      },
+      "note": "PC 2.7.91 DTO:461055-461083. diyChessPool is Dictionary<string,DiyCharDeploy>; values declare skillIndex:int,currentEquip:string,diyChar:string,origChessId:string."
+    },
+    {
+      "service": "autoChessPerm/removeChessPoolChar",
+      "path": "/autoChessPerm/removeChessPoolChar",
+      "method": "POST",
+      "request": "AutoChessRemoveChessPoolCharRequest",
+      "response": "AutoChessRemoveChessPoolCharResponse",
+      "envelope": "delta",
+      "priority": 1,
+      "status": 200,
+      "state": "implemented",
+      "source": "client-decompiled",
+      "type_source": "internal",
+      "surface": "generic",
+      "body": {
+        "mode": "strict-object",
+        "fields": [
+          {
+            "name": "act_id",
+            "wire": [
+              "actId"
+            ],
+            "ty": "string",
+            "required": true
+          },
+          {
+            "name": "chess_id",
+            "wire": [
+              "chessId"
+            ],
+            "ty": "string",
+            "required": true
+          }
+        ]
+      },
+      "handler": "auto-chess-remove-chess-pool-char",
+      "auth": true,
+      "response_layout": {
+        "fields": [
+          {
+            "name": "push_message",
+            "wire": "pushMessage",
+            "kind": "json"
+          },
+          {
+            "name": "playerDataDelta",
+            "kind": "delta"
+          }
+        ]
+      }
+    },
+    {
+      "service": "autoChessPerm/getFriendCharAssistList",
+      "path": "/autoChessPerm/getFriendCharAssistList",
+      "method": "POST",
+      "request": "AutoChessGetFriendAssistListRequest",
+      "response": "AutoChessGetFriendAssistListResponse",
+      "envelope": "delta",
+      "priority": 1,
+      "status": 200,
+      "state": "planned",
+      "source": "client-decompiled",
+      "type_source": "internal",
+      "surface": "generic",
+      "body": {
+        "mode": "strict-object",
+        "fields": [
+          {
+            "name": "act_id",
+            "wire": [
+              "actId"
+            ],
+            "ty": "string",
+            "required": true
+          },
+          {
+            "name": "char_id",
+            "wire": [
+              "charId"
+            ],
+            "ty": "string",
+            "required": true
+          }
+        ]
+      },
+      "auth": true
+    },
+    {
+      "service": "autoChessPerm/setChessPoolAssist",
+      "path": "/autoChessPerm/setChessPoolAssist",
+      "method": "POST",
+      "request": "AutoChessSetFriendAssistRequest",
+      "response": "AutoChessSetFriendAssistResponse",
+      "envelope": "delta",
+      "priority": 1,
+      "status": 200,
+      "state": "planned",
+      "source": "client-decompiled",
+      "type_source": "internal",
+      "surface": "generic",
+      "body": {
+        "mode": "strict-object",
+        "fields": [
+          {
+            "name": "act_id",
+            "wire": [
+              "actId"
+            ],
+            "ty": "string",
+            "required": true
+          },
+          {
+            "name": "assist_chess_id",
+            "wire": [
+              "assistChessId"
+            ],
+            "ty": "string",
+            "required": true
+          },
+          {
+            "name": "assist_uid",
+            "wire": [
+              "assistUid"
+            ],
+            "ty": "string",
+            "required": true
+          }
+        ]
+      },
+      "auth": true
+    },
+    {
+      "service": "autoChessPerm/startGuideBattle",
+      "path": "/autoChessPerm/startGuideBattle",
+      "method": "POST",
+      "request": "AutoChessTrainingBattleStartRequest",
+      "response": "AutoChessTrainingBattleStartResponse",
+      "envelope": "delta",
+      "priority": 1,
+      "status": 200,
+      "state": "implemented",
+      "source": "client-decompiled",
+      "type_source": "internal",
+      "surface": "generic",
+      "body": {
+        "mode": "strict-object",
+        "fields": [
+          {
+            "name": "activity_id",
+            "wire": [
+              "activityId"
+            ],
+            "ty": "string",
+            "required": true
+          },
+          {
+            "name": "stage_id",
+            "wire": [
+              "stageId"
+            ],
+            "ty": "string",
+            "required": true
+          }
+        ]
+      },
+      "handler": "auto-chess-start-guide-battle",
+      "auth": true,
+      "response_layout": {
+        "fields": [
+          {
+            "name": "result",
+            "kind": "i64"
+          },
+          {
+            "name": "battle_id",
+            "wire": "battleId",
+            "kind": "json"
+          },
+          {
+            "name": "push_message",
+            "wire": "pushMessage",
+            "kind": "json"
+          },
+          {
+            "name": "playerDataDelta",
+            "kind": "delta"
+          }
+        ]
+      },
+      "note": "PC 2.7.91 uses TRAINING_BATTLE_START and AutoChessTrainingBattleStartRequest/Response for the guide endpoint. CommonStartBattleResponse:32388-32396 declares result:int,battleId:string."
+    },
+    {
+      "service": "autoChessPerm/finishGuideBattle",
+      "path": "/autoChessPerm/finishGuideBattle",
+      "method": "POST",
+      "request": "AutoChessTrainingBattleFinishRequest",
+      "response": "AutoChessTrainingBattleFinishResponse",
+      "envelope": "delta",
+      "priority": 1,
+      "status": 200,
+      "state": "implemented",
+      "source": "client-decompiled",
+      "type_source": "internal",
+      "surface": "generic",
+      "body": {
+        "mode": "strict-object",
+        "fields": [
+          {
+            "name": "activity_id",
+            "wire": [
+              "activityId"
+            ],
+            "ty": "string",
+            "required": true
+          },
+          {
+            "name": "data",
+            "wire": [
+              "data"
+            ],
+            "ty": "string",
+            "required": false
+          },
+          {
+            "name": "battle_data",
+            "wire": [
+              "battleData"
+            ],
+            "ty": "json",
+            "required": false
+          }
+        ]
+      },
+      "handler": "auto-chess-finish-guide-battle",
+      "auth": true,
+      "response_layout": {
+        "fields": [
+          {
+            "name": "result",
+            "kind": "i64"
+          },
+          {
+            "name": "ap_fail_return",
+            "wire": "apFailReturn",
+            "kind": "i64"
+          },
+          {
+            "name": "item_return",
+            "wire": "itemReturn",
+            "kind": "json"
+          },
+          {
+            "name": "rewards",
+            "kind": "json"
+          },
+          {
+            "name": "unusual_rewards",
+            "wire": "unusualRewards",
+            "kind": "json"
+          },
+          {
+            "name": "override_rewards",
+            "wire": "overrideRewards",
+            "kind": "json"
+          },
+          {
+            "name": "additional_rewards",
+            "wire": "additionalRewards",
+            "kind": "json"
+          },
+          {
+            "name": "diamond_material_rewards",
+            "wire": "diamondMaterialRewards",
+            "kind": "json"
+          },
+          {
+            "name": "furniture_rewards",
+            "wire": "furnitureRewards",
+            "kind": "json"
+          },
+          {
+            "name": "push_message",
+            "wire": "pushMessage",
+            "kind": "json"
+          },
+          {
+            "name": "playerDataDelta",
+            "kind": "delta"
+          }
+        ]
+      },
+      "note": "AutoChessTrainingBattleFinishRequest inherits CommonFinishBattleRequest:28388-28396 (data:string,battleData:BattleDataInRequest). battleData declares isCheat:string,completeTime:long,stats:Dictionary<string,string>. Response inherits CommonFinishBattleResponse:28452-28468."
+    },
+    {
+      "service": "autoChessPerm/createTeam",
+      "path": "/autoChessPerm/createTeam",
+      "method": "POST",
+      "request": "AutoChessCreateTeamRequest",
+      "response": "AutoChessCreateTeamResponse",
+      "envelope": "delta",
+      "priority": 1,
+      "status": 200,
+      "state": "planned",
+      "source": "client-decompiled",
+      "type_source": "internal",
+      "surface": "generic",
+      "body": {
+        "mode": "strict-object",
+        "fields": [
+          {
+            "name": "activity_id",
+            "wire": [
+              "activityId"
+            ],
+            "ty": "string",
+            "required": true
+          },
+          {
+            "name": "mode_id",
+            "wire": [
+              "modeId"
+            ],
+            "ty": "string",
+            "required": true
+          },
+          {
+            "name": "match_opt",
+            "wire": [
+              "matchOpt"
+            ],
+            "ty": "i64",
+            "required": true
+          },
+          {
+            "name": "match_flag",
+            "wire": [
+              "matchFlag"
+            ],
+            "ty": "bool",
+            "required": true
+          }
+        ]
+      },
+      "auth": true,
+      "note": "result uses AutoChessServiceCommonResultType (0 OK,1 TOO_FAST,2 BAN,3 SERVER_OVERLOAD,4 TEAM_NOT_EXIST,5 TEAM_IS_FULL,6 NO_SCENE_INFO). team is AutoChessTeamInfo {teamId,serverAddress,serverToken}, all strings."
+    },
+    {
+      "service": "autoChessPerm/joinTeam",
+      "path": "/autoChessPerm/joinTeam",
+      "method": "POST",
+      "request": "AutoChessJoinTeamRequest",
+      "response": "AutoChessJoinTeamResponse",
+      "envelope": "delta",
+      "priority": 1,
+      "status": 200,
+      "state": "planned",
+      "source": "client-decompiled",
+      "type_source": "internal",
+      "surface": "generic",
+      "body": {
+        "mode": "strict-object",
+        "fields": [
+          {
+            "name": "activity_id",
+            "wire": [
+              "activityId"
+            ],
+            "ty": "string",
+            "required": true
+          },
+          {
+            "name": "team_id",
+            "wire": [
+              "teamId"
+            ],
+            "ty": "string",
+            "required": true
+          }
+        ]
+      },
+      "auth": true
+    },
+    {
+      "service": "autoChessPerm/startMatch",
+      "path": "/autoChessPerm/startMatch",
+      "method": "POST",
+      "request": "AutoChessStartMatchRequest",
+      "response": "AutoChessStartMatchResponse",
+      "envelope": "delta",
+      "priority": 1,
+      "status": 200,
+      "state": "planned",
+      "source": "client-decompiled",
+      "type_source": "internal",
+      "surface": "generic",
+      "body": {
+        "mode": "strict-object",
+        "fields": [
+          {
+            "name": "activity_id",
+            "wire": [
+              "activityId"
+            ],
+            "ty": "string",
+            "required": true
+          },
+          {
+            "name": "option",
+            "wire": [
+              "option"
+            ],
+            "ty": "json",
+            "required": true
+          }
+        ]
+      },
+      "auth": true,
+      "note": "option is AutoChessStartMatchRequest.Option {mode:string,matchType:int}. result uses AutoChessServiceCommonResultType."
+    },
+    {
+      "service": "autoChessPerm/queryMatch",
+      "path": "/autoChessPerm/queryMatch",
+      "method": "POST",
+      "request": "AutoChessQueryMatchRequest",
+      "response": "AutoChessQueryMatchResponse",
+      "envelope": "delta",
+      "priority": 1,
+      "status": 200,
+      "state": "planned",
+      "source": "client-decompiled",
+      "type_source": "internal",
+      "surface": "generic",
+      "body": {
+        "mode": "strict-object",
+        "fields": [
+          {
+            "name": "activity_id",
+            "wire": [
+              "activityId"
+            ],
+            "ty": "string",
+            "required": true
+          },
+          {
+            "name": "need_leave",
+            "wire": [
+              "needLeave"
+            ],
+            "ty": "i64",
+            "required": true
+          }
+        ]
+      },
+      "auth": true,
+      "note": "result uses QueryMatchResultType (0 OK,1 CANCEL,2 TIME_OUT), distinct from AutoChessServiceCommonResultType. team declares teamId:string,serverAddress:string,serverToken:string."
+    },
+    {
+      "service": "autoChessPerm/report",
+      "path": "/autoChessPerm/report",
+      "method": "POST",
+      "request": "ActivityReportPlayerRequest",
+      "response": "ActivityReportPlayerResponse",
+      "envelope": "delta",
+      "priority": 1,
+      "status": 200,
+      "state": "planned",
+      "source": "client-inferred",
+      "type_source": "internal",
+      "surface": "generic",
+      "body": {
+        "mode": "strict-object",
+        "fields": [
+          {
+            "name": "activity_id",
+            "wire": [
+              "activityId"
+            ],
+            "ty": "string",
+            "required": true
+          },
+          {
+            "name": "uid",
+            "wire": [
+              "uid"
+            ],
+            "ty": "string",
+            "required": true
+          },
+          {
+            "name": "reasons",
+            "wire": [
+              "reasons"
+            ],
+            "ty": "string-list",
+            "required": true
+          }
+        ]
+      },
+      "auth": true,
+      "note": "Shared ActivityReportPlayerRequest/Response DTO:343761-343778. AutoChess declares REPORT_PLAYER; routing this configurable report UI to /autoChessPerm/report is inferred until request-body capture."
+    },
+    {
+      "service": "autoChessPerm/multiBattleStart",
+      "path": "/autoChessPerm/multiBattleStart",
+      "method": "POST",
+      "request": "AutoChessMultiBattleStartRequest",
+      "response": "AutoChessMultiBattleStartResponse",
+      "envelope": "delta",
+      "priority": 1,
+      "status": 200,
+      "state": "planned",
+      "source": "client-decompiled",
+      "type_source": "internal",
+      "surface": "generic",
+      "body": {
+        "mode": "strict-object",
+        "fields": [
+          {
+            "name": "activity_id",
+            "wire": [
+              "activityId"
+            ],
+            "ty": "string",
+            "required": true
+          },
+          {
+            "name": "scene_id",
+            "wire": [
+              "sceneId"
+            ],
+            "ty": "string",
+            "required": true
+          }
+        ]
+      },
+      "auth": true
+    },
+    {
+      "service": "autoChessPerm/multiBattleFinish",
+      "path": "/autoChessPerm/multiBattleFinish",
+      "method": "POST",
+      "request": "AutoChessMultiBattleFinishRequest",
+      "response": "AutoChessMultiBattleFinishResponse",
+      "envelope": "delta",
+      "priority": 1,
+      "status": 200,
+      "state": "planned",
+      "source": "client-decompiled",
+      "type_source": "internal",
+      "surface": "generic",
+      "body": {
+        "mode": "strict-object",
+        "fields": [
+          {
+            "name": "activity_id",
+            "wire": [
+              "activityId"
+            ],
+            "ty": "string",
+            "required": true
+          },
+          {
+            "name": "scene_id",
+            "wire": [
+              "sceneId"
+            ],
+            "ty": "string",
+            "required": true
+          },
+          {
+            "name": "data",
+            "wire": [
+              "data"
+            ],
+            "ty": "string",
+            "required": false
+          },
+          {
+            "name": "battle_data",
+            "wire": [
+              "battleData"
+            ],
+            "ty": "json",
+            "required": false
+          }
+        ]
+      },
+      "auth": true
+    },
+    {
+      "service": "autoChessPerm/settleGame",
+      "path": "/autoChessPerm/settleGame",
+      "method": "POST",
+      "request": "AutoChessSettleGameRequest",
+      "response": "AutoChessSettleGameResponse",
+      "envelope": "delta",
+      "priority": 1,
+      "status": 200,
+      "state": "planned",
+      "source": "client-decompiled",
+      "type_source": "internal",
+      "surface": "generic",
+      "body": {
+        "mode": "strict-object",
+        "fields": [
+          {
+            "name": "activity_id",
+            "wire": [
+              "activityId"
+            ],
+            "ty": "string",
+            "required": true
+          },
+          {
+            "name": "quit_battle",
+            "wire": [
+              "quitBattle"
+            ],
+            "ty": "bool",
+            "required": true
+          }
+        ]
+      },
+      "auth": true
+    },
+    {
+      "service": "autoChessPerm/settleLike",
+      "path": "/autoChessPerm/settleLike",
+      "method": "POST",
+      "request": "AutoChessSettleLikeRequest",
+      "response": "AutoChessSettleLikeResponse",
+      "envelope": "delta",
+      "priority": 1,
+      "status": 200,
+      "state": "planned",
+      "source": "client-decompiled",
+      "type_source": "internal",
+      "surface": "generic",
+      "body": {
+        "mode": "strict-object",
+        "fields": [
+          {
+            "name": "activity_id",
+            "wire": [
+              "activityId"
+            ],
+            "ty": "string",
+            "required": true
+          },
+          {
+            "name": "uid",
+            "wire": [
+              "uid"
+            ],
+            "ty": "string",
+            "required": true
+          }
+        ]
+      },
+      "auth": true
+    },
+    {
+      "service": "autoChessPerm/getGoodList",
+      "path": "/autoChessPerm/getGoodList",
+      "method": "POST",
+      "request": "TemplateGetGoodListRequest",
+      "response": "TemplateGetGoodListResponse",
+      "envelope": "plain",
+      "priority": 1,
+      "status": 200,
+      "state": "implemented",
+      "source": "client-inferred",
+      "type_source": "internal",
+      "surface": "generic",
+      "body": {
+        "mode": "optional-object",
+        "fields": [
+          {
+            "name": "shop_id",
+            "wire": [
+              "shopId"
+            ],
+            "ty": "string",
+            "required": true,
+            "source": "client",
+            "check": {
+              "non_empty": true
+            }
+          }
+        ]
+      },
+      "handler": "auto-chess-get-good-list",
+      "auth": true,
+      "response_layout": {
+        "fields": [
+          {
+            "name": "data",
+            "kind": "json"
+          },
+          {
+            "name": "next_sync_time",
+            "wire": "nextSyncTime",
+            "kind": "i64"
+          }
+        ]
+      },
+      "note": "Shared TemplateGetGoodList DTO:287424-287440. AutoChessPermShopProvider:468938 implements ITemplateShopCurShopProvider; TemplateShopPage.Params injects serviceCodes. Association to this route is inferred. The declared response has no PlayerDeltaResponse base; captured bodies are unavailable."
+    },
+    {
+      "service": "autoChessPerm/buyGood",
+      "path": "/autoChessPerm/buyGood",
+      "method": "POST",
+      "request": "TemplateBuyGoodRequest",
+      "response": "TemplateBuyGoodResponse",
+      "envelope": "delta",
+      "priority": 1,
+      "status": 200,
+      "state": "implemented",
+      "source": "client-inferred",
+      "type_source": "internal",
+      "surface": "generic",
+      "body": {
+        "mode": "optional-object",
+        "fields": [
+          {
+            "name": "shop_id",
+            "wire": [
+              "shopId"
+            ],
+            "ty": "string",
+            "required": true,
+            "source": "client",
+            "check": {
+              "non_empty": true
+            }
+          },
+          {
+            "name": "good_id",
+            "wire": [
+              "goodId"
+            ],
+            "ty": "string",
+            "required": true,
+            "source": "client",
+            "check": {
+              "non_empty": true
+            }
+          },
+          {
+            "name": "count",
+            "wire": [
+              "count"
+            ],
+            "ty": "i64",
+            "required": true,
+            "source": "client",
+            "check": {
+              "min": 1,
+              "max": 2147483647
+            }
+          }
+        ]
+      },
+      "handler": "auto-chess-buy-good",
+      "auth": true,
+      "response_layout": {
+        "fields": [
+          {
+            "name": "item_list",
+            "wire": "itemList",
+            "kind": "json"
+          },
+          {
+            "name": "push_message",
+            "wire": "pushMessage",
+            "kind": "json"
+          },
+          {
+            "name": "playerDataDelta",
+            "kind": "delta"
+          }
+        ]
+      },
+      "note": "Shared TemplateBuyGood DTO:287441-287468. Route association uses the configurable TemplateShop service UI and is inferred; response declares itemList:List<RewardItemModel>, with no result field."
+    },
+    {
+      "service": "autoChessPerm/recvAccumulativePrize",
+      "path": "/autoChessPerm/recvAccumulativePrize",
+      "method": "POST",
+      "request": "TemplateRecvAccumulativePrizeRequest",
+      "response": "TemplateBuyGoodResponse",
+      "envelope": "delta",
+      "priority": 1,
+      "status": 200,
+      "state": "implemented",
+      "source": "client-inferred",
+      "type_source": "internal",
+      "surface": "generic",
+      "body": {
+        "mode": "strict-object",
+        "fields": [
+          {
+            "name": "shop_id",
+            "wire": [
+              "shopId"
+            ],
+            "ty": "string",
+            "required": true
+          }
+        ]
+      },
+      "handler": "auto-chess-recv-accumulative-prize",
+      "auth": true,
+      "response_layout": {
+        "fields": [
+          {
+            "name": "item_list",
+            "wire": "itemList",
+            "kind": "json"
+          },
+          {
+            "name": "push_message",
+            "wire": "pushMessage",
+            "kind": "json"
+          },
+          {
+            "name": "playerDataDelta",
+            "kind": "delta"
+          }
+        ]
+      },
+      "note": "Request DTO:287451-287458 declares only shopId:string. No dedicated prize response DTO exists in this reference. Reuse of TemplateBuyGoodResponse and route association are inferred from the TemplateShop prize flow and require call-site or body evidence before enabling."
+    },
+    {
+      "service": "autoChessPerm/chooseSkin",
+      "path": "/autoChessPerm/chooseSkin",
+      "method": "POST",
+      "request": "AutoChessChooseSkinRequest",
+      "response": "AutoChessChooseSkinResponse",
+      "envelope": "delta",
+      "priority": 1,
+      "status": 200,
+      "state": "implemented",
+      "source": "client-decompiled",
+      "type_source": "internal",
+      "surface": "generic",
+      "body": {
+        "mode": "strict-object",
+        "fields": [
+          {
+            "name": "skin_id",
+            "wire": [
+              "skinId"
+            ],
+            "ty": "string",
+            "required": true
+          }
+        ]
+      },
+      "handler": "auto-chess-choose-skin",
+      "auth": true,
+      "response_layout": {
+        "fields": [
+          {
+            "name": "push_message",
+            "wire": "pushMessage",
+            "kind": "json"
+          },
+          {
+            "name": "playerDataDelta",
+            "kind": "delta"
+          }
+        ]
+      }
+    },
+    {
+      "service": "autoChessPerm/chooseSkinVoice",
+      "path": "/autoChessPerm/chooseSkinVoice",
+      "method": "POST",
+      "request": "AutoChessChooseSkinVoiceRequest",
+      "response": "AutoChessChooseSkinVoiceResponse",
+      "envelope": "delta",
+      "priority": 1,
+      "status": 200,
+      "state": "implemented",
+      "source": "client-decompiled",
+      "type_source": "internal",
+      "surface": "generic",
+      "body": {
+        "mode": "strict-object",
+        "fields": [
+          {
+            "name": "skin_id",
+            "wire": [
+              "skinId"
+            ],
+            "ty": "string",
+            "required": true
+          },
+          {
+            "name": "voice_lan",
+            "wire": [
+              "voiceLan"
+            ],
+            "ty": "i64",
+            "required": true
+          }
+        ]
+      },
+      "handler": "auto-chess-choose-skin-voice",
+      "auth": true,
+      "response_layout": {
+        "fields": [
+          {
+            "name": "push_message",
+            "wire": "pushMessage",
+            "kind": "json"
+          },
+          {
+            "name": "playerDataDelta",
+            "kind": "delta"
+          }
+        ]
+      },
+      "note": "voiceLan is the integer enum VoiceLangType, spelled voiceLan in AutoChessChooseSkinVoiceRequest:461517-461525."
     }
   ]
 }

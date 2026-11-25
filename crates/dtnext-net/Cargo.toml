@@ -11,7 +11,7 @@ http = { workspace = true }
 hyper = { workspace = true }
 hyper-util = { workspace = true }
 http-body-util = { workspace = true }
-tokio = { workspace = true }
+tokio = { workspace = true, features = ["io-util"] }
 tracing = { workspace = true }
 dtnext-core = { path = "../dtnext-core" }
 dtnext-contract = { path = "../dtnext-contract" }

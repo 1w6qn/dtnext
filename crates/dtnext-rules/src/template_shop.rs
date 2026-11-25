@@ -161,7 +161,7 @@ fn progress_tiers(value: Option<&Value>) -> Map<String, Value> {
     }
 }
 
-/// 单家商店归一：shopGroup/shopGood/progressGoods 数组形态转字典。
+/// 单家商店归一，保留商品与累计消费奖励目录。
 fn normalize_shop(shop_id: &str, raw: &Value) -> Value {
     let mut shop = Map::new();
     let normalized_id = raw.get("shopId").and_then(Value::as_str).unwrap_or(shop_id);
@@ -228,6 +228,10 @@ fn normalize_shop(shop_id: &str, raw: &Value) -> Value {
         groups.insert(group_key, Value::Object(normalized));
     }
     shop.insert("shopGroup".to_string(), Value::Object(groups));
+    shop.insert(
+        "accumulativePrizeGoods".to_string(),
+        Value::Object(keyed(raw.get("accumulativePrizeGoods"), "prizeId")),
+    );
     Value::Object(shop)
 }
 
@@ -897,7 +901,7 @@ fn item_bundle(item: &Value) -> Result<RewardBundle, RuleError> {
     Ok(RewardBundle::new(id, count, ty))
 }
 
-fn grant_template_rewards(
+pub(crate) fn grant_template_rewards(
     state: &mut PlayerState,
     package: Option<&Package>,
     now: i64,
