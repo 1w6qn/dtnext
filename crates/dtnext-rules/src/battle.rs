@@ -410,7 +410,7 @@ fn roll_stage_drops(
     (normal, unusual, additional, furniture)
 }
 
-fn default_stage_state(stage_id: &str) -> Value {
+pub(crate) fn default_stage_state(stage_id: &str) -> Value {
     json!({
         "stageId": stage_id,
         "practiceTimes": 0,
@@ -561,6 +561,14 @@ fn standard_squad_valid(state: &mut PlayerState, squad: &Value, predefined: bool
 
 /// 从内容包解析一关的配置（关卡不在 StageTable → None）。
 pub fn resolve_stage(package: &Package, stage_id: &str) -> Option<StandardBattleStage> {
+    resolve_stage_at(package, stage_id, None)
+}
+
+fn resolve_stage_at(
+    package: &Package,
+    stage_id: &str,
+    now: Option<i64>,
+) -> Option<StandardBattleStage> {
     let Some(record) = package.record(STAGE_TABLE, STAGES_CONTAINER, stage_id) else {
         // 悖论模拟（干员密录 mem_ 关卡）：不进 StageTable，按 handbook 元数据构造
         // 零理智/零经验/零金币、无前置、无掉落的可结算关卡片段。
@@ -593,7 +601,14 @@ pub fn resolve_stage(package: &Package, stage_id: &str) -> Option<StandardBattle
     let danger_level = record.str("DangerLevel").unwrap_or("").to_string();
     let mut first_rewards = Vec::new();
     let mut drop_entries = Vec::new();
-    if let Some(drop_info) = record.table("StageDropInfo") {
+    let reward_record = if crate::act12side::is_stage(&stage_id)
+        && now.is_some_and(|now| crate::act12side::archived(package, now))
+    {
+        package.record("retro_table", "StageList", &stage_id).unwrap_or(record)
+    } else {
+        record
+    };
+    if let Some(drop_info) = reward_record.table("StageDropInfo") {
         if let Some(list) = drop_info.list("DisplayDetailRewards") {
             for index in 0..list.len() {
                 let Some(entry) = list.table(index) else {
@@ -765,6 +780,9 @@ fn squad_char_stats(state: &mut PlayerState, squad: &Value) -> Vec<(String, i64,
 /// 957 关无窗口（主线老关 / 剿灭 camp_* / 资源关 / 悖论模拟 mem_ 等常驻内容）。
 /// 48 条 EndTs<=0 视为「开放后常驻」。
 pub fn stage_not_open_yet(package: &Package, stage_id: &str, now: i64) -> bool {
+    if crate::act12side::is_stage(stage_id) && crate::act12side::active_id(package, now).is_some() {
+        return false;
+    }
     if let Some(open) = crate::act29side::original_zone_open(package, stage_id, now) {
         return !open;
     }
@@ -997,6 +1015,7 @@ pub(crate) fn advance_main_stage_progress(
 pub(crate) fn scan_unlock_chain(
     state: &mut PlayerState,
     package: &Package,
+    now: i64,
     anchor_stage: &str,
     anchor_state: i64,
 ) -> Result<Vec<String>, RuleError> {
@@ -1008,6 +1027,9 @@ pub(crate) fn scan_unlock_chain(
     let mut writes: Vec<(String, Value)> = Vec::new();
     for &position in dependents {
         let stage_id = &index.ids[position];
+        if crate::act12side::manual_fog_stage(package, now, stage_id) {
+            continue;
+        }
         if state.get(&[DUNGEON, "stages", stage_id.as_str()]).is_some() {
             continue;
         }
@@ -1537,6 +1559,7 @@ fn battle_start_checked(
     // 开放窗口：尚未开放的关卡（未上线的活动关 / 新章节 / 突袭关）拒绝开战。
     // 与 UnlockCondition 拒绝同口径：result=1 空壳、不扣理智、不写凭证。
     if stage_not_open_yet(package, &stage.stage_id, now)
+        || !crate::act12side::stage_available(state, package, now, &stage)
         || !crate::open_server::v3::resource_zone_available(state, package, &stage.zone_id, now)
     {
         return Ok(rejected);
@@ -1616,6 +1639,13 @@ fn battle_start_checked(
             is_replay: options.is_replay,
         },
     )?;
+    if crate::act12side::is_stage(&stage.stage_id) {
+        crate::act12side::on_battle_start(state, package, now, &stage.stage_id, use_practice_ticket)?;
+        let charms = crate::act12side::battle_charms(
+            state, package, now, &stage.stage_id, options.is_replay,
+        );
+        ext_set(state, &["battle", PENDING_BATTLE, "act12Charms"], json!(charms))?;
+    }
     // 任务事件：消耗理智（CostAp 分支 0，按实扣理智累加）。WAL 重放走 battle_start_replay。
     crate::mission::on_cost_ap(state, package, ap_charged)?;
     Ok(StandardBattleStartOutcome {
@@ -1818,7 +1848,7 @@ fn battle_finish_checked(
     let Some(package) = package else {
         return Ok(empty);
     };
-    let Some(stage) = resolve_stage(package, &stage_id) else {
+    let Some(stage) = resolve_stage_at(package, &stage_id, Some(now)) else {
         return Ok(empty);
     };
     if stage.is_campaign() != campaign_entry || !(1..=COMPLETE_STATE).contains(&complete_state) {
@@ -1910,6 +1940,21 @@ fn battle_finish_checked(
         }
         return Ok(outcome);
     }
+    let activity_battle = crate::act12side::is_stage(&stage.stage_id)
+        .then(|| crate::act12side::active_id(package, now))
+        .flatten();
+    let charms: Vec<_> = pending.get("act12Charms")
+        .and_then(Value::as_array)
+        .into_iter().flatten()
+        .filter_map(Value::as_str).map(str::to_owned).collect();
+    let activity_battle = activity_battle.map(|activity_id| crate::act12side::MissionBattle {
+        activity_id,
+        stage_id: &stage.stage_id,
+        complete_state,
+        kills,
+        charms: &charms,
+        stats: report.get("battleData").and_then(|data| data.get("stats")),
+    });
     // —— 失败：state 0 → 1、记录遭遇敌人、按 noCostCnt/ApFailReturn 返还理智 ——
     if complete_state == FAIL_STATE && !campaign_entry {
         let mut refund = stage.ap_fail_return;
@@ -1957,6 +2002,10 @@ fn battle_finish_checked(
         }
         if refund > 0 {
             grant_ap(state, now, refund)?;
+        }
+        if let Some(battle) = &activity_battle {
+            crate::act12side::on_battle(state, package, now, battle)?;
+            crate::medal_progress::settle_dossoles_medals(state, package, now)?;
         }
         return Ok(outcome);
     }
@@ -2020,6 +2069,9 @@ fn battle_finish_checked(
         outcome.tuning_unlock =
             crate::act29side::on_battle_clear(state, package, now, &stage.stage_id, state_before)?;
     }
+    if let Some(battle) = &activity_battle {
+        crate::act12side::on_battle(state, package, now, battle)?;
+    }
     if outcome.complete_times_delta > 0 && !campaign_entry {
         outcome.tarot =
             crate::act54side::battle_clear(state, package, now, &stage, &battle_id, state_before >= 2)?;
@@ -2040,7 +2092,7 @@ fn battle_finish_checked(
     // 解锁链：本次通关可能打开依赖本关的后续关卡（参考实现 scanUnlockChain，battle 模式）。
     if victory_state == 2 || victory_state == COMPLETE_STATE {
         advance_main_stage_progress(state, package, now, &stage.stage_id)?;
-        outcome.unlock_stages = scan_unlock_chain(state, package, &stage.stage_id, victory_state)?;
+        outcome.unlock_stages = scan_unlock_chain(state, package, now, &stage.stage_id, victory_state)?;
     }
     outcome.changed = true;
     if outcome.gold_gain > 0 {
@@ -2072,6 +2124,10 @@ fn battle_finish_checked(
             package, now, &stage, victory_state, &battle_id,
             &mut first_reward_bundles, &mut drop_bundles, &mut additional_bundles,
         );
+        crate::act12side::adjust_drops(
+            package, now, &stage, victory_state, &battle_id,
+            &mut first_reward_bundles, &mut drop_bundles,
+        );
     }
     if outcome.first_clear && !first_reward_bundles.is_empty() {
         outcome.first_rewards = grant_rewards(state, Some(package), now, &first_reward_bundles)?;
@@ -2090,6 +2146,9 @@ fn battle_finish_checked(
     if !furniture_bundles.is_empty() {
         outcome.furniture_rewards = grant_rewards(state, Some(package), now, &furniture_bundles)?;
     }
+    if activity_battle.is_some() {
+        crate::medal_progress::settle_dossoles_medals(state, package, now)?;
+    }
     // 出战干员信赖：3 星按 CompleteFavor，普通通关按 PassFavor（缺省 ApCost）。
     outcome.favor_gain = match victory_state {
         COMPLETE_STATE => stage.complete_favor.max(0),
@@ -2100,7 +2159,15 @@ fn battle_finish_checked(
     let favor_targets = squad_inst_ids(&squad);
     if outcome.favor_gain > 0 {
         for inst in &favor_targets {
-            state.add_favor_point(&inst.to_string(), outcome.favor_gain as f64);
+            let inst = inst.to_string();
+            let mut favor = outcome.favor_gain as f64;
+            if activity_battle.is_some()
+                && state.get_str(&["troop", "chars", &inst, "charId"])
+                    .is_some_and(|id| crate::act12side::FAVOR.contains(&id.as_str()))
+            {
+                favor *= 1.5;
+            }
+            state.add_favor_point(&inst, favor);
         }
     }
     // 剿灭关：击杀数计入每周合成玉进度并按上限发放 4003。
@@ -2273,7 +2340,7 @@ pub fn battle_finish_replay(
         }
         if replay.complete_state == 2 || replay.complete_state == COMPLETE_STATE {
             advance_main_stage_progress(state, package, now, replay.stage_id)?;
-            scan_unlock_chain(state, package, replay.stage_id, replay.complete_state)?;
+            scan_unlock_chain(state, package, now, replay.stage_id, replay.complete_state)?;
         }
         if !replay.campaign {
             let pending = ext_get(state, &["battle", PENDING_BATTLE]).unwrap_or(Value::Null);
@@ -2424,6 +2491,11 @@ pub fn save_battle_replay(
         return Ok(None);
     };
     write_replay(state, &stage_id, replay)?;
+    if let Some(pending) = ext_get(state, &["battle", PENDING_BATTLE])
+        .filter(|pending| pending.get("battleId").and_then(Value::as_str) == Some(battle_id))
+    {
+        crate::act12side::record_replay_charms(state, &stage_id, &pending)?;
+    }
     Ok(Some(stage_id))
 }
 

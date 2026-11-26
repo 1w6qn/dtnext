@@ -104,6 +104,47 @@
       "evidence": "2.7.71 Torappu.Activity.Act1Arcade.ArcadeBattleFinishConfig.serviceCode 与同族 DTO。"
     },
     {
+      "path": "/activity/tryGetCharmFirstReward",
+      "request": "GetCharmFirstRewardRequest",
+      "response": "GetCharmFirstRewardResponse",
+      "request_fields": [
+        { "name": "activityId", "ty": "string" }
+      ],
+      "response_fields": [
+        { "name": "playerDataDelta", "ty": "PlayerDataDelta" },
+        { "name": "settles", "ty": "ListDict<string, int>" },
+        { "name": "coinGot", "ty": "List<RewardItemModel>" }
+      ],
+      "evidence": "PC 2.7.71 Torappu.Activity.Act12side.Act12sideService.GET_CHARM_FIRST_REWARD 与 GetCharmFirstRewardRequest/Response，PC 2.7.91 DTO 字段一致。"
+    },
+    {
+      "path": "/activity/recycleCharms",
+      "request": "RecycleCharmsRequest",
+      "response": "RecycleCharmsResponse",
+      "request_fields": [
+        { "name": "activityId", "ty": "string" }
+      ],
+      "response_fields": [
+        { "name": "playerDataDelta", "ty": "PlayerDataDelta" },
+        { "name": "settles", "ty": "ListDict<string, int>" },
+        { "name": "coinGot", "ty": "List<RewardItemModel>" },
+        { "name": "items", "ty": "List<RewardItemModel>" }
+      ],
+      "evidence": "PC 2.7.71 Torappu.Activity.Act12side.Act12sideService.RECYCLE_CHARMS 与 RecycleCharmsRequest/Response，PC 2.7.91 DTO 字段一致。"
+    },
+    {
+      "path": "/charm/setSquad",
+      "request": "CharmSetSquadRequest",
+      "response": "CharmSetSquadResponse",
+      "request_fields": [
+        { "name": "squad", "ty": "string[]" }
+      ],
+      "response_fields": [
+        { "name": "playerDataDelta", "ty": "PlayerDataDelta" }
+      ],
+      "evidence": "PC 2.7.71 Torappu.Activity.Act12side.UI.CharmService.SET_SQUAD 与 CharmSetSquadRequest/Response，PC 2.7.91 DTO 字段一致。"
+    },
+    {
       "path": "/activity/rewardMilestone",
       "request": "ActivityRewardMilestoneRequest",
       "response": "ActivityRewardMilestoneResponse",

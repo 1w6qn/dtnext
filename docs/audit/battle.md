@@ -34,7 +34,7 @@
 | /quest/battleStart | stage_table.Stages/StageStartConds/ApProtectZoneInfo | NET:4248；RULES/battle.rs | OK | 解锁条件按枚举口径校验（第九十二切片）；开局条件 `stageStartConds`（requireChars/evolvePhase + `IsNotPass`）、`apProtectZoneInfo` 时段、`notifyPowerScoreNotEnoughIfFailed` 已实现（第一百零七切片）；未知关卡直接 result=1（参考容错回 0，有意更严） |
 | /quest/battleFinish | 契约 14 字段；battle.ts:820-1055 | NET:4266；RULES/battle.rs | OK | 第一百五十三切片：四类掉落按 DisplayDetailRewards 结算（dt2/3/4 + FURN）并写 WAL 重放；alert/pryResult 恒空（无抓包证据，结构完整）；unlockStages 锚点式已实现（第九十二切片）；其余核心正确 |
 | /quest/getAssistList | 契约 assistList | NET:2511-2630 | WEAK | powerScore 硬编码 200；自己作为候选 isFriend=true；上限 6 条 |
-| /quest/unlockStageFog | 契约仅 delta；CS 响应无字段 | NET:2632-2640 | OK | 协议边界：迷雾由客户端本地维护，`UnlockStageFogResponse` 仅 delta、`PlayerDungeon` 无迷雾字段，空增量即正确（参考实现同为 no-op） |
+| /quest/unlockStageFog | 契约仅 delta；`StageFogInfo` | [多索雷斯假日](../design.md#限时活动) | OK | 多索雷斯 DH-S 校验相片道具和前置关卡，解锁写入 `dungeon.stages`。其他关卡沿用空 delta。 |
 | /quest/unlockHideStage | stage_table 存在性 | RULES/quest.rs | OK | 写 dungeon.hideStages[id].unlock=1 |
 | /quest/finishStoryStage | 契约 rewards/unlockStages | RULES/quest.rs | WEAK | 仍不校验剧情关身份；unlockStages 已实现（第九十二切片） |
 | /quest/getCowLevelReward | StageTable.S_extraInfo[0] | RULES/quest.rs | WEAK | 固定取第 0 组，多期数据可能错组；幂等 OK |
@@ -173,9 +173,9 @@
 ### MISSING-1 危机合约 V2 商店
 内容包无商品定义；参考实现同缺。修法：短期保持空店（客户端不崩），长期从 PRTS/官服存档提取 shop good 表入 data/，buyGood 扣 CRISIS_SHOP_COIN 后发货。
 
-### MISSING-2 /quest/unlockStageFog（第一百零七切片改判：协议边界，非缺失）
-证据：CS `Torappu.UnlockStageFogResponse` 只继承 `PlayerDeltaResponse`、成员仅构造器（`D:/develop/DoctorateTs/docs/cs-annotations/types/Torappu-协议与数据-字段类型契约.md:15775-15778`）；`PlayerDungeon` / `PlayerStage` 无任何迷雾/`unlockStageFog` 持久字段（CS 全树 grep 仅见 `StageFogInfo` 表数据与 UI 组件，`IStageFogCollection.SavePatch` 说明迷雾存客户端本地）。参考实现 DoctorateTs（`quest/routes.ts:231-236`）与 opendoctoratepy（`server/quest.py:421-422`）同为 `{}, 202` no-op。
-结论：服务端没有可写的官方字段，伪造 `dungeon.*Fog*` 只会污染存档；保持「回空 delta、不写 WAL」即正确行为，判定由 MISSING 改为 OK。
+### /quest/unlockStageFog
+
+多索雷斯假日的四个 DH-S 迷雾由 `StageFogInfo` 配置。客户端 2.7.71 的 `Act12sideStageFog` 按关卡 ID 发起解锁，`StageDataUtil.CheckIfPlayerStageAvail` 读取 `dungeon.stages`。解锁成功即通过标准关卡状态返回 delta。[多索雷斯假日实现](../design.md#限时活动)
 
 ### DEV-6 重构符文空战报通关
 证据：RULES/recal_rune.rs:13 注释与 apply_finish（460-496）在 data 空/解密失败时直接 completeState=3。修法：与 quest 一致——解密失败回 400/空增量，仅 completeState>=3 才通关；hp 从战报读。

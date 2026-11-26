@@ -1620,6 +1620,14 @@ pub(super) fn run_shard(
                 let out = worker.quest_save_battle_replay(&uid, now, &battle_id, &battle_replay);
                 let _ = reply.send(out);
             }
+            ShardRequest::Act12Side {
+                uid,
+                now,
+                command,
+                reply,
+            } => {
+                let _ = reply.send(worker.act12side_command(&uid, now, command));
+            }
             ShardRequest::Arcade {
                 uid,
                 now,

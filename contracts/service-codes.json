@@ -281,6 +281,30 @@
    "refs": 0
   },
   {
+   "code": "GET_CHARM_FIRST_REWARD",
+   "path": "/activity/tryGetCharmFirstReward",
+   "raw_path": "/activity/tryGetCharmFirstReward",
+   "match": "exact",
+   "refs": 1,
+   "note": "PC 2.7.71 Torappu.Activity.Act12side.Act12sideService.GET_CHARM_FIRST_REWARD。"
+  },
+  {
+   "code": "RECYCLE_CHARMS",
+   "path": "/activity/recycleCharms",
+   "raw_path": "/activity/recycleCharms",
+   "match": "exact",
+   "refs": 1,
+   "note": "PC 2.7.71 Torappu.Activity.Act12side.Act12sideService.RECYCLE_CHARMS。"
+  },
+  {
+   "code": "SET_SQUAD",
+   "path": "/charm/setSquad",
+   "raw_path": "/charm/setSquad",
+   "match": "exact",
+   "refs": 1,
+   "note": "PC 2.7.71 Torappu.Activity.Act12side.UI.CharmService.SET_SQUAD。"
+  },
+  {
    "code": "REWARD_MILESTONE",
    "path": "/activity/rewardMilestone",
    "raw_path": "/activity/rewardMilestone",

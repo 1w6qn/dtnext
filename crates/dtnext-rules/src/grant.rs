@@ -257,6 +257,8 @@ pub fn grant_reward(
         return Ok(true);
     }
     match ty {
+        "CHARM" => crate::act12side::grant_charm(state, package, now, reward),
+        "ACTIVITY_ITEM" if crate::act12side::grant_activity_item(state, reward)? => Ok(true),
         "ACTIVITY_ITEM" if crate::act29side::grant_activity_item(state, reward)? => Ok(true),
         "AP_GAMEPLAY" => {
             grant_ap(state, now, reward.count)?;

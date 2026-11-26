@@ -7,7 +7,7 @@
 > 数据源：内容包 `data/pkg/7b477ef3…`（`medal_table.MedalList`、`activity_table.BasicInfo`）；真实官服存档 `D:/develop/DoctorateTs/data/user/databases/1.json`；参考实现 `D:/develop/DoctorateTs/app/game/modules/medal/handlers/`；本仓 `crates/dtnext-rules/src/medal_progress.rs`；战报样本 `D:/develop/DoctorateTs/data/battledata.json`。
 >
 > **实施状态（第一百三十五切片，2026-11-11）**：P2 的 3 个只读存档模板已落地（`ActivityFinishCharCardTask` 2 枚、`GainCarAccessories` 2 枚、`ActVecBreakV2PassStageBeforeTime` 2 枚，见 `docs/audit/mission.md` 细节 17）；口径为「官服 val 是事件时点冻结值，回算只保证达成正确」。P2 剩余 `ActivityHoldTaichi`、`ActVecBreakV2PassStageWithBuff` 调研中。
-> **修正（第一百五十一 切片，2026-11-12）**：`CharmUnlock` 与 `GainCarAccessories` 的「按拥有量回算」结论被官服真实存档推翻——官服档持满 48 个标志物 / 34 件自走车装备，官服勋章 val 仍是 `[[1,48]]` / `[[0,20]]` / `[[0,30]]`（`fts=-1`）⇒ 官方口径是**活动窗口内的获得事件计数**，不是拥有量；两条活动窗口（act12side 2021-08、act20side 2022-08）早已关闭，本仓也没有对应事件端点，故两个模板已退出回算（保留存档原值）。详见 [official-save-medal-recalc.md](official-save-medal-recalc.md)。
+> **获得事件（官服存档，2026-11-12）**：官服档持满 48 个标志物、34 件自走车装备，勋章进度为 `[[1,48]]`、`[[0,20]]`、`[[0,30]]`，均未达成。多索雷斯假日现按活动窗口内实际新增的标志物结算 `CharmUnlock`。自走车 `GainCarAccessories` 保留存档进度。[存档证据](official-save-medal-recalc.md) · [多索雷斯假日实现](../design.md#限时活动)
 >> **实施状态（第一百三十二切片，2026-11-11）**：§1.2 P0 的 4 个活动模板（`ActivityUnlockSiracusaArea` / `ActivityLikeOperaComment` / `ActivityTechTreeActive` / `ActivityTreasureGain`）+ 相邻 `CharmUnlock` 已落地（5 模板 5 枚，真实档零差异，`tmp/slice-medal-area/probe.mjs` 55 断言）；`ActivityFinishCharCardTask` / `GainCarAccessories` 待 val 口径裁决，需事件族与无数据源族仍按 §8 优先级待做。
 >
 > 证据标记：**[读码]** 本仓/参考实现源码或内容包字段直读；**[统计]** 脚本对 excel + 真实存档的统计；**[实测]** 战报/存档样本直接观测；**[推断]** 未验证假设。
@@ -143,8 +143,8 @@
 | `ActivityAct38d1UnlockNodeSome` | 1/0 | act38d1(DEFAULT) | 在尖灭测试作战中，激活全部三个测试地块 | 尖灭测试无路由；参考实现为日期占位 |
 | `ActivityAct38d1UseAssist` | 1/0 | act38d1(DEFAULT) | 在尖灭测试作战中，使用助战并通关任意测试不小于5次 | 尖灭测试无路由；参考实现为日期占位 |
 | `ActivityCostAgenda` | 1/0 | act13sre(TYPE_ACT13SIDE) | 长夜临光活动期间，在[博士的办公桌]中累计消耗20次议程提案完成每日事务 | 长夜临光无路由；activity.TYPE_ACT13SIDE 为空 |
-| `ActivityMilestoneReward` | 1/1 | act12sre(TYPE_ACT12SIDE) | 多索雷斯假日活动期间，收集[荣誉陈列区]中全部的照片 | 多索雷斯假日无路由；activity.TYPE_ACT12SIDE 为空 |
-| `ActivityCharmRecycleReward` | 1/1 | act12sre(TYPE_ACT12SIDE) | 多索雷斯假日活动期间，在回收柜台中获得5次埃内斯托的礼物 | 多索雷斯假日无路由；activity.TYPE_ACT12SIDE 为空 |
+| `ActivityMilestoneReward` | 1/1 | act12side / act12sre | 收集荣誉陈列区全部照片 | 按对应版本的照片里程碑领取记录结算 |
+| `ActivityCharmRecycleReward` | 1/1 | act12side / act12sre | 在回收柜台获得埃内斯托的礼物 | 按实发礼物计数，首开 10 次、复刻 5 次 |
 | `ActivityCasimirReadNews` | 1/1 | act7sre(TYPE_ACT9D0) | 阅读玛莉娅·临光活动中的15条新闻 | 活动关卡可打但专属玩法路由未实现；activity 分区为空 |
 | `ActivitySandboxAchieveEnding` | 1/1 | act1sandbox(DEFAULT) | 生息演算：沙中之火活动期间，累计达成1次胜利结局 | 生息演算数据在 sandboxPerm（仅空模板）；rlv2/sbv 路由未实现 |
 | `ActivityArkhubAlterCollect` | 1/0 | act1arkhub(ARK_HUB) | 收录10种不同的奇象生物数据，并且至少收录1只亚种版本奇象生物数据 | 奇象巡展路由未实现 |

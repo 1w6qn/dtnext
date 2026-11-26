@@ -507,7 +507,9 @@ pub fn finish_story_stage(
             ..Default::default()
         });
     };
-    if !crate::battle::stage_conditions_satisfied(state, &stage.unlock_conditions) {
+    if !crate::battle::stage_conditions_satisfied(state, &stage.unlock_conditions)
+        || !crate::act12side::stage_available(state, package, now, &stage)
+    {
         return Ok(FinishStoryOutcome {
             result: 1,
             ..Default::default()
@@ -540,7 +542,7 @@ pub fn finish_story_stage(
     // 主线指针独立于关卡补建：已入档下关与无反向依赖的跨区起点同样可推进。
     crate::battle::advance_main_stage_progress(&mut draft, package, now, stage_id)?;
     // 解锁链：剧情关结算即 COMPLETE，锚点档位按 3 计算（参考实现 finishStoryStage 恒传 3）。
-    let unlock_stages = crate::battle::scan_unlock_chain(&mut draft, package, stage_id, 3)?;
+    let unlock_stages = crate::battle::scan_unlock_chain(&mut draft, package, now, stage_id, 3)?;
     let rewards = grant_rewards(
         &mut draft,
         Some(package),
