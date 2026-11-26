@@ -52,6 +52,7 @@ mod act21side;
 mod act25side;
 mod act29side;
 mod act36side;
+mod act42side;
 
 pub(crate) use act11d0::{record_wolumonde_battle, WolumondeBattle};
 pub(crate) use act24side::{record_act24side_battle, refresh_act24side_missions};
@@ -72,6 +73,7 @@ pub(crate) use act29side::{
     refresh_tuning_missions, saved_tuning_completions,
 };
 pub(crate) use act36side::{record_act36side_clear, refresh_act36side_missions};
+pub(crate) use act42side::{record_gunsmith_battle, refresh_gunsmith_missions};
 
 pub enum ActivityClaim<'a> {
     Single(&'a str),
@@ -104,6 +106,9 @@ pub fn confirm_activity_missions(
         }
         id if act29side::is_edition(id) => act29side::confirm_missions(state, pkg, now, id, claim),
         crate::act36side::ID => act36side::confirm_missions(state, pkg, now, claim),
+        crate::act42side::content::ORIGINAL | crate::act42side::content::RERUN => {
+            act42side::confirm_gunsmith_missions(state, pkg, now, activity_id, claim)
+        }
         _ => Ok(MissionOutcome::default()),
     }
 }
@@ -3815,6 +3820,18 @@ fn confirm_loaded_activity_mission(
     }
     let siracusano = matches!(meta.mission_group.as_str(), crate::act21side::ORIGINAL | crate::act21side::RERUN);
     let lone_trail = act25side::is_edition(&meta.mission_group);
+    let gunsmith = matches!(
+        meta.mission_group.as_str(),
+        crate::act42side::content::ORIGINAL | crate::act42side::content::RERUN
+    );
+    if gunsmith {
+        if !act42side::claim_open(state, pkg, now, &meta.mission_group)
+            || !activity_reward_window_open(state, pkg, now, meta, group)
+        {
+            return Ok(());
+        }
+        out.changed |= act42side::refresh_mission(state, pkg, meta)?;
+    }
     if state_of(state, &meta.ty, mission_id) != MISSION_STATE_ACTIVE
         || !progress_full(state, meta)
         || !conditions_met(state, pkg, meta)
@@ -3830,6 +3847,8 @@ fn confirm_loaded_activity_mission(
         std::borrow::Cow::Owned(act25side::claim_rewards(state, pkg, meta)?)
     } else if is_act29side {
         std::borrow::Cow::Owned(act29side::claim_rewards(state, pkg, meta)?)
+    } else if gunsmith {
+        std::borrow::Cow::Owned(act42side::claim_rewards(state, pkg, meta)?)
     } else if meta.mission_group == crate::act13d5::RERUN {
         std::borrow::Cow::Owned(meta.rewards.iter().cloned()
             .flat_map(|reward| crate::template_shop::casimir_rerun_rewards(pkg, state, reward))
@@ -3878,6 +3897,9 @@ fn confirm_loaded_activity_mission(
     }
     if is_act29side {
         crate::medal_progress::settle_tuning_medals(state, pkg, now)?;
+    }
+    if gunsmith {
+        crate::medal_progress::settle_gunsmith_medals(state, pkg, now)?;
     }
     Ok(())
 }

@@ -1504,6 +1504,10 @@ fn evaluate(
             };
             (target > 0).then_some(Derived::Progress { progress, target })
         }
+        crate::act42side::MEDAL_TEMPLATE => Some(Derived::Progress {
+            progress: crate::act42side::medal_progress(state, pkg, now)?,
+            target: param_num(param, 1, 0),
+        }),
         crate::act13d5::MEDAL_TEMPLATE => Some(Derived::Progress {
             progress: crate::act13d5::read_count(state, pkg, param.first()?)?,
             target: param_num(param, 1, 0),
@@ -2986,7 +2990,7 @@ struct MedalDef {
     has_reward_group: bool,
 }
 
-static MEDAL_DEFS: Mutex<Option<((usize, bool, bool), Arc<Vec<MedalDef>>)>> = Mutex::new(None);
+static MEDAL_DEFS: Mutex<Option<((usize, bool, bool, bool), Arc<Vec<MedalDef>>)>> = Mutex::new(None);
 
 /// 取（或构建）勋章表快照：每次 syncData 要遍历 1679 枚勋章，缓存可省掉逐条解析。
 fn medal_defs(package: &Package, now: i64) -> Arc<Vec<MedalDef>> {
@@ -2994,7 +2998,9 @@ fn medal_defs(package: &Package, now: i64) -> Arc<Vec<MedalDef>> {
         crate::act13d5::edition_at(package, now, true) == Some(crate::act13d5::ORIGINAL);
     let original_lone_trail =
         crate::act25side::content::edition_at(package, now, true) == Some(crate::act25side::content::ORIGINAL);
-    let key = (package as *const Package as usize, original_casimir, original_lone_trail);
+    let original_gunsmith = crate::act42side::content::edition_at(package, now, true)
+        == Some(crate::act42side::content::ORIGINAL);
+    let key = (package as *const Package as usize, original_casimir, original_lone_trail, original_gunsmith);
     if let Ok(guard) = MEDAL_DEFS.lock() {
         if let Some((cached, defs)) = guard.as_ref() {
             if *cached == key {
@@ -3014,6 +3020,9 @@ fn medal_defs(package: &Package, now: i64) -> Arc<Vec<MedalDef>> {
             }
             if original_lone_trail {
                 lone_trail_original_params(package, &id, &mut params);
+            }
+            if original_gunsmith {
+                gunsmith_original_params(package, &id, &mut params);
             }
             defs.push(MedalDef {
                 id,
@@ -3125,6 +3134,7 @@ enum MedalScope<'a> {
     ArkOdc(&'a str),
     Newspaper(&'a str),
     Firework,
+    Gunsmith,
     Informant,
     CasimirProgress,
     Act13Side,
@@ -3183,6 +3193,7 @@ impl MedalScope<'_> {
             Self::Firework => def.template == crate::act38side::MEDAL_TEMPLATE,
             Self::Informant => def.template == crate::act44side::MEDAL_TEMPLATE
                 && !def.id.starts_with("medal_activity_27side_"),
+            Self::Gunsmith => def.id.starts_with("medal_activity_42side_"),
             Self::CasimirProgress => matches!(
                 def.id.as_str(),
                 "medal_activity_13d5_07" | "medal_activity_13d5_08" | "medal_activity_13d5_09"
@@ -3319,6 +3330,15 @@ pub(crate) fn settle_volcano_medals(
     Ok(())
 }
 
+pub(crate) fn settle_gunsmith_medals(
+    state: &mut PlayerState,
+    pkg: &Package,
+    now: i64,
+) -> Result<(), RuleError> {
+    refresh_medals_inner(state, pkg, now, MedalScope::Gunsmith)?;
+    Ok(())
+}
+
 pub(crate) fn settle_act13side_medals(
     state: &mut PlayerState,
     pkg: &Package,
@@ -3393,6 +3413,29 @@ fn lone_trail_original_params(pkg: &Package, id: &str, params: &mut Vec<String>)
             if let Some(edition) = params.first_mut() {
                 *edition = ORIGINAL.into();
             }
+        }
+        _ => {}
+    }
+}
+
+fn gunsmith_original_params(pkg: &Package, id: &str, params: &mut [String]) {
+    use crate::act42side::content::{ORIGINAL, RERUN, schedule};
+    match (id, params) {
+        ("medal_activity_42side_02", [_, deadline, ..]) => {
+            if let Some(window) = schedule(pkg, ORIGINAL) {
+                *deadline = window.reward_end.to_string();
+            }
+        }
+        ("medal_activity_42side_03", [edition, coin, amount, ..]) if edition == RERUN => {
+            *edition = ORIGINAL.to_owned();
+            *coin = "act42side_token_pacifier".to_owned();
+            *amount = "4000".to_owned();
+        }
+        ("medal_activity_42side_05", [missions, ..]) => {
+            *missions = missions.replace("42sreActivity_", "42sideActivity_");
+        }
+        ("medal_activity_42side_06" | "medal_activity_42side_10" | "medal_activity_42side_105", [edition, ..]) => {
+            *edition = ORIGINAL.to_owned();
         }
         _ => {}
     }
@@ -3573,6 +3616,7 @@ fn refresh_medals_inner(
     let lone_trail_edition = crate::act25side::content::edition_at(pkg, now, true);
     let volcano_edition = crate::act27side::reward_edition(pkg, now);
     let tuning_edition = crate::mission::act29side_reward_edition(pkg, now);
+    let gunsmith_edition = crate::act42side::content::edition_at(pkg, now, true);
     for def in defs
         .iter()
         .filter(|def| !def.template.is_empty() && scope.includes(pkg, def))
@@ -3588,12 +3632,14 @@ fn refresh_medals_inner(
         let tuning = medal_id.starts_with("medal_activity_29side_");
         let volcano = medal_id.starts_with("medal_activity_27side_");
         let lone_trail = medal_id.starts_with("medal_activity_25side_");
+        let gunsmith = medal_id.starts_with("medal_activity_42side_");
         if (wolumonde && wolumonde_edition.is_none())
             || (ideal_city && ideal_city_edition.is_none())
             || (siracusano && siracusano_edition.is_none())
             || (lone_trail && lone_trail_edition.is_none())
             || (volcano && volcano_edition.is_none())
             || (tuning && tuning_edition.is_none())
+            || (gunsmith && gunsmith_edition.is_none())
         {
             continue;
         }
@@ -3685,6 +3731,7 @@ fn refresh_medals_inner(
                             && !lone_trail
                             && !volcano
                             && !tuning
+                            && !gunsmith
                             && !matches!(
                                 template,
                                 crate::act38side::MEDAL_TEMPLATE | crate::act44side::MEDAL_TEMPLATE
@@ -3707,6 +3754,7 @@ fn refresh_medals_inner(
                 let progress = if (wolumonde || ideal_city || siracusano || lone_trail || volcano || tuning)
                     && template == "MissionCompleteSome"
                     || (siracusano || lone_trail || tuning) && template == "ActivityCoinCost"
+                    || gunsmith && matches!(template, "MissionCompleteSome" | "ActivityCoinCost" | crate::act42side::MEDAL_TEMPLATE)
                 {
                     progress.max(0)
                 } else {
@@ -4445,9 +4493,12 @@ pub fn record_battle_stats(
     let lone_trail = crate::act25side::content::stage_belongs(stats.stage_id);
     let tuning = crate::act29side::stage_belongs(stats.stage_id);
     let terra = crate::act36side::is_stage(stats.stage_id);
-    let battle_time = if lone_trail || tuning || terra { started_at } else { now };
+    let gunsmith = crate::act42side::stage_belongs(stats.stage_id);
+    let battle_time = if lone_trail || tuning || terra || gunsmith { started_at } else { now };
     let activity_open = if lone_trail {
         Some(crate::act25side::content::edition_at(pkg, battle_time, false).is_some())
+    } else if gunsmith {
+        Some(crate::act42side::content::edition_at(pkg, battle_time, false).is_some())
     } else if crate::act24side::is_stage(stats.stage_id) {
         crate::act24side::stage_open(pkg, stats.stage_id, now)
     } else if crate::act12side::is_stage(stats.stage_id) {

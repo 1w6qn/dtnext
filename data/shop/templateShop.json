@@ -18568,6 +18568,98 @@
     "endTime": 1775764799,
     "groupExtraData": null
   },
+  "shop_act42side": {
+    "shopId": "shop_act42side",
+    "shopName": "甜梦会堂",
+    "type": "SHOP_RARITY_GROUP",
+    "price": {"id": "act42side_token_pacifier", "count": 1, "type": "ACTIVITY_ITEM"},
+    "iconColorCodes": "ca8d43",
+    "buttonColorCodes": "ca8d43",
+    "startTime": 1746072000,
+    "endTime": 1748462399,
+    "shopGroup": [
+      {
+        "shopGroupId": "act42side_tag_0",
+        "sortId": 0,
+        "shopGood": [
+          {"goodId": "act42side_37", "sortId": 1, "goodType": "NORMAL", "item": {"id": "char_356_broca@marthe#4", "count": 1, "type": "CHAR_SKIN"}, "price": 500, "availCount": 1},
+          {"goodId": "act42side_38", "sortId": 2, "goodType": "NORMAL", "item": {"id": "char_002_amiya@epoque#4", "count": 1, "type": "CHAR_SKIN"}, "price": 500, "availCount": 1}
+        ]
+      },
+      {
+        "shopGroupId": "act42side_tag_1",
+        "sortId": 1,
+        "progressGoods": [
+          {
+            "progressGoodId": "char_rmixer_progress",
+            "items": [
+              {"order": 1, "price": 250, "displayName": "信仰搅拌机的信物", "item": {"id": "p_char_4194_rmixer", "count": 1, "type": "MATERIAL"}},
+              {"order": 2, "price": 300, "displayName": "信仰搅拌机的信物", "item": {"id": "p_char_4194_rmixer", "count": 1, "type": "MATERIAL"}},
+              {"order": 3, "price": 350, "displayName": "信仰搅拌机的信物", "item": {"id": "p_char_4194_rmixer", "count": 1, "type": "MATERIAL"}},
+              {"order": 4, "price": 400, "displayName": "信仰搅拌机的信物", "item": {"id": "p_char_4194_rmixer", "count": 1, "type": "MATERIAL"}},
+              {"order": 5, "price": 450, "displayName": "信仰搅拌机的信物", "item": {"id": "p_char_4194_rmixer", "count": 1, "type": "MATERIAL"}}
+            ]
+          }
+        ],
+        "shopGood": [
+          {"goodId": "act42side_1", "sortId": 1, "goodType": "PROGRESS", "progressGoodId": "char_rmixer_progress", "price": 0, "availCount": 0},
+          {"goodId": "act42side_2", "sortId": 2, "goodType": "NORMAL", "item": {"id": "7003", "count": 1, "type": "TKT_GACHA"}, "price": 150, "availCount": 3},
+          {"goodId": "act42side_3", "sortId": 3, "goodType": "NORMAL", "item": {"id": "mod_unlock_token", "count": 1, "type": "MATERIAL"}, "price": 75, "availCount": 3},
+          {"goodId": "act42side_4", "sortId": 4, "goodType": "NORMAL", "item": {"id": "30165", "count": 1, "type": "MATERIAL"}, "price": 100, "availCount": 5},
+          {"goodId": "act42side_5", "sortId": 5, "goodType": "NORMAL", "item": {"id": "30104", "count": 1, "type": "MATERIAL"}, "price": 35, "availCount": 10},
+          {"goodId": "act42side_6", "sortId": 6, "goodType": "NORMAL", "item": {"id": "31014", "count": 1, "type": "MATERIAL"}, "price": 30, "availCount": 10},
+          {"goodId": "act42side_7", "sortId": 7, "goodType": "NORMAL", "item": {"id": "31034", "count": 1, "type": "MATERIAL"}, "price": 40, "availCount": 10},
+          {"goodId": "act42side_8", "sortId": 8, "goodType": "NORMAL", "item": {"id": "31064", "count": 1, "type": "MATERIAL"}, "price": 30, "availCount": 10},
+          {"goodId": "act42side_9", "sortId": 9, "goodType": "NORMAL", "item": {"id": "furni_gunworkshop_wallpaper_01", "count": 1, "type": "FURN"}, "price": 90, "availCount": 1},
+          {"goodId": "act42side_10", "sortId": 10, "goodType": "NORMAL", "item": {"id": "furni_gunworkshop_gunshelf_01", "count": 1, "type": "FURN"}, "price": 80, "availCount": 1},
+          {"goodId": "act42side_11", "sortId": 11, "goodType": "NORMAL", "item": {"id": "furni_gunworkshop_cabinet_01", "count": 1, "type": "FURN"}, "price": 70, "availCount": 1},
+          {"goodId": "act42side_12", "sortId": 12, "goodType": "NORMAL", "item": {"id": "furni_gunworkshop_shelf_01", "count": 1, "type": "FURN"}, "price": 50, "availCount": 1},
+          {"goodId": "act42side_13", "sortId": 13, "goodType": "NORMAL", "item": {"id": "furni_gunworkshop_floorlamp_01", "count": 1, "type": "FURN"}, "price": 45, "availCount": 1}
+        ]
+      },
+      {
+        "shopGroupId": "act42side_tag_2",
+        "sortId": 2,
+        "shopGood": [
+          {"goodId": "act42side_14", "sortId": 14, "goodType": "NORMAL", "item": {"id": "mod_update_token_2", "count": 1, "type": "MATERIAL"}, "price": 15, "availCount": 10},
+          {"goodId": "act42side_15", "sortId": 15, "goodType": "NORMAL", "item": {"id": "mod_update_token_1", "count": 1, "type": "MATERIAL"}, "price": 5, "availCount": 60},
+          {"goodId": "act42side_16", "sortId": 16, "goodType": "NORMAL", "item": {"id": "30063", "count": 1, "type": "MATERIAL"}, "price": 15, "availCount": 15},
+          {"goodId": "act42side_17", "sortId": 17, "goodType": "NORMAL", "item": {"id": "31013", "count": 1, "type": "MATERIAL"}, "price": 12, "availCount": 15},
+          {"goodId": "act42side_18", "sortId": 18, "goodType": "NORMAL", "item": {"id": "31023", "count": 1, "type": "MATERIAL"}, "price": 10, "availCount": 15},
+          {"goodId": "act42side_19", "sortId": 19, "goodType": "NORMAL", "item": {"id": "31073", "count": 1, "type": "MATERIAL"}, "price": 12, "availCount": 15},
+          {"goodId": "act42side_20", "sortId": 20, "goodType": "NORMAL", "item": {"id": "4001", "count": 5000, "type": "GOLD"}, "price": 7, "availCount": 120},
+          {"goodId": "act42side_21", "sortId": 21, "goodType": "NORMAL", "item": {"id": "2004", "count": 2, "type": "CARD_EXP"}, "price": 5, "availCount": 30},
+          {"goodId": "act42side_22", "sortId": 22, "goodType": "NORMAL", "item": {"id": "2003", "count": 2, "type": "CARD_EXP"}, "price": 3, "availCount": 50},
+          {"goodId": "act42side_23", "sortId": 23, "goodType": "NORMAL", "item": {"id": "2002", "count": 2, "type": "CARD_EXP"}, "price": 1, "availCount": 150},
+          {"goodId": "act42side_24", "sortId": 24, "goodType": "NORMAL", "item": {"id": "3303", "count": 1, "type": "MATERIAL"}, "price": 4, "availCount": 25},
+          {"goodId": "act42side_25", "sortId": 25, "goodType": "NORMAL", "item": {"id": "3302", "count": 1, "type": "MATERIAL"}, "price": 2, "availCount": 50}
+        ]
+      },
+      {
+        "shopGroupId": "act42side_tag_3",
+        "sortId": 3,
+        "shopGood": [
+          {"goodId": "act42side_26", "sortId": 26, "goodType": "NORMAL", "item": {"id": "30012", "count": 1, "type": "MATERIAL"}, "price": 2, "availCount": 40},
+          {"goodId": "act42side_27", "sortId": 27, "goodType": "NORMAL", "item": {"id": "30022", "count": 1, "type": "MATERIAL"}, "price": 3, "availCount": 30},
+          {"goodId": "act42side_28", "sortId": 28, "goodType": "NORMAL", "item": {"id": "30032", "count": 1, "type": "MATERIAL"}, "price": 3, "availCount": 30},
+          {"goodId": "act42side_29", "sortId": 29, "goodType": "NORMAL", "item": {"id": "30042", "count": 1, "type": "MATERIAL"}, "price": 3, "availCount": 25},
+          {"goodId": "act42side_30", "sortId": 30, "goodType": "NORMAL", "item": {"id": "30052", "count": 1, "type": "MATERIAL"}, "price": 3, "availCount": 25},
+          {"goodId": "act42side_31", "sortId": 31, "goodType": "NORMAL", "item": {"id": "30062", "count": 1, "type": "MATERIAL"}, "price": 4, "availCount": 20},
+          {"goodId": "act42side_32", "sortId": 32, "goodType": "NORMAL", "item": {"id": "3231", "count": 1, "type": "MATERIAL"}, "price": 6, "availCount": 5},
+          {"goodId": "act42side_33", "sortId": 33, "goodType": "NORMAL", "item": {"id": "3401", "count": 10, "type": "MATERIAL"}, "price": 2, "availCount": 200}
+        ]
+      },
+      {
+        "shopGroupId": "act42side_tag_4",
+        "sortId": 4,
+        "shopGood": [
+          {"goodId": "act42side_34", "sortId": 34, "goodType": "NORMAL", "item": {"id": "30083", "count": 1, "type": "MATERIAL"}, "price": 30, "availCount": -1},
+          {"goodId": "act42side_35", "sortId": 35, "goodType": "NORMAL", "item": {"id": "30073", "count": 1, "type": "MATERIAL"}, "price": 25, "availCount": -1},
+          {"goodId": "act42side_36", "sortId": 36, "goodType": "NORMAL", "item": {"id": "4001", "count": 20, "type": "GOLD"}, "price": 1, "availCount": -1}
+        ]
+      }
+    ]
+  },
   "shop_act42sre": {
     "shopId": "shop_act42sre",
     "shopName": "甜梦会堂",

@@ -116,7 +116,7 @@
 | `ActMultiV3TotalStar` | 2/0 | act2multi(MULTIPLAY_V3)<br>act1multi(MULTIPLAY_V3) | 促融共竞#2活动期间，[常规项目]累计获得50枚嘉奖印章 | 促融共竞（多人）路由未实现（37 端点族缺失） |
 | `ActMultiV3CommitAlbum` | 2/0 | act2multi(MULTIPLAY_V3)<br>act1multi(MULTIPLAY_V3) | 促融共竞#2活动期间，提交2套照片 | 促融共竞（多人）路由未实现（37 端点族缺失） |
 | `Act1HalfidleUpgradeChar` | 2/0 | act1vhalfidle(HALFIDLE_VERIFY1) | 次生预案活动期间，使战备中的8名干员达到2级精英职称 | 次生预案路由未实现 |
-| `Act42sideUnlockGunCnt` | 2/0 | act42sre(TYPE_ACT42SIDE) | 完成[制铳师之夜]中任意2名角色的全部订单并领取奖励 | 制铳师之夜无路由；activity 为空 |
+| `Act42sideUnlockGunCnt` | 2/0 | act42sre(TYPE_ACT42SIDE) | 完成制铳师之夜指定数量客户的全部订单并领取奖励 | 已接入，见[众生行记活动规则](../design.md#限时活动) |
 | `Act38SideCompletePuzzle` | 2/2 | act38sre(TYPE_ACT38SIDE) | 完成[烟花筹委会]委托2次 | 烟花筹委会无路由；activity 为空 |
 | `Act35SideFinishCarving` | 2/2 | act35sre(TYPE_ACT35SIDE) | 达到 2 门课程结课，镀层要求 6 门 | 已接入课程结算，见[规则层设计](../design.md#9-规则层) |
 | `Act29SideSyncthesizeMelody` | 2/2 | act29sre(TYPE_ACT29SIDE) | 在[循心觅迹]中累计解锁10种不同的情绪映相 | 已接入[循心觅迹](../design.md#9-规则层) |
