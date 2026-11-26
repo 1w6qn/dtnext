@@ -520,7 +520,8 @@ pub fn finish_story_stage(
         .get_i64(&["dungeon", "stages", stage_id, "state"])
         .unwrap_or(0);
     if current == 3 {
-        return Ok(FinishStoryOutcome::default());
+        let changed = crate::mainss::record_special_story(state, package, stage_id, now)?;
+        return Ok(FinishStoryOutcome { changed, ..Default::default() });
     }
     let mut draft = state.fork();
     if draft.get(&["dungeon", "stages", stage_id]).is_some() {
@@ -544,6 +545,8 @@ pub fn finish_story_stage(
     crate::battle::advance_main_stage_progress(&mut draft, package, now, stage_id)?;
     // 解锁链：剧情关结算即 COMPLETE，锚点档位按 3 计算（参考实现 finishStoryStage 恒传 3）。
     let unlock_stages = crate::battle::scan_unlock_chain(&mut draft, package, stage_id, 3, now)?;
+    crate::mainss::on_clear(&mut draft, package, stage_id, now, now)?;
+    crate::mainss::record_special_story(&mut draft, package, stage_id, now)?;
     crate::mainline_bp::on_story_clear(&mut draft, package, now, &stage)?;
     crate::act21side::on_public_stage_clear(&mut draft, package, stage_id, now)?;
     let mut activity_push = crate::act25side::on_stage_clear(&mut draft, package, now, stage_id)?;
@@ -556,6 +559,7 @@ pub fn finish_story_stage(
         crate::medal_progress::settle_lone_trail_medals(&mut draft, package, now)?;
     }
     let mut first_rewards = story_rewards(package, stage_id, now);
+    crate::mainss::first_rewards(package, stage_id, now, &mut first_rewards);
     crate::story_collection::adjust_first_rewards(package, stage_id, &mut first_rewards);
     let rewards = grant_rewards(
         &mut draft,
@@ -601,6 +605,12 @@ pub fn cow_level_reward(
     let Some(package) = package else {
         return Ok(Vec::new());
     };
+    if crate::mainss::is_special_story(package, stage_id)
+        && (crate::mainss::stage_open(package, stage_id, now) != Some(true)
+            || !crate::mainss::player_stage_open(state, package, stage_id, now))
+    {
+        return Ok(Vec::new());
+    }
     // fts 是额外解锁条件已达成的凭据；普通前置关通关不等价于特殊条件达成。
     let Some(Value::Object(mut progress)) = state.get(&["dungeon", "cowLevel", stage_id]) else {
         return Ok(Vec::new());
