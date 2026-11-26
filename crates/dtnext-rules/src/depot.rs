@@ -26,6 +26,7 @@ pub const FULL_POTENTIAL_TYPE: &str = "VOUCHER_FULL_POTENTIAL";
 pub(crate) const ARKODC_SUPPLY_PACK: &str = "randomMaterial_act53side";
 pub(crate) const FIREWORK_BUCKET: &str = "randomMaterial_act38side";
 const TUNING_SUPPLY_PACK: &str = "randomMaterial_leith2";
+const SIESTA_SUPPLY_PACK: &str = "randomMaterial_siesta2";
 
 // PRTS r430419 确认候选材料及数量。官服权重未公开，私服缺省配置显式等权。
 static ARKODC_SUPPLY_POOL: LazyLock<Value> = LazyLock::new(|| {
@@ -43,6 +44,12 @@ static FIREWORK_BUCKET_POOL: LazyLock<Value> = LazyLock::new(|| {
 static TUNING_SUPPLY_POOL: LazyLock<Value> = LazyLock::new(|| {
     serde_json::from_str(include_str!("depot/act29side_supply_pack.json"))
         .expect("查访补给内置配置无效")
+});
+
+// 权重取企鹅物流记录的 488 份国服开箱样本频数，官服配置未公开。
+static SIESTA_SUPPLY_POOL: LazyLock<Value> = LazyLock::new(|| {
+    serde_json::from_str(include_str!("depot/act27side_supply_pack.json"))
+        .expect("峯联贸易物流补给内置配置无效")
 });
 
 /// 凭证池条目（响应里的 ItemBundle）。
@@ -407,6 +414,7 @@ fn random_info(
             (false, ARKODC_SUPPLY_PACK) => Some(&*ARKODC_SUPPLY_POOL),
             (false, FIREWORK_BUCKET) => Some(&*FIREWORK_BUCKET_POOL),
             (false, TUNING_SUPPLY_PACK) => Some(&*TUNING_SUPPLY_POOL),
+            (false, SIESTA_SUPPLY_PACK) => Some(&*SIESTA_SUPPLY_POOL),
             _ => None,
         })?
         .as_object()?;

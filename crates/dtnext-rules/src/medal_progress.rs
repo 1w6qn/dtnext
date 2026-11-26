@@ -1484,7 +1484,12 @@ fn evaluate(
         }),
         crate::act44side::MEDAL_TEMPLATE => {
             let target = param_num(param, 1, 0);
-            let (progress, target) = crate::act44side::medal_progress(state, pkg, now, param.first()?, target)?;
+            let id = param.first()?;
+            let (progress, target) = if crate::act27side::is_activity(id) {
+                crate::act27side::medal_progress(state, pkg, now, target)?
+            } else {
+                crate::act44side::medal_progress(state, pkg, now, id, target)?
+            };
             (target > 0).then_some(Derived::Progress { progress, target })
         }
         crate::act13d5::MEDAL_TEMPLATE => Some(Derived::Progress {
@@ -1671,6 +1676,16 @@ fn evaluate(
             }
             if activity.is_empty() || target <= 0 {
                 return None;
+            }
+            if crate::act27side::is_activity(activity) {
+                let edition = crate::act27side::reward_edition(pkg, now)?;
+                let original = counter_value(state, "ActivityCoinCost|shop_act27side");
+                let (progress, target) = if edition == crate::act27side::ORIGINAL {
+                    (original, 4000)
+                } else {
+                    (original.max(counter_value(state, "ActivityCoinCost|shop_act27sre")), target)
+                };
+                return Some(Derived::Progress { progress, target });
             }
             if matches!(activity, crate::act13side::ORIGINAL | crate::act13side::RERUN) {
                 let activity = crate::act13side::reward_period_id(pkg, now)?;
@@ -3092,6 +3107,7 @@ enum MedalScope<'a> {
     Dossoles,
     DeepSea,
     Siracusano,
+    Volcano,
     Rl06Ending,
 }
 
@@ -3114,6 +3130,7 @@ impl MedalScope<'_> {
                 | Self::Tuning
                 | Self::Dossoles
                 | Self::DeepSea
+                | Self::Volcano
                 | Self::Rl06Ending
         )
     }
@@ -3137,7 +3154,8 @@ impl MedalScope<'_> {
                 ) && def.params.first().is_some_and(|id| id == activity_id)
             }
             Self::Firework => def.template == crate::act38side::MEDAL_TEMPLATE,
-            Self::Informant => def.template == crate::act44side::MEDAL_TEMPLATE,
+            Self::Informant => def.template == crate::act44side::MEDAL_TEMPLATE
+                && !def.id.starts_with("medal_activity_27side_"),
             Self::CasimirProgress => matches!(
                 def.id.as_str(),
                 "medal_activity_13d5_07" | "medal_activity_13d5_08" | "medal_activity_13d5_09"
@@ -3152,6 +3170,7 @@ impl MedalScope<'_> {
             Self::DeepSea => matches!(def.template.as_str(), "ActivityTechTreeActive" | "ActivityTreasureGain")
                 || def.id == "medal_activity_17side_03",
             Self::Siracusano => def.id.starts_with("medal_activity_21side_"),
+            Self::Volcano => def.id.starts_with("medal_activity_27side_"),
             Self::CounterTemplate(template) => {
                 def.template == template && counter_key(&def.template, &def.params).is_some()
             }
@@ -3174,6 +3193,7 @@ impl MedalScope<'_> {
                         || (shop == crate::act17side::ORIGINAL_SHOP && def.id == "medal_activity_17side_04")
                         || (shop == "shop_act20side" && def.id == "medal_activity_20side_03")
                         || (shop == crate::act21side::economy::ORIGINAL_SHOP && def.id == "medal_activity_21side_04")
+                        || (shop == "shop_act27side" && def.id == "medal_activity_27side_03")
                         || def
                         .params
                         .first()
@@ -3259,6 +3279,13 @@ pub(crate) fn settle_informant_medals(
     now: i64,
 ) -> Result<(), RuleError> {
     refresh_medals_inner(state, pkg, now, MedalScope::Informant)?;
+    Ok(())
+}
+
+pub(crate) fn settle_volcano_medals(
+    state: &mut PlayerState, pkg: &Package, now: i64,
+) -> Result<(), RuleError> {
+    refresh_medals_inner(state, pkg, now, MedalScope::Volcano)?;
     Ok(())
 }
 
@@ -3366,6 +3393,21 @@ fn siracusano_original_params(pkg: &Package, def: &MedalDef) -> Option<Vec<Strin
     }
 }
 
+fn volcano_original_params(pkg: &Package, def: &MedalDef) -> Option<Vec<String>> {
+    let id = crate::act27side::ORIGINAL;
+    match def.id.as_str() {
+        "medal_activity_27side_02" => {
+            let end = pkg.record(ACTIVITY_TABLE, ACTIVITY_BASIC_INFO, id)?.i64("RewardEndTime")?;
+            Some(vec![def.params.first()?.clone(), end.to_string()])
+        }
+        "medal_activity_27side_04" => {
+            let missions = crate::mission::activity_group(pkg, id)?.mission_ids;
+            Some(vec![missions.join(";"), missions.len().to_string()])
+        }
+        _ => None,
+    }
+}
+
 /// 剧情解锁事件只结算该组及其集齐章，不补发其它模板或消费其它事件的 pending。
 pub fn settle_story_group_medals(
     state: &mut PlayerState,
@@ -3435,6 +3477,7 @@ fn refresh_medals_inner(
     let casimir_open = crate::act13d5::edition_at(pkg, now, true).is_some();
     let ideal_city_edition = crate::act20side::reward_id(pkg, now);
     let siracusano_edition = crate::act21side::edition_at(pkg, now, true);
+    let volcano_edition = crate::act27side::reward_edition(pkg, now);
     for def in defs
         .iter()
         .filter(|def| !def.template.is_empty() && scope.includes(pkg, def))
@@ -3447,13 +3490,17 @@ fn refresh_medals_inner(
         let wolumonde = medal_id.starts_with("medal_activity_11d0_");
         let ideal_city = medal_id.starts_with("medal_activity_20side_");
         let siracusano = medal_id.starts_with("medal_activity_21side_");
+        let volcano = medal_id.starts_with("medal_activity_27side_");
         if (wolumonde && wolumonde_edition.is_none())
             || (ideal_city && ideal_city_edition.is_none())
             || (siracusano && siracusano_edition.is_none())
+            || (volcano && volcano_edition.is_none())
         {
             continue;
         }
-        let params = if siracusano && siracusano_edition == Some(crate::act21side::ORIGINAL) {
+        let params = if volcano && volcano_edition == Some(crate::act27side::ORIGINAL) {
+            volcano_original_params(pkg, def)
+        } else if siracusano && siracusano_edition == Some(crate::act21side::ORIGINAL) {
             siracusano_original_params(pkg, def)
         } else if wolumonde && wolumonde_edition == Some(crate::act11d0::ORIGINAL) {
             wolumonde_original_params(def)
@@ -3534,6 +3581,7 @@ fn refresh_medals_inner(
                             && !matches!(medal_id.as_str(), "medal_activity_13side_04" | "medal_activity_13side_06")
                             && !ideal_city
                             && !siracusano
+                            && !volcano
                             && !matches!(
                                 template,
                                 crate::act38side::MEDAL_TEMPLATE | crate::act44side::MEDAL_TEMPLATE
@@ -3553,7 +3601,7 @@ fn refresh_medals_inner(
                     .and_then(Value::as_i64);
                 // 进度只增不减，也不夹到目标位（官方会保留超过目标的真实计数，如 66/30）。
                 let saved_progress = current_progress.unwrap_or(0).max(0);
-                let progress = if (wolumonde || ideal_city || siracusano) && template == "MissionCompleteSome"
+                let progress = if (wolumonde || ideal_city || siracusano || volcano) && template == "MissionCompleteSome"
                     || siracusano && template == "ActivityCoinCost"
                 {
                     progress.max(0)
@@ -3564,7 +3612,7 @@ fn refresh_medals_inner(
                 // 交给官方事件写入，避免首次同步凭空给真实存档补出几十个 0 进度条目。
                 if current.is_none()
                     && progress < target
-                    && (progress == 0 || (template != crate::act38side::MEDAL_TEMPLATE && !wolumonde && !dossoles && !ideal_city && !siracusano))
+                    && (progress == 0 || (template != crate::act38side::MEDAL_TEMPLATE && !wolumonde && !dossoles && !ideal_city && !siracusano && !volcano))
                 {
                     continue;
                 }
@@ -3933,7 +3981,11 @@ fn activity_flag_done(template: &str, param: &[String], stats: &BattleMedalStats
 fn battle_template_done(template: &str, param: &[String], stats: &BattleMedalStats<'_>) -> bool {
     // 缺失统计与真实的「零次」不同：否则不完整战报会免费满足 <=0 / 零部署等条件，
     // 连带错误点亮镀层。空数组/空对象仍表示本场已上报、且没有对应事件。
-    let needs_enemy_stats = matches!(
+    let volcano_bottle = stats.stage_id == "act27side_mo01"
+        && template == "PassStageWithSimpleCountMore"
+        && param.get(2).is_some_and(|enemy| enemy == "trap_123_stmbot")
+        && param.get(3).is_some_and(|counter| counter == "be_killed");
+    let needs_enemy_stats = !volcano_bottle && matches!(
         template,
         "PassStageKilled"
             | "PassStageKilledLess"
@@ -3982,7 +4034,13 @@ fn battle_template_done(template: &str, param: &[String], stats: &BattleMedalSta
         "PassStageWithSimpleCountMore" | "PassStageWithSimpleCountLess" => {
             let enemies = split_stat_list(param.get(2).map(String::as_str).unwrap_or(""));
             let counter = param.get(3).map(|text| text.trim()).unwrap_or("");
-            let value = enemy_stat_value(stats.enemy_stats, &enemies, counter);
+            let value = if volcano_bottle {
+                crate::mission::activity_battle_event_count(
+                    stats.extra_info, stats.enemy_stats, "trap_123_stmbot", "be_killed",
+                )
+            } else {
+                enemy_stat_value(stats.enemy_stats, &enemies, counter)
+            };
             if template.ends_with("Less") {
                 value <= param_num(param, 4, 0).max(0)
             } else {

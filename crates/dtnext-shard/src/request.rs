@@ -1379,6 +1379,7 @@ pub enum ShardRequest {
         uid: String,
         now: i64,
         data: Option<String>,
+        battle_data: serde_json::Value,
         reply: oneshot::Sender<ShardResult>,
     },
     /// /charBuild/addonStage/battleStart（WAL op=208；悖论模拟 mem_ 关卡）。
@@ -1541,6 +1542,13 @@ pub enum ShardRequest {
         now: i64,
         activity_id: String,
         command: Act44SideCommand,
+        reply: oneshot::Sender<ShardResult>,
+    },
+    Act27Side {
+        uid: String,
+        now: i64,
+        activity_id: String,
+        command: crate::Act27SideCommand,
         reply: oneshot::Sender<ShardResult>,
     },
     Act54Side {
@@ -2407,6 +2415,7 @@ impl ShardRequest {
             | Self::Act35Side { uid, now, .. }
             | Self::Act38Side { uid, now, .. }
             | Self::Act44Side { uid, now, .. }
+            | Self::Act27Side { uid, now, .. }
             | Self::Act54Side { uid, now, .. }
             | Self::ArkOdc { uid, now, .. }
             | Self::Act55SideSettleGame { uid, now, .. }

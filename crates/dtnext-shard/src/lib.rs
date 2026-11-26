@@ -9,6 +9,7 @@ mod act17side;
 mod act20side;
 mod act20side_social;
 mod act21side;
+mod act27side;
 mod act29side;
 mod act35side;
 mod act38side;
@@ -50,6 +51,7 @@ pub use arkhub::{arkhub_pixel_publish_period, arkhub_pixel_shard, ArkhubCommand,
 pub use dtnext_rules::act13side::Action as Act13SideAction;
 pub use dtnext_rules::act20side::{Act20SideCommand, Act20SideScope};
 pub use dtnext_rules::act21side::Command as Act21SideCommand;
+pub use dtnext_rules::act27side::Action as Act27SideCommand;
 pub use dtnext_rules::act38side::PlateSlot as FireworkPlateSlot;
 pub use dtnext_rules::act17side::{Action as Act17SideCommand, TechBranch as Act17SideTechBranch};
 pub use dtnext_rules::social_profile::SocialProfileContext;
@@ -532,6 +534,7 @@ impl ShardWorker {
         self.refresh_wolumonde(uid, ts)?;
         self.refresh_act12side(uid, ts)?;
         self.refresh_act24side(uid, ts)?;
+        self.refresh_act27side(uid, ts)?;
         self.refresh_act13d5(uid, ts)?;
         self.refresh_act13side(uid, ts)?;
         self.refresh_act17side(uid, ts)?;
@@ -602,6 +605,7 @@ impl ShardWorker {
         self.refresh_wolumonde(uid, ts)?;
         self.refresh_act12side(uid, ts)?;
         self.refresh_act24side(uid, ts)?;
+        self.refresh_act27side(uid, ts)?;
         self.refresh_act13d5(uid, ts)?;
         self.refresh_act13side(uid, ts)?;
         self.refresh_act17side(uid, ts)?;
@@ -4979,17 +4983,28 @@ impl ShardWorker {
             return self.quest_battle_finish_shell(uid, 1, act24_id.is_some());
         }
         let package = self.resources.package.clone();
-        let (outcome, social_patch, mut prepared, checkin_counter) = {
+        let (outcome, social_patch, mut prepared, checkin_counter, volcano, volcano_unlocks) = {
             let player = self.player_mut(uid).map_err(anyhow_to_shard)?;
             let mut prepared = player.player.fork();
             let pending = dtnext_rules::ext::ext_get(&mut prepared, &["battle", "pendingBattle"]);
-            let outcome = if act24_id.is_some() {
-                dtnext_rules::act24side_battle_finish(
-                    &mut prepared, package.as_deref(), now, data, battle_data,
-                )
-            } else {
-                dtnext_rules::standard_battle_finish(&mut prepared, package.as_deref(), now, data)
-            }?;
+            let outcome = dtnext_rules::battle::battle_finish_with_log(
+                &mut prepared, package.as_deref(), now, data, battle_data,
+            )?;
+            let volcano = outcome.stage_id.as_deref().is_some_and(|stage| {
+                dtnext_rules::act27side::stage_belongs(stage)
+                    || (stage == dtnext_rules::act27side::MAIN_ENTRY
+                        && package.as_deref().and_then(|package| {
+                            dtnext_rules::act27side::reward_edition(package, now)
+                        }).is_some())
+            });
+            let volcano_unlocks = match (package.as_deref(), outcome.stage_id.as_deref()) {
+                (Some(package), Some(stage)) if volcano && outcome.applied
+                    && !outcome.is_practice && outcome.complete_state >= 2 =>
+                {
+                    dtnext_rules::act27side::refresh(&mut prepared, package, now, Some(stage))?
+                }
+                _ => Vec::new(),
+            };
             let checkin_counter = match (package.as_deref(), outcome.stage_id.as_deref()) {
                 (Some(package), Some(stage_id))
                     if outcome.applied && !outcome.is_practice && outcome.complete_times_delta > 0 =>
@@ -5057,6 +5072,8 @@ impl ShardWorker {
                 serde_json::Value::Object(social_patch),
                 prepared,
                 checkin_counter,
+                volcano,
+                volcano_unlocks,
             )
         };
         let stage_id = outcome.stage_id.as_deref();
@@ -5066,6 +5083,8 @@ impl ShardWorker {
             Some(persist::OP_ACT12SIDE)
         } else if stage_id.is_some_and(dtnext_rules::act21side::stage_belongs) {
             Some(OP_QUEST_BATTLE_FINISH)
+        } else if volcano {
+            Some(persist::OP_ACT27SIDE)
         } else {
             None
         };
@@ -5209,6 +5228,7 @@ impl ShardWorker {
         let push_message =
             act35side::with_unlock_push(push_message, outcome.carving_unlock.as_deref())?;
         let push_message = act55side::with_unlock_push(push_message, &outcome.newspaper_unlocks)?;
+        let push_message = act27side::with_unlock_push(push_message, volcano_unlocks)?;
         let push_message = act38side::with_unlock_push(push_message, firework_opened)?;
         let push_message =
             act44side::with_unlock_push(push_message, outcome.informant_unlock.as_deref())?;
