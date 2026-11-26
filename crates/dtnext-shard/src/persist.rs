@@ -1549,3 +1549,4 @@ pub const OP_ENEMY_DUEL: u16 = 340;
 pub const OP_ACT_DP: u16 = 341;
 pub const OP_FLOAT_PARADE: u16 = 342;
 pub const OP_MAIN_BUFF: u16 = 343;
+pub const OP_ACT5D0: u16 = 344;

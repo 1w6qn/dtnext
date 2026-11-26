@@ -351,6 +351,20 @@ async fn handle_inner(
         | Handler::Act3d0Gacha => {
             act3d0_routes::dispatch(handler, &state, &uid, &body, clock, endpoint.status).await
         }
+        Handler::Act5d0GetReward => {
+            let Ok(req) = dtnext_contract::request::Act5D0MileStoneRequest::parse(&body) else {
+                return Ok(bad_request());
+            };
+            let out = send_to_shard(&state, &uid, |reply| ShardRequest::Act5D0ClaimReward {
+                uid: uid.clone(),
+                now: clock.server_time_seconds(),
+                activity_id: req.activity_id,
+                reward_id: req.reward_id,
+                reply,
+            })
+            .await;
+            Ok(shard_reply(out, endpoint.status))
+        }
         Handler::StoryCollectionLegacyGetReward
         | Handler::StoryCollectionLegacyUnlockStory
         | Handler::StoryCollectionLegacyFinishStory => {

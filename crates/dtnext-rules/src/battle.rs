@@ -727,6 +727,7 @@ pub(crate) fn resolve_stage_at(package: &Package, stage_id: &str, now: i64) -> O
 
 pub(crate) fn stage_record_at<'a>(package: &'a Package, stage_id: &str, now: i64) -> Option<dtnext_data::Record<'a>> {
     if crate::act11d0::retro_stage(package, stage_id, now)
+        || crate::act5d0::retro_stage(package, stage_id, now)
         || act20side::retro_stage(package, stage_id, now)
         || crate::act19side::retro_stage(package, stage_id, now)
         || crate::act21side::retro_stage(package, stage_id, now)
@@ -905,6 +906,7 @@ pub(crate) fn resolve_player_stage_at(
         || (stage.zone_id == year5::ZONE_ID && !year5::chapter_ready(state, package, now))
         || (act32side::stage_belongs(&stage.stage_id) && !act32side::unlocked(state))
         || !crate::act11d0::player_stage_open(state, package, &stage.stage_id, now)
+        || !crate::act5d0::player_stage_open(state, package, &stage.stage_id, now)
         || (crate::act36side::is_stage(&stage.stage_id) && !crate::act36side::entered(state))
         || !crate::act12side::stage_available(state, package, now, &stage)
         || !crate::act24side::stage_available(state, package, now, &stage)
@@ -1085,6 +1087,9 @@ pub fn stage_not_open_yet(package: &Package, stage_id: &str, now: i64) -> bool {
         return !open;
     }
     if let Some(open) = crate::act11d0::stage_open(package, stage_id, now) {
+        return !open;
+    }
+    if let Some(open) = crate::act5d0::stage_open(package, stage_id, now) {
         return !open;
     }
     if crate::act12side::is_stage(stage_id) && crate::act12side::active_id(package, now).is_some() {
@@ -1399,6 +1404,11 @@ pub(crate) fn scan_unlock_chain(
                     || !crate::act11d0::player_stage_open(state, package, stage_id, now)))
         {
             continue;
+        }
+        if let Some(open) = crate::act5d0::stage_open(package, stage_id, now) {
+            if !open || !crate::act5d0::player_stage_open(state, package, stage_id, now) {
+                continue;
+            }
         }
         if act20side::stage_belongs(stage_id)
             && (stage_not_open_yet(package, stage_id, now)
@@ -2467,6 +2477,7 @@ fn battle_finish_checked(
         .and_then(|value| value.get("activityId"))
         .and_then(Value::as_str);
     let terra_battle = crate::act36side::is_stage(&stage_id);
+    let brawl_battle = crate::act5d0::stage_belongs(&stage_id);
     let dorothy_battle = crate::act19side::stage_belongs(&stage_id);
     let crystal_arrow_battle = act32side::stage_belongs(&stage_id);
     let arkodc_battle = crate::arkodc::standard_stage(&stage_id);
@@ -2486,6 +2497,7 @@ fn battle_finish_checked(
     if act24_id.is_some()
         || act27_id.is_some()
         || terra_battle
+        || brawl_battle
         || dorothy_battle
         || crystal_arrow_battle
         || arkodc_battle
@@ -2819,6 +2831,14 @@ fn battle_finish_checked(
     }
     if complete_state >= 2 {
         crate::act13d5::on_stage_clear(state, package, now, &stage.stage_id)?;
+        if brawl_battle {
+            crate::mission::record_act5d0_battle(
+                state, package, started_at, &stage.stage_id, victory_state,
+                &report["battleData"]["stats"],
+            )?;
+        } else if stage.stage_id == crate::act5d0::MAIN_ENTRY && state_before < 2 {
+            crate::act5d0::refresh(state, package, now)?;
+        }
         if stage.stage_id == crate::act19side::MAIN_ENTRY && state_before < 2 {
             crate::act19side::refresh(state, package, now)?;
         }
@@ -2990,6 +3010,11 @@ fn battle_finish_checked(
         }
     }
     if !campaign_entry {
+        if brawl_battle {
+            crate::act5d0::adjust_drops(
+                package, started_at, &stage.stage_id, &battle_id, victory_state, &mut drop_bundles,
+            );
+        }
         if crate::story_collection::entered(state) {
             outcome.story_collection = crate::story_collection::adjust_drops(
                 package, started_at, &stage, victory_state, ap_charged,
