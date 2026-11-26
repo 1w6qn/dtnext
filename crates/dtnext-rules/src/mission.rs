@@ -53,6 +53,7 @@ mod act25side;
 mod act29side;
 mod act36side;
 mod act42side;
+mod act44side;
 
 pub(crate) use act11d0::{record_wolumonde_battle, WolumondeBattle};
 pub(crate) use act24side::{record_act24side_battle, refresh_act24side_missions};
@@ -74,6 +75,8 @@ pub(crate) use act29side::{
 };
 pub(crate) use act36side::{record_act36side_clear, refresh_act36side_missions};
 pub(crate) use act42side::{record_gunsmith_battle, refresh_gunsmith_missions};
+pub(crate) use act44side::record_informant_battle;
+pub use act44side::refresh_informant;
 
 pub enum ActivityClaim<'a> {
     Single(&'a str),
@@ -108,6 +111,9 @@ pub fn confirm_activity_missions(
         crate::act36side::ID => act36side::confirm_missions(state, pkg, now, claim),
         crate::act42side::content::ORIGINAL | crate::act42side::content::RERUN => {
             act42side::confirm_gunsmith_missions(state, pkg, now, activity_id, claim)
+        }
+        id if act44side::is_edition(id) => {
+            act44side::confirm_informant_missions(state, pkg, now, id, claim)
         }
         _ => Ok(MissionOutcome::default()),
     }
@@ -3832,6 +3838,15 @@ fn confirm_loaded_activity_mission(
         }
         out.changed |= act42side::refresh_mission(state, pkg, meta)?;
     }
+    let informant = act44side::is_edition(&meta.mission_group);
+    if informant {
+        if !act44side::entry_unlocked(state)
+            || !activity_reward_window_open(state, pkg, now, meta, group)
+        {
+            return Ok(());
+        }
+        out.changed |= act44side::refresh_mission(state, pkg, meta)?;
+    }
     if state_of(state, &meta.ty, mission_id) != MISSION_STATE_ACTIVE
         || !progress_full(state, meta)
         || !conditions_met(state, pkg, meta)
@@ -3849,6 +3864,8 @@ fn confirm_loaded_activity_mission(
         std::borrow::Cow::Owned(act29side::claim_rewards(state, pkg, meta)?)
     } else if gunsmith {
         std::borrow::Cow::Owned(act42side::claim_rewards(state, pkg, meta)?)
+    } else if meta.mission_group == act44side::RERUN {
+        std::borrow::Cow::Owned(act44side::rerun_rewards(state, pkg, meta)?)
     } else if meta.mission_group == crate::act13d5::RERUN {
         std::borrow::Cow::Owned(meta.rewards.iter().cloned()
             .flat_map(|reward| crate::template_shop::casimir_rerun_rewards(pkg, state, reward))
@@ -3900,6 +3917,9 @@ fn confirm_loaded_activity_mission(
     }
     if gunsmith {
         crate::medal_progress::settle_gunsmith_medals(state, pkg, now)?;
+    }
+    if informant {
+        crate::medal_progress::settle_act44side_mission_medals(state, pkg, now)?;
     }
     Ok(())
 }

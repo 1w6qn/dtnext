@@ -1,5 +1,6 @@
-//! 相谈室·御影的营业、闲言碎语和成交回馈。
+//! 墟的活动进度、相谈室和奖励。
 
+mod battle;
 mod content;
 mod game;
 
@@ -9,16 +10,27 @@ use serde_json::{json, Value};
 
 use crate::ext::{ext_get, ext_set};
 use crate::grant::{grant_rewards_with_chars, RewardBundle};
-use crate::item::GrantedItem;
 use crate::RuleError;
 
+pub use battle::stage_belongs;
+pub(crate) use battle::{
+    adjust_drops, favor_bonus, player_stage_open, retro_stage, seed_stage_entries, stage_open,
+    stage_variant,
+};
 use content::Activity;
-use game::{Game, RESULT, SINGLE_RESULT};
+use game::{Game, RESULT};
 
 const TYPE: &str = "TYPE_ACT44SIDE";
-const MAIN_ENTRY: &str = "main_01-10";
-const ORIGINAL: &str = "act44side";
-const RERUN: &str = "act44sre";
+pub(crate) const MAIN_ENTRY: &str = "main_01-10";
+pub(crate) const ORIGINAL: &str = "act44side";
+pub(crate) const RERUN: &str = "act44sre";
+pub(crate) const RETRO: &str = "permanent_sidestory_34_Ato";
+const FAVOR_CHARACTERS: [&str; 4] = [
+    "char_1044_hsgma2",
+    "char_4202_haruka",
+    "char_4203_kichi",
+    "char_4199_makiri",
+];
 const ORIGINAL_MEDAL_TARGET: i64 = 175_000;
 pub(crate) const MEDAL_TEMPLATE: &str = "ActivityMilestonePoint";
 
@@ -34,43 +46,44 @@ pub fn is_activity(package: &Package, activity_id: &str) -> bool {
     content::is_activity(package, activity_id)
 }
 
+pub(crate) fn edition_at(package: &Package, now: i64, reward_period: bool) -> Option<&str> {
+    content::active_id(package, now, reward_period)
+}
+
 pub fn refresh(
     state: &mut PlayerState,
     package: &Package,
     now: i64,
     cleared_stage: Option<&str>,
 ) -> Result<Option<String>, RuleError> {
-    if cleared_stage.is_some_and(|stage| stage != MAIN_ENTRY && !stage.starts_with("act44")) {
+    if cleared_stage.is_some_and(|stage| stage != MAIN_ENTRY && !stage_belongs(stage)) {
         return Ok(None);
     }
-    let Some(id) = content::active_id(package, now) else {
+    seed_stage_entries(state, package, now)?;
+    let Some(id) = edition_at(package, now, true) else {
         return Ok(None);
     };
-    let activity = content::load(package, id)?;
-    if cleared_stage.is_some_and(|stage| stage != MAIN_ENTRY && stage != activity.entry_stage) {
+    if !passed(state, MAIN_ENTRY) {
         return Ok(None);
     }
+    crate::mission::refresh_informant(state, package, now)?;
+    let activity = content::load(package, id)?;
     let opened = initialize(state, id, &activity)?;
     Ok(opened.then(|| id.to_owned()))
 }
 
 fn initialize(state: &mut PlayerState, id: &str, activity: &Activity) -> Result<bool, RuleError> {
     let open_path = ["activity", TYPE, id, "outerOpen"];
-    let was_open = state.get(&open_path) == Some(Value::Bool(true));
+    let was_open = state
+        .get(&open_path)
+        .is_some_and(|flag| flag == true || flag == 1);
     let should_open =
         was_open || (passed(state, MAIN_ENTRY) && passed(state, &activity.entry_stage));
-    if !should_open && !state.contains(&["activity", TYPE, id]) {
-        return Ok(false);
-    }
-
-    let tokens = state.inventory_count(&activity.token_id);
+    let tokens = currency_count(state, id, &activity.token_id, "informantPt");
     let day = state
         .get_i64(&["activity", TYPE, id, "businessDay"])
         .unwrap_or(0);
     for (key, default) in [
-        ("coin", json!(0)),
-        ("favorList", json!([])),
-        ("informantPt", json!(tokens)),
         ("businessDay", json!(0)),
         ("isNew", json!(day == 0)),
         ("unlockedCustomers", json!({})),
@@ -81,6 +94,15 @@ fn initialize(state: &mut PlayerState, id: &str, activity: &Activity) -> Result<
             state.set_value(&path, default)?;
         }
     }
+    if let Some((shop, coin)) = shop_currency(id) {
+        let amount = currency_balance(state, id, coin, shop);
+        set_shop_balance(state, id, shop, amount)?;
+    }
+    state.set_value(
+        &["activity", TYPE, id, "favorList"],
+        json!(FAVOR_CHARACTERS),
+    )?;
+    state.set_i64(&["activity", TYPE, id, "informantPt"], tokens)?;
     for (key, default) in [("point", json!(0)), ("got", json!([]))] {
         let path = ["activity", TYPE, id, "milestone", key];
         if state.get(&path).is_none_or(|value| value.is_null()) {
@@ -95,7 +117,7 @@ fn initialize(state: &mut PlayerState, id: &str, activity: &Activity) -> Result<
     Ok(should_open && !was_open)
 }
 
-fn passed(state: &mut PlayerState, stage: &str) -> bool {
+pub(crate) fn passed(state: &mut PlayerState, stage: &str) -> bool {
     state
         .get_i64(&["dungeon", "stages", stage, "state"])
         .unwrap_or(0)
@@ -112,6 +134,9 @@ pub fn apply(
     let activity = content::load(package, activity_id)?;
     if !(activity.start..=activity.end).contains(&now) {
         return Err(RuleError::bad_request("相谈室当前未营业"));
+    }
+    if !passed(state, MAIN_ENTRY) {
+        return Err(RuleError::bad_request("请先通关主线 1-10"));
     }
     initialize(state, activity_id, &activity)?;
     if state.get(&["activity", TYPE, activity_id, "outerOpen"]) != Some(Value::Bool(true)) {
@@ -142,8 +167,7 @@ pub fn apply(
             let mut game: Game = serde_json::from_value(value).map_err(invalid_game)?;
             match action {
                 Action::Start => unreachable!(),
-                Action::Next(requested) if requested != game.state => return Ok(()),
-                Action::Next(RESULT) => {
+                Action::Next(RESULT) if game.state == RESULT => {
                     for row in game.settle {
                         if row.customer_id != game::BEGINNER {
                             state.set_i64(
@@ -169,10 +193,10 @@ pub fn apply(
                     state.set_value(&game_path, Value::Null)?;
                     return Ok(());
                 }
-                Action::Next(_) => {
+                Action::Next(requested) => {
                     let previous = game.state;
-                    game.advance(&activity, training, &mut rng)?;
-                    if previous == SINGLE_RESULT && game.state == RESULT {
+                    game.advance(&activity, requested, training, &mut rng)?;
+                    if previous != RESULT && game.state == RESULT {
                         let path = ["activity", TYPE, activity_id, "milestone", "point"];
                         let points = state.get_i64(&path).unwrap_or(0);
                         state.set_i64(&path, points.saturating_add(game.income()))?;
@@ -206,93 +230,105 @@ fn seed(state: &mut PlayerState, activity_id: &str, day: i64, now: i64) -> u64 {
 }
 
 fn spend_rumors(state: &mut PlayerState, id: &str, activity: &Activity) -> Result<(), RuleError> {
-    let path = ["activity", TYPE, id, "informantPt"];
-    let tokens = state.get_i64(&path).unwrap_or(0);
+    let tokens = currency_count(state, id, &activity.token_id, "informantPt");
     if tokens < activity.token_cost {
         return Err(RuleError::bad_request("闲言碎语不足"));
     }
     let remaining = tokens - activity.token_cost;
-    state.set_i64(&path, remaining)?;
-    if state.contains(&["inventory", &activity.token_id]) {
-        state.set_i64(&["inventory", &activity.token_id], remaining)?;
-    }
+    state.set_i64(&["activity", TYPE, id, "informantPt"], remaining)?;
+    state.set_i64(&["inventory", &activity.token_id], remaining)?;
     Ok(())
 }
 
-pub(crate) fn rumor_drop(
-    package: &Package,
-    now: i64,
-    stage_id: &str,
-    ap_cost: i64,
-) -> Option<RewardBundle> {
-    if ap_cost <= 0 || !rumor_stage(stage_id) {
-        return None;
+fn shop_currency(edition: &str) -> Option<(&'static str, &'static str)> {
+    match edition {
+        ORIGINAL => Some(("shop_act44side", "act44side_token_ticket")),
+        RERUN => Some(("shop_act44sre", "act44side_token_ticket_rep_1")),
+        _ => None,
     }
-    let id = content::active_id(package, now)?;
-    let end = package
-        .record("activity_table", "BasicInfo", id)?
-        .i64("EndTime")?;
-    let (token, item_type) = content::token(package, id)?;
-    (now <= end).then(|| RewardBundle::new(token, ap_cost, item_type))
 }
 
-fn rumor_stage(stage_id: &str) -> bool {
-    matches!(
-        stage_id.strip_prefix("act44side_"),
-        Some("01" | "02" | "03" | "04" | "05" | "06" | "07" | "08")
-    )
+pub(crate) fn currency_for_shop(shop_id: &str) -> Option<(&'static str, &'static str)> {
+    [ORIGINAL, RERUN].into_iter().find_map(|id| {
+        shop_currency(id)
+            .filter(|(shop, _)| *shop == shop_id)
+            .map(|(_, coin)| (id, coin))
+    })
 }
 
-pub(crate) fn original_district_open(package: &Package, stage_id: &str, now: i64) -> bool {
-    let in_district = rumor_stage(stage_id)
-        || matches!(
-            stage_id,
-            "act44side_st01"
-                | "act44side_tr01"
-                | "act44side_tr02"
-                | "act44side_st02"
-                | "act44side_st03"
-        );
-    if !in_district || content::active_id(package, now) != Some(ORIGINAL) {
-        return false;
+fn stored_currency(state: &mut PlayerState, id: &str, item: &str, field: &str) -> Option<i64> {
+    state
+        .get_i64(&["inventory", item])
+        .or_else(|| state.get_i64(&["activity", TYPE, id, field]))
+}
+
+fn currency_count(state: &mut PlayerState, id: &str, item: &str, field: &str) -> i64 {
+    stored_currency(state, id, item, field).unwrap_or(0).max(0)
+}
+
+pub(crate) fn currency_balance(
+    state: &mut PlayerState,
+    activity_id: &str,
+    item_id: &str,
+    shop: &str,
+) -> i64 {
+    state
+        .get_i64(&["inventory", item_id])
+        .or_else(|| state.get_i64(&["tshop", shop, "coin"]))
+        .or_else(|| state.get_i64(&["activity", TYPE, activity_id, "coin"]))
+        .unwrap_or(0)
+        .max(0)
+}
+
+fn set_shop_balance(
+    state: &mut PlayerState,
+    id: &str,
+    shop: &str,
+    amount: i64,
+) -> Result<(), RuleError> {
+    if !state.contains(&["tshop", shop]) {
+        state.set_value(&["tshop", shop], json!({"info": [], "progressInfo": {}}))?;
     }
-    // 复刻沿用这些关卡 ID，新内容包的关卡窗口已替换为复刻日期。
-    package
-        .record("activity_table", "BasicInfo", ORIGINAL)
-        .and_then(|record| record.i64("EndTime"))
-        .is_some_and(|end| now <= end)
+    state.set_i64(&["tshop", shop, "coin"], amount)?;
+    state.set_i64(&["activity", TYPE, id, "coin"], amount)?;
+    Ok(())
 }
 
-pub(crate) fn is_rumor(item_id: &str) -> bool {
-    matches!(
-        item_id,
-        "act44side_token_information" | "act44side_token_information_rep_1"
-    )
+pub(crate) fn grant_currency(
+    state: &mut PlayerState,
+    reward: &RewardBundle,
+) -> Result<bool, RuleError> {
+    let item = reward.id.as_str();
+    for id in [ORIGINAL, RERUN] {
+        if let Some((shop, coin)) = shop_currency(id).filter(|(_, coin)| *coin == item) {
+            let amount = currency_balance(state, id, coin, shop).saturating_add(reward.count);
+            state.set_i64(&["inventory", coin], amount)?;
+            set_shop_balance(state, id, shop, amount)?;
+            return Ok(true);
+        }
+    }
+    let id = match item {
+        "act44side_token_information" => ORIGINAL,
+        "act44side_token_information_rep_1" => RERUN,
+        _ => return Ok(false),
+    };
+    let amount = currency_count(state, id, item, "informantPt").saturating_add(reward.count);
+    state.set_i64(&["inventory", item], amount)?;
+    state.set_i64(&["activity", TYPE, id, "informantPt"], amount)?;
+    Ok(true)
 }
 
-pub(crate) fn sync_rumor_drop(
+pub(crate) fn replicate_reward(
     state: &mut PlayerState,
     package: &Package,
-    now: i64,
-    drop_rewards: &[GrantedItem],
-) -> Result<(), RuleError> {
-    let Some(reward) = drop_rewards.iter().find(|item| is_rumor(&item.id)) else {
-        return Ok(());
-    };
-    let Some(id) = content::active_id(package, now) else {
-        return Ok(());
-    };
-    if content::token(package, id).is_none_or(|(id, _)| id != reward.id) {
-        return Ok(());
+    activity_id: &str,
+    reward: &RewardBundle,
+) -> Result<Vec<RewardBundle>, RuleError> {
+    if activity_id == RERUN && reward.item_type == "FURN" {
+        crate::grant::replicate_furniture(state, package, activity_id, reward)
+    } else {
+        Ok(vec![reward.clone()])
     }
-    let path = ["activity", TYPE, id, "informantPt"];
-    let total = state.get_i64(&path).map_or_else(
-        || state.inventory_count(&reward.id),
-        |previous| previous.saturating_add(reward.count),
-    );
-    state.set_i64(&path, total)?;
-    state.set_i64(&["inventory", &reward.id], total)?;
-    Ok(())
 }
 
 pub struct Claim {
@@ -308,7 +344,7 @@ pub fn claim(
     milestone_id: Option<&str>,
 ) -> Result<Claim, RuleError> {
     let activity = content::load(package, activity_id)?;
-    if !(activity.start..=activity.reward_end).contains(&now) {
+    if !(activity.start..=activity.reward_end).contains(&now) || !passed(state, MAIN_ENTRY) {
         return Err(RuleError::bad_request("成交回馈未开放"));
     }
     let points = milestone_points(state, activity_id).unwrap_or(0);
@@ -337,18 +373,7 @@ pub fn claim(
         {
             continue;
         }
-        let reward = if activity_id == RERUN
-            && row.reward.item_type == "FURN"
-            && state
-                .get_i64(&["building", "furniture", &row.reward.id, "count"])
-                .unwrap_or(0)
-                >= row.reward.count
-        {
-            content::repeat_reward(package, activity_id, &row.reward.id).unwrap_or(row.reward)
-        } else {
-            row.reward
-        };
-        rewards.push(reward);
+        rewards.extend(replicate_reward(state, package, activity_id, &row.reward)?);
         milestone_list.push(row.id);
     }
     let items = grant_rewards_with_chars(state, package, now, &rewards)?.reward_items;
@@ -373,7 +398,7 @@ pub(crate) fn medal_progress(
     id: &str,
     target: i64,
 ) -> Option<(i64, i64)> {
-    let active = content::active_id(package, now)?;
+    let active = edition_at(package, now, true)?;
     match (active, id) {
         (ORIGINAL, ORIGINAL) => milestone_points(state, ORIGINAL).map(|points| (points, target)),
         // 较新的内容包仅保留复刻的勋章配置，首开期间仍按当期门槛结算。

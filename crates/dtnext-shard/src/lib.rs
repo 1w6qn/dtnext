@@ -4876,6 +4876,8 @@ impl ShardWorker {
                 self.append_activity_battle(uid, now, persist::OP_ACT25SIDE, &mut prepared)?;
             } else if dtnext_rules::act42side::stage_belongs(&outcome.stage_id) {
                 self.append_activity_battle(uid, now, persist::OP_ACT42SIDE, &mut prepared)?;
+            } else if dtnext_rules::act44side::stage_belongs(&outcome.stage_id) {
+                self.append_activity_battle(uid, now, persist::OP_ACT44SIDE, &mut prepared)?;
             } else if dtnext_rules::act21side::stage_belongs(&outcome.stage_id) {
                 self.append_activity_battle(uid, now, OP_QUEST_BATTLE_START, &mut prepared)?;
             } else {
@@ -5108,6 +5110,8 @@ impl ShardWorker {
             Some(persist::OP_ACT29SIDE)
         } else if stage_id.is_some_and(dtnext_rules::act42side::stage_belongs) {
             Some(persist::OP_ACT42SIDE)
+        } else if stage_id.is_some_and(dtnext_rules::act44side::stage_belongs) {
+            Some(persist::OP_ACT44SIDE)
         } else if stage_id.is_some_and(dtnext_rules::act21side::stage_belongs) {
             Some(OP_QUEST_BATTLE_FINISH)
         } else if volcano {
