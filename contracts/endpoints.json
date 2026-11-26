@@ -9015,6 +9015,111 @@
       }
     },
     {
+      "service": "activity/act42side/getDailyRewards",
+      "path": "/activity/act42side/getDailyRewards",
+      "method": "POST",
+      "request": "Act42sideDailyRewardRequest",
+      "response": "Act42sideDailyRewardResponse",
+      "envelope": "delta",
+      "priority": 1,
+      "status": 200,
+      "state": "implemented",
+      "source": "client-decompiled",
+      "body": {
+        "mode": "strict-object",
+        "fields": [
+          { "name": "activity_id", "wire": ["activityId"], "ty": "string", "required": true }
+        ]
+      },
+      "handler": "act42side-get-daily-rewards",
+      "auth": true,
+      "response_layout": {
+        "fields": [
+          { "name": "rewards", "kind": "json" },
+          { "name": "playerDataDelta", "kind": "delta" }
+        ]
+      }
+    },
+    {
+      "service": "activity/act42side/getDailyTrustedItem",
+      "path": "/activity/act42side/getDailyTrustedItem",
+      "method": "POST",
+      "request": "Act42sideTrustTokenRequest",
+      "response": "Act42sideTrustTokenResponse",
+      "envelope": "delta",
+      "priority": 1,
+      "status": 200,
+      "state": "implemented",
+      "source": "client-decompiled",
+      "body": {
+        "mode": "strict-object",
+        "fields": [
+          { "name": "activity_id", "wire": ["activityId"], "ty": "string", "required": true }
+        ]
+      },
+      "handler": "act42side-get-daily-trusted-item",
+      "auth": true,
+      "response_layout": {
+        "fields": [
+          { "name": "playerDataDelta", "kind": "delta" }
+        ]
+      }
+    },
+    {
+      "service": "activity/act42side/acceptTask",
+      "path": "/activity/act42side/acceptTask",
+      "method": "POST",
+      "request": "Act42sideAcceptTaskRequest",
+      "response": "Act42sideAcceptTaskResponse",
+      "envelope": "delta",
+      "priority": 1,
+      "status": 200,
+      "state": "implemented",
+      "source": "client-decompiled",
+      "body": {
+        "mode": "strict-object",
+        "fields": [
+          { "name": "activity_id", "wire": ["activityId"], "ty": "string", "required": true },
+          { "name": "task_id", "wire": ["taskId"], "ty": "string", "required": true }
+        ]
+      },
+      "handler": "act42side-accept-task",
+      "auth": true,
+      "response_layout": {
+        "fields": [
+          { "name": "playerDataDelta", "kind": "delta" }
+        ]
+      }
+    },
+    {
+      "service": "activity/act42side/confirmTask",
+      "path": "/activity/act42side/confirmTask",
+      "method": "POST",
+      "request": "Act42sideSubmitTaskRequest",
+      "response": "Act42sideSubmitTaskResponse",
+      "envelope": "delta",
+      "priority": 1,
+      "status": 200,
+      "state": "implemented",
+      "source": "client-decompiled",
+      "body": {
+        "mode": "strict-object",
+        "fields": [
+          { "name": "activity_id", "wire": ["activityId"], "ty": "string", "required": true },
+          { "name": "task_id", "wire": ["taskId"], "ty": "string", "required": true }
+        ]
+      },
+      "handler": "act42side-confirm-task",
+      "auth": true,
+      "response_layout": {
+        "fields": [
+          { "name": "rewards", "kind": "json" },
+          { "name": "push_message", "wire": "pushMessage", "kind": "optional-json" },
+          { "name": "playerDataDelta", "kind": "delta" }
+        ]
+      }
+    },
+    {
       "service": "activity/act44side/startGame",
       "path": "/activity/act44side/startGame",
       "method": "POST",

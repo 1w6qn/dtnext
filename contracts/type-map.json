@@ -7,14 +7,14 @@
     "classes": 24518,
     "request_classes": 747,
     "response_classes": 686,
-    "paths": 458,
-    "both": 355,
+    "paths": 462,
+    "both": 359,
     "request_only": 3,
     "response_only": 2,
     "unmatched": 98,
     "bind_pairs": 13,
     "bind_hits": 13,
-    "manual_overrides": 219
+    "manual_overrides": 223
   },
   "ground_truth": [
     {
@@ -1820,6 +1820,134 @@
       },
       "envelope": "delta",
       "evidence": "PC 2.7.91 Torappu.UI.Firework.FireworkService.USE_HINT、客户端字符串表及同族 DTO。"
+    },
+    {
+      "path": "/activity/act42side/acceptTask",
+      "request": {
+        "class": "Act42sideAcceptTaskRequest",
+        "confidence": "manual-override",
+        "base": null,
+        "fields": [
+          {
+            "name": "activityId",
+            "ty": "string"
+          },
+          {
+            "name": "taskId",
+            "ty": "string"
+          }
+        ]
+      },
+      "response": {
+        "class": "Act42sideAcceptTaskResponse",
+        "confidence": "manual-override",
+        "base": "PlayerDeltaResponse",
+        "fields": [
+          {
+            "name": "playerDataDelta",
+            "ty": "PlayerDataDelta"
+          }
+        ]
+      },
+      "envelope": "delta",
+      "evidence": "2.7.71 Torappu.Activity.Act42side.Act42sideService.ACCEPT_TASK 及 Act42sideAcceptTask 请求／响应 DTO。"
+    },
+    {
+      "path": "/activity/act42side/confirmTask",
+      "request": {
+        "class": "Act42sideSubmitTaskRequest",
+        "confidence": "manual-override",
+        "base": null,
+        "fields": [
+          {
+            "name": "activityId",
+            "ty": "string"
+          },
+          {
+            "name": "taskId",
+            "ty": "string"
+          }
+        ]
+      },
+      "response": {
+        "class": "Act42sideSubmitTaskResponse",
+        "confidence": "manual-override",
+        "base": "PlayerDeltaResponse",
+        "fields": [
+          {
+            "name": "playerDataDelta",
+            "ty": "PlayerDataDelta"
+          },
+          {
+            "name": "pushMessage",
+            "ty": "List<PlayerPushMessage>"
+          },
+          {
+            "name": "rewards",
+            "ty": "List<RewardItemModel>"
+          }
+        ]
+      },
+      "envelope": "delta",
+      "evidence": "2.7.71 Torappu.Activity.Act42side.Act42sideService.SUBMIT_TASK 及 Act42sideSubmitTask 请求／响应 DTO。"
+    },
+    {
+      "path": "/activity/act42side/getDailyRewards",
+      "request": {
+        "class": "Act42sideDailyRewardRequest",
+        "confidence": "manual-override",
+        "base": null,
+        "fields": [
+          {
+            "name": "activityId",
+            "ty": "string"
+          }
+        ]
+      },
+      "response": {
+        "class": "Act42sideDailyRewardResponse",
+        "confidence": "manual-override",
+        "base": "PlayerDeltaResponse",
+        "fields": [
+          {
+            "name": "playerDataDelta",
+            "ty": "PlayerDataDelta"
+          },
+          {
+            "name": "rewards",
+            "ty": "List<RewardItemModel>"
+          }
+        ]
+      },
+      "envelope": "delta",
+      "evidence": "2.7.71 Torappu.Activity.Act42side.Act42sideService.DAILY_REWARD 及 Act42sideDailyReward 请求／响应 DTO。"
+    },
+    {
+      "path": "/activity/act42side/getDailyTrustedItem",
+      "request": {
+        "class": "Act42sideTrustTokenRequest",
+        "confidence": "manual-override",
+        "base": null,
+        "fields": [
+          {
+            "name": "activityId",
+            "ty": "string"
+          }
+        ]
+      },
+      "response": {
+        "class": "Act42sideTrustTokenResponse",
+        "confidence": "manual-override",
+        "base": "PlayerDeltaResponse",
+        "fields": [
+          {
+            "name": "playerDataDelta",
+            "ty": "PlayerDataDelta"
+          }
+        ]
+      },
+      "envelope": "delta",
+      "evidence": "2.7.71 Torappu.Activity.Act42side.Act42sideService.TRUST_TOKEN 及 Act42sideTrustToken 请求／响应 DTO。"
     },
     {
       "path": "/activity/act44side/nextState",

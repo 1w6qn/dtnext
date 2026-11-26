@@ -14,6 +14,7 @@ mod act29side;
 mod act35side;
 mod act38side;
 mod act3d0;
+mod act42side;
 mod act44side;
 mod act46side;
 mod act54side;
@@ -58,7 +59,7 @@ pub use dtnext_rules::social_profile::SocialProfileContext;
 pub use request::parse_recycle_cost_items;
 pub use request::{
     Act12SideCommand, Act24SideCommand, Act29SideCommand, Act35SideCommand, Act38SideCommand,
-    Act3D0Command, Act44SideCommand, Act46SideCommand, Act54SideCommand, ActivityMissionClaim,
+    Act3D0Command, Act42SideCommand, Act44SideCommand, Act46SideCommand, Act54SideCommand, ActivityMissionClaim,
     ArcadeCommand, ArkOdcCommand, ClueOp, MailGrantItem, Rlv2Command, ShardRequest,
 };
 pub use router::{
@@ -544,6 +545,7 @@ impl ShardWorker {
         self.refresh_act3d0(uid, ts)?;
         self.refresh_act35side(uid, ts)?;
         self.refresh_act38side(uid, ts, None)?;
+        self.refresh_act42side(uid, ts)?;
         self.refresh_act44side(uid, ts)?;
         self.refresh_act46side(uid, ts, None)?;
         self.refresh_act54side(uid, ts)?;
@@ -615,6 +617,7 @@ impl ShardWorker {
         self.refresh_act3d0(uid, ts)?;
         self.refresh_act35side(uid, ts)?;
         self.refresh_act38side(uid, ts, None)?;
+        self.refresh_act42side(uid, ts)?;
         self.refresh_act44side(uid, ts)?;
         self.refresh_act46side(uid, ts, None)?;
         self.refresh_act54side(uid, ts)?;
@@ -4864,6 +4867,8 @@ impl ShardWorker {
                 self.append_activity_battle(uid, now, persist::OP_ACT12SIDE, &mut prepared)?;
             } else if dtnext_rules::act25side::content::stage_belongs(&outcome.stage_id) {
                 self.append_activity_battle(uid, now, persist::OP_ACT25SIDE, &mut prepared)?;
+            } else if dtnext_rules::act42side::stage_belongs(&outcome.stage_id) {
+                self.append_activity_battle(uid, now, persist::OP_ACT42SIDE, &mut prepared)?;
             } else if dtnext_rules::act21side::stage_belongs(&outcome.stage_id) {
                 self.append_activity_battle(uid, now, OP_QUEST_BATTLE_START, &mut prepared)?;
             } else {
@@ -5076,6 +5081,8 @@ impl ShardWorker {
             Some(persist::OP_ACT12SIDE)
         } else if stage_id.is_some_and(dtnext_rules::act25side::content::stage_belongs) {
             Some(persist::OP_ACT25SIDE)
+        } else if stage_id.is_some_and(dtnext_rules::act42side::stage_belongs) {
+            Some(persist::OP_ACT42SIDE)
         } else if stage_id.is_some_and(dtnext_rules::act21side::stage_belongs) {
             Some(OP_QUEST_BATTLE_FINISH)
         } else {
@@ -5226,6 +5233,7 @@ impl ShardWorker {
             act44side::with_unlock_push(push_message, outcome.informant_unlock.as_deref())?;
         let mut activity_push = outcome.tarot.push;
         activity_push.extend(outcome.lone_trail_push);
+        activity_push.extend(outcome.gunsmith_push);
         let push_message = act54side::with_push(push_message, activity_push)?;
         let push_message =
             act29side::with_unlock_push(push_message, outcome.tuning_unlock.as_deref())?;

@@ -25,6 +25,7 @@ pub const FULL_POTENTIAL_CONTAINER: &str = "FullPotentialCharacters";
 pub const FULL_POTENTIAL_TYPE: &str = "VOUCHER_FULL_POTENTIAL";
 pub(crate) const ARKODC_SUPPLY_PACK: &str = "randomMaterial_act53side";
 pub(crate) const FIREWORK_BUCKET: &str = "randomMaterial_act38side";
+const FIREARM_WORKSHOP_GIFTBOX: &str = "randomMaterial_act42side";
 const TUNING_SUPPLY_PACK: &str = "randomMaterial_leith2";
 const LONE_TRAIL_SUPPLY_PACK: &str = "randomMaterial_rhine2";
 
@@ -38,6 +39,12 @@ static ARKODC_SUPPLY_POOL: LazyLock<Value> = LazyLock::new(|| {
 static FIREWORK_BUCKET_POOL: LazyLock<Value> = LazyLock::new(|| {
     serde_json::from_str(include_str!("depot/firework_bucket.json"))
         .expect("狂欢烟花桶内置配置无效")
+});
+
+// PRTS r431456 列出 19 种候选材料。缺少官服权重，部署侧 materialGacha 可覆盖等权默认值。
+static FIREARM_WORKSHOP_POOL: LazyLock<Value> = LazyLock::new(|| {
+    serde_json::from_str(include_str!("depot/firearm_workshop_giftbox.json"))
+        .expect("铳械工坊赠品盒内置配置无效")
 });
 
 // 查访补给候选见 PRTS r431157。官服权重未公开，私服缺省等权。
@@ -413,6 +420,7 @@ fn random_info(
         .or_else(|| match (char_pool, id) {
             (false, ARKODC_SUPPLY_PACK) => Some(&*ARKODC_SUPPLY_POOL),
             (false, FIREWORK_BUCKET) => Some(&*FIREWORK_BUCKET_POOL),
+            (false, FIREARM_WORKSHOP_GIFTBOX) => Some(&*FIREARM_WORKSHOP_POOL),
             (false, TUNING_SUPPLY_PACK) => Some(&*TUNING_SUPPLY_POOL),
             (false, LONE_TRAIL_SUPPLY_PACK) => Some(&*LONE_TRAIL_SUPPLY_POOL),
             _ => None,

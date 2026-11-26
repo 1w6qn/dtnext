@@ -7,6 +7,7 @@
 //! - 八月集市的价格与库存依照 PRTS 首开及复刻货单。缺完整目录时按货单顺序编号，
 //!   与历史存档可见的商品键和 `char_folnic_progress` 对齐。
 //! - 苦鳞酒馆的活动目录缺失时，按历史存档与 PRTS 的库存和价格表恢复。
+//! - 首开甜梦会堂按 PRTS「众生行记」r448226 的价格和库存恢复，商品键沿用复刻编号形式。
 //! - 数组/字典统一归一；保留分组开放时间与 allPriceDict，后者的 maxPrice 语义未证实，
 //!   不能由售价求和覆盖。列表不改状态；nextSyncTime 按下一组开放时间推算，无后续为 -1。
 //! - NORMAL 在 info 记限购；PROGRESS 按原生 progressInfo.order/count 每次购买一档，
@@ -29,6 +30,7 @@ use dtnext_data::Package;
 use dtnext_state::PlayerState;
 use serde_json::{json, Map, Value};
 
+use crate::act42side::economy as act42side_economy;
 use crate::blob_source::{BlobSource, DirSource};
 use crate::grant::{grant_rewards, RewardBundle};
 use crate::RuleError;
@@ -389,6 +391,8 @@ impl TemplateShopTables {
                 | RERUN_SHOP
                 | act25side::ORIGINAL_SHOP
                 | act25side::RERUN_SHOP
+                | act42side_economy::ORIGINAL_SHOP
+                | act42side_economy::RERUN_SHOP
         ) && state
             .get_i64(&["dungeon", "stages", "main_01-10", "state"])
             .unwrap_or_default()
@@ -521,6 +525,14 @@ impl TemplateShopTables {
                     good.get("item")
                         .ok_or_else(|| RuleError::internal("模板商店奖励缺失"))?,
                 )?;
+                if shop_id == act42side_economy::ORIGINAL_SHOP
+                    && reward.item_type == "CHAR_SKIN"
+                    && state
+                        .get_i64(&["skin", "characterSkins", &reward.id])
+                        .is_some_and(|owned| owned > 0)
+                {
+                    return Ok(BuyOutcome::rejected());
+                }
                 let Some(amount) = reward
                     .count
                     .checked_mul(count)
@@ -552,7 +564,11 @@ impl TemplateShopTables {
             if reward.item_type == "FURN"
                 && matches!(
                     shop_id,
-                    ACT5SRE_SHOP_ID | "shop_act20sre" | RERUN_SHOP | act25side::RERUN_SHOP
+                    ACT5SRE_SHOP_ID
+                        | "shop_act20sre"
+                        | RERUN_SHOP
+                        | act25side::RERUN_SHOP
+                        | act42side_economy::RERUN_SHOP
                 )
             {
                 let package =
@@ -565,6 +581,12 @@ impl TemplateShopTables {
                     act25side::RERUN_SHOP => {
                         act25side::replicate_furniture(state, package, reward)?
                     }
+                    act42side_economy::RERUN_SHOP => crate::grant::replicate_furniture(
+                        state,
+                        package,
+                        act42side_economy::RERUN,
+                        reward,
+                    )?,
                     _ => crate::act21side::economy::replicate_furniture(state, package, reward)?,
                 };
             }

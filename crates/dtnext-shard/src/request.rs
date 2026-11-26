@@ -82,6 +82,13 @@ pub enum Act38SideCommand {
     },
 }
 
+pub enum Act42SideCommand {
+    GetDailyRewards,
+    GetDailyTrustedItem,
+    AcceptTask { task_id: String },
+    ConfirmTask { task_id: String },
+}
+
 pub enum Act44SideCommand {
     StartGame,
     NextState { state: i64 },
@@ -1545,6 +1552,13 @@ pub enum ShardRequest {
         command: Act38SideCommand,
         reply: oneshot::Sender<ShardResult>,
     },
+    Act42Side {
+        uid: String,
+        now: i64,
+        activity_id: String,
+        command: Act42SideCommand,
+        reply: oneshot::Sender<ShardResult>,
+    },
     Act44Side {
         uid: String,
         now: i64,
@@ -2416,6 +2430,7 @@ impl ShardRequest {
             | Self::Act3D0 { uid, now, .. }
             | Self::Act35Side { uid, now, .. }
             | Self::Act38Side { uid, now, .. }
+            | Self::Act42Side { uid, now, .. }
             | Self::Act44Side { uid, now, .. }
             | Self::Act54Side { uid, now, .. }
             | Self::ArkOdc { uid, now, .. }
