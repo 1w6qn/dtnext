@@ -454,6 +454,7 @@ pub struct FinishStoryOutcome {
     pub carving_unlock: Option<String>,
     pub informant_unlock: Option<String>,
     pub newspaper_unlocks: crate::act55side::Unlocks,
+    pub tarot_push: Vec<Value>,
     /// 是否写过存档（决定 delta 是否有内容）。
     pub changed: bool,
 }
@@ -549,6 +550,7 @@ pub fn finish_story_stage(
     let carving_unlock = crate::act35side::refresh(&mut draft, package, now, Some((stage_id, 0)))?;
     let informant_unlock = crate::act44side::refresh(&mut draft, package, now, Some(stage_id))?;
     let newspaper_unlocks = crate::act55side::refresh(&mut draft, package, now, Some(stage_id))?;
+    let tarot_push = crate::act54side::refresh(&mut draft, package, now, Some(stage_id))?.push;
     *state = draft;
     Ok(FinishStoryOutcome {
         result: 0,
@@ -557,6 +559,7 @@ pub fn finish_story_stage(
         carving_unlock,
         informant_unlock,
         newspaper_unlocks,
+        tarot_push,
         changed: true,
     })
 }

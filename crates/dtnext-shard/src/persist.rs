@@ -1514,3 +1514,4 @@ pub const OP_ACT55SIDE: u16 = 312;
 pub const OP_ACT38SIDE: u16 = 313;
 /// 相谈室·御影玩家状态，随 OP_USER_COMMIT_V2 记录已提交分区。
 pub const OP_ACT44SIDE: u16 = 314;
+pub const OP_ACT54SIDE: u16 = 315;

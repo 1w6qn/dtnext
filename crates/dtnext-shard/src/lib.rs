@@ -5,6 +5,7 @@ mod act35side;
 mod act38side;
 mod act44side;
 mod act46side;
+mod act54side;
 mod act55side;
 mod activity_checkin;
 mod april_fool;
@@ -38,9 +39,8 @@ pub use dtnext_rules::act38side::PlateSlot as FireworkPlateSlot;
 pub use dtnext_rules::social_profile::SocialProfileContext;
 pub use request::parse_recycle_cost_items;
 pub use request::{
-    Act35SideCommand, Act38SideCommand, Act44SideCommand, Act46SideCommand, ArcadeCommand,
-    ArkOdcCommand, ClueOp,
-    MailGrantItem, Rlv2Command, ShardRequest,
+    Act35SideCommand, Act38SideCommand, Act44SideCommand, Act46SideCommand, Act54SideCommand,
+    ArcadeCommand, ArkOdcCommand, ClueOp, MailGrantItem, Rlv2Command, ShardRequest,
 };
 pub use router::{
     ControlError, ControlHandle, ControlPlayer, ControlPlayerMeta, ControlReply, ControlRequest,
@@ -516,6 +516,7 @@ impl ShardWorker {
         self.refresh_act38side(uid, ts, None)?;
         self.refresh_act44side(uid, ts)?;
         self.refresh_act46side(uid, ts, None)?;
+        self.refresh_act54side(uid, ts)?;
         self.refresh_act55side(uid, ts)?;
         self.refresh_arcade(uid, ts)?;
         self.refresh_arkodc(uid, ts)?;
@@ -575,6 +576,7 @@ impl ShardWorker {
         self.refresh_act38side(uid, ts, None)?;
         self.refresh_act44side(uid, ts)?;
         self.refresh_act46side(uid, ts, None)?;
+        self.refresh_act54side(uid, ts)?;
         self.refresh_act55side(uid, ts)?;
         self.refresh_arcade(uid, ts)?;
         self.refresh_arkodc(uid, ts)?;
@@ -4965,6 +4967,7 @@ impl ShardWorker {
                 "isReplay": outcome.is_replay,
                 "autoReplayCancelled": outcome.auto_replay_cancelled,
                 "socialPatch": social_patch,
+                "act54side": outcome.tarot.saved,
             }))
             .map_err(|err| ShardError::internal(err.to_string()))?;
             self.store
@@ -5041,6 +5044,7 @@ impl ShardWorker {
         let push_message = act38side::with_unlock_push(push_message, firework_opened)?;
         let push_message =
             act44side::with_unlock_push(push_message, outcome.informant_unlock.as_deref())?;
+        let push_message = act54side::with_push(push_message, outcome.tarot.push)?;
         Self::tower_bytes(response::quest_battle_finish_body(
             outcome.result,
             outcome.ap_fail_return,
