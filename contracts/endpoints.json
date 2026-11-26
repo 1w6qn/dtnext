@@ -24708,6 +24708,313 @@
         ]
       },
       "note": "voiceLan is the integer enum VoiceLangType, spelled voiceLan in AutoChessChooseSkinVoiceRequest:461517-461525."
+    },
+    {
+      "service": "activity/enemyDuel/singleBattleStart",
+      "path": "/activity/enemyDuel/singleBattleStart",
+      "method": "POST",
+      "request": "EnemyDuelSingleBattleStartRequest",
+      "response": "EnemyDuelSingleBattleStartResponse",
+      "envelope": "delta",
+      "priority": 1,
+      "status": 200,
+      "state": "implemented",
+      "source": "client-decompiled",
+      "type_source": "internal",
+      "surface": "generic",
+      "body": {
+        "mode": "strict-object",
+        "fields": [
+          {"name": "activity_id", "wire": ["activityId"], "ty": "string", "required": true},
+          {"name": "mode_id", "wire": ["modeId"], "ty": "string", "required": true}
+        ]
+      },
+      "handler": "enemy-duel-single-battle-start",
+      "auth": true,
+      "response_layout": {
+        "fields": [
+          {"name": "result", "kind": "i64"},
+          {"name": "battle_id", "wire": "battleId", "kind": "json"},
+          {"name": "ap_fail_return", "wire": "apFailReturn", "kind": "i64"},
+          {"name": "is_ap_protect", "wire": "isApProtect", "kind": "i64"},
+          {"name": "in_ap_protect_period", "wire": "inApProtectPeriod", "kind": "bool"},
+          {"name": "notify_power_score_not_enough_if_failed", "wire": "notifyPowerScoreNotEnoughIfFailed", "kind": "bool"},
+          {"name": "playerDataDelta", "kind": "delta"}
+        ]
+      },
+      "note": "Torappu.UI.EnemyDuel.EnemyDuelServiceCode and endpoint DTOs, PC client 2.7.71. Module service codes are outside the global ServiceCode manifest."
+    },
+    {
+      "service": "activity/enemyDuel/singleBattleFinish",
+      "path": "/activity/enemyDuel/singleBattleFinish",
+      "method": "POST",
+      "request": "EnemyDuelSingleBattleFinishRequest",
+      "response": "EnemyDuelSingleBattleFinishResponse",
+      "envelope": "delta",
+      "priority": 1,
+      "status": 200,
+      "state": "implemented",
+      "source": "client-decompiled",
+      "type_source": "internal",
+      "surface": "generic",
+      "body": {
+        "mode": "strict-object",
+        "fields": [
+          {"name": "activity_id", "wire": ["activityId"], "ty": "string", "required": true},
+          {"name": "data", "wire": ["data"], "ty": "string", "required": false},
+          {"name": "battle_data", "wire": ["battleData"], "ty": "json", "required": false},
+          {"name": "settle", "wire": ["settle"], "ty": "json", "required": true},
+          {"name": "survive_units", "wire": ["surviveUnits"], "ty": "json", "required": false},
+          {"name": "born_units", "wire": ["bornUnits"], "ty": "json", "required": false}
+        ]
+      },
+      "handler": "enemy-duel-single-battle-finish",
+      "auth": true,
+      "response_layout": {
+        "fields": [
+          {"name": "result", "kind": "i64"},
+          {"name": "ap_fail_return", "wire": "apFailReturn", "kind": "i64"},
+          {"name": "item_return", "wire": "itemReturn", "kind": "json"},
+          {"name": "rewards", "kind": "json"},
+          {"name": "unusual_rewards", "wire": "unusualRewards", "kind": "json"},
+          {"name": "override_rewards", "wire": "overrideRewards", "kind": "json"},
+          {"name": "additional_rewards", "wire": "additionalRewards", "kind": "json"},
+          {"name": "diamond_material_rewards", "wire": "diamondMaterialRewards", "kind": "json"},
+          {"name": "furniture_rewards", "wire": "furnitureRewards", "kind": "json"},
+          {"name": "gold_scale", "wire": "goldScale", "kind": "json"},
+          {"name": "exp_scale", "wire": "expScale", "kind": "json"},
+          {"name": "first_rewards", "wire": "firstRewards", "kind": "json"},
+          {"name": "unlock_stages", "wire": "unlockStages", "kind": "json"},
+          {"name": "pry_result", "wire": "pryResult", "kind": "json"},
+          {"name": "alert", "kind": "json"},
+          {"name": "suggest_friend", "wire": "suggestFriend", "kind": "bool"},
+          {"name": "extra", "kind": "optional-json"},
+          {"name": "choice_cnt", "wire": "choiceCnt", "kind": "json"},
+          {"name": "comment_id", "wire": "commentId", "kind": "json"},
+          {"name": "is_high_score", "wire": "isHighScore", "kind": "bool"},
+          {"name": "rank_list", "wire": "rankList", "kind": "json"},
+          {"name": "daily_mission", "wire": "dailyMission", "kind": "json"},
+          {"name": "bp", "kind": "i64"},
+          {"name": "playerDataDelta", "kind": "delta"}
+        ]
+      },
+      "note": "Torappu.UI.EnemyDuel.EnemyDuelServiceCode and endpoint DTOs, PC client 2.7.71. Module service codes are outside the global ServiceCode manifest."
+    },
+    {
+      "service": "activity/enemyDuel/startMatch",
+      "path": "/activity/enemyDuel/startMatch",
+      "method": "POST",
+      "request": "EnemyDuelStartMatchRequest",
+      "response": "EnemyDuelStartMatchResponse",
+      "envelope": "delta",
+      "priority": 1,
+      "status": 200,
+      "state": "implemented",
+      "source": "client-decompiled",
+      "type_source": "internal",
+      "surface": "generic",
+      "body": {
+        "mode": "strict-object",
+        "fields": [
+          {"name": "activity_id", "wire": ["activityId"], "ty": "string", "required": true},
+          {"name": "mode_id", "wire": ["modeId"], "ty": "string", "required": true}
+        ]
+      },
+      "handler": "enemy-duel-start-match",
+      "auth": true,
+      "response_layout": {
+        "fields": [
+          {"name": "result", "kind": "i64"},
+          {"name": "playerDataDelta", "kind": "delta"}
+        ]
+      },
+      "note": "Torappu.UI.EnemyDuel.EnemyDuelServiceCode and endpoint DTOs, PC client 2.7.71. Module service codes are outside the global ServiceCode manifest."
+    },
+    {
+      "service": "activity/enemyDuel/queryMatch",
+      "path": "/activity/enemyDuel/queryMatch",
+      "method": "POST",
+      "request": "EnemyDuelQueryMatchRequest",
+      "response": "EnemyDuelQueryMatchResponse",
+      "envelope": "delta",
+      "priority": 1,
+      "status": 200,
+      "state": "implemented",
+      "source": "client-decompiled",
+      "type_source": "internal",
+      "surface": "generic",
+      "body": {
+        "mode": "strict-object",
+        "fields": [
+          {"name": "activity_id", "wire": ["activityId"], "ty": "string", "required": true},
+          {"name": "need_leave", "wire": ["needLeave"], "ty": "bool", "required": false}
+        ]
+      },
+      "handler": "enemy-duel-query-match",
+      "auth": true,
+      "response_layout": {
+        "fields": [
+          {"name": "result", "kind": "i64"},
+          {"name": "team", "kind": "json"},
+          {"name": "info", "kind": "optional-json"},
+          {"name": "player_cnt", "wire": "playerCnt", "kind": "i64"},
+          {"name": "playerDataDelta", "kind": "delta"}
+        ]
+      },
+      "note": "Torappu.UI.EnemyDuel.EnemyDuelServiceCode and endpoint DTOs, PC client 2.7.71. Module service codes are outside the global ServiceCode manifest."
+    },
+    {
+      "service": "activity/enemyDuel/createTeam",
+      "path": "/activity/enemyDuel/createTeam",
+      "method": "POST",
+      "request": "EnemyDuelCreateTeamRequest",
+      "response": "EnemyDuelCreateTeamResponse",
+      "envelope": "delta",
+      "priority": 1,
+      "status": 200,
+      "state": "implemented",
+      "source": "client-decompiled",
+      "type_source": "internal",
+      "surface": "generic",
+      "body": {
+        "mode": "strict-object",
+        "fields": [
+          {"name": "activity_id", "wire": ["activityId"], "ty": "string", "required": true},
+          {"name": "mode_id", "wire": ["modeId"], "ty": "string", "required": true}
+        ]
+      },
+      "handler": "enemy-duel-create-team",
+      "auth": true,
+      "response_layout": {
+        "fields": [
+          {"name": "result", "kind": "i64"},
+          {"name": "team", "kind": "json"},
+          {"name": "playerDataDelta", "kind": "delta"}
+        ]
+      },
+      "note": "Torappu.UI.EnemyDuel.EnemyDuelServiceCode and endpoint DTOs, PC client 2.7.71. Module service codes are outside the global ServiceCode manifest."
+    },
+    {
+      "service": "activity/enemyDuel/joinTeam",
+      "path": "/activity/enemyDuel/joinTeam",
+      "method": "POST",
+      "request": "EnemyDuelJoinTeamRequest",
+      "response": "EnemyDuelJoinTeamResponse",
+      "envelope": "delta",
+      "priority": 1,
+      "status": 200,
+      "state": "implemented",
+      "source": "client-decompiled",
+      "type_source": "internal",
+      "surface": "generic",
+      "body": {
+        "mode": "strict-object",
+        "fields": [
+          {"name": "activity_id", "wire": ["activityId"], "ty": "string", "required": true},
+          {"name": "team_id", "wire": ["teamId"], "ty": "string", "required": true}
+        ]
+      },
+      "handler": "enemy-duel-join-team",
+      "auth": true,
+      "response_layout": {
+        "fields": [
+          {"name": "result", "kind": "i64"},
+          {"name": "team", "kind": "json"},
+          {"name": "playerDataDelta", "kind": "delta"}
+        ]
+      },
+      "note": "Torappu.UI.EnemyDuel.EnemyDuelServiceCode and endpoint DTOs, PC client 2.7.71. EnemyDuelJoinTeamInfo adds modeId."
+    },
+    {
+      "service": "activity/enemyDuel/multiBattleStart",
+      "path": "/activity/enemyDuel/multiBattleStart",
+      "method": "POST",
+      "request": "EnemyDuelMultiBattleStartRequest",
+      "response": "EnemyDuelMultiBattleStartResponse",
+      "envelope": "delta",
+      "priority": 1,
+      "status": 200,
+      "state": "implemented",
+      "source": "client-decompiled",
+      "type_source": "internal",
+      "surface": "generic",
+      "body": {
+        "mode": "strict-object",
+        "fields": [
+          {"name": "activity_id", "wire": ["activityId"], "ty": "string", "required": true},
+          {"name": "scene_id", "wire": ["sceneId"], "ty": "string", "required": true}
+        ]
+      },
+      "handler": "enemy-duel-multi-battle-start",
+      "auth": true,
+      "response_layout": {
+        "fields": [
+          {"name": "result", "kind": "i64"},
+          {"name": "battle_id", "wire": "battleId", "kind": "json"},
+          {"name": "ap_fail_return", "wire": "apFailReturn", "kind": "i64"},
+          {"name": "is_ap_protect", "wire": "isApProtect", "kind": "i64"},
+          {"name": "in_ap_protect_period", "wire": "inApProtectPeriod", "kind": "bool"},
+          {"name": "notify_power_score_not_enough_if_failed", "wire": "notifyPowerScoreNotEnoughIfFailed", "kind": "bool"},
+          {"name": "playerDataDelta", "kind": "delta"}
+        ]
+      },
+      "note": "Torappu.UI.EnemyDuel.EnemyDuelServiceCode and endpoint DTOs, PC client 2.7.71. Module service codes are outside the global ServiceCode manifest."
+    },
+    {
+      "service": "activity/enemyDuel/multiBattleFinish",
+      "path": "/activity/enemyDuel/multiBattleFinish",
+      "method": "POST",
+      "request": "EnemyDuelMultiBattleFinishRequest",
+      "response": "EnemyDuelMultiBattleFinishResponse",
+      "envelope": "delta",
+      "priority": 1,
+      "status": 200,
+      "state": "implemented",
+      "source": "client-decompiled",
+      "type_source": "internal",
+      "surface": "generic",
+      "body": {
+        "mode": "strict-object",
+        "fields": [
+          {"name": "activity_id", "wire": ["activityId"], "ty": "string", "required": true},
+          {"name": "scene_id", "wire": ["sceneId"], "ty": "string", "required": true},
+          {"name": "data", "wire": ["data"], "ty": "string", "required": false},
+          {"name": "battle_data", "wire": ["battleData"], "ty": "json", "required": false},
+          {"name": "survive_units", "wire": ["surviveUnits"], "ty": "json", "required": false},
+          {"name": "born_units", "wire": ["bornUnits"], "ty": "json", "required": false}
+        ]
+      },
+      "handler": "enemy-duel-multi-battle-finish",
+      "auth": true,
+      "response_layout": {
+        "fields": [
+          {"name": "result", "kind": "i64"},
+          {"name": "ap_fail_return", "wire": "apFailReturn", "kind": "i64"},
+          {"name": "item_return", "wire": "itemReturn", "kind": "json"},
+          {"name": "rewards", "kind": "json"},
+          {"name": "unusual_rewards", "wire": "unusualRewards", "kind": "json"},
+          {"name": "override_rewards", "wire": "overrideRewards", "kind": "json"},
+          {"name": "additional_rewards", "wire": "additionalRewards", "kind": "json"},
+          {"name": "diamond_material_rewards", "wire": "diamondMaterialRewards", "kind": "json"},
+          {"name": "furniture_rewards", "wire": "furnitureRewards", "kind": "json"},
+          {"name": "gold_scale", "wire": "goldScale", "kind": "json"},
+          {"name": "exp_scale", "wire": "expScale", "kind": "json"},
+          {"name": "first_rewards", "wire": "firstRewards", "kind": "json"},
+          {"name": "unlock_stages", "wire": "unlockStages", "kind": "json"},
+          {"name": "pry_result", "wire": "pryResult", "kind": "json"},
+          {"name": "alert", "kind": "json"},
+          {"name": "suggest_friend", "wire": "suggestFriend", "kind": "bool"},
+          {"name": "extra", "kind": "optional-json"},
+          {"name": "choice_cnt", "wire": "choiceCnt", "kind": "json"},
+          {"name": "comment_id", "wire": "commentId", "kind": "json"},
+          {"name": "is_high_score", "wire": "isHighScore", "kind": "bool"},
+          {"name": "rank_list", "wire": "rankList", "kind": "json"},
+          {"name": "daily_mission", "wire": "dailyMission", "kind": "json"},
+          {"name": "bp", "kind": "i64"},
+          {"name": "playerDataDelta", "kind": "delta"}
+        ]
+      },
+      "note": "Torappu.UI.EnemyDuel.EnemyDuelServiceCode and endpoint DTOs, PC client 2.7.71. Module service codes are outside the global ServiceCode manifest."
     }
   ]
 }

@@ -1543,3 +1543,5 @@ pub const OP_BOSS_RUSH: u16 = 337;
 pub const OP_MAINLINE_BP: u16 = 338;
 /// 特别公开招募入口以 OP_USER_COMMIT_V2 保存。
 pub const OP_RECRUIT_ONLY: u16 = 339;
+/// 争锋频道玩家进度及结算回执，随 OP_USER_COMMIT_V2 保存。
+pub const OP_ENEMY_DUEL: u16 = 340;

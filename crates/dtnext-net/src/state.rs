@@ -39,6 +39,7 @@ pub struct ServerState {
     capture: Arc<Capture>,
     arkhub: crate::arkhub::Gateway,
     autochess: Option<(u16, Option<String>)>,
+    enemy_duel: crate::enemy_duel::Gateway,
 }
 
 impl ServerState {
@@ -61,6 +62,7 @@ impl ServerState {
             capture,
             arkhub: crate::arkhub::Gateway::default(),
             autochess: None,
+            enemy_duel: crate::enemy_duel::Gateway::default(),
         }
     }
 
@@ -76,6 +78,15 @@ impl ServerState {
     pub fn with_autochess(mut self, port: Option<u16>, host: Option<String>) -> Self {
         self.autochess = port.map(|port| (port, host));
         self
+    }
+
+    pub fn with_enemy_duel(mut self, port: Option<u16>, host: Option<String>) -> Self {
+        self.enemy_duel = crate::enemy_duel::Gateway::new(port, host);
+        self
+    }
+
+    pub(crate) fn enemy_duel(&self) -> &crate::enemy_duel::Gateway {
+        &self.enemy_duel
     }
 
     pub(crate) fn autochess_address(&self, request_host: &str) -> Option<String> {

@@ -90,6 +90,8 @@ mod shop_routes;
 
 #[path = "autochess_routes.rs"]
 mod autochess_routes;
+#[path = "enemy_duel_routes.rs"]
+mod enemy_duel_routes;
 
 #[path = "rlv2_routes.rs"]
 mod rlv2_routes;
@@ -358,6 +360,16 @@ async fn handle_inner(
         | Handler::ArkOdcTriggerInteraction
         | Handler::ArkOdcRestart => {
             arkodc_routes::dispatch(handler, &state, &uid, &body, clock, endpoint.status).await
+        }
+        Handler::EnemyDuelSingleBattleStart
+        | Handler::EnemyDuelSingleBattleFinish
+        | Handler::EnemyDuelStartMatch
+        | Handler::EnemyDuelQueryMatch
+        | Handler::EnemyDuelCreateTeam
+        | Handler::EnemyDuelJoinTeam
+        | Handler::EnemyDuelMultiBattleStart
+        | Handler::EnemyDuelMultiBattleFinish => {
+            enemy_duel_routes::dispatch(handler, &state, &uid, &body, clock, host).await
         }
         Handler::AutoChessSyncInfo
         | Handler::AutoChessCreateTeam
