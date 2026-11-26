@@ -5,10 +5,12 @@ use dtnext_data::{List, Package, Record};
 use crate::grant::RewardBundle;
 use crate::RuleError;
 
+use super::COLLAB_SEQUEL;
+
 pub(super) const TYPE: &str = "TYPE_ACT24SIDE";
 pub(super) const ORIGINAL: &str = "act24side";
 pub(super) const RERUN: &str = "act24sre";
-pub(super) const IDS: [&str; 2] = [RERUN, ORIGINAL];
+pub(super) const IDS: [&str; 3] = [RERUN, ORIGINAL, COLLAB_SEQUEL];
 
 const TABLE: &str = "activity_table";
 const ROOT: &str = "clz_Torappu_ActivityTable";
@@ -31,7 +33,7 @@ pub(super) struct Activity<'a> {
     pub melding_prices: BTreeMap<&'a str, i64>,
     pub boxes: BTreeMap<&'a str, Box<'a>>,
     pub stage_drops: BTreeMap<&'a str, Vec<Drop<'a>>>,
-    pub hunt_entries: BTreeSet<&'a str>,
+    pub hunt_entries: BTreeMap<&'a str, &'a str>,
     pub hunt_reward: Option<RewardBundle>,
     pub stage_unlock_items: BTreeMap<&'a str, &'a str>,
 }
@@ -91,8 +93,13 @@ pub(super) fn window(package: &Package, id: &str) -> Option<Window> {
     })
 }
 
-pub(super) fn active(package: &Package, now: i64) -> Option<&'static str> {
-    IDS.into_iter()
+pub(super) fn active(package: &Package, stage: &str, now: i64) -> Option<&'static str> {
+    let editions: &[_] = if stage.starts_with("act50side_") {
+        &[COLLAB_SEQUEL]
+    } else {
+        &[RERUN, ORIGINAL]
+    };
+    editions.iter().copied()
         .find(|id| window(package, id).is_some_and(|w| (w.start..=w.end).contains(&now)))
 }
 
@@ -107,7 +114,7 @@ pub(super) fn stage_open(
         .record("stage_table", "Stages", stage)?
         .str("ZoneId")?;
     let (edition, section) = zone.rsplit_once('_')?;
-    if !IDS.contains(&edition) {
+    if !IDS.contains(&edition) || (edition == COLLAB_SEQUEL) != (activity_id == COLLAB_SEQUEL) {
         return None;
     }
     // 共用关卡记录指向当前包的版本，分区窗口按请求的活动版本查询。
@@ -119,10 +126,27 @@ pub(super) fn stage_open(
 }
 
 pub(super) fn load<'a>(package: &'a Package, id: &str) -> Result<Activity<'a>, RuleError> {
-    let window = window(package, id).ok_or_else(|| RuleError::bad_request("未知的落叶逐火活动"))?;
+    let window = window(package, id).ok_or_else(|| RuleError::bad_request("未知的狩猎活动"))?;
     detail(package, id)
         .and_then(|row| read_activity(package, window, row))
-        .ok_or_else(|| RuleError::internal(format!("落叶逐火活动配置无效 {id}")))
+        .ok_or_else(|| RuleError::internal(format!("狩猎活动配置无效 {id}")))
+}
+
+pub(super) fn stage_unlock_item<'a>(package: &'a Package, id: &str, stage: &str) -> Option<&'a str> {
+    rows(detail(package, id)?.list("StageIdToUnlockItemIdDict")?)
+        .flatten()
+        .find(|row| row.str("Key") == Some(stage))?
+        .str("Value")
+}
+
+pub(super) fn hunt_entries<'a>(package: &'a Package, id: &str) -> Option<BTreeMap<&'a str, &'a str>> {
+    read_hunt_entries(detail(package, id)?)
+}
+
+fn read_hunt_entries(row: Record<'_>) -> Option<BTreeMap<&str, &str>> {
+    dictionary(row, "HuntDatabaseDict", |entry| {
+        Some(entry.table("Value")?.str("SecretTaskItemId").unwrap_or_default())
+    })
 }
 
 fn detail<'a>(package: &'a Package, id: &str) -> Option<Record<'a>> {
@@ -156,8 +180,9 @@ fn read_activity<'a>(
         let drops = entry.table("Value")?.list("DisplayDetailRewards")?;
         rows(drops).map(|drop| read_drop(package, drop?)).collect()
     })?;
+    let meal_day_limit = constants.i64("MealDayTimesLimit").unwrap_or_default();
     if tools.is_empty()
-        || meals.is_empty()
+        || (meal_day_limit > 0 && meals.is_empty())
         || melding_prices.is_empty()
         || boxes.is_empty()
         || stage_drops.is_empty()
@@ -172,11 +197,7 @@ fn read_activity<'a>(
                     .filter_map(|index| stages.str(index))
                     .collect()
             });
-    let hunt_entries = dictionary(row, "HuntDatabaseDict", |entry| {
-        entry.table("Value").map(|_| ())
-    })?
-    .into_keys()
-    .collect();
+    let hunt_entries = read_hunt_entries(row)?;
     let hunt_reward = match constants
         .i64("HunterGuideRewardItemCount")
         .unwrap_or_default()
@@ -192,7 +213,7 @@ fn read_activity<'a>(
     Some(Activity {
         window,
         tool_limit: usize::try_from(positive(constants, "ToolMaximum")?).ok()?,
-        meal_day_limit: positive(constants, "MealDayTimesLimit")?,
+        meal_day_limit,
         cannot_use_tools,
         tools,
         meals,
@@ -208,13 +229,17 @@ fn read_activity<'a>(
 }
 
 fn read_tool<'a>(package: &'a Package, row: Record<'a>) -> Option<Tool<'a>> {
-    // 两期的 ToolStageId 均为空，解锁关卡来自两期的作战道具规则。
+    // 官表的 ToolStageId 为空，解锁关卡取对应版本的道具说明。
     let stage_id = name(row, "ToolStageId")
         .or_else(|| match row.str("ToolId")? {
             "tool_trap" => Some("act24side_02"),
             "tool_wirebug" => Some("act24side_03"),
             "tool_flashbomb" => Some("act24side_05"),
             "tool_bomb" => Some("act24side_07"),
+            "skill_turn" => Some("act50side_tr01"),
+            "skill_gp" => Some("act50side_03"),
+            "skill_fly" => Some("act50side_05"),
+            "skill_stop" => Some("act50side_06"),
             _ => None,
         })
         .and_then(|id| package.record("stage_table", "Stages", id)?.str("StageId"));
