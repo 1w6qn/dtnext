@@ -31,6 +31,12 @@ pub struct MailGrantItem {
     pub item_type: String,
 }
 
+pub enum ActivityMissionClaim {
+    Single(String),
+    List(Vec<String>),
+    Group(String),
+}
+
 pub enum Act35SideCommand {
     Create { challenge_id: String },
     ToBuy,
@@ -650,6 +656,13 @@ pub enum ShardRequest {
         items: serde_json::Value,
         reply: oneshot::Sender<ShardResult>,
     },
+    ConfirmActivityMission {
+        uid: String,
+        now: i64,
+        activity_id: String,
+        claim: ActivityMissionClaim,
+        reply: oneshot::Sender<ShardResult>,
+    },
     /// 模块 #4：/mission/confirmMission（WAL op=57）。
     ConfirmMission {
         uid: String,
@@ -972,6 +985,13 @@ pub enum ShardRequest {
         now: i64,
         squad_id: i64,
         name: String,
+        reply: oneshot::Sender<ShardResult>,
+    },
+    /// /quest/unlockStageFog。
+    UnlockStageFog {
+        uid: String,
+        now: i64,
+        stage_id: String,
         reply: oneshot::Sender<ShardResult>,
     },
     /// 模块 #8：/quest/unlockHideStage（WAL op=91）。
@@ -2191,6 +2211,7 @@ impl ShardRequest {
             | Self::BuyAp { uid, now, .. }
             | Self::ExchangeDiamondShard { uid, now, .. }
             | Self::UseItems { uid, now, .. }
+            | Self::ConfirmActivityMission { uid, now, .. }
             | Self::ConfirmMission { uid, now, .. }
             | Self::ConfirmMissionList { uid, now, .. }
             | Self::AutoConfirmMissions { uid, now, .. }
@@ -2230,6 +2251,7 @@ impl ShardRequest {
             | Self::MailRemoveAll { uid, now, .. }
             | Self::SquadFormation { uid, now, .. }
             | Self::ChangeSquadName { uid, now, .. }
+            | Self::UnlockStageFog { uid, now, .. }
             | Self::UnlockHideStage { uid, now, .. }
             | Self::EditStageSixStarTag { uid, now, .. }
             | Self::ConfirmSixStarReward { uid, now, .. }

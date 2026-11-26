@@ -7,14 +7,14 @@
     "classes": 24518,
     "request_classes": 747,
     "response_classes": 686,
-    "paths": 402,
-    "both": 299,
+    "paths": 405,
+    "both": 302,
     "request_only": 3,
     "response_only": 2,
     "unmatched": 98,
     "bind_pairs": 13,
     "bind_hits": 13,
-    "manual_overrides": 163
+    "manual_overrides": 166
   },
   "ground_truth": [
     {
@@ -1422,6 +1422,123 @@
       },
       "envelope": "delta",
       "evidence": "2.7.71 Torappu.Activity.Act1Arcade.ArcadeBattleStartConfig.serviceCode 与同族 DTO。"
+    },
+    {
+      "path": "/activity/confirmActivityMission",
+      "request": {
+        "class": "ActivityConfirmMissionRequest",
+        "confidence": "manual-override",
+        "base": null,
+        "fields": [
+          {
+            "name": "missionId",
+            "ty": "string"
+          },
+          {
+            "name": "activityId",
+            "ty": "string"
+          }
+        ]
+      },
+      "response": {
+        "class": "ActivityConfirmMissionResponse",
+        "confidence": "manual-override",
+        "base": "PlayerDeltaResponse",
+        "fields": [
+          {
+            "name": "items",
+            "ty": "List<RewardItemModel>"
+          },
+          {
+            "name": "playerDataDelta",
+            "ty": "PlayerDataDelta"
+          },
+          {
+            "name": "pushMessage",
+            "ty": "List<PlayerPushMessage>"
+          }
+        ]
+      },
+      "envelope": "delta",
+      "evidence": "PC 2.7.71 Torappu.Activity/ActivityServiceCode.cs:9 CONFIRM_MISSION 与 Torappu.Activity/ActivityConfirmMissionRequest.cs、ActivityConfirmMissionResponse.cs。请求字段与 items 响应由 PC 2.7.91 类型声明复核。"
+    },
+    {
+      "path": "/activity/confirmActivityMissionGroup",
+      "request": {
+        "class": "ActivityConfirmMissionGroupRequest",
+        "confidence": "manual-override",
+        "base": null,
+        "fields": [
+          {
+            "name": "groupId",
+            "ty": "string"
+          },
+          {
+            "name": "activityId",
+            "ty": "string"
+          }
+        ]
+      },
+      "response": {
+        "class": "ActivityConfirmMissionGroupResponse",
+        "confidence": "manual-override",
+        "base": "PlayerDeltaResponse",
+        "fields": [
+          {
+            "name": "items",
+            "ty": "List<RewardItemModel>"
+          },
+          {
+            "name": "playerDataDelta",
+            "ty": "PlayerDataDelta"
+          },
+          {
+            "name": "pushMessage",
+            "ty": "List<PlayerPushMessage>"
+          }
+        ]
+      },
+      "envelope": "delta",
+      "evidence": "PC 2.7.71 Torappu.Activity/ActivityServiceCode.cs:15 CONFIRM_MISSION_GROUP 与 Torappu.Activity/ActivityConfirmMissionGroupRequest.cs、ActivityConfirmMissionGroupResponse.cs。请求字段与 items 响应由 PC 2.7.91 类型声明复核。"
+    },
+    {
+      "path": "/activity/confirmActivityMissionList",
+      "request": {
+        "class": "ActivityMissionCheckRequest",
+        "confidence": "manual-override",
+        "base": null,
+        "fields": [
+          {
+            "name": "missionIds",
+            "ty": "List<string>"
+          },
+          {
+            "name": "activityId",
+            "ty": "string"
+          }
+        ]
+      },
+      "response": {
+        "class": "ActivityMissionCheckResponse",
+        "confidence": "manual-override",
+        "base": "PlayerDeltaResponse",
+        "fields": [
+          {
+            "name": "items",
+            "ty": "List<RewardItemModel>"
+          },
+          {
+            "name": "playerDataDelta",
+            "ty": "PlayerDataDelta"
+          },
+          {
+            "name": "pushMessage",
+            "ty": "List<PlayerPushMessage>"
+          }
+        ]
+      },
+      "envelope": "delta",
+      "evidence": "PC 2.7.71 Torappu.Activity/ActivityServiceCode.cs:24 CHECK_COLLECTION_MISSIONS 与 Torappu.Activity/ActivityMissionCheckRequest.cs、ActivityMissionCheckResponse.cs。请求字段与 items 响应由 PC 2.7.91 类型声明复核。"
     },
     {
       "path": "/activity/football/battleFinish",

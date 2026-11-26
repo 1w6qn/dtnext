@@ -1,0 +1,62 @@
+use std::convert::Infallible;
+
+use bytes::Bytes;
+use http_body_util::Full;
+use hyper::Response;
+
+use dtnext_contract::{request, Handler};
+use dtnext_core::Clock;
+use dtnext_shard::{ActivityMissionClaim, ShardRequest};
+
+use super::{bad_request, send_to_shard, shard_reply};
+use crate::state::ServerState;
+
+pub(super) async fn dispatch(
+    handler: Handler,
+    state: &ServerState,
+    uid: &str,
+    body: &[u8],
+    clock: Clock,
+    status: u16,
+) -> Result<Response<Full<Bytes>>, Infallible> {
+    let (activity_id, claim) = match handler {
+        Handler::ActivityConfirmMission => {
+            let Ok(request) = request::ActivityConfirmMissionRequest::parse(body) else {
+                return Ok(bad_request());
+            };
+            (
+                request.activity_id,
+                ActivityMissionClaim::Single(request.mission_id),
+            )
+        }
+        Handler::ActivityConfirmMissionGroup => {
+            let Ok(request) = request::ActivityConfirmMissionGroupRequest::parse(body) else {
+                return Ok(bad_request());
+            };
+            (
+                request.activity_id,
+                ActivityMissionClaim::Group(request.group_id),
+            )
+        }
+        Handler::ActivityConfirmMissionList => {
+            let Ok(request) = request::ActivityMissionCheckRequest::parse(body) else {
+                return Ok(bad_request());
+            };
+            (
+                request.activity_id,
+                ActivityMissionClaim::List(request.mission_ids),
+            )
+        }
+        _ => unreachable!("non-activity-mission handler {handler:?}"),
+    };
+    let now = clock.server_time_seconds();
+    let reply = send_to_shard(state, uid, |reply| ShardRequest::ConfirmActivityMission {
+        uid: uid.to_owned(),
+        now,
+        activity_id,
+        claim,
+        reply,
+    })
+    .await;
+    Ok(shard_reply(reply, status))
+}

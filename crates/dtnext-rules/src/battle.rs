@@ -254,6 +254,7 @@ pub struct StandardBattleFinishOutcome {
     pub newspaper_unlocks: crate::act55side::Unlocks,
     pub tarot: crate::act54side::Update,
     pub tuning_unlock: Option<String>,
+    pub wolumonde_missions: Vec<(String, i64, i64)>,
     /// 六星关卡本次新获得的推演分数（0 = 非六星关/演习/未提高等级）。
     pub six_star_gain: i64,
     /// 本场是否带助战干员（任务事件用；来自 battleStart 凭证）。
@@ -410,7 +411,7 @@ fn roll_stage_drops(
     (normal, unusual, additional, furniture)
 }
 
-fn default_stage_state(stage_id: &str) -> Value {
+pub(crate) fn default_stage_state(stage_id: &str) -> Value {
     json!({
         "stageId": stage_id,
         "practiceTimes": 0,
@@ -482,6 +483,31 @@ fn squad_inst_ids(squad: &Value) -> Vec<i64> {
         .collect::<BTreeSet<_>>()
         .into_iter()
         .collect()
+}
+
+fn apply_battle_favor(
+    state: &mut PlayerState,
+    package: Option<&Package>,
+    started_at: i64,
+    stage: &str,
+    squad: &Value,
+    gain: i64,
+) {
+    if gain <= 0 {
+        return;
+    }
+    for inst in squad_inst_ids(squad) {
+        let inst = inst.to_string();
+        let mut points = gain as f64;
+        if crate::act11d0::stage_belongs(stage) {
+            if let Some(package) = package {
+                if let Some(Value::String(char_id)) = state.get(&["troop", "chars", &inst, "charId"]) {
+                    points = crate::act11d0::favor_gain(package, stage, started_at, &char_id, gain);
+                }
+            }
+        }
+        state.add_favor_point(&inst, points);
+    }
 }
 
 /// 本次行动使用的六星词条：优先读开战凭证（客户端 `extra.sixStar.tags`），
@@ -561,7 +587,23 @@ fn standard_squad_valid(state: &mut PlayerState, squad: &Value, predefined: bool
 
 /// 从内容包解析一关的配置（关卡不在 StageTable → None）。
 pub fn resolve_stage(package: &Package, stage_id: &str) -> Option<StandardBattleStage> {
-    let Some(record) = package.record(STAGE_TABLE, STAGES_CONTAINER, stage_id) else {
+    resolve_stage_record(package, stage_id, package.record(STAGE_TABLE, STAGES_CONTAINER, stage_id))
+}
+
+pub(crate) fn resolve_stage_at(package: &Package, stage_id: &str, now: i64) -> Option<StandardBattleStage> {
+    resolve_stage_record(package, stage_id, stage_record_at(package, stage_id, now))
+}
+
+pub(crate) fn stage_record_at<'a>(package: &'a Package, stage_id: &str, now: i64) -> Option<dtnext_data::Record<'a>> {
+    if crate::act11d0::retro_stage(package, stage_id, now) {
+        package.record("retro_table", "StageList", stage_id)
+    } else {
+        package.record(STAGE_TABLE, STAGES_CONTAINER, stage_id)
+    }
+}
+
+fn resolve_stage_record(package: &Package, stage_id: &str, record: Option<dtnext_data::Record<'_>>) -> Option<StandardBattleStage> {
+    let Some(record) = record else {
         // 悖论模拟（干员密录 mem_ 关卡）：不进 StageTable，按 handbook 元数据构造
         // 零理智/零经验/零金币、无前置、无掉落的可结算关卡片段。
         let meta = paradox_meta(package, stage_id)?;
@@ -765,6 +807,9 @@ fn squad_char_stats(state: &mut PlayerState, squad: &Value) -> Vec<(String, i64,
 /// 957 关无窗口（主线老关 / 剿灭 camp_* / 资源关 / 悖论模拟 mem_ 等常驻内容）。
 /// 48 条 EndTs<=0 视为「开放后常驻」。
 pub fn stage_not_open_yet(package: &Package, stage_id: &str, now: i64) -> bool {
+    if let Some(open) = crate::act11d0::stage_open(package, stage_id, now) {
+        return !open;
+    }
     if let Some(open) = crate::act29side::original_zone_open(package, stage_id, now) {
         return !open;
     }
@@ -997,6 +1042,7 @@ pub(crate) fn advance_main_stage_progress(
 pub(crate) fn scan_unlock_chain(
     state: &mut PlayerState,
     package: &Package,
+    now: i64,
     anchor_stage: &str,
     anchor_state: i64,
 ) -> Result<Vec<String>, RuleError> {
@@ -1008,6 +1054,12 @@ pub(crate) fn scan_unlock_chain(
     let mut writes: Vec<(String, Value)> = Vec::new();
     for &position in dependents {
         let stage_id = &index.ids[position];
+        if crate::act11d0::stage_belongs(stage_id)
+            && (stage_not_open_yet(package, stage_id, now)
+                || !crate::act11d0::player_stage_open(state, package, stage_id, now))
+        {
+            continue;
+        }
         if state.get(&[DUNGEON, "stages", stage_id.as_str()]).is_some() {
             continue;
         }
@@ -1437,11 +1489,11 @@ pub fn battle_start(
         ..Default::default()
     };
     if let Some(package) = package {
-        if let Some(stage) = resolve_stage(package, stage_id.trim()) {
+        if let Some(stage) = resolve_stage_at(package, stage_id.trim(), now) {
             if stage.is_campaign() {
                 return Ok(rejected());
             }
-            if let Some(record) = package.record(STAGE_TABLE, STAGES_CONTAINER, &stage.stage_id) {
+            if let Some(record) = stage_record_at(package, &stage.stage_id, now) {
                 // 剧情关走独立结算；能否演习/代理由能力字段决定，不能从费用为零推断。
                 if record.bool("IsStoryOnly") == Some(true)
                     || (options.use_practice_ticket && record.bool("CanPractice") != Some(true))
@@ -1450,7 +1502,8 @@ pub fn battle_start(
                     return Ok(rejected());
                 }
                 let predefined = record.bool("IsPredefined") == Some(true)
-                    || record.bool("IsHardPredefined") == Some(true);
+                    || (!crate::act11d0::stage_belongs(&stage.stage_id)
+                        && record.bool("IsHardPredefined") == Some(true));
                 if !standard_squad_valid(state, squad, predefined) {
                     return Ok(rejected());
                 }
@@ -1516,9 +1569,13 @@ fn battle_start_checked(
     let Some(package) = package else {
         return Ok(rejected);
     };
-    let Some(stage) = resolve_stage(package, requested) else {
+    let Some(stage) = resolve_stage_at(package, requested, now) else {
         return Ok(rejected);
     };
+    let fixed_wolumonde_squad = matches!(requested, "act11d0_s01#f#" | "act11d0_s02#f#");
+    if fixed_wolumonde_squad && options.assist_friend.is_some_and(|id| !id.is_empty()) {
+        return Ok(rejected);
+    }
     // 悖论模拟（`mem_` 手册关卡）：只能经 /charBuild/addonStage 入口开战，且必须持有该干员并
     // 达到 HandbookStageData.UnlockParam[AWAKE] 的精英化阶段/等级、已过 StageGetTime 开放时间。
     // 修复前任意玩家可对 316 个 mem_ 关卡直接开战，白嫖首通奖励（4003 合成玉等）并写 troop.addon。
@@ -1537,6 +1594,7 @@ fn battle_start_checked(
     // 开放窗口：尚未开放的关卡（未上线的活动关 / 新章节 / 突袭关）拒绝开战。
     // 与 UnlockCondition 拒绝同口径：result=1 空壳、不扣理智、不写凭证。
     if stage_not_open_yet(package, &stage.stage_id, now)
+        || !crate::act11d0::player_stage_open(state, package, &stage.stage_id, now)
         || !crate::open_server::v3::resource_zone_available(state, package, &stage.zone_id, now)
     {
         return Ok(rejected);
@@ -1610,7 +1668,7 @@ fn battle_start_checked(
             ap_fail_return,
             practice_cost,
             login_time,
-            squad,
+            squad: if fixed_wolumonde_squad { &Value::Null } else { squad },
             ts: now,
             assist_friend: options.assist_friend,
             is_replay: options.is_replay,
@@ -1818,7 +1876,8 @@ fn battle_finish_checked(
     let Some(package) = package else {
         return Ok(empty);
     };
-    let Some(stage) = resolve_stage(package, &stage_id) else {
+    let started_at = pending.get("ts").and_then(Value::as_i64).unwrap_or(now);
+    let Some(stage) = resolve_stage_at(package, &stage_id, started_at) else {
         return Ok(empty);
     };
     if stage.is_campaign() != campaign_entry || !(1..=COMPLETE_STATE).contains(&complete_state) {
@@ -2040,7 +2099,7 @@ fn battle_finish_checked(
     // 解锁链：本次通关可能打开依赖本关的后续关卡（参考实现 scanUnlockChain，battle 模式）。
     if victory_state == 2 || victory_state == COMPLETE_STATE {
         advance_main_stage_progress(state, package, now, &stage.stage_id)?;
-        outcome.unlock_stages = scan_unlock_chain(state, package, &stage.stage_id, victory_state)?;
+        outcome.unlock_stages = scan_unlock_chain(state, package, now, &stage.stage_id, victory_state)?;
     }
     outcome.changed = true;
     if outcome.gold_gain > 0 {
@@ -2072,6 +2131,9 @@ fn battle_finish_checked(
             package, now, &stage, victory_state, &battle_id,
             &mut first_reward_bundles, &mut drop_bundles, &mut additional_bundles,
         );
+        crate::act11d0::adjust_drops(
+            package, started_at, &stage, victory_state, &mut first_reward_bundles, &mut drop_bundles,
+        );
     }
     if outcome.first_clear && !first_reward_bundles.is_empty() {
         outcome.first_rewards = grant_rewards(state, Some(package), now, &first_reward_bundles)?;
@@ -2097,12 +2159,7 @@ fn battle_finish_checked(
         _ => 0,
     };
     if let Some((_, gain)) = &campaign_gain { outcome.favor_gain = gain.favor; }
-    let favor_targets = squad_inst_ids(&squad);
-    if outcome.favor_gain > 0 {
-        for inst in &favor_targets {
-            state.add_favor_point(&inst.to_string(), outcome.favor_gain as f64);
-        }
-    }
+    apply_battle_favor(state, Some(package), started_at, &stage.stage_id, &squad, outcome.favor_gain);
     // 剿灭关：击杀数计入每周合成玉进度并按上限发放 4003。
     if let Some((kind, _)) = campaign_gain {
         outcome.campaign_fee_before = crate::campaign::campaign_budget(state, package, now).0;
@@ -2169,6 +2226,21 @@ fn battle_finish_checked(
     // 单场战斗统计类勋章（PassStageKilled / SimpleCountMore 等）：按本场战报的
     // enemyStats 与 extraBattleInfo 即时判定（达成型），返回本场新达成的勋章 id。
     let (enemy_stats, extra_info, total_heal) = battle_stats_payload(&report);
+    if crate::act11d0::stage_belongs(&stage.stage_id) {
+        outcome.wolumonde_missions = crate::mission::record_wolumonde_battle(
+            state,
+            package,
+            started_at,
+            &crate::mission::WolumondeBattle {
+                stage: &stage.stage_id,
+                rank: complete_state,
+                kills,
+                squad_size: squad_inst_ids(&squad).len() + usize::from(assist_friend),
+                enemy_stats: &enemy_stats,
+                extra_info: &extra_info,
+            },
+        )?;
+    }
     let medal_outcome = crate::medal_progress::record_battle_stats(
         state,
         package,
@@ -2273,7 +2345,7 @@ pub fn battle_finish_replay(
         }
         if replay.complete_state == 2 || replay.complete_state == COMPLETE_STATE {
             advance_main_stage_progress(state, package, now, replay.stage_id)?;
-            scan_unlock_chain(state, package, replay.stage_id, replay.complete_state)?;
+            scan_unlock_chain(state, package, now, replay.stage_id, replay.complete_state)?;
         }
         if !replay.campaign {
             let pending = ext_get(state, &["battle", PENDING_BATTLE]).unwrap_or(Value::Null);
@@ -2325,12 +2397,9 @@ pub fn battle_finish_replay(
             grant_rewards(state, package, now, bundles)?;
         }
     }
-    let replay_favor_targets = squad_inst_ids(replay.squad);
-    if replay.favor_gain > 0 {
-        for inst in &replay_favor_targets {
-            state.add_favor_point(&inst.to_string(), replay.favor_gain as f64);
-        }
-    }
+    let started_at = ext_get(state, &["battle", PENDING_BATTLE])
+        .and_then(|pending| pending.get("ts").and_then(Value::as_i64)).unwrap_or(now);
+    apply_battle_favor(state, package, started_at, replay.stage_id, replay.squad, replay.favor_gain);
     if let Some(addon) = replay.addon {
         state.set_value(
             &[
