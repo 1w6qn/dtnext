@@ -59,6 +59,7 @@ pub mod diy;
 pub mod equip;
 pub mod equipment_mission;
 pub mod enemy_duel;
+pub mod multiplay_v3;
 pub mod ext;
 pub mod football;
 pub mod halfidle;

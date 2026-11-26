@@ -170,6 +170,7 @@ pub struct ShardRouter {
     /// 每条分片的管理面控制通道（与玩家请求通道彼此独立）。
     controls: Vec<ControlHandle>,
     team_quest_ids: std::collections::BTreeSet<String>,
+    multiplay_v3_ids: std::collections::BTreeSet<String>,
     joins: Mutex<Vec<Option<JoinHandle<()>>>>,
 }
 
@@ -204,6 +205,8 @@ impl ShardRouter {
             handles,
             controls,
             team_quest_ids: resources.team_quest_contents.keys().cloned().collect(),
+            multiplay_v3_ids: resources.package.as_deref().into_iter()
+                .flat_map(dtnext_rules::multiplay_v3::activity_ids).collect(),
             joins: Mutex::new(joins),
         })
     }
@@ -218,6 +221,10 @@ impl ShardRouter {
 
     pub fn is_team_quest(&self, id: &str) -> bool {
         self.team_quest_ids.contains(id)
+    }
+
+    pub fn is_multiplay_v3(&self, id: &str) -> bool {
+        self.multiplay_v3_ids.contains(id)
     }
 
     /// 按 uid 选分片。

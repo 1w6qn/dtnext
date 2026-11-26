@@ -635,22 +635,29 @@ pub(super) async fn dispatch(
                 1 => {
                     // GET_FRIEND_LIST：好友名片按客户端给的 sortKeyList 裁剪（uid 必带）。
                     let ids = social_friend_ids(&state, &uid);
-                    let profiles = match social_profiles_for(
-                        &state,
-                        &uid,
-                        clock.server_time_seconds(),
-                        &ids,
-                        &sort_keys,
-                    )
-                    .await
-                    {
-                        Ok(profiles) => profiles,
-                        Err(response) => return Ok(response),
-                    };
+                    let now = clock.server_time_seconds();
+                    let profiles =
+                        match social_profiles_for(&state, &uid, now, &ids, &sort_keys).await {
+                            Ok(profiles) => profiles,
+                            Err(response) => return Ok(response),
+                        };
+                    let multiplay_activities: Vec<_> = sort_keys
+                        .iter()
+                        .filter_map(|key| key.strip_prefix("activity.MULTIPLAY_V3."))
+                        .filter(|activity| state.is_multiplay_v3(activity))
+                        .collect();
                     profiles
                         .iter()
                         .filter_map(|bytes| serde_json::from_slice::<serde_json::Value>(bytes).ok())
-                        .map(|profile| profile_pick(&profile, &sort_keys))
+                        .map(|mut profile| {
+                            project_multiplay_presence(
+                                &state,
+                                &mut profile,
+                                &multiplay_activities,
+                                now,
+                            );
+                            profile_pick(&profile, &sort_keys)
+                        })
                         .collect()
                 }
                 2 => {
@@ -1287,6 +1294,25 @@ fn profile_pick(profile: &serde_json::Value, keys: &[String]) -> serde_json::Val
         }
     }
     serde_json::Value::Object(out)
+}
+
+fn project_multiplay_presence(
+    state: &ServerState,
+    profile: &mut serde_json::Value,
+    activities: &[&str],
+    now: i64,
+) {
+    let gateway = state.multiplay_v3();
+    for activity in activities {
+        let Some(uid) = profile["uid"].as_str() else {
+            return;
+        };
+        let remaining = gateway.room_presence(uid, activity);
+        profile["activity"]["MULTIPLAY_V3"][*activity] = serde_json::json!({
+            "inBattle": remaining.is_some(),
+            "battleExpire": remaining.map_or(0, |seconds| now.saturating_add(seconds)),
+        });
+    }
 }
 
 /// getClueFriendList 的线索好友条目。

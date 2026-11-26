@@ -288,6 +288,11 @@ pub fn grant_reward(
     }
     if matches!(ty, "FLOAT_PARADE" | "ACTIVITY_ITEM") {
         if let Some(pkg) = package {
+            if ty == "ACTIVITY_ITEM" {
+                if let Some(granted) = crate::multiplay_v3::grant_points(state, pkg, now, reward)? {
+                    return Ok(!granted.is_empty());
+                }
+            }
             if let Some(granted) = crate::mission::collection::grant_points(state, pkg, now, reward)? {
                 return Ok(granted);
             }
@@ -299,6 +304,16 @@ pub fn grant_reward(
         return Ok(true);
     }
     match ty {
+        "EMOTICON_SET" => {
+            let path = ["emoticon", "unlockTheme"];
+            let mut themes = state.get(&path).and_then(|value| value.as_array().cloned()).unwrap_or_default();
+            if themes.iter().any(|theme| theme == id) {
+                return Ok(false);
+            }
+            themes.push(serde_json::json!(id));
+            state.set_value(&path, serde_json::Value::Array(themes))?;
+            Ok(true)
+        }
         "ACTIVITY_ITEM" | "ACTIVITY_COIN" | "ET_STAGE"
             if crate::act3d0::grant_activity_item(state, package, now, reward)? => Ok(true),
         "ACTIVITY_COIN" | "ACTIVITY_ITEM" if crate::act11d0::grant_currency(state, reward)? => Ok(true),
@@ -479,6 +494,12 @@ pub fn grant_rewards(
 ) -> Result<Vec<GrantedItem>, RuleError> {
     let mut out: Vec<GrantedItem> = Vec::new();
     for reward in rewards {
+        if let Some(package) = package.filter(|_| reward.item_type == "ACTIVITY_ITEM" && reward.count > 0) {
+            if let Some(granted) = crate::multiplay_v3::grant_points(state, package, now, reward)? {
+                merge_items(&mut out, granted);
+                continue;
+            }
+        }
         // 收藏包在响应里也按内容物展开（参考实现 `items:get` 收到的是 uniqueItem 列表）。
         if reward.item_type == "UNI_COLLECTION" {
             let contents = package

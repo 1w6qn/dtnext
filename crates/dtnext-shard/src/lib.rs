@@ -39,6 +39,7 @@ mod football;
 mod halfidle;
 mod autochess;
 mod enemy_duel;
+mod multiplay_v3;
 mod building;
 mod persist;
 mod player;
@@ -604,6 +605,7 @@ impl ShardWorker {
         self.refresh_boss_rush(uid, ts)?;
         self.refresh_act_dp(uid, ts)?;
         self.refresh_act42d0(uid, ts)?;
+        self.refresh_multiplay_v3(uid, ts)?;
         self.refresh_team_quest(uid, ts)?;
         self.refresh_arkodc(uid, ts)?;
         self.refresh_autochess(uid, ts)?;
@@ -705,6 +707,7 @@ impl ShardWorker {
         self.refresh_boss_rush(uid, ts)?;
         self.refresh_act_dp(uid, ts)?;
         self.refresh_act42d0(uid, ts)?;
+        self.refresh_multiplay_v3(uid, ts)?;
         self.refresh_team_quest(uid, ts)?;
         self.refresh_arkodc(uid, ts)?;
         self.refresh_enemy_duel(uid, ts)?;

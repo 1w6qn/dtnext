@@ -1945,6 +1945,9 @@ fn evaluate_progress(
     now: i64,
 ) -> Option<(i64, i64)> {
     match template {
+        template if template.starts_with("ActMultiV3") => {
+            crate::mission::multiplay_v3_medal_progress(state, pkg, now, template, param)
+        }
         "PlayerLevel" => {
             let level = state.get_i64(&["status", "level"]).unwrap_or(0);
             Some((level, param_num(param, 0, 0)))
@@ -3483,6 +3486,21 @@ pub(crate) fn settle_activity_medal_group(
     ids.extend(variants);
     let ids: Vec<_> = ids.iter().map(String::as_str).collect();
     Ok(refresh_medals_inner(state, pkg, now, MedalScope::Ids(&ids))?.finished_ids)
+}
+
+pub(crate) fn settle_multiplay_v3_medals(
+    state: &mut PlayerState,
+    pkg: &Package,
+    now: i64,
+    activity_id: &str,
+    group: Option<&str>,
+) -> Result<(), RuleError> {
+    let group = group.or_else(|| {
+        pkg.record(ACTIVITY_TABLE, ACTIVITY_BASIC_INFO, activity_id)?
+            .str("MedalGroupId")
+    });
+    settle_activity_medal_group(state, pkg, now, group)?;
+    Ok(())
 }
 
 pub fn refresh_medals(

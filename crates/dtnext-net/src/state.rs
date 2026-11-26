@@ -40,6 +40,7 @@ pub struct ServerState {
     arkhub: crate::arkhub::Gateway,
     autochess: Option<(u16, Option<String>)>,
     enemy_duel: crate::enemy_duel::Gateway,
+    multiplay_v3: crate::multiplay_v3::Gateway,
 }
 
 impl ServerState {
@@ -63,6 +64,7 @@ impl ServerState {
             arkhub: crate::arkhub::Gateway::default(),
             autochess: None,
             enemy_duel: crate::enemy_duel::Gateway::default(),
+            multiplay_v3: crate::multiplay_v3::Gateway::default(),
         }
     }
 
@@ -89,8 +91,21 @@ impl ServerState {
         &self.enemy_duel
     }
 
+    pub fn with_multiplay_v3(mut self, port: Option<u16>, host: Option<String>) -> Self {
+        self.multiplay_v3 = crate::multiplay_v3::Gateway::new(port, host);
+        self
+    }
+
+    pub(crate) fn multiplay_v3(&self) -> &crate::multiplay_v3::Gateway {
+        &self.multiplay_v3
+    }
+
     pub(crate) fn is_team_quest(&self, activity_id: &str) -> bool {
         self.router.is_team_quest(activity_id)
+    }
+
+    pub(crate) fn is_multiplay_v3(&self, activity_id: &str) -> bool {
+        self.router.is_multiplay_v3(activity_id)
     }
 
     pub(crate) fn autochess_address(&self, request_host: &str) -> Option<String> {
