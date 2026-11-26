@@ -13,7 +13,7 @@ fn text<'a>(v: &'a Value, k: &str) -> Result<&'a str, RuleError> {
         .filter(|s| !s.is_empty())
         .ok_or_else(|| RuleError::bad_request(format!("缺少社交字段: {k}")))
 }
-fn queue(
+pub(crate) fn queue(
     state: &mut PlayerState,
     id: &str,
     target: &str,
@@ -43,7 +43,9 @@ pub fn apply(
     action: &str,
     args: &Value,
 ) -> Result<Value, RuleError> {
-    if matches!(action, "gift" | "visit" | "receive") {
+    let vote_event = action == "receive"
+        && args.get("kind").and_then(Value::as_str) == Some(crate::act20side::VOTE_EVENT_KIND);
+    if matches!(action, "gift" | "visit" | "receive") && !vote_event {
         crate::social_credit::refresh_daily(state, package, now)?;
     }
     match action {
@@ -206,6 +208,15 @@ pub fn apply(
                         now,
                         ts,
                         text(payload, "event")?,
+                    )?;
+                }
+                crate::act20side::VOTE_EVENT_KIND => {
+                    crate::act20side::receive_exhibition_vote(
+                        state,
+                        package,
+                        text(payload, "activityId")?,
+                        now,
+                        ts,
                     )?;
                 }
                 _ => return Err(RuleError::bad_request("未知社交投递类型")),

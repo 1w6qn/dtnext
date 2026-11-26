@@ -1759,6 +1759,12 @@ pub(super) fn run_shard(
                 let out = worker.act29side_command(&uid, now, &act_id, command);
                 let _ = reply.send(out);
             }
+            ShardRequest::Act20SideExhibitionProfile { uid, activity_id, now, reply } => {
+                let _ = reply.send(worker.act20side_exhibition_profile(&uid, &activity_id, now));
+            }
+            ShardRequest::Act20Side { uid, now, command, reply } => {
+                let _ = reply.send(worker.act20side_command(&uid, now, command));
+            }
             ShardRequest::Act3D0 {
                 uid,
                 now,

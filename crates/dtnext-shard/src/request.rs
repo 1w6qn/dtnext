@@ -1434,6 +1434,18 @@ pub enum ShardRequest {
         command: Act29SideCommand,
         reply: oneshot::Sender<ShardResult>,
     },
+    Act20SideExhibitionProfile {
+        uid: String,
+        activity_id: String,
+        now: i64,
+        reply: oneshot::Sender<ShardResult>,
+    },
+    Act20Side {
+        uid: String,
+        now: i64,
+        command: crate::Act20SideCommand,
+        reply: oneshot::Sender<ShardResult>,
+    },
     Act3D0 {
         uid: String,
         now: i64,
@@ -2321,6 +2333,7 @@ impl ShardRequest {
             | Self::Arcade { uid, now, .. }
             | Self::FootballBattleStart { uid, now, .. }
             | Self::Act29Side { uid, now, .. }
+            | Self::Act20Side { uid, now, .. }
             | Self::Act3D0 { uid, now, .. }
             | Self::Act35Side { uid, now, .. }
             | Self::Act38Side { uid, now, .. }
@@ -2413,6 +2426,7 @@ impl ShardRequest {
             | Self::MedalSetCustomData { .. }
             | Self::QuestGetBattleReplay { .. }
             | Self::FootballBattleFinish { .. }
+            | Self::Act20SideExhibitionProfile { .. }
             | Self::Act3D0GachaInfo { .. }
             | Self::MailCollectionSnapshot { .. }
             | Self::DepotVoucherDetail { .. }

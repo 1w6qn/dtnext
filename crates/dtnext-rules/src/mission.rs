@@ -45,11 +45,16 @@ mod mission_rewards_v2;
 mod act3d0_daily;
 mod guide_v3;
 mod act11d0;
+mod act20side;
 
 pub(crate) use act11d0::{record_wolumonde_battle, WolumondeBattle};
 pub use act11d0::{
     confirm_wolumonde_missions, refresh_wolumonde, restore_wolumonde_progress, WolumondeClaim,
 };
+pub(crate) use act20side::{
+    record_act20side, record_act20side_battle, refresh_act20side, Act20sideBattle, Act20sideEvent,
+};
+pub use act20side::restore_act20side_progress;
 
 const MISSION_TABLE: &str = "mission_table";
 const ACTIVITY_TABLE: &str = "activity_table";
@@ -2982,7 +2987,7 @@ fn activity_mission(pkg: &Package, mission_id: &str) -> Option<MissionDef> {
     None
 }
 
-fn activity_group(pkg: &Package, group_id: &str) -> Option<GroupDef> {
+pub(crate) fn activity_group(pkg: &Package, group_id: &str) -> Option<GroupDef> {
     let root = pkg.root_record(ACTIVITY_TABLE, ACTIVITY_CLASS)?;
     let groups = root.list("MissionGroup")?;
     for index in 0..groups.len() {
@@ -3284,6 +3289,9 @@ fn confirm_data_only_mission(
     if v2 && matches!(meta.mission_group.as_str(), crate::act11d0::ORIGINAL | crate::act11d0::RERUN) {
         return act11d0::claim(state, pkg, now, &meta, &group, out);
     }
+    if act20side::is_edition(&meta.mission_group) {
+        out.changed |= act20side::refresh_claim(state, pkg, now, &meta, &group)?;
+    }
     if state_of(state, &meta.ty, mission_id) != MISSION_STATE_ACTIVE
         || !progress_full(state, &meta)
         || !conditions_met(state, pkg, &meta)
@@ -3291,6 +3299,21 @@ fn confirm_data_only_mission(
     {
         return Ok(());
     }
+    let converted;
+    let rewards = if meta.mission_group == crate::act20side::RERUN {
+        let mut grants = Vec::new();
+        for reward in &meta.rewards {
+            if reward.item_type == "FURN" {
+                grants.extend(crate::act20side::replicate_furniture(state, pkg, reward)?);
+            } else {
+                grants.push(reward.clone());
+            }
+        }
+        converted = grants;
+        &converted
+    } else {
+        &meta.rewards
+    };
     state.set_i64(
         &[
             "mission",
@@ -3302,8 +3325,8 @@ fn confirm_data_only_mission(
         MISSION_STATE_CLAIMED,
     )?;
     out.changed = true;
-    grant_mission_rewards(state, pkg, now, &meta.rewards, out, &meta.ty, v2)?;
-    sync_arkhub_mission_coin(state, &meta.rewards)?;
+    grant_mission_rewards(state, pkg, now, rewards, out, &meta.ty, v2)?;
+    sync_arkhub_mission_coin(state, rewards)?;
     if group.rewards.is_empty()
         && group
             .mission_ids

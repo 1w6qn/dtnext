@@ -2746,13 +2746,7 @@ fn evaluate_progress(
             // 无法重算，退出回算保留存档原值（等有事件源再按活动窗口累加）。
             None
         }
-        "GainCarAccessories" => {
-            // param = [分号分隔的自走车装备 id 清单, 目标数量]；官服语义同为**活动期内新获取**，
-            // 不是拥有量：真实存档 `car.accessories` 已有清单全部 34 件，官服 val 却是
-            // [[0,20]]/[[0,30]] fts=-1（2026-11-12 官服存档对拍）。按拥有量回算会把两枚点亮。
-            // 存档没有获取时间、本仓也没有自走车装备获取事件 ⇒ 退出回算保留存档原值。
-            None
-        }
+        "GainCarAccessories" => None,
         "ActivityFinishCharCardTask" => {
             // param = [目标角色数]；进度 = `siracusaMap.card` 里「全部任务环 state==3」的角色数
             // （真实档 10/10，与第二枚官服 val=[[10,10]] 一致；第一枚官服 [[7,7]] 是事件时点
@@ -3077,7 +3071,10 @@ impl MedalScope<'_> {
             }
             Self::ActivityShop(shop) => {
                 def.template == "ActivityCoinCost"
-                    && ((shop == "shop_act11d0" && def.id == "medal_activity_11d0_09") || def
+                    && ((matches!(
+                        (shop, def.id.as_str()),
+                        ("shop_act11d0", "medal_activity_11d0_09") | ("shop_act20side", "medal_activity_20side_03")
+                    )) || def
                         .params
                         .first()
                         .and_then(|activity| activity_template_shop(pkg, activity))
@@ -3187,6 +3184,22 @@ fn wolumonde_original_params(def: &MedalDef) -> Option<Vec<String>> {
     }
 }
 
+fn ideal_city_original_params(pkg: &Package, def: &MedalDef) -> Option<Vec<String>> {
+    let id = crate::act20side::ORIGINAL;
+    match def.id.as_str() {
+        "medal_activity_20side_02" => {
+            let end = pkg.record(ACTIVITY_TABLE, ACTIVITY_BASIC_INFO, id)?.i64("RewardEndTime")?;
+            Some(vec![def.params.first()?.clone(), end.to_string()])
+        }
+        "medal_activity_20side_03" => Some(vec![id.into(), crate::act20side::coin(id)?.into(), "4000".into()]),
+        "medal_activity_20side_04" => {
+            let missions = crate::mission::activity_group(pkg, id)?.mission_ids.join(";");
+            Some(vec![missions, "50".into()])
+        }
+        _ => None,
+    }
+}
+
 /// 剧情解锁事件只结算该组及其集齐章，不补发其它模板或消费其它事件的 pending。
 pub fn settle_story_group_medals(
     state: &mut PlayerState,
@@ -3253,6 +3266,7 @@ fn refresh_medals_inner(
 
     // 第一轮：有模板的勋章按存档回算进度。
     let wolumonde_edition = crate::act11d0::edition_at(pkg, now, true);
+    let ideal_city_edition = crate::act20side::reward_id(pkg, now);
     for def in defs
         .iter()
         .filter(|def| !def.template.is_empty() && scope.includes(pkg, def))
@@ -3260,11 +3274,14 @@ fn refresh_medals_inner(
         let medal_id = &def.id;
         let template = def.template.as_str();
         let wolumonde = medal_id.starts_with("medal_activity_11d0_");
-        if wolumonde && wolumonde_edition.is_none() {
+        let ideal_city = medal_id.starts_with("medal_activity_20side_");
+        if (wolumonde && wolumonde_edition.is_none()) || (ideal_city && ideal_city_edition.is_none()) {
             continue;
         }
-        let params = if wolumonde_edition == Some(crate::act11d0::ORIGINAL) {
+        let params = if wolumonde && wolumonde_edition == Some(crate::act11d0::ORIGINAL) {
             wolumonde_original_params(def)
+        } else if ideal_city && ideal_city_edition == Some(crate::act20side::ORIGINAL) {
+            ideal_city_original_params(pkg, def)
         } else {
             None
         };
@@ -3309,6 +3326,7 @@ fn refresh_medals_inner(
                     Some(value)
                         if value > 0
                             && !wolumonde
+                            && !ideal_city
                             && !matches!(
                                 template,
                                 crate::act38side::MEDAL_TEMPLATE | crate::act44side::MEDAL_TEMPLATE
@@ -3328,7 +3346,7 @@ fn refresh_medals_inner(
                     .and_then(Value::as_i64);
                 // 进度只增不减，也不夹到目标位（官方会保留超过目标的真实计数，如 66/30）。
                 let saved_progress = current_progress.unwrap_or(0).max(0);
-                let progress = if wolumonde && template == "MissionCompleteSome" {
+                let progress = if (wolumonde || ideal_city) && template == "MissionCompleteSome" {
                     progress.max(0)
                 } else {
                     progress.max(0).max(saved_progress)
@@ -3337,7 +3355,7 @@ fn refresh_medals_inner(
                 // 交给官方事件写入，避免首次同步凭空给真实存档补出几十个 0 进度条目。
                 if current.is_none()
                     && progress < target
-                    && (progress == 0 || (template != crate::act38side::MEDAL_TEMPLATE && !wolumonde))
+                    && (progress == 0 || (template != crate::act38side::MEDAL_TEMPLATE && !wolumonde && !ideal_city))
                 {
                     continue;
                 }
@@ -4282,4 +4300,43 @@ pub fn apply_battle_medals(
         mark_pending_finished(state, &applied);
     }
     Ok(applied)
+}
+
+pub(crate) fn record_car_accessory(
+    state: &mut PlayerState,
+    package: &Package,
+    now: i64,
+    accessory: &str,
+) -> Result<(), RuleError> {
+    if crate::act20side::reward_id(package, now).is_none() {
+        return Ok(());
+    }
+    let defs = medal_defs(package);
+    let mut finished = HashSet::new();
+    for def in defs.iter().filter(|def| def.template == "GainCarAccessories") {
+        if !def.params.first().is_some_and(|ids| ids.split(';').any(|id| id == accessory)) {
+            continue;
+        }
+        let target = param_num(&def.params, 1, 0);
+        let id = &def.id;
+        if target <= 0 || state.get_i64(&["medal", "medals", id, "fts"]).is_some_and(|v| v > 0) {
+            continue;
+        }
+        let before = state.get(&["medal", "medals", id, "val"])
+            .and_then(|value| value[0][0].as_i64())
+            .unwrap_or_default().max(0);
+        let after = before.saturating_add(1);
+        ensure_medal_entry(state, id)?;
+        state.set_value(&["medal", "medals", id, "val"], json!([[after, target]]))?;
+        if after >= target {
+            state.set_i64(&["medal", "medals", id, "fts"], now)?;
+            finished.insert(id.clone());
+        }
+    }
+    let mut events: Vec<_> = finished.iter().cloned().collect();
+    events.extend(settle_collection_defs(state, &defs, now, finished)?);
+    if !events.is_empty() {
+        mark_pending_finished(state, &events);
+    }
+    Ok(())
 }

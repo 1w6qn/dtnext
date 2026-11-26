@@ -504,9 +504,13 @@ impl TemplateShopTables {
             return Ok(BuyOutcome::rejected());
         };
         if let [reward] = rewards.as_slice() {
-            if shop_id == ACT5SRE_SHOP_ID && reward.item_type == "FURN" {
+            if reward.item_type == "FURN" && matches!(shop_id, ACT5SRE_SHOP_ID | "shop_act20sre") {
                 let package = package.ok_or_else(|| RuleError::internal("复刻商店家具需要内容包"))?;
-                rewards = crate::act11d0::replicate_furniture(state, package, reward)?;
+                rewards = if shop_id == ACT5SRE_SHOP_ID {
+                    crate::act11d0::replicate_furniture(state, package, reward)?
+                } else {
+                    crate::act20side::replicate_furniture(state, package, reward)?
+                };
             }
         }
         let items = grant_template_rewards(state, package, now, &rewards)?;
@@ -733,6 +737,10 @@ fn coin_mirrors(
             || (window.end > 0 && now > window.end)
         {
             continue;
+        }
+        let act_base = ["activity", &window.activity_type, &window.activity_id, "actBase", "actCoin"];
+        if window.activity_type == "TYPE_ACT20SIDE" && state.contains(&act_base) {
+            paths.push(act_base.iter().map(|field| field.to_string()).collect());
         }
         for field in ["coin", "actCoin"] {
             if state.contains(&[

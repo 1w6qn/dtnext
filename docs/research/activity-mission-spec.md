@@ -130,7 +130,7 @@
 - **播种规模不大**（单个活动 9–106 条，峰值 115 条），存档体量不是问题
   （每条 ~60B，115 条约 7KB；syncData 当前 1.3MB/gzip 后约 232KB）。
 - **大部分任务不可由通用引擎推进**：只有 `CompleteAnyStage/CompleteStage(*) / CompleteStageAct`
-  能由存档回算或关卡事件推进；halfidle/arkhub/act20side 等需要各自活动状态机，
+  能由存档回算或关卡事件推进；halfidle/arkhub 等需要各自活动状态机，
   在这些活动系统落地前播种只会产生"永远 0 进度"的死条目。
 
 ## 4. 官方语义证据
@@ -257,7 +257,7 @@ fn seed_activity_missions(state, pkg, act_id, now) -> usize {
   `ArkhubCreatureCollection/Captured/Exchange/PassDexBattle/PublishPixelArt/CollectPixelArt` → param[2]
   （与 `unlockActivity.ts:159-177` 的 `arkhubMissionTarget` 对齐，字段语义需按 param 实测）。
 - `ArkodcRewardGroupAtLeast` → param[3]。
-- 其余（halfidle/act20side/autochess 等）返回 None，等对应活动系统实现后再补。
+- 理想城专属任务由[圆形广场规则](../../crates/dtnext-rules/src/mission/act20side.rs)处理，完成记录按期保存，领取沿用活动任务接口。其他未接入的活动模板返回 None。
 
 > 当前 `activity_table` 的 `MissionGroup.Rewards` 在样本（act1arkhub/act53side/act55side）里均为
 > 空数组；组奖励若出现，走 `/activity/confirmActivityMissionGroup`（§5.5），别写进 mission.missionGroups。
