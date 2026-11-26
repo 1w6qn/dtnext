@@ -22905,6 +22905,232 @@
       }
     },
     {
+      "service": "mainline/enterCharVoiceRecord",
+      "path": "/mainline/enterCharVoiceRecord",
+      "method": "POST",
+      "request": "MissionArchiveClaimEntryRewardRequest",
+      "response": "MissionArchiveClaimEntryRewardResponse",
+      "envelope": "delta",
+      "priority": 1,
+      "status": 200,
+      "state": "implemented",
+      "source": "client-decompiled",
+      "type_source": "internal",
+      "surface": "generic",
+      "body": { "mode": "strict-object", "fields": [
+        {"name":"topic_id","wire":["topicId"],"ty":"string","required":true,"source":"client"}
+      ] },
+      "handler": "fifth-anniv-archive-enter",
+      "auth": true,
+      "response_layout": { "fields": [
+        {"name":"reward","kind":"json","source":"client"},
+        { "name": "playerDataDelta", "kind": "delta", "source": "client" }
+      ] }
+    },
+    {
+      "service": "mainline/confirmCharVoiceRecordReward",
+      "path": "/mainline/confirmCharVoiceRecordReward",
+      "method": "POST",
+      "request": "MissionArchiveClaimNodeRewardRequest",
+      "response": "MissionArchiveClaimNodeRewardResponse",
+      "envelope": "delta",
+      "priority": 1,
+      "status": 200,
+      "state": "implemented",
+      "source": "client-decompiled",
+      "type_source": "internal",
+      "surface": "generic",
+      "body": { "mode": "strict-object", "fields": [
+        {"name":"topic_id","wire":["topicId"],"ty":"string","required":true,"source":"client"},
+        {"name":"node_id","wire":["nodeId"],"ty":"string","required":true,"source":"client"}
+      ] },
+      "handler": "fifth-anniv-archive-claim",
+      "auth": true,
+      "response_layout": { "fields": [
+        {"name":"reward","kind":"json","source":"client"},
+        { "name": "playerDataDelta", "kind": "delta", "source": "client" }
+      ] }
+    },
+    {
+      "service": "explore/confirmMission",
+      "path": "/explore/confirmMission",
+      "method": "POST",
+      "request": "ExploreClaimSingleMissionRequest",
+      "response": "ExploreClaimSingleMissionResponse",
+      "envelope": "delta",
+      "priority": 1,
+      "status": 200,
+      "state": "implemented",
+      "source": "client-decompiled",
+      "type_source": "internal",
+      "surface": "generic",
+      "body": { "mode": "strict-object", "fields": [
+        {"name":"id","wire":["id"],"ty":"string","required":true,"source":"client"}
+      ] },
+      "handler": "fifth-anniv-explore-single",
+      "auth": true,
+      "response_layout": { "fields": [
+        {"name":"reward","kind":"json","source":"client"},
+        { "name": "playerDataDelta", "kind": "delta", "source": "client" }
+      ] }
+    },
+    {
+      "service": "explore/confirmMissionList",
+      "path": "/explore/confirmMissionList",
+      "method": "POST",
+      "request": "ExploreClaimAllMissionRequest",
+      "response": "ExploreClaimAllMissionListResponse",
+      "envelope": "delta",
+      "priority": 1,
+      "status": 200,
+      "state": "implemented",
+      "source": "client-decompiled",
+      "type_source": "internal",
+      "surface": "generic",
+      "body": { "mode": "strict-object", "fields": [
+        {"name":"id_list","wire":["idList"],"ty":"string-list","required":true,"source":"client"}
+      ] },
+      "handler": "fifth-anniv-explore-all",
+      "auth": true,
+      "response_layout": { "fields": [
+        {"name":"reward","kind":"json","source":"client"},
+        { "name": "playerDataDelta", "kind": "delta", "source": "client" }
+      ] }
+    },
+    {
+      "service": "explore/selectInitGroup",
+      "path": "/explore/selectInitGroup",
+      "method": "POST",
+      "request": "ExploreSelectInitGroupRequest",
+      "response": "ExploreSelectInitGroupResponse",
+      "envelope": "delta",
+      "priority": 1,
+      "status": 200,
+      "state": "implemented",
+      "source": "client-decompiled",
+      "type_source": "internal",
+      "surface": "generic",
+      "body": { "mode": "strict-object", "fields": [
+        {"name":"group_id","wire":["groupId"],"ty":"string","required":true,"source":"client"},
+        {"name":"heritage","wire":["heritage"],"ty":"bool","required":true,"source":"client"}
+      ] },
+      "handler": "fifth-anniv-explore-init",
+      "auth": true,
+      "response_layout": { "fields": [
+        { "name": "playerDataDelta", "kind": "delta", "source": "client" }
+      ] }
+    },
+    {
+      "service": "explore/selectEventChoice",
+      "path": "/explore/selectEventChoice",
+      "method": "POST",
+      "request": "ExploreSelectEventOptionRequest",
+      "response": "ExploreSelectEventOptionResponse",
+      "envelope": "delta",
+      "priority": 1,
+      "status": 200,
+      "state": "implemented",
+      "source": "client-decompiled",
+      "type_source": "internal",
+      "surface": "generic",
+      "body": { "mode": "strict-object", "fields": [
+        {"name":"index","wire":["index"],"ty":"i64","required":true,"source":"client","check":{"min":0,"max":2147483647}}
+      ] },
+      "handler": "fifth-anniv-explore-event",
+      "auth": true,
+      "response_layout": { "fields": [
+        {"name":"success","kind":"bool","source":"client"},
+        {"name":"abilities_delta","wire":"abilitiesDelta","kind":"json","source":"client"},
+        {"name":"choice_chose","wire":"choiceChose","kind":"json","source":"client"},
+        { "name": "playerDataDelta", "kind": "delta", "source": "client" }
+      ] }
+    },
+    {
+      "service": "explore/selectTargetChoice",
+      "path": "/explore/selectTargetChoice",
+      "method": "POST",
+      "request": "ExploreSelectTargetOptionRequest",
+      "response": "ExploreSelectTargetOptionResponse",
+      "envelope": "delta",
+      "priority": 1,
+      "status": 200,
+      "state": "implemented",
+      "source": "client-decompiled",
+      "type_source": "internal",
+      "surface": "generic",
+      "body": { "mode": "strict-object", "fields": [
+        {"name":"index","wire":["index"],"ty":"i64","required":true,"source":"client","check":{"min":0,"max":2147483647}}
+      ] },
+      "handler": "fifth-anniv-explore-target",
+      "auth": true,
+      "response_layout": { "fields": [
+        { "name": "playerDataDelta", "kind": "delta", "source": "client" }
+      ] }
+    },
+    {
+      "service": "explore/confirmPassTarget",
+      "path": "/explore/confirmPassTarget",
+      "method": "POST",
+      "request": "ExploreConfirmPassTargetRequest",
+      "response": "ExploreConfirmPassTargetResponse",
+      "envelope": "delta",
+      "priority": 1,
+      "status": 200,
+      "state": "implemented",
+      "source": "client-decompiled",
+      "type_source": "internal",
+      "surface": "generic",
+      "body": { "mode": "optional-object", "fields": [
+      ] },
+      "handler": "fifth-anniv-explore-pass",
+      "auth": true,
+      "response_layout": { "fields": [
+        { "name": "playerDataDelta", "kind": "delta", "source": "client" }
+      ] }
+    },
+    {
+      "service": "explore/settleGame",
+      "path": "/explore/settleGame",
+      "method": "POST",
+      "request": "ExploreSettleGameRequest",
+      "response": "ExploreSettleGameResponse",
+      "envelope": "delta",
+      "priority": 1,
+      "status": 200,
+      "state": "implemented",
+      "source": "client-decompiled",
+      "type_source": "internal",
+      "surface": "generic",
+      "body": { "mode": "optional-object", "fields": [
+      ] },
+      "handler": "fifth-anniv-explore-settle",
+      "auth": true,
+      "response_layout": { "fields": [
+        { "name": "playerDataDelta", "kind": "delta", "source": "client" }
+      ] }
+    },
+    {
+      "service": "explore/giveUpGame",
+      "path": "/explore/giveUpGame",
+      "method": "POST",
+      "request": "ExploreGiveUpGameRequest",
+      "response": "ExploreGiveUpGameResponse",
+      "envelope": "delta",
+      "priority": 1,
+      "status": 200,
+      "state": "implemented",
+      "source": "client-decompiled",
+      "type_source": "internal",
+      "surface": "generic",
+      "body": { "mode": "optional-object", "fields": [
+      ] },
+      "handler": "fifth-anniv-explore-give-up",
+      "auth": true,
+      "response_layout": { "fields": [
+        { "name": "playerDataDelta", "kind": "delta", "source": "client" }
+      ] }
+    },
+    {
       "service": "mainlineClue/unlockClue",
       "path": "/mainlineClue/unlockClue",
       "method": "POST",
