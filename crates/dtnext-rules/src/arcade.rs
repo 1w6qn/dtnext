@@ -267,7 +267,7 @@ pub fn finish(
     }
     let unlock_badges = settle_badges(state, activity_id, &activity, &stats)?;
     if !unlock_badges.is_empty() {
-        crate::medal_progress::settle_arcade_medals(state, package, now, activity_id)?;
+        crate::medal_progress::settle_ungrouped_activity_medals(state, package, now, activity_id)?;
     }
     let receipt = Receipt {
         battle,
@@ -451,7 +451,7 @@ pub fn claim(
     if !milestone_list.is_empty() {
         got.extend(milestone_list.iter().cloned());
         state.set_value(&got_path, json!(got))?;
-        crate::medal_progress::settle_arcade_medals(state, package, now, activity_id)?;
+        crate::medal_progress::settle_ungrouped_activity_medals(state, package, now, activity_id)?;
     }
     Ok(Claim {
         milestone_list,

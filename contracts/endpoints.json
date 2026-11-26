@@ -10400,6 +10400,7 @@
       "response_layout": {
         "fields": [
           { "name": "rewards", "kind": "json" },
+          { "name": "push_message", "wire": "pushMessage", "kind": "optional-json" },
           { "name": "playerDataDelta", "kind": "delta" }
         ]
       }
@@ -10426,6 +10427,7 @@
       "response_layout": {
         "fields": [
           { "name": "rewards", "kind": "json" },
+          { "name": "push_message", "wire": "pushMessage", "kind": "optional-json" },
           { "name": "playerDataDelta", "kind": "delta" }
         ]
       }

@@ -1,7 +1,7 @@
 use dtnext_rules::act54side::{self, Action};
 use serde_json::Value;
 
-use super::{persist, response, Act54SideCommand, ShardError, ShardResult, ShardWorker};
+use super::{Act54SideCommand, ShardError, ShardResult, ShardWorker, persist, response};
 
 impl ShardWorker {
     pub(super) fn refresh_act54side(&mut self, uid: &str, now: i64) -> Result<(), ShardError> {
@@ -27,7 +27,7 @@ impl ShardWorker {
         };
         self.commit_user_request_checked(uid, now, persist::OP_ACT54SIDE, |player, package| {
             let package = package.ok_or_else(|| ShardError::unavailable("今日答案内容包不可用"))?;
-            let rewards = act54side::apply(
+            let outcome = act54side::apply(
                 &mut player.player,
                 package,
                 now,
@@ -35,15 +35,18 @@ impl ShardWorker {
                 action,
                 rand::random(),
             )?;
-            let rewards = serde_json::to_vec(&rewards).map_err(json_error)?;
+            let rewards = serde_json::to_vec(&outcome.rewards).map_err(json_error)?;
+            let push = with_push(None, outcome.push)?;
             let delta = player.take_delta_part();
             let response = match command {
                 Act54SideCommand::Reading { .. } => {
-                    response::act54side_reading_body(&rewards, delta.as_bytes())
+                    response::act54side_reading_body(&rewards, push.as_deref(), delta.as_bytes())
                 }
-                Act54SideCommand::GetFinalReward => {
-                    response::act54side_get_final_reward_body(&rewards, delta.as_bytes())
-                }
+                Act54SideCommand::GetFinalReward => response::act54side_get_final_reward_body(
+                    &rewards,
+                    push.as_deref(),
+                    delta.as_bytes(),
+                ),
             };
             Self::tower_bytes(response)
         })

@@ -5,18 +5,30 @@ use std::collections::BTreeMap;
 use dtnext_data::{List, Package, Record};
 use dtnext_state::PlayerState;
 use serde::{Deserialize, Serialize};
-use serde_json::{json, Map, Value};
+use serde_json::{Map, Value, json};
 
-use crate::ext::{ext_get_i64, ext_set_i64};
-use crate::grant::{grant_rewards_with_chars, RewardBundle};
+use crate::RuleError;
+use crate::battle::{self, StandardBattleStage, seeded_stage_drop};
+use crate::grant::{RewardBundle, grant_rewards_with_chars};
 use crate::random::next_u64;
 use crate::reset::latest_game_day_start;
-use crate::RuleError;
+
+mod drops;
+pub(crate) use drops::adjust_drops;
 
 const TABLE: &str = "activity_table";
 const TYPE: &str = "TYPE_ACT54SIDE";
-const ID: &str = "act54side";
+pub(crate) const ID: &str = "act54side";
+pub(crate) const SHOP: &str = "shop_act54side";
+pub(crate) const COIN: &str = "act54side_token_tape";
 const MAIN_ENTRY: &str = "main_01-10";
+const STAGE_PREFIX: &str = "act54side_";
+const FAVOR: [&str; 4] = [
+    "char_4217_makoto",
+    "char_4218_aigis",
+    "char_4219_yukari",
+    "char_4220_kormr",
+];
 const LOCKED: i64 = 0;
 const CARD_UNLOCKED: i64 = 1;
 const CARD_GAINED: i64 = 2;
@@ -27,11 +39,78 @@ const REWARD_AVAILABLE: i64 = 1;
 const REWARD_CLAIMED: i64 = 2;
 
 const SAVE: [&str; 3] = ["activity", TYPE, ID];
-const LAST_READING_DAY: [&str; 2] = [ID, "lastReadingDay"];
+pub(crate) const COIN_PATH: [&str; 4] = ["activity", TYPE, ID, "coin"];
+const SHOP_COIN: [&str; 3] = ["tshop", SHOP, "coin"];
+
+pub fn stage_belongs(stage: &str) -> bool {
+    stage.starts_with(STAGE_PREFIX)
+}
+
+pub(crate) fn stage_open(package: &Package, stage: &str, now: i64) -> bool {
+    let valid = package.record("stage_table", "StageValidInfo", stage);
+    valid.is_some_and(|row| {
+        matches!((row.i64("StartTs"), row.i64("EndTs")),
+            (Some(start), Some(end)) if (start..=end).contains(&now))
+    })
+}
+
+pub(crate) fn entered(state: &mut PlayerState) -> bool {
+    cleared(state, MAIN_ENTRY)
+}
+
+pub(crate) fn rewarding(package: &Package, now: i64) -> bool {
+    package.record(TABLE, "BasicInfo", ID).is_some_and(|row| {
+        matches!((row.i64("StartTime"), row.i64("RewardEndTime")),
+            (Some(start), Some(end)) if (start..=end).contains(&now))
+    })
+}
+
+pub(crate) fn favor_bonus(package: &Package, stage: &str, started_at: i64, char_id: &str) -> bool {
+    FAVOR.contains(&char_id) && stage_open(package, stage, started_at)
+}
+
+pub(crate) fn sync_currency(state: &mut PlayerState) -> Result<(), RuleError> {
+    credit_currency(state, 0)
+}
+
+pub(crate) fn grant_currency(
+    state: &mut PlayerState,
+    reward: &RewardBundle,
+) -> Result<bool, RuleError> {
+    if reward.id != COIN {
+        return Ok(false);
+    }
+    credit_currency(state, reward.count)?;
+    Ok(true)
+}
+
+fn credit_currency(state: &mut PlayerState, count: i64) -> Result<(), RuleError> {
+    let shop = state.get_i64(&SHOP_COIN);
+    let activity = state.get_i64(&COIN_PATH);
+    // 早期实现将旧磁带发进通用仓库。迁入活动余额后移除原库存。
+    let legacy = state.inventory_count(COIN).max(0);
+    let balance = shop
+        .or(activity)
+        .unwrap_or(0)
+        .checked_add(legacy)
+        .and_then(|balance| balance.checked_add(count))
+        .filter(|&balance| balance >= 0)
+        .ok_or_else(|| RuleError::internal("校园商店余额无效"))?;
+    if !state.contains(&["tshop", SHOP]) {
+        state.set_value(&["tshop", SHOP], json!({"info": [], "progressInfo": {}}))?;
+    }
+    state.set_i64(&SHOP_COIN, balance)?;
+    if activity.is_some() {
+        state.set_i64(&COIN_PATH, balance)?;
+    }
+    if legacy > 0 {
+        state.remove_value_with_delta(&["inventory", COIN])?;
+    }
+    Ok(())
+}
 
 struct Activity<'a> {
     start: i64,
-    end: i64,
     reward_end: i64,
     entry: &'a str,
     drop_zone: &'a str,
@@ -71,7 +150,7 @@ struct SpreadProgress {
 
 #[derive(Clone, Debug, Default)]
 pub struct Update {
-    pub saved: Option<Value>,
+    pub changed: bool,
     pub push: Vec<Value>,
 }
 
@@ -142,7 +221,6 @@ fn config(package: &Package) -> Option<Activity<'_>> {
     }
     Some(Activity {
         start,
-        end,
         reward_end,
         entry,
         drop_zone,
@@ -178,7 +256,7 @@ fn refresh_progress(
     now: i64,
     events: &mut Vec<Value>,
 ) {
-    if !progress.outer_open && cleared(state, MAIN_ENTRY) && cleared(state, activity.entry) {
+    if !progress.outer_open && entered(state) && cleared(state, activity.entry) {
         progress.outer_open = true;
         push(events, "act54sideOuterOpen", json!({"actId": ID}));
     }
@@ -209,7 +287,6 @@ fn refresh_spreads(
 ) {
     let day = latest_game_day_start(now);
     let elapsed_days = (day - latest_game_day_start(activity.start)) / 86_400;
-    let last_reading = ext_get_i64(state, &LAST_READING_DAY);
     let all_revealed = activity
         .spreads
         .iter()
@@ -232,15 +309,11 @@ fn refresh_spreads(
         if saved.state == COMPLETE {
             continue;
         }
-        // 下一个固定牌阵在跨过游戏日后继续收集。日常占卜在最后一阵揭示后即开放。
         let next = if !progress.outer_open || !previous_revealed || !stage_cleared {
             LOCKED
         } else if spread.repeatable && all_revealed {
             READY
-        } else if spread.repeatable
-            || elapsed_days < spread.order - 1
-            || last_reading.is_some_and(|last| last >= day)
-        {
+        } else if spread.repeatable || elapsed_days < spread.order - 1 {
             LOCKED
         } else if saved.cards.len() >= spread.slots {
             READY
@@ -273,18 +346,10 @@ fn save(
 ) -> Result<Update, RuleError> {
     let value = serde_json::to_value(progress)
         .map_err(|error| RuleError::internal(format!("今日答案存档编码失败：{error}")))?;
-    let saved = if previous.as_ref() != Some(&value) {
-        restore(state, &value)?;
-        Some(value)
-    } else {
-        None
-    };
-    Ok(Update { saved, push })
-}
-
-pub fn restore(state: &mut PlayerState, value: &Value) -> Result<(), RuleError> {
-    state.set_value(&SAVE, value.clone())?;
-    Ok(())
+    Ok(Update {
+        changed: previous.as_ref() != Some(&value) && state.set_value(&SAVE, value)?,
+        push,
+    })
 }
 
 pub fn refresh(
@@ -300,11 +365,39 @@ pub fn refresh(
     if cleared_stage.is_some_and(|stage| stage != activity.entry && stage != MAIN_ENTRY) {
         return Ok(Update::default());
     }
+    if !entered(state) {
+        return Ok(Update::default());
+    }
+    let before = state.version();
+    if cleared_stage.is_none() {
+        // 同步时补建活动起点和新开放的 EX 起点。
+        for id in [activity.entry, "act54side_ex01"] {
+            let path = ["dungeon", "stages", id];
+            if state.contains(&path) {
+                continue;
+            }
+            if let Some((stage, _)) = battle::resolve_player_stage_at(state, package, id, now) {
+                if battle::stage_conditions_satisfied(state, &stage.unlock_conditions) {
+                    state.set_value(&path, battle::default_stage_state(id))?;
+                }
+            }
+        }
+    }
     let previous = state.get(&SAVE);
     let mut progress = load(previous.as_ref())?;
+    if progress.favor_list.is_empty() {
+        progress.favor_list = FAVOR.iter().map(|id| (*id).to_owned()).collect();
+    }
+    if let Some(balance) = state.get_i64(&SHOP_COIN) {
+        progress.coin = balance;
+    }
     let mut events = Vec::new();
     refresh_progress(&mut progress, state, &activity, now, &mut events);
-    save(state, previous, progress, events)
+    let mut update = save(state, previous, progress, events)?;
+    sync_currency(state)?;
+    crate::mission::refresh_act54side_missions(state, package, now)?;
+    update.changed = before != state.version();
+    Ok(update)
 }
 
 fn pick_card<'a>(pool: &mut Vec<&'a str>, seed: &mut u64) -> (&'a str, bool) {
@@ -316,17 +409,19 @@ pub(crate) fn battle_clear(
     state: &mut PlayerState,
     package: &Package,
     now: i64,
-    stage: &crate::battle::StandardBattleStage,
+    started_at: i64,
+    stage: &StandardBattleStage,
     battle_id: &str,
     was_cleared: bool,
 ) -> Result<Update, RuleError> {
     if stage.stage_id == MAIN_ENTRY {
         return refresh(state, package, now, Some(MAIN_ENTRY));
     }
-    if !stage.stage_id.starts_with("act54side_") {
+    if !stage_belongs(&stage.stage_id) || !stage_open(package, &stage.stage_id, started_at) {
         return Ok(Update::default());
     }
-    let Some(activity) = config(package).filter(|act| (act.start..=act.end).contains(&now)) else {
+    let Some(activity) = config(package).filter(|act| (act.start..=act.reward_end).contains(&now))
+    else {
         return Ok(Update::default());
     };
     if stage.zone_id != activity.drop_zone || stage.ap_cost <= 0 {
@@ -337,11 +432,18 @@ pub(crate) fn battle_clear(
     let mut events = Vec::new();
     refresh_progress(&mut progress, state, &activity, now, &mut events);
     if was_cleared {
-        if let Some((_, spread)) = progress
+        let spread_id = activity
             .spreads
-            .iter_mut()
-            .find(|(_, value)| value.state == GAINABLE)
-        {
+            .iter()
+            .filter(|(id, _)| {
+                progress
+                    .spreads
+                    .get(**id)
+                    .is_some_and(|saved| saved.state == GAINABLE)
+            })
+            .min_by_key(|(_, spread)| spread.order)
+            .map(|(&id, _)| id);
+        if let Some(spread) = spread_id.and_then(|id| progress.spreads.get_mut(id)) {
             let unlocked: Vec<_> = activity
                 .cards
                 .keys()
@@ -367,12 +469,8 @@ pub(crate) fn battle_clear(
             if pool.is_empty() {
                 pool = unlocked;
             }
-            let mut seed = battle_id
-                .bytes()
-                .fold(0xcbf2_9ce4_8422_2325_u64, |hash, byte| {
-                    (hash ^ u64::from(byte)).wrapping_mul(0x0000_0100_0000_01b3)
-                });
-            // 内容包未给掉率，私服使用每次有效通关二分之一概率。
+            let mut seed = seeded_stage_drop(battle_id, &stage.stage_id, usize::MAX);
+            // 内容包未给掉率，每次符合条件的重复通关取 50%。
             if !pool.is_empty() && next_u64(&mut seed) & 1 == 0 {
                 let (id, upright) = pick_card(&mut pool, &mut seed);
                 progress.card_map.insert(id.to_owned(), CARD_GAINED);
@@ -381,7 +479,9 @@ pub(crate) fn battle_clear(
                     "act54sideNewCardGet",
                     json!({"actId": ID, "cardId": id}),
                 );
-                spread.cards.push(json!({"id": id, "upright": upright}));
+                spread
+                    .cards
+                    .push(json!({"id": id, "upright": i64::from(upright)}));
                 refresh_spreads(&mut progress, state, &activity, now, &mut events);
             }
         }
@@ -395,6 +495,12 @@ pub enum Action<'a> {
     GetFinalReward,
 }
 
+#[derive(Default)]
+pub struct Outcome {
+    pub rewards: Vec<Value>,
+    pub push: Vec<Value>,
+}
+
 pub fn apply(
     state: &mut PlayerState,
     package: &Package,
@@ -402,7 +508,7 @@ pub fn apply(
     activity_id: &str,
     action: Action<'_>,
     mut seed: u64,
-) -> Result<Vec<Value>, RuleError> {
+) -> Result<Outcome, RuleError> {
     if activity_id != ID {
         return Err(RuleError::bad_request("未知的今日答案活动"));
     }
@@ -425,7 +531,7 @@ pub fn apply(
                 .ok_or_else(|| RuleError::bad_request("未知的牌阵"))?;
             let saved = progress.spreads.get_mut(id).expect("configured spread");
             if !spread.repeatable && saved.state == COMPLETE {
-                return Ok(Vec::new());
+                return Ok(Outcome::default());
             }
             if saved.state < READY {
                 return Err(RuleError::bad_request("牌阵尚未满足揭示条件"));
@@ -448,18 +554,17 @@ pub fn apply(
                 saved.cards = (0..spread.slots)
                     .map(|_| {
                         let (id, upright) = pick_card(&mut pool, &mut seed);
-                        json!({"id": id, "upright": upright})
+                        json!({"id": id, "upright": i64::from(upright)})
                     })
                     .collect();
             } else {
                 saved.state = COMPLETE;
-                ext_set_i64(state, &LAST_READING_DAY, latest_game_day_start(now))?;
             }
             &spread.rewards
         }
         Action::GetFinalReward => {
             if progress.reward_state == REWARD_CLAIMED {
-                return Ok(Vec::new());
+                return Ok(Outcome::default());
             }
             if progress.reward_state != REWARD_AVAILABLE {
                 return Err(RuleError::bad_request("完成全部固定牌阵后才可领奖"));
@@ -470,6 +575,9 @@ pub fn apply(
     };
     let granted = grant_rewards_with_chars(state, package, now, rewards)?;
     refresh_spreads(&mut progress, state, &activity, now, &mut events);
-    save(state, previous, progress, events)?;
-    Ok(granted.reward_items)
+    let update = save(state, previous, progress, events)?;
+    Ok(Outcome {
+        rewards: granted.reward_items,
+        push: update.push,
+    })
 }

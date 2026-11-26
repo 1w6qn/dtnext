@@ -541,7 +541,8 @@ fn apply_battle_favor(
         || crate::act25side::content::stage_belongs(stage)
         || crate::act29side::stage_belongs(stage)
         || crate::act36side::is_stage(stage)
-        || crate::act42side::stage_belongs(stage);
+        || crate::act42side::stage_belongs(stage)
+        || crate::act54side::stage_belongs(stage);
     for inst in squad_inst_ids(squad) {
         let mut points = gain as f64;
         if obsidian_bonus.contains(&inst) {
@@ -565,6 +566,8 @@ fn apply_battle_favor(
                 } else if cart::favor_bonus(package, stage, started_at, &char_id)
                     || crate::act29side::favor_bonus(package, stage, started_at, &char_id)
                     || crate::act36side::favor_bonus(package, stage, started_at, &char_id)
+                    || (crate::act54side::stage_belongs(stage)
+                        && crate::act54side::favor_bonus(package, stage, started_at, &char_id))
                 {
                     points *= 1.5;
                 }
@@ -842,6 +845,7 @@ pub(crate) fn resolve_player_stage_at(
         || !volcano::player_stage_open(state, package, &stage.stage_id, now)
         || !crate::act29side::player_stage_open(state, package, &stage.stage_id, now)
         || !crate::act42side::player_stage_open(state, package, &stage.stage_id, now)
+        || (crate::act54side::stage_belongs(&stage.stage_id) && !crate::act54side::entered(state))
     {
         return None;
     }
@@ -956,6 +960,9 @@ pub(super) fn squad_char_stats(state: &mut PlayerState, squad: &Value) -> Vec<(S
 /// 957 关无窗口（主线老关 / 剿灭 camp_* / 资源关 / 悖论模拟 mem_ 等常驻内容）。
 /// 48 条 EndTs<=0 视为「开放后常驻」。
 pub fn stage_not_open_yet(package: &Package, stage_id: &str, now: i64) -> bool {
+    if crate::act54side::stage_belongs(stage_id) {
+        return !crate::act54side::stage_open(package, stage_id, now);
+    }
     if let Some(open) = crate::act42side::economy::stage_open(package, stage_id, now) {
         return !open;
     }
@@ -1278,6 +1285,11 @@ pub(crate) fn scan_unlock_chain(
         if crate::act42side::stage_belongs(stage_id)
             && (stage_not_open_yet(package, stage_id, now)
                 || !crate::act42side::player_stage_open(state, package, stage_id, now))
+        {
+            continue;
+        }
+        if crate::act54side::stage_belongs(stage_id)
+            && (stage_not_open_yet(package, stage_id, now) || !crate::act54side::entered(state))
         {
             continue;
         }
@@ -2562,8 +2574,12 @@ fn battle_finish_checked(
         act20side::refresh_workshop(state, package, now)?;
     }
     if outcome.complete_times_delta > 0 && !campaign_entry {
-        outcome.tarot =
-            crate::act54side::battle_clear(state, package, now, &stage, &battle_id, state_before >= 2)?;
+        outcome.tarot = crate::act54side::battle_clear(
+            state, package, now, started_at, &stage, &battle_id, state_before >= 2,
+        )?;
+        if crate::act54side::stage_belongs(&stage.stage_id) {
+            crate::mission::refresh_act54side_missions(state, package, started_at)?;
+        }
     }
     // 六星关卡推演计分：行动完成时每个词条等级 1 分，重复只补尚未给出的等级；
     // 章节（里程碑组）之间互不继承。剿灭入口不参与。
@@ -2687,6 +2703,10 @@ fn battle_finish_checked(
         }
         crate::act42side::economy::adjust_drops(
             package, started_at, &stage, victory_state, &mut first_reward_bundles, &mut drop_bundles,
+        );
+        crate::act54side::adjust_drops(
+            package, started_at, &stage, victory_state, &battle_id,
+            &mut first_reward_bundles, &mut drop_bundles,
         );
     }
     if let Some(entry) = obsidian_entry {

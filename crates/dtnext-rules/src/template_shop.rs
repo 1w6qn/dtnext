@@ -425,6 +425,14 @@ impl TemplateShopTables {
         if shop_id == crate::act36side::SHOP {
             crate::act36side::sync_coin(state)?;
         }
+        if shop_id == crate::act54side::SHOP {
+            if !package.is_some_and(|package| crate::act54side::rewarding(package, now))
+                || !crate::act54side::entered(state)
+            {
+                return Ok(BuyOutcome::rejected());
+            }
+            crate::act54side::sync_currency(state)?;
+        }
         let Some((group_id, group, good)) = find_good(shop, good_id) else {
             return Ok(BuyOutcome::rejected());
         };
@@ -945,6 +953,10 @@ fn coin_mirrors(
     let mut paths = Vec::new();
     if let Some(path) = act25side::coin_mirror(shop_id).filter(|path| state.contains(path)) {
         paths.push(path.map(str::to_owned).to_vec());
+    }
+    // 当前内容包的 ActivityType=65 解码为 ENUM，旧磁带钱包按已确认的存档路径更新。
+    if shop_id == crate::act54side::SHOP && state.contains(&crate::act54side::COIN_PATH) {
+        paths.push(crate::act54side::COIN_PATH.map(str::to_owned).to_vec());
     }
     let Some(index) = shop_windows(package) else {
         return paths;
