@@ -156,31 +156,30 @@ fn admit(
     if !multi_mode(data, package, activity, mode, now) {
         return Err(RuleError::bad_request("当前卫戍协议模式不可联合"));
     }
-    season::check_entry(state)?;
+    season::check_entry(state, activity)?;
     if has_run(state, activity) {
         return Err(RuleError::bad_request("请先结束当前卫戍协议个人模拟"));
     }
     let (active, version) = season::active_version(data, now)?;
     season::refresh(state, package, data, now)?;
-    let entry = state
-        .get(&["autochessPerm", "seasons", active, "mode", mode])
-        .unwrap_or_default();
-    if entry["open"] != true || (!invited && entry["unlock"] != true) {
+    let content = data
+        .season(active, version)
+        .ok_or_else(|| RuleError::internal("missing AutoChess season"))?;
+    let config = &content["modeDataDict"][mode];
+    let entry = state.get(&season::state_path(active, &["mode", mode])).unwrap_or_default();
+    if !season::mode_open(data, config, &entry, now) || (!invited && entry["unlock"] != true) {
         return Err(RuleError::bad_request("当前卫戍协议模式不可进入"));
     }
     if state
-        .get_i64(&["autochessPerm", "seasons", active, "match", "bannedUntilTs"])
+        .get_i64(&season::state_path(active, &["match", "bannedUntilTs"]))
         .unwrap_or(0)
         > now
     {
         return Err(RuleError::bad_request("当前处于卫戍协议匹配限制"));
     }
     let trophy = state
-        .get_i64(&["autochessPerm", "seasons", active, "trophyNum"])
+        .get_i64(&season::state_path(active, &["trophyNum"]))
         .unwrap_or(0);
-    let content = data
-        .season(active, version)
-        .ok_or_else(|| RuleError::internal("missing AutoChess season"))?;
     let run = compose_run(
         state,
         package,
@@ -190,7 +189,7 @@ fn admit(
         active,
         version,
         content,
-        &content["modeDataDict"][mode],
+        config,
         args,
         identity,
         true,
@@ -254,6 +253,18 @@ impl Room {
     }
     pub fn activity(&self) -> &str {
         &self.template().activity_id
+    }
+
+    pub fn can_invite(&self) -> bool {
+        self.phase == RoomPhase::Building && self.seats.len() < MAX_SEATS
+    }
+
+    fn minimum_seats(&self) -> usize {
+        if self.activity() == "act1autochess" {
+            MAX_SEATS
+        } else {
+            MIN_SEATS
+        }
     }
     pub fn mode(&self) -> &str {
         &self.template().mode_id
@@ -331,7 +342,7 @@ impl Room {
             || (self.auto_match
                 && self.phase == RoomPhase::Matching
                 && now >= self.deadline
-                && self.seats.len() < MIN_SEATS)
+                && self.seats.len() < self.minimum_seats())
             || (self.phase == RoomPhase::Finished && now >= self.deadline && self.all_settled())
     }
 
@@ -345,7 +356,7 @@ impl Room {
 
     pub fn player_trophy(state: &mut PlayerState, activity: &str) -> i64 {
         state
-            .get_i64(&["autochessPerm", "seasons", activity, "trophyNum"])
+            .get_i64(&season::state_path(activity, &["trophyNum"]))
             .unwrap_or(0)
     }
 
@@ -419,7 +430,7 @@ impl Room {
     pub fn summary(&self, uid: &str) -> Result<Value, RuleError> {
         let seat = &self.seats[self.index(uid)?];
         Ok(if self.phase.is_lobby() || seat.settled {
-            empty_battle()
+            empty_battle(self.activity())
         } else {
             seat.run.battle_info()
         })
@@ -476,7 +487,7 @@ impl Room {
         }
         match self.phase {
             RoomPhase::Building => self.disbanded = true,
-            RoomPhase::Matching if self.seats.len() >= MIN_SEATS => {
+            RoomPhase::Matching if self.seats.len() >= self.minimum_seats() => {
                 self.start_briefing(package, data, now)?
             }
             RoomPhase::Matching if self.auto_match => self.disbanded = true,
@@ -571,13 +582,12 @@ impl Room {
         let season = self.template().season(data)?;
         let bands = rows(season, "bandDataListDict")?;
         let used = |id: &str| self.seats.iter().any(|seat| seat.run.band_id == id);
+        let run = &self.seats[self.strategy_cursor].run;
         let candidate = if band.is_empty() {
             bands
                 .iter()
                 .filter(|(id, row)| {
-                    !used(id)
-                        && !list_has(&row["inactiveModeIdList"], self.mode())
-                        && int(row, "totalHp") > 0
+                    !used(id) && band_allowed(run, id, row)
                 })
                 .min_by_key(|(id, row)| (int(row, "sortId"), id.as_str()))
                 .map(|(id, _)| id.as_str())
@@ -598,6 +608,8 @@ impl Room {
         if let Some(cursor) = self.next_strategy() {
             self.strategy_cursor = cursor;
             self.deadline = now.saturating_add(enter_seconds(package, data, "BAND_CHECK")?);
+        } else if data.is_legacy() {
+            self.start_loading(data, now)?;
         } else {
             self.phase = RoomPhase::Diy;
             self.deadline = now.saturating_add(enter_seconds(package, data, "CUSTOM_CHECK")?);
@@ -667,7 +679,7 @@ impl Room {
                 .find_map(|seat| seat.run.special_preparation.clone())
             {
                 let selection = &season["effectChoiceInfoDict"][&shared.sp_id]["selectionType"];
-                if selection.as_str() == Some("ROBIN") || selection.as_i64() == Some(0) {
+                if data.is_legacy() || selection.as_str() == Some("ROBIN") || selection.as_i64() == Some(0) {
                     shared.players_queue = self
                         .seats
                         .iter()
@@ -1085,10 +1097,12 @@ impl Room {
                 if self.match_open && self.seats.len() < MAX_SEATS {
                     self.phase = RoomPhase::Matching;
                     self.deadline = now.saturating_add(match_time(data));
-                } else if self.seats.len() >= MIN_SEATS {
+                } else if self.seats.len() >= self.minimum_seats() {
                     self.start_briefing(package, data, now)?;
                 } else {
-                    return Err(RuleError::bad_request("至少需要两名同盟成员"));
+                    return Err(RuleError::bad_request(format!(
+                        "至少需要 {} 名同盟成员", self.minimum_seats()
+                    )));
                 }
             }
             (true, "cancelMatch", RoomPhase::Matching) if owner && !self.auto_match => {
@@ -1290,7 +1304,7 @@ impl Room {
                 | "destroyChess" | "changePosition",
                 RoomPhase::Preparation,
             ) if self.seats[index].alive() && !self.seats[index].ready => {
-                operate_economy(&mut self.seats[index].run, data, season, action, args)?;
+                operate_economy(&mut self.seats[index].run, package, data, season, action, args)?;
             }
             (_, "chat", _) => {
                 let group = text(args, "emojiGroup");
@@ -1336,13 +1350,12 @@ impl Room {
             return Err(RuleError::bad_request("无效的卫戍协议联合模式"));
         }
         season::refresh(state, package, data, now)?;
-        let entry = state
-            .get(&["autochessPerm", "seasons", activity, "mode", mode])
-            .unwrap_or_default();
-        if entry["open"] != true || entry["unlock"] != true {
+        let season = self.template().season(data)?;
+        let config = &season["modeDataDict"][mode];
+        let entry = state.get(&super::season::state_path(activity, &["mode", mode])).unwrap_or_default();
+        if !super::season::mode_open(data, config, &entry, now) || entry["unlock"] != true {
             return Err(RuleError::bad_request("该卫戍协议模式未解锁"));
         }
-        let season = self.template().season(data)?;
         let mut rng = StdRng::seed_from_u64(self.seed);
         let stage = random_row(
             rows(season, "stageDatasDict")?
@@ -1357,7 +1370,7 @@ impl Room {
             seat.run.boss_id = boss.clone();
             seat.run.rounds = rounds.clone();
             seat.run.settlement =
-                settlement::Terms::from_content(season, &season["modeDataDict"][mode])?;
+                settlement::Terms::from_content(data, season, config)?;
             seat.ready = seat.run.uid == self.owner_uid;
         }
         Ok(())
@@ -1487,7 +1500,13 @@ impl Room {
         Ok(finish_report_response())
     }
 
-    pub fn settle_player(&self, state: &mut PlayerState, uid: &str) -> Result<Value, RuleError> {
+    pub fn settle_player(
+        &self,
+        state: &mut PlayerState,
+        package: &Package,
+        data: &AutoChessData,
+        uid: &str,
+    ) -> Result<Value, RuleError> {
         let index = self.index(uid)?;
         let seat = &self.seats[index];
         if seat.alive() {
@@ -1502,8 +1521,9 @@ impl Room {
             return Ok(value["response"].clone());
         }
         let first_leave = self.first_leave.as_deref() == Some(uid);
-        let mut response =
-            settlement::settle_cooperative(state, &seat.run, seat.earns_rewards, first_leave)?;
+        let mut response = settlement::settle_cooperative(
+            state, package, data, &seat.run, seat.earns_rewards, first_leave,
+        )?;
         let output = &mut response["gameSettleData"];
         output["gameFinished"] = json!(self.phase == RoomPhase::Finished);
         output["teamInfo"] = json!(self.seats.iter().enumerate().map(|(position, member)| {
@@ -1516,7 +1536,7 @@ impl Room {
             json!({"gameId":seat.run.scene_id, "roomId":self.id(), "response":response}),
         )?;
         state.set_value(
-            &["autochessPerm", "seasons", activity, "scene", "lastMate"],
+            &season::state_path(activity, &["scene", "lastMate"]),
             json!(self
                 .member_ids()
                 .filter(|other| *other != uid)

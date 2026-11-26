@@ -65,9 +65,11 @@ mod act38side;
 mod act42d0;
 mod act44side;
 mod act46side;
+mod autochess_season;
 mod autochess_verify1;
 
 pub(crate) use act42d0::{settle_act42d0_claim_medals, settle_act42d0_medals};
+pub(crate) use autochess_season::record_autochess_season_medals;
 pub(crate) use autochess_verify1::record_autochess_verify1_medals;
 
 const MEDAL_TABLE: &str = "medal_table";

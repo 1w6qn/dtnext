@@ -78,6 +78,8 @@ struct Run {
     rounds: BTreeMap<u8, Round>,
     boss_id: String,
     band_id: String,
+    #[serde(default)]
+    available_bands: Option<BTreeSet<String>>,
     round: u8,
     pass_round: u8,
     hp: i64,
@@ -85,6 +87,8 @@ struct Run {
     end_ts: i64,
     deadline: i64,
     pause_remaining: i64,
+    #[serde(default)]
+    legacy_reconnect_until: Option<i64>,
     phase: Phase,
     game_code: i64,
     mode_range: i64,
@@ -97,6 +101,8 @@ struct Run {
     boss_record: Vec<Value>,
     settlement: settlement::Terms,
     purchases: BTreeMap<i32, Purchase>,
+    #[serde(default)]
+    specialist_acquisitions: i64,
     enemy_plan: Vec<EnemyPlan>,
     boss: Option<BossSimulation>,
     #[serde(default)]
@@ -191,6 +197,16 @@ impl Run {
     }
 
     fn battle_info(&self) -> Value {
+        if super::data::is_legacy_activity(&self.activity_id) {
+            let finished = self.phase == Phase::Finished;
+            return json!({
+                "sceneId": self.scene_id,
+                "address": if finished { "" } else { self.address.as_str() },
+                "token": if finished { "" } else { self.scene_token.as_str() },
+                "modeId": self.mode_id, "endTime": self.legacy_reconnect_until.unwrap_or(0),
+                "curRound": self.round,
+            });
+        }
         json!({
             "modeId": self.mode_id, "gameId": self.scene_id, "curRound": self.round,
             "status": if self.phase == Phase::Finished { 2 } else { 1 },
@@ -223,6 +239,7 @@ impl Run {
             .map_or("", |row| row.boss_id.as_str());
         json!({
             "phase": self.phase, "uid": self.uid, "profile": self.profile,
+            "bannedBonds": season.and_then(|season| season["modeDataDict"][&self.mode_id].get("inactiveBondIdList")),
             "modeId": self.mode_id, "versionId": self.version_id, "stageId": self.stage_id,
             "stageSeed": self.stage_seed, "skinId": self.skin_id,
             "sceneId": self.scene_id, "scene": scene, "bossId": self.boss_id,
@@ -393,7 +410,7 @@ pub fn create_team(
     if text(args, "activityId") != activity {
         return Err(RuleError::bad_request("卫戍协议序列不可用"));
     }
-    season::check_entry(state)?;
+    season::check_entry(state, activity)?;
     season::refresh(state, package, data, now)?;
     let mode = text(args, "modeId");
     let address = text(args, "serverAddress");
@@ -401,10 +418,7 @@ pub fn create_team(
         if run.phase.is_lobby() && run.mode_id == mode && run.content_hash == data.content_hash {
             if run.address != address {
                 run.address = address.to_owned();
-                state.set_value(
-                    &["autochessPerm", "seasons", activity, "team"],
-                    run.team_info(),
-                )?;
+                season::set_team(state, activity, run.team_info())?;
                 run.save(state)?;
             }
             return Ok(json!({"result": 0, "team": run.team_info()}));
@@ -420,9 +434,9 @@ pub fn create_team(
         .get(mode)
         .ok_or_else(|| RuleError::bad_request("无效的卫戍协议模式"))?;
     let modes = state
-        .get(&["autochessPerm", "seasons", activity, "mode", mode])
+        .get(&season::state_path(activity, &["mode", mode]))
         .unwrap_or_default();
-    if modes["open"] != true || modes["unlock"] != true {
+    if !season::mode_open(data, config, &modes, now) || modes["unlock"] != true {
         return Ok(json!({"result": 2, "team": empty_team()}));
     }
     if !enum_is(
@@ -440,10 +454,7 @@ pub fn create_team(
     let run = compose_run(
         state, package, data, uid, now, activity, version, season, config, args, identity, false,
     )?;
-    state.set_value(
-        &["autochessPerm", "seasons", activity, "team"],
-        run.team_info(),
-    )?;
+    season::set_team(state, activity, run.team_info())?;
     run.save(state)?;
     Ok(json!({"result": 0, "team": run.team_info()}))
 }
@@ -516,12 +527,14 @@ fn compose_run(
         );
     }
     let mut squad = state
-        .get(&["autochessPerm", "seasons", activity, "chessSquad"])
+        .get(&season::state_path(activity, &["chessSquad"]))
         .ok_or_else(|| RuleError::internal("missing AutoChess squad"))?;
-    for (id, slot) in squad
-        .as_object_mut()
-        .ok_or_else(|| RuleError::internal("invalid AutoChess squad"))?
-    {
+    let squad_slots = squad.as_object_mut()
+        .ok_or_else(|| RuleError::internal("invalid AutoChess squad"))?;
+    if data.is_legacy() {
+        squad_slots.retain(|_, slot| !text(slot, "charId").is_empty());
+    }
+    for (id, slot) in squad_slots {
         slot["bonds"] = season["charChessDataDict"][id]["bondIds"].clone();
     }
     let skin_id = state
@@ -530,6 +543,12 @@ fn compose_run(
         .unwrap_or_default();
     let deadline = now.saturating_add(enter_seconds(package, data, "INFO_CHECK")?);
     let stage_seed = rng.gen();
+    let available_bands = data.is_legacy().then(|| {
+        state.get(&season::state_path(activity, &["band"]))
+            .as_ref().and_then(Value::as_object).into_iter().flatten()
+            .filter(|(_, row)| row["state"] == 1)
+            .map(|(id, _)| id.clone()).collect()
+    });
     Ok(Run {
         content_hash: data.content_hash.clone(),
         activity_id: activity.to_owned(),
@@ -550,6 +569,7 @@ fn compose_run(
         rounds,
         boss_id,
         band_id: String::new(),
+        available_bands,
         round: 1,
         pass_round: 0,
         hp: 0,
@@ -557,6 +577,7 @@ fn compose_run(
         end_ts: 0,
         deadline,
         pause_remaining: 0,
+        legacy_reconnect_until: None,
         phase: Phase::Briefing,
         game_code: 0,
         mode_range,
@@ -568,13 +589,18 @@ fn compose_run(
         finished_log: false,
         boss_record: Vec::new(),
         purchases: BTreeMap::new(),
-        settlement: settlement::Terms::from_content(season, config)?,
+        specialist_acquisitions: 0,
+        settlement: settlement::Terms::from_content(data, season, config)?,
         enemy_plan: Vec::new(),
         boss: None,
         effects: EffectState::new(stage_seed),
         special_preparation: None,
         bounties: Vec::new(),
-        hidden_boss_gate: data.hidden_boss_gate,
+        hidden_boss_gate: if data.is_legacy() {
+            super::hidden_boss::HiddenBossGate::historical(activity)
+        } else {
+            data.hidden_boss_gate
+        },
     })
 }
 
@@ -586,22 +612,21 @@ pub(super) fn has_run(state: &mut PlayerState, activity: &str) -> bool {
     state.get(&Run::path(activity)).is_some()
 }
 
-fn empty_battle() -> Value {
+fn empty_battle(activity: &str) -> Value {
+    if super::data::is_legacy_activity(activity) {
+        return Value::Null;
+    }
     json!({"modeId": "", "gameId": "", "status": 0, "curRound": 0})
 }
 
 pub fn battle_info(state: &mut PlayerState, activity: &str) -> Result<Value, RuleError> {
     Ok(Run::read(state, activity)?
         .filter(|run| !run.phase.is_lobby())
-        .map_or_else(empty_battle, |run| run.battle_info()))
+        .map_or_else(|| empty_battle(activity), |run| run.battle_info()))
 }
 
 fn clear_team(state: &mut PlayerState, activity: &str) -> Result<(), RuleError> {
-    state.set_value(
-        &["autochessPerm", "seasons", activity, "team"],
-        empty_team(),
-    )?;
-    Ok(())
+    season::set_team(state, activity, empty_team())
 }
 
 fn finish(run: &mut Run, now: i64, code: i64) {
@@ -620,23 +645,31 @@ fn choose_strategy(
     now: i64,
 ) -> Result<(), RuleError> {
     let choices = rows(season, "bandDataListDict")?;
-    let allowed = |row: &Value| {
-        !list_has(&row["inactiveModeIdList"], &run.mode_id) && int(row, "totalHp") > 0
-    };
     let selected = if band.is_empty() {
         choices
             .iter()
-            .filter(|(_, row)| allowed(row))
+            .filter(|(id, row)| band_allowed(run, id, row))
             .min_by_key(|(id, row)| (int(row, "sortId"), id.as_str()))
     } else {
-        choices.get_key_value(band).filter(|(_, row)| allowed(row))
+        choices.get_key_value(band).filter(|(id, row)| band_allowed(run, id, row))
     }
     .ok_or_else(|| RuleError::bad_request("卫戍协议策略不可用"))?;
     run.band_id = selected.0.clone();
     run.hp = int(selected.1, "totalHp");
-    run.phase = Phase::Diy;
-    run.deadline = now.saturating_add(enter_seconds(package, data, "CUSTOM_CHECK")?);
+    if data.is_legacy() {
+        run.phase = Phase::Loading;
+        run.deadline = 0;
+    } else {
+        run.phase = Phase::Diy;
+        run.deadline = now.saturating_add(enter_seconds(package, data, "CUSTOM_CHECK")?);
+    }
     Ok(())
+}
+
+fn band_allowed(run: &Run, id: &str, row: &Value) -> bool {
+    !list_has(&row["inactiveModeIdList"], &run.mode_id)
+        && int(row, "totalHp") > 0
+        && run.available_bands.as_ref().is_none_or(|bands| bands.contains(id))
 }
 
 fn select_diy(run: &mut Run, season: &Value, ids: &Value) -> Result<(), RuleError> {
@@ -1057,6 +1090,10 @@ fn tick(
     season: &Value,
     now: i64,
 ) -> Result<(), RuleError> {
+    if run.phase == Phase::Paused && run.legacy_reconnect_until.is_some_and(|end| now >= end) {
+        finish(run, now, 1);
+        return Ok(());
+    }
     if run.deadline == 0 || now < run.deadline {
         return Ok(());
     }
@@ -1074,6 +1111,29 @@ fn tick(
     Ok(())
 }
 
+fn run_for_ticket(state: &mut PlayerState, args: &Value) -> Result<(Run, bool), RuleError> {
+    let server_id = text(args, "serverId");
+    let server_token = text(args, "serverToken");
+    if server_id.is_empty() || server_token.is_empty() {
+        return Err(RuleError::bad_request("卫戍协议票据无效"));
+    }
+    for activity in state.object_keys(&ROOT).unwrap_or_default() {
+        let Some(run) = Run::read(state, &activity)? else {
+            continue;
+        };
+        let team = run.team_id == server_id && run.team_token == server_token;
+        let battle = run.scene_id == server_id && run.scene_token == server_token;
+        if team || battle {
+            return Ok((run, team));
+        }
+    }
+    Err(RuleError::bad_request("卫戍协议票据无效"))
+}
+
+pub fn socket_activity(state: &mut PlayerState, args: &Value) -> Result<String, RuleError> {
+    Ok(run_for_ticket(state, args)?.0.activity_id)
+}
+
 pub fn socket_command(
     state: &mut PlayerState,
     package: &Package,
@@ -1082,25 +1142,7 @@ pub fn socket_command(
     action: &str,
     args: &Value,
 ) -> Result<Value, RuleError> {
-    let server_id = text(args, "serverId");
-    let server_token = text(args, "serverToken");
-    if server_id.is_empty() || server_token.is_empty() {
-        return Err(RuleError::bad_request("卫戍协议票据无效"));
-    }
-    let mut authenticated = None;
-    for activity in state.object_keys(&ROOT).unwrap_or_default() {
-        let Some(run) = Run::read(state, &activity)? else {
-            continue;
-        };
-        let team = run.team_id == server_id && run.team_token == server_token;
-        let battle = run.scene_id == server_id && run.scene_token == server_token;
-        if team || battle {
-            authenticated = Some((run, team));
-            break;
-        }
-    }
-    let (mut run, team) =
-        authenticated.ok_or_else(|| RuleError::bad_request("卫戍协议票据无效"))?;
+    let (mut run, team) = run_for_ticket(state, args)?;
     if !team && run.phase.is_lobby() {
         return Err(RuleError::bad_request("卫戍协议场景尚未开启"));
     }
@@ -1157,6 +1199,13 @@ pub fn socket_command(
             true
         }
         (false, "pause", Phase::Preparation) => {
+            if data.is_legacy() {
+                let timeout = int(&data.shared["constData"], "singleReconnectTime");
+                if timeout <= 0 {
+                    return Err(RuleError::bad_request("该卫戍协议赛季不可暂离"));
+                }
+                run.legacy_reconnect_until = Some(now.saturating_add(timeout));
+            }
             run.pause_remaining = if run.deadline == 0 {
                 -1
             } else {
@@ -1166,7 +1215,9 @@ pub fn socket_command(
             run.phase = Phase::Paused;
             true
         }
-        (false, "resume", Phase::Paused) => {
+        (false, "resume", Phase::Paused)
+            if run.legacy_reconnect_until.is_none_or(|end| now < end) => {
+            run.legacy_reconnect_until = None;
             run.deadline = if run.pause_remaining < 0 {
                 0
             } else {
@@ -1203,7 +1254,7 @@ pub fn socket_command(
             true
         }
         (false, action, Phase::Preparation) if ECONOMY_ACTIONS.contains(&action) => {
-            operate_economy(&mut run, data, season, action, args)?;
+            operate_economy(&mut run, package, data, season, action, args)?;
             true
         }
         _ => return Err(RuleError::bad_request("当前卫戍协议相位不接受该操作")),
@@ -1214,13 +1265,34 @@ pub fn socket_command(
     Ok(run.view(team, data))
 }
 
+pub(super) fn sync_legacy_run(
+    state: &mut PlayerState,
+    activity: &str,
+    address: &str,
+    now: i64,
+) -> Result<Value, RuleError> {
+    let Some(mut run) = Run::read(state, activity)?.filter(|run| !run.phase.is_lobby()) else {
+        return Ok(Value::Null);
+    };
+    if run.phase == Phase::Paused && run.legacy_reconnect_until.is_some_and(|end| now >= end) {
+        finish(&mut run, now, 1);
+        run.save(state)?;
+    } else if run.phase != Phase::Finished && !address.is_empty() && run.address != address {
+        run.address = address.to_owned();
+        run.save(state)?;
+    }
+    Ok(run.battle_info())
+}
+
 fn operate_economy(
     run: &mut Run,
+    package: &Package,
     data: &AutoChessData,
     season: &Value,
     action: &str,
     args: &Value,
 ) -> Result<(), RuleError> {
+    let mut specialist = false;
     if action == "shopBuy" {
         let request_id = i32::try_from(int(args, "requestId"))
             .map_err(|_| RuleError::bad_request("卫戍协议购买请求号无效"))?;
@@ -1238,6 +1310,18 @@ fn operate_economy(
         if run.purchases.len() >= 256 {
             return Err(RuleError::bad_request("本回合卫戍协议购买次数超过限制"));
         }
+        if data.is_legacy() {
+            let goods = if purchase.is_special { &run.economy.special_goods } else { &run.economy.goods };
+            if let Some(good) = goods.get(&i32::from(purchase.slot_id)) {
+                let id = season["chessNormalIdLookupDict"][&good.chess_id].as_str()
+                    .unwrap_or(&good.chess_id);
+                let char_id = text(&run.squad[id], "charId");
+                specialist = package.record("character_table", "Characters", char_id)
+                    .and_then(|row| row.i64("Profession"))
+                    .and_then(|value| package.enum_name("enum__Torappu_ProfessionCategory", value))
+                    == Some("SPECIAL");
+            }
+        }
         run.purchases.insert(request_id, purchase);
     }
     let context = EffectContext {
@@ -1249,7 +1333,11 @@ fn operate_economy(
         round: run.round,
     };
     run.effects
-        .operate_economy(&context, &mut run.economy, action, args)
+        .operate_economy(&context, &mut run.economy, action, args)?;
+    if specialist {
+        run.specialist_acquisitions = run.specialist_acquisitions.saturating_add(1);
+    }
+    Ok(())
 }
 
 fn apply_bond_packet(run: &mut Run, season: &Value, args: &Value) -> Result<bool, RuleError> {
@@ -1330,10 +1418,7 @@ pub fn http_command(
         let wanted_address = text(args, "serverAddress");
         if !wanted_address.is_empty() && wanted_address != run.address {
             run.address = wanted_address.to_owned();
-            state.set_value(
-                &["autochessPerm", "seasons", activity, "team"],
-                run.team_info(),
-            )?;
+            season::set_team(state, activity, run.team_info())?;
             run.save(state)?;
         }
         let mut scene = run.scene_info();
@@ -1347,20 +1432,29 @@ pub fn http_command(
             }
             return Ok(json!({"result": 6, "gameSettleData": null}));
         }
-        if action == "quitGame" && cached.is_some_and(|value| value["gameId"] == args["gameId"]) {
-            return Ok(json!({"result": 0, "battleInfo": empty_battle()}));
+        if action == "quitGame" && cached.as_ref().is_some_and(|value| value["gameId"] == args["gameId"]) {
+            return Ok(json!({"result": 0, "battleInfo": empty_battle(activity)}));
+        }
+        if action == "quitSingleGame" {
+            let result = if cached.is_some_and(|value| value["gameId"] == args["sceneId"]) {
+                0
+            } else {
+                1
+            };
+            return Ok(json!({"result": result, "battleInfo": null}));
         }
         return Err(RuleError::bad_request("未找到对应卫戍协议模拟"));
     };
     match action {
-        "quitGame" => {
-            if run.scene_id != text(args, "gameId") {
+        "quitGame" | "quitSingleGame" => {
+            let id_field = if action == "quitSingleGame" { "sceneId" } else { "gameId" };
+            if run.scene_id != text(args, id_field) {
                 return Ok(json!({"result": 6, "battleInfo": run.battle_info()}));
             }
             if run.phase.is_lobby() {
                 clear_team(state, activity)?;
                 state.remove_value(&Run::path(activity))?;
-                return Ok(json!({"result": 0, "battleInfo": empty_battle()}));
+                return Ok(json!({"result": 0, "battleInfo": empty_battle(activity)}));
             }
             if run.phase != Phase::Finished {
                 finish(&mut run, now, 1);
@@ -1400,7 +1494,7 @@ pub fn http_command(
                 }
                 finish(&mut run, now, 1);
             }
-            let result = settlement::settle(state, &run)?;
+            let result = settlement::settle(state, package, data, &run)?;
             if run.game_code == 3
                 && season::active_version(data, now).is_ok_and(|(active, _)| active == activity)
             {

@@ -178,6 +178,9 @@ pub fn confirm_activity_missions(
             act44side::confirm_informant_missions(state, pkg, now, id, claim)
         }
         crate::act45side::ID => act45side::confirm(state, pkg, now, claim),
+        id if crate::autochess::data::is_legacy_activity(id) => {
+            crate::autochess::confirm_legacy_missions(state, pkg, id, now, claim)
+        }
         crate::autochess_verify1::ID => crate::autochess_verify1::progression::confirm_missions(state, pkg, now, claim),
         crate::halfidle::ID => halfidle::confirm(state, pkg, now, claim),
         crate::act46side::ORIGINAL | crate::act46side::RERUN => {
@@ -3949,6 +3952,15 @@ fn confirm_loaded_activity_mission(
     out: &mut MissionOutcome,
     v2: bool,
 ) -> Result<(), RuleError> {
+    if crate::autochess::data::is_legacy_activity(&meta.mission_group) {
+        let granted = crate::autochess::confirm_legacy_missions(
+            state, pkg, &meta.mission_group, now, ActivityClaim::Single(&meta.id),
+        )?;
+        merge_items(&mut out.items, granted.items);
+        out.reward_items.extend(granted.reward_items);
+        out.changed |= granted.changed;
+        return Ok(());
+    }
     if matches!(meta.mission_group.as_str(), crate::act5d0::ORIGINAL | crate::act5d0::RERUN) {
         return act5d0::claim(state, pkg, now, meta, group, out);
     }

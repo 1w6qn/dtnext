@@ -4,8 +4,8 @@
 //! CF7956BF88A61986859EF55C026D231713E2D12CF69FFD9A19779AB491CF76FF.
 //! TeamStatus.Read is RVA 0x294ee90, PlayerStatus.Read is 0x2950d20,
 //! StrategyDecisionBrief.Read is 0x2951a20, and STSceneInfo.Read is 0x20d5200.
-//! The 2.7.91 declaration agrees with these fields. The older 2.7.71 dump
-//! contains a removed bannedBond field and omits the final stageId field.
+//! The 2.7.71 season layout follows AutoChessTeamStatus.Read (0x279a650)
+//! and MsgAutoChessPlayerStatus.Read (0x279b3a0).
 
 use std::io;
 
@@ -128,6 +128,12 @@ impl<'a> TeamStatus<'a> {
         Ok(writer.into_inner())
     }
 
+    pub fn encode_season(&self, banned_bonds: &[&str]) -> io::Result<Vec<u8>> {
+        let mut writer = Writer::new();
+        self.write_layout(&mut writer, Some(banned_bonds))?;
+        Ok(writer.into_inner())
+    }
+
     pub fn read(reader: &mut Reader<'a>) -> io::Result<Self> {
         Ok(Self {
             team_state_end_ts: reader.read_i64()?,
@@ -146,6 +152,10 @@ impl<'a> TeamStatus<'a> {
     }
 
     pub fn write(&self, writer: &mut Writer) -> io::Result<()> {
+        self.write_layout(writer, None)
+    }
+
+    fn write_layout(&self, writer: &mut Writer, banned_bonds: Option<&[&str]>) -> io::Result<()> {
         writer
             .write_i64(self.team_state_end_ts)
             .write_i8(self.state)
@@ -153,15 +163,25 @@ impl<'a> TeamStatus<'a> {
             .write_i8(self.mode_range);
         writer.write_string2(self.mode_id)?;
         writer.write_string2(self.owner_uid)?;
+        if let Some(banned_bonds) = banned_bonds {
+            writer.write_list2(banned_bonds, |writer, value| {
+                writer.write_string2(value)?;
+                Ok(())
+            })?;
+        }
         writer.write_list2(&self.monster_keys, |writer, value| {
             writer.write_string2(value)?;
             Ok(())
         })?;
         writer.write_string2(self.boss_id)?;
-        writer.write_list2(&self.players, |writer, player| player.write(writer))?;
+        writer.write_list2(&self.players, |writer, player| {
+            player.write(writer, banned_bonds.is_some())
+        })?;
         self.scene.write(writer)?;
         self.strategy_decision_brief.write(writer)?;
-        writer.write_string2(self.stage_id)?;
+        if banned_bonds.is_none() {
+            writer.write_string2(self.stage_id)?;
+        }
         Ok(())
     }
 }
@@ -219,7 +239,7 @@ impl<'a> PlayerStatus<'a> {
         })
     }
 
-    pub fn write(&self, writer: &mut Writer) -> io::Result<()> {
+    fn write(&self, writer: &mut Writer, legacy_season: bool) -> io::Result<()> {
         writer.write_string2(self.uid)?;
         writer.write_string2(self.nick_name)?;
         writer.write_string2(self.nick_number)?;
@@ -241,8 +261,11 @@ impl<'a> PlayerStatus<'a> {
             .write_i8(self.connection_state)
             .write_i32(self.joint_ts)
             .write_i32(self.medal_count)
-            .write_u8(self.gs_channel)
-            .write_i8(self.current_option_id);
+            .write_u8(self.gs_channel);
+        if legacy_season {
+            return Ok(());
+        }
+        writer.write_i8(self.current_option_id);
         writer.write_list2(&self.banned_options, |writer, option| option.write(writer))?;
         write_identifiers(writer, &self.diy_chess_identifiers)
     }

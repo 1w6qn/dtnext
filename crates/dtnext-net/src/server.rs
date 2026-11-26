@@ -554,6 +554,9 @@ async fn handle_inner(
             multiplay_v3_routes::dispatch(handler, &state, &uid, &body, clock, host).await
         }
         Handler::AutoChessSyncInfo
+        | Handler::AutoChessSeasonSyncInfo
+        | Handler::AutoChessQuitSingleGame
+        | Handler::AutoChessSeasonReport
         | Handler::AutoChessCreateTeam
         | Handler::AutoChessJoinTeam
         | Handler::AutoChessStartMatch
@@ -576,7 +579,9 @@ async fn handle_inner(
         | Handler::AutoChessRecvAccumulativePrize
         | Handler::AutoChessChooseSkin
         | Handler::AutoChessChooseSkinVoice => {
-            autochess_routes::dispatch(handler, &state, &uid, &body, clock, host).await
+            let legacy_season = endpoint.path.starts_with("/activity/autochessSeason/");
+            autochess_routes::dispatch(handler, &state, &uid, &body, clock, host, legacy_season)
+                .await
         }
         Handler::AutoChessVerify1BattleStart
         | Handler::AutoChessVerify1BattleFinish
@@ -3343,6 +3348,12 @@ async fn handle_inner(
             else {
                 return Ok(bad_request());
             };
+            if let Some(activity) = autochess_routes::invite_activity(
+                req.invite_type.as_deref(), req.invite_id.as_deref(),
+            ) {
+                return Ok(autochess_routes::invite(&state, &uid, activity,
+                    clock.server_time_seconds(), "inviteRefresh", serde_json::json!({})).await);
+            }
             if let Some(activity_id) = team_quest_routes::invite_activity(
                 &state,
                 req.invite_type.as_deref(),
@@ -3387,6 +3398,20 @@ async fn handle_inner(
             let Some(req) = dtnext_contract::request::InviteRequest::parse(&body).ok() else {
                 return Ok(bad_request());
             };
+            if let Some(activity) = autochess_routes::invite_activity(
+                req.invite_type.as_deref(), req.invite_id.as_deref(),
+            ) {
+                let Some(target) = req.to_uid.as_deref().filter(|target| *target != uid && !target.is_empty()) else {
+                    return Ok(bad_request());
+                };
+                if !state.social().read(|social| social.has_friend(&uid, target)) {
+                    return Ok(json_ok(dtnext_contract::response::invite_send_body(
+                        3, dtnext_contract::encode::EMPTY_DELTA,
+                    )));
+                }
+                return Ok(autochess_routes::invite(&state, target, activity,
+                    clock.server_time_seconds(), "inviteReceive", serde_json::json!({"fromUid":uid})).await);
+            }
             if let Some(activity_id) = team_quest_routes::invite_activity(
                 &state,
                 req.invite_type.as_deref(),
@@ -3435,6 +3460,14 @@ async fn handle_inner(
             else {
                 return Ok(bad_request());
             };
+            if let Some(activity) = autochess_routes::invite_activity(
+                req.invite_type.as_deref(), req.invite_id.as_deref(),
+            ) {
+                return Ok(autochess_routes::invite(&state, &uid, activity,
+                    clock.server_time_seconds(), "inviteProcess", serde_json::json!({
+                        "fromUid":req.from_uid, "fromIdx":req.from_idx, "operate":req.operate,
+                    })).await);
+            }
             if let Some(activity_id) = team_quest_routes::invite_activity(
                 &state,
                 req.invite_type.as_deref(),
@@ -3497,6 +3530,12 @@ async fn handle_inner(
             else {
                 return Ok(bad_request());
             };
+            if let Some(activity) = autochess_routes::invite_activity(
+                req.invite_type.as_deref(), req.invite_id.as_deref(),
+            ) {
+                return Ok(autochess_routes::invite(&state, &uid, activity,
+                    clock.server_time_seconds(), "inviteSwitch", serde_json::json!({"operate":req.operate})).await);
+            }
             if let Some(activity_id) = team_quest_routes::invite_activity(
                 &state,
                 req.invite_type.as_deref(),

@@ -11,6 +11,34 @@ use serde_json::{json, Value};
 use super::{bad_request, send_to_shard, service_unavailable, shard_reply};
 use crate::state::ServerState;
 
+pub(super) fn invite_activity<'a>(kind: Option<&str>, id: Option<&'a str>) -> Option<&'a str> {
+    if matches!(kind, Some("ACTIVITY" | "0")) {
+        id.filter(|id| dtnext_rules::autochess::data::is_legacy_activity(id))
+    } else {
+        None
+    }
+}
+
+pub(super) async fn invite(
+    state: &ServerState,
+    uid: &str,
+    activity: &str,
+    now: i64,
+    action: &'static str,
+    mut args: Value,
+) -> Response<Full<Bytes>> {
+    args["activityId"] = json!(activity);
+    args["legacySeason"] = json!(true);
+    let result = send_to_shard(state, uid, |reply| ShardRequest::AutoChess {
+        uid: uid.to_owned(),
+        now,
+        action,
+        args,
+        reply,
+    }).await;
+    shard_reply(result, 200)
+}
+
 pub(super) async fn dispatch(
     handler: Handler,
     state: &ServerState,
@@ -18,6 +46,7 @@ pub(super) async fn dispatch(
     body: &[u8],
     clock: Clock,
     host: &str,
+    legacy_season: bool,
 ) -> Result<Response<Full<Bytes>>, Infallible> {
     macro_rules! parse {
         ($request:ty) => {
@@ -28,10 +57,17 @@ pub(super) async fn dispatch(
         };
     }
     let now = clock.server_time_seconds();
-    let (action, args) = match handler {
+    let (action, mut args) = match handler {
         Handler::AutoChessSyncInfo => {
             let request = parse!(request::ActAutoChessSyncInfoRequest);
             ("syncInfo", json!({"actId": request.act_id}))
+        }
+        Handler::AutoChessSeasonSyncInfo => {
+            let request = parse!(request::ActAutoChessSyncInfoRequest);
+            (
+                "syncInfo",
+                json!({"actId": request.act_id, "serverAddress": state.autochess_address(host)}),
+            )
         }
         Handler::AutoChessCreateTeam => {
             let request = parse!(request::AutoChessCreateTeamRequest);
@@ -96,6 +132,13 @@ pub(super) async fn dispatch(
                 json!({"activityId": request.activity_id, "gameId": request.game_id}),
             )
         }
+        Handler::AutoChessQuitSingleGame => {
+            let request = parse!(request::AutoChessQuitSingleGameRequest);
+            (
+                "quitSingleGame",
+                json!({"activityId": request.activity_id, "sceneId": request.scene_id}),
+            )
+        }
         Handler::AutoChessSetChessPoolDeploy => {
             let request = parse!(request::AutoChessSetChessPoolDeployRequest);
             (
@@ -115,7 +158,11 @@ pub(super) async fn dispatch(
             if request.char_id.is_empty() {
                 return Ok(bad_request());
             }
-            let lookup = json!({"actId": request.act_id, "charId": request.char_id});
+            let lookup = json!({
+                "actId": request.act_id,
+                "charId": request.char_id,
+                "legacySeason": legacy_season,
+            });
             let entries = match assist_list(state, uid, now, &lookup).await {
                 Ok(entries) => entries,
                 Err(response) => return Ok(response),
@@ -141,7 +188,12 @@ pub(super) async fn dispatch(
                     .find(|friend| friend.uid == *lender)
                     .map_or_else(String::new, |friend| friend.alias)
             });
-            let mut args = json!({"actId": request.act_id, "assistChessId": request.assist_chess_id, "assistUid": lender});
+            let mut args = json!({
+                "actId": request.act_id,
+                "assistChessId": request.assist_chess_id,
+                "assistUid": lender,
+                "legacySeason": legacy_season,
+            });
             let mut candidate = match assist_candidate(state, lender, now, &args).await {
                 Ok(candidate) if candidate["slot"].is_object() => candidate,
                 Ok(_) => return Ok(bad_request()),
@@ -207,6 +259,15 @@ pub(super) async fn dispatch(
                 json!({"activityId": request.activity_id, "uid":request.uid}),
             )
         }
+        Handler::AutoChessSeasonReport => {
+            let request = parse!(request::ActivityReportPlayerRequest);
+            (
+                "report",
+                json!({
+                    "activityId": request.activity_id, "uid": request.uid, "reasons": request.reasons,
+                }),
+            )
+        }
         Handler::AutoChessGetGoodList => {
             let request = parse!(request::TemplateGetGoodListRequest);
             ("getGoodList", json!({"shopId": request.shop_id}))
@@ -235,6 +296,9 @@ pub(super) async fn dispatch(
         }
         _ => return Ok(bad_request()),
     };
+    if legacy_season {
+        args["legacySeason"] = json!(true);
+    }
     let uid_for_shard = uid.to_string();
     let result = send_to_shard(state, uid, |reply| ShardRequest::AutoChess {
         uid: uid_for_shard,

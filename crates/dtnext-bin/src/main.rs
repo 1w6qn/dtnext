@@ -188,6 +188,7 @@ async fn main() -> anyhow::Result<()> {
     let options = dtnext_shard::ShardOptions {
         log_dir,
         autochess_hidden_boss: cfg.autochess_hidden_boss.clone(),
+        autochess_season_path: cfg.autochess_season_path.as_ref().map(std::path::PathBuf::from),
         package,
         config: Some(config_store.clone()),
         rlv2_map_path: cfg.rlv2_map_path.map(std::path::PathBuf::from),

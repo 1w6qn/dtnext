@@ -27,6 +27,9 @@ max_players_per_shard = 512
 # 冻结业务时钟（单测/回放用）；注释掉则取系统时间
 # frozen_time = 1700000000
 
+# 历史卫戍协议「盟约」同版本解码活动表，路径相对工作目录。
+# autochess_season_path = "data/autochess-season/activity_table.json"
+
 [resource_update]
 config = "config/resources.toml"
 root = "data/resources"

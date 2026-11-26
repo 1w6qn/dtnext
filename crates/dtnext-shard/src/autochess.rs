@@ -1,8 +1,8 @@
 use rand::RngCore;
-use serde_json::Value;
+use serde_json::{json, Value};
 
 use super::*;
-use dtnext_rules::autochess;
+use dtnext_rules::autochess::{self, data::is_legacy_activity};
 
 #[path = "autochess/rooms.rs"]
 pub(super) mod rooms;
@@ -24,22 +24,57 @@ fn assist_season<'a>(
 }
 
 impl ShardWorker {
-    pub(super) fn refresh_autochess(&mut self, uid: &str, now: i64) -> Result<(), ShardError> {
-        let Some(data) = self.resources.autochess.clone() else {
-            return Ok(());
-        };
-        let Ok((activity, _)) = autochess::season::active_version(&data, now) else {
-            return Ok(());
-        };
-        let rooms = self.resources.autochess_rooms.clone();
+    pub(super) fn autochess_season_claim(
+        &mut self,
+        uid: &str,
+        now: i64,
+        activity: &str,
+        milestone: Option<&str>,
+    ) -> ShardResult {
+        let data = self.resources.autochess_season.clone()
+            .ok_or_else(|| ShardError::unavailable("历史卫戍协议内容目录不可用"))?;
         self.commit_user_request_checked(uid, now, persist::OP_AUTOCHESS, |player, package| {
             let package = package.ok_or_else(|| ShardError::unavailable("卫戍协议内容包不可用"))?;
-            autochess::season::refresh(&mut player.player, package, &data, now)?;
-            if let Some(rooms) = rooms.as_ref() {
-                rooms.sync_team(&mut player.player, uid, activity, now)?;
-            }
-            Self::tower_bytes(Vec::new())
-        })?;
+            let claim = autochess::claim_milestones(
+                &mut player.player, package, &data, activity, now, milestone,
+            )?;
+            let items = serde_json::to_vec(&claim.items)
+                .map_err(|error| ShardError::internal(error.to_string()))?;
+            let push = (!claim.medals.is_empty()).then(|| encode(&json!([{
+                "path": "medalFinish", "payload": {"idList": claim.medals},
+            }]))).transpose()?;
+            let delta = player.take_delta_part();
+            let bytes = if milestone.is_some() {
+                response::activity_reward_milestone_body(&items, push.as_deref(), delta.as_bytes())
+            } else {
+                let milestones = serde_json::to_vec(&claim.milestones)
+                    .map_err(|error| ShardError::internal(error.to_string()))?;
+                response::activity_reward_all_milestone_body(
+                    &milestones, &items, push.as_deref(), delta.as_bytes(),
+                )
+            };
+            Self::tower_bytes(bytes)
+        })
+    }
+
+    pub(super) fn refresh_autochess(&mut self, uid: &str, now: i64) -> Result<(), ShardError> {
+        let rooms = self.resources.autochess_rooms.clone();
+        let catalogues = [self.resources.autochess.clone(), self.resources.autochess_season.clone()];
+        for data in catalogues.into_iter().flatten() {
+            let version = if data.is_legacy() { data.reward_version(now) } else { data.active_version(now) };
+            let Some((activity, version)) = version else { continue };
+            self.commit_user_request_checked(uid, now, persist::OP_AUTOCHESS, |player, package| {
+                let package = package.ok_or_else(|| ShardError::unavailable("卫戍协议内容包不可用"))?;
+                if data.is_legacy() && autochess::season::check_entry(&mut player.player, activity).is_err() {
+                    return Self::tower_bytes(Vec::new());
+                }
+                autochess::season::refresh_version(&mut player.player, package, &data, activity, version, now)?;
+                if let Some(rooms) = rooms.as_ref() {
+                    rooms.sync_team(&mut player.player, uid, activity, now)?;
+                }
+                Self::tower_bytes(Vec::new())
+            })?;
+        }
         Ok(())
     }
 
@@ -50,11 +85,34 @@ impl ShardWorker {
         action: &str,
         args: &Value,
     ) -> ShardResult {
-        let data = self
-            .resources
-            .autochess
-            .clone()
-            .ok_or_else(|| ShardError::unavailable("卫戍协议内容目录不可用"))?;
+        let route_activity = args.get("activityId").or_else(|| args.get("actId")).and_then(Value::as_str);
+        if action == "report" && args["uid"] == uid {
+            return Err(RuleError::bad_request("只能举报本局其他同盟成员").into());
+        }
+        let legacy = if action == "socket" {
+            let room_activity = match self.resources.autochess_rooms.as_ref() {
+                Some(rooms) => rooms.socket_activity(uid, args["serverId"].as_str().unwrap_or_default())?,
+                None => None,
+            };
+            let activity = if let Some(activity) = room_activity {
+                activity
+            } else {
+                let player = self.player_mut(uid).map_err(anyhow_to_shard)?;
+                autochess::simulation::socket_activity(&mut player.player, args)?
+            };
+            is_legacy_activity(&activity)
+        } else {
+            let legacy = args["legacySeason"] == true;
+            if route_activity.is_some_and(|activity| is_legacy_activity(activity) != legacy) {
+                return Err(RuleError::bad_request("卫戍协议活动与接口不匹配").into());
+            }
+            legacy
+        };
+        let data = if legacy {
+            self.resources.autochess_season.clone()
+        } else {
+            self.resources.autochess.clone()
+        }.ok_or_else(|| ShardError::unavailable("卫戍协议内容目录不可用"))?;
         if action == "assistCandidate" {
             let (activity, version) = assist_season(&data, now, args)?;
             let package = self
@@ -84,9 +142,9 @@ impl ShardWorker {
             return Self::tower_bytes(encode(&value)?);
         }
         if action == "getFriendCharAssistList" {
-            assist_season(&data, now, args)?;
+            let (activity, _) = assist_season(&data, now, args)?;
             let player = self.player_mut(uid).map_err(anyhow_to_shard)?;
-            autochess::season::check_entry(&mut player.player)?;
+            autochess::season::check_entry(&mut player.player, activity)?;
             return Self::tower_bytes(response::auto_chess_get_friend_char_assist_list_body(
                 &encode(&args["assistList"])?,
                 b"[]",
@@ -107,6 +165,27 @@ impl ShardWorker {
         let mut settled = None;
         let result =
             self.commit_user_request_checked(uid, now, persist::OP_AUTOCHESS, |player, package| {
+                if legacy && matches!(action, "inviteRefresh" | "inviteReceive" | "inviteProcess" | "inviteSwitch") {
+                    let activity = route_activity.ok_or_else(|| RuleError::bad_request("缺少卫戍协议活动 ID"))?;
+                    let room = match (rooms.as_ref(), args["fromUid"].as_str()) {
+                        (Some(rooms), Some(sender)) => rooms.invite_room(sender, activity, now)?,
+                        _ => None,
+                    };
+                    let result = autochess::invitation::execute(
+                        &mut player.player, &data, activity, now, action, args, room.as_deref(),
+                    )?;
+                    let bytes = if action == "inviteReceive" {
+                        response::invite_send_body(result, dtnext_contract::encode::EMPTY_DELTA)
+                    } else {
+                        let delta = player.take_delta_part();
+                        match action {
+                            "inviteRefresh" => response::invite_refresh_list_body(delta.as_bytes()),
+                            "inviteProcess" => response::invite_process_body(result, delta.as_bytes()),
+                            _ => response::invite_switch_accept_body(result, delta.as_bytes()),
+                        }
+                    };
+                    return Self::tower_bytes(bytes);
+                }
                 let package =
                     package.ok_or_else(|| ShardError::unavailable("卫戍协议内容包不可用"))?;
                 let shared = if let Some(rooms) = rooms.as_ref() {
@@ -131,7 +210,9 @@ impl ShardWorker {
                 let mut value = if let Some(reply) = shared {
                     settled = reply.settled;
                     if action == "socket" {
-                        return Self::tower_bytes(encode(&reply.value)?);
+                        let mut snapshot = reply.value;
+                        snapshot["legacySeason"] = json!(legacy);
+                        return Self::tower_bytes(encode(&snapshot)?);
                     }
                     reply.value
                 } else {
@@ -140,7 +221,7 @@ impl ShardWorker {
                             let command = args["command"].as_str().ok_or_else(|| {
                                 RuleError::bad_request("缺少卫戍协议 Socket 命令")
                             })?;
-                            let snapshot = autochess::simulation::socket_command(
+                            let mut snapshot = autochess::simulation::socket_command(
                                 &mut player.player,
                                 package,
                                 &data,
@@ -148,6 +229,7 @@ impl ShardWorker {
                                 command,
                                 args,
                             )?;
+                            snapshot["legacySeason"] = json!(legacy);
                             return Self::tower_bytes(encode(&snapshot)?);
                         }
                         "createTeam" => {
@@ -178,7 +260,7 @@ impl ShardWorker {
                                 identity,
                             )?
                         }
-                        "getSceneInfo" | "quitGame" | "multiBattleStart" | "multiBattleFinish"
+                        "getSceneInfo" | "quitGame" | "quitSingleGame" | "multiBattleStart" | "multiBattleFinish"
                         | "settleGame" => autochess::simulation::http_command(
                             &mut player.player,
                             package,
@@ -189,7 +271,7 @@ impl ShardWorker {
                         )?,
                         "setChessPoolAssist" => {
                             let (activity, version) = assist_season(&data, now, args)?;
-                            autochess::season::check_entry(&mut player.player)?;
+                            autochess::season::check_entry(&mut player.player, activity)?;
                             autochess::season::refresh(&mut player.player, package, &data, now)?;
                             autochess::chess_pool::execute(
                                 &mut player.player,
@@ -230,22 +312,25 @@ impl ShardWorker {
                     }
                 } else if matches!(action, "createTeam" | "joinTeam") && value["result"] == 0 {
                     if let Some(activity) = args["activityId"].as_str() {
-                        player
-                            .player
-                            .set_value(
-                                &["autochessPerm", "seasons", activity, "team"],
-                                value["team"].clone(),
-                            )
-                            .map_err(anyhow_to_shard)?;
+                        autochess::season::set_team(&mut player.player, activity, value["team"].clone())?;
                     }
                 }
-                let delta = if action == "syncInfo" {
+                let delta = if action == "syncInfo" && legacy {
+                    let activity = route_activity.ok_or_else(|| RuleError::bad_request("缺少卫戍协议活动 ID"))?;
+                    player.take_delta_part_with_forced(&[&["activity", "AUTOCHESS_SEASON", activity], &["autochessSeason"]])
+                } else if action == "syncInfo" {
                     player.take_delta_part_with_forced(&[&["autochessPerm"]])
                 } else {
                     player.take_delta_part()
                 };
                 let delta = delta.as_bytes();
                 let bytes = match action {
+                    "syncInfo" if legacy => response::auto_chess_season_sync_info_body(
+                        &encode(&value["changed"])?,
+                        &encode(&value["battleInfo"])?,
+                        b"[]",
+                        delta,
+                    ),
                     "syncInfo" => response::auto_chess_sync_info_body(
                         &encode(&value["changed"])?,
                         &encode(&value["diyChanged"])?,
@@ -290,6 +375,13 @@ impl ShardWorker {
                         b"[]",
                         delta,
                     ),
+                    "quitSingleGame" => response::auto_chess_quit_single_game_body(
+                        value["result"].as_i64().unwrap_or(1),
+                        &encode(&value["battleInfo"])?,
+                        b"[]",
+                        delta,
+                    ),
+                    "report" if legacy => response::auto_chess_season_report_body(b"[]", delta),
                     "multiBattleStart" => response::auto_chess_multi_battle_start_body(
                         value["result"].as_i64().unwrap_or(1),
                         &encode(&value["battleId"])?,

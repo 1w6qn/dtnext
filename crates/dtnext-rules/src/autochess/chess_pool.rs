@@ -494,7 +494,7 @@ fn context<'a>(
         .season(act_id, version)
         .ok_or_else(|| RuleError::bad_request("unknown AutoChess season"))?;
     let current = state
-        .get(&["autochessPerm", "seasons", act_id, "chessSquad"])
+        .get(&super::season::state_path(act_id, &["chessSquad"]))
         .unwrap_or_else(|| json!({}));
     let squad = current
         .as_object()
@@ -720,7 +720,7 @@ pub fn sync(
     let (season, mut squad, owned) = context(state, data, act_id, version)?;
     let changes = refresh(package, data, season, &mut squad, &owned)?;
     state.set_value(
-        &["autochessPerm", "seasons", act_id, "chessSquad"],
+        &super::season::state_path(act_id, &["chessSquad"]),
         Value::Object(squad),
     )?;
     Ok(changes)
@@ -907,7 +907,7 @@ pub fn execute(
         }
     }
     state.set_value(
-        &["autochessPerm", "seasons", act_id, "chessSquad"],
+        &super::season::state_path(act_id, &["chessSquad"]),
         Value::Object(squad),
     )?;
     Ok(json!({}))

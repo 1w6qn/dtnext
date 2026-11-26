@@ -272,6 +272,42 @@ pub enum Handler {
     AutoChessVerify1UseSpell,
     /// `auto-chess-verify1-wear-equipment`
     AutoChessVerify1WearEquipment,
+    /// `auto-chess-create-team`
+    AutoChessCreateTeam,
+    /// `auto-chess-finish-guide-battle`
+    AutoChessFinishGuideBattle,
+    /// `auto-chess-get-friend-char-assist-list`
+    AutoChessGetFriendCharAssistList,
+    /// `auto-chess-join-team`
+    AutoChessJoinTeam,
+    /// `auto-chess-multi-battle-finish`
+    AutoChessMultiBattleFinish,
+    /// `auto-chess-multi-battle-start`
+    AutoChessMultiBattleStart,
+    /// `auto-chess-query-match`
+    AutoChessQueryMatch,
+    /// `auto-chess-quit-single-game`
+    AutoChessQuitSingleGame,
+    /// `auto-chess-remove-chess-pool-char`
+    AutoChessRemoveChessPoolChar,
+    /// `auto-chess-season-report`
+    AutoChessSeasonReport,
+    /// `auto-chess-set-chess-pool-assist`
+    AutoChessSetChessPoolAssist,
+    /// `auto-chess-set-chess-pool-deploy`
+    AutoChessSetChessPoolDeploy,
+    /// `auto-chess-set-chess-pool-diy-char`
+    AutoChessSetChessPoolDiyChar,
+    /// `auto-chess-settle-game`
+    AutoChessSettleGame,
+    /// `auto-chess-settle-like`
+    AutoChessSettleLike,
+    /// `auto-chess-start-guide-battle`
+    AutoChessStartGuideBattle,
+    /// `auto-chess-start-match`
+    AutoChessStartMatch,
+    /// `auto-chess-season-sync-info`
+    AutoChessSeasonSyncInfo,
     /// `boss-rush-battle-finish`
     BossRushBattleFinish,
     /// `boss-rush-battle-start`
@@ -540,44 +576,14 @@ pub enum Handler {
     AutoChessChooseSkin,
     /// `auto-chess-choose-skin-voice`
     AutoChessChooseSkinVoice,
-    /// `auto-chess-create-team`
-    AutoChessCreateTeam,
-    /// `auto-chess-finish-guide-battle`
-    AutoChessFinishGuideBattle,
-    /// `auto-chess-get-friend-char-assist-list`
-    AutoChessGetFriendCharAssistList,
     /// `auto-chess-get-good-list`
     AutoChessGetGoodList,
     /// `auto-chess-get-scene-info`
     AutoChessGetSceneInfo,
-    /// `auto-chess-join-team`
-    AutoChessJoinTeam,
-    /// `auto-chess-multi-battle-finish`
-    AutoChessMultiBattleFinish,
-    /// `auto-chess-multi-battle-start`
-    AutoChessMultiBattleStart,
-    /// `auto-chess-query-match`
-    AutoChessQueryMatch,
     /// `auto-chess-quit-game`
     AutoChessQuitGame,
     /// `auto-chess-recv-accumulative-prize`
     AutoChessRecvAccumulativePrize,
-    /// `auto-chess-remove-chess-pool-char`
-    AutoChessRemoveChessPoolChar,
-    /// `auto-chess-set-chess-pool-assist`
-    AutoChessSetChessPoolAssist,
-    /// `auto-chess-set-chess-pool-deploy`
-    AutoChessSetChessPoolDeploy,
-    /// `auto-chess-set-chess-pool-diy-char`
-    AutoChessSetChessPoolDiyChar,
-    /// `auto-chess-settle-game`
-    AutoChessSettleGame,
-    /// `auto-chess-settle-like`
-    AutoChessSettleLike,
-    /// `auto-chess-start-guide-battle`
-    AutoChessStartGuideBattle,
-    /// `auto-chess-start-match`
-    AutoChessStartMatch,
     /// `auto-chess-sync-info`
     AutoChessSyncInfo,
     /// `set-background`
@@ -1388,7 +1394,7 @@ pub struct Endpoint {
     pub client_types: bool,
 }
 
-pub const ENDPOINT_COUNT: usize = 691;
+pub const ENDPOINT_COUNT: usize = 709;
 
 pub static ENDPOINTS: &[Endpoint] = &[
     Endpoint { service: "/account/login", path: "/account/login", method: Method::Post, request: Some("LoginRequest"), response: "LoginResponse", envelope: EnvelopeKind::Plain, priority: 0, status: 200, implemented: true, source: "client-observed", handler: Some(Handler::Login), auth: false, client_surface: true, client_types: true },
@@ -1519,6 +1525,24 @@ pub static ENDPOINTS: &[Endpoint] = &[
     Endpoint { service: "/activity/autoChess/updateStore", path: "/activity/autoChess/updateStore", method: Method::Post, request: Some("AutoChessUpdateStoreRequest"), response: "AutoChessInGameCommonResponse", envelope: EnvelopeKind::Delta, priority: 1, status: 200, implemented: true, source: "client-decompiled", handler: Some(Handler::AutoChessVerify1UpdateStore), auth: true, client_surface: true, client_types: false },
     Endpoint { service: "/activity/autoChess/useSpell", path: "/activity/autoChess/useSpell", method: Method::Post, request: Some("AutoChessUseSpellRequest"), response: "AutoChessInGameCommonResponse", envelope: EnvelopeKind::Delta, priority: 1, status: 200, implemented: true, source: "client-decompiled", handler: Some(Handler::AutoChessVerify1UseSpell), auth: true, client_surface: true, client_types: false },
     Endpoint { service: "/activity/autoChess/wearEquipment", path: "/activity/autoChess/wearEquipment", method: Method::Post, request: Some("AutoChessWearEquipmentRequest"), response: "AutoChessInGameCommonResponse", envelope: EnvelopeKind::Delta, priority: 1, status: 200, implemented: true, source: "client-decompiled", handler: Some(Handler::AutoChessVerify1WearEquipment), auth: true, client_surface: true, client_types: false },
+    Endpoint { service: "/activity/autochessSeason/createTeam", path: "/activity/autochessSeason/createTeam", method: Method::Post, request: Some("AutoChessCreateTeamRequest"), response: "AutoChessCreateTeamResponse", envelope: EnvelopeKind::Delta, priority: 1, status: 200, implemented: true, source: "client-decompiled", handler: Some(Handler::AutoChessCreateTeam), auth: true, client_surface: false, client_types: false },
+    Endpoint { service: "/activity/autochessSeason/finishGuideBattle", path: "/activity/autochessSeason/finishGuideBattle", method: Method::Post, request: Some("AutoChessTrainingBattleFinishRequest"), response: "AutoChessTrainingBattleFinishResponse", envelope: EnvelopeKind::Delta, priority: 1, status: 200, implemented: true, source: "client-decompiled", handler: Some(Handler::AutoChessFinishGuideBattle), auth: true, client_surface: false, client_types: false },
+    Endpoint { service: "/activity/autochessSeason/getFriendCharAssistList", path: "/activity/autochessSeason/getFriendCharAssistList", method: Method::Post, request: Some("AutoChessGetFriendAssistListRequest"), response: "AutoChessGetFriendAssistListResponse", envelope: EnvelopeKind::Delta, priority: 1, status: 200, implemented: true, source: "client-decompiled", handler: Some(Handler::AutoChessGetFriendCharAssistList), auth: true, client_surface: false, client_types: false },
+    Endpoint { service: "/activity/autochessSeason/joinTeam", path: "/activity/autochessSeason/joinTeam", method: Method::Post, request: Some("AutoChessJoinTeamRequest"), response: "AutoChessJoinTeamResponse", envelope: EnvelopeKind::Delta, priority: 1, status: 200, implemented: true, source: "client-decompiled", handler: Some(Handler::AutoChessJoinTeam), auth: true, client_surface: false, client_types: false },
+    Endpoint { service: "/activity/autochessSeason/multiBattleFinish", path: "/activity/autochessSeason/multiBattleFinish", method: Method::Post, request: Some("AutoChessMultiBattleFinishRequest"), response: "AutoChessMultiBattleFinishResponse", envelope: EnvelopeKind::Delta, priority: 1, status: 200, implemented: true, source: "client-decompiled", handler: Some(Handler::AutoChessMultiBattleFinish), auth: true, client_surface: false, client_types: false },
+    Endpoint { service: "/activity/autochessSeason/multiBattleStart", path: "/activity/autochessSeason/multiBattleStart", method: Method::Post, request: Some("AutoChessMultiBattleStartRequest"), response: "AutoChessMultiBattleStartResponse", envelope: EnvelopeKind::Delta, priority: 1, status: 200, implemented: true, source: "client-decompiled", handler: Some(Handler::AutoChessMultiBattleStart), auth: true, client_surface: false, client_types: false },
+    Endpoint { service: "/activity/autochessSeason/queryMatch", path: "/activity/autochessSeason/queryMatch", method: Method::Post, request: Some("AutoChessQueryMatchRequest"), response: "AutoChessQueryMatchResponse", envelope: EnvelopeKind::Delta, priority: 1, status: 200, implemented: true, source: "client-decompiled", handler: Some(Handler::AutoChessQueryMatch), auth: true, client_surface: false, client_types: false },
+    Endpoint { service: "/activity/autochessSeason/quitSingleGame", path: "/activity/autochessSeason/quitSingleGame", method: Method::Post, request: Some("AutoChessQuitSingleGameRequest"), response: "AutoChessQuitSingleGameResponse", envelope: EnvelopeKind::Delta, priority: 1, status: 200, implemented: true, source: "client-decompiled", handler: Some(Handler::AutoChessQuitSingleGame), auth: true, client_surface: false, client_types: false },
+    Endpoint { service: "/activity/autochessSeason/removeChessPoolChar", path: "/activity/autochessSeason/removeChessPoolChar", method: Method::Post, request: Some("AutoChessRemoveChessPoolCharRequest"), response: "AutoChessRemoveChessPoolCharResponse", envelope: EnvelopeKind::Delta, priority: 1, status: 200, implemented: true, source: "client-decompiled", handler: Some(Handler::AutoChessRemoveChessPoolChar), auth: true, client_surface: false, client_types: false },
+    Endpoint { service: "/activity/autochessSeason/report", path: "/activity/autochessSeason/report", method: Method::Post, request: Some("ActivityReportPlayerRequest"), response: "ActivityReportPlayerResponse", envelope: EnvelopeKind::Delta, priority: 1, status: 200, implemented: true, source: "client-decompiled", handler: Some(Handler::AutoChessSeasonReport), auth: true, client_surface: false, client_types: false },
+    Endpoint { service: "/activity/autochessSeason/setChessPoolAssist", path: "/activity/autochessSeason/setChessPoolAssist", method: Method::Post, request: Some("AutoChessSetFriendAssistRequest"), response: "AutoChessSetFriendAssistResponse", envelope: EnvelopeKind::Delta, priority: 1, status: 200, implemented: true, source: "client-decompiled", handler: Some(Handler::AutoChessSetChessPoolAssist), auth: true, client_surface: false, client_types: false },
+    Endpoint { service: "/activity/autochessSeason/setChessPoolDeploy", path: "/activity/autochessSeason/setChessPoolDeploy", method: Method::Post, request: Some("AutoChessSetChessPoolDeployRequest"), response: "AutoChessSetChessPoolDeployResponse", envelope: EnvelopeKind::Delta, priority: 1, status: 200, implemented: true, source: "client-decompiled", handler: Some(Handler::AutoChessSetChessPoolDeploy), auth: true, client_surface: false, client_types: false },
+    Endpoint { service: "/activity/autochessSeason/setChessPoolDiyChar", path: "/activity/autochessSeason/setChessPoolDiyChar", method: Method::Post, request: Some("AutoChessSetChessPoolDiyCharRequest"), response: "AutoChessSetChessPoolDiyCharResponse", envelope: EnvelopeKind::Delta, priority: 1, status: 200, implemented: true, source: "client-decompiled", handler: Some(Handler::AutoChessSetChessPoolDiyChar), auth: true, client_surface: false, client_types: false },
+    Endpoint { service: "/activity/autochessSeason/settleGame", path: "/activity/autochessSeason/settleGame", method: Method::Post, request: Some("AutoChessSettleGameRequest"), response: "AutoChessSettleGameResponse", envelope: EnvelopeKind::Delta, priority: 1, status: 200, implemented: true, source: "client-decompiled", handler: Some(Handler::AutoChessSettleGame), auth: true, client_surface: false, client_types: false },
+    Endpoint { service: "/activity/autochessSeason/settleLike", path: "/activity/autochessSeason/settleLike", method: Method::Post, request: Some("AutoChessSettleLikeRequest"), response: "AutoChessSettleLikeResponse", envelope: EnvelopeKind::Delta, priority: 1, status: 200, implemented: true, source: "client-decompiled", handler: Some(Handler::AutoChessSettleLike), auth: true, client_surface: false, client_types: false },
+    Endpoint { service: "/activity/autochessSeason/startGuideBattle", path: "/activity/autochessSeason/startGuideBattle", method: Method::Post, request: Some("AutoChessTrainingBattleStartRequest"), response: "AutoChessTrainingBattleStartResponse", envelope: EnvelopeKind::Delta, priority: 1, status: 200, implemented: true, source: "client-decompiled", handler: Some(Handler::AutoChessStartGuideBattle), auth: true, client_surface: false, client_types: false },
+    Endpoint { service: "/activity/autochessSeason/startMatch", path: "/activity/autochessSeason/startMatch", method: Method::Post, request: Some("AutoChessStartMatchRequest"), response: "AutoChessStartMatchResponse", envelope: EnvelopeKind::Delta, priority: 1, status: 200, implemented: true, source: "client-decompiled", handler: Some(Handler::AutoChessStartMatch), auth: true, client_surface: false, client_types: false },
+    Endpoint { service: "/activity/autochessSeason/syncInfo", path: "/activity/autochessSeason/syncInfo", method: Method::Post, request: Some("ActAutoChessSyncInfoRequest"), response: "ActAutoChessSyncInfoResponse", envelope: EnvelopeKind::Delta, priority: 1, status: 200, implemented: true, source: "client-decompiled", handler: Some(Handler::AutoChessSeasonSyncInfo), auth: true, client_surface: false, client_types: false },
     Endpoint { service: "/activity/bossRush/battleFinish", path: "/activity/bossRush/battleFinish", method: Method::Post, request: Some("BossRushFinishBattleRequest"), response: "BossRushFinishBattleResponse", envelope: EnvelopeKind::Delta, priority: 1, status: 200, implemented: true, source: "client-decompiled", handler: Some(Handler::BossRushBattleFinish), auth: true, client_surface: true, client_types: true },
     Endpoint { service: "/activity/bossRush/battleStart", path: "/activity/bossRush/battleStart", method: Method::Post, request: Some("BossRushStartBattleRequest"), response: "BossRushStartBattleResponse", envelope: EnvelopeKind::Delta, priority: 1, status: 200, implemented: true, source: "client-decompiled", handler: Some(Handler::BossRushBattleStart), auth: true, client_surface: true, client_types: true },
     Endpoint { service: "/activity/bossRush/relicSelect", path: "/activity/bossRush/relicSelect", method: Method::Post, request: Some("BossRushRelicSelectRequest"), response: "BossRushRelicSelectResponse", envelope: EnvelopeKind::Delta, priority: 1, status: 200, implemented: true, source: "client-decompiled", handler: Some(Handler::BossRushRelicSelect), auth: true, client_surface: true, client_types: true },
@@ -2134,7 +2158,7 @@ pub mod surface {
         pub implemented: bool,
     }
 
-    pub const CODE_COUNT: usize = 577;
+    pub const CODE_COUNT: usize = 595;
 
     pub static ALL: &[ServiceCode] = &[
         ServiceCode { code: "LOGIN", path: "/account/login", kind: MatchKind::Exact, refs: 0, implemented: true },
@@ -2235,6 +2259,24 @@ pub mod surface {
         ServiceCode { code: "ACT_AUTO_CHESS_VERIFY1_UPDATE_STORE", path: "/activity/autoChess/updateStore", kind: MatchKind::Segment, refs: 0, implemented: true },
         ServiceCode { code: "ACT_AUTO_CHESS_VERIFY1_USE_SPELL", path: "/activity/autoChess/useSpell", kind: MatchKind::Segment, refs: 0, implemented: true },
         ServiceCode { code: "ACT_AUTO_CHESS_VERIFY1_WEAR_EQUIPMENT", path: "/activity/autoChess/wearEquipment", kind: MatchKind::Segment, refs: 0, implemented: true },
+        ServiceCode { code: "ACT_AUTO_CHESS_SEASON_CREATE_TEAM", path: "/activity/autochessSeason/createTeam", kind: MatchKind::Exact, refs: 0, implemented: true },
+        ServiceCode { code: "ACT_AUTO_CHESS_SEASON_TRAINING_BATTLE_FINISH", path: "/activity/autochessSeason/finishGuideBattle", kind: MatchKind::Exact, refs: 0, implemented: true },
+        ServiceCode { code: "ACT_AUTO_CHESS_SEASON_GET_FRIEND_ASSIST", path: "/activity/autochessSeason/getFriendCharAssistList", kind: MatchKind::Exact, refs: 0, implemented: true },
+        ServiceCode { code: "ACT_AUTO_CHESS_SEASON_JOIN_TEAM", path: "/activity/autochessSeason/joinTeam", kind: MatchKind::Exact, refs: 0, implemented: true },
+        ServiceCode { code: "ACT_AUTO_CHESS_SEASON_FINISH_BATTLE", path: "/activity/autochessSeason/multiBattleFinish", kind: MatchKind::Exact, refs: 0, implemented: true },
+        ServiceCode { code: "ACT_AUTO_CHESS_SEASON_BATTLE_START", path: "/activity/autochessSeason/multiBattleStart", kind: MatchKind::Exact, refs: 0, implemented: true },
+        ServiceCode { code: "ACT_AUTO_CHESS_SEASON_QUERY_MATCH", path: "/activity/autochessSeason/queryMatch", kind: MatchKind::Exact, refs: 0, implemented: true },
+        ServiceCode { code: "ACT_AUTO_CHESS_SEASON_QUIT_SINGLE_GAME", path: "/activity/autochessSeason/quitSingleGame", kind: MatchKind::Exact, refs: 0, implemented: true },
+        ServiceCode { code: "ACT_AUTO_CHESS_SEASON_REMOVE_CHESS_POOL_CHAR", path: "/activity/autochessSeason/removeChessPoolChar", kind: MatchKind::Exact, refs: 0, implemented: true },
+        ServiceCode { code: "ACT_AUTO_CHESS_SEASON_REPORT_PLAYER", path: "/activity/autochessSeason/report", kind: MatchKind::Exact, refs: 0, implemented: true },
+        ServiceCode { code: "ACT_AUTO_CHESS_SEASON_SET_CHESS_ASSIST", path: "/activity/autochessSeason/setChessPoolAssist", kind: MatchKind::Exact, refs: 0, implemented: true },
+        ServiceCode { code: "ACT_AUTO_CHESS_SEASON_SET_CHESS_POOL_DEPLOY", path: "/activity/autochessSeason/setChessPoolDeploy", kind: MatchKind::Exact, refs: 0, implemented: true },
+        ServiceCode { code: "ACT_AUTO_CHESS_SEASON_SET_CHESS_POOL_DIY_CHAR", path: "/activity/autochessSeason/setChessPoolDiyChar", kind: MatchKind::Exact, refs: 0, implemented: true },
+        ServiceCode { code: "ACT_AUTO_CHESS_SEASON_SETTLE_GAME", path: "/activity/autochessSeason/settleGame", kind: MatchKind::Exact, refs: 0, implemented: true },
+        ServiceCode { code: "ACT_AUTO_CHESS_SEASON_SETTLE_LIKE", path: "/activity/autochessSeason/settleLike", kind: MatchKind::Exact, refs: 0, implemented: true },
+        ServiceCode { code: "ACT_AUTO_CHESS_SEASON_TRAINING_BATTLE_START", path: "/activity/autochessSeason/startGuideBattle", kind: MatchKind::Exact, refs: 0, implemented: true },
+        ServiceCode { code: "ACT_AUTO_CHESS_SEASON_START_MATCH", path: "/activity/autochessSeason/startMatch", kind: MatchKind::Exact, refs: 0, implemented: true },
+        ServiceCode { code: "ACT_AUTO_CHESS_SEASON_SYNC_INFO", path: "/activity/autochessSeason/syncInfo", kind: MatchKind::Exact, refs: 0, implemented: true },
         ServiceCode { code: "BOSS_RUSH_BATTLE_FINISH", path: "/activity/bossRush/battleFinish", kind: MatchKind::Exact, refs: 0, implemented: true },
         ServiceCode { code: "BOSS_RUSH_BATTLE_START", path: "/activity/bossRush/battleStart", kind: MatchKind::Exact, refs: 0, implemented: true },
         ServiceCode { code: "BOSS_RUSH_RELIC_SELECT", path: "/activity/bossRush/relicSelect", kind: MatchKind::Exact, refs: 0, implemented: true },
@@ -5831,6 +5873,25 @@ pub mod request {
                 equip_inst: body.required_i64(&["equipInst"])?,
                 unload_inst: body.required_i64(&["unloadInst"])?,
                 change_equip: body.required_i64(&["changeEquip"])?,
+            })
+        }
+    }
+
+    /// /activity/autochessSeason/quitSingleGame 的请求体（AutoChessQuitSingleGameRequest；body mode strict-object）。
+    #[derive(Debug, Clone, Default, PartialEq)]
+    pub struct AutoChessQuitSingleGameRequest {
+        pub activity_id: String,
+        pub scene_id: String,
+    }
+
+    impl AutoChessQuitSingleGameRequest {
+        pub const BODY_MODE: BodyMode = BodyMode::StrictObject;
+
+        pub fn parse(bytes: &[u8]) -> Result<Self, BodyError> {
+            let body = Body::parse(bytes, Self::BODY_MODE)?;
+            Ok(Self {
+                activity_id: body.required_string(&["activityId"])?,
+                scene_id: body.required_string(&["sceneId"])?,
             })
         }
     }
@@ -17093,6 +17154,34 @@ pub mod response {
         ])
     }
 
+    /// /activity/autochessSeason/quitSingleGame 的响应体（成功状态 200）。
+    pub fn auto_chess_quit_single_game_body(result: i64, battle_info: &[u8], push_message: &[u8], delta: &[u8]) -> Vec<u8> {
+        body(&[
+            ("result", Part::I64(result)),
+            ("battleInfo", Part::Json(battle_info)),
+            ("pushMessage", Part::Json(push_message)),
+            ("playerDataDelta", Part::Delta(delta)),
+        ])
+    }
+
+    /// /activity/autochessSeason/report 的响应体（成功状态 200）。
+    pub fn auto_chess_season_report_body(push_message: &[u8], delta: &[u8]) -> Vec<u8> {
+        body(&[
+            ("pushMessage", Part::Json(push_message)),
+            ("playerDataDelta", Part::Delta(delta)),
+        ])
+    }
+
+    /// /activity/autochessSeason/syncInfo 的响应体（成功状态 200）。
+    pub fn auto_chess_season_sync_info_body(changed: &[u8], battle_info: &[u8], push_message: &[u8], delta: &[u8]) -> Vec<u8> {
+        body(&[
+            ("changed", Part::Json(changed)),
+            ("battleInfo", Part::Json(battle_info)),
+            ("pushMessage", Part::Json(push_message)),
+            ("playerDataDelta", Part::Delta(delta)),
+        ])
+    }
+
     /// /activity/bossRush/battleFinish 的响应体（成功状态 200）。
     pub fn boss_rush_battle_finish_body(result: i64, ap_fail_return: i64, exp_scale: &[u8], gold_scale: &[u8], item_return: &[u8], rewards: &[u8], first_rewards: &[u8], unlock_stages: &[u8], unusual_rewards: &[u8], override_rewards: &[u8], additional_rewards: &[u8], diamond_material_rewards: &[u8], furniture_rewards: &[u8], pry_result: &[u8], alert: &[u8], suggest_friend: bool, wave: i64, milestone_before: i64, milestone_add: i64, is_milestone_max: bool, token_add: i64, is_token_max: bool, push_message: Option<&[u8]>, delta: &[u8]) -> Vec<u8> {
         body(&[
@@ -21574,5 +21663,5 @@ pub mod response {
     }
 
     /// 生成的响应体编码函数数量。
-    pub const RESPONSE_COUNT: usize = 597;
+    pub const RESPONSE_COUNT: usize = 600;
 }

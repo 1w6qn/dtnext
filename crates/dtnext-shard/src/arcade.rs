@@ -24,6 +24,9 @@ impl ShardWorker {
         command: ArcadeCommand,
     ) -> ShardResult {
         if let ArcadeCommand::Claim { activity_id, milestone_id } = &command {
+            if dtnext_rules::autochess::data::is_legacy_activity(activity_id) {
+                return self.autochess_season_claim(uid, now, activity_id, milestone_id.as_deref());
+            }
             if activity_id == dtnext_rules::autochess_verify1::ID {
                 return self.autochess_verify1_claim(uid, now, milestone_id.as_deref());
             }

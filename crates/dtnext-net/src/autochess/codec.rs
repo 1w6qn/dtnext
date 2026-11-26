@@ -509,12 +509,12 @@ pub struct CharacterBattleStatus {
 }
 
 impl CharacterBattleStatus {
-    fn read(reader: &mut Reader<'_>) -> io::Result<Self> {
+    fn read(reader: &mut Reader<'_>, legacy_season: bool) -> io::Result<Self> {
         Ok(Self {
             instance_id: reader.read_i32()?,
             hp_ratio: reader.read_u8()?,
             sp_ratio: reader.read_u8()?,
-            respawn_ratio: reader.read_u8()?,
+            respawn_ratio: if legacy_season { 0 } else { reader.read_u8()? },
         })
     }
 }
@@ -607,13 +607,13 @@ pub struct HelpBattleEnemy<'a> {
 
 impl<'a> HelpBattleEnemy<'a> {
     /// AutoChessBattleEscapedEnemyInfo.Write, RVA 0x2934060.
-    fn read(reader: &mut Reader<'a>) -> io::Result<Self> {
+    fn read(reader: &mut Reader<'a>, legacy_season: bool) -> io::Result<Self> {
         Ok(Self {
             owner_index: reader.read_u8()?,
             enemy_id: reader.read_string2()?,
             instance_id: reader.read_i32()?,
             token: reader.read_bool()?,
-            special: reader.read_bool()?,
+            special: !legacy_season && reader.read_bool()?,
         })
     }
 }
@@ -628,10 +628,10 @@ pub struct HelpBattleKill<'a> {
 
 impl<'a> HelpBattleKill<'a> {
     /// AutoChessHelpBattleKillInfo.Write, RVA 0x2949c10.
-    fn read(reader: &mut Reader<'a>) -> io::Result<Self> {
+    fn read(reader: &mut Reader<'a>, legacy_season: bool) -> io::Result<Self> {
         Ok(Self {
             killer_index: reader.read_u8()?,
-            enemy: HelpBattleEnemy::read(reader)?,
+            enemy: HelpBattleEnemy::read(reader, legacy_season)?,
             attacker_instance_id: reader.read_i32()?,
             damage_source: reader.read_u8()?,
         })
@@ -727,7 +727,11 @@ pub enum BattleRequest<'a> {
 
 impl<'a> BattleRequest<'a> {
     /// Unknown message IDs return None. Known messages must consume the whole body.
-    pub fn decode(message_id: u32, body: &'a [u8]) -> io::Result<Option<Self>> {
+    pub fn decode(
+        message_id: u32,
+        body: &'a [u8],
+        legacy_season: bool,
+    ) -> io::Result<Option<Self>> {
         let mut reader = Reader::new(body);
         let request = match message_id {
             message_id::BATTLE_LOADING_READY_UP => Self::LoadingReady {
@@ -743,14 +747,16 @@ impl<'a> BattleRequest<'a> {
                 escaped_instance_ids: reader.read_list2(Reader::read_i32)?,
                 escaped_token_instance_ids: reader.read_list2(Reader::read_i32)?,
                 killed: reader.read_list2(BattleKill::read)?,
-                characters: reader.read_list2(CharacterBattleStatus::read)?,
+                characters: reader
+                    .read_list2(|reader| CharacterBattleStatus::read(reader, legacy_season))?,
             },
             // AutoChessBattleSceneHelpBattleFinishUp.OnWrite, RVA 0x2936550.
             message_id::BATTLE_HELP_FINISH_UP => Self::HelpBattleFinish {
                 round: reader.read_u8()?,
                 from_rejoin: reader.read_bool()?,
-                escaped: reader.read_list2(HelpBattleEnemy::read)?,
-                killed: reader.read_list2(HelpBattleKill::read)?,
+                escaped: reader
+                    .read_list2(|reader| HelpBattleEnemy::read(reader, legacy_season))?,
+                killed: reader.read_list2(|reader| HelpBattleKill::read(reader, legacy_season))?,
             },
             message_id::BATTLE_SHOP_REFRESH_UP => Self::ShopRefresh,
             // OnWrite 0x2937c20 narrows slotId to a byte despite its int field.

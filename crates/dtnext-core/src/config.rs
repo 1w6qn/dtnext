@@ -15,6 +15,9 @@ pub struct Config {
     pub autochess_listen: Option<String>,
     #[serde(default)]
     pub autochess_host: Option<String>,
+    /// 历史卫戍协议使用的同版本 activity_table JSON。
+    #[serde(default)]
+    pub autochess_season_path: Option<String>,
     /// 争锋频道 TCP 监听地址。默认使用游戏 HTTP 监听 IP 和 8543 端口。
     #[serde(default)]
     pub enemy_duel_listen: Option<String>,
@@ -213,6 +216,7 @@ impl Default for Config {
             arkhub_host: None,
             autochess_listen: None,
             autochess_host: None,
+            autochess_season_path: None,
             enemy_duel_listen: None,
             enemy_duel_host: None,
             multiplay_listen: None,

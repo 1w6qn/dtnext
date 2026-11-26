@@ -84,6 +84,7 @@ struct Ticket<'a> {
     join: JoinRequest<'a>,
     team: bool,
     cooperative: bool,
+    legacy_season: bool,
 }
 
 impl Ticket<'_> {
@@ -124,7 +125,7 @@ impl Ticket<'_> {
 
     fn project(&self, snapshot: &Value, initial: bool) -> io::Result<Frame> {
         if self.team {
-            projection::team_status(snapshot)
+            projection::team_status(snapshot, self.legacy_season)
         } else {
             projection::battle_status(
                 snapshot,
@@ -133,6 +134,7 @@ impl Ticket<'_> {
                 } else {
                     BattleProjection::Phase
                 },
+                self.legacy_season,
             )
         }
     }
@@ -153,8 +155,9 @@ async fn connection(stream: TcpStream, clock: Clock, state: &ServerState) -> io:
         ));
     }
     let join = JoinRequest::decode(&frame.body)?;
-    let room_code =
-        join.server_id.len() == 6 && join.server_id.bytes().all(|byte| byte.is_ascii_digit());
+    let room_code = (join.server_id.len() == 6
+        && join.server_id.bytes().all(|byte| byte.is_ascii_digit()))
+        || dtnext_rules::autochess::data::is_legacy_team_id(&join.server_id);
     let room_scene = join.server_id.starts_with("ac-room-");
     let team = room_code || join.server_id.starts_with("ac-team-");
     let valid_shape = (team || room_scene || join.server_id.starts_with("ac-scene-"))
@@ -164,10 +167,11 @@ async fn connection(stream: TcpStream, clock: Clock, state: &ServerState) -> io:
             .server_token
             .bytes()
             .all(|byte| byte.is_ascii_hexdigit());
-    let ticket = Ticket {
+    let mut ticket = Ticket {
         join,
         team,
         cooperative: room_code || room_scene,
+        legacy_season: false,
     };
     let joined = if valid_shape && state.autochess_uid_is_valid(ticket.join.uid) {
         ticket
@@ -197,6 +201,7 @@ async fn connection(stream: TcpStream, clock: Clock, state: &ServerState) -> io:
     let Some(mut snapshot) = joined else {
         return Ok(());
     };
+    ticket.legacy_season = snapshot["legacySeason"] == true;
     send(&mut writer, ticket.project(&snapshot, true)?).await?;
 
     let mut ticks = time::interval(Duration::from_secs(1));
@@ -323,7 +328,9 @@ async fn connection(stream: TcpStream, clock: Clock, state: &ServerState) -> io:
                 Err(error) => return Err(error),
             }
         } else {
-            let Some(request) = BattleRequest::decode(frame.message_id, &frame.body)? else {
+            let Some(request) =
+                BattleRequest::decode(frame.message_id, &frame.body, ticket.legacy_season)?
+            else {
                 continue;
             };
             if let BattleRequest::BossHistory { sequence } = request {
@@ -420,18 +427,22 @@ async fn connection(stream: TcpStream, clock: Clock, state: &ServerState) -> io:
                         Reply::Preparation => Some(projection::battle_status(
                             &snapshot,
                             BattleProjection::Preparation,
+                            ticket.legacy_season,
                         )?),
                         Reply::Position => Some(projection::battle_status(
                             &snapshot,
                             BattleProjection::Position,
+                            ticket.legacy_season,
                         )?),
                         Reply::Purchase(id) => Some(projection::battle_status(
                             &snapshot,
                             BattleProjection::Purchase(id),
+                            ticket.legacy_season,
                         )?),
                         Reply::Frozen(frozen) => Some(projection::battle_status(
                             &snapshot,
                             BattleProjection::Frozen(frozen),
+                            ticket.legacy_season,
                         )?),
                     };
                     if let Some(frame) = frame {
@@ -448,6 +459,7 @@ async fn connection(stream: TcpStream, clock: Clock, state: &ServerState) -> io:
                                     id,
                                     PurchaseResult::Failed,
                                     None,
+                                    ticket.legacy_season,
                                 )?,
                             },
                         )
@@ -523,7 +535,11 @@ async fn send_update(
     } else if ticket.cooperative {
         send(
             writer,
-            projection::battle_status(current, BattleProjection::PlayerStatus)?,
+            projection::battle_status(
+                current,
+                BattleProjection::PlayerStatus,
+                ticket.legacy_season,
+            )?,
         )
         .await?;
         let observed = current["observer"].as_u64().map(|index| index as usize);
@@ -542,7 +558,11 @@ async fn send_update(
         }) {
             send(
                 writer,
-                projection::battle_status(current, BattleProjection::Preparation)?,
+                projection::battle_status(
+                    current,
+                    BattleProjection::Preparation,
+                    ticket.legacy_season,
+                )?,
             )
             .await?;
         }

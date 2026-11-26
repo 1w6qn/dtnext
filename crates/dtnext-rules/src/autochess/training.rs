@@ -11,7 +11,13 @@ pub fn start(
     let stage_id = args.get("stageId").and_then(Value::as_str)
         .ok_or_else(|| RuleError::bad_request("缺少教程关卡"))?;
     let constants = data.season(activity_id, version_id)
-        .and_then(|row| row.pointer("/trainingData/trainingConstData"))
+        .and_then(|row| {
+            if data.is_legacy() {
+                row.get("constData")
+            } else {
+                row.pointer("/trainingData/trainingConstData")
+            }
+        })
         .ok_or_else(|| RuleError::internal("missing AutoChess training data"))?;
     if constants.get("trStageId").and_then(Value::as_str) != Some(stage_id) || battle_id.is_empty() {
         return Err(RuleError::bad_request("无效的卫戍协议教程关卡"));
@@ -90,7 +96,8 @@ pub fn finish(
     if complete >= 2 {
         let mode = pending.get("modeId").and_then(Value::as_str)
             .ok_or_else(|| RuleError::internal("missing training mode"))?;
-        state.set_value(&["autochessPerm", "trainingModeFin", mode], json!(1))?;
+        let root = if data.is_legacy() { "autochessSeason" } else { "autochessPerm" };
+        state.set_value(&[root, "trainingModeFin", mode], json!(1))?;
     }
     let mut receipt = pending.clone();
     receipt["completeState"] = json!(complete);
