@@ -44,14 +44,17 @@
 use std::collections::{BTreeSet, HashMap};
 use std::sync::{Arc, Mutex};
 
-use dtnext_data::Package;
+use dtnext_data::{Package, Record};
 use dtnext_state::PlayerState;
 use serde_json::{json, Value};
 
+use crate::act3d0::battle as obsidian;
 use crate::ext::{ext_get, ext_set, EXT};
 use crate::grant::{grant_rewards, item_type_name, RewardBundle};
 use crate::item::grant_ap;
 use crate::{GrantedItem, RuleError};
+
+pub use obsidian::{BattleEdition as ObsidianEdition, BattleEntry as ObsidianBattleEntry};
 
 /// 关卡表（StageTable.Stages）。
 pub const STAGE_TABLE: &str = "stage_table";
@@ -194,6 +197,7 @@ pub struct StandardBattleStartOutcome {
     pub is_ap_protect: i64,
     pub in_ap_protect_period: bool,
     pub notify_power_score_not_enough_if_failed: bool,
+    pub obsidian_entry: Option<ObsidianBattleEntry>,
 }
 
 /// battleFinish 结果（applied=false = 空壳响应，不写存档）。
@@ -206,6 +210,7 @@ pub struct StandardBattleFinishOutcome {
     pub is_practice: bool,
     pub campaign: bool,
     pub ap_fail_return: i64,
+    pub item_return: Option<GrantedItem>,
     pub exp_scale: f64,
     pub gold_scale: f64,
     pub exp_gain: i64,
@@ -225,6 +230,7 @@ pub struct StandardBattleFinishOutcome {
     pub furniture_rewards: Vec<GrantedItem>,
     pub rewards: Vec<GrantedItem>,
     pub favor_gain: i64,
+    pub obsidian_favor_bonus: Vec<i64>,
     pub kills: i64,
     pub campaign_gained: i64,
     pub campaign_fee_before: i64,
@@ -281,6 +287,7 @@ pub struct StartWrites<'a> {
     pub assist_friend: Option<&'a str>,
     /// 本场是否代理作战（StageWithReplay 任务来源）。
     pub is_replay: bool,
+    pub obsidian_entry: Option<ObsidianBattleEntry>,
 }
 
 /// battleFinish 的 WAL 重放参数（不含静态表查询；经验曲线按 package 复算升级）。
@@ -292,6 +299,7 @@ pub struct FinishReplay<'a> {
     /// None preserves pre-audit WAL economics; Some pins the start-time campaign kind.
     pub campaign_kind: Option<i64>,
     pub ap_fail_return: i64,
+    pub obsidian_ticket_refund: i64,
     pub exp_gain: i64,
     pub gold_gain: i64,
     pub first_clear: bool,
@@ -305,6 +313,7 @@ pub struct FinishReplay<'a> {
     pub additional_rewards: &'a [RewardBundle],
     pub furniture_rewards: &'a [RewardBundle],
     pub favor_gain: i64,
+    pub obsidian_favor_bonus: &'a [i64],
     pub squad: &'a Value,
     pub kills: i64,
     pub enemies: &'a [String],
@@ -349,10 +358,10 @@ fn drop_chance(drop_type: i64, occ_percent: i64) -> i64 {
     }
 }
 
-/// 单条掉落的确定性掷点：[0,100) 整数。
+/// 单条掉落的确定性随机值。
 ///
 /// 种子 = battleId（每次开战唯一）+ stageId + 条目序号；同一场战斗内可复现，跨战斗随机。
-fn drop_roll(battle_id: &str, stage_id: &str, index: usize) -> i64 {
+fn seeded_stage_drop(battle_id: &str, stage_id: &str, index: usize) -> u64 {
     let index_bytes = (index as u64).to_le_bytes();
     let mut state: u64 = 0xcbf2_9ce4_8422_2325;
     for byte in battle_id
@@ -369,7 +378,7 @@ fn drop_roll(battle_id: &str, stage_id: &str, index: usize) -> i64 {
     state ^= state >> 27;
     state = state.wrapping_mul(0x94d0_49bb_1331_11eb);
     state ^= state >> 31;
-    (state % 100) as i64
+    state
 }
 
 /// 掷一关的 dt2/3/4 掉落，返回（普通, 特殊, 额外, 家具）四组待发放奖励。
@@ -392,7 +401,9 @@ fn roll_stage_drops(
             continue;
         }
         let chance = drop_chance(entry.drop_type, entry.occ_percent);
-        if chance <= 0 || drop_roll(battle_id, &stage.stage_id, index) >= chance {
+        if chance <= 0
+            || (seeded_stage_drop(battle_id, &stage.stage_id, index) % 100) as i64 >= chance
+        {
             continue;
         }
         let bundle = RewardBundle::new(entry.item_id.clone(), 1, entry.item_type.clone());
@@ -581,6 +592,10 @@ pub fn resolve_stage(package: &Package, stage_id: &str) -> Option<StandardBattle
             unlock_conditions: Vec::new(),
         });
     };
+    Some(stage_from_record(package, stage_id, &record))
+}
+
+fn stage_from_record(package: &Package, stage_id: &str, record: &Record<'_>) -> StandardBattleStage {
     let stage_id = record.str("StageId").unwrap_or(stage_id).to_string();
     let zone_id = record.str("ZoneId").unwrap_or("").to_string();
     let ap_cost = record.i64("ApCost").unwrap_or(0).max(0);
@@ -640,7 +655,7 @@ pub fn resolve_stage(package: &Package, stage_id: &str) -> Option<StandardBattle
             unlock_conditions.push((condition_stage.to_string(), need));
         }
     }
-    Some(StandardBattleStage {
+    StandardBattleStage {
         stage_id,
         zone_id,
         ap_cost,
@@ -654,7 +669,39 @@ pub fn resolve_stage(package: &Package, stage_id: &str) -> Option<StandardBattle
         first_rewards,
         drop_entries,
         unlock_conditions,
-    })
+    }
+}
+
+fn resolve_obsidian_stage(
+    package: &Package,
+    stage_id: &str,
+    edition: ObsidianEdition,
+    now: i64,
+) -> Option<(StandardBattleStage, ObsidianBattleEntry)> {
+    let record = obsidian::stage_record(package, stage_id, edition)?;
+    let mut stage = stage_from_record(package, stage_id, &record);
+    let entry = obsidian::configure(&mut stage, &record, edition, now);
+    Some((stage, entry))
+}
+
+pub(crate) fn resolve_stage_at(
+    state: &mut PlayerState,
+    package: &Package,
+    stage_id: &str,
+    now: i64,
+) -> Option<(StandardBattleStage, Option<ObsidianBattleEntry>)> {
+    if let Some(edition) = obsidian::edition_at(package, now, stage_id) {
+        if !obsidian::available(state, package, now, stage_id, edition) {
+            return None;
+        }
+        let (stage, entry) = resolve_obsidian_stage(package, stage_id, edition, now)?;
+        return Some((stage, Some(entry)));
+    }
+    let stage = resolve_stage(package, stage_id)?;
+    if stage_not_open_yet(package, &stage.stage_id, now) {
+        return None;
+    }
+    Some((stage, None))
 }
 
 /// 解锁条件 → 前置关卡存档 state 下限。
@@ -999,6 +1046,7 @@ pub(crate) fn scan_unlock_chain(
     package: &Package,
     anchor_stage: &str,
     anchor_state: i64,
+    now: i64,
 ) -> Result<Vec<String>, RuleError> {
     let index = unlock_index(package);
     let Some(dependents) = index.dependents.get(anchor_stage) else {
@@ -1010,6 +1058,11 @@ pub(crate) fn scan_unlock_chain(
         let stage_id = &index.ids[position];
         if state.get(&[DUNGEON, "stages", stage_id.as_str()]).is_some() {
             continue;
+        }
+        if let Some(edition) = obsidian::edition_at(package, now, stage_id) {
+            if !obsidian::available(state, package, now, stage_id, edition) {
+                continue;
+            }
         }
         let conditions = &index.conditions[position];
         if conditions.is_empty() {
@@ -1275,6 +1328,10 @@ fn apply_start(state: &mut PlayerState, writes: &StartWrites<'_>) -> Result<(), 
             "settled": 0,
         }),
     )?;
+    if let Some(entry) = writes.obsidian_entry {
+        ext_set(state, &["battle", PENDING_BATTLE, "obsidian"], json!(entry))?;
+        obsidian::pay(state, &entry)?;
+    }
     if writes.is_practice {
         if writes.practice_cost > 0 {
             let current = state
@@ -1395,6 +1452,15 @@ pub fn mini_battle_start(
     battle_id: &str,
 ) -> Result<MiniBattleStart, RuleError> {
     let requested = stage_id.map(str::trim).unwrap_or("");
+    if obsidian::is_stage(requested) {
+        return Ok(MiniBattleStart {
+            outcome: StandardBattleStartOutcome {
+                result: 1,
+                ..Default::default()
+            },
+            wrote: false,
+        });
+    }
     if !requested.is_empty() {
         if let Some(package) = package {
             if resolve_stage(package, requested).is_some() {
@@ -1516,7 +1582,7 @@ fn battle_start_checked(
     let Some(package) = package else {
         return Ok(rejected);
     };
-    let Some(stage) = resolve_stage(package, requested) else {
+    let Some((stage, mut obsidian_entry)) = resolve_stage_at(state, package, requested, now) else {
         return Ok(rejected);
     };
     // 悖论模拟（`mem_` 手册关卡）：只能经 /charBuild/addonStage 入口开战，且必须持有该干员并
@@ -1536,9 +1602,7 @@ fn battle_start_checked(
     }
     // 开放窗口：尚未开放的关卡（未上线的活动关 / 新章节 / 突袭关）拒绝开战。
     // 与 UnlockCondition 拒绝同口径：result=1 空壳、不扣理智、不写凭证。
-    if stage_not_open_yet(package, &stage.stage_id, now)
-        || !crate::open_server::v3::resource_zone_available(state, package, &stage.zone_id, now)
-    {
+    if !crate::open_server::v3::resource_zone_available(state, package, &stage.zone_id, now) {
         return Ok(rejected);
     }
     // 解锁条件：StageData.UnlockCondition（如 camp_01 需要 main_01-05 通关、main_0x-01 需要前置关 COMPLETE）。
@@ -1567,6 +1631,14 @@ fn battle_start_checked(
     if use_practice_ticket && practice_cost > 0 {
         let held = state.get_i64(&["status", "practiceTicket"]).unwrap_or(0);
         if held < practice_cost {
+            return Ok(rejected);
+        }
+    }
+    if let Some(entry) = &mut obsidian_entry {
+        if use_practice_ticket {
+            entry.ticket_cost = 0;
+            entry.ticket_fail_return = 0;
+        } else if !obsidian::can_pay(state, entry) {
             return Ok(rejected);
         }
     }
@@ -1614,6 +1686,7 @@ fn battle_start_checked(
             ts: now,
             assist_friend: options.assist_friend,
             is_replay: options.is_replay,
+            obsidian_entry,
         },
     )?;
     // 任务事件：消耗理智（CostAp 分支 0，按实扣理智累加）。WAL 重放走 battle_start_replay。
@@ -1629,6 +1702,7 @@ fn battle_start_checked(
         is_ap_protect,
         in_ap_protect_period,
         notify_power_score_not_enough_if_failed: power_score_not_enough(state, &stage, squad),
+        obsidian_entry,
     })
 }
 
@@ -1648,6 +1722,7 @@ pub fn battle_start_replay(
     squad: &Value,
     assist_friend: Option<&str>,
     is_replay: bool,
+    obsidian_entry: Option<ObsidianBattleEntry>,
 ) -> Result<(), RuleError> {
     apply_start(
         state,
@@ -1663,6 +1738,7 @@ pub fn battle_start_replay(
             ts: now,
             assist_friend,
             is_replay,
+            obsidian_entry,
         },
     )?;
     // 任务事件：消耗理智（与 live 开战同口径）。
@@ -1818,7 +1894,15 @@ fn battle_finish_checked(
     let Some(package) = package else {
         return Ok(empty);
     };
-    let Some(stage) = resolve_stage(package, &stage_id) else {
+    let obsidian_entry = pending_obsidian(&pending);
+    let started_at = pending.get("ts").and_then(Value::as_i64).unwrap_or(now);
+    let stage = if obsidian::is_stage(&stage_id) {
+        let edition = obsidian_entry.map_or(ObsidianEdition::Permanent, |entry| entry.edition);
+        resolve_obsidian_stage(package, &stage_id, edition, started_at).map(|(stage, _)| stage)
+    } else {
+        resolve_stage(package, &stage_id)
+    };
+    let Some(stage) = stage else {
         return Ok(empty);
     };
     if stage.is_campaign() != campaign_entry || !(1..=COMPLETE_STATE).contains(&complete_state) {
@@ -1910,6 +1994,18 @@ fn battle_finish_checked(
         }
         return Ok(outcome);
     }
+    crate::mission::on_act3d0_enemy_kills(state, package, now, kills)?;
+    if let Some(entry) = obsidian_entry.filter(|entry| entry.edition == ObsidianEdition::Original) {
+        let refund = if complete_state == FAIL_STATE { entry.ticket_fail_return } else { 0 };
+        crate::mission::on_act3d0_battle(
+            state,
+            package,
+            now,
+            &stage.stage_id,
+            i64::from(complete_state >= 2),
+            entry.ticket_cost - refund,
+        )?;
+    }
     // —— 失败：state 0 → 1、记录遭遇敌人、按 noCostCnt/ApFailReturn 返还理智 ——
     if complete_state == FAIL_STATE && !campaign_entry {
         let mut refund = stage.ap_fail_return;
@@ -1957,6 +2053,10 @@ fn battle_finish_checked(
         }
         if refund > 0 {
             grant_ap(state, now, refund)?;
+        }
+        if let Some(entry) = obsidian_entry {
+            outcome.item_return =
+                obsidian::refund_tickets(state, &entry, entry.ticket_fail_return)?;
         }
         return Ok(outcome);
     }
@@ -2040,7 +2140,8 @@ fn battle_finish_checked(
     // 解锁链：本次通关可能打开依赖本关的后续关卡（参考实现 scanUnlockChain，battle 模式）。
     if victory_state == 2 || victory_state == COMPLETE_STATE {
         advance_main_stage_progress(state, package, now, &stage.stage_id)?;
-        outcome.unlock_stages = scan_unlock_chain(state, package, &stage.stage_id, victory_state)?;
+        outcome.unlock_stages =
+            scan_unlock_chain(state, package, &stage.stage_id, victory_state, now)?;
     }
     outcome.changed = true;
     if outcome.gold_gain > 0 {
@@ -2054,7 +2155,7 @@ fn battle_finish_checked(
     }
     grant_player_exp(state, Some(package), outcome.exp_gain)?;
     // 实际发放的掉落写入 WAL，重放使用已记录的奖励。
-    let (mut drop_bundles, unusual_bundles, mut additional_bundles, furniture_bundles) =
+    let (mut drop_bundles, mut unusual_bundles, mut additional_bundles, furniture_bundles) =
         if campaign_entry { Default::default() } else { roll_stage_drops(&stage, &battle_id) };
     if !campaign_entry {
         let rumor_count = if victory_state == COMPLETE_STATE {
@@ -2071,6 +2172,17 @@ fn battle_finish_checked(
         crate::act29side::adjust_stage_drops(
             package, now, &stage, victory_state, &battle_id,
             &mut first_reward_bundles, &mut drop_bundles, &mut additional_bundles,
+        );
+    }
+    if let Some(entry) = obsidian_entry {
+        obsidian::add_drops(
+            entry.edition,
+            &stage.stage_id,
+            victory_state,
+            started_at,
+            (seeded_stage_drop(&battle_id, &stage.stage_id, 0) % 3) as i64 - 1,
+            &mut first_reward_bundles,
+            &mut unusual_bundles,
         );
     }
     if outcome.first_clear && !first_reward_bundles.is_empty() {
@@ -2100,7 +2212,19 @@ fn battle_finish_checked(
     let favor_targets = squad_inst_ids(&squad);
     if outcome.favor_gain > 0 {
         for inst in &favor_targets {
-            state.add_favor_point(&inst.to_string(), outcome.favor_gain as f64);
+            let inst_key = inst.to_string();
+            let bonus = obsidian_entry.is_some_and(|entry| {
+                state
+                    .get_str(&["troop", "chars", &inst_key, "charId"])
+                    .is_some_and(|id| obsidian::favor_boost(package, entry.edition, started_at, &id))
+            });
+            let multiplier = if bonus {
+                outcome.obsidian_favor_bonus.push(*inst);
+                1.5
+            } else {
+                1.0
+            };
+            state.add_favor_point(&inst_key, outcome.favor_gain as f64 * multiplier);
         }
     }
     // 剿灭关：击杀数计入每周合成玉进度并按上限发放 4003。
@@ -2210,8 +2334,11 @@ fn battle_finish_checked(
 // battleFinish 的 WAL 重放
 // ---------------------------------------------------------------------------
 
-/// battleFinish 的 WAL 重放：按 payload 复原关卡状态、返理智、经验/金币、首通奖励、
-/// 信赖与剿灭进度（经验曲线与剿灭表来自内容包；缺包时跳过对应发奖）。
+fn pending_obsidian(pending: &Value) -> Option<ObsidianBattleEntry> {
+    serde_json::from_value(pending.get("obsidian")?.clone()).ok()
+}
+
+/// battleFinish 的 WAL 重放：恢复实际奖励、退款、信赖与关卡进度。
 pub fn battle_finish_replay(
     state: &mut PlayerState,
     package: Option<&Package>,
@@ -2263,6 +2390,21 @@ pub fn battle_finish_replay(
         state_before
     };
     if let Some(package) = package {
+        crate::mission::on_act3d0_enemy_kills(state, package, now, replay.kills)?;
+        if let Some(entry) = ext_get(state, &["battle", PENDING_BATTLE])
+            .as_ref()
+            .and_then(pending_obsidian)
+            .filter(|entry| entry.edition == ObsidianEdition::Original)
+        {
+            crate::mission::on_act3d0_battle(
+                state,
+                package,
+                now,
+                replay.stage_id,
+                replay.complete_times_delta,
+                entry.ticket_cost.saturating_sub(replay.obsidian_ticket_refund),
+            )?;
+        }
         if replay.complete_state >= 2 || replay.campaign_kind.is_some() {
             crate::act35side::refresh(state, package, now, Some((replay.stage_id, replay.kills)))?;
         }
@@ -2273,7 +2415,7 @@ pub fn battle_finish_replay(
         }
         if replay.complete_state == 2 || replay.complete_state == COMPLETE_STATE {
             advance_main_stage_progress(state, package, now, replay.stage_id)?;
-            scan_unlock_chain(state, package, replay.stage_id, replay.complete_state)?;
+            scan_unlock_chain(state, package, replay.stage_id, replay.complete_state, now)?;
         }
         if !replay.campaign {
             let pending = ext_get(state, &["battle", PENDING_BATTLE]).unwrap_or(Value::Null);
@@ -2325,10 +2467,23 @@ pub fn battle_finish_replay(
             grant_rewards(state, package, now, bundles)?;
         }
     }
+    if replay.obsidian_ticket_refund > 0 {
+        if let Some(entry) = ext_get(state, &["battle", PENDING_BATTLE])
+            .as_ref()
+            .and_then(pending_obsidian)
+        {
+            obsidian::refund_tickets(state, &entry, replay.obsidian_ticket_refund)?;
+        }
+    }
     let replay_favor_targets = squad_inst_ids(replay.squad);
     if replay.favor_gain > 0 {
         for inst in &replay_favor_targets {
-            state.add_favor_point(&inst.to_string(), replay.favor_gain as f64);
+            let multiplier = if replay.obsidian_favor_bonus.contains(inst) {
+                1.5
+            } else {
+                1.0
+            };
+            state.add_favor_point(&inst.to_string(), replay.favor_gain as f64 * multiplier);
         }
     }
     if let Some(addon) = replay.addon {

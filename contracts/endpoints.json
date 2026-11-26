@@ -7907,6 +7907,114 @@
       "auth": true
     },
     {
+      "service": "activity/typeAct3d0/selectFaction",
+      "path": "/activity/typeAct3d0/selectFaction",
+      "method": "POST",
+      "request": "Act3D0SelectFactionRequest",
+      "response": "Act3D0SelectFactionResponse",
+      "envelope": "delta",
+      "priority": 1,
+      "status": 200,
+      "state": "implemented",
+      "source": "client-decompiled",
+      "body": {
+        "mode": "strict-object",
+        "fields": [
+          { "name": "activity_id", "wire": ["activityId"], "ty": "string", "required": true },
+          { "name": "faction", "wire": ["faction"], "ty": "string", "required": true }
+        ]
+      },
+      "handler": "act3d0-select-faction",
+      "auth": true,
+      "response_layout": {
+        "fields": [
+          { "name": "playerDataDelta", "kind": "delta" }
+        ]
+      }
+    },
+    {
+      "service": "activity/typeAct3d0/getGachaInfo",
+      "path": "/activity/typeAct3d0/getGachaInfo",
+      "method": "POST",
+      "request": "Act3D0GachaInfoRequest",
+      "response": "Act3D0GachaInfoResponse",
+      "envelope": "plain",
+      "priority": 1,
+      "status": 200,
+      "state": "implemented",
+      "source": "client-decompiled",
+      "body": {
+        "mode": "strict-object",
+        "fields": [
+          { "name": "activity_id", "wire": ["activityId"], "ty": "string", "required": true }
+        ]
+      },
+      "handler": "act3d0-get-gacha-info",
+      "auth": true,
+      "response_layout": {
+        "fields": [
+          { "name": "info", "kind": "json" }
+        ]
+      }
+    },
+    {
+      "service": "activity/typeAct3d0/getMilestoneReward",
+      "path": "/activity/typeAct3d0/getMilestoneReward",
+      "method": "POST",
+      "request": "Act3D0MileStoneRequest",
+      "response": "Act3D0MileStoneResponse",
+      "envelope": "delta",
+      "priority": 1,
+      "status": 200,
+      "state": "implemented",
+      "source": "client-decompiled",
+      "body": {
+        "mode": "strict-object",
+        "fields": [
+          { "name": "activity_id", "wire": ["activityId"], "ty": "string", "required": true },
+          { "name": "reward_id", "wire": ["rewardId"], "ty": "string", "required": true }
+        ]
+      },
+      "handler": "act3d0-get-milestone-reward",
+      "auth": true,
+      "response_layout": {
+        "fields": [
+          { "name": "item", "kind": "json" },
+          { "name": "playerDataDelta", "kind": "delta" }
+        ]
+      }
+    },
+    {
+      "service": "activity/typeAct3d0/gacha",
+      "path": "/activity/typeAct3d0/gacha",
+      "method": "POST",
+      "request": "Act3D0GachaRequest",
+      "response": "Act3D0GachaResponse",
+      "envelope": "delta",
+      "priority": 1,
+      "status": 200,
+      "state": "implemented",
+      "source": "client-decompiled",
+      "body": {
+        "mode": "strict-object",
+        "fields": [
+          { "name": "activity_id", "wire": ["activityId"], "ty": "string", "required": true },
+          { "name": "pool_id", "wire": ["poolId"], "ty": "string", "required": true },
+          { "name": "count", "wire": ["count"], "ty": "i64", "required": true, "min": -2147483648, "max": 2147483647 }
+        ]
+      },
+      "handler": "act3d0-gacha",
+      "auth": true,
+      "response_layout": {
+        "fields": [
+          { "name": "items", "kind": "json" },
+          { "name": "unlock", "kind": "json" },
+          { "name": "clues", "kind": "json" },
+          { "name": "playerDataDelta", "kind": "delta" }
+        ]
+      }
+    },
+    {
       "service": "activity/act44side/startGame",
       "path": "/activity/act44side/startGame",
       "method": "POST",
@@ -14786,6 +14894,12 @@
             "wire": "apFailReturn",
             "kind": "i64",
             "source": "compat"
+          },
+          {
+            "name": "item_return",
+            "wire": "itemReturn",
+            "kind": "optional-json",
+            "source": "client"
           },
           {
             "name": "exp_scale",

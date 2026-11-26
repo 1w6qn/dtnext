@@ -4,6 +4,7 @@
 mod act29side;
 mod act35side;
 mod act38side;
+mod act3d0;
 mod act44side;
 mod act46side;
 mod act54side;
@@ -40,8 +41,9 @@ pub use dtnext_rules::act38side::PlateSlot as FireworkPlateSlot;
 pub use dtnext_rules::social_profile::SocialProfileContext;
 pub use request::parse_recycle_cost_items;
 pub use request::{
-    Act29SideCommand, Act35SideCommand, Act38SideCommand, Act44SideCommand, Act46SideCommand,
-    Act54SideCommand, ArcadeCommand, ArkOdcCommand, ClueOp, MailGrantItem, Rlv2Command, ShardRequest,
+    Act29SideCommand, Act35SideCommand, Act38SideCommand, Act3D0Command, Act44SideCommand,
+    Act46SideCommand, Act54SideCommand, ArcadeCommand, ArkOdcCommand, ClueOp, MailGrantItem,
+    Rlv2Command, ShardRequest,
 };
 pub use router::{
     ControlError, ControlHandle, ControlPlayer, ControlPlayerMeta, ControlReply, ControlRequest,
@@ -514,6 +516,7 @@ impl ShardWorker {
         self.player_mut(uid).map_err(anyhow_to_shard)?;
         self.refresh_retro(uid, ts)?;
         self.refresh_act29side(uid, ts)?;
+        self.refresh_act3d0(uid, ts)?;
         self.refresh_act35side(uid, ts)?;
         self.refresh_act38side(uid, ts, None)?;
         self.refresh_act44side(uid, ts)?;
@@ -575,6 +578,7 @@ impl ShardWorker {
 
     fn sync_status(&mut self, uid: &str, ts: i64) -> ShardResult {
         self.refresh_act29side(uid, ts)?;
+        self.refresh_act3d0(uid, ts)?;
         self.refresh_act35side(uid, ts)?;
         self.refresh_act38side(uid, ts, None)?;
         self.refresh_act44side(uid, ts)?;
@@ -4799,6 +4803,7 @@ impl ShardWorker {
                 "providerIsFriend": provider_is_friend,
                 "isReplay": is_replay,
                 "sixStarTags": six_star_tags,
+                "obsidian": outcome.obsidian_entry,
             }))
             .map_err(|err| ShardError::internal(err.to_string()))?;
             self.store
@@ -4971,6 +4976,8 @@ impl ShardWorker {
                 "autoReplayCancelled": outcome.auto_replay_cancelled,
                 "socialPatch": social_patch,
                 "act54side": outcome.tarot.saved,
+                "obsidianTicketRefund": outcome.item_return.as_ref().map(|item| item.count),
+                "obsidianFavorBonus": &outcome.obsidian_favor_bonus,
             }))
             .map_err(|err| ShardError::internal(err.to_string()))?;
             self.store
@@ -5050,9 +5057,16 @@ impl ShardWorker {
         let push_message = act54side::with_push(push_message, outcome.tarot.push)?;
         let push_message =
             act29side::with_unlock_push(push_message, outcome.tuning_unlock.as_deref())?;
+        let ticket_refund = outcome
+            .item_return
+            .as_ref()
+            .map(|item| serde_json::to_vec(&[item.to_json()]))
+            .transpose()
+            .map_err(|err| ShardError::internal(err.to_string()))?;
         Self::tower_bytes(response::quest_battle_finish_body(
             outcome.result,
             outcome.ap_fail_return,
+            ticket_refund.as_deref(),
             &exp_scale,
             &gold_scale,
             &rewards,
@@ -5075,6 +5089,7 @@ impl ShardWorker {
         Self::tower_bytes(response::quest_battle_finish_body(
             result,
             0,
+            None,
             b"0",
             b"0",
             b"[]",

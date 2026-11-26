@@ -42,6 +42,7 @@ use crate::{GrantedItem, RuleError};
 
 #[path = "mission_rewards_v2.rs"]
 mod mission_rewards_v2;
+mod act3d0_daily;
 mod guide_v3;
 
 const MISSION_TABLE: &str = "mission_table";
@@ -209,8 +210,10 @@ fn rewards_of(pkg: &Package, rec: &Record<'_>) -> Vec<RewardBundle> {
 
 /// 只读任务定义（不含 Rewards，用于批量扫描）。
 fn meta_of(pkg: &Package, mission_id: &str) -> Option<MissionDef> {
-    let rec = pkg.record(MISSION_TABLE, "Missions", mission_id)?;
-    Some(meta_from_record(pkg, mission_id, &rec, None))
+    match pkg.record(MISSION_TABLE, "Missions", mission_id) {
+        Some(rec) => Some(meta_from_record(pkg, mission_id, &rec, None)),
+        None => act3d0_daily::mission(mission_id),
+    }
 }
 
 fn meta_from_record(
@@ -240,15 +243,19 @@ fn meta_from_record(
 
 /// 读任务定义（含奖励）。
 pub fn load_mission(pkg: &Package, mission_id: &str) -> Option<MissionDef> {
-    let mut meta = meta_of(pkg, mission_id)?;
-    let rec = pkg.record(MISSION_TABLE, "Missions", mission_id)?;
+    let Some(rec) = pkg.record(MISSION_TABLE, "Missions", mission_id) else {
+        return act3d0_daily::mission(mission_id);
+    };
+    let mut meta = meta_from_record(pkg, mission_id, &rec, None);
     meta.rewards = rewards_of(pkg, &rec);
     Some(meta)
 }
 
 /// 读任务组定义。
 pub fn load_group(pkg: &Package, group_id: &str) -> Option<GroupDef> {
-    let rec = pkg.record(MISSION_TABLE, "MissionGroups", group_id)?;
+    let Some(rec) = pkg.record(MISSION_TABLE, "MissionGroups", group_id) else {
+        return act3d0_daily::group(group_id);
+    };
     Some(GroupDef {
         ty: enum_name(pkg, MISSION_TYPE_ENUM, rec.i64("Type").unwrap_or(0)),
         pre_mission_group: rec.str("PreMissionGroup").unwrap_or("").to_string(),
@@ -272,6 +279,9 @@ pub fn load_period_reward(pkg: &Package, reward_id: &str) -> Option<PeriodReward
             rewards: rewards_of(pkg, &rec),
         });
     }
+    if let Some((_, def)) = act3d0_daily::rewards().find(|(_, def)| def.id == reward_id) {
+        return Some(def);
+    }
     let rec = pkg.record(MISSION_TABLE, "WeeklyRewards", reward_id)?;
     Some(PeriodRewardDef {
         is_weekly: true,
@@ -289,6 +299,9 @@ pub fn load_period_reward(pkg: &Package, reward_id: &str) -> Option<PeriodReward
 /// 数据：`DailyMissionPeriodInfo[]`，每项 `{StartTime, EndTime, PeriodList[{Period[], MissionGroupId, RewardGroupId}]}`；
 /// `Period` 是星期列表（1=周一 .. 7=周日）。同一天既有任务组也有奖励组（两者 id 不同）。
 fn daily_period_groups(pkg: &Package, now: i64) -> (String, String) {
+    if act3d0_daily::in_period(now) {
+        return (act3d0_daily::GROUP.to_owned(), act3d0_daily::REWARD_GROUP.to_owned());
+    }
     let Some(root) = pkg.root_record(MISSION_TABLE, "clz_Torappu_MissionTable") else {
         return (String::new(), String::new());
     };
@@ -376,11 +389,8 @@ fn period_rewards_for_group(
     } else {
         "PeriodicalRewards"
     };
-    let Some(keys) = pkg.keys(MISSION_TABLE, container) else {
-        return Vec::new();
-    };
     let mut out = Vec::new();
-    for key in keys {
+    for key in pkg.keys(MISSION_TABLE, container).unwrap_or_default() {
         let Some(rec) = pkg.record(MISSION_TABLE, container, &key) else {
             continue;
         };
@@ -401,6 +411,11 @@ fn period_rewards_for_group(
         }
         let sort = rec.i64("SortIndex").unwrap_or(0);
         out.push((sort, def));
+    }
+    if !is_weekly && group == act3d0_daily::REWARD_GROUP {
+        out.extend(act3d0_daily::rewards().filter(|(_, def)| {
+            pkg.record(MISSION_TABLE, container, &def.id).is_none()
+        }));
     }
     out.sort_by_key(|(sort, _)| *sort);
     out
@@ -838,6 +853,9 @@ fn diy_comfort_value(state: &mut PlayerState, meta: &MissionDef) -> i64 {
 
 /// 从存档回算模板进度；返回 -1 表示该模板无法状态回算（保持原值）。
 fn evaluate_value(state: &mut PlayerState, pkg: &Package, meta: &MissionDef) -> i64 {
+    if let Some(value) = act3d0_daily::cumulative(state, meta) {
+        return value;
+    }
     match meta.template.as_str() {
         "CompleteMainStage" if meta.param.len() >= 3 => {
             let stage_id = &meta.param[1];
@@ -1048,15 +1066,16 @@ fn add_progress_where(
     if delta <= 0 {
         return Ok(0);
     }
-    let Some(keys) = pkg.keys(MISSION_TABLE, "Missions") else {
-        return Ok(0);
-    };
     let mut touched = 0;
-    for mission_id in keys {
+    if template != "NormalGacha" {
+        let now = last_refresh_ts(state);
+        touched += act3d0_daily::advance(state, pkg, now, template, delta, accept)?;
+    }
+    for mission_id in pkg.keys(MISSION_TABLE, "Missions").unwrap_or_default() {
         let Some(meta) = meta_of(pkg, &mission_id) else {
             continue;
         };
-        if meta.template != template {
+        if meta.template != template || meta.mission_group == act3d0_daily::GROUP {
             continue;
         }
         if !accept(&meta) {
@@ -1899,7 +1918,8 @@ fn target_of(meta: &MissionDef) -> i64 {
             }
         }
         "BattleWithEnemyKill" => param(2),
-        "StageWithAssistChar" | "NormalGacha" | "SquadFormation" => param(2),
+        "StageWithAssistChar" | "NormalGacha" | "SquadFormation"
+        | "CompleteStageAct" | "CostETStageItem" => param(2),
         "HasEquipment" => param(3),
         // 专精分支 1 是「等级达到即完成 1 次」，target 恒 1。
         "UpgradeSpecialization" if branch == "1" => 1,
@@ -1914,7 +1934,9 @@ fn target_of(meta: &MissionDef) -> i64 {
         // GainTeamChar：官方存档 target 恒 1，真实门槛在 Param[1]（见 set_team_char_node）。
         "GainTeamChar" | "Rlv2SettleGameTimes" => 1,
         // 其余「Param[1] = 目标值」的模板族（日常/周常/特勤与养成/基建单目标）。
-        "BuyShopItem"
+        "Act3d0GainPoint"
+        | "Act3d0Gacha"
+        | "BuyShopItem"
         | "DeliveryOrder"
         | "ManufactureItem"
         | "WorkshopSynthesis"
@@ -2307,6 +2329,7 @@ pub fn refresh_mission_period(
     }
     let mut touched = 0;
     if day_due {
+        touched += act3d0_daily::reset(state, last, now)?;
         if crate::user_profile::reset_buy_ap_daily_limit(pkg, state)? {
             touched += 1;
         }
@@ -2648,6 +2671,9 @@ pub fn on_battle_finish(
         let Some(meta) = meta_of(pkg, &mission_id) else {
             continue;
         };
+        if meta.mission_group == act3d0_daily::GROUP {
+            continue;
+        }
         if state_of(state, &meta.ty, &mission_id) != MISSION_STATE_ACTIVE {
             continue;
         }
@@ -2817,6 +2843,66 @@ pub fn on_battle_finish(
         touched += sync_sub_missions(state, pkg)?;
     }
     Ok(touched)
+}
+
+pub(crate) fn on_act3d0_battle(
+    state: &mut PlayerState,
+    pkg: &Package,
+    now: i64,
+    stage_id: &str,
+    clears: i64,
+    net_tickets_spent: i64,
+) -> Result<(), RuleError> {
+    act3d0_daily::advance(state, pkg, now, "CompleteStageAct", clears, &|meta| {
+        act3d0_daily::stage_matches(meta, stage_id, now)
+    })?;
+    act3d0_daily::advance(state, pkg, now, "CostETStageItem", net_tickets_spent, &|meta| {
+        param_at(meta, 1) == "et_ObsidianPass"
+    })?;
+    Ok(())
+}
+
+pub(crate) fn on_act3d0_enemy_kills(
+    state: &mut PlayerState,
+    pkg: &Package,
+    now: i64,
+    kills: i64,
+) -> Result<(), RuleError> {
+    act3d0_daily::advance(state, pkg, now, "StageWithEnemyKill", kills, &|meta| {
+        param_at(meta, 0) == "1"
+    })?;
+    Ok(())
+}
+
+pub(crate) fn on_act3d0_draw(
+    state: &mut PlayerState,
+    pkg: &Package,
+    now: i64,
+    count: i64,
+) -> Result<(), RuleError> {
+    act3d0_daily::advance(state, pkg, now, "Act3d0Gacha", count, &|_| true)?;
+    Ok(())
+}
+
+pub(crate) fn on_act3d0_recruit_finished(
+    state: &mut PlayerState,
+    pkg: &Package,
+    now: i64,
+) -> Result<(), RuleError> {
+    act3d0_daily::advance(state, pkg, now, "NormalGacha", 1, &|meta| {
+        param_at(meta, 0) == "0" && param_at(meta, 1) == "-1"
+    })?;
+    Ok(())
+}
+
+pub(crate) fn on_act3d0_obsidian_gain(
+    state: &mut PlayerState,
+    pkg: &Package,
+    now: i64,
+    count: i64,
+) -> Result<(), RuleError> {
+    act3d0_daily::advance(state, pkg, now, "Act3d0GainPoint", count, &|_| true)?;
+    Ok(())
 }
 
 /// 按显式任务图与关卡门槛解锁所有已播种的后继（支持分叉和多个前置）。

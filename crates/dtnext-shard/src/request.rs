@@ -100,6 +100,12 @@ pub enum Act29SideCommand {
     },
 }
 
+pub enum Act3D0Command {
+    SelectFaction { faction: String },
+    ClaimMilestone { reward_id: String },
+    Draw { pool_id: String, count: i64 },
+}
+
 pub enum ArcadeCommand {
     Start {
         activity_id: String,
@@ -1408,6 +1414,19 @@ pub enum ShardRequest {
         command: Act29SideCommand,
         reply: oneshot::Sender<ShardResult>,
     },
+    Act3D0 {
+        uid: String,
+        now: i64,
+        activity_id: String,
+        command: Act3D0Command,
+        reply: oneshot::Sender<ShardResult>,
+    },
+    Act3D0GachaInfo {
+        uid: String,
+        now: i64,
+        activity_id: String,
+        reply: oneshot::Sender<ShardResult>,
+    },
     Act35Side {
         uid: String,
         now: i64,
@@ -2280,6 +2299,7 @@ impl ShardRequest {
             | Self::Arcade { uid, now, .. }
             | Self::FootballBattleStart { uid, now, .. }
             | Self::Act29Side { uid, now, .. }
+            | Self::Act3D0 { uid, now, .. }
             | Self::Act35Side { uid, now, .. }
             | Self::Act38Side { uid, now, .. }
             | Self::Act44Side { uid, now, .. }
@@ -2371,6 +2391,7 @@ impl ShardRequest {
             | Self::MedalSetCustomData { .. }
             | Self::QuestGetBattleReplay { .. }
             | Self::FootballBattleFinish { .. }
+            | Self::Act3D0GachaInfo { .. }
             | Self::MailCollectionSnapshot { .. }
             | Self::DepotVoucherDetail { .. }
             | Self::DepotCharGachaInfo { .. }

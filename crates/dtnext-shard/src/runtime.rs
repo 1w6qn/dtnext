@@ -1740,6 +1740,25 @@ pub(super) fn run_shard(
                 let out = worker.act29side_command(&uid, now, &act_id, command);
                 let _ = reply.send(out);
             }
+            ShardRequest::Act3D0 {
+                uid,
+                now,
+                activity_id,
+                command,
+                reply,
+            } => {
+                let out = worker.act3d0_command(&uid, now, &activity_id, command);
+                let _ = reply.send(out);
+            }
+            ShardRequest::Act3D0GachaInfo {
+                uid,
+                now,
+                activity_id,
+                reply,
+            } => {
+                let out = worker.act3d0_gacha_info(&uid, now, &activity_id);
+                let _ = reply.send(out);
+            }
             ShardRequest::Act35Side {
                 uid,
                 now,
