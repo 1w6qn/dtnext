@@ -70,6 +70,26 @@ pub enum ActivityMissionClaim {
     Group(String),
 }
 
+pub enum Act5D1Action {
+    GetInfo {
+        activity_id: String,
+        keys: Vec<String>,
+    },
+    GetGoodsList {
+        activity_id: String,
+    },
+    BuyRune {
+        activity_id: String,
+        stage_id: String,
+        rune_id: String,
+    },
+    BuyGoods {
+        activity_id: String,
+        good_id: String,
+        count: i64,
+    },
+}
+
 pub enum MainlineBpClaim {
     Milestone(String),
     All(i64),
@@ -1526,7 +1546,13 @@ pub enum ShardRequest {
         battle_replay: String,
         reply: oneshot::Sender<ShardResult>,
     },
-    /// PRTS 重建的初代危机合约归档；独立凭证和 op270 分区收据。
+    Act5D1 {
+        uid: String,
+        now: i64,
+        action: Act5D1Action,
+        reply: oneshot::Sender<ShardResult>,
+    },
+    /// 初代危机合约使用独立开战凭证。
     RuneArchiveBattleStart {
         uid: String,
         now: i64,
@@ -2721,6 +2747,7 @@ impl ShardRequest {
             | Self::CrisisV2GetGoodList { .. }
             | Self::GachaPoolDetail { .. }
             // 历史归档独立于普通任务、社交和跨日刷新；拒绝请求也不能推进这些状态。
+            | Self::Act5D1 { .. }
             | Self::RuneArchiveBattleStart { .. }
             | Self::RuneArchiveBattleFinish { .. }
             | Self::CgGetCollection { .. }

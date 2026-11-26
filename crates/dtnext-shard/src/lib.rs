@@ -71,7 +71,7 @@ pub use dtnext_rules::act27side::Action as Act27SideCommand;
 pub use dtnext_rules::act38side::PlateSlot as FireworkPlateSlot;
 pub use dtnext_rules::act17side::{Action as Act17SideCommand, TechBranch as Act17SideTechBranch};
 pub use dtnext_rules::social_profile::SocialProfileContext;
-pub use request::TeamQuestCommand;
+pub use request::{Act5D1Action, TeamQuestCommand};
 pub use request::parse_recycle_cost_items;
 pub use resources::import_switch_releases;
 pub use request::{
@@ -565,6 +565,7 @@ impl ShardWorker {
         self.refresh_retro(uid, ts)?;
         self.refresh_wolumonde(uid, ts)?;
         self.refresh_act5d0(uid, ts)?;
+        self.refresh_act5d1(uid, ts)?;
         self.refresh_act12side(uid, ts)?;
         self.refresh_act24side(uid, ts)?;
         self.refresh_act25side(uid, ts)?;
@@ -663,6 +664,7 @@ impl ShardWorker {
     fn sync_status(&mut self, uid: &str, ts: i64) -> ShardResult {
         self.refresh_wolumonde(uid, ts)?;
         self.refresh_act5d0(uid, ts)?;
+        self.refresh_act5d1(uid, ts)?;
         self.refresh_act12side(uid, ts)?;
         self.refresh_act24side(uid, ts)?;
         self.refresh_act25side(uid, ts)?;

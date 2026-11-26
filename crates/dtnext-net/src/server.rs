@@ -11,7 +11,7 @@ use tokio::net::TcpListener;
 
 use dtnext_contract::Handler;
 use dtnext_core::{respond, Clock};
-use dtnext_shard::{ClueOp, ShardRequest, ShardResult, TeamQuestCommand};
+use dtnext_shard::{Act5D1Action, ClueOp, ShardRequest, ShardResult, TeamQuestCommand};
 
 use crate::state::ServerState;
 
@@ -369,6 +369,64 @@ async fn handle_inner(
                 now: clock.server_time_seconds(),
                 activity_id: req.activity_id,
                 reward_id: req.reward_id,
+                reply,
+            })
+            .await;
+            Ok(shard_reply(out, endpoint.status))
+        }
+        Handler::Act5d1GetInfo
+        | Handler::Act5d1GetGoodsList
+        | Handler::Act5d1BuyRune
+        | Handler::Act5d1BuyGoods => {
+            use dtnext_contract::request::{
+                Act5D1BuyGoodsRequest, Act5D1BuyRuneRequest, Act5D1GetDetailRequest,
+                Act5D1GetGoodsListRequest,
+            };
+
+            let action = match handler {
+                Handler::Act5d1GetInfo => {
+                    let Ok(req) = Act5D1GetDetailRequest::parse(&body) else {
+                        return Ok(bad_request());
+                    };
+                    Act5D1Action::GetInfo {
+                        activity_id: req.activity_id,
+                        keys: req.keys.unwrap_or_default(),
+                    }
+                }
+                Handler::Act5d1GetGoodsList => {
+                    let Ok(req) = Act5D1GetGoodsListRequest::parse(&body) else {
+                        return Ok(bad_request());
+                    };
+                    Act5D1Action::GetGoodsList {
+                        activity_id: req.activity_id,
+                    }
+                }
+                Handler::Act5d1BuyRune => {
+                    let Ok(req) = Act5D1BuyRuneRequest::parse(&body) else {
+                        return Ok(bad_request());
+                    };
+                    Act5D1Action::BuyRune {
+                        activity_id: req.activity_id,
+                        stage_id: req.stage_id,
+                        rune_id: req.rune_id,
+                    }
+                }
+                Handler::Act5d1BuyGoods => {
+                    let Ok(req) = Act5D1BuyGoodsRequest::parse(&body) else {
+                        return Ok(bad_request());
+                    };
+                    Act5D1Action::BuyGoods {
+                        activity_id: req.activity_id,
+                        good_id: req.good_id,
+                        count: req.count,
+                    }
+                }
+                _ => unreachable!("non-act5d1 handler {handler:?}"),
+            };
+            let out = send_to_shard(&state, &uid, |reply| ShardRequest::Act5D1 {
+                uid: uid.clone(),
+                now: clock.server_time_seconds(),
+                action,
                 reply,
             })
             .await;
