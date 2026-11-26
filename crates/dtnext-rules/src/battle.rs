@@ -209,6 +209,7 @@ pub struct StandardBattleStartOutcome {
 #[derive(Debug, Clone, Default)]
 pub struct StandardBattleFinishOutcome {
     pub act24side: crate::act24side::BattleRewards,
+    pub interlock: crate::interlock::TrialDrops,
     pub act36side_entered: bool,
     pub act36side_unlock: crate::act36side::HandbookUnlock,
     pub trap_unlocks: Vec<act32side::TrapUnlock>,
@@ -560,6 +561,7 @@ fn apply_battle_favor(
         || crate::act19side::stage_belongs(stage)
         || act20side::stage_belongs(stage)
         || crate::act21side::stage_belongs(stage)
+        || crate::interlock::stage_belongs(stage)
         || crate::act25side::content::stage_belongs(stage)
         || crate::act29side::stage_belongs(stage)
         || act32side::stage_belongs(stage)
@@ -602,6 +604,7 @@ fn apply_battle_favor(
                 } else if cart::favor_bonus(package, stage, started_at, &char_id)
                     || crate::act29side::favor_bonus(package, stage, started_at, &char_id)
                     || crate::act19side::favor_bonus(package, stage, started_at, &char_id)
+                    || crate::interlock::favor_bonus(package, stage, started_at, &char_id)
                     || crystal_arrow::favor_bonus(package, stage, started_at, &char_id)
                     || crate::act36side::favor_bonus(package, stage, started_at, &char_id)
                     || crate::act38side::favor_bonus(package, stage, started_at, &char_id)
@@ -915,6 +918,8 @@ pub(crate) fn resolve_player_stage_at(
         || crate::football::stage_belongs(package, stage_id)
         || crate::halfidle::stage_belongs(stage_id)
         || crate::act42d0::stage_belongs(package, stage_id)
+        || (crate::interlock::stage_belongs(stage_id)
+            && !crate::interlock::training_open(state, package, stage_id, now))
     {
         return None;
     }
@@ -1430,6 +1435,9 @@ pub(crate) fn scan_unlock_chain(
         }) {
             continue;
         }
+        if crate::interlock::stage_belongs(stage_id) && stage_not_open_yet(package, stage_id, now) {
+            continue;
+        }
         if let Some(open) = crate::story_collection::stage_gate(package, stage_id, now) {
             if !open || !crate::story_collection::entered(state) {
                 continue;
@@ -1892,6 +1900,7 @@ pub fn paradox_battle_start(
         &BattleStartOptions::default(),
         squad,
         battle_id,
+        None,
     )?;
     Ok(MiniBattleStart {
         wrote: outcome.result == 0,
@@ -1963,7 +1972,28 @@ pub fn battle_start(
         }
     }
     battle_start_checked(
-        state, package, now, stage_id, false, options, squad, battle_id,
+        state, package, now, stage_id, false, options, squad, battle_id, None,
+    )
+}
+
+pub(crate) fn start_interlock(
+    state: &mut PlayerState,
+    package: &Package,
+    now: i64,
+    stage: StandardBattleStage,
+    options: &BattleStartOptions<'_>,
+    squad: &Value,
+    battle_id: &str,
+) -> Result<StandardBattleStartOutcome, RuleError> {
+    let stage_id = stage.stage_id.clone();
+    let record = stage_record_at(package, &stage_id, now);
+    if (options.use_practice_ticket && record.and_then(|row| row.bool("CanPractice")) != Some(true))
+        || (options.is_replay && record.and_then(|row| row.bool("CanBattleReplay")) != Some(true))
+    {
+        return Ok(StandardBattleStartOutcome { result: 1, ..Default::default() });
+    }
+    battle_start_checked(
+        state, Some(package), now, &stage_id, false, options, squad, battle_id, Some(stage),
     )
 }
 
@@ -1987,7 +2017,7 @@ pub fn campaign_battle_start(
         Err(_) => return Ok(rejected()),
     };
     let outcome = battle_start_checked(
-        &mut draft, Some(package), now, stage_id, false, options, squad, battle_id,
+        &mut draft, Some(package), now, stage_id, false, options, squad, battle_id, None,
     )?;
     if outcome.result == 0 {
         ext_set(&mut draft, &["battle", PENDING_BATTLE, "campaignKind"], json!(kind.as_i64()))?;
@@ -2007,6 +2037,7 @@ fn battle_start_checked(
     options: &BattleStartOptions<'_>,
     squad: &Value,
     battle_id: &str,
+    interlock_stage: Option<StandardBattleStage>,
 ) -> Result<StandardBattleStartOutcome, RuleError> {
     let use_practice_ticket = options.use_practice_ticket;
     let requested = stage_id.trim();
@@ -2033,7 +2064,9 @@ fn battle_start_checked(
     }
     let act9d0_retro = crate::act9d0::uses_shared_stages(package, requested)
         && (options.is_retro || crate::act9d0::retro_stage(package, requested, now));
-    let resolved = if act9d0_retro {
+    let resolved = if let Some(stage) = interlock_stage {
+        Some((stage, None))
+    } else if act9d0_retro {
         crate::act9d0::retro_stage(package, requested, now)
             .then(|| crate::act9d0::retro_id(package, requested, now))
             .flatten()
@@ -2500,6 +2533,16 @@ fn battle_finish_checked(
         .then(|| crate::act9d0::edition_for_stage(package, &stage_id, started_at))
         .flatten()
         .filter(|id| !crate::act9d0::custom_edition(id));
+    let mut interlock = if crate::interlock::stage_belongs(&stage_id) {
+        let Some(settlement) = crate::interlock::Settlement::read(
+            package, &pending, &stage_id, started_at, now,
+        ) else {
+            return Ok(empty);
+        };
+        Some(settlement)
+    } else {
+        None
+    };
     if crystal_arrow_battle && !crystal_arrow::stage_open(package, &stage_id, started_at) {
         return Ok(empty);
     }
@@ -2527,6 +2570,7 @@ fn battle_finish_checked(
         || crate::act42side::stage_belongs(&stage_id)
         || snow_mountain::stage_belongs(&stage_id)
         || crate::act55side::stage_belongs(&stage_id)
+        || interlock.is_some()
     {
         merge_activity_battle_stats(&mut report, battle_data);
     }
@@ -2593,6 +2637,11 @@ fn battle_finish_checked(
         .get("isPractice")
         .map(|value| value.as_bool() == Some(true) || value.as_i64() == Some(1))
         .unwrap_or(false);
+    if let Some(settlement) = &mut interlock {
+        if !is_practice {
+            settlement.configure_trial(&mut stage, complete_state, &report)?;
+        }
+    }
     let ap_charged = pending
         .get("apCharged")
         .and_then(Value::as_i64)
@@ -2730,7 +2779,7 @@ fn battle_finish_checked(
     });
     // —— 失败：state 0 → 1、记录遭遇敌人、按 noCostCnt/ApFailReturn 返还理智 ——
     if complete_state == FAIL_STATE && !campaign_entry {
-        let mut refund = if stage.zone_id == year5::ZONE_ID || outcome.mainss {
+        let mut refund = if stage.zone_id == year5::ZONE_ID || outcome.mainss || interlock.is_some() {
             pending.get("apFailReturn").and_then(Value::as_i64).unwrap_or(stage.ap_fail_return)
         } else {
             stage.ap_fail_return
@@ -2834,6 +2883,22 @@ fn battle_finish_checked(
         outcome.gold_gain = gain.gold_gain;
         outcome.ap_fail_return = gain.ap_return.max(0).min(ap_charged);
         if outcome.ap_fail_return > 0 { grant_ap(state, now, outcome.ap_fail_return)?; }
+    }
+    if let Some(settlement) = &interlock {
+        outcome.ap_fail_return = settlement.refund.min(ap_charged);
+        outcome.interlock = settlement.drops.clone();
+        if outcome.ap_fail_return > 0 {
+            grant_ap(state, now, outcome.ap_fail_return)?;
+        }
+        let points = settlement.trial_points();
+        if points > 0 {
+            crate::interlock::grant_points(
+                state,
+                Some(package),
+                now,
+                &RewardBundle::new(crate::interlock::POINT, points, "ACTIVITY_ITEM"),
+            )?;
+        }
     }
     let main_buff = if campaign_entry {
         None
@@ -3206,6 +3271,9 @@ fn battle_finish_checked(
     if outcome.first_clear && act9d0_retro {
         crate::retro_pass::record_clear(state, package, &stage.stage_id, started_at)?;
     }
+    if let Some(settlement) = &interlock {
+        settlement.rewards(victory_state, &mut first_reward_bundles, &mut unusual_bundles);
+    }
     if outcome.first_clear && !first_reward_bundles.is_empty() {
         outcome.first_rewards = grant_rewards(state, Some(package), now, &first_reward_bundles)?;
     }
@@ -3525,6 +3593,9 @@ fn battle_finish_checked(
             outcome.equip_missions = advances;
         }
     }
+    if let Some(settlement) = &interlock {
+        settlement.on_clear(state, package, now, &pending, &stage_id, &outcome)?;
+    }
     Ok(outcome)
 }
 
@@ -3823,6 +3894,11 @@ pub fn save_battle_replay(
     let Some(stage_id) = replay_stage_for_battle(state, battle_id) else {
         return Ok(None);
     };
+    if crate::interlock::stage_belongs(&stage_id)
+        && !crate::interlock::save_replay_setup(state, &stage_id, battle_id)?
+    {
+        return Ok(None);
+    }
     if act20side::stage_belongs(&stage_id) {
         let parts = ext_get(state, &["battle", PENDING_BATTLE]).and_then(|pending| {
             (pending["battleId"].as_str() == Some(battle_id)).then(|| pending["cartParts"].clone())

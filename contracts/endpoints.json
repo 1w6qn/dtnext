@@ -18090,6 +18090,316 @@
       }
     },
     {
+      "service": "activity/interlock/milestone",
+      "path": "/activity/interlock/milestone",
+      "method": "POST",
+      "request": "Act1LockGetMilestoneRequest",
+      "response": "Act1LockGetMilestoneRespone",
+      "envelope": "delta",
+      "priority": 1,
+      "status": 200,
+      "state": "implemented",
+      "source": "client-decompiled",
+      "type_source": "client",
+      "body": {
+        "mode": "strict-object",
+        "fields": [
+          { "name": "activity_id", "wire": ["activityId"], "ty": "string", "required": true },
+          { "name": "mid", "wire": ["mid"], "ty": "string", "required": true }
+        ]
+      },
+      "handler": "interlock-milestone",
+      "auth": true,
+      "response_layout": {
+        "fields": [
+          { "name": "items", "kind": "json" },
+          { "name": "push_message", "wire": "pushMessage", "kind": "optional-json" },
+          { "name": "playerDataDelta", "kind": "delta" }
+        ]
+      }
+    },
+    {
+      "service": "activity/interlock/milestoneBatch",
+      "path": "/activity/interlock/milestoneBatch",
+      "method": "POST",
+      "request": "Act1LockGetMilestoneBatchRequest",
+      "response": "Act1LockGetMilestoneBatchRespone",
+      "envelope": "delta",
+      "priority": 1,
+      "status": 200,
+      "state": "implemented",
+      "source": "client-decompiled",
+      "type_source": "client",
+      "body": {
+        "mode": "strict-object",
+        "fields": [
+          { "name": "activity_id", "wire": ["activityId"], "ty": "string", "required": true }
+        ]
+      },
+      "handler": "interlock-milestone-batch",
+      "auth": true,
+      "response_layout": {
+        "fields": [
+          { "name": "items", "kind": "json" },
+          { "name": "push_message", "wire": "pushMessage", "kind": "optional-json" },
+          { "name": "playerDataDelta", "kind": "delta" }
+        ]
+      }
+    },
+    {
+      "service": "activity/interlock/refreshSquad",
+      "path": "/activity/interlock/refreshSquad",
+      "method": "POST",
+      "request": "Act1LockRefreshSquadRequest",
+      "response": "Act1LockRefreshSquadResponse",
+      "envelope": "delta",
+      "priority": 1,
+      "status": 200,
+      "state": "implemented",
+      "source": "client-decompiled",
+      "type_source": "client",
+      "body": {
+        "mode": "strict-object",
+        "fields": [
+          { "name": "activity_id", "wire": ["activityId"], "ty": "string", "required": true },
+          { "name": "stage_id", "wire": ["stageId"], "ty": "string", "required": true }
+        ]
+      },
+      "handler": "interlock-refresh-squad",
+      "auth": true,
+      "response_layout": {
+        "fields": [
+          { "name": "trim_defend", "wire": "trimDefend", "kind": "bool" },
+          { "name": "push_message", "wire": "pushMessage", "kind": "optional-json" },
+          { "name": "playerDataDelta", "kind": "delta" }
+        ]
+      }
+    },
+    {
+      "service": "activity/interlock/setSquad",
+      "path": "/activity/interlock/setSquad",
+      "method": "POST",
+      "request": "Act1LockSetSquadRequest",
+      "response": "Act1LockSetSquadResponse",
+      "envelope": "delta",
+      "priority": 1,
+      "status": 200,
+      "state": "implemented",
+      "source": "client-decompiled",
+      "type_source": "client",
+      "body": {
+        "mode": "strict-object",
+        "fields": [
+          { "name": "activity_id", "wire": ["activityId"], "ty": "string", "required": true },
+          { "name": "stage_id", "wire": ["stageId"], "ty": "string", "required": true },
+          { "name": "squad", "wire": ["squad"], "ty": "json", "required": true }
+        ]
+      },
+      "handler": "interlock-set-squad",
+      "auth": true,
+      "response_layout": {
+        "fields": [
+          { "name": "push_message", "wire": "pushMessage", "kind": "optional-json" },
+          { "name": "playerDataDelta", "kind": "delta" }
+        ]
+      }
+    },
+    {
+      "service": "activity/interlock/setDefend",
+      "path": "/activity/interlock/setDefend",
+      "method": "POST",
+      "request": "Act1LockSetDefendRequest",
+      "response": "Act1LockSetDefendResponse",
+      "envelope": "delta",
+      "priority": 1,
+      "status": 200,
+      "state": "implemented",
+      "source": "client-decompiled",
+      "type_source": "client",
+      "body": {
+        "mode": "strict-object",
+        "fields": [
+          { "name": "activity_id", "wire": ["activityId"], "ty": "string", "required": true },
+          { "name": "stage_id", "wire": ["stageId"], "ty": "string", "required": true },
+          { "name": "is_defend", "wire": ["isDefend"], "ty": "bool", "required": true }
+        ]
+      },
+      "handler": "interlock-set-defend",
+      "auth": true,
+      "response_layout": {
+        "fields": [
+          { "name": "push_message", "wire": "pushMessage", "kind": "optional-json" },
+          { "name": "playerDataDelta", "kind": "delta" }
+        ]
+      }
+    },
+    {
+      "service": "activity/interlock/battleStart",
+      "path": "/activity/interlock/battleStart",
+      "method": "POST",
+      "request": "Act1LockInterlockBattleStartRequest",
+      "response": "Act1LockInterlockBattleStartResponse",
+      "envelope": "delta",
+      "priority": 1,
+      "status": 200,
+      "state": "implemented",
+      "source": "client-decompiled",
+      "type_source": "client",
+      "body": {
+        "mode": "strict-object",
+        "fields": [
+          { "name": "activity_id", "wire": ["activityId"], "ty": "string", "required": true },
+          { "name": "stage_id", "wire": ["stageId"], "ty": "string", "required": true },
+          { "name": "use_special", "wire": ["useSpecial"], "ty": "bool", "required": false }
+        ]
+      },
+      "handler": "interlock-battle-start",
+      "auth": true,
+      "response_layout": {
+        "fields": [
+          { "name": "result", "kind": "i64" },
+          { "name": "battle_id", "wire": "battleId", "kind": "json" },
+          { "name": "is_ap_protect", "wire": "isApProtect", "kind": "bool" },
+          { "name": "ap_fail_return", "wire": "apFailReturn", "kind": "i64" },
+          { "name": "notify_power_score_not_enough_if_failed", "wire": "notifyPowerScoreNotEnoughIfFailed", "kind": "bool" },
+          { "name": "in_ap_protect_period", "wire": "inApProtectPeriod", "kind": "bool" },
+          { "name": "push_message", "wire": "pushMessage", "kind": "optional-json" },
+          { "name": "playerDataDelta", "kind": "delta" }
+        ]
+      }
+    },
+    {
+      "service": "activity/interlock/battleFinish",
+      "path": "/activity/interlock/battleFinish",
+      "method": "POST",
+      "request": "Act1LockInterlockBattleFinishRequest",
+      "response": "Act1LockInterlockBattleFinishResponse",
+      "envelope": "delta",
+      "priority": 1,
+      "status": 200,
+      "state": "implemented",
+      "source": "client-decompiled",
+      "type_source": "client",
+      "body": {
+        "mode": "strict-object",
+        "fields": [
+          { "name": "activity_id", "wire": ["activityId"], "ty": "string", "required": true },
+          { "name": "data", "wire": ["data"], "ty": "string", "required": false },
+          { "name": "battle_data", "wire": ["battleData"], "ty": "json", "required": false }
+        ]
+      },
+      "handler": "interlock-battle-finish",
+      "auth": true,
+      "response_layout": {
+        "fields": [
+          { "name": "result", "kind": "i64" },
+          { "name": "ap_fail_return", "wire": "apFailReturn", "kind": "i64" },
+          { "name": "item_return", "wire": "itemReturn", "kind": "optional-json" },
+          { "name": "rewards", "kind": "json" },
+          { "name": "unusual_rewards", "wire": "unusualRewards", "kind": "json" },
+          { "name": "override_rewards", "wire": "overrideRewards", "kind": "json" },
+          { "name": "additional_rewards", "wire": "additionalRewards", "kind": "json" },
+          { "name": "diamond_material_rewards", "wire": "diamondMaterialRewards", "kind": "json" },
+          { "name": "furniture_rewards", "wire": "furnitureRewards", "kind": "json" },
+          { "name": "gold_scale", "wire": "goldScale", "kind": "json" },
+          { "name": "exp_scale", "wire": "expScale", "kind": "json" },
+          { "name": "first_rewards", "wire": "firstRewards", "kind": "json" },
+          { "name": "unlock_stages", "wire": "unlockStages", "kind": "json" },
+          { "name": "pry_result", "wire": "pryResult", "kind": "json" },
+          { "name": "alert", "kind": "json" },
+          { "name": "suggest_friend", "wire": "suggestFriend", "kind": "bool" },
+          { "name": "extra", "kind": "optional-json" },
+          { "name": "push_message", "wire": "pushMessage", "kind": "optional-json" },
+          { "name": "playerDataDelta", "kind": "delta" }
+        ]
+      }
+    },
+    {
+      "service": "activity/interlock/finalBattleStart",
+      "path": "/activity/interlock/finalBattleStart",
+      "method": "POST",
+      "request": "Act1LockFinalBattleStartRequest",
+      "response": "Act1LockFinalBattleStartResponse",
+      "envelope": "delta",
+      "priority": 1,
+      "status": 200,
+      "state": "implemented",
+      "source": "client-decompiled",
+      "type_source": "client",
+      "body": {
+        "mode": "strict-object",
+        "fields": [
+          { "name": "activity_id", "wire": ["activityId"], "ty": "string", "required": true },
+          { "name": "stage_id", "wire": ["stageId"], "ty": "string", "required": true },
+          { "name": "use_special", "wire": ["useSpecial"], "ty": "bool", "required": false },
+          { "name": "use_practice_ticket", "wire": ["usePracticeTicket"], "ty": "bool", "required": false },
+          { "name": "is_replay", "wire": ["isReplay"], "ty": "bool", "required": false }
+        ]
+      },
+      "handler": "interlock-final-battle-start",
+      "auth": true,
+      "response_layout": {
+        "fields": [
+          { "name": "result", "kind": "i64" },
+          { "name": "battle_id", "wire": "battleId", "kind": "json" },
+          { "name": "is_ap_protect", "wire": "isApProtect", "kind": "bool" },
+          { "name": "ap_fail_return", "wire": "apFailReturn", "kind": "i64" },
+          { "name": "notify_power_score_not_enough_if_failed", "wire": "notifyPowerScoreNotEnoughIfFailed", "kind": "bool" },
+          { "name": "in_ap_protect_period", "wire": "inApProtectPeriod", "kind": "bool" },
+          { "name": "push_message", "wire": "pushMessage", "kind": "optional-json" },
+          { "name": "playerDataDelta", "kind": "delta" }
+        ]
+      }
+    },
+    {
+      "service": "activity/interlock/finalBattleFinish",
+      "path": "/activity/interlock/finalBattleFinish",
+      "method": "POST",
+      "request": "Act1LockFinalBattleFinishRequest",
+      "response": "Act1LockFinalBattleFinishResponse",
+      "envelope": "delta",
+      "priority": 1,
+      "status": 200,
+      "state": "implemented",
+      "source": "client-decompiled",
+      "type_source": "client",
+      "body": {
+        "mode": "strict-object",
+        "fields": [
+          { "name": "activity_id", "wire": ["activityId"], "ty": "string", "required": true },
+          { "name": "data", "wire": ["data"], "ty": "string", "required": false },
+          { "name": "battle_data", "wire": ["battleData"], "ty": "json", "required": false }
+        ]
+      },
+      "handler": "interlock-final-battle-finish",
+      "auth": true,
+      "response_layout": {
+        "fields": [
+          { "name": "result", "kind": "i64" },
+          { "name": "ap_fail_return", "wire": "apFailReturn", "kind": "i64" },
+          { "name": "item_return", "wire": "itemReturn", "kind": "optional-json" },
+          { "name": "rewards", "kind": "json" },
+          { "name": "unusual_rewards", "wire": "unusualRewards", "kind": "json" },
+          { "name": "override_rewards", "wire": "overrideRewards", "kind": "json" },
+          { "name": "additional_rewards", "wire": "additionalRewards", "kind": "json" },
+          { "name": "diamond_material_rewards", "wire": "diamondMaterialRewards", "kind": "json" },
+          { "name": "furniture_rewards", "wire": "furnitureRewards", "kind": "json" },
+          { "name": "gold_scale", "wire": "goldScale", "kind": "json" },
+          { "name": "exp_scale", "wire": "expScale", "kind": "json" },
+          { "name": "first_rewards", "wire": "firstRewards", "kind": "json" },
+          { "name": "unlock_stages", "wire": "unlockStages", "kind": "json" },
+          { "name": "pry_result", "wire": "pryResult", "kind": "json" },
+          { "name": "alert", "kind": "json" },
+          { "name": "suggest_friend", "wire": "suggestFriend", "kind": "bool" },
+          { "name": "extra", "kind": "optional-json" },
+          { "name": "basic_drop", "wire": "basicDrop", "kind": "i64" },
+          { "name": "stage_key_drop_list", "wire": "stageKeyDropList", "kind": "json" },
+          { "name": "push_message", "wire": "pushMessage", "kind": "optional-json" },
+          { "name": "playerDataDelta", "kind": "delta" }
+        ]
+      }
+    },
+    {
       "service": "siracusaMap/avgItemCardGain",
       "path": "/siracusaMap/avgItemCardGain",
       "method": "POST",

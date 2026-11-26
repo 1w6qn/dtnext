@@ -1751,6 +1751,9 @@ pub(super) fn run_shard(
             } => {
                 let _ = reply.send(worker.act5d1(&uid, now, action));
             }
+            ShardRequest::Interlock { uid, now, activity_id, command, reply } => {
+                let _ = reply.send(worker.interlock_command(&uid, now, &activity_id, command));
+            }
             ShardRequest::RuneArchiveBattleStart {
                 uid,
                 now,
