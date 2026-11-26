@@ -62,8 +62,11 @@ use serde_json::{json, Value};
 use crate::RuleError;
 
 mod act38side;
+mod act42d0;
 mod act44side;
 mod act46side;
+
+pub(crate) use act42d0::{settle_act42d0_claim_medals, settle_act42d0_medals};
 
 const MEDAL_TABLE: &str = "medal_table";
 const MEDAL_CONTAINER: &str = "MedalList";
@@ -106,6 +109,8 @@ pub struct MedalRefresh {
     /// 这是本仓沿用的保守推送范围；客户端可消费任意勋章 id 的 medalFinish，
     /// 官服完整推送时机尚未抓包确认，见 docs/research/medal-finish-push-spec.md。
     pub finished_ids: Vec<String>,
+    /// 定向结算中首次点亮的所有勋章 id。
+    event_finished: Vec<String>,
 }
 
 fn str_list(rec: &dtnext_data::Record<'_>, name: &str) -> Vec<String> {
@@ -4096,6 +4101,7 @@ fn refresh_medals_inner(
         event_finished.sort();
         event_finished.dedup();
         mark_pending_finished(state, &event_finished);
+        out.event_finished = event_finished;
     }
     Ok(out)
 }

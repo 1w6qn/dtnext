@@ -121,8 +121,8 @@
 | `Act38SideCompletePuzzle` | 2/2 | act38side、act38sre（TYPE_ACT38SIDE） | 完成烟花筹委会委托 2 次，镀层 5 次 | 委托按期独立，首开与复刻各自完成数可满足共享勋章。两期集市门槛为 4000／2400，气球为 200／150。狂欢盛放要求三星通关 PV-SP-1 和战报 `SIMPLE,firework_animal_4,carnival`。依据为 [2024 首开内容表](https://github.com/Kengxxiao/ArknightsGameData/blob/1eeec77077b053b538407ed1aa16073c3458ca48/zh_CN/gamedata/excel/medal_table.json#L12086-L12369)、现行复刻内容表与 PC 客户端 `LOG_CARNIVAL`。 |
 | `Act35SideFinishCarving` | 2/2 | act35sre(TYPE_ACT35SIDE) | 达到 2 门课程结课，镀层要求 6 门 | 已接入课程结算，见[规则层设计](../design.md#9-规则层) |
 | `Act29SideSyncthesizeMelody` | 2/2 | act29sre(TYPE_ACT29SIDE) | 在[循心觅迹]中累计解锁10种不同的情绪映相 | 已接入[循心觅迹](../design.md#9-规则层) |
-| `Act42D0UnlockArea` | 2/2 | act42d0(TYPE_ACT42D0) | 纷争演绎活动期间，解锁拟构战场中的S区：战场核心 | 纷争演绎无路由；activity.TYPE_ACT42D0 真实档为空 |
-| `Act42D0FinishChallenge` | 2/0 | act42d0(TYPE_ACT42D0) | 纷争演绎活动期间，完成创伤干预内3个作战 | 纷争演绎无路由；activity.TYPE_ACT42D0 真实档为空 |
+| `Act42D0UnlockArea` | 2/2 | act42d0(TYPE_ACT42D0) | 纷争演绎活动期间，解锁拟构战场中的 A 区和 S 区 | 已接入[纷争演绎](../design.md#限时活动)的区域解锁结算 |
+| `Act42D0FinishChallenge` | 2/0 | act42d0(TYPE_ACT42D0) | 纷争演绎活动期间，完成创伤干预内 3 个作战，镀层要求 5 个 | 已接入[纷争演绎](../design.md#限时活动)的波次结算，按完成全部目标的不同关卡累计 |
 | `Act25SideFinInvestigation` | 2/2 | 首开与复刻分别结算 | 领取 2／4 个区域最后一份委托的奖励 | [孤星专项调查](../design.md#9-规则层)保存当前期次的委托领奖状态，领奖后立即结算 |
 | `ActivityReachPrestigeLevel` | 2/0 | act13sre(TYPE_ACT13SIDE) | 长夜临光活动期间，三大阵营中的任意阵营的声望到达[尊敬] | 已接入[长夜临光](../design.md#限时活动)的阵营声望，三个阵营均达标时结算镀层 |
 | `ActivitySandboxCreateItem` | 2/2 | act1sandbox(DEFAULT) | 生息演算：沙中之火活动期间，累计制作60个食品 | 生息演算数据在 sandboxPerm（仅空模板）；rlv2/sbv 路由未实现 |
@@ -138,7 +138,7 @@
 | `ActivityAutoChessCharChessUpgrade` | 1/0 | act1vautochess(AUTOCHESS_VERIFY1) | 卫戍协议活动期间，累计晋级50次干员 | 卫戍协议路由未实现 |
 | `ActMultiplayVerify2StageTotalScore` | 1/1 | act2vmulti(MULTIPLAY_VERIFY2) | 促融共竞活动期间，常规项目总嘉奖印章达到21枚 | 促融共竞杯（多人）路由未实现 |
 | `Act29SideInvestigateDailyNPC` | 1/0 | act29sre(TYPE_ACT29SIDE) | 崔林特尔梅之金活动期间，在[循心觅迹]中累计完成10个例行查访 | 已接入[循心觅迹](../design.md#9-规则层) |
-| `Act42D0UseAssistPassStage` | 1/0 | act42d0(TYPE_ACT42D0) | 纷争演绎活动期间，使用助战完成任意关卡不小于5次 | 纷争演绎无路由；activity.TYPE_ACT42D0 真实档为空 |
+| `Act42D0UseAssistPassStage` | 1/0 | act42d0(TYPE_ACT42D0) | 纷争演绎活动期间，使用助战完成任意关卡不小于5次 | 已接入[纷争演绎](../design.md#限时活动)的通关结算，助战取开战凭证 |
 | `ActivityAct38d1DimScoreTotal` | 1/0 | act38d1(DEFAULT) | 在尖灭测试作战中，圣所判定的最高评分总分达到600分 | 尖灭测试无路由；参考实现为日期占位 |
 | `ActivityAct38d1DimScoreSome` | 1/0 | act38d1(DEFAULT) | 在尖灭测试作战中，圣所判定的六项分数历史最高分均达到100分 | 尖灭测试无路由；参考实现为日期占位 |
 | `ActivityAct38d1UnlockNodeSome` | 1/0 | act38d1(DEFAULT) | 在尖灭测试作战中，激活全部三个测试地块 | 尖灭测试无路由；参考实现为日期占位 |

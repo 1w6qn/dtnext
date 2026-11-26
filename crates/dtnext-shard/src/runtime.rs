@@ -1702,6 +1702,9 @@ pub(super) fn run_shard(
             ShardRequest::BossRush { uid, now, activity_id, command, reply } => {
                 let _ = reply.send(worker.boss_rush_command(&uid, now, &activity_id, command));
             }
+            ShardRequest::Act42D0 { uid, now, activity_id, command, reply } => {
+                let _ = reply.send(worker.act42d0_command(&uid, now, &activity_id, command));
+            }
             ShardRequest::ActDp {
                 uid,
                 now,
