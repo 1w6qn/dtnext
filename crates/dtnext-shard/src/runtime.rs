@@ -1731,6 +1731,14 @@ pub(super) fn run_shard(
             } => {
                 let _ = reply.send(worker.football_command(&uid, now, &activity_id, command));
             }
+            ShardRequest::Act5D1 {
+                uid,
+                now,
+                action,
+                reply,
+            } => {
+                let _ = reply.send(worker.act5d1(&uid, now, action));
+            }
             ShardRequest::RuneArchiveBattleStart {
                 uid,
                 now,

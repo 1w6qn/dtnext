@@ -1,10 +1,4 @@
-//! 2019 年初代危机合约的显式归档规则。
-//!
-//! 当前内容包没有可执行的旧活动内容；默认关闭，不能借用普通战斗、理智、任务或奖励。
-//! PRTS 目录只提供历史语义，`archive:` 合约别名不是官方 wire runeId，也不代表已恢复
-//! 客户端战斗效果。归档日由配置显式传入，不读取系统时钟、不改变全服业务时间。
-//! 原生可证存档位于 activity.TYPE_ACT5D1.act5d1.runeStage，隐藏上下文和归档记录
-//! 则只写 dnExt.runeArchive；不臆造活动货币、归档合约到原生标识的映射或日程字段。
+//! 2019 年初代危机合约的归档规则。活动日历由服务配置选择。
 
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -16,10 +10,16 @@ use serde_json::{json, Map, Value};
 use crate::ext::{ext_get, ext_set};
 use crate::RuleError;
 
-const ACTIVITY_ID: &str = "act5d1";
+mod activity;
+mod effects;
+pub use activity::{buy_goods, buy_rune, claim, goods_list, info, refresh};
+
+pub const ACTIVITY_ID: &str = "act5d1";
 const ARCHIVE: &str = "runeArchive";
 const PENDING: &str = "pending";
 const CATALOG: &str = include_str!("../../../data/rune/act5d1.json");
+const LAST_BATTLE_DAY: u8 = 14;
+pub const LAST_SHOP_DAY: u8 = 21;
 
 /// 只读内嵌归档目录；None 表示未启用旧活动，所有写端点明确拒绝。
 #[derive(Debug, Clone)]
@@ -27,6 +27,8 @@ pub struct Tables {
     day: Option<u8>,
     stages: BTreeMap<String, Stage>,
     periods: BTreeMap<String, BTreeMap<u8, String>>,
+    rotations: Vec<Rotation>,
+    economy: activity::Economy,
 }
 
 #[derive(Debug, Deserialize)]
@@ -37,6 +39,9 @@ struct Catalog {
     key_kind: String,
     stages: Vec<Stage>,
     rotations: Vec<Rotation>,
+    challenge_sets: Vec<activity::Challenge>,
+    shop: Vec<activity::Good>,
+    progression: activity::Progression,
 }
 
 #[derive(Debug, Clone, Copy, Deserialize, PartialEq, Eq)]
@@ -50,27 +55,37 @@ enum StageKind {
 #[serde(rename_all = "camelCase")]
 struct Stage {
     stage_id: String,
+    level_id: String,
+    name: String,
+    zone: String,
+    enemy_ids: Vec<String>,
     kind: StageKind,
     days: Vec<u8>,
     runes: Vec<Rune>,
 }
 
-#[derive(Debug, Deserialize)]
+#[derive(Debug, Clone, Deserialize)]
 #[serde(rename_all = "camelCase")]
 struct Rotation {
     stage_id: String,
     days: Vec<u8>,
+    challenge_ids: Vec<String>,
 }
 
 #[derive(Debug, Clone, Deserialize)]
 #[serde(rename_all = "camelCase")]
 struct Rune {
     id: String,
+    key: String,
+    label: String,
+    description: String,
     score: i64,
     group: String,
     unlock_day: u8,
     days: Vec<u8>,
     assist: bool,
+    #[serde(default)]
+    needs_purchase: bool,
 }
 
 #[derive(Debug)]
@@ -82,11 +97,11 @@ struct Selection {
 impl Tables {
     /// 编译期包含研究目录，不在规则执行时读文件。目录错误使启动失败，不能静默容错计分。
     pub fn bundled(day: Option<u8>) -> anyhow::Result<Self> {
-        if day.is_some_and(|day| !(1..=14).contains(&day)) {
-            bail!("初代危机合约归档日必须为 1..=14");
+        if day.is_some_and(|day| !(1..=LAST_SHOP_DAY).contains(&day)) {
+            bail!("初代危机合约归档日必须为 1..={LAST_SHOP_DAY}");
         }
         let catalog: Catalog = serde_json::from_str(CATALOG).context("解析初代危机合约归档目录")?;
-        if catalog.schema_version != 1
+        if catalog.schema_version != 2
             || catalog.activity_id != ACTIVITY_ID
             || catalog.key_kind != "prtsSemantic"
         {
@@ -107,6 +122,8 @@ impl Tables {
                     || !valid_days(&rune.days)
                     || rune.days.iter().any(|day| !stage.days.contains(day))
                     || rune.assist != (rune.score == 0)
+                    || (rune.needs_purchase && (rune.assist || stage.kind == StageKind::Daily))
+                    || effects::packed_runes(rune).is_empty()
                 {
                     bail!("初代危机合约归档合约配置非法：{}", rune.id);
                 }
@@ -120,7 +137,8 @@ impl Tables {
             bail!("初代危机合约归档目录没有关卡");
         }
         let mut periods: BTreeMap<String, BTreeMap<u8, String>> = BTreeMap::new();
-        for rotation in catalog.rotations {
+        let mut daily_days = BTreeSet::new();
+        for rotation in &catalog.rotations {
             let stage = stages
                 .get(&rotation.stage_id)
                 .filter(|stage| stage.kind == StageKind::Daily)
@@ -129,13 +147,18 @@ impl Tables {
                 bail!("初代危机合约归档轮换日期非法");
             }
             let period = rotation.days.iter().min().unwrap().to_string();
-            let stage_periods = periods.entry(rotation.stage_id).or_default();
-            for day in rotation.days {
-                if !stage.days.contains(&day) || stage_periods.insert(day, period.clone()).is_some()
+            let stage_periods = periods.entry(rotation.stage_id.clone()).or_default();
+            for &day in &rotation.days {
+                if !stage.days.contains(&day)
+                    || !daily_days.insert(day)
+                    || stage_periods.insert(day, period.clone()).is_some()
                 {
                     bail!("初代危机合约归档轮换日期越界或重复");
                 }
             }
+        }
+        if daily_days.len() != usize::from(LAST_BATTLE_DAY) {
+            bail!("初代危机合约轮换未覆盖全部作战日期");
         }
         for (stage_id, stage) in &stages {
             match stage.kind {
@@ -159,10 +182,19 @@ impl Tables {
                 }
             }
         }
+        let economy = activity::Economy::load(
+            &stages,
+            &catalog.rotations,
+            catalog.challenge_sets,
+            catalog.shop,
+            catalog.progression,
+        )?;
         Ok(Self {
             day,
             stages,
             periods,
+            rotations: catalog.rotations,
+            economy,
         })
     }
 
@@ -175,8 +207,15 @@ impl Tables {
             .ok_or_else(|| RuleError::bad_request("初代危机合约当前不可用；需显式启用历史归档日"))
     }
 
-    /// 本地归档按 PRTS 轮换分期：首轮 day 1/2 共用 "1"，常驻整季共用 "season"。
-    /// 尚无官服重置抓包，不能据此声称已恢复原生 schedule 或重置算法。
+    fn battle_day(&self) -> Result<u8, RuleError> {
+        let day = self.enabled_day()?;
+        if day > LAST_BATTLE_DAY {
+            return Err(RuleError::bad_request("初代危机合约作战阶段已结束"));
+        }
+        Ok(day)
+    }
+
+    /// 首轮第 1、2 日共用进度，常驻关整季共用进度。
     fn period(&self, day: u8, stage_id: &str) -> Result<&str, RuleError> {
         self.periods
             .get(stage_id)
@@ -219,8 +258,7 @@ impl Tables {
                 .ok_or_else(|| RuleError::internal("归档合约分值溢出"))?;
             has_assist |= rune.assist;
         }
-        // 支援合约只用于体验，不产生风险纪录；不是把 0 分支援与负面合约简单相加。
-        // 这是归档的保守计分边界，不声称已恢复原生 isPractice 的全部判定逻辑。
+        // 原生风险预览在选中任一支援条款时归零，允许支援的任务仍可推进。
         Ok(Selection {
             score: if has_assist { 0 } else { score },
             has_assist,
@@ -230,7 +268,7 @@ impl Tables {
 
 fn valid_days(days: &[u8]) -> bool {
     !days.is_empty()
-        && days.iter().all(|day| (1..=14).contains(day))
+        && days.iter().all(|day| (1..=LAST_BATTLE_DAY).contains(day))
         && days.iter().copied().collect::<BTreeSet<_>>().len() == days.len()
 }
 
@@ -270,16 +308,8 @@ pub fn battle_start(
     request: StartRequest<'_>,
     battle_id: &str,
 ) -> Result<(), RuleError> {
-    let day = tables.enabled_day()?;
-    // 2019 年官方活动公告要求通关主线 1-10；归档只替代日历，不绕过玩家开启条件。
-    if state
-        .get(&["dungeon", "stages", "main_01-10", "state"])
-        .and_then(|rank| rank.as_i64())
-        .unwrap_or(0)
-        < 2
-    {
-        return Err(RuleError::bad_request("初代危机合约需要先通关主线 1-10"));
-    }
+    let day = tables.battle_day()?;
+    activity::check_entry(state, ACTIVITY_ID)?;
     let stage_id = request
         .stage_id
         .filter(|stage_id| !stage_id.is_empty())
@@ -302,9 +332,7 @@ pub fn battle_start(
     let selection = tables.selection(day, stage_id, request.runes)?;
     let period = tables.period(day, stage_id)?;
     let mut root = archive_root(state)?;
-    if root.get(PENDING).is_some_and(|value| !value.is_null()) {
-        return Err(RuleError::bad_request("已有未结束的初代危机合约归档战斗"));
-    }
+    activity::check_unlocked(state, tables, stage_id, request.runes)?;
     if root
         .get("last")
         .and_then(|last| last.get("battleId"))
@@ -333,7 +361,7 @@ pub fn battle_start(
         }),
     );
     ext_set(state, &[ARCHIVE], Value::Object(root))?;
-    Ok(())
+    refresh(state, tables)
 }
 
 fn required_str<'a>(value: &'a Value, key: &str) -> Result<&'a str, RuleError> {
@@ -375,7 +403,7 @@ pub fn battle_finish(
     let stage_id = required_str(&pending, "stageId")?;
     let day = u8::try_from(required_i64(&pending, "day")?)
         .ok()
-        .filter(|day| (1..=14).contains(day))
+        .filter(|day| (1..=LAST_BATTLE_DAY).contains(day))
         .ok_or_else(|| RuleError::internal("初代危机合约归档凭证日期非法"))?;
     let runes: Vec<String> = serde_json::from_value(
         pending
@@ -409,37 +437,16 @@ pub fn battle_finish(
         .and_then(Value::as_i64)
         .filter(|rank| (1..=3).contains(rank))
         .ok_or_else(|| RuleError::bad_request("初代危机合约归档 completeState 非法"))?;
-    // PlayerBattleRank.COMPLETE=3；合法但未完美完成的 1/2 均不产生合约纪录。
+    // 归档沿用三星结算门槛，尝试和通关作为独立任务进度。
     let passed = complete_state == 3;
     let score = if passed { selection.score } else { 0 };
     let eligible = passed && !is_practice && !selection.has_assist;
-    let stage_path = [
-        "activity",
-        "TYPE_ACT5D1",
-        ACTIVITY_ID,
-        "runeStage",
-        stage_id,
-    ];
-    let previous_stage = if eligible {
-        state.get(&stage_path)
-    } else {
-        None
-    };
-    if previous_stage
-        .as_ref()
-        .is_some_and(|value| !value.is_object())
-    {
-        return Err(RuleError::internal("初代危机合约原生关卡存档损坏"));
-    }
-    // 本归档期未有纪录时从零起步，不把 native scores 的历史/其它周期值当成当前最高分。
     let previous_score = record_best(&root, stage_id, period)?.unwrap_or(0);
     let next_score = if eligible {
         previous_score.max(score)
     } else {
         previous_score
     };
-    // 原生客户端可证 isNewRecord=(to>from)，无法证明服务器原始来源；这里只将
-    // 本归档周期最高风险前后值投影到 from/to，不冒充官服积分/兑换货币或重置语义。
     let finish = Finish {
         result: 0,
         score,
@@ -461,28 +468,22 @@ pub fn battle_finish(
     if eligible {
         update_record(&mut root, stage_id, period, score, &runes, battle_id, now)?;
     }
-    // 所有拒绝分支均已完成。保留已存在的 schedule/available/rune，仅写可证分数；
-    // 即使已知 rune 的 unlocked/available 位，也不能把本地 archive: 别名当作其键。
-    // scores 只是本归档期最佳的镜像，切换周期后允许降低；本地按 PRTS 轮换分期，
-    // 没有官服 reset 抓包，不填写无法核对的原生 schedule/available。
-    if eligible {
-        if previous_stage.is_none() {
-            state.set_value(&stage_path, json!({ "scores": next_score, "rune": {} }))?;
-        } else {
-            state.set_i64(
-                &[
-                    "activity",
-                    "TYPE_ACT5D1",
-                    ACTIVITY_ID,
-                    "runeStage",
-                    stage_id,
-                    "scores",
-                ],
-                next_score,
-            )?;
-        }
+    if !is_practice {
+        activity::advance_battle(
+            state,
+            tables,
+            activity::BattleProgress {
+                day,
+                stage_id,
+                runes: &runes,
+                complete_state,
+                score: if eligible { Some(score) } else { None },
+                has_assist: selection.has_assist,
+            },
+        )?;
     }
     ext_set(state, &[ARCHIVE], Value::Object(root))?;
+    refresh(state, tables)?;
     Ok(finish)
 }
 

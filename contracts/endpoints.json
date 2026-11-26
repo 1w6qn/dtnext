@@ -8954,6 +8954,113 @@
       }
     },
     {
+      "service": "activity/typeAct5d1/getInfo",
+      "path": "/activity/typeAct5d1/getInfo",
+      "method": "POST",
+      "request": "Act5D1GetDetailRequest",
+      "response": "Act5D1GetDetailResponse",
+      "envelope": "plain",
+      "priority": 1,
+      "status": 200,
+      "state": "implemented",
+      "source": "client-decompiled",
+      "body": {
+        "mode": "strict-object",
+        "fields": [
+          { "name": "activity_id", "wire": ["activityId"], "ty": "string", "required": true, "check": { "non_empty": true } },
+          { "name": "keys", "wire": ["keys"], "ty": "string-list", "required": false }
+        ]
+      },
+      "handler": "act5d1-get-info",
+      "auth": true,
+      "response_layout": {
+        "fields": [
+          { "name": "act_data", "wire": "actData", "kind": "json" }
+        ]
+      }
+    },
+    {
+      "service": "activity/typeAct5d1/getGoodsList",
+      "path": "/activity/typeAct5d1/getGoodsList",
+      "method": "POST",
+      "request": "Act5D1GetGoodsListRequest",
+      "response": "Act5D1GetGoodsListResponse",
+      "envelope": "plain",
+      "priority": 1,
+      "status": 200,
+      "state": "implemented",
+      "source": "client-decompiled",
+      "body": {
+        "mode": "strict-object",
+        "fields": [
+          { "name": "activity_id", "wire": ["activityId"], "ty": "string", "required": true, "check": { "non_empty": true } }
+        ]
+      },
+      "handler": "act5d1-get-goods-list",
+      "auth": true,
+      "response_layout": {
+        "fields": [
+          { "name": "good_list", "wire": "goodList", "kind": "json" },
+          { "name": "progress_good_list", "wire": "progressGoodList", "kind": "json" }
+        ]
+      }
+    },
+    {
+      "service": "activity/typeAct5d1/buyRune",
+      "path": "/activity/typeAct5d1/buyRune",
+      "method": "POST",
+      "request": "Act5D1BuyRuneRequest",
+      "response": "Act5D1BuyRuneResponse",
+      "envelope": "delta",
+      "priority": 1,
+      "status": 200,
+      "state": "implemented",
+      "source": "client-decompiled",
+      "body": {
+        "mode": "strict-object",
+        "fields": [
+          { "name": "activity_id", "wire": ["activityId"], "ty": "string", "required": true, "check": { "non_empty": true } },
+          { "name": "stage_id", "wire": ["stageId"], "ty": "string", "required": true, "check": { "non_empty": true } },
+          { "name": "rune_id", "wire": ["runeId"], "ty": "string", "required": true, "check": { "non_empty": true } }
+        ]
+      },
+      "handler": "act5d1-buy-rune",
+      "auth": true,
+      "response_layout": {
+        "fields": [
+          { "name": "playerDataDelta", "kind": "delta" }
+        ]
+      }
+    },
+    {
+      "service": "activity/typeAct5d1/buyGoods",
+      "path": "/activity/typeAct5d1/buyGoods",
+      "method": "POST",
+      "request": "Act5D1BuyGoodsRequest",
+      "response": "Act5D1BuyGoodsResponse",
+      "envelope": "delta",
+      "priority": 1,
+      "status": 200,
+      "state": "implemented",
+      "source": "client-decompiled",
+      "body": {
+        "mode": "strict-object",
+        "fields": [
+          { "name": "activity_id", "wire": ["activityId"], "ty": "string", "required": true, "check": { "non_empty": true } },
+          { "name": "good_id", "wire": ["goodId"], "ty": "string", "required": true, "check": { "non_empty": true } },
+          { "name": "count", "wire": ["count"], "ty": "i64", "required": true, "check": { "min": 1, "max": 2147483647 } }
+        ]
+      },
+      "handler": "act5d1-buy-goods",
+      "auth": true,
+      "response_layout": {
+        "fields": [
+          { "name": "item", "kind": "json" },
+          { "name": "playerDataDelta", "kind": "delta" }
+        ]
+      }
+    },
+    {
       "service": "activity/confirmActivityMission",
       "path": "/activity/confirmActivityMission",
       "method": "POST",

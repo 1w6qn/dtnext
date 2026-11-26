@@ -1,36 +1,23 @@
-# 初代危机合约归档目录
+# 初代危机合约（TYPE_ACT5D1）
 
-`act5d1.json` 根据 PRTS 的 2019 专页、历史地图页和当年官方公告重建，作为服务端编译期只读资料使用。它不是当前官方内容包，也不是可直接下发给客户端的 RuneTable。
-
-## 开启
-
-在服务配置的顶层（任何 `[section]` 之前）设置：
+在服务配置顶层设置 `rune_archive_day` 和 `log_dir`。第 1 日对应 2019-11-19，第 14 日对应 12-02。第 15～21 日仅开放机密圣所，未配置时关闭活动。重启服务可选择另一归档日。归档日只控制本活动，三张地图及奖励的客户端日程投影到服务端时钟。玩家需要通关主线 1-10。
 
 ```toml
-# 2019-11-19 为第 1 日，2019-12-02 为第 14 日。
 rune_archive_day = 1
 log_dir = "run/logs"
 ```
 
-需要重新启动服务；不设置时两条 `/rune` 入口仍明确拒绝。值必须为 1..14，错误配置使启动失败。该参数只选择归档日，不改变其他功能的业务时钟。玩家仍需通关主线 1-10。
+## 客户端协议与进度
 
-开局使用 `/rune/battleStart` 的原生字段 `stageId`、`rune`、`isPractice`、`squad` 等。三张地图为 `rune_01-01` 荒芜广场、`rune_01-02` 无人危楼、`rune_01-03` 59 区废墟。stageId 是从 PRTS 的 `level_rune_01-*` 标准化派生；尚无当年官方 stage_table 对照。示例只选择零合约练习，不会发奖或扣理智：
+- `/activity/typeAct5d1/getInfo` 提供三张地图、13 段轮换、92 项合约及支援、解锁、任务和商店配置。客户端从 `stageRune` 读取合约效果，使用 `/rune/battleStart` 开战和 `/rune/battleFinish` 结算。选约使用目录中的 `archive:beta:` 标识。
+- 首轮第 1、2 日共用地图与任务。每日最高分随轮换切换，常驻最高分跨日保存。战报采用开局时的日程和登录时间，迟到的结算只推进开局周期。支援使危机等级归零，仍能推进允许使用支援的任务。演习独立于任务和纪录，作战不消耗理智或演习券。
+- `/activity/confirmActivityMission`、`confirmActivityMissionList` 和 `confirmActivityMissionGroup` 领取当前周期已完成的任务。13 轮紧急任务包含尝试、通关、指定合约和危机等级，长期任务包含危机等级、累计解锁和 7 组指定挑战。行动协议用于 `buyRune` 解锁开放的常驻合约，合约赏金用于 `getGoodsList` 所列的 29 项商品和 `buyGoods`。
+- 客户端活动状态位于 `activity.TYPE_ACT5D1.act5d1`，任务使用 `mission.missions.ACTIVITY`。开战凭证和分期最高分存放在 `dnExt.runeArchive`。分片用 WAL op270 一并保存实际变更分区，追加成功后发布状态。重放恢复到账结果，无需重新查目录或再次发货。
 
-```json
-{"stageId":"rune_01-03","rune":[],"isPractice":true,"squad":{"slots":[]}}
-```
+## 2019 数据依据
 
-选约 ID 从 `stages[].runes[].id` 获取，全部使用 `archive:beta:` 前缀。这些是稳定的本地资料别名，不能替换为 PRTS 图标键，也不能当作原始官方 wire runeId。目录中的 `days`、`unlockDay` 和 `group` 分别控制轮换日、开放日和本地互斥分类；互斥分类包含语义推断，见每项 `groupEvidence`。
+- 活动时间、主线门槛、首轮顺延、次周追加和旧货币用途取自 2019 年官方公告。地图、轮换、挑战组合和商店价格来源见 PRTS 研究报告。[官方公告](https://ak.hypergryph.com/news/2019114303.html) · [资料与修订号](../../docs/research/rune-beta-prts-2026-11-17.md)
+- 商店物品、旧货币标识和关卡敌人 ID 对照 2019-12-13 客户端快照。活动下发配置在该快照中已清理。第一期的合约、轮换、任务和商品标识由归档生成。合约效果按 PRTS 数值和现存客户端 RuneData 编码恢复。[2019-12-13 快照](https://github.com/Aceship/Arknight-Data-Convert/tree/d04691f0e70c3a1278e57a8f530c6ab3836a77e9)
+- 同期实领录屏可核对每日全部奖励、常驻风险 1～10 和 17 档、六档累计解锁奖励。初始免费合约按首次开图录像设置，常驻风险 11～16 和 18 档使用目录中的归档赏金额。三星计分沿用本服的归档口径。[每日实领](https://www.bilibili.com/video/BV17J411R7pp/?t=171) · [常驻实领](https://www.bilibili.com/video/BV1XJ411m71K/?t=564) · [首次进入常驻关](https://www.bilibili.com/video/BV1HJ41117dD/?p=5&t=1980) · [解锁实录](https://www.bilibili.com/video/BV1mJ41117rs/?p=2&t=956)
 
-结算仍需要以开局 `battleId` 和登录时间加密的原生 AES 战报。只有合法且匹配的战报能消费归档凭证；普通战斗和归档凭证互不通用。归档不消耗理智或演习券，不完成普通任务、不产生助战信用。`isPractice=true` 只练习；回放和 `usePracticeTicket=true` 明确拒绝。
-
-## 已实现和边界
-
-- 目录包含 3 关、13 段轮换、92 项合约／支援数值变体、7 组常驻挑战和 29 项商店资料。运行时只接入轮换、选约和风险计分；挑战与商店资料不自动发奖。
-- 负面合约按等级求和；重复、互斥、非本图、非当日、次周未开放合约均拒绝。原行动协议解锁消费未复原，归档只检查开放日。
-- 当前归档采用 `completeState=3` 才记分、支援合约风险归零且不记纪录的保守边界；这两项尚无当年官服报文或完整客户端规则证据，不标作官方精确复现。
-- 常驻纪录跨归档日共享；每日按 PRTS 轮换分期，首轮第 1、2 日共享纪录。`score` 为本局风险，`from/to` 为归档本期最佳前后值；实际客户端已证实用 `to>from` 显示新纪录，但服务端原始计算仍无抓包依据。
-- 公开状态只镜像已核实的 `activity.TYPE_ACT5D1.act5d1.runeStage[stageId].scores`。未知的 `schedule`、`available`、原始合约位图及货币字段保持原样。凭证、分期与最佳合约保存在隐藏 `dnExt.runeArchive`。
-- 采用独立 WAL op270 的版本化分区收据；旧 op200/201 继续按历史普通战斗解释重放。
-
-尚未恢复旧客户端活动表、原始合约效果和关卡资源的接入，不能据此从当前客户端界面直接游玩。研究和实现边界见 [PRTS 资料报告](../../docs/research/rune-beta-prts-2026-11-17.md) 与[恢复验收报告](../../docs/audit/rune-restore-2026-11-17.md)。
+原生实战依赖客户端有活动入口和对应资源。当前 PC 资源清单可见三张地图的数据和场景，活动入口和实战加载仍待客户端验证。
