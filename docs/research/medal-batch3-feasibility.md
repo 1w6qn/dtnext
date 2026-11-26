@@ -170,7 +170,7 @@
 | PassStageWithReedResidue | 3/0 | 以3星评价通关FC-6，且通关时没有燃烧的芦苇丛 | battleFinish 统计字段（参考实现仍为注册天数占位，无 wire 证据） | D 不做 | 不实现（0 行） |
 | CharEvolvePhase | 2/0 | 在集成战略：沉沦者的黑流树海主题中将机械师养成至精英阶段2 | troop.chars[].charId + evolvePhase（数据参数 charId） | A 可直接做 | medal_progress.rs:1460 邻接 ~20 行（evaluate_progress 分支） |
 | PassStageWithDeadInLess | 2/2 | 以3星评价完成WD-8，且在【国度】中被【坍缩恐惧】击中的次数不多于4次 | battleFinish 统计字段（参考实现仍为注册天数占位，无 wire 证据） | D 不做 | 不实现（0 行） |
-| ArkodcVarSeqAtLeast | 1/0 | 在[安洁莉娜的旅行小记]中，解锁“黄昏突进号”的全部可探索区域 | act53side ODC 活动数据（activity 空）+ 路由（未实现） | C 需先实现路由 | 需先实现活动模块/路由（契约+net+shard+rules 全链路，≥500 行/活动；本批不做） |
+| ArkodcVarSeqAtLeast | 1/0 | 解锁“黄昏突进号”的全部可探索区域 | `arkodc.topics.ark_odc_act53side.varSeqs.bool_all_unlocked` | 已接入 | [活动实现](../design.md#9-规则层) |
 | FullPotentialOverflow | 1/1 | “已触发特殊节点需求，关于记录修复的额外反馈正录入同步序列，解码程序运行中——” | 溢出潜能券事件（无落盘、无路由） | C 需先实现路由 | 需先实现活动模块/路由（契约+net+shard+rules 全链路，≥500 行/活动；本批不做） |
 | PassStageWithoutBossShield | 1/1 | 以3星评价完成WR-EX-8，且通关时没有击破过[自在]的屏障[破桎而出] | battleFinish 统计字段（参考实现仍为注册天数占位，无 wire 证据） | D 不做 | 不实现（0 行） |
 | PermUpgrade | 1/1 | 在集成战略：萨卡兹的无终奇语主题中完成10次印象固化 | rlv2 rogue_4 事件（本仓无 rlv2 路由） | C 需先实现路由 | 需先实现活动模块/路由（契约+net+shard+rules 全链路，≥500 行/活动；本批不做） |
