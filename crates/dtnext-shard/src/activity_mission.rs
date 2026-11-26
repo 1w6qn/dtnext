@@ -43,6 +43,7 @@ impl ShardWorker {
                         | "act44side" | "act44sre"
                         | "act45side"
                         | dtnext_rules::act24side::COLLAB_SEQUEL
+                        | "act54side"
                 ) {
                     let package =
                         package.ok_or_else(|| ShardError::unavailable("活动内容包不可用"))?;
