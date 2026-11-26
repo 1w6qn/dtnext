@@ -1,13 +1,18 @@
-use dtnext_rules::vec_break::{self, BattleMode, StartBattle};
+use dtnext_rules::vec_break::{self, BattleMode, StartBattle, Version};
 use serde_json::{json, to_vec, Value};
 
-use super::{
-    anyhow_to_shard, persist::OP_VEC_BREAK, response, ShardError, ShardResult, ShardWorker,
-};
+use super::{anyhow_to_shard, persist, response, ShardError, ShardResult, ShardWorker};
+
+pub(super) fn operation(version: Version) -> u16 {
+    match version {
+        Version::Original => persist::OP_VEC_BREAK_ORIGINAL,
+        Version::V2 => persist::OP_VEC_BREAK,
+    }
+}
 
 impl ShardWorker {
     pub(super) fn refresh_vec_break(&mut self, uid: &str, now: i64) -> Result<(), ShardError> {
-        self.commit_user_request_checked(uid, now, OP_VEC_BREAK, |player, package| {
+        self.commit_user_request_checked(uid, now, persist::OP_VEC_BREAK, |player, package| {
             if let Some(package) = package {
                 vec_break::refresh(&mut player.player, package, now)?;
             }
@@ -23,7 +28,7 @@ impl ShardWorker {
         activity_id: &str,
         buffs: &[String],
     ) -> ShardResult {
-        self.commit_user_request_checked(uid, now, OP_VEC_BREAK, |player, package| {
+        self.commit_user_request_checked(uid, now, persist::OP_VEC_BREAK, |player, package| {
             let package = package.ok_or_else(content_unavailable)?;
             vec_break::change_buff(&mut player.player, package, activity_id, now, buffs)?;
             let delta = player.take_delta_part();
@@ -37,22 +42,28 @@ impl ShardWorker {
         &mut self,
         uid: &str,
         now: i64,
+        version: Version,
         activity_id: &str,
         stage_id: &str,
         slots: &Value,
     ) -> ShardResult {
-        self.commit_user_request_checked(uid, now, OP_VEC_BREAK, |player, package| {
+        self.commit_user_request_checked(uid, now, operation(version), |player, package| {
             let package = package.ok_or_else(content_unavailable)?;
             vec_break::set_defend(
                 &mut player.player,
                 package,
+                version,
                 activity_id,
                 stage_id,
                 now,
                 slots,
             )?;
             let delta = player.take_delta_part();
-            Self::tower_bytes(response::vec_break_v2_set_defend_body(delta.as_bytes()))
+            let bytes = match version {
+                Version::Original => response::vec_break_original_set_defend_body(delta.as_bytes()),
+                Version::V2 => response::vec_break_v2_set_defend_body(delta.as_bytes()),
+            };
+            Self::tower_bytes(bytes)
         })
     }
 
@@ -75,13 +86,14 @@ impl ShardWorker {
             BattleMode::Defense => response::vec_break_v2_defend_start_body,
         };
         let battle_id = super::random_battle_id();
-        self.commit_user_request_checked(uid, now, OP_VEC_BREAK, |player, package| {
+        self.commit_user_request_checked(uid, now, persist::OP_VEC_BREAK, |player, package| {
             let package = package.ok_or_else(content_unavailable)?;
             vec_break::start_battle(
                 &mut player.player,
                 package,
                 now,
                 StartBattle {
+                    version: Version::V2,
                     activity_id,
                     stage_id,
                     squad,
@@ -103,24 +115,59 @@ impl ShardWorker {
         })
     }
 
+    pub(super) fn vec_break_original_start(
+        &mut self,
+        uid: &str,
+        now: i64,
+        stage_id: &str,
+        squad: &Value,
+        assist: &Value,
+    ) -> ShardResult {
+        let battle_id = super::random_battle_id();
+        self.commit_user_request_checked(
+            uid,
+            now,
+            persist::OP_VEC_BREAK_ORIGINAL,
+            |player, package| {
+                let package = package.ok_or_else(content_unavailable)?;
+                vec_break::start_original_battle(
+                    &mut player.player,
+                    package,
+                    now,
+                    stage_id,
+                    squad,
+                    assist,
+                    &battle_id,
+                )?;
+                let delta = player.take_delta_part();
+                Self::tower_bytes(response::vec_break_original_battle_start_body(
+                    0,
+                    &to_vec(&battle_id).map_err(json_error)?,
+                    delta.as_bytes(),
+                ))
+            },
+        )
+    }
+
     pub(super) fn vec_break_finish(
         &mut self,
         uid: &str,
         now: i64,
-        mode: BattleMode,
+        mode: Option<BattleMode>,
         data: &str,
         battle_data: &Value,
     ) -> ShardResult {
-        let encoder = match mode {
-            BattleMode::Offense => response::vec_break_v2_battle_finish_body,
-            BattleMode::Defense => response::vec_break_v2_defend_finish_body,
+        let version = match mode {
+            Some(_) => Version::V2,
+            None => Version::Original,
         };
-        self.commit_user_request_checked(uid, now, OP_VEC_BREAK, |player, package| {
+        self.commit_user_request_checked(uid, now, operation(version), |player, package| {
             let package = package.ok_or_else(content_unavailable)?;
             let outcome = vec_break::finish_battle(
                 &mut player.player,
                 package,
                 now,
+                version,
                 mode,
                 data,
                 battle_data,
@@ -133,6 +180,32 @@ impl ShardWorker {
                 })
                 .transpose()
                 .map_err(json_error)?;
+            let Some(mode) = mode else {
+                return Self::tower_bytes(response::vec_break_original_battle_finish_body(
+                    i64::from(!outcome.accepted),
+                    0,
+                    b"0",
+                    b"0",
+                    b"[]",
+                    &to_vec(&outcome.rewards).map_err(json_error)?,
+                    &to_vec(&outcome.first_rewards).map_err(json_error)?,
+                    &unlocked,
+                    b"[]",
+                    b"[]",
+                    b"[]",
+                    b"[]",
+                    b"[]",
+                    b"[]",
+                    b"[]",
+                    false,
+                    push.as_deref(),
+                    delta.as_bytes(),
+                ));
+            };
+            let encoder = match mode {
+                BattleMode::Offense => response::vec_break_v2_battle_finish_body,
+                BattleMode::Defense => response::vec_break_v2_defend_finish_body,
+            };
             Self::tower_bytes(encoder(
                 i64::from(!outcome.accepted),
                 0,
