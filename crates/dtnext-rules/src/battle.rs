@@ -59,6 +59,8 @@ use crate::grant::{grant_rewards, item_type_name, RewardBundle};
 use crate::item::grant_ap;
 use crate::{GrantedItem, RuleError};
 
+pub mod continuous;
+
 pub use obsidian::{BattleEdition as ObsidianEdition, BattleEntry as ObsidianBattleEntry};
 
 /// 关卡表（StageTable.Stages）。
@@ -216,6 +218,7 @@ pub struct StandardBattleFinishOutcome {
     pub snow_trap_unlocks: Vec<act32side::TrapUnlock>,
     pub applied: bool,
     pub year5_settled: bool,
+    pub fifth_anniv_settled: bool,
     pub result: i64,
     pub stage_id: Option<String>,
     pub complete_state: i64,
@@ -928,6 +931,7 @@ pub(crate) fn resolve_player_stage_at(
         || (stage.zone_id == year5::ZONE_ID && !year5::chapter_ready(state, package, now))
         || !crate::mainss::player_stage_open(state, package, &stage.stage_id, now)
         || !crate::act9d0::player_stage_open(state, package, &stage.stage_id, now)
+        || (stage.stage_id == crate::fifth_anniv::EG6 && !crate::fifth_anniv::hidden_story_open(state))
         || (act32side::stage_belongs(&stage.stage_id) && !act32side::unlocked(state))
         || !crate::act11d0::player_stage_open(state, package, &stage.stage_id, now)
         || !crate::act13d5::player_stage_open(state, package, &stage.stage_id, now)
@@ -1407,6 +1411,9 @@ pub(crate) fn scan_unlock_chain(
     let mut writes: Vec<(String, Value)> = Vec::new();
     for &position in dependents {
         let stage_id = &index.ids[position];
+        if stage_id == crate::fifth_anniv::EG6 && !crate::fifth_anniv::hidden_story_open(state) {
+            continue;
+        }
         let in_year5_chapter = year5::chapter_stage(package, stage_id);
         if in_year5_chapter
             && (stage_not_open_yet(package, stage_id, now) || !year5::chapter_ready(state, package, now))
@@ -1782,7 +1789,11 @@ pub(crate) fn grant_player_exp(
 
 /// battleStart 落库（battleStart 与 WAL 重放共用）：写关卡 startTimes/practiceTimes、
 /// 扣理智或演习券、覆盖战斗凭证。
-fn apply_start(state: &mut PlayerState, writes: &StartWrites<'_>) -> Result<(), RuleError> {
+fn apply_start(
+    state: &mut PlayerState,
+    writes: &StartWrites<'_>,
+    ap_debit: i64,
+) -> Result<(), RuleError> {
     if writes.escort_task.is_none() {
         let mut entry = read_stage_entry(state, writes.stage_id);
         let start_times = get_i64_in(&entry, "startTimes") + 1;
@@ -1839,9 +1850,9 @@ fn apply_start(state: &mut PlayerState, writes: &StartWrites<'_>) -> Result<(), 
                 (current - writes.practice_cost).max(0),
             )?;
         }
-    } else if writes.ap_charged > 0 {
+    } else if ap_debit > 0 {
         let current = state.get_i64(&["status", "ap"]).unwrap_or(0).max(0);
-        state.set_i64(&["status", "ap"], (current - writes.ap_charged).max(0))?;
+        state.set_i64(&["status", "ap"], (current - ap_debit).max(0))?;
     }
     Ok(())
 }
@@ -1901,6 +1912,7 @@ pub fn paradox_battle_start(
         squad,
         battle_id,
         None,
+        false,
     )?;
     Ok(MiniBattleStart {
         wrote: outcome.result == 0,
@@ -1940,6 +1952,20 @@ pub fn battle_start(
     squad: &Value,
     battle_id: &str,
 ) -> Result<StandardBattleStartOutcome, RuleError> {
+    quest_start(state, package, now, stage_id, options, squad, battle_id, false)
+}
+
+#[allow(clippy::too_many_arguments)]
+fn quest_start(
+    state: &mut PlayerState,
+    package: Option<&Package>,
+    now: i64,
+    stage_id: &str,
+    options: &BattleStartOptions<'_>,
+    squad: &Value,
+    battle_id: &str,
+    continuous: bool,
+) -> Result<StandardBattleStartOutcome, RuleError> {
     let rejected = || StandardBattleStartOutcome {
         result: 1,
         ..Default::default()
@@ -1972,7 +1998,7 @@ pub fn battle_start(
         }
     }
     battle_start_checked(
-        state, package, now, stage_id, false, options, squad, battle_id, None,
+        state, package, now, stage_id, false, options, squad, battle_id, None, continuous,
     )
 }
 
@@ -1993,7 +2019,7 @@ pub(crate) fn start_interlock(
         return Ok(StandardBattleStartOutcome { result: 1, ..Default::default() });
     }
     battle_start_checked(
-        state, Some(package), now, &stage_id, false, options, squad, battle_id, Some(stage),
+        state, Some(package), now, &stage_id, false, options, squad, battle_id, Some(stage), false,
     )
 }
 
@@ -2017,7 +2043,7 @@ pub fn campaign_battle_start(
         Err(_) => return Ok(rejected()),
     };
     let outcome = battle_start_checked(
-        &mut draft, Some(package), now, stage_id, false, options, squad, battle_id, None,
+        &mut draft, Some(package), now, stage_id, false, options, squad, battle_id, None, false,
     )?;
     if outcome.result == 0 {
         ext_set(&mut draft, &["battle", PENDING_BATTLE, "campaignKind"], json!(kind.as_i64()))?;
@@ -2038,6 +2064,7 @@ fn battle_start_checked(
     squad: &Value,
     battle_id: &str,
     interlock_stage: Option<StandardBattleStage>,
+    continuous: bool,
 ) -> Result<StandardBattleStartOutcome, RuleError> {
     let use_practice_ticket = options.use_practice_ticket;
     let requested = stage_id.trim();
@@ -2196,9 +2223,13 @@ fn battle_start_checked(
         || (in_ap_protect_period && !in_year5_chapter && !mainss)
         || stage.ap_cost == 0
         || use_practice_ticket;
-    let ap_charged = if ap_protected { 0 } else { stage.ap_cost };
-    if !ap_protected {
-        let ap = state.get_i64(&["status", "ap"]).unwrap_or(0);
+    let ap_charged = if ap_protected && !continuous { 0 } else { stage.ap_cost };
+    if ap_charged > 0 {
+        let ap = if continuous {
+            crate::item::current_ap(state, now)
+        } else {
+            state.get_i64(&["status", "ap"]).unwrap_or(0)
+        };
         if ap < stage.ap_cost {
             return Ok(rejected);
         }
@@ -2220,6 +2251,19 @@ fn battle_start_checked(
         } else {
             0
         };
+    let ap_debit = if continuous {
+        ap_fail_return = if is_ap_protect != 0 {
+            ap_charged
+        } else {
+            ap_fail_return.clamp(0, ap_charged.saturating_sub(1))
+        };
+        ap_charged - ap_fail_return
+    } else {
+        ap_charged
+    };
+    if continuous && !continuous::debit_ap(state, now, ap_debit)? {
+        return Ok(rejected);
+    }
     let login_time = crate::tower::login_time_of(state);
     apply_start(
         state,
@@ -2238,7 +2282,12 @@ fn battle_start_checked(
             obsidian_entry,
             escort_task: escort_task.as_deref(),
         },
+        if continuous { 0 } else { ap_debit },
     )?;
+    if continuous && no_cost {
+        state.set_i64(&[DUNGEON, "stages", &stage.stage_id, "noCostCnt"], 0)?;
+        ext_set(state, &["battle", PENDING_BATTLE, "continuousApShield"], json!(true))?;
+    }
     if options.is_retro {
         ext_set(state, &["battle", PENDING_BATTLE, "isRetro"], json!(true))?;
     }
@@ -2264,7 +2313,7 @@ fn battle_start_checked(
         ext_set(state, &["battle", PENDING_BATTLE, "cartParts"], json!(parts))?;
     }
     // 任务事件：消耗理智（CostAp 分支 0，按实扣理智累加）。WAL 重放走 battle_start_replay。
-    crate::mission::on_cost_ap(state, package, ap_charged)?;
+    crate::mission::on_cost_ap(state, package, ap_debit)?;
     Ok(StandardBattleStartOutcome {
         result: 0,
         stage_id: stage.stage_id.clone(),
@@ -2315,6 +2364,7 @@ pub fn battle_start_replay(
             obsidian_entry,
             escort_task: None,
         },
+        ap_charged,
     )?;
     // 任务事件：消耗理智（与 live 开战同口径）。
     if let Some(package) = package {
@@ -2647,6 +2697,17 @@ fn battle_finish_checked(
         .and_then(Value::as_i64)
         .unwrap_or(0)
         .max(0);
+    let continuous = pending.get("continuous").is_some();
+    if continuous && complete_state >= 2 {
+        let deferred = pending.get("apFailReturn").and_then(Value::as_i64).unwrap_or(0);
+        if !continuous::debit_ap(state, now, deferred)? {
+            return Err(RuleError::bad_request("剩余理智不足以结算本场连续代理"));
+        }
+        crate::mission::on_cost_ap(state, package, deferred)?;
+        if pending["continuousApShield"].as_bool() == Some(true) {
+            state.set_i64(&[DUNGEON, "stages", &stage.stage_id, "noCostCnt"], 1)?;
+        }
+    }
     let squad = pending.get("squad").cloned().unwrap_or(json!({}));
     let assist_friend = pending
         .get("assistFriend")
@@ -2779,7 +2840,7 @@ fn battle_finish_checked(
     });
     // —— 失败：state 0 → 1、记录遭遇敌人、按 noCostCnt/ApFailReturn 返还理智 ——
     if complete_state == FAIL_STATE && !campaign_entry {
-        let mut refund = if stage.zone_id == year5::ZONE_ID || outcome.mainss || interlock.is_some() {
+        let mut refund = if continuous || stage.zone_id == year5::ZONE_ID || outcome.mainss || interlock.is_some() {
             pending.get("apFailReturn").and_then(Value::as_i64).unwrap_or(stage.ap_fail_return)
         } else {
             stage.ap_fail_return
@@ -2803,7 +2864,7 @@ fn battle_finish_checked(
                 outcome.state_after = state_before;
             }
             let no_cost = get_i64_in(&entry, "noCostCnt");
-            if no_cost > 0 {
+            if no_cost > 0 && !continuous {
                 refund = stage.ap_cost;
                 let next = no_cost - 1;
                 set_i64_in(&mut entry, "noCostCnt", next);
@@ -2826,7 +2887,7 @@ fn battle_finish_checked(
         if !enemy_keys.is_empty() {
             write_dex_enemy(state, &stage.stage_id, enemy_keys)?;
         }
-        if refund > 0 {
+        if refund > 0 && !continuous {
             grant_ap(state, now, refund)?;
         }
         crate::mission::on_collection_battle(state, package, now, &crate::mission::CollectionBattle {
@@ -3575,6 +3636,16 @@ fn battle_finish_checked(
     outcome.medal_counters = medal_outcome.counters;
     outcome.medal_vals = medal_outcome.vals;
     if complete_state >= 2 {
+        if stage.zone_id == year5::ZONE_ID {
+            outcome.fifth_anniv_settled = crate::fifth_anniv::on_battle_clear(
+                state,
+                package,
+                now,
+                &stage.stage_id,
+                complete_state,
+                &squad,
+            )?;
+        }
         if let Some(stats) = report
             .get("battleData")
             .and_then(|value| value.get("stats"))

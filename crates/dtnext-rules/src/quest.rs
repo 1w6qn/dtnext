@@ -547,6 +547,9 @@ pub fn finish_story_stage(
     let unlock_stages = crate::battle::scan_unlock_chain(&mut draft, package, stage_id, 3, now)?;
     crate::mainss::on_clear(&mut draft, package, stage_id, now, now)?;
     crate::mainss::record_special_story(&mut draft, package, stage_id, now)?;
+    if stage.zone_id == crate::activity_checkin::year5::ZONE_ID {
+        crate::fifth_anniv::refresh(&mut draft, package, now)?;
+    }
     crate::mainline_bp::on_story_clear(&mut draft, package, now, &stage)?;
     crate::mission::main_buff::on_clear(&mut draft, package, now, &stage)?;
     crate::act21side::on_public_stage_clear(&mut draft, package, stage_id, now)?;

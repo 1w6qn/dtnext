@@ -38,10 +38,11 @@ impl UseItemRequest {
 }
 
 /// 发放出去的物品（响应里的 items 元素，字段对齐客户端 ItemBundle）。
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
 pub struct GrantedItem {
     pub id: String,
     pub count: i64,
+    #[serde(rename = "type")]
     pub ty: String,
 }
 
