@@ -115,7 +115,7 @@
 | Act1HalfidleUpgradeChar | 2/0 | 次生预案活动期间，使战备中的8名干员达到2级精英职称 | activity 对应活动键（空）+ 活动路由（未实现） | C 需先实现路由 | 需先实现活动模块/路由（契约+net+shard+rules 全链路，≥500 行/活动；本批不做） |
 | Act25SideFinInvestigation | 2/2 | 完成[专项调查]中任意两个区域的调查，并领取奖励 | siracusaMap（仅 area 解锁位，无调查记录字段） | C 需先实现路由 | 需先实现活动模块/路由（契约+net+shard+rules 全链路，≥500 行/活动；本批不做） |
 | Act29SideSyncthesizeMelody | 2/2 | 在[循心觅迹]中累计解锁10种不同的情绪映相 | activity 对应活动键（空）+ 活动路由（未实现） | C 需先实现路由 | 需先实现活动模块/路由（契约+net+shard+rules 全链路，≥500 行/活动；本批不做） |
-| Act35SideFinishCarving | 2/2 | 完成通关[宝石铭刻]课程2次 | activity 对应活动键（空）+ 活动路由（未实现） | C 需先实现路由 | 需先实现活动模块/路由（契约+net+shard+rules 全链路，≥500 行/活动；本批不做） |
+| Act35SideFinishCarving | 2/2 | 宝石铭刻结课，目标 2 门和 6 门 | `activity.TYPE_ACT35SIDE.<活动>.record` | 已接入课程结算 | 按课程最高已通过轮次和结课阈值回算 |
 | Act38SideCompletePuzzle | 2/2 | 完成[烟花筹委会]委托2次 | activity 对应活动键（空）+ 活动路由（未实现） | C 需先实现路由 | 需先实现活动模块/路由（契约+net+shard+rules 全链路，≥500 行/活动；本批不做） |
 | Act42D0FinishChallenge | 2/0 | 纷争演绎活动期间，完成创伤干预内3个作战 | activity 对应活动键（空）+ 活动路由（未实现） | C 需先实现路由 | 需先实现活动模块/路由（契约+net+shard+rules 全链路，≥500 行/活动；本批不做） |
 | Act42D0UnlockArea | 2/2 | 纷争演绎活动期间，解锁拟构战场中的S区：战场核心 | activity 对应活动键（空）+ 活动路由（未实现） | C 需先实现路由 | 需先实现活动模块/路由（契约+net+shard+rules 全链路，≥500 行/活动；本批不做） |

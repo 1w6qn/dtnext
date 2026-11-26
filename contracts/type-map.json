@@ -7,14 +7,14 @@
     "classes": 24518,
     "request_classes": 747,
     "response_classes": 686,
-    "paths": 375,
-    "both": 272,
+    "paths": 384,
+    "both": 281,
     "request_only": 3,
     "response_only": 2,
     "unmatched": 98,
     "bind_pairs": 13,
     "bind_hits": 13,
-    "manual_overrides": 136
+    "manual_overrides": 145
   },
   "ground_truth": [
     {
@@ -235,6 +235,313 @@
         ]
       },
       "envelope": "delta"
+    },
+    {
+      "path": "/activity/act35side/buyCard",
+      "request": {
+        "class": "CarvingShopBuyCardRequest",
+        "confidence": "manual-override",
+        "base": null,
+        "fields": [
+          {
+            "name": "activityId",
+            "ty": "string"
+          },
+          {
+            "name": "slot",
+            "ty": "int"
+          }
+        ]
+      },
+      "response": {
+        "class": "CarvingShopBuyCardResponse",
+        "confidence": "manual-override",
+        "base": "PlayerDeltaResponse",
+        "fields": [
+          {
+            "name": "playerDataDelta",
+            "ty": "PlayerDataDelta"
+          }
+        ]
+      },
+      "envelope": "delta",
+      "evidence": "2.7.71 Torappu.UI.Carving.CarvingService.BUY_CARD 及同族 DTO。"
+    },
+    {
+      "path": "/activity/act35side/buySlot",
+      "request": {
+        "class": "CarvingShopBuySlotRequest",
+        "confidence": "manual-override",
+        "base": null,
+        "fields": [
+          {
+            "name": "activityId",
+            "ty": "string"
+          }
+        ]
+      },
+      "response": {
+        "class": "CarvingShopBuySlotResponse",
+        "confidence": "manual-override",
+        "base": "PlayerDeltaResponse",
+        "fields": [
+          {
+            "name": "playerDataDelta",
+            "ty": "PlayerDataDelta"
+          }
+        ]
+      },
+      "envelope": "delta",
+      "evidence": "2.7.71 Torappu.UI.Carving.CarvingService.BUY_SLOT 及同族 DTO。"
+    },
+    {
+      "path": "/activity/act35side/create",
+      "request": {
+        "class": "CarvingCreateGameRequest",
+        "confidence": "manual-override",
+        "base": null,
+        "fields": [
+          {
+            "name": "activityId",
+            "ty": "string"
+          },
+          {
+            "name": "challengeId",
+            "ty": "string"
+          }
+        ]
+      },
+      "response": {
+        "class": "CarvingCreateGameResponse",
+        "confidence": "manual-override",
+        "base": "PlayerDeltaResponse",
+        "fields": [
+          {
+            "name": "playerDataDelta",
+            "ty": "PlayerDataDelta"
+          }
+        ]
+      },
+      "envelope": "delta",
+      "evidence": "2.7.71 Torappu.UI.Carving.CarvingService.CREATE_GAME 及同族 DTO。"
+    },
+    {
+      "path": "/activity/act35side/nextRound",
+      "request": {
+        "class": "CarvingNextRoundRequest",
+        "confidence": "manual-override",
+        "base": null,
+        "fields": [
+          {
+            "name": "activityId",
+            "ty": "string"
+          }
+        ]
+      },
+      "response": {
+        "class": "CarvingNextRoundResponse",
+        "confidence": "manual-override",
+        "base": "PlayerDeltaResponse",
+        "fields": [
+          {
+            "name": "playerDataDelta",
+            "ty": "PlayerDataDelta"
+          }
+        ]
+      },
+      "envelope": "delta",
+      "evidence": "2.7.71 Torappu.UI.Carving.CarvingService.NEXT_ROUND 及同族 DTO。"
+    },
+    {
+      "path": "/activity/act35side/process",
+      "request": {
+        "class": "CarvingProcessRequest",
+        "confidence": "manual-override",
+        "base": null,
+        "fields": [
+          {
+            "name": "activityId",
+            "ty": "string"
+          },
+          {
+            "name": "cards",
+            "ty": "List<string>"
+          }
+        ]
+      },
+      "response": {
+        "class": "CarvingProcessResponse",
+        "confidence": "manual-override",
+        "base": "PlayerDeltaResponse",
+        "fields": [
+          {
+            "name": "playerDataDelta",
+            "ty": "PlayerDataDelta"
+          },
+          {
+            "name": "pushMessage",
+            "ty": "List<PlayerPushMessage>"
+          },
+          {
+            "name": "score",
+            "ty": "int"
+          },
+          {
+            "name": "isTaskFinished",
+            "ty": "bool"
+          },
+          {
+            "name": "frames",
+            "ty": "List<CarvingProcessFrame>"
+          }
+        ]
+      },
+      "envelope": "delta",
+      "evidence": "2.7.71 Torappu.UI.Carving.CarvingService.PROCESS 及同族 DTO。"
+    },
+    {
+      "path": "/activity/act35side/refreshShop",
+      "request": {
+        "class": "CarvingRefreshShopRequest",
+        "confidence": "manual-override",
+        "base": null,
+        "fields": [
+          {
+            "name": "activityId",
+            "ty": "string"
+          }
+        ]
+      },
+      "response": {
+        "class": "CarvingRefreshShopResponse",
+        "confidence": "manual-override",
+        "base": "PlayerDeltaResponse",
+        "fields": [
+          {
+            "name": "playerDataDelta",
+            "ty": "PlayerDataDelta"
+          }
+        ]
+      },
+      "envelope": "delta",
+      "evidence": "2.7.71 Torappu.UI.Carving.CarvingService.REFRESH_SHOP 及同族 DTO。"
+    },
+    {
+      "path": "/activity/act35side/settle",
+      "request": {
+        "class": "CarvingSettleRequest",
+        "confidence": "manual-override",
+        "base": null,
+        "fields": [
+          {
+            "name": "activityId",
+            "ty": "string"
+          }
+        ]
+      },
+      "response": {
+        "class": "CarvingSettleResponse",
+        "confidence": "manual-override",
+        "base": "PlayerDeltaResponse",
+        "fields": [
+          {
+            "name": "playerDataDelta",
+            "ty": "PlayerDataDelta"
+          },
+          {
+            "name": "pushMessage",
+            "ty": "List<PlayerPushMessage>"
+          },
+          {
+            "name": "challengeId",
+            "ty": "string"
+          },
+          {
+            "name": "score",
+            "ty": "int"
+          },
+          {
+            "name": "oldRound",
+            "ty": "int"
+          },
+          {
+            "name": "newRound",
+            "ty": "int"
+          },
+          {
+            "name": "pointStage",
+            "ty": "int"
+          },
+          {
+            "name": "pointRound",
+            "ty": "int"
+          },
+          {
+            "name": "pointBefore",
+            "ty": "int"
+          },
+          {
+            "name": "pointAfter",
+            "ty": "int"
+          }
+        ]
+      },
+      "envelope": "delta",
+      "evidence": "2.7.71 Torappu.UI.Carving.CarvingService.SETTLE 及同族 DTO。"
+    },
+    {
+      "path": "/activity/act35side/toBuy",
+      "request": {
+        "class": "CarvingShopToBuyRequest",
+        "confidence": "manual-override",
+        "base": null,
+        "fields": [
+          {
+            "name": "activityId",
+            "ty": "string"
+          }
+        ]
+      },
+      "response": {
+        "class": "CarvingShopToBuyResponse",
+        "confidence": "manual-override",
+        "base": "PlayerDeltaResponse",
+        "fields": [
+          {
+            "name": "playerDataDelta",
+            "ty": "PlayerDataDelta"
+          }
+        ]
+      },
+      "envelope": "delta",
+      "evidence": "2.7.71 Torappu.UI.Carving.CarvingService.TO_BUY 及同族 DTO。"
+    },
+    {
+      "path": "/activity/act35side/toProcess",
+      "request": {
+        "class": "CarvingShopToProcessRequest",
+        "confidence": "manual-override",
+        "base": null,
+        "fields": [
+          {
+            "name": "activityId",
+            "ty": "string"
+          }
+        ]
+      },
+      "response": {
+        "class": "CarvingShopToProcessResponse",
+        "confidence": "manual-override",
+        "base": "PlayerDeltaResponse",
+        "fields": [
+          {
+            "name": "playerDataDelta",
+            "ty": "PlayerDataDelta"
+          }
+        ]
+      },
+      "envelope": "delta",
+      "evidence": "2.7.71 Torappu.UI.Carving.CarvingService.TO_PROCESS 及同族 DTO。"
     },
     {
       "path": "/activity/act46side/endRound",

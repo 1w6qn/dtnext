@@ -1453,6 +1453,10 @@ fn evaluate(
                 target: 1,
             })
         }
+        crate::act35side::MEDAL_TEMPLATE => Some(Derived::Progress {
+            progress: crate::act35side::cleared_courses(state, pkg, param.first()?)?,
+            target: param_num(param, 1, 0),
+        }),
         "Act1ArcadeCollectAllBadge" => {
             crate::arcade::has_all_badges(state, pkg, now, param.first()?).map(Derived::Flag)
         }

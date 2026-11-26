@@ -1,6 +1,6 @@
 {
  "version": 1,
- "source": "reference/arknights-2.7.71-csharp · Assembly-CSharp/Torappu.Network/ServiceCode.cs（2026-11-03 只读抽取）、RL06Service.cs 废品服务码与 MonopolyService.cs 研发部服务码，并补入 PC 2.7.91 回收站服务码",
+ "source": "reference/arknights-2.7.71-csharp · Assembly-CSharp/Torappu.Network/ServiceCode.cs（2026-11-03 只读抽取）、RL06Service.cs 废品服务码、CarvingService.cs 宝石铭刻服务码与 MonopolyService.cs 研发部服务码，并补入 PC 2.7.91 回收站服务码",
  "note": "客户端 ServiceCode 面（含服务端补充项）。path 已归一化（trim + 补前导 /），raw_path 保留原始字面量（含无前导斜杠、尾随空格等畸形）；match 表示该路径与客户端常量的对应方式：exact 精确常量、segment 段拼接、loose 宽松匹配、missing 客户端无此常量（服务端独有）；refs 为同批路由统计命中条数。",
  "codes": [
   {
@@ -33,6 +33,69 @@
    "match": "exact",
    "refs": 0,
    "note": "账号态同步；同时列入 `ANTI_DATA_SERVICES`（反作弊关注名单）。"
+  },
+  {
+   "code": "CREATE_GAME",
+   "path": "/activity/act35side/create",
+   "raw_path": "/activity/act35side/create",
+   "match": "exact",
+   "refs": 0
+  },
+  {
+   "code": "TO_BUY",
+   "path": "/activity/act35side/toBuy",
+   "raw_path": "/activity/act35side/toBuy",
+   "match": "exact",
+   "refs": 0
+  },
+  {
+   "code": "REFRESH_SHOP",
+   "path": "/activity/act35side/refreshShop",
+   "raw_path": "/activity/act35side/refreshShop",
+   "match": "exact",
+   "refs": 0
+  },
+  {
+   "code": "BUY_CARD",
+   "path": "/activity/act35side/buyCard",
+   "raw_path": "/activity/act35side/buyCard",
+   "match": "exact",
+   "refs": 0
+  },
+  {
+   "code": "BUY_SLOT",
+   "path": "/activity/act35side/buySlot",
+   "raw_path": "/activity/act35side/buySlot",
+   "match": "exact",
+   "refs": 0
+  },
+  {
+   "code": "TO_PROCESS",
+   "path": "/activity/act35side/toProcess",
+   "raw_path": "/activity/act35side/toProcess",
+   "match": "exact",
+   "refs": 0
+  },
+  {
+   "code": "PROCESS",
+   "path": "/activity/act35side/process",
+   "raw_path": "/activity/act35side/process",
+   "match": "exact",
+   "refs": 0
+  },
+  {
+   "code": "NEXT_ROUND",
+   "path": "/activity/act35side/nextRound",
+   "raw_path": "/activity/act35side/nextRound",
+   "match": "exact",
+   "refs": 0
+  },
+  {
+   "code": "SETTLE",
+   "path": "/activity/act35side/settle",
+   "raw_path": "/activity/act35side/settle",
+   "match": "exact",
+   "refs": 0
   },
   {
    "code": "MONOPOLY_START_GAME",

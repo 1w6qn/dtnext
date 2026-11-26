@@ -118,7 +118,7 @@
 | `Act1HalfidleUpgradeChar` | 2/0 | act1vhalfidle(HALFIDLE_VERIFY1) | 次生预案活动期间，使战备中的8名干员达到2级精英职称 | 次生预案路由未实现 |
 | `Act42sideUnlockGunCnt` | 2/0 | act42sre(TYPE_ACT42SIDE) | 完成[制铳师之夜]中任意2名角色的全部订单并领取奖励 | 制铳师之夜无路由；activity 为空 |
 | `Act38SideCompletePuzzle` | 2/2 | act38sre(TYPE_ACT38SIDE) | 完成[烟花筹委会]委托2次 | 烟花筹委会无路由；activity 为空 |
-| `Act35SideFinishCarving` | 2/2 | act35sre(TYPE_ACT35SIDE) | 完成通关[宝石铭刻]课程2次 | 宝石铭刻无路由；activity 为空 |
+| `Act35SideFinishCarving` | 2/2 | act35sre(TYPE_ACT35SIDE) | 达到 2 门课程结课，镀层要求 6 门 | 已接入课程结算，见[规则层设计](../design.md#9-规则层) |
 | `Act29SideSyncthesizeMelody` | 2/2 | act29sre(TYPE_ACT29SIDE) | 在[循心觅迹]中累计解锁10种不同的情绪映相 | 崔林特尔梅之金无路由；activity 分区为空 |
 | `Act42D0UnlockArea` | 2/2 | act42d0(TYPE_ACT42D0) | 纷争演绎活动期间，解锁拟构战场中的S区：战场核心 | 纷争演绎无路由；activity.TYPE_ACT42D0 真实档为空 |
 | `Act42D0FinishChallenge` | 2/0 | act42d0(TYPE_ACT42D0) | 纷争演绎活动期间，完成创伤干预内3个作战 | 纷争演绎无路由；activity.TYPE_ACT42D0 真实档为空 |

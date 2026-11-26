@@ -1508,3 +1508,4 @@ pub const OP_AUTOCHESS: u16 = 307;
 pub const OP_ACT46SIDE: u16 = 308;
 /// 视相博物馆玩家状态，使用 OP_USER_COMMIT_V2 记录已提交分区。
 pub const OP_ARCADE: u16 = 309;
+pub const OP_ACT35SIDE: u16 = 310;

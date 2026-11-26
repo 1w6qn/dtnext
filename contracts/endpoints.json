@@ -6029,6 +6029,11 @@
             "kind": "json"
           },
           {
+            "name": "push_message",
+            "wire": "pushMessage",
+            "kind": "optional-json"
+          },
+          {
             "name": "playerDataDelta",
             "kind": "delta"
           }
@@ -7900,6 +7905,211 @@
       },
       "handler": "mail-collection-get-list",
       "auth": true
+    },
+    {
+      "service": "activity/act35side/create",
+      "path": "/activity/act35side/create",
+      "method": "POST",
+      "request": "CarvingCreateGameRequest",
+      "response": "CarvingCreateGameResponse",
+      "envelope": "delta",
+      "priority": 1,
+      "status": 200,
+      "state": "implemented",
+      "source": "client-decompiled",
+      "body": {
+        "mode": "strict-object",
+        "fields": [
+          { "name": "activity_id", "wire": ["activityId"], "ty": "string", "required": true },
+          { "name": "challenge_id", "wire": ["challengeId"], "ty": "string", "required": true }
+        ]
+      },
+      "handler": "act35side-create",
+      "auth": true
+    },
+    {
+      "service": "activity/act35side/toBuy",
+      "path": "/activity/act35side/toBuy",
+      "method": "POST",
+      "request": "CarvingShopToBuyRequest",
+      "response": "CarvingShopToBuyResponse",
+      "envelope": "delta",
+      "priority": 1,
+      "status": 200,
+      "state": "implemented",
+      "source": "client-decompiled",
+      "body": {
+        "mode": "strict-object",
+        "fields": [
+          { "name": "activity_id", "wire": ["activityId"], "ty": "string", "required": true }
+        ]
+      },
+      "handler": "act35side-to-buy",
+      "auth": true
+    },
+    {
+      "service": "activity/act35side/refreshShop",
+      "path": "/activity/act35side/refreshShop",
+      "method": "POST",
+      "request": "CarvingRefreshShopRequest",
+      "response": "CarvingRefreshShopResponse",
+      "envelope": "delta",
+      "priority": 1,
+      "status": 200,
+      "state": "implemented",
+      "source": "client-decompiled",
+      "body": {
+        "mode": "strict-object",
+        "fields": [
+          { "name": "activity_id", "wire": ["activityId"], "ty": "string", "required": true }
+        ]
+      },
+      "handler": "act35side-refresh-shop",
+      "auth": true
+    },
+    {
+      "service": "activity/act35side/buyCard",
+      "path": "/activity/act35side/buyCard",
+      "method": "POST",
+      "request": "CarvingShopBuyCardRequest",
+      "response": "CarvingShopBuyCardResponse",
+      "envelope": "delta",
+      "priority": 1,
+      "status": 200,
+      "state": "implemented",
+      "source": "client-decompiled",
+      "body": {
+        "mode": "strict-object",
+        "fields": [
+          { "name": "activity_id", "wire": ["activityId"], "ty": "string", "required": true },
+          { "name": "slot", "wire": ["slot"], "ty": "i64", "required": true }
+        ]
+      },
+      "handler": "act35side-buy-card",
+      "auth": true
+    },
+    {
+      "service": "activity/act35side/buySlot",
+      "path": "/activity/act35side/buySlot",
+      "method": "POST",
+      "request": "CarvingShopBuySlotRequest",
+      "response": "CarvingShopBuySlotResponse",
+      "envelope": "delta",
+      "priority": 1,
+      "status": 200,
+      "state": "implemented",
+      "source": "client-decompiled",
+      "body": {
+        "mode": "strict-object",
+        "fields": [
+          { "name": "activity_id", "wire": ["activityId"], "ty": "string", "required": true }
+        ]
+      },
+      "handler": "act35side-buy-slot",
+      "auth": true
+    },
+    {
+      "service": "activity/act35side/toProcess",
+      "path": "/activity/act35side/toProcess",
+      "method": "POST",
+      "request": "CarvingShopToProcessRequest",
+      "response": "CarvingShopToProcessResponse",
+      "envelope": "delta",
+      "priority": 1,
+      "status": 200,
+      "state": "implemented",
+      "source": "client-decompiled",
+      "body": {
+        "mode": "strict-object",
+        "fields": [
+          { "name": "activity_id", "wire": ["activityId"], "ty": "string", "required": true }
+        ]
+      },
+      "handler": "act35side-to-process",
+      "auth": true
+    },
+    {
+      "service": "activity/act35side/process",
+      "path": "/activity/act35side/process",
+      "method": "POST",
+      "request": "CarvingProcessRequest",
+      "response": "CarvingProcessResponse",
+      "envelope": "delta",
+      "priority": 1,
+      "status": 200,
+      "state": "implemented",
+      "source": "client-decompiled",
+      "body": {
+        "mode": "strict-object",
+        "fields": [
+          { "name": "activity_id", "wire": ["activityId"], "ty": "string", "required": true },
+          { "name": "cards", "wire": ["cards"], "ty": "string-list", "required": true }
+        ]
+      },
+      "handler": "act35side-process",
+      "auth": true,
+      "response_layout": {
+        "fields": [
+          { "name": "score", "kind": "i64" },
+          { "name": "is_task_finished", "wire": "isTaskFinished", "kind": "bool" },
+          { "name": "frames", "kind": "json" },
+          { "name": "playerDataDelta", "kind": "delta" }
+        ]
+      }
+    },
+    {
+      "service": "activity/act35side/nextRound",
+      "path": "/activity/act35side/nextRound",
+      "method": "POST",
+      "request": "CarvingNextRoundRequest",
+      "response": "CarvingNextRoundResponse",
+      "envelope": "delta",
+      "priority": 1,
+      "status": 200,
+      "state": "implemented",
+      "source": "client-decompiled",
+      "body": {
+        "mode": "strict-object",
+        "fields": [
+          { "name": "activity_id", "wire": ["activityId"], "ty": "string", "required": true }
+        ]
+      },
+      "handler": "act35side-next-round",
+      "auth": true
+    },
+    {
+      "service": "activity/act35side/settle",
+      "path": "/activity/act35side/settle",
+      "method": "POST",
+      "request": "CarvingSettleRequest",
+      "response": "CarvingSettleResponse",
+      "envelope": "delta",
+      "priority": 1,
+      "status": 200,
+      "state": "implemented",
+      "source": "client-decompiled",
+      "body": {
+        "mode": "strict-object",
+        "fields": [
+          { "name": "activity_id", "wire": ["activityId"], "ty": "string", "required": true }
+        ]
+      },
+      "handler": "act35side-settle",
+      "auth": true,
+      "response_layout": {
+        "fields": [
+          { "name": "challenge_id", "wire": "challengeId", "kind": "json" },
+          { "name": "score", "kind": "i64" },
+          { "name": "old_round", "wire": "oldRound", "kind": "i64" },
+          { "name": "new_round", "wire": "newRound", "kind": "i64" },
+          { "name": "point_stage", "wire": "pointStage", "kind": "i64" },
+          { "name": "point_round", "wire": "pointRound", "kind": "i64" },
+          { "name": "point_before", "wire": "pointBefore", "kind": "i64" },
+          { "name": "point_after", "wire": "pointAfter", "kind": "i64" },
+          { "name": "push_message", "wire": "pushMessage", "kind": "optional-json" },
+          { "name": "playerDataDelta", "kind": "delta" }
+        ]
+      }
     },
     {
       "service": "activity/act46side/startGame",

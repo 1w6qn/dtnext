@@ -81,6 +81,109 @@
       "evidence": "2.7.71 ActivityServiceCode.REWARD_ALL_MILESTONE、同名 DTO，以及 Act1ArcadeMilestoneGroupViewModel 的全部领取入口。"
     },
     {
+      "path": "/activity/act35side/create",
+      "request": "CarvingCreateGameRequest",
+      "response": "CarvingCreateGameResponse",
+      "request_fields": [
+        { "name": "activityId", "ty": "string" },
+        { "name": "challengeId", "ty": "string" }
+      ],
+      "evidence": "2.7.71 Torappu.UI.Carving.CarvingService.CREATE_GAME 及同族 DTO。"
+    },
+    {
+      "path": "/activity/act35side/toBuy",
+      "request": "CarvingShopToBuyRequest",
+      "response": "CarvingShopToBuyResponse",
+      "request_fields": [
+        { "name": "activityId", "ty": "string" }
+      ],
+      "evidence": "2.7.71 Torappu.UI.Carving.CarvingService.TO_BUY 及同族 DTO。"
+    },
+    {
+      "path": "/activity/act35side/refreshShop",
+      "request": "CarvingRefreshShopRequest",
+      "response": "CarvingRefreshShopResponse",
+      "request_fields": [
+        { "name": "activityId", "ty": "string" }
+      ],
+      "evidence": "2.7.71 Torappu.UI.Carving.CarvingService.REFRESH_SHOP 及同族 DTO。"
+    },
+    {
+      "path": "/activity/act35side/buyCard",
+      "request": "CarvingShopBuyCardRequest",
+      "response": "CarvingShopBuyCardResponse",
+      "request_fields": [
+        { "name": "activityId", "ty": "string" },
+        { "name": "slot", "ty": "int" }
+      ],
+      "evidence": "2.7.71 Torappu.UI.Carving.CarvingService.BUY_CARD 及同族 DTO。"
+    },
+    {
+      "path": "/activity/act35side/buySlot",
+      "request": "CarvingShopBuySlotRequest",
+      "response": "CarvingShopBuySlotResponse",
+      "request_fields": [
+        { "name": "activityId", "ty": "string" }
+      ],
+      "evidence": "2.7.71 Torappu.UI.Carving.CarvingService.BUY_SLOT 及同族 DTO。"
+    },
+    {
+      "path": "/activity/act35side/toProcess",
+      "request": "CarvingShopToProcessRequest",
+      "response": "CarvingShopToProcessResponse",
+      "request_fields": [
+        { "name": "activityId", "ty": "string" }
+      ],
+      "evidence": "2.7.71 Torappu.UI.Carving.CarvingService.TO_PROCESS 及同族 DTO。"
+    },
+    {
+      "path": "/activity/act35side/process",
+      "request": "CarvingProcessRequest",
+      "response": "CarvingProcessResponse",
+      "request_fields": [
+        { "name": "activityId", "ty": "string" },
+        { "name": "cards", "ty": "List<string>" }
+      ],
+      "response_fields": [
+        { "name": "playerDataDelta", "ty": "PlayerDataDelta" },
+        { "name": "pushMessage", "ty": "List<PlayerPushMessage>" },
+        { "name": "score", "ty": "int" },
+        { "name": "isTaskFinished", "ty": "bool" },
+        { "name": "frames", "ty": "List<CarvingProcessFrame>" }
+      ],
+      "evidence": "2.7.71 Torappu.UI.Carving.CarvingService.PROCESS 及同族 DTO。"
+    },
+    {
+      "path": "/activity/act35side/nextRound",
+      "request": "CarvingNextRoundRequest",
+      "response": "CarvingNextRoundResponse",
+      "request_fields": [
+        { "name": "activityId", "ty": "string" }
+      ],
+      "evidence": "2.7.71 Torappu.UI.Carving.CarvingService.NEXT_ROUND 及同族 DTO。"
+    },
+    {
+      "path": "/activity/act35side/settle",
+      "request": "CarvingSettleRequest",
+      "response": "CarvingSettleResponse",
+      "request_fields": [
+        { "name": "activityId", "ty": "string" }
+      ],
+      "response_fields": [
+        { "name": "playerDataDelta", "ty": "PlayerDataDelta" },
+        { "name": "pushMessage", "ty": "List<PlayerPushMessage>" },
+        { "name": "challengeId", "ty": "string" },
+        { "name": "score", "ty": "int" },
+        { "name": "oldRound", "ty": "int" },
+        { "name": "newRound", "ty": "int" },
+        { "name": "pointStage", "ty": "int" },
+        { "name": "pointRound", "ty": "int" },
+        { "name": "pointBefore", "ty": "int" },
+        { "name": "pointAfter", "ty": "int" }
+      ],
+      "evidence": "2.7.71 Torappu.UI.Carving.CarvingService.SETTLE 及同族 DTO。"
+    },
+    {
       "path": "/activity/act46side/startGame",
       "request": "MonopolyStartGameRequest",
       "response": "MonopolyStartGameResponse",

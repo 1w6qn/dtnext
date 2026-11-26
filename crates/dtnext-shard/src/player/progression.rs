@@ -812,11 +812,13 @@ impl PlayerWorker {
             "finishStoryStage"
         );
         let rewards = Self::granted_items_json(&outcome.rewards)?;
+        let push = crate::act35side::with_unlock_push(None, outcome.carving_unlock.as_deref())?;
         let part = self.take_delta_part();
         Ok((
             ShardReply {
                 bytes: Bytes::from(response::quest_finish_story_stage_body(
                     &rewards,
+                    push.as_deref(),
                     part.as_bytes(),
                 )),
                 gzip: false,

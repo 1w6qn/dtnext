@@ -1,6 +1,7 @@
 //! 每分片线程独占本片玩家状态并按 uid 执行命令。
 //! 请求循环见 `runtime`，状态库、WAL 与恢复生命周期见 `storage`，规则解释见 `replay`。
 
+mod act35side;
 mod act46side;
 mod activity_checkin;
 mod april_fool;
@@ -31,7 +32,9 @@ mod tower;
 pub use arkhub::{arkhub_pixel_publish_period, arkhub_pixel_shard, ArkhubCommand, ARKHUB_ACTIVITY_ID, ARKHUB_PIXEL_BYTES, ARKHUB_PIXEL_PUBLISH_LIMIT};
 pub use dtnext_rules::social_profile::SocialProfileContext;
 pub use request::parse_recycle_cost_items;
-pub use request::{Act46SideCommand, ArcadeCommand, ClueOp, MailGrantItem, Rlv2Command, ShardRequest};
+pub use request::{
+    Act35SideCommand, Act46SideCommand, ArcadeCommand, ClueOp, MailGrantItem, Rlv2Command, ShardRequest,
+};
 pub use router::{
     ControlError, ControlHandle, ControlPlayer, ControlPlayerMeta, ControlReply, ControlRequest,
     ControlResult, ControlRouter, ControlStats, ShardHandle, ShardRouter,
@@ -500,6 +503,7 @@ impl ShardWorker {
         // 先确保状态已物化（恢复失败时不要写一条无法重放的 WAL 记录）。
         self.player_mut(uid).map_err(anyhow_to_shard)?;
         self.refresh_retro(uid, ts)?;
+        self.refresh_act35side(uid, ts)?;
         self.refresh_act46side(uid, ts, None)?;
         self.refresh_arcade(uid, ts)?;
         self.refresh_autochess(uid, ts)?;
@@ -554,6 +558,7 @@ impl ShardWorker {
     }
 
     fn sync_status(&mut self, uid: &str, ts: i64) -> ShardResult {
+        self.refresh_act35side(uid, ts)?;
         self.refresh_act46side(uid, ts, None)?;
         self.refresh_arcade(uid, ts)?;
         self.player_mut(uid).map_err(anyhow_to_shard)?;
@@ -4982,6 +4987,8 @@ impl ShardWorker {
             Self::equipment_mission_push(&outcome.equip_missions),
             outer_open.as_deref(),
         )?;
+        let push_message =
+            act35side::with_unlock_push(push_message, outcome.carving_unlock.as_deref())?;
         Self::tower_bytes(response::quest_battle_finish_body(
             outcome.result,
             outcome.ap_fail_return,

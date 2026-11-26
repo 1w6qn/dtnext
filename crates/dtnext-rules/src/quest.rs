@@ -451,6 +451,7 @@ pub struct FinishStoryOutcome {
     pub rewards: Vec<GrantedItem>,
     /// 本次结算新解锁的关卡 id（内部 StageTable.UnlockCondition 链扫描结果，不单独下发）。
     pub unlock_stages: Vec<String>,
+    pub carving_unlock: Option<String>,
     /// 是否写过存档（决定 delta 是否有内容）。
     pub changed: bool,
 }
@@ -543,11 +544,13 @@ pub fn finish_story_stage(
         now,
         &story_rewards(package, stage_id),
     )?;
+    let carving_unlock = crate::act35side::refresh(&mut draft, package, now, Some((stage_id, 0)))?;
     *state = draft;
     Ok(FinishStoryOutcome {
         result: 0,
         rewards,
         unlock_stages,
+        carving_unlock,
         changed: true,
     })
 }

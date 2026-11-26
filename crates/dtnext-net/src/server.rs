@@ -15,6 +15,9 @@ use dtnext_shard::{ClueOp, ShardRequest, ShardResult};
 
 use crate::state::ServerState;
 
+#[path = "act35side_routes.rs"]
+mod act35side_routes;
+
 #[path = "act46side_routes.rs"]
 mod act46side_routes;
 
@@ -270,6 +273,17 @@ async fn handle_inner(
                 },
             )
             .await
+        }
+        Handler::Act35sideCreate
+        | Handler::Act35sideToBuy
+        | Handler::Act35sideRefreshShop
+        | Handler::Act35sideBuyCard
+        | Handler::Act35sideBuySlot
+        | Handler::Act35sideToProcess
+        | Handler::Act35sideProcess
+        | Handler::Act35sideNextRound
+        | Handler::Act35sideSettle => {
+            act35side_routes::dispatch(handler, &state, &uid, &body, clock, endpoint.status).await
         }
         Handler::Act46sideStartGame
         | Handler::Act46sideMove
