@@ -24,6 +24,14 @@ impl ShardWorker {
         command: ArcadeCommand,
     ) -> ShardResult {
         if let ArcadeCommand::Claim { activity_id, milestone_id } = &command {
+            if activity_id == dtnext_rules::multiplay_verify2::ID {
+                return self.multiplay_verify2_command(
+                    uid,
+                    now,
+                    dtnext_rules::multiplay_verify2::Action::ClaimMilestone,
+                    &json!({"activityId":activity_id,"milestoneId":milestone_id}),
+                );
+            }
             if dtnext_rules::halfidle::is_activity(activity_id) {
                 return self.halfidle_claim(uid, now, milestone_id.as_deref());
             }

@@ -1569,3 +1569,4 @@ pub const OP_INTERLOCK: u16 = 353;
 pub const OP_FIFTH_ANNIV: u16 = 354;
 /// 多维合作的活动状态随 OP_USER_COMMIT_V2 保存。
 pub const OP_MULTIPLAY: u16 = 355;
+pub const OP_MULTIPLAY_VERIFY2: u16 = 356;

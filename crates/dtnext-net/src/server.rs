@@ -115,6 +115,8 @@ mod enemy_duel_routes;
 mod multiplay_routes;
 #[path = "multiplay_v3_routes.rs"]
 mod multiplay_v3_routes;
+#[path = "multiplay_verify2_routes.rs"]
+mod multiplay_verify2_routes;
 
 #[path = "rlv2_routes.rs"]
 mod rlv2_routes;
@@ -487,6 +489,19 @@ async fn handle_inner(
         | Handler::MultiplayGetForbiddenStatus
         | Handler::MultiplayUploadClientLog => {
             multiplay_routes::dispatch(handler, &state, &uid, &body, clock, host).await
+        }
+        Handler::MultiplayVerify2GetInfo
+        | Handler::MultiplayVerify2SetSquads
+        | Handler::MultiplayVerify2CreateTeam
+        | Handler::MultiplayVerify2JoinTeam
+        | Handler::MultiplayVerify2StartMatch
+        | Handler::MultiplayVerify2QueryMatch
+        | Handler::MultiplayVerify2BattleStart
+        | Handler::MultiplayVerify2BattleFinish
+        | Handler::MultiplayVerify2GuideBattleStart
+        | Handler::MultiplayVerify2GuideBattleFinish
+        | Handler::MultiplayVerify2Report => {
+            multiplay_verify2_routes::dispatch(handler, &state, &uid, &body, clock, host).await
         }
         Handler::MultiplayV3GetInfo
         | Handler::MultiplayV3SetSquads

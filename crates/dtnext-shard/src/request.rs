@@ -2481,6 +2481,13 @@ pub enum ShardRequest {
         args: serde_json::Value,
         reply: oneshot::Sender<ShardResult>,
     },
+    MultiplayVerify2 {
+        uid: String,
+        now: i64,
+        action: dtnext_rules::multiplay_verify2::Action,
+        args: serde_json::Value,
+        reply: tokio::sync::oneshot::Sender<ShardResult>,
+    },
     MultiplayV3 {
         uid: String,
         now: i64,
@@ -2784,6 +2791,7 @@ impl ShardRequest {
             | Self::EnemyDuelCommand { .. }
             | Self::MultiplayV3 { .. }
             | Self::Multiplay { .. }
+            | Self::MultiplayVerify2 { .. }
             | Self::Arkhub { .. }
             | Self::GalleryCommand { .. }
             | Self::GalleryThumbnail { .. }

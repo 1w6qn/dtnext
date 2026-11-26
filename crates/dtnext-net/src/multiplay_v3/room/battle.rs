@@ -9,7 +9,7 @@ use tokio::time::Instant;
 use crate::autochess::codec::{Frame, Writer};
 
 use super::super::wire::{self, Message, Settlement};
-use super::super::{BattleFinish, BattleStart, IDLE_TIMEOUT, ticket};
+use super::super::{BattleFinish, BattleStart, IDLE_TIMEOUT, seat_token, ticket};
 use super::{Card, Room, Seat};
 
 const LOAD_TIMEOUT: Duration = Duration::from_secs(60);
@@ -27,7 +27,7 @@ pub(in crate::multiplay_v3) struct ScenePlayer {
     pub position: i8,
     pub cards: Vec<Card>,
     pub buff: String,
-    profile: Value,
+    pub profile: Value,
     seat: Option<Seat>,
     ready: bool,
     pending: Vec<Vec<u8>>,
@@ -59,9 +59,11 @@ pub(in crate::multiplay_v3) struct Scene {
     pub deadline: i64,
     pub seed: i32,
     pub reverse: bool,
+    pub verify2: bool,
     pub players: BTreeMap<String, ScenePlayer>,
     pub created: Instant,
     mode: String,
+    random_stage: bool,
     mentor: String,
     started: Option<i64>,
     closed: Option<(Instant, i64, u8)>,
@@ -95,7 +97,7 @@ impl Scene {
                 "title":member.profile["title"],
             });
             (uid.clone(), ScenePlayer {
-                token: ticket(),
+                token: seat_token(room.verify2()),
                 position: member.position,
                 cards: source.selected.clone(),
                 buff: source.buff.clone(),
@@ -115,9 +117,11 @@ impl Scene {
             deadline: now + SCENE_TIMEOUT.as_secs() as i64,
             seed: (OsRng.next_u32() & i32::MAX as u32) as i32,
             reverse: room.reverse,
+            verify2: room.verify2(),
             players,
             created: Instant::now(),
             mode: room.mode.clone(),
+            random_stage: room.matching || room.random_stage != 0,
             mentor: room.mentor_uid.clone(),
             started: None,
             closed: None,
@@ -153,6 +157,7 @@ impl Scene {
             partner_uid: partner_uid.clone(),
             reverse: self.reverse,
             mentor: self.mentor == uid,
+            random_stage: self.random_stage,
             photo_players: json!({
                 "mine":mine.profile,"mate":partner.profile,
                 "mineChars":chars(mine),"mateChars":chars(partner),
@@ -167,7 +172,17 @@ impl Scene {
             (_, Some(withdrawn)) => {
                 json!({"earlyQuit":true,"mateQuit":withdrawn != uid,"win":false})
             }
-            (0, _) => self.players.get(uid)?.settlement.as_ref()?.outcome(),
+            (0, _) => {
+                let settlement = self.players.get(uid)?.settlement.as_ref()?;
+                let mut outcome = settlement.outcome();
+                if self.verify2 {
+                    let partner = self.players.get(&battle.partner_uid)?.settlement.as_ref()?;
+                    for (key, result_key) in [("comment", "comment"), ("buff", "buffId")] {
+                        outcome[key] = json!({"mine":settlement.result_info[result_key],"mate":partner.result_info[result_key]});
+                    }
+                }
+                outcome
+            }
             _ => return None,
         };
         Some(BattleFinish { battle, outcome })
@@ -387,6 +402,11 @@ impl Scene {
                     body: mark,
                 });
             }
+            Message::Verify2Mark(op, row, col) if started => {
+                let mut out = Writer::new();
+                out.write_string2(uid)?.write_u8(op).write_i32(row).write_i32(col);
+                self.broadcast(wire::frame(120, out));
+            }
             Message::Pause(action) if started => self.pause(uid, action)?,
             Message::Status => {
                 for (uid, other) in &self.players {
@@ -427,7 +447,7 @@ impl Scene {
                         && a.checksum == b.checksum
                         && a.hp == b.hp
                         && a.kills == b.kills
-                        && result_matches(a, b);
+                        && if self.verify2 { verify2_result_matches(a, b) } else { result_matches(a, b) };
                     self.close(if verified { 0 } else { 5 }, now);
                 }
             }
@@ -499,4 +519,14 @@ fn result_matches(a: &Settlement, b: &Settlement) -> bool {
     } else {
         a == b
     }
+}
+
+fn verify2_result_matches(a: &Settlement, b: &Settlement) -> bool {
+    let (a, b) = (&a.result_info, &b.result_info);
+    if let (Some(a), Some(b)) = (a["targets"].as_array(), b["targets"].as_array()) {
+        return a.len() == b.len() && a.iter().zip(b).all(|(a, b)| {
+            a["complete"].is_boolean() && a["complete"] == b["complete"] && a["progress"] == b["progress"]
+        });
+    }
+    ["goal", "wave"].into_iter().any(|key| !a[key].is_null() && a[key] == b[key])
 }

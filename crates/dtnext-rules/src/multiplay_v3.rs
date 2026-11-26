@@ -1,5 +1,5 @@
 mod battle;
-mod collection;
+pub(crate) mod collection;
 mod content;
 mod invitation;
 mod progression;

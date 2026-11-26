@@ -62,6 +62,7 @@ pub mod equipment_mission;
 pub mod enemy_duel;
 pub mod multiplay;
 pub mod multiplay_v3;
+pub mod multiplay_verify2;
 pub mod fifth_anniv;
 mod fifth_anniv_archive;
 mod fifth_anniv_explore;
