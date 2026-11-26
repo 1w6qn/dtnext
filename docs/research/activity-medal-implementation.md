@@ -108,7 +108,7 @@
 | `ActivityEnemyDuelRank` | 3/0 | act3enemyduel(ENEMY_DUEL)<br>act2enemyduel(ENEMY_DUEL)<br>act1enemyduel(ENEMY_DUEL) | 争锋频道：绿藤城活动期间，在任意模式中获得1次前三名 | 争锋频道路由未实现 |
 | `ActivityMilestonePoint` | 3/2 | act44sre(TYPE_ACT44SIDE)<br>act2vmulti(MULTIPLAY_VERIFY2)<br>act27sre(TYPE_ACT27SIDE) | 在[相谈室·御影]中，获取87500个“宝物袋” | 促融共竞杯（多人）路由未实现 |
 | `ActMultiplayVerify2PassStageWithScore` | 3/3 | act2vmulti(MULTIPLAY_VERIFY2) | 促融共竞活动期间，在常规项目初级赛中，任一比赛表现评级达到3枚嘉奖印章 | 促融共竞杯（多人）路由未实现 |
-| `Act55sideNewspaperScore` | 2/0 | act55side(69) | 战时新闻委员会中的《求真报》销量达到4000 | 战时新闻委员会无路由（未登记类型 69）；activity 为空 |
+| `Act55sideNewspaperScore` | 2/0 | act55side(69) | 《求真报》销量达到 4000，镀层要求 5000 | 已接入[战时新闻委员会印刷结算](../design.md#9-规则层) |
 | `Act1ArcadeCollectAllBadge` | 2/1 | act1museum(ARCADE)<br>act1arcade(ARCADE) | 活动期间解锁秘籍打印卡中的全部名人堂珐琅 | 已实现，见[视相博物馆规则与存档](../design.md#9-规则层) |
 | `Act1FootballScores` | 2/0 | act1football(ACT_FOOTBALL) | 阵地足球锦标活动期间，累计5关的净胜球数达到3（不包含教学关） | 阵地足球端点仅桩 |
 | `ActivityAutoChessPassWithBandAccumulative` | 2/0 | act2autochess(DEFAULT) | 卫戍协议:盟约下半期活动期间，以5种不同的策略通关过任意模拟（不包含入门协议） | 卫戍协议路由未实现 |
@@ -125,7 +125,7 @@
 | `Act25SideFinInvestigation` | 2/2 | — | 完成[专项调查]中任意两个区域的调查，并领取奖励 | 无存档字段且无事件源（对应活动路由未实现） |
 | `ActivityReachPrestigeLevel` | 2/0 | act13sre(TYPE_ACT13SIDE) | 长夜临光活动期间，三大阵营中的任意阵营的声望到达[尊敬] | 长夜临光无路由；activity.TYPE_ACT13SIDE 为空 |
 | `ActivitySandboxCreateItem` | 2/2 | act1sandbox(DEFAULT) | 生息演算：沙中之火活动期间，累计制作60个食品 | 生息演算数据在 sandboxPerm（仅空模板）；rlv2/sbv 路由未实现 |
-| `Act55sideCompleteAllNewspaper` | 1/0 | act55side(69) | 完成战时新闻委员会中所有报纸的组版发布 | 战时新闻委员会无路由（未登记类型 69）；activity 为空 |
+| `Act55sideCompleteAllNewspaper` | 1/0 | act55side(69) | 完成五份报纸的组版发布 | 已接入[战时新闻委员会印刷结算](../design.md#9-规则层) |
 | `ActivityArkhubPixelCollect` | 1/0 | act1arkhub(ARK_HUB) | 从任意途径收集到4幅画像 | 奇象巡展路由未实现 |
 | `ActivityArkhubCreatureCollect` | 1/0 | act1arkhub(ARK_HUB) | 收录10种不同的奇象生物数据 | 奇象巡展路由未实现 |
 | `ActivityAutoChessPassWithBondAccumulative` | 1/0 | act2autochess(DEFAULT) | 卫戍协议:盟约下半期活动期间，累计使用过8种不同的盟约通关过任意模拟 | 卫戍协议路由未实现 |

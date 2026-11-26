@@ -1740,6 +1740,17 @@ pub(super) fn run_shard(
                 let out = worker.act46side_command(&uid, now, command);
                 let _ = reply.send(out);
             }
+            ShardRequest::Act55SideSettleGame {
+                uid,
+                now,
+                activity_id,
+                newspaper_id,
+                cards,
+                reply,
+            } => {
+                let out = worker.settle_newspaper(&uid, now, &activity_id, &newspaper_id, &cards);
+                let _ = reply.send(out);
+            }
             ShardRequest::ActivityChainLogInReward {
                 uid,
                 now,
