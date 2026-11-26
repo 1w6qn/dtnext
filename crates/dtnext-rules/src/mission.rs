@@ -22,7 +22,7 @@
 //!   前置领取时条件未满足的任务会永久卡在未解锁）；
 //! - 播种：SUB 新手组按 missionGroup 初始化；SPECIAL_OPERATOR / SPECIAL_OPERATOR_WEEKLY
 //!   按「玩家是否拥有对应特勤干员 + 任务板解锁」播种（真实官服档两个特勤干员都没有、
-//!   也确实没有这两个桶，官方不是登录无条件播种）；ACTIVITY 桶不播种（官方初始为空）；
+//!   也确实没有这两个桶，官方不是登录无条件播种）；活动规则按各自的入口初始化 ACTIVITY 任务；
 //! - 每日/每周刷新（本地 04:00 边界，锚是官方 `status.lastRefreshTs`，对齐参考实现 refreshTime）：
 //!   跨天整桶重建 DAILY 为当前周期的任务组、跨周整桶重建 WEEKLY（全部 WEEKLY 类型任务）
 //!   与 SPECIAL_OPERATOR_WEEKLY（当前生效组），同时清零点数并把里程碑档位整表替换为
@@ -55,6 +55,7 @@ const SPECIAL_OPERATOR_MISSION_FIELD: &str = "NodeUnlockMissionData";
 const ARKHUB_MISSION_COIN_ITEM: &str = "act1arkhub_token_seal";
 /// 活动任务的存档桶名（官方 MissionType 无此枚举，按参考实现约定使用字符串桶）。
 const ACTIVITY_MISSION_TYPE: &str = "ACTIVITY";
+const ARKODC_REWARD_MISSION: &str = "ArkodcRewardGroupAtLeast";
 /// 特勤干员任务桶名。
 const SPECIAL_OPERATOR_MISSION_TYPE: &str = "SPECIAL_OPERATOR";
 const MISSION_TYPE_ENUM: &str = "enum__Torappu_MissionType";
@@ -2910,6 +2911,89 @@ fn activity_group(pkg: &Package, group_id: &str) -> Option<GroupDef> {
     None
 }
 
+fn arkodc_reward_progress(meta: &MissionDef, rewards: &Map<String, Value>) -> Option<(i64, i64)> {
+    let [branch, _, wanted, target, ..] = meta.param.as_slice() else {
+        return None;
+    };
+    if meta.template != ARKODC_REWARD_MISSION || branch != "0" {
+        return None;
+    }
+    let target = target.parse().ok().filter(|target| *target > 0)?;
+    let wanted: HashSet<_> = wanted
+        .split(',')
+        .map(str::trim)
+        .filter(|id| !id.is_empty())
+        .collect();
+    if wanted.len() < target as usize {
+        return None;
+    }
+    let collected = wanted
+        .iter()
+        .filter(|id| rewards.get(**id).and_then(Value::as_i64).unwrap_or_default() > 0)
+        .count() as i64;
+    Some((target, collected))
+}
+
+fn refresh_arkodc_mission(
+    state: &mut PlayerState,
+    pkg: &Package,
+    now: i64,
+    meta: &MissionDef,
+    group: &GroupDef,
+    rewards: &Map<String, Value>,
+) -> Result<bool, RuleError> {
+    if state_of(state, &meta.ty, &meta.id) == MISSION_STATE_CLAIMED
+        || !conditions_met(state, pkg, meta)
+        || !activity_reward_window_open(state, pkg, now, meta, group)
+    {
+        return Ok(false);
+    }
+    let Some((target, collected)) = arkodc_reward_progress(meta, rewards) else {
+        return Ok(false);
+    };
+    write_node(state, meta, MISSION_STATE_ACTIVE, target, collected)
+}
+
+/// 以实际收集的奖励组刷新旅行小记的愿望清单，保留已领奖节点。
+pub(crate) fn refresh_arkodc_missions(
+    state: &mut PlayerState,
+    pkg: &Package,
+    now: i64,
+    activity_id: &str,
+    topic_id: &str,
+) -> Result<usize, RuleError> {
+    let Some(Value::Object(rewards)) = state.get(&["arkodc", "topics", topic_id, "rewards"]) else {
+        return Ok(0);
+    };
+    let Some(group) = activity_group(pkg, activity_id) else {
+        return Ok(0);
+    };
+    let Some(list) = pkg
+        .root_record(ACTIVITY_TABLE, ACTIVITY_CLASS)
+        .and_then(|root| root.list(ACTIVITY_MISSION_FIELD))
+    else {
+        return Ok(0);
+    };
+    let mut touched = 0;
+    for row in (0..list.len()).filter_map(|index| list.table(index)) {
+        if row.str("MissionGroup") != Some(activity_id)
+            || row.str("Template") != Some(ARKODC_REWARD_MISSION)
+        {
+            continue;
+        }
+        let Some(id) = row.str("Id") else {
+            continue;
+        };
+        let meta = meta_from_record(pkg, id, &row, Some(ACTIVITY_MISSION_TYPE));
+        if meta.param.get(1).is_some_and(|topic| topic == topic_id)
+            && refresh_arkodc_mission(state, pkg, now, &meta, &group, &rewards)?
+        {
+            touched += 1;
+        }
+    }
+    Ok(touched)
+}
+
 fn activity_reward_window_open(
     state: &mut PlayerState,
     pkg: &Package,
@@ -3026,6 +3110,21 @@ fn confirm_data_only_mission(
     let Some(group) = activity_group(pkg, &meta.mission_group) else {
         return Ok(());
     };
+    if v2 && meta.template == ARKODC_REWARD_MISSION {
+        let Some(topic_id) = meta.param.get(1) else {
+            return Ok(());
+        };
+        let Some(Value::Object(rewards)) = state.get(&["arkodc", "topics", topic_id, "rewards"]) else {
+            return Ok(());
+        };
+        let Some((target, collected)) = arkodc_reward_progress(&meta, &rewards) else {
+            return Ok(());
+        };
+        out.changed |= refresh_arkodc_mission(state, pkg, now, &meta, &group, &rewards)?;
+        if collected < target {
+            return Ok(());
+        }
+    }
     if state_of(state, &meta.ty, mission_id) != MISSION_STATE_ACTIVE
         || !progress_full(state, &meta)
         || !conditions_met(state, pkg, &meta)

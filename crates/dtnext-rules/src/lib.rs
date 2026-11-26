@@ -10,6 +10,7 @@ pub mod activity_checkin;
 pub mod april_fool;
 pub mod arcade;
 pub mod arkhub;
+pub mod arkodc;
 pub mod autochess;
 pub mod battle;
 pub mod blob_source;

@@ -94,6 +94,10 @@
 
 `activity.ARCADE` 保存项目/关卡最高分、各珐琅层级进度和兑换台积分及已领档位。`dnExt.arcade` 保存待结算凭证和最近一次结算结果，重复提交同一战报复用结果。分片以 `OP_USER_COMMIT_V2` 记录状态与奖励分区，回放直接恢复该次提交。开战只在关卡开放期接受，待结算对局和兑换台领奖可持续到奖励期结束。玩家按客户端通用活动里程碑接口单领或全领，奖励与已领标记一并提交。
 
+「安洁莉娜的旅行小记」由 `dtnext-rules::arkodc` 管理国服 2026 年原版 `act53side`。活动及入口条件从 `activity_table` 读取，场景角色、互动、区域门槛和十组奖励从 `arkvent_table` 读取。三篇故事的变量推进依据 PC 2.7.91 的场景条件、任务追踪和剧情资源还原。TO-P-1、TO-P-2 使用预设队伍，由客户端运行战斗，服务端校验战报与开战凭证、推进剧情并记录三星达成。 [国服活动公告](https://ak.hypergryph.com/news/8571) [PRTS 旅行小记](https://prts.wiki/w/直到大地变成一颗酸橙#安洁莉娜的旅行小记)
+
+`arkodc.topics` 保存公开的场景变量、位置与领取标记，`dnExt.arkodc` 保存战斗凭证、最佳评级和最近结算回执。分片以 `OP_USER_COMMIT_V2` 原子提交。完成第三篇后可重置故事，领取标记和最佳评级随档保留。愿望清单按指定奖励组计数，灿烂黄昏奖章按全区域解锁变量结算。「幸福在途」补给包从已核对的 21 种材料中抽取一份。官服权重未公开，私服默认等权，可通过凭证配置 `randomMaterial_act53side.materialGacha` 覆盖。 [PRTS 补给包 r430419](https://prts.wiki/index.php?title=“幸福在途”补给包&oldid=430419)
+
 公开招募由 `dtnext-rules/src/recruit.rs` 管理 `recruit.normal.slots` 的空闲、进行中、可领取三态；候选名单、标签、时长档和费用取本次调用的内容包。分片提供随机种子并以 WAL op110–116 保存抽取结果，版本 3 重放只应用记录的标签、干员和划词；标签刷新先推进办公室产出，再核验进驻和联络次数。已完成招募的取消请求保留结果。适用规则依据 PRTS《公开招募》r430506（2026-10-01）及内容包；未有可核实语义的 `specialTagId` 扩展值和 `boost.buy` 非零值由网络层拒绝。
 
 保全派驻由 `dtnext-rules/src/tower.rs` 管理客户端 `tower` 分区和状态机；助战使用标记、无助战纪录、失败计数及未入库任务报酬保存在隐藏 `dnExt.tower`。网络层解析 `/tower/*` 契约并投递分片命令，分片在候选 `PlayerState` 上执行规则、编码响应并追加对应 WAL op134–145 后发布状态；重放调用相同规则入口并使用 WAL 记录的随机种子。派驻周期任务取 `climb_tower_table.seasonInfos` / `missionGroup`，代理指挥按模式验证无助战纪录、周期开放时间和 `EXTERMINATION_AGENT` 消耗。
