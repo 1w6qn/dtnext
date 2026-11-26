@@ -1,4 +1,4 @@
-use dtnext_rules::arcade;
+use dtnext_rules::{act35side, arcade};
 
 use super::{persist, response, ArcadeCommand, ShardError, ShardResult, ShardWorker};
 
@@ -19,7 +19,20 @@ impl ShardWorker {
         now: i64,
         command: ArcadeCommand,
     ) -> ShardResult {
-        self.commit_user_request_checked(uid, now, persist::OP_ARCADE, |player, package| {
+        let carving_claim = match &command {
+            ArcadeCommand::Claim { activity_id, .. } => self
+                .resources
+                .package
+                .as_deref()
+                .is_some_and(|package| act35side::is_activity(package, activity_id)),
+            _ => false,
+        };
+        let operation = if carving_claim {
+            persist::OP_ACT35SIDE
+        } else {
+            persist::OP_ARCADE
+        };
+        self.commit_user_request_checked(uid, now, operation, |player, package| {
             let package =
                 package.ok_or_else(|| ShardError::unavailable("视相博物馆活动内容包不可用"))?;
             let bytes = match command {
@@ -94,20 +107,32 @@ impl ShardWorker {
                     activity_id,
                     milestone_id,
                 } => {
-                    let claim = arcade::claim(
-                        &mut player.player,
-                        package,
-                        now,
-                        &activity_id,
-                        milestone_id.as_ref().map(std::slice::from_ref),
-                    )?;
-                    let items = serde_json::to_vec(&claim.items).map_err(json_error)?;
+                    let (milestones, items) = if carving_claim {
+                        let claim = act35side::claim(
+                            &mut player.player,
+                            package,
+                            now,
+                            &activity_id,
+                            milestone_id.as_deref(),
+                        )?;
+                        (claim.milestone_list, claim.items)
+                    } else {
+                        let claim = arcade::claim(
+                            &mut player.player,
+                            package,
+                            now,
+                            &activity_id,
+                            milestone_id.as_ref().map(std::slice::from_ref),
+                        )?;
+                        (claim.milestone_list, claim.items)
+                    };
+                    let items = serde_json::to_vec(&items).map_err(json_error)?;
                     let delta = player.take_delta_part();
                     if milestone_id.is_some() {
                         response::activity_reward_milestone_body(&items, delta.as_bytes())
                     } else {
                         response::activity_reward_all_milestone_body(
-                            &serde_json::to_vec(&claim.milestone_list).map_err(json_error)?,
+                            &serde_json::to_vec(&milestones).map_err(json_error)?,
                             &items,
                             delta.as_bytes(),
                         )
