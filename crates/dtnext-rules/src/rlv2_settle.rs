@@ -62,6 +62,7 @@ fn buff_score_cap(theme: &str) -> i64 {
 
 pub(crate) fn clear_current(state: &mut PlayerState) -> Result<(), RuleError> {
     crate::ext::ext_remove(state, &["rlv2", "truth"])?;
+    crate::rlv2::collection::clear(state)?;
     state.set_value(
         &["rlv2", "current"],
         json!({
@@ -288,11 +289,12 @@ fn game_settle_inner(
     crate::rlv2::training::settle(state, &current, &brief, success == 1)?;
     crate::mission::sync_special_training(state, pkg)?;
     let sp_operator_info = if crate::rlv2::training::owned_at_start(state, &theme) {
-        crate::special_operator::settle_exp(state, pkg, &theme, &mode, score_i64)?
+        crate::special_operator::settle_exp(state, pkg, now, &theme, &mode, score_i64)?
     } else {
         Vec::new()
     };
     crate::mission::on_rlv2_settled(state, pkg, now, &theme)?;
+    crate::rlv2::collection::settle(state, pkg, now, &theme, &mode, &brief, success == 1)?;
 
     // ---- game ----
     let mut game = Map::new();

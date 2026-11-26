@@ -1540,6 +1540,7 @@ fn recruit_assist_char_inner(
     state.set_value(&["rlv2", "current", "troop"], current["troop"].clone())?;
     scrap::on_recruit(state)?;
     super::training::recruit(state, &current, &result, candle)?;
+    super::collection::recruit(state, pkg, now, assist_char_id)?;
     super::common::run_counter_add(state, &["assistRecruits"], 1);
     finish_ticket_recruit_effects(
         state,
@@ -2809,6 +2810,9 @@ fn recruit_char_inner(
     finish_ticket_recruit_effects(state, ticket_index, Some(option_id), true)?;
     if !candle_only && !upgrade {
         scrap::on_recruit(state)?;
+        if let Some(id) = result["charId"].as_str() {
+            super::collection::recruit(state, pkg, now, id)?;
+        }
     }
     let candle = result["charBuff"].as_array().is_some_and(|buffs| {
         buffs

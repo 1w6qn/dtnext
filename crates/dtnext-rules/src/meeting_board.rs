@@ -293,7 +293,7 @@ pub fn start_info_share(
     )?;
     // 任务事件：开启情报分享（参考实现 misc.ts 在写档后 emit StartInfoShare）。
     if let Some(package) = package {
-        let _ = crate::mission::on_start_info_share(state, package);
+        crate::mission::on_start_info_share(state, package, now)?;
     }
     Ok(())
 }
@@ -405,7 +405,7 @@ pub fn start_info_share_session(
     state.set_value(&["building", "rooms", "MEETING", &slot, "infoShare"], json!({"ts":deadline,"reward":0}))?;
     ext_set(state, &["meetingBoard", "infoShare"], json!({"deadline":deadline}))?;
     ext_set(state, &["socialRelations", "shareVisitors"], json!({"share":deadline,"visitors":{}}))?;
-    crate::mission::on_start_info_share(state, package)?;
+    crate::mission::on_start_info_share(state, package, now)?;
     Ok(())
 }
 

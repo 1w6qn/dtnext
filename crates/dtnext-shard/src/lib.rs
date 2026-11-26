@@ -595,6 +595,7 @@ impl ShardWorker {
         self.refresh_autochess(uid, ts)?;
         self.refresh_enemy_duel(uid, ts)?;
         self.refresh_mission_only(uid, ts)?;
+        self.refresh_collection(uid, ts)?;
         self.refresh_recruit_only(uid, ts)?;
         self.refresh_float_parade(uid, ts)?;
         let resources = self.resources.clone();
@@ -1311,7 +1312,7 @@ impl ShardWorker {
             .players
             .get_mut(uid)
             .expect("player entry was just ensured");
-        player.gain_intimacy_response(basic, char_inst_id)
+        player.gain_intimacy_response(now, basic, char_inst_id)
     }
 
     /// 模块 #2：/building/gainAllIntimacy（在岗 + 助战各加一次）。
@@ -1327,7 +1328,7 @@ impl ShardWorker {
             .players
             .get_mut(uid)
             .expect("player entry was just ensured");
-        player.gain_all_intimacy_response(basic)
+        player.gain_all_intimacy_response(now, basic)
     }
 
     /// 模块 #2：/building/gainAssistIntimacy（只领取指定干员的 assist 气泡）。
@@ -1340,7 +1341,7 @@ impl ShardWorker {
             .players
             .get_mut(uid)
             .expect("player entry was just ensured");
-        player.gain_assist_intimacy_response(basic, char_inst_id)
+        player.gain_assist_intimacy_response(now, basic, char_inst_id)
     }
 
     /// 模块 #2：/building/confirmPrivateDormIntimacy（直接抬到信赖上限）。
@@ -2519,6 +2520,7 @@ impl ShardWorker {
                 dtnext_rules::special_operator::unlock_training_node(
                     &mut player.player,
                     package,
+                    now,
                     inst_id,
                     node_id,
                 )

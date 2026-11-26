@@ -269,6 +269,13 @@ pub fn grant_reward(
     }
     let id = reward.id.as_str();
     let ty = reward.item_type.as_str();
+    if matches!(ty, "FLOAT_PARADE" | "ACTIVITY_ITEM") {
+        if let Some(pkg) = package {
+            if let Some(granted) = crate::mission::collection::grant_points(state, pkg, now, reward)? {
+                return Ok(granted);
+            }
+        }
+    }
     if let Some(field) = status_field(ty) {
         let cur = state.get_i64(&["status", field]).unwrap_or(0);
         state.set_i64(&["status", field], cur.saturating_add(reward.count))?;

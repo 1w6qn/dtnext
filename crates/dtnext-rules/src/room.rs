@@ -211,9 +211,11 @@ pub fn assign_char(
 
     // 宿舍「患难之交」：满心情进驻者与前一位互换心情（官方在换班后、重算档位前做）。
     if room_id == DORMITORY_ROOM {
+        let previous = slot_members(slots.get(room_slot_id));
+        count_dorm_entries(state, package, now, &previous, char_inst_ids)?;
         if dorm_entry_order_enabled(state) {
             changed |= apply_dorm_entries(
-                state, package, room_slot_id, &slot_members(slots.get(room_slot_id)), char_inst_ids,
+                state, package, room_slot_id, &previous, char_inst_ids,
             )?;
         } else {
             changed |= crate::mood::apply_dorm_mood_exchange(state, package, room_slot_id)? > 0;
@@ -372,6 +374,24 @@ fn slot_members(slot: Option<&Value>) -> Vec<i64> {
         .flatten()
         .map(|id| id.as_i64().unwrap_or(-1))
         .collect()
+}
+
+fn count_dorm_entries(
+    state: &mut PlayerState,
+    package: Option<&Package>,
+    now: i64,
+    before: &[i64],
+    after: &[i64],
+) -> Result<(), RuleError> {
+    let Some(package) = package else { return Ok(()) };
+    // 限时积分任务在未满心情的干员新进驻时计数，后续自然恢复不重复结算。
+    let mut entrants = HashSet::new();
+    let count = after.iter().copied().filter(|inst| {
+        *inst > 0 && !before.contains(inst) && entrants.insert(*inst)
+            && read_building_ap(state, &inst.to_string()).is_some_and(|ap| ap < FULL_AP as f64)
+    }).count();
+    crate::mission::on_collection_dorm_entry(state, package, now, count as i64)?;
+    Ok(())
 }
 
 fn apply_dorm_entries(
@@ -561,11 +581,12 @@ fn apply_batch_change_work_char(
             &["building", "roomSlots", sid.as_str(), "charInstIds"],
             serde_json::Value::Array(list),
         )?;
-        if slots.get(&sid).and_then(|slot| slot["roomId"].as_str()) == Some(DORMITORY_ROOM)
-            && dorm_entry_order_enabled(state)
-        {
+        if slots.get(&sid).and_then(|slot| slot["roomId"].as_str()) == Some(DORMITORY_ROOM) {
             let old: Vec<_> = before.iter().map(|value| value.as_i64().unwrap_or(-1)).collect();
-            apply_dorm_entries(state, package, &sid, &old, &target)?;
+            count_dorm_entries(state, package, now, &old, &target)?;
+            if dorm_entry_order_enabled(state) {
+                apply_dorm_entries(state, package, &sid, &old, &target)?;
+            }
         }
         let changed = positional_changes(&before, &target);
         if changed > 0 {
@@ -887,6 +908,7 @@ pub fn batch_rest_char(
                     &["building", "roomSlots", sid.as_str(), "charInstIds"],
                     Value::Array(list),
                 )?;
+                count_dorm_entries(state, package, now, &ids, &next)?;
                 if dorm_entry_order_enabled(state) {
                     apply_dorm_entries(state, package, &sid, &ids, &next)?;
                 }
@@ -1032,10 +1054,12 @@ fn apply_auto_preset_queue(
         serde_json::Value::Array(group.iter().copied().map(serde_json::Value::from).collect()),
     )?;
     let original = slots.get(room_slot_id);
-    if original.and_then(|slot| slot["roomId"].as_str()) == Some(DORMITORY_ROOM)
-        && dorm_entry_order_enabled(state)
-    {
-        apply_dorm_entries(state, package, room_slot_id, &slot_members(original), &group)?;
+    if original.and_then(|slot| slot["roomId"].as_str()) == Some(DORMITORY_ROOM) {
+        let previous = slot_members(original);
+        count_dorm_entries(state, package, now, &previous, &group)?;
+        if dorm_entry_order_enabled(state) {
+            apply_dorm_entries(state, package, room_slot_id, &previous, &group)?;
+        }
     }
     tracing::info!(
         slot = room_slot_id,

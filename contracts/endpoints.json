@@ -9104,6 +9104,34 @@
       }
     },
     {
+      "service": "activity/getActivityCollectionReward",
+      "path": "/activity/getActivityCollectionReward",
+      "method": "POST",
+      "request": "ActivityGetCollectionRewardRequest",
+      "response": "ActivityGetCollectionRewardResponse",
+      "envelope": "delta",
+      "priority": 1,
+      "status": 200,
+      "state": "implemented",
+      "source": "client-decompiled",
+      "type_source": "client",
+      "body": {
+        "mode": "strict-object",
+        "fields": [
+          { "name": "index", "wire": ["index"], "ty": "i64", "required": true, "source": "client" },
+          { "name": "activity_id", "wire": ["activityId"], "ty": "string", "required": true, "source": "client" }
+        ]
+      },
+      "handler": "activity-get-collection-reward",
+      "auth": true,
+      "response_layout": {
+        "fields": [
+          { "name": "items", "kind": "json" },
+          { "name": "playerDataDelta", "kind": "delta" }
+        ]
+      }
+    },
+    {
       "service": "activity/typeAct9d0/readNews",
       "path": "/activity/typeAct9d0/readNews",
       "method": "POST",
