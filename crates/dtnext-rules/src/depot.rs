@@ -31,6 +31,7 @@ const LONE_TRAIL_SUPPLY_PACK: &str = "randomMaterial_rhine2";
 const SIESTA_SUPPLY_PACK: &str = "randomMaterial_siesta2";
 const REBUILD_SUPPLY_PACK: &str = "randomMaterial_act46side";
 const URSUS_COMPILATION: &str = "randomMaterial_act55side";
+const AMIYA_GIFTBOX: &str = "randomMaterial_amiya";
 const YEAR5_SUPPLY_PACK: &str = "randomMaterial_10";
 const RHODES_SUPPLY_VIII: &str = "randomMaterial_11";
 const RHODES_SUPPLY_IX: &str = "randomMaterial_12";
@@ -82,6 +83,12 @@ static REBUILD_SUPPLY_POOL: LazyLock<Value> = LazyLock::new(|| {
 static URSUS_COMPILATION_POOL: LazyLock<Value> = LazyLock::new(|| {
     serde_json::from_str(include_str!("depot/act55side_ursus_compilation.json"))
         .expect("乌萨斯汇编集内置配置无效")
+});
+
+// PRTS r430519 列出 19 种候选材料。官服权重未公开，默认等权。
+static AMIYA_GIFTBOX_POOL: LazyLock<Value> = LazyLock::new(|| {
+    serde_json::from_str(include_str!("depot/amiya_giftbox.json"))
+        .expect("兔兔礼品盒内置配置无效")
 });
 
 // 候选与排序来自 2024 年官服详情抓包。VII 官服权重未公开。
@@ -473,6 +480,7 @@ fn random_info(
             (false, SIESTA_SUPPLY_PACK) => Some(&*SIESTA_SUPPLY_POOL),
             (false, REBUILD_SUPPLY_PACK) => Some(&*REBUILD_SUPPLY_POOL),
             (false, URSUS_COMPILATION) => Some(&*URSUS_COMPILATION_POOL),
+            (false, AMIYA_GIFTBOX) => Some(&*AMIYA_GIFTBOX_POOL),
             (false, YEAR5_SUPPLY_PACK) => Some(&*YEAR5_SUPPLY_POOL),
             (false, RHODES_SUPPLY_VIII) => Some(&*RHODES_SUPPLY_VIII_POOL),
             (false, RHODES_SUPPLY_IX) => Some(&*RHODES_SUPPLY_IX_POOL),
