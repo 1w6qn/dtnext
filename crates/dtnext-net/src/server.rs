@@ -30,6 +30,9 @@ mod act17side_routes;
 #[path = "act20side_routes.rs"]
 mod act20side_routes;
 
+#[path = "act21side_routes.rs"]
+mod act21side_routes;
+
 #[path = "act29side_routes.rs"]
 mod act29side_routes;
 
@@ -304,6 +307,14 @@ async fn handle_inner(
         | Handler::Act20sideRetroCompetitionStart
         | Handler::Act20sideRetroCompetitionFinish => {
             act20side_routes::dispatch(handler, &state, &uid, &body, clock, endpoint.status).await
+        }
+        Handler::SiracusaMapAvgItemCardGain
+        | Handler::SiracusaMapAvgOptionSelect
+        | Handler::SiracusaMapAvgTaskFinish
+        | Handler::SiracusaMapCardSelect
+        | Handler::SiracusaMapOperaCommentLike
+        | Handler::SiracusaMapTaskRingGainReward => {
+            act21side_routes::dispatch(handler, &state, &uid, &body, clock, endpoint.status).await
         }
         Handler::Act29sideCommitMelody
         | Handler::Act29sideStartMajorInvest

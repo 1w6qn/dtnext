@@ -1,10 +1,8 @@
 use bytes::Bytes;
-use dtnext_rules::mission::{
-    confirm_act24side_missions, confirm_wolumonde_missions, MissionOutcome, WolumondeClaim,
-};
+use dtnext_rules::mission::{ActivityClaim, confirm_activity_missions};
 
 use super::{
-    persist, response, ActivityMissionClaim, ShardError, ShardReply, ShardResult, ShardWorker,
+    ActivityMissionClaim, ShardError, ShardReply, ShardResult, ShardWorker, persist, response,
 };
 
 impl ShardWorker {
@@ -15,17 +13,17 @@ impl ShardWorker {
         activity_id: &str,
         claim: ActivityMissionClaim,
     ) -> ShardResult {
-        let (claim, encode): (WolumondeClaim<'_>, fn(&[u8], &[u8]) -> Vec<u8>) = match &claim {
+        let (claim, encode): (ActivityClaim<'_>, fn(&[u8], &[u8]) -> Vec<u8>) = match &claim {
             ActivityMissionClaim::Single(mission_id) => (
-                WolumondeClaim::Single(mission_id),
+                ActivityClaim::Single(mission_id),
                 response::activity_confirm_mission_body,
             ),
             ActivityMissionClaim::List(mission_ids) => (
-                WolumondeClaim::List(mission_ids),
+                ActivityClaim::List(mission_ids),
                 response::activity_confirm_mission_list_body,
             ),
             ActivityMissionClaim::Group(group_id) => (
-                WolumondeClaim::Group(group_id),
+                ActivityClaim::Group(group_id),
                 response::activity_confirm_mission_group_body,
             ),
         };
@@ -34,20 +32,19 @@ impl ShardWorker {
             now,
             persist::OP_ACTIVITY_MISSION,
             |player, package| {
-                let confirm = match activity_id {
-                    "act11d0" | "act5sre" => {
-                        Some(confirm_wolumonde_missions as fn(_, _, _, _, _) -> _)
-                    }
-                    "act24side" | "act24sre" => {
-                        Some(confirm_act24side_missions as fn(_, _, _, _, _) -> _)
-                    }
-                    _ => None,
-                };
-                let items = if let Some(confirm) = confirm {
+                let items = if matches!(
+                    activity_id,
+                    "act11d0" | "act5sre" | "act21side" | "act21sre" | "act24side" | "act24sre"
+                ) {
                     let package =
                         package.ok_or_else(|| ShardError::unavailable("活动内容包不可用"))?;
-                    let outcome: MissionOutcome =
-                        confirm(&mut player.player, package, now, activity_id, claim)?;
+                    let outcome = confirm_activity_missions(
+                        &mut player.player,
+                        package,
+                        now,
+                        activity_id,
+                        claim,
+                    )?;
                     serde_json::to_vec(&outcome.reward_items)
                         .map_err(|error| ShardError::internal(error.to_string()))?
                 } else {

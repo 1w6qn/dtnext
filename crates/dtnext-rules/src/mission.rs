@@ -47,17 +47,63 @@ mod guide_v3;
 mod act11d0;
 mod act24side;
 mod act20side;
+mod act21side;
 
 pub(crate) use act11d0::{record_wolumonde_battle, WolumondeBattle};
 pub(crate) use act24side::{record_act24side_battle, refresh_act24side_missions};
-pub use act24side::confirm_act24side_missions;
 pub use act11d0::{
-    confirm_wolumonde_missions, refresh_wolumonde, restore_wolumonde_progress, WolumondeClaim,
+    refresh_wolumonde, restore_wolumonde_progress,
 };
 pub(crate) use act20side::{
     record_act20side, record_act20side_battle, refresh_act20side, Act20sideBattle, Act20sideEvent,
 };
 pub use act20side::restore_act20side_progress;
+pub(crate) use act21side::{record_siracusano_battle, SiracusanoBattle};
+pub use act21side::refresh_siracusano;
+
+pub enum ActivityClaim<'a> {
+    Single(&'a str),
+    List(&'a [String]),
+    Group(&'a str),
+}
+
+pub fn confirm_activity_missions(
+    state: &mut PlayerState,
+    pkg: &Package,
+    now: i64,
+    activity_id: &str,
+    claim: ActivityClaim<'_>,
+) -> Result<MissionOutcome, RuleError> {
+    match activity_id {
+        crate::act11d0::ORIGINAL | crate::act11d0::RERUN => {
+            act11d0::confirm_wolumonde_missions(state, pkg, now, activity_id, claim)
+        }
+        crate::act21side::ORIGINAL | crate::act21side::RERUN => {
+            act21side::confirm_siracusano_missions(state, pkg, now, activity_id, claim)
+        }
+        id if act24side::is_edition(id) => {
+            act24side::confirm_act24side_missions(state, pkg, now, id, claim)
+        }
+        _ => Ok(MissionOutcome::default()),
+    }
+}
+
+fn activity_claim_ids<'a>(
+    activity_id: &str,
+    claim: ActivityClaim<'a>,
+    group: &'a GroupDef,
+    one: &'a mut [String; 1],
+) -> &'a [String] {
+    match claim {
+        ActivityClaim::Single(id) => {
+            one[0] = id.to_owned();
+            one
+        }
+        ActivityClaim::List(ids) => ids,
+        ActivityClaim::Group(id) if id == activity_id => &group.mission_ids,
+        ActivityClaim::Group(_) => &[],
+    }
+}
 
 const MISSION_TABLE: &str = "mission_table";
 const ACTIVITY_TABLE: &str = "activity_table";
@@ -3703,7 +3749,7 @@ fn confirm_data_only_mission(
         out.changed = true;
         return Ok(());
     }
-    let Some(mut meta) = activity_mission(pkg, mission_id) else {
+    let Some(meta) = activity_mission(pkg, mission_id) else {
         return Ok(());
     };
     if matches!(meta.mission_group.as_str(), "act13side" | "act13sre") {
@@ -3712,19 +3758,32 @@ fn confirm_data_only_mission(
     let Some(group) = activity_group(pkg, &meta.mission_group) else {
         return Ok(());
     };
+    confirm_loaded_activity_mission(state, pkg, now, &meta, &group, out, v2)
+}
+
+fn confirm_loaded_activity_mission(
+    state: &mut PlayerState,
+    pkg: &Package,
+    now: i64,
+    meta: &MissionDef,
+    group: &GroupDef,
+    out: &mut MissionOutcome,
+    v2: bool,
+) -> Result<(), RuleError> {
+    let mission_id = meta.id.as_str();
     let is_act24side = act24side::is_edition(&meta.mission_group);
     if is_act24side {
         if !crate::act24side::entered(state)
-            || !activity_reward_window_open(state, pkg, now, &meta, &group)
+            || !activity_reward_window_open(state, pkg, now, meta, group)
         {
             return Ok(());
         }
-        out.changed |= act24side::update_mission(state, pkg, &meta, None)?;
+        out.changed |= act24side::update_mission(state, pkg, meta, None)?;
     }
     if crate::act13d5::is_edition(&meta.mission_group)
-        && activity_reward_window_open(state, pkg, now, &meta, &group)
+        && activity_reward_window_open(state, pkg, now, meta, group)
     {
-        out.changed |= update_act13d5_mission(state, pkg, &meta, None)?;
+        out.changed |= update_act13d5_mission(state, pkg, meta, None)?;
     }
     if v2 && meta.template == ARKODC_REWARD_MISSION {
         let Some(topic_id) = meta.param.get(1) else {
@@ -3733,40 +3792,40 @@ fn confirm_data_only_mission(
         let Some(Value::Object(rewards)) = state.get(&["arkodc", "topics", topic_id, "rewards"]) else {
             return Ok(());
         };
-        let Some((target, collected)) = arkodc_reward_progress(&meta, &rewards) else {
+        let Some((target, collected)) = arkodc_reward_progress(meta, &rewards) else {
             return Ok(());
         };
-        out.changed |= refresh_arkodc_mission(state, pkg, now, &meta, &group, &rewards)?;
+        out.changed |= refresh_arkodc_mission(state, pkg, now, meta, group, &rewards)?;
         if collected < target {
             return Ok(());
         }
     }
     if v2 && meta.template == TUNING_DAILY_MISSION {
         let count = crate::act29side::daily_completed(state, &meta.mission_group);
-        out.changed |= refresh_tuning_mission(state, pkg, now, &meta, &group, count)?;
+        out.changed |= refresh_tuning_mission(state, pkg, now, meta, group, count)?;
     }
     if v2 && matches!(meta.mission_group.as_str(), crate::act11d0::ORIGINAL | crate::act11d0::RERUN) {
-        return act11d0::claim(state, pkg, now, &meta, &group, out);
+        return act11d0::claim(state, pkg, now, meta, group, out);
     }
     if act20side::is_edition(&meta.mission_group) {
-        out.changed |= act20side::refresh_claim(state, pkg, now, &meta, &group)?;
+        out.changed |= act20side::refresh_claim(state, pkg, now, meta, group)?;
     }
+    let siracusano = matches!(meta.mission_group.as_str(), crate::act21side::ORIGINAL | crate::act21side::RERUN);
     if state_of(state, &meta.ty, mission_id) != MISSION_STATE_ACTIVE
-        || !progress_full(state, &meta)
-        || !conditions_met(state, pkg, &meta)
-        || !activity_reward_window_open(state, pkg, now, &meta, &group)
+        || !progress_full(state, meta)
+        || !conditions_met(state, pkg, meta)
+        || !activity_reward_window_open(state, pkg, now, meta, group)
+        || (siracusano && stage_state(state, "main_01-10") < 2)
     {
         return Ok(());
     }
-    if meta.mission_group == crate::act13d5::RERUN {
-        meta.rewards = meta
-            .rewards
-            .into_iter()
+    let rewards = if siracusano {
+        std::borrow::Cow::Owned(act21side::claim_rewards(state, pkg, meta)?)
+    } else if meta.mission_group == crate::act13d5::RERUN {
+        std::borrow::Cow::Owned(meta.rewards.iter().cloned()
             .flat_map(|reward| crate::template_shop::casimir_rerun_rewards(pkg, state, reward))
-            .collect();
-    }
-    let converted;
-    let rewards = if meta.mission_group == crate::act20side::RERUN {
+            .collect())
+    } else if meta.mission_group == crate::act20side::RERUN {
         let mut grants = Vec::new();
         for reward in &meta.rewards {
             if reward.item_type == "FURN" {
@@ -3775,10 +3834,9 @@ fn confirm_data_only_mission(
                 grants.push(reward.clone());
             }
         }
-        converted = grants;
-        &converted
+        std::borrow::Cow::Owned(grants)
     } else {
-        &meta.rewards
+        std::borrow::Cow::Borrowed(meta.rewards.as_slice())
     };
     state.set_i64(
         &[
@@ -3791,15 +3849,19 @@ fn confirm_data_only_mission(
         MISSION_STATE_CLAIMED,
     )?;
     out.changed = true;
-    grant_mission_rewards(state, pkg, now, rewards, out, &meta.ty, v2)?;
+    grant_mission_rewards(state, pkg, now, &rewards, out, &meta.ty, v2)?;
     if is_act24side {
         refresh_act24side_missions(state, pkg, &meta.mission_group, now)?;
     }
     if crate::act13d5::is_edition(&meta.mission_group) {
         crate::medal_progress::settle_casimir_progress_medals(state, pkg, now)?;
     }
-    sync_arkhub_mission_coin(state, rewards)?;
-    complete_rewardless_activity_group(state, &meta.mission_group, &group)
+    sync_arkhub_mission_coin(state, &rewards)?;
+    complete_rewardless_activity_group(state, &meta.mission_group, group)?;
+    if siracusano {
+        crate::medal_progress::settle_siracusano_medals(state, pkg, now)?;
+    }
+    Ok(())
 }
 
 // —— 领取 ——

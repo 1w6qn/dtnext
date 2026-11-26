@@ -799,6 +799,9 @@ fn additive_baselines(state: &mut PlayerState, defs: &[MedalDef]) -> HashMap<Str
                 if def.id == "medal_activity_11d0_09" && pair.get(1).and_then(Value::as_i64) == Some(4000) {
                     key = "ActivityCoinCost|act11d0".to_string();
                 }
+                if def.id == "medal_activity_21side_04" && pair.get(1).and_then(Value::as_i64) == Some(4000) {
+                    key = "ActivityCoinCost|act21side".to_string();
+                }
                 pair.first().and_then(Value::as_i64)
             })
             .unwrap_or(0)
@@ -827,6 +830,9 @@ fn freeze_baselines(
         .collect();
     if defs.iter().any(|def| def.id == "medal_activity_11d0_09") {
         keys.push("ActivityCoinCost|act11d0".to_owned());
+    }
+    if defs.iter().any(|def| def.id == "medal_activity_21side_04") {
+        keys.push("ActivityCoinCost|act21side".to_owned());
     }
     keys.sort();
     keys.dedup();
@@ -3085,6 +3091,7 @@ enum MedalScope<'a> {
     Wolumonde,
     Dossoles,
     DeepSea,
+    Siracusano,
     Rl06Ending,
 }
 
@@ -3144,6 +3151,7 @@ impl MedalScope<'_> {
             Self::Dossoles => def.id.starts_with("medal_activity_12side_") && def.template != "ActivityCoinCost",
             Self::DeepSea => matches!(def.template.as_str(), "ActivityTechTreeActive" | "ActivityTreasureGain")
                 || def.id == "medal_activity_17side_03",
+            Self::Siracusano => def.id.starts_with("medal_activity_21side_"),
             Self::CounterTemplate(template) => {
                 def.template == template && counter_key(&def.template, &def.params).is_some()
             }
@@ -3165,6 +3173,7 @@ impl MedalScope<'_> {
                         || (shop == "shop_act13side" && def.id == "medal_activity_13side_06")
                         || (shop == crate::act17side::ORIGINAL_SHOP && def.id == "medal_activity_17side_04")
                         || (shop == "shop_act20side" && def.id == "medal_activity_20side_03")
+                        || (shop == crate::act21side::economy::ORIGINAL_SHOP && def.id == "medal_activity_21side_04")
                         || def
                         .params
                         .first()
@@ -3280,6 +3289,17 @@ pub(crate) fn settle_wolumonde_medals(
     Ok(())
 }
 
+pub fn settle_siracusano_medals(
+    state: &mut PlayerState,
+    pkg: &Package,
+    now: i64,
+) -> Result<(), RuleError> {
+    if crate::act21side::edition_at(pkg, now, true).is_some() {
+        refresh_medals_inner(state, pkg, now, MedalScope::Siracusano)?;
+    }
+    Ok(())
+}
+
 fn wolumonde_original_params(def: &MedalDef) -> Option<Vec<String>> {
     match def.id.as_str() {
         "medal_activity_11d0_09" => Some(vec!["act11d0".into(), "act11d0_token_currency".into(), "4000".into()]),
@@ -3320,6 +3340,27 @@ fn ideal_city_original_params(pkg: &Package, def: &MedalDef) -> Option<Vec<Strin
         "medal_activity_20side_04" => {
             let missions = crate::mission::activity_group(pkg, id)?.mission_ids.join(";");
             Some(vec![missions, "50".into()])
+        }
+        _ => None,
+    }
+}
+
+fn siracusano_original_params(pkg: &Package, def: &MedalDef) -> Option<Vec<String>> {
+    use crate::act21side::{economy::ORIGINAL_COIN, ORIGINAL};
+
+    match def.id.as_str() {
+        "medal_activity_21side_03" => {
+            let mut params = def.params.clone();
+            *params.get_mut(1)? = pkg.record(ACTIVITY_TABLE, ACTIVITY_BASIC_INFO, ORIGINAL)?
+                .i64("RewardEndTime")?.to_string();
+            Some(params)
+        }
+        "medal_activity_21side_04" => Some(vec![ORIGINAL.into(), ORIGINAL_COIN.into(), "4000".into()]),
+        "medal_activity_21side_05" => {
+            let mut params = def.params.clone();
+            let missions = params.first_mut()?;
+            *missions = missions.replace("21sreActivity_", "21sideActivity_");
+            Some(params)
         }
         _ => None,
     }
@@ -3393,6 +3434,7 @@ fn refresh_medals_inner(
     let wolumonde_edition = crate::act11d0::edition_at(pkg, now, true);
     let casimir_open = crate::act13d5::edition_at(pkg, now, true).is_some();
     let ideal_city_edition = crate::act20side::reward_id(pkg, now);
+    let siracusano_edition = crate::act21side::edition_at(pkg, now, true);
     for def in defs
         .iter()
         .filter(|def| !def.template.is_empty() && scope.includes(pkg, def))
@@ -3404,10 +3446,16 @@ fn refresh_medals_inner(
         let template = def.template.as_str();
         let wolumonde = medal_id.starts_with("medal_activity_11d0_");
         let ideal_city = medal_id.starts_with("medal_activity_20side_");
-        if (wolumonde && wolumonde_edition.is_none()) || (ideal_city && ideal_city_edition.is_none()) {
+        let siracusano = medal_id.starts_with("medal_activity_21side_");
+        if (wolumonde && wolumonde_edition.is_none())
+            || (ideal_city && ideal_city_edition.is_none())
+            || (siracusano && siracusano_edition.is_none())
+        {
             continue;
         }
-        let params = if wolumonde && wolumonde_edition == Some(crate::act11d0::ORIGINAL) {
+        let params = if siracusano && siracusano_edition == Some(crate::act21side::ORIGINAL) {
+            siracusano_original_params(pkg, def)
+        } else if wolumonde && wolumonde_edition == Some(crate::act11d0::ORIGINAL) {
             wolumonde_original_params(def)
         } else if ideal_city && ideal_city_edition == Some(crate::act20side::ORIGINAL) {
             ideal_city_original_params(pkg, def)
@@ -3485,6 +3533,7 @@ fn refresh_medals_inner(
                             )
                             && !matches!(medal_id.as_str(), "medal_activity_13side_04" | "medal_activity_13side_06")
                             && !ideal_city
+                            && !siracusano
                             && !matches!(
                                 template,
                                 crate::act38side::MEDAL_TEMPLATE | crate::act44side::MEDAL_TEMPLATE
@@ -3504,7 +3553,9 @@ fn refresh_medals_inner(
                     .and_then(Value::as_i64);
                 // 进度只增不减，也不夹到目标位（官方会保留超过目标的真实计数，如 66/30）。
                 let saved_progress = current_progress.unwrap_or(0).max(0);
-                let progress = if (wolumonde || ideal_city) && template == "MissionCompleteSome" {
+                let progress = if (wolumonde || ideal_city || siracusano) && template == "MissionCompleteSome"
+                    || siracusano && template == "ActivityCoinCost"
+                {
                     progress.max(0)
                 } else {
                     progress.max(0).max(saved_progress)
@@ -3513,7 +3564,7 @@ fn refresh_medals_inner(
                 // 交给官方事件写入，避免首次同步凭空给真实存档补出几十个 0 进度条目。
                 if current.is_none()
                     && progress < target
-                    && (progress == 0 || (template != crate::act38side::MEDAL_TEMPLATE && !wolumonde && !dossoles && !ideal_city))
+                    && (progress == 0 || (template != crate::act38side::MEDAL_TEMPLATE && !wolumonde && !dossoles && !ideal_city && !siracusano))
                 {
                     continue;
                 }
@@ -3660,7 +3711,7 @@ fn stage_spec_activity(spec: &str) -> String {
 }
 
 /// JSON 数值读数（数字/数字字符串；布尔 true 记 1；其它记 0）。
-fn stat_number(value: Option<&Value>) -> i64 {
+pub(crate) fn stat_number(value: Option<&Value>) -> i64 {
     match value {
         Some(Value::Number(number)) => number
             .as_i64()
@@ -4477,7 +4528,7 @@ pub(crate) fn record_car_accessory(
     if crate::act20side::reward_id(package, now).is_none() {
         return Ok(());
     }
-    let defs = medal_defs(package);
+    let defs = medal_defs(package, now);
     let mut finished = HashSet::new();
     for def in defs.iter().filter(|def| def.template == "GainCarAccessories") {
         if !def.params.first().is_some_and(|ids| ids.split(';').any(|id| id == accessory)) {
