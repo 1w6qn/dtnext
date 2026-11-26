@@ -3,6 +3,7 @@
 
 mod act12side;
 mod act13d5;
+mod act24side;
 mod act29side;
 mod act35side;
 mod act38side;
@@ -45,9 +46,9 @@ pub use dtnext_rules::act38side::PlateSlot as FireworkPlateSlot;
 pub use dtnext_rules::social_profile::SocialProfileContext;
 pub use request::parse_recycle_cost_items;
 pub use request::{
-    Act12SideCommand, Act29SideCommand, Act35SideCommand, Act38SideCommand, Act3D0Command, Act44SideCommand,
-    Act46SideCommand, Act54SideCommand, ActivityMissionClaim, ArcadeCommand, ArkOdcCommand, ClueOp, MailGrantItem,
-    Rlv2Command, ShardRequest,
+    Act12SideCommand, Act24SideCommand, Act29SideCommand, Act35SideCommand, Act38SideCommand,
+    Act3D0Command, Act44SideCommand, Act46SideCommand, Act54SideCommand, ActivityMissionClaim,
+    ArcadeCommand, ArkOdcCommand, ClueOp, MailGrantItem, Rlv2Command, ShardRequest,
 };
 pub use router::{
     ControlError, ControlHandle, ControlPlayer, ControlPlayerMeta, ControlReply, ControlRequest,
@@ -521,6 +522,7 @@ impl ShardWorker {
         self.refresh_retro(uid, ts)?;
         self.refresh_wolumonde(uid, ts)?;
         self.refresh_act12side(uid, ts)?;
+        self.refresh_act24side(uid, ts)?;
         self.refresh_act13d5(uid, ts)?;
         self.refresh_act29side(uid, ts)?;
         self.refresh_act3d0(uid, ts)?;
@@ -586,6 +588,7 @@ impl ShardWorker {
     fn sync_status(&mut self, uid: &str, ts: i64) -> ShardResult {
         self.refresh_wolumonde(uid, ts)?;
         self.refresh_act12side(uid, ts)?;
+        self.refresh_act24side(uid, ts)?;
         self.refresh_act13d5(uid, ts)?;
         self.refresh_act29side(uid, ts)?;
         self.refresh_act3d0(uid, ts)?;
@@ -4759,12 +4762,24 @@ impl ShardWorker {
         provider_is_friend: bool,
         is_replay: bool,
         six_star_tags: Option<&[String]>,
+        act24_id: Option<&str>,
     ) -> ShardResult {
         let package = self.resources.package.clone();
         let battle_id = training_battle_id(now, uid);
         let (outcome, mut prepared) = {
             let player = self.player_mut(uid).map_err(anyhow_to_shard)?;
             let mut prepared = player.player.fork();
+            let stage = stage_id.unwrap_or("").trim();
+            if let Some(id) = act24_id {
+                let package = package
+                    .as_deref()
+                    .ok_or_else(|| ShardError::unavailable("落叶逐火内容包不可用"))?;
+                dtnext_rules::act24side::check_battle_start(
+                    &mut prepared, package, now, id, stage, is_replay,
+                )?;
+            } else if dtnext_rules::act24side::is_stage(stage) {
+                return Err(RuleError::bad_request("请使用落叶逐火活动战斗入口").into());
+            }
             let outcome = dtnext_rules::standard_battle_start(
                 &mut prepared,
                 package.as_deref(),
@@ -4780,6 +4795,11 @@ impl ShardWorker {
             )
             .map_err(ShardError::from)?;
             if outcome.result == 0 {
+                if let (Some(id), Some(package)) = (act24_id, package.as_deref()) {
+                    dtnext_rules::act24side::prepare_battle(
+                        &mut prepared, package, id, &outcome.stage_id, is_replay,
+                    )?;
+                }
                 dtnext_rules::ext::ext_set(
                     &mut prepared,
                     &["battle", "pendingBattle", "entry"],
@@ -4814,8 +4834,10 @@ impl ShardWorker {
             (outcome, prepared)
         };
         if outcome.result == 0 {
-            if dtnext_rules::act12side::is_stage(&outcome.stage_id) {
-                self.append_act12side_battle(uid, now, &mut prepared)?;
+            if act24_id.is_some() {
+                self.append_activity_battle(uid, now, persist::OP_ACT24SIDE, &mut prepared)?;
+            } else if dtnext_rules::act12side::is_stage(&outcome.stage_id) {
+                self.append_activity_battle(uid, now, persist::OP_ACT12SIDE, &mut prepared)?;
             } else {
                 let payload = serde_json::to_vec(&serde_json::json!({
                     "stageId": &outcome.stage_id,
@@ -4850,6 +4872,17 @@ impl ShardWorker {
             "quest battleStart"
         );
         let battle_id = serde_json::to_vec(&outcome.battle_id).unwrap_or_default();
+        if act24_id.is_some() {
+            return Self::tower_bytes(response::act24side_battle_start_body(
+                outcome.result,
+                &battle_id,
+                outcome.ap_fail_return,
+                outcome.is_ap_protect != 0,
+                outcome.in_ap_protect_period,
+                outcome.notify_power_score_not_enough_if_failed,
+                part.as_bytes(),
+            ));
+        }
         Self::tower_bytes(response::quest_battle_start_body(
             outcome.result,
             &battle_id,
@@ -4861,10 +4894,11 @@ impl ShardWorker {
         ))
     }
 
-    fn append_act12side_battle(
+    fn append_activity_battle(
         &mut self,
         uid: &str,
         now: i64,
+        operation: u16,
         prepared: &mut dtnext_state::PlayerState,
     ) -> Result<(), ShardError> {
         let current = &mut self
@@ -4874,7 +4908,7 @@ impl ShardWorker {
             .player;
         let partitions = persist::changed_partitions(current, prepared);
         let payload = serde_json::to_vec(&serde_json::json!({
-            "operation": persist::OP_ACT12SIDE,
+            "operation": operation,
             "partitions": partitions,
         }))
         .map_err(|error| ShardError::internal(error.to_string()))?;
@@ -4887,9 +4921,16 @@ impl ShardWorker {
     }
 
     /// 通用战斗内核：/quest/battleFinish（WAL op=197；命中凭证且结算成功才记）。
-    fn quest_battle_finish(&mut self, uid: &str, now: i64, data: Option<&str>) -> ShardResult {
+    fn quest_battle_finish(
+        &mut self,
+        uid: &str,
+        now: i64,
+        data: Option<&str>,
+        act24_id: Option<&str>,
+        battle_data: Option<&serde_json::Value>,
+    ) -> ShardResult {
         let Some(data) = data.map(str::trim).filter(|value| !value.is_empty()) else {
-            return self.quest_battle_finish_shell(uid, 1);
+            return self.quest_battle_finish_shell(uid, 1, act24_id.is_some());
         };
         let wrong_entry = {
             let player = self.player_mut(uid).map_err(anyhow_to_shard)?;
@@ -4900,22 +4941,30 @@ impl ShardWorker {
                         .and_then(serde_json::Value::as_str)
                         .is_some_and(|entry| entry != "quest")
                         || pending
+                            .pointer("/act24side/activityId")
+                            .and_then(serde_json::Value::as_str)
+                            != act24_id
+                        || pending
                             .get("stageId")
                             .and_then(serde_json::Value::as_str)
                             .is_some_and(|stage| stage.starts_with("mem_"))
                 })
         };
         if wrong_entry {
-            return self.quest_battle_finish_shell(uid, 1);
+            return self.quest_battle_finish_shell(uid, 1, act24_id.is_some());
         }
         let package = self.resources.package.clone();
         let (outcome, social_patch, mut prepared, checkin_counter) = {
             let player = self.player_mut(uid).map_err(anyhow_to_shard)?;
             let mut prepared = player.player.fork();
             let pending = dtnext_rules::ext::ext_get(&mut prepared, &["battle", "pendingBattle"]);
-            let outcome =
+            let outcome = if act24_id.is_some() {
+                dtnext_rules::act24side_battle_finish(
+                    &mut prepared, package.as_deref(), now, data, battle_data,
+                )
+            } else {
                 dtnext_rules::standard_battle_finish(&mut prepared, package.as_deref(), now, data)
-                    .map_err(ShardError::from)?;
+            }?;
             let checkin_counter = match (package.as_deref(), outcome.stage_id.as_deref()) {
                 (Some(package), Some(stage_id))
                     if outcome.applied && !outcome.is_practice && outcome.complete_times_delta > 0 =>
@@ -4998,9 +5047,15 @@ impl ShardWorker {
                 .expect("prepared battle player")
                 .publish_state(prepared);
         } else if outcome.applied
-            && outcome.stage_id.as_deref().is_some_and(dtnext_rules::act12side::is_stage)
+            && (act24_id.is_some()
+                || outcome.stage_id.as_deref().is_some_and(dtnext_rules::act12side::is_stage))
         {
-            self.append_act12side_battle(uid, now, &mut prepared)?;
+            let operation = if act24_id.is_some() {
+                persist::OP_ACT24SIDE
+            } else {
+                persist::OP_ACT12SIDE
+            };
+            self.append_activity_battle(uid, now, operation, &mut prepared)?;
             self.players
                 .get_mut(uid)
                 .expect("prepared battle player")
@@ -5073,6 +5128,11 @@ impl ShardWorker {
         }
         let mut firework_opened = false;
         let outer_open = if outcome.applied && !outcome.is_practice && outcome.complete_state >= 2 {
+            if outcome.stage_id.as_deref() == Some(dtnext_rules::act24side::MAIN_ENTRY) {
+                if let Err(error) = self.refresh_act24side(uid, now) {
+                    tracing::warn!(uid, ?error, "refresh monster hunt activity after quest battle failed");
+                }
+            }
             if matches!(
                 outcome.stage_id.as_deref(),
                 Some(dtnext_rules::act38side::ENTRY_STAGE | dtnext_rules::act38side::MAIN_ENTRY)
@@ -5138,6 +5198,34 @@ impl ShardWorker {
             .map(|item| serde_json::to_vec(&[item.to_json()]))
             .transpose()
             .map_err(|err| ShardError::internal(err.to_string()))?;
+        if let Some(id) = act24_id {
+            let push_message =
+                act24side::with_unlock_push(push_message, id, &outcome.act24side.unlocked_tools)?;
+            let regular = Self::granted_items_json(&outcome.act24side.regular)?;
+            let first = Self::granted_items_json(&outcome.act24side.first)?;
+            let meal = Self::granted_items_json(&outcome.act24side.meal)?;
+            return Self::tower_bytes(response::act24side_battle_finish_body(
+                outcome.result,
+                outcome.ap_fail_return,
+                ticket_refund.as_deref(),
+                &exp_scale,
+                &gold_scale,
+                &rewards,
+                &first_rewards,
+                &unlock_stages,
+                &unusual_rewards,
+                &additional_rewards,
+                &furniture_rewards,
+                b"[]",
+                false,
+                b"[]",
+                push_message.as_deref(),
+                &regular,
+                &first,
+                &meal,
+                part.as_bytes(),
+            ));
+        }
         Self::tower_bytes(response::quest_battle_finish_body(
             outcome.result,
             outcome.ap_fail_return,
@@ -5159,8 +5247,14 @@ impl ShardWorker {
     }
 
     /// /quest/battleFinish 的空壳响应（缺 data / 无凭证 / 重复结算）。
-    fn quest_battle_finish_shell(&mut self, uid: &str, result: i64) -> ShardResult {
+    fn quest_battle_finish_shell(&mut self, uid: &str, result: i64, act24: bool) -> ShardResult {
         let part = self.tower_part(uid);
+        if act24 {
+            return Self::tower_bytes(response::act24side_battle_finish_body(
+                result, 0, None, b"0", b"0", b"[]", b"[]", b"[]", b"[]", b"[]", b"[]", b"[]",
+                false, b"[]", None, b"[]", b"[]", b"[]", part.as_bytes(),
+            ));
+        }
         Self::tower_bytes(response::quest_battle_finish_body(
             result,
             0,

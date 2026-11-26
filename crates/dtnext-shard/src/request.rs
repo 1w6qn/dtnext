@@ -9,6 +9,26 @@ use dtnext_rules::grant::RewardBundle;
 mod rlv2;
 pub use rlv2::Rlv2Command;
 
+pub enum Act24SideCommand {
+    Eat { meal: String },
+    SetTool { tools: Vec<String> },
+    Alchemy { gacha_box: String, items: std::collections::BTreeMap<String, i32> },
+    GetHuntCollectRewards,
+    BattleStart {
+        stage_id: String,
+        use_practice_ticket: bool,
+        squad: serde_json::Value,
+        assist_friend: Option<String>,
+        provider_uid: Option<String>,
+        provider_is_friend: bool,
+        is_replay: bool,
+    },
+    BattleFinish {
+        data: Option<String>,
+        battle_data: Option<serde_json::Value>,
+    },
+}
+
 /// 解码 RECYCLE 加速的 ItemBundle 列表；任一条目畸形时拒绝整批。
 pub fn parse_recycle_cost_items(value: &serde_json::Value) -> Option<Vec<RewardBundle>> {
     value
@@ -1409,6 +1429,13 @@ pub enum ShardRequest {
         command: Act12SideCommand,
         reply: oneshot::Sender<ShardResult>,
     },
+    Act24Side {
+        uid: String,
+        now: i64,
+        activity_id: String,
+        command: Act24SideCommand,
+        reply: oneshot::Sender<ShardResult>,
+    },
     Arcade {
         uid: String,
         now: i64,
@@ -2333,6 +2360,7 @@ impl ShardRequest {
             | Self::CharBuildAddonBattleFinish { uid, now, .. }
             | Self::QuestSaveBattleReplay { uid, now, .. }
             | Self::Act12Side { uid, now, .. }
+            | Self::Act24Side { uid, now, .. }
             | Self::Arcade { uid, now, .. }
             | Self::FootballBattleStart { uid, now, .. }
             | Self::Act9D0ReadNews { uid, now, .. }

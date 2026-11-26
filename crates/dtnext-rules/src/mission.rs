@@ -45,8 +45,11 @@ mod mission_rewards_v2;
 mod act3d0_daily;
 mod guide_v3;
 mod act11d0;
+mod act24side;
 
 pub(crate) use act11d0::{record_wolumonde_battle, WolumondeBattle};
+pub(crate) use act24side::{record_act24side_battle, refresh_act24side_missions};
+pub use act24side::confirm_act24side_missions;
 pub use act11d0::{
     confirm_wolumonde_missions, refresh_wolumonde, restore_wolumonde_progress, WolumondeClaim,
 };
@@ -3423,6 +3426,15 @@ fn confirm_data_only_mission(
     let Some(group) = activity_group(pkg, &meta.mission_group) else {
         return Ok(());
     };
+    let is_act24side = act24side::is_edition(&meta.mission_group);
+    if is_act24side {
+        if !crate::act24side::entered(state)
+            || !activity_reward_window_open(state, pkg, now, &meta, &group)
+        {
+            return Ok(());
+        }
+        out.changed |= act24side::update_mission(state, pkg, &meta, None)?;
+    }
     if crate::act13d5::is_edition(&meta.mission_group)
         && activity_reward_window_open(state, pkg, now, &meta, &group)
     {
@@ -3476,6 +3488,9 @@ fn confirm_data_only_mission(
     )?;
     out.changed = true;
     grant_mission_rewards(state, pkg, now, &meta.rewards, out, &meta.ty, v2)?;
+    if is_act24side {
+        refresh_act24side_missions(state, pkg, &meta.mission_group, now)?;
+    }
     if crate::act13d5::is_edition(&meta.mission_group) {
         crate::medal_progress::settle_casimir_progress_medals(state, pkg, now)?;
     }

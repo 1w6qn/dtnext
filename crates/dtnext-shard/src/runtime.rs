@@ -1583,6 +1583,7 @@ pub(super) fn run_shard(
                     provider_is_friend,
                     is_replay,
                     six_star_tags.as_deref(),
+                    None,
                 );
                 let _ = reply.send(out);
             }
@@ -1592,7 +1593,17 @@ pub(super) fn run_shard(
                 data,
                 reply,
             } => {
-                let out = worker.quest_battle_finish(&uid, now, data.as_deref());
+                let out = worker.quest_battle_finish(&uid, now, data.as_deref(), None, None);
+                let _ = reply.send(out);
+            }
+            ShardRequest::Act24Side {
+                uid,
+                now,
+                activity_id,
+                command,
+                reply,
+            } => {
+                let out = worker.act24side_command(&uid, now, &activity_id, command);
                 let _ = reply.send(out);
             }
             ShardRequest::CharBuildAddonBattleStart {

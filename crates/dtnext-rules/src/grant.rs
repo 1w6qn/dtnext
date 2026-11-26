@@ -263,6 +263,7 @@ pub fn grant_reward(
         "CHARM" => crate::act12side::grant_charm(state, package, now, reward),
         "ACTIVITY_ITEM" if crate::act12side::grant_activity_item(state, reward)? => Ok(true),
         "ACTIVITY_ITEM" if crate::act13d5::grant_securities(state, reward)? => Ok(true),
+        "ACTIVITY_ITEM" if crate::act24side::grant_activity_item(state, reward)? => Ok(true),
         "ACTIVITY_ITEM" if crate::act29side::grant_activity_item(state, reward)? => Ok(true),
         "AP_GAMEPLAY" => {
             grant_ap(state, now, reward.count)?;

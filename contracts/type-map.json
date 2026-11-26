@@ -7,14 +7,14 @@
     "classes": 24518,
     "request_classes": 747,
     "response_classes": 686,
-    "paths": 413,
-    "both": 310,
+    "paths": 419,
+    "both": 316,
     "request_only": 3,
     "response_only": 2,
     "unmatched": 98,
     "bind_pairs": 13,
     "bind_hits": 13,
-    "manual_overrides": 174
+    "manual_overrides": 180
   },
   "ground_truth": [
     {
@@ -376,6 +376,376 @@
       },
       "envelope": "delta",
       "evidence": "PC 2.7.71 Torappu.UI.Tuning.TuningService.PRODUCT_MUSIC 与 TuningProductMusicRequest/Response。"
+    },
+    {
+      "path": "/activity/act24side/alchemy",
+      "request": {
+        "class": "Act24SideAlchemyRequest",
+        "confidence": "manual-override",
+        "base": null,
+        "fields": [
+          {
+            "name": "activityId",
+            "ty": "string"
+          },
+          {
+            "name": "gachaBox",
+            "ty": "string"
+          },
+          {
+            "name": "items",
+            "ty": "Dictionary<string, int>"
+          }
+        ]
+      },
+      "response": {
+        "class": "Act24SideAlchemyResponse",
+        "confidence": "manual-override",
+        "base": "PlayerDeltaResponse",
+        "fields": [
+          {
+            "name": "playerDataDelta",
+            "ty": "PlayerDataDelta"
+          },
+          {
+            "name": "pushMessage",
+            "ty": "List<PlayerPushMessage>"
+          },
+          {
+            "name": "rewards",
+            "ty": "List<RewardItemModel>"
+          }
+        ]
+      },
+      "envelope": "delta",
+      "evidence": "2.7.71 Torappu.Activity.Act24side.Act24SideService.ALCHEMY and Act24SideAlchemyRequest/Response. Cross-checked PC 2.7.91 dump.cs:1394505-1394712."
+    },
+    {
+      "path": "/activity/act24side/battleFinish",
+      "request": {
+        "class": "Act24sideBattleFinishRequest",
+        "confidence": "manual-override",
+        "base": "DefaultFinishBattleRequest",
+        "fields": [
+          {
+            "name": "data",
+            "ty": "string"
+          },
+          {
+            "name": "battleData",
+            "ty": "CommonFinishBattleRequest.BattleDataInRequest"
+          },
+          {
+            "name": "activityId",
+            "ty": "string"
+          }
+        ]
+      },
+      "response": {
+        "class": "Act24sideBattleFinishResponse",
+        "confidence": "manual-override",
+        "base": "DefaultFinishBattleResponse",
+        "fields": [
+          {
+            "name": "playerDataDelta",
+            "ty": "PlayerDataDelta"
+          },
+          {
+            "name": "pushMessage",
+            "ty": "List<PlayerPushMessage>"
+          },
+          {
+            "name": "result",
+            "ty": "int"
+          },
+          {
+            "name": "apFailReturn",
+            "ty": "int"
+          },
+          {
+            "name": "itemReturn",
+            "ty": "List<RewardModel>"
+          },
+          {
+            "name": "rewards",
+            "ty": "List<RewardModel>"
+          },
+          {
+            "name": "unusualRewards",
+            "ty": "List<RewardModel>"
+          },
+          {
+            "name": "overrideRewards",
+            "ty": "List<RewardModel>"
+          },
+          {
+            "name": "additionalRewards",
+            "ty": "List<RewardModel>"
+          },
+          {
+            "name": "diamondMaterialRewards",
+            "ty": "List<RewardModel>"
+          },
+          {
+            "name": "furnitureRewards",
+            "ty": "List<RewardModel>"
+          },
+          {
+            "name": "goldScale",
+            "ty": "float"
+          },
+          {
+            "name": "expScale",
+            "ty": "float"
+          },
+          {
+            "name": "firstRewards",
+            "ty": "List<RewardModel>"
+          },
+          {
+            "name": "unlockStages",
+            "ty": "string[]"
+          },
+          {
+            "name": "pryResult",
+            "ty": "List<PryResult>"
+          },
+          {
+            "name": "alert",
+            "ty": "List<ServiceAlertStruct>"
+          },
+          {
+            "name": "suggestFriend",
+            "ty": "bool"
+          },
+          {
+            "name": "extra",
+            "ty": "FinishBattleResponseExtraData"
+          },
+          {
+            "name": "meldingRewards",
+            "ty": "List<ItemBundle>"
+          },
+          {
+            "name": "firstMeldingRewards",
+            "ty": "List<ItemBundle>"
+          },
+          {
+            "name": "mealMeldingRewards",
+            "ty": "List<ItemBundle>"
+          }
+        ]
+      },
+      "envelope": "delta",
+      "evidence": "2.7.71 Torappu.Activity.Act24side.Act24SideService.BATTLE_FINISH and Act24sideBattleFinishRequest/Response. Cross-checked PC 2.7.91 dump.cs:1394505-1394712."
+    },
+    {
+      "path": "/activity/act24side/battleStart",
+      "request": {
+        "class": "Act24sideBattleStartRequest",
+        "confidence": "manual-override",
+        "base": "DefaultStartBattleRequest",
+        "fields": [
+          {
+            "name": "usePracticeTicket",
+            "ty": "bool"
+          },
+          {
+            "name": "stageId",
+            "ty": "string"
+          },
+          {
+            "name": "squad",
+            "ty": "CommonStartBattleRequest.SquadModel"
+          },
+          {
+            "name": "assistFriend",
+            "ty": "SquadFriendData"
+          },
+          {
+            "name": "isReplay",
+            "ty": "bool"
+          },
+          {
+            "name": "startTs",
+            "ty": "long"
+          },
+          {
+            "name": "isRetro",
+            "ty": "bool"
+          },
+          {
+            "name": "pry",
+            "ty": "int"
+          },
+          {
+            "name": "battleType",
+            "ty": "DefaultStartBattleRequest.BattleType"
+          },
+          {
+            "name": "multiple",
+            "ty": "CommonStartBattleRequest.MultipleBattleModel"
+          },
+          {
+            "name": "extra",
+            "ty": "StartBattleExtraData"
+          },
+          {
+            "name": "activityId",
+            "ty": "string"
+          }
+        ]
+      },
+      "response": {
+        "class": "Act24sideBattleStartResponse",
+        "confidence": "manual-override",
+        "base": "DefaultStartBattleResponse",
+        "fields": [
+          {
+            "name": "playerDataDelta",
+            "ty": "PlayerDataDelta"
+          },
+          {
+            "name": "pushMessage",
+            "ty": "List<PlayerPushMessage>"
+          },
+          {
+            "name": "result",
+            "ty": "int"
+          },
+          {
+            "name": "battleId",
+            "ty": "string"
+          },
+          {
+            "name": "isApProtect",
+            "ty": "bool"
+          },
+          {
+            "name": "apFailReturn",
+            "ty": "int"
+          },
+          {
+            "name": "notifyPowerScoreNotEnoughIfFailed",
+            "ty": "bool"
+          },
+          {
+            "name": "inApProtectPeriod",
+            "ty": "bool"
+          }
+        ]
+      },
+      "envelope": "delta",
+      "evidence": "2.7.71 Torappu.Activity.Act24side.Act24SideService.BATTLE_START and Act24sideBattleStartRequest/Response. Cross-checked PC 2.7.91 dump.cs:1394505-1394712."
+    },
+    {
+      "path": "/activity/act24side/eat",
+      "request": {
+        "class": "Act24SideEatRequest",
+        "confidence": "manual-override",
+        "base": null,
+        "fields": [
+          {
+            "name": "activityId",
+            "ty": "string"
+          },
+          {
+            "name": "meal",
+            "ty": "string"
+          }
+        ]
+      },
+      "response": {
+        "class": "Act24SideEatResponse",
+        "confidence": "manual-override",
+        "base": "PlayerDeltaResponse",
+        "fields": [
+          {
+            "name": "playerDataDelta",
+            "ty": "PlayerDataDelta"
+          },
+          {
+            "name": "pushMessage",
+            "ty": "List<PlayerPushMessage>"
+          },
+          {
+            "name": "status",
+            "ty": "Act24SideEatResponse.EndingAction"
+          }
+        ]
+      },
+      "envelope": "delta",
+      "evidence": "2.7.71 Torappu.Activity.Act24side.Act24SideService.EAT and Act24SideEatRequest/Response. Cross-checked PC 2.7.91 dump.cs:1394505-1394712."
+    },
+    {
+      "path": "/activity/act24side/getHuntCollectRewards",
+      "request": {
+        "class": "Act24sideGetHuntWikiRewardRequest",
+        "confidence": "manual-override",
+        "base": null,
+        "fields": [
+          {
+            "name": "activityId",
+            "ty": "string"
+          }
+        ]
+      },
+      "response": {
+        "class": "Act24sideGetHuntWikiRewardResponse",
+        "confidence": "manual-override",
+        "base": "PlayerDeltaResponse",
+        "fields": [
+          {
+            "name": "playerDataDelta",
+            "ty": "PlayerDataDelta"
+          },
+          {
+            "name": "pushMessage",
+            "ty": "List<PlayerPushMessage>"
+          },
+          {
+            "name": "rewards",
+            "ty": "List<RewardItemModel>"
+          }
+        ]
+      },
+      "envelope": "delta",
+      "evidence": "2.7.71 Torappu.Activity.Act24side.Act24SideService.GET_HUNT_WIKI_REWARD and Act24sideGetHuntWikiRewardRequest/Response. Cross-checked PC 2.7.91 dump.cs:1394505-1394712."
+    },
+    {
+      "path": "/activity/act24side/setTool",
+      "request": {
+        "class": "Act24SideSetToolRequest",
+        "confidence": "manual-override",
+        "base": null,
+        "fields": [
+          {
+            "name": "activityId",
+            "ty": "string"
+          },
+          {
+            "name": "tools",
+            "ty": "List<string>"
+          }
+        ]
+      },
+      "response": {
+        "class": "Act24SideSetToolResponse",
+        "confidence": "manual-override",
+        "base": "PlayerDeltaResponse",
+        "fields": [
+          {
+            "name": "playerDataDelta",
+            "ty": "PlayerDataDelta"
+          },
+          {
+            "name": "pushMessage",
+            "ty": "List<PlayerPushMessage>"
+          }
+        ]
+      },
+      "envelope": "delta",
+      "evidence": "2.7.71 Torappu.Activity.Act24side.Act24SideService.SET_TOOL and Act24SideSetToolRequest/Response. Cross-checked PC 2.7.91 dump.cs:1394505-1394712."
     },
     {
       "path": "/activity/act35side/buyCard",

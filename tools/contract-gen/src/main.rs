@@ -1228,8 +1228,9 @@ fn check_response_layout(
                 if !matches!(
                     info.ty.as_str(),
                     "long" | "int" | "short" | "sbyte" | "byte" | "uint" | "ulong" | "ushort"
-                        // 原生 GachaObjGroupType 枚举没有 StringEnumConverter，线形为整数。
+                        // 这些客户端枚举没有 StringEnumConverter，线形为整数。
                         | "GachaDetailData.GachaObjGroupType"
+                        | "Act24SideEatResponse.EndingAction"
                 ) {
                     bail!(
                         "response field {} in {} declares i64 but client class field type is {}",
