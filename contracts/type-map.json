@@ -7,14 +7,14 @@
     "classes": 24518,
     "request_classes": 747,
     "response_classes": 686,
-    "paths": 470,
-    "both": 367,
+    "paths": 472,
+    "both": 369,
     "request_only": 3,
     "response_only": 2,
     "unmatched": 98,
     "bind_pairs": 13,
     "bind_hits": 13,
-    "manual_overrides": 231
+    "manual_overrides": 233
   },
   "ground_truth": [
     {
@@ -2308,6 +2308,64 @@
       },
       "envelope": "delta",
       "evidence": "2.7.71 Torappu.UI.Informant.InformantService.INFORMANT_USE_INSIGHT 及同名请求／响应 DTO，PC 2.7.91 DTO 字段一致。"
+    },
+    {
+      "path": "/activity/act45side/confirmChar",
+      "request": {
+        "class": "Act45SideConfirmCharRequest",
+        "confidence": "manual-override",
+        "base": null,
+        "fields": [
+          {
+            "name": "activityId",
+            "ty": "string"
+          }
+        ]
+      },
+      "response": {
+        "class": "Act45SideConfirmCharResponse",
+        "confidence": "manual-override",
+        "base": "PlayerDeltaResponse",
+        "fields": [
+          {
+            "name": "playerDataDelta",
+            "ty": "PlayerDataDelta"
+          }
+        ]
+      },
+      "envelope": "delta",
+      "evidence": "PC 2.7.91 Torappu.Activity.Act45Side.Act45SideService.CONFIRM_CHAR 及对应请求／响应 DTO。"
+    },
+    {
+      "path": "/activity/act45side/confirmMail",
+      "request": {
+        "class": "Act45SideConfirmMailRequest",
+        "confidence": "manual-override",
+        "base": null,
+        "fields": [
+          {
+            "name": "activityId",
+            "ty": "string"
+          }
+        ]
+      },
+      "response": {
+        "class": "Act45SideConfirmMailResponse",
+        "confidence": "manual-override",
+        "base": "PlayerDeltaResponse",
+        "fields": [
+          {
+            "name": "rewards",
+            "ty": "List<RewardItemModel>"
+          },
+          {
+            "name": "playerDataDelta",
+            "ty": "PlayerDataDelta"
+          }
+        ]
+      },
+      "envelope": "delta",
+      "evidence": "PC 2.7.91 Torappu.Activity.Act45Side.Act45SideService.CONFIRM_MAIL 及对应请求／响应 DTO。"
     },
     {
       "path": "/activity/act46side/endRound",

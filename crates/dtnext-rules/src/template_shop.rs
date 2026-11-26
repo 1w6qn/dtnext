@@ -24,6 +24,7 @@ mod act13side;
 pub(crate) mod act25side;
 mod act29side;
 mod act44side;
+mod act45side;
 
 use std::collections::HashMap;
 use std::path::Path;
@@ -112,6 +113,9 @@ impl TemplateShopTables {
         shops
             .entry(act29side::ORIGINAL_SHOP.to_owned())
             .or_insert_with(act29side::original_catalog);
+        shops
+            .entry(act45side::SHOP_ID)
+            .or_insert_with(act45side::catalog);
         Self { shops }
     }
 
@@ -414,6 +418,7 @@ impl TemplateShopTables {
                 | act42side_economy::RERUN_SHOP
                 | act44side::ORIGINAL_SHOP
                 | act44side::RERUN_SHOP
+                | act45side::SHOP_ID
         ) && state
             .get_i64(&["dungeon", "stages", "main_01-10", "state"])
             .unwrap_or_default()

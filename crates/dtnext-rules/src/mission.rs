@@ -54,6 +54,7 @@ mod act29side;
 mod act36side;
 mod act42side;
 mod act44side;
+mod act45side;
 
 pub(crate) use act11d0::{record_wolumonde_battle, WolumondeBattle};
 pub(crate) use act24side::{record_act24side_battle, refresh_act24side_missions};
@@ -77,6 +78,8 @@ pub(crate) use act36side::{record_act36side_clear, refresh_act36side_missions};
 pub(crate) use act42side::{record_gunsmith_battle, refresh_gunsmith_missions};
 pub(crate) use act44side::record_informant_battle;
 pub use act44side::refresh_informant;
+pub(crate) use act45side::record_act45side_battle;
+pub use act45side::refresh_act45side_missions;
 
 pub enum ActivityClaim<'a> {
     Single(&'a str),
@@ -115,6 +118,7 @@ pub fn confirm_activity_missions(
         id if act44side::is_edition(id) => {
             act44side::confirm_informant_missions(state, pkg, now, id, claim)
         }
+        crate::act45side::ID => act45side::confirm(state, pkg, now, claim),
         _ => Ok(MissionOutcome::default()),
     }
 }
@@ -3778,6 +3782,14 @@ fn confirm_loaded_activity_mission(
     }
     let is_act24side = act24side::is_edition(&meta.mission_group);
     let is_act27side = crate::act27side::is_activity(&meta.mission_group);
+    if meta.mission_group == crate::act45side::ID {
+        if !crate::act45side::entered(state)
+            || !activity_reward_window_open(state, pkg, now, meta, group)
+        {
+            return Ok(());
+        }
+        out.changed |= act45side::update(state, pkg, meta)?;
+    }
     if is_act24side {
         if !crate::act24side::entered(state)
             || !activity_reward_window_open(state, pkg, now, meta, group)
@@ -3895,6 +3907,11 @@ fn confirm_loaded_activity_mission(
     )?;
     out.changed = true;
     grant_mission_rewards(state, pkg, now, &rewards, out, &meta.ty, v2)?;
+    if meta.mission_group == crate::act45side::ID
+        && rewards.iter().any(|reward| reward.item_type == "CHAR")
+    {
+        crate::medal_progress::settle_act45side_character_medal(state, pkg, now)?;
+    }
     if is_act24side {
         refresh_act24side_missions(state, pkg, &meta.mission_group, now)?;
     }

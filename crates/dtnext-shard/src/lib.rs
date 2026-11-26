@@ -18,6 +18,7 @@ mod act38side;
 mod act3d0;
 mod act42side;
 mod act44side;
+mod act45side;
 mod act46side;
 mod act54side;
 mod act55side;
@@ -55,6 +56,7 @@ pub use dtnext_rules::act13side::Action as Act13SideAction;
 pub use dtnext_rules::act20side::{Act20SideCommand, Act20SideScope};
 pub use dtnext_rules::act21side::Command as Act21SideCommand;
 pub use dtnext_rules::act25side::Command as Act25SideCommand;
+pub use dtnext_rules::act45side::Action as Act45SideAction;
 pub use dtnext_rules::act27side::Action as Act27SideCommand;
 pub use dtnext_rules::act38side::PlateSlot as FireworkPlateSlot;
 pub use dtnext_rules::act17side::{Action as Act17SideCommand, TechBranch as Act17SideTechBranch};
@@ -552,6 +554,7 @@ impl ShardWorker {
         self.refresh_act38side(uid, ts, None)?;
         self.refresh_act42side(uid, ts)?;
         self.refresh_act44side(uid, ts)?;
+        self.refresh_act45side(uid, ts)?;
         self.refresh_act46side(uid, ts, None)?;
         self.refresh_act54side(uid, ts)?;
         self.refresh_act55side(uid, ts)?;
@@ -626,6 +629,7 @@ impl ShardWorker {
         self.refresh_act38side(uid, ts, None)?;
         self.refresh_act42side(uid, ts)?;
         self.refresh_act44side(uid, ts)?;
+        self.refresh_act45side(uid, ts)?;
         self.refresh_act46side(uid, ts, None)?;
         self.refresh_act54side(uid, ts)?;
         self.refresh_act55side(uid, ts)?;
@@ -4878,6 +4882,8 @@ impl ShardWorker {
                 self.append_activity_battle(uid, now, persist::OP_ACT42SIDE, &mut prepared)?;
             } else if dtnext_rules::act44side::stage_belongs(&outcome.stage_id) {
                 self.append_activity_battle(uid, now, persist::OP_ACT44SIDE, &mut prepared)?;
+            } else if dtnext_rules::act45side::stage_belongs(&outcome.stage_id) {
+                self.append_activity_battle(uid, now, persist::OP_ACT45SIDE, &mut prepared)?;
             } else if dtnext_rules::act21side::stage_belongs(&outcome.stage_id) {
                 self.append_activity_battle(uid, now, OP_QUEST_BATTLE_START, &mut prepared)?;
             } else {
@@ -5112,6 +5118,13 @@ impl ShardWorker {
             Some(persist::OP_ACT42SIDE)
         } else if stage_id.is_some_and(dtnext_rules::act44side::stage_belongs) {
             Some(persist::OP_ACT44SIDE)
+        } else if stage_id.is_some_and(dtnext_rules::act45side::stage_belongs)
+            || (stage_id == Some(dtnext_rules::act45side::MAIN_ENTRY)
+                && outcome.complete_state >= 2
+                && !outcome.is_practice
+                && package.as_deref().is_some_and(|package| dtnext_rules::act45side::active(package, now, true)))
+        {
+            Some(persist::OP_ACT45SIDE)
         } else if stage_id.is_some_and(dtnext_rules::act21side::stage_belongs) {
             Some(OP_QUEST_BATTLE_FINISH)
         } else if volcano {
@@ -5266,6 +5279,7 @@ impl ShardWorker {
         let mut activity_push = outcome.tarot.push;
         activity_push.extend(outcome.lone_trail_push);
         activity_push.extend(outcome.gunsmith_push);
+        activity_push.extend(outcome.act45side_push);
         let push_message = act54side::with_push(push_message, activity_push)?;
         let push_message =
             act29side::with_unlock_push(push_message, outcome.tuning_unlock.as_deref())?;
