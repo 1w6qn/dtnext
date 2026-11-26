@@ -43,6 +43,7 @@ use crate::{GrantedItem, RuleError};
 #[path = "mission_rewards_v2.rs"]
 mod mission_rewards_v2;
 mod act3d0_daily;
+mod act5d0;
 mod guide_v3;
 mod act11d0;
 mod act19side;
@@ -66,6 +67,8 @@ pub mod main_buff;
 pub mod mission_only;
 mod boss_rush;
 
+pub(crate) use act5d0::record_act5d0_battle;
+pub use act5d0::refresh_act5d0;
 pub(crate) use act11d0::{record_wolumonde_battle, WolumondeBattle};
 pub(crate) use act24side::{record_act24side_battle, refresh_act24side_missions};
 pub(crate) use act27side::{record_act27side_battle, refresh_act27side_missions, Act27sideBattle};
@@ -118,6 +121,9 @@ pub fn confirm_activity_missions(
     match activity_id {
         mission_only::ID => mission_only::confirm(state, pkg, now, claim),
         main_buff::ID => main_buff::claim(state, pkg, now, claim),
+        crate::act5d0::ORIGINAL | crate::act5d0::RERUN => {
+            act5d0::confirm(state, pkg, now, activity_id, claim)
+        }
         crate::act11d0::ORIGINAL | crate::act11d0::RERUN => {
             act11d0::confirm_wolumonde_missions(state, pkg, now, activity_id, claim)
         }
@@ -3749,6 +3755,9 @@ fn confirm_loaded_activity_mission(
     out: &mut MissionOutcome,
     v2: bool,
 ) -> Result<(), RuleError> {
+    if matches!(meta.mission_group.as_str(), crate::act5d0::ORIGINAL | crate::act5d0::RERUN) {
+        return act5d0::claim(state, pkg, now, meta, group, out);
+    }
     if meta.mission_group == main_buff::ID {
         return main_buff::claim_one(state, pkg, now, meta, group, out);
     }

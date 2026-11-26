@@ -17,6 +17,7 @@ mod vec_break;
 mod act36side;
 mod act38side;
 mod act3d0;
+mod act5d0;
 mod act42side;
 mod act44side;
 mod act45side;
@@ -560,6 +561,7 @@ impl ShardWorker {
         self.player_mut(uid).map_err(anyhow_to_shard)?;
         self.refresh_retro(uid, ts)?;
         self.refresh_wolumonde(uid, ts)?;
+        self.refresh_act5d0(uid, ts)?;
         self.refresh_act12side(uid, ts)?;
         self.refresh_act24side(uid, ts)?;
         self.refresh_act25side(uid, ts)?;
@@ -652,6 +654,7 @@ impl ShardWorker {
 
     fn sync_status(&mut self, uid: &str, ts: i64) -> ShardResult {
         self.refresh_wolumonde(uid, ts)?;
+        self.refresh_act5d0(uid, ts)?;
         self.refresh_act12side(uid, ts)?;
         self.refresh_act24side(uid, ts)?;
         self.refresh_act25side(uid, ts)?;
@@ -705,6 +708,22 @@ impl ShardWorker {
             }
             Self::tower_bytes(Vec::new())
         })?;
+        Ok(())
+    }
+
+    fn refresh_act5d0(&mut self, uid: &str, now: i64) -> Result<(), ShardError> {
+        let Some(package) = self.resources.package.clone() else {
+            return Ok(());
+        };
+        let state = &mut self.player_mut(uid).map_err(anyhow_to_shard)?.player;
+        if dtnext_rules::act5d0::edition_at(&package, now, true).is_some()
+            || dtnext_rules::act5d0::retro_open(state)
+        {
+            self.commit_user_request_checked(uid, now, persist::OP_ACT5D0, |player, _| {
+                dtnext_rules::act5d0::refresh(&mut player.player, &package, now)?;
+                Self::tower_bytes(Vec::new())
+            })?;
+        }
         Ok(())
     }
 
@@ -5227,6 +5246,15 @@ impl ShardWorker {
             Some(persist::OP_ACT36SIDE)
         } else if stage_id.is_some_and(dtnext_rules::act12side::is_stage) {
             Some(persist::OP_ACT12SIDE)
+        } else if stage_id.is_some_and(dtnext_rules::act5d0::stage_belongs)
+            || (stage_id == Some(dtnext_rules::act5d0::MAIN_ENTRY)
+                && !outcome.is_practice
+                && outcome.complete_state >= 2
+                && package.as_deref().is_some_and(|package| {
+                    dtnext_rules::act5d0::edition_at(package, now, true).is_some()
+                }))
+        {
+            Some(persist::OP_ACT5D0)
         } else if stage_id.is_some_and(|stage| {
             dtnext_rules::act19side::stage_belongs(stage)
                 || (stage == dtnext_rules::act19side::MAIN_ENTRY

@@ -1858,6 +1858,15 @@ pub(super) fn run_shard(
                 let out = worker.act3d0_command(&uid, now, &activity_id, command);
                 let _ = reply.send(out);
             }
+            ShardRequest::Act5D0ClaimReward {
+                uid,
+                now,
+                activity_id,
+                reward_id,
+                reply,
+            } => {
+                let _ = reply.send(worker.act5d0_claim_reward(&uid, now, &activity_id, &reward_id));
+            }
             ShardRequest::StoryCollectionLegacy {
                 uid,
                 now,

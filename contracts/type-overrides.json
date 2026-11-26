@@ -979,6 +979,21 @@
       "evidence": "PC 2.7.71 Torappu.Activity.Act4D0.Act4D0Service.FINISH_STORY 与 Act4D0StoryDetailState._TrySendFinishCurrentStoryAndPlay，将 storyKey 写入请求的 storyId。2.7.91 仍含同名声明。"
     },
     {
+      "path": "/activity/typeAct5d0/getReward",
+      "request": "Act5D0MileStoneRequest",
+      "response": "Act5D0MileStoneItemResponse",
+      "request_fields": [
+        { "name": "activityId", "ty": "string" },
+        { "name": "rewardId", "ty": "string" }
+      ],
+      "response_fields": [
+        { "name": "playerDataDelta", "ty": "PlayerDataDelta" },
+        { "name": "pushMessage", "ty": "List<PlayerPushMessage>" },
+        { "name": "reward", "ty": "List<ActivityItemModel>" }
+      ],
+      "evidence": "PC 2.7.71 Torappu.Activity.Act5D0Service.GET_MILESTONE_ITEM_REWARD 与 Torappu.Activity.Act5D0.Act5D0MileStoneRequest、Act5D0MileStoneItemResponse。"
+    },
+    {
       "path": "/activity/arcade/battleStart",
       "request": "ArcadeStartBattleRequest",
       "response": "ArcadeStartBattleResponse",
