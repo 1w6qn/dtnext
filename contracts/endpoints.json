@@ -11365,6 +11365,116 @@
       "auth": true
     },
     {
+      "service": "activity/teamQuest/refreshInfo",
+      "path": "/activity/teamQuest/refreshInfo",
+      "method": "POST",
+      "request": "TeamQuestRefreshInfoRequest",
+      "response": "TeamQuestRefreshInfoResponse",
+      "envelope": "delta",
+      "priority": 1,
+      "status": 200,
+      "state": "implemented",
+      "source": "client-observed",
+      "type_source": "internal",
+      "body": {
+        "mode": "strict-object",
+        "fields": [
+          { "name": "activity_id", "wire": ["activityId"], "ty": "string", "required": true, "source": "client" }
+        ]
+      },
+      "handler": "team-quest-refresh-info",
+      "auth": true,
+      "response_layout": {
+        "fields": [
+          { "name": "playerDataDelta", "kind": "delta" }
+        ]
+      }
+    },
+    {
+      "service": "activity/teamQuest/confirmMissionList",
+      "path": "/activity/teamQuest/confirmMissionList",
+      "method": "POST",
+      "request": "TeamQuestConfirmMissionListRequest",
+      "response": "TeamQuestConfirmMissionListResponse",
+      "envelope": "delta",
+      "priority": 1,
+      "status": 200,
+      "state": "implemented",
+      "source": "client-observed",
+      "type_source": "internal",
+      "body": {
+        "mode": "strict-object",
+        "fields": [
+          { "name": "activity_id", "wire": ["activityId"], "ty": "string", "required": true, "source": "client" },
+          { "name": "mission_ids", "wire": ["missionIds"], "ty": "string-list", "required": true, "source": "client" }
+        ]
+      },
+      "handler": "team-quest-confirm-mission-list",
+      "auth": true,
+      "response_layout": {
+        "fields": [
+          { "name": "items", "kind": "json" },
+          { "name": "playerDataDelta", "kind": "delta" }
+        ]
+      }
+    },
+    {
+      "service": "activity/teamQuest/joinTeam",
+      "path": "/activity/teamQuest/joinTeam",
+      "method": "POST",
+      "request": "TeamQuestJoinTeamRequest",
+      "response": "TeamQuestJoinTeamResponse",
+      "envelope": "delta",
+      "priority": 1,
+      "status": 200,
+      "state": "implemented",
+      "source": "client-observed",
+      "type_source": "internal",
+      "body": {
+        "mode": "strict-object",
+        "fields": [
+          { "name": "activity_id", "wire": ["activityId"], "ty": "string", "required": true, "source": "client" },
+          { "name": "team_id", "wire": ["teamId"], "ty": "string", "required": true, "source": "client" }
+        ]
+      },
+      "handler": "team-quest-join-team",
+      "auth": true,
+      "response_layout": {
+        "fields": [
+          { "name": "result", "kind": "i64" },
+          { "name": "playerDataDelta", "kind": "delta" }
+        ]
+      }
+    },
+    {
+      "service": "activity/teamQuest/leaveTeam",
+      "path": "/activity/teamQuest/leaveTeam",
+      "method": "POST",
+      "request": "TeamQuestLeaveTeamRequest",
+      "response": "TeamQuestLeaveTeamResponse",
+      "envelope": "delta",
+      "priority": 1,
+      "status": 200,
+      "state": "implemented",
+      "source": "client-observed",
+      "type_source": "internal",
+      "body": {
+        "mode": "strict-object",
+        "fields": [
+          { "name": "activity_id", "wire": ["activityId"], "ty": "string", "required": true, "source": "client" },
+          { "name": "operate", "wire": ["operate"], "ty": "i64", "required": true, "source": "client" }
+        ]
+      },
+      "handler": "team-quest-leave-team",
+      "auth": true,
+      "response_layout": {
+        "fields": [
+          { "name": "result", "kind": "i64" },
+          { "name": "playerDataDelta", "kind": "delta" }
+        ]
+      }
+    },
+    {
       "service": "invite/refreshInviteList",
       "path": "/invite/refreshInviteList",
       "method": "POST",
@@ -11393,7 +11503,7 @@
             "wire": [
               "inviteType"
             ],
-            "ty": "string",
+            "ty": "string-or-number",
             "required": false,
             "source": "client"
           }
@@ -11439,7 +11549,7 @@
             "wire": [
               "inviteType"
             ],
-            "ty": "string",
+            "ty": "string-or-number",
             "required": false,
             "source": "client"
           },
@@ -11477,6 +11587,10 @@
       "response_layout": {
         "fields": [
           {
+            "name": "result",
+            "kind": "i64"
+          },
+          {
             "name": "playerDataDelta",
             "kind": "delta"
           }
@@ -11512,7 +11626,7 @@
             "wire": [
               "inviteType"
             ],
-            "ty": "string",
+            "ty": "string-or-number",
             "required": false,
             "source": "client"
           },
@@ -11572,7 +11686,7 @@
             "wire": [
               "inviteType"
             ],
-            "ty": "string",
+            "ty": "string-or-number",
             "required": false,
             "source": "client"
           },

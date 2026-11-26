@@ -169,6 +169,7 @@ pub struct ShardRouter {
     handles: Vec<ShardHandle>,
     /// 每条分片的管理面控制通道（与玩家请求通道彼此独立）。
     controls: Vec<ControlHandle>,
+    team_quest_ids: std::collections::BTreeSet<String>,
     joins: Mutex<Vec<Option<JoinHandle<()>>>>,
 }
 
@@ -202,6 +203,7 @@ impl ShardRouter {
         Ok(Self {
             handles,
             controls,
+            team_quest_ids: resources.team_quest_contents.keys().cloned().collect(),
             joins: Mutex::new(joins),
         })
     }
@@ -212,6 +214,10 @@ impl ShardRouter {
 
     pub fn is_empty(&self) -> bool {
         self.handles.is_empty()
+    }
+
+    pub fn is_team_quest(&self, id: &str) -> bool {
+        self.team_quest_ids.contains(id)
     }
 
     /// 按 uid 选分片。

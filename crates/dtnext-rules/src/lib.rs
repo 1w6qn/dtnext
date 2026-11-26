@@ -117,6 +117,7 @@ pub mod specialization;
 pub mod story_collection;
 pub mod story_review;
 pub mod sync_refresh;
+pub mod team_quest;
 pub mod template_shop;
 pub mod template_trap;
 pub mod tower;

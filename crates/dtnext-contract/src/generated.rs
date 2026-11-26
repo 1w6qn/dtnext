@@ -244,6 +244,14 @@ pub enum Handler {
     ActivityRewardAllMilestone,
     /// `activity-reward-milestone`
     ActivityRewardMilestone,
+    /// `team-quest-confirm-mission-list`
+    TeamQuestConfirmMissionList,
+    /// `team-quest-join-team`
+    TeamQuestJoinTeam,
+    /// `team-quest-leave-team`
+    TeamQuestLeaveTeam,
+    /// `team-quest-refresh-info`
+    TeamQuestRefreshInfo,
     /// `activity-try-get-charm-first-reward`
     ActivityTryGetCharmFirstReward,
     /// `act20side-competition-finish`
@@ -1162,7 +1170,7 @@ pub struct Endpoint {
     pub client_types: bool,
 }
 
-pub const ENDPOINT_COUNT: usize = 578;
+pub const ENDPOINT_COUNT: usize = 582;
 
 pub static ENDPOINTS: &[Endpoint] = &[
     Endpoint { service: "/account/login", path: "/account/login", method: Method::Post, request: Some("LoginRequest"), response: "LoginResponse", envelope: EnvelopeKind::Plain, priority: 0, status: 200, implemented: true, source: "client-observed", handler: Some(Handler::Login), auth: false, client_surface: true, client_types: true },
@@ -1292,6 +1300,10 @@ pub static ENDPOINTS: &[Endpoint] = &[
     Endpoint { service: "/activity/recycleCharms", path: "/activity/recycleCharms", method: Method::Post, request: Some("RecycleCharmsRequest"), response: "RecycleCharmsResponse", envelope: EnvelopeKind::Delta, priority: 1, status: 200, implemented: true, source: "client-decompiled", handler: Some(Handler::ActivityRecycleCharms), auth: true, client_surface: true, client_types: true },
     Endpoint { service: "/activity/rewardAllMilestone", path: "/activity/rewardAllMilestone", method: Method::Post, request: Some("ActivityRewardAllMilestoneRequest"), response: "ActivityRewardAllMilestoneResponse", envelope: EnvelopeKind::Delta, priority: 1, status: 200, implemented: true, source: "client-decompiled", handler: Some(Handler::ActivityRewardAllMilestone), auth: true, client_surface: true, client_types: true },
     Endpoint { service: "/activity/rewardMilestone", path: "/activity/rewardMilestone", method: Method::Post, request: Some("ActivityRewardMilestoneRequest"), response: "ActivityRewardMilestoneResponse", envelope: EnvelopeKind::Delta, priority: 1, status: 200, implemented: true, source: "client-decompiled", handler: Some(Handler::ActivityRewardMilestone), auth: true, client_surface: true, client_types: true },
+    Endpoint { service: "/activity/teamQuest/confirmMissionList", path: "/activity/teamQuest/confirmMissionList", method: Method::Post, request: Some("TeamQuestConfirmMissionListRequest"), response: "TeamQuestConfirmMissionListResponse", envelope: EnvelopeKind::Delta, priority: 1, status: 200, implemented: true, source: "client-observed", handler: Some(Handler::TeamQuestConfirmMissionList), auth: true, client_surface: true, client_types: false },
+    Endpoint { service: "/activity/teamQuest/joinTeam", path: "/activity/teamQuest/joinTeam", method: Method::Post, request: Some("TeamQuestJoinTeamRequest"), response: "TeamQuestJoinTeamResponse", envelope: EnvelopeKind::Delta, priority: 1, status: 200, implemented: true, source: "client-observed", handler: Some(Handler::TeamQuestJoinTeam), auth: true, client_surface: true, client_types: false },
+    Endpoint { service: "/activity/teamQuest/leaveTeam", path: "/activity/teamQuest/leaveTeam", method: Method::Post, request: Some("TeamQuestLeaveTeamRequest"), response: "TeamQuestLeaveTeamResponse", envelope: EnvelopeKind::Delta, priority: 1, status: 200, implemented: true, source: "client-observed", handler: Some(Handler::TeamQuestLeaveTeam), auth: true, client_surface: true, client_types: false },
+    Endpoint { service: "/activity/teamQuest/refreshInfo", path: "/activity/teamQuest/refreshInfo", method: Method::Post, request: Some("TeamQuestRefreshInfoRequest"), response: "TeamQuestRefreshInfoResponse", envelope: EnvelopeKind::Delta, priority: 1, status: 200, implemented: true, source: "client-observed", handler: Some(Handler::TeamQuestRefreshInfo), auth: true, client_surface: true, client_types: false },
     Endpoint { service: "/activity/tryGetCharmFirstReward", path: "/activity/tryGetCharmFirstReward", method: Method::Post, request: Some("GetCharmFirstRewardRequest"), response: "GetCharmFirstRewardResponse", envelope: EnvelopeKind::Delta, priority: 1, status: 200, implemented: true, source: "client-decompiled", handler: Some(Handler::ActivityTryGetCharmFirstReward), auth: true, client_surface: true, client_types: true },
     Endpoint { service: "/activity/typeAct20side/competitionFinish", path: "/activity/typeAct20side/competitionFinish", method: Method::Post, request: Some("CarCompetitionFinishRequest"), response: "CarCompetitionFinishResponse", envelope: EnvelopeKind::Delta, priority: 1, status: 200, implemented: true, source: "client-decompiled", handler: Some(Handler::Act20sideCompetitionFinish), auth: true, client_surface: true, client_types: true },
     Endpoint { service: "/activity/typeAct20side/competitionStart", path: "/activity/typeAct20side/competitionStart", method: Method::Post, request: Some("CarCompetitionStartRequest"), response: "CarCompetitionStartResponse", envelope: EnvelopeKind::Delta, priority: 1, status: 200, implemented: true, source: "client-decompiled", handler: Some(Handler::Act20sideCompetitionStart), auth: true, client_surface: true, client_types: true },
@@ -1795,7 +1807,7 @@ pub mod surface {
         pub implemented: bool,
     }
 
-    pub const CODE_COUNT: usize = 487;
+    pub const CODE_COUNT: usize = 491;
 
     pub static ALL: &[ServiceCode] = &[
         ServiceCode { code: "LOGIN", path: "/account/login", kind: MatchKind::Exact, refs: 0, implemented: true },
@@ -1886,6 +1898,10 @@ pub mod surface {
         ServiceCode { code: "RECYCLE_CHARMS", path: "/activity/recycleCharms", kind: MatchKind::Exact, refs: 1, implemented: true },
         ServiceCode { code: "REWARD_ALL_MILESTONE", path: "/activity/rewardAllMilestone", kind: MatchKind::Exact, refs: 0, implemented: true },
         ServiceCode { code: "REWARD_MILESTONE", path: "/activity/rewardMilestone", kind: MatchKind::Exact, refs: 0, implemented: true },
+        ServiceCode { code: "TEAM_QUEST_CONFIRM_MISSION_LIST", path: "/activity/teamQuest/confirmMissionList", kind: MatchKind::Exact, refs: 0, implemented: true },
+        ServiceCode { code: "TEAM_QUEST_JOIN_TEAM", path: "/activity/teamQuest/joinTeam", kind: MatchKind::Exact, refs: 0, implemented: true },
+        ServiceCode { code: "TEAM_QUEST_LEAVE_TEAM", path: "/activity/teamQuest/leaveTeam", kind: MatchKind::Exact, refs: 0, implemented: true },
+        ServiceCode { code: "TEAM_QUEST_REFRESH_INFO", path: "/activity/teamQuest/refreshInfo", kind: MatchKind::Exact, refs: 0, implemented: true },
         ServiceCode { code: "GET_CHARM_FIRST_REWARD", path: "/activity/tryGetCharmFirstReward", kind: MatchKind::Exact, refs: 1, implemented: true },
         ServiceCode { code: "CAR_COMPETITION_FINISH", path: "/activity/typeAct20side/competitionFinish", kind: MatchKind::Exact, refs: 0, implemented: true },
         ServiceCode { code: "CAR_COMPETITION_START", path: "/activity/typeAct20side/competitionStart", kind: MatchKind::Exact, refs: 0, implemented: true },
@@ -5283,6 +5299,80 @@ pub mod request {
             Ok(Self {
                 activity_id: body.required_string(&["activityId"])?,
                 milestone_id: body.required_string(&["milestoneId"])?,
+            })
+        }
+    }
+
+    /// /activity/teamQuest/confirmMissionList 的请求体（TeamQuestConfirmMissionListRequest；body mode strict-object）。
+    #[derive(Debug, Clone, Default, PartialEq)]
+    pub struct TeamQuestConfirmMissionListRequest {
+        pub activity_id: String,
+        pub mission_ids: Vec<String>,
+    }
+
+    impl TeamQuestConfirmMissionListRequest {
+        pub const BODY_MODE: BodyMode = BodyMode::StrictObject;
+
+        pub fn parse(bytes: &[u8]) -> Result<Self, BodyError> {
+            let body = Body::parse(bytes, Self::BODY_MODE)?;
+            Ok(Self {
+                activity_id: body.required_string(&["activityId"])?,
+                mission_ids: body.required_string_list(&["missionIds"])?,
+            })
+        }
+    }
+
+    /// /activity/teamQuest/joinTeam 的请求体（TeamQuestJoinTeamRequest；body mode strict-object）。
+    #[derive(Debug, Clone, Default, PartialEq)]
+    pub struct TeamQuestJoinTeamRequest {
+        pub activity_id: String,
+        pub team_id: String,
+    }
+
+    impl TeamQuestJoinTeamRequest {
+        pub const BODY_MODE: BodyMode = BodyMode::StrictObject;
+
+        pub fn parse(bytes: &[u8]) -> Result<Self, BodyError> {
+            let body = Body::parse(bytes, Self::BODY_MODE)?;
+            Ok(Self {
+                activity_id: body.required_string(&["activityId"])?,
+                team_id: body.required_string(&["teamId"])?,
+            })
+        }
+    }
+
+    /// /activity/teamQuest/leaveTeam 的请求体（TeamQuestLeaveTeamRequest；body mode strict-object）。
+    #[derive(Debug, Clone, Default, PartialEq)]
+    pub struct TeamQuestLeaveTeamRequest {
+        pub activity_id: String,
+        pub operate: i64,
+    }
+
+    impl TeamQuestLeaveTeamRequest {
+        pub const BODY_MODE: BodyMode = BodyMode::StrictObject;
+
+        pub fn parse(bytes: &[u8]) -> Result<Self, BodyError> {
+            let body = Body::parse(bytes, Self::BODY_MODE)?;
+            Ok(Self {
+                activity_id: body.required_string(&["activityId"])?,
+                operate: body.required_i64(&["operate"])?,
+            })
+        }
+    }
+
+    /// /activity/teamQuest/refreshInfo 的请求体（TeamQuestRefreshInfoRequest；body mode strict-object）。
+    #[derive(Debug, Clone, Default, PartialEq)]
+    pub struct TeamQuestRefreshInfoRequest {
+        pub activity_id: String,
+    }
+
+    impl TeamQuestRefreshInfoRequest {
+        pub const BODY_MODE: BodyMode = BodyMode::StrictObject;
+
+        pub fn parse(bytes: &[u8]) -> Result<Self, BodyError> {
+            let body = Body::parse(bytes, Self::BODY_MODE)?;
+            Ok(Self {
+                activity_id: body.required_string(&["activityId"])?,
             })
         }
     }
@@ -9537,7 +9627,7 @@ pub mod request {
             let body = Body::parse(bytes, Self::BODY_MODE)?;
             Ok(Self {
                 invite_id: body.string(&["inviteId"])?,
-                invite_type: body.string(&["inviteType"])?,
+                invite_type: body.string_or_number(&["inviteType"])?,
                 from_uid: body.string(&["fromUid"])?,
                 from_idx: body.i64(&["fromIdx"])?,
                 operate: body.i64(&["operate"])?,
@@ -9559,7 +9649,7 @@ pub mod request {
             let body = Body::parse(bytes, Self::BODY_MODE)?;
             Ok(Self {
                 invite_id: body.string(&["inviteId"])?,
-                invite_type: body.string(&["inviteType"])?,
+                invite_type: body.string_or_number(&["inviteType"])?,
             })
         }
     }
@@ -9579,7 +9669,7 @@ pub mod request {
             let body = Body::parse(bytes, Self::BODY_MODE)?;
             Ok(Self {
                 invite_id: body.string(&["inviteId"])?,
-                invite_type: body.string(&["inviteType"])?,
+                invite_type: body.string_or_number(&["inviteType"])?,
                 to_uid: body.string(&["toUid"])?,
             })
         }
@@ -9600,7 +9690,7 @@ pub mod request {
             let body = Body::parse(bytes, Self::BODY_MODE)?;
             Ok(Self {
                 invite_id: body.string(&["inviteId"])?,
-                invite_type: body.string(&["inviteType"])?,
+                invite_type: body.string_or_number(&["inviteType"])?,
                 operate: body.i64(&["operate"])?,
             })
         }
@@ -14277,6 +14367,37 @@ pub mod response {
         ])
     }
 
+    /// /activity/teamQuest/confirmMissionList 的响应体（成功状态 200）。
+    pub fn team_quest_confirm_mission_list_body(items: &[u8], delta: &[u8]) -> Vec<u8> {
+        body(&[
+            ("items", Part::Json(items)),
+            ("playerDataDelta", Part::Delta(delta)),
+        ])
+    }
+
+    /// /activity/teamQuest/joinTeam 的响应体（成功状态 200）。
+    pub fn team_quest_join_team_body(result: i64, delta: &[u8]) -> Vec<u8> {
+        body(&[
+            ("result", Part::I64(result)),
+            ("playerDataDelta", Part::Delta(delta)),
+        ])
+    }
+
+    /// /activity/teamQuest/leaveTeam 的响应体（成功状态 200）。
+    pub fn team_quest_leave_team_body(result: i64, delta: &[u8]) -> Vec<u8> {
+        body(&[
+            ("result", Part::I64(result)),
+            ("playerDataDelta", Part::Delta(delta)),
+        ])
+    }
+
+    /// /activity/teamQuest/refreshInfo 的响应体（成功状态 200）。
+    pub fn team_quest_refresh_info_body(delta: &[u8]) -> Vec<u8> {
+        body(&[
+            ("playerDataDelta", Part::Delta(delta)),
+        ])
+    }
+
     /// /activity/tryGetCharmFirstReward 的响应体（成功状态 200）。
     pub fn activity_try_get_charm_first_reward_body(settles: &[u8], coin_got: &[u8], delta: &[u8]) -> Vec<u8> {
         body(&[
@@ -16254,8 +16375,9 @@ pub mod response {
     }
 
     /// /invite/processInvite 的响应体（成功状态 200）。
-    pub fn invite_process_body(delta: &[u8]) -> Vec<u8> {
+    pub fn invite_process_body(result: i64, delta: &[u8]) -> Vec<u8> {
         body(&[
+            ("result", Part::I64(result)),
             ("playerDataDelta", Part::Delta(delta)),
         ])
     }
@@ -17737,5 +17859,5 @@ pub mod response {
     }
 
     /// 生成的响应体编码函数数量。
-    pub const RESPONSE_COUNT: usize = 484;
+    pub const RESPONSE_COUNT: usize = 488;
 }
