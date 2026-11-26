@@ -1185,6 +1185,7 @@ pub fn full_potential_target(
 pub fn use_full_potential(
     state: &mut PlayerState,
     package: Option<&Package>,
+    now: i64,
     item_id: &str,
     char_inst_id: Option<i64>,
 ) -> Result<bool, RuleError> {
@@ -1200,22 +1201,15 @@ pub fn use_full_potential(
     }) else {
         return Ok(false);
     };
-    let Some(max) = package
-        .record(
-            crate::char_ops::CHARACTER_TABLE,
-            crate::char_ops::CHARS_CONTAINER,
-            &char_id,
-        )
-        .and_then(|row| row.i64("MaxPotentialLevel"))
-        .filter(|max| *max > 0)
-    else {
+    let Some(record) = package.record(
+        crate::char_ops::CHARACTER_TABLE,
+        crate::char_ops::CHARS_CONTAINER,
+        &char_id,
+    ) else {
         return Ok(false);
     };
-    let mut next = state.fork();
-    let out = crate::char_ops::boost_potential(&mut next, Some(package), inst, item_id, max)?;
-    if out.changed {
-        *state = next;
-    }
+    let max = crate::char_ops::max_potential_rank(&record);
+    let out = crate::char_ops::boost_potential(state, Some(package), now, inst, item_id, max)?;
     Ok(out.changed)
 }
 

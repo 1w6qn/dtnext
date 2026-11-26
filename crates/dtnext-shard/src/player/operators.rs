@@ -138,6 +138,7 @@ impl PlayerWorker {
     /// 模块 #5：/charBuild/boostPotential 的规则处理（result 字段 + delta）。
     pub(crate) fn boost_potential_response(
         &mut self,
+        now: i64,
         char_inst_id: i64,
         item_id: &str,
         target_rank: i64,
@@ -146,6 +147,7 @@ impl PlayerWorker {
         let outcome = dtnext_rules::boost_potential(
             &mut self.player,
             package,
+            now,
             char_inst_id,
             item_id,
             target_rank,

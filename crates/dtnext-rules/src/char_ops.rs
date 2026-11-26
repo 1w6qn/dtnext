@@ -17,7 +17,7 @@
 //!   目标语种的干员/NPC设置，仅更新支持者，并写 status.globalVoiceLan；
 //! - changeMarkStar：预检全部值为 0/1，再按 charId 写 starMark（请求键 set，兼容 chrIdDict）；
 //! - lockChar / sellChar：2.7 客户端数据模型无 locked 字段、官方已下架出售，均为校验空操作。
-use dtnext_data::Package;
+use dtnext_data::{Package, Record};
 use dtnext_state::PlayerState;
 use serde_json::{json, Map, Value};
 
@@ -694,10 +694,31 @@ pub fn change_skin_sp_state(
     })
 }
 
-/// /charBuild/boostPotential：消耗潜能道具提升 1 级潜能。
+pub(crate) fn max_potential_rank(record: &Record<'_>) -> i64 {
+    record
+        .i64("MaxPotentialLevel")
+        .unwrap_or(DEFAULT_MAX_POTENTIAL)
+        .max(1)
+}
+
+pub(crate) fn potential_ranks(
+    state: &mut PlayerState,
+    package: &Package,
+    inst_id: i64,
+) -> Option<(i64, i64)> {
+    let character = char_object(state, inst_id)?;
+    let char_id = char_id_of(&character)?;
+    let record = package.record(CHARACTER_TABLE, CHARS_CONTAINER, &char_id)?;
+    Some((
+        char_i64(&character, "potentialRank").unwrap_or(0),
+        max_potential_rank(&record),
+    ))
+}
+
 pub fn boost_potential(
     state: &mut PlayerState,
     package: Option<&Package>,
+    now: i64,
     char_inst_id: i64,
     item_id: &str,
     target_rank: i64,
@@ -714,41 +735,35 @@ pub fn boost_potential(
     let Some(record) = package.record(CHARACTER_TABLE, CHARS_CONTAINER, &char_id) else {
         return Ok(CharOutcome::empty(char_inst_id));
     };
-    let max = record
-        .i64("MaxPotentialLevel")
-        .unwrap_or(DEFAULT_MAX_POTENTIAL)
-        .max(1);
+    let max = max_potential_rank(&record);
     let current = char_i64(&char, "potentialRank").unwrap_or(0);
     if current >= max {
         return Ok(CharOutcome::empty(char_inst_id));
     }
-    let mut allowed: Vec<String> = Vec::new();
-    for field in [
+    let personal_tokens = [
         "PotentialItemId",
         "ClassicPotentialItemId",
         "ActivityPotentialItemId",
-    ] {
-        if let Some(id) = record.str(field).filter(|id| !id.is_empty()) {
-            allowed.push(id.to_string());
-        }
-    }
+    ]
+    .into_iter()
+    .filter_map(|field| record.str(field).filter(|id| !id.is_empty()));
+    let available_letter = package
+        .record("item_table", crate::depot::FULL_POTENTIAL_CONTAINER, &char_id)
+        .filter(|entry| entry.i64("Ts").is_some_and(|start| start <= now))
+        .and_then(|entry| entry.str("ItemId"));
     let full_voucher =
         crate::item::item_type_name(package, item_id).as_deref() == Some(FULL_POTENTIAL_VOUCHER);
     let mut count = 1;
     let target = if full_voucher {
-        // 私人信件只属于 FullPotentialCharacters 中绑定的干员，不能按物品类型通用放行。
-        let matched = package
-            .record("item_table", "FullPotentialCharacters", &char_id)
-            .is_some_and(|entry| entry.str("ItemId") == Some(item_id));
-        if !matched || target_rank != max {
+        if available_letter != Some(item_id) || target_rank != max {
             return Ok(CharOutcome::empty(char_inst_id));
         }
         max
     } else {
-        if target_rank != current + 1 {
+        if available_letter.is_some() || target_rank != current + 1 {
             return Ok(CharOutcome::empty(char_inst_id));
         }
-        if !allowed.iter().any(|allowed| allowed == item_id) {
+        if !personal_tokens.clone().any(|allowed| allowed == item_id) {
             // 通用职业信物按星级和职业双重匹配；每级用量来自官方常量表。
             let rarity = record.i64("Rarity").unwrap_or(-1);
             let profession = record.i64("Profession").and_then(|value| {
@@ -790,19 +805,38 @@ pub fn boost_potential(
         }
         current + 1
     };
+    let mut prepared = state.fork();
     if record.str("ActivityPotentialItemId") == Some(item_id)
         && crate::item::item_type_name(package, item_id).as_deref() == Some("ACTIVITY_POTENTIAL")
-        && state.get_i64(&["consumable", item_id, "", "count"]).unwrap_or(0) >= count
+        && prepared
+            .get_i64(&["consumable", item_id, "", "count"])
+            .unwrap_or(0)
+            >= count
     {
-        crate::item::deduct(state, "ACTIVITY_POTENTIAL", item_id, item_id, None, count)?;
-    } else if state.inventory_count(item_id) >= count {
-        state.inventory_add(item_id, -count)?;
+        crate::item::deduct(&mut prepared, "ACTIVITY_POTENTIAL", item_id, item_id, None, count)?;
+    } else if prepared.inventory_count(item_id) >= count {
+        prepared.inventory_add(item_id, -count)?;
     } else {
         return Ok(CharOutcome::empty(char_inst_id));
     }
-    set_char_value(state, char_inst_id, "potentialRank", Value::from(target))?;
-    // 任务事件：提升潜能（BoostPotential 分支 1，按提升后的潜能等级判定）。
-    crate::mission::on_boost_potential(state, package, target)?;
+    if full_voucher {
+        // 启封时一并消耗这名干员剩余的个人信物。
+        for token in personal_tokens {
+            let count = prepared.inventory_count(token);
+            if count > 0 {
+                prepared.inventory_add(token, -count)?;
+            }
+            let count = prepared
+                .get_i64(&["consumable", token, "", "count"])
+                .unwrap_or(0);
+            if count > 0 {
+                crate::item::deduct(&mut prepared, "ACTIVITY_POTENTIAL", token, token, None, count)?;
+            }
+        }
+    }
+    set_char_value(&mut prepared, char_inst_id, "potentialRank", Value::from(target))?;
+    crate::mission::on_boost_potential(&mut prepared, package, target)?;
+    *state = prepared;
     Ok(CharOutcome::done(char_inst_id))
 }
 

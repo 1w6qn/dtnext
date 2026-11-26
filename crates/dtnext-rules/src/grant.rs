@@ -277,6 +277,9 @@ pub fn grant_reward(
         "ACTIVITY_ITEM" | "ACTIVITY_COIN" | "ET_STAGE"
             if crate::act3d0::grant_activity_item(state, package, now, reward)? => Ok(true),
         "ACTIVITY_COIN" if crate::act11d0::grant_currency(state, reward)? => Ok(true),
+        "ACTIVITY_ITEM"
+            if crate::story_collection::grant_currency(state, package, reward)?
+                || crate::story_collection::legacy::grant_currency(state, reward)? => Ok(true),
         "CHARM" => crate::act12side::grant_charm(state, package, now, reward),
         "ACTIVITY_ITEM" if crate::act12side::grant_activity_item(state, reward)? => Ok(true),
         "ACTIVITY_ITEM" if crate::act13d5::grant_securities(state, reward)? => Ok(true),

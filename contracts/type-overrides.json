@@ -920,6 +920,50 @@
       "evidence": "PC 2.7.71 Torappu.Activity.Act3D0.Act3d0Service.SELECT_FACTION 与同命名空间 Act3D0SelectFactionRequest/Response。"
     },
     {
+      "path": "/activity/typeAct4d0/getReward",
+      "request": "Act4D0MileStoneRequest",
+      "response": "Act4D0MileStoneItemResponse",
+      "request_fields": [
+        { "name": "activityId", "ty": "string" },
+        { "name": "rewardId", "ty": "string" }
+      ],
+      "response_fields": [
+        { "name": "playerDataDelta", "ty": "PlayerDataDelta" },
+        { "name": "pushMessage", "ty": "List<PlayerPushMessage>" },
+        { "name": "reward", "ty": "ActivityItemModel" }
+      ],
+      "evidence": "PC 2.7.71 Torappu.Activity.Act4D0.Act4D0Service.GET_MILESTONE_ITEM_REWARD、Act4D0MileStoneItemResponse 与 Act4D0MileStoneState 领奖弹窗。2.7.91 仍含同名声明。"
+    },
+    {
+      "path": "/activity/typeAct4d0/unlockStory",
+      "request": "Act4D0UnlockStoryRequest",
+      "response": "Act4D0UnlockStoryResponse",
+      "request_fields": [
+        { "name": "activityId", "ty": "string" },
+        { "name": "rewardId", "ty": "string" }
+      ],
+      "response_fields": [
+        { "name": "playerDataDelta", "ty": "PlayerDataDelta" },
+        { "name": "pushMessage", "ty": "List<PlayerPushMessage>" },
+        { "name": "storyId", "ty": "string" }
+      ],
+      "evidence": "PC 2.7.71 Torappu.Activity.Act4D0.Act4D0Service.UNLOCK_STORY 与同命名空间 DTO。2.7.91 仍含同名声明。"
+    },
+    {
+      "path": "/activity/typeAct4d0/finishStory",
+      "request": "Act4D0FinishStoryRequest",
+      "response": "Act4D0FinishStoryResponse",
+      "request_fields": [
+        { "name": "activityId", "ty": "string" },
+        { "name": "storyId", "ty": "string" }
+      ],
+      "response_fields": [
+        { "name": "playerDataDelta", "ty": "PlayerDataDelta" },
+        { "name": "pushMessage", "ty": "List<PlayerPushMessage>" }
+      ],
+      "evidence": "PC 2.7.71 Torappu.Activity.Act4D0.Act4D0Service.FINISH_STORY 与 Act4D0StoryDetailState._TrySendFinishCurrentStoryAndPlay，将 storyKey 写入请求的 storyId。2.7.91 仍含同名声明。"
+    },
+    {
       "path": "/activity/arcade/battleStart",
       "request": "ArcadeStartBattleRequest",
       "response": "ArcadeStartBattleResponse",

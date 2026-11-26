@@ -433,6 +433,14 @@ impl TemplateShopTables {
             }
             crate::grant::sync_act46_currency(state, edition)?;
         }
+        let story_shop = match package {
+            Some(package) => match crate::story_collection::prepare_shop(state, package, shop_id, now)? {
+                Some(false) => return Ok(BuyOutcome::rejected()),
+                Some(true) => shop_id.strip_prefix("shop_"),
+                None => None,
+            },
+            None => None,
+        };
         if shop_id == crate::act32side::SHOP {
             let Some(package) = package.filter(|package| crate::act32side::rewarding(package, now)) else {
                 return Ok(BuyOutcome::rejected());
@@ -805,6 +813,9 @@ impl TemplateShopTables {
             if let Some(package) = package {
                 crate::medal_progress::settle_activity_coin_medals(state, package, now, shop_id)?;
             }
+        }
+        if let (Some(package), Some(activity_id)) = (package, story_shop) {
+            crate::medal_progress::settle_ungrouped_activity_medals(state, package, now, activity_id)?;
         }
         Ok(BuyOutcome {
             applied: true,

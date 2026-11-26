@@ -1537,3 +1537,5 @@ pub const OP_ACT32SIDE: u16 = 334;
 
 /// 矢量突破的活动状态、战斗凭证及领奖，以已提交分区记录。
 pub const OP_VEC_BREAK: u16 = 335;
+/// 故事集限时进度、里程碑和战斗奖励以 OP_USER_COMMIT_V2 记录已结算分区。
+pub const OP_STORY_COLLECTION: u16 = 336;

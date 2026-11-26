@@ -302,6 +302,34 @@ fn trail_reward_bundles(
     }
 }
 
+pub(crate) fn grant_restore_reward(
+    state: &mut PlayerState,
+    package: &Package,
+    now: i64,
+    reward: RewardBundle,
+) -> Result<Vec<GrantedItem>, RuleError> {
+    let ranks = (reward.item_type == crate::char_ops::FULL_POTENTIAL_VOUCHER
+        && reward.count > 0)
+        .then(|| crate::depot::full_potential_target(state, Some(package), &reward.id, None))
+        .flatten()
+        .and_then(|inst| crate::char_ops::potential_ranks(state, package, inst));
+    let items = if ranks.is_some_and(|(current, maximum)| current >= maximum) {
+        // 获得时已满潜的私人信件立即启封，信物和原有仓库余额保持原样。
+        vec![GrantedItem {
+            id: reward.id,
+            count: reward.count,
+            ty: reward.item_type,
+        }]
+    } else {
+        let bundles = trail_reward_bundles(state, package, reward);
+        crate::grant::grant_rewards(state, Some(package), now, &bundles)?
+    };
+    if !items.is_empty() && ranks.is_some_and(|(current, _)| current > 0) {
+        crate::medal_progress::record_full_potential_overflow(state, package, now)?;
+    }
+    Ok(items)
+}
+
 /// 领取一个回溯轨迹奖励；未达标/已领/未知奖励回空列表。
 pub fn retro_trail_reward(
     state: &mut PlayerState,
@@ -344,19 +372,9 @@ pub fn retro_trail_reward(
     if flag(state, &path) {
         return Ok(Vec::new());
     }
-    let bundle = RewardBundle::new(item_id.clone(), count, ty.clone());
-    let bundles = trail_reward_bundles(state, package, bundle);
-    if bundles.is_empty() {
-        return Ok(Vec::new());
-    }
     // 家具包已按唯一物品缺额展开，响应 items 与实际发放条目保持一致。
-    let items = crate::grant::grant_rewards(state, Some(package), now, &bundles)?;
+    let items = grant_restore_reward(state, package, now, RewardBundle::new(item_id, count, ty))?;
     if items.is_empty() {
-        tracing::warn!(
-            item = item_id.as_str(),
-            ty = ty.as_str(),
-            "retro trail reward: unsupported item type, reward not claimed"
-        );
         return Ok(Vec::new());
     }
     state.set_i64(&path, 1)?;
