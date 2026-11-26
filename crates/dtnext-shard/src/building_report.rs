@@ -165,6 +165,7 @@ pub(super) fn assist_report_add_trading(state: &mut PlayerState, now: i64, gold:
 pub(super) fn advance_delivery_missions(
     state: &mut PlayerState,
     package: Option<&Package>,
+    now: i64,
     items: &[String],
 ) -> Result<(), RuleError> {
     let Some(package) = package else {
@@ -175,7 +176,7 @@ pub(super) fn advance_delivery_missions(
         *counts.entry(item.as_str()).or_insert(0_i64) += 1;
     }
     for (item, count) in counts {
-        dtnext_rules::mission_on_delivery_order(state, package, item, count)?;
+        dtnext_rules::mission_on_delivery_order(state, package, now, item, count)?;
     }
     Ok(())
 }

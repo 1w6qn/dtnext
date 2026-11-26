@@ -183,37 +183,23 @@ impl ShardWorker {
         to: &serde_json::Value,
         squad: &serde_json::Value,
     ) -> ShardResult {
-        let package = self
-            .resources
-            .package
-            .clone()
-            .ok_or_else(|| ShardError::internal("内容包未加载，无法处理集成战略请求"))?;
-        let battle_id = {
-            let player = self.player_mut(uid).map_err(anyhow_to_shard)?;
-            dtnext_rules::rlv2::move_and_battle_start(&mut player.player, &package, now, to, squad)
-                .map_err(ShardError::from)?
-        };
-        let payload = serde_json::to_vec(&serde_json::json!({
-            "to": to,
-            "squad": squad,
-            "battleId": battle_id,
-        }))
-        .unwrap_or_default();
-        self.log_record(now, uid, OP_RLV2_MOVE_AND_BATTLE_START, &payload);
-        tracing::info!(battle_id = %battle_id, "rlv2 moveAndBattleStart");
-        let player = self
-            .players
-            .get_mut(uid)
-            .expect("player entry was just ensured");
-        let part = player.take_delta_part();
-        let battle_id_bytes = serde_json::to_vec(&battle_id).unwrap_or_default();
-        Ok(ShardReply {
-            bytes: Bytes::from(response::rlv2_move_and_battle_start_body(
-                &battle_id_bytes,
-                part.as_bytes(),
-            )),
-            gzip: false,
-        })
+        self.commit_rlv2_progression_request(
+            uid, now, OP_RLV2_MOVE_AND_BATTLE_START, serde_json::json!({ "to": to, "squad": squad }),
+            |player, package| {
+                let battle_id = dtnext_rules::rlv2::move_and_battle_start(
+                    &mut player.player, package, now, to, squad,
+                )?;
+                tracing::info!(battle_id = %battle_id, "rlv2 moveAndBattleStart");
+                let part = player.take_delta_part();
+                let battle_id_bytes = serde_json::to_vec(&battle_id).unwrap_or_default();
+                Ok((true, ShardReply {
+                    bytes: Bytes::from(response::rlv2_move_and_battle_start_body(
+                        &battle_id_bytes, part.as_bytes(),
+                    )),
+                    gzip: false,
+                }))
+            },
+        )
     }
 
     pub(super) fn rlv2_start_queued_battle(
@@ -224,7 +210,7 @@ impl ShardWorker {
         squad: &serde_json::Value,
     ) -> ShardResult {
         let payload = serde_json::json!({ "to": null, "stageId": stage_id, "squad": squad });
-        self.commit_prepared_request(
+        self.commit_prepared_request_checked(
             uid,
             now,
             OP_RLV2_MOVE_AND_BATTLE_START,
@@ -260,50 +246,50 @@ impl ShardWorker {
 
     /// 模块 #177：/rlv2/battleFinish（解密战报、结算经验与 pending；官方响应只有 playerDataDelta）。
     pub(super) fn rlv2_battle_finish(&mut self, uid: &str, now: i64, data: &str) -> ShardResult {
-        let package = self
-            .resources
-            .package
-            .clone()
-            .ok_or_else(|| ShardError::internal("内容包未加载，无法处理集成战略请求"))?;
-        let outcome = {
-            let player = self.player_mut(uid).map_err(anyhow_to_shard)?;
-            dtnext_rules::rlv2::battle_finish_with_data(&mut player.player, &package, now, data)
-                .map_err(ShardError::from)?
-        };
-        let (report, finish) = outcome;
-        let payload = serde_json::to_vec(&serde_json::json!({
-            "completeState": report.complete_state,
-            "killCnt": report.kill_cnt,
-            "leakedEnemies": report.leaked_enemies,
-            "interrupt": report.interrupt,
-            "giveUp": report.give_up,
-            "deployments": report.deployments,
-            "skillTriggers": report.skill_triggers,
-            "enemyKills": report.enemy_kills,
-            "radianKillEvent": report.radian_kill_event,
-            "jiyuan": report.jiyuan,
-            "blackstreamDogExits": report.blackstream_dog_exits,
-            "blackstreamEndingFacts": report.blackstream_ending_facts,
-            "blackstreamArtifactKills": report.blackstream_artifact_kills,
-            "blackstreamHpLeft": report.blackstream_hp_left,
-        }))
-        .unwrap_or_default();
-        self.log_record(now, uid, OP_RLV2_BATTLE_FINISH, &payload);
-        tracing::info!(
-            complete_state = report.complete_state,
-            victory = finish.victory,
-            final_battle = finish.final_battle,
-            "rlv2 battleFinish"
-        );
-        let player = self
-            .players
-            .get_mut(uid)
-            .expect("player entry was just ensured");
-        let part = player.take_delta_part();
-        Ok(ShardReply {
-            bytes: Bytes::from(response::rlv2_battle_finish_body(&rlv2_push_bytes(&finish.push_messages), part.as_bytes())),
-            gzip: false,
-        })
+        self.commit_staged_request(
+            uid,
+            |player, package| {
+                let package = package
+                    .ok_or_else(|| ShardError::internal("内容包未加载，无法处理集成战略请求"))?;
+                let (report, finish) = dtnext_rules::rlv2::battle_finish_with_data(
+                    &mut player.player, package, now, data,
+                )?;
+                let payload = serde_json::to_vec(&serde_json::json!({
+                    "completeState": report.complete_state,
+                    "killCnt": report.kill_cnt,
+                    "leakedEnemies": report.leaked_enemies,
+                    "interrupt": report.interrupt,
+                    "giveUp": report.give_up,
+                    "deployments": report.deployments,
+                    "skillTriggers": report.skill_triggers,
+                    "enemyKills": report.enemy_kills,
+                    "radianKillEvent": report.radian_kill_event,
+                    "jiyuan": report.jiyuan,
+                    "blackstreamDogExits": report.blackstream_dog_exits,
+                    "blackstreamEndingFacts": report.blackstream_ending_facts,
+                    "blackstreamArtifactKills": report.blackstream_artifact_kills,
+                    "blackstreamHpLeft": report.blackstream_hp_left,
+                })).map_err(|error| ShardError::internal(error.to_string()))?;
+                tracing::info!(
+                    complete_state = report.complete_state, victory = finish.victory,
+                    final_battle = finish.final_battle, "rlv2 battleFinish"
+                );
+                let part = player.take_delta_part();
+                Ok((payload, ShardReply {
+                    bytes: Bytes::from(response::rlv2_battle_finish_body(
+                        &rlv2_push_bytes(&finish.push_messages), part.as_bytes(),
+                    )),
+                    gzip: false,
+                }))
+            },
+            |worker, _, (payload, reply)| {
+                if let Some(store) = worker.store.as_mut() {
+                    store.append_checked(now, uid, OP_RLV2_BATTLE_FINISH, &payload)
+                        .map_err(anyhow_to_shard)?;
+                }
+                Ok(reply)
+            },
+        )
     }
 
     /// 模块 #178：/rlv2/chooseBattleReward（领取一组战斗奖励；官方响应只有 playerDataDelta）。
@@ -314,56 +300,42 @@ impl ShardWorker {
         index: i64,
         sub: i64,
     ) -> ShardResult {
-        let package = self
-            .resources
-            .package
-            .clone()
-            .ok_or_else(|| ShardError::internal("内容包未加载，无法处理集成战略请求"))?;
-        let (changed, pushes) = {
-            let player = self.player_mut(uid).map_err(anyhow_to_shard)?;
-            dtnext_rules::rlv2::choose_battle_reward(&mut player.player, &package, now, index, sub)
-                .map_err(ShardError::from)?
-        };
-        if changed {
-            let payload = serde_json::to_vec(&serde_json::json!({ "index": index, "sub": sub }))
-                .unwrap_or_default();
-            self.log_record(now, uid, OP_RLV2_CHOOSE_BATTLE_REWARD, &payload);
-        }
-        tracing::info!(index, sub, "rlv2 chooseBattleReward");
-        let player = self
-            .players
-            .get_mut(uid)
-            .expect("player entry was just ensured");
-        let part = player.take_delta_part();
-        Ok(ShardReply {
-            bytes: Bytes::from(response::rlv2_choose_battle_reward_body(&rlv2_push_bytes(&pushes), part.as_bytes())),
-            gzip: false,
-        })
+        self.commit_rlv2_progression_request(
+            uid, now, OP_RLV2_CHOOSE_BATTLE_REWARD, serde_json::json!({ "index": index, "sub": sub }),
+            |player, package| {
+                let (changed, pushes) = dtnext_rules::rlv2::choose_battle_reward(
+                    &mut player.player, package, now, index, sub,
+                )?;
+                tracing::info!(index, sub, "rlv2 chooseBattleReward");
+                let part = player.take_delta_part();
+                Ok((changed, ShardReply {
+                    bytes: Bytes::from(response::rlv2_choose_battle_reward_body(
+                        &rlv2_push_bytes(&pushes), part.as_bytes(),
+                    )),
+                    gzip: false,
+                }))
+            },
+        )
     }
 
     /// 模块 #178：/rlv2/finishBattleReward（清 BATTLE_REWARD 回到 WAIT_MOVE）。
     pub(super) fn rlv2_finish_battle_reward(&mut self, uid: &str, now: i64) -> ShardResult {
-        let package = self
-            .resources
-            .package
-            .clone()
-            .ok_or_else(|| ShardError::internal("内容包未加载，无法处理集成战略请求"))?;
-        let pushes = {
-            let player = self.player_mut(uid).map_err(anyhow_to_shard)?;
-            dtnext_rules::rlv2::finish_battle_reward(&mut player.player, &package, now)
-                .map_err(ShardError::from)?
-        };
-        self.log_record(now, uid, OP_RLV2_FINISH_BATTLE_REWARD, &[]);
-        tracing::info!("rlv2 finishBattleReward");
-        let player = self
-            .players
-            .get_mut(uid)
-            .expect("player entry was just ensured");
-        let part = player.take_delta_part();
-        Ok(ShardReply {
-            bytes: Bytes::from(response::rlv2_finish_battle_reward_body(&rlv2_push_bytes(&pushes), part.as_bytes())),
-            gzip: false,
-        })
+        self.commit_rlv2_progression_request(
+            uid, now, OP_RLV2_FINISH_BATTLE_REWARD, serde_json::json!({}),
+            |player, package| {
+                let version = player.player.version();
+                let pushes = dtnext_rules::rlv2::finish_battle_reward(&mut player.player, package, now)?;
+                let changed = player.player.version() != version;
+                tracing::info!("rlv2 finishBattleReward");
+                let part = player.take_delta_part();
+                Ok((changed, ShardReply {
+                    bytes: Bytes::from(response::rlv2_finish_battle_reward_body(
+                        &rlv2_push_bytes(&pushes), part.as_bytes(),
+                    )),
+                    gzip: false,
+                }))
+            },
+        )
     }
 
     /// 模块 #181：/rlv2/moveTo（普通移动；官方响应只有 playerDataDelta）。
@@ -482,37 +454,22 @@ impl ShardWorker {
         ticket_index: &str,
         option_id: &str,
     ) -> ShardResult {
-        let package = self.resources.package.clone()
-            .ok_or_else(|| ShardError::internal("内容包未加载，无法招募干员"))?;
-        let outcome = {
-            let player = self.player_mut(uid).map_err(anyhow_to_shard)?;
-            dtnext_rules::rlv2::recruit_char(&mut player.player, &package, now, ticket_index, option_id)
-                .map_err(ShardError::from)?
-        };
-        if outcome.changed {
-            let payload = serde_json::to_vec(&serde_json::json!({
-                "ticketIndex": ticket_index,
-                "optionId": option_id,
-            }))
-            .unwrap_or_default();
-            self.log_record(now, uid, OP_RLV2_RECRUIT_CHAR, &payload);
-        }
-        tracing::info!(
-            ticket_index,
-            option_id,
-            changed = outcome.changed,
-            "rlv2 recruitChar"
-        );
-        let chars = serde_json::to_vec(&outcome.chars).unwrap_or_else(|_| b"[]".to_vec());
-        let player = self
-            .players
-            .get_mut(uid)
-            .expect("player entry was just ensured");
-        let part = player.take_delta_part();
-        Ok(ShardReply {
-            bytes: Bytes::from(response::rlv2_recruit_char_body(&chars, part.as_bytes())),
-            gzip: false,
-        })
+        self.commit_rlv2_progression_request(
+            uid, now, OP_RLV2_RECRUIT_CHAR,
+            serde_json::json!({ "ticketIndex": ticket_index, "optionId": option_id }),
+            |player, package| {
+                let outcome = dtnext_rules::rlv2::recruit_char(
+                    &mut player.player, package, now, ticket_index, option_id,
+                )?;
+                tracing::info!(ticket_index, option_id, changed = outcome.changed, "rlv2 recruitChar");
+                let chars = serde_json::to_vec(&outcome.chars).unwrap_or_else(|_| b"[]".to_vec());
+                let part = player.take_delta_part();
+                Ok((outcome.changed, ShardReply {
+                    bytes: Bytes::from(response::rlv2_recruit_char_body(&chars, part.as_bytes())),
+                    gzip: false,
+                }))
+            },
+        )
     }
 
     /// 切片 184：/rlv2/closeRecruitTicket（state→3、list=[]，票保留）。
@@ -596,47 +553,25 @@ impl ShardWorker {
         assist_uid: &str,
         assist_char_id: &str,
     ) -> ShardResult {
-        let package = self
-            .resources
-            .package
-            .clone()
-            .ok_or_else(|| ShardError::internal("内容包未加载，无法处理集成战略请求"))?;
-        let outcome = {
-            let player = self.player_mut(uid).map_err(anyhow_to_shard)?;
-            dtnext_rules::rlv2::recruit_assist_char(
-                &mut player.player,
-                &package,
-                now,
-                ticket_index,
-                profession,
-                assist_uid,
-                assist_char_id,
-            )
-            .map_err(ShardError::from)?
-        };
-        if outcome.changed {
-            let payload = serde_json::to_vec(&serde_json::json!({
+        self.commit_rlv2_progression_request(
+            uid, now, OP_RLV2_RECRUIT_ASSIST_CHAR, serde_json::json!({
                 "ticketIndex": ticket_index,
                 "profession": profession,
                 "assistUid": assist_uid,
                 "assistCharId": assist_char_id,
-            }))
-            .unwrap_or_default();
-            self.log_record(now, uid, OP_RLV2_RECRUIT_ASSIST_CHAR, &payload);
-        }
-        let chars = serde_json::to_vec(&outcome.chars).unwrap_or_else(|_| b"[]".to_vec());
-        let player = self
-            .players
-            .get_mut(uid)
-            .expect("player entry was just ensured");
-        let part = player.take_delta_part();
-        Ok(ShardReply {
-            bytes: Bytes::from(response::rlv2_recruit_assist_char_body(
-                &chars,
-                part.as_bytes(),
-            )),
-            gzip: false,
-        })
+            }),
+            |player, package| {
+                let outcome = dtnext_rules::rlv2::recruit_assist_char(
+                    &mut player.player, package, now, ticket_index, profession, assist_uid, assist_char_id,
+                )?;
+                let chars = serde_json::to_vec(&outcome.chars).unwrap_or_else(|_| b"[]".to_vec());
+                let part = player.take_delta_part();
+                Ok((outcome.changed, ShardReply {
+                    bytes: Bytes::from(response::rlv2_recruit_assist_char_body(&chars, part.as_bytes())),
+                    gzip: false,
+                }))
+            },
+        )
     }
 
     pub(super) fn rlv2_stash_recruit_ticket(
@@ -704,31 +639,18 @@ impl ShardWorker {
 
     /// 切片 186：/rlv2/diceChoice（LEAVE/REROLL；响应只有 playerDataDelta）。
     pub(super) fn rlv2_dice_choice(&mut self, uid: &str, now: i64, choice: &str) -> ShardResult {
-        let package = self
-            .resources
-            .package
-            .clone()
-            .ok_or_else(|| ShardError::internal("内容包未加载，无法处理集成战略请求"))?;
-        let changed = {
-            let player = self.player_mut(uid).map_err(anyhow_to_shard)?;
-            dtnext_rules::rlv2::dice_choice(&mut player.player, &package, now, choice)
-                .map_err(ShardError::from)?
-        };
-        if changed {
-            let payload =
-                serde_json::to_vec(&serde_json::json!({ "choice": choice })).unwrap_or_default();
-            self.log_record(now, uid, OP_RLV2_DICE_CHOICE, &payload);
-        }
-        tracing::info!(choice, changed, "rlv2 diceChoice");
-        let player = self
-            .players
-            .get_mut(uid)
-            .expect("player entry was just ensured");
-        let part = player.take_delta_part();
-        Ok(ShardReply {
-            bytes: Bytes::from(response::rlv2_dice_choice_body(part.as_bytes())),
-            gzip: false,
-        })
+        self.commit_rlv2_progression_request(
+            uid, now, OP_RLV2_DICE_CHOICE, serde_json::json!({ "choice": choice }),
+            |player, package| {
+                let changed = dtnext_rules::rlv2::dice_choice(&mut player.player, package, now, choice)?;
+                tracing::info!(choice, changed, "rlv2 diceChoice");
+                let part = player.take_delta_part();
+                Ok((changed, ShardReply {
+                    bytes: Bytes::from(response::rlv2_dice_choice_body(part.as_bytes())),
+                    gzip: false,
+                }))
+            },
+        )
     }
 
     /// /rlv2/gameSettle：结算、领取委托报酬与清理当前局同一提交。
@@ -772,41 +694,23 @@ impl ShardWorker {
         recycle: &[String],
         leave: bool,
     ) -> ShardResult {
-        let package = self
-            .resources
-            .package
-            .clone()
-            .ok_or_else(|| ShardError::internal("内容包未加载，无法处理集成战略请求"))?;
-        let (changed, pushes) = {
-            let player = self.player_mut(uid).map_err(anyhow_to_shard)?;
-            dtnext_rules::rlv2::shop_action_with_pushes(&mut player.player, &package, now, buy, recycle, leave)
-                .map_err(ShardError::from)?
-        };
-        if changed {
-            let payload = serde_json::to_vec(&serde_json::json!({
-                "buy": buy,
-                "recycle": recycle,
-                "leave": leave,
-            }))
-            .unwrap_or_default();
-            self.log_record(now, uid, OP_RLV2_SHOP_ACTION, &payload);
-        }
-        tracing::info!(
-            buy = buy.len(),
-            recycle = recycle.len(),
-            leave,
-            changed,
-            "rlv2 shopAction"
-        );
-        let player = self
-            .players
-            .get_mut(uid)
-            .expect("player entry was just ensured");
-        let part = player.take_delta_part();
-        Ok(ShardReply {
-            bytes: Bytes::from(response::rlv2_shop_action_body(&rlv2_push_bytes(&pushes), part.as_bytes())),
-            gzip: false,
-        })
+        self.commit_rlv2_progression_request(
+            uid, now, OP_RLV2_SHOP_ACTION,
+            serde_json::json!({ "buy": buy, "recycle": recycle, "leave": leave }),
+            |player, package| {
+                let (changed, pushes) = dtnext_rules::rlv2::shop_action_with_pushes(
+                    &mut player.player, package, now, buy, recycle, leave,
+                )?;
+                tracing::info!(buy = buy.len(), recycle = recycle.len(), leave, changed, "rlv2 shopAction");
+                let part = player.take_delta_part();
+                Ok((changed, ShardReply {
+                    bytes: Bytes::from(response::rlv2_shop_action_body(
+                        &rlv2_push_bytes(&pushes), part.as_bytes(),
+                    )),
+                    gzip: false,
+                }))
+            },
+        )
     }
 
     /// 商店刷新：direct 立即换货；r2 dice 模式先生成 DICE，待 LEAVE 换货。
@@ -838,29 +742,18 @@ impl ShardWorker {
 
     /// /rlv2/bankPut：投入 1 源石锭并结算 BankRewards。
     pub(super) fn rlv2_bank_put(&mut self, uid: &str, now: i64) -> ShardResult {
-        let package = self
-            .resources
-            .package
-            .clone()
-            .ok_or_else(|| ShardError::internal("内容包未加载，无法处理集成战略请求"))?;
-        let changed = {
-            let player = self.player_mut(uid).map_err(anyhow_to_shard)?;
-            dtnext_rules::rlv2::bank_put(&mut player.player, &package, now)
-                .map_err(ShardError::from)?
-        };
-        if changed {
-            self.log_record(now, uid, OP_RLV2_BANK_PUT, &[]);
-        }
-        tracing::info!(changed, "rlv2 bankPut");
-        let player = self
-            .players
-            .get_mut(uid)
-            .expect("player entry was just ensured");
-        let part = player.take_delta_part();
-        Ok(ShardReply {
-            bytes: Bytes::from(response::rlv2_bank_put_body(part.as_bytes())),
-            gzip: false,
-        })
+        self.commit_rlv2_progression_request(
+            uid, now, OP_RLV2_BANK_PUT, serde_json::json!({}),
+            |player, package| {
+                let changed = dtnext_rules::rlv2::bank_put(&mut player.player, package, now)?;
+                tracing::info!(changed, "rlv2 bankPut");
+                let part = player.take_delta_part();
+                Ok((changed, ShardReply {
+                    bytes: Bytes::from(response::rlv2_bank_put_body(part.as_bytes())),
+                    gzip: false,
+                }))
+            },
+        )
     }
 
     /// /rlv2/bankWithdraw：fee_add/exchange 两套取款语义。
@@ -899,29 +792,18 @@ impl ShardWorker {
 
     /// /rlv2/confirmTraderReturn：发放商人返回礼物并清 status。
     pub(super) fn rlv2_confirm_trader_return(&mut self, uid: &str, now: i64) -> ShardResult {
-        let package = self
-            .resources
-            .package
-            .clone()
-            .ok_or_else(|| ShardError::internal("内容包未加载，无法处理集成战略请求"))?;
-        let changed = {
-            let player = self.player_mut(uid).map_err(anyhow_to_shard)?;
-            dtnext_rules::rlv2::confirm_trader_return(&mut player.player, &package, now)
-                .map_err(ShardError::from)?
-        };
-        if changed {
-            self.log_record(now, uid, OP_RLV2_CONFIRM_TRADER_RETURN, &[]);
-        }
-        tracing::info!(changed, "rlv2 confirmTraderReturn");
-        let player = self
-            .players
-            .get_mut(uid)
-            .expect("player entry was just ensured");
-        let part = player.take_delta_part();
-        Ok(ShardReply {
-            bytes: Bytes::from(response::rlv2_confirm_trader_return_body(part.as_bytes())),
-            gzip: false,
-        })
+        self.commit_rlv2_progression_request(
+            uid, now, OP_RLV2_CONFIRM_TRADER_RETURN, serde_json::json!({}),
+            |player, package| {
+                let changed = dtnext_rules::rlv2::confirm_trader_return(&mut player.player, package, now)?;
+                tracing::info!(changed, "rlv2 confirmTraderReturn");
+                let part = player.take_delta_part();
+                Ok((changed, ShardReply {
+                    bytes: Bytes::from(response::rlv2_confirm_trader_return_body(part.as_bytes())),
+                    gzip: false,
+                }))
+            },
+        )
     }
 
     /// /rlv2/confirmZoneReward：消费区域奖励展示 key，响应恒带完整 current.player。
@@ -1314,7 +1196,7 @@ impl ShardWorker {
     }
 
     pub(super) fn rlv2_leave_special_zone(&mut self, uid: &str, now: i64) -> ShardResult {
-        self.commit_prepared_request(
+        self.commit_prepared_request_checked(
             uid,
             now,
             OP_RLV2_SPECIAL_ZONE_LEAVE,
@@ -1339,7 +1221,7 @@ impl ShardWorker {
         route: &serde_json::Value,
     ) -> ShardResult {
         let payload = serde_json::json!({ "route": route });
-        self.commit_prepared_request(
+        self.commit_prepared_request_checked(
             uid,
             now,
             OP_RLV2_GRID_ZONE_MOVE_TO,
@@ -1373,7 +1255,7 @@ impl ShardWorker {
             "squad": squad,
             "battleId": battle_id,
         });
-        self.commit_prepared_request(
+        self.commit_prepared_request_checked(
             uid,
             now,
             OP_RLV2_GRID_ZONE_MOVE_AND_BATTLE_START,

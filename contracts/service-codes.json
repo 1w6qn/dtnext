@@ -740,6 +740,14 @@
    "note": "2.7.71 Torappu.Activity/ActivityServiceCode.cs:24。"
   },
   {
+   "code": "GET_COLLECTION_REWARD",
+   "path": "/activity/getActivityCollectionReward",
+   "raw_path": "/activity/getActivityCollectionReward",
+   "match": "exact",
+   "refs": 0,
+   "note": "2.7.71 Torappu.Activity/ActivityServiceCode.cs:21。"
+  },
+  {
    "code": "ACTIVITY_CHAINFINAL",
    "path": "/activity/getChainLogInFinalRewards",
    "raw_path": "/activity/getChainLogInFinalRewards",

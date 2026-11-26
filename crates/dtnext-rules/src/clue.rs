@@ -1543,7 +1543,7 @@ pub fn send_clue(
     let outcome = send_clue_inner(state, constants, clue_id, friend_id, now)?;
     if outcome.sent {
         if let Some(package) = package {
-            crate::mission::on_send_clue(state, package)?;
+            crate::mission::on_send_clue(state, package, now)?;
         }
     }
     Ok(outcome)
@@ -1734,7 +1734,7 @@ pub fn prepare_clue_gift(
     add_social_point(state, constants.transfer_bonus)?;
     if count_mission {
         if let Some(package) = package {
-            crate::mission::on_send_clue(state, package)?;
+            crate::mission::on_send_clue(state, package, now)?;
         }
     }
     refresh_clue_flag(state, &room)?;

@@ -1,12 +1,54 @@
 use bytes::Bytes;
-use dtnext_rules::mission::{ActivityClaim, confirm_activity_missions, mission_only};
+use dtnext_rules::mission::{collection, confirm_activity_missions, mission_only, ActivityClaim};
 
 use super::{
-    ActivityMissionClaim, ShardError, ShardReply, ShardResult, ShardWorker, anyhow_to_shard,
-    persist, response,
+    anyhow_to_shard, persist, response, ActivityMissionClaim, ShardError, ShardReply, ShardResult,
+    ShardWorker,
 };
 
 impl ShardWorker {
+    pub(super) fn refresh_collection(&mut self, uid: &str, now: i64) -> Result<(), ShardError> {
+        let Some(package) = self.resources.package.clone() else {
+            return Ok(());
+        };
+        if !collection::needs_refresh(
+            &mut self.player_mut(uid).map_err(anyhow_to_shard)?.player,
+            &package,
+            now,
+        ) {
+            return Ok(());
+        }
+        self.commit_user_request_checked(uid, now, persist::OP_COLLECTION, |player, _| {
+            collection::refresh(&mut player.player, &package, now)?;
+            Self::tower_bytes(Vec::new())
+        })?;
+        Ok(())
+    }
+
+    pub(super) fn claim_collection_rewards(
+        &mut self,
+        uid: &str,
+        now: i64,
+        activity_id: &str,
+        index: i64,
+    ) -> ShardResult {
+        self.commit_user_request_checked(uid, now, persist::OP_COLLECTION, |player, package| {
+            let package = package.ok_or_else(|| ShardError::unavailable("活动内容包不可用"))?;
+            let items =
+                collection::claim_milestone(&mut player.player, package, now, activity_id, index)?;
+            let items = serde_json::to_vec(&items)
+                .map_err(|error| ShardError::internal(error.to_string()))?;
+            let delta = player.take_delta_part();
+            Ok(ShardReply {
+                bytes: Bytes::from(response::activity_get_collection_reward_body(
+                    &items,
+                    delta.as_bytes(),
+                )),
+                gzip: false,
+            })
+        })
+    }
+
     pub(super) fn refresh_mission_only(&mut self, uid: &str, now: i64) -> Result<(), ShardError> {
         let Some(package) = self.resources.package.clone() else {
             return Ok(());
@@ -51,16 +93,27 @@ impl ShardWorker {
             |player, package| {
                 let items = if matches!(
                     activity_id,
-                    "act11d0" | "act5sre" | "act21side" | "act21sre" | "act24side" | "act24sre"
-                        | "act19side" | "act19sre"
-                        | "act25side" | "act25sre"
-                        | "act29side" | "act29sre"
+                    "act11d0"
+                        | "act5sre"
+                        | "act21side"
+                        | "act21sre"
+                        | "act24side"
+                        | "act24sre"
+                        | "act19side"
+                        | "act19sre"
+                        | "act25side"
+                        | "act25sre"
+                        | "act29side"
+                        | "act29sre"
                         | dtnext_rules::act32side::ID
                         | "act36side"
-                        | "act42side" | "act42sre"
-                        | "act44side" | "act44sre"
+                        | "act42side"
+                        | "act42sre"
+                        | "act44side"
+                        | "act44sre"
                         | "act45side"
-                        | "act46side" | "act46sre"
+                        | "act46side"
+                        | "act46sre"
                         | dtnext_rules::act24side::COLLAB_SEQUEL
                         | dtnext_rules::arkodc::ACTIVITY_ID
                         | dtnext_rules::mainline_bp::ID
@@ -69,6 +122,7 @@ impl ShardWorker {
                         | dtnext_rules::act55side::ID
                 ) || package.is_some_and(|package| {
                     dtnext_rules::boss_rush::is_activity(package, activity_id)
+                        || collection::is_activity(package, activity_id)
                 }) {
                     let package =
                         package.ok_or_else(|| ShardError::unavailable("活动内容包不可用"))?;

@@ -1545,3 +1545,5 @@ pub const OP_MAINLINE_BP: u16 = 338;
 pub const OP_RECRUIT_ONLY: u16 = 339;
 /// 争锋频道玩家进度及结算回执，随 OP_USER_COMMIT_V2 保存。
 pub const OP_ENEMY_DUEL: u16 = 340;
+/// 限时收集进度与领奖，随 OP_USER_COMMIT_V2 保存已提交分区。
+pub const OP_COLLECTION: u16 = 341;

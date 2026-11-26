@@ -32,6 +32,7 @@ const SIESTA_SUPPLY_PACK: &str = "randomMaterial_siesta2";
 const REBUILD_SUPPLY_PACK: &str = "randomMaterial_act46side";
 const URSUS_COMPILATION: &str = "randomMaterial_act55side";
 const YEAR5_SUPPLY_PACK: &str = "randomMaterial_10";
+const RHODES_SUPPLY_VIII: &str = "randomMaterial_11";
 
 // PRTS r430419 确认候选材料及数量。官服权重未公开，私服缺省配置显式等权。
 static ARKODC_SUPPLY_POOL: LazyLock<Value> = LazyLock::new(|| {
@@ -86,6 +87,13 @@ static URSUS_COMPILATION_POOL: LazyLock<Value> = LazyLock::new(|| {
 static YEAR5_SUPPLY_POOL: LazyLock<Value> = LazyLock::new(|| {
     serde_json::from_str(include_str!("depot/year5_supply_pack.json"))
         .expect("罗德岛物资补给VII 内置配置无效")
+});
+
+// LocalArknights voucher_detail_table 的国服详情抓包确认候选与排序。
+// VIII 权重未公开。参照同池 IX 的企鹅物流国服样本（T3 999/3838），近似为 T3 25%、T2 75%，组内等权。
+static RHODES_SUPPLY_VIII_POOL: LazyLock<Value> = LazyLock::new(|| {
+    serde_json::from_str(include_str!("depot/rhodes_supply_viii.json"))
+        .expect("罗德岛物资补给VIII 内置配置无效")
 });
 
 /// 凭证池条目（响应里的 ItemBundle）。
@@ -456,6 +464,7 @@ fn random_info(
             (false, REBUILD_SUPPLY_PACK) => Some(&*REBUILD_SUPPLY_POOL),
             (false, URSUS_COMPILATION) => Some(&*URSUS_COMPILATION_POOL),
             (false, YEAR5_SUPPLY_PACK) => Some(&*YEAR5_SUPPLY_POOL),
+            (false, RHODES_SUPPLY_VIII) => Some(&*RHODES_SUPPLY_VIII_POOL),
             _ => None,
         })?
         .as_object()?;
@@ -479,7 +488,7 @@ pub fn material_info_json_with_table(
     id: &str,
 ) -> Option<Value> {
     let mut info = random_info(package, table, id, false)?;
-    if id == YEAR5_SUPPLY_PACK {
+    if matches!(id, YEAR5_SUPPLY_PACK | RHODES_SUPPLY_VIII) {
         // 官服详情只列候选材料。抽样权重由服务端配置持有。
         for row in info.get_mut("pool")?.as_array_mut()? {
             if let Some(row) = row.as_object_mut() {

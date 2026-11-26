@@ -368,6 +368,7 @@ pub(super) fn enemy_hp_info(state: &mut PlayerState) -> Value {
 
 pub(super) fn settle_stele(
     state: &mut PlayerState,
+    pkg: &Package,
     detail: &Record<'_>,
     fled_or_killed: bool,
     hp: Option<f64>,
@@ -409,7 +410,7 @@ pub(super) fn settle_stele(
         return Ok(());
     }
     crate::ext::ext_remove(state, BODY_HP)?;
-    gain_exploration_relic(state, &mut current, THEME, stele, now);
+    gain_exploration_relic(state, pkg, &mut current, THEME, stele, now)?;
     current["inventory"]["relic"]
         .as_object_mut()
         .unwrap()

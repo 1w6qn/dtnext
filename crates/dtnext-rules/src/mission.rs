@@ -63,6 +63,7 @@ mod act53side;
 mod act54side;
 mod act55side;
 pub mod mission_only;
+pub mod collection;
 mod boss_rush;
 
 pub(crate) use act11d0::{record_wolumonde_battle, WolumondeBattle};
@@ -152,6 +153,7 @@ pub fn confirm_activity_missions(
         crate::act54side::ID => act54side::confirm(state, pkg, now, claim),
         crate::act55side::ID => act55side::confirm(state, pkg, now, claim),
         crate::mainline_bp::ID => crate::mainline_bp::claim_missions(state, pkg, now, claim),
+        id if collection::is_activity(pkg, id) => collection::confirm(state, pkg, now, id, claim),
         id if crate::boss_rush::is_activity(pkg, id) => boss_rush::confirm(state, pkg, now, id, claim),
         _ => Ok(MissionOutcome::default()),
     }
@@ -296,6 +298,9 @@ fn grant_mission_rewards(
     } else {
         crate::grant::grant_rewards_with_chars(state, pkg, now, rewards)?
     };
+    if v2 {
+        collection::claim_automatic_milestones(state, pkg, now, &granted.items, out)?;
+    }
     merge_items(&mut out.items, granted.items);
     out.reward_items.extend(granted.reward_items);
     Ok(())
@@ -441,35 +446,42 @@ fn daily_period_groups(pkg: &Package, now: i64) -> (String, String) {
     };
     // 星期与任务重置共用 04:00 游戏日；午夜到 04:00 仍属于前一日，不能提前切周末组。
     let weekday = (day_index(now) + 3).rem_euclid(7) + 1;
+    let mut next_period = None;
     for i in 0..list.len() {
         let Some(period) = list.table(i) else {
             continue;
         };
         let start = period.i64("StartTime").unwrap_or(0);
         let end = period.i64("EndTime").unwrap_or(0);
-        if now < start || now > end {
-            continue;
-        }
-        let Some(entries) = period.list("PeriodList") else {
-            continue;
-        };
-        for j in 0..entries.len() {
-            let Some(entry) = entries.table(j) else {
-                continue;
-            };
-            let Some(days) = entry.list("Period") else {
-                continue;
-            };
-            let hit = (0..days.len()).any(|k| days.i64(k) == Some(weekday));
-            if hit {
-                return (
-                    entry.str("MissionGroupId").unwrap_or("").to_string(),
-                    entry.str("RewardGroupId").unwrap_or("").to_string(),
-                );
+        if (start..=end).contains(&now) {
+            if let Some(groups) = daily_groups_for_weekday(&period, weekday) {
+                return groups;
             }
+        } else if now < start && next_period.as_ref().is_none_or(|(next, _)| start < *next) {
+            next_period = Some((start, period));
+        }
+    }
+    if let Some((_, period)) = next_period {
+        if collection::historical_daily_point(pkg, now).is_some() {
+            return daily_groups_for_weekday(&period, weekday).unwrap_or_default();
         }
     }
     (String::new(), String::new())
+}
+
+fn daily_groups_for_weekday(period: &Record<'_>, weekday: i64) -> Option<(String, String)> {
+    let entries = period.list("PeriodList")?;
+    for j in 0..entries.len() {
+        let Some(entry) = entries.table(j) else { continue };
+        let Some(days) = entry.list("Period") else { continue };
+        if (0..days.len()).any(|k| days.i64(k) == Some(weekday)) {
+            return Some((
+                entry.str("MissionGroupId").unwrap_or("").to_string(),
+                entry.str("RewardGroupId").unwrap_or("").to_string(),
+            ));
+        }
+    }
+    None
 }
 
 /// 当前生效的每日任务组 id（`MissionGroups` 的键；查不到返回空串）。
@@ -549,6 +561,11 @@ fn period_rewards_for_group(
         }));
     }
     out.sort_by_key(|(sort, _)| *sort);
+    if !is_weekly {
+        if let Some(point_id) = collection::historical_daily_point(pkg, now) {
+            collection::add_historical_daily_points(&point_id, &mut out);
+        }
+    }
     out
 }
 
@@ -1358,8 +1375,9 @@ pub fn on_set_building_assist(state: &mut PlayerState, pkg: &Package) -> Result<
 }
 
 /// 事件：发送线索（`SendClue` 分支 0，每次 +1）。
-pub fn on_send_clue(state: &mut PlayerState, pkg: &Package) -> Result<usize, RuleError> {
-    add_progress_branch(state, pkg, "SendClue", "0", 1)
+pub fn on_send_clue(state: &mut PlayerState, pkg: &Package, now: i64) -> Result<usize, RuleError> {
+    Ok(add_progress_branch(state, pkg, "SendClue", "0", 1)?
+        + advance_collection_branch(state, pkg, now, "SendClue", "0", 1)?)
 }
 
 /// 事件：访问好友基建（`VisitBuilding` 分支 0，每次 +1）。
@@ -1397,6 +1415,19 @@ pub fn add_progress_branch(
     })
 }
 
+fn advance_collection_branch(
+    state: &mut PlayerState,
+    pkg: &Package,
+    now: i64,
+    template: &str,
+    branch: &str,
+    delta: i64,
+) -> Result<usize, RuleError> {
+    collection::advance(state, pkg, now, template, delta, |params| {
+        params.first().is_some_and(|param| param == branch)
+    })
+}
+
 /// 事件：开始一次公开招募（`NormalGacha` / `BoostNormalGacha` 各 +1）。
 pub fn on_recruit_start(state: &mut PlayerState, pkg: &Package) -> Result<usize, RuleError> {
     let mut touched = add_progress_branch(state, pkg, "NormalGacha", "0", 1)?;
@@ -1411,6 +1442,7 @@ pub fn on_recruit_start(state: &mut PlayerState, pkg: &Package) -> Result<usize,
 pub fn on_shop_purchase(
     state: &mut PlayerState,
     pkg: &Package,
+    now: i64,
     shop_type: &str,
     social_point: i64,
 ) -> Result<usize, RuleError> {
@@ -1423,6 +1455,7 @@ pub fn on_shop_purchase(
             touched += add_progress_branch(state, pkg, "BuyShopItem", "1", 1)?;
             if social_point > 0 {
                 touched += add_progress_branch(state, pkg, "BuyShopItem", "3", social_point)?;
+                touched += advance_collection_branch(state, pkg, now, "BuyShopItem", "3", social_point)?;
             }
         }
         _ => {}
@@ -1437,6 +1470,7 @@ pub fn on_shop_purchase(
 pub fn on_manufacture_settle(
     state: &mut PlayerState,
     pkg: &Package,
+    now: i64,
     gained: &[(String, i64)],
     total: i64,
 ) -> Result<usize, RuleError> {
@@ -1460,6 +1494,10 @@ pub fn on_manufacture_settle(
                 _ => false,
             },
         )?;
+        touched += collection::advance(state, pkg, now, "ManufactureItem", *count, |params| {
+            params.first().is_some_and(|branch| branch == "0")
+                && params.get(2).is_some_and(|item| item == wanted)
+        })?;
     }
     Ok(touched)
 }
@@ -1468,6 +1506,7 @@ pub fn on_manufacture_settle(
 pub fn on_delivery_order(
     state: &mut PlayerState,
     pkg: &Package,
+    now: i64,
     delivery_item_id: &str,
     count: i64,
 ) -> Result<usize, RuleError> {
@@ -1478,6 +1517,7 @@ pub fn on_delivery_order(
         param_at(meta, 0) == "0" && param_at(meta, 2) == delivery_item_id
     })?;
     touched += add_progress_branch(state, pkg, "DeliveryOrder", "1", count)?;
+    touched += advance_collection_branch(state, pkg, now, "DeliveryOrder", "1", count)?;
     Ok(touched)
 }
 
@@ -1583,12 +1623,14 @@ pub fn on_receive_social_point(
 pub fn on_gain_intimacy(
     state: &mut PlayerState,
     pkg: &Package,
+    now: i64,
     count: i64,
 ) -> Result<usize, RuleError> {
     if count <= 0 {
         return Ok(0);
     }
-    add_progress_branch(state, pkg, "GainIntimacy", "0", count)
+    Ok(add_progress_branch(state, pkg, "GainIntimacy", "0", count)?
+        + advance_collection_branch(state, pkg, now, "GainIntimacy", "0", count)?)
 }
 
 // —— 任务组（SUB 新手任务链）——
@@ -2797,8 +2839,9 @@ pub fn on_accelerate_order(state: &mut PlayerState, pkg: &Package) -> Result<usi
 }
 
 /// 事件：开启情报分享（`StartInfoShare`，每次 +1）。
-pub fn on_start_info_share(state: &mut PlayerState, pkg: &Package) -> Result<usize, RuleError> {
-    add_progress(state, pkg, "StartInfoShare", 1)
+pub fn on_start_info_share(state: &mut PlayerState, pkg: &Package, now: i64) -> Result<usize, RuleError> {
+    Ok(add_progress(state, pkg, "StartInfoShare", 1)?
+        + advance_collection_branch(state, pkg, now, "StartInfoShare", "1", 1)?)
 }
 
 /// 事件：加工站产出副产物（`WorkshopExBonus`，每次触发副产物 +1）。
@@ -3060,6 +3103,107 @@ pub(crate) fn on_act3d0_recruit_finished(
     act3d0_daily::advance(state, pkg, now, "NormalGacha", 1, &|meta| {
         param_at(meta, 0) == "0" && param_at(meta, 1) == "-1"
     })?;
+    Ok(())
+}
+
+pub(crate) fn on_collection_recruit_finished(
+    state: &mut PlayerState,
+    pkg: &Package,
+    now: i64,
+) -> Result<(), RuleError> {
+    collection::advance(state, pkg, now, "NormalGacha", 1, |params| {
+        params.first().is_some_and(|branch| branch == "0")
+            && params.get(1).is_some_and(|tag| tag == "-1")
+    })?;
+    Ok(())
+}
+
+pub(crate) fn on_collection_dorm_entry(
+    state: &mut PlayerState,
+    pkg: &Package,
+    now: i64,
+    count: i64,
+) -> Result<usize, RuleError> {
+    advance_collection_branch(state, pkg, now, "RecoverCharBaseAp", "0", count)
+}
+
+pub(crate) fn on_collection_char_training(
+    state: &mut PlayerState,
+    pkg: &Package,
+    now: i64,
+    gold: i64,
+    exp: i64,
+) -> Result<(), RuleError> {
+    advance_collection_branch(state, pkg, now, "CostGoldPlus", "0", gold)?;
+    advance_collection_branch(state, pkg, now, "UpgradeChar", "2", exp)?;
+    Ok(())
+}
+
+pub(crate) struct CollectionBattle<'a> {
+    pub stage_id: &'a str,
+    pub started_at: i64,
+    pub ap_spent: i64,
+    pub rank: i64,
+    pub kills: i64,
+    pub campaign: bool,
+    pub squad: &'a Value,
+}
+
+pub(crate) fn on_collection_battle(
+    state: &mut PlayerState,
+    pkg: &Package,
+    now: i64,
+    battle: &CollectionBattle<'_>,
+) -> Result<(), RuleError> {
+    if battle.rank >= 2
+        && matches!(battle.stage_id, "main_00-11" | "main_01-10")
+        && collection::needs_refresh(state, pkg, now)
+    {
+        collection::refresh(state, pkg, now)?;
+    }
+    advance_collection_branch(state, pkg, now, "CostAp", "0", battle.ap_spent)?;
+    if battle.campaign {
+        advance_collection_branch(state, pkg, now, "CompleteCampaign", "1", battle.kills)?;
+    }
+    advance_collection_branch(state, pkg, now, "StageWithEnemyKill", "1", battle.kills)?;
+    if battle.rank < 2 {
+        return Ok(());
+    }
+    let rank_at = |params: &[String], index: usize| {
+        params.get(index).and_then(|value| value.parse::<i64>().ok()).unwrap_or(2)
+    };
+    collection::advance(state, pkg, now, "CompleteStageAnyType", 1, |params| {
+        params.first().is_some_and(|branch| branch == "0") && battle.rank >= rank_at(params, 2)
+    })?;
+    advance_collection_branch(state, pkg, now, "CompleteStageOrCampaign", "0", 1)?;
+    collection::advance(state, pkg, now, "EnemyKillInAnyStage", battle.kills, |params| {
+        params.first().is_some_and(|branch| branch == "0") && battle.rank >= rank_at(params, 2)
+    })?;
+    let stage = crate::battle::stage_record_at(pkg, battle.stage_id, battle.started_at);
+    let stage_type = stage.as_ref().and_then(|row| {
+        row.str("StageType").or_else(|| {
+            pkg.enum_name("enum__Torappu_StageType", row.i64("StageType")?)
+        })
+    });
+    if stage_type == Some("MAIN") && stage.as_ref().and_then(|row| row.i64("ApCost")).unwrap_or(0) > 0 {
+        collection::advance(state, pkg, now, "CompleteMainStage", 1, |params| {
+            params.first().is_some_and(|branch| branch == "0") && battle.rank >= rank_at(params, 1)
+        })?;
+    }
+    if stage_type == Some("DAILY") && battle.stage_id.starts_with("wk_") {
+        collection::advance(state, pkg, now, "CompleteDailyStage", 1, |params| {
+            params.first().is_some_and(|branch| branch == "1")
+                && params.get(1).is_some_and(|category| category == "MATERIAL")
+        })?;
+    }
+    if matches!(stage_type, Some("MAIN" | "SUB" | "ACTIVITY" | "DAILY")) {
+        let squad_chars = crate::battle::squad_char_stats(state, battle.squad);
+        collection::advance(state, pkg, now, "BattleFinishWithChar", 1, |params| {
+            params.first().is_some_and(|branch| branch == "0")
+                && params.get(1).is_some_and(|id| squad_chars.iter().any(|(char_id, _, _)| char_id == id))
+                && battle.rank >= rank_at(params, 3)
+        })?;
+    }
     Ok(())
 }
 
@@ -3747,6 +3891,9 @@ fn confirm_loaded_activity_mission(
     out: &mut MissionOutcome,
     v2: bool,
 ) -> Result<(), RuleError> {
+    if collection::is_activity(pkg, &meta.mission_group) {
+        return collection::confirm_mission(state, pkg, now, meta, out);
+    }
     if crate::boss_rush::is_activity(pkg, &meta.mission_group) {
         return boss_rush::confirm_mission(state, pkg, now, meta, group, out);
     }
@@ -4066,7 +4213,7 @@ fn confirm_one_version(
         let amount = meta.rewards.iter().filter(|reward| reward.item_type == "SO_CHAR_EXP")
             .fold(0i64, |sum, reward| sum.saturating_add(reward.count));
         if amount <= 0 { return Ok(()) }
-        crate::special_operator::gain_exp(state, pkg, &char_id, amount)?;
+        crate::special_operator::gain_exp(state, pkg, now, &char_id, amount)?;
         for reward in meta.rewards.iter().filter(|reward| reward.item_type == "SO_CHAR_EXP") {
             merge_items(&mut out.items, vec![GrantedItem {
                 id: reward.id.clone(), count: reward.count, ty: reward.item_type.clone(),
@@ -4455,7 +4602,7 @@ fn exchange_mission_rewards_version(
     v2: bool,
 ) -> Result<MissionOutcome, RuleError> {
     let mut out = MissionOutcome::default();
-    let Some(reward_def) = load_period_reward(pkg, reward_id) else {
+    let Some(mut reward_def) = load_period_reward(pkg, reward_id) else {
         return Ok(out);
     };
     let (point_field, type_key) = if reward_def.is_weekly {
@@ -4472,6 +4619,13 @@ fn exchange_mission_rewards_version(
     };
     if current_group.is_empty() || reward_def.group_id != current_group {
         return Ok(out);
+    }
+    if !reward_def.is_weekly && collection::historical_daily_point(pkg, now).is_some() {
+        if let Some((_, current)) = period_rewards_for_group(pkg, false, &current_group, now)
+            .into_iter().find(|(_, def)| def.id == reward_id)
+        {
+            reward_def.rewards = current.rewards;
+        }
     }
     if state
         .get_i64(&["mission", "missionRewards", "rewards", type_key, reward_id])

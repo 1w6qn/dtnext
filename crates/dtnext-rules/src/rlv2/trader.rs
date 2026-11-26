@@ -154,7 +154,7 @@ pub fn bank_put(state: &mut PlayerState, pkg: &Package, now: i64) -> Result<bool
                         .and_then(|(_, rest)| rest.split_once('】').map(|(name, _)| name));
                     if let Some(name) = name {
                         if let Some(item_id) = item_id_by_name(&detail, name) {
-                            gain_exploration_relic(state, &mut current, &theme, &item_id, now);
+                            gain_exploration_relic(state, pkg, &mut current, &theme, &item_id, now)?;
                         }
                     }
                 }

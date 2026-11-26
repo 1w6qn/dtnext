@@ -52,18 +52,24 @@ impl ShardWorker {
 
     /// 取邮箱行；首次访问按种子模板生成（跨账号单调 mailId，最小 1000000）。
     fn mail_ensure_row(&mut self, uid: &str, now: i64) -> Result<Vec<MailItem>, ShardError> {
-        if let Some(list) = self.mail_row(uid)? {
-            return Ok(list);
-        }
-        let base = {
-            let Some(store) = self.store.as_ref() else {
-                return Err(ShardError::unavailable("邮件存储需要分片持久化"));
-            };
-            match store.aux_get(MAIL_SEQ_KEY).map_err(anyhow_to_shard)? {
-                Some(bytes) => serde_json::from_slice::<i64>(&bytes).unwrap_or(999_999),
-                None => 999_999,
-            }
+        let list = match self.mail_row(uid)? {
+            Some(list) => list,
+            None => self.mail_seed_row(uid, now)?,
         };
+        self.refresh_collection(uid, now)?;
+        self.mail_deliver_collection_refunds(uid, list)
+    }
+
+    fn mail_sequence(&self) -> Result<i64, ShardError> {
+        let store = self.store.as_ref()
+            .ok_or_else(|| ShardError::unavailable("邮件存储需要分片持久化"))?;
+        let sequence = store.aux_get(MAIL_SEQ_KEY).map_err(anyhow_to_shard)?
+            .and_then(|bytes| serde_json::from_slice::<i64>(&bytes).ok());
+        Ok(sequence.unwrap_or(999_999).max(999_999))
+    }
+
+    fn mail_seed_row(&mut self, uid: &str, now: i64) -> Result<Vec<MailItem>, ShardError> {
+        let base = self.mail_sequence()?;
         let mut next = base;
         let mut list = Vec::with_capacity(self.resources.mail_seed.len());
         for template in &self.resources.mail_seed {
@@ -83,6 +89,45 @@ impl ShardWorker {
                 }
             }
         }
+        Ok(list)
+    }
+
+    fn mail_deliver_collection_refunds(
+        &mut self,
+        uid: &str,
+        mut list: Vec<MailItem>,
+    ) -> Result<Vec<MailItem>, ShardError> {
+        use dtnext_rules::mission::collection;
+
+        let live = &mut self.player_mut(uid).map_err(anyhow_to_shard)?.player;
+        if !collection::has_pending_refunds(live) {
+            return Ok(list);
+        }
+        let mut prepared = live.fork();
+        let refunds = collection::take_refunds(&mut prepared)?;
+        let mut next = self.mail_sequence()?.max(list.iter().map(|mail| mail.mail_id).max().unwrap_or(0));
+        for refund in refunds {
+            next = next.checked_add(1).ok_or_else(|| ShardError::internal("邮件编号已用尽"))?;
+            let template = dtnext_mail::MailTemplate {
+                mail_type: dtnext_mail::TYPE_FROM_SYSTEM.to_owned(),
+                from: "罗德岛".to_owned(),
+                subject: format!("{}积分折返", refund.name),
+                content: "活动超出上限的积分已按 1:20 兑换为龙门币。".to_owned(),
+                items: vec![dtnext_mail::MailReward::new("4001", refund.count, "GOLD")],
+                ..Default::default()
+            };
+            list.push(MailItem::from_template(uid, next, &template, refund.created_at));
+        }
+
+        let row = serde_json::to_vec(&list).map_err(|err| ShardError::internal(err.to_string()))?;
+        let sequence = serde_json::to_vec(&next).map_err(|err| ShardError::internal(err.to_string()))?;
+        let store = self.store.as_mut()
+            .ok_or_else(|| ShardError::unavailable("邮件存储需要分片持久化"))?;
+        // 先保留邮件编号。需要重试时可以跳号，待发记录和邮箱仍在同一事务结清。
+        store.aux_set(MAIL_SEQ_KEY, &sequence).map_err(anyhow_to_shard)?;
+        store.save_player_and_aux_durable(uid, &mut prepared, (format!("{MAIL_ROW_PREFIX}{uid}"), row))
+            .map_err(anyhow_to_shard)?;
+        self.players.get_mut(uid).expect("player was prepared").publish_state(prepared);
         Ok(list)
     }
 
