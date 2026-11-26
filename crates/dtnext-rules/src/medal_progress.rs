@@ -1380,6 +1380,15 @@ fn evaluate(
             if wanted.is_empty() {
                 return None;
             }
+            if wanted.iter().all(|id| crate::halfidle::stage_belongs(id)) {
+                if !crate::halfidle::missions::active(state, pkg, now) {
+                    return None;
+                }
+                let target = param_num(param, 2, wanted.len() as i64);
+                let saved = crate::halfidle::missions::Progress::read(state);
+                let progress = wanted.iter().filter(|id| saved.killed_boss(id)).count() as i64;
+                return Some(Derived::Progress { progress, target });
+            }
             // 活动关卡章：官服只在活动期间按「通关事件」累加（活动结束后复刻/重打不再推进），
             // 存档里 `dungeon.stages` 是历史累计状态，回算会把活动结束后的通关也补上
             // （官服档 13 枚活动章 val 冻结在部分进度、fts=-1）。这类章退出回算，
@@ -1411,6 +1420,17 @@ fn evaluate(
                 .iter()
                 .filter(|id| stages.get(**id).copied().unwrap_or(0) >= need)
                 .count() as i64;
+            Some(Derived::Progress { progress, target })
+        }
+        "Act1HalfidleUpgradeChar" => {
+            if param.first().map(String::as_str) != Some(crate::halfidle::ID)
+                || !crate::halfidle::missions::active(state, pkg, now)
+            {
+                return None;
+            }
+            let target = param.get(1)?.parse::<i64>().ok()?;
+            let phase = param.get(3)?.parse::<i64>().ok()?;
+            let progress = crate::halfidle::missions::Progress::read(state).elite_count(phase);
             Some(Derived::Progress { progress, target })
         }
         "PassStoryStageSome" => {
@@ -3907,6 +3927,7 @@ fn refresh_medals_inner(
         let gunsmith = medal_id.starts_with("medal_activity_42side_");
         let ruin = act44side::is_medal(medal_id);
         let snow = act46side::is_medal(medal_id);
+        let halfidle = medal_id.starts_with("medal_activity_1vhalfidle_");
         if (wolumonde && wolumonde_edition.is_none())
             || (ideal_city && ideal_city_edition.is_none())
             || (act19side && (act19side_edition.is_none() || !crate::act19side::entered(state)))
@@ -4016,6 +4037,7 @@ fn refresh_medals_inner(
                             && !gunsmith
                             && !ruin
                             && !snow
+                            && !halfidle
                             && template != crate::act44side::MEDAL_TEMPLATE
                             && template != crate::football::MEDAL_TEMPLATE => value,
                     _ => derived_target,
@@ -4048,7 +4070,7 @@ fn refresh_medals_inner(
                 // 交给官方事件写入，避免首次同步凭空给真实存档补出几十个 0 进度条目。
                 if current.is_none()
                     && progress < target
-                    && (progress == 0 || (!firework && !wolumonde && !dossoles && !ideal_city && !siracusano && !lone_trail && !volcano && !tuning && !ruin && !act19side && !snow
+                    && (progress == 0 || (!firework && !wolumonde && !dossoles && !ideal_city && !siracusano && !lone_trail && !volcano && !tuning && !ruin && !act19side && !snow && !halfidle
                         && template != crate::football::MEDAL_TEMPLATE))
                 {
                     continue;

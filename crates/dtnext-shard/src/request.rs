@@ -1585,6 +1585,13 @@ pub enum ShardRequest {
         command: ActDpCommand,
         reply: oneshot::Sender<ShardResult>,
     },
+    Halfidle {
+        uid: String,
+        now: i64,
+        activity_id: String,
+        command: dtnext_rules::halfidle::Action,
+        reply: oneshot::Sender<ShardResult>,
+    },
     Football {
         uid: String,
         now: i64,
@@ -2596,6 +2603,7 @@ impl ShardRequest {
             | Self::BossRush { uid, now, .. }
             | Self::Act42D0 { uid, now, .. }
             | Self::ActDp { uid, now, .. }
+            | Self::Halfidle { uid, now, .. }
             | Self::Football { uid, now, .. }
             | Self::Act9D0ReadNews { uid, now, .. }
             | Self::Act13Side { uid, now, .. }

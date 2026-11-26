@@ -25510,6 +25510,387 @@
         ]
       },
       "note": "Torappu.UI.EnemyDuel.EnemyDuelServiceCode and endpoint DTOs, PC client 2.7.71. Module service codes are outside the global ServiceCode manifest."
+    },
+    {
+      "service": "/activity/act1vhalfidle/battleStart",
+      "path": "/activity/act1vhalfidle/battleStart",
+      "method": "POST",
+      "request": "Act1VHalfIdleBattleStartRequest",
+      "response": "Act1VHalfIdleBattleStartResponse",
+      "envelope": "delta",
+      "priority": 1,
+      "status": 200,
+      "state": "implemented",
+      "surface": "generic",
+      "source": "client-decompiled",
+      "type_source": "internal",
+      "body": {
+        "mode": "strict-object",
+        "fields": [
+          {"name": "activity_id", "wire": ["activityId"], "ty": "string", "required": true},
+          {"name": "stage_id", "wire": ["stageId"], "ty": "string", "required": true},
+          {"name": "slots", "wire": ["slots"], "ty": "json", "required": true},
+          {"name": "traps", "wire": ["traps"], "ty": "string-list", "required": true}
+        ]
+      },
+      "handler": "halfidle-battle-start",
+      "auth": true,
+      "response_layout": {
+        "fields": [
+          {"name": "result", "wire": "result", "kind": "i64"},
+          {"name": "battle_id", "wire": "battleId", "kind": "json"},
+          {"name": "playerDataDelta", "kind": "delta"}
+        ]
+      }
+    },
+    {
+      "service": "/activity/act1vhalfidle/battleFinish",
+      "path": "/activity/act1vhalfidle/battleFinish",
+      "method": "POST",
+      "request": "Act1VHalfIdleBattleFinishRequest",
+      "response": "Act1VHalfIdleBattleFinishResponse",
+      "envelope": "delta",
+      "priority": 1,
+      "status": 200,
+      "state": "implemented",
+      "surface": "generic",
+      "source": "client-decompiled",
+      "type_source": "internal",
+      "body": {
+        "mode": "strict-object",
+        "fields": [
+          {"name": "activity_id", "wire": ["activityId"], "ty": "string", "required": true},
+          {"name": "data", "wire": ["data"], "ty": "string", "required": true},
+          {"name": "battle_data", "wire": ["battleData"], "ty": "json", "required": true},
+          {"name": "halfidle_data", "wire": ["halfidleData"], "ty": "json", "required": true}
+        ]
+      },
+      "handler": "halfidle-battle-finish",
+      "auth": true,
+      "response_layout": {
+        "fields": [
+          {"name": "result", "wire": "result", "kind": "i64"},
+          {"name": "gold_scale", "wire": "goldScale", "kind": "json"},
+          {"name": "exp_scale", "wire": "expScale", "kind": "json"},
+          {"name": "first_rewards", "wire": "firstRewards", "kind": "json"},
+          {"name": "unlock_stages", "wire": "unlockStages", "kind": "json"},
+          {"name": "pry_result", "wire": "pryResult", "kind": "json"},
+          {"name": "alert", "wire": "alert", "kind": "json"},
+          {"name": "suggest_friend", "wire": "suggestFriend", "kind": "bool"},
+          {"name": "extra", "wire": "extra", "kind": "json"},
+          {"name": "char_lv_up", "wire": "charLvUp", "kind": "json"},
+          {"name": "boss_state", "wire": "bossState", "kind": "i64"},
+          {"name": "progress", "wire": "progress", "kind": "i64"},
+          {"name": "milestone_add", "wire": "milestoneAdd", "kind": "i64"},
+          {"name": "items", "wire": "items", "kind": "json"},
+          {"name": "push_message", "wire": "pushMessage", "kind": "optional-json"},
+          {"name": "playerDataDelta", "kind": "delta"}
+        ]
+      }
+    },
+    {
+      "service": "/activity/act1vhalfidle/refreshProduct",
+      "path": "/activity/act1vhalfidle/refreshProduct",
+      "method": "POST",
+      "request": "Act1VHalfIdleRefreshRequest",
+      "response": "PlayerDeltaResponse",
+      "envelope": "delta",
+      "priority": 1,
+      "status": 200,
+      "state": "implemented",
+      "surface": "generic",
+      "source": "client-decompiled",
+      "type_source": "internal",
+      "body": {
+        "mode": "strict-object",
+        "fields": [
+          {"name": "activity_id", "wire": ["activityId"], "ty": "string", "required": true}
+        ]
+      },
+      "handler": "halfidle-refresh-product",
+      "auth": true,
+      "response_layout": {
+        "fields": [
+          {"name": "playerDataDelta", "kind": "delta"}
+        ]
+      }
+    },
+    {
+      "service": "/activity/act1vhalfidle/harvest",
+      "path": "/activity/act1vhalfidle/harvest",
+      "method": "POST",
+      "request": "Act1VHalfIdleHarvestRequest",
+      "response": "Act1VHalfIdleHarvestResponse",
+      "envelope": "delta",
+      "priority": 1,
+      "status": 200,
+      "state": "implemented",
+      "surface": "generic",
+      "source": "client-decompiled",
+      "type_source": "internal",
+      "body": {
+        "mode": "strict-object",
+        "fields": [
+          {"name": "activity_id", "wire": ["activityId"], "ty": "string", "required": true}
+        ]
+      },
+      "handler": "halfidle-harvest",
+      "auth": true,
+      "response_layout": {
+        "fields": [
+          {"name": "milestone_add", "wire": "milestoneAdd", "kind": "i64"},
+          {"name": "items", "wire": "items", "kind": "json"},
+          {"name": "push_message", "wire": "pushMessage", "kind": "optional-json"},
+          {"name": "playerDataDelta", "kind": "delta"}
+        ]
+      }
+    },
+    {
+      "service": "/activity/act1vhalfidle/unlockTech",
+      "path": "/activity/act1vhalfidle/unlockTech",
+      "method": "POST",
+      "request": "Act1VHalfIdleUnlockTechRequest",
+      "response": "Act1VHalfIdleUnlockTechResponse",
+      "envelope": "delta",
+      "priority": 1,
+      "status": 200,
+      "state": "implemented",
+      "surface": "generic",
+      "source": "client-decompiled",
+      "type_source": "internal",
+      "body": {
+        "mode": "strict-object",
+        "fields": [
+          {"name": "activity_id", "wire": ["activityId"], "ty": "string", "required": true},
+          {"name": "tech_id", "wire": ["techId"], "ty": "string", "required": true}
+        ]
+      },
+      "handler": "halfidle-unlock-tech",
+      "auth": true,
+      "response_layout": {
+        "fields": [
+          {"name": "items", "wire": "items", "kind": "json"},
+          {"name": "traps", "wire": "traps", "kind": "json"},
+          {"name": "push_message", "wire": "pushMessage", "kind": "optional-json"},
+          {"name": "playerDataDelta", "kind": "delta"}
+        ]
+      }
+    },
+    {
+      "service": "/activity/act1vhalfidle/recruitNormal",
+      "path": "/activity/act1vhalfidle/recruitNormal",
+      "method": "POST",
+      "request": "Act1VHalfIdleRecruitNormalRequest",
+      "response": "Act1VHalfIdleRecruitNormalResponse",
+      "envelope": "delta",
+      "priority": 1,
+      "status": 200,
+      "state": "implemented",
+      "surface": "generic",
+      "source": "client-decompiled",
+      "type_source": "internal",
+      "body": {
+        "mode": "strict-object",
+        "fields": [
+          {"name": "activity_id", "wire": ["activityId"], "ty": "string", "required": true},
+          {"name": "pool_id", "wire": ["poolId"], "ty": "string", "required": true},
+          {"name": "count", "wire": ["count"], "ty": "i64", "required": true}
+        ]
+      },
+      "handler": "halfidle-recruit-normal",
+      "auth": true,
+      "response_layout": {
+        "fields": [
+          {"name": "new_char", "wire": "newChar", "kind": "json"},
+          {"name": "old_char", "wire": "oldChar", "kind": "json"},
+          {"name": "ticket_count", "wire": "ticketCount", "kind": "i64"},
+          {"name": "playerDataDelta", "kind": "delta"}
+        ]
+      }
+    },
+    {
+      "service": "/activity/act1vhalfidle/recruitDirect",
+      "path": "/activity/act1vhalfidle/recruitDirect",
+      "method": "POST",
+      "request": "Act1VHalfIdleRecruitDirectRequest",
+      "response": "Act1VHalfIdleRecruitDirectResponse",
+      "envelope": "delta",
+      "priority": 1,
+      "status": 200,
+      "state": "implemented",
+      "surface": "generic",
+      "source": "client-decompiled",
+      "type_source": "internal",
+      "body": {
+        "mode": "strict-object",
+        "fields": [
+          {"name": "activity_id", "wire": ["activityId"], "ty": "string", "required": true},
+          {"name": "pool_id", "wire": ["poolId"], "ty": "string", "required": true},
+          {"name": "char_id", "wire": ["charId"], "ty": "string", "required": true}
+        ]
+      },
+      "handler": "halfidle-recruit-direct",
+      "auth": true,
+      "response_layout": {
+        "fields": [
+          {"name": "char_id", "wire": "charId", "kind": "json"},
+          {"name": "playerDataDelta", "kind": "delta"}
+        ]
+      }
+    },
+    {
+      "service": "/activity/act1vhalfidle/upgradeChar",
+      "path": "/activity/act1vhalfidle/upgradeChar",
+      "method": "POST",
+      "request": "Act1VHalfIdleCharUpgradeLevelRequest",
+      "response": "Act1VHalfIdleCharUpgradeLevelResponse",
+      "envelope": "delta",
+      "priority": 1,
+      "status": 200,
+      "state": "implemented",
+      "surface": "generic",
+      "source": "client-decompiled",
+      "type_source": "internal",
+      "body": {
+        "mode": "strict-object",
+        "fields": [
+          {"name": "activity_id", "wire": ["activityId"], "ty": "string", "required": true},
+          {"name": "char_id", "wire": ["charId"], "ty": "string", "required": true},
+          {"name": "dest_lvl", "wire": ["destLvl"], "ty": "i64", "required": true}
+        ]
+      },
+      "handler": "halfidle-upgrade-char",
+      "auth": true,
+      "response_layout": {
+        "fields": [
+          {"name": "char_id", "wire": "charId", "kind": "json"},
+          {"name": "current_lvl", "wire": "currentLvl", "kind": "i64"},
+          {"name": "playerDataDelta", "kind": "delta"}
+        ]
+      }
+    },
+    {
+      "service": "/activity/act1vhalfidle/upgradeSkill",
+      "path": "/activity/act1vhalfidle/upgradeSkill",
+      "method": "POST",
+      "request": "Act1VHalfIdleCharUpgradeSkillRequest",
+      "response": "Act1VHalfIdleCharUpgradeSkillResponse",
+      "envelope": "delta",
+      "priority": 1,
+      "status": 200,
+      "state": "implemented",
+      "surface": "generic",
+      "source": "client-decompiled",
+      "type_source": "internal",
+      "body": {
+        "mode": "strict-object",
+        "fields": [
+          {"name": "activity_id", "wire": ["activityId"], "ty": "string", "required": true},
+          {"name": "char_id", "wire": ["charId"], "ty": "string", "required": true},
+          {"name": "dest_lvl", "wire": ["destLvl"], "ty": "i64", "required": true}
+        ]
+      },
+      "handler": "halfidle-upgrade-skill",
+      "auth": true,
+      "response_layout": {
+        "fields": [
+          {"name": "char_id", "wire": "charId", "kind": "json"},
+          {"name": "current_lvl", "wire": "currentLvl", "kind": "i64"},
+          {"name": "playerDataDelta", "kind": "delta"}
+        ]
+      }
+    },
+    {
+      "service": "/activity/act1vhalfidle/evolveChar",
+      "path": "/activity/act1vhalfidle/evolveChar",
+      "method": "POST",
+      "request": "Act1VHalfIdleCharUpgradeEliteRequest",
+      "response": "Act1VHalfIdleCharUpgradeEliteResponse",
+      "envelope": "delta",
+      "priority": 1,
+      "status": 200,
+      "state": "implemented",
+      "surface": "generic",
+      "source": "client-decompiled",
+      "type_source": "internal",
+      "body": {
+        "mode": "strict-object",
+        "fields": [
+          {"name": "activity_id", "wire": ["activityId"], "ty": "string", "required": true},
+          {"name": "char_id", "wire": ["charId"], "ty": "string", "required": true},
+          {"name": "dest_evolve_phase", "wire": ["destEvolvePhase"], "ty": "i64", "required": true}
+        ]
+      },
+      "handler": "halfidle-evolve-char",
+      "auth": true,
+      "response_layout": {
+        "fields": [
+          {"name": "char_id", "wire": "charId", "kind": "json"},
+          {"name": "current_evolve_phase", "wire": "currentEvolvePhase", "kind": "i64"},
+          {"name": "item", "wire": "item", "kind": "json"},
+          {"name": "push_message", "wire": "pushMessage", "kind": "optional-json"},
+          {"name": "playerDataDelta", "kind": "delta"}
+        ]
+      }
+    },
+    {
+      "service": "/activity/act1vhalfidle/replaceRate",
+      "path": "/activity/act1vhalfidle/replaceRate",
+      "method": "POST",
+      "request": "Act1VHalfIdleReplaceIncomeRequest",
+      "response": "Act1VHalfIdleReplaceIncomeResponse",
+      "envelope": "delta",
+      "priority": 1,
+      "status": 200,
+      "state": "implemented",
+      "surface": "generic",
+      "source": "client-decompiled",
+      "type_source": "internal",
+      "body": {
+        "mode": "strict-object",
+        "fields": [
+          {"name": "activity_id", "wire": ["activityId"], "ty": "string", "required": true},
+          {"name": "stage_id", "wire": ["stageId"], "ty": "string", "required": true},
+          {"name": "replace", "wire": ["replace"], "ty": "i64", "required": true}
+        ]
+      },
+      "handler": "halfidle-replace-rate",
+      "auth": true,
+      "response_layout": {
+        "fields": [
+          {"name": "push_message", "wire": "pushMessage", "kind": "optional-json"},
+          {"name": "playerDataDelta", "kind": "delta"}
+        ]
+      }
+    },
+    {
+      "service": "/activity/act1vhalfidle/setAssistChar",
+      "path": "/activity/act1vhalfidle/setAssistChar",
+      "method": "POST",
+      "request": "Act1VHalfIdleSetAssistRequest",
+      "response": "Act1VHalfIdleSetAssistResponse",
+      "envelope": "delta",
+      "priority": 1,
+      "status": 200,
+      "state": "implemented",
+      "surface": "generic",
+      "source": "client-decompiled",
+      "type_source": "internal",
+      "body": {
+        "mode": "strict-object",
+        "fields": [
+          {"name": "activity_id", "wire": ["activityId"], "ty": "string", "required": true},
+          {"name": "index", "wire": ["index"], "ty": "i64", "required": true},
+          {"name": "assist_friend", "wire": ["assistFriend"], "ty": "json", "required": false}
+        ]
+      },
+      "handler": "halfidle-set-assist-char",
+      "auth": true,
+      "response_layout": {
+        "fields": [
+          {"name": "playerDataDelta", "kind": "delta"}
+        ]
+      }
     }
   ]
 }

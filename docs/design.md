@@ -169,6 +169,12 @@
 
 `activity.ACT_FOOTBALL` 保存最高净胜球对应的比分、奖杯积分和领取记录，关卡状态位于 `dungeon.stages`。开战凭证与最近结算回执保存于 `dnExt.football`。结算核对解密战报中的战斗编号，取消或中断的比赛不计分，正式比赛用双方比分判胜，教学关采用战报评级。分片通过检查式 WAL 一并提交进度、实际发奖和勋章。PC 安装版将常规进球与点球分别写入 `extraBattleInfo`。本服按 PRTS 的净胜球口径将两者相加，用于结算显示和锦标攻势奖章，官服响应的比分字段缺少抓包样本。[活动规则](../crates/dtnext-rules/src/football.rs) · [国服活动公告](https://ak.hypergryph.com/news/0701) · [第二段开放公告](https://ak.hypergryph.com/news/7364) · [PRTS r434049](https://prts.wiki/w/阵地足球锦标?oldid=434049)
 
+#### 次生预案
+
+国服 2025 年 `HALFIDLE_VERIFY1` 使用 `act1vhalfidle`。PC 2.7.91 内容包提供 15 个前哨支点、9 个任命池、33 个营建策略节点、106 条加急指标和 60 档建设促进计划奖励。主线 1-10、关卡前置和日期共同控制开放。作战结算按单关上限发放资源并记录击败领袖的进度。普通支点首建立即启用产线，复战可选择替换。险地只发作战资源。生产每 15 分钟交付，最多积存 48 小时，关卡关闭后仍可在兑换期最后收仓。
+
+`activity.HALFIDLE_VERIFY1` 投影战备、产线、科技和奖励。战斗凭证、结算回执、计时余量、累计任务与任命保底留在 `dnExt.halfidle`。分片在写入检查式 WAL 后发布变更，重复提交相同战报复用回执。任命基础星级权重沿用标准寻访，活动保底按国服说明实现。营建策略即时奖励取当期内容描述与公开节点表。 [规则](../crates/dtnext-rules/src/halfidle.rs) · [国服首开公告](https://ak.hypergryph.com/news/0716.html) · [PRTS 次生预案帮助 r370059](https://prts.wiki/w/次生预案/帮助?oldid=370059) · [PRTS 营建策略 r431159](https://prts.wiki/w/次生预案?oldid=431159#营建策略)
+
 ### 模组任务
 
 任务将开战编队、职业形态和胜利战报与 `uniequip_table.MissionList` 匹配。进度归属自有干员，编成限制纳入助战。所需战报统计缺失时保留原值。结算上限取任务目标，进度写入 `equipment.missions` 与 WAL，首次达标发送 `equipmentMission`。见[规则](../crates/dtnext-rules/src/equipment_mission.rs)与[机制索引](kb/index.md#progression)。

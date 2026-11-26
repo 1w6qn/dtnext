@@ -45,6 +45,7 @@ mod mission_rewards_v2;
 mod act3d0_daily;
 mod act5d0;
 mod guide_v3;
+mod halfidle;
 mod act11d0;
 mod act19side;
 mod act24side;
@@ -106,6 +107,7 @@ pub(crate) use act54side::refresh_act54side_missions;
 pub(crate) use act55side::advance_act55side_missions;
 pub use act55side::refresh_act55side_missions;
 pub(crate) use boss_rush::{refresh_boss_rush_missions, record_boss_rush_battle, BossRushBattleMissionCtx};
+pub(crate) use halfidle::refresh as refresh_halfidle_missions;
 pub(crate) use mainss::advance_mainss_missions;
 pub(crate) use mainss::refresh_mainss_permanent_missions;
 pub use mainss::refresh_mainss_missions;
@@ -158,6 +160,7 @@ pub fn confirm_activity_missions(
             act44side::confirm_informant_missions(state, pkg, now, id, claim)
         }
         crate::act45side::ID => act45side::confirm(state, pkg, now, claim),
+        crate::halfidle::ID => halfidle::confirm(state, pkg, now, claim),
         crate::act46side::ORIGINAL | crate::act46side::RERUN => {
             act46side::confirm(state, pkg, now, activity_id, claim)
         }
@@ -3917,6 +3920,9 @@ fn confirm_loaded_activity_mission(
     }
     if meta.mission_group == main_buff::ID {
         return main_buff::claim_one(state, pkg, now, meta, group, out);
+    }
+    if meta.mission_group == crate::halfidle::ID {
+        return halfidle::claim_one(state, pkg, now, meta, group, out);
     }
     if collection::is_activity(pkg, &meta.mission_group) {
         return collection::confirm_mission(state, pkg, now, meta, out);

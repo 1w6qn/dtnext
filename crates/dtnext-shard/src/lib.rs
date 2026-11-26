@@ -36,6 +36,7 @@ mod arkhub;
 mod arkodc;
 mod boss_rush;
 mod football;
+mod halfidle;
 mod autochess;
 mod enemy_duel;
 mod building;
@@ -589,6 +590,7 @@ impl ShardWorker {
         self.refresh_story_collections(uid, ts)?;
         self.refresh_arcade(uid, ts)?;
         self.refresh_football(uid, ts)?;
+        self.refresh_halfidle(uid, ts)?;
         self.refresh_mainline_bp(uid, ts)?;
         self.refresh_main_buff(uid, ts)?;
         self.refresh_mainss(uid, ts)?;
@@ -687,6 +689,7 @@ impl ShardWorker {
         self.refresh_story_collections(uid, ts)?;
         self.refresh_arcade(uid, ts)?;
         self.refresh_football(uid, ts)?;
+        self.refresh_halfidle(uid, ts)?;
         self.refresh_mainline_bp(uid, ts)?;
         self.refresh_main_buff(uid, ts)?;
         self.refresh_mainss(uid, ts)?;
@@ -5185,6 +5188,15 @@ impl ShardWorker {
                     )?);
                     if prepared.version() != version {
                         entry_operation = Some(persist::OP_ACT_FOOTBALL);
+                    }
+                }
+                if stage == Some(dtnext_rules::halfidle::MAIN_ENTRY) {
+                    let version = prepared.version();
+                    outcome.unlock_stages.extend(dtnext_rules::halfidle::refresh(
+                        &mut prepared, package, now,
+                    )?);
+                    if prepared.version() != version {
+                        entry_operation = Some(persist::OP_HALFIDLE);
                     }
                 }
                 if stage == Some(dtnext_rules::act42d0::MAIN_ENTRY) {

@@ -269,6 +269,23 @@ pub fn grant_reward(
     }
     let id = reward.id.as_str();
     let ty = reward.item_type.as_str();
+    if matches!(ty, "ACTIVITY_ITEM" | "ACT1VHALFIDLE_ITEM") && id.starts_with("act1vhalfidle_") {
+        let Some(package) = package else {
+            return Ok(false);
+        };
+        return crate::halfidle::grant_activity_item(state, package, now, reward);
+    }
+    if ty == "ITEM_PACK" && id == HALFIDLE_ELITE_PACK {
+        let Some(package) = package else {
+            return Ok(false);
+        };
+        for item in halfidle_pack_contents(package, reward)? {
+            if !crate::halfidle::grant_activity_item(state, package, now, &item)? {
+                return Err(RuleError::internal("次生预案精英进阶信物内容无法发放"));
+            }
+        }
+        return Ok(true);
+    }
     if matches!(ty, "FLOAT_PARADE" | "ACTIVITY_ITEM") {
         if let Some(pkg) = package {
             if let Some(granted) = crate::mission::collection::grant_points(state, pkg, now, reward)? {
@@ -412,6 +429,37 @@ pub fn grant_reward(
             Ok(true)
         }
     }
+}
+
+pub(crate) const HALFIDLE_ELITE_PACK: &str = "act1vhalfidle_itempack_asc";
+
+pub(crate) fn halfidle_pack_contents(
+    package: &Package,
+    reward: &RewardBundle,
+) -> Result<Vec<RewardBundle>, RuleError> {
+    let invalid = || RuleError::internal("次生预案精英进阶信物的内容包定义无效");
+    if reward.id != HALFIDLE_ELITE_PACK || reward.item_type != "ITEM_PACK" {
+        return Err(invalid());
+    }
+    let contents = package
+        .record("item_table", "ItemPackInfos", HALFIDLE_ELITE_PACK)
+        .filter(|row| row.str("PackId") == Some(HALFIDLE_ELITE_PACK))
+        .and_then(|row| row.list("Content"))
+        .filter(|rows| !rows.is_empty())
+        .ok_or_else(invalid)?;
+    (0..contents.len())
+        .map(|index| {
+            let row = contents.table(index).ok_or_else(invalid)?;
+            let mut item = RewardBundle::from_record(package, row);
+            if !item.id.starts_with("act1vhalfidle_") || item.item_type != "ACTIVITY_ITEM" {
+                return Err(invalid());
+            }
+            item.count = item.count.checked_mul(reward.count)
+                .filter(|count| *count > 0)
+                .ok_or_else(invalid)?;
+            Ok(item)
+        })
+        .collect()
 }
 
 /// 批量发放并聚合成响应 items（同 type+id 合并，保留首次出现顺序）。

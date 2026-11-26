@@ -87,6 +87,8 @@ mod boss_rush_routes;
 
 #[path = "football_routes.rs"]
 mod football_routes;
+#[path = "halfidle_routes.rs"]
+mod halfidle_routes;
 
 #[path = "mainline_bp_routes.rs"]
 mod mainline_bp_routes;
@@ -4155,6 +4157,20 @@ async fn handle_inner(
         | Handler::MainlineBpRewardAll
         | Handler::MainlineBpRewardInf => {
             mainline_bp_routes::dispatch(handler, &state, &uid, &body, clock, endpoint.status).await
+        }
+        Handler::HalfidleBattleStart
+        | Handler::HalfidleBattleFinish
+        | Handler::HalfidleRefreshProduct
+        | Handler::HalfidleHarvest
+        | Handler::HalfidleUnlockTech
+        | Handler::HalfidleRecruitNormal
+        | Handler::HalfidleRecruitDirect
+        | Handler::HalfidleUpgradeChar
+        | Handler::HalfidleUpgradeSkill
+        | Handler::HalfidleEvolveChar
+        | Handler::HalfidleReplaceRate
+        | Handler::HalfidleSetAssistChar => {
+            halfidle_routes::dispatch(handler, &state, &uid, &body, clock, endpoint.status).await
         }
         Handler::ActivityFootballBattleStart | Handler::ActivityFootballBattleFinish => {
             football_routes::dispatch(handler, &state, &uid, &body, clock, endpoint.status).await
