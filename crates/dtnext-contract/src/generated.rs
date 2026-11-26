@@ -206,6 +206,22 @@ pub enum Handler {
     ActivityConfirmMissionGroup,
     /// `activity-confirm-mission-list`
     ActivityConfirmMissionList,
+    /// `enemy-duel-create-team`
+    EnemyDuelCreateTeam,
+    /// `enemy-duel-join-team`
+    EnemyDuelJoinTeam,
+    /// `enemy-duel-multi-battle-finish`
+    EnemyDuelMultiBattleFinish,
+    /// `enemy-duel-multi-battle-start`
+    EnemyDuelMultiBattleStart,
+    /// `enemy-duel-query-match`
+    EnemyDuelQueryMatch,
+    /// `enemy-duel-single-battle-finish`
+    EnemyDuelSingleBattleFinish,
+    /// `enemy-duel-single-battle-start`
+    EnemyDuelSingleBattleStart,
+    /// `enemy-duel-start-match`
+    EnemyDuelStartMatch,
     /// `activity-football-battle-finish`
     ActivityFootballBattleFinish,
     /// `activity-football-battle-start`
@@ -1140,7 +1156,7 @@ pub struct Endpoint {
     pub client_types: bool,
 }
 
-pub const ENDPOINT_COUNT: usize = 567;
+pub const ENDPOINT_COUNT: usize = 575;
 
 pub static ENDPOINTS: &[Endpoint] = &[
     Endpoint { service: "/account/login", path: "/account/login", method: Method::Post, request: Some("LoginRequest"), response: "LoginResponse", envelope: EnvelopeKind::Plain, priority: 0, status: 200, implemented: true, source: "client-observed", handler: Some(Handler::Login), auth: false, client_surface: true, client_types: true },
@@ -1242,6 +1258,14 @@ pub static ENDPOINTS: &[Endpoint] = &[
     Endpoint { service: "/activity/confirmActivityMission", path: "/activity/confirmActivityMission", method: Method::Post, request: Some("ActivityConfirmMissionRequest"), response: "ActivityConfirmMissionResponse", envelope: EnvelopeKind::Delta, priority: 1, status: 200, implemented: true, source: "client-decompiled", handler: Some(Handler::ActivityConfirmMission), auth: true, client_surface: true, client_types: true },
     Endpoint { service: "/activity/confirmActivityMissionGroup", path: "/activity/confirmActivityMissionGroup", method: Method::Post, request: Some("ActivityConfirmMissionGroupRequest"), response: "ActivityConfirmMissionGroupResponse", envelope: EnvelopeKind::Delta, priority: 1, status: 200, implemented: true, source: "client-decompiled", handler: Some(Handler::ActivityConfirmMissionGroup), auth: true, client_surface: true, client_types: true },
     Endpoint { service: "/activity/confirmActivityMissionList", path: "/activity/confirmActivityMissionList", method: Method::Post, request: Some("ActivityMissionCheckRequest"), response: "ActivityMissionCheckResponse", envelope: EnvelopeKind::Delta, priority: 1, status: 200, implemented: true, source: "client-decompiled", handler: Some(Handler::ActivityConfirmMissionList), auth: true, client_surface: true, client_types: true },
+    Endpoint { service: "/activity/enemyDuel/createTeam", path: "/activity/enemyDuel/createTeam", method: Method::Post, request: Some("EnemyDuelCreateTeamRequest"), response: "EnemyDuelCreateTeamResponse", envelope: EnvelopeKind::Delta, priority: 1, status: 200, implemented: true, source: "client-decompiled", handler: Some(Handler::EnemyDuelCreateTeam), auth: true, client_surface: false, client_types: false },
+    Endpoint { service: "/activity/enemyDuel/joinTeam", path: "/activity/enemyDuel/joinTeam", method: Method::Post, request: Some("EnemyDuelJoinTeamRequest"), response: "EnemyDuelJoinTeamResponse", envelope: EnvelopeKind::Delta, priority: 1, status: 200, implemented: true, source: "client-decompiled", handler: Some(Handler::EnemyDuelJoinTeam), auth: true, client_surface: false, client_types: false },
+    Endpoint { service: "/activity/enemyDuel/multiBattleFinish", path: "/activity/enemyDuel/multiBattleFinish", method: Method::Post, request: Some("EnemyDuelMultiBattleFinishRequest"), response: "EnemyDuelMultiBattleFinishResponse", envelope: EnvelopeKind::Delta, priority: 1, status: 200, implemented: true, source: "client-decompiled", handler: Some(Handler::EnemyDuelMultiBattleFinish), auth: true, client_surface: false, client_types: false },
+    Endpoint { service: "/activity/enemyDuel/multiBattleStart", path: "/activity/enemyDuel/multiBattleStart", method: Method::Post, request: Some("EnemyDuelMultiBattleStartRequest"), response: "EnemyDuelMultiBattleStartResponse", envelope: EnvelopeKind::Delta, priority: 1, status: 200, implemented: true, source: "client-decompiled", handler: Some(Handler::EnemyDuelMultiBattleStart), auth: true, client_surface: false, client_types: false },
+    Endpoint { service: "/activity/enemyDuel/queryMatch", path: "/activity/enemyDuel/queryMatch", method: Method::Post, request: Some("EnemyDuelQueryMatchRequest"), response: "EnemyDuelQueryMatchResponse", envelope: EnvelopeKind::Delta, priority: 1, status: 200, implemented: true, source: "client-decompiled", handler: Some(Handler::EnemyDuelQueryMatch), auth: true, client_surface: false, client_types: false },
+    Endpoint { service: "/activity/enemyDuel/singleBattleFinish", path: "/activity/enemyDuel/singleBattleFinish", method: Method::Post, request: Some("EnemyDuelSingleBattleFinishRequest"), response: "EnemyDuelSingleBattleFinishResponse", envelope: EnvelopeKind::Delta, priority: 1, status: 200, implemented: true, source: "client-decompiled", handler: Some(Handler::EnemyDuelSingleBattleFinish), auth: true, client_surface: false, client_types: false },
+    Endpoint { service: "/activity/enemyDuel/singleBattleStart", path: "/activity/enemyDuel/singleBattleStart", method: Method::Post, request: Some("EnemyDuelSingleBattleStartRequest"), response: "EnemyDuelSingleBattleStartResponse", envelope: EnvelopeKind::Delta, priority: 1, status: 200, implemented: true, source: "client-decompiled", handler: Some(Handler::EnemyDuelSingleBattleStart), auth: true, client_surface: false, client_types: false },
+    Endpoint { service: "/activity/enemyDuel/startMatch", path: "/activity/enemyDuel/startMatch", method: Method::Post, request: Some("EnemyDuelStartMatchRequest"), response: "EnemyDuelStartMatchResponse", envelope: EnvelopeKind::Delta, priority: 1, status: 200, implemented: true, source: "client-decompiled", handler: Some(Handler::EnemyDuelStartMatch), auth: true, client_surface: false, client_types: false },
     Endpoint { service: "/activity/football/battleFinish", path: "/activity/football/battleFinish", method: Method::Post, request: Some("FootballBattleFinishRequest"), response: "FootballBattleFinishResponse", envelope: EnvelopeKind::Delta, priority: 1, status: 200, implemented: true, source: "client-decompiled", handler: Some(Handler::ActivityFootballBattleFinish), auth: true, client_surface: true, client_types: false },
     Endpoint { service: "/activity/football/battleStart", path: "/activity/football/battleStart", method: Method::Post, request: Some("FootballBattleStartRequest"), response: "FootballBattleStartResponse", envelope: EnvelopeKind::Delta, priority: 1, status: 200, implemented: true, source: "client-decompiled", handler: Some(Handler::ActivityFootballBattleStart), auth: true, client_surface: true, client_types: false },
     Endpoint { service: "/activity/getActivityCheckInReward", path: "/activity/getActivityCheckInReward", method: Method::Post, request: Some("ActivityCheckInRequest"), response: "ActivityCheckInResponse", envelope: EnvelopeKind::Delta, priority: 1, status: 200, implemented: true, source: "client-observed", handler: Some(Handler::ActivityCheckin), auth: true, client_surface: false, client_types: false },
@@ -4699,6 +4723,174 @@ pub mod request {
             Ok(Self {
                 mission_ids: body.required_string_list(&["missionIds"])?,
                 activity_id: body.required_string(&["activityId"])?,
+            })
+        }
+    }
+
+    /// /activity/enemyDuel/createTeam 的请求体（EnemyDuelCreateTeamRequest；body mode strict-object）。
+    #[derive(Debug, Clone, Default, PartialEq)]
+    pub struct EnemyDuelCreateTeamRequest {
+        pub activity_id: String,
+        pub mode_id: String,
+    }
+
+    impl EnemyDuelCreateTeamRequest {
+        pub const BODY_MODE: BodyMode = BodyMode::StrictObject;
+
+        pub fn parse(bytes: &[u8]) -> Result<Self, BodyError> {
+            let body = Body::parse(bytes, Self::BODY_MODE)?;
+            Ok(Self {
+                activity_id: body.required_string(&["activityId"])?,
+                mode_id: body.required_string(&["modeId"])?,
+            })
+        }
+    }
+
+    /// /activity/enemyDuel/joinTeam 的请求体（EnemyDuelJoinTeamRequest；body mode strict-object）。
+    #[derive(Debug, Clone, Default, PartialEq)]
+    pub struct EnemyDuelJoinTeamRequest {
+        pub activity_id: String,
+        pub team_id: String,
+    }
+
+    impl EnemyDuelJoinTeamRequest {
+        pub const BODY_MODE: BodyMode = BodyMode::StrictObject;
+
+        pub fn parse(bytes: &[u8]) -> Result<Self, BodyError> {
+            let body = Body::parse(bytes, Self::BODY_MODE)?;
+            Ok(Self {
+                activity_id: body.required_string(&["activityId"])?,
+                team_id: body.required_string(&["teamId"])?,
+            })
+        }
+    }
+
+    /// /activity/enemyDuel/multiBattleFinish 的请求体（EnemyDuelMultiBattleFinishRequest；body mode strict-object）。
+    #[derive(Debug, Clone, Default, PartialEq)]
+    pub struct EnemyDuelMultiBattleFinishRequest {
+        pub activity_id: String,
+        pub scene_id: String,
+        pub data: Option<String>,
+        pub battle_data: serde_json::Value,
+        pub survive_units: serde_json::Value,
+        pub born_units: serde_json::Value,
+    }
+
+    impl EnemyDuelMultiBattleFinishRequest {
+        pub const BODY_MODE: BodyMode = BodyMode::StrictObject;
+
+        pub fn parse(bytes: &[u8]) -> Result<Self, BodyError> {
+            let body = Body::parse(bytes, Self::BODY_MODE)?;
+            Ok(Self {
+                activity_id: body.required_string(&["activityId"])?,
+                scene_id: body.required_string(&["sceneId"])?,
+                data: body.string(&["data"])?,
+                battle_data: body.json(&["battleData"])?,
+                survive_units: body.json(&["surviveUnits"])?,
+                born_units: body.json(&["bornUnits"])?,
+            })
+        }
+    }
+
+    /// /activity/enemyDuel/multiBattleStart 的请求体（EnemyDuelMultiBattleStartRequest；body mode strict-object）。
+    #[derive(Debug, Clone, Default, PartialEq)]
+    pub struct EnemyDuelMultiBattleStartRequest {
+        pub activity_id: String,
+        pub scene_id: String,
+    }
+
+    impl EnemyDuelMultiBattleStartRequest {
+        pub const BODY_MODE: BodyMode = BodyMode::StrictObject;
+
+        pub fn parse(bytes: &[u8]) -> Result<Self, BodyError> {
+            let body = Body::parse(bytes, Self::BODY_MODE)?;
+            Ok(Self {
+                activity_id: body.required_string(&["activityId"])?,
+                scene_id: body.required_string(&["sceneId"])?,
+            })
+        }
+    }
+
+    /// /activity/enemyDuel/queryMatch 的请求体（EnemyDuelQueryMatchRequest；body mode strict-object）。
+    #[derive(Debug, Clone, Default, PartialEq)]
+    pub struct EnemyDuelQueryMatchRequest {
+        pub activity_id: String,
+        pub need_leave: Option<bool>,
+    }
+
+    impl EnemyDuelQueryMatchRequest {
+        pub const BODY_MODE: BodyMode = BodyMode::StrictObject;
+
+        pub fn parse(bytes: &[u8]) -> Result<Self, BodyError> {
+            let body = Body::parse(bytes, Self::BODY_MODE)?;
+            Ok(Self {
+                activity_id: body.required_string(&["activityId"])?,
+                need_leave: body.bool(&["needLeave"])?,
+            })
+        }
+    }
+
+    /// /activity/enemyDuel/singleBattleFinish 的请求体（EnemyDuelSingleBattleFinishRequest；body mode strict-object）。
+    #[derive(Debug, Clone, Default, PartialEq)]
+    pub struct EnemyDuelSingleBattleFinishRequest {
+        pub activity_id: String,
+        pub data: Option<String>,
+        pub battle_data: serde_json::Value,
+        pub settle: serde_json::Value,
+        pub survive_units: serde_json::Value,
+        pub born_units: serde_json::Value,
+    }
+
+    impl EnemyDuelSingleBattleFinishRequest {
+        pub const BODY_MODE: BodyMode = BodyMode::StrictObject;
+
+        pub fn parse(bytes: &[u8]) -> Result<Self, BodyError> {
+            let body = Body::parse(bytes, Self::BODY_MODE)?;
+            Ok(Self {
+                activity_id: body.required_string(&["activityId"])?,
+                data: body.string(&["data"])?,
+                battle_data: body.json(&["battleData"])?,
+                settle: body.required_json(&["settle"])?,
+                survive_units: body.json(&["surviveUnits"])?,
+                born_units: body.json(&["bornUnits"])?,
+            })
+        }
+    }
+
+    /// /activity/enemyDuel/singleBattleStart 的请求体（EnemyDuelSingleBattleStartRequest；body mode strict-object）。
+    #[derive(Debug, Clone, Default, PartialEq)]
+    pub struct EnemyDuelSingleBattleStartRequest {
+        pub activity_id: String,
+        pub mode_id: String,
+    }
+
+    impl EnemyDuelSingleBattleStartRequest {
+        pub const BODY_MODE: BodyMode = BodyMode::StrictObject;
+
+        pub fn parse(bytes: &[u8]) -> Result<Self, BodyError> {
+            let body = Body::parse(bytes, Self::BODY_MODE)?;
+            Ok(Self {
+                activity_id: body.required_string(&["activityId"])?,
+                mode_id: body.required_string(&["modeId"])?,
+            })
+        }
+    }
+
+    /// /activity/enemyDuel/startMatch 的请求体（EnemyDuelStartMatchRequest；body mode strict-object）。
+    #[derive(Debug, Clone, Default, PartialEq)]
+    pub struct EnemyDuelStartMatchRequest {
+        pub activity_id: String,
+        pub mode_id: String,
+    }
+
+    impl EnemyDuelStartMatchRequest {
+        pub const BODY_MODE: BodyMode = BodyMode::StrictObject;
+
+        pub fn parse(bytes: &[u8]) -> Result<Self, BodyError> {
+            let body = Body::parse(bytes, Self::BODY_MODE)?;
+            Ok(Self {
+                activity_id: body.required_string(&["activityId"])?,
+                mode_id: body.required_string(&["modeId"])?,
             })
         }
     }
@@ -13743,6 +13935,129 @@ pub mod response {
         ])
     }
 
+    /// /activity/enemyDuel/createTeam 的响应体（成功状态 200）。
+    pub fn enemy_duel_create_team_body(result: i64, team: &[u8], delta: &[u8]) -> Vec<u8> {
+        body(&[
+            ("result", Part::I64(result)),
+            ("team", Part::Json(team)),
+            ("playerDataDelta", Part::Delta(delta)),
+        ])
+    }
+
+    /// /activity/enemyDuel/joinTeam 的响应体（成功状态 200）。
+    pub fn enemy_duel_join_team_body(result: i64, team: &[u8], delta: &[u8]) -> Vec<u8> {
+        body(&[
+            ("result", Part::I64(result)),
+            ("team", Part::Json(team)),
+            ("playerDataDelta", Part::Delta(delta)),
+        ])
+    }
+
+    /// /activity/enemyDuel/multiBattleFinish 的响应体（成功状态 200）。
+    pub fn enemy_duel_multi_battle_finish_body(result: i64, ap_fail_return: i64, item_return: &[u8], rewards: &[u8], unusual_rewards: &[u8], override_rewards: &[u8], additional_rewards: &[u8], diamond_material_rewards: &[u8], furniture_rewards: &[u8], gold_scale: &[u8], exp_scale: &[u8], first_rewards: &[u8], unlock_stages: &[u8], pry_result: &[u8], alert: &[u8], suggest_friend: bool, extra: Option<&[u8]>, choice_cnt: &[u8], comment_id: &[u8], is_high_score: bool, rank_list: &[u8], daily_mission: &[u8], bp: i64, delta: &[u8]) -> Vec<u8> {
+        body(&[
+            ("result", Part::I64(result)),
+            ("apFailReturn", Part::I64(ap_fail_return)),
+            ("itemReturn", Part::Json(item_return)),
+            ("rewards", Part::Json(rewards)),
+            ("unusualRewards", Part::Json(unusual_rewards)),
+            ("overrideRewards", Part::Json(override_rewards)),
+            ("additionalRewards", Part::Json(additional_rewards)),
+            ("diamondMaterialRewards", Part::Json(diamond_material_rewards)),
+            ("furnitureRewards", Part::Json(furniture_rewards)),
+            ("goldScale", Part::Json(gold_scale)),
+            ("expScale", Part::Json(exp_scale)),
+            ("firstRewards", Part::Json(first_rewards)),
+            ("unlockStages", Part::Json(unlock_stages)),
+            ("pryResult", Part::Json(pry_result)),
+            ("alert", Part::Json(alert)),
+            ("suggestFriend", Part::Bool(suggest_friend)),
+            ("extra", Part::OptionalJson(extra)),
+            ("choiceCnt", Part::Json(choice_cnt)),
+            ("commentId", Part::Json(comment_id)),
+            ("isHighScore", Part::Bool(is_high_score)),
+            ("rankList", Part::Json(rank_list)),
+            ("dailyMission", Part::Json(daily_mission)),
+            ("bp", Part::I64(bp)),
+            ("playerDataDelta", Part::Delta(delta)),
+        ])
+    }
+
+    /// /activity/enemyDuel/multiBattleStart 的响应体（成功状态 200）。
+    pub fn enemy_duel_multi_battle_start_body(result: i64, battle_id: &[u8], ap_fail_return: i64, is_ap_protect: i64, in_ap_protect_period: bool, notify_power_score_not_enough_if_failed: bool, delta: &[u8]) -> Vec<u8> {
+        body(&[
+            ("result", Part::I64(result)),
+            ("battleId", Part::Json(battle_id)),
+            ("apFailReturn", Part::I64(ap_fail_return)),
+            ("isApProtect", Part::I64(is_ap_protect)),
+            ("inApProtectPeriod", Part::Bool(in_ap_protect_period)),
+            ("notifyPowerScoreNotEnoughIfFailed", Part::Bool(notify_power_score_not_enough_if_failed)),
+            ("playerDataDelta", Part::Delta(delta)),
+        ])
+    }
+
+    /// /activity/enemyDuel/queryMatch 的响应体（成功状态 200）。
+    pub fn enemy_duel_query_match_body(result: i64, team: &[u8], info: Option<&[u8]>, player_cnt: i64, delta: &[u8]) -> Vec<u8> {
+        body(&[
+            ("result", Part::I64(result)),
+            ("team", Part::Json(team)),
+            ("info", Part::OptionalJson(info)),
+            ("playerCnt", Part::I64(player_cnt)),
+            ("playerDataDelta", Part::Delta(delta)),
+        ])
+    }
+
+    /// /activity/enemyDuel/singleBattleFinish 的响应体（成功状态 200）。
+    pub fn enemy_duel_single_battle_finish_body(result: i64, ap_fail_return: i64, item_return: &[u8], rewards: &[u8], unusual_rewards: &[u8], override_rewards: &[u8], additional_rewards: &[u8], diamond_material_rewards: &[u8], furniture_rewards: &[u8], gold_scale: &[u8], exp_scale: &[u8], first_rewards: &[u8], unlock_stages: &[u8], pry_result: &[u8], alert: &[u8], suggest_friend: bool, extra: Option<&[u8]>, choice_cnt: &[u8], comment_id: &[u8], is_high_score: bool, rank_list: &[u8], daily_mission: &[u8], bp: i64, delta: &[u8]) -> Vec<u8> {
+        body(&[
+            ("result", Part::I64(result)),
+            ("apFailReturn", Part::I64(ap_fail_return)),
+            ("itemReturn", Part::Json(item_return)),
+            ("rewards", Part::Json(rewards)),
+            ("unusualRewards", Part::Json(unusual_rewards)),
+            ("overrideRewards", Part::Json(override_rewards)),
+            ("additionalRewards", Part::Json(additional_rewards)),
+            ("diamondMaterialRewards", Part::Json(diamond_material_rewards)),
+            ("furnitureRewards", Part::Json(furniture_rewards)),
+            ("goldScale", Part::Json(gold_scale)),
+            ("expScale", Part::Json(exp_scale)),
+            ("firstRewards", Part::Json(first_rewards)),
+            ("unlockStages", Part::Json(unlock_stages)),
+            ("pryResult", Part::Json(pry_result)),
+            ("alert", Part::Json(alert)),
+            ("suggestFriend", Part::Bool(suggest_friend)),
+            ("extra", Part::OptionalJson(extra)),
+            ("choiceCnt", Part::Json(choice_cnt)),
+            ("commentId", Part::Json(comment_id)),
+            ("isHighScore", Part::Bool(is_high_score)),
+            ("rankList", Part::Json(rank_list)),
+            ("dailyMission", Part::Json(daily_mission)),
+            ("bp", Part::I64(bp)),
+            ("playerDataDelta", Part::Delta(delta)),
+        ])
+    }
+
+    /// /activity/enemyDuel/singleBattleStart 的响应体（成功状态 200）。
+    pub fn enemy_duel_single_battle_start_body(result: i64, battle_id: &[u8], ap_fail_return: i64, is_ap_protect: i64, in_ap_protect_period: bool, notify_power_score_not_enough_if_failed: bool, delta: &[u8]) -> Vec<u8> {
+        body(&[
+            ("result", Part::I64(result)),
+            ("battleId", Part::Json(battle_id)),
+            ("apFailReturn", Part::I64(ap_fail_return)),
+            ("isApProtect", Part::I64(is_ap_protect)),
+            ("inApProtectPeriod", Part::Bool(in_ap_protect_period)),
+            ("notifyPowerScoreNotEnoughIfFailed", Part::Bool(notify_power_score_not_enough_if_failed)),
+            ("playerDataDelta", Part::Delta(delta)),
+        ])
+    }
+
+    /// /activity/enemyDuel/startMatch 的响应体（成功状态 200）。
+    pub fn enemy_duel_start_match_body(result: i64, delta: &[u8]) -> Vec<u8> {
+        body(&[
+            ("result", Part::I64(result)),
+            ("playerDataDelta", Part::Delta(delta)),
+        ])
+    }
+
     /// /activity/football/battleFinish 的响应体（成功状态 200）。
     pub fn activity_football_battle_finish_body(result: i64, ap_fail_return: i64, exp_scale: &[u8], gold_scale: &[u8], rewards: &[u8], first_rewards: &[u8], unlock_stages: &[u8], unusual_rewards: &[u8], additional_rewards: &[u8], furniture_rewards: &[u8], alert: &[u8], suggest_friend: bool, pry_result: &[u8], enemy_score: i64, self_score: i64, is_new_record: bool, milestone_before: i64, milestone_add: i64, delta: &[u8]) -> Vec<u8> {
         body(&[
@@ -17292,5 +17607,5 @@ pub mod response {
     }
 
     /// 生成的响应体编码函数数量。
-    pub const RESPONSE_COUNT: usize = 473;
+    pub const RESPONSE_COUNT: usize = 481;
 }

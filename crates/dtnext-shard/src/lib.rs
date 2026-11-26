@@ -32,6 +32,7 @@ mod arkhub;
 mod arkodc;
 mod boss_rush;
 mod autochess;
+mod enemy_duel;
 mod building;
 mod persist;
 mod player;
@@ -585,6 +586,7 @@ impl ShardWorker {
         self.refresh_boss_rush(uid, ts)?;
         self.refresh_arkodc(uid, ts)?;
         self.refresh_autochess(uid, ts)?;
+        self.refresh_enemy_duel(uid, ts)?;
         self.refresh_mission_only(uid, ts)?;
         self.refresh_recruit_only(uid, ts)?;
         let resources = self.resources.clone();
@@ -672,6 +674,7 @@ impl ShardWorker {
         self.refresh_vec_break(uid, ts)?;
         self.refresh_boss_rush(uid, ts)?;
         self.refresh_arkodc(uid, ts)?;
+        self.refresh_enemy_duel(uid, ts)?;
         self.refresh_recruit_only(uid, ts)?;
         let newspaper_push = self.refresh_act55side(uid, ts)?;
         self.player_mut(uid).map_err(anyhow_to_shard)?;

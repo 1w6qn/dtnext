@@ -1,4 +1,5 @@
-use dtnext_rules::{act27side, act35side, act44side, arcade, boss_rush, vec_break};
+use dtnext_rules::{act27side, act35side, act44side, arcade, boss_rush, enemy_duel, vec_break};
+use serde_json::json;
 
 use super::{persist, response, ArcadeCommand, BossRushCommand, ShardError, ShardResult, ShardWorker};
 
@@ -26,6 +27,15 @@ impl ShardWorker {
                 return self.boss_rush_command(uid, now, activity_id, BossRushCommand::ClaimMilestone {
                     milestone_id: milestone_id.clone(),
                 });
+            }
+            if self.resources.package.as_deref().is_some_and(|package| {
+                enemy_duel::is_activity(package, activity_id)
+            }) {
+                let (action, args) = match milestone_id {
+                    Some(id) => ("claimMilestone", json!({"activityId": activity_id, "milestoneId": id})),
+                    None => ("claimAllMilestones", json!({"activityId": activity_id})),
+                };
+                return self.enemy_duel_command(uid, now, action, &args);
             }
         }
         let operation = match (&command, self.resources.package.as_deref()) {

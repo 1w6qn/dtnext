@@ -1597,6 +1597,13 @@ fn evaluate(
         "Act1ArcadeCollectAllBadge" => {
             crate::arcade::has_all_badges(state, pkg, now, param.first()?).map(Derived::Flag)
         }
+        "ActivityEnemyDuelRank" => {
+            let activity = param.first()?;
+            let limit = param.get(1)?.parse::<i64>().ok()?;
+            let target = param.get(2)?.parse::<i64>().ok()?;
+            let progress = crate::enemy_duel::rank_progress(state, activity, limit)?;
+            (target > 0).then_some(Derived::Progress { progress, target })
+        }
         crate::act55side::MEDAL_ALL => {
             crate::act55side::completed_all(state, pkg, param.first()?).map(Derived::Flag)
         }

@@ -252,6 +252,18 @@ async fn main() -> anyhow::Result<()> {
     };
     let autochess_port = autochess_listener.as_ref()
         .map(|listener| listener.local_addr().map(|addr| addr.port())).transpose()?;
+    let enemy_duel_listener = match dtnext_net::enemy_duel::bind(
+        listener.local_addr()?.ip(),
+        cfg.enemy_duel_listen.as_deref(),
+    ).await {
+        Ok(listener) => Some(listener),
+        Err(error) => {
+            tracing::warn!(%error, "EnemyDuel TCP listener unavailable");
+            None
+        }
+    };
+    let enemy_duel_port = enemy_duel_listener.as_ref()
+        .map(|listener| listener.local_addr().map(|addr| addr.port())).transpose()?;
     let state = Arc::new(dtnext_net::ServerState::new(
         cfg.server_uid.clone(),
         cfg.dev_secret.clone(),
@@ -261,7 +273,8 @@ async fn main() -> anyhow::Result<()> {
         social,
         capture,
     ).with_arkhub(arkhub_port, cfg.arkhub_host.clone())
-        .with_autochess(autochess_port, cfg.autochess_host.clone()));
+        .with_autochess(autochess_port, cfg.autochess_host.clone())
+        .with_enemy_duel(enemy_duel_port, cfg.enemy_duel_host.clone()));
     let clock = Clock::new(frozen);
     let arkhub_task = arkhub_listener.map(|listener| {
         let state = Arc::clone(&state);
@@ -276,6 +289,15 @@ async fn main() -> anyhow::Result<()> {
         tokio::spawn(async move {
             if let Err(error) = dtnext_net::autochess::serve(listener, clock, state).await {
                 tracing::warn!(%error, "AutoChess TCP listener stopped");
+            }
+        })
+    });
+
+    let enemy_duel_task = enemy_duel_listener.map(|listener| {
+        let state = Arc::clone(&state);
+        tokio::spawn(async move {
+            if let Err(error) = dtnext_net::enemy_duel::serve(listener, clock, state).await {
+                tracing::warn!(%error, "EnemyDuel TCP listener stopped");
             }
         })
     });
@@ -369,6 +391,10 @@ async fn main() -> anyhow::Result<()> {
     }
     if let Some(task) = autochess_task {
         task.abort();
+    }
+    if let Some(task) = enemy_duel_task {
+        task.abort();
+        let _ = task.await;
     }
     let shutdown_state = state.clone();
     let _ = tokio::task::spawn_blocking(move || shutdown_state.shutdown()).await;

@@ -2312,6 +2312,13 @@ pub enum ShardRequest {
         args: serde_json::Value,
         reply: oneshot::Sender<ShardResult>,
     },
+    EnemyDuelCommand {
+        uid: String,
+        now: i64,
+        action: String,
+        args: serde_json::Value,
+        reply: oneshot::Sender<ShardResult>,
+    },
     Arkhub {
         uid: String,
         now: i64,
@@ -2589,6 +2596,7 @@ impl ShardRequest {
             | Self::VecBreakOffenseFinish { uid, now, .. }
             | Self::Rlv2 { uid, now, .. } => Some((uid.as_str(), *now)),
             Self::AutoChess { .. }
+            | Self::EnemyDuelCommand { .. }
             | Self::Arkhub { .. }
             | Self::GalleryCommand { .. }
             | Self::GalleryThumbnail { .. }
