@@ -576,7 +576,6 @@ impl ShardWorker {
         self.refresh_act46side(uid, ts)?;
         self.refresh_act54side(uid, ts)?;
         self.refresh_story_collections(uid, ts)?;
-        self.refresh_act55side(uid, ts)?;
         self.refresh_arcade(uid, ts)?;
         self.refresh_vec_break(uid, ts)?;
         self.refresh_arkodc(uid, ts)?;
@@ -595,6 +594,7 @@ impl ShardWorker {
             }
             Ok(ShardReply { bytes: Bytes::new(), gzip: false })
         })?;
+        let newspaper_push = self.refresh_act55side(uid, ts)?;
         self.log_record(ts, uid, OP_SYNC_DATA, &[]);
         let package = self.resources.package.clone();
         // 本轮 refresh_medals 首次点亮的勋章：只在本次响应里推一次。
@@ -628,7 +628,12 @@ impl ShardWorker {
                 tracing::warn!(uid, error = %err, "refresh tower reward period on syncData failed");
             }
         }
-        Ok(player.sync_data_response(ts, accept_gzip, &finished_medals))
+        Ok(player.sync_data_response(
+            ts,
+            accept_gzip,
+            &finished_medals,
+            newspaper_push.as_deref(),
+        ))
     }
 
     fn sync_status(&mut self, uid: &str, ts: i64) -> ShardResult {
@@ -655,16 +660,16 @@ impl ShardWorker {
         self.refresh_act46side(uid, ts)?;
         self.refresh_act54side(uid, ts)?;
         self.refresh_story_collections(uid, ts)?;
-        self.refresh_act55side(uid, ts)?;
         self.refresh_arcade(uid, ts)?;
         self.refresh_vec_break(uid, ts)?;
         self.refresh_arkodc(uid, ts)?;
+        let newspaper_push = self.refresh_act55side(uid, ts)?;
         self.player_mut(uid).map_err(anyhow_to_shard)?;
         let player = self
             .players
             .get_mut(uid)
             .expect("player entry was just ensured");
-        Ok(player.sync_status_reply(ts))
+        Ok(player.sync_status_reply(ts, newspaper_push.as_deref()))
     }
 
     fn refresh_act32side(&mut self, uid: &str, now: i64) -> Result<(), ShardError> {
@@ -698,12 +703,13 @@ impl ShardWorker {
     }
 
     fn sync_push_message(&mut self, uid: &str, ts: i64) -> ShardResult {
+        let newspaper_push = self.refresh_act55side(uid, ts)?;
         self.player_mut(uid).map_err(anyhow_to_shard)?;
         let player = self
             .players
             .get_mut(uid)
             .expect("player entry was just ensured");
-        Ok(player.sync_push_message_reply(ts))
+        Ok(player.sync_push_message_reply(ts, newspaper_push.as_deref()))
     }
 
     /// 模块 #2：/building/sync（时间线 tick + 完整 building + 独立缓存）。
@@ -4908,6 +4914,8 @@ impl ShardWorker {
                 self.append_activity_battle(uid, now, persist::OP_ACT44SIDE, &mut prepared)?;
             } else if dtnext_rules::act45side::stage_belongs(&outcome.stage_id) {
                 self.append_activity_battle(uid, now, persist::OP_ACT45SIDE, &mut prepared)?;
+            } else if dtnext_rules::act55side::stage_belongs(&outcome.stage_id) {
+                self.append_activity_battle(uid, now, persist::OP_ACT55SIDE, &mut prepared)?;
             } else if dtnext_rules::act21side::stage_belongs(&outcome.stage_id) {
                 self.append_activity_battle(uid, now, OP_QUEST_BATTLE_START, &mut prepared)?;
             } else {
@@ -5182,6 +5190,8 @@ impl ShardWorker {
             Some(persist::OP_ACT45SIDE)
         } else if outcome.tarot.changed || stage_id.is_some_and(dtnext_rules::act54side::stage_belongs) {
             Some(persist::OP_ACT54SIDE)
+        } else if stage_id.is_some_and(dtnext_rules::act55side::stage_belongs) {
+            Some(persist::OP_ACT55SIDE)
         } else if stage_id.is_some_and(dtnext_rules::act21side::stage_belongs) {
             Some(OP_QUEST_BATTLE_FINISH)
         } else if volcano {

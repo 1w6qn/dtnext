@@ -3455,6 +3455,20 @@ pub(crate) fn settle_newspaper_medals(
     Ok(())
 }
 
+pub(crate) fn settle_act55side_mission_medals(
+    state: &mut PlayerState,
+    pkg: &Package,
+    now: i64,
+) -> Result<(), RuleError> {
+    refresh_medals_inner(
+        state,
+        pkg,
+        now,
+        MedalScope::Ids(&["medal_activity_55side_02", "medal_activity_55side_05"]),
+    )?;
+    Ok(())
+}
+
 pub(crate) fn settle_firework_medals(
     state: &mut PlayerState,
     pkg: &Package,
@@ -4802,12 +4816,13 @@ pub fn record_battle_stats(
     let firework = crate::act38side::stage_belongs(stats.stage_id);
     let gunsmith = crate::act42side::stage_belongs(stats.stage_id);
     let act54side = crate::act54side::stage_belongs(stats.stage_id);
+    let act55side = crate::act55side::stage_belongs(stats.stage_id);
     let act19side = crate::act19side::stage_belongs(stats.stage_id);
     let ruin = crate::act44side::stage_belongs(stats.stage_id);
     let snow = crate::act46side::stage_belongs(stats.stage_id);
     let collab_sequel = stage_activity_id(stats.stage_id) == Some(crate::act24side::COLLAB_SEQUEL);
     let vec_break = crate::vec_break::stage_belongs(pkg, stats.stage_id);
-    let battle_time = if act19side || lone_trail || tuning || terra || firework || gunsmith || ruin || snow || collab_sequel || act54side || vec_break {
+    let battle_time = if act19side || lone_trail || tuning || terra || firework || gunsmith || ruin || snow || collab_sequel || act54side || act55side || vec_break {
         started_at
     } else {
         now
@@ -4826,6 +4841,8 @@ pub fn record_battle_stats(
         Some(crate::act46side::edition_at(pkg, battle_time, false).is_some())
     } else if act54side {
         Some(crate::act54side::stage_open(pkg, stats.stage_id, battle_time))
+    } else if act55side {
+        Some(crate::act55side::stage_open(pkg, stats.stage_id, battle_time))
     } else if crate::act24side::is_stage(stats.stage_id) {
         crate::act24side::stage_open(pkg, stats.stage_id, battle_time)
     } else if crate::act12side::is_stage(stats.stage_id) {
@@ -4923,7 +4940,15 @@ pub fn record_battle_stats(
                 continue;
             }
             let exists = state.get(&["medal", "medals", def.id.as_str()]).is_some();
-            if !exists && progress < target && !act19side && !vec_break && !act38side::is_medal(&def.id) && !act44side::is_medal(&def.id) && !act46side::is_medal(&def.id) {
+            if !exists
+                && progress < target
+                && !act19side
+                && !act55side
+                && !vec_break
+                && !act38side::is_medal(&def.id)
+                && !act44side::is_medal(&def.id)
+                && !act46side::is_medal(&def.id)
+            {
                 continue;
             }
             ensure_medal_entry(state, &def.id)?;
