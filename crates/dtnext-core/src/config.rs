@@ -21,6 +21,10 @@ pub struct Config {
     /// 争锋频道 TCP 服务对外主机名。默认使用游戏 HTTP 请求的 Host。
     #[serde(default)]
     pub enemy_duel_host: Option<String>,
+    /// 罗德岛防御协议 TCP 监听地址。默认沿用 HTTP 监听 IP，使用一个可用端口。
+    pub multiplay_listen: Option<String>,
+    /// 客户端可达的主机名。缺省取游戏 HTTP 请求的 Host。
+    pub multiplay_host: Option<String>,
     /// TCP 网关监听地址。缺省沿用 HTTP 的监听 IP 并优先使用 8544。
     pub multiplay_v3_listen: Option<String>,
     /// 返回给客户端的网关主机名。缺省取当前 HTTP 请求的 Host。
@@ -211,6 +215,8 @@ impl Default for Config {
             autochess_host: None,
             enemy_duel_listen: None,
             enemy_duel_host: None,
+            multiplay_listen: None,
+            multiplay_host: None,
             multiplay_v3_listen: None,
             multiplay_v3_host: None,
             autochess_hidden_boss: None,

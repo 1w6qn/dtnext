@@ -70,6 +70,7 @@ mod mainss;
 pub mod mission_only;
 pub mod collection;
 mod boss_rush;
+pub(crate) mod multiplay;
 mod multiplay_v3;
 pub(crate) mod interlock;
 
@@ -139,6 +140,7 @@ pub fn confirm_activity_missions(
             act5d0::confirm(state, pkg, now, activity_id, claim)
         }
         crate::interlock::ID => interlock::claim(state, pkg, now, claim),
+        crate::multiplay::ID => multiplay::claim(state, pkg, now, claim),
         crate::act11d0::ORIGINAL | crate::act11d0::RERUN => {
             act11d0::confirm_wolumonde_missions(state, pkg, now, activity_id, claim)
         }
@@ -3956,6 +3958,9 @@ fn confirm_loaded_activity_mission(
     }
     if crate::multiplay_v3::is_activity(pkg, &meta.mission_group) {
         return multiplay_v3::confirm_mission(state, pkg, now, meta, group, out, v2);
+    }
+    if meta.mission_group == crate::multiplay::ID {
+        return multiplay::claim_one(state, pkg, now, meta, group, out, v2);
     }
     if crate::mainss::is_activity(pkg, &meta.mission_group) {
         if !crate::mainss::entered(state)

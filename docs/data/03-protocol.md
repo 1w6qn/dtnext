@@ -32,6 +32,7 @@ pwsh -NoProfile -File scripts/contract.ps1
 - 路由表生成后，`dtnext-net` 仍需匹配 handler 并向正确的处理层投递。
 - 客户端可能有动态活动路径和 multipart 请求。涉及这类端点时查看该客户端证据及当前网络处理，不能从 JSON 小请求类推。
 - 争锋频道的 HTTP 匹配和组队返回独立 TCP 地址及玩家票据，队伍连接下发场景票据。用 `enemy_duel_listen` 指定 TCP 监听地址、用 `enemy_duel_host` 指定客户端可达的主机名。默认沿用 HTTP 监听 IP，优先端口 8543，端口占用时使用系统分配的可用端口。帧头由大端的负载长度与消息号各四字节组成。玩法与持久化见[限时活动架构](../design.md#限时活动)。
+- 罗德岛防御协议使用 `/activity/multiplayer/*` 和独立 TCP 网关，协议按国际服 4.0.02 ARM64 客户端声明及序列化代码核对。TCP 帧头包含四字节大端负载长度和四字节消息号，房间和场景分别校验玩家票据。`multiplay_listen` 可固定监听地址，缺省使用 HTTP 监听 IP 上的可用端口。`multiplay_host` 指定客户端可达的主机名，缺省取 HTTP `Host`。进入活动需要同期客户端及关卡资源。现行 PC 客户端仍能读取旧存档字段，活动入口已移除。[TCP 编解码](../../crates/dtnext-net/src/multiplay/wire.rs) · [限时活动架构](../design.md#限时活动)
 - 促融共竞的 `/activity/multiplayerV3/*` 处理赛季、组队匹配和结算，房间和战斗通过独立 TCP 会话通信。`multiplay_v3_listen` 控制监听地址，`multiplay_v3_host` 控制向客户端发布的主机名。缺省沿用 HTTP 监听 IP 并优先绑定 8544，主机名取 HTTP `Host`。好友邀请复用 `/invite/*`，房间状态通过社交排序投影。HTTP 字段取 PC 2.7.71 客户端声明，消息编解码核对 PC 2.7.91 客户端。[限时活动架构](../design.md#限时活动)
 - 奇象巡展的 `enterHall` 和 `syncInfo` 返回独立 TCP 网关的地址。可用 `arkhub_listen` 指定监听地址，用 `arkhub_host` 指定客户端可达的主机名。默认沿用游戏 HTTP 的监听 IP，尝试绑定 30000–30049，主机名取 HTTP 的 `Host`。`savePixelArt` 单独接收 multipart，画像下载使用 GET。
 - TCP `CheckVersionReq` 的 Protobuf 字段 1 为 `pb_version`，字段 2 为 `data_version`。2.7.91 Windows 客户端的 `ArkhubVersionCheckSystem.OnInit` 和 `OnExecute` 仅在对应 xLua 补丁已加载时调用补丁。现有内容包和抓包尚无可用于默认配置的巡展版本值。会发送该请求的客户端需由服务端操作员通过 `DTNEXT_ARKHUB_PB_VERSION` 和 `DTNEXT_ARKHUB_DATA_VERSION` 提供已确认的两个值。检查收到两个逐字匹配的非空值时返回 100，其他情况返回 105。TCP 登录与入场独立处理。
