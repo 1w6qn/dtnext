@@ -572,6 +572,8 @@ pub fn finish_story_stage(
         crate::story_collection::refresh(&mut draft, package, now)?;
     }
     crate::act13d5::on_stage_clear(&mut draft, package, now, stage_id)?;
+    crate::act9d0::on_clear(&mut draft, package, now, stage_id)?;
+    crate::act9d0::record_participation(&mut draft, package, stage_id, now)?;
     let carving_unlock = crate::act35side::refresh(&mut draft, package, now, Some((stage_id, 0)))?;
     let firework_unlocks = crate::act38side::refresh(&mut draft, package, now, Some(stage_id))?;
     let informant_unlock = crate::act44side::refresh(&mut draft, package, now, Some(stage_id))?;

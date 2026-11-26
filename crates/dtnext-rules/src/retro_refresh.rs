@@ -155,6 +155,7 @@ struct Plan {
     original_retro: Option<Value>,
     original_extension: Option<Value>,
     outcome: RetroRefresh,
+    opened_blocks: Vec<String>,
     constants: Constants,
 }
 
@@ -164,7 +165,7 @@ impl Plan {
             || self.original_extension.as_ref().and_then(Value::as_object) != Some(&self.extension)
     }
 
-    fn commit(self, state: &mut PlayerState) -> Result<(), RuleError> {
+    fn commit(self, state: &mut PlayerState, pkg: &Package, now: i64) -> Result<(), RuleError> {
         // 直接调用规则时也不允许第二次写入失败留下半个刷新。
         let mut prepared = state.fork();
         if self.original_retro.as_ref().and_then(Value::as_object) != Some(&self.retro) {
@@ -172,6 +173,9 @@ impl Plan {
         }
         if self.original_extension.as_ref().and_then(Value::as_object) != Some(&self.extension) {
             prepared.set_value(&["dnExt"], Value::Object(self.extension))?;
+        }
+        for id in self.opened_blocks {
+            crate::act9d0::seed_retro_stages(&mut prepared, pkg, &id, now)?;
         }
         *state = prepared;
         Ok(())
@@ -212,6 +216,7 @@ fn build_plan(state: &mut PlayerState, pkg: &Package, now: i64) -> Result<Plan, 
         weekly_reset: stored_week.is_some_and(|stored| stored < current_week),
         ..RetroRefresh::default()
     };
+    let mut opened_blocks = Vec::new();
     let mut ids = pkg
         .keys(RETRO_TABLE, ACT_LIST)
         .ok_or_else(|| RuleError::internal("回溯内容缺少活动清单"))?;
@@ -234,6 +239,19 @@ fn build_plan(state: &mut PlayerState, pkg: &Package, now: i64) -> Result<Plan, 
         if !blocks.contains_key(&id) {
             blocks.insert(id.clone(), json!({"locked": true, "open": false}));
             outcome.added_blocks += 1;
+        }
+        if extension.get("act9d0")
+            .and_then(|value| value.get("participated"))
+            .and_then(|value| value.get(&id))
+            .and_then(Value::as_bool) == Some(true)
+        {
+            let mut block = object(blocks.get(&id).cloned(), "retro.block.<retroId>")?;
+            if stored_flag(block.get("open"), "retro.block.<retroId>.open")? != Some(true) {
+                block.insert("locked".into(), Value::Bool(false));
+                block.insert("open".into(), Value::Bool(true));
+                blocks.insert(id.clone(), Value::Object(block));
+                opened_blocks.push(id.clone());
+            }
         }
         let trail_start = act.i64("TrailStartTime").unwrap_or(-1);
         if act.bool("HaveTrail") != Some(true) || trail_start < 0 || trail_start > now {
@@ -311,6 +329,7 @@ fn build_plan(state: &mut PlayerState, pkg: &Package, now: i64) -> Result<Plan, 
         original_retro,
         original_extension,
         outcome,
+        opened_blocks,
         constants,
     };
     plan.outcome.changed = plan.changed();
@@ -328,7 +347,7 @@ pub fn refresh(
     let plan = build_plan(state, pkg, now)?;
     let outcome = plan.outcome.clone();
     if outcome.changed {
-        plan.commit(state)?;
+        plan.commit(state, pkg, now)?;
     }
     Ok(outcome)
 }
@@ -373,7 +392,7 @@ pub fn claim_on_checkin(
         cap,
     };
     if changed {
-        plan.commit(state)?;
+        plan.commit(state, pkg, now)?;
     }
     Ok(outcome)
 }

@@ -234,15 +234,9 @@ pub(crate) fn adjust_drops(
     } else {
         RERUN_COIN
     };
-    let count = match suffix {
-        "01" | "02" => 30,
-        "03" | "04" | "ex01" | "ex02" => 40,
-        "05" => 50,
-        "06" | "07" | "08" | "ex03" | "ex04" | "ex05" | "ex06" => 60,
-        "ex07" | "ex08" => 80,
-        _ => return,
-    };
-    first.push(RewardBundle::new(coin, count, "ACTIVITY_ITEM"));
+    if let Some(count) = crate::act9d0::first_coin_count(edition, &stage.stage_id) {
+        first.push(RewardBundle::new(coin, count, "ACTIVITY_ITEM"));
+    }
     if suffix.len() == 2 {
         let count = if rank == COMPLETE_STATE {
             stage.ap_cost

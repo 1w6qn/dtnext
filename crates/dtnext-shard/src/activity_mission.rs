@@ -131,6 +131,7 @@ impl ShardWorker {
                 ) || package.is_some_and(|package| {
                     dtnext_rules::boss_rush::is_activity(package, activity_id)
                         || dtnext_rules::mainss::is_activity(package, activity_id)
+                        || dtnext_rules::act9d0::is_activity(package, activity_id)
                         || collection::is_activity(package, activity_id)
                 }) {
                     let package =
