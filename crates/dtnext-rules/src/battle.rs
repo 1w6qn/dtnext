@@ -52,6 +52,7 @@ use crate::act20side::{self, battle as cart};
 use crate::act27side::event as volcano;
 use crate::act32side::{self, battle as crystal_arrow};
 use crate::act3d0::battle as obsidian;
+use crate::activity_checkin::year5;
 use crate::ext::{ext_get, ext_set, EXT};
 use crate::grant::{grant_rewards, item_type_name, RewardBundle};
 use crate::item::grant_ap;
@@ -211,6 +212,7 @@ pub struct StandardBattleFinishOutcome {
     pub act36side_unlock: crate::act36side::HandbookUnlock,
     pub trap_unlocks: Vec<act32side::TrapUnlock>,
     pub applied: bool,
+    pub year5_settled: bool,
     pub result: i64,
     pub stage_id: Option<String>,
     pub complete_state: i64,
@@ -777,7 +779,10 @@ fn stage_from_record(
         None
     };
     let reward_record = archived_rewards.as_ref().unwrap_or(record);
-    if let Some(drop_info) = reward_record.table("StageDropInfo") {
+    let timely_drops = now
+        .filter(|_| zone_id == year5::ZONE_ID)
+        .and_then(|now| year5::stages::temporary_drops(package, &stage_id, now));
+    if let Some(drop_info) = timely_drops.or_else(|| reward_record.table("StageDropInfo")) {
         if let Some(list) = drop_info.list("DisplayDetailRewards") {
             for index in 0..list.len() {
                 let Some(entry) = list.table(index) else {
@@ -785,7 +790,7 @@ fn stage_from_record(
                 };
                 let drop_type = entry.i64("DropType").unwrap_or(0);
                 let item_id = entry.str("Id").unwrap_or("").to_string();
-                if item_id.is_empty() {
+                if item_id.is_empty() || (timely_drops.is_some() && item_id == year5::COIN_ID) {
                     continue;
                 }
                 let item_type = item_type_name(package, entry.i64("Type").unwrap_or(0));
@@ -814,7 +819,10 @@ fn stage_from_record(
             let Some(condition_stage) = entry.str("StageId") else {
                 continue;
             };
-            if condition_stage.trim().is_empty() {
+            if condition_stage.trim().is_empty()
+                || (zone_id == year5::ZONE_ID
+                    && now.is_some_and(|now| year5::lift_prerequisite(package, now, condition_stage)))
+            {
                 continue;
             }
             let Some(need) = required_state(package, entry.i64("CompleteState").unwrap_or(0))
@@ -871,6 +879,7 @@ pub(crate) fn resolve_player_stage_at(
     }
     let stage = resolve_stage_at(package, stage_id, now)?;
     if stage_not_open_yet(package, &stage.stage_id, now)
+        || (stage.zone_id == year5::ZONE_ID && !year5::chapter_ready(state, package, now))
         || (act32side::stage_belongs(&stage.stage_id) && !act32side::unlocked(state))
         || !crate::act11d0::player_stage_open(state, package, &stage.stage_id, now)
         || (crate::act36side::is_stage(&stage.stage_id) && !crate::act36side::entered(state))
@@ -1071,9 +1080,7 @@ pub fn stage_not_open_yet(package: &Package, stage_id: &str, now: i64) -> bool {
     end <= 0 || now < end
 }
 
-/// 区域是否处在理智保护期（stage_table.ApProtectZoneInfo[zoneId].timeRanges 覆盖 now）。
-///
-/// 保护期内开战不扣理智，响应 isApProtect=1 / inApProtectPeriod=true。
+/// 区域表是否处在再战激励时间窗口，具体的扣费和返还由开战规则处理。
 fn ap_protect_period(package: &Package, zone_id: &str, now: i64) -> bool {
     if zone_id.trim().is_empty() {
         return false;
@@ -1235,6 +1242,14 @@ pub(crate) fn advance_main_stage_progress(
     {
         return Ok(false);
     }
+    if year5::chapter_stage(package, stage_id)
+        && year5::active(package, now)
+        && state
+            .get_i64(&[DUNGEON, "stages", year5::PERMANENT_ENTRY, "state"])
+            .unwrap_or(0) < 2
+    {
+        return Ok(false);
+    }
     let index = unlock_index(package);
     let Some(&progress) = index.progress_by_stage.get(stage_id) else {
         return Ok(false);
@@ -1261,9 +1276,19 @@ pub(crate) fn advance_main_stage_progress(
     }
     let position = candidates[0];
     let next_stage = &index.ids[position];
-    if !stage_conditions_satisfied(state, &index.conditions[position])
-        || stage_not_open_yet(package, next_stage, now)
-    {
+    let mut conditions = index.conditions[position].as_slice();
+    let chapter_stage;
+    if year5::chapter_stage(package, next_stage) {
+        if !year5::chapter_ready(state, package, now) {
+            return Ok(false);
+        }
+        let Some(stage) = resolve_stage_at(package, next_stage, now) else {
+            return Ok(false);
+        };
+        chapter_stage = stage;
+        conditions = &chapter_stage.unlock_conditions;
+    }
+    if !stage_conditions_satisfied(state, conditions) || stage_not_open_yet(package, next_stage, now) {
         return Ok(false);
     }
     Ok(state.set_value(
@@ -1294,13 +1319,22 @@ pub(crate) fn scan_unlock_chain(
     now: i64,
 ) -> Result<Vec<String>, RuleError> {
     let index = unlock_index(package);
-    let Some(dependents) = index.dependents.get(anchor_stage) else {
-        return Ok(Vec::new());
-    };
     let mut unlocked = Vec::new();
+    if anchor_state >= 2 && matches!(anchor_stage, year5::LIMITED_ENTRY | year5::PERMANENT_ENTRY) {
+        unlocked.extend(year5::open_chapter(state, package, now)?.map(str::to_owned));
+    }
+    let Some(dependents) = index.dependents.get(anchor_stage) else {
+        return Ok(unlocked);
+    };
     let mut writes: Vec<(String, Value)> = Vec::new();
     for &position in dependents {
         let stage_id = &index.ids[position];
+        let in_year5_chapter = year5::chapter_stage(package, stage_id);
+        if in_year5_chapter
+            && (stage_not_open_yet(package, stage_id, now) || !year5::chapter_ready(state, package, now))
+        {
+            continue;
+        }
         if crate::vec_break::stage_belongs(package, stage_id) {
             continue;
         }
@@ -1408,6 +1442,9 @@ pub(crate) fn scan_unlock_chain(
         }
         let mut passed = true;
         for (prerequisite, need) in conditions {
+            if in_year5_chapter && year5::lift_prerequisite(package, now, prerequisite) {
+                continue;
+            }
             let saved = state
                 .get_i64(&[DUNGEON, "stages", prerequisite.as_str(), "state"])
                 .unwrap_or(0);
@@ -2039,13 +2076,16 @@ fn battle_start_checked(
             return Ok(rejected);
         }
     }
-    let no_cost = {
-        let entry = read_stage_entry(state, &stage.stage_id);
-        get_i64_in(&entry, "noCostCnt") == 1
-    };
-    // 理智保护期（apProtectZoneInfo）：新主线开放首两周等窗口内开战不扣理智。
-    let in_ap_protect_period = ap_protect_period(package, &stage.zone_id, now);
-    let ap_protected = no_cost || in_ap_protect_period || stage.ap_cost == 0 || use_practice_ticket;
+    let entry = read_stage_entry(state, &stage.stage_id);
+    let no_cost = get_i64_in(&entry, "noCostCnt") == 1;
+    let in_year5_chapter = stage.zone_id == year5::ZONE_ID;
+    // EP14 再战激励只在未通关时标记保护，仍在开战时扣除理智。
+    let in_ap_protect_period = ap_protect_period(package, &stage.zone_id, now)
+        && (!in_year5_chapter || get_i64_in(&entry, "state") < 2);
+    let ap_protected = no_cost
+        || (in_ap_protect_period && !in_year5_chapter)
+        || stage.ap_cost == 0
+        || use_practice_ticket;
     let ap_charged = if ap_protected { 0 } else { stage.ap_cost };
     if !ap_protected {
         let ap = state.get_i64(&["status", "ap"]).unwrap_or(0);
@@ -2053,10 +2093,11 @@ fn battle_start_checked(
             return Ok(rejected);
         }
     }
-    // apFailReturn：免理智关卡按 ApCost 记，0 理智/演习恒 0（对齐参考实现配方）。
     let mut ap_fail_return = stage.ap_fail_return;
-    if no_cost {
+    if no_cost || (in_year5_chapter && in_ap_protect_period) {
         ap_fail_return = stage.ap_cost;
+    } else if in_year5_chapter {
+        ap_fail_return = ap_fail_return.min(stage.ap_cost.saturating_sub(1));
     }
     if stage.ap_cost == 0 || use_practice_ticket {
         ap_fail_return = 0;
@@ -2087,6 +2128,9 @@ fn battle_start_checked(
             escort_task: escort_task.as_deref(),
         },
     )?;
+    if options.is_retro {
+        ext_set(state, &["battle", PENDING_BATTLE, "isRetro"], json!(true))?;
+    }
     if crate::act12side::is_stage(&stage.stage_id) {
         crate::act12side::on_battle_start(state, package, now, &stage.stage_id, use_practice_ticket)?;
         let charms = crate::act12side::battle_charms(
@@ -2579,7 +2623,11 @@ fn battle_finish_checked(
     });
     // —— 失败：state 0 → 1、记录遭遇敌人、按 noCostCnt/ApFailReturn 返还理智 ——
     if complete_state == FAIL_STATE && !campaign_entry {
-        let mut refund = stage.ap_fail_return;
+        let mut refund = if stage.zone_id == year5::ZONE_ID {
+            pending.get("apFailReturn").and_then(Value::as_i64).unwrap_or(stage.ap_fail_return)
+        } else {
+            stage.ap_fail_return
+        };
         let mut enemy_keys: Vec<Value> = report
             .get("battleData")
             .and_then(|value| value.get("stats"))
@@ -2649,6 +2697,9 @@ fn battle_finish_checked(
         _ => (0.0, 0.0),
     };
     let mut first_reward_bundles = stage.first_rewards.clone();
+    let year5_drops = (!campaign_entry && stage.zone_id == year5::ZONE_ID)
+        .then(|| year5::stages::temporary_drops(package, &stage.stage_id, started_at))
+        .flatten();
     if dorothy_battle {
         crate::act19side::hidden::adjust_first_clear_rewards(
             &stage.stage_id,
@@ -2835,6 +2886,15 @@ fn battle_finish_checked(
         } else {
             roll_stage_drops(&stage, &battle_id, victory_state)
         };
+    if let Some(drop_info) = year5_drops.filter(|_| victory_state == COMPLETE_STATE) {
+        let (first, regular) = year5::stages::token_rewards(drop_info, ap_charged);
+        if first > 0 {
+            first_reward_bundles.push(RewardBundle::new(year5::COIN_ID, first, "ACTIVITY_ITEM"));
+        }
+        if regular > 0 {
+            unusual_bundles.push(RewardBundle::new(year5::COIN_ID, regular, "ACTIVITY_ITEM"));
+        }
+    }
     if !campaign_entry {
         crate::act38side::adjust_drops(
             package, started_at, &stage, victory_state, &mut first_reward_bundles, &mut drop_bundles,
@@ -2984,6 +3044,11 @@ fn battle_finish_checked(
         }
     }
     let casimir_boost = crate::act13d5::battle_favor(Some(package), now, &stage.stage_id);
+    let year5_favor = if campaign_entry || outcome.campaign {
+        &[][..]
+    } else {
+        year5::favor_bonus(package, &stage.stage_id, started_at)
+    };
     let boosted_chars = if let Some(id) = act24_id {
         crate::act24side::favor(id)
     } else if act27_id.is_some() {
@@ -2992,6 +3057,8 @@ fn battle_finish_checked(
         crate::act12side::FAVOR.as_slice()
     } else if outcome.act13side_daily_matches.is_some() {
         crate::act13side::FAVOR_CHARS
+    } else if !year5_favor.is_empty() {
+        year5_favor
     } else {
         casimir_boost.as_slice()
     };
@@ -3040,11 +3107,16 @@ fn battle_finish_checked(
             });
         }
     }
-    if complete_state >= 2 && !is_practice && !campaign_entry {
-        crate::activity_checkin::record_year5_ap(
-            state, package, now, &stage.stage_id,
-            ap_charged.saturating_mul(outcome.complete_times_delta.max(1)),
+    if outcome.complete_times_delta > 0 && !campaign_entry && !outcome.campaign {
+        let year5_points = year5::record_ap(
+            state,
+            package,
+            started_at,
+            &stage.stage_id,
+            ap_charged.saturating_sub(outcome.ap_fail_return),
+            pending.get("isRetro").and_then(Value::as_bool) == Some(true),
         )?;
+        outcome.year5_settled = year5_points || year5_drops.is_some() || !year5_favor.is_empty();
     }
     // 任务进度：关卡通关 / 助战 / 代理 / 接管 / 剿灭 / 击杀事件
     // （语义对齐参考实现 mission/templates/stage.ts 的分支口径）。
@@ -3330,13 +3402,6 @@ pub fn battle_finish_replay(
             )?;
         }
         if !replay.campaign {
-            if replay.complete_state >= 2 {
-                let ap = pending.get("apCharged").and_then(Value::as_i64).unwrap_or(0);
-                crate::activity_checkin::record_year5_ap(
-                    state, package, now, replay.stage_id,
-                    ap.saturating_mul(replay.complete_times_delta.max(1)),
-                )?;
-            }
             let selected = six_star_selected_tags(state, &pending, replay.stage_id);
             crate::six_star::accrue_six_star_point(
                 state,

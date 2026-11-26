@@ -1914,6 +1914,15 @@ impl<'a> Context<'a> {
                     }
                 }
                 if record.op == OP_QUEST_BATTLE_START {
+                    if payload.get("isRetro").and_then(serde_json::Value::as_bool) == Some(true) {
+                        if let Err(err) = dtnext_rules::ext::ext_set(
+                            state,
+                            &["battle", "pendingBattle", "isRetro"],
+                            serde_json::json!(true),
+                        ) {
+                            tracing::warn!(error = %err, "replay retro quest entry failed");
+                        }
+                    }
                     if let Some(facts) = payload.get("deepSea").filter(|value| value.is_object()) {
                         if let Err(err) = dtnext_rules::ext::ext_set(
                             state, &["battle", "pendingBattle", "deepSea"], facts.clone(),

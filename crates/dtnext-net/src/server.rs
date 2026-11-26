@@ -3055,11 +3055,23 @@ async fn handle_inner(
             Ok(shard_reply(out, endpoint.status))
         }
         Handler::ActivityCheckin => {
-            let Some(body) = serde_json::from_slice::<serde_json::Value>(&body)
-                .ok()
-                .filter(serde_json::Value::is_object)
-            else {
-                return Ok(bad_request());
+            let body = if path == "/activity/year5General/getInfReward" {
+                let Ok(request) = dtnext_contract::request::Act1MainSSGetInfRewardRequest::parse(&body)
+                else {
+                    return Ok(bad_request());
+                };
+                serde_json::json!({
+                    "activityId": request.activity_id,
+                    "rewardCount": request.reward_count,
+                })
+            } else {
+                let Some(body) = serde_json::from_slice::<serde_json::Value>(&body)
+                    .ok()
+                    .filter(serde_json::Value::is_object)
+                else {
+                    return Ok(bad_request());
+                };
+                body
             };
             let now = clock.server_time_seconds();
             let uid_for_shard = uid.clone();

@@ -459,6 +459,13 @@ impl PlayerWorker {
                 "/activity/getSwitchOnlyReward" => {
                     self.take_delta_part_with_forced(&[&["activity", "SWITCH_ONLY", id]])
                 }
+                "/activity/year5General/getInfReward" => {
+                    self.take_delta_part_with_forced(&[
+                        &["activity", "YEAR_5_GENERAL", id],
+                        &["consumable", "ap_supply_lt_010"],
+                        &["consumable", "randomMaterial_10"],
+                    ])
+                }
                 _ => self.take_delta_part(),
             },
             _ => self.take_delta_part(),
