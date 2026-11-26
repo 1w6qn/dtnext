@@ -27,6 +27,10 @@ use crate::blob_source::{BlobSource, DirSource};
 use crate::grant::{grant_rewards, RewardBundle};
 use crate::RuleError;
 
+mod casimir;
+
+pub(crate) use casimir::rerun_rewards as casimir_rerun_rewards;
+
 /// 模板商店静态表文件名（与 data/shop/*.json 同目录）。
 const FILE_TEMPLATE_SHOP: &str = "templateShop.json";
 /// 存档分区。
@@ -73,6 +77,11 @@ impl TemplateShopTables {
             for (shop_id, entry) in entries {
                 shops.insert(shop_id.clone(), normalize_shop(shop_id, entry));
             }
+        }
+        for shop_id in [casimir::ORIGINAL_SHOP, casimir::RERUN_SHOP] {
+            shops
+                .entry(shop_id.to_string())
+                .or_insert_with(|| casimir::catalog(shop_id));
         }
         Self { shops }
     }
@@ -491,6 +500,14 @@ impl TemplateShopTables {
         let Some(remaining) = coin.checked_sub(price).filter(|coin| *coin >= 0) else {
             return Ok(BuyOutcome::rejected());
         };
+        if shop_id == casimir::RERUN_SHOP {
+            if let Some(package) = package {
+                rewards = rewards
+                    .into_iter()
+                    .flat_map(|reward| casimir_rerun_rewards(package, state, reward))
+                    .collect();
+            }
+        }
         let items = grant_template_rewards(state, package, now, &rewards)?;
         if let Some((id, order, consumed)) = progress {
             store_progress(entry, id, order, consumed);

@@ -698,6 +698,11 @@ fn counter_key(template: &str, param: &[String]) -> Option<String> {
         }
         "ActivityCoinCost" | "Act46sidePassMonopolyStage" => {
             let activity = param.first().map(String::as_str).unwrap_or("");
+            let activity = if template == "ActivityCoinCost" && activity == crate::act13d5::ORIGINAL {
+                crate::act13d5::RERUN
+            } else {
+                activity
+            };
             if activity.is_empty() {
                 None
             } else {
@@ -736,6 +741,11 @@ fn counter_key(template: &str, param: &[String]) -> Option<String> {
         // —— 活动累计族（第一百三十四切片）：按活动（+统计键）分桶，同活动多枚勋章共享累计量。 ——
         "ActivityKilledTotal" | "ActivityBattleHeal" => {
             let activity = param.first().map(String::as_str).unwrap_or("");
+            let activity = if template == "ActivityKilledTotal" && activity == crate::act13d5::ORIGINAL {
+                crate::act13d5::RERUN
+            } else {
+                activity
+            };
             if activity.is_empty() {
                 None
             } else {
@@ -1463,6 +1473,10 @@ fn evaluate(
             let (progress, target) = crate::act44side::medal_progress(state, pkg, now, param.first()?, target)?;
             (target > 0).then_some(Derived::Progress { progress, target })
         }
+        crate::act13d5::MEDAL_TEMPLATE => Some(Derived::Progress {
+            progress: crate::act13d5::read_count(state, pkg, param.first()?)?,
+            target: param_num(param, 1, 0),
+        }),
         ARKODC_VAR_MEDAL => {
             let topic = param.first().filter(|topic| !topic.is_empty())?;
             let variable = param.get(1).filter(|variable| !variable.is_empty())?;
@@ -1618,7 +1632,15 @@ fn evaluate(
             };
             let shop_id = activity_template_shop(pkg, activity)?;
             let base = ctx.baselines.get(&key).copied().unwrap_or(0);
-            let spent = counter_value(state, &format!("ActivityCoinCost|{shop_id}"));
+            let mut spent = counter_value(state, &format!("ActivityCoinCost|{shop_id}"));
+            if activity == crate::act13d5::RERUN {
+                if let Some(original_shop) = activity_template_shop(pkg, crate::act13d5::ORIGINAL) {
+                    spent = spent.max(counter_value(
+                        state,
+                        &format!("ActivityCoinCost|{original_shop}"),
+                    ));
+                }
+            }
             Some(Derived::Progress {
                 progress: base.saturating_add(spent),
                 target,
@@ -2875,11 +2897,13 @@ struct MedalDef {
     has_reward_group: bool,
 }
 
-static MEDAL_DEFS: Mutex<Option<(usize, Arc<Vec<MedalDef>>)>> = Mutex::new(None);
+static MEDAL_DEFS: Mutex<Option<((usize, bool), Arc<Vec<MedalDef>>)>> = Mutex::new(None);
 
 /// 取（或构建）勋章表快照：每次 syncData 要遍历 1679 枚勋章，缓存可省掉逐条解析。
-fn medal_defs(package: &Package) -> Arc<Vec<MedalDef>> {
-    let key = package as *const Package as usize;
+fn medal_defs(package: &Package, now: i64) -> Arc<Vec<MedalDef>> {
+    let original_casimir =
+        crate::act13d5::edition_at(package, now, true) == Some(crate::act13d5::ORIGINAL);
+    let key = (package as *const Package as usize, original_casimir);
     if let Ok(guard) = MEDAL_DEFS.lock() {
         if let Some((cached, defs)) = guard.as_ref() {
             if *cached == key {
@@ -2893,10 +2917,14 @@ fn medal_defs(package: &Package) -> Arc<Vec<MedalDef>> {
             let Some(rec) = package.record(MEDAL_TABLE, MEDAL_CONTAINER, &id) else {
                 continue;
             };
+            let mut params = str_list(&rec, "UnlockParam");
+            if original_casimir {
+                crate::act13d5::original_medal_params(&id, &mut params);
+            }
             defs.push(MedalDef {
                 id,
                 template: rec.str("Template").unwrap_or("").to_string(),
-                params: str_list(&rec, "UnlockParam"),
+                params,
                 pre: str_list(&rec, "PreMedalIdList"),
                 has_reward_group: rec
                     .list("MedalRewardGroup")
@@ -2945,7 +2973,7 @@ pub fn settle_collection_medals(
     now: i64,
     finished_ids: &[String],
 ) -> Result<Vec<String>, RuleError> {
-    let defs = medal_defs(pkg);
+    let defs = medal_defs(pkg, now);
     let seeds = finished_ids.iter().cloned().collect();
     settle_collection_defs(state, &defs, now, seeds)
 }
@@ -3004,6 +3032,7 @@ enum MedalScope<'a> {
     Newspaper(&'a str),
     Firework,
     Informant,
+    CasimirProgress,
     Tuning,
     Rl06Ending,
 }
@@ -3022,6 +3051,7 @@ impl MedalScope<'_> {
                 | Self::Newspaper(_)
                 | Self::Firework
                 | Self::Informant
+                | Self::CasimirProgress
                 | Self::Tuning
                 | Self::Rl06Ending
         )
@@ -3047,6 +3077,10 @@ impl MedalScope<'_> {
             }
             Self::Firework => def.template == crate::act38side::MEDAL_TEMPLATE,
             Self::Informant => def.template == crate::act44side::MEDAL_TEMPLATE,
+            Self::CasimirProgress => matches!(
+                def.id.as_str(),
+                "medal_activity_13d5_07" | "medal_activity_13d5_08" | "medal_activity_13d5_09"
+            ),
             Self::Tuning => matches!(
                 def.template.as_str(),
                 crate::act29side::MEDAL_FORMS | crate::act29side::MEDAL_DAILY
@@ -3137,6 +3171,15 @@ pub(crate) fn settle_firework_medals(
     Ok(())
 }
 
+pub(crate) fn settle_casimir_progress_medals(
+    state: &mut PlayerState,
+    pkg: &Package,
+    now: i64,
+) -> Result<(), RuleError> {
+    refresh_medals_inner(state, pkg, now, MedalScope::CasimirProgress)?;
+    Ok(())
+}
+
 pub(crate) fn settle_informant_medals(
     state: &mut PlayerState,
     pkg: &Package,
@@ -3185,7 +3228,7 @@ fn refresh_medals_inner(
     };
     // 遍历内容包里的全部勋章（含存档尚未写过的）：官方在进度推进/达成时才写存档条目，
     // 只遍历存档会漏掉尚未被写过的勋章（例：活动期间刚获得的限时章）。
-    let defs = medal_defs(pkg);
+    let defs = medal_defs(pkg, now);
     if !scope.is_full() && !defs.iter().any(|def| scope.includes(pkg, def)) {
         return Ok(out);
     }
@@ -3220,11 +3263,15 @@ fn refresh_medals_inner(
     };
 
     // 第一轮：有模板的勋章按存档回算进度。
+    let casimir_open = crate::act13d5::edition_at(pkg, now, true).is_some();
     for def in defs
         .iter()
         .filter(|def| !def.template.is_empty() && scope.includes(pkg, def))
     {
         let medal_id = &def.id;
+        if !casimir_open && medal_id.starts_with("medal_activity_13d5_") {
+            continue;
+        }
         let template = def.template.as_str();
         let param = def.params.as_slice();
         let Some(derived) = evaluate(pkg, &mut ctx, state, template, param, now) else {
@@ -3266,6 +3313,10 @@ fn refresh_medals_inner(
                 let target = match existing_target {
                     Some(value)
                         if value > 0
+                            && !matches!(
+                                medal_id.as_str(),
+                                "medal_activity_13d5_02" | "medal_activity_13d5_10"
+                            )
                             && !matches!(
                                 template,
                                 crate::act38side::MEDAL_TEMPLATE | crate::act44side::MEDAL_TEMPLATE
@@ -4000,7 +4051,7 @@ pub fn record_battle_stats(
     if activity_open == Some(false) {
         return Ok(out);
     }
-    let defs = medal_defs(pkg);
+    let defs = medal_defs(pkg, now);
     for def in defs.iter() {
         if !BATTLE_MEDAL_TEMPLATES.contains(&def.template.as_str()) {
             continue;
@@ -4125,9 +4176,14 @@ pub fn record_battle_stats(
             if !seen.contains(&key) {
                 continue;
             }
-            let Some(target) = saved_target(state, &def.id)
-                .or_else(|| cumulative_target(&def.template, &def.params))
-            else {
+            let saved_target = saved_target(state, &def.id);
+            let defined_target = cumulative_target(&def.template, &def.params);
+            let target = if def.id == "medal_activity_13d5_02" {
+                defined_target
+            } else {
+                saved_target.or(defined_target)
+            };
+            let Some(target) = target else {
                 continue;
             };
             let base = baselines.get(&key).copied().unwrap_or(0);
@@ -4139,7 +4195,9 @@ pub fn record_battle_stats(
                 continue;
             }
             ensure_medal_entry(state, &def.id)?;
-            if progress > saved_progress(state, &def.id) {
+            if progress > saved_progress(state, &def.id)
+                || (def.id == "medal_activity_13d5_02" && saved_target != Some(target))
+            {
                 state.set_value(
                     &["medal", "medals", def.id.as_str(), "val"],
                     json!([[progress, target]]),
@@ -4163,8 +4221,8 @@ pub fn record_battle_stats(
 ///
 /// 在恢复第一条战斗累计记录之前调用：先冻结原存档基线，再回填累计计数/val。
 /// 若先恢复 val 再推导基线，恢复值会被当成新的历史进度，与计数器重复相加。
-pub fn prepare_battle_medal_replay(state: &mut PlayerState, pkg: &Package) {
-    let defs = medal_defs(pkg);
+pub fn prepare_battle_medal_replay(state: &mut PlayerState, pkg: &Package, now: i64) {
+    let defs = medal_defs(pkg, now);
     let derived = additive_baselines(state, &defs);
     freeze_baselines(state, &defs, derived);
 }

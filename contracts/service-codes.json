@@ -35,6 +35,14 @@
    "note": "账号态同步；同时列入 `ANTI_DATA_SERVICES`（反作弊关注名单）。"
   },
   {
+   "code": "READ_NEWS",
+   "path": "/activity/typeAct9d0/readNews",
+   "raw_path": "/activity/typeAct9d0/readNews",
+   "match": "exact",
+   "refs": 0,
+   "note": "客户端 2.7.71 Torappu.Activity.Act9D0.Act9D0Service.READ_NEWS。"
+  },
+  {
    "code": "INFORMANT_START_GAME",
    "path": "/activity/act44side/startGame",
    "raw_path": "/activity/act44side/startGame",

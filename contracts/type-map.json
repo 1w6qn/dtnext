@@ -7,14 +7,14 @@
     "classes": 24518,
     "request_classes": 747,
     "response_classes": 686,
-    "paths": 402,
-    "both": 299,
+    "paths": 403,
+    "both": 300,
     "request_only": 3,
     "response_only": 2,
     "unmatched": 98,
     "bind_pairs": 13,
     "bind_hits": 13,
-    "manual_overrides": 163
+    "manual_overrides": 164
   },
   "ground_truth": [
     {
@@ -1675,6 +1675,37 @@
       },
       "envelope": "delta",
       "evidence": "2.7.71 ActivityServiceCode.REWARD_MILESTONE、同名 DTO，以及 Act1ArcadeMilestoneGroupViewModel 的领取入口。"
+    },
+    {
+      "path": "/activity/typeAct9d0/readNews",
+      "request": {
+        "class": "Act9D0ReadNewsRequest",
+        "confidence": "manual-override",
+        "base": null,
+        "fields": [
+          {
+            "name": "activityId",
+            "ty": "string"
+          },
+          {
+            "name": "newsIds",
+            "ty": "string[]"
+          }
+        ]
+      },
+      "response": {
+        "class": "Act9D0ReadNewsResponse",
+        "confidence": "manual-override",
+        "base": "PlayerDeltaResponse",
+        "fields": [
+          {
+            "name": "playerDataDelta",
+            "ty": "PlayerDataDelta"
+          }
+        ]
+      },
+      "envelope": "delta",
+      "evidence": "2.7.71 Torappu.Activity.Act9D0.Act9D0Service.READ_NEWS 与 Act9D0ReadNewsRequest/Response，PC 2.7.91 保留同形 DTO。"
     },
     {
       "path": "/activity/vecBreakV2/battleFinish",

@@ -484,6 +484,32 @@ fn squad_inst_ids(squad: &Value) -> Vec<i64> {
         .collect()
 }
 
+fn grant_battle_favor(
+    state: &mut PlayerState,
+    package: Option<&Package>,
+    now: i64,
+    stage: &str,
+    squad: &Value,
+    favor: i64,
+) {
+    if favor <= 0 {
+        return;
+    }
+    let boosted = crate::act13d5::battle_favor(package, now, stage);
+    for inst in squad_inst_ids(squad) {
+        let inst = inst.to_string();
+        let mut gain = favor as f64;
+        if !boosted.is_empty()
+            && state
+                .get_str(&["troop", "chars", &inst, "charId"])
+                .is_some_and(|id| boosted.contains(&id.as_str()))
+        {
+            gain *= 1.5;
+        }
+        state.add_favor_point(&inst, gain);
+    }
+}
+
 /// 本次行动使用的六星词条：优先读开战凭证（客户端 `extra.sixStar.tags`），
 /// 旧日志没有该字段时回退到存档 `tagSelected`。
 fn six_star_selected_tags(state: &mut PlayerState, pending: &Value, stage_id: &str) -> Vec<String> {
@@ -765,6 +791,9 @@ fn squad_char_stats(state: &mut PlayerState, squad: &Value) -> Vec<(String, i64,
 /// 957 关无窗口（主线老关 / 剿灭 camp_* / 资源关 / 悖论模拟 mem_ 等常驻内容）。
 /// 48 条 EndTs<=0 视为「开放后常驻」。
 pub fn stage_not_open_yet(package: &Package, stage_id: &str, now: i64) -> bool {
+    if let Some(open) = crate::act13d5::stage_open(package, stage_id, now) {
+        return !open;
+    }
     if let Some(open) = crate::act29side::original_zone_open(package, stage_id, now) {
         return !open;
     }
@@ -1895,6 +1924,7 @@ fn battle_finish_checked(
             crate::mission::on_battle_finish(
                 state,
                 package,
+                now,
                 &crate::mission::BattleMissionCtx {
                     stage_id: stage.stage_id.clone(),
                     complete_state,
@@ -2013,6 +2043,7 @@ fn battle_finish_checked(
             crate::act35side::refresh(state, package, now, Some((&stage.stage_id, kills)))?;
     }
     if complete_state >= 2 {
+        crate::act13d5::on_stage_clear(state, package, now, &stage.stage_id)?;
         outcome.informant_unlock =
             crate::act44side::refresh(state, package, now, Some(&stage.stage_id))?;
         outcome.newspaper_unlocks =
@@ -2068,6 +2099,14 @@ fn battle_finish_checked(
             &stage.stage_id,
             rumor_count,
         ));
+        crate::act13d5::adjust_drops(
+            package,
+            now,
+            &stage,
+            victory_state,
+            &mut first_reward_bundles,
+            &mut drop_bundles,
+        );
         crate::act29side::adjust_stage_drops(
             package, now, &stage, victory_state, &battle_id,
             &mut first_reward_bundles, &mut drop_bundles, &mut additional_bundles,
@@ -2097,12 +2136,14 @@ fn battle_finish_checked(
         _ => 0,
     };
     if let Some((_, gain)) = &campaign_gain { outcome.favor_gain = gain.favor; }
-    let favor_targets = squad_inst_ids(&squad);
-    if outcome.favor_gain > 0 {
-        for inst in &favor_targets {
-            state.add_favor_point(&inst.to_string(), outcome.favor_gain as f64);
-        }
-    }
+    grant_battle_favor(
+        state,
+        Some(package),
+        now,
+        &stage.stage_id,
+        &squad,
+        outcome.favor_gain,
+    );
     // 剿灭关：击杀数计入每周合成玉进度并按上限发放 4003。
     if let Some((kind, _)) = campaign_gain {
         outcome.campaign_fee_before = crate::campaign::campaign_budget(state, package, now).0;
@@ -2153,6 +2194,7 @@ fn battle_finish_checked(
         crate::mission::on_battle_finish(
             state,
             package,
+            now,
             &crate::mission::BattleMissionCtx {
                 stage_id: stage.stage_id.clone(),
                 complete_state,
@@ -2232,6 +2274,7 @@ pub fn battle_finish_replay(
                 crate::mission::on_battle_finish(
                     state,
                     package,
+                    now,
                     &crate::mission::BattleMissionCtx {
                         stage_id: replay.stage_id.to_string(),
                         complete_state: replay.complete_state,
@@ -2267,6 +2310,7 @@ pub fn battle_finish_replay(
             crate::act35side::refresh(state, package, now, Some((replay.stage_id, replay.kills)))?;
         }
         if replay.complete_state >= 2 {
+            crate::act13d5::on_stage_clear(state, package, now, replay.stage_id)?;
             crate::act44side::refresh(state, package, now, Some(replay.stage_id))?;
             crate::act55side::refresh(state, package, now, Some(replay.stage_id))?;
             crate::act29side::on_battle_clear(state, package, now, replay.stage_id, state_before)?;
@@ -2325,12 +2369,14 @@ pub fn battle_finish_replay(
             grant_rewards(state, package, now, bundles)?;
         }
     }
-    let replay_favor_targets = squad_inst_ids(replay.squad);
-    if replay.favor_gain > 0 {
-        for inst in &replay_favor_targets {
-            state.add_favor_point(&inst.to_string(), replay.favor_gain as f64);
-        }
-    }
+    grant_battle_favor(
+        state,
+        package,
+        now,
+        replay.stage_id,
+        replay.squad,
+        replay.favor_gain,
+    );
     if let Some(addon) = replay.addon {
         state.set_value(
             &[
@@ -2349,6 +2395,7 @@ pub fn battle_finish_replay(
             crate::mission::on_battle_finish(
                 state,
                 package,
+                now,
                 &crate::mission::BattleMissionCtx {
                     stage_id: replay.stage_id.to_string(),
                     complete_state: replay.complete_state,
