@@ -6,6 +6,7 @@
 pub mod accrue;
 pub mod act11d0;
 pub mod act12side;
+pub mod act24side;
 pub mod act13d5;
 pub mod act29side;
 pub mod act3d0;
@@ -116,6 +117,7 @@ pub use accrue::{
     DEFAULT_LABOR_RECOVER_TIME, MAX_CHAR_AP,
 };
 pub use battle::{
+    act24side_battle_finish,
     battle_finish as standard_battle_finish, battle_finish_replay as standard_battle_finish_replay,
     battle_start as standard_battle_start, battle_start_replay as standard_battle_start_replay,
     load_battle_replay as quest_get_battle_replay, mini_battle_start, minimal_battle_start,

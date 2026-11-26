@@ -4138,7 +4138,9 @@ pub fn record_battle_stats(
     if stats.complete_state < 2 {
         return Ok(out);
     }
-    let activity_open = if crate::act12side::is_stage(stats.stage_id) {
+    let activity_open = if crate::act24side::is_stage(stats.stage_id) {
+        crate::act24side::stage_open(pkg, stats.stage_id, now)
+    } else if crate::act12side::is_stage(stats.stage_id) {
         Some(crate::act12side::active_id(pkg, now).is_some())
     } else {
         stage_activity(pkg, stats.stage_id).map(|activity| medal_activity_open(pkg, activity, now))

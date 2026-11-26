@@ -203,6 +203,7 @@ pub struct StandardBattleStartOutcome {
 /// battleFinish 结果（applied=false = 空壳响应，不写存档）。
 #[derive(Debug, Clone, Default)]
 pub struct StandardBattleFinishOutcome {
+    pub act24side: crate::act24side::BattleRewards,
     pub applied: bool,
     pub result: i64,
     pub stage_id: Option<String>,
@@ -362,7 +363,7 @@ fn drop_chance(drop_type: i64, occ_percent: i64) -> i64 {
 /// 单条掉落的确定性随机值。
 ///
 /// 种子 = battleId（每次开战唯一）+ stageId + 条目序号；同一场战斗内可复现，跨战斗随机。
-fn seeded_stage_drop(battle_id: &str, stage_id: &str, index: usize) -> u64 {
+pub(crate) fn seeded_stage_drop(battle_id: &str, stage_id: &str, index: usize) -> u64 {
     let index_bytes = (index as u64).to_le_bytes();
     let mut state: u64 = 0xcbf2_9ce4_8422_2325;
     for byte in battle_id
@@ -776,6 +777,7 @@ pub(crate) fn resolve_player_stage_at(
     if stage_not_open_yet(package, &stage.stage_id, now)
         || !crate::act11d0::player_stage_open(state, package, &stage.stage_id, now)
         || !crate::act12side::stage_available(state, package, now, &stage)
+        || !crate::act24side::stage_available(state, package, now, &stage)
     {
         return None;
     }
@@ -890,6 +892,9 @@ fn squad_char_stats(state: &mut PlayerState, squad: &Value) -> Vec<(String, i64,
 /// 957 关无窗口（主线老关 / 剿灭 camp_* / 资源关 / 悖论模拟 mem_ 等常驻内容）。
 /// 48 条 EndTs<=0 视为「开放后常驻」。
 pub fn stage_not_open_yet(package: &Package, stage_id: &str, now: i64) -> bool {
+    if let Some(open) = crate::act24side::stage_open(package, stage_id, now) {
+        return !open;
+    }
     if let Some(open) = crate::act11d0::stage_open(package, stage_id, now) {
         return !open;
     }
@@ -1937,6 +1942,36 @@ fn battle_stats_payload(report: &Value) -> (Value, Value, i64) {
     (enemy_stats, extra_info, total_heal)
 }
 
+fn merge_act24side_stats(report: &mut Value, battle_data: Option<&Value>) {
+    let outer = battle_data.and_then(|data| data.get("stats"));
+    let inner = report.pointer("/battleData/stats");
+    let mut stats = serde_json::Map::new();
+    for log in [outer, inner]
+        .into_iter()
+        .flatten()
+        .filter_map(Value::as_object)
+    {
+        for (key, value) in log {
+            let decoded = match value {
+                Value::Null => None,
+                Value::String(text) => {
+                    Some(serde_json::from_str(text).unwrap_or_else(|_| value.clone()))
+                }
+                _ => Some(value.clone()),
+            };
+            if let Some(value) = decoded.filter(|value| !value.is_null()) {
+                stats.insert(key.clone(), value);
+            }
+        }
+    }
+    if !stats.is_empty() && report.is_object() {
+        if !report.get("battleData").is_some_and(Value::is_object) {
+            report["battleData"] = json!({});
+        }
+        report["battleData"]["stats"] = Value::Object(stats);
+    }
+}
+
 /// /campaignV2/battleFinish：解密战报并按 battleStart 凭证结算。
 pub fn battle_finish(
     state: &mut PlayerState,
@@ -1944,7 +1979,17 @@ pub fn battle_finish(
     now: i64,
     data: &str,
 ) -> Result<StandardBattleFinishOutcome, RuleError> {
-    battle_finish_checked(state, package, now, data, false)
+    battle_finish_checked(state, package, now, data, false, None)
+}
+
+pub fn act24side_battle_finish(
+    state: &mut PlayerState,
+    package: Option<&Package>,
+    now: i64,
+    data: &str,
+    battle_data: Option<&Value>,
+) -> Result<StandardBattleFinishOutcome, RuleError> {
+    battle_finish_checked(state, package, now, data, false, battle_data)
 }
 
 /// 只允许剿灭凭证从剿灭结算，拒绝请求在副本中验证，不消费凭证或留下部分变更。
@@ -1955,7 +2000,7 @@ pub fn campaign_battle_finish(
     data: &str,
 ) -> Result<StandardBattleFinishOutcome, RuleError> {
     let mut draft = state.fork();
-    let outcome = battle_finish_checked(&mut draft, package, now, data, true)?;
+    let outcome = battle_finish_checked(&mut draft, package, now, data, true, None)?;
     if outcome.applied { *state = draft; }
     Ok(outcome)
 }
@@ -1966,6 +2011,7 @@ fn battle_finish_checked(
     now: i64,
     data: &str,
     campaign_entry: bool,
+    battle_data: Option<&Value>,
 ) -> Result<StandardBattleFinishOutcome, RuleError> {
     let empty = StandardBattleFinishOutcome { result: 1, ..Default::default() };
     let Some(pending) = ext_get(state, &["battle", PENDING_BATTLE]) else {
@@ -1985,7 +2031,7 @@ fn battle_finish_checked(
         .get("loginTime")
         .and_then(Value::as_i64)
         .unwrap_or_else(|| crate::tower::login_time_of(state));
-    let report = crate::tower::decrypt_battle_data(data, login_time)
+    let mut report = crate::tower::decrypt_battle_data(data, login_time)
         .map_err(|_| RuleError::bad_request("战斗数据解密失败：载荷格式非法"))?;
     let (battle_id, complete_state, kills) = report_fields(&report);
     if battle_id.is_empty() || battle_id != pending_battle {
@@ -2000,6 +2046,13 @@ fn battle_finish_checked(
     let Some(package) = package else {
         return Ok(empty);
     };
+    let act24_id = pending
+        .get("act24side")
+        .and_then(|value| value.get("activityId"))
+        .and_then(Value::as_str);
+    if act24_id.is_some() {
+        merge_act24side_stats(&mut report, battle_data);
+    }
     let obsidian_entry = pending_obsidian(&pending);
     let started_at = pending.get("ts").and_then(Value::as_i64).unwrap_or(now);
     let stage = if obsidian::is_stage(&stage_id) {
@@ -2372,7 +2425,9 @@ fn battle_finish_checked(
         }
     }
     let casimir_boost = crate::act13d5::battle_favor(Some(package), now, &stage.stage_id);
-    let boosted_chars = if activity_battle.is_some() {
+    let boosted_chars = if act24_id.is_some() {
+        crate::act24side::FAVOR
+    } else if activity_battle.is_some() {
         crate::act12side::FAVOR.as_slice()
     } else {
         casimir_boost.as_slice()
@@ -2448,6 +2503,23 @@ fn battle_finish_checked(
     // 单场战斗统计类勋章（PassStageKilled / SimpleCountMore 等）：按本场战报的
     // enemyStats 与 extraBattleInfo 即时判定（达成型），返回本场新达成的勋章 id。
     let (enemy_stats, extra_info, total_heal) = battle_stats_payload(&report);
+    if let Some(id) = act24_id {
+        outcome.act24side = crate::act24side::finish_battle(
+            state,
+            package,
+            &crate::act24side::MissionBattle {
+                id,
+                started: started_at,
+                now,
+                stage: &stage.stage_id,
+                battle_id: &battle_id,
+                rank: complete_state,
+                first_clear: outcome.first_clear,
+                enemy_stats: &enemy_stats,
+                extra_info: &extra_info,
+            },
+        )?;
+    }
     if crate::act11d0::stage_belongs(&stage.stage_id) {
         outcome.wolumonde_missions = crate::mission::record_wolumonde_battle(
             state,
@@ -2752,6 +2824,7 @@ pub fn save_battle_replay(
         .filter(|pending| pending.get("battleId").and_then(Value::as_str) == Some(battle_id))
     {
         crate::act12side::record_replay_charms(state, &stage_id, &pending)?;
+        crate::act24side::record_replay(state, &stage_id, &pending)?;
     }
     Ok(Some(stage_id))
 }

@@ -96,6 +96,54 @@
    "refs": 0
   },
   {
+    "code": "EAT",
+    "path": "/activity/act24side/eat",
+    "raw_path": "/activity/act24side/eat",
+    "match": "exact",
+    "refs": 0,
+    "note": "2.7.71 Torappu.Activity.Act24side.Act24SideService.EAT"
+  },
+  {
+    "code": "SET_TOOL",
+    "path": "/activity/act24side/setTool",
+    "raw_path": "/activity/act24side/setTool",
+    "match": "exact",
+    "refs": 0,
+    "note": "2.7.71 Torappu.Activity.Act24side.Act24SideService.SET_TOOL"
+  },
+  {
+    "code": "ALCHEMY",
+    "path": "/activity/act24side/alchemy",
+    "raw_path": "/activity/act24side/alchemy",
+    "match": "exact",
+    "refs": 0,
+    "note": "2.7.71 Torappu.Activity.Act24side.Act24SideService.ALCHEMY"
+  },
+  {
+    "code": "BATTLE_START",
+    "path": "/activity/act24side/battleStart",
+    "raw_path": "/activity/act24side/battleStart",
+    "match": "exact",
+    "refs": 0,
+    "note": "2.7.71 Torappu.Activity.Act24side.Act24SideService.BATTLE_START"
+  },
+  {
+    "code": "BATTLE_FINISH",
+    "path": "/activity/act24side/battleFinish",
+    "raw_path": "/activity/act24side/battleFinish",
+    "match": "exact",
+    "refs": 0,
+    "note": "2.7.71 Torappu.Activity.Act24side.Act24SideService.BATTLE_FINISH"
+  },
+  {
+    "code": "GET_HUNT_WIKI_REWARD",
+    "path": "/activity/act24side/getHuntCollectRewards",
+    "raw_path": "/activity/act24side/getHuntCollectRewards",
+    "match": "exact",
+    "refs": 0,
+    "note": "2.7.71 Torappu.Activity.Act24side.Act24SideService.GET_HUNT_WIKI_REWARD"
+  },
+  {
    "code": "SETTLE_GAME",
    "path": "/activity/act55side/settleGame",
    "raw_path": "/activity/act55side/settleGame",

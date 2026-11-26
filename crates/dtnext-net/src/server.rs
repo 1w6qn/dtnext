@@ -18,6 +18,9 @@ use crate::state::ServerState;
 #[path = "act12side_routes.rs"]
 mod act12side_routes;
 
+#[path = "act24side_routes.rs"]
+mod act24side_routes;
+
 #[path = "act29side_routes.rs"]
 mod act29side_routes;
 
@@ -251,6 +254,14 @@ async fn handle_inner(
             })
             .await;
             Ok(shard_reply(out, endpoint.status))
+        }
+        Handler::Act24sideAlchemy
+        | Handler::Act24sideBattleFinish
+        | Handler::Act24sideBattleStart
+        | Handler::Act24sideEat
+        | Handler::Act24sideGetHuntCollectRewards
+        | Handler::Act24sideSetTool => {
+            act24side_routes::dispatch(handler, &state, &uid, &body, clock, endpoint.status).await
         }
         Handler::Act29sideCommitMelody
         | Handler::Act29sideStartMajorInvest
@@ -3670,21 +3681,10 @@ async fn handle_inner(
             };
             let now = clock.server_time_seconds();
             let uid_for_shard = uid.clone();
-            let provider_uid = ["uid", "friendId"].into_iter()
-                .filter_map(|key| req.assist_friend.get(key))
-                .find_map(|value| value.as_str().filter(|text| !text.is_empty()).map(str::to_string)
-                    .or_else(|| value.as_u64().map(|id| id.to_string())));
-            if let Some(provider) = provider_uid.as_ref() {
-                if provider == &uid { return Ok(bad_request()); }
-                if let Err(response) =
-                    social_routes::social_profiles(&state, std::slice::from_ref(provider)).await
-                {
-                    return Ok(response);
-                }
-            }
-            let provider_is_friend = provider_uid.as_ref()
-                .is_some_and(|provider| state.social().read(|social| social.has_friend(&uid, provider)));
-            let assist_friend = start_battle_assist(&req.assist_friend);
+            let assist = match resolve_battle_assist(&state, &uid, &req.assist_friend).await {
+                Ok(assist) => assist,
+                Err(response) => return Ok(response),
+            };
             let is_replay = req.is_replay.unwrap_or(false);
             let six_star_tags = req
                 .extra
@@ -3703,9 +3703,9 @@ async fn handle_inner(
                 stage_id: req.stage_id,
                 use_practice_ticket: req.use_practice_ticket.unwrap_or(false),
                 squad: req.squad,
-                assist_friend,
-                provider_uid,
-                provider_is_friend,
+                assist_friend: assist.assist_friend,
+                provider_uid: assist.provider_uid,
+                provider_is_friend: assist.provider_is_friend,
                 is_replay,
                 six_star_tags,
                 reply,
@@ -5276,6 +5276,42 @@ fn mail_type_text(value: &serde_json::Value) -> Result<Option<String>, ()> {
         _ => return Err(()),
     };
     Ok(Some(name.to_owned()))
+}
+
+struct BattleAssist {
+    assist_friend: Option<String>,
+    provider_uid: Option<String>,
+    provider_is_friend: bool,
+}
+
+async fn resolve_battle_assist(
+    state: &ServerState,
+    uid: &str,
+    friend: &serde_json::Value,
+) -> Result<BattleAssist, Response<Full<Bytes>>> {
+    let provider_uid = ["uid", "friendId"]
+        .into_iter()
+        .filter_map(|key| friend.get(key))
+        .find_map(|value| {
+            value
+                .as_str()
+                .filter(|text| !text.is_empty())
+                .map(str::to_owned)
+                .or_else(|| value.as_u64().map(|id| id.to_string()))
+        });
+    let mut provider_is_friend = false;
+    if let Some(provider) = provider_uid.as_ref() {
+        if provider == uid {
+            return Err(bad_request());
+        }
+        social_routes::social_profiles(state, std::slice::from_ref(provider)).await?;
+        provider_is_friend = state.social().read(|social| social.has_friend(uid, provider));
+    }
+    Ok(BattleAssist {
+        assist_friend: start_battle_assist(friend),
+        provider_uid,
+        provider_is_friend,
+    })
 }
 
 /// 普通开战的助战形态来自 SquadFriendData.assistChar，实例号与本方编队无关。
