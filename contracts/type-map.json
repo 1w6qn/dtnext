@@ -7,14 +7,14 @@
     "classes": 24518,
     "request_classes": 747,
     "response_classes": 686,
-    "paths": 488,
-    "both": 381,
+    "paths": 489,
+    "both": 382,
     "request_only": 3,
     "response_only": 2,
     "unmatched": 102,
     "bind_pairs": 13,
     "bind_hits": 13,
-    "manual_overrides": 246
+    "manual_overrides": 247
   },
   "ground_truth": [
     {
@@ -3554,6 +3554,45 @@
         ]
       },
       "envelope": "delta"
+    },
+    {
+      "path": "/activity/getActivityCollectionReward",
+      "request": {
+        "class": "ActivityGetCollectionRewardRequest",
+        "confidence": "manual-override",
+        "base": null,
+        "fields": [
+          {
+            "name": "index",
+            "ty": "int"
+          },
+          {
+            "name": "activityId",
+            "ty": "string"
+          }
+        ]
+      },
+      "response": {
+        "class": "ActivityGetCollectionRewardResponse",
+        "confidence": "manual-override",
+        "base": "PlayerDeltaResponse",
+        "fields": [
+          {
+            "name": "items",
+            "ty": "List<RewardItemModel>"
+          },
+          {
+            "name": "playerDataDelta",
+            "ty": "PlayerDataDelta"
+          },
+          {
+            "name": "pushMessage",
+            "ty": "List<PlayerPushMessage>"
+          }
+        ]
+      },
+      "envelope": "delta",
+      "evidence": "PC 2.7.71 Torappu.Activity/ActivityServiceCode.cs:21 GET_COLLECTION_REWARD 与 ActivityGetCollectionRewardRequest、ActivityGetCollectionRewardResponse。请求字段与 items 响应由 PC 2.7.91 类型声明复核。"
     },
     {
       "path": "/activity/getChainLogInFinalRewards",

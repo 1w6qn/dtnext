@@ -500,7 +500,7 @@ pub fn material_info_json_with_table(
     id: &str,
 ) -> Option<Value> {
     let mut info = random_info(package, table, id, false)?;
-    if id == YEAR5_SUPPLY_PACK {
+    if matches!(id, YEAR5_SUPPLY_PACK | RHODES_SUPPLY_VIII) {
         // 官服详情只列候选材料。抽样权重由服务端配置持有。
         for row in info.get_mut("pool")?.as_array_mut()? {
             if let Some(row) = row.as_object_mut() {

@@ -74,6 +74,7 @@ impl PlayerWorker {
             dtnext_rules::mission_on_manufacture_settle(
                 &mut self.player,
                 pkg.as_ref(),
+                ts,
                 &outcome.gained,
                 outcome.produced_total,
             )?;
@@ -489,7 +490,7 @@ impl PlayerWorker {
         }
         dtnext_rules::refresh_trading_timeline(&mut self.player, trading, room_slot_ids, ts)
             .map_err(ShardError::from)?;
-        advance_delivery_missions(&mut self.player, self.package.as_deref(), &mission_items)?;
+        advance_delivery_missions(&mut self.player, self.package.as_deref(), ts, &mission_items)?;
         // 副手报告日聚合：贸易站完成订单数 + 龙门币收益。
         assist_report_add_trading(
             &mut self.player,
@@ -535,7 +536,7 @@ impl PlayerWorker {
             let package = self.package.clone();
             dtnext_rules::recompute_char_scales_at(&mut self.player, package.as_deref(), ts)
                 .map_err(ShardError::from)?;
-            advance_delivery_missions(&mut self.player, self.package.as_deref(), &mission_items)?;
+            advance_delivery_missions(&mut self.player, self.package.as_deref(), ts, &mission_items)?;
             // 副手报告日聚合：完成 1 单 + 龙门币收益。
             assist_report_add_trading(&mut self.player, ts, assist_report_gold(&outcome.gains), 1);
         }
@@ -586,7 +587,7 @@ impl PlayerWorker {
         }
         dtnext_rules::refresh_trading_timeline(&mut self.player, trading, slot_list, ts)
             .map_err(ShardError::from)?;
-        advance_delivery_missions(&mut self.player, self.package.as_deref(), &mission_items)?;
+        advance_delivery_missions(&mut self.player, self.package.as_deref(), ts, &mission_items)?;
         // 副手报告日聚合：本次批量交付完成的订单数 + 龙门币收益。
         if orders > 0 {
             let gold: i64 = delivered
@@ -1091,6 +1092,7 @@ impl PlayerWorker {
     /// 模块 #2：/building/gainIntimacy。
     pub(crate) fn gain_intimacy_response(
         &mut self,
+        now: i64,
         basic_favor_per_day: i64,
         char_inst_id: i64,
     ) -> ShardResult {
@@ -1102,7 +1104,7 @@ impl PlayerWorker {
         .map_err(anyhow_to_shard)?;
         if outcome.applied {
             if let Some(package) = self.package.clone() {
-                dtnext_rules::mission_on_gain_intimacy(&mut self.player, &package, 1)
+                dtnext_rules::mission_on_gain_intimacy(&mut self.player, &package, now, 1)
                     .map_err(ShardError::from)?;
             }
         }
@@ -1121,7 +1123,7 @@ impl PlayerWorker {
     }
 
     /// 模块 #2：/building/gainAllIntimacy。
-    pub(crate) fn gain_all_intimacy_response(&mut self, basic_favor_per_day: i64) -> ShardResult {
+    pub(crate) fn gain_all_intimacy_response(&mut self, now: i64, basic_favor_per_day: i64) -> ShardResult {
         let outcome =
             dtnext_rules::intimacy::consume_all_intimacy(&mut self.player, basic_favor_per_day)
                 .map_err(anyhow_to_shard)?;
@@ -1129,6 +1131,7 @@ impl PlayerWorker {
             dtnext_rules::mission_on_gain_intimacy(
                 &mut self.player,
                 &package,
+                now,
                 outcome
                     .normal
                     .saturating_add(outcome.assist)
@@ -1156,6 +1159,7 @@ impl PlayerWorker {
     /// 模块 #2：/building/gainAssistIntimacy。
     pub(crate) fn gain_assist_intimacy_response(
         &mut self,
+        now: i64,
         max_favor: i64,
         char_inst_id: i64,
     ) -> ShardResult {
@@ -1166,7 +1170,7 @@ impl PlayerWorker {
         )
         .map_err(anyhow_to_shard)?;
         if let Some(package) = self.package.clone() {
-            dtnext_rules::mission_on_gain_intimacy(&mut self.player, &package, outcome.assist)
+            dtnext_rules::mission_on_gain_intimacy(&mut self.player, &package, now, outcome.assist)
                 .map_err(ShardError::from)?;
         }
         tracing::info!(

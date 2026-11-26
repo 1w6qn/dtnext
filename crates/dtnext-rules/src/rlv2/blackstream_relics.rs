@@ -203,7 +203,7 @@ pub(super) fn gain(
     if relic_buffs(pkg, THEME, id).is_none() {
         return Err(RuleError::internal(format!("黑流树海收藏品缺少定义：{id}")));
     }
-    gain_exploration_relic(state, current, THEME, id, now);
+    gain_exploration_relic(state, pkg, current, THEME, id, now)?;
     triggers::init_layer(pkg, current, id);
     super::blackstream_relic_archive::mark_attained(state, pkg, current, id, now)?;
     let mut pushes = Vec::new();

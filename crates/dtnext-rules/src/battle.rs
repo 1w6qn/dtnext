@@ -2781,6 +2781,15 @@ fn battle_finish_checked(
         if refund > 0 {
             grant_ap(state, now, refund)?;
         }
+        crate::mission::on_collection_battle(state, package, now, &crate::mission::CollectionBattle {
+            stage_id: &stage.stage_id,
+            started_at,
+            ap_spent: ap_charged.saturating_sub(refund),
+            rank: complete_state,
+            kills,
+            campaign: false,
+            squad: &squad,
+        })?;
         if let Some(entry) = obsidian_entry {
             outcome.item_return =
                 obsidian::refund_tickets(state, &entry, entry.ticket_fail_return)?;
@@ -3320,6 +3329,15 @@ fn battle_finish_checked(
     }
     // 任务进度：关卡通关 / 助战 / 代理 / 接管 / 剿灭 / 击杀事件
     // （语义对齐参考实现 mission/templates/stage.ts 的分支口径）。
+    crate::mission::on_collection_battle(state, package, now, &crate::mission::CollectionBattle {
+        stage_id: &stage.stage_id,
+        started_at,
+        ap_spent: ap_charged.saturating_sub(outcome.ap_fail_return),
+        rank: complete_state,
+        kills,
+        campaign: stage.is_campaign(),
+        squad: &squad,
+    })?;
     if complete_state >= 2 {
         crate::mission::mission_only::record_battle(
             state,
@@ -3550,6 +3568,16 @@ pub fn battle_finish_replay(
         write_stage_entry(state, replay.stage_id, &entry)?;
     }
     if let Some(package) = package {
+        let ap_charged = pending.get("apCharged").and_then(Value::as_i64).unwrap_or(0);
+        crate::mission::on_collection_battle(state, package, now, &crate::mission::CollectionBattle {
+            stage_id: replay.stage_id,
+            started_at,
+            ap_spent: ap_charged.saturating_sub(replay.ap_fail_return),
+            rank: replay.complete_state,
+            kills: replay.kills,
+            campaign: replay.campaign,
+            squad: replay.squad,
+        })?;
         let crystal_arrow_battle = act32side::stage_belongs(replay.stage_id);
         if crystal_arrow_battle {
             crystal_arrow::record_campaign(state, package, replay.stage_id, started_at, replay.kills)?;

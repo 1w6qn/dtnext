@@ -1049,6 +1049,9 @@ fn advance_after_exit(
         }
         if !recalled {
             super::training::pass_zone(state, current, zone)?;
+            if zone > 0 {
+                super::collection::pass_zone(state, pkg, now)?;
+            }
         }
         run_counter_add(state, &["passedZones"], 1);
         player["state"] = json!("WAIT_MOVE");
@@ -1063,6 +1066,9 @@ fn advance_after_exit(
     merge_generated_zones(&mut map, &generated);
     current["map"] = map;
     player["cursor"] = json!({ "zone": next_zone, "position": null });
+    if zone > 0 {
+        super::collection::pass_zone(state, pkg, now)?;
+    }
     if theme == "rogue_5" {
         super::recruit::reward_stashed_recruit_on_floor(
             state,

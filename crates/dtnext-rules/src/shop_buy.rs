@@ -610,7 +610,7 @@ pub fn buy_store_good(
                         buy_progress_tier(state, package, now, table, kind, progress_good_id)?;
                     if outcome.accepted {
                         if let Some(pkg) = package {
-                            crate::mission::on_shop_purchase(state, pkg, kind.store_key(), 0)?;
+                            crate::mission::on_shop_purchase(state, pkg, now, kind.store_key(), 0)?;
                         }
                     }
                     return Ok(outcome);
@@ -791,7 +791,7 @@ pub fn buy_store_good(
             } else {
                 0
             };
-            crate::mission::on_shop_purchase(state, pkg, kind.store_key(), social_point)?;
+            crate::mission::on_shop_purchase(state, pkg, now, kind.store_key(), social_point)?;
         }
         Ok(BuyOutcome::accepted(items))
     })

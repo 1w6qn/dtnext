@@ -60,3 +60,25 @@ pub(super) async fn dispatch(
     .await;
     Ok(shard_reply(reply, status))
 }
+
+pub(super) async fn claim_collection_rewards(
+    state: &ServerState,
+    uid: &str,
+    body: &[u8],
+    clock: Clock,
+    status: u16,
+) -> Result<Response<Full<Bytes>>, Infallible> {
+    let Ok(request) = request::ActivityGetCollectionRewardRequest::parse(body) else {
+        return Ok(bad_request());
+    };
+    let now = clock.server_time_seconds();
+    let reply = send_to_shard(state, uid, |reply| ShardRequest::ClaimCollectionRewards {
+        uid: uid.to_owned(),
+        now,
+        activity_id: request.activity_id,
+        index: request.index,
+        reply,
+    })
+    .await;
+    Ok(shard_reply(reply, status))
+}

@@ -1551,3 +1551,5 @@ pub const OP_FLOAT_PARADE: u16 = 342;
 pub const OP_MAIN_BUFF: u16 = 343;
 pub const OP_ACT5D0: u16 = 344;
 pub const OP_MAINSS: u16 = 345;
+/// 限时收集进度与领奖，随 OP_USER_COMMIT_V2 保存已提交分区。
+pub const OP_COLLECTION: u16 = 346;

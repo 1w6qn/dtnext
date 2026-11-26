@@ -20,6 +20,7 @@ use crate::char_ops::{
     char_i64, char_id_of, char_object, costs_affordable, pay_costs, set_char_value, CharCostItem,
     CHARACTER_TABLE, CHARS_CONTAINER, ITEM_TYPE_ENUM,
 };
+use crate::mission::collection::{record_operator, OperatorEvent};
 use crate::RuleError;
 
 /// gamedata_const 的表名与根类名（升级曲线 / 精英化金币）。
@@ -533,7 +534,8 @@ pub fn upgrade_char(
         state.inventory_add(item_id, -count)?;
     }
     crate::item::debit_gold(state, Some(package), now, gold)?;
-    let level_changed = level != char_i64(&char, "level").unwrap_or(0);
+    let previous_level = char_i64(&char, "level").unwrap_or(0);
+    let level_changed = level != previous_level;
     let exp_changed = exp != char_i64(&char, "exp").unwrap_or(0);
     if level_changed {
         set_char_value(state, char_inst_id, "level", json!(level))?;
@@ -544,7 +546,12 @@ pub fn upgrade_char(
     reconcile_skills(state, package, char_inst_id, &char_id)?;
     // 任务事件：干员升级（UpgradeChar）。
     crate::mission::on_char_upgrade(state, package, char_inst_id)?;
-    crate::mission::mission_only::record_char_exp(state, package, now, exp_total - remaining)?;
+    let gained_exp = exp_total - remaining;
+    crate::mission::mission_only::record_char_exp(state, package, now, gained_exp)?;
+    crate::mission::on_collection_char_training(state, package, now, gold, gained_exp)?;
+    if level_changed {
+        record_operator(state, package, now, char_inst_id, OperatorEvent::Level { previous: previous_level })?;
+    }
     Ok(GrowthOutcome::done(char_inst_id))
 }
 
@@ -645,6 +652,8 @@ pub fn evolve_char(
     reconcile_equips(state, package, char_inst_id, &char_id)?;
     // 任务事件：干员精英化（EvolveChar）。
     crate::mission::on_evolve_char(state, package, dest_evolve_phase)?;
+    crate::mission::on_collection_char_training(state, package, now, gold, 0)?;
+    record_operator(state, package, now, char_inst_id, OperatorEvent::Evolve { previous: current_phase })?;
     Ok(GrowthOutcome::done(char_inst_id))
 }
 
@@ -756,6 +765,7 @@ pub fn evolve_char_use_item(
     set_char_value(state, char_inst_id, "skin", json!(format!("{char_id}#2")))?;
     reconcile_skills(state, package, char_inst_id, &char_id)?;
     reconcile_equips(state, package, char_inst_id, &char_id)?;
+    record_operator(state, package, now, char_inst_id, OperatorEvent::Evolve { previous: phase })?;
     Ok(GrowthOutcome::done(char_inst_id))
 }
 
@@ -794,6 +804,9 @@ pub fn upgrade_char_level_max_use_item(
     balance.consume(state, item_id)?;
     set_char_value(state, char_inst_id, "level", json!(max_level))?;
     set_char_value(state, char_inst_id, "exp", json!(0))?;
+    record_operator(state, package, now, char_inst_id, OperatorEvent::Level {
+        previous: char_i64(&char, "level").unwrap_or(1),
+    })?;
     Ok(GrowthOutcome::done(char_inst_id))
 }
 

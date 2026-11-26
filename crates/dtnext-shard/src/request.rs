@@ -744,6 +744,13 @@ pub enum ShardRequest {
         claim: ActivityMissionClaim,
         reply: oneshot::Sender<ShardResult>,
     },
+    ClaimCollectionRewards {
+        uid: String,
+        now: i64,
+        activity_id: String,
+        index: i64,
+        reply: oneshot::Sender<ShardResult>,
+    },
     MainlineBp {
         uid: String,
         now: i64,
@@ -2440,6 +2447,7 @@ impl ShardRequest {
             | Self::ExchangeDiamondShard { uid, now, .. }
             | Self::UseItems { uid, now, .. }
             | Self::ConfirmActivityMission { uid, now, .. }
+            | Self::ClaimCollectionRewards { uid, now, .. }
             | Self::MainlineBp { uid, now, .. }
             | Self::ConfirmMission { uid, now, .. }
             | Self::ConfirmMissionList { uid, now, .. }

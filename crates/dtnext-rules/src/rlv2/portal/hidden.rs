@@ -205,13 +205,12 @@ pub(in crate::rlv2) fn enter_hidden(
         .filter(|id| !held.contains(id))
         .copied()
         .collect::<Vec<_>>();
-    let reward = (!eligible.is_empty())
-        .then(|| eligible[(rng_seed as usize) % eligible.len()])
-        .map(|id| {
-            super::super::add_inventory_relic(current, id, now);
-            json!({"id":id,"type":"ITEM","count":1})
-        });
-    Ok(reward)
+    if eligible.is_empty() {
+        return Ok(None);
+    }
+    let id = eligible[(rng_seed as usize) % eligible.len()];
+    super::super::gain_exploration_relic(state, pkg, current, "rogue_4", id, now)?;
+    Ok(Some(json!({"id":id,"type":"ITEM","count":1})))
 }
 
 pub(in crate::rlv2) fn leave(

@@ -72,7 +72,11 @@ pub fn move_and_battle_start(
         Some("rogue_5") => super::jiyuan::validate_squad(state, squad)?,
         _ => {}
     }
-    start_battle_at_node(state, pkg, now, to)
+    let mut candidate = state.fork();
+    let id = start_battle_at_node(&mut candidate, pkg, now, to)?;
+    super::collection::record_battle_squad(&mut candidate, pkg, now, squad)?;
+    *state = candidate;
+    Ok(id)
 }
 
 pub(super) fn start_battle_at_node(
@@ -329,6 +333,7 @@ pub(super) fn start_battle_at_node(
             "ts": now,
         }),
     )?;
+    super::collection::visit_node(state, pkg, now, node_type)?;
     Ok(battle_id)
 }
 
@@ -345,6 +350,7 @@ pub fn start_queued_battle(
         super::jiyuan::validate_squad(&mut candidate, squad)?;
     }
     let id = start_queued_battle_inner(&mut candidate, pkg, now, stage_id, squad)?;
+    super::collection::record_battle_squad(&mut candidate, pkg, now, squad)?;
     *state = candidate;
     Ok(id)
 }
@@ -935,6 +941,7 @@ fn battle_finish_inner(
         if let Some(detail) = pkg.record(RLV2_TABLE, RLV2_DETAILS, &theme) {
             super::jiyuan::settle_stele(
                 state,
+                pkg,
                 &detail,
                 outcome.jiyuan.body_defeated,
                 outcome.jiyuan.body_hp,
@@ -1267,6 +1274,7 @@ fn battle_finish_inner(
     pending[position] = event;
     player["state"] = json!("PENDING");
     state.set_value(&["rlv2", "current", "player"], player)?;
+    super::collection::battle_finished(state, pkg, now, &snapshot, outcome, victory)?;
     crate::ext::ext_remove(state, &["rlv2", "battle"])?;
     Ok(BattleFinishOutcome {
         victory,
