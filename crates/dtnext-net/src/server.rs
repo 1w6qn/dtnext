@@ -79,6 +79,9 @@ mod act_dp_routes;
 #[path = "boss_rush_routes.rs"]
 mod boss_rush_routes;
 
+#[path = "interlock_routes.rs"]
+mod interlock_routes;
+
 #[path = "mainline_bp_routes.rs"]
 mod mainline_bp_routes;
 
@@ -4022,6 +4025,17 @@ async fn handle_inner(
         | Handler::BossRushRelicSelect
         | Handler::BossRushRelicUpgrade => {
             boss_rush_routes::dispatch(handler, &state, &uid, &body, clock, endpoint.status).await
+        }
+        Handler::InterlockMilestone
+        | Handler::InterlockMilestoneBatch
+        | Handler::InterlockRefreshSquad
+        | Handler::InterlockSetSquad
+        | Handler::InterlockSetDefend
+        | Handler::InterlockBattleStart
+        | Handler::InterlockBattleFinish
+        | Handler::InterlockFinalBattleStart
+        | Handler::InterlockFinalBattleFinish => {
+            interlock_routes::dispatch(handler, &state, &uid, &body, clock, endpoint.status).await
         }
         Handler::MainlineBpRewardMilestone
         | Handler::MainlineBpRewardAll

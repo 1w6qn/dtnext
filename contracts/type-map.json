@@ -7,14 +7,14 @@
     "classes": 24518,
     "request_classes": 747,
     "response_classes": 686,
-    "paths": 487,
-    "both": 380,
+    "paths": 496,
+    "both": 389,
     "request_only": 3,
     "response_only": 2,
     "unmatched": 102,
     "bind_pairs": 13,
     "bind_hits": 13,
-    "manual_overrides": 245
+    "manual_overrides": 254
   },
   "ground_truth": [
     {
@@ -3639,6 +3639,553 @@
         ]
       },
       "envelope": "delta"
+    },
+    {
+      "path": "/activity/interlock/battleFinish",
+      "request": {
+        "class": "Act1LockInterlockBattleFinishRequest",
+        "confidence": "manual-override",
+        "base": "CommonFinishBattleRequest",
+        "fields": [
+          {
+            "name": "activityId",
+            "ty": "string"
+          },
+          {
+            "name": "data",
+            "ty": "string"
+          },
+          {
+            "name": "battleData",
+            "ty": "CommonFinishBattleRequest.BattleDataInRequest"
+          }
+        ]
+      },
+      "response": {
+        "class": "Act1LockInterlockBattleFinishResponse",
+        "confidence": "manual-override",
+        "base": "DefaultFinishBattleResponse",
+        "fields": [
+          {
+            "name": "playerDataDelta",
+            "ty": "PlayerDataDelta"
+          },
+          {
+            "name": "pushMessage",
+            "ty": "List<PlayerPushMessage>"
+          },
+          {
+            "name": "result",
+            "ty": "int"
+          },
+          {
+            "name": "apFailReturn",
+            "ty": "int"
+          },
+          {
+            "name": "itemReturn",
+            "ty": "List<RewardModel>"
+          },
+          {
+            "name": "rewards",
+            "ty": "List<RewardModel>"
+          },
+          {
+            "name": "unusualRewards",
+            "ty": "List<RewardModel>"
+          },
+          {
+            "name": "overrideRewards",
+            "ty": "List<RewardModel>"
+          },
+          {
+            "name": "additionalRewards",
+            "ty": "List<RewardModel>"
+          },
+          {
+            "name": "diamondMaterialRewards",
+            "ty": "List<RewardModel>"
+          },
+          {
+            "name": "furnitureRewards",
+            "ty": "List<RewardModel>"
+          },
+          {
+            "name": "goldScale",
+            "ty": "float"
+          },
+          {
+            "name": "expScale",
+            "ty": "float"
+          },
+          {
+            "name": "firstRewards",
+            "ty": "List<RewardModel>"
+          },
+          {
+            "name": "unlockStages",
+            "ty": "string[]"
+          },
+          {
+            "name": "pryResult",
+            "ty": "List<PryResult>"
+          },
+          {
+            "name": "alert",
+            "ty": "List<ServiceAlertStruct>"
+          },
+          {
+            "name": "suggestFriend",
+            "ty": "bool"
+          },
+          {
+            "name": "extra",
+            "ty": "FinishBattleResponseExtraData"
+          }
+        ]
+      },
+      "envelope": "delta",
+      "evidence": "PC 2.7.71 Torappu.Activity.Act1Lock.Act1LockService.INTERLOCK_BATTLE_FINISH 与对应 DTO，PC 2.7.91 声明一致。"
+    },
+    {
+      "path": "/activity/interlock/battleStart",
+      "request": {
+        "class": "Act1LockInterlockBattleStartRequest",
+        "confidence": "manual-override",
+        "base": null,
+        "fields": [
+          {
+            "name": "activityId",
+            "ty": "string"
+          },
+          {
+            "name": "stageId",
+            "ty": "string"
+          },
+          {
+            "name": "useSpecial",
+            "ty": "bool"
+          }
+        ]
+      },
+      "response": {
+        "class": "Act1LockInterlockBattleStartResponse",
+        "confidence": "manual-override",
+        "base": "DefaultStartBattleResponse",
+        "fields": [
+          {
+            "name": "playerDataDelta",
+            "ty": "PlayerDataDelta"
+          },
+          {
+            "name": "pushMessage",
+            "ty": "List<PlayerPushMessage>"
+          },
+          {
+            "name": "result",
+            "ty": "int"
+          },
+          {
+            "name": "battleId",
+            "ty": "string"
+          },
+          {
+            "name": "isApProtect",
+            "ty": "bool"
+          },
+          {
+            "name": "apFailReturn",
+            "ty": "int"
+          },
+          {
+            "name": "notifyPowerScoreNotEnoughIfFailed",
+            "ty": "bool"
+          },
+          {
+            "name": "inApProtectPeriod",
+            "ty": "bool"
+          }
+        ]
+      },
+      "envelope": "delta",
+      "evidence": "PC 2.7.71 Torappu.Activity.Act1Lock.Act1LockService.INTERLOCK_BATTLE_START 与对应 DTO，PC 2.7.91 声明一致。"
+    },
+    {
+      "path": "/activity/interlock/finalBattleFinish",
+      "request": {
+        "class": "Act1LockFinalBattleFinishRequest",
+        "confidence": "manual-override",
+        "base": "CommonFinishBattleRequest",
+        "fields": [
+          {
+            "name": "activityId",
+            "ty": "string"
+          },
+          {
+            "name": "data",
+            "ty": "string"
+          },
+          {
+            "name": "battleData",
+            "ty": "CommonFinishBattleRequest.BattleDataInRequest"
+          }
+        ]
+      },
+      "response": {
+        "class": "Act1LockFinalBattleFinishResponse",
+        "confidence": "manual-override",
+        "base": "DefaultFinishBattleResponse",
+        "fields": [
+          {
+            "name": "playerDataDelta",
+            "ty": "PlayerDataDelta"
+          },
+          {
+            "name": "pushMessage",
+            "ty": "List<PlayerPushMessage>"
+          },
+          {
+            "name": "result",
+            "ty": "int"
+          },
+          {
+            "name": "apFailReturn",
+            "ty": "int"
+          },
+          {
+            "name": "itemReturn",
+            "ty": "List<RewardModel>"
+          },
+          {
+            "name": "rewards",
+            "ty": "List<RewardModel>"
+          },
+          {
+            "name": "unusualRewards",
+            "ty": "List<RewardModel>"
+          },
+          {
+            "name": "overrideRewards",
+            "ty": "List<RewardModel>"
+          },
+          {
+            "name": "additionalRewards",
+            "ty": "List<RewardModel>"
+          },
+          {
+            "name": "diamondMaterialRewards",
+            "ty": "List<RewardModel>"
+          },
+          {
+            "name": "furnitureRewards",
+            "ty": "List<RewardModel>"
+          },
+          {
+            "name": "goldScale",
+            "ty": "float"
+          },
+          {
+            "name": "expScale",
+            "ty": "float"
+          },
+          {
+            "name": "firstRewards",
+            "ty": "List<RewardModel>"
+          },
+          {
+            "name": "unlockStages",
+            "ty": "string[]"
+          },
+          {
+            "name": "pryResult",
+            "ty": "List<PryResult>"
+          },
+          {
+            "name": "alert",
+            "ty": "List<ServiceAlertStruct>"
+          },
+          {
+            "name": "suggestFriend",
+            "ty": "bool"
+          },
+          {
+            "name": "extra",
+            "ty": "FinishBattleResponseExtraData"
+          },
+          {
+            "name": "basicDrop",
+            "ty": "int"
+          },
+          {
+            "name": "stageKeyDropList",
+            "ty": "List<StageKeyDropData>"
+          }
+        ]
+      },
+      "envelope": "delta",
+      "evidence": "PC 2.7.71 Torappu.Activity.Act1Lock.Act1LockService.FINAL_BATTLE_FINISH 与对应 DTO，PC 2.7.91 声明一致。"
+    },
+    {
+      "path": "/activity/interlock/finalBattleStart",
+      "request": {
+        "class": "Act1LockFinalBattleStartRequest",
+        "confidence": "manual-override",
+        "base": null,
+        "fields": [
+          {
+            "name": "activityId",
+            "ty": "string"
+          },
+          {
+            "name": "stageId",
+            "ty": "string"
+          },
+          {
+            "name": "useSpecial",
+            "ty": "bool"
+          },
+          {
+            "name": "usePracticeTicket",
+            "ty": "bool"
+          },
+          {
+            "name": "isReplay",
+            "ty": "bool"
+          }
+        ]
+      },
+      "response": {
+        "class": "Act1LockFinalBattleStartResponse",
+        "confidence": "manual-override",
+        "base": "DefaultStartBattleResponse",
+        "fields": [
+          {
+            "name": "playerDataDelta",
+            "ty": "PlayerDataDelta"
+          },
+          {
+            "name": "pushMessage",
+            "ty": "List<PlayerPushMessage>"
+          },
+          {
+            "name": "result",
+            "ty": "int"
+          },
+          {
+            "name": "battleId",
+            "ty": "string"
+          },
+          {
+            "name": "isApProtect",
+            "ty": "bool"
+          },
+          {
+            "name": "apFailReturn",
+            "ty": "int"
+          },
+          {
+            "name": "notifyPowerScoreNotEnoughIfFailed",
+            "ty": "bool"
+          },
+          {
+            "name": "inApProtectPeriod",
+            "ty": "bool"
+          }
+        ]
+      },
+      "envelope": "delta",
+      "evidence": "PC 2.7.71 Torappu.Activity.Act1Lock.Act1LockService.FINAL_BATTLE_START 与对应 DTO，PC 2.7.91 声明一致。"
+    },
+    {
+      "path": "/activity/interlock/milestone",
+      "request": {
+        "class": "Act1LockGetMilestoneRequest",
+        "confidence": "manual-override",
+        "base": null,
+        "fields": [
+          {
+            "name": "activityId",
+            "ty": "string"
+          },
+          {
+            "name": "mid",
+            "ty": "string"
+          }
+        ]
+      },
+      "response": {
+        "class": "Act1LockGetMilestoneRespone",
+        "confidence": "manual-override",
+        "base": "PlayerDeltaResponse",
+        "fields": [
+          {
+            "name": "playerDataDelta",
+            "ty": "PlayerDataDelta"
+          },
+          {
+            "name": "pushMessage",
+            "ty": "List<PlayerPushMessage>"
+          },
+          {
+            "name": "items",
+            "ty": "List<ActivityItemModel>"
+          }
+        ]
+      },
+      "envelope": "delta",
+      "evidence": "PC 2.7.71 Torappu.Activity.Act1Lock.Act1LockService.GET_MILESTONE 与对应 DTO，PC 2.7.91 声明一致。"
+    },
+    {
+      "path": "/activity/interlock/milestoneBatch",
+      "request": {
+        "class": "Act1LockGetMilestoneBatchRequest",
+        "confidence": "manual-override",
+        "base": null,
+        "fields": [
+          {
+            "name": "activityId",
+            "ty": "string"
+          }
+        ]
+      },
+      "response": {
+        "class": "Act1LockGetMilestoneBatchRespone",
+        "confidence": "manual-override",
+        "base": "PlayerDeltaResponse",
+        "fields": [
+          {
+            "name": "playerDataDelta",
+            "ty": "PlayerDataDelta"
+          },
+          {
+            "name": "pushMessage",
+            "ty": "List<PlayerPushMessage>"
+          },
+          {
+            "name": "items",
+            "ty": "List<ActivityItemModel>"
+          }
+        ]
+      },
+      "envelope": "delta",
+      "evidence": "PC 2.7.71 Torappu.Activity.Act1Lock.Act1LockService.GET_MILESTONE_BATCH 与对应 DTO，PC 2.7.91 声明一致。"
+    },
+    {
+      "path": "/activity/interlock/refreshSquad",
+      "request": {
+        "class": "Act1LockRefreshSquadRequest",
+        "confidence": "manual-override",
+        "base": null,
+        "fields": [
+          {
+            "name": "activityId",
+            "ty": "string"
+          },
+          {
+            "name": "stageId",
+            "ty": "string"
+          }
+        ]
+      },
+      "response": {
+        "class": "Act1LockRefreshSquadResponse",
+        "confidence": "manual-override",
+        "base": "PlayerDeltaResponse",
+        "fields": [
+          {
+            "name": "playerDataDelta",
+            "ty": "PlayerDataDelta"
+          },
+          {
+            "name": "pushMessage",
+            "ty": "List<PlayerPushMessage>"
+          },
+          {
+            "name": "trimDefend",
+            "ty": "bool"
+          }
+        ]
+      },
+      "envelope": "delta",
+      "evidence": "PC 2.7.71 Torappu.Activity.Act1Lock.Act1LockService.REFRESH_SQUAD 与对应 DTO，PC 2.7.91 声明一致。"
+    },
+    {
+      "path": "/activity/interlock/setDefend",
+      "request": {
+        "class": "Act1LockSetDefendRequest",
+        "confidence": "manual-override",
+        "base": null,
+        "fields": [
+          {
+            "name": "activityId",
+            "ty": "string"
+          },
+          {
+            "name": "stageId",
+            "ty": "string"
+          },
+          {
+            "name": "isDefend",
+            "ty": "bool"
+          }
+        ]
+      },
+      "response": {
+        "class": "Act1LockSetDefendResponse",
+        "confidence": "manual-override",
+        "base": "PlayerDeltaResponse",
+        "fields": [
+          {
+            "name": "playerDataDelta",
+            "ty": "PlayerDataDelta"
+          },
+          {
+            "name": "pushMessage",
+            "ty": "List<PlayerPushMessage>"
+          }
+        ]
+      },
+      "envelope": "delta",
+      "evidence": "PC 2.7.71 Torappu.Activity.Act1Lock.Act1LockService.SET_DEFEND 与对应 DTO，PC 2.7.91 声明一致。"
+    },
+    {
+      "path": "/activity/interlock/setSquad",
+      "request": {
+        "class": "Act1LockSetSquadRequest",
+        "confidence": "manual-override",
+        "base": null,
+        "fields": [
+          {
+            "name": "activityId",
+            "ty": "string"
+          },
+          {
+            "name": "stageId",
+            "ty": "string"
+          },
+          {
+            "name": "squad",
+            "ty": "RequestSquadSlot[]"
+          }
+        ]
+      },
+      "response": {
+        "class": "Act1LockSetSquadResponse",
+        "confidence": "manual-override",
+        "base": "PlayerDeltaResponse",
+        "fields": [
+          {
+            "name": "playerDataDelta",
+            "ty": "PlayerDataDelta"
+          },
+          {
+            "name": "pushMessage",
+            "ty": "List<PlayerPushMessage>"
+          }
+        ]
+      },
+      "envelope": "delta",
+      "evidence": "PC 2.7.71 Torappu.Activity.Act1Lock.Act1LockService.SET_SQUAD 与对应 DTO，PC 2.7.91 声明一致。"
     },
     {
       "path": "/activity/recycleCharms",

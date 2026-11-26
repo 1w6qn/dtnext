@@ -205,6 +205,25 @@ pub enum ActDpCommand {
     },
 }
 
+pub enum InterlockCommand {
+    Claim { milestone_id: Option<String> },
+    RefreshSquad { stage_id: String },
+    SetSquad { stage_id: String, squad: serde_json::Value },
+    SetDefend { stage_id: String, is_defend: bool },
+    Start {
+        stage_id: String,
+        use_special: bool,
+        practice: bool,
+        replay: bool,
+        final_trial: bool,
+    },
+    Finish {
+        data: String,
+        battle_data: Option<serde_json::Value>,
+        final_trial: bool,
+    },
+}
+
 pub enum ArkOdcCommand {
     BattleStart {
         group_id: String,
@@ -1519,6 +1538,13 @@ pub enum ShardRequest {
         command: ActDpCommand,
         reply: oneshot::Sender<ShardResult>,
     },
+    Interlock {
+        uid: String,
+        now: i64,
+        activity_id: String,
+        command: InterlockCommand,
+        reply: oneshot::Sender<ShardResult>,
+    },
     ArkOdc {
         uid: String,
         now: i64,
@@ -2526,6 +2552,7 @@ impl ShardRequest {
             | Self::Arcade { uid, now, .. }
             | Self::BossRush { uid, now, .. }
             | Self::ActDp { uid, now, .. }
+            | Self::Interlock { uid, now, .. }
             | Self::FootballBattleStart { uid, now, .. }
             | Self::Act9D0ReadNews { uid, now, .. }
             | Self::Act13Side { uid, now, .. }

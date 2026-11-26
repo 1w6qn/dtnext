@@ -65,6 +65,7 @@ mod act55side;
 pub mod main_buff;
 pub mod mission_only;
 mod boss_rush;
+pub(crate) mod interlock;
 
 pub(crate) use act11d0::{record_wolumonde_battle, WolumondeBattle};
 pub(crate) use act24side::{record_act24side_battle, refresh_act24side_missions};
@@ -118,6 +119,7 @@ pub fn confirm_activity_missions(
     match activity_id {
         mission_only::ID => mission_only::confirm(state, pkg, now, claim),
         main_buff::ID => main_buff::claim(state, pkg, now, claim),
+        crate::interlock::ID => interlock::claim(state, pkg, now, claim),
         crate::act11d0::ORIGINAL | crate::act11d0::RERUN => {
             act11d0::confirm_wolumonde_missions(state, pkg, now, activity_id, claim)
         }

@@ -740,6 +740,78 @@
    "note": "PC 2.7.71 Torappu.UI.BossRush.BossRushService。"
   },
   {
+   "code": "GET_MILESTONE",
+   "path": "/activity/interlock/milestone",
+   "raw_path": "/activity/interlock/milestone",
+   "match": "exact",
+   "refs": 1,
+   "note": "PC 2.7.71 Torappu.Activity.Act1Lock.Act1LockService.GET_MILESTONE，PC 2.7.91 路径一致。"
+  },
+  {
+   "code": "GET_MILESTONE_BATCH",
+   "path": "/activity/interlock/milestoneBatch",
+   "raw_path": "/activity/interlock/milestoneBatch",
+   "match": "exact",
+   "refs": 1,
+   "note": "PC 2.7.71 Torappu.Activity.Act1Lock.Act1LockService.GET_MILESTONE_BATCH，PC 2.7.91 路径一致。"
+  },
+  {
+   "code": "REFRESH_SQUAD",
+   "path": "/activity/interlock/refreshSquad",
+   "raw_path": "/activity/interlock/refreshSquad",
+   "match": "exact",
+   "refs": 1,
+   "note": "PC 2.7.71 Torappu.Activity.Act1Lock.Act1LockService.REFRESH_SQUAD，PC 2.7.91 路径一致。"
+  },
+  {
+   "code": "SET_SQUAD",
+   "path": "/activity/interlock/setSquad",
+   "raw_path": "/activity/interlock/setSquad",
+   "match": "exact",
+   "refs": 1,
+   "note": "PC 2.7.71 Torappu.Activity.Act1Lock.Act1LockService.SET_SQUAD，PC 2.7.91 路径一致。"
+  },
+  {
+   "code": "SET_DEFEND",
+   "path": "/activity/interlock/setDefend",
+   "raw_path": "/activity/interlock/setDefend",
+   "match": "exact",
+   "refs": 1,
+   "note": "PC 2.7.71 Torappu.Activity.Act1Lock.Act1LockService.SET_DEFEND，PC 2.7.91 路径一致。"
+  },
+  {
+   "code": "INTERLOCK_BATTLE_START",
+   "path": "/activity/interlock/battleStart",
+   "raw_path": "activity/interlock/battleStart",
+   "match": "exact",
+   "refs": 1,
+   "note": "PC 2.7.71 Torappu.Activity.Act1Lock.Act1LockService.INTERLOCK_BATTLE_START，PC 2.7.91 路径一致。"
+  },
+  {
+   "code": "INTERLOCK_BATTLE_FINISH",
+   "path": "/activity/interlock/battleFinish",
+   "raw_path": "activity/interlock/battleFinish",
+   "match": "exact",
+   "refs": 1,
+   "note": "PC 2.7.71 Torappu.Activity.Act1Lock.Act1LockService.INTERLOCK_BATTLE_FINISH，PC 2.7.91 路径一致。"
+  },
+  {
+   "code": "FINAL_BATTLE_START",
+   "path": "/activity/interlock/finalBattleStart",
+   "raw_path": "activity/interlock/finalBattleStart",
+   "match": "exact",
+   "refs": 1,
+   "note": "PC 2.7.71 Torappu.Activity.Act1Lock.Act1LockService.FINAL_BATTLE_START，PC 2.7.91 路径一致。"
+  },
+  {
+   "code": "FINAL_BATTLE_FINISH",
+   "path": "/activity/interlock/finalBattleFinish",
+   "raw_path": "activity/interlock/finalBattleFinish",
+   "match": "exact",
+   "refs": 1,
+   "note": "PC 2.7.71 Torappu.Activity.Act1Lock.Act1LockService.FINAL_BATTLE_FINISH，PC 2.7.91 路径一致。"
+  },
+  {
    "code": "CONFIRM_MISSION",
    "path": "/activity/confirmActivityMission",
    "raw_path": "/activity/confirmActivityMission",
