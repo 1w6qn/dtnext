@@ -11,6 +11,7 @@ pub mod act25side;
 pub mod act13d5;
 pub mod act13side;
 pub mod act17side;
+pub mod act19side;
 pub mod act20side;
 pub mod act21side;
 pub mod act27side;

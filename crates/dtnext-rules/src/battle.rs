@@ -533,6 +533,7 @@ fn apply_battle_favor(
         return;
     }
     let has_event_bonus = crate::act11d0::stage_belongs(stage)
+        || crate::act19side::stage_belongs(stage)
         || act20side::stage_belongs(stage)
         || crate::act21side::stage_belongs(stage)
         || crate::act25side::content::stage_belongs(stage)
@@ -570,6 +571,7 @@ fn apply_battle_favor(
                     }
                 } else if cart::favor_bonus(package, stage, started_at, &char_id)
                     || crate::act29side::favor_bonus(package, stage, started_at, &char_id)
+                    || crate::act19side::favor_bonus(package, stage, started_at, &char_id)
                     || crate::act36side::favor_bonus(package, stage, started_at, &char_id)
                     || crate::act44side::favor_bonus(package, stage, started_at, &char_id)
                 {
@@ -682,6 +684,7 @@ pub(crate) fn resolve_stage_at(package: &Package, stage_id: &str, now: i64) -> O
 pub(crate) fn stage_record_at<'a>(package: &'a Package, stage_id: &str, now: i64) -> Option<dtnext_data::Record<'a>> {
     if crate::act11d0::retro_stage(package, stage_id, now)
         || act20side::retro_stage(package, stage_id, now)
+        || crate::act19side::retro_stage(package, stage_id, now)
         || crate::act21side::retro_stage(package, stage_id, now)
         || crate::act25side::content::retro_stage(package, stage_id, now)
         || volcano::retro_stage(package, stage_id, now)
@@ -846,6 +849,7 @@ pub(crate) fn resolve_player_stage_at(
         || !crate::act12side::stage_available(state, package, now, &stage)
         || !crate::act24side::stage_available(state, package, now, &stage)
         || !crate::act24side::stage_item_unlocked(state, package, &stage.stage_id)
+        || !crate::act19side::player_stage_open(state, package, &stage.stage_id, now)
         || !act20side::player_stage_open(state, package, &stage.stage_id, now)
         || !crate::act21side::player_stage_open(state, package, &stage.stage_id, now)
         || !crate::act25side::content::player_stage_open(state, package, &stage.stage_id, now)
@@ -986,6 +990,9 @@ pub fn stage_not_open_yet(package: &Package, stage_id: &str, now: i64) -> bool {
         return !open;
     }
     if let Some(open) = crate::act21side::stage_open(package, stage_id, now) {
+        return !open;
+    }
+    if let Some(open) = crate::act19side::stage_open(package, stage_id, now) {
         return !open;
     }
     if let Some(open) = crate::act11d0::stage_open(package, stage_id, now) {
@@ -1268,6 +1275,12 @@ pub(crate) fn scan_unlock_chain(
         if act20side::stage_belongs(stage_id)
             && (stage_not_open_yet(package, stage_id, now)
                 || !act20side::player_stage_open(state, package, stage_id, now))
+        {
+            continue;
+        }
+        if crate::act19side::stage_belongs(stage_id)
+            && (stage_not_open_yet(package, stage_id, now)
+                || !crate::act19side::player_stage_open(state, package, stage_id, now))
         {
             continue;
         }
@@ -1913,6 +1926,16 @@ fn battle_start_checked(
     if !stage_conditions_satisfied(state, &stage.unlock_conditions) {
         return Ok(rejected);
     }
+    if matches!(requested, "act19side_s01" | "act19side_s02") {
+        let allowed = |char_id: &str| crate::act19side::hidden::operator_allowed(requested, char_id);
+        if options.assist_friend.is_some_and(|id| !allowed(id))
+            || squad_char_stats(state, squad)
+                .iter()
+                .any(|(id, _, _)| !allowed(id))
+        {
+            return Ok(rejected);
+        }
+    }
     // 开局条件（stageStartConds）：如 8-16 / 14-19 要求编队带「精英二阿米娅」。
     // isNotPass=true 表示只在关卡未通关时校验（见 StageStartCond 注释）。
     if let Some(cond) = stage_start_cond(package, &stage.stage_id) {
@@ -2264,6 +2287,7 @@ fn battle_finish_checked(
         .and_then(|value| value.get("activityId"))
         .and_then(Value::as_str);
     let terra_battle = crate::act36side::is_stage(&stage_id);
+    let dorothy_battle = crate::act19side::stage_belongs(&stage_id);
     let started_at = pending.get("ts").and_then(Value::as_i64).unwrap_or(now);
     let act27_id = volcano::stage_belongs(&stage_id)
         .then(|| volcano::edition(package, started_at, false))
@@ -2271,6 +2295,7 @@ fn battle_finish_checked(
     if act24_id.is_some()
         || act27_id.is_some()
         || terra_battle
+        || dorothy_battle
         || crate::act25side::content::stage_belongs(&stage_id)
         || crate::act29side::stage_belongs(&stage_id)
         || crate::act42side::stage_belongs(&stage_id)
@@ -2534,6 +2559,12 @@ fn battle_finish_checked(
         _ => (0.0, 0.0),
     };
     let mut first_reward_bundles = stage.first_rewards.clone();
+    if dorothy_battle {
+        crate::act19side::hidden::adjust_first_clear_rewards(
+            &stage.stage_id,
+            &mut first_reward_bundles,
+        );
+    }
     outcome.exp_scale = exp_scale;
     outcome.gold_scale = gold_scale;
     outcome.exp_gain = (stage.exp_gain as f64 * exp_scale).floor() as i64;
@@ -2574,6 +2605,21 @@ fn battle_finish_checked(
     }
     if complete_state >= 2 {
         crate::act13d5::on_stage_clear(state, package, now, &stage.stage_id)?;
+        if stage.stage_id == crate::act19side::MAIN_ENTRY && state_before < 2 {
+            crate::act19side::refresh(state, package, now)?;
+        }
+        if dorothy_battle {
+            crate::mission::record_act19side_battle(
+                state, package, started_at, &stage.stage_id, complete_state,
+            )?;
+            crate::act19side::hidden::record_battle(
+                state,
+                package,
+                &stage.stage_id,
+                complete_state,
+                &report["battleData"]["stats"],
+            )?;
+        }
         outcome.informant_unlock =
             crate::act44side::refresh(state, package, now, Some(&stage.stage_id))?;
         outcome.newspaper_unlocks =
@@ -2667,7 +2713,15 @@ fn battle_finish_checked(
     grant_player_exp(state, Some(package), outcome.exp_gain)?;
     // 实际发放的掉落写入 WAL，重放使用已记录的奖励。
     let (mut drop_bundles, mut unusual_bundles, mut additional_bundles, furniture_bundles) =
-        if campaign_entry { Default::default() } else { roll_stage_drops(&stage, &battle_id) };
+        if campaign_entry {
+            Default::default()
+        } else if let Some((normal, furniture)) = crate::act19side::drops::roll(
+            package, started_at, &stage.stage_id, &battle_id, victory_state,
+        ) {
+            (normal, Vec::new(), Vec::new(), furniture)
+        } else {
+            roll_stage_drops(&stage, &battle_id)
+        };
     if !campaign_entry {
         crate::act44side::adjust_drops(
             package, started_at, &stage, victory_state, &mut first_reward_bundles, &mut drop_bundles,
@@ -2687,6 +2741,11 @@ fn battle_finish_checked(
         crate::act11d0::adjust_drops(
             package, started_at, &stage, victory_state, &mut first_reward_bundles, &mut drop_bundles,
         );
+        if dorothy_battle {
+            crate::act19side::adjust_drops(
+                package, started_at, &stage, victory_state, &mut first_reward_bundles, &mut drop_bundles,
+            );
+        }
         crate::act12side::adjust_drops(
             package, now, &stage, victory_state, &battle_id,
             &mut first_reward_bundles, &mut drop_bundles,
@@ -2987,6 +3046,7 @@ fn battle_finish_checked(
             stage_id: &stage.stage_id,
             complete_state,
             enemy_stats: &enemy_stats,
+            char_stats: &report["battleData"]["stats"]["charStats"],
             extra_info: &extra_info,
             total_heal,
             deepsea_tech: tech.as_deref(),

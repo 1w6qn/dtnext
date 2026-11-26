@@ -720,8 +720,9 @@ impl PlayerWorker {
         &mut self,
         stage_id: &str,
         package: Option<&Package>,
+        now: i64,
     ) -> ShardResult {
-        let changed = dtnext_rules::unlock_hide_stage(&mut self.player, package, stage_id)
+        let changed = dtnext_rules::unlock_hide_stage(&mut self.player, package, now, stage_id)
             .map_err(ShardError::from)?;
         tracing::info!(stage_id, changed, "unlockHideStage");
         let part = self.take_delta_part();

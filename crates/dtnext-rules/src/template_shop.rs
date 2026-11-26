@@ -21,6 +21,7 @@
 //!   完成旧 WAL 迁移、确认不再需要恢复后方可移除。
 
 mod act13side;
+mod act19side;
 pub(crate) mod act25side;
 mod act29side;
 mod act44side;
@@ -106,6 +107,7 @@ impl TemplateShopTables {
                 .or_insert_with(|| casimir::catalog(shop_id));
         }
         deepsea::add_fallbacks(&mut shops);
+        act19side::add_fallbacks(&mut shops);
         act25side::add_fallbacks(&mut shops);
         shops
             .entry(volcano_event::ORIGINAL_SHOP)
@@ -397,6 +399,11 @@ impl TemplateShopTables {
         {
             return Ok(BuyOutcome::rejected());
         }
+        if matches!(shop_id, act19side::ORIGINAL_SHOP | act19side::RERUN_SHOP)
+            && !crate::act19side::entered(state)
+        {
+            return Ok(BuyOutcome::rejected());
+        }
         let Some(shop) = self.shops.get(shop_id) else {
             return Ok(BuyOutcome::rejected());
         };
@@ -619,6 +626,7 @@ impl TemplateShopTables {
                     ACT5SRE_SHOP_ID
                         | "shop_act20sre"
                         | RERUN_SHOP
+                        | act19side::RERUN_SHOP
                         | act25side::RERUN_SHOP
                         | act42side_economy::RERUN_SHOP
                         | volcano_event::RERUN_SHOP
@@ -633,6 +641,12 @@ impl TemplateShopTables {
                     "shop_act20sre" => {
                         crate::act20side::replicate_furniture(state, package, reward)?
                     }
+                    act19side::RERUN_SHOP => crate::grant::replicate_furniture(
+                        state,
+                        package,
+                        crate::act19side::RERUN,
+                        reward,
+                    )?,
                     act25side::RERUN_SHOP => {
                         act25side::replicate_furniture(state, package, reward)?
                     }
@@ -952,6 +966,16 @@ fn shop_windows(package: Option<&Package>) -> Option<Arc<ShopWindows>> {
 
 /// 商店当前是否在营业窗口内（内容包优先，外置表兜底；end<=0 表示无期限）。
 fn shop_open(shop_id: &str, shop: &Value, package: Option<&Package>, now: i64) -> bool {
+    if let Some(package) = package {
+        let edition = match shop_id {
+            act19side::ORIGINAL_SHOP => Some(crate::act19side::ORIGINAL),
+            act19side::RERUN_SHOP => Some(crate::act19side::RERUN),
+            _ => None,
+        };
+        if let Some(edition) = edition {
+            return crate::act19side::edition_at(package, now, true) == Some(edition);
+        }
+    }
     if let Some(index) = shop_windows(package) {
         if let Some(list) = index.windows.get(shop_id) {
             return list
