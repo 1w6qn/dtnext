@@ -884,6 +884,7 @@ pub(crate) fn resolve_player_stage_at(
     }
     if crate::vec_break::stage_belongs(package, stage_id)
         || crate::boss_rush::stage_belongs(package, stage_id)
+        || crate::act_dp::stage_belongs(package, stage_id)
     {
         return None;
     }
@@ -1337,6 +1338,7 @@ pub(crate) fn scan_unlock_chain(
         let stage_id = &index.ids[position];
         if crate::vec_break::stage_belongs(package, stage_id)
             || crate::boss_rush::stage_belongs(package, stage_id)
+            || crate::act_dp::stage_belongs(package, stage_id)
         {
             continue;
         }
@@ -2407,7 +2409,9 @@ fn battle_finish_checked(
     let Some(package) = package else {
         return Ok(empty);
     };
-    if crate::boss_rush::stage_belongs(package, &stage_id) {
+    if crate::boss_rush::stage_belongs(package, &stage_id)
+        || crate::act_dp::stage_belongs(package, &stage_id)
+    {
         return Ok(empty);
     }
     let act24_id = pending

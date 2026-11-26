@@ -1119,6 +1119,62 @@
       "evidence": "2.7.71 Torappu.Activity.Act1Arcade.ArcadeBattleFinishConfig.serviceCode 与同族 DTO。"
     },
     {
+      "path": "/activity/act1dp/battleStart",
+      "request": "ActVasebreakerBattleStartRequest",
+      "response": "ActVasebreakerBattleStartResponse",
+      "request_fields": [
+        { "name": "stageId", "ty": "string" },
+        { "name": "squad", "ty": "CommonStartBattleRequest.SquadModel" },
+        { "name": "assistFriend", "ty": "SquadFriendData" }
+      ],
+      "response_fields": [
+        { "name": "result", "ty": "int" },
+        { "name": "battleId", "ty": "string" },
+        { "name": "apFailReturn", "ty": "int" },
+        { "name": "isApProtect", "ty": "bool" },
+        { "name": "inApProtectPeriod", "ty": "bool" },
+        { "name": "notifyPowerScoreNotEnoughIfFailed", "ty": "bool" },
+        { "name": "playerDataDelta", "ty": "PlayerDataDelta" },
+        { "name": "pushMessage", "ty": "List<PlayerPushMessage>" }
+      ],
+      "evidence": "PC 2.7.91 Torappu.Activity.CommonVasebreaker.ActVasebreakerService.BATTLE_START、ActVasebreakerBattleStartRequest 和继承 DefaultStartBattleResponse 的同族响应。"
+    },
+    {
+      "path": "/activity/act1dp/battleFinish",
+      "request": "ActVasebreakerBattleFinishRequest",
+      "response": "ActVasebreakerBattleFinishResponse",
+      "request_fields": [
+        { "name": "data", "ty": "string" },
+        { "name": "battleData", "ty": "CommonFinishBattleRequest.BattleDataInRequest" },
+        { "name": "startingSquad", "ty": "List<string>" },
+        { "name": "oneClickActivation", "ty": "ActVasebreakerBattleFinishTrack.OneClickActivation" },
+        { "name": "trapStatus", "ty": "List<ActVasebreakerBattleFinishTrack.TrapStatus>" }
+      ],
+      "response_fields": [
+        { "name": "result", "ty": "int" },
+        { "name": "apFailReturn", "ty": "int" },
+        { "name": "expScale", "ty": "float" },
+        { "name": "goldScale", "ty": "float" },
+        { "name": "itemReturn", "ty": "List<CommonFinishBattleResponse.RewardModel>" },
+        { "name": "rewards", "ty": "List<CommonFinishBattleResponse.RewardModel>" },
+        { "name": "firstRewards", "ty": "List<CommonFinishBattleResponse.RewardModel>" },
+        { "name": "unlockStages", "ty": "string[]" },
+        { "name": "unusualRewards", "ty": "List<CommonFinishBattleResponse.RewardModel>" },
+        { "name": "overrideRewards", "ty": "List<CommonFinishBattleResponse.RewardModel>" },
+        { "name": "additionalRewards", "ty": "List<CommonFinishBattleResponse.RewardModel>" },
+        { "name": "diamondMaterialRewards", "ty": "List<CommonFinishBattleResponse.RewardModel>" },
+        { "name": "furnitureRewards", "ty": "List<CommonFinishBattleResponse.RewardModel>" },
+        { "name": "pryResult", "ty": "List<PryResult>" },
+        { "name": "alert", "ty": "List<ServiceAlertStruct>" },
+        { "name": "suggestFriend", "ty": "bool" },
+        { "name": "extra", "ty": "FinishBattleResponseExtraData" },
+        { "name": "rewardPt", "ty": "int" },
+        { "name": "pushMessage", "ty": "List<PlayerPushMessage>" },
+        { "name": "playerDataDelta", "ty": "PlayerDataDelta" }
+      ],
+      "evidence": "PC 2.7.91 Torappu.Activity.CommonVasebreaker.ActVasebreakerService.BATTLE_FINISH 和继承 DefaultFinishBattleRequest/Response 的同族 DTO。"
+    },
+    {
       "path": "/activity/bossRush/battleStart",
       "request": "BossRushStartBattleRequest",
       "response": "BossRushStartBattleResponse",

@@ -684,6 +684,22 @@
    "refs": 1
   },
   {
+   "code": "ACT_DP_BATTLE_START",
+   "path": "/activity/act1dp/battleStart",
+   "raw_path": "/activity/act1dp/battleStart",
+   "match": "exact",
+   "refs": 1,
+   "note": "PC 2.7.91 Torappu.Activity.CommonVasebreaker.ActVasebreakerService.BATTLE_START。"
+  },
+  {
+   "code": "ACT_DP_BATTLE_FINISH",
+   "path": "/activity/act1dp/battleFinish",
+   "raw_path": "/activity/act1dp/battleFinish",
+   "match": "exact",
+   "refs": 1,
+   "note": "PC 2.7.91 Torappu.Activity.CommonVasebreaker.ActVasebreakerService.BATTLE_FINISH。"
+  },
+  {
    "code": "BOSS_RUSH_BATTLE_START",
    "path": "/activity/bossRush/battleStart",
    "raw_path": "/activity/bossRush/battleStart",
