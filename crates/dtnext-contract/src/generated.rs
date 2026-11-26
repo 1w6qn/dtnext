@@ -4996,7 +4996,7 @@ pub mod request {
     /// /activity/vecBreakV2/battleFinish 的请求体（VecBreakV2OffenseFinishBattleRequest；body mode optional-object）。
     #[derive(Debug, Clone, Default, PartialEq)]
     pub struct VecBreakV2OffenseFinishBattleRequest {
-        pub data: Option<String>,
+        pub data: String,
         pub battle_data: serde_json::Value,
     }
 
@@ -5006,7 +5006,7 @@ pub mod request {
         pub fn parse(bytes: &[u8]) -> Result<Self, BodyError> {
             let body = Body::parse(bytes, Self::BODY_MODE)?;
             Ok(Self {
-                data: body.string(&["data"])?,
+                data: body.required_string(&["data"])?,
                 battle_data: body.json(&["battleData"])?,
             })
         }
@@ -5015,11 +5015,10 @@ pub mod request {
     /// /activity/vecBreakV2/battleStart 的请求体（VecBreakV2OffenseStartBattleRequest；body mode optional-object）。
     #[derive(Debug, Clone, Default, PartialEq)]
     pub struct VecBreakV2OffenseStartBattleRequest {
-        pub activity_id: Option<String>,
+        pub activity_id: String,
         pub stage_id: String,
         pub squad: serde_json::Value,
         pub assist_friend: serde_json::Value,
-        pub use_practice_ticket: Option<i64>,
     }
 
     impl VecBreakV2OffenseStartBattleRequest {
@@ -5028,11 +5027,10 @@ pub mod request {
         pub fn parse(bytes: &[u8]) -> Result<Self, BodyError> {
             let body = Body::parse(bytes, Self::BODY_MODE)?;
             Ok(Self {
-                activity_id: body.string(&["activityId"])?,
+                activity_id: body.required_string(&["activityId"])?,
                 stage_id: body.required_string(&["stageId"])?,
-                squad: body.json(&["squad"])?,
+                squad: body.required_json(&["squad"])?,
                 assist_friend: body.json(&["assistFriend"])?,
-                use_practice_ticket: body.i64(&["usePracticeTicket"])?,
             })
         }
     }
@@ -5059,7 +5057,7 @@ pub mod request {
     /// /activity/vecBreakV2/defendBattleFinish 的请求体（VecBreakV2DefendFinishBattleRequest；body mode optional-object）。
     #[derive(Debug, Clone, Default, PartialEq)]
     pub struct VecBreakV2DefendFinishBattleRequest {
-        pub data: Option<String>,
+        pub data: String,
         pub battle_data: serde_json::Value,
     }
 
@@ -5069,7 +5067,7 @@ pub mod request {
         pub fn parse(bytes: &[u8]) -> Result<Self, BodyError> {
             let body = Body::parse(bytes, Self::BODY_MODE)?;
             Ok(Self {
-                data: body.string(&["data"])?,
+                data: body.required_string(&["data"])?,
                 battle_data: body.json(&["battleData"])?,
             })
         }
@@ -13564,21 +13562,25 @@ pub mod response {
     }
 
     /// /activity/vecBreakV2/battleFinish 的响应体（成功状态 200）。
-    pub fn vec_break_v2_battle_finish_body(result: i64, ap_fail_return: i64, exp_scale: &[u8], gold_scale: &[u8], rewards: &[u8], first_rewards: &[u8], unlock_stages: &[u8], unusual_rewards: &[u8], additional_rewards: &[u8], furniture_rewards: &[u8], alert: &[u8], suggest_friend: bool, pry_result: &[u8], ms_before: i64, ms_after: i64, fin_ts: i64, push_message: Option<&[u8]>, delta: &[u8]) -> Vec<u8> {
+    pub fn vec_break_v2_battle_finish_body(result: i64, ap_fail_return: i64, exp_scale: &[u8], gold_scale: &[u8], item_return: &[u8], rewards: &[u8], first_rewards: &[u8], unlock_stages: &[u8], unusual_rewards: &[u8], override_rewards: &[u8], additional_rewards: &[u8], diamond_material_rewards: &[u8], furniture_rewards: &[u8], pry_result: &[u8], alert: &[u8], suggest_friend: bool, extra: Option<&[u8]>, ms_before: i64, ms_after: i64, fin_ts: i64, push_message: Option<&[u8]>, delta: &[u8]) -> Vec<u8> {
         body(&[
             ("result", Part::I64(result)),
             ("apFailReturn", Part::I64(ap_fail_return)),
             ("expScale", Part::Json(exp_scale)),
             ("goldScale", Part::Json(gold_scale)),
+            ("itemReturn", Part::Json(item_return)),
             ("rewards", Part::Json(rewards)),
             ("firstRewards", Part::Json(first_rewards)),
             ("unlockStages", Part::Json(unlock_stages)),
             ("unusualRewards", Part::Json(unusual_rewards)),
+            ("overrideRewards", Part::Json(override_rewards)),
             ("additionalRewards", Part::Json(additional_rewards)),
+            ("diamondMaterialRewards", Part::Json(diamond_material_rewards)),
             ("furnitureRewards", Part::Json(furniture_rewards)),
+            ("pryResult", Part::Json(pry_result)),
             ("alert", Part::Json(alert)),
             ("suggestFriend", Part::Bool(suggest_friend)),
-            ("pryResult", Part::Json(pry_result)),
+            ("extra", Part::OptionalJson(extra)),
             ("msBefore", Part::I64(ms_before)),
             ("msAfter", Part::I64(ms_after)),
             ("finTs", Part::I64(fin_ts)),
@@ -13608,16 +13610,29 @@ pub mod response {
     }
 
     /// /activity/vecBreakV2/defendBattleFinish 的响应体（成功状态 200）。
-    pub fn vec_break_v2_defend_finish_body(result: i64, ap_fail_return: i64, gold_scale: &[u8], exp_scale: &[u8], suggest_friend: bool, ms_before: i64, ms_after: i64, fin_ts: i64, delta: &[u8]) -> Vec<u8> {
+    pub fn vec_break_v2_defend_finish_body(result: i64, ap_fail_return: i64, exp_scale: &[u8], gold_scale: &[u8], item_return: &[u8], rewards: &[u8], first_rewards: &[u8], unlock_stages: &[u8], unusual_rewards: &[u8], override_rewards: &[u8], additional_rewards: &[u8], diamond_material_rewards: &[u8], furniture_rewards: &[u8], pry_result: &[u8], alert: &[u8], suggest_friend: bool, extra: Option<&[u8]>, ms_before: i64, ms_after: i64, fin_ts: i64, push_message: Option<&[u8]>, delta: &[u8]) -> Vec<u8> {
         body(&[
             ("result", Part::I64(result)),
             ("apFailReturn", Part::I64(ap_fail_return)),
-            ("goldScale", Part::Json(gold_scale)),
             ("expScale", Part::Json(exp_scale)),
+            ("goldScale", Part::Json(gold_scale)),
+            ("itemReturn", Part::Json(item_return)),
+            ("rewards", Part::Json(rewards)),
+            ("firstRewards", Part::Json(first_rewards)),
+            ("unlockStages", Part::Json(unlock_stages)),
+            ("unusualRewards", Part::Json(unusual_rewards)),
+            ("overrideRewards", Part::Json(override_rewards)),
+            ("additionalRewards", Part::Json(additional_rewards)),
+            ("diamondMaterialRewards", Part::Json(diamond_material_rewards)),
+            ("furnitureRewards", Part::Json(furniture_rewards)),
+            ("pryResult", Part::Json(pry_result)),
+            ("alert", Part::Json(alert)),
             ("suggestFriend", Part::Bool(suggest_friend)),
+            ("extra", Part::OptionalJson(extra)),
             ("msBefore", Part::I64(ms_before)),
             ("msAfter", Part::I64(ms_after)),
             ("finTs", Part::I64(fin_ts)),
+            ("pushMessage", Part::OptionalJson(push_message)),
             ("playerDataDelta", Part::Delta(delta)),
         ])
     }

@@ -353,10 +353,25 @@ fn assist_char_list(state: &mut PlayerState) -> Value {
         if let Some(current_tmpl) = entry.get("currentTmpl") {
             if let Some(object) = view.as_object_mut() {
                 object.insert("currentTmpl".to_string(), current_tmpl.clone());
-                object.insert(
-                    "tmpl".to_string(),
-                    char.get("tmpl").cloned().unwrap_or(Value::Null),
-                );
+                let mut templates = char.get("tmpl").cloned().unwrap_or(Value::Null);
+                if let Some(templates) = templates.as_object_mut() {
+                    for (id, profile) in templates {
+                        let Some(profile) = profile.as_object_mut() else {
+                            continue;
+                        };
+                        if let Some(skin) = profile.get("skin").cloned() {
+                            profile.insert("skinId".to_owned(), skin);
+                        }
+                        let selected = &entry["tmpl"][id];
+                        if let Some(skill) = selected.get("skillIndex").cloned() {
+                            profile.insert("skillIndex".to_owned(), skill);
+                        }
+                        if let Some(equip) = selected.get("currentEquip").cloned() {
+                            profile.insert("currentEquip".to_owned(), equip);
+                        }
+                    }
+                }
+                object.insert("tmpl".to_owned(), templates);
             }
         }
         out.push(view);

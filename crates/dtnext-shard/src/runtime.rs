@@ -1731,44 +1731,33 @@ pub(super) fn run_shard(
                 let _ = reply.send(out);
             }
             ShardRequest::VecBreakDefendStart {
-                uid,
-                now,
-                activity_id,
-                stage_id,
-                squad,
-                reply,
+                uid, now, activity_id, stage_id, squad, reply,
             } => {
-                let out = worker.vec_break_defend_start(&uid, now, &activity_id, &stage_id, &squad);
-                let _ = reply.send(out);
-            }
-            ShardRequest::VecBreakDefendFinish { uid, now, reply } => {
-                let out = worker.vec_break_defend_finish(&uid, now);
+                let out = worker.vec_break_start(&uid, now, &activity_id, &stage_id, &squad, None);
                 let _ = reply.send(out);
             }
             ShardRequest::VecBreakOffenseStart {
-                uid,
-                now,
-                activity_id,
-                stage_id,
-                squad,
-                reply,
+                uid, now, activity_id, stage_id, squad, assist_char, reply,
             } => {
-                let out = worker.vec_break_offense_start(
-                    &uid,
-                    now,
-                    activity_id.as_deref(),
-                    &stage_id,
-                    &squad,
+                let out = worker.vec_break_start(
+                    &uid, now, &activity_id, &stage_id, &squad, Some(&assist_char),
+                );
+                let _ = reply.send(out);
+            }
+            ShardRequest::VecBreakDefendFinish {
+                uid, now, data, battle_data, reply,
+            } => {
+                let out = worker.vec_break_finish(
+                    &uid, now, dtnext_rules::vec_break::BattleMode::Defense, &data, &battle_data,
                 );
                 let _ = reply.send(out);
             }
             ShardRequest::VecBreakOffenseFinish {
-                uid,
-                now,
-                data,
-                reply,
+                uid, now, data, battle_data, reply,
             } => {
-                let out = worker.vec_break_offense_finish(&uid, now, data.as_deref());
+                let out = worker.vec_break_finish(
+                    &uid, now, dtnext_rules::vec_break::BattleMode::Offense, &data, &battle_data,
+                );
                 let _ = reply.send(out);
             }
             ShardRequest::ArkOdc {

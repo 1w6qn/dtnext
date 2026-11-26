@@ -430,7 +430,7 @@ fn medal_owned(state: &mut PlayerState, medal_id: &str) -> bool {
 
 /// 模板组名并不编码分组：如 Sandbox01/02 位于 rogueMedal，只按官方 GroupId 查找。
 /// 旧 WAL 保留此前 Activity/Rogue 字符串推导逻辑。
-fn medal_group_medals(
+pub(crate) fn medal_group_medals(
     package: &Package,
     template_group: &str,
     legacy: bool,
