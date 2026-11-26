@@ -1,0 +1,540 @@
+use std::collections::{BTreeMap, BTreeSet, VecDeque};
+
+use rand::{rngs::StdRng, Rng, SeedableRng};
+use serde::{Deserialize, Serialize};
+use serde_json::Value;
+
+use super::economy::{BondStatus, Character, Economy, ShopGood};
+use super::AutoChessData;
+use crate::RuleError;
+
+const MAX_BOND_LAYERS: i32 = 999;
+const MAX_COIN: i32 = u8::MAX as i32;
+
+#[path = "garrison.rs"]
+mod garrison;
+
+#[path = "effect_shop.rs"]
+mod effect_shop;
+pub(crate) use effect_shop::EffectContext;
+#[path = "effect_skill.rs"]
+mod effect_skill;
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct BondLayerChange {
+    pub temporary: bool,
+    pub bond_identifier: u8,
+    pub add_count: i16,
+    pub total_count: i16,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+struct BondReceipt {
+    source: i32,
+    changes: Vec<BondLayerChange>,
+}
+
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+#[serde(default)]
+pub struct EffectState {
+    seed: i32,
+    carry_coin: i32,
+    next_coin: i32,
+    purchase_bonus_coin: i32,
+    round_refreshes: u32,
+    skill_uses: u8,
+    skill_available_round: u8,
+    round_skill_uses: u8,
+    equipment_discount: i32,
+    next_round_income_bonus: i32,
+    strategy_bond_purchases: i32,
+    peak_bond_layers: BTreeMap<String, i32>,
+    earned_traits: BTreeMap<String, i32>,
+    overflow_rewards: Vec<String>,
+    overflow_character_rewards: Vec<String>,
+    pending_special_recruits: VecDeque<(i32, i32)>,
+    round_coin_cost: i32,
+    round_gained_characters: i32,
+    bond_receipts: BTreeMap<i16, BondReceipt>,
+}
+
+#[derive(Debug, Default, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct PlayerSkillStatus<'a> {
+    pub id: &'a str,
+    pub active: bool,
+    pub cost: u8,
+    pub used_count: u8,
+    pub limit: u8,
+    pub available_round: u8,
+    pub unlock_progress: i32,
+    pub unlock_target: i32,
+}
+
+impl EffectState {
+    pub fn new(seed: i32) -> Self {
+        Self {
+            seed,
+            ..Self::default()
+        }
+    }
+
+    pub fn begin_round(
+        &mut self,
+        season: &Value,
+        band_id: &str,
+        round: u8,
+        mut base_income: i32,
+    ) -> Result<i32, RuleError> {
+        for buff in band_buffs(season, band_id).filter(|row| row.key == "give_coin_in_round") {
+            if buff.number("round")? == i32::from(round) {
+                base_income = buff.number("coin")?;
+            }
+        }
+        let income = add_coin(
+            add_coin(add_coin(base_income, self.carry_coin)?, self.next_coin)?,
+            self.next_round_income_bonus,
+        )?;
+        self.carry_coin = 0;
+        self.next_coin = 0;
+        self.purchase_bonus_coin = 0;
+        self.round_refreshes = 0;
+        self.round_skill_uses = 0;
+        self.strategy_bond_purchases = 0;
+        self.round_coin_cost = 0;
+        self.round_gained_characters = 0;
+        self.bond_receipts.clear();
+        Ok(income)
+    }
+
+    pub fn credit_next_round(&mut self, coin: i32) -> Result<(), RuleError> {
+        if coin < 0 {
+            return Err(RuleError::internal("卫戍协议下回合资金奖励无效"));
+        }
+        self.next_coin = self.next_coin.saturating_add(coin).min(MAX_COIN);
+        Ok(())
+    }
+
+    pub(crate) fn grant_preparation_rewards(
+        &mut self,
+        data: &AutoChessData,
+        season: &Value,
+        band_id: &str,
+        mode_id: &str,
+        squad: &Value,
+        economy: &mut Economy,
+        round: u8,
+    ) -> Result<(), RuleError> {
+        let mut candidate = None;
+        for buff in band_buffs(season, band_id).filter(|row| {
+            matches!(
+                row.key,
+                "prep_start_gain_chess_from_pool_in_round" | "prep_start_random_equip_in_round"
+            )
+        }) {
+            if buff.number("round")? != i32::from(round) {
+                continue;
+            }
+            let candidate = candidate.get_or_insert_with(|| economy.clone());
+            if buff.key == "prep_start_random_equip_in_round" {
+                let tier = candidate.shop_level;
+                candidate.grant_random_equipment(data, season, mode_id, squad, tier)?;
+                continue;
+            }
+            let pool = buff.text("pool")?;
+            let tier = effect_shop::reward_tier(pool)
+                .ok_or_else(|| RuleError::internal("卫戍协议干员奖励池无效"))?;
+            let count = buff.number("count")?;
+            if buff.text("type")? != "char" || count <= 0 {
+                return Err(RuleError::internal("卫戍协议回合奖励无效"));
+            }
+            for _ in 0..count {
+                candidate.grant_random_character(data, season, mode_id, squad, tier)?;
+            }
+        }
+        let mut prepared = candidate.unwrap_or_else(|| economy.clone());
+        let mut effects = self.clone();
+        let context = EffectContext {
+            data,
+            season,
+            mode_id,
+            squad,
+            band_id,
+            round,
+        };
+        garrison::start_round(&context, &mut prepared, &mut effects)?;
+        effects.on_new_characters(season, mode_id, economy, &mut prepared)?;
+        let mut bonds = prepared.bonds.clone();
+        garrison::preparation_bonds(season, &prepared, &mut bonds, "SERVER_PREP_START", &effects)?;
+        prepared.bonds = bonds;
+        effects.reprice_shop(season, band_id, &mut prepared)?;
+        *economy = prepared;
+        *self = effects;
+        Ok(())
+    }
+
+    pub fn end_preparation(
+        &mut self,
+        season: &Value,
+        band_id: &str,
+        economy: &mut Economy,
+        round: u8,
+    ) -> Result<(), RuleError> {
+        let mut carry = 0;
+        for buff in band_buffs(season, band_id).filter(|row| row.key == "coin_carry_over") {
+            let threshold = buff.number("capital")?;
+            let interest = if economy.coin >= threshold {
+                buff.number("interest")?.min(buff.number("max")?)
+            } else {
+                0
+            };
+            carry = add_coin(economy.coin, interest)?;
+        }
+
+        let mut bonds = economy.bonds.clone();
+        let strategy = shop_level_effect(season, band_id, economy.shop_level)?;
+        for buff in
+            buffs(season, strategy).filter(|row| row.key == "prep_finish_char_bond_add_layer")
+        {
+            let layer = buff.number("layer")?;
+            let characters = characters_by_tier(season, economy)?;
+            let mut rng =
+                StdRng::seed_from_u64((u64::from(self.seed as u32) << 8) | u64::from(round));
+            for candidates in characters.values() {
+                let unit = candidates[rng.gen_range(0..candidates.len())];
+                if let Some(ids) = season["charChessDataDict"][&unit.chess_id]["bondIds"].as_array()
+                {
+                    for id in ids.iter().filter_map(Value::as_str) {
+                        if let Some(status) = bonds.get_mut(id) {
+                            add_activated_bond_layer(season, id, status, layer);
+                        }
+                    }
+                }
+            }
+        }
+        for (id, bond) in &economy.bonds {
+            if !bond.is_active {
+                continue;
+            }
+            let effect = bond_effect(season, band_id, id);
+            for buff in buffs(season, effect).filter(|row| row.key == "bond_activated_add_layer") {
+                let checked_bond = buff.text("bond")?;
+                let board_count = economy
+                    .bonds
+                    .get(checked_bond)
+                    .map_or(0, |row| row.char_cnt);
+                let layer = if board_count >= buff.number("count")? {
+                    buff.number("more_layer")?
+                } else {
+                    buff.number("layer")?
+                };
+                for (id, status) in &mut bonds {
+                    add_activated_bond_layer(season, id, status, layer);
+                }
+            }
+        }
+        garrison::preparation_bonds(season, economy, &mut bonds, "SERVER_PREP_FIN", self)?;
+        let sale_prices = garrison::end_sale_prices(season, economy)?;
+        self.carry_coin = carry;
+        self.overflow_rewards.clear();
+        self.overflow_character_rewards.clear();
+        self.pending_special_recruits.clear();
+        for (id, price) in sale_prices {
+            if let Some(unit) = economy.characters.get_mut(&id) {
+                unit.sold_price = price;
+            }
+        }
+        economy.bonds = bonds;
+        Ok(())
+    }
+
+    pub fn finish_battle(&self, season: &Value, economy: &mut Economy) -> Result<(), RuleError> {
+        let mut bonds = economy.bonds.clone();
+        garrison::convert_temporary_bonds(season, economy, &mut bonds)?;
+        economy.bonds = bonds;
+        Ok(())
+    }
+
+    pub fn record_self_battle_survivors(
+        &self,
+        season: &Value,
+        economy: &mut Economy,
+        characters: &Value,
+    ) -> Result<(), RuleError> {
+        let mut bonds = economy.bonds.clone();
+        garrison::record_survivor_bonds(season, economy, &mut bonds, characters)?;
+        economy.bonds = bonds;
+        Ok(())
+    }
+
+    pub fn after_shop_refresh(
+        &mut self,
+        season: &Value,
+        band_id: &str,
+        round: u8,
+        economy: &mut Economy,
+    ) -> Result<(), RuleError> {
+        let refreshes = self.round_refreshes.saturating_add(1);
+        let mut coin = economy.coin;
+        for buff in
+            band_buffs(season, band_id).filter(|row| row.key == "n_round_refresh_cnt_gain_coin")
+        {
+            let interval = buff.number("round")?;
+            let count = buff.number("refresh_count")?;
+            if interval > 0
+                && i32::from(round) % interval == 0
+                && i64::from(refreshes) == i64::from(count)
+            {
+                coin = add_coin(coin, buff.number("coin")?)?;
+            }
+        }
+        let mut bonds = economy.bonds.clone();
+        garrison::after_refresh(season, economy, &mut bonds, refreshes)?;
+        economy.coin = coin;
+        economy.bonds = bonds;
+        self.round_refreshes = refreshes;
+        Ok(())
+    }
+
+    pub fn after_shop_purchase(
+        &mut self,
+        season: &Value,
+        band_id: &str,
+        purchased: &ShopGood,
+    ) -> Result<(), RuleError> {
+        let mut purchased_coin = self.purchase_bonus_coin;
+        let bonds = season["charChessDataDict"][&purchased.chess_id]["bondIds"].as_array();
+        for buff in band_buffs(season, band_id).filter(|row| row.key == "buy_bond_char_gain_coin") {
+            let bond = buff.text("bond")?;
+            if bonds.is_some_and(|items| items.iter().any(|id| id.as_str() == Some(bond))) {
+                purchased_coin =
+                    add_coin(purchased_coin, buff.number("count")?)?.min(buff.number("max_count")?);
+            }
+        }
+        self.credit_next_round(purchased_coin - self.purchase_bonus_coin)?;
+        self.purchase_bonus_coin = purchased_coin;
+        Ok(())
+    }
+
+    pub fn apply_bond_packet(
+        &mut self,
+        season: &Value,
+        economy: &mut Economy,
+        source: i32,
+        sequence: i16,
+        changes: &[BondLayerChange],
+    ) -> Result<bool, RuleError> {
+        if sequence <= 0 || changes.is_empty() {
+            return Err(RuleError::bad_request("卫戍协议盟约回报序号或内容无效"));
+        }
+        let receipt = BondReceipt {
+            source,
+            changes: changes.to_vec(),
+        };
+        if let Some(previous) = self.bond_receipts.get(&sequence) {
+            return if previous == &receipt {
+                Ok(false)
+            } else {
+                Err(RuleError::bad_request("卫戍协议盟约回报与已接收内容冲突"))
+            };
+        }
+        let mut bonds = economy.bonds.clone();
+        apply_bond_changes(season, economy, &mut bonds, source, changes)?;
+        self.bond_receipts.insert(sequence, receipt);
+        economy.bonds = bonds;
+        Ok(true)
+    }
+}
+
+pub fn active_bond_layers(economy: &Economy) -> i32 {
+    economy
+        .bonds
+        .values()
+        .filter(|bond| bond.is_active)
+        .map(|bond| (bond.stack_persist_cnt + bond.stack_tmp_cnt).clamp(0, MAX_BOND_LAYERS))
+        .sum()
+}
+
+fn apply_bond_changes(
+    season: &Value,
+    economy: &Economy,
+    bonds: &mut BTreeMap<String, BondStatus>,
+    source: i32,
+    changes: &[BondLayerChange],
+) -> Result<(), RuleError> {
+    if !economy.characters.contains_key(&source) {
+        return Err(invalid_bond());
+    }
+    for change in changes {
+        let (id, status) = bonds
+            .iter_mut()
+            .find(|(_, row)| row.bond_identifier == i32::from(change.bond_identifier))
+            .ok_or_else(invalid_bond)?;
+        if !status.is_active || no_stack(season, id) {
+            return Err(invalid_bond());
+        }
+        let bucket = if change.temporary {
+            &mut status.stack_tmp_cnt
+        } else {
+            &mut status.stack_persist_cnt
+        };
+        // The native client reports the changed bucket after both clamps.
+        let total = (*bucket + i32::from(change.add_count)).clamp(0, MAX_BOND_LAYERS);
+        if change.add_count == 0 || total == *bucket || total != i32::from(change.total_count) {
+            return Err(invalid_bond());
+        }
+        *bucket = total;
+    }
+    Ok(())
+}
+
+fn invalid_bond() -> RuleError {
+    RuleError::bad_request("卫戍协议盟约叠层回报无效")
+}
+
+fn no_stack(season: &Value, id: &str) -> bool {
+    season["bondInfoDict"][id]["noStack"] == true
+}
+
+fn add_activated_bond_layer(season: &Value, id: &str, status: &mut BondStatus, layer: i32) {
+    if status.is_active && !no_stack(season, id) {
+        status.stack_persist_cnt = status
+            .stack_persist_cnt
+            .saturating_add(layer)
+            .clamp(0, MAX_BOND_LAYERS);
+    }
+}
+
+fn characters_by_tier<'a>(
+    season: &Value,
+    economy: &'a Economy,
+) -> Result<BTreeMap<i64, Vec<&'a Character>>, RuleError> {
+    let mut by_tier = BTreeMap::<i64, Vec<&Character>>::new();
+    for (id, unit) in &economy.characters {
+        if !economy
+            .positions
+            .get(id)
+            .is_some_and(|position| economy.board_cells.battlefield.contains(&position.position))
+        {
+            continue;
+        }
+        let normal_id = season["chessNormalIdLookupDict"][&unit.chess_id]
+            .as_str()
+            .unwrap_or(&unit.chess_id);
+        let tier = season["charShopChessDatas"][normal_id]["chessLevel"]
+            .as_i64()
+            .ok_or_else(|| RuleError::internal("缺少卫戍协议调度干员等阶"))?;
+        by_tier.entry(tier).or_default().push(unit);
+    }
+    Ok(by_tier)
+}
+
+fn shop_level_effect<'a>(
+    season: &'a Value,
+    band_id: &str,
+    level: i32,
+) -> Result<&'a str, RuleError> {
+    let mut effect = band_effect(season, band_id);
+    let mut seen = BTreeSet::new();
+    while seen.insert(effect) {
+        let skill = &season["skillInfoDataDict"][effect];
+        if skill["unlockType"] != "band_skill_load_by_shop_lv" {
+            return Ok(effect);
+        }
+        let required = skill["unlockParam"]
+            .as_array()
+            .and_then(|values| values.first())
+            .and_then(Value::as_str)
+            .and_then(|value| value.parse::<i32>().ok())
+            .ok_or_else(|| RuleError::internal("无效的卫戍协议策略升级等级"))?;
+        if level < required {
+            return Ok(effect);
+        }
+        effect = skill["unlockEffectId"]
+            .as_str()
+            .filter(|id| !id.is_empty())
+            .ok_or_else(|| RuleError::internal("未配置卫戍协议策略升级效果"))?;
+    }
+    Err(RuleError::internal("卫戍协议策略升级循环"))
+}
+
+fn bond_effect<'a>(season: &'a Value, band_id: &str, bond_id: &str) -> &'a str {
+    let original = season["bondInfoDict"][bond_id]["effectId"]
+        .as_str()
+        .unwrap_or("");
+    band_buffs(season, band_id)
+        .filter(|row| row.key == "auto_chess_effect_replace")
+        .find_map(|row| row.parameter(original)?.get("valueStr")?.as_str())
+        .unwrap_or(original)
+}
+
+fn band_effect<'a>(season: &'a Value, band_id: &str) -> &'a str {
+    season["bandDataListDict"][band_id]["effectId"]
+        .as_str()
+        .unwrap_or("")
+}
+
+fn band_buffs<'a>(season: &'a Value, band_id: &str) -> impl Iterator<Item = Buff<'a>> {
+    buffs(season, band_effect(season, band_id))
+}
+
+fn buffs<'a>(season: &'a Value, effect_id: &str) -> impl Iterator<Item = Buff<'a>> {
+    season["effectBuffInfoDataDict"][effect_id]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter_map(|row| {
+            Some(Buff {
+                key: row["key"].as_str()?,
+                parameters: &row["blackboard"],
+            })
+        })
+}
+
+struct Buff<'a> {
+    key: &'a str,
+    parameters: &'a Value,
+}
+
+impl<'a> Buff<'a> {
+    fn parameter(&self, key: &str) -> Option<&'a Value> {
+        self.parameters
+            .as_array()?
+            .iter()
+            .find(|row| row["key"].as_str() == Some(key))
+    }
+
+    fn number(&self, key: &str) -> Result<i32, RuleError> {
+        self.parameter(key)
+            .and_then(|row| row["value"].as_f64())
+            .filter(|value| {
+                *value >= f64::from(i32::MIN)
+                    && *value <= f64::from(i32::MAX)
+                    && value.fract() == 0.0
+            })
+            .map(|value| value as i32)
+            .ok_or_else(|| self.invalid_parameter(key))
+    }
+
+    fn text(&self, key: &str) -> Result<&'a str, RuleError> {
+        self.parameter(key)
+            .and_then(|row| row["valueStr"].as_str())
+            .filter(|value| !value.is_empty())
+            .ok_or_else(|| self.invalid_parameter(key))
+    }
+
+    fn invalid_parameter(&self, key: &str) -> RuleError {
+        RuleError::internal(format!(
+            "invalid AutoChess effect parameter {}/{}",
+            self.key, key
+        ))
+    }
+}
+
+fn add_coin(coin: i32, adjustment: i32) -> Result<i32, RuleError> {
+    coin.checked_add(adjustment)
+        .filter(|value| *value >= 0)
+        .map(|value| value.min(MAX_COIN))
+        .ok_or_else(|| RuleError::internal("无效的卫戍协议资金效果"))
+}

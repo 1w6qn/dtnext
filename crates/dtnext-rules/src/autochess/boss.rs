@@ -35,6 +35,14 @@ pub struct BossSimulation {
     reduce_time_seconds: i64,
     overtime_hp_lost: i64,
     last_rule_step: i32,
+    #[serde(default)]
+    groups: BTreeMap<u8, i32>,
+    #[serde(default)]
+    enemy_groups: BTreeMap<i32, i32>,
+    #[serde(default)]
+    multiplayer_receipts: BTreeMap<u8, BTreeMap<i32, Vec<StepAction>>>,
+    #[serde(default)]
+    recipient_sequences: BTreeMap<i32, Vec<(u8, i32, i32)>>,
 }
 
 impl BossSimulation {
@@ -50,6 +58,10 @@ impl BossSimulation {
             reduce_time_seconds: reduce_time_seconds.max(0),
             overtime_hp_lost: 0,
             last_rule_step: 0,
+            groups: BTreeMap::new(),
+            enemy_groups: BTreeMap::new(),
+            multiplayer_receipts: BTreeMap::new(),
+            recipient_sequences: BTreeMap::new(),
         }
     }
 
@@ -59,6 +71,41 @@ impl BossSimulation {
 
     pub fn last_saved_step(&self) -> i32 {
         self.last_rule_step
+    }
+
+    pub fn set_groups(&mut self, groups: BTreeMap<u8, i32>, enemy_groups: BTreeMap<i32, i32>) {
+        self.groups = groups;
+        self.enemy_groups = enemy_groups;
+    }
+
+    pub fn history_for(&self, seat: u8) -> BTreeMap<i32, Vec<StepAction>> {
+        self.history
+            .keys()
+            .map(|&step| (step, self.frame_for(step, seat)))
+            .collect()
+    }
+
+    pub fn frame_for(&self, step: i32, seat: u8) -> Vec<StepAction> {
+        let mut actions = self.history.get(&step).cloned().unwrap_or_default();
+        if let Some(receipts) = self.recipient_sequences.get(&step) {
+            let mut groups = BTreeSet::new();
+            for action in actions.iter_mut().rev() {
+                if action.operation != BOSS_STATE_CHANGED {
+                    continue;
+                }
+                let group = action.params[1];
+                action.params.truncate(2);
+                if groups.insert(group) {
+                    action.params.extend(
+                        receipts
+                            .iter()
+                            .filter(|(uid, _, g)| *uid == seat && *g == group)
+                            .map(|(_, seq, _)| *seq),
+                    );
+                }
+            }
+        }
+        actions
     }
 
     pub fn publish(
@@ -78,13 +125,26 @@ impl BossSimulation {
         step_sequence: i32,
         actions: &[StepAction],
     ) -> Result<(), RuleError> {
-        if player_index != 0 || client_sequence < 0 || client_sequence >= step_sequence {
+        let group = if self.groups.is_empty() {
+            (player_index == 0).then_some(SOLO_GROUP)
+        } else {
+            self.groups.get(&player_index).copied()
+        };
+        if group.is_none() || client_sequence < 0 || client_sequence >= step_sequence {
             return Err(RuleError::bad_request("卫戍协议领袖战帧序号或座位无效"));
         }
         if actions.len() > 256 {
             return Err(RuleError::bad_request("卫戍协议领袖战单帧动作过多"));
         }
-        if let Some(received) = self.receipts.get(&client_sequence) {
+        let group = group.expect("validated boss group");
+        let existing = if self.groups.is_empty() {
+            self.receipts.get(&client_sequence)
+        } else {
+            self.multiplayer_receipts
+                .get(&player_index)
+                .and_then(|rows| rows.get(&client_sequence))
+        };
+        if let Some(received) = existing {
             return if received == actions {
                 Ok(())
             } else {
@@ -96,7 +156,7 @@ impl BossSimulation {
             return Err(RuleError::bad_request("卫戍协议领袖战已结束"));
         }
         for action in actions {
-            self.validate_action(action)?;
+            self.validate_action(action, group)?;
         }
 
         let previous_hp = self.hp;
@@ -130,17 +190,37 @@ impl BossSimulation {
             }
         }
         if self.hp != previous_hp {
-            published.push(StepAction {
-                operation: BOSS_STATE_CHANGED,
-                params: vec![self.hp, SOLO_GROUP, client_sequence],
-            });
+            if self.groups.is_empty() {
+                published.push(StepAction {
+                    operation: BOSS_STATE_CHANGED,
+                    params: vec![self.hp, SOLO_GROUP, client_sequence],
+                });
+            } else {
+                self.recipient_sequences
+                    .entry(step_sequence)
+                    .or_default()
+                    .push((player_index, client_sequence, group));
+                for group in self.groups.values().copied().collect::<BTreeSet<_>>() {
+                    published.push(StepAction {
+                        operation: BOSS_STATE_CHANGED,
+                        params: vec![self.hp, group],
+                    });
+                }
+            }
         }
         if self.team_hp != previous_team_hp || self.enemy_finished.len() != previous_finished_count
         {
             published.push(self.battle_state_action());
         }
         self.last_rule_step = step_sequence;
-        self.receipts.insert(client_sequence, actions.to_vec());
+        if self.groups.is_empty() {
+            self.receipts.insert(client_sequence, actions.to_vec());
+        } else {
+            self.multiplayer_receipts
+                .entry(player_index)
+                .or_default()
+                .insert(client_sequence, actions.to_vec());
+        }
         self.append_actions(step_sequence, published);
         Ok(())
     }
@@ -178,23 +258,38 @@ impl BossSimulation {
         }
     }
 
-    fn validate_action(&self, action: &StepAction) -> Result<(), RuleError> {
+    fn validate_action(&self, action: &StepAction, group: i32) -> Result<(), RuleError> {
+        let attacker_in_group = |instance_id, source, player| {
+            if self.groups.is_empty() {
+                return valid_attacker(instance_id, source, player);
+            }
+            instance_id >= -1
+                && (0..=3).contains(&source)
+                && (player == -1
+                    || u8::try_from(player)
+                        .ok()
+                        .and_then(|player| self.groups.get(&player).copied())
+                        == Some(group))
+        };
+        let belongs = |id| {
+            self.enemy_ids.contains(id)
+                && self
+                    .enemy_groups
+                    .get(id)
+                    .is_none_or(|&owner| owner == group)
+        };
         let valid = match (action.operation, action.params.as_slice()) {
             (COST_BOSS_HP, [damage, attacker, source, player]) => {
-                *damage > 0 && valid_attacker(*attacker, *source, *player)
+                *damage > 0 && attacker_in_group(*attacker, *source, *player)
             }
             (ENEMY_KILLED, [id, escape_count, attacker, source, player]) => {
-                self.enemy_ids.contains(id)
-                    && *escape_count == 0
-                    && valid_attacker(*attacker, *source, *player)
+                belongs(id) && *escape_count == 0 && attacker_in_group(*attacker, *source, *player)
             }
-            (ENEMY_ESCAPED, [id, escape_count]) => {
-                self.enemy_ids.contains(id) && *escape_count == 0
-            }
+            (ENEMY_ESCAPED, [id, escape_count]) => belongs(id) && *escape_count == 0,
             (SUMMONED_ENEMY_ESCAPED, [id, escape_count]) => {
                 // The client packs the enemy identifier, summon ordinal, then group.
                 *id > 0
-                    && (*id & 0xff) == SOLO_GROUP
+                    && (*id & 0xff) == group
                     && ((*id >> 8) & 0xff) > 0
                     && !self.enemy_ids.contains(id)
                     && *escape_count == 0

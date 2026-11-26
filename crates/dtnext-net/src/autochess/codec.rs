@@ -29,6 +29,7 @@ pub mod message_id {
     pub const BATTLE_PREPARATION_READY_UP: u32 = 307;
     pub const BATTLE_PLAYER_STATUS_DN: u32 = 310;
     pub const BATTLE_SELF_FINISH_UP: u32 = 311;
+    pub const BATTLE_HELP_FINISH_UP: u32 = 313;
     pub const BATTLE_SHOP_REFRESH_UP: u32 = 315;
     pub const BATTLE_SHOP_BUY_UP: u32 = 317;
     pub const BATTLE_SHOP_FROZEN_UP: u32 = 319;
@@ -41,13 +42,20 @@ pub mod message_id {
     pub const BATTLE_SPECIAL_PREPARATION_PICK_UP: u32 = 331;
     pub const BATTLE_SPECIAL_PREPARATION_PICK_DN: u32 = 332;
     pub const BATTLE_SELF_CHOICE_PICK_UP: u32 = 333;
+    pub const BATTLE_ADD_BOND_LAYERS_UP: u32 = 339;
     pub const BATTLE_BOSS_ACTION_UP: u32 = 341;
     pub const BATTLE_BOSS_HISTORY_UP: u32 = 343;
     pub const BATTLE_BOSS_HISTORY_DN: u32 = 344;
     pub const BATTLE_BOSS_STEP_DN: u32 = 348;
+    pub const BATTLE_USE_MAGIC_UP: u32 = 351;
     pub const BATTLE_SHOP_BUY_DN: u32 = 354;
+    pub const BATTLE_OBSERVE_UP: u32 = 355;
+    pub const BATTLE_CANCEL_OBSERVE_UP: u32 = 357;
+    pub const BATTLE_CHAT_UP: u32 = 363;
+    pub const BATTLE_CHAT_DN: u32 = 364;
     pub const BATTLE_PAUSE_UP: u32 = 372;
     pub const BATTLE_RESUME_UP: u32 = 374;
+    pub const BATTLE_USE_PLAYER_SKILL_UP: u32 = 376;
     pub const TEAM_STATUS_DN: u32 = 802;
     pub const TEAM_START_MATCH_UP: u32 = 813;
 }
@@ -568,6 +576,68 @@ impl BattleStepAction {
     }
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct BattleBondChange {
+    pub temporary: bool,
+    pub bond_identifier: u8,
+    pub add_count: i16,
+    pub total_count: i16,
+}
+
+impl BattleBondChange {
+    /// AutoChessSelfBattleBondAddInfo.Write, RVA 0x294a080.
+    fn read(reader: &mut Reader<'_>) -> io::Result<Self> {
+        Ok(Self {
+            temporary: reader.read_bool()?,
+            bond_identifier: reader.read_u8()?,
+            add_count: reader.read_i16()?,
+            total_count: reader.read_i16()?,
+        })
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct HelpBattleEnemy<'a> {
+    pub owner_index: u8,
+    pub enemy_id: &'a str,
+    pub instance_id: i32,
+    pub token: bool,
+    pub special: bool,
+}
+
+impl<'a> HelpBattleEnemy<'a> {
+    /// AutoChessBattleEscapedEnemyInfo.Write, RVA 0x2934060.
+    fn read(reader: &mut Reader<'a>) -> io::Result<Self> {
+        Ok(Self {
+            owner_index: reader.read_u8()?,
+            enemy_id: reader.read_string2()?,
+            instance_id: reader.read_i32()?,
+            token: reader.read_bool()?,
+            special: reader.read_bool()?,
+        })
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct HelpBattleKill<'a> {
+    pub killer_index: u8,
+    pub enemy: HelpBattleEnemy<'a>,
+    pub attacker_instance_id: i32,
+    pub damage_source: u8,
+}
+
+impl<'a> HelpBattleKill<'a> {
+    /// AutoChessHelpBattleKillInfo.Write, RVA 0x2949c10.
+    fn read(reader: &mut Reader<'a>) -> io::Result<Self> {
+        Ok(Self {
+            killer_index: reader.read_u8()?,
+            enemy: HelpBattleEnemy::read(reader)?,
+            attacker_instance_id: reader.read_i32()?,
+            damage_source: reader.read_u8()?,
+        })
+    }
+}
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum BattleRequest<'a> {
     LoadingReady {
@@ -583,6 +653,12 @@ pub enum BattleRequest<'a> {
         escaped_token_instance_ids: Vec<i32>,
         killed: Vec<BattleKill>,
         characters: Vec<CharacterBattleStatus>,
+    },
+    HelpBattleFinish {
+        round: u8,
+        from_rejoin: bool,
+        escaped: Vec<HelpBattleEnemy<'a>>,
+        killed: Vec<HelpBattleKill<'a>>,
     },
     ShopRefresh,
     ShopBuy {
@@ -614,6 +690,11 @@ pub enum BattleRequest<'a> {
     SelfChoicePick {
         slot_id: u8,
     },
+    AddBondLayers {
+        source_instance_id: i32,
+        request_sequence: i16,
+        changes: Vec<BattleBondChange>,
+    },
     BossActions {
         sequence: i32,
         player_index: u8,
@@ -621,6 +702,23 @@ pub enum BattleRequest<'a> {
     },
     BossHistory {
         sequence: i32,
+    },
+    UseMagic {
+        instance_id: i32,
+        deploy_count: u8,
+        positions: Vec<ChessPosition>,
+    },
+    UsePlayerSkill {
+        target_type: u8,
+        params: Vec<i32>,
+    },
+    Observe {
+        player_index: u8,
+    },
+    CancelObserve,
+    Chat {
+        emoji_group: &'a str,
+        emoji_id: &'a str,
     },
     Pause,
     Resume,
@@ -646,6 +744,13 @@ impl<'a> BattleRequest<'a> {
                 escaped_token_instance_ids: reader.read_list2(Reader::read_i32)?,
                 killed: reader.read_list2(BattleKill::read)?,
                 characters: reader.read_list2(CharacterBattleStatus::read)?,
+            },
+            // AutoChessBattleSceneHelpBattleFinishUp.OnWrite, RVA 0x2936550.
+            message_id::BATTLE_HELP_FINISH_UP => Self::HelpBattleFinish {
+                round: reader.read_u8()?,
+                from_rejoin: reader.read_bool()?,
+                escaped: reader.read_list2(HelpBattleEnemy::read)?,
+                killed: reader.read_list2(HelpBattleKill::read)?,
             },
             message_id::BATTLE_SHOP_REFRESH_UP => Self::ShopRefresh,
             // OnWrite 0x2937c20 narrows slotId to a byte despite its int field.
@@ -681,6 +786,12 @@ impl<'a> BattleRequest<'a> {
             message_id::BATTLE_SELF_CHOICE_PICK_UP => Self::SelfChoicePick {
                 slot_id: reader.read_u8()?,
             },
+            // AutoChessBattleSceneSelfBattleAddBondUp.OnWrite, RVA 0x2937310.
+            message_id::BATTLE_ADD_BOND_LAYERS_UP => Self::AddBondLayers {
+                source_instance_id: reader.read_i32()?,
+                request_sequence: reader.read_i16()?,
+                changes: reader.read_list2(BattleBondChange::read)?,
+            },
             // AutoChessBattleSceneActionUp.OnWrite, RVA 0x2935790.
             message_id::BATTLE_BOSS_ACTION_UP => Self::BossActions {
                 sequence: reader.read_i32()?,
@@ -689,6 +800,23 @@ impl<'a> BattleRequest<'a> {
             },
             message_id::BATTLE_BOSS_HISTORY_UP => Self::BossHistory {
                 sequence: reader.read_i32()?,
+            },
+            message_id::BATTLE_USE_MAGIC_UP => Self::UseMagic {
+                instance_id: reader.read_i32()?,
+                deploy_count: reader.read_u8()?,
+                positions: reader.read_list2(ChessPosition::read)?,
+            },
+            message_id::BATTLE_USE_PLAYER_SKILL_UP => Self::UsePlayerSkill {
+                target_type: reader.read_u8()?,
+                params: reader.read_list2(Reader::read_i32)?,
+            },
+            message_id::BATTLE_OBSERVE_UP => Self::Observe {
+                player_index: reader.read_u8()?,
+            },
+            message_id::BATTLE_CANCEL_OBSERVE_UP => Self::CancelObserve,
+            message_id::BATTLE_CHAT_UP => Self::Chat {
+                emoji_group: reader.read_string2()?,
+                emoji_id: reader.read_string2()?,
             },
             message_id::BATTLE_PAUSE_UP => Self::Pause,
             message_id::BATTLE_RESUME_UP => Self::Resume,

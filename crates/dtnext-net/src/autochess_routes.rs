@@ -6,7 +6,7 @@ use dtnext_core::Clock;
 use dtnext_shard::ShardRequest;
 use http_body_util::Full;
 use hyper::Response;
-use serde_json::json;
+use serde_json::{json, Value};
 
 use super::{bad_request, send_to_shard, service_unavailable, shard_reply};
 use crate::state::ServerState;
@@ -27,6 +27,7 @@ pub(super) async fn dispatch(
             }
         };
     }
+    let now = clock.server_time_seconds();
     let (action, args) = match handler {
         Handler::AutoChessSyncInfo => {
             let request = parse!(request::ActAutoChessSyncInfoRequest);
@@ -46,6 +47,35 @@ pub(super) async fn dispatch(
                     "matchFlag": request.match_flag,
                     "serverAddress": server_address,
                 }),
+            )
+        }
+        Handler::AutoChessJoinTeam => {
+            let request = parse!(request::AutoChessJoinTeamRequest);
+            (
+                "joinTeam",
+                json!({
+                    "activityId":request.activity_id, "teamId":request.team_id,
+                    "serverAddress":state.autochess_address(host),
+                }),
+            )
+        }
+        Handler::AutoChessStartMatch => {
+            let request = parse!(request::AutoChessStartMatchRequest);
+            let Some(address) = state.autochess_address(host) else {
+                return Ok(service_unavailable());
+            };
+            (
+                "startMatch",
+                json!({
+                    "activityId":request.activity_id, "option":request.option, "serverAddress":address,
+                }),
+            )
+        }
+        Handler::AutoChessQueryMatch => {
+            let request = parse!(request::AutoChessQueryMatchRequest);
+            (
+                "queryMatch",
+                json!({"activityId":request.activity_id, "needLeave":request.need_leave}),
             )
         }
         Handler::AutoChessGetSceneInfo => {
@@ -79,6 +109,47 @@ pub(super) async fn dispatch(
                 "setChessPoolDiyChar",
                 json!({"actId": request.act_id, "diyChessPool": request.diy_chess_pool}),
             )
+        }
+        Handler::AutoChessGetFriendCharAssistList => {
+            let request = parse!(request::AutoChessGetFriendAssistListRequest);
+            if request.char_id.is_empty() {
+                return Ok(bad_request());
+            }
+            let lookup = json!({"actId": request.act_id, "charId": request.char_id});
+            let entries = match assist_list(state, uid, now, &lookup).await {
+                Ok(entries) => entries,
+                Err(response) => return Ok(response),
+            };
+            (
+                "getFriendCharAssistList",
+                json!({"actId": request.act_id, "assistList": entries}),
+            )
+        }
+        Handler::AutoChessSetChessPoolAssist => {
+            let request = parse!(request::AutoChessSetFriendAssistRequest);
+            let lender = &request.assist_uid;
+            if lender == uid
+                || !state.autochess_uid_is_valid(lender)
+                || request.assist_chess_id.is_empty()
+            {
+                return Ok(bad_request());
+            }
+            let alias = state.social().read(|social| {
+                social
+                    .friends(uid)
+                    .into_iter()
+                    .find(|friend| friend.uid == *lender)
+                    .map_or_else(String::new, |friend| friend.alias)
+            });
+            let mut args = json!({"actId": request.act_id, "assistChessId": request.assist_chess_id, "assistUid": lender});
+            let mut candidate = match assist_candidate(state, lender, now, &args).await {
+                Ok(candidate) if candidate["slot"].is_object() => candidate,
+                Ok(_) => return Ok(bad_request()),
+                Err(response) => return Ok(response),
+            };
+            candidate["slot"]["assistInfo"]["alias"] = json!(alias);
+            args["candidate"] = candidate;
+            ("setChessPoolAssist", args)
         }
         Handler::AutoChessRemoveChessPoolChar => {
             let request = parse!(request::AutoChessRemoveChessPoolCharRequest);
@@ -129,6 +200,13 @@ pub(super) async fn dispatch(
                 json!({"activityId": request.activity_id, "quitBattle": request.quit_battle}),
             )
         }
+        Handler::AutoChessSettleLike => {
+            let request = parse!(request::AutoChessSettleLikeRequest);
+            (
+                "settleLike",
+                json!({"activityId": request.activity_id, "uid":request.uid}),
+            )
+        }
         Handler::AutoChessGetGoodList => {
             let request = parse!(request::TemplateGetGoodListRequest);
             ("getGoodList", json!({"shopId": request.shop_id}))
@@ -157,7 +235,6 @@ pub(super) async fn dispatch(
         }
         _ => return Ok(bad_request()),
     };
-    let now = clock.server_time_seconds();
     let uid_for_shard = uid.to_string();
     let result = send_to_shard(state, uid, |reply| ShardRequest::AutoChess {
         uid: uid_for_shard,
@@ -168,4 +245,62 @@ pub(super) async fn dispatch(
     })
     .await;
     Ok(shard_reply(result, 200))
+}
+
+async fn assist_candidate(
+    state: &ServerState,
+    uid: &str,
+    now: i64,
+    args: &Value,
+) -> Result<Value, Response<Full<Bytes>>> {
+    let result = send_to_shard(state, uid, |reply| ShardRequest::AutoChess {
+        uid: uid.to_owned(),
+        now,
+        action: "assistCandidate",
+        args: args.clone(),
+        reply,
+    })
+    .await;
+    match result {
+        Some(Ok(reply)) => serde_json::from_slice(&reply.bytes).map_err(|_| service_unavailable()),
+        other => Err(shard_reply(other, 200)),
+    }
+}
+
+async fn assist_list(
+    state: &ServerState,
+    uid: &str,
+    now: i64,
+    query: &Value,
+) -> Result<Vec<Value>, Response<Full<Bytes>>> {
+    let mut friends = state.social().read(|social| social.friends(uid));
+    friends.retain(|friend| friend.uid != uid);
+    let public = super::social_routes::social_player_ids(state)
+        .await?
+        .into_iter()
+        .filter(|candidate| {
+            candidate != uid && !friends.iter().any(|friend| &friend.uid == candidate)
+        })
+        .take(20)
+        .collect::<Vec<_>>();
+    let candidates = friends
+        .into_iter()
+        .map(|friend| (friend.uid, true, friend.alias, friend.star))
+        .chain(
+            public
+                .into_iter()
+                .map(|uid| (uid, false, String::new(), false)),
+        );
+    let mut entries = Vec::new();
+    for (lender, friend, alias, star) in candidates {
+        let candidate = assist_candidate(state, &lender, now, query).await?;
+        if let Some(mut entry) = candidate.get("entry").cloned() {
+            entry["aliasName"] = json!(alias);
+            entry["isFriend"] = json!(friend);
+            entry["canRequestFriend"] = json!(!friend);
+            entry["isStarFriend"] = json!(star);
+            entries.push(entry);
+        }
+    }
+    Ok(entries)
 }

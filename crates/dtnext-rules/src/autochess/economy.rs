@@ -90,6 +90,8 @@ pub struct Economy {
     pub shop_level: i32,
     pub upgrade_price: i32,
     pub refresh_price: i32,
+    #[serde(default)]
+    pub free_refresh_cnt: i32,
     pub refresh_seq: i32,
     pub goods: BTreeMap<i32, ShopGood>,
     pub special_goods: BTreeMap<i32, ShopGood>,
@@ -110,6 +112,7 @@ impl Economy {
             shop_level: 1,
             upgrade_price: 0,
             refresh_price: 0,
+            free_refresh_cnt: 0,
             refresh_seq: 0,
             goods: BTreeMap::new(),
             special_goods: BTreeMap::new(),
@@ -197,7 +200,11 @@ impl Economy {
         match action {
             "shopRefresh" => {
                 next.check_regular_shop()?;
-                next.spend(next.refresh_price)?;
+                if next.free_refresh_cnt > 0 {
+                    next.free_refresh_cnt -= 1;
+                } else {
+                    next.spend(next.refresh_price)?;
+                }
                 next.restock(&shop)?;
             }
             "shopBuy" => {
@@ -230,6 +237,129 @@ impl Economy {
         next.fill_bench();
         next.refresh_bonds(&shop)?;
         *self = next;
+        Ok(())
+    }
+
+    pub(super) fn grant_equipment(
+        &mut self,
+        season: &Value,
+        chess_id: &str,
+        price: u8,
+    ) -> Result<(), RuleError> {
+        let row = &season["trapChessDataDict"][chess_id];
+        let good = offer(chess_id, row, EQUIP, i32::from(price))?;
+        let mut next = self.clone();
+        next.spend(good.price)?;
+        next.buy_equipment(season, &good)?;
+        next.fill_bench();
+        *self = next;
+        Ok(())
+    }
+
+    pub(super) fn grant_character(
+        &mut self,
+        data: &AutoChessData,
+        season: &Value,
+        mode_id: &str,
+        squad: &Value,
+        chess_id: &str,
+    ) -> Result<(), RuleError> {
+        let shop = Shop::new(data, season, mode_id, squad)?;
+        if !shop.squad.contains_key(shop.normal_id(chess_id)) {
+            return Err(RuleError::bad_request("卫戍协议奖励干员不在本局棋池"));
+        }
+        let row = &season["charChessDataDict"][chess_id];
+        let good = offer(chess_id, row, CHAR, 0)?;
+        let mut next = self.clone();
+        next.buy_character(&shop, &good)?;
+        next.fill_bench();
+        next.refresh_bonds(&shop)?;
+        *self = next;
+        Ok(())
+    }
+
+    pub(super) fn grant_random_character(
+        &mut self,
+        data: &AutoChessData,
+        season: &Value,
+        mode_id: &str,
+        squad: &Value,
+        tier: i32,
+    ) -> Result<(), RuleError> {
+        let shop = Shop::new(data, season, mode_id, squad)?;
+        let candidates = shop.characters(tier, true)?;
+        let mut next = self.clone();
+        let index = next
+            .sample(candidates.len())
+            .ok_or_else(|| RuleError::bad_request("卫戍协议奖励干员池为空"))?;
+        next.grant_character(data, season, mode_id, squad, &candidates[index].chess_id)?;
+        *self = next;
+        Ok(())
+    }
+
+    pub(super) fn grant_random_equipment(
+        &mut self,
+        data: &AutoChessData,
+        season: &Value,
+        mode_id: &str,
+        squad: &Value,
+        tier: i32,
+    ) -> Result<(), RuleError> {
+        let shop = Shop::new(data, season, mode_id, squad)?;
+        let mut candidates = shop.equipment(tier)?;
+        candidates.retain(|good| {
+            season["trapShopChessDatas"][&good.chess_id]["itemLevel"].as_i64()
+                == Some(i64::from(tier))
+        });
+        let mut next = self.clone();
+        let index = next
+            .sample(candidates.len())
+            .ok_or_else(|| RuleError::bad_request("卫戍协议奖励装备池为空"))?;
+        next.grant_equipment(season, &candidates[index].chess_id, 0)?;
+        *self = next;
+        Ok(())
+    }
+
+    pub(super) fn grant_coin(&mut self, count: i32) -> Result<(), RuleError> {
+        self.coin = self
+            .coin
+            .checked_add(count)
+            .ok_or_else(|| RuleError::internal("卫戍协议资金溢出"))?;
+        Ok(())
+    }
+
+    pub(super) fn grant_free_refreshes(&mut self, count: i32) -> Result<(), RuleError> {
+        self.free_refresh_cnt = self
+            .free_refresh_cnt
+            .checked_add(count)
+            .filter(|total| *total <= i32::from(i8::MAX))
+            .ok_or_else(|| RuleError::internal("卫戍协议免费刷新数量超限"))?;
+        Ok(())
+    }
+
+    pub(super) fn grant_bond_layers(
+        &mut self,
+        season: &Value,
+        ids: &[String],
+        count: i32,
+    ) -> Result<(), RuleError> {
+        let mut updated = self.bonds.clone();
+        for id in ids {
+            let row = &season["bondInfoDict"][id];
+            if row["noStack"].as_bool() == Some(true) {
+                continue;
+            }
+            let identifier = number(row, "identifier")?;
+            let bond = updated.entry(id.clone()).or_insert(BondStatus {
+                bond_identifier: identifier,
+                stack_persist_cnt: 0,
+                stack_tmp_cnt: 0,
+                char_cnt: 0,
+                is_active: false,
+            });
+            bond.stack_persist_cnt = bond.stack_persist_cnt.saturating_add(count).clamp(0, 999);
+        }
+        self.bonds = updated;
         Ok(())
     }
 
@@ -395,7 +525,7 @@ impl Economy {
     fn buy_character(&mut self, shop: &Shop<'_>, good: &ShopGood) -> Result<(), RuleError> {
         let mut chess_id = good.chess_id.as_str();
         let row = &shop.season["charChessDataDict"][chess_id];
-        let copies = number(row, "upgradeNum")?.saturating_sub(1) as usize;
+        let copies = (number(row, "upgradeNum")? - 1).max(0) as usize;
         let mut duplicates: Vec<_> = self
             .characters
             .values()
@@ -449,7 +579,7 @@ impl Economy {
     fn buy_equipment(&mut self, season: &Value, good: &ShopGood) -> Result<(), RuleError> {
         let rows = &season["trapChessDataDict"];
         let row = &rows[&good.chess_id];
-        let copies = number(row, "upgradeNum")?.saturating_sub(1) as usize;
+        let copies = (number(row, "upgradeNum")? - 1).max(0) as usize;
         let duplicates: Vec<_> = self
             .equipment
             .values()
@@ -661,6 +791,16 @@ impl Economy {
         }
         Ok(())
     }
+}
+
+pub(super) fn character_candidates(
+    data: &AutoChessData,
+    season: &Value,
+    mode_id: &str,
+    squad: &Value,
+    tier: i32,
+) -> Result<Vec<ShopGood>, RuleError> {
+    Shop::new(data, season, mode_id, squad)?.characters(tier, false)
 }
 
 struct Shop<'a> {

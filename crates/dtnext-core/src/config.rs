@@ -16,6 +16,8 @@ pub struct Config {
     #[serde(default)]
     pub autochess_host: Option<String>,
     #[serde(default)]
+    pub autochess_hidden_boss: Option<serde_json::Value>,
+    #[serde(default)]
     pub admin_listen: Option<String>,
     #[serde(default = "default_shards")]
     pub shards: usize,
@@ -197,6 +199,7 @@ impl Default for Config {
             arkhub_host: None,
             autochess_listen: None,
             autochess_host: None,
+            autochess_hidden_boss: None,
             admin_listen: None,
             shards: default_shards(),
             frozen_time: None,

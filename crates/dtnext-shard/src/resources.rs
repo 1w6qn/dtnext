@@ -21,6 +21,7 @@ pub(super) struct ShardResources {
     pub(super) checkin_totals: super::activity_checkin::CheckinTotals,
     pub(super) arkhub_exchanges: Option<Arc<super::arkhub::ExchangeJournal>>,
     pub(super) autochess: Option<Arc<dtnext_rules::autochess::AutoChessData>>,
+    pub(super) autochess_rooms: Option<Arc<super::autochess::rooms::RoomJournal>>,
     pub(super) rlv2_map: dtnext_rules::rlv2_map::MapConfig,
     pub(super) rlv2_pools: dtnext_rules::rlv2_pools::PoolConfig,
     /// 缺失时禁用干员凭证池，其余凭证照常。
@@ -271,8 +272,12 @@ impl ShardResources {
             };
 
         let package = options.package.clone();
+        let autochess_gate = options.autochess_hidden_boss.clone()
+            .map(serde_json::from_value).transpose()
+            .context("parse autochess_hidden_boss")?.unwrap_or_default();
         let autochess = package.as_deref()
             .and_then(dtnext_rules::autochess::AutoChessData::load)
+            .map(|mut data| { data.hidden_boss_gate = autochess_gate; data })
             .map(Arc::new);
         let manufact_formulas = package
             .as_deref()
@@ -335,12 +340,22 @@ impl ShardResources {
                     .map(Arc::new)
             })
             .transpose()?;
+        let autochess_rooms = autochess.as_ref().and_then(|_| options.log_dir.as_deref()).and_then(|path| {
+            match super::autochess::rooms::RoomJournal::open(path) {
+                Ok(journal) => Some(Arc::new(journal)),
+                Err(error) => {
+                    tracing::warn!(%error, "AutoChess room journal unavailable");
+                    None
+                }
+            }
+        });
         Ok(Self {
             checkin_totals: super::activity_checkin::CheckinTotals::new(shards),
             switch_releases,
             package,
             arkhub_exchanges,
             autochess,
+            autochess_rooms,
             rlv2_map,
             rlv2_pools,
             voucher,

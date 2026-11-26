@@ -216,16 +216,22 @@ async fn handle_inner(
     match handler {
         Handler::AutoChessSyncInfo
         | Handler::AutoChessCreateTeam
+        | Handler::AutoChessJoinTeam
+        | Handler::AutoChessStartMatch
+        | Handler::AutoChessQueryMatch
         | Handler::AutoChessGetSceneInfo
         | Handler::AutoChessQuitGame
         | Handler::AutoChessSetChessPoolDeploy
         | Handler::AutoChessSetChessPoolDiyChar
+        | Handler::AutoChessGetFriendCharAssistList
+        | Handler::AutoChessSetChessPoolAssist
         | Handler::AutoChessRemoveChessPoolChar
         | Handler::AutoChessStartGuideBattle
         | Handler::AutoChessFinishGuideBattle
         | Handler::AutoChessMultiBattleStart
         | Handler::AutoChessMultiBattleFinish
         | Handler::AutoChessSettleGame
+        | Handler::AutoChessSettleLike
         | Handler::AutoChessGetGoodList
         | Handler::AutoChessBuyGood
         | Handler::AutoChessRecvAccumulativePrize

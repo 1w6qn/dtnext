@@ -187,6 +187,7 @@ async fn main() -> anyhow::Result<()> {
     let shop_free_cash = cfg.shop_free_cash_purchase;
     let options = dtnext_shard::ShardOptions {
         log_dir,
+        autochess_hidden_boss: cfg.autochess_hidden_boss.clone(),
         package,
         config: Some(config_store.clone()),
         rlv2_map_path: cfg.rlv2_map_path.map(std::path::PathBuf::from),

@@ -941,7 +941,7 @@ pub(super) async fn dispatch(
 }
 
 /// 合并所有分片的真实账号索引，包含尚未快照及离线的玩家。
-async fn social_player_ids(state: &ServerState) -> Result<Vec<String>, Response<Full<Bytes>>> {
+pub(super) async fn social_player_ids(state: &ServerState) -> Result<Vec<String>, Response<Full<Bytes>>> {
     let mut ids = std::collections::BTreeSet::new();
     for index in 0..state.shard_count() {
         let handle = state

@@ -20323,7 +20323,7 @@
       "envelope": "delta",
       "priority": 1,
       "status": 200,
-      "state": "planned",
+      "state": "implemented",
       "source": "client-decompiled",
       "type_source": "internal",
       "surface": "generic",
@@ -20348,7 +20348,27 @@
           }
         ]
       },
-      "auth": true
+      "handler": "auto-chess-get-friend-char-assist-list",
+      "auth": true,
+      "response_layout": {
+        "fields": [
+          {
+            "name": "assist_list",
+            "wire": "assistList",
+            "kind": "json"
+          },
+          {
+            "name": "push_message",
+            "wire": "pushMessage",
+            "kind": "json"
+          },
+          {
+            "name": "playerDataDelta",
+            "kind": "delta"
+          }
+        ]
+      },
+      "note": "PC 2.7.91 DTO:461090-461123. Assist list entries use SquadAssistData with SharedCharData and inherited FriendCommonData."
     },
     {
       "service": "autoChessPerm/setChessPoolAssist",
@@ -20359,7 +20379,7 @@
       "envelope": "delta",
       "priority": 1,
       "status": 200,
-      "state": "planned",
+      "state": "implemented",
       "source": "client-decompiled",
       "type_source": "internal",
       "surface": "generic",
@@ -20392,7 +20412,22 @@
           }
         ]
       },
-      "auth": true
+      "handler": "auto-chess-set-chess-pool-assist",
+      "auth": true,
+      "response_layout": {
+        "fields": [
+          {
+            "name": "push_message",
+            "wire": "pushMessage",
+            "kind": "json"
+          },
+          {
+            "name": "playerDataDelta",
+            "kind": "delta"
+          }
+        ]
+      },
+      "note": "PC 2.7.91 DTO:461090-461123. Assist list entries use SquadAssistData with SharedCharData and inherited FriendCommonData."
     },
     {
       "service": "autoChessPerm/startGuideBattle",
@@ -20640,7 +20675,7 @@
       "envelope": "delta",
       "priority": 1,
       "status": 200,
-      "state": "planned",
+      "state": "implemented",
       "source": "client-decompiled",
       "type_source": "internal",
       "surface": "generic",
@@ -20665,7 +20700,32 @@
           }
         ]
       },
-      "auth": true
+      "auth": true,
+      "handler": "auto-chess-join-team",
+      "response_layout": {
+        "fields": [
+          {
+            "name": "result",
+            "wire": "result",
+            "kind": "i64"
+          },
+          {
+            "name": "team",
+            "wire": "team",
+            "kind": "json"
+          },
+          {
+            "name": "push_message",
+            "wire": "pushMessage",
+            "kind": "json"
+          },
+          {
+            "name": "player_delta",
+            "wire": "playerDataDelta",
+            "kind": "delta"
+          }
+        ]
+      }
     },
     {
       "service": "autoChessPerm/startMatch",
@@ -20676,7 +20736,7 @@
       "envelope": "delta",
       "priority": 1,
       "status": 200,
-      "state": "planned",
+      "state": "implemented",
       "source": "client-decompiled",
       "type_source": "internal",
       "surface": "generic",
@@ -20702,7 +20762,27 @@
         ]
       },
       "auth": true,
-      "note": "option is AutoChessStartMatchRequest.Option {mode:string,matchType:int}. result uses AutoChessServiceCommonResultType."
+      "note": "option is AutoChessStartMatchRequest.Option {mode:string,matchType:int}. result uses AutoChessServiceCommonResultType.",
+      "handler": "auto-chess-start-match",
+      "response_layout": {
+        "fields": [
+          {
+            "name": "result",
+            "wire": "result",
+            "kind": "i64"
+          },
+          {
+            "name": "push_message",
+            "wire": "pushMessage",
+            "kind": "json"
+          },
+          {
+            "name": "player_delta",
+            "wire": "playerDataDelta",
+            "kind": "delta"
+          }
+        ]
+      }
     },
     {
       "service": "autoChessPerm/queryMatch",
@@ -20713,7 +20793,7 @@
       "envelope": "delta",
       "priority": 1,
       "status": 200,
-      "state": "planned",
+      "state": "implemented",
       "source": "client-decompiled",
       "type_source": "internal",
       "surface": "generic",
@@ -20739,7 +20819,32 @@
         ]
       },
       "auth": true,
-      "note": "result uses QueryMatchResultType (0 OK,1 CANCEL,2 TIME_OUT), distinct from AutoChessServiceCommonResultType. team declares teamId:string,serverAddress:string,serverToken:string."
+      "note": "result uses QueryMatchResultType (0 OK,1 CANCEL,2 TIME_OUT), distinct from AutoChessServiceCommonResultType. team declares teamId:string,serverAddress:string,serverToken:string.",
+      "handler": "auto-chess-query-match",
+      "response_layout": {
+        "fields": [
+          {
+            "name": "result",
+            "wire": "result",
+            "kind": "i64"
+          },
+          {
+            "name": "team",
+            "wire": "team",
+            "kind": "json"
+          },
+          {
+            "name": "push_message",
+            "wire": "pushMessage",
+            "kind": "json"
+          },
+          {
+            "name": "player_delta",
+            "wire": "playerDataDelta",
+            "kind": "delta"
+          }
+        ]
+      }
     },
     {
       "service": "autoChessPerm/report",
@@ -21025,7 +21130,7 @@
       "envelope": "delta",
       "priority": 1,
       "status": 200,
-      "state": "planned",
+      "state": "implemented",
       "source": "client-decompiled",
       "type_source": "internal",
       "surface": "generic",
@@ -21050,7 +21155,22 @@
           }
         ]
       },
-      "auth": true
+      "auth": true,
+      "handler": "auto-chess-settle-like",
+      "response_layout": {
+        "fields": [
+          {
+            "name": "push_message",
+            "wire": "pushMessage",
+            "kind": "json"
+          },
+          {
+            "name": "player_delta",
+            "wire": "playerDataDelta",
+            "kind": "delta"
+          }
+        ]
+      }
     },
     {
       "service": "autoChessPerm/getGoodList",
