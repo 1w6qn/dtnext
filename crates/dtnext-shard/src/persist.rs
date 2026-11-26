@@ -1549,3 +1549,5 @@ pub const OP_ENEMY_DUEL: u16 = 340;
 pub const OP_ACT_DP: u16 = 341;
 pub const OP_FLOAT_PARADE: u16 = 342;
 pub const OP_MAIN_BUFF: u16 = 343;
+/// 联锁竞赛的编队、驻守、战斗与奖励由 OP_USER_COMMIT_V2 保存已提交分区。
+pub const OP_INTERLOCK: u16 = 350;

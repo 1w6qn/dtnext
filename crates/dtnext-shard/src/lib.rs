@@ -24,6 +24,7 @@ mod act46side;
 mod act54side;
 mod act55side;
 mod act_dp;
+mod interlock;
 mod activity_checkin;
 mod activity_mission;
 mod mainline_bp;
@@ -74,7 +75,7 @@ pub use request::{
     FireworkWorkshopCommand,
     Act3D0Command, Act42SideCommand, Act44SideCommand, Act46SideCommand, Act54SideCommand,
     ActDpCommand, ActivityMissionClaim,
-    ArcadeCommand, ArkOdcCommand, BossRushCommand, ClueOp, MailGrantItem, MainlineBpClaim, Rlv2Command, ShardRequest,
+    ArcadeCommand, ArkOdcCommand, BossRushCommand, ClueOp, InterlockCommand, MailGrantItem, MainlineBpClaim, Rlv2Command, ShardRequest,
     StoryCollectionLegacyCommand,
 };
 pub use router::{
@@ -588,6 +589,7 @@ impl ShardWorker {
         self.refresh_vec_break(uid, ts)?;
         self.refresh_boss_rush(uid, ts)?;
         self.refresh_act_dp(uid, ts)?;
+        self.refresh_interlock(uid, ts)?;
         self.refresh_arkodc(uid, ts)?;
         self.refresh_autochess(uid, ts)?;
         self.refresh_enemy_duel(uid, ts)?;
@@ -680,6 +682,7 @@ impl ShardWorker {
         self.refresh_vec_break(uid, ts)?;
         self.refresh_boss_rush(uid, ts)?;
         self.refresh_act_dp(uid, ts)?;
+        self.refresh_interlock(uid, ts)?;
         self.refresh_arkodc(uid, ts)?;
         self.refresh_enemy_duel(uid, ts)?;
         self.refresh_recruit_only(uid, ts)?;
@@ -4938,6 +4941,8 @@ impl ShardWorker {
         if outcome.result == 0 {
             if act24_id.is_some() {
                 self.append_activity_battle(uid, now, persist::OP_ACT24SIDE, &mut prepared)?;
+            } else if dtnext_rules::interlock::stage_belongs(&outcome.stage_id) {
+                self.append_activity_battle(uid, now, persist::OP_INTERLOCK, &mut prepared)?;
             } else if dtnext_rules::act12side::is_stage(&outcome.stage_id) {
                 self.append_activity_battle(uid, now, persist::OP_ACT12SIDE, &mut prepared)?;
             } else if dtnext_rules::act19side::stage_belongs(&outcome.stage_id) {
@@ -5119,6 +5124,15 @@ impl ShardWorker {
                             entry_operation = Some(persist::OP_ACT_DP);
                         }
                     }
+                    if outcome.stage_id.as_deref() == Some(dtnext_rules::interlock::MAIN_ENTRY)
+                        && dtnext_rules::interlock::needs_refresh(&mut prepared, package, now)
+                    {
+                        let version = prepared.version();
+                        dtnext_rules::interlock::refresh(&mut prepared, package, now)?;
+                        if prepared.version() != version {
+                            entry_operation = Some(persist::OP_INTERLOCK);
+                        }
+                    }
                 }
             }
             let volcano = outcome.stage_id.as_deref().is_some_and(|stage| {
@@ -5222,6 +5236,8 @@ impl ShardWorker {
         let stage_id = outcome.stage_id.as_deref();
         let activity_operation = if act24_id.is_some() {
             Some(persist::OP_ACT24SIDE)
+        } else if stage_id.is_some_and(dtnext_rules::interlock::stage_belongs) {
+            Some(persist::OP_INTERLOCK)
         } else if outcome.act36side_entered || stage_id.is_some_and(dtnext_rules::act36side::is_stage)
         {
             Some(persist::OP_ACT36SIDE)
