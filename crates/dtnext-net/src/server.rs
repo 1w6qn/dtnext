@@ -36,6 +36,9 @@ mod act46side_routes;
 #[path = "act54side_routes.rs"]
 mod act54side_routes;
 
+#[path = "activity_mission_routes.rs"]
+mod activity_mission_routes;
+
 #[path = "arcade_routes.rs"]
 mod arcade_routes;
 
@@ -2318,15 +2321,19 @@ async fn handle_inner(
             Ok(shard_reply(out, endpoint.status))
         }
         Handler::QuestUnlockStageFog => {
-            let Some(_req) = dtnext_contract::request::UnlockStageFog::parse(&body).ok()
-            else {
+            let Ok(req) = dtnext_contract::request::UnlockStageFog::parse(&body) else {
                 return Ok(bad_request());
             };
-            Ok(json_ok(
-                dtnext_contract::response::quest_unlock_stage_fog_body(
-                    dtnext_contract::encode::EMPTY_DELTA,
-                ),
-            ))
+            let now = clock.server_time_seconds();
+            let uid_for_shard = uid.clone();
+            let out = send_to_shard(&state, &uid, |reply| ShardRequest::UnlockStageFog {
+                uid: uid_for_shard,
+                now,
+                stage_id: req.stage_id,
+                reply,
+            })
+            .await;
+            Ok(shard_reply(out, endpoint.status))
         }
         Handler::QuestUnlockHideStage => {
             let Some(req) = dtnext_contract::request::HiddenStageUnlockRequest::parse(&body).ok()
@@ -4571,6 +4578,12 @@ async fn handle_inner(
             })
             .await;
             Ok(shard_reply(out, endpoint.status))
+        }
+        Handler::ActivityConfirmMission
+        | Handler::ActivityConfirmMissionGroup
+        | Handler::ActivityConfirmMissionList => {
+            activity_mission_routes::dispatch(handler, &state, &uid, &body, clock, endpoint.status)
+                .await
         }
         Handler::ConfirmMission => {
             let Some(req) = dtnext_contract::request::ConfirmMissionRequest::parse(&body).ok()

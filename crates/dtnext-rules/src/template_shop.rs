@@ -4,6 +4,8 @@
 //! 以及 reference/tmp/templateShop/getGoodList/1020.json、buyGood/1021.json 历史官服载荷。
 //! - 目录从配置源 templateShop.json 读取；只有 shop_act39side 已与上述目录捕获逐字段核对，
 //!   其他店仍受旧目录的版本与价格证据限制，不把第三方数据当作官方定价。
+//! - 八月集市的价格与库存依照 PRTS 首开及复刻货单。缺完整目录时按货单顺序编号，
+//!   与历史存档可见的商品键和 `char_folnic_progress` 对齐。
 //! - 数组/字典统一归一；保留分组开放时间与 allPriceDict，后者的 maxPrice 语义未证实，
 //!   不能由售价求和覆盖。列表不改状态；nextSyncTime 按下一组开放时间推算，无后续为 -1。
 //! - NORMAL 在 info 记限购；PROGRESS 按原生 progressInfo.order/count 每次购买一档，
@@ -35,6 +37,8 @@ pub const ROOT: &str = "tshop";
 const ARKHUB_SHOP_ID: &str = "shop_act1arkhub";
 /// 历史 WAL 的 act53side 币镜像。
 const ACT53_SHOP_ID: &str = "shop_act53side";
+const ACT11D0_SHOP_ID: &str = "shop_act11d0";
+const ACT5SRE_SHOP_ID: &str = "shop_act5sre";
 /// 没有未来扩充时的同步时间（历史官服响应为 -1）。
 const NEXT_SYNC_TIME: i64 = -1;
 /// 活动表：模板商店的营业窗口以内容包活动时间为准（外置表 startTime/endTime 仅兜底）。
@@ -350,6 +354,14 @@ impl TemplateShopTables {
         if !shop_open(shop_id, shop, package, now) {
             return Ok(BuyOutcome::rejected());
         }
+        if matches!(shop_id, ACT11D0_SHOP_ID | ACT5SRE_SHOP_ID)
+            && state
+                .get_i64(&["dungeon", "stages", "main_01-10", "state"])
+                .unwrap_or_default()
+                < 2
+        {
+            return Ok(BuyOutcome::rejected());
+        }
         let Some((group_id, group, good)) = find_good(shop, good_id) else {
             return Ok(BuyOutcome::rejected());
         };
@@ -491,6 +503,12 @@ impl TemplateShopTables {
         let Some(remaining) = coin.checked_sub(price).filter(|coin| *coin >= 0) else {
             return Ok(BuyOutcome::rejected());
         };
+        if let [reward] = rewards.as_slice() {
+            if shop_id == ACT5SRE_SHOP_ID && reward.item_type == "FURN" {
+                let package = package.ok_or_else(|| RuleError::internal("复刻商店家具需要内容包"))?;
+                rewards = crate::act11d0::replicate_furniture(state, package, reward)?;
+            }
+        }
         let items = grant_template_rewards(state, package, now, &rewards)?;
         if let Some((id, order, consumed)) = progress {
             store_progress(entry, id, order, consumed);

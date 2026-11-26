@@ -10,6 +10,7 @@ mod act46side;
 mod act54side;
 mod act55side;
 mod activity_checkin;
+mod activity_mission;
 mod april_fool;
 mod arcade;
 mod arkhub;
@@ -34,6 +35,7 @@ mod rune;
 mod runtime;
 mod save_import;
 mod shop_wal;
+mod stage_fog;
 mod storage;
 mod tower;
 pub use arkhub::{arkhub_pixel_publish_period, arkhub_pixel_shard, ArkhubCommand, ARKHUB_ACTIVITY_ID, ARKHUB_PIXEL_BYTES, ARKHUB_PIXEL_PUBLISH_LIMIT};
@@ -42,7 +44,7 @@ pub use dtnext_rules::social_profile::SocialProfileContext;
 pub use request::parse_recycle_cost_items;
 pub use request::{
     Act29SideCommand, Act35SideCommand, Act38SideCommand, Act3D0Command, Act44SideCommand,
-    Act46SideCommand, Act54SideCommand, ArcadeCommand, ArkOdcCommand, ClueOp, MailGrantItem,
+    Act46SideCommand, Act54SideCommand, ActivityMissionClaim, ArcadeCommand, ArkOdcCommand, ClueOp, MailGrantItem,
     Rlv2Command, ShardRequest,
 };
 pub use router::{
@@ -515,6 +517,7 @@ impl ShardWorker {
         // 先确保状态已物化（恢复失败时不要写一条无法重放的 WAL 记录）。
         self.player_mut(uid).map_err(anyhow_to_shard)?;
         self.refresh_retro(uid, ts)?;
+        self.refresh_wolumonde(uid, ts)?;
         self.refresh_act29side(uid, ts)?;
         self.refresh_act3d0(uid, ts)?;
         self.refresh_act35side(uid, ts)?;
@@ -577,6 +580,7 @@ impl ShardWorker {
     }
 
     fn sync_status(&mut self, uid: &str, ts: i64) -> ShardResult {
+        self.refresh_wolumonde(uid, ts)?;
         self.refresh_act29side(uid, ts)?;
         self.refresh_act3d0(uid, ts)?;
         self.refresh_act35side(uid, ts)?;
@@ -593,6 +597,21 @@ impl ShardWorker {
             .get_mut(uid)
             .expect("player entry was just ensured");
         Ok(player.sync_status_reply(ts))
+    }
+
+    fn refresh_wolumonde(&mut self, uid: &str, now: i64) -> Result<(), ShardError> {
+        if !self.resources.package.as_deref().is_some_and(|package| {
+            dtnext_rules::act11d0::missions_available(package, now)
+        }) {
+            return Ok(());
+        }
+        self.commit_user_request_checked(uid, now, persist::OP_WOLUMONDE_REFRESH, |player, package| {
+            if let Some(package) = package {
+                dtnext_rules::mission::refresh_wolumonde(&mut player.player, package, now)?;
+            }
+            Self::tower_bytes(Vec::new())
+        })?;
+        Ok(())
     }
 
     fn sync_push_message(&mut self, uid: &str, ts: i64) -> ShardResult {
@@ -4949,6 +4968,16 @@ impl ShardWorker {
                 .iter()
                 .map(|item| item.to_json())
                 .collect();
+            let wolumonde = outcome
+                .stage_id
+                .as_deref()
+                .is_some_and(dtnext_rules::act11d0::stage_belongs);
+            let activity_progress = wolumonde.then(|| serde_json::json!({
+                "missions": &outcome.wolumonde_missions,
+                "medalIds": &outcome.medals,
+                "medalCounters": &outcome.medal_counters,
+                "medalVals": &outcome.medal_vals,
+            }));
             let payload = serde_json::to_vec(&serde_json::json!({
                 "stageId": outcome.stage_id.clone().unwrap_or_default(),
                 "completeState": outcome.complete_state,
@@ -4978,6 +5007,7 @@ impl ShardWorker {
                 "act54side": outcome.tarot.saved,
                 "obsidianTicketRefund": outcome.item_return.as_ref().map(|item| item.count),
                 "obsidianFavorBonus": &outcome.obsidian_favor_bonus,
+                "wolumonde": activity_progress,
             }))
             .map_err(|err| ShardError::internal(err.to_string()))?;
             self.store
@@ -4987,13 +5017,15 @@ impl ShardWorker {
                 .map_err(anyhow_to_shard)?;
             let player = self.players.get_mut(uid).expect("prepared battle player");
             player.publish_state(prepared);
-            self.log_battle_medals(
-                now,
-                uid,
-                &outcome.medals,
-                &outcome.medal_counters,
-                &outcome.medal_vals,
-            );
+            if !wolumonde {
+                self.log_battle_medals(
+                    now,
+                    uid,
+                    &outcome.medals,
+                    &outcome.medal_counters,
+                    &outcome.medal_vals,
+                );
+            }
             self.log_equip_missions(now, uid, &outcome.equip_missions);
         }
         let mut firework_opened = false;
