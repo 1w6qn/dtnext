@@ -260,6 +260,33 @@
       "evidence": "2.7.71 Torappu.UI.Monopoly.MonopolyService.MONOPOLY_SETTLE_GAME 及同名 DTO，PC 2.7.91 DTO 字段一致。"
     },
     {
+      "path": "/activity/act54side/reading",
+      "request": "Act54SideDivineRequest",
+      "response": "Act54SideDivineResponse",
+      "request_fields": [
+        { "name": "activityId", "ty": "string" },
+        { "name": "spreadId", "ty": "string" }
+      ],
+      "response_fields": [
+        { "name": "playerDataDelta", "ty": "PlayerDataDelta" },
+        { "name": "rewards", "ty": "List<RewardItemModel>" }
+      ],
+      "evidence": "2.7.71 Torappu.Activity.Act54Side.Act54SideService.ACT54SIDE_DIVINE 及同族 DTO，PC 2.7.91 DTO 字段一致。"
+    },
+    {
+      "path": "/activity/act54side/getFinalReward",
+      "request": "Act54SideGetCollectionRewardRequest",
+      "response": "Act54SideGetCollectionRewardResponse",
+      "request_fields": [
+        { "name": "activityId", "ty": "string" }
+      ],
+      "response_fields": [
+        { "name": "playerDataDelta", "ty": "PlayerDataDelta" },
+        { "name": "rewards", "ty": "List<RewardItemModel>" }
+      ],
+      "evidence": "2.7.71 Torappu.Activity.Act54Side.Act54SideService.ACT54SIDE_GET_COLLECTION_REWARD 及同族 DTO，PC 2.7.91 DTO 字段一致。"
+    },
+    {
       "path": "/troop/SpecialOperatorUnlockNode",
       "request": "SpecialOperatorBoardUnlockNodeRequest",
       "response": "PlayerDeltaResponse",
