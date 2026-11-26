@@ -27,7 +27,10 @@ pub(super) fn preparation_bonds(
         .values()
         .filter(|unit| is_in_reserve(economy, unit))
         .collect();
-    for unit in economy.characters.values() {
+    for unit in economy.characters.values().flat_map(|unit| {
+        let repeats = effects.preparation_bond_triggers(event, unit.inst_id);
+        std::iter::repeat_n(unit, repeats)
+    }) {
         for effect in preparation_effects(season, economy, unit, event)
             .into_iter()
             .filter(|row| {
@@ -183,11 +186,10 @@ pub(super) fn start_round(
         .filter(|unit| is_deployed(economy, unit))
         .cloned()
         .collect();
-    let Some(rows) = season["trapShopChessDatas"].as_object() else {
-        return Ok(());
-    };
-    let mut pool: Vec<_> = rows
-        .iter()
+    let mut pool: Vec<_> = season["trapShopChessDatas"]
+        .as_object()
+        .into_iter()
+        .flatten()
         .filter(|(_, row)| {
             row["itemLevel"]
                 .as_i64()
@@ -208,26 +210,24 @@ pub(super) fn start_round(
                     effects.grant_or_defer_equipment(season, economy, pool[index])?;
                 }
                 "SERVER_UPGRADE_SELF_EQUIP" => promote_equipped(season, economy, &unit)?,
-                "SERVER_MOST_BOND" => {
-                    let applies = match effect.text("conditionkey")? {
-                        "character_target_inboard" => true,
-                        "character_same_row" => {
-                            let row = economy.positions[&unit.inst_id].position >> 16;
-                            let count = economy
-                                .characters
-                                .values()
-                                .filter(|target| {
-                                    is_deployed(economy, target)
-                                        && economy.positions[&target.inst_id].position >> 16 == row
-                                })
-                                .count() as i32;
-                            count >= effect.number("check_count")?
-                        }
-                        _ => false,
-                    };
-                    if applies {
-                        effects.grant_highest_population(context, economy, unit.inst_id, None)?;
-                    }
+                "SERVER_MOST_BOND" if start_condition(economy, &unit, &effect)? => {
+                    effects.grant_highest_population(context, economy, unit.inst_id, None)?;
+                }
+                "SERVER_POOL_CHAR" if start_condition(economy, &unit, &effect)? => {
+                    effects.grant_character_pool(
+                        context,
+                        economy,
+                        effect.text("pool")?,
+                        pool_count(&effect)?,
+                    )?;
+                }
+                "SERVER_POOL_EQUIP" if start_condition(economy, &unit, &effect)? => {
+                    effects.grant_equipment_pool(
+                        season,
+                        economy,
+                        effect.text("pool")?,
+                        pool_count(&effect)?,
+                    )?;
                 }
                 "SERVER_TRIGGER_ANOTHER" | "SERVER_TRIGGER_FRONT_COUNT"
                     if effect.text("event")? == "SERVER_GAIN" =>
@@ -253,6 +253,29 @@ pub(super) fn start_round(
         }
     }
     Ok(())
+}
+
+fn start_condition(
+    economy: &Economy,
+    unit: &Character,
+    effect: &Buff<'_>,
+) -> Result<bool, RuleError> {
+    match effect.text("conditionkey")? {
+        "character_target_inboard" => Ok(true),
+        "character_same_row" => {
+            let row = economy.positions[&unit.inst_id].position >> 16;
+            let count = economy
+                .characters
+                .values()
+                .filter(|target| {
+                    is_deployed(economy, target)
+                        && economy.positions[&target.inst_id].position >> 16 == row
+                })
+                .count() as i32;
+            Ok(count >= effect.number("check_count")?)
+        }
+        _ => Ok(false),
+    }
 }
 
 fn promote_equipped(
@@ -441,6 +464,18 @@ pub(super) fn on_gain(
                     effects.grant_or_defer_equipment(season, economy, chess_id)?;
                 }
             }
+            "SERVER_POOL_EQUIP" => effects.grant_equipment_pool(
+                season,
+                economy,
+                effect.text("pool")?,
+                pool_count(&effect)?,
+            )?,
+            "SERVER_GAIN_SPECIAL_REFRESH_BOND_CHAR" => {
+                let bond = effect.text("bond")?;
+                if !enabled_bonds(season, mode_id, std::iter::once(bond)).is_empty() {
+                    economy.grant_bond_refresh(bond, effect.number("count")?)?;
+                }
+            }
             "SERVER_SELF_SELL_PRICE_FIXED" => {
                 let price = effect.number("price")?;
                 if let Some(entry) = economy.characters.get_mut(&unit.inst_id) {
@@ -476,6 +511,13 @@ fn trait_progress(effects: &mut EffectState, id: &str) -> i32 {
     let old = *count;
     *count = count.saturating_add(1);
     old
+}
+
+fn pool_count(effect: &Buff<'_>) -> Result<u8, RuleError> {
+    u8::try_from(effect.number("count")?)
+        .ok()
+        .filter(|count| *count > 0)
+        .ok_or_else(|| effect.invalid_parameter("count"))
 }
 
 fn grant_free_refreshes(economy: &mut Economy, count: i32) -> Result<(), RuleError> {

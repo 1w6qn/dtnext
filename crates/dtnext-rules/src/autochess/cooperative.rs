@@ -47,6 +47,8 @@ pub struct Room {
     boss: Option<BossSimulation>,
     help: Option<HelpRound>,
     #[serde(default)]
+    pending_protection: BTreeMap<usize, i64>,
+    #[serde(default)]
     special_queue: Option<SpecialPreparation>,
     disbanded: bool,
     last_chat: Option<Chat>,
@@ -235,6 +237,7 @@ impl Room {
             seats: vec![seat],
             boss: None,
             help: None,
+            pending_protection: BTreeMap::new(),
             special_queue: None,
             disbanded: false,
             last_chat: None,
@@ -773,6 +776,11 @@ impl Room {
 
     fn start_battle(&mut self, data: &AutoChessData, now: i64) -> Result<(), RuleError> {
         let season = self.template().season(data)?;
+        for (index, hp) in std::mem::take(&mut self.pending_protection) {
+            if let Some(seat) = self.seats.get_mut(index).filter(|seat| seat.alive()) {
+                seat.run.hp = seat.run.hp.saturating_add(hp);
+            }
+        }
         let mut enemy_ids = BTreeSet::new();
         let mut spawn_actions = Vec::new();
         let mut enemy_groups = BTreeMap::new();
@@ -864,7 +872,9 @@ impl Room {
                     let escaped: BTreeSet<_> = report.escaped.iter().copied().collect();
                     enemies.extend(
                         spawn_ids(&seat.run, index)
-                            .filter(|(_, original, _)| escaped.contains(original))
+                            .filter(|(_, original, enemy)| {
+                                escaped.contains(original) && !enemy.is_treasure()
+                            })
                             .map(|(id, _, enemy)| HelpEnemy {
                                 owner_index: index,
                                 enemy_id: enemy.enemy_key.clone(),
@@ -875,13 +885,17 @@ impl Room {
                     );
                 }
                 None => {
-                    enemies.extend(spawn_ids(&seat.run, index).map(|(id, _, enemy)| HelpEnemy {
-                        owner_index: index,
-                        enemy_id: enemy.enemy_key.clone(),
-                        instance_id: id,
-                        token: false,
-                        special: matches!(enemy.enemy_type, 4 | 5),
-                    }));
+                    enemies.extend(
+                        spawn_ids(&seat.run, index)
+                            .filter(|(_, _, enemy)| !enemy.is_treasure())
+                            .map(|(id, _, enemy)| HelpEnemy {
+                                owner_index: index,
+                                enemy_id: enemy.enemy_key.clone(),
+                                instance_id: id,
+                                token: false,
+                                special: matches!(enemy.enemy_type, 4 | 5),
+                            }),
+                    );
                 }
             }
         }
@@ -889,12 +903,23 @@ impl Room {
             return self.end_round(data, now, &enemies);
         }
         defenders.sort_by_key(|&index| {
+            let seat = &self.seats[index];
+            let standing = seat.report.as_ref().map_or(0, |report| {
+                report
+                    .characters
+                    .iter()
+                    .filter(|status| int(status, "hpRatio") > 0)
+                    .count()
+            });
             (
-                std::cmp::Reverse(self.seats[index].run.economy.deployment_count()),
+                std::cmp::Reverse(seat.run.economy.deployment_count()),
+                std::cmp::Reverse(standing),
                 index,
             )
         });
         defenders.truncate(2);
+        // The client places the second deployment on the side facing the incoming wave.
+        defenders.reverse();
         self.help = Some(HelpRound {
             defenders,
             enemies,
@@ -910,17 +935,15 @@ impl Room {
             .help
             .take()
             .ok_or_else(|| RuleError::internal("missing AutoChess help battle"))?;
+        let report = help
+            .defenders
+            .iter()
+            .rev()
+            .find_map(|defender| help.reports.get(defender));
         let escaped = help
             .enemies
             .into_iter()
-            .enumerate()
-            .filter_map(|(i, enemy)| {
-                let defender = help.defenders[i % help.defenders.len()];
-                help.reports
-                    .get(&defender)
-                    .is_none_or(|ids| ids.contains(&enemy.instance_id))
-                    .then_some(enemy)
-            })
+            .filter(|enemy| report.is_none_or(|ids| ids.contains(&enemy.instance_id)))
             .collect::<Vec<_>>();
         self.end_round(data, now, &escaped)
     }
@@ -957,6 +980,49 @@ impl Room {
             }
         }
         self.prepare_round(data, now)
+    }
+
+    fn use_protection(
+        &mut self,
+        index: usize,
+        data: &AutoChessData,
+        season: &Value,
+        args: &Value,
+    ) -> Result<(), RuleError> {
+        let hp = self.seats[index].run.hp;
+        let (recipient, target_hp) = self
+            .seats
+            .iter()
+            .enumerate()
+            .filter(|(_, seat)| seat.alive() && seat.run.hp < hp)
+            .map(|(index, seat)| (index, seat.run.hp))
+            .min_by_key(|&(index, hp)| (hp, index))
+            .ok_or_else(|| RuleError::bad_request("卫戍协议献身护卫没有可援护的席位"))?;
+        let target_type = u8::try_from(int(args, "targetType"))
+            .map_err(|_| RuleError::bad_request("无效的卫戍协议策略目标"))?;
+        let params: Vec<i32> = serde_json::from_value(args["params"].clone())
+            .map_err(|_| RuleError::bad_request("无效的卫戍协议策略参数"))?;
+        let run = &mut self.seats[index].run;
+        let context = EffectContext {
+            data,
+            season,
+            mode_id: &run.mode_id,
+            squad: &run.squad,
+            band_id: &run.band_id,
+            round: run.round,
+        };
+        let difference = hp - target_hp;
+        run.effects.use_protection_skill(
+            &context,
+            &mut run.economy,
+            target_type,
+            &params,
+            difference,
+        )?;
+        run.hp = target_hp;
+        let pending = self.pending_protection.entry(recipient).or_default();
+        *pending = pending.saturating_add(difference);
+        Ok(())
     }
 
     fn finalize(&mut self, now: i64) {
@@ -1111,7 +1177,11 @@ impl Room {
             (false, "useSkill", RoomPhase::Preparation)
                 if self.seats[index].alive() && !self.seats[index].ready =>
             {
-                apply_player_skill(&mut self.seats[index].run, data, season, args)?;
+                if self.seats[index].run.band_id == "band_protect" {
+                    self.use_protection(index, data, season, args)?;
+                } else {
+                    apply_player_skill(&mut self.seats[index].run, data, season, args)?;
+                }
             }
             (false, "selfBattleFinish", RoomPhase::Battle)
                 if self.boss.is_none() && self.seats[index].alive() =>
@@ -1125,12 +1195,35 @@ impl Room {
                     return Err(RuleError::bad_request("卫戍协议战报回合不匹配"));
                 }
                 let max = spawn_ids(&seat.run, index).count() as i32;
-                let escaped = read_escaped(&args["escaped"], |id| (1..=max).contains(&id))?;
-                let characters = args["characters"]
+                let mut escaped = read_escaped(&args["escaped"], |id| (1..=max).contains(&id))?;
+                for (_, id, _) in
+                    spawn_ids(&seat.run, index).filter(|(_, _, enemy)| enemy.is_treasure())
+                {
+                    if let Ok(position) = escaped.binary_search(&id) {
+                        escaped.remove(position);
+                    }
+                }
+                let mut reported = BTreeSet::new();
+                let economy = &seat.run.economy;
+                let characters: Vec<_> = args["characters"]
                     .as_array()
-                    .filter(|arr| arr.len() <= 64)
+                    .into_iter()
+                    .flatten()
+                    .filter(|status| {
+                        let Some(id) = status["instanceId"]
+                            .as_i64()
+                            .and_then(|id| i32::try_from(id).ok())
+                        else {
+                            return false;
+                        };
+                        economy.characters.contains_key(&id)
+                            && economy.positions.get(&id).is_some_and(|position| {
+                                economy.board_cells.battlefield.contains(&position.position)
+                            })
+                            && reported.insert(id)
+                    })
                     .cloned()
-                    .unwrap_or_default();
+                    .collect();
                 credit_bounties(&mut seat.run, args)?;
                 seat.run.effects.record_self_battle_survivors(
                     season,
@@ -1151,23 +1244,19 @@ impl Room {
                 }
             }
             (false, "helpBattleFinish", RoomPhase::HelpBattle) => {
+                let help = self.help.as_mut().expect("help phase has state");
+                if !self.seats[index].alive()
+                    || !help.defenders.contains(&index)
+                    || help.reports.contains_key(&index)
+                    || args["fromRejoin"] == true
+                {
+                    return Ok(self.view_observing(index, team, data, observation(args)));
+                }
                 if int(args, "round") != i64::from(self.seats[index].run.round) {
                     return Err(RuleError::bad_request("卫戍协议联防战报回合不匹配"));
                 }
-                let help = self.help.as_mut().expect("help phase has state");
-                let position = help
-                    .defenders
-                    .iter()
-                    .position(|&defender| defender == index)
-                    .ok_or_else(|| RuleError::bad_request("此席位不负责联防"))?;
-                if !help.reports.contains_key(&index) {
-                    let escaped = read_escaped(&args["escaped"], |id| {
-                        help.enemies.iter().enumerate().any(|(i, enemy)| {
-                            i % help.defenders.len() == position && enemy.instance_id == id
-                        })
-                    })?;
-                    help.reports.insert(index, escaped);
-                }
+                let escaped = help.read_escaped(&args["escaped"])?;
+                help.reports.insert(index, escaped);
                 if help.reports.len() == help.defenders.len() {
                     self.end_help(data, now)?;
                 }
@@ -1276,8 +1365,12 @@ impl Room {
 
     fn finish_boss(&mut self, data: &AutoChessData, now: i64) -> Result<(), RuleError> {
         let season = self.template().season(data)?;
-        let victory = self.boss.as_ref().is_some_and(|boss| boss.hp == 0);
-        let hp = self.boss.as_ref().map_or(0, |boss| i64::from(boss.team_hp));
+        let boss = self
+            .boss
+            .as_ref()
+            .ok_or_else(|| RuleError::internal("缺少卫戍协议联合领袖战状态"))?;
+        let victory = boss.hp == 0;
+        let hp = i64::from(boss.team_hp);
         let layers = self
             .seats
             .iter()
@@ -1292,10 +1385,11 @@ impl Room {
                 .is_some_and(|seat| can_enter_hidden(&seat.run, season, true, layers, hp));
         let shares = self.seats.iter().filter(|seat| seat.alive()).count() as i64;
         let mut position = 0;
-        for seat in &mut self.seats {
+        for (index, seat) in self.seats.iter_mut().enumerate() {
             if !seat.alive() {
                 continue;
             }
+            credit_boss_treasures(&mut seat.run, boss, enemy_instance_offset(index))?;
             seat.run
                 .effects
                 .finish_battle(season, &mut seat.run.economy)?;
@@ -1515,18 +1609,41 @@ impl Room {
         })).unwrap_or(Value::Null);
         view["groups"] = json!(self.groups());
         if let Some(help) = self.help.as_ref() {
-            let position = help
+            let players = help
                 .defenders
                 .iter()
-                .position(|&defender| defender == selected)
-                .unwrap_or(0);
+                .map(|&index| json!({
+                    "seat": index,
+                    "characters": self.seats[index].report.as_ref().map(|report| &report.characters),
+                }))
+                .collect::<Vec<_>>();
             view["help"] = json!({
-                "defender": help.defenders[position],
-                "enemies": help.enemies.iter().skip(position).step_by(help.defenders.len()).collect::<Vec<_>>(),
-                "characters": self.seats[help.defenders[position]].report.as_ref().map(|report| &report.characters),
+                "players": players,
+                "enemies": help.enemies,
             });
         }
         view
+    }
+}
+
+impl HelpRound {
+    fn read_escaped(&self, raw: &Value) -> Result<Vec<i32>, RuleError> {
+        let mut ids = BTreeSet::new();
+        for value in raw
+            .as_array()
+            .ok_or_else(|| RuleError::bad_request("缺少卫戍协议联防战报"))?
+        {
+            let enemy = self.enemies.iter().find(|enemy| {
+                value["instanceId"].as_i64() == Some(i64::from(enemy.instance_id))
+                    && value["ownerIndex"].as_u64() == Some(enemy.owner_index as u64)
+                    && value["enemyId"].as_str() == Some(enemy.enemy_id.as_str())
+                    && value["token"].as_bool() == Some(enemy.token)
+            });
+            enemy
+                .filter(|enemy| ids.insert(enemy.instance_id))
+                .ok_or_else(|| RuleError::bad_request("无效的卫戍协议联防漏怪实例"))?;
+        }
+        Ok(ids.into_iter().collect())
     }
 }
 
@@ -1552,7 +1669,7 @@ fn read_escaped(raw: &Value, known: impl Fn(i32) -> bool) -> Result<Vec<i32>, Ru
 }
 
 fn spawn_ids(run: &Run, index: usize) -> impl Iterator<Item = (i32, i32, &EnemyPlan)> {
-    let base = 2048 * index as i32;
+    let base = enemy_instance_offset(index);
     run.enemy_plan
         .iter()
         .filter(|row| row.round == run.round)
@@ -1562,6 +1679,10 @@ fn spawn_ids(run: &Run, index: usize) -> impl Iterator<Item = (i32, i32, &EnemyP
             let original = position as i32 + 1;
             (base + original, original, row)
         })
+}
+
+fn enemy_instance_offset(index: usize) -> i32 {
+    2048 * index as i32
 }
 
 fn trophy_level(points: i64) -> usize {

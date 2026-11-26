@@ -221,12 +221,14 @@ fn runtime_player(view: &Value, index: u8, phase: ScenePhase) -> RuntimePlayer {
 struct SeatBoard<'a> {
     view: &'a Value,
     index: u8,
+    instance_offset: i32,
     goods: Vec<StoreGood>,
     equipment_ids: Vec<Vec<i32>>,
     equipment: Vec<ItemChess>,
     positions: Vec<ChessPosition>,
     bonds: Vec<ChessBond>,
     effect_enemies: Vec<EffectEnemy<'a>>,
+    battle_effects: Vec<SpecialEffect<'a>>,
 }
 
 impl<'a> SeatBoard<'a> {
@@ -286,29 +288,80 @@ impl<'a> SeatBoard<'a> {
                 coin: number(bounty, "coin") as u8,
             })
             .collect();
+        let battle_effects = list(&view["battleSpecialEffects"])
+            .map(|value| SpecialEffect {
+                id: string(value, "effectId"),
+                parameter: number(value, "effectParam") as i32,
+            })
+            .collect();
         Self {
             view,
             index,
+            instance_offset: 0,
             goods,
             equipment_ids,
             equipment,
             positions,
             bonds,
             effect_enemies,
+            battle_effects,
         }
     }
 
     fn characters(&self) -> Vec<CharacterChess<'_>> {
         values(&self.view["economy"]["characters"])
             .zip(&self.equipment_ids)
-            .map(|(value, equipment_ids)| CharacterChess {
-                instance_id: number(value, "instId") as i32,
-                equipment_ids,
-                chess_identifier: number(value, "chessIdentifier") as i16,
-                bond_max_add: number(value, "bondMaxAdd") as i16,
-                sell_price: number(value, "soldPrice") as u8,
+            .map(|(value, equipment_ids)| {
+                let id = number(value, "instId") as i32;
+                CharacterChess {
+                    instance_id: id + self.instance_offset,
+                    equipment_ids,
+                    chess_identifier: number(value, "chessIdentifier") as i16,
+                    bond_max_add: self.view["skillBondMaxAdd"][id.to_string()]
+                        .as_i64()
+                        .unwrap_or_default() as i16,
+                    sell_price: number(value, "soldPrice") as u8,
+                }
             })
             .collect()
+    }
+
+    fn rebase_instances(&mut self, offset: i32) -> io::Result<i32> {
+        let next_offset = values(&self.view["economy"]["characters"])
+            .map(|chess| number(chess, "instId") as i32)
+            .chain(self.equipment.iter().map(|item| item.instance_id))
+            .chain(self.positions.iter().map(|position| position.instance_id))
+            .max()
+            .unwrap_or_default()
+            .checked_add(offset)
+            .ok_or_else(|| io::Error::other("AutoChess help battle instance id overflow"))?;
+        self.instance_offset = offset;
+        for ids in &mut self.equipment_ids {
+            for id in ids {
+                if *id > 0 {
+                    *id += offset;
+                }
+            }
+        }
+        for item in &mut self.equipment {
+            item.instance_id += offset;
+        }
+        for position in &mut self.positions {
+            position.instance_id += offset;
+        }
+        for (effect, value) in self
+            .battle_effects
+            .iter_mut()
+            .zip(list(&self.view["battleSpecialEffects"]))
+        {
+            if value["targetType"] == "character" {
+                effect.parameter = effect
+                    .parameter
+                    .checked_add(offset)
+                    .ok_or_else(|| io::Error::other("AutoChess help battle target id overflow"))?;
+            }
+        }
+        Ok(next_offset)
     }
 
     fn preparation<'b>(&'b self, characters: &'b [CharacterChess<'b>]) -> PreparationStatus<'b> {
@@ -326,7 +379,7 @@ impl<'a> SeatBoard<'a> {
                 refresh_price: number(economy, "refreshPrice") as u8,
                 goods_type: u8::from(special),
                 free_refreshes: number(economy, "freeRefreshCnt") as i8,
-                special_refresh: special,
+                special_refresh: special || list(&economy["bondRefreshes"]).next().is_some(),
                 goods: &self.goods,
                 refresh_sequence: number(economy, "refreshSeq") as u8,
             },
@@ -336,6 +389,7 @@ impl<'a> SeatBoard<'a> {
             bonds: &self.bonds,
             max_deployment: number(self.view, "maxDeployment") as u8,
             effect_enemies: &self.effect_enemies,
+            effects: &self.battle_effects,
             coin_cost: number(self.view, "roundCoinCost").clamp(0, i64::from(u8::MAX)) as u8,
             player_skill: PlayerSkill {
                 id: string(skill, "id"),
@@ -550,23 +604,30 @@ pub(super) fn battle_status(view: &Value, kind: BattleProjection) -> io::Result<
     };
 
     let help = &view["help"];
-    let defender_index = help["defender"]
-        .as_u64()
-        .map_or(observed, |index| index as usize);
-    let defender_board = (phase == ScenePhase::HelpBattle)
-        .then(|| get_seat(defender_index).map(|seat| SeatBoard::read(seat, defender_index as u8)))
-        .transpose()?;
-    let defender_characters = defender_board.as_ref().map(SeatBoard::characters);
-    let survivor_status: Vec<_> = list(&help["characters"])
-        .map(|value| CharacterBattleStatus {
-            instance_id: value["instanceId"]
-                .as_i64()
-                .unwrap_or_else(|| number(value, "instId")) as i32,
-            hp_ratio: number(value, "hpRatio") as u8,
-            sp_ratio: number(value, "spRatio") as u8,
-            respawn_ratio: number(value, "respawnRatio") as u8,
-        })
-        .collect();
+    let mut defender_boards = Vec::new();
+    let mut survivor_status = Vec::new();
+    let mut offset = 0;
+    for player in list(&help["players"]) {
+        let index = number(player, "seat") as usize;
+        let mut board = SeatBoard::read(get_seat(index)?, index as u8);
+        // The client indexes carry-over statuses by instance id across both deployments.
+        offset = board.rebase_instances(offset)?;
+        let chars = &board.view["economy"]["characters"];
+        let statuses: Vec<_> = list(&player["characters"])
+            .filter_map(|status| {
+                let id = status["instanceId"].as_i64()?;
+                (!chars[id.to_string()].is_null()).then(|| CharacterBattleStatus {
+                    instance_id: id as i32 + board.instance_offset,
+                    hp_ratio: number(status, "hpRatio") as u8,
+                    sp_ratio: number(status, "spRatio") as u8,
+                    respawn_ratio: number(status, "respawnRatio") as u8,
+                })
+            })
+            .collect();
+        defender_boards.push(board);
+        survivor_status.push(statuses);
+    }
+    let defender_characters: Vec<_> = defender_boards.iter().map(SeatBoard::characters).collect();
     let escaped: Vec<_> = list(&help["enemies"])
         .map(|enemy| EscapedEnemy {
             owner_index: number(enemy, "ownerIndex") as u8,
@@ -576,12 +637,13 @@ pub(super) fn battle_status(view: &Value, kind: BattleProjection) -> io::Result<
             special: enemy["special"] == true,
         })
         .collect();
-    let defenders: Vec<_> = defender_board
+    let defenders: Vec<_> = defender_boards
         .iter()
-        .zip(defender_characters.as_ref())
-        .map(|(board, characters)| HelpBattlePlayer {
+        .zip(&defender_characters)
+        .zip(&survivor_status)
+        .map(|((board, characters), statuses)| HelpBattlePlayer {
             deployment: board.deployment(characters),
-            character_statuses: &survivor_status,
+            character_statuses: statuses,
         })
         .collect();
     let help_battle = HelpBattle {
@@ -703,6 +765,19 @@ pub(super) fn battle_status(view: &Value, kind: BattleProjection) -> io::Result<
         success: number(own_view, "gameCode") == 3,
         boss_records: &records,
     };
+    let mut preparations: Vec<_> = defender_boards
+        .iter()
+        .zip(&defender_characters)
+        .chain(boss_boards.iter().zip(&boss_characters))
+        .map(|(board, characters)| board.preparation(characters))
+        .collect();
+    if phase != ScenePhase::Loading
+        && !preparations
+            .iter()
+            .any(|detail| detail.player_index == preparation.player_index)
+    {
+        preparations.push(preparation);
+    }
     let scene = SceneStatus {
         observer_index: view["observer"].as_i64().unwrap_or(-1) as i8,
         phase,
@@ -712,7 +787,7 @@ pub(super) fn battle_status(view: &Value, kind: BattleProjection) -> io::Result<
         round_enemies: &enemy_plan,
         special_preparation: (phase == ScenePhase::SpecialPreparation && !special.is_null())
             .then_some(&special_preparation),
-        preparation: (phase != ScenePhase::Loading).then_some(&preparation),
+        preparation: &preparations,
         boss_round: (!boss_id.is_empty()).then_some(&boss_round),
         self_battle: (phase == ScenePhase::Battle).then_some(&self_battle),
         help_battle: (phase == ScenePhase::HelpBattle && !help.is_null()).then_some(&help_battle),

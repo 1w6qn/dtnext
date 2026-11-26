@@ -6,6 +6,9 @@ use super::super::AutoChessData;
 use super::{add_coin, band_buffs, bond_effect, buffs, garrison, EffectState};
 use crate::RuleError;
 
+#[path = "garrison_pools.rs"]
+mod garrison_pools;
+
 pub(crate) struct EffectContext<'a> {
     pub data: &'a AutoChessData,
     pub season: &'a Value,
@@ -171,6 +174,60 @@ impl EffectState {
             }
             outcome => outcome,
         }
+    }
+
+    pub(super) fn grant_equipment_pool(
+        &mut self,
+        season: &Value,
+        economy: &mut Economy,
+        pool_id: &str,
+        count: u8,
+    ) -> Result<(), RuleError> {
+        let (common, rare) = garrison_pools::equipment_cards(season, pool_id)?;
+        for _ in 0..count {
+            let pool = if economy.sample(garrison_pools::RARE_ODDS) == Some(0) {
+                &rare
+            } else {
+                &common
+            };
+            let index = economy
+                .sample(pool.len())
+                .ok_or_else(|| RuleError::internal("卫戍协议专用装备池为空"))?;
+            self.grant_or_defer_equipment(season, economy, pool[index])?;
+        }
+        Ok(())
+    }
+
+    pub(super) fn grant_character_pool(
+        &mut self,
+        context: &EffectContext<'_>,
+        economy: &mut Economy,
+        pool_id: &str,
+        count: u8,
+    ) -> Result<(), RuleError> {
+        let members = garrison_pools::character_members(pool_id)?;
+        let pool = character_candidates(
+            context.data,
+            context.season,
+            context.mode_id,
+            context.squad,
+            6,
+        )?;
+        let candidates: Vec<_> = pool
+            .iter()
+            .filter(|good| {
+                context.season["charShopChessDatas"][&good.chess_id]["charId"]
+                    .as_str()
+                    .is_some_and(|id| members.contains(&id))
+            })
+            .collect();
+        for _ in 0..count {
+            let Some(index) = economy.sample(candidates.len()) else {
+                break;
+            };
+            self.grant_or_defer_character(context, economy, &candidates[index].chess_id)?;
+        }
+        Ok(())
     }
 
     pub(super) fn grant_highest_population(
