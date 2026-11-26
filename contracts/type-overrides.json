@@ -625,6 +625,144 @@
       "evidence": "2.7.71 Torappu.UI.Informant.InformantService.INFORMANT_USE_INSIGHT 及同名请求／响应 DTO，PC 2.7.91 DTO 字段一致。"
     },
     {
+      "path": "/deepSea/place",
+      "request": "DeepSeaDiscoverPlaceRequest",
+      "response": "DeepSeaDiscoverPlaceResponse",
+      "request_fields": [
+        { "name": "groupId", "ty": "string" },
+        { "name": "placeId", "ty": "string" }
+      ],
+      "response_fields": [
+        { "name": "playerDataDelta", "ty": "PlayerDataDelta" },
+        { "name": "pushMessage", "ty": "List<PlayerPushMessage>" }
+      ],
+      "evidence": "2.7.71 Torappu.UI.DeepSeaRP.DeepSeaService.DISCOVER_PLACE 及对应 DTO，PC 2.7.91 声明一致。"
+    },
+    {
+      "path": "/deepSea/node",
+      "request": "DeepSeaActivateNodeRequest",
+      "response": "DeepSeaActivateNodeResponse",
+      "request_fields": [
+        { "name": "groupId", "ty": "string" },
+        { "name": "placeId", "ty": "string" },
+        { "name": "nodeId", "ty": "string" }
+      ],
+      "response_fields": [
+        { "name": "playerDataDelta", "ty": "PlayerDataDelta" },
+        { "name": "pushMessage", "ty": "List<PlayerPushMessage>" }
+      ],
+      "evidence": "2.7.71 Torappu.UI.DeepSeaRP.DeepSeaService.ACTIVATE_NODE 及对应 DTO，PC 2.7.91 声明一致。"
+    },
+    {
+      "path": "/deepSea/story",
+      "request": "DeepSeaCompleteStoryRequest",
+      "response": "DeepSeaCompleteStoryResponse",
+      "request_fields": [
+        { "name": "groupId", "ty": "string" },
+        { "name": "placeId", "ty": "string" },
+        { "name": "nodeId", "ty": "string" },
+        { "name": "storyKey", "ty": "string" }
+      ],
+      "response_fields": [
+        { "name": "playerDataDelta", "ty": "PlayerDataDelta" },
+        { "name": "pushMessage", "ty": "List<PlayerPushMessage>" }
+      ],
+      "evidence": "2.7.71 Torappu.UI.DeepSeaRP.DeepSeaService.COMPLETE_STORY 及对应 DTO，PC 2.7.91 声明一致。"
+    },
+    {
+      "path": "/deepSea/treasure",
+      "request": "DeepSeaOpenTreasureRequest",
+      "response": "DeepSeaOpenTreasureResponse",
+      "request_fields": [
+        { "name": "groupId", "ty": "string" },
+        { "name": "placeId", "ty": "string" },
+        { "name": "nodeId", "ty": "string" },
+        { "name": "treasureId", "ty": "string" }
+      ],
+      "response_fields": [
+        { "name": "playerDataDelta", "ty": "PlayerDataDelta" },
+        { "name": "pushMessage", "ty": "List<PlayerPushMessage>" },
+        { "name": "items", "ty": "List<RewardItemModel>" }
+      ],
+      "evidence": "2.7.71 Torappu.UI.DeepSeaRP.DeepSeaService.OPEN_TREASURE 及对应 DTO，PC 2.7.91 声明一致。"
+    },
+    {
+      "path": "/deepSea/techTreeUnlock",
+      "request": "DeepSeaUnlockTechTreeRequest",
+      "response": "DeepSeaUnlockTechTreeResponse",
+      "request_fields": [
+        { "name": "groupId", "ty": "string" },
+        { "name": "placeId", "ty": "string" },
+        { "name": "nodeId", "ty": "string" },
+        { "name": "techTreeId", "ty": "string" }
+      ],
+      "response_fields": [
+        { "name": "playerDataDelta", "ty": "PlayerDataDelta" },
+        { "name": "pushMessage", "ty": "List<PlayerPushMessage>" }
+      ],
+      "evidence": "2.7.71 Torappu.UI.DeepSeaRP.DeepSeaService.UNLOCK_TECHTREE 及对应 DTO，PC 2.7.91 声明一致。"
+    },
+    {
+      "path": "/deepSea/techTreeActive",
+      "request": "DeepSeaActiveTechTreeRequest",
+      "response": "DeepSeaActiveTechTreeResponse",
+      "request_fields": [
+        { "name": "groupId", "ty": "string" },
+        { "name": "techTreeId", "ty": "string" }
+      ],
+      "response_fields": [
+        { "name": "playerDataDelta", "ty": "PlayerDataDelta" },
+        { "name": "pushMessage", "ty": "List<PlayerPushMessage>" }
+      ],
+      "evidence": "2.7.71 Torappu.UI.DeepSeaRP.DeepSeaService.ACTIVE_TECH_TREE 及对应 DTO，PC 2.7.91 声明一致。"
+    },
+    {
+      "path": "/deepSea/choice",
+      "request": "DeepSeaSelectChoiceRequest",
+      "response": "DeepSeaSelectChoiceResponse",
+      "request_fields": [
+        { "name": "groupId", "ty": "string" },
+        { "name": "placeId", "ty": "string" },
+        { "name": "nodeId", "ty": "string" },
+        { "name": "choiceIdx", "ty": "int" }
+      ],
+      "response_fields": [
+        { "name": "playerDataDelta", "ty": "PlayerDataDelta" },
+        { "name": "pushMessage", "ty": "List<PlayerPushMessage>" }
+      ],
+      "evidence": "2.7.71 Torappu.UI.DeepSeaRP.DeepSeaService.SELECT_CHOICE 及对应 DTO，PC 2.7.91 声明一致。"
+    },
+    {
+      "path": "/deepSea/event",
+      "request": "DeepSeaReadEventRequest",
+      "response": "DeepSeaReadEventResponse",
+      "request_fields": [
+        { "name": "groupId", "ty": "string" },
+        { "name": "placeId", "ty": "string" },
+        { "name": "nodeId", "ty": "string" },
+        { "name": "eventId", "ty": "string" }
+      ],
+      "response_fields": [
+        { "name": "playerDataDelta", "ty": "PlayerDataDelta" },
+        { "name": "pushMessage", "ty": "List<PlayerPushMessage>" }
+      ],
+      "evidence": "2.7.71 Torappu.UI.DeepSeaRP.DeepSeaService.READ_EVENT 及对应 DTO，PC 2.7.91 声明一致。"
+    },
+    {
+      "path": "/deepSea/branch",
+      "request": "DeepSeaChangeTechBranchRequest",
+      "response": "DeepSeaChangeTechBranchResponse",
+      "request_fields": [
+        { "name": "groupId", "ty": "string" },
+        { "name": "branches", "ty": "List<TechBranchData>" }
+      ],
+      "response_fields": [
+        { "name": "playerDataDelta", "ty": "PlayerDataDelta" },
+        { "name": "pushMessage", "ty": "List<PlayerPushMessage>" }
+      ],
+      "evidence": "2.7.71 Torappu.UI.DeepSeaRP.DeepSeaService.CHANGE_TECH_BRANCH 及对应 DTO，PC 2.7.91 声明一致。"
+    },
+    {
       "path": "/activity/act55side/settleGame",
       "request": "Act55SideSettleGameRequest",
       "response": "Act55SideSettleGameResponse",

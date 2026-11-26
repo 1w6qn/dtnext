@@ -1370,6 +1370,7 @@ pub enum ShardRequest {
         provider_uid: Option<String>,
         provider_is_friend: bool,
         is_replay: bool,
+        is_retro: bool,
         six_star_tags: Option<Vec<String>>,
         reply: oneshot::Sender<ShardResult>,
     },
@@ -1473,6 +1474,13 @@ pub enum ShardRequest {
         now: i64,
         activity_id: String,
         action: Act13SideAction,
+        reply: oneshot::Sender<ShardResult>,
+    },
+    Act17Side {
+        uid: String,
+        now: i64,
+        group_id: String,
+        command: Act17SideCommand,
         reply: oneshot::Sender<ShardResult>,
     },
     Act29Side {
@@ -2372,6 +2380,7 @@ impl ShardRequest {
             | Self::FootballBattleStart { uid, now, .. }
             | Self::Act9D0ReadNews { uid, now, .. }
             | Self::Act13Side { uid, now, .. }
+            | Self::Act17Side { uid, now, .. }
             | Self::Act29Side { uid, now, .. }
             | Self::Act3D0 { uid, now, .. }
             | Self::Act35Side { uid, now, .. }

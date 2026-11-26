@@ -5,6 +5,7 @@ mod act12side;
 mod act13d5;
 mod act24side;
 mod act13side;
+mod act17side;
 mod act29side;
 mod act35side;
 mod act38side;
@@ -45,6 +46,7 @@ mod tower;
 pub use arkhub::{arkhub_pixel_publish_period, arkhub_pixel_shard, ArkhubCommand, ARKHUB_ACTIVITY_ID, ARKHUB_PIXEL_BYTES, ARKHUB_PIXEL_PUBLISH_LIMIT};
 pub use dtnext_rules::act13side::Action as Act13SideAction;
 pub use dtnext_rules::act38side::PlateSlot as FireworkPlateSlot;
+pub use dtnext_rules::act17side::{Action as Act17SideCommand, TechBranch as Act17SideTechBranch};
 pub use dtnext_rules::social_profile::SocialProfileContext;
 pub use request::parse_recycle_cost_items;
 pub use request::{
@@ -527,6 +529,7 @@ impl ShardWorker {
         self.refresh_act24side(uid, ts)?;
         self.refresh_act13d5(uid, ts)?;
         self.refresh_act13side(uid, ts)?;
+        self.refresh_act17side(uid, ts)?;
         self.refresh_act29side(uid, ts)?;
         self.refresh_act3d0(uid, ts)?;
         self.refresh_act35side(uid, ts)?;
@@ -594,6 +597,7 @@ impl ShardWorker {
         self.refresh_act24side(uid, ts)?;
         self.refresh_act13d5(uid, ts)?;
         self.refresh_act13side(uid, ts)?;
+        self.refresh_act17side(uid, ts)?;
         self.refresh_act29side(uid, ts)?;
         self.refresh_act3d0(uid, ts)?;
         self.refresh_act35side(uid, ts)?;
@@ -4484,6 +4488,7 @@ impl ShardWorker {
                     use_practice_ticket,
                     assist_friend,
                     is_replay,
+                    is_retro: false,
                 },
                 squad,
                 &battle_id,
@@ -4765,6 +4770,7 @@ impl ShardWorker {
         provider_uid: Option<&str>,
         provider_is_friend: bool,
         is_replay: bool,
+        is_retro: bool,
         six_star_tags: Option<&[String]>,
         act24_id: Option<&str>,
     ) -> ShardResult {
@@ -4793,6 +4799,7 @@ impl ShardWorker {
                     use_practice_ticket,
                     assist_friend,
                     is_replay,
+                    is_retro,
                 },
                 squad,
                 &battle_id,
@@ -4843,6 +4850,7 @@ impl ShardWorker {
             } else if dtnext_rules::act12side::is_stage(&outcome.stage_id) {
                 self.append_activity_battle(uid, now, persist::OP_ACT12SIDE, &mut prepared)?;
             } else {
+                let deepsea = dtnext_rules::ext::ext_get(&mut prepared, &["battle", "pendingBattle", "deepSea"]);
                 let payload = serde_json::to_vec(&serde_json::json!({
                     "stageId": &outcome.stage_id,
                     "battleId": &outcome.battle_id,
@@ -4858,6 +4866,7 @@ impl ShardWorker {
                     "isReplay": is_replay,
                     "sixStarTags": six_star_tags,
                     "obsidian": outcome.obsidian_entry,
+                    "deepSea": deepsea,
                 }))
                 .map_err(|err| ShardError::internal(err.to_string()))?;
                 self.store
@@ -5111,6 +5120,7 @@ impl ShardWorker {
                 "obsidianFavorBonus": &outcome.obsidian_favor_bonus,
                 "wolumonde": activity_progress,
                 "act13sideDailyMatches": outcome.act13side_daily_matches,
+                "deepSea": outcome.deepsea,
             }))
             .map_err(|err| ShardError::internal(err.to_string()))?;
             self.store
