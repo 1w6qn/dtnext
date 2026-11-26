@@ -7,14 +7,14 @@
     "classes": 24518,
     "request_classes": 747,
     "response_classes": 686,
-    "paths": 419,
-    "both": 316,
+    "paths": 427,
+    "both": 324,
     "request_only": 3,
     "response_only": 2,
     "unmatched": 98,
     "bind_pairs": 13,
     "bind_hits": 13,
-    "manual_overrides": 180
+    "manual_overrides": 188
   },
   "ground_truth": [
     {
@@ -376,6 +376,326 @@
       },
       "envelope": "delta",
       "evidence": "PC 2.7.71 Torappu.UI.Tuning.TuningService.PRODUCT_MUSIC 与 TuningProductMusicRequest/Response。"
+    },
+    {
+      "path": "/activity/act13side/clearFlag",
+      "request": {
+        "class": "Act13SideClearFlagRequest",
+        "confidence": "manual-override",
+        "base": null,
+        "fields": [
+          {
+            "name": "activityId",
+            "ty": "string"
+          },
+          {
+            "name": "flag",
+            "ty": "string"
+          }
+        ]
+      },
+      "response": {
+        "class": "Act13SideClearFlagResponse",
+        "confidence": "manual-override",
+        "base": "PlayerDeltaResponse",
+        "fields": [
+          {
+            "name": "playerDataDelta",
+            "ty": "PlayerDataDelta"
+          },
+          {
+            "name": "pushMessage",
+            "ty": "List<PlayerPushMessage>"
+          }
+        ]
+      },
+      "envelope": "delta",
+      "evidence": "PC 2.7.71 Torappu.Activity.Act13Side.Act13SideService.CLEAR_FLAG 与 Act13SideClearFlagRequest/Response。"
+    },
+    {
+      "path": "/activity/act13side/dailyMissionAccept",
+      "request": {
+        "class": "Act13SideDailyMissionAcceptRequest",
+        "confidence": "manual-override",
+        "base": null,
+        "fields": [
+          {
+            "name": "activityId",
+            "ty": "string"
+          },
+          {
+            "name": "poolIdx",
+            "ty": "int"
+          }
+        ]
+      },
+      "response": {
+        "class": "Act13SideDailyMissionAcceptResponse",
+        "confidence": "manual-override",
+        "base": "PlayerDeltaResponse",
+        "fields": [
+          {
+            "name": "playerDataDelta",
+            "ty": "PlayerDataDelta"
+          },
+          {
+            "name": "pushMessage",
+            "ty": "List<PlayerPushMessage>"
+          }
+        ]
+      },
+      "envelope": "delta",
+      "evidence": "PC 2.7.71 Torappu.Activity.Act13Side.Act13SideService.DAILY_MISSION_ACCEPT 与 Act13SideDailyMissionAcceptRequest/Response。"
+    },
+    {
+      "path": "/activity/act13side/dailyMissionCancel",
+      "request": {
+        "class": "Act13SideDailyMissionCancelRequest",
+        "confidence": "manual-override",
+        "base": null,
+        "fields": [
+          {
+            "name": "activityId",
+            "ty": "string"
+          },
+          {
+            "name": "boardIdx",
+            "ty": "int"
+          }
+        ]
+      },
+      "response": {
+        "class": "Act13SideDailyMissionCancelResponse",
+        "confidence": "manual-override",
+        "base": "PlayerDeltaResponse",
+        "fields": [
+          {
+            "name": "playerDataDelta",
+            "ty": "PlayerDataDelta"
+          },
+          {
+            "name": "pushMessage",
+            "ty": "List<PlayerPushMessage>"
+          }
+        ]
+      },
+      "envelope": "delta",
+      "evidence": "PC 2.7.71 Torappu.Activity.Act13Side.Act13SideService.DAILY_MISSION_CANCEL 与 Act13SideDailyMissionCancelRequest/Response。"
+    },
+    {
+      "path": "/activity/act13side/dailyMissionCommit",
+      "request": {
+        "class": "Act13SideDailyMissionCommitRequest",
+        "confidence": "manual-override",
+        "base": null,
+        "fields": [
+          {
+            "name": "activityId",
+            "ty": "string"
+          },
+          {
+            "name": "boardIdx",
+            "ty": "int"
+          }
+        ]
+      },
+      "response": {
+        "class": "Act13SideDailyMissionCommitResponse",
+        "confidence": "manual-override",
+        "base": "PlayerDeltaResponse",
+        "fields": [
+          {
+            "name": "playerDataDelta",
+            "ty": "PlayerDataDelta"
+          },
+          {
+            "name": "pushMessage",
+            "ty": "List<PlayerPushMessage>"
+          },
+          {
+            "name": "items",
+            "ty": "List<RewardItemModel>"
+          },
+          {
+            "name": "prestige",
+            "ty": "Act13SidePrestigeService"
+          },
+          {
+            "name": "random",
+            "ty": "int[]"
+          }
+        ]
+      },
+      "envelope": "delta",
+      "evidence": "PC 2.7.71 Torappu.Activity.Act13Side.Act13SideService.DAILY_MISSION_COMMIT 与 Act13SideDailyMissionCommitRequest/Response。"
+    },
+    {
+      "path": "/activity/act13side/dailyMissionRandom",
+      "request": {
+        "class": "Act13SideDailyMissionSearchRequest",
+        "confidence": "manual-override",
+        "base": null,
+        "fields": [
+          {
+            "name": "activityId",
+            "ty": "string"
+          },
+          {
+            "name": "orgId",
+            "ty": "string"
+          },
+          {
+            "name": "reward",
+            "ty": "Act13SideRewardCondition"
+          }
+        ]
+      },
+      "response": {
+        "class": "Act13SideDailyMissionSearchResponse",
+        "confidence": "manual-override",
+        "base": "PlayerDeltaResponse",
+        "fields": [
+          {
+            "name": "playerDataDelta",
+            "ty": "PlayerDataDelta"
+          },
+          {
+            "name": "pushMessage",
+            "ty": "List<PlayerPushMessage>"
+          }
+        ]
+      },
+      "envelope": "delta",
+      "evidence": "PC 2.7.91 Act13sideDailyMissionSearchState._SendBtnSearchRequest（RVA 0x3C19660）引用该路径并构造 Act13SideDailyMissionSearchRequest，回调参数为 Act13SideDailyMissionSearchResponse。字段亦见 PC 2.7.71 同名 DTO。"
+    },
+    {
+      "path": "/activity/act13side/dailyMissionReplace",
+      "request": {
+        "class": "Act13SideDailyMissionReplaceRequest",
+        "confidence": "manual-override",
+        "base": null,
+        "fields": [
+          {
+            "name": "activityId",
+            "ty": "string"
+          },
+          {
+            "name": "boardIdxs",
+            "ty": "int[]"
+          },
+          {
+            "name": "poolIdx",
+            "ty": "int"
+          }
+        ]
+      },
+      "response": {
+        "class": "Act13SideDailyMissionReplaceResponse",
+        "confidence": "manual-override",
+        "base": "PlayerDeltaResponse",
+        "fields": [
+          {
+            "name": "playerDataDelta",
+            "ty": "PlayerDataDelta"
+          },
+          {
+            "name": "pushMessage",
+            "ty": "List<PlayerPushMessage>"
+          }
+        ]
+      },
+      "envelope": "delta",
+      "evidence": "PC 2.7.71 Torappu.Activity.Act13Side.Act13SideService.DAILY_MISSION_REPLACE 与 Act13SideDailyMissionReplaceRequest/Response。"
+    },
+    {
+      "path": "/activity/act13side/longMissionCommit",
+      "request": {
+        "class": "Act13SideLongTermMissionCommitRequest",
+        "confidence": "manual-override",
+        "base": null,
+        "fields": [
+          {
+            "name": "activityId",
+            "ty": "string"
+          },
+          {
+            "name": "missionId",
+            "ty": "string"
+          }
+        ]
+      },
+      "response": {
+        "class": "Act13SideLongTermMissionCommitResponse",
+        "confidence": "manual-override",
+        "base": "PlayerDeltaResponse",
+        "fields": [
+          {
+            "name": "playerDataDelta",
+            "ty": "PlayerDataDelta"
+          },
+          {
+            "name": "pushMessage",
+            "ty": "List<PlayerPushMessage>"
+          },
+          {
+            "name": "items",
+            "ty": "List<RewardItemModel>"
+          },
+          {
+            "name": "prestige",
+            "ty": "Act13SidePrestigeService"
+          }
+        ]
+      },
+      "envelope": "delta",
+      "evidence": "PC 2.7.71 Torappu.Activity.Act13Side.Act13SideService.LONG_MISSION_COMMIT 与 Act13SideLongTermMissionCommitRequest/Response。"
+    },
+    {
+      "path": "/activity/act13side/longMissionCommitBatch",
+      "request": {
+        "class": "Act13SideLongTermMissionAllCommitRequest",
+        "confidence": "manual-override",
+        "base": null,
+        "fields": [
+          {
+            "name": "activityId",
+            "ty": "string"
+          },
+          {
+            "name": "groupId",
+            "ty": "string"
+          }
+        ]
+      },
+      "response": {
+        "class": "Act13SideLongTermMissionAllCommitResponse",
+        "confidence": "manual-override",
+        "base": "PlayerDeltaResponse",
+        "fields": [
+          {
+            "name": "playerDataDelta",
+            "ty": "PlayerDataDelta"
+          },
+          {
+            "name": "pushMessage",
+            "ty": "List<PlayerPushMessage>"
+          },
+          {
+            "name": "items",
+            "ty": "List<RewardItemModel>"
+          },
+          {
+            "name": "prestige",
+            "ty": "Act13SidePrestigeService"
+          },
+          {
+            "name": "each",
+            "ty": "List<Act13SideEachMissionInfo>"
+          }
+        ]
+      },
+      "envelope": "delta",
+      "evidence": "PC 2.7.71 Torappu.Activity.Act13Side.Act13SideService.LONG_MISSION_ALL_COMMIT 与 Act13SideLongTermMissionAllCommitRequest/Response。"
     },
     {
       "path": "/activity/act24side/alchemy",

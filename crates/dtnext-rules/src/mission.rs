@@ -609,17 +609,45 @@ fn write_node(
     target: i64,
     value: i64,
 ) -> Result<bool, RuleError> {
+    write_mission_node(state, &meta.ty, &meta.id, node_state, target, value)
+}
+
+fn write_mission_node(
+    state: &mut PlayerState,
+    bucket: &str,
+    mission_id: &str,
+    node_state: i64,
+    target: i64,
+    value: i64,
+) -> Result<bool, RuleError> {
     let node = json!({
         "state": node_state,
         "progress": [{ "target": target, "value": value }],
     });
-    let path = state_path(&meta.ty, &meta.id);
-    let current = state.get(&[path[0], path[1], path[2], path[3]]);
+    let path = state_path(bucket, mission_id);
+    let current = state.get(&path);
     if current.as_ref() == Some(&node) {
         return Ok(false);
     }
-    state.set_value(&[path[0], path[1], path[2], path[3]], node)?;
+    state.set_value(&path, node)?;
     Ok(true)
+}
+
+pub(crate) fn act13side_mission_progress(state: &mut PlayerState, id: &str) -> (i64, i64) {
+    let node = state.get(&state_path(ACTIVITY_MISSION_TYPE, id));
+    let status = node.as_ref().and_then(|node| node["state"].as_i64()).unwrap_or(0);
+    let value = node.as_ref().and_then(|node| node["progress"][0]["value"].as_i64()).unwrap_or(0);
+    (status, value)
+}
+
+pub(crate) fn write_act13side_mission(
+    state: &mut PlayerState,
+    id: &str,
+    status: i64,
+    target: i64,
+    value: i64,
+) -> Result<bool, RuleError> {
+    write_mission_node(state, ACTIVITY_MISSION_TYPE, id, status, target, value.clamp(0, target))
 }
 
 /// 写入「目标值与真实门槛分离」的任务节点（模板 GainTeamChar）。
@@ -3423,6 +3451,9 @@ fn confirm_data_only_mission(
     let Some(mut meta) = activity_mission(pkg, mission_id) else {
         return Ok(());
     };
+    if matches!(meta.mission_group.as_str(), "act13side" | "act13sre") {
+        return Ok(());
+    }
     let Some(group) = activity_group(pkg, &meta.mission_group) else {
         return Ok(());
     };

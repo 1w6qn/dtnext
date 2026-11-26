@@ -27,7 +27,7 @@ const GAME_DAY_OFFSET_SECS: i64 = 4 * 60 * 60;
 /// 各平台播放量达标后，由运营记录的奖励解锁时刻。
 pub type SwitchReleases = BTreeMap<String, BTreeMap<String, i64>>;
 
-fn game_day_key(timestamp: i64) -> i64 {
+pub(crate) fn game_day_key(timestamp: i64) -> i64 {
     timestamp
         .saturating_add(GAME_DAY_OFFSET_SECS)
         .div_euclid(86_400)

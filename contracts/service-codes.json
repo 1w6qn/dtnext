@@ -4,6 +4,70 @@
  "note": "客户端 ServiceCode 面（含服务端补充项）。path 已归一化（trim + 补前导 /），raw_path 保留原始字面量（含无前导斜杠、尾随空格等畸形）；match 表示该路径与客户端常量的对应方式：exact 精确常量、segment 段拼接、loose 宽松匹配、missing 客户端无此常量（服务端独有）；refs 为同批路由统计命中条数。",
  "codes": [
   {
+   "code": "DAILY_MISSION_RANDOM",
+   "path": "/activity/act13side/dailyMissionRandom",
+   "raw_path": "/activity/act13side/dailyMissionRandom",
+   "match": "exact",
+   "refs": 0,
+   "note": "PC 2.7.71 Torappu.Activity.Act13Side.Act13SideService.DAILY_MISSION_RANDOM。"
+  },
+  {
+   "code": "DAILY_MISSION_ACCEPT",
+   "path": "/activity/act13side/dailyMissionAccept",
+   "raw_path": "/activity/act13side/dailyMissionAccept",
+   "match": "exact",
+   "refs": 0,
+   "note": "PC 2.7.71 Torappu.Activity.Act13Side.Act13SideService.DAILY_MISSION_ACCEPT。"
+  },
+  {
+   "code": "DAILY_MISSION_CANCEL",
+   "path": "/activity/act13side/dailyMissionCancel",
+   "raw_path": "/activity/act13side/dailyMissionCancel",
+   "match": "exact",
+   "refs": 0,
+   "note": "PC 2.7.71 Torappu.Activity.Act13Side.Act13SideService.DAILY_MISSION_CANCEL。"
+  },
+  {
+   "code": "DAILY_MISSION_COMMIT",
+   "path": "/activity/act13side/dailyMissionCommit",
+   "raw_path": "/activity/act13side/dailyMissionCommit",
+   "match": "exact",
+   "refs": 0,
+   "note": "PC 2.7.71 Torappu.Activity.Act13Side.Act13SideService.DAILY_MISSION_COMMIT。"
+  },
+  {
+   "code": "DAILY_MISSION_REPLACE",
+   "path": "/activity/act13side/dailyMissionReplace",
+   "raw_path": "/activity/act13side/dailyMissionReplace",
+   "match": "exact",
+   "refs": 0,
+   "note": "PC 2.7.71 Torappu.Activity.Act13Side.Act13SideService.DAILY_MISSION_REPLACE。"
+  },
+  {
+   "code": "LONG_MISSION_COMMIT",
+   "path": "/activity/act13side/longMissionCommit",
+   "raw_path": "/activity/act13side/longMissionCommit",
+   "match": "exact",
+   "refs": 0,
+   "note": "PC 2.7.71 Torappu.Activity.Act13Side.Act13SideService.LONG_MISSION_COMMIT。"
+  },
+  {
+   "code": "LONG_MISSION_ALL_COMMIT",
+   "path": "/activity/act13side/longMissionCommitBatch",
+   "raw_path": "/activity/act13side/longMissionCommitBatch",
+   "match": "exact",
+   "refs": 0,
+   "note": "PC 2.7.71 Torappu.Activity.Act13Side.Act13SideService.LONG_MISSION_ALL_COMMIT。"
+  },
+  {
+   "code": "CLEAR_FLAG",
+   "path": "/activity/act13side/clearFlag",
+   "raw_path": "/activity/act13side/clearFlag",
+   "match": "exact",
+   "refs": 0,
+   "note": "PC 2.7.71 Torappu.Activity.Act13Side.Act13SideService.CLEAR_FLAG。"
+  },
+  {
    "code": "LOGIN",
    "path": "/account/login",
    "raw_path": "/account/login",

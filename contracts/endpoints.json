@@ -8296,6 +8296,224 @@
       }
     },
     {
+      "service": "activity/act13side/dailyMissionRandom",
+      "path": "/activity/act13side/dailyMissionRandom",
+      "method": "POST",
+      "request": "Act13SideDailyMissionSearchRequest",
+      "response": "Act13SideDailyMissionSearchResponse",
+      "envelope": "delta",
+      "priority": 1,
+      "status": 200,
+      "state": "implemented",
+      "source": "client-decompiled",
+      "body": {
+        "mode": "strict-object",
+        "fields": [
+          {"name": "activity_id", "wire": ["activityId"], "ty": "string", "required": true},
+          {"name": "org_id", "wire": ["orgId"], "ty": "string", "required": false},
+          {"name": "reward", "wire": ["reward"], "ty": "json", "required": false}
+        ]
+      },
+      "handler": "act13side-daily-mission-random",
+      "auth": true,
+      "response_layout": {
+        "fields": [
+          {"name": "playerDataDelta", "kind": "delta"}
+        ]
+      }
+    },
+    {
+      "service": "activity/act13side/dailyMissionAccept",
+      "path": "/activity/act13side/dailyMissionAccept",
+      "method": "POST",
+      "request": "Act13SideDailyMissionAcceptRequest",
+      "response": "Act13SideDailyMissionAcceptResponse",
+      "envelope": "delta",
+      "priority": 1,
+      "status": 200,
+      "state": "implemented",
+      "source": "client-decompiled",
+      "body": {
+        "mode": "strict-object",
+        "fields": [
+          {"name": "activity_id", "wire": ["activityId"], "ty": "string", "required": true},
+          {"name": "pool_idx", "wire": ["poolIdx"], "ty": "i64", "required": true}
+        ]
+      },
+      "handler": "act13side-daily-mission-accept",
+      "auth": true,
+      "response_layout": {
+        "fields": [
+          {"name": "playerDataDelta", "kind": "delta"}
+        ]
+      }
+    },
+    {
+      "service": "activity/act13side/dailyMissionCancel",
+      "path": "/activity/act13side/dailyMissionCancel",
+      "method": "POST",
+      "request": "Act13SideDailyMissionCancelRequest",
+      "response": "Act13SideDailyMissionCancelResponse",
+      "envelope": "delta",
+      "priority": 1,
+      "status": 200,
+      "state": "implemented",
+      "source": "client-decompiled",
+      "body": {
+        "mode": "strict-object",
+        "fields": [
+          {"name": "activity_id", "wire": ["activityId"], "ty": "string", "required": true},
+          {"name": "board_idx", "wire": ["boardIdx"], "ty": "i64", "required": true}
+        ]
+      },
+      "handler": "act13side-daily-mission-cancel",
+      "auth": true,
+      "response_layout": {
+        "fields": [
+          {"name": "playerDataDelta", "kind": "delta"}
+        ]
+      }
+    },
+    {
+      "service": "activity/act13side/dailyMissionCommit",
+      "path": "/activity/act13side/dailyMissionCommit",
+      "method": "POST",
+      "request": "Act13SideDailyMissionCommitRequest",
+      "response": "Act13SideDailyMissionCommitResponse",
+      "envelope": "delta",
+      "priority": 1,
+      "status": 200,
+      "state": "implemented",
+      "source": "client-decompiled",
+      "body": {
+        "mode": "strict-object",
+        "fields": [
+          {"name": "activity_id", "wire": ["activityId"], "ty": "string", "required": true},
+          {"name": "board_idx", "wire": ["boardIdx"], "ty": "i64", "required": true}
+        ]
+      },
+      "handler": "act13side-daily-mission-commit",
+      "auth": true,
+      "response_layout": {
+        "fields": [
+          {"name": "items", "kind": "json"},
+          {"name": "prestige", "kind": "json"},
+          {"name": "random", "kind": "json"},
+          {"name": "playerDataDelta", "kind": "delta"}
+        ]
+      }
+    },
+    {
+      "service": "activity/act13side/dailyMissionReplace",
+      "path": "/activity/act13side/dailyMissionReplace",
+      "method": "POST",
+      "request": "Act13SideDailyMissionReplaceRequest",
+      "response": "Act13SideDailyMissionReplaceResponse",
+      "envelope": "delta",
+      "priority": 1,
+      "status": 200,
+      "state": "implemented",
+      "source": "client-decompiled",
+      "body": {
+        "mode": "strict-object",
+        "fields": [
+          {"name": "activity_id", "wire": ["activityId"], "ty": "string", "required": true},
+          {"name": "board_idxs", "wire": ["boardIdxs"], "ty": "i64-list", "required": true},
+          {"name": "pool_idx", "wire": ["poolIdx"], "ty": "i64", "required": true}
+        ]
+      },
+      "handler": "act13side-daily-mission-replace",
+      "auth": true,
+      "response_layout": {
+        "fields": [
+          {"name": "playerDataDelta", "kind": "delta"}
+        ]
+      }
+    },
+    {
+      "service": "activity/act13side/longMissionCommit",
+      "path": "/activity/act13side/longMissionCommit",
+      "method": "POST",
+      "request": "Act13SideLongTermMissionCommitRequest",
+      "response": "Act13SideLongTermMissionCommitResponse",
+      "envelope": "delta",
+      "priority": 1,
+      "status": 200,
+      "state": "implemented",
+      "source": "client-decompiled",
+      "body": {
+        "mode": "strict-object",
+        "fields": [
+          {"name": "activity_id", "wire": ["activityId"], "ty": "string", "required": true},
+          {"name": "mission_id", "wire": ["missionId"], "ty": "string", "required": true}
+        ]
+      },
+      "handler": "act13side-long-mission-commit",
+      "auth": true,
+      "response_layout": {
+        "fields": [
+          {"name": "items", "kind": "json"},
+          {"name": "prestige", "kind": "json"},
+          {"name": "playerDataDelta", "kind": "delta"}
+        ]
+      }
+    },
+    {
+      "service": "activity/act13side/longMissionCommitBatch",
+      "path": "/activity/act13side/longMissionCommitBatch",
+      "method": "POST",
+      "request": "Act13SideLongTermMissionAllCommitRequest",
+      "response": "Act13SideLongTermMissionAllCommitResponse",
+      "envelope": "delta",
+      "priority": 1,
+      "status": 200,
+      "state": "implemented",
+      "source": "client-decompiled",
+      "body": {
+        "mode": "strict-object",
+        "fields": [
+          {"name": "activity_id", "wire": ["activityId"], "ty": "string", "required": true},
+          {"name": "group_id", "wire": ["groupId"], "ty": "string", "required": true}
+        ]
+      },
+      "handler": "act13side-long-mission-commit-batch",
+      "auth": true,
+      "response_layout": {
+        "fields": [
+          {"name": "items", "kind": "json"},
+          {"name": "prestige", "kind": "json"},
+          {"name": "each", "kind": "json"},
+          {"name": "playerDataDelta", "kind": "delta"}
+        ]
+      }
+    },
+    {
+      "service": "activity/act13side/clearFlag",
+      "path": "/activity/act13side/clearFlag",
+      "method": "POST",
+      "request": "Act13SideClearFlagRequest",
+      "response": "Act13SideClearFlagResponse",
+      "envelope": "delta",
+      "priority": 1,
+      "status": 200,
+      "state": "implemented",
+      "source": "client-decompiled",
+      "body": {
+        "mode": "strict-object",
+        "fields": [
+          {"name": "activity_id", "wire": ["activityId"], "ty": "string", "required": true},
+          {"name": "flag", "wire": ["flag"], "ty": "string", "required": true}
+        ]
+      },
+      "handler": "act13side-clear-flag",
+      "auth": true,
+      "response_layout": {
+        "fields": [
+          {"name": "playerDataDelta", "kind": "delta"}
+        ]
+      }
+    },
+    {
       "service": "activity/act55side/settleGame",
       "path": "/activity/act55side/settleGame",
       "method": "POST",

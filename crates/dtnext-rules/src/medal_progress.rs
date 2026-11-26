@@ -1522,6 +1522,31 @@ fn evaluate(
             };
             (target > 0).then_some(Derived::Progress { progress, target })
         }
+        "ActivityCostAgenda" => {
+            let configured = param.first()?.as_str();
+            let id = crate::act13side::reward_period_id(pkg, now)?;
+            if !matches!(configured, crate::act13side::ORIGINAL | crate::act13side::RERUN) {
+                return None;
+            }
+            let target = if id == crate::act13side::ORIGINAL {
+                50
+            } else {
+                param.get(1)?.parse::<i64>().ok()?
+            };
+            let progress = crate::act13side::agenda_spent(state, id)
+                .max(crate::act13side::agenda_spent(state, crate::act13side::ORIGINAL));
+            Some(Derived::Progress { progress, target })
+        }
+        "ActivityReachPrestigeLevel" => {
+            let configured = param.first()?.as_str();
+            let id = crate::act13side::reward_period_id(pkg, now)?;
+            if !matches!(configured, crate::act13side::ORIGINAL | crate::act13side::RERUN) {
+                return None;
+            }
+            let target = param.get(1)?.parse::<i64>().ok()?;
+            let progress = crate::act13side::prestige_count(state, pkg, id, param.get(2)?)?;
+            Some(Derived::Progress { progress, target })
+        }
         "GotItemBeforeTime" => {
             // param = [数量, 物品 id, 截止时间戳]：在截止时间之前获得该物品。
             // 数量目前恒为 1（活动赠品/时装/家具/头像），>1 的语义无法还原，交给存档原值。
@@ -1634,6 +1659,16 @@ fn evaluate(
             let target = param_num(param, 2, 0);
             if activity.is_empty() || target <= 0 {
                 return None;
+            }
+            if matches!(activity, crate::act13side::ORIGINAL | crate::act13side::RERUN) {
+                let activity = crate::act13side::reward_period_id(pkg, now)?;
+                let original = counter_value(state, "ActivityCoinCost|shop_act13side");
+                let (progress, target) = if activity == crate::act13side::ORIGINAL {
+                    (original, 4000)
+                } else {
+                    (original.max(counter_value(state, "ActivityCoinCost|shop_act13sre")), target)
+                };
+                return Some(Derived::Progress { progress, target });
             }
             let Some(key) = counter_key(template, param) else {
                 return None;
@@ -2427,10 +2462,15 @@ fn evaluate_progress(
             let raw = param.first().map(String::as_str).unwrap_or("");
             if raw.contains(';') {
                 let wanted: Vec<&str> = raw.split(';').filter(|s| !s.is_empty()).collect();
-                let hits = wanted
-                    .iter()
-                    .filter(|id| ctx.claimed.contains(**id))
-                    .count() as i64;
+                let act13side = raw.starts_with("13sreActivity_");
+                let original = act13side && crate::act13side::reward_period_id(pkg, now) == Some(crate::act13side::ORIGINAL);
+                let hits = wanted.iter().filter(|id| {
+                    if original {
+                        id.strip_prefix("13sreActivity_").is_some_and(|suffix| ctx.claimed.contains(&format!("13sideActivity_{suffix}")))
+                    } else {
+                        ctx.claimed.contains(**id)
+                    }
+                }).count() as i64;
                 let target = param_num(param, 1, wanted.len() as i64);
                 Some((hits, target))
             } else {
@@ -3041,6 +3081,7 @@ enum MedalScope<'a> {
     Firework,
     Informant,
     CasimirProgress,
+    Act13Side,
     Tuning,
     Wolumonde,
     Dossoles,
@@ -3062,6 +3103,7 @@ impl MedalScope<'_> {
                 | Self::Firework
                 | Self::Informant
                 | Self::CasimirProgress
+                | Self::Act13Side
                 | Self::Tuning
                 | Self::Dossoles
                 | Self::Rl06Ending
@@ -3092,6 +3134,7 @@ impl MedalScope<'_> {
                 def.id.as_str(),
                 "medal_activity_13d5_07" | "medal_activity_13d5_08" | "medal_activity_13d5_09"
             ),
+            Self::Act13Side => def.id.starts_with("medal_activity_13side_"),
             Self::Tuning => matches!(
                 def.template.as_str(),
                 crate::act29side::MEDAL_FORMS | crate::act29side::MEDAL_DAILY
@@ -3116,6 +3159,7 @@ impl MedalScope<'_> {
                 def.template == "ActivityCoinCost"
                     && ((shop == "shop_act11d0" && def.id == "medal_activity_11d0_09")
                         || (def.id == "medal_activity_12side_05" && crate::act12side::is_shop(shop))
+                        || (shop == "shop_act13side" && def.id == "medal_activity_13side_06")
                         || def
                         .params
                         .first()
@@ -3201,6 +3245,15 @@ pub(crate) fn settle_informant_medals(
     now: i64,
 ) -> Result<(), RuleError> {
     refresh_medals_inner(state, pkg, now, MedalScope::Informant)?;
+    Ok(())
+}
+
+pub(crate) fn settle_act13side_medals(
+    state: &mut PlayerState,
+    pkg: &Package,
+    now: i64,
+) -> Result<(), RuleError> {
+    refresh_medals_inner(state, pkg, now, MedalScope::Act13Side)?;
     Ok(())
 }
 
@@ -3398,6 +3451,7 @@ fn refresh_medals_inner(
                                 medal_id.as_str(),
                                 "medal_activity_13d5_02" | "medal_activity_13d5_10"
                             )
+                            && !matches!(medal_id.as_str(), "medal_activity_13side_04" | "medal_activity_13side_06")
                             && !matches!(
                                 template,
                                 crate::act38side::MEDAL_TEMPLATE | crate::act44side::MEDAL_TEMPLATE
