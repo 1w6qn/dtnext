@@ -411,10 +411,6 @@ fn roll_stage_drops(
     let mut additional = Vec::new();
     let mut furniture = Vec::new();
     for (index, entry) in stage.drop_entries.iter().enumerate() {
-        // 关卡表只用于展示闲言碎语。数量和版本由相谈室规则按通关档位与活动窗口计算。
-        if crate::act44side::is_rumor(&entry.item_id) {
-            continue;
-        }
         let chance = drop_chance(entry.drop_type, entry.occ_percent);
         if chance <= 0
             || (seeded_stage_drop(battle_id, &stage.stage_id, index) % 100) as i64 >= chance
@@ -541,7 +537,8 @@ fn apply_battle_favor(
         || crate::act25side::content::stage_belongs(stage)
         || crate::act29side::stage_belongs(stage)
         || crate::act36side::is_stage(stage)
-        || crate::act42side::stage_belongs(stage);
+        || crate::act42side::stage_belongs(stage)
+        || crate::act44side::stage_belongs(stage);
     for inst in squad_inst_ids(squad) {
         let mut points = gain as f64;
         if obsidian_bonus.contains(&inst) {
@@ -565,6 +562,7 @@ fn apply_battle_favor(
                 } else if cart::favor_bonus(package, stage, started_at, &char_id)
                     || crate::act29side::favor_bonus(package, stage, started_at, &char_id)
                     || crate::act36side::favor_bonus(package, stage, started_at, &char_id)
+                    || crate::act44side::favor_bonus(package, stage, started_at, &char_id)
                 {
                     points *= 1.5;
                 }
@@ -668,6 +666,7 @@ pub(crate) fn resolve_stage_at(package: &Package, stage_id: &str, now: i64) -> O
     crate::act25side::content::stage_variant(package, now, &mut stage);
     volcano::apply_original_challenge(package, now, &mut stage);
     crate::act42side::economy::stage_variant(package, now, &mut stage);
+    crate::act44side::stage_variant(package, now, &mut stage);
     Some(stage)
 }
 
@@ -679,6 +678,7 @@ pub(crate) fn stage_record_at<'a>(package: &'a Package, stage_id: &str, now: i64
         || volcano::retro_stage(package, stage_id, now)
         || crate::act29side::retro_stage(package, stage_id, now)
         || crate::act42side::economy::retro_stage(package, stage_id, now)
+        || crate::act44side::retro_stage(package, stage_id, now)
     {
         package.record("retro_table", "StageList", stage_id)
     } else {
@@ -842,6 +842,7 @@ pub(crate) fn resolve_player_stage_at(
         || !volcano::player_stage_open(state, package, &stage.stage_id, now)
         || !crate::act29side::player_stage_open(state, package, &stage.stage_id, now)
         || !crate::act42side::player_stage_open(state, package, &stage.stage_id, now)
+        || !crate::act44side::player_stage_open(state, package, &stage.stage_id, now)
     {
         return None;
     }
@@ -992,6 +993,9 @@ pub fn stage_not_open_yet(package: &Package, stage_id: &str, now: i64) -> bool {
     if let Some(open) = crate::act29side::stage_open(package, stage_id, now) {
         return !open;
     }
+    if let Some(open) = crate::act44side::stage_open(package, stage_id, now) {
+        return !open;
+    }
     let Some(record) = package.record(STAGE_TABLE, STAGE_VALID_INFO_CONTAINER, stage_id) else {
         return false;
     };
@@ -1000,7 +1004,7 @@ pub fn stage_not_open_yet(package: &Package, stage_id: &str, now: i64) -> bool {
     if start <= 0 || now >= start {
         return false;
     }
-    (end <= 0 || now < end) && !crate::act44side::original_district_open(package, stage_id, now)
+    end <= 0 || now < end
 }
 
 /// 区域是否处在理智保护期（stage_table.ApProtectZoneInfo[zoneId].timeRanges 覆盖 now）。
@@ -1278,6 +1282,12 @@ pub(crate) fn scan_unlock_chain(
         if crate::act42side::stage_belongs(stage_id)
             && (stage_not_open_yet(package, stage_id, now)
                 || !crate::act42side::player_stage_open(state, package, stage_id, now))
+        {
+            continue;
+        }
+        if crate::act44side::stage_belongs(stage_id)
+            && (stage_not_open_yet(package, stage_id, now)
+                || !crate::act44side::player_stage_open(state, package, stage_id, now))
         {
             continue;
         }
@@ -2626,17 +2636,9 @@ fn battle_finish_checked(
     let (mut drop_bundles, mut unusual_bundles, mut additional_bundles, furniture_bundles) =
         if campaign_entry { Default::default() } else { roll_stage_drops(&stage, &battle_id) };
     if !campaign_entry {
-        let rumor_count = if victory_state == COMPLETE_STATE {
-            stage.ap_cost
-        } else {
-            stage.ap_cost / 2
-        };
-        drop_bundles.extend(crate::act44side::rumor_drop(
-            package,
-            now,
-            &stage.stage_id,
-            rumor_count,
-        ));
+        crate::act44side::adjust_drops(
+            package, started_at, &stage, victory_state, &mut first_reward_bundles, &mut drop_bundles,
+        );
         crate::act13d5::adjust_drops(
             package,
             now,
@@ -2724,7 +2726,6 @@ fn battle_finish_checked(
     }
     if !drop_bundles.is_empty() {
         outcome.drop_rewards = grant_rewards(state, Some(package), now, &drop_bundles)?;
-        crate::act44side::sync_rumor_drop(state, package, now, &outcome.drop_rewards)?;
         crate::grant::merge_items(&mut outcome.rewards, outcome.drop_rewards.clone());
     }
     if !unusual_bundles.is_empty() {
@@ -2909,6 +2910,7 @@ fn battle_finish_checked(
             state, package, started_at, &stage.stage_id, victory_state, &extra_info,
         )?;
     }
+    crate::mission::record_informant_battle(state, package, started_at, &stage.stage_id, victory_state)?;
     if crate::act11d0::stage_belongs(&stage.stage_id) {
         outcome.wolumonde_missions = crate::mission::record_wolumonde_battle(
             state,
@@ -3119,10 +3121,7 @@ pub fn battle_finish_replay(
         grant_rewards(state, package, now, replay.first_rewards)?;
     }
     if !replay.drop_rewards.is_empty() {
-        let granted = grant_rewards(state, package, now, replay.drop_rewards)?;
-        if let Some(package) = package {
-            crate::act44side::sync_rumor_drop(state, package, now, &granted)?;
-        }
+        grant_rewards(state, package, now, replay.drop_rewards)?;
     }
     for bundles in [
         replay.unusual_rewards,

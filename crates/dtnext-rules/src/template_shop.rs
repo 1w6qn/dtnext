@@ -13,7 +13,8 @@
 //! - NORMAL 在 info 记限购；PROGRESS 按原生 progressInfo.order/count 每次购买一档，
 //!   终档保持 order 并置 count=1，不从普通 info 推断档位。失败由分片返回明确错误。
 //! - 营业窗口与活动映射使用 BasicInfo.TemplateShopId/Type/Id；同步现存 coin/actCoin，
-//!   两处余额不一致时拒绝，不取较大值补币。无活动映射的店使用目录窗口。
+//!   两处余额不一致时拒绝。特典中古市场按抽选券库存结算，购买时同步活动与商店余额。
+//!   无活动映射的店使用目录窗口。
 //! - 先在隔离状态完成校验、精确计价和严格发奖；缺少定义或期限的奖励拒绝整单。
 //!   分片编码响应并成功追加 shopVersion:2 结果收据后提交，恢复不重算奖励或勋章。
 //! - get_good_list_replay/buy_good_replay 只保留历史无版本 op189/190 的恢复语义；
@@ -22,6 +23,7 @@
 mod act13side;
 pub(crate) mod act25side;
 mod act29side;
+mod act44side;
 
 use std::collections::HashMap;
 use std::path::Path;
@@ -88,6 +90,7 @@ impl TemplateShopTables {
     /// 从已解析的 JSON 构造（数组/字典双形态归一）。
     pub fn from_value(raw: &Value) -> Self {
         let mut shops = act13side::builtin_shops();
+        act44side::add_fallbacks(&mut shops);
         if let Some(entries) = raw.as_object() {
             for (shop_id, entry) in entries {
                 if entry.is_null() && shops.contains_key(shop_id) {
@@ -409,6 +412,8 @@ impl TemplateShopTables {
                 | act29side::RERUN_SHOP
                 | act42side_economy::ORIGINAL_SHOP
                 | act42side_economy::RERUN_SHOP
+                | act44side::ORIGINAL_SHOP
+                | act44side::RERUN_SHOP
         ) && state
             .get_i64(&["dungeon", "stages", "main_01-10", "state"])
             .unwrap_or_default()
@@ -446,19 +451,25 @@ impl TemplateShopTables {
         if !group_unlocked(entry, shop, group_id, now) {
             return Ok(BuyOutcome::rejected());
         }
-        let mirrors = coin_mirrors(state, package, shop_id, now);
-        let coin = entry
-            .get("coin")
-            .and_then(Value::as_i64)
-            .filter(|coin| *coin >= 0)
-            .ok_or_else(|| RuleError::internal("模板商店余额无效"))?;
-        // 已有两处余额必须一致；来源未证实时不能取 max 重新释放已花掉的币。
-        for path in &mirrors {
-            let path: Vec<&str> = path.iter().map(String::as_str).collect();
-            if state.get_i64(&path) != Some(coin) {
-                return Err(RuleError::internal("模板商店与活动余额不一致"));
+        let currency = crate::act44side::currency_for_shop(shop_id);
+        let mut mirrors = Vec::new();
+        let coin = if let Some((activity_id, item_id)) = currency {
+            crate::act44side::currency_balance(state, activity_id, item_id, shop_id)
+        } else {
+            mirrors = coin_mirrors(state, package, shop_id, now);
+            let coin = entry
+                .get("coin")
+                .and_then(Value::as_i64)
+                .filter(|coin| *coin >= 0)
+                .ok_or_else(|| RuleError::internal("模板商店余额无效"))?;
+            for path in &mirrors {
+                let path: Vec<&str> = path.iter().map(String::as_str).collect();
+                if state.get_i64(&path) != Some(coin) {
+                    return Err(RuleError::internal("模板商店与活动余额不一致"));
+                }
             }
-        }
+            coin
+        };
         let mut rewards = Vec::new();
         let (price, progress, bought) = match good.get("goodType").and_then(Value::as_str) {
             Some("PROGRESS") => {
@@ -555,6 +566,17 @@ impl TemplateShopTables {
                     && state
                         .get_i64(&["skin", "characterSkins", &reward.id])
                         .is_some_and(|owned| owned > 0)
+
+                {
+                    return Ok(BuyOutcome::rejected());
+                }
+                if shop_id == act44side::ORIGINAL_SHOP
+                    && reward.item_type == "CHAR_SKIN"
+                    && (count != 1
+                        || state
+                            .get_i64(&["skin", "characterSkins", &reward.id])
+                            .unwrap_or_default()
+                            > 0)
                 {
                     return Ok(BuyOutcome::rejected());
                 }
@@ -596,6 +618,7 @@ impl TemplateShopTables {
                         | act42side_economy::RERUN_SHOP
                         | volcano_event::RERUN_SHOP
                         | act29side::RERUN_SHOP
+                        | act44side::RERUN_SHOP
                 )
             {
                 let package =
@@ -619,6 +642,9 @@ impl TemplateShopTables {
                         package,
                         act42side_economy::RERUN,
                         reward,
+                    )?,
+                    act44side::RERUN_SHOP => crate::act44side::replicate_reward(
+                        state, package, crate::act44side::RERUN, reward,
                     )?,
                     _ => crate::act21side::economy::replicate_furniture(state, package, reward)?,
                 };
@@ -667,6 +693,10 @@ impl TemplateShopTables {
             &[ROOT, shop_id],
             root.get(shop_id).cloned().expect("prepared shop entry"),
         )?;
+        if let Some((activity_id, item_id)) = currency {
+            state.set_i64(&["inventory", item_id], remaining)?;
+            state.set_i64(&["activity", "TYPE_ACT44SIDE", activity_id, "coin"], remaining)?;
+        }
         for path in mirrors {
             let path: Vec<&str> = path.iter().map(String::as_str).collect();
             state.set_i64(&path, remaining)?;
