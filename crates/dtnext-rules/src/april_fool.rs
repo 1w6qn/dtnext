@@ -1,9 +1,8 @@
-//! 愚人节活动：官方 ActivityTable.ActFunData、PlayerActFun3..7 与客户端 Lua 契约。
-//! 开战和结算使用独立凭证；战报沿用客户端 AES 协议，不能经普通关卡入口发奖。
-//! 所有操作在候选态执行，分片将已提交的分区结果写入 WAL，不在恢复时重算随机结果。
+//! 四月辑录的活动窗口、关卡进度与独立战斗凭证。
 
 mod achievements;
 mod act4;
+mod act6;
 mod battles;
 
 use dtnext_data::{Package, Record};
@@ -14,6 +13,8 @@ use crate::grant::{grant_rewards_with_chars, RewardBundle};
 use crate::RuleError;
 
 const FAMILIES: [&str; 5] = ["act3fun", "act4fun", "act5fun", "act6fun", "act7fun"];
+const RAP_ACTIVITY: &str = "act17d7";
+const RAP_STAGE: &str = "act17d7_01";
 
 pub(super) fn fun_data(package: &Package) -> Result<Record<'_>, RuleError> {
     package
@@ -49,46 +50,53 @@ pub(super) fn integer(value: &Value, key: &str) -> Result<i64, RuleError> {
         .ok_or_else(|| RuleError::bad_request(format!("{key} 必须是整数")))
 }
 
-fn window(package: &Package, family: &str, now: i64, reward: bool) -> bool {
-    let Some(info) = package.record("activity_table", "BasicInfo", family) else {
-        return false;
-    };
-    if info
+fn activity_info<'a>(package: &'a Package, family: &str) -> Option<Record<'a>> {
+    let info = package.record("activity_table", "BasicInfo", family)?;
+    (info
         .i64("Type")
         .and_then(|ty| package.enum_name("enum__Torappu_ActivityType", ty))
-        != Some("APRIL_FOOL")
-    {
-        return false;
-    }
-    let Some(first_start) = info
-        .i64("StartTime")
-        .filter(|start| *start >= 0 && *start <= now)
+        == Some("APRIL_FOOL"))
+    .then_some(info)
+}
+
+fn in_window(info: Record<'_>, now: i64, reward: bool) -> bool {
+    let end = if reward { "RewardEndTime" } else { "EndTime" };
+    info.i64("StartTime")
+        .zip(info.i64(end))
+        .is_some_and(|(start, end)| start > 0 && (start..=end).contains(&now))
+}
+
+fn window(package: &Package, family: &str, now: i64, reward: bool) -> bool {
+    let Some(first_start) = activity_info(package, family).and_then(|info| info.i64("StartTime"))
     else {
         return false;
     };
-    // PRTS《四月辑录》：往年愚人节玩法在后续年份的愚人节活动中复刻。
-    // https://prts.wiki/w/四月辑录
-    // 复用内容包已登记的后续窗口，不根据系统年份虚构每年开放日期；
-    // 首次上线之前的玩法仍不可用，普通窗口与领奖截止也分别读取。
-    FAMILIES.iter().any(|event| {
-        let Some(info) = package.record("activity_table", "BasicInfo", event) else {
-            return false;
-        };
-        if info
-            .i64("Type")
-            .and_then(|ty| package.enum_name("enum__Torappu_ActivityType", ty))
-            != Some("APRIL_FOOL")
-        {
-            return false;
-        }
-        let (Some(start), Some(end)) = (
-            info.i64("StartTime"),
-            info.i64(if reward { "RewardEndTime" } else { "EndTime" }),
-        ) else {
-            return false;
-        };
-        start >= first_start && end >= start && now >= start && now <= end
+    first_start > 0 && now >= first_start && archive_open(package, now, reward)
+}
+
+// 《四月辑录》复刻沿用当年活动窗口，旧活动的大厅开关仍各自按首开窗口投影。
+fn archive_open(package: &Package, now: i64, reward: bool) -> bool {
+    FAMILIES
+        .iter()
+        .filter_map(|id| activity_info(package, id))
+        .any(|info| in_window(info, now, reward))
+}
+
+pub(crate) fn rap_stage_open(package: &Package, stage: &str, now: i64) -> Option<bool> {
+    (stage == RAP_STAGE).then(|| {
+        package
+            .record("activity_table", "BasicInfo", RAP_ACTIVITY)
+            .is_some_and(|info| in_window(info, now, false))
+            || archive_open(package, now, false)
     })
+}
+
+fn stage_field(family: &str) -> &str {
+    if family == "act5fun" {
+        "stageState"
+    } else {
+        "stages"
+    }
 }
 
 fn initialize(state: &mut PlayerState, package: &Package, family: &str) -> Result<(), RuleError> {
@@ -99,50 +107,49 @@ fn initialize(state: &mut PlayerState, package: &Package, family: &str) -> Resul
         "act6fun" => json!({"stages":{},"recvList":[]}),
         _ => return Err(RuleError::bad_request("未知愚人节活动")),
     };
-    if state.get(&["aprilFool", family]).is_none() {
+    if state
+        .get(&["aprilFool", family])
+        .is_none_or(|v| v.is_null())
+    {
         state.set_value(&["aprilFool", family], value)?;
     }
     let stages = fun_data(package)?
         .list("Stages")
         .ok_or_else(|| RuleError::internal("内容包缺少愚人节关卡"))?;
+    let prefix = format!("{family}_");
+    let field = stage_field(family);
     for index in 0..stages.len() {
         let Some(item) = stages.table(index) else {
             continue;
         };
-        let Some(id) = item
-            .str("Key")
-            .filter(|id| id.starts_with(&format!("{family}_")))
-        else {
+        let Some(id) = item.str("Key").filter(|id| id.starts_with(&prefix)) else {
             continue;
         };
-        let field = if family == "act5fun" {
-            "stageState"
-        } else {
-            "stages"
-        };
-        if state.get(&["aprilFool", family, field, id]).is_some() {
-            continue;
-        }
         let Some(stage) = item.table("Value") else {
             continue;
         };
-        if !unlocked(state, family, stage) {
+        let path = ["aprilFool", family, field, id];
+        // 投资课的辑录界面用字典全部完成判断领奖状态，挑战关锁定时也需要占位。
+        if family != "act5fun" && !unlocked(state, package, family, id, stage)? {
+            if matches!(family, "act6fun" | "act7fun") {
+                state.remove_value_with_delta(&path)?;
+            }
             continue;
         }
-        if battles::check_stage(state, package, family, id).is_err() {
+        if state.get(&path).is_some_and(|v| !v.is_null()) {
             continue;
         }
         let value = match family {
             "act3fun" => json!({"state":0,"scores":[]}),
-            "act6fun" => json!({"stageId":id,"state":0,"speedrunning":0,"achievements":{}}),
+            "act6fun" => json!({"stageId":id,"state":0,"speedrunning":-1,"achievements":{}}),
             _ => json!(0),
         };
-        state.set_value(&["aprilFool", family, field, id], value)?;
+        state.set_value(&path, value)?;
     }
     Ok(())
 }
 
-fn stage_state(state: &mut PlayerState, family: &str, stage: &str) -> i64 {
+pub(super) fn stage_state(state: &mut PlayerState, family: &str, stage: &str) -> i64 {
     match family {
         "act5fun" => state.get_i64(&["aprilFool", family, "stageState", stage]),
         "act7fun" => state.get_i64(&["aprilFool", family, "stages", stage]),
@@ -151,11 +158,29 @@ fn stage_state(state: &mut PlayerState, family: &str, stage: &str) -> i64 {
     .unwrap_or(0)
 }
 
-fn unlocked(state: &mut PlayerState, family: &str, stage: Record<'_>) -> bool {
+fn unlocked(
+    state: &mut PlayerState,
+    package: &Package,
+    family: &str,
+    stage_id: &str,
+    stage: Record<'_>,
+) -> Result<bool, RuleError> {
+    match family {
+        "act5fun" => return battles::bet_unlocked(state, package, stage_id),
+        "act6fun" => {
+            return if stage_state(state, family, stage_id) > 0 {
+                Ok(true)
+            } else {
+                act6::unlocked(state, package, stage_id)
+            }
+        }
+        "act7fun" => return act7_unlocked(state, package, stage_id),
+        _ => {}
+    }
     let Some(conditions) = stage.list("UnlockCondition") else {
-        return true;
+        return Ok(true);
     };
-    (0..conditions.len()).all(|i| {
+    Ok((0..conditions.len()).all(|i| {
         conditions.table(i).is_some_and(|condition| {
             let Some(id) = condition.str("StageId") else {
                 return false;
@@ -165,28 +190,47 @@ fn unlocked(state: &mut PlayerState, family: &str, stage: Record<'_>) -> bool {
                     .i64("CompleteState")
                     .is_some_and(|required| stage_state(state, family, id) >= required)
         })
-    })
+    }))
 }
 
-/// 同步只投影开关，且仅初始化处于开放窗口的官方活动；不清除历史进度。
+fn act7_unlocked(state: &mut PlayerState, package: &Package, id: &str) -> Result<bool, RuleError> {
+    let data = fun_data(package)?
+        .table("Act7FunData")
+        .ok_or_else(|| RuleError::internal("缺少 Act7FunData"))?;
+    let stages = data
+        .list("StageAdditionMap")
+        .ok_or_else(|| RuleError::internal("黑色博士坠落缺少关卡表"))?;
+    if dict(data, "StageAdditionMap", id).is_none() {
+        return Ok(false);
+    }
+    if data.table("ConstData").and_then(|c| c.str("DefaultStage")) == Some(id)
+        || stage_state(state, "act7fun", id) > 0
+    {
+        return Ok(true);
+    }
+    let previous = (0..stages.len())
+        .filter_map(|i| stages.table(i)?.str("Key"))
+        .filter(|key| *key < id)
+        .max();
+    Ok(previous.is_some_and(|key| stage_state(state, "act7fun", key) >= 2))
+}
+
 pub fn refresh(state: &mut PlayerState, package: &Package, now: i64) -> Result<(), RuleError> {
     for family in FAMILIES {
-        if package
-            .record("activity_table", "BasicInfo", family)
-            .is_none()
-        {
-            continue;
+        let path = ["activity", "APRIL_FOOL", family, "isOpen"];
+        let featured =
+            activity_info(package, family).is_some_and(|info| in_window(info, now, false));
+        if featured || state.get(&path).is_some() {
+            state.set_value(&path, json!(featured))?;
         }
-        let open = window(package, family, now, false);
-        state.set_value(&["activity", "APRIL_FOOL", family, "isOpen"], json!(open))?;
-        if open {
+        if window(package, family, now, true) {
             initialize(state, package, family)?;
         }
     }
     Ok(())
 }
 
-/// 返回业务字段；playerDataDelta 的消费与 WAL 提交由分片负责。
+/// 在分片候选态执行。分片仅在规则、响应和 WAL 均成功后发布候选态。
 pub fn execute(
     state: &mut PlayerState,
     package: Option<&Package>,
@@ -204,27 +248,21 @@ pub fn execute(
     if !window(package, family, now, reward) {
         return Err(RuleError::bad_request("愚人节活动未开放或已结束"));
     }
-    let mut staged = state.fork();
-    initialize(&mut staged, package, family)?;
-    let result = match action {
-        "battleStart" => start(&mut staged, package, now, family, args, battle_id)?,
-        "battleFinish" => finish(&mut staged, package, now, family, args)?,
-        "recvReward" if family == "act6fun" => {
-            battles::receive_reward(&mut staged, package, now, args)?
-        }
+    initialize(state, package, family)?;
+    match action {
+        "battleStart" => start(state, package, family, args, battle_id),
+        "battleFinish" => finish(state, package, now, family, args),
+        "recvReward" if family == "act6fun" => act6::receive_reward(state, package, now, args),
         "liveSettle" | "recvMission" if family == "act4fun" => {
-            act4::command(&mut staged, package, now, action, args)?
+            act4::command(state, package, now, action, args)
         }
-        _ => return Err(RuleError::bad_request("未知愚人节操作")),
-    };
-    *state = staged;
-    Ok(result)
+        _ => Err(RuleError::bad_request("未知愚人节操作")),
+    }
 }
 
 fn start(
     state: &mut PlayerState,
     package: &Package,
-    now: i64,
     family: &str,
     args: &Value,
     battle_id: &str,
@@ -233,15 +271,14 @@ fn start(
     let stage = dict(fun_data(package)?, "Stages", id)
         .filter(|_| id.starts_with(&format!("{family}_")))
         .ok_or_else(|| RuleError::bad_request("关卡不属于此愚人节活动"))?;
-    if !unlocked(state, family, stage) {
+    if !unlocked(state, package, family, id, stage)? {
         return Err(RuleError::bad_request("关卡尚未解锁"));
     }
-    battles::check_stage(state, package, family, id)?;
     let login = crate::tower::login_time_of(state);
     state.set_value(
         &["dnExt", "aprilFool", "pending"],
         json!({
-            "battleId":battle_id,"family":family,"stageId":id,"loginTime":login,"startedAt":now
+            "battleId":battle_id,"family":family,"stageId":id,"loginTime":login
         }),
     )?;
     let seq = state
@@ -273,9 +310,10 @@ fn finish(
     args: &Value,
 ) -> Result<Value, RuleError> {
     let data = text(args, "data")?;
-    if !args.get("battleData").is_some_and(Value::is_object) {
-        return Err(RuleError::bad_request("battleData 必须是对象"));
-    }
+    let battle_data = args
+        .get("battleData")
+        .filter(|value| value.is_object())
+        .ok_or_else(|| RuleError::bad_request("battleData 必须是对象"))?;
     let pending = state
         .get(&["dnExt", "aprilFool", "pending"])
         .filter(|v| v.get("family").and_then(Value::as_str) == Some(family))
@@ -283,7 +321,7 @@ fn finish(
     let battle_id = text(&pending, "battleId")?;
     let stage_id = text(&pending, "stageId")?;
     let login = integer(&pending, "loginTime")?;
-    let report = crate::tower::decrypt_battle_data(data, login)
+    let mut report = crate::tower::decrypt_battle_data(data, login)
         .map_err(|_| RuleError::bad_request("无法解密愚人节战报"))?;
     if text(&report, "battleId")? != battle_id
         || report
@@ -297,6 +335,15 @@ fn finish(
     if !(0..=3).contains(&complete) {
         return Err(RuleError::bad_request("无效的通关状态"));
     }
+    crate::battle::merge_activity_battle_stats(&mut report, Some(battle_data));
+    if !report["battleData"].is_object() {
+        report["battleData"] = json!({});
+    }
+    if report["battleData"]["completeTime"].is_null() {
+        if let Some(elapsed) = battle_data.get("completeTime").and_then(Value::as_i64) {
+            report["battleData"]["completeTime"] = json!(elapsed);
+        }
+    }
     let previous = stage_state(state, family, stage_id);
     let prior_stages = if family == "act7fun" {
         state
@@ -305,18 +352,17 @@ fn finish(
     } else {
         Vec::new()
     };
-    let mut result = if family == "act4fun" {
-        act4::battle_finish(state, package, now, stage_id, battle_id, &report, complete)?
-    } else {
-        battles::finish(
+    let (mut result, complete) = match family {
+        "act4fun" => act4::battle_finish(state, package, stage_id, battle_id, &report, complete)?,
+        "act6fun" => (
+            act6::finish(state, package, stage_id, &report, complete)?,
+            complete,
+        ),
+        _ => battles::finish(
             state, package, now, family, stage_id, &report, complete, previous,
-        )?
+        )?,
     };
-    let field = if family == "act5fun" {
-        "stageState"
-    } else {
-        "stages"
-    };
+    let field = stage_field(family);
     if matches!(family, "act5fun" | "act7fun") {
         state.set_i64(
             &["aprilFool", family, field, stage_id],
@@ -357,6 +403,9 @@ pub(super) fn grant(
                 .and_then(|r| dict(r, "Furnitures", &reward.id))
                 .is_some(),
             "PLAYER_AVATAR" => crate::user_profile::avatar_known(package, &reward.id),
+            "CHAR_SKIN" => package
+                .record("skin_table", "CharSkins", &reward.id)
+                .is_some(),
             _ => {
                 package
                     .record("item_table", "Items", &reward.id)
@@ -387,7 +436,9 @@ pub(super) fn grant(
         .iter()
         .filter(|r| r.item_type == "ACTIVITY_POTENTIAL")
     {
-        outcome.push(crate::grant::grant_activity_potential(state, package, now, reward)?);
+        outcome.push(crate::grant::grant_activity_potential(
+            state, package, now, reward,
+        )?);
     }
     for reward in rewards.iter().filter(|r| r.item_type == "FAVOR_ADD_ITEM") {
         let mapping = package

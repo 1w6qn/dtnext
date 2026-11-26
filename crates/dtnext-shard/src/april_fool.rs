@@ -42,7 +42,12 @@ impl ShardWorker {
         }
         let current = self.players.get_mut(uid).expect("april player prepared");
         let partitions = persist::changed_partitions(&mut current.player, &mut staged.player);
-        let delta = staged.take_delta_part();
+        let delta = if action == "liveSettle" {
+            // 重送同一直播结算时，客户端也要拿到首次提交的任务和档案进度。
+            staged.take_delta_part_with_forced(&[&["aprilFool", "act4fun"]])
+        } else {
+            staged.take_delta_part()
+        };
         let delta: Value = serde_json::from_str(&format!("{{{delta}}}"))
             .map_err(|error| ShardError::internal(error.to_string()))?;
         result

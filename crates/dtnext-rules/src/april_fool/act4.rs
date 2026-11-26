@@ -2,7 +2,7 @@
 //!
 //! 依据：Act4funLiveData/LiveValueModel/LivePhotoCardData*.lua、ActFun4MainDlg.lua，
 //! 以及 FunLiveGameMode.FunLiveLogEvent、PlayerActFun4 和 ActivityTable.Act4FunData。
-//! 相机成长依据 PRTS 修炼手册，等级读取官方内容包；粉丝收益仍缺少公式。
+//! 相机成长依据 PRTS 修炼手册，等级读取官方内容包。
 
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -16,8 +16,11 @@ use super::{dict, fun_data, grant, integer, text};
 
 const USER: [&str; 2] = ["aprilFool", "act4fun"];
 const PENDING: [&str; 4] = ["dnExt", "aprilFool", "act4fun", "live"];
+const LAST_SETTLED: [&str; 4] = ["dnExt", "aprilFool", "act4fun", "lastSettledLive"];
 const VALUE_IDS: [&str; 3] = ["liveValue_1", "liveValue_2", "liveValue_3"];
 const MAX_MATERIALS: usize = 1024;
+// 客户端只显示累计粉丝。用真实存档 7 次完播、2458 名粉丝的均值近似每场增量。
+const FANS_PER_LIVE: i64 = 351;
 
 fn data(pkg: &Package) -> Result<Record<'_>, RuleError> {
     fun_data(pkg)?
@@ -186,7 +189,12 @@ fn refresh_missions(state: &mut PlayerState, data: Record<'_>) -> Result<(), Rul
     Ok(())
 }
 
-fn normal_material(data: Record<'_>, stage_id: &str, inst_id: i64) -> Result<Value, RuleError> {
+fn normal_material(
+    data: Record<'_>,
+    stage_id: &str,
+    battle_id: &str,
+    inst_id: i64,
+) -> Result<Value, RuleError> {
     let (id, normal) = entries(data, "NormalMatDict")
         .into_iter()
         .find(|(_, item)| item.str("StageId") == Some(stage_id))
@@ -194,28 +202,38 @@ fn normal_material(data: Record<'_>, stage_id: &str, inst_id: i64) -> Result<Val
     let effects = normal
         .list("EffectInfos")
         .ok_or_else(|| RuleError::internal("普通直播素材缺少属性"))?;
-    // 当前官方表仅包含 NEG，按实际表选择，不能给出客户端无法查到的 POS。
-    let has_negative_effect = (0..effects.len())
+    // 以 Act4funLivePageDlg 的客户端样例近似未知分布，固定用战斗和素材实例编号抽取。
+    let roll = crate::battle::seeded_stage_drop(battle_id, stage_id, inst_id as usize);
+    let direction = (roll & 1) as i64;
+    let magnitude = 10_000 + ((roll >> 1) % 40_001) as i64;
+    let addon = if direction == 0 {
+        magnitude
+    } else {
+        -magnitude
+    };
+    // FlatBuffers 省略默认值 0（POS）。只返回内容包中有对应演出的索引。
+    let mut signs = (0..effects.len())
         .filter_map(|i| effects.table(i))
-        .any(|entry| entry.i64("Key") == Some(1));
-    if !has_negative_effect {
-        return Err(RuleError::internal("未确认的普通素材属性映射"));
-    }
-    // Act4funLivePageDlg:_GetTestPlayerLiveData 证明 ±10000 是客户端支持的强度。
-    // 官服分布未公开，采用该样例的最小负强度；不声称复现官服随机分布。
-    // [PRTS-A4-PHOTO-GAP-01] https://prts.wiki/w/愚人节活动/2023#明日方舟×主播U：全能系美少女勇闯泰拉大陆！
-    // 修炼手册仅说明普通照片的状态走向不可预测，没有给出强度区间或概率，无法据此恢复分布。
-    // MATERIAL 首段是日志标识，绝不能把它当作 addon 或让请求直接指定强度。
-    let addon = -10_000;
+        .map(|entry| entry.i64("Key").unwrap_or(0))
+        .filter(|key| matches!(*key, 0 | 1));
+    let fallback = signs
+        .next()
+        .ok_or_else(|| RuleError::internal("未知的普通素材属性映射"))?;
+    let sign = if fallback == direction || signs.any(|key| key == direction) {
+        direction
+    } else {
+        fallback
+    };
     Ok(
         json!({"instId": inst_id, "materialId": id, "materialType": 0,
-        "normalEffect": {"sign": 1, "addon": addon}}),
+        "normalEffect": {"sign": sign, "addon": addon}}),
     )
 }
 
 fn materials_from_report(
     data: Record<'_>,
     stage_id: &str,
+    battle_id: &str,
     report: &Value,
 ) -> Result<Vec<Value>, RuleError> {
     let extra = report.pointer("/battleData/stats/extraBattleInfo");
@@ -248,7 +266,7 @@ fn materials_from_report(
         for _ in 0..count {
             let inst_id = materials.len() as i64 + 1;
             let material = if fields[1] == "normal_event" {
-                normal_material(data, stage_id, inst_id)?
+                normal_material(data, stage_id, battle_id, inst_id)?
             } else {
                 let (id, _) = specials
                     .iter()
@@ -268,16 +286,15 @@ fn materials_from_report(
 pub(super) fn battle_finish(
     state: &mut PlayerState,
     pkg: &Package,
-    _now: i64,
     stage_id: &str,
     battle_id: &str,
     report: &Value,
     complete_state: i64,
-) -> Result<Value, RuleError> {
+) -> Result<(Value, i64), RuleError> {
     let data = data(pkg)?;
     let constants = constant(data)?;
     let materials = if complete_state >= 2 {
-        materials_from_report(data, stage_id, report)?
+        materials_from_report(data, stage_id, battle_id, report)?
     } else {
         Vec::new()
     };
@@ -294,7 +311,16 @@ pub(super) fn battle_finish(
         )?;
     }
     // liveTimes / posts 属于直播完成计数，拍照战斗结束并不推进任务。
-    Ok(json!({"liveId": live_id, "materials": materials}))
+    // 主播 U 客户端将 PASS 和 COMPLETE 都视为完成拍摄教学。
+    let complete_state = if stage_id == study && complete_state == 2 {
+        3
+    } else {
+        complete_state
+    };
+    Ok((
+        json!({"liveId": live_id, "materials": materials}),
+        complete_state,
+    ))
 }
 
 fn effect(data: Record<'_>, effect_id: &str) -> Result<[i64; 3], RuleError> {
@@ -387,6 +413,17 @@ fn break_ending(
 fn live_settle(state: &mut PlayerState, pkg: &Package, args: &Value) -> Result<Value, RuleError> {
     let data = data(pkg)?;
     let live_id = text(args, "liveId")?;
+    let process = args
+        .get("process")
+        .and_then(Value::as_array)
+        .ok_or_else(|| RuleError::bad_request("process 必须为数组"))?;
+    // 客户端遇到连接异常会重发同一场直播的结算请求。
+    if let Some(last) = state.get(&LAST_SETTLED).filter(|last| {
+        last.get("liveId").and_then(Value::as_str) == Some(live_id)
+            && last.get("process").and_then(Value::as_array) == Some(process)
+    }) {
+        return Ok(json!({"ending": text(&last, "ending")?}));
+    }
     let pending = state
         .get(&PENDING)
         .ok_or_else(|| RuleError::bad_request("没有待结算的直播"))?;
@@ -398,10 +435,6 @@ fn live_settle(state: &mut PlayerState, pkg: &Package, args: &Value) -> Result<V
         .get("materials")
         .and_then(Value::as_array)
         .ok_or_else(|| RuleError::internal("直播素材状态损坏"))?;
-    let process = args
-        .get("process")
-        .and_then(Value::as_array)
-        .ok_or_else(|| RuleError::bad_request("process 必须为数组"))?;
     let constants = constant(data)?;
     let max_turn = constants
         .i64("LiveTurnUpperLimit")
@@ -420,7 +453,12 @@ fn live_settle(state: &mut PlayerState, pkg: &Package, args: &Value) -> Result<V
         .collect::<Result<BTreeMap<_, _>, RuleError>>()?;
     let mut values = [0; 3];
     let mut used = BTreeSet::new();
-    let mut used_sc = BTreeSet::new();
+    let mut used_rolled = BTreeSet::new();
+    let mut rolled_draws = 0;
+    let rolled_count = entries(data, "SuperChatInfoDict")
+        .iter()
+        .filter(|(_, info)| info.i64("ChatType").unwrap_or(0) == 0)
+        .count();
     let mut ending = None;
     for turn in process {
         if ending.is_some() {
@@ -433,6 +471,14 @@ fn live_settle(state: &mut PlayerState, pkg: &Package, args: &Value) -> Result<V
         let material = material_map
             .get(&inst)
             .ok_or_else(|| RuleError::bad_request("直播素材不属于本场"))?;
+        let material_id = text(material, "materialId")?;
+        let related = dict(data, "SpMatDict", material_id)
+            .and_then(|mat| mat.str("AccordingSuperChatId"))
+            .filter(|id| !id.is_empty());
+        // 客户端先取关联 SC，否则抽取一条普通 SC。未点击的普通 SC 也离开抽取池。
+        if related.is_none() {
+            rolled_draws += 1;
+        }
         apply_effect(&mut values, material_effect(data, material)?)?;
         ending = break_ending(data, values, limit)?;
         if let Some(sc) = turn.get("sc").filter(|v| !v.is_null()) {
@@ -442,18 +488,13 @@ fn live_settle(state: &mut PlayerState, pkg: &Package, args: &Value) -> Result<V
                 .ok_or_else(|| RuleError::bad_request("sc 必须为非空字符串"))?;
             let info = dict(data, "SuperChatInfoDict", sc)
                 .ok_or_else(|| RuleError::bad_request("未知 SuperChat"))?;
-            let material_id = text(material, "materialId")?;
-            let related = dict(data, "SpMatDict", material_id)
-                .and_then(|mat| mat.str("AccordingSuperChatId"))
-                .filter(|id| !id.is_empty());
-            if related.is_some_and(|id| id != sc)
-                || (related.is_none() && info.i64("ChatType").unwrap_or(0) != 0)
-            {
+            let chat_type = info.i64("ChatType").unwrap_or(0);
+            let valid = match related {
+                Some(id) => chat_type == 1 && sc == id,
+                None => chat_type == 0 && rolled_draws <= rolled_count && used_rolled.insert(sc),
+            };
+            if !valid {
                 return Err(RuleError::bad_request("SuperChat 与素材不匹配"));
-            }
-            // ROLLED 组每场无放回抽取；RELATED 随其照片触发。
-            if related.is_none() && !used_sc.insert(sc.to_string()) {
-                return Err(RuleError::bad_request("SuperChat 重复使用"));
             }
             // Lua 先判照片是否越界，再决定是否执行已点选的 SC。
             if ending.is_none() {
@@ -472,6 +513,10 @@ fn live_settle(state: &mut PlayerState, pkg: &Package, args: &Value) -> Result<V
             .find(|(_, info)| info.bool("IsGoodEnding").unwrap_or(false))
             .map(|(id, _)| id)
             .ok_or_else(|| RuleError::internal("缺少正常直播结局"))?,
+        // 3–7 张照片全部用完且无属性越界时，客户端直接下播。
+        None if process.len() == materials.len() => {
+            return Err(RuleError::bad_request("素材耗尽时直播未完播"));
+        }
         None => return Err(RuleError::bad_request("直播未达到结束条件")),
     };
     if dict(data, "EndingDict", &ending).is_none() {
@@ -494,10 +539,22 @@ fn live_settle(state: &mut PlayerState, pkg: &Package, args: &Value) -> Result<V
         .unwrap_or(0)
         .checked_add(1)
         .ok_or_else(|| RuleError::bad_request("直播结局次数溢出"))?;
+    let fans_path = [USER[0], USER[1], "fans"];
+    let fans = state
+        .get_i64(&fans_path)
+        .unwrap_or(0)
+        .max(0)
+        .saturating_add(FANS_PER_LIVE)
+        .min(i64::from(i32::MAX));
     state.set_i64(&times_path, times)?;
     state.set_i64(&[USER[0], USER[1], "posts"], posts)?;
+    state.set_i64(&fans_path, fans)?;
     state.set_i64(&ending_path, ending_times)?;
     state.remove_value(&PENDING)?;
+    state.set_value(
+        &LAST_SETTLED,
+        json!({"liveId": live_id, "process": process, "ending": ending}),
+    )?;
     refresh_camera(state, data)?;
     refresh_missions(state, data)?;
     Ok(json!({"ending": ending}))

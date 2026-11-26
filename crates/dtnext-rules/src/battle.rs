@@ -1003,6 +1003,9 @@ pub(super) fn squad_char_stats(state: &mut PlayerState, squad: &Value) -> Vec<(S
 /// 957 关无窗口（主线老关 / 剿灭 camp_* / 资源关 / 悖论模拟 mem_ 等常驻内容）。
 /// 48 条 EndTs<=0 视为「开放后常驻」。
 pub fn stage_not_open_yet(package: &Package, stage_id: &str, now: i64) -> bool {
+    if let Some(open) = crate::april_fool::rap_stage_open(package, stage_id, now) {
+        return !open;
+    }
     if crate::arkodc::stage_belongs(stage_id) {
         return !crate::arkodc::stage_open(package, stage_id, now);
     }
