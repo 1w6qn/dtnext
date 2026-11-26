@@ -387,47 +387,7 @@ pub(super) fn grant(
         .iter()
         .filter(|r| r.item_type == "ACTIVITY_POTENTIAL")
     {
-        let mapping = package
-            .record("item_table", "ActivityPotentialCharacters", &reward.id)
-            .ok_or_else(|| RuleError::internal("活动文件夹缺少干员映射"))?;
-        let char_id = mapping
-            .str("CharId")
-            .ok_or_else(|| RuleError::internal("活动文件夹缺少干员"))?;
-        let owned = state
-            .object_keys(&["troop", "chars"])
-            .unwrap_or_default()
-            .iter()
-            .any(|key| {
-                state.get_str(&["troop", "chars", key, "charId"]).as_deref() == Some(char_id)
-            });
-        let mut remaining = reward.count;
-        let mut char_get = Value::Null;
-        if !owned {
-            let received = grant_rewards_with_chars(
-                state,
-                package,
-                now,
-                &[RewardBundle::new(char_id, 1, "CHAR")],
-            )?;
-            char_get = received
-                .reward_items
-                .first()
-                .and_then(|item| item.get("charGet"))
-                .cloned()
-                .unwrap_or(Value::Null);
-            remaining -= 1;
-        }
-        if remaining > 0 {
-            grant_rewards_with_chars(
-                state,
-                package,
-                now,
-                &[RewardBundle::new(&reward.id, remaining, &reward.item_type)],
-            )?;
-        }
-        outcome.push(
-            json!({"id":reward.id,"count":reward.count,"type":reward.item_type,"charGet":char_get}),
-        );
+        outcome.push(crate::grant::grant_activity_potential(state, package, now, reward)?);
     }
     for reward in rewards.iter().filter(|r| r.item_type == "FAVOR_ADD_ITEM") {
         let mapping = package

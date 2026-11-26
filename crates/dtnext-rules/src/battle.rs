@@ -251,6 +251,7 @@ pub struct StandardBattleFinishOutcome {
     pub unlock_stages: Vec<String>,
     pub carving_unlock: Option<String>,
     pub newspaper_unlocks: crate::act55side::Unlocks,
+    pub tuning_unlock: Option<String>,
     /// 六星关卡本次新获得的推演分数（0 = 非六星关/演习/未提高等级）。
     pub six_star_gain: i64,
     /// 本场是否带助战干员（任务事件用；来自 battleStart 凭证）。
@@ -758,6 +759,9 @@ fn squad_char_stats(state: &mut PlayerState, squad: &Value) -> Vec<(String, i64,
 /// 957 关无窗口（主线老关 / 剿灭 camp_* / 资源关 / 悖论模拟 mem_ 等常驻内容）。
 /// 48 条 EndTs<=0 视为「开放后常驻」。
 pub fn stage_not_open_yet(package: &Package, stage_id: &str, now: i64) -> bool {
+    if let Some(open) = crate::act29side::original_zone_open(package, stage_id, now) {
+        return !open;
+    }
     let Some(record) = package.record(STAGE_TABLE, STAGE_VALID_INFO_CONTAINER, stage_id) else {
         return false;
     };
@@ -1963,7 +1967,7 @@ fn battle_finish_checked(
         2 => (1.0, 1.0),
         _ => (0.0, 0.0),
     };
-    let first_reward_bundles = stage.first_rewards.clone();
+    let mut first_reward_bundles = stage.first_rewards.clone();
     outcome.exp_scale = exp_scale;
     outcome.gold_scale = gold_scale;
     outcome.exp_gain = (stage.exp_gain as f64 * exp_scale).floor() as i64;
@@ -1976,7 +1980,7 @@ fn battle_finish_checked(
         outcome.ap_fail_return = gain.ap_return.max(0).min(ap_charged);
         if outcome.ap_fail_return > 0 { grant_ap(state, now, outcome.ap_fail_return)?; }
     }
-    {
+    let state_before = {
         let mut entry = read_stage_entry(state, &stage.stage_id);
         let state_before = get_i64_in(&entry, "state");
         let first_clear = state_before != COMPLETE_STATE && victory_state == COMPLETE_STATE;
@@ -1996,7 +2000,8 @@ fn battle_finish_checked(
             outcome.complete_times_delta = 1;
         }
         write_stage_entry(state, &stage.stage_id, &entry)?;
-    }
+        state_before
+    };
     if complete_state >= 2 || campaign_entry {
         outcome.carving_unlock =
             crate::act35side::refresh(state, package, now, Some((&stage.stage_id, kills)))?;
@@ -2004,6 +2009,8 @@ fn battle_finish_checked(
     if complete_state >= 2 {
         outcome.newspaper_unlocks =
             crate::act55side::refresh(state, package, now, Some(&stage.stage_id))?;
+        outcome.tuning_unlock =
+            crate::act29side::on_battle_clear(state, package, now, &stage.stage_id, state_before)?;
     }
     // 六星关卡推演计分：行动完成时每个词条等级 1 分，重复只补尚未给出的等级；
     // 章节（里程碑组）之间互不继承。剿灭入口不参与。
@@ -2034,13 +2041,18 @@ fn battle_finish_checked(
         });
     }
     grant_player_exp(state, Some(package), outcome.exp_gain)?;
+    // 实际发放的掉落写入 WAL，重放使用已记录的奖励。
+    let (mut drop_bundles, unusual_bundles, mut additional_bundles, furniture_bundles) =
+        if campaign_entry { Default::default() } else { roll_stage_drops(&stage, &battle_id) };
+    if !campaign_entry {
+        crate::act29side::adjust_stage_drops(
+            package, now, &stage, victory_state, &battle_id,
+            &mut first_reward_bundles, &mut drop_bundles, &mut additional_bundles,
+        );
+    }
     if outcome.first_clear && !first_reward_bundles.is_empty() {
         outcome.first_rewards = grant_rewards(state, Some(package), now, &first_reward_bundles)?;
     }
-    // 普通/特殊/额外掉落：按 DisplayDetailRewards 的 DropType 2/3/4 掷点后发放。
-    // 实际入账结果由 shard 写进 WAL，重放按 payload 发放（不再重掷，崩溃重放不重复）。
-    let (drop_bundles, unusual_bundles, additional_bundles, furniture_bundles) =
-        if campaign_entry { Default::default() } else { roll_stage_drops(&stage, &battle_id) };
     if !drop_bundles.is_empty() {
         outcome.drop_rewards = grant_rewards(state, Some(package), now, &drop_bundles)?;
         crate::grant::merge_items(&mut outcome.rewards, outcome.drop_rewards.clone());
@@ -2212,8 +2224,9 @@ pub fn battle_finish_replay(
         }
         return Ok(());
     }
-    {
+    let state_before = {
         let mut entry = read_stage_entry(state, replay.stage_id);
+        let state_before = get_i64_in(&entry, "state");
         set_i64_in(&mut entry, "state", replay.state_after);
         if replay.complete_times_delta != 0 {
             let times = get_i64_in(&entry, "completeTimes") + replay.complete_times_delta;
@@ -2223,13 +2236,15 @@ pub fn battle_finish_replay(
             set_i64_in(&mut entry, "noCostCnt", next);
         }
         write_stage_entry(state, replay.stage_id, &entry)?;
-    }
+        state_before
+    };
     if let Some(package) = package {
         if replay.complete_state >= 2 || replay.campaign_kind.is_some() {
             crate::act35side::refresh(state, package, now, Some((replay.stage_id, replay.kills)))?;
         }
         if replay.complete_state >= 2 {
             crate::act55side::refresh(state, package, now, Some(replay.stage_id))?;
+            crate::act29side::on_battle_clear(state, package, now, replay.stage_id, state_before)?;
         }
         if replay.complete_state == 2 || replay.complete_state == COMPLETE_STATE {
             advance_main_stage_progress(state, package, now, replay.stage_id)?;

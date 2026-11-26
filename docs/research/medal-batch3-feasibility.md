@@ -114,7 +114,7 @@
 | Act1FootballScores | 2/0 | 阵地足球锦标活动期间，累计5关的净胜球数达到3（不包含教学关） | 活动得分（契约无字段；参考实现占位盲 +1） | D 不做 | 不实现（0 行） |
 | Act1HalfidleUpgradeChar | 2/0 | 次生预案活动期间，使战备中的8名干员达到2级精英职称 | activity 对应活动键（空）+ 活动路由（未实现） | C 需先实现路由 | 需先实现活动模块/路由（契约+net+shard+rules 全链路，≥500 行/活动；本批不做） |
 | Act25SideFinInvestigation | 2/2 | 完成[专项调查]中任意两个区域的调查，并领取奖励 | siracusaMap（仅 area 解锁位，无调查记录字段） | C 需先实现路由 | 需先实现活动模块/路由（契约+net+shard+rules 全链路，≥500 行/活动；本批不做） |
-| Act29SideSyncthesizeMelody | 2/2 | 在[循心觅迹]中累计解锁10种不同的情绪映相 | activity 对应活动键（空）+ 活动路由（未实现） | C 需先实现路由 | 需先实现活动模块/路由（契约+net+shard+rules 全链路，≥500 行/活动；本批不做） |
+| Act29SideSyncthesizeMelody | 2/2 | 在[循心觅迹]中累计解锁10种不同的情绪映相 | 循心觅迹玩法状态 | 已实现 | [循心觅迹](../design.md#9-规则层) |
 | Act35SideFinishCarving | 2/2 | 宝石铭刻结课，目标 2 门和 6 门 | `activity.TYPE_ACT35SIDE.<活动>.record` | 已接入课程结算 | 按课程最高已通过轮次和结课阈值回算 |
 | Act38SideCompletePuzzle | 2/2 | 完成[烟花筹委会]委托2次 | activity 对应活动键（空）+ 活动路由（未实现） | C 需先实现路由 | 需先实现活动模块/路由（契约+net+shard+rules 全链路，≥500 行/活动；本批不做） |
 | Act42D0FinishChallenge | 2/0 | 纷争演绎活动期间，完成创伤干预内3个作战 | activity 对应活动键（空）+ 活动路由（未实现） | C 需先实现路由 | 需先实现活动模块/路由（契约+net+shard+rules 全链路，≥500 行/活动；本批不做） |
@@ -123,7 +123,7 @@
 | Act55sideNewspaperScore | 2/0 | 《求真报》销量达到 4000，镀层要求 5000 | 报纸历史最高销量 | 已实现 | [战时新闻委员会](../design.md#9-规则层) |
 | ActMultiV3CommitAlbum | 2/0 | 促融共竞#2活动期间，提交2套照片 | activity.MULTIPLAY_VERIFY2（空）+ 多玩法路由（未实现） | C 需先实现路由 | 需先实现活动模块/路由（契约+net+shard+rules 全链路，≥500 行/活动；本批不做） |
 | ActMultiV3TotalStar | 2/0 | 促融共竞#2活动期间，[常规项目]累计获得50枚嘉奖印章 | activity.MULTIPLAY_VERIFY2（空）+ 多玩法路由（未实现） | C 需先实现路由 | 需先实现活动模块/路由（契约+net+shard+rules 全链路，≥500 行/活动；本批不做） |
-| Act29SideInvestigateDailyNPC | 1/0 | 崔林特尔梅之金活动期间，在[循心觅迹]中累计完成10个例行查访 | activity 对应活动键（空）+ 活动路由（未实现） | C 需先实现路由 | 需先实现活动模块/路由（契约+net+shard+rules 全链路，≥500 行/活动；本批不做） |
+| Act29SideInvestigateDailyNPC | 1/0 | 崔林特尔梅之金活动期间，在[循心觅迹]中累计完成10个例行查访 | 循心觅迹玩法状态 | 已实现 | [循心觅迹](../design.md#9-规则层) |
 | Act42D0UseAssistPassStage | 1/0 | 纷争演绎活动期间，使用助战完成任意关卡不小于5次 | activity 对应活动键（空）+ 活动路由（未实现） | C 需先实现路由 | 需先实现活动模块/路由（契约+net+shard+rules 全链路，≥500 行/活动；本批不做） |
 | Act46sidePassMonopolyStage | 1/0 | 在[喀兰贸易技术研发部]中，累计通关8次可重建区域 | activity 对应活动键（空）+ 活动路由（未实现） | C 需先实现路由 | 需先实现活动模块/路由（契约+net+shard+rules 全链路，≥500 行/活动；本批不做） |
 | Act55sideCompleteAllNewspaper | 1/0 | 完成五份报纸的组版发布 | 五份报纸的印刷状态 | 已实现 | [战时新闻委员会](../design.md#9-规则层) |

@@ -140,6 +140,58 @@ pub fn grant_rewards_with_chars(
     Ok(out)
 }
 
+/// 活动干员文件夹先解锁对应干员，已有干员时发放可用于提升潜能的文件夹。
+pub(crate) fn grant_activity_potential(
+    state: &mut PlayerState,
+    package: &Package,
+    now: i64,
+    reward: &RewardBundle,
+) -> Result<serde_json::Value, RuleError> {
+    use serde_json::{json, Value};
+
+    let mapping = package
+        .record("item_table", "ActivityPotentialCharacters", &reward.id)
+        .ok_or_else(|| RuleError::internal("活动文件夹缺少干员映射"))?;
+    let char_id = mapping
+        .str("CharId")
+        .ok_or_else(|| RuleError::internal("活动文件夹缺少干员"))?;
+    let owned = state
+        .object_keys(&["troop", "chars"])
+        .unwrap_or_default()
+        .iter()
+        .any(|key| {
+            state.get_str(&["troop", "chars", key, "charId"]).as_deref() == Some(char_id)
+        });
+    let mut remaining = reward.count;
+    let mut char_get = Value::Null;
+    if !owned {
+        let received = grant_rewards_with_chars(
+            state,
+            package,
+            now,
+            &[RewardBundle::new(char_id, 1, "CHAR")],
+        )?;
+        char_get = received
+            .reward_items
+            .first()
+            .and_then(|item| item.get("charGet"))
+            .cloned()
+            .unwrap_or(Value::Null);
+        remaining -= 1;
+    }
+    if remaining > 0 {
+        grant_rewards_with_chars(
+            state,
+            package,
+            now,
+            &[RewardBundle::new(&reward.id, remaining, &reward.item_type)],
+        )?;
+    }
+    Ok(json!({
+        "id": reward.id, "count": reward.count, "type": reward.item_type, "charGet": char_get,
+    }))
+}
+
 /// 家具收藏包内容物（`item_table.UniCollectionInfo[id].UniqueItem`，份数已乘收藏包数量）。
 ///
 /// 打包后的 `Type` 是 `enum__Torappu_ItemType` 序号（实测 55 条收藏包、内容物全为 `FURN`）；
@@ -205,6 +257,7 @@ pub fn grant_reward(
         return Ok(true);
     }
     match ty {
+        "ACTIVITY_ITEM" if crate::act29side::grant_activity_item(state, reward)? => Ok(true),
         "AP_GAMEPLAY" => {
             grant_ap(state, now, reward.count)?;
             Ok(true)
