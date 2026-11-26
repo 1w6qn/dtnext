@@ -2545,11 +2545,15 @@
           {
             "name": "rewards",
             "ty": "List<RewardItemModel>"
+          },
+          {
+            "name": "pushMessage",
+            "ty": "List<PlayerPushMessage>"
           }
         ]
       },
       "envelope": "delta",
-      "evidence": "2.7.71 Torappu.Activity.Act54Side.Act54SideService.ACT54SIDE_GET_COLLECTION_REWARD 及同族 DTO，PC 2.7.91 DTO 字段一致。"
+      "evidence": "2.7.71 Torappu.Activity.Act54Side.Act54SideService.ACT54SIDE_GET_COLLECTION_REWARD、同族 DTO 及 PlayerDeltaResponse.pushMessage，PC 2.7.91 字段一致。"
     },
     {
       "path": "/activity/act54side/reading",
@@ -2580,11 +2584,15 @@
           {
             "name": "rewards",
             "ty": "List<RewardItemModel>"
+          },
+          {
+            "name": "pushMessage",
+            "ty": "List<PlayerPushMessage>"
           }
         ]
       },
       "envelope": "delta",
-      "evidence": "2.7.71 Torappu.Activity.Act54Side.Act54SideService.ACT54SIDE_DIVINE 及同族 DTO，PC 2.7.91 DTO 字段一致。"
+      "evidence": "2.7.71 Torappu.Activity.Act54Side.Act54SideService.ACT54SIDE_DIVINE、同族 DTO 及 PlayerDeltaResponse.pushMessage，PC 2.7.91 字段一致。"
     },
     {
       "path": "/activity/act55side/settleGame",

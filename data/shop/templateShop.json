@@ -19851,6 +19851,569 @@
       }
     }
   },
+  "shop_act54side": {
+    "shopId": "shop_act54side",
+    "shopName": "校园商店",
+    "type": "SHOP_RARITY_GROUP",
+    "price": {
+      "id": "act54side_token_tape",
+      "count": 1,
+      "type": "ACTIVITY_ITEM"
+    },
+    "iconColorCodes": "d66017",
+    "buttonColorCodes": "d66017",
+    "startTime": 1788476400,
+    "endTime": 1790279999,
+    "allPriceDict": [
+      {
+        "startTime": 1788476400,
+        "maxPrice": 5304
+      }
+    ],
+    "shopGroup": {
+      "act54side_tag_1": {
+        "shopGroupId": "act54side_tag_1",
+        "sortId": 1,
+        "preGroup": null,
+        "bkgIconId": null,
+        "startTime": 1788476400,
+        "lockDesc": null,
+        "shopGood": {
+          "act54side_1": {
+            "goodId": "act54side_1",
+            "displayName": null,
+            "sortId": 1,
+            "goodType": "PROGRESS",
+            "item": null,
+            "progressGoodId": "char_kormr_progress",
+            "price": 0,
+            "availCount": 0
+          },
+          "act54side_2": {
+            "goodId": "act54side_2",
+            "displayName": null,
+            "sortId": 2,
+            "goodType": "NORMAL",
+            "item": {
+              "id": "7003",
+              "count": 1,
+              "type": "TKT_GACHA"
+            },
+            "progressGoodId": null,
+            "price": 150,
+            "availCount": 3
+          },
+          "act54side_3": {
+            "goodId": "act54side_3",
+            "displayName": null,
+            "sortId": 3,
+            "goodType": "NORMAL",
+            "item": {
+              "id": "mod_unlock_token",
+              "count": 1,
+              "type": "MATERIAL"
+            },
+            "progressGoodId": null,
+            "price": 75,
+            "availCount": 2
+          },
+          "act54side_4": {
+            "goodId": "act54side_4",
+            "displayName": null,
+            "sortId": 4,
+            "goodType": "NORMAL",
+            "item": {
+              "id": "30145",
+              "count": 1,
+              "type": "MATERIAL"
+            },
+            "progressGoodId": null,
+            "price": 100,
+            "availCount": 5
+          },
+          "act54side_5": {
+            "goodId": "act54side_5",
+            "displayName": null,
+            "sortId": 5,
+            "goodType": "NORMAL",
+            "item": {
+              "id": "30014",
+              "count": 1,
+              "type": "MATERIAL"
+            },
+            "progressGoodId": null,
+            "price": 25,
+            "availCount": 10
+          },
+          "act54side_6": {
+            "goodId": "act54side_6",
+            "displayName": null,
+            "sortId": 6,
+            "goodType": "NORMAL",
+            "item": {
+              "id": "31014",
+              "count": 1,
+              "type": "MATERIAL"
+            },
+            "progressGoodId": null,
+            "price": 30,
+            "availCount": 10
+          },
+          "act54side_7": {
+            "goodId": "act54side_7",
+            "displayName": null,
+            "sortId": 7,
+            "goodType": "NORMAL",
+            "item": {
+              "id": "31064",
+              "count": 1,
+              "type": "MATERIAL"
+            },
+            "progressGoodId": null,
+            "price": 30,
+            "availCount": 10
+          },
+          "act54side_8": {
+            "goodId": "act54side_8",
+            "displayName": null,
+            "sortId": 8,
+            "goodType": "NORMAL",
+            "item": {
+              "id": "furni_dessertShop_leftChair_01",
+              "count": 1,
+              "type": "FURN"
+            },
+            "progressGoodId": null,
+            "price": 25,
+            "availCount": 3
+          },
+          "act54side_9": {
+            "goodId": "act54side_9",
+            "displayName": null,
+            "sortId": 9,
+            "goodType": "NORMAL",
+            "item": {
+              "id": "furni_dessertShop_dinningTable_01",
+              "count": 1,
+              "type": "FURN"
+            },
+            "progressGoodId": null,
+            "price": 70,
+            "availCount": 1
+          },
+          "act54side_10": {
+            "goodId": "act54side_10",
+            "displayName": null,
+            "sortId": 10,
+            "goodType": "NORMAL",
+            "item": {
+              "id": "furni_dessertShop_rightChair_01",
+              "count": 1,
+              "type": "FURN"
+            },
+            "progressGoodId": null,
+            "price": 25,
+            "availCount": 2
+          },
+          "act54side_11": {
+            "goodId": "act54side_11",
+            "displayName": null,
+            "sortId": 11,
+            "goodType": "NORMAL",
+            "item": {
+              "id": "furni_dessertShop_dinnerPlateTable_01",
+              "count": 1,
+              "type": "FURN"
+            },
+            "progressGoodId": null,
+            "price": 60,
+            "availCount": 1
+          },
+          "act54side_12": {
+            "goodId": "act54side_12",
+            "displayName": null,
+            "sortId": 12,
+            "goodType": "NORMAL",
+            "item": {
+              "id": "furni_dessertShop_emptyTable_01",
+              "count": 1,
+              "type": "FURN"
+            },
+            "progressGoodId": null,
+            "price": 40,
+            "availCount": 2
+          }
+        },
+        "progressGoods": {
+          "char_kormr_progress": [
+            {
+              "order": 1,
+              "price": 50,
+              "displayName": "虎狼丸的信物",
+              "item": {
+                "id": "p_char_4220_kormr",
+                "count": 1,
+                "type": "MATERIAL"
+              }
+            },
+            {
+              "order": 2,
+              "price": 75,
+              "displayName": "虎狼丸的信物",
+              "item": {
+                "id": "p_char_4220_kormr",
+                "count": 1,
+                "type": "MATERIAL"
+              }
+            },
+            {
+              "order": 3,
+              "price": 100,
+              "displayName": "虎狼丸的信物",
+              "item": {
+                "id": "p_char_4220_kormr",
+                "count": 1,
+                "type": "MATERIAL"
+              }
+            },
+            {
+              "order": 4,
+              "price": 125,
+              "displayName": "虎狼丸的信物",
+              "item": {
+                "id": "p_char_4220_kormr",
+                "count": 1,
+                "type": "MATERIAL"
+              }
+            },
+            {
+              "order": 5,
+              "price": 150,
+              "displayName": "虎狼丸的信物",
+              "item": {
+                "id": "p_char_4220_kormr",
+                "count": 1,
+                "type": "MATERIAL"
+              }
+            }
+          ]
+        }
+      },
+      "act54side_tag_2": {
+        "shopGroupId": "act54side_tag_2",
+        "sortId": 2,
+        "preGroup": null,
+        "bkgIconId": null,
+        "startTime": 1788476400,
+        "lockDesc": null,
+        "shopGood": {
+          "act54side_13": {
+            "goodId": "act54side_13",
+            "displayName": null,
+            "sortId": 13,
+            "goodType": "NORMAL",
+            "item": {
+              "id": "mod_update_token_2",
+              "count": 1,
+              "type": "MATERIAL"
+            },
+            "progressGoodId": null,
+            "price": 15,
+            "availCount": 10
+          },
+          "act54side_14": {
+            "goodId": "act54side_14",
+            "displayName": null,
+            "sortId": 14,
+            "goodType": "NORMAL",
+            "item": {
+              "id": "mod_update_token_1",
+              "count": 1,
+              "type": "MATERIAL"
+            },
+            "progressGoodId": null,
+            "price": 5,
+            "availCount": 60
+          },
+          "act54side_15": {
+            "goodId": "act54side_15",
+            "displayName": null,
+            "sortId": 15,
+            "goodType": "NORMAL",
+            "item": {
+              "id": "30013",
+              "count": 1,
+              "type": "MATERIAL"
+            },
+            "progressGoodId": null,
+            "price": 7,
+            "availCount": 15
+          },
+          "act54side_16": {
+            "goodId": "act54side_16",
+            "displayName": null,
+            "sortId": 16,
+            "goodType": "NORMAL",
+            "item": {
+              "id": "31113",
+              "count": 1,
+              "type": "MATERIAL"
+            },
+            "progressGoodId": null,
+            "price": 12,
+            "availCount": 10
+          },
+          "act54side_17": {
+            "goodId": "act54side_17",
+            "displayName": null,
+            "sortId": 17,
+            "goodType": "NORMAL",
+            "item": {
+              "id": "4001",
+              "count": 5000,
+              "type": "GOLD"
+            },
+            "progressGoodId": null,
+            "price": 7,
+            "availCount": 100
+          },
+          "act54side_18": {
+            "goodId": "act54side_18",
+            "displayName": null,
+            "sortId": 18,
+            "goodType": "NORMAL",
+            "item": {
+              "id": "2004",
+              "count": 2,
+              "type": "CARD_EXP"
+            },
+            "progressGoodId": null,
+            "price": 5,
+            "availCount": 25
+          },
+          "act54side_19": {
+            "goodId": "act54side_19",
+            "displayName": null,
+            "sortId": 19,
+            "goodType": "NORMAL",
+            "item": {
+              "id": "2003",
+              "count": 2,
+              "type": "CARD_EXP"
+            },
+            "progressGoodId": null,
+            "price": 3,
+            "availCount": 50
+          },
+          "act54side_20": {
+            "goodId": "act54side_20",
+            "displayName": null,
+            "sortId": 20,
+            "goodType": "NORMAL",
+            "item": {
+              "id": "2002",
+              "count": 2,
+              "type": "CARD_EXP"
+            },
+            "progressGoodId": null,
+            "price": 1,
+            "availCount": 120
+          },
+          "act54side_21": {
+            "goodId": "act54side_21",
+            "displayName": null,
+            "sortId": 21,
+            "goodType": "NORMAL",
+            "item": {
+              "id": "3303",
+              "count": 1,
+              "type": "MATERIAL"
+            },
+            "progressGoodId": null,
+            "price": 4,
+            "availCount": 25
+          },
+          "act54side_22": {
+            "goodId": "act54side_22",
+            "displayName": null,
+            "sortId": 22,
+            "goodType": "NORMAL",
+            "item": {
+              "id": "3302",
+              "count": 1,
+              "type": "MATERIAL"
+            },
+            "progressGoodId": null,
+            "price": 2,
+            "availCount": 50
+          }
+        },
+        "progressGoods": {}
+      },
+      "act54side_tag_3": {
+        "shopGroupId": "act54side_tag_3",
+        "sortId": 3,
+        "preGroup": null,
+        "bkgIconId": null,
+        "startTime": 1788476400,
+        "lockDesc": null,
+        "shopGood": {
+          "act54side_23": {
+            "goodId": "act54side_23",
+            "displayName": null,
+            "sortId": 23,
+            "goodType": "NORMAL",
+            "item": {
+              "id": "30022",
+              "count": 1,
+              "type": "MATERIAL"
+            },
+            "progressGoodId": null,
+            "price": 3,
+            "availCount": 25
+          },
+          "act54side_24": {
+            "goodId": "act54side_24",
+            "displayName": null,
+            "sortId": 24,
+            "goodType": "NORMAL",
+            "item": {
+              "id": "30042",
+              "count": 1,
+              "type": "MATERIAL"
+            },
+            "progressGoodId": null,
+            "price": 3,
+            "availCount": 25
+          },
+          "act54side_25": {
+            "goodId": "act54side_25",
+            "displayName": null,
+            "sortId": 25,
+            "goodType": "NORMAL",
+            "item": {
+              "id": "30062",
+              "count": 1,
+              "type": "MATERIAL"
+            },
+            "progressGoodId": null,
+            "price": 4,
+            "availCount": 25
+          },
+          "act54side_26": {
+            "goodId": "act54side_26",
+            "displayName": null,
+            "sortId": 26,
+            "goodType": "NORMAL",
+            "item": {
+              "id": "3221",
+              "count": 1,
+              "type": "MATERIAL"
+            },
+            "progressGoodId": null,
+            "price": 6,
+            "availCount": 5
+          },
+          "act54side_27": {
+            "goodId": "act54side_27",
+            "displayName": null,
+            "sortId": 27,
+            "goodType": "NORMAL",
+            "item": {
+              "id": "3401",
+              "count": 10,
+              "type": "MATERIAL"
+            },
+            "progressGoodId": null,
+            "price": 2,
+            "availCount": 200
+          }
+        },
+        "progressGoods": {}
+      },
+      "act54side_tag_4": {
+        "shopGroupId": "act54side_tag_4",
+        "sortId": 4,
+        "preGroup": null,
+        "bkgIconId": null,
+        "startTime": 1788476400,
+        "lockDesc": null,
+        "shopGood": {
+          "act54side_28": {
+            "goodId": "act54side_28",
+            "displayName": null,
+            "sortId": 28,
+            "goodType": "NORMAL",
+            "item": {
+              "id": "30103",
+              "count": 1,
+              "type": "MATERIAL"
+            },
+            "progressGoodId": null,
+            "price": 40,
+            "availCount": -1
+          },
+          "act54side_29": {
+            "goodId": "act54side_29",
+            "displayName": null,
+            "sortId": 29,
+            "goodType": "NORMAL",
+            "item": {
+              "id": "30093",
+              "count": 1,
+              "type": "MATERIAL"
+            },
+            "progressGoodId": null,
+            "price": 35,
+            "availCount": -1
+          },
+          "act54side_30": {
+            "goodId": "act54side_30",
+            "displayName": null,
+            "sortId": 30,
+            "goodType": "NORMAL",
+            "item": {
+              "id": "30083",
+              "count": 1,
+              "type": "MATERIAL"
+            },
+            "progressGoodId": null,
+            "price": 30,
+            "availCount": -1
+          },
+          "act54side_31": {
+            "goodId": "act54side_31",
+            "displayName": null,
+            "sortId": 31,
+            "goodType": "NORMAL",
+            "item": {
+              "id": "30073",
+              "count": 1,
+              "type": "MATERIAL"
+            },
+            "progressGoodId": null,
+            "price": 25,
+            "availCount": -1
+          },
+          "act54side_32": {
+            "goodId": "act54side_32",
+            "displayName": null,
+            "sortId": 32,
+            "goodType": "NORMAL",
+            "item": {
+              "id": "4001",
+              "count": 20,
+              "type": "GOLD"
+            },
+            "progressGoodId": null,
+            "price": 1,
+            "availCount": -1
+          }
+        },
+        "progressGoods": {}
+      }
+    }
+  },
   "shop_act1arkhub": {
     "shopId": "shop_act1arkhub",
     "shopName": "兑换处",

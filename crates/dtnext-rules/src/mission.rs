@@ -53,6 +53,7 @@ mod act25side;
 mod act29side;
 mod act36side;
 mod act42side;
+mod act54side;
 
 pub(crate) use act11d0::{record_wolumonde_battle, WolumondeBattle};
 pub(crate) use act24side::{record_act24side_battle, refresh_act24side_missions};
@@ -74,6 +75,7 @@ pub(crate) use act29side::{
 };
 pub(crate) use act36side::{record_act36side_clear, refresh_act36side_missions};
 pub(crate) use act42side::{record_gunsmith_battle, refresh_gunsmith_missions};
+pub(crate) use act54side::refresh_act54side_missions;
 
 pub enum ActivityClaim<'a> {
     Single(&'a str),
@@ -109,6 +111,7 @@ pub fn confirm_activity_missions(
         crate::act42side::content::ORIGINAL | crate::act42side::content::RERUN => {
             act42side::confirm_gunsmith_missions(state, pkg, now, activity_id, claim)
         }
+        crate::act54side::ID => act54side::confirm(state, pkg, now, claim),
         _ => Ok(MissionOutcome::default()),
     }
 }
@@ -3762,6 +3765,15 @@ fn confirm_loaded_activity_mission(
     v2: bool,
 ) -> Result<(), RuleError> {
     let mission_id = meta.id.as_str();
+    let is_act54side = meta.mission_group == crate::act54side::ID;
+    if is_act54side {
+        if !crate::act54side::entered(state)
+            || !activity_reward_window_open(state, pkg, now, meta, group)
+        {
+            return Ok(());
+        }
+        out.changed |= act54side::refresh_mission(state, pkg, meta)?;
+    }
     if meta.mission_group == crate::act36side::ID {
         if !crate::act36side::entered(state)
             || !activity_reward_window_open(state, pkg, now, meta, group)
@@ -3878,6 +3890,9 @@ fn confirm_loaded_activity_mission(
     )?;
     out.changed = true;
     grant_mission_rewards(state, pkg, now, &rewards, out, &meta.ty, v2)?;
+    if is_act54side && rewards.iter().any(|reward| reward.item_type == "CHAR") {
+        crate::medal_progress::settle_ungrouped_activity_medals(state, pkg, now, crate::act54side::ID)?;
+    }
     if is_act24side {
         refresh_act24side_missions(state, pkg, &meta.mission_group, now)?;
     }

@@ -5108,6 +5108,8 @@ impl ShardWorker {
             Some(persist::OP_ACT29SIDE)
         } else if stage_id.is_some_and(dtnext_rules::act42side::stage_belongs) {
             Some(persist::OP_ACT42SIDE)
+        } else if outcome.tarot.changed || stage_id.is_some_and(dtnext_rules::act54side::stage_belongs) {
+            Some(persist::OP_ACT54SIDE)
         } else if stage_id.is_some_and(dtnext_rules::act21side::stage_belongs) {
             Some(OP_QUEST_BATTLE_FINISH)
         } else if volcano {
@@ -5164,7 +5166,6 @@ impl ShardWorker {
                 "isReplay": outcome.is_replay,
                 "autoReplayCancelled": outcome.auto_replay_cancelled,
                 "socialPatch": social_patch,
-                "act54side": outcome.tarot.saved,
                 "obsidianTicketRefund": outcome.item_return.as_ref().map(|item| item.count),
                 "obsidianFavorBonus": &outcome.obsidian_favor_bonus,
                 "wolumonde": activity_progress,

@@ -3130,7 +3130,7 @@ enum MedalScope<'a> {
         season_id: &'a str,
     },
     ActivityShop(&'a str),
-    Arcade(&'a [&'a str]),
+    UngroupedActivity(&'a [&'a str]),
     ArkOdc(&'a str),
     Newspaper(&'a str),
     Firework,
@@ -3157,7 +3157,7 @@ impl MedalScope<'_> {
         !matches!(
             self,
             Self::StoryGroup(_)
-                | Self::Arcade(_)
+                | Self::UngroupedActivity(_)
                 | Self::ArkOdc(_)
                 | Self::Newspaper(_)
                 | Self::Firework
@@ -3179,7 +3179,7 @@ impl MedalScope<'_> {
                 def.template == "UnlockStoryGroup"
                     && def.params.first().map(String::as_str) == Some(group)
             }
-            Self::Arcade(ids) => ids.contains(&def.id.as_str()),
+            Self::UngroupedActivity(ids) => ids.contains(&def.id.as_str()),
             Self::ArkOdc(topic) => {
                 def.template == ARKODC_VAR_MEDAL
                     && def.params.first().is_some_and(|id| id == topic)
@@ -3252,7 +3252,7 @@ pub(crate) fn settle_rl06_ending_medals(
     Ok(())
 }
 
-pub(crate) fn settle_arcade_medals(
+pub(crate) fn settle_ungrouped_activity_medals(
     state: &mut PlayerState,
     pkg: &Package,
     now: i64,
@@ -3263,7 +3263,7 @@ pub(crate) fn settle_arcade_medals(
     {
         let ids: Vec<_> = (0..ids.len()).filter_map(|index| ids.str(index)).collect();
         if !ids.is_empty() {
-            refresh_medals_inner(state, pkg, now, MedalScope::Arcade(&ids))?;
+            refresh_medals_inner(state, pkg, now, MedalScope::UngroupedActivity(&ids))?;
         }
     }
     Ok(())
@@ -4494,11 +4494,14 @@ pub fn record_battle_stats(
     let tuning = crate::act29side::stage_belongs(stats.stage_id);
     let terra = crate::act36side::is_stage(stats.stage_id);
     let gunsmith = crate::act42side::stage_belongs(stats.stage_id);
-    let battle_time = if lone_trail || tuning || terra || gunsmith { started_at } else { now };
+    let act54side = crate::act54side::stage_belongs(stats.stage_id);
+    let battle_time = if lone_trail || tuning || terra || gunsmith || act54side { started_at } else { now };
     let activity_open = if lone_trail {
         Some(crate::act25side::content::edition_at(pkg, battle_time, false).is_some())
     } else if gunsmith {
         Some(crate::act42side::content::edition_at(pkg, battle_time, false).is_some())
+    } else if act54side {
+        Some(crate::act54side::stage_open(pkg, stats.stage_id, battle_time))
     } else if crate::act24side::is_stage(stats.stage_id) {
         crate::act24side::stage_open(pkg, stats.stage_id, now)
     } else if crate::act12side::is_stage(stats.stage_id) {

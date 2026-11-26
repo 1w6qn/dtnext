@@ -95,7 +95,8 @@
 | 理想城：长夏狂欢季 | 首开 `act20side` 和复刻 `act20sre` 分期开放，继承普通关卡、首通状态和车库装备，各自保存圆形广场、复印本与赛道成绩。常驻别传通过回溯区块进入，工坊按装备回收阈值补齐未持有部件。赛道凭证、车友会候选与代理装配快照保存在 `dnExt`。分片提交奖品和活动状态，跨玩家评选复用持久化社交投递。赛道统计、评级阈值以及后两轮评选和补充包的掉率采用服务端规则。见[活动规则](../crates/dtnext-rules/src/act20side.rs)、[首开 r431266](https://prts.wiki/index.php?title=理想城长夏狂欢季&oldid=431266)及[复刻 r431269](https://prts.wiki/index.php?title=理想城长夏狂欢季2023&oldid=431269)。 |
 | 视相博物馆 | 校验开战凭证和战报，按历史最佳分跨过的评级发放卡券，按珐琅层级推进殿堂勋章。`activity.ARCADE` 保存项目、珐琅和兑换台进度，`dnExt.arcade` 保存待结算凭证与最近回执。见[规则](../crates/dtnext-rules/src/arcade.rs)与 [PRTS 演化](https://prts.wiki/w/视相博物馆：演化)。 |
 | 战时新闻委员会 | 按版位和稿件标签计分，分期保留最高销量与版面，首次印刷及进阶奖励和勋章随分区提交。乌萨斯汇编集材料池需部署配置。见[规则](../crates/dtnext-rules/src/act55side.rs)与 [PRTS r450528](https://prts.wiki/index.php?title=时间啊，向前！&oldid=450528#战时新闻委员会)。 |
-| 今日答案！、安洁莉娜的旅行小记 | 分片保存牌阵、剧情变量、领取状态及实际战斗结果。旅行小记按全区域解锁变量结算灿烂黄昏奖章。塔罗牌和补给包的未公开概率采用本地配置或默认值。见[今日答案！](../crates/dtnext-rules/src/act54side.rs)和[旅行小记](../crates/dtnext-rules/src/arkodc.rs)。 |
+| 月行水上 | 两段关卡按内容包窗口开放。今日答案！按活动日、通关和前序牌阵解锁，固定阵与家具单次领奖，日常占卜无限次且无奖励。旅行计划使用关卡星级与有效通关次数，旧磁带余额与校园商店同步。分片将实际牌阵、奖励、任务和勋章随玩家分区提交。见[活动规则](../crates/dtnext-rules/src/act54side.rs)。 |
+| 安洁莉娜的旅行小记 | 分片保存剧情变量、领取状态及实际战斗结果。按全区域解锁变量结算灿烂黄昏奖章，补给包的未公开概率采用本地配置或默认值。见[旅行小记](../crates/dtnext-rules/src/arkodc.rs)。 |
 
 火蓝之心以 2019 年 0.7.52 首开、2020 年 8 月复刻为准。扭蛋池、里程碑和复刻情报凭证读取内容包，扭蛋提交冻结发奖后的库存与资产。首开限定日常沿用原任务及领奖 ID，现行包缺表时取 2019 客户端归档。现行客户端的每日任务页面仍依赖本地任务表。有限池按剩余件数加权，无限池按当期公开分类比例抽取，同类奖品按配置权重抽取，权重缺失时等权。嘉年华调整前的 OF-F1 和 OF-F2 代币数量按历史倍率回推。关卡活动货币按三星通关结算，二星数量缺少历史数据。[首开公告](https://ak.hypergryph.com/news/2019084752.html) · [8 月 29 日更新](https://ak.hypergryph.com/news/2019084946.html) · [复刻公告](https://ak.hypergryph.com/news/2020087812.html) · [PRTS 首开 r431710](https://prts.wiki/w/火蓝之心?oldid=431710) · [PRTS 复刻 r434765](https://prts.wiki/w/火蓝之心2020?oldid=434765) · [2019 客户端任务表](https://github.com/barnett2010/ArknightsGameData/blob/7dfa6b30e6c258275b99dea7e5c78ca635aec098/excel/mission_table.json)
 
@@ -104,6 +105,8 @@
 火山旅梦的开放窗口、新品时间、售价档、询价次数和里程碑取内容包。2023 首开表在北京时间 8 月 1 日 12:00 开放，原公告列为 16:00。风情街进货和销量按名次分配，由两期国服营业抓包核对。第三天起的客流增幅及竞争对手出价分布按本地规则拟合。峯联贸易物流补给权重取 488 份国服样本，部署目录可覆盖。汽水瓶任务及镀层所用 `SIMPLE,trap_123_stmbot,be_killed` 根据战报结构推定。活动代币按已确认的三星掉落发放，二星数量待核对。首开商店价格和库存取当期货单，未见于历史购买记录的商品编号按货单顺序恢复。见[首开公告](https://ak.hypergryph.com/news/2023075795.html)、[复刻公告](https://ak.hypergryph.com/news/2976.html)、[补给掉落样本](https://penguin-stats.io/en/result/cn/stage/gachabox/randomMaterial_siesta2)及[首开勋章配置存档](https://github.com/Kengxxiao/ArknightsGameData/blob/00413d0ebb9c765f2d21f80740144f8e35dee2de/zh_CN/gamedata/excel/medal_table.json)。
 
 崔林特尔梅之金采用 2023 首开、2024 复刻和 PC 2.7.91 内容包。循心觅迹与复刻查访追踪按客户端 `EndTime` 截止，任务领奖与商店按 `RewardEndTime` 截止。首开首区起点采用内容包的 12:00，公告记为 16:00。首通数量和首开货单取两期 PRTS 记录，历史商店商品 ID 以存档对照，复刻家具根据内容包转换情报凭证。三星常规素材和重复节符按企鹅物流国服样本拟合，查访补给权重采用本地规则。[首开公告](https://ak.hypergryph.com/news/2023105399.html) · [复刻公告](https://ak.hypergryph.com/news/5147.html) · [PRTS 首开 r430700](https://prts.wiki/w/崔林特尔梅之金?oldid=430700) · [复刻 r430703](https://prts.wiki/w/崔林特尔梅之金2024?oldid=430703) · [查访记录 r441621](https://prts.wiki/w/崔林特尔梅之金/PRTS金律记录?oldid=441621) · [企鹅物流国服样本](https://penguin-stats.io/en/result/cn/stage/act29side_zone1/act29side_09)
+
+月行水上采用 2026 年首开与 PC 2.7.91 内容包，普通区起点为北京时间 9 月 4 日 07:00，公告记为 12:00。今日答案！、旅行计划及校园商店使用奖励截止时间。D1–D5 已到且满足前置条件时可接续补完固定牌阵。塔罗牌按有效重复通关 50% 抽取，阵内优先选未出现的已解锁牌。二星旧磁带按关卡理智的一半向下取整。首通磁带数量、货单价格和库存由 PRTS 核对，商店协议商品键取公开参考目录。三星普通素材按企鹅物流国服样本拟合。[首开公告](https://ak.hypergryph.com/news/9681) · [PRTS r440192](https://prts.wiki/index.php?title=月行水上&oldid=440192) · [PRTS 今日答案！r439393](https://prts.wiki/index.php?title=月行水上/今日答案！&oldid=439393) · [企鹅物流国服样本](https://penguin-stats.io/en/result/cn/stage/act54side_zone1/act54side_03)
 
 ### 模组任务
 
