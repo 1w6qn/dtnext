@@ -1620,9 +1620,13 @@ pub(super) fn run_shard(
                 let out = worker.quest_save_battle_replay(&uid, now, &battle_id, &battle_replay);
                 let _ = reply.send(out);
             }
-            ShardRequest::ArcadeBattleStart { uid, now, reply } => {
-                let out = worker.arcade_battle_start(&uid, now);
-                let _ = reply.send(out);
+            ShardRequest::Arcade {
+                uid,
+                now,
+                command,
+                reply,
+            } => {
+                let _ = reply.send(worker.arcade_command(&uid, now, command));
             }
             ShardRequest::RuneArchiveBattleStart {
                 uid,
@@ -1648,10 +1652,6 @@ pub(super) fn run_shard(
                 reply,
             } => {
                 let out = worker.football_battle_start(&uid, now, stage_id.as_deref(), &squad);
-                let _ = reply.send(out);
-            }
-            ShardRequest::ArcadeBattleFinish { uid, reply } => {
-                let out = worker.arcade_battle_finish(&uid);
                 let _ = reply.send(out);
             }
             ShardRequest::FootballBattleFinish { uid, reply } => {

@@ -109,7 +109,7 @@
 | `ActivityMilestonePoint` | 3/2 | act44sre(TYPE_ACT44SIDE)<br>act2vmulti(MULTIPLAY_VERIFY2)<br>act27sre(TYPE_ACT27SIDE) | 在[相谈室·御影]中，获取87500个“宝物袋” | 促融共竞杯（多人）路由未实现 |
 | `ActMultiplayVerify2PassStageWithScore` | 3/3 | act2vmulti(MULTIPLAY_VERIFY2) | 促融共竞活动期间，在常规项目初级赛中，任一比赛表现评级达到3枚嘉奖印章 | 促融共竞杯（多人）路由未实现 |
 | `Act55sideNewspaperScore` | 2/0 | act55side(69) | 战时新闻委员会中的《求真报》销量达到4000 | 战时新闻委员会无路由（未登记类型 69）；activity 为空 |
-| `Act1ArcadeCollectAllBadge` | 2/1 | act1museum(ARCADE)<br>act1arcade(ARCADE) | 视相博物馆：演化活动期间，解锁秘籍打印卡中的全部名人堂珐琅 | 视相博物馆 arcade 端点仅桩，不落状态/无珐琅数据 |
+| `Act1ArcadeCollectAllBadge` | 2/1 | act1museum(ARCADE)<br>act1arcade(ARCADE) | 活动期间解锁秘籍打印卡中的全部名人堂珐琅 | 已实现，见[视相博物馆规则与存档](../design.md#9-规则层) |
 | `Act1FootballScores` | 2/0 | act1football(ACT_FOOTBALL) | 阵地足球锦标活动期间，累计5关的净胜球数达到3（不包含教学关） | 阵地足球端点仅桩 |
 | `ActivityAutoChessPassWithBandAccumulative` | 2/0 | act2autochess(DEFAULT) | 卫戍协议:盟约下半期活动期间，以5种不同的策略通关过任意模拟（不包含入门协议） | 卫戍协议路由未实现 |
 | `ActivityAutoChessBandBadgeCount` | 2/0 | act1autochess(DEFAULT) | 卫戍协议:盟约活动期间，累计1个策略在任意模拟下通关3次（不包含入门协议） | 卫戍协议路由未实现 |

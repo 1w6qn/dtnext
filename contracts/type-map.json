@@ -7,14 +7,14 @@
     "classes": 24518,
     "request_classes": 747,
     "response_classes": 686,
-    "paths": 373,
-    "both": 268,
+    "paths": 375,
+    "both": 272,
     "request_only": 3,
     "response_only": 2,
-    "unmatched": 100,
+    "unmatched": 98,
     "bind_pairs": 13,
     "bind_hits": 13,
-    "manual_overrides": 132
+    "manual_overrides": 136
   },
   "ground_truth": [
     {
@@ -449,15 +449,181 @@
     },
     {
       "path": "/activity/arcade/battleFinish",
-      "request": null,
-      "response": null,
-      "envelope": "plain"
+      "request": {
+        "class": "ArcadeFinishBattleRequest",
+        "confidence": "manual-override",
+        "base": "CommonFinishBattleRequest",
+        "fields": [
+          {
+            "name": "activityId",
+            "ty": "string"
+          },
+          {
+            "name": "data",
+            "ty": "string"
+          },
+          {
+            "name": "battleData",
+            "ty": "CommonFinishBattleRequest.BattleDataInRequest"
+          }
+        ]
+      },
+      "response": {
+        "class": "ArcadeFinishBattleResponse",
+        "confidence": "manual-override",
+        "base": "DefaultFinishBattleResponse",
+        "fields": [
+          {
+            "name": "playerDataDelta",
+            "ty": "PlayerDataDelta"
+          },
+          {
+            "name": "pushMessage",
+            "ty": "List<PlayerPushMessage>"
+          },
+          {
+            "name": "result",
+            "ty": "int"
+          },
+          {
+            "name": "apFailReturn",
+            "ty": "int"
+          },
+          {
+            "name": "itemReturn",
+            "ty": "List<RewardModel>"
+          },
+          {
+            "name": "rewards",
+            "ty": "List<RewardModel>"
+          },
+          {
+            "name": "unusualRewards",
+            "ty": "List<RewardModel>"
+          },
+          {
+            "name": "overrideRewards",
+            "ty": "List<RewardModel>"
+          },
+          {
+            "name": "additionalRewards",
+            "ty": "List<RewardModel>"
+          },
+          {
+            "name": "diamondMaterialRewards",
+            "ty": "List<RewardModel>"
+          },
+          {
+            "name": "furnitureRewards",
+            "ty": "List<RewardModel>"
+          },
+          {
+            "name": "expScale",
+            "ty": "float"
+          },
+          {
+            "name": "goldScale",
+            "ty": "float"
+          },
+          {
+            "name": "firstRewards",
+            "ty": "List<RewardModel>"
+          },
+          {
+            "name": "unlockStages",
+            "ty": "string[]"
+          },
+          {
+            "name": "pryResult",
+            "ty": "List<PryResult>"
+          },
+          {
+            "name": "alert",
+            "ty": "List<ServiceAlertStruct>"
+          },
+          {
+            "name": "suggestFriend",
+            "ty": "bool"
+          },
+          {
+            "name": "extra",
+            "ty": "FinishBattleResponseExtraData"
+          },
+          {
+            "name": "score",
+            "ty": "int"
+          },
+          {
+            "name": "prevHighestScore",
+            "ty": "int"
+          },
+          {
+            "name": "milestoneBefore",
+            "ty": "int"
+          },
+          {
+            "name": "milestoneAdd",
+            "ty": "int"
+          },
+          {
+            "name": "isMileStoneMax",
+            "ty": "bool"
+          },
+          {
+            "name": "unlockBadgeList",
+            "ty": "List<string>"
+          }
+        ]
+      },
+      "envelope": "delta",
+      "evidence": "2.7.71 Torappu.Activity.Act1Arcade.ArcadeBattleFinishConfig.serviceCode 与同族 DTO。"
     },
     {
       "path": "/activity/arcade/battleStart",
-      "request": null,
-      "response": null,
-      "envelope": "plain"
+      "request": {
+        "class": "ArcadeStartBattleRequest",
+        "confidence": "manual-override",
+        "base": null,
+        "fields": [
+          {
+            "name": "activityId",
+            "ty": "string"
+          },
+          {
+            "name": "stageId",
+            "ty": "string"
+          },
+          {
+            "name": "squad",
+            "ty": "CommonStartBattleRequest.SquadModel"
+          },
+          {
+            "name": "assistFriend",
+            "ty": "SquadFriendData"
+          }
+        ]
+      },
+      "response": {
+        "class": "ArcadeStartBattleResponse",
+        "confidence": "manual-override",
+        "base": "CommonStartBattleResponse",
+        "fields": [
+          {
+            "name": "playerDataDelta",
+            "ty": "PlayerDataDelta"
+          },
+          {
+            "name": "result",
+            "ty": "int"
+          },
+          {
+            "name": "battleId",
+            "ty": "string"
+          }
+        ]
+      },
+      "envelope": "delta",
+      "evidence": "2.7.71 Torappu.Activity.Act1Arcade.ArcadeBattleStartConfig.serviceCode 与同族 DTO。"
     },
     {
       "path": "/activity/football/battleFinish",
@@ -641,6 +807,76 @@
         ]
       },
       "envelope": "delta"
+    },
+    {
+      "path": "/activity/rewardAllMilestone",
+      "request": {
+        "class": "ActivityRewardAllMilestoneRequest",
+        "confidence": "manual-override",
+        "base": null,
+        "fields": [
+          {
+            "name": "activityId",
+            "ty": "string"
+          }
+        ]
+      },
+      "response": {
+        "class": "ActivityRewardAllMilestoneResponse",
+        "confidence": "manual-override",
+        "base": "PlayerDeltaResponse",
+        "fields": [
+          {
+            "name": "playerDataDelta",
+            "ty": "PlayerDataDelta"
+          },
+          {
+            "name": "milestoneList",
+            "ty": "List<string>"
+          },
+          {
+            "name": "items",
+            "ty": "List<RewardItemModel>"
+          }
+        ]
+      },
+      "envelope": "delta",
+      "evidence": "2.7.71 ActivityServiceCode.REWARD_ALL_MILESTONE、同名 DTO，以及 Act1ArcadeMilestoneGroupViewModel 的全部领取入口。"
+    },
+    {
+      "path": "/activity/rewardMilestone",
+      "request": {
+        "class": "ActivityRewardMilestoneRequest",
+        "confidence": "manual-override",
+        "base": null,
+        "fields": [
+          {
+            "name": "activityId",
+            "ty": "string"
+          },
+          {
+            "name": "milestoneId",
+            "ty": "string"
+          }
+        ]
+      },
+      "response": {
+        "class": "ActivityRewardMilestoneResponse",
+        "confidence": "manual-override",
+        "base": "PlayerDeltaResponse",
+        "fields": [
+          {
+            "name": "playerDataDelta",
+            "ty": "PlayerDataDelta"
+          },
+          {
+            "name": "items",
+            "ty": "List<RewardItemModel>"
+          }
+        ]
+      },
+      "envelope": "delta",
+      "evidence": "2.7.71 ActivityServiceCode.REWARD_MILESTONE、同名 DTO，以及 Act1ArcadeMilestoneGroupViewModel 的领取入口。"
     },
     {
       "path": "/activity/vecBreakV2/battleFinish",

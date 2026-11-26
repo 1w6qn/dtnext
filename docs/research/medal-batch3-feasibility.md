@@ -3,6 +3,7 @@
 > 任务：round132 / task-67（lead m02742）。只读调研，未改产品代码、未 git 提交。
 > 代码基线：HEAD 72f2f3b（slices 137–139 已提交）。内容包：`data/pkg/7b477ef37290279afe6453925b661b3fb9f882d5934cb8e0e3d204ed2627d793`。
 > 真实档：`D:/develop/DoctorateTs/data/user/databases/1.json`（52 个顶层分区，导入官服档）。
+> 2026-11-26 已实现 `Act1ArcadeCollectAllBadge`。下文保留当时对桩端点的调查，现行依据见[设计约束](../design.md#9-规则层)。
 
 > **实施状态（第一百四十五切片）**：§「下一批候选排序」第 ③ 项沙盒族的 Sbv2 子集已落地——9 模板 10 枚（`Sbv2UpgradeBase` / `Sbv2FinishQuest` / `Sbv2UnlockCook` / `Sbv2PlaceBuilding` / `Sbv2PassRiftLevel` / `Sbv2CatchAnimal` / `Sbv2UnlockTech` / `Sbv2SurviveDays` / `Sbv2KillBoss`），只读 `sandboxPerm.template.SANDBOX_V2`；引擎支持模板 85→94、覆盖 1514→**1524（90.8%）**、未支持 165→**155 枚 / 80 模板**。字段 oracle 来自 `D:/develop/ref/LocalArknights/user.json`（真实档该分区为空）。`Sbv2BattleFinishWithChar`（无按干员战斗计数）与 `Sbv2PassRiftCount`（riftInfo 无探索次数）按无数据源跳过。
 

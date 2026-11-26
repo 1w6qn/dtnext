@@ -3,6 +3,84 @@
   "note": "启发式（路径分词 vs 类名）匹配不到的路径，由人工核对反编译客户端后补上。每条必须带 evidence。",
   "overrides": [
     {
+      "path": "/activity/arcade/battleStart",
+      "request": "ArcadeStartBattleRequest",
+      "response": "ArcadeStartBattleResponse",
+      "request_fields": [
+        { "name": "activityId", "ty": "string" },
+        { "name": "stageId", "ty": "string" },
+        { "name": "squad", "ty": "CommonStartBattleRequest.SquadModel" },
+        { "name": "assistFriend", "ty": "SquadFriendData" }
+      ],
+      "evidence": "2.7.71 Torappu.Activity.Act1Arcade.ArcadeBattleStartConfig.serviceCode 与同族 DTO。"
+    },
+    {
+      "path": "/activity/arcade/battleFinish",
+      "request": "ArcadeFinishBattleRequest",
+      "response": "ArcadeFinishBattleResponse",
+      "request_fields": [
+        { "name": "activityId", "ty": "string" },
+        { "name": "data", "ty": "string" },
+        { "name": "battleData", "ty": "CommonFinishBattleRequest.BattleDataInRequest" }
+      ],
+      "response_fields": [
+        { "name": "playerDataDelta", "ty": "PlayerDataDelta" },
+        { "name": "pushMessage", "ty": "List<PlayerPushMessage>" },
+        { "name": "result", "ty": "int" },
+        { "name": "apFailReturn", "ty": "int" },
+        { "name": "itemReturn", "ty": "List<RewardModel>" },
+        { "name": "rewards", "ty": "List<RewardModel>" },
+        { "name": "unusualRewards", "ty": "List<RewardModel>" },
+        { "name": "overrideRewards", "ty": "List<RewardModel>" },
+        { "name": "additionalRewards", "ty": "List<RewardModel>" },
+        { "name": "diamondMaterialRewards", "ty": "List<RewardModel>" },
+        { "name": "furnitureRewards", "ty": "List<RewardModel>" },
+        { "name": "expScale", "ty": "float" },
+        { "name": "goldScale", "ty": "float" },
+        { "name": "firstRewards", "ty": "List<RewardModel>" },
+        { "name": "unlockStages", "ty": "string[]" },
+        { "name": "pryResult", "ty": "List<PryResult>" },
+        { "name": "alert", "ty": "List<ServiceAlertStruct>" },
+        { "name": "suggestFriend", "ty": "bool" },
+        { "name": "extra", "ty": "FinishBattleResponseExtraData" },
+        { "name": "score", "ty": "int" },
+        { "name": "prevHighestScore", "ty": "int" },
+        { "name": "milestoneBefore", "ty": "int" },
+        { "name": "milestoneAdd", "ty": "int" },
+        { "name": "isMileStoneMax", "ty": "bool" },
+        { "name": "unlockBadgeList", "ty": "List<string>" }
+      ],
+      "evidence": "2.7.71 Torappu.Activity.Act1Arcade.ArcadeBattleFinishConfig.serviceCode 与同族 DTO。"
+    },
+    {
+      "path": "/activity/rewardMilestone",
+      "request": "ActivityRewardMilestoneRequest",
+      "response": "ActivityRewardMilestoneResponse",
+      "request_fields": [
+        { "name": "activityId", "ty": "string" },
+        { "name": "milestoneId", "ty": "string" }
+      ],
+      "response_fields": [
+        { "name": "playerDataDelta", "ty": "PlayerDataDelta" },
+        { "name": "items", "ty": "List<RewardItemModel>" }
+      ],
+      "evidence": "2.7.71 ActivityServiceCode.REWARD_MILESTONE、同名 DTO，以及 Act1ArcadeMilestoneGroupViewModel 的领取入口。"
+    },
+    {
+      "path": "/activity/rewardAllMilestone",
+      "request": "ActivityRewardAllMilestoneRequest",
+      "response": "ActivityRewardAllMilestoneResponse",
+      "request_fields": [
+        { "name": "activityId", "ty": "string" }
+      ],
+      "response_fields": [
+        { "name": "playerDataDelta", "ty": "PlayerDataDelta" },
+        { "name": "milestoneList", "ty": "List<string>" },
+        { "name": "items", "ty": "List<RewardItemModel>" }
+      ],
+      "evidence": "2.7.71 ActivityServiceCode.REWARD_ALL_MILESTONE、同名 DTO，以及 Act1ArcadeMilestoneGroupViewModel 的全部领取入口。"
+    },
+    {
       "path": "/activity/act46side/startGame",
       "request": "MonopolyStartGameRequest",
       "response": "MonopolyStartGameResponse",

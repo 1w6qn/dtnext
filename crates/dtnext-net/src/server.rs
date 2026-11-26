@@ -18,6 +18,9 @@ use crate::state::ServerState;
 #[path = "act46side_routes.rs"]
 mod act46side_routes;
 
+#[path = "arcade_routes.rs"]
+mod arcade_routes;
+
 #[path = "social_routes.rs"]
 mod social_routes;
 
@@ -3712,35 +3715,11 @@ async fn handle_inner(
             .await;
             Ok(shard_reply(out, endpoint.status))
         }
-        Handler::ActivityArcadeBattleStart => {
-            let Some(_req) =
-                dtnext_contract::request::ActivityMiniBattleStartRequest::parse(&body).ok()
-            else {
-                return Ok(bad_request());
-            };
-            let now = clock.server_time_seconds();
-            let uid_for_shard = uid.clone();
-            let out = send_to_shard(&state, &uid, |reply| ShardRequest::ArcadeBattleStart {
-                uid: uid_for_shard,
-                now,
-                reply,
-            })
-            .await;
-            Ok(shard_reply(out, endpoint.status))
-        }
-        Handler::ActivityArcadeBattleFinish => {
-            let Some(_req) =
-                dtnext_contract::request::ActivityMiniBattleFinishRequest::parse(&body).ok()
-            else {
-                return Ok(bad_request());
-            };
-            let uid_for_shard = uid.clone();
-            let out = send_to_shard(&state, &uid, |reply| ShardRequest::ArcadeBattleFinish {
-                uid: uid_for_shard,
-                reply,
-            })
-            .await;
-            Ok(shard_reply(out, endpoint.status))
+        Handler::ActivityArcadeBattleStart
+        | Handler::ActivityArcadeBattleFinish
+        | Handler::ActivityRewardMilestone
+        | Handler::ActivityRewardAllMilestone => {
+            arcade_routes::dispatch(handler, &state, &uid, &body, clock, endpoint.status).await
         }
         Handler::ActivityFootballBattleStart => {
             let Some(req) = dtnext_contract::request::FootballBattleStartRequest::parse(&body).ok()

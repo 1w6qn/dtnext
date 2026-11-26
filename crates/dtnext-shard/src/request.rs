@@ -52,6 +52,24 @@ pub enum Act46SideCommand {
     },
 }
 
+pub enum ArcadeCommand {
+    Start {
+        activity_id: String,
+        stage_id: String,
+        squad: serde_json::Value,
+        assist_friend: Option<String>,
+    },
+    Finish {
+        activity_id: String,
+        data: String,
+        battle_data: serde_json::Value,
+    },
+    Claim {
+        activity_id: String,
+        milestone_id: Option<String>,
+    },
+}
+
 /// 分片命令（M1：账号同步类 + 模块 #1 + 关停）。
 pub enum ShardRequest {
     SyncData {
@@ -1277,10 +1295,10 @@ pub enum ShardRequest {
         data: Option<String>,
         reply: oneshot::Sender<ShardResult>,
     },
-    /// 活动小游戏：/activity/arcade/battleStart（最小开战响应，不落档、不写 WAL）。
-    ArcadeBattleStart {
+    Arcade {
         uid: String,
         now: i64,
+        command: ArcadeCommand,
         reply: oneshot::Sender<ShardResult>,
     },
     /// 活动小游戏：/activity/football/battleStart（关卡命中才走标准内核；WAL op=199）。
@@ -1289,11 +1307,6 @@ pub enum ShardRequest {
         now: i64,
         stage_id: Option<String>,
         squad: serde_json::Value,
-        reply: oneshot::Sender<ShardResult>,
-    },
-    /// 活动小游戏：/activity/arcade/battleFinish（只回增量）。
-    ArcadeBattleFinish {
-        uid: String,
         reply: oneshot::Sender<ShardResult>,
     },
     /// 活动小游戏：/activity/football/battleFinish（固定响应，不写档、不写 WAL）。
@@ -2134,7 +2147,7 @@ impl ShardRequest {
             | Self::CharBuildAddonBattleStart { uid, now, .. }
             | Self::CharBuildAddonBattleFinish { uid, now, .. }
             | Self::QuestSaveBattleReplay { uid, now, .. }
-            | Self::ArcadeBattleStart { uid, now, .. }
+            | Self::Arcade { uid, now, .. }
             | Self::FootballBattleStart { uid, now, .. }
             | Self::Act46Side { uid, now, .. }
             | Self::ActivityChainLogInReward { uid, now, .. }
@@ -2220,7 +2233,6 @@ impl ShardRequest {
             | Self::QuestCharProfessions { .. }
             | Self::MedalSetCustomData { .. }
             | Self::QuestGetBattleReplay { .. }
-            | Self::ArcadeBattleFinish { .. }
             | Self::FootballBattleFinish { .. }
             | Self::MailCollectionSnapshot { .. }
             | Self::DepotVoucherDetail { .. }

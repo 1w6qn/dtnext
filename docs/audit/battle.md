@@ -5,6 +5,7 @@
 > 实现路径缩写：NET=`crates/dtnext-net/src/server.rs`，SHARD=`crates/dtnext-shard/src/lib.rs`，RULES=`crates/dtnext-rules/src/`。
 
 > 近期复核：`/campaignV2` 五路由已于 2026-11-16 重新检查、修复并完成原生网络及新旧 WAL 验证，见[专项报告](campaignV2-2026-11-16.md)。本文件全族统计与历史切片记录保留；下列五行说明已更新，最终 CostAp 定向验证及环境收尾见专项报告。
+> 2026-11-26 已实现两期视相博物馆。本报告中 `/activity/arcade/*` 的判定对应原有桩端点，现行流程见[设计约束](../design.md#9-规则层)。
 
 ## 一、结论先行
 
