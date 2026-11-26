@@ -1651,7 +1651,7 @@ pub fn paradox_battle_finish(
             ..Default::default()
         });
     }
-    battle_finish(state, package, now, data, None)
+    battle_finish(state, package, now, data)
 }
 
 /// 活动小游戏开战：关卡在 StageTable 中命中才走标准内核，否则回最小开战响应。
