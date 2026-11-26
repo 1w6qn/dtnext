@@ -1057,6 +1057,94 @@
    "note": "EN 4.0.02 Torappu.Activity.Act17D1.UI.Act17D1Service.START_MATCH。"
   },
   {
+   "code": "ACT_MULTI_V2_BATTLE_FINISH",
+   "path": "/activity/multiplayerV2/battleFinish",
+   "raw_path": "/activity/multiplayerV2/battleFinish",
+   "match": "exact",
+   "refs": 0,
+   "note": "Android CN 2.2.61 IL2CPP metadata: Torappu.Activity.Act2VMulti.Act2VMultiService.BATTLE_FINISH."
+  },
+  {
+   "code": "ACT_MULTI_V2_BATTLE_START",
+   "path": "/activity/multiplayerV2/battleStart",
+   "raw_path": "/activity/multiplayerV2/battleStart",
+   "match": "exact",
+   "refs": 0,
+   "note": "Android CN 2.2.61 IL2CPP metadata: Torappu.Activity.Act2VMulti.Act2VMultiService.BATTLE_START."
+  },
+  {
+   "code": "ACT_MULTI_V2_CREATE_TEAM",
+   "path": "/activity/multiplayerV2/createTeam",
+   "raw_path": "/activity/multiplayerV2/createTeam",
+   "match": "exact",
+   "refs": 0,
+   "note": "Android CN 2.2.61 IL2CPP metadata: Torappu.Activity.Act2VMulti.Act2VMultiService.CREATE_TEAM."
+  },
+  {
+   "code": "ACT_MULTI_V2_GET_INFO",
+   "path": "/activity/multiplayerV2/getInfo",
+   "raw_path": "/activity/multiplayerV2/getInfo",
+   "match": "exact",
+   "refs": 0,
+   "note": "Android CN 2.2.61 IL2CPP metadata: Torappu.Activity.Act2VMulti.Act2VMultiService.GET_INFO."
+  },
+  {
+   "code": "ACT_MULTI_V2_GUIDE_BATTLE_FINISH",
+   "path": "/activity/multiplayerV2/guideBattleFinish",
+   "raw_path": "/activity/multiplayerV2/guideBattleFinish",
+   "match": "exact",
+   "refs": 0,
+   "note": "Android CN 2.2.61 IL2CPP metadata: Torappu.Activity.Act2VMulti.Act2VMultiService.GUIDE_BATTLE_FINISH."
+  },
+  {
+   "code": "ACT_MULTI_V2_GUIDE_BATTLE_START",
+   "path": "/activity/multiplayerV2/guideBattleStart",
+   "raw_path": "/activity/multiplayerV2/guideBattleStart",
+   "match": "exact",
+   "refs": 0,
+   "note": "Android CN 2.2.61 IL2CPP metadata: Torappu.Activity.Act2VMulti.Act2VMultiService.GUIDE_BATTLE_START."
+  },
+  {
+   "code": "ACT_MULTI_V2_JOIN_TEAM",
+   "path": "/activity/multiplayerV2/joinTeam",
+   "raw_path": "/activity/multiplayerV2/joinTeam",
+   "match": "exact",
+   "refs": 0,
+   "note": "Android CN 2.2.61 IL2CPP metadata: Torappu.Activity.Act2VMulti.Act2VMultiService.JOIN_TEAM."
+  },
+  {
+   "code": "ACT_MULTI_V2_QUERY_MATCH",
+   "path": "/activity/multiplayerV2/queryMatch",
+   "raw_path": "/activity/multiplayerV2/queryMatch",
+   "match": "exact",
+   "refs": 0,
+   "note": "Android CN 2.2.61 IL2CPP metadata: Torappu.Activity.Act2VMulti.Act2VMultiService.QUERY_MATCH."
+  },
+  {
+   "code": "ACT_MULTI_V2_REPORT",
+   "path": "/activity/multiplayerV2/report",
+   "raw_path": "/activity/multiplayerV2/report",
+   "match": "exact",
+   "refs": 0,
+   "note": "Android CN 2.2.61 IL2CPP metadata: Torappu.Activity.Act2VMulti.Act2VMultiService.REPORT."
+  },
+  {
+   "code": "ACT_MULTI_V2_SET_SQUADS",
+   "path": "/activity/multiplayerV2/setSquads",
+   "raw_path": "/activity/multiplayerV2/setSquads",
+   "match": "exact",
+   "refs": 0,
+   "note": "Android CN 2.2.61 IL2CPP metadata: Torappu.Activity.Act2VMulti.Act2VMultiService.SET_SQUADS."
+  },
+  {
+   "code": "ACT_MULTI_V2_START_MATCH",
+   "path": "/activity/multiplayerV2/startMatch",
+   "raw_path": "/activity/multiplayerV2/startMatch",
+   "match": "exact",
+   "refs": 0,
+   "note": "Android CN 2.2.61 IL2CPP metadata: Torappu.Activity.Act2VMulti.Act2VMultiService.START_MATCH."
+  },
+  {
    "code": "ACT_MULTI_V3_BATTLE_FINISH",
    "path": "/activity/multiplayerV3/battleFinish",
    "raw_path": "/activity/multiplayerV3/battleFinish",

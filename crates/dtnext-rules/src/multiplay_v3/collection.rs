@@ -13,6 +13,17 @@ use crate::{
 
 use super::{EXT, FAMILY, Season, battle, list, number, progression, string};
 
+pub(crate) fn valid_slot_choice(choice: &Value, owned: &Value) -> bool {
+    let valid_skill = choice.get("skillIndex").and_then(Value::as_i64).is_none_or(|index| {
+        index == -1 || usize::try_from(index).ok().and_then(|index| owned["skills"].get(index))
+            .is_some_and(|skill| matches!(skill["unlock"], Value::Bool(true)) || skill["unlock"] == 1)
+    });
+    let valid_equip = choice.get("currentEquip").and_then(Value::as_str).is_none_or(|id| {
+        id.is_empty() || owned["equip"][id]["locked"] == 0 || owned["equip"][id]["locked"] == false
+    });
+    valid_skill && valid_equip
+}
+
 pub(super) fn set_squads(
     state: &mut PlayerState,
     package: &Package,
@@ -65,29 +76,7 @@ pub(super) fn set_squads(
                 }
                 form
             };
-            let valid_choice = |choice: &Value, owned: &Value| {
-                let skill = choice.get("skillIndex").and_then(Value::as_i64);
-                let equip = choice.get("currentEquip").and_then(Value::as_str);
-                let valid_skill = skill.is_none_or(|index| {
-                    index == -1 || {
-                        usize::try_from(index)
-                            .ok()
-                            .and_then(|index| owned["skills"].get(index))
-                            .is_some_and(|skill| {
-                                skill["unlock"].as_i64() == Some(1)
-                                    || skill["unlock"].as_bool() == Some(true)
-                            })
-                    }
-                });
-                let valid_equip = equip.is_none_or(|id| {
-                    id.is_empty() || {
-                        owned["equip"][id]["locked"].as_i64() == Some(0)
-                            || owned["equip"][id]["locked"].as_bool() == Some(false)
-                    }
-                });
-                valid_skill && valid_equip
-            };
-            if !valid_choice(slot, tmpl) {
+            if !valid_slot_choice(slot, tmpl) {
                 return Err(RuleError::bad_request("促融共竞编队干员技能或模组未解锁"));
             }
             let patches = slot.get("tmpl").filter(|value| !value.is_null());
@@ -100,7 +89,7 @@ pub(super) fn set_squads(
                     if !choice.is_object()
                         || !owned.is_object()
                         || !crate::char_ops::template_unlocked(state, package, id)
-                        || !valid_choice(choice, owned)
+                        || !valid_slot_choice(choice, owned)
                     {
                         return Err(RuleError::bad_request("促融共竞编队干员形态配置未解锁"));
                     }

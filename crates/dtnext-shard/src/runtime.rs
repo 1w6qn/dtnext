@@ -56,6 +56,9 @@ pub(super) fn run_shard(
             ShardRequest::Multiplay { uid, now, action, args, reply } => {
                 let _ = reply.send(worker.multiplay_command(&uid, now, action, &args));
             }
+            ShardRequest::MultiplayVerify2 { uid, now, action, args, reply } => {
+                let _ = reply.send(worker.multiplay_verify2_command(&uid, now, action, &args));
+            }
             ShardRequest::Arkhub { uid, now, command, reply } => {
                 let _ = reply.send(worker.arkhub_command(&uid, now, command));
             }

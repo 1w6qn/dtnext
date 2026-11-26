@@ -72,6 +72,7 @@ pub mod collection;
 mod boss_rush;
 pub(crate) mod multiplay;
 mod multiplay_v3;
+mod multiplay_verify2;
 pub(crate) mod interlock;
 
 pub(crate) use act5d0::record_act5d0_battle;
@@ -115,6 +116,9 @@ pub(crate) use boss_rush::{refresh_boss_rush_missions, record_boss_rush_battle, 
 pub(crate) use halfidle::refresh as refresh_halfidle_missions;
 pub(crate) use multiplay_v3::{
     multiplay_v3_medal_progress, record_multiplay_v3_battle, refresh_multiplay_v3_missions,
+};
+pub(crate) use multiplay_verify2::{
+    multiplay_verify2_medal_progress, refresh_multiplay_verify2_missions,
 };
 pub(crate) use mainss::advance_mainss_missions;
 pub(crate) use mainss::refresh_mainss_permanent_missions;
@@ -185,6 +189,7 @@ pub fn confirm_activity_missions(
         id if crate::multiplay_v3::is_activity(pkg, id) => {
             multiplay_v3::confirm(state, pkg, now, id, claim)
         }
+        crate::multiplay_verify2::ID => multiplay_verify2::confirm(state, pkg, now, claim),
         _ => Ok(MissionOutcome::default()),
     }
 }
@@ -3962,6 +3967,18 @@ fn confirm_loaded_activity_mission(
     if meta.mission_group == crate::multiplay::ID {
         return multiplay::claim_one(state, pkg, now, meta, group, out, v2);
     }
+    let is_multiplay_verify2 = meta.mission_group == crate::multiplay_verify2::ID;
+    if is_multiplay_verify2 {
+        if !multiplay_verify2::available(state, pkg, now)
+            || !activity_reward_window_open(state, pkg, now, meta, group)
+        {
+            return Ok(());
+        }
+        let Some(changed) = multiplay_verify2::update_mission(state, pkg, meta)? else {
+            return Ok(());
+        };
+        out.changed |= changed;
+    }
     if crate::mainss::is_activity(pkg, &meta.mission_group) {
         if !crate::mainss::entered(state)
             || state.get_i64(&["mission", "missionGroups", &meta.mission_group]) == Some(1)
@@ -4182,6 +4199,11 @@ fn confirm_loaded_activity_mission(
     }
     if is_act54side && rewards.iter().any(|reward| reward.item_type == "CHAR") {
         crate::medal_progress::settle_ungrouped_activity_medals(state, pkg, now, crate::act54side::ID)?;
+    }
+    if is_multiplay_verify2 {
+        crate::medal_progress::settle_ungrouped_activity_medals(
+            state, pkg, now, crate::multiplay_verify2::ID,
+        )?;
     }
     if is_act32side
         && rewards
