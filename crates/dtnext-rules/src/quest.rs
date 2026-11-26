@@ -554,17 +554,23 @@ pub fn finish_story_stage(
     if stage_id == "act25side_st04" {
         crate::medal_progress::settle_lone_trail_medals(&mut draft, package, now)?;
     }
+    let mut first_rewards = story_rewards(package, stage_id, now);
+    crate::story_collection::adjust_first_rewards(package, stage_id, &mut first_rewards);
     let rewards = grant_rewards(
         &mut draft,
         Some(package),
         now,
-        &story_rewards(package, stage_id, now),
+        &first_rewards,
     )?;
+    if stage_id == crate::story_collection::MAIN_ENTRY {
+        crate::story_collection::refresh(&mut draft, package, now)?;
+    }
     crate::act13d5::on_stage_clear(&mut draft, package, now, stage_id)?;
     let carving_unlock = crate::act35side::refresh(&mut draft, package, now, Some((stage_id, 0)))?;
     let firework_unlocks = crate::act38side::refresh(&mut draft, package, now, Some(stage_id))?;
     let informant_unlock = crate::act44side::refresh(&mut draft, package, now, Some(stage_id))?;
     let newspaper_unlocks = crate::act55side::refresh(&mut draft, package, now, Some(stage_id))?;
+    crate::mission::advance_act55side_missions(&mut draft, package, now, stage_id)?;
     activity_push.extend(crate::act54side::refresh(&mut draft, package, now, Some(stage_id))?.push);
     *state = draft;
     Ok(FinishStoryOutcome {

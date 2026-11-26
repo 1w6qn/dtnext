@@ -60,10 +60,12 @@ impl ShardWorker {
                         | "act42side" | "act42sre"
                         | "act44side" | "act44sre"
                         | "act45side"
+                        | "act46side" | "act46sre"
                         | dtnext_rules::act24side::COLLAB_SEQUEL
                         | dtnext_rules::arkodc::ACTIVITY_ID
                         | "act54side"
                         | mission_only::ID
+                        | dtnext_rules::act55side::ID
                 ) {
                     let package =
                         package.ok_or_else(|| ShardError::unavailable("活动内容包不可用"))?;

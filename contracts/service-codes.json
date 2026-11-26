@@ -820,6 +820,27 @@
    "refs": 0
   },
   {
+   "code": "ACT4D0_FINISH_STORY",
+   "path": "/activity/typeAct4d0/finishStory",
+   "raw_path": "/activity/typeAct4d0/finishStory",
+   "match": "exact",
+   "refs": 0
+  },
+  {
+   "code": "ACT4D0_GET_MILESTONE_ITEM_REWARD",
+   "path": "/activity/typeAct4d0/getReward",
+   "raw_path": "/activity/typeAct4d0/getReward",
+   "match": "exact",
+   "refs": 0
+  },
+  {
+   "code": "ACT4D0_UNLOCK_STORY",
+   "path": "/activity/typeAct4d0/unlockStory",
+   "raw_path": "/activity/typeAct4d0/unlockStory",
+   "match": "exact",
+   "refs": 0
+  },
+  {
    "code": "VEC_BREAK_V2_OFFENSE_BATTLE_FINISH",
    "path": "/activity/vecBreakV2/battleFinish",
    "raw_path": "/activity/vecBreakV2/battleFinish",

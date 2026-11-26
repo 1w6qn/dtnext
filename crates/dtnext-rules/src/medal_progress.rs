@@ -63,6 +63,7 @@ use crate::RuleError;
 
 mod act38side;
 mod act44side;
+mod act46side;
 
 const MEDAL_TABLE: &str = "medal_table";
 const MEDAL_CONTAINER: &str = "MedalList";
@@ -692,7 +693,8 @@ fn counter_key(template: &str, param: &[String]) -> Option<String> {
         "RecruitCount"
         | "BuildingManufactureProductTimes"
         | "BuildingRecycleProductCount"
-        | "TotalCheckinCount" => Some(template.to_string()),
+        | "TotalCheckinCount"
+        | "FullPotentialOverflow" => Some(template.to_string()),
         "Rlv2KillWeather" => {
             let theme = param.first().filter(|id| !id.is_empty())?;
             Some(format!("{template}|{theme}"))
@@ -706,7 +708,7 @@ fn counter_key(template: &str, param: &[String]) -> Option<String> {
                 Some(format!("{template}|{group}"))
             }
         }
-        "ActivityCoinCost" | "Act46sidePassMonopolyStage" => {
+        "ActivityCoinCost" | crate::act46side::MEDAL_TEMPLATE => {
             let activity = param.first().map(String::as_str).unwrap_or("");
             let activity = if template == "ActivityCoinCost" && activity == crate::act13d5::ORIGINAL {
                 crate::act13d5::RERUN
@@ -726,6 +728,8 @@ fn counter_key(template: &str, param: &[String]) -> Option<String> {
             let activity = if act44side::is_battle_stat(activity, stat) {
                 // 复用现行内容包已经使用的计数键，首开与复刻之间保留历史进度。
                 crate::act44side::RERUN
+            } else if act46side::is_battle_stat(activity, stat) {
+                crate::act46side::RERUN
             } else {
                 activity
             };
@@ -835,6 +839,8 @@ fn additive_baselines(state: &mut PlayerState, defs: &[MedalDef]) -> HashMap<Str
                     (act38side::SHOP, _) => Some(crate::act38side::RERUN),
                     (act44side::SHOP, Some(act44side::ORIGINAL_SPEND)) => Some(crate::act44side::ORIGINAL),
                     (act44side::SHOP, _) => Some(crate::act44side::RERUN),
+                    (act46side::SHOP, Some(act46side::ORIGINAL_SPEND)) => Some(crate::act46side::ORIGINAL),
+                    (act46side::SHOP, _) => Some(crate::act46side::RERUN),
                     _ => None,
                 };
                 if let Some(edition) = edition {
@@ -887,6 +893,12 @@ fn freeze_baselines(
     if defs.iter().any(|def| def.id == act44side::SHOP) {
         keys.extend(
             [crate::act44side::ORIGINAL, crate::act44side::RERUN]
+                .map(|id| format!("ActivityCoinCost|{id}")),
+        );
+    }
+    if defs.iter().any(|def| def.id == act46side::SHOP) {
+        keys.extend(
+            [crate::act46side::ORIGINAL, crate::act46side::RERUN]
                 .map(|id| format!("ActivityCoinCost|{id}")),
         );
     }
@@ -1085,6 +1097,10 @@ fn activity_cumulative_gate(
         return crate::act44side::stage_belongs(stats.stage_id)
             && crate::act44side::edition_at(pkg, now, false) == Some(activity);
     }
+    if matches!(activity, crate::act46side::ORIGINAL | crate::act46side::RERUN) {
+        return crate::act46side::stage_belongs(stats.stage_id)
+            && crate::act46side::edition_at(pkg, now, false) == Some(activity);
+    }
     if !stage_belongs_to_activity(pkg, stats.stage_id, activity) {
         return false;
     }
@@ -1186,9 +1202,21 @@ pub(crate) fn record_rebuild_clear(
     now: i64,
     activity_id: &str,
 ) -> Result<(), RuleError> {
-    let template = "Act46sidePassMonopolyStage";
+    let template = crate::act46side::MEDAL_TEMPLATE;
     let key = format!("{template}|{activity_id}");
     bump_counter(state, &key, 1);
+    settle_event_counter_medals(state, package, now, template)?;
+    Ok(())
+}
+
+pub(crate) fn record_full_potential_overflow(
+    state: &mut PlayerState,
+    package: &Package,
+    now: i64,
+) -> Result<(), RuleError> {
+    let template = "FullPotentialOverflow";
+    let next = counter_value(state, template).saturating_add(1);
+    crate::ext::ext_set_i64(state, &["medal", "counters", template], next)?;
     settle_event_counter_medals(state, package, now, template)?;
     Ok(())
 }
@@ -1359,7 +1387,9 @@ fn evaluate(
             // 崔林特尔梅之金和揭幕者们在复刻时继续按共享的关卡成绩评定。
             let shares_stage_progress = raw.starts_with("act29side_")
                 || (raw.starts_with("act38side_")
-                    && crate::act38side::edition_at(pkg, now, true).is_some());
+                    && crate::act38side::edition_at(pkg, now, true).is_some())
+                || (raw.starts_with("act46side_")
+                    && crate::act46side::edition_at(pkg, now, true) == Some(crate::act46side::RERUN));
             if activity_owned && !dorothy_rerun && !shares_stage_progress {
                 return None;
             }
@@ -1667,8 +1697,7 @@ fn evaluate(
                 target: 1,
             })
         }
-        "RecruitCount" => {
-            // param = [累计公开招募次数目标]；进度 = 存档基线 + dnExt 计数器。
+        "RecruitCount" | "FullPotentialOverflow" => {
             counter_progress(ctx, state, template, param, param_num(param, 0, 0))
         }
         "BuildingManufactureProductTimes" => {
@@ -1791,6 +1820,7 @@ fn evaluate(
             let original = match activity {
                 crate::act38side::RERUN => Some(crate::act38side::ORIGINAL),
                 crate::act44side::RERUN => Some(crate::act44side::ORIGINAL),
+                crate::act46side::RERUN => Some(crate::act46side::ORIGINAL),
                 _ => None,
             };
             if let Some(original) = original {
@@ -2751,7 +2781,7 @@ fn evaluate_progress(
                 .and_then(progress_pair)
         }
         // —— 危机合约助战族（第一百三十七切片）：进度 = 存档基线 + dnExt 计数器。 ——
-        "CrisisUseAssist" | "CrisisV2UseAssist" | "Act46sidePassMonopolyStage" => {
+        "CrisisUseAssist" | "CrisisV2UseAssist" | crate::act46side::MEDAL_TEMPLATE => {
             counter_progress(ctx, state, template, param, param_num(param, 1, 0))
                 .and_then(progress_pair)
         }
@@ -3057,7 +3087,7 @@ struct MedalDef {
     has_reward_group: bool,
 }
 
-type MedalDefsKey = (usize, bool, bool, Option<&'static str>, bool, bool);
+type MedalDefsKey = (usize, bool, bool, Option<&'static str>, bool, bool, bool);
 
 static MEDAL_DEFS: Mutex<Option<(MedalDefsKey, Arc<Vec<MedalDef>>)>> = Mutex::new(None);
 
@@ -3072,6 +3102,8 @@ fn medal_defs(package: &Package, now: i64) -> Arc<Vec<MedalDef>> {
         == Some(crate::act42side::content::ORIGINAL);
     let original_ruin =
         crate::act44side::edition_at(package, now, true) == Some(crate::act44side::ORIGINAL);
+    let original_snow =
+        crate::act46side::edition_at(package, now, true) == Some(crate::act46side::ORIGINAL);
     let key = (
         package as *const Package as usize,
         original_casimir,
@@ -3079,6 +3111,7 @@ fn medal_defs(package: &Package, now: i64) -> Arc<Vec<MedalDef>> {
         firework_edition,
         original_gunsmith,
         original_ruin,
+        original_snow,
     );
     if let Ok(guard) = MEDAL_DEFS.lock() {
         if let Some((cached, defs)) = guard.as_ref() {
@@ -3108,6 +3141,9 @@ fn medal_defs(package: &Package, now: i64) -> Arc<Vec<MedalDef>> {
             }
             if original_ruin {
                 act44side::original_params(package, &id, &mut params);
+            }
+            if original_snow {
+                act46side::original_params(package, &id, &mut params);
             }
             defs.push(MedalDef {
                 id,
@@ -3419,6 +3455,20 @@ pub(crate) fn settle_newspaper_medals(
     Ok(())
 }
 
+pub(crate) fn settle_act55side_mission_medals(
+    state: &mut PlayerState,
+    pkg: &Package,
+    now: i64,
+) -> Result<(), RuleError> {
+    refresh_medals_inner(
+        state,
+        pkg,
+        now,
+        MedalScope::Ids(&["medal_activity_55side_02", "medal_activity_55side_05"]),
+    )?;
+    Ok(())
+}
+
 pub(crate) fn settle_firework_medals(
     state: &mut PlayerState,
     pkg: &Package,
@@ -3459,6 +3509,18 @@ pub(crate) fn settle_act44side_mission_medals(
     now: i64,
 ) -> Result<(), RuleError> {
     refresh_medals_inner(state, pkg, now, MedalScope::Act44SideMissions)?;
+    Ok(())
+}
+
+pub(crate) fn settle_act46side_mission_medals(
+    state: &mut PlayerState,
+    pkg: &Package,
+    now: i64,
+) -> Result<(), RuleError> {
+    refresh_medals_inner(state, pkg, now, MedalScope::Ids(&[
+        "medal_activity_46side_02",
+        "medal_activity_46side_04",
+    ]))?;
     Ok(())
 }
 
@@ -3791,6 +3853,7 @@ fn refresh_medals_inner(
     let firework_edition = crate::act38side::edition_at(pkg, now, true);
     let gunsmith_edition = crate::act42side::content::edition_at(pkg, now, true);
     let ruin_edition = crate::act44side::edition_at(pkg, now, true);
+    let snow_edition = crate::act46side::edition_at(pkg, now, true);
     for def in defs
         .iter()
         .filter(|def| !def.template.is_empty() && scope.includes(pkg, def))
@@ -3810,6 +3873,7 @@ fn refresh_medals_inner(
         let firework = act38side::is_medal(medal_id);
         let gunsmith = medal_id.starts_with("medal_activity_42side_");
         let ruin = act44side::is_medal(medal_id);
+        let snow = act46side::is_medal(medal_id);
         if (wolumonde && wolumonde_edition.is_none())
             || (ideal_city && ideal_city_edition.is_none())
             || (act19side && (act19side_edition.is_none() || !crate::act19side::entered(state)))
@@ -3820,6 +3884,7 @@ fn refresh_medals_inner(
             || (firework && firework_edition.is_none())
             || (gunsmith && gunsmith_edition.is_none())
             || (ruin && ruin_edition.is_none())
+            || (snow && snow_edition.is_none())
         {
             continue;
         }
@@ -3917,6 +3982,7 @@ fn refresh_medals_inner(
                             && !firework
                             && !gunsmith
                             && !ruin
+                            && !snow
                             && template != crate::act44side::MEDAL_TEMPLATE => value,
                     _ => derived_target,
                 };
@@ -3933,8 +3999,9 @@ fn refresh_medals_inner(
                     .and_then(Value::as_i64);
                 // 独立期次的任务按本期重新计算，其余进度保留历史最高值。
                 let saved_progress = current_progress.unwrap_or(0).max(0);
-                let progress = if (wolumonde || ideal_city || siracusano || lone_trail || volcano || tuning || firework || ruin)
+                let progress = if (wolumonde || ideal_city || siracusano || lone_trail || volcano || tuning || firework || ruin || snow)
                     && template == "MissionCompleteSome"
+                    || snow && matches!(template, "ActivityCoinCost" | crate::act46side::MEDAL_TEMPLATE)
                     || (siracusano || lone_trail || tuning) && template == "ActivityCoinCost"
                     || act19side && matches!(template, "MissionCompleteSome" | "ActivityCoinCost")
                     || gunsmith && matches!(template, "MissionCompleteSome" | "ActivityCoinCost" | crate::act42side::MEDAL_TEMPLATE)
@@ -3947,7 +4014,7 @@ fn refresh_medals_inner(
                 // 交给官方事件写入，避免首次同步凭空给真实存档补出几十个 0 进度条目。
                 if current.is_none()
                     && progress < target
-                    && (progress == 0 || (!firework && !wolumonde && !dossoles && !ideal_city && !siracusano && !lone_trail && !volcano && !tuning && !ruin && !act19side))
+                    && (progress == 0 || (!firework && !wolumonde && !dossoles && !ideal_city && !siracusano && !lone_trail && !volcano && !tuning && !ruin && !act19side && !snow))
                 {
                     continue;
                 }
@@ -4749,12 +4816,14 @@ pub fn record_battle_stats(
     let firework = crate::act38side::stage_belongs(stats.stage_id);
     let gunsmith = crate::act42side::stage_belongs(stats.stage_id);
     let act54side = crate::act54side::stage_belongs(stats.stage_id);
+    let act55side = crate::act55side::stage_belongs(stats.stage_id);
     let act19side = crate::act19side::stage_belongs(stats.stage_id);
     let act53side = crate::arkodc::standard_stage(stats.stage_id);
     let ruin = crate::act44side::stage_belongs(stats.stage_id);
+    let snow = crate::act46side::stage_belongs(stats.stage_id);
     let collab_sequel = stage_activity_id(stats.stage_id) == Some(crate::act24side::COLLAB_SEQUEL);
     let vec_break = crate::vec_break::stage_belongs(pkg, stats.stage_id);
-    let battle_time = if act19side || lone_trail || tuning || terra || firework || gunsmith || ruin || collab_sequel || act53side || act54side || vec_break {
+    let battle_time = if act19side || lone_trail || tuning || terra || firework || gunsmith || ruin || snow || collab_sequel || act53side || act54side || act55side || vec_break {
         started_at
     } else {
         now
@@ -4769,10 +4838,14 @@ pub fn record_battle_stats(
         Some(crate::act38side::edition_at(pkg, battle_time, false).is_some())
     } else if ruin {
         Some(crate::act44side::edition_at(pkg, battle_time, false).is_some())
+    } else if snow {
+        Some(crate::act46side::edition_at(pkg, battle_time, false).is_some())
     } else if act54side {
         Some(crate::act54side::stage_open(pkg, stats.stage_id, battle_time))
     } else if act53side {
         Some(crate::arkodc::stage_open(pkg, stats.stage_id, battle_time))
+    } else if act55side {
+        Some(crate::act55side::stage_open(pkg, stats.stage_id, battle_time))
     } else if crate::act24side::is_stage(stats.stage_id) {
         crate::act24side::stage_open(pkg, stats.stage_id, battle_time)
     } else if crate::act12side::is_stage(stats.stage_id) {
@@ -4870,7 +4943,16 @@ pub fn record_battle_stats(
                 continue;
             }
             let exists = state.get(&["medal", "medals", def.id.as_str()]).is_some();
-            if !exists && progress < target && !act19side && !act53side && !vec_break && !act38side::is_medal(&def.id) && !act44side::is_medal(&def.id) {
+            if !exists
+                && progress < target
+                && !act19side
+                && !act53side
+                && !act55side
+                && !vec_break
+                && !act38side::is_medal(&def.id)
+                && !act44side::is_medal(&def.id)
+                && !act46side::is_medal(&def.id)
+            {
                 continue;
             }
             ensure_medal_entry(state, &def.id)?;
@@ -4919,6 +5001,7 @@ pub fn record_battle_stats(
             let defined_target = cumulative_target(&def.template, &def.params);
             let balloons = def.id == act38side::BALLOONS;
             let ruin = act44side::is_medal(&def.id);
+            let snow = act46side::is_medal(&def.id);
             let use_defined_target = def.id == "medal_activity_13d5_02" || balloons || ruin;
             let target = if use_defined_target {
                 defined_target
@@ -4933,7 +5016,7 @@ pub fn record_battle_stats(
                 .saturating_add(counter_value(state, &key))
                 .max(saved_progress(state, &def.id));
             let exists = state.get(&["medal", "medals", &def.id]).is_some();
-            if progress < target && !exists && !balloons && !ruin && !vec_break && !act53side {
+            if progress < target && !exists && !balloons && !ruin && !vec_break && !act53side && !snow {
                 continue;
             }
             ensure_medal_entry(state, &def.id)?;

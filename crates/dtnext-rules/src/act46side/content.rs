@@ -29,6 +29,8 @@ pub(super) struct Stage {
     pub start_ts: i64,
     pub max_turn: i64,
     pub task_required_amount: i64,
+    pub base_yield: i64,
+    pub max_card: usize,
     pub rewards: Vec<RewardBundle>,
     pub buff_ids: Vec<String>,
     pub node_icon_style_indices: Vec<i64>,
@@ -49,33 +51,8 @@ pub(super) fn load(package: &Package, id: &str) -> Result<Activity, RuleError> {
     read_activity(package, id, basic, detail).ok_or_else(|| invalid_content(id))
 }
 
-pub(super) fn active(package: &Package, now: i64) -> Result<Option<Activity>, RuleError> {
-    let Some(details) = details(package) else {
-        return Ok(None);
-    };
-    let mut selected = None;
-    for index in 0..details.len() {
-        let entry = details
-            .table(index)
-            .ok_or_else(|| invalid_content(ACTIVITY_TYPE))?;
-        let id = entry
-            .str("Key")
-            .ok_or_else(|| invalid_content(ACTIVITY_TYPE))?;
-        let basic = basic_info(package, id).ok_or_else(|| invalid_content(id))?;
-        let (start, end, _) = activity_times(basic).ok_or_else(|| invalid_content(id))?;
-        if (start..=end).contains(&now)
-            && selected
-                .is_none_or(|(previous, previous_id, _, _)| (start, id) > (previous, previous_id))
-        {
-            selected = Some((start, id, basic, entry));
-        }
-    }
-    selected
-        .map(|(_, id, basic, entry)| {
-            let detail = entry.table("Value").ok_or_else(|| invalid_content(id))?;
-            read_activity(package, id, basic, detail).ok_or_else(|| invalid_content(id))
-        })
-        .transpose()
+pub(super) fn times(package: &Package, id: &str) -> Option<(i64, i64, i64)> {
+    activity_times(basic_info(package, id)?)
 }
 
 fn basic_info<'a>(package: &'a Package, id: &str) -> Option<Record<'a>> {
@@ -145,6 +122,17 @@ fn read_stage(package: &Package, stage: Record<'_>) -> Option<Stage> {
     let resource_ids = strings(stage.list("ValidResourceIdList")?)?;
     let max_turn = stage.i64("MaxTurn")?;
     let task_required_amount = stage.i64("TaskRequiredAmount")?;
+    let sort_id = stage.i64("SortId")?;
+    // 基础产量和点数上限没有独立字段，两期场地简报与实测记录使用同一组值。
+    let (base_yield, max_card) = match sort_id {
+        1 => (1, 5),
+        2..=4 => (2, 5),
+        5 => (3, 3),
+        6..=7 => (3, 5),
+        8..=9 => (5, 5),
+        10 => (5, 3),
+        _ => return None,
+    };
     if node_icon_style_indices.is_empty()
         || resource_ids.is_empty()
         || max_turn <= 0
@@ -154,10 +142,12 @@ fn read_stage(package: &Package, stage: Record<'_>) -> Option<Stage> {
     }
     Some(Stage {
         id: stage.str("StageId")?.to_owned(),
-        sort_id: stage.i64("SortId").unwrap_or_default(),
+        sort_id,
         start_ts: stage.i64("StartTs")?,
         max_turn,
         task_required_amount,
+        base_yield,
+        max_card,
         rewards: stage
             .list("RewardList")
             .map(|list| RewardBundle::from_list(package, list))

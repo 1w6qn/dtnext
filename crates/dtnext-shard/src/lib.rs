@@ -50,6 +50,7 @@ mod runtime;
 mod save_import;
 mod shop_wal;
 mod stage_fog;
+mod story_collection_legacy;
 mod storage;
 mod tower;
 pub use arkhub::{arkhub_pixel_publish_period, arkhub_pixel_shard, ArkhubCommand, ARKHUB_ACTIVITY_ID, ARKHUB_PIXEL_BYTES, ARKHUB_PIXEL_PUBLISH_LIMIT};
@@ -69,6 +70,7 @@ pub use request::{
     FireworkWorkshopCommand,
     Act3D0Command, Act42SideCommand, Act44SideCommand, Act46SideCommand, Act54SideCommand, ActivityMissionClaim,
     ArcadeCommand, ArkOdcCommand, ClueOp, MailGrantItem, Rlv2Command, ShardRequest,
+    StoryCollectionLegacyCommand,
 };
 pub use router::{
     ControlError, ControlHandle, ControlPlayer, ControlPlayerMeta, ControlReply, ControlRequest,
@@ -534,6 +536,20 @@ impl ShardWorker {
         Ok(())
     }
 
+    fn refresh_story_collections(&mut self, uid: &str, now: i64) -> Result<(), ShardError> {
+        if self.resources.package.as_deref().is_some_and(|package| {
+            dtnext_rules::story_collection::has_open_rewards(package, now)
+        }) {
+            self.commit_user_request_checked(uid, now, persist::OP_STORY_COLLECTION, |player, package| {
+                if let Some(package) = package {
+                    dtnext_rules::story_collection::refresh(&mut player.player, package, now)?;
+                }
+                Self::tower_bytes(Vec::new())
+            })?;
+        }
+        Ok(())
+    }
+
     fn sync_data(&mut self, uid: &str, ts: i64, accept_gzip: bool) -> ShardResult {
         // 先确保状态已物化（恢复失败时不要写一条无法重放的 WAL 记录）。
         self.player_mut(uid).map_err(anyhow_to_shard)?;
@@ -558,9 +574,9 @@ impl ShardWorker {
         self.refresh_act42side(uid, ts)?;
         self.refresh_act44side(uid, ts)?;
         self.refresh_act45side(uid, ts)?;
-        self.refresh_act46side(uid, ts, None)?;
+        self.refresh_act46side(uid, ts)?;
         self.refresh_act54side(uid, ts)?;
-        self.refresh_act55side(uid, ts)?;
+        self.refresh_story_collections(uid, ts)?;
         self.refresh_arcade(uid, ts)?;
         self.refresh_vec_break(uid, ts)?;
         self.refresh_arkodc(uid, ts)?;
@@ -580,6 +596,7 @@ impl ShardWorker {
             }
             Ok(ShardReply { bytes: Bytes::new(), gzip: false })
         })?;
+        let newspaper_push = self.refresh_act55side(uid, ts)?;
         self.log_record(ts, uid, OP_SYNC_DATA, &[]);
         let package = self.resources.package.clone();
         // 本轮 refresh_medals 首次点亮的勋章：只在本次响应里推一次。
@@ -613,7 +630,12 @@ impl ShardWorker {
                 tracing::warn!(uid, error = %err, "refresh tower reward period on syncData failed");
             }
         }
-        Ok(player.sync_data_response(ts, accept_gzip, &finished_medals))
+        Ok(player.sync_data_response(
+            ts,
+            accept_gzip,
+            &finished_medals,
+            newspaper_push.as_deref(),
+        ))
     }
 
     fn sync_status(&mut self, uid: &str, ts: i64) -> ShardResult {
@@ -637,18 +659,19 @@ impl ShardWorker {
         self.refresh_act42side(uid, ts)?;
         self.refresh_act44side(uid, ts)?;
         self.refresh_act45side(uid, ts)?;
-        self.refresh_act46side(uid, ts, None)?;
+        self.refresh_act46side(uid, ts)?;
         self.refresh_act54side(uid, ts)?;
-        self.refresh_act55side(uid, ts)?;
+        self.refresh_story_collections(uid, ts)?;
         self.refresh_arcade(uid, ts)?;
         self.refresh_vec_break(uid, ts)?;
         self.refresh_arkodc(uid, ts)?;
+        let newspaper_push = self.refresh_act55side(uid, ts)?;
         self.player_mut(uid).map_err(anyhow_to_shard)?;
         let player = self
             .players
             .get_mut(uid)
             .expect("player entry was just ensured");
-        Ok(player.sync_status_reply(ts))
+        Ok(player.sync_status_reply(ts, newspaper_push.as_deref()))
     }
 
     fn refresh_act32side(&mut self, uid: &str, now: i64) -> Result<(), ShardError> {
@@ -682,12 +705,13 @@ impl ShardWorker {
     }
 
     fn sync_push_message(&mut self, uid: &str, ts: i64) -> ShardResult {
+        let newspaper_push = self.refresh_act55side(uid, ts)?;
         self.player_mut(uid).map_err(anyhow_to_shard)?;
         let player = self
             .players
             .get_mut(uid)
             .expect("player entry was just ensured");
-        Ok(player.sync_push_message_reply(ts))
+        Ok(player.sync_push_message_reply(ts, newspaper_push.as_deref()))
     }
 
     /// 模块 #2：/building/sync（时间线 tick + 完整 building + 独立缓存）。
@@ -1759,7 +1783,7 @@ impl ShardWorker {
             .players
             .get_mut(uid)
             .expect("player entry was just ensured");
-        player.boost_potential_response(char_inst_id, item_id, target_rank, package.as_deref())
+        player.boost_potential_response(now, char_inst_id, item_id, target_rank, package.as_deref())
     }
 
     /// 模块 #5：/charBuild/setCharVoiceLan（先写 WAL，再逐实例写语音语言）。
@@ -4883,6 +4907,8 @@ impl ShardWorker {
                 self.append_activity_battle(uid, now, persist::OP_ACT45SIDE, &mut prepared)?;
             } else if dtnext_rules::arkodc::stage_belongs(&outcome.stage_id) {
                 self.append_activity_battle(uid, now, persist::OP_ARKODC, &mut prepared)?;
+            } else if dtnext_rules::act55side::stage_belongs(&outcome.stage_id) {
+                self.append_activity_battle(uid, now, persist::OP_ACT55SIDE, &mut prepared)?;
             } else if dtnext_rules::act21side::stage_belongs(&outcome.stage_id) {
                 self.append_activity_battle(uid, now, OP_QUEST_BATTLE_START, &mut prepared)?;
             } else {
@@ -5008,7 +5034,7 @@ impl ShardWorker {
             return self.quest_battle_finish_shell(uid, 1, act24_id.is_some());
         }
         let package = self.resources.package.clone();
-        let (outcome, social_patch, mut prepared, checkin_counter, volcano, volcano_unlocks) = {
+        let (outcome, social_patch, mut prepared, checkin_counter, volcano, volcano_unlocks, outer_open) = {
             let player = self.player_mut(uid).map_err(anyhow_to_shard)?;
             let mut prepared = player.player.fork();
             let pending = dtnext_rules::ext::ext_get(&mut prepared, &["battle", "pendingBattle"]);
@@ -5029,6 +5055,16 @@ impl ShardWorker {
                     dtnext_rules::act27side::refresh(&mut prepared, package, now, Some(stage))?
                 }
                 _ => Vec::new(),
+            };
+            let outer_open = match (package.as_deref(), outcome.stage_id.as_deref()) {
+                (Some(package), Some(stage))
+                    if (stage == dtnext_rules::act46side::MAIN_ENTRY
+                        || dtnext_rules::act46side::stage_belongs(stage))
+                        && outcome.applied && !outcome.is_practice && outcome.complete_state >= 2 =>
+                {
+                    dtnext_rules::act46side::refresh(&mut prepared, package, now, Some(stage))?
+                }
+                _ => None,
             };
             let checkin_counter = match (package.as_deref(), outcome.stage_id.as_deref()) {
                 (Some(package), Some(stage_id))
@@ -5099,6 +5135,7 @@ impl ShardWorker {
                 checkin_counter,
                 volcano,
                 volcano_unlocks,
+                outer_open,
             )
         };
         let stage_id = outcome.stage_id.as_deref();
@@ -5135,6 +5172,8 @@ impl ShardWorker {
             Some(persist::OP_ACT42SIDE)
         } else if stage_id.is_some_and(dtnext_rules::act44side::stage_belongs) {
             Some(persist::OP_ACT44SIDE)
+        } else if outer_open.is_some() || stage_id.is_some_and(dtnext_rules::act46side::stage_belongs) {
+            Some(persist::OP_ACT46SIDE)
         } else if stage_id.is_some_and(dtnext_rules::act45side::stage_belongs)
             || (stage_id == Some(dtnext_rules::act45side::MAIN_ENTRY)
                 && outcome.complete_state >= 2
@@ -5150,10 +5189,18 @@ impl ShardWorker {
                 && package.as_deref().is_some_and(|package| dtnext_rules::arkodc::rewarding(package, now)))
         {
             Some(persist::OP_ARKODC)
+        } else if stage_id.is_some_and(dtnext_rules::act55side::stage_belongs) {
+            Some(persist::OP_ACT55SIDE)
         } else if stage_id.is_some_and(dtnext_rules::act21side::stage_belongs) {
             Some(OP_QUEST_BATTLE_FINISH)
         } else if volcano {
             Some(persist::OP_ACT27SIDE)
+        } else if outcome.story_collection || stage_id.is_some_and(|stage| {
+            package.as_deref().is_some_and(|package| {
+                dtnext_rules::story_collection::stage_belongs(package, stage)
+            })
+        }) {
+            Some(persist::OP_STORY_COLLECTION)
         } else {
             None
         };
@@ -5236,7 +5283,7 @@ impl ShardWorker {
                 self.log_equip_missions(now, uid, &outcome.equip_missions);
             }
         }
-        let outer_open = if outcome.applied && !outcome.is_practice && outcome.complete_state >= 2 {
+        if outcome.applied && !outcome.is_practice && outcome.complete_state >= 2 {
             if outcome.stage_id.as_deref() == Some(dtnext_rules::act24side::MAIN_ENTRY) {
                 if let Err(error) = self.refresh_act24side(uid, now) {
                     tracing::warn!(uid, ?error, "refresh monster hunt activity after quest battle failed");
@@ -5247,13 +5294,7 @@ impl ShardWorker {
                     tracing::warn!(uid, ?error, "refresh arcade after quest battle failed");
                 }
             }
-            self.refresh_act46side(uid, now, outcome.stage_id.as_deref()).unwrap_or_else(|error| {
-                tracing::warn!(uid, ?error, "refresh reconstruction activity after quest battle failed");
-                None
-            })
-        } else {
-            None
-        };
+        }
         let part = self.tower_part(uid);
         let rewards = Self::granted_items_json(&outcome.rewards)?;
         let first_rewards = Self::granted_items_json(&outcome.first_rewards)?;
@@ -5290,6 +5331,10 @@ impl ShardWorker {
         activity_push.extend(outcome.trap_unlocks.iter().map(|trap| serde_json::json!({
             "path": "templateTrapUnlock",
             "payload": {"domainId": dtnext_rules::act32side::ID, "trapId": &trap.id, "isFirst": trap.is_first},
+        })));
+        activity_push.extend(outcome.snow_trap_unlocks.iter().map(|trap| serde_json::json!({
+            "path": "templateTrapUnlock",
+            "payload": {"domainId": dtnext_rules::act46side::TRAP_DOMAIN, "trapId": &trap.id, "isFirst": trap.is_first},
         })));
         let push_message = act54side::with_push(push_message, activity_push)?;
         let push_message =
@@ -6170,7 +6215,7 @@ impl ShardWorker {
         char_inst_id: Option<i64>,
     ) -> ShardResult {
         self.commit_depot_request(uid, now, OP_DEPOT_USE_FULL_POTENTIAL, |state, package| {
-            dtnext_rules::use_full_potential(state, package, item_id, char_inst_id)
+            dtnext_rules::use_full_potential(state, package, now, item_id, char_inst_id)
                 .map_err(ShardError::from)?;
             Ok((
                 serde_json::json!({}),
