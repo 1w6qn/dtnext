@@ -1175,6 +1175,128 @@
       "evidence": "PC 2.7.91 Torappu.Activity.CommonVasebreaker.ActVasebreakerService.BATTLE_FINISH 和继承 DefaultFinishBattleRequest/Response 的同族 DTO。"
     },
     {
+      "path": "/activity/act42d0/battleStart",
+      "request": "Act42D0NormalBattleStartRequest",
+      "response": "Act42D0NormalBattleStartResponse",
+      "request_base": "CrisisStartBattleBaseRequest",
+      "response_base": "CrisisStartBattleBaseResponse",
+      "request_fields": [
+        { "name": "actId", "ty": "string" },
+        { "name": "stageId", "ty": "string" },
+        { "name": "buffs", "ty": "List<string>" },
+        { "name": "squad", "ty": "CommonStartBattleRequest.SquadModel" },
+        { "name": "assistFriend", "ty": "SquadFriendData" }
+      ],
+      "response_fields": [
+        { "name": "result", "ty": "int" },
+        { "name": "battleId", "ty": "string" },
+        { "name": "pushMessage", "ty": "List<PlayerPushMessage>" },
+        { "name": "playerDataDelta", "ty": "PlayerDataDelta" }
+      ],
+      "evidence": "2.7.71 Torappu.Activity.Act42D0/Act42D0Service.cs:11 与同命名空间的 Act42D0NormalBattleStartRequest/Response。开战的选用效果字段为 buffs，squad 与 assistFriend 来自 CrisisStartBattleBaseRequest。"
+    },
+    {
+      "path": "/activity/act42d0/battleFinish",
+      "request": "Act42D0NormalBattleFinishRequest",
+      "response": "Act42D0NormalBattleFinishResponse",
+      "request_base": "CommonFinishBattleRequest",
+      "response_base": "CommonFinishBattleResponse",
+      "request_fields": [
+        { "name": "actId", "ty": "string" },
+        { "name": "data", "ty": "string" },
+        { "name": "battleData", "ty": "CommonFinishBattleRequest.BattleDataInRequest" }
+      ],
+      "response_fields": [
+        { "name": "result", "ty": "int" },
+        { "name": "apFailReturn", "ty": "int" },
+        { "name": "itemReturn", "ty": "List<CommonFinishBattleResponse.RewardModel>" },
+        { "name": "rewards", "ty": "List<CommonFinishBattleResponse.RewardModel>" },
+        { "name": "unusualRewards", "ty": "List<CommonFinishBattleResponse.RewardModel>" },
+        { "name": "overrideRewards", "ty": "List<CommonFinishBattleResponse.RewardModel>" },
+        { "name": "additionalRewards", "ty": "List<CommonFinishBattleResponse.RewardModel>" },
+        { "name": "diamondMaterialRewards", "ty": "List<CommonFinishBattleResponse.RewardModel>" },
+        { "name": "furnitureRewards", "ty": "List<CommonFinishBattleResponse.RewardModel>" },
+        { "name": "stageId", "ty": "string" },
+        { "name": "ratingLv", "ty": "int" },
+        { "name": "isNew", "ty": "bool" },
+        { "name": "milestoneGot", "ty": "int" },
+        { "name": "milestoneAfter", "ty": "int" },
+        { "name": "buffs", "ty": "List<string>" },
+        { "name": "finishTs", "ty": "long" },
+        { "name": "pushMessage", "ty": "List<PlayerPushMessage>" },
+        { "name": "playerDataDelta", "ty": "PlayerDataDelta" }
+      ],
+      "evidence": "2.7.71 Torappu.Activity.Act42D0/Act42D0Service.cs:14 与同命名空间的 Act42D0NormalBattleFinishRequest/Response。结算自有字段包含 ratingLv、buffs 等，继承 CommonFinishBattleRequest/Response。"
+    },
+    {
+      "path": "/activity/act42d0/challengeStart",
+      "request": "Act42D0ChallengeBattleStartRequest",
+      "response": "Act42D0ChallengeBattleStartResponse",
+      "request_base": "CrisisStartBattleBaseRequest",
+      "response_base": "CrisisStartBattleBaseResponse",
+      "request_fields": [
+        { "name": "actId", "ty": "string" },
+        { "name": "stageId", "ty": "string" },
+        { "name": "squad", "ty": "CommonStartBattleRequest.SquadModel" },
+        { "name": "assistFriend", "ty": "SquadFriendData" }
+      ],
+      "response_fields": [
+        { "name": "result", "ty": "int" },
+        { "name": "battleId", "ty": "string" },
+        { "name": "pushMessage", "ty": "List<PlayerPushMessage>" },
+        { "name": "playerDataDelta", "ty": "PlayerDataDelta" }
+      ],
+      "evidence": "2.7.71 Torappu.Activity.Act42D0/Act42D0Service.cs:17 与同命名空间的 Act42D0ChallengeBattleStartRequest/Response。挑战开战请求自有 actId 与 stageId，squad 与 assistFriend 来自 CrisisStartBattleBaseRequest。"
+    },
+    {
+      "path": "/activity/act42d0/challengeFinish",
+      "request": "Act42D0ChallengeBattleFinishRequest",
+      "response": "Act42D0ChallengeBattleFinishResponse",
+      "request_base": "CommonFinishBattleRequest",
+      "response_base": "CommonFinishBattleResponse",
+      "request_fields": [
+        { "name": "actId", "ty": "string" },
+        { "name": "data", "ty": "string" },
+        { "name": "battleData", "ty": "CommonFinishBattleRequest.BattleDataInRequest" }
+      ],
+      "response_fields": [
+        { "name": "result", "ty": "int" },
+        { "name": "apFailReturn", "ty": "int" },
+        { "name": "itemReturn", "ty": "List<CommonFinishBattleResponse.RewardModel>" },
+        { "name": "rewards", "ty": "List<CommonFinishBattleResponse.RewardModel>" },
+        { "name": "unusualRewards", "ty": "List<CommonFinishBattleResponse.RewardModel>" },
+        { "name": "overrideRewards", "ty": "List<CommonFinishBattleResponse.RewardModel>" },
+        { "name": "additionalRewards", "ty": "List<CommonFinishBattleResponse.RewardModel>" },
+        { "name": "diamondMaterialRewards", "ty": "List<CommonFinishBattleResponse.RewardModel>" },
+        { "name": "furnitureRewards", "ty": "List<CommonFinishBattleResponse.RewardModel>" },
+        { "name": "stageId", "ty": "string" },
+        { "name": "progress", "ty": "int" },
+        { "name": "isNew", "ty": "bool" },
+        { "name": "milestoneGot", "ty": "int" },
+        { "name": "milestoneAfter", "ty": "int" },
+        { "name": "finishTs", "ty": "long" },
+        { "name": "pushMessage", "ty": "List<PlayerPushMessage>" },
+        { "name": "playerDataDelta", "ty": "PlayerDataDelta" }
+      ],
+      "evidence": "2.7.71 Torappu.Activity.Act42D0/Act42D0Service.cs:20 与同命名空间的 Act42D0ChallengeBattleFinishRequest/Response。挑战结算自有进度字段为 progress:int，继承 CommonFinishBattleRequest/Response。"
+    },
+    {
+      "path": "/activity/act42d0/recvMilestone",
+      "request": "Act42D0RecvMilestoneRequest",
+      "response": "Act42D0RecvMilestoneResponse",
+      "response_base": "PlayerDeltaResponse",
+      "request_fields": [
+        { "name": "actId", "ty": "string" },
+        { "name": "milestones", "ty": "List<string>" }
+      ],
+      "response_fields": [
+        { "name": "items", "ty": "List<RewardItemModel>" },
+        { "name": "pushMessage", "ty": "List<PlayerPushMessage>" },
+        { "name": "playerDataDelta", "ty": "PlayerDataDelta" }
+      ],
+      "evidence": "2.7.71 Torappu.Activity.Act42D0/Act42D0Service.cs:23 与同命名空间的 Act42D0RecvMilestoneRequest/Response。领取请求传 milestones 字符串列表，响应继承 PlayerDeltaResponse 并声明 items。"
+    },
+    {
       "path": "/activity/bossRush/battleStart",
       "request": "BossRushStartBattleRequest",
       "response": "BossRushStartBattleResponse",
