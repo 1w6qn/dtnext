@@ -1537,3 +1537,5 @@ pub const OP_ACT32SIDE: u16 = 334;
 
 /// 矢量突破的活动状态、战斗凭证及领奖，以已提交分区记录。
 pub const OP_VEC_BREAK: u16 = 335;
+/// 争锋频道玩家进度及结算回执，随 OP_USER_COMMIT_V2 保存。
+pub const OP_ENEMY_DUEL: u16 = 336;
