@@ -274,10 +274,11 @@ pub fn stage_known(package: Option<&Package>, stage_id: &str) -> bool {
     }
 }
 
-/// /quest/unlockHideStage：确认已经满足隐藏任务的关卡，不自行制造战斗任务完成事实。
+/// /quest/unlockHideStage：确认已经满足隐藏任务的关卡。
 pub fn unlock_hide_stage(
     state: &mut PlayerState,
     package: Option<&Package>,
+    now: i64,
     stage_id: &str,
 ) -> Result<bool, RuleError> {
     let Some(package) = package else {
@@ -300,6 +301,8 @@ pub fn unlock_hide_stage(
     }
     let show_stage = definition.str("ShowStageId").unwrap_or("");
     if show_stage.is_empty()
+        || crate::act19side::stage_open(package, stage_id, now) == Some(false)
+        || !crate::act19side::player_stage_open(state, package, show_stage, now)
         || state
             .get_i64(&["dungeon", "stages", show_stage, "state"])
             .unwrap_or(0)
@@ -319,8 +322,13 @@ pub fn unlock_hide_stage(
     if !complete {
         return Err(RuleError::bad_request("隐藏关任务尚未全部完成"));
     }
-    let changed = state.set_i64(&["dungeon", "hideStages", stage_id, "unlock"], 1)?;
-    Ok(changed)
+    let mut draft = state.fork();
+    draft.set_i64(&["dungeon", "hideStages", stage_id, "unlock"], 1)?;
+    if crate::act19side::stage_belongs(stage_id) {
+        crate::act19side::seed_stage_entries(&mut draft, package, now)?;
+    }
+    *state = draft;
+    Ok(true)
 }
 
 // ---------------------------------------------------------------------------
