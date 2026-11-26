@@ -15543,6 +15543,86 @@
       "auth": true
     },
     {
+      "service": "activity/tryGetCharmFirstReward",
+      "path": "/activity/tryGetCharmFirstReward",
+      "method": "POST",
+      "request": "GetCharmFirstRewardRequest",
+      "response": "GetCharmFirstRewardResponse",
+      "envelope": "delta",
+      "priority": 1,
+      "status": 200,
+      "state": "implemented",
+      "source": "client-decompiled",
+      "body": {
+        "mode": "strict-object",
+        "fields": [
+          { "name": "activity_id", "wire": ["activityId"], "ty": "string", "required": true }
+        ]
+      },
+      "handler": "activity-try-get-charm-first-reward",
+      "auth": true,
+      "response_layout": {
+        "fields": [
+          { "name": "settles", "kind": "json" },
+          { "name": "coin_got", "wire": "coinGot", "kind": "json" },
+          { "name": "playerDataDelta", "kind": "delta" }
+        ]
+      }
+    },
+    {
+      "service": "activity/recycleCharms",
+      "path": "/activity/recycleCharms",
+      "method": "POST",
+      "request": "RecycleCharmsRequest",
+      "response": "RecycleCharmsResponse",
+      "envelope": "delta",
+      "priority": 1,
+      "status": 200,
+      "state": "implemented",
+      "source": "client-decompiled",
+      "body": {
+        "mode": "strict-object",
+        "fields": [
+          { "name": "activity_id", "wire": ["activityId"], "ty": "string", "required": true }
+        ]
+      },
+      "handler": "activity-recycle-charms",
+      "auth": true,
+      "response_layout": {
+        "fields": [
+          { "name": "settles", "kind": "json" },
+          { "name": "coin_got", "wire": "coinGot", "kind": "json" },
+          { "name": "items", "kind": "json" },
+          { "name": "playerDataDelta", "kind": "delta" }
+        ]
+      }
+    },
+    {
+      "service": "charm/setSquad",
+      "path": "/charm/setSquad",
+      "method": "POST",
+      "request": "CharmSetSquadRequest",
+      "response": "CharmSetSquadResponse",
+      "envelope": "delta",
+      "priority": 1,
+      "status": 200,
+      "state": "implemented",
+      "source": "client-decompiled",
+      "body": {
+        "mode": "strict-object",
+        "fields": [
+          { "name": "squad", "wire": ["squad"], "ty": "string-list", "required": true }
+        ]
+      },
+      "handler": "charm-set-squad",
+      "auth": true,
+      "response_layout": {
+        "fields": [
+          { "name": "playerDataDelta", "kind": "delta" }
+        ]
+      }
+    },
+    {
       "service": "activity/rewardMilestone",
       "path": "/activity/rewardMilestone",
       "method": "POST",

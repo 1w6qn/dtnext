@@ -602,11 +602,13 @@ fn standard_squad_valid(state: &mut PlayerState, squad: &Value, predefined: bool
 
 /// 从内容包解析一关的配置（关卡不在 StageTable → None）。
 pub fn resolve_stage(package: &Package, stage_id: &str) -> Option<StandardBattleStage> {
-    resolve_stage_record(package, stage_id, package.record(STAGE_TABLE, STAGES_CONTAINER, stage_id))
+    resolve_stage_record(
+        package, stage_id, package.record(STAGE_TABLE, STAGES_CONTAINER, stage_id), None,
+    )
 }
 
 pub(crate) fn resolve_stage_at(package: &Package, stage_id: &str, now: i64) -> Option<StandardBattleStage> {
-    resolve_stage_record(package, stage_id, stage_record_at(package, stage_id, now))
+    resolve_stage_record(package, stage_id, stage_record_at(package, stage_id, now), Some(now))
 }
 
 pub(crate) fn stage_record_at<'a>(package: &'a Package, stage_id: &str, now: i64) -> Option<dtnext_data::Record<'a>> {
@@ -617,7 +619,12 @@ pub(crate) fn stage_record_at<'a>(package: &'a Package, stage_id: &str, now: i64
     }
 }
 
-fn resolve_stage_record(package: &Package, stage_id: &str, record: Option<dtnext_data::Record<'_>>) -> Option<StandardBattleStage> {
+fn resolve_stage_record(
+    package: &Package,
+    stage_id: &str,
+    record: Option<Record<'_>>,
+    now: Option<i64>,
+) -> Option<StandardBattleStage> {
     let Some(record) = record else {
         // 悖论模拟（干员密录 mem_ 关卡）：不进 StageTable，按 handbook 元数据构造
         // 零理智/零经验/零金币、无前置、无掉落的可结算关卡片段。
@@ -638,10 +645,15 @@ fn resolve_stage_record(package: &Package, stage_id: &str, record: Option<dtnext
             unlock_conditions: Vec::new(),
         });
     };
-    Some(stage_from_record(package, stage_id, &record))
+    Some(stage_from_record(package, stage_id, &record, now))
 }
 
-fn stage_from_record(package: &Package, stage_id: &str, record: &Record<'_>) -> StandardBattleStage {
+fn stage_from_record(
+    package: &Package,
+    stage_id: &str,
+    record: &Record<'_>,
+    now: Option<i64>,
+) -> StandardBattleStage {
     let stage_id = record.str("StageId").unwrap_or(stage_id).to_string();
     let zone_id = record.str("ZoneId").unwrap_or("").to_string();
     let ap_cost = record.i64("ApCost").unwrap_or(0).max(0);
@@ -654,7 +666,15 @@ fn stage_from_record(package: &Package, stage_id: &str, record: &Record<'_>) -> 
     let danger_level = record.str("DangerLevel").unwrap_or("").to_string();
     let mut first_rewards = Vec::new();
     let mut drop_entries = Vec::new();
-    if let Some(drop_info) = record.table("StageDropInfo") {
+    let archived_rewards = if crate::act12side::is_stage(&stage_id)
+        && now.is_some_and(|now| crate::act12side::archived(package, now))
+    {
+        package.record("retro_table", "StageList", &stage_id)
+    } else {
+        None
+    };
+    let reward_record = archived_rewards.as_ref().unwrap_or(record);
+    if let Some(drop_info) = reward_record.table("StageDropInfo") {
         if let Some(list) = drop_info.list("DisplayDetailRewards") {
             for index in 0..list.len() {
                 let Some(entry) = list.table(index) else {
@@ -725,7 +745,7 @@ fn resolve_obsidian_stage(
     now: i64,
 ) -> Option<(StandardBattleStage, ObsidianBattleEntry)> {
     let record = obsidian::stage_record(package, stage_id, edition)?;
-    let mut stage = stage_from_record(package, stage_id, &record);
+    let mut stage = stage_from_record(package, stage_id, &record, Some(now));
     let entry = obsidian::configure(&mut stage, &record, edition, now);
     Some((stage, entry))
 }
@@ -746,6 +766,7 @@ pub(crate) fn resolve_player_stage_at(
     let stage = resolve_stage_at(package, stage_id, now)?;
     if stage_not_open_yet(package, &stage.stage_id, now)
         || !crate::act11d0::player_stage_open(state, package, &stage.stage_id, now)
+        || !crate::act12side::stage_available(state, package, now, &stage)
     {
         return None;
     }
@@ -862,6 +883,9 @@ fn squad_char_stats(state: &mut PlayerState, squad: &Value) -> Vec<(String, i64,
 pub fn stage_not_open_yet(package: &Package, stage_id: &str, now: i64) -> bool {
     if let Some(open) = crate::act11d0::stage_open(package, stage_id, now) {
         return !open;
+    }
+    if crate::act12side::is_stage(stage_id) && crate::act12side::active_id(package, now).is_some() {
+        return false;
     }
     if let Some(open) = crate::act29side::original_zone_open(package, stage_id, now) {
         return !open;
@@ -1107,9 +1131,10 @@ pub(crate) fn scan_unlock_chain(
     let mut writes: Vec<(String, Value)> = Vec::new();
     for &position in dependents {
         let stage_id = &index.ids[position];
-        if crate::act11d0::stage_belongs(stage_id)
-            && (stage_not_open_yet(package, stage_id, now)
-                || !crate::act11d0::player_stage_open(state, package, stage_id, now))
+        if crate::act12side::manual_fog_stage(package, now, stage_id)
+            || (crate::act11d0::stage_belongs(stage_id)
+                && (stage_not_open_yet(package, stage_id, now)
+                    || !crate::act11d0::player_stage_open(state, package, stage_id, now)))
         {
             continue;
         }
@@ -1751,6 +1776,13 @@ fn battle_start_checked(
             obsidian_entry,
         },
     )?;
+    if crate::act12side::is_stage(&stage.stage_id) {
+        crate::act12side::on_battle_start(state, package, now, &stage.stage_id, use_practice_ticket)?;
+        let charms = crate::act12side::battle_charms(
+            state, package, now, &stage.stage_id, options.is_replay,
+        );
+        ext_set(state, &["battle", PENDING_BATTLE, "act12Charms"], json!(charms))?;
+    }
     // 任务事件：消耗理智（CostAp 分支 0，按实扣理智累加）。WAL 重放走 battle_start_replay。
     crate::mission::on_cost_ap(state, package, ap_charged)?;
     Ok(StandardBattleStartOutcome {
@@ -1961,6 +1993,8 @@ fn battle_finish_checked(
     let stage = if obsidian::is_stage(&stage_id) {
         let edition = obsidian_entry.map_or(ObsidianEdition::Permanent, |entry| entry.edition);
         resolve_obsidian_stage(package, &stage_id, edition, started_at).map(|(stage, _)| stage)
+    } else if crate::act12side::is_stage(&stage_id) {
+        resolve_stage_at(package, &stage_id, now)
     } else {
         resolve_stage_at(package, &stage_id, started_at)
     };
@@ -2068,6 +2102,21 @@ fn battle_finish_checked(
             entry.ticket_cost - refund,
         )?;
     }
+    let activity_battle = crate::act12side::is_stage(&stage.stage_id)
+        .then(|| crate::act12side::active_id(package, now))
+        .flatten();
+    let charms: Vec<_> = pending.get("act12Charms")
+        .and_then(Value::as_array)
+        .into_iter().flatten()
+        .filter_map(Value::as_str).map(str::to_owned).collect();
+    let activity_battle = activity_battle.map(|activity_id| crate::act12side::MissionBattle {
+        activity_id,
+        stage_id: &stage.stage_id,
+        complete_state,
+        kills,
+        charms: &charms,
+        stats: report.get("battleData").and_then(|data| data.get("stats")),
+    });
     // —— 失败：state 0 → 1、记录遭遇敌人、按 noCostCnt/ApFailReturn 返还理智 ——
     if complete_state == FAIL_STATE && !campaign_entry {
         let mut refund = stage.ap_fail_return;
@@ -2119,6 +2168,10 @@ fn battle_finish_checked(
         if let Some(entry) = obsidian_entry {
             outcome.item_return =
                 obsidian::refund_tickets(state, &entry, entry.ticket_fail_return)?;
+        }
+        if let Some(battle) = &activity_battle {
+            crate::act12side::on_battle(state, package, now, battle)?;
+            crate::medal_progress::settle_dossoles_medals(state, package, now)?;
         }
         return Ok(outcome);
     }
@@ -2182,6 +2235,9 @@ fn battle_finish_checked(
         outcome.tuning_unlock =
             crate::act29side::on_battle_clear(state, package, now, &stage.stage_id, state_before)?;
     }
+    if let Some(battle) = &activity_battle {
+        crate::act12side::on_battle(state, package, now, battle)?;
+    }
     if outcome.complete_times_delta > 0 && !campaign_entry {
         outcome.tarot =
             crate::act54side::battle_clear(state, package, now, &stage, &battle_id, state_before >= 2)?;
@@ -2238,6 +2294,10 @@ fn battle_finish_checked(
         crate::act11d0::adjust_drops(
             package, started_at, &stage, victory_state, &mut first_reward_bundles, &mut drop_bundles,
         );
+        crate::act12side::adjust_drops(
+            package, now, &stage, victory_state, &battle_id,
+            &mut first_reward_bundles, &mut drop_bundles,
+        );
     }
     if let Some(entry) = obsidian_entry {
         obsidian::add_drops(
@@ -2267,6 +2327,9 @@ fn battle_finish_checked(
     if !furniture_bundles.is_empty() {
         outcome.furniture_rewards = grant_rewards(state, Some(package), now, &furniture_bundles)?;
     }
+    if activity_battle.is_some() {
+        crate::medal_progress::settle_dossoles_medals(state, package, now)?;
+    }
     // 出战干员信赖：3 星按 CompleteFavor，普通通关按 PassFavor（缺省 ApCost）。
     outcome.favor_gain = match victory_state {
         COMPLETE_STATE => stage.complete_favor.max(0),
@@ -2286,10 +2349,20 @@ fn battle_finish_checked(
                 .collect();
         }
     }
-    apply_battle_favor(
-        state, Some(package), started_at, &stage.stage_id, &squad, outcome.favor_gain,
-        &outcome.obsidian_favor_bonus,
-    );
+    if activity_battle.is_some() && outcome.favor_gain > 0 {
+        for inst in squad_inst_ids(&squad) {
+            let inst = inst.to_string();
+            let boosted = state.get_str(&["troop", "chars", &inst, "charId"])
+                .is_some_and(|id| crate::act12side::FAVOR.contains(&id.as_str()));
+            let multiplier = if boosted { 1.5 } else { 1.0 };
+            state.add_favor_point(&inst, outcome.favor_gain as f64 * multiplier);
+        }
+    } else {
+        apply_battle_favor(
+            state, Some(package), started_at, &stage.stage_id, &squad, outcome.favor_gain,
+            &outcome.obsidian_favor_bonus,
+        );
+    }
     // 剿灭关：击杀数计入每周合成玉进度并按上限发放 4003。
     if let Some((kind, _)) = campaign_gain {
         outcome.campaign_fee_before = crate::campaign::campaign_budget(state, package, now).0;
@@ -2653,6 +2726,11 @@ pub fn save_battle_replay(
         return Ok(None);
     };
     write_replay(state, &stage_id, replay)?;
+    if let Some(pending) = ext_get(state, &["battle", PENDING_BATTLE])
+        .filter(|pending| pending.get("battleId").and_then(Value::as_str) == Some(battle_id))
+    {
+        crate::act12side::record_replay_charms(state, &stage_id, &pending)?;
+    }
     Ok(Some(stage_id))
 }
 

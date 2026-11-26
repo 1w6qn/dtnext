@@ -3,6 +3,7 @@
 //! 该模块定义网络层可构造的命令形状；请求处理和状态提交仍由分片运行时负责。
 
 use super::*;
+pub use dtnext_rules::act12side::Action as Act12SideCommand;
 use dtnext_rules::grant::RewardBundle;
 
 mod rlv2;
@@ -1402,6 +1403,12 @@ pub enum ShardRequest {
         data: Option<String>,
         reply: oneshot::Sender<ShardResult>,
     },
+    Act12Side {
+        uid: String,
+        now: i64,
+        command: Act12SideCommand,
+        reply: oneshot::Sender<ShardResult>,
+    },
     Arcade {
         uid: String,
         now: i64,
@@ -2318,6 +2325,7 @@ impl ShardRequest {
             | Self::CharBuildAddonBattleStart { uid, now, .. }
             | Self::CharBuildAddonBattleFinish { uid, now, .. }
             | Self::QuestSaveBattleReplay { uid, now, .. }
+            | Self::Act12Side { uid, now, .. }
             | Self::Arcade { uid, now, .. }
             | Self::FootballBattleStart { uid, now, .. }
             | Self::Act29Side { uid, now, .. }

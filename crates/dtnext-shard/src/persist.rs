@@ -1523,3 +1523,4 @@ pub const OP_UNLOCK_STAGE_FOG: u16 = 317;
 pub const OP_WOLUMONDE_REFRESH: u16 = 318;
 /// 沃伦姆德活动任务领取（分区回执）。
 pub const OP_ACTIVITY_MISSION: u16 = 319;
+pub const OP_ACT12SIDE: u16 = 321;
