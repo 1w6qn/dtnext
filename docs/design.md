@@ -74,6 +74,9 @@
 
 活动玩法和领奖分别遵守 `activity_table` 的开放期、奖励期。登录与签到由分片按北京时间 04:00 推进。活动进度、奖励与领取标记随玩家分区一同提交，全服计数和玩家状态落同一分片事务后再汇总。业务覆盖见[审计导航](audit/README.md)，活动勋章见[模板实现](research/activity-medal-implementation.md)。
 
+- 共竞目标（`TEAM_QUEST`，2025 年国服 `act1teamquest`）在通关 3-8 后开放。PC 2.7.91 内容包提供开放期、两人小队、27 项任务的积分和 20 档里程碑，任务阈值取当期任务表。组队码、邀请收件箱、队员索引和个人统计镜像由各分片共享的 `team-quest.redb` 原子更新。申请退队于次日北京时间 04:00 生效，生效前可撤回。未领取的任务按当前队员重新累计，领取标记、已得积分和奖励随玩家分区写入 WAL。
+- 共竞目标读取 `act2multi` 的个人赛季统计。导入档可回算通关、嘉奖印章、称号和选手影集的可证下界，分享可读取已完成比赛、收到的点赞和协助玩家数。其余指标由服务端私有累计值 `dnExt.teamQuestStats.act2multi` 提供。当前 `MULTIPLAY_V3` 对局结算尚未接入，新比赛无法自动更新这些统计。组队窗口、退队后的计数、任务阈值和领奖口径见[国服公告](https://ak.hypergryph.com/news/0715.html)及 [PRTS 共竞目标](https://prts.wiki/w/促融共竞2共竞目标)。[玩家规则](../crates/dtnext-rules/src/team_quest.rs) · [统计读取](../crates/dtnext-rules/src/team_quest/progress.rs) · [小队持久化](../crates/dtnext-shard/src/team_quest/journal.rs)
+
 - 争锋频道（国服青草城、蜜果城、绿藤城）从内容包读取活动与领赏窗口、五种模式、回合参数、每日活跃和里程碑。单人战报绑定已登记的战斗编号，校验回合与礼物点变化后结算。多人 TCP 房间串行推进观赛，客户端用同一回合种子播放战斗，服务端按真人的多数结果结算。匹配最多等待 15 秒聚集本服玩家，随后用内容表 NPC 补位。分片保存各玩家的会话结算凭证，发放积分、活跃奖励与勋章时通过 WAL 同批提交领取状态。连接配置见[协议契约](data/03-protocol.md#请求体与路由)。规则参见[青草城](https://prts.wiki/w/争锋频道：青草城)、[蜜果城](https://prts.wiki/w/争锋频道：蜜果城)、[绿藤城](https://prts.wiki/w/争锋频道：绿藤城)和[国服七周年公告](https://ak.hypergryph.com/news/3046)。
 
 - 500 万下载纪念限时任务（2019 年国服 `MISSION_ONLY`／`0D5act`）在奖励窗口内同步活动入口、任务和组状态。16 项任务的条件、阈值和奖励取内容包。战斗结算按参考模板在真实通关时累计理智净消耗和击杀，其他计数取实际扣除的龙门币和干员获得的经验。单项奖励中省略的类型由物品表和干员表解析。全部单项奖励领取后，组领奖接口一次性发放阿米娅「报童」。奖励期满后移除入口，保留任务进度和领取标记。见[活动规则](../crates/dtnext-rules/src/mission/mission_only.rs)、[官方公告](https://ak.hypergryph.com/news/201905193.html)和[PRTS 任务表 r430441](https://prts.wiki/w/下载人数突破500万纪念活动?oldid=430441)。

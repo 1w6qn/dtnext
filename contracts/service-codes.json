@@ -4,6 +4,38 @@
  "note": "客户端 ServiceCode 面（含服务端补充项）。path 已归一化（trim + 补前导 /），raw_path 保留原始字面量（含无前导斜杠、尾随空格等畸形）；match 表示该路径与客户端常量的对应方式：exact 精确常量、segment 段拼接、loose 宽松匹配、missing 客户端无此常量（服务端独有）；refs 为同批路由统计命中条数。",
  "codes": [
   {
+   "code": "TEAM_QUEST_REFRESH_INFO",
+   "path": "/activity/teamQuest/refreshInfo",
+   "raw_path": "/activity/teamQuest/refreshInfo",
+   "match": "exact",
+   "refs": 0,
+   "note": "客户端 Lua TeamQuestDefine.lua 中 TeamQuestServiceCode.REFRESH_INFO。"
+  },
+  {
+   "code": "TEAM_QUEST_CONFIRM_MISSION_LIST",
+   "path": "/activity/teamQuest/confirmMissionList",
+   "raw_path": "/activity/teamQuest/confirmMissionList",
+   "match": "exact",
+   "refs": 0,
+   "note": "客户端 Lua TeamQuestDefine.lua 中 TeamQuestServiceCode.CONFIRM_MISSION_LIST。"
+  },
+  {
+   "code": "TEAM_QUEST_JOIN_TEAM",
+   "path": "/activity/teamQuest/joinTeam",
+   "raw_path": "/activity/teamQuest/joinTeam",
+   "match": "exact",
+   "refs": 0,
+   "note": "客户端 Lua TeamQuestDefine.lua 中 TeamQuestServiceCode.JOIN_TEAM。"
+  },
+  {
+   "code": "TEAM_QUEST_LEAVE_TEAM",
+   "path": "/activity/teamQuest/leaveTeam",
+   "raw_path": "/activity/teamQuest/leaveTeam",
+   "match": "exact",
+   "refs": 0,
+   "note": "客户端 Lua TeamQuestDefine.lua 中 TeamQuestServiceCode.QUIT_TEAM。"
+  },
+  {
    "code": "FLOAT_PARADE_RAFFLE",
    "path": "/activity/floatParade/raffle",
    "raw_path": "/activity/floatParade/raffle",

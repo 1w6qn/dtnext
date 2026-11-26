@@ -11,7 +11,7 @@ use tokio::net::TcpListener;
 
 use dtnext_contract::Handler;
 use dtnext_core::{respond, Clock};
-use dtnext_shard::{ClueOp, ShardRequest, ShardResult};
+use dtnext_shard::{ClueOp, ShardRequest, ShardResult, TeamQuestCommand};
 
 use crate::state::ServerState;
 
@@ -75,6 +75,9 @@ mod arcade_routes;
 
 #[path = "act_dp_routes.rs"]
 mod act_dp_routes;
+
+#[path = "team_quest_routes.rs"]
+mod team_quest_routes;
 
 #[path = "boss_rush_routes.rs"]
 mod boss_rush_routes;
@@ -3122,11 +3125,42 @@ async fn handle_inner(
             .await;
             Ok(shard_reply(out, endpoint.status))
         }
+        Handler::TeamQuestRefreshInfo
+        | Handler::TeamQuestConfirmMissionList
+        | Handler::TeamQuestJoinTeam
+        | Handler::TeamQuestLeaveTeam => {
+            team_quest_routes::dispatch(
+                handler,
+                &state,
+                &uid,
+                &body,
+                clock.server_time_seconds(),
+                endpoint.status,
+            )
+            .await
+        }
         Handler::InviteRefreshList => {
             let Some(req) = dtnext_contract::request::InvitedRefreshRequest::parse(&body).ok()
             else {
                 return Ok(bad_request());
             };
+            if let Some(activity_id) = team_quest_routes::invite_activity(
+                &state,
+                req.invite_type.as_deref(),
+                req.invite_id.as_deref(),
+            ) {
+                return Ok(
+                    team_quest_routes::send(
+                        &state,
+                        &uid,
+                        clock.server_time_seconds(),
+                        activity_id,
+                        TeamQuestCommand::RefreshInvites,
+                        endpoint.status,
+                    )
+                    .await,
+                );
+            }
             if crate::arkhub::is_hall_invite(req.invite_type.as_deref(), req.invite_id.as_deref()) {
                 return Ok(crate::arkhub::refresh_invites(&state, &uid, clock).await);
             }
@@ -3141,6 +3175,27 @@ async fn handle_inner(
             let Some(req) = dtnext_contract::request::InviteRequest::parse(&body).ok() else {
                 return Ok(bad_request());
             };
+            if let Some(activity_id) = team_quest_routes::invite_activity(
+                &state,
+                req.invite_type.as_deref(),
+                req.invite_id.as_deref(),
+            ) {
+                let Some(to_uid) = req.to_uid else {
+                    return Ok(bad_request());
+                };
+                let is_friend = state.social().read(|social| social.has_friend(&uid, &to_uid));
+                return Ok(
+                    team_quest_routes::send(
+                        &state,
+                        &uid,
+                        clock.server_time_seconds(),
+                        activity_id,
+                        TeamQuestCommand::SendInvite { to_uid, is_friend },
+                        endpoint.status,
+                    )
+                    .await,
+                );
+            }
             if crate::arkhub::is_hall_invite(req.invite_type.as_deref(), req.invite_id.as_deref()) {
                 return Ok(crate::arkhub::send_invite(&state, &uid, req.to_uid.as_deref(), clock).await);
             }
@@ -3154,6 +3209,32 @@ async fn handle_inner(
             else {
                 return Ok(bad_request());
             };
+            if let Some(activity_id) = team_quest_routes::invite_activity(
+                &state,
+                req.invite_type.as_deref(),
+                req.invite_id.as_deref(),
+            ) {
+                let (Some(from_uid), Some(from_idx), Some(operate)) =
+                    (req.from_uid, req.from_idx, req.operate)
+                else {
+                    return Ok(bad_request());
+                };
+                return Ok(
+                    team_quest_routes::send(
+                        &state,
+                        &uid,
+                        clock.server_time_seconds(),
+                        activity_id,
+                        TeamQuestCommand::ProcessInvite {
+                            from_uid,
+                            from_idx,
+                            operate,
+                        },
+                        endpoint.status,
+                    )
+                    .await,
+                );
+            }
             if crate::arkhub::is_hall_invite(req.invite_type.as_deref(), req.invite_id.as_deref()) {
                 return Ok(crate::arkhub::process_invite(&state, &uid, req, clock).await);
             }
@@ -3176,6 +3257,26 @@ async fn handle_inner(
             else {
                 return Ok(bad_request());
             };
+            if let Some(activity_id) = team_quest_routes::invite_activity(
+                &state,
+                req.invite_type.as_deref(),
+                req.invite_id.as_deref(),
+            ) {
+                let Some(operate) = req.operate else {
+                    return Ok(bad_request());
+                };
+                return Ok(
+                    team_quest_routes::send(
+                        &state,
+                        &uid,
+                        clock.server_time_seconds(),
+                        activity_id,
+                        TeamQuestCommand::SwitchInvite { operate },
+                        endpoint.status,
+                    )
+                    .await,
+                );
+            }
             let now = clock.server_time_seconds();
             let uid_for_shard = uid.clone();
             let out = send_to_shard(&state, &uid, |reply| ShardRequest::InviteSwitchAccept {

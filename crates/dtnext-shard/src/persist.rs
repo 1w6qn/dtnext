@@ -1549,3 +1549,5 @@ pub const OP_ENEMY_DUEL: u16 = 340;
 pub const OP_ACT_DP: u16 = 341;
 pub const OP_FLOAT_PARADE: u16 = 342;
 pub const OP_MAIN_BUFF: u16 = 343;
+/// 共竞目标投影与玩家领奖，随 OP_USER_COMMIT_V2 恢复已提交分区。
+pub const OP_TEAM_QUEST: u16 = 344;

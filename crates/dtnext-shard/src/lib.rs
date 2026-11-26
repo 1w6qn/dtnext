@@ -24,6 +24,7 @@ mod act46side;
 mod act54side;
 mod act55side;
 mod act_dp;
+mod team_quest;
 mod activity_checkin;
 mod activity_mission;
 mod mainline_bp;
@@ -67,6 +68,7 @@ pub use dtnext_rules::act27side::Action as Act27SideCommand;
 pub use dtnext_rules::act38side::PlateSlot as FireworkPlateSlot;
 pub use dtnext_rules::act17side::{Action as Act17SideCommand, TechBranch as Act17SideTechBranch};
 pub use dtnext_rules::social_profile::SocialProfileContext;
+pub use request::TeamQuestCommand;
 pub use request::parse_recycle_cost_items;
 pub use resources::import_switch_releases;
 pub use request::{
@@ -588,6 +590,7 @@ impl ShardWorker {
         self.refresh_vec_break(uid, ts)?;
         self.refresh_boss_rush(uid, ts)?;
         self.refresh_act_dp(uid, ts)?;
+        self.refresh_team_quest(uid, ts)?;
         self.refresh_arkodc(uid, ts)?;
         self.refresh_autochess(uid, ts)?;
         self.refresh_enemy_duel(uid, ts)?;
@@ -680,6 +683,7 @@ impl ShardWorker {
         self.refresh_vec_break(uid, ts)?;
         self.refresh_boss_rush(uid, ts)?;
         self.refresh_act_dp(uid, ts)?;
+        self.refresh_team_quest(uid, ts)?;
         self.refresh_arkodc(uid, ts)?;
         self.refresh_enemy_duel(uid, ts)?;
         self.refresh_recruit_only(uid, ts)?;
@@ -3017,7 +3021,7 @@ impl ShardWorker {
             .expect("player entry was just ensured");
         let part = player.take_delta_part();
         Ok(ShardReply {
-            bytes: Bytes::from(response::invite_process_body(part.as_bytes())),
+            bytes: Bytes::from(response::invite_process_body(0, part.as_bytes())),
             gzip: false,
         })
     }
@@ -5081,7 +5085,9 @@ impl ShardWorker {
         if wrong_entry {
             return self.quest_battle_finish_shell(uid, 1, act24_id.is_some());
         }
-        let package = self.resources.package.clone();
+        let resources = self.resources.clone();
+        let package = resources.package.clone();
+        let persist_team_quest_unlock = self.store.is_some();
         let (
             outcome,
             social_patch,
@@ -5117,6 +5123,13 @@ impl ShardWorker {
                         )?);
                         if prepared.version() != version {
                             entry_operation = Some(persist::OP_ACT_DP);
+                        }
+                    }
+                    if outcome.stage_id.as_deref() == Some(dtnext_rules::team_quest::MAIN_ENTRY) {
+                        let version = prepared.version();
+                        team_quest::refresh_player(&mut prepared, &resources, uid, now)?;
+                        if persist_team_quest_unlock && prepared.version() != version {
+                            entry_operation = Some(persist::OP_TEAM_QUEST);
                         }
                     }
                 }
