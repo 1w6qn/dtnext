@@ -29,6 +29,7 @@ use crate::grant::{merge_item, RewardBundle};
 use crate::item::{is_consumable_type, status_field};
 use crate::shop::{bought_count, good_window_open, skin_exists, ShopListKind, ShopTables};
 use crate::shop_items::{charge_consumable, grant_rewards};
+use crate::template_shop::act38side as firework_exchange;
 use crate::{GrantedItem, RuleError};
 
 /// 购买结果：`accepted = false` 表示业务拒绝且未提交状态；调用方必须返回明确错误。
@@ -611,6 +612,15 @@ pub fn buy_store_good(
             let Some((item_id, item_ty, item_count)) = good_item(&good) else {
                 return Ok(BuyOutcome::rejected());
             };
+            if item_id == firework_exchange::PERFUMER_SKIN
+                && item_ty == "CHAR_SKIN"
+                && state
+                    .get_i64(&["skin", "characterSkins", &item_id])
+                    .unwrap_or_default()
+                    > 0
+            {
+                return Ok(BuyOutcome::rejected());
+            }
             let price =
                 field_i64(&good, "price").ok_or_else(|| RuleError::internal("商品缺少价格"))?;
             let avail = field_i64(&good, "availCount").unwrap_or(-1);
@@ -877,8 +887,6 @@ fn buy_progress_tier(
     else {
         return Ok(BuyOutcome::rejected());
     };
-    // progressInfo 按整对象读改写：写单个档位会把该档存成 Raw，下一档读取时
-    // `progressInfo.<pgid>.order` 这类更深路径就取不到值。
     let mut progress = state
         .get(&["shop", store, "progressInfo"])
         .filter(Value::is_object)
@@ -887,8 +895,16 @@ fn buy_progress_tier(
         .get(progress_good_id)
         .cloned()
         .unwrap_or_else(|| json!({}));
-    let order = entry.get("order").and_then(value_i64).unwrap_or(1).max(1);
+    let mut order = entry.get("order").and_then(value_i64).unwrap_or(1).max(1);
     let bought_times = entry.get("count").and_then(value_i64).unwrap_or(0);
+    let erato = progress_good_id == firework_exchange::ERATO_CERT_PROGRESS
+        && tiers
+            .first()
+            .and_then(good_item)
+            .is_some_and(|(id, ty, _)| id == firework_exchange::ERATO && ty == "CHAR");
+    if erato {
+        order = order.max(firework_exchange::erato_order(state));
+    }
     let Some(tier) = tiers.get((order - 1) as usize) else {
         return Ok(BuyOutcome::rejected());
     };
@@ -927,6 +943,9 @@ fn buy_progress_tier(
     } else {
         Vec::new()
     };
+    if erato {
+        firework_exchange::refresh_firework_exchange(state)?;
+    }
     Ok(BuyOutcome::accepted(items))
 }
 

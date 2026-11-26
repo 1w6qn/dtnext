@@ -460,6 +460,7 @@ pub struct FinishStoryOutcome {
     /// 本次结算新解锁的关卡 id（内部 StageTable.UnlockCondition 链扫描结果，不单独下发）。
     pub unlock_stages: Vec<String>,
     pub carving_unlock: Option<String>,
+    pub firework_unlocks: crate::act38side::Unlocks,
     pub informant_unlock: Option<String>,
     pub newspaper_unlocks: crate::act55side::Unlocks,
     pub activity_push: Vec<Value>,
@@ -556,6 +557,7 @@ pub fn finish_story_stage(
     )?;
     crate::act13d5::on_stage_clear(&mut draft, package, now, stage_id)?;
     let carving_unlock = crate::act35side::refresh(&mut draft, package, now, Some((stage_id, 0)))?;
+    let firework_unlocks = crate::act38side::refresh(&mut draft, package, now, Some(stage_id))?;
     let informant_unlock = crate::act44side::refresh(&mut draft, package, now, Some(stage_id))?;
     let newspaper_unlocks = crate::act55side::refresh(&mut draft, package, now, Some(stage_id))?;
     activity_push.extend(crate::act54side::refresh(&mut draft, package, now, Some(stage_id))?.push);
@@ -565,6 +567,7 @@ pub fn finish_story_stage(
         rewards,
         unlock_stages,
         carving_unlock,
+        firework_unlocks,
         informant_unlock,
         newspaper_unlocks,
         activity_push,

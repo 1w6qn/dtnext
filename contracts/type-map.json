@@ -7,14 +7,14 @@
     "classes": 24518,
     "request_classes": 747,
     "response_classes": 686,
-    "paths": 472,
-    "both": 369,
+    "paths": 474,
+    "both": 371,
     "request_only": 3,
     "response_only": 2,
     "unmatched": 98,
     "bind_pairs": 13,
     "bind_hits": 13,
-    "manual_overrides": 233
+    "manual_overrides": 235
   },
   "ground_truth": [
     {
@@ -7791,6 +7791,72 @@
       },
       "envelope": "delta",
       "evidence": "2.7.71 Assembly-CSharp/Torappu.Network/ServiceCode.cs:305 定义 VOUCHER_GACHA；Torappu/VoucherGachaDetailRequest.cs:6-18 为 instId:string/itemId:string/charId:string，VoucherGachaDetailResponse.cs:7-11 继承 PlayerDeltaResponse，自有 items:List<ItemGet>。原生类名比路径多 Detail，不能误配 useCharGachaVoucher 的 charGet 响应。"
+    },
+    {
+      "path": "/firework/changeAnimal",
+      "request": {
+        "class": "FireworkChangeAnimalRequest",
+        "confidence": "manual-override",
+        "base": null,
+        "fields": [
+          {
+            "name": "animal",
+            "ty": "string"
+          },
+          {
+            "name": "groupId",
+            "ty": "string"
+          }
+        ]
+      },
+      "response": {
+        "class": "FireworkChangeAnimalResponse",
+        "confidence": "manual-override",
+        "base": "PlayerDeltaResponse",
+        "fields": [
+          {
+            "name": "playerDataDelta",
+            "ty": "PlayerDataDelta"
+          },
+          {
+            "name": "animal",
+            "ty": "string"
+          }
+        ]
+      },
+      "envelope": "delta",
+      "evidence": "PC 2.7.91 Torappu.UI.Firework.FireworkService.CHANGE_ANIMAL 与同命名空间 FireworkChangeAnimalRequest/Response。"
+    },
+    {
+      "path": "/firework/savePlateSlots",
+      "request": {
+        "class": "FireworkSavePlateSlotRequest",
+        "confidence": "manual-override",
+        "base": null,
+        "fields": [
+          {
+            "name": "groupId",
+            "ty": "string"
+          },
+          {
+            "name": "slots",
+            "ty": "List<FireworkData.PlateSlotData>"
+          }
+        ]
+      },
+      "response": {
+        "class": "FireworkSavePlateSlotResponse",
+        "confidence": "manual-override",
+        "base": "PlayerDeltaResponse",
+        "fields": [
+          {
+            "name": "playerDataDelta",
+            "ty": "PlayerDataDelta"
+          }
+        ]
+      },
+      "envelope": "delta",
+      "evidence": "PC 2.7.91 Torappu.UI.Firework.FireworkService.SAVE_PLATE_SLOTS 与同命名空间 FireworkSavePlateSlotRequest/Response。"
     },
     {
       "path": "/gacha/advancedGacha",

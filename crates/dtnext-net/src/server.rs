@@ -440,7 +440,11 @@ async fn handle_inner(
             .await;
             Ok(shard_reply(out, endpoint.status))
         }
-        Handler::Act38sideGetInfo | Handler::Act38sideCompletePuzzle | Handler::Act38sideUseHint => {
+        Handler::Act38sideGetInfo
+        | Handler::Act38sideCompletePuzzle
+        | Handler::Act38sideUseHint
+        | Handler::FireworkChangeAnimal
+        | Handler::FireworkSavePlateSlots => {
             act38side_routes::dispatch(handler, &state, &uid, &body, clock, endpoint.status).await
         }
         Handler::Act42sideGetDailyRewards

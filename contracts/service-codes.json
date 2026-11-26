@@ -1858,6 +1858,22 @@
    "refs": 0
   },
   {
+   "code": "CHANGE_ANIMAL",
+   "path": "/firework/changeAnimal",
+   "raw_path": "/firework/changeAnimal",
+   "match": "exact",
+   "refs": 0,
+   "note": "PC 2.7.91 Torappu.UI.Firework.FireworkService.CHANGE_ANIMAL。"
+  },
+  {
+   "code": "SAVE_PLATE_SLOTS",
+   "path": "/firework/savePlateSlots",
+   "raw_path": "/firework/savePlateSlots",
+   "match": "exact",
+   "refs": 0,
+   "note": "PC 2.7.91 Torappu.UI.Firework.FireworkService.SAVE_PLATE_SLOTS。"
+  },
+  {
    "code": "ADVANCED_GACHA",
    "path": "/gacha/advancedGacha",
    "raw_path": "/gacha/advancedGacha",

@@ -1884,6 +1884,15 @@ pub(super) fn run_shard(
                 let out = worker.act38side_command(&uid, now, &activity_id, command);
                 let _ = reply.send(out);
             }
+            ShardRequest::FireworkWorkshop {
+                uid,
+                now,
+                command,
+                reply,
+            } => {
+                let out = worker.firework_workshop_command(&uid, now, command);
+                let _ = reply.send(out);
+            }
             ShardRequest::Act42Side {
                 uid,
                 now,
