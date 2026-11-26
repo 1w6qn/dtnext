@@ -83,7 +83,7 @@
 
   三期窗口使用 PC 2.7.91 内容包，活动起点早于对应公告的实际上线时间。EP15 再战激励在开战时正常扣除理智，未通关关卡失败时全额返还。信赖按 PRTS 记录在消耗理智的主题曲及资源收集关卡增加 50%，线索战报计数在胜利结算时累计。EG-7 至 EG-11 校验章节通关与纪念物，剧情完成和一次性领奖写入 `dungeon.cowLevel`。离解复合商店按公开货单恢复，历史存档核对了前 13 个商品键，其余商品键与分组采用同类商店结构。罗德岛物资补给 IX 使用 3,838 次国服实测频数，VIII 和 X 沿用 IX 的稀有度比例并在各稀有度内等权，部署目录可覆盖。[PRTS 离解复合](https://prts.wiki/w/离解复合) · [PRTS 反常光谱](https://prts.wiki/w/反常光谱) · [PRTS 相变临界](https://prts.wiki/w/相变临界) · [PRTS EG-11](https://prts.wiki/w/EG-11_时间之后) · [企鹅物流国服补给 IX](https://penguin-stats.io/PenguinStats/api/v2/result/matrix?server=CN&show_closed_zones=true&stageFilter=randomMaterial_12)
 
-  EG-11 当前使用存档已有的「AMa-10」。17-18 的隐藏掉落要求击碎「终始」阶段的全部防火墙漏洞，结算仍缺可识别这一条件的战报字段。[PRTS 17-18](https://prts.wiki/w/17-18)
+  EG-11 当前使用存档已有的「AMa-10」。17-18 的隐藏掉落要求击碎「终始」阶段的全部防火墙漏洞。两份本地内容包仅在展示奖励列出该道具，`ConditionalDropInfo` 均为空。PC 2.7.91 的原生 `DestroyWallTile` 更新墙体与地块，标准 `/quest/battleFinish` 读取聚合战报，`Mainline17BattleUIPlugin` 继承空的原生 `HookBattleData`。17-18 的限时与常驻关卡均设置 `CanBattleReplay=false`。自动发放仍缺成功掉落时的原版结算证据，尤其是客户端运行期热修的行为。[PRTS 17-18](https://prts.wiki/w/17-18)
 - 哗啦啦祈愿牌（2023 国服 `act1flip`）每日首次可翻一张，当日未触发幸运翻牌则次日首翻保底。16 张普通奖励按当期奖品表复原并等权、不放回抽取，未触发保底时的幸运概率采用本地 50%，普通奖励的内部编号按本地顺序分配，两个展示家具沿用客户端编号。配置中的牌位、大奖礼包与理智过期时间来自 `DynActs`，联动券使用寻访表的有效期。翻牌结果及奖励随玩家分区提交，未触发幸运的日期保存在 `dnExt`。[官方活动公告](https://ak.hypergryph.com/news/2023033669.html) · [PRTS 奖品表 r402161](https://prts.wiki/w/哗啦啦祈愿牌?oldid=402161)
 - 开关签到（`SWITCH_ONLY`）按内容包原始奖励 ID 发放。全平台 PV 达标时间由运营写入 `data/activity/switch-releases.json`，格式为活动 ID 到「奖励 ID → Unix 秒」的映射。比如 `{"act1switch":{"act1switch_reward_50W":1688112000}}` 中的时间是配置示例。重启读取文件并更新配置库，文件缺席时沿用库中配置。历史活动缺少可核实的达标时间，未配置的档位保持锁定。同步与领奖都会推进到期档位，已开放或领取的档位保留在玩家存档中。[国服宿于繁星公告](https://ak.hypergryph.com/news/2023065436.html) · [PRTS 登览锦绣规则](https://prts.wiki/w/明日方舟×中国国家地理合作活动)
 
