@@ -4,7 +4,7 @@ use serde_json::json;
 
 use super::{
     ensure_medal_entry, entry_done, in_activity_window, mark_pending_finished, medal_defs,
-    param_num, refresh_ungrouped_activity_medals, saved_progress, settle_collection_defs,
+    param_num, saved_progress, settle_collection_defs, settle_ungrouped_activity_medals,
     ACTIVITY_BASIC_INFO, ACTIVITY_TABLE,
 };
 use crate::RuleError;
