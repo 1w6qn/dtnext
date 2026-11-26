@@ -52,11 +52,12 @@ pub(super) fn load(package: &Package, id: &str) -> Result<Activity, RuleError> {
         .ok_or_else(|| RuleError::bad_request(format!("相谈室·御影活动配置无效：{id}")))
 }
 
-pub(super) fn active_id(package: &Package, now: i64) -> Option<&str> {
+pub(super) fn active_id(package: &Package, now: i64, reward_period: bool) -> Option<&str> {
     details(package)
         .filter_map(|(id, _)| {
-            let (start, _, reward_end) = schedule(package, id)?;
-            (start..=reward_end).contains(&now).then_some((start, id))
+            let (start, end, reward_end) = schedule(package, id)?;
+            let until = if reward_period { reward_end } else { end };
+            (start..=until).contains(&now).then_some((start, id))
         })
         .max()
         .map(|(_, id)| id)
@@ -70,27 +71,6 @@ pub(super) fn token<'a>(package: &'a Package, id: &str) -> Option<(&'a str, Stri
     let constants = detail(package, id)?.table("ConstData")?;
     let (id, item_type) = token_fields(package, constants)?;
     Some((id, item_type.to_owned()))
-}
-
-pub(super) fn repeat_reward(
-    package: &Package,
-    activity_id: &str,
-    item_id: &str,
-) -> Option<RewardBundle> {
-    let replication = package.record("replicate_table", "Replications", activity_id)?;
-    let entries = replication.list("ReplicateList")?;
-    tables(entries).flatten().find_map(|entry| {
-        let item = entry.table("Item")?;
-        if item.str("Id") != Some(item_id) {
-            return None;
-        }
-        let mut reward = read_reward(package, entry.table("ReplicateTokenItem")?)?;
-        if reward.id != "REP_COIN" || reward.item_type != "REP_COIN" {
-            return None;
-        }
-        reward.count = reward.count.checked_mul(positive(item, "Count")?)?;
-        Some(reward)
-    })
 }
 
 fn schedule(package: &Package, id: &str) -> Option<(i64, i64, i64)> {
