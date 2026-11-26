@@ -1379,6 +1379,7 @@ pub enum ShardRequest {
         uid: String,
         now: i64,
         data: Option<String>,
+        battle_data: Option<serde_json::Value>,
         reply: oneshot::Sender<ShardResult>,
     },
     /// /charBuild/addonStage/battleStart（WAL op=208；悖论模拟 mem_ 关卡）。

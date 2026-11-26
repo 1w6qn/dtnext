@@ -6,6 +6,12 @@ use crate::RuleError;
 use crate::grant::RewardBundle;
 
 pub(super) const TYPE: &str = "TYPE_ACT29SIDE";
+pub(super) const FAVOR: [&str; 4] = [
+    "char_245_cello",
+    "char_4098_vvana",
+    "char_4011_lessng",
+    "char_4109_baslin",
+];
 pub(crate) const ORIGINAL: &str = "act29side";
 pub(crate) const RERUN: &str = "act29sre";
 const ACTIVITY_IDS: [&str; 2] = [ORIGINAL, RERUN];
@@ -65,6 +71,8 @@ fn schedule(package: &Package, id: &str) -> Option<Schedule> {
     let start = basic.i64("StartTime")?;
     let end = basic.i64("EndTime")?;
     let reward_end = basic.i64("RewardEndTime")?;
+    // PC 2.7.71 的 Act29sideEntryTuningViewModel 在超过 EndTime 时关闭玩法入口。
+    // 复刻的 act29sre_invest 跨日追踪也在 EndTime 截止。
     (activity_type == TYPE
         && basic.str("Id") == Some(id)
         && start > 0

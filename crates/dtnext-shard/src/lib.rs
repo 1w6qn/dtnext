@@ -4983,13 +4983,9 @@ impl ShardWorker {
             let player = self.player_mut(uid).map_err(anyhow_to_shard)?;
             let mut prepared = player.player.fork();
             let pending = dtnext_rules::ext::ext_get(&mut prepared, &["battle", "pendingBattle"]);
-            let outcome = if act24_id.is_some() {
-                dtnext_rules::act24side_battle_finish(
-                    &mut prepared, package.as_deref(), now, data, battle_data,
-                )
-            } else {
-                dtnext_rules::standard_battle_finish(&mut prepared, package.as_deref(), now, data)
-            }?;
+            let outcome = dtnext_rules::standard_battle_finish(
+                &mut prepared, package.as_deref(), now, data, battle_data,
+            )?;
             let checkin_counter = match (package.as_deref(), outcome.stage_id.as_deref()) {
                 (Some(package), Some(stage_id))
                     if outcome.applied && !outcome.is_practice && outcome.complete_times_delta > 0 =>
@@ -5064,6 +5060,8 @@ impl ShardWorker {
             Some(persist::OP_ACT24SIDE)
         } else if stage_id.is_some_and(dtnext_rules::act12side::is_stage) {
             Some(persist::OP_ACT12SIDE)
+        } else if stage_id.is_some_and(dtnext_rules::act29side::stage_belongs) {
+            Some(persist::OP_ACT29SIDE)
         } else if stage_id.is_some_and(dtnext_rules::act21side::stage_belongs) {
             Some(OP_QUEST_BATTLE_FINISH)
         } else {
@@ -5984,6 +5982,7 @@ impl ShardWorker {
                 package.as_deref(),
                 now,
                 data,
+                None,
             )
             .map_err(ShardError::from)?;
             // 里程碑只在标准结算真正落档后判定（战报不匹配/重复提交不推进点数）。

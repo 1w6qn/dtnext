@@ -532,7 +532,8 @@ fn apply_battle_favor(
     }
     let has_event_bonus = crate::act11d0::stage_belongs(stage)
         || act20side::stage_belongs(stage)
-        || crate::act21side::stage_belongs(stage);
+        || crate::act21side::stage_belongs(stage)
+        || crate::act29side::stage_belongs(stage);
     for inst in squad_inst_ids(squad) {
         let mut points = gain as f64;
         if obsidian_bonus.contains(&inst) {
@@ -545,7 +546,9 @@ fn apply_battle_favor(
                     points = crate::act11d0::favor_gain(package, stage, started_at, &char_id, gain);
                 } else if crate::act21side::stage_belongs(stage) {
                     points = crate::act21side::economy::favor_gain(package, stage, started_at, &char_id, gain);
-                } else if cart::favor_bonus(package, stage, started_at, &char_id) {
+                } else if cart::favor_bonus(package, stage, started_at, &char_id)
+                    || crate::act29side::favor_bonus(package, stage, started_at, &char_id)
+                {
                     points *= 1.5;
                 }
             }
@@ -651,6 +654,7 @@ pub(crate) fn stage_record_at<'a>(package: &'a Package, stage_id: &str, now: i64
     if crate::act11d0::retro_stage(package, stage_id, now)
         || act20side::retro_stage(package, stage_id, now)
         || crate::act21side::retro_stage(package, stage_id, now)
+        || crate::act29side::retro_stage(package, stage_id, now)
     {
         package.record("retro_table", "StageList", stage_id)
     } else {
@@ -809,6 +813,7 @@ pub(crate) fn resolve_player_stage_at(
         || !crate::act24side::stage_available(state, package, now, &stage)
         || !act20side::player_stage_open(state, package, &stage.stage_id, now)
         || !crate::act21side::player_stage_open(state, package, &stage.stage_id, now)
+        || !crate::act29side::player_stage_open(state, package, &stage.stage_id, now)
     {
         return None;
     }
@@ -944,7 +949,7 @@ pub fn stage_not_open_yet(package: &Package, stage_id: &str, now: i64) -> bool {
     if let Some(open) = act20side::stage_open(package, stage_id, now) {
         return !open;
     }
-    if let Some(open) = crate::act29side::original_zone_open(package, stage_id, now) {
+    if let Some(open) = crate::act29side::stage_open(package, stage_id, now) {
         return !open;
     }
     let Some(record) = package.record(STAGE_TABLE, STAGE_VALID_INFO_CONTAINER, stage_id) else {
@@ -1204,6 +1209,12 @@ pub(crate) fn scan_unlock_chain(
         if crate::act21side::stage_belongs(stage_id)
             && (stage_not_open_yet(package, stage_id, now)
                 || !crate::act21side::player_stage_open(state, package, stage_id, now))
+        {
+            continue;
+        }
+        if crate::act29side::stage_belongs(stage_id)
+            && (stage_not_open_yet(package, stage_id, now)
+                || !crate::act29side::player_stage_open(state, package, stage_id, now))
         {
             continue;
         }
@@ -1595,7 +1606,7 @@ pub fn paradox_battle_finish(
             ..Default::default()
         });
     }
-    battle_finish(state, package, now, data)
+    battle_finish(state, package, now, data, None)
 }
 
 /// 活动小游戏开战：关卡在 StageTable 中命中才走标准内核，否则回最小开战响应。
@@ -2045,7 +2056,7 @@ fn battle_stats_payload(report: &Value) -> (Value, Value, i64) {
     (enemy_stats, extra_info, total_heal)
 }
 
-fn merge_act24side_stats(report: &mut Value, battle_data: Option<&Value>) {
+fn merge_battle_stats(report: &mut Value, battle_data: Option<&Value>) {
     let outer = battle_data.and_then(|data| data.get("stats"));
     let inner = report.pointer("/battleData/stats");
     let mut stats = serde_json::Map::new();
@@ -2075,17 +2086,8 @@ fn merge_act24side_stats(report: &mut Value, battle_data: Option<&Value>) {
     }
 }
 
-/// /campaignV2/battleFinish：解密战报并按 battleStart 凭证结算。
+/// 普通关卡解密战报并按开战凭证结算。活动条件还会读取请求附带的战斗统计。
 pub fn battle_finish(
-    state: &mut PlayerState,
-    package: Option<&Package>,
-    now: i64,
-    data: &str,
-) -> Result<StandardBattleFinishOutcome, RuleError> {
-    battle_finish_checked(state, package, now, data, false, None)
-}
-
-pub fn act24side_battle_finish(
     state: &mut PlayerState,
     package: Option<&Package>,
     now: i64,
@@ -2153,8 +2155,8 @@ fn battle_finish_checked(
         .get("act24side")
         .and_then(|value| value.get("activityId"))
         .and_then(Value::as_str);
-    if act24_id.is_some() {
-        merge_act24side_stats(&mut report, battle_data);
+    if act24_id.is_some() || crate::act29side::stage_belongs(&stage_id) {
+        merge_battle_stats(&mut report, battle_data);
     }
     let obsidian_entry = pending_obsidian(&pending);
     let started_at = pending.get("ts").and_then(Value::as_i64).unwrap_or(now);
@@ -2524,7 +2526,7 @@ fn battle_finish_checked(
             &mut drop_bundles,
         );
         crate::act29side::adjust_stage_drops(
-            package, now, &stage, victory_state, &battle_id,
+            package, started_at, &stage, victory_state, &battle_id,
             &mut first_reward_bundles, &mut drop_bundles, &mut additional_bundles,
         );
         crate::act11d0::adjust_drops(
@@ -2734,6 +2736,14 @@ fn battle_finish_checked(
         )?;
         crate::medal_progress::settle_siracusano_medals(state, package, started_at)?;
     }
+    let medal_time = if crate::act29side::stage_belongs(&stage.stage_id) {
+        crate::mission::record_act29side_battle(
+            state, package, started_at, &stage.stage_id, victory_state, &extra_info,
+        )?;
+        started_at
+    } else {
+        now
+    };
     if crate::act11d0::stage_belongs(&stage.stage_id) {
         outcome.wolumonde_missions = crate::mission::record_wolumonde_battle(
             state,
@@ -2768,7 +2778,7 @@ fn battle_finish_checked(
     let medal_outcome = crate::medal_progress::record_battle_stats(
         state,
         package,
-        now,
+        medal_time,
         &crate::medal_progress::BattleMedalStats {
             stage_id: &stage.stage_id,
             complete_state,
@@ -2849,9 +2859,8 @@ pub fn battle_finish_replay(
         }
         return Ok(());
     }
-    let state_before = {
+    {
         let mut entry = read_stage_entry(state, replay.stage_id);
-        let state_before = get_i64_in(&entry, "state");
         set_i64_in(&mut entry, "state", replay.state_after);
         if replay.complete_times_delta != 0 {
             let times = get_i64_in(&entry, "completeTimes") + replay.complete_times_delta;
@@ -2861,8 +2870,7 @@ pub fn battle_finish_replay(
             set_i64_in(&mut entry, "noCostCnt", next);
         }
         write_stage_entry(state, replay.stage_id, &entry)?;
-        state_before
-    };
+    }
     if let Some(package) = package {
         if replay.stage_id == "act20side_tr01" && replay.complete_state >= 2 {
             act20side::refresh_workshop(state, package, now)?;
@@ -2889,7 +2897,6 @@ pub fn battle_finish_replay(
             crate::act13d5::on_stage_clear(state, package, now, replay.stage_id)?;
             crate::act44side::refresh(state, package, now, Some(replay.stage_id))?;
             crate::act55side::refresh(state, package, now, Some(replay.stage_id))?;
-            crate::act29side::on_battle_clear(state, package, now, replay.stage_id, state_before)?;
         }
         if replay.complete_state == 2 || replay.complete_state == COMPLETE_STATE {
             advance_main_stage_progress(state, package, now, replay.stage_id)?;

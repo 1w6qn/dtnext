@@ -17,10 +17,14 @@ use crate::grant::{grant_activity_potential, grant_rewards_with_chars};
 use crate::open_server::day_key;
 
 use answers::Answer;
-use content::{Activity, InvestigationKind, TYPE};
+use content::{Activity, FAVOR, InvestigationKind, TYPE};
 
 pub(crate) use content::{ORIGINAL, RERUN, active_id};
-pub(crate) use drops::{adjust_stage_drops, grant_activity_item, original_zone_open};
+pub use drops::stage_belongs;
+pub(crate) use drops::{
+    RETRO, adjust_stage_drops, favor_bonus, grant_activity_item, player_stage_open, retro_stage,
+    seed_stage_entries, stage_open,
+};
 
 pub(crate) const MEDAL_FORMS: &str = "Act29SideSyncthesizeMelody";
 pub(crate) const MEDAL_DAILY: &str = "Act29SideInvestigateDailyNPC";
@@ -60,7 +64,7 @@ pub(crate) fn on_battle_clear(
     stage: &str,
     state_before: i64,
 ) -> Result<Option<String>, RuleError> {
-    if !stage.starts_with("act29side_") || state_before >= 2 {
+    if !stage_belongs(stage) || state_before >= 2 {
         return Ok(None);
     }
     let Some(activity) = content::active(package, now)? else {
@@ -93,10 +97,10 @@ fn next_major(state: &mut PlayerState, activity: &Activity) -> String {
 }
 
 pub fn refresh(state: &mut PlayerState, package: &Package, now: i64) -> Result<(), RuleError> {
+    seed_stage_entries(state, package, now)?;
     if let Some(activity) = content::active(package, now)? {
         if unlocked(state, &activity) {
             refresh_board(state, package, &activity, now)?;
-            crate::mission::refresh_tuning_missions(state, package, now, &activity.id)?;
             let hidden = ["activity", TYPE, &activity.id, "hidenNPC"];
             if state
                 .get(&hidden)
@@ -107,9 +111,11 @@ pub fn refresh(state: &mut PlayerState, package: &Package, now: i64) -> Result<(
                     json!(false),
                 )?;
             }
+        } else if state.contains(&["dungeon", "stages", "act29side_st01"]) {
+            refresh_favor_list(state, &activity.id)?;
         }
     }
-    Ok(())
+    crate::mission::refresh_act29side_missions(state, package, now)
 }
 
 fn ready(
@@ -126,6 +132,11 @@ fn ready(
     Ok(activity)
 }
 
+fn refresh_favor_list(state: &mut PlayerState, id: &str) -> Result<(), RuleError> {
+    state.set_value(&["activity", TYPE, id, "favorList"], json!(FAVOR))?;
+    Ok(())
+}
+
 fn refresh_board(
     state: &mut PlayerState,
     package: &Package,
@@ -133,13 +144,13 @@ fn refresh_board(
     now: i64,
 ) -> Result<(), RuleError> {
     let id = &activity.id;
+    refresh_favor_list(state, id)?;
     let next = next_major(state, activity);
     let shop = format!("shop_{id}");
     let coin = state.get_i64(&["tshop", &shop, "coin"]).unwrap_or(0);
     for (field, default) in [
         ("actCoin", json!(coin)),
         ("accessToken", json!(0)),
-        ("favorList", json!([])),
         ("rareMelodyMade", json!(false)),
         ("majorNPC", json!({"isOpen": false, "npc": npc(&next)})),
         ("hidenNPC", json!({"needShow": false, "npc": npc("")})),
@@ -177,18 +188,17 @@ fn refresh_board(
                     .is_some_and(|id| activity.daily.iter().any(|npc| npc == id))
             })
     });
-    if previous.is_none() && valid_slots.is_some() {
+    if previous.is_none() {
         let visible_count = valid_slots
             .into_iter()
             .flat_map(|slots| slots.values())
             .filter(|visit| visit["hasRecv"] == true)
             .count() as i64;
         let saved_count = crate::mission::saved_tuning_completions(state, package, id);
-        ext_set_i64(
-            state,
-            &[EXT, id, "dailyCompleted"],
-            saved_count.max(visible_count),
-        )?;
+        let total = saved_count.max(visible_count);
+        if total > daily_completed(state, id) {
+            ext_set_i64(state, &[EXT, id, "dailyCompleted"], total)?;
+        }
     }
     if previous.is_some() || valid_slots.is_none() {
         let chosen = if previous.is_none() {
@@ -490,7 +500,6 @@ pub fn commit_melody(
                 add_token(state, act_id, 1)?;
             }
             crate::mission::refresh_tuning_missions(state, package, now, act_id)?;
-            crate::medal_progress::settle_tuning_medals(state, package, now)?;
         }
         InvestigationKind::Major => {
             state.set_i64(&["activity", TYPE, act_id, "majorFinDic", npc_id], 1)?;
@@ -502,6 +511,9 @@ pub fn commit_melody(
             )?;
         }
         InvestigationKind::Rare => {}
+    }
+    if investigation.kind != InvestigationKind::Rare {
+        crate::medal_progress::settle_tuning_medals(state, package, now)?;
     }
     Ok(out)
 }
