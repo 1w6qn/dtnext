@@ -348,11 +348,6 @@ fn gold_of(state: &mut PlayerState) -> i64 {
     state.get_i64(&["status", "gold"]).unwrap_or(0)
 }
 
-fn set_gold(state: &mut PlayerState, value: i64) -> Result<(), RuleError> {
-    state.set_i64(&["status", "gold"], value)?;
-    Ok(())
-}
-
 fn set_field(
     state: &mut PlayerState,
     slot_id: &str,
@@ -395,6 +390,7 @@ fn formula_for(
 ///   否则停止房间（state=0、formulaId=""、倒计时 -1、各计数归零）。
 pub fn settle_manufacture(
     state: &mut PlayerState,
+    package: Option<&Package>,
     formulas: &HashMap<String, ManufactFormula>,
     room_slot_ids: &[String],
     supplement: i64,
@@ -424,6 +420,9 @@ pub fn settle_manufacture(
             input_capacity.max(1),
             ts,
         )?;
+    }
+    if let Some(package) = package {
+        crate::mission::mission_only::record_gold(state, package, ts, out.spent_gold)?;
     }
     // 勋章 BuildingManufactureProductTimes：累计制造产出的方案数（实时/重放共用本函数）。
     if out.produced_total > 0 {
@@ -501,8 +500,8 @@ fn settle_room_internal(
         let amount = cost.count.saturating_mul(settle_count);
         if cost.ty == "GOLD" {
             let gold = gold_of(state);
-            set_gold(state, gold - amount)?;
-            out.spent_gold += amount;
+            state.set_i64(&["status", "gold"], gold - amount)?;
+            out.spent_gold = out.spent_gold.saturating_add(amount);
         } else {
             state.inventory_add(&cost.id, -amount)?;
         }

@@ -94,7 +94,14 @@ fn replay_equipment(
         return;
     };
     let result = if unlock {
-        dtnext_rules::unlock_equipment(state, Some(&**package), char_inst_id, template_id, equip_id)
+        dtnext_rules::unlock_equipment(
+            state,
+            Some(&**package),
+            record.ts,
+            char_inst_id,
+            template_id,
+            equip_id,
+        )
     } else if upgrade {
         let target_level = payload
             .get("targetLevel")
@@ -103,6 +110,7 @@ fn replay_equipment(
         dtnext_rules::upgrade_equipment(
             state,
             Some(&**package),
+            record.ts,
             char_inst_id,
             template_id,
             equip_id,
@@ -2381,6 +2389,7 @@ impl<'a> Context<'a> {
                     .unwrap_or(dtnext_rules::MANUFACT_INPUT_CAPACITY);
                 match dtnext_rules::settle_manufacture(
                     state,
+                    package.map(|pkg| pkg.as_ref()),
                     formulas,
                     &room_slot_ids,
                     supplement,
@@ -2980,7 +2989,13 @@ impl<'a> Context<'a> {
                     );
                 }
                 let mission_items = mission_snapshot(state, &room_slot_ids, DeliverySelection::All);
-                match settle(state, trading, &room_slot_ids, record.ts) {
+                match settle(
+                    state,
+                    package.map(|pkg| pkg.as_ref()),
+                    trading,
+                    &room_slot_ids,
+                    record.ts,
+                ) {
                     Ok(outcome) => {
                         if !legacy && outcome.settled_orders > 0 {
                             if let Err(err) = dtnext_rules::recompute_char_scales_at(
@@ -3072,7 +3087,13 @@ impl<'a> Context<'a> {
                     .map(DeliverySelection::Order)
                     .unwrap_or(DeliverySelection::First);
                 let mission_items = mission_snapshot(state, &[slot_id.to_string()], selection);
-                match settle(state, slot_id, order_id) {
+                match settle(
+                    state,
+                    package.map(|pkg| pkg.as_ref()),
+                    record.ts,
+                    slot_id,
+                    order_id,
+                ) {
                     Ok(outcome) => {
                         if outcome.delivered {
                             if !legacy {
@@ -3170,7 +3191,12 @@ impl<'a> Context<'a> {
                 // 规则会清空库存，完成订单数必须在调用前统计（与实时路径同序）。
                 let mission_items = mission_snapshot(state, &slot_list, DeliverySelection::All);
                 let orders = mission_items.len() as i64;
-                match settle(state, &slot_list) {
+                match settle(
+                    state,
+                    package.map(|pkg| pkg.as_ref()),
+                    record.ts,
+                    &slot_list,
+                ) {
                     Ok(delivered) => {
                         if !legacy && orders > 0 {
                             if let Err(err) = dtnext_rules::recompute_char_scales_at(
@@ -3995,9 +4021,13 @@ impl<'a> Context<'a> {
                 let Some(package) = package else {
                     return;
                 };
-                if let Err(err) =
-                    dtnext_rules::upgrade_skill(state, Some(&**package), char_inst_id, target_level)
-                {
+                if let Err(err) = dtnext_rules::upgrade_skill(
+                    state,
+                    Some(&**package),
+                    record.ts,
+                    char_inst_id,
+                    target_level,
+                ) {
                     tracing::warn!(seq = record.seq, uid = %record.uid, error = %err, "replay upgradeSkill failed; skipping");
                 }
             }
@@ -4199,9 +4229,13 @@ impl<'a> Context<'a> {
                 let Some(package) = package else {
                     return;
                 };
-                if let Err(err) =
-                    dtnext_rules::upgrade_char(state, Some(&**package), char_inst_id, &exp_mats)
-                {
+                if let Err(err) = dtnext_rules::upgrade_char(
+                    state,
+                    Some(&**package),
+                    record.ts,
+                    char_inst_id,
+                    &exp_mats,
+                ) {
                     tracing::warn!(seq = record.seq, uid = %record.uid, error = %err, "replay upgradeChar failed; skipping");
                 }
             }
@@ -4223,6 +4257,7 @@ impl<'a> Context<'a> {
                 if let Err(err) = dtnext_rules::evolve_char(
                     state,
                     Some(&**package),
+                    record.ts,
                     char_inst_id,
                     dest_evolve_phase,
                 ) {
@@ -6045,8 +6080,9 @@ impl<'a> Context<'a> {
                 } else {
                     dtnext_rules::construction::upgrade_room_legacy
                 };
-                let change =
-                    |state: &mut PlayerState| upgrade(state, package, room_slot_id, target_level);
+                let change = |state: &mut PlayerState| {
+                    upgrade(state, package, record.ts, room_slot_id, target_level)
+                };
                 let result = if version == Some(3) {
                     dtnext_rules::construction::apply_timed_change(
                         state,

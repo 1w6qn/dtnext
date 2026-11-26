@@ -626,14 +626,18 @@ fn short_cost(state: &mut PlayerState, costs: &[SpecCostItem]) -> Option<SpecCos
 }
 
 /// 扣减材料（GOLD 走 status.gold，其余走 inventory）。
-fn pay_costs(state: &mut PlayerState, costs: &[SpecCostItem]) -> Result<(), RuleError> {
+fn pay_costs(
+    state: &mut PlayerState,
+    package: &Package,
+    now: i64,
+    costs: &[SpecCostItem],
+) -> Result<(), RuleError> {
     for item in costs {
         if item.count <= 0 {
             continue;
         }
         if item.ty == "GOLD" {
-            let gold = state.get_i64(&["status", "gold"]).unwrap_or(0);
-            state.set_i64(&["status", "gold"], gold - item.count)?;
+            crate::item::debit_gold(state, Some(package), now, item.count)?;
         } else {
             state.inventory_add(&item.id, -item.count)?;
         }
@@ -905,6 +909,7 @@ pub fn upgrade_specialization(
     request: &UpgradeRequest,
     instant: bool,
 ) -> Result<SpecUpgradeOutcome, RuleError> {
+    let event_time = now;
     let mut out = SpecUpgradeOutcome::default();
     let mut target_skill = request.skill_index.filter(|value| *value >= 0);
     // 自动推导只匹配 WAITING 工位；时间推进不会改变这类工位的学员。
@@ -1066,7 +1071,7 @@ pub fn upgrade_specialization(
         out.reject = Some(SpecReject::CannotAfford);
         return Ok(out);
     }
-    pay_costs(state, &cond.costs)?;
+    pay_costs(state, package, event_time, &cond.costs)?;
 
     // 武道：累计满上限 + 教官持有技能 + 职业匹配 + 目标专一 → 立即完成并消耗。
     let slot_chars = room_chars(state, &slot_id);

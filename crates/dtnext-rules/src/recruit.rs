@@ -778,9 +778,7 @@ pub fn normal_gacha(
     let data = load(package)?;
     let mut rng = Rng::new(seed);
     let tags = tags_from_record_or_draw(recorded_tags, &data, &mut rng)?;
-    if gold > 0 {
-        deduct(state, "GOLD", "龙门币", "4001", None, gold)?;
-    }
+    crate::item::debit_gold(state, Some(package), now, gold)?;
     let select: Vec<Value> = tag_list
         .iter()
         .map(|tag| json!({ "tagId": tag, "pick": 1 }))

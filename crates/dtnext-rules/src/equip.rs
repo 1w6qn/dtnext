@@ -351,6 +351,7 @@ fn merge_level_costs(def: &EquipDef, from_level: i64, target_level: i64) -> Vec<
 pub fn unlock_equipment(
     state: &mut PlayerState,
     package: Option<&Package>,
+    now: i64,
     char_inst_id: i64,
     template_id: Option<&str>,
     equip_id: &str,
@@ -393,7 +394,7 @@ pub fn unlock_equipment(
     put_equip_entry(&mut node, equip_id, entry);
     let target = Target { node, ..target };
     write_target(state, char_inst_id, &target)?;
-    pay_costs(state, &costs)?;
+    pay_costs(state, package, now, &costs)?;
     for mission_id in &def.missions {
         state.remove_value_with_delta(&["equipment", "missions", mission_id.as_str()])?;
     }
@@ -404,6 +405,7 @@ pub fn unlock_equipment(
 pub fn upgrade_equipment(
     state: &mut PlayerState,
     package: Option<&Package>,
+    now: i64,
     char_inst_id: i64,
     template_id: Option<&str>,
     equip_id: &str,
@@ -448,7 +450,7 @@ pub fn upgrade_equipment(
     put_equip_entry(&mut node, equip_id, entry);
     let target = Target { node, ..target };
     write_target(state, char_inst_id, &target)?;
-    pay_costs(state, &costs)?;
+    pay_costs(state, package, now, &costs)?;
     Ok(EquipOutcome::done(char_inst_id))
 }
 

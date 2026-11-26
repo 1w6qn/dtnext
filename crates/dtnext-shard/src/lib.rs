@@ -565,6 +565,7 @@ impl ShardWorker {
         self.refresh_vec_break(uid, ts)?;
         self.refresh_arkodc(uid, ts)?;
         self.refresh_autochess(uid, ts)?;
+        self.refresh_mission_only(uid, ts)?;
         let resources = self.resources.clone();
         self.commit_user_request_checked(uid, ts, OP_ACTIVITY_CHECKIN, |player, package| {
             if let Some(package) = package {
@@ -992,7 +993,7 @@ impl ShardWorker {
         )
     }
 
-    /// 模块 #2：/building/buildRoom（先写 WAL，再扣成本建房间，响应带 delta）。
+    /// 模块 #2：/building/buildRoom（建造房间并扣除成本）。
     fn build_room(
         &mut self,
         uid: &str,
@@ -1000,26 +1001,19 @@ impl ShardWorker {
         room_slot_id: &str,
         room_id: &str,
     ) -> ShardResult {
-        // 先物化（恢复失败时不要写一条无法重放的 WAL 记录）。
-        self.player_mut(uid).map_err(anyhow_to_shard)?;
         let payload = serde_json::json!({
             "version": 2,
             "roomSlotId": room_slot_id,
             "roomId": room_id,
         });
-        let payload = serde_json::to_vec(&payload).unwrap_or_default();
-        self.log_record(now, uid, OP_BUILD_ROOM, &payload);
-        let package = self.resources.package.as_deref();
-        let player = self
-            .players
-            .get_mut(uid)
-            .expect("player entry was just ensured");
-        player
-            .build_room_response(now, room_slot_id, room_id, package)
-            .map_err(ShardError::from)
+        self.commit_prepared_request_checked(uid, now, OP_BUILD_ROOM, payload, |player, package| {
+            player
+                .build_room_response(now, room_slot_id, room_id, package)
+                .map_err(ShardError::from)
+        })
     }
 
-    /// 模块 #2：/building/upgradeRoom（先写 WAL，再升级，响应带 delta）。
+    /// 模块 #2：/building/upgradeRoom（升级房间并扣除成本）。
     fn upgrade_room(
         &mut self,
         uid: &str,
@@ -1027,21 +1021,16 @@ impl ShardWorker {
         room_slot_id: &str,
         target_level: i64,
     ) -> ShardResult {
-        self.player_mut(uid).map_err(anyhow_to_shard)?;
-        let payload = serde_json::json!({ "version": 3,
+        let payload = serde_json::json!({
+            "version": 3,
             "roomSlotId": room_slot_id,
             "targetLevel": target_level,
         });
-        let payload = serde_json::to_vec(&payload).unwrap_or_default();
-        self.log_record(now, uid, OP_UPGRADE_ROOM, &payload);
-        let package = self.resources.package.as_deref();
-        let player = self
-            .players
-            .get_mut(uid)
-            .expect("player entry was just ensured");
-        player
-            .upgrade_room_response(now, room_slot_id, target_level, package)
-            .map_err(ShardError::from)
+        self.commit_prepared_request_checked(uid, now, OP_UPGRADE_ROOM, payload, |player, package| {
+            player
+                .upgrade_room_response(now, room_slot_id, target_level, package)
+                .map_err(ShardError::from)
+        })
     }
 
     /// 模块 #2：/building/completeUpgradeRoom（先写 WAL，再完成结算，响应 202 + delta）。
@@ -1500,7 +1489,7 @@ impl ShardWorker {
         })
     }
 
-    /// 模块 #2：/building/upgradeSpecialization（开始/即时完成专精训练；WAL op=42）。
+    /// 模块 #2：/building/upgradeSpecialization（开始或即时完成专精训练）。
     fn upgrade_specialization(
         &mut self,
         uid: &str,
@@ -1508,27 +1497,26 @@ impl ShardWorker {
         char_inst_id: Option<i64>,
         skill_index: Option<i64>,
     ) -> ShardResult {
-        // 先物化（恢复失败时不要写一条无法重放的 WAL 记录）。
-        self.player_mut(uid).map_err(anyhow_to_shard)?;
         let instant = self.specialization_time_zero;
         let payload = serde_json::json!({
             "charInstId": char_inst_id,
             "skillIndex": skill_index,
             "instant": instant,
         });
-        let payload = serde_json::to_vec(&payload).unwrap_or_default();
-        self.log_record(now, uid, OP_UPGRADE_SPECIALIZATION, &payload);
-        let package = self.resources.package.clone();
-        let player = self
-            .players
-            .get_mut(uid)
-            .expect("player entry was just ensured");
-        player.upgrade_specialization_response(
+        self.commit_prepared_request_checked(
+            uid,
             now,
-            char_inst_id,
-            skill_index,
-            instant,
-            package.as_deref(),
+            OP_UPGRADE_SPECIALIZATION,
+            payload,
+            |player, package| {
+                player.upgrade_specialization_response(
+                    now,
+                    char_inst_id,
+                    skill_index,
+                    instant,
+                    package,
+                )
+            },
         )
     }
 
@@ -1672,7 +1660,7 @@ impl ShardWorker {
         player.set_default_skill_response(char_inst_id, default_skill_index)
     }
 
-    /// 模块 #5：/charBuild/upgradeSkill（先写 WAL，再按技能表扣费升级）。
+    /// 模块 #5：/charBuild/upgradeSkill（按技能表扣费升级）。
     fn upgrade_skill(
         &mut self,
         uid: &str,
@@ -1680,19 +1668,13 @@ impl ShardWorker {
         char_inst_id: i64,
         target_level: i64,
     ) -> ShardResult {
-        self.player_mut(uid).map_err(anyhow_to_shard)?;
         let payload = serde_json::json!({
             "charInstId": char_inst_id,
-            "targetLevel": target_level
+            "targetLevel": target_level,
         });
-        let payload = serde_json::to_vec(&payload).unwrap_or_default();
-        self.log_record(now, uid, OP_UPGRADE_SKILL, &payload);
-        let package = self.resources.package.clone();
-        let player = self
-            .players
-            .get_mut(uid)
-            .expect("player entry was just ensured");
-        player.upgrade_skill_response(char_inst_id, target_level, package.as_deref())
+        self.commit_prepared_request_checked(uid, now, OP_UPGRADE_SKILL, payload, |player, package| {
+            player.upgrade_skill_response(now, char_inst_id, target_level, package)
+        })
     }
 
     /// 模块 #5：/charBuild/changeCharSkin（先写 WAL，再校验皮肤归属后换装）。
@@ -1975,7 +1957,7 @@ impl ShardWorker {
         player.set_equipment_response(char_inst_id, template_id, equip_id, package.as_deref())
     }
 
-    /// 模块 #6：/charBuild/unlockEquipment（先写 WAL，再解锁模组）。
+    /// 模块 #6：/charBuild/unlockEquipment（扣费并解锁模组）。
     fn unlock_equipment(
         &mut self,
         uid: &str,
@@ -1984,25 +1966,23 @@ impl ShardWorker {
         template_id: Option<&str>,
         equip_id: &str,
     ) -> ShardResult {
-        self.player_mut(uid).map_err(anyhow_to_shard)?;
-        let mut payload = serde_json::json!({
+        let payload = serde_json::json!({
             "charInstId": char_inst_id,
-            "equipId": equip_id
+            "equipId": equip_id,
+            "templateId": template_id,
         });
-        if let Some(template) = template_id {
-            payload["templateId"] = serde_json::Value::String(template.to_string());
-        }
-        let payload = serde_json::to_vec(&payload).unwrap_or_default();
-        self.log_record(now, uid, OP_UNLOCK_EQUIPMENT, &payload);
-        let package = self.resources.package.clone();
-        let player = self
-            .players
-            .get_mut(uid)
-            .expect("player entry was just ensured");
-        player.unlock_equipment_response(char_inst_id, template_id, equip_id, package.as_deref())
+        self.commit_prepared_request_checked(
+            uid,
+            now,
+            OP_UNLOCK_EQUIPMENT,
+            payload,
+            |player, package| {
+                player.unlock_equipment_response(now, char_inst_id, template_id, equip_id, package)
+            },
+        )
     }
 
-    /// 模块 #6：/charBuild/upgradeEquipment（先写 WAL，再升模组等级）。
+    /// 模块 #6：/charBuild/upgradeEquipment（扣费并提升模组等级）。
     fn upgrade_equipment(
         &mut self,
         uid: &str,
@@ -2012,28 +1992,27 @@ impl ShardWorker {
         equip_id: &str,
         target_level: i64,
     ) -> ShardResult {
-        self.player_mut(uid).map_err(anyhow_to_shard)?;
-        let mut payload = serde_json::json!({
+        let payload = serde_json::json!({
             "charInstId": char_inst_id,
             "equipId": equip_id,
-            "targetLevel": target_level
+            "targetLevel": target_level,
+            "templateId": template_id,
         });
-        if let Some(template) = template_id {
-            payload["templateId"] = serde_json::Value::String(template.to_string());
-        }
-        let payload = serde_json::to_vec(&payload).unwrap_or_default();
-        self.log_record(now, uid, OP_UPGRADE_EQUIPMENT, &payload);
-        let package = self.resources.package.clone();
-        let player = self
-            .players
-            .get_mut(uid)
-            .expect("player entry was just ensured");
-        player.upgrade_equipment_response(
-            char_inst_id,
-            template_id,
-            equip_id,
-            target_level,
-            package.as_deref(),
+        self.commit_prepared_request_checked(
+            uid,
+            now,
+            OP_UPGRADE_EQUIPMENT,
+            payload,
+            |player, package| {
+                player.upgrade_equipment_response(
+                    now,
+                    char_inst_id,
+                    template_id,
+                    equip_id,
+                    target_level,
+                    package,
+                )
+            },
         )
     }
     /// 模块 #7：/homeTheme/change（先写 WAL，再校验主题白名单）。

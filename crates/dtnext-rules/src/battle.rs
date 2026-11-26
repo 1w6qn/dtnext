@@ -3049,6 +3049,13 @@ fn battle_finish_checked(
     // 任务进度：关卡通关 / 助战 / 代理 / 接管 / 剿灭 / 击杀事件
     // （语义对齐参考实现 mission/templates/stage.ts 的分支口径）。
     if complete_state >= 2 {
+        crate::mission::mission_only::record_battle(
+            state,
+            package,
+            now,
+            ap_charged.saturating_sub(outcome.ap_fail_return),
+            kills,
+        )?;
         crate::mission::on_newcomer_unlock(state, package, &stage.stage_id, now)?;
         crate::mission::on_battle_finish(
             state,
@@ -3253,8 +3260,10 @@ pub fn battle_finish_replay(
         }
         return Ok(());
     }
-    let started_at = ext_get(state, &["battle", PENDING_BATTLE])
-        .and_then(|pending| pending.get("ts").and_then(Value::as_i64))
+    let pending = ext_get(state, &["battle", PENDING_BATTLE]).unwrap_or(Value::Null);
+    let started_at = pending
+        .get("ts")
+        .and_then(Value::as_i64)
         .unwrap_or(now);
     {
         let mut entry = read_stage_entry(state, replay.stage_id);
@@ -3321,7 +3330,6 @@ pub fn battle_finish_replay(
             )?;
         }
         if !replay.campaign {
-            let pending = ext_get(state, &["battle", PENDING_BATTLE]).unwrap_or(Value::Null);
             if replay.complete_state >= 2 {
                 let ap = pending.get("apCharged").and_then(Value::as_i64).unwrap_or(0);
                 crate::activity_checkin::record_year5_ap(
@@ -3405,6 +3413,14 @@ pub fn battle_finish_replay(
     }
     if replay.complete_state >= 2 {
         if let Some(package) = package {
+            let ap_charged = pending.get("apCharged").and_then(Value::as_i64).unwrap_or(0);
+            crate::mission::mission_only::record_battle(
+                state,
+                package,
+                now,
+                ap_charged.saturating_sub(replay.ap_fail_return),
+                replay.kills,
+            )?;
             crate::mission::on_newcomer_unlock(state, package, replay.stage_id, now)?;
             crate::mission::on_battle_finish(
                 state,

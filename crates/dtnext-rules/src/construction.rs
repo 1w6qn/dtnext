@@ -319,7 +319,7 @@ pub fn build_room(
         });
     }
 
-    apply_cost(state, &phase.build_cost)?;
+    apply_cost(state, package, now, &phase.build_cost)?;
     state.set_i64(&["building", "roomSlots", room_slot_id, "state"], 1)?;
     state.set_value(
         &["building", "roomSlots", room_slot_id, "roomId"],
@@ -517,14 +517,18 @@ fn can_afford(state: &mut PlayerState, cost: &BuildCost) -> Option<BuildReject> 
 }
 
 /// 扣减成本：金币走 status.gold，其余走 inventory；劳动力按 max(0, value - labor)。
-fn apply_cost(state: &mut PlayerState, cost: &BuildCost) -> Result<(), RuleError> {
+fn apply_cost(
+    state: &mut PlayerState,
+    package: &Package,
+    now: i64,
+    cost: &BuildCost,
+) -> Result<(), RuleError> {
     for item in &cost.items {
         if item.count <= 0 {
             continue;
         }
         if item.ty == ITEM_TYPE_GOLD {
-            let gold = state.get_i64(&["status", "gold"]).unwrap_or(0);
-            state.set_i64(&["status", "gold"], gold - item.count)?;
+            crate::item::debit_gold(state, Some(package), now, item.count)?;
         } else {
             state.inventory_add(&item.id, -item.count)?;
         }
@@ -679,10 +683,11 @@ pub struct UpgradeOutcome {
 pub fn upgrade_room(
     state: &mut PlayerState,
     package: Option<&Package>,
+    now: i64,
     room_slot_id: &str,
     target_level: i64,
 ) -> Result<UpgradeOutcome, RuleError> {
-    upgrade_room_inner(state, package, room_slot_id, target_level, true)
+    upgrade_room_inner(state, package, now, room_slot_id, target_level, true)
 }
 
 /// 只供无 version=2 的历史 WAL 重放：旧日志钳制目标等级，且允许跨级仅扣目标相位成本。
@@ -690,15 +695,17 @@ pub fn upgrade_room(
 pub fn upgrade_room_legacy(
     state: &mut PlayerState,
     package: Option<&Package>,
+    now: i64,
     room_slot_id: &str,
     target_level: i64,
 ) -> Result<UpgradeOutcome, RuleError> {
-    upgrade_room_inner(state, package, room_slot_id, target_level, false)
+    upgrade_room_inner(state, package, now, room_slot_id, target_level, false)
 }
 
 fn upgrade_room_inner(
     state: &mut PlayerState,
     package: Option<&Package>,
+    now: i64,
     room_slot_id: &str,
     target_level: i64,
     strict: bool,
@@ -826,7 +833,7 @@ fn upgrade_room_inner(
         });
     }
 
-    apply_cost(state, &phase.build_cost)?;
+    apply_cost(state, package, now, &phase.build_cost)?;
     state.set_i64(&["building", "roomSlots", room_slot_id, "level"], target)?;
     state.set_i64(&["building", "roomSlots", room_slot_id, "state"], 1)?;
     touch_max_level(state, &room_id, target)?;

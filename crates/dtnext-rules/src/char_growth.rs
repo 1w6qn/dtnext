@@ -11,7 +11,7 @@
 //! - upgradeSpecializedSkillUseItem：VOUCHER_SKILL_SPECIALLEVELMAX_* 把已解锁技能专精直接置 3。
 //!
 //! 规则拒绝（实例缺失/未满级/材料或金币不足/道具家族或稀有度不匹配/技能未解锁）一律空增量，
-//! 保持服务端 2xx + 空 delta 的口径；只读内容包表、写 troop.chars 与 status.gold。
+//! 保持服务端 2xx + 空 delta 的口径。
 use dtnext_data::Package;
 use dtnext_state::PlayerState;
 use serde_json::{json, Map, Value};
@@ -428,6 +428,7 @@ pub(crate) fn reconcile_equips(
 pub fn upgrade_char(
     state: &mut PlayerState,
     package: Option<&Package>,
+    now: i64,
     char_inst_id: i64,
     exp_mats: &[(String, i64)],
 ) -> Result<GrowthOutcome, RuleError> {
@@ -531,9 +532,7 @@ pub fn upgrade_char(
     for (item_id, count) in &cards {
         state.inventory_add(item_id, -count)?;
     }
-    if gold > 0 {
-        state.set_i64(&["status", "gold"], have_gold - gold)?;
-    }
+    crate::item::debit_gold(state, Some(package), now, gold)?;
     let level_changed = level != char_i64(&char, "level").unwrap_or(0);
     let exp_changed = exp != char_i64(&char, "exp").unwrap_or(0);
     if level_changed {
@@ -545,6 +544,7 @@ pub fn upgrade_char(
     reconcile_skills(state, package, char_inst_id, &char_id)?;
     // 任务事件：干员升级（UpgradeChar）。
     crate::mission::on_char_upgrade(state, package, char_inst_id)?;
+    crate::mission::mission_only::record_char_exp(state, package, now, exp_total - remaining)?;
     Ok(GrowthOutcome::done(char_inst_id))
 }
 
@@ -552,6 +552,7 @@ pub fn upgrade_char(
 pub fn evolve_char(
     state: &mut PlayerState,
     package: Option<&Package>,
+    now: i64,
     char_inst_id: i64,
     dest_evolve_phase: i64,
 ) -> Result<GrowthOutcome, RuleError> {
@@ -633,7 +634,7 @@ pub fn evolve_char(
     if !costs_affordable(state, &costs) {
         return Ok(GrowthOutcome::empty(char_inst_id));
     }
-    pay_costs(state, &costs)?;
+    pay_costs(state, package, now, &costs)?;
     set_char_value(state, char_inst_id, "evolvePhase", json!(dest_evolve_phase))?;
     set_char_value(state, char_inst_id, "level", json!(1))?;
     set_char_value(state, char_inst_id, "exp", json!(0))?;

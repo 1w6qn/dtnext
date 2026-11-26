@@ -1,11 +1,28 @@
 use bytes::Bytes;
-use dtnext_rules::mission::{ActivityClaim, confirm_activity_missions};
+use dtnext_rules::mission::{ActivityClaim, confirm_activity_missions, mission_only};
 
 use super::{
-    ActivityMissionClaim, ShardError, ShardReply, ShardResult, ShardWorker, persist, response,
+    ActivityMissionClaim, ShardError, ShardReply, ShardResult, ShardWorker, anyhow_to_shard,
+    persist, response,
 };
 
 impl ShardWorker {
+    pub(super) fn refresh_mission_only(&mut self, uid: &str, now: i64) -> Result<(), ShardError> {
+        let Some(package) = self.resources.package.clone() else {
+            return Ok(());
+        };
+        if !mission_only::reward_open(&package, now)
+            && !mission_only::has_entry(&mut self.player_mut(uid).map_err(anyhow_to_shard)?.player)
+        {
+            return Ok(());
+        }
+        self.commit_user_request_checked(uid, now, persist::OP_ACTIVITY_MISSION, |player, _| {
+            mission_only::refresh(&mut player.player, &package, now)?;
+            Self::tower_bytes(Vec::new())
+        })?;
+        Ok(())
+    }
+
     pub(super) fn confirm_activity_mission(
         &mut self,
         uid: &str,
@@ -46,6 +63,7 @@ impl ShardWorker {
                         | dtnext_rules::act24side::COLLAB_SEQUEL
                         | dtnext_rules::arkodc::ACTIVITY_ID
                         | "act54side"
+                        | mission_only::ID
                 ) {
                     let package =
                         package.ok_or_else(|| ShardError::unavailable("活动内容包不可用"))?;

@@ -2062,7 +2062,13 @@ fn check_costs(state: &mut PlayerState, costs: &[Cost], pool_id: &str) -> Result
 }
 
 /// 真正扣费（免费次数扣 leastFree，其余按类型扣）。
-fn deduct_costs(state: &mut PlayerState, costs: &[Cost], pool_id: &str) -> Result<(), RuleError> {
+fn deduct_costs(
+    state: &mut PlayerState,
+    package: &Package,
+    now: i64,
+    costs: &[Cost],
+    pool_id: &str,
+) -> Result<(), RuleError> {
     for cost in costs {
         if cost.is_free() {
             let left = cost_balance(state, cost, pool_id) - cost.count;
@@ -2070,6 +2076,9 @@ fn deduct_costs(state: &mut PlayerState, costs: &[Cost], pool_id: &str) -> Resul
             continue;
         }
         deduct(state, &cost.ty, &cost.id, &cost.id, None, cost.count)?;
+        if cost.ty == "GOLD" {
+            crate::mission::mission_only::record_gold(state, package, now, cost.count)?;
+        }
     }
     Ok(())
 }
@@ -2241,6 +2250,8 @@ fn check_costs_v3(
 
 fn deduct_costs_v3(
     state: &mut PlayerState,
+    package: &Package,
+    now: i64,
     costs: &[Cost],
     pool_id: &str,
     plan: &[ConsumableDebitV3],
@@ -2262,7 +2273,7 @@ fn deduct_costs_v3(
                 state.set_i64(&path, count - debit.count)?;
             }
         } else {
-            deduct_costs(state, std::slice::from_ref(cost), pool_id)?;
+            deduct_costs(state, package, now, std::slice::from_ref(cost), pool_id)?;
         }
     }
     Ok(())
@@ -2758,7 +2769,7 @@ fn gacha_v3(
     )?;
     validate_payment_v3(tables, pool, now, use_tkt, &costs, ten)?;
     let plan = check_costs_v3(state, &costs, pool_id, now)?;
-    deduct_costs_v3(state, &costs, pool_id, &plan)?;
+    deduct_costs_v3(state, package, now, &costs, pool_id, &plan)?;
     // 先固定抽前来源，确保 candidates 的初始化读取在实时执行与回放时一致。
     store_pity_record(state, &before)?;
     let mut cursor = before.clone();
@@ -2856,7 +2867,7 @@ fn advanced_gacha_impl(
         validate_payment(tables, state, &pool, now, use_tkt, &costs, false)?;
     }
     check_costs(state, &costs, pool_id)?;
-    deduct_costs(state, &costs, pool_id)?;
+    deduct_costs(state, package, now, &costs, pool_id)?;
     let mut rng = Rng::new();
     let char_get = pull_one(
         state,
@@ -2935,7 +2946,7 @@ fn ten_advanced_gacha_impl(
         validate_payment(tables, state, &pool, now, use_tkt, &costs, true)?;
     }
     check_costs(state, &costs, pool_id)?;
-    deduct_costs(state, &costs, pool_id)?;
+    deduct_costs(state, package, now, &costs, pool_id)?;
     let mut rng = Rng::new();
     let mut out = Vec::with_capacity(10);
     for index in 0..10 {

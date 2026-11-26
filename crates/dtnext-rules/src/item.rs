@@ -300,6 +300,24 @@ fn check_balance(
     Ok(())
 }
 
+/// 扣除已通过余额校验的龙门币，同时记录限时任务中的实际支出。
+pub(crate) fn debit_gold(
+    state: &mut PlayerState,
+    package: Option<&Package>,
+    now: i64,
+    amount: i64,
+) -> Result<(), RuleError> {
+    if amount <= 0 {
+        return Ok(());
+    }
+    let balance = state.get_i64(&["status", "gold"]).unwrap_or(0);
+    state.set_i64(&["status", "gold"], balance - amount)?;
+    if let Some(package) = package {
+        crate::mission::mission_only::record_gold(state, package, now, amount)?;
+    }
+    Ok(())
+}
+
 /// 扣减本体：先校验余额，再按同一来源扣减（不产生负库存）。
 pub(crate) fn deduct(
     state: &mut PlayerState,
