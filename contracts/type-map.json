@@ -7,14 +7,14 @@
     "classes": 24518,
     "request_classes": 747,
     "response_classes": 686,
-    "paths": 474,
-    "both": 371,
+    "paths": 478,
+    "both": 375,
     "request_only": 3,
     "response_only": 2,
     "unmatched": 98,
     "bind_pairs": 13,
     "bind_hits": 13,
-    "manual_overrides": 235
+    "manual_overrides": 239
   },
   "ground_truth": [
     {
@@ -2884,6 +2884,250 @@
       },
       "envelope": "delta",
       "evidence": "2.7.71 Torappu.Activity.Act1Arcade.ArcadeBattleStartConfig.serviceCode 与同族 DTO。"
+    },
+    {
+      "path": "/activity/bossRush/battleFinish",
+      "request": {
+        "class": "BossRushFinishBattleRequest",
+        "confidence": "manual-override",
+        "base": "CommonFinishBattleRequest",
+        "fields": [
+          {
+            "name": "activityId",
+            "ty": "string"
+          },
+          {
+            "name": "data",
+            "ty": "string"
+          },
+          {
+            "name": "battleData",
+            "ty": "CommonFinishBattleRequest.BattleDataInRequest"
+          }
+        ]
+      },
+      "response": {
+        "class": "BossRushFinishBattleResponse",
+        "confidence": "manual-override",
+        "base": "DefaultFinishBattleResponse",
+        "fields": [
+          {
+            "name": "playerDataDelta",
+            "ty": "PlayerDataDelta"
+          },
+          {
+            "name": "pushMessage",
+            "ty": "List<PlayerPushMessage>"
+          },
+          {
+            "name": "result",
+            "ty": "int"
+          },
+          {
+            "name": "apFailReturn",
+            "ty": "int"
+          },
+          {
+            "name": "itemReturn",
+            "ty": "List<RewardModel>"
+          },
+          {
+            "name": "rewards",
+            "ty": "List<RewardModel>"
+          },
+          {
+            "name": "unusualRewards",
+            "ty": "List<RewardModel>"
+          },
+          {
+            "name": "overrideRewards",
+            "ty": "List<RewardModel>"
+          },
+          {
+            "name": "additionalRewards",
+            "ty": "List<RewardModel>"
+          },
+          {
+            "name": "diamondMaterialRewards",
+            "ty": "List<RewardModel>"
+          },
+          {
+            "name": "furnitureRewards",
+            "ty": "List<RewardModel>"
+          },
+          {
+            "name": "expScale",
+            "ty": "float"
+          },
+          {
+            "name": "goldScale",
+            "ty": "float"
+          },
+          {
+            "name": "firstRewards",
+            "ty": "List<RewardModel>"
+          },
+          {
+            "name": "unlockStages",
+            "ty": "string[]"
+          },
+          {
+            "name": "pryResult",
+            "ty": "List<PryResult>"
+          },
+          {
+            "name": "alert",
+            "ty": "List<ServiceAlertStruct>"
+          },
+          {
+            "name": "suggestFriend",
+            "ty": "bool"
+          },
+          {
+            "name": "extra",
+            "ty": "FinishBattleResponseExtraData"
+          },
+          {
+            "name": "wave",
+            "ty": "int"
+          },
+          {
+            "name": "milestoneBefore",
+            "ty": "int"
+          },
+          {
+            "name": "milestoneAdd",
+            "ty": "int"
+          },
+          {
+            "name": "isMilestoneMax",
+            "ty": "bool"
+          },
+          {
+            "name": "tokenAdd",
+            "ty": "int"
+          },
+          {
+            "name": "isTokenMax",
+            "ty": "bool"
+          }
+        ]
+      },
+      "envelope": "delta",
+      "evidence": "PC 2.7.71 Torappu.UI.BossRush.BossRushService 与 BossRushFinishBattleRequest/Response，PC 2.7.91 DTO 字段一致。"
+    },
+    {
+      "path": "/activity/bossRush/battleStart",
+      "request": {
+        "class": "BossRushStartBattleRequest",
+        "confidence": "manual-override",
+        "base": null,
+        "fields": [
+          {
+            "name": "activityId",
+            "ty": "string"
+          },
+          {
+            "name": "stageId",
+            "ty": "string"
+          },
+          {
+            "name": "teamId",
+            "ty": "string"
+          },
+          {
+            "name": "ownSlots",
+            "ty": "List<RequestSquadSlot>"
+          },
+          {
+            "name": "assistFriend",
+            "ty": "SquadFriendData"
+          }
+        ]
+      },
+      "response": {
+        "class": "BossRushStartBattleResponse",
+        "confidence": "manual-override",
+        "base": "CommonStartBattleResponse",
+        "fields": [
+          {
+            "name": "playerDataDelta",
+            "ty": "PlayerDataDelta"
+          },
+          {
+            "name": "result",
+            "ty": "int"
+          },
+          {
+            "name": "battleId",
+            "ty": "string"
+          }
+        ]
+      },
+      "envelope": "delta",
+      "evidence": "PC 2.7.71 Torappu.UI.BossRush.BossRushService 与 BossRushStartBattleRequest/Response，PC 2.7.91 DTO 字段一致。"
+    },
+    {
+      "path": "/activity/bossRush/relicSelect",
+      "request": {
+        "class": "BossRushRelicSelectRequest",
+        "confidence": "manual-override",
+        "base": null,
+        "fields": [
+          {
+            "name": "activityId",
+            "ty": "string"
+          },
+          {
+            "name": "relicId",
+            "ty": "string"
+          }
+        ]
+      },
+      "response": {
+        "class": "BossRushRelicSelectResponse",
+        "confidence": "manual-override",
+        "base": "PlayerDeltaResponse",
+        "fields": [
+          {
+            "name": "playerDataDelta",
+            "ty": "PlayerDataDelta"
+          }
+        ]
+      },
+      "envelope": "delta",
+      "evidence": "PC 2.7.71 Torappu.UI.BossRush.BossRushService 与 BossRushRelicSelectRequest/Response，PC 2.7.91 DTO 字段一致。"
+    },
+    {
+      "path": "/activity/bossRush/relicUpgrade",
+      "request": {
+        "class": "BossRushRelicUpgradeRequest",
+        "confidence": "manual-override",
+        "base": null,
+        "fields": [
+          {
+            "name": "activityId",
+            "ty": "string"
+          },
+          {
+            "name": "relicId",
+            "ty": "string"
+          }
+        ]
+      },
+      "response": {
+        "class": "BossRushRelicUpgradeResponse",
+        "confidence": "manual-override",
+        "base": "PlayerDeltaResponse",
+        "fields": [
+          {
+            "name": "playerDataDelta",
+            "ty": "PlayerDataDelta"
+          }
+        ]
+      },
+      "envelope": "delta",
+      "evidence": "PC 2.7.71 Torappu.UI.BossRush.BossRushService 与 BossRushRelicUpgradeRequest/Response，PC 2.7.91 DTO 字段一致。"
     },
     {
       "path": "/activity/confirmActivityMission",

@@ -46,7 +46,9 @@ impl ShardWorker {
                         | dtnext_rules::act24side::COLLAB_SEQUEL
                         | dtnext_rules::arkodc::ACTIVITY_ID
                         | "act54side"
-                ) {
+                ) || package.is_some_and(|package| {
+                    dtnext_rules::boss_rush::is_activity(package, activity_id)
+                }) {
                     let package =
                         package.ok_or_else(|| ShardError::unavailable("活动内容包不可用"))?;
                     let outcome = confirm_activity_missions(

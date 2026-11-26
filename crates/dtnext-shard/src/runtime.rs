@@ -1678,6 +1678,9 @@ pub(super) fn run_shard(
             } => {
                 let _ = reply.send(worker.arcade_command(&uid, now, command));
             }
+            ShardRequest::BossRush { uid, now, activity_id, command, reply } => {
+                let _ = reply.send(worker.boss_rush_command(&uid, now, &activity_id, command));
+            }
             ShardRequest::RuneArchiveBattleStart {
                 uid,
                 now,
