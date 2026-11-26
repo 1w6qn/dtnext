@@ -706,6 +706,15 @@ pub(super) fn run_shard(
                 let result = worker.confirm_activity_mission(&uid, now, &activity_id, claim);
                 let _ = reply.send(result);
             }
+            ShardRequest::ClaimCollectionRewards {
+                uid,
+                now,
+                activity_id,
+                index,
+                reply,
+            } => {
+                let _ = reply.send(worker.claim_collection_rewards(&uid, now, &activity_id, index));
+            }
             ShardRequest::MainlineBp {
                 uid,
                 now,

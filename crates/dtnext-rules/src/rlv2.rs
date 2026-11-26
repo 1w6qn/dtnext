@@ -14,6 +14,7 @@ mod battle_pass;
 pub(crate) use battle_pass::sample_cap;
 pub use battle_pass::{claim_samples, purchase_levels};
 mod battle_reward;
+pub(crate) mod collection;
 mod blackstream;
 mod blackstream_bands;
 mod blackstream_battle;
@@ -1956,18 +1957,25 @@ fn count_exploration_item(state: &mut PlayerState, theme: &str, count: i64) {
 
 fn gain_exploration_relic(
     state: &mut PlayerState,
+    pkg: &Package,
     current: &mut Value,
     theme: &str,
     id: &str,
     now: i64,
-) {
+) -> Result<(), RuleError> {
     if !id.is_empty() {
         add_inventory_relic(current, id, now);
+        if pkg.record(RLV2_TABLE, RLV2_DETAILS, theme).is_some_and(|detail| {
+            roguelike_item_type(pkg, &detail, id).as_deref() == Some("RELIC")
+        }) {
+            collection::gain_item(state, pkg, now, "RELIC")?;
+        }
         count_exploration_item(state, theme, 1);
         if theme == "rogue_6" {
             run_counter_add(state, &["gainedRelics"], 1);
         }
     }
+    Ok(())
 }
 
 /// 机制物品计数（官方钥匙/战术道具/定制券等都记在 inventory.consumable[id]，有 0 下限）。

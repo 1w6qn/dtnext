@@ -497,6 +497,13 @@ pub fn upgrade_skill(
     )?;
     // 任务事件：技能升级（UpgradeSkill）。
     crate::mission::on_upgrade_skill(state, package, target_level)?;
+    crate::mission::collection::record_operator(
+        state,
+        package,
+        now,
+        char_inst_id,
+        crate::mission::collection::OperatorEvent::Skill { previous: current },
+    )?;
     Ok(CharOutcome::done(char_inst_id))
 }
 

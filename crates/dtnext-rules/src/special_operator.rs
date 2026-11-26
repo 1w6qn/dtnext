@@ -6,6 +6,7 @@ use serde_json::{json, Value};
 
 use crate::char_growth::{reconcile_equips, reconcile_skills};
 use crate::char_ops::{CHARACTER_TABLE, CHARS_CONTAINER};
+use crate::mission::collection::{record_operator, OperatorEvent};
 use crate::RuleError;
 
 pub(crate) const TABLE: &str = "special_operator_table";
@@ -91,6 +92,7 @@ fn front_satisfied(
 pub fn unlock_training_node(
     state: &mut PlayerState,
     pkg: &Package,
+    now: i64,
     inst: &str,
     id: &str,
 ) -> Result<bool, RuleError> {
@@ -142,6 +144,7 @@ pub fn unlock_training_node(
                 reconcile_skills(&mut candidate, pkg, inst, char_id)?;
                 reconcile_equips(&mut candidate, pkg, inst, char_id)?;
                 crate::mission::on_evolve_char(&mut candidate, pkg, phase)?;
+                record_operator(&mut candidate, pkg, now, inst, OperatorEvent::Evolve { previous: current })?;
             }
         }
         "UNIEQUIP" => {
@@ -174,6 +177,9 @@ pub fn unlock_training_node(
             if level > existing {
                 candidate.set_i64(&["troop", "chars", inst, "mainSkillLvl"], level)?;
                 crate::mission::on_upgrade_skill(&mut candidate, pkg, level)?;
+                let inst_id = inst.parse::<i64>()
+                    .map_err(|_| RuleError::bad_request("干员实例编号无效"))?;
+                record_operator(&mut candidate, pkg, now, inst_id, OperatorEvent::Skill { previous: existing })?;
             }
             if specialization > 0 {
                 let skill_id = row
@@ -296,6 +302,7 @@ pub(crate) fn can_gain_exp(state: &mut PlayerState, pkg: &Package, char_id: &str
 pub(crate) fn gain_exp(
     state: &mut PlayerState,
     pkg: &Package,
+    now: i64,
     char_id: &str,
     amount: i64,
 ) -> Result<i64, RuleError> {
@@ -353,14 +360,17 @@ pub(crate) fn gain_exp(
     if level > level_before {
         if let Ok(inst) = inst.parse() {
             crate::mission::on_char_upgrade(state, pkg, inst)?;
+            record_operator(state, pkg, now, inst, OperatorEvent::Level { previous: level_before })?;
         }
     }
+    crate::mission::on_collection_char_training(state, pkg, now, 0, awarded)?;
     Ok(awarded)
 }
 
 pub(crate) fn settle_exp(
     state: &mut PlayerState,
     pkg: &Package,
+    now: i64,
     theme: &str,
     mode: &str,
     score: i64,
@@ -385,7 +395,7 @@ pub(crate) fn settle_exp(
                 .get_i64(&["troop", "chars", &inst, key])
                 .unwrap_or(i64::from(i == 0));
         }
-        let actual = gain_exp(state, pkg, &id, score.saturating_mul(EXPERIENCE_PER_SCORE))?;
+        let actual = gain_exp(state, pkg, now, &id, score.saturating_mul(EXPERIENCE_PER_SCORE))?;
         if actual > 0 {
             projected.push(json!({
                 "instId": inst,

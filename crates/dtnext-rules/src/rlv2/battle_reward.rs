@@ -364,7 +364,7 @@ pub(super) fn grant_reward_item(
                     )?);
                 }
             } else {
-                gain_exploration_relic(state, current, theme, id, now);
+                gain_exploration_relic(state, pkg, current, theme, id, now)?;
             }
             if count > 0 {
                 let mut troop = current
@@ -418,7 +418,7 @@ pub(super) fn grant_reward_item(
                     consumable.insert(key_id.clone(), json!(have - key_cnt));
                     inv["consumable"] = Value::Object(consumable);
                     current["inventory"] = inv;
-                    gain_exploration_relic(state, current, theme, relic_id, now);
+                    gain_exploration_relic(state, pkg, current, theme, relic_id, now)?;
                 }
             }
         }
@@ -509,6 +509,9 @@ pub(super) fn grant_reward_item(
                         "capsule".into(),
                         json!({ "id": id, "ts": now, "active": false }),
                     );
+                    if count > 0 {
+                        super::collection::gain_item(state, pkg, now, "CAPSULE")?;
+                    }
                 }
             }
         }

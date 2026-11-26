@@ -868,6 +868,15 @@ pub fn battle_sweep(
         crate::item::grant_ap(state, now, ap_return - ap_cost)?;
         crate::mission::on_cost_ap(state, package, ap_cost - ap_return)?;
     }
+    crate::mission::on_collection_battle(state, package, now, &crate::mission::CollectionBattle {
+        stage_id,
+        started_at: now,
+        ap_spent: ap_cost - ap_return,
+        rank: 3,
+        kills,
+        campaign: true,
+        squad: &Value::Null,
+    })?;
     ensure_week(&mut root, package, now);
     add_fee(&mut root, package, gained);
     commit_root(state, package, now, root)?;

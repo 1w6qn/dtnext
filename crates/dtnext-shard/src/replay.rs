@@ -2415,6 +2415,7 @@ impl<'a> Context<'a> {
                             if let Err(err) = dtnext_rules::mission_on_manufacture_settle(
                                 state,
                                 pkg,
+                                record.ts,
                                 &outcome.gained,
                                 outcome.produced_total,
                             ) {
@@ -3023,6 +3024,7 @@ impl<'a> Context<'a> {
                         if let Err(err) = advance_delivery_missions(
                             state,
                             package.map(|value| &**value),
+                            record.ts,
                             &mission_items,
                         ) {
                             tracing::warn!(seq = record.seq, uid = %record.uid, error = %err, "replay mission settle sale progress failed");
@@ -3129,6 +3131,7 @@ impl<'a> Context<'a> {
                             if let Err(err) = advance_delivery_missions(
                                 state,
                                 package.map(|value| &**value),
+                                record.ts,
                                 &mission_items,
                             ) {
                                 tracing::warn!(
@@ -3224,6 +3227,7 @@ impl<'a> Context<'a> {
                         if let Err(err) = advance_delivery_missions(
                             state,
                             package.map(|value| &**value),
+                            record.ts,
                             &mission_items,
                         ) {
                             tracing::warn!(
@@ -3409,7 +3413,7 @@ impl<'a> Context<'a> {
                     Ok(outcome) => {
                         if outcome.applied {
                             if let Some(package) = package {
-                                let _ = dtnext_rules::mission_on_gain_intimacy(state, package, 1);
+                                let _ = dtnext_rules::mission_on_gain_intimacy(state, package, record.ts, 1);
                             }
                         }
                     }
@@ -3441,6 +3445,7 @@ impl<'a> Context<'a> {
                             let _ = dtnext_rules::mission_on_gain_intimacy(
                                 state,
                                 package,
+                                record.ts,
                                 outcome
                                     .normal
                                     .saturating_add(outcome.assist)
@@ -3493,6 +3498,7 @@ impl<'a> Context<'a> {
                             let _ = dtnext_rules::mission_on_gain_intimacy(
                                 state,
                                 package,
+                                record.ts,
                                 outcome.assist,
                             );
                         }

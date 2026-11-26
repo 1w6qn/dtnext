@@ -4792,6 +4792,16 @@ async fn handle_inner(
             activity_mission_routes::dispatch(handler, &state, &uid, &body, clock, endpoint.status)
                 .await
         }
+        Handler::ActivityGetCollectionReward => {
+            activity_mission_routes::claim_collection_rewards(
+                &state,
+                &uid,
+                &body,
+                clock,
+                endpoint.status,
+            )
+            .await
+        }
         Handler::ConfirmMission => {
             let Some(req) = dtnext_contract::request::ConfirmMissionRequest::parse(&body).ok()
             else {

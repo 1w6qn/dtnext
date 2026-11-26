@@ -1081,6 +1081,21 @@
       "evidence": "PC 2.7.71 Torappu.Activity/ActivityServiceCode.cs:24 CHECK_COLLECTION_MISSIONS 与 Torappu.Activity/ActivityMissionCheckRequest.cs、ActivityMissionCheckResponse.cs。请求字段与 items 响应由 PC 2.7.91 类型声明复核。"
     },
     {
+      "path": "/activity/getActivityCollectionReward",
+      "request": "ActivityGetCollectionRewardRequest",
+      "response": "ActivityGetCollectionRewardResponse",
+      "request_fields": [
+        { "name": "index", "ty": "int" },
+        { "name": "activityId", "ty": "string" }
+      ],
+      "response_fields": [
+        { "name": "items", "ty": "List<RewardItemModel>" },
+        { "name": "playerDataDelta", "ty": "PlayerDataDelta" },
+        { "name": "pushMessage", "ty": "List<PlayerPushMessage>" }
+      ],
+      "evidence": "PC 2.7.71 Torappu.Activity/ActivityServiceCode.cs:21 GET_COLLECTION_REWARD 与 ActivityGetCollectionRewardRequest、ActivityGetCollectionRewardResponse。请求字段与 items 响应由 PC 2.7.91 类型声明复核。"
+    },
+    {
       "path": "/activity/arcade/battleFinish",
       "request": "ArcadeFinishBattleRequest",
       "response": "ArcadeFinishBattleResponse",
