@@ -65,8 +65,10 @@ mod act38side;
 mod act42d0;
 mod act44side;
 mod act46side;
+mod autochess_verify1;
 
 pub(crate) use act42d0::{settle_act42d0_claim_medals, settle_act42d0_medals};
+pub(crate) use autochess_verify1::record_autochess_verify1_medals;
 
 const MEDAL_TABLE: &str = "medal_table";
 const MEDAL_CONTAINER: &str = "MedalList";
@@ -3964,6 +3966,7 @@ fn refresh_medals_inner(
         let ruin = act44side::is_medal(medal_id);
         let snow = act46side::is_medal(medal_id);
         let halfidle = medal_id.starts_with("medal_activity_1vhalfidle_");
+        let autochess_objectives = medal_id == "medal_activity_1vautochess_01";
         if (wolumonde && wolumonde_edition.is_none())
             || (ideal_city && ideal_city_edition.is_none())
             || (act19side && (act19side_edition.is_none() || !crate::act19side::entered(state)))
@@ -4107,6 +4110,7 @@ fn refresh_medals_inner(
                 if current.is_none()
                     && progress < target
                     && (progress == 0 || (!firework && !wolumonde && !dossoles && !ideal_city && !siracusano && !lone_trail && !volcano && !tuning && !ruin && !act19side && !snow && !halfidle
+                        && !autochess_objectives
                         && template != crate::football::MEDAL_TEMPLATE))
                 {
                     continue;

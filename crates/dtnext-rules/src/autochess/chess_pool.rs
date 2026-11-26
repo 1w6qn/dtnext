@@ -14,7 +14,7 @@ const DIY: i64 = 3;
 const PRESET: i64 = 4;
 
 type Squad = Map<String, Value>;
-type Roster = BTreeMap<String, Value>;
+pub(crate) type Roster = BTreeMap<String, Value>;
 
 fn text<'a>(value: &'a Value, field: &str) -> &'a str {
     value.get(field).and_then(Value::as_str).unwrap_or("")
@@ -24,7 +24,7 @@ fn integer(value: &Value, field: &str) -> Option<i64> {
     value.get(field).and_then(Value::as_i64)
 }
 
-fn ordinal(value: &Value, prefix: &str) -> Option<i64> {
+pub(crate) fn ordinal(value: &Value, prefix: &str) -> Option<i64> {
     value.as_i64().or_else(|| {
         let name = value.as_str()?;
         name.strip_prefix(prefix)?.parse::<i64>().ok()
@@ -46,7 +46,7 @@ fn chess_type(package: &Package, row: &Value) -> Result<&'static str, RuleError>
     }
 }
 
-fn roster(state: &mut PlayerState) -> Result<Roster, RuleError> {
+pub(crate) fn roster(state: &mut PlayerState) -> Result<Roster, RuleError> {
     let chars = state.get(&["troop", "chars"]).unwrap_or_else(|| json!({}));
     let chars = chars
         .as_object()
@@ -63,7 +63,7 @@ fn roster(state: &mut PlayerState) -> Result<Roster, RuleError> {
     Ok(owned)
 }
 
-fn profile<'a>(character: &'a Value, template: &str) -> Option<&'a Value> {
+pub(crate) fn profile<'a>(character: &'a Value, template: &str) -> Option<&'a Value> {
     let template = if template.is_empty() {
         text(character, "charId")
     } else {
@@ -75,7 +75,7 @@ fn profile<'a>(character: &'a Value, template: &str) -> Option<&'a Value> {
     (template == text(character, "charId")).then_some(character)
 }
 
-fn definition<'a>(package: &'a Package, char_id: &str, template: &str) -> Option<Record<'a>> {
+pub(crate) fn definition<'a>(package: &'a Package, char_id: &str, template: &str) -> Option<Record<'a>> {
     if template.is_empty() || template == char_id {
         package.record("character_table", "Characters", char_id)
     } else {
@@ -84,12 +84,14 @@ fn definition<'a>(package: &'a Package, char_id: &str, template: &str) -> Option
 }
 
 fn effect(data: &AutoChessData, character: &Value) -> Result<String, RuleError> {
+    cultivate_effect(&data.shared["cultivateEffectList"], character)
+}
+
+pub(crate) fn cultivate_effect(rows: &Value, character: &Value) -> Result<String, RuleError> {
     let phase = integer(character, "evolvePhase").unwrap_or(0);
     let level = integer(character, "level").unwrap_or(1);
-    let rows = data
-        .shared
-        .get("cultivateEffectList")
-        .and_then(Value::as_array)
+    let rows = rows
+        .as_array()
         .ok_or_else(|| RuleError::internal("missing AutoChess cultivate effects"))?;
     let mut selected = None;
     for row in rows {
@@ -115,18 +117,6 @@ fn skill_allowed(
     slot: &Value,
     index: i64,
 ) -> bool {
-    let Ok(index) = usize::try_from(index) else {
-        return false;
-    };
-    let Some(definition) = definition(package, text(slot, "charId"), text(slot, "tmplId")) else {
-        return false;
-    };
-    let Some(skill) = definition
-        .list("Skills")
-        .and_then(|skills| skills.table(index))
-    else {
-        return false;
-    };
     let Some(status) = season
         .get("charChessDataDict")
         .and_then(|rows| rows.get(chess_id))
@@ -141,12 +131,37 @@ fn skill_allowed(
         return false;
     };
     let level = integer(status, "charLevel").unwrap_or(1);
+    skill_at_level(
+        package,
+        text(slot, "charId"),
+        text(slot, "tmplId"),
+        index,
+        (phase, level),
+    )
+}
+
+pub(crate) fn skill_at_level(
+    package: &Package,
+    char_id: &str,
+    template: &str,
+    index: i64,
+    growth: (i64, i64),
+) -> bool {
+    let Ok(index) = usize::try_from(index) else {
+        return false;
+    };
+    let Some(skill) = definition(package, char_id, template)
+        .and_then(|definition| definition.list("Skills"))
+        .and_then(|skills| skills.table(index))
+    else {
+        return false;
+    };
     let condition = skill
         .table("InitialUnlockCond")
         .or_else(|| skill.table("UnlockCond"));
     let required_phase = condition.and_then(|row| row.i64("Phase")).unwrap_or(0);
     let required_level = condition.and_then(|row| row.i64("Level")).unwrap_or(1);
-    (phase, level) >= (required_phase, required_level)
+    growth >= (required_phase, required_level)
 }
 
 fn equip_allowed(package: &Package, slot: &Value, equip_id: &str, owned: &Roster) -> bool {
@@ -350,7 +365,7 @@ fn fixed_slot(
     Ok(slot)
 }
 
-fn template_matches(left: &str, right: &str, char_id: &str) -> bool {
+pub(crate) fn template_matches(left: &str, right: &str, char_id: &str) -> bool {
     let left = if left.is_empty() { char_id } else { left };
     let right = if right.is_empty() { char_id } else { right };
     left == right

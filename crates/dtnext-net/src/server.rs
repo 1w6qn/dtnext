@@ -110,6 +110,8 @@ mod shop_routes;
 
 #[path = "autochess_routes.rs"]
 mod autochess_routes;
+#[path = "autochess_verify1_routes.rs"]
+mod autochess_verify1_routes;
 #[path = "enemy_duel_routes.rs"]
 mod enemy_duel_routes;
 #[path = "multiplay_routes.rs"]
@@ -575,6 +577,29 @@ async fn handle_inner(
         | Handler::AutoChessChooseSkin
         | Handler::AutoChessChooseSkinVoice => {
             autochess_routes::dispatch(handler, &state, &uid, &body, clock, host).await
+        }
+        Handler::AutoChessVerify1BattleStart
+        | Handler::AutoChessVerify1BattleFinish
+        | Handler::AutoChessVerify1RemoveChessPoolChar
+        | Handler::AutoChessVerify1SetChessPoolDeploy
+        | Handler::AutoChessVerify1SetChessPoolDiyChar
+        | Handler::AutoChessVerify1ChooseBand
+        | Handler::AutoChessVerify1SettleGame
+        | Handler::AutoChessVerify1StartGame
+        | Handler::AutoChessVerify1SyncChessPool
+        | Handler::AutoChessVerify1SetChessPoolAssist
+        | Handler::AutoChessVerify1GetFriendCharAssistList
+        | Handler::AutoChessVerify1ChooseTalent
+        | Handler::AutoChessVerify1Buy
+        | Handler::AutoChessVerify1Sale
+        | Handler::AutoChessVerify1FreezeStore
+        | Handler::AutoChessVerify1RefreshStore
+        | Handler::AutoChessVerify1UpdateStore
+        | Handler::AutoChessVerify1WearEquipment
+        | Handler::AutoChessVerify1UseSpell
+        | Handler::AutoChessVerify1RoundBattleStart
+        | Handler::AutoChessVerify1RoundBattleFinish => {
+            autochess_verify1_routes::dispatch(handler, &state, &uid, &body, clock).await
         }
         Handler::ArkhubEnterHall
         | Handler::ArkhubSyncInfo

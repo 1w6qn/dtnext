@@ -41,6 +41,7 @@ mod boss_rush;
 mod football;
 mod halfidle;
 mod autochess;
+mod autochess_verify1;
 mod enemy_duel;
 mod multiplay;
 mod multiplay_v3;
@@ -619,6 +620,7 @@ impl ShardWorker {
         self.refresh_interlock(uid, ts)?;
         self.refresh_arkodc(uid, ts)?;
         self.refresh_autochess(uid, ts)?;
+        self.refresh_autochess_verify1(uid, ts)?;
         self.refresh_enemy_duel(uid, ts)?;
         self.refresh_mission_only(uid, ts)?;
         self.refresh_collection(uid, ts)?;
@@ -681,6 +683,7 @@ impl ShardWorker {
     }
 
     fn sync_status(&mut self, uid: &str, ts: i64) -> ShardResult {
+        self.refresh_autochess_verify1(uid, ts)?;
         self.refresh_wolumonde(uid, ts)?;
         self.refresh_act5d0(uid, ts)?;
         self.refresh_act5d1(uid, ts)?;

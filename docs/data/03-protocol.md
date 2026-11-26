@@ -33,6 +33,7 @@ pwsh -NoProfile -File scripts/contract.ps1
 - 客户端可能有动态活动路径和 multipart 请求。涉及这类端点时查看该客户端证据及当前网络处理，不能从 JSON 小请求类推。
 - 争锋频道的 HTTP 匹配和组队返回独立 TCP 地址及玩家票据，队伍连接下发场景票据。用 `enemy_duel_listen` 指定 TCP 监听地址、用 `enemy_duel_host` 指定客户端可达的主机名。默认沿用 HTTP 监听 IP，优先端口 8543，端口占用时使用系统分配的可用端口。帧头由大端的负载长度与消息号各四字节组成。玩法与持久化见[限时活动架构](../design.md#限时活动)。
 - 罗德岛防御协议使用 `/activity/multiplayer/*` 和独立 TCP 网关，协议按国际服 4.0.02 ARM64 客户端声明及序列化代码核对。TCP 帧头包含四字节大端负载长度和四字节消息号，房间和场景分别校验玩家票据。`multiplay_listen` 可固定监听地址，缺省使用 HTTP 监听 IP 上的可用端口。`multiplay_host` 指定客户端可达的主机名，缺省取 HTTP `Host`。进入活动需要同期客户端及关卡资源。现行 PC 客户端仍能读取旧存档字段，活动入口已移除。[TCP 编解码](../../crates/dtnext-net/src/multiplay/wire.rs) · [限时活动架构](../design.md#限时活动)
+- `AUTOCHESS_VERIFY1` 使用 2.4.01 国服客户端的 `/activity/autoChess/*`。整局 `battleStart` 发放战斗 ID，回合战报沿用该 ID。关键目标和功勋兑换复用通用任务及里程碑接口。参见[首期卫戍协议](../research/stronghold-spec.md#2024-首期卫戍协议)。
 - 促融共竞的 `/activity/multiplayerV3/*` 处理赛季、组队匹配和结算，房间和战斗通过独立 TCP 会话通信。`multiplay_v3_listen` 控制监听地址，`multiplay_v3_host` 控制向客户端发布的主机名。缺省沿用 HTTP 监听 IP 并优先绑定 8544，主机名取 HTTP `Host`。好友邀请复用 `/invite/*`，房间状态通过社交排序投影。HTTP 字段取 PC 2.7.71 客户端声明，消息编解码核对 PC 2.7.91 客户端。[限时活动架构](../design.md#限时活动)
 - 2024 年罗德岛促融共竞使用 `/activity/multiplayerV2/*`。Android 2.2.61 定义 11 个端点，`queryMatch` 返回独立响应，其余端点携带玩家 delta。热度档位走通用里程碑端点。V2 复用同一个 TCP 监听，以房间与场景凭证区分协议版本。旧版 `612` 房间状态、`102` 战斗入场、`615/616` 交流及 `119/120` 标记按 2.2.61 原生编解码处理。活动需要同期客户端及资源。[限时活动架构](../design.md#限时活动)
 - 首期矢量突破使用国服 2.3.61 的 `/activity/vecBreak/{battleStart,battleFinish,setDefend}`。进攻与驻防共用战斗入口，开战以 `stageId` 识别活动，结算按开战凭证路由。里程碑使用通用活动领奖接口。[限时活动架构](../design.md#限时活动)

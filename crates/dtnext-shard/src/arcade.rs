@@ -24,6 +24,9 @@ impl ShardWorker {
         command: ArcadeCommand,
     ) -> ShardResult {
         if let ArcadeCommand::Claim { activity_id, milestone_id } = &command {
+            if activity_id == dtnext_rules::autochess_verify1::ID {
+                return self.autochess_verify1_claim(uid, now, milestone_id.as_deref());
+            }
             if activity_id == dtnext_rules::multiplay_verify2::ID {
                 return self.multiplay_verify2_command(
                     uid,

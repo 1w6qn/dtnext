@@ -24761,6 +24761,661 @@
       }
     },
     {
+      "service": "activity/autoChess/battleStart",
+      "path": "/activity/autoChess/battleStart",
+      "method": "POST",
+      "request": "Act1VAutoChessBattleStartRequest",
+      "response": "Act1VAutoChessBattleStartResponse",
+      "envelope": "delta",
+      "priority": 1,
+      "status": 200,
+      "state": "implemented",
+      "source": "client-decompiled",
+      "type_source": "internal",
+      "handler": "auto-chess-verify1-battle-start",
+      "auth": true,
+      "note": "Android CN 2.4.01 IL2CPP metadata: Torappu.Activity.Act1VAutoChess.Act1VAutoChessService.START_BATTLE. Request type 7464. Response inherits CommonStartBattleResponse (type 16412).",
+      "body": {
+        "mode": "strict-object",
+        "fields": [
+          {"name": "act_id", "wire": ["actId"], "ty": "string", "required": true, "source": "client"}
+        ]
+      },
+      "response_layout": {
+        "fields": [
+          {"name": "result", "kind": "i64"},
+          {"name": "battle_id", "wire": "battleId", "kind": "json"},
+          {"name": "playerDataDelta", "kind": "delta"},
+          {"name": "push_message", "wire": "pushMessage", "kind": "optional-json"}
+        ]
+      }
+    },
+    {
+      "service": "activity/autoChess/removeChessPoolChar",
+      "path": "/activity/autoChess/removeChessPoolChar",
+      "method": "POST",
+      "request": "Act1VAutoChessRemoveChessPoolCharRequest",
+      "response": "Act1VAutoChessRemoveChessPoolCharResponse",
+      "envelope": "delta",
+      "priority": 1,
+      "status": 200,
+      "state": "implemented",
+      "source": "client-decompiled",
+      "type_source": "internal",
+      "handler": "auto-chess-verify1-remove-chess-pool-char",
+      "auth": true,
+      "note": "Android CN 2.4.01 IL2CPP metadata: Torappu.Activity.Act1VAutoChess.Act1VAutoChessService.REMOVE_CHESS_POOL_CHAR. Request type 7483.",
+      "body": {
+        "mode": "strict-object",
+        "fields": [
+          {"name": "act_id", "wire": ["actId"], "ty": "string", "required": true, "source": "client"},
+          {"name": "chess_id", "wire": ["chessId"], "ty": "string", "required": true, "source": "client"}
+        ]
+      },
+      "response_layout": {
+        "fields": [
+          {"name": "playerDataDelta", "kind": "delta"},
+          {"name": "push_message", "wire": "pushMessage", "kind": "optional-json"}
+        ]
+      }
+    },
+    {
+      "service": "activity/autoChess/setChessPoolDeploy",
+      "path": "/activity/autoChess/setChessPoolDeploy",
+      "method": "POST",
+      "request": "Act1VAutoChessSetChessPoolDeployRequest",
+      "response": "Act1VAutoChessSetChessPoolDeployResponse",
+      "envelope": "delta",
+      "priority": 1,
+      "status": 200,
+      "state": "implemented",
+      "source": "client-decompiled",
+      "type_source": "internal",
+      "handler": "auto-chess-verify1-set-chess-pool-deploy",
+      "auth": true,
+      "note": "Android CN 2.4.01 IL2CPP metadata: Torappu.Activity.Act1VAutoChess.Act1VAutoChessService.SET_CHESS_POOL_DEPLOY. Request type 7478.",
+      "body": {
+        "mode": "strict-object",
+        "fields": [
+          {"name": "act_id", "wire": ["actId"], "ty": "string", "required": true, "source": "client"},
+          {"name": "chess_pool", "wire": ["chessPool"], "ty": "json", "required": true, "source": "client"}
+        ]
+      },
+      "response_layout": {
+        "fields": [
+          {"name": "playerDataDelta", "kind": "delta"},
+          {"name": "push_message", "wire": "pushMessage", "kind": "optional-json"}
+        ]
+      }
+    },
+    {
+      "service": "activity/autoChess/setChessPoolDiyChar",
+      "path": "/activity/autoChess/setChessPoolDiyChar",
+      "method": "POST",
+      "request": "Act1VAutoChessSetChessPoolDiyCharRequest",
+      "response": "Act1VAutoChessSetChessPoolDiyCharResponse",
+      "envelope": "delta",
+      "priority": 1,
+      "status": 200,
+      "state": "implemented",
+      "source": "client-decompiled",
+      "type_source": "internal",
+      "handler": "auto-chess-verify1-set-chess-pool-diy-char",
+      "auth": true,
+      "note": "Android CN 2.4.01 IL2CPP metadata: Torappu.Activity.Act1VAutoChess.Act1VAutoChessService.SET_CHESS_POOL_DIY_CHAR. Request type 7481.",
+      "body": {
+        "mode": "strict-object",
+        "fields": [
+          {"name": "act_id", "wire": ["actId"], "ty": "string", "required": true, "source": "client"},
+          {"name": "diy_chess_pool", "wire": ["diyChessPool"], "ty": "json", "required": true, "source": "client"}
+        ]
+      },
+      "response_layout": {
+        "fields": [
+          {"name": "playerDataDelta", "kind": "delta"},
+          {"name": "push_message", "wire": "pushMessage", "kind": "optional-json"}
+        ]
+      }
+    },
+    {
+      "service": "activity/autoChess/battleFinish",
+      "path": "/activity/autoChess/battleFinish",
+      "method": "POST",
+      "request": "Act1VAutoChessBattleFinishRequest",
+      "response": "Act1VAutoChessBattleFinishResponse",
+      "envelope": "delta",
+      "priority": 1,
+      "status": 200,
+      "state": "implemented",
+      "source": "client-decompiled",
+      "type_source": "internal",
+      "handler": "auto-chess-verify1-battle-finish",
+      "auth": true,
+      "note": "Android CN 2.4.01 IL2CPP metadata: Torappu.Activity.Act1VAutoChess.Act1VAutoChessService.FINISH_BATTLE. Request type 7467. Request inherits CommonFinishBattleRequest (type 16019). Response inherits CommonFinishBattleResponse (type 16027).",
+      "body": {
+        "mode": "strict-object",
+        "fields": [
+          {"name": "act_id", "wire": ["actId"], "ty": "string", "required": true, "source": "client"},
+          {"name": "data", "wire": ["data"], "ty": "string", "required": true, "source": "client"},
+          {"name": "battle_data", "wire": ["battleData"], "ty": "json", "required": false, "source": "client"}
+        ]
+      },
+      "response_layout": {
+        "fields": [
+          {"name": "result", "kind": "i64"},
+          {"name": "ap_fail_return", "wire": "apFailReturn", "kind": "i64"},
+          {"name": "item_return", "wire": "itemReturn", "kind": "json"},
+          {"name": "rewards", "kind": "json"},
+          {"name": "unusual_rewards", "wire": "unusualRewards", "kind": "json"},
+          {"name": "override_rewards", "wire": "overrideRewards", "kind": "json"},
+          {"name": "additional_rewards", "wire": "additionalRewards", "kind": "json"},
+          {"name": "diamond_material_rewards", "wire": "diamondMaterialRewards", "kind": "json"},
+          {"name": "furniture_rewards", "wire": "furnitureRewards", "kind": "json"},
+          {"name": "playerDataDelta", "kind": "delta"},
+          {"name": "push_message", "wire": "pushMessage", "kind": "optional-json"}
+        ]
+      }
+    },
+    {
+      "service": "activity/autoChess/chooseBand",
+      "path": "/activity/autoChess/chooseBand",
+      "method": "POST",
+      "request": "Act1VAutoChessChooseBandRequest",
+      "response": "Act1VAutoChessChooseBandResponse",
+      "envelope": "delta",
+      "priority": 1,
+      "status": 200,
+      "state": "implemented",
+      "source": "client-decompiled",
+      "type_source": "internal",
+      "handler": "auto-chess-verify1-choose-band",
+      "auth": true,
+      "note": "Android CN 2.4.01 IL2CPP metadata: Torappu.Activity.Act1VAutoChess.Act1VAutoChessService.CHOOSE_BAND. Request type 7462.",
+      "body": {
+        "mode": "strict-object",
+        "fields": [
+          {"name": "act_id", "wire": ["actId"], "ty": "string", "required": true, "source": "client"},
+          {"name": "band_id", "wire": ["bandId"], "ty": "string", "required": true, "source": "client"}
+        ]
+      },
+      "response_layout": {
+        "fields": [
+          {"name": "playerDataDelta", "kind": "delta"},
+          {"name": "push_message", "wire": "pushMessage", "kind": "optional-json"}
+        ]
+      }
+    },
+    {
+      "service": "activity/autoChess/settleGame",
+      "path": "/activity/autoChess/settleGame",
+      "method": "POST",
+      "request": "Act1VAutoChessSettleGameRequest",
+      "response": "Act1VAutoChessSettleGameResponse",
+      "envelope": "delta",
+      "priority": 1,
+      "status": 200,
+      "state": "implemented",
+      "source": "client-decompiled",
+      "type_source": "internal",
+      "handler": "auto-chess-verify1-settle-game",
+      "auth": true,
+      "note": "Android CN 2.4.01 IL2CPP metadata: Torappu.Activity.Act1VAutoChess.Act1VAutoChessService.SETTLE_GAME. Request type 7471. The client spells the request flag quiteBattle.",
+      "body": {
+        "mode": "strict-object",
+        "fields": [
+          {"name": "act_id", "wire": ["actId"], "ty": "string", "required": true, "source": "client"},
+          {"name": "quite_battle", "wire": ["quiteBattle"], "ty": "i64", "required": true, "source": "client"}
+        ]
+      },
+      "response_layout": {
+        "fields": [
+          {"name": "complete_state", "wire": "completeState", "kind": "i64"},
+          {"name": "mode_id", "wire": "modeId", "kind": "json"},
+          {"name": "start_at", "wire": "startAt", "kind": "i64"},
+          {"name": "finish_at", "wire": "finishAt", "kind": "i64"},
+          {"name": "rounds", "kind": "i64"},
+          {"name": "our_side", "wire": "ourSide", "kind": "json"},
+          {"name": "enemy_side", "wire": "enemySide", "kind": "json"},
+          {"name": "unlock_band", "wire": "unlockBand", "kind": "json"},
+          {"name": "on_stage_chars", "wire": "onStageChars", "kind": "json"},
+          {"name": "on_stage_equips", "wire": "onStageEquips", "kind": "json"},
+          {"name": "normal", "kind": "json"},
+          {"name": "playerDataDelta", "kind": "delta"},
+          {"name": "push_message", "wire": "pushMessage", "kind": "optional-json"}
+        ]
+      }
+    },
+    {
+      "service": "activity/autoChess/startGame",
+      "path": "/activity/autoChess/startGame",
+      "method": "POST",
+      "request": "Act1VAutoChessStartGameRequest",
+      "response": "Act1VAutoChessStartGameResponse",
+      "envelope": "delta",
+      "priority": 1,
+      "status": 200,
+      "state": "implemented",
+      "source": "client-decompiled",
+      "type_source": "internal",
+      "handler": "auto-chess-verify1-start-game",
+      "auth": true,
+      "note": "Android CN 2.4.01 IL2CPP metadata: Torappu.Activity.Act1VAutoChess.Act1VAutoChessService.START_GAME. Request type 7460.",
+      "body": {
+        "mode": "strict-object",
+        "fields": [
+          {"name": "act_id", "wire": ["actId"], "ty": "string", "required": true, "source": "client"},
+          {"name": "mode_id", "wire": ["modeId"], "ty": "string", "required": true, "source": "client"}
+        ]
+      },
+      "response_layout": {
+        "fields": [
+          {"name": "playerDataDelta", "kind": "delta"},
+          {"name": "push_message", "wire": "pushMessage", "kind": "optional-json"}
+        ]
+      }
+    },
+    {
+      "service": "activity/autoChess/syncChessPool",
+      "path": "/activity/autoChess/syncChessPool",
+      "method": "POST",
+      "request": "Act1VAutoChessSyncChessPoolRequest",
+      "response": "Act1VAutoChessSyncChessPoolResponse",
+      "envelope": "delta",
+      "priority": 1,
+      "status": 200,
+      "state": "implemented",
+      "source": "client-decompiled",
+      "type_source": "internal",
+      "handler": "auto-chess-verify1-sync-chess-pool",
+      "auth": true,
+      "note": "Android CN 2.4.01 IL2CPP metadata: Torappu.Activity.Act1VAutoChess.Act1VAutoChessService.SYNC_CHESS_POOL. Request type 7458.",
+      "body": {
+        "mode": "strict-object",
+        "fields": [
+          {"name": "act_id", "wire": ["actId"], "ty": "string", "required": true, "source": "client"}
+        ]
+      },
+      "response_layout": {
+        "fields": [
+          {"name": "changed", "kind": "json"},
+          {"name": "playerDataDelta", "kind": "delta"},
+          {"name": "push_message", "wire": "pushMessage", "kind": "optional-json"}
+        ]
+      }
+    },
+    {
+      "service": "activity/autoChess/setChessPoolAssist",
+      "path": "/activity/autoChess/setChessPoolAssist",
+      "method": "POST",
+      "request": "Act1VAutoChessSetFriendAssistRequest",
+      "response": "Act1VAutoChessSetFriendAssistResponse",
+      "envelope": "delta",
+      "priority": 1,
+      "status": 200,
+      "state": "implemented",
+      "source": "client-decompiled",
+      "type_source": "internal",
+      "handler": "auto-chess-verify1-set-chess-pool-assist",
+      "auth": true,
+      "note": "Android CN 2.4.01 IL2CPP metadata: Torappu.Activity.Act1VAutoChess.Act1VAutoChessService.SET_CHESS_ASSIST. Request type 7456.",
+      "body": {
+        "mode": "strict-object",
+        "fields": [
+          {"name": "act_id", "wire": ["actId"], "ty": "string", "required": true, "source": "client"},
+          {"name": "assist_chess_id", "wire": ["assistChessId"], "ty": "string", "required": true, "source": "client"},
+          {"name": "assist_uid", "wire": ["assistUid"], "ty": "string", "required": true, "source": "client"}
+        ]
+      },
+      "response_layout": {
+        "fields": [
+          {"name": "playerDataDelta", "kind": "delta"},
+          {"name": "push_message", "wire": "pushMessage", "kind": "optional-json"}
+        ]
+      }
+    },
+    {
+      "service": "activity/autoChess/getFriendCharAssistList",
+      "path": "/activity/autoChess/getFriendCharAssistList",
+      "method": "POST",
+      "request": "Act1VAutoChessGetFriendAssistListRequest",
+      "response": "Act1VAutoChessGetFriendAssistListResponse",
+      "envelope": "delta",
+      "priority": 1,
+      "status": 200,
+      "state": "implemented",
+      "source": "client-decompiled",
+      "type_source": "internal",
+      "handler": "auto-chess-verify1-get-friend-char-assist-list",
+      "auth": true,
+      "note": "Android CN 2.4.01 IL2CPP metadata: Torappu.Activity.Act1VAutoChess.Act1VAutoChessService.GET_FRIEND_ASSIST. Request type 7454.",
+      "body": {
+        "mode": "strict-object",
+        "fields": [
+          {"name": "act_id", "wire": ["actId"], "ty": "string", "required": true, "source": "client"},
+          {"name": "char_id", "wire": ["charId"], "ty": "string", "required": true, "source": "client"}
+        ]
+      },
+      "response_layout": {
+        "fields": [
+          {"name": "assist_list", "wire": "assistList", "kind": "json"},
+          {"name": "playerDataDelta", "kind": "delta"},
+          {"name": "push_message", "wire": "pushMessage", "kind": "optional-json"}
+        ]
+      }
+    },
+    {
+      "service": "activity/autoChess/chooseTalent",
+      "path": "/activity/autoChess/chooseTalent",
+      "method": "POST",
+      "request": "AutoChessChooseTalentRequest",
+      "response": "AutoChessInGameCommonResponse",
+      "envelope": "delta",
+      "priority": 1,
+      "status": 200,
+      "state": "implemented",
+      "source": "client-decompiled",
+      "type_source": "internal",
+      "handler": "auto-chess-verify1-choose-talent",
+      "auth": true,
+      "note": "Android CN 2.4.01 IL2CPP metadata: Torappu.Activity.Act1VAutoChess.AutoChessHttpService.CHOOSE_TALENT. Request type 12812.",
+      "body": {
+        "mode": "strict-object",
+        "fields": [
+          {"name": "act_id", "wire": ["actId"], "ty": "string", "required": true, "source": "client"},
+          {"name": "effect_id", "wire": ["effectId"], "ty": "string", "required": true, "source": "client"}
+        ]
+      },
+      "response_layout": {
+        "fields": [
+          {"name": "message", "kind": "json"},
+          {"name": "playerDataDelta", "kind": "delta"},
+          {"name": "push_message", "wire": "pushMessage", "kind": "optional-json"}
+        ]
+      }
+    },
+    {
+      "service": "activity/autoChess/buy",
+      "path": "/activity/autoChess/buy",
+      "method": "POST",
+      "request": "AutoChessBuyRequest",
+      "response": "AutoChessInGameCommonResponse",
+      "envelope": "delta",
+      "priority": 1,
+      "status": 200,
+      "state": "implemented",
+      "source": "client-decompiled",
+      "type_source": "internal",
+      "handler": "auto-chess-verify1-buy",
+      "auth": true,
+      "note": "Android CN 2.4.01 IL2CPP metadata: Torappu.Activity.Act1VAutoChess.AutoChessHttpService.BUY. Request type 12813.",
+      "body": {
+        "mode": "strict-object",
+        "fields": [
+          {"name": "act_id", "wire": ["actId"], "ty": "string", "required": true, "source": "client"},
+          {"name": "store_slot_type", "wire": ["storeSlotType"], "ty": "i64", "required": true, "source": "client"},
+          {"name": "slot_id", "wire": ["slotId"], "ty": "i64", "required": true, "source": "client"},
+          {"name": "game_info", "wire": ["gameInfo"], "ty": "json", "required": false, "source": "client"}
+        ]
+      },
+      "response_layout": {
+        "fields": [
+          {"name": "message", "kind": "json"},
+          {"name": "playerDataDelta", "kind": "delta"},
+          {"name": "push_message", "wire": "pushMessage", "kind": "optional-json"}
+        ]
+      }
+    },
+    {
+      "service": "activity/autoChess/sale",
+      "path": "/activity/autoChess/sale",
+      "method": "POST",
+      "request": "AutoChessSaleRequest",
+      "response": "AutoChessInGameCommonResponse",
+      "envelope": "delta",
+      "priority": 1,
+      "status": 200,
+      "state": "implemented",
+      "source": "client-decompiled",
+      "type_source": "internal",
+      "handler": "auto-chess-verify1-sale",
+      "auth": true,
+      "note": "Android CN 2.4.01 IL2CPP metadata: Torappu.Activity.Act1VAutoChess.AutoChessHttpService.SALE. Request type 12814.",
+      "body": {
+        "mode": "strict-object",
+        "fields": [
+          {"name": "act_id", "wire": ["actId"], "ty": "string", "required": true, "source": "client"},
+          {"name": "inst_id", "wire": ["instId"], "ty": "i64", "required": true, "source": "client"}
+        ]
+      },
+      "response_layout": {
+        "fields": [
+          {"name": "message", "kind": "json"},
+          {"name": "playerDataDelta", "kind": "delta"},
+          {"name": "push_message", "wire": "pushMessage", "kind": "optional-json"}
+        ]
+      }
+    },
+    {
+      "service": "activity/autoChess/freezeStore",
+      "path": "/activity/autoChess/freezeStore",
+      "method": "POST",
+      "request": "AutoChessFreezeStoreRequest",
+      "response": "AutoChessInGameCommonResponse",
+      "envelope": "delta",
+      "priority": 1,
+      "status": 200,
+      "state": "implemented",
+      "source": "client-decompiled",
+      "type_source": "internal",
+      "handler": "auto-chess-verify1-freeze-store",
+      "auth": true,
+      "note": "Android CN 2.4.01 IL2CPP metadata: Torappu.Activity.Act1VAutoChess.AutoChessHttpService.FORZE_STORE. Request type 12815.",
+      "body": {
+        "mode": "strict-object",
+        "fields": [
+          {"name": "act_id", "wire": ["actId"], "ty": "string", "required": true, "source": "client"},
+          {"name": "opt", "wire": ["opt"], "ty": "i64", "required": true, "source": "client"}
+        ]
+      },
+      "response_layout": {
+        "fields": [
+          {"name": "message", "kind": "json"},
+          {"name": "playerDataDelta", "kind": "delta"},
+          {"name": "push_message", "wire": "pushMessage", "kind": "optional-json"}
+        ]
+      }
+    },
+    {
+      "service": "activity/autoChess/refreshStore",
+      "path": "/activity/autoChess/refreshStore",
+      "method": "POST",
+      "request": "AutoChessRefreshStoreRequest",
+      "response": "AutoChessInGameCommonResponse",
+      "envelope": "delta",
+      "priority": 1,
+      "status": 200,
+      "state": "implemented",
+      "source": "client-decompiled",
+      "type_source": "internal",
+      "handler": "auto-chess-verify1-refresh-store",
+      "auth": true,
+      "note": "Android CN 2.4.01 IL2CPP metadata: Torappu.Activity.Act1VAutoChess.AutoChessHttpService.REFRESH_STORE. Request type 12816.",
+      "body": {
+        "mode": "strict-object",
+        "fields": [
+          {"name": "act_id", "wire": ["actId"], "ty": "string", "required": true, "source": "client"}
+        ]
+      },
+      "response_layout": {
+        "fields": [
+          {"name": "message", "kind": "json"},
+          {"name": "playerDataDelta", "kind": "delta"},
+          {"name": "push_message", "wire": "pushMessage", "kind": "optional-json"}
+        ]
+      }
+    },
+    {
+      "service": "activity/autoChess/updateStore",
+      "path": "/activity/autoChess/updateStore",
+      "method": "POST",
+      "request": "AutoChessUpdateStoreRequest",
+      "response": "AutoChessInGameCommonResponse",
+      "envelope": "delta",
+      "priority": 1,
+      "status": 200,
+      "state": "implemented",
+      "source": "client-decompiled",
+      "type_source": "internal",
+      "handler": "auto-chess-verify1-update-store",
+      "auth": true,
+      "note": "Android CN 2.4.01 IL2CPP metadata: Torappu.Activity.Act1VAutoChess.AutoChessHttpService.UPDATE_STORE. Request type 12817.",
+      "body": {
+        "mode": "strict-object",
+        "fields": [
+          {"name": "act_id", "wire": ["actId"], "ty": "string", "required": true, "source": "client"}
+        ]
+      },
+      "response_layout": {
+        "fields": [
+          {"name": "message", "kind": "json"},
+          {"name": "playerDataDelta", "kind": "delta"},
+          {"name": "push_message", "wire": "pushMessage", "kind": "optional-json"}
+        ]
+      }
+    },
+    {
+      "service": "activity/autoChess/wearEquipment",
+      "path": "/activity/autoChess/wearEquipment",
+      "method": "POST",
+      "request": "AutoChessWearEquipmentRequest",
+      "response": "AutoChessInGameCommonResponse",
+      "envelope": "delta",
+      "priority": 1,
+      "status": 200,
+      "state": "implemented",
+      "source": "client-decompiled",
+      "type_source": "internal",
+      "handler": "auto-chess-verify1-wear-equipment",
+      "auth": true,
+      "note": "Android CN 2.4.01 IL2CPP metadata: Torappu.Activity.Act1VAutoChess.AutoChessHttpService.WEAR_EQUIPMENT. Request type 12818.",
+      "body": {
+        "mode": "strict-object",
+        "fields": [
+          {"name": "act_id", "wire": ["actId"], "ty": "string", "required": true, "source": "client"},
+          {"name": "char_inst", "wire": ["charInst"], "ty": "i64", "required": true, "source": "client"},
+          {"name": "equip_inst", "wire": ["equipInst"], "ty": "i64", "required": true, "source": "client"},
+          {"name": "unload_inst", "wire": ["unloadInst"], "ty": "i64", "required": true, "source": "client"},
+          {"name": "change_equip", "wire": ["changeEquip"], "ty": "i64", "required": true, "source": "client"}
+        ]
+      },
+      "response_layout": {
+        "fields": [
+          {"name": "message", "kind": "json"},
+          {"name": "playerDataDelta", "kind": "delta"},
+          {"name": "push_message", "wire": "pushMessage", "kind": "optional-json"}
+        ]
+      }
+    },
+    {
+      "service": "activity/autoChess/useSpell",
+      "path": "/activity/autoChess/useSpell",
+      "method": "POST",
+      "request": "AutoChessUseSpellRequest",
+      "response": "AutoChessInGameCommonResponse",
+      "envelope": "delta",
+      "priority": 1,
+      "status": 200,
+      "state": "implemented",
+      "source": "client-decompiled",
+      "type_source": "internal",
+      "handler": "auto-chess-verify1-use-spell",
+      "auth": true,
+      "note": "Android CN 2.4.01 IL2CPP metadata: Torappu.Activity.Act1VAutoChess.AutoChessHttpService.USE_SPELL. Request type 12819.",
+      "body": {
+        "mode": "strict-object",
+        "fields": [
+          {"name": "act_id", "wire": ["actId"], "ty": "string", "required": true, "source": "client"},
+          {"name": "inst_id", "wire": ["instId"], "ty": "i64", "required": true, "source": "client"},
+          {"name": "char_chess_insts", "wire": ["charChessInsts"], "ty": "i64-list", "required": true, "source": "client"},
+          {"name": "game_info", "wire": ["gameInfo"], "ty": "json", "required": false, "source": "client"}
+        ]
+      },
+      "response_layout": {
+        "fields": [
+          {"name": "message", "kind": "json"},
+          {"name": "playerDataDelta", "kind": "delta"},
+          {"name": "push_message", "wire": "pushMessage", "kind": "optional-json"}
+        ]
+      }
+    },
+    {
+      "service": "activity/autoChess/roundBattleStart",
+      "path": "/activity/autoChess/roundBattleStart",
+      "method": "POST",
+      "request": "AutoChessRoundBattleStartRequest",
+      "response": "AutoChessRoundBattleStartResponse",
+      "envelope": "delta",
+      "priority": 1,
+      "status": 200,
+      "state": "implemented",
+      "source": "client-decompiled",
+      "type_source": "internal",
+      "handler": "auto-chess-verify1-round-battle-start",
+      "auth": true,
+      "note": "Android CN 2.4.01 IL2CPP metadata: Torappu.Activity.Act1VAutoChess.AutoChessHttpService.ROUND_BATTLE_START. Request type 12820. Response wire fields come from AutoChessRoundBattleStartRespData (type 12844) and PlayerDeltaResponse.",
+      "body": {
+        "mode": "strict-object",
+        "fields": [
+          {"name": "act_id", "wire": ["actId"], "ty": "string", "required": true, "source": "client"},
+          {"name": "dispatch_char_chess", "wire": ["dispatchCharChess"], "ty": "i64-list", "required": true, "source": "client"},
+          {"name": "game_info", "wire": ["gameInfo"], "ty": "json", "required": false, "source": "client"}
+        ]
+      },
+      "response_layout": {
+        "fields": [
+          {"name": "result", "kind": "i64"},
+          {"name": "battle_id", "wire": "battleId", "kind": "json"},
+          {"name": "message", "kind": "json"},
+          {"name": "playerDataDelta", "kind": "delta"},
+          {"name": "push_message", "wire": "pushMessage", "kind": "optional-json"}
+        ]
+      }
+    },
+    {
+      "service": "activity/autoChess/roundBattleFinish",
+      "path": "/activity/autoChess/roundBattleFinish",
+      "method": "POST",
+      "request": "AutoChessRoundBattleFinishRequest",
+      "response": "AutoChessRoundBattleFinishResponse",
+      "envelope": "delta",
+      "priority": 1,
+      "status": 200,
+      "state": "implemented",
+      "source": "client-decompiled",
+      "type_source": "internal",
+      "handler": "auto-chess-verify1-round-battle-finish",
+      "auth": true,
+      "note": "Android CN 2.4.01 IL2CPP metadata: Torappu.Activity.Act1VAutoChess.AutoChessHttpService.ROUND_BATTLE_FINISH. Request type 12821. AutoChessRoundBattleFinishResponse (type 12822) inherits AutoChessInGameCommonResponse (type 12811).",
+      "body": {
+        "mode": "strict-object",
+        "fields": [
+          {"name": "act_id", "wire": ["actId"], "ty": "string", "required": true, "source": "client"},
+          {"name": "data", "wire": ["data"], "ty": "string", "required": true, "source": "client"}
+        ]
+      },
+      "response_layout": {
+        "fields": [
+          {"name": "result", "kind": "i64"},
+          {"name": "round_complete_state", "wire": "roundCompleteState", "kind": "i64"},
+          {"name": "our_side", "wire": "ourSide", "kind": "json"},
+          {"name": "enemy_side", "wire": "enemySide", "kind": "json"},
+          {"name": "message", "kind": "json"},
+          {"name": "playerDataDelta", "kind": "delta"},
+          {"name": "push_message", "wire": "pushMessage", "kind": "optional-json"}
+        ]
+      }
+    },
+    {
       "service": "autoChessPerm/syncInfo",
       "path": "/autoChessPerm/syncInfo",
       "method": "POST",

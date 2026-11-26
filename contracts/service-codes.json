@@ -1057,6 +1057,164 @@
    "note": "EN 4.0.02 Torappu.Activity.Act17D1.UI.Act17D1Service.RENAME_SQUAD。"
   },
   {
+   "code": "ACT_AUTO_CHESS_VERIFY1_START_BATTLE",
+   "path": "/activity/autoChess/battleStart",
+   "raw_path": "/activity/autoChess/battleStart",
+   "match": "exact",
+   "refs": 0,
+   "note": "Android CN 2.4.01 IL2CPP metadata: Torappu.Activity.Act1VAutoChess.Act1VAutoChessService.START_BATTLE."
+  },
+  {
+   "code": "ACT_AUTO_CHESS_VERIFY1_REMOVE_CHESS_POOL_CHAR",
+   "path": "/activity/autoChess/removeChessPoolChar",
+   "raw_path": "/activity/autoChess/removeChessPoolChar",
+   "match": "exact",
+   "refs": 0,
+   "note": "Android CN 2.4.01 IL2CPP metadata: Torappu.Activity.Act1VAutoChess.Act1VAutoChessService.REMOVE_CHESS_POOL_CHAR."
+  },
+  {
+   "code": "ACT_AUTO_CHESS_VERIFY1_SET_CHESS_POOL_DEPLOY",
+   "path": "/activity/autoChess/setChessPoolDeploy",
+   "raw_path": "/activity/autoChess/setChessPoolDeploy",
+   "match": "exact",
+   "refs": 0,
+   "note": "Android CN 2.4.01 IL2CPP metadata: Torappu.Activity.Act1VAutoChess.Act1VAutoChessService.SET_CHESS_POOL_DEPLOY."
+  },
+  {
+   "code": "ACT_AUTO_CHESS_VERIFY1_SET_CHESS_POOL_DIY_CHAR",
+   "path": "/activity/autoChess/setChessPoolDiyChar",
+   "raw_path": "/activity/autoChess/setChessPoolDiyChar",
+   "match": "exact",
+   "refs": 0,
+   "note": "Android CN 2.4.01 IL2CPP metadata: Torappu.Activity.Act1VAutoChess.Act1VAutoChessService.SET_CHESS_POOL_DIY_CHAR."
+  },
+  {
+   "code": "ACT_AUTO_CHESS_VERIFY1_FINISH_BATTLE",
+   "path": "/activity/autoChess/battleFinish",
+   "raw_path": "/activity/autoChess/battleFinish",
+   "match": "exact",
+   "refs": 0,
+   "note": "Android CN 2.4.01 IL2CPP metadata: Torappu.Activity.Act1VAutoChess.Act1VAutoChessService.FINISH_BATTLE."
+  },
+  {
+   "code": "ACT_AUTO_CHESS_VERIFY1_CHOOSE_BAND",
+   "path": "/activity/autoChess/chooseBand",
+   "raw_path": "/activity/autoChess/chooseBand",
+   "match": "exact",
+   "refs": 0,
+   "note": "Android CN 2.4.01 IL2CPP metadata: Torappu.Activity.Act1VAutoChess.Act1VAutoChessService.CHOOSE_BAND."
+  },
+  {
+   "code": "ACT_AUTO_CHESS_VERIFY1_SETTLE_GAME",
+   "path": "/activity/autoChess/settleGame",
+   "raw_path": "/activity/autoChess/settleGame",
+   "match": "exact",
+   "refs": 0,
+   "note": "Android CN 2.4.01 IL2CPP metadata: Torappu.Activity.Act1VAutoChess.Act1VAutoChessService.SETTLE_GAME."
+  },
+  {
+   "code": "ACT_AUTO_CHESS_VERIFY1_START_GAME",
+   "path": "/activity/autoChess/startGame",
+   "raw_path": "/activity/autoChess/startGame",
+   "match": "exact",
+   "refs": 0,
+   "note": "Android CN 2.4.01 IL2CPP metadata: Torappu.Activity.Act1VAutoChess.Act1VAutoChessService.START_GAME."
+  },
+  {
+   "code": "ACT_AUTO_CHESS_VERIFY1_SYNC_CHESS_POOL",
+   "path": "/activity/autoChess/syncChessPool",
+   "raw_path": "/activity/autoChess/syncChessPool",
+   "match": "exact",
+   "refs": 0,
+   "note": "Android CN 2.4.01 IL2CPP metadata: Torappu.Activity.Act1VAutoChess.Act1VAutoChessService.SYNC_CHESS_POOL."
+  },
+  {
+   "code": "ACT_AUTO_CHESS_VERIFY1_SET_CHESS_ASSIST",
+   "path": "/activity/autoChess/setChessPoolAssist",
+   "raw_path": "/activity/autoChess/setChessPoolAssist",
+   "match": "exact",
+   "refs": 0,
+   "note": "Android CN 2.4.01 IL2CPP metadata: Torappu.Activity.Act1VAutoChess.Act1VAutoChessService.SET_CHESS_ASSIST."
+  },
+  {
+   "code": "ACT_AUTO_CHESS_VERIFY1_GET_FRIEND_ASSIST",
+   "path": "/activity/autoChess/getFriendCharAssistList",
+   "raw_path": "/activity/autoChess/getFriendCharAssistList",
+   "match": "exact",
+   "refs": 0,
+   "note": "Android CN 2.4.01 IL2CPP metadata: Torappu.Activity.Act1VAutoChess.Act1VAutoChessService.GET_FRIEND_ASSIST."
+  },
+  {
+   "code": "ACT_AUTO_CHESS_VERIFY1_CHOOSE_TALENT",
+   "path": "/activity/autoChess/chooseTalent",
+   "match": "segment",
+   "refs": 0,
+   "note": "Android CN 2.4.01 IL2CPP metadata: Torappu.Activity.Act1VAutoChess.AutoChessHttpService.CHOOSE_TALENT."
+  },
+  {
+   "code": "ACT_AUTO_CHESS_VERIFY1_BUY",
+   "path": "/activity/autoChess/buy",
+   "match": "segment",
+   "refs": 0,
+   "note": "Android CN 2.4.01 IL2CPP metadata: Torappu.Activity.Act1VAutoChess.AutoChessHttpService.BUY."
+  },
+  {
+   "code": "ACT_AUTO_CHESS_VERIFY1_SALE",
+   "path": "/activity/autoChess/sale",
+   "match": "segment",
+   "refs": 0,
+   "note": "Android CN 2.4.01 IL2CPP metadata: Torappu.Activity.Act1VAutoChess.AutoChessHttpService.SALE."
+  },
+  {
+   "code": "ACT_AUTO_CHESS_VERIFY1_FORZE_STORE",
+   "path": "/activity/autoChess/freezeStore",
+   "match": "segment",
+   "refs": 0,
+   "note": "Android CN 2.4.01 IL2CPP metadata: Torappu.Activity.Act1VAutoChess.AutoChessHttpService.FORZE_STORE."
+  },
+  {
+   "code": "ACT_AUTO_CHESS_VERIFY1_REFRESH_STORE",
+   "path": "/activity/autoChess/refreshStore",
+   "match": "segment",
+   "refs": 0,
+   "note": "Android CN 2.4.01 IL2CPP metadata: Torappu.Activity.Act1VAutoChess.AutoChessHttpService.REFRESH_STORE."
+  },
+  {
+   "code": "ACT_AUTO_CHESS_VERIFY1_UPDATE_STORE",
+   "path": "/activity/autoChess/updateStore",
+   "match": "segment",
+   "refs": 0,
+   "note": "Android CN 2.4.01 IL2CPP metadata: Torappu.Activity.Act1VAutoChess.AutoChessHttpService.UPDATE_STORE."
+  },
+  {
+   "code": "ACT_AUTO_CHESS_VERIFY1_WEAR_EQUIPMENT",
+   "path": "/activity/autoChess/wearEquipment",
+   "match": "segment",
+   "refs": 0,
+   "note": "Android CN 2.4.01 IL2CPP metadata: Torappu.Activity.Act1VAutoChess.AutoChessHttpService.WEAR_EQUIPMENT."
+  },
+  {
+   "code": "ACT_AUTO_CHESS_VERIFY1_USE_SPELL",
+   "path": "/activity/autoChess/useSpell",
+   "match": "segment",
+   "refs": 0,
+   "note": "Android CN 2.4.01 IL2CPP metadata: Torappu.Activity.Act1VAutoChess.AutoChessHttpService.USE_SPELL."
+  },
+  {
+   "code": "ACT_AUTO_CHESS_VERIFY1_ROUND_BATTLE_START",
+   "path": "/activity/autoChess/roundBattleStart",
+   "match": "segment",
+   "refs": 0,
+   "note": "Android CN 2.4.01 IL2CPP metadata: Torappu.Activity.Act1VAutoChess.AutoChessHttpService.ROUND_BATTLE_START."
+  },
+  {
+   "code": "ACT_AUTO_CHESS_VERIFY1_ROUND_BATTLE_FINISH",
+   "path": "/activity/autoChess/roundBattleFinish",
+   "match": "segment",
+   "refs": 0,
+   "note": "Android CN 2.4.01 IL2CPP metadata: Torappu.Activity.Act1VAutoChess.AutoChessHttpService.ROUND_BATTLE_FINISH."
+  },
+  {
    "code": "ACT17D1_EDIT_SQUAD",
    "path": "/activity/multiplayer/squadFormation",
    "raw_path": "/activity/multiplayer/squadFormation",

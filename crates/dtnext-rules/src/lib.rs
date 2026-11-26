@@ -39,6 +39,7 @@ pub mod arcade;
 pub mod arkhub;
 pub mod arkodc;
 pub mod autochess;
+pub mod autochess_verify1;
 pub mod battle;
 pub mod boss_rush;
 pub mod blob_source;
