@@ -26,6 +26,7 @@ mod act19side;
 pub(crate) mod act25side;
 mod act29side;
 pub(crate) mod act38side;
+mod act55side;
 mod act44side;
 mod act45side;
 
@@ -122,6 +123,9 @@ impl TemplateShopTables {
         shops
             .entry(act45side::SHOP_ID)
             .or_insert_with(act45side::catalog);
+        shops
+            .entry(crate::act55side::SHOP)
+            .or_insert_with(act55side::catalog);
         Self { shops }
     }
 
@@ -473,6 +477,14 @@ impl TemplateShopTables {
             }
             crate::act54side::sync_currency(state)?;
         }
+        if shop_id == crate::act55side::SHOP {
+            if !package.is_some_and(|package| crate::act55side::rewarding(package, now))
+                || !crate::act55side::entered(state)
+            {
+                return Ok(BuyOutcome::rejected());
+            }
+            crate::act55side::sync_currency(state)?;
+        }
         let Some((group_id, group, good)) = find_good(shop, good_id) else {
             return Ok(BuyOutcome::rejected());
         };
@@ -620,7 +632,7 @@ impl TemplateShopTables {
                 {
                     return Ok(BuyOutcome::rejected());
                 }
-                if (shop_id == act44side::ORIGINAL_SHOP
+                if (shop_id == act44side::ORIGINAL_SHOP || shop_id == crate::act55side::SHOP
                     || (firework_edition == Some(crate::act38side::ORIGINAL)
                         && reward.id == act38side::PERFUMER_SKIN))
                     && reward.item_type == "CHAR_SKIN"
@@ -1065,6 +1077,9 @@ fn coin_mirrors(
     // 当前内容包的 ActivityType=65 解码为 ENUM，旧磁带钱包按已确认的存档路径更新。
     if shop_id == crate::act54side::SHOP && state.contains(&crate::act54side::COIN_PATH) {
         paths.push(crate::act54side::COIN_PATH.map(str::to_owned).to_vec());
+    }
+    if shop_id == crate::act55side::SHOP && state.contains(&crate::act55side::COIN_PATH) {
+        paths.push(crate::act55side::COIN_PATH.map(str::to_owned).to_vec());
     }
     let Some(index) = shop_windows(package) else {
         return paths;

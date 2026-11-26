@@ -3,6 +3,21 @@
   "note": "启发式（路径分词 vs 类名）匹配不到的路径，由人工核对反编译客户端后补上。每条必须带 evidence。",
   "overrides": [
     {
+      "path": "/account/syncStatus",
+      "request": "PlayerSyncStatusRequest",
+      "response": "PlayerSyncStatusResponse",
+      "request_fields": [
+        { "name": "modules", "ty": "long" }
+      ],
+      "response_fields": [
+        { "name": "playerDataDelta", "ty": "PlayerDataDelta" },
+        { "name": "pushMessage", "ty": "List<PlayerPushMessage>" },
+        { "name": "ts", "ty": "long" },
+        { "name": "result", "ty": "Dictionary<long, JObject>" }
+      ],
+      "evidence": "PC 2.7.91 PlayerSyncStatusResponse 继承 PlayerDeltaResponse，后者声明 playerDataDelta 和 pushMessage。"
+    },
+    {
       "path": "/act25side/battleFinish",
       "request": "Act25sideBattleFinishRequest",
       "response": "Act25sideBattleFinishResponse",

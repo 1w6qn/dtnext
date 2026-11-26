@@ -566,6 +566,7 @@
             "name": "next",
             "kind": "i64"
           },
+          { "name": "push_message", "wire": "pushMessage", "kind": "optional-json" },
           {
             "name": "playerDataDelta",
             "kind": "delta"
@@ -597,6 +598,7 @@
             "kind": "json",
             "source": "compat"
           },
+          { "name": "push_message", "wire": "pushMessage", "kind": "optional-json" },
           {
             "name": "playerDataDelta",
             "kind": "delta"

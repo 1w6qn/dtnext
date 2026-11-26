@@ -206,7 +206,7 @@
       "path": "/account/syncStatus",
       "request": {
         "class": "PlayerSyncStatusRequest",
-        "confidence": "suffix",
+        "confidence": "manual-override",
         "base": null,
         "fields": [
           {
@@ -217,12 +217,16 @@
       },
       "response": {
         "class": "PlayerSyncStatusResponse",
-        "confidence": "suffix",
+        "confidence": "manual-override",
         "base": "PlayerDeltaResponse",
         "fields": [
           {
             "name": "playerDataDelta",
             "ty": "PlayerDataDelta"
+          },
+          {
+            "name": "pushMessage",
+            "ty": "List<PlayerPushMessage>"
           },
           {
             "name": "ts",
@@ -234,7 +238,8 @@
           }
         ]
       },
-      "envelope": "delta"
+      "envelope": "delta",
+      "evidence": "PC 2.7.91 PlayerSyncStatusResponse 继承 PlayerDeltaResponse，后者声明 playerDataDelta 和 pushMessage。"
     },
     {
       "path": "/act25side/battleFinish",

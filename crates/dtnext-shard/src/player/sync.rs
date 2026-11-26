@@ -17,11 +17,13 @@ impl PlayerWorker {
         ts: i64,
         accept_gzip: bool,
         push_medals: &[String],
+        activity_push: Option<&[u8]>,
     ) -> ShardReply {
         // pushFlags.status 不在这里推进：官服只在登录（新会话）时写，由 rules 的
         // reset_periodic（refresh_missions）按 60s 会话间隔判定后写，会话内同步保持原值。
         let version = self.player.version();
-        if push_medals.is_empty() {
+        let has_push = !push_medals.is_empty() || activity_push.is_some();
+        if !has_push {
             if let Some(cache) = &self.cache {
                 if cache.ts == ts && cache.version == version {
                     if accept_gzip {
@@ -48,13 +50,21 @@ impl PlayerWorker {
         body.extend_from_slice(ts_text.as_bytes());
         body.extend_from_slice(b",\"user\":");
         body.extend_from_slice(user);
-        if !push_medals.is_empty() {
-            let push = serde_json::json!([{
-                "path": "medalFinish",
-                "payload": { "idList": push_medals },
-            }]);
+        if has_push {
             body.extend_from_slice(b",\"pushMessage\":");
-            body.extend_from_slice(&serde_json::to_vec(&push).unwrap_or_default());
+            match activity_push {
+                Some(push) if push_medals.is_empty() => body.extend_from_slice(push),
+                push => {
+                    let mut messages: Vec<serde_json::Value> = push
+                        .and_then(|bytes| serde_json::from_slice(bytes).ok())
+                        .unwrap_or_default();
+                    messages.push(serde_json::json!({
+                        "path": "medalFinish",
+                        "payload": { "idList": push_medals },
+                    }));
+                    body.extend_from_slice(&serde_json::to_vec(&messages).unwrap_or_default());
+                }
+            }
         }
         body.extend_from_slice(b",\"playerDataDelta\":{\"modified\":{},\"deleted\":{}}}");
         // 全量状态已下发，脏位清空（后续 syncStatus 只报新改动）
@@ -76,7 +86,7 @@ impl PlayerWorker {
             },
         };
         // 推送只发一次：不缓存带 pushMessage 的响应，下一次同 ts 请求重建为静默响应。
-        self.cache = if push_medals.is_empty() {
+        self.cache = if !has_push {
             Some(BodyCache {
                 ts,
                 version,
@@ -215,20 +225,21 @@ impl PlayerWorker {
         reply
     }
 
-    pub(crate) fn sync_status_reply(&mut self, ts: i64) -> ShardReply {
+    pub(crate) fn sync_status_reply(&mut self, ts: i64, push: Option<&[u8]>) -> ShardReply {
         let part = self.take_delta_part();
         ShardReply {
-            bytes: Bytes::from(response::sync_status_body(ts, b"{}", part.as_bytes())),
+            bytes: Bytes::from(response::sync_status_body(ts, b"{}", push, part.as_bytes())),
             gzip: false,
         }
     }
 
-    pub(crate) fn sync_push_message_reply(&mut self, ts: i64) -> ShardReply {
+    pub(crate) fn sync_push_message_reply(&mut self, ts: i64, push: Option<&[u8]>) -> ShardReply {
         let part = self.take_delta_part();
         ShardReply {
             bytes: Bytes::from(response::sync_push_message_body(
                 ts,
                 ts + 60,
+                push,
                 part.as_bytes(),
             )),
             gzip: false,

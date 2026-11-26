@@ -29,6 +29,7 @@ const FIREARM_WORKSHOP_GIFTBOX: &str = "randomMaterial_act42side";
 const TUNING_SUPPLY_PACK: &str = "randomMaterial_leith2";
 const LONE_TRAIL_SUPPLY_PACK: &str = "randomMaterial_rhine2";
 const SIESTA_SUPPLY_PACK: &str = "randomMaterial_siesta2";
+const URSUS_COMPILATION: &str = "randomMaterial_act55side";
 
 // PRTS r430419 确认候选材料及数量。官服权重未公开，私服缺省配置显式等权。
 static ARKODC_SUPPLY_POOL: LazyLock<Value> = LazyLock::new(|| {
@@ -64,6 +65,12 @@ static LONE_TRAIL_SUPPLY_POOL: LazyLock<Value> = LazyLock::new(|| {
 static SIESTA_SUPPLY_POOL: LazyLock<Value> = LazyLock::new(|| {
     serde_json::from_str(include_str!("depot/act27side_supply_pack.json"))
         .expect("峯联贸易物流补给内置配置无效")
+});
+
+// 官服公告只确认随机养成素材，暂无国服开箱样本。默认采用当期常规 T3 精英材料单件等权。
+static URSUS_COMPILATION_POOL: LazyLock<Value> = LazyLock::new(|| {
+    serde_json::from_str(include_str!("depot/act55side_ursus_compilation.json"))
+        .expect("乌萨斯汇编集内置配置无效")
 });
 
 /// 凭证池条目（响应里的 ItemBundle）。
@@ -431,6 +438,7 @@ fn random_info(
             (false, TUNING_SUPPLY_PACK) => Some(&*TUNING_SUPPLY_POOL),
             (false, LONE_TRAIL_SUPPLY_PACK) => Some(&*LONE_TRAIL_SUPPLY_POOL),
             (false, SIESTA_SUPPLY_PACK) => Some(&*SIESTA_SUPPLY_POOL),
+            (false, URSUS_COMPILATION) => Some(&*URSUS_COMPILATION_POOL),
             _ => None,
         })?
         .as_object()?;

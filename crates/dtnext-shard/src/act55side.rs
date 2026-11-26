@@ -1,17 +1,38 @@
 use dtnext_rules::act55side::{self, Unlocks};
-use serde_json::{json, Value};
+use serde_json::{Value, json};
 
-use super::{persist, response, ShardError, ShardResult, ShardWorker};
+use super::{ShardError, ShardResult, ShardWorker, persist, response};
 
 impl ShardWorker {
-    pub(super) fn refresh_act55side(&mut self, uid: &str, now: i64) -> Result<(), ShardError> {
-        self.commit_user_request_checked(uid, now, persist::OP_ACT55SIDE, |player, package| {
-            if let Some(package) = package {
-                act55side::refresh(&mut player.player, package, now, None)?;
-            }
-            Self::tower_bytes(Vec::new())
-        })?;
-        Ok(())
+    pub(super) fn refresh_act55side(
+        &mut self,
+        uid: &str,
+        now: i64,
+    ) -> Result<Option<bytes::Bytes>, ShardError> {
+        if !self
+            .resources
+            .package
+            .as_deref()
+            .is_some_and(|package| act55side::rewarding(package, now))
+        {
+            return Ok(None);
+        }
+        let result = self.commit_user_request_checked(
+            uid,
+            now,
+            persist::OP_ACT55SIDE,
+            |player, package| {
+                let package = package.ok_or_else(|| ShardError::unavailable("活动内容包不可用"))?;
+                let unlocks = act55side::refresh(&mut player.player, package, now, None)?;
+                dtnext_rules::mission::refresh_act55side_missions(
+                    &mut player.player,
+                    package,
+                    now,
+                )?;
+                Self::tower_bytes(with_unlock_push(None, &unlocks)?.unwrap_or_default())
+            },
+        )?;
+        Ok((!result.bytes.is_empty()).then_some(result.bytes))
     }
 
     pub(super) fn settle_newspaper(
