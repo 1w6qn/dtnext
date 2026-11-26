@@ -13,7 +13,7 @@ use crate::grant::{grant_rewards_with_chars, RewardBundle};
 use crate::RuleError;
 
 const FAMILIES: [&str; 5] = ["act3fun", "act4fun", "act5fun", "act6fun", "act7fun"];
-const RAP_ACTIVITY: &str = "act17d7";
+pub(crate) const RAP_ACTIVITY: &str = "act17d7";
 const RAP_STAGE: &str = "act17d7_01";
 
 pub(super) fn fun_data(package: &Package) -> Result<Record<'_>, RuleError> {
@@ -82,13 +82,15 @@ fn archive_open(package: &Package, now: i64, reward: bool) -> bool {
         .any(|info| in_window(info, now, reward))
 }
 
+pub(crate) fn archive_open_since_2021(package: &Package, now: i64) -> bool {
+    package
+        .record("activity_table", "BasicInfo", RAP_ACTIVITY)
+        .is_some_and(|info| in_window(info, now, false))
+        || archive_open(package, now, false)
+}
+
 pub(crate) fn rap_stage_open(package: &Package, stage: &str, now: i64) -> Option<bool> {
-    (stage == RAP_STAGE).then(|| {
-        package
-            .record("activity_table", "BasicInfo", RAP_ACTIVITY)
-            .is_some_and(|info| in_window(info, now, false))
-            || archive_open(package, now, false)
-    })
+    (stage == RAP_STAGE).then(|| archive_open_since_2021(package, now))
 }
 
 fn stage_field(family: &str) -> &str {

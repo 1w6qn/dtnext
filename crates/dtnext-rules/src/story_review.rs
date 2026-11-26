@@ -861,6 +861,7 @@ pub fn finish_story(
     if map.get(story_id).and_then(Value::as_i64).unwrap_or(0) > 0
         || story.bool("Disabled").unwrap_or(false)
         || !story.bool("NeedCommit").unwrap_or(false)
+        || !crate::activity_checkin::avg_only::can_finish_story(package, story, now)
     {
         return Ok(Vec::new());
     }
