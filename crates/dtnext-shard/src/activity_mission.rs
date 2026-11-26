@@ -37,6 +37,7 @@ impl ShardWorker {
                     "act11d0" | "act5sre" | "act21side" | "act21sre" | "act24side" | "act24sre"
                         | "act25side" | "act25sre"
                         | "act29side" | "act29sre"
+                        | dtnext_rules::act32side::ID
                         | "act36side"
                         | "act42side" | "act42sre"
                         | "act44side" | "act44sre"

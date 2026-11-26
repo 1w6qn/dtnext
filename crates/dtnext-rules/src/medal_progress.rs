@@ -3172,7 +3172,7 @@ enum MedalScope<'a> {
         season_id: &'a str,
     },
     ActivityShop(&'a str),
-    Arcade(&'a [&'a str]),
+    Ids(&'a [&'a str]),
     ArkOdc(&'a str),
     Newspaper(&'a str),
     Firework,
@@ -3200,7 +3200,7 @@ impl MedalScope<'_> {
         !matches!(
             self,
             Self::StoryGroup(_)
-                | Self::Arcade(_)
+                | Self::Ids(_)
                 | Self::ArkOdc(_)
                 | Self::Newspaper(_)
                 | Self::Firework
@@ -3223,7 +3223,7 @@ impl MedalScope<'_> {
                 def.template == "UnlockStoryGroup"
                     && def.params.first().map(String::as_str) == Some(group)
             }
-            Self::Arcade(ids) => ids.contains(&def.id.as_str()),
+            Self::Ids(ids) => ids.contains(&def.id.as_str()),
             Self::ArkOdc(topic) => {
                 def.template == ARKODC_VAR_MEDAL
                     && def.params.first().is_some_and(|id| id == topic)
@@ -3308,7 +3308,7 @@ pub(crate) fn settle_arcade_medals(
     {
         let ids: Vec<_> = (0..ids.len()).filter_map(|index| ids.str(index)).collect();
         if !ids.is_empty() {
-            refresh_medals_inner(state, pkg, now, MedalScope::Arcade(&ids))?;
+            refresh_medals_inner(state, pkg, now, MedalScope::Ids(&ids))?;
         }
     }
     Ok(())
@@ -3329,6 +3329,15 @@ pub(crate) fn settle_arkodc_medals(
     topic_id: &str,
 ) -> Result<MedalRefresh, RuleError> {
     refresh_medals_inner(state, pkg, now, MedalScope::ArkOdc(topic_id))
+}
+
+pub(crate) fn settle_act32side_recruitment_medal(
+    state: &mut PlayerState,
+    pkg: &Package,
+    now: i64,
+) -> Result<(), RuleError> {
+    refresh_medals_inner(state, pkg, now, MedalScope::Ids(&["medal_hidden_32side_01"]))?;
+    Ok(())
 }
 
 pub(crate) fn settle_newspaper_medals(

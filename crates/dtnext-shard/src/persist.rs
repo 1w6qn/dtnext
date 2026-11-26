@@ -1540,3 +1540,5 @@ pub const OP_ACT27SIDE: u16 = 329;
 pub const OP_ACT36SIDE: u16 = 330;
 /// 制铳师之夜订单、收益及战斗，随 OP_USER_COMMIT_V2 记录已提交分区。
 pub const OP_ACT42SIDE: u16 = 331;
+/// 水晶箭行动，随 OP_USER_COMMIT_V2 保存已提交分区。
+pub const OP_ACT32SIDE: u16 = 332;

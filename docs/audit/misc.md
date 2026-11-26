@@ -29,7 +29,7 @@ TOP 修复/遗留（路径 + 一句修法）：
 3. `/reslock/unlockConsumable` 缺失实例时按 `reslock.ts` 重建：官方无 reslock 容器样本，ts 语义待真机/官服样本核对。
 4. `/survey/startSurvey` 恒 `{}`：若后续播种 `TYPE_SURVEY` 调查邮件，客户端会用空 url 打开 MiniWeb → 邮件播种侧禁用调查邮件，或返回可打开的占位地址。
 5. admin 两条保持 stub；若要用作运维入口需自定义版本响应协议（当前 `AdminVersionResponse` 在客户端不存在）。
-6. `/templateTrap/setTrapSquad` 不建 domain：真实档仅 `act32side`（活动写入），本仓与参考实现一致；新活动需要 domain 时须在活动开启处补建。
+6. `act32side` 领域的初始化、解锁及编组规则见[水晶箭行动](../design.md#限时活动)。
 
 ## 路由判定表（9/9）
 
@@ -164,7 +164,7 @@ TOP 修复/遗留（路径 + 一句修法）：
 - R5 admin 2 条无官方客户端调用面、返回常量；若用于运维需自定义协议。
 - R6 ~~契约元数据缺口未修~~ → **已修（第一百七十四切片）**，见文末「修后状态」。
 - R7 未跑真机：wire 结论来自 2.7.71 反编译类与独立探针；reslock 按钮/仓库 UI 的真实交互未在客户端验证。
-- R8 templateTrap 不建 domain：仅当活动/玩法配置写入 domain 后才可用（真实档仅 `act32side`）；本仓无播种逻辑，与参考实现一致，新活动需补。
+- R8 templateTrap 依赖活动初始化 domain，当前实现见[水晶箭行动](../design.md#限时活动)。
 
 ## 修后状态（第一百七十四切片）
 
