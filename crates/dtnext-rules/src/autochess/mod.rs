@@ -1,6 +1,9 @@
 pub mod appearance;
+mod boss;
 pub mod chess_pool;
 pub mod data;
+mod economy;
+pub mod simulation;
 pub mod season;
 pub mod shop;
 mod training;
@@ -34,7 +37,7 @@ pub fn execute(
         "syncInfo" => Ok(json!({
             "changed": changed,
             "diyChanged": diy_changed,
-            "battleInfo": season::battle_info(state, activity_id),
+            "battleInfo": simulation::battle_info(state, activity_id)?,
         })),
         "setChessPoolDeploy" | "setChessPoolDiyChar" | "removeChessPoolChar" => {
             chess_pool::execute(state, package, data, activity_id, version_id, action, args)

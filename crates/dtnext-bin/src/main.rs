@@ -242,6 +242,15 @@ async fn main() -> anyhow::Result<()> {
         }
     };
     let arkhub_port = arkhub_listener.as_ref().map(|listener| listener.local_addr().map(|addr| addr.port())).transpose()?.unwrap_or_default();
+    let autochess_listener = match dtnext_net::autochess::bind(listener.local_addr()?.ip(), cfg.autochess_listen.as_deref()).await {
+        Ok(listener) => Some(listener),
+        Err(error) => {
+            tracing::warn!(%error, "AutoChess TCP listener unavailable");
+            None
+        }
+    };
+    let autochess_port = autochess_listener.as_ref()
+        .map(|listener| listener.local_addr().map(|addr| addr.port())).transpose()?;
     let state = Arc::new(dtnext_net::ServerState::new(
         cfg.server_uid.clone(),
         cfg.dev_secret.clone(),
@@ -250,13 +259,22 @@ async fn main() -> anyhow::Result<()> {
         router,
         social,
         capture,
-    ).with_arkhub(arkhub_port, cfg.arkhub_host.clone()));
+    ).with_arkhub(arkhub_port, cfg.arkhub_host.clone())
+        .with_autochess(autochess_port, cfg.autochess_host.clone()));
     let clock = Clock::new(frozen);
     let arkhub_task = arkhub_listener.map(|listener| {
         let state = Arc::clone(&state);
         tokio::spawn(async move {
             if let Err(error) = dtnext_net::arkhub::serve(listener, clock, state).await {
                 tracing::warn!(%error, "ArkHub TCP listener stopped");
+            }
+        })
+    });
+    let autochess_task = autochess_listener.map(|listener| {
+        let state = Arc::clone(&state);
+        tokio::spawn(async move {
+            if let Err(error) = dtnext_net::autochess::serve(listener, clock, state).await {
+                tracing::warn!(%error, "AutoChess TCP listener stopped");
             }
         })
     });
@@ -346,6 +364,9 @@ async fn main() -> anyhow::Result<()> {
         let _ = join.join();
     }
     if let Some(task) = arkhub_task {
+        task.abort();
+    }
+    if let Some(task) = autochess_task {
         task.abort();
     }
     let shutdown_state = state.clone();

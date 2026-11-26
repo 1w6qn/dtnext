@@ -2,7 +2,7 @@ use dtnext_data::Package;
 use dtnext_state::PlayerState;
 use serde_json::{json, Map, Value};
 
-use super::{chess_pool, AutoChessData};
+use super::{chess_pool, simulation, AutoChessData};
 use crate::RuleError;
 
 pub fn active_version(data: &AutoChessData, now: i64) -> Result<(&str, &str), RuleError> {
@@ -128,15 +128,16 @@ pub fn refresh(
     ] {
         current.entry(key.to_string()).or_insert(value);
     }
+    if !simulation::has_run(state, activity_id) {
+        let team = object(current, "team")?;
+        for key in ["teamId", "serverAddress", "serverToken"] {
+            team.insert(key.into(), json!(""));
+        }
+    }
     let modes = object(current, "mode")?;
     let rows = season.get("modeDataDict").and_then(Value::as_object)
         .ok_or_else(|| RuleError::internal("missing AutoChess modes"))?;
     refresh_modes(modes, package, rows, now, period)?;
     state.set_value(&["autochessPerm"], root)?;
     chess_pool::sync(state, package, data, activity_id, version_id)
-}
-
-pub fn battle_info(state: &mut PlayerState, activity_id: &str) -> Value {
-    state.get(&["dnExt", "autochess", "runs", activity_id, "battleInfo"])
-        .unwrap_or_else(|| json!({"modeId": "", "gameId": "", "status": 0, "curRound": 0}))
 }

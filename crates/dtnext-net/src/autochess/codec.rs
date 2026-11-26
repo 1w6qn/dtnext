@@ -21,18 +21,33 @@ pub mod message_id {
     pub const HEARTBEAT_DN: u32 = 2;
     pub const JOIN_UP: u32 = 5;
     pub const JOIN_DN: u32 = 6;
+    pub const BATTLE_QUIT_UP: u32 = 105;
     pub const BATTLE_ALL_STATE_SYNC_DN: u32 = 300;
     pub const BATTLE_CHANGE_STATUS_DN: u32 = 302;
     pub const BATTLE_LOADING_READY_UP: u32 = 303;
     pub const BATTLE_PREPARATION_STATUS_DN: u32 = 306;
     pub const BATTLE_PREPARATION_READY_UP: u32 = 307;
+    pub const BATTLE_PLAYER_STATUS_DN: u32 = 310;
+    pub const BATTLE_SELF_FINISH_UP: u32 = 311;
     pub const BATTLE_SHOP_REFRESH_UP: u32 = 315;
     pub const BATTLE_SHOP_BUY_UP: u32 = 317;
     pub const BATTLE_SHOP_FROZEN_UP: u32 = 319;
+    pub const BATTLE_SHOP_FROZEN_DN: u32 = 320;
     pub const BATTLE_SHOP_UPGRADE_UP: u32 = 321;
     pub const BATTLE_USE_EQUIP_UP: u32 = 323;
     pub const BATTLE_DESTROY_CHESS_UP: u32 = 325;
     pub const BATTLE_CHANGE_POSITION_UP: u32 = 327;
+    pub const BATTLE_CHANGE_POSITION_DN: u32 = 328;
+    pub const BATTLE_SPECIAL_PREPARATION_PICK_UP: u32 = 331;
+    pub const BATTLE_SPECIAL_PREPARATION_PICK_DN: u32 = 332;
+    pub const BATTLE_SELF_CHOICE_PICK_UP: u32 = 333;
+    pub const BATTLE_BOSS_ACTION_UP: u32 = 341;
+    pub const BATTLE_BOSS_HISTORY_UP: u32 = 343;
+    pub const BATTLE_BOSS_HISTORY_DN: u32 = 344;
+    pub const BATTLE_BOSS_STEP_DN: u32 = 348;
+    pub const BATTLE_SHOP_BUY_DN: u32 = 354;
+    pub const BATTLE_PAUSE_UP: u32 = 372;
+    pub const BATTLE_RESUME_UP: u32 = 374;
     pub const TEAM_STATUS_DN: u32 = 802;
     pub const TEAM_START_MATCH_UP: u32 = 813;
 }
@@ -369,11 +384,7 @@ impl<'a> JoinRequest<'a> {
 }
 
 /// CommonJoinDn.OnRead (RVA 0x2bbec30) reads time before retCode and reason.
-pub fn encode_join_response(
-    server_time: i64,
-    ret_code: i32,
-    reason: &str,
-) -> io::Result<Vec<u8>> {
+pub fn encode_join_response(server_time: i64, ret_code: i32, reason: &str) -> io::Result<Vec<u8>> {
     let mut writer = Writer::new();
     writer.write_i64(server_time).write_i32(ret_code);
     writer.write_string2(reason)?;
@@ -464,6 +475,99 @@ impl ChessPosition {
     }
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct BattleKill {
+    pub enemy_instance_id: i32,
+    pub attacker_instance_id: i32,
+    pub damage_source: u8,
+}
+
+impl BattleKill {
+    fn read(reader: &mut Reader<'_>) -> io::Result<Self> {
+        Ok(Self {
+            enemy_instance_id: reader.read_i32()?,
+            attacker_instance_id: reader.read_i32()?,
+            damage_source: reader.read_u8()?,
+        })
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct CharacterBattleStatus {
+    pub instance_id: i32,
+    pub hp_ratio: u8,
+    pub sp_ratio: u8,
+    pub respawn_ratio: u8,
+}
+
+impl CharacterBattleStatus {
+    fn read(reader: &mut Reader<'_>) -> io::Result<Self> {
+        Ok(Self {
+            instance_id: reader.read_i32()?,
+            hp_ratio: reader.read_u8()?,
+            sp_ratio: reader.read_u8()?,
+            respawn_ratio: reader.read_u8()?,
+        })
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[repr(u8)]
+pub enum BattleStepOperation {
+    EnemyKilled = 1,
+    EnemyEscaped = 2,
+    CostBossHp = 3,
+    SummonedEnemyEscaped = 4,
+    EnemyAppear = 5,
+    SummonedEnemyAppear = 6,
+    EnemyFinished = 7,
+    BossStateChanged = 8,
+    BattleStateChanged = 9,
+    PlayerStatusChanged = 10,
+    CharacterBattleStatus = 11,
+    AddBondLayer = 12,
+    BossDamageStats = 20,
+}
+
+impl TryFrom<u8> for BattleStepOperation {
+    type Error = io::Error;
+
+    fn try_from(value: u8) -> io::Result<Self> {
+        match value {
+            1 => Ok(Self::EnemyKilled),
+            2 => Ok(Self::EnemyEscaped),
+            3 => Ok(Self::CostBossHp),
+            4 => Ok(Self::SummonedEnemyEscaped),
+            5 => Ok(Self::EnemyAppear),
+            6 => Ok(Self::SummonedEnemyAppear),
+            7 => Ok(Self::EnemyFinished),
+            8 => Ok(Self::BossStateChanged),
+            9 => Ok(Self::BattleStateChanged),
+            10 => Ok(Self::PlayerStatusChanged),
+            11 => Ok(Self::CharacterBattleStatus),
+            12 => Ok(Self::AddBondLayer),
+            20 => Ok(Self::BossDamageStats),
+            _ => Err(invalid_data("unknown AutoChess battle step operation")),
+        }
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct BattleStepAction {
+    pub operation: BattleStepOperation,
+    pub params: Vec<i32>,
+}
+
+impl BattleStepAction {
+    /// AutoChessBattleStepActionData.Write, RVA 0x214a070.
+    fn read(reader: &mut Reader<'_>) -> io::Result<Self> {
+        Ok(Self {
+            operation: BattleStepOperation::try_from(reader.read_u8()?)?,
+            params: reader.read_list2(Reader::read_i32)?,
+        })
+    }
+}
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum BattleRequest<'a> {
     LoadingReady {
@@ -471,6 +575,14 @@ pub enum BattleRequest<'a> {
     },
     PreparationReady {
         ready_type: u8,
+    },
+    SelfBattleFinish {
+        round: u8,
+        from_rejoin: bool,
+        escaped_instance_ids: Vec<i32>,
+        escaped_token_instance_ids: Vec<i32>,
+        killed: Vec<BattleKill>,
+        characters: Vec<CharacterBattleStatus>,
     },
     ShopRefresh,
     ShopBuy {
@@ -496,6 +608,23 @@ pub enum BattleRequest<'a> {
         deploy_count: u8,
         positions: Vec<ChessPosition>,
     },
+    SpecialPreparationPick {
+        slot_id: u8,
+    },
+    SelfChoicePick {
+        slot_id: u8,
+    },
+    BossActions {
+        sequence: i32,
+        player_index: u8,
+        actions: Vec<BattleStepAction>,
+    },
+    BossHistory {
+        sequence: i32,
+    },
+    Pause,
+    Resume,
+    Quit,
 }
 
 impl<'a> BattleRequest<'a> {
@@ -508,6 +637,15 @@ impl<'a> BattleRequest<'a> {
             },
             message_id::BATTLE_PREPARATION_READY_UP => Self::PreparationReady {
                 ready_type: reader.read_u8()?,
+            },
+            // AutoChessBattleSceneSelfBattleFinishUp.OnWrite, RVA 0x2937530.
+            message_id::BATTLE_SELF_FINISH_UP => Self::SelfBattleFinish {
+                round: reader.read_u8()?,
+                from_rejoin: reader.read_bool()?,
+                escaped_instance_ids: reader.read_list2(Reader::read_i32)?,
+                escaped_token_instance_ids: reader.read_list2(Reader::read_i32)?,
+                killed: reader.read_list2(BattleKill::read)?,
+                characters: reader.read_list2(CharacterBattleStatus::read)?,
             },
             message_id::BATTLE_SHOP_REFRESH_UP => Self::ShopRefresh,
             // OnWrite 0x2937c20 narrows slotId to a byte despite its int field.
@@ -537,6 +675,24 @@ impl<'a> BattleRequest<'a> {
                 deploy_count: reader.read_u8()?,
                 positions: reader.read_list2(ChessPosition::read)?,
             },
+            message_id::BATTLE_SPECIAL_PREPARATION_PICK_UP => Self::SpecialPreparationPick {
+                slot_id: reader.read_u8()?,
+            },
+            message_id::BATTLE_SELF_CHOICE_PICK_UP => Self::SelfChoicePick {
+                slot_id: reader.read_u8()?,
+            },
+            // AutoChessBattleSceneActionUp.OnWrite, RVA 0x2935790.
+            message_id::BATTLE_BOSS_ACTION_UP => Self::BossActions {
+                sequence: reader.read_i32()?,
+                player_index: reader.read_u8()?,
+                actions: reader.read_list2(BattleStepAction::read)?,
+            },
+            message_id::BATTLE_BOSS_HISTORY_UP => Self::BossHistory {
+                sequence: reader.read_i32()?,
+            },
+            message_id::BATTLE_PAUSE_UP => Self::Pause,
+            message_id::BATTLE_RESUME_UP => Self::Resume,
+            message_id::BATTLE_QUIT_UP => Self::Quit,
             _ => return Ok(None),
         };
         reader.finish()?;

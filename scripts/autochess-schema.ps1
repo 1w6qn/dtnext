@@ -127,6 +127,12 @@ if (!$schemaData.tables.ContainsKey($oldPair)) { throw 'Activity schema has no A
 $valueField = $schemaData.tables[$oldPair] | Where-Object name -eq 'Value'
 $valueField.type = Convert-SchemaType 'Torappu.VersionPatchData<Torappu.ActAutoChessData>'
 foreach ($entry in $generated.GetEnumerator()) { $schemaData.tables[$entry.Key] = $entry.Value }
+# The 2.7.91 declaration dump shifts both enums by one. The V3_1 FBO slots
+# ModeType and ModeDifficulty agree with the 2.7.92 native metadata defaults.
+$schemaData.enums['enum__Torappu_ActAutoChessModeType'] = [ordered]@{ NONE = -1; LOCAL = 0; SINGLE = 1; MULTI = 2 }
+$schemaData.enums['enum__Torappu_ActAutoChessModeDifficultyType'] = [ordered]@{
+    NONE = -1; TRAINING = 0; FUNNY = 1; NORMAL = 2; HARD = 3; ABYSS = 4; FAST = 5
+}
 $text = ConvertTo-Json -InputObject $schemaData -Depth 100 -Compress
 [IO.File]::WriteAllText($Schema, $text + [Environment]::NewLine, [Text.UTF8Encoding]::new($false))
 Write-Output "Updated AutoChess schema definitions from $([IO.Path]::GetFileName($Reference)), $($generated.Count) tables"

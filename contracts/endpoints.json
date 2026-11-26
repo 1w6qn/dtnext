@@ -20043,7 +20043,7 @@
       "envelope": "delta",
       "priority": 1,
       "status": 200,
-      "state": "planned",
+      "state": "implemented",
       "source": "client-decompiled",
       "type_source": "internal",
       "surface": "generic",
@@ -20068,7 +20068,39 @@
           }
         ]
       },
-      "auth": true
+      "handler": "auto-chess-get-scene-info",
+      "auth": true,
+      "response_layout": {
+        "fields": [
+          {
+            "name": "result",
+            "kind": "i64"
+          },
+          {
+            "name": "scene_id",
+            "wire": "sceneId",
+            "kind": "json"
+          },
+          {
+            "name": "address",
+            "kind": "json"
+          },
+          {
+            "name": "token",
+            "kind": "json"
+          },
+          {
+            "name": "push_message",
+            "wire": "pushMessage",
+            "kind": "json"
+          },
+          {
+            "name": "playerDataDelta",
+            "kind": "delta"
+          }
+        ]
+      },
+      "note": "PC 2.7.91 DTO:546648-546667. result uses AutoChessServiceCommonResultType."
     },
     {
       "service": "autoChessPerm/quitGame",
@@ -20079,7 +20111,7 @@
       "envelope": "delta",
       "priority": 1,
       "status": 200,
-      "state": "planned",
+      "state": "implemented",
       "source": "client-decompiled",
       "type_source": "internal",
       "surface": "generic",
@@ -20104,7 +20136,31 @@
           }
         ]
       },
-      "auth": true
+      "handler": "auto-chess-quit-game",
+      "auth": true,
+      "response_layout": {
+        "fields": [
+          {
+            "name": "result",
+            "kind": "i64"
+          },
+          {
+            "name": "battle_info",
+            "wire": "battleInfo",
+            "kind": "json"
+          },
+          {
+            "name": "push_message",
+            "wire": "pushMessage",
+            "kind": "json"
+          },
+          {
+            "name": "playerDataDelta",
+            "kind": "delta"
+          }
+        ]
+      },
+      "note": "PC 2.7.91 DTO:461403-461420. battleInfo is the same ActAutoChessSyncInfoBattleInfo used by syncInfo."
     },
     {
       "service": "autoChessPerm/setChessPoolDeploy",
@@ -20509,7 +20565,7 @@
       "envelope": "delta",
       "priority": 1,
       "status": 200,
-      "state": "planned",
+      "state": "implemented",
       "source": "client-decompiled",
       "type_source": "internal",
       "surface": "generic",
@@ -20550,7 +20606,29 @@
           }
         ]
       },
+      "handler": "auto-chess-create-team",
       "auth": true,
+      "response_layout": {
+        "fields": [
+          {
+            "name": "result",
+            "kind": "i64"
+          },
+          {
+            "name": "team",
+            "kind": "json"
+          },
+          {
+            "name": "push_message",
+            "wire": "pushMessage",
+            "kind": "json"
+          },
+          {
+            "name": "playerDataDelta",
+            "kind": "delta"
+          }
+        ]
+      },
       "note": "result uses AutoChessServiceCommonResultType (0 OK,1 TOO_FAST,2 BAN,3 SERVER_OVERLOAD,4 TEAM_NOT_EXIST,5 TEAM_IS_FULL,6 NO_SCENE_INFO). team is AutoChessTeamInfo {teamId,serverAddress,serverToken}, all strings."
     },
     {
@@ -20717,7 +20795,7 @@
       "envelope": "delta",
       "priority": 1,
       "status": 200,
-      "state": "planned",
+      "state": "implemented",
       "source": "client-decompiled",
       "type_source": "internal",
       "surface": "generic",
@@ -20742,7 +20820,31 @@
           }
         ]
       },
-      "auth": true
+      "handler": "auto-chess-multi-battle-start",
+      "auth": true,
+      "response_layout": {
+        "fields": [
+          {
+            "name": "result",
+            "kind": "i64"
+          },
+          {
+            "name": "battle_id",
+            "wire": "battleId",
+            "kind": "json"
+          },
+          {
+            "name": "push_message",
+            "wire": "pushMessage",
+            "kind": "json"
+          },
+          {
+            "name": "playerDataDelta",
+            "kind": "delta"
+          }
+        ]
+      },
+      "note": "PC 2.7.91 DTO:461184-461199. Response inherits CommonStartBattleResponse:32388-32396."
     },
     {
       "service": "autoChessPerm/multiBattleFinish",
@@ -20753,7 +20855,7 @@
       "envelope": "delta",
       "priority": 1,
       "status": 200,
-      "state": "planned",
+      "state": "implemented",
       "source": "client-decompiled",
       "type_source": "internal",
       "surface": "generic",
@@ -20794,7 +20896,65 @@
           }
         ]
       },
-      "auth": true
+      "handler": "auto-chess-multi-battle-finish",
+      "auth": true,
+      "response_layout": {
+        "fields": [
+          {
+            "name": "result",
+            "kind": "i64"
+          },
+          {
+            "name": "ap_fail_return",
+            "wire": "apFailReturn",
+            "kind": "i64"
+          },
+          {
+            "name": "item_return",
+            "wire": "itemReturn",
+            "kind": "json"
+          },
+          {
+            "name": "rewards",
+            "kind": "json"
+          },
+          {
+            "name": "unusual_rewards",
+            "wire": "unusualRewards",
+            "kind": "json"
+          },
+          {
+            "name": "override_rewards",
+            "wire": "overrideRewards",
+            "kind": "json"
+          },
+          {
+            "name": "additional_rewards",
+            "wire": "additionalRewards",
+            "kind": "json"
+          },
+          {
+            "name": "diamond_material_rewards",
+            "wire": "diamondMaterialRewards",
+            "kind": "json"
+          },
+          {
+            "name": "furniture_rewards",
+            "wire": "furnitureRewards",
+            "kind": "json"
+          },
+          {
+            "name": "push_message",
+            "wire": "pushMessage",
+            "kind": "json"
+          },
+          {
+            "name": "playerDataDelta",
+            "kind": "delta"
+          }
+        ]
+      },
+      "note": "PC 2.7.91 DTO:461228-461243. Request inherits CommonFinishBattleRequest:28388-28396. Response inherits CommonFinishBattleResponse:28452-28468."
     },
     {
       "service": "autoChessPerm/settleGame",
@@ -20805,7 +20965,7 @@
       "envelope": "delta",
       "priority": 1,
       "status": 200,
-      "state": "planned",
+      "state": "implemented",
       "source": "client-decompiled",
       "type_source": "internal",
       "surface": "generic",
@@ -20830,7 +20990,31 @@
           }
         ]
       },
-      "auth": true
+      "handler": "auto-chess-settle-game",
+      "auth": true,
+      "response_layout": {
+        "fields": [
+          {
+            "name": "result",
+            "kind": "i64"
+          },
+          {
+            "name": "game_settle_data",
+            "wire": "gameSettleData",
+            "kind": "json"
+          },
+          {
+            "name": "push_message",
+            "wire": "pushMessage",
+            "kind": "json"
+          },
+          {
+            "name": "playerDataDelta",
+            "kind": "delta"
+          }
+        ]
+      },
+      "note": "PC 2.7.91 DTO:461276-461398. gameSettleData is AutoChessSeasonSettleGameInfo."
     },
     {
       "service": "autoChessPerm/settleLike",

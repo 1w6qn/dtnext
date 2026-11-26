@@ -1,0 +1,228 @@
+use std::collections::{BTreeMap, BTreeSet};
+
+use serde::{Deserialize, Serialize};
+
+use crate::RuleError;
+
+pub const STEP_DURATION_MS: i32 = 100;
+pub const SOLO_GROUP: i32 = 1;
+
+const ENEMY_KILLED: u8 = 1;
+const ENEMY_ESCAPED: u8 = 2;
+const COST_BOSS_HP: u8 = 3;
+const SUMMONED_ENEMY_ESCAPED: u8 = 4;
+const ENEMY_FINISHED: u8 = 7;
+const BOSS_STATE_CHANGED: u8 = 8;
+const BATTLE_STATE_CHANGED: u8 = 9;
+const CHARACTER_BATTLE_STATUS: u8 = 11;
+const ADD_BOND_LAYER: u8 = 12;
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct StepAction {
+    pub operation: u8,
+    pub params: Vec<i32>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct BossSimulation {
+    pub hp: i32,
+    pub team_hp: i16,
+    pub history: BTreeMap<i32, Vec<StepAction>>,
+    pub enemy_finished: BTreeSet<i32>,
+    enemy_ids: BTreeSet<i32>,
+    summoned_enemies_escaped: BTreeSet<i32>,
+    receipts: BTreeMap<i32, Vec<StepAction>>,
+    reduce_time_seconds: i64,
+    overtime_hp_lost: i64,
+    last_rule_step: i32,
+}
+
+impl BossSimulation {
+    pub fn new(hp: i32, team_hp: i16, reduce_time_seconds: i64, enemy_ids: BTreeSet<i32>) -> Self {
+        Self {
+            hp: hp.max(0),
+            team_hp: team_hp.max(0),
+            history: BTreeMap::new(),
+            enemy_finished: BTreeSet::new(),
+            enemy_ids,
+            summoned_enemies_escaped: BTreeSet::new(),
+            receipts: BTreeMap::new(),
+            reduce_time_seconds: reduce_time_seconds.max(0),
+            overtime_hp_lost: 0,
+            last_rule_step: 0,
+        }
+    }
+
+    pub fn finished(&self) -> bool {
+        self.hp == 0 || self.team_hp == 0
+    }
+
+    pub fn last_saved_step(&self) -> i32 {
+        self.last_rule_step
+    }
+
+    pub fn publish(
+        &mut self,
+        step_sequence: i32,
+        actions: Vec<StepAction>,
+    ) -> Result<(), RuleError> {
+        self.check_step(step_sequence)?;
+        self.append_actions(step_sequence, actions);
+        Ok(())
+    }
+
+    pub fn apply(
+        &mut self,
+        player_index: u8,
+        client_sequence: i32,
+        step_sequence: i32,
+        actions: &[StepAction],
+    ) -> Result<(), RuleError> {
+        if player_index != 0 || client_sequence < 0 || client_sequence >= step_sequence {
+            return Err(RuleError::bad_request("卫戍协议领袖战帧序号或座位无效"));
+        }
+        if actions.len() > 256 {
+            return Err(RuleError::bad_request("卫戍协议领袖战单帧动作过多"));
+        }
+        if let Some(received) = self.receipts.get(&client_sequence) {
+            return if received == actions {
+                Ok(())
+            } else {
+                Err(RuleError::bad_request("卫戍协议领袖战帧与已接收内容冲突"))
+            };
+        }
+        self.check_step(step_sequence)?;
+        if self.finished() {
+            return Err(RuleError::bad_request("卫戍协议领袖战已结束"));
+        }
+        for action in actions {
+            self.validate_action(action)?;
+        }
+
+        let previous_hp = self.hp;
+        let previous_team_hp = self.team_hp;
+        let previous_finished_count = self.enemy_finished.len();
+        let mut published = Vec::new();
+        for action in actions {
+            if self.finished() {
+                break;
+            }
+            let target = action.params[0];
+            match action.operation {
+                COST_BOSS_HP => self.hp = (self.hp - target).max(0),
+                ENEMY_KILLED | ENEMY_ESCAPED if self.enemy_finished.insert(target) => {
+                    if action.operation == ENEMY_ESCAPED {
+                        self.team_hp -= 1;
+                    }
+                    published.push(StepAction {
+                        operation: ENEMY_FINISHED,
+                        params: vec![target],
+                    });
+                }
+                SUMMONED_ENEMY_ESCAPED if self.summoned_enemies_escaped.insert(target) => {
+                    self.team_hp -= 1;
+                    published.push(StepAction {
+                        operation: ENEMY_FINISHED,
+                        params: vec![target],
+                    });
+                }
+                _ => {}
+            }
+        }
+        if self.hp != previous_hp {
+            published.push(StepAction {
+                operation: BOSS_STATE_CHANGED,
+                params: vec![self.hp, SOLO_GROUP, client_sequence],
+            });
+        }
+        if self.team_hp != previous_team_hp || self.enemy_finished.len() != previous_finished_count
+        {
+            published.push(self.battle_state_action());
+        }
+        self.last_rule_step = step_sequence;
+        self.receipts.insert(client_sequence, actions.to_vec());
+        self.append_actions(step_sequence, published);
+        Ok(())
+    }
+
+    pub fn timeout(&mut self, step_sequence: i32) -> Result<(), RuleError> {
+        self.check_step(step_sequence)?;
+        if self.finished() {
+            return Ok(());
+        }
+        let elapsed_seconds = i64::from(step_sequence) * i64::from(STEP_DURATION_MS) / 1000;
+        let overtime = (elapsed_seconds - self.reduce_time_seconds).max(0);
+        let loss = overtime - self.overtime_hp_lost;
+        if loss > 0 {
+            self.last_rule_step = step_sequence;
+            self.overtime_hp_lost = overtime;
+            self.team_hp -= loss.min(i64::from(self.team_hp)) as i16;
+            self.append_actions(step_sequence, vec![self.battle_state_action()]);
+        }
+        Ok(())
+    }
+
+    fn check_step(&self, step_sequence: i32) -> Result<(), RuleError> {
+        if step_sequence < self.last_rule_step {
+            return Err(RuleError::bad_request("卫戍协议领袖战推送序号无效"));
+        }
+        Ok(())
+    }
+
+    fn append_actions(&mut self, step_sequence: i32, actions: Vec<StepAction>) {
+        if !actions.is_empty() {
+            self.history
+                .entry(step_sequence)
+                .or_default()
+                .extend(actions);
+        }
+    }
+
+    fn validate_action(&self, action: &StepAction) -> Result<(), RuleError> {
+        let valid = match (action.operation, action.params.as_slice()) {
+            (COST_BOSS_HP, [damage, attacker, source, player]) => {
+                *damage > 0 && valid_attacker(*attacker, *source, *player)
+            }
+            (ENEMY_KILLED, [id, escape_count, attacker, source, player]) => {
+                self.enemy_ids.contains(id)
+                    && *escape_count == 0
+                    && valid_attacker(*attacker, *source, *player)
+            }
+            (ENEMY_ESCAPED, [id, escape_count]) => {
+                self.enemy_ids.contains(id) && *escape_count == 0
+            }
+            (SUMMONED_ENEMY_ESCAPED, [id, escape_count]) => {
+                // The client packs the enemy identifier, summon ordinal, then group.
+                *id > 0
+                    && (*id & 0xff) == SOLO_GROUP
+                    && ((*id >> 8) & 0xff) > 0
+                    && !self.enemy_ids.contains(id)
+                    && *escape_count == 0
+            }
+            (CHARACTER_BATTLE_STATUS, [id, _, _]) => *id > 0,
+            (ADD_BOND_LAYER, [id, bond, persistent, _, _]) => {
+                *id > 0 && *bond >= 0 && (0..=1).contains(persistent)
+            }
+            _ => false,
+        };
+        if valid {
+            Ok(())
+        } else {
+            Err(RuleError::bad_request("卫戍协议领袖战动作无效"))
+        }
+    }
+
+    fn battle_state_action(&self) -> StepAction {
+        StepAction {
+            operation: BATTLE_STATE_CHANGED,
+            params: vec![
+                i32::from(self.team_hp),
+                i32::try_from(self.enemy_finished.len()).unwrap_or(i32::MAX),
+            ],
+        }
+    }
+}
+
+fn valid_attacker(instance_id: i32, source: i32, player: i32) -> bool {
+    instance_id >= -1 && (0..=3).contains(&source) && (-1..=0).contains(&player)
+}

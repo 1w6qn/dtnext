@@ -1,0 +1,1070 @@
+use std::collections::{BTreeMap, BTreeSet};
+
+use dtnext_data::Package;
+use dtnext_state::PlayerState;
+use rand::{rngs::StdRng, Rng, SeedableRng};
+use serde::{Deserialize, Serialize};
+use serde_json::{json, Value};
+
+use super::{
+    boss::{BossSimulation, StepAction},
+    economy::{BoardCells, Economy},
+    season, AutoChessData,
+};
+use crate::RuleError;
+
+#[path = "settlement.rs"]
+mod settlement;
+
+const ROOT: [&str; 3] = ["dnExt", "autochess", "runs"];
+const ECONOMY_ACTIONS: &[&str] = &[
+    "shopRefresh",
+    "shopBuy",
+    "shopFrozen",
+    "shopUpgrade",
+    "useEquip",
+    "destroyChess",
+    "changePosition",
+];
+
+#[derive(Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+enum Phase {
+    Briefing,
+    Strategy,
+    Diy,
+    Loading,
+    Preparation,
+    Battle,
+    Paused,
+    Finished,
+}
+
+#[derive(Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct Round {
+    level_id: String,
+    boss_id: String,
+    preparation_seconds: i64,
+    boss_reduce_seconds: i64,
+}
+
+#[derive(Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct Run {
+    content_hash: String,
+    activity_id: String,
+    version_id: String,
+    mode_id: String,
+    team_id: String,
+    team_token: String,
+    scene_id: String,
+    scene_token: String,
+    battle_id: String,
+    address: String,
+    uid: String,
+    profile: Value,
+    skin_id: String,
+    stage_id: String,
+    stage_seed: i32,
+    enemy_types: Vec<String>,
+    rounds: BTreeMap<u8, Round>,
+    boss_id: String,
+    band_id: String,
+    round: u8,
+    pass_round: u8,
+    hp: i64,
+    start_ts: i64,
+    end_ts: i64,
+    deadline: i64,
+    pause_remaining: i64,
+    phase: Phase,
+    game_code: i64,
+    mode_range: i64,
+    match_flag: bool,
+    squad: Value,
+    diy: Vec<i16>,
+    economy: Economy,
+    login_time: Option<i64>,
+    finished_log: bool,
+    boss_record: Vec<Value>,
+    settlement: settlement::Terms,
+    purchases: BTreeMap<i32, Purchase>,
+    enemy_plan: Vec<EnemyPlan>,
+    boss: Option<BossSimulation>,
+}
+
+#[derive(Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct EnemyPlan {
+    enemy_type: u8,
+    enemy_key: String,
+    action_index: u8,
+    count: u8,
+    round: u8,
+}
+
+#[derive(Serialize, Deserialize)]
+struct Purchase {
+    slot_id: u8,
+    is_special: bool,
+}
+
+impl Phase {
+    fn is_lobby(self) -> bool {
+        matches!(self, Self::Briefing | Self::Strategy | Self::Diy)
+    }
+}
+
+impl Run {
+    fn path(activity: &str) -> [&str; 4] {
+        [ROOT[0], ROOT[1], ROOT[2], activity]
+    }
+
+    fn read(state: &mut PlayerState, activity: &str) -> Result<Option<Self>, RuleError> {
+        state
+            .get(&Self::path(activity))
+            .map(|value| {
+                serde_json::from_value(value)
+                    .map_err(|error| RuleError::internal(format!("invalid AutoChess run: {error}")))
+            })
+            .transpose()
+    }
+
+    fn save(&self, state: &mut PlayerState) -> Result<(), RuleError> {
+        let value =
+            serde_json::to_value(self).map_err(|error| RuleError::internal(error.to_string()))?;
+        state.set_value(&Self::path(&self.activity_id), value)?;
+        Ok(())
+    }
+
+    fn season<'a>(&self, data: &'a AutoChessData) -> Result<&'a Value, RuleError> {
+        if self.content_hash != data.content_hash {
+            return Err(RuleError::bad_request("卫戍协议模拟所需内容版本不可用"));
+        }
+        data.season(&self.activity_id, &self.version_id)
+            .ok_or_else(|| RuleError::internal("missing AutoChess simulation season"))
+    }
+
+    fn team_info(&self) -> Value {
+        json!({"teamId": self.team_id, "serverAddress": self.address, "serverToken": self.team_token})
+    }
+
+    fn scene_info(&self) -> Value {
+        json!({"sceneId": self.scene_id, "address": self.address, "token": self.scene_token})
+    }
+
+    fn battle_info(&self) -> Value {
+        json!({
+            "modeId": self.mode_id, "gameId": self.scene_id, "curRound": self.round,
+            "status": if self.phase == Phase::Finished { 2 } else { 1 },
+        })
+    }
+
+    fn view(&self, team: bool, data: &AutoChessData) -> Value {
+        let current = self.rounds.get(&self.round);
+        let scene = if team && !self.phase.is_lobby() && self.phase != Phase::Finished {
+            self.scene_info()
+        } else {
+            json!({})
+        };
+        let season = data.season(&self.activity_id, &self.version_id);
+        let boss_hp = current
+            .and_then(|row| {
+                season?
+                    .get("bossInfoDict")?
+                    .get(&row.boss_id)?
+                    .get("bloodDataDict")?
+                    .get(&self.mode_id)?
+                    .as_i64()
+            })
+            .unwrap_or(0);
+        let hidden_boss = self
+            .rounds
+            .values()
+            .filter(|row| !row.boss_id.is_empty())
+            .nth(1)
+            .map_or("", |row| row.boss_id.as_str());
+        json!({
+            "phase": self.phase, "uid": self.uid, "profile": self.profile,
+            "modeId": self.mode_id, "versionId": self.version_id, "stageId": self.stage_id,
+            "stageSeed": self.stage_seed, "skinId": self.skin_id,
+            "sceneId": self.scene_id, "scene": scene, "bossId": self.boss_id,
+            "enemyTypes": self.enemy_types, "bandId": self.band_id, "round": self.round,
+            "passRound": self.pass_round, "gameCode": self.game_code, "hp": self.hp,
+            "bossHp": boss_hp, "hiddenBossId": hidden_boss, "deadline": self.deadline,
+            "startTs": self.start_ts, "endTs": self.end_ts,
+            "modeRange": self.mode_range, "matchFlag": self.match_flag,
+            "current": current, "squad": self.squad, "diy": self.diy, "economy": self.economy,
+            "bossRecord": self.boss_record, "enemyPlan": self.enemy_plan,
+            "boss": self.boss.as_ref().map(|boss| json!({
+                "history": boss.history, "lastSavedStep": boss.last_saved_step(),
+            })),
+            "maxDeployment": season.map_or(0, |row| int(&row["constData"], "maxBattleChessCnt")),
+        })
+    }
+}
+
+fn text<'a>(row: &'a Value, key: &str) -> &'a str {
+    row.get(key).and_then(Value::as_str).unwrap_or("")
+}
+
+fn int(row: &Value, key: &str) -> i64 {
+    row.get(key).and_then(Value::as_i64).unwrap_or(0)
+}
+
+fn list_has(row: &Value, value: &str) -> bool {
+    row.as_array()
+        .is_some_and(|list| list.iter().any(|item| item.as_str() == Some(value)))
+}
+
+fn enum_is(package: &Package, row: &Value, kind: &str, name: &str) -> bool {
+    row.as_str()
+        .or_else(|| package.enum_name(kind, row.as_i64()?))
+        == Some(name)
+}
+
+fn random_row<'a>(
+    rows: impl Iterator<Item = &'a Value>,
+    rng: &mut StdRng,
+) -> Result<&'a Value, RuleError> {
+    let mut total = 0_u64;
+    let mut selected = None;
+    for row in rows {
+        let weight = int(row, "weight").max(0) as u64;
+        if weight > 0 {
+            total = total
+                .checked_add(weight)
+                .ok_or_else(|| RuleError::internal("AutoChess selection weight overflow"))?;
+            if rng.gen_range(0..total) < weight {
+                selected = Some(row);
+            }
+        }
+    }
+    selected.ok_or_else(|| RuleError::internal("empty AutoChess selection"))
+}
+
+fn rows<'a>(data: &'a Value, key: &str) -> Result<&'a serde_json::Map<String, Value>, RuleError> {
+    data.get(key)
+        .and_then(Value::as_object)
+        .ok_or_else(|| RuleError::internal(format!("missing AutoChess {key}")))
+}
+
+fn enter_seconds(package: &Package, data: &AutoChessData, step: &str) -> Result<i64, RuleError> {
+    data.shared
+        .get("enterStepList")
+        .and_then(Value::as_array)
+        .and_then(|steps| {
+            steps.iter().find(|row| {
+                enum_is(
+                    package,
+                    &row["stepType"],
+                    "enum__Torappu_AutoChessPrepareStepType",
+                    step,
+                )
+            })
+        })
+        .and_then(|row| row["time"].as_i64())
+        .filter(|&time| time > 0)
+        .ok_or_else(|| RuleError::internal(format!("missing AutoChess time for {step}")))
+}
+
+fn schedule(
+    data: &AutoChessData,
+    season: &Value,
+    mode: &str,
+    rng: &mut StdRng,
+) -> Result<(String, BTreeMap<u8, Round>), RuleError> {
+    let levels = rows(&season["battleDataDict"], mode)?;
+    let turns = rows(&data.shared["turnInfoDataDict"], mode)?;
+    let bosses = rows(season, "bossInfoDict")?;
+    let mut schedule = BTreeMap::new();
+    let mut boss_id = String::new();
+    for round in 1..=u8::MAX {
+        let key = round.to_string();
+        let Some(levels) = levels.get(&key).and_then(Value::as_array) else {
+            break;
+        };
+        let turn = turns
+            .get(&key)
+            .ok_or_else(|| RuleError::internal("missing AutoChess round timing"))?;
+        let level = if levels.len() == 1 {
+            &levels[0]
+        } else {
+            let boss = random_row(
+                levels
+                    .iter()
+                    .filter_map(|level| bosses.get(text(level, "bossId"))),
+                rng,
+            )?;
+            levels
+                .iter()
+                .find(|level| text(level, "bossId") == text(boss, "bossId"))
+                .ok_or_else(|| RuleError::internal("missing AutoChess boss level"))?
+        };
+        let level_id = text(level, "levelId");
+        if level_id.is_empty() || int(turn, "normalPhaseTime") <= 0 {
+            return Err(RuleError::internal("invalid AutoChess round data"));
+        }
+        let current_boss = text(level, "bossId");
+        if boss_id.is_empty() && !current_boss.is_empty() {
+            boss_id = current_boss.to_owned();
+        }
+        schedule.insert(
+            round,
+            Round {
+                level_id: level_id.to_owned(),
+                boss_id: current_boss.to_owned(),
+                preparation_seconds: int(turn, "normalPhaseTime"),
+                boss_reduce_seconds: int(turn, "bossTurnHpReduceTime"),
+            },
+        );
+    }
+    if schedule.is_empty() || boss_id.is_empty() {
+        return Err(RuleError::internal("invalid AutoChess simulation schedule"));
+    }
+    Ok((boss_id, schedule))
+}
+
+pub struct RunIdentity {
+    pub seed: u64,
+    pub team_id: String,
+    pub team_token: String,
+    pub scene_id: String,
+    pub scene_token: String,
+    pub battle_id: String,
+}
+
+pub fn create_team(
+    state: &mut PlayerState,
+    package: &Package,
+    data: &AutoChessData,
+    uid: &str,
+    now: i64,
+    args: &Value,
+    identity: RunIdentity,
+) -> Result<Value, RuleError> {
+    let (activity, version) = season::active_version(data, now)?;
+    if text(args, "activityId") != activity {
+        return Err(RuleError::bad_request("卫戍协议序列不可用"));
+    }
+    season::check_entry(state)?;
+    season::refresh(state, package, data, now)?;
+    let mode = text(args, "modeId");
+    let address = text(args, "serverAddress");
+    if let Some(mut run) = Run::read(state, activity)? {
+        if run.phase.is_lobby() && run.mode_id == mode && run.content_hash == data.content_hash {
+            if run.address != address {
+                run.address = address.to_owned();
+                state.set_value(
+                    &["autochessPerm", "seasons", activity, "team"],
+                    run.team_info(),
+                )?;
+                run.save(state)?;
+            }
+            return Ok(json!({"result": 0, "team": run.team_info()}));
+        }
+        if !run.phase.is_lobby() || run.content_hash == data.content_hash {
+            return Ok(json!({"result": 1, "team": empty_team()}));
+        }
+    }
+    let season = data
+        .season(activity, version)
+        .ok_or_else(|| RuleError::internal("missing AutoChess season"))?;
+    let config = rows(season, "modeDataDict")?
+        .get(mode)
+        .ok_or_else(|| RuleError::bad_request("无效的卫戍协议模式"))?;
+    let modes = state
+        .get(&["autochessPerm", "seasons", activity, "mode", mode])
+        .unwrap_or_default();
+    if modes["open"] != true || modes["unlock"] != true {
+        return Ok(json!({"result": 2, "team": empty_team()}));
+    }
+    if !enum_is(
+        package,
+        &config["modeType"],
+        "enum__Torappu_ActAutoChessModeType",
+        "SINGLE",
+    ) {
+        return Ok(json!({"result": 3, "team": empty_team()}));
+    }
+    let mode_range = int(args, "matchOpt");
+    if !(0..=1).contains(&mode_range) || address.is_empty() {
+        return Err(RuleError::bad_request("卫戍协议队伍配置无效"));
+    }
+    let mut rng = StdRng::seed_from_u64(identity.seed);
+    let stage = random_row(
+        rows(season, "stageDatasDict")?
+            .values()
+            .filter(|row| list_has(&row["mode"], mode)),
+        &mut rng,
+    )?;
+    let (boss_id, rounds) = schedule(data, season, mode, &mut rng)?;
+    let mut enemy_types = vec!["SPECIAL".to_owned()];
+    let enemy_count = usize::try_from(int(&data.shared["constData"], "specialEnemyNumSingle"))
+        .map_err(|_| RuleError::internal("invalid AutoChess enemy type count"))?;
+    if enemy_count > 8 {
+        return Err(RuleError::internal("invalid AutoChess enemy type count"));
+    }
+    let types = rows(&data.shared, "enemyTypeDatas")?;
+    let random_types = rows(season, "specialEnemyRandomTypeDict")?;
+    for _ in 0..enemy_count {
+        let mut total: u64 = 0;
+        let mut selected = None;
+        for (id, row) in random_types {
+            if enemy_types.contains(id)
+                || types
+                    .get(id)
+                    .is_some_and(|row| row["involveRandom"] == false)
+            {
+                continue;
+            }
+            let weight = int(row, "weight").max(0) as u64;
+            if weight > 0 {
+                total = total
+                    .checked_add(weight)
+                    .ok_or_else(|| RuleError::internal("AutoChess enemy weight overflow"))?;
+                if rng.gen_range(0..total) < weight {
+                    selected = Some(id);
+                }
+            }
+        }
+        enemy_types.push(
+            selected
+                .ok_or_else(|| RuleError::internal("missing AutoChess random enemy type"))?
+                .clone(),
+        );
+    }
+    let mut squad = state
+        .get(&["autochessPerm", "seasons", activity, "chessSquad"])
+        .ok_or_else(|| RuleError::internal("missing AutoChess squad"))?;
+    for (id, slot) in squad
+        .as_object_mut()
+        .ok_or_else(|| RuleError::internal("invalid AutoChess squad"))?
+    {
+        slot["bonds"] = season["charChessDataDict"][id]["bondIds"].clone();
+    }
+    let skin_id = state
+        .get(&["autochessPerm", "skinSelect"])
+        .and_then(|value| value.as_str().map(str::to_owned))
+        .unwrap_or_default();
+    let deadline = now.saturating_add(enter_seconds(package, data, "INFO_CHECK")?);
+    let run = Run {
+        content_hash: data.content_hash.clone(),
+        activity_id: activity.to_owned(),
+        version_id: version.to_owned(),
+        mode_id: mode.to_owned(),
+        team_id: identity.team_id,
+        team_token: identity.team_token,
+        scene_id: identity.scene_id,
+        scene_token: identity.scene_token,
+        battle_id: identity.battle_id,
+        address: address.to_owned(),
+        uid: uid.to_owned(),
+        profile: crate::social_profile::social_profile(state, uid),
+        skin_id,
+        stage_id: text(stage, "stageId").to_owned(),
+        stage_seed: rng.gen(),
+        enemy_types,
+        rounds,
+        boss_id,
+        band_id: String::new(),
+        round: 1,
+        pass_round: 0,
+        hp: 0,
+        start_ts: now,
+        end_ts: 0,
+        deadline,
+        pause_remaining: 0,
+        phase: Phase::Briefing,
+        game_code: 0,
+        mode_range,
+        match_flag: args["matchFlag"] == true,
+        squad,
+        diy: Vec::new(),
+        economy: Economy::new(rng.gen()),
+        login_time: None,
+        finished_log: false,
+        boss_record: Vec::new(),
+        purchases: BTreeMap::new(),
+        settlement: settlement::Terms::from_content(season, config)?,
+        enemy_plan: Vec::new(),
+        boss: None,
+    };
+    state.set_value(
+        &["autochessPerm", "seasons", activity, "team"],
+        run.team_info(),
+    )?;
+    run.save(state)?;
+    Ok(json!({"result": 0, "team": run.team_info()}))
+}
+
+fn empty_team() -> Value {
+    json!({"teamId": "", "serverAddress": "", "serverToken": ""})
+}
+
+pub(super) fn has_run(state: &mut PlayerState, activity: &str) -> bool {
+    state.get(&Run::path(activity)).is_some()
+}
+
+fn empty_battle() -> Value {
+    json!({"modeId": "", "gameId": "", "status": 0, "curRound": 0})
+}
+
+pub fn battle_info(state: &mut PlayerState, activity: &str) -> Result<Value, RuleError> {
+    Ok(Run::read(state, activity)?
+        .filter(|run| !run.phase.is_lobby())
+        .map_or_else(empty_battle, |run| run.battle_info()))
+}
+
+fn clear_team(state: &mut PlayerState, activity: &str) -> Result<(), RuleError> {
+    state.set_value(
+        &["autochessPerm", "seasons", activity, "team"],
+        empty_team(),
+    )?;
+    Ok(())
+}
+
+fn finish(run: &mut Run, now: i64, code: i64) {
+    run.end_ts = now;
+    run.deadline = 0;
+    run.phase = Phase::Finished;
+    run.game_code = code;
+}
+
+fn choose_strategy(
+    run: &mut Run,
+    package: &Package,
+    data: &AutoChessData,
+    season: &Value,
+    band: &str,
+    now: i64,
+) -> Result<(), RuleError> {
+    let choices = rows(season, "bandDataListDict")?;
+    let allowed = |row: &Value| {
+        !list_has(&row["inactiveModeIdList"], &run.mode_id) && int(row, "totalHp") > 0
+    };
+    let selected = if band.is_empty() {
+        choices
+            .iter()
+            .filter(|(_, row)| allowed(row))
+            .min_by_key(|(id, row)| (int(row, "sortId"), id.as_str()))
+    } else {
+        choices.get_key_value(band).filter(|(_, row)| allowed(row))
+    }
+    .ok_or_else(|| RuleError::bad_request("卫戍协议策略不可用"))?;
+    run.band_id = selected.0.clone();
+    run.hp = int(selected.1, "totalHp");
+    run.phase = Phase::Diy;
+    run.deadline = now.saturating_add(enter_seconds(package, data, "CUSTOM_CHECK")?);
+    Ok(())
+}
+
+fn select_diy(run: &mut Run, season: &Value, ids: &Value) -> Result<(), RuleError> {
+    let ids = ids
+        .as_array()
+        .filter(|ids| ids.len() <= 4)
+        .ok_or_else(|| RuleError::bad_request("无效的卫戍协议自选编队"))?;
+    let squad = run
+        .squad
+        .as_object()
+        .ok_or_else(|| RuleError::internal("invalid AutoChess squad"))?;
+    let options = rows(season, "diyChessDict")?;
+    let chess = rows(season, "charChessDataDict")?;
+    let mut selected = BTreeSet::new();
+    let mut tier_counts = BTreeMap::<i64, i64>::new();
+    for id in ids {
+        let id = id
+            .as_i64()
+            .and_then(|id| i16::try_from(id).ok())
+            .filter(|id| selected.insert(*id))
+            .ok_or_else(|| RuleError::bad_request("无效或重复的卫戍协议自选干员"))?;
+        let tier = options
+            .keys()
+            .find(|key| {
+                squad.contains_key(key.as_str())
+                    && chess
+                        .get(key.as_str())
+                        .is_some_and(|row| int(row, "identifier") == i64::from(id))
+            })
+            .and_then(|key| season["charShopChessDatas"].get(key))
+            .and_then(|row| row["chessLevel"].as_i64())
+            .ok_or_else(|| RuleError::bad_request("卫戍协议自选干员未配置"))?;
+        let count = tier_counts.entry(tier).or_default();
+        let limit = int(
+            &season["constData"]["diyCharLimitForLevels"],
+            &tier.to_string(),
+        );
+        if *count >= limit {
+            return Err(RuleError::bad_request("该调度阶段自选干员已达上限"));
+        }
+        *count += 1;
+    }
+    run.diy = selected.into_iter().collect();
+    // Economy receives the fixed squad for this run, including only the chosen DIY entries.
+    run.squad
+        .as_object_mut()
+        .expect("validated squad")
+        .retain(|key, _| {
+            !options.contains_key(key)
+                || chess
+                    .get(key)
+                    .and_then(|row| row["identifier"].as_i64())
+                    .and_then(|id| i16::try_from(id).ok())
+                    .is_some_and(|id| run.diy.contains(&id))
+        });
+    run.phase = Phase::Loading;
+    run.deadline = 0;
+    Ok(())
+}
+
+fn begin_round(
+    run: &mut Run,
+    data: &AutoChessData,
+    season: &Value,
+    now: i64,
+) -> Result<(), RuleError> {
+    let round = run
+        .rounds
+        .get(&run.round)
+        .ok_or_else(|| RuleError::internal("missing AutoChess round"))?;
+    // The pinned content has round timings and strategy effects but no ordinary income table.
+    let income = (3 + i32::from(run.round)).min(12);
+    if round.boss_id.is_empty() {
+        run.economy.board_cells = BoardCells::single_normal();
+    } else {
+        run.economy.use_solo_boss_board();
+    }
+    run.economy
+        .begin_round(data, season, &run.mode_id, &run.squad, run.round, income)?;
+    run.phase = Phase::Preparation;
+    run.deadline = now.saturating_add(round.preparation_seconds);
+    run.purchases.clear();
+    Ok(())
+}
+
+fn begin_battle(run: &mut Run, season: &Value) -> Result<(), RuleError> {
+    let round = &run.rounds[&run.round];
+    run.boss = if round.boss_id.is_empty() {
+        None
+    } else {
+        let hp = season["bossInfoDict"][&round.boss_id]["bloodDataDict"][&run.mode_id]
+            .as_i64()
+            .and_then(|value| i32::try_from(value).ok())
+            .filter(|hp| *hp > 0)
+            .ok_or_else(|| RuleError::internal("missing AutoChess boss health"))?;
+        let mut spawns = Vec::new();
+        let mut next_id = 1_i32;
+        for enemy in run
+            .enemy_plan
+            .iter()
+            .filter(|enemy| enemy.round == run.round)
+        {
+            for instance_id in next_id..next_id + i32::from(enemy.count) {
+                spawns.push(StepAction {
+                    operation: 5,
+                    params: vec![instance_id, 0, 1],
+                });
+            }
+            next_id += i32::from(enemy.count);
+        }
+        if spawns.is_empty() {
+            return Err(RuleError::bad_request("卫戍协议领袖敌波为空"));
+        }
+        let mut simulation = BossSimulation::new(
+            hp,
+            run.hp as i16,
+            round.boss_reduce_seconds,
+            (1..next_id).collect(),
+        );
+        simulation.publish(0, spawns)?;
+        Some(simulation)
+    };
+    run.economy.end_preparation();
+    run.phase = Phase::Battle;
+    run.deadline = 0;
+    Ok(())
+}
+
+fn load_enemies(run: &mut Run, args: &Value) -> Result<(), RuleError> {
+    let plan: Vec<EnemyPlan> = serde_json::from_value(args["roundEnemies"].clone())
+        .map_err(|_| RuleError::bad_request("错误的卫戍协议敌波清单"))?;
+    let mut actions = BTreeSet::new();
+    let mut counts = BTreeMap::<u8, u32>::new();
+    if plan.len() > 1024
+        || plan.iter().any(|spawn| {
+            let total = counts.entry(spawn.round).or_default();
+            *total += u32::from(spawn.count);
+            spawn.enemy_type > 7
+                || spawn.enemy_key.len() > 128
+                || spawn.enemy_key.is_empty()
+                || spawn.count == 0
+                || *total > 1024
+                || !run.rounds.contains_key(&spawn.round)
+                || !actions.insert((
+                    spawn.round,
+                    spawn.action_index,
+                    spawn.enemy_type,
+                    spawn.enemy_key.as_str(),
+                ))
+        })
+    {
+        return Err(RuleError::bad_request("卫戍协议敌波清单超出范围"));
+    }
+    run.enemy_plan = plan;
+    Ok(())
+}
+
+fn end_round(
+    run: &mut Run,
+    data: &AutoChessData,
+    season: &Value,
+    args: &Value,
+    now: i64,
+) -> Result<(), RuleError> {
+    let round = u8::try_from(int(args, "round"))
+        .ok()
+        .filter(|round| *round == run.round)
+        .ok_or_else(|| RuleError::bad_request("卫戍协议战报回合不匹配"))?;
+    let count: i64 = run
+        .enemy_plan
+        .iter()
+        .filter(|spawn| spawn.round == round)
+        .map(|spawn| i64::from(spawn.count))
+        .sum();
+    let escaped = args["escaped"]
+        .as_array()
+        .ok_or_else(|| RuleError::bad_request("缺少卫戍协议战报"))?;
+    let mut unique = BTreeSet::new();
+    if escaped.iter().any(|id| {
+        id.as_i64()
+            .is_none_or(|id| id <= 0 || id > count || !unique.insert(id))
+    }) {
+        return Err(RuleError::bad_request("卫戍协议战报敌方单位不匹配"));
+    }
+    run.hp = run.hp.saturating_sub(escaped.len() as i64).max(0);
+    if run.hp == 0 {
+        finish(run, now, 2);
+        return Ok(());
+    }
+    run.pass_round = round;
+    run.round = round
+        .checked_add(1)
+        .ok_or_else(|| RuleError::internal("AutoChess round overflow"))?;
+    begin_round(run, data, season, now)
+}
+
+fn record_boss_outcome(run: &mut Run, season: &Value, now: i64) {
+    let Some(boss) = run.boss.as_ref() else {
+        return;
+    };
+    run.hp = i64::from(boss.team_hp);
+    if !boss.finished() {
+        return;
+    }
+    if boss.hp == 0 {
+        let id = &run.rounds[&run.round].boss_id;
+        run.boss_record.push(
+            json!({"bossId": id, "isHiddenBoss": season["bossInfoDict"][id]["isHidingBoss"]}),
+        );
+        run.pass_round = run.round;
+    }
+    finish(run, now, if run.boss_record.is_empty() { 2 } else { 3 });
+}
+
+fn tick(
+    run: &mut Run,
+    package: &Package,
+    data: &AutoChessData,
+    season: &Value,
+    now: i64,
+) -> Result<(), RuleError> {
+    if run.deadline == 0 || now < run.deadline {
+        return Ok(());
+    }
+    match run.phase {
+        Phase::Briefing => {
+            run.phase = Phase::Strategy;
+            run.deadline = now.saturating_add(enter_seconds(package, data, "BAND_CHECK")?);
+        }
+        Phase::Strategy => choose_strategy(run, package, data, season, "", now)?,
+        Phase::Diy => select_diy(run, season, &json!([]))?,
+        Phase::Preparation => begin_battle(run, season)?,
+        _ => {}
+    }
+    Ok(())
+}
+
+pub fn socket_command(
+    state: &mut PlayerState,
+    package: &Package,
+    data: &AutoChessData,
+    now: i64,
+    action: &str,
+    args: &Value,
+) -> Result<Value, RuleError> {
+    let server_id = text(args, "serverId");
+    let server_token = text(args, "serverToken");
+    if server_id.is_empty() || server_token.is_empty() {
+        return Err(RuleError::bad_request("卫戍协议票据无效"));
+    }
+    let mut authenticated = None;
+    for activity in state.object_keys(&ROOT).unwrap_or_default() {
+        let Some(run) = Run::read(state, &activity)? else {
+            continue;
+        };
+        let team = run.team_id == server_id && run.team_token == server_token;
+        let battle = run.scene_id == server_id && run.scene_token == server_token;
+        if team || battle {
+            authenticated = Some((run, team));
+            break;
+        }
+    }
+    let (mut run, team) =
+        authenticated.ok_or_else(|| RuleError::bad_request("卫戍协议票据无效"))?;
+    if !team && run.phase.is_lobby() {
+        return Err(RuleError::bad_request("卫戍协议场景尚未开启"));
+    }
+    let season = run.season(data)?;
+    let changed = match (team, action, run.phase) {
+        (_, "connect" | "tick", _) => {
+            let previous = run.phase;
+            tick(&mut run, package, data, season, now)?;
+            previous != run.phase
+        }
+        (true, "leave", phase) if phase.is_lobby() => {
+            clear_team(state, &run.activity_id)?;
+            state.remove_value(&Run::path(&run.activity_id))?;
+            return Ok(json!({"left": true}));
+        }
+        (true, "enemyAssignReady", Phase::Briefing) if args["ready"] == true => {
+            run.phase = Phase::Strategy;
+            run.deadline = now.saturating_add(enter_seconds(package, data, "BAND_CHECK")?);
+            true
+        }
+        (true, "chooseStrategy", Phase::Strategy) if !text(args, "strategy").is_empty() => {
+            choose_strategy(&mut run, package, data, season, text(args, "strategy"), now)?;
+            true
+        }
+        (true, "diyChooseReady", Phase::Diy) => {
+            select_diy(&mut run, season, &args["identifiers"])?;
+            true
+        }
+        (false, "loadingReady", Phase::Loading) => {
+            load_enemies(&mut run, args)?;
+            begin_round(&mut run, data, season, now)?;
+            true
+        }
+        (false, "loadingReady", _) => false,
+        (false, "preparationReady", Phase::Preparation) if int(args, "readyType") == 1 => {
+            begin_battle(&mut run, season)?;
+            true
+        }
+        (false, "quit", phase) if phase != Phase::Finished => {
+            finish(&mut run, now, 1);
+            true
+        }
+        (false, "pause", Phase::Preparation) => {
+            run.pause_remaining = run.deadline.saturating_sub(now).max(0);
+            run.deadline = 0;
+            run.phase = Phase::Paused;
+            true
+        }
+        (false, "resume", Phase::Paused) => {
+            run.deadline = now.saturating_add(run.pause_remaining);
+            run.phase = Phase::Preparation;
+            true
+        }
+        (false, "selfBattleFinish", Phase::Battle) if run.boss.is_none() => {
+            if int(args, "round") < i64::from(run.round) {
+                false
+            } else {
+                end_round(&mut run, data, season, args, now)?;
+                true
+            }
+        }
+        (false, "selfBattleFinish", _) if int(args, "round") <= i64::from(run.pass_round) => false,
+        (false, "bossActions" | "bossAdvance", Phase::Battle) if run.boss.is_some() => {
+            let step = i32::try_from(int(args, "step"))
+                .map_err(|_| RuleError::bad_request("卫戍协议领袖步进序号无效"))?;
+            let boss = run.boss.as_mut().expect("checked boss phase");
+            if action == "bossActions" {
+                let player_index = u8::try_from(int(args, "playerIndex"))
+                    .map_err(|_| RuleError::bad_request("卫戍协议领袖席位无效"))?;
+                let sequence = i32::try_from(int(args, "sequence"))
+                    .map_err(|_| RuleError::bad_request("卫戍协议领袖动作序号无效"))?;
+                let actions: Vec<StepAction> = serde_json::from_value(args["actions"].clone())
+                    .map_err(|_| RuleError::bad_request("卫戍协议领袖动作无效"))?;
+                boss.apply(player_index, sequence, step, &actions)?;
+            } else {
+                boss.timeout(step)?;
+            }
+            record_boss_outcome(&mut run, season, now);
+            true
+        }
+        (false, action, Phase::Preparation) if ECONOMY_ACTIONS.contains(&action) => {
+            if action == "shopBuy" {
+                let request_id = i32::try_from(int(args, "requestId"))
+                    .map_err(|_| RuleError::bad_request("卫戍协议购买请求号无效"))?;
+                let purchase = Purchase {
+                    slot_id: u8::try_from(int(args, "slotId"))
+                        .map_err(|_| RuleError::bad_request("卫戍协议商品槽位无效"))?,
+                    is_special: args["isSpecial"] == true,
+                };
+                if let Some(previous) = run.purchases.get(&request_id) {
+                    if previous.slot_id == purchase.slot_id
+                        && previous.is_special == purchase.is_special
+                    {
+                        return Ok(run.view(team, data));
+                    }
+                    return Err(RuleError::bad_request("重复卫戍购买请求不一致"));
+                }
+                if run.purchases.len() >= 256 {
+                    return Err(RuleError::bad_request("本回合卫戍协议购买次数超过限制"));
+                }
+                run.purchases.insert(request_id, purchase);
+            }
+            run.economy
+                .apply(data, season, &run.mode_id, &run.squad, action, args)?;
+            true
+        }
+        _ => return Err(RuleError::bad_request("当前卫戍协议相位不接受该操作")),
+    };
+    if changed {
+        run.save(state)?;
+    }
+    Ok(run.view(team, data))
+}
+
+pub fn http_command(
+    state: &mut PlayerState,
+    package: &Package,
+    data: &AutoChessData,
+    now: i64,
+    action: &str,
+    args: &Value,
+) -> Result<Value, RuleError> {
+    let activity = args
+        .get("activityId")
+        .or_else(|| args.get("actId"))
+        .and_then(Value::as_str)
+        .filter(|activity| !activity.is_empty())
+        .ok_or_else(|| RuleError::bad_request("缺少卫戍协议活动 ID"))?;
+    let receipt = ["dnExt", "autochess", "settlements", activity];
+    let cached = state.get(&receipt);
+    let current = Run::read(state, activity)?;
+    if action == "getSceneInfo" {
+        let Some(mut run) = current.filter(|run| {
+            run.scene_id == text(args, "gameId")
+                && !run.phase.is_lobby()
+                && run.phase != Phase::Finished
+                && run.season(data).is_ok()
+        }) else {
+            return Ok(json!({"result": 6, "sceneId": "", "address": "", "token": ""}));
+        };
+        let wanted_address = text(args, "serverAddress");
+        if !wanted_address.is_empty() && wanted_address != run.address {
+            run.address = wanted_address.to_owned();
+            state.set_value(
+                &["autochessPerm", "seasons", activity, "team"],
+                run.team_info(),
+            )?;
+            run.save(state)?;
+        }
+        let mut scene = run.scene_info();
+        scene["result"] = json!(0);
+        return Ok(scene);
+    }
+    let Some(mut run) = current else {
+        if action == "settleGame" {
+            if let Some(value) = cached.as_ref().and_then(|value| value.get("response")) {
+                return Ok(value.clone());
+            }
+            return Ok(json!({"result": 6, "gameSettleData": null}));
+        }
+        if action == "quitGame" && cached.is_some_and(|value| value["gameId"] == args["gameId"]) {
+            return Ok(json!({"result": 0, "battleInfo": empty_battle()}));
+        }
+        return Err(RuleError::bad_request("未找到对应卫戍协议模拟"));
+    };
+    match action {
+        "quitGame" => {
+            if run.scene_id != text(args, "gameId") {
+                return Ok(json!({"result": 6, "battleInfo": run.battle_info()}));
+            }
+            if run.phase.is_lobby() {
+                clear_team(state, activity)?;
+                state.remove_value(&Run::path(activity))?;
+                return Ok(json!({"result": 0, "battleInfo": empty_battle()}));
+            }
+            if run.phase != Phase::Finished {
+                finish(&mut run, now, 1);
+                run.save(state)?;
+            }
+            Ok(json!({"result": 0, "battleInfo": run.battle_info()}))
+        }
+        "multiBattleStart" => {
+            run.season(data)?;
+            if run.scene_id != text(args, "sceneId") || run.phase.is_lobby() {
+                return Ok(json!({"result": 1, "battleId": ""}));
+            }
+            if run.login_time.is_none() && run.phase != Phase::Finished {
+                run.login_time = Some(crate::tower::login_time_of(state));
+                run.save(state)?;
+            }
+            Ok(json!({"result": 0, "battleId": run.battle_id}))
+        }
+        "multiBattleFinish" => {
+            if run.scene_id != text(args, "sceneId") || run.phase.is_lobby() {
+                return Err(RuleError::bad_request("卫戍协议战报场景不匹配"));
+            }
+            let login_time = run
+                .login_time
+                .ok_or_else(|| RuleError::bad_request("卫戍协议战斗尚未开始"))?;
+            let report = crate::tower::decrypt_battle_data(text(args, "data"), login_time)
+                .map_err(|_| RuleError::bad_request("卫戍协议战报解密失败"))?;
+            if report["battleId"].as_str() != Some(&run.battle_id)
+                || args
+                    .pointer("/battleData/isCheat")
+                    .and_then(Value::as_str)
+                    .is_some_and(|flag| !flag.is_empty() && flag != "0")
+            {
+                return Err(RuleError::bad_request("卫戍协议战报校验失败"));
+            }
+            if !run.finished_log {
+                run.finished_log = true;
+                run.save(state)?;
+            }
+            Ok(json!({
+                "result": 0, "apFailReturn": 0, "itemReturn": [], "rewards": [],
+                "unusualRewards": [], "overrideRewards": [], "additionalRewards": [],
+                "diamondMaterialRewards": [], "furnitureRewards": [],
+            }))
+        }
+        "settleGame" => {
+            if run.phase.is_lobby() {
+                return Ok(json!({"result": 6, "gameSettleData": null}));
+            }
+            if run.phase != Phase::Finished {
+                if args["quitBattle"] != true {
+                    return Ok(json!({"result": 6, "gameSettleData": null}));
+                }
+                finish(&mut run, now, 1);
+            }
+            let result = settlement::settle(state, &run)?;
+            if run.game_code == 3
+                && season::active_version(data, now).is_ok_and(|(active, _)| active == activity)
+            {
+                season::refresh(state, package, data, now)?;
+            }
+            clear_team(state, activity)?;
+            state.set_value(
+                &receipt,
+                json!({"gameId": run.scene_id, "response": result}),
+            )?;
+            state.remove_value(&Run::path(activity))?;
+            Ok(result)
+        }
+        _ => Err(RuleError::bad_request("未知的卫戍协议模拟操作")),
+    }
+}
