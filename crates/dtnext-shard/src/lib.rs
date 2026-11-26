@@ -4891,6 +4891,8 @@ impl ShardWorker {
                 self.append_activity_battle(uid, now, persist::OP_ACT44SIDE, &mut prepared)?;
             } else if dtnext_rules::act45side::stage_belongs(&outcome.stage_id) {
                 self.append_activity_battle(uid, now, persist::OP_ACT45SIDE, &mut prepared)?;
+            } else if dtnext_rules::arkodc::stage_belongs(&outcome.stage_id) {
+                self.append_activity_battle(uid, now, persist::OP_ARKODC, &mut prepared)?;
             } else if dtnext_rules::act21side::stage_belongs(&outcome.stage_id) {
                 self.append_activity_battle(uid, now, OP_QUEST_BATTLE_START, &mut prepared)?;
             } else {
@@ -5152,6 +5154,12 @@ impl ShardWorker {
             Some(persist::OP_ACT45SIDE)
         } else if outcome.tarot.changed || stage_id.is_some_and(dtnext_rules::act54side::stage_belongs) {
             Some(persist::OP_ACT54SIDE)
+        } else if stage_id.is_some_and(dtnext_rules::arkodc::stage_belongs)
+            || (stage_id == Some(dtnext_rules::arkodc::MAIN_STAGE)
+                && !outcome.is_practice && outcome.complete_state >= 2
+                && package.as_deref().is_some_and(|package| dtnext_rules::arkodc::rewarding(package, now)))
+        {
+            Some(persist::OP_ARKODC)
         } else if stage_id.is_some_and(dtnext_rules::act21side::stage_belongs) {
             Some(OP_QUEST_BATTLE_FINISH)
         } else if volcano {
@@ -5248,13 +5256,6 @@ impl ShardWorker {
                 if let Err(error) = self.refresh_arcade(uid, now) {
                     tracing::warn!(uid, ?error, "refresh arcade after quest battle failed");
                 }
-                if let Err(error) = self.refresh_arkodc(uid, now) {
-                    tracing::warn!(
-                        uid,
-                        ?error,
-                        "refresh travel journal after quest battle failed"
-                    );
-                }
             }
             self.refresh_act46side(uid, now, outcome.stage_id.as_deref()).unwrap_or_else(|error| {
                 tracing::warn!(uid, ?error, "refresh reconstruction activity after quest battle failed");
@@ -5295,6 +5296,7 @@ impl ShardWorker {
         activity_push.extend(outcome.lone_trail_push);
         activity_push.extend(outcome.gunsmith_push);
         activity_push.extend(outcome.act45side_push);
+        activity_push.extend(outcome.arkodc_push);
         activity_push.extend(outcome.trap_unlocks.iter().map(|trap| serde_json::json!({
             "path": "templateTrapUnlock",
             "payload": {"domainId": dtnext_rules::act32side::ID, "trapId": &trap.id, "isFirst": trap.is_first},

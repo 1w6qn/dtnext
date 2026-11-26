@@ -546,6 +546,11 @@ pub fn finish_story_stage(
     let unlock_stages = crate::battle::scan_unlock_chain(&mut draft, package, stage_id, 3, now)?;
     crate::act21side::on_public_stage_clear(&mut draft, package, stage_id, now)?;
     let mut activity_push = crate::act25side::on_stage_clear(&mut draft, package, now, stage_id)?;
+    if crate::arkodc::stage_belongs(stage_id) {
+        activity_push.extend(crate::arkodc::on_stage_clear(
+            &mut draft, package, now, stage_id, current < 2,
+        )?);
+    }
     if stage_id == "act25side_st04" {
         crate::medal_progress::settle_lone_trail_medals(&mut draft, package, now)?;
     }

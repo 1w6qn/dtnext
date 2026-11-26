@@ -11,7 +11,11 @@ pub(super) struct Activity {
     pub(super) id: String,
     pub(super) topic_id: String,
     pub(super) entry_stage_id: String,
+    pub(super) update_stage_id: Option<String>,
     pub(super) battle_stage_ids: Vec<String>,
+    pub(super) campaign_stage_id: String,
+    pub(super) campaign_enemy_count: i64,
+    pub(super) coin_id: String,
     pub(super) start_ts: i64,
     pub(super) end_ts: i64,
     pub(super) reward_end_ts: i64,
@@ -40,12 +44,24 @@ impl Activity {
             .find(|entry| entry.str("Key") == Some(id))?
             .table("Value")?;
         let constants = detail.table("ConstData")?;
+        let update_stage_id = package
+            .record(ACTIVITY_TABLE, "DynEntrySwitchData", id)
+            .and_then(|data| data.list("EntryAnimationInfo"))
+            .and_then(|animations| {
+                entries(animations)
+                    .filter_map(|entry| entry.table("Value"))
+                    .find_map(|animation| animation.str("StageId").map(str::to_owned))
+            });
 
         Some(Self {
             id: id.to_owned(),
             topic_id: constants.str("ArkOdcTopicId")?.to_owned(),
             entry_stage_id: constants.str("ArkOdcUnlockStageId")?.to_owned(),
+            update_stage_id,
             battle_stage_ids: strings(detail.list("ActOdcStageIdList")?).collect(),
+            campaign_stage_id: constants.str("CampaignStageId")?.to_owned(),
+            campaign_enemy_count: constants.i64("CampaignEnemyCnt")?,
+            coin_id: constants.str("CoinItemId")?.to_owned(),
             start_ts,
             end_ts,
             reward_end_ts,

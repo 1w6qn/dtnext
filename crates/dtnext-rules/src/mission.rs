@@ -58,6 +58,7 @@ mod act38side;
 mod act42side;
 mod act44side;
 mod act45side;
+mod act53side;
 mod act54side;
 
 pub(crate) use act11d0::{record_wolumonde_battle, WolumondeBattle};
@@ -89,6 +90,7 @@ pub(crate) use act44side::record_informant_battle;
 pub use act44side::refresh_informant;
 pub(crate) use act45side::record_act45side_battle;
 pub use act45side::refresh_act45side_missions;
+pub(crate) use act53side::refresh as refresh_arkodc_missions;
 pub(crate) use act54side::refresh_act54side_missions;
 
 pub enum ActivityClaim<'a> {
@@ -134,6 +136,7 @@ pub fn confirm_activity_missions(
             act44side::confirm_informant_missions(state, pkg, now, id, claim)
         }
         crate::act45side::ID => act45side::confirm(state, pkg, now, claim),
+        crate::arkodc::ACTIVITY_ID => act53side::confirm(state, pkg, now, claim),
         crate::act54side::ID => act54side::confirm(state, pkg, now, claim),
         _ => Ok(MissionOutcome::default()),
     }
@@ -167,7 +170,6 @@ const SPECIAL_OPERATOR_MISSION_FIELD: &str = "NodeUnlockMissionData";
 const ARKHUB_MISSION_COIN_ITEM: &str = "act1arkhub_token_seal";
 /// 活动任务的存档桶名（客户端 MissionType.ACTIVITY）。
 const ACTIVITY_MISSION_TYPE: &str = "ACTIVITY";
-const ARKODC_REWARD_MISSION: &str = "ArkodcRewardGroupAtLeast";
 const DEEPSEA_ORIGINAL: &str = "act17side";
 const DEEPSEA_RERUN: &str = "act17sre";
 const DEEPSEA_RETRO: &str = "permanent_sub_4_Stultifera_Navis";
@@ -3297,89 +3299,6 @@ fn update_act13d5_mission(
     write_node(state, meta, MISSION_STATE_ACTIVE, target_of(meta), value.max(0))
 }
 
-fn arkodc_reward_progress(meta: &MissionDef, rewards: &Map<String, Value>) -> Option<(i64, i64)> {
-    let [branch, _, wanted, target, ..] = meta.param.as_slice() else {
-        return None;
-    };
-    if meta.template != ARKODC_REWARD_MISSION || branch != "0" {
-        return None;
-    }
-    let target = target.parse().ok().filter(|target| *target > 0)?;
-    let wanted: HashSet<_> = wanted
-        .split(',')
-        .map(str::trim)
-        .filter(|id| !id.is_empty())
-        .collect();
-    if wanted.len() < target as usize {
-        return None;
-    }
-    let collected = wanted
-        .iter()
-        .filter(|id| rewards.get(**id).and_then(Value::as_i64).unwrap_or_default() > 0)
-        .count() as i64;
-    Some((target, collected))
-}
-
-fn refresh_arkodc_mission(
-    state: &mut PlayerState,
-    pkg: &Package,
-    now: i64,
-    meta: &MissionDef,
-    group: &GroupDef,
-    rewards: &Map<String, Value>,
-) -> Result<bool, RuleError> {
-    if state_of(state, &meta.ty, &meta.id) == MISSION_STATE_CLAIMED
-        || !conditions_met(state, pkg, meta)
-        || !activity_reward_window_open(state, pkg, now, meta, group)
-    {
-        return Ok(false);
-    }
-    let Some((target, collected)) = arkodc_reward_progress(meta, rewards) else {
-        return Ok(false);
-    };
-    write_node(state, meta, MISSION_STATE_ACTIVE, target, collected)
-}
-
-/// 以实际收集的奖励组刷新旅行小记的愿望清单，保留已领奖节点。
-pub(crate) fn refresh_arkodc_missions(
-    state: &mut PlayerState,
-    pkg: &Package,
-    now: i64,
-    activity_id: &str,
-    topic_id: &str,
-) -> Result<usize, RuleError> {
-    let Some(Value::Object(rewards)) = state.get(&["arkodc", "topics", topic_id, "rewards"]) else {
-        return Ok(0);
-    };
-    let Some(group) = activity_group(pkg, activity_id) else {
-        return Ok(0);
-    };
-    let Some(list) = pkg
-        .root_record(ACTIVITY_TABLE, ACTIVITY_CLASS)
-        .and_then(|root| root.list(ACTIVITY_MISSION_FIELD))
-    else {
-        return Ok(0);
-    };
-    let mut touched = 0;
-    for row in (0..list.len()).filter_map(|index| list.table(index)) {
-        if row.str("MissionGroup") != Some(activity_id)
-            || row.str("Template") != Some(ARKODC_REWARD_MISSION)
-        {
-            continue;
-        }
-        let Some(id) = row.str("Id") else {
-            continue;
-        };
-        let meta = meta_from_record(pkg, id, &row, Some(ACTIVITY_MISSION_TYPE));
-        if meta.param.get(1).is_some_and(|topic| topic == topic_id)
-            && refresh_arkodc_mission(state, pkg, now, &meta, &group, &rewards)?
-        {
-            touched += 1;
-        }
-    }
-    Ok(touched)
-}
-
 fn activity_reward_window_open(
     state: &mut PlayerState,
     pkg: &Package,
@@ -3856,20 +3775,17 @@ fn confirm_loaded_activity_mission(
         }
         out.changed |= act19side::update_mission(state, pkg, meta, None)?;
     }
-    if v2 && meta.template == ARKODC_REWARD_MISSION {
-        let Some(topic_id) = meta.param.get(1) else {
-            return Ok(());
-        };
-        let Some(Value::Object(rewards)) = state.get(&["arkodc", "topics", topic_id, "rewards"]) else {
-            return Ok(());
-        };
-        let Some((target, collected)) = arkodc_reward_progress(meta, &rewards) else {
-            return Ok(());
-        };
-        out.changed |= refresh_arkodc_mission(state, pkg, now, meta, group, &rewards)?;
-        if collected < target {
+    let is_act53side = meta.mission_group == crate::arkodc::ACTIVITY_ID;
+    if is_act53side {
+        if !act53side::claim_open(state, pkg, now)
+            || !activity_reward_window_open(state, pkg, now, meta, group)
+        {
             return Ok(());
         }
+        let Some(changed) = act53side::refresh_mission(state, pkg, meta)? else {
+            return Ok(());
+        };
+        out.changed |= changed;
     }
     let is_act29side = act29side::is_edition(&meta.mission_group);
     if is_act29side {
@@ -3967,7 +3883,7 @@ fn confirm_loaded_activity_mission(
         MISSION_STATE_CLAIMED,
     )?;
     out.changed = true;
-    grant_mission_rewards(state, pkg, now, &rewards, out, &meta.ty, v2)?;
+    grant_mission_rewards(state, pkg, now, &rewards, out, &meta.ty, v2 || is_act53side)?;
     if meta.mission_group == crate::act45side::ID
         && rewards.iter().any(|reward| reward.item_type == "CHAR")
     {
@@ -3999,6 +3915,15 @@ fn confirm_loaded_activity_mission(
     }
     sync_arkhub_mission_coin(state, &rewards)?;
     complete_rewardless_activity_group(state, &meta.mission_group, group)?;
+    if is_act53side
+        && (rewards.iter().any(|reward| reward.item_type == "CHAR")
+            || state.get_i64(&["mission", "missionGroups", &meta.mission_group]) == Some(1))
+    {
+        let medal_group = pkg
+            .record(ACTIVITY_TABLE, "BasicInfo", &meta.mission_group)
+            .and_then(|activity| activity.str("MedalGroupId"));
+        crate::medal_progress::settle_activity_medal_group(state, pkg, now, medal_group)?;
+    }
     if siracusano {
         crate::medal_progress::settle_siracusano_medals(state, pkg, now)?;
     }
