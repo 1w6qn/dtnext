@@ -20,6 +20,7 @@
 
 mod act13side;
 pub(crate) mod act25side;
+mod act45side;
 
 use std::collections::HashMap;
 use std::path::Path;
@@ -103,6 +104,9 @@ impl TemplateShopTables {
         shops
             .entry(volcano_event::ORIGINAL_SHOP)
             .or_insert_with(volcano::catalog);
+        shops
+            .entry(act45side::SHOP_ID)
+            .or_insert_with(act45side::catalog);
         Self { shops }
     }
 
@@ -399,6 +403,7 @@ impl TemplateShopTables {
                 | RERUN_SHOP
                 | act25side::ORIGINAL_SHOP
                 | act25side::RERUN_SHOP
+                | act45side::SHOP_ID
         ) && state
             .get_i64(&["dungeon", "stages", "main_01-10", "state"])
             .unwrap_or_default()

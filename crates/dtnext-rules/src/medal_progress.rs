@@ -52,7 +52,7 @@
 //! 目标位（val[0][1]）优先沿用存档里已有的合法目标值（客户端按 Int32 读取，不能写
 //! 哨兵/NaN），存档缺目标时按 unlockParam 推导。
 
-use std::collections::{HashMap, HashSet};
+use std::collections::{BTreeSet, HashMap, HashSet};
 use std::sync::{Arc, Mutex};
 
 use dtnext_data::Package;
@@ -1460,28 +1460,19 @@ fn evaluate(
             })
         }
         "GotCharsBeforeTime" => {
-            // param = [干员 id, 截止时间戳]：在截止时间之前获得该干员（活动赠送干员章）。
-            let char_id = param.first().map(String::as_str).unwrap_or("");
-            let deadline = param.get(1).and_then(|raw| raw.trim().parse::<i64>().ok());
-            if char_id.is_empty() {
+            let ids: BTreeSet<_> = param.first()?.split(';').map(str::trim)
+                .filter(|id| !id.is_empty()).collect();
+            let deadline = param.get(1)?.trim().parse::<i64>().ok()?;
+            if ids.is_empty() {
                 return None;
             }
-            let Some(deadline) = deadline else {
-                return None;
-            };
-            let mut gained = i64::MAX;
-            for entry in &ctx.chars {
-                if entry.get("charId").and_then(Value::as_str) != Some(char_id) {
-                    continue;
-                }
-                if let Some(ts) = entry.get("gainTime").and_then(Value::as_i64) {
-                    gained = gained.min(ts);
-                }
-            }
-            Some(Derived::Progress {
-                progress: i64::from(gained <= deadline),
-                target: 1,
-            })
+            let progress = ids.iter().filter(|&&id| {
+                ctx.chars.iter().any(|entry| {
+                    entry.get("charId").and_then(Value::as_str) == Some(id)
+                        && entry.get("gainTime").and_then(Value::as_i64).is_some_and(|ts| ts <= deadline)
+                })
+            }).count() as i64;
+            Some(Derived::Progress { progress, target: ids.len() as i64 })
         }
         crate::act35side::MEDAL_TEMPLATE => Some(Derived::Progress {
             progress: crate::act35side::cleared_courses(state, pkg, param.first()?)?,
@@ -3123,6 +3114,7 @@ enum MedalScope<'a> {
     DeepSea,
     Siracusano,
     LoneTrail,
+    Act45SideCharacter,
     Volcano,
     Rl06Ending,
 }
@@ -3147,6 +3139,7 @@ impl MedalScope<'_> {
                 | Self::Dossoles
                 | Self::DeepSea
                 | Self::Volcano
+                | Self::Act45SideCharacter
                 | Self::Rl06Ending
         )
     }
@@ -3187,6 +3180,7 @@ impl MedalScope<'_> {
                 || def.id == "medal_activity_17side_03",
             Self::Siracusano => def.id.starts_with("medal_activity_21side_"),
             Self::LoneTrail => def.id.starts_with("medal_activity_25side_"),
+            Self::Act45SideCharacter => def.id == "medal_hidden_45side_01",
             Self::Volcano => def.id.starts_with("medal_activity_27side_"),
             Self::CounterTemplate(template) => {
                 def.template == template && counter_key(&def.template, &def.params).is_some()
@@ -3353,6 +3347,15 @@ pub(crate) fn settle_lone_trail_medals(
     if crate::act25side::content::edition_at(pkg, now, true).is_some() {
         refresh_medals_inner(state, pkg, now, MedalScope::LoneTrail)?;
     }
+    Ok(())
+}
+
+pub(crate) fn settle_act45side_character_medal(
+    state: &mut PlayerState,
+    pkg: &Package,
+    now: i64,
+) -> Result<(), RuleError> {
+    refresh_medals_inner(state, pkg, now, MedalScope::Act45SideCharacter)?;
     Ok(())
 }
 
