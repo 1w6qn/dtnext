@@ -1201,6 +1201,53 @@
       "evidence": "2.7.71 Torappu.UI.Grocery.GroceryService.GROCERY_SALE_SETTLE 及对应请求／响应 DTO，PC 2.7.91 DTO 字段一致。"
     },
     {
+      "path": "/activity/act42side/getDailyRewards",
+      "request": "Act42sideDailyRewardRequest",
+      "response": "Act42sideDailyRewardResponse",
+      "request_fields": [
+        { "name": "activityId", "ty": "string" }
+      ],
+      "response_fields": [
+        { "name": "playerDataDelta", "ty": "PlayerDataDelta" },
+        { "name": "rewards", "ty": "List<RewardItemModel>" }
+      ],
+      "evidence": "2.7.71 Torappu.Activity.Act42side.Act42sideService.DAILY_REWARD 及 Act42sideDailyReward 请求／响应 DTO。"
+    },
+    {
+      "path": "/activity/act42side/getDailyTrustedItem",
+      "request": "Act42sideTrustTokenRequest",
+      "response": "Act42sideTrustTokenResponse",
+      "request_fields": [
+        { "name": "activityId", "ty": "string" }
+      ],
+      "evidence": "2.7.71 Torappu.Activity.Act42side.Act42sideService.TRUST_TOKEN 及 Act42sideTrustToken 请求／响应 DTO。"
+    },
+    {
+      "path": "/activity/act42side/acceptTask",
+      "request": "Act42sideAcceptTaskRequest",
+      "response": "Act42sideAcceptTaskResponse",
+      "request_fields": [
+        { "name": "activityId", "ty": "string" },
+        { "name": "taskId", "ty": "string" }
+      ],
+      "evidence": "2.7.71 Torappu.Activity.Act42side.Act42sideService.ACCEPT_TASK 及 Act42sideAcceptTask 请求／响应 DTO。"
+    },
+    {
+      "path": "/activity/act42side/confirmTask",
+      "request": "Act42sideSubmitTaskRequest",
+      "response": "Act42sideSubmitTaskResponse",
+      "request_fields": [
+        { "name": "activityId", "ty": "string" },
+        { "name": "taskId", "ty": "string" }
+      ],
+      "response_fields": [
+        { "name": "playerDataDelta", "ty": "PlayerDataDelta" },
+        { "name": "pushMessage", "ty": "List<PlayerPushMessage>" },
+        { "name": "rewards", "ty": "List<RewardItemModel>" }
+      ],
+      "evidence": "2.7.71 Torappu.Activity.Act42side.Act42sideService.SUBMIT_TASK 及 Act42sideSubmitTask 请求／响应 DTO。"
+    },
+    {
       "path": "/activity/act44side/startGame",
       "request": "InformantStartGameRequest",
       "response": "InformantStartGameResponse",

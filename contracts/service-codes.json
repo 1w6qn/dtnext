@@ -211,6 +211,38 @@
    "note": "2.7.71 Torappu.UI.Grocery.GroceryService.GROCERY_SALE_SETTLE。"
   },
   {
+   "code": "DAILY_REWARD",
+   "path": "/activity/act42side/getDailyRewards",
+   "raw_path": "/activity/act42side/getDailyRewards",
+   "match": "exact",
+   "refs": 0,
+   "note": "2.7.71 Torappu.Activity.Act42side.Act42sideService.DAILY_REWARD。"
+  },
+  {
+   "code": "TRUST_TOKEN",
+   "path": "/activity/act42side/getDailyTrustedItem",
+   "raw_path": "/activity/act42side/getDailyTrustedItem",
+   "match": "exact",
+   "refs": 0,
+   "note": "2.7.71 Torappu.Activity.Act42side.Act42sideService.TRUST_TOKEN。"
+  },
+  {
+   "code": "ACCEPT_TASK",
+   "path": "/activity/act42side/acceptTask",
+   "raw_path": "/activity/act42side/acceptTask",
+   "match": "exact",
+   "refs": 0,
+   "note": "2.7.71 Torappu.Activity.Act42side.Act42sideService.ACCEPT_TASK。"
+  },
+  {
+   "code": "SUBMIT_TASK",
+   "path": "/activity/act42side/confirmTask",
+   "raw_path": "/activity/act42side/confirmTask",
+   "match": "exact",
+   "refs": 0,
+   "note": "2.7.71 Torappu.Activity.Act42side.Act42sideService.SUBMIT_TASK。"
+  },
+  {
    "code": "INFORMANT_START_GAME",
    "path": "/activity/act44side/startGame",
    "raw_path": "/activity/act44side/startGame",

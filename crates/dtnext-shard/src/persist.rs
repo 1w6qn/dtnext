@@ -1538,3 +1538,5 @@ pub const OP_ACT25SIDE: u16 = 328;
 pub const OP_ACT27SIDE: u16 = 329;
 /// 泰拉饭图鉴进度与奖励，随 OP_USER_COMMIT_V2 记录已提交分区。
 pub const OP_ACT36SIDE: u16 = 330;
+/// 制铳师之夜订单、收益及战斗，随 OP_USER_COMMIT_V2 记录已提交分区。
+pub const OP_ACT42SIDE: u16 = 331;

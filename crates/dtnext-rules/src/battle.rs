@@ -262,6 +262,7 @@ pub struct StandardBattleFinishOutcome {
     pub unlock_stages: Vec<String>,
     pub carving_unlock: Option<String>,
     pub informant_unlock: Option<String>,
+    pub gunsmith_push: Vec<Value>,
     pub newspaper_unlocks: crate::act55side::Unlocks,
     pub tarot: crate::act54side::Update,
     pub lone_trail_push: Vec<Value>,
@@ -539,7 +540,8 @@ fn apply_battle_favor(
         || crate::act21side::stage_belongs(stage)
         || crate::act25side::content::stage_belongs(stage)
         || crate::act29side::stage_belongs(stage)
-        || crate::act36side::is_stage(stage);
+        || crate::act36side::is_stage(stage)
+        || crate::act42side::stage_belongs(stage);
     for inst in squad_inst_ids(squad) {
         let mut points = gain as f64;
         if obsidian_bonus.contains(&inst) {
@@ -554,6 +556,10 @@ fn apply_battle_favor(
                     points = crate::act21side::economy::favor_gain(package, stage, started_at, &char_id, gain);
                 } else if crate::act25side::content::stage_belongs(stage) {
                     if crate::act25side::content::favor_bonus(package, started_at, &char_id) {
+                        points *= 1.5;
+                    }
+                } else if crate::act42side::stage_belongs(stage) {
+                    if crate::act42side::economy::favor_bonus(package, started_at, &char_id) {
                         points *= 1.5;
                     }
                 } else if cart::favor_bonus(package, stage, started_at, &char_id)
@@ -661,6 +667,7 @@ pub(crate) fn resolve_stage_at(package: &Package, stage_id: &str, now: i64) -> O
     let mut stage = resolve_stage_record(package, stage_id, stage_record_at(package, stage_id, now), Some(now))?;
     crate::act25side::content::stage_variant(package, now, &mut stage);
     volcano::apply_original_challenge(package, now, &mut stage);
+    crate::act42side::economy::stage_variant(package, now, &mut stage);
     Some(stage)
 }
 
@@ -671,6 +678,7 @@ pub(crate) fn stage_record_at<'a>(package: &'a Package, stage_id: &str, now: i64
         || crate::act25side::content::retro_stage(package, stage_id, now)
         || volcano::retro_stage(package, stage_id, now)
         || crate::act29side::retro_stage(package, stage_id, now)
+        || crate::act42side::economy::retro_stage(package, stage_id, now)
     {
         package.record("retro_table", "StageList", stage_id)
     } else {
@@ -833,6 +841,7 @@ pub(crate) fn resolve_player_stage_at(
         || !crate::act25side::content::player_stage_open(state, package, &stage.stage_id, now)
         || !volcano::player_stage_open(state, package, &stage.stage_id, now)
         || !crate::act29side::player_stage_open(state, package, &stage.stage_id, now)
+        || !crate::act42side::player_stage_open(state, package, &stage.stage_id, now)
     {
         return None;
     }
@@ -947,6 +956,9 @@ pub(super) fn squad_char_stats(state: &mut PlayerState, squad: &Value) -> Vec<(S
 /// 957 关无窗口（主线老关 / 剿灭 camp_* / 资源关 / 悖论模拟 mem_ 等常驻内容）。
 /// 48 条 EndTs<=0 视为「开放后常驻」。
 pub fn stage_not_open_yet(package: &Package, stage_id: &str, now: i64) -> bool {
+    if let Some(open) = crate::act42side::economy::stage_open(package, stage_id, now) {
+        return !open;
+    }
     if let Some(open) = crate::act25side::content::stage_open(package, stage_id, now) {
         return !open;
     }
@@ -1260,6 +1272,12 @@ pub(crate) fn scan_unlock_chain(
         if crate::act29side::stage_belongs(stage_id)
             && (stage_not_open_yet(package, stage_id, now)
                 || !crate::act29side::player_stage_open(state, package, stage_id, now))
+        {
+            continue;
+        }
+        if crate::act42side::stage_belongs(stage_id)
+            && (stage_not_open_yet(package, stage_id, now)
+                || !crate::act42side::player_stage_open(state, package, stage_id, now))
         {
             continue;
         }
@@ -1956,6 +1974,7 @@ fn battle_start_checked(
     }
     if !use_practice_ticket {
         crate::act25side::prepare_battle(state, package, now, &stage.stage_id)?;
+        crate::act42side::prepare_battle(state, package, now, &stage.stage_id)?;
     }
     if act20side::stage_belongs(&stage.stage_id) {
         let parts = cart::configured_parts(state, package, &stage.stage_id, options.is_replay);
@@ -2222,6 +2241,7 @@ fn battle_finish_checked(
         || terra_battle
         || crate::act25side::content::stage_belongs(&stage_id)
         || crate::act29side::stage_belongs(&stage_id)
+        || crate::act42side::stage_belongs(&stage_id)
     {
         merge_activity_battle_stats(&mut report, battle_data);
     }
@@ -2665,6 +2685,9 @@ fn battle_finish_checked(
                 &mut drop_bundles,
             );
         }
+        crate::act42side::economy::adjust_drops(
+            package, started_at, &stage, victory_state, &mut first_reward_bundles, &mut drop_bundles,
+        );
     }
     if let Some(entry) = obsidian_entry {
         obsidian::add_drops(
@@ -2822,6 +2845,15 @@ fn battle_finish_checked(
     // 单场战斗统计类勋章（PassStageKilled / SimpleCountMore 等）：按本场战报的
     // enemyStats 与 extraBattleInfo 即时判定（达成型），返回本场新达成的勋章 id。
     let (enemy_stats, extra_info, total_heal) = battle_stats_payload(&report);
+    if crate::act42side::stage_belongs(&stage.stage_id) {
+        let own_chars = squad_inst_ids(&squad).into_iter().filter_map(|inst| {
+            state.get_str(&["troop", "chars", &inst.to_string(), "charId"])
+        }).collect::<Vec<_>>();
+        outcome.gunsmith_push = crate::act42side::settle_battle(
+            state, package, now, &stage.stage_id, victory_state, &report["battleData"]["stats"], &own_chars,
+        )?;
+        crate::mission::record_gunsmith_battle(state, package, started_at, &stage.stage_id, victory_state)?;
+    }
     if crate::act25side::content::stage_belongs(&stage.stage_id) {
         crate::act25side::settle_battle(
             state, package, now, &stage.stage_id, complete_state, &report["battleData"]["stats"],

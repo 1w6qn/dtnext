@@ -38,6 +38,7 @@ impl ShardWorker {
                         | "act25side" | "act25sre"
                         | "act29side" | "act29sre"
                         | "act36side"
+                        | "act42side" | "act42sre"
                 ) {
                     let package =
                         package.ok_or_else(|| ShardError::unavailable("活动内容包不可用"))?;

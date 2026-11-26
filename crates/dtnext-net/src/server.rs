@@ -45,6 +45,9 @@ mod act35side_routes;
 #[path = "act38side_routes.rs"]
 mod act38side_routes;
 
+#[path = "act42side_routes.rs"]
+mod act42side_routes;
+
 #[path = "act44side_routes.rs"]
 mod act44side_routes;
 #[path = "act27side_routes.rs"]
@@ -437,6 +440,12 @@ async fn handle_inner(
         }
         Handler::Act38sideGetInfo | Handler::Act38sideCompletePuzzle | Handler::Act38sideUseHint => {
             act38side_routes::dispatch(handler, &state, &uid, &body, clock, endpoint.status).await
+        }
+        Handler::Act42sideGetDailyRewards
+        | Handler::Act42sideGetDailyTrustedItem
+        | Handler::Act42sideAcceptTask
+        | Handler::Act42sideConfirmTask => {
+            act42side_routes::dispatch(handler, &state, &uid, &body, clock, endpoint.status).await
         }
         Handler::Act44sideStartGame
         | Handler::Act44sideNextState
