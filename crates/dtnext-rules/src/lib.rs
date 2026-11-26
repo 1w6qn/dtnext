@@ -110,6 +110,7 @@ pub mod social_sort;
 pub mod sp_char;
 pub mod special_operator;
 pub mod specialization;
+pub mod story_collection;
 pub mod story_review;
 pub mod sync_refresh;
 pub mod template_shop;

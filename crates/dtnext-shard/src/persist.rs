@@ -1546,3 +1546,5 @@ pub const OP_ACT45SIDE: u16 = 332;
 pub const OP_ACT19SIDE: u16 = 333;
 /// 水晶箭行动，随 OP_USER_COMMIT_V2 保存已提交分区。
 pub const OP_ACT32SIDE: u16 = 334;
+/// 故事集限时进度、里程碑和战斗奖励以 OP_USER_COMMIT_V2 记录已结算分区。
+pub const OP_STORY_COLLECTION: u16 = 335;

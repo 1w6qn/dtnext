@@ -4485,6 +4485,7 @@ impl<'a> Context<'a> {
                 if let Err(err) = dtnext_rules::boost_potential(
                     state,
                     Some(&**package),
+                    record.ts,
                     char_inst_id,
                     item_id,
                     target_rank,
@@ -5246,106 +5247,6 @@ impl<'a> Context<'a> {
                     );
                 }
             }
-            OP_STORY_REVIEW_READ => {
-                let Some(payload) = record_payload(record) else {
-                    return;
-                };
-                let story_id = payload
-                    .get("storyId")
-                    .and_then(serde_json::Value::as_str)
-                    .unwrap_or_default();
-                if let Err(err) = dtnext_rules::story_review::legacy::read_story(
-                    state,
-                    package.map(|pkg| pkg.as_ref()),
-                    record.ts,
-                    story_id,
-                ) {
-                    tracing::warn!(
-                        seq = record.seq,
-                        uid = %record.uid,
-                        error = %err,
-                        "replay readStory failed; skipping (original request did not apply)"
-                    );
-                }
-            }
-            OP_STORY_REVIEW_UNLOCK_BY_COIN => {
-                let Some(payload) = record_payload(record) else {
-                    return;
-                };
-                let story_id = payload
-                    .get("storyId")
-                    .and_then(serde_json::Value::as_str)
-                    .unwrap_or_default();
-                if let Err(err) = dtnext_rules::story_review::legacy::unlock_story_by_coin(
-                    state,
-                    package.map(|pkg| pkg.as_ref()),
-                    record.ts,
-                    story_id,
-                ) {
-                    tracing::warn!(
-                        seq = record.seq,
-                        uid = %record.uid,
-                        error = %err,
-                        "replay unlockStoryByCoin failed; skipping (original request did not apply)"
-                    );
-                }
-            }
-            OP_STORY_REVIEW_REWARD_GROUP => {
-                let Some(payload) = record_payload(record) else {
-                    return;
-                };
-                let group_id = payload
-                    .get("groupId")
-                    .and_then(serde_json::Value::as_str)
-                    .unwrap_or_default();
-                if let Err(err) = dtnext_rules::story_review::legacy::reward_group(
-                    state,
-                    package.map(|value| &**value),
-                    record.ts,
-                    group_id,
-                ) {
-                    tracing::warn!(
-                        seq = record.seq,
-                        uid = %record.uid,
-                        error = %err,
-                        "replay rewardGroup failed; skipping (original request did not apply)"
-                    );
-                }
-            }
-            OP_STORY_REVIEW_TRAIL_REWARD => {
-                let Some(payload) = record_payload(record) else {
-                    return;
-                };
-                let group_id = payload
-                    .get("groupId")
-                    .and_then(serde_json::Value::as_str)
-                    .unwrap_or_default();
-                let reward_ids: Vec<String> = payload
-                    .get("rewardIdList")
-                    .and_then(serde_json::Value::as_array)
-                    .map(|array| {
-                        array
-                            .iter()
-                            .filter_map(serde_json::Value::as_str)
-                            .map(str::to_string)
-                            .collect()
-                    })
-                    .unwrap_or_default();
-                if let Err(err) = dtnext_rules::story_review::legacy::trail_reward(
-                    state,
-                    package.map(|value| &**value),
-                    record.ts,
-                    group_id,
-                    &reward_ids,
-                ) {
-                    tracing::warn!(
-                        seq = record.seq,
-                        uid = %record.uid,
-                        error = %err,
-                        "replay trailReward failed; skipping (original request did not apply)"
-                    );
-                }
-            }
             OP_FINISH_STORY => {
                 let Some(payload) = record_payload(record) else {
                     return;
@@ -5813,17 +5714,13 @@ impl<'a> Context<'a> {
                 let char_inst_id = payload
                     .get("charInstId")
                     .and_then(serde_json::Value::as_i64);
-                let apply = if payload
-                    .get("depotVersion")
-                    .and_then(serde_json::Value::as_i64)
-                    == Some(2)
-                {
-                    dtnext_rules::use_full_potential
-                } else {
-                    dtnext_rules::depot::legacy::use_full_potential
-                };
-                if let Err(err) = apply(state, package.map(|value| &**value), item_id, char_inst_id)
-                {
+                if let Err(err) = dtnext_rules::use_full_potential(
+                    state,
+                    package.map(|value| &**value),
+                    record.ts,
+                    item_id,
+                    char_inst_id,
+                ) {
                     tracing::warn!(
                         seq = record.seq,
                         uid = %record.uid,
