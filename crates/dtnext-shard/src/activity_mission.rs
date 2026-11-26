@@ -63,6 +63,7 @@ impl ShardWorker {
                         | "act46side" | "act46sre"
                         | dtnext_rules::act24side::COLLAB_SEQUEL
                         | dtnext_rules::arkodc::ACTIVITY_ID
+                        | dtnext_rules::mainline_bp::ID
                         | "act54side"
                         | mission_only::ID
                         | dtnext_rules::act55side::ID

@@ -240,6 +240,7 @@ pub struct StandardBattleFinishOutcome {
     pub rewards: Vec<GrantedItem>,
     pub favor_gain: i64,
     pub obsidian_favor_bonus: Vec<i64>,
+    pub mainline_bp: bool,
     pub kills: i64,
     pub campaign_gained: i64,
     pub campaign_fee_before: i64,
@@ -544,6 +545,7 @@ fn apply_battle_favor(
     gain: i64,
     obsidian_bonus: &[i64],
     boosted_chars: &[&str],
+    mainline_bp: Option<&crate::mainline_bp::BattleBonus>,
 ) {
     if gain <= 0 {
         return;
@@ -614,6 +616,11 @@ fn apply_battle_favor(
                 .is_some_and(|id| boosted_chars.contains(&id.as_str()))
         {
             points *= 1.5;
+        }
+        if let Some(bonus) = mainline_bp {
+            if let Some(char_id) = state.get_str(&["troop", "chars", &inst, "charId"]) {
+                points *= 1.0 + bonus.favor_percent(&char_id) as f64 / 100.0;
+            }
         }
         state.add_favor_point(&inst, points);
     }
@@ -2882,6 +2889,14 @@ fn battle_finish_checked(
         });
     }
     grant_player_exp(state, Some(package), outcome.exp_gain)?;
+    let mainline_bp = if !campaign_entry {
+        crate::mainline_bp::settle_battle(
+            state, package, started_at, now, &stage, ap_charged, victory_state == COMPLETE_STATE,
+        )?
+    } else {
+        crate::mainline_bp::BattleBonus::default()
+    };
+    outcome.mainline_bp = mainline_bp.active;
     // 实际发放的掉落写入 WAL，重放使用已记录的奖励。
     let (mut drop_bundles, mut unusual_bundles, mut additional_bundles, mut furniture_bundles) =
         if campaign_entry {
@@ -3040,6 +3055,9 @@ fn battle_finish_checked(
     if !unusual_bundles.is_empty() {
         outcome.unusual_rewards = grant_rewards(state, Some(package), now, &unusual_bundles)?;
     }
+    if mainline_bp.points > 0 {
+        outcome.unusual_rewards.push(crate::mainline_bp::fragment_item(mainline_bp.points));
+    }
     if !additional_bundles.is_empty() {
         outcome.additional_rewards = grant_rewards(state, Some(package), now, &additional_bundles)?;
     }
@@ -3098,7 +3116,7 @@ fn battle_finish_checked(
     } else {
         apply_battle_favor(
             state, Some(package), started_at, &stage.stage_id, &squad, outcome.favor_gain,
-            &outcome.obsidian_favor_bonus, boosted_chars,
+            &outcome.obsidian_favor_bonus, boosted_chars, mainline_bp.active.then_some(&mainline_bp),
         );
     }
     // 剿灭关：击杀数计入每周合成玉进度并按上限发放 4003。
@@ -3500,7 +3518,7 @@ pub fn battle_finish_replay(
     } else {
         apply_battle_favor(
             state, package, started_at, replay.stage_id, replay.squad, replay.favor_gain,
-            replay.obsidian_favor_bonus, boosted_chars,
+            replay.obsidian_favor_bonus, boosted_chars, None,
         );
     }
     if let Some(addon) = replay.addon {

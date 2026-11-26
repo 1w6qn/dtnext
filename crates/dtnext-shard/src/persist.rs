@@ -1540,3 +1540,4 @@ pub const OP_VEC_BREAK: u16 = 335;
 /// 故事集限时进度、里程碑和战斗奖励以 OP_USER_COMMIT_V2 记录已结算分区。
 pub const OP_STORY_COLLECTION: u16 = 336;
 pub const OP_BOSS_RUSH: u16 = 337;
+pub const OP_MAINLINE_BP: u16 = 338;
