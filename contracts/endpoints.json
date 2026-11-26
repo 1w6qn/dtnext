@@ -8168,6 +8168,32 @@
       }
     },
     {
+      "service": "activity/typeAct9d0/readNews",
+      "path": "/activity/typeAct9d0/readNews",
+      "method": "POST",
+      "request": "Act9D0ReadNewsRequest",
+      "response": "Act9D0ReadNewsResponse",
+      "envelope": "delta",
+      "priority": 1,
+      "status": 200,
+      "state": "implemented",
+      "source": "client-decompiled",
+      "body": {
+        "mode": "strict-object",
+        "fields": [
+          { "name": "activity_id", "wire": ["activityId"], "ty": "string", "required": true },
+          { "name": "news_ids", "wire": ["newsIds"], "ty": "string-list", "required": true }
+        ]
+      },
+      "handler": "type-act9d0-read-news",
+      "auth": true,
+      "response_layout": {
+        "fields": [
+          { "name": "playerDataDelta", "kind": "delta" }
+        ]
+      }
+    },
+    {
       "service": "activity/act44side/startGame",
       "path": "/activity/act44side/startGame",
       "method": "POST",

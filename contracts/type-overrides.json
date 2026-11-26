@@ -3,6 +3,17 @@
   "note": "启发式（路径分词 vs 类名）匹配不到的路径，由人工核对反编译客户端后补上。每条必须带 evidence。",
   "overrides": [
     {
+      "path": "/activity/typeAct9d0/readNews",
+      "request": "Act9D0ReadNewsRequest",
+      "response": "Act9D0ReadNewsResponse",
+      "request_fields": [
+        { "name": "activityId", "ty": "string" },
+        { "name": "newsIds", "ty": "string[]" }
+      ],
+      "response_base": "PlayerDeltaResponse",
+      "evidence": "2.7.71 Torappu.Activity.Act9D0.Act9D0Service.READ_NEWS 与 Act9D0ReadNewsRequest/Response，PC 2.7.91 保留同形 DTO。"
+    },
+    {
       "path": "/act29side/startMajorInvest",
       "request": "TuningStartMajorInvestRequest",
       "response": "TuningStartMajorInvestResponse",

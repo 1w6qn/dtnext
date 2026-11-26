@@ -29,6 +29,10 @@ use crate::blob_source::{BlobSource, DirSource};
 use crate::grant::{grant_rewards, RewardBundle};
 use crate::RuleError;
 
+mod casimir;
+
+pub(crate) use casimir::rerun_rewards as casimir_rerun_rewards;
+
 /// 模板商店静态表文件名（与 data/shop/*.json 同目录）。
 const FILE_TEMPLATE_SHOP: &str = "templateShop.json";
 /// 存档分区。
@@ -79,6 +83,11 @@ impl TemplateShopTables {
             for (shop_id, entry) in entries {
                 shops.insert(shop_id.clone(), normalize_shop(shop_id, entry));
             }
+        }
+        for shop_id in [casimir::ORIGINAL_SHOP, casimir::RERUN_SHOP] {
+            shops
+                .entry(shop_id.to_string())
+                .or_insert_with(|| casimir::catalog(shop_id));
         }
         Self { shops }
     }
@@ -520,6 +529,14 @@ impl TemplateShopTables {
             if shop_id == ACT5SRE_SHOP_ID && reward.item_type == "FURN" {
                 let package = package.ok_or_else(|| RuleError::internal("复刻商店家具需要内容包"))?;
                 rewards = crate::act11d0::replicate_furniture(state, package, reward)?;
+            }
+        }
+        if shop_id == casimir::RERUN_SHOP {
+            if let Some(package) = package {
+                rewards = rewards
+                    .into_iter()
+                    .flat_map(|reward| casimir_rerun_rewards(package, state, reward))
+                    .collect();
             }
         }
         let items = grant_template_rewards(state, package, now, &rewards)?;

@@ -145,7 +145,7 @@
 | `ActivityCostAgenda` | 1/0 | act13sre(TYPE_ACT13SIDE) | 长夜临光活动期间，在[博士的办公桌]中累计消耗20次议程提案完成每日事务 | 长夜临光无路由；activity.TYPE_ACT13SIDE 为空 |
 | `ActivityMilestoneReward` | 1/1 | act12side / act12sre | 收集荣誉陈列区全部照片 | 按对应版本的照片里程碑领取记录结算 |
 | `ActivityCharmRecycleReward` | 1/1 | act12side / act12sre | 在回收柜台获得埃内斯托的礼物 | 按实发礼物计数，首开 10 次、复刻 5 次 |
-| `ActivityCasimirReadNews` | 1/1 | act7sre(TYPE_ACT9D0) | 阅读玛莉娅·临光活动中的15条新闻 | 活动关卡可打但专属玩法路由未实现；activity 分区为空 |
+| `ActivityCasimirReadNews` | 1/1 | act13d5 / act7sre (TYPE_ACT9D0) | 阅读玛莉娅·临光活动中的15条新闻 | 已接入[玛莉娅·临光新闻进度](../design.md#限时活动) |
 | `ActivitySandboxAchieveEnding` | 1/1 | act1sandbox(DEFAULT) | 生息演算：沙中之火活动期间，累计达成1次胜利结局 | 生息演算数据在 sandboxPerm（仅空模板）；rlv2/sbv 路由未实现 |
 | `ActivityArkhubAlterCollect` | 1/0 | act1arkhub(ARK_HUB) | 收录10种不同的奇象生物数据，并且至少收录1只亚种版本奇象生物数据 | 奇象巡展路由未实现 |
 

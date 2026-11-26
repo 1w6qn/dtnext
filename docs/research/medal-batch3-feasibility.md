@@ -153,7 +153,7 @@
 | ActivityArkhubPixelCollect | 1/0 | 从任意途径收集到4幅画像 | arkhub 活动数据（activity 空）+ 路由（未实现） | C 需先实现路由 | 需先实现活动模块/路由（契约+net+shard+rules 全链路，≥500 行/活动；本批不做） |
 | ActivityAutoChessCharChessUpgrade | 1/0 | 卫戍协议活动期间，累计晋级50次干员 | activity.AUTOCHESS_VERIFY1（空）+ 自走棋路由（未实现） | C 需先实现路由 | 需先实现活动模块/路由（契约+net+shard+rules 全链路，≥500 行/活动；本批不做） |
 | ActivityAutoChessPassWithBondAccumulative | 1/0 | 卫戍协议:盟约下半期活动期间，累计使用过8种不同的盟约通关过任意模拟 | activity.AUTOCHESS_VERIFY1（空）+ 自走棋路由（未实现） | C 需先实现路由 | 需先实现活动模块/路由（契约+net+shard+rules 全链路，≥500 行/活动；本批不做） |
-| ActivityCasimirReadNews | 1/1 | 阅读玛莉娅·临光活动中的15条新闻 | activity 对应活动键（空）+ 路由（未实现） | C 需先实现路由 | 需先实现活动模块/路由（契约+net+shard+rules 全链路，≥500 行/活动；本批不做） |
+| ActivityCasimirReadNews | 1/1 | 阅读玛莉娅·临光活动中的15条新闻 | `activity.TYPE_ACT9D0.<活动>.news` | 已实现 | [玛莉娅·临光新闻进度](../design.md#限时活动) |
 | ActivityCharmRecycleReward | 1/1 | 多索雷斯假日活动期间，在回收柜台中获得5次埃内斯托的礼物 | charm 分区（仅有 charms/squad，无回收记录）+ 路由（未实现） | C 需先实现路由 | 需先实现活动模块/路由（契约+net+shard+rules 全链路，≥500 行/活动；本批不做） |
 | ActivityCostAgenda | 1/0 | 长夜临光活动期间，在[博士的办公桌]中累计消耗20次议程提案完成每日事务 | 长夜临光活动数据（activity 空）+ 路由（未实现） | C 需先实现路由 | 需先实现活动模块/路由（契约+net+shard+rules 全链路，≥500 行/活动；本批不做） |
 | ActivityHoldTaichi | 1/1 | 活动期间，累计在晦明之印部署150次我方单位 | 无坐标/地块数据（历史调研已判不可实现） | D 不做 | 不实现（0 行） |

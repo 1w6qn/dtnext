@@ -1434,6 +1434,13 @@ pub enum ShardRequest {
         uid: String,
         reply: oneshot::Sender<ShardResult>,
     },
+    Act9D0ReadNews {
+        uid: String,
+        now: i64,
+        activity_id: String,
+        news_ids: Vec<String>,
+        reply: oneshot::Sender<ShardResult>,
+    },
     Act29Side {
         uid: String,
         now: i64,
@@ -2328,6 +2335,7 @@ impl ShardRequest {
             | Self::Act12Side { uid, now, .. }
             | Self::Arcade { uid, now, .. }
             | Self::FootballBattleStart { uid, now, .. }
+            | Self::Act9D0ReadNews { uid, now, .. }
             | Self::Act29Side { uid, now, .. }
             | Self::Act3D0 { uid, now, .. }
             | Self::Act35Side { uid, now, .. }

@@ -496,6 +496,7 @@ fn squad_inst_ids(squad: &Value) -> Vec<i64> {
         .collect()
 }
 
+#[allow(clippy::too_many_arguments)]
 fn apply_battle_favor(
     state: &mut PlayerState,
     package: Option<&Package>,
@@ -504,6 +505,7 @@ fn apply_battle_favor(
     squad: &Value,
     gain: i64,
     obsidian_bonus: &[i64],
+    boosted_chars: &[&str],
 ) {
     if gain <= 0 {
         return;
@@ -520,6 +522,13 @@ fn apply_battle_favor(
                     points = crate::act11d0::favor_gain(package, stage, started_at, &char_id, gain);
                 }
             }
+        }
+        if !boosted_chars.is_empty()
+            && state
+                .get_str(&["troop", "chars", &inst, "charId"])
+                .is_some_and(|id| boosted_chars.contains(&id.as_str()))
+        {
+            points *= 1.5;
         }
         state.add_favor_point(&inst, points);
     }
@@ -886,6 +895,9 @@ pub fn stage_not_open_yet(package: &Package, stage_id: &str, now: i64) -> bool {
     }
     if crate::act12side::is_stage(stage_id) && crate::act12side::active_id(package, now).is_some() {
         return false;
+    }
+    if let Some(open) = crate::act13d5::stage_open(package, stage_id, now) {
+        return !open;
     }
     if let Some(open) = crate::act29side::original_zone_open(package, stage_id, now) {
         return !open;
@@ -2075,6 +2087,7 @@ fn battle_finish_checked(
             crate::mission::on_battle_finish(
                 state,
                 package,
+                now,
                 &crate::mission::BattleMissionCtx {
                     stage_id: stage.stage_id.clone(),
                     complete_state,
@@ -2228,6 +2241,7 @@ fn battle_finish_checked(
             crate::act35side::refresh(state, package, now, Some((&stage.stage_id, kills)))?;
     }
     if complete_state >= 2 {
+        crate::act13d5::on_stage_clear(state, package, now, &stage.stage_id)?;
         outcome.informant_unlock =
             crate::act44side::refresh(state, package, now, Some(&stage.stage_id))?;
         outcome.newspaper_unlocks =
@@ -2287,6 +2301,14 @@ fn battle_finish_checked(
             &stage.stage_id,
             rumor_count,
         ));
+        crate::act13d5::adjust_drops(
+            package,
+            now,
+            &stage,
+            victory_state,
+            &mut first_reward_bundles,
+            &mut drop_bundles,
+        );
         crate::act29side::adjust_stage_drops(
             package, now, &stage, victory_state, &battle_id,
             &mut first_reward_bundles, &mut drop_bundles, &mut additional_bundles,
@@ -2349,20 +2371,16 @@ fn battle_finish_checked(
                 .collect();
         }
     }
-    if activity_battle.is_some() && outcome.favor_gain > 0 {
-        for inst in squad_inst_ids(&squad) {
-            let inst = inst.to_string();
-            let boosted = state.get_str(&["troop", "chars", &inst, "charId"])
-                .is_some_and(|id| crate::act12side::FAVOR.contains(&id.as_str()));
-            let multiplier = if boosted { 1.5 } else { 1.0 };
-            state.add_favor_point(&inst, outcome.favor_gain as f64 * multiplier);
-        }
+    let casimir_boost = crate::act13d5::battle_favor(Some(package), now, &stage.stage_id);
+    let boosted_chars = if activity_battle.is_some() {
+        crate::act12side::FAVOR.as_slice()
     } else {
-        apply_battle_favor(
-            state, Some(package), started_at, &stage.stage_id, &squad, outcome.favor_gain,
-            &outcome.obsidian_favor_bonus,
-        );
-    }
+        casimir_boost.as_slice()
+    };
+    apply_battle_favor(
+        state, Some(package), started_at, &stage.stage_id, &squad, outcome.favor_gain,
+        &outcome.obsidian_favor_bonus, boosted_chars,
+    );
     // 剿灭关：击杀数计入每周合成玉进度并按上限发放 4003。
     if let Some((kind, _)) = campaign_gain {
         outcome.campaign_fee_before = crate::campaign::campaign_budget(state, package, now).0;
@@ -2413,6 +2431,7 @@ fn battle_finish_checked(
         crate::mission::on_battle_finish(
             state,
             package,
+            now,
             &crate::mission::BattleMissionCtx {
                 stage_id: stage.stage_id.clone(),
                 complete_state,
@@ -2510,6 +2529,7 @@ pub fn battle_finish_replay(
                 crate::mission::on_battle_finish(
                     state,
                     package,
+                    now,
                     &crate::mission::BattleMissionCtx {
                         stage_id: replay.stage_id.to_string(),
                         complete_state: replay.complete_state,
@@ -2560,6 +2580,7 @@ pub fn battle_finish_replay(
             crate::act35side::refresh(state, package, now, Some((replay.stage_id, replay.kills)))?;
         }
         if replay.complete_state >= 2 {
+            crate::act13d5::on_stage_clear(state, package, now, replay.stage_id)?;
             crate::act44side::refresh(state, package, now, Some(replay.stage_id))?;
             crate::act55side::refresh(state, package, now, Some(replay.stage_id))?;
             crate::act29side::on_battle_clear(state, package, now, replay.stage_id, state_before)?;
@@ -2631,7 +2652,7 @@ pub fn battle_finish_replay(
         .unwrap_or(now);
     apply_battle_favor(
         state, package, started_at, replay.stage_id, replay.squad, replay.favor_gain,
-        replay.obsidian_favor_bonus,
+        replay.obsidian_favor_bonus, &crate::act13d5::battle_favor(package, now, replay.stage_id),
     );
     if let Some(addon) = replay.addon {
         state.set_value(
@@ -2651,6 +2672,7 @@ pub fn battle_finish_replay(
             crate::mission::on_battle_finish(
                 state,
                 package,
+                now,
                 &crate::mission::BattleMissionCtx {
                     stage_id: replay.stage_id.to_string(),
                     complete_state: replay.complete_state,

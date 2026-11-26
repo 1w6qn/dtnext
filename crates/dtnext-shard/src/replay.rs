@@ -59,7 +59,7 @@ impl WolumondeBattleProgress {
         dtnext_rules::mission::restore_wolumonde_progress(state, &self.missions)?;
         if !self.medal_ids.is_empty() || !self.medal_counters.is_empty() || !self.medal_vals.is_empty() {
             if let Some(package) = package {
-                dtnext_rules::medal_progress::prepare_battle_medal_replay(state, package);
+                dtnext_rules::medal_progress::prepare_battle_medal_replay(state, package, now);
             }
             dtnext_rules::apply_battle_counters(state, &self.medal_counters);
             dtnext_rules::apply_battle_medals(state, &self.medal_ids, now)?;
@@ -2161,7 +2161,7 @@ impl<'a> Context<'a> {
                     })
                     .unwrap_or_default();
                 if let Some(pkg) = package.map(|value| &**value) {
-                    dtnext_rules::medal_progress::prepare_battle_medal_replay(state, pkg);
+                    dtnext_rules::medal_progress::prepare_battle_medal_replay(state, pkg, record.ts);
                 }
                 dtnext_rules::apply_battle_counters(state, &counters);
                 // 先补 fts 再补 val：累计型的 val 一旦先落地（progress>=target），entry_done
