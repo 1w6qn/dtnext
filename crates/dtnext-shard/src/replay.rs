@@ -2098,13 +2098,11 @@ impl<'a> Context<'a> {
                 let social = payload
                     .get("socialPatch")
                     .and_then(serde_json::Value::as_object);
-                let tarot = payload.get("act54side").filter(|value| value.is_object());
                 let wolumonde = payload.get("wolumonde").filter(|value| !value.is_null());
                 let deepsea = payload.get("deepSea").filter(|value| value.is_object());
                 let car_missions = payload.get("act20sideMissions")
                     .filter(|value| value.as_array().is_some_and(|rows| !rows.is_empty()));
-                if social.is_some() || tarot.is_some() || wolumonde.is_some() || deepsea.is_some() || car_missions.is_some() {
-                    // 社交事件和塔罗牌结果随战斗写入同一条记录。
+                if social.is_some() || wolumonde.is_some() || deepsea.is_some() || car_missions.is_some() {
                     let paths: [(&str, &[&str]); 3] = [
                         ("credit", &["dnExt", "socialCredit"]),
                         ("outbox", &["dnExt", "socialOutbox"]),
@@ -2117,12 +2115,6 @@ impl<'a> Context<'a> {
                                 tracing::error!(seq = record.seq, %error, "replay battle social patch failed");
                                 return;
                             }
-                        }
-                    }
-                    if let Some(progress) = tarot {
-                        if let Err(error) = dtnext_rules::act54side::restore(&mut prepared, progress) {
-                            tracing::error!(seq = record.seq, %error, "replay tarot progress failed");
-                            return;
                         }
                     }
                     if let Some(progress) = car_missions {

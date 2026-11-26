@@ -56,6 +56,7 @@ mod act36side;
 mod act42side;
 mod act44side;
 mod act45side;
+mod act54side;
 
 pub(crate) use act11d0::{record_wolumonde_battle, WolumondeBattle};
 pub(crate) use act24side::{record_act24side_battle, refresh_act24side_missions};
@@ -82,6 +83,7 @@ pub(crate) use act44side::record_informant_battle;
 pub use act44side::refresh_informant;
 pub(crate) use act45side::record_act45side_battle;
 pub use act45side::refresh_act45side_missions;
+pub(crate) use act54side::refresh_act54side_missions;
 
 pub enum ActivityClaim<'a> {
     Single(&'a str),
@@ -122,6 +124,7 @@ pub fn confirm_activity_missions(
             act44side::confirm_informant_missions(state, pkg, now, id, claim)
         }
         crate::act45side::ID => act45side::confirm(state, pkg, now, claim),
+        crate::act54side::ID => act54side::confirm(state, pkg, now, claim),
         _ => Ok(MissionOutcome::default()),
     }
 }
@@ -3779,6 +3782,15 @@ fn confirm_loaded_activity_mission(
     v2: bool,
 ) -> Result<(), RuleError> {
     let mission_id = meta.id.as_str();
+    let is_act54side = meta.mission_group == crate::act54side::ID;
+    if is_act54side {
+        if !crate::act54side::entered(state)
+            || !activity_reward_window_open(state, pkg, now, meta, group)
+        {
+            return Ok(());
+        }
+        out.changed |= act54side::refresh_mission(state, pkg, meta)?;
+    }
     if meta.mission_group == crate::act36side::ID {
         if !crate::act36side::entered(state)
             || !activity_reward_window_open(state, pkg, now, meta, group)
@@ -3932,6 +3944,9 @@ fn confirm_loaded_activity_mission(
         && rewards.iter().any(|reward| reward.item_type == "CHAR")
     {
         crate::medal_progress::refresh_medals(state, pkg, now)?;
+    }
+    if is_act54side && rewards.iter().any(|reward| reward.item_type == "CHAR") {
+        crate::medal_progress::settle_ungrouped_activity_medals(state, pkg, now, crate::act54side::ID)?;
     }
     if is_act24side {
         refresh_act24side_missions(state, pkg, &meta.mission_group, now)?;
