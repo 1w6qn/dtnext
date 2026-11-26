@@ -32,6 +32,9 @@ const SIESTA_SUPPLY_PACK: &str = "randomMaterial_siesta2";
 const REBUILD_SUPPLY_PACK: &str = "randomMaterial_act46side";
 const URSUS_COMPILATION: &str = "randomMaterial_act55side";
 const YEAR5_SUPPLY_PACK: &str = "randomMaterial_10";
+const RHODES_SUPPLY_VIII: &str = "randomMaterial_11";
+const RHODES_SUPPLY_IX: &str = "randomMaterial_12";
+const RHODES_SUPPLY_X: &str = "randomMaterial_13";
 
 // PRTS r430419 确认候选材料及数量。官服权重未公开，私服缺省配置显式等权。
 static ARKODC_SUPPLY_POOL: LazyLock<Value> = LazyLock::new(|| {
@@ -86,6 +89,21 @@ static URSUS_COMPILATION_POOL: LazyLock<Value> = LazyLock::new(|| {
 static YEAR5_SUPPLY_POOL: LazyLock<Value> = LazyLock::new(|| {
     serde_json::from_str(include_str!("depot/year5_supply_pack.json"))
         .expect("罗德岛物资补给VII 内置配置无效")
+});
+
+// PRTS r431358/r431359/r431360 列出候选。IX 采用企鹅物流国服 3838 次开箱的频数。
+// VIII/X 暂无开箱样本，复用 IX 的档位比例（T2 2839、T3 999），档内等权。
+static RHODES_SUPPLY_VIII_POOL: LazyLock<Value> = LazyLock::new(|| {
+    serde_json::from_str(include_str!("depot/rhodes_supply_viii.json"))
+        .expect("罗德岛物资补给VIII内置配置无效")
+});
+static RHODES_SUPPLY_IX_POOL: LazyLock<Value> = LazyLock::new(|| {
+    serde_json::from_str(include_str!("depot/rhodes_supply_ix.json"))
+        .expect("罗德岛物资补给IX内置配置无效")
+});
+static RHODES_SUPPLY_X_POOL: LazyLock<Value> = LazyLock::new(|| {
+    serde_json::from_str(include_str!("depot/rhodes_supply_x.json"))
+        .expect("罗德岛物资补给X内置配置无效")
 });
 
 /// 凭证池条目（响应里的 ItemBundle）。
@@ -456,6 +474,9 @@ fn random_info(
             (false, REBUILD_SUPPLY_PACK) => Some(&*REBUILD_SUPPLY_POOL),
             (false, URSUS_COMPILATION) => Some(&*URSUS_COMPILATION_POOL),
             (false, YEAR5_SUPPLY_PACK) => Some(&*YEAR5_SUPPLY_POOL),
+            (false, RHODES_SUPPLY_VIII) => Some(&*RHODES_SUPPLY_VIII_POOL),
+            (false, RHODES_SUPPLY_IX) => Some(&*RHODES_SUPPLY_IX_POOL),
+            (false, RHODES_SUPPLY_X) => Some(&*RHODES_SUPPLY_X_POOL),
             _ => None,
         })?
         .as_object()?;

@@ -1550,3 +1550,4 @@ pub const OP_ACT_DP: u16 = 341;
 pub const OP_FLOAT_PARADE: u16 = 342;
 pub const OP_MAIN_BUFF: u16 = 343;
 pub const OP_ACT5D0: u16 = 344;
+pub const OP_MAINSS: u16 = 345;
