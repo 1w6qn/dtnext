@@ -482,6 +482,9 @@ impl TemplateShopTables {
         let Some((group_id, group, good)) = find_good(shop, good_id) else {
             return Ok(BuyOutcome::rejected());
         };
+        if shop_id == crate::activity_checkin::year5::SHOP_ID {
+            crate::activity_checkin::year5::refresh(state, crate::activity_checkin::year5::ID)?;
+        }
         let mut root = match state.get(&[ROOT]) {
             None => json!({}),
             Some(root) if root.is_object() => root,

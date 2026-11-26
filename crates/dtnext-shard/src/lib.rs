@@ -4900,6 +4900,7 @@ impl ShardWorker {
                     "providerUid": provider_uid,
                     "providerIsFriend": provider_is_friend,
                     "isReplay": is_replay,
+                    "isRetro": is_retro,
                     "sixStarTags": six_star_tags,
                     "obsidian": outcome.obsidian_entry,
                     "deepSea": deepsea,
@@ -5150,7 +5151,7 @@ impl ShardWorker {
                 && package.as_deref().is_some_and(|package| dtnext_rules::arkodc::rewarding(package, now)))
         {
             Some(persist::OP_ARKODC)
-        } else if stage_id.is_some_and(dtnext_rules::act21side::stage_belongs) {
+        } else if outcome.year5_settled || stage_id.is_some_and(dtnext_rules::act21side::stage_belongs) {
             Some(OP_QUEST_BATTLE_FINISH)
         } else if volcano {
             Some(persist::OP_ACT27SIDE)

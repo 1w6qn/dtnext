@@ -1251,7 +1251,7 @@ pub static ENDPOINTS: &[Endpoint] = &[
     Endpoint { service: "/activity/vecBreakV2/defendBattleFinish", path: "/activity/vecBreakV2/defendBattleFinish", method: Method::Post, request: Some("VecBreakV2DefendFinishBattleRequest"), response: "VecBreakV2DefendFinishBattleResponse", envelope: EnvelopeKind::Delta, priority: 1, status: 200, implemented: true, source: "client-decompiled", handler: Some(Handler::VecBreakV2DefendFinish), auth: true, client_surface: true, client_types: false },
     Endpoint { service: "/activity/vecBreakV2/defendBattleStart", path: "/activity/vecBreakV2/defendBattleStart", method: Method::Post, request: Some("VecBreakV2DefendStartBattleRequest"), response: "VecBreakV2StartBattleResponse", envelope: EnvelopeKind::Delta, priority: 1, status: 200, implemented: true, source: "client-decompiled", handler: Some(Handler::VecBreakV2DefendStart), auth: true, client_surface: true, client_types: false },
     Endpoint { service: "/activity/vecBreakV2/setDefend", path: "/activity/vecBreakV2/setDefend", method: Method::Post, request: Some("VecBreakV2SetDefendRequest"), response: "VecBreakV2SetDefendResponse", envelope: EnvelopeKind::Delta, priority: 1, status: 200, implemented: true, source: "client-decompiled", handler: Some(Handler::VecBreakV2SetDefend), auth: true, client_surface: true, client_types: false },
-    Endpoint { service: "/activity/year5General/getInfReward", path: "/activity/year5General/getInfReward", method: Method::Post, request: Some("ActivityYear5InfoRewardRequest"), response: "ActivityCheckInResponse", envelope: EnvelopeKind::Delta, priority: 1, status: 200, implemented: true, source: "client-observed", handler: Some(Handler::ActivityCheckin), auth: true, client_surface: false, client_types: false },
+    Endpoint { service: "/activity/year5General/getInfReward", path: "/activity/year5General/getInfReward", method: Method::Post, request: Some("Act1MainSSGetInfRewardRequest"), response: "Act1MainSSGetInfRewardResponse", envelope: EnvelopeKind::Delta, priority: 1, status: 200, implemented: true, source: "client-observed", handler: Some(Handler::ActivityCheckin), auth: true, client_surface: false, client_types: false },
     Endpoint { service: "/admin/cheat", path: "/admin/cheat", method: Method::Post, request: Some("CheatRequest"), response: "CheatResponse", envelope: EnvelopeKind::Plain, priority: 1, status: 200, implemented: true, source: "client-observed", handler: Some(Handler::AdminCheat), auth: true, client_surface: true, client_types: false },
     Endpoint { service: "/admin/getVersion", path: "/admin/getVersion", method: Method::Post, request: None, response: "AdminVersionResponse", envelope: EnvelopeKind::Plain, priority: 1, status: 200, implemented: true, source: "client-observed", handler: Some(Handler::AdminGetVersion), auth: true, client_surface: true, client_types: false },
     Endpoint { service: "/aprilFool/act3fun/battleFinish", path: "/aprilFool/act3fun/battleFinish", method: Method::Post, request: Some("Act3FunBattleFinishRequest"), response: "Act3FunBattleFinishResponse", envelope: EnvelopeKind::Delta, priority: 1, status: 200, implemented: true, source: "client-decompiled", handler: Some(Handler::AprilFoolAct3BattleFinish), auth: true, client_surface: false, client_types: false },
@@ -5189,19 +5189,21 @@ pub mod request {
         }
     }
 
-    /// /activity/year5General/getInfReward 的请求体（ActivityYear5InfoRewardRequest；body mode strict-object）。
+    /// /activity/year5General/getInfReward 的请求体（Act1MainSSGetInfRewardRequest；body mode strict-object）。
     #[derive(Debug, Clone, Default, PartialEq)]
-    pub struct ActivityYear5InfoRewardRequest {
+    pub struct Act1MainSSGetInfRewardRequest {
         pub activity_id: String,
+        pub reward_count: i64,
     }
 
-    impl ActivityYear5InfoRewardRequest {
+    impl Act1MainSSGetInfRewardRequest {
         pub const BODY_MODE: BodyMode = BodyMode::StrictObject;
 
         pub fn parse(bytes: &[u8]) -> Result<Self, BodyError> {
             let body = Body::parse(bytes, Self::BODY_MODE)?;
             Ok(Self {
                 activity_id: body.required_string(&["activityId"])?,
+                reward_count: crate::body::require_i64_in("rewardCount", body.required_i64(&["rewardCount"])?, Some(1i64), Some(2147483647i64))?,
             })
         }
     }

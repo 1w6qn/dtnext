@@ -11114,8 +11114,8 @@
       "service": "activity/year5General/getInfReward",
       "path": "/activity/year5General/getInfReward",
       "method": "POST",
-      "request": "ActivityYear5InfoRewardRequest",
-      "response": "ActivityCheckInResponse",
+      "request": "Act1MainSSGetInfRewardRequest",
+      "response": "Act1MainSSGetInfRewardResponse",
       "envelope": "delta",
       "priority": 1,
       "status": 200,
@@ -11126,7 +11126,8 @@
       "body": {
         "mode": "strict-object",
         "fields": [
-          { "name": "activity_id", "wire": ["activityId"], "ty": "string", "required": true, "source": "client" }
+          { "name": "activity_id", "wire": ["activityId"], "ty": "string", "required": true, "source": "client" },
+          { "name": "reward_count", "wire": ["rewardCount"], "ty": "i64", "required": true, "check": { "min": 1, "max": 2147483647 }, "source": "client" }
         ]
       },
       "handler": "activity-checkin",
