@@ -1,9 +1,100 @@
-//! 初代危机合约归档的准备态提交；新收据不复用旧 op200/201 的普通战斗解释。
+//! 初代危机合约的分片提交。
 use super::*;
+use dtnext_rules::mission::ActivityClaim;
 use dtnext_rules::rune::{self, StartRequest};
 use serde_json::{json, Value};
 
+const PARTITIONS: [&str; 6] = [
+    "activity",
+    "dnExt",
+    "inventory",
+    "mission",
+    "skin",
+    "status",
+];
+
 impl ShardWorker {
+    pub(super) fn act5d1(&mut self, uid: &str, now: i64, action: Act5D1Action) -> ShardResult {
+        let tables = self.resources.rune_archive.clone();
+        match action {
+            Act5D1Action::GetInfo { activity_id, keys } => {
+                let player = &mut self.player_mut(uid).map_err(anyhow_to_shard)?.player;
+                let data = rune::info(player, &tables, now, &activity_id, &keys)?;
+                Self::tower_bytes(response::act5d1_get_info_body(&encode(&data)?))
+            }
+            Act5D1Action::GetGoodsList { activity_id } => {
+                let player = &mut self.player_mut(uid).map_err(anyhow_to_shard)?.player;
+                let goods = rune::goods_list(player, &tables, &activity_id)?;
+                Self::tower_bytes(response::act5d1_get_goods_list_body(
+                    &encode(&goods)?,
+                    b"{}",
+                ))
+            }
+            Act5D1Action::BuyRune {
+                activity_id,
+                stage_id,
+                rune_id,
+            } => self.commit_rune_archive(uid, now, |staged, _| {
+                rune::buy_rune(
+                    &mut staged.player,
+                    &tables,
+                    &activity_id,
+                    &stage_id,
+                    &rune_id,
+                )?;
+                let delta = staged.take_delta_part();
+                Self::tower_bytes(response::act5d1_buy_rune_body(delta.as_bytes()))
+            }),
+            Act5D1Action::BuyGoods {
+                activity_id,
+                good_id,
+                count,
+            } => self.commit_rune_archive(uid, now, |staged, package| {
+                let item = rune::buy_goods(
+                    &mut staged.player,
+                    &tables,
+                    package,
+                    now,
+                    &activity_id,
+                    &good_id,
+                    count,
+                )?;
+                rune::refresh(&mut staged.player, &tables)?;
+                let delta = staged.take_delta_part();
+                Self::tower_bytes(response::act5d1_buy_goods_body(
+                    &encode(&item)?,
+                    delta.as_bytes(),
+                ))
+            }),
+        }
+    }
+
+    pub(super) fn refresh_act5d1(&mut self, uid: &str, now: i64) -> Result<(), ShardError> {
+        let tables = self.resources.rune_archive.clone();
+        if tables.day().is_some() {
+            self.commit_rune_archive(uid, now, |staged, _| {
+                rune::refresh(&mut staged.player, &tables)?;
+                Self::tower_bytes(Vec::new())
+            })?;
+        }
+        Ok(())
+    }
+
+    pub(super) fn claim_act5d1(
+        &mut self,
+        uid: &str,
+        now: i64,
+        claim: ActivityClaim<'_>,
+        response: fn(&[u8], &[u8]) -> Vec<u8>,
+    ) -> ShardResult {
+        let tables = self.resources.rune_archive.clone();
+        self.commit_rune_archive(uid, now, |staged, _| {
+            let items = rune::claim(&mut staged.player, &tables, claim)?;
+            let delta = staged.take_delta_part();
+            Self::tower_bytes(response(&encode(&items)?, delta.as_bytes()))
+        })
+    }
+
     pub(super) fn rune_archive_start(
         &mut self,
         uid: &str,
@@ -12,7 +103,7 @@ impl ShardWorker {
     ) -> ShardResult {
         let tables = self.resources.rune_archive.clone();
         let battle_id = training_battle_id(now, uid);
-        self.commit_rune_archive(uid, now, |staged| {
+        self.commit_rune_archive(uid, now, |staged, _| {
             rune::battle_start(
                 &mut staged.player,
                 &tables,
@@ -51,7 +142,7 @@ impl ShardWorker {
         data: Option<&str>,
     ) -> ShardResult {
         let tables = self.resources.rune_archive.clone();
-        self.commit_rune_archive(uid, now, |staged| {
+        self.commit_rune_archive(uid, now, |staged, _| {
             let out = rune::battle_finish(&mut staged.player, &tables, now, data)
                 .map_err(ShardError::from)?;
             let delta = staged.take_delta_part();
@@ -82,38 +173,28 @@ impl ShardWorker {
         &mut self,
         uid: &str,
         now: i64,
-        action: impl FnOnce(&mut PlayerWorker) -> ShardResult,
+        action: impl FnOnce(&mut PlayerWorker, Option<&Package>) -> ShardResult,
     ) -> ShardResult {
-        let prepared = self.player_mut(uid).map_err(anyhow_to_shard)?.player.fork();
-        let mut staged = PlayerWorker::new(prepared, self.resources.package.clone());
-        let reply = action(&mut staged)?;
-        let current = self
-            .players
-            .get_mut(uid)
-            .expect("prepared rune archive player");
-        let parts = persist::changed_partitions_for(
-            &mut current.player,
-            &mut staged.player,
-            ["activity", "dnExt"],
-        );
-        if !parts.is_empty() {
-            let payload = serde_json::to_vec(&json!({"runeArchiveVersion":1,"partitions":parts}))
-                .map_err(|e| ShardError::internal(e.to_string()))?;
-            let store = self
-                .store
-                .as_mut()
-                .ok_or_else(|| ShardError::unavailable("符文归档需要可用的持久化日志"))?;
-            store
-                .append_checked(now, uid, persist::OP_RUNE_ARCHIVE_COMMIT, &payload)
-                .map_err(anyhow_to_shard)?;
-        }
-        let current = self
-            .players
-            .get_mut(uid)
-            .expect("prepared rune archive player");
-        current.publish_state(staged.player);
-        Ok(reply)
+        self.commit_staged_request(uid, action, |worker, staged, reply| {
+            let current = worker.players.get_mut(uid).expect("player was prepared");
+            let parts = persist::changed_partitions_for(&mut current.player, staged, PARTITIONS);
+            if !parts.is_empty() {
+                let payload = encode(&json!({"runeArchiveVersion": 1, "partitions": parts}))?;
+                let store = worker
+                    .store
+                    .as_mut()
+                    .ok_or_else(|| ShardError::unavailable("初代危机合约需要可用的持久化日志"))?;
+                store
+                    .append_checked(now, uid, persist::OP_RUNE_ARCHIVE_COMMIT, &payload)
+                    .map_err(anyhow_to_shard)?;
+            }
+            Ok(reply)
+        })
     }
+}
+
+fn encode(value: &impl serde::Serialize) -> Result<Vec<u8>, ShardError> {
+    serde_json::to_vec(value).map_err(|error| ShardError::internal(error.to_string()))
 }
 
 pub(super) fn replay(state: &mut PlayerState, payload: &Value) -> Result<()> {
@@ -126,7 +207,7 @@ pub(super) fn replay(state: &mut PlayerState, payload: &Value) -> Result<()> {
         .and_then(Value::as_object)
         .context("missing rune archive partitions")?;
     anyhow::ensure!(
-        parts.keys().all(|key| key == "activity" || key == "dnExt"),
+        parts.keys().all(|key| PARTITIONS.contains(&key.as_str())),
         "invalid rune archive partition"
     );
     let mut prepared = state.fork();

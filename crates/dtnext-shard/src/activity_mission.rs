@@ -100,6 +100,9 @@ impl ShardWorker {
                 response::activity_confirm_mission_group_body,
             ),
         };
+        if activity_id == dtnext_rules::rune::ACTIVITY_ID {
+            return self.claim_act5d1(uid, now, claim, encode);
+        }
         self.commit_user_request_checked(
             uid,
             now,
