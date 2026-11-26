@@ -10234,6 +10234,80 @@
       }
     },
     {
+      "service": "activity/act45side/confirmChar",
+      "path": "/activity/act45side/confirmChar",
+      "method": "POST",
+      "request": "Act45SideConfirmCharRequest",
+      "response": "Act45SideConfirmCharResponse",
+      "envelope": "delta",
+      "priority": 1,
+      "status": 200,
+      "state": "implemented",
+      "source": "client-decompiled",
+      "body": {
+        "mode": "strict-object",
+        "fields": [
+          {
+            "name": "activity_id",
+            "wire": [
+              "activityId"
+            ],
+            "ty": "string",
+            "required": true
+          }
+        ]
+      },
+      "handler": "act45side-confirm-char",
+      "auth": true,
+      "response_layout": {
+        "fields": [
+          {
+            "name": "playerDataDelta",
+            "kind": "delta"
+          }
+        ]
+      }
+    },
+    {
+      "service": "activity/act45side/confirmMail",
+      "path": "/activity/act45side/confirmMail",
+      "method": "POST",
+      "request": "Act45SideConfirmMailRequest",
+      "response": "Act45SideConfirmMailResponse",
+      "envelope": "delta",
+      "priority": 1,
+      "status": 200,
+      "state": "implemented",
+      "source": "client-decompiled",
+      "body": {
+        "mode": "strict-object",
+        "fields": [
+          {
+            "name": "activity_id",
+            "wire": [
+              "activityId"
+            ],
+            "ty": "string",
+            "required": true
+          }
+        ]
+      },
+      "handler": "act45side-confirm-mail",
+      "auth": true,
+      "response_layout": {
+        "fields": [
+          {
+            "name": "rewards",
+            "kind": "json"
+          },
+          {
+            "name": "playerDataDelta",
+            "kind": "delta"
+          }
+        ]
+      }
+    },
+    {
       "service": "activity/act46side/startGame",
       "path": "/activity/act46side/startGame",
       "method": "POST",

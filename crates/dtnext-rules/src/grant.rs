@@ -282,6 +282,7 @@ pub fn grant_reward(
         "ACTIVITY_ITEM" if crate::act13d5::grant_securities(state, reward)? => Ok(true),
         "ACTIVITY_ITEM" if crate::act24side::grant_activity_item(state, reward)? => Ok(true),
         "ACTIVITY_ITEM" if crate::act27side::event::grant_currency(state, reward)? => Ok(true),
+        "ACTIVITY_ITEM" if crate::act45side::grant_currency(state, reward)? => Ok(true),
         "ACTIVITY_ITEM" if crate::act13side::grant_activity_item(state, reward)? => Ok(true),
         "ACTIVITY_ITEM" if crate::act17side::grant_compass(state, reward)? => Ok(true),
         "ACTIVITY_COIN" | "ACTIVITY_ITEM" | "ACT_CART_COMPONENT"

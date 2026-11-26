@@ -243,6 +243,22 @@
    "note": "2.7.71 Torappu.Activity.Act42side.Act42sideService.SUBMIT_TASK。"
   },
   {
+   "code": "CONFIRM_CHAR",
+   "path": "/activity/act45side/confirmChar",
+   "raw_path": "/activity/act45side/confirmChar",
+   "match": "exact",
+   "refs": 0,
+   "note": "PC 2.7.91 Torappu.Activity.Act45Side.Act45SideService.CONFIRM_CHAR 及对应请求／响应 DTO。"
+  },
+  {
+   "code": "CONFIRM_MAIL",
+   "path": "/activity/act45side/confirmMail",
+   "raw_path": "/activity/act45side/confirmMail",
+   "match": "exact",
+   "refs": 0,
+   "note": "PC 2.7.91 Torappu.Activity.Act45Side.Act45SideService.CONFIRM_MAIL 及对应请求／响应 DTO。"
+  },
+  {
    "code": "INFORMANT_START_GAME",
    "path": "/activity/act44side/startGame",
    "raw_path": "/activity/act44side/startGame",

@@ -1652,6 +1652,46 @@
       "evidence": "PC 2.7.91 Torappu.UI.Firework.FireworkService.USE_HINT、客户端字符串表及同族 DTO。"
     },
     {
+      "path": "/activity/act45side/confirmChar",
+      "request": "Act45SideConfirmCharRequest",
+      "response": "Act45SideConfirmCharResponse",
+      "request_fields": [
+        {
+          "name": "activityId",
+          "ty": "string"
+        }
+      ],
+      "response_fields": [
+        {
+          "name": "playerDataDelta",
+          "ty": "PlayerDataDelta"
+        }
+      ],
+      "evidence": "PC 2.7.91 Torappu.Activity.Act45Side.Act45SideService.CONFIRM_CHAR 及对应请求／响应 DTO。"
+    },
+    {
+      "path": "/activity/act45side/confirmMail",
+      "request": "Act45SideConfirmMailRequest",
+      "response": "Act45SideConfirmMailResponse",
+      "request_fields": [
+        {
+          "name": "activityId",
+          "ty": "string"
+        }
+      ],
+      "response_fields": [
+        {
+          "name": "rewards",
+          "ty": "List<RewardItemModel>"
+        },
+        {
+          "name": "playerDataDelta",
+          "ty": "PlayerDataDelta"
+        }
+      ],
+      "evidence": "PC 2.7.91 Torappu.Activity.Act45Side.Act45SideService.CONFIRM_MAIL 及对应请求／响应 DTO。"
+    },
+    {
       "path": "/activity/act46side/startGame",
       "request": "MonopolyStartGameRequest",
       "response": "MonopolyStartGameResponse",

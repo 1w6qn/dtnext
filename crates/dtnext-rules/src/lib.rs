@@ -21,6 +21,7 @@ pub mod act36side;
 pub mod act38side;
 pub mod act42side;
 pub mod act44side;
+pub mod act45side;
 pub mod act46side;
 pub mod act54side;
 pub mod act55side;

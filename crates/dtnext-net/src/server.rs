@@ -50,6 +50,8 @@ mod act42side_routes;
 
 #[path = "act44side_routes.rs"]
 mod act44side_routes;
+#[path = "act45side_routes.rs"]
+mod act45side_routes;
 #[path = "act27side_routes.rs"]
 mod act27side_routes;
 
@@ -452,6 +454,9 @@ async fn handle_inner(
         | Handler::Act44sideSelectChoice
         | Handler::Act44sideUseInsight => {
             act44side_routes::dispatch(handler, &state, &uid, &body, clock, endpoint.status).await
+        }
+        Handler::Act45sideConfirmChar | Handler::Act45sideConfirmMail => {
+            act45side_routes::dispatch(handler, &state, &uid, &body, clock, endpoint.status).await
         }
         Handler::Act27sideNextDay
         | Handler::Act27sideSaleStart

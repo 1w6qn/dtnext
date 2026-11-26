@@ -378,6 +378,14 @@ pub fn read_story(
     now: i64,
     story_id: &str,
 ) -> Result<Option<i64>, RuleError> {
+    if story_id.starts_with("act45side_")
+        && !package
+            .and_then(|pkg| pkg.record(STORY_REVIEW_TABLE, REVIEWS_CONTAINER, crate::act45side::ID))
+            .and_then(|row| row.i64("StartShowTime"))
+            .is_some_and(|start| now >= start)
+    {
+        return Ok(None);
+    }
     let mut review = review_value(state);
     let mut new_rc = None;
     let mut unlocked_group = None;
