@@ -7907,6 +7907,38 @@
       "auth": true
     },
     {
+      "service": "activity/act55side/settleGame",
+      "path": "/activity/act55side/settleGame",
+      "method": "POST",
+      "request": "Act55SideSettleGameRequest",
+      "response": "Act55SideSettleGameResponse",
+      "envelope": "delta",
+      "priority": 1,
+      "status": 200,
+      "state": "implemented",
+      "source": "client-decompiled",
+      "body": {
+        "mode": "strict-object",
+        "fields": [
+          { "name": "activity_id", "wire": ["activityId"], "ty": "string", "required": true },
+          { "name": "newspaper_id", "wire": ["newspaperId"], "ty": "string", "required": true },
+          { "name": "card_list", "wire": ["cardList"], "ty": "string-list", "required": true }
+        ]
+      },
+      "handler": "act55side-settle-game",
+      "auth": true,
+      "response_layout": {
+        "fields": [
+          { "name": "rewards", "kind": "json" },
+          { "name": "score", "kind": "i64" },
+          { "name": "prev_state", "wire": "prevState", "kind": "i64" },
+          { "name": "prev_score", "wire": "prevScore", "kind": "i64" },
+          { "name": "push_message", "wire": "pushMessage", "kind": "optional-json" },
+          { "name": "playerDataDelta", "kind": "delta" }
+        ]
+      }
+    },
+    {
       "service": "activity/act35side/create",
       "path": "/activity/act35side/create",
       "method": "POST",

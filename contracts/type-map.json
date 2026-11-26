@@ -7,14 +7,14 @@
     "classes": 24518,
     "request_classes": 747,
     "response_classes": 686,
-    "paths": 384,
-    "both": 281,
+    "paths": 385,
+    "both": 282,
     "request_only": 3,
     "response_only": 2,
     "unmatched": 98,
     "bind_pairs": 13,
     "bind_hits": 13,
-    "manual_overrides": 145
+    "manual_overrides": 146
   },
   "ground_truth": [
     {
@@ -753,6 +753,61 @@
       },
       "envelope": "delta",
       "evidence": "2.7.71 Torappu.UI.Monopoly.MonopolyService.MONOPOLY_START_GAME 及同名 DTO，PC 2.7.91 DTO 字段一致。"
+    },
+    {
+      "path": "/activity/act55side/settleGame",
+      "request": {
+        "class": "Act55SideSettleGameRequest",
+        "confidence": "manual-override",
+        "base": "System.Object",
+        "fields": [
+          {
+            "name": "activityId",
+            "ty": "string"
+          },
+          {
+            "name": "newspaperId",
+            "ty": "string"
+          },
+          {
+            "name": "cardList",
+            "ty": "List<string>"
+          }
+        ]
+      },
+      "response": {
+        "class": "Act55SideSettleGameResponse",
+        "confidence": "manual-override",
+        "base": "PlayerDeltaResponse",
+        "fields": [
+          {
+            "name": "playerDataDelta",
+            "ty": "PlayerDataDelta"
+          },
+          {
+            "name": "pushMessage",
+            "ty": "List<PlayerPushMessage>"
+          },
+          {
+            "name": "rewards",
+            "ty": "List<RewardItemModel>"
+          },
+          {
+            "name": "score",
+            "ty": "int"
+          },
+          {
+            "name": "prevState",
+            "ty": "int"
+          },
+          {
+            "name": "prevScore",
+            "ty": "int"
+          }
+        ]
+      },
+      "envelope": "delta",
+      "evidence": "PC 2.7.91 Act55SideService.SETTLE_GAME、Act55SideSettleGameRequest/Response；_HandleSettleGame 使用同一路由。"
     },
     {
       "path": "/activity/arcade/battleFinish",

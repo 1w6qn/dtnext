@@ -1460,6 +1460,14 @@ fn evaluate(
         "Act1ArcadeCollectAllBadge" => {
             crate::arcade::has_all_badges(state, pkg, now, param.first()?).map(Derived::Flag)
         }
+        crate::act55side::MEDAL_ALL => {
+            crate::act55side::completed_all(state, pkg, param.first()?).map(Derived::Flag)
+        }
+        crate::act55side::MEDAL_SCORE => {
+            let score = crate::act55side::high_score(state, param.first()?, param.get(1)?)?;
+            let target = param.get(2)?.parse::<i64>().ok()?;
+            Some(Derived::Flag(score >= target))
+        }
         "GotItemBeforeTime" => {
             // param = [数量, 物品 id, 截止时间戳]：在截止时间之前获得该物品。
             // 数量目前恒为 1（活动赠品/时装/家具/头像），>1 的语义无法还原，交给存档原值。
@@ -2956,6 +2964,7 @@ enum MedalScope<'a> {
     },
     ActivityShop(&'a str),
     Arcade(&'a [&'a str]),
+    Newspaper(&'a str),
     Rl06Ending,
 }
 
@@ -2965,7 +2974,10 @@ impl MedalScope<'_> {
     }
 
     fn needs_baselines(self) -> bool {
-        !matches!(self, Self::StoryGroup(_) | Self::Arcade(_) | Self::Rl06Ending)
+        !matches!(
+            self,
+            Self::StoryGroup(_) | Self::Arcade(_) | Self::Newspaper(_) | Self::Rl06Ending
+        )
     }
 
     fn includes(self, pkg: &Package, def: &MedalDef) -> bool {
@@ -2976,6 +2988,12 @@ impl MedalScope<'_> {
                     && def.params.first().map(String::as_str) == Some(group)
             }
             Self::Arcade(ids) => ids.contains(&def.id.as_str()),
+            Self::Newspaper(activity_id) => {
+                matches!(
+                    def.template.as_str(),
+                    crate::act55side::MEDAL_ALL | crate::act55side::MEDAL_SCORE
+                ) && def.params.first().is_some_and(|id| id == activity_id)
+            }
             Self::CounterTemplate(template) => {
                 def.template == template && counter_key(&def.template, &def.params).is_some()
             }
@@ -3032,6 +3050,16 @@ pub fn refresh_medals(
     now: i64,
 ) -> Result<MedalRefresh, RuleError> {
     refresh_medals_inner(state, pkg, now, MedalScope::All)
+}
+
+pub(crate) fn settle_newspaper_medals(
+    state: &mut PlayerState,
+    pkg: &Package,
+    now: i64,
+    activity_id: &str,
+) -> Result<(), RuleError> {
+    refresh_medals_inner(state, pkg, now, MedalScope::Newspaper(activity_id))?;
+    Ok(())
 }
 
 /// 剧情解锁事件只结算该组及其集齐章，不补发其它模板或消费其它事件的 pending。

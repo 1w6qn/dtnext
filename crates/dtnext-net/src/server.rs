@@ -298,6 +298,21 @@ async fn handle_inner(
         | Handler::Act46sideSettleGame => {
             act46side_routes::dispatch(handler, &state, &uid, &body, clock, endpoint.status).await
         }
+        Handler::Act55sideSettleGame => {
+            let Ok(req) = dtnext_contract::request::Act55SideSettleGameRequest::parse(&body) else {
+                return Ok(bad_request());
+            };
+            let out = send_to_shard(&state, &uid, |reply| ShardRequest::Act55SideSettleGame {
+                uid: uid.clone(),
+                now: clock.server_time_seconds(),
+                activity_id: req.activity_id,
+                newspaper_id: req.newspaper_id,
+                cards: req.card_list,
+                reply,
+            })
+            .await;
+            Ok(shard_reply(out, endpoint.status))
+        }
         Handler::Rlv2CreateGame
             | Handler::Rlv2ChooseInitialRelic
             | Handler::Rlv2ChooseInitialExploreTool
