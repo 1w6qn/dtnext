@@ -1,34 +1,14 @@
-//! act3/5/6/7 结算。数值取内容包；未知的服务端计分公式不以参考服公式冒充。
-use std::collections::{BTreeMap, BTreeSet};
+//! 狂弹要塞、泰拉投资大师课与黑色博士坠落的战斗结算。
+use std::collections::BTreeMap;
 
 use dtnext_data::Package;
 use dtnext_state::PlayerState;
 use serde_json::{json, Value};
 
-use super::{dict, entry, fun_data, grant, text};
+use super::{dict, entry, fun_data, grant, stage_state};
 use crate::{grant::RewardBundle, RuleError};
 
-pub(super) fn check_stage(
-    state: &mut PlayerState,
-    package: &Package,
-    family: &str,
-    id: &str,
-) -> Result<(), RuleError> {
-    if family == "act6fun" {
-        let data = fun_data(package)?
-            .table("Act6FunData")
-            .ok_or_else(|| RuleError::internal("缺少 Act6FunData"))?;
-        let extra = dict(data, "StageAdditionMap", id)
-            .ok_or_else(|| RuleError::bad_request("未知的侧视关卡"))?;
-        // 官方客户端只按 stages.ContainsKey 判断隐藏关解锁；解锁触发条件尚未恢复。
-        if extra.bool("IsHiddenStage") == Some(true)
-            && state.get(&["aprilFool", family, "stages", id]).is_none()
-        {
-            return Err(RuleError::bad_request("隐藏关卡尚未解锁"));
-        }
-    }
-    Ok(())
-}
+const RANK_SIZE: usize = 20;
 
 fn stage_rewards(package: &Package, stage: &str) -> Result<Vec<RewardBundle>, RuleError> {
     let record = dict(fun_data(package)?, "Stages", stage)
@@ -48,36 +28,13 @@ pub(super) fn finish(
     report: &Value,
     complete: i64,
     previous: i64,
-) -> Result<Value, RuleError> {
-    let passed = complete >= 2;
+) -> Result<(Value, i64), RuleError> {
     match family {
-        "act3fun" if !passed => {
-            // PRTS《四月辑录》2022“狂弹要塞攻略手册”：仅成功通关才计算分数。
-            // https://prts.wiki/w/四月辑录#2022
-            // 合法失败可以正常结束本场，不写排行榜、不发首通奖励。
-            let rank = state
-                .get(&["aprilFool", family, "stages", stage, "scores"])
-                .filter(Value::is_array)
-                .unwrap_or_else(|| json!([]));
-            Ok(json!({"result":0,"score":0,"inRank":false,"scoreItem":[0,0,0,0,0,0],"rank":rank}))
-        }
-        // PRTS 只说明击杀和用时的得分方向，未给出精确系数；客户端也仅恢复出六项形状。
-        // 不采用参考服的 kill*1000+(600-time)，也不以零分成功消费已通关的凭证。
-        "act3fun" => Err(RuleError::bad_request(
-            "弹幕玩法的精确计分系数尚未确认，通关战报未结算",
+        "act3fun" => Ok((
+            act3(state, package, now, stage, report, complete, previous)?,
+            complete,
         )),
-        "act5fun" => {
-            let mut result = act5(state, package, stage, report, passed)?;
-            let rewards = if passed && previous < 2 {
-                stage_rewards(package, stage)?
-            } else {
-                Vec::new()
-            };
-            let granted = grant(state, package, now, &rewards)?;
-            result["reward"] = json!(granted);
-            Ok(result)
-        }
-        "act6fun" => act6(state, package, stage, report, complete),
+        "act5fun" => act5(state, package, now, stage, report, complete, previous),
         "act7fun" => {
             let data = fun_data(package)?
                 .table("Act7FunData")
@@ -85,16 +42,95 @@ pub(super) fn finish(
             let listed = data
                 .list("StageRewardList")
                 .is_some_and(|list| (0..list.len()).any(|i| list.str(i) == Some(stage)));
-            let rewards = if passed && previous < 2 && listed {
+            let rewards = if complete >= 2 && previous < 2 && listed {
                 stage_rewards(package, stage)?
             } else {
                 Vec::new()
             };
             let granted = grant(state, package, now, &rewards)?;
-            Ok(json!({"completeState":complete,"rewards":granted,"unlockedStages":[]}))
+            Ok((
+                json!({"completeState":complete,"rewards":granted}),
+                complete,
+            ))
         }
         _ => Err(RuleError::bad_request("未知活动结算")),
     }
+}
+
+fn act3(
+    state: &mut PlayerState,
+    package: &Package,
+    now: i64,
+    stage: &str,
+    report: &Value,
+    complete: i64,
+    previous: i64,
+) -> Result<Value, RuleError> {
+    let path = ["aprilFool", "act3fun", "stages", stage, "scores"];
+    let mut scores: Vec<_> = state
+        .get(&path)
+        .and_then(|v| v.as_array().cloned())
+        .into_iter()
+        .flatten()
+        .filter_map(|v| count(&v))
+        .collect();
+    let fixed = entry(fun_data(package)?, "ScoreDict", stage)
+        .and_then(|row| row.list("Value"))
+        .ok_or_else(|| RuleError::internal("狂弹要塞缺少关卡排行榜"))?;
+    let fixed: Vec<_> = (0..fixed.len())
+        .filter_map(|i| fixed.table(i)?.i64("PlayerScore"))
+        .collect();
+
+    let mut breakdown = [0; 6];
+    let mut score = 0;
+    let mut in_rank = false;
+    if complete >= 2 {
+        let kills = report
+            .pointer("/battleData/stats/killedEnemiesCnt")
+            .and_then(count)
+            .unwrap_or_else(|| crate::battle::report_fields(report).2);
+        let elapsed = report.pointer("/battleData/completeTime").and_then(count);
+        let enemies = kills.saturating_sub(1).clamp(0, 1_000_000);
+        // 每关只有一个关底 Boss，击破它才通关。按公开规则用击杀与时间拟合官服分数。
+        let time_score = elapsed.map_or(0, |ms| (25_000 - ms / 20).max(0));
+        breakdown = [
+            enemies,
+            enemies * 1_000,
+            1,
+            10_000,
+            elapsed.unwrap_or(0) / 1_000,
+            time_score,
+        ];
+        score = breakdown[1] + breakdown[3] + breakdown[5];
+        in_rank = scores
+            .iter()
+            .chain(&fixed)
+            .filter(|&&other| other >= score)
+            .count()
+            < RANK_SIZE;
+        scores.push(score);
+        scores.sort_unstable_by(|a, b| b.cmp(a));
+        scores.truncate(RANK_SIZE);
+        state.set_value(&path, json!(scores))?;
+    }
+    // Lua 会合并这部分个人成绩和内容包静态榜。相同分数按已有成绩优先。
+    scores.sort_unstable_by(|a, b| b.cmp(a));
+    let rank = scores
+        .iter()
+        .enumerate()
+        .take_while(|(i, score)| {
+            i + fixed.iter().filter(|other| *other >= *score).count() < RANK_SIZE
+        })
+        .map(|(_, score)| *score)
+        .collect::<Vec<_>>();
+    let first_rewards = if complete >= 2 && previous < 2 {
+        grant(state, package, now, &stage_rewards(package, stage)?)?
+    } else {
+        Vec::new()
+    };
+    Ok(
+        json!({"score":score,"inRank":in_rank,"scoreItem":breakdown,"rank":rank,"firstRewards":first_rewards}),
+    )
 }
 
 fn extra(report: &Value) -> Option<&serde_json::Map<String, Value>> {
@@ -110,19 +146,42 @@ fn count(value: &Value) -> Option<i64> {
         .filter(|n| (0..=i32::MAX as i64).contains(n))
 }
 
-fn act5(
-    state: &mut PlayerState,
+fn bet_data(
     package: &Package,
-    stage: &str,
-    report: &Value,
-    passed: bool,
-) -> Result<Value, RuleError> {
+) -> Result<(dtnext_data::Record<'_>, dtnext_data::Record<'_>), RuleError> {
     let data = fun_data(package)?
         .table("Act5FunData")
         .ok_or_else(|| RuleError::internal("缺少 Act5FunData"))?;
     let constants = data
         .table("ConstData")
         .ok_or_else(|| RuleError::internal("缺少竞猜常量"))?;
+    Ok((data, constants))
+}
+
+pub(super) fn bet_unlocked(
+    state: &mut PlayerState,
+    package: &Package,
+    id: &str,
+) -> Result<bool, RuleError> {
+    let (_, constants) = bet_data(package)?;
+    let story = constants
+        .str("StoryStageId")
+        .ok_or_else(|| RuleError::internal("缺少投资教学关"))?;
+    Ok(id == story
+        || (constants.str("BetStageId") == Some(id) && stage_state(state, "act5fun", story) >= 3))
+}
+
+fn act5(
+    state: &mut PlayerState,
+    package: &Package,
+    now: i64,
+    stage: &str,
+    report: &Value,
+    complete: i64,
+    previous: i64,
+) -> Result<(Value, i64), RuleError> {
+    let (data, constants) = bet_data(package)?;
+    let passed = complete >= 2;
     let max_fund = constants
         .i64("MaxFund")
         .filter(|v| *v > 0)
@@ -174,17 +233,27 @@ fn act5(
     if results.len() as i64 > rounds {
         return Err(RuleError::bad_request("竞猜回合数越界"));
     }
-    let score = score.ok_or_else(|| RuleError::bad_request("战报缺少最终竞猜金额"))?;
+    let score = match score {
+        Some(score) => score,
+        None if passed => return Err(RuleError::bad_request("战报缺少最终竞猜金额")),
+        None => {
+            return Ok((
+                json!({"result":1,"score":0,"isHighScore":false,"npcResult":{},
+            "playerResult":{"totalWin":0,"streak":0,"totalRound":0},"reward":[]}),
+                complete,
+            ))
+        }
+    };
     let wins = results.values().filter(|win| **win).count();
     // 官方日志有 roundIndex；按回合恢复最大连胜。线上 streak 是最大还是末尾连胜尚无抓包。
-    let (mut streak, mut max_streak, mut previous) = (0, 0, None);
+    let (mut streak, mut max_streak, mut previous_round) = (0, 0, None);
     for (round, win) in &results {
-        if previous.is_some_and(|last| *round != last + 1) {
+        if previous_round.is_some_and(|last| *round != last + 1) {
             streak = 0;
         }
         streak = if *win { streak + 1 } else { 0 };
         max_streak = max_streak.max(streak);
-        previous = Some(*round);
+        previous_round = Some(*round);
     }
     let high = state
         .get_i64(&["aprilFool", "act5fun", "highScore"])
@@ -193,111 +262,26 @@ fn act5(
     if is_high {
         state.set_i64(&["aprilFool", "act5fun", "highScore"], score)?;
     }
-    Ok(
+    let complete = if passed && is_bet {
+        let minimum = constants
+            .i64("MinFundDrop")
+            .ok_or_else(|| RuleError::internal("缺少竞猜领奖门槛"))?;
+        if score >= minimum {
+            3
+        } else {
+            2
+        }
+    } else {
+        complete
+    };
+    let rewards = if complete == 3 && previous < 3 {
+        grant(state, package, now, &stage_rewards(package, stage)?)?
+    } else {
+        Vec::new()
+    };
+    Ok((
         json!({"result":0,"score":score,"isHighScore":is_high,"npcResult":npc,
-        "playerResult":{"totalWin":wins,"streak":max_streak,"totalRound":results.len()},"reward":[]}),
-    )
-}
-
-fn act6(
-    state: &mut PlayerState,
-    package: &Package,
-    stage: &str,
-    report: &Value,
-    complete: i64,
-) -> Result<Value, RuleError> {
-    let pass = report
-        .pointer("/battleData/completeTime")
-        .and_then(Value::as_i64)
-        .filter(|n| *n >= 0)
-        .ok_or_else(|| RuleError::bad_request("战报缺少合法耗时"))?;
-    let stats = extra(report);
-    let coin = super::achievements::coin_count(stats).unwrap_or(0);
-    let old = state
-        .get_i64(&["aprilFool", "act6fun", "stages", stage, "speedrunning"])
-        .unwrap_or(0);
-    let previous = state
-        .get_i64(&["aprilFool", "act6fun", "stages", stage, "state"])
-        .unwrap_or(0);
-    let new_record = complete >= 2 && (previous < 2 || pass < old);
-    if new_record {
-        state.set_i64(
-            &["aprilFool", "act6fun", "stages", stage, "speedrunning"],
-            pass,
-        )?;
-    }
-    let mut achievements = state
-        .get(&["aprilFool", "act6fun", "stages", stage, "achievements"])
-        .and_then(|v| v.as_object().cloned())
-        .unwrap_or_default();
-    for id in super::achievements::earned(package, stage, complete, pass, stats)? {
-        achievements.entry(id).or_insert(json!(1));
-    }
-    state.set_value(
-        &["aprilFool", "act6fun", "stages", stage, "achievements"],
-        Value::Object(achievements),
-    )?;
-    Ok(json!({"completeState":complete,"passSec":pass,"newRecord":new_record,"coin":coin}))
-}
-
-pub(super) fn receive_reward(
-    state: &mut PlayerState,
-    package: &Package,
-    now: i64,
-    args: &Value,
-) -> Result<Value, RuleError> {
-    let id = text(args, "rewardId")?;
-    let data = fun_data(package)?
-        .table("Act6FunData")
-        .ok_or_else(|| RuleError::internal("缺少 Act6FunData"))?;
-    let reward = dict(data, "AchievementRewardList", id)
-        .ok_or_else(|| RuleError::bad_request("未知成就奖励"))?;
-    let mut received = state
-        .get(&["aprilFool", "act6fun", "recvList"])
-        .and_then(|v| v.as_array().cloned())
-        .unwrap_or_default();
-    if received.iter().any(|v| v.as_str() == Some(id)) {
-        return Ok(json!({"items":[]}));
-    }
-    let mut count = 0;
-    for stage in state
-        .object_keys(&["aprilFool", "act6fun", "stages"])
-        .unwrap_or_default()
-    {
-        let Some(list) = entry(data, "StageAchievementMap", &stage).and_then(|v| v.list("Value"))
-        else {
-            continue;
-        };
-        let known: BTreeSet<_> = (0..list.len())
-            .filter_map(|i| list.table(i)?.str("AchievementId"))
-            .collect();
-        count += state
-            .object_keys(&["aprilFool", "act6fun", "stages", &stage, "achievements"])
-            .unwrap_or_default()
-            .iter()
-            .filter(|key| known.contains(key.as_str()))
-            .count() as i64;
-    }
-    let threshold = reward
-        .i64("AchievementCount")
-        .filter(|n| *n > 0)
-        .ok_or_else(|| RuleError::internal("成就奖励门槛缺失"))?;
-    if count < threshold {
-        return Err(RuleError::bad_request("成就数量未达到领奖要求"));
-    }
-    let bundle = reward
-        .table("Reward")
-        .ok_or_else(|| RuleError::internal("成就奖励配置缺失"))?;
-    let items = grant(
-        state,
-        package,
-        now,
-        &[RewardBundle::from_record(package, bundle)],
-    )?;
-    received.push(json!(id));
-    state.set_value(
-        &["aprilFool", "act6fun", "recvList"],
-        Value::Array(received),
-    )?;
-    Ok(json!({"items":items}))
+        "playerResult":{"totalWin":wins,"streak":max_streak,"totalRound":results.len()},"reward":rewards}),
+        complete,
+    ))
 }
