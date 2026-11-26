@@ -1,0 +1,1621 @@
+{
+  "selectStepDataList": [
+    {
+      "stepType": "ENTRANCE",
+      "sortId": 1,
+      "time": 30,
+      "hintTime": 0
+    },
+    {
+      "stepType": "CHAR_PICK",
+      "sortId": 2,
+      "time": 20,
+      "hintTime": 3
+    },
+    {
+      "stepType": "SQUAD_CHECK",
+      "sortId": 3,
+      "time": 60,
+      "hintTime": 5
+    }
+  ],
+  "identityDataList": [
+    {
+      "id": "group_3",
+      "sortId": 1,
+      "type": "TEMPORARY",
+      "maxNum": 2
+    },
+    {
+      "id": "group_1",
+      "sortId": 2,
+      "type": "HIGH",
+      "maxNum": 10
+    },
+    {
+      "id": "group_2",
+      "sortId": 3,
+      "type": "LOW",
+      "maxNum": 20
+    }
+  ],
+  "mapTypeDatas": {
+    "mode_normal_training": {
+      "type": "NORMAL",
+      "difficulty": "TRAINING",
+      "squadMax": 10,
+      "matchUnlockModeId": null,
+      "matchUnlockParam": 0,
+      "stageIdInModeList": [
+        "act2vmulti-tr01"
+      ]
+    },
+    "mode_football_training": {
+      "type": "FOOTBALL",
+      "difficulty": "TRAINING",
+      "squadMax": 10,
+      "matchUnlockModeId": "mode_normal_training",
+      "matchUnlockParam": 2,
+      "stageIdInModeList": [
+        "act2vmulti-tr02"
+      ]
+    },
+    "mode_defence_training": {
+      "type": "DEFENCE",
+      "difficulty": "TRAINING",
+      "squadMax": 12,
+      "matchUnlockModeId": "mode_normal_training",
+      "matchUnlockParam": 2,
+      "stageIdInModeList": [
+        "act2vmulti-tr03"
+      ]
+    },
+    "mode_normal_ordinary": {
+      "type": "NORMAL",
+      "difficulty": "ORDINARY",
+      "squadMax": 10,
+      "matchUnlockModeId": "mode_normal_training",
+      "matchUnlockParam": 2,
+      "stageIdInModeList": [
+        "act2vmulti-01",
+        "act2vmulti-02",
+        "act2vmulti-03",
+        "act2vmulti-04",
+        "act2vmulti-05",
+        "act2vmulti-06",
+        "act2vmulti-07"
+      ]
+    },
+    "mode_football_ordinary": {
+      "type": "FOOTBALL",
+      "difficulty": "ORDINARY",
+      "squadMax": 10,
+      "matchUnlockModeId": "mode_football_training",
+      "matchUnlockParam": 1,
+      "stageIdInModeList": [
+        "act2vmulti-ft01"
+      ]
+    },
+    "mode_defence_ordinary": {
+      "type": "DEFENCE",
+      "difficulty": "ORDINARY",
+      "squadMax": 12,
+      "matchUnlockModeId": "mode_defence_training",
+      "matchUnlockParam": 2,
+      "stageIdInModeList": [
+        "act2vmulti-de01"
+      ]
+    },
+    "mode_normal_difficulty": {
+      "type": "NORMAL",
+      "difficulty": "DIFFICULTY",
+      "squadMax": 10,
+      "matchUnlockModeId": "mode_normal_ordinary",
+      "matchUnlockParam": 9,
+      "stageIdInModeList": [
+        "act2vmulti-ex01",
+        "act2vmulti-ex02",
+        "act2vmulti-ex03",
+        "act2vmulti-ex04",
+        "act2vmulti-ex05",
+        "act2vmulti-ex06",
+        "act2vmulti-ex07"
+      ]
+    },
+    "mode_football_difficulty": {
+      "type": "FOOTBALL",
+      "difficulty": "DIFFICULTY",
+      "squadMax": 10,
+      "matchUnlockModeId": "mode_football_ordinary",
+      "matchUnlockParam": 4,
+      "stageIdInModeList": [
+        "act2vmulti-ft02"
+      ]
+    },
+    "mode_defence_difficulty": {
+      "type": "DEFENCE",
+      "difficulty": "DIFFICULTY",
+      "squadMax": 12,
+      "matchUnlockModeId": "mode_defence_ordinary",
+      "matchUnlockParam": 7,
+      "stageIdInModeList": [
+        "act2vmulti-de02"
+      ]
+    }
+  },
+  "mapDatas": {
+    "act2vmulti-tr01": {
+      "stageId": "act2vmulti-tr01",
+      "modeId": "mode_normal_training",
+      "sortId": 1,
+      "missionIdList": [
+        "2vmultiMissionActivitytr_1",
+        "2vmultiMissionActivitytr_2",
+        "2vmultiMissionActivitytr_3"
+      ]
+    },
+    "act2vmulti-tr02": {
+      "stageId": "act2vmulti-tr02",
+      "modeId": "mode_football_training",
+      "sortId": 2,
+      "missionIdList": [
+        "2vmultiMissionActivitytr_1",
+        "2vmultiMissionActivitytr_2",
+        "2vmultiMissionActivitytr_3"
+      ]
+    },
+    "act2vmulti-tr03": {
+      "stageId": "act2vmulti-tr03",
+      "modeId": "mode_defence_training",
+      "sortId": 3,
+      "missionIdList": [
+        "2vmultiMissionActivitytr_1",
+        "2vmultiMissionActivitytr_2",
+        "2vmultiMissionActivitytr_3"
+      ]
+    },
+    "act2vmulti-01": {
+      "stageId": "act2vmulti-01",
+      "modeId": "mode_normal_ordinary",
+      "sortId": 1,
+      "missionIdList": [
+        "2vmultiMissionActivity1_1",
+        "2vmultiMissionActivity1_2",
+        "2vmultiMissionActivity1_3"
+      ]
+    },
+    "act2vmulti-02": {
+      "stageId": "act2vmulti-02",
+      "modeId": "mode_normal_ordinary",
+      "sortId": 2,
+      "missionIdList": [
+        "2vmultiMissionActivity2_1",
+        "2vmultiMissionActivity2_2",
+        "2vmultiMissionActivity2_3"
+      ]
+    },
+    "act2vmulti-03": {
+      "stageId": "act2vmulti-03",
+      "modeId": "mode_normal_ordinary",
+      "sortId": 3,
+      "missionIdList": [
+        "2vmultiMissionActivity3_1",
+        "2vmultiMissionActivity3_2",
+        "2vmultiMissionActivity3_3"
+      ]
+    },
+    "act2vmulti-04": {
+      "stageId": "act2vmulti-04",
+      "modeId": "mode_normal_ordinary",
+      "sortId": 4,
+      "missionIdList": [
+        "2vmultiMissionActivity4_1",
+        "2vmultiMissionActivity4_2",
+        "2vmultiMissionActivity4_3"
+      ]
+    },
+    "act2vmulti-05": {
+      "stageId": "act2vmulti-05",
+      "modeId": "mode_normal_ordinary",
+      "sortId": 5,
+      "missionIdList": [
+        "2vmultiMissionActivity5_1",
+        "2vmultiMissionActivity5_2",
+        "2vmultiMissionActivity5_3"
+      ]
+    },
+    "act2vmulti-06": {
+      "stageId": "act2vmulti-06",
+      "modeId": "mode_normal_ordinary",
+      "sortId": 6,
+      "missionIdList": [
+        "2vmultiMissionActivity6_1",
+        "2vmultiMissionActivity6_2",
+        "2vmultiMissionActivity6_3"
+      ]
+    },
+    "act2vmulti-07": {
+      "stageId": "act2vmulti-07",
+      "modeId": "mode_normal_ordinary",
+      "sortId": 7,
+      "missionIdList": [
+        "2vmultiMissionActivity7_1",
+        "2vmultiMissionActivity7_2",
+        "2vmultiMissionActivity7_3"
+      ]
+    },
+    "act2vmulti-ft01": {
+      "stageId": "act2vmulti-ft01",
+      "modeId": "mode_football_ordinary",
+      "sortId": 8,
+      "missionIdList": [
+        "2vmultiMissionActivityft_1"
+      ]
+    },
+    "act2vmulti-de01": {
+      "stageId": "act2vmulti-de01",
+      "modeId": "mode_defence_ordinary",
+      "sortId": 9,
+      "missionIdList": [
+        "2vmultiMissionActivityde_1"
+      ]
+    },
+    "act2vmulti-ex01": {
+      "stageId": "act2vmulti-ex01",
+      "modeId": "mode_normal_difficulty",
+      "sortId": 1,
+      "missionIdList": [
+        "2vmultiMissionActivity1_1",
+        "2vmultiMissionActivity1_2",
+        "2vmultiMissionActivity1_3"
+      ]
+    },
+    "act2vmulti-ex02": {
+      "stageId": "act2vmulti-ex02",
+      "modeId": "mode_normal_difficulty",
+      "sortId": 2,
+      "missionIdList": [
+        "2vmultiMissionActivity2_1",
+        "2vmultiMissionActivity2_2",
+        "2vmultiMissionActivity2_3"
+      ]
+    },
+    "act2vmulti-ex03": {
+      "stageId": "act2vmulti-ex03",
+      "modeId": "mode_normal_difficulty",
+      "sortId": 3,
+      "missionIdList": [
+        "2vmultiMissionActivity3_1",
+        "2vmultiMissionActivity3_2",
+        "2vmultiMissionActivity3_3"
+      ]
+    },
+    "act2vmulti-ex04": {
+      "stageId": "act2vmulti-ex04",
+      "modeId": "mode_normal_difficulty",
+      "sortId": 4,
+      "missionIdList": [
+        "2vmultiMissionActivity4_1",
+        "2vmultiMissionActivity4_2",
+        "2vmultiMissionActivity4_3"
+      ]
+    },
+    "act2vmulti-ex05": {
+      "stageId": "act2vmulti-ex05",
+      "modeId": "mode_normal_difficulty",
+      "sortId": 5,
+      "missionIdList": [
+        "2vmultiMissionActivity5_1",
+        "2vmultiMissionActivity5_2",
+        "2vmultiMissionActivity5_3"
+      ]
+    },
+    "act2vmulti-ex06": {
+      "stageId": "act2vmulti-ex06",
+      "modeId": "mode_normal_difficulty",
+      "sortId": 6,
+      "missionIdList": [
+        "2vmultiMissionActivity6_1",
+        "2vmultiMissionActivity6_2",
+        "2vmultiMissionActivity6_3"
+      ]
+    },
+    "act2vmulti-ex07": {
+      "stageId": "act2vmulti-ex07",
+      "modeId": "mode_normal_difficulty",
+      "sortId": 7,
+      "missionIdList": [
+        "2vmultiMissionActivity7_1",
+        "2vmultiMissionActivity7_2",
+        "2vmultiMissionActivity7_3"
+      ]
+    },
+    "act2vmulti-ft02": {
+      "stageId": "act2vmulti-ft02",
+      "modeId": "mode_football_difficulty",
+      "sortId": 8,
+      "missionIdList": [
+        "2vmultiMissionActivityft_1"
+      ]
+    },
+    "act2vmulti-de02": {
+      "stageId": "act2vmulti-de02",
+      "modeId": "mode_defence_difficulty",
+      "sortId": 9,
+      "missionIdList": [
+        "2vmultiMissionActivityde_1"
+      ]
+    }
+  },
+  "targetMissionDatas": {
+    "2vmultiMissionActivity1_1": {
+      "id": "2vmultiMissionActivity1_1",
+      "sortId": 1,
+      "starNum": 1
+    },
+    "2vmultiMissionActivity1_2": {
+      "id": "2vmultiMissionActivity1_2",
+      "sortId": 2,
+      "starNum": 1
+    },
+    "2vmultiMissionActivity1_3": {
+      "id": "2vmultiMissionActivity1_3",
+      "sortId": 3,
+      "starNum": 1
+    },
+    "2vmultiMissionActivity2_1": {
+      "id": "2vmultiMissionActivity2_1",
+      "sortId": 1,
+      "starNum": 1
+    },
+    "2vmultiMissionActivity2_2": {
+      "id": "2vmultiMissionActivity2_2",
+      "sortId": 2,
+      "starNum": 1
+    },
+    "2vmultiMissionActivity2_3": {
+      "id": "2vmultiMissionActivity2_3",
+      "sortId": 3,
+      "starNum": 1
+    },
+    "2vmultiMissionActivity3_1": {
+      "id": "2vmultiMissionActivity3_1",
+      "sortId": 1,
+      "starNum": 1
+    },
+    "2vmultiMissionActivity3_2": {
+      "id": "2vmultiMissionActivity3_2",
+      "sortId": 2,
+      "starNum": 1
+    },
+    "2vmultiMissionActivity3_3": {
+      "id": "2vmultiMissionActivity3_3",
+      "sortId": 3,
+      "starNum": 1
+    },
+    "2vmultiMissionActivity4_1": {
+      "id": "2vmultiMissionActivity4_1",
+      "sortId": 1,
+      "starNum": 1
+    },
+    "2vmultiMissionActivity4_2": {
+      "id": "2vmultiMissionActivity4_2",
+      "sortId": 2,
+      "starNum": 1
+    },
+    "2vmultiMissionActivity4_3": {
+      "id": "2vmultiMissionActivity4_3",
+      "sortId": 3,
+      "starNum": 1
+    },
+    "2vmultiMissionActivity5_1": {
+      "id": "2vmultiMissionActivity5_1",
+      "sortId": 1,
+      "starNum": 1
+    },
+    "2vmultiMissionActivity5_2": {
+      "id": "2vmultiMissionActivity5_2",
+      "sortId": 2,
+      "starNum": 1
+    },
+    "2vmultiMissionActivity5_3": {
+      "id": "2vmultiMissionActivity5_3",
+      "sortId": 3,
+      "starNum": 1
+    },
+    "2vmultiMissionActivity6_1": {
+      "id": "2vmultiMissionActivity6_1",
+      "sortId": 1,
+      "starNum": 1
+    },
+    "2vmultiMissionActivity6_2": {
+      "id": "2vmultiMissionActivity6_2",
+      "sortId": 2,
+      "starNum": 1
+    },
+    "2vmultiMissionActivity6_3": {
+      "id": "2vmultiMissionActivity6_3",
+      "sortId": 3,
+      "starNum": 1
+    },
+    "2vmultiMissionActivity7_1": {
+      "id": "2vmultiMissionActivity7_1",
+      "sortId": 1,
+      "starNum": 1
+    },
+    "2vmultiMissionActivity7_2": {
+      "id": "2vmultiMissionActivity7_2",
+      "sortId": 2,
+      "starNum": 1
+    },
+    "2vmultiMissionActivity7_3": {
+      "id": "2vmultiMissionActivity7_3",
+      "sortId": 3,
+      "starNum": 1
+    },
+    "2vmultiMissionActivityft_1": {
+      "id": "2vmultiMissionActivityft_1",
+      "sortId": 1,
+      "starNum": 1
+    },
+    "2vmultiMissionActivityde_1": {
+      "id": "2vmultiMissionActivityde_1",
+      "sortId": 1,
+      "starNum": 1
+    },
+    "2vmultiMissionActivitytr_1": {
+      "id": "2vmultiMissionActivitytr_1",
+      "sortId": 1,
+      "starNum": 1
+    },
+    "2vmultiMissionActivitytr_2": {
+      "id": "2vmultiMissionActivitytr_2",
+      "sortId": 2,
+      "starNum": 1
+    },
+    "2vmultiMissionActivitytr_3": {
+      "id": "2vmultiMissionActivitytr_3",
+      "sortId": 3,
+      "starNum": 1
+    }
+  },
+  "mileStoneList": [
+    {
+      "mileStoneId": "mileStone_1",
+      "mileStoneLvl": 1,
+      "needPointCnt": 40,
+      "rewardItem": {
+        "id": "30063",
+        "count": 2,
+        "type": "MATERIAL"
+      }
+    },
+    {
+      "mileStoneId": "mileStone_2",
+      "mileStoneLvl": 2,
+      "needPointCnt": 80,
+      "rewardItem": {
+        "id": "4001",
+        "count": 5000,
+        "type": "GOLD"
+      }
+    },
+    {
+      "mileStoneId": "mileStone_3",
+      "mileStoneLvl": 3,
+      "needPointCnt": 120,
+      "rewardItem": {
+        "id": "2003",
+        "count": 5,
+        "type": "CARD_EXP"
+      }
+    },
+    {
+      "mileStoneId": "mileStone_4",
+      "mileStoneLvl": 4,
+      "needPointCnt": 160,
+      "rewardItem": {
+        "id": "31073",
+        "count": 2,
+        "type": "MATERIAL"
+      }
+    },
+    {
+      "mileStoneId": "mileStone_5",
+      "mileStoneLvl": 5,
+      "needPointCnt": 200,
+      "rewardItem": {
+        "id": "3301",
+        "count": 10,
+        "type": "MATERIAL"
+      }
+    },
+    {
+      "mileStoneId": "mileStone_6",
+      "mileStoneLvl": 6,
+      "needPointCnt": 250,
+      "rewardItem": {
+        "id": "30094",
+        "count": 1,
+        "type": "MATERIAL"
+      }
+    },
+    {
+      "mileStoneId": "mileStone_7",
+      "mileStoneLvl": 7,
+      "needPointCnt": 300,
+      "rewardItem": {
+        "id": "31083",
+        "count": 2,
+        "type": "MATERIAL"
+      }
+    },
+    {
+      "mileStoneId": "mileStone_8",
+      "mileStoneLvl": 8,
+      "needPointCnt": 350,
+      "rewardItem": {
+        "id": "4001",
+        "count": 5000,
+        "type": "GOLD"
+      }
+    },
+    {
+      "mileStoneId": "mileStone_9",
+      "mileStoneLvl": 9,
+      "needPointCnt": 400,
+      "rewardItem": {
+        "id": "3401",
+        "count": 100,
+        "type": "MATERIAL"
+      }
+    },
+    {
+      "mileStoneId": "mileStone_10",
+      "mileStoneLvl": 10,
+      "needPointCnt": 450,
+      "rewardItem": {
+        "id": "30063",
+        "count": 2,
+        "type": "MATERIAL"
+      }
+    },
+    {
+      "mileStoneId": "mileStone_11",
+      "mileStoneLvl": 11,
+      "needPointCnt": 515,
+      "rewardItem": {
+        "id": "4001",
+        "count": 10000,
+        "type": "GOLD"
+      }
+    },
+    {
+      "mileStoneId": "mileStone_12",
+      "mileStoneLvl": 12,
+      "needPointCnt": 580,
+      "rewardItem": {
+        "id": "2003",
+        "count": 10,
+        "type": "CARD_EXP"
+      }
+    },
+    {
+      "mileStoneId": "mileStone_13",
+      "mileStoneLvl": 13,
+      "needPointCnt": 645,
+      "rewardItem": {
+        "id": "31073",
+        "count": 2,
+        "type": "MATERIAL"
+      }
+    },
+    {
+      "mileStoneId": "mileStone_14",
+      "mileStoneLvl": 14,
+      "needPointCnt": 710,
+      "rewardItem": {
+        "id": "3301",
+        "count": 10,
+        "type": "MATERIAL"
+      }
+    },
+    {
+      "mileStoneId": "mileStone_15",
+      "mileStoneLvl": 15,
+      "needPointCnt": 775,
+      "rewardItem": {
+        "id": "7003",
+        "count": 1,
+        "type": "TKT_GACHA"
+      }
+    },
+    {
+      "mileStoneId": "mileStone_16",
+      "mileStoneLvl": 16,
+      "needPointCnt": 860,
+      "rewardItem": {
+        "id": "31083",
+        "count": 2,
+        "type": "MATERIAL"
+      }
+    },
+    {
+      "mileStoneId": "mileStone_17",
+      "mileStoneLvl": 17,
+      "needPointCnt": 945,
+      "rewardItem": {
+        "id": "4001",
+        "count": 10000,
+        "type": "GOLD"
+      }
+    },
+    {
+      "mileStoneId": "mileStone_18",
+      "mileStoneLvl": 18,
+      "needPointCnt": 1030,
+      "rewardItem": {
+        "id": "3401",
+        "count": 100,
+        "type": "MATERIAL"
+      }
+    },
+    {
+      "mileStoneId": "mileStone_19",
+      "mileStoneLvl": 19,
+      "needPointCnt": 1115,
+      "rewardItem": {
+        "id": "30063",
+        "count": 2,
+        "type": "MATERIAL"
+      }
+    },
+    {
+      "mileStoneId": "mileStone_20",
+      "mileStoneLvl": 20,
+      "needPointCnt": 1200,
+      "rewardItem": {
+        "id": "mod_update_token_1",
+        "count": 15,
+        "type": "MATERIAL"
+      }
+    },
+    {
+      "mileStoneId": "mileStone_21",
+      "mileStoneLvl": 21,
+      "needPointCnt": 1300,
+      "rewardItem": {
+        "id": "2003",
+        "count": 10,
+        "type": "CARD_EXP"
+      }
+    },
+    {
+      "mileStoneId": "mileStone_22",
+      "mileStoneLvl": 22,
+      "needPointCnt": 1400,
+      "rewardItem": {
+        "id": "31073",
+        "count": 2,
+        "type": "MATERIAL"
+      }
+    },
+    {
+      "mileStoneId": "mileStone_23",
+      "mileStoneLvl": 23,
+      "needPointCnt": 1500,
+      "rewardItem": {
+        "id": "3302",
+        "count": 5,
+        "type": "MATERIAL"
+      }
+    },
+    {
+      "mileStoneId": "mileStone_24",
+      "mileStoneLvl": 24,
+      "needPointCnt": 1600,
+      "rewardItem": {
+        "id": "31024",
+        "count": 1,
+        "type": "MATERIAL"
+      }
+    },
+    {
+      "mileStoneId": "mileStone_25",
+      "mileStoneLvl": 25,
+      "needPointCnt": 1700,
+      "rewardItem": {
+        "id": "nc_sports_1",
+        "count": 1,
+        "type": "NAME_CARD_SKIN"
+      }
+    },
+    {
+      "mileStoneId": "mileStone_26",
+      "mileStoneLvl": 26,
+      "needPointCnt": 1810,
+      "rewardItem": {
+        "id": "4001",
+        "count": 10000,
+        "type": "GOLD"
+      }
+    },
+    {
+      "mileStoneId": "mileStone_27",
+      "mileStoneLvl": 27,
+      "needPointCnt": 1920,
+      "rewardItem": {
+        "id": "3401",
+        "count": 100,
+        "type": "MATERIAL"
+      }
+    },
+    {
+      "mileStoneId": "mileStone_28",
+      "mileStoneLvl": 28,
+      "needPointCnt": 2030,
+      "rewardItem": {
+        "id": "31083",
+        "count": 2,
+        "type": "MATERIAL"
+      }
+    },
+    {
+      "mileStoneId": "mileStone_29",
+      "mileStoneLvl": 29,
+      "needPointCnt": 2140,
+      "rewardItem": {
+        "id": "mod_update_token_2",
+        "count": 5,
+        "type": "MATERIAL"
+      }
+    },
+    {
+      "mileStoneId": "mileStone_30",
+      "mileStoneLvl": 30,
+      "needPointCnt": 2250,
+      "rewardItem": {
+        "id": "2003",
+        "count": 10,
+        "type": "CARD_EXP"
+      }
+    },
+    {
+      "mileStoneId": "mileStone_31",
+      "mileStoneLvl": 31,
+      "needPointCnt": 2370,
+      "rewardItem": {
+        "id": "30155",
+        "count": 1,
+        "type": "MATERIAL"
+      }
+    },
+    {
+      "mileStoneId": "mileStone_32",
+      "mileStoneLvl": 32,
+      "needPointCnt": 2490,
+      "rewardItem": {
+        "id": "3302",
+        "count": 5,
+        "type": "MATERIAL"
+      }
+    },
+    {
+      "mileStoneId": "mileStone_33",
+      "mileStoneLvl": 33,
+      "needPointCnt": 2610,
+      "rewardItem": {
+        "id": "30094",
+        "count": 1,
+        "type": "MATERIAL"
+      }
+    },
+    {
+      "mileStoneId": "mileStone_34",
+      "mileStoneLvl": 34,
+      "needPointCnt": 2730,
+      "rewardItem": {
+        "id": "30063",
+        "count": 2,
+        "type": "MATERIAL"
+      }
+    },
+    {
+      "mileStoneId": "mileStone_35",
+      "mileStoneLvl": 35,
+      "needPointCnt": 2850,
+      "rewardItem": {
+        "id": "char_376_therex@marthe#7",
+        "count": 1,
+        "type": "CHAR_SKIN"
+      }
+    },
+    {
+      "mileStoneId": "mileStone_36",
+      "mileStoneLvl": 36,
+      "needPointCnt": 2970,
+      "rewardItem": {
+        "id": "3401",
+        "count": 100,
+        "type": "MATERIAL"
+      }
+    },
+    {
+      "mileStoneId": "mileStone_37",
+      "mileStoneLvl": 37,
+      "needPointCnt": 3090,
+      "rewardItem": {
+        "id": "31073",
+        "count": 2,
+        "type": "MATERIAL"
+      }
+    },
+    {
+      "mileStoneId": "mileStone_38",
+      "mileStoneLvl": 38,
+      "needPointCnt": 3210,
+      "rewardItem": {
+        "id": "4001",
+        "count": 10000,
+        "type": "GOLD"
+      }
+    },
+    {
+      "mileStoneId": "mileStone_39",
+      "mileStoneLvl": 39,
+      "needPointCnt": 3330,
+      "rewardItem": {
+        "id": "2004",
+        "count": 5,
+        "type": "CARD_EXP"
+      }
+    },
+    {
+      "mileStoneId": "mileStone_40",
+      "mileStoneLvl": 40,
+      "needPointCnt": 3450,
+      "rewardItem": {
+        "id": "31083",
+        "count": 2,
+        "type": "MATERIAL"
+      }
+    },
+    {
+      "mileStoneId": "mileStone_41",
+      "mileStoneLvl": 41,
+      "needPointCnt": 3570,
+      "rewardItem": {
+        "id": "3303",
+        "count": 5,
+        "type": "MATERIAL"
+      }
+    },
+    {
+      "mileStoneId": "mileStone_42",
+      "mileStoneLvl": 42,
+      "needPointCnt": 3690,
+      "rewardItem": {
+        "id": "31024",
+        "count": 1,
+        "type": "MATERIAL"
+      }
+    },
+    {
+      "mileStoneId": "mileStone_43",
+      "mileStoneLvl": 43,
+      "needPointCnt": 3810,
+      "rewardItem": {
+        "id": "30063",
+        "count": 2,
+        "type": "MATERIAL"
+      }
+    },
+    {
+      "mileStoneId": "mileStone_44",
+      "mileStoneLvl": 44,
+      "needPointCnt": 3930,
+      "rewardItem": {
+        "id": "4001",
+        "count": 10000,
+        "type": "GOLD"
+      }
+    },
+    {
+      "mileStoneId": "mileStone_45",
+      "mileStoneLvl": 45,
+      "needPointCnt": 4050,
+      "rewardItem": {
+        "id": "30155",
+        "count": 1,
+        "type": "MATERIAL"
+      }
+    }
+  ],
+  "stageStarRewardDatas": {
+    "act2vmulti-tr01": {
+      "starRewardDatas": [
+        {
+          "starNum": 1,
+          "rewards": [
+            {
+              "id": "act2vmulti_token_cap",
+              "count": 0,
+              "type": "ACTIVITY_ITEM"
+            }
+          ],
+          "dailyMissionPoint": 0
+        },
+        {
+          "starNum": 2,
+          "rewards": [
+            {
+              "id": "act2vmulti_token_cap",
+              "count": 0,
+              "type": "ACTIVITY_ITEM"
+            }
+          ],
+          "dailyMissionPoint": 0
+        },
+        {
+          "starNum": 3,
+          "rewards": [
+            {
+              "id": "act2vmulti_token_cap",
+              "count": 0,
+              "type": "ACTIVITY_ITEM"
+            }
+          ],
+          "dailyMissionPoint": 0
+        }
+      ]
+    },
+    "act2vmulti-01": {
+      "starRewardDatas": [
+        {
+          "starNum": 1,
+          "rewards": [
+            {
+              "id": "act2vmulti_token_cap",
+              "count": 20,
+              "type": "ACTIVITY_ITEM"
+            }
+          ],
+          "dailyMissionPoint": 20
+        },
+        {
+          "starNum": 2,
+          "rewards": [
+            {
+              "id": "act2vmulti_token_cap",
+              "count": 40,
+              "type": "ACTIVITY_ITEM"
+            }
+          ],
+          "dailyMissionPoint": 40
+        },
+        {
+          "starNum": 3,
+          "rewards": [
+            {
+              "id": "act2vmulti_token_cap",
+              "count": 60,
+              "type": "ACTIVITY_ITEM"
+            }
+          ],
+          "dailyMissionPoint": 60
+        }
+      ]
+    },
+    "act2vmulti-02": {
+      "starRewardDatas": [
+        {
+          "starNum": 1,
+          "rewards": [
+            {
+              "id": "act2vmulti_token_cap",
+              "count": 20,
+              "type": "ACTIVITY_ITEM"
+            }
+          ],
+          "dailyMissionPoint": 20
+        },
+        {
+          "starNum": 2,
+          "rewards": [
+            {
+              "id": "act2vmulti_token_cap",
+              "count": 40,
+              "type": "ACTIVITY_ITEM"
+            }
+          ],
+          "dailyMissionPoint": 40
+        },
+        {
+          "starNum": 3,
+          "rewards": [
+            {
+              "id": "act2vmulti_token_cap",
+              "count": 60,
+              "type": "ACTIVITY_ITEM"
+            }
+          ],
+          "dailyMissionPoint": 60
+        }
+      ]
+    },
+    "act2vmulti-03": {
+      "starRewardDatas": [
+        {
+          "starNum": 1,
+          "rewards": [
+            {
+              "id": "act2vmulti_token_cap",
+              "count": 20,
+              "type": "ACTIVITY_ITEM"
+            }
+          ],
+          "dailyMissionPoint": 20
+        },
+        {
+          "starNum": 2,
+          "rewards": [
+            {
+              "id": "act2vmulti_token_cap",
+              "count": 40,
+              "type": "ACTIVITY_ITEM"
+            }
+          ],
+          "dailyMissionPoint": 40
+        },
+        {
+          "starNum": 3,
+          "rewards": [
+            {
+              "id": "act2vmulti_token_cap",
+              "count": 60,
+              "type": "ACTIVITY_ITEM"
+            }
+          ],
+          "dailyMissionPoint": 60
+        }
+      ]
+    },
+    "act2vmulti-04": {
+      "starRewardDatas": [
+        {
+          "starNum": 1,
+          "rewards": [
+            {
+              "id": "act2vmulti_token_cap",
+              "count": 20,
+              "type": "ACTIVITY_ITEM"
+            }
+          ],
+          "dailyMissionPoint": 20
+        },
+        {
+          "starNum": 2,
+          "rewards": [
+            {
+              "id": "act2vmulti_token_cap",
+              "count": 40,
+              "type": "ACTIVITY_ITEM"
+            }
+          ],
+          "dailyMissionPoint": 40
+        },
+        {
+          "starNum": 3,
+          "rewards": [
+            {
+              "id": "act2vmulti_token_cap",
+              "count": 60,
+              "type": "ACTIVITY_ITEM"
+            }
+          ],
+          "dailyMissionPoint": 60
+        }
+      ]
+    },
+    "act2vmulti-05": {
+      "starRewardDatas": [
+        {
+          "starNum": 1,
+          "rewards": [
+            {
+              "id": "act2vmulti_token_cap",
+              "count": 20,
+              "type": "ACTIVITY_ITEM"
+            }
+          ],
+          "dailyMissionPoint": 20
+        },
+        {
+          "starNum": 2,
+          "rewards": [
+            {
+              "id": "act2vmulti_token_cap",
+              "count": 40,
+              "type": "ACTIVITY_ITEM"
+            }
+          ],
+          "dailyMissionPoint": 40
+        },
+        {
+          "starNum": 3,
+          "rewards": [
+            {
+              "id": "act2vmulti_token_cap",
+              "count": 60,
+              "type": "ACTIVITY_ITEM"
+            }
+          ],
+          "dailyMissionPoint": 60
+        }
+      ]
+    },
+    "act2vmulti-06": {
+      "starRewardDatas": [
+        {
+          "starNum": 1,
+          "rewards": [
+            {
+              "id": "act2vmulti_token_cap",
+              "count": 20,
+              "type": "ACTIVITY_ITEM"
+            }
+          ],
+          "dailyMissionPoint": 20
+        },
+        {
+          "starNum": 2,
+          "rewards": [
+            {
+              "id": "act2vmulti_token_cap",
+              "count": 40,
+              "type": "ACTIVITY_ITEM"
+            }
+          ],
+          "dailyMissionPoint": 40
+        },
+        {
+          "starNum": 3,
+          "rewards": [
+            {
+              "id": "act2vmulti_token_cap",
+              "count": 60,
+              "type": "ACTIVITY_ITEM"
+            }
+          ],
+          "dailyMissionPoint": 60
+        }
+      ]
+    },
+    "act2vmulti-07": {
+      "starRewardDatas": [
+        {
+          "starNum": 1,
+          "rewards": [
+            {
+              "id": "act2vmulti_token_cap",
+              "count": 20,
+              "type": "ACTIVITY_ITEM"
+            }
+          ],
+          "dailyMissionPoint": 20
+        },
+        {
+          "starNum": 2,
+          "rewards": [
+            {
+              "id": "act2vmulti_token_cap",
+              "count": 40,
+              "type": "ACTIVITY_ITEM"
+            }
+          ],
+          "dailyMissionPoint": 40
+        },
+        {
+          "starNum": 3,
+          "rewards": [
+            {
+              "id": "act2vmulti_token_cap",
+              "count": 60,
+              "type": "ACTIVITY_ITEM"
+            }
+          ],
+          "dailyMissionPoint": 60
+        }
+      ]
+    },
+    "act2vmulti-ex01": {
+      "starRewardDatas": [
+        {
+          "starNum": 1,
+          "rewards": [
+            {
+              "id": "act2vmulti_token_cap",
+              "count": 25,
+              "type": "ACTIVITY_ITEM"
+            }
+          ],
+          "dailyMissionPoint": 25
+        },
+        {
+          "starNum": 2,
+          "rewards": [
+            {
+              "id": "act2vmulti_token_cap",
+              "count": 60,
+              "type": "ACTIVITY_ITEM"
+            }
+          ],
+          "dailyMissionPoint": 60
+        },
+        {
+          "starNum": 3,
+          "rewards": [
+            {
+              "id": "act2vmulti_token_cap",
+              "count": 100,
+              "type": "ACTIVITY_ITEM"
+            }
+          ],
+          "dailyMissionPoint": 100
+        }
+      ]
+    },
+    "act2vmulti-ex02": {
+      "starRewardDatas": [
+        {
+          "starNum": 1,
+          "rewards": [
+            {
+              "id": "act2vmulti_token_cap",
+              "count": 25,
+              "type": "ACTIVITY_ITEM"
+            }
+          ],
+          "dailyMissionPoint": 25
+        },
+        {
+          "starNum": 2,
+          "rewards": [
+            {
+              "id": "act2vmulti_token_cap",
+              "count": 60,
+              "type": "ACTIVITY_ITEM"
+            }
+          ],
+          "dailyMissionPoint": 60
+        },
+        {
+          "starNum": 3,
+          "rewards": [
+            {
+              "id": "act2vmulti_token_cap",
+              "count": 100,
+              "type": "ACTIVITY_ITEM"
+            }
+          ],
+          "dailyMissionPoint": 100
+        }
+      ]
+    },
+    "act2vmulti-ex03": {
+      "starRewardDatas": [
+        {
+          "starNum": 1,
+          "rewards": [
+            {
+              "id": "act2vmulti_token_cap",
+              "count": 25,
+              "type": "ACTIVITY_ITEM"
+            }
+          ],
+          "dailyMissionPoint": 25
+        },
+        {
+          "starNum": 2,
+          "rewards": [
+            {
+              "id": "act2vmulti_token_cap",
+              "count": 60,
+              "type": "ACTIVITY_ITEM"
+            }
+          ],
+          "dailyMissionPoint": 60
+        },
+        {
+          "starNum": 3,
+          "rewards": [
+            {
+              "id": "act2vmulti_token_cap",
+              "count": 100,
+              "type": "ACTIVITY_ITEM"
+            }
+          ],
+          "dailyMissionPoint": 100
+        }
+      ]
+    },
+    "act2vmulti-ex04": {
+      "starRewardDatas": [
+        {
+          "starNum": 1,
+          "rewards": [
+            {
+              "id": "act2vmulti_token_cap",
+              "count": 25,
+              "type": "ACTIVITY_ITEM"
+            }
+          ],
+          "dailyMissionPoint": 25
+        },
+        {
+          "starNum": 2,
+          "rewards": [
+            {
+              "id": "act2vmulti_token_cap",
+              "count": 60,
+              "type": "ACTIVITY_ITEM"
+            }
+          ],
+          "dailyMissionPoint": 60
+        },
+        {
+          "starNum": 3,
+          "rewards": [
+            {
+              "id": "act2vmulti_token_cap",
+              "count": 100,
+              "type": "ACTIVITY_ITEM"
+            }
+          ],
+          "dailyMissionPoint": 100
+        }
+      ]
+    },
+    "act2vmulti-ex05": {
+      "starRewardDatas": [
+        {
+          "starNum": 1,
+          "rewards": [
+            {
+              "id": "act2vmulti_token_cap",
+              "count": 25,
+              "type": "ACTIVITY_ITEM"
+            }
+          ],
+          "dailyMissionPoint": 25
+        },
+        {
+          "starNum": 2,
+          "rewards": [
+            {
+              "id": "act2vmulti_token_cap",
+              "count": 60,
+              "type": "ACTIVITY_ITEM"
+            }
+          ],
+          "dailyMissionPoint": 60
+        },
+        {
+          "starNum": 3,
+          "rewards": [
+            {
+              "id": "act2vmulti_token_cap",
+              "count": 100,
+              "type": "ACTIVITY_ITEM"
+            }
+          ],
+          "dailyMissionPoint": 100
+        }
+      ]
+    },
+    "act2vmulti-ex06": {
+      "starRewardDatas": [
+        {
+          "starNum": 1,
+          "rewards": [
+            {
+              "id": "act2vmulti_token_cap",
+              "count": 25,
+              "type": "ACTIVITY_ITEM"
+            }
+          ],
+          "dailyMissionPoint": 25
+        },
+        {
+          "starNum": 2,
+          "rewards": [
+            {
+              "id": "act2vmulti_token_cap",
+              "count": 60,
+              "type": "ACTIVITY_ITEM"
+            }
+          ],
+          "dailyMissionPoint": 60
+        },
+        {
+          "starNum": 3,
+          "rewards": [
+            {
+              "id": "act2vmulti_token_cap",
+              "count": 100,
+              "type": "ACTIVITY_ITEM"
+            }
+          ],
+          "dailyMissionPoint": 100
+        }
+      ]
+    },
+    "act2vmulti-ex07": {
+      "starRewardDatas": [
+        {
+          "starNum": 1,
+          "rewards": [
+            {
+              "id": "act2vmulti_token_cap",
+              "count": 25,
+              "type": "ACTIVITY_ITEM"
+            }
+          ],
+          "dailyMissionPoint": 25
+        },
+        {
+          "starNum": 2,
+          "rewards": [
+            {
+              "id": "act2vmulti_token_cap",
+              "count": 60,
+              "type": "ACTIVITY_ITEM"
+            }
+          ],
+          "dailyMissionPoint": 60
+        },
+        {
+          "starNum": 3,
+          "rewards": [
+            {
+              "id": "act2vmulti_token_cap",
+              "count": 100,
+              "type": "ACTIVITY_ITEM"
+            }
+          ],
+          "dailyMissionPoint": 100
+        }
+      ]
+    }
+  },
+  "reportDataList": [
+    {
+      "id": "report_01",
+      "sortId": 1
+    },
+    {
+      "id": "report_02",
+      "sortId": 2
+    },
+    {
+      "id": "report_03",
+      "sortId": 3
+    },
+    {
+      "id": "report_04",
+      "sortId": 4
+    },
+    {
+      "id": "report_05",
+      "sortId": 5
+    },
+    {
+      "id": "report_06",
+      "sortId": 6
+    },
+    {
+      "id": "report_07",
+      "sortId": 7
+    },
+    {
+      "id": "report_08",
+      "sortId": 8
+    }
+  ],
+  "tempCharDataList": [
+    {
+      "charId": "char_508_aguard",
+      "level": 80,
+      "evolvePhase": "PHASE_2",
+      "mainSkillLevel": 7,
+      "specializeLevel": 3,
+      "potentialRank": 0,
+      "favorPoint": 25570
+    },
+    {
+      "charId": "char_511_asnipe",
+      "level": 80,
+      "evolvePhase": "PHASE_2",
+      "mainSkillLevel": 7,
+      "specializeLevel": 3,
+      "potentialRank": 0,
+      "favorPoint": 25570
+    },
+    {
+      "charId": "char_509_acast",
+      "level": 80,
+      "evolvePhase": "PHASE_2",
+      "mainSkillLevel": 7,
+      "specializeLevel": 3,
+      "potentialRank": 0,
+      "favorPoint": 25570
+    },
+    {
+      "charId": "char_510_amedic",
+      "level": 80,
+      "evolvePhase": "PHASE_2",
+      "mainSkillLevel": 7,
+      "specializeLevel": 3,
+      "potentialRank": 0,
+      "favorPoint": 25570
+    },
+    {
+      "charId": "char_513_apionr",
+      "level": 80,
+      "evolvePhase": "PHASE_2",
+      "mainSkillLevel": 7,
+      "specializeLevel": 3,
+      "potentialRank": 0,
+      "favorPoint": 25570
+    }
+  ],
+  "constData": {
+    "milestoneId": "act2vmulti_token_cap",
+    "maxUnlockNum": 20,
+    "targetCd": 1,
+    "squadMinNum": 6,
+    "squadMaxNum": 10,
+    "defenseTraMax": 3,
+    "defenseOrdMax": 7,
+    "defenseDifMax": 7,
+    "difUnlockCond": 9,
+    "ordRewardStageId": "act2vmulti-01",
+    "difRewardStageId": "act2vmulti-ex01",
+    "maxMatchTime": 120,
+    "chatCd": 1,
+    "chatTime": 3,
+    "markCd": 3,
+    "markCond1": 5,
+    "markCond2": 2,
+    "dailyMissionParam": 150,
+    "dailyMissionRewardItem": {
+      "id": "act2vmulti_token_cap",
+      "count": 200,
+      "type": "ACTIVITY_ITEM"
+    },
+    "normalGreatVoiceStar": 3,
+    "footballGreatVoiceNum": 4,
+    "defenceGreatVoiceWave": 7,
+    "reportMaxNum": 3,
+    "rewardCardId": "nc_sports_1",
+    "rewardSkinId": "char_376_therex@marthe#7",
+    "maxRetryTimeInTeamRoom": 180,
+    "maxRetryTimeInMatchRoom": 15,
+    "maxRetryTimeInBattle": 900,
+    "maxOperatorDelay": 0.3,
+    "maxPlaySpeed": 5,
+    "delayTimeNeedTip": 2,
+    "settleRetryTime": 90,
+    "modeNormalUnlockModeId": "mode_normal_training",
+    "modeNormalUnlockParam": 2,
+    "modeDefenceUnlockModeId": "mode_defence_training",
+    "modeDefenceUnlockParam": 2,
+    "modeFootballUnlockModeId": "mode_football_training",
+    "modeFootballUnlockParam": 1,
+    "teamUnlockStageId": "act2vmulti-tr01",
+    "teamUnlockParam": 2,
+    "trainPartnerCharId": "char_002_amiya",
+    "trainPartnerPlayerLevel": 100,
+    "trainPartnerBuffId": "buff_1"
+  }
+}

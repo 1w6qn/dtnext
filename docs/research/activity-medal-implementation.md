@@ -109,8 +109,8 @@
 | `ActivityAutoChessPassGame` | 5/2 | act2autochess(DEFAULT)<br>act1autochess(DEFAULT)<br>act1vautochess(AUTOCHESS_VERIFY1) | 卫戍协议:盟约下半期活动期间，通关1次[险境模拟] | 卫戍协议路由未实现 |
 | `ActMultiV3GainTitle` | 4/0 | act2multi(MULTIPLAY_V3)<br>act1multi(MULTIPLAY_V3) | 促融共竞#2活动期间，累计获得20个称号 | 已接入[促融共竞赛季进度与联机结算](../design.md#限时活动) |
 | `ActivityEnemyDuelRank` | 3/0 | act3enemyduel(ENEMY_DUEL)<br>act2enemyduel(ENEMY_DUEL)<br>act1enemyduel(ENEMY_DUEL) | 争锋频道：绿藤城活动期间，在任意模式中获得1次前三名 | 已接入[争锋频道单人与多人结算](../design.md#限时活动) |
-| `ActivityMilestonePoint` | 3/2 | act44sre(TYPE_ACT44SIDE)<br>act2vmulti(MULTIPLAY_VERIFY2)<br>act27sre(TYPE_ACT27SIDE) | 在[相谈室·御影]中，获取87500个“宝物袋” | 相谈室·御影和汐斯塔风情街均在营业结算时推进，各按首开和复刻的阈值判定。促融共竞杯（多人）仍待覆盖 |
-| `ActMultiplayVerify2PassStageWithScore` | 3/3 | act2vmulti(MULTIPLAY_VERIFY2) | 促融共竞活动期间，在常规项目初级赛中，任一比赛表现评级达到3枚嘉奖印章 | 促融共竞杯（多人）路由未实现 |
+| `ActivityMilestonePoint` | 3/2 | act44sre(TYPE_ACT44SIDE)<br>act2vmulti(MULTIPLAY_VERIFY2)<br>act27sre(TYPE_ACT27SIDE) | 在[相谈室·御影]中，获取87500个“宝物袋” | 相谈室·御影和汐斯塔风情街在营业结算时推进。罗德岛促融共竞按已累计的参赛纪念推进。 |
+| `ActMultiplayVerify2PassStageWithScore` | 3/3 | act2vmulti(MULTIPLAY_VERIFY2) | 促融共竞活动期间，在常规项目初级赛中，任一比赛表现评级达到3枚嘉奖印章 | 按指定关卡的最高成绩统计达标关数，含高级赛镀层。 |
 | `Act55sideNewspaperScore` | 2/0 | act55side(69) | 《求真报》销量达到 4000，镀层要求 5000 | 已接入[战时新闻委员会印刷结算](../design.md#9-规则层) |
 | `Act1ArcadeCollectAllBadge` | 2/1 | act1museum(ARCADE)<br>act1arcade(ARCADE) | 活动期间解锁秘籍打印卡中的全部名人堂珐琅 | 已实现，见[视相博物馆规则与存档](../design.md#9-规则层) |
 | `Act1FootballScores` | 2/0 | act1football(ACT_FOOTBALL) | 阵地足球锦标活动期间，5 关及 8 关最高净胜球达到 3（不包含教学关） | 已实现，见[阵地足球锦标](../design.md#阵地足球锦标) |
@@ -138,7 +138,7 @@
 | `ActMultiV3DefenceWave` | 1/0 | act1multi(MULTIPLAY_V3) | 促融共竞#1活动期间，在堡垒守御中，累计抵御20个波次 | 已接入[促融共竞赛季进度与联机结算](../design.md#限时活动) |
 | `ActMultiV3FootballGoal` | 1/0 | act1multi(MULTIPLAY_V3) | 促融共竞#1活动期间，在阵地足球中，进球总数量达到20个 | 已接入[促融共竞赛季进度与联机结算](../design.md#限时活动) |
 | `ActivityAutoChessCharChessUpgrade` | 1/0 | act1vautochess(AUTOCHESS_VERIFY1) | 卫戍协议活动期间，累计晋级50次干员 | 卫戍协议路由未实现 |
-| `ActMultiplayVerify2StageTotalScore` | 1/1 | act2vmulti(MULTIPLAY_VERIFY2) | 促融共竞活动期间，常规项目总嘉奖印章达到21枚 | 促融共竞杯（多人）路由未实现 |
+| `ActMultiplayVerify2StageTotalScore` | 1/1 | act2vmulti(MULTIPLAY_VERIFY2) | 促融共竞活动期间，常规项目总嘉奖印章达到21枚 | 汇总指定关卡各自的最高嘉奖印章数。 |
 | `Act29SideInvestigateDailyNPC` | 1/0 | act29sre(TYPE_ACT29SIDE) | 崔林特尔梅之金活动期间，在[循心觅迹]中累计完成10个例行查访 | 已接入[循心觅迹](../design.md#9-规则层) |
 | `Act42D0UseAssistPassStage` | 1/0 | act42d0(TYPE_ACT42D0) | 纷争演绎活动期间，使用助战完成任意关卡不小于5次 | 已接入[纷争演绎](../design.md#限时活动)的通关结算，助战取开战凭证 |
 | `ActivityAct38d1DimScoreTotal` | 1/0 | act38d1(DEFAULT) | 在尖灭测试作战中，圣所判定的最高评分总分达到600分 | 尖灭测试无路由；参考实现为日期占位 |
