@@ -20,6 +20,24 @@ pub const DIFFICULTY_ENUM: &str = "enum__Torappu_LevelData_Difficulty";
 pub const MILESTONE_CONTAINER: &str = "SixStarMilestoneInfo";
 const REWARD_ENUM: &str = "enum__Torappu_SixStarMilestoneRewardType";
 
+pub(crate) fn has_stage_access(
+    state: &mut PlayerState,
+    package: &Package,
+    group: &str,
+    stage: &str,
+) -> bool {
+    let required = package.record(STAGE_TABLE, MILESTONE_CONTAINER, group)
+        .and_then(|row| row.list("MilestoneDataList"))
+        .and_then(|list| {
+            (0..list.len()).filter_map(|index| list.table(index))
+                .find(|row| row.str("UnlockStageId") == Some(stage))
+        })
+        .and_then(|row| row.i64("NodePoint"));
+    required.is_none_or(|points| {
+        state.get_i64(&["dungeon", "sixStar", "groups", group, "point"]).unwrap_or(0) >= points
+    })
+}
+
 fn rune_ids(record: dtnext_data::Record<'_>, field: &str) -> BTreeSet<String> {
     record
         .list(field)

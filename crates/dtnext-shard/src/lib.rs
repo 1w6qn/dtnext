@@ -581,6 +581,7 @@ impl ShardWorker {
         self.refresh_story_collections(uid, ts)?;
         self.refresh_arcade(uid, ts)?;
         self.refresh_mainline_bp(uid, ts)?;
+        self.refresh_mainss(uid, ts)?;
         self.refresh_vec_break(uid, ts)?;
         self.refresh_boss_rush(uid, ts)?;
         self.refresh_arkodc(uid, ts)?;
@@ -668,6 +669,7 @@ impl ShardWorker {
         self.refresh_story_collections(uid, ts)?;
         self.refresh_arcade(uid, ts)?;
         self.refresh_mainline_bp(uid, ts)?;
+        self.refresh_mainss(uid, ts)?;
         self.refresh_vec_break(uid, ts)?;
         self.refresh_boss_rush(uid, ts)?;
         self.refresh_arkodc(uid, ts)?;
@@ -678,6 +680,16 @@ impl ShardWorker {
             .get_mut(uid)
             .expect("player entry was just ensured");
         Ok(player.sync_status_reply(ts, newspaper_push.as_deref()))
+    }
+
+    fn refresh_mainss(&mut self, uid: &str, now: i64) -> Result<(), ShardError> {
+        self.commit_user_request_checked(uid, now, persist::OP_MAINSS, |player, package| {
+            if let Some(package) = package {
+                dtnext_rules::mainss::refresh(&mut player.player, package, now)?;
+            }
+            Ok(ShardReply { bytes: Bytes::new(), gzip: false })
+        })?;
+        Ok(())
     }
 
     fn refresh_act32side(&mut self, uid: &str, now: i64) -> Result<(), ShardError> {
@@ -2401,11 +2413,15 @@ impl ShardWorker {
         clue_id: &str,
         read: bool,
     ) -> ShardResult {
-        self.commit_user_request(uid, now, OP_MAINLINE_CLUE, move |player, package| {
+        self.commit_user_request_checked(uid, now, OP_MAINLINE_CLUE, move |player, package| {
             let package =
                 package.ok_or_else(|| ShardError::internal("内容包未加载，无法校验主线线索"))?;
-            dtnext_rules::mark_mainline_clue_read(&mut player.player, package, clue_id)
-                .map_err(ShardError::from)?;
+            if read {
+                dtnext_rules::mark_mainline_clue_read(&mut player.player, package, clue_id)
+            } else {
+                dtnext_rules::mainline_clue::unlock_mainline_clue(&mut player.player, package, clue_id)
+            }
+            .map_err(ShardError::from)?;
             let part = player.take_delta_part();
             let body = if read {
                 response::mainline_clue_read_body(part.as_bytes())
@@ -2420,7 +2436,7 @@ impl ShardWorker {
     }
 
     fn mainline_clue_rewards(&mut self, uid: &str, now: i64, ids: &[String]) -> ShardResult {
-        self.commit_user_request(uid, now, OP_MAINLINE_CLUE, |player, package| {
+        self.commit_user_request_checked(uid, now, OP_MAINLINE_CLUE, |player, package| {
             let package = package
                 .ok_or_else(|| ShardError::internal("内容包未加载，无法结算主线线索奖励"))?;
             let items =
@@ -4915,6 +4931,10 @@ impl ShardWorker {
                 self.append_activity_battle(uid, now, persist::OP_ARKODC, &mut prepared)?;
             } else if dtnext_rules::act55side::stage_belongs(&outcome.stage_id) {
                 self.append_activity_battle(uid, now, persist::OP_ACT55SIDE, &mut prepared)?;
+            } else if package.as_deref().is_some_and(|package| {
+                dtnext_rules::mainss::is_stage(package, &outcome.stage_id)
+            }) {
+                self.append_activity_battle(uid, now, persist::OP_MAINSS, &mut prepared)?;
             } else if dtnext_rules::act21side::stage_belongs(&outcome.stage_id) {
                 self.append_activity_battle(uid, now, OP_QUEST_BATTLE_START, &mut prepared)?;
             } else {
@@ -5222,6 +5242,8 @@ impl ShardWorker {
             Some(persist::OP_STORY_COLLECTION)
         } else if boss_rush {
             Some(persist::OP_BOSS_RUSH)
+        } else if outcome.mainss && self.store.is_some() {
+            Some(persist::OP_MAINSS)
         } else if outcome.mainline_bp && self.store.is_some() {
             Some(persist::OP_MAINLINE_BP)
         } else {

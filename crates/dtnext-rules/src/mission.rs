@@ -62,6 +62,7 @@ mod act46side;
 mod act53side;
 mod act54side;
 mod act55side;
+mod mainss;
 pub mod mission_only;
 mod boss_rush;
 
@@ -100,6 +101,9 @@ pub(crate) use act54side::refresh_act54side_missions;
 pub(crate) use act55side::advance_act55side_missions;
 pub use act55side::refresh_act55side_missions;
 pub(crate) use boss_rush::{refresh_boss_rush_missions, record_boss_rush_battle, BossRushBattleMissionCtx};
+pub(crate) use mainss::advance_mainss_missions;
+pub(crate) use mainss::refresh_mainss_permanent_missions;
+pub use mainss::refresh_mainss_missions;
 
 pub enum ActivityClaim<'a> {
     Single(&'a str),
@@ -152,6 +156,7 @@ pub fn confirm_activity_missions(
         crate::act54side::ID => act54side::confirm(state, pkg, now, claim),
         crate::act55side::ID => act55side::confirm(state, pkg, now, claim),
         crate::mainline_bp::ID => crate::mainline_bp::claim_missions(state, pkg, now, claim),
+        id if crate::mainss::is_activity(pkg, id) => mainss::confirm(state, pkg, now, id, claim),
         id if crate::boss_rush::is_activity(pkg, id) => boss_rush::confirm(state, pkg, now, id, claim),
         _ => Ok(MissionOutcome::default()),
     }
@@ -1130,6 +1135,9 @@ pub fn on_stage_cleared(
         let Some(meta) = meta_of(pkg, &mission_id) else {
             continue;
         };
+        if mainss::permanent_activity(pkg, &meta).is_some() {
+            continue;
+        }
         let hit = match meta.template.as_str() {
             "CompleteMainStage" => meta.param.get(1).map(String::as_str) == Some(stage_id),
             // 只有分支 0（指定关卡列表）是「命中该关」语义；分支 2/3/4 由战斗事件处理。
@@ -2582,7 +2590,9 @@ fn refresh_active(state: &mut PlayerState, pkg: &Package) -> Result<usize, RuleE
             let Some(meta) = meta_of(pkg, &mission_id) else {
                 continue;
             };
-            if !is_unlocked(state, pkg, &mission_id) {
+            if mainss::permanent_activity(pkg, &meta).is_some()
+                || !is_unlocked(state, pkg, &mission_id)
+            {
                 continue;
             }
             if refresh_mission(state, pkg, &meta)? {
@@ -2839,7 +2849,9 @@ pub fn on_battle_finish(
         let Some(meta) = meta_of(pkg, &mission_id) else {
             continue;
         };
-        if meta.mission_group == act3d0_daily::GROUP {
+        if meta.mission_group == act3d0_daily::GROUP
+            || mainss::permanent_activity(pkg, &meta).is_some()
+        {
             continue;
         }
         if state_of(state, &meta.ty, &mission_id) != MISSION_STATE_ACTIVE {
@@ -3096,6 +3108,7 @@ fn unlock_ready_missions(state: &mut PlayerState, pkg: &Package) -> Result<usize
             let has_group_dependency = load_group(pkg, &meta.mission_group)
                 .is_some_and(|group| !group.pre_mission_group.is_empty());
             if meta.ty != bucket
+                || mainss::permanent_activity(pkg, &meta).is_some()
                 || (meta.pre_mission_ids.is_empty()
                     && meta.unlock_condition.is_empty()
                     && meta.ty != "SUB"
@@ -3750,6 +3763,18 @@ fn confirm_loaded_activity_mission(
     if crate::boss_rush::is_activity(pkg, &meta.mission_group) {
         return boss_rush::confirm_mission(state, pkg, now, meta, group, out);
     }
+    if crate::mainss::is_activity(pkg, &meta.mission_group) {
+        if !crate::mainss::entered(state)
+            || state.get_i64(&["mission", "missionGroups", &meta.mission_group]) == Some(1)
+            || !activity_reward_window_open(state, pkg, now, meta, group)
+        {
+            return Ok(());
+        }
+        // 关卡存档没有通关时间，兑换期只能领取活动期已经记录的进度。
+        if crate::mainss::playing(pkg, &meta.mission_group, now) {
+            out.changed |= mainss::update_mission(state, pkg, meta, now)?;
+        }
+    }
     let mission_id = meta.id.as_str();
     let is_mission_only = meta.mission_group == mission_only::ID;
     if is_mission_only
@@ -4037,6 +4062,11 @@ fn confirm_one_version(
     let Some(meta) = load_mission(pkg, mission_id) else {
         return confirm_data_only_mission(state, pkg, now, mission_id, out, v2);
     };
+    if let Some(activity_id) = mainss::permanent_activity(pkg, &meta) {
+        if !mainss::prepare_permanent_claim(state, pkg, &meta, activity_id, now, out)? {
+            return Ok(());
+        }
+    }
     if state_of(state, &meta.ty, mission_id) != MISSION_STATE_ACTIVE
         || !is_unlocked(state, pkg, mission_id)
     {
