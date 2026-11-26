@@ -206,6 +206,8 @@ pub enum Handler {
     ActivityConfirmMissionGroup,
     /// `activity-confirm-mission-list`
     ActivityConfirmMissionList,
+    /// `activity-float-parade-raffle`
+    ActivityFloatParadeRaffle,
     /// `activity-football-battle-finish`
     ActivityFootballBattleFinish,
     /// `activity-football-battle-start`
@@ -1140,7 +1142,7 @@ pub struct Endpoint {
     pub client_types: bool,
 }
 
-pub const ENDPOINT_COUNT: usize = 567;
+pub const ENDPOINT_COUNT: usize = 568;
 
 pub static ENDPOINTS: &[Endpoint] = &[
     Endpoint { service: "/account/login", path: "/account/login", method: Method::Post, request: Some("LoginRequest"), response: "LoginResponse", envelope: EnvelopeKind::Plain, priority: 0, status: 200, implemented: true, source: "client-observed", handler: Some(Handler::Login), auth: false, client_surface: true, client_types: true },
@@ -1242,6 +1244,7 @@ pub static ENDPOINTS: &[Endpoint] = &[
     Endpoint { service: "/activity/confirmActivityMission", path: "/activity/confirmActivityMission", method: Method::Post, request: Some("ActivityConfirmMissionRequest"), response: "ActivityConfirmMissionResponse", envelope: EnvelopeKind::Delta, priority: 1, status: 200, implemented: true, source: "client-decompiled", handler: Some(Handler::ActivityConfirmMission), auth: true, client_surface: true, client_types: true },
     Endpoint { service: "/activity/confirmActivityMissionGroup", path: "/activity/confirmActivityMissionGroup", method: Method::Post, request: Some("ActivityConfirmMissionGroupRequest"), response: "ActivityConfirmMissionGroupResponse", envelope: EnvelopeKind::Delta, priority: 1, status: 200, implemented: true, source: "client-decompiled", handler: Some(Handler::ActivityConfirmMissionGroup), auth: true, client_surface: true, client_types: true },
     Endpoint { service: "/activity/confirmActivityMissionList", path: "/activity/confirmActivityMissionList", method: Method::Post, request: Some("ActivityMissionCheckRequest"), response: "ActivityMissionCheckResponse", envelope: EnvelopeKind::Delta, priority: 1, status: 200, implemented: true, source: "client-decompiled", handler: Some(Handler::ActivityConfirmMissionList), auth: true, client_surface: true, client_types: true },
+    Endpoint { service: "/activity/floatParade/raffle", path: "/activity/floatParade/raffle", method: Method::Post, request: Some("ActivityFloatParadeRaffleRequest"), response: "ActivityFloatParadeRaffleResponse", envelope: EnvelopeKind::Delta, priority: 1, status: 200, implemented: true, source: "client-observed", handler: Some(Handler::ActivityFloatParadeRaffle), auth: true, client_surface: false, client_types: false },
     Endpoint { service: "/activity/football/battleFinish", path: "/activity/football/battleFinish", method: Method::Post, request: Some("FootballBattleFinishRequest"), response: "FootballBattleFinishResponse", envelope: EnvelopeKind::Delta, priority: 1, status: 200, implemented: true, source: "client-decompiled", handler: Some(Handler::ActivityFootballBattleFinish), auth: true, client_surface: true, client_types: false },
     Endpoint { service: "/activity/football/battleStart", path: "/activity/football/battleStart", method: Method::Post, request: Some("FootballBattleStartRequest"), response: "FootballBattleStartResponse", envelope: EnvelopeKind::Delta, priority: 1, status: 200, implemented: true, source: "client-decompiled", handler: Some(Handler::ActivityFootballBattleStart), auth: true, client_surface: true, client_types: false },
     Endpoint { service: "/activity/getActivityCheckInReward", path: "/activity/getActivityCheckInReward", method: Method::Post, request: Some("ActivityCheckInRequest"), response: "ActivityCheckInResponse", envelope: EnvelopeKind::Delta, priority: 1, status: 200, implemented: true, source: "client-observed", handler: Some(Handler::ActivityCheckin), auth: true, client_surface: false, client_types: false },
@@ -1762,7 +1765,7 @@ pub mod surface {
         pub implemented: bool,
     }
 
-    pub const CODE_COUNT: usize = 484;
+    pub const CODE_COUNT: usize = 485;
 
     pub static ALL: &[ServiceCode] = &[
         ServiceCode { code: "LOGIN", path: "/account/login", kind: MatchKind::Exact, refs: 0, implemented: true },
@@ -1842,6 +1845,7 @@ pub mod surface {
         ServiceCode { code: "CONFIRM_MISSION", path: "/activity/confirmActivityMission", kind: MatchKind::Exact, refs: 0, implemented: true },
         ServiceCode { code: "CONFIRM_MISSION_GROUP", path: "/activity/confirmActivityMissionGroup", kind: MatchKind::Exact, refs: 0, implemented: true },
         ServiceCode { code: "CHECK_COLLECTION_MISSIONS", path: "/activity/confirmActivityMissionList", kind: MatchKind::Exact, refs: 0, implemented: true },
+        ServiceCode { code: "FLOAT_PARADE_RAFFLE", path: "/activity/floatParade/raffle", kind: MatchKind::Exact, refs: 0, implemented: true },
         ServiceCode { code: "ACT_FOOTBALL_BATTLE_FINISH", path: "/activity/football/battleFinish", kind: MatchKind::Exact, refs: 0, implemented: true },
         ServiceCode { code: "ACT_FOOTBALL_BATTLE_START", path: "/activity/football/battleStart", kind: MatchKind::Exact, refs: 1, implemented: true },
         ServiceCode { code: "ACTIVITY_CHAINFINAL", path: "/activity/getChainLogInFinalRewards", kind: MatchKind::Exact, refs: 0, implemented: true },
@@ -4699,6 +4703,25 @@ pub mod request {
             Ok(Self {
                 mission_ids: body.required_string_list(&["missionIds"])?,
                 activity_id: body.required_string(&["activityId"])?,
+            })
+        }
+    }
+
+    /// /activity/floatParade/raffle 的请求体（ActivityFloatParadeRaffleRequest；body mode strict-object）。
+    #[derive(Debug, Clone, Default, PartialEq)]
+    pub struct ActivityFloatParadeRaffleRequest {
+        pub activity_id: String,
+        pub strategy: i64,
+    }
+
+    impl ActivityFloatParadeRaffleRequest {
+        pub const BODY_MODE: BodyMode = BodyMode::StrictObject;
+
+        pub fn parse(bytes: &[u8]) -> Result<Self, BodyError> {
+            let body = Body::parse(bytes, Self::BODY_MODE)?;
+            Ok(Self {
+                activity_id: body.required_string(&["activityId"])?,
+                strategy: body.required_i64(&["strategy"])?,
             })
         }
     }
@@ -13743,6 +13766,15 @@ pub mod response {
         ])
     }
 
+    /// /activity/floatParade/raffle 的响应体（成功状态 200）。
+    pub fn activity_float_parade_raffle_body(awards: &[u8], zone_awards: &[u8], delta: &[u8]) -> Vec<u8> {
+        body(&[
+            ("awards", Part::Json(awards)),
+            ("zoneAwards", Part::Json(zone_awards)),
+            ("playerDataDelta", Part::Delta(delta)),
+        ])
+    }
+
     /// /activity/football/battleFinish 的响应体（成功状态 200）。
     pub fn activity_football_battle_finish_body(result: i64, ap_fail_return: i64, exp_scale: &[u8], gold_scale: &[u8], rewards: &[u8], first_rewards: &[u8], unlock_stages: &[u8], unusual_rewards: &[u8], additional_rewards: &[u8], furniture_rewards: &[u8], alert: &[u8], suggest_friend: bool, pry_result: &[u8], enemy_score: i64, self_score: i64, is_new_record: bool, milestone_before: i64, milestone_add: i64, delta: &[u8]) -> Vec<u8> {
         body(&[
@@ -17291,5 +17323,5 @@ pub mod response {
     }
 
     /// 生成的响应体编码函数数量。
-    pub const RESPONSE_COUNT: usize = 473;
+    pub const RESPONSE_COUNT: usize = 474;
 }
