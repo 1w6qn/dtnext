@@ -2406,6 +2406,13 @@ pub enum ShardRequest {
         args: serde_json::Value,
         reply: oneshot::Sender<ShardResult>,
     },
+    MultiplayV3 {
+        uid: String,
+        now: i64,
+        action: dtnext_rules::multiplay_v3::Action,
+        args: serde_json::Value,
+        reply: oneshot::Sender<ShardResult>,
+    },
     Arkhub {
         uid: String,
         now: i64,
@@ -2689,6 +2696,7 @@ impl ShardRequest {
             | Self::Rlv2 { uid, now, .. } => Some((uid.as_str(), *now)),
             Self::AutoChess { .. }
             | Self::EnemyDuelCommand { .. }
+            | Self::MultiplayV3 { .. }
             | Self::Arkhub { .. }
             | Self::GalleryCommand { .. }
             | Self::GalleryThumbnail { .. }

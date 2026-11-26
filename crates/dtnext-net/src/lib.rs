@@ -8,6 +8,7 @@ pub mod autochess;
 pub mod capture;
 pub mod enemy_duel;
 mod gallery;
+pub mod multiplay_v3;
 mod multipart;
 pub mod server;
 pub mod social;

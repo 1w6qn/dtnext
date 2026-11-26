@@ -104,6 +104,8 @@ mod shop_routes;
 mod autochess_routes;
 #[path = "enemy_duel_routes.rs"]
 mod enemy_duel_routes;
+#[path = "multiplay_v3_routes.rs"]
+mod multiplay_v3_routes;
 
 #[path = "rlv2_routes.rs"]
 mod rlv2_routes;
@@ -396,6 +398,25 @@ async fn handle_inner(
         | Handler::EnemyDuelMultiBattleStart
         | Handler::EnemyDuelMultiBattleFinish => {
             enemy_duel_routes::dispatch(handler, &state, &uid, &body, clock, host).await
+        }
+        Handler::MultiplayV3GetInfo
+        | Handler::MultiplayV3SetSquads
+        | Handler::MultiplayV3SetBuff
+        | Handler::MultiplayV3UnlockBuff
+        | Handler::MultiplayV3ChangeTitle
+        | Handler::MultiplayV3ChangePhoto
+        | Handler::MultiplayV3CommitAlbum
+        | Handler::MultiplayV3CreateTeam
+        | Handler::MultiplayV3JoinTeam
+        | Handler::MultiplayV3StartMatch
+        | Handler::MultiplayV3QueryMatch
+        | Handler::MultiplayV3BattleStart
+        | Handler::MultiplayV3BattleFinish
+        | Handler::MultiplayV3GuideBattleStart
+        | Handler::MultiplayV3GuideBattleFinish
+        | Handler::MultiplayV3Report
+        | Handler::MultiplayV3SettleLike => {
+            multiplay_v3_routes::dispatch(handler, &state, &uid, &body, clock, host).await
         }
         Handler::AutoChessSyncInfo
         | Handler::AutoChessCreateTeam
@@ -3184,6 +3205,19 @@ async fn handle_inner(
             if crate::arkhub::is_hall_invite(req.invite_type.as_deref(), req.invite_id.as_deref()) {
                 return Ok(crate::arkhub::refresh_invites(&state, &uid, clock).await);
             }
+            if let Some(activity_id) = multiplay_v3_routes::invite_activity(
+                &state,
+                req.invite_type.as_deref(),
+                req.invite_id.as_deref(),
+            ) {
+                return Ok(multiplay_v3_routes::refresh_invites(
+                    &state,
+                    &uid,
+                    activity_id,
+                    clock.server_time_seconds(),
+                )
+                .await);
+            }
             // 客户端 refresh 的响应类型只带增量，不回邀请列表。
             Ok(json_ok(
                 dtnext_contract::response::invite_refresh_list_body(
@@ -3218,6 +3252,20 @@ async fn handle_inner(
             }
             if crate::arkhub::is_hall_invite(req.invite_type.as_deref(), req.invite_id.as_deref()) {
                 return Ok(crate::arkhub::send_invite(&state, &uid, req.to_uid.as_deref(), clock).await);
+            }
+            if let Some(activity_id) = multiplay_v3_routes::invite_activity(
+                &state,
+                req.invite_type.as_deref(),
+                req.invite_id.as_deref(),
+            ) {
+                return Ok(multiplay_v3_routes::send_invite(
+                    &state,
+                    &uid,
+                    activity_id,
+                    req.to_uid.as_deref(),
+                    clock.server_time_seconds(),
+                )
+                .await);
             }
             Ok(json_ok(dtnext_contract::response::invite_send_body(
                 0,
@@ -3258,6 +3306,20 @@ async fn handle_inner(
             if crate::arkhub::is_hall_invite(req.invite_type.as_deref(), req.invite_id.as_deref()) {
                 return Ok(crate::arkhub::process_invite(&state, &uid, req, clock).await);
             }
+            if let Some(activity_id) = multiplay_v3_routes::invite_activity(
+                &state,
+                req.invite_type.as_deref(),
+                req.invite_id.as_deref(),
+            ) {
+                return Ok(multiplay_v3_routes::process_invite(
+                    &state,
+                    &uid,
+                    activity_id,
+                    &req,
+                    clock.server_time_seconds(),
+                )
+                .await);
+            }
             let now = clock.server_time_seconds();
             let uid_for_shard = uid.clone();
             let out = send_to_shard(&state, &uid, |reply| ShardRequest::InviteProcess {
@@ -3296,6 +3358,20 @@ async fn handle_inner(
                     )
                     .await,
                 );
+            }
+            if let Some(activity_id) = multiplay_v3_routes::invite_activity(
+                &state,
+                req.invite_type.as_deref(),
+                req.invite_id.as_deref(),
+            ) {
+                return Ok(multiplay_v3_routes::switch_invite_accept(
+                    &state,
+                    &uid,
+                    activity_id,
+                    req.operate,
+                    clock.server_time_seconds(),
+                )
+                .await);
             }
             let now = clock.server_time_seconds();
             let uid_for_shard = uid.clone();

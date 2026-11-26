@@ -132,6 +132,7 @@ impl ShardWorker {
                     dtnext_rules::boss_rush::is_activity(package, activity_id)
                         || dtnext_rules::mainss::is_activity(package, activity_id)
                         || collection::is_activity(package, activity_id)
+                        || dtnext_rules::multiplay_v3::is_activity(package, activity_id)
                 }) {
                     let package =
                         package.ok_or_else(|| ShardError::unavailable("活动内容包不可用"))?;
