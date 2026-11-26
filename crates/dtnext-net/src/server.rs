@@ -70,6 +70,9 @@ mod activity_mission_routes;
 #[path = "arcade_routes.rs"]
 mod arcade_routes;
 
+#[path = "mainline_bp_routes.rs"]
+mod mainline_bp_routes;
+
 #[path = "arkodc_routes.rs"]
 mod arkodc_routes;
 
@@ -3965,6 +3968,11 @@ async fn handle_inner(
         | Handler::ActivityRewardMilestone
         | Handler::ActivityRewardAllMilestone => {
             arcade_routes::dispatch(handler, &state, &uid, &body, clock, endpoint.status).await
+        }
+        Handler::MainlineBpRewardMilestone
+        | Handler::MainlineBpRewardAll
+        | Handler::MainlineBpRewardInf => {
+            mainline_bp_routes::dispatch(handler, &state, &uid, &body, clock, endpoint.status).await
         }
         Handler::ActivityFootballBattleStart => {
             let Some(req) = dtnext_contract::request::FootballBattleStartRequest::parse(&body).ok()

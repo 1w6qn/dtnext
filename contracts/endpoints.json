@@ -17832,6 +17832,90 @@
       }
     },
     {
+      "service": "activity/actMainlineBP/rewardMilestone",
+      "path": "/activity/actMainlineBP/rewardMilestone",
+      "method": "POST",
+      "request": "MainlineBpRewardMilestoneRequest",
+      "response": "MainlineBpRewardMilestoneResponse",
+      "envelope": "delta",
+      "priority": 1,
+      "status": 200,
+      "state": "implemented",
+      "source": "client-decompiled",
+      "type_source": "internal",
+      "body": {
+        "mode": "strict-object",
+        "fields": [
+          { "name": "activity_id", "wire": ["activityId"], "ty": "string", "required": true },
+          { "name": "milestone_id", "wire": ["milestoneId"], "ty": "string", "required": true }
+        ]
+      },
+      "handler": "mainline-bp-reward-milestone",
+      "auth": true,
+      "response_layout": {
+        "fields": [
+          { "name": "reward", "kind": "json" },
+          { "name": "playerDataDelta", "kind": "delta" }
+        ]
+      }
+    },
+    {
+      "service": "activity/actMainlineBP/rewardAll",
+      "path": "/activity/actMainlineBP/rewardAll",
+      "method": "POST",
+      "request": "MainlineBpRewardAllRequest",
+      "response": "MainlineBpRewardAllResponse",
+      "envelope": "delta",
+      "priority": 1,
+      "status": 200,
+      "state": "implemented",
+      "source": "client-decompiled",
+      "type_source": "internal",
+      "body": {
+        "mode": "strict-object",
+        "fields": [
+          { "name": "activity_id", "wire": ["activityId"], "ty": "string", "required": true },
+          { "name": "inf_milestone_cnt", "wire": ["infMilestoneCnt"], "ty": "i64", "required": true }
+        ]
+      },
+      "handler": "mainline-bp-reward-all",
+      "auth": true,
+      "response_layout": {
+        "fields": [
+          { "name": "reward", "kind": "json" },
+          { "name": "playerDataDelta", "kind": "delta" }
+        ]
+      }
+    },
+    {
+      "service": "activity/actMainlineBP/rewardInf",
+      "path": "/activity/actMainlineBP/rewardInf",
+      "method": "POST",
+      "request": "MainlineBpRewardInfRequest",
+      "response": "MainlineBpRewardInfResponse",
+      "envelope": "delta",
+      "priority": 1,
+      "status": 200,
+      "state": "implemented",
+      "source": "client-decompiled",
+      "type_source": "internal",
+      "body": {
+        "mode": "strict-object",
+        "fields": [
+          { "name": "activity_id", "wire": ["activityId"], "ty": "string", "required": true },
+          { "name": "inf_milestone_cnt", "wire": ["infMilestoneCnt"], "ty": "i64", "required": true }
+        ]
+      },
+      "handler": "mainline-bp-reward-inf",
+      "auth": true,
+      "response_layout": {
+        "fields": [
+          { "name": "reward", "kind": "json" },
+          { "name": "playerDataDelta", "kind": "delta" }
+        ]
+      }
+    },
+    {
       "service": "activity/football/battleStart",
       "path": "/activity/football/battleStart",
       "method": "POST",

@@ -32,10 +32,11 @@ pub(crate) fn item_type_name(package: &Package, value: i64) -> String {
 }
 
 /// 一条奖励定义（`MissionTable` 的 `MissionDisplayRewards` / `ItemBundle` 同形）。
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, serde::Deserialize)]
 pub struct RewardBundle {
     pub id: String,
     pub count: i64,
+    #[serde(rename = "type")]
     pub item_type: String,
 }
 

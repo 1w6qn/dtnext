@@ -45,6 +45,7 @@ impl ShardWorker {
                         | "act45side"
                         | dtnext_rules::act24side::COLLAB_SEQUEL
                         | dtnext_rules::arkodc::ACTIVITY_ID
+                        | dtnext_rules::mainline_bp::ID
                         | "act54side"
                 ) {
                     let package =

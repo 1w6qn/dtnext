@@ -204,7 +204,7 @@ fn state_object(value: Option<Value>, label: &str) -> Result<Map<String, Value>,
     }
 }
 
-fn require_dyn_act_config(package: &Package, activity_id: &str) -> Result<Value, RuleError> {
+pub(crate) fn require_dyn_act_config(package: &Package, activity_id: &str) -> Result<Value, RuleError> {
     let root = package
         .root_record(TABLE, ROOT_CLASS)
         .ok_or_else(|| RuleError::internal("内容包缺少 ActivityTable"))?;
