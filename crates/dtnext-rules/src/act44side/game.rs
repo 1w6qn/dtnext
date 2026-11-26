@@ -45,8 +45,6 @@ pub(super) struct Game {
 struct Trade {
     trust: i64,
     attention: i64,
-    #[serde(default)]
-    patience: i64,
     choices: Vec<String>,
     last_choice: Option<String>,
 }
@@ -61,10 +59,6 @@ struct Insight {
     attention_recommended: i64,
     #[serde(rename = "attentionMAX")]
     attention_max: i64,
-    #[serde(default, rename = "patienceRE")]
-    patience_recommended: i64,
-    #[serde(default, rename = "patienceMAX")]
-    patience_max: i64,
 }
 
 #[derive(Serialize, Deserialize)]
@@ -113,19 +107,24 @@ impl Game {
     pub fn advance(
         &mut self,
         activity: &Activity,
+        requested: i64,
         training: bool,
         rng: &mut u64,
     ) -> Result<(), RuleError> {
-        match self.state {
-            ENTRY => self.enter_choice(activity, training, rng)?,
-            CHOICE_END => {
+        match (self.state, requested) {
+            (ENTRY, ENTRY) => self.enter_choice(activity, training, rng)?,
+            (CHOICE_END, CHOICE_END) => {
                 self.round += 1;
                 self.insight = None;
                 self.enter_choice(activity, training, rng)?;
             }
-            CHOICE if training => return Err(RuleError::bad_request("请完成试营业引导")),
-            CHOICE | BEFORE_SINGLE_RESULT => self.settle_customer(activity, rng)?,
-            SINGLE_RESULT => {
+            (CHOICE | CHOICE_END, CHOICE) if training => {
+                return Err(RuleError::bad_request("请完成试营业引导"));
+            }
+            (CHOICE | CHOICE_END, CHOICE) | (BEFORE_SINGLE_RESULT, BEFORE_SINGLE_RESULT) => {
+                self.settle_customer(activity, rng)?;
+            }
+            (SINGLE_RESULT, SINGLE_RESULT) => {
                 if self.cur_customer + 1 < self.customer_list.len() {
                     self.cur_customer += 1;
                     self.deal(activity, training, rng)?;
@@ -133,7 +132,7 @@ impl Game {
                     self.state = RESULT;
                 }
             }
-            _ => return Err(RuleError::bad_request("当前阶段无法推进")),
+            _ => {}
         }
         Ok(())
     }
@@ -162,7 +161,6 @@ impl Game {
         let news = self.news_id.as_str();
         self.trade_info.trust += adjust_gain(choice.trust, news, "news_06");
         self.trade_info.attention += adjust_gain(choice.attention, news, "news_05");
-        self.trade_info.patience = self.trade_info.patience.max(self.round) + choice.patience;
         self.keeper_line = id.strip_prefix("dialogue_").and_then(|suffix| {
             dialog(
                 rng,
@@ -175,7 +173,7 @@ impl Game {
         self.boom = if training {
             self.round >= activity.beginner_dialogue_round
         } else {
-            self.trade_info.patience >= self.profile()?.impatient_round
+            self.round + choice.patience >= self.profile()?.impatient_round
         };
         self.state = if self.boom {
             BEFORE_SINGLE_RESULT
@@ -343,8 +341,6 @@ impl Game {
             trust_max: TRUST_MAX - profile.trust,
             attention_recommended: ATTENTION_RECOMMENDED - profile.attention,
             attention_max: ATTENTION_MAX - profile.attention,
-            patience_recommended: profile.impatient_round - 1,
-            patience_max: profile.impatient_round,
         })
     }
 
