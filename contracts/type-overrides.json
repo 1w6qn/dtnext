@@ -81,6 +81,44 @@
       "evidence": "2.7.71 ActivityServiceCode.REWARD_ALL_MILESTONE、同名 DTO，以及 Act1ArcadeMilestoneGroupViewModel 的全部领取入口。"
     },
     {
+      "path": "/activity/act44side/startGame",
+      "request": "InformantStartGameRequest",
+      "response": "InformantStartGameResponse",
+      "request_fields": [
+        { "name": "activityId", "ty": "string" }
+      ],
+      "evidence": "2.7.71 Torappu.UI.Informant.InformantService.INFORMANT_START_GAME 及同名请求／响应 DTO，PC 2.7.91 DTO 字段一致。"
+    },
+    {
+      "path": "/activity/act44side/nextState",
+      "request": "InformantNextStateRequest",
+      "response": "InformantNextStateResponse",
+      "request_fields": [
+        { "name": "activityId", "ty": "string" },
+        { "name": "state", "ty": "PlayerActivity.PlayerAct44SideActivity.InformantState" }
+      ],
+      "evidence": "2.7.71 Torappu.UI.Informant.InformantService.INFORMANT_NEXT_STATE 及同名请求／响应 DTO，PC 2.7.91 DTO 字段一致。"
+    },
+    {
+      "path": "/activity/act44side/selectChoice",
+      "request": "InformantSelectChoiceRequest",
+      "response": "InformantSelectChoiceResponse",
+      "request_fields": [
+        { "name": "activityId", "ty": "string" },
+        { "name": "index", "ty": "int" }
+      ],
+      "evidence": "2.7.71 Torappu.UI.Informant.InformantService.INFORMANT_SELECT_CHOICE 及同名请求／响应 DTO，PC 2.7.91 DTO 字段一致。"
+    },
+    {
+      "path": "/activity/act44side/useInsight",
+      "request": "InformantUseInsightRequest",
+      "response": "InformantUseInsightResponse",
+      "request_fields": [
+        { "name": "activityId", "ty": "string" }
+      ],
+      "evidence": "2.7.71 Torappu.UI.Informant.InformantService.INFORMANT_USE_INSIGHT 及同名请求／响应 DTO，PC 2.7.91 DTO 字段一致。"
+    },
+    {
       "path": "/activity/act55side/settleGame",
       "request": "Act55SideSettleGameRequest",
       "response": "Act55SideSettleGameResponse",

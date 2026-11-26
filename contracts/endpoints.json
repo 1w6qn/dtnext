@@ -7907,6 +7907,108 @@
       "auth": true
     },
     {
+      "service": "activity/act44side/startGame",
+      "path": "/activity/act44side/startGame",
+      "method": "POST",
+      "request": "InformantStartGameRequest",
+      "response": "InformantStartGameResponse",
+      "envelope": "delta",
+      "priority": 1,
+      "status": 200,
+      "state": "implemented",
+      "source": "client-decompiled",
+      "body": {
+        "mode": "strict-object",
+        "fields": [
+          { "name": "activity_id", "wire": ["activityId"], "ty": "string", "required": true }
+        ]
+      },
+      "handler": "act44side-start-game",
+      "auth": true,
+      "response_layout": {
+        "fields": [
+          { "name": "playerDataDelta", "kind": "delta" }
+        ]
+      }
+    },
+    {
+      "service": "activity/act44side/nextState",
+      "path": "/activity/act44side/nextState",
+      "method": "POST",
+      "request": "InformantNextStateRequest",
+      "response": "InformantNextStateResponse",
+      "envelope": "delta",
+      "priority": 1,
+      "status": 200,
+      "state": "implemented",
+      "source": "client-decompiled",
+      "body": {
+        "mode": "strict-object",
+        "fields": [
+          { "name": "activity_id", "wire": ["activityId"], "ty": "string", "required": true },
+          { "name": "state", "wire": ["state"], "ty": "i64", "required": true }
+        ]
+      },
+      "handler": "act44side-next-state",
+      "auth": true,
+      "response_layout": {
+        "fields": [
+          { "name": "playerDataDelta", "kind": "delta" }
+        ]
+      }
+    },
+    {
+      "service": "activity/act44side/selectChoice",
+      "path": "/activity/act44side/selectChoice",
+      "method": "POST",
+      "request": "InformantSelectChoiceRequest",
+      "response": "InformantSelectChoiceResponse",
+      "envelope": "delta",
+      "priority": 1,
+      "status": 200,
+      "state": "implemented",
+      "source": "client-decompiled",
+      "body": {
+        "mode": "strict-object",
+        "fields": [
+          { "name": "activity_id", "wire": ["activityId"], "ty": "string", "required": true },
+          { "name": "index", "wire": ["index"], "ty": "i64", "required": true }
+        ]
+      },
+      "handler": "act44side-select-choice",
+      "auth": true,
+      "response_layout": {
+        "fields": [
+          { "name": "playerDataDelta", "kind": "delta" }
+        ]
+      }
+    },
+    {
+      "service": "activity/act44side/useInsight",
+      "path": "/activity/act44side/useInsight",
+      "method": "POST",
+      "request": "InformantUseInsightRequest",
+      "response": "InformantUseInsightResponse",
+      "envelope": "delta",
+      "priority": 1,
+      "status": 200,
+      "state": "implemented",
+      "source": "client-decompiled",
+      "body": {
+        "mode": "strict-object",
+        "fields": [
+          { "name": "activity_id", "wire": ["activityId"], "ty": "string", "required": true }
+        ]
+      },
+      "handler": "act44side-use-insight",
+      "auth": true,
+      "response_layout": {
+        "fields": [
+          { "name": "playerDataDelta", "kind": "delta" }
+        ]
+      }
+    },
+    {
       "service": "activity/act55side/settleGame",
       "path": "/activity/act55side/settleGame",
       "method": "POST",

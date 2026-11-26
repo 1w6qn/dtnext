@@ -1511,3 +1511,5 @@ pub const OP_ARCADE: u16 = 309;
 pub const OP_ACT35SIDE: u16 = 310;
 pub const OP_ARKODC: u16 = 311;
 pub const OP_ACT55SIDE: u16 = 312;
+/// 相谈室·御影玩家状态，随 OP_USER_COMMIT_V2 记录已提交分区。
+pub const OP_ACT44SIDE: u16 = 313;

@@ -18,6 +18,9 @@ use crate::state::ServerState;
 #[path = "act35side_routes.rs"]
 mod act35side_routes;
 
+#[path = "act44side_routes.rs"]
+mod act44side_routes;
+
 #[path = "act46side_routes.rs"]
 mod act46side_routes;
 
@@ -306,6 +309,12 @@ async fn handle_inner(
         | Handler::Act35sideNextRound
         | Handler::Act35sideSettle => {
             act35side_routes::dispatch(handler, &state, &uid, &body, clock, endpoint.status).await
+        }
+        Handler::Act44sideStartGame
+        | Handler::Act44sideNextState
+        | Handler::Act44sideSelectChoice
+        | Handler::Act44sideUseInsight => {
+            act44side_routes::dispatch(handler, &state, &uid, &body, clock, endpoint.status).await
         }
         Handler::Act46sideStartGame
         | Handler::Act46sideMove
