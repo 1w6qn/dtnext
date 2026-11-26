@@ -76,6 +76,8 @@
 
 - 500 万下载纪念限时任务（2019 年国服 `MISSION_ONLY`／`0D5act`）在奖励窗口内同步活动入口、任务和组状态。16 项任务的条件、阈值和奖励取内容包。战斗结算按参考模板在真实通关时累计理智净消耗和击杀，其他计数取实际扣除的龙门币和干员获得的经验。单项奖励中省略的类型由物品表和干员表解析。全部单项奖励领取后，组领奖接口一次性发放阿米娅「报童」。奖励期满后移除入口，保留任务进度和领取标记。见[活动规则](../crates/dtnext-rules/src/mission/mission_only.rs)、[官方公告](https://ak.hypergryph.com/news/201905193.html)和[PRTS 任务表 r430441](https://prts.wiki/w/下载人数突破500万纪念活动?oldid=430441)。
 
+- 2025 年国服特别公开招募（`RECRUIT_ONLY`）按 `BasicInfo` 同步活动状态，保底标签、次数和生效时间取 `RecruitOnlyData.RecruitData`。每期首次成功使用办公室联络次数手动刷新时加入保底标签，分别对应资深干员和高级资深干员。活动用量记录在 `activity.RECRUIT_ONLY[活动 ID].used`，与标签和联络次数一同写入 WAL。响应按 PC 2.7.71 客户端声明发送 `recruitOnlyChangeTag`。选中标签后按常规 9 小时公招规则结算。[特别公开招募规则](../crates/dtnext-rules/src/recruit/recruit_only.rs) · [2025 国服公告](https://ak.hypergryph.com/news/2830) · [国服一期刷新实录](https://www.reddit.com/r/arknights/comments/1ofqyi2/comment/nlkew7g/) · [PRTS 公开招募 r430506](https://prts.wiki/w/公开招募?oldid=430506)
+
 - 哗啦啦祈愿牌（2023 国服 `act1flip`）每日首次可翻一张，当日未触发幸运翻牌则次日首翻保底。16 张普通奖励按当期奖品表复原并等权、不放回抽取，未触发保底时的幸运概率采用本地 50%，普通奖励的内部编号按本地顺序分配，两个展示家具沿用客户端编号。配置中的牌位、大奖礼包与理智过期时间来自 `DynActs`，联动券使用寻访表的有效期。翻牌结果及奖励随玩家分区提交，未触发幸运的日期保存在 `dnExt`。[官方活动公告](https://ak.hypergryph.com/news/2023033669.html) · [PRTS 奖品表 r402161](https://prts.wiki/w/哗啦啦祈愿牌?oldid=402161)
 - 开关签到（`SWITCH_ONLY`）按内容包原始奖励 ID 发放。全平台 PV 达标时间由运营写入 `data/activity/switch-releases.json`，格式为活动 ID 到「奖励 ID → Unix 秒」的映射。比如 `{"act1switch":{"act1switch_reward_50W":1688112000}}` 中的时间是配置示例。重启读取文件并更新配置库，文件缺席时沿用库中配置。历史活动缺少可核实的达标时间，未配置的档位保持锁定。同步与领奖都会推进到期档位，已开放或领取的档位保留在玩家存档中。[国服宿于繁星公告](https://ak.hypergryph.com/news/2023065436.html) · [PRTS 登览锦绣规则](https://prts.wiki/w/明日方舟×中国国家地理合作活动)
 

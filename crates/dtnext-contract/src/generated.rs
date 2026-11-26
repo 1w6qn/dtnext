@@ -15480,8 +15480,9 @@ pub mod response {
     }
 
     /// /gacha/refreshTags 的响应体（成功状态 200）。
-    pub fn refresh_tags_body(delta: &[u8]) -> Vec<u8> {
+    pub fn refresh_tags_body(push_message: Option<&[u8]>, delta: &[u8]) -> Vec<u8> {
         body(&[
+            ("pushMessage", Part::OptionalJson(push_message)),
             ("playerDataDelta", Part::Delta(delta)),
         ])
     }
