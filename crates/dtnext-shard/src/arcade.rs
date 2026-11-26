@@ -64,19 +64,27 @@ impl ShardWorker {
                 return self.enemy_duel_command(uid, now, action, &args);
             }
         }
-        let operation = match (&command, self.resources.package.as_deref()) {
-            (ArcadeCommand::Claim { activity_id, .. }, Some(package))
-                if vec_break::is_activity(package, activity_id) => persist::OP_VEC_BREAK,
-            (ArcadeCommand::Claim { activity_id, .. }, Some(package))
-                if act_dp::is_activity(package, activity_id) => persist::OP_ACT_DP,
-            (ArcadeCommand::Claim { activity_id, .. }, Some(package))
-                if act35side::is_activity(package, activity_id) => persist::OP_ACT35SIDE,
-            (ArcadeCommand::Claim { activity_id, .. }, Some(package))
-                if act44side::is_activity(package, activity_id) => persist::OP_ACT44SIDE,
-            (ArcadeCommand::Claim { activity_id, .. }, _)
-                if act27side::is_activity(activity_id) => persist::OP_ACT27SIDE,
-            _ => persist::OP_ARCADE,
+        let package = self.resources.package.as_deref();
+        let vec_break_version = match &command {
+            ArcadeCommand::Claim { activity_id, .. } => {
+                package.and_then(|package| vec_break::version(package, activity_id))
+            }
+            _ => None,
         };
+        let operation = vec_break_version.map_or_else(
+            || match (&command, package) {
+                (ArcadeCommand::Claim { activity_id, .. }, Some(package))
+                    if act_dp::is_activity(package, activity_id) => persist::OP_ACT_DP,
+                (ArcadeCommand::Claim { activity_id, .. }, Some(package))
+                    if act35side::is_activity(package, activity_id) => persist::OP_ACT35SIDE,
+                (ArcadeCommand::Claim { activity_id, .. }, Some(package))
+                    if act44side::is_activity(package, activity_id) => persist::OP_ACT44SIDE,
+                (ArcadeCommand::Claim { activity_id, .. }, _)
+                    if act27side::is_activity(activity_id) => persist::OP_ACT27SIDE,
+                _ => persist::OP_ARCADE,
+            },
+            super::vec_break::operation,
+        );
         self.commit_user_request_checked(uid, now, operation, |player, package| {
             let package =
                 package.ok_or_else(|| ShardError::unavailable("视相博物馆活动内容包不可用"))?;
@@ -152,10 +160,22 @@ impl ShardWorker {
                     activity_id,
                     milestone_id,
                 } => {
-                    let (milestones, items) = if operation == persist::OP_VEC_BREAK {
+                    let mut push = None;
+                    let (milestones, items) = if vec_break_version.is_some() {
                         let claim = vec_break::claim(
                             &mut player.player, package, now, &activity_id, milestone_id.as_deref(),
                         )?;
+                        if vec_break_version == Some(vec_break::Version::Original)
+                            && !claim.medals.is_empty()
+                        {
+                            push = Some(
+                                serde_json::to_vec(&[json!({
+                                    "path": "medalFinish",
+                                    "payload": {"idList": claim.medals},
+                                })])
+                                .map_err(json_error)?,
+                            );
+                        }
                         (claim.milestones, claim.items)
                     } else if operation == persist::OP_ACT_DP {
                         let claim = act_dp::claim(
@@ -202,12 +222,16 @@ impl ShardWorker {
                     let items = serde_json::to_vec(&items).map_err(json_error)?;
                     let delta = player.take_delta_part();
                     if milestone_id.is_some() {
-                        response::activity_reward_milestone_body(&items, None, delta.as_bytes())
+                        response::activity_reward_milestone_body(
+                            &items,
+                            push.as_deref(),
+                            delta.as_bytes(),
+                        )
                     } else {
                         response::activity_reward_all_milestone_body(
                             &serde_json::to_vec(&milestones).map_err(json_error)?,
                             &items,
-                            None,
+                            push.as_deref(),
                             delta.as_bytes(),
                         )
                     }

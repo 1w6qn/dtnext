@@ -11,6 +11,7 @@ use tokio::net::TcpListener;
 
 use dtnext_contract::Handler;
 use dtnext_core::{respond, Clock};
+use dtnext_rules::vec_break::Version as VecBreakVersion;
 use dtnext_shard::{Act5D1Action, ClueOp, ShardRequest, ShardResult, TeamQuestCommand};
 
 use crate::state::ServerState;
@@ -4505,6 +4506,55 @@ async fn handle_inner(
             .await;
             Ok(shard_reply(out, endpoint.status))
         }
+        Handler::VecBreakOriginalSetDefend => {
+            let Ok(req) = dtnext_contract::request::VecBreakSetDefendRequest::parse(&body) else {
+                return Ok(bad_request());
+            };
+            let out = send_to_shard(&state, &uid, |reply| ShardRequest::VecBreakSetDefend {
+                uid: uid.clone(),
+                now: clock.server_time_seconds(),
+                version: VecBreakVersion::Original,
+                activity_id: req.activity_id,
+                stage_id: req.stage_id,
+                squad_slots: req.squad_slots,
+                reply,
+            })
+            .await;
+            Ok(shard_reply(out, endpoint.status))
+        }
+        Handler::VecBreakOriginalBattleStart => {
+            let Ok(req) = dtnext_contract::request::VecBreakStartBattleRequest::parse(&body) else {
+                return Ok(bad_request());
+            };
+            let assist_char = match resolve_assist_snapshot(&state, &uid, &req.assist_friend).await {
+                Ok(assist_char) => assist_char,
+                Err(response) => return Ok(response),
+            };
+            let out = send_to_shard(&state, &uid, |reply| ShardRequest::VecBreakOriginalStart {
+                uid: uid.clone(),
+                now: clock.server_time_seconds(),
+                stage_id: req.stage_id,
+                squad: req.squad,
+                assist_char,
+                reply,
+            })
+            .await;
+            Ok(shard_reply(out, endpoint.status))
+        }
+        Handler::VecBreakOriginalBattleFinish => {
+            let Ok(req) = dtnext_contract::request::VecBreakFinishBattleRequest::parse(&body) else {
+                return Ok(bad_request());
+            };
+            let out = send_to_shard(&state, &uid, |reply| ShardRequest::VecBreakOriginalFinish {
+                uid: uid.clone(),
+                now: clock.server_time_seconds(),
+                data: req.data,
+                battle_data: req.battle_data,
+                reply,
+            })
+            .await;
+            Ok(shard_reply(out, endpoint.status))
+        }
         Handler::VecBreakV2ChangeBuffList => {
             let Some(req) =
                 dtnext_contract::request::VecBreakV2ChangeBuffRequest::parse(&body).ok()
@@ -4533,6 +4583,7 @@ async fn handle_inner(
             let out = send_to_shard(&state, &uid, |reply| ShardRequest::VecBreakSetDefend {
                 uid: uid_for_shard,
                 now,
+                version: VecBreakVersion::V2,
                 activity_id: req.activity_id,
                 stage_id: req.stage_id,
                 squad_slots: req.squad_slots,

@@ -1534,7 +1534,7 @@ pub const OP_ACT19SIDE: u16 = 333;
 /// 水晶箭行动，随 OP_USER_COMMIT_V2 保存已提交分区。
 pub const OP_ACT32SIDE: u16 = 334;
 
-/// 矢量突破的活动状态、战斗凭证及领奖，以已提交分区记录。
+/// 矢量突破的活动刷新及 V2 业务，以已提交分区记录。
 pub const OP_VEC_BREAK: u16 = 335;
 /// 故事集限时进度、里程碑和战斗奖励以 OP_USER_COMMIT_V2 记录已结算分区。
 pub const OP_STORY_COLLECTION: u16 = 336;
@@ -1567,3 +1567,5 @@ pub const OP_MULTIPLAY_V3: u16 = 352;
 pub const OP_INTERLOCK: u16 = 353;
 /// 隐秘战线与尘封密室的结算、解锁与奖励以已提交分区记录。
 pub const OP_FIFTH_ANNIV: u16 = 354;
+/// 初版矢量突破的战斗、驻防和领奖，随 OP_USER_COMMIT_V2 保存。
+pub const OP_VEC_BREAK_ORIGINAL: u16 = 355;

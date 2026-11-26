@@ -1,6 +1,11 @@
+use std::sync::OnceLock;
+
 use dtnext_data::{Package, Record};
+use serde::Deserialize;
 
 use crate::grant::RewardBundle;
+
+use super::Version;
 
 const TABLE: &str = "activity_table";
 
@@ -18,8 +23,88 @@ pub(super) struct Season<'a> {
     pub reward_end: i64,
     pub medal_group: Option<&'a str>,
     pub stages: Vec<(&'a str, StageKind)>,
-    pub battle: Record<'a>,
-    pub constants: Record<'a>,
+    data: SeasonData<'a>,
+}
+
+enum SeasonData<'a> {
+    Original(&'a OriginalSeason),
+    V2 {
+        battle: Record<'a>,
+        constants: Record<'a>,
+    },
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct OriginalSeason {
+    id: String,
+    start: i64,
+    end: i64,
+    reward_end: i64,
+    point_item: String,
+    offense: Vec<OriginalOffense>,
+    defense: Vec<OriginalDefense>,
+    milestones: Vec<OriginalMilestone>,
+}
+
+#[derive(Deserialize)]
+pub(super) struct OriginalStage {
+    pub id: String,
+    pub start: i64,
+    pub prerequisite: String,
+}
+
+#[derive(Deserialize)]
+struct OriginalOffense {
+    #[serde(flatten)]
+    stage: OriginalStage,
+    level: i64,
+    first: i64,
+    repeat: i64,
+}
+
+#[derive(Deserialize)]
+struct OriginalDefense {
+    #[serde(flatten)]
+    stage: OriginalStage,
+    limit: usize,
+    buff: String,
+    first: i64,
+}
+
+#[derive(Deserialize)]
+struct OriginalMilestone {
+    id: String,
+    points: i64,
+    available: i64,
+    reward: RewardBundle,
+}
+
+fn original_season() -> Season<'static> {
+    static CATALOG: OnceLock<OriginalSeason> = OnceLock::new();
+    let data = CATALOG.get_or_init(|| {
+        serde_json::from_str(include_str!("../../../../data/vec-break/act1vecb.json"))
+            .expect("valid act1vecb catalog")
+    });
+    let stages = data
+        .offense
+        .iter()
+        .map(|row| (row.stage.id.as_str(), StageKind::Offense(row.level)))
+        .chain(
+            data.defense
+                .iter()
+                .map(|row| (row.stage.id.as_str(), StageKind::Defense)),
+        )
+        .collect();
+    Season {
+        id: &data.id,
+        start: data.start,
+        end: data.end,
+        reward_end: data.reward_end,
+        medal_group: None,
+        stages,
+        data: SeasonData::Original(data),
+    }
 }
 
 pub(super) struct Defense<'a> {
@@ -58,7 +143,7 @@ fn strings<'a>(row: Record<'a>, field: &str) -> impl Iterator<Item = &'a str> {
 }
 
 pub(super) fn seasons(package: &Package) -> impl Iterator<Item = Season<'_>> {
-    package
+    let v2 = package
         .root_record(TABLE, "clz_Torappu_ActivityTable")
         .and_then(|row| row.table("Activity"))
         .into_iter()
@@ -84,10 +169,10 @@ pub(super) fn seasons(package: &Package) -> impl Iterator<Item = Season<'_>> {
                 reward_end,
                 medal_group: basic.str("MedalGroupId").filter(|id| !id.is_empty()),
                 stages,
-                battle,
-                constants,
+                data: SeasonData::V2 { battle, constants },
             })
-        })
+        });
+    std::iter::once(original_season()).chain(v2)
 }
 
 pub(super) fn find_season<'a>(package: &'a Package, id: &str) -> Option<Season<'a>> {
@@ -95,6 +180,31 @@ pub(super) fn find_season<'a>(package: &'a Package, id: &str) -> Option<Season<'
 }
 
 impl<'a> Season<'a> {
+    pub fn version(&self) -> Version {
+        match self.data {
+            SeasonData::Original(_) => Version::Original,
+            SeasonData::V2 { .. } => Version::V2,
+        }
+    }
+
+    pub fn original_stage(&self, id: &str) -> Option<&'a OriginalStage> {
+        let SeasonData::Original(data) = self.data else {
+            return None;
+        };
+        data.offense
+            .iter()
+            .map(|row| &row.stage)
+            .chain(data.defense.iter().map(|row| &row.stage))
+            .find(|stage| stage.id == id)
+    }
+
+    pub fn original_point_item(&self) -> Option<&'a str> {
+        match self.data {
+            SeasonData::Original(data) => Some(&data.point_item),
+            SeasonData::V2 { .. } => None,
+        }
+    }
+
     pub fn kind(&self, stage: &str) -> Option<StageKind> {
         self.stages
             .iter()
@@ -102,12 +212,25 @@ impl<'a> Season<'a> {
     }
 
     pub fn defense(&self, stage: &str) -> Option<Defense<'a>> {
-        let basic = entry(self.battle, "DefenseBasicDict", stage)?;
-        let detail = entry(self.battle, "DefenseDetailDict", stage)?;
+        let battle = match self.data {
+            SeasonData::Original(data) => {
+                let row = data.defense.iter().find(|row| row.stage.id == stage)?;
+                return Some(Defense {
+                    group: &row.stage.id,
+                    start: row.stage.start,
+                    buff: &row.buff,
+                    limit: row.limit,
+                    ordered_stages: vec![&row.stage.id],
+                });
+            }
+            SeasonData::V2 { battle, .. } => battle,
+        };
+        let basic = entry(battle, "DefenseBasicDict", stage)?;
+        let detail = entry(battle, "DefenseDetailDict", stage)?;
         let stage = basic.str("StageId")?;
         let (group, ordered_stages) = match basic.str("GroupId").filter(|id| !id.is_empty()) {
             Some(id) => {
-                let group = entry(self.battle, "DefenseGroupDict", id)?;
+                let group = entry(battle, "DefenseGroupDict", id)?;
                 (id, strings(group, "OrderedStageList").collect())
             }
             None => (stage, vec![stage]),
@@ -122,19 +245,49 @@ impl<'a> Season<'a> {
     }
 
     pub fn buff_available_in(&self, stage: &str) -> bool {
-        strings(self.battle, "SquadBuffAvailStageList").any(|id| id == stage)
+        match self.data {
+            SeasonData::Original(_) => matches!(self.kind(stage), Some(StageKind::Offense(_))),
+            SeasonData::V2 { battle, .. } => {
+                strings(battle, "SquadBuffAvailStageList").any(|id| id == stage)
+            }
+        }
     }
 
     pub fn buff_known(&self, id: &str) -> bool {
-        entry(self.battle, "BattleBuffDict", id).is_some()
+        match self.data {
+            SeasonData::Original(data) => data.defense.iter().any(|row| row.buff == id),
+            SeasonData::V2 { battle, .. } => entry(battle, "BattleBuffDict", id).is_some(),
+        }
     }
 
     pub fn buff_limit(&self) -> usize {
-        usize::try_from(self.constants.i64("DefenseEquipBuffLimit").unwrap_or(0)).unwrap_or(0)
+        match self.data {
+            SeasonData::Original(data) => data.defense.len(),
+            SeasonData::V2 { constants, .. } => {
+                usize::try_from(constants.i64("DefenseEquipBuffLimit").unwrap_or(0)).unwrap_or(0)
+            }
+        }
     }
 
     pub fn points(&self, stage: &str, first: bool, now: i64) -> (i64, i64) {
-        let Some(row) = entry(self.battle, "StageRewardDict", stage) else {
+        let battle = match self.data {
+            SeasonData::Original(data) => {
+                let points = data
+                    .offense
+                    .iter()
+                    .find(|row| row.stage.id == stage)
+                    .map(|row| row.repeat + if first { row.first } else { 0 })
+                    .or_else(|| {
+                        data.defense
+                            .iter()
+                            .find(|row| row.stage.id == stage)
+                            .map(|row| if first { row.first } else { 0 })
+                    });
+                return (points.unwrap_or_default(), 0);
+            }
+            SeasonData::V2 { battle, .. } => battle,
+        };
+        let Some(row) = entry(battle, "StageRewardDict", stage) else {
             return (0, 0);
         };
         let normal = row.i64("NormalRewardCnt").unwrap_or(0).max(0);
@@ -155,8 +308,24 @@ impl<'a> Season<'a> {
     }
 
     pub fn milestones(&self, package: &Package) -> Vec<Milestone<'a>> {
-        let mut milestones: Vec<_> = self
-            .battle
+        let battle = match self.data {
+            SeasonData::Original(data) => {
+                return data
+                    .milestones
+                    .iter()
+                    .enumerate()
+                    .map(|(index, row)| Milestone {
+                        id: &row.id,
+                        points: row.points,
+                        order: index as i64,
+                        available: row.available,
+                        reward: row.reward.clone(),
+                    })
+                    .collect();
+            }
+            SeasonData::V2 { battle, .. } => battle,
+        };
+        let mut milestones: Vec<_> = battle
             .list("MilestoneList")
             .into_iter()
             .flat_map(|list| (0..list.len()).filter_map(move |index| list.table(index)))

@@ -3,6 +3,173 @@
   "note": "启发式（路径分词 vs 类名）匹配不到的路径，由人工核对反编译客户端后补上。每条必须带 evidence。",
   "overrides": [
     {
+      "path": "/activity/vecBreak/setDefend",
+      "envelope": "delta",
+      "request": "VecBreakSetDefendRequest",
+      "response": "VecBreakSetDefendResponse",
+      "request_base": "Object",
+      "response_base": "PlayerDeltaResponse",
+      "request_fields": [
+        {
+          "name": "activityId",
+          "ty": "string"
+        },
+        {
+          "name": "stageId",
+          "ty": "string"
+        },
+        {
+          "name": "squadSlots",
+          "ty": "List<VecBreakDefendSlot>"
+        }
+      ],
+      "response_fields": [
+        {
+          "name": "playerDataDelta",
+          "ty": "PlayerDataDelta"
+        },
+        {
+          "name": "pushMessage",
+          "ty": "List<PlayerPushMessage>"
+        }
+      ],
+      "evidence": "国服 2.3.61 global-metadata.dat 的 Torappu.Network.ServiceCode、Torappu.UI.VecBreak 请求和响应类，及其 Torappu 通用父类。"
+    },
+    {
+      "path": "/activity/vecBreak/battleStart",
+      "envelope": "delta",
+      "request": "VecBreakStartBattleRequest",
+      "response": "VecBreakStartBattleResponse",
+      "request_base": "Object",
+      "response_base": "CommonStartBattleResponse",
+      "request_fields": [
+        {
+          "name": "stageId",
+          "ty": "string"
+        },
+        {
+          "name": "squad",
+          "ty": "CommonStartBattleRequest.SquadModel"
+        },
+        {
+          "name": "assistFriend",
+          "ty": "SquadFriendData"
+        }
+      ],
+      "response_fields": [
+        {
+          "name": "playerDataDelta",
+          "ty": "PlayerDataDelta"
+        },
+        {
+          "name": "pushMessage",
+          "ty": "List<PlayerPushMessage>"
+        },
+        {
+          "name": "result",
+          "ty": "int"
+        },
+        {
+          "name": "battleId",
+          "ty": "string"
+        }
+      ],
+      "evidence": "国服 2.3.61 global-metadata.dat 的 Torappu.Network.ServiceCode、Torappu.UI.VecBreak 请求和响应类，及其 Torappu 通用父类。"
+    },
+    {
+      "path": "/activity/vecBreak/battleFinish",
+      "envelope": "delta",
+      "request": "VecBreakFinishBattleRequest",
+      "response": "VecBreakFinishBattleResponse",
+      "request_base": "CommonFinishBattleRequest",
+      "response_base": "DefaultFinishBattleResponse",
+      "request_fields": [
+        {
+          "name": "data",
+          "ty": "string"
+        },
+        {
+          "name": "battleData",
+          "ty": "CommonFinishBattleRequest.BattleDataInRequest"
+        }
+      ],
+      "response_fields": [
+        {
+          "name": "playerDataDelta",
+          "ty": "PlayerDataDelta"
+        },
+        {
+          "name": "pushMessage",
+          "ty": "List<PlayerPushMessage>"
+        },
+        {
+          "name": "result",
+          "ty": "int"
+        },
+        {
+          "name": "apFailReturn",
+          "ty": "int"
+        },
+        {
+          "name": "itemReturn",
+          "ty": "List<RewardModel>"
+        },
+        {
+          "name": "rewards",
+          "ty": "List<RewardModel>"
+        },
+        {
+          "name": "unusualRewards",
+          "ty": "List<RewardModel>"
+        },
+        {
+          "name": "overrideRewards",
+          "ty": "List<RewardModel>"
+        },
+        {
+          "name": "additionalRewards",
+          "ty": "List<RewardModel>"
+        },
+        {
+          "name": "diamondMaterialRewards",
+          "ty": "List<RewardModel>"
+        },
+        {
+          "name": "furnitureRewards",
+          "ty": "List<RewardModel>"
+        },
+        {
+          "name": "goldScale",
+          "ty": "float"
+        },
+        {
+          "name": "expScale",
+          "ty": "float"
+        },
+        {
+          "name": "firstRewards",
+          "ty": "List<RewardModel>"
+        },
+        {
+          "name": "unlockStages",
+          "ty": "string[]"
+        },
+        {
+          "name": "pryResult",
+          "ty": "List<PryResult>"
+        },
+        {
+          "name": "alert",
+          "ty": "List<ServiceAlertStruct>"
+        },
+        {
+          "name": "suggestFriend",
+          "ty": "bool"
+        }
+      ],
+      "evidence": "国服 2.3.61 global-metadata.dat 的 Torappu.Network.ServiceCode、Torappu.UI.VecBreak 请求和响应类，及其 Torappu 通用父类。"
+    },
+    {
       "path": "/account/syncStatus",
       "request": "PlayerSyncStatusRequest",
       "response": "PlayerSyncStatusResponse",

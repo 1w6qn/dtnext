@@ -7,14 +7,14 @@
     "classes": 24518,
     "request_classes": 747,
     "response_classes": 686,
-    "paths": 528,
-    "both": 417,
+    "paths": 531,
+    "both": 420,
     "request_only": 3,
     "response_only": 2,
     "unmatched": 106,
     "bind_pairs": 13,
     "bind_hits": 13,
-    "manual_overrides": 282
+    "manual_overrides": 285
   },
   "ground_truth": [
     {
@@ -6299,6 +6299,191 @@
       },
       "envelope": "delta",
       "evidence": "2.7.71 Torappu.Activity.Act9D0.Act9D0Service.READ_NEWS 与 Act9D0ReadNewsRequest/Response，PC 2.7.91 保留同形 DTO。"
+    },
+    {
+      "path": "/activity/vecBreak/battleFinish",
+      "request": {
+        "class": "VecBreakFinishBattleRequest",
+        "confidence": "manual-override",
+        "base": "CommonFinishBattleRequest",
+        "fields": [
+          {
+            "name": "data",
+            "ty": "string"
+          },
+          {
+            "name": "battleData",
+            "ty": "CommonFinishBattleRequest.BattleDataInRequest"
+          }
+        ]
+      },
+      "response": {
+        "class": "VecBreakFinishBattleResponse",
+        "confidence": "manual-override",
+        "base": "DefaultFinishBattleResponse",
+        "fields": [
+          {
+            "name": "playerDataDelta",
+            "ty": "PlayerDataDelta"
+          },
+          {
+            "name": "pushMessage",
+            "ty": "List<PlayerPushMessage>"
+          },
+          {
+            "name": "result",
+            "ty": "int"
+          },
+          {
+            "name": "apFailReturn",
+            "ty": "int"
+          },
+          {
+            "name": "itemReturn",
+            "ty": "List<RewardModel>"
+          },
+          {
+            "name": "rewards",
+            "ty": "List<RewardModel>"
+          },
+          {
+            "name": "unusualRewards",
+            "ty": "List<RewardModel>"
+          },
+          {
+            "name": "overrideRewards",
+            "ty": "List<RewardModel>"
+          },
+          {
+            "name": "additionalRewards",
+            "ty": "List<RewardModel>"
+          },
+          {
+            "name": "diamondMaterialRewards",
+            "ty": "List<RewardModel>"
+          },
+          {
+            "name": "furnitureRewards",
+            "ty": "List<RewardModel>"
+          },
+          {
+            "name": "goldScale",
+            "ty": "float"
+          },
+          {
+            "name": "expScale",
+            "ty": "float"
+          },
+          {
+            "name": "firstRewards",
+            "ty": "List<RewardModel>"
+          },
+          {
+            "name": "unlockStages",
+            "ty": "string[]"
+          },
+          {
+            "name": "pryResult",
+            "ty": "List<PryResult>"
+          },
+          {
+            "name": "alert",
+            "ty": "List<ServiceAlertStruct>"
+          },
+          {
+            "name": "suggestFriend",
+            "ty": "bool"
+          }
+        ]
+      },
+      "envelope": "delta",
+      "evidence": "国服 2.3.61 global-metadata.dat 的 Torappu.Network.ServiceCode、Torappu.UI.VecBreak 请求和响应类，及其 Torappu 通用父类。"
+    },
+    {
+      "path": "/activity/vecBreak/battleStart",
+      "request": {
+        "class": "VecBreakStartBattleRequest",
+        "confidence": "manual-override",
+        "base": "Object",
+        "fields": [
+          {
+            "name": "stageId",
+            "ty": "string"
+          },
+          {
+            "name": "squad",
+            "ty": "CommonStartBattleRequest.SquadModel"
+          },
+          {
+            "name": "assistFriend",
+            "ty": "SquadFriendData"
+          }
+        ]
+      },
+      "response": {
+        "class": "VecBreakStartBattleResponse",
+        "confidence": "manual-override",
+        "base": "CommonStartBattleResponse",
+        "fields": [
+          {
+            "name": "playerDataDelta",
+            "ty": "PlayerDataDelta"
+          },
+          {
+            "name": "pushMessage",
+            "ty": "List<PlayerPushMessage>"
+          },
+          {
+            "name": "result",
+            "ty": "int"
+          },
+          {
+            "name": "battleId",
+            "ty": "string"
+          }
+        ]
+      },
+      "envelope": "delta",
+      "evidence": "国服 2.3.61 global-metadata.dat 的 Torappu.Network.ServiceCode、Torappu.UI.VecBreak 请求和响应类，及其 Torappu 通用父类。"
+    },
+    {
+      "path": "/activity/vecBreak/setDefend",
+      "request": {
+        "class": "VecBreakSetDefendRequest",
+        "confidence": "manual-override",
+        "base": "Object",
+        "fields": [
+          {
+            "name": "activityId",
+            "ty": "string"
+          },
+          {
+            "name": "stageId",
+            "ty": "string"
+          },
+          {
+            "name": "squadSlots",
+            "ty": "List<VecBreakDefendSlot>"
+          }
+        ]
+      },
+      "response": {
+        "class": "VecBreakSetDefendResponse",
+        "confidence": "manual-override",
+        "base": "PlayerDeltaResponse",
+        "fields": [
+          {
+            "name": "playerDataDelta",
+            "ty": "PlayerDataDelta"
+          },
+          {
+            "name": "pushMessage",
+            "ty": "List<PlayerPushMessage>"
+          }
+        ]
+      },
+      "envelope": "delta",
+      "evidence": "国服 2.3.61 global-metadata.dat 的 Torappu.Network.ServiceCode、Torappu.UI.VecBreak 请求和响应类，及其 Torappu 通用父类。"
     },
     {
       "path": "/activity/vecBreakV2/battleFinish",
