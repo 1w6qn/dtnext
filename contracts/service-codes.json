@@ -35,6 +35,14 @@
    "note": "账号态同步；同时列入 `ANTI_DATA_SERVICES`（反作弊关注名单）。"
   },
   {
+   "code": "SETTLE_GAME",
+   "path": "/activity/act55side/settleGame",
+   "raw_path": "/activity/act55side/settleGame",
+   "match": "exact",
+   "refs": 0,
+   "note": "PC 2.7.91 Act55SideService.SETTLE_GAME。"
+  },
+  {
    "code": "CREATE_GAME",
    "path": "/activity/act35side/create",
    "raw_path": "/activity/act35side/create",

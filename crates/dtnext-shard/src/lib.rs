@@ -3,6 +3,7 @@
 
 mod act35side;
 mod act46side;
+mod act55side;
 mod activity_checkin;
 mod april_fool;
 mod arcade;
@@ -509,6 +510,7 @@ impl ShardWorker {
         self.refresh_retro(uid, ts)?;
         self.refresh_act35side(uid, ts)?;
         self.refresh_act46side(uid, ts, None)?;
+        self.refresh_act55side(uid, ts)?;
         self.refresh_arcade(uid, ts)?;
         self.refresh_arkodc(uid, ts)?;
         self.refresh_autochess(uid, ts)?;
@@ -565,6 +567,7 @@ impl ShardWorker {
     fn sync_status(&mut self, uid: &str, ts: i64) -> ShardResult {
         self.refresh_act35side(uid, ts)?;
         self.refresh_act46side(uid, ts, None)?;
+        self.refresh_act55side(uid, ts)?;
         self.refresh_arcade(uid, ts)?;
         self.refresh_arkodc(uid, ts)?;
         self.player_mut(uid).map_err(anyhow_to_shard)?;
@@ -5015,6 +5018,7 @@ impl ShardWorker {
         )?;
         let push_message =
             act35side::with_unlock_push(push_message, outcome.carving_unlock.as_deref())?;
+        let push_message = act55side::with_unlock_push(push_message, &outcome.newspaper_unlocks)?;
         Self::tower_bytes(response::quest_battle_finish_body(
             outcome.result,
             outcome.ap_fail_return,

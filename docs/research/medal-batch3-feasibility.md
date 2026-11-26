@@ -120,13 +120,13 @@
 | Act42D0FinishChallenge | 2/0 | 纷争演绎活动期间，完成创伤干预内3个作战 | activity 对应活动键（空）+ 活动路由（未实现） | C 需先实现路由 | 需先实现活动模块/路由（契约+net+shard+rules 全链路，≥500 行/活动；本批不做） |
 | Act42D0UnlockArea | 2/2 | 纷争演绎活动期间，解锁拟构战场中的S区：战场核心 | activity 对应活动键（空）+ 活动路由（未实现） | C 需先实现路由 | 需先实现活动模块/路由（契约+net+shard+rules 全链路，≥500 行/活动；本批不做） |
 | Act42sideUnlockGunCnt | 2/0 | 完成[制铳师之夜]中任意2名角色的全部订单并领取奖励 | activity 对应活动键（空）+ 活动路由（未实现） | C 需先实现路由 | 需先实现活动模块/路由（契约+net+shard+rules 全链路，≥500 行/活动；本批不做） |
-| Act55sideNewspaperScore | 2/0 | 战时新闻委员会中的《求真报》销量达到4000 | activity 对应活动键（空）+ 活动路由（未实现） | C 需先实现路由 | 需先实现活动模块/路由（契约+net+shard+rules 全链路，≥500 行/活动；本批不做） |
+| Act55sideNewspaperScore | 2/0 | 《求真报》销量达到 4000，镀层要求 5000 | 报纸历史最高销量 | 已实现 | [战时新闻委员会](../design.md#9-规则层) |
 | ActMultiV3CommitAlbum | 2/0 | 促融共竞#2活动期间，提交2套照片 | activity.MULTIPLAY_VERIFY2（空）+ 多玩法路由（未实现） | C 需先实现路由 | 需先实现活动模块/路由（契约+net+shard+rules 全链路，≥500 行/活动；本批不做） |
 | ActMultiV3TotalStar | 2/0 | 促融共竞#2活动期间，[常规项目]累计获得50枚嘉奖印章 | activity.MULTIPLAY_VERIFY2（空）+ 多玩法路由（未实现） | C 需先实现路由 | 需先实现活动模块/路由（契约+net+shard+rules 全链路，≥500 行/活动；本批不做） |
 | Act29SideInvestigateDailyNPC | 1/0 | 崔林特尔梅之金活动期间，在[循心觅迹]中累计完成10个例行查访 | activity 对应活动键（空）+ 活动路由（未实现） | C 需先实现路由 | 需先实现活动模块/路由（契约+net+shard+rules 全链路，≥500 行/活动；本批不做） |
 | Act42D0UseAssistPassStage | 1/0 | 纷争演绎活动期间，使用助战完成任意关卡不小于5次 | activity 对应活动键（空）+ 活动路由（未实现） | C 需先实现路由 | 需先实现活动模块/路由（契约+net+shard+rules 全链路，≥500 行/活动；本批不做） |
 | Act46sidePassMonopolyStage | 1/0 | 在[喀兰贸易技术研发部]中，累计通关8次可重建区域 | activity 对应活动键（空）+ 活动路由（未实现） | C 需先实现路由 | 需先实现活动模块/路由（契约+net+shard+rules 全链路，≥500 行/活动；本批不做） |
-| Act55sideCompleteAllNewspaper | 1/0 | 完成战时新闻委员会中所有报纸的组版发布 | activity 对应活动键（空）+ 活动路由（未实现） | C 需先实现路由 | 需先实现活动模块/路由（契约+net+shard+rules 全链路，≥500 行/活动；本批不做） |
+| Act55sideCompleteAllNewspaper | 1/0 | 完成五份报纸的组版发布 | 五份报纸的印刷状态 | 已实现 | [战时新闻委员会](../design.md#9-规则层) |
 | ActMultiplayVerify2StageTotalScore | 1/1 | 促融共竞活动期间，常规项目总嘉奖印章达到21枚 | activity.MULTIPLAY_VERIFY2（空）+ 多玩法路由（未实现） | C 需先实现路由 | 需先实现活动模块/路由（契约+net+shard+rules 全链路，≥500 行/活动；本批不做） |
 | ActMultiV3CompleteSimpleEvent | 1/0 | 促融共竞#2活动期间，在障碍漂航中通关时漂流艇上有2个物资浮板 | activity.MULTIPLAY_VERIFY2（空）+ 多玩法路由（未实现） | C 需先实现路由 | 需先实现活动模块/路由（契约+net+shard+rules 全链路，≥500 行/活动；本批不做） |
 | ActMultiV3DefenceWave | 1/0 | 促融共竞#1活动期间，在堡垒守御中，累计抵御20个波次 | activity.MULTIPLAY_VERIFY2（空）+ 多玩法路由（未实现） | C 需先实现路由 | 需先实现活动模块/路由（契约+net+shard+rules 全链路，≥500 行/活动；本批不做） |

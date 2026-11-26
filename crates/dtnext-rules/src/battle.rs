@@ -250,6 +250,7 @@ pub struct StandardBattleFinishOutcome {
     /// 本次通关新解锁的关卡 id（响应 unlockStages）。
     pub unlock_stages: Vec<String>,
     pub carving_unlock: Option<String>,
+    pub newspaper_unlocks: crate::act55side::Unlocks,
     /// 六星关卡本次新获得的推演分数（0 = 非六星关/演习/未提高等级）。
     pub six_star_gain: i64,
     /// 本场是否带助战干员（任务事件用；来自 battleStart 凭证）。
@@ -2000,6 +2001,10 @@ fn battle_finish_checked(
         outcome.carving_unlock =
             crate::act35side::refresh(state, package, now, Some((&stage.stage_id, kills)))?;
     }
+    if complete_state >= 2 {
+        outcome.newspaper_unlocks =
+            crate::act55side::refresh(state, package, now, Some(&stage.stage_id))?;
+    }
     // 六星关卡推演计分：行动完成时每个词条等级 1 分，重复只补尚未给出的等级；
     // 章节（里程碑组）之间互不继承。剿灭入口不参与。
     if !campaign_entry {
@@ -2222,6 +2227,9 @@ pub fn battle_finish_replay(
     if let Some(package) = package {
         if replay.complete_state >= 2 || replay.campaign_kind.is_some() {
             crate::act35side::refresh(state, package, now, Some((replay.stage_id, replay.kills)))?;
+        }
+        if replay.complete_state >= 2 {
+            crate::act55side::refresh(state, package, now, Some(replay.stage_id))?;
         }
         if replay.complete_state == 2 || replay.complete_state == COMPLETE_STATE {
             advance_main_stage_progress(state, package, now, replay.stage_id)?;
