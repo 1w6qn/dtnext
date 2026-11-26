@@ -313,6 +313,13 @@ fn load_item_times(state: &mut PlayerState) -> HashMap<String, i64> {
             }
         }
     }
+    if let Some(Value::Object(map)) = state.get(&["homeTheme", "themes"]) {
+        for (id, entry) in map {
+            if let Some(ts) = entry.get("unlock").and_then(Value::as_i64) {
+                out.insert(id, ts);
+            }
+        }
+    }
     if let Some(Value::Object(map)) = state.get(&["avatar", "avatar_icon"]) {
         for (id, entry) in map {
             if let Some(ts) = entry.get("ts").and_then(Value::as_i64) {
@@ -1445,6 +1452,9 @@ fn evaluate(
                 progress: i64::from(gained <= deadline),
                 target: 1,
             })
+        }
+        "Act1ArcadeCollectAllBadge" => {
+            crate::arcade::has_all_badges(state, pkg, now, param.first()?).map(Derived::Flag)
         }
         "GotItemBeforeTime" => {
             // param = [数量, 物品 id, 截止时间戳]：在截止时间之前获得该物品。
@@ -2941,6 +2951,7 @@ enum MedalScope<'a> {
         season_id: &'a str,
     },
     ActivityShop(&'a str),
+    Arcade(&'a [&'a str]),
     Rl06Ending,
 }
 
@@ -2950,7 +2961,7 @@ impl MedalScope<'_> {
     }
 
     fn needs_baselines(self) -> bool {
-        !matches!(self, Self::StoryGroup(_) | Self::Rl06Ending)
+        !matches!(self, Self::StoryGroup(_) | Self::Arcade(_) | Self::Rl06Ending)
     }
 
     fn includes(self, pkg: &Package, def: &MedalDef) -> bool {
@@ -2960,6 +2971,7 @@ impl MedalScope<'_> {
                 def.template == "UnlockStoryGroup"
                     && def.params.first().map(String::as_str) == Some(group)
             }
+            Self::Arcade(ids) => ids.contains(&def.id.as_str()),
             Self::CounterTemplate(template) => {
                 def.template == template && counter_key(&def.template, &def.params).is_some()
             }
@@ -2990,6 +3002,23 @@ pub(crate) fn settle_rl06_ending_medals(
     state: &mut PlayerState, pkg: &Package, now: i64,
 ) -> Result<(), RuleError> {
     refresh_medals_inner(state, pkg, now, MedalScope::Rl06Ending)?;
+    Ok(())
+}
+
+pub(crate) fn settle_arcade_medals(
+    state: &mut PlayerState,
+    pkg: &Package,
+    now: i64,
+    activity_id: &str,
+) -> Result<(), RuleError> {
+    if let Some(ids) = pkg.record("activity_table", "BasicInfo", activity_id)
+        .and_then(|record| record.list("UngroupedMedalIds"))
+    {
+        let ids: Vec<_> = (0..ids.len()).filter_map(|index| ids.str(index)).collect();
+        if !ids.is_empty() {
+            refresh_medals_inner(state, pkg, now, MedalScope::Arcade(&ids))?;
+        }
+    }
     Ok(())
 }
 

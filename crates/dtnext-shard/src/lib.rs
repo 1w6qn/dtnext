@@ -4,6 +4,7 @@
 mod act46side;
 mod activity_checkin;
 mod april_fool;
+mod arcade;
 mod arkhub;
 mod autochess;
 mod building;
@@ -30,7 +31,7 @@ mod tower;
 pub use arkhub::{arkhub_pixel_publish_period, arkhub_pixel_shard, ArkhubCommand, ARKHUB_ACTIVITY_ID, ARKHUB_PIXEL_BYTES, ARKHUB_PIXEL_PUBLISH_LIMIT};
 pub use dtnext_rules::social_profile::SocialProfileContext;
 pub use request::parse_recycle_cost_items;
-pub use request::{Act46SideCommand, ClueOp, MailGrantItem, Rlv2Command, ShardRequest};
+pub use request::{Act46SideCommand, ArcadeCommand, ClueOp, MailGrantItem, Rlv2Command, ShardRequest};
 pub use router::{
     ControlError, ControlHandle, ControlPlayer, ControlPlayerMeta, ControlReply, ControlRequest,
     ControlResult, ControlRouter, ControlStats, ShardHandle, ShardRouter,
@@ -500,6 +501,7 @@ impl ShardWorker {
         self.player_mut(uid).map_err(anyhow_to_shard)?;
         self.refresh_retro(uid, ts)?;
         self.refresh_act46side(uid, ts, None)?;
+        self.refresh_arcade(uid, ts)?;
         self.refresh_autochess(uid, ts)?;
         let resources = self.resources.clone();
         self.commit_user_request_checked(uid, ts, OP_ACTIVITY_CHECKIN, |player, package| {
@@ -553,6 +555,7 @@ impl ShardWorker {
 
     fn sync_status(&mut self, uid: &str, ts: i64) -> ShardResult {
         self.refresh_act46side(uid, ts, None)?;
+        self.refresh_arcade(uid, ts)?;
         self.player_mut(uid).map_err(anyhow_to_shard)?;
         let player = self
             .players
@@ -4946,6 +4949,11 @@ impl ShardWorker {
             self.log_equip_missions(now, uid, &outcome.equip_missions);
         }
         let outer_open = if outcome.applied && !outcome.is_practice && outcome.complete_state >= 2 {
+            if outcome.stage_id.as_deref() == Some(dtnext_rules::arcade::MAIN_ENTRY) {
+                if let Err(error) = self.refresh_arcade(uid, now) {
+                    tracing::warn!(uid, ?error, "refresh arcade after quest battle failed");
+                }
+            }
             self.refresh_act46side(uid, now, outcome.stage_id.as_deref()).unwrap_or_else(|error| {
                 tracing::warn!(uid, ?error, "refresh reconstruction activity after quest battle failed");
                 None
@@ -5367,24 +5375,6 @@ impl ShardWorker {
         .unwrap_or_default()
     }
 
-    /// 活动小游戏：/activity/arcade/battleStart（最小开战响应，不落档、不写 WAL）。
-    fn arcade_battle_start(&mut self, uid: &str, now: i64) -> ShardResult {
-        let battle_id = training_battle_id(now, uid);
-        let outcome = dtnext_rules::minimal_battle_start(&battle_id);
-        let part = self.tower_part(uid);
-        tracing::info!(battle_id = %outcome.battle_id, "arcade battleStart");
-        let battle_id = serde_json::to_vec(&outcome.battle_id).unwrap_or_default();
-        Self::tower_bytes(response::activity_arcade_battle_start_body(
-            outcome.result,
-            &battle_id,
-            outcome.ap_fail_return,
-            outcome.is_ap_protect,
-            outcome.in_ap_protect_period,
-            outcome.notify_power_score_not_enough_if_failed,
-            part.as_bytes(),
-        ))
-    }
-
     /// 活动小游戏：/activity/football/battleStart（关卡命中才走标准内核；WAL op=199）。
     fn football_battle_start(
         &mut self,
@@ -5428,14 +5418,6 @@ impl ShardWorker {
             outcome.is_ap_protect,
             outcome.in_ap_protect_period,
             outcome.notify_power_score_not_enough_if_failed,
-            part.as_bytes(),
-        ))
-    }
-
-    /// 活动小游戏：/activity/arcade/battleFinish（只回增量，不写档）。
-    fn arcade_battle_finish(&mut self, uid: &str) -> ShardResult {
-        let part = self.tower_part(uid);
-        Self::tower_bytes(response::activity_arcade_battle_finish_body(
             part.as_bytes(),
         ))
     }

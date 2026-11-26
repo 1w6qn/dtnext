@@ -7,6 +7,7 @@ pub mod accrue;
 pub mod act46side;
 pub mod activity_checkin;
 pub mod april_fool;
+pub mod arcade;
 pub mod arkhub;
 pub mod autochess;
 pub mod battle;
