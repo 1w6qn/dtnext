@@ -29,6 +29,7 @@ mod april_fool;
 mod arcade;
 mod arkhub;
 mod arkodc;
+mod boss_rush;
 mod autochess;
 mod building;
 mod persist;
@@ -69,7 +70,7 @@ pub use request::{
     Act12SideCommand, Act24SideCommand, Act29SideCommand, Act35SideCommand, Act38SideCommand,
     FireworkWorkshopCommand,
     Act3D0Command, Act42SideCommand, Act44SideCommand, Act46SideCommand, Act54SideCommand, ActivityMissionClaim,
-    ArcadeCommand, ArkOdcCommand, ClueOp, MailGrantItem, Rlv2Command, ShardRequest,
+    ArcadeCommand, ArkOdcCommand, BossRushCommand, ClueOp, MailGrantItem, Rlv2Command, ShardRequest,
     StoryCollectionLegacyCommand,
 };
 pub use router::{
@@ -579,6 +580,7 @@ impl ShardWorker {
         self.refresh_story_collections(uid, ts)?;
         self.refresh_arcade(uid, ts)?;
         self.refresh_vec_break(uid, ts)?;
+        self.refresh_boss_rush(uid, ts)?;
         self.refresh_arkodc(uid, ts)?;
         self.refresh_autochess(uid, ts)?;
         self.refresh_mission_only(uid, ts)?;
@@ -664,6 +666,7 @@ impl ShardWorker {
         self.refresh_story_collections(uid, ts)?;
         self.refresh_arcade(uid, ts)?;
         self.refresh_vec_break(uid, ts)?;
+        self.refresh_boss_rush(uid, ts)?;
         self.refresh_arkodc(uid, ts)?;
         let newspaper_push = self.refresh_act55side(uid, ts)?;
         self.player_mut(uid).map_err(anyhow_to_shard)?;
@@ -5034,13 +5037,25 @@ impl ShardWorker {
             return self.quest_battle_finish_shell(uid, 1, act24_id.is_some());
         }
         let package = self.resources.package.clone();
-        let (outcome, social_patch, mut prepared, checkin_counter, volcano, volcano_unlocks, outer_open) = {
+        let (outcome, social_patch, mut prepared, checkin_counter, volcano, volcano_unlocks, outer_open, boss_rush) = {
             let player = self.player_mut(uid).map_err(anyhow_to_shard)?;
             let mut prepared = player.player.fork();
             let pending = dtnext_rules::ext::ext_get(&mut prepared, &["battle", "pendingBattle"]);
-            let outcome = dtnext_rules::standard_battle_finish_with_stats(
+            let mut outcome = dtnext_rules::standard_battle_finish_with_stats(
                 &mut prepared, package.as_deref(), now, data, battle_data,
             )?;
+            let mut boss_rush = false;
+            if outcome.applied && !outcome.is_practice && outcome.complete_state >= 2
+                && outcome.stage_id.as_deref() == Some(dtnext_rules::boss_rush::MAIN_ENTRY)
+            {
+                if let Some(package) = package.as_deref() {
+                    let version = prepared.version();
+                    outcome.unlock_stages.extend(dtnext_rules::boss_rush::refresh(
+                        &mut prepared, package, now,
+                    )?);
+                    boss_rush = prepared.version() != version;
+                }
+            }
             let volcano = outcome.stage_id.as_deref().is_some_and(|stage| {
                 dtnext_rules::act27side::stage_belongs(stage)
                     || (stage == dtnext_rules::act27side::MAIN_ENTRY
@@ -5136,6 +5151,7 @@ impl ShardWorker {
                 volcano,
                 volcano_unlocks,
                 outer_open,
+                boss_rush,
             )
         };
         let stage_id = outcome.stage_id.as_deref();
@@ -5201,6 +5217,8 @@ impl ShardWorker {
             })
         }) {
             Some(persist::OP_STORY_COLLECTION)
+        } else if boss_rush {
+            Some(persist::OP_BOSS_RUSH)
         } else {
             None
         };
@@ -7012,6 +7030,20 @@ fn tower_plain_body(applied: bool, part: &str) -> ShardResult {
         bytes: Bytes::from(bytes),
         gzip: false,
     })
+}
+
+fn random_battle_id() -> String {
+    let bytes = rand::random::<[u8; 16]>();
+    format!(
+        "{:08x}-{:04x}-{:04x}-{:04x}-{:012x}",
+        u32::from_be_bytes([bytes[0], bytes[1], bytes[2], bytes[3]]),
+        u16::from_be_bytes([bytes[4], bytes[5]]),
+        u16::from_be_bytes([bytes[6] & 0xf | 0x40, bytes[7]]),
+        u16::from_be_bytes([bytes[8] & 0x3f | 0x80, bytes[9]]),
+        u64::from_be_bytes([
+            0, 0, bytes[10], bytes[11], bytes[12], bytes[13], bytes[14], bytes[15]
+        ]),
+    )
 }
 
 /// 生成 UUID v4 形状的战斗号（32 hex；无 uuid crate，now/uid/进程内序号混洗）。

@@ -66,7 +66,9 @@ impl ShardWorker {
                         | "act54side"
                         | mission_only::ID
                         | dtnext_rules::act55side::ID
-                ) {
+                ) || package.is_some_and(|package| {
+                    dtnext_rules::boss_rush::is_activity(package, activity_id)
+                }) {
                     let package =
                         package.ok_or_else(|| ShardError::unavailable("活动内容包不可用"))?;
                     let outcome = confirm_activity_missions(

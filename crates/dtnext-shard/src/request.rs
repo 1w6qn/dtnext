@@ -169,6 +169,22 @@ pub enum ArcadeCommand {
     },
 }
 
+pub enum BossRushCommand {
+    Start {
+        stage_id: String,
+        team_id: String,
+        own_slots: serde_json::Value,
+        assist_friend: serde_json::Value,
+    },
+    Finish {
+        data: String,
+        battle_data: serde_json::Value,
+    },
+    SelectRelic { relic_id: String },
+    UpgradeRelic { relic_id: String },
+    ClaimMilestone { milestone_id: Option<String> },
+}
+
 pub enum ArkOdcCommand {
     BattleStart {
         group_id: String,
@@ -1463,6 +1479,13 @@ pub enum ShardRequest {
         command: ArcadeCommand,
         reply: oneshot::Sender<ShardResult>,
     },
+    BossRush {
+        uid: String,
+        now: i64,
+        activity_id: String,
+        command: BossRushCommand,
+        reply: oneshot::Sender<ShardResult>,
+    },
     ArkOdc {
         uid: String,
         now: i64,
@@ -2460,6 +2483,7 @@ impl ShardRequest {
             | Self::Act12Side { uid, now, .. }
             | Self::Act24Side { uid, now, .. }
             | Self::Arcade { uid, now, .. }
+            | Self::BossRush { uid, now, .. }
             | Self::FootballBattleStart { uid, now, .. }
             | Self::Act9D0ReadNews { uid, now, .. }
             | Self::Act13Side { uid, now, .. }
