@@ -5,6 +5,12 @@ use serde::Deserialize;
 pub struct Config {
     #[serde(default = "default_listen")]
     pub listen: String,
+    /// ArkHub TCP 监听地址。未指定时使用游戏 HTTP 监听 IP 和端口 30000 起的可用端口。
+    #[serde(default)]
+    pub arkhub_listen: Option<String>,
+    /// 客户端可达的 ArkHub 主机名。未指定时取游戏 HTTP 请求的 Host。
+    #[serde(default)]
+    pub arkhub_host: Option<String>,
     #[serde(default)]
     pub admin_listen: Option<String>,
     #[serde(default = "default_shards")]
@@ -183,6 +189,8 @@ impl Default for Config {
     fn default() -> Self {
         Self {
             listen: default_listen(),
+            arkhub_listen: None,
+            arkhub_host: None,
             admin_listen: None,
             shards: default_shards(),
             frozen_time: None,

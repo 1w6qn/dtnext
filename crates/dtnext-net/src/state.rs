@@ -37,6 +37,7 @@ pub struct ServerState {
     router: ShardRouter,
     social: SocialStore,
     capture: Arc<Capture>,
+    arkhub: crate::arkhub::Gateway,
 }
 
 impl ServerState {
@@ -57,7 +58,17 @@ impl ServerState {
             router,
             social,
             capture,
+            arkhub: crate::arkhub::Gateway::default(),
         }
+    }
+
+    pub fn with_arkhub(mut self, port: u16, host: Option<String>) -> Self {
+        self.arkhub = crate::arkhub::Gateway::new(port, host);
+        self
+    }
+
+    pub(crate) fn arkhub(&self) -> &crate::arkhub::Gateway {
+        &self.arkhub
     }
 
     /// 服务端 HTTP 抓包环（管理控制台「抓包」页的数据源）。

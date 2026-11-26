@@ -46,6 +46,24 @@ pub enum Handler {
     ActivityArcadeBattleFinish,
     /// `activity-arcade-battle-start`
     ActivityArcadeBattleStart,
+    /// `arkhub-enter-hall`
+    ArkhubEnterHall,
+    /// `arkhub-get-friend-uid-list`
+    ArkhubGetFriendUidList,
+    /// `arkhub-get-pixel-art`
+    ArkhubGetPixelArt,
+    /// `arkhub-pixel`
+    ArkhubPixel,
+    /// `arkhub-report`
+    ArkhubReport,
+    /// `arkhub-save-pixel-art`
+    ArkhubSavePixelArt,
+    /// `arkhub-set-secretary`
+    ArkhubSetSecretary,
+    /// `arkhub-set-squad`
+    ArkhubSetSquad,
+    /// `arkhub-sync-info`
+    ArkhubSyncInfo,
     /// `activity-football-battle-finish`
     ActivityFootballBattleFinish,
     /// `activity-football-battle-start`
@@ -490,6 +508,8 @@ pub enum Handler {
     PayGetUnconfirmedOrderIdList,
     /// `performance-story-start-story`
     PerformanceStoryStartStory,
+    /// `arkhub-review-pixel-art`
+    ArkhubReviewPixelArt,
     /// `quest-battle-finish`
     QuestBattleFinish,
     /// `quest-battle-start`
@@ -864,7 +884,7 @@ pub struct Endpoint {
     pub client_types: bool,
 }
 
-pub const ENDPOINT_COUNT: usize = 433;
+pub const ENDPOINT_COUNT: usize = 443;
 
 pub static ENDPOINTS: &[Endpoint] = &[
     Endpoint { service: "/account/login", path: "/account/login", method: Method::Post, request: Some("LoginRequest"), response: "LoginResponse", envelope: EnvelopeKind::Plain, priority: 0, status: 200, implemented: true, source: "client-observed", handler: Some(Handler::Login), auth: false, client_surface: true, client_types: true },
@@ -878,6 +898,15 @@ pub static ENDPOINTS: &[Endpoint] = &[
     Endpoint { service: "/activity/actCheckinvs/sign", path: "/activity/actCheckinvs/sign", method: Method::Post, request: Some("ActivityCheckInVsSignRequest"), response: "ActivityCheckInResponse", envelope: EnvelopeKind::Delta, priority: 1, status: 200, implemented: true, source: "client-observed", handler: Some(Handler::ActivityCheckin), auth: true, client_surface: false, client_types: false },
     Endpoint { service: "/activity/arcade/battleFinish", path: "/activity/arcade/battleFinish", method: Method::Post, request: Some("ActivityMiniBattleFinishRequest"), response: "ActivityMiniBattleFinishResponse", envelope: EnvelopeKind::Delta, priority: 1, status: 200, implemented: true, source: "client-decompiled", handler: Some(Handler::ActivityArcadeBattleFinish), auth: true, client_surface: true, client_types: false },
     Endpoint { service: "/activity/arcade/battleStart", path: "/activity/arcade/battleStart", method: Method::Post, request: Some("ActivityMiniBattleStartRequest"), response: "ActivityMiniBattleStartResponse", envelope: EnvelopeKind::Delta, priority: 1, status: 200, implemented: true, source: "client-decompiled", handler: Some(Handler::ActivityArcadeBattleStart), auth: true, client_surface: true, client_types: false },
+    Endpoint { service: "/activity/arkhub/enterHall", path: "/activity/arkhub/enterHall", method: Method::Post, request: Some("ActArkhubEnterHallRequest"), response: "ActArkhubEnterHallResponse", envelope: EnvelopeKind::Delta, priority: 1, status: 200, implemented: true, source: "client-decompiled", handler: Some(Handler::ArkhubEnterHall), auth: true, client_surface: false, client_types: false },
+    Endpoint { service: "/activity/arkhub/getFriendUidList", path: "/activity/arkhub/getFriendUidList", method: Method::Post, request: Some("ActArkhubGetFriendUidListRequest"), response: "ActArkhubGetFriendUidListResponse", envelope: EnvelopeKind::Delta, priority: 1, status: 200, implemented: true, source: "client-decompiled", handler: Some(Handler::ArkhubGetFriendUidList), auth: true, client_surface: false, client_types: false },
+    Endpoint { service: "/activity/arkhub/getPixelArt", path: "/activity/arkhub/getPixelArt", method: Method::Post, request: Some("ActArkhubGetPixelArtRequest"), response: "ActArkhubGetPixelArtResponse", envelope: EnvelopeKind::Delta, priority: 1, status: 200, implemented: true, source: "client-decompiled", handler: Some(Handler::ArkhubGetPixelArt), auth: true, client_surface: false, client_types: false },
+    Endpoint { service: "/activity/arkhub/pixel", path: "/activity/arkhub/pixel", method: Method::Get, request: None, response: "ArkhubPixelImage", envelope: EnvelopeKind::Plain, priority: 1, status: 200, implemented: true, source: "server", handler: Some(Handler::ArkhubPixel), auth: false, client_surface: false, client_types: false },
+    Endpoint { service: "/activity/arkhub/report", path: "/activity/arkhub/report", method: Method::Post, request: Some("ActivityReportPlayerRequest"), response: "ActivityReportPlayerResponse", envelope: EnvelopeKind::Delta, priority: 1, status: 200, implemented: true, source: "client-decompiled", handler: Some(Handler::ArkhubReport), auth: true, client_surface: false, client_types: false },
+    Endpoint { service: "/activity/arkhub/savePixelArt", path: "/activity/arkhub/savePixelArt", method: Method::Post, request: Some("ActArkhubSavePixelArtRequest"), response: "ActArkhubSavePixelArtResponse", envelope: EnvelopeKind::Delta, priority: 1, status: 200, implemented: true, source: "client-decompiled", handler: Some(Handler::ArkhubSavePixelArt), auth: true, client_surface: false, client_types: false },
+    Endpoint { service: "/activity/arkhub/setSecretary", path: "/activity/arkhub/setSecretary", method: Method::Post, request: Some("ActArkhubSetSecretaryRequest"), response: "ActArkhubSetSecretaryResponse", envelope: EnvelopeKind::Delta, priority: 1, status: 200, implemented: true, source: "client-decompiled", handler: Some(Handler::ArkhubSetSecretary), auth: true, client_surface: false, client_types: false },
+    Endpoint { service: "/activity/arkhub/setSquad", path: "/activity/arkhub/setSquad", method: Method::Post, request: Some("ActArkhubSetSquadRequest"), response: "ActArkhubSetSquadResponse", envelope: EnvelopeKind::Delta, priority: 1, status: 200, implemented: true, source: "client-decompiled", handler: Some(Handler::ArkhubSetSquad), auth: true, client_surface: false, client_types: false },
+    Endpoint { service: "/activity/arkhub/syncInfo", path: "/activity/arkhub/syncInfo", method: Method::Post, request: Some("ActArkhubSyncInfoRequest"), response: "ActArkhubSyncInfoResponse", envelope: EnvelopeKind::Delta, priority: 1, status: 200, implemented: true, source: "client-decompiled", handler: Some(Handler::ArkhubSyncInfo), auth: true, client_surface: false, client_types: false },
     Endpoint { service: "/activity/changeFestivalChar", path: "/activity/changeFestivalChar", method: Method::Post, request: Some("ActivityFestivalCharRequest"), response: "ActivityCheckInResponse", envelope: EnvelopeKind::Delta, priority: 1, status: 200, implemented: true, source: "client-observed", handler: Some(Handler::ActivityCheckin), auth: true, client_surface: false, client_types: false },
     Endpoint { service: "/activity/checkinAllPlayer/getActivityCheckInReward", path: "/activity/checkinAllPlayer/getActivityCheckInReward", method: Method::Post, request: Some("ActivityAllPlayerCheckInRequest"), response: "ActivityCheckInResponse", envelope: EnvelopeKind::Delta, priority: 1, status: 200, implemented: true, source: "client-observed", handler: Some(Handler::ActivityCheckin), auth: true, client_surface: false, client_types: false },
     Endpoint { service: "/activity/checkinAllPlayer/getAllBehaviorReward", path: "/activity/checkinAllPlayer/getAllBehaviorReward", method: Method::Post, request: Some("ActivityAllPlayerBehaviorRewardRequest"), response: "ActivityCheckInResponse", envelope: EnvelopeKind::Delta, priority: 1, status: 200, implemented: true, source: "client-observed", handler: Some(Handler::ActivityCheckin), auth: true, client_surface: false, client_types: false },
@@ -1125,6 +1154,7 @@ pub static ENDPOINTS: &[Endpoint] = &[
     Endpoint { service: "/pay/createOrderAppstore", path: "/pay/createOrderAppstore", method: Method::Post, request: Some("PayCreateOrderAppstoreRequest"), response: "PayCreateOrderAppstoreResponse", envelope: EnvelopeKind::Delta, priority: 1, status: 200, implemented: true, source: "client-observed", handler: Some(Handler::PayCreateOrderAppstore), auth: true, client_surface: true, client_types: false },
     Endpoint { service: "/pay/getUnconfirmedOrderIdList", path: "/pay/getUnconfirmedOrderIdList", method: Method::Post, request: Some("PayGetUnconfirmedOrderIdListRequest"), response: "PayGetUnconfirmedOrderIdListResponse", envelope: EnvelopeKind::Delta, priority: 1, status: 200, implemented: true, source: "client-observed", handler: Some(Handler::PayGetUnconfirmedOrderIdList), auth: true, client_surface: true, client_types: false },
     Endpoint { service: "/performanceStory/startStory", path: "/performanceStory/startStory", method: Method::Post, request: Some("PerformanceStoryRequest"), response: "PerformanceStoryResponse", envelope: EnvelopeKind::Delta, priority: 1, status: 200, implemented: true, source: "client-observed", handler: Some(Handler::PerformanceStoryStartStory), auth: true, client_surface: true, client_types: false },
+    Endpoint { service: "/pixelArt/review", path: "/pixelArt/review", method: Method::Post, request: Some("ActArkhubReviewPixelArtRequest"), response: "ActArkhubReviewPixelArtResponse", envelope: EnvelopeKind::Delta, priority: 1, status: 200, implemented: true, source: "client-decompiled", handler: Some(Handler::ArkhubReviewPixelArt), auth: true, client_surface: false, client_types: false },
     Endpoint { service: "/quest/battleFinish", path: "/quest/battleFinish", method: Method::Post, request: Some("DefaultFinishBattleRequest"), response: "DefaultFinishBattleResponse", envelope: EnvelopeKind::Delta, priority: 1, status: 200, implemented: true, source: "client-decompiled", handler: Some(Handler::QuestBattleFinish), auth: true, client_surface: true, client_types: true },
     Endpoint { service: "/quest/battleStart", path: "/quest/battleStart", method: Method::Post, request: Some("DefaultStartBattleRequest"), response: "DefaultStartBattleResponse", envelope: EnvelopeKind::Delta, priority: 1, status: 200, implemented: true, source: "client-decompiled", handler: Some(Handler::QuestBattleStart), auth: true, client_surface: true, client_types: true },
     Endpoint { service: "/quest/changeSquadName", path: "/quest/changeSquadName", method: Method::Post, request: Some("SquadRenameRequest"), response: "SquadRenameResponse", envelope: EnvelopeKind::Delta, priority: 1, status: 200, implemented: true, source: "client-observed", handler: Some(Handler::QuestChangeSquadName), auth: true, client_surface: true, client_types: true },
@@ -2364,6 +2394,160 @@ pub mod request {
         }
     }
 
+    /// /activity/arkhub/enterHall 的请求体（ActArkhubEnterHallRequest；body mode strict-object）。
+    #[derive(Debug, Clone, Default, PartialEq)]
+    pub struct ActArkhubEnterHallRequest {
+        pub activity_id: String,
+        pub create_hall: Option<bool>,
+    }
+
+    impl ActArkhubEnterHallRequest {
+        pub const BODY_MODE: BodyMode = BodyMode::StrictObject;
+
+        pub fn parse(bytes: &[u8]) -> Result<Self, BodyError> {
+            let body = Body::parse(bytes, Self::BODY_MODE)?;
+            Ok(Self {
+                activity_id: body.required_string(&["activityId"])?,
+                create_hall: body.bool(&["createHall"])?,
+            })
+        }
+    }
+
+    /// /activity/arkhub/getFriendUidList 的请求体（ActArkhubGetFriendUidListRequest；body mode strict-object）。
+    #[derive(Debug, Clone, Default, PartialEq)]
+    pub struct ActArkhubGetFriendUidListRequest {
+        pub activity_id: String,
+    }
+
+    impl ActArkhubGetFriendUidListRequest {
+        pub const BODY_MODE: BodyMode = BodyMode::StrictObject;
+
+        pub fn parse(bytes: &[u8]) -> Result<Self, BodyError> {
+            let body = Body::parse(bytes, Self::BODY_MODE)?;
+            Ok(Self {
+                activity_id: body.required_string(&["activityId"])?,
+            })
+        }
+    }
+
+    /// /activity/arkhub/getPixelArt 的请求体（ActArkhubGetPixelArtRequest；body mode strict-object）。
+    #[derive(Debug, Clone, Default, PartialEq)]
+    pub struct ActArkhubGetPixelArtRequest {
+        pub activity_id: String,
+        pub pixel_art_ids: Vec<i64>,
+    }
+
+    impl ActArkhubGetPixelArtRequest {
+        pub const BODY_MODE: BodyMode = BodyMode::StrictObject;
+
+        pub fn parse(bytes: &[u8]) -> Result<Self, BodyError> {
+            let body = Body::parse(bytes, Self::BODY_MODE)?;
+            Ok(Self {
+                activity_id: body.required_string(&["activityId"])?,
+                pixel_art_ids: body.required_i64_list(&["pixelArtIds"])?,
+            })
+        }
+    }
+
+    /// /activity/arkhub/report 的请求体（ActivityReportPlayerRequest；body mode strict-object）。
+    #[derive(Debug, Clone, Default, PartialEq)]
+    pub struct ActivityReportPlayerRequest {
+        pub activity_id: String,
+        pub uid: String,
+        pub reasons: Vec<String>,
+    }
+
+    impl ActivityReportPlayerRequest {
+        pub const BODY_MODE: BodyMode = BodyMode::StrictObject;
+
+        pub fn parse(bytes: &[u8]) -> Result<Self, BodyError> {
+            let body = Body::parse(bytes, Self::BODY_MODE)?;
+            Ok(Self {
+                activity_id: body.required_string(&["activityId"])?,
+                uid: body.required_string(&["uid"])?,
+                reasons: body.required_string_list(&["reasons"])?,
+            })
+        }
+    }
+
+    /// /activity/arkhub/savePixelArt 的请求体（ActArkhubSavePixelArtRequest；body mode strict-object）。
+    #[derive(Debug, Clone, Default, PartialEq)]
+    pub struct ActArkhubSavePixelArtRequest {
+        pub brief: serde_json::Value,
+    }
+
+    impl ActArkhubSavePixelArtRequest {
+        pub const BODY_MODE: BodyMode = BodyMode::StrictObject;
+
+        pub fn parse(bytes: &[u8]) -> Result<Self, BodyError> {
+            let body = Body::parse(bytes, Self::BODY_MODE)?;
+            Ok(Self {
+                brief: body.required_json(&["brief"])?,
+            })
+        }
+    }
+
+    /// /activity/arkhub/setSecretary 的请求体（ActArkhubSetSecretaryRequest；body mode strict-object）。
+    #[derive(Debug, Clone, Default, PartialEq)]
+    pub struct ActArkhubSetSecretaryRequest {
+        pub activity_id: String,
+        pub secretary: String,
+        pub secretary_skin_id: String,
+        pub secretary_skin_sp: Option<bool>,
+    }
+
+    impl ActArkhubSetSecretaryRequest {
+        pub const BODY_MODE: BodyMode = BodyMode::StrictObject;
+
+        pub fn parse(bytes: &[u8]) -> Result<Self, BodyError> {
+            let body = Body::parse(bytes, Self::BODY_MODE)?;
+            Ok(Self {
+                activity_id: body.required_string(&["activityId"])?,
+                secretary: body.required_string(&["secretary"])?,
+                secretary_skin_id: body.required_string(&["secretarySkinId"])?,
+                secretary_skin_sp: body.bool(&["secretarySkinSp"])?,
+            })
+        }
+    }
+
+    /// /activity/arkhub/setSquad 的请求体（ActArkhubSetSquadRequest；body mode strict-object）。
+    #[derive(Debug, Clone, Default, PartialEq)]
+    pub struct ActArkhubSetSquadRequest {
+        pub activity_id: String,
+        pub index: Option<i64>,
+        pub slots: serde_json::Value,
+    }
+
+    impl ActArkhubSetSquadRequest {
+        pub const BODY_MODE: BodyMode = BodyMode::StrictObject;
+
+        pub fn parse(bytes: &[u8]) -> Result<Self, BodyError> {
+            let body = Body::parse(bytes, Self::BODY_MODE)?;
+            Ok(Self {
+                activity_id: body.required_string(&["activityId"])?,
+                index: body.i64(&["index"])?,
+                slots: body.required_json(&["slots"])?,
+            })
+        }
+    }
+
+    /// /activity/arkhub/syncInfo 的请求体（ActArkhubSyncInfoRequest；body mode strict-object）。
+    #[derive(Debug, Clone, Default, PartialEq)]
+    pub struct ActArkhubSyncInfoRequest {
+        pub activity_id: String,
+    }
+
+    impl ActArkhubSyncInfoRequest {
+        pub const BODY_MODE: BodyMode = BodyMode::StrictObject;
+
+        pub fn parse(bytes: &[u8]) -> Result<Self, BodyError> {
+            let body = Body::parse(bytes, Self::BODY_MODE)?;
+            Ok(Self {
+                activity_id: body.required_string(&["activityId"])?,
+            })
+        }
+    }
+
     /// /activity/changeFestivalChar 的请求体（ActivityFestivalCharRequest；body mode strict-object）。
     #[derive(Debug, Clone, Default, PartialEq)]
     pub struct ActivityFestivalCharRequest {
@@ -3330,27 +3514,6 @@ pub mod request {
             Ok(Self {
                 act_id: body.required_string(&["actId"])?,
                 chess_id: body.required_string(&["chessId"])?,
-            })
-        }
-    }
-
-    /// /autoChessPerm/report 的请求体（ActivityReportPlayerRequest；body mode strict-object）。
-    #[derive(Debug, Clone, Default, PartialEq)]
-    pub struct ActivityReportPlayerRequest {
-        pub activity_id: String,
-        pub uid: String,
-        pub reasons: Vec<String>,
-    }
-
-    impl ActivityReportPlayerRequest {
-        pub const BODY_MODE: BodyMode = BodyMode::StrictObject;
-
-        pub fn parse(bytes: &[u8]) -> Result<Self, BodyError> {
-            let body = Body::parse(bytes, Self::BODY_MODE)?;
-            Ok(Self {
-                activity_id: body.required_string(&["activityId"])?,
-                uid: body.required_string(&["uid"])?,
-                reasons: body.required_string_list(&["reasons"])?,
             })
         }
     }
@@ -6751,6 +6914,23 @@ pub mod request {
         }
     }
 
+    /// /pixelArt/review 的请求体（ActArkhubReviewPixelArtRequest；body mode strict-object）。
+    #[derive(Debug, Clone, Default, PartialEq)]
+    pub struct ActArkhubReviewPixelArtRequest {
+        pub items: serde_json::Value,
+    }
+
+    impl ActArkhubReviewPixelArtRequest {
+        pub const BODY_MODE: BodyMode = BodyMode::StrictObject;
+
+        pub fn parse(bytes: &[u8]) -> Result<Self, BodyError> {
+            let body = Body::parse(bytes, Self::BODY_MODE)?;
+            Ok(Self {
+                items: body.required_json(&["items"])?,
+            })
+        }
+    }
+
     /// /quest/battleFinish 的请求体（DefaultFinishBattleRequest；body mode optional-object）。
     #[derive(Debug, Clone, Default, PartialEq)]
     pub struct DefaultFinishBattleRequest {
@@ -9829,6 +10009,70 @@ pub mod response {
         ])
     }
 
+    /// /activity/arkhub/enterHall 的响应体（成功状态 200）。
+    pub fn arkhub_enter_hall_body(result: i64, endpoint: &[u8], port: i64, delta: &[u8]) -> Vec<u8> {
+        body(&[
+            ("result", Part::I64(result)),
+            ("endpoint", Part::Json(endpoint)),
+            ("port", Part::I64(port)),
+            ("playerDataDelta", Part::Delta(delta)),
+        ])
+    }
+
+    /// /activity/arkhub/getFriendUidList 的响应体（成功状态 200）。
+    pub fn arkhub_get_friend_uid_list_body(friend_uid_list: &[u8], delta: &[u8]) -> Vec<u8> {
+        body(&[
+            ("friendUidList", Part::Json(friend_uid_list)),
+            ("playerDataDelta", Part::Delta(delta)),
+        ])
+    }
+
+    /// /activity/arkhub/getPixelArt 的响应体（成功状态 200）。
+    pub fn arkhub_get_pixel_art_body(pixel_arts: &[u8], delta: &[u8]) -> Vec<u8> {
+        body(&[
+            ("pixelArts", Part::Json(pixel_arts)),
+            ("playerDataDelta", Part::Delta(delta)),
+        ])
+    }
+
+    /// /activity/arkhub/report 的响应体（成功状态 200）。
+    pub fn arkhub_report_body(delta: &[u8]) -> Vec<u8> {
+        body(&[
+            ("playerDataDelta", Part::Delta(delta)),
+        ])
+    }
+
+    /// /activity/arkhub/savePixelArt 的响应体（成功状态 200）。
+    pub fn arkhub_save_pixel_art_body(pixel_art_id: i64, delta: &[u8]) -> Vec<u8> {
+        body(&[
+            ("pixelArtId", Part::I64(pixel_art_id)),
+            ("playerDataDelta", Part::Delta(delta)),
+        ])
+    }
+
+    /// /activity/arkhub/setSecretary 的响应体（成功状态 200）。
+    pub fn arkhub_set_secretary_body(result: i64, delta: &[u8]) -> Vec<u8> {
+        body(&[
+            ("result", Part::I64(result)),
+            ("playerDataDelta", Part::Delta(delta)),
+        ])
+    }
+
+    /// /activity/arkhub/setSquad 的响应体（成功状态 200）。
+    pub fn arkhub_set_squad_body(delta: &[u8]) -> Vec<u8> {
+        body(&[
+            ("playerDataDelta", Part::Delta(delta)),
+        ])
+    }
+
+    /// /activity/arkhub/syncInfo 的响应体（成功状态 200）。
+    pub fn arkhub_sync_info_body(arkhub_info: &[u8], delta: &[u8]) -> Vec<u8> {
+        body(&[
+            ("arkhubInfo", Part::Json(arkhub_info)),
+            ("playerDataDelta", Part::Delta(delta)),
+        ])
+    }
+
     /// /activity/football/battleFinish 的响应体（成功状态 200）。
     pub fn activity_football_battle_finish_body(result: i64, ap_fail_return: i64, exp_scale: &[u8], gold_scale: &[u8], rewards: &[u8], first_rewards: &[u8], unlock_stages: &[u8], unusual_rewards: &[u8], additional_rewards: &[u8], furniture_rewards: &[u8], alert: &[u8], suggest_friend: bool, pry_result: &[u8], enemy_score: i64, self_score: i64, is_new_record: bool, milestone_before: i64, milestone_add: i64, delta: &[u8]) -> Vec<u8> {
         body(&[
@@ -11707,6 +11951,15 @@ pub mod response {
         ])
     }
 
+    /// /pixelArt/review 的响应体（成功状态 200）。
+    pub fn arkhub_review_pixel_art_body(code: i64, message: &[u8], delta: &[u8]) -> Vec<u8> {
+        body(&[
+            ("code", Part::I64(code)),
+            ("message", Part::Json(message)),
+            ("playerDataDelta", Part::Delta(delta)),
+        ])
+    }
+
     /// /quest/battleFinish 的响应体（成功状态 200）。
     pub fn quest_battle_finish_body(result: i64, ap_fail_return: i64, exp_scale: &[u8], gold_scale: &[u8], rewards: &[u8], first_rewards: &[u8], unlock_stages: &[u8], unusual_rewards: &[u8], additional_rewards: &[u8], furniture_rewards: &[u8], alert: &[u8], suggest_friend: bool, pry_result: &[u8], push_message: Option<&[u8]>, delta: &[u8]) -> Vec<u8> {
         body(&[
@@ -12879,5 +13132,5 @@ pub mod response {
     }
 
     /// 生成的响应体编码函数数量。
-    pub const RESPONSE_COUNT: usize = 353;
+    pub const RESPONSE_COUNT: usize = 362;
 }

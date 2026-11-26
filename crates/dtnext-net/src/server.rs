@@ -141,6 +141,7 @@ async fn handle_inner(
                     out => shard_reply(out, 200),
                 }
             }
+            Handler::ArkhubPixel => crate::arkhub::http_download(&state, ts, req.uri().query().unwrap_or_default()).await,
             Handler::ServerTime => json_ok(respond::server_time_body(ts)),
             Handler::ServerTimeAuth => json_ok(respond::server_time_body_auth(ts)),
             _ => not_found(&method, &path),
@@ -166,17 +167,21 @@ async fn handle_inner(
         .map(|v| v.to_ascii_lowercase().contains("gzip"))
         .unwrap_or(false);
     let content_type = req.headers().get(hyper::header::CONTENT_TYPE).and_then(|v| v.to_str().ok()).unwrap_or_default().to_string();
-    let origin = req.headers().get(hyper::header::HOST).and_then(|v| v.to_str().ok())
-        .and_then(|v| v.parse::<http::uri::Authority>().ok()).filter(|v| !v.as_str().contains('@'))
+    let authority = req.headers().get(hyper::header::HOST).and_then(|v| v.to_str().ok())
+        .and_then(|v| v.parse::<http::uri::Authority>().ok()).filter(|v| !v.as_str().contains('@'));
+    let host = authority.as_ref().map_or("", |authority| authority.host());
+    let origin = authority.as_ref()
         .map(|authority| format!("{}://{authority}", req.uri().scheme_str().unwrap_or("http"))).unwrap_or_default();
-    let body = if path.starts_with("/gallery/") {
-        match http_body_util::Limited::new(req.into_body(), crate::gallery::BODY_LIMIT).collect().await {
+    let arkhub = path.starts_with("/activity/arkhub/") || handler == Handler::ArkhubReviewPixelArt;
+    let limit = if arkhub { Some(crate::arkhub::BODY_LIMIT) } else if path.starts_with("/gallery/") { Some(crate::gallery::BODY_LIMIT) } else { None };
+    let body = if let Some(limit) = limit {
+        match http_body_util::Limited::new(req.into_body(), limit).collect().await {
             Ok(body) => body.to_bytes(), Err(_) => return Ok(bad_request()),
         }
     } else { read_body(req).await };
     // SDK 请求可能携带手机号、姓名、身份证和验证码；本地服务不处理这些资料，
     // 也不将它们复制进抓包环。游戏业务请求仍沿用现有脱敏与体积上限。
-    if is_user_sdk_handler(handler) {
+    if is_user_sdk_handler(handler) || handler == Handler::ArkhubSavePixelArt {
         draft.omit_request_body(body.len());
     } else {
         draft.set_request_body(&body);
@@ -213,6 +218,17 @@ async fn handle_inner(
         | Handler::AutoChessChooseSkinVoice => {
             autochess_routes::dispatch(handler, &state, &uid, &body, clock).await
         }
+        Handler::ArkhubEnterHall
+        | Handler::ArkhubSyncInfo
+        | Handler::ArkhubGetFriendUidList
+        | Handler::ArkhubSetSecretary
+        | Handler::ArkhubSetSquad
+        | Handler::ArkhubSavePixelArt
+        | Handler::ArkhubGetPixelArt
+        | Handler::ArkhubReport
+        | Handler::ArkhubReviewPixelArt => Ok(crate::arkhub::http_dispatch(handler, crate::arkhub::HttpRequest {
+            state: &state, uid: &uid, body: &body, content_type: &content_type, origin: &origin, host, clock,
+        }).await),
         Handler::SendClue
         | Handler::SendClueAuto
         | Handler::StartInfoShare
@@ -2803,10 +2819,13 @@ async fn handle_inner(
             Ok(shard_reply(out, endpoint.status))
         }
         Handler::InviteRefreshList => {
-            let Some(_req) = dtnext_contract::request::InvitedRefreshRequest::parse(&body).ok()
+            let Some(req) = dtnext_contract::request::InvitedRefreshRequest::parse(&body).ok()
             else {
                 return Ok(bad_request());
             };
+            if crate::arkhub::is_hall_invite(req.invite_type.as_deref(), req.invite_id.as_deref()) {
+                return Ok(crate::arkhub::refresh_invites(&state, &uid, clock).await);
+            }
             // 客户端 refresh 的响应类型只带增量，不回邀请列表。
             Ok(json_ok(
                 dtnext_contract::response::invite_refresh_list_body(
@@ -2815,9 +2834,12 @@ async fn handle_inner(
             ))
         }
         Handler::InviteSend => {
-            let Some(_req) = dtnext_contract::request::InviteRequest::parse(&body).ok() else {
+            let Some(req) = dtnext_contract::request::InviteRequest::parse(&body).ok() else {
                 return Ok(bad_request());
             };
+            if crate::arkhub::is_hall_invite(req.invite_type.as_deref(), req.invite_id.as_deref()) {
+                return Ok(crate::arkhub::send_invite(&state, &uid, req.to_uid.as_deref(), clock).await);
+            }
             Ok(json_ok(dtnext_contract::response::invite_send_body(
                 0,
                 dtnext_contract::encode::EMPTY_DELTA,
@@ -2828,6 +2850,9 @@ async fn handle_inner(
             else {
                 return Ok(bad_request());
             };
+            if crate::arkhub::is_hall_invite(req.invite_type.as_deref(), req.invite_id.as_deref()) {
+                return Ok(crate::arkhub::process_invite(&state, &uid, req, clock).await);
+            }
             let now = clock.server_time_seconds();
             let uid_for_shard = uid.clone();
             let out = send_to_shard(&state, &uid, |reply| ShardRequest::InviteProcess {
@@ -4812,7 +4837,7 @@ async fn handle_inner(
             .await;
             Ok(shard_reply(out, endpoint.status))
         }
-        Handler::ServerTime | Handler::ServerTimeAuth | Handler::GalleryThumbnail => Ok(not_found(&method, &path)),
+        Handler::ServerTime | Handler::ServerTimeAuth | Handler::GalleryThumbnail | Handler::ArkhubPixel => Ok(not_found(&method, &path)),
     }
 }
 
@@ -4877,7 +4902,7 @@ fn contract_endpoint(method: &Method, path: &str) -> Option<&'static dtnext_cont
 }
 
 /// 统一的 400 响应体（与旧行为逐字节一致）。
-fn bad_request() -> Response<Full<Bytes>> {
+pub(crate) fn bad_request() -> Response<Full<Bytes>> {
     error_response(dtnext_contract::errors::BAD_REQUEST)
 }
 /// 校验请求凭据并返回玩家 uid。
@@ -4919,7 +4944,7 @@ fn error_response(def: dtnext_contract::errors::ErrorDef) -> Response<Full<Bytes
     )
 }
 
-fn service_unavailable() -> Response<Full<Bytes>> {
+pub(crate) fn service_unavailable() -> Response<Full<Bytes>> {
     error_response(dtnext_contract::errors::SHARD_UNAVAILABLE)
 }
 
@@ -5090,7 +5115,7 @@ fn parse_exp_mats(value: &serde_json::Value) -> Option<Vec<(String, i64)>> {
 }
 
 /// 把分片结果写成 HTTP 响应（成功状态码取自契约表：200 普通 / 202 building 批量端点）。
-fn shard_reply(result: Option<ShardResult>, status: u16) -> Response<Full<Bytes>> {
+pub(crate) fn shard_reply(result: Option<ShardResult>, status: u16) -> Response<Full<Bytes>> {
     let success = if status == 202 {
         StatusCode::ACCEPTED
     } else {
@@ -5192,7 +5217,7 @@ fn json_ok(body: Vec<u8>) -> Response<Full<Bytes>> {
         .expect("valid response")
 }
 
-fn json_status(status: StatusCode, body: Vec<u8>) -> Response<Full<Bytes>> {
+pub(crate) fn json_status(status: StatusCode, body: Vec<u8>) -> Response<Full<Bytes>> {
     Response::builder()
         .status(status)
         .header(
