@@ -62,11 +62,17 @@ pub fn unlock_retro_block(
         || (retro_id == crate::act38side::RETRO
             && (crate::act38side::edition_at(package, now, false).is_some()
                 || !crate::act38side::entry_unlocked(state)))
+        || (retro_id == crate::act46side::battle::RETRO
+            && (crate::act46side::edition_at(package, now, false).is_some()
+                || !crate::act46side::battle::entry_unlocked(state)))
     {
         return Ok(RetroUnlockOutcome {
             unlocked: false,
             coin: state.get_i64(&["retro", "coin"]).unwrap_or(0),
         });
+    }
+    if retro_id == crate::act46side::battle::RETRO {
+        crate::act46side::refresh(state, package, now, None)?;
     }
     let open = flag(state, &["retro", "block", retro_id, "open"]);
     let coin = state.get_i64(&["retro", "coin"]).unwrap_or(0);
@@ -107,6 +113,10 @@ pub fn unlock_retro_block(
     }
     if retro_id == crate::act38side::RETRO {
         crate::act38side::refresh(state, package, now, None)?;
+    }
+    if retro_id == crate::act46side::battle::RETRO {
+        crate::act46side::battle::seed_stage_entries(state, package, now)?;
+        crate::act46side::battle::refresh_traps(state, package, now)?;
     }
     Ok(RetroUnlockOutcome {
         unlocked: true,

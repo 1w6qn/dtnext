@@ -558,7 +558,7 @@ impl ShardWorker {
         self.refresh_act42side(uid, ts)?;
         self.refresh_act44side(uid, ts)?;
         self.refresh_act45side(uid, ts)?;
-        self.refresh_act46side(uid, ts, None)?;
+        self.refresh_act46side(uid, ts)?;
         self.refresh_act54side(uid, ts)?;
         self.refresh_act55side(uid, ts)?;
         self.refresh_arcade(uid, ts)?;
@@ -635,7 +635,7 @@ impl ShardWorker {
         self.refresh_act42side(uid, ts)?;
         self.refresh_act44side(uid, ts)?;
         self.refresh_act45side(uid, ts)?;
-        self.refresh_act46side(uid, ts, None)?;
+        self.refresh_act46side(uid, ts)?;
         self.refresh_act54side(uid, ts)?;
         self.refresh_act55side(uid, ts)?;
         self.refresh_arcade(uid, ts)?;
@@ -5034,7 +5034,7 @@ impl ShardWorker {
             return self.quest_battle_finish_shell(uid, 1, act24_id.is_some());
         }
         let package = self.resources.package.clone();
-        let (outcome, social_patch, mut prepared, checkin_counter, volcano, volcano_unlocks) = {
+        let (outcome, social_patch, mut prepared, checkin_counter, volcano, volcano_unlocks, outer_open) = {
             let player = self.player_mut(uid).map_err(anyhow_to_shard)?;
             let mut prepared = player.player.fork();
             let pending = dtnext_rules::ext::ext_get(&mut prepared, &["battle", "pendingBattle"]);
@@ -5055,6 +5055,16 @@ impl ShardWorker {
                     dtnext_rules::act27side::refresh(&mut prepared, package, now, Some(stage))?
                 }
                 _ => Vec::new(),
+            };
+            let outer_open = match (package.as_deref(), outcome.stage_id.as_deref()) {
+                (Some(package), Some(stage))
+                    if (stage == dtnext_rules::act46side::MAIN_ENTRY
+                        || dtnext_rules::act46side::stage_belongs(stage))
+                        && outcome.applied && !outcome.is_practice && outcome.complete_state >= 2 =>
+                {
+                    dtnext_rules::act46side::refresh(&mut prepared, package, now, Some(stage))?
+                }
+                _ => None,
             };
             let checkin_counter = match (package.as_deref(), outcome.stage_id.as_deref()) {
                 (Some(package), Some(stage_id))
@@ -5125,6 +5135,7 @@ impl ShardWorker {
                 checkin_counter,
                 volcano,
                 volcano_unlocks,
+                outer_open,
             )
         };
         let stage_id = outcome.stage_id.as_deref();
@@ -5161,6 +5172,8 @@ impl ShardWorker {
             Some(persist::OP_ACT42SIDE)
         } else if stage_id.is_some_and(dtnext_rules::act44side::stage_belongs) {
             Some(persist::OP_ACT44SIDE)
+        } else if outer_open.is_some() || stage_id.is_some_and(dtnext_rules::act46side::stage_belongs) {
+            Some(persist::OP_ACT46SIDE)
         } else if stage_id.is_some_and(dtnext_rules::act45side::stage_belongs)
             || (stage_id == Some(dtnext_rules::act45side::MAIN_ENTRY)
                 && outcome.complete_state >= 2
@@ -5256,7 +5269,7 @@ impl ShardWorker {
                 self.log_equip_missions(now, uid, &outcome.equip_missions);
             }
         }
-        let outer_open = if outcome.applied && !outcome.is_practice && outcome.complete_state >= 2 {
+        if outcome.applied && !outcome.is_practice && outcome.complete_state >= 2 {
             if outcome.stage_id.as_deref() == Some(dtnext_rules::act24side::MAIN_ENTRY) {
                 if let Err(error) = self.refresh_act24side(uid, now) {
                     tracing::warn!(uid, ?error, "refresh monster hunt activity after quest battle failed");
@@ -5274,13 +5287,7 @@ impl ShardWorker {
                     );
                 }
             }
-            self.refresh_act46side(uid, now, outcome.stage_id.as_deref()).unwrap_or_else(|error| {
-                tracing::warn!(uid, ?error, "refresh reconstruction activity after quest battle failed");
-                None
-            })
-        } else {
-            None
-        };
+        }
         let part = self.tower_part(uid);
         let rewards = Self::granted_items_json(&outcome.rewards)?;
         let first_rewards = Self::granted_items_json(&outcome.first_rewards)?;
@@ -5316,6 +5323,10 @@ impl ShardWorker {
         activity_push.extend(outcome.trap_unlocks.iter().map(|trap| serde_json::json!({
             "path": "templateTrapUnlock",
             "payload": {"domainId": dtnext_rules::act32side::ID, "trapId": &trap.id, "isFirst": trap.is_first},
+        })));
+        activity_push.extend(outcome.snow_trap_unlocks.iter().map(|trap| serde_json::json!({
+            "path": "templateTrapUnlock",
+            "payload": {"domainId": dtnext_rules::act46side::TRAP_DOMAIN, "trapId": &trap.id, "isFirst": trap.is_first},
         })));
         let push_message = act54side::with_push(push_message, activity_push)?;
         let push_message =
