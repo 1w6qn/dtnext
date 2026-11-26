@@ -29,6 +29,7 @@ use dtnext_data::Package;
 use dtnext_state::PlayerState;
 use serde_json::{json, Map, Value};
 
+use crate::act27side::event as volcano_event;
 use crate::blob_source::{BlobSource, DirSource};
 use crate::grant::{grant_rewards, RewardBundle};
 use crate::RuleError;
@@ -38,6 +39,7 @@ mod casimir;
 pub(crate) use casimir::rerun_rewards as casimir_rerun_rewards;
 
 mod deepsea;
+mod volcano;
 
 /// 模板商店静态表文件名（与 data/shop/*.json 同目录）。
 const FILE_TEMPLATE_SHOP: &str = "templateShop.json";
@@ -98,6 +100,9 @@ impl TemplateShopTables {
         }
         deepsea::add_fallbacks(&mut shops);
         act25side::add_fallbacks(&mut shops);
+        shops
+            .entry(volcano_event::ORIGINAL_SHOP)
+            .or_insert_with(volcano::catalog);
         Self { shops }
     }
 
@@ -374,6 +379,11 @@ impl TemplateShopTables {
         if !(1..=i64::from(i32::MAX)).contains(&count) {
             return Ok(BuyOutcome::rejected());
         }
+        if matches!(shop_id, volcano_event::ORIGINAL_SHOP | volcano_event::RERUN_SHOP)
+            && !volcano_event::entered(state)
+        {
+            return Ok(BuyOutcome::rejected());
+        }
         let Some(shop) = self.shops.get(shop_id) else {
             return Ok(BuyOutcome::rejected());
         };
@@ -553,6 +563,7 @@ impl TemplateShopTables {
                 && matches!(
                     shop_id,
                     ACT5SRE_SHOP_ID | "shop_act20sre" | RERUN_SHOP | act25side::RERUN_SHOP
+                        | volcano_event::RERUN_SHOP
                 )
             {
                 let package =
@@ -564,6 +575,9 @@ impl TemplateShopTables {
                     }
                     act25side::RERUN_SHOP => {
                         act25side::replicate_furniture(state, package, reward)?
+                    }
+                    volcano_event::RERUN_SHOP => {
+                        volcano_event::convert_furniture(state, package, reward)?
                     }
                     _ => crate::act21side::economy::replicate_furniture(state, package, reward)?,
                 };

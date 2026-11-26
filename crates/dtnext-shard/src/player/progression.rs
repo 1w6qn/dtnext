@@ -814,6 +814,16 @@ impl PlayerWorker {
         let rewards = Self::granted_items_json(&outcome.rewards)?;
         let push = crate::act35side::with_unlock_push(None, outcome.carving_unlock.as_deref())?;
         let push = crate::act55side::with_unlock_push(push, &outcome.newspaper_unlocks)?;
+        let volcano_unlocks = match package {
+            Some(package) if outcome.changed
+                && (dtnext_rules::act27side::stage_belongs(stage_id)
+                    || stage_id == dtnext_rules::act27side::MAIN_ENTRY) =>
+            {
+                dtnext_rules::act27side::refresh(&mut self.player, package, now, Some(stage_id))?
+            }
+            _ => Vec::new(),
+        };
+        let push = crate::act27side::with_unlock_push(push, volcano_unlocks)?;
         let push = crate::act44side::with_unlock_push(push, outcome.informant_unlock.as_deref())?;
         let push = crate::act54side::with_push(push, outcome.activity_push)?;
         let part = self.take_delta_part();

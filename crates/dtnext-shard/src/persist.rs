@@ -1534,3 +1534,5 @@ pub const OP_ACT20SIDE: u16 = 326;
 pub const OP_ACT21SIDE: u16 = 327;
 /// 孤星调查、关卡和技术转化，共用已提交分区的重放。
 pub const OP_ACT25SIDE: u16 = 328;
+/// 火山旅梦营业、关卡进度与奖励，随 OP_USER_COMMIT_V2 保存已提交分区。
+pub const OP_ACT27SIDE: u16 = 329;
