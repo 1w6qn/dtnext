@@ -25,6 +25,7 @@ mod act54side;
 mod act55side;
 mod activity_checkin;
 mod activity_mission;
+mod fifth_anniv;
 mod mainline_bp;
 mod april_fool;
 mod arcade;
@@ -582,6 +583,7 @@ impl ShardWorker {
         self.refresh_story_collections(uid, ts)?;
         self.refresh_arcade(uid, ts)?;
         self.refresh_mainline_bp(uid, ts)?;
+        self.refresh_fifth_anniv(uid, ts)?;
         self.refresh_vec_break(uid, ts)?;
         self.refresh_boss_rush(uid, ts)?;
         self.refresh_arkodc(uid, ts)?;
@@ -5281,6 +5283,8 @@ impl ShardWorker {
             Some(persist::OP_ARKODC)
         } else if stage_id.is_some_and(dtnext_rules::act55side::stage_belongs) {
             Some(persist::OP_ACT55SIDE)
+        } else if outcome.fifth_anniv_settled {
+            Some(persist::OP_FIFTH_ANNIV)
         } else if outcome.year5_settled || stage_id.is_some_and(dtnext_rules::act21side::stage_belongs) {
             Some(OP_QUEST_BATTLE_FINISH)
         } else if volcano {

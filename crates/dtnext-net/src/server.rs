@@ -78,6 +78,8 @@ mod boss_rush_routes;
 
 #[path = "mainline_bp_routes.rs"]
 mod mainline_bp_routes;
+#[path = "fifth_anniv_routes.rs"]
+mod fifth_anniv_routes;
 
 #[path = "arkodc_routes.rs"]
 mod arkodc_routes;
@@ -4047,6 +4049,18 @@ async fn handle_inner(
         | Handler::MainlineBpRewardAll
         | Handler::MainlineBpRewardInf => {
             mainline_bp_routes::dispatch(handler, &state, &uid, &body, clock, endpoint.status).await
+        }
+        Handler::FifthAnnivArchiveEnter
+        | Handler::FifthAnnivArchiveClaim
+        | Handler::FifthAnnivExploreSingle
+        | Handler::FifthAnnivExploreAll
+        | Handler::FifthAnnivExploreInit
+        | Handler::FifthAnnivExploreEvent
+        | Handler::FifthAnnivExploreTarget
+        | Handler::FifthAnnivExplorePass
+        | Handler::FifthAnnivExploreSettle
+        | Handler::FifthAnnivExploreGiveUp => {
+            fifth_anniv_routes::dispatch(&state, &uid, &path, &body, clock, endpoint.status).await
         }
         Handler::ActivityFootballBattleStart => {
             let Some(req) = dtnext_contract::request::FootballBattleStartRequest::parse(&body).ok()

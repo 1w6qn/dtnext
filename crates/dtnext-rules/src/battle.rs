@@ -217,6 +217,7 @@ pub struct StandardBattleFinishOutcome {
     pub snow_trap_unlocks: Vec<act32side::TrapUnlock>,
     pub applied: bool,
     pub year5_settled: bool,
+    pub fifth_anniv_settled: bool,
     pub result: i64,
     pub stage_id: Option<String>,
     pub complete_state: i64,
@@ -900,6 +901,7 @@ pub(crate) fn resolve_player_stage_at(
     let stage = resolve_stage_at(package, stage_id, now)?;
     if stage_not_open_yet(package, &stage.stage_id, now)
         || (stage.zone_id == year5::ZONE_ID && !year5::chapter_ready(state, package, now))
+        || (stage.stage_id == crate::fifth_anniv::EG6 && !crate::fifth_anniv::hidden_story_open(state))
         || (act32side::stage_belongs(&stage.stage_id) && !act32side::unlocked(state))
         || !crate::act11d0::player_stage_open(state, package, &stage.stage_id, now)
         || (crate::act36side::is_stage(&stage.stage_id) && !crate::act36side::entered(state))
@@ -1365,6 +1367,9 @@ pub(crate) fn scan_unlock_chain(
     let mut writes: Vec<(String, Value)> = Vec::new();
     for &position in dependents {
         let stage_id = &index.ids[position];
+        if stage_id == crate::fifth_anniv::EG6 && !crate::fifth_anniv::hidden_story_open(state) {
+            continue;
+        }
         let in_year5_chapter = year5::chapter_stage(package, stage_id);
         if in_year5_chapter
             && (stage_not_open_yet(package, stage_id, now) || !year5::chapter_ready(state, package, now))
@@ -3438,6 +3443,16 @@ fn battle_finish_checked(
     outcome.medal_counters = medal_outcome.counters;
     outcome.medal_vals = medal_outcome.vals;
     if complete_state >= 2 {
+        if stage.zone_id == year5::ZONE_ID {
+            outcome.fifth_anniv_settled = crate::fifth_anniv::on_battle_clear(
+                state,
+                package,
+                now,
+                &stage.stage_id,
+                complete_state,
+                &squad,
+            )?;
+        }
         if let Some(stats) = report
             .get("battleData")
             .and_then(|value| value.get("stats"))

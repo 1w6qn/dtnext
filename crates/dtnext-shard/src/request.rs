@@ -737,6 +737,13 @@ pub enum ShardRequest {
         claim: MainlineBpClaim,
         reply: oneshot::Sender<ShardResult>,
     },
+    FifthAnniv {
+        uid: String,
+        now: i64,
+        path: String,
+        body: serde_json::Value,
+        reply: oneshot::Sender<ShardResult>,
+    },
     /// 模块 #4：/mission/confirmMission（WAL op=57）。
     ConfirmMission {
         uid: String,
@@ -2423,6 +2430,7 @@ impl ShardRequest {
             | Self::UseItems { uid, now, .. }
             | Self::ConfirmActivityMission { uid, now, .. }
             | Self::MainlineBp { uid, now, .. }
+            | Self::FifthAnniv { uid, now, .. }
             | Self::ConfirmMission { uid, now, .. }
             | Self::ConfirmMissionList { uid, now, .. }
             | Self::AutoConfirmMissions { uid, now, .. }
