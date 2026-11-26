@@ -28,6 +28,7 @@ mod act29side;
 pub(crate) mod act38side;
 mod act44side;
 mod act45side;
+pub(crate) mod act46side;
 
 pub use act38side::refresh_firework_exchange;
 
@@ -122,6 +123,9 @@ impl TemplateShopTables {
         shops
             .entry(act45side::SHOP_ID)
             .or_insert_with(act45side::catalog);
+        shops
+            .entry(act46side::RERUN_SHOP.to_owned())
+            .or_insert_with(|| normalize_shop(act46side::RERUN_SHOP, &act46side::rerun_catalog()));
         Self { shops }
     }
 
@@ -414,6 +418,21 @@ impl TemplateShopTables {
         if !shop_open(shop_id, shop, package, now) {
             return Ok(BuyOutcome::rejected());
         }
+        if let Some((edition, _, _)) = act46side::CURRENCIES
+            .into_iter()
+            .find(|(_, shop, _)| *shop == shop_id)
+        {
+            if package.and_then(|package| crate::act46side::edition_at(package, now, true))
+                != Some(edition)
+                || state
+                    .get_i64(&["dungeon", "stages", crate::act46side::MAIN_ENTRY, "state"])
+                    .unwrap_or_default()
+                    < 2
+            {
+                return Ok(BuyOutcome::rejected());
+            }
+            crate::grant::sync_act46_currency(state, edition)?;
+        }
         if shop_id == crate::act32side::SHOP {
             let Some(package) = package.filter(|package| crate::act32side::rewarding(package, now)) else {
                 return Ok(BuyOutcome::rejected());
@@ -673,6 +692,7 @@ impl TemplateShopTables {
                         | volcano_event::RERUN_SHOP
                         | act29side::RERUN_SHOP
                         | act44side::RERUN_SHOP
+                        | act46side::RERUN_SHOP
                 ))
             {
                 let package =
@@ -713,6 +733,9 @@ impl TemplateShopTables {
                     )?,
                     act44side::RERUN_SHOP => crate::act44side::replicate_reward(
                         state, package, crate::act44side::RERUN, reward,
+                    )?,
+                    act46side::RERUN_SHOP => crate::grant::replicate_furniture(
+                        state, package, crate::act46side::RERUN, reward,
                     )?,
                     _ => crate::act21side::economy::replicate_furniture(state, package, reward)?,
                 };

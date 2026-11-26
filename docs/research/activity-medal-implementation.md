@@ -129,7 +129,7 @@
 | `ActivityArkhubPixelCollect` | 1/0 | act1arkhub(ARK_HUB) | 从任意途径收集到4幅画像 | 奇象巡展路由未实现 |
 | `ActivityArkhubCreatureCollect` | 1/0 | act1arkhub(ARK_HUB) | 收录10种不同的奇象生物数据 | 奇象巡展路由未实现 |
 | `ActivityAutoChessPassWithBondAccumulative` | 1/0 | act2autochess(DEFAULT) | 卫戍协议:盟约下半期活动期间，累计使用过8种不同的盟约通关过任意模拟 | 卫戍协议路由未实现 |
-| `Act46sidePassMonopolyStage` | 1/0 | act46side(TYPE_ACT46SIDE) | 在[喀兰贸易技术研发部]中，累计通关8次可重建区域 | 喀兰贸易研发部无路由；activity 为空 |
+| `Act46sidePassMonopolyStage` | 1/0 | 首开与复刻分别计数 | 在喀兰贸易技术研发部中累计通关 8 次可重建区域 | 已接入[雪山降临1101](../design.md#限时活动)重建结算，成功后推进当期进度 |
 | `ActMultiV3StageDefenceDamage` | 1/0 | act2multi(MULTIPLAY_V3) | 促融共竞#2活动期间，在堡垒守御中与2个不同的试炼丰碑发生过战斗 | 促融共竞（多人）路由未实现（37 端点族缺失） |
 | `ActMultiV3CompleteSimpleEvent` | 1/0 | act2multi(MULTIPLAY_V3) | 促融共竞#2活动期间，在障碍漂航中通关时漂流艇上有2个物资浮板 | 促融共竞（多人）路由未实现（37 端点族缺失） |
 | `ActMultiV3DefenceWave` | 1/0 | act1multi(MULTIPLAY_V3) | 促融共竞#1活动期间，在堡垒守御中，累计抵御20个波次 | 促融共竞（多人）路由未实现（37 端点族缺失） |

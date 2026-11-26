@@ -168,7 +168,7 @@ impl RunState {
 
     fn task(&mut self, stage: &Stage, long: bool) -> Task {
         self.task_sequence += 1;
-        let base = stage.base_yield();
+        let base = stage.base_yield;
         let start = self.roll(stage.resource_ids.len());
         let requirements = if long { stage.resource_ids.len() } else { 1 };
         Task {
@@ -186,25 +186,6 @@ impl RunState {
                     target: base * if long { 6 } else { 3 } + self.roll(3) as i64,
                 })
                 .collect(),
-        }
-    }
-}
-
-impl Stage {
-    fn base_yield(&self) -> i64 {
-        match self.sort_id {
-            _ if self.task_required_amount == 4 => 1,
-            _ if self.max_turn >= 10 => 5,
-            _ if self.buff_ids.iter().any(|id| {
-                matches!(
-                    id.as_str(),
-                    "station_rebuild_buff_4" | "station_rebuild_buff_5" | "station_rebuild_buff_6"
-                )
-            }) =>
-            {
-                3
-            }
-            _ => 2,
         }
     }
 }
@@ -241,7 +222,7 @@ impl Game {
                 _ => None,
             })
             .sum::<i64>();
-        let base = stage.base_yield() - initial_reduction;
+        let base = stage.base_yield - initial_reduction;
         let mut run = RunState::new(activity, &stage.id, uid, now);
         let mut resource_indices: Vec<_> = (0..node_count - 1)
             .map(|i| i % stage.resource_ids.len())
@@ -414,6 +395,12 @@ impl Game {
     ) -> bool {
         let total = run.resources.entry(resource.to_owned()).or_default();
         *total = total.saturating_add(amount);
+        if bonus > 0 {
+            for id in &stage.resource_ids {
+                let total = run.resources.entry(id.clone()).or_default();
+                *total = total.saturating_add(bonus);
+            }
+        }
         let old_score = self.task.score;
         let mut progressed = false;
         for (tasks, long) in [
@@ -496,7 +483,7 @@ impl Game {
                     for (index, node) in nodes.iter_mut().enumerate() {
                         node.is_node_lock = indices.contains(&index);
                         node.resource_basic_count =
-                            stage.base_yield() + if node.is_node_lock { 0 } else { 2 };
+                            stage.base_yield + if node.is_node_lock { 0 } else { 2 };
                     }
                 }
                 Effect::Chest(_) => {
@@ -546,17 +533,8 @@ impl Game {
     }
 
     fn draw(&mut self, stage: &Stage, run: &mut RunState, count: usize) {
-        let max = if stage
-            .buff_ids
-            .iter()
-            .any(|id| matches!(Effect::from_id(id), Ok(Effect::LapYield(_))))
-        {
-            3
-        } else {
-            5
-        };
         self.card_list
-            .extend((0..count).map(|_| 1 + run.roll(max) as i64));
+            .extend((0..count).map(|_| 1 + run.roll(stage.max_card) as i64));
     }
 }
 
