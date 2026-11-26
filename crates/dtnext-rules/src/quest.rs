@@ -560,6 +560,7 @@ pub fn finish_story_stage(
     let firework_unlocks = crate::act38side::refresh(&mut draft, package, now, Some(stage_id))?;
     let informant_unlock = crate::act44side::refresh(&mut draft, package, now, Some(stage_id))?;
     let newspaper_unlocks = crate::act55side::refresh(&mut draft, package, now, Some(stage_id))?;
+    crate::mission::advance_act55side_missions(&mut draft, package, now, stage_id)?;
     activity_push.extend(crate::act54side::refresh(&mut draft, package, now, Some(stage_id))?.push);
     *state = draft;
     Ok(FinishStoryOutcome {

@@ -99,7 +99,7 @@
 | 火蓝之心 | 首开 `act3d0` 与复刻 `act11d7` 共用关卡进度，在 `activity.TYPE_ACT3D0` 各自保存阵营、门票、扭蛋币、黑曜石里程碑和扭蛋库存。战斗 WAL 固定开战版本与门票费用，结算记录实际掉落、返票和信赖加成。常驻别传按 `retro_table` 结算。见[活动规则](../crates/dtnext-rules/src/act3d0.rs)与[战斗规则](../crates/dtnext-rules/src/act3d0/battle.rs)。 |
 | 理想城：长夏狂欢季 | 首开 `act20side` 和复刻 `act20sre` 分期开放，继承普通关卡、首通状态和车库装备，各自保存圆形广场、复印本与赛道成绩。常驻别传通过回溯区块进入，工坊按装备回收阈值补齐未持有部件。赛道凭证、车友会候选与代理装配快照保存在 `dnExt`。分片提交奖品和活动状态，跨玩家评选复用持久化社交投递。赛道统计、评级阈值以及后两轮评选和补充包的掉率采用服务端规则。见[活动规则](../crates/dtnext-rules/src/act20side.rs)、[首开 r431266](https://prts.wiki/index.php?title=理想城长夏狂欢季&oldid=431266)及[复刻 r431269](https://prts.wiki/index.php?title=理想城长夏狂欢季2023&oldid=431269)。 |
 | 视相博物馆 | 校验开战凭证和战报，按历史最佳分跨过的评级发放卡券，按珐琅层级推进殿堂勋章。`activity.ARCADE` 保存项目、珐琅和兑换台进度，`dnExt.arcade` 保存待结算凭证与最近回执。见[规则](../crates/dtnext-rules/src/arcade.rs)与 [PRTS 演化](https://prts.wiki/w/视相博物馆：演化)。 |
-| 战时新闻委员会 | 按版位和稿件标签计分，分期保留最高销量与版面，首次印刷及进阶奖励和勋章随分区提交。乌萨斯汇编集材料池需部署配置。见[规则](../crates/dtnext-rules/src/act55side.rs)与 [PRTS r450528](https://prts.wiki/index.php?title=时间啊，向前！&oldid=450528#战时新闻委员会)。 |
+| 时间啊，向前！ | `act55side` 按关卡表分三段开放。战时新闻委员会保留五份报纸各自的最高销量与版面，合计销量决定自爆榴弹的费用减免档位。关卡及任务发放的失效的记录与商店共用余额。任务和商店开放至兑换期结束，战斗按开战时刻结算，分片保存实际奖励和进度。见[活动规则](../crates/dtnext-rules/src/act55side.rs)、[官方公告](https://ak.hypergryph.com/news/0787.html)与 [PRTS r450528](https://prts.wiki/index.php?title=时间啊，向前！&oldid=450528)。 |
 | 月行水上 | 两段关卡按内容包窗口开放。今日答案！按活动日、通关和前序牌阵解锁，固定阵与家具单次领奖，日常占卜无限次且无奖励。旅行计划使用关卡星级与有效通关次数，旧磁带余额与校园商店同步。分片将实际牌阵、奖励、任务和勋章随玩家分区提交。见[活动规则](../crates/dtnext-rules/src/act54side.rs)。 |
 | 安洁莉娜的旅行小记 | 分片保存剧情变量、领取状态及实际战斗结果。按全区域解锁变量结算灿烂黄昏奖章，补给包的未公开概率采用本地配置或默认值。见[旅行小记](../crates/dtnext-rules/src/arkodc.rs)。 |
 
@@ -116,6 +116,8 @@
 水晶箭行动首区采用 PC 2.7.91 内容包保留的 2024 年 3 月 7 日 12:00 开放时间，首开公告为 16:00。集章卡首通及三星常规数量取 PRTS，二星代币数量缺历史样本。CR-1 至 CR-8 三星素材按企鹅物流国服单件均值拟合，信赖倍率采用标准活动的 1.5 倍。陷阱首次解锁提示依据 PC 客户端字段及同模板行为推定。[首开公告](https://ak.hypergryph.com/news/2024021796.html) · [首开内容表](https://github.com/Kengxxiao/ArknightsGameData/blob/c924e11b679b9d2df3a4897eab7d91236b9cf3f2/zh_CN/gamedata/excel/activity_table.json) · [PRTS 水晶箭行动](https://prts.wiki/w/水晶箭行动) · [企鹅物流国服样本](https://penguin-stats.io/en/result/cn/stage/act32side_zone1/act32side_07)
 
 揭幕者们的活动窗口、区域、委托日程与奖励数量使用 PC 2.7.91 内容包。装配工坊在通关 PV-TR-1 后解锁，样片上限及装药前置取 `FireworkData`。战斗及代理读取客户端装配配置。委托使用样片生成可解的本地题面，烟花桶使用内容包奖池及本地奖池回退。首通邀请函数量取两期 PRTS 表，PV-6 的三星常规邀请函按两期记载发 12 张。复刻限定家具由 `replicate_table` 决定凭证转换，期满后使用 `retro_table` 的常驻掉落与回溯轨迹。[2024 首开公告](https://ak.hypergryph.com/news/7306.html) · [2025 复刻公告](https://ak.hypergryph.com/news/5127.html) · [PRTS 首开](https://prts.wiki/w/揭幕者们) · [PRTS 复刻](https://prts.wiki/w/揭幕者们2025)
+
+时间啊，向前！使用 PC 2.7.91 内容包的活动与关卡时间，首日表值为 07:00，公告为 12:00。三批关卡需使用包含 39 条活动关卡记录的完整内容包。三星常规材料和家具出现率取企鹅物流国服样本，TL-1 至 TL-3 使用单项频数，TL-4 至 TL-9 保留联合抽样。家具在当期两套幸运家具内逐件等权，二星代币按理智折半向下取整。乌萨斯汇编集默认在 21 种常规 T3 材料中等权抽取，部署目录可覆盖。商店库存与价格取首开货单，商品键及分组键按同类商店推定。见[关卡样本](https://penguin-stats.io/en/result/cn/stage/act55side_zone1/act55side_04)、[官方公告](https://ak.hypergryph.com/news/0787.html)和 [PRTS 首开货单](https://prts.wiki/index.php?title=时间啊，向前！&oldid=450528#炮火所掩埋的)。
 
 ### 模组任务
 
