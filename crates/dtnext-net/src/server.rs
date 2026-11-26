@@ -3778,6 +3778,7 @@ async fn handle_inner(
                 uid: uid_for_shard,
                 now,
                 data: req.data,
+                battle_data: (!req.battle_data.is_null()).then_some(req.battle_data),
                 reply,
             })
             .await;

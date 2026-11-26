@@ -1593,9 +1593,12 @@ pub(super) fn run_shard(
                 uid,
                 now,
                 data,
+                battle_data,
                 reply,
             } => {
-                let out = worker.quest_battle_finish(&uid, now, data.as_deref(), None, None);
+                let out = worker.quest_battle_finish(
+                    &uid, now, data.as_deref(), None, battle_data.as_ref(),
+                );
                 let _ = reply.send(out);
             }
             ShardRequest::Act24Side {

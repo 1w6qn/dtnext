@@ -802,6 +802,9 @@ fn additive_baselines(state: &mut PlayerState, defs: &[MedalDef]) -> HashMap<Str
                 if def.id == "medal_activity_21side_04" && pair.get(1).and_then(Value::as_i64) == Some(4000) {
                     key = "ActivityCoinCost|act21side".to_string();
                 }
+                if def.id == "medal_activity_29side_03" && pair.get(1).and_then(Value::as_i64) == Some(4000) {
+                    key = "ActivityCoinCost|act29side".to_string();
+                }
                 pair.first().and_then(Value::as_i64)
             })
             .unwrap_or(0)
@@ -833,6 +836,9 @@ fn freeze_baselines(
     }
     if defs.iter().any(|def| def.id == "medal_activity_21side_04") {
         keys.push("ActivityCoinCost|act21side".to_owned());
+    }
+    if defs.iter().any(|def| def.id == "medal_activity_29side_03") {
+        keys.push("ActivityCoinCost|act29side".to_owned());
     }
     keys.sort();
     keys.dedup();
@@ -1294,7 +1300,8 @@ fn evaluate(
             let activity_owned = wanted
                 .iter()
                 .any(|id| stage_activity_id(id).is_some() || stage_activity(pkg, id).is_some());
-            if activity_owned {
+            // 崔林特尔梅之金复刻保留原关卡成绩，且套组仅在首开和复刻窗口内回算。
+            if activity_owned && !raw.starts_with("act29side_") {
                 return None;
             }
             let target = match param.get(2).and_then(|raw| raw.trim().parse::<i64>().ok()) {
@@ -1510,21 +1517,13 @@ fn evaluate(
             Some(Derived::Flag(score >= target))
         }
         crate::act29side::MEDAL_FORMS | crate::act29side::MEDAL_DAILY => {
-            use crate::act29side::{ORIGINAL, RERUN};
-            let configured = param.first()?.as_str();
-            let id = crate::act29side::active_id(pkg, now).unwrap_or(configured);
-            let target = if id == ORIGINAL && configured == RERUN
-                && template == crate::act29side::MEDAL_DAILY
-            {
-                // 当前表保存复刻门槛。首开累计 20 次，复刻改为 10 次。
-                20
-            } else {
-                param.get(1)?.parse::<i64>().ok()?
-            };
+            let id = param.first()?.as_str();
+            let target = param.get(1)?.parse::<i64>().ok()?;
             let progress = if template == crate::act29side::MEDAL_FORMS {
                 crate::act29side::discovered_forms(state, pkg, id)?
             } else {
                 crate::act29side::daily_completed(state, id)
+                    .max(crate::mission::saved_tuning_completions(state, pkg, id))
             };
             (target > 0).then_some(Derived::Progress { progress, target })
         }
@@ -1688,6 +1687,18 @@ fn evaluate(
             let shop_id = activity_template_shop(pkg, activity)?;
             let base = ctx.baselines.get(&key).copied().unwrap_or(0);
             let mut spent = counter_value(state, &format!("ActivityCoinCost|{shop_id}"));
+            if activity == crate::act29side::RERUN {
+                // 两期货币分开消费，首开记录满足复刻下调的目标时仍可点亮。
+                let original = ctx.baselines
+                    .get("ActivityCoinCost|act29side")
+                    .copied()
+                    .unwrap_or(0)
+                    .saturating_add(counter_value(state, "ActivityCoinCost|shop_act29side"));
+                return Some(Derived::Progress {
+                    progress: original.max(base.saturating_add(spent)),
+                    target,
+                });
+            }
             if activity == crate::act13d5::RERUN {
                 if let Some(original_shop) = activity_template_shop(pkg, crate::act13d5::ORIGINAL) {
                     spent = spent.max(counter_value(
@@ -3146,7 +3157,7 @@ impl MedalScope<'_> {
             Self::Tuning => matches!(
                 def.template.as_str(),
                 crate::act29side::MEDAL_FORMS | crate::act29side::MEDAL_DAILY
-            ),
+            ) || matches!(def.id.as_str(), "medal_activity_29side_02" | "medal_activity_29side_05"),
             Self::Wolumonde => def.id.starts_with("medal_activity_11d0_"),
             Self::Dossoles => def.id.starts_with("medal_activity_12side_") && def.template != "ActivityCoinCost",
             Self::DeepSea => matches!(def.template.as_str(), "ActivityTechTreeActive" | "ActivityTreasureGain")
@@ -3174,6 +3185,7 @@ impl MedalScope<'_> {
                         || (shop == crate::act17side::ORIGINAL_SHOP && def.id == "medal_activity_17side_04")
                         || (shop == "shop_act20side" && def.id == "medal_activity_20side_03")
                         || (shop == crate::act21side::economy::ORIGINAL_SHOP && def.id == "medal_activity_21side_04")
+                        || (shop == "shop_act29side" && def.id == "medal_activity_29side_03")
                         || def
                         .params
                         .first()
@@ -3366,6 +3378,28 @@ fn siracusano_original_params(pkg: &Package, def: &MedalDef) -> Option<Vec<Strin
     }
 }
 
+fn tuning_original_params(pkg: &Package, def: &MedalDef) -> Option<Vec<String>> {
+    use crate::act29side::ORIGINAL;
+
+    match def.id.as_str() {
+        "medal_activity_29side_02" => {
+            let deadline = pkg.record(ACTIVITY_TABLE, ACTIVITY_BASIC_INFO, ORIGINAL)?
+                .i64("RewardEndTime")?;
+            Some(vec![def.params.first()?.clone(), deadline.to_string()])
+        }
+        "medal_activity_29side_03" => Some(vec![ORIGINAL.into(), "act29side_token_erin".into(), "4000".into()]),
+        "medal_activity_29side_05" => {
+            let group = crate::mission::activity_group(pkg, ORIGINAL)?;
+            Some(vec![group.mission_ids.join(";"), group.mission_ids.len().to_string()])
+        }
+        "medal_activity_29side_06" => Some(vec![ORIGINAL.into(), "20".into()]),
+        "medal_activity_29side_10" | "medal_activity_29side_105" => {
+            Some(vec![ORIGINAL.into(), def.params.get(1)?.clone()])
+        }
+        _ => None,
+    }
+}
+
 /// 剧情解锁事件只结算该组及其集齐章，不补发其它模板或消费其它事件的 pending。
 pub fn settle_story_group_medals(
     state: &mut PlayerState,
@@ -3435,6 +3469,7 @@ fn refresh_medals_inner(
     let casimir_open = crate::act13d5::edition_at(pkg, now, true).is_some();
     let ideal_city_edition = crate::act20side::reward_id(pkg, now);
     let siracusano_edition = crate::act21side::edition_at(pkg, now, true);
+    let tuning_edition = crate::mission::act29side_reward_edition(pkg, now);
     for def in defs
         .iter()
         .filter(|def| !def.template.is_empty() && scope.includes(pkg, def))
@@ -3447,9 +3482,11 @@ fn refresh_medals_inner(
         let wolumonde = medal_id.starts_with("medal_activity_11d0_");
         let ideal_city = medal_id.starts_with("medal_activity_20side_");
         let siracusano = medal_id.starts_with("medal_activity_21side_");
+        let tuning = medal_id.starts_with("medal_activity_29side_");
         if (wolumonde && wolumonde_edition.is_none())
             || (ideal_city && ideal_city_edition.is_none())
             || (siracusano && siracusano_edition.is_none())
+            || (tuning && tuning_edition.is_none())
         {
             continue;
         }
@@ -3459,6 +3496,8 @@ fn refresh_medals_inner(
             wolumonde_original_params(def)
         } else if ideal_city && ideal_city_edition == Some(crate::act20side::ORIGINAL) {
             ideal_city_original_params(pkg, def)
+        } else if tuning && tuning_edition == Some(crate::act29side::ORIGINAL) {
+            tuning_original_params(pkg, def)
         } else {
             None
         };
@@ -3534,6 +3573,7 @@ fn refresh_medals_inner(
                             && !matches!(medal_id.as_str(), "medal_activity_13side_04" | "medal_activity_13side_06")
                             && !ideal_city
                             && !siracusano
+                            && !tuning
                             && !matches!(
                                 template,
                                 crate::act38side::MEDAL_TEMPLATE | crate::act44side::MEDAL_TEMPLATE
@@ -3553,8 +3593,8 @@ fn refresh_medals_inner(
                     .and_then(Value::as_i64);
                 // 进度只增不减，也不夹到目标位（官方会保留超过目标的真实计数，如 66/30）。
                 let saved_progress = current_progress.unwrap_or(0).max(0);
-                let progress = if (wolumonde || ideal_city || siracusano) && template == "MissionCompleteSome"
-                    || siracusano && template == "ActivityCoinCost"
+                let progress = if (wolumonde || ideal_city || siracusano || tuning) && template == "MissionCompleteSome"
+                    || (siracusano || tuning) && template == "ActivityCoinCost"
                 {
                     progress.max(0)
                 } else {
@@ -3564,7 +3604,7 @@ fn refresh_medals_inner(
                 // 交给官方事件写入，避免首次同步凭空给真实存档补出几十个 0 进度条目。
                 if current.is_none()
                     && progress < target
-                    && (progress == 0 || (template != crate::act38side::MEDAL_TEMPLATE && !wolumonde && !dossoles && !ideal_city && !siracusano))
+                    && (progress == 0 || (template != crate::act38side::MEDAL_TEMPLATE && !wolumonde && !dossoles && !ideal_city && !siracusano && !tuning))
                 {
                     continue;
                 }
@@ -4273,6 +4313,8 @@ pub fn record_battle_stats(
         crate::act24side::stage_open(pkg, stats.stage_id, now)
     } else if crate::act12side::is_stage(stats.stage_id) {
         Some(crate::act12side::active_id(pkg, now).is_some())
+    } else if stats.stage_id.starts_with("act29side_") {
+        Some(crate::act29side::active_id(pkg, now).is_some())
     } else {
         stage_activity(pkg, stats.stage_id).map(|activity| medal_activity_open(pkg, activity, now))
     };

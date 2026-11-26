@@ -82,6 +82,9 @@ pub fn unlock_retro_block(
     if retro_id == crate::act17side::RETRO {
         crate::act17side::refresh(state, package, now)?;
     }
+    if retro_id == crate::act29side::RETRO {
+        crate::act29side::seed_stage_entries(state, package, now)?;
+    }
     Ok(RetroUnlockOutcome {
         unlocked: true,
         coin: left,
@@ -89,7 +92,7 @@ pub fn unlock_retro_block(
 }
 
 /// 官方 DTO 的 bool 在旧档中也可能以 0/1 保存；读取两种形态以免重复扣费或发奖。
-fn flag(state: &mut PlayerState, path: &[&str]) -> bool {
+pub(crate) fn flag(state: &mut PlayerState, path: &[&str]) -> bool {
     match state.get(path) {
         Some(serde_json::Value::Bool(value)) => value,
         Some(serde_json::Value::Number(value)) => value.as_i64().is_some_and(|value| value != 0),

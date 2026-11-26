@@ -19,6 +19,7 @@
 //!   完成旧 WAL 迁移、确认不再需要恢复后方可移除。
 
 mod act13side;
+mod act29side;
 
 use std::collections::HashMap;
 use std::path::Path;
@@ -96,6 +97,9 @@ impl TemplateShopTables {
                 .or_insert_with(|| casimir::catalog(shop_id));
         }
         deepsea::add_fallbacks(&mut shops);
+        shops
+            .entry(act29side::ORIGINAL_SHOP.to_owned())
+            .or_insert_with(act29side::original_catalog);
         Self { shops }
     }
 
@@ -379,7 +383,15 @@ impl TemplateShopTables {
             return Ok(BuyOutcome::rejected());
         }
         use crate::act21side::economy::{ORIGINAL_SHOP, RERUN_SHOP};
-        if matches!(shop_id, ACT11D0_SHOP_ID | ACT5SRE_SHOP_ID | ORIGINAL_SHOP | RERUN_SHOP)
+        if matches!(
+            shop_id,
+            ACT11D0_SHOP_ID
+                | ACT5SRE_SHOP_ID
+                | ORIGINAL_SHOP
+                | RERUN_SHOP
+                | act29side::ORIGINAL_SHOP
+                | act29side::RERUN_SHOP
+        )
             && state
                 .get_i64(&["dungeon", "stages", "main_01-10", "state"])
                 .unwrap_or_default()
@@ -541,16 +553,20 @@ impl TemplateShopTables {
         };
         if let [reward] = rewards.as_slice() {
             if reward.item_type == "FURN"
-                && matches!(shop_id, ACT5SRE_SHOP_ID | "shop_act20sre" | RERUN_SHOP)
+                && matches!(
+                    shop_id,
+                    ACT5SRE_SHOP_ID | "shop_act20sre" | RERUN_SHOP | act29side::RERUN_SHOP
+                )
             {
                 let package = package.ok_or_else(|| RuleError::internal("复刻商店家具需要内容包"))?;
-                rewards = if shop_id == ACT5SRE_SHOP_ID {
-                    crate::act11d0::replicate_furniture(state, package, reward)?
-                } else if shop_id == "shop_act20sre" {
-                    crate::act20side::replicate_furniture(state, package, reward)?
-                } else {
-                    crate::act21side::economy::replicate_furniture(state, package, reward)?
-                };
+                rewards = match shop_id {
+                    ACT5SRE_SHOP_ID => crate::act11d0::replicate_furniture(state, package, reward),
+                    "shop_act20sre" => crate::act20side::replicate_furniture(state, package, reward),
+                    act29side::RERUN_SHOP => {
+                        crate::grant::replicate_furniture(state, package, crate::act29side::RERUN, reward)
+                    }
+                    _ => crate::act21side::economy::replicate_furniture(state, package, reward),
+                }?;
             }
         }
         if shop_id == casimir::RERUN_SHOP {
