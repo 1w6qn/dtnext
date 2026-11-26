@@ -1,0 +1,476 @@
+{
+  "act25side": {
+    "end": 1684699199,
+    "daily": 2,
+    "tokenLimit": 4,
+    "totalLimit": 20,
+    "cost": 1,
+    "rewardLimit": 16,
+    "harvest": ["randomMaterial_rhine2", 1, "VOUCHER_MGACHA"],
+    "farm": {
+      "-1": 0,
+      "0": 43200,
+      "15": 37560,
+      "30": 33180,
+      "45": 29760,
+      "60": 27000,
+      "75": 24660,
+      "90": 22680,
+      "105": 21060,
+      "120": 19620,
+      "135": 18360,
+      "150": 17280,
+      "165": 16260,
+      "180": 15420,
+      "195": 14640,
+      "210": 13920,
+      "225": 13260,
+      "240": 12660,
+      "255": 12120,
+      "270": 11640,
+      "285": 11220,
+      "300": 10800
+    },
+    "buffs": [
+      "act25side_tech1_1",
+      "act25side_tech1_2",
+      "act25side_tech2_1",
+      "act25side_tech2_2",
+      "act25side_tech3_1",
+      "act25side_tech3_2",
+      "act25side_tech4_1",
+      "act25side_tech4_2"
+    ],
+    "areas": {
+      "act25side_area_1": {
+        "stage": "act25side_tr01",
+        "reward": ["randomMaterial_rhine2", 2, "VOUCHER_MGACHA"],
+        "missions": [
+          {
+            "id": "mission_1_1",
+            "stage": "act25side_03",
+            "zone": false,
+            "rate": 15,
+            "rewards": [
+              ["4001", 10000, "GOLD"]
+            ],
+            "buffs": []
+          },
+          {
+            "id": "mission_1_2",
+            "stage": "act25side_05",
+            "zone": false,
+            "rate": 15,
+            "rewards": [
+              ["2003", 10, "CARD_EXP"],
+              ["act25side_token_key01", 1, "MATERIAL"]
+            ],
+            "buffs": []
+          },
+          {
+            "id": "mission_1_3",
+            "stage": "act25side_07",
+            "zone": false,
+            "rate": 15,
+            "rewards": [
+              ["30053", 3, "MATERIAL"]
+            ],
+            "buffs": [
+              "act25side_tech1_1"
+            ]
+          },
+          {
+            "id": "mission_1_4",
+            "stage": "act25side_07",
+            "zone": false,
+            "rate": 15,
+            "rewards": [
+              ["mod_update_token_1", 10, "MATERIAL"]
+            ],
+            "buffs": []
+          },
+          {
+            "id": "mission_1_5",
+            "stage": "act25side_07",
+            "zone": true,
+            "rate": 15,
+            "rewards": [
+              ["30135", 1, "MATERIAL"]
+            ],
+            "buffs": [
+              "act25side_tech1_2"
+            ]
+          }
+        ]
+      },
+      "act25side_area_2": {
+        "stage": "act25side_st02",
+        "reward": ["randomMaterial_rhine2", 2, "VOUCHER_MGACHA"],
+        "missions": [
+          {
+            "id": "mission_2_1",
+            "stage": "act25side_04",
+            "zone": false,
+            "rate": 15,
+            "rewards": [
+              ["4001", 10000, "GOLD"]
+            ],
+            "buffs": []
+          },
+          {
+            "id": "mission_2_2",
+            "stage": "act25side_04",
+            "zone": false,
+            "rate": 15,
+            "rewards": [
+              ["2003", 10, "CARD_EXP"],
+              ["act25side_token_key02", 1, "MATERIAL"]
+            ],
+            "buffs": []
+          },
+          {
+            "id": "mission_2_3",
+            "stage": "act25side_06",
+            "zone": false,
+            "rate": 15,
+            "rewards": [
+              ["30073", 3, "MATERIAL"]
+            ],
+            "buffs": [
+              "act25side_tech2_1"
+            ]
+          },
+          {
+            "id": "mission_2_4",
+            "stage": "act25side_06",
+            "zone": true,
+            "rate": 15,
+            "rewards": [
+              ["mod_update_token_2", 5, "MATERIAL"]
+            ],
+            "buffs": []
+          },
+          {
+            "id": "mission_2_5",
+            "stage": "act25side_ex01",
+            "zone": false,
+            "rate": 15,
+            "rewards": [
+              ["30115", 1, "MATERIAL"]
+            ],
+            "buffs": [
+              "act25side_tech2_2"
+            ]
+          }
+        ]
+      },
+      "act25side_area_3": {
+        "stage": "act25side_07",
+        "reward": ["randomMaterial_rhine2", 2, "VOUCHER_MGACHA"],
+        "missions": [
+          {
+            "id": "mission_3_1",
+            "stage": "act25side_08",
+            "zone": false,
+            "rate": 15,
+            "rewards": [
+              ["4001", 10000, "GOLD"]
+            ],
+            "buffs": []
+          },
+          {
+            "id": "mission_3_2",
+            "stage": "act25side_08",
+            "zone": false,
+            "rate": 15,
+            "rewards": [
+              ["2003", 10, "CARD_EXP"],
+              ["act25side_token_key01", 1, "MATERIAL"]
+            ],
+            "buffs": []
+          },
+          {
+            "id": "mission_3_3",
+            "stage": "act25side_09",
+            "zone": false,
+            "rate": 15,
+            "rewards": [
+              ["31043", 3, "MATERIAL"]
+            ],
+            "buffs": [
+              "act25side_tech3_1"
+            ]
+          },
+          {
+            "id": "mission_3_4",
+            "stage": "act25side_ex03",
+            "zone": false,
+            "rate": 15,
+            "rewards": [
+              ["mod_update_token_2", 5, "MATERIAL"]
+            ],
+            "buffs": []
+          },
+          {
+            "id": "mission_3_5",
+            "stage": "act25side_ex05",
+            "zone": false,
+            "rate": 15,
+            "rewards": [
+              ["30145", 1, "MATERIAL"]
+            ],
+            "buffs": [
+              "act25side_tech3_2"
+            ]
+          }
+        ]
+      },
+      "act25side_area_4": {
+        "stage": "act25side_09",
+        "reward": ["randomMaterial_rhine2", 2, "VOUCHER_MGACHA"],
+        "missions": [
+          {
+            "id": "mission_4_1",
+            "stage": "act25side_10",
+            "zone": false,
+            "rate": 15,
+            "rewards": [
+              ["4001", 10000, "GOLD"]
+            ],
+            "buffs": []
+          },
+          {
+            "id": "mission_4_2",
+            "stage": "act25side_10",
+            "zone": false,
+            "rate": 15,
+            "rewards": [
+              ["2003", 10, "CARD_EXP"],
+              ["act25side_token_key02", 1, "MATERIAL"]
+            ],
+            "buffs": []
+          },
+          {
+            "id": "mission_4_3",
+            "stage": "act25side_ex02",
+            "zone": false,
+            "rate": 15,
+            "rewards": [
+              ["31063", 3, "MATERIAL"]
+            ],
+            "buffs": [
+              "act25side_tech4_1"
+            ]
+          },
+          {
+            "id": "mission_4_4",
+            "stage": "act25side_ex04",
+            "zone": false,
+            "rate": 15,
+            "rewards": [
+              ["mod_unlock_token", 1, "MATERIAL"]
+            ],
+            "buffs": []
+          },
+          {
+            "id": "mission_4_5",
+            "stage": "act25side_ex06",
+            "zone": false,
+            "rate": 15,
+            "rewards": [
+              ["30155", 1, "MATERIAL"]
+            ],
+            "buffs": [
+              "act25side_tech4_2"
+            ]
+          }
+        ]
+      }
+    }
+  },
+  "act25sre": {
+    "end": 1717358399,
+    "daily": 6,
+    "tokenLimit": 12,
+    "totalLimit": 12,
+    "cost": 1,
+    "rewardLimit": 16,
+    "harvest": ["randomMaterial_rhine2", 1, "VOUCHER_MGACHA"],
+    "farm": {
+      "-1": 0,
+      "0": 43200,
+      "25": 34560,
+      "50": 28800,
+      "75": 24660,
+      "100": 21600,
+      "125": 19200,
+      "150": 17280,
+      "175": 15660,
+      "200": 14400,
+      "225": 13260,
+      "250": 12300,
+      "275": 11520,
+      "300": 10800
+    },
+    "buffs": [
+      "act25side_tech1_1",
+      "act25side_tech1_2",
+      "act25side_tech2_1",
+      "act25side_tech2_2",
+      "act25side_tech3_1",
+      "act25side_tech3_2",
+      "act25side_tech4_1",
+      "act25side_tech4_2"
+    ],
+    "areas": {
+      "act25side_area_1": {
+        "stage": "act25side_st01",
+        "reward": ["randomMaterial_rhine2", 2, "VOUCHER_MGACHA"],
+        "missions": [
+          {
+            "id": "mission_5_1",
+            "stage": "act25side_03",
+            "zone": false,
+            "rate": 25,
+            "rewards": [
+              ["4001", 10000, "GOLD"],
+              ["act25side_token_key01", 1, "MATERIAL"]
+            ],
+            "buffs": []
+          },
+          {
+            "id": "mission_5_2",
+            "stage": "act25side_05",
+            "zone": false,
+            "rate": 25,
+            "rewards": [
+              ["2003", 10, "CARD_EXP"]
+            ],
+            "buffs": []
+          },
+          {
+            "id": "mission_5_3",
+            "stage": "act25side_07",
+            "zone": false,
+            "rate": 25,
+            "rewards": [
+              ["30053", 3, "MATERIAL"]
+            ],
+            "buffs": []
+          }
+        ]
+      },
+      "act25side_area_2": {
+        "stage": "act25side_st02",
+        "reward": ["randomMaterial_rhine2", 2, "VOUCHER_MGACHA"],
+        "missions": [
+          {
+            "id": "mission_6_1",
+            "stage": "act25side_04",
+            "zone": false,
+            "rate": 25,
+            "rewards": [
+              ["4001", 10000, "GOLD"],
+              ["act25side_token_key02", 1, "MATERIAL"]
+            ],
+            "buffs": []
+          },
+          {
+            "id": "mission_6_2",
+            "stage": "act25side_06",
+            "zone": false,
+            "rate": 25,
+            "rewards": [
+              ["2003", 10, "CARD_EXP"]
+            ],
+            "buffs": []
+          },
+          {
+            "id": "mission_6_3",
+            "stage": "act25side_06",
+            "zone": true,
+            "rate": 25,
+            "rewards": [
+              ["30073", 3, "MATERIAL"]
+            ],
+            "buffs": []
+          }
+        ]
+      },
+      "act25side_area_3": {
+        "stage": "act25side_07",
+        "reward": ["randomMaterial_rhine2", 2, "VOUCHER_MGACHA"],
+        "missions": [
+          {
+            "id": "mission_7_1",
+            "stage": "act25side_08",
+            "zone": false,
+            "rate": 25,
+            "rewards": [
+              ["4001", 10000, "GOLD"],
+              ["act25side_token_key01", 1, "MATERIAL"]
+            ],
+            "buffs": []
+          },
+          {
+            "id": "mission_7_2",
+            "stage": "act25side_08",
+            "zone": false,
+            "rate": 25,
+            "rewards": [
+              ["2003", 10, "CARD_EXP"]
+            ],
+            "buffs": []
+          },
+          {
+            "id": "mission_7_3",
+            "stage": "act25side_09",
+            "zone": false,
+            "rate": 25,
+            "rewards": [
+              ["31043", 3, "MATERIAL"]
+            ],
+            "buffs": []
+          }
+        ]
+      },
+      "act25side_area_4": {
+        "stage": "act25side_09",
+        "reward": ["randomMaterial_rhine2", 2, "VOUCHER_MGACHA"],
+        "missions": [
+          {
+            "id": "mission_8_1",
+            "stage": "act25side_10",
+            "zone": false,
+            "rate": 25,
+            "rewards": [
+              ["4001", 10000, "GOLD"],
+              ["act25side_token_key02", 1, "MATERIAL"]
+            ],
+            "buffs": []
+          },
+          {
+            "id": "mission_8_2",
+            "stage": "act25side_10",
+            "zone": false,
+            "rate": 25,
+            "rewards": [
+              ["2003", 10, "CARD_EXP"]
+            ],
+            "buffs": []
+          },
+          {
+            "id": "mission_8_3",
+            "stage": "act25side_06",
+            "zone": true,
+            "rate": 25,
+            "rewards": [
+              ["31063", 3, "MATERIAL"]
+            ],
+            "buffs": []
+          }
+        ]
+      }
+    }
+  }
+}

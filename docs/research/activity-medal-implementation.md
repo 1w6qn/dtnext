@@ -122,7 +122,7 @@
 | `Act29SideSyncthesizeMelody` | 2/2 | act29sre(TYPE_ACT29SIDE) | 在[循心觅迹]中累计解锁10种不同的情绪映相 | 已接入[循心觅迹](../design.md#9-规则层) |
 | `Act42D0UnlockArea` | 2/2 | act42d0(TYPE_ACT42D0) | 纷争演绎活动期间，解锁拟构战场中的S区：战场核心 | 纷争演绎无路由；activity.TYPE_ACT42D0 真实档为空 |
 | `Act42D0FinishChallenge` | 2/0 | act42d0(TYPE_ACT42D0) | 纷争演绎活动期间，完成创伤干预内3个作战 | 纷争演绎无路由；activity.TYPE_ACT42D0 真实档为空 |
-| `Act25SideFinInvestigation` | 2/2 | — | 完成[专项调查]中任意两个区域的调查，并领取奖励 | 无存档字段且无事件源（对应活动路由未实现） |
+| `Act25SideFinInvestigation` | 2/2 | 首开与复刻分别结算 | 领取 2／4 个区域最后一份委托的奖励 | [孤星专项调查](../design.md#9-规则层)保存当前期次的委托领奖状态，领奖后立即结算 |
 | `ActivityReachPrestigeLevel` | 2/0 | act13sre(TYPE_ACT13SIDE) | 长夜临光活动期间，三大阵营中的任意阵营的声望到达[尊敬] | 已接入[长夜临光](../design.md#限时活动)的阵营声望，三个阵营均达标时结算镀层 |
 | `ActivitySandboxCreateItem` | 2/2 | act1sandbox(DEFAULT) | 生息演算：沙中之火活动期间，累计制作60个食品 | 生息演算数据在 sandboxPerm（仅空模板）；rlv2/sbv 路由未实现 |
 | `Act55sideCompleteAllNewspaper` | 1/0 | act55side(69) | 完成五份报纸的组版发布 | 已接入[战时新闻委员会印刷结算](../design.md#9-规则层) |

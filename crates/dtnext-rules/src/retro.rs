@@ -51,7 +51,12 @@ pub fn unlock_retro_block(
         .record(RETRO_TABLE, RETRO_ACT_LIST, retro_id)
         .and_then(|record| record.i64("StartTime"))
         .is_some_and(|start| start > 0 && now >= start);
-    if !available || !state.contains(&["retro", "block", retro_id]) {
+    if !available
+        || !state.contains(&["retro", "block", retro_id])
+        || (retro_id == crate::act25side::content::RETRO
+            && (crate::act25side::content::edition_at(package, now, false).is_some()
+                || !crate::act25side::content::stage_clear(state, crate::act25side::content::ENTRY_STAGE)))
+    {
         return Ok(RetroUnlockOutcome {
             unlocked: false,
             coin: state.get_i64(&["retro", "coin"]).unwrap_or(0),
@@ -81,6 +86,9 @@ pub fn unlock_retro_block(
     }
     if retro_id == crate::act17side::RETRO {
         crate::act17side::refresh(state, package, now)?;
+    }
+    if retro_id == crate::act25side::content::RETRO {
+        crate::act25side::content::seed_stage_entries(state, package, now)?;
     }
     Ok(RetroUnlockOutcome {
         unlocked: true,

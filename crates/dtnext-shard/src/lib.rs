@@ -4,6 +4,7 @@
 mod act12side;
 mod act13d5;
 mod act24side;
+mod act25side;
 mod act13side;
 mod act17side;
 mod act20side;
@@ -50,6 +51,7 @@ pub use arkhub::{arkhub_pixel_publish_period, arkhub_pixel_shard, ArkhubCommand,
 pub use dtnext_rules::act13side::Action as Act13SideAction;
 pub use dtnext_rules::act20side::{Act20SideCommand, Act20SideScope};
 pub use dtnext_rules::act21side::Command as Act21SideCommand;
+pub use dtnext_rules::act25side::Command as Act25SideCommand;
 pub use dtnext_rules::act38side::PlateSlot as FireworkPlateSlot;
 pub use dtnext_rules::act17side::{Action as Act17SideCommand, TechBranch as Act17SideTechBranch};
 pub use dtnext_rules::social_profile::SocialProfileContext;
@@ -532,6 +534,7 @@ impl ShardWorker {
         self.refresh_wolumonde(uid, ts)?;
         self.refresh_act12side(uid, ts)?;
         self.refresh_act24side(uid, ts)?;
+        self.refresh_act25side(uid, ts)?;
         self.refresh_act13d5(uid, ts)?;
         self.refresh_act13side(uid, ts)?;
         self.refresh_act17side(uid, ts)?;
@@ -602,6 +605,7 @@ impl ShardWorker {
         self.refresh_wolumonde(uid, ts)?;
         self.refresh_act12side(uid, ts)?;
         self.refresh_act24side(uid, ts)?;
+        self.refresh_act25side(uid, ts)?;
         self.refresh_act13d5(uid, ts)?;
         self.refresh_act13side(uid, ts)?;
         self.refresh_act17side(uid, ts)?;
@@ -4858,6 +4862,8 @@ impl ShardWorker {
                 self.append_activity_battle(uid, now, persist::OP_ACT24SIDE, &mut prepared)?;
             } else if dtnext_rules::act12side::is_stage(&outcome.stage_id) {
                 self.append_activity_battle(uid, now, persist::OP_ACT12SIDE, &mut prepared)?;
+            } else if dtnext_rules::act25side::content::stage_belongs(&outcome.stage_id) {
+                self.append_activity_battle(uid, now, persist::OP_ACT25SIDE, &mut prepared)?;
             } else if dtnext_rules::act21side::stage_belongs(&outcome.stage_id) {
                 self.append_activity_battle(uid, now, OP_QUEST_BATTLE_START, &mut prepared)?;
             } else {
@@ -4953,6 +4959,7 @@ impl ShardWorker {
         data: Option<&str>,
         act24_id: Option<&str>,
         battle_data: Option<&serde_json::Value>,
+        lone_trail_entry: bool,
     ) -> ShardResult {
         let Some(data) = data.map(str::trim).filter(|value| !value.is_empty()) else {
             return self.quest_battle_finish_shell(uid, 1, act24_id.is_some());
@@ -4973,6 +4980,9 @@ impl ShardWorker {
                             .get("stageId")
                             .and_then(serde_json::Value::as_str)
                             .is_some_and(|stage| stage.starts_with("mem_"))
+                        || (lone_trail_entry && !pending.get("stageId")
+                            .and_then(serde_json::Value::as_str)
+                            .is_some_and(dtnext_rules::act25side::content::stage_belongs))
                 })
         };
         if wrong_entry {
@@ -4983,8 +4993,8 @@ impl ShardWorker {
             let player = self.player_mut(uid).map_err(anyhow_to_shard)?;
             let mut prepared = player.player.fork();
             let pending = dtnext_rules::ext::ext_get(&mut prepared, &["battle", "pendingBattle"]);
-            let outcome = if act24_id.is_some() {
-                dtnext_rules::act24side_battle_finish(
+            let outcome = if battle_data.is_some() {
+                dtnext_rules::standard_battle_finish_with_stats(
                     &mut prepared, package.as_deref(), now, data, battle_data,
                 )
             } else {
@@ -5064,6 +5074,8 @@ impl ShardWorker {
             Some(persist::OP_ACT24SIDE)
         } else if stage_id.is_some_and(dtnext_rules::act12side::is_stage) {
             Some(persist::OP_ACT12SIDE)
+        } else if stage_id.is_some_and(dtnext_rules::act25side::content::stage_belongs) {
+            Some(persist::OP_ACT25SIDE)
         } else if stage_id.is_some_and(dtnext_rules::act21side::stage_belongs) {
             Some(OP_QUEST_BATTLE_FINISH)
         } else {
@@ -5212,7 +5224,9 @@ impl ShardWorker {
         let push_message = act38side::with_unlock_push(push_message, firework_opened)?;
         let push_message =
             act44side::with_unlock_push(push_message, outcome.informant_unlock.as_deref())?;
-        let push_message = act54side::with_push(push_message, outcome.tarot.push)?;
+        let mut activity_push = outcome.tarot.push;
+        activity_push.extend(outcome.lone_trail_push);
+        let push_message = act54side::with_push(push_message, activity_push)?;
         let push_message =
             act29side::with_unlock_push(push_message, outcome.tuning_unlock.as_deref())?;
         let ticket_refund = outcome

@@ -48,6 +48,7 @@ mod act11d0;
 mod act24side;
 mod act20side;
 mod act21side;
+mod act25side;
 
 pub(crate) use act11d0::{record_wolumonde_battle, WolumondeBattle};
 pub(crate) use act24side::{record_act24side_battle, refresh_act24side_missions};
@@ -60,6 +61,8 @@ pub(crate) use act20side::{
 pub use act20side::restore_act20side_progress;
 pub(crate) use act21side::{record_siracusano_battle, SiracusanoBattle};
 pub use act21side::refresh_siracusano;
+pub(crate) use act25side::record_lone_trail_battle;
+pub use act25side::refresh_lone_trail;
 
 pub enum ActivityClaim<'a> {
     Single(&'a str),
@@ -80,6 +83,9 @@ pub fn confirm_activity_missions(
         }
         crate::act21side::ORIGINAL | crate::act21side::RERUN => {
             act21side::confirm_siracusano_missions(state, pkg, now, activity_id, claim)
+        }
+        id if act25side::is_edition(id) => {
+            act25side::confirm_lone_trail_missions(state, pkg, now, id, claim)
         }
         id if act24side::is_edition(id) => {
             act24side::confirm_act24side_missions(state, pkg, now, id, claim)
@@ -3811,16 +3817,20 @@ fn confirm_loaded_activity_mission(
         out.changed |= act20side::refresh_claim(state, pkg, now, meta, group)?;
     }
     let siracusano = matches!(meta.mission_group.as_str(), crate::act21side::ORIGINAL | crate::act21side::RERUN);
+    let lone_trail = act25side::is_edition(&meta.mission_group);
     if state_of(state, &meta.ty, mission_id) != MISSION_STATE_ACTIVE
         || !progress_full(state, meta)
         || !conditions_met(state, pkg, meta)
         || !activity_reward_window_open(state, pkg, now, meta, group)
         || (siracusano && stage_state(state, "main_01-10") < 2)
+        || (lone_trail && !crate::act25side::content::stage_clear(state, crate::act25side::content::ENTRY_STAGE))
     {
         return Ok(());
     }
     let rewards = if siracusano {
         std::borrow::Cow::Owned(act21side::claim_rewards(state, pkg, meta)?)
+    } else if lone_trail {
+        std::borrow::Cow::Owned(act25side::claim_rewards(state, pkg, meta)?)
     } else if meta.mission_group == crate::act13d5::RERUN {
         std::borrow::Cow::Owned(meta.rewards.iter().cloned()
             .flat_map(|reward| crate::template_shop::casimir_rerun_rewards(pkg, state, reward))
@@ -3860,6 +3870,9 @@ fn confirm_loaded_activity_mission(
     complete_rewardless_activity_group(state, &meta.mission_group, group)?;
     if siracusano {
         crate::medal_progress::settle_siracusano_medals(state, pkg, now)?;
+    }
+    if lone_trail {
+        crate::medal_progress::settle_lone_trail_medals(state, pkg, now)?;
     }
     Ok(())
 }
