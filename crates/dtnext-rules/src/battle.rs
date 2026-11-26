@@ -253,6 +253,8 @@ pub struct StandardBattleFinishOutcome {
     pub informant_unlock: Option<String>,
     pub newspaper_unlocks: crate::act55side::Unlocks,
     pub tarot: crate::act54side::Update,
+    /// 活动关卡胜利时的每日事务命中；空列表仍要重放长期事务和信赖加成。
+    pub act13side_daily_matches: Option<Vec<String>>,
     pub tuning_unlock: Option<String>,
     /// 六星关卡本次新获得的推演分数（0 = 非六星关/演习/未提高等级）。
     pub six_star_gain: i64,
@@ -317,6 +319,8 @@ pub struct FinishReplay<'a> {
     pub is_replay: bool,
     /// 战报是否标记手动接管代理（任务事件重放用）。
     pub auto_replay_cancelled: bool,
+    /// 已匹配的事务 ID，只在真实的长夜临光活动胜利时记录。
+    pub act13side_daily_matches: Option<&'a [String]>,
 }
 
 // ---------------------------------------------------------------------------
@@ -482,6 +486,21 @@ fn squad_inst_ids(squad: &Value) -> Vec<i64> {
         .collect::<BTreeSet<_>>()
         .into_iter()
         .collect()
+}
+
+fn grant_battle_favor(state: &mut PlayerState, squad: &Value, gain: i64, act13side_bonus: bool) {
+    if gain <= 0 {
+        return;
+    }
+    for inst in squad_inst_ids(squad) {
+        let inst = inst.to_string();
+        let boosted = act13side_bonus
+            && state
+                .get_str(&["troop", "chars", &inst, "charId"])
+                .is_some_and(|id| crate::act13side::FAVOR_CHARS.contains(&id.as_str()));
+        let bonus = if boosted { 1.5 } else { 1.0 };
+        state.add_favor_point(&inst, gain as f64 * bonus);
+    }
 }
 
 /// 本次行动使用的六星词条：优先读开战凭证（客户端 `extra.sixStar.tags`），
@@ -731,7 +750,7 @@ fn stage_start_cond(package: &Package, stage_id: &str) -> Option<StageStartCond>
 /// 编队槽位 → (charId, evolvePhase, level)；槽位为空或 charInstId 不在 troop.chars 时跳过。
 ///
 /// 客户端 wire 是 squad: {slots: [{charInstId, ...} | null]}（battleStart 请求体）。
-fn squad_char_stats(state: &mut PlayerState, squad: &Value) -> Vec<(String, i64, i64)> {
+pub(super) fn squad_char_stats(state: &mut PlayerState, squad: &Value) -> Vec<(String, i64, i64)> {
     let Some(slots) = squad.get("slots").and_then(Value::as_array) else {
         return Vec::new();
     };
@@ -765,6 +784,9 @@ fn squad_char_stats(state: &mut PlayerState, squad: &Value) -> Vec<(String, i64,
 /// 957 关无窗口（主线老关 / 剿灭 camp_* / 资源关 / 悖论模拟 mem_ 等常驻内容）。
 /// 48 条 EndTs<=0 视为「开放后常驻」。
 pub fn stage_not_open_yet(package: &Package, stage_id: &str, now: i64) -> bool {
+    if let Some(open) = crate::act13side::zone_open(package, now, stage_id) {
+        return !open;
+    }
     if let Some(open) = crate::act29side::original_zone_open(package, stage_id, now) {
         return !open;
     }
@@ -1537,6 +1559,7 @@ fn battle_start_checked(
     // 开放窗口：尚未开放的关卡（未上线的活动关 / 新章节 / 突袭关）拒绝开战。
     // 与 UnlockCondition 拒绝同口径：result=1 空壳、不扣理智、不写凭证。
     if stage_not_open_yet(package, &stage.stage_id, now)
+        || crate::act13side::stage_available(state, package, now, &stage.stage_id) == Some(false)
         || !crate::open_server::v3::resource_zone_available(state, package, &stage.zone_id, now)
     {
         return Ok(rejected);
@@ -2042,6 +2065,24 @@ fn battle_finish_checked(
         advance_main_stage_progress(state, package, now, &stage.stage_id)?;
         outcome.unlock_stages = scan_unlock_chain(state, package, &stage.stage_id, victory_state)?;
     }
+    if outcome.complete_times_delta > 0
+        && stage.stage_id.starts_with("act13side_")
+        && crate::act13side::playing(package, now)
+        && pending
+            .get("entry")
+            .and_then(Value::as_str)
+            .is_none_or(|entry| entry == "quest")
+    {
+        outcome.act13side_daily_matches = Some(crate::act13side::battle::record_win(
+            state,
+            package,
+            now,
+            &stage.stage_id,
+            victory_state,
+            &report["battleData"]["stats"],
+            &squad,
+        )?);
+    }
     outcome.changed = true;
     if outcome.gold_gain > 0 {
         let gold = state.get_i64(&["status", "gold"]).unwrap_or(0);
@@ -2072,6 +2113,14 @@ fn battle_finish_checked(
             package, now, &stage, victory_state, &battle_id,
             &mut first_reward_bundles, &mut drop_bundles, &mut additional_bundles,
         );
+        crate::act13side::battle::adjust_stage_drops(
+            package,
+            now,
+            &stage,
+            victory_state,
+            &mut first_reward_bundles,
+            &mut drop_bundles,
+        );
     }
     if outcome.first_clear && !first_reward_bundles.is_empty() {
         outcome.first_rewards = grant_rewards(state, Some(package), now, &first_reward_bundles)?;
@@ -2097,12 +2146,12 @@ fn battle_finish_checked(
         _ => 0,
     };
     if let Some((_, gain)) = &campaign_gain { outcome.favor_gain = gain.favor; }
-    let favor_targets = squad_inst_ids(&squad);
-    if outcome.favor_gain > 0 {
-        for inst in &favor_targets {
-            state.add_favor_point(&inst.to_string(), outcome.favor_gain as f64);
-        }
-    }
+    grant_battle_favor(
+        state,
+        &squad,
+        outcome.favor_gain,
+        outcome.act13side_daily_matches.is_some(),
+    );
     // 剿灭关：击杀数计入每周合成玉进度并按上限发放 4003。
     if let Some((kind, _)) = campaign_gain {
         outcome.campaign_fee_before = crate::campaign::campaign_budget(state, package, now).0;
@@ -2275,6 +2324,16 @@ pub fn battle_finish_replay(
             advance_main_stage_progress(state, package, now, replay.stage_id)?;
             scan_unlock_chain(state, package, replay.stage_id, replay.complete_state)?;
         }
+        if let Some(matches) = replay.act13side_daily_matches {
+            crate::act13side::battle::replay_win(
+                state,
+                package,
+                now,
+                replay.stage_id,
+                replay.complete_state,
+                matches,
+            )?;
+        }
         if !replay.campaign {
             let pending = ext_get(state, &["battle", PENDING_BATTLE]).unwrap_or(Value::Null);
             if replay.complete_state >= 2 {
@@ -2325,12 +2384,12 @@ pub fn battle_finish_replay(
             grant_rewards(state, package, now, bundles)?;
         }
     }
-    let replay_favor_targets = squad_inst_ids(replay.squad);
-    if replay.favor_gain > 0 {
-        for inst in &replay_favor_targets {
-            state.add_favor_point(&inst.to_string(), replay.favor_gain as f64);
-        }
-    }
+    grant_battle_favor(
+        state,
+        replay.squad,
+        replay.favor_gain,
+        replay.act13side_daily_matches.is_some(),
+    );
     if let Some(addon) = replay.addon {
         state.set_value(
             &[

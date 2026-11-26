@@ -1,6 +1,7 @@
 //! 每分片线程独占本片玩家状态并按 uid 执行命令。
 //! 请求循环见 `runtime`，状态库、WAL 与恢复生命周期见 `storage`，规则解释见 `replay`。
 
+mod act13side;
 mod act29side;
 mod act35side;
 mod act38side;
@@ -36,6 +37,7 @@ mod shop_wal;
 mod storage;
 mod tower;
 pub use arkhub::{arkhub_pixel_publish_period, arkhub_pixel_shard, ArkhubCommand, ARKHUB_ACTIVITY_ID, ARKHUB_PIXEL_BYTES, ARKHUB_PIXEL_PUBLISH_LIMIT};
+pub use dtnext_rules::act13side::Action as Act13SideAction;
 pub use dtnext_rules::act38side::PlateSlot as FireworkPlateSlot;
 pub use dtnext_rules::social_profile::SocialProfileContext;
 pub use request::parse_recycle_cost_items;
@@ -513,6 +515,7 @@ impl ShardWorker {
         // 先确保状态已物化（恢复失败时不要写一条无法重放的 WAL 记录）。
         self.player_mut(uid).map_err(anyhow_to_shard)?;
         self.refresh_retro(uid, ts)?;
+        self.refresh_act13side(uid, ts)?;
         self.refresh_act29side(uid, ts)?;
         self.refresh_act35side(uid, ts)?;
         self.refresh_act38side(uid, ts, None)?;
@@ -574,6 +577,7 @@ impl ShardWorker {
     }
 
     fn sync_status(&mut self, uid: &str, ts: i64) -> ShardResult {
+        self.refresh_act13side(uid, ts)?;
         self.refresh_act29side(uid, ts)?;
         self.refresh_act35side(uid, ts)?;
         self.refresh_act38side(uid, ts, None)?;
@@ -4971,6 +4975,7 @@ impl ShardWorker {
                 "autoReplayCancelled": outcome.auto_replay_cancelled,
                 "socialPatch": social_patch,
                 "act54side": outcome.tarot.saved,
+                "act13sideDailyMatches": outcome.act13side_daily_matches,
             }))
             .map_err(|err| ShardError::internal(err.to_string()))?;
             self.store
