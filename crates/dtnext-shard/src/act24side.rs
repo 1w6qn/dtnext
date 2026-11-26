@@ -66,6 +66,7 @@ impl ShardWorker {
                     provider_uid.as_deref(),
                     provider_is_friend,
                     is_replay,
+                    false,
                     None,
                     Some(id),
                 )
