@@ -1,6 +1,6 @@
 //! 启动时加载的共享只读资源与各分片的运行设置。
 
-use std::collections::HashMap;
+use std::collections::{BTreeMap, HashMap};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
@@ -47,6 +47,8 @@ pub(super) struct ShardResources {
     pub(super) package: Option<Arc<Package>>,
     pub(super) switch_releases: SwitchReleases,
     pub(super) checkin_totals: super::activity_checkin::CheckinTotals,
+    pub(super) team_quest_contents: BTreeMap<String, dtnext_rules::team_quest::Content>,
+    pub(super) team_quest_journal: Option<super::team_quest::Journal>,
     pub(super) arkhub_exchanges: Option<Arc<super::arkhub::ExchangeJournal>>,
     pub(super) autochess: Option<Arc<dtnext_rules::autochess::AutoChessData>>,
     pub(super) autochess_rooms: Option<Arc<super::autochess::rooms::RoomJournal>>,
@@ -354,6 +356,20 @@ impl ShardResources {
             .map(dtnext_rules::load_char_names)
             .unwrap_or_default();
 
+        let mut team_quest_contents = BTreeMap::new();
+        if let Some(package) = package.as_deref() {
+            for id in dtnext_rules::team_quest::activity_ids(package) {
+                match dtnext_rules::team_quest::load(package, &id) {
+                    Ok(content) => {
+                        team_quest_contents.insert(id, content);
+                    }
+                    Err(error) => tracing::warn!(activity_id = %id, %error, "共竞目标内容不可用"),
+                }
+            }
+        }
+        let team_quest_journal = (!team_quest_contents.is_empty())
+            .then(|| super::team_quest::Journal::open(options.log_dir.as_deref()))
+            .transpose()?;
         let arkhub_exchanges = options
             .log_dir
             .as_ref()
@@ -379,6 +395,8 @@ impl ShardResources {
         });
         Ok(Self {
             checkin_totals: super::activity_checkin::CheckinTotals::new(shards),
+            team_quest_contents,
+            team_quest_journal,
             switch_releases,
             package,
             arkhub_exchanges,

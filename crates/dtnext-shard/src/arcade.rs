@@ -24,6 +24,14 @@ impl ShardWorker {
         command: ArcadeCommand,
     ) -> ShardResult {
         if let ArcadeCommand::Claim { activity_id, milestone_id } = &command {
+            if self.resources.team_quest_contents.contains_key(activity_id) {
+                return self.team_quest_command(
+                    uid,
+                    now,
+                    activity_id,
+                    crate::TeamQuestCommand::Claim { milestone_id: milestone_id.clone() },
+                );
+            }
             if self.resources.package.as_deref().is_some_and(|package| {
                 football::is_activity(package, activity_id)
             }) {

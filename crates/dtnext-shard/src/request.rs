@@ -9,6 +9,18 @@ use dtnext_rules::grant::RewardBundle;
 mod rlv2;
 pub use rlv2::Rlv2Command;
 
+pub enum TeamQuestCommand {
+    Refresh,
+    Confirm { mission_ids: Vec<String> },
+    Claim { milestone_id: Option<String> },
+    Join { team_id: String },
+    Leave { operate: i64 },
+    RefreshInvites,
+    SendInvite { to_uid: String, is_friend: bool },
+    ProcessInvite { from_uid: String, from_idx: i64, operate: i64 },
+    SwitchInvite { operate: i64 },
+}
+
 pub enum Act24SideCommand {
     Eat { meal: String },
     SetTool { tools: Vec<String> },
@@ -1546,6 +1558,13 @@ pub enum ShardRequest {
         command: ArcadeCommand,
         reply: oneshot::Sender<ShardResult>,
     },
+    TeamQuest {
+        uid: String,
+        now: i64,
+        activity_id: String,
+        command: TeamQuestCommand,
+        reply: oneshot::Sender<ShardResult>,
+    },
     BossRush {
         uid: String,
         now: i64,
@@ -2573,6 +2592,7 @@ impl ShardRequest {
             | Self::Act12Side { uid, now, .. }
             | Self::Act24Side { uid, now, .. }
             | Self::Arcade { uid, now, .. }
+            | Self::TeamQuest { uid, now, .. }
             | Self::BossRush { uid, now, .. }
             | Self::Act42D0 { uid, now, .. }
             | Self::ActDp { uid, now, .. }

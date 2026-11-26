@@ -89,6 +89,10 @@ impl ServerState {
         &self.enemy_duel
     }
 
+    pub(crate) fn is_team_quest(&self, activity_id: &str) -> bool {
+        self.router.is_team_quest(activity_id)
+    }
+
     pub(crate) fn autochess_address(&self, request_host: &str) -> Option<String> {
         let (port, host) = self.autochess.as_ref()?;
         let host = host.as_deref().unwrap_or(request_host);
