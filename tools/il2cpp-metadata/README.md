@@ -11,6 +11,8 @@
 
 当前支持的元数据版本：**29**（Unity 2021.2–2022.3 一系）。明日方舟 PC 客户端实测为 29。
 
+历史版本导出可用于跨版本查阅。2026-11-27 查询时，目录列有 25 个 `.cs` 文件，覆盖 2.0.11 至 2.7.81。[明日方舟 IL2CPP 历史版本目录（OpenList）](https://openlist.jiellll1219.qzz.io/il2cpp%E8%BF%87%E5%BE%80%E7%89%88%E6%9C%AC/arknights_il2cpp)
+
 ## 用法
 
 ```powershell
