@@ -268,6 +268,7 @@ pub struct StandardBattleFinishOutcome {
     pub gunsmith_push: Vec<Value>,
     pub newspaper_unlocks: crate::act55side::Unlocks,
     pub tarot: crate::act54side::Update,
+    pub story_collection: bool,
     pub lone_trail_push: Vec<Value>,
     pub act45side_push: Vec<Value>,
     /// 活动关卡胜利时的每日事务命中；空列表仍要重放长期事务和信赖加成。
@@ -881,6 +882,8 @@ pub(crate) fn resolve_player_stage_at(
         || !crate::act42side::player_stage_open(state, package, &stage.stage_id, now)
         || !crate::act44side::player_stage_open(state, package, &stage.stage_id, now)
         || (crate::act54side::stage_belongs(&stage.stage_id) && !crate::act54side::entered(state))
+        || (crate::story_collection::stage_belongs(package, &stage.stage_id)
+            && !crate::story_collection::entered(state))
     {
         return None;
     }
@@ -995,6 +998,9 @@ pub(super) fn squad_char_stats(state: &mut PlayerState, squad: &Value) -> Vec<(S
 /// 957 关无窗口（主线老关 / 剿灭 camp_* / 资源关 / 悖论模拟 mem_ 等常驻内容）。
 /// 48 条 EndTs<=0 视为「开放后常驻」。
 pub fn stage_not_open_yet(package: &Package, stage_id: &str, now: i64) -> bool {
+    if let Some(open) = crate::story_collection::stage_gate(package, stage_id, now) {
+        return !open;
+    }
     if crate::act54side::stage_belongs(stage_id) {
         return !crate::act54side::stage_open(package, stage_id, now);
     }
@@ -1290,6 +1296,11 @@ pub(crate) fn scan_unlock_chain(
     let mut writes: Vec<(String, Value)> = Vec::new();
     for &position in dependents {
         let stage_id = &index.ids[position];
+        if let Some(open) = crate::story_collection::stage_gate(package, stage_id, now) {
+            if !open || !crate::story_collection::entered(state) {
+                continue;
+            }
+        }
         if crate::act36side::is_stage(stage_id)
             && (stage_not_open_yet(package, stage_id, now) || !crate::act36side::entered(state))
         {
@@ -2795,6 +2806,22 @@ fn battle_finish_checked(
             roll_stage_drops(&stage, &battle_id, victory_state)
         };
     if !campaign_entry {
+        if crate::story_collection::entered(state) {
+            outcome.story_collection = crate::story_collection::adjust_drops(
+                package, started_at, &stage, victory_state, ap_charged,
+                &mut first_reward_bundles, &mut unusual_bundles, &mut additional_bundles,
+            );
+            outcome.story_collection |= crate::story_collection::legacy::adjust_drops(
+                package, started_at, &stage, victory_state, ap_charged,
+                &mut first_reward_bundles, &mut unusual_bundles, &mut additional_bundles,
+            );
+        }
+        if stage.stage_id == crate::story_collection::MAIN_ENTRY
+            && crate::story_collection::has_open_rewards(package, now)
+        {
+            crate::story_collection::refresh(state, package, now)?;
+            outcome.story_collection = true;
+        }
         crate::act38side::adjust_drops(
             package, started_at, &stage, victory_state, &mut first_reward_bundles, &mut drop_bundles,
         );
@@ -2938,6 +2965,12 @@ fn battle_finish_checked(
         }
     }
     let casimir_boost = crate::act13d5::battle_favor(Some(package), now, &stage.stage_id);
+    let collection_boost = if !campaign_entry && crate::story_collection::entered(state) {
+        crate::story_collection::battle_favor(Some(package), started_at, &stage.stage_id)
+    } else {
+        Vec::new()
+    };
+    outcome.story_collection |= !collection_boost.is_empty();
     let boosted_chars = if let Some(id) = act24_id {
         crate::act24side::favor(id)
     } else if act27_id.is_some() {
@@ -2948,6 +2981,13 @@ fn battle_finish_checked(
         crate::act13side::FAVOR_CHARS
     } else {
         casimir_boost.as_slice()
+    };
+    let combined_boost;
+    let boosted_chars = if collection_boost.is_empty() {
+        boosted_chars
+    } else {
+        combined_boost = boosted_chars.iter().copied().chain(collection_boost).collect::<Vec<_>>();
+        combined_boost.as_slice()
     };
     if let Some(group) = deepsea_group {
         apply_deepsea_favor(state, &squad, group, outcome.favor_gain);

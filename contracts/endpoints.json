@@ -8839,6 +8839,86 @@
       }
     },
     {
+      "service": "activity/typeAct4d0/getReward",
+      "path": "/activity/typeAct4d0/getReward",
+      "method": "POST",
+      "request": "Act4D0MileStoneRequest",
+      "response": "Act4D0MileStoneItemResponse",
+      "envelope": "delta",
+      "priority": 1,
+      "status": 200,
+      "state": "implemented",
+      "source": "client-decompiled",
+      "body": {
+        "mode": "strict-object",
+        "fields": [
+          { "name": "activity_id", "wire": ["activityId"], "ty": "string", "required": true },
+          { "name": "reward_id", "wire": ["rewardId"], "ty": "string", "required": true }
+        ]
+      },
+      "handler": "story-collection-legacy-get-reward",
+      "auth": true,
+      "response_layout": {
+        "fields": [
+          { "name": "reward", "kind": "json" },
+          { "name": "playerDataDelta", "kind": "delta" }
+        ]
+      }
+    },
+    {
+      "service": "activity/typeAct4d0/unlockStory",
+      "path": "/activity/typeAct4d0/unlockStory",
+      "method": "POST",
+      "request": "Act4D0UnlockStoryRequest",
+      "response": "Act4D0UnlockStoryResponse",
+      "envelope": "delta",
+      "priority": 1,
+      "status": 200,
+      "state": "implemented",
+      "source": "client-decompiled",
+      "body": {
+        "mode": "strict-object",
+        "fields": [
+          { "name": "activity_id", "wire": ["activityId"], "ty": "string", "required": true },
+          { "name": "reward_id", "wire": ["rewardId"], "ty": "string", "required": true }
+        ]
+      },
+      "handler": "story-collection-legacy-unlock-story",
+      "auth": true,
+      "response_layout": {
+        "fields": [
+          { "name": "story_id", "wire": "storyId", "kind": "json" },
+          { "name": "playerDataDelta", "kind": "delta" }
+        ]
+      }
+    },
+    {
+      "service": "activity/typeAct4d0/finishStory",
+      "path": "/activity/typeAct4d0/finishStory",
+      "method": "POST",
+      "request": "Act4D0FinishStoryRequest",
+      "response": "Act4D0FinishStoryResponse",
+      "envelope": "delta",
+      "priority": 1,
+      "status": 200,
+      "state": "implemented",
+      "source": "client-decompiled",
+      "body": {
+        "mode": "strict-object",
+        "fields": [
+          { "name": "activity_id", "wire": ["activityId"], "ty": "string", "required": true },
+          { "name": "story_id", "wire": ["storyId"], "ty": "string", "required": true }
+        ]
+      },
+      "handler": "story-collection-legacy-finish-story",
+      "auth": true,
+      "response_layout": {
+        "fields": [
+          { "name": "playerDataDelta", "kind": "delta" }
+        ]
+      }
+    },
+    {
       "service": "activity/confirmActivityMission",
       "path": "/activity/confirmActivityMission",
       "method": "POST",

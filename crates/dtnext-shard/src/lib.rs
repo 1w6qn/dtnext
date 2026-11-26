@@ -49,6 +49,7 @@ mod runtime;
 mod save_import;
 mod shop_wal;
 mod stage_fog;
+mod story_collection_legacy;
 mod storage;
 mod tower;
 pub use arkhub::{arkhub_pixel_publish_period, arkhub_pixel_shard, ArkhubCommand, ARKHUB_ACTIVITY_ID, ARKHUB_PIXEL_BYTES, ARKHUB_PIXEL_PUBLISH_LIMIT};
@@ -67,6 +68,7 @@ pub use request::{
     FireworkWorkshopCommand,
     Act3D0Command, Act42SideCommand, Act44SideCommand, Act46SideCommand, Act54SideCommand, ActivityMissionClaim,
     ArcadeCommand, ArkOdcCommand, ClueOp, MailGrantItem, Rlv2Command, ShardRequest,
+    StoryCollectionLegacyCommand,
 };
 pub use router::{
     ControlError, ControlHandle, ControlPlayer, ControlPlayerMeta, ControlReply, ControlRequest,
@@ -534,6 +536,20 @@ impl ShardWorker {
         Ok(())
     }
 
+    fn refresh_story_collections(&mut self, uid: &str, now: i64) -> Result<(), ShardError> {
+        if self.resources.package.as_deref().is_some_and(|package| {
+            dtnext_rules::story_collection::has_open_rewards(package, now)
+        }) {
+            self.commit_user_request_checked(uid, now, persist::OP_STORY_COLLECTION, |player, package| {
+                if let Some(package) = package {
+                    dtnext_rules::story_collection::refresh(&mut player.player, package, now)?;
+                }
+                Self::tower_bytes(Vec::new())
+            })?;
+        }
+        Ok(())
+    }
+
     fn sync_data(&mut self, uid: &str, ts: i64, accept_gzip: bool) -> ShardResult {
         // 先确保状态已物化（恢复失败时不要写一条无法重放的 WAL 记录）。
         self.player_mut(uid).map_err(anyhow_to_shard)?;
@@ -560,6 +576,7 @@ impl ShardWorker {
         self.refresh_act45side(uid, ts)?;
         self.refresh_act46side(uid, ts, None)?;
         self.refresh_act54side(uid, ts)?;
+        self.refresh_story_collections(uid, ts)?;
         self.refresh_act55side(uid, ts)?;
         self.refresh_arcade(uid, ts)?;
         self.refresh_arkodc(uid, ts)?;
@@ -637,6 +654,7 @@ impl ShardWorker {
         self.refresh_act45side(uid, ts)?;
         self.refresh_act46side(uid, ts, None)?;
         self.refresh_act54side(uid, ts)?;
+        self.refresh_story_collections(uid, ts)?;
         self.refresh_act55side(uid, ts)?;
         self.refresh_arcade(uid, ts)?;
         self.refresh_arkodc(uid, ts)?;
@@ -1775,7 +1793,7 @@ impl ShardWorker {
             .players
             .get_mut(uid)
             .expect("player entry was just ensured");
-        player.boost_potential_response(char_inst_id, item_id, target_rank, package.as_deref())
+        player.boost_potential_response(now, char_inst_id, item_id, target_rank, package.as_deref())
     }
 
     /// 模块 #5：/charBuild/setCharVoiceLan（先写 WAL，再逐实例写语音语言）。
@@ -5174,6 +5192,12 @@ impl ShardWorker {
             Some(OP_QUEST_BATTLE_FINISH)
         } else if volcano {
             Some(persist::OP_ACT27SIDE)
+        } else if outcome.story_collection || stage_id.is_some_and(|stage| {
+            package.as_deref().is_some_and(|package| {
+                dtnext_rules::story_collection::stage_belongs(package, stage)
+            })
+        }) {
+            Some(persist::OP_STORY_COLLECTION)
         } else {
             None
         };
@@ -6603,7 +6627,7 @@ impl ShardWorker {
         char_inst_id: Option<i64>,
     ) -> ShardResult {
         self.commit_depot_request(uid, now, OP_DEPOT_USE_FULL_POTENTIAL, |state, package| {
-            dtnext_rules::use_full_potential(state, package, item_id, char_inst_id)
+            dtnext_rules::use_full_potential(state, package, now, item_id, char_inst_id)
                 .map_err(ShardError::from)?;
             Ok((
                 serde_json::json!({}),

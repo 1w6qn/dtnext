@@ -685,7 +685,8 @@ fn counter_key(template: &str, param: &[String]) -> Option<String> {
         "RecruitCount"
         | "BuildingManufactureProductTimes"
         | "BuildingRecycleProductCount"
-        | "TotalCheckinCount" => Some(template.to_string()),
+        | "TotalCheckinCount"
+        | "FullPotentialOverflow" => Some(template.to_string()),
         "Rlv2KillWeather" => {
             let theme = param.first().filter(|id| !id.is_empty())?;
             Some(format!("{template}|{theme}"))
@@ -1186,6 +1187,18 @@ pub(crate) fn record_rebuild_clear(
     Ok(())
 }
 
+pub(crate) fn record_full_potential_overflow(
+    state: &mut PlayerState,
+    package: &Package,
+    now: i64,
+) -> Result<(), RuleError> {
+    let template = "FullPotentialOverflow";
+    let next = counter_value(state, template).saturating_add(1);
+    crate::ext::ext_set_i64(state, &["medal", "counters", template], next)?;
+    settle_event_counter_medals(state, package, now, template)?;
+    Ok(())
+}
+
 /// 事件侧定向结算：在事件发生的同一个响应里点亮累计型勋章（第一百三十一切片 Phase 1）。
 ///
 /// 只处理指定 `template` 族；目标与进度复用 evaluate，不假定目标总在参数首位。
@@ -1660,8 +1673,7 @@ fn evaluate(
                 target: 1,
             })
         }
-        "RecruitCount" => {
-            // param = [累计公开招募次数目标]；进度 = 存档基线 + dnExt 计数器。
+        "RecruitCount" | "FullPotentialOverflow" => {
             counter_progress(ctx, state, template, param, param_num(param, 0, 0))
         }
         "BuildingManufactureProductTimes" => {

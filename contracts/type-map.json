@@ -7,14 +7,14 @@
     "classes": 24518,
     "request_classes": 747,
     "response_classes": 686,
-    "paths": 474,
-    "both": 371,
+    "paths": 477,
+    "both": 374,
     "request_only": 3,
     "response_only": 2,
     "unmatched": 98,
     "bind_pairs": 13,
     "bind_hits": 13,
-    "manual_overrides": 235
+    "manual_overrides": 238
   },
   "ground_truth": [
     {
@@ -3845,6 +3845,119 @@
       },
       "envelope": "delta",
       "evidence": "PC 2.7.71 Torappu.Activity.Act3D0.Act3d0Service.SELECT_FACTION 与同命名空间 Act3D0SelectFactionRequest/Response。"
+    },
+    {
+      "path": "/activity/typeAct4d0/finishStory",
+      "request": {
+        "class": "Act4D0FinishStoryRequest",
+        "confidence": "manual-override",
+        "base": null,
+        "fields": [
+          {
+            "name": "activityId",
+            "ty": "string"
+          },
+          {
+            "name": "storyId",
+            "ty": "string"
+          }
+        ]
+      },
+      "response": {
+        "class": "Act4D0FinishStoryResponse",
+        "confidence": "manual-override",
+        "base": "PlayerDeltaResponse",
+        "fields": [
+          {
+            "name": "playerDataDelta",
+            "ty": "PlayerDataDelta"
+          },
+          {
+            "name": "pushMessage",
+            "ty": "List<PlayerPushMessage>"
+          }
+        ]
+      },
+      "envelope": "delta",
+      "evidence": "PC 2.7.71 Torappu.Activity.Act4D0.Act4D0Service.FINISH_STORY 与 Act4D0StoryDetailState._TrySendFinishCurrentStoryAndPlay，将 storyKey 写入请求的 storyId。2.7.91 仍含同名声明。"
+    },
+    {
+      "path": "/activity/typeAct4d0/getReward",
+      "request": {
+        "class": "Act4D0MileStoneRequest",
+        "confidence": "manual-override",
+        "base": null,
+        "fields": [
+          {
+            "name": "activityId",
+            "ty": "string"
+          },
+          {
+            "name": "rewardId",
+            "ty": "string"
+          }
+        ]
+      },
+      "response": {
+        "class": "Act4D0MileStoneItemResponse",
+        "confidence": "manual-override",
+        "base": "PlayerDeltaResponse",
+        "fields": [
+          {
+            "name": "playerDataDelta",
+            "ty": "PlayerDataDelta"
+          },
+          {
+            "name": "pushMessage",
+            "ty": "List<PlayerPushMessage>"
+          },
+          {
+            "name": "reward",
+            "ty": "ActivityItemModel"
+          }
+        ]
+      },
+      "envelope": "delta",
+      "evidence": "PC 2.7.71 Torappu.Activity.Act4D0.Act4D0Service.GET_MILESTONE_ITEM_REWARD、Act4D0MileStoneItemResponse 与 Act4D0MileStoneState 领奖弹窗。2.7.91 仍含同名声明。"
+    },
+    {
+      "path": "/activity/typeAct4d0/unlockStory",
+      "request": {
+        "class": "Act4D0UnlockStoryRequest",
+        "confidence": "manual-override",
+        "base": null,
+        "fields": [
+          {
+            "name": "activityId",
+            "ty": "string"
+          },
+          {
+            "name": "rewardId",
+            "ty": "string"
+          }
+        ]
+      },
+      "response": {
+        "class": "Act4D0UnlockStoryResponse",
+        "confidence": "manual-override",
+        "base": "PlayerDeltaResponse",
+        "fields": [
+          {
+            "name": "playerDataDelta",
+            "ty": "PlayerDataDelta"
+          },
+          {
+            "name": "pushMessage",
+            "ty": "List<PlayerPushMessage>"
+          },
+          {
+            "name": "storyId",
+            "ty": "string"
+          }
+        ]
+      },
+      "envelope": "delta",
+      "evidence": "PC 2.7.71 Torappu.Activity.Act4D0.Act4D0Service.UNLOCK_STORY 与同命名空间 DTO。2.7.91 仍含同名声明。"
     },
     {
       "path": "/activity/typeAct9d0/readNews",

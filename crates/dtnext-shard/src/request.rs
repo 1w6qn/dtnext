@@ -145,6 +145,12 @@ pub enum Act3D0Command {
     Draw { pool_id: String, count: i64 },
 }
 
+pub enum StoryCollectionLegacyCommand {
+    ClaimReward { reward_id: String },
+    UnlockStory { reward_id: String },
+    FinishStory { story_id: String },
+}
+
 pub enum ArcadeCommand {
     Start {
         activity_id: String,
@@ -1550,6 +1556,13 @@ pub enum ShardRequest {
         activity_id: String,
         reply: oneshot::Sender<ShardResult>,
     },
+    StoryCollectionLegacy {
+        uid: String,
+        now: i64,
+        activity_id: String,
+        command: StoryCollectionLegacyCommand,
+        reply: oneshot::Sender<ShardResult>,
+    },
     Act35Side {
         uid: String,
         now: i64,
@@ -2460,6 +2473,7 @@ impl ShardRequest {
             | Self::Act29Side { uid, now, .. }
             | Self::Act20Side { uid, now, .. }
             | Self::Act3D0 { uid, now, .. }
+            | Self::StoryCollectionLegacy { uid, now, .. }
             | Self::Act35Side { uid, now, .. }
             | Self::Act36SideClaim { uid, now, .. }
             | Self::Act38Side { uid, now, .. }
