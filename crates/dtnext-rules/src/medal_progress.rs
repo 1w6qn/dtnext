@@ -300,7 +300,7 @@ fn load_story_groups(state: &mut PlayerState) -> HashMap<String, HashSet<String>
     out
 }
 
-/// 物品 id → 获得时间：时装（skin.skinTs）、背景（background.bgs[].unlock）、头像（avatar.avatar_icon[].ts）。
+/// 限时获得类勋章所需的物品获得时间。
 fn load_item_times(state: &mut PlayerState) -> HashMap<String, i64> {
     let mut out = HashMap::new();
     if let Some(Value::Object(map)) = state.get(&["skin", "skinTs"]) {
@@ -327,6 +327,13 @@ fn load_item_times(state: &mut PlayerState) -> HashMap<String, i64> {
     if let Some(Value::Object(map)) = state.get(&["avatar", "avatar_icon"]) {
         for (id, entry) in map {
             if let Some(ts) = entry.get("ts").and_then(Value::as_i64) {
+                out.insert(id, ts);
+            }
+        }
+    }
+    if let Some(Value::Object(map)) = state.get(&["building", "solution", "furnitureTs"]) {
+        for (id, value) in map {
+            if let Some(ts) = value.as_i64() {
                 out.insert(id, ts);
             }
         }
@@ -3357,6 +3364,25 @@ pub(crate) fn settle_ungrouped_activity_medals(
     Ok(())
 }
 
+pub(crate) fn settle_activity_medal_group(
+    state: &mut PlayerState,
+    pkg: &Package,
+    now: i64,
+    group: Option<&str>,
+) -> Result<Vec<String>, RuleError> {
+    let Some(mut ids) = group.and_then(|id| crate::social_ops::medal_group_medals(pkg, id, false)) else {
+        return Ok(Vec::new());
+    };
+    let variants: Vec<_> = ids.iter()
+        .filter_map(|id| pkg.record(MEDAL_TABLE, MEDAL_CONTAINER, id)?.str("AdvancedMedal"))
+        .filter(|id| !id.is_empty())
+        .map(str::to_owned)
+        .collect();
+    ids.extend(variants);
+    let ids: Vec<_> = ids.iter().map(String::as_str).collect();
+    Ok(refresh_medals_inner(state, pkg, now, MedalScope::Ids(&ids))?.finished_ids)
+}
+
 pub fn refresh_medals(
     state: &mut PlayerState,
     pkg: &Package,
@@ -4726,7 +4752,8 @@ pub fn record_battle_stats(
     let act19side = crate::act19side::stage_belongs(stats.stage_id);
     let ruin = crate::act44side::stage_belongs(stats.stage_id);
     let collab_sequel = stage_activity_id(stats.stage_id) == Some(crate::act24side::COLLAB_SEQUEL);
-    let battle_time = if act19side || lone_trail || tuning || terra || firework || gunsmith || ruin || collab_sequel || act54side {
+    let vec_break = crate::vec_break::stage_belongs(pkg, stats.stage_id);
+    let battle_time = if act19side || lone_trail || tuning || terra || firework || gunsmith || ruin || collab_sequel || act54side || vec_break {
         started_at
     } else {
         now
@@ -4840,7 +4867,7 @@ pub fn record_battle_stats(
                 continue;
             }
             let exists = state.get(&["medal", "medals", def.id.as_str()]).is_some();
-            if !exists && progress < target && !act19side && !act38side::is_medal(&def.id) && !act44side::is_medal(&def.id) {
+            if !exists && progress < target && !act19side && !vec_break && !act38side::is_medal(&def.id) && !act44side::is_medal(&def.id) {
                 continue;
             }
             ensure_medal_entry(state, &def.id)?;
@@ -4903,7 +4930,7 @@ pub fn record_battle_stats(
                 .saturating_add(counter_value(state, &key))
                 .max(saved_progress(state, &def.id));
             let exists = state.get(&["medal", "medals", &def.id]).is_some();
-            if progress < target && !exists && !balloons && !ruin {
+            if progress < target && !exists && !balloons && !ruin && !vec_break {
                 continue;
             }
             ensure_medal_entry(state, &def.id)?;

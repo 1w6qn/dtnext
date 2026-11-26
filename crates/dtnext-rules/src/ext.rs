@@ -3,7 +3,7 @@
 //! 早期实现把「客户端忽略的附加键」直接塞进业务分区（`dungeon.pendingBattle`、
 //! `dungeon.lastBattle`、`dungeon.battleReplays`、`crisis.pendingBattle`、
 //! `tower.current.pendingBattle`、`recalRune.pendingBattle`、`trainingGround.pendingBattle`、
-//! `activity.VEC_BREAK_V2.<season>.pendingDefend|pendingOffense`、`openServer.openServerRefreshDay`、
+//! `openServer.openServerRefreshDay`、
 //! `gacha` 的保底计数等）。这些键会随 syncData 下发给客户端，污染客户端契约。
 //!
 //! 现在统一搬进服务端专用分区 `dnExt`：dtnext-state 保证它**既不出现在 user_bytes 全量响应、
@@ -91,7 +91,7 @@ fn move_value(state: &mut PlayerState, from: &[&str], to: &[&str]) -> bool {
 pub fn migrate(state: &mut PlayerState) -> usize {
     let mut moved = 0usize;
 
-    // 战斗凭证 / 最近一局 / 回放（battle 内核，campaignV2、quest、rune、vecBreak 进攻、悖论模拟共用）。
+    // 战斗凭证 / 最近一局 / 回放（battle 内核，campaignV2、quest、rune、悖论模拟共用）。
     if move_value(
         state,
         &["dungeon", "pendingBattle"],
@@ -143,21 +143,6 @@ pub fn migrate(state: &mut PlayerState) -> usize {
         &["trainingGround", "pending"],
     ) {
         moved += 1;
-    }
-    // 矢量突破：旧版把防御/进攻标记写进赛季节点，现在按赛季搬进 dnExt。
-    if let Some(Value::Object(seasons)) = state.get(&["activity", "VEC_BREAK_V2"]) {
-        for (season, node) in seasons {
-            for key in ["pendingDefend", "pendingOffense"] {
-                if node.get(key).is_none() {
-                    continue;
-                }
-                let from = ["activity", "VEC_BREAK_V2", season.as_str(), key];
-                let to = ["vecBreak", season.as_str(), key];
-                if move_value(state, &from, &to) {
-                    moved += 1;
-                }
-            }
-        }
     }
     // 抽卡保底/每日免费计数：官方把这两类计数放账号侧，旧实现塞进 gacha 分区。
     if let Some(Value::Object(pools)) = state.get(&["gacha", "normal"]) {

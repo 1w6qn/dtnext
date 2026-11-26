@@ -1694,7 +1694,6 @@ pub enum ShardRequest {
         story_id: String,
         reply: oneshot::Sender<ShardResult>,
     },
-    /// 模块 #16：/vecBreakV2/getSeasonRecord（只读；取内容包赛季配置 + 存档通关状态）。
     VecBreakSeasonRecord {
         uid: String,
         now: i64,
@@ -2204,7 +2203,6 @@ pub enum ShardRequest {
         reply: oneshot::Sender<ShardResult>,
     },
 
-    /// /activity/vecBreakV2/changeBuffList（WAL op=207；空活动号回 result 1）。
     VecBreakChangeBuff {
         uid: String,
         now: i64,
@@ -2212,7 +2210,6 @@ pub enum ShardRequest {
         buff_list: Vec<String>,
         reply: oneshot::Sender<ShardResult>,
     },
-    /// /activity/vecBreakV2/setDefend（WAL op=206；空活动号回 result 1）。
     VecBreakSetDefend {
         uid: String,
         now: i64,
@@ -2221,7 +2218,6 @@ pub enum ShardRequest {
         squad_slots: serde_json::Value,
         reply: oneshot::Sender<ShardResult>,
     },
-    /// /activity/vecBreakV2/defendBattleStart（WAL op=202）。
     VecBreakDefendStart {
         uid: String,
         now: i64,
@@ -2230,26 +2226,27 @@ pub enum ShardRequest {
         squad: serde_json::Value,
         reply: oneshot::Sender<ShardResult>,
     },
-    /// /activity/vecBreakV2/defendBattleFinish（WAL op=204）。
     VecBreakDefendFinish {
         uid: String,
         now: i64,
+        data: String,
+        battle_data: serde_json::Value,
         reply: oneshot::Sender<ShardResult>,
     },
-    /// /activity/vecBreakV2/battleStart（WAL op=203；缺省当前赛季）。
     VecBreakOffenseStart {
         uid: String,
         now: i64,
-        activity_id: Option<String>,
+        activity_id: String,
         stage_id: String,
         squad: serde_json::Value,
+        assist_char: serde_json::Value,
         reply: oneshot::Sender<ShardResult>,
     },
-    /// /activity/vecBreakV2/battleFinish（WAL op=205）。
     VecBreakOffenseFinish {
         uid: String,
         now: i64,
-        data: Option<String>,
+        data: String,
+        battle_data: serde_json::Value,
         reply: oneshot::Sender<ShardResult>,
     },
     /// 集成战略领域命令；业务参数由命令携带，uid 与业务时间由外层统一管理。

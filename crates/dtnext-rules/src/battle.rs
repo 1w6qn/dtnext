@@ -863,6 +863,9 @@ pub(crate) fn resolve_player_stage_at(
         let (stage, entry) = resolve_obsidian_stage(package, stage_id, edition, now)?;
         return Some((stage, Some(entry)));
     }
+    if crate::vec_break::stage_belongs(package, stage_id) {
+        return None;
+    }
     let stage = resolve_stage_at(package, stage_id, now)?;
     if stage_not_open_yet(package, &stage.stage_id, now)
         || (act32side::stage_belongs(&stage.stage_id) && !act32side::unlocked(state))
@@ -1290,6 +1293,9 @@ pub(crate) fn scan_unlock_chain(
     let mut writes: Vec<(String, Value)> = Vec::new();
     for &position in dependents {
         let stage_id = &index.ids[position];
+        if crate::vec_break::stage_belongs(package, stage_id) {
+            continue;
+        }
         if crate::act36side::is_stage(stage_id)
             && (stage_not_open_yet(package, stage_id, now) || !crate::act36side::entered(state))
         {
@@ -2179,7 +2185,7 @@ fn write_dex_enemy(
 }
 
 /// 从解密后的战报里读战斗号 / 结算状态 / 击杀数。
-fn report_fields(report: &Value) -> (String, i64, i64) {
+pub(crate) fn report_fields(report: &Value) -> (String, i64, i64) {
     let battle_id = report
         .get("battleId")
         .and_then(Value::as_str)
@@ -2227,7 +2233,7 @@ fn battle_stats_payload(report: &Value) -> (Value, Value, i64) {
     (enemy_stats, extra_info, total_heal)
 }
 
-fn merge_activity_battle_stats(report: &mut Value, battle_data: Option<&Value>) {
+pub(crate) fn merge_activity_battle_stats(report: &mut Value, battle_data: Option<&Value>) {
     let outer = battle_data.and_then(|data| data.get("stats"));
     let inner = report.pointer("/battleData/stats");
     let mut stats = serde_json::Map::new();

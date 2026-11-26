@@ -4189,15 +4189,17 @@ async fn handle_inner(
             Ok(shard_reply(out, endpoint.status))
         }
         Handler::VecBreakV2DefendFinish => {
-            if dtnext_contract::request::VecBreakV2DefendFinishBattleRequest::parse(&body).is_err()
-            {
+            let Ok(req) = dtnext_contract::request::VecBreakV2DefendFinishBattleRequest::parse(&body)
+            else {
                 return Ok(bad_request());
-            }
+            };
             let now = clock.server_time_seconds();
             let uid_for_shard = uid.clone();
             let out = send_to_shard(&state, &uid, |reply| ShardRequest::VecBreakDefendFinish {
                 uid: uid_for_shard,
                 now,
+                data: req.data,
+                battle_data: req.battle_data,
                 reply,
             })
             .await;
@@ -4209,6 +4211,10 @@ async fn handle_inner(
             else {
                 return Ok(bad_request());
             };
+            let assist_char = match resolve_vec_break_assist(&state, &uid, &req.assist_friend).await {
+                Ok(assist_char) => assist_char,
+                Err(response) => return Ok(response),
+            };
             let now = clock.server_time_seconds();
             let uid_for_shard = uid.clone();
             let out = send_to_shard(&state, &uid, |reply| ShardRequest::VecBreakOffenseStart {
@@ -4217,6 +4223,7 @@ async fn handle_inner(
                 activity_id: req.activity_id,
                 stage_id: req.stage_id,
                 squad: req.squad,
+                assist_char,
                 reply,
             })
             .await;
@@ -4234,6 +4241,7 @@ async fn handle_inner(
                 uid: uid_for_shard,
                 now,
                 data: req.data,
+                battle_data: req.battle_data,
                 reply,
             })
             .await;
@@ -5424,6 +5432,48 @@ async fn resolve_battle_assist(
         provider_uid,
         provider_is_friend,
     })
+}
+
+async fn resolve_vec_break_assist(
+    state: &ServerState,
+    uid: &str,
+    friend: &serde_json::Value,
+) -> Result<serde_json::Value, Response<Full<Bytes>>> {
+    use serde_json::Value;
+
+    if friend.is_null() {
+        return Ok(Value::Null);
+    }
+    let provider_uid = friend["uid"]
+        .as_str()
+        .filter(|provider| !provider.is_empty() && *provider != uid)
+        .ok_or_else(bad_request)?;
+    let slot = friend["assistSlotIndex"]
+        .as_u64()
+        .and_then(|slot| usize::try_from(slot).ok())
+        .ok_or_else(bad_request)?;
+    let requested = &friend["assistChar"];
+    let char_id = requested["charId"]
+        .as_str()
+        .filter(|id| !id.is_empty())
+        .ok_or_else(bad_request)?;
+    let current_tmpl = match &requested["currentTmpl"] {
+        Value::Null => "",
+        Value::String(id) => id.as_str(),
+        _ => return Err(bad_request()),
+    };
+    let profiles = social_routes::social_profiles(state, &[provider_uid.to_owned()]).await?;
+    let profile = profiles.first().ok_or_else(service_unavailable)?;
+    let profile: Value = serde_json::from_slice(profile).map_err(|_| service_unavailable())?;
+    profile["assistCharList"]
+        .as_array()
+        .and_then(|slots| slots.get(slot))
+        .filter(|entry| {
+            entry["charId"].as_str() == Some(char_id)
+                && entry["currentTmpl"].as_str().unwrap_or_default() == current_tmpl
+        })
+        .cloned()
+        .ok_or_else(bad_request)
 }
 
 /// 普通开战的助战形态来自 SquadFriendData.assistChar，实例号与本方编队无关。

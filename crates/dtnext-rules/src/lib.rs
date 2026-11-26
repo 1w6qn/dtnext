@@ -377,19 +377,6 @@ pub use training_ground::{
     CLEARED_STATE as TRAINING_GROUND_CLEARED_STATE, PARTITION as TRAINING_GROUND_PARTITION,
     PENDING_BATTLE as TRAINING_GROUND_PENDING_BATTLE,
 };
-pub use vec_break::{
-    change_buff as vec_break_change_buff, change_buff_replay as vec_break_change_buff_replay,
-    current_season as vec_break_current_season, defend_finish as vec_break_defend_finish,
-    defend_finish_replay as vec_break_defend_finish_replay, defend_start as vec_break_defend_start,
-    offense_context as vec_break_offense_context, offense_milestone as vec_break_offense_milestone,
-    offense_milestone_replay as vec_break_offense_milestone_replay,
-    offense_start as vec_break_offense_start, season_record, set_defend as vec_break_set_defend,
-    set_defend_replay as vec_break_set_defend_replay,
-    start_marker_replay as vec_break_start_marker_replay,
-    DefendFinishOutcome as VecBreakDefendFinish, OffenseContext as VecBreakOffenseContext,
-    OffenseMilestone as VecBreakOffenseMilestone, VecBreakStart,
-};
-
 pub use credit_shop::{
     refresh_daily as credit_shop_refresh_daily, social_good_list as credit_shop_social_good_list,
     CreditRows, FILE_ROWS as CREDIT_SHOP_ROWS_FILE,

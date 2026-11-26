@@ -1,4 +1,4 @@
-use dtnext_rules::{act27side, act35side, act44side, arcade};
+use dtnext_rules::{act27side, act35side, act44side, arcade, vec_break};
 
 use super::{persist, response, ArcadeCommand, ShardError, ShardResult, ShardWorker};
 
@@ -20,6 +20,8 @@ impl ShardWorker {
         command: ArcadeCommand,
     ) -> ShardResult {
         let operation = match (&command, self.resources.package.as_deref()) {
+            (ArcadeCommand::Claim { activity_id, .. }, Some(package))
+                if vec_break::is_activity(package, activity_id) => persist::OP_VEC_BREAK,
             (ArcadeCommand::Claim { activity_id, .. }, Some(package))
                 if act35side::is_activity(package, activity_id) => persist::OP_ACT35SIDE,
             (ArcadeCommand::Claim { activity_id, .. }, Some(package))
@@ -103,7 +105,12 @@ impl ShardWorker {
                     activity_id,
                     milestone_id,
                 } => {
-                    let (milestones, items) = if operation == persist::OP_ACT35SIDE {
+                    let (milestones, items) = if operation == persist::OP_VEC_BREAK {
+                        let claim = vec_break::claim(
+                            &mut player.player, package, now, &activity_id, milestone_id.as_deref(),
+                        )?;
+                        (claim.milestones, claim.items)
+                    } else if operation == persist::OP_ACT35SIDE {
                         let claim = act35side::claim(
                             &mut player.player,
                             package,
