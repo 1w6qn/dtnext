@@ -1544,3 +1544,5 @@ pub const OP_ACT42SIDE: u16 = 331;
 pub const OP_ACT45SIDE: u16 = 332;
 /// 绿野幻梦关卡和解密进度，随 OP_USER_COMMIT_V2 保存已提交分区。
 pub const OP_ACT19SIDE: u16 = 333;
+/// 水晶箭行动，随 OP_USER_COMMIT_V2 保存已提交分区。
+pub const OP_ACT32SIDE: u16 = 334;
