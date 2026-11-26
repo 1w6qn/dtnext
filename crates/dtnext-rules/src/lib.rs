@@ -8,6 +8,7 @@ pub mod act35side;
 pub mod act38side;
 pub mod act44side;
 pub mod act46side;
+pub mod act54side;
 pub mod act55side;
 pub mod activity_checkin;
 pub mod april_fool;

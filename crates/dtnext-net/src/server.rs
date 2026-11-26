@@ -27,6 +27,9 @@ mod act44side_routes;
 #[path = "act46side_routes.rs"]
 mod act46side_routes;
 
+#[path = "act54side_routes.rs"]
+mod act54side_routes;
+
 #[path = "arcade_routes.rs"]
 mod arcade_routes;
 
@@ -328,6 +331,9 @@ async fn handle_inner(
         | Handler::Act46sideEndRound
         | Handler::Act46sideSettleGame => {
             act46side_routes::dispatch(handler, &state, &uid, &body, clock, endpoint.status).await
+        }
+        Handler::Act54sideReading | Handler::Act54sideGetFinalReward => {
+            act54side_routes::dispatch(handler, &state, &uid, &body, clock, endpoint.status).await
         }
         Handler::Act55sideSettleGame => {
             let Ok(req) = dtnext_contract::request::Act55SideSettleGameRequest::parse(&body) else {
