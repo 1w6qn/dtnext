@@ -24,6 +24,9 @@ impl ShardWorker {
         command: ArcadeCommand,
     ) -> ShardResult {
         if let ArcadeCommand::Claim { activity_id, milestone_id } = &command {
+            if dtnext_rules::halfidle::is_activity(activity_id) {
+                return self.halfidle_claim(uid, now, milestone_id.as_deref());
+            }
             if self.resources.team_quest_contents.contains_key(activity_id) {
                 return self.team_quest_command(
                     uid,

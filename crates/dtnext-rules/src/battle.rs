@@ -908,6 +908,7 @@ pub(crate) fn resolve_player_stage_at(
         || crate::boss_rush::stage_belongs(package, stage_id)
         || crate::act_dp::stage_belongs(package, stage_id)
         || crate::football::stage_belongs(package, stage_id)
+        || crate::halfidle::stage_belongs(stage_id)
         || crate::act42d0::stage_belongs(package, stage_id)
     {
         return None;
@@ -1401,6 +1402,7 @@ pub(crate) fn scan_unlock_chain(
             || crate::boss_rush::stage_belongs(package, stage_id)
             || crate::act_dp::stage_belongs(package, stage_id)
             || crate::football::stage_belongs(package, stage_id)
+            || crate::halfidle::stage_belongs(stage_id)
             || crate::act42d0::stage_belongs(package, stage_id)
         {
             continue;

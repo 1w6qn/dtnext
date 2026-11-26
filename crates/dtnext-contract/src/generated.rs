@@ -82,6 +82,30 @@ pub enum Handler {
     ActDpBattleFinish,
     /// `act-dp-battle-start`
     ActDpBattleStart,
+    /// `halfidle-battle-finish`
+    HalfidleBattleFinish,
+    /// `halfidle-battle-start`
+    HalfidleBattleStart,
+    /// `halfidle-evolve-char`
+    HalfidleEvolveChar,
+    /// `halfidle-harvest`
+    HalfidleHarvest,
+    /// `halfidle-recruit-direct`
+    HalfidleRecruitDirect,
+    /// `halfidle-recruit-normal`
+    HalfidleRecruitNormal,
+    /// `halfidle-refresh-product`
+    HalfidleRefreshProduct,
+    /// `halfidle-replace-rate`
+    HalfidleReplaceRate,
+    /// `halfidle-set-assist-char`
+    HalfidleSetAssistChar,
+    /// `halfidle-unlock-tech`
+    HalfidleUnlockTech,
+    /// `halfidle-upgrade-char`
+    HalfidleUpgradeChar,
+    /// `halfidle-upgrade-skill`
+    HalfidleUpgradeSkill,
     /// `act24side-alchemy`
     Act24sideAlchemy,
     /// `act24side-battle-finish`
@@ -1184,7 +1208,7 @@ pub struct Endpoint {
     pub client_types: bool,
 }
 
-pub const ENDPOINT_COUNT: usize = 589;
+pub const ENDPOINT_COUNT: usize = 601;
 
 pub static ENDPOINTS: &[Endpoint] = &[
     Endpoint { service: "/account/login", path: "/account/login", method: Method::Post, request: Some("LoginRequest"), response: "LoginResponse", envelope: EnvelopeKind::Plain, priority: 0, status: 200, implemented: true, source: "client-observed", handler: Some(Handler::Login), auth: false, client_surface: true, client_types: true },
@@ -1212,6 +1236,18 @@ pub static ENDPOINTS: &[Endpoint] = &[
     Endpoint { service: "/activity/act13side/longMissionCommitBatch", path: "/activity/act13side/longMissionCommitBatch", method: Method::Post, request: Some("Act13SideLongTermMissionAllCommitRequest"), response: "Act13SideLongTermMissionAllCommitResponse", envelope: EnvelopeKind::Delta, priority: 1, status: 200, implemented: true, source: "client-decompiled", handler: Some(Handler::Act13sideLongMissionCommitBatch), auth: true, client_surface: true, client_types: true },
     Endpoint { service: "/activity/act1dp/battleFinish", path: "/activity/act1dp/battleFinish", method: Method::Post, request: Some("ActVasebreakerBattleFinishRequest"), response: "ActVasebreakerBattleFinishResponse", envelope: EnvelopeKind::Delta, priority: 1, status: 200, implemented: true, source: "client-decompiled", handler: Some(Handler::ActDpBattleFinish), auth: true, client_surface: true, client_types: true },
     Endpoint { service: "/activity/act1dp/battleStart", path: "/activity/act1dp/battleStart", method: Method::Post, request: Some("ActVasebreakerBattleStartRequest"), response: "ActVasebreakerBattleStartResponse", envelope: EnvelopeKind::Delta, priority: 1, status: 200, implemented: true, source: "client-decompiled", handler: Some(Handler::ActDpBattleStart), auth: true, client_surface: true, client_types: true },
+    Endpoint { service: "/activity/act1vhalfidle/battleFinish", path: "/activity/act1vhalfidle/battleFinish", method: Method::Post, request: Some("Act1VHalfIdleBattleFinishRequest"), response: "Act1VHalfIdleBattleFinishResponse", envelope: EnvelopeKind::Delta, priority: 1, status: 200, implemented: true, source: "client-decompiled", handler: Some(Handler::HalfidleBattleFinish), auth: true, client_surface: false, client_types: false },
+    Endpoint { service: "/activity/act1vhalfidle/battleStart", path: "/activity/act1vhalfidle/battleStart", method: Method::Post, request: Some("Act1VHalfIdleBattleStartRequest"), response: "Act1VHalfIdleBattleStartResponse", envelope: EnvelopeKind::Delta, priority: 1, status: 200, implemented: true, source: "client-decompiled", handler: Some(Handler::HalfidleBattleStart), auth: true, client_surface: false, client_types: false },
+    Endpoint { service: "/activity/act1vhalfidle/evolveChar", path: "/activity/act1vhalfidle/evolveChar", method: Method::Post, request: Some("Act1VHalfIdleCharUpgradeEliteRequest"), response: "Act1VHalfIdleCharUpgradeEliteResponse", envelope: EnvelopeKind::Delta, priority: 1, status: 200, implemented: true, source: "client-decompiled", handler: Some(Handler::HalfidleEvolveChar), auth: true, client_surface: false, client_types: false },
+    Endpoint { service: "/activity/act1vhalfidle/harvest", path: "/activity/act1vhalfidle/harvest", method: Method::Post, request: Some("Act1VHalfIdleHarvestRequest"), response: "Act1VHalfIdleHarvestResponse", envelope: EnvelopeKind::Delta, priority: 1, status: 200, implemented: true, source: "client-decompiled", handler: Some(Handler::HalfidleHarvest), auth: true, client_surface: false, client_types: false },
+    Endpoint { service: "/activity/act1vhalfidle/recruitDirect", path: "/activity/act1vhalfidle/recruitDirect", method: Method::Post, request: Some("Act1VHalfIdleRecruitDirectRequest"), response: "Act1VHalfIdleRecruitDirectResponse", envelope: EnvelopeKind::Delta, priority: 1, status: 200, implemented: true, source: "client-decompiled", handler: Some(Handler::HalfidleRecruitDirect), auth: true, client_surface: false, client_types: false },
+    Endpoint { service: "/activity/act1vhalfidle/recruitNormal", path: "/activity/act1vhalfidle/recruitNormal", method: Method::Post, request: Some("Act1VHalfIdleRecruitNormalRequest"), response: "Act1VHalfIdleRecruitNormalResponse", envelope: EnvelopeKind::Delta, priority: 1, status: 200, implemented: true, source: "client-decompiled", handler: Some(Handler::HalfidleRecruitNormal), auth: true, client_surface: false, client_types: false },
+    Endpoint { service: "/activity/act1vhalfidle/refreshProduct", path: "/activity/act1vhalfidle/refreshProduct", method: Method::Post, request: Some("Act1VHalfIdleRefreshRequest"), response: "PlayerDeltaResponse", envelope: EnvelopeKind::Delta, priority: 1, status: 200, implemented: true, source: "client-decompiled", handler: Some(Handler::HalfidleRefreshProduct), auth: true, client_surface: false, client_types: false },
+    Endpoint { service: "/activity/act1vhalfidle/replaceRate", path: "/activity/act1vhalfidle/replaceRate", method: Method::Post, request: Some("Act1VHalfIdleReplaceIncomeRequest"), response: "Act1VHalfIdleReplaceIncomeResponse", envelope: EnvelopeKind::Delta, priority: 1, status: 200, implemented: true, source: "client-decompiled", handler: Some(Handler::HalfidleReplaceRate), auth: true, client_surface: false, client_types: false },
+    Endpoint { service: "/activity/act1vhalfidle/setAssistChar", path: "/activity/act1vhalfidle/setAssistChar", method: Method::Post, request: Some("Act1VHalfIdleSetAssistRequest"), response: "Act1VHalfIdleSetAssistResponse", envelope: EnvelopeKind::Delta, priority: 1, status: 200, implemented: true, source: "client-decompiled", handler: Some(Handler::HalfidleSetAssistChar), auth: true, client_surface: false, client_types: false },
+    Endpoint { service: "/activity/act1vhalfidle/unlockTech", path: "/activity/act1vhalfidle/unlockTech", method: Method::Post, request: Some("Act1VHalfIdleUnlockTechRequest"), response: "Act1VHalfIdleUnlockTechResponse", envelope: EnvelopeKind::Delta, priority: 1, status: 200, implemented: true, source: "client-decompiled", handler: Some(Handler::HalfidleUnlockTech), auth: true, client_surface: false, client_types: false },
+    Endpoint { service: "/activity/act1vhalfidle/upgradeChar", path: "/activity/act1vhalfidle/upgradeChar", method: Method::Post, request: Some("Act1VHalfIdleCharUpgradeLevelRequest"), response: "Act1VHalfIdleCharUpgradeLevelResponse", envelope: EnvelopeKind::Delta, priority: 1, status: 200, implemented: true, source: "client-decompiled", handler: Some(Handler::HalfidleUpgradeChar), auth: true, client_surface: false, client_types: false },
+    Endpoint { service: "/activity/act1vhalfidle/upgradeSkill", path: "/activity/act1vhalfidle/upgradeSkill", method: Method::Post, request: Some("Act1VHalfIdleCharUpgradeSkillRequest"), response: "Act1VHalfIdleCharUpgradeSkillResponse", envelope: EnvelopeKind::Delta, priority: 1, status: 200, implemented: true, source: "client-decompiled", handler: Some(Handler::HalfidleUpgradeSkill), auth: true, client_surface: false, client_types: false },
     Endpoint { service: "/activity/act24side/alchemy", path: "/activity/act24side/alchemy", method: Method::Post, request: Some("Act24SideAlchemyRequest"), response: "Act24SideAlchemyResponse", envelope: EnvelopeKind::Delta, priority: 1, status: 200, implemented: true, source: "client-decompiled", handler: Some(Handler::Act24sideAlchemy), auth: true, client_surface: true, client_types: true },
     Endpoint { service: "/activity/act24side/battleFinish", path: "/activity/act24side/battleFinish", method: Method::Post, request: Some("Act24sideBattleFinishRequest"), response: "Act24sideBattleFinishResponse", envelope: EnvelopeKind::Delta, priority: 1, status: 200, implemented: true, source: "client-decompiled", handler: Some(Handler::Act24sideBattleFinish), auth: true, client_surface: true, client_types: true },
     Endpoint { service: "/activity/act24side/battleStart", path: "/activity/act24side/battleStart", method: Method::Post, request: Some("Act24sideBattleStartRequest"), response: "Act24sideBattleStartResponse", envelope: EnvelopeKind::Delta, priority: 1, status: 200, implemented: true, source: "client-decompiled", handler: Some(Handler::Act24sideBattleStart), auth: true, client_surface: true, client_types: true },
@@ -3408,6 +3444,252 @@ pub mod request {
                 stage_id: body.required_string(&["stageId"])?,
                 squad: body.json(&["squad"])?,
                 assist_friend: body.json(&["assistFriend"])?,
+            })
+        }
+    }
+
+    /// /activity/act1vhalfidle/battleFinish 的请求体（Act1VHalfIdleBattleFinishRequest；body mode strict-object）。
+    #[derive(Debug, Clone, Default, PartialEq)]
+    pub struct Act1VHalfIdleBattleFinishRequest {
+        pub activity_id: String,
+        pub data: String,
+        pub battle_data: serde_json::Value,
+        pub halfidle_data: serde_json::Value,
+    }
+
+    impl Act1VHalfIdleBattleFinishRequest {
+        pub const BODY_MODE: BodyMode = BodyMode::StrictObject;
+
+        pub fn parse(bytes: &[u8]) -> Result<Self, BodyError> {
+            let body = Body::parse(bytes, Self::BODY_MODE)?;
+            Ok(Self {
+                activity_id: body.required_string(&["activityId"])?,
+                data: body.required_string(&["data"])?,
+                battle_data: body.required_json(&["battleData"])?,
+                halfidle_data: body.required_json(&["halfidleData"])?,
+            })
+        }
+    }
+
+    /// /activity/act1vhalfidle/battleStart 的请求体（Act1VHalfIdleBattleStartRequest；body mode strict-object）。
+    #[derive(Debug, Clone, Default, PartialEq)]
+    pub struct Act1VHalfIdleBattleStartRequest {
+        pub activity_id: String,
+        pub stage_id: String,
+        pub slots: serde_json::Value,
+        pub traps: Vec<String>,
+    }
+
+    impl Act1VHalfIdleBattleStartRequest {
+        pub const BODY_MODE: BodyMode = BodyMode::StrictObject;
+
+        pub fn parse(bytes: &[u8]) -> Result<Self, BodyError> {
+            let body = Body::parse(bytes, Self::BODY_MODE)?;
+            Ok(Self {
+                activity_id: body.required_string(&["activityId"])?,
+                stage_id: body.required_string(&["stageId"])?,
+                slots: body.required_json(&["slots"])?,
+                traps: body.required_string_list(&["traps"])?,
+            })
+        }
+    }
+
+    /// /activity/act1vhalfidle/evolveChar 的请求体（Act1VHalfIdleCharUpgradeEliteRequest；body mode strict-object）。
+    #[derive(Debug, Clone, Default, PartialEq)]
+    pub struct Act1VHalfIdleCharUpgradeEliteRequest {
+        pub activity_id: String,
+        pub char_id: String,
+        pub dest_evolve_phase: i64,
+    }
+
+    impl Act1VHalfIdleCharUpgradeEliteRequest {
+        pub const BODY_MODE: BodyMode = BodyMode::StrictObject;
+
+        pub fn parse(bytes: &[u8]) -> Result<Self, BodyError> {
+            let body = Body::parse(bytes, Self::BODY_MODE)?;
+            Ok(Self {
+                activity_id: body.required_string(&["activityId"])?,
+                char_id: body.required_string(&["charId"])?,
+                dest_evolve_phase: body.required_i64(&["destEvolvePhase"])?,
+            })
+        }
+    }
+
+    /// /activity/act1vhalfidle/harvest 的请求体（Act1VHalfIdleHarvestRequest；body mode strict-object）。
+    #[derive(Debug, Clone, Default, PartialEq)]
+    pub struct Act1VHalfIdleHarvestRequest {
+        pub activity_id: String,
+    }
+
+    impl Act1VHalfIdleHarvestRequest {
+        pub const BODY_MODE: BodyMode = BodyMode::StrictObject;
+
+        pub fn parse(bytes: &[u8]) -> Result<Self, BodyError> {
+            let body = Body::parse(bytes, Self::BODY_MODE)?;
+            Ok(Self {
+                activity_id: body.required_string(&["activityId"])?,
+            })
+        }
+    }
+
+    /// /activity/act1vhalfidle/recruitDirect 的请求体（Act1VHalfIdleRecruitDirectRequest；body mode strict-object）。
+    #[derive(Debug, Clone, Default, PartialEq)]
+    pub struct Act1VHalfIdleRecruitDirectRequest {
+        pub activity_id: String,
+        pub pool_id: String,
+        pub char_id: String,
+    }
+
+    impl Act1VHalfIdleRecruitDirectRequest {
+        pub const BODY_MODE: BodyMode = BodyMode::StrictObject;
+
+        pub fn parse(bytes: &[u8]) -> Result<Self, BodyError> {
+            let body = Body::parse(bytes, Self::BODY_MODE)?;
+            Ok(Self {
+                activity_id: body.required_string(&["activityId"])?,
+                pool_id: body.required_string(&["poolId"])?,
+                char_id: body.required_string(&["charId"])?,
+            })
+        }
+    }
+
+    /// /activity/act1vhalfidle/recruitNormal 的请求体（Act1VHalfIdleRecruitNormalRequest；body mode strict-object）。
+    #[derive(Debug, Clone, Default, PartialEq)]
+    pub struct Act1VHalfIdleRecruitNormalRequest {
+        pub activity_id: String,
+        pub pool_id: String,
+        pub count: i64,
+    }
+
+    impl Act1VHalfIdleRecruitNormalRequest {
+        pub const BODY_MODE: BodyMode = BodyMode::StrictObject;
+
+        pub fn parse(bytes: &[u8]) -> Result<Self, BodyError> {
+            let body = Body::parse(bytes, Self::BODY_MODE)?;
+            Ok(Self {
+                activity_id: body.required_string(&["activityId"])?,
+                pool_id: body.required_string(&["poolId"])?,
+                count: body.required_i64(&["count"])?,
+            })
+        }
+    }
+
+    /// /activity/act1vhalfidle/refreshProduct 的请求体（Act1VHalfIdleRefreshRequest；body mode strict-object）。
+    #[derive(Debug, Clone, Default, PartialEq)]
+    pub struct Act1VHalfIdleRefreshRequest {
+        pub activity_id: String,
+    }
+
+    impl Act1VHalfIdleRefreshRequest {
+        pub const BODY_MODE: BodyMode = BodyMode::StrictObject;
+
+        pub fn parse(bytes: &[u8]) -> Result<Self, BodyError> {
+            let body = Body::parse(bytes, Self::BODY_MODE)?;
+            Ok(Self {
+                activity_id: body.required_string(&["activityId"])?,
+            })
+        }
+    }
+
+    /// /activity/act1vhalfidle/replaceRate 的请求体（Act1VHalfIdleReplaceIncomeRequest；body mode strict-object）。
+    #[derive(Debug, Clone, Default, PartialEq)]
+    pub struct Act1VHalfIdleReplaceIncomeRequest {
+        pub activity_id: String,
+        pub stage_id: String,
+        pub replace: i64,
+    }
+
+    impl Act1VHalfIdleReplaceIncomeRequest {
+        pub const BODY_MODE: BodyMode = BodyMode::StrictObject;
+
+        pub fn parse(bytes: &[u8]) -> Result<Self, BodyError> {
+            let body = Body::parse(bytes, Self::BODY_MODE)?;
+            Ok(Self {
+                activity_id: body.required_string(&["activityId"])?,
+                stage_id: body.required_string(&["stageId"])?,
+                replace: body.required_i64(&["replace"])?,
+            })
+        }
+    }
+
+    /// /activity/act1vhalfidle/setAssistChar 的请求体（Act1VHalfIdleSetAssistRequest；body mode strict-object）。
+    #[derive(Debug, Clone, Default, PartialEq)]
+    pub struct Act1VHalfIdleSetAssistRequest {
+        pub activity_id: String,
+        pub index: i64,
+        pub assist_friend: serde_json::Value,
+    }
+
+    impl Act1VHalfIdleSetAssistRequest {
+        pub const BODY_MODE: BodyMode = BodyMode::StrictObject;
+
+        pub fn parse(bytes: &[u8]) -> Result<Self, BodyError> {
+            let body = Body::parse(bytes, Self::BODY_MODE)?;
+            Ok(Self {
+                activity_id: body.required_string(&["activityId"])?,
+                index: body.required_i64(&["index"])?,
+                assist_friend: body.json(&["assistFriend"])?,
+            })
+        }
+    }
+
+    /// /activity/act1vhalfidle/unlockTech 的请求体（Act1VHalfIdleUnlockTechRequest；body mode strict-object）。
+    #[derive(Debug, Clone, Default, PartialEq)]
+    pub struct Act1VHalfIdleUnlockTechRequest {
+        pub activity_id: String,
+        pub tech_id: String,
+    }
+
+    impl Act1VHalfIdleUnlockTechRequest {
+        pub const BODY_MODE: BodyMode = BodyMode::StrictObject;
+
+        pub fn parse(bytes: &[u8]) -> Result<Self, BodyError> {
+            let body = Body::parse(bytes, Self::BODY_MODE)?;
+            Ok(Self {
+                activity_id: body.required_string(&["activityId"])?,
+                tech_id: body.required_string(&["techId"])?,
+            })
+        }
+    }
+
+    /// /activity/act1vhalfidle/upgradeChar 的请求体（Act1VHalfIdleCharUpgradeLevelRequest；body mode strict-object）。
+    #[derive(Debug, Clone, Default, PartialEq)]
+    pub struct Act1VHalfIdleCharUpgradeLevelRequest {
+        pub activity_id: String,
+        pub char_id: String,
+        pub dest_lvl: i64,
+    }
+
+    impl Act1VHalfIdleCharUpgradeLevelRequest {
+        pub const BODY_MODE: BodyMode = BodyMode::StrictObject;
+
+        pub fn parse(bytes: &[u8]) -> Result<Self, BodyError> {
+            let body = Body::parse(bytes, Self::BODY_MODE)?;
+            Ok(Self {
+                activity_id: body.required_string(&["activityId"])?,
+                char_id: body.required_string(&["charId"])?,
+                dest_lvl: body.required_i64(&["destLvl"])?,
+            })
+        }
+    }
+
+    /// /activity/act1vhalfidle/upgradeSkill 的请求体（Act1VHalfIdleCharUpgradeSkillRequest；body mode strict-object）。
+    #[derive(Debug, Clone, Default, PartialEq)]
+    pub struct Act1VHalfIdleCharUpgradeSkillRequest {
+        pub activity_id: String,
+        pub char_id: String,
+        pub dest_lvl: i64,
+    }
+
+    impl Act1VHalfIdleCharUpgradeSkillRequest {
+        pub const BODY_MODE: BodyMode = BodyMode::StrictObject;
+
+        pub fn parse(bytes: &[u8]) -> Result<Self, BodyError> {
+            let body = Body::parse(bytes, Self::BODY_MODE)?;
+            Ok(Self {
+                activity_id: body.required_string(&["activityId"])?,
+                char_id: body.required_string(&["charId"])?,
+                dest_lvl: body.required_i64(&["destLvl"])?,
             })
         }
     }
@@ -13799,6 +14081,126 @@ pub mod response {
         ])
     }
 
+    /// /activity/act1vhalfidle/battleFinish 的响应体（成功状态 200）。
+    pub fn halfidle_battle_finish_body(result: i64, gold_scale: &[u8], exp_scale: &[u8], first_rewards: &[u8], unlock_stages: &[u8], pry_result: &[u8], alert: &[u8], suggest_friend: bool, extra: &[u8], char_lv_up: &[u8], boss_state: i64, progress: i64, milestone_add: i64, items: &[u8], push_message: Option<&[u8]>, delta: &[u8]) -> Vec<u8> {
+        body(&[
+            ("result", Part::I64(result)),
+            ("goldScale", Part::Json(gold_scale)),
+            ("expScale", Part::Json(exp_scale)),
+            ("firstRewards", Part::Json(first_rewards)),
+            ("unlockStages", Part::Json(unlock_stages)),
+            ("pryResult", Part::Json(pry_result)),
+            ("alert", Part::Json(alert)),
+            ("suggestFriend", Part::Bool(suggest_friend)),
+            ("extra", Part::Json(extra)),
+            ("charLvUp", Part::Json(char_lv_up)),
+            ("bossState", Part::I64(boss_state)),
+            ("progress", Part::I64(progress)),
+            ("milestoneAdd", Part::I64(milestone_add)),
+            ("items", Part::Json(items)),
+            ("pushMessage", Part::OptionalJson(push_message)),
+            ("playerDataDelta", Part::Delta(delta)),
+        ])
+    }
+
+    /// /activity/act1vhalfidle/battleStart 的响应体（成功状态 200）。
+    pub fn halfidle_battle_start_body(result: i64, battle_id: &[u8], delta: &[u8]) -> Vec<u8> {
+        body(&[
+            ("result", Part::I64(result)),
+            ("battleId", Part::Json(battle_id)),
+            ("playerDataDelta", Part::Delta(delta)),
+        ])
+    }
+
+    /// /activity/act1vhalfidle/evolveChar 的响应体（成功状态 200）。
+    pub fn halfidle_evolve_char_body(char_id: &[u8], current_evolve_phase: i64, item: &[u8], push_message: Option<&[u8]>, delta: &[u8]) -> Vec<u8> {
+        body(&[
+            ("charId", Part::Json(char_id)),
+            ("currentEvolvePhase", Part::I64(current_evolve_phase)),
+            ("item", Part::Json(item)),
+            ("pushMessage", Part::OptionalJson(push_message)),
+            ("playerDataDelta", Part::Delta(delta)),
+        ])
+    }
+
+    /// /activity/act1vhalfidle/harvest 的响应体（成功状态 200）。
+    pub fn halfidle_harvest_body(milestone_add: i64, items: &[u8], push_message: Option<&[u8]>, delta: &[u8]) -> Vec<u8> {
+        body(&[
+            ("milestoneAdd", Part::I64(milestone_add)),
+            ("items", Part::Json(items)),
+            ("pushMessage", Part::OptionalJson(push_message)),
+            ("playerDataDelta", Part::Delta(delta)),
+        ])
+    }
+
+    /// /activity/act1vhalfidle/recruitDirect 的响应体（成功状态 200）。
+    pub fn halfidle_recruit_direct_body(char_id: &[u8], delta: &[u8]) -> Vec<u8> {
+        body(&[
+            ("charId", Part::Json(char_id)),
+            ("playerDataDelta", Part::Delta(delta)),
+        ])
+    }
+
+    /// /activity/act1vhalfidle/recruitNormal 的响应体（成功状态 200）。
+    pub fn halfidle_recruit_normal_body(new_char: &[u8], old_char: &[u8], ticket_count: i64, delta: &[u8]) -> Vec<u8> {
+        body(&[
+            ("newChar", Part::Json(new_char)),
+            ("oldChar", Part::Json(old_char)),
+            ("ticketCount", Part::I64(ticket_count)),
+            ("playerDataDelta", Part::Delta(delta)),
+        ])
+    }
+
+    /// /activity/act1vhalfidle/refreshProduct 的响应体（成功状态 200）。
+    pub fn halfidle_refresh_product_body(delta: &[u8]) -> Vec<u8> {
+        body(&[
+            ("playerDataDelta", Part::Delta(delta)),
+        ])
+    }
+
+    /// /activity/act1vhalfidle/replaceRate 的响应体（成功状态 200）。
+    pub fn halfidle_replace_rate_body(push_message: Option<&[u8]>, delta: &[u8]) -> Vec<u8> {
+        body(&[
+            ("pushMessage", Part::OptionalJson(push_message)),
+            ("playerDataDelta", Part::Delta(delta)),
+        ])
+    }
+
+    /// /activity/act1vhalfidle/setAssistChar 的响应体（成功状态 200）。
+    pub fn halfidle_set_assist_char_body(delta: &[u8]) -> Vec<u8> {
+        body(&[
+            ("playerDataDelta", Part::Delta(delta)),
+        ])
+    }
+
+    /// /activity/act1vhalfidle/unlockTech 的响应体（成功状态 200）。
+    pub fn halfidle_unlock_tech_body(items: &[u8], traps: &[u8], push_message: Option<&[u8]>, delta: &[u8]) -> Vec<u8> {
+        body(&[
+            ("items", Part::Json(items)),
+            ("traps", Part::Json(traps)),
+            ("pushMessage", Part::OptionalJson(push_message)),
+            ("playerDataDelta", Part::Delta(delta)),
+        ])
+    }
+
+    /// /activity/act1vhalfidle/upgradeChar 的响应体（成功状态 200）。
+    pub fn halfidle_upgrade_char_body(char_id: &[u8], current_lvl: i64, delta: &[u8]) -> Vec<u8> {
+        body(&[
+            ("charId", Part::Json(char_id)),
+            ("currentLvl", Part::I64(current_lvl)),
+            ("playerDataDelta", Part::Delta(delta)),
+        ])
+    }
+
+    /// /activity/act1vhalfidle/upgradeSkill 的响应体（成功状态 200）。
+    pub fn halfidle_upgrade_skill_body(char_id: &[u8], current_lvl: i64, delta: &[u8]) -> Vec<u8> {
+        body(&[
+            ("charId", Part::Json(char_id)),
+            ("currentLvl", Part::I64(current_lvl)),
+            ("playerDataDelta", Part::Delta(delta)),
+        ])
+    }
+
     /// /activity/act24side/alchemy 的响应体（成功状态 200）。
     pub fn act24side_alchemy_body(rewards: &[u8], delta: &[u8]) -> Vec<u8> {
         body(&[
@@ -18142,5 +18544,5 @@ pub mod response {
     }
 
     /// 生成的响应体编码函数数量。
-    pub const RESPONSE_COUNT: usize = 495;
+    pub const RESPONSE_COUNT: usize = 507;
 }

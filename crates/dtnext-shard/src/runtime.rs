@@ -1722,6 +1722,15 @@ pub(super) fn run_shard(
             } => {
                 let _ = reply.send(worker.act_dp_command(&uid, now, command));
             }
+            ShardRequest::Halfidle {
+                uid,
+                now,
+                activity_id,
+                command,
+                reply,
+            } => {
+                let _ = reply.send(worker.halfidle_command(&uid, now, &activity_id, command));
+            }
             ShardRequest::Football {
                 uid,
                 now,

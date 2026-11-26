@@ -60,6 +60,7 @@ pub mod equipment_mission;
 pub mod enemy_duel;
 pub mod ext;
 pub mod football;
+pub mod halfidle;
 pub mod formula_unlock;
 pub mod furniture;
 pub mod gacha;
