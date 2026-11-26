@@ -6,8 +6,9 @@ use hyper::Response;
 
 use dtnext_contract::{request, Handler};
 use dtnext_core::Clock;
-use dtnext_shard::{ArcadeCommand, ShardRequest};
+use dtnext_shard::{Act12SideCommand, ArcadeCommand, ShardRequest};
 
+use super::act12side_routes;
 use super::{bad_request, send_to_shard, shard_reply, start_battle_assist};
 use crate::state::ServerState;
 
@@ -67,6 +68,25 @@ pub(super) async fn dispatch(
         _ => unreachable!("non-arcade handler {handler:?}"),
     };
 
+    let command = match command {
+        ArcadeCommand::Claim {
+            activity_id,
+            milestone_id,
+        } if matches!(activity_id.as_str(), "act12side" | "act12sre") => {
+            return act12side_routes::send_command(
+                state,
+                uid,
+                clock,
+                status,
+                Act12SideCommand::ClaimMilestone {
+                    activity_id,
+                    milestone_id,
+                },
+            )
+            .await;
+        }
+        command => command,
+    };
     let out = send_to_shard(state, uid, |reply| ShardRequest::Arcade {
         uid: uid.to_owned(),
         now: clock.server_time_seconds(),

@@ -260,6 +260,8 @@ pub fn grant_reward(
         "ACTIVITY_ITEM" | "ACTIVITY_COIN" | "ET_STAGE"
             if crate::act3d0::grant_activity_item(state, package, now, reward)? => Ok(true),
         "ACTIVITY_COIN" if crate::act11d0::grant_currency(state, reward)? => Ok(true),
+        "CHARM" => crate::act12side::grant_charm(state, package, now, reward),
+        "ACTIVITY_ITEM" if crate::act12side::grant_activity_item(state, reward)? => Ok(true),
         "ACTIVITY_ITEM" if crate::act29side::grant_activity_item(state, reward)? => Ok(true),
         "AP_GAMEPLAY" => {
             grant_ap(state, now, reward.count)?;

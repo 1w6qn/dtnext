@@ -7,14 +7,14 @@
     "classes": 24518,
     "request_classes": 747,
     "response_classes": 686,
-    "paths": 409,
-    "both": 306,
+    "paths": 412,
+    "both": 309,
     "request_only": 3,
     "response_only": 2,
     "unmatched": 98,
     "bind_pairs": 13,
     "bind_hits": 13,
-    "manual_overrides": 170
+    "manual_overrides": 173
   },
   "ground_truth": [
     {
@@ -1724,6 +1724,45 @@
       "envelope": "delta"
     },
     {
+      "path": "/activity/recycleCharms",
+      "request": {
+        "class": "RecycleCharmsRequest",
+        "confidence": "manual-override",
+        "base": null,
+        "fields": [
+          {
+            "name": "activityId",
+            "ty": "string"
+          }
+        ]
+      },
+      "response": {
+        "class": "RecycleCharmsResponse",
+        "confidence": "manual-override",
+        "base": "PlayerDeltaResponse",
+        "fields": [
+          {
+            "name": "playerDataDelta",
+            "ty": "PlayerDataDelta"
+          },
+          {
+            "name": "settles",
+            "ty": "ListDict<string, int>"
+          },
+          {
+            "name": "coinGot",
+            "ty": "List<RewardItemModel>"
+          },
+          {
+            "name": "items",
+            "ty": "List<RewardItemModel>"
+          }
+        ]
+      },
+      "envelope": "delta",
+      "evidence": "PC 2.7.71 Torappu.Activity.Act12side.Act12sideService.RECYCLE_CHARMS 与 RecycleCharmsRequest/Response，PC 2.7.91 DTO 字段一致。"
+    },
+    {
       "path": "/activity/rewardAllMilestone",
       "request": {
         "class": "ActivityRewardAllMilestoneRequest",
@@ -1792,6 +1831,41 @@
       },
       "envelope": "delta",
       "evidence": "2.7.71 ActivityServiceCode.REWARD_MILESTONE、同名 DTO，以及 Act1ArcadeMilestoneGroupViewModel 的领取入口。"
+    },
+    {
+      "path": "/activity/tryGetCharmFirstReward",
+      "request": {
+        "class": "GetCharmFirstRewardRequest",
+        "confidence": "manual-override",
+        "base": null,
+        "fields": [
+          {
+            "name": "activityId",
+            "ty": "string"
+          }
+        ]
+      },
+      "response": {
+        "class": "GetCharmFirstRewardResponse",
+        "confidence": "manual-override",
+        "base": "PlayerDeltaResponse",
+        "fields": [
+          {
+            "name": "playerDataDelta",
+            "ty": "PlayerDataDelta"
+          },
+          {
+            "name": "settles",
+            "ty": "ListDict<string, int>"
+          },
+          {
+            "name": "coinGot",
+            "ty": "List<RewardItemModel>"
+          }
+        ]
+      },
+      "envelope": "delta",
+      "evidence": "PC 2.7.71 Torappu.Activity.Act12side.Act12sideService.GET_CHARM_FIRST_REWARD 与 GetCharmFirstRewardRequest/Response，PC 2.7.91 DTO 字段一致。"
     },
     {
       "path": "/activity/typeAct3d0/gacha",
@@ -4705,6 +4779,33 @@
         ]
       },
       "envelope": "delta"
+    },
+    {
+      "path": "/charm/setSquad",
+      "request": {
+        "class": "CharmSetSquadRequest",
+        "confidence": "manual-override",
+        "base": null,
+        "fields": [
+          {
+            "name": "squad",
+            "ty": "string[]"
+          }
+        ]
+      },
+      "response": {
+        "class": "CharmSetSquadResponse",
+        "confidence": "manual-override",
+        "base": "PlayerDeltaResponse",
+        "fields": [
+          {
+            "name": "playerDataDelta",
+            "ty": "PlayerDataDelta"
+          }
+        ]
+      },
+      "envelope": "delta",
+      "evidence": "PC 2.7.71 Torappu.Activity.Act12side.UI.CharmService.SET_SQUAD 与 CharmSetSquadRequest/Response，PC 2.7.91 DTO 字段一致。"
     },
     {
       "path": "/crisis/battleFinish",

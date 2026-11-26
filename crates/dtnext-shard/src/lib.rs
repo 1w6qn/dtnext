@@ -1,6 +1,7 @@
 //! 每分片线程独占本片玩家状态并按 uid 执行命令。
 //! 请求循环见 `runtime`，状态库、WAL 与恢复生命周期见 `storage`，规则解释见 `replay`。
 
+mod act12side;
 mod act29side;
 mod act35side;
 mod act38side;
@@ -43,7 +44,7 @@ pub use dtnext_rules::act38side::PlateSlot as FireworkPlateSlot;
 pub use dtnext_rules::social_profile::SocialProfileContext;
 pub use request::parse_recycle_cost_items;
 pub use request::{
-    Act29SideCommand, Act35SideCommand, Act38SideCommand, Act3D0Command, Act44SideCommand,
+    Act12SideCommand, Act29SideCommand, Act35SideCommand, Act38SideCommand, Act3D0Command, Act44SideCommand,
     Act46SideCommand, Act54SideCommand, ActivityMissionClaim, ArcadeCommand, ArkOdcCommand, ClueOp, MailGrantItem,
     Rlv2Command, ShardRequest,
 };
@@ -518,6 +519,7 @@ impl ShardWorker {
         self.player_mut(uid).map_err(anyhow_to_shard)?;
         self.refresh_retro(uid, ts)?;
         self.refresh_wolumonde(uid, ts)?;
+        self.refresh_act12side(uid, ts)?;
         self.refresh_act29side(uid, ts)?;
         self.refresh_act3d0(uid, ts)?;
         self.refresh_act35side(uid, ts)?;
@@ -581,6 +583,7 @@ impl ShardWorker {
 
     fn sync_status(&mut self, uid: &str, ts: i64) -> ShardResult {
         self.refresh_wolumonde(uid, ts)?;
+        self.refresh_act12side(uid, ts)?;
         self.refresh_act29side(uid, ts)?;
         self.refresh_act3d0(uid, ts)?;
         self.refresh_act35side(uid, ts)?;
@@ -4756,7 +4759,7 @@ impl ShardWorker {
     ) -> ShardResult {
         let package = self.resources.package.clone();
         let battle_id = training_battle_id(now, uid);
-        let (outcome, prepared) = {
+        let (outcome, mut prepared) = {
             let player = self.player_mut(uid).map_err(anyhow_to_shard)?;
             let mut prepared = player.player.fork();
             let outcome = dtnext_rules::standard_battle_start(
@@ -4808,28 +4811,32 @@ impl ShardWorker {
             (outcome, prepared)
         };
         if outcome.result == 0 {
-            let payload = serde_json::to_vec(&serde_json::json!({
-                "stageId": &outcome.stage_id,
-                "battleId": &outcome.battle_id,
-                "isPractice": use_practice_ticket,
-                "apCharged": outcome.ap_charged,
-                "apFailReturn": outcome.ap_fail_return,
-                "practiceCost": outcome.practice_cost,
-                "loginTime": outcome.login_time,
-                "squad": squad,
-                "assistFriend": assist_friend,
-                "providerUid": provider_uid,
-                "providerIsFriend": provider_is_friend,
-                "isReplay": is_replay,
-                "sixStarTags": six_star_tags,
-                "obsidian": outcome.obsidian_entry,
-            }))
-            .map_err(|err| ShardError::internal(err.to_string()))?;
-            self.store
-                .as_mut()
-                .ok_or_else(|| ShardError::unavailable("战斗持久化不可用"))?
-                .append_checked(now, uid, OP_QUEST_BATTLE_START, &payload)
-                .map_err(anyhow_to_shard)?;
+            if dtnext_rules::act12side::is_stage(&outcome.stage_id) {
+                self.append_act12side_battle(uid, now, &mut prepared)?;
+            } else {
+                let payload = serde_json::to_vec(&serde_json::json!({
+                    "stageId": &outcome.stage_id,
+                    "battleId": &outcome.battle_id,
+                    "isPractice": use_practice_ticket,
+                    "apCharged": outcome.ap_charged,
+                    "apFailReturn": outcome.ap_fail_return,
+                    "practiceCost": outcome.practice_cost,
+                    "loginTime": outcome.login_time,
+                    "squad": squad,
+                    "assistFriend": assist_friend,
+                    "providerUid": provider_uid,
+                    "providerIsFriend": provider_is_friend,
+                    "isReplay": is_replay,
+                    "sixStarTags": six_star_tags,
+                    "obsidian": outcome.obsidian_entry,
+                }))
+                .map_err(|err| ShardError::internal(err.to_string()))?;
+                self.store
+                    .as_mut()
+                    .ok_or_else(|| ShardError::unavailable("战斗持久化不可用"))?
+                    .append_checked(now, uid, OP_QUEST_BATTLE_START, &payload)
+                    .map_err(anyhow_to_shard)?;
+            }
             let player = self.players.get_mut(uid).expect("prepared battle player");
             player.publish_state(prepared);
         }
@@ -4849,6 +4856,31 @@ impl ShardWorker {
             outcome.notify_power_score_not_enough_if_failed,
             part.as_bytes(),
         ))
+    }
+
+    fn append_act12side_battle(
+        &mut self,
+        uid: &str,
+        now: i64,
+        prepared: &mut dtnext_state::PlayerState,
+    ) -> Result<(), ShardError> {
+        let current = &mut self
+            .players
+            .get_mut(uid)
+            .expect("prepared battle player")
+            .player;
+        let partitions = persist::changed_partitions(current, prepared);
+        let payload = serde_json::to_vec(&serde_json::json!({
+            "operation": persist::OP_ACT12SIDE,
+            "partitions": partitions,
+        }))
+        .map_err(|error| ShardError::internal(error.to_string()))?;
+        self.store
+            .as_mut()
+            .ok_or_else(|| ShardError::unavailable("战斗持久化不可用"))?
+            .append_checked(now, uid, persist::OP_USER_COMMIT_V2, &payload)
+            .map_err(anyhow_to_shard)?;
+        Ok(())
     }
 
     /// 通用战斗内核：/quest/battleFinish（WAL op=197；命中凭证且结算成功才记）。
@@ -4958,6 +4990,14 @@ impl ShardWorker {
                 counter,
                 1,
             )?;
+            self.players
+                .get_mut(uid)
+                .expect("prepared battle player")
+                .publish_state(prepared);
+        } else if outcome.applied
+            && outcome.stage_id.as_deref().is_some_and(dtnext_rules::act12side::is_stage)
+        {
+            self.append_act12side_battle(uid, now, &mut prepared)?;
             self.players
                 .get_mut(uid)
                 .expect("prepared battle player")

@@ -39,6 +39,8 @@ const ARKHUB_SHOP_ID: &str = "shop_act1arkhub";
 const ACT53_SHOP_ID: &str = "shop_act53side";
 const ACT11D0_SHOP_ID: &str = "shop_act11d0";
 const ACT5SRE_SHOP_ID: &str = "shop_act5sre";
+const ACT12_ORIGINAL_SHOP_ID: &str = "shop_act12side";
+const ACT12_RERUN_SHOP_ID: &str = "shop_act12sre";
 /// 没有未来扩充时的同步时间（历史官服响应为 -1）。
 const NEXT_SYNC_TIME: i64 = -1;
 /// 活动表：模板商店的营业窗口以内容包活动时间为准（外置表 startTime/endTime 仅兜底）。
@@ -494,8 +496,19 @@ impl TemplateShopTables {
                 else {
                     return Ok(BuyOutcome::rejected());
                 };
+                let conversion = if shop_id == ACT12_RERUN_SHOP_ID && reward.item_type == "FURN" {
+                    self.act12sre_furniture_conversion(&root, package, &reward, bought, amount)?
+                } else {
+                    None
+                };
                 reward.count = amount;
-                rewards.push(reward);
+                if let Some((converted, tokens)) = conversion {
+                    reward.count -= converted;
+                    rewards.push(tokens);
+                }
+                if reward.count > 0 {
+                    rewards.push(reward);
+                }
                 (price, None, Some(total))
             }
             _ => return Err(RuleError::internal("模板商店商品类型无效")),
@@ -510,6 +523,7 @@ impl TemplateShopTables {
             }
         }
         let items = grant_template_rewards(state, package, now, &rewards)?;
+        let entry = shop_entry(&mut root, shop_id);
         if let Some((id, order, consumed)) = progress {
             store_progress(entry, id, order, consumed);
         }
@@ -536,6 +550,83 @@ impl TemplateShopTables {
             items,
             price,
         })
+    }
+
+    fn act12sre_furniture_conversion(
+        &self,
+        root: &Value,
+        package: Option<&Package>,
+        furniture: &RewardBundle,
+        bought: i64,
+        amount: i64,
+    ) -> Result<Option<(i64, RewardBundle)>, RuleError> {
+        let Some(history) = root.get(ACT12_ORIGINAL_SHOP_ID).and_then(Value::as_object) else {
+            return Ok(None);
+        };
+        let groups = self
+            .shops
+            .get(ACT12_ORIGINAL_SHOP_ID)
+            .and_then(|shop| shop.get("shopGroup"))
+            .and_then(Value::as_object)
+            .ok_or_else(|| RuleError::internal("多索雷斯假日原版商店目录缺失"))?;
+        let original = groups
+            .values()
+            .filter_map(|group| group.get("shopGood").and_then(Value::as_object))
+            .flat_map(|goods| goods.iter())
+            .find_map(|(good_id, good)| {
+                let item = good.get("item")?;
+                (item.get("id").and_then(Value::as_str) == Some(furniture.id.as_str())
+                    && item.get("type").and_then(Value::as_str) == Some("FURN"))
+                .then_some((good_id, item))
+            });
+        let Some((good_id, original_item)) = original else {
+            return Ok(None);
+        };
+        let historical = bought_count(history, good_id)
+            .min(i64::from(i32::MAX))
+            .max(0)
+            * item_bundle(original_item)?.count;
+        let rerun_units = bought * furniture.count;
+        if historical <= rerun_units {
+            return Ok(None);
+        }
+
+        let package =
+            package.ok_or_else(|| RuleError::internal("多索雷斯复刻家具兑换需要内容包"))?;
+        let entries = package
+            .record("replicate_table", "Replications", "act12sre")
+            .and_then(|replication| replication.list("ReplicateList"))
+            .ok_or_else(|| RuleError::internal("多索雷斯复刻兑换配置缺失"))?;
+        let rule = (0..entries.len())
+            .filter_map(|index| entries.table(index))
+            .find_map(|row| {
+                let item = row.table("Item")?;
+                (item.str("Id") == Some(furniture.id.as_str())).then_some((item, row))
+            });
+        let Some((item, row)) = rule else {
+            return Ok(None);
+        };
+        // 兑换表的家具数量是可转换上限，每件单独使用表中对应的情报凭证数量。
+        let max_units = item
+            .i64("Count")
+            .filter(|count| *count > 0)
+            .ok_or_else(|| RuleError::internal("多索雷斯复刻家具兑换数量无效"))?;
+        let converted = (historical.min(max_units) - rerun_units).clamp(0, amount);
+        if converted == 0 {
+            return Ok(None);
+        }
+        let mut tokens = RewardBundle::from_record(
+            package,
+            row.table("ReplicateTokenItem")
+                .ok_or_else(|| RuleError::internal("多索雷斯复刻情报凭证配置缺失"))?,
+        );
+        tokens.count = tokens
+            .count
+            .checked_mul(converted)
+            .filter(|count| (1..=i64::from(i32::MAX)).contains(count))
+            .filter(|_| tokens.id == "REP_COIN" && tokens.item_type == "REP_COIN")
+            .ok_or_else(|| RuleError::internal("多索雷斯复刻情报凭证配置无效"))?;
+        Ok(Some((converted, tokens)))
     }
 
     /// 仅供历史 op189 重放；新列表请求不写档。旧日志迁移完毕前保留其补币语义。
