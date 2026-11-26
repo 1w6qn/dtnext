@@ -15,6 +15,9 @@ use dtnext_shard::{ClueOp, ShardRequest, ShardResult};
 
 use crate::state::ServerState;
 
+#[path = "act12side_routes.rs"]
+mod act12side_routes;
+
 #[path = "act29side_routes.rs"]
 mod act29side_routes;
 
@@ -2309,10 +2312,24 @@ async fn handle_inner(
             Ok(shard_reply(out, endpoint.status))
         }
         Handler::QuestUnlockStageFog => {
-            let Some(_req) = dtnext_contract::request::UnlockStageFog::parse(&body).ok()
-            else {
+            let Ok(req) = dtnext_contract::request::UnlockStageFog::parse(&body) else {
                 return Ok(bad_request());
             };
+            if matches!(
+                req.stage_id.as_str(),
+                "act12side_s01" | "act12side_s02" | "act12side_s03" | "act12side_s04"
+            ) {
+                return act12side_routes::send_command(
+                    &state,
+                    &uid,
+                    clock,
+                    endpoint.status,
+                    dtnext_shard::Act12SideCommand::UnlockFog {
+                        stage_id: req.stage_id,
+                    },
+                )
+                .await;
+            }
             Ok(json_ok(
                 dtnext_contract::response::quest_unlock_stage_fog_body(
                     dtnext_contract::encode::EMPTY_DELTA,
@@ -3794,6 +3811,11 @@ async fn handle_inner(
             })
             .await;
             Ok(shard_reply(out, endpoint.status))
+        }
+        Handler::ActivityTryGetCharmFirstReward
+        | Handler::ActivityRecycleCharms
+        | Handler::CharmSetSquad => {
+            act12side_routes::dispatch(handler, &state, &uid, &body, clock, endpoint.status).await
         }
         Handler::ActivityArcadeBattleStart
         | Handler::ActivityArcadeBattleFinish

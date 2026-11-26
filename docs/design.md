@@ -76,6 +76,7 @@
 
 | 玩法 | 状态与证据入口 |
 | --- | --- |
+| 多索雷斯假日 | 首开和复刻按各自窗口结算。标志物收藏和定制方案共用 `charm`，调查手册进度、照片里程碑、待领取首次收集奖励和回收进度按活动保存。开战凭证和代理记录保存实际方案。关卡、商店与奖励写通过分片提交和恢复。常驻别传使用回溯表掉落并解锁全部标志物。随机掉落按国服样本的关卡和稀有度频率抽样，同稀有度候选等权。见 [规则](../crates/dtnext-rules/src/act12side.rs)、[首开公告](https://ak.hypergryph.com/news/2021079658.html)、[复刻公告](https://ak.hypergryph.com/news/2022076042)、[首开机制](https://m.prts.wiki/w/多索雷斯假日)、[国服掉落样本](https://penguin-stats.io/result/stage/act12side_zone1/act12side_01)。 |
 | 奇象巡展 | 网关处理会场、信息素、交换与拟合，分片结算捕捉、道具和奖励。会场和进行中的拟合保存在进程内。扫描或胜利的随机道具池待核对。见[网关](../crates/dtnext-net/src/arkhub/mod.rs)和 [PRTS r430656](https://prts.wiki/index.php?title=奇象巡展&oldid=430656)。 |
 | 烟花筹委会 | 所属分片一并保存委托、首通奖励与蚀刻章。本地用内容包样片生成题面，材料凭证优先使用配置权重。见[规则](../crates/dtnext-rules/src/act38side.rs)和 [PRTS 初版](https://prts.wiki/w/揭幕者们#烟花筹委会)、[复刻](https://prts.wiki/w/揭幕者们2025#烟花筹委会)。 |
 | 喀兰贸易技术研发部、宝石铭刻、相谈室·御影 | 原版和复刻各按内容包结算，公开活动分区保存续局状态，`dnExt` 保留抽样与过程数据，分片同时提交进度与奖励。见[研发部](../crates/dtnext-rules/src/act46side.rs)、[宝石铭刻](../crates/dtnext-rules/src/act35side.rs)和[相谈室](../crates/dtnext-rules/src/act44side.rs)。 |

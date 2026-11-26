@@ -53,7 +53,7 @@ const SPECIAL_OPERATOR_CLASS: &str = "clz_Torappu_SpecialOperatorTable";
 const SPECIAL_OPERATOR_MISSION_FIELD: &str = "NodeUnlockMissionData";
 /// 枢纽活动（ARK_HUB）任务奖励的枢纽币 id：领取时同步累加枢纽币与对应商店币。
 const ARKHUB_MISSION_COIN_ITEM: &str = "act1arkhub_token_seal";
-/// 活动任务的存档桶名（官方 MissionType 无此枚举，按参考实现约定使用字符串桶）。
+/// 活动任务的存档桶名（客户端 MissionType.ACTIVITY）。
 const ACTIVITY_MISSION_TYPE: &str = "ACTIVITY";
 const ARKODC_REWARD_MISSION: &str = "ArkodcRewardGroupAtLeast";
 const TUNING_DAILY_MISSION: &str = "Act29SideCompleteDailyInvest";
@@ -2912,6 +2912,76 @@ fn activity_group(pkg: &Package, group_id: &str) -> Option<GroupDef> {
     None
 }
 
+pub(crate) fn activity_missions(
+    pkg: &Package,
+    group_id: &str,
+) -> Option<(GroupDef, Vec<MissionDef>)> {
+    let group = activity_group(pkg, group_id)?;
+    let rows = pkg
+        .root_record(ACTIVITY_TABLE, ACTIVITY_CLASS)?
+        .list(ACTIVITY_MISSION_FIELD)?;
+    let missions = (0..rows.len())
+        .filter_map(|index| rows.table(index))
+        .filter(|row| row.str("MissionGroup") == Some(group_id))
+        .filter_map(|row| {
+            let id = row.str("Id")?;
+            if !group.mission_ids.iter().any(|member| member == id) {
+                return None;
+            }
+            let mut meta = meta_from_record(pkg, id, &row, Some(ACTIVITY_MISSION_TYPE));
+            meta.rewards = rewards_of(pkg, &row);
+            Some(meta)
+        })
+        .collect();
+    Some((group, missions))
+}
+
+/// 更新自动领奖任务，返回本次是否首次达到领奖条件。
+pub(crate) fn advance_auto_activity_mission(
+    state: &mut PlayerState,
+    pkg: &Package,
+    group: &GroupDef,
+    meta: &MissionDef,
+    target: i64,
+    delta: i64,
+) -> Result<bool, RuleError> {
+    if state_of(state, &meta.ty, &meta.id) == MISSION_STATE_CLAIMED
+        || !group_unlocked(state, group)
+        || !conditions_met(state, pkg, meta)
+    {
+        return Ok(false);
+    }
+    let saved = progress_of(state, meta)
+        .first()
+        .map_or(0, |(_, value)| *value);
+    let value = saved.max(0).saturating_add(delta);
+    let complete = delta > 0 && value >= target;
+    let node_state = if complete {
+        MISSION_STATE_CLAIMED
+    } else {
+        MISSION_STATE_ACTIVE
+    };
+    write_node(state, meta, node_state, target, value)?;
+    Ok(complete)
+}
+
+pub(crate) fn complete_rewardless_activity_group(
+    state: &mut PlayerState,
+    group_id: &str,
+    group: &GroupDef,
+) -> Result<(), RuleError> {
+    if group.rewards.is_empty()
+        && !group.mission_ids.is_empty()
+        && group
+            .mission_ids
+            .iter()
+            .all(|id| state_of(state, ACTIVITY_MISSION_TYPE, id) == MISSION_STATE_CLAIMED)
+    {
+        state.set_i64(&["mission", "missionGroups", group_id], 1)?;
+    }
+    Ok(())
+}
+
 fn arkodc_reward_progress(meta: &MissionDef, rewards: &Map<String, Value>) -> Option<(i64, i64)> {
     let [branch, _, wanted, target, ..] = meta.param.as_slice() else {
         return None;
@@ -3209,15 +3279,7 @@ fn confirm_data_only_mission(
     out.changed = true;
     grant_mission_rewards(state, pkg, now, &meta.rewards, out, &meta.ty, v2)?;
     sync_arkhub_mission_coin(state, &meta.rewards)?;
-    if group.rewards.is_empty()
-        && group
-            .mission_ids
-            .iter()
-            .all(|id| state_of(state, ACTIVITY_MISSION_TYPE, id) == MISSION_STATE_CLAIMED)
-    {
-        state.set_i64(&["mission", "missionGroups", &meta.mission_group], 1)?;
-    }
-    Ok(())
+    complete_rewardless_activity_group(state, &meta.mission_group, &group)
 }
 
 // —— 领取 ——

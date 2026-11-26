@@ -3005,6 +3005,7 @@ enum MedalScope<'a> {
     Firework,
     Informant,
     Tuning,
+    Dossoles,
     Rl06Ending,
 }
 
@@ -3023,6 +3024,7 @@ impl MedalScope<'_> {
                 | Self::Firework
                 | Self::Informant
                 | Self::Tuning
+                | Self::Dossoles
                 | Self::Rl06Ending
         )
     }
@@ -3051,6 +3053,7 @@ impl MedalScope<'_> {
                 def.template.as_str(),
                 crate::act29side::MEDAL_FORMS | crate::act29side::MEDAL_DAILY
             ),
+            Self::Dossoles => def.id.starts_with("medal_activity_12side_") && def.template != "ActivityCoinCost",
             Self::CounterTemplate(template) => {
                 def.template == template && counter_key(&def.template, &def.params).is_some()
             }
@@ -3067,11 +3070,12 @@ impl MedalScope<'_> {
             }
             Self::ActivityShop(shop) => {
                 def.template == "ActivityCoinCost"
-                    && def
+                    && ((def.id == "medal_activity_12side_05" && crate::act12side::is_shop(shop))
+                    || def
                         .params
                         .first()
                         .and_then(|activity| activity_template_shop(pkg, activity))
-                        == Some(shop)
+                        == Some(shop))
             }
         }
     }
@@ -3155,6 +3159,15 @@ pub(crate) fn settle_tuning_medals(
     Ok(())
 }
 
+pub(crate) fn settle_dossoles_medals(
+    state: &mut PlayerState,
+    pkg: &Package,
+    now: i64,
+) -> Result<(), RuleError> {
+    refresh_medals_inner(state, pkg, now, MedalScope::Dossoles)?;
+    Ok(())
+}
+
 /// 剧情解锁事件只结算该组及其集齐章，不补发其它模板或消费其它事件的 pending。
 pub fn settle_story_group_medals(
     state: &mut PlayerState,
@@ -3227,7 +3240,30 @@ fn refresh_medals_inner(
         let medal_id = &def.id;
         let template = def.template.as_str();
         let param = def.params.as_slice();
-        let Some(derived) = evaluate(pkg, &mut ctx, state, template, param, now) else {
+        let dossoles = medal_id.starts_with("medal_activity_12side_");
+        let derived = if dossoles {
+            let Some(edition) = crate::act12side::medal_edition(pkg, now) else {
+                continue;
+            };
+            match medal_id.as_str() {
+                "medal_activity_12side_03" | "medal_activity_12side_04"
+                | "medal_activity_12side_11" | "medal_activity_12side_12" => {
+                    crate::act12side::medal_progress(state, pkg, edition, medal_id, param, &ctx.claimed)
+                        .map(|(progress, target)| Derived::Progress { progress, target })
+                }
+                "medal_activity_12side_05" if crate::act12side::original_edition(edition) => {
+                    let spent = counter_value(state, "ActivityCoinCost|shop_act12side");
+                    Some(Derived::Progress { progress: spent, target: 10_000 })
+                }
+                "medal_activity_12side_06" | "medal_activity_12side_07" | "medal_activity_12side_08"
+                | "medal_activity_12side_09" | "medal_activity_12side_10"
+                    if crate::act12side::active_id(pkg, now).is_none() => None,
+                _ => evaluate(pkg, &mut ctx, state, template, param, now),
+            }
+        } else {
+            evaluate(pkg, &mut ctx, state, template, param, now)
+        };
+        let Some(derived) = derived else {
             continue;
         };
         let current = state.get(&["medal", "medals", medal_id.as_str()]);
@@ -3265,7 +3301,7 @@ fn refresh_medals_inner(
                     .and_then(Value::as_i64);
                 let target = match existing_target {
                     Some(value)
-                        if value > 0
+                        if value > 0 && !dossoles
                             && !matches!(
                                 template,
                                 crate::act38side::MEDAL_TEMPLATE | crate::act44side::MEDAL_TEMPLATE
@@ -3290,7 +3326,7 @@ fn refresh_medals_inner(
                 // 交给官方事件写入，避免首次同步凭空给真实存档补出几十个 0 进度条目。
                 if current.is_none()
                     && progress < target
-                    && (progress == 0 || template != crate::act38side::MEDAL_TEMPLATE)
+                    && (progress == 0 || (!dossoles && template != crate::act38side::MEDAL_TEMPLATE))
                 {
                     continue;
                 }
@@ -3995,8 +4031,11 @@ pub fn record_battle_stats(
     if stats.complete_state < 2 {
         return Ok(out);
     }
-    let activity_open =
-        stage_activity(pkg, stats.stage_id).map(|activity| medal_activity_open(pkg, activity, now));
+    let activity_open = if crate::act12side::is_stage(stats.stage_id) {
+        Some(crate::act12side::active_id(pkg, now).is_some())
+    } else {
+        stage_activity(pkg, stats.stage_id).map(|activity| medal_activity_open(pkg, activity, now))
+    };
     if activity_open == Some(false) {
         return Ok(out);
     }
@@ -4006,6 +4045,9 @@ pub fn record_battle_stats(
             continue;
         }
         if entry_done(state, &def.id) {
+            continue;
+        }
+        if def.id == "medal_activity_12side_105" && !stats.extra_info.is_object() {
             continue;
         }
         if matches!(
