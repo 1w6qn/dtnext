@@ -6,6 +6,7 @@
 //!   其他店仍受旧目录的版本与价格证据限制，不把第三方数据当作官方定价。
 //! - 八月集市的价格与库存依照 PRTS 首开及复刻货单。缺完整目录时按货单顺序编号，
 //!   与历史存档可见的商品键和 `char_folnic_progress` 对齐。
+//! - 苦鳞酒馆的活动目录缺失时，按历史存档与 PRTS 的库存和价格表恢复。
 //! - 数组/字典统一归一；保留分组开放时间与 allPriceDict，后者的 maxPrice 语义未证实，
 //!   不能由售价求和覆盖。列表不改状态；nextSyncTime 按下一组开放时间推算，无后续为 -1。
 //! - NORMAL 在 info 记限购；PROGRESS 按原生 progressInfo.order/count 每次购买一档，
@@ -34,6 +35,8 @@ use crate::RuleError;
 mod casimir;
 
 pub(crate) use casimir::rerun_rewards as casimir_rerun_rewards;
+
+mod deepsea;
 
 /// 模板商店静态表文件名（与 data/shop/*.json 同目录）。
 const FILE_TEMPLATE_SHOP: &str = "templateShop.json";
@@ -92,6 +95,7 @@ impl TemplateShopTables {
                 .entry(shop_id.to_string())
                 .or_insert_with(|| casimir::catalog(shop_id));
         }
+        deepsea::add_fallbacks(&mut shops);
         Self { shops }
     }
 
@@ -555,6 +559,21 @@ impl TemplateShopTables {
             self.shops.get(act13side::ORIGINAL),
             &mut rewards,
         )?;
+        if shop_id == deepsea::REISSUE && rewards.iter().any(|reward| reward.item_type == "FURN") {
+            let package =
+                package.ok_or_else(|| RuleError::internal("苦鳞酒馆的复刻家具需要内容包"))?;
+            rewards = rewards
+                .iter()
+                .flat_map(|reward| {
+                    crate::act17side::convert_repeat_reward(
+                        state,
+                        package,
+                        crate::act17side::REISSUE,
+                        reward,
+                    )
+                })
+                .collect();
+        }
         let items = grant_template_rewards(state, package, now, &rewards)?;
         let entry = shop_entry(&mut root, shop_id);
         if let Some((id, order, consumed)) = progress {

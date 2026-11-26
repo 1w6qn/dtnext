@@ -24,6 +24,9 @@ mod act24side_routes;
 #[path = "act13side_routes.rs"]
 mod act13side_routes;
 
+#[path = "act17side_routes.rs"]
+mod act17side_routes;
+
 #[path = "act29side_routes.rs"]
 mod act29side_routes;
 
@@ -275,6 +278,17 @@ async fn handle_inner(
         | Handler::Act13sideLongMissionCommit
         | Handler::Act13sideLongMissionCommitBatch => {
             act13side_routes::dispatch(handler, &state, &uid, &body, clock, endpoint.status).await
+        }
+        Handler::DeepSeaPlace
+        | Handler::DeepSeaNode
+        | Handler::DeepSeaStory
+        | Handler::DeepSeaTreasure
+        | Handler::DeepSeaTechTreeUnlock
+        | Handler::DeepSeaTechTreeActive
+        | Handler::DeepSeaChoice
+        | Handler::DeepSeaEvent
+        | Handler::DeepSeaBranch => {
+            act17side_routes::dispatch(handler, &state, &uid, &body, clock, endpoint.status).await
         }
         Handler::Act29sideCommitMelody
         | Handler::Act29sideStartMajorInvest
@@ -3720,6 +3734,7 @@ async fn handle_inner(
                 provider_uid: assist.provider_uid,
                 provider_is_friend: assist.provider_is_friend,
                 is_replay,
+                is_retro: req.is_retro.unwrap_or(false),
                 six_star_tags,
                 reply,
             })

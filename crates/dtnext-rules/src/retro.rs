@@ -79,6 +79,9 @@ pub fn unlock_retro_block(
     if retro_id == crate::act12side::ARCHIVE_ID {
         crate::act12side::refresh(state, package, now)?;
     }
+    if retro_id == crate::act17side::RETRO {
+        crate::act17side::refresh(state, package, now)?;
+    }
     Ok(RetroUnlockOutcome {
         unlocked: true,
         coin: left,

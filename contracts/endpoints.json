@@ -10322,6 +10322,212 @@
       }
     },
     {
+      "service": "deepSea/place",
+      "path": "/deepSea/place",
+      "method": "POST",
+      "request": "DeepSeaDiscoverPlaceRequest",
+      "response": "DeepSeaDiscoverPlaceResponse",
+      "envelope": "delta",
+      "priority": 1,
+      "status": 200,
+      "state": "implemented",
+      "source": "client-decompiled",
+      "body": {
+        "mode": "strict-object",
+        "fields": [
+          { "name": "group_id", "wire": ["groupId"], "ty": "string", "required": true },
+          { "name": "place_id", "wire": ["placeId"], "ty": "string", "required": true }
+        ]
+      },
+      "handler": "deep-sea-place",
+      "auth": true
+    },
+    {
+      "service": "deepSea/node",
+      "path": "/deepSea/node",
+      "method": "POST",
+      "request": "DeepSeaActivateNodeRequest",
+      "response": "DeepSeaActivateNodeResponse",
+      "envelope": "delta",
+      "priority": 1,
+      "status": 200,
+      "state": "implemented",
+      "source": "client-decompiled",
+      "body": {
+        "mode": "strict-object",
+        "fields": [
+          { "name": "group_id", "wire": ["groupId"], "ty": "string", "required": true },
+          { "name": "place_id", "wire": ["placeId"], "ty": "string", "required": true },
+          { "name": "node_id", "wire": ["nodeId"], "ty": "string", "required": true }
+        ]
+      },
+      "handler": "deep-sea-node",
+      "auth": true
+    },
+    {
+      "service": "deepSea/story",
+      "path": "/deepSea/story",
+      "method": "POST",
+      "request": "DeepSeaCompleteStoryRequest",
+      "response": "DeepSeaCompleteStoryResponse",
+      "envelope": "delta",
+      "priority": 1,
+      "status": 200,
+      "state": "implemented",
+      "source": "client-decompiled",
+      "body": {
+        "mode": "strict-object",
+        "fields": [
+          { "name": "group_id", "wire": ["groupId"], "ty": "string", "required": true },
+          { "name": "place_id", "wire": ["placeId"], "ty": "string", "required": true },
+          { "name": "node_id", "wire": ["nodeId"], "ty": "string", "required": true },
+          { "name": "story_key", "wire": ["storyKey"], "ty": "string", "required": true }
+        ]
+      },
+      "handler": "deep-sea-story",
+      "auth": true
+    },
+    {
+      "service": "deepSea/treasure",
+      "path": "/deepSea/treasure",
+      "method": "POST",
+      "request": "DeepSeaOpenTreasureRequest",
+      "response": "DeepSeaOpenTreasureResponse",
+      "envelope": "delta",
+      "priority": 1,
+      "status": 200,
+      "state": "implemented",
+      "source": "client-decompiled",
+      "body": {
+        "mode": "strict-object",
+        "fields": [
+          { "name": "group_id", "wire": ["groupId"], "ty": "string", "required": true },
+          { "name": "place_id", "wire": ["placeId"], "ty": "string", "required": true },
+          { "name": "node_id", "wire": ["nodeId"], "ty": "string", "required": true },
+          { "name": "treasure_id", "wire": ["treasureId"], "ty": "string", "required": true }
+        ]
+      },
+      "handler": "deep-sea-treasure",
+      "auth": true,
+      "response_layout": {
+        "fields": [
+          { "name": "items", "kind": "json" },
+          { "name": "playerDataDelta", "kind": "delta" }
+        ]
+      }
+    },
+    {
+      "service": "deepSea/techTreeUnlock",
+      "path": "/deepSea/techTreeUnlock",
+      "method": "POST",
+      "request": "DeepSeaUnlockTechTreeRequest",
+      "response": "DeepSeaUnlockTechTreeResponse",
+      "envelope": "delta",
+      "priority": 1,
+      "status": 200,
+      "state": "implemented",
+      "source": "client-decompiled",
+      "body": {
+        "mode": "strict-object",
+        "fields": [
+          { "name": "group_id", "wire": ["groupId"], "ty": "string", "required": true },
+          { "name": "place_id", "wire": ["placeId"], "ty": "string", "required": true },
+          { "name": "node_id", "wire": ["nodeId"], "ty": "string", "required": true },
+          { "name": "tech_tree_id", "wire": ["techTreeId"], "ty": "string", "required": true }
+        ]
+      },
+      "handler": "deep-sea-tech-tree-unlock",
+      "auth": true
+    },
+    {
+      "service": "deepSea/techTreeActive",
+      "path": "/deepSea/techTreeActive",
+      "method": "POST",
+      "request": "DeepSeaActiveTechTreeRequest",
+      "response": "DeepSeaActiveTechTreeResponse",
+      "envelope": "delta",
+      "priority": 1,
+      "status": 200,
+      "state": "implemented",
+      "source": "client-decompiled",
+      "body": {
+        "mode": "strict-object",
+        "fields": [
+          { "name": "group_id", "wire": ["groupId"], "ty": "string", "required": true },
+          { "name": "tech_tree_id", "wire": ["techTreeId"], "ty": "string", "required": true }
+        ]
+      },
+      "handler": "deep-sea-tech-tree-active",
+      "auth": true
+    },
+    {
+      "service": "deepSea/choice",
+      "path": "/deepSea/choice",
+      "method": "POST",
+      "request": "DeepSeaSelectChoiceRequest",
+      "response": "DeepSeaSelectChoiceResponse",
+      "envelope": "delta",
+      "priority": 1,
+      "status": 200,
+      "state": "implemented",
+      "source": "client-decompiled",
+      "body": {
+        "mode": "strict-object",
+        "fields": [
+          { "name": "group_id", "wire": ["groupId"], "ty": "string", "required": true },
+          { "name": "place_id", "wire": ["placeId"], "ty": "string", "required": true },
+          { "name": "node_id", "wire": ["nodeId"], "ty": "string", "required": true },
+          { "name": "choice_idx", "wire": ["choiceIdx"], "ty": "i64", "required": true, "check": { "min": -2147483648, "max": 2147483647 } }
+        ]
+      },
+      "handler": "deep-sea-choice",
+      "auth": true
+    },
+    {
+      "service": "deepSea/event",
+      "path": "/deepSea/event",
+      "method": "POST",
+      "request": "DeepSeaReadEventRequest",
+      "response": "DeepSeaReadEventResponse",
+      "envelope": "delta",
+      "priority": 1,
+      "status": 200,
+      "state": "implemented",
+      "source": "client-decompiled",
+      "body": {
+        "mode": "strict-object",
+        "fields": [
+          { "name": "group_id", "wire": ["groupId"], "ty": "string", "required": true },
+          { "name": "place_id", "wire": ["placeId"], "ty": "string", "required": false },
+          { "name": "node_id", "wire": ["nodeId"], "ty": "string", "required": false },
+          { "name": "event_id", "wire": ["eventId"], "ty": "string", "required": true }
+        ]
+      },
+      "handler": "deep-sea-event",
+      "auth": true
+    },
+    {
+      "service": "deepSea/branch",
+      "path": "/deepSea/branch",
+      "method": "POST",
+      "request": "DeepSeaChangeTechBranchRequest",
+      "response": "DeepSeaChangeTechBranchResponse",
+      "envelope": "delta",
+      "priority": 1,
+      "status": 200,
+      "state": "implemented",
+      "source": "client-decompiled",
+      "body": {
+        "mode": "strict-object",
+        "fields": [
+          { "name": "group_id", "wire": ["groupId"], "ty": "string", "required": true },
+          { "name": "branches", "wire": ["branches"], "ty": "json", "required": true }
+        ]
+      },
+      "handler": "deep-sea-branch",
+      "auth": true
+    },
+    {
       "service": "depot/getVoucherDetail",
       "path": "/depot/getVoucherDetail",
       "method": "POST",
