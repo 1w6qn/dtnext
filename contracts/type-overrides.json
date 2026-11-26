@@ -3,6 +3,128 @@
   "note": "启发式（路径分词 vs 类名）匹配不到的路径，由人工核对反编译客户端后补上。每条必须带 evidence。",
   "overrides": [
     {
+      "path": "/activity/act13side/dailyMissionRandom",
+      "request": "Act13SideDailyMissionSearchRequest",
+      "response": "Act13SideDailyMissionSearchResponse",
+      "request_fields": [
+        {"name": "activityId", "ty": "string"},
+        {"name": "orgId", "ty": "string"},
+        {"name": "reward", "ty": "Act13SideRewardCondition"}
+      ],
+      "response_fields": [
+        {"name": "playerDataDelta", "ty": "PlayerDataDelta"},
+        {"name": "pushMessage", "ty": "List<PlayerPushMessage>"}
+      ],
+      "evidence": "PC 2.7.91 Act13sideDailyMissionSearchState._SendBtnSearchRequest（RVA 0x3C19660）引用该路径并构造 Act13SideDailyMissionSearchRequest，回调参数为 Act13SideDailyMissionSearchResponse。字段亦见 PC 2.7.71 同名 DTO。"
+    },
+    {
+      "path": "/activity/act13side/dailyMissionAccept",
+      "request": "Act13SideDailyMissionAcceptRequest",
+      "response": "Act13SideDailyMissionAcceptResponse",
+      "request_fields": [
+        {"name": "activityId", "ty": "string"},
+        {"name": "poolIdx", "ty": "int"}
+      ],
+      "response_fields": [
+        {"name": "playerDataDelta", "ty": "PlayerDataDelta"},
+        {"name": "pushMessage", "ty": "List<PlayerPushMessage>"}
+      ],
+      "evidence": "PC 2.7.71 Torappu.Activity.Act13Side.Act13SideService.DAILY_MISSION_ACCEPT 与 Act13SideDailyMissionAcceptRequest/Response。"
+    },
+    {
+      "path": "/activity/act13side/dailyMissionCancel",
+      "request": "Act13SideDailyMissionCancelRequest",
+      "response": "Act13SideDailyMissionCancelResponse",
+      "request_fields": [
+        {"name": "activityId", "ty": "string"},
+        {"name": "boardIdx", "ty": "int"}
+      ],
+      "response_fields": [
+        {"name": "playerDataDelta", "ty": "PlayerDataDelta"},
+        {"name": "pushMessage", "ty": "List<PlayerPushMessage>"}
+      ],
+      "evidence": "PC 2.7.71 Torappu.Activity.Act13Side.Act13SideService.DAILY_MISSION_CANCEL 与 Act13SideDailyMissionCancelRequest/Response。"
+    },
+    {
+      "path": "/activity/act13side/dailyMissionCommit",
+      "request": "Act13SideDailyMissionCommitRequest",
+      "response": "Act13SideDailyMissionCommitResponse",
+      "request_fields": [
+        {"name": "activityId", "ty": "string"},
+        {"name": "boardIdx", "ty": "int"}
+      ],
+      "response_fields": [
+        {"name": "playerDataDelta", "ty": "PlayerDataDelta"},
+        {"name": "pushMessage", "ty": "List<PlayerPushMessage>"},
+        {"name": "items", "ty": "List<RewardItemModel>"},
+        {"name": "prestige", "ty": "Act13SidePrestigeService"},
+        {"name": "random", "ty": "int[]"}
+      ],
+      "evidence": "PC 2.7.71 Torappu.Activity.Act13Side.Act13SideService.DAILY_MISSION_COMMIT 与 Act13SideDailyMissionCommitRequest/Response。"
+    },
+    {
+      "path": "/activity/act13side/dailyMissionReplace",
+      "request": "Act13SideDailyMissionReplaceRequest",
+      "response": "Act13SideDailyMissionReplaceResponse",
+      "request_fields": [
+        {"name": "activityId", "ty": "string"},
+        {"name": "boardIdxs", "ty": "int[]"},
+        {"name": "poolIdx", "ty": "int"}
+      ],
+      "response_fields": [
+        {"name": "playerDataDelta", "ty": "PlayerDataDelta"},
+        {"name": "pushMessage", "ty": "List<PlayerPushMessage>"}
+      ],
+      "evidence": "PC 2.7.71 Torappu.Activity.Act13Side.Act13SideService.DAILY_MISSION_REPLACE 与 Act13SideDailyMissionReplaceRequest/Response。"
+    },
+    {
+      "path": "/activity/act13side/longMissionCommit",
+      "request": "Act13SideLongTermMissionCommitRequest",
+      "response": "Act13SideLongTermMissionCommitResponse",
+      "request_fields": [
+        {"name": "activityId", "ty": "string"},
+        {"name": "missionId", "ty": "string"}
+      ],
+      "response_fields": [
+        {"name": "playerDataDelta", "ty": "PlayerDataDelta"},
+        {"name": "pushMessage", "ty": "List<PlayerPushMessage>"},
+        {"name": "items", "ty": "List<RewardItemModel>"},
+        {"name": "prestige", "ty": "Act13SidePrestigeService"}
+      ],
+      "evidence": "PC 2.7.71 Torappu.Activity.Act13Side.Act13SideService.LONG_MISSION_COMMIT 与 Act13SideLongTermMissionCommitRequest/Response。"
+    },
+    {
+      "path": "/activity/act13side/longMissionCommitBatch",
+      "request": "Act13SideLongTermMissionAllCommitRequest",
+      "response": "Act13SideLongTermMissionAllCommitResponse",
+      "request_fields": [
+        {"name": "activityId", "ty": "string"},
+        {"name": "groupId", "ty": "string"}
+      ],
+      "response_fields": [
+        {"name": "playerDataDelta", "ty": "PlayerDataDelta"},
+        {"name": "pushMessage", "ty": "List<PlayerPushMessage>"},
+        {"name": "items", "ty": "List<RewardItemModel>"},
+        {"name": "prestige", "ty": "Act13SidePrestigeService"},
+        {"name": "each", "ty": "List<Act13SideEachMissionInfo>"}
+      ],
+      "evidence": "PC 2.7.71 Torappu.Activity.Act13Side.Act13SideService.LONG_MISSION_ALL_COMMIT 与 Act13SideLongTermMissionAllCommitRequest/Response。"
+    },
+    {
+      "path": "/activity/act13side/clearFlag",
+      "request": "Act13SideClearFlagRequest",
+      "response": "Act13SideClearFlagResponse",
+      "request_fields": [
+        {"name": "activityId", "ty": "string"},
+        {"name": "flag", "ty": "string"}
+      ],
+      "response_fields": [
+        {"name": "playerDataDelta", "ty": "PlayerDataDelta"},
+        {"name": "pushMessage", "ty": "List<PlayerPushMessage>"}
+      ],
+      "evidence": "PC 2.7.71 Torappu.Activity.Act13Side.Act13SideService.CLEAR_FLAG 与 Act13SideClearFlagRequest/Response。"
+    },
+    {
       "path": "/act29side/startMajorInvest",
       "request": "TuningStartMajorInvestRequest",
       "response": "TuningStartMajorInvestResponse",
