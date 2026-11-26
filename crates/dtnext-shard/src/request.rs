@@ -31,6 +31,27 @@ pub struct MailGrantItem {
     pub item_type: String,
 }
 
+pub enum Act46SideCommand {
+    StartGame {
+        activity_id: String,
+        stage_id: String,
+    },
+    Move {
+        activity_id: String,
+        index: i32,
+    },
+    Mining {
+        activity_id: String,
+        index: i32,
+    },
+    EndRound {
+        activity_id: String,
+    },
+    SettleGame {
+        activity_id: String,
+    },
+}
+
 /// 分片命令（M1：账号同步类 + 模块 #1 + 关停）。
 pub enum ShardRequest {
     SyncData {
@@ -1280,6 +1301,12 @@ pub enum ShardRequest {
         uid: String,
         reply: oneshot::Sender<ShardResult>,
     },
+    Act46Side {
+        uid: String,
+        now: i64,
+        command: Act46SideCommand,
+        reply: oneshot::Sender<ShardResult>,
+    },
     /// 模块 #15：/activity/getChainLogInReward（WAL op=122）。
     ActivityChainLogInReward {
         uid: String,
@@ -2109,6 +2136,7 @@ impl ShardRequest {
             | Self::QuestSaveBattleReplay { uid, now, .. }
             | Self::ArcadeBattleStart { uid, now, .. }
             | Self::FootballBattleStart { uid, now, .. }
+            | Self::Act46Side { uid, now, .. }
             | Self::ActivityChainLogInReward { uid, now, .. }
             | Self::ActivityChainLogInFinalRewards { uid, now, .. }
             | Self::ActivityOpenServerCheckInReward { uid, now, .. }

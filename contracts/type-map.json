@@ -7,14 +7,14 @@
     "classes": 24518,
     "request_classes": 747,
     "response_classes": 686,
-    "paths": 368,
-    "both": 263,
+    "paths": 373,
+    "both": 268,
     "request_only": 3,
     "response_only": 2,
     "unmatched": 100,
     "bind_pairs": 13,
     "bind_hits": 13,
-    "manual_overrides": 127
+    "manual_overrides": 132
   },
   "ground_truth": [
     {
@@ -235,6 +235,217 @@
         ]
       },
       "envelope": "delta"
+    },
+    {
+      "path": "/activity/act46side/endRound",
+      "request": {
+        "class": "MonopolyEndRoundRequest",
+        "confidence": "manual-override",
+        "base": null,
+        "fields": [
+          {
+            "name": "activityId",
+            "ty": "string"
+          }
+        ]
+      },
+      "response": {
+        "class": "MonopolyEndRoundResponse",
+        "confidence": "manual-override",
+        "base": "MonopolyCommonGameEventResponse",
+        "fields": [
+          {
+            "name": "playerDataDelta",
+            "ty": "PlayerDataDelta"
+          },
+          {
+            "name": "taskProgressed",
+            "ty": "bool"
+          },
+          {
+            "name": "combo",
+            "ty": "bool"
+          },
+          {
+            "name": "beforeTaskIdList",
+            "ty": "List<string>"
+          }
+        ]
+      },
+      "envelope": "delta",
+      "evidence": "2.7.71 Torappu.UI.Monopoly.MonopolyService.MONOPOLY_END_ROUND 及同名 DTO，PC 2.7.91 DTO 字段一致。"
+    },
+    {
+      "path": "/activity/act46side/mining",
+      "request": {
+        "class": "MonopolyMiningRequest",
+        "confidence": "manual-override",
+        "base": null,
+        "fields": [
+          {
+            "name": "activityId",
+            "ty": "string"
+          },
+          {
+            "name": "index",
+            "ty": "int"
+          }
+        ]
+      },
+      "response": {
+        "class": "MonopolyMiningResponse",
+        "confidence": "manual-override",
+        "base": "MonopolyCommonGameEventResponse",
+        "fields": [
+          {
+            "name": "playerDataDelta",
+            "ty": "PlayerDataDelta"
+          },
+          {
+            "name": "taskProgressed",
+            "ty": "bool"
+          },
+          {
+            "name": "combo",
+            "ty": "bool"
+          },
+          {
+            "name": "beforeTaskIdList",
+            "ty": "List<string>"
+          }
+        ]
+      },
+      "envelope": "delta",
+      "evidence": "2.7.71 Torappu.UI.Monopoly.MonopolyService.MONOPOLY_MINING 及同名 DTO，PC 2.7.91 DTO 字段一致。"
+    },
+    {
+      "path": "/activity/act46side/move",
+      "request": {
+        "class": "MonopolyMoveRequest",
+        "confidence": "manual-override",
+        "base": null,
+        "fields": [
+          {
+            "name": "activityId",
+            "ty": "string"
+          },
+          {
+            "name": "index",
+            "ty": "int"
+          }
+        ]
+      },
+      "response": {
+        "class": "MonopolyMoveResponse",
+        "confidence": "manual-override",
+        "base": "MonopolyCommonGameEventResponse",
+        "fields": [
+          {
+            "name": "playerDataDelta",
+            "ty": "PlayerDataDelta"
+          },
+          {
+            "name": "taskProgressed",
+            "ty": "bool"
+          },
+          {
+            "name": "combo",
+            "ty": "bool"
+          },
+          {
+            "name": "beforeTaskIdList",
+            "ty": "List<string>"
+          }
+        ]
+      },
+      "envelope": "delta",
+      "evidence": "2.7.71 Torappu.UI.Monopoly.MonopolyService.MONOPOLY_MOVE 及同名 DTO，PC 2.7.91 DTO 字段一致。"
+    },
+    {
+      "path": "/activity/act46side/settleGame",
+      "request": {
+        "class": "MonopolySettleGameRequest",
+        "confidence": "manual-override",
+        "base": null,
+        "fields": [
+          {
+            "name": "activityId",
+            "ty": "string"
+          }
+        ]
+      },
+      "response": {
+        "class": "MonopolySettleGameResponse",
+        "confidence": "manual-override",
+        "base": "PlayerDeltaResponse",
+        "fields": [
+          {
+            "name": "playerDataDelta",
+            "ty": "PlayerDataDelta"
+          },
+          {
+            "name": "stageId",
+            "ty": "string"
+          },
+          {
+            "name": "resource",
+            "ty": "Dictionary<string, int>"
+          },
+          {
+            "name": "score",
+            "ty": "int"
+          },
+          {
+            "name": "target",
+            "ty": "int"
+          },
+          {
+            "name": "isHighScore",
+            "ty": "bool"
+          },
+          {
+            "name": "rewards",
+            "ty": "List<RewardItemModel>"
+          },
+          {
+            "name": "pushMessage",
+            "ty": "List<PlayerPushMessage>"
+          }
+        ]
+      },
+      "envelope": "delta",
+      "evidence": "2.7.71 Torappu.UI.Monopoly.MonopolyService.MONOPOLY_SETTLE_GAME 及同名 DTO，PC 2.7.91 DTO 字段一致。"
+    },
+    {
+      "path": "/activity/act46side/startGame",
+      "request": {
+        "class": "MonopolyStartGameRequest",
+        "confidence": "manual-override",
+        "base": null,
+        "fields": [
+          {
+            "name": "activityId",
+            "ty": "string"
+          },
+          {
+            "name": "stageId",
+            "ty": "string"
+          }
+        ]
+      },
+      "response": {
+        "class": "MonopolyStartGameResponse",
+        "confidence": "manual-override",
+        "base": "PlayerDeltaResponse",
+        "fields": [
+          {
+            "name": "playerDataDelta",
+            "ty": "PlayerDataDelta"
+          }
+        ]
+      },
+      "envelope": "delta",
+      "evidence": "2.7.71 Torappu.UI.Monopoly.MonopolyService.MONOPOLY_START_GAME 及同名 DTO，PC 2.7.91 DTO 字段一致。"
     },
     {
       "path": "/activity/arcade/battleFinish",
