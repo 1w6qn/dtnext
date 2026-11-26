@@ -47,6 +47,7 @@ mod act5d0;
 mod guide_v3;
 mod halfidle;
 mod act11d0;
+mod act9d0;
 mod act19side;
 mod act24side;
 mod act27side;
@@ -73,6 +74,7 @@ mod boss_rush;
 pub(crate) use act5d0::record_act5d0_battle;
 pub use act5d0::refresh_act5d0;
 pub(crate) use act11d0::{record_wolumonde_battle, WolumondeBattle};
+pub use act9d0::{record_act9d0_battle, refresh_act9d0_missions};
 pub(crate) use act24side::{record_act24side_battle, refresh_act24side_missions};
 pub(crate) use act27side::{record_act27side_battle, refresh_act27side_missions, Act27sideBattle};
 pub use act11d0::{
@@ -171,6 +173,7 @@ pub fn confirm_activity_missions(
         id if crate::mainss::is_activity(pkg, id) => mainss::confirm(state, pkg, now, id, claim),
         id if collection::is_activity(pkg, id) => collection::confirm(state, pkg, now, id, claim),
         id if crate::boss_rush::is_activity(pkg, id) => boss_rush::confirm(state, pkg, now, id, claim),
+        id if crate::act9d0::is_activity(pkg, id) => act9d0::confirm(state, pkg, now, id, claim),
         _ => Ok(MissionOutcome::default()),
     }
 }
@@ -3519,6 +3522,12 @@ fn activity_reward_window_open(
         return crate::act19side::entered(state)
             && crate::act19side::edition_at(pkg, now, true) == Some(meta.mission_group.as_str());
     }
+    if crate::act9d0::is_activity(pkg, &meta.mission_group)
+        && !crate::act9d0::custom_edition(&meta.mission_group)
+    {
+        return crate::act9d0::rewarding(pkg, &meta.mission_group, now)
+            && crate::act9d0::entered(state, pkg, &meta.mission_group);
+    }
     // 参考实现 activityId 精确匹配 MissionGroup.Id；不按 id 前缀猜测活动归属。
     let Some(activity) = pkg.record(ACTIVITY_TABLE, "BasicInfo", &meta.mission_group) else {
         return false;
@@ -3930,6 +3939,12 @@ fn confirm_loaded_activity_mission(
     if crate::boss_rush::is_activity(pkg, &meta.mission_group) {
         return boss_rush::confirm_mission(state, pkg, now, meta, group, out);
     }
+    let generic_act9d0 = crate::act9d0::is_activity(pkg, &meta.mission_group)
+        && !crate::act9d0::custom_edition(&meta.mission_group);
+    if generic_act9d0 && activity_reward_window_open(state, pkg, now, meta, group) {
+        let playing = crate::act9d0::playing(pkg, &meta.mission_group, now);
+        out.changed |= act9d0::update_mission(state, pkg, meta, playing, None)?;
+    }
     if crate::mainss::is_activity(pkg, &meta.mission_group) {
         if !crate::mainss::entered(state)
             || state.get_i64(&["mission", "missionGroups", &meta.mission_group]) == Some(1)
@@ -4089,7 +4104,9 @@ fn confirm_loaded_activity_mission(
     {
         return Ok(());
     }
-    let rewards = if siracusano {
+    let rewards = if generic_act9d0 {
+        std::borrow::Cow::Owned(act9d0::claim_rewards(state, pkg, meta)?)
+    } else if siracusano {
         std::borrow::Cow::Owned(act21side::claim_rewards(state, pkg, meta)?)
     } else if is_act19side {
         std::borrow::Cow::Owned(act19side::claim_rewards(state, pkg, meta)?)

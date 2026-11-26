@@ -65,20 +65,11 @@ pub(crate) fn adjust_drops(
     first: &mut Vec<RewardBundle>,
     normal: &mut Vec<RewardBundle>,
 ) {
-    let Some(name) = stage.stage_id.strip_prefix("act32side_") else {
+    if !stage_belongs(&stage.stage_id) {
         return;
-    };
+    }
     let active = stage_open(package, &stage.stage_id, started_at);
-    // 内容包的 DisplayDetailRewards 只有掉落标记，数量取自 2024 年首开关卡表。
-    let first_count = match name {
-        "01" | "02" | "ex01" | "ex02" => 40,
-        "03" | "04" | "05" | "ex03" | "ex04" => 50,
-        "06" | "07" | "08" | "ex05" | "ex06" => 60,
-        "ex07" => 80,
-        "ex08" => 100,
-        "mo01" => 200,
-        _ => 0,
-    };
+    let first_count = crate::act9d0::first_coin_count(ID, &stage.stage_id).unwrap_or(0);
     first.retain_mut(|reward| {
         if reward.id != COIN {
             return true;

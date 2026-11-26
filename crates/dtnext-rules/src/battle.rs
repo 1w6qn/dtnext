@@ -724,6 +724,9 @@ pub fn resolve_stage(package: &Package, stage_id: &str) -> Option<StandardBattle
 
 pub(crate) fn resolve_stage_at(package: &Package, stage_id: &str, now: i64) -> Option<StandardBattleStage> {
     let mut stage = resolve_stage_record(package, stage_id, stage_record_at(package, stage_id, now), Some(now))?;
+    if let Some(zone) = crate::act9d0::limited_zone(package, stage_id, now) {
+        stage.zone_id = zone;
+    }
     crate::act25side::content::stage_variant(package, now, &mut stage);
     volcano::apply_original_challenge(package, now, &mut stage);
     crate::act38side::stage_variant(package, now, &mut stage);
@@ -735,7 +738,9 @@ pub(crate) fn resolve_stage_at(package: &Package, stage_id: &str, now: i64) -> O
 
 pub(crate) fn stage_record_at<'a>(package: &'a Package, stage_id: &str, now: i64) -> Option<dtnext_data::Record<'a>> {
     if crate::mainss::is_permanent_stage(package, stage_id, now)
+        || crate::act9d0::retro_stage(package, stage_id, now)
         || crate::act11d0::retro_stage(package, stage_id, now)
+        || crate::act13d5::retro_stage(package, stage_id, now)
         || crate::act5d0::retro_stage(package, stage_id, now)
         || act20side::retro_stage(package, stage_id, now)
         || crate::act19side::retro_stage(package, stage_id, now)
@@ -917,8 +922,10 @@ pub(crate) fn resolve_player_stage_at(
     if stage_not_open_yet(package, &stage.stage_id, now)
         || (stage.zone_id == year5::ZONE_ID && !year5::chapter_ready(state, package, now))
         || !crate::mainss::player_stage_open(state, package, &stage.stage_id, now)
+        || !crate::act9d0::player_stage_open(state, package, &stage.stage_id, now)
         || (act32side::stage_belongs(&stage.stage_id) && !act32side::unlocked(state))
         || !crate::act11d0::player_stage_open(state, package, &stage.stage_id, now)
+        || !crate::act13d5::player_stage_open(state, package, &stage.stage_id, now)
         || !crate::act5d0::player_stage_open(state, package, &stage.stage_id, now)
         || (crate::act36side::is_stage(&stage.stage_id) && !crate::act36side::entered(state))
         || !crate::act12side::stage_available(state, package, now, &stage)
@@ -1127,6 +1134,9 @@ pub fn stage_not_open_yet(package: &Package, stage_id: &str, now: i64) -> bool {
         return !open;
     }
     if let Some(open) = snow_mountain::stage_open(package, stage_id, now) {
+        return !open;
+    }
+    if let Some(open) = crate::act9d0::stage_open(package, stage_id, now) {
         return !open;
     }
     let Some(record) = package.record(STAGE_TABLE, STAGE_VALID_INFO_CONTAINER, stage_id) else {
@@ -1409,6 +1419,14 @@ pub(crate) fn scan_unlock_chain(
         }
         if crate::mainss::stage_open(package, stage_id, now).is_some_and(|open| {
             !open || !crate::mainss::player_stage_open(state, package, stage_id, now)
+        }) {
+            continue;
+        }
+        if !crate::act9d0::player_stage_open(state, package, stage_id, now) {
+            continue;
+        }
+        if crate::act13d5::stage_open(package, stage_id, now).is_some_and(|open| {
+            !open || !crate::act13d5::player_stage_open(state, package, stage_id, now)
         }) {
             continue;
         }
@@ -1922,7 +1940,12 @@ pub fn battle_start(
             if stage.is_campaign() {
                 return Ok(rejected());
             }
-            if let Some(record) = stage_record_at(package, &stage.stage_id, now) {
+            let record = if options.is_retro && crate::act9d0::uses_shared_stages(package, &stage.stage_id) {
+                package.record("retro_table", "StageList", &stage.stage_id)
+            } else {
+                stage_record_at(package, &stage.stage_id, now)
+            };
+            if let Some(record) = record {
                 // 剧情关走独立结算；能否演习/代理由能力字段决定，不能从费用为零推断。
                 if record.bool("IsStoryOnly") == Some(true)
                     || (options.use_practice_ticket && record.bool("CanPractice") != Some(true))
@@ -2008,7 +2031,16 @@ fn battle_start_checked(
     {
         return Ok(rejected);
     }
-    let resolved = if crate::act17side::is_stage(requested) {
+    let act9d0_retro = crate::act9d0::uses_shared_stages(package, requested)
+        && (options.is_retro || crate::act9d0::retro_stage(package, requested, now));
+    let resolved = if act9d0_retro {
+        crate::act9d0::retro_stage(package, requested, now)
+            .then(|| crate::act9d0::retro_id(package, requested, now))
+            .flatten()
+            .filter(|id| crate::retro::flag(state, &["retro", "block", id, "open"]))
+            .and_then(|_| package.record("retro_table", "StageList", requested))
+            .map(|row| (stage_from_record(package, requested, &row, Some(now)), None))
+    } else if crate::act17side::is_stage(requested) {
         resolve_stage(package, requested).map(|stage| (stage, None))
     } else {
         resolve_player_stage_at(state, package, requested, now)
@@ -2176,6 +2208,9 @@ fn battle_start_checked(
     )?;
     if options.is_retro {
         ext_set(state, &["battle", PENDING_BATTLE, "isRetro"], json!(true))?;
+    }
+    if act9d0_retro {
+        ext_set(state, &["battle", PENDING_BATTLE, "act9d0Retro"], json!(true))?;
     }
     if crate::act12side::is_stage(&stage.stage_id) {
         crate::act12side::on_battle_start(state, package, now, &stage.stage_id, use_practice_ticket)?;
@@ -2460,6 +2495,11 @@ fn battle_finish_checked(
     let crystal_arrow_battle = act32side::stage_belongs(&stage_id);
     let arkodc_battle = crate::arkodc::standard_stage(&stage_id);
     let started_at = pending.get("ts").and_then(Value::as_i64).unwrap_or(now);
+    let act9d0_retro = pending["act9d0Retro"].as_bool() == Some(true);
+    let act9d0_edition = (!act9d0_retro)
+        .then(|| crate::act9d0::edition_for_stage(package, &stage_id, started_at))
+        .flatten()
+        .filter(|id| !crate::act9d0::custom_edition(id));
     if crystal_arrow_battle && !crystal_arrow::stage_open(package, &stage_id, started_at) {
         return Ok(empty);
     }
@@ -2479,6 +2519,7 @@ fn battle_finish_checked(
         || dorothy_battle
         || mainss_activity == Some("act4mainss")
         || crystal_arrow_battle
+        || act9d0_edition.is_some()
         || arkodc_battle
         || crate::act25side::content::stage_belongs(&stage_id)
         || crate::act29side::stage_belongs(&stage_id)
@@ -2489,7 +2530,7 @@ fn battle_finish_checked(
     {
         merge_activity_battle_stats(&mut report, battle_data);
     }
-    let kills = if act27_id.is_some() || crystal_arrow_battle || arkodc_battle {
+    let kills = if act27_id.is_some() || crystal_arrow_battle || arkodc_battle || act9d0_edition.is_some() {
         report_fields(&report).2
     } else {
         kills
@@ -2498,6 +2539,9 @@ fn battle_finish_checked(
     let stage = if obsidian::is_stage(&stage_id) {
         let edition = obsidian_entry.map_or(ObsidianEdition::Permanent, |entry| entry.edition);
         resolve_obsidian_stage(package, &stage_id, edition, started_at).map(|(stage, _)| stage)
+    } else if act9d0_retro {
+        package.record("retro_table", "StageList", &stage_id)
+            .map(|row| stage_from_record(package, &stage_id, &row, Some(started_at)))
     } else if crate::act12side::is_stage(&stage_id) {
         resolve_stage_at(package, &stage_id, now)
     } else {
@@ -2650,6 +2694,9 @@ fn battle_finish_checked(
     }
     if crystal_arrow_battle {
         crystal_arrow::record_campaign(state, package, &stage.stage_id, started_at, kills)?;
+    }
+    if act9d0_edition.is_some() {
+        crate::act9d0::record_campaign(state, package, started_at, now, &stage.stage_id, kills)?;
     }
     if arkodc_battle {
         crate::arkodc::record_campaign(state, package, &stage.stage_id, started_at, kills)?;
@@ -2821,6 +2868,7 @@ fn battle_finish_checked(
     }
     if complete_state >= 2 {
         crate::act13d5::on_stage_clear(state, package, now, &stage.stage_id)?;
+        crate::act9d0::on_clear(state, package, now, &stage.stage_id)?;
         if brawl_battle {
             crate::mission::record_act5d0_battle(
                 state, package, started_at, &stage.stage_id, victory_state,
@@ -2903,6 +2951,9 @@ fn battle_finish_checked(
     }
     // 解锁链：本次通关可能打开依赖本关的后续关卡（参考实现 scanUnlockChain，battle 模式）。
     if victory_state == 2 || victory_state == COMPLETE_STATE {
+        if !act9d0_retro {
+            crate::act9d0::record_participation(state, package, &stage.stage_id, started_at)?;
+        }
         outcome.mainss |= crate::mainss::on_clear(state, package, &stage.stage_id, started_at, now)?;
         if mainss_activity == Some("act4mainss") {
             crate::mainline_clue::record_battle(state, package, &stage.stage_id, &report)?;
@@ -3041,12 +3092,18 @@ fn battle_finish_checked(
         );
         crate::act13d5::adjust_drops(
             package,
-            now,
+            started_at,
             &stage,
             victory_state,
             &mut first_reward_bundles,
             &mut drop_bundles,
         );
+        if !act9d0_retro {
+            crate::act9d0::adjust_drops(
+                package, started_at, &stage, victory_state,
+                &mut first_reward_bundles, &mut drop_bundles,
+            );
+        }
         crate::act29side::adjust_stage_drops(
             package, started_at, &stage, victory_state, &battle_id,
             &mut first_reward_bundles, &mut drop_bundles, &mut additional_bundles,
@@ -3146,6 +3203,9 @@ fn battle_finish_checked(
             }
         }
     }
+    if outcome.first_clear && act9d0_retro {
+        crate::retro_pass::record_clear(state, package, &stage.stage_id, started_at)?;
+    }
     if outcome.first_clear && !first_reward_bundles.is_empty() {
         outcome.first_rewards = grant_rewards(state, Some(package), now, &first_reward_bundles)?;
     }
@@ -3187,7 +3247,7 @@ fn battle_finish_checked(
                 .collect();
         }
     }
-    let casimir_boost = crate::act13d5::battle_favor(Some(package), now, &stage.stage_id);
+    let casimir_boost = crate::act13d5::battle_favor(Some(package), started_at, &stage.stage_id);
     let collection_boost = if !campaign_entry && crate::story_collection::entered(state) {
         crate::story_collection::battle_favor(Some(package), started_at, &stage.stage_id)
     } else {
@@ -3212,11 +3272,17 @@ fn battle_finish_checked(
     } else {
         casimir_boost.as_slice()
     };
+    let act9d0_boost = if act9d0_edition.is_some() {
+        crate::act9d0::battle_favor(package, &stage.stage_id, started_at)
+    } else {
+        Vec::new()
+    };
     let combined_boost;
-    let boosted_chars = if collection_boost.is_empty() {
+    let boosted_chars = if collection_boost.is_empty() && act9d0_boost.is_empty() {
         boosted_chars
     } else {
-        combined_boost = boosted_chars.iter().copied().chain(collection_boost).collect::<Vec<_>>();
+        combined_boost = boosted_chars.iter().copied().chain(collection_boost).chain(act9d0_boost)
+            .collect::<Vec<_>>();
         combined_boost.as_slice()
     };
     if let Some(group) = deepsea_group {
@@ -3290,6 +3356,17 @@ fn battle_finish_checked(
         campaign: stage.is_campaign(),
         squad: &squad,
     })?;
+    let mission_ctx = crate::mission::BattleMissionCtx {
+        stage_id: stage.stage_id.clone(),
+        complete_state,
+        kills,
+        is_practice,
+        is_replay,
+        assist_friend,
+        auto_replay_cancelled,
+        campaign: stage.is_campaign(),
+        complete_times: outcome.complete_times_delta,
+    };
     if complete_state >= 2 {
         crate::mission::mission_only::record_battle(
             state,
@@ -3303,22 +3380,17 @@ fn battle_finish_checked(
             state,
             package,
             now,
-            &crate::mission::BattleMissionCtx {
-                stage_id: stage.stage_id.clone(),
-                complete_state,
-                kills,
-                is_practice,
-                is_replay,
-                assist_friend,
-                auto_replay_cancelled,
-                campaign: stage.is_campaign(),
-                complete_times: outcome.complete_times_delta,
-            },
+            &mission_ctx,
         )?;
     }
     // 单场战斗统计类勋章（PassStageKilled / SimpleCountMore 等）：按本场战报的
     // enemyStats 与 extraBattleInfo 即时判定（达成型），返回本场新达成的勋章 id。
     let (enemy_stats, extra_info, total_heal) = battle_stats_payload(&report);
+    if act9d0_edition.is_some() {
+        crate::mission::record_act9d0_battle(
+            state, package, started_at, &mission_ctx, &extra_info, &enemy_stats,
+        )?;
+    }
     if crate::act42side::stage_belongs(&stage.stage_id) {
         let own_chars = squad_inst_ids(&squad).into_iter().filter_map(|inst| {
             state.get_str(&["troop", "chars", &inst.to_string(), "charId"])

@@ -130,14 +130,17 @@ pub(crate) fn grant_currency(
         _ => return Ok(false),
     };
     let shop_coin = ["tshop", shop, "coin"];
-    let act_coin = ["activity", TYPE, edition, "actCoin"];
+    let act_coin = ["activity", TYPE, edition, "coin"];
+    let legacy_coin = ["activity", TYPE, edition, "actCoin"];
     let balance = state
         .get_i64(&shop_coin)
         .or_else(|| state.get_i64(&act_coin))
+        .or_else(|| state.get_i64(&legacy_coin))
         .unwrap_or(0);
     let next = balance.saturating_add(reward.count);
     state.set_i64(&shop_coin, next)?;
     state.set_i64(&act_coin, next)?;
+    state.remove_value_with_delta(&legacy_coin)?;
     Ok(true)
 }
 
@@ -183,44 +186,9 @@ pub(crate) fn adjust_drops(
         };
         normal.push(RewardBundle::new(coin, count, "ACTIVITY_COIN"));
     }
-    let count = match suffix {
-        "01" | "02" => 20,
-        "03" | "04" => 30,
-        "05" | "06" | "s01" | "s02" => 40,
-        "07" | "08" => 50,
-        "s01#f#" => 60,
-        "s02#f#" => 120,
-        "ex01" | "ex02" | "ex03" => {
-            if edition == ORIGINAL {
-                60
-            } else {
-                20
-            }
-        }
-        "ex04" | "ex05" | "ex06" => {
-            if edition == ORIGINAL {
-                80
-            } else {
-                30
-            }
-        }
-        "ex07" | "ex08" => {
-            if edition == ORIGINAL {
-                100
-            } else {
-                40
-            }
-        }
-        "mo01" => {
-            if edition == ORIGINAL {
-                200
-            } else {
-                100
-            }
-        }
-        _ => return,
-    };
-    first.push(RewardBundle::new(coin, count, "ACTIVITY_COIN"));
+    if let Some(count) = crate::act9d0::first_coin_count(edition, &stage.stage_id) {
+        first.push(RewardBundle::new(coin, count, "ACTIVITY_COIN"));
+    }
 }
 
 pub(crate) fn favor_gain(

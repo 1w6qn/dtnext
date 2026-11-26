@@ -301,7 +301,7 @@ pub fn grant_reward(
     match ty {
         "ACTIVITY_ITEM" | "ACTIVITY_COIN" | "ET_STAGE"
             if crate::act3d0::grant_activity_item(state, package, now, reward)? => Ok(true),
-        "ACTIVITY_COIN" if crate::act11d0::grant_currency(state, reward)? => Ok(true),
+        "ACTIVITY_COIN" | "ACTIVITY_ITEM" if crate::act11d0::grant_currency(state, reward)? => Ok(true),
         "ACTIVITY_ITEM"
             if crate::story_collection::grant_currency(state, package, reward)?
                 || crate::story_collection::legacy::grant_currency(state, reward)? => Ok(true),
@@ -332,6 +332,14 @@ pub fn grant_reward(
         "ACTIVITY_ITEM" if crate::act55side::grant_currency(state, reward)? => Ok(true),
         "ACTIVITY_ITEM" if crate::activity_checkin::year5::grant_currency(state, reward)? => Ok(true),
         "ACTIVITY_ITEM" if crate::mainss::grant_currency(state, package, reward)? => Ok(true),
+        "ACTIVITY_ITEM" | "ACTIVITY_COIN"
+            if match package {
+                Some(package) => crate::act9d0::grant_currency(state, package, now, reward)?,
+                None => false,
+            } =>
+        {
+            Ok(true)
+        }
         "AP_GAMEPLAY" => {
             grant_ap(state, now, reward.count)?;
             Ok(true)
@@ -727,22 +735,33 @@ fn credit_act46_currency(
     Ok(())
 }
 
+pub(crate) fn has_furniture_conversion(package: &Package, activity_id: &str, item_id: &str) -> bool {
+    furniture_conversion(package, activity_id, item_id).is_some()
+}
+
+fn furniture_conversion<'a>(
+    package: &'a Package,
+    activity_id: &str,
+    item_id: &str,
+) -> Option<(dtnext_data::Record<'a>, dtnext_data::Record<'a>)> {
+    let entries = package
+        .record("replicate_table", "Replications", activity_id)?
+        .list("ReplicateList")?;
+    (0..entries.len())
+        .filter_map(|index| {
+            let entry = entries.table(index)?;
+            Some((entry, entry.table("Item")?))
+        })
+        .find(|(_, item)| item.str("Id") == Some(item_id))
+}
+
 pub(crate) fn replicate_furniture(
     state: &mut PlayerState,
     package: &Package,
     activity_id: &str,
     reward: &RewardBundle,
 ) -> Result<Vec<RewardBundle>, RuleError> {
-    let entries = package
-        .record("replicate_table", "Replications", activity_id)
-        .and_then(|replication| replication.list("ReplicateList"))
-        .ok_or_else(|| RuleError::internal("缺少复刻家具转换表"))?;
-    let (entry, item) = (0..entries.len())
-        .filter_map(|index| {
-            let entry = entries.table(index)?;
-            Some((entry, entry.table("Item")?))
-        })
-        .find(|(_, item)| item.str("Id") == Some(reward.id.as_str()))
+    let (entry, item) = furniture_conversion(package, activity_id, &reward.id)
         .ok_or_else(|| RuleError::internal("缺少复刻家具转换定义"))?;
     let valid = 1..=i64::from(i32::MAX);
     let limit = item

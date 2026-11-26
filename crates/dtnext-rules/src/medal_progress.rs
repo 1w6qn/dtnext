@@ -764,6 +764,7 @@ fn counter_key(template: &str, param: &[String]) -> Option<String> {
             }
         }
         // —— 活动累计族（第一百三十四切片）：按活动（+统计键）分桶，同活动多枚勋章共享累计量。 ——
+        "ActivityHoldTaichi" => Some(template.to_owned()),
         "ActivityKilledTotal" | "ActivityBattleHeal" => {
             let activity = param.first().map(String::as_str).unwrap_or("");
             let activity = if template == "ActivityKilledTotal" && activity == crate::act13d5::ORIGINAL {
@@ -1106,6 +1107,9 @@ fn activity_cumulative_gate(
     if matches!(activity, crate::act46side::ORIGINAL | crate::act46side::RERUN) {
         return crate::act46side::stage_belongs(stats.stage_id)
             && crate::act46side::edition_at(pkg, now, false) == Some(activity);
+    }
+    if crate::act9d0::is_activity(pkg, activity) && !crate::act9d0::custom_edition(activity) {
+        return crate::act9d0::edition_for_stage(pkg, stats.stage_id, now) == Some(activity);
     }
     if !stage_belongs_to_activity(pkg, stats.stage_id, activity) {
         return false;
@@ -1610,7 +1614,7 @@ fn evaluate(
             target: param_num(param, 1, 0),
         }),
         crate::act13d5::MEDAL_TEMPLATE => Some(Derived::Progress {
-            progress: crate::act13d5::read_count(state, pkg, param.first()?)?,
+            progress: crate::act9d0::read_count(state, pkg, param.first()?)?,
             target: param_num(param, 1, 0),
         }),
         ARKODC_VAR_MEDAL => {
@@ -2813,6 +2817,10 @@ fn evaluate_progress(
             counter_progress(ctx, state, template, param, param_num(param, 1, 0))
                 .and_then(progress_pair)
         }
+        "ActivityHoldTaichi" if crate::act9d0::rewarding(pkg, param.first()?, now) => {
+            counter_progress(ctx, state, template, param, param_num(param, 1, 0))
+                .and_then(progress_pair)
+        }
         "ActivityCutTree" | "ActivityConfinementTotal" | "Act25SideSimpleEventAtLeast" => {
             // param = [活动, 装置/统计键, 目标累计数]
             counter_progress(ctx, state, template, param, param_num(param, 2, 0))
@@ -3130,7 +3138,7 @@ struct MedalDef {
     has_reward_group: bool,
 }
 
-type MedalDefsKey = (usize, bool, bool, Option<&'static str>, bool, bool, bool);
+type MedalDefsKey = (usize, bool, bool, Option<&'static str>, bool, bool, bool, bool);
 
 static MEDAL_DEFS: Mutex<Option<(MedalDefsKey, Arc<Vec<MedalDef>>)>> = Mutex::new(None);
 
@@ -3147,6 +3155,7 @@ fn medal_defs(package: &Package, now: i64) -> Arc<Vec<MedalDef>> {
         crate::act44side::edition_at(package, now, true) == Some(crate::act44side::ORIGINAL);
     let original_snow =
         crate::act46side::edition_at(package, now, true) == Some(crate::act46side::ORIGINAL);
+    let original_taichi = crate::act9d0::rewarding(package, "act16d5", now);
     let key = (
         package as *const Package as usize,
         original_casimir,
@@ -3155,6 +3164,7 @@ fn medal_defs(package: &Package, now: i64) -> Arc<Vec<MedalDef>> {
         original_gunsmith,
         original_ruin,
         original_snow,
+        original_taichi,
     );
     if let Ok(guard) = MEDAL_DEFS.lock() {
         if let Some((cached, defs)) = guard.as_ref() {
@@ -3187,6 +3197,9 @@ fn medal_defs(package: &Package, now: i64) -> Arc<Vec<MedalDef>> {
             }
             if original_snow {
                 act46side::original_params(package, &id, &mut params);
+            }
+            if original_taichi && id == "medal_activity_16d5_02" {
+                params = vec!["act16d5".into(), "300".into()];
             }
             defs.push(MedalDef {
                 id,
@@ -4154,6 +4167,9 @@ const BATTLE_MEDAL_TEMPLATES: &[&str] = &[
     "PassStageWithLessDeploy",
     "PassStageWithEnemyActiveLess",
     "PassStageWithKillSurvive",
+    "PassStageWithDeadInLess",
+    "PassStageWithoutBossShield",
+    "PassStageWithReedResidue",
     // 单场战报统计（非 PassStage 前缀）：通关任一活动关卡时该统计累计 >= N（getMethod
     // 「通关任一活动关卡时总计改变变奏至少3次」；官服档 medal_activity_29side_07 val=[]）。
     "SimpleTokenCountMoreInManyStages",
@@ -4175,6 +4191,7 @@ const CUMULATIVE_BATTLE_TEMPLATES: &[&str] = &[
     // 活动期间累计族（第一百三十四切片）：按 stage 所属活动窗口记进 dnExt 计数器。
     "ActivityKilledTotal",
     "ActivityBattleHeal",
+    "ActivityHoldTaichi",
     "ActivityCutTree",
     "ActivityConfinementTotal",
     "Act25SideSimpleEventAtLeast",
@@ -4231,6 +4248,13 @@ pub(crate) fn stat_number(value: Option<&Value>) -> i64 {
         Some(Value::Bool(true)) => 1,
         _ => 0,
     }
+}
+
+fn exact_battle_stat(stats: &Value, event: &str) -> i64 {
+    stats.as_object().into_iter().flat_map(|rows| rows.iter())
+        .filter(|(key, _)| key.split(',').any(|field| field == event))
+        .map(|(_, value)| stat_number(Some(value)).max(0))
+        .fold(0, i64::saturating_add)
 }
 
 /// enemyStats 里指定敌人（可分号多个，空 = 全部）与计数器类型的计数之和。
@@ -4486,6 +4510,29 @@ fn battle_template_done(def: &MedalDef, stats: &BattleMedalStats<'_>) -> bool {
         return false;
     }
     match template {
+        "PassStageWithReedResidue" => {
+            let expected = match stats.stage_id {
+                "act22side_06" => 29i64,
+                "act22side_ex08" => 33,
+                _ => return false,
+            };
+            // LogExtraBattleInfoForTile 按终场模式计数。ReedTile 的燃烧模式为 1。
+            let extinguished = stat_number(stats.extra_info.get("SIMPLE,tile_reed_mode,0"));
+            let burning = stat_number(stats.extra_info.get("SIMPLE,tile_reed_mode,1"));
+            let cooldown = stat_number(stats.extra_info.get("SIMPLE,tile_reed_mode,2"));
+            let safe = extinguished.saturating_add(cooldown);
+            [extinguished, burning, cooldown].iter().all(|n| (0..=expected).contains(n))
+                && safe.saturating_add(burning) == expected
+                && safe >= param_num(param, 2, expected)
+        }
+        "PassStageWithDeadInLess" => {
+            stats.enemy_stats.as_array().is_some_and(|rows| !rows.is_empty())
+                && exact_battle_stat(stats.extra_info, "empgrd_instant_kill") <= param_num(param, 2, -1)
+        }
+        "PassStageWithoutBossShield" => {
+            stats.enemy_stats.as_array().is_some_and(|rows| !rows.is_empty())
+                && exact_battle_stat(stats.extra_info, "shield_broken") == 0
+        }
         "PassStageKilled" | "PassStageKilledLess" => {
             let enemies = split_stat_list(param.get(2).map(String::as_str).unwrap_or(""));
             // ENCOUNTER 是出场、不是击败；同一敌人有多种统计行，混加会误授章。
@@ -4718,7 +4765,7 @@ fn cumulative_target(template: &str, param: &[String]) -> Option<i64> {
         // [活动, 敌人清单, 目标击杀数]
         "ActivityKilledTotal" => param_num(param, 2, 0),
         // [活动, 目标治疗量]
-        "ActivityBattleHeal" => param_num(param, 1, 0),
+        "ActivityBattleHeal" | "ActivityHoldTaichi" => param_num(param, 1, 0),
         // [活动, 装置/统计键, 目标累计数]
         "ActivityCutTree" | "ActivityConfinementTotal" | "Act25SideSimpleEventAtLeast" => {
             param_num(param, 2, 0)
@@ -4816,6 +4863,13 @@ fn cumulative_battle_delta(
             }
             (stats.total_heal > 0).then_some((key, stats.total_heal))
         }
+        "ActivityHoldTaichi" => {
+            if !activity_cumulative_gate(pkg, param.first()?, stats, now) {
+                return None;
+            }
+            let delta = exact_battle_stat(stats.extra_info, "locate_on_tile_yinyang");
+            (delta > 0).then_some((key, delta))
+        }
         "Act25SideSimpleEventAtLeast" => {
             let activity = param.first().map(String::as_str)?;
             if !crate::act25side::content::stage_belongs(stats.stage_id)
@@ -4884,12 +4938,15 @@ pub fn record_battle_stats(
     let vec_break = crate::vec_break::stage_belongs(pkg, stats.stage_id);
     let boss_rush = crate::boss_rush::stage_belongs(pkg, stats.stage_id);
     let football = crate::football::stage_belongs(pkg, stats.stage_id);
-    let battle_time = if act19side || lone_trail || tuning || terra || firework || gunsmith || ruin || snow || collab_sequel || act53side || act54side || act55side || vec_break || boss_rush || act_dp || football {
+    let act9d0 = crate::act9d0::uses_shared_stages(pkg, stats.stage_id);
+    let battle_time = if act9d0 || act19side || lone_trail || tuning || terra || firework || gunsmith || ruin || snow || collab_sequel || act53side || act54side || act55side || vec_break || boss_rush || act_dp || football {
         started_at
     } else {
         now
     };
-    let activity_open = if lone_trail {
+    let activity_open = if act9d0 {
+        Some(crate::act9d0::edition_for_stage(pkg, stats.stage_id, battle_time).is_some())
+    } else if lone_trail {
         Some(crate::act25side::content::edition_at(pkg, battle_time, false).is_some())
     } else if act19side {
         Some(crate::act19side::edition_at(pkg, battle_time, false).is_some())
@@ -4937,7 +4994,7 @@ pub fn record_battle_stats(
             pkg,
             def.params.first().map(String::as_str).unwrap_or(""),
             stats,
-            now,
+            if act9d0 { battle_time } else { now },
         ) {
             continue;
         }
@@ -5066,7 +5123,8 @@ pub fn record_battle_stats(
             let balloons = def.id == act38side::BALLOONS;
             let ruin = act44side::is_medal(&def.id);
             let snow = act46side::is_medal(&def.id);
-            let use_defined_target = def.id == "medal_activity_13d5_02" || balloons || ruin;
+            let taichi = def.template == "ActivityHoldTaichi";
+            let use_defined_target = def.id == "medal_activity_13d5_02" || balloons || ruin || taichi;
             let target = if use_defined_target {
                 defined_target
             } else {
@@ -5080,7 +5138,7 @@ pub fn record_battle_stats(
                 .saturating_add(counter_value(state, &key))
                 .max(saved_progress(state, &def.id));
             let exists = state.get(&["medal", "medals", &def.id]).is_some();
-            if progress < target && !exists && !balloons && !ruin && !vec_break && !act53side && !snow && !act_dp {
+            if progress < target && !exists && !balloons && !ruin && !vec_break && !act53side && !snow && !act_dp && !taichi {
                 continue;
             }
             ensure_medal_entry(state, &def.id)?;
