@@ -4,6 +4,7 @@
 //! 以及 reference/tmp/templateShop/getGoodList/1020.json、buyGood/1021.json 历史官服载荷。
 //! - 目录从配置源 templateShop.json 读取；只有 shop_act39side 已与上述目录捕获逐字段核对，
 //!   其他店仍受旧目录的版本与价格证据限制，不把第三方数据当作官方定价。
+//! - 苦鳞酒馆的活动目录缺失时，按历史存档与 PRTS 的库存和价格表恢复。
 //! - 数组/字典统一归一；保留分组开放时间与 allPriceDict，后者的 maxPrice 语义未证实，
 //!   不能由售价求和覆盖。列表不改状态；nextSyncTime 按下一组开放时间推算，无后续为 -1。
 //! - NORMAL 在 info 记限购；PROGRESS 按原生 progressInfo.order/count 每次购买一档，
@@ -26,6 +27,8 @@ use serde_json::{json, Map, Value};
 use crate::blob_source::{BlobSource, DirSource};
 use crate::grant::{grant_rewards, RewardBundle};
 use crate::RuleError;
+
+mod deepsea;
 
 /// 模板商店静态表文件名（与 data/shop/*.json 同目录）。
 const FILE_TEMPLATE_SHOP: &str = "templateShop.json";
@@ -74,6 +77,7 @@ impl TemplateShopTables {
                 shops.insert(shop_id.clone(), normalize_shop(shop_id, entry));
             }
         }
+        deepsea::add_fallbacks(&mut shops);
         Self { shops }
     }
 
@@ -491,6 +495,21 @@ impl TemplateShopTables {
         let Some(remaining) = coin.checked_sub(price).filter(|coin| *coin >= 0) else {
             return Ok(BuyOutcome::rejected());
         };
+        if shop_id == deepsea::REISSUE && rewards.iter().any(|reward| reward.item_type == "FURN") {
+            let package =
+                package.ok_or_else(|| RuleError::internal("苦鳞酒馆的复刻家具需要内容包"))?;
+            rewards = rewards
+                .iter()
+                .flat_map(|reward| {
+                    crate::act17side::convert_repeat_reward(
+                        state,
+                        package,
+                        crate::act17side::REISSUE,
+                        reward,
+                    )
+                })
+                .collect();
+        }
         let items = grant_template_rewards(state, package, now, &rewards)?;
         if let Some((id, order, consumed)) = progress {
             store_progress(entry, id, order, consumed);

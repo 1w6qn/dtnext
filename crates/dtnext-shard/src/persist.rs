@@ -1516,3 +1516,5 @@ pub const OP_ACT38SIDE: u16 = 313;
 pub const OP_ACT44SIDE: u16 = 314;
 pub const OP_ACT54SIDE: u16 = 315;
 pub const OP_ACT29SIDE: u16 = 316;
+/// 愚人号地图进度与奖励，随 OP_USER_COMMIT_V2 保存已提交分区。
+pub const OP_ACT17SIDE: u16 = 317;

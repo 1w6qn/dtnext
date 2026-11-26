@@ -15,6 +15,9 @@ use dtnext_shard::{ClueOp, ShardRequest, ShardResult};
 
 use crate::state::ServerState;
 
+#[path = "act17side_routes.rs"]
+mod act17side_routes;
+
 #[path = "act29side_routes.rs"]
 mod act29side_routes;
 
@@ -229,6 +232,17 @@ async fn handle_inner(
     }
 
     match handler {
+        Handler::DeepSeaPlace
+        | Handler::DeepSeaNode
+        | Handler::DeepSeaStory
+        | Handler::DeepSeaTreasure
+        | Handler::DeepSeaTechTreeUnlock
+        | Handler::DeepSeaTechTreeActive
+        | Handler::DeepSeaChoice
+        | Handler::DeepSeaEvent
+        | Handler::DeepSeaBranch => {
+            act17side_routes::dispatch(handler, &state, &uid, &body, clock, endpoint.status).await
+        }
         Handler::Act29sideCommitMelody
         | Handler::Act29sideStartMajorInvest
         | Handler::Act29sideSyncthesize => {
@@ -3659,6 +3673,7 @@ async fn handle_inner(
                 provider_uid,
                 provider_is_friend,
                 is_replay,
+                is_retro: req.is_retro.unwrap_or(false),
                 six_star_tags,
                 reply,
             })

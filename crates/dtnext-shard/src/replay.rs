@@ -1852,6 +1852,13 @@ impl<'a> Context<'a> {
                     }
                 }
                 if record.op == OP_QUEST_BATTLE_START {
+                    if let Some(facts) = payload.get("deepSea").filter(|value| value.is_object()) {
+                        if let Err(err) = dtnext_rules::ext::ext_set(
+                            state, &["battle", "pendingBattle", "deepSea"], facts.clone(),
+                        ) {
+                            tracing::error!(seq = record.seq, %err, "replay deepSea start failed");
+                        }
+                    }
                     if let Err(err) = dtnext_rules::ext::ext_set(
                         state,
                         &["battle", "pendingBattle", "entry"],
@@ -2022,7 +2029,8 @@ impl<'a> Context<'a> {
                     .get("socialPatch")
                     .and_then(serde_json::Value::as_object);
                 let tarot = payload.get("act54side").filter(|value| value.is_object());
-                if social.is_some() || tarot.is_some() {
+                let deepsea = payload.get("deepSea").filter(|value| value.is_object());
+                if social.is_some() || tarot.is_some() || deepsea.is_some() {
                     // 社交事件和塔罗牌结果随战斗写入同一条记录。
                     let paths: [(&str, &[&str]); 3] = [
                         ("credit", &["dnExt", "socialCredit"]),
@@ -2041,6 +2049,17 @@ impl<'a> Context<'a> {
                     if let Some(progress) = tarot {
                         if let Err(error) = dtnext_rules::act54side::restore(&mut prepared, progress) {
                             tracing::error!(seq = record.seq, %error, "replay tarot progress failed");
+                            return;
+                        }
+                    }
+                    if let (Some(facts), Some(package)) = (deepsea, package) {
+                        let result = serde_json::from_value(facts.clone())
+                            .map_err(|error| dtnext_rules::RuleError::internal(error.to_string()))
+                            .and_then(|facts| dtnext_rules::act17side::settle_battle(
+                                &mut prepared, package, record.ts, stage_id, complete_state, &facts,
+                            ));
+                        if let Err(error) = result {
+                            tracing::error!(seq = record.seq, %error, "replay deepSea finish failed");
                             return;
                         }
                     }

@@ -77,6 +77,7 @@
 | 玩法 | 状态与证据入口 |
 | --- | --- |
 | 奇象巡展 | 网关处理会场、信息素、交换与拟合，分片结算捕捉、道具和奖励。会场和进行中的拟合保存在进程内。扫描或胜利的随机道具池待核对。见[网关](../crates/dtnext-net/src/arkhub/mod.rs)和 [PRTS r430656](https://prts.wiki/index.php?title=奇象巡展&oldid=430656)。 |
+| 愚人号 | 首开、复刻、插曲读取各自的地图和开放期，共享 `deepSea` 探索和关卡进度。复刻按本期宝箱与任务 ID 单独领奖，插曲的限定奖励由记录修复发放。战斗 WAL 保存开战时选用的组件、结算统计及实际掉落。现行内容包省略了部分地图前置，规则按主线索引、公开流程与历史存档恢复。苦鳞酒馆优先使用外置目录，内置目录按公开兑换表和历史购买记录恢复。依据为 2022 首开、2023 复刻和 PC 2.7.91 客户端契约。见[规则](../crates/dtnext-rules/src/act17side.rs)、[首开公告](https://ak.hypergryph.com/news/2022046448.html)、[复刻公告](https://ak.hypergryph.com/news/2023043553.html)、[PRTS 首开](https://prts.wiki/w/愚人号)和[复刻](https://prts.wiki/w/愚人号2023)。 |
 | 烟花筹委会 | 所属分片一并保存委托、首通奖励与蚀刻章。本地用内容包样片生成题面，材料凭证优先使用配置权重。见[规则](../crates/dtnext-rules/src/act38side.rs)和 [PRTS 初版](https://prts.wiki/w/揭幕者们#烟花筹委会)、[复刻](https://prts.wiki/w/揭幕者们2025#烟花筹委会)。 |
 | 喀兰贸易技术研发部、宝石铭刻、相谈室·御影 | 原版和复刻各按内容包结算，公开活动分区保存续局状态，`dnExt` 保留抽样与过程数据，分片同时提交进度与奖励。见[研发部](../crates/dtnext-rules/src/act46side.rs)、[宝石铭刻](../crates/dtnext-rules/src/act35side.rs)和[相谈室](../crates/dtnext-rules/src/act44side.rs)。 |
 | 循心觅迹 | `activity.TYPE_ACT29SIDE` 保存集谱与查访进度，`dnExt.act29side` 记录日刷新和例行查访累计数。节符实际掉落写入战斗 WAL，重复掉落和查访补给权重采用本地规则。见[规则](../crates/dtnext-rules/src/act29side.rs)和 [PRTS 查访记录 r441621](https://prts.wiki/index.php?title=崔林特尔梅之金/PRTS金律记录&oldid=441621)。 |

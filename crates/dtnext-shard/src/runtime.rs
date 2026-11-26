@@ -1550,6 +1550,7 @@ pub(super) fn run_shard(
                 provider_uid,
                 provider_is_friend,
                 is_replay,
+                is_retro,
                 six_star_tags,
                 reply,
             } => {
@@ -1563,6 +1564,7 @@ pub(super) fn run_shard(
                     provider_uid.as_deref(),
                     provider_is_friend,
                     is_replay,
+                    is_retro,
                     six_star_tags.as_deref(),
                 );
                 let _ = reply.send(out);
@@ -1728,6 +1730,16 @@ pub(super) fn run_shard(
                 reply,
             } => {
                 let out = worker.arkodc_command(&uid, now, command);
+                let _ = reply.send(out);
+            }
+            ShardRequest::Act17Side {
+                uid,
+                now,
+                group_id,
+                command,
+                reply,
+            } => {
+                let out = worker.act17side_command(&uid, now, &group_id, command);
                 let _ = reply.send(out);
             }
             ShardRequest::Act29Side {

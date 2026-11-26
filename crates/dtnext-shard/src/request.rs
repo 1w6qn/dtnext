@@ -1323,6 +1323,7 @@ pub enum ShardRequest {
         provider_uid: Option<String>,
         provider_is_friend: bool,
         is_replay: bool,
+        is_retro: bool,
         six_star_tags: Option<Vec<String>>,
         reply: oneshot::Sender<ShardResult>,
     },
@@ -1399,6 +1400,13 @@ pub enum ShardRequest {
     /// 活动小游戏：/activity/football/battleFinish（固定响应，不写档、不写 WAL）。
     FootballBattleFinish {
         uid: String,
+        reply: oneshot::Sender<ShardResult>,
+    },
+    Act17Side {
+        uid: String,
+        now: i64,
+        group_id: String,
+        command: Act17SideCommand,
         reply: oneshot::Sender<ShardResult>,
     },
     Act29Side {
@@ -2279,6 +2287,7 @@ impl ShardRequest {
             | Self::QuestSaveBattleReplay { uid, now, .. }
             | Self::Arcade { uid, now, .. }
             | Self::FootballBattleStart { uid, now, .. }
+            | Self::Act17Side { uid, now, .. }
             | Self::Act29Side { uid, now, .. }
             | Self::Act35Side { uid, now, .. }
             | Self::Act38Side { uid, now, .. }

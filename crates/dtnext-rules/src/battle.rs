@@ -254,6 +254,7 @@ pub struct StandardBattleFinishOutcome {
     pub newspaper_unlocks: crate::act55side::Unlocks,
     pub tarot: crate::act54side::Update,
     pub tuning_unlock: Option<String>,
+    pub deepsea: Option<crate::act17side::BattleFacts>,
     /// 六星关卡本次新获得的推演分数（0 = 非六星关/演习/未提高等级）。
     pub six_star_gain: i64,
     /// 本场是否带助战干员（任务事件用；来自 battleStart 凭证）。
@@ -581,6 +582,14 @@ pub fn resolve_stage(package: &Package, stage_id: &str) -> Option<StandardBattle
             unlock_conditions: Vec::new(),
         });
     };
+    Some(stage_from_record(package, stage_id, record))
+}
+
+fn stage_from_record(
+    package: &Package,
+    stage_id: &str,
+    record: dtnext_data::Record<'_>,
+) -> StandardBattleStage {
     let stage_id = record.str("StageId").unwrap_or(stage_id).to_string();
     let zone_id = record.str("ZoneId").unwrap_or("").to_string();
     let ap_cost = record.i64("ApCost").unwrap_or(0).max(0);
@@ -640,7 +649,7 @@ pub fn resolve_stage(package: &Package, stage_id: &str) -> Option<StandardBattle
             unlock_conditions.push((condition_stage.to_string(), need));
         }
     }
-    Some(StandardBattleStage {
+    StandardBattleStage {
         stage_id,
         zone_id,
         ap_cost,
@@ -654,7 +663,7 @@ pub fn resolve_stage(package: &Package, stage_id: &str) -> Option<StandardBattle
         first_rewards,
         drop_entries,
         unlock_conditions,
-    })
+    }
 }
 
 /// 解锁条件 → 前置关卡存档 state 下限。
@@ -1301,6 +1310,7 @@ pub struct BattleStartOptions<'a> {
     pub assist_friend: Option<&'a str>,
     /// 是否代理作战（客户端 isReplay）。
     pub is_replay: bool,
+    pub is_retro: bool,
 }
 
 /// 最小开战响应：关卡不可解析时的兜底（result 0，不写存档）。
@@ -1519,6 +1529,21 @@ fn battle_start_checked(
     let Some(stage) = resolve_stage(package, requested) else {
         return Ok(rejected);
     };
+    let deepsea = if crate::act17side::is_stage(&stage.stage_id) {
+        let Some(group) = crate::act17side::battle_group(
+            state, package, now, &stage.stage_id, options.is_retro,
+        )? else {
+            return Ok(rejected);
+        };
+        let tech = if options.is_replay {
+            ext_get(state, &["battle", "deepSeaReplayTech", &stage.stage_id])
+        } else {
+            Some(json!(crate::act17side::equipped(state, package, &group)?))
+        };
+        Some(json!({"group": group, "tech": tech}))
+    } else {
+        None
+    };
     // 悖论模拟（`mem_` 手册关卡）：只能经 /charBuild/addonStage 入口开战，且必须持有该干员并
     // 达到 HandbookStageData.UnlockParam[AWAKE] 的精英化阶段/等级、已过 StageGetTime 开放时间。
     // 修复前任意玩家可对 316 个 mem_ 关卡直接开战，白嫖首通奖励（4003 合成玉等）并写 troop.addon。
@@ -1536,7 +1561,7 @@ fn battle_start_checked(
     }
     // 开放窗口：尚未开放的关卡（未上线的活动关 / 新章节 / 突袭关）拒绝开战。
     // 与 UnlockCondition 拒绝同口径：result=1 空壳、不扣理智、不写凭证。
-    if stage_not_open_yet(package, &stage.stage_id, now)
+    if deepsea.is_none() && stage_not_open_yet(package, &stage.stage_id, now)
         || !crate::open_server::v3::resource_zone_available(state, package, &stage.zone_id, now)
     {
         return Ok(rejected);
@@ -1616,6 +1641,9 @@ fn battle_start_checked(
             is_replay: options.is_replay,
         },
     )?;
+    if let Some(deepsea) = deepsea {
+        ext_set(state, &["battle", PENDING_BATTLE, "deepSea"], deepsea)?;
+    }
     // 任务事件：消耗理智（CostAp 分支 0，按实扣理智累加）。WAL 重放走 battle_start_replay。
     crate::mission::on_cost_ap(state, package, ap_charged)?;
     Ok(StandardBattleStartOutcome {
@@ -1818,9 +1846,17 @@ fn battle_finish_checked(
     let Some(package) = package else {
         return Ok(empty);
     };
-    let Some(stage) = resolve_stage(package, &stage_id) else {
+    let Some(mut stage) = resolve_stage(package, &stage_id) else {
         return Ok(empty);
     };
+    let deepsea = pending.get("deepSea");
+    let deepsea_group = deepsea.and_then(|facts| facts.get("group")).and_then(Value::as_str);
+    if deepsea_group == Some(crate::act17side::RETRO) {
+        let Some(row) = package.record(crate::retro::RETRO_TABLE, "StageList", &stage_id) else {
+            return Ok(empty);
+        };
+        stage = stage_from_record(package, &stage_id, row);
+    }
     if stage.is_campaign() != campaign_entry || !(1..=COMPLETE_STATE).contains(&complete_state) {
         return Ok(empty);
     }
@@ -2073,6 +2109,25 @@ fn battle_finish_checked(
             &mut first_reward_bundles, &mut drop_bundles, &mut additional_bundles,
         );
     }
+    if let Some(group) = deepsea_group {
+        let compass = if group == crate::act17side::ORIGINAL {
+            crate::act17side::ORIGINAL_COMPASS
+        } else {
+            crate::act17side::REISSUE_COMPASS
+        };
+        for bundle in &mut first_reward_bundles {
+            if crate::act17side::compass_group(&bundle.id).is_some() {
+                bundle.id = compass.to_owned();
+                bundle.count = crate::act17side::first_compass(&stage.stage_id, stage.ap_cost);
+            }
+        }
+        for bundle in &mut drop_bundles {
+            if crate::act17side::compass_group(&bundle.id).is_some() {
+                bundle.id = compass.to_owned();
+                bundle.count = if victory_state == COMPLETE_STATE { stage.ap_cost } else { stage.ap_cost / 2 };
+            }
+        }
+    }
     if outcome.first_clear && !first_reward_bundles.is_empty() {
         outcome.first_rewards = grant_rewards(state, Some(package), now, &first_reward_bundles)?;
     }
@@ -2100,7 +2155,9 @@ fn battle_finish_checked(
     let favor_targets = squad_inst_ids(&squad);
     if outcome.favor_gain > 0 {
         for inst in &favor_targets {
-            state.add_favor_point(&inst.to_string(), outcome.favor_gain as f64);
+            let inst = inst.to_string();
+            let gain = crate::act17side::battle_favor(state, deepsea_group, &inst, outcome.favor_gain);
+            state.add_favor_point(&inst, gain);
         }
     }
     // 剿灭关：击杀数计入每周合成玉进度并按上限发放 4003。
@@ -2169,6 +2226,22 @@ fn battle_finish_checked(
     // 单场战斗统计类勋章（PassStageKilled / SimpleCountMore 等）：按本场战报的
     // enemyStats 与 extraBattleInfo 即时判定（达成型），返回本场新达成的勋章 id。
     let (enemy_stats, extra_info, total_heal) = battle_stats_payload(&report);
+    let tech = deepsea.and_then(|facts| facts.get("tech")).and_then(Value::as_array)
+        .map(|tech| tech.iter().filter_map(Value::as_str).map(str::to_owned).collect::<Vec<_>>());
+    if let Some(group) = deepsea_group.filter(|_| complete_state >= 2) {
+        let compass = outcome.first_rewards.iter().chain(&outcome.drop_rewards)
+            .filter(|item| crate::act17side::compass_group(&item.id) == Some(group))
+            .map(|item| item.count).sum();
+        let facts = crate::act17side::BattleFacts {
+            group: group.to_owned(),
+            tech: tech.clone(),
+            enemy: enemy_stats.clone(),
+            extra: extra_info.clone(),
+            compass,
+        };
+        crate::act17side::settle_battle(state, package, now, &stage.stage_id, complete_state, &facts)?;
+        outcome.deepsea = Some(facts);
+    }
     let medal_outcome = crate::medal_progress::record_battle_stats(
         state,
         package,
@@ -2179,6 +2252,7 @@ fn battle_finish_checked(
             enemy_stats: &enemy_stats,
             extra_info: &extra_info,
             total_heal,
+            deepsea_tech: tech.as_deref(),
         },
     )?;
     outcome.medals = medal_outcome.achieved;
@@ -2327,8 +2401,11 @@ pub fn battle_finish_replay(
     }
     let replay_favor_targets = squad_inst_ids(replay.squad);
     if replay.favor_gain > 0 {
+        let deepsea_group = state.get_str(&[EXT, "battle", PENDING_BATTLE, "deepSea", "group"]);
         for inst in &replay_favor_targets {
-            state.add_favor_point(&inst.to_string(), replay.favor_gain as f64);
+            let inst = inst.to_string();
+            let gain = crate::act17side::battle_favor(state, deepsea_group.as_deref(), &inst, replay.favor_gain);
+            state.add_favor_point(&inst, gain);
         }
     }
     if let Some(addon) = replay.addon {
@@ -2424,6 +2501,19 @@ pub fn save_battle_replay(
         return Ok(None);
     };
     write_replay(state, &stage_id, replay)?;
+    if crate::act17side::is_stage(&stage_id) {
+        let tech = [PENDING_BATTLE, LAST_BATTLE].into_iter().find_map(|key| {
+            (state.get_str(&[EXT, "battle", key, "battleId"]).as_deref() == Some(battle_id))
+                .then(|| ext_get(state, &["battle", key, "deepSea", "tech"]))
+                .flatten()
+        });
+        let path = &[EXT, "battle", "deepSeaReplayTech", stage_id.as_str()];
+        if let Some(tech) = tech.filter(Value::is_array) {
+            state.set_value(path, tech)?;
+        } else {
+            state.remove_value(path)?;
+        }
+    }
     Ok(Some(stage_id))
 }
 

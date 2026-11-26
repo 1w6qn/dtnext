@@ -76,6 +76,9 @@ pub fn unlock_retro_block(
     state.set_i64(&["retro", "coin"], left)?;
     state.set_i64(&["retro", "block", retro_id, "locked"], 0)?;
     state.set_i64(&["retro", "block", retro_id, "open"], 1)?;
+    if retro_id == crate::act17side::RETRO {
+        crate::act17side::refresh(state, package, now)?;
+    }
     Ok(RetroUnlockOutcome {
         unlocked: true,
         coin: left,

@@ -1608,8 +1608,14 @@ fn evaluate(
         "ActivityCoinCost" => {
             // param = [活动 id, 代币物品 id（可能带 _rep_N 后缀）, 累计消耗目标]。
             // 活动与商店关系来自 BasicInfo.TemplateShopId；无明确映射时不按名称猜测。
-            let activity = param.first().map(String::as_str).unwrap_or("");
-            let target = param_num(param, 2, 0);
+            let mut activity = param.first().map(String::as_str).unwrap_or("");
+            let mut target = param_num(param, 2, 0);
+            if activity == crate::act17side::REISSUE {
+                activity = crate::act17side::score_shop_activity(pkg, now)?;
+                if activity == crate::act17side::ORIGINAL {
+                    target = 4000;
+                }
+            }
             if activity.is_empty() || target <= 0 {
                 return None;
             }
@@ -2689,7 +2695,7 @@ fn evaluate_progress(
             Some((like.len() as i64, target))
         }
         "ActivityTechTreeActive" => {
-            // param = [分号分隔的 tech 组件清单, 目标数量]；`deepSea.techTrees` 已激活的组件求交。
+            crate::act17side::medal_group(pkg, now)?;
             let wanted = split_stat_list(param.first().map(String::as_str).unwrap_or(""));
             if wanted.is_empty() {
                 return None;
@@ -2703,13 +2709,12 @@ fn evaluate_progress(
             };
             let progress = wanted
                 .iter()
-                .filter(|id| trees.contains_key(id.as_str()))
+                .filter(|id| trees.get(id.as_str()).and_then(|tree| tree["state"].as_i64()) == Some(2))
                 .count() as i64;
             Some((progress, target))
         }
         "ActivityTreasureGain" => {
-            // param = [分号分隔的宝箱 id 清单（带 `_rep` 后缀）, 目标数量]；`deepSea.treasures`
-            // 的键是去掉 `_rep` 的基名（真实档 42 键 → 36 个基名，与 val=[[36,36]] 零差异）。
+            let reissue = crate::act17side::medal_group(pkg, now)? == crate::act17side::REISSUE;
             let wanted = split_stat_list(param.first().map(String::as_str).unwrap_or(""));
             if wanted.is_empty() {
                 return None;
@@ -2724,8 +2729,8 @@ fn evaluate_progress(
             let progress = wanted
                 .iter()
                 .filter(|id| {
-                    let base = id.strip_suffix("_rep").unwrap_or(id.as_str());
-                    treasures.contains_key(base)
+                    let key = if reissue { id.as_str() } else { id.strip_suffix("_rep").unwrap_or(id) };
+                    treasures.get(key).and_then(Value::as_i64) == Some(1)
                 })
                 .count() as i64;
             Some((progress, target))
@@ -3005,6 +3010,7 @@ enum MedalScope<'a> {
     Firework,
     Informant,
     Tuning,
+    DeepSea,
     Rl06Ending,
 }
 
@@ -3023,6 +3029,7 @@ impl MedalScope<'_> {
                 | Self::Firework
                 | Self::Informant
                 | Self::Tuning
+                | Self::DeepSea
                 | Self::Rl06Ending
         )
     }
@@ -3051,6 +3058,8 @@ impl MedalScope<'_> {
                 def.template.as_str(),
                 crate::act29side::MEDAL_FORMS | crate::act29side::MEDAL_DAILY
             ),
+            Self::DeepSea => matches!(def.template.as_str(), "ActivityTechTreeActive" | "ActivityTreasureGain")
+                || def.id == "medal_activity_17side_03",
             Self::CounterTemplate(template) => {
                 def.template == template && counter_key(&def.template, &def.params).is_some()
             }
@@ -3067,11 +3076,12 @@ impl MedalScope<'_> {
             }
             Self::ActivityShop(shop) => {
                 def.template == "ActivityCoinCost"
-                    && def
+                    && ((shop == crate::act17side::ORIGINAL_SHOP && def.id == "medal_activity_17side_04")
+                    || def
                         .params
                         .first()
                         .and_then(|activity| activity_template_shop(pkg, activity))
-                        == Some(shop)
+                        == Some(shop))
             }
         }
     }
@@ -3152,6 +3162,13 @@ pub(crate) fn settle_tuning_medals(
     now: i64,
 ) -> Result<(), RuleError> {
     refresh_medals_inner(state, pkg, now, MedalScope::Tuning)?;
+    Ok(())
+}
+
+pub(crate) fn settle_deepsea_medals(
+    state: &mut PlayerState, pkg: &Package, now: i64,
+) -> Result<(), RuleError> {
+    refresh_medals_inner(state, pkg, now, MedalScope::DeepSea)?;
     Ok(())
 }
 
@@ -3411,6 +3428,7 @@ pub struct BattleMedalStats<'a> {
     pub extra_info: &'a Value,
     /// stats.totalHeal：本场总治疗量（ActivityBattleHeal 累计用）。
     pub total_heal: i64,
+    pub deepsea_tech: Option<&'a [String]>,
 }
 
 /// 分号分隔的 id/统计名清单（去空白、丢空项）。
@@ -3529,11 +3547,6 @@ fn battle_info_stat(extra_info: &Value, needle: &str) -> i64 {
         .filter(|(name, _)| name.contains(needle))
         .map(|(_, value)| stat_number(Some(value)).max(0))
         .sum()
-}
-
-/// extraBattleInfo 里是否有键名包含指定片段且计数 > 0（TechTree 的「带某科技通关」判定）。
-fn battle_info_hit(extra_info: &Value, needle: &str) -> bool {
-    battle_info_stat(extra_info, needle) > 0
 }
 
 /// enemyStats 里 (敌人 id, 计数类型) 都命中的第一行计数值；缺行 = 0。
@@ -3769,14 +3782,11 @@ fn battle_template_done(template: &str, param: &[String], stats: &BattleMedalSta
             battle_info_stat(stats.extra_info, key) >= param_num(param, 2, 1).max(1)
         }
         "PassStageWithTechTree" => {
-            // param = [门槛, 关卡, 科技键清单(;), 至少不同科技数]；每项按「键含该片段且计数>0」计。
             let keys = split_stat_list(param.get(2).map(String::as_str).unwrap_or(""));
-            let need = param_num(param, 3, 1).max(1);
-            let hits = keys
-                .iter()
-                .filter(|key| battle_info_hit(stats.extra_info, key))
-                .count() as i64;
-            hits >= need
+            stats.deepsea_tech.is_some_and(|tech| {
+                let equipped = keys.iter().filter(|key| tech.contains(key)).count() as i64;
+                equipped <= param_num(param, 3, -1)
+            })
         }
         "PassStageWithTower" => {
             // param = [门槛, 关卡, 装置键, 至少数]。
