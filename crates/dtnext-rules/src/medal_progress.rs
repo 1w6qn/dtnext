@@ -1602,7 +1602,9 @@ fn evaluate(
         crate::act44side::MEDAL_TEMPLATE => {
             let target = param_num(param, 1, 0);
             let id = param.first()?;
-            let (progress, target) = if crate::act27side::is_activity(id) {
+            let (progress, target) = if id == crate::multiplay_verify2::ID {
+                crate::mission::multiplay_verify2_medal_progress(state, pkg, now, template, param)?
+            } else if crate::act27side::is_activity(id) {
                 crate::act27side::medal_progress(state, pkg, now, target)?
             } else {
                 crate::act44side::medal_progress(state, pkg, now, id, target)?
@@ -1947,6 +1949,9 @@ fn evaluate_progress(
     match template {
         template if template.starts_with("ActMultiV3") => {
             crate::mission::multiplay_v3_medal_progress(state, pkg, now, template, param)
+        }
+        "ActMultiplayVerify2StageTotalScore" | "ActMultiplayVerify2PassStageWithScore" => {
+            crate::mission::multiplay_verify2_medal_progress(state, pkg, now, template, param)
         }
         "PlayerLevel" => {
             let level = state.get_i64(&["status", "level"]).unwrap_or(0);

@@ -289,6 +289,9 @@ pub fn grant_reward(
     if matches!(ty, "FLOAT_PARADE" | "ACTIVITY_ITEM") {
         if let Some(pkg) = package {
             if ty == "ACTIVITY_ITEM" {
+                if let Some(granted) = crate::multiplay_verify2::grant_points(state, pkg, now, reward)? {
+                    return Ok(!granted.is_empty());
+                }
                 if let Some(granted) = crate::multiplay_v3::grant_points(state, pkg, now, reward)? {
                     return Ok(!granted.is_empty());
                 }
@@ -496,6 +499,10 @@ pub fn grant_rewards(
     let mut out: Vec<GrantedItem> = Vec::new();
     for reward in rewards {
         if let Some(package) = package.filter(|_| reward.item_type == "ACTIVITY_ITEM" && reward.count > 0) {
+            if let Some(granted) = crate::multiplay_verify2::grant_points(state, package, now, reward)? {
+                merge_items(&mut out, granted);
+                continue;
+            }
             if let Some(granted) = crate::multiplay_v3::grant_points(state, package, now, reward)? {
                 merge_items(&mut out, granted);
                 continue;

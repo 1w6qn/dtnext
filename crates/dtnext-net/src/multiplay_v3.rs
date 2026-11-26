@@ -9,6 +9,7 @@ use std::time::Duration;
 
 use dtnext_core::Clock;
 use dtnext_rules::multiplay_v3::Action;
+use dtnext_rules::multiplay_verify2;
 use dtnext_shard::ShardRequest;
 use rand::{rngs::OsRng, seq::SliceRandom, RngCore};
 use serde_json::{json, Value};
@@ -24,6 +25,7 @@ use wire::Message;
 const MATCH_TIMEOUT: Duration = Duration::from_secs(120);
 const IDLE_TIMEOUT: Duration = Duration::from_secs(120);
 const MAX_ROOMS: usize = 1024;
+const VERIFY2_TOKEN_PREFIX: &str = "v2.";
 
 #[derive(Clone)]
 pub(crate) struct BattleStart {
@@ -34,6 +36,7 @@ pub(crate) struct BattleStart {
     pub reverse: bool,
     pub mentor: bool,
     pub photo_players: Value,
+    pub random_stage: bool,
 }
 
 pub(crate) struct BattleFinish {
@@ -154,6 +157,13 @@ impl Gateway {
         option: &Value,
     ) -> Value {
         let mut rooms = self.rooms();
+        let verify2 = activity == multiplay_verify2::ID;
+        if verify2 {
+            rooms.retain(|_, room| {
+                !(room.activity == activity && room.matching && room.members.len() == 1
+                    && room.members.contains_key(uid) && room.created.elapsed() >= MATCH_TIMEOUT)
+            });
+        }
         if let Some(room) = rooms.values().find(|room| room.members.contains_key(uid)) {
             return json!({"result": if room.matching && room.activity == activity {0} else {1}});
         }
@@ -174,9 +184,13 @@ impl Gateway {
                 && room.members.len() == 1
                 && room.created.elapsed() < MATCH_TIMEOUT
                 && room.reverse == reverse
-                && ((room.mentor == 0 && mentor == 0)
-                    || (room.mentor == 1 && mentor == 2)
-                    || (room.mentor == 2 && mentor == 1))
+                && if verify2 {
+                    room.mentor == 0 || mentor == 0
+                } else {
+                    (room.mentor == 0 && mentor == 0)
+                        || (room.mentor == 1 && mentor == 2)
+                        || (room.mentor == 2 && mentor == 1)
+                }
         }) {
             let shared = room
                 .stages
@@ -191,10 +205,14 @@ impl Gateway {
             if let Some((mode, stage)) = shared.choose(&mut OsRng) {
                 room.mode.clone_from(mode);
                 room.stage.clone_from(stage);
+                if verify2 {
+                    room.set_random_difficulty();
+                }
                 room.add(uid, profile);
                 room.pair();
                 room.mentor_uid = match mentor {
                     1 => uid.to_owned(),
+                    0 if verify2 && room.mentor == 1 => room.owner.clone(),
                     2 => room.owner.clone(),
                     _ => String::new(),
                 };
@@ -218,6 +236,16 @@ impl Gateway {
         }) else {
             return team_reply(2, Value::Null);
         };
+        if activity == multiplay_verify2::ID {
+            if room.members.len() == 2 {
+                return team_reply(if leave { 4 } else { 0 }, room.team_info(uid));
+            }
+            if leave || room.created.elapsed() >= MATCH_TIMEOUT {
+                room.members.remove(uid);
+                return team_reply(if leave { 0 } else { 3 }, Value::Null);
+            }
+            return team_reply(0, Value::Null);
+        }
         if room.members.len() == 2 {
             return team_reply(0, room.team_info(uid));
         }
@@ -282,7 +310,7 @@ impl Gateway {
         battle: bool,
         seat: Seat,
         now: i64,
-    ) -> Option<String> {
+    ) -> Option<(String, bool)> {
         let mut rooms = self.rooms();
         let room = if battle {
             rooms
@@ -296,7 +324,7 @@ impl Gateway {
         } else {
             room.connect_room(uid, token, seat, now)?;
         }
-        Some(room.id.clone())
+        Some((room.id.clone(), room.verify2()))
     }
 
     fn disconnect(&self, session: &Session<'_>) {
@@ -368,6 +396,11 @@ fn ticket() -> String {
     format!("{:032x}", u128::from_be_bytes(bytes))
 }
 
+fn seat_token(verify2: bool) -> String {
+    let token = ticket();
+    if verify2 { format!("{VERIFY2_TOKEN_PREFIX}{token}") } else { token }
+}
+
 pub async fn bind(ip: IpAddr, configured: Option<&str>) -> io::Result<TcpListener> {
     match configured {
         Some(configured) => TcpListener::bind(configured).await,
@@ -382,7 +415,7 @@ pub async fn bind(ip: IpAddr, configured: Option<&str>) -> io::Result<TcpListene
 }
 
 pub async fn serve(listener: TcpListener, clock: Clock, state: Arc<ServerState>) -> io::Result<()> {
-    tracing::info!(listen = %listener.local_addr()?, "MultiplayV3 TCP listening");
+    tracing::info!(listen = %listener.local_addr()?, "Multiplay TCP listening");
     let clients = Arc::new(Semaphore::new(512));
     let commits = Arc::new(Semaphore::new(64));
     let mut tick = time::interval(Duration::from_millis(100));
@@ -398,7 +431,7 @@ pub async fn serve(listener: TcpListener, clock: Clock, state: Arc<ServerState>)
                 tasks.spawn(async move {
                     let _permit = permit;
                     if let Err(error) = connection(stream, state.multiplay_v3(), clock).await {
-                        tracing::debug!(%peer, %error, "MultiplayV3 connection closed");
+                        tracing::debug!(%peer, %error, "Multiplay connection closed");
                     }
                 });
             }
@@ -429,9 +462,17 @@ async fn persist_outcome(state: &ServerState, outcome: &Outcome) -> bool {
         .social()
         .read(|social| social.has_friend(&outcome.uid, &battle.partner_uid));
     let (reply, response) = oneshot::channel();
-    let sent = state
-        .handle_for(&outcome.uid)
-        .send(ShardRequest::MultiplayV3 {
+    let request = if outcome.activity_id == multiplay_verify2::ID {
+        ShardRequest::MultiplayVerify2 {
+            uid: outcome.uid.clone(),
+            now: outcome.now,
+            action: multiplay_verify2::Action::RecordOutcome,
+            args: json!({"activityId":outcome.activity_id,"sceneId":battle.scene_id,
+                "outcome":outcome.finish.outcome,"isFriend":is_friend}),
+            reply,
+        }
+    } else {
+        ShardRequest::MultiplayV3 {
             uid: outcome.uid.clone(),
             now: outcome.now,
             action: Action::RecordOutcome,
@@ -443,7 +484,9 @@ async fn persist_outcome(state: &ServerState, outcome: &Outcome) -> bool {
                 "isFriend":is_friend,
             }),
             reply,
-        });
+        }
+    };
+    let sent = state.handle_for(&outcome.uid).send(request);
     if sent.is_err() {
         return false;
     }
@@ -459,6 +502,7 @@ struct Session<'a> {
     uid: String,
     id: u64,
     battle: bool,
+    verify2: bool,
 }
 
 impl Drop for Session<'_> {
@@ -473,11 +517,11 @@ async fn connection(stream: TcpStream, gateway: &Gateway, clock: Clock) -> io::R
     let (mut reader, mut writer) = stream.into_split();
     let (send, mut receive) = mpsc::channel::<Frame>(96);
     let received = async move {
-        let mut session = None;
+        let mut session: Option<Session<'_>> = None;
         loop {
             let seconds = if session.is_some() { 30 } else { 10 };
             let Some(message) =
-                time::timeout(Duration::from_secs(seconds), wire::read(&mut reader)).await??
+                time::timeout(Duration::from_secs(seconds), wire::read(&mut reader, session.as_ref().is_some_and(|session| session.verify2))).await??
             else {
                 return Ok(());
             };
@@ -499,10 +543,10 @@ async fn connection(stream: TcpStream, gateway: &Gateway, clock: Clock) -> io::R
                         id,
                         send: send.clone(),
                     };
-                    let Some(room) = gateway.connect(&uid, &target, &token, battle, seat, now)
+                    let Some((room, verify2)) = gateway.connect(&uid, &target, &token, battle, seat, now)
                     else {
                         send.try_send(if battle {
-                            wire::scene_reject(now)?
+                            wire::scene_reject(now, token.starts_with(VERIFY2_TOKEN_PREFIX))?
                         } else {
                             wire::team_join(601, now)?
                         })
@@ -515,6 +559,7 @@ async fn connection(stream: TcpStream, gateway: &Gateway, clock: Clock) -> io::R
                         uid,
                         id,
                         battle,
+                        verify2,
                     });
                 }
                 message => {

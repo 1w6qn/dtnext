@@ -1680,6 +1680,216 @@
       "evidence": "PC 2.7.71 Torappu.Activity.Act12side.UI.CharmService.SET_SQUAD 与 CharmSetSquadRequest/Response，PC 2.7.91 DTO 字段一致。"
     },
     {
+      "path": "/activity/multiplayerV2/battleFinish",
+      "request": "Act2VMultiBattleFinishRequest",
+      "response": "Act2VMultiBattleFinishResponse",
+      "request_base": "System.Object",
+      "response_base": "PlayerDeltaResponse",
+      "envelope": "delta",
+      "request_fields": [
+        {"name": "activityId", "ty": "string"}
+      ],
+      "response_fields": [
+        {"name": "data", "ty": "Act2VMultiBattleFinishData"},
+        {"name": "playerDataDelta", "ty": "PlayerDataDelta"},
+        {"name": "pushMessage", "ty": "List<PlayerPushMessage>"}
+      ],
+      "evidence": "Android CN 2.2.61 IL2CPP metadata: Torappu.Activity.Act2VMulti.Act2VMultiService.BATTLE_FINISH. Act2VMultiBattleFinishRequest/Act2VMultiBattleFinishResponse."
+    },
+    {
+      "path": "/activity/multiplayerV2/battleStart",
+      "request": "Act2VMultiBattleStartRequest",
+      "response": "Act2VMultiBattleStartResponse",
+      "request_base": "System.Object",
+      "response_base": "CommonStartBattleResponse",
+      "envelope": "delta",
+      "request_fields": [
+        {"name": "activityId", "ty": "string"},
+        {"name": "sceneId", "ty": "string"}
+      ],
+      "response_fields": [
+        {"name": "result", "ty": "int"},
+        {"name": "battleId", "ty": "string"},
+        {"name": "playerDataDelta", "ty": "PlayerDataDelta"},
+        {"name": "pushMessage", "ty": "List<PlayerPushMessage>"}
+      ],
+      "evidence": "Android CN 2.2.61 IL2CPP metadata: Torappu.Activity.Act2VMulti.Act2VMultiService.BATTLE_START. Act2VMultiBattleStartRequest/Act2VMultiBattleStartResponse."
+    },
+    {
+      "path": "/activity/multiplayerV2/createTeam",
+      "request": "Act2VMultiCreateTeamRequest",
+      "response": "Act2VMultiCreateTeamResponse",
+      "request_base": "System.Object",
+      "response_base": "PlayerDeltaResponse",
+      "envelope": "delta",
+      "request_fields": [
+        {"name": "activityId", "ty": "string"}
+      ],
+      "response_fields": [
+        {"name": "result", "ty": "int"},
+        {"name": "team", "ty": "TeamInst"},
+        {"name": "playerDataDelta", "ty": "PlayerDataDelta"},
+        {"name": "pushMessage", "ty": "List<PlayerPushMessage>"}
+      ],
+      "evidence": "Android CN 2.2.61 IL2CPP metadata: Torappu.Activity.Act2VMulti.Act2VMultiService.CREATE_TEAM. Act2VMultiCreateTeamRequest/Act2VMultiCreateTeamResponse."
+    },
+    {
+      "path": "/activity/multiplayerV2/getInfo",
+      "request": "Act2VMultiQueryGetInfoRequest",
+      "response": "Act2VMultiQueryGetInfoResponse",
+      "request_base": "System.Object",
+      "response_base": "PlayerDeltaResponse",
+      "envelope": "delta",
+      "request_fields": [
+        {"name": "activityId", "ty": "string"}
+      ],
+      "response_fields": [
+        {"name": "playerDataDelta", "ty": "PlayerDataDelta"},
+        {"name": "pushMessage", "ty": "List<PlayerPushMessage>"}
+      ],
+      "evidence": "Android CN 2.2.61 IL2CPP metadata: Torappu.Activity.Act2VMulti.Act2VMultiService.GET_INFO. Act2VMultiQueryGetInfoRequest/Act2VMultiQueryGetInfoResponse."
+    },
+    {
+      "path": "/activity/multiplayerV2/guideBattleFinish",
+      "request": "Act2VMultiGuideBattleFinishRequest",
+      "response": "Act2VMultiGuideBattleFinishResponse",
+      "request_base": "CommonFinishBattleRequest",
+      "response_base": "CommonFinishBattleResponse",
+      "envelope": "delta",
+      "request_fields": [
+        {"name": "activityId", "ty": "string"},
+        {"name": "data", "ty": "string"},
+        {"name": "battleData", "ty": "CommonFinishBattleRequest.BattleDataInRequest"},
+        {"name": "giveUp", "ty": "bool"},
+        {"name": "normal", "ty": "NormalGuideStatus"},
+        {"name": "football", "ty": "FootballGuideStatus"},
+        {"name": "defence", "ty": "DefenceGuideStatus"}
+      ],
+      "response_fields": [
+        {"name": "data", "ty": "Act2VMultiBattleFinishData"},
+        {"name": "result", "ty": "int"},
+        {"name": "apFailReturn", "ty": "int"},
+        {"name": "itemReturn", "ty": "List<CommonFinishBattleResponse.RewardModel>"},
+        {"name": "rewards", "ty": "List<CommonFinishBattleResponse.RewardModel>"},
+        {"name": "unusualRewards", "ty": "List<CommonFinishBattleResponse.RewardModel>"},
+        {"name": "overrideRewards", "ty": "List<CommonFinishBattleResponse.RewardModel>"},
+        {"name": "additionalRewards", "ty": "List<CommonFinishBattleResponse.RewardModel>"},
+        {"name": "diamondMaterialRewards", "ty": "List<CommonFinishBattleResponse.RewardModel>"},
+        {"name": "furnitureRewards", "ty": "List<CommonFinishBattleResponse.RewardModel>"},
+        {"name": "playerDataDelta", "ty": "PlayerDataDelta"},
+        {"name": "pushMessage", "ty": "List<PlayerPushMessage>"}
+      ],
+      "evidence": "Android CN 2.2.61 IL2CPP metadata: Torappu.Activity.Act2VMulti.Act2VMultiService.GUIDE_BATTLE_FINISH. Act2VMultiGuideBattleFinishRequest/Act2VMultiGuideBattleFinishResponse. CommonFinishBattleRequest contributes data and battleData."
+    },
+    {
+      "path": "/activity/multiplayerV2/guideBattleStart",
+      "request": "Act2VMultiGuideBattleStartRequest",
+      "response": "Act2VMultiGuideBattleStartResponse",
+      "request_base": "System.Object",
+      "response_base": "CommonStartBattleResponse",
+      "envelope": "delta",
+      "request_fields": [
+        {"name": "activityId", "ty": "string"},
+        {"name": "stageId", "ty": "string"}
+      ],
+      "response_fields": [
+        {"name": "result", "ty": "int"},
+        {"name": "battleId", "ty": "string"},
+        {"name": "playerDataDelta", "ty": "PlayerDataDelta"},
+        {"name": "pushMessage", "ty": "List<PlayerPushMessage>"}
+      ],
+      "evidence": "Android CN 2.2.61 IL2CPP metadata: Torappu.Activity.Act2VMulti.Act2VMultiService.GUIDE_BATTLE_START. Act2VMultiGuideBattleStartRequest/Act2VMultiGuideBattleStartResponse."
+    },
+    {
+      "path": "/activity/multiplayerV2/joinTeam",
+      "request": "Act2VMultiJoinTeamRequest",
+      "response": "Act2VMultiJoinTeamResponse",
+      "request_base": "System.Object",
+      "response_base": "PlayerDeltaResponse",
+      "envelope": "delta",
+      "request_fields": [
+        {"name": "activityId", "ty": "string"},
+        {"name": "teamId", "ty": "string"}
+      ],
+      "response_fields": [
+        {"name": "result", "ty": "int"},
+        {"name": "team", "ty": "TeamInst"},
+        {"name": "playerDataDelta", "ty": "PlayerDataDelta"},
+        {"name": "pushMessage", "ty": "List<PlayerPushMessage>"}
+      ],
+      "evidence": "Android CN 2.2.61 IL2CPP metadata: Torappu.Activity.Act2VMulti.Act2VMultiService.JOIN_TEAM. Act2VMultiJoinTeamRequest/Act2VMultiJoinTeamResponse."
+    },
+    {
+      "path": "/activity/multiplayerV2/queryMatch",
+      "request": "Act2VMultiQueryMatchRequest",
+      "response": "Act2VMultiQueryMatchResponse",
+      "request_base": "System.Object",
+      "response_base": "System.Object",
+      "envelope": "plain",
+      "request_fields": [
+        {"name": "activityId", "ty": "string"},
+        {"name": "needLeave", "ty": "int"}
+      ],
+      "response_fields": [
+        {"name": "result", "ty": "int"},
+        {"name": "team", "ty": "TeamInst"}
+      ],
+      "evidence": "Android CN 2.2.61 IL2CPP metadata: Torappu.Activity.Act2VMulti.Act2VMultiService.QUERY_MATCH. Act2VMultiQueryMatchRequest/Act2VMultiQueryMatchResponse. QueryMatchResponse derives directly from Object. needLeave uses integer 0 or 1."
+    },
+    {
+      "path": "/activity/multiplayerV2/report",
+      "request": "Act2VMultiReportRequest",
+      "response": "Act2VMultiReportResponse",
+      "request_base": "System.Object",
+      "response_base": "PlayerDeltaResponse",
+      "envelope": "delta",
+      "request_fields": [
+        {"name": "activityId", "ty": "string"},
+        {"name": "reasons", "ty": "List<string>"}
+      ],
+      "response_fields": [
+        {"name": "playerDataDelta", "ty": "PlayerDataDelta"},
+        {"name": "pushMessage", "ty": "List<PlayerPushMessage>"}
+      ],
+      "evidence": "Android CN 2.2.61 IL2CPP metadata: Torappu.Activity.Act2VMulti.Act2VMultiService.REPORT. Act2VMultiReportRequest/Act2VMultiReportResponse."
+    },
+    {
+      "path": "/activity/multiplayerV2/setSquads",
+      "request": "Act2VMultiSetSquadsRequest",
+      "response": "Act2VMultiSetSquadsResponse",
+      "request_base": "System.Object",
+      "response_base": "PlayerDeltaResponse",
+      "envelope": "delta",
+      "request_fields": [
+        {"name": "activityId", "ty": "string"},
+        {"name": "preferSlots", "ty": "RequestSquadSlot[]"},
+        {"name": "backupSlots", "ty": "RequestSquadSlot[]"}
+      ],
+      "response_fields": [
+        {"name": "playerDataDelta", "ty": "PlayerDataDelta"},
+        {"name": "pushMessage", "ty": "List<PlayerPushMessage>"}
+      ],
+      "evidence": "Android CN 2.2.61 IL2CPP metadata: Torappu.Activity.Act2VMulti.Act2VMultiService.SET_SQUADS. Act2VMultiSetSquadsRequest/Act2VMultiSetSquadsResponse. The two fields have the same array type as SquadFormationRequest.slots."
+    },
+    {
+      "path": "/activity/multiplayerV2/startMatch",
+      "request": "Act2VMultiStartMatchRequest",
+      "response": "Act2VMultiStartMatchResponse",
+      "request_base": "System.Object",
+      "response_base": "PlayerDeltaResponse",
+      "envelope": "delta",
+      "request_fields": [
+        {"name": "activityId", "ty": "string"},
+        {"name": "option", "ty": "Act2VMultiMatchOption"}
+      ],
+      "response_fields": [
+        {"name": "result", "ty": "int"},
+        {"name": "playerDataDelta", "ty": "PlayerDataDelta"},
+        {"name": "pushMessage", "ty": "List<PlayerPushMessage>"}
+      ],
+      "evidence": "Android CN 2.2.61 IL2CPP metadata: Torappu.Activity.Act2VMulti.Act2VMultiService.START_MATCH. Act2VMultiStartMatchRequest/Act2VMultiStartMatchResponse. Match option has modeList: List<string> and beMentor: int."
+    },
+    {
       "path": "/activity/multiplayerV3/battleFinish",
       "request": "ActMultiV3BattleFinishRequest",
       "response": "ActMultiV3BattleFinishResponse",

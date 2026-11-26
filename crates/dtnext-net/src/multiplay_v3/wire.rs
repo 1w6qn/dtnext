@@ -26,6 +26,7 @@ pub(super) enum Message {
     Leave,
     ShowReady(bool),
     Chat(String, String),
+    Verify2Chat(u8, String),
     Kick(String),
     Pick(i32, bool),
     Confirm(Vec<Choice>, bool),
@@ -47,6 +48,7 @@ pub(super) enum Message {
     Check(i32, u32, i32),
     History(u32),
     Mark(Vec<u8>),
+    Verify2Mark(u8, i32, i32),
     Pause(i8),
     Status,
     Unknown,
@@ -109,7 +111,7 @@ fn decode_stats(text: &str) -> Option<Value> {
 }
 
 impl Message {
-    fn decode(frame: Frame) -> io::Result<Self> {
+    fn decode(frame: Frame, verify2: bool) -> io::Result<Self> {
         let mut input = Reader::new(&frame.body);
         let string = |input: &mut Reader<'_>| input.read_string2().map(str::to_owned);
         let message = match frame.message_id {
@@ -156,11 +158,13 @@ impl Message {
             113 => Self::Step,
             115 => Self::Check(input.read_i32()?, input.read_u32()?, input.read_i32()?),
             117 => Self::History(input.read_u32()?),
+            119 if verify2 => Self::Verify2Mark(input.read_u8()?, input.read_i32()?, input.read_i32()?),
             119 => return Ok(Self::Mark(read_mark(frame.body)?)),
             211 => Self::Pause(input.read_i8()?),
             215 => Self::Status,
             603 => Self::Leave,
             605 => Self::ShowReady(input.read_bool()?),
+            615 if verify2 => Self::Verify2Chat(input.read_u8()?, string(&mut input)?),
             615 => Self::Chat(string(&mut input)?, string(&mut input)?),
             617 => Self::Kick(string(&mut input)?),
             619 => Self::Pick(input.read_i32()?, input.read_bool()?),
@@ -180,9 +184,9 @@ impl Message {
             629 => Self::RoomReady(input.read_bool()?),
             631 => Self::NameCard(string(&mut input)?),
             635 => Self::Slot(input.read_i32()?, input.read_bool()?),
-            637 => Self::Reverse(input.read_bool()?),
-            639 => Self::Like(string(&mut input)?),
-            641 => Self::Continue,
+            637 if !verify2 => Self::Reverse(input.read_bool()?),
+            639 if !verify2 => Self::Like(string(&mut input)?),
+            641 if !verify2 => Self::Continue,
             _ => return Ok(Self::Unknown),
         };
         input.finish()?;
@@ -225,10 +229,10 @@ fn read_mark(body: Vec<u8>) -> io::Result<Vec<u8>> {
     Ok(body)
 }
 
-pub(super) async fn read(reader: &mut (impl AsyncRead + Unpin)) -> io::Result<Option<Message>> {
+pub(super) async fn read(reader: &mut (impl AsyncRead + Unpin), verify2: bool) -> io::Result<Option<Message>> {
     codec::read_frame(reader, MAX_FRAME)
         .await?
-        .map(Message::decode)
+        .map(|frame| Message::decode(frame, verify2))
         .transpose()
 }
 
@@ -273,18 +277,24 @@ pub(super) fn team_join(code: i32, now: i64) -> io::Result<Frame> {
 
 pub(super) fn team_status(room: &Room, viewer: &str) -> io::Result<Frame> {
     let mut out = Writer::new();
+    let verify2 = room.verify2();
     out.write_i8(room.phase)
         .write_string2(&room.owner)?
         .write_i8(room.position)
         .write_i8(room.random_stage);
-    let stages = room.selectable_stages();
-    out.write_list2(&stages, |out, stage| out.write_string(stage).map(|_| ()))?;
+    if !verify2 {
+        let stages = room.selectable_stages();
+        out.write_list2(&stages, |out, stage| out.write_string(stage).map(|_| ()))?;
+    }
     out.write_i64(room.deadline)
-        .write_string2(&room.stage)?
-        .write_bool(room.reverse);
+        .write_string2(&room.stage)?;
+    if !verify2 {
+        out.write_bool(room.reverse);
+    }
     let members = room.members.iter().collect::<Vec<_>>();
     out.write_list2(&members, |out, (uid, member)| {
-        write_member(out, uid, member, room)
+        if verify2 { write_verify2_member(out, uid, member, room) }
+        else { write_member(out, uid, member, room) }
     })?;
     write_scene_ticket(&mut out, room, viewer)?;
     let turn = room.turn.as_deref().unwrap_or_default();
@@ -350,6 +360,45 @@ fn write_member(out: &mut Writer, uid: &str, member: &Member, room: &Room) -> io
             Ok(())
         })?;
     out.write_list2(&member.selected, write_slot)?;
+    Ok(())
+}
+
+fn write_verify2_member(out: &mut Writer, uid: &str, member: &Member, room: &Room) -> io::Result<()> {
+    let profile = &member.profile;
+    out.write_string2(uid)?
+        .write_i8(member.position)
+        .write_string2(profile["nickName"].as_str().or(profile["nickname"].as_str()).unwrap_or(uid))?
+        .write_string2(string(&profile["avatar"], "type"))?
+        .write_string2(string(&profile["avatar"], "id"))?
+        .write_string2(string(profile, "secretary"))?
+        .write_string2(string(profile, "secretarySkinId"))?
+        .write_bool(room.mentor_uid == uid)
+        .write_i32(number_field(profile, "level"))
+        .write_u8(member.state.min(7))
+        .write_bool(member.seat.is_none());
+    let card_ids = |out: &mut Writer, card: &Card| {
+        out.write_i32(card.id);
+        Ok(())
+    };
+    out.write_list2(&member.prefer, card_ids)?
+        .write_list2(&member.backup, card_ids)?
+        .write_list2(&member.backup_overlap, |out, id| { out.write_i32(*id); Ok(()) })?
+        .write_list2(&member.temporary, |out, card| {
+            out.write_string2(&card.char_id)?.write_i32(card.id);
+            Ok(())
+        })?
+        .write_list2(&member.selected, write_verify2_slot)?;
+    Ok(())
+}
+
+fn write_verify2_slot(out: &mut Writer, card: &Card) -> io::Result<()> {
+    out.write_i32(card.id)
+        .write_string2(&card.char_id)?
+        .write_i32(card.level).write_i32(card.phase)
+        .write_i32(card.favor).write_i32(card.potential)
+        .write_i32(card.skill).write_i32(card.main_skill_level).write_i32(card.specialize())
+        .write_string2(&card.skin)?.write_string2(&card.equip)?
+        .write_i32(card.equip_level()).write_string2(&card.template)?;
     Ok(())
 }
 
@@ -423,6 +472,7 @@ fn scene_header(
     stage: &str,
     seed: i32,
     reverse: bool,
+    verify2: bool,
 ) -> io::Result<Writer> {
     let mut out = Writer::new();
     out.write_i32(code)
@@ -431,8 +481,8 @@ fn scene_header(
         .write_i64(end)
         .write_string2(token)?
         .write_string2(stage)?
-        .write_i32(seed)
-        .write_bool(reverse);
+        .write_i32(seed);
+    if !verify2 { out.write_bool(reverse); }
     Ok(out)
 }
 
@@ -446,21 +496,30 @@ pub(super) fn scene_join(scene: &Scene, viewer: &str, now: i64) -> io::Result<Fr
         &scene.stage,
         scene.seed,
         scene.reverse,
+        scene.verify2,
     )?;
     let players = scene.players.iter().collect::<Vec<_>>();
     out.write_list2(&players, |out, (uid, player)| {
-        out.write_string2(uid)?
-            .write_i8(player.position)
-            .write_list2(&player.cards, write_scene_card)?
-            .write_string2(&player.buff)?
-            .write_i32(0);
+        out.write_string2(uid)?;
+        if scene.verify2 {
+            out.write_i8(player.position)
+                .write_string2(string(&player.profile, "nickName"))?
+                .write_i32(number_field(&player.profile, "level"))
+                .write_list2(&player.cards, write_verify2_slot)?
+                .write_i32(0);
+        } else {
+            out.write_i8(player.position)
+                .write_list2(&player.cards, write_scene_card)?
+                .write_string2(&player.buff)?
+                .write_i32(0);
+        }
         Ok(())
     })?;
     Ok(frame(102, out))
 }
 
-pub(super) fn scene_reject(now: i64) -> io::Result<Frame> {
-    let mut out = scene_header(101, now, 0, 0, "", "", 0, false)?;
+pub(super) fn scene_reject(now: i64, verify2: bool) -> io::Result<Frame> {
+    let mut out = scene_header(101, now, 0, 0, "", "", 0, false, verify2)?;
     out.write_u16(0);
     Ok(frame(102, out))
 }

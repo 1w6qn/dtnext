@@ -139,6 +139,7 @@ impl ShardWorker {
                             || dtnext_rules::act9d0::is_activity(package, activity_id)
                             || collection::is_activity(package, activity_id)
                             || dtnext_rules::multiplay_v3::is_activity(package, activity_id)
+                            || dtnext_rules::multiplay_verify2::is_activity(package, activity_id)
                     })
                 {
                     let package =

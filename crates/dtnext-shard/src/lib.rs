@@ -42,6 +42,7 @@ mod halfidle;
 mod autochess;
 mod enemy_duel;
 mod multiplay_v3;
+mod multiplay_verify2;
 mod building;
 mod persist;
 mod player;
@@ -609,6 +610,7 @@ impl ShardWorker {
         self.refresh_act_dp(uid, ts)?;
         self.refresh_act42d0(uid, ts)?;
         self.refresh_multiplay_v3(uid, ts)?;
+        self.refresh_multiplay_verify2(uid, ts)?;
         self.refresh_team_quest(uid, ts)?;
         self.refresh_interlock(uid, ts)?;
         self.refresh_arkodc(uid, ts)?;
@@ -712,6 +714,7 @@ impl ShardWorker {
         self.refresh_act_dp(uid, ts)?;
         self.refresh_act42d0(uid, ts)?;
         self.refresh_multiplay_v3(uid, ts)?;
+        self.refresh_multiplay_verify2(uid, ts)?;
         self.refresh_team_quest(uid, ts)?;
         self.refresh_interlock(uid, ts)?;
         self.refresh_arkodc(uid, ts)?;

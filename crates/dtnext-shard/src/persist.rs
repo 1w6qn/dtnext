@@ -1567,3 +1567,4 @@ pub const OP_MULTIPLAY_V3: u16 = 352;
 pub const OP_INTERLOCK: u16 = 353;
 /// 隐秘战线与尘封密室的结算、解锁与奖励以已提交分区记录。
 pub const OP_FIFTH_ANNIV: u16 = 354;
+pub const OP_MULTIPLAY_VERIFY2: u16 = 355;

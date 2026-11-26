@@ -10,9 +10,10 @@ use tokio::sync::mpsc;
 use tokio::time::Instant;
 
 use crate::autochess::codec::{Frame, Writer};
+use dtnext_rules::multiplay_verify2;
 
 use super::wire::{self, Choice, Message};
-use super::{ticket, IDLE_TIMEOUT, MATCH_TIMEOUT};
+use super::{seat_token, ticket, IDLE_TIMEOUT, MATCH_TIMEOUT};
 pub(super) use battle::Scene;
 
 pub(super) const PREPARE: i8 = 1;
@@ -53,15 +54,18 @@ pub(super) struct Member {
     pub likes: bool,
     pub prefer: Vec<Card>,
     pub backup: Vec<Card>,
+    pub backup_overlap: Vec<i32>,
     pub temporary: Vec<Card>,
     pub selected: Vec<Card>,
     pub buff: String,
+    squad_min: usize,
+    squad_max: usize,
 }
 
 impl Member {
-    fn new(profile: Value, position: i8, mode: &str) -> Self {
+    fn new(profile: Value, position: i8, mode: &str, verify2: bool) -> Self {
         let mut member = Self {
-            token: ticket(),
+            token: seat_token(verify2),
             profile,
             position,
             seat: None,
@@ -69,15 +73,20 @@ impl Member {
             likes: false,
             prefer: Vec::new(),
             backup: Vec::new(),
+            backup_overlap: Vec::new(),
             temporary: Vec::new(),
             selected: Vec::new(),
             buff: String::new(),
+            squad_min: 6,
+            squad_max: 10,
         };
         member.load(mode);
         member
     }
 
     fn load(&mut self, mode: &str) {
+        self.squad_min = self.profile["squadMin"].as_u64().unwrap_or(6).clamp(1, 12) as usize;
+        self.squad_max = self.profile["modeSquadMax"][mode].as_u64().unwrap_or(10).clamp(self.squad_min as u64, 12) as usize;
         let squads = &self.profile["squads"];
         let mode = self.profile["modeSquads"][mode].as_str().unwrap_or(mode);
         let squad = &squads[mode];
@@ -116,6 +125,7 @@ impl Member {
             .to_owned();
         self.selected.clear();
         self.temporary.clear();
+        self.backup_overlap.clear();
     }
 
     fn send(&self, frame: Frame) {
@@ -162,7 +172,7 @@ impl Member {
     }
 
     fn select(&mut self, choices: &[Choice], exclude: &BTreeSet<String>) -> bool {
-        if !(6..=10).contains(&choices.len()) {
+        if !(self.squad_min..=self.squad_max).contains(&choices.len()) {
             return false;
         }
         let mut unique = BTreeSet::new();
@@ -197,6 +207,20 @@ impl Member {
         self.selected = selected;
         self.state = 5;
         true
+    }
+
+    fn has_valid_squad(&self) -> bool {
+        (self.squad_min..=self.squad_max).contains(&self.selected.len())
+    }
+
+    fn remove_backup(&mut self, overlaps: impl Fn(&Card) -> bool) {
+        self.backup.retain(|card| {
+            if overlaps(card) {
+                self.backup_overlap.push(card.id);
+                return false;
+            }
+            true
+        });
     }
 }
 
@@ -381,9 +405,15 @@ impl Room {
             .iter()
             .find_map(|(id, values)| values.first().map(|stage| (id.clone(), stage.clone())))
             .expect("validated multiplayer stage pool");
+        let (mode, stage) = if activity == multiplay_verify2::ID {
+            stages.get("mode_normal_ordinary").and_then(|pool| pool.choose(&mut OsRng))
+                .map_or((mode, stage), |stage| ("mode_normal_ordinary".to_owned(), stage.clone()))
+        } else {
+            (mode, stage)
+        };
         let random_stage = random_difficulty(&profile, &mode);
         let mut members = BTreeMap::new();
-        members.insert(uid.to_owned(), Member::new(profile, 1, &mode));
+        members.insert(uid.to_owned(), Member::new(profile, 1, &mode, activity == multiplay_verify2::ID));
         let now = Instant::now();
         Self {
             id: ticket()[..14].to_owned(),
@@ -422,8 +452,9 @@ impl Room {
 
     pub fn add(&mut self, uid: &str, profile: Value) {
         let position = 3 - self.members[&self.owner].position;
+        let verify2 = self.verify2();
         self.members
-            .insert(uid.to_owned(), Member::new(profile, position, &self.mode));
+            .insert(uid.to_owned(), Member::new(profile, position, &self.mode, verify2));
         self.last_presence = Instant::now();
     }
 
@@ -433,6 +464,14 @@ impl Room {
 
     pub fn team_info(&self, uid: &str) -> Value {
         json!({"teamId": self.id, "mentorUid": self.mentor_uid, "serverAddress": self.address, "serverToken":self.members[uid].token})
+    }
+
+    pub fn verify2(&self) -> bool {
+        self.activity == multiplay_verify2::ID
+    }
+
+    pub fn set_random_difficulty(&mut self) {
+        self.random_stage = random_difficulty(&self.members[&self.owner].profile, &self.mode);
     }
 
     pub fn restrict_stages(&mut self, partner_stages: &BTreeMap<String, Vec<String>>) -> bool {
@@ -557,8 +596,8 @@ impl Room {
             .collect();
         let names_a: BTreeSet<_> = a.prefer.iter().map(|card| card.char_id.clone()).collect();
         let names_b: BTreeSet<_> = b.prefer.iter().map(|card| card.char_id.clone()).collect();
-        a.backup.retain(|card| !names_b.contains(&card.char_id));
-        b.backup.retain(|card| !names_a.contains(&card.char_id));
+        a.remove_backup(|card| names_b.contains(&card.char_id));
+        b.remove_backup(|card| names_a.contains(&card.char_id));
         a.state = 4;
         b.state = 4;
         self.pick_number = 0;
@@ -637,6 +676,7 @@ impl Room {
                 .saturating_sub(self.created.elapsed())
                 .as_secs() as i64
         };
+        let verify2 = self.verify2();
         let mut players = self.members.values_mut();
         let (Some(a), Some(b)) = (players.next(), players.next()) else {
             return;
@@ -652,19 +692,14 @@ impl Room {
             .filter(|_| OsRng.next_u32() % 2 == 0)
             .cloned()
             .collect();
-        a.backup
-            .retain(|card| !shared.contains(&card.char_id) || award_a.contains(&card.char_id));
-        b.backup.retain(|card| !award_a.contains(&card.char_id));
+        a.remove_backup(|card| shared.contains(&card.char_id) && !award_a.contains(&card.char_id));
+        b.remove_backup(|card| award_a.contains(&card.char_id));
         for member in [&mut *a, &mut *b] {
             member.backup.shuffle(&mut OsRng);
-            if member.prefer.len() + member.backup.len() > 10 {
-                member.backup.truncate(
-                    member
-                        .backup
-                        .len()
-                        .div_ceil(2)
-                        .max(10_usize.saturating_sub(member.prefer.len())),
-                );
+            if verify2 || member.prefer.len() + member.backup.len() > member.squad_max {
+                let remaining = if verify2 { member.squad_min } else { member.squad_max }
+                    .saturating_sub(member.prefer.len());
+                member.backup.truncate(member.backup.len().div_ceil(2).max(remaining));
             }
         }
         let mut reserved: BTreeSet<_> = a
@@ -679,7 +714,7 @@ impl Room {
         };
         for member in allocation {
             member.allocate_temporary(&mut reserved);
-            member.selected = member.candidates().take(10).cloned().collect();
+            member.selected = member.candidates().take(member.squad_max).cloned().collect();
         }
     }
 
@@ -689,7 +724,7 @@ impl Room {
             || self
                 .members
                 .values()
-                .any(|member| !(6..=10).contains(&member.selected.len()))
+                .any(|member| !member.has_valid_squad())
         {
             return Ok(());
         }
@@ -720,7 +755,8 @@ impl Room {
             let pool: Vec<_> = self
                 .stages
                 .iter()
-                .filter(|(mode, _)| random_difficulty(profile, mode) == random)
+                .filter(|(mode, _)| random_difficulty(profile, mode) == random
+                    && (!self.verify2() || mode.starts_with("mode_normal_")))
                 .flat_map(|(mode, stages)| stages.iter().map(move |stage| (mode, stage)))
                 .collect();
             let (mode, stage) = pool.choose(&mut OsRng)?;
@@ -792,6 +828,12 @@ impl Room {
                 self.broadcast(wire::strings(616, &[uid, &theme, &emoji])?);
                 return Ok(());
             }
+            Message::Verify2Chat(op, emoji) if self.phase != SHOW && op == 1 && emoji.len() <= 128 => {
+                let mut out = Writer::new();
+                out.write_string2(uid)?.write_u8(op).write_string2(&emoji)?;
+                self.broadcast(wire::frame(616, out));
+                return Ok(());
+            }
             Message::RoomReady(ready) if self.phase == PREPARE && !self.matching => {
                 if is_owner
                     && ready
@@ -837,7 +879,7 @@ impl Room {
             }
             Message::SquadReady(ready) if self.phase == SQUAD => {
                 let member = self.members.get_mut(uid).unwrap();
-                if (6..=10).contains(&member.selected.len()) {
+                if member.has_valid_squad() {
                     member.state = if ready { 6 } else { 5 };
                 }
                 if self.members.values().all(|member| member.state == 6) {
@@ -850,7 +892,9 @@ impl Room {
                 if self.choose_stage(random, &stage).is_some() {
                     let mut out = Writer::new();
                     out.write_i8(random).write_string2(&self.stage)?;
-                    self.broadcast(wire::frame(626, out));
+                    if !self.verify2() {
+                        self.broadcast(wire::frame(626, out));
+                    }
                 }
             }
             Message::ChoosePos(position)
@@ -960,6 +1004,21 @@ impl Room {
         }
         self.battle_ended();
         self.scenes.retain(|scene| !scene.expired());
+        if self.verify2() && self.phase == END && self.scenes.last().is_none_or(Scene::delivered_all) {
+            if self.matching {
+                self.members.clear();
+            } else if self.created.elapsed() >= ROOM_DURATION {
+                self.expire_room();
+            } else {
+                self.phase = PREPARE;
+                self.deadline = now + ROOM_DURATION.saturating_sub(self.created.elapsed()).as_secs() as i64;
+                for member in self.members.values_mut() {
+                    member.load(&self.mode);
+                    member.state = 0;
+                }
+                let _ = self.status();
+            }
+        }
         self.try_continue(now);
         if self.phase == PICK
             && self
@@ -1006,12 +1065,16 @@ impl Room {
         if !self.scenes.is_empty() {
             return true;
         }
+        if self.verify2() && self.matching && self.members.len() == 1 {
+            return self.created.elapsed() < MATCH_TIMEOUT + IDLE_TIMEOUT;
+        }
+        let idle_limit = if self.verify2() && !self.matching { ROOM_DURATION } else { IDLE_TIMEOUT };
         !self.members.is_empty()
             && !((self.matching
                 && self.members.len() == 1
                 && self.created.elapsed() >= MATCH_TIMEOUT)
                 || (self.members.values().all(|member| member.seat.is_none())
-                    && self.last_presence.elapsed() >= IDLE_TIMEOUT)
+                    && self.last_presence.elapsed() >= idle_limit)
                 || (self.phase == END && self.last_presence.elapsed() >= IDLE_TIMEOUT))
     }
 
