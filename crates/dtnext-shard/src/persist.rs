@@ -1541,3 +1541,5 @@ pub const OP_VEC_BREAK: u16 = 335;
 pub const OP_STORY_COLLECTION: u16 = 336;
 pub const OP_BOSS_RUSH: u16 = 337;
 pub const OP_MAINLINE_BP: u16 = 338;
+/// 特别公开招募入口以 OP_USER_COMMIT_V2 保存。
+pub const OP_RECRUIT_ONLY: u16 = 339;
