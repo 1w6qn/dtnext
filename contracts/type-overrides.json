@@ -1496,6 +1496,274 @@
       "evidence": "PC 2.7.71 Torappu.Activity.Act12side.UI.CharmService.SET_SQUAD 与 CharmSetSquadRequest/Response，PC 2.7.91 DTO 字段一致。"
     },
     {
+      "path": "/activity/multiplayerV3/battleFinish",
+      "request": "ActMultiV3BattleFinishRequest",
+      "response": "ActMultiV3BattleFinishResponse",
+      "request_fields": [
+        {"name": "activityId", "ty": "string"}
+      ],
+      "response_fields": [
+        {"name": "data", "ty": "BattleFinishRspData"},
+        {"name": "playerDataDelta", "ty": "PlayerDataDelta"},
+        {"name": "pushMessage", "ty": "List<PlayerPushMessage>"}
+      ],
+      "evidence": "Client 2.7.71 Torappu.Activity.ActMultiV3.ActMultiV3Service.BATTLE_FINISH and ActMultiV3BattleFinishRequest/ActMultiV3BattleFinishResponse."
+    },
+    {
+      "path": "/activity/multiplayerV3/battleStart",
+      "request": "ActMultiV3BattleStartRequest",
+      "response": "ActMultiV3BattleStartResponse",
+      "request_fields": [
+        {"name": "activityId", "ty": "string"},
+        {"name": "sceneId", "ty": "string"}
+      ],
+      "response_fields": [
+        {"name": "result", "ty": "int"},
+        {"name": "battleId", "ty": "string"},
+        {"name": "playerDataDelta", "ty": "PlayerDataDelta"},
+        {"name": "pushMessage", "ty": "List<PlayerPushMessage>"}
+      ],
+      "evidence": "Client 2.7.71 Torappu.Activity.ActMultiV3.ActMultiV3Service.BATTLE_START and ActMultiV3BattleStartRequest/ActMultiV3BattleStartResponse."
+    },
+    {
+      "path": "/activity/multiplayerV3/changePhoto",
+      "request": "ActMultiV3ChangePhotoRequest",
+      "response": "ActMultiV3ChangePhotoResponse",
+      "request_fields": [
+        {"name": "activityId", "ty": "string"},
+        {"name": "weekRewardId", "ty": "string"},
+        {"name": "templateId", "ty": "string"},
+        {"name": "photoInstId", "ty": "string"}
+      ],
+      "response_fields": [
+        {"name": "playerDataDelta", "ty": "PlayerDataDelta"},
+        {"name": "pushMessage", "ty": "List<PlayerPushMessage>"}
+      ],
+      "evidence": "Client 2.7.71 Torappu.Activity.ActMultiV3.ActMultiV3Service.CHANGE_PHOTO and ActMultiV3ChangePhotoRequest/ActMultiV3ChangePhotoResponse."
+    },
+    {
+      "path": "/activity/multiplayerV3/changeTitle",
+      "request": "ActMultiV3ChangeTitleRequest",
+      "response": "ActMultiV3ChangeTitleResponse",
+      "request_fields": [
+        {"name": "activityId", "ty": "string"},
+        {"name": "select", "ty": "List<string>"}
+      ],
+      "response_fields": [
+        {"name": "playerDataDelta", "ty": "PlayerDataDelta"},
+        {"name": "pushMessage", "ty": "List<PlayerPushMessage>"}
+      ],
+      "evidence": "Client 2.7.71 Torappu.Activity.ActMultiV3.ActMultiV3Service.CHANGE_TITLE and ActMultiV3ChangeTitleRequest/ActMultiV3ChangeTitleResponse."
+    },
+    {
+      "path": "/activity/multiplayerV3/commitAlbum",
+      "request": "ActMultiV3CommitAlbumRequest",
+      "response": "ActMultiV3CommitAlbumResponse",
+      "request_fields": [
+        {"name": "activityId", "ty": "string"},
+        {"name": "weekRewardId", "ty": "string"}
+      ],
+      "response_fields": [
+        {"name": "items", "ty": "List<ItemBundle>"},
+        {"name": "playerDataDelta", "ty": "PlayerDataDelta"},
+        {"name": "pushMessage", "ty": "List<PlayerPushMessage>"}
+      ],
+      "evidence": "Client 2.7.71 Torappu.Activity.ActMultiV3.ActMultiV3Service.COMMIT_ALBUM and ActMultiV3CommitAlbumRequest/ActMultiV3CommitAlbumResponse."
+    },
+    {
+      "path": "/activity/multiplayerV3/createTeam",
+      "request": "ActMultiV3CreateTeamRequest",
+      "response": "ActMultiV3CreateTeamResponse",
+      "request_fields": [
+        {"name": "activityId", "ty": "string"}
+      ],
+      "response_fields": [
+        {"name": "result", "ty": "int"},
+        {"name": "team", "ty": "TeamInst"},
+        {"name": "playerDataDelta", "ty": "PlayerDataDelta"},
+        {"name": "pushMessage", "ty": "List<PlayerPushMessage>"}
+      ],
+      "evidence": "Client 2.7.71 Torappu.Activity.ActMultiV3.ActMultiV3Service.CREATE_TEAM and ActMultiV3CreateTeamRequest/ActMultiV3CreateTeamResponse."
+    },
+    {
+      "path": "/activity/multiplayerV3/getInfo",
+      "request": "ActMultiV3QueryGetInfoRequest",
+      "response": "ActMultiV3QueryGetInfoResponse",
+      "request_fields": [
+        {"name": "activityId", "ty": "string"}
+      ],
+      "response_fields": [
+        {"name": "playerDataDelta", "ty": "PlayerDataDelta"},
+        {"name": "pushMessage", "ty": "List<PlayerPushMessage>"}
+      ],
+      "evidence": "Client 2.7.71 Torappu.Activity.ActMultiV3.ActMultiV3Service.GET_INFO and ActMultiV3QueryGetInfoRequest/ActMultiV3QueryGetInfoResponse."
+    },
+    {
+      "path": "/activity/multiplayerV3/guideBattleFinish",
+      "request": "ActMultiV3GuideBattleFinishRequest",
+      "response": "ActMultiV3GuideBattleFinishResponse",
+      "request_fields": [
+        {"name": "activityId", "ty": "string"},
+        {"name": "data", "ty": "string"},
+        {"name": "battleData", "ty": "CommonFinishBattleRequest.BattleDataInRequest"},
+        {"name": "giveUp", "ty": "bool"},
+        {"name": "normal", "ty": "NormalGuideStatus"},
+        {"name": "football", "ty": "FootballGuideStatus"},
+        {"name": "defence", "ty": "DefenceGuideStatus"},
+        {"name": "raft", "ty": "RaftGuideStatus"}
+      ],
+      "response_fields": [
+        {"name": "data", "ty": "BattleFinishRspData"},
+        {"name": "result", "ty": "int"},
+        {"name": "apFailReturn", "ty": "int"},
+        {"name": "itemReturn", "ty": "List<CommonFinishBattleResponse.RewardModel>"},
+        {"name": "rewards", "ty": "List<CommonFinishBattleResponse.RewardModel>"},
+        {"name": "unusualRewards", "ty": "List<CommonFinishBattleResponse.RewardModel>"},
+        {"name": "overrideRewards", "ty": "List<CommonFinishBattleResponse.RewardModel>"},
+        {"name": "additionalRewards", "ty": "List<CommonFinishBattleResponse.RewardModel>"},
+        {"name": "diamondMaterialRewards", "ty": "List<CommonFinishBattleResponse.RewardModel>"},
+        {"name": "furnitureRewards", "ty": "List<CommonFinishBattleResponse.RewardModel>"},
+        {"name": "playerDataDelta", "ty": "PlayerDataDelta"},
+        {"name": "pushMessage", "ty": "List<PlayerPushMessage>"}
+      ],
+      "evidence": "Client 2.7.71 Torappu.Activity.ActMultiV3.ActMultiV3Service.GUIDE_BATTLE_FINISH and ActMultiV3GuideBattleFinishRequest/ActMultiV3GuideBattleFinishResponse. CommonFinishBattleRequest contributes data and battleData. Mode-specific status objects are optional."
+    },
+    {
+      "path": "/activity/multiplayerV3/guideBattleStart",
+      "request": "ActMultiV3GuideBattleStartRequest",
+      "response": "ActMultiV3GuideBattleStartResponse",
+      "request_fields": [
+        {"name": "activityId", "ty": "string"},
+        {"name": "stageId", "ty": "string"}
+      ],
+      "response_fields": [
+        {"name": "result", "ty": "int"},
+        {"name": "battleId", "ty": "string"},
+        {"name": "playerDataDelta", "ty": "PlayerDataDelta"},
+        {"name": "pushMessage", "ty": "List<PlayerPushMessage>"}
+      ],
+      "evidence": "Client 2.7.71 Torappu.Activity.ActMultiV3.ActMultiV3Service.GUIDE_BATTLE_START and ActMultiV3GuideBattleStartRequest/ActMultiV3GuideBattleStartResponse."
+    },
+    {
+      "path": "/activity/multiplayerV3/joinTeam",
+      "request": "ActMultiV3JoinTeamRequest",
+      "response": "ActMultiV3JoinTeamResponse",
+      "request_fields": [
+        {"name": "activityId", "ty": "string"},
+        {"name": "teamId", "ty": "string"}
+      ],
+      "response_fields": [
+        {"name": "result", "ty": "int"},
+        {"name": "team", "ty": "TeamInst"},
+        {"name": "playerDataDelta", "ty": "PlayerDataDelta"},
+        {"name": "pushMessage", "ty": "List<PlayerPushMessage>"}
+      ],
+      "evidence": "Client 2.7.71 Torappu.Activity.ActMultiV3.ActMultiV3Service.JOIN_TEAM and ActMultiV3JoinTeamRequest/ActMultiV3JoinTeamResponse."
+    },
+    {
+      "path": "/activity/multiplayerV3/queryMatch",
+      "request": "ActMultiV3QueryMatchRequest",
+      "response": "ActMultiV3QueryMatchResponse",
+      "request_fields": [
+        {"name": "activityId", "ty": "string"},
+        {"name": "needLeave", "ty": "int"}
+      ],
+      "response_fields": [
+        {"name": "result", "ty": "ActMultiV3QueryMatchResponse.QueryMatchResultType"},
+        {"name": "team", "ty": "TeamInst"},
+        {"name": "playerDataDelta", "ty": "PlayerDataDelta"},
+        {"name": "pushMessage", "ty": "List<PlayerPushMessage>"}
+      ],
+      "evidence": "Client 2.7.71 Torappu.Activity.ActMultiV3.ActMultiV3Service.QUERY_MATCH and ActMultiV3QueryMatchRequest/ActMultiV3QueryMatchResponse. needLeave is integer 0/1. The client keeps polling on result=0 with team=null."
+    },
+    {
+      "path": "/activity/multiplayerV3/report",
+      "request": "ActMultiV3ReportPartnerRequest",
+      "response": "ActMultiV3ReportPartnerResponse",
+      "request_fields": [
+        {"name": "activityId", "ty": "string"},
+        {"name": "reasons", "ty": "List<string>"}
+      ],
+      "response_fields": [
+        {"name": "playerDataDelta", "ty": "PlayerDataDelta"},
+        {"name": "pushMessage", "ty": "List<PlayerPushMessage>"}
+      ],
+      "evidence": "Client 2.7.71 Torappu.Activity.ActMultiV3.ActMultiV3Service.REPORT_PARTNER and ActMultiV3ReportPartnerRequest/ActMultiV3ReportPartnerResponse."
+    },
+    {
+      "path": "/activity/multiplayerV3/setBuff",
+      "request": "ActMultiV3SetSquadEffectRequest",
+      "response": "ActMultiV3SetSquadEffectResponse",
+      "request_fields": [
+        {"name": "activityId", "ty": "string"},
+        {"name": "modeType", "ty": "ActMultiV3MapModeType"},
+        {"name": "buffId", "ty": "string"}
+      ],
+      "response_fields": [
+        {"name": "playerDataDelta", "ty": "PlayerDataDelta"},
+        {"name": "pushMessage", "ty": "List<PlayerPushMessage>"}
+      ],
+      "evidence": "Client 2.7.71 Torappu.Activity.ActMultiV3.ActMultiV3Service.SET_SQUAD_EFFECT and ActMultiV3SetSquadEffectRequest/ActMultiV3SetSquadEffectResponse."
+    },
+    {
+      "path": "/activity/multiplayerV3/setSquads",
+      "request": "ActMultiV3SetSquadRequest",
+      "response": "ActMultiV3SetSquadResponse",
+      "request_fields": [
+        {"name": "activityId", "ty": "string"},
+        {"name": "modeType", "ty": "ActMultiV3MapModeType"},
+        {"name": "prefer", "ty": "List<RequestSquadSlot>"},
+        {"name": "backup", "ty": "List<RequestSquadSlot>"}
+      ],
+      "response_fields": [
+        {"name": "playerDataDelta", "ty": "PlayerDataDelta"},
+        {"name": "pushMessage", "ty": "List<PlayerPushMessage>"}
+      ],
+      "evidence": "Client 2.7.71 Torappu.Activity.ActMultiV3.ActMultiV3Service.SET_SQUAD and ActMultiV3SetSquadRequest/ActMultiV3SetSquadResponse."
+    },
+    {
+      "path": "/activity/multiplayerV3/settleLike",
+      "request": "ActMultiV3LikePartnerRequest",
+      "response": "ActMultiV3LikePartnerResponse",
+      "request_fields": [
+        {"name": "activityId", "ty": "string"}
+      ],
+      "response_fields": [
+        {"name": "playerDataDelta", "ty": "PlayerDataDelta"},
+        {"name": "pushMessage", "ty": "List<PlayerPushMessage>"}
+      ],
+      "evidence": "Client 2.7.71 Torappu.Activity.ActMultiV3.ActMultiV3Service.SETTLE_LIKE and ActMultiV3LikePartnerRequest/ActMultiV3LikePartnerResponse."
+    },
+    {
+      "path": "/activity/multiplayerV3/startMatch",
+      "request": "ActMultiV3StartMatchRequest",
+      "response": "ActMultiV3StartMatchResponse",
+      "request_fields": [
+        {"name": "activityId", "ty": "string"},
+        {"name": "option", "ty": "ActMultiV3StartMatchRequest.Option"}
+      ],
+      "response_fields": [
+        {"name": "result", "ty": "ActMultiV3StartMatchResponse.StartMatchResultType"},
+        {"name": "playerDataDelta", "ty": "PlayerDataDelta"},
+        {"name": "pushMessage", "ty": "List<PlayerPushMessage>"}
+      ],
+      "evidence": "Client 2.7.71 Torappu.Activity.ActMultiV3.ActMultiV3Service.START_MATCH and ActMultiV3StartMatchRequest/ActMultiV3StartMatchResponse. Option contains modeList:List<string>, mentorType:int and reverse:int."
+    },
+    {
+      "path": "/activity/multiplayerV3/unlockBuff",
+      "request": "ActMultiV3UnlockSquadEffectRequest",
+      "response": "ActMultiV3UnlockSquadEffectResponse",
+      "request_fields": [
+        {"name": "activityId", "ty": "string"},
+        {"name": "buffId", "ty": "string"}
+      ],
+      "response_fields": [
+        {"name": "playerDataDelta", "ty": "PlayerDataDelta"},
+        {"name": "pushMessage", "ty": "List<PlayerPushMessage>"}
+      ],
+      "evidence": "Client 2.7.71 Torappu.Activity.ActMultiV3.ActMultiV3Service.UNLOCK_SQUAD_EFFECT and ActMultiV3UnlockSquadEffectRequest/ActMultiV3UnlockSquadEffectResponse."
+    },
+    {
       "path": "/activity/rewardMilestone",
       "request": "ActivityRewardMilestoneRequest",
       "response": "ActivityRewardMilestoneResponse",

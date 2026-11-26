@@ -1561,3 +1561,5 @@ pub const OP_TEAM_QUEST: u16 = 349;
 pub const OP_HALFIDLE: u16 = 350;
 /// 别传活动的钱包、战斗凭证及结算分区随 OP_USER_COMMIT_V2 恢复。
 pub const OP_ACT9D0: u16 = 351;
+/// 促融共竞赛季进度、奖励和对局回执，随 OP_USER_COMMIT_V2 保存已提交分区。
+pub const OP_MULTIPLAY_V3: u16 = 352;

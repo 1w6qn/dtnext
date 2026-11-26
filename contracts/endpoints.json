@@ -25403,6 +25403,529 @@
       "note": "Torappu.UI.EnemyDuel.EnemyDuelServiceCode and endpoint DTOs, PC client 2.7.71. Module service codes are outside the global ServiceCode manifest."
     },
     {
+      "service": "activity/multiplayerV3/battleFinish",
+      "path": "/activity/multiplayerV3/battleFinish",
+      "method": "POST",
+      "request": "ActMultiV3BattleFinishRequest",
+      "response": "ActMultiV3BattleFinishResponse",
+      "envelope": "delta",
+      "priority": 1,
+      "status": 200,
+      "state": "implemented",
+      "source": "client-decompiled",
+      "type_source": "client",
+      "handler": "multiplay-v3-battle-finish",
+      "auth": true,
+      "note": "Client 2.7.71 Torappu.Activity.ActMultiV3.ActMultiV3Service.BATTLE_FINISH and ActMultiV3BattleFinishRequest/ActMultiV3BattleFinishResponse.",
+      "body": {
+        "mode": "strict-object",
+        "fields": [
+          {"name": "activity_id", "wire": ["activityId"], "ty": "string", "required": true}
+        ]
+      },
+      "response_layout": {
+        "fields": [
+          {"name": "data", "kind": "json"},
+          {"name": "playerDataDelta", "kind": "delta"},
+          {"name": "push_message", "wire": "pushMessage", "kind": "optional-json"}
+        ]
+      }
+    },
+    {
+      "service": "activity/multiplayerV3/battleStart",
+      "path": "/activity/multiplayerV3/battleStart",
+      "method": "POST",
+      "request": "ActMultiV3BattleStartRequest",
+      "response": "ActMultiV3BattleStartResponse",
+      "envelope": "delta",
+      "priority": 1,
+      "status": 200,
+      "state": "implemented",
+      "source": "client-decompiled",
+      "type_source": "client",
+      "handler": "multiplay-v3-battle-start",
+      "auth": true,
+      "note": "Client 2.7.71 Torappu.Activity.ActMultiV3.ActMultiV3Service.BATTLE_START and ActMultiV3BattleStartRequest/ActMultiV3BattleStartResponse.",
+      "body": {
+        "mode": "strict-object",
+        "fields": [
+          {"name": "activity_id", "wire": ["activityId"], "ty": "string", "required": true},
+          {"name": "scene_id", "wire": ["sceneId"], "ty": "string", "required": true}
+        ]
+      },
+      "response_layout": {
+        "fields": [
+          {"name": "result", "kind": "i64"},
+          {"name": "battle_id", "wire": "battleId", "kind": "json"},
+          {"name": "playerDataDelta", "kind": "delta"},
+          {"name": "push_message", "wire": "pushMessage", "kind": "optional-json"}
+        ]
+      }
+    },
+    {
+      "service": "activity/multiplayerV3/changePhoto",
+      "path": "/activity/multiplayerV3/changePhoto",
+      "method": "POST",
+      "request": "ActMultiV3ChangePhotoRequest",
+      "response": "ActMultiV3ChangePhotoResponse",
+      "envelope": "delta",
+      "priority": 1,
+      "status": 200,
+      "state": "implemented",
+      "source": "client-decompiled",
+      "type_source": "client",
+      "handler": "multiplay-v3-change-photo",
+      "auth": true,
+      "note": "Client 2.7.71 Torappu.Activity.ActMultiV3.ActMultiV3Service.CHANGE_PHOTO and ActMultiV3ChangePhotoRequest/ActMultiV3ChangePhotoResponse.",
+      "body": {
+        "mode": "strict-object",
+        "fields": [
+          {"name": "activity_id", "wire": ["activityId"], "ty": "string", "required": true},
+          {"name": "week_reward_id", "wire": ["weekRewardId"], "ty": "string", "required": true},
+          {"name": "template_id", "wire": ["templateId"], "ty": "string", "required": true},
+          {"name": "photo_inst_id", "wire": ["photoInstId"], "ty": "string", "required": true}
+        ]
+      },
+      "response_layout": {
+        "fields": [
+          {"name": "playerDataDelta", "kind": "delta"},
+          {"name": "push_message", "wire": "pushMessage", "kind": "optional-json"}
+        ]
+      }
+    },
+    {
+      "service": "activity/multiplayerV3/changeTitle",
+      "path": "/activity/multiplayerV3/changeTitle",
+      "method": "POST",
+      "request": "ActMultiV3ChangeTitleRequest",
+      "response": "ActMultiV3ChangeTitleResponse",
+      "envelope": "delta",
+      "priority": 1,
+      "status": 200,
+      "state": "implemented",
+      "source": "client-decompiled",
+      "type_source": "client",
+      "handler": "multiplay-v3-change-title",
+      "auth": true,
+      "note": "Client 2.7.71 Torappu.Activity.ActMultiV3.ActMultiV3Service.CHANGE_TITLE and ActMultiV3ChangeTitleRequest/ActMultiV3ChangeTitleResponse.",
+      "body": {
+        "mode": "strict-object",
+        "fields": [
+          {"name": "activity_id", "wire": ["activityId"], "ty": "string", "required": true},
+          {"name": "select", "wire": ["select"], "ty": "string-list", "required": true}
+        ]
+      },
+      "response_layout": {
+        "fields": [
+          {"name": "playerDataDelta", "kind": "delta"},
+          {"name": "push_message", "wire": "pushMessage", "kind": "optional-json"}
+        ]
+      }
+    },
+    {
+      "service": "activity/multiplayerV3/commitAlbum",
+      "path": "/activity/multiplayerV3/commitAlbum",
+      "method": "POST",
+      "request": "ActMultiV3CommitAlbumRequest",
+      "response": "ActMultiV3CommitAlbumResponse",
+      "envelope": "delta",
+      "priority": 1,
+      "status": 200,
+      "state": "implemented",
+      "source": "client-decompiled",
+      "type_source": "client",
+      "handler": "multiplay-v3-commit-album",
+      "auth": true,
+      "note": "Client 2.7.71 Torappu.Activity.ActMultiV3.ActMultiV3Service.COMMIT_ALBUM and ActMultiV3CommitAlbumRequest/ActMultiV3CommitAlbumResponse.",
+      "body": {
+        "mode": "strict-object",
+        "fields": [
+          {"name": "activity_id", "wire": ["activityId"], "ty": "string", "required": true},
+          {"name": "week_reward_id", "wire": ["weekRewardId"], "ty": "string", "required": true}
+        ]
+      },
+      "response_layout": {
+        "fields": [
+          {"name": "items", "kind": "json"},
+          {"name": "playerDataDelta", "kind": "delta"},
+          {"name": "push_message", "wire": "pushMessage", "kind": "optional-json"}
+        ]
+      }
+    },
+    {
+      "service": "activity/multiplayerV3/createTeam",
+      "path": "/activity/multiplayerV3/createTeam",
+      "method": "POST",
+      "request": "ActMultiV3CreateTeamRequest",
+      "response": "ActMultiV3CreateTeamResponse",
+      "envelope": "delta",
+      "priority": 1,
+      "status": 200,
+      "state": "implemented",
+      "source": "client-decompiled",
+      "type_source": "client",
+      "handler": "multiplay-v3-create-team",
+      "auth": true,
+      "note": "Client 2.7.71 Torappu.Activity.ActMultiV3.ActMultiV3Service.CREATE_TEAM and ActMultiV3CreateTeamRequest/ActMultiV3CreateTeamResponse.",
+      "body": {
+        "mode": "strict-object",
+        "fields": [
+          {"name": "activity_id", "wire": ["activityId"], "ty": "string", "required": true}
+        ]
+      },
+      "response_layout": {
+        "fields": [
+          {"name": "result", "kind": "i64"},
+          {"name": "team", "kind": "json"},
+          {"name": "playerDataDelta", "kind": "delta"},
+          {"name": "push_message", "wire": "pushMessage", "kind": "optional-json"}
+        ]
+      }
+    },
+    {
+      "service": "activity/multiplayerV3/getInfo",
+      "path": "/activity/multiplayerV3/getInfo",
+      "method": "POST",
+      "request": "ActMultiV3QueryGetInfoRequest",
+      "response": "ActMultiV3QueryGetInfoResponse",
+      "envelope": "delta",
+      "priority": 1,
+      "status": 200,
+      "state": "implemented",
+      "source": "client-decompiled",
+      "type_source": "client",
+      "handler": "multiplay-v3-get-info",
+      "auth": true,
+      "note": "Client 2.7.71 Torappu.Activity.ActMultiV3.ActMultiV3Service.GET_INFO and ActMultiV3QueryGetInfoRequest/ActMultiV3QueryGetInfoResponse.",
+      "body": {
+        "mode": "strict-object",
+        "fields": [
+          {"name": "activity_id", "wire": ["activityId"], "ty": "string", "required": true}
+        ]
+      },
+      "response_layout": {
+        "fields": [
+          {"name": "playerDataDelta", "kind": "delta"},
+          {"name": "push_message", "wire": "pushMessage", "kind": "optional-json"}
+        ]
+      }
+    },
+    {
+      "service": "activity/multiplayerV3/guideBattleFinish",
+      "path": "/activity/multiplayerV3/guideBattleFinish",
+      "method": "POST",
+      "request": "ActMultiV3GuideBattleFinishRequest",
+      "response": "ActMultiV3GuideBattleFinishResponse",
+      "envelope": "delta",
+      "priority": 1,
+      "status": 200,
+      "state": "implemented",
+      "source": "client-decompiled",
+      "type_source": "client",
+      "handler": "multiplay-v3-guide-battle-finish",
+      "auth": true,
+      "note": "Client 2.7.71 Torappu.Activity.ActMultiV3.ActMultiV3Service.GUIDE_BATTLE_FINISH and ActMultiV3GuideBattleFinishRequest/ActMultiV3GuideBattleFinishResponse. CommonFinishBattleRequest contributes data and battleData. Mode-specific status objects are optional.",
+      "body": {
+        "mode": "strict-object",
+        "fields": [
+          {"name": "activity_id", "wire": ["activityId"], "ty": "string", "required": true},
+          {"name": "data", "wire": ["data"], "ty": "string", "required": false},
+          {"name": "battle_data", "wire": ["battleData"], "ty": "json", "required": false},
+          {"name": "give_up", "wire": ["giveUp"], "ty": "bool", "required": false},
+          {"name": "normal", "wire": ["normal"], "ty": "json", "required": false},
+          {"name": "football", "wire": ["football"], "ty": "json", "required": false},
+          {"name": "defence", "wire": ["defence"], "ty": "json", "required": false},
+          {"name": "raft", "wire": ["raft"], "ty": "json", "required": false}
+        ]
+      },
+      "response_layout": {
+        "fields": [
+          {"name": "data", "kind": "json"},
+          {"name": "result", "kind": "i64"},
+          {"name": "ap_fail_return", "wire": "apFailReturn", "kind": "i64"},
+          {"name": "item_return", "wire": "itemReturn", "kind": "json"},
+          {"name": "rewards", "kind": "json"},
+          {"name": "unusual_rewards", "wire": "unusualRewards", "kind": "json"},
+          {"name": "override_rewards", "wire": "overrideRewards", "kind": "json"},
+          {"name": "additional_rewards", "wire": "additionalRewards", "kind": "json"},
+          {"name": "diamond_material_rewards", "wire": "diamondMaterialRewards", "kind": "json"},
+          {"name": "furniture_rewards", "wire": "furnitureRewards", "kind": "json"},
+          {"name": "playerDataDelta", "kind": "delta"},
+          {"name": "push_message", "wire": "pushMessage", "kind": "optional-json"}
+        ]
+      }
+    },
+    {
+      "service": "activity/multiplayerV3/guideBattleStart",
+      "path": "/activity/multiplayerV3/guideBattleStart",
+      "method": "POST",
+      "request": "ActMultiV3GuideBattleStartRequest",
+      "response": "ActMultiV3GuideBattleStartResponse",
+      "envelope": "delta",
+      "priority": 1,
+      "status": 200,
+      "state": "implemented",
+      "source": "client-decompiled",
+      "type_source": "client",
+      "handler": "multiplay-v3-guide-battle-start",
+      "auth": true,
+      "note": "Client 2.7.71 Torappu.Activity.ActMultiV3.ActMultiV3Service.GUIDE_BATTLE_START and ActMultiV3GuideBattleStartRequest/ActMultiV3GuideBattleStartResponse.",
+      "body": {
+        "mode": "strict-object",
+        "fields": [
+          {"name": "activity_id", "wire": ["activityId"], "ty": "string", "required": true},
+          {"name": "stage_id", "wire": ["stageId"], "ty": "string", "required": true}
+        ]
+      },
+      "response_layout": {
+        "fields": [
+          {"name": "result", "kind": "i64"},
+          {"name": "battle_id", "wire": "battleId", "kind": "json"},
+          {"name": "playerDataDelta", "kind": "delta"},
+          {"name": "push_message", "wire": "pushMessage", "kind": "optional-json"}
+        ]
+      }
+    },
+    {
+      "service": "activity/multiplayerV3/joinTeam",
+      "path": "/activity/multiplayerV3/joinTeam",
+      "method": "POST",
+      "request": "ActMultiV3JoinTeamRequest",
+      "response": "ActMultiV3JoinTeamResponse",
+      "envelope": "delta",
+      "priority": 1,
+      "status": 200,
+      "state": "implemented",
+      "source": "client-decompiled",
+      "type_source": "client",
+      "handler": "multiplay-v3-join-team",
+      "auth": true,
+      "note": "Client 2.7.71 Torappu.Activity.ActMultiV3.ActMultiV3Service.JOIN_TEAM and ActMultiV3JoinTeamRequest/ActMultiV3JoinTeamResponse.",
+      "body": {
+        "mode": "strict-object",
+        "fields": [
+          {"name": "activity_id", "wire": ["activityId"], "ty": "string", "required": true},
+          {"name": "team_id", "wire": ["teamId"], "ty": "string", "required": true}
+        ]
+      },
+      "response_layout": {
+        "fields": [
+          {"name": "result", "kind": "i64"},
+          {"name": "team", "kind": "json"},
+          {"name": "playerDataDelta", "kind": "delta"},
+          {"name": "push_message", "wire": "pushMessage", "kind": "optional-json"}
+        ]
+      }
+    },
+    {
+      "service": "activity/multiplayerV3/queryMatch",
+      "path": "/activity/multiplayerV3/queryMatch",
+      "method": "POST",
+      "request": "ActMultiV3QueryMatchRequest",
+      "response": "ActMultiV3QueryMatchResponse",
+      "envelope": "delta",
+      "priority": 1,
+      "status": 200,
+      "state": "implemented",
+      "source": "client-decompiled",
+      "type_source": "client",
+      "handler": "multiplay-v3-query-match",
+      "auth": true,
+      "note": "Client 2.7.71 Torappu.Activity.ActMultiV3.ActMultiV3Service.QUERY_MATCH and ActMultiV3QueryMatchRequest/ActMultiV3QueryMatchResponse. needLeave is integer 0/1. The client keeps polling on result=0 with team=null.",
+      "body": {
+        "mode": "strict-object",
+        "fields": [
+          {"name": "activity_id", "wire": ["activityId"], "ty": "string", "required": true},
+          {"name": "need_leave", "wire": ["needLeave"], "ty": "i64", "required": false}
+        ]
+      },
+      "response_layout": {
+        "fields": [
+          {"name": "result", "kind": "json"},
+          {"name": "team", "kind": "json"},
+          {"name": "playerDataDelta", "kind": "delta"},
+          {"name": "push_message", "wire": "pushMessage", "kind": "optional-json"}
+        ]
+      }
+    },
+    {
+      "service": "activity/multiplayerV3/report",
+      "path": "/activity/multiplayerV3/report",
+      "method": "POST",
+      "request": "ActMultiV3ReportPartnerRequest",
+      "response": "ActMultiV3ReportPartnerResponse",
+      "envelope": "delta",
+      "priority": 1,
+      "status": 200,
+      "state": "implemented",
+      "source": "client-decompiled",
+      "type_source": "client",
+      "handler": "multiplay-v3-report",
+      "auth": true,
+      "note": "Client 2.7.71 Torappu.Activity.ActMultiV3.ActMultiV3Service.REPORT_PARTNER and ActMultiV3ReportPartnerRequest/ActMultiV3ReportPartnerResponse.",
+      "body": {
+        "mode": "strict-object",
+        "fields": [
+          {"name": "activity_id", "wire": ["activityId"], "ty": "string", "required": true},
+          {"name": "reasons", "wire": ["reasons"], "ty": "string-list", "required": true}
+        ]
+      },
+      "response_layout": {
+        "fields": [
+          {"name": "playerDataDelta", "kind": "delta"},
+          {"name": "push_message", "wire": "pushMessage", "kind": "optional-json"}
+        ]
+      }
+    },
+    {
+      "service": "activity/multiplayerV3/setBuff",
+      "path": "/activity/multiplayerV3/setBuff",
+      "method": "POST",
+      "request": "ActMultiV3SetSquadEffectRequest",
+      "response": "ActMultiV3SetSquadEffectResponse",
+      "envelope": "delta",
+      "priority": 1,
+      "status": 200,
+      "state": "implemented",
+      "source": "client-decompiled",
+      "type_source": "client",
+      "handler": "multiplay-v3-set-buff",
+      "auth": true,
+      "note": "Client 2.7.71 Torappu.Activity.ActMultiV3.ActMultiV3Service.SET_SQUAD_EFFECT and ActMultiV3SetSquadEffectRequest/ActMultiV3SetSquadEffectResponse.",
+      "body": {
+        "mode": "strict-object",
+        "fields": [
+          {"name": "activity_id", "wire": ["activityId"], "ty": "string", "required": true},
+          {"name": "mode_type", "wire": ["modeType"], "ty": "string", "required": true},
+          {"name": "buff_id", "wire": ["buffId"], "ty": "string", "required": true}
+        ]
+      },
+      "response_layout": {
+        "fields": [
+          {"name": "playerDataDelta", "kind": "delta"},
+          {"name": "push_message", "wire": "pushMessage", "kind": "optional-json"}
+        ]
+      }
+    },
+    {
+      "service": "activity/multiplayerV3/setSquads",
+      "path": "/activity/multiplayerV3/setSquads",
+      "method": "POST",
+      "request": "ActMultiV3SetSquadRequest",
+      "response": "ActMultiV3SetSquadResponse",
+      "envelope": "delta",
+      "priority": 1,
+      "status": 200,
+      "state": "implemented",
+      "source": "client-decompiled",
+      "type_source": "client",
+      "handler": "multiplay-v3-set-squads",
+      "auth": true,
+      "note": "Client 2.7.71 Torappu.Activity.ActMultiV3.ActMultiV3Service.SET_SQUAD and ActMultiV3SetSquadRequest/ActMultiV3SetSquadResponse.",
+      "body": {
+        "mode": "strict-object",
+        "fields": [
+          {"name": "activity_id", "wire": ["activityId"], "ty": "string", "required": true},
+          {"name": "mode_type", "wire": ["modeType"], "ty": "string", "required": true},
+          {"name": "prefer", "wire": ["prefer"], "ty": "json", "required": true},
+          {"name": "backup", "wire": ["backup"], "ty": "json", "required": true}
+        ]
+      },
+      "response_layout": {
+        "fields": [
+          {"name": "playerDataDelta", "kind": "delta"},
+          {"name": "push_message", "wire": "pushMessage", "kind": "optional-json"}
+        ]
+      }
+    },
+    {
+      "service": "activity/multiplayerV3/settleLike",
+      "path": "/activity/multiplayerV3/settleLike",
+      "method": "POST",
+      "request": "ActMultiV3LikePartnerRequest",
+      "response": "ActMultiV3LikePartnerResponse",
+      "envelope": "delta",
+      "priority": 1,
+      "status": 200,
+      "state": "implemented",
+      "source": "client-decompiled",
+      "type_source": "client",
+      "handler": "multiplay-v3-settle-like",
+      "auth": true,
+      "note": "Client 2.7.71 Torappu.Activity.ActMultiV3.ActMultiV3Service.SETTLE_LIKE and ActMultiV3LikePartnerRequest/ActMultiV3LikePartnerResponse.",
+      "body": {
+        "mode": "strict-object",
+        "fields": [
+          {"name": "activity_id", "wire": ["activityId"], "ty": "string", "required": true}
+        ]
+      },
+      "response_layout": {
+        "fields": [
+          {"name": "playerDataDelta", "kind": "delta"},
+          {"name": "push_message", "wire": "pushMessage", "kind": "optional-json"}
+        ]
+      }
+    },
+    {
+      "service": "activity/multiplayerV3/startMatch",
+      "path": "/activity/multiplayerV3/startMatch",
+      "method": "POST",
+      "request": "ActMultiV3StartMatchRequest",
+      "response": "ActMultiV3StartMatchResponse",
+      "envelope": "delta",
+      "priority": 1,
+      "status": 200,
+      "state": "implemented",
+      "source": "client-decompiled",
+      "type_source": "client",
+      "handler": "multiplay-v3-start-match",
+      "auth": true,
+      "note": "Client 2.7.71 Torappu.Activity.ActMultiV3.ActMultiV3Service.START_MATCH and ActMultiV3StartMatchRequest/ActMultiV3StartMatchResponse. Option contains modeList:List<string>, mentorType:int and reverse:int.",
+      "body": {
+        "mode": "strict-object",
+        "fields": [
+          {"name": "activity_id", "wire": ["activityId"], "ty": "string", "required": true},
+          {"name": "option", "wire": ["option"], "ty": "json", "required": true}
+        ]
+      },
+      "response_layout": {
+        "fields": [
+          {"name": "result", "kind": "json"},
+          {"name": "playerDataDelta", "kind": "delta"},
+          {"name": "push_message", "wire": "pushMessage", "kind": "optional-json"}
+        ]
+      }
+    },
+    {
+      "service": "activity/multiplayerV3/unlockBuff",
+      "path": "/activity/multiplayerV3/unlockBuff",
+      "method": "POST",
+      "request": "ActMultiV3UnlockSquadEffectRequest",
+      "response": "ActMultiV3UnlockSquadEffectResponse",
+      "envelope": "delta",
+      "priority": 1,
+      "status": 200,
+      "state": "implemented",
+      "source": "client-decompiled",
+      "type_source": "client",
+      "handler": "multiplay-v3-unlock-buff",
+      "auth": true,
+      "note": "Client 2.7.71 Torappu.Activity.ActMultiV3.ActMultiV3Service.UNLOCK_SQUAD_EFFECT and ActMultiV3UnlockSquadEffectRequest/ActMultiV3UnlockSquadEffectResponse.",
+      "body": {
+        "mode": "strict-object",
+        "fields": [
+          {"name": "activity_id", "wire": ["activityId"], "ty": "string", "required": true},
+          {"name": "buff_id", "wire": ["buffId"], "ty": "string", "required": true}
+        ]
+      },
+      "response_layout": {
+        "fields": [
+          {"name": "playerDataDelta", "kind": "delta"},
+          {"name": "push_message", "wire": "pushMessage", "kind": "optional-json"}
+        ]
+      }
+    },
+    {
       "service": "activity/enemyDuel/startMatch",
       "path": "/activity/enemyDuel/startMatch",
       "method": "POST",

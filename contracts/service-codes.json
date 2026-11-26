@@ -889,6 +889,142 @@
    "note": "PC 2.7.71 Torappu.Activity.Act12side.UI.CharmService.SET_SQUAD。"
   },
   {
+   "code": "ACT_MULTI_V3_BATTLE_FINISH",
+   "path": "/activity/multiplayerV3/battleFinish",
+   "raw_path": "/activity/multiplayerV3/battleFinish",
+   "match": "exact",
+   "refs": 0,
+   "note": "Client 2.7.71 Torappu.Activity.ActMultiV3.ActMultiV3Service.BATTLE_FINISH."
+  },
+  {
+   "code": "ACT_MULTI_V3_BATTLE_START",
+   "path": "/activity/multiplayerV3/battleStart",
+   "raw_path": "/activity/multiplayerV3/battleStart",
+   "match": "exact",
+   "refs": 0,
+   "note": "Client 2.7.71 Torappu.Activity.ActMultiV3.ActMultiV3Service.BATTLE_START."
+  },
+  {
+   "code": "ACT_MULTI_V3_CHANGE_PHOTO",
+   "path": "/activity/multiplayerV3/changePhoto",
+   "raw_path": "/activity/multiplayerV3/changePhoto",
+   "match": "exact",
+   "refs": 0,
+   "note": "Client 2.7.71 Torappu.Activity.ActMultiV3.ActMultiV3Service.CHANGE_PHOTO."
+  },
+  {
+   "code": "ACT_MULTI_V3_CHANGE_TITLE",
+   "path": "/activity/multiplayerV3/changeTitle",
+   "raw_path": "/activity/multiplayerV3/changeTitle",
+   "match": "exact",
+   "refs": 0,
+   "note": "Client 2.7.71 Torappu.Activity.ActMultiV3.ActMultiV3Service.CHANGE_TITLE."
+  },
+  {
+   "code": "ACT_MULTI_V3_COMMIT_ALBUM",
+   "path": "/activity/multiplayerV3/commitAlbum",
+   "raw_path": "/activity/multiplayerV3/commitAlbum",
+   "match": "exact",
+   "refs": 0,
+   "note": "Client 2.7.71 Torappu.Activity.ActMultiV3.ActMultiV3Service.COMMIT_ALBUM."
+  },
+  {
+   "code": "ACT_MULTI_V3_CREATE_TEAM",
+   "path": "/activity/multiplayerV3/createTeam",
+   "raw_path": "/activity/multiplayerV3/createTeam",
+   "match": "exact",
+   "refs": 0,
+   "note": "Client 2.7.71 Torappu.Activity.ActMultiV3.ActMultiV3Service.CREATE_TEAM."
+  },
+  {
+   "code": "ACT_MULTI_V3_GET_INFO",
+   "path": "/activity/multiplayerV3/getInfo",
+   "raw_path": "/activity/multiplayerV3/getInfo",
+   "match": "exact",
+   "refs": 0,
+   "note": "Client 2.7.71 Torappu.Activity.ActMultiV3.ActMultiV3Service.GET_INFO."
+  },
+  {
+   "code": "ACT_MULTI_V3_GUIDE_BATTLE_FINISH",
+   "path": "/activity/multiplayerV3/guideBattleFinish",
+   "raw_path": "/activity/multiplayerV3/guideBattleFinish",
+   "match": "exact",
+   "refs": 0,
+   "note": "Client 2.7.71 Torappu.Activity.ActMultiV3.ActMultiV3Service.GUIDE_BATTLE_FINISH."
+  },
+  {
+   "code": "ACT_MULTI_V3_GUIDE_BATTLE_START",
+   "path": "/activity/multiplayerV3/guideBattleStart",
+   "raw_path": "/activity/multiplayerV3/guideBattleStart",
+   "match": "exact",
+   "refs": 0,
+   "note": "Client 2.7.71 Torappu.Activity.ActMultiV3.ActMultiV3Service.GUIDE_BATTLE_START."
+  },
+  {
+   "code": "ACT_MULTI_V3_JOIN_TEAM",
+   "path": "/activity/multiplayerV3/joinTeam",
+   "raw_path": "/activity/multiplayerV3/joinTeam",
+   "match": "exact",
+   "refs": 0,
+   "note": "Client 2.7.71 Torappu.Activity.ActMultiV3.ActMultiV3Service.JOIN_TEAM."
+  },
+  {
+   "code": "ACT_MULTI_V3_QUERY_MATCH",
+   "path": "/activity/multiplayerV3/queryMatch",
+   "raw_path": "/activity/multiplayerV3/queryMatch",
+   "match": "exact",
+   "refs": 0,
+   "note": "Client 2.7.71 Torappu.Activity.ActMultiV3.ActMultiV3Service.QUERY_MATCH."
+  },
+  {
+   "code": "ACT_MULTI_V3_REPORT_PARTNER",
+   "path": "/activity/multiplayerV3/report",
+   "raw_path": "/activity/multiplayerV3/report",
+   "match": "exact",
+   "refs": 0,
+   "note": "Client 2.7.71 Torappu.Activity.ActMultiV3.ActMultiV3Service.REPORT_PARTNER."
+  },
+  {
+   "code": "ACT_MULTI_V3_SET_SQUAD_EFFECT",
+   "path": "/activity/multiplayerV3/setBuff",
+   "raw_path": "/activity/multiplayerV3/setBuff",
+   "match": "exact",
+   "refs": 0,
+   "note": "Client 2.7.71 Torappu.Activity.ActMultiV3.ActMultiV3Service.SET_SQUAD_EFFECT."
+  },
+  {
+   "code": "ACT_MULTI_V3_SET_SQUAD",
+   "path": "/activity/multiplayerV3/setSquads",
+   "raw_path": "/activity/multiplayerV3/setSquads",
+   "match": "exact",
+   "refs": 0,
+   "note": "Client 2.7.71 Torappu.Activity.ActMultiV3.ActMultiV3Service.SET_SQUAD."
+  },
+  {
+   "code": "ACT_MULTI_V3_SETTLE_LIKE",
+   "path": "/activity/multiplayerV3/settleLike",
+   "raw_path": "/activity/multiplayerV3/settleLike",
+   "match": "exact",
+   "refs": 0,
+   "note": "Client 2.7.71 Torappu.Activity.ActMultiV3.ActMultiV3Service.SETTLE_LIKE."
+  },
+  {
+   "code": "ACT_MULTI_V3_START_MATCH",
+   "path": "/activity/multiplayerV3/startMatch",
+   "raw_path": "/activity/multiplayerV3/startMatch",
+   "match": "exact",
+   "refs": 0,
+   "note": "Client 2.7.71 Torappu.Activity.ActMultiV3.ActMultiV3Service.START_MATCH."
+  },
+  {
+   "code": "ACT_MULTI_V3_UNLOCK_SQUAD_EFFECT",
+   "path": "/activity/multiplayerV3/unlockBuff",
+   "raw_path": "/activity/multiplayerV3/unlockBuff",
+   "match": "exact",
+   "refs": 0,
+   "note": "Client 2.7.71 Torappu.Activity.ActMultiV3.ActMultiV3Service.UNLOCK_SQUAD_EFFECT."
+  },
+  {
    "code": "REWARD_MILESTONE",
    "path": "/activity/rewardMilestone",
    "raw_path": "/activity/rewardMilestone",

@@ -264,6 +264,17 @@ async fn main() -> anyhow::Result<()> {
     };
     let enemy_duel_port = enemy_duel_listener.as_ref()
         .map(|listener| listener.local_addr().map(|addr| addr.port())).transpose()?;
+    let multiplay_v3_listener = match dtnext_net::multiplay_v3::bind(
+        listener.local_addr()?.ip(), cfg.multiplay_v3_listen.as_deref(),
+    ).await {
+        Ok(listener) => Some(listener),
+        Err(error) => {
+            tracing::warn!(%error, "MultiplayV3 TCP listener unavailable");
+            None
+        }
+    };
+    let multiplay_v3_port = multiplay_v3_listener.as_ref()
+        .map(|listener| listener.local_addr().map(|addr| addr.port())).transpose()?;
     let state = Arc::new(dtnext_net::ServerState::new(
         cfg.server_uid.clone(),
         cfg.dev_secret.clone(),
@@ -274,7 +285,8 @@ async fn main() -> anyhow::Result<()> {
         capture,
     ).with_arkhub(arkhub_port, cfg.arkhub_host.clone())
         .with_autochess(autochess_port, cfg.autochess_host.clone())
-        .with_enemy_duel(enemy_duel_port, cfg.enemy_duel_host.clone()));
+        .with_enemy_duel(enemy_duel_port, cfg.enemy_duel_host.clone())
+        .with_multiplay_v3(multiplay_v3_port, cfg.multiplay_v3_host.clone()));
     let clock = Clock::new(frozen);
     let arkhub_task = arkhub_listener.map(|listener| {
         let state = Arc::clone(&state);
@@ -298,6 +310,14 @@ async fn main() -> anyhow::Result<()> {
         tokio::spawn(async move {
             if let Err(error) = dtnext_net::enemy_duel::serve(listener, clock, state).await {
                 tracing::warn!(%error, "EnemyDuel TCP listener stopped");
+            }
+        })
+    });
+    let multiplay_v3_task = multiplay_v3_listener.map(|listener| {
+        let state = Arc::clone(&state);
+        tokio::spawn(async move {
+            if let Err(error) = dtnext_net::multiplay_v3::serve(listener, clock, state).await {
+                tracing::warn!(%error, "MultiplayV3 TCP listener stopped");
             }
         })
     });
@@ -393,6 +413,10 @@ async fn main() -> anyhow::Result<()> {
         task.abort();
     }
     if let Some(task) = enemy_duel_task {
+        task.abort();
+        let _ = task.await;
+    }
+    if let Some(task) = multiplay_v3_task {
         task.abort();
         let _ = task.await;
     }

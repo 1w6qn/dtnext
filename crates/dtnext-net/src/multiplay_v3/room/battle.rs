@@ -1,0 +1,502 @@
+use std::collections::BTreeMap;
+use std::io;
+use std::time::Duration;
+
+use rand::{RngCore, rngs::OsRng};
+use serde_json::{Value, json};
+use tokio::time::Instant;
+
+use crate::autochess::codec::{Frame, Writer};
+
+use super::super::wire::{self, Message, Settlement};
+use super::super::{BattleFinish, BattleStart, IDLE_TIMEOUT, ticket};
+use super::{Card, Room, Seat};
+
+const LOAD_TIMEOUT: Duration = Duration::from_secs(60);
+const SCENE_TIMEOUT: Duration = Duration::from_secs(20 * 60);
+const SETTLE_TIMEOUT: Duration = Duration::from_secs(30);
+const DELIVER_RETRY: Duration = Duration::from_secs(5);
+const DELIVER_TIMEOUT: Duration = Duration::from_secs(5 * 60);
+const STEP_MS: u32 = 100;
+const HISTORY_BATCH_BYTES: usize = 128 * 1024;
+const HISTORY_BYTES: usize = 1024 * 1024;
+const INPUT_LIMIT: usize = 64 * 1024;
+
+pub(in crate::multiplay_v3) struct ScenePlayer {
+    pub token: String,
+    pub position: i8,
+    pub cards: Vec<Card>,
+    pub buff: String,
+    profile: Value,
+    seat: Option<Seat>,
+    ready: bool,
+    pending: Vec<Vec<u8>>,
+    pending_bytes: usize,
+    settlement: Option<Settlement>,
+    delivery: Delivery,
+}
+
+enum Delivery {
+    Idle,
+    Waiting(Instant),
+    Sending,
+    Recorded,
+}
+
+impl ScenePlayer {
+    fn send(&self, frame: Frame) -> io::Result<()> {
+        if let Some(seat) = &self.seat {
+            seat.send(frame)?;
+        }
+        Ok(())
+    }
+}
+
+pub(in crate::multiplay_v3) struct Scene {
+    pub id: String,
+    pub stage: String,
+    pub when: i64,
+    pub deadline: i64,
+    pub seed: i32,
+    pub reverse: bool,
+    pub players: BTreeMap<String, ScenePlayer>,
+    pub created: Instant,
+    mode: String,
+    mentor: String,
+    started: Option<i64>,
+    closed: Option<(Instant, i64, u8)>,
+    withdrawn: Option<String>,
+    next_step: Option<Instant>,
+    history: Vec<Frame>,
+    history_bytes: usize,
+    checksums: BTreeMap<i32, (String, u32, i32)>,
+    settle_after: Option<Instant>,
+    pause: Option<String>,
+    paused: bool,
+}
+
+impl Scene {
+    pub fn new(room: &Room, now: i64) -> Self {
+        let players = room.members.iter().map(|(uid, member)| {
+            let source = if room.reverse {
+                room.members.iter().find(|(other, _)| *other != uid).map_or(member, |(_, other)| other)
+            } else {
+                member
+            };
+            let profile = json!({
+                "uid":uid,
+                "nickName":member.profile["nickName"].as_str().or(member.profile["nickname"].as_str()).unwrap_or(uid),
+                "nickNumber":member.profile["nickNumber"],
+                "avatar":member.profile["avatar"],
+                "secretary":member.profile["secretary"],
+                "secretarySkinId":member.profile["secretarySkinId"],
+                "secretarySkinSp":member.profile["secretarySkinSp"],
+                "level":member.profile["level"],
+                "title":member.profile["title"],
+            });
+            (uid.clone(), ScenePlayer {
+                token: ticket(),
+                position: member.position,
+                cards: source.selected.clone(),
+                buff: source.buff.clone(),
+                profile,
+                seat: None,
+                ready: false,
+                pending: Vec::new(),
+                pending_bytes: 0,
+                settlement: None,
+                        delivery: Delivery::Idle,
+            })
+        }).collect();
+        Self {
+            id: ticket(),
+            stage: room.stage.clone(),
+            when: now,
+            deadline: now + SCENE_TIMEOUT.as_secs() as i64,
+            seed: (OsRng.next_u32() & i32::MAX as u32) as i32,
+            reverse: room.reverse,
+            players,
+            created: Instant::now(),
+            mode: room.mode.clone(),
+            mentor: room.mentor_uid.clone(),
+            started: None,
+            closed: None,
+            withdrawn: None,
+            next_step: None,
+            history: Vec::new(),
+            history_bytes: 0,
+            checksums: BTreeMap::new(),
+            settle_after: None,
+            pause: None,
+            paused: false,
+        }
+    }
+
+    pub fn battle(&self, uid: &str) -> Option<BattleStart> {
+        let mine = self.players.get(uid)?;
+        let (partner_uid, partner) = self.players.iter().find(|(other, _)| *other != uid)?;
+        let chars = |player: &ScenePlayer| {
+            player
+                .cards
+                .iter()
+                .map(|card| {
+                    json!({
+                        "charId":card.char_id, "currentTmpl":card.template, "skinId":card.skin,
+                    })
+                })
+                .collect::<Vec<_>>()
+        };
+        Some(BattleStart {
+            scene_id: self.id.clone(),
+            stage_id: self.stage.clone(),
+            mode_id: self.mode.clone(),
+            partner_uid: partner_uid.clone(),
+            reverse: self.reverse,
+            mentor: self.mentor == uid,
+            photo_players: json!({
+                "mine":mine.profile,"mate":partner.profile,
+                "mineChars":chars(mine),"mateChars":chars(partner),
+            }),
+        })
+    }
+
+    pub fn finish(&self, uid: &str) -> Option<BattleFinish> {
+        let (_, _, reason) = self.closed?;
+        let battle = self.battle(uid)?;
+        let outcome = match (reason, self.withdrawn.as_deref()) {
+            (_, Some(withdrawn)) => {
+                json!({"earlyQuit":true,"mateQuit":withdrawn != uid,"win":false})
+            }
+            (0, _) => self.players.get(uid)?.settlement.as_ref()?.outcome(),
+            _ => return None,
+        };
+        Some(BattleFinish { battle, outcome })
+    }
+
+    pub fn connect(&mut self, uid: &str, token: &str, seat: Seat, now: i64) -> Option<()> {
+        let player = self.players.get(uid)?;
+        if player.token != token {
+            return None;
+        }
+        seat.send(wire::scene_join(self, uid, now).ok()?).ok()?;
+        self.players.get_mut(uid)?.seat = Some(seat);
+        if let Some((_, end, reason)) = self.closed {
+            let player = self.players.get(uid)?;
+            if reason != 0 {
+                player.send(wire::number(110, reason)).ok()?;
+            } else if let Some(result) = player.settlement.as_ref().filter(|_| self.delivered_all())
+            {
+                player
+                    .send(wire::settled(
+                        result.result,
+                        self.started.unwrap_or(self.when),
+                        end,
+                    ))
+                    .ok()?;
+            }
+        }
+        self.broadcast(wire::uid_number(216, uid, 0).ok()?);
+        Some(())
+    }
+
+    pub fn ended(&self) -> bool {
+        self.closed.is_some()
+    }
+
+    pub fn expired(&self) -> bool {
+        self.closed.is_some_and(|(when, _, _)| {
+            when.elapsed() >= IDLE_TIMEOUT
+                && (when.elapsed() >= DELIVER_TIMEOUT || self.delivered_all())
+        })
+    }
+
+    pub fn delivered_all(&self) -> bool {
+        self.players
+            .values()
+            .all(|player| matches!(player.delivery, Delivery::Idle | Delivery::Recorded))
+    }
+
+    pub fn outcomes(&mut self, limit: usize) -> Vec<(String, i64, BattleFinish)> {
+        let Some((_, now, _)) = self.closed else {
+            return Vec::new();
+        };
+        let instant = Instant::now();
+        let mut outcomes = Vec::new();
+        for uid in self.players.iter().filter(|(_, player)| {
+            matches!(player.delivery, Delivery::Waiting(retry) if retry <= instant)
+        }).map(|(uid, _)| uid.clone()).take(limit).collect::<Vec<_>>() {
+            if let Some(finish) = self.finish(&uid) {
+                self.players.get_mut(&uid).unwrap().delivery = Delivery::Sending;
+                outcomes.push((uid, now, finish));
+            }
+        }
+        outcomes
+    }
+
+    pub fn delivered(&mut self, uid: &str, recorded: bool) {
+        let pending = !self.delivered_all();
+        if let Some(player) = self.players.get_mut(uid) {
+            player.delivery = if recorded {
+                Delivery::Recorded
+            } else {
+                Delivery::Waiting(Instant::now() + DELIVER_RETRY)
+            };
+        }
+        if pending && self.delivered_all() {
+            if let Some((_, end, 0)) = self.closed {
+                let start = self.started.unwrap_or(self.when);
+                for player in self.players.values() {
+                    if let Some(result) = &player.settlement {
+                        let _ = player.send(wire::settled(result.result, start, end));
+                    }
+                }
+            }
+        }
+    }
+
+    pub fn remaining(&self) -> Duration {
+        SCENE_TIMEOUT.saturating_sub(self.created.elapsed())
+    }
+
+    pub fn disconnect(&mut self, uid: &str, id: u64) {
+        if let Some(player) = self.players.get_mut(uid) {
+            if player.seat.as_ref().is_some_and(|seat| seat.id == id) {
+                player.seat = None;
+                if let Ok(frame) = wire::uid_number(216, uid, 2) {
+                    self.broadcast(frame);
+                }
+            }
+        }
+    }
+
+    fn broadcast(&self, frame: Frame) {
+        for player in self.players.values() {
+            let _ = player.send(frame.clone());
+        }
+    }
+
+    fn close(&mut self, reason: u8, now: i64) {
+        self.closed = Some((Instant::now(), now, reason));
+        self.history.clear();
+        self.checksums.clear();
+        for player in self.players.values_mut() {
+            player.pending.clear();
+            if reason == 0 || self.withdrawn.is_some() {
+                player.delivery = Delivery::Waiting(Instant::now());
+            }
+            if reason != 0 {
+                let _ = player.send(wire::number(110, reason));
+            }
+        }
+    }
+
+    fn step(&mut self) -> io::Result<()> {
+        let mut movements = Vec::new();
+        for player in self.players.values_mut() {
+            movements.append(&mut player.pending);
+            player.pending_bytes = 0;
+        }
+        let frame = wire::step(self.history.len() as u32, STEP_MS, &movements)?;
+        if self.history_bytes + frame.body.len() > HISTORY_BYTES {
+            return Err(wire::invalid());
+        }
+        self.history_bytes += frame.body.len();
+        self.broadcast(frame.clone());
+        self.history.push(frame);
+        Ok(())
+    }
+
+    fn history(&self, player: &ScenePlayer, seq: usize) -> io::Result<()> {
+        let mut batch = Vec::new();
+        let mut len = 2;
+        for frame in self.history.iter().skip(seq) {
+            if len + frame.body.len() > HISTORY_BATCH_BYTES && !batch.is_empty() {
+                player.send(wire::history(&batch)?)?;
+                batch.clear();
+                len = 2;
+            }
+            len += frame.body.len();
+            batch.push(frame);
+        }
+        player.send(wire::history(&batch)?)
+    }
+
+    pub fn handle(&mut self, uid: &str, id: u64, msg: Message, now: i64) -> io::Result<()> {
+        let player = self.players.get(uid).ok_or_else(wire::invalid)?;
+        if !player.seat.as_ref().is_some_and(|seat| seat.id == id) {
+            return Err(wire::invalid());
+        }
+        if self.ended() {
+            return Ok(());
+        }
+        let started = self.started.is_some();
+        match msg {
+            Message::Ready => {
+                self.players.get_mut(uid).unwrap().ready = true;
+                self.players[uid].send(wire::empty(104))?;
+                if !started
+                    && self
+                        .players
+                        .values()
+                        .all(|player| player.ready && player.seat.is_some())
+                {
+                    self.started = Some(now);
+                    self.next_step =
+                        Some(Instant::now() + Duration::from_millis(u64::from(STEP_MS)));
+                }
+            }
+            Message::Step if started => {
+                // Scene steps are produced once by the room clock and shared by both seats.
+            }
+            Message::History(seq) if started => self.history(player, seq as usize)?,
+            Message::Action(movements)
+                if started && player.ready && !self.paused && self.settle_after.is_none() =>
+            {
+                let position = player.position as u8;
+                let player = self.players.get_mut(uid).unwrap();
+                for mut movement in movements {
+                    movement[0] = position;
+                    player.pending_bytes += movement.len();
+                    if player.pending_bytes > INPUT_LIMIT {
+                        return Err(wire::invalid());
+                    }
+                    player.pending.push(movement);
+                }
+                player.send(wire::empty(112))?;
+            }
+            Message::Check(seq, checksum, hp) if started && seq >= 0 => {
+                if let Some((first, previous, old_hp)) = self.checksums.get(&seq) {
+                    if first != uid {
+                        if *previous != checksum || *old_hp != hp {
+                            let mut out = Writer::new();
+                            out.write_i32(seq);
+                            self.broadcast(wire::frame(116, out));
+                            self.close(5, now);
+                            return Ok(());
+                        }
+                        self.checksums.remove(&seq);
+                    }
+                } else if self.checksums.len() < 256 {
+                    self.checksums.insert(seq, (uid.to_owned(), checksum, hp));
+                }
+            }
+            Message::Mark(mut mark) if started => {
+                mark[0] = player.position as u8;
+                self.broadcast(Frame {
+                    message_id: 120,
+                    body: mark,
+                });
+            }
+            Message::Pause(action) if started => self.pause(uid, action)?,
+            Message::Status => {
+                for (uid, other) in &self.players {
+                    player.send(wire::uid_number(
+                        216,
+                        uid,
+                        if other.seat.is_some() { 0 } else { 2 },
+                    )?)?;
+                }
+            }
+            Message::Quit => {
+                self.withdrawn = Some(uid.to_owned());
+                player.send(wire::empty(106))?;
+                self.broadcast(wire::uid_number(216, uid, 1)?);
+                self.close(3, now);
+            }
+            Message::End => self.close(3, now),
+            Message::Settle(settle)
+                if started
+                    && player.ready
+                    && settle.result <= 1
+                    && settle.hp >= 0
+                    && settle.kills >= 0 =>
+            {
+                if player.settlement.is_some() {
+                    return Ok(());
+                }
+                self.players.get_mut(uid).unwrap().settlement = Some(settle);
+                self.settle_after
+                    .get_or_insert(Instant::now() + SETTLE_TIMEOUT);
+                let claims = self
+                    .players
+                    .values()
+                    .filter_map(|member| member.settlement.as_ref())
+                    .collect::<Vec<_>>();
+                if let [a, b] = claims.as_slice() {
+                    let verified = a.result == b.result
+                        && a.checksum == b.checksum
+                        && a.hp == b.hp
+                        && a.kills == b.kills
+                        && result_matches(a, b);
+                    self.close(if verified { 0 } else { 5 }, now);
+                }
+            }
+            _ => {}
+        }
+        Ok(())
+    }
+
+    fn pause(&mut self, uid: &str, action: i8) -> io::Result<()> {
+        match action {
+            1 if !self.paused && self.pause.is_some() && self.pause.as_deref() != Some(uid) => {
+                self.paused = true;
+                self.pause = None;
+                self.broadcast(wire::uid_number(212, uid, 100)?);
+            }
+            1 if !self.paused => {
+                self.pause = Some(uid.to_owned());
+                self.broadcast(wire::uid_number(212, uid, 1)?);
+            }
+            2 if self.paused => {
+                self.paused = false;
+                self.next_step = Some(Instant::now() + Duration::from_millis(u64::from(STEP_MS)));
+                self.broadcast(wire::uid_number(212, uid, 101)?);
+            }
+            3 | 4 if self.pause.is_some() => {
+                self.pause = None;
+                self.broadcast(wire::uid_number(212, uid, action as u8)?);
+            }
+            _ => {}
+        }
+        Ok(())
+    }
+
+    pub fn tick(&mut self, now: i64) {
+        if self.ended() {
+            return;
+        }
+        let instant = Instant::now();
+        if self.started.is_none() && self.created.elapsed() >= LOAD_TIMEOUT {
+            self.close(1, now);
+        } else if self.remaining().is_zero() {
+            self.close(4, now);
+        } else if self
+            .settle_after
+            .is_some_and(|deadline| instant >= deadline)
+        {
+            self.close(2, now);
+        } else if !self.paused {
+            if let Some(next) = self.next_step.filter(|next| instant >= *next) {
+                self.next_step = Some(next + Duration::from_millis(u64::from(STEP_MS)));
+                if self.step().is_err() {
+                    self.close(4, now);
+                }
+            }
+        }
+    }
+}
+
+fn result_matches(a: &Settlement, b: &Settlement) -> bool {
+    let (Some(a), Some(b)) = (a.result_info.as_object(), b.result_info.as_object()) else {
+        return false;
+    };
+    if a.contains_key("targets") && b.contains_key("targets") {
+        // 常规赛的倒地次数按席位计算，双方同步的目标进度需一致。
+        let shared = |key: &&String| key.as_str() != "fail";
+        a.keys().filter(shared).count() == b.keys().filter(shared).count()
+            && a.iter()
+                .all(|(key, value)| key == "fail" || b.get(key) == Some(value))
+    } else {
+        a == b
+    }
+}
