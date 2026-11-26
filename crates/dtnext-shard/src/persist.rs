@@ -1516,11 +1516,12 @@ pub const OP_ACT38SIDE: u16 = 313;
 pub const OP_ACT44SIDE: u16 = 314;
 pub const OP_ACT54SIDE: u16 = 315;
 pub const OP_ACT29SIDE: u16 = 316;
-pub const OP_ACT3D0: u16 = 320;
 /// 活动迷雾关卡解锁回执。
 pub const OP_UNLOCK_STAGE_FOG: u16 = 317;
 /// 沃伦姆德焦朽事记同步和关卡入口初始化（分区回执）。
 pub const OP_WOLUMONDE_REFRESH: u16 = 318;
 /// 沃伦姆德活动任务领取（分区回执）。
 pub const OP_ACTIVITY_MISSION: u16 = 319;
+pub const OP_ACT3D0: u16 = 320;
 pub const OP_ACT12SIDE: u16 = 321;
+pub const OP_ACT13D5: u16 = 322;

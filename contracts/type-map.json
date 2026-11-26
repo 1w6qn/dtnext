@@ -7,14 +7,14 @@
     "classes": 24518,
     "request_classes": 747,
     "response_classes": 686,
-    "paths": 412,
-    "both": 309,
+    "paths": 413,
+    "both": 310,
     "request_only": 3,
     "response_only": 2,
     "unmatched": 98,
     "bind_pairs": 13,
     "bind_hits": 13,
-    "manual_overrides": 173
+    "manual_overrides": 174
   },
   "ground_truth": [
     {
@@ -2018,6 +2018,37 @@
       },
       "envelope": "delta",
       "evidence": "PC 2.7.71 Torappu.Activity.Act3D0.Act3d0Service.SELECT_FACTION 与同命名空间 Act3D0SelectFactionRequest/Response。"
+    },
+    {
+      "path": "/activity/typeAct9d0/readNews",
+      "request": {
+        "class": "Act9D0ReadNewsRequest",
+        "confidence": "manual-override",
+        "base": null,
+        "fields": [
+          {
+            "name": "activityId",
+            "ty": "string"
+          },
+          {
+            "name": "newsIds",
+            "ty": "string[]"
+          }
+        ]
+      },
+      "response": {
+        "class": "Act9D0ReadNewsResponse",
+        "confidence": "manual-override",
+        "base": "PlayerDeltaResponse",
+        "fields": [
+          {
+            "name": "playerDataDelta",
+            "ty": "PlayerDataDelta"
+          }
+        ]
+      },
+      "envelope": "delta",
+      "evidence": "2.7.71 Torappu.Activity.Act9D0.Act9D0Service.READ_NEWS 与 Act9D0ReadNewsRequest/Response，PC 2.7.91 保留同形 DTO。"
     },
     {
       "path": "/activity/vecBreakV2/battleFinish",

@@ -2,6 +2,7 @@
 //! 请求循环见 `runtime`，状态库、WAL 与恢复生命周期见 `storage`，规则解释见 `replay`。
 
 mod act12side;
+mod act13d5;
 mod act29side;
 mod act35side;
 mod act38side;
@@ -520,6 +521,7 @@ impl ShardWorker {
         self.refresh_retro(uid, ts)?;
         self.refresh_wolumonde(uid, ts)?;
         self.refresh_act12side(uid, ts)?;
+        self.refresh_act13d5(uid, ts)?;
         self.refresh_act29side(uid, ts)?;
         self.refresh_act3d0(uid, ts)?;
         self.refresh_act35side(uid, ts)?;
@@ -584,6 +586,7 @@ impl ShardWorker {
     fn sync_status(&mut self, uid: &str, ts: i64) -> ShardResult {
         self.refresh_wolumonde(uid, ts)?;
         self.refresh_act12side(uid, ts)?;
+        self.refresh_act13d5(uid, ts)?;
         self.refresh_act29side(uid, ts)?;
         self.refresh_act3d0(uid, ts)?;
         self.refresh_act35side(uid, ts)?;

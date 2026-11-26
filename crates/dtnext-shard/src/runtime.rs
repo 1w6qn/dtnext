@@ -1757,6 +1757,16 @@ pub(super) fn run_shard(
                 let out = worker.arkodc_command(&uid, now, command);
                 let _ = reply.send(out);
             }
+            ShardRequest::Act9D0ReadNews {
+                uid,
+                now,
+                activity_id,
+                news_ids,
+                reply,
+            } => {
+                let out = worker.act9d0_read_news(&uid, now, &activity_id, &news_ids);
+                let _ = reply.send(out);
+            }
             ShardRequest::Act29Side {
                 uid,
                 now,

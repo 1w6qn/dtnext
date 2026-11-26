@@ -238,6 +238,20 @@ async fn handle_inner(
     }
 
     match handler {
+        Handler::TypeAct9d0ReadNews => {
+            let Ok(req) = dtnext_contract::request::Act9D0ReadNewsRequest::parse(&body) else {
+                return Ok(bad_request());
+            };
+            let out = send_to_shard(&state, &uid, |reply| ShardRequest::Act9D0ReadNews {
+                uid: uid.clone(),
+                now: clock.server_time_seconds(),
+                activity_id: req.activity_id,
+                news_ids: req.news_ids,
+                reply,
+            })
+            .await;
+            Ok(shard_reply(out, endpoint.status))
+        }
         Handler::Act29sideCommitMelody
         | Handler::Act29sideStartMajorInvest
         | Handler::Act29sideSyncthesize => {
