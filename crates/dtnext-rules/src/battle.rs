@@ -250,6 +250,7 @@ pub struct StandardBattleFinishOutcome {
     /// 本次通关新解锁的关卡 id（响应 unlockStages）。
     pub unlock_stages: Vec<String>,
     pub carving_unlock: Option<String>,
+    pub informant_unlock: Option<String>,
     pub newspaper_unlocks: crate::act55side::Unlocks,
     /// 六星关卡本次新获得的推演分数（0 = 非六星关/演习/未提高等级）。
     pub six_star_gain: i64,
@@ -384,6 +385,10 @@ fn roll_stage_drops(
     let mut additional = Vec::new();
     let mut furniture = Vec::new();
     for (index, entry) in stage.drop_entries.iter().enumerate() {
+        // 关卡表只用于展示闲言碎语。数量和版本由相谈室规则按通关档位与活动窗口计算。
+        if crate::act44side::is_rumor(&entry.item_id) {
+            continue;
+        }
         let chance = drop_chance(entry.drop_type, entry.occ_percent);
         if chance <= 0 || drop_roll(battle_id, &stage.stage_id, index) >= chance {
             continue;
@@ -766,7 +771,7 @@ pub fn stage_not_open_yet(package: &Package, stage_id: &str, now: i64) -> bool {
     if start <= 0 || now >= start {
         return false;
     }
-    end <= 0 || now < end
+    (end <= 0 || now < end) && !crate::act44side::original_district_open(package, stage_id, now)
 }
 
 /// 区域是否处在理智保护期（stage_table.ApProtectZoneInfo[zoneId].timeRanges 覆盖 now）。
@@ -2002,6 +2007,8 @@ fn battle_finish_checked(
             crate::act35side::refresh(state, package, now, Some((&stage.stage_id, kills)))?;
     }
     if complete_state >= 2 {
+        outcome.informant_unlock =
+            crate::act44side::refresh(state, package, now, Some(&stage.stage_id))?;
         outcome.newspaper_unlocks =
             crate::act55side::refresh(state, package, now, Some(&stage.stage_id))?;
     }
@@ -2039,10 +2046,24 @@ fn battle_finish_checked(
     }
     // 普通/特殊/额外掉落：按 DisplayDetailRewards 的 DropType 2/3/4 掷点后发放。
     // 实际入账结果由 shard 写进 WAL，重放按 payload 发放（不再重掷，崩溃重放不重复）。
-    let (drop_bundles, unusual_bundles, additional_bundles, furniture_bundles) =
+    let (mut drop_bundles, unusual_bundles, additional_bundles, furniture_bundles) =
         if campaign_entry { Default::default() } else { roll_stage_drops(&stage, &battle_id) };
+    if !campaign_entry {
+        let rumor_count = if victory_state == COMPLETE_STATE {
+            stage.ap_cost
+        } else {
+            stage.ap_cost / 2
+        };
+        drop_bundles.extend(crate::act44side::rumor_drop(
+            package,
+            now,
+            &stage.stage_id,
+            rumor_count,
+        ));
+    }
     if !drop_bundles.is_empty() {
         outcome.drop_rewards = grant_rewards(state, Some(package), now, &drop_bundles)?;
+        crate::act44side::sync_rumor_drop(state, package, now, &outcome.drop_rewards)?;
         crate::grant::merge_items(&mut outcome.rewards, outcome.drop_rewards.clone());
     }
     if !unusual_bundles.is_empty() {
@@ -2229,6 +2250,7 @@ pub fn battle_finish_replay(
             crate::act35side::refresh(state, package, now, Some((replay.stage_id, replay.kills)))?;
         }
         if replay.complete_state >= 2 {
+            crate::act44side::refresh(state, package, now, Some(replay.stage_id))?;
             crate::act55side::refresh(state, package, now, Some(replay.stage_id))?;
         }
         if replay.complete_state == 2 || replay.complete_state == COMPLETE_STATE {
@@ -2270,8 +2292,13 @@ pub fn battle_finish_replay(
     if replay.first_clear && !replay.first_rewards.is_empty() {
         grant_rewards(state, package, now, replay.first_rewards)?;
     }
+    if !replay.drop_rewards.is_empty() {
+        let granted = grant_rewards(state, package, now, replay.drop_rewards)?;
+        if let Some(package) = package {
+            crate::act44side::sync_rumor_drop(state, package, now, &granted)?;
+        }
+    }
     for bundles in [
-        replay.drop_rewards,
         replay.unusual_rewards,
         replay.additional_rewards,
         replay.furniture_rewards,

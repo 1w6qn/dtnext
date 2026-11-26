@@ -35,6 +35,38 @@
    "note": "账号态同步；同时列入 `ANTI_DATA_SERVICES`（反作弊关注名单）。"
   },
   {
+   "code": "INFORMANT_START_GAME",
+   "path": "/activity/act44side/startGame",
+   "raw_path": "/activity/act44side/startGame",
+   "match": "exact",
+   "refs": 0,
+   "note": "2.7.71 Torappu.UI.Informant.InformantService.INFORMANT_START_GAME。"
+  },
+  {
+   "code": "INFORMANT_NEXT_STATE",
+   "path": "/activity/act44side/nextState",
+   "raw_path": "/activity/act44side/nextState",
+   "match": "exact",
+   "refs": 0,
+   "note": "2.7.71 Torappu.UI.Informant.InformantService.INFORMANT_NEXT_STATE。"
+  },
+  {
+   "code": "INFORMANT_SELECT_CHOICE",
+   "path": "/activity/act44side/selectChoice",
+   "raw_path": "/activity/act44side/selectChoice",
+   "match": "exact",
+   "refs": 0,
+   "note": "2.7.71 Torappu.UI.Informant.InformantService.INFORMANT_SELECT_CHOICE。"
+  },
+  {
+   "code": "INFORMANT_USE_INSIGHT",
+   "path": "/activity/act44side/useInsight",
+   "raw_path": "/activity/act44side/useInsight",
+   "match": "exact",
+   "refs": 0,
+   "note": "2.7.71 Torappu.UI.Informant.InformantService.INFORMANT_USE_INSIGHT。"
+  },
+  {
    "code": "SETTLE_GAME",
    "path": "/activity/act55side/settleGame",
    "raw_path": "/activity/act55side/settleGame",
