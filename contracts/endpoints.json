@@ -8144,6 +8144,162 @@
       }
     },
     {
+      "service": "activity/act38side/getInfo",
+      "path": "/activity/act38side/getInfo",
+      "method": "POST",
+      "request": "FireworkPuzzleGetInfoRequest",
+      "response": "FireworkPuzzleGetInfoResponse",
+      "envelope": "delta",
+      "priority": 1,
+      "status": 200,
+      "state": "implemented",
+      "source": "client-decompiled",
+      "body": {
+        "mode": "strict-object",
+        "fields": [
+          {
+            "name": "activity_id",
+            "wire": [
+              "activityId"
+            ],
+            "ty": "string",
+            "required": true
+          }
+        ]
+      },
+      "handler": "act38side-get-info",
+      "auth": true,
+      "response_layout": {
+        "fields": [
+          {
+            "name": "puzzle_data",
+            "wire": "puzzleData",
+            "kind": "json"
+          },
+          {
+            "name": "puzzle_info_map",
+            "wire": "puzzleInfoMap",
+            "kind": "json"
+          },
+          {
+            "name": "playerDataDelta",
+            "kind": "delta"
+          }
+        ]
+      }
+    },
+    {
+      "service": "activity/act38side/completePuzzle",
+      "path": "/activity/act38side/completePuzzle",
+      "method": "POST",
+      "request": "FireworkCompletePuzzleRequest",
+      "response": "FireworkCompletePuzzleResponse",
+      "envelope": "delta",
+      "priority": 1,
+      "status": 200,
+      "state": "implemented",
+      "source": "client-decompiled",
+      "body": {
+        "mode": "strict-object",
+        "fields": [
+          {
+            "name": "activity_id",
+            "wire": [
+              "activityId"
+            ],
+            "ty": "string",
+            "required": true
+          },
+          {
+            "name": "puzzle_id",
+            "wire": [
+              "puzzleId"
+            ],
+            "ty": "string",
+            "required": true
+          },
+          {
+            "name": "solution_list",
+            "wire": [
+              "solutionList"
+            ],
+            "ty": "json",
+            "required": true
+          }
+        ]
+      },
+      "handler": "act38side-complete-puzzle",
+      "auth": true,
+      "response_layout": {
+        "fields": [
+          {
+            "name": "reward_items",
+            "wire": "rewardItems",
+            "kind": "json"
+          },
+          {
+            "name": "playerDataDelta",
+            "kind": "delta"
+          }
+        ]
+      }
+    },
+    {
+      "service": "activity/act38side/useHint",
+      "path": "/activity/act38side/useHint",
+      "method": "POST",
+      "request": "FireworkUseHintRequest",
+      "response": "FireworkUseHintResponse",
+      "envelope": "delta",
+      "priority": 1,
+      "status": 200,
+      "state": "implemented",
+      "source": "client-decompiled",
+      "body": {
+        "mode": "strict-object",
+        "fields": [
+          {
+            "name": "activity_id",
+            "wire": [
+              "activityId"
+            ],
+            "ty": "string",
+            "required": true
+          },
+          {
+            "name": "puzzle_id",
+            "wire": [
+              "puzzleId"
+            ],
+            "ty": "string",
+            "required": true
+          },
+          {
+            "name": "solution_list",
+            "wire": [
+              "solutionList"
+            ],
+            "ty": "json",
+            "required": true
+          }
+        ]
+      },
+      "handler": "act38side-use-hint",
+      "auth": true,
+      "response_layout": {
+        "fields": [
+          {
+            "name": "solution",
+            "kind": "json"
+          },
+          {
+            "name": "playerDataDelta",
+            "kind": "delta"
+          }
+        ]
+      }
+    },
+    {
       "service": "activity/act46side/startGame",
       "path": "/activity/act46side/startGame",
       "method": "POST",

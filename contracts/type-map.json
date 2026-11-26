@@ -7,14 +7,14 @@
     "classes": 24518,
     "request_classes": 747,
     "response_classes": 686,
-    "paths": 390,
-    "both": 287,
+    "paths": 393,
+    "both": 290,
     "request_only": 3,
     "response_only": 2,
     "unmatched": 98,
     "bind_pairs": 13,
     "bind_hits": 13,
-    "manual_overrides": 151
+    "manual_overrides": 154
   },
   "ground_truth": [
     {
@@ -542,6 +542,119 @@
       },
       "envelope": "delta",
       "evidence": "2.7.71 Torappu.UI.Carving.CarvingService.TO_PROCESS 及同族 DTO。"
+    },
+    {
+      "path": "/activity/act38side/completePuzzle",
+      "request": {
+        "class": "FireworkCompletePuzzleRequest",
+        "confidence": "manual-override",
+        "base": null,
+        "fields": [
+          {
+            "name": "activityId",
+            "ty": "string"
+          },
+          {
+            "name": "puzzleId",
+            "ty": "string"
+          },
+          {
+            "name": "solutionList",
+            "ty": "List<FireworkData.PlateSlotData>"
+          }
+        ]
+      },
+      "response": {
+        "class": "FireworkCompletePuzzleResponse",
+        "confidence": "manual-override",
+        "base": "PlayerDeltaResponse",
+        "fields": [
+          {
+            "name": "playerDataDelta",
+            "ty": "PlayerDataDelta"
+          },
+          {
+            "name": "rewardItems",
+            "ty": "List<RewardItemModel>"
+          }
+        ]
+      },
+      "envelope": "delta",
+      "evidence": "PC 2.7.91 Torappu.UI.Firework.FireworkService.COMPLETE_PUZZLE、客户端字符串表及同族 DTO。"
+    },
+    {
+      "path": "/activity/act38side/getInfo",
+      "request": {
+        "class": "FireworkPuzzleGetInfoRequest",
+        "confidence": "manual-override",
+        "base": null,
+        "fields": [
+          {
+            "name": "activityId",
+            "ty": "string"
+          }
+        ]
+      },
+      "response": {
+        "class": "FireworkPuzzleGetInfoResponse",
+        "confidence": "manual-override",
+        "base": "PlayerDeltaResponse",
+        "fields": [
+          {
+            "name": "playerDataDelta",
+            "ty": "PlayerDataDelta"
+          },
+          {
+            "name": "puzzleData",
+            "ty": "Dictionary<string, FireworkData.PlateContent>"
+          },
+          {
+            "name": "puzzleInfoMap",
+            "ty": "Dictionary<string, Act38SideServerPuzzleInfo>"
+          }
+        ]
+      },
+      "envelope": "delta",
+      "evidence": "PC 2.7.91 Torappu.UI.Firework.FireworkService.GET_INFO、客户端字符串表及同族 DTO。"
+    },
+    {
+      "path": "/activity/act38side/useHint",
+      "request": {
+        "class": "FireworkUseHintRequest",
+        "confidence": "manual-override",
+        "base": null,
+        "fields": [
+          {
+            "name": "activityId",
+            "ty": "string"
+          },
+          {
+            "name": "puzzleId",
+            "ty": "string"
+          },
+          {
+            "name": "solutionList",
+            "ty": "List<FireworkData.PlateSlotData>"
+          }
+        ]
+      },
+      "response": {
+        "class": "FireworkUseHintResponse",
+        "confidence": "manual-override",
+        "base": "PlayerDeltaResponse",
+        "fields": [
+          {
+            "name": "playerDataDelta",
+            "ty": "PlayerDataDelta"
+          },
+          {
+            "name": "solution",
+            "ty": "FireworkData.PlateSlotData"
+          }
+        ]
+      },
+      "envelope": "delta",
+      "evidence": "PC 2.7.91 Torappu.UI.Firework.FireworkService.USE_HINT、客户端字符串表及同族 DTO。"
     },
     {
       "path": "/activity/act46side/endRound",
