@@ -138,9 +138,9 @@ async fn main() -> anyhow::Result<()> {
         .clone()
         .unwrap_or_else(|| "data/gacha/gacha_detail_table.json".to_string());
     let mut imported = 0usize;
-    imported += usize::from(config_store.config_import_file(
+    imported += usize::from(dtnext_shard::import_switch_releases(
+        &config_store,
         std::path::Path::new("data/activity/switch-releases.json"),
-        "activity/switch-releases.json",
     )?);
     imported += config_store.config_import_dir(std::path::Path::new(&shop_dir), "shop/")?;
     imported +=

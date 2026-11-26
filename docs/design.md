@@ -74,6 +74,9 @@
 
 活动玩法和领奖分别遵守 `activity_table` 的开放期、奖励期。登录与签到由分片按北京时间 04:00 推进。活动进度、奖励与领取标记随玩家分区一同提交，全服计数和玩家状态落同一分片事务后再汇总。业务覆盖见[审计导航](audit/README.md)，活动勋章见[模板实现](research/activity-medal-implementation.md)。
 
+- 哗啦啦祈愿牌（2023 国服 `act1flip`）每日首次可翻一张，当日未触发幸运翻牌则次日首翻保底。16 张普通奖励按当期奖品表复原并等权、不放回抽取，未触发保底时的幸运概率采用本地 50%，普通奖励的内部编号按本地顺序分配，两个展示家具沿用客户端编号。配置中的牌位、大奖礼包与理智过期时间来自 `DynActs`，联动券使用寻访表的有效期。翻牌结果及奖励随玩家分区提交，未触发幸运的日期保存在 `dnExt`。[官方活动公告](https://ak.hypergryph.com/news/2023033669.html) · [PRTS 奖品表 r402161](https://prts.wiki/w/哗啦啦祈愿牌?oldid=402161)
+- 开关签到（`SWITCH_ONLY`）按内容包原始奖励 ID 发放。全平台 PV 达标时间由运营写入 `data/activity/switch-releases.json`，格式为活动 ID 到「奖励 ID → Unix 秒」的映射。比如 `{"act1switch":{"act1switch_reward_50W":1688112000}}` 中的时间是配置示例。重启读取文件并更新配置库，文件缺席时沿用库中配置。历史活动缺少可核实的达标时间，未配置的档位保持锁定。同步与领奖都会推进到期档位，已开放或领取的档位保留在玩家存档中。[国服宿于繁星公告](https://ak.hypergryph.com/news/2023065436.html) · [PRTS 登览锦绣规则](https://prts.wiki/w/明日方舟×中国国家地理合作活动)
+
 | 玩法 | 状态与证据入口 |
 | --- | --- |
 | 沃伦姆德的薄暮 | 首开 `act11d0`、复刻 `act5sre` 和常驻别传共用关卡进度。规则按开战时刻选择限时掉落或常驻关卡表。两期焦朽事记各自计数，复刻继承五条古旧日记。领取搜查令写入背包，开启迷雾与扣令一并提交。常驻通过回溯区块开放，记录修复沿用 `retro` 规则。首通币和八月集市货单据 [PRTS 首开 r431174](https://prts.wiki/index.php?title=沃伦姆德的薄暮&oldid=431174) 与 [2021 复刻](https://prts.wiki/w/沃伦姆德的薄暮复刻)，复刻继承与情报凭证见[官方公告](https://ak.hypergryph.com/news/2021069089.html)。商店商品编号按历史存档和货单顺序复原。留声机阵营转换取自两期 `config_buff_template_holder`，战报键形状来自 PC 2.7.91 的 `LogExtraBattleInfo`。日记检查占领事件，勋章按装置实例计算期末归属。见[活动规则](../crates/dtnext-rules/src/act11d0.rs)与[任务规则](../crates/dtnext-rules/src/mission/act11d0.rs)。 |
