@@ -71,6 +71,16 @@ Android 国服 2.4.01 元数据确认 `/activity/autoChess/*` 的 21 条 HTTP �
 
 **实测范围。** 2026-11-14 的 PC 脱敏导出 `network-16536-1794667221336-234.json` 有 31 条请求，覆盖 8 条 `POST` 路径。可见顺序包括 `joinTeam → multiBattleStart → multiBattleFinish → syncInfo → settleGame → settleLike` 和 `getGoodList → buyGood`。记录均为 HTTP 200，请求和响应正文均未采集，业务结果码及精确序列化待核对。已检查的本机导出未记录卫戍 TCP 会话。2.7.92 的 24 个路径字符串来自安装目录 `Arknights_Data/il2cpp_data/Metadata/global-metadata.dat` 的字面量记录 #1957–1980。参考项目 [Stronghold-Protocol](03-stronghold.md) 的 HTTP 轮询仅代表其插件传输，可参考其房间回执与按席位投影设计。训练环境的支持范围另见 [规程训练核验](stronghold-rl-act3-training-2026-11-15.md)。
 
+### 盟约历史赛季
+
+`AUTOCHESS_SEASON` 对应国服「卫戍协议：盟约」上半 `act1autochess` 与下半 `act2autochess`。旧客户端的 18 条 `/activity/autochessSeason/*` HTTP 路由和 TCP 字段以 PC 2.7.71 方法与声明为基线。赛季、棋池、目标、认证和里程碑投影到 `activity.AUTOCHESS_SEASON[actId]`，跨期策略和教程状态使用 `autochessSeason`。日结按北京时间 04:00 推进，奖励和里程碑分别遵循开放和领奖窗口。联合房间通过 14 位密钥或通用 `/invite/*` 加入。上半期须四人开局，下半期可由两至四人开局。邀请信息携带房间密钥，服务端以房间有效性和匹配时限判断邀请是否可接受。旧客户端的邀请正文仍缺实测样本。
+
+历史内容使用带 `activity.AUTOCHESS_SEASON` 的同版本内容包，或配置 `autochess_season_path` 指向同版本解码后的 `activity_table.json`。单独配置活动表时，仍从服务端内容包读取角色、任务、勋章和物品。可通过 `frozen_time` 进入历史开放或领奖窗口，客户端需具备相应期次的资源。上下半期的共享回合及盟约配置不同，应各自使用对应快照。 [上半期活动表](https://github.com/Kengxxiao/ArknightsGameData/blob/23c99d5dac1fb9aa7c98d1215101321695497c5f/zh_CN/gamedata/excel/activity_table.json) · [下半期活动表](https://github.com/Kengxxiao/ArknightsGameData/blob/86da4cfa3a4b958c3615fccf5afbc10b5c7f1bfb/zh_CN/gamedata/excel/activity_table.json)
+
+个人模拟和联合房间沿用分片提交与房间日志，旧客户端结束模拟后从同步摘要辨别续局和待结算。机变以历史表标记回合，独立展示三项、联合使用六项轮选。隐秘核心门槛采用 PRTS 对应期次所载玩家数据，认证整数截断和部分局内候选抽样采用本地口径。 [上半期玩法](https://prts.wiki/w/卫戍协议：盟约) · [下半期玩法](https://prts.wiki/w/卫戍协议：盟约_下半)
+
+隔离服务使用合成战报跑通上半期标准独立模拟 14 回合和下半期标准独立模拟 9 回合，并核对好友邀请入队、里程碑领取、重启后房间续连和结算回执重试。旧版实机联合整局及部分效果仍待核验。历史成就称号缺少判定阈值，结算称号列表暂为空。
+
 ### 原生 Socket 已确认部分
 
 2026-11-26 离线读取当前安装版 `GameAssembly.dll` 与元数据，对照本机 `DoctorateTs/reference/client-src/Assembly-CSharp/` 方法体树。安装版 DLL SHA-256 为 `CF7956BF88A61986859EF55C026D231713E2D12CF69FFD9A19779AB491CF76FF`。该旧树的文档基线为 2.7.71，存在错误 IL，本文逐项说明安装版已复核的范围。

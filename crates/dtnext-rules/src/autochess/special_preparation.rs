@@ -51,7 +51,9 @@ impl SpecialPreparation {
         now: i64,
     ) -> Result<Option<Self>, RuleError> {
         let multi = mode_id.starts_with("mode_multi_");
-        let ordinary = if multi {
+        let ordinary = if season.get("baseRewardDataList").is_some() {
+            matches!(season["modeDataDict"][mode_id]["modeDifficulty"].as_str(), Some("FUNNY" | "NORMAL"))
+        } else if multi {
             matches!(mode_id, "mode_multi_funny" | "mode_multi_normal")
         } else if let Some(difficulty) = mode_id
             .strip_prefix("mode_single_")

@@ -196,6 +196,15 @@ impl Economy {
             .count()
     }
 
+    fn reserve_count(&self, season: &Value) -> usize {
+        let characters = self.characters.len() - self.deployment_count();
+        if season.get("baseRewardDataList").is_some() {
+            characters + self.equipment.len() - self.equipped_count()
+        } else {
+            characters
+        }
+    }
+
     pub fn apply(
         &mut self,
         data: &AutoChessData,
@@ -413,7 +422,7 @@ impl Economy {
         squad: &Value,
         inst_id: i32,
     ) -> Result<(), RuleError> {
-        if self.characters.len() - self.deployment_count() >= limit(season, "maxDeckChessCnt")? {
+        if self.reserve_count(season) >= limit(season, "maxDeckChessCnt")? {
             return Err(RuleError::bad_request("卫戍协议干员整备区已满"));
         }
         let shop = Shop::new(data, season, mode_id, squad)?;
@@ -784,9 +793,7 @@ impl Economy {
                 self.positions.remove(&id);
             }
             self.open_promotion_shop(shop)?;
-        } else if self.characters.len() - self.deployment_count()
-            >= limit(shop.season, "maxDeckChessCnt")?
-        {
+        } else if self.reserve_count(shop.season) >= limit(shop.season, "maxDeckChessCnt")? {
             return Err(RuleError::bad_request("卫戍协议干员整备区已满"));
         }
         let inst_id = self.allocate_id()?;
@@ -840,10 +847,15 @@ impl Economy {
             for duplicate in duplicates {
                 self.remove_equipment(duplicate);
             }
-        } else if self.equipment.len() - self.equipped_count()
-            >= limit(season, "maxDeckEquipmentChessCnt")?
-        {
-            return Err(RuleError::bad_request("卫戍协议装备整备区已满"));
+        } else {
+            let (reserve, capacity) = if season.get("baseRewardDataList").is_some() {
+                (self.reserve_count(season), limit(season, "maxDeckChessCnt")?)
+            } else {
+                (self.equipment.len() - self.equipped_count(), limit(season, "maxDeckEquipmentChessCnt")?)
+            };
+            if reserve >= capacity {
+                return Err(RuleError::bad_request("卫戍协议装备整备区已满"));
+            }
         }
         let inst_id = self.allocate_id()?;
         self.equipment.insert(
@@ -992,7 +1004,11 @@ impl Economy {
             .map_err(|_| RuleError::bad_request("无效的卫戍协议棋子站位"))?;
         let max_deployed = limit(season, "maxBattleChessCnt")?;
         let max_bench = limit(season, "maxDeckChessCnt")?;
-        let max_equipment = limit(season, "maxDeckEquipmentChessCnt")?;
+        let max_equipment = if season.get("baseRewardDataList").is_some() {
+            0
+        } else {
+            limit(season, "maxDeckEquipmentChessCnt")?
+        };
         if positions.len() > max_deployed + max_bench + max_equipment {
             return Err(RuleError::bad_request("卫戍协议棋子站位个数超限"));
         }
@@ -1025,7 +1041,7 @@ impl Economy {
         let deployed = self.deployment_count();
         let reported = argument(args, "deployCount")?;
         if deployed > max_deployed
-            || self.characters.len() - deployed > max_bench
+            || self.reserve_count(season) > max_bench
             || i32::try_from(deployed).ok() != Some(reported)
             || self
                 .positions

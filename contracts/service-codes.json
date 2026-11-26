@@ -4,6 +4,150 @@
  "note": "客户端 ServiceCode 面（含服务端补充项）。path 已归一化（trim + 补前导 /），raw_path 保留原始字面量（含无前导斜杠、尾随空格等畸形）；match 表示该路径与客户端常量的对应方式：exact 精确常量、segment 段拼接、loose 宽松匹配、missing 客户端无此常量（服务端独有）；refs 为同批路由统计命中条数。",
  "codes": [
   {
+   "code": "ACT_AUTO_CHESS_SEASON_SYNC_INFO",
+   "path": "/activity/autochessSeason/syncInfo",
+   "raw_path": "/activity/autochessSeason/syncInfo",
+   "match": "exact",
+   "refs": 0,
+   "note": "PC 2.7.71 ActAutoChessService.SYNC_INFO."
+  },
+  {
+   "code": "ACT_AUTO_CHESS_SEASON_GET_FRIEND_ASSIST",
+   "path": "/activity/autochessSeason/getFriendCharAssistList",
+   "raw_path": "/activity/autochessSeason/getFriendCharAssistList",
+   "match": "exact",
+   "refs": 0,
+   "note": "PC 2.7.71 AutoChessServiceCode.GET_FRIEND_ASSIST."
+  },
+  {
+   "code": "ACT_AUTO_CHESS_SEASON_SET_CHESS_ASSIST",
+   "path": "/activity/autochessSeason/setChessPoolAssist",
+   "raw_path": "/activity/autochessSeason/setChessPoolAssist",
+   "match": "exact",
+   "refs": 0,
+   "note": "PC 2.7.71 AutoChessServiceCode.SET_CHESS_ASSIST."
+  },
+  {
+   "code": "ACT_AUTO_CHESS_SEASON_SET_CHESS_POOL_DEPLOY",
+   "path": "/activity/autochessSeason/setChessPoolDeploy",
+   "raw_path": "/activity/autochessSeason/setChessPoolDeploy",
+   "match": "exact",
+   "refs": 0,
+   "note": "PC 2.7.71 AutoChessServiceCode.SET_CHESS_POOL_DEPLOY."
+  },
+  {
+   "code": "ACT_AUTO_CHESS_SEASON_SET_CHESS_POOL_DIY_CHAR",
+   "path": "/activity/autochessSeason/setChessPoolDiyChar",
+   "raw_path": "/activity/autochessSeason/setChessPoolDiyChar",
+   "match": "exact",
+   "refs": 0,
+   "note": "PC 2.7.71 AutoChessServiceCode.SET_CHESS_POOL_DIY_CHAR."
+  },
+  {
+   "code": "ACT_AUTO_CHESS_SEASON_REMOVE_CHESS_POOL_CHAR",
+   "path": "/activity/autochessSeason/removeChessPoolChar",
+   "raw_path": "/activity/autochessSeason/removeChessPoolChar",
+   "match": "exact",
+   "refs": 0,
+   "note": "PC 2.7.71 AutoChessServiceCode.REMOVE_CHESS_POOL_CHAR."
+  },
+  {
+   "code": "ACT_AUTO_CHESS_SEASON_CREATE_TEAM",
+   "path": "/activity/autochessSeason/createTeam",
+   "raw_path": "/activity/autochessSeason/createTeam",
+   "match": "exact",
+   "refs": 0,
+   "note": "PC 2.7.71 AutoChessServiceCode.CREATE_TEAM."
+  },
+  {
+   "code": "ACT_AUTO_CHESS_SEASON_JOIN_TEAM",
+   "path": "/activity/autochessSeason/joinTeam",
+   "raw_path": "/activity/autochessSeason/joinTeam",
+   "match": "exact",
+   "refs": 0,
+   "note": "PC 2.7.71 AutoChessServiceCode.JOIN_TEAM."
+  },
+  {
+   "code": "ACT_AUTO_CHESS_SEASON_BATTLE_START",
+   "path": "/activity/autochessSeason/multiBattleStart",
+   "raw_path": "/activity/autochessSeason/multiBattleStart",
+   "match": "exact",
+   "refs": 0,
+   "note": "PC 2.7.71 AutoChessServiceCode.BATTLE_START."
+  },
+  {
+   "code": "ACT_AUTO_CHESS_SEASON_FINISH_BATTLE",
+   "path": "/activity/autochessSeason/multiBattleFinish",
+   "raw_path": "/activity/autochessSeason/multiBattleFinish",
+   "match": "exact",
+   "refs": 0,
+   "note": "PC 2.7.71 AutoChessServiceCode.FINISH_BATTLE."
+  },
+  {
+   "code": "ACT_AUTO_CHESS_SEASON_START_MATCH",
+   "path": "/activity/autochessSeason/startMatch",
+   "raw_path": "/activity/autochessSeason/startMatch",
+   "match": "exact",
+   "refs": 0,
+   "note": "PC 2.7.71 AutoChessServiceCode.START_MATCH."
+  },
+  {
+   "code": "ACT_AUTO_CHESS_SEASON_QUERY_MATCH",
+   "path": "/activity/autochessSeason/queryMatch",
+   "raw_path": "/activity/autochessSeason/queryMatch",
+   "match": "exact",
+   "refs": 0,
+   "note": "PC 2.7.71 AutoChessServiceCode.QUERY_MATCH."
+  },
+  {
+   "code": "ACT_AUTO_CHESS_SEASON_TRAINING_BATTLE_START",
+   "path": "/activity/autochessSeason/startGuideBattle",
+   "raw_path": "/activity/autochessSeason/startGuideBattle",
+   "match": "exact",
+   "refs": 0,
+   "note": "PC 2.7.71 AutoChessServiceCode.TRAINING_BATTLE_START."
+  },
+  {
+   "code": "ACT_AUTO_CHESS_SEASON_TRAINING_BATTLE_FINISH",
+   "path": "/activity/autochessSeason/finishGuideBattle",
+   "raw_path": "/activity/autochessSeason/finishGuideBattle",
+   "match": "exact",
+   "refs": 0,
+   "note": "PC 2.7.71 AutoChessServiceCode.TRAINING_BATTLE_FINISH."
+  },
+  {
+   "code": "ACT_AUTO_CHESS_SEASON_QUIT_SINGLE_GAME",
+   "path": "/activity/autochessSeason/quitSingleGame",
+   "raw_path": "/activity/autochessSeason/quitSingleGame",
+   "match": "exact",
+   "refs": 0,
+   "note": "PC 2.7.71 AutoChessServiceCode.QUIT_SINGLE_GAME."
+  },
+  {
+   "code": "ACT_AUTO_CHESS_SEASON_SETTLE_GAME",
+   "path": "/activity/autochessSeason/settleGame",
+   "raw_path": "/activity/autochessSeason/settleGame",
+   "match": "exact",
+   "refs": 0,
+   "note": "PC 2.7.71 AutoChessServiceCode.SETTLE_GAME."
+  },
+  {
+   "code": "ACT_AUTO_CHESS_SEASON_REPORT_PLAYER",
+   "path": "/activity/autochessSeason/report",
+   "raw_path": "/activity/autochessSeason/report",
+   "match": "exact",
+   "refs": 0,
+   "note": "PC 2.7.71 AutoChessServiceCode.REPORT_PLAYER."
+  },
+  {
+   "code": "ACT_AUTO_CHESS_SEASON_SETTLE_LIKE",
+   "path": "/activity/autochessSeason/settleLike",
+   "raw_path": "/activity/autochessSeason/settleLike",
+   "match": "exact",
+   "refs": 0,
+   "note": "PC 2.7.71 AutoChessServiceCode.SETTLE_LIKE."
+  },
+  {
    "code": "TEAM_QUEST_REFRESH_INFO",
    "path": "/activity/teamQuest/refreshInfo",
    "raw_path": "/activity/teamQuest/refreshInfo",

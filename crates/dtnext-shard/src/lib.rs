@@ -229,6 +229,7 @@ pub struct ShardOptions {
     /// 命令日志/快照根目录；None 表示不做持久化（进程内易失）。
     pub log_dir: Option<PathBuf>,
     pub autochess_hidden_boss: Option<serde_json::Value>,
+    pub autochess_season_path: Option<PathBuf>,
     /// 共享只读内容包（mmap + schema，Arc 计数）。
     pub package: Option<Arc<Package>>,
     /// 服务端配置库（`data/config.redb`）：商店/危机/凭证/寻访详情/邮件种子都从这里读；
@@ -265,6 +266,7 @@ impl Default for ShardOptions {
         Self {
             log_dir: None,
             autochess_hidden_boss: None,
+            autochess_season_path: None,
             package: None,
             config: None,
             rlv2_map_path: None,

@@ -108,7 +108,7 @@ fn team_player<'a>(view: &'a Value, phase: &str) -> team::PlayerStatus<'a> {
     }
 }
 
-pub(super) fn team_status(view: &Value) -> io::Result<Frame> {
+pub(super) fn team_status(view: &Value, legacy_season: bool) -> io::Result<Frame> {
     let phase = string(view, "phase");
     let state = match phase {
         "building" => team_state::BUILDING,
@@ -155,7 +155,11 @@ pub(super) fn team_status(view: &Value) -> io::Result<Frame> {
     };
     Ok(Frame {
         message_id: team::message_id::STATUS_DN,
-        body: status.encode()?,
+        body: if legacy_season {
+            status.encode_season(&strings(&view["bannedBonds"]))?
+        } else {
+            status.encode()?
+        },
     })
 }
 
@@ -496,7 +500,11 @@ fn squad_slots<'a>(view: &'a Value, bonds: &'a [Vec<&'a str>]) -> Vec<SquadSlot<
         .collect()
 }
 
-pub(super) fn battle_status(view: &Value, kind: BattleProjection) -> io::Result<Frame> {
+pub(super) fn battle_status(
+    view: &Value,
+    kind: BattleProjection,
+    legacy_season: bool,
+) -> io::Result<Frame> {
     let phase = scene_phase(view)?;
     let seats = seat_views(view);
     let coop = view["cooperative"] == true;
@@ -526,7 +534,7 @@ pub(super) fn battle_status(view: &Value, kind: BattleProjection) -> io::Result<
     if matches!(kind, BattleProjection::PlayerStatus) {
         return Ok(frame(
             codec::message_id::BATTLE_PLAYER_STATUS_DN,
-            encode_player_status(&runtime)?,
+            encode_player_status(&runtime, legacy_season)?,
         ));
     }
 
@@ -537,7 +545,7 @@ pub(super) fn battle_status(view: &Value, kind: BattleProjection) -> io::Result<
         BattleProjection::Preparation => {
             return Ok(frame(
                 codec::message_id::BATTLE_PREPARATION_STATUS_DN,
-                preparation.encode()?,
+                preparation.encode(legacy_season)?,
             ));
         }
         BattleProjection::Position => {
@@ -548,7 +556,7 @@ pub(super) fn battle_status(view: &Value, kind: BattleProjection) -> io::Result<
             };
             return Ok(frame(
                 codec::message_id::BATTLE_CHANGE_POSITION_DN,
-                status.encode()?,
+                status.encode(legacy_season)?,
             ));
         }
         BattleProjection::Purchase(id) => {
@@ -558,6 +566,7 @@ pub(super) fn battle_status(view: &Value, kind: BattleProjection) -> io::Result<
                 id,
                 PurchaseResult::Success,
                 Some(&own_board.preparation(&own_characters)),
+                legacy_season,
             )?;
             return Ok(frame(codec::message_id::BATTLE_SHOP_BUY_DN, body));
         }
@@ -788,6 +797,7 @@ pub(super) fn battle_status(view: &Value, kind: BattleProjection) -> io::Result<
         special_preparation: (phase == ScenePhase::SpecialPreparation && !special.is_null())
             .then_some(&special_preparation),
         preparation: &preparations,
+        legacy_preparation_index: observed as u8,
         boss_round: (!boss_id.is_empty()).then_some(&boss_round),
         self_battle: (phase == ScenePhase::Battle).then_some(&self_battle),
         help_battle: (phase == ScenePhase::HelpBattle && !help.is_null()).then_some(&help_battle),
@@ -798,7 +808,7 @@ pub(super) fn battle_status(view: &Value, kind: BattleProjection) -> io::Result<
     if matches!(kind, BattleProjection::Phase) {
         return Ok(frame(
             codec::message_id::BATTLE_CHANGE_STATUS_DN,
-            scene.encode()?,
+            scene.encode(legacy_season)?,
         ));
     }
 
@@ -843,6 +853,6 @@ pub(super) fn battle_status(view: &Value, kind: BattleProjection) -> io::Result<
     };
     Ok(frame(
         codec::message_id::BATTLE_ALL_STATE_SYNC_DN,
-        snapshot.encode()?,
+        snapshot.encode(legacy_season)?,
     ))
 }

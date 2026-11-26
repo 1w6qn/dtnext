@@ -1,8 +1,9 @@
+use dtnext_data::Package;
 use dtnext_state::PlayerState;
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 
-use super::{int, text, Phase, Run};
+use super::{super::{legacy::{self, LegacyOutcome}, AutoChessData}, int, text, Phase, Run};
 use crate::RuleError;
 
 const ROOT: &str = "autochessPerm";
@@ -15,7 +16,14 @@ pub(super) struct Terms {
 }
 
 impl Terms {
-    pub(super) fn from_content(season: &Value, mode: &Value) -> Result<Self, RuleError> {
+    pub(super) fn from_content(
+        data: &AutoChessData,
+        season: &Value,
+        mode: &Value,
+    ) -> Result<Self, RuleError> {
+        if data.is_legacy() {
+            return Ok(Self { factor_percent: 0, cap: 0, shop_id: String::new() });
+        }
         let factor = mode["factor"]
             .as_f64()
             .filter(|factor| (0.0..=100.0).contains(factor))
@@ -37,18 +45,84 @@ impl Terms {
     }
 }
 
-pub(super) fn settle(state: &mut PlayerState, run: &Run) -> Result<Value, RuleError> {
+pub(super) fn settle(
+    state: &mut PlayerState,
+    package: &Package,
+    data: &AutoChessData,
+    run: &Run,
+) -> Result<Value, RuleError> {
+    if data.is_legacy() {
+        return settle_legacy(state, package, data, run, true, false, false);
+    }
     settle_with(state, run, true, false, 0)
 }
 
 pub(super) fn settle_cooperative(
     state: &mut PlayerState,
+    package: &Package,
+    data: &AutoChessData,
     run: &Run,
     eligible: bool,
     violation: bool,
 ) -> Result<Value, RuleError> {
+    if data.is_legacy() {
+        return settle_legacy(state, package, data, run, eligible, violation, true);
+    }
     let trophy = if eligible { trophy_points(run) } else { 0 };
     settle_with(state, run, eligible, violation, trophy)
+}
+
+fn settle_legacy(
+    state: &mut PlayerState,
+    package: &Package,
+    data: &AutoChessData,
+    run: &Run,
+    eligible: bool,
+    violation: bool,
+    cooperative: bool,
+) -> Result<Value, RuleError> {
+    if run.phase != Phase::Finished {
+        return Err(RuleError::bad_request("卫戍协议模拟尚未结束"));
+    }
+    let season = run.season(data)?;
+    let eligible = eligible && data.reward_version(run.end_ts)
+        .is_some_and(|(activity, _)| activity == run.activity_id);
+    let active_bonds: Vec<_> = run.economy.bonds.iter()
+        .filter(|(_, bond)| bond.is_active)
+        .map(|(id, bond)| {
+            (id.as_str(), i64::from(bond.stack_persist_cnt) + i64::from(bond.stack_tmp_cnt))
+        })
+        .collect();
+    let deployed = deployed_chars(run);
+    let deployed_bonds: Vec<_> = deployed.iter()
+        .filter_map(|row| row["chessId"].as_str())
+        .filter_map(|id| season["charChessDataDict"][id]["bondIds"].as_array())
+        .flatten().filter_map(Value::as_str).collect();
+    let progress = legacy::settle(state, package, season, &run.activity_id, run.end_ts,
+        &LegacyOutcome {
+            mode_id: &run.mode_id,
+            band_id: &run.band_id,
+            pass_round: run.pass_round,
+            cleared: run.game_code == 3,
+            eligible,
+            cooperative,
+            hidden_boss_defeated: run.boss_record.iter().any(|boss| boss["isHiddenBoss"] == true),
+            active_bonds: &active_bonds,
+            deployed_bonds: &deployed_bonds,
+            specialist_acquisitions: Some(run.specialist_acquisitions),
+        },
+    )?;
+    if violation {
+        let ban = super::season::state_path(&run.activity_id, &["match", "bannedUntilTs"]);
+        let until = state.get_i64(&ban).unwrap_or(0).max(run.end_ts.saturating_add(120));
+        state.set_value(&ban, json!(until))?;
+    }
+    Ok(settlement_response(run, violation, progress.trophy, json!({
+        "trophyRecord": progress.trophy_gain,
+        "normalMilestone": progress.normal_milestone,
+        "dailyMilestone": progress.daily_milestone,
+        "dailyProcessAdd": progress.daily_process_add,
+    })))
 }
 
 fn settle_with(
@@ -129,7 +203,15 @@ fn settle_with(
         next.set_value(&ban, json!(until))?;
     }
 
-    let result = json!({
+    let result = settlement_response(run, violation, updated_trophy, json!({
+        "trophy": updated_trophy - trophy, "farmCoinDelta": award, "farmCoin": earned + award,
+    }));
+    *state = next;
+    Ok(result)
+}
+
+fn settlement_response(run: &Run, violation: bool, trophy: i64, records: Value) -> Value {
+    json!({
         "result": 0,
         "gameSettleData": {
             "modeId": run.mode_id,
@@ -149,13 +231,11 @@ fn settle_with(
                 "channel": 0,
                 "passRound": run.pass_round,
                 "gameCode": run.game_code,
-                "card": player_card(run, updated_trophy),
+                "card": player_card(run, trophy),
             }],
-            "recordInfos": {"trophy": updated_trophy - trophy, "farmCoinDelta": award, "farmCoin": earned + award},
+            "recordInfos": records,
         },
-    });
-    *state = next;
-    Ok(result)
+    })
 }
 
 fn trophy_points(run: &Run) -> i64 {

@@ -12,6 +12,7 @@ use dtnext_rules::{
     TradingConstants, WorkshopFormula,
 };
 use dtnext_rules::activity_checkin::SwitchReleases;
+use sha2::{Digest, Sha256};
 
 use super::ShardOptions;
 
@@ -51,6 +52,7 @@ pub(super) struct ShardResources {
     pub(super) team_quest_journal: Option<super::team_quest::Journal>,
     pub(super) arkhub_exchanges: Option<Arc<super::arkhub::ExchangeJournal>>,
     pub(super) autochess: Option<Arc<dtnext_rules::autochess::AutoChessData>>,
+    pub(super) autochess_season: Option<Arc<dtnext_rules::autochess::AutoChessData>>,
     pub(super) autochess_rooms: Option<Arc<super::autochess::rooms::RoomJournal>>,
     pub(super) rlv2_map: dtnext_rules::rlv2_map::MapConfig,
     pub(super) rlv2_pools: dtnext_rules::rlv2_pools::PoolConfig,
@@ -309,6 +311,27 @@ impl ShardResources {
             .and_then(dtnext_rules::autochess::AutoChessData::load)
             .map(|mut data| { data.hidden_boss_gate = autochess_gate; data })
             .map(Arc::new);
+        let (packed_season, autochess) = if autochess.as_deref().is_some_and(|data| data.is_legacy()) {
+            (autochess, None)
+        } else {
+            (None, autochess)
+        };
+        let autochess_season = if let Some(path) = &options.autochess_season_path {
+            let package = package.as_ref().context("历史卫戍协议需要内容包")?;
+            let bytes = std::fs::read(path)
+                .with_context(|| format!("读取历史卫戍协议活动表 {}", path.display()))?;
+            let mut hash = Sha256::new();
+            hash.update(package.content_hash.as_bytes());
+            hash.update(&bytes);
+            let mut data = dtnext_rules::autochess::AutoChessData::load_legacy_json(
+                format!("{:x}", hash.finalize()),
+                &bytes,
+            ).with_context(|| format!("解析历史卫戍协议活动表 {}", path.display()))?;
+            data.hidden_boss_gate = autochess_gate;
+            Some(Arc::new(data))
+        } else {
+            packed_season
+        };
         let manufact_formulas = package
             .as_deref()
             .map(dtnext_rules::load_manufact_formulas)
@@ -384,7 +407,7 @@ impl ShardResources {
                     .map(Arc::new)
             })
             .transpose()?;
-        let autochess_rooms = autochess.as_ref().and_then(|_| options.log_dir.as_deref()).and_then(|path| {
+        let autochess_rooms = autochess.as_ref().or(autochess_season.as_ref()).and_then(|_| options.log_dir.as_deref()).and_then(|path| {
             match super::autochess::rooms::RoomJournal::open(path) {
                 Ok(journal) => Some(Arc::new(journal)),
                 Err(error) => {
@@ -401,6 +424,7 @@ impl ShardResources {
             package,
             arkhub_exchanges,
             autochess,
+            autochess_season,
             autochess_rooms,
             rlv2_map,
             rlv2_pools,

@@ -1,6 +1,7 @@
 use std::{collections::BTreeMap, path::Path, sync::Mutex};
 
 use dtnext_rules::autochess::{
+    season,
     simulation::{
         cooperative::{self, Room},
         RunIdentity,
@@ -136,13 +137,21 @@ impl RoomJournal {
         else {
             return Ok(None);
         };
-        state
-            .set_value(
-                &["autochessPerm", "seasons", activity, "team"],
-                room.team(uid)?,
-            )
-            .map_err(anyhow_to_shard)?;
+        season::set_team(state, activity, room.team(uid)?)?;
         Ok(Some(room.summary(uid)?))
+    }
+
+    pub(super) fn socket_activity(&self, uid: &str, server_id: &str) -> Result<Option<String>, ShardError> {
+        let _lock = self.lock()?;
+        Ok(self.member_room(uid)?
+            .filter(|room| room.id() == server_id || room.scene_id() == server_id)
+            .map(|room| room.activity().to_owned()))
+    }
+
+    pub(super) fn invite_room(&self, uid: &str, activity: &str, now: i64) -> Result<Option<String>, ShardError> {
+        let _lock = self.lock()?;
+        Ok(self.active(uid, now)?.filter(|room| room.activity() == activity && room.can_invite())
+            .map(|room| room.id().to_owned()))
     }
 
     pub fn acknowledge(&self, uid: &str, room_id: &str, now: i64) -> Result<(), ShardError> {
@@ -186,6 +195,10 @@ impl RoomJournal {
         }
         let mut frames = self.lock()?;
         let mut room = self.active(uid, now)?;
+        if action == "socket" {
+            let server_id = string(args, "serverId");
+            room = room.filter(|room| room.id() == server_id || room.scene_id() == server_id);
+        }
         let activity = args
             .get("activityId")
             .or_else(|| args.get("actId"))
@@ -232,7 +245,7 @@ impl RoomJournal {
                 if !cooperative::multi_mode(data, package, activity, string(args, "modeId"), now) {
                     return Ok(None);
                 }
-                let identity = self.new_room_identity()?;
+                let identity = self.new_room_identity(data.is_legacy())?;
                 let room = Room::new(state, package, data, uid, now, args, identity, false)?;
                 self.write(&room, &[], now)?;
                 team_result(0, Some(room.team(uid)?))
@@ -280,7 +293,7 @@ impl RoomJournal {
                     .ok_or_else(|| RuleError::bad_request("无效的卫戍协议匹配选项"))?;
                 if let Some(room) = room {
                     return Ok(Some(reply(
-                        json!({"result": i32::from(room.mode() != mode)}),
+                        json!({"result": i32::from(room.activity() != activity || room.mode() != mode)}),
                     )));
                 }
                 let trophy = Room::player_trophy(state, activity);
@@ -320,7 +333,7 @@ impl RoomJournal {
                     uid,
                     now,
                     &args,
-                    self.new_room_identity()?,
+                    self.new_room_identity(data.is_legacy())?,
                     true,
                 )?;
                 self.write(&room, &[], now)?;
@@ -423,7 +436,7 @@ impl RoomJournal {
                         if args["quitBattle"] == true {
                             room.quit(uid, data, now)?;
                         }
-                        let value = room.settle_player(state, uid)?;
+                        let value = room.settle_player(state, package, data, uid)?;
                         if value["result"] == 0 {
                             settled = Some(room.id().to_owned());
                         }
@@ -440,10 +453,15 @@ impl RoomJournal {
         Ok(Some(RoomReply { value, settled }))
     }
 
-    fn new_room_identity(&self) -> Result<RunIdentity, ShardError> {
+    fn new_room_identity(&self, legacy: bool) -> Result<RunIdentity, ShardError> {
         let mut rng = OsRng;
         for _ in 0..32 {
-            let id = rng.gen_range(100_000..1_000_000).to_string();
+            let id = if legacy {
+                let alphabet = b"0123456789abcdefghijklmn";
+                (0..14).map(|_| char::from(alphabet[rng.gen_range(0..alphabet.len())])).collect()
+            } else {
+                rng.gen_range(100_000..1_000_000).to_string()
+            };
             if self.read(&id)?.is_none() {
                 return Ok(identity(id));
             }

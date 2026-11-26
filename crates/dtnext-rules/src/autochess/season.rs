@@ -2,31 +2,41 @@ use dtnext_data::Package;
 use dtnext_state::PlayerState;
 use serde_json::{json, Map, Value};
 
-use super::{chess_pool, simulation, AutoChessData};
+use super::{chess_pool, data::is_legacy_activity, legacy, simulation, AutoChessData};
 use crate::RuleError;
 
 pub fn active_version(data: &AutoChessData, now: i64) -> Result<(&str, &str), RuleError> {
-    data.versions.as_object().into_iter().flatten()
-        .filter(|(id, row)| {
-            let start = row.get("startTime").and_then(Value::as_i64).unwrap_or(i64::MAX);
-            let end = row.get("endTime").and_then(Value::as_i64).unwrap_or(i64::MIN);
-            let activity = row.get("activityId").and_then(Value::as_str).unwrap_or("");
-            start <= now && now < end && data.season(activity, id).is_some()
-        })
-        .max_by_key(|(id, row)| (
-            row.get("startTime").and_then(Value::as_i64).unwrap_or(0),
-            row.get("sortId").and_then(Value::as_i64).unwrap_or(0),
-            id.as_str(),
-        ))
-        .and_then(|(id, row)| Some((row.get("activityId")?.as_str()?, id.as_str())))
+    data.active_version(now)
         .ok_or_else(|| RuleError::bad_request("当前没有开放的卫戍协议序列"))
 }
 
-pub fn check_entry(state: &mut PlayerState) -> Result<(), RuleError> {
+pub(super) fn state_path<'a>(activity: &'a str, fields: &[&'a str]) -> Vec<&'a str> {
+    let mut path = if is_legacy_activity(activity) {
+        vec!["activity", "AUTOCHESS_SEASON", activity]
+    } else {
+        vec!["autochessPerm", "seasons", activity]
+    };
+    path.extend_from_slice(fields);
+    path
+}
+
+pub fn set_team(state: &mut PlayerState, activity: &str, team: Value) -> Result<(), RuleError> {
+    if !is_legacy_activity(activity) {
+        state.set_value(&["autochessPerm", "seasons", activity, "team"], team)?;
+    }
+    Ok(())
+}
+
+pub fn check_entry(state: &mut PlayerState, activity: &str) -> Result<(), RuleError> {
     if state.get_i64(&["dungeon", "stages", "main_01-10", "state"]).unwrap_or(0) < 3 {
         return Err(RuleError::bad_request("卫戍协议需要通关主线 1-10"));
     }
-    if state.get(&["autochessPerm", "globalBan"]).and_then(|value| value.as_bool()) == Some(true) {
+    let ban_path = if is_legacy_activity(activity) {
+        state_path(activity, &["globalBan"])
+    } else {
+        vec!["autochessPerm", "globalBan"]
+    };
+    if state.get(&ban_path).is_some_and(|ban| ban == true || ban == 1) {
         return Err(RuleError::bad_request("卫戍协议当前受限"));
     }
     Ok(())
@@ -81,8 +91,27 @@ pub fn refresh(
     state: &mut PlayerState, package: &Package, data: &AutoChessData, now: i64,
 ) -> Result<(Vec<String>, Vec<String>), RuleError> {
     let (activity_id, version_id) = active_version(data, now)?;
+    refresh_version(state, package, data, activity_id, version_id, now)
+}
+
+pub fn refresh_version(
+    state: &mut PlayerState,
+    package: &Package,
+    data: &AutoChessData,
+    activity_id: &str,
+    version_id: &str,
+    now: i64,
+) -> Result<(Vec<String>, Vec<String>), RuleError> {
     let version = data.version(version_id).ok_or_else(|| RuleError::internal("missing AutoChess version"))?;
     let season = data.season(activity_id, version_id).ok_or_else(|| RuleError::internal("missing AutoChess season"))?;
+    if data.is_legacy() {
+        legacy::refresh(state, season, activity_id, now)?;
+        legacy::refresh_missions(state, package, activity_id, now)?;
+        if data.active_version(now) == Some((activity_id, version_id)) {
+            return chess_pool::sync(state, package, data, activity_id, version_id);
+        }
+        return Ok((Vec::new(), Vec::new()));
+    }
     let period = version.get("periodType").and_then(|value| {
         value.as_str().or_else(|| package.enum_name("enum__Torappu_AutoChessPeriodType", value.as_i64()?))
     }).ok_or_else(|| RuleError::internal("unknown AutoChess period"))?;
@@ -140,4 +169,12 @@ pub fn refresh(
     refresh_modes(modes, package, rows, now, period)?;
     state.set_value(&["autochessPerm"], root)?;
     chess_pool::sync(state, package, data, activity_id, version_id)
+}
+
+pub(super) fn mode_open(data: &AutoChessData, mode: &Value, entry: &Value, now: i64) -> bool {
+    if data.is_legacy() {
+        mode.is_object() && mode["startTime"].as_i64().unwrap_or(0) <= now
+    } else {
+        entry["open"] == true
+    }
 }
