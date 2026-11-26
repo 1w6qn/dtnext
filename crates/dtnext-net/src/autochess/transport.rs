@@ -526,7 +526,20 @@ async fn send_update(
             projection::battle_status(current, BattleProjection::PlayerStatus)?,
         )
         .await?;
-        if number(current, "observer") >= 0 && current["economy"] != previous["economy"] {
+        let observed = current["observer"].as_u64().map(|index| index as usize);
+        if observed.is_some_and(|index| {
+            let player = &current["seats"][index];
+            let before = &previous["seats"][index];
+            [
+                "economy",
+                "playerSkill",
+                "battleSpecialEffects",
+                "skillBondMaxAdd",
+                "bounties",
+            ]
+            .iter()
+            .any(|&key| player[key] != before[key])
+        }) {
             send(
                 writer,
                 projection::battle_status(current, BattleProjection::Preparation)?,
@@ -690,11 +703,27 @@ fn battle_command(request: BattleRequest<'_>) -> (&'static str, Value, Reply) {
                 Reply::Phase,
             )
         }
-        BattleRequest::HelpBattleFinish { round, escaped, .. } => (
-            "helpBattleFinish",
-            json!({"round":round,"escaped":escaped.into_iter().map(|enemy| enemy.instance_id).collect::<Vec<_>>()}),
-            Reply::Phase,
-        ),
+        BattleRequest::HelpBattleFinish {
+            round,
+            from_rejoin,
+            escaped,
+            ..
+        } => {
+            let escaped: Vec<_> = escaped
+                .into_iter()
+                .map(|enemy| {
+                    json!({
+                        "ownerIndex": enemy.owner_index, "enemyId": enemy.enemy_id,
+                        "instanceId": enemy.instance_id, "token": enemy.token,
+                    })
+                })
+                .collect();
+            (
+                "helpBattleFinish",
+                json!({"round": round, "fromRejoin": from_rejoin, "escaped": escaped}),
+                Reply::Phase,
+            )
+        }
         BattleRequest::Observe { player_index } => {
             ("observe", json!({"index":player_index}), Reply::Phase)
         }

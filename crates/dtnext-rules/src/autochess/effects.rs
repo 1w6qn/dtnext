@@ -46,6 +46,11 @@ pub struct EffectState {
     skill_uses: u8,
     skill_available_round: u8,
     round_skill_uses: u8,
+    skill_cost_discount: i32,
+    previous_coin_cost: i32,
+    skill_bond_max_add: BTreeMap<i32, i16>,
+    extra_preparation_end: Option<(i32, u8)>,
+    battle_skill_effects: Vec<effect_skill::BattleSkillEffect>,
     equipment_discount: i32,
     next_round_income_bonus: i32,
     strategy_bond_purchases: i32,
@@ -101,7 +106,11 @@ impl EffectState {
         self.purchase_bonus_coin = 0;
         self.round_refreshes = 0;
         self.round_skill_uses = 0;
+        self.skill_bond_max_add.clear();
+        self.extra_preparation_end = None;
+        self.battle_skill_effects.clear();
         self.strategy_bond_purchases = 0;
+        self.previous_coin_cost = self.previous_coin_cost.saturating_add(self.round_coin_cost);
         self.round_coin_cost = 0;
         self.round_gained_characters = 0;
         self.bond_receipts.clear();
@@ -236,6 +245,7 @@ impl EffectState {
         }
         garrison::preparation_bonds(season, economy, &mut bonds, "SERVER_PREP_FIN", self)?;
         let sale_prices = garrison::end_sale_prices(season, economy)?;
+        self.finish_skill_preparation(season, band_id)?;
         self.carry_coin = carry;
         self.overflow_rewards.clear();
         self.overflow_character_rewards.clear();
@@ -312,6 +322,7 @@ impl EffectState {
                     add_coin(purchased_coin, buff.number("count")?)?.min(buff.number("max_count")?);
             }
         }
+        self.discount_skill_for_purchase(season, band_id, purchased)?;
         self.credit_next_round(purchased_coin - self.purchase_bonus_coin)?;
         self.purchase_bonus_coin = purchased_coin;
         Ok(())

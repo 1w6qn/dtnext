@@ -114,6 +114,10 @@ struct ActiveBounty {
     start_round: u8,
     effect_instance_id: i32,
     effect: BountyEffect,
+    #[serde(default)]
+    fixed_position: Option<i32>,
+    #[serde(default)]
+    removed: bool,
 }
 
 #[derive(Serialize, Deserialize)]
@@ -126,6 +130,14 @@ struct EnemyPlan {
     round: u8,
     #[serde(default)]
     effect_instance_id: i32,
+    #[serde(default)]
+    fixed_position: Option<i32>,
+}
+
+impl EnemyPlan {
+    fn is_treasure(&self) -> bool {
+        self.fixed_position.is_some()
+    }
 }
 
 #[derive(Serialize, Deserialize)]
@@ -224,9 +236,11 @@ impl Run {
             "specialPreparation": self.special_preparation,
             "bounties": self.bounties.iter().filter(|bounty| bounty.active(self.round)).map(|row| json!({
                 "effectInstanceId":row.effect_instance_id,"enemyId":row.effect.enemy_id,
-                "count":row.effect.count,"coin":row.effect.coin,"fixedPosition":-1
+                "count":row.effect.count,"coin":row.effect.coin,"fixedPosition":row.fixed_position.unwrap_or(-1)
             })).collect::<Vec<_>>(),
-            "playerSkill": season.map(|season| self.effects.skill_status(season, &self.band_id, self.round)),
+            "playerSkill": season.map(|season| self.effects.skill_status(season, &self.band_id, &self.mode_id, self.round, &self.economy)),
+            "skillBondMaxAdd": self.effects.skill_bond_max_add(),
+            "battleSpecialEffects": self.effects.battle_skill_effects(),
             "roundCoinCost": self.effects.round_coin_cost(),
             "boss": self.boss.as_ref().map(|boss| json!({
                 "history": boss.history, "lastSavedStep": boss.last_saved_step(),
@@ -787,6 +801,7 @@ fn end_preparation(run: &mut Run, season: &Value) -> Result<(), RuleError> {
             action_index: 0,
             round: run.round,
             effect_instance_id: bounty.effect_instance_id,
+            fixed_position: bounty.fixed_position,
         });
     }
     run.economy.end_preparation();
@@ -795,8 +810,20 @@ fn end_preparation(run: &mut Run, season: &Value) -> Result<(), RuleError> {
 
 impl ActiveBounty {
     fn active(&self, round: u8) -> bool {
-        round >= self.start_round && round - self.start_round < self.effect.rounds
+        !self.removed
+            && round >= self.start_round
+            && (self.fixed_position.is_some() || round - self.start_round < self.effect.rounds)
     }
+}
+
+fn add_bounty(run: &mut Run, effect: BountyEffect, fixed_position: Option<i32>) {
+    run.bounties.push(ActiveBounty {
+        start_round: run.round,
+        effect_instance_id: 1 + run.bounties.len() as i32,
+        effect,
+        fixed_position,
+        removed: false,
+    });
 }
 
 fn complete_special(
@@ -814,12 +841,7 @@ fn complete_special(
         None => special.timeout(season, &mut run.economy)?,
     };
     if let Some(effect) = reward {
-        let effect_instance_id = 1 + run.bounties.len() as i32;
-        run.bounties.push(ActiveBounty {
-            start_round: run.round,
-            effect_instance_id,
-            effect,
-        });
+        add_bounty(run, effect, None);
     }
     run.phase = Phase::Preparation;
     run.deadline = preparation_deadline(run, now, run.rounds[&run.round].preparation_seconds);
@@ -835,33 +857,74 @@ fn preparation_deadline(run: &Run, now: i64, seconds: i64) -> i64 {
 }
 
 fn credit_bounties(run: &mut Run, args: &Value) -> Result<(), RuleError> {
-    let killed: BTreeSet<_> = args["killed"]
-        .as_array()
-        .into_iter()
-        .flatten()
-        .filter_map(Value::as_i64)
-        .collect();
-    let mut instance = 1;
-    for spawn in run
-        .enemy_plan
-        .iter()
-        .filter(|spawn| spawn.round == run.round)
-    {
-        let end = instance + i64::from(spawn.count);
-        if let Some(row) = run
-            .bounties
-            .iter()
-            .find(|row| row.effect_instance_id == spawn.effect_instance_id)
-        {
-            if !row.effect.reward_on_victory {
-                let count = (instance..end).filter(|id| killed.contains(id)).count() as i32;
-                run.effects
-                    .credit_next_round(i32::from(row.effect.coin) * count)?;
-            }
+    let reported = |key: &str| {
+        args[key]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .filter_map(Value::as_i64)
+            .filter_map(|id| i32::try_from(id).ok())
+            .collect::<BTreeSet<_>>()
+    };
+    let killed = reported("killed");
+    let escaped = reported("escaped");
+    settle_treasures(run, |id| killed.contains(&id) || escaped.contains(&id))?;
+    for (instances, spawn) in round_enemy_ranges(&run.enemy_plan, run.round) {
+        if spawn.is_treasure() {
+            continue;
         }
-        instance = end;
+        if let Some(row) = run.bounties.iter().find(|row| {
+            row.effect_instance_id == spawn.effect_instance_id && !row.effect.reward_on_victory
+        }) {
+            let count = instances.filter(|id| killed.contains(id)).count() as i32;
+            run.effects
+                .credit_next_round(i32::from(row.effect.coin) * count)?;
+        }
     }
     Ok(())
+}
+
+fn credit_boss_treasures(
+    run: &mut Run,
+    boss: &BossSimulation,
+    instance_offset: i32,
+) -> Result<(), RuleError> {
+    settle_treasures(run, |id| {
+        boss.enemy_finished.contains(&(id + instance_offset))
+    })
+}
+
+fn settle_treasures(run: &mut Run, disappeared: impl Fn(i32) -> bool) -> Result<(), RuleError> {
+    for (mut instances, spawn) in round_enemy_ranges(&run.enemy_plan, run.round) {
+        if !spawn.is_treasure() {
+            continue;
+        }
+        if let Some(row) = run
+            .bounties
+            .iter_mut()
+            .find(|row| row.effect_instance_id == spawn.effect_instance_id && row.active(run.round))
+        {
+            row.removed = instances.any(&disappeared);
+            if !row.removed {
+                run.effects.credit_next_round(i32::from(row.effect.coin))?;
+            }
+        }
+    }
+    Ok(())
+}
+
+fn round_enemy_ranges(
+    plan: &[EnemyPlan],
+    round: u8,
+) -> impl Iterator<Item = (std::ops::Range<i32>, &EnemyPlan)> {
+    plan.iter()
+        .filter(move |spawn| spawn.round == round)
+        .scan(1, |next_id, spawn| {
+            let end = *next_id + i32::from(spawn.count);
+            let instances = *next_id..end;
+            *next_id = end;
+            Some((instances, spawn))
+        })
 }
 
 fn load_enemies(run: &mut Run, args: &Value) -> Result<(), RuleError> {
@@ -873,7 +936,9 @@ fn load_enemies(run: &mut Run, args: &Value) -> Result<(), RuleError> {
         || plan.iter().any(|spawn| {
             let total = counts.entry(spawn.round).or_default();
             *total += u32::from(spawn.count);
-            spawn.enemy_type > 7
+            spawn.effect_instance_id != 0
+                || spawn.is_treasure()
+                || spawn.enemy_type > 7
                 || spawn.enemy_key.len() > 128
                 || spawn.enemy_key.is_empty()
                 || spawn.count == 0
@@ -920,7 +985,12 @@ fn end_round(
     }) {
         return Err(RuleError::bad_request("卫戍协议战报敌方单位不匹配"));
     }
-    run.hp = run.hp.saturating_sub(escaped.len() as i64).max(0);
+    let life_loss = round_enemy_ranges(&run.enemy_plan, round)
+        .filter(|(_, spawn)| !spawn.is_treasure())
+        .flat_map(|(instances, _)| instances)
+        .filter(|id| unique.contains(&i64::from(*id)))
+        .count() as i64;
+    run.hp = run.hp.saturating_sub(life_loss).max(0);
     credit_bounties(run, args)?;
     run.effects
         .record_self_battle_survivors(season, &mut run.economy, &args["characters"])?;
@@ -949,8 +1019,13 @@ fn record_boss_outcome(
     if !boss.finished() {
         return Ok(());
     }
+    let victory = boss.hp == 0;
+    // Move the simulation out briefly to settle each seat's stored bounty rows.
+    let boss = run.boss.take().expect("checked boss phase");
+    credit_boss_treasures(run, &boss, 0)?;
+    run.boss = Some(boss);
     run.effects.finish_battle(season, &mut run.economy)?;
-    if boss.hp == 0 {
+    if victory {
         let id = &run.rounds[&run.round].boss_id;
         let hidden = season["bossInfoDict"][id]["isHidingBoss"] == true;
         run.boss_record
@@ -1206,8 +1281,24 @@ fn apply_player_skill(
         band_id: &run.band_id,
         round: run.round,
     };
-    run.effects
-        .use_skill_with_context(&context, &mut run.economy, target, &params)
+    if run.band_id != "band_treasure" {
+        return run
+            .effects
+            .use_skill_with_context(&context, &mut run.economy, target, &params);
+    }
+    let (enemy_id, position, coin) =
+        run.effects
+            .use_treasure_skill(&context, &mut run.economy, target, &params)?;
+    let effect = BountyEffect {
+        effect_id: text(&season["bandDataListDict"][&run.band_id], "effectId").to_owned(),
+        enemy_id,
+        count: 1,
+        coin,
+        rounds: 0,
+        reward_on_victory: false,
+    };
+    add_bounty(run, effect, Some(position));
+    Ok(())
 }
 
 pub fn http_command(

@@ -223,7 +223,7 @@ pub struct SceneStatus<'a> {
     pub players: &'a [RuntimePlayer],
     pub round_enemies: &'a [RoundEnemyInfo<'a>],
     pub special_preparation: Option<&'a SpecialPreparation<'a>>,
-    pub preparation: Option<&'a PreparationStatus<'a>>,
+    pub preparation: &'a [PreparationStatus<'a>],
     pub boss_round: Option<&'a BossRound<'a>>,
     pub self_battle: Option<&'a SelfBattle<'a>>,
     pub help_battle: Option<&'a HelpBattle<'a>>,
@@ -259,8 +259,7 @@ impl SceneStatus<'_> {
         writer.write_nullable(self.special_preparation, |writer, detail| {
             detail.write(writer)
         })?;
-        // These two lists contain just the viewing player's state in a solo scene.
-        writer.write_nullable(self.preparation, |writer, detail| detail.write(writer))?;
+        writer.write_list2(self.preparation, |writer, detail| detail.write(writer))?;
         writer.write_nullable(self.boss_round, |writer, detail| detail.write(writer))?;
         writer.write_nullable(self.self_battle, |writer, detail| detail.write(writer))?;
         writer.write_nullable(self.help_battle, |writer, detail| detail.write(writer))?;

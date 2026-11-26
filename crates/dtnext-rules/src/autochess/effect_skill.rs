@@ -1,43 +1,139 @@
-use rand::{rngs::StdRng, Rng, SeedableRng};
+use std::collections::{BTreeMap, BTreeSet};
+
+use rand::{rngs::StdRng, seq::SliceRandom, Rng, SeedableRng};
+use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 
-use super::super::economy::Economy;
-use super::{add_coin, band_effect, buffs, EffectContext, EffectState, PlayerSkillStatus};
+use super::super::economy::{character_candidates, Character, Economy, ShopGood};
+use super::effect_shop::{character_tier, has_bond};
+use super::{
+    add_coin, band_buffs, band_effect, buffs, garrison, Buff, EffectContext, EffectState,
+    PlayerSkillStatus,
+};
 use crate::RuleError;
+
+const NO_TARGET: u8 = 0;
+const COMMON_CHESS: u8 = 1;
+const SHOP_SLOT: u8 = 2;
+const MAP_TILE: u8 = 5;
+const CHAR: i32 = 0;
+const EQUIP: u8 = 1;
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub(crate) struct BattleSkillEffect {
+    effect_id: String,
+    effect_param: i32,
+    target_type: BattleSkillTarget,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+enum BattleSkillTarget {
+    Character,
+    Tile,
+    Equipment,
+}
 
 impl EffectState {
     pub fn skill_status<'a>(
         &self,
         season: &'a Value,
         band_id: &str,
+        mode_id: &str,
         round: u8,
+        economy: &Economy,
     ) -> PlayerSkillStatus<'a> {
-        let id = band_effect(season, band_id);
+        let (id, unlock_progress, unlock_target) =
+            self.resolve_skill(season, band_id, round, economy);
         let skill = &season["skillInfoDataDict"][id];
-        let cost = byte(&skill["skillCost"]);
-        let rule = active_skill(season, id).map(|buff| buff.key);
-        let cooldown_based = rule == Some("skill_gain_gold_cd_by_gold");
-        let limit = if cooldown_based {
-            0
-        } else {
-            byte(&skill["skillAvailCount"])
+        let count = byte(&skill["skillAvailCount"]);
+        // FBO keeps the numeric enum values from the client instead of JSON names.
+        let availability = &skill["skillAvailType"];
+        let (used_count, limit) = match (availability.as_i64(), availability.as_str()) {
+            (Some(3), _) | (_, Some("COOLDOWN")) => (self.skill_uses, 0),
+            (Some(2), _) | (_, Some("ALL_LIMIT")) => (self.skill_uses, count),
+            (Some(1), _) | (_, Some("ROUND_RESET")) => (self.round_skill_uses, count),
+            _ => (self.round_skill_uses, 0),
         };
-        let used = if cooldown_based {
-            self.skill_uses
-        } else {
-            self.round_skill_uses
-        };
+        let growth = buffs(season, id)
+            .find(|effect| effect.key == "skill_cost_grow_per_use")
+            .and_then(|effect| effect.number("count").ok())
+            .unwrap_or(0)
+            .saturating_mul(i32::from(self.skill_uses));
+        let cost = i32::from(byte(&skill["skillCost"]))
+            .saturating_add(growth)
+            .saturating_sub(self.skill_cost_discount)
+            .clamp(0, i32::from(u8::MAX)) as u8;
+        let yan_summons = band_id == "band_yan2"
+            && buffs(season, "bondeffect_yan")
+                .find_map(|buff| buff.number("power_bond_char_cnt").ok())
+                .is_some_and(|threshold| {
+                    economy
+                        .bonds
+                        .get("yanShip")
+                        .is_some_and(|bond| bond.char_cnt >= threshold)
+                });
         PlayerSkillStatus {
             id,
-            active: rule.is_some()
+            active: (skill["skillType"] == 2 || skill["skillType"] == "ACTIVE")
+                && active_skill(season, id).is_some()
+                && !yan_summons
+                && (band_id != "band_protect"
+                    || season["modeDataDict"][mode_id]["modeType"] == "MULTI"
+                    || season["modeDataDict"][mode_id]["modeType"] == 2)
                 && round >= self.skill_available_round
-                && (limit == 0 || used < limit),
+                && (limit == 0 || used_count < limit),
             cost,
-            used_count: used,
+            used_count,
             limit,
             available_round: self.skill_available_round,
-            ..PlayerSkillStatus::default()
+            unlock_progress,
+            unlock_target,
         }
+    }
+
+    fn resolve_skill<'a>(
+        &self,
+        season: &'a Value,
+        band_id: &str,
+        round: u8,
+        economy: &Economy,
+    ) -> (&'a str, i32, i32) {
+        let mut effect = band_effect(season, band_id);
+        let mut seen = BTreeSet::new();
+        while seen.insert(effect) {
+            let skill = &season["skillInfoDataDict"][effect];
+            let args = &skill["unlockParam"];
+            let target = |index: usize| args[index].as_str()?.parse::<i32>().ok();
+            let progress = match skill["unlockType"].as_str() {
+                Some("band_skill_load_by_round") => Some((i32::from(round), target(0))),
+                Some("band_skill_load_by_shop_lv") => Some((economy.shop_level, target(0))),
+                Some("band_skill_load_by_coin_cost") => Some((
+                    self.previous_coin_cost.saturating_add(self.round_coin_cost),
+                    target(0),
+                )),
+                Some("band_skill_load_by_bond_act_count") => args[0].as_str().map(|bond| {
+                    (
+                        economy.bonds.get(bond).map_or(0, |status| status.char_cnt),
+                        target(1),
+                    )
+                }),
+                _ => None,
+            };
+            let Some((progress, Some(target))) = progress else {
+                break;
+            };
+            let Some(unlocked) = skill["unlockEffectId"].as_str().filter(|id| !id.is_empty())
+            else {
+                break;
+            };
+            if progress < target {
+                return (effect, progress, target);
+            }
+            effect = unlocked;
+        }
+        (effect, 0, 0)
     }
 
     pub(crate) fn use_skill_with_context(
@@ -47,83 +143,148 @@ impl EffectState {
         target_type: u8,
         params: &[i32],
     ) -> Result<(), RuleError> {
-        let status = self.skill_status(context.season, context.band_id, context.round);
-        let Some(effect) = active_skill(context.season, status.id) else {
-            return Err(unavailable());
-        };
-        if effect.key != "skill_sell_char_bond_layer" {
-            return self.use_skill(
-                context.season,
-                context.band_id,
-                economy,
-                context.round,
-                target_type,
-                params,
-            );
-        }
-        let [instance_id] = params else {
-            return Err(unavailable());
-        };
-        if target_type != 1 {
-            return Err(unavailable());
-        }
-        check_available(context.season, economy, &status)?;
-        let unit = economy
-            .characters
-            .get(instance_id)
-            .ok_or_else(unavailable)?;
-        let normal = context.season["chessNormalIdLookupDict"][&unit.chess_id]
-            .as_str()
-            .unwrap_or(&unit.chess_id);
-        let tier = context.season["charShopChessDatas"][normal]["chessLevel"]
-            .as_i64()
-            .and_then(|value| i32::try_from(value).ok())
-            .filter(|tier| (1..=6).contains(tier))
-            .ok_or_else(|| RuleError::internal("缺少卫戍协议干员等阶"))?;
+        let status = self.skill_status(
+            context.season,
+            context.band_id,
+            context.mode_id,
+            context.round,
+            economy,
+        );
+        let skill = &context.season["skillInfoDataDict"][status.id];
+        check_available(economy, &status, skill)?;
+        let effect = active_skill(context.season, status.id).ok_or_else(unavailable)?;
         let mut next = economy.clone();
         let mut effects = self.clone();
+        let mut rng = effects.skill_rng(context.round);
         effects.spend_skill(&mut next, status.cost);
-        effects.operate_economy(
-            context,
-            &mut next,
-            "destroyChess",
-            &json!({
-                "instId": instance_id, "chessType": 0,
-            }),
-        )?;
-        let activated: Vec<_> = next
-            .bonds
-            .iter()
-            .filter(|(_, status)| status.is_active)
-            .map(|(id, _)| id.clone())
-            .collect();
-        next.grant_bond_layers(context.season, &activated, tier)?;
+        match (skill["targetType"].as_str(), target_type, params) {
+            (Some("NO_TARGET"), NO_TARGET, []) => {
+                effects.use_no_target(context, &mut next, status.id, &effect, &mut rng)?;
+            }
+            // CommonChessSkillTargetFilter.GetParams in 2.7.92 writes chessType before instId.
+            (Some("COMMON_CHESS"), COMMON_CHESS, [CHAR, instance_id]) => {
+                let character = next
+                    .characters
+                    .get(instance_id)
+                    .cloned()
+                    .ok_or_else(unavailable)?;
+                if !is_deployed(&next, *instance_id) {
+                    return Err(unavailable());
+                }
+                effects
+                    .use_on_character(context, &mut next, &effect, skill, &character, &mut rng)?;
+            }
+            (Some("SHOP_SLOT"), SHOP_SLOT, [slot_id]) => {
+                if effect.key == "skill_mark_shop_equip_tag" {
+                    effects.mark_shop_equipment(context.season, &mut next, &effect, *slot_id)?;
+                } else {
+                    replace_shop_character(context, &mut next, &effect, *slot_id, &mut rng)?;
+                }
+            }
+            (Some("MAP_TILE"), MAP_TILE, [position])
+                if effect.key == "skill_mark_pos_grow_use_cnt" =>
+            {
+                if !next.board_cells.battlefield.contains(position) {
+                    return Err(unavailable());
+                }
+                effects.mark_battle_effect(
+                    context.season,
+                    &effect,
+                    *position,
+                    BattleSkillTarget::Tile,
+                )?;
+            }
+            _ => return Err(unavailable()),
+        }
+        if effect.key != "skill_sell_char_bond_layer" {
+            effects.on_new_characters(context.season, context.mode_id, economy, &mut next)?;
+        }
         effects.reprice_shop(context.season, context.band_id, &mut next)?;
         *self = effects;
         *economy = next;
         Ok(())
     }
 
-    fn use_skill(
+    pub(crate) fn use_protection_skill(
         &mut self,
-        season: &Value,
-        band_id: &str,
+        context: &EffectContext<'_>,
         economy: &mut Economy,
-        round: u8,
         target_type: u8,
         params: &[i32],
+        hp_lost: i64,
     ) -> Result<(), RuleError> {
-        let status = self.skill_status(season, band_id, round);
-        if target_type != 0 || !params.is_empty() {
+        let status = self.skill_status(
+            context.season,
+            context.band_id,
+            context.mode_id,
+            context.round,
+            economy,
+        );
+        let skill = &context.season["skillInfoDataDict"][status.id];
+        check_available(economy, &status, skill)?;
+        let effect = active_skill(context.season, status.id)
+            .filter(|effect| effect.key == "skill_drop_hp_to_low_gain_coin")
+            .ok_or_else(unavailable)?;
+        if target_type != NO_TARGET || !params.is_empty() || hp_lost <= 0 {
             return Err(unavailable());
         }
-        check_available(season, economy, &status)?;
-        let Some(effect) = active_skill(season, status.id) else {
+        let cap = effect.number("max_count")?;
+        if cap < 0 {
+            return Err(effect.invalid_parameter("max_count"));
+        }
+        let reward = hp_lost.min(i64::from(cap)) as i32;
+        let coin = add_coin(economy.coin - i32::from(status.cost), reward)?;
+        self.spend_skill(economy, status.cost);
+        economy.coin = coin;
+        Ok(())
+    }
+
+    pub(crate) fn use_treasure_skill(
+        &mut self,
+        context: &EffectContext<'_>,
+        economy: &mut Economy,
+        target_type: u8,
+        params: &[i32],
+    ) -> Result<(String, i32, u8), RuleError> {
+        let status = self.skill_status(
+            context.season,
+            context.band_id,
+            context.mode_id,
+            context.round,
+            economy,
+        );
+        let skill = &context.season["skillInfoDataDict"][status.id];
+        check_available(economy, &status, skill)?;
+        let effect = active_skill(context.season, status.id)
+            .filter(|effect| effect.key == "skill_add_pos_effect_enemy")
+            .ok_or_else(unavailable)?;
+        let [position] = params else {
             return Err(unavailable());
         };
-        let mut next = economy.clone();
-        let mut effects = self.clone();
-        effects.spend_skill(&mut next, status.cost);
+        if target_type != MAP_TILE || !economy.board_cells.battlefield.contains(position) {
+            return Err(unavailable());
+        }
+        let id = effect.text("enemy_id")?;
+        if context.season["enemyRewardTypeDict"][id] != "enemy_alive" {
+            return Err(effect.invalid_parameter("enemy_id"));
+        }
+        let coin =
+            u8::try_from(effect.number("coin")?).map_err(|_| effect.invalid_parameter("coin"))?;
+        self.spend_skill(economy, status.cost);
+        self.skill_available_round = context
+            .round
+            .saturating_add(byte(&skill["skillAvailCount"]));
+        Ok((id.to_owned(), *position, coin))
+    }
+
+    fn use_no_target(
+        &mut self,
+        context: &EffectContext<'_>,
+        economy: &mut Economy,
+        id: &str,
+        effect: &Buff<'_>,
+        rng: &mut StdRng,
+    ) -> Result<(), RuleError> {
         match effect.key {
             "skill_gain_gold_cd_by_gold" => {
                 let min = effect.number("mingold")?;
@@ -131,26 +292,311 @@ impl EffectState {
                 if min <= 0 || max < min || max > i32::from(u8::MAX) {
                     return Err(effect.invalid_parameter("maxgold"));
                 }
-                let seed = (u64::from(self.seed as u32) << 16)
-                    | (u64::from(round) << 8)
-                    | u64::from(self.skill_uses);
-                let reward = StdRng::seed_from_u64(seed).gen_range(min..=max);
-                next.coin = add_coin(next.coin, reward)?;
-                effects.skill_available_round = round.saturating_add(reward as u8);
+                let reward = rng.gen_range(min..=max);
+                economy.coin = add_coin(economy.coin, reward)?;
+                self.skill_available_round = context.round.saturating_add(reward as u8);
             }
             "skill_next_equip_buy_discount" => {
                 if effect.number("times")? != 1 {
                     return Err(effect.invalid_parameter("times"));
                 }
-                effects.equipment_discount = effects
+                self.equipment_discount = self
                     .equipment_discount
                     .saturating_add(effect.number("count")?);
-                effects.reprice_shop(season, band_id, &mut next)?;
+            }
+            "skill_gain_bond_char" => {
+                let bond = effect.text("bond")?;
+                let pool = pool(context, economy.shop_level)?;
+                let available: Vec<_> = pool
+                    .iter()
+                    .filter(|good| has_bond(context.season, &good.chess_id, bond))
+                    .collect();
+                let count = usize::try_from(effect.number("count")?)
+                    .map_err(|_| effect.invalid_parameter("count"))?;
+                if count == 0 || available.len() < count {
+                    return Err(unavailable());
+                }
+                for good in available.choose_multiple(rng, count) {
+                    grant(context, economy, good)?;
+                }
+                if buffs(context.season, id).any(|buff| {
+                    matches!(
+                        buff.key,
+                        "skill_cost_round_grow_reset_on_use" | "skill_cost_reduce_on_buy_bond"
+                    )
+                }) {
+                    self.skill_cost_discount = 0;
+                }
+            }
+            "skill_take_shop_char" | "skill_gain_all_shop_char" => {
+                let mut slots: Vec<_> = economy
+                    .goods
+                    .iter()
+                    .filter(|(_, good)| i32::from(good.chess_type) == CHAR)
+                    .map(|(slot, _)| *slot)
+                    .collect();
+                if slots.is_empty() {
+                    return Err(unavailable());
+                }
+                if effect.key == "skill_take_shop_char" {
+                    let count = usize::try_from(effect.number("count")?)
+                        .map_err(|_| effect.invalid_parameter("count"))?;
+                    slots.shuffle(rng);
+                    slots.truncate(count);
+                } else {
+                    self.skill_cost_discount = 0;
+                }
+                for slot in slots {
+                    let good = economy.goods.remove(&slot).ok_or_else(unavailable)?;
+                    grant(context, economy, &good)?;
+                }
+            }
+            "skill_refresh_shop_high_tier"
+            | "skill_refresh_shop_bond_char"
+            | "skill_refresh_shop_board_char" => {
+                let preferred = preferred_refresh(context, economy, effect, rng)?;
+                economy.refresh_for_skill(
+                    context.data,
+                    context.season,
+                    context.mode_id,
+                    context.squad,
+                    &preferred,
+                )?;
+                self.after_shop_refresh(context.season, context.band_id, context.round, economy)?;
+            }
+            "skill_change_shop_equip" => economy.refresh_equipment_for_skill(
+                context.data,
+                context.season,
+                context.mode_id,
+                context.squad,
+            )?,
+            _ => return Err(unavailable()),
+        }
+        Ok(())
+    }
+
+    fn use_on_character(
+        &mut self,
+        context: &EffectContext<'_>,
+        economy: &mut Economy,
+        effect: &Buff<'_>,
+        skill: &Value,
+        character: &Character,
+        rng: &mut StdRng,
+    ) -> Result<(), RuleError> {
+        match effect.key {
+            "skill_sell_char_bond_layer" => {
+                let tier = character_tier(context.season, &character.chess_id)?;
+                self.operate_economy(
+                    context,
+                    economy,
+                    "destroyChess",
+                    &json!({
+                        "instId": character.inst_id, "chessType": CHAR,
+                    }),
+                )?;
+                let activated: Vec<_> = economy
+                    .bonds
+                    .iter()
+                    .filter(|(_, status)| status.is_active)
+                    .map(|(id, _)| id.clone())
+                    .collect();
+                economy.grant_bond_layers(context.season, &activated, tier)?;
+            }
+            "skill_act_bond_grow_garr_cnt" => {
+                let bonds: Vec<_> = economy
+                    .bonds
+                    .iter()
+                    .filter(|(id, status)| {
+                        status.is_active && has_bond(context.season, &character.chess_id, id)
+                    })
+                    .map(|(id, _)| id.clone())
+                    .collect();
+                let layers = effect
+                    .number("initial_count")?
+                    .min(effect.number("max_count")?);
+                economy.grant_bond_layers(context.season, &bonds, layers)?;
+                self.skill_available_round = context
+                    .round
+                    .saturating_add(byte(&skill["skillAvailCount"]));
+            }
+            "skill_trigger_garr_event" => {
+                if effect.text("event")? != "SERVER_GAIN" {
+                    return Err(effect.invalid_parameter("event"));
+                }
+                for _ in 0..effect.number("count")? {
+                    garrison::on_gain(context.season, context.mode_id, character, economy, self)?;
+                }
+            }
+            "skill_upgrade_char" => economy.promote_character(
+                context.data,
+                context.season,
+                context.mode_id,
+                context.squad,
+                character.inst_id,
+            )?,
+            "skill_copy_char_with_equip" => economy.copy_character_for_skill(
+                context.data,
+                context.season,
+                context.mode_id,
+                context.squad,
+                character.inst_id,
+            )?,
+            "skill_layer_limit_grow_round" => {
+                self.skill_bond_max_add
+                    .insert(character.inst_id, i16::from(context.round));
+            }
+            "skill_garr_event_extra_exec" => {
+                let count = u8::try_from(effect.number("count")?)
+                    .map_err(|_| effect.invalid_parameter("count"))?;
+                if effect.text("event")? != "SERVER_PREP_FIN" || count == 0 {
+                    return Err(effect.invalid_parameter("event"));
+                }
+                self.extra_preparation_end = Some((character.inst_id, count));
+            }
+            "skill_mark_char_inst_tag" => {
+                self.mark_battle_effect(
+                    context.season,
+                    effect,
+                    character.inst_id,
+                    BattleSkillTarget::Character,
+                )?;
+            }
+            "skill_transform_char_up_tier" => {
+                let tier = (character_tier(context.season, &character.chess_id)? + 1).min(6);
+                let mut candidates = pool(context, tier)?;
+                candidates.retain(|good| {
+                    character_tier(context.season, &good.chess_id).ok() == Some(tier)
+                        && good.chess_id != normal_character(context.season, &character.chess_id)
+                });
+                let candidate = candidates.choose(rng).ok_or_else(unavailable)?;
+                economy.transform_character_for_skill(
+                    context.data,
+                    context.season,
+                    context.mode_id,
+                    context.squad,
+                    character.inst_id,
+                    &candidate.chess_id,
+                )?;
+            }
+            "skill_remove_gain_bond_char" if effect.number("in_shop")? == 0 => {
+                let tier = character_tier(context.season, &character.chess_id)?;
+                let bond = effect.text("bond")?;
+                let mut candidates = pool(context, tier)?;
+                candidates.retain(|good| has_bond(context.season, &good.chess_id, bond));
+                let candidate = candidates.choose(rng).ok_or_else(unavailable)?;
+                economy.remove_and_grant_for_skill(
+                    context.data,
+                    context.season,
+                    context.mode_id,
+                    context.squad,
+                    character.inst_id,
+                    &candidate.chess_id,
+                )?;
             }
             _ => return Err(unavailable()),
         }
-        *self = effects;
-        *economy = next;
+        Ok(())
+    }
+
+    pub(crate) fn skill_bond_max_add(&self) -> &BTreeMap<i32, i16> {
+        &self.skill_bond_max_add
+    }
+
+    pub(crate) fn battle_skill_effects(&self) -> &[BattleSkillEffect] {
+        &self.battle_skill_effects
+    }
+
+    fn mark_battle_effect(
+        &mut self,
+        season: &Value,
+        effect: &Buff<'_>,
+        parameter: i32,
+        target_type: BattleSkillTarget,
+    ) -> Result<(), RuleError> {
+        let id = effect.text("tag")?;
+        if season["effectInfoDataDict"][id]["effectId"] != id {
+            return Err(effect.invalid_parameter("tag"));
+        }
+        let mark = BattleSkillEffect {
+            effect_id: id.to_string(),
+            effect_param: parameter,
+            target_type,
+        };
+        if self.battle_skill_effects.contains(&mark) {
+            return Err(unavailable());
+        }
+        self.battle_skill_effects.push(mark);
+        Ok(())
+    }
+
+    fn mark_shop_equipment(
+        &mut self,
+        season: &Value,
+        economy: &mut Economy,
+        effect: &Buff<'_>,
+        slot: i32,
+    ) -> Result<(), RuleError> {
+        let good = economy.goods.get(&slot).ok_or_else(unavailable)?;
+        let item = &season["trapChessDataDict"][&good.chess_id];
+        // V3_1 uses zero duration for the shop's consumable equipment.
+        if good.chess_type != EQUIP
+            || item["trapDuration"]
+                .as_i64()
+                .is_none_or(|duration| duration == 0)
+        {
+            return Err(unavailable());
+        }
+        // _ProcessBattleGiveAllEquip resolves effectParam with GetChessIdByIdentifier.
+        self.mark_battle_effect(
+            season,
+            effect,
+            good.chess_identifier,
+            BattleSkillTarget::Equipment,
+        )?;
+        economy.goods.remove(&slot);
+        Ok(())
+    }
+
+    pub(super) fn preparation_bond_triggers(&self, event: &str, inst_id: i32) -> usize {
+        match self.extra_preparation_end {
+            Some((target, count)) if event == "SERVER_PREP_FIN" && inst_id == target => {
+                1 + usize::from(count)
+            }
+            _ => 1,
+        }
+    }
+
+    pub(super) fn finish_skill_preparation(
+        &mut self,
+        season: &Value,
+        band_id: &str,
+    ) -> Result<(), RuleError> {
+        for effect in band_buffs(season, band_id)
+            .filter(|effect| effect.key == "skill_cost_round_grow_reset_on_use")
+        {
+            self.skill_cost_discount = self
+                .skill_cost_discount
+                .saturating_add(effect.number("delta")?);
+        }
+        Ok(())
+    }
+
+    pub(super) fn discount_skill_for_purchase(
+        &mut self,
+        season: &Value,
+        band_id: &str,
+        purchased: &ShopGood,
+    ) -> Result<(), RuleError> {
+        for effect in band_buffs(season, band_id)
+            .filter(|effect| effect.key == "skill_cost_reduce_on_buy_bond")
+        {
+            if has_bond(season, &purchased.chess_id, effect.text("bond")?) {
+                self.skill_cost_discount = self
+                    .skill_cost_discount
+                    .saturating_add(effect.number("count")?);
+            }
+        }
         Ok(())
     }
 
@@ -161,30 +607,172 @@ impl EffectState {
         self.skill_uses = self.skill_uses.saturating_add(1);
         self.round_skill_uses = self.round_skill_uses.saturating_add(1);
     }
+
+    fn skill_rng(&self, round: u8) -> StdRng {
+        let seed = (u64::from(self.seed as u32) << 16)
+            | (u64::from(round) << 8)
+            | u64::from(self.skill_uses);
+        StdRng::seed_from_u64(seed)
+    }
 }
 
-fn active_skill<'a>(season: &'a Value, id: &str) -> Option<super::Buff<'a>> {
+fn preferred_refresh(
+    context: &EffectContext<'_>,
+    economy: &Economy,
+    effect: &Buff<'_>,
+    rng: &mut StdRng,
+) -> Result<Vec<ShopGood>, RuleError> {
+    let tier = if effect.key == "skill_refresh_shop_high_tier" {
+        economy
+            .shop_level
+            .saturating_add(effect.number("lv_up")?)
+            .min(6)
+    } else {
+        economy.shop_level
+    };
+    let mut candidates = pool(context, tier)?;
+    match effect.key {
+        "skill_refresh_shop_high_tier" => {
+            candidates
+                .retain(|good| character_tier(context.season, &good.chess_id).ok() == Some(tier));
+            if candidates.is_empty() {
+                return Err(unavailable());
+            }
+        }
+        "skill_refresh_shop_bond_char" => {
+            let bond = effect.text("bond")?;
+            candidates.retain(|good| has_bond(context.season, &good.chess_id, bond));
+        }
+        "skill_refresh_shop_board_char" => {
+            let deployed: BTreeSet<_> = economy
+                .characters
+                .values()
+                .filter(|unit| is_deployed(economy, unit.inst_id))
+                .map(|unit| normal_character(context.season, &unit.chess_id))
+                .collect();
+            candidates.retain(|good| deployed.contains(good.chess_id.as_str()));
+        }
+        _ => return Err(unavailable()),
+    }
+    candidates.shuffle(rng);
+    if effect.key != "skill_refresh_shop_board_char" {
+        let count = usize::try_from(effect.number("count")?)
+            .map_err(|_| effect.invalid_parameter("count"))?;
+        candidates.truncate(count);
+    }
+    Ok(candidates)
+}
+
+fn replace_shop_character(
+    context: &EffectContext<'_>,
+    economy: &mut Economy,
+    effect: &Buff<'_>,
+    slot: i32,
+    rng: &mut StdRng,
+) -> Result<(), RuleError> {
+    let original = economy.goods.get(&slot).ok_or_else(unavailable)?;
+    if i32::from(original.chess_type) != CHAR {
+        return Err(unavailable());
+    }
+    let tier = character_tier(context.season, &original.chess_id)?;
+    let mut candidates = pool(context, tier)?;
+    match effect.key {
+        "skill_transform_char_same_tier" => candidates
+            .retain(|good| character_tier(context.season, &good.chess_id).ok() == Some(tier)),
+        "skill_remove_gain_bond_char" if effect.number("in_shop")? == 1 => {
+            let bond = effect.text("bond")?;
+            candidates.retain(|good| has_bond(context.season, &good.chess_id, bond));
+        }
+        _ => return Err(unavailable()),
+    }
+    candidates.retain(|good| good.chess_id != original.chess_id);
+    let mut replacement = candidates.choose(rng).cloned().ok_or_else(unavailable)?;
+    replacement.slot_id = slot;
+    replacement.is_frozen = original.is_frozen;
+    economy.goods.insert(slot, replacement);
+    Ok(())
+}
+
+fn active_skill<'a>(season: &'a Value, id: &str) -> Option<Buff<'a>> {
     buffs(season, id).find(|effect| {
         matches!(
             effect.key,
             "skill_gain_gold_cd_by_gold"
                 | "skill_next_equip_buy_discount"
+                | "skill_gain_bond_char"
+                | "skill_take_shop_char"
+                | "skill_gain_all_shop_char"
                 | "skill_sell_char_bond_layer"
+                | "skill_act_bond_grow_garr_cnt"
+                | "skill_trigger_garr_event"
+                | "skill_upgrade_char"
+                | "skill_transform_char_same_tier"
+                | "skill_refresh_shop_high_tier"
+                | "skill_refresh_shop_bond_char"
+                | "skill_refresh_shop_board_char"
+                | "skill_drop_hp_to_low_gain_coin"
+                | "skill_layer_limit_grow_round"
+                | "skill_garr_event_extra_exec"
+                | "skill_copy_char_with_equip"
+                | "skill_change_shop_equip"
+                | "skill_mark_char_inst_tag"
+                | "skill_mark_pos_grow_use_cnt"
+                | "skill_mark_shop_equip_tag"
+                | "skill_add_pos_effect_enemy"
+                | "skill_transform_char_up_tier"
+                | "skill_remove_gain_bond_char"
         )
     })
 }
 
 fn check_available(
-    season: &Value,
     economy: &Economy,
     status: &PlayerSkillStatus<'_>,
+    skill: &Value,
 ) -> Result<(), RuleError> {
-    let blocked_by_recruitment = !economy.special_goods.is_empty()
-        && season["skillInfoDataDict"][status.id]["isUnusableAtSpecialRecruit"] == true;
+    let blocked_by_recruitment =
+        !economy.special_goods.is_empty() && skill["isUnusableAtSpecialRecruit"] == true;
     if !status.active || economy.coin < i32::from(status.cost) || blocked_by_recruitment {
         return Err(unavailable());
     }
     Ok(())
+}
+
+fn grant(
+    context: &EffectContext<'_>,
+    economy: &mut Economy,
+    good: &ShopGood,
+) -> Result<(), RuleError> {
+    economy.grant_character(
+        context.data,
+        context.season,
+        context.mode_id,
+        context.squad,
+        &good.chess_id,
+    )
+}
+
+fn pool(context: &EffectContext<'_>, tier: i32) -> Result<Vec<ShopGood>, RuleError> {
+    character_candidates(
+        context.data,
+        context.season,
+        context.mode_id,
+        context.squad,
+        tier,
+    )
+}
+
+fn is_deployed(economy: &Economy, instance_id: i32) -> bool {
+    economy
+        .positions
+        .get(&instance_id)
+        .is_some_and(|position| economy.board_cells.battlefield.contains(&position.position))
+}
+
+fn normal_character<'a>(season: &'a Value, chess_id: &'a str) -> &'a str {
+    season["chessNormalIdLookupDict"][chess_id]
+        .as_str()
+        .unwrap_or(chess_id)
 }
 
 fn unavailable() -> RuleError {
