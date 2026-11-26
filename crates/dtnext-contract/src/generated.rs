@@ -4895,44 +4895,44 @@ pub mod request {
         }
     }
 
-    /// /activity/football/battleFinish 的请求体（FootballBattleFinishRequest；body mode optional-object）。
+    /// /activity/football/battleFinish 的请求体（FootballBattleFinishRequest；body mode strict-object）。
     #[derive(Debug, Clone, Default, PartialEq)]
     pub struct FootballBattleFinishRequest {
-        pub activity_id: Option<String>,
-        pub data: Option<String>,
+        pub activity_id: String,
+        pub data: String,
         pub battle_data: serde_json::Value,
     }
 
     impl FootballBattleFinishRequest {
-        pub const BODY_MODE: BodyMode = BodyMode::OptionalObject;
+        pub const BODY_MODE: BodyMode = BodyMode::StrictObject;
 
         pub fn parse(bytes: &[u8]) -> Result<Self, BodyError> {
             let body = Body::parse(bytes, Self::BODY_MODE)?;
             Ok(Self {
-                activity_id: body.string(&["activityId"])?,
-                data: body.string(&["data"])?,
+                activity_id: body.required_string(&["activityId"])?,
+                data: body.required_string(&["data"])?,
                 battle_data: body.json(&["battleData"])?,
             })
         }
     }
 
-    /// /activity/football/battleStart 的请求体（FootballBattleStartRequest；body mode optional-object）。
+    /// /activity/football/battleStart 的请求体（FootballBattleStartRequest；body mode strict-object）。
     #[derive(Debug, Clone, Default, PartialEq)]
     pub struct FootballBattleStartRequest {
-        pub activity_id: Option<String>,
-        pub stage_id: Option<String>,
+        pub activity_id: String,
+        pub stage_id: String,
         pub squad: serde_json::Value,
         pub assist_friend: serde_json::Value,
     }
 
     impl FootballBattleStartRequest {
-        pub const BODY_MODE: BodyMode = BodyMode::OptionalObject;
+        pub const BODY_MODE: BodyMode = BodyMode::StrictObject;
 
         pub fn parse(bytes: &[u8]) -> Result<Self, BodyError> {
             let body = Body::parse(bytes, Self::BODY_MODE)?;
             Ok(Self {
-                activity_id: body.string(&["activityId"])?,
-                stage_id: body.string(&["stageId"])?,
+                activity_id: body.required_string(&["activityId"])?,
+                stage_id: body.required_string(&["stageId"])?,
                 squad: body.json(&["squad"])?,
                 assist_friend: body.json(&["assistFriend"])?,
             })
@@ -14061,37 +14061,42 @@ pub mod response {
     }
 
     /// /activity/football/battleFinish 的响应体（成功状态 200）。
-    pub fn activity_football_battle_finish_body(result: i64, ap_fail_return: i64, exp_scale: &[u8], gold_scale: &[u8], rewards: &[u8], first_rewards: &[u8], unlock_stages: &[u8], unusual_rewards: &[u8], additional_rewards: &[u8], furniture_rewards: &[u8], alert: &[u8], suggest_friend: bool, pry_result: &[u8], enemy_score: i64, self_score: i64, is_new_record: bool, milestone_before: i64, milestone_add: i64, delta: &[u8]) -> Vec<u8> {
+    pub fn activity_football_battle_finish_body(result: i64, ap_fail_return: i64, exp_scale: &[u8], gold_scale: &[u8], item_return: &[u8], rewards: &[u8], first_rewards: &[u8], unlock_stages: &[u8], unusual_rewards: &[u8], override_rewards: &[u8], additional_rewards: &[u8], diamond_material_rewards: &[u8], furniture_rewards: &[u8], alert: &[u8], suggest_friend: bool, pry_result: &[u8], extra: Option<&[u8]>, enemy_score: i64, self_score: i64, is_new_record: bool, milestone_before: i64, milestone_add: i64, push_message: Option<&[u8]>, delta: &[u8]) -> Vec<u8> {
         body(&[
             ("result", Part::I64(result)),
             ("apFailReturn", Part::I64(ap_fail_return)),
             ("expScale", Part::Json(exp_scale)),
             ("goldScale", Part::Json(gold_scale)),
+            ("itemReturn", Part::Json(item_return)),
             ("rewards", Part::Json(rewards)),
             ("firstRewards", Part::Json(first_rewards)),
             ("unlockStages", Part::Json(unlock_stages)),
             ("unusualRewards", Part::Json(unusual_rewards)),
+            ("overrideRewards", Part::Json(override_rewards)),
             ("additionalRewards", Part::Json(additional_rewards)),
+            ("diamondMaterialRewards", Part::Json(diamond_material_rewards)),
             ("furnitureRewards", Part::Json(furniture_rewards)),
             ("alert", Part::Json(alert)),
             ("suggestFriend", Part::Bool(suggest_friend)),
             ("pryResult", Part::Json(pry_result)),
+            ("extra", Part::OptionalJson(extra)),
             ("enemyScore", Part::I64(enemy_score)),
             ("selfScore", Part::I64(self_score)),
             ("isNewRecord", Part::Bool(is_new_record)),
             ("milestoneBefore", Part::I64(milestone_before)),
             ("milestoneAdd", Part::I64(milestone_add)),
+            ("pushMessage", Part::OptionalJson(push_message)),
             ("playerDataDelta", Part::Delta(delta)),
         ])
     }
 
     /// /activity/football/battleStart 的响应体（成功状态 200）。
-    pub fn activity_football_battle_start_body(result: i64, battle_id: &[u8], ap_fail_return: i64, is_ap_protect: i64, in_ap_protect_period: bool, notify_power_score_not_enough_if_failed: bool, delta: &[u8]) -> Vec<u8> {
+    pub fn activity_football_battle_start_body(result: i64, battle_id: &[u8], ap_fail_return: i64, is_ap_protect: bool, in_ap_protect_period: bool, notify_power_score_not_enough_if_failed: bool, delta: &[u8]) -> Vec<u8> {
         body(&[
             ("result", Part::I64(result)),
             ("battleId", Part::Json(battle_id)),
             ("apFailReturn", Part::I64(ap_fail_return)),
-            ("isApProtect", Part::I64(is_ap_protect)),
+            ("isApProtect", Part::Bool(is_ap_protect)),
             ("inApProtectPeriod", Part::Bool(in_ap_protect_period)),
             ("notifyPowerScoreNotEnoughIfFailed", Part::Bool(notify_power_score_not_enough_if_failed)),
             ("playerDataDelta", Part::Delta(delta)),
@@ -14133,18 +14138,20 @@ pub mod response {
     }
 
     /// /activity/rewardAllMilestone 的响应体（成功状态 200）。
-    pub fn activity_reward_all_milestone_body(milestone_list: &[u8], items: &[u8], delta: &[u8]) -> Vec<u8> {
+    pub fn activity_reward_all_milestone_body(milestone_list: &[u8], items: &[u8], push_message: Option<&[u8]>, delta: &[u8]) -> Vec<u8> {
         body(&[
             ("milestoneList", Part::Json(milestone_list)),
             ("items", Part::Json(items)),
+            ("pushMessage", Part::OptionalJson(push_message)),
             ("playerDataDelta", Part::Delta(delta)),
         ])
     }
 
     /// /activity/rewardMilestone 的响应体（成功状态 200）。
-    pub fn activity_reward_milestone_body(items: &[u8], delta: &[u8]) -> Vec<u8> {
+    pub fn activity_reward_milestone_body(items: &[u8], push_message: Option<&[u8]>, delta: &[u8]) -> Vec<u8> {
         body(&[
             ("items", Part::Json(items)),
+            ("pushMessage", Part::OptionalJson(push_message)),
             ("playerDataDelta", Part::Delta(delta)),
         ])
     }

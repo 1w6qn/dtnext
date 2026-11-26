@@ -1231,7 +1231,6 @@ pub const OP_QUEST_BATTLE_START: u16 = 196;
 pub const OP_QUEST_BATTLE_FINISH: u16 = 197;
 /// /quest/saveBattleReplay（payload {stageId,battleReplay}）。
 pub const OP_QUEST_SAVE_REPLAY: u16 = 198;
-pub const OP_FOOTBALL_BATTLE_START: u16 = 199;
 /// 旧 /rune 开战日志：仅供历史 WAL 重放；不可复用编号。
 /// 旧普通战斗旁路已移除；所有含 op200/201 的存档与 WAL 迁移后方可移除重放支持。
 pub const OP_RUNE_BATTLE_START: u16 = 200;
@@ -1545,3 +1544,5 @@ pub const OP_MAINLINE_BP: u16 = 338;
 pub const OP_RECRUIT_ONLY: u16 = 339;
 /// 争锋频道玩家进度及结算回执，随 OP_USER_COMMIT_V2 保存。
 pub const OP_ENEMY_DUEL: u16 = 340;
+/// 阵地足球进度、战斗凭证和奖励，随 OP_USER_COMMIT_V2 保存已提交分区。
+pub const OP_ACT_FOOTBALL: u16 = 341;

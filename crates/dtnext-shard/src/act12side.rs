@@ -59,10 +59,11 @@ impl ShardWorker {
                         response::activity_reward_all_milestone_body(
                             &to_vec(&claimed).map_err(json_error)?,
                             &items,
+                            None,
                             delta.as_bytes(),
                         )
                     } else {
-                        response::activity_reward_milestone_body(&items, delta.as_bytes())
+                        response::activity_reward_milestone_body(&items, None, delta.as_bytes())
                     }
                 }
             };

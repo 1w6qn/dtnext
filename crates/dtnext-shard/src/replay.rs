@@ -1792,7 +1792,6 @@ impl<'a> Context<'a> {
             }
             OP_CAMPAIGN_V2_BATTLE_START
             | OP_QUEST_BATTLE_START
-            | OP_FOOTBALL_BATTLE_START
             | OP_RUNE_BATTLE_START
             | OP_CHAR_BUILD_ADDON_START => {
                 let Some(payload) = record_payload(record) else {

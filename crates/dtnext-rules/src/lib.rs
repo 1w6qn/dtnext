@@ -56,6 +56,7 @@ pub mod equip;
 pub mod equipment_mission;
 pub mod enemy_duel;
 pub mod ext;
+pub mod football;
 pub mod formula_unlock;
 pub mod furniture;
 pub mod gacha;
@@ -135,7 +136,7 @@ pub use battle::{
     battle_finish_with_stats as standard_battle_finish_with_stats,
     battle_finish as standard_battle_finish, battle_finish_replay as standard_battle_finish_replay,
     battle_start as standard_battle_start, battle_start_replay as standard_battle_start_replay,
-    load_battle_replay as quest_get_battle_replay, mini_battle_start, minimal_battle_start,
+    load_battle_replay as quest_get_battle_replay,
     paradox_meta, replay_stage_for_battle as quest_replay_stage_for_battle,
     resolve_stage as resolve_battle_stage, save_battle_replay as quest_save_battle_replay,
     save_battle_replay_replay as quest_save_battle_replay_replay, BattleStartOptions,

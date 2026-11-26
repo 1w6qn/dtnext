@@ -1,7 +1,10 @@
-use dtnext_rules::{act27side, act35side, act44side, arcade, boss_rush, enemy_duel, vec_break};
+use dtnext_rules::{act27side, act35side, act44side, arcade, boss_rush, enemy_duel, football, vec_break};
 use serde_json::json;
 
-use super::{persist, response, ArcadeCommand, BossRushCommand, ShardError, ShardResult, ShardWorker};
+use super::{
+    persist, response, ArcadeCommand, BossRushCommand, FootballCommand, ShardError, ShardResult,
+    ShardWorker,
+};
 
 impl ShardWorker {
     pub(super) fn refresh_arcade(&mut self, uid: &str, now: i64) -> Result<(), ShardError> {
@@ -21,6 +24,18 @@ impl ShardWorker {
         command: ArcadeCommand,
     ) -> ShardResult {
         if let ArcadeCommand::Claim { activity_id, milestone_id } = &command {
+            if self.resources.package.as_deref().is_some_and(|package| {
+                football::is_activity(package, activity_id)
+            }) {
+                return self.football_command(
+                    uid,
+                    now,
+                    activity_id,
+                    FootballCommand::ClaimMilestone {
+                        milestone_id: milestone_id.clone(),
+                    },
+                );
+            }
             if self.resources.package.as_deref().is_some_and(|package| {
                 boss_rush::is_activity(package, activity_id)
             }) {
@@ -165,11 +180,12 @@ impl ShardWorker {
                     let items = serde_json::to_vec(&items).map_err(json_error)?;
                     let delta = player.take_delta_part();
                     if milestone_id.is_some() {
-                        response::activity_reward_milestone_body(&items, delta.as_bytes())
+                        response::activity_reward_milestone_body(&items, None, delta.as_bytes())
                     } else {
                         response::activity_reward_all_milestone_body(
                             &serde_json::to_vec(&milestones).map_err(json_error)?,
                             &items,
+                            None,
                             delta.as_bytes(),
                         )
                     }
