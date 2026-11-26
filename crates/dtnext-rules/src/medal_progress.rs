@@ -1481,6 +1481,25 @@ fn evaluate(
             let target = param.get(2)?.parse::<i64>().ok()?;
             Some(Derived::Flag(score >= target))
         }
+        crate::act29side::MEDAL_FORMS | crate::act29side::MEDAL_DAILY => {
+            use crate::act29side::{ORIGINAL, RERUN};
+            let configured = param.first()?.as_str();
+            let id = crate::act29side::active_id(pkg, now).unwrap_or(configured);
+            let target = if id == ORIGINAL && configured == RERUN
+                && template == crate::act29side::MEDAL_DAILY
+            {
+                // 当前表保存复刻门槛。首开累计 20 次，复刻改为 10 次。
+                20
+            } else {
+                param.get(1)?.parse::<i64>().ok()?
+            };
+            let progress = if template == crate::act29side::MEDAL_FORMS {
+                crate::act29side::discovered_forms(state, pkg, id)?
+            } else {
+                crate::act29side::daily_completed(state, id)
+            };
+            (target > 0).then_some(Derived::Progress { progress, target })
+        }
         "GotItemBeforeTime" => {
             // param = [数量, 物品 id, 截止时间戳]：在截止时间之前获得该物品。
             // 数量目前恒为 1（活动赠品/时装/家具/头像），>1 的语义无法还原，交给存档原值。
@@ -2985,6 +3004,7 @@ enum MedalScope<'a> {
     Newspaper(&'a str),
     Firework,
     Informant,
+    Tuning,
     Rl06Ending,
 }
 
@@ -3002,6 +3022,7 @@ impl MedalScope<'_> {
                 | Self::Newspaper(_)
                 | Self::Firework
                 | Self::Informant
+                | Self::Tuning
                 | Self::Rl06Ending
         )
     }
@@ -3026,6 +3047,10 @@ impl MedalScope<'_> {
             }
             Self::Firework => def.template == crate::act38side::MEDAL_TEMPLATE,
             Self::Informant => def.template == crate::act44side::MEDAL_TEMPLATE,
+            Self::Tuning => matches!(
+                def.template.as_str(),
+                crate::act29side::MEDAL_FORMS | crate::act29side::MEDAL_DAILY
+            ),
             Self::CounterTemplate(template) => {
                 def.template == template && counter_key(&def.template, &def.params).is_some()
             }
@@ -3118,6 +3143,15 @@ pub(crate) fn settle_informant_medals(
     now: i64,
 ) -> Result<(), RuleError> {
     refresh_medals_inner(state, pkg, now, MedalScope::Informant)?;
+    Ok(())
+}
+
+pub(crate) fn settle_tuning_medals(
+    state: &mut PlayerState,
+    pkg: &Package,
+    now: i64,
+) -> Result<(), RuleError> {
+    refresh_medals_inner(state, pkg, now, MedalScope::Tuning)?;
     Ok(())
 }
 

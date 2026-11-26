@@ -1,6 +1,6 @@
 {
  "version": 1,
- "source": "reference/arknights-2.7.71-csharp · Assembly-CSharp/Torappu.Network/ServiceCode.cs（2026-11-03 只读抽取）、RL06Service.cs 废品服务码、CarvingService.cs 宝石铭刻服务码、MonopolyService.cs 研发部服务码、Act54SideService.cs 今日答案服务码和 ArkOdcService.cs 旅行小记服务码，并补入 PC 2.7.91 回收站服务码",
+ "source": "reference/arknights-2.7.71-csharp · Assembly-CSharp/Torappu.Network/ServiceCode.cs（2026-11-03 只读抽取）、RL06Service.cs 废品服务码、CarvingService.cs 宝石铭刻服务码、MonopolyService.cs 研发部服务码、Act54SideService.cs 今日答案服务码、ArkOdcService.cs 旅行小记服务码和 TuningService.cs 循心觅迹服务码，并补入 PC 2.7.91 回收站服务码",
  "note": "客户端 ServiceCode 面（含服务端补充项）。path 已归一化（trim + 补前导 /），raw_path 保留原始字面量（含无前导斜杠、尾随空格等畸形）；match 表示该路径与客户端常量的对应方式：exact 精确常量、segment 段拼接、loose 宽松匹配、missing 客户端无此常量（服务端独有）；refs 为同批路由统计命中条数。",
  "codes": [
   {
@@ -65,6 +65,27 @@
    "match": "exact",
    "refs": 0,
    "note": "2.7.71 Torappu.UI.Informant.InformantService.INFORMANT_USE_INSIGHT。"
+  },
+  {
+   "code": "COMMIT_MELODY",
+   "path": "/act29side/commitMelody",
+   "raw_path": "/act29side/commitMelody",
+   "match": "exact",
+   "refs": 0
+  },
+  {
+   "code": "START_MAJOR_INVEST",
+   "path": "/act29side/startMajorInvest",
+   "raw_path": "/act29side/startMajorInvest",
+   "match": "exact",
+   "refs": 0
+  },
+  {
+   "code": "PRODUCT_MUSIC",
+   "path": "/act29side/syncthesize",
+   "raw_path": "/act29side/syncthesize",
+   "match": "exact",
+   "refs": 0
   },
   {
    "code": "SETTLE_GAME",
