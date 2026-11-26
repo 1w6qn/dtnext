@@ -1,6 +1,7 @@
 //! 每分片线程独占本片玩家状态并按 uid 执行命令。
 //! 请求循环见 `runtime`，状态库、WAL 与恢复生命周期见 `storage`，规则解释见 `replay`。
 
+mod act21side;
 mod act29side;
 mod act35side;
 mod act38side;
@@ -39,6 +40,7 @@ mod stage_fog;
 mod storage;
 mod tower;
 pub use arkhub::{arkhub_pixel_publish_period, arkhub_pixel_shard, ArkhubCommand, ARKHUB_ACTIVITY_ID, ARKHUB_PIXEL_BYTES, ARKHUB_PIXEL_PUBLISH_LIMIT};
+pub use dtnext_rules::act21side::Command as Act21SideCommand;
 pub use dtnext_rules::act38side::PlateSlot as FireworkPlateSlot;
 pub use dtnext_rules::social_profile::SocialProfileContext;
 pub use request::parse_recycle_cost_items;
@@ -519,6 +521,7 @@ impl ShardWorker {
         self.refresh_retro(uid, ts)?;
         self.refresh_wolumonde(uid, ts)?;
         self.refresh_act29side(uid, ts)?;
+        self.refresh_act21side(uid, ts)?;
         self.refresh_act3d0(uid, ts)?;
         self.refresh_act35side(uid, ts)?;
         self.refresh_act38side(uid, ts, None)?;
@@ -582,6 +585,7 @@ impl ShardWorker {
     fn sync_status(&mut self, uid: &str, ts: i64) -> ShardResult {
         self.refresh_wolumonde(uid, ts)?;
         self.refresh_act29side(uid, ts)?;
+        self.refresh_act21side(uid, ts)?;
         self.refresh_act3d0(uid, ts)?;
         self.refresh_act35side(uid, ts)?;
         self.refresh_act38side(uid, ts, None)?;
@@ -4740,7 +4744,7 @@ impl ShardWorker {
         ))
     }
 
-    /// 通用战斗内核：/quest/battleStart（WAL op=196；开战成功才记）。
+    /// /quest/battleStart 成功后提交开战凭证和已扣除的费用。
     fn quest_battle_start(
         &mut self,
         uid: &str,
@@ -4756,7 +4760,7 @@ impl ShardWorker {
     ) -> ShardResult {
         let package = self.resources.package.clone();
         let battle_id = training_battle_id(now, uid);
-        let (outcome, prepared) = {
+        let (outcome, mut prepared) = {
             let player = self.player_mut(uid).map_err(anyhow_to_shard)?;
             let mut prepared = player.player.fork();
             let outcome = dtnext_rules::standard_battle_start(
@@ -4808,28 +4812,32 @@ impl ShardWorker {
             (outcome, prepared)
         };
         if outcome.result == 0 {
-            let payload = serde_json::to_vec(&serde_json::json!({
-                "stageId": &outcome.stage_id,
-                "battleId": &outcome.battle_id,
-                "isPractice": use_practice_ticket,
-                "apCharged": outcome.ap_charged,
-                "apFailReturn": outcome.ap_fail_return,
-                "practiceCost": outcome.practice_cost,
-                "loginTime": outcome.login_time,
-                "squad": squad,
-                "assistFriend": assist_friend,
-                "providerUid": provider_uid,
-                "providerIsFriend": provider_is_friend,
-                "isReplay": is_replay,
-                "sixStarTags": six_star_tags,
-                "obsidian": outcome.obsidian_entry,
-            }))
-            .map_err(|err| ShardError::internal(err.to_string()))?;
-            self.store
-                .as_mut()
-                .ok_or_else(|| ShardError::unavailable("战斗持久化不可用"))?
-                .append_checked(now, uid, OP_QUEST_BATTLE_START, &payload)
-                .map_err(anyhow_to_shard)?;
+            if dtnext_rules::act21side::stage_belongs(&outcome.stage_id) {
+                self.append_act21side_battle(uid, now, OP_QUEST_BATTLE_START, &mut prepared)?;
+            } else {
+                let payload = serde_json::to_vec(&serde_json::json!({
+                    "stageId": &outcome.stage_id,
+                    "battleId": &outcome.battle_id,
+                    "isPractice": use_practice_ticket,
+                    "apCharged": outcome.ap_charged,
+                    "apFailReturn": outcome.ap_fail_return,
+                    "practiceCost": outcome.practice_cost,
+                    "loginTime": outcome.login_time,
+                    "squad": squad,
+                    "assistFriend": assist_friend,
+                    "providerUid": provider_uid,
+                    "providerIsFriend": provider_is_friend,
+                    "isReplay": is_replay,
+                    "sixStarTags": six_star_tags,
+                    "obsidian": outcome.obsidian_entry,
+                }))
+                .map_err(|err| ShardError::internal(err.to_string()))?;
+                self.store
+                    .as_mut()
+                    .ok_or_else(|| ShardError::unavailable("战斗持久化不可用"))?
+                    .append_checked(now, uid, OP_QUEST_BATTLE_START, &payload)
+                    .map_err(anyhow_to_shard)?;
+            }
             let player = self.players.get_mut(uid).expect("prepared battle player");
             player.publish_state(prepared);
         }
@@ -4851,7 +4859,7 @@ impl ShardWorker {
         ))
     }
 
-    /// 通用战斗内核：/quest/battleFinish（WAL op=197；命中凭证且结算成功才记）。
+    /// /quest/battleFinish 校验开战凭证后提交结算。
     fn quest_battle_finish(&mut self, uid: &str, now: i64, data: Option<&str>) -> ShardResult {
         let Some(data) = data.map(str::trim).filter(|value| !value.is_empty()) else {
             return self.quest_battle_finish_shell(uid, 1);
@@ -4950,6 +4958,9 @@ impl ShardWorker {
                 checkin_counter,
             )
         };
+        let stage_id = outcome.stage_id.as_deref();
+        let siracusa = stage_id.is_some_and(dtnext_rules::act21side::stage_belongs);
+        let wolumonde = stage_id.is_some_and(dtnext_rules::act11d0::stage_belongs);
         if let Some(counter) = checkin_counter {
             self.commit_checkin_counter(
                 uid,
@@ -4958,20 +4969,14 @@ impl ShardWorker {
                 counter,
                 1,
             )?;
-            self.players
-                .get_mut(uid)
-                .expect("prepared battle player")
-                .publish_state(prepared);
+        } else if outcome.applied && siracusa {
+            self.append_act21side_battle(uid, now, OP_QUEST_BATTLE_FINISH, &mut prepared)?;
         } else if outcome.applied {
             let first_rewards: Vec<serde_json::Value> = outcome
                 .first_rewards
                 .iter()
                 .map(|item| item.to_json())
                 .collect();
-            let wolumonde = outcome
-                .stage_id
-                .as_deref()
-                .is_some_and(dtnext_rules::act11d0::stage_belongs);
             let activity_progress = wolumonde.then(|| serde_json::json!({
                 "missions": &outcome.wolumonde_missions,
                 "medalIds": &outcome.medals,
@@ -5015,18 +5020,22 @@ impl ShardWorker {
                 .ok_or_else(|| ShardError::unavailable("战斗持久化不可用"))?
                 .append_checked(now, uid, OP_QUEST_BATTLE_FINISH, &payload)
                 .map_err(anyhow_to_shard)?;
+        }
+        if outcome.applied {
             let player = self.players.get_mut(uid).expect("prepared battle player");
             player.publish_state(prepared);
-            if !wolumonde {
-                self.log_battle_medals(
-                    now,
-                    uid,
-                    &outcome.medals,
-                    &outcome.medal_counters,
-                    &outcome.medal_vals,
-                );
+            if checkin_counter.is_none() && !siracusa {
+                if !wolumonde {
+                    self.log_battle_medals(
+                        now,
+                        uid,
+                        &outcome.medals,
+                        &outcome.medal_counters,
+                        &outcome.medal_vals,
+                    );
+                }
+                self.log_equip_missions(now, uid, &outcome.equip_missions);
             }
-            self.log_equip_missions(now, uid, &outcome.equip_missions);
         }
         let mut firework_opened = false;
         let outer_open = if outcome.applied && !outcome.is_practice && outcome.complete_state >= 2 {

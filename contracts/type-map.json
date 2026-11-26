@@ -7,14 +7,14 @@
     "classes": 24518,
     "request_classes": 747,
     "response_classes": 686,
-    "paths": 409,
-    "both": 306,
+    "paths": 415,
+    "both": 312,
     "request_only": 3,
     "response_only": 2,
     "unmatched": 98,
     "bind_pairs": 13,
     "bind_hits": 13,
-    "manual_overrides": 170
+    "manual_overrides": 176
   },
   "ground_truth": [
     {
@@ -9325,6 +9325,232 @@
       },
       "envelope": "delta",
       "evidence": "客户端 ServiceCode shop/useVoucherSkin（:533）对应 Torappu/VoucherSkinUseRequest.cs（goodId/skinId/itemId:string、instId:int）与 VoucherSkinUseResponse.cs（: PlayerDeltaResponse，无自有字段）；类名把路径词序倒装为 VoucherSkin+Use，启发式未命中，原映射 null/null。"
+    },
+    {
+      "path": "/siracusaMap/avgItemCardGain",
+      "request": {
+        "class": "SiracusaMapAvgItemCardGainRequest",
+        "confidence": "manual-override",
+        "base": null,
+        "fields": [
+          {
+            "name": "groupId",
+            "ty": "string"
+          },
+          {
+            "name": "taskId",
+            "ty": "string"
+          },
+          {
+            "name": "itemCardId",
+            "ty": "string"
+          }
+        ]
+      },
+      "response": {
+        "class": "SiracusaMapAvgItemCardGainResponse",
+        "confidence": "manual-override",
+        "base": "PlayerDeltaResponse",
+        "fields": [
+          {
+            "name": "playerDataDelta",
+            "ty": "PlayerDataDelta"
+          },
+          {
+            "name": "pushMessage",
+            "ty": "List<PlayerPushMessage>"
+          }
+        ]
+      },
+      "envelope": "delta",
+      "evidence": "PC 2.7.71 Torappu.UI.SiracusaMap.SiracusaMapService.AVG_ITEM_CARD_GAIN 与同命名空间 SiracusaMapAvgItemCardGainRequest/Response。"
+    },
+    {
+      "path": "/siracusaMap/avgOptionSelect",
+      "request": {
+        "class": "SiracusaMapAvgOptionSelectRequest",
+        "confidence": "manual-override",
+        "base": null,
+        "fields": [
+          {
+            "name": "groupId",
+            "ty": "string"
+          },
+          {
+            "name": "taskId",
+            "ty": "string"
+          },
+          {
+            "name": "optionId",
+            "ty": "string"
+          }
+        ]
+      },
+      "response": {
+        "class": "SiracusaMapAvgOptionSelectResponse",
+        "confidence": "manual-override",
+        "base": "PlayerDeltaResponse",
+        "fields": [
+          {
+            "name": "playerDataDelta",
+            "ty": "PlayerDataDelta"
+          },
+          {
+            "name": "pushMessage",
+            "ty": "List<PlayerPushMessage>"
+          }
+        ]
+      },
+      "envelope": "delta",
+      "evidence": "PC 2.7.71 Torappu.UI.SiracusaMap.SiracusaMapService.AVG_OPTION_SELECT 与同命名空间 SiracusaMapAvgOptionSelectRequest/Response。"
+    },
+    {
+      "path": "/siracusaMap/avgTaskFinish",
+      "request": {
+        "class": "SiracusaMapAvgTaskFinishRequest",
+        "confidence": "manual-override",
+        "base": null,
+        "fields": [
+          {
+            "name": "groupId",
+            "ty": "string"
+          },
+          {
+            "name": "taskId",
+            "ty": "string"
+          }
+        ]
+      },
+      "response": {
+        "class": "SiracusaMapAvgTaskFinishResponse",
+        "confidence": "manual-override",
+        "base": "PlayerDeltaResponse",
+        "fields": [
+          {
+            "name": "playerDataDelta",
+            "ty": "PlayerDataDelta"
+          },
+          {
+            "name": "pushMessage",
+            "ty": "List<PlayerPushMessage>"
+          }
+        ]
+      },
+      "envelope": "delta",
+      "evidence": "PC 2.7.71 Torappu.UI.SiracusaMap.SiracusaMapService.AVG_TASK_FINISH 与同命名空间 SiracusaMapAvgTaskFinishRequest/Response。"
+    },
+    {
+      "path": "/siracusaMap/cardSelect",
+      "request": {
+        "class": "SiracusaMapCharCardSelectRequest",
+        "confidence": "manual-override",
+        "base": null,
+        "fields": [
+          {
+            "name": "groupId",
+            "ty": "string"
+          },
+          {
+            "name": "cardId",
+            "ty": "string"
+          }
+        ]
+      },
+      "response": {
+        "class": "SiracusaMapCharCardSelectResponse",
+        "confidence": "manual-override",
+        "base": "PlayerDeltaResponse",
+        "fields": [
+          {
+            "name": "playerDataDelta",
+            "ty": "PlayerDataDelta"
+          },
+          {
+            "name": "pushMessage",
+            "ty": "List<PlayerPushMessage>"
+          }
+        ]
+      },
+      "envelope": "delta",
+      "evidence": "PC 2.7.71 Torappu.UI.SiracusaMap.SiracusaMapService.CHAR_CARD_SELECT 与同命名空间 SiracusaMapCharCardSelectRequest/Response。"
+    },
+    {
+      "path": "/siracusaMap/operaCommentLike",
+      "request": {
+        "class": "SiracusaMapOperaCommentLikeRequest",
+        "confidence": "manual-override",
+        "base": null,
+        "fields": [
+          {
+            "name": "groupId",
+            "ty": "string"
+          },
+          {
+            "name": "operaId",
+            "ty": "string"
+          },
+          {
+            "name": "commentId",
+            "ty": "string"
+          }
+        ]
+      },
+      "response": {
+        "class": "SiracusaMapOperaCommentLikeResponse",
+        "confidence": "manual-override",
+        "base": "PlayerDeltaResponse",
+        "fields": [
+          {
+            "name": "playerDataDelta",
+            "ty": "PlayerDataDelta"
+          },
+          {
+            "name": "pushMessage",
+            "ty": "List<PlayerPushMessage>"
+          }
+        ]
+      },
+      "envelope": "delta",
+      "evidence": "PC 2.7.71 Torappu.UI.SiracusaMap.SiracusaMapService.AVG_OPERA_COMMENT_LIKE 与同命名空间 SiracusaMapOperaCommentLikeRequest/Response。"
+    },
+    {
+      "path": "/siracusaMap/taskRingGainReward",
+      "request": {
+        "class": "SiracusaTaskRingGainRewardRequest",
+        "confidence": "manual-override",
+        "base": null,
+        "fields": [
+          {
+            "name": "groupId",
+            "ty": "string"
+          },
+          {
+            "name": "taskRingId",
+            "ty": "string"
+          }
+        ]
+      },
+      "response": {
+        "class": "SiracusaTaskRingGainRewardResponse",
+        "confidence": "manual-override",
+        "base": "PlayerDeltaResponse",
+        "fields": [
+          {
+            "name": "playerDataDelta",
+            "ty": "PlayerDataDelta"
+          },
+          {
+            "name": "pushMessage",
+            "ty": "List<PlayerPushMessage>"
+          },
+          {
+            "name": "items",
+            "ty": "List<RewardItemModel>"
+          }
+        ]
+      },
+      "envelope": "delta",
+      "evidence": "PC 2.7.71 Torappu.UI.SiracusaMap.SiracusaMapService.TASK_RING_GAIN_REWARD 与同命名空间 SiracusaTaskRingGainRewardRequest/Response。"
     },
     {
       "path": "/social/deleteFriend",

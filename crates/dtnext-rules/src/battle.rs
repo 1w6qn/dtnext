@@ -289,6 +289,7 @@ pub struct StartWrites<'a> {
     /// 本场是否代理作战（StageWithReplay 任务来源）。
     pub is_replay: bool,
     pub obsidian_entry: Option<ObsidianBattleEntry>,
+    pub escort_task: Option<&'a str>,
 }
 
 /// battleFinish 的 WAL 重放参数（不含静态表查询；经验曲线按 package 复算升级）。
@@ -514,10 +515,14 @@ fn apply_battle_favor(
             points *= 1.5;
         }
         let inst = inst.to_string();
-        if crate::act11d0::stage_belongs(stage) {
+        if crate::act11d0::stage_belongs(stage) || crate::act21side::stage_belongs(stage) {
             if let Some(package) = package {
                 if let Some(Value::String(char_id)) = state.get(&["troop", "chars", &inst, "charId"]) {
-                    points = crate::act11d0::favor_gain(package, stage, started_at, &char_id, gain);
+                    points = if crate::act21side::stage_belongs(stage) {
+                        crate::act21side::economy::favor_gain(package, stage, started_at, &char_id, gain)
+                    } else {
+                        crate::act11d0::favor_gain(package, stage, started_at, &char_id, gain)
+                    };
                 }
             }
         }
@@ -610,7 +615,9 @@ pub(crate) fn resolve_stage_at(package: &Package, stage_id: &str, now: i64) -> O
 }
 
 pub(crate) fn stage_record_at<'a>(package: &'a Package, stage_id: &str, now: i64) -> Option<dtnext_data::Record<'a>> {
-    if crate::act11d0::retro_stage(package, stage_id, now) {
+    if crate::act11d0::retro_stage(package, stage_id, now)
+        || crate::act21side::retro_stage(package, stage_id, now)
+    {
         package.record("retro_table", "StageList", stage_id)
     } else {
         package.record(STAGE_TABLE, STAGES_CONTAINER, stage_id)
@@ -746,6 +753,7 @@ pub(crate) fn resolve_player_stage_at(
     let stage = resolve_stage_at(package, stage_id, now)?;
     if stage_not_open_yet(package, &stage.stage_id, now)
         || !crate::act11d0::player_stage_open(state, package, &stage.stage_id, now)
+        || !crate::act21side::player_stage_open(state, package, &stage.stage_id, now)
     {
         return None;
     }
@@ -860,6 +868,9 @@ fn squad_char_stats(state: &mut PlayerState, squad: &Value) -> Vec<(String, i64,
 /// 957 关无窗口（主线老关 / 剿灭 camp_* / 资源关 / 悖论模拟 mem_ 等常驻内容）。
 /// 48 条 EndTs<=0 视为「开放后常驻」。
 pub fn stage_not_open_yet(package: &Package, stage_id: &str, now: i64) -> bool {
+    if let Some(open) = crate::act21side::stage_open(package, stage_id, now) {
+        return !open;
+    }
     if let Some(open) = crate::act11d0::stage_open(package, stage_id, now) {
         return !open;
     }
@@ -1113,6 +1124,12 @@ pub(crate) fn scan_unlock_chain(
         {
             continue;
         }
+        if crate::act21side::stage_belongs(stage_id)
+            && (stage_not_open_yet(package, stage_id, now)
+                || !crate::act21side::player_stage_open(state, package, stage_id, now))
+        {
+            continue;
+        }
         if state.get(&[DUNGEON, "stages", stage_id.as_str()]).is_some() {
             continue;
         }
@@ -1349,24 +1366,26 @@ pub(crate) fn grant_player_exp(
 /// battleStart 落库（battleStart 与 WAL 重放共用）：写关卡 startTimes/practiceTimes、
 /// 扣理智或演习券、覆盖战斗凭证。
 fn apply_start(state: &mut PlayerState, writes: &StartWrites<'_>) -> Result<(), RuleError> {
-    let mut entry = read_stage_entry(state, writes.stage_id);
-    let start_times = get_i64_in(&entry, "startTimes") + 1;
-    set_i64_in(&mut entry, "startTimes", start_times);
-    if writes.is_practice {
-        let practice_times = get_i64_in(&entry, "practiceTimes") + 1;
-        set_i64_in(&mut entry, "practiceTimes", practice_times);
+    if writes.escort_task.is_none() {
+        let mut entry = read_stage_entry(state, writes.stage_id);
+        let start_times = get_i64_in(&entry, "startTimes") + 1;
+        set_i64_in(&mut entry, "startTimes", start_times);
+        if writes.is_practice {
+            let practice_times = get_i64_in(&entry, "practiceTimes") + 1;
+            set_i64_in(&mut entry, "practiceTimes", practice_times);
+        }
+        write_stage_entry(state, writes.stage_id, &entry)?;
+        // /quest/saveBattleReplay 通过最近一次可存录像的战斗反查 stageId。
+        ext_set(
+            state,
+            &["battle", LAST_BATTLE],
+            json!({
+                "stageId": writes.stage_id,
+                "battleId": writes.battle_id,
+                "ts": writes.ts,
+            }),
+        )?;
     }
-    write_stage_entry(state, writes.stage_id, &entry)?;
-    // 最近一次开战凭证（战斗结束后仍保留），/quest/saveBattleReplay 靠它反查 stageId。
-    ext_set(
-        state,
-        &["battle", LAST_BATTLE],
-        json!({
-            "stageId": writes.stage_id,
-            "battleId": writes.battle_id,
-            "ts": writes.ts,
-        }),
-    )?;
     write_pending_battle(
         state,
         &json!({
@@ -1385,6 +1404,9 @@ fn apply_start(state: &mut PlayerState, writes: &StartWrites<'_>) -> Result<(), 
             "settled": 0,
         }),
     )?;
+    if let Some(task) = writes.escort_task {
+        ext_set(state, &["battle", PENDING_BATTLE, "escortTask"], json!(task))?;
+    }
     if let Some(entry) = writes.obsidian_entry {
         ext_set(state, &["battle", PENDING_BATTLE, "obsidian"], json!(entry))?;
         obsidian::pay(state, &entry)?;
@@ -1643,6 +1665,17 @@ fn battle_start_checked(
     let Some((stage, mut obsidian_entry)) = resolve_player_stage_at(state, package, requested, now) else {
         return Ok(rejected);
     };
+    let escort_task = if crate::act21side::escort_stage(package, requested) {
+        if use_practice_ticket || options.is_replay {
+            return Ok(rejected);
+        }
+        let Some(task) = crate::act21side::escort_task(state, package, requested, now)? else {
+            return Ok(rejected);
+        };
+        Some(task)
+    } else {
+        None
+    };
     let fixed_wolumonde_squad = matches!(requested, "act11d0_s01#f#" | "act11d0_s02#f#");
     if fixed_wolumonde_squad && options.assist_friend.is_some_and(|id| !id.is_empty()) {
         return Ok(rejected);
@@ -1749,6 +1782,7 @@ fn battle_start_checked(
             assist_friend: options.assist_friend,
             is_replay: options.is_replay,
             obsidian_entry,
+            escort_task: escort_task.as_deref(),
         },
     )?;
     // 任务事件：消耗理智（CostAp 分支 0，按实扣理智累加）。WAL 重放走 battle_start_replay。
@@ -1801,6 +1835,7 @@ pub fn battle_start_replay(
             assist_friend,
             is_replay,
             obsidian_entry,
+            escort_task: None,
         },
     )?;
     // 任务事件：消耗理智（与 live 开战同口径）。
@@ -1969,6 +2004,23 @@ fn battle_finish_checked(
     };
     if stage.is_campaign() != campaign_entry || !(1..=COMPLETE_STATE).contains(&complete_state) {
         return Ok(empty);
+    }
+    if crate::act21side::escort_stage(package, &stage_id) {
+        let Some(task_id) = pending.get("escortTask").and_then(Value::as_str) else {
+            return Ok(empty);
+        };
+        ext_set(state, &["battle", PENDING_BATTLE, "settled"], json!(1))?;
+        crate::act21side::complete_escort(
+            state, package, started_at, &stage_id, task_id, complete_state,
+            &report["battleData"]["stats"],
+        )?;
+        return Ok(StandardBattleFinishOutcome {
+            applied: true,
+            changed: true,
+            stage_id: Some(stage_id),
+            complete_state,
+            ..Default::default()
+        });
     }
     let campaign_kind = pending.get("campaignKind").and_then(Value::as_i64);
     let campaign_gain = if campaign_entry {
@@ -2204,6 +2256,7 @@ fn battle_finish_checked(
         advance_main_stage_progress(state, package, now, &stage.stage_id)?;
         outcome.unlock_stages =
             scan_unlock_chain(state, package, &stage.stage_id, victory_state, now)?;
+        crate::act21side::on_public_stage_clear(state, package, &stage.stage_id, started_at)?;
     }
     outcome.changed = true;
     if outcome.gold_gain > 0 {
@@ -2236,6 +2289,9 @@ fn battle_finish_checked(
             &mut first_reward_bundles, &mut drop_bundles, &mut additional_bundles,
         );
         crate::act11d0::adjust_drops(
+            package, started_at, &stage, victory_state, &mut first_reward_bundles, &mut drop_bundles,
+        );
+        crate::act21side::economy::adjust_drops(
             package, started_at, &stage, victory_state, &mut first_reward_bundles, &mut drop_bundles,
         );
     }
@@ -2356,6 +2412,20 @@ fn battle_finish_checked(
     // 单场战斗统计类勋章（PassStageKilled / SimpleCountMore 等）：按本场战报的
     // enemyStats 与 extraBattleInfo 即时判定（达成型），返回本场新达成的勋章 id。
     let (enemy_stats, extra_info, total_heal) = battle_stats_payload(&report);
+    if crate::act21side::stage_belongs(&stage.stage_id) {
+        crate::mission::record_siracusano_battle(
+            state, package, started_at,
+            &crate::mission::SiracusanoBattle {
+                stage: &stage.stage_id,
+                rank: victory_state,
+                enemy_stats: &enemy_stats,
+                extra_info: &extra_info,
+                char_stats: &report["battleData"]["stats"]["charStats"],
+                squad: &squad,
+            },
+        )?;
+        crate::medal_progress::settle_siracusano_medals(state, package, started_at)?;
+    }
     if crate::act11d0::stage_belongs(&stage.stage_id) {
         outcome.wolumonde_missions = crate::mission::record_wolumonde_battle(
             state,
@@ -2494,6 +2564,11 @@ pub fn battle_finish_replay(
         if replay.complete_state == 2 || replay.complete_state == COMPLETE_STATE {
             advance_main_stage_progress(state, package, now, replay.stage_id)?;
             scan_unlock_chain(state, package, replay.stage_id, replay.complete_state, now)?;
+            if replay.stage_id == "main_01-10" {
+                let started_at = ext_get(state, &["battle", PENDING_BATTLE])
+                    .and_then(|entry| entry.get("ts").and_then(Value::as_i64)).unwrap_or(now);
+                crate::act21side::on_public_stage_clear(state, package, replay.stage_id, started_at)?;
+            }
         }
         if !replay.campaign {
             let pending = ext_get(state, &["battle", PENDING_BATTLE]).unwrap_or(Value::Null);

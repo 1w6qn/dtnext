@@ -354,7 +354,8 @@ impl TemplateShopTables {
         if !shop_open(shop_id, shop, package, now) {
             return Ok(BuyOutcome::rejected());
         }
-        if matches!(shop_id, ACT11D0_SHOP_ID | ACT5SRE_SHOP_ID)
+        use crate::act21side::economy::{ORIGINAL_SHOP, RERUN_SHOP};
+        if matches!(shop_id, ACT11D0_SHOP_ID | ACT5SRE_SHOP_ID | ORIGINAL_SHOP | RERUN_SHOP)
             && state
                 .get_i64(&["dungeon", "stages", "main_01-10", "state"])
                 .unwrap_or_default()
@@ -504,9 +505,13 @@ impl TemplateShopTables {
             return Ok(BuyOutcome::rejected());
         };
         if let [reward] = rewards.as_slice() {
-            if shop_id == ACT5SRE_SHOP_ID && reward.item_type == "FURN" {
+            if matches!(shop_id, ACT5SRE_SHOP_ID | RERUN_SHOP) && reward.item_type == "FURN" {
                 let package = package.ok_or_else(|| RuleError::internal("复刻商店家具需要内容包"))?;
-                rewards = crate::act11d0::replicate_furniture(state, package, reward)?;
+                rewards = if shop_id == ACT5SRE_SHOP_ID {
+                    crate::act11d0::replicate_furniture(state, package, reward)?
+                } else {
+                    crate::act21side::economy::replicate_furniture(state, package, reward)?
+                };
             }
         }
         let items = grant_template_rewards(state, package, now, &rewards)?;

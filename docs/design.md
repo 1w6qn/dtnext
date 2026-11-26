@@ -81,6 +81,7 @@
 | 烟花筹委会 | 所属分片一并保存委托、首通奖励与蚀刻章。本地用内容包样片生成题面，材料凭证优先使用配置权重。见[规则](../crates/dtnext-rules/src/act38side.rs)和 [PRTS 初版](https://prts.wiki/w/揭幕者们#烟花筹委会)、[复刻](https://prts.wiki/w/揭幕者们2025#烟花筹委会)。 |
 | 喀兰贸易技术研发部、宝石铭刻、相谈室·御影 | 原版和复刻各按内容包结算，公开活动分区保存续局状态，`dnExt` 保留抽样与过程数据，分片同时提交进度与奖励。见[研发部](../crates/dtnext-rules/src/act46side.rs)、[宝石铭刻](../crates/dtnext-rules/src/act35side.rs)和[相谈室](../crates/dtnext-rules/src/act44side.rs)。 |
 | 循心觅迹 | `activity.TYPE_ACT29SIDE` 保存集谱与查访进度，`dnExt.act29side` 记录日刷新和例行查访累计数。节符实际掉落写入战斗 WAL，重复掉落和查访补给权重采用本地规则。见[规则](../crates/dtnext-rules/src/act29side.rs)和 [PRTS 查访记录 r441621](https://prts.wiki/index.php?title=崔林特尔梅之金/PRTS金律记录&oldid=441621)。 |
+| 叙拉古人 | 2022 首开 `act21side`、2023 复刻 `act21sre` 和常驻别传共享关卡、人物事项和艺术评论进度。两期宴会菜单和食品安全部独立结算，`activity.TYPE_ACT21SIDE` 反映各期开放标记、通行证余额与信赖名单。别传限定奖励走记录修复。护卫战斗的任务凭证留在 `dnExt`，结算推进 `siracusaMap`，分片将凭证、进度和奖励以变更分区记录到 WAL。见[地图与人物规则](../crates/dtnext-rules/src/act21side.rs)、[护卫战斗](../crates/dtnext-rules/src/act21side/battle.rs)、[PRTS 首开 r430601](https://prts.wiki/w/叙拉古人?oldid=430601)和[复刻 r430607](https://prts.wiki/w/叙拉古人2023?oldid=430607)。 |
 | 火蓝之心 | 首开 `act3d0` 与复刻 `act11d7` 共用关卡进度，在 `activity.TYPE_ACT3D0` 各自保存阵营、门票、扭蛋币、黑曜石里程碑和扭蛋库存。战斗 WAL 固定开战版本与门票费用，结算记录实际掉落、返票和信赖加成。常驻别传按 `retro_table` 结算。见[活动规则](../crates/dtnext-rules/src/act3d0.rs)与[战斗规则](../crates/dtnext-rules/src/act3d0/battle.rs)。 |
 | 视相博物馆 | 校验开战凭证和战报，按历史最佳分跨过的评级发放卡券，按珐琅层级推进殿堂勋章。`activity.ARCADE` 保存项目、珐琅和兑换台进度，`dnExt.arcade` 保存待结算凭证与最近回执。见[规则](../crates/dtnext-rules/src/arcade.rs)与 [PRTS 演化](https://prts.wiki/w/视相博物馆：演化)。 |
 

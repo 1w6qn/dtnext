@@ -1427,6 +1427,13 @@ pub enum ShardRequest {
         uid: String,
         reply: oneshot::Sender<ShardResult>,
     },
+    Act21Side {
+        uid: String,
+        now: i64,
+        group_id: String,
+        command: Act21SideCommand,
+        reply: oneshot::Sender<ShardResult>,
+    },
     Act29Side {
         uid: String,
         now: i64,
@@ -2320,6 +2327,7 @@ impl ShardRequest {
             | Self::QuestSaveBattleReplay { uid, now, .. }
             | Self::Arcade { uid, now, .. }
             | Self::FootballBattleStart { uid, now, .. }
+            | Self::Act21Side { uid, now, .. }
             | Self::Act29Side { uid, now, .. }
             | Self::Act3D0 { uid, now, .. }
             | Self::Act35Side { uid, now, .. }
