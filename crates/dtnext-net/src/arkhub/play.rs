@@ -201,31 +201,34 @@ pub(super) fn reward_items(body: &mut ProtoBuilder, field: u32, info: &Value) {
 pub(super) fn player_alter(
     mask: Option<u64>,
     coin: Option<u64>,
-    item: Option<(u64, u64)>,
+    items: impl IntoIterator<Item = (u64, u64)>,
 ) -> Packet {
     let mut body = ProtoBuilder::new();
     if let Some(mask) = mask {
         body.varint(1, mask);
     }
-    if coin.is_some() || item.is_some() {
-        let mut changes = ProtoBuilder::new();
-        if let Some(coin) = coin {
-            changes.varint(1, coin);
+    let mut changes = ProtoBuilder::new();
+    if let Some(coin) = coin {
+        changes.varint(1, coin);
+    }
+    for (id, count) in items {
+        if count == 0 {
+            changes.varint(3, id);
+        } else {
+            let mut item = ProtoBuilder::new();
+            item.varint(1, id).varint(2, count);
+            changes.bytes(2, item.as_slice());
         }
-        match item {
-            Some((id, 0)) => {
-                changes.varint(3, id);
-            }
-            Some((id, count)) => {
-                let mut item = ProtoBuilder::new();
-                item.varint(1, id).varint(2, count);
-                changes.bytes(2, item.as_slice());
-            }
-            None => {}
-        }
+    }
+    if !changes.as_slice().is_empty() {
         body.bytes(2, changes.as_slice());
     }
     packet(SYNC_ALTER_DATA_NOTIFY, body)
+}
+
+pub(super) fn settlement_items(result: &Value) -> impl Iterator<Item = (u64, u64)> + '_ {
+    rows(result, "itemChanges")
+        .filter_map(|item| Some((item["itemId"].as_u64()?, item["count"].as_u64()?)))
 }
 
 fn lure_alter(result: &Value) -> Option<Packet> {
@@ -363,7 +366,7 @@ async fn capture(
                 notify.push(player_alter(
                     Some(session.state_mask),
                     result["coin"].as_u64(),
-                    None,
+                    settlement_items(result),
                 ));
                 notify.extend(lure_alter(result));
                 if let Some(status) = result["captureGuide"].as_u64() {
@@ -845,7 +848,11 @@ async fn duel(session: &mut Session, context: &Context, frame: &Frame) -> io::Re
                     session.state_mask &= !DUEL_BATTLE;
                     let mut output = vec![
                         packet(DUEL_STAGE_CHANGE_NOTIFY, body),
-                        player_alter(Some(session.state_mask), result["coin"].as_u64(), None),
+                        player_alter(
+                            Some(session.state_mask),
+                            result["coin"].as_u64(),
+                            settlement_items(result),
+                        ),
                     ];
                     if let Some(flag) = result["unlockedGuide"].as_str() {
                         output.push(super::scene::guide_change(session, flag, 1));
