@@ -1534,3 +1534,5 @@ pub const OP_ACT20SIDE: u16 = 326;
 pub const OP_ACT21SIDE: u16 = 327;
 /// 孤星调查、关卡和技术转化，共用已提交分区的重放。
 pub const OP_ACT25SIDE: u16 = 328;
+/// 制铳师之夜订单、收益及战斗，随 OP_USER_COMMIT_V2 记录已提交分区。
+pub const OP_ACT42SIDE: u16 = 329;
