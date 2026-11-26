@@ -387,6 +387,15 @@ impl TemplateShopTables {
         {
             return Ok(BuyOutcome::rejected());
         }
+        if shop_id == crate::act36side::SHOP
+            && (!package.is_some_and(|package| crate::act36side::rewarding(package, now))
+                || !crate::act36side::entered(state))
+        {
+            return Ok(BuyOutcome::rejected());
+        }
+        if shop_id == crate::act36side::SHOP {
+            crate::act36side::sync_coin(state)?;
+        }
         let Some((group_id, group, good)) = find_good(shop, good_id) else {
             return Ok(BuyOutcome::rejected());
         };

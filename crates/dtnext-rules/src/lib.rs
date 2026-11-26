@@ -15,6 +15,7 @@ pub mod act21side;
 pub mod act29side;
 pub mod act3d0;
 pub mod act35side;
+pub mod act36side;
 pub mod act38side;
 pub mod act44side;
 pub mod act46side;
@@ -122,6 +123,7 @@ pub use accrue::{
 };
 pub use battle::{
     act24side_battle_finish,
+    quest_battle_finish,
     battle_finish as standard_battle_finish, battle_finish_replay as standard_battle_finish_replay,
     battle_start as standard_battle_start, battle_start_replay as standard_battle_start_replay,
     load_battle_replay as quest_get_battle_replay, mini_battle_start, minimal_battle_start,

@@ -417,6 +417,19 @@ async fn handle_inner(
         | Handler::Act35sideSettle => {
             act35side_routes::dispatch(handler, &state, &uid, &body, clock, endpoint.status).await
         }
+        Handler::Act36sideConfirmDexNavReward => {
+            let Ok(req) = dtnext_contract::request::FoodHandbookClaimCollectRewardRequest::parse(&body) else {
+                return Ok(bad_request());
+            };
+            let out = send_to_shard(&state, &uid, |reply| ShardRequest::Act36SideClaim {
+                uid: uid.clone(),
+                now: clock.server_time_seconds(),
+                activity_id: req.activity_id,
+                reply,
+            })
+            .await;
+            Ok(shard_reply(out, endpoint.status))
+        }
         Handler::Act38sideGetInfo | Handler::Act38sideCompletePuzzle | Handler::Act38sideUseHint => {
             act38side_routes::dispatch(handler, &state, &uid, &body, clock, endpoint.status).await
         }
@@ -3778,6 +3791,7 @@ async fn handle_inner(
                 uid: uid_for_shard,
                 now,
                 data: req.data,
+                battle_data: (!req.battle_data.is_null()).then_some(req.battle_data),
                 reply,
             })
             .await;

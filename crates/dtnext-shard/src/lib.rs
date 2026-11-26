@@ -11,6 +11,7 @@ mod act20side_social;
 mod act21side;
 mod act29side;
 mod act35side;
+mod act36side;
 mod act38side;
 mod act3d0;
 mod act44side;
@@ -540,6 +541,7 @@ impl ShardWorker {
         self.refresh_act21side(uid, ts)?;
         self.refresh_act3d0(uid, ts)?;
         self.refresh_act35side(uid, ts)?;
+        self.refresh_act36side(uid, ts)?;
         self.refresh_act38side(uid, ts, None)?;
         self.refresh_act44side(uid, ts)?;
         self.refresh_act46side(uid, ts, None)?;
@@ -610,6 +612,7 @@ impl ShardWorker {
         self.refresh_act21side(uid, ts)?;
         self.refresh_act3d0(uid, ts)?;
         self.refresh_act35side(uid, ts)?;
+        self.refresh_act36side(uid, ts)?;
         self.refresh_act38side(uid, ts, None)?;
         self.refresh_act44side(uid, ts)?;
         self.refresh_act46side(uid, ts, None)?;
@@ -4988,7 +4991,13 @@ impl ShardWorker {
                     &mut prepared, package.as_deref(), now, data, battle_data,
                 )
             } else {
-                dtnext_rules::standard_battle_finish(&mut prepared, package.as_deref(), now, data)
+                dtnext_rules::quest_battle_finish(
+                    &mut prepared,
+                    package.as_deref(),
+                    now,
+                    data,
+                    battle_data,
+                )
             }?;
             let checkin_counter = match (package.as_deref(), outcome.stage_id.as_deref()) {
                 (Some(package), Some(stage_id))
@@ -5062,6 +5071,9 @@ impl ShardWorker {
         let stage_id = outcome.stage_id.as_deref();
         let activity_operation = if act24_id.is_some() {
             Some(persist::OP_ACT24SIDE)
+        } else if outcome.act36side_entered || stage_id.is_some_and(dtnext_rules::act36side::is_stage)
+        {
+            Some(persist::OP_ACT36SIDE)
         } else if stage_id.is_some_and(dtnext_rules::act12side::is_stage) {
             Some(persist::OP_ACT12SIDE)
         } else if stage_id.is_some_and(dtnext_rules::act21side::stage_belongs) {
@@ -5215,6 +5227,7 @@ impl ShardWorker {
         let push_message = act54side::with_push(push_message, outcome.tarot.push)?;
         let push_message =
             act29side::with_unlock_push(push_message, outcome.tuning_unlock.as_deref())?;
+        let push_message = act36side::with_unlock_push(push_message, &outcome.act36side_unlock)?;
         let ticket_refund = outcome
             .item_return
             .as_ref()
