@@ -535,6 +535,7 @@ pub fn finish_story_stage(
     crate::battle::advance_main_stage_progress(&mut draft, package, now, stage_id)?;
     // 解锁链：剧情关结算即 COMPLETE，锚点档位按 3 计算（参考实现 finishStoryStage 恒传 3）。
     let unlock_stages = crate::battle::scan_unlock_chain(&mut draft, package, stage_id, 3, now)?;
+    crate::act21side::on_public_stage_clear(&mut draft, package, stage_id, now)?;
     let rewards = grant_rewards(
         &mut draft,
         Some(package),

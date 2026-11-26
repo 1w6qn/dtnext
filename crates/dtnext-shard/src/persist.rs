@@ -1523,3 +1523,5 @@ pub const OP_UNLOCK_STAGE_FOG: u16 = 317;
 pub const OP_WOLUMONDE_REFRESH: u16 = 318;
 /// 沃伦姆德活动任务领取（分区回执）。
 pub const OP_ACTIVITY_MISSION: u16 = 319;
+/// 叙拉古人地图进度与奖励，随 OP_USER_COMMIT_V2 记录已提交分区。
+pub const OP_ACT21SIDE: u16 = 321;

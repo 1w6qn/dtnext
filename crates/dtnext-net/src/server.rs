@@ -15,6 +15,9 @@ use dtnext_shard::{ClueOp, ShardRequest, ShardResult};
 
 use crate::state::ServerState;
 
+#[path = "act21side_routes.rs"]
+mod act21side_routes;
+
 #[path = "act29side_routes.rs"]
 mod act29side_routes;
 
@@ -235,6 +238,14 @@ async fn handle_inner(
     }
 
     match handler {
+        Handler::SiracusaMapAvgItemCardGain
+        | Handler::SiracusaMapAvgOptionSelect
+        | Handler::SiracusaMapAvgTaskFinish
+        | Handler::SiracusaMapCardSelect
+        | Handler::SiracusaMapOperaCommentLike
+        | Handler::SiracusaMapTaskRingGainReward => {
+            act21side_routes::dispatch(handler, &state, &uid, &body, clock, endpoint.status).await
+        }
         Handler::Act29sideCommitMelody
         | Handler::Act29sideStartMajorInvest
         | Handler::Act29sideSyncthesize => {

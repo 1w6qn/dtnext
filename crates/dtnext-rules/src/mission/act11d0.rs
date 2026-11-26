@@ -1,12 +1,6 @@
 use super::*;
 use crate::act11d0::{active_id, edition_at, RERUN};
 
-pub enum WolumondeClaim<'a> {
-    Single(&'a str),
-    List(&'a [String]),
-    Group(&'a str),
-}
-
 pub(crate) struct WolumondeBattle<'a> {
     pub stage: &'a str,
     pub rank: i64,
@@ -255,12 +249,12 @@ pub fn restore_wolumonde_progress(
     Ok(())
 }
 
-pub fn confirm_wolumonde_missions(
+pub(super) fn confirm_wolumonde_missions(
     state: &mut PlayerState,
     pkg: &Package,
     now: i64,
     activity_id: &str,
-    claim_request: WolumondeClaim<'_>,
+    claim_request: ActivityClaim<'_>,
 ) -> Result<MissionOutcome, RuleError> {
     let mut out = MissionOutcome::default();
     if edition_at(pkg, now, true) != Some(activity_id) || !unlocked(state) {
@@ -269,16 +263,8 @@ pub fn confirm_wolumonde_missions(
     let Some(group) = activity_group(pkg, activity_id) else {
         return Ok(out);
     };
-    let one;
-    let ids = match claim_request {
-        WolumondeClaim::Single(id) => {
-            one = [id.to_owned()];
-            &one[..]
-        }
-        WolumondeClaim::List(ids) => ids,
-        WolumondeClaim::Group(id) if id == activity_id => &group.mission_ids,
-        WolumondeClaim::Group(_) => return Ok(out),
-    };
+    let mut one = [String::new()];
+    let ids = activity_claim_ids(activity_id, claim_request, &group, &mut one);
     if !ids.iter().any(|id| group.mission_ids.contains(id)) {
         return Ok(out);
     }

@@ -789,6 +789,9 @@ fn additive_baselines(state: &mut PlayerState, defs: &[MedalDef]) -> HashMap<Str
                 if def.id == "medal_activity_11d0_09" && pair.get(1).and_then(Value::as_i64) == Some(4000) {
                     key = "ActivityCoinCost|act11d0".to_string();
                 }
+                if def.id == "medal_activity_21side_04" && pair.get(1).and_then(Value::as_i64) == Some(4000) {
+                    key = "ActivityCoinCost|act21side".to_string();
+                }
                 pair.first().and_then(Value::as_i64)
             })
             .unwrap_or(0)
@@ -817,6 +820,9 @@ fn freeze_baselines(
         .collect();
     if defs.iter().any(|def| def.id == "medal_activity_11d0_09") {
         keys.push("ActivityCoinCost|act11d0".to_owned());
+    }
+    if defs.iter().any(|def| def.id == "medal_activity_21side_04") {
+        keys.push("ActivityCoinCost|act21side".to_owned());
     }
     keys.sort();
     keys.dedup();
@@ -3014,6 +3020,7 @@ enum MedalScope<'a> {
     Informant,
     Tuning,
     Wolumonde,
+    Siracusano,
     Rl06Ending,
 }
 
@@ -3061,6 +3068,7 @@ impl MedalScope<'_> {
                 crate::act29side::MEDAL_FORMS | crate::act29side::MEDAL_DAILY
             ),
             Self::Wolumonde => def.id.starts_with("medal_activity_11d0_"),
+            Self::Siracusano => def.id.starts_with("medal_activity_21side_"),
             Self::CounterTemplate(template) => {
                 def.template == template && counter_key(&def.template, &def.params).is_some()
             }
@@ -3077,7 +3085,9 @@ impl MedalScope<'_> {
             }
             Self::ActivityShop(shop) => {
                 def.template == "ActivityCoinCost"
-                    && ((shop == "shop_act11d0" && def.id == "medal_activity_11d0_09") || def
+                    && ((shop == "shop_act11d0" && def.id == "medal_activity_11d0_09")
+                        || (shop == crate::act21side::economy::ORIGINAL_SHOP && def.id == "medal_activity_21side_04")
+                        || def
                         .params
                         .first()
                         .and_then(|activity| activity_template_shop(pkg, activity))
@@ -3174,6 +3184,17 @@ pub(crate) fn settle_wolumonde_medals(
     Ok(())
 }
 
+pub fn settle_siracusano_medals(
+    state: &mut PlayerState,
+    pkg: &Package,
+    now: i64,
+) -> Result<(), RuleError> {
+    if crate::act21side::edition_at(pkg, now, true).is_some() {
+        refresh_medals_inner(state, pkg, now, MedalScope::Siracusano)?;
+    }
+    Ok(())
+}
+
 fn wolumonde_original_params(def: &MedalDef) -> Option<Vec<String>> {
     match def.id.as_str() {
         "medal_activity_11d0_09" => Some(vec!["act11d0".into(), "act11d0_token_currency".into(), "4000".into()]),
@@ -3181,6 +3202,27 @@ fn wolumonde_original_params(def: &MedalDef) -> Option<Vec<String>> {
             let mut params = def.params.clone();
             let missions = params.first_mut()?;
             *missions = missions.replace("5sreActivity_", "11D0Activity_");
+            Some(params)
+        }
+        _ => None,
+    }
+}
+
+fn siracusano_original_params(pkg: &Package, def: &MedalDef) -> Option<Vec<String>> {
+    use crate::act21side::{economy::ORIGINAL_COIN, ORIGINAL};
+
+    match def.id.as_str() {
+        "medal_activity_21side_03" => {
+            let mut params = def.params.clone();
+            *params.get_mut(1)? = pkg.record(ACTIVITY_TABLE, ACTIVITY_BASIC_INFO, ORIGINAL)?
+                .i64("RewardEndTime")?.to_string();
+            Some(params)
+        }
+        "medal_activity_21side_04" => Some(vec![ORIGINAL.into(), ORIGINAL_COIN.into(), "4000".into()]),
+        "medal_activity_21side_05" => {
+            let mut params = def.params.clone();
+            let missions = params.first_mut()?;
+            *missions = missions.replace("21sreActivity_", "21sideActivity_");
             Some(params)
         }
         _ => None,
@@ -3253,6 +3295,7 @@ fn refresh_medals_inner(
 
     // 第一轮：有模板的勋章按存档回算进度。
     let wolumonde_edition = crate::act11d0::edition_at(pkg, now, true);
+    let siracusano_edition = crate::act21side::edition_at(pkg, now, true);
     for def in defs
         .iter()
         .filter(|def| !def.template.is_empty() && scope.includes(pkg, def))
@@ -3260,10 +3303,13 @@ fn refresh_medals_inner(
         let medal_id = &def.id;
         let template = def.template.as_str();
         let wolumonde = medal_id.starts_with("medal_activity_11d0_");
-        if wolumonde && wolumonde_edition.is_none() {
+        let siracusano = medal_id.starts_with("medal_activity_21side_");
+        if (wolumonde && wolumonde_edition.is_none()) || (siracusano && siracusano_edition.is_none()) {
             continue;
         }
-        let params = if wolumonde_edition == Some(crate::act11d0::ORIGINAL) {
+        let params = if siracusano && siracusano_edition == Some(crate::act21side::ORIGINAL) {
+            siracusano_original_params(pkg, def)
+        } else if wolumonde_edition == Some(crate::act11d0::ORIGINAL) {
             wolumonde_original_params(def)
         } else {
             None
@@ -3309,6 +3355,7 @@ fn refresh_medals_inner(
                     Some(value)
                         if value > 0
                             && !wolumonde
+                            && !siracusano
                             && !matches!(
                                 template,
                                 crate::act38side::MEDAL_TEMPLATE | crate::act44side::MEDAL_TEMPLATE
@@ -3328,7 +3375,9 @@ fn refresh_medals_inner(
                     .and_then(Value::as_i64);
                 // 进度只增不减，也不夹到目标位（官方会保留超过目标的真实计数，如 66/30）。
                 let saved_progress = current_progress.unwrap_or(0).max(0);
-                let progress = if wolumonde && template == "MissionCompleteSome" {
+                let progress = if (wolumonde || siracusano) && template == "MissionCompleteSome"
+                    || siracusano && template == "ActivityCoinCost"
+                {
                     progress.max(0)
                 } else {
                     progress.max(0).max(saved_progress)
@@ -3337,7 +3386,7 @@ fn refresh_medals_inner(
                 // 交给官方事件写入，避免首次同步凭空给真实存档补出几十个 0 进度条目。
                 if current.is_none()
                     && progress < target
-                    && (progress == 0 || (template != crate::act38side::MEDAL_TEMPLATE && !wolumonde))
+                    && (progress == 0 || (template != crate::act38side::MEDAL_TEMPLATE && !wolumonde && !siracusano))
                 {
                     continue;
                 }
@@ -3483,7 +3532,7 @@ fn stage_spec_activity(spec: &str) -> String {
 }
 
 /// JSON 数值读数（数字/数字字符串；布尔 true 记 1；其它记 0）。
-fn stat_number(value: Option<&Value>) -> i64 {
+pub(crate) fn stat_number(value: Option<&Value>) -> i64 {
     match value {
         Some(Value::Number(number)) => number
             .as_i64()
