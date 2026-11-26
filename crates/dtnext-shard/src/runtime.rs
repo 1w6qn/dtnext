@@ -1861,6 +1861,15 @@ pub(super) fn run_shard(
                 let out = worker.act35side_command(&uid, now, &activity_id, command);
                 let _ = reply.send(out);
             }
+            ShardRequest::Act36SideClaim {
+                uid,
+                now,
+                activity_id,
+                reply,
+            } => {
+                let out = worker.act36side_claim(&uid, now, &activity_id);
+                let _ = reply.send(out);
+            }
             ShardRequest::Act38Side {
                 uid,
                 now,

@@ -1538,6 +1538,12 @@ pub enum ShardRequest {
         command: Act35SideCommand,
         reply: oneshot::Sender<ShardResult>,
     },
+    Act36SideClaim {
+        uid: String,
+        now: i64,
+        activity_id: String,
+        reply: oneshot::Sender<ShardResult>,
+    },
     Act38Side {
         uid: String,
         now: i64,
@@ -2422,6 +2428,7 @@ impl ShardRequest {
             | Self::Act20Side { uid, now, .. }
             | Self::Act3D0 { uid, now, .. }
             | Self::Act35Side { uid, now, .. }
+            | Self::Act36SideClaim { uid, now, .. }
             | Self::Act38Side { uid, now, .. }
             | Self::Act44Side { uid, now, .. }
             | Self::Act27Side { uid, now, .. }

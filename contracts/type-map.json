@@ -7,14 +7,14 @@
     "classes": 24518,
     "request_classes": 747,
     "response_classes": 686,
-    "paths": 465,
-    "both": 362,
+    "paths": 466,
+    "both": 363,
     "request_only": 3,
     "response_only": 2,
     "unmatched": 98,
     "bind_pairs": 13,
     "bind_hits": 13,
-    "manual_overrides": 226
+    "manual_overrides": 227
   },
   "ground_truth": [
     {
@@ -710,6 +710,37 @@
       },
       "envelope": "delta",
       "evidence": "PC 2.7.71 Torappu.UI.Tuning.TuningService.PRODUCT_MUSIC 与 TuningProductMusicRequest/Response。"
+    },
+    {
+      "path": "/act36side/confirmDexNavReward",
+      "request": {
+        "class": "FoodHandbookClaimCollectRewardRequest",
+        "confidence": "manual-override",
+        "base": null,
+        "fields": [
+          {
+            "name": "actId",
+            "ty": "string"
+          }
+        ]
+      },
+      "response": {
+        "class": "FoodHandbookClaimCollectRewardResponse",
+        "confidence": "manual-override",
+        "base": "PlayerDeltaResponse",
+        "fields": [
+          {
+            "name": "playerDataDelta",
+            "ty": "PlayerDataDelta"
+          },
+          {
+            "name": "reward",
+            "ty": "List<RewardItemModel>"
+          }
+        ]
+      },
+      "envelope": "delta",
+      "evidence": "PC 2.7.71 Torappu.Activity.Act36side.Act36sideService.CLAIM_COLLECT_REWARD 及同命名空间请求、响应类。"
     },
     {
       "path": "/activity/act13side/clearFlag",
