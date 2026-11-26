@@ -586,6 +586,7 @@ impl ShardWorker {
         self.refresh_arkodc(uid, ts)?;
         self.refresh_autochess(uid, ts)?;
         self.refresh_mission_only(uid, ts)?;
+        self.refresh_recruit_only(uid, ts)?;
         let resources = self.resources.clone();
         self.commit_user_request_checked(uid, ts, OP_ACTIVITY_CHECKIN, |player, package| {
             if let Some(package) = package {
@@ -671,6 +672,7 @@ impl ShardWorker {
         self.refresh_vec_break(uid, ts)?;
         self.refresh_boss_rush(uid, ts)?;
         self.refresh_arkodc(uid, ts)?;
+        self.refresh_recruit_only(uid, ts)?;
         let newspaper_push = self.refresh_act55side(uid, ts)?;
         self.player_mut(uid).map_err(anyhow_to_shard)?;
         let player = self
@@ -2830,6 +2832,20 @@ impl ShardWorker {
         })
     }
 
+    fn refresh_recruit_only(&mut self, uid: &str, now: i64) -> Result<(), ShardError> {
+        let Some(package) = self.resources.package.clone() else {
+            return Ok(());
+        };
+        if !dtnext_rules::recruit::recruit_only_entry_open(&package, now) {
+            return Ok(());
+        }
+        self.commit_user_request_checked(uid, now, persist::OP_RECRUIT_ONLY, |player, _| {
+            dtnext_rules::recruit::refresh_recruit_only(&mut player.player, &package, now)?;
+            Self::tower_bytes(Vec::new())
+        })?;
+        Ok(())
+    }
+
     /// 模块 #12：/gacha/refreshTags（WAL op=116）。
     fn recruit_refresh_tags(&mut self, uid: &str, now: i64, slot_id: i64) -> ShardResult {
         let package = self.resources.package.clone();
@@ -2844,30 +2860,32 @@ impl ShardWorker {
                     &mut player.player,
                     &package,
                     slot_id,
-                    None,
-                    None,
                     now,
                     seed,
+                    None,
                 )
                 .map_err(ShardError::from)?
             };
-            let payload = serde_json::to_vec(&serde_json::json!({
-                "gachaVersion": 3,
-                "slotId": slot_id,
-                "tags": outcome.tags,
-                "stock": outcome.stock,
-                "hireElapsed": true,
-            }))
-            .unwrap_or_default();
-            *wal_payload = Some(
-                serde_json::from_slice(&payload)
-                    .map_err(|error| ShardError::internal(error.to_string()))?,
-            );
+            let mut payload = serde_json::to_value(&outcome)
+                .map_err(|error| ShardError::internal(error.to_string()))?;
+            payload["gachaVersion"] = serde_json::json!(3);
+            payload["slotId"] = serde_json::json!(slot_id);
+            *wal_payload = Some(payload);
+            let push = outcome.guaranteed_tag().map(|tag| {
+                serde_json::json!([{
+                    "path": "recruitOnlyChangeTag",
+                    "payload": { "tagId": tag.to_string() }
+                }])
+                .to_string()
+            });
             tracing::info!(slot_id, consumed = outcome.stock.is_some(), "refreshTags");
             let player = &mut *staged;
             let part = player.take_delta_part();
             Ok(ShardReply {
-                bytes: Bytes::from(response::refresh_tags_body(part.as_bytes())),
+                bytes: Bytes::from(response::refresh_tags_body(
+                    push.as_deref().map(str::as_bytes),
+                    part.as_bytes(),
+                )),
                 gzip: false,
             })
         })

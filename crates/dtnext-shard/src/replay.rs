@@ -254,15 +254,20 @@ fn replay_gacha_record(
             .map(|_| ())
         }
         OP_RECRUIT_REFRESH_TAGS => {
-            let stock = Some(payload.get("stock").and_then(serde_json::Value::as_i64));
+            let outcome = match serde_json::from_value(payload) {
+                Ok(outcome) => outcome,
+                Err(error) => {
+                    tracing::warn!(seq = record.seq, %error, "invalid refreshTags WAL payload");
+                    return;
+                }
+            };
             dtnext_rules::recruit::refresh_normal_tags_at(
                 &mut prepared,
                 package,
                 slot,
-                Some(&tags),
-                stock,
                 record.ts,
                 0,
+                Some(&outcome),
             )
             .map(|_| ())
         }
