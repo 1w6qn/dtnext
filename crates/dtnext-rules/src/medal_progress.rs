@@ -688,7 +688,7 @@ fn counter_key(template: &str, param: &[String]) -> Option<String> {
                 Some(format!("{template}|{group}"))
             }
         }
-        "ActivityCoinCost" => {
+        "ActivityCoinCost" | "Act46sidePassMonopolyStage" => {
             let activity = param.first().map(String::as_str).unwrap_or("");
             if activity.is_empty() {
                 None
@@ -1086,6 +1086,19 @@ pub fn record_crisis_assist(state: &mut PlayerState, template: &str, season_id: 
         return;
     };
     bump_counter(state, &key, 1);
+}
+
+pub(crate) fn record_rebuild_clear(
+    state: &mut PlayerState,
+    package: &Package,
+    now: i64,
+    activity_id: &str,
+) -> Result<(), RuleError> {
+    let template = "Act46sidePassMonopolyStage";
+    let key = format!("{template}|{activity_id}");
+    bump_counter(state, &key, 1);
+    settle_event_counter_medals(state, package, now, template)?;
+    Ok(())
 }
 
 /// 事件侧定向结算：在事件发生的同一个响应里点亮累计型勋章（第一百三十一切片 Phase 1）。
@@ -2500,8 +2513,7 @@ fn evaluate_progress(
                 .and_then(progress_pair)
         }
         // —— 危机合约助战族（第一百三十七切片）：进度 = 存档基线 + dnExt 计数器。 ——
-        "CrisisUseAssist" | "CrisisV2UseAssist" => {
-            // param = [赛季 id, 使用助战通关目标次数]
+        "CrisisUseAssist" | "CrisisV2UseAssist" | "Act46sidePassMonopolyStage" => {
             counter_progress(ctx, state, template, param, param_num(param, 1, 0))
                 .and_then(progress_pair)
         }

@@ -7902,6 +7902,150 @@
       "auth": true
     },
     {
+      "service": "activity/act46side/startGame",
+      "path": "/activity/act46side/startGame",
+      "method": "POST",
+      "request": "MonopolyStartGameRequest",
+      "response": "MonopolyStartGameResponse",
+      "envelope": "delta",
+      "priority": 1,
+      "status": 200,
+      "state": "implemented",
+      "source": "client-decompiled",
+      "body": {
+        "mode": "strict-object",
+        "fields": [
+          { "name": "activity_id", "wire": ["activityId"], "ty": "string", "required": true },
+          { "name": "stage_id", "wire": ["stageId"], "ty": "string", "required": true }
+        ]
+      },
+      "handler": "act46side-start-game",
+      "auth": true,
+      "response_layout": {
+        "fields": [
+          { "name": "playerDataDelta", "kind": "delta" }
+        ]
+      }
+    },
+    {
+      "service": "activity/act46side/move",
+      "path": "/activity/act46side/move",
+      "method": "POST",
+      "request": "MonopolyMoveRequest",
+      "response": "MonopolyMoveResponse",
+      "envelope": "delta",
+      "priority": 1,
+      "status": 200,
+      "state": "implemented",
+      "source": "client-decompiled",
+      "body": {
+        "mode": "strict-object",
+        "fields": [
+          { "name": "activity_id", "wire": ["activityId"], "ty": "string", "required": true },
+          { "name": "index", "wire": ["index"], "ty": "i64", "required": true }
+        ]
+      },
+      "handler": "act46side-move",
+      "auth": true,
+      "response_layout": {
+        "fields": [
+          { "name": "task_progressed", "wire": "taskProgressed", "kind": "bool" },
+          { "name": "combo", "kind": "bool" },
+          { "name": "before_task_id_list", "wire": "beforeTaskIdList", "kind": "json" },
+          { "name": "playerDataDelta", "kind": "delta" }
+        ]
+      }
+    },
+    {
+      "service": "activity/act46side/mining",
+      "path": "/activity/act46side/mining",
+      "method": "POST",
+      "request": "MonopolyMiningRequest",
+      "response": "MonopolyMiningResponse",
+      "envelope": "delta",
+      "priority": 1,
+      "status": 200,
+      "state": "implemented",
+      "source": "client-decompiled",
+      "body": {
+        "mode": "strict-object",
+        "fields": [
+          { "name": "activity_id", "wire": ["activityId"], "ty": "string", "required": true },
+          { "name": "index", "wire": ["index"], "ty": "i64", "required": true }
+        ]
+      },
+      "handler": "act46side-mining",
+      "auth": true,
+      "response_layout": {
+        "fields": [
+          { "name": "task_progressed", "wire": "taskProgressed", "kind": "bool" },
+          { "name": "combo", "kind": "bool" },
+          { "name": "before_task_id_list", "wire": "beforeTaskIdList", "kind": "json" },
+          { "name": "playerDataDelta", "kind": "delta" }
+        ]
+      }
+    },
+    {
+      "service": "activity/act46side/endRound",
+      "path": "/activity/act46side/endRound",
+      "method": "POST",
+      "request": "MonopolyEndRoundRequest",
+      "response": "MonopolyEndRoundResponse",
+      "envelope": "delta",
+      "priority": 1,
+      "status": 200,
+      "state": "implemented",
+      "source": "client-decompiled",
+      "body": {
+        "mode": "strict-object",
+        "fields": [
+          { "name": "activity_id", "wire": ["activityId"], "ty": "string", "required": true }
+        ]
+      },
+      "handler": "act46side-end-round",
+      "auth": true,
+      "response_layout": {
+        "fields": [
+          { "name": "task_progressed", "wire": "taskProgressed", "kind": "bool" },
+          { "name": "combo", "kind": "bool" },
+          { "name": "before_task_id_list", "wire": "beforeTaskIdList", "kind": "json" },
+          { "name": "playerDataDelta", "kind": "delta" }
+        ]
+      }
+    },
+    {
+      "service": "activity/act46side/settleGame",
+      "path": "/activity/act46side/settleGame",
+      "method": "POST",
+      "request": "MonopolySettleGameRequest",
+      "response": "MonopolySettleGameResponse",
+      "envelope": "delta",
+      "priority": 1,
+      "status": 200,
+      "state": "implemented",
+      "source": "client-decompiled",
+      "body": {
+        "mode": "strict-object",
+        "fields": [
+          { "name": "activity_id", "wire": ["activityId"], "ty": "string", "required": true }
+        ]
+      },
+      "handler": "act46side-settle-game",
+      "auth": true,
+      "response_layout": {
+        "fields": [
+          { "name": "stage_id", "wire": "stageId", "kind": "json" },
+          { "name": "resource", "kind": "json" },
+          { "name": "score", "kind": "i64" },
+          { "name": "target", "kind": "i64" },
+          { "name": "is_high_score", "wire": "isHighScore", "kind": "bool" },
+          { "name": "rewards", "kind": "json" },
+          { "name": "push_message", "wire": "pushMessage", "kind": "optional-json" },
+          { "name": "playerDataDelta", "kind": "delta" }
+        ]
+      }
+    },
+    {
       "service": "activity/getChainLogInReward",
       "path": "/activity/getChainLogInReward",
       "method": "POST",

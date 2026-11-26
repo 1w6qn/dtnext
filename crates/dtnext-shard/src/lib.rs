@@ -1,6 +1,7 @@
 //! 每分片线程独占本片玩家状态并按 uid 执行命令。
 //! 请求循环见 `runtime`，状态库、WAL 与恢复生命周期见 `storage`，规则解释见 `replay`。
 
+mod act46side;
 mod activity_checkin;
 mod april_fool;
 mod arkhub;
@@ -29,7 +30,7 @@ mod tower;
 pub use arkhub::{arkhub_pixel_publish_period, arkhub_pixel_shard, ArkhubCommand, ARKHUB_ACTIVITY_ID, ARKHUB_PIXEL_BYTES, ARKHUB_PIXEL_PUBLISH_LIMIT};
 pub use dtnext_rules::social_profile::SocialProfileContext;
 pub use request::parse_recycle_cost_items;
-pub use request::{ClueOp, MailGrantItem, Rlv2Command, ShardRequest};
+pub use request::{Act46SideCommand, ClueOp, MailGrantItem, Rlv2Command, ShardRequest};
 pub use router::{
     ControlError, ControlHandle, ControlPlayer, ControlPlayerMeta, ControlReply, ControlRequest,
     ControlResult, ControlRouter, ControlStats, ShardHandle, ShardRouter,
@@ -498,6 +499,7 @@ impl ShardWorker {
         // 先确保状态已物化（恢复失败时不要写一条无法重放的 WAL 记录）。
         self.player_mut(uid).map_err(anyhow_to_shard)?;
         self.refresh_retro(uid, ts)?;
+        self.refresh_act46side(uid, ts, None)?;
         self.refresh_autochess(uid, ts)?;
         let resources = self.resources.clone();
         self.commit_user_request_checked(uid, ts, OP_ACTIVITY_CHECKIN, |player, package| {
@@ -550,6 +552,7 @@ impl ShardWorker {
     }
 
     fn sync_status(&mut self, uid: &str, ts: i64) -> ShardResult {
+        self.refresh_act46side(uid, ts, None)?;
         self.player_mut(uid).map_err(anyhow_to_shard)?;
         let player = self
             .players
@@ -4942,6 +4945,14 @@ impl ShardWorker {
             );
             self.log_equip_missions(now, uid, &outcome.equip_missions);
         }
+        let outer_open = if outcome.applied && !outcome.is_practice && outcome.complete_state >= 2 {
+            self.refresh_act46side(uid, now, outcome.stage_id.as_deref()).unwrap_or_else(|error| {
+                tracing::warn!(uid, ?error, "refresh reconstruction activity after quest battle failed");
+                None
+            })
+        } else {
+            None
+        };
         let part = self.tower_part(uid);
         let rewards = Self::granted_items_json(&outcome.rewards)?;
         let first_rewards = Self::granted_items_json(&outcome.first_rewards)?;
@@ -4959,7 +4970,10 @@ impl ShardWorker {
             complete_state = outcome.complete_state,
             "quest battleFinish"
         );
-        let push_message = Self::equipment_mission_push(&outcome.equip_missions);
+        let push_message = act46side::with_outer_open_push(
+            Self::equipment_mission_push(&outcome.equip_missions),
+            outer_open.as_deref(),
+        )?;
         Self::tower_bytes(response::quest_battle_finish_body(
             outcome.result,
             outcome.ap_fail_return,

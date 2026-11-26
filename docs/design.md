@@ -86,6 +86,8 @@
 
 播放量开关签到沿用客户端的 `rewards` 状态。运营可将确认的达标时间写入 `data/config.redb` 的 `activity/switch-releases.json`。`data/activity/` 下的同名文件在首次启动时导入，按活动 ID、奖励 ID 和 Unix 秒级达标时间组成两层字典。
 
+「雪山降临1101」喀兰贸易技术研发部由 `dtnext-rules::act46side` 管理。原版 `act46side` 与 2026 年复刻 `act46sre` 分别按内容包的活动时间、场地顺序、目标和首通奖励结算。玩家通关主线 1-10 和 OS-TR-1 后开启入口。`activity.TYPE_ACT46SIDE` 保存客户端可继续的牌局和各场地最高分，`dnExt.act46side` 保存随机状态、采集阶段和资源统计。分片以 `OP_USER_COMMIT_V2` 保存已结算分区，首通物品和工程达人奖章进度随结算入账。场地效果按原版和复刻公开规则实现，任务目标生成及随机分布采用本地规则。应急救援包以凭证发放，开启所需材料池和权重尚缺配置。 [2025 原版规则](https://prts.wiki/w/雪山降临1101#喀兰贸易技术研发部) [2026 复刻规则](https://prts.wiki/w/雪山降临1101_2026#喀兰贸易技术研发部) [复刻公告](https://ak.hypergryph.com/news/2808)
+
 公开招募由 `dtnext-rules/src/recruit.rs` 管理 `recruit.normal.slots` 的空闲、进行中、可领取三态；候选名单、标签、时长档和费用取本次调用的内容包。分片提供随机种子并以 WAL op110–116 保存抽取结果，版本 3 重放只应用记录的标签、干员和划词；标签刷新先推进办公室产出，再核验进驻和联络次数。已完成招募的取消请求保留结果。适用规则依据 PRTS《公开招募》r430506（2026-10-01）及内容包；未有可核实语义的 `specialTagId` 扩展值和 `boost.buy` 非零值由网络层拒绝。
 
 保全派驻由 `dtnext-rules/src/tower.rs` 管理客户端 `tower` 分区和状态机；助战使用标记、无助战纪录、失败计数及未入库任务报酬保存在隐藏 `dnExt.tower`。网络层解析 `/tower/*` 契约并投递分片命令，分片在候选 `PlayerState` 上执行规则、编码响应并追加对应 WAL op134–145 后发布状态；重放调用相同规则入口并使用 WAL 记录的随机种子。派驻周期任务取 `climb_tower_table.seasonInfos` / `missionGroup`，代理指挥按模式验证无助战纪录、周期开放时间和 `EXTERMINATION_AGENT` 消耗。

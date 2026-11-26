@@ -3,6 +3,82 @@
   "note": "启发式（路径分词 vs 类名）匹配不到的路径，由人工核对反编译客户端后补上。每条必须带 evidence。",
   "overrides": [
     {
+      "path": "/activity/act46side/startGame",
+      "request": "MonopolyStartGameRequest",
+      "response": "MonopolyStartGameResponse",
+      "request_fields": [
+        { "name": "activityId", "ty": "string" },
+        { "name": "stageId", "ty": "string" }
+      ],
+      "evidence": "2.7.71 Torappu.UI.Monopoly.MonopolyService.MONOPOLY_START_GAME 及同名 DTO，PC 2.7.91 DTO 字段一致。"
+    },
+    {
+      "path": "/activity/act46side/move",
+      "request": "MonopolyMoveRequest",
+      "response": "MonopolyMoveResponse",
+      "request_fields": [
+        { "name": "activityId", "ty": "string" },
+        { "name": "index", "ty": "int" }
+      ],
+      "response_fields": [
+        { "name": "playerDataDelta", "ty": "PlayerDataDelta" },
+        { "name": "taskProgressed", "ty": "bool" },
+        { "name": "combo", "ty": "bool" },
+        { "name": "beforeTaskIdList", "ty": "List<string>" }
+      ],
+      "evidence": "2.7.71 Torappu.UI.Monopoly.MonopolyService.MONOPOLY_MOVE 及同名 DTO，PC 2.7.91 DTO 字段一致。"
+    },
+    {
+      "path": "/activity/act46side/mining",
+      "request": "MonopolyMiningRequest",
+      "response": "MonopolyMiningResponse",
+      "request_fields": [
+        { "name": "activityId", "ty": "string" },
+        { "name": "index", "ty": "int" }
+      ],
+      "response_fields": [
+        { "name": "playerDataDelta", "ty": "PlayerDataDelta" },
+        { "name": "taskProgressed", "ty": "bool" },
+        { "name": "combo", "ty": "bool" },
+        { "name": "beforeTaskIdList", "ty": "List<string>" }
+      ],
+      "evidence": "2.7.71 Torappu.UI.Monopoly.MonopolyService.MONOPOLY_MINING 及同名 DTO，PC 2.7.91 DTO 字段一致。"
+    },
+    {
+      "path": "/activity/act46side/endRound",
+      "request": "MonopolyEndRoundRequest",
+      "response": "MonopolyEndRoundResponse",
+      "request_fields": [
+        { "name": "activityId", "ty": "string" }
+      ],
+      "response_fields": [
+        { "name": "playerDataDelta", "ty": "PlayerDataDelta" },
+        { "name": "taskProgressed", "ty": "bool" },
+        { "name": "combo", "ty": "bool" },
+        { "name": "beforeTaskIdList", "ty": "List<string>" }
+      ],
+      "evidence": "2.7.71 Torappu.UI.Monopoly.MonopolyService.MONOPOLY_END_ROUND 及同名 DTO，PC 2.7.91 DTO 字段一致。"
+    },
+    {
+      "path": "/activity/act46side/settleGame",
+      "request": "MonopolySettleGameRequest",
+      "response": "MonopolySettleGameResponse",
+      "request_fields": [
+        { "name": "activityId", "ty": "string" }
+      ],
+      "response_fields": [
+        { "name": "playerDataDelta", "ty": "PlayerDataDelta" },
+        { "name": "stageId", "ty": "string" },
+        { "name": "resource", "ty": "Dictionary<string, int>" },
+        { "name": "score", "ty": "int" },
+        { "name": "target", "ty": "int" },
+        { "name": "isHighScore", "ty": "bool" },
+        { "name": "rewards", "ty": "List<RewardItemModel>" },
+        { "name": "pushMessage", "ty": "List<PlayerPushMessage>" }
+      ],
+      "evidence": "2.7.71 Torappu.UI.Monopoly.MonopolyService.MONOPOLY_SETTLE_GAME 及同名 DTO，PC 2.7.91 DTO 字段一致。"
+    },
+    {
       "path": "/troop/SpecialOperatorUnlockNode",
       "request": "SpecialOperatorBoardUnlockNodeRequest",
       "response": "PlayerDeltaResponse",

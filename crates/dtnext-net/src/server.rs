@@ -15,6 +15,9 @@ use dtnext_shard::{ClueOp, ShardRequest, ShardResult};
 
 use crate::state::ServerState;
 
+#[path = "act46side_routes.rs"]
+mod act46side_routes;
+
 #[path = "social_routes.rs"]
 mod social_routes;
 
@@ -264,6 +267,13 @@ async fn handle_inner(
                 },
             )
             .await
+        }
+        Handler::Act46sideStartGame
+        | Handler::Act46sideMove
+        | Handler::Act46sideMining
+        | Handler::Act46sideEndRound
+        | Handler::Act46sideSettleGame => {
+            act46side_routes::dispatch(handler, &state, &uid, &body, clock, endpoint.status).await
         }
         Handler::Rlv2CreateGame
             | Handler::Rlv2ChooseInitialRelic
