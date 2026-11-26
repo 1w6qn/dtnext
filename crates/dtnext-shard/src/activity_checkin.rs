@@ -1,7 +1,9 @@
 use std::collections::BTreeMap;
 use std::sync::{Mutex, MutexGuard};
 
-use super::{PlayerState, ShardError, ShardStore, ShardWorker, anyhow_to_shard};
+use dtnext_rules::activity_checkin::float_parade;
+
+use super::{anyhow_to_shard, persist, PlayerState, ShardError, ShardStore, ShardWorker};
 
 const COUNTERS_KEY: &str = "activity-checkin:counters";
 
@@ -53,6 +55,20 @@ impl CheckinTotals {
 }
 
 impl ShardWorker {
+    pub(super) fn refresh_float_parade(&mut self, uid: &str, now: i64) -> Result<(), ShardError> {
+        let Some(package) = self.resources.package.clone() else {
+            return Ok(());
+        };
+        if !float_parade::has_active(&package, now) {
+            return Ok(());
+        }
+        self.commit_user_request_checked(uid, now, persist::OP_FLOAT_PARADE, |player, _| {
+            float_parade::refresh(&mut player.player, &package, now)?;
+            Self::tower_bytes(Vec::new())
+        })?;
+        Ok(())
+    }
+
     pub(super) fn checkin_totals(&self, activity_id: &str) -> Option<Counters> {
         self.resources.checkin_totals.totals(activity_id)
     }

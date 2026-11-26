@@ -7,11 +7,11 @@
     "classes": 24518,
     "request_classes": 747,
     "response_classes": 686,
-    "paths": 486,
+    "paths": 487,
     "both": 380,
     "request_only": 3,
     "response_only": 2,
-    "unmatched": 101,
+    "unmatched": 102,
     "bind_pairs": 13,
     "bind_hits": 13,
     "manual_overrides": 245
@@ -3450,6 +3450,12 @@
       },
       "envelope": "delta",
       "evidence": "PC 2.7.71 Torappu.Activity/ActivityServiceCode.cs:24 CHECK_COLLECTION_MISSIONS 与 Torappu.Activity/ActivityMissionCheckRequest.cs、ActivityMissionCheckResponse.cs。请求字段与 items 响应由 PC 2.7.91 类型声明复核。"
+    },
+    {
+      "path": "/activity/floatParade/raffle",
+      "request": null,
+      "response": null,
+      "envelope": "plain"
     },
     {
       "path": "/activity/football/battleFinish",

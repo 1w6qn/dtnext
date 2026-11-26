@@ -1547,3 +1547,4 @@ pub const OP_RECRUIT_ONLY: u16 = 339;
 pub const OP_ENEMY_DUEL: u16 = 340;
 /// 逐影集趣的活动状态、战斗凭证和领奖结果随 OP_USER_COMMIT_V2 保存。
 pub const OP_ACT_DP: u16 = 341;
+pub const OP_FLOAT_PARADE: u16 = 342;
