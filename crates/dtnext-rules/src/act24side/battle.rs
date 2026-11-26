@@ -8,7 +8,7 @@ use crate::item::GrantedItem;
 use crate::RuleError;
 
 use super::content::{self, DropKind, RERUN, TYPE};
-use super::{entered, initialize, is_stage, meal_digested, unlocked_activity, EXT};
+use super::{entered, initialize, is_stage, meal_digested, unlocked_activity, COLLAB_SEQUEL, EXT};
 
 #[derive(Debug, Clone, Default)]
 pub struct BattleRewards {
@@ -23,7 +23,7 @@ pub(crate) fn stage_open(package: &Package, stage: &str, now: i64) -> Option<boo
         return None;
     }
     Some(
-        content::active(package, now)
+        content::active(package, stage, now)
             .and_then(|id| content::stage_open(package, id, stage, now))
             .unwrap_or(false),
     )
@@ -38,13 +38,20 @@ pub(crate) fn stage_available(
     if !is_stage(&stage.stage_id) {
         return true;
     }
-    let Some(id) = content::active(package, now) else {
+    let Some(id) = content::active(package, &stage.stage_id, now) else {
         return false;
     };
     entered(state)
         && state
             .get(&["activity", TYPE, id, "globalBan"])
             .is_none_or(|value| value.as_bool() != Some(true))
+}
+
+pub(crate) fn stage_item_unlocked(state: &mut PlayerState, package: &Package, stage: &str) -> bool {
+    !stage.starts_with("act50side_")
+        || content::stage_unlock_item(package, COLLAB_SEQUEL, stage).is_none_or(|item| {
+            state.contains(&["activity", TYPE, COLLAB_SEQUEL, "unlockItemMap", item])
+        })
 }
 
 pub fn check_battle_start(
@@ -56,18 +63,14 @@ pub fn check_battle_start(
     replay: bool,
 ) -> Result<(), RuleError> {
     if !is_stage(stage)
-        || content::active(package, now) != Some(id)
+        || content::active(package, stage, now) != Some(id)
         || content::stage_open(package, id, stage, now) != Some(true)
     {
-        return Err(RuleError::bad_request("关卡不属于当前开放的落叶逐火活动"));
+        return Err(RuleError::bad_request("关卡不属于当前开放的狩猎活动"));
     }
     let activity = unlocked_activity(state, package, id, now, false)?;
     if let Some(item) = activity.stage_unlock_items.get(stage) {
-        if state
-            .get_i64(&["activity", TYPE, id, "unlockItemMap", item])
-            .unwrap_or_default()
-            == 0
-        {
+        if !state.contains(&["activity", TYPE, id, "unlockItemMap", item]) {
             return Err(RuleError::bad_request("尚未获得关卡解锁道具"));
         }
     }
@@ -214,7 +217,7 @@ pub(crate) fn finish_battle(
                     .iter()
                     .filter(|entry| entry.kind == DropKind::Complete)
                     .map(|entry| {
-                        RewardBundle::new(entry.id, first_count(battle.stage), entry.item_type)
+                        RewardBundle::new(entry.id, super::drops::first_count(battle.stage), entry.item_type)
                     }),
             );
         }
@@ -236,17 +239,4 @@ pub(crate) fn finish_battle(
     rewards.meal = grant_rewards(state, Some(package), battle.now, &meal)?;
     crate::mission::record_act24side_battle(state, package, battle)?;
     Ok(rewards)
-}
-
-fn first_count(stage: &str) -> i64 {
-    match stage {
-        "act24side_01" | "act24side_02" | "act24side_03" | "act24side_04" => 40,
-        "act24side_05" => 30,
-        "act24side_06" | "act24side_07" | "act24side_08" | "act24side_ex01" | "act24side_ex02" => {
-            20
-        }
-        "act24side_ex03" | "act24side_ex04" | "act24side_ex05" | "act24side_ex06" => 15,
-        "act24side_ex07" => 10,
-        _ => 1,
-    }
 }
