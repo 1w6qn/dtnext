@@ -10772,7 +10772,7 @@
       "path": "/activity/prayOnly/getReward",
       "method": "POST",
       "request": "ActivityPrayOnlyRewardRequest",
-      "response": "ActivityCheckInResponse",
+      "response": "ActivityPrayOnlyRewardResponse",
       "envelope": "delta",
       "priority": 1,
       "status": 200,
@@ -10784,7 +10784,51 @@
         "mode": "strict-object",
         "fields": [
           { "name": "activity_id", "wire": ["activityId"], "ty": "string", "required": true, "source": "client" },
-          { "name": "pray_array", "wire": ["prayArray"], "ty": "json", "required": true, "source": "client" }
+          { "name": "pray_array", "wire": ["prayArray"], "ty": "i64-list", "required": true, "source": "client" }
+        ]
+      },
+      "handler": "activity-checkin",
+      "auth": true
+    },
+    {
+      "service": "activity/gridGacha/gacha",
+      "path": "/activity/gridGacha/gacha",
+      "method": "POST",
+      "request": "ActivityGridGachaRequest",
+      "response": "ActivityGridGachaResponse",
+      "envelope": "delta",
+      "priority": 1,
+      "status": 200,
+      "state": "implemented",
+      "source": "client-observed",
+      "surface": "generic",
+      "type_source": "internal",
+      "body": {
+        "mode": "strict-object",
+        "fields": [
+          { "name": "activity_id", "wire": ["activityId"], "ty": "string", "required": true, "source": "client" }
+        ]
+      },
+      "handler": "activity-checkin",
+      "auth": true
+    },
+    {
+      "service": "activity/gridGachaV2/doTodayGacha",
+      "path": "/activity/gridGachaV2/doTodayGacha",
+      "method": "POST",
+      "request": "ActivityGridGachaV2Request",
+      "response": "ActivityGridGachaV2Response",
+      "envelope": "delta",
+      "priority": 1,
+      "status": 200,
+      "state": "implemented",
+      "source": "client-observed",
+      "surface": "generic",
+      "type_source": "internal",
+      "body": {
+        "mode": "strict-object",
+        "fields": [
+          { "name": "activity_id", "wire": ["activityId"], "ty": "string", "required": true, "source": "client" }
         ]
       },
       "handler": "activity-checkin",

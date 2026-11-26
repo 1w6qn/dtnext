@@ -1120,7 +1120,7 @@ pub struct Endpoint {
     pub client_types: bool,
 }
 
-pub const ENDPOINT_COUNT: usize = 553;
+pub const ENDPOINT_COUNT: usize = 555;
 
 pub static ENDPOINTS: &[Endpoint] = &[
     Endpoint { service: "/account/login", path: "/account/login", method: Method::Post, request: Some("LoginRequest"), response: "LoginResponse", envelope: EnvelopeKind::Plain, priority: 0, status: 200, implemented: true, source: "client-observed", handler: Some(Handler::Login), auth: false, client_surface: true, client_types: true },
@@ -1222,9 +1222,11 @@ pub static ENDPOINTS: &[Endpoint] = &[
     Endpoint { service: "/activity/getCheckInReward", path: "/activity/getCheckInReward", method: Method::Post, request: Some("ActivityCheckInAccessRequest"), response: "ActivityCheckInResponse", envelope: EnvelopeKind::Delta, priority: 1, status: 200, implemented: true, source: "client-observed", handler: Some(Handler::ActivityCheckin), auth: true, client_surface: false, client_types: false },
     Endpoint { service: "/activity/getOpenServerCheckInReward", path: "/activity/getOpenServerCheckInReward", method: Method::Post, request: Some("GetOpenServerCheckInRewardRequest"), response: "GetOpenServerCheckInRewardResponse", envelope: EnvelopeKind::Delta, priority: 1, status: 200, implemented: true, source: "client-observed", handler: Some(Handler::ActivityGetOpenServerCheckInReward), auth: true, client_surface: true, client_types: false },
     Endpoint { service: "/activity/getSwitchOnlyReward", path: "/activity/getSwitchOnlyReward", method: Method::Post, request: Some("ActivitySwitchCheckInRequest"), response: "ActivityCheckInResponse", envelope: EnvelopeKind::Delta, priority: 1, status: 200, implemented: true, source: "client-observed", handler: Some(Handler::ActivityCheckin), auth: true, client_surface: false, client_types: false },
+    Endpoint { service: "/activity/gridGacha/gacha", path: "/activity/gridGacha/gacha", method: Method::Post, request: Some("ActivityGridGachaRequest"), response: "ActivityGridGachaResponse", envelope: EnvelopeKind::Delta, priority: 1, status: 200, implemented: true, source: "client-observed", handler: Some(Handler::ActivityCheckin), auth: true, client_surface: false, client_types: false },
+    Endpoint { service: "/activity/gridGachaV2/doTodayGacha", path: "/activity/gridGachaV2/doTodayGacha", method: Method::Post, request: Some("ActivityGridGachaV2Request"), response: "ActivityGridGachaV2Response", envelope: EnvelopeKind::Delta, priority: 1, status: 200, implemented: true, source: "client-observed", handler: Some(Handler::ActivityCheckin), auth: true, client_surface: false, client_types: false },
     Endpoint { service: "/activity/loginOnly/getReward", path: "/activity/loginOnly/getReward", method: Method::Post, request: Some("ActivityLoginOnlyRewardRequest"), response: "ActivityCheckInResponse", envelope: EnvelopeKind::Delta, priority: 1, status: 200, implemented: true, source: "client-observed", handler: Some(Handler::ActivityCheckin), auth: true, client_surface: false, client_types: false },
     Endpoint { service: "/activity/loginOnlyUnique/getReward", path: "/activity/loginOnlyUnique/getReward", method: Method::Post, request: Some("ActivityLoginOnlyUniqueRewardRequest"), response: "ActivityCheckInResponse", envelope: EnvelopeKind::Delta, priority: 1, status: 200, implemented: true, source: "client-observed", handler: Some(Handler::ActivityCheckin), auth: true, client_surface: false, client_types: false },
-    Endpoint { service: "/activity/prayOnly/getReward", path: "/activity/prayOnly/getReward", method: Method::Post, request: Some("ActivityPrayOnlyRewardRequest"), response: "ActivityCheckInResponse", envelope: EnvelopeKind::Delta, priority: 1, status: 200, implemented: true, source: "client-observed", handler: Some(Handler::ActivityCheckin), auth: true, client_surface: false, client_types: false },
+    Endpoint { service: "/activity/prayOnly/getReward", path: "/activity/prayOnly/getReward", method: Method::Post, request: Some("ActivityPrayOnlyRewardRequest"), response: "ActivityPrayOnlyRewardResponse", envelope: EnvelopeKind::Delta, priority: 1, status: 200, implemented: true, source: "client-observed", handler: Some(Handler::ActivityCheckin), auth: true, client_surface: false, client_types: false },
     Endpoint { service: "/activity/recycleCharms", path: "/activity/recycleCharms", method: Method::Post, request: Some("RecycleCharmsRequest"), response: "RecycleCharmsResponse", envelope: EnvelopeKind::Delta, priority: 1, status: 200, implemented: true, source: "client-decompiled", handler: Some(Handler::ActivityRecycleCharms), auth: true, client_surface: true, client_types: true },
     Endpoint { service: "/activity/rewardAllMilestone", path: "/activity/rewardAllMilestone", method: Method::Post, request: Some("ActivityRewardAllMilestoneRequest"), response: "ActivityRewardAllMilestoneResponse", envelope: EnvelopeKind::Delta, priority: 1, status: 200, implemented: true, source: "client-decompiled", handler: Some(Handler::ActivityRewardAllMilestone), auth: true, client_surface: true, client_types: true },
     Endpoint { service: "/activity/rewardMilestone", path: "/activity/rewardMilestone", method: Method::Post, request: Some("ActivityRewardMilestoneRequest"), response: "ActivityRewardMilestoneResponse", envelope: EnvelopeKind::Delta, priority: 1, status: 200, implemented: true, source: "client-decompiled", handler: Some(Handler::ActivityRewardMilestone), auth: true, client_surface: true, client_types: true },
@@ -4644,6 +4646,40 @@ pub mod request {
         }
     }
 
+    /// /activity/gridGacha/gacha 的请求体（ActivityGridGachaRequest；body mode strict-object）。
+    #[derive(Debug, Clone, Default, PartialEq)]
+    pub struct ActivityGridGachaRequest {
+        pub activity_id: String,
+    }
+
+    impl ActivityGridGachaRequest {
+        pub const BODY_MODE: BodyMode = BodyMode::StrictObject;
+
+        pub fn parse(bytes: &[u8]) -> Result<Self, BodyError> {
+            let body = Body::parse(bytes, Self::BODY_MODE)?;
+            Ok(Self {
+                activity_id: body.required_string(&["activityId"])?,
+            })
+        }
+    }
+
+    /// /activity/gridGachaV2/doTodayGacha 的请求体（ActivityGridGachaV2Request；body mode strict-object）。
+    #[derive(Debug, Clone, Default, PartialEq)]
+    pub struct ActivityGridGachaV2Request {
+        pub activity_id: String,
+    }
+
+    impl ActivityGridGachaV2Request {
+        pub const BODY_MODE: BodyMode = BodyMode::StrictObject;
+
+        pub fn parse(bytes: &[u8]) -> Result<Self, BodyError> {
+            let body = Body::parse(bytes, Self::BODY_MODE)?;
+            Ok(Self {
+                activity_id: body.required_string(&["activityId"])?,
+            })
+        }
+    }
+
     /// /activity/loginOnly/getReward 的请求体（ActivityLoginOnlyRewardRequest；body mode strict-object）。
     #[derive(Debug, Clone, Default, PartialEq)]
     pub struct ActivityLoginOnlyRewardRequest {
@@ -4682,7 +4718,7 @@ pub mod request {
     #[derive(Debug, Clone, Default, PartialEq)]
     pub struct ActivityPrayOnlyRewardRequest {
         pub activity_id: String,
-        pub pray_array: serde_json::Value,
+        pub pray_array: Vec<i64>,
     }
 
     impl ActivityPrayOnlyRewardRequest {
@@ -4692,7 +4728,7 @@ pub mod request {
             let body = Body::parse(bytes, Self::BODY_MODE)?;
             Ok(Self {
                 activity_id: body.required_string(&["activityId"])?,
-                pray_array: body.required_json(&["prayArray"])?,
+                pray_array: body.required_i64_list(&["prayArray"])?,
             })
         }
     }

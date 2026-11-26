@@ -417,6 +417,7 @@ impl PlayerWorker {
         body: &serde_json::Value,
         package: Option<&Package>,
         totals: Option<&std::collections::BTreeMap<String, i64>>,
+        seed: u64,
     ) -> ShardResult {
         let package = package.ok_or_else(|| {
             ShardError::internal("内容包未加载，无法处理活动登录或签到请求")
@@ -428,13 +429,28 @@ impl PlayerWorker {
             path,
             body,
             totals,
+            seed,
         )
         .map_err(ShardError::from)?;
         let mut response = fields
             .as_object()
             .cloned()
             .ok_or_else(|| ShardError::internal("活动签到规则返回了非对象响应"))?;
-        let part = self.take_delta_part();
+        let activity_id = body.get("activityId").and_then(serde_json::Value::as_str);
+        let lottery_type = match path {
+            "/activity/prayOnly/getReward" => Some("PRAY_ONLY"),
+            "/activity/gridGacha/gacha" => Some("GRID_GACHA"),
+            "/activity/gridGachaV2/doTodayGacha" => Some("GRID_GACHA_V2"),
+            _ => None,
+        };
+        let part = match (lottery_type, activity_id) {
+            // 同日重试可能是首次领取的响应丢失，重送当前状态与余额。
+            (Some(family), Some(id)) => self.take_delta_part_with_forced(&[
+                &["activity", family, id],
+                &["status", "diamondShard"],
+            ]),
+            _ => self.take_delta_part(),
+        };
         let delta = serde_json::from_str(&format!("{{{part}}}"))
             .map_err(|error| ShardError::internal(error.to_string()))?;
         response.insert("playerDataDelta".to_string(), delta);

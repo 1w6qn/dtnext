@@ -3,9 +3,9 @@ use dtnext_state::PlayerState;
 use serde_json::{Map, Value, json};
 
 use super::{
-    activity_state, activity_window, bad_request, game_day_key, grant_activity_rewards,
-    json_rewards, request_string, require_dyn_act_config, require_type, response_field,
-    write_activity,
+    active_end, activity_state, activity_window, bad_request, game_day_key, grant_activity_rewards,
+    json_rewards, orundum_receipt, request_string, require_dyn_act_config, require_type,
+    response_field, write_activity,
 };
 use crate::grant::{RewardBundle, grant_rewards_with_chars};
 use crate::{RuleError, gallery, random};
@@ -15,7 +15,7 @@ const UNIQUE: &str = "UNIQUE_ONLY";
 const PRAY_DAYS: i64 = 14;
 const PRAY_DAILY: usize = 2;
 const PRAY_BONUS_THRESHOLD: i64 = 400;
-// 活动公告给出了档位，内容包没有下发服务端的抽取权重。
+// 公告公开了奖额档位，内容包只配置签位数和展示文案。各档暂按等概率抽取。
 const PRAY_AMOUNTS: [i64; 6] = [200, 300, 400, 500, 600, 800];
 
 fn pray_counter(activity: &Map<String, Value>, key: &str, initial: i64) -> Result<i64, RuleError> {
@@ -69,8 +69,11 @@ fn pray_state(
 
 fn pray_window(package: &Package, activity_id: &str, now: i64) -> Result<(), RuleError> {
     let (start, _) = activity_window(package, activity_id, now)?;
-    if game_day_key(now) - game_day_key(start) >= PRAY_DAYS {
-        return Err(bad_request("活动已超过可祈愿的游戏日"));
+    let end = active_end(package, activity_id)
+        .filter(|end| *end >= start)
+        .ok_or_else(|| RuleError::internal("祈愿活动缺少有效结束时间"))?;
+    if now > end || game_day_key(now) - game_day_key(start) >= PRAY_DAYS {
+        return Err(bad_request("当前不在可祈愿时间内"));
     }
     Ok(())
 }
@@ -103,21 +106,12 @@ fn pray_choices(body: &Value, daily: usize, slot_count: i64) -> Result<Vec<i64>,
     Ok(indices)
 }
 
-fn pray_seed(uid: &str, activity_id: &str, day: i64) -> u64 {
-    uid.bytes()
-        .chain([0])
-        .chain(activity_id.bytes())
-        .chain(day.to_le_bytes())
-        .fold(0xCBF2_9CE4_8422_2325, |hash, byte| {
-            (hash ^ u64::from(byte)).wrapping_mul(0x0000_0100_0000_01B3)
-        })
-}
-
 pub(super) fn pray_claim(
     state: &mut PlayerState,
     package: &Package,
     now: i64,
     body: &Value,
+    mut seed: u64,
 ) -> Result<Map<String, Value>, RuleError> {
     let activity_id = request_string(body, "activityId")?;
     require_type(package, activity_id, PRAY)?;
@@ -125,29 +119,30 @@ pub(super) fn pray_claim(
     let config = require_dyn_act_config(package, activity_id)?;
     let slot_count = config
         .get("slotCount")
-        .or_else(|| config.get("poolCount"))
         .and_then(Value::as_i64)
+        .or_else(|| config.get("poolCount").and_then(Value::as_i64))
         .filter(|count| *count > PRAY_DAILY as i64)
         .ok_or_else(|| RuleError::internal("祈愿配置缺少有效签位数"))?;
     let mut activity = pray_state(state, activity_id, now)?;
-    if activity["praying"].as_i64() == Some(1) || activity["praying"].as_bool() == Some(true) {
-        return Ok(response_field("rewards", &[]));
-    }
     let daily = activity["prayDaily"]
         .as_u64()
         .filter(|daily| (PRAY_DAILY as u64..=PRAY_DAILY as u64 + 1).contains(daily))
         .ok_or_else(|| RuleError::internal("祈愿当日选签次数无效"))? as usize;
     let choices = pray_choices(body, daily, slot_count)?;
+    if activity["praying"].as_i64() == Some(1) || activity["praying"].as_bool() == Some(true) {
+        let count = activity["prayMax"]
+            .as_i64()
+            .filter(|count| *count > 0)
+            .ok_or_else(|| RuleError::internal("已领取祈愿缺少奖励数量"))?;
+        return Ok(response_field("rewards", &[orundum_receipt(count)]));
+    }
     let pray_count = pray_counter(&activity, "prayCount", 0)?;
     let insure_count = pray_counter(&activity, "insureCount", 0)?;
 
-    // 同一账号、活动、游戏日和签位产生同一结果，实时领取与 WAL 重放共用。
-    let uid = state.get_str(&["status", "uid"]).unwrap_or_default();
-    let seed = pray_seed(&uid, activity_id, game_day_key(now));
     let mut revealed = Vec::with_capacity(choices.len());
     let mut best = (0, -1);
     for index in choices {
-        let roll = random::splitmix64(seed ^ index as u64);
+        let roll = random::next_u64(&mut seed);
         let amount = PRAY_AMOUNTS[(roll % PRAY_AMOUNTS.len() as u64) as usize];
         revealed.push(json!({ "index": index, "count": amount }));
         if amount > best.0 {
