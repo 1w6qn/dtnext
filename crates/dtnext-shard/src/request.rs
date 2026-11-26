@@ -1419,6 +1419,15 @@ pub enum ShardRequest {
         is_replay: bool,
         is_retro: bool,
         six_star_tags: Option<Vec<String>>,
+        continuous_times: Option<i64>,
+        reply: oneshot::Sender<ShardResult>,
+    },
+    /// 通用战斗内核：/quest/battleContinue。
+    QuestBattleContinue {
+        uid: String,
+        now: i64,
+        data: String,
+        battle_data: Option<serde_json::Value>,
         reply: oneshot::Sender<ShardResult>,
     },
     /// 通用战斗内核：/quest/battleFinish（WAL op=197）。
@@ -2497,6 +2506,7 @@ impl ShardRequest {
             | Self::CampaignV2BattleStart { uid, now, .. }
             | Self::CampaignV2BattleFinish { uid, now, .. }
             | Self::QuestBattleStart { uid, now, .. }
+            | Self::QuestBattleContinue { uid, now, .. }
             | Self::QuestBattleFinish { uid, now, .. }
             | Self::CharBuildAddonBattleStart { uid, now, .. }
             | Self::CharBuildAddonBattleFinish { uid, now, .. }
