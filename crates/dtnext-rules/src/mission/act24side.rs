@@ -132,7 +132,9 @@ pub(super) fn update_mission(
                 }
                 let threshold = int_or(param_at(meta, 5), 0);
                 threshold > 0
-                    && single_enemy_count(battle, param_at(meta, 3), param_at(meta, 4)) >= threshold
+                    && activity_battle_event_count(
+                        battle.extra_info, battle.enemy_stats, param_at(meta, 3), param_at(meta, 4),
+                    ) >= threshold
             });
             (1, saved.max(i64::from(reached)))
         }
@@ -174,33 +176,6 @@ fn simple_count(extra: &Value, event: &str) -> i64 {
                 return None;
             }
             count(value)
-        })
-        .fold(0, i64::saturating_add)
-}
-
-fn single_enemy_count(battle: &MissionBattle<'_>, enemy: &str, event: &str) -> i64 {
-    if let Some(value) = battle.extra_info.get(format!("SIMPLE,{enemy},{event}")) {
-        return count(value).unwrap_or_default();
-    }
-    if event != "killed" {
-        return 0;
-    }
-    // 旧战报可能只有敌人击杀计数。当前客户端发送专用的 killed 事件。
-    battle
-        .enemy_stats
-        .as_array()
-        .into_iter()
-        .flatten()
-        .filter_map(|entry| {
-            let key = entry.get("Key")?;
-            if key["enemyId"].as_str() != Some(enemy)
-                || !matches!(key["counterType"].as_str(), Some("HP_ZERO" | "FALLDOWN"))
-                || key["isInvalidKilled"].as_bool() == Some(true)
-                || count(&key["isInvalidKilled"]).unwrap_or_default() != 0
-            {
-                return None;
-            }
-            count(&entry["Value"])
         })
         .fold(0, i64::saturating_add)
 }

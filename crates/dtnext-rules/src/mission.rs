@@ -46,12 +46,14 @@ mod act3d0_daily;
 mod guide_v3;
 mod act11d0;
 mod act24side;
+mod act27side;
 mod act20side;
 mod act21side;
 mod act25side;
 
 pub(crate) use act11d0::{record_wolumonde_battle, WolumondeBattle};
 pub(crate) use act24side::{record_act24side_battle, refresh_act24side_missions};
+pub(crate) use act27side::{record_act27side_battle, refresh_act27side_missions, Act27sideBattle};
 pub use act11d0::{
     refresh_wolumonde, restore_wolumonde_progress,
 };
@@ -89,6 +91,9 @@ pub fn confirm_activity_missions(
         }
         id if act24side::is_edition(id) => {
             act24side::confirm_act24side_missions(state, pkg, now, id, claim)
+        }
+        crate::act27side::ORIGINAL | crate::act27side::RERUN => {
+            act27side::confirm(state, pkg, now, activity_id, claim)
         }
         _ => Ok(MissionOutcome::default()),
     }
@@ -3530,6 +3535,32 @@ fn deepsea_stat_count(value: &Value) -> i64 {
         .max(0)
 }
 
+pub(crate) fn activity_battle_event_count(extra: &Value, enemies: &Value, unit: &str, event: &str) -> i64 {
+    if let Some(value) = extra.get(format!("SIMPLE,{unit},{event}")) {
+        return deepsea_stat_count(value);
+    }
+    if event != "killed" {
+        return 0;
+    }
+    // 战报缺少自定义击杀事件时，按同一敌人的有效死亡数回算。
+    enemies
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter_map(|entry| {
+            let key = entry.get("Key")?;
+            if key["enemyId"].as_str() != Some(unit)
+                || !matches!(key["counterType"].as_str(), Some("HP_ZERO" | "FALLDOWN"))
+                || key["isInvalidKilled"].as_bool() == Some(true)
+                || deepsea_stat_count(&key["isInvalidKilled"]) != 0
+            {
+                return None;
+            }
+            Some(deepsea_stat_count(&entry["Value"]))
+        })
+        .fold(0, i64::saturating_add)
+}
+
 fn deepsea_stage_condition(meta: &MissionDef, extra_info: &Value) -> bool {
     let Some(info) = extra_info.as_object() else {
         return false;
@@ -3778,6 +3809,7 @@ fn confirm_loaded_activity_mission(
 ) -> Result<(), RuleError> {
     let mission_id = meta.id.as_str();
     let is_act24side = act24side::is_edition(&meta.mission_group);
+    let is_act27side = crate::act27side::is_activity(&meta.mission_group);
     if is_act24side {
         if !crate::act24side::entered(state)
             || !activity_reward_window_open(state, pkg, now, meta, group)
@@ -3785,6 +3817,14 @@ fn confirm_loaded_activity_mission(
             return Ok(());
         }
         out.changed |= act24side::update_mission(state, pkg, meta, None)?;
+    }
+    if is_act27side {
+        if !crate::act27side::event::entered(state)
+            || !activity_reward_window_open(state, pkg, now, meta, group)
+        {
+            return Ok(());
+        }
+        out.changed |= act27side::update(state, pkg, meta, None)?;
     }
     if crate::act13d5::is_edition(&meta.mission_group)
         && activity_reward_window_open(state, pkg, now, meta, group)
@@ -3835,11 +3875,11 @@ fn confirm_loaded_activity_mission(
         std::borrow::Cow::Owned(meta.rewards.iter().cloned()
             .flat_map(|reward| crate::template_shop::casimir_rerun_rewards(pkg, state, reward))
             .collect())
-    } else if meta.mission_group == crate::act20side::RERUN {
+    } else if matches!(meta.mission_group.as_str(), crate::act20side::RERUN | crate::act27side::RERUN) {
         let mut grants = Vec::new();
         for reward in &meta.rewards {
             if reward.item_type == "FURN" {
-                grants.extend(crate::act20side::replicate_furniture(state, pkg, reward)?);
+                grants.extend(crate::grant::replicate_furniture(state, pkg, &meta.mission_group, reward)?);
             } else {
                 grants.push(reward.clone());
             }
@@ -3862,6 +3902,9 @@ fn confirm_loaded_activity_mission(
     grant_mission_rewards(state, pkg, now, &rewards, out, &meta.ty, v2)?;
     if is_act24side {
         refresh_act24side_missions(state, pkg, &meta.mission_group, now)?;
+    }
+    if is_act27side {
+        crate::medal_progress::settle_volcano_medals(state, pkg, now)?;
     }
     if crate::act13d5::is_edition(&meta.mission_group) {
         crate::medal_progress::settle_casimir_progress_medals(state, pkg, now)?;

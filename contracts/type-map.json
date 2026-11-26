@@ -7,14 +7,14 @@
     "classes": 24518,
     "request_classes": 747,
     "response_classes": 686,
-    "paths": 458,
-    "both": 355,
+    "paths": 465,
+    "both": 362,
     "request_only": 3,
     "response_only": 2,
     "unmatched": 98,
     "bind_pairs": 13,
     "bind_hits": 13,
-    "manual_overrides": 219
+    "manual_overrides": 226
   },
   "ground_truth": [
     {
@@ -1400,6 +1400,219 @@
       },
       "envelope": "delta",
       "evidence": "2.7.71 Torappu.Activity.Act24side.Act24SideService.SET_TOOL and Act24SideSetToolRequest/Response. Cross-checked PC 2.7.91 dump.cs:1394505-1394712."
+    },
+    {
+      "path": "/activity/act27side/inquirePurchase",
+      "request": {
+        "class": "GroceryOrderInquireRequest",
+        "confidence": "manual-override",
+        "base": null,
+        "fields": [
+          {
+            "name": "activityId",
+            "ty": "string"
+          },
+          {
+            "name": "goodId",
+            "ty": "string"
+          },
+          {
+            "name": "shopId",
+            "ty": "string"
+          }
+        ]
+      },
+      "response": {
+        "class": "GroceryOrderInquireResponse",
+        "confidence": "manual-override",
+        "base": "PlayerDeltaResponse",
+        "fields": [
+          {
+            "name": "playerDataDelta",
+            "ty": "PlayerDataDelta"
+          }
+        ]
+      },
+      "envelope": "delta",
+      "evidence": "2.7.71 Torappu.UI.Grocery.GroceryService.GROCERY_ORDER_INQUIRE_PURCHASE 及对应请求／响应 DTO，PC 2.7.91 DTO 字段一致。"
+    },
+    {
+      "path": "/activity/act27side/inquireSell",
+      "request": {
+        "class": "GrocerySellInquireRequest",
+        "confidence": "manual-override",
+        "base": null,
+        "fields": [
+          {
+            "name": "activityId",
+            "ty": "string"
+          }
+        ]
+      },
+      "response": {
+        "class": "GrocerySellInquireResponse",
+        "confidence": "manual-override",
+        "base": "PlayerDeltaResponse",
+        "fields": [
+          {
+            "name": "playerDataDelta",
+            "ty": "PlayerDataDelta"
+          }
+        ]
+      },
+      "envelope": "delta",
+      "evidence": "2.7.71 Torappu.UI.Grocery.GroceryService.GROCERY_SELL_INQUIRE 及对应请求／响应 DTO，PC 2.7.91 DTO 字段一致。"
+    },
+    {
+      "path": "/activity/act27side/nextDay",
+      "request": {
+        "class": "GroceryNextDayRequest",
+        "confidence": "manual-override",
+        "base": null,
+        "fields": [
+          {
+            "name": "activityId",
+            "ty": "string"
+          }
+        ]
+      },
+      "response": {
+        "class": "GroceryNextDayResponse",
+        "confidence": "manual-override",
+        "base": "PlayerDeltaResponse",
+        "fields": [
+          {
+            "name": "playerDataDelta",
+            "ty": "PlayerDataDelta"
+          }
+        ]
+      },
+      "envelope": "delta",
+      "evidence": "2.7.71 Torappu.UI.Grocery.GroceryService.GROCERY_NEXT_DAY 及对应请求／响应 DTO，PC 2.7.91 DTO 字段一致。"
+    },
+    {
+      "path": "/activity/act27side/purchase",
+      "request": {
+        "class": "GroceryOrderPurchaseRequest",
+        "confidence": "manual-override",
+        "base": null,
+        "fields": [
+          {
+            "name": "activityId",
+            "ty": "string"
+          },
+          {
+            "name": "strategyIds",
+            "ty": "List<int>"
+          }
+        ]
+      },
+      "response": {
+        "class": "GroceryOrderPurchaseResponse",
+        "confidence": "manual-override",
+        "base": "PlayerDeltaResponse",
+        "fields": [
+          {
+            "name": "playerDataDelta",
+            "ty": "PlayerDataDelta"
+          }
+        ]
+      },
+      "envelope": "delta",
+      "evidence": "2.7.71 Torappu.UI.Grocery.GroceryService.GROCERY_ORDER_PURCHASE 及对应请求／响应 DTO，PC 2.7.91 DTO 字段一致。"
+    },
+    {
+      "path": "/activity/act27side/saleSettle",
+      "request": {
+        "class": "GrocerySaleSettleRequest",
+        "confidence": "manual-override",
+        "base": null,
+        "fields": [
+          {
+            "name": "activityId",
+            "ty": "string"
+          }
+        ]
+      },
+      "response": {
+        "class": "GrocerySaleSettleResponse",
+        "confidence": "manual-override",
+        "base": "PlayerDeltaResponse",
+        "fields": [
+          {
+            "name": "playerDataDelta",
+            "ty": "PlayerDataDelta"
+          },
+          {
+            "name": "pointPrev",
+            "ty": "int"
+          },
+          {
+            "name": "rewards",
+            "ty": "List<RewardItemModel>"
+          }
+        ]
+      },
+      "envelope": "delta",
+      "evidence": "2.7.71 Torappu.UI.Grocery.GroceryService.GROCERY_SALE_SETTLE 及对应请求／响应 DTO，PC 2.7.91 DTO 字段一致。"
+    },
+    {
+      "path": "/activity/act27side/saleStart",
+      "request": {
+        "class": "GroceryStartSaleRequest",
+        "confidence": "manual-override",
+        "base": null,
+        "fields": [
+          {
+            "name": "activityId",
+            "ty": "string"
+          }
+        ]
+      },
+      "response": {
+        "class": "GroceryStartSaleResponse",
+        "confidence": "manual-override",
+        "base": "PlayerDeltaResponse",
+        "fields": [
+          {
+            "name": "playerDataDelta",
+            "ty": "PlayerDataDelta"
+          }
+        ]
+      },
+      "envelope": "delta",
+      "evidence": "2.7.71 Torappu.UI.Grocery.GroceryService.GROCERY_START_SALE 及对应请求／响应 DTO，PC 2.7.91 DTO 字段一致。"
+    },
+    {
+      "path": "/activity/act27side/sell",
+      "request": {
+        "class": "GrocerySellRequest",
+        "confidence": "manual-override",
+        "base": null,
+        "fields": [
+          {
+            "name": "activityId",
+            "ty": "string"
+          },
+          {
+            "name": "price",
+            "ty": "int"
+          }
+        ]
+      },
+      "response": {
+        "class": "GrocerySellResponse",
+        "confidence": "manual-override",
+        "base": "PlayerDeltaResponse",
+        "fields": [
+          {
+            "name": "playerDataDelta",
+            "ty": "PlayerDataDelta"
+          }
+        ]
+      },
+      "envelope": "delta",
+      "evidence": "2.7.71 Torappu.UI.Grocery.GroceryService.GROCERY_SELL 及对应请求／响应 DTO，PC 2.7.91 DTO 字段一致。"
     },
     {
       "path": "/activity/act35side/buyCard",
