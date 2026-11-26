@@ -548,6 +548,7 @@ impl ShardWorker {
         self.refresh_act19side(uid, ts)?;
         self.refresh_act20side(uid, ts)?;
         self.refresh_act29side(uid, ts)?;
+        self.refresh_act32side(uid, ts)?;
         self.refresh_act21side(uid, ts)?;
         self.refresh_act3d0(uid, ts)?;
         self.refresh_act35side(uid, ts)?;
@@ -624,6 +625,7 @@ impl ShardWorker {
         self.refresh_act19side(uid, ts)?;
         self.refresh_act20side(uid, ts)?;
         self.refresh_act29side(uid, ts)?;
+        self.refresh_act32side(uid, ts)?;
         self.refresh_act21side(uid, ts)?;
         self.refresh_act3d0(uid, ts)?;
         self.refresh_act35side(uid, ts)?;
@@ -643,6 +645,21 @@ impl ShardWorker {
             .get_mut(uid)
             .expect("player entry was just ensured");
         Ok(player.sync_status_reply(ts))
+    }
+
+    fn refresh_act32side(&mut self, uid: &str, now: i64) -> Result<(), ShardError> {
+        if !self.resources.package.as_deref()
+            .is_some_and(|package| dtnext_rules::act32side::rewarding(package, now))
+        {
+            return Ok(());
+        }
+        self.commit_user_request_checked(uid, now, persist::OP_ACT32SIDE, |player, package| {
+            if let Some(package) = package {
+                dtnext_rules::act32side::refresh(&mut player.player, package, now)?;
+            }
+            Self::tower_bytes(Vec::new())
+        })?;
+        Ok(())
     }
 
     fn refresh_wolumonde(&mut self, uid: &str, now: i64) -> Result<(), ShardError> {
@@ -2941,7 +2958,6 @@ impl ShardWorker {
         })
     }
 
-    /// 模块 #16：/templateTrap/setTrapSquad（WAL op=127）。
     fn template_trap_set_trap_squad(
         &mut self,
         uid: &str,
@@ -2949,47 +2965,34 @@ impl ShardWorker {
         trap_domain_id: Option<&str>,
         trap_squad: Option<&[String]>,
     ) -> ShardResult {
-        let (applied, changed) = {
-            let player = self.player_mut(uid).map_err(anyhow_to_shard)?;
-            let outcome =
-                dtnext_rules::set_trap_squad(&mut player.player, trap_domain_id, trap_squad)
-                    .map_err(ShardError::from)?;
-            (outcome.applied, outcome.changed)
-        };
-        let domain_id = trap_domain_id.unwrap_or_default();
-        let squad: Vec<String> = trap_squad.map(<[String]>::to_vec).unwrap_or_default();
-        if changed {
-            let payload = serde_json::to_vec(&serde_json::json!({
-                "trapDomainId": domain_id,
-                "trapSquad": squad,
-            }))
-            .unwrap_or_default();
-            self.log_record(now, uid, OP_TEMPLATE_TRAP_SET_SQUAD, &payload);
-        }
-        tracing::info!(trap_domain_id = domain_id, applied, changed, "setTrapSquad");
-        let player = self
-            .players
-            .get_mut(uid)
-            .expect("player entry was just ensured");
-        let part = player.take_delta_part();
-        let mut bytes: Vec<u8> = Vec::new();
-        if applied {
-            let echo = serde_json::to_vec(&serde_json::json!({
-                "trapDomainId": domain_id,
-                "trapSquad": squad,
-            }))
-            .map_err(|err| ShardError::internal(err.to_string()))?;
-            let head = echo.strip_suffix(&[b'}']).unwrap_or(&echo);
-            bytes.extend_from_slice(head);
-            bytes.extend_from_slice(b",\"playerDataDelta\":{");
-        } else {
-            bytes.extend_from_slice(b"{\"result\":1,\"playerDataDelta\":{");
-        }
-        bytes.extend_from_slice(part.as_bytes());
-        bytes.extend_from_slice(b"}}");
-        Ok(ShardReply {
-            bytes: Bytes::from(bytes),
-            gzip: false,
+        self.commit_staged_request(uid, |player, package| {
+            let outcome = dtnext_rules::template_trap::submit_trap_squad(
+                &mut player.player, package, now, trap_domain_id, trap_squad,
+            )?;
+            let part = player.take_delta_part();
+            let mut response = Vec::new();
+            let echo = if outcome.applied {
+                let payload = serde_json::to_vec(&serde_json::json!({
+                    "trapDomainId": trap_domain_id.unwrap_or_default(),
+                    "trapSquad": trap_squad.unwrap_or_default(),
+                })).map_err(|error| ShardError::internal(error.to_string()))?;
+                response.extend_from_slice(&payload[..payload.len() - 1]);
+                Some(payload)
+            } else {
+                response.extend_from_slice(b"{\"result\":1");
+                None
+            };
+            response.extend_from_slice(b",\"playerDataDelta\":{");
+            response.extend_from_slice(part.as_bytes());
+            response.extend_from_slice(b"}}");
+            tracing::info!(?trap_domain_id, applied = outcome.applied, changed = outcome.changed, "setTrapSquad");
+            Ok((Self::tower_bytes(response)?, echo.filter(|_| outcome.changed)))
+        }, |worker, _, (reply, payload)| {
+            if let (Some(payload), Some(store)) = (payload, worker.store.as_mut()) {
+                store.append_checked(now, uid, OP_TEMPLATE_TRAP_SET_SQUAD, &payload)
+                    .map_err(anyhow_to_shard)?;
+            }
+            Ok(reply)
         })
     }
 
@@ -4892,6 +4895,8 @@ impl ShardWorker {
                 self.append_activity_battle(uid, now, persist::OP_ACT19SIDE, &mut prepared)?;
             } else if dtnext_rules::act25side::content::stage_belongs(&outcome.stage_id) {
                 self.append_activity_battle(uid, now, persist::OP_ACT25SIDE, &mut prepared)?;
+            } else if dtnext_rules::act32side::stage_belongs(&outcome.stage_id) {
+                self.append_activity_battle(uid, now, persist::OP_ACT32SIDE, &mut prepared)?;
             } else if dtnext_rules::act42side::stage_belongs(&outcome.stage_id) {
                 self.append_activity_battle(uid, now, persist::OP_ACT42SIDE, &mut prepared)?;
             } else if dtnext_rules::act44side::stage_belongs(&outcome.stage_id) {
@@ -5136,6 +5141,12 @@ impl ShardWorker {
             Some(persist::OP_ACT25SIDE)
         } else if stage_id.is_some_and(dtnext_rules::act29side::stage_belongs) {
             Some(persist::OP_ACT29SIDE)
+        } else if stage_id.is_some_and(dtnext_rules::act32side::stage_belongs)
+            || (stage_id == Some(dtnext_rules::act32side::MAIN_ENTRY)
+                && !outcome.is_practice && outcome.complete_state >= 2
+                && package.as_deref().is_some_and(|package| dtnext_rules::act32side::rewarding(package, now)))
+        {
+            Some(persist::OP_ACT32SIDE)
         } else if stage_id.is_some_and(dtnext_rules::act42side::stage_belongs) {
             Some(persist::OP_ACT42SIDE)
         } else if stage_id.is_some_and(dtnext_rules::act44side::stage_belongs) {
@@ -5303,6 +5314,10 @@ impl ShardWorker {
         activity_push.extend(outcome.lone_trail_push);
         activity_push.extend(outcome.gunsmith_push);
         activity_push.extend(outcome.act45side_push);
+        activity_push.extend(outcome.trap_unlocks.iter().map(|trap| serde_json::json!({
+            "path": "templateTrapUnlock",
+            "payload": {"domainId": dtnext_rules::act32side::ID, "trapId": &trap.id, "isFirst": trap.is_first},
+        })));
         let push_message = act54side::with_push(push_message, activity_push)?;
         let push_message =
             act29side::with_unlock_push(push_message, outcome.tuning_unlock.as_deref())?;
