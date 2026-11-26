@@ -766,6 +766,8 @@ pub enum Handler {
     PerformanceStoryStartStory,
     /// `arkhub-review-pixel-art`
     ArkhubReviewPixelArt,
+    /// `quest-battle-continue`
+    QuestBattleContinue,
     /// `quest-battle-finish`
     QuestBattleFinish,
     /// `quest-battle-start`
@@ -1156,7 +1158,7 @@ pub struct Endpoint {
     pub client_types: bool,
 }
 
-pub const ENDPOINT_COUNT: usize = 575;
+pub const ENDPOINT_COUNT: usize = 576;
 
 pub static ENDPOINTS: &[Endpoint] = &[
     Endpoint { service: "/account/login", path: "/account/login", method: Method::Post, request: Some("LoginRequest"), response: "LoginResponse", envelope: EnvelopeKind::Plain, priority: 0, status: 200, implemented: true, source: "client-observed", handler: Some(Handler::Login), auth: false, client_surface: true, client_types: true },
@@ -1551,6 +1553,7 @@ pub static ENDPOINTS: &[Endpoint] = &[
     Endpoint { service: "/pay/getUnconfirmedOrderIdList", path: "/pay/getUnconfirmedOrderIdList", method: Method::Post, request: Some("PayGetUnconfirmedOrderIdListRequest"), response: "PayGetUnconfirmedOrderIdListResponse", envelope: EnvelopeKind::Delta, priority: 1, status: 200, implemented: true, source: "client-observed", handler: Some(Handler::PayGetUnconfirmedOrderIdList), auth: true, client_surface: true, client_types: false },
     Endpoint { service: "/performanceStory/startStory", path: "/performanceStory/startStory", method: Method::Post, request: Some("PerformanceStoryRequest"), response: "PerformanceStoryResponse", envelope: EnvelopeKind::Delta, priority: 1, status: 200, implemented: true, source: "client-observed", handler: Some(Handler::PerformanceStoryStartStory), auth: true, client_surface: true, client_types: false },
     Endpoint { service: "/pixelArt/review", path: "/pixelArt/review", method: Method::Post, request: Some("ActArkhubReviewPixelArtRequest"), response: "ActArkhubReviewPixelArtResponse", envelope: EnvelopeKind::Delta, priority: 1, status: 200, implemented: true, source: "client-decompiled", handler: Some(Handler::ArkhubReviewPixelArt), auth: true, client_surface: false, client_types: false },
+    Endpoint { service: "/quest/battleContinue", path: "/quest/battleContinue", method: Method::Post, request: Some("QuestBattleContinueRequest"), response: "QuestBattleContinueResponse", envelope: EnvelopeKind::Delta, priority: 1, status: 200, implemented: true, source: "client-observed", handler: Some(Handler::QuestBattleContinue), auth: true, client_surface: false, client_types: false },
     Endpoint { service: "/quest/battleFinish", path: "/quest/battleFinish", method: Method::Post, request: Some("DefaultFinishBattleRequest"), response: "DefaultFinishBattleResponse", envelope: EnvelopeKind::Delta, priority: 1, status: 200, implemented: true, source: "client-decompiled", handler: Some(Handler::QuestBattleFinish), auth: true, client_surface: true, client_types: true },
     Endpoint { service: "/quest/battleStart", path: "/quest/battleStart", method: Method::Post, request: Some("DefaultStartBattleRequest"), response: "DefaultStartBattleResponse", envelope: EnvelopeKind::Delta, priority: 1, status: 200, implemented: true, source: "client-decompiled", handler: Some(Handler::QuestBattleStart), auth: true, client_surface: true, client_types: true },
     Endpoint { service: "/quest/changeSquadName", path: "/quest/changeSquadName", method: Method::Post, request: Some("SquadRenameRequest"), response: "SquadRenameResponse", envelope: EnvelopeKind::Delta, priority: 1, status: 200, implemented: true, source: "client-observed", handler: Some(Handler::QuestChangeSquadName), auth: true, client_surface: true, client_types: true },
@@ -10013,6 +10016,25 @@ pub mod request {
         }
     }
 
+    /// /quest/battleContinue 的请求体（QuestBattleContinueRequest；body mode strict-object）。
+    #[derive(Debug, Clone, Default, PartialEq)]
+    pub struct QuestBattleContinueRequest {
+        pub data: String,
+        pub battle_data: serde_json::Value,
+    }
+
+    impl QuestBattleContinueRequest {
+        pub const BODY_MODE: BodyMode = BodyMode::StrictObject;
+
+        pub fn parse(bytes: &[u8]) -> Result<Self, BodyError> {
+            let body = Body::parse(bytes, Self::BODY_MODE)?;
+            Ok(Self {
+                data: body.required_string(&["data"])?,
+                battle_data: body.json(&["battleData"])?,
+            })
+        }
+    }
+
     /// /quest/battleFinish 的请求体（DefaultFinishBattleRequest；body mode optional-object）。
     #[derive(Debug, Clone, Default, PartialEq)]
     pub struct DefaultFinishBattleRequest {
@@ -10047,6 +10069,7 @@ pub mod request {
         pub start_ts: Option<i64>,
         pub pry: Option<i64>,
         pub battle_type: Option<i64>,
+        pub continuous: serde_json::Value,
         pub is_retro: Option<bool>,
         pub extra: serde_json::Value,
     }
@@ -10065,6 +10088,7 @@ pub mod request {
                 start_ts: body.i64(&["startTs"])?,
                 pry: body.i64(&["pry"])?,
                 battle_type: body.i64(&["battleType"])?,
+                continuous: body.json(&["continuous"])?,
                 is_retro: body.bool(&["isRetro"])?,
                 extra: body.json(&["extra"])?,
             })
@@ -16349,6 +16373,16 @@ pub mod response {
         ])
     }
 
+    /// /quest/battleContinue 的响应体（成功状态 200）。
+    pub fn quest_battle_continue_body(result: i64, battle_id: &[u8], ap_fail_return: i64, delta: &[u8]) -> Vec<u8> {
+        body(&[
+            ("result", Part::I64(result)),
+            ("battleId", Part::Json(battle_id)),
+            ("apFailReturn", Part::I64(ap_fail_return)),
+            ("playerDataDelta", Part::Delta(delta)),
+        ])
+    }
+
     /// /quest/battleFinish 的响应体（成功状态 200）。
     pub fn quest_battle_finish_body(result: i64, ap_fail_return: i64, item_return: Option<&[u8]>, exp_scale: &[u8], gold_scale: &[u8], rewards: &[u8], first_rewards: &[u8], unlock_stages: &[u8], unusual_rewards: &[u8], additional_rewards: &[u8], furniture_rewards: &[u8], alert: &[u8], suggest_friend: bool, pry_result: &[u8], push_message: Option<&[u8]>, delta: &[u8]) -> Vec<u8> {
         body(&[
@@ -17609,5 +17643,5 @@ pub mod response {
     }
 
     /// 生成的响应体编码函数数量。
-    pub const RESPONSE_COUNT: usize = 481;
+    pub const RESPONSE_COUNT: usize = 482;
 }

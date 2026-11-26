@@ -16999,6 +16999,15 @@
             "source": "client"
           },
           {
+            "name": "continuous",
+            "wire": [
+              "continuous"
+            ],
+            "ty": "json",
+            "required": false,
+            "source": "compat"
+          },
+          {
             "name": "is_retro",
             "wire": [
               "isRetro"
@@ -17063,6 +17072,66 @@
           }
         ]
       }
+    },
+    {
+      "service": "quest/battleContinue",
+      "path": "/quest/battleContinue",
+      "method": "POST",
+      "request": "QuestBattleContinueRequest",
+      "response": "QuestBattleContinueResponse",
+      "envelope": "delta",
+      "priority": 1,
+      "status": 200,
+      "state": "implemented",
+      "source": "client-observed",
+      "type_source": "internal",
+      "surface": "generic",
+      "body": {
+        "mode": "strict-object",
+        "fields": [
+          {
+            "name": "data",
+            "wire": [
+              "data"
+            ],
+            "ty": "string",
+            "required": true
+          },
+          {
+            "name": "battle_data",
+            "wire": [
+              "battleData"
+            ],
+            "ty": "json",
+            "required": false
+          }
+        ]
+      },
+      "handler": "quest-battle-continue",
+      "auth": true,
+      "response_layout": {
+        "fields": [
+          {
+            "name": "result",
+            "kind": "i64"
+          },
+          {
+            "name": "battle_id",
+            "wire": "battleId",
+            "kind": "json"
+          },
+          {
+            "name": "ap_fail_return",
+            "wire": "apFailReturn",
+            "kind": "i64"
+          },
+          {
+            "name": "playerDataDelta",
+            "kind": "delta"
+          }
+        ]
+      },
+      "note": "2024 official traffic quest_battleContinue_req_1286.json and quest_battleContinue_res_1285.json. The route is absent from the 2.7.91 client service map."
     },
     {
       "service": "quest/battleFinish",
