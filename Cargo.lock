@@ -573,6 +573,7 @@ dependencies = [
  "bytes",
  "dtnext-contract",
  "dtnext-core",
+ "dtnext-rules",
  "dtnext-shard",
  "dtnext-social",
  "dtnext-store",

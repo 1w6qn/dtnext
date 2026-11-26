@@ -1,4 +1,5 @@
-use dtnext_rules::{act27side, act35side, act44side, arcade, vec_break};
+use dtnext_rules::{act27side, act35side, act44side, arcade, enemy_duel, vec_break};
+use serde_json::json;
 
 use super::{persist, response, ArcadeCommand, ShardError, ShardResult, ShardWorker};
 
@@ -19,6 +20,17 @@ impl ShardWorker {
         now: i64,
         command: ArcadeCommand,
     ) -> ShardResult {
+        if let ArcadeCommand::Claim { activity_id, milestone_id } = &command {
+            if self.resources.package.as_deref().is_some_and(|package| {
+                enemy_duel::is_activity(package, activity_id)
+            }) {
+                let (action, args) = match milestone_id {
+                    Some(id) => ("claimMilestone", json!({"activityId": activity_id, "milestoneId": id})),
+                    None => ("claimAllMilestones", json!({"activityId": activity_id})),
+                };
+                return self.enemy_duel_command(uid, now, action, &args);
+            }
+        }
         let operation = match (&command, self.resources.package.as_deref()) {
             (ArcadeCommand::Claim { activity_id, .. }, Some(package))
                 if vec_break::is_activity(package, activity_id) => persist::OP_VEC_BREAK,

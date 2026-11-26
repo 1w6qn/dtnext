@@ -105,7 +105,7 @@
 | `ActMultiV3StageStar` | 6/0 | act2multi(MULTIPLAY_V3)<br>act1multi(MULTIPLAY_V3) | 促融共竞#2活动期间，以3枚嘉奖印章完成3次[常规项目·初级赛] | 促融共竞（多人）路由未实现（37 端点族缺失） |
 | `ActivityAutoChessPassGame` | 5/2 | act2autochess(DEFAULT)<br>act1autochess(DEFAULT)<br>act1vautochess(AUTOCHESS_VERIFY1) | 卫戍协议:盟约下半期活动期间，通关1次[险境模拟] | 卫戍协议路由未实现 |
 | `ActMultiV3GainTitle` | 4/0 | act2multi(MULTIPLAY_V3)<br>act1multi(MULTIPLAY_V3) | 促融共竞#2活动期间，累计获得20个称号 | 促融共竞（多人）路由未实现（37 端点族缺失） |
-| `ActivityEnemyDuelRank` | 3/0 | act3enemyduel(ENEMY_DUEL)<br>act2enemyduel(ENEMY_DUEL)<br>act1enemyduel(ENEMY_DUEL) | 争锋频道：绿藤城活动期间，在任意模式中获得1次前三名 | 争锋频道路由未实现 |
+| `ActivityEnemyDuelRank` | 3/0 | act3enemyduel(ENEMY_DUEL)<br>act2enemyduel(ENEMY_DUEL)<br>act1enemyduel(ENEMY_DUEL) | 争锋频道：绿藤城活动期间，在任意模式中获得1次前三名 | 已接入[争锋频道单人与多人结算](../design.md#限时活动) |
 | `ActivityMilestonePoint` | 3/2 | act44sre(TYPE_ACT44SIDE)<br>act2vmulti(MULTIPLAY_VERIFY2)<br>act27sre(TYPE_ACT27SIDE) | 在[相谈室·御影]中，获取87500个“宝物袋” | 相谈室·御影和汐斯塔风情街均在营业结算时推进，各按首开和复刻的阈值判定。促融共竞杯（多人）仍待覆盖 |
 | `ActMultiplayVerify2PassStageWithScore` | 3/3 | act2vmulti(MULTIPLAY_VERIFY2) | 促融共竞活动期间，在常规项目初级赛中，任一比赛表现评级达到3枚嘉奖印章 | 促融共竞杯（多人）路由未实现 |
 | `Act55sideNewspaperScore` | 2/0 | act55side(69) | 《求真报》销量达到 4000，镀层要求 5000 | 已接入[战时新闻委员会印刷结算](../design.md#9-规则层) |

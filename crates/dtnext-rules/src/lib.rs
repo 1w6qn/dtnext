@@ -53,6 +53,7 @@ pub mod depot;
 pub mod diy;
 pub mod equip;
 pub mod equipment_mission;
+pub mod enemy_duel;
 pub mod ext;
 pub mod formula_unlock;
 pub mod furniture;

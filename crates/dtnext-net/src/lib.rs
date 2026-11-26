@@ -6,6 +6,7 @@
 pub mod arkhub;
 pub mod autochess;
 pub mod capture;
+pub mod enemy_duel;
 mod gallery;
 mod multipart;
 pub mod server;

@@ -30,6 +30,7 @@ mod arcade;
 mod arkhub;
 mod arkodc;
 mod autochess;
+mod enemy_duel;
 mod building;
 mod persist;
 mod player;
@@ -565,6 +566,7 @@ impl ShardWorker {
         self.refresh_vec_break(uid, ts)?;
         self.refresh_arkodc(uid, ts)?;
         self.refresh_autochess(uid, ts)?;
+        self.refresh_enemy_duel(uid, ts)?;
         self.refresh_mission_only(uid, ts)?;
         let resources = self.resources.clone();
         self.commit_user_request_checked(uid, ts, OP_ACTIVITY_CHECKIN, |player, package| {
@@ -643,6 +645,7 @@ impl ShardWorker {
         self.refresh_arcade(uid, ts)?;
         self.refresh_vec_break(uid, ts)?;
         self.refresh_arkodc(uid, ts)?;
+        self.refresh_enemy_duel(uid, ts)?;
         self.player_mut(uid).map_err(anyhow_to_shard)?;
         let player = self
             .players

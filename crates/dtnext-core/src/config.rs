@@ -15,6 +15,12 @@ pub struct Config {
     pub autochess_listen: Option<String>,
     #[serde(default)]
     pub autochess_host: Option<String>,
+    /// 争锋频道 TCP 监听地址。默认使用游戏 HTTP 监听 IP 和 8543 端口。
+    #[serde(default)]
+    pub enemy_duel_listen: Option<String>,
+    /// 争锋频道 TCP 服务对外主机名。默认使用游戏 HTTP 请求的 Host。
+    #[serde(default)]
+    pub enemy_duel_host: Option<String>,
     #[serde(default)]
     pub autochess_hidden_boss: Option<serde_json::Value>,
     #[serde(default)]
@@ -199,6 +205,8 @@ impl Default for Config {
             arkhub_host: None,
             autochess_listen: None,
             autochess_host: None,
+            enemy_duel_listen: None,
+            enemy_duel_host: None,
             autochess_hidden_boss: None,
             admin_listen: None,
             shards: default_shards(),
