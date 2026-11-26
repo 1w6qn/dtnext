@@ -1598,6 +1598,16 @@ fn evaluate(
         "Act1ArcadeCollectAllBadge" => {
             crate::arcade::has_all_badges(state, pkg, now, param.first()?).map(Derived::Flag)
         }
+        crate::football::MEDAL_TEMPLATE => {
+            let activity = param.first()?;
+            let target = param.get(1)?.parse::<i64>().ok()?;
+            let net = param.get(2)?.parse::<i64>().ok()?;
+            if target <= 0 || net <= 0 {
+                return None;
+            }
+            let progress = crate::football::medal_progress(state, pkg, activity, net, param.get(3)?)?;
+            Some(Derived::Progress { progress, target })
+        }
         "ActivityEnemyDuelRank" => {
             let activity = param.first()?;
             let limit = param.get(1)?.parse::<i64>().ok()?;
@@ -3396,16 +3406,26 @@ pub(crate) fn settle_ungrouped_activity_medals(
     pkg: &Package,
     now: i64,
     activity_id: &str,
-) -> Result<(), RuleError> {
+) -> Result<Vec<String>, RuleError> {
     if let Some(ids) = pkg.record("activity_table", "BasicInfo", activity_id)
         .and_then(|record| record.list("UngroupedMedalIds"))
     {
-        let ids: Vec<_> = (0..ids.len()).filter_map(|index| ids.str(index)).collect();
+        let mut ids: Vec<_> = (0..ids.len()).filter_map(|index| ids.str(index)).collect();
+        let variants: Vec<_> = ids.iter()
+            .filter_map(|id| pkg.record(MEDAL_TABLE, MEDAL_CONTAINER, id)?.str("AdvancedMedal"))
+            .filter(|id| !id.is_empty())
+            .collect();
+        ids.extend(variants);
         if !ids.is_empty() {
+            let unfinished: Vec<_> = ids.iter().copied().filter(|id| !entry_done(state, id)).collect();
             refresh_medals_inner(state, pkg, now, MedalScope::Ids(&ids))?;
+            return Ok(unfinished.into_iter()
+                .filter(|id| entry_done(state, id))
+                .map(str::to_owned)
+                .collect());
         }
     }
-    Ok(())
+    Ok(Vec::new())
 }
 
 pub(crate) fn settle_activity_medal_group(
@@ -3991,7 +4011,8 @@ fn refresh_medals_inner(
                             && !gunsmith
                             && !ruin
                             && !snow
-                            && template != crate::act44side::MEDAL_TEMPLATE => value,
+                            && template != crate::act44side::MEDAL_TEMPLATE
+                            && template != crate::football::MEDAL_TEMPLATE => value,
                     _ => derived_target,
                 };
                 if target <= 0 {
@@ -4022,7 +4043,8 @@ fn refresh_medals_inner(
                 // 交给官方事件写入，避免首次同步凭空给真实存档补出几十个 0 进度条目。
                 if current.is_none()
                     && progress < target
-                    && (progress == 0 || (!firework && !wolumonde && !dossoles && !ideal_city && !siracusano && !lone_trail && !volcano && !tuning && !ruin && !act19side && !snow))
+                    && (progress == 0 || (!firework && !wolumonde && !dossoles && !ideal_city && !siracusano && !lone_trail && !volcano && !tuning && !ruin && !act19side && !snow
+                        && template != crate::football::MEDAL_TEMPLATE))
                 {
                     continue;
                 }
@@ -4833,7 +4855,8 @@ pub fn record_battle_stats(
     let collab_sequel = stage_activity_id(stats.stage_id) == Some(crate::act24side::COLLAB_SEQUEL);
     let vec_break = crate::vec_break::stage_belongs(pkg, stats.stage_id);
     let boss_rush = crate::boss_rush::stage_belongs(pkg, stats.stage_id);
-    let battle_time = if act19side || lone_trail || tuning || terra || firework || gunsmith || ruin || snow || collab_sequel || act53side || act54side || act55side || vec_break || boss_rush || act_dp {
+    let football = crate::football::stage_belongs(pkg, stats.stage_id);
+    let battle_time = if act19side || lone_trail || tuning || terra || firework || gunsmith || ruin || snow || collab_sequel || act53side || act54side || act55side || vec_break || boss_rush || act_dp || football {
         started_at
     } else {
         now

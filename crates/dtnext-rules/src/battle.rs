@@ -907,6 +907,7 @@ pub(crate) fn resolve_player_stage_at(
     if crate::vec_break::stage_belongs(package, stage_id)
         || crate::boss_rush::stage_belongs(package, stage_id)
         || crate::act_dp::stage_belongs(package, stage_id)
+        || crate::football::stage_belongs(package, stage_id)
     {
         return None;
     }
@@ -1398,6 +1399,7 @@ pub(crate) fn scan_unlock_chain(
         if crate::vec_break::stage_belongs(package, stage_id)
             || crate::boss_rush::stage_belongs(package, stage_id)
             || crate::act_dp::stage_belongs(package, stage_id)
+            || crate::football::stage_belongs(package, stage_id)
         {
             continue;
         }
@@ -1825,16 +1827,7 @@ pub struct BattleStartOptions<'a> {
     pub is_retro: bool,
 }
 
-/// 最小开战响应：关卡不可解析时的兜底（result 0，不写存档）。
-pub fn minimal_battle_start(battle_id: &str) -> StandardBattleStartOutcome {
-    StandardBattleStartOutcome {
-        result: 0,
-        battle_id: battle_id.to_string(),
-        ..Default::default()
-    }
-}
-
-/// 小游戏/活动战斗的开战结果：outcome 之外带 wrote（是否真落档，决定 WAL 记录）。
+/// 悖论开战的 outcome 与落档标记。
 #[derive(Debug, Clone, Default)]
 pub struct MiniBattleStart {
     pub outcome: StandardBattleStartOutcome,
@@ -1904,53 +1897,6 @@ pub fn paradox_battle_finish(
         });
     }
     battle_finish(state, package, now, data)
-}
-
-/// 活动小游戏开战：关卡在 StageTable 中命中才走标准内核，否则回最小开战响应。
-pub fn mini_battle_start(
-    state: &mut PlayerState,
-    package: Option<&Package>,
-    now: i64,
-    stage_id: Option<&str>,
-    options: &BattleStartOptions<'_>,
-    squad: &Value,
-    battle_id: &str,
-) -> Result<MiniBattleStart, RuleError> {
-    let requested = stage_id.map(str::trim).unwrap_or("");
-    if obsidian::is_stage(requested) {
-        return Ok(MiniBattleStart {
-            outcome: StandardBattleStartOutcome {
-                result: 1,
-                ..Default::default()
-            },
-            wrote: false,
-        });
-    }
-    if !requested.is_empty() {
-        if let Some(package) = package {
-            if resolve_stage(package, requested).is_some() {
-                // 手册 `mem_` 关卡只能走悖论入口：交给内核先校验干员持有与 AWAKE 条件；
-                // 其它小游戏入口（vecBreak 等）保持普通开战口径。
-                let addon = paradox_meta(package, requested).is_some();
-                let outcome = battle_start_checked(
-                    state,
-                    Some(package),
-                    now,
-                    requested,
-                    addon,
-                    options,
-                    squad,
-                    battle_id,
-                )?;
-                let wrote = outcome.result == 0;
-                return Ok(MiniBattleStart { outcome, wrote });
-            }
-        }
-    }
-    Ok(MiniBattleStart {
-        outcome: minimal_battle_start(battle_id),
-        wrote: false,
-    })
 }
 
 /// 标准关卡入口；剿灭必须通过专用入口保存当期开战规则。
@@ -2494,6 +2440,7 @@ fn battle_finish_checked(
     };
     if crate::boss_rush::stage_belongs(package, &stage_id)
         || crate::act_dp::stage_belongs(package, &stage_id)
+        || crate::football::stage_belongs(package, &stage_id)
     {
         return Ok(empty);
     }
