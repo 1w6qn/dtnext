@@ -22,6 +22,9 @@ const MOVE_MASK: u64 = 0x3;
 const INTERACT_MASK: u64 = 0x100;
 const PIXEL_CREATE_MASK: u64 = 0x1000;
 const SCENE_MASK: u64 = MOVE_MASK | INTERACT_MASK | PIXEL_CREATE_MASK;
+const ATTR_PIXEL_SHOW_ID: u64 = 8;
+const ATTR_CREATURE_FOLLOW: u64 = 1;
+const ACTOR_REWARD_NOTIFY: u64 = 0x0002_c89b_3000_ee32;
 
 #[derive(Clone, PartialEq, Eq)]
 pub(super) struct Room {
@@ -53,11 +56,14 @@ impl Room {
 #[derive(Clone, Default)]
 pub(super) struct SceneState {
     pub(super) room: Room,
-    position: [f32; 3],
+    pub(super) avatar: Vec<u8>,
+    pub(super) pixel: pixel::Display,
+    pub(super) following_template: u64,
+    pub(super) position: [f32; 3],
     shrink: u64,
     move_time: u64,
     brief: Vec<u8>,
-    guide_flags: BTreeMap<String, u64>,
+    pub(super) guide_flags: BTreeMap<String, u64>,
 }
 
 pub(super) async fn dispatch(
@@ -85,17 +91,19 @@ pub(super) async fn dispatch(
                 1 if instance == 0 && invitation.is_empty() => Some(Room {
                     id: OsRng.next_u32() | (1 << 31),
                     owner: session.uid.clone(),
-                    code: format!("{:016x}", OsRng.next_u64()),
+                    code: format!("{:014x}", OsRng.next_u64() & ((1_u64 << 56) - 1)),
                     line: 0,
                     owner_name: String::new(),
                 }),
                 0 if instance == 0 && invitation.is_empty() => {
                     Some(context.state.arkhub().public_room(HALL_MAP_ID, None))
                 }
-                0 => u32::try_from(instance)
-                    .ok()
-                    .and_then(|id| context.state.arkhub().private_room(id))
-                    .filter(|room| !invitation.is_empty() && room.code == invitation),
+                0 => u32::try_from(instance).ok().and_then(|id| {
+                    context
+                        .state
+                        .arkhub()
+                        .private_room((id != 0).then_some(id), invitation)
+                }),
                 _ => None,
             };
             if let Some(room) = room {
@@ -182,7 +190,16 @@ pub(super) async fn dispatch(
         INTERACT_WITH_UNIT_REQ => {
             let (sequence, request) = with_sequence(&frame.body)?;
             if session.entered && session.map_id == HALL_MAP_ID && request.num(2) == Some(1) {
-                return Ok(Some(super::play::table_duel(session, context, request.num(1).unwrap_or_default(), request.num(3).unwrap_or_default() as i32, sequence).await));
+                return Ok(Some(
+                    super::play::table_duel(
+                        session,
+                        context,
+                        request.num(1).unwrap_or_default(),
+                        request.num(3).unwrap_or_default() as i32,
+                        sequence,
+                    )
+                    .await,
+                ));
             }
             let target = request
                 .num(1)
@@ -211,7 +228,10 @@ pub(super) async fn dispatch(
             let mut sync = ProtoBuilder::new();
             sync.bytes(1, step.as_slice());
             for peer in context.state.arkhub().peers(session) {
-                context.state.arkhub().notify(&peer.uid, packet(SYNC_STATE_NOTIFY, sync.clone()));
+                context
+                    .state
+                    .arkhub()
+                    .notify(&peer.uid, packet(SYNC_STATE_NOTIFY, sync.clone()));
             }
             Vec::new()
         }
@@ -265,7 +285,7 @@ pub(super) fn unit_id(uid: &str) -> u64 {
     id | (1 << 40)
 }
 
-fn vector(position: [f32; 3]) -> ProtoBuilder {
+pub(super) fn vector(position: [f32; 3]) -> ProtoBuilder {
     let mut body = ProtoBuilder::new();
     for (field, coordinate) in (1..=3).zip(position) {
         body.fixed32(field, coordinate.to_bits());
@@ -280,17 +300,18 @@ async fn enter_scene(
     mut room: Room,
     leave_reason: Option<u64>,
 ) -> Vec<Packet> {
-    let Some(profile) = command(context, &session.uid, "profile", json!({})).await else {
+    let Some(profile) = command(context, &session.uid, "profile", json!({"mapId": map})).await
+    else {
         return vec![error_packet(SERVER_INTERNAL)];
     };
-    if map == PROTECTED_MAP && profile["dex"]["protectedUnlocked"] != true {
+    let protected = profile["dex"]["protectedUnlocked"] == true;
+    let glimmer = profile["dex"]["glimmerUnlocked"] == true || protected;
+    let shortcut = session.entered && matches!(session.map_id, CAPTURE_MAP_2 | PROTECTED_MAP);
+    if (map == PROTECTED_MAP && !protected && !shortcut) || (map == CAPTURE_MAP_2 && !glimmer) {
         return vec![error_packet(CAPTURE_AREA_REQUIRED)];
     }
-    let position = if map == HALL_MAP_ID {
-        [4.742, -0.008, 6.079]
-    } else {
-        // DoctorateTs records one capture-area spawn and reuses it for the other maps.
-        [1.945, 0.513, -6.850]
+    let Ok(position) = serde_json::from_value::<[f32; 3]>(profile["sceneSpawn"].clone()) else {
+        return vec![error_packet(SCENE_NOT_FOUND)];
     };
     let mut guide = guide_flags(&profile);
     for (key, &status) in &session.scene.guide_flags {
@@ -324,6 +345,9 @@ async fn enter_scene(
     session.entered = true;
     session.scene = SceneState {
         room,
+        avatar: avatar(&profile["hub"]).into_bytes(),
+        pixel: pixel::Display::profile(&profile, now),
+        following_template: super::play::number(&profile["dex"], "followingCreatureTemplateId"),
         position,
         brief: brief.into_bytes(),
         guide_flags: guide,
@@ -449,6 +473,7 @@ async fn change_outlook(
                 body = code(OK);
                 if let Some(profile) = command(context, &session.uid, "profile", json!({})).await {
                     session.scene.brief = player_brief(&session.uid, &profile).into_bytes();
+                    session.scene.avatar = avatar(&profile["hub"]).into_bytes();
                 }
                 body.string(2, character)
                     .string(3, skin)
@@ -527,76 +552,173 @@ async fn submit_actor_op(
     let actor = request.string(1).unwrap_or_default();
     let option = request.string(2).unwrap_or_default();
     let response = |result| sequenced(SUBMIT_ACTOR_OP_RESP, sequence, code(result));
-    if !session.entered || session.map_id != HALL_MAP_ID {
+    if !session.entered {
         return Ok(vec![response(SCENE_NOT_FOUND)]);
     }
-    let mut alter = code(session.state_mask);
-    match (actor, option) {
-        ("arkhub_main_daily_task_02a", "get_reward") => {
-            let Some(result) = command(context, &session.uid, "claimDailySupply", json!({})).await
-            else {
-                return Ok(vec![response(SERVER_INTERNAL)]);
-            };
-            if let Some(result_code) = result["code"].as_u64().filter(|&code| code != OK) {
-                return Ok(vec![response(result_code)]);
-            }
-            let Some(coin) = result["coin"].as_u64() else {
-                return Ok(vec![response(SERVER_INTERNAL)]);
-            };
-            alter.bytes(2, code(coin).as_slice());
+    if (session.map_id, actor, option) == (CAPTURE_MAP_1, "arkhub_capture1_mmkabi_auto", "capture")
+    {
+        let encounter = command(
+            context,
+            &session.uid,
+            "prepareGuideCapture",
+            json!({"mapId": session.map_id}),
+        )
+        .await;
+        let result = super::play::result_code(encounter.as_ref(), SERVER_INTERNAL);
+        if let Some(info) = encounter
+            .as_ref()
+            .map(|value| &value["battleInfo"])
+            .filter(|info| result == OK && info.is_object())
+        {
+            return Ok(vec![response(OK), super::play::encounter_packet(info)]);
         }
-        _ => {
-            // These SubmitArkhubAVG options are present in the act1arkhub Arkvent data.
-            let (flag, status) = match (actor, option) {
-                ("arkhub_main_shiane_01", "capture_guide") => ("capture_catch_guide_01", 2),
-                ("arkhub_main_terminal_auto", "guide_shiane")
-                | ("arkhub_main_terminal_02a", "submit") => ("terminal_guide", 2),
-                ("arkhub_main_bryota_01c", "open_guide") => ("arkdex_battle_guide", 2),
-                _ => return Ok(vec![response(SERVER_INTERNAL)]),
-            };
-            if command(
-                context,
-                &session.uid,
-                "advanceGuide",
-                json!({"flag": flag, "status": status}),
-            )
-            .await
-            .is_none()
-            {
-                return Ok(vec![response(SERVER_INTERNAL)]);
+        return Ok(vec![response(result)]);
+    }
+    let mut alter = code(session.state_mask);
+    let mut output = vec![response(OK)];
+    let mut tasks = ProtoBuilder::new();
+    let reward = match (session.map_id, actor, option) {
+        (HALL_MAP_ID, "arkhub_main_daily_task_02a", "get_reward") => {
+            Some(("claimDailySupply", json!({}), None))
+        }
+        (CAPTURE_MAP_1, "arkhub_capture1_mmkabi_01b", "get_reward") => Some((
+            "claimGuideReward",
+            json!({"rewardId": "reward_guide_01"}),
+            Some(("capture_catch_guide_02", 2)),
+        )),
+        (HALL_MAP_ID, "arkhub_main_shiane_02b", "get_reward") => Some((
+            "claimGuideReward",
+            json!({"rewardId": "reward_guide_02"}),
+            Some(("capture_update_guide", 1)),
+        )),
+        _ => None,
+    };
+    if let Some((action, args, task)) = reward {
+        let Some(result) = command(context, &session.uid, action, args).await else {
+            return Ok(vec![response(SERVER_INTERNAL)]);
+        };
+        if let Some(result_code) = result["code"].as_u64().filter(|&code| code != OK) {
+            return Ok(vec![response(result_code)]);
+        }
+        let Some(coin) = result["coin"].as_u64() else {
+            return Ok(vec![response(SERVER_INTERNAL)]);
+        };
+        let mut items = code(coin);
+        for row in rows(&result["itemChanges"]) {
+            if let (Some(id), Some(count)) = (row["itemId"].as_u64(), row["count"].as_u64()) {
+                items.bytes(2, int_pair(id, count).as_slice());
             }
-            let flag_status = session.scene.guide_flags.entry(flag.into()).or_default();
-            *flag_status = (*flag_status).max(status);
-            let mut tasks = ProtoBuilder::new();
-            tasks.bytes(1, task(flag, *flag_status).as_slice());
-            alter.bytes(5, tasks.as_slice());
+        }
+        alter.bytes(2, items.as_slice());
+        if let Some(reset_time) = result["dailyTaskTs"].as_u64() {
+            let mut daily = code(reset_time);
+            daily.varint(2, 1);
+            tasks.bytes(3, daily.as_slice());
+        }
+        if let Some((flag, status)) = task {
+            write_guide_change(session, &mut tasks, flag, status);
+            if flag == "capture_catch_guide_02" {
+                if session.scene.guide_flags.get("capture_catch_guide_01") == Some(&1) {
+                    write_guide_change(session, &mut tasks, "capture_catch_guide_01", 2);
+                }
+                alter.bytes(6, feature_flags([4, 5, 6, 8], true).as_slice());
+            }
+        }
+        let mut rewards = code(1);
+        super::play::reward_items(&mut rewards, 2, &result);
+        if result["rewards"]
+            .as_array()
+            .is_some_and(|items| !items.is_empty())
+        {
+            output.push(packet(ACTOR_REWARD_NOTIFY, rewards));
+        }
+    } else {
+        let (flag, status) = match (session.map_id, actor, option) {
+            (HALL_MAP_ID, "arkhub_main_shiane_01", "capture_guide") => {
+                ("capture_catch_guide_01", 1)
+            }
+            (HALL_MAP_ID, "arkhub_main_terminal_auto", "guide_shiane") => ("terminal_guide", 1),
+            (HALL_MAP_ID, "arkhub_main_terminal_01b", "submit_avg") => ("terminal_guide", 1),
+            (HALL_MAP_ID, "arkhub_main_terminal_02a", "submit") => ("pixel_unlock", 1),
+            (HALL_MAP_ID, "arkhub_main_bryota_01c", "open_guide") => ("arkdex_battle_guide", 2),
+            (_, "pixel_unlock", "pixel_unlock")
+                if session.scene.guide_flags.get("capture_catch_guide_02") == Some(&2) =>
+            {
+                ("pixel_unlock_system", 1)
+            }
+            _ => return Ok(vec![response(SERVER_INTERNAL)]),
+        };
+        if command(
+            context,
+            &session.uid,
+            "advanceGuide",
+            json!({"flag": flag, "status": status}),
+        )
+        .await
+        .is_none()
+        {
+            return Ok(vec![response(SERVER_INTERNAL)]);
+        }
+        write_guide_change(session, &mut tasks, flag, status);
+        if flag == "pixel_unlock_system" {
+            alter.bytes(6, feature_flags([7], true).as_slice());
         }
     }
-    Ok(vec![response(OK), packet(SYNC_ALTER_DATA_NOTIFY, alter)])
+    if !tasks.as_slice().is_empty() {
+        alter.bytes(5, tasks.as_slice());
+    }
+    output.push(packet(SYNC_ALTER_DATA_NOTIFY, alter));
+    Ok(output)
+}
+
+pub(super) fn guide_change(session: &mut Session, flag: &str, status: u64) -> Packet {
+    let mut alter = code(session.state_mask);
+    let mut tasks = ProtoBuilder::new();
+    write_guide_change(session, &mut tasks, flag, status);
+    alter.bytes(5, tasks.as_slice());
+    packet(SYNC_ALTER_DATA_NOTIFY, alter)
+}
+
+fn write_guide_change(session: &mut Session, tasks: &mut ProtoBuilder, flag: &str, status: u64) {
+    let flag_status = session.scene.guide_flags.entry(flag.into()).or_default();
+    *flag_status = (*flag_status).max(status);
+    tasks.bytes(1, task(flag, *flag_status).as_slice());
 }
 
 fn guide_flags(profile: &Value) -> BTreeMap<String, u64> {
-    // The local gateway uses the completed guide snapshot when no saved flags exist.
+    // Players who collected data before the guide was persisted already have its features.
+    let saved = &profile["local"]["guideFlags"];
+    let legacy_progress = profile["dex"]["creatureCollected"]
+        .as_u64()
+        .unwrap_or_default()
+        > 0
+        && saved["capture_catch_guide_02"].is_null();
     let mut flags = [
-        ("arkdex_battle_guide", 2),
-        ("area_2_guard", 1),
-        ("area_3_guard", 1),
-        ("terminal_guide", 1),
+        ("arkdex_battle_guide", if legacy_progress { 2 } else { 0 }),
+        ("area_2_guard", flag(&profile["dex"]["glimmerUnlocked"])),
+        ("area_3_guard", flag(&profile["dex"]["protectedUnlocked"])),
+        ("terminal_guide", u64::from(legacy_progress)),
         ("area_3_blcok", 1),
         ("terminal_guide_arkdex", 1),
         ("arkhub_login", 1),
         ("arkdex_mmkabi1", 1),
-        ("capture_catch_guide_02", 2),
-        ("pixel_unlock", 1),
-        ("pixel_unlock_system", 1),
+        (
+            "capture_catch_guide_02",
+            if legacy_progress { 2 } else { 0 },
+        ),
+        ("pixel_unlock", u64::from(legacy_progress)),
+        ("pixel_unlock_system", u64::from(legacy_progress)),
         ("area_2_block", 1),
         ("area_1_block", 1),
-        ("capture_catch_guide_01", 2),
+        (
+            "capture_catch_guide_01",
+            if legacy_progress { 2 } else { 0 },
+        ),
     ]
     .into_iter()
     .map(|(key, value)| (key.to_owned(), value))
     .collect::<BTreeMap<_, _>>();
-    if let Some(saved) = profile["local"]["guideFlags"].as_object() {
+    if let Some(saved) = saved.as_object() {
         flags.extend(
             saved
                 .iter()
@@ -616,6 +738,21 @@ fn int_pair(key: u64, value: u64) -> ProtoBuilder {
     let mut body = code(key);
     body.varint(2, value);
     body
+}
+
+fn feature_flags(ids: impl IntoIterator<Item = u64>, enabled: bool) -> ProtoBuilder {
+    let mut body = ProtoBuilder::new();
+    for id in ids {
+        body.bytes(1, int_pair(id, u64::from(enabled)).as_slice());
+    }
+    body
+}
+
+pub(super) fn lure_buff(lure: &Value) -> ProtoBuilder {
+    int_pair(
+        lure["itemId"].as_u64().unwrap_or_default(),
+        lure["uses"].as_u64().unwrap_or_default(),
+    )
 }
 
 fn avatar(hub: &Value) -> ProtoBuilder {
@@ -716,7 +853,15 @@ fn appearance(peer: &Session) -> ProtoBuilder {
     body.varint(2, 0)
         .varint(4, peer.state_mask)
         .bytes(6, vector(peer.scene.position).as_slice())
-        .bytes(7, &peer.scene.brief);
+        .bytes(7, &peer.scene.brief)
+        .bytes(
+            8,
+            int_pair(ATTR_CREATURE_FOLLOW, peer.scene.following_template).as_slice(),
+        )
+        .bytes(
+            8,
+            int_pair(ATTR_PIXEL_SHOW_ID, peer.scene.pixel.visible_id).as_slice(),
+        );
     body
 }
 
@@ -727,6 +872,8 @@ pub(super) struct PeerState {
     mask: u64,
     shrink: u64,
     move_time: u64,
+    pixel_id: u64,
+    following_template: u64,
 }
 
 pub(super) fn sync_peers(
@@ -751,6 +898,8 @@ pub(super) fn sync_peers(
             mask: peer.state_mask,
             shrink: peer.scene.shrink,
             move_time: peer.scene.move_time,
+            pixel_id: peer.scene.pixel.visible_id,
+            following_template: peer.scene.following_template,
         };
         if previous.is_some_and(|entry| *entry != current) {
             let mut step = code(id);
@@ -758,6 +907,16 @@ pub(super) fn sync_peers(
                 .varint(3, current.shrink)
                 .bytes(4, vector(current.position).as_slice())
                 .varint(5, current.move_time);
+            if previous.is_some_and(|entry| entry.pixel_id != current.pixel_id) {
+                step.bytes(6, int_pair(ATTR_PIXEL_SHOW_ID, current.pixel_id).as_slice());
+            }
+            if previous.is_some_and(|entry| entry.following_template != current.following_template)
+            {
+                step.bytes(
+                    6,
+                    int_pair(ATTR_CREATURE_FOLLOW, current.following_template).as_slice(),
+                );
+            }
             movement.bytes(1, step.as_slice());
         }
         next.insert(id, current);
@@ -816,24 +975,33 @@ fn player_documents(
             items.bytes(2, int_pair(id, count).as_slice());
         }
     }
-    let mut features = ProtoBuilder::new();
     let dex_open = guide
         .get("capture_catch_guide_02")
         .copied()
         .unwrap_or_default()
         >= 2;
-    for id in [4, 5, 6, 8] {
-        features.bytes(1, int_pair(id, u64::from(dex_open)).as_slice());
-    }
-    let pixel_open = guide.get("pixel_unlock").copied().unwrap_or_default() > 0;
+    let mut features = feature_flags([4, 5, 6, 8], dex_open);
+    let pixel_open = guide
+        .get("pixel_unlock_system")
+        .copied()
+        .unwrap_or_default()
+        > 0;
     features.bytes(1, int_pair(7, u64::from(pixel_open)).as_slice());
+
+    let mut buffs = ProtoBuilder::new();
+    if dex["activeLure"]["uses"]
+        .as_u64()
+        .is_some_and(|uses| uses > 0)
+    {
+        buffs.bytes(1, lure_buff(&dex["activeLure"]).as_slice());
+    }
 
     body.bytes(task_id, tasks.as_slice())
         .bytes(attr_id, attrs.as_slice())
         .bytes(creature_id, creature_doc(dex).as_slice())
         .bytes(item_id, items.as_slice())
-        .bytes(pixel_id, pixel::document(local, now).as_slice())
-        .bytes(buff_id, &[])
+        .bytes(pixel_id, pixel::document(profile, now).as_slice())
+        .bytes(buff_id, buffs.as_slice())
         .bytes(feature_id, features.as_slice());
 }
 

@@ -176,6 +176,16 @@ pub(crate) fn secretary_profile(
     Ok(profile.char_id)
 }
 
+pub(crate) fn validate_owned_appearance(
+    state: &mut PlayerState,
+    package: &Package,
+    char_id: &str,
+    skin_id: &str,
+) -> Result<(), RuleError> {
+    OwnedAppearance::read(state, package)?.profile(skin_id, None, Some(char_id), false)?;
+    Ok(())
+}
+
 impl<'a> OwnedAppearance<'a> {
     fn read(state: &mut PlayerState, package: &'a Package) -> Result<Self, RuleError> {
         let chars = match state.get(&["troop", "chars"]) {

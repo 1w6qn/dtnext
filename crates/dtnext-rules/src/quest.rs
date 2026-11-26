@@ -145,7 +145,7 @@ pub fn parse_slots(slots: &Value) -> Result<Vec<Option<SquadSlot>>, RuleError> {
     Ok(out)
 }
 
-fn slot_json(slot: &SquadSlot) -> Value {
+pub(crate) fn slot_json(slot: &SquadSlot) -> Value {
     let mut map = Map::new();
     map.insert("charInstId".to_string(), json!(slot.char_inst_id));
     map.insert("skillIndex".to_string(), json!(slot.skill_index));

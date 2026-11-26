@@ -20,7 +20,15 @@ struct Product {
 fn shelf(content: &Content<'_>, now: i64) -> Result<Vec<Product>, RuleError> {
     let mut rng = SeededRng::new(game_day(now) as u64);
     let mut ids = vec![5004, 5005, 5006];
-    for mut pool in [(5007..=5011).collect::<Vec<_>>(), (5014..=5021).collect()] {
+    let last_lure = if now >= super::super::PHASE_TWO {
+        5012
+    } else {
+        5011
+    };
+    for mut pool in [
+        (5007..=last_lure).collect::<Vec<_>>(),
+        (5014..=5021).collect(),
+    ] {
         for _ in 0..2 {
             let index = random_index(&mut rng, pool.len());
             ids.push(pool.remove(index));
@@ -31,11 +39,13 @@ fn shelf(content: &Content<'_>, now: i64) -> Result<Vec<Product>, RuleError> {
             if content.item(id).is_none() {
                 return Err(RuleError::internal("奇象商店商品缺少内容包记录"));
             }
-            // 价格和库存由网关货架下发，活动内容包只包含道具本身。
+            // 国服 2026 夏日嘉年华，PRTS 奇象记录。价格和库存由货架下发。
             let (price, stock) = match id {
                 5004 => (40, 99),
                 5005 => (60, 99),
-                5006 => (250, 2),
+                5006 | 5016 => (250, 2),
+                5012 => (250, 1),
+                5014 => (40, 5),
                 _ => (60, 5),
             };
             Ok(Product { id, price, stock })
@@ -112,18 +122,40 @@ pub(super) fn use_item(
     let Some(effect) = item_effect(content, id)? else {
         return Ok(json!({"code": 606}));
     };
-    let encounter = if effect.summon {
-        if count != 1 || dex.encounter.is_some() {
+    let mut removed_lure = None;
+    let pheromone = if effect.summon {
+        if count != 1 {
             return Ok(json!({"code": 606}));
+        }
+        let map_id = integer(args, "mapId")?;
+        if capture_map(map_id).is_err() {
+            return Ok(json!({"code": 609}));
+        }
+        let spawn_id = super::id(&args["spawnId"])?;
+        let expires_at = integer(args, "expiresAt")?;
+        if spawn_id == 0 || spawn_id > MAX_JSON_ID || expires_at <= now {
+            return Err(RuleError::internal("信息素生成编号或有效期无效"));
         }
         let encounter = create_encounter(dex, content, args, now, uid, Some(effect))?;
         let Some(encounter) = encounter else {
             return Ok(json!({"code": 608}));
         };
-        let info = battle_info(&encounter);
-        dex.encounter = Some(encounter);
-        Some(info)
+        let creature = &encounter.creatures[0];
+        Some(Pheromone {
+            id: spawn_id,
+            map_id,
+            expires_at,
+            template_id: creature.template_id,
+            persona: creature.persona,
+        })
     } else {
+        if dex
+            .encounter
+            .as_ref()
+            .is_some_and(|encounter| encounter.battle_id.is_some())
+        {
+            return Ok(json!({"code": 606}));
+        }
         let prior = dex
             .active_lure
             .as_ref()
@@ -142,12 +174,25 @@ pub(super) fn use_item(
         if uses > limit {
             return Ok(json!({"code": 606}));
         }
+        removed_lure = dex
+            .active_lure
+            .as_ref()
+            .map(|lure| lure.item_id)
+            .filter(|old| *old != id);
         dex.active_lure = Some(ActiveLure { item_id: id, uses });
+        if dex
+            .encounter
+            .as_ref()
+            .is_some_and(|encounter| !encounter.guide)
+        {
+            dex.encounter = None;
+        }
         None
     };
     dex.items.insert(id, owned - count);
     Ok(
-        json!({"code": OK, "itemId": id, "itemCount": owned - count, "coin": dex.coin, "battleInfo": encounter}),
+        json!({"code": OK, "itemId": id, "itemCount": owned - count, "coin": dex.coin, "pheromone": pheromone,
+            "activeLure": dex.active_lure, "removedLureId": removed_lure}),
     )
 }
 
@@ -159,16 +204,16 @@ pub(super) fn daily_supply(
     if dex.supply_day.is_some_and(|day| day >= game_day(now)) {
         return Ok(json!({"code": OK, "coin": dex.coin, "claimed": false}));
     }
-    if content.item(GOLD_ID).is_none() {
-        return Err(RuleError::internal("活动兑换券缺少内容包记录"));
-    }
+    let (rewards, item_changes) = content.grant_configured_reward(dex, "reward_daily_task_01")?;
     dex.supply_day = Some(game_day(now));
     dex.supply_days = dex.supply_days.saturating_add(1);
     if now >= super::super::PHASE_TWO {
         dex.phase_two_supply_days = dex.phase_two_supply_days.saturating_add(1);
     }
-    dex.coin = dex.coin.saturating_add(100);
-    Ok(json!({"code": OK, "coin": dex.coin, "claimed": true, "reward": 100}))
+    Ok(json!({
+        "code": OK, "coin": dex.coin, "claimed": true, "itemChanges": item_changes, "rewards": rewards,
+        "dailyTaskTs": game_day(now) * 86_400 - 4 * 3600,
+    }))
 }
 
 pub(super) fn delete_creatures(dex: &mut Dex, args: &Value) -> Result<Value, RuleError> {
@@ -203,7 +248,8 @@ pub(super) fn delete_creatures(dex: &mut Dex, args: &Value) -> Result<Value, Rul
             .retain(|slot| !ids.contains(&slot.creature_unique_id));
     }
     Ok(
-        json!({"code": OK, "deletedCreatureIds": ids, "squads": dex.squads, "followingCreatureUniqueId": dex.following_creature_unique_id}),
+        json!({"code": OK, "deletedCreatureIds": ids, "squads": dex.squads, "followingCreatureUniqueId": dex.following_creature_unique_id,
+            "followingCreatureTemplateId": following_template(dex)}),
     )
 }
 
@@ -225,7 +271,9 @@ pub(super) fn set_following(dex: &mut Dex, args: &Value) -> Result<Value, RuleEr
         return Err(missing_creature(id));
     }
     dex.following_creature_unique_id = id;
-    Ok(json!({"code": OK, "followingCreatureUniqueId": id}))
+    Ok(
+        json!({"code": OK, "followingCreatureUniqueId": id, "followingCreatureTemplateId": following_template(dex)}),
+    )
 }
 
 pub(super) fn set_squads(
@@ -234,8 +282,8 @@ pub(super) fn set_squads(
     args: &Value,
 ) -> Result<Value, RuleError> {
     let squads = array(args, "squads")?;
-    let limit = content.limit("TotalSquadCnt")?;
-    let slots = content.limit("TeamSlots")?;
+    let limit = content.limit("TeamSlots")?;
+    let slots = content.limit("TeamSize")?;
     if squads.len() > limit {
         return Err(RuleError::bad_request("奇象编队数超出上限"));
     }
@@ -273,6 +321,14 @@ pub(super) fn set_squads(
                 creature_unique_id: unique,
             });
         }
+        let rarity = slot
+            .iter()
+            .filter_map(|slot| dex.creatures.get(&slot.creature_unique_id))
+            .map(|creature| creature.rarity)
+            .sum::<i64>();
+        if rarity > content.limit("MaxTeamRarityCount")? as i64 {
+            return Err(RuleError::bad_request("奇象编队珍奇度超出上限"));
+        }
         if updated
             .insert(
                 position,
@@ -295,7 +351,7 @@ pub(super) fn set_squads(
     Ok(json!({"code": OK, "squads": dex.squads}))
 }
 
-pub(super) fn npc_duel(
+pub(super) fn join_duel(
     dex: &mut Dex,
     content: &Content<'_>,
     now: i64,
@@ -303,74 +359,54 @@ pub(super) fn npc_duel(
     uid: &str,
     nickname: &str,
 ) -> Result<Value, RuleError> {
-    let mode = integer(args, "modeType")?;
+    let mode = args["modeType"].as_i64().unwrap_or_default();
     let option = args["optionId"].as_i64().unwrap_or(0);
-    let target = args["targetId"].as_i64().unwrap_or(0);
-    let config = int_value(content.module, "NpcBattleParamData", option)
-        .or_else(|| int_value(content.module, "NpcBattleParamData", target));
-    let explicit =
-        values(content.module, "ModeData").find(|row| row.i64("ModeNumId") == Some(mode));
-    let mode_config = explicit
-        .filter(|row| row.bool("IsMultiplayer").unwrap_or_default())
-        .or_else(|| {
-            config
-                .and_then(|row| row.str("ModeId"))
-                .and_then(|key| string_entry(content.module, "ModeData", key)?.table("Value"))
+    let map = integer(args, "mapId")?;
+    let target = args["tableId"]
+        .as_i64()
+        .or_else(|| args["targetId"].as_i64());
+    let hall = map == -1_520_665_757;
+    let direct = values(content.module, "ModeData").find(|row| row.i64("ModeNumId") == Some(mode));
+    let duel_table = target
+        .and_then(|id| int_value(content.activity, "InteractiveUnitData", id))
+        .filter(|row| row.i64("ActorType") == Some(2) && row.i64("SceneId") == Some(map))
+        .and_then(|row| row.str("ActorParam"))
+        .and_then(|key| string_entry(content.module, "ModeData", key)?.table("Value"));
+    let duel_config = int_value(content.module, "NpcBattleParamData", option)
+        .or_else(|| target.and_then(|id| int_value(content.module, "NpcBattleParamData", id)));
+    let mut npc_battle_id = 0;
+    let mode_config = if args.get("tableId").is_some() {
+        duel_table
+    } else if direct.is_some_and(|row| row.bool("IsMultiplayer") == Some(true)) {
+        direct.filter(|row| {
+            hall && (row.bool("IsMatching") == Some(true)
+                || duel_table.and_then(|table| table.i64("ModeNumId")) == Some(mode))
         })
-        .or(explicit);
+    } else if let Some(config) = duel_config {
+        npc_battle_id = config.i64("NpcBattleId").unwrap_or_default();
+        let expected_map = match npc_battle_id {
+            1..=6 => -1_520_665_757,
+            7 | 10 => -820_616_879,
+            8 => -820_813_487,
+            9 => PROTECTED_MAP,
+            _ => return Ok(json!({"code": 301})),
+        };
+        if map != expected_map {
+            return Ok(json!({"code": 301}));
+        }
+        config
+            .str("ModeId")
+            .and_then(|key| string_entry(content.module, "ModeData", key)?.table("Value"))
+    } else {
+        direct.filter(|row| hall && matches!(row.i64("ModeNumId"), Some(1..=3)))
+    };
     let Some(mode_config) = mode_config else {
         return Ok(json!({"code": 301}));
     };
+    let mode = mode_config
+        .i64("ModeNumId")
+        .ok_or_else(|| RuleError::internal("奇象拟合模式缺少编号"))?;
     let multiplayer = mode_config.bool("IsMultiplayer").unwrap_or_default();
-    let stage = mode_config
-        .list("StageIds")
-        .and_then(|list| list.str(0))
-        .ok_or_else(|| RuleError::internal("奇象拟合模式缺少关卡"))?;
-    let npc_count = mode_config
-        .i64("BattleNpcCount")
-        .unwrap_or_default()
-        .clamp(0, 3) as usize;
-    let mut opponents = Vec::new();
-    if npc_count > 0 {
-        let selected = int_value(content.module, "NpcInfoData", target)
-            .or_else(|| int_value(content.module, "NpcInfoData", option));
-        for npc in selected.into_iter().chain(
-            values(content.module, "NpcInfoData")
-                .filter(|row| row.i64("NpcProb").unwrap_or_default() > 0),
-        ) {
-            let npc_id = npc.i64("NpcId").unwrap_or_default();
-            if opponents.iter().any(|row: &Value| row["npcId"] == npc_id) {
-                continue;
-            }
-            let strategy = npc
-                .str("StrategyGroupId")
-                .and_then(|group| string_entry(content.module, "NpcDuelStrategyData", group))
-                .and_then(|group| values(group, "Value").next())
-                .and_then(|row| row.str("StrategyId"));
-            if let Some(strategy) = strategy {
-                opponents.push(json!({"npcId": npc_id, "strategyId": strategy}));
-            }
-            if opponents.len() == npc_count {
-                break;
-            }
-        }
-        if opponents.len() != npc_count {
-            return Err(RuleError::internal("奇象拟合模式缺少对手或策略"));
-        }
-    }
-    let index = args["squadIdx"].as_u64().unwrap_or_default();
-    let creatures = dex
-        .squads
-        .iter()
-        .find(|squad| squad.squad_idx as u64 == index)
-        .into_iter()
-        .flat_map(|squad| &squad.slot)
-        .filter_map(|slot| dex.creatures.get(&slot.creature_unique_id))
-        .map(brief)
-        .collect::<Vec<_>>();
-    if creatures.is_empty() {
-        return Ok(json!({"code": 301}));
-    }
     let sequence = dex
         .sequence
         .checked_add(1)
@@ -379,7 +415,67 @@ pub(super) fn npc_duel(
         .checked_add(INSTANCE_BASE)
         .filter(|id| *id <= MAX_JSON_ID)
         .ok_or_else(|| RuleError::internal("奇象对局编号耗尽"))?;
-    let seed = (request_rng(args, now, battle_id, uid)?.next_f64() * f64::from(u32::MAX)) as u32;
+    let mut rng = request_rng(args, now, battle_id, uid)?;
+    let stage = mode_config
+        .list("StageIds")
+        .filter(|list| list.len() > 0)
+        .and_then(|list| list.str(random_index(&mut rng, list.len())))
+        .ok_or_else(|| RuleError::internal("奇象拟合模式缺少关卡"))?;
+    let npc_count = mode_config
+        .i64("BattleNpcCount")
+        .unwrap_or_default()
+        .clamp(0, 3) as usize;
+    let mut opponents = Vec::with_capacity(npc_count);
+    let mut selected = BTreeSet::new();
+    for _ in 0..npc_count {
+        let npc = match npc_battle_id {
+            4 => int_value(content.module, "NpcInfoData", 1),
+            5..=10 => int_value(content.module, "NpcInfoData", npc_battle_id),
+            _ => weighted(
+                &mut rng,
+                values(content.module, "NpcInfoData").filter_map(|row| {
+                    let id = row.i64("NpcId")?;
+                    let weight = usize::try_from(row.i64("NpcProb")?).ok()?;
+                    (!selected.contains(&id) && weight > 0).then_some((weight, row))
+                }),
+            ),
+        }
+        .ok_or_else(|| RuleError::internal("奇象拟合模式缺少对手"))?;
+        let npc_id = npc
+            .i64("NpcId")
+            .ok_or_else(|| RuleError::internal("奇象拟合对手缺少编号"))?;
+        let group = npc
+            .str("StrategyGroupId")
+            .and_then(|group| string_entry(content.module, "NpcDuelStrategyData", group))
+            .ok_or_else(|| RuleError::internal("奇象拟合对手缺少策略组"))?;
+        let strategy = weighted(
+            &mut rng,
+            values(group, "Value").filter_map(|row| {
+                let weight = usize::try_from(row.i64("Weight")?).ok()?;
+                Some((weight, row.str("StrategyId")?))
+            }),
+        )
+        .ok_or_else(|| RuleError::internal("奇象拟合对手缺少策略"))?;
+        selected.insert(npc_id);
+        opponents.push(json!({"npcId": npc_id, "strategyId": strategy}));
+    }
+    let index = args["squadIdx"].as_u64().unwrap_or_default();
+    let members = dex
+        .squads
+        .iter()
+        .find(|squad| squad.squad_idx as u64 == index)
+        .into_iter()
+        .flat_map(|squad| &squad.slot)
+        .filter_map(|slot| dex.creatures.get(&slot.creature_unique_id))
+        .collect::<Vec<_>>();
+    if members.len() != content.limit("TeamSize")?
+        || members.iter().map(|creature| creature.rarity).sum::<i64>()
+            > content.limit("MaxTeamRarityCount")? as i64
+    {
+        return Ok(json!({"code": 301}));
+    }
+    let creatures = members.into_iter().map(brief).collect::<Vec<_>>();
+    let seed = (rng.next_f64() * f64::from(i32::MAX)) as u32;
     let constants = content.module.table("DexConstData");
     let seconds = |field| {
         constants
@@ -392,7 +488,7 @@ pub(super) fn npc_duel(
         dex.pending_duel = Some(PendingDuel {
             battle_id,
             mode,
-            unlock_protected: mode_config.i64("ModeNumId") == Some(11),
+            npc_battle_id,
         });
     }
     Ok(
@@ -406,7 +502,11 @@ pub(super) fn npc_duel(
     )
 }
 
-pub(super) fn settle_duel(dex: &mut Dex, args: &Value) -> Result<Value, RuleError> {
+pub(super) fn settle_duel(
+    dex: &mut Dex,
+    args: &Value,
+    multiplayer: bool,
+) -> Result<(Value, Option<i64>), RuleError> {
     let battle_id = id(&args["battleId"])?;
     let mode = integer(args, "modeType")?;
     let win = args["win"]
@@ -417,25 +517,43 @@ pub(super) fn settle_duel(dex: &mut Dex, args: &Value) -> Result<Value, RuleErro
         .as_ref()
         .filter(|row| row["battleId"] == battle_id)
     {
-        return Ok(result.clone());
+        return Ok((result.clone(), None));
     }
-    let Some(duel) = dex
-        .pending_duel
-        .as_ref()
-        .filter(|duel| duel.battle_id == battle_id && duel.mode == mode)
-    else {
-        return Ok(json!({"code": 305}));
+    let npc_battle_id = if multiplayer {
+        None
+    } else {
+        let Some(duel) = dex
+            .pending_duel
+            .as_ref()
+            .filter(|duel| duel.battle_id == battle_id && duel.mode == mode)
+        else {
+            return Ok((json!({"code": 305}), None));
+        };
+        let npc_id = duel.npc_battle_id;
+        dex.pending_duel = None;
+        (win && npc_id != 0).then_some(npc_id)
     };
-    if win && duel.unlock_protected {
-        dex.protected_unlocked = true;
-    }
+    let unlocked_guide = match npc_battle_id {
+        Some(4) => Some("arkdex_battle_guide"),
+        Some(5) if !dex.glimmer_unlocked => {
+            dex.glimmer_unlocked = true;
+            Some("area_2_guard")
+        }
+        Some(6) if !dex.protected_unlocked => {
+            dex.protected_unlocked = true;
+            Some("area_3_guard")
+        }
+        _ => None,
+    };
     let reward = if win { 15 } else { 7 };
-    dex.pending_duel = None;
     dex.coin = dex.coin.saturating_add(reward);
     dex.duel_count = dex.duel_count.saturating_add(1);
-    let result = json!({"code": OK, "battleId": battle_id, "coin": dex.coin, "reward": reward, "rewards": [{"id": GOLD_ID, "count": reward}]});
+    let result = json!({
+        "code": OK, "battleId": battle_id, "coin": dex.coin, "reward": reward,
+        "rewards": [{"id": GOLD_ID, "count": reward}], "unlockedGuide": unlocked_guide
+    });
     dex.last_duel_settlement = Some(result.clone());
-    Ok(result)
+    Ok((result, npc_battle_id))
 }
 
 pub(super) fn preset_exchange(
