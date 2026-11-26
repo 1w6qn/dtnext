@@ -33,6 +33,42 @@ mod pay;
 mod rlv2;
 mod tower;
 
+struct WolumondeBattleProgress {
+    missions: Vec<(String, i64, i64)>,
+    medal_ids: Vec<String>,
+    medal_counters: Vec<(String, i64)>,
+    medal_vals: Vec<(String, i64, i64)>,
+}
+
+impl WolumondeBattleProgress {
+    fn decode(value: &serde_json::Value) -> serde_json::Result<Self> {
+        Ok(Self {
+            missions: serde_json::from_value(value["missions"].clone())?,
+            medal_ids: serde_json::from_value(value["medalIds"].clone())?,
+            medal_counters: serde_json::from_value(value["medalCounters"].clone())?,
+            medal_vals: serde_json::from_value(value["medalVals"].clone())?,
+        })
+    }
+
+    fn apply(
+        self,
+        state: &mut PlayerState,
+        package: Option<&Package>,
+        now: i64,
+    ) -> Result<(), dtnext_rules::RuleError> {
+        dtnext_rules::mission::restore_wolumonde_progress(state, &self.missions)?;
+        if !self.medal_ids.is_empty() || !self.medal_counters.is_empty() || !self.medal_vals.is_empty() {
+            if let Some(package) = package {
+                dtnext_rules::medal_progress::prepare_battle_medal_replay(state, package);
+            }
+            dtnext_rules::apply_battle_counters(state, &self.medal_counters);
+            dtnext_rules::apply_battle_medals(state, &self.medal_ids, now)?;
+            dtnext_rules::apply_battle_medal_vals(state, &self.medal_vals)?;
+        }
+        Ok(())
+    }
+}
+
 /// 重放一条模组操作（op 77/78/79）：payload {charInstId, templateId?, equipId, targetLevel?}。
 fn replay_equipment(
     record: &Record,
@@ -594,6 +630,12 @@ impl<'a> Context<'a> {
                 *state = prepared;
                 return;
             }
+        }
+        if record.op == persist::OP_UNLOCK_STAGE_FOG {
+            if let Err(error) = stage_fog::replay(state, &record.payload) {
+                tracing::error!(seq = record.seq, %error, "stage fog replay failed");
+            }
+            return;
         }
         if record.op == persist::OP_RUNE_ARCHIVE_COMMIT {
             if let Some(payload) = record_payload(record) {
@@ -2037,7 +2079,8 @@ impl<'a> Context<'a> {
                     .get("socialPatch")
                     .and_then(serde_json::Value::as_object);
                 let tarot = payload.get("act54side").filter(|value| value.is_object());
-                if social.is_some() || tarot.is_some() {
+                let wolumonde = payload.get("wolumonde").filter(|value| !value.is_null());
+                if social.is_some() || tarot.is_some() || wolumonde.is_some() {
                     // 社交事件和塔罗牌结果随战斗写入同一条记录。
                     let paths: [(&str, &[&str]); 3] = [
                         ("credit", &["dnExt", "socialCredit"]),
@@ -2056,6 +2099,17 @@ impl<'a> Context<'a> {
                     if let Some(progress) = tarot {
                         if let Err(error) = dtnext_rules::act54side::restore(&mut prepared, progress) {
                             tracing::error!(seq = record.seq, %error, "replay tarot progress failed");
+                            return;
+                        }
+                    }
+                    if let Some(progress) = wolumonde {
+                        let progress = WolumondeBattleProgress::decode(progress)
+                            .map_err(anyhow::Error::from)
+                            .and_then(|progress| {
+                                progress.apply(&mut prepared, package, record.ts).map_err(anyhow::Error::from)
+                            });
+                        if let Err(error) = progress {
+                            tracing::error!(seq = record.seq, %error, "replay Wolumonde battle progress failed");
                             return;
                         }
                     }

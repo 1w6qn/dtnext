@@ -44,6 +44,12 @@ use crate::{GrantedItem, RuleError};
 mod mission_rewards_v2;
 mod act3d0_daily;
 mod guide_v3;
+mod act11d0;
+
+pub(crate) use act11d0::{record_wolumonde_battle, WolumondeBattle};
+pub use act11d0::{
+    confirm_wolumonde_missions, refresh_wolumonde, restore_wolumonde_progress, WolumondeClaim,
+};
 
 const MISSION_TABLE: &str = "mission_table";
 const ACTIVITY_TABLE: &str = "activity_table";
@@ -3274,6 +3280,9 @@ fn confirm_data_only_mission(
     if v2 && meta.template == TUNING_DAILY_MISSION {
         let count = crate::act29side::daily_completed(state, &meta.mission_group);
         out.changed |= refresh_tuning_mission(state, pkg, now, &meta, &group, count)?;
+    }
+    if v2 && matches!(meta.mission_group.as_str(), crate::act11d0::ORIGINAL | crate::act11d0::RERUN) {
+        return act11d0::claim(state, pkg, now, &meta, &group, out);
     }
     if state_of(state, &meta.ty, mission_id) != MISSION_STATE_ACTIVE
         || !progress_full(state, &meta)

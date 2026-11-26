@@ -693,6 +693,16 @@ pub(super) fn run_shard(
                 let out = worker.use_items(&uid, now, &items);
                 let _ = reply.send(out);
             }
+            ShardRequest::ConfirmActivityMission {
+                uid,
+                now,
+                activity_id,
+                claim,
+                reply,
+            } => {
+                let result = worker.confirm_activity_mission(&uid, now, &activity_id, claim);
+                let _ = reply.send(result);
+            }
             ShardRequest::ConfirmMission {
                 uid,
                 now,
@@ -1125,6 +1135,15 @@ pub(super) fn run_shard(
                 reply,
             } => {
                 let out = worker.change_squad_name(&uid, now, squad_id, &name);
+                let _ = reply.send(out);
+            }
+            ShardRequest::UnlockStageFog {
+                uid,
+                now,
+                stage_id,
+                reply,
+            } => {
+                let out = worker.unlock_stage_fog(&uid, now, &stage_id);
                 let _ = reply.send(out);
             }
             ShardRequest::UnlockHideStage {

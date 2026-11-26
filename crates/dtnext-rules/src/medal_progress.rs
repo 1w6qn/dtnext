@@ -777,15 +777,20 @@ fn counter_key(template: &str, param: &[String]) -> Option<String> {
 fn additive_baselines(state: &mut PlayerState, defs: &[MedalDef]) -> HashMap<String, i64> {
     let mut out: HashMap<String, i64> = HashMap::new();
     for def in defs {
-        let Some(key) = counter_key(&def.template, &def.params) else {
+        let Some(mut key) = counter_key(&def.template, &def.params) else {
             continue;
         };
         let progress = state
             .get(&["medal", "medals", def.id.as_str()])
             .and_then(|value| value.get("val").cloned())
             .and_then(|val| val.as_array().and_then(|items| items.first().cloned()))
-            .and_then(|first| first.as_array().and_then(|pair| pair.first().cloned()))
-            .and_then(|value| value.as_i64())
+            .and_then(|first| {
+                let pair = first.as_array()?;
+                if def.id == "medal_activity_11d0_09" && pair.get(1).and_then(Value::as_i64) == Some(4000) {
+                    key = "ActivityCoinCost|act11d0".to_string();
+                }
+                pair.first().and_then(Value::as_i64)
+            })
             .unwrap_or(0)
             .max(0);
         let slot = out.entry(key).or_insert(0);
@@ -810,6 +815,9 @@ fn freeze_baselines(
         .iter()
         .filter_map(|def| counter_key(&def.template, &def.params))
         .collect();
+    if defs.iter().any(|def| def.id == "medal_activity_11d0_09") {
+        keys.push("ActivityCoinCost|act11d0".to_owned());
+    }
     keys.sort();
     keys.dedup();
     let mut out = HashMap::new();
@@ -3005,6 +3013,7 @@ enum MedalScope<'a> {
     Firework,
     Informant,
     Tuning,
+    Wolumonde,
     Rl06Ending,
 }
 
@@ -3051,6 +3060,7 @@ impl MedalScope<'_> {
                 def.template.as_str(),
                 crate::act29side::MEDAL_FORMS | crate::act29side::MEDAL_DAILY
             ),
+            Self::Wolumonde => def.id.starts_with("medal_activity_11d0_"),
             Self::CounterTemplate(template) => {
                 def.template == template && counter_key(&def.template, &def.params).is_some()
             }
@@ -3067,11 +3077,11 @@ impl MedalScope<'_> {
             }
             Self::ActivityShop(shop) => {
                 def.template == "ActivityCoinCost"
-                    && def
+                    && ((shop == "shop_act11d0" && def.id == "medal_activity_11d0_09") || def
                         .params
                         .first()
                         .and_then(|activity| activity_template_shop(pkg, activity))
-                        == Some(shop)
+                        == Some(shop))
             }
         }
     }
@@ -3155,6 +3165,28 @@ pub(crate) fn settle_tuning_medals(
     Ok(())
 }
 
+pub(crate) fn settle_wolumonde_medals(
+    state: &mut PlayerState,
+    pkg: &Package,
+    now: i64,
+) -> Result<(), RuleError> {
+    refresh_medals_inner(state, pkg, now, MedalScope::Wolumonde)?;
+    Ok(())
+}
+
+fn wolumonde_original_params(def: &MedalDef) -> Option<Vec<String>> {
+    match def.id.as_str() {
+        "medal_activity_11d0_09" => Some(vec!["act11d0".into(), "act11d0_token_currency".into(), "4000".into()]),
+        "medal_activity_11d0_10" | "medal_activity_11d0_11" => {
+            let mut params = def.params.clone();
+            let missions = params.first_mut()?;
+            *missions = missions.replace("5sreActivity_", "11D0Activity_");
+            Some(params)
+        }
+        _ => None,
+    }
+}
+
 /// 剧情解锁事件只结算该组及其集齐章，不补发其它模板或消费其它事件的 pending。
 pub fn settle_story_group_medals(
     state: &mut PlayerState,
@@ -3220,13 +3252,23 @@ fn refresh_medals_inner(
     };
 
     // 第一轮：有模板的勋章按存档回算进度。
+    let wolumonde_edition = crate::act11d0::edition_at(pkg, now, true);
     for def in defs
         .iter()
         .filter(|def| !def.template.is_empty() && scope.includes(pkg, def))
     {
         let medal_id = &def.id;
         let template = def.template.as_str();
-        let param = def.params.as_slice();
+        let wolumonde = medal_id.starts_with("medal_activity_11d0_");
+        if wolumonde && wolumonde_edition.is_none() {
+            continue;
+        }
+        let params = if wolumonde_edition == Some(crate::act11d0::ORIGINAL) {
+            wolumonde_original_params(def)
+        } else {
+            None
+        };
+        let param = params.as_deref().unwrap_or(&def.params);
         let Some(derived) = evaluate(pkg, &mut ctx, state, template, param, now) else {
             continue;
         };
@@ -3266,6 +3308,7 @@ fn refresh_medals_inner(
                 let target = match existing_target {
                     Some(value)
                         if value > 0
+                            && !wolumonde
                             && !matches!(
                                 template,
                                 crate::act38side::MEDAL_TEMPLATE | crate::act44side::MEDAL_TEMPLATE
@@ -3285,12 +3328,16 @@ fn refresh_medals_inner(
                     .and_then(Value::as_i64);
                 // 进度只增不减，也不夹到目标位（官方会保留超过目标的真实计数，如 66/30）。
                 let saved_progress = current_progress.unwrap_or(0).max(0);
-                let progress = progress.max(0).max(saved_progress);
+                let progress = if wolumonde && template == "MissionCompleteSome" {
+                    progress.max(0)
+                } else {
+                    progress.max(0).max(saved_progress)
+                };
                 // 存档里还没有这条勋章时，只在达成（进度到目标）才建条目：不认识的「半程进度」
                 // 交给官方事件写入，避免首次同步凭空给真实存档补出几十个 0 进度条目。
                 if current.is_none()
                     && progress < target
-                    && (progress == 0 || template != crate::act38side::MEDAL_TEMPLATE)
+                    && (progress == 0 || (template != crate::act38side::MEDAL_TEMPLATE && !wolumonde))
                 {
                     continue;
                 }
@@ -3781,7 +3828,14 @@ fn battle_template_done(template: &str, param: &[String], stats: &BattleMedalSta
         "PassStageWithTower" => {
             // param = [门槛, 关卡, 装置键, 至少数]。
             let key = param.get(2).map(String::as_str).unwrap_or("");
-            battle_info_stat(stats.extra_info, key) >= param_num(param, 3, 1).max(1)
+            let need = param_num(param, 3, 1).max(1);
+            if crate::act11d0::stage_belongs(stats.stage_id) {
+                crate::act11d0::tower_captures(stats.extra_info, key).is_some_and(|towers| {
+                    towers.values().filter(|capture| capture.held_by_ally()).count() as i64 >= need
+                })
+            } else {
+                battle_info_stat(stats.extra_info, key) >= need
+            }
         }
         "PassStageWithDetailDiffCountMore" => {
             // param = [门槛, 关卡, 装置键, 统计键, 至少数]。

@@ -378,8 +378,8 @@ const STORY_FIRST_CLEAR_DROP_TYPES: [i64; 2] = [1, 8];
 ///
 /// 旧实现读的是 `SixStarDisplayRewardList`（六星关展示奖励，90 关全是 main_15-* 及其 `#s`），
 /// 与剧情关无关；缺表时还回退「源石 4002 ×1」，于是任意关卡都能靠 finishStoryStage 白拿源石。
-fn story_rewards(package: &Package, stage_id: &str) -> Vec<RewardBundle> {
-    let Some(record) = stage_record(package, stage_id) else {
+fn story_rewards(package: &Package, stage_id: &str, now: i64) -> Vec<RewardBundle> {
+    let Some(record) = crate::battle::stage_record_at(package, stage_id, now) else {
         return Vec::new();
     };
     let Some(detail) = record
@@ -483,7 +483,7 @@ pub fn finish_story_stage(
             ..Default::default()
         });
     };
-    let Some(record) = stage_record(package, stage_id) else {
+    let Some(record) = crate::battle::stage_record_at(package, stage_id, now) else {
         return Ok(FinishStoryOutcome {
             result: 1,
             ..Default::default()
@@ -495,7 +495,7 @@ pub fn finish_story_stage(
             ..Default::default()
         });
     }
-    let Some((stage, _)) = crate::battle::resolve_stage_at(state, package, stage_id, now) else {
+    let Some((stage, _)) = crate::battle::resolve_player_stage_at(state, package, stage_id, now) else {
         return Ok(FinishStoryOutcome {
             result: 1,
             ..Default::default()
@@ -539,7 +539,7 @@ pub fn finish_story_stage(
         &mut draft,
         Some(package),
         now,
-        &story_rewards(package, stage_id),
+        &story_rewards(package, stage_id, now),
     )?;
     let carving_unlock = crate::act35side::refresh(&mut draft, package, now, Some((stage_id, 0)))?;
     let informant_unlock = crate::act44side::refresh(&mut draft, package, now, Some(stage_id))?;
