@@ -3069,12 +3069,21 @@ async fn handle_inner(
             .await;
             Ok(shard_reply(out, endpoint.status))
         }
-        Handler::ActivityCheckin => {
-            let Some(body) = serde_json::from_slice::<serde_json::Value>(&body)
-                .ok()
-                .filter(serde_json::Value::is_object)
-            else {
-                return Ok(bad_request());
+        Handler::ActivityCheckin | Handler::ActivityFloatParadeRaffle => {
+            let body = if handler == Handler::ActivityFloatParadeRaffle {
+                let Ok(req) = dtnext_contract::request::ActivityFloatParadeRaffleRequest::parse(&body)
+                else {
+                    return Ok(bad_request());
+                };
+                serde_json::json!({"activityId": req.activity_id, "strategy": req.strategy})
+            } else {
+                let Some(body) = serde_json::from_slice::<serde_json::Value>(&body)
+                    .ok()
+                    .filter(serde_json::Value::is_object)
+                else {
+                    return Ok(bad_request());
+                };
+                body
             };
             let now = clock.server_time_seconds();
             let uid_for_shard = uid.clone();

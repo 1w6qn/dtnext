@@ -10850,6 +10850,36 @@
       "auth": true
     },
     {
+      "service": "activity/floatParade/raffle",
+      "path": "/activity/floatParade/raffle",
+      "method": "POST",
+      "request": "ActivityFloatParadeRaffleRequest",
+      "response": "ActivityFloatParadeRaffleResponse",
+      "envelope": "delta",
+      "priority": 1,
+      "status": 200,
+      "state": "implemented",
+      "source": "client-observed",
+      "surface": "generic",
+      "type_source": "internal",
+      "body": {
+        "mode": "strict-object",
+        "fields": [
+          { "name": "activity_id", "wire": ["activityId"], "ty": "string", "required": true, "source": "client" },
+          { "name": "strategy", "wire": ["strategy"], "ty": "i64", "required": true, "source": "client" }
+        ]
+      },
+      "response_layout": {
+        "fields": [
+          { "name": "awards", "kind": "json", "source": "client" },
+          { "name": "zone_awards", "wire": "zoneAwards", "kind": "json", "source": "client" },
+          { "name": "playerDataDelta", "kind": "delta" }
+        ]
+      },
+      "handler": "activity-float-parade-raffle",
+      "auth": true
+    },
+    {
       "service": "activity/getSwitchOnlyReward",
       "path": "/activity/getSwitchOnlyReward",
       "method": "POST",
