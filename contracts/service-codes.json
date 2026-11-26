@@ -1433,6 +1433,30 @@
    "note": "PC 2.7.71 Torappu.Activity.Act5D1.Act5D1UIService.BUY_GOODS。"
   },
   {
+   "code": "VEC_BREAK_SET_DEFEND",
+   "path": "/activity/vecBreak/setDefend",
+   "raw_path": "/activity/vecBreak/setDefend",
+   "match": "exact",
+   "refs": 0,
+   "note": "国服 2.3.61 global-metadata.dat 的 Torappu.Network.ServiceCode、Torappu.UI.VecBreak 请求和响应类，及其 Torappu 通用父类。"
+  },
+  {
+   "code": "VEC_BREAK_BATTLE_START",
+   "path": "/activity/vecBreak/battleStart",
+   "raw_path": "/activity/vecBreak/battleStart",
+   "match": "exact",
+   "refs": 0,
+   "note": "国服 2.3.61 global-metadata.dat 的 Torappu.Network.ServiceCode、Torappu.UI.VecBreak 请求和响应类，及其 Torappu 通用父类。"
+  },
+  {
+   "code": "VEC_BREAK_BATTLE_FINISH",
+   "path": "/activity/vecBreak/battleFinish",
+   "raw_path": "/activity/vecBreak/battleFinish",
+   "match": "exact",
+   "refs": 0,
+   "note": "国服 2.3.61 global-metadata.dat 的 Torappu.Network.ServiceCode、Torappu.UI.VecBreak 请求和响应类，及其 Torappu 通用父类。"
+  },
+  {
    "code": "VEC_BREAK_V2_OFFENSE_BATTLE_FINISH",
    "path": "/activity/vecBreakV2/battleFinish",
    "raw_path": "/activity/vecBreakV2/battleFinish",
