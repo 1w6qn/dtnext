@@ -1378,6 +1378,14 @@ pub enum ShardRequest {
         command: Act46SideCommand,
         reply: oneshot::Sender<ShardResult>,
     },
+    Act55SideSettleGame {
+        uid: String,
+        now: i64,
+        activity_id: String,
+        newspaper_id: String,
+        cards: Vec<String>,
+        reply: oneshot::Sender<ShardResult>,
+    },
     /// 模块 #15：/activity/getChainLogInReward（WAL op=122）。
     ActivityChainLogInReward {
         uid: String,
@@ -2209,6 +2217,7 @@ impl ShardRequest {
             | Self::FootballBattleStart { uid, now, .. }
             | Self::Act35Side { uid, now, .. }
             | Self::ArkOdc { uid, now, .. }
+            | Self::Act55SideSettleGame { uid, now, .. }
             | Self::Act46Side { uid, now, .. }
             | Self::ActivityChainLogInReward { uid, now, .. }
             | Self::ActivityChainLogInFinalRewards { uid, now, .. }

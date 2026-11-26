@@ -1510,3 +1510,4 @@ pub const OP_ACT46SIDE: u16 = 308;
 pub const OP_ARCADE: u16 = 309;
 pub const OP_ACT35SIDE: u16 = 310;
 pub const OP_ARKODC: u16 = 311;
+pub const OP_ACT55SIDE: u16 = 312;

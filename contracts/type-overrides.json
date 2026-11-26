@@ -81,6 +81,28 @@
       "evidence": "2.7.71 ActivityServiceCode.REWARD_ALL_MILESTONE、同名 DTO，以及 Act1ArcadeMilestoneGroupViewModel 的全部领取入口。"
     },
     {
+      "path": "/activity/act55side/settleGame",
+      "request": "Act55SideSettleGameRequest",
+      "response": "Act55SideSettleGameResponse",
+      "request_base": "System.Object",
+      "response_base": "PlayerDeltaResponse",
+      "envelope": "delta",
+      "request_fields": [
+        { "name": "activityId", "ty": "string" },
+        { "name": "newspaperId", "ty": "string" },
+        { "name": "cardList", "ty": "List<string>" }
+      ],
+      "response_fields": [
+        { "name": "playerDataDelta", "ty": "PlayerDataDelta" },
+        { "name": "pushMessage", "ty": "List<PlayerPushMessage>" },
+        { "name": "rewards", "ty": "List<RewardItemModel>" },
+        { "name": "score", "ty": "int" },
+        { "name": "prevState", "ty": "int" },
+        { "name": "prevScore", "ty": "int" }
+      ],
+      "evidence": "PC 2.7.91 Act55SideService.SETTLE_GAME、Act55SideSettleGameRequest/Response；_HandleSettleGame 使用同一路由。"
+    },
+    {
       "path": "/activity/act35side/create",
       "request": "CarvingCreateGameRequest",
       "response": "CarvingCreateGameResponse",
