@@ -1680,6 +1680,224 @@
       "evidence": "PC 2.7.71 Torappu.Activity.Act12side.UI.CharmService.SET_SQUAD 与 CharmSetSquadRequest/Response，PC 2.7.91 DTO 字段一致。"
     },
     {
+      "path": "/activity/multiplayer/battleFinish",
+      "request": "Act17D1BattleFinishRequest",
+      "response": "Act17D1BattleFinishResponse",
+      "envelope": "delta",
+      "request_base": "System.Object",
+      "response_base": "PlayerDeltaResponse",
+      "request_fields": [
+        {"name": "activityId", "ty": "string"}
+      ],
+      "response_fields": [
+        {"name": "result", "ty": "int"},
+        {"name": "isFriend", "ty": "bool"},
+        {"name": "playerDataDelta", "ty": "PlayerDataDelta"},
+        {"name": "pushMessage", "ty": "List<PlayerPushMessage>"}
+      ],
+      "evidence": "EN 4.0.02 Torappu.Activity.Act17D1.UI.Act17D1Service.BATTLE_FINISH 与 Act17D1BattleFinishRequest/Act17D1BattleFinishResponse。响应继承 PlayerDeltaResponse。"
+    },
+    {
+      "path": "/activity/multiplayer/battleStart",
+      "request": "Act17D1BattleStartRequest",
+      "response": "Act17D1BattleStartResponse",
+      "envelope": "plain",
+      "request_base": "System.Object",
+      "response_base": "System.Object",
+      "request_fields": [
+        {"name": "activityId", "ty": "string"},
+        {"name": "sceneId", "ty": "string"}
+      ],
+      "response_fields": [
+        {"name": "result", "ty": "int"}
+      ],
+      "evidence": "EN 4.0.02 Torappu.Activity.Act17D1.UI.Act17D1Service.BATTLE_START 与 Act17D1BattleStartRequest/Act17D1BattleStartResponse。"
+    },
+    {
+      "path": "/activity/multiplayer/copySquad",
+      "request": "Act17D1CopySquadRequest",
+      "response": "Act17D1CopySquadResponse",
+      "envelope": "delta",
+      "request_base": "System.Object",
+      "response_base": "PlayerDeltaResponse",
+      "request_fields": [
+        {"name": "activityId", "ty": "string"},
+        {"name": "stageGroupId", "ty": "string"}
+      ],
+      "response_fields": [
+        {"name": "playerDataDelta", "ty": "PlayerDataDelta"},
+        {"name": "pushMessage", "ty": "List<PlayerPushMessage>"}
+      ],
+      "evidence": "EN 4.0.02 Torappu.Activity.Act17D1.UI.Act17D1Service.COPY_SQUAD 与 Act17D1CopySquadRequest/Act17D1CopySquadResponse。响应继承 PlayerDeltaResponse。"
+    },
+    {
+      "path": "/activity/multiplayer/createTeam",
+      "request": "Act17D1CreateTeamRequest",
+      "response": "Act17D1CreateTeamResponse",
+      "envelope": "delta",
+      "request_base": "System.Object",
+      "response_base": "PlayerDeltaResponse",
+      "request_fields": [
+        {"name": "activityId", "ty": "string"},
+        {"name": "stageId", "ty": "string"},
+        {"name": "pos", "ty": "int"},
+        {"name": "isPublic", "ty": "int"}
+      ],
+      "response_fields": [
+        {"name": "result", "ty": "int"},
+        {"name": "team", "ty": "TeamInst"},
+        {"name": "playerDataDelta", "ty": "PlayerDataDelta"},
+        {"name": "pushMessage", "ty": "List<PlayerPushMessage>"}
+      ],
+      "evidence": "EN 4.0.02 Torappu.Activity.Act17D1.UI.Act17D1Service.CREATE_TEAM 与 Act17D1CreateTeamRequest/Act17D1CreateTeamResponse。响应继承 PlayerDeltaResponse。"
+    },
+    {
+      "path": "/activity/multiplayer/getForbiddenStatus",
+      "request": "Act17D1GetForbiddenStatusRequest",
+      "response": "Act17D1GetForbiddenStatusResponse",
+      "envelope": "plain",
+      "request_base": "System.Object",
+      "response_base": "System.Object",
+      "request_fields": [
+        {"name": "activityId", "ty": "string"}
+      ],
+      "response_fields": [
+        {"name": "frozen", "ty": "long"},
+        {"name": "forbidden", "ty": "long"},
+        {"name": "multiplayerClose", "ty": "bool"},
+        {"name": "multiplayerMatchClose", "ty": "bool"},
+        {"name": "multiplayerUploadLogClose", "ty": "bool"}
+      ],
+      "evidence": "EN 4.0.02 Torappu.Activity.Act17D1.UI.Act17D1Service.GET_FORBIDDEN_STATUS 与 Act17D1GetForbiddenStatusRequest/Act17D1GetForbiddenStatusResponse。"
+    },
+    {
+      "path": "/activity/multiplayer/getFriendTeamList",
+      "request": "Act17D1GetFriendTeamListRequest",
+      "response": "Act17D1GetFriendTeamListResponse",
+      "envelope": "plain",
+      "request_base": "System.Object",
+      "response_base": "System.Object",
+      "request_fields": [
+        {"name": "activityId", "ty": "string"}
+      ],
+      "response_fields": [
+        {"name": "list", "ty": "List<FriendTeamItem>"}
+      ],
+      "evidence": "EN 4.0.02 Torappu.Activity.Act17D1.UI.Act17D1Service.GET_FRIEND_TEAM 与 Act17D1GetFriendTeamListRequest/Act17D1GetFriendTeamListResponse。"
+    },
+    {
+      "path": "/activity/multiplayer/joinTeam",
+      "request": "Act17D1JoinTeamRequest",
+      "response": "Act17D1JoinTeamResponse",
+      "envelope": "delta",
+      "request_base": "System.Object",
+      "response_base": "PlayerDeltaResponse",
+      "request_fields": [
+        {"name": "activityId", "ty": "string"},
+        {"name": "teamId", "ty": "string"}
+      ],
+      "response_fields": [
+        {"name": "result", "ty": "int"},
+        {"name": "team", "ty": "TeamInst"},
+        {"name": "playerDataDelta", "ty": "PlayerDataDelta"},
+        {"name": "pushMessage", "ty": "List<PlayerPushMessage>"}
+      ],
+      "evidence": "EN 4.0.02 Torappu.Activity.Act17D1.UI.Act17D1Service.JOIN_TEAM 与 Act17D1JoinTeamRequest/Act17D1JoinTeamResponse。响应继承 PlayerDeltaResponse。"
+    },
+    {
+      "path": "/activity/multiplayer/multiUploadClientLog",
+      "request": "UploadLogRequest",
+      "response": "UploadLogResponse",
+      "envelope": "delta",
+      "request_base": "System.Object",
+      "response_base": "PlayerDeltaResponse",
+      "request_fields": [
+        {"name": "activityId", "ty": "string"},
+        {"name": "sceneId", "ty": "string"},
+        {"name": "data", "ty": "string"}
+      ],
+      "response_fields": [
+        {"name": "playerDataDelta", "ty": "PlayerDataDelta"},
+        {"name": "pushMessage", "ty": "List<PlayerPushMessage>"}
+      ],
+      "evidence": "EN 4.0.02 Torappu.Multiplayer.Servers.TeamSvrApi.UPLOAD_LOG 与 UploadLogRequest/UploadLogResponse。响应继承 PlayerDeltaResponse。"
+    },
+    {
+      "path": "/activity/multiplayer/queryMatch",
+      "request": "QueryMatchRequest",
+      "response": "QueryMatchResponse",
+      "envelope": "plain",
+      "request_base": "System.Object",
+      "response_base": "System.Object",
+      "request_fields": [
+        {"name": "activityId", "ty": "string"},
+        {"name": "needLeave", "ty": "int"}
+      ],
+      "response_fields": [
+        {"name": "result", "ty": "int"},
+        {"name": "team", "ty": "TeamInst"}
+      ],
+      "evidence": "EN 4.0.02 Torappu.Activity.Act17D1.UI.Act17D1Service.QUERY_MATCH 与 QueryMatchRequest/QueryMatchResponse。"
+    },
+    {
+      "path": "/activity/multiplayer/setSquadName",
+      "request": "Act17D1RenameSquadRequest",
+      "response": "Act17D1RenameSquadResponse",
+      "envelope": "delta",
+      "request_base": "System.Object",
+      "response_base": "PlayerDeltaResponse",
+      "request_fields": [
+        {"name": "activityId", "ty": "string"},
+        {"name": "stageGroupId", "ty": "string"},
+        {"name": "index", "ty": "int"},
+        {"name": "name", "ty": "string"}
+      ],
+      "response_fields": [
+        {"name": "result", "ty": "int"},
+        {"name": "playerDataDelta", "ty": "PlayerDataDelta"},
+        {"name": "pushMessage", "ty": "List<PlayerPushMessage>"}
+      ],
+      "evidence": "EN 4.0.02 Torappu.Activity.Act17D1.UI.Act17D1Service.RENAME_SQUAD 与 Act17D1RenameSquadRequest/Act17D1RenameSquadResponse。响应继承 PlayerDeltaResponse。"
+    },
+    {
+      "path": "/activity/multiplayer/squadFormation",
+      "request": "Act17D1EditSquadRequest",
+      "response": "Act17D1EditSquadResponse",
+      "envelope": "delta",
+      "request_base": "System.Object",
+      "response_base": "PlayerDeltaResponse",
+      "request_fields": [
+        {"name": "activityId", "ty": "string"},
+        {"name": "stageGroupId", "ty": "string"},
+        {"name": "index", "ty": "int"},
+        {"name": "slots", "ty": "RequestMultiplayerSquadSlot[]"}
+      ],
+      "response_fields": [
+        {"name": "playerDataDelta", "ty": "PlayerDataDelta"},
+        {"name": "pushMessage", "ty": "List<PlayerPushMessage>"}
+      ],
+      "evidence": "EN 4.0.02 Torappu.Activity.Act17D1.UI.Act17D1Service.EDIT_SQUAD 与 Act17D1EditSquadRequest/Act17D1EditSquadResponse。响应继承 PlayerDeltaResponse。"
+    },
+    {
+      "path": "/activity/multiplayer/startMatch",
+      "request": "StartMatchRequest",
+      "response": "StartMatchResponse",
+      "envelope": "delta",
+      "request_base": "System.Object",
+      "response_base": "PlayerDeltaResponse",
+      "request_fields": [
+        {"name": "activityId", "ty": "string"},
+        {"name": "matchPairList", "ty": "List<MultiMatchPair>"}
+      ],
+      "response_fields": [
+        {"name": "result", "ty": "int"},
+        {"name": "debug", "ty": "StartMatchResponse.Debug"},
+        {"name": "playerDataDelta", "ty": "PlayerDataDelta"},
+        {"name": "pushMessage", "ty": "List<PlayerPushMessage>"}
+      ],
+      "evidence": "EN 4.0.02 Torappu.Activity.Act17D1.UI.Act17D1Service.START_MATCH 与 StartMatchRequest/StartMatchResponse。响应继承 PlayerDeltaResponse。"
+    },
+    {
       "path": "/activity/multiplayerV3/battleFinish",
       "request": "ActMultiV3BattleFinishRequest",
       "response": "ActMultiV3BattleFinishResponse",

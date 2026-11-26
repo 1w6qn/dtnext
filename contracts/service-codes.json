@@ -961,6 +961,102 @@
    "note": "PC 2.7.71 Torappu.Activity.Act12side.UI.CharmService.SET_SQUAD。"
   },
   {
+   "code": "ACT17D1_BATTLE_FINISH",
+   "path": "/activity/multiplayer/battleFinish",
+   "raw_path": "/activity/multiplayer/battleFinish",
+   "match": "exact",
+   "refs": 0,
+   "note": "EN 4.0.02 Torappu.Activity.Act17D1.UI.Act17D1Service.BATTLE_FINISH。"
+  },
+  {
+   "code": "ACT17D1_BATTLE_START",
+   "path": "/activity/multiplayer/battleStart",
+   "raw_path": "/activity/multiplayer/battleStart",
+   "match": "exact",
+   "refs": 0,
+   "note": "EN 4.0.02 Torappu.Activity.Act17D1.UI.Act17D1Service.BATTLE_START。"
+  },
+  {
+   "code": "ACT17D1_COPY_SQUAD",
+   "path": "/activity/multiplayer/copySquad",
+   "raw_path": "/activity/multiplayer/copySquad",
+   "match": "exact",
+   "refs": 0,
+   "note": "EN 4.0.02 Torappu.Activity.Act17D1.UI.Act17D1Service.COPY_SQUAD。"
+  },
+  {
+   "code": "ACT17D1_CREATE_TEAM",
+   "path": "/activity/multiplayer/createTeam",
+   "raw_path": "/activity/multiplayer/createTeam",
+   "match": "exact",
+   "refs": 0,
+   "note": "EN 4.0.02 Torappu.Activity.Act17D1.UI.Act17D1Service.CREATE_TEAM。"
+  },
+  {
+   "code": "ACT17D1_GET_FORBIDDEN_STATUS",
+   "path": "/activity/multiplayer/getForbiddenStatus",
+   "raw_path": "/activity/multiplayer/getForbiddenStatus",
+   "match": "exact",
+   "refs": 0,
+   "note": "EN 4.0.02 Torappu.Activity.Act17D1.UI.Act17D1Service.GET_FORBIDDEN_STATUS。"
+  },
+  {
+   "code": "ACT17D1_GET_FRIEND_TEAM",
+   "path": "/activity/multiplayer/getFriendTeamList",
+   "raw_path": "/activity/multiplayer/getFriendTeamList",
+   "match": "exact",
+   "refs": 0,
+   "note": "EN 4.0.02 Torappu.Activity.Act17D1.UI.Act17D1Service.GET_FRIEND_TEAM。"
+  },
+  {
+   "code": "ACT17D1_JOIN_TEAM",
+   "path": "/activity/multiplayer/joinTeam",
+   "raw_path": "/activity/multiplayer/joinTeam",
+   "match": "exact",
+   "refs": 0,
+   "note": "EN 4.0.02 Torappu.Activity.Act17D1.UI.Act17D1Service.JOIN_TEAM。"
+  },
+  {
+   "code": "ACT17D1_UPLOAD_LOG",
+   "path": "/activity/multiplayer/multiUploadClientLog",
+   "raw_path": "/activity/multiplayer/multiUploadClientLog",
+   "match": "exact",
+   "refs": 0,
+   "note": "EN 4.0.02 Torappu.Multiplayer.Servers.TeamSvrApi.UPLOAD_LOG。"
+  },
+  {
+   "code": "ACT17D1_QUERY_MATCH",
+   "path": "/activity/multiplayer/queryMatch",
+   "raw_path": "/activity/multiplayer/queryMatch",
+   "match": "exact",
+   "refs": 0,
+   "note": "EN 4.0.02 Torappu.Activity.Act17D1.UI.Act17D1Service.QUERY_MATCH。"
+  },
+  {
+   "code": "ACT17D1_RENAME_SQUAD",
+   "path": "/activity/multiplayer/setSquadName",
+   "raw_path": "/activity/multiplayer/setSquadName",
+   "match": "exact",
+   "refs": 0,
+   "note": "EN 4.0.02 Torappu.Activity.Act17D1.UI.Act17D1Service.RENAME_SQUAD。"
+  },
+  {
+   "code": "ACT17D1_EDIT_SQUAD",
+   "path": "/activity/multiplayer/squadFormation",
+   "raw_path": "/activity/multiplayer/squadFormation",
+   "match": "exact",
+   "refs": 0,
+   "note": "EN 4.0.02 Torappu.Activity.Act17D1.UI.Act17D1Service.EDIT_SQUAD。"
+  },
+  {
+   "code": "ACT17D1_START_MATCH",
+   "path": "/activity/multiplayer/startMatch",
+   "raw_path": "/activity/multiplayer/startMatch",
+   "match": "exact",
+   "refs": 0,
+   "note": "EN 4.0.02 Torappu.Activity.Act17D1.UI.Act17D1Service.START_MATCH。"
+  },
+  {
    "code": "ACT_MULTI_V3_BATTLE_FINISH",
    "path": "/activity/multiplayerV3/battleFinish",
    "raw_path": "/activity/multiplayerV3/battleFinish",
