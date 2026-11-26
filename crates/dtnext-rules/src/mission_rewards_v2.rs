@@ -136,8 +136,20 @@ pub(super) fn grant_rewards(
             continue;
         }
         if crate::item::is_consumable_type(&reward.item_type) {
-            let expiry = consumable_expiry(pkg, now, reward, source_type)?;
-            grant_consumable(state, reward, expiry)?;
+            if source_type == super::ACTIVITY_MISSION_TYPE
+                && reward.id == crate::depot::ARKODC_SUPPLY_PACK
+                && reward.item_type == "VOUCHER_MGACHA"
+            {
+                crate::grant::grant_consumable_instance(
+                    state,
+                    reward,
+                    -1,
+                    &["consumable", "instanceCursor"],
+                )?;
+            } else {
+                let expiry = consumable_expiry(pkg, now, reward, source_type)?;
+                grant_consumable(state, reward, expiry)?;
+            }
             merge_items(
                 &mut out.items,
                 vec![GrantedItem {

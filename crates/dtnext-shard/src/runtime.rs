@@ -1721,6 +1721,15 @@ pub(super) fn run_shard(
                 let out = worker.vec_break_offense_finish(&uid, now, data.as_deref());
                 let _ = reply.send(out);
             }
+            ShardRequest::ArkOdc {
+                uid,
+                now,
+                command,
+                reply,
+            } => {
+                let out = worker.arkodc_command(&uid, now, command);
+                let _ = reply.send(out);
+            }
             ShardRequest::Act35Side {
                 uid,
                 now,

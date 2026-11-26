@@ -3,6 +3,7 @@
 //! 随机池必须显式配置权重，不把自选白名单解释成等概率随机池。
 
 use std::collections::{BTreeMap, HashMap};
+use std::sync::LazyLock;
 
 use dtnext_data::Package;
 use dtnext_state::PlayerState;
@@ -22,6 +23,13 @@ pub const ITEMS_CONTAINER: &str = "Items";
 pub const FULL_POTENTIAL_CONTAINER: &str = "FullPotentialCharacters";
 /// 满潜能凭证的道具类型名；仍必须按 FullPotentialCharacters 绑定干员。
 pub const FULL_POTENTIAL_TYPE: &str = "VOUCHER_FULL_POTENTIAL";
+pub(crate) const ARKODC_SUPPLY_PACK: &str = "randomMaterial_act53side";
+
+// PRTS r430419 确认候选材料及数量。官服权重未公开，私服缺省配置显式等权。
+static ARKODC_SUPPLY_POOL: LazyLock<Value> = LazyLock::new(|| {
+    serde_json::from_str(include_str!("depot/arkodc_supply_pack.json"))
+        .expect("旅行小记补给包内置配置无效")
+});
 
 /// 凭证池条目（响应里的 ItemBundle）。
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -357,7 +365,7 @@ pub fn detail_json(info: &VoucherInfo) -> Value {
     })
 }
 
-/// 随机详情只能来自显式配置；不再用自选 CHAR_VOUCHER 假扮 GachaVoucherType。
+/// 运营配置优先；旅行小记的固定候选池另有内置权重配置。
 fn random_info(
     package: Option<&Package>,
     table: Option<&VoucherTable>,
@@ -373,14 +381,15 @@ fn random_info(
     if item_type_name(package, id).as_deref() != Some(family) {
         return None;
     }
-    let info = table?
-        .raw
-        .get(id)?
-        .get(if char_pool {
-            "charGacha"
-        } else {
-            "materialGacha"
-        })?
+    let field = if char_pool {
+        "charGacha"
+    } else {
+        "materialGacha"
+    };
+    let info = table
+        .and_then(|table| table.raw.get(id))
+        .and_then(|entry| entry.get(field))
+        .or_else(|| (!char_pool && id == ARKODC_SUPPLY_PACK).then(|| &*ARKODC_SUPPLY_POOL))?
         .as_object()?;
     if info.get("voucherId")?.as_str()? != id || info.get("pool")?.as_array()?.is_empty() {
         return None;
@@ -404,7 +413,7 @@ pub fn material_info_json_with_table(
     random_info(package, table, id, false)
 }
 
-/// 兼容旧调用签名；缺少随机池配置时返回 null，不能构造虚假等概率详情。
+/// 读取内置随机池详情。没有内置配置的凭证返回 null。
 pub fn material_info_json(package: Option<&Package>, id: &str) -> Value {
     material_info_json_with_table(package, None, id).unwrap_or(Value::Null)
 }

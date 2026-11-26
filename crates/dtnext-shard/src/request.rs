@@ -82,6 +82,39 @@ pub enum ArcadeCommand {
     },
 }
 
+pub enum ArkOdcCommand {
+    BattleStart {
+        group_id: String,
+        topic_id: String,
+        stage_id: String,
+    },
+    BattleFinish {
+        data: String,
+        battle_data: serde_json::Value,
+        operation_id: String,
+        actor_id: String,
+    },
+    SavePosition {
+        group_id: String,
+        topic_id: String,
+        x: f64,
+        y: f64,
+        z: f64,
+    },
+    TriggerInteraction {
+        group_id: String,
+        topic_id: String,
+        operation_id: String,
+        actor_id: String,
+        avg_id: Option<String>,
+        award_id: Option<String>,
+    },
+    Restart {
+        group_id: String,
+        topic_id: String,
+    },
+}
+
 /// 分片命令（M1：账号同步类 + 模块 #1 + 关停）。
 pub enum ShardRequest {
     SyncData {
@@ -1313,6 +1346,12 @@ pub enum ShardRequest {
         command: ArcadeCommand,
         reply: oneshot::Sender<ShardResult>,
     },
+    ArkOdc {
+        uid: String,
+        now: i64,
+        command: ArkOdcCommand,
+        reply: oneshot::Sender<ShardResult>,
+    },
     /// 活动小游戏：/activity/football/battleStart（关卡命中才走标准内核；WAL op=199）。
     FootballBattleStart {
         uid: String,
@@ -2169,6 +2208,7 @@ impl ShardRequest {
             | Self::Arcade { uid, now, .. }
             | Self::FootballBattleStart { uid, now, .. }
             | Self::Act35Side { uid, now, .. }
+            | Self::ArkOdc { uid, now, .. }
             | Self::Act46Side { uid, now, .. }
             | Self::ActivityChainLogInReward { uid, now, .. }
             | Self::ActivityChainLogInFinalRewards { uid, now, .. }

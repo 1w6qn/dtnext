@@ -7,14 +7,14 @@
     "classes": 24518,
     "request_classes": 747,
     "response_classes": 686,
-    "paths": 384,
-    "both": 281,
+    "paths": 389,
+    "both": 286,
     "request_only": 3,
     "response_only": 2,
     "unmatched": 98,
     "bind_pairs": 13,
     "bind_hits": 13,
-    "manual_overrides": 145
+    "manual_overrides": 150
   },
   "ground_truth": [
     {
@@ -1262,6 +1262,345 @@
       "request": null,
       "response": null,
       "envelope": "plain"
+    },
+    {
+      "path": "/arkodc/battleFinish",
+      "request": {
+        "class": "ArkOdcBattleFinishRequest",
+        "confidence": "manual-override",
+        "base": "DefaultFinishBattleRequest",
+        "fields": [
+          {
+            "name": "data",
+            "ty": "string"
+          },
+          {
+            "name": "battleData",
+            "ty": "CommonFinishBattleRequest.BattleDataInRequest"
+          },
+          {
+            "name": "operationId",
+            "ty": "string"
+          },
+          {
+            "name": "actorId",
+            "ty": "string"
+          }
+        ]
+      },
+      "response": {
+        "class": "ArkOdcBattleFinishResponse",
+        "confidence": "manual-override",
+        "base": "DefaultFinishBattleResponse",
+        "fields": [
+          {
+            "name": "playerDataDelta",
+            "ty": "PlayerDataDelta"
+          },
+          {
+            "name": "pushMessage",
+            "ty": "List<PlayerPushMessage>"
+          },
+          {
+            "name": "result",
+            "ty": "int"
+          },
+          {
+            "name": "apFailReturn",
+            "ty": "int"
+          },
+          {
+            "name": "itemReturn",
+            "ty": "List<RewardModel>"
+          },
+          {
+            "name": "rewards",
+            "ty": "List<RewardModel>"
+          },
+          {
+            "name": "unusualRewards",
+            "ty": "List<RewardModel>"
+          },
+          {
+            "name": "overrideRewards",
+            "ty": "List<RewardModel>"
+          },
+          {
+            "name": "additionalRewards",
+            "ty": "List<RewardModel>"
+          },
+          {
+            "name": "diamondMaterialRewards",
+            "ty": "List<RewardModel>"
+          },
+          {
+            "name": "furnitureRewards",
+            "ty": "List<RewardModel>"
+          },
+          {
+            "name": "goldScale",
+            "ty": "float"
+          },
+          {
+            "name": "expScale",
+            "ty": "float"
+          },
+          {
+            "name": "firstRewards",
+            "ty": "List<RewardModel>"
+          },
+          {
+            "name": "unlockStages",
+            "ty": "string[]"
+          },
+          {
+            "name": "pryResult",
+            "ty": "List<PryResult>"
+          },
+          {
+            "name": "alert",
+            "ty": "List<ServiceAlertStruct>"
+          },
+          {
+            "name": "suggestFriend",
+            "ty": "bool"
+          },
+          {
+            "name": "extra",
+            "ty": "FinishBattleResponseExtraData"
+          }
+        ]
+      },
+      "envelope": "delta",
+      "evidence": "2.7.71 Torappu.UI.ArkOdc.ArkOdcService.BATTLE_FINISH 与 Act53SideOdcSquadFinishBattlePlugin。"
+    },
+    {
+      "path": "/arkodc/battleStart",
+      "request": {
+        "class": "ArkOdcBattleStartRequest",
+        "confidence": "manual-override",
+        "base": "DefaultStartBattleRequest",
+        "fields": [
+          {
+            "name": "groupId",
+            "ty": "string"
+          },
+          {
+            "name": "topicId",
+            "ty": "string"
+          },
+          {
+            "name": "stageId",
+            "ty": "string"
+          },
+          {
+            "name": "usePracticeTicket",
+            "ty": "bool"
+          },
+          {
+            "name": "squad",
+            "ty": "SquadModel"
+          },
+          {
+            "name": "assistFriend",
+            "ty": "SquadFriendData"
+          },
+          {
+            "name": "isReplay",
+            "ty": "bool"
+          },
+          {
+            "name": "startTs",
+            "ty": "long"
+          },
+          {
+            "name": "isRetro",
+            "ty": "bool"
+          },
+          {
+            "name": "pry",
+            "ty": "int"
+          },
+          {
+            "name": "battleType",
+            "ty": "BattleType"
+          },
+          {
+            "name": "multiple",
+            "ty": "MultipleBattleModel"
+          },
+          {
+            "name": "extra",
+            "ty": "StartBattleExtraData"
+          }
+        ]
+      },
+      "response": {
+        "class": "ArkOdcBattleStartResponse",
+        "confidence": "manual-override",
+        "base": "DefaultStartBattleResponse",
+        "fields": [
+          {
+            "name": "playerDataDelta",
+            "ty": "PlayerDataDelta"
+          },
+          {
+            "name": "result",
+            "ty": "int"
+          },
+          {
+            "name": "battleId",
+            "ty": "string"
+          },
+          {
+            "name": "isApProtect",
+            "ty": "bool"
+          },
+          {
+            "name": "apFailReturn",
+            "ty": "int"
+          },
+          {
+            "name": "notifyPowerScoreNotEnoughIfFailed",
+            "ty": "bool"
+          },
+          {
+            "name": "inApProtectPeriod",
+            "ty": "bool"
+          }
+        ]
+      },
+      "envelope": "delta",
+      "evidence": "2.7.71 Torappu.UI.ArkOdc.ArkOdcService.BATTLE_START 与 ArkOdcBattleStartServiceConfig.OnParseRequest。"
+    },
+    {
+      "path": "/arkodc/restart",
+      "request": {
+        "class": "ArkOdcTaskRestartRequest",
+        "confidence": "manual-override",
+        "base": null,
+        "fields": [
+          {
+            "name": "groupId",
+            "ty": "string"
+          },
+          {
+            "name": "topicId",
+            "ty": "string"
+          }
+        ]
+      },
+      "response": {
+        "class": "ArkOdcTaskRestartResponse",
+        "confidence": "manual-override",
+        "base": "PlayerDeltaResponse",
+        "fields": [
+          {
+            "name": "playerDataDelta",
+            "ty": "PlayerDataDelta"
+          }
+        ]
+      },
+      "envelope": "delta",
+      "evidence": "2.7.71 Torappu.UI.ArkOdc.ArkOdcService.TASK_RESTART 与同模块的重启任务 DTO。"
+    },
+    {
+      "path": "/arkodc/savePosition",
+      "request": {
+        "class": "ArkOdcTaskSavePositionRequest",
+        "confidence": "manual-override",
+        "base": null,
+        "fields": [
+          {
+            "name": "groupId",
+            "ty": "string"
+          },
+          {
+            "name": "topicId",
+            "ty": "string"
+          },
+          {
+            "name": "x",
+            "ty": "float"
+          },
+          {
+            "name": "y",
+            "ty": "float"
+          },
+          {
+            "name": "z",
+            "ty": "float"
+          }
+        ]
+      },
+      "response": {
+        "class": "ArkOdcTaskSavePositionResponse",
+        "confidence": "manual-override",
+        "base": "PlayerDeltaResponse",
+        "fields": [
+          {
+            "name": "playerDataDelta",
+            "ty": "PlayerDataDelta"
+          }
+        ]
+      },
+      "envelope": "delta",
+      "evidence": "2.7.71 Torappu.UI.ArkOdc.ArkOdcService.SAVE_POSITION 与同模块的保存位置 DTO。"
+    },
+    {
+      "path": "/arkodc/triggerInteraction",
+      "request": {
+        "class": "ArkOdcTriggerActionRequest",
+        "confidence": "manual-override",
+        "base": null,
+        "fields": [
+          {
+            "name": "groupId",
+            "ty": "string"
+          },
+          {
+            "name": "topicId",
+            "ty": "string"
+          },
+          {
+            "name": "operationId",
+            "ty": "string"
+          },
+          {
+            "name": "actorId",
+            "ty": "string"
+          },
+          {
+            "name": "avgId",
+            "ty": "string"
+          },
+          {
+            "name": "awardId",
+            "ty": "string"
+          }
+        ]
+      },
+      "response": {
+        "class": "ArkOdcTriggerActionResponse",
+        "confidence": "manual-override",
+        "base": "PlayerDeltaResponse",
+        "fields": [
+          {
+            "name": "playerDataDelta",
+            "ty": "PlayerDataDelta"
+          },
+          {
+            "name": "pushMessage",
+            "ty": "List<PlayerPushMessage>"
+          },
+          {
+            "name": "items",
+            "ty": "List<RewardItemModel>"
+          }
+        ]
+      },
+      "envelope": "delta",
+      "evidence": "2.7.71 Torappu.UI.ArkOdc.ArkOdcService.TRIGGER_ACTION 与同模块的触发互动 DTO。"
     },
     {
       "path": "/background/setBackground",

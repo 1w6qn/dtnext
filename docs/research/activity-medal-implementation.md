@@ -292,7 +292,7 @@
 | `PassStageWithReedResidue` | 3/0 | 无数据源 | 参考实现为占位；战报 `stats` 无对应键（119 切片结论） |
 | `PassStageWithDeadInLess` | 2/2 | 无数据源 | 同上；真实档两枚已达成，保持冻结即可 |
 | `PassStageWithoutBossShield` | 1/1 | 无数据源 | 同上；真实档已达成 |
-| `ArkodcVarSeqAtLeast` | 1/0 | 无数据源 | 「安洁莉娜旅行小记」odc 玩法无路由、无存档分区 |
+| `ArkodcVarSeqAtLeast` | 1/0 | 已接入 | 按旅行小记存档的全区域解锁变量结算。见[活动实现](../design.md#9-规则层) |
 
 ### 7.2 其它残留 6 模板（18 枚 / 8 达成，超出活动/沙盒范围，不展开）
 
