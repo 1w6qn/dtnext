@@ -40,13 +40,13 @@
 
 当前接入缺口包括 `activity_table` 的赛季嵌套字典 schema、运行期只读目录及业务调用。FBO 的共享入口为 `AutoChessData`，赛季入口为 `Activity.DefaultAutoChessData`。其中 `VersionPatchData<T>` 继承字典，其字典值直接存储向量，`Blackboard` 则继承 `List<DataPair>`，两者都需要按实际布局生成 schema。枚举通过同包的 `Package::enum_name` 解释，尤其需核对模式、难度、阶段和物品类型。
 
-工作区已有 schema 生成与只读加载草稿，并在独立包目录重建索引、完成真实包读取。该次索引报告为 54 表、258 容器、103299 条目，跳过 7 项。AutoChess 可读目录包含 26 个模式条目、10 张地图、61 条策略、26 条赛季盟约、465 条效果、335 条驻守、155 个商店干员和 12 个自选候选槽。计数反映目录规模，可用内容随模式、赛段、解锁和抽取配置变化。修复包尚待按[资源发布流程](../resource-updates.md)接入启动选择，实际服务还需完成 `ShardResources` 资源注入。生产运行沿用[官方内容包提取与索引](../data/01-tables.md)，[训练工具固定快照](../../tools/stronghold-rl/versions.json)和[目录编译器](../../tools/stronghold-rl/compile_act3.py)提供键关联核对依据。
+启动时由 `ShardResources` 加载卫戍协议目录。独立包重建索引后可读取 26 个模式、10 张地图、61 条策略、26 条赛季盟约、465 条效果、335 条驻守、155 个商店干员和 12 个自选候选槽。具体可用内容随模式、赛段和解锁配置变化。旧发布包还需要按[内容包索引](../data/01-tables.md)和[资源发布流程](../resource-updates.md)生成新包。正式 FBO 的 `SINGLE=1`、`MULTI=2`、`FAST=5` 与 2.7.92 安装版一致，schema 生成器会修正 2.7.91 声明中的偏移。 [训练工具固定快照](../../tools/stronghold-rl/versions.json)
 
 `constData.itemMaxCount` 为 6250，`periodicalRewards` 有 20 档，前 10 档各 150 认证、后 10 档各 100，每档需要 2 节点。共享 `roundScoreDataList` 在 R10、R14 给出 170、300，与帮助资料中按进度、领袖及难度描述的认证算法需要对证。两套数值各自的作用以及取整位置需用同版本开局、逐回合推进及结算样本确定。保留配置字段的原义，奖励实现由读表与实际结算差异共同决定。[固定解包快照](https://raw.githubusercontent.com/Kengxxiao/ArknightsGameData/6f63c14e27b847ef74b53b00fe51fc322b3cd7ff/zh_CN/gamedata/excel/activity_table.json)、[PRTS 规程奖励资料](https://prts.wiki/w/卫戍协议·规程?oldid=451500)
 
 ## 原生客户端契约与现状
 
-当前已登记 24 条 HTTP 契约，其中 11 条接入内容、规则、玩家分片与网络分发，包括同步、部署／自选／移除棋池成员、教程开始／完成、兑换三入口及主题／语音选择。玩家变更复用准备态提交和 `OP_USER_COMMIT_V2`。其余 13 条端点以及局内服务、整局恢复仍需实现。`/autoChessPerm` 是 2.7.92 元数据字面量表确认的 HTTP 前缀，存档分区为小写 `autochessPerm`。2.7.71 的 `/activity/autochessSeason/*` 用于历史版本。下表列出当前元数据中 24 条已定位路径，方法、信封和结果码按本文后述证据范围确认。
+当前已登记 24 条 HTTP 契约，已有 17 条接入。局外覆盖同步、棋池配置、教程、兑换、主题和语音。个人模拟接入 `createTeam`、`getSceneInfo`、`quitGame`、`multiBattleStart`、`multiBattleFinish` 和 `settleGame`。剩余端点覆盖联合加入／匹配、助战、举报和点赞。`/autoChessPerm` 是 2.7.92 元数据确认的 HTTP 前缀，存档分区为 `autochessPerm`。2.7.71 使用历史前缀 `/activity/autochessSeason/*`。
 
 | 用途 | `/autoChessPerm/` 后缀 |
 | --- | --- |
@@ -73,9 +73,9 @@
 | 场景票据 | `sceneID:String2 → address:String2 → token:String2`。当前安装版 `STSceneInfo` 读取方法，RVA `0x20d5200`。 |
 | 已复核消息 ID | 全量同步 300、相位变更 302、加载完成 303、休整状态 306、准备 307、刷新 315、购买 317、冻结 319、升级 321、装备 323、销毁 325、站位 327、队伍状态 802、队伍开始匹配 813。当前安装版 metadata 常量与旧树对应项一致。 |
 
-当前安装版已核实大端整数、单字节布尔值、UTF-8 字节长度 `u16` 前缀的 `String2`、`u16` 数量的 `List2`，nullable 读取数量并消费对应对象，IRRP 在载荷前加 `i32` 请求关联号。基础编解码及队伍状态、准备、匹配、简报、策略、盟约分组、自选等消息已编入 `dtnext-net::autochess`。购买的 `slotId` 和准备的 `readyType` 均按单字节传输。复杂战斗下行投影、推送时序和完整连接服务仍需补齐。
+当前安装版已核实大端整数、单字节布尔值、UTF-8 字节长度 `u16` 前缀的 `String2`、`u16` 数量的 `List2`，nullable 读取数量并消费对应对象，IRRP 在载荷前加 `i32` 请求关联号。购买的 `slotId` 和准备的 `readyType` 均按单字节传输。领袖轮客户端用 341 上报动作，服务端用 348 推送步进并用 344 补历史。序号从 0 开始，时长单位为毫秒。队伍和战斗使用同一 TCP 监听，票据各自绑定玩家和会话。配置 `autochess_listen` 可指定监听，默认从 HTTP 的监听 IP 上尝试 30050–30099。客户端地址使用 `autochess_host` 或 HTTP `Host` 的主机名拼端口，安装版客户端接受域名或 IPv4。
 
-旧树 `AutoChessModeChoiceState._OnConfirmSingleModeStartGame` 调用 `CreateTeam`。`AutoChessTeamStatus` 包含场景票据，`AutoChessTeamServer` 随后进入战斗服务。这支持把 `HTTP ticket → Team Socket → 简报／策略状态 → Scene ticket → Battle Socket` 纳入个人与联合共用的接入设计，当前版具体分支和推送时序仍待实测。实现个人闭环前应具备最小队伍与场景服务。
+安装版 `AutoChessModeChoiceState._OnConfirmSingleModeStartGame`（RVA `0x28c3a50`）调用 `CreateTeam`。队伍首条 802 可进入简介，状态 8 携带场景票据时由 `AutoChessTeamServer._UpdateTeamStatus`（RVA `0x294e320`）触发 Battle Socket。战斗端用 300 同步场景，客户端完成加载后以 303 上报敌波模板清单。教程沿用原生本地训练服务。
 
 上述方法体均位于旧树 `Torappu.SocketNetwork.ServerBase/ServerNetMsgSerializer.cs`、`Torappu.SocketNetwork.SvrCom/CommonServerProtocol.cs`、`Torappu.UI.AutoChess.Server/` 和 `Torappu.UI.AutoChess/`。声明提供字段集合，安装版方法体和实测序列补充顺序与语义。
 
@@ -131,7 +131,9 @@
 
 当前已实现端点带生成的响应布局，其余保持 `planned`。棋池涉及的移除、模组和自选去重规则仍需与本文证据缺口一起核对。季店已按安装版 `AutoChessSeasonShopProvider.GetCurShop`（RVA `0x28e96e0`）使用 `shopId` 作为存档键，`TemplateShopPage.HandlerBuyRequest`（RVA `0x1788700`）证实购买余额读取 `PlayerTemplateShop.coin`。常规店复用正式模板商店目录，当前发布配置尚缺相应条目。新主题初始 `voiceLan=0`，SINGLE 主题的语言选择仍需补客户端证据。
 
-本轮独立暂存快照的 `cargo check -p dtnext-net` 已通过。真实包临时探针完成首次同步 141 个固定棋位、稳定重复同步、主题选择、季店列表、扣费与超库存拒绝、累计主题／家具发货与重复领奖、教程凭证及空战报拒绝。临时探针已删除，尚未完成原生客户端闭环和进程重启恢复。各工作包的完成条件同时覆盖原生入口、状态变化及相应恢复路径。
+个人场景由所属分片在 `dnExt.autochess.runs` 保存固定版本、已选内容、棋盘、资金、随机状态和领袖动作历史。结束时计算认证，更新序列获取累计、季店余额和通关次数，再在同一提交中保存收据及清除当前局。场景恢复需要开局内容包，认证结算使用开局固定的倍率、上限和兑换目录。
+
+隔离服务用重建索引后的真实包同步 141 个固定棋位。合成 HTTP／TCP 会话走通极速九回合、商店刷新购买及去重、冻结、场景重连、领袖伤害步进和结算重试。极速通关入账 140 认证。进程强制重启后恢复了暂停中的首轮和购买状态，结算收据和余额也通过了第二次重启核对。普通回合资金、商城权重、领袖出怪时序和步进周期采用本地规则，认证暂按向下取整。真客户端整局、标准模式的特殊休整、赛季效果完整触发、隐秘核心、联合模拟和阶段切换仍待验证或实现。 [PRTS 规程序列 I](https://prts.wiki/w/卫戍协议·规程) [原生战斗与经营规则](https://prts.wiki/w/卫戍协议/帮助v2)
 
 ### 首批取证顺序
 

@@ -1,0 +1,192 @@
+use dtnext_state::PlayerState;
+use serde::{Deserialize, Serialize};
+use serde_json::{json, Value};
+
+use super::{int, text, Phase, Run};
+use crate::RuleError;
+
+const ROOT: &str = "autochessPerm";
+
+#[derive(Serialize, Deserialize)]
+pub(super) struct Terms {
+    factor_percent: i64,
+    cap: i64,
+    shop_id: String,
+}
+
+impl Terms {
+    pub(super) fn from_content(season: &Value, mode: &Value) -> Result<Self, RuleError> {
+        let factor = mode["factor"]
+            .as_f64()
+            .filter(|factor| (0.0..=100.0).contains(factor))
+            .ok_or_else(|| RuleError::internal("无效的卫戍协议认证倍率"))?;
+        let cap = season["constData"]["itemMaxCount"]
+            .as_i64()
+            .filter(|cap| (0..=i64::from(i32::MAX)).contains(cap))
+            .ok_or_else(|| RuleError::internal("无效的卫戍协议认证上限"))?;
+        let shop_id = text(&season["seasonShop"], "shopId");
+        if shop_id.is_empty() {
+            return Err(RuleError::internal("缺少卫戍协议序列商店"));
+        }
+        // 序列 I 的难度倍率精确到百分位，从 FBO 浮点数还原后计算。
+        Ok(Self {
+            factor_percent: (factor * 100.0).round() as i64,
+            cap,
+            shop_id: shop_id.to_owned(),
+        })
+    }
+}
+
+pub(super) fn settle(state: &mut PlayerState, run: &Run) -> Result<Value, RuleError> {
+    if run.phase != Phase::Finished {
+        return Err(RuleError::bad_request("卫戍协议模拟尚未结束"));
+    }
+    let Terms {
+        factor_percent,
+        cap,
+        shop_id,
+    } = &run.settlement;
+    let earned_path = [ROOT, "seasons", run.activity_id.as_str(), "farmCoin"];
+    let balance_path = [ROOT, "shop", "seasonShop", shop_id.as_str(), "coin"];
+    let complete_path = [
+        ROOT,
+        "seasons",
+        run.activity_id.as_str(),
+        "mode",
+        run.mode_id.as_str(),
+        "completeCnt",
+    ];
+    let trophy_path = [ROOT, "seasons", run.activity_id.as_str(), "trophyNum"];
+    let earned = counter(state, &earned_path)?;
+    let trophy = counter(state, &trophy_path)?;
+    let defeated_final_boss = run.boss_record.iter().any(|boss| {
+        !run.boss_id.is_empty()
+            && text(boss, "bossId") == run.boss_id
+            && boss["isHiddenBoss"] == false
+    });
+    let score = i64::from(round_score(run.pass_round)) + if defeated_final_boss { 50 } else { 0 };
+    // 官服取整待用实测确认。
+    let reward = score.saturating_mul(*factor_percent) / 100;
+    let award = reward.min(cap.saturating_sub(earned).max(0));
+
+    let mut next = state.fork();
+    if award > 0 {
+        let balance = counter(state, &balance_path)?;
+        let balance = balance
+            .checked_add(award)
+            .filter(|amount| *amount <= i64::from(i32::MAX))
+            .ok_or_else(|| RuleError::internal("卫戍协议认证余额超出范围"))?;
+        next.set_value(&earned_path, json!(earned + award))?;
+        next.set_value(&balance_path, json!(balance))?;
+    }
+    if run.game_code == 3 {
+        let complete = counter(state, &complete_path)?;
+        next.set_value(
+            &complete_path,
+            json!((complete + 1).min(i64::from(i32::MAX))),
+        )?;
+    }
+
+    let result = json!({
+        "result": 0,
+        "gameSettleData": {
+            "modeId": run.mode_id,
+            "bandId": run.band_id,
+            "startTs": run.start_ts,
+            "endTs": run.end_ts,
+            "gameFinished": true,
+            "isViolation": false,
+            "bossRecord": run.boss_record,
+            "onStageChars": deployed_chars(run),
+            "onStageBond": run.economy.bonds.iter().filter(|(_, bond)| bond.is_active)
+                .map(|(id, bond)| json!({"bondId": id, "layer": bond.stack_persist_cnt + bond.stack_tmp_cnt}))
+                .collect::<Vec<_>>(),
+            "teamInfo": [{
+                "uid": run.uid,
+                "uidIndex": 0,
+                "channel": 0,
+                "passRound": run.pass_round,
+                "gameCode": run.game_code,
+                "card": player_card(run, trophy),
+            }],
+            "recordInfos": {"trophy": 0, "farmCoinDelta": award, "farmCoin": earned + award},
+        },
+    });
+    *state = next;
+    Ok(result)
+}
+
+// PRTS《卫戍协议·规程》序列 I 的对局认证表。
+fn round_score(round: u8) -> u16 {
+    match round {
+        0..=10 => u16::from(round) * 10,
+        11 => 120,
+        12 => 140,
+        13 => 160,
+        _ => 200,
+    }
+}
+
+fn counter(state: &mut PlayerState, path: &[&str]) -> Result<i64, RuleError> {
+    match state.get(path) {
+        None | Some(Value::Null) => Ok(0),
+        Some(value) => value
+            .as_i64()
+            .filter(|amount| (0..=i64::from(i32::MAX)).contains(amount))
+            .ok_or_else(|| RuleError::internal(format!("无效的卫戍协议计数 {}", path.join(".")))),
+    }
+}
+
+fn deployed_chars(run: &Run) -> Vec<Value> {
+    run.economy
+        .positions
+        .values()
+        .filter_map(|position| {
+            if !run
+                .economy
+                .board_cells
+                .battlefield
+                .contains(&position.position)
+            {
+                return None;
+            }
+            let character = run.economy.characters.get(&position.inst_id)?;
+            let slot = run.squad.get(&character.chess_id)?;
+            let equip_ids: Vec<_> = character
+                .equip_inst_ids
+                .iter()
+                .filter_map(|id| run.economy.equipment.get(id))
+                .map(|equipment| &equipment.chess_id)
+                .collect();
+            Some(json!({
+                "chessId": character.chess_id,
+                "equipId": equip_ids,
+                "type": int(slot, "type"),
+                "charId": text(slot, "charId"),
+                "tmplId": text(slot, "tmplId"),
+                "skin": text(slot, "skin"),
+            }))
+        })
+        .collect()
+}
+
+fn player_card(run: &Run, trophy: i64) -> Value {
+    let profile = &run.profile;
+    let avatar = &profile["avatar"];
+    let skin = &profile["skin"];
+    let skin_id = text(skin, "selected");
+    json!({
+        "titleList": [],
+        "nickname": text(profile, "nickName"),
+        "nicknameNumber": text(profile, "nickNumber"),
+        "level": int(profile, "level"),
+        "trophyNum": trophy,
+        "secretary": text(profile, "secretary"),
+        "secretarySkinId": text(profile, "secretarySkinId"),
+        "secretarySkinSp": profile["secretarySkinSp"] == true,
+        "avatarType": avatar["type"].as_str().unwrap_or("NONE"),
+        "avatarId": text(avatar, "id"),
+        "nameCardSkinId": skin_id,
+        "nameCardSkinTmpl": int(&skin["tmpl"], skin_id),
+    })
+}

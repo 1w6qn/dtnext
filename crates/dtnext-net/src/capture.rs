@@ -27,6 +27,7 @@ pub const MAX_LIST_LIMIT: usize = 200;
 const SENSITIVE_KEYS: &[&str] = &[
     "secret",
     "token",
+    "servertoken",
     "password",
     "access_token",
     "accesstoken",

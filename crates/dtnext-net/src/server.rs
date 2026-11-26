@@ -215,17 +215,23 @@ async fn handle_inner(
 
     match handler {
         Handler::AutoChessSyncInfo
+        | Handler::AutoChessCreateTeam
+        | Handler::AutoChessGetSceneInfo
+        | Handler::AutoChessQuitGame
         | Handler::AutoChessSetChessPoolDeploy
         | Handler::AutoChessSetChessPoolDiyChar
         | Handler::AutoChessRemoveChessPoolChar
         | Handler::AutoChessStartGuideBattle
         | Handler::AutoChessFinishGuideBattle
+        | Handler::AutoChessMultiBattleStart
+        | Handler::AutoChessMultiBattleFinish
+        | Handler::AutoChessSettleGame
         | Handler::AutoChessGetGoodList
         | Handler::AutoChessBuyGood
         | Handler::AutoChessRecvAccumulativePrize
         | Handler::AutoChessChooseSkin
         | Handler::AutoChessChooseSkinVoice => {
-            autochess_routes::dispatch(handler, &state, &uid, &body, clock).await
+            autochess_routes::dispatch(handler, &state, &uid, &body, clock, host).await
         }
         Handler::ArkhubEnterHall
         | Handler::ArkhubSyncInfo

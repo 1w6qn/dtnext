@@ -38,6 +38,7 @@ pub struct ServerState {
     social: SocialStore,
     capture: Arc<Capture>,
     arkhub: crate::arkhub::Gateway,
+    autochess: Option<(u16, Option<String>)>,
 }
 
 impl ServerState {
@@ -59,6 +60,7 @@ impl ServerState {
             social,
             capture,
             arkhub: crate::arkhub::Gateway::default(),
+            autochess: None,
         }
     }
 
@@ -69,6 +71,29 @@ impl ServerState {
 
     pub(crate) fn arkhub(&self) -> &crate::arkhub::Gateway {
         &self.arkhub
+    }
+
+    pub fn with_autochess(mut self, port: Option<u16>, host: Option<String>) -> Self {
+        self.autochess = port.map(|port| (port, host));
+        self
+    }
+
+    pub(crate) fn autochess_address(&self, request_host: &str) -> Option<String> {
+        let (port, host) = self.autochess.as_ref()?;
+        let host = host.as_deref().unwrap_or(request_host);
+        if host.is_empty() || host.len() > 253
+            || !host.bytes().all(|byte| byte.is_ascii_alphanumeric() || matches!(byte, b'.' | b'-'))
+        {
+            return None;
+        }
+        Some(format!("{host}:{port}"))
+    }
+
+    pub(crate) fn autochess_uid_is_valid(&self, uid: &str) -> bool {
+        match self.auth_mode {
+            AuthMode::Single => uid == self.uid,
+            AuthMode::Dev => valid_dev_uid(uid),
+        }
     }
 
     /// 服务端 HTTP 抓包环（管理控制台「抓包」页的数据源）。
