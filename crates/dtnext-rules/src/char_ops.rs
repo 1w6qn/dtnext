@@ -790,10 +790,16 @@ pub fn boost_potential(
         }
         current + 1
     };
-    if state.inventory_count(item_id) < count {
+    if record.str("ActivityPotentialItemId") == Some(item_id)
+        && crate::item::item_type_name(package, item_id).as_deref() == Some("ACTIVITY_POTENTIAL")
+        && state.get_i64(&["consumable", item_id, "", "count"]).unwrap_or(0) >= count
+    {
+        crate::item::deduct(state, "ACTIVITY_POTENTIAL", item_id, item_id, None, count)?;
+    } else if state.inventory_count(item_id) >= count {
+        state.inventory_add(item_id, -count)?;
+    } else {
         return Ok(CharOutcome::empty(char_inst_id));
     }
-    state.inventory_add(item_id, -count)?;
     set_char_value(state, char_inst_id, "potentialRank", Value::from(target))?;
     // 任务事件：提升潜能（BoostPotential 分支 1，按提升后的潜能等级判定）。
     crate::mission::on_boost_potential(state, package, target)?;

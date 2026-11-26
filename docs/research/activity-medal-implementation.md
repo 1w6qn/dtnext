@@ -119,7 +119,7 @@
 | `Act42sideUnlockGunCnt` | 2/0 | act42sre(TYPE_ACT42SIDE) | 完成[制铳师之夜]中任意2名角色的全部订单并领取奖励 | 制铳师之夜无路由；activity 为空 |
 | `Act38SideCompletePuzzle` | 2/2 | act38sre(TYPE_ACT38SIDE) | 完成[烟花筹委会]委托2次 | 烟花筹委会无路由；activity 为空 |
 | `Act35SideFinishCarving` | 2/2 | act35sre(TYPE_ACT35SIDE) | 达到 2 门课程结课，镀层要求 6 门 | 已接入课程结算，见[规则层设计](../design.md#9-规则层) |
-| `Act29SideSyncthesizeMelody` | 2/2 | act29sre(TYPE_ACT29SIDE) | 在[循心觅迹]中累计解锁10种不同的情绪映相 | 崔林特尔梅之金无路由；activity 分区为空 |
+| `Act29SideSyncthesizeMelody` | 2/2 | act29sre(TYPE_ACT29SIDE) | 在[循心觅迹]中累计解锁10种不同的情绪映相 | 已接入[循心觅迹](../design.md#9-规则层) |
 | `Act42D0UnlockArea` | 2/2 | act42d0(TYPE_ACT42D0) | 纷争演绎活动期间，解锁拟构战场中的S区：战场核心 | 纷争演绎无路由；activity.TYPE_ACT42D0 真实档为空 |
 | `Act42D0FinishChallenge` | 2/0 | act42d0(TYPE_ACT42D0) | 纷争演绎活动期间，完成创伤干预内3个作战 | 纷争演绎无路由；activity.TYPE_ACT42D0 真实档为空 |
 | `Act25SideFinInvestigation` | 2/2 | — | 完成[专项调查]中任意两个区域的调查，并领取奖励 | 无存档字段且无事件源（对应活动路由未实现） |
@@ -136,7 +136,7 @@
 | `ActMultiV3FootballGoal` | 1/0 | act1multi(MULTIPLAY_V3) | 促融共竞#1活动期间，在阵地足球中，进球总数量达到20个 | 促融共竞（多人）路由未实现（37 端点族缺失） |
 | `ActivityAutoChessCharChessUpgrade` | 1/0 | act1vautochess(AUTOCHESS_VERIFY1) | 卫戍协议活动期间，累计晋级50次干员 | 卫戍协议路由未实现 |
 | `ActMultiplayVerify2StageTotalScore` | 1/1 | act2vmulti(MULTIPLAY_VERIFY2) | 促融共竞活动期间，常规项目总嘉奖印章达到21枚 | 促融共竞杯（多人）路由未实现 |
-| `Act29SideInvestigateDailyNPC` | 1/0 | act29sre(TYPE_ACT29SIDE) | 崔林特尔梅之金活动期间，在[循心觅迹]中累计完成10个例行查访 | 崔林特尔梅之金无路由；activity 分区为空 |
+| `Act29SideInvestigateDailyNPC` | 1/0 | act29sre(TYPE_ACT29SIDE) | 崔林特尔梅之金活动期间，在[循心觅迹]中累计完成10个例行查访 | 已接入[循心觅迹](../design.md#9-规则层) |
 | `Act42D0UseAssistPassStage` | 1/0 | act42d0(TYPE_ACT42D0) | 纷争演绎活动期间，使用助战完成任意关卡不小于5次 | 纷争演绎无路由；activity.TYPE_ACT42D0 真实档为空 |
 | `ActivityAct38d1DimScoreTotal` | 1/0 | act38d1(DEFAULT) | 在尖灭测试作战中，圣所判定的最高评分总分达到600分 | 尖灭测试无路由；参考实现为日期占位 |
 | `ActivityAct38d1DimScoreSome` | 1/0 | act38d1(DEFAULT) | 在尖灭测试作战中，圣所判定的六项分数历史最高分均达到100分 | 尖灭测试无路由；参考实现为日期占位 |

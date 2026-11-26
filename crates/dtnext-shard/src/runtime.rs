@@ -1730,6 +1730,16 @@ pub(super) fn run_shard(
                 let out = worker.arkodc_command(&uid, now, command);
                 let _ = reply.send(out);
             }
+            ShardRequest::Act29Side {
+                uid,
+                now,
+                act_id,
+                command,
+                reply,
+            } => {
+                let out = worker.act29side_command(&uid, now, &act_id, command);
+                let _ = reply.send(out);
+            }
             ShardRequest::Act35Side {
                 uid,
                 now,

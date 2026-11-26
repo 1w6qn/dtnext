@@ -3,6 +3,57 @@
   "note": "启发式（路径分词 vs 类名）匹配不到的路径，由人工核对反编译客户端后补上。每条必须带 evidence。",
   "overrides": [
     {
+      "path": "/act29side/startMajorInvest",
+      "request": "TuningStartMajorInvestRequest",
+      "response": "TuningStartMajorInvestResponse",
+      "request_fields": [
+        { "name": "actId", "ty": "string" }
+      ],
+      "response_fields": [
+        { "name": "playerDataDelta", "ty": "PlayerDataDelta" },
+        { "name": "pushMessage", "ty": "List<PlayerPushMessage>" }
+      ],
+      "evidence": "PC 2.7.71 Torappu.UI.Tuning.TuningService.START_MAJOR_INVEST 与 TuningStartMajorInvestRequest/Response。"
+    },
+    {
+      "path": "/act29side/syncthesize",
+      "request": "TuningProductMusicRequest",
+      "response": "TuningProductMusicResponse",
+      "request_fields": [
+        { "name": "actId", "ty": "string" },
+        { "name": "fragments", "ty": "List<string>" },
+        { "name": "orcheId", "ty": "string" }
+      ],
+      "response_fields": [
+        { "name": "playerDataDelta", "ty": "PlayerDataDelta" },
+        { "name": "pushMessage", "ty": "List<PlayerPushMessage>" },
+        { "name": "melodyId", "ty": "string" }
+      ],
+      "evidence": "PC 2.7.71 Torappu.UI.Tuning.TuningService.PRODUCT_MUSIC 与 TuningProductMusicRequest/Response。"
+    },
+    {
+      "path": "/act29side/commitMelody",
+      "request": "TuningChatCommitRequest",
+      "response": "TuningChatCommitResponse",
+      "request_fields": [
+        { "name": "actId", "ty": "string" },
+        { "name": "melodyId", "ty": "string" },
+        { "name": "npc", "ty": "string" }
+      ],
+      "response_fields": [
+        { "name": "playerDataDelta", "ty": "PlayerDataDelta" },
+        { "name": "pushMessage", "ty": "List<PlayerPushMessage>" },
+        { "name": "isCorrect", "ty": "bool" },
+        { "name": "items", "ty": "List<RewardItemModel>" },
+        { "name": "lastMajorNPC", "ty": "string" },
+        { "name": "tryTimes", "ty": "int" },
+        { "name": "openRare", "ty": "bool" },
+        { "name": "dailyAnswer", "ty": "TuningChatDailyAnswer" },
+        { "name": "answer", "ty": "string" }
+      ],
+      "evidence": "PC 2.7.71 Torappu.UI.Tuning.TuningService.COMMIT_MELODY；例行查访用 TuningChatDailyResponse，密令和隐藏查访用 TuningChatMajorHiddenResponse，两者继承 TuningChatCommitResponse。"
+    },
+    {
       "path": "/activity/arcade/battleStart",
       "request": "ArcadeStartBattleRequest",
       "response": "ArcadeStartBattleResponse",

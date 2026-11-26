@@ -64,6 +64,18 @@ pub enum Act46SideCommand {
     },
 }
 
+pub enum Act29SideCommand {
+    StartMajorInvest,
+    Synthesise {
+        fragments: Vec<String>,
+        orche_id: Option<String>,
+    },
+    CommitMelody {
+        melody_id: String,
+        npc: String,
+    },
+}
+
 pub enum ArcadeCommand {
     Start {
         activity_id: String,
@@ -1365,6 +1377,13 @@ pub enum ShardRequest {
         uid: String,
         reply: oneshot::Sender<ShardResult>,
     },
+    Act29Side {
+        uid: String,
+        now: i64,
+        act_id: String,
+        command: Act29SideCommand,
+        reply: oneshot::Sender<ShardResult>,
+    },
     Act35Side {
         uid: String,
         now: i64,
@@ -2215,6 +2234,7 @@ impl ShardRequest {
             | Self::QuestSaveBattleReplay { uid, now, .. }
             | Self::Arcade { uid, now, .. }
             | Self::FootballBattleStart { uid, now, .. }
+            | Self::Act29Side { uid, now, .. }
             | Self::Act35Side { uid, now, .. }
             | Self::ArkOdc { uid, now, .. }
             | Self::Act55SideSettleGame { uid, now, .. }
