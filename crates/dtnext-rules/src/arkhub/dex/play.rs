@@ -504,8 +504,10 @@ pub(super) fn join_duel(
 
 pub(super) fn settle_duel(
     dex: &mut Dex,
+    content: &Content<'_>,
     args: &Value,
     multiplayer: bool,
+    uid: &str,
 ) -> Result<(Value, Option<i64>), RuleError> {
     let battle_id = id(&args["battleId"])?;
     let mode = integer(args, "modeType")?;
@@ -546,11 +548,12 @@ pub(super) fn settle_duel(
         _ => None,
     };
     let reward = if win { 15 } else { 7 };
-    dex.coin = dex.coin.saturating_add(reward);
+    let drop_seed = win.then(|| player_seed(uid, battle_id ^ u64::from_le_bytes(*b"arkduel!")));
+    let (rewards, item_changes) = content.grant_settlement_rewards(dex, reward, drop_seed)?;
     dex.duel_count = dex.duel_count.saturating_add(1);
     let result = json!({
         "code": OK, "battleId": battle_id, "coin": dex.coin, "reward": reward,
-        "rewards": [{"id": GOLD_ID, "count": reward}], "unlockedGuide": unlocked_guide
+        "rewards": rewards, "itemChanges": item_changes, "unlockedGuide": unlocked_guide
     });
     dex.last_duel_settlement = Some(result.clone());
     Ok((result, npc_battle_id))

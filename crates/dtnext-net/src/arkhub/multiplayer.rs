@@ -9,6 +9,7 @@ use super::duel_round::{Lineup, RoundResult, BATTLE, LOADING, PREPARE, SETTLE};
 use super::messages::*;
 use super::play::{
     code_body, joined_packet, now_millis, number, player_alter, response, reward_items,
+    settlement_items,
 };
 use super::wire::{Frame, ProtoBuilder};
 use super::{command, error_packet, fields, packet, with_sequence, Context, Packet, Session};
@@ -389,7 +390,7 @@ pub(super) async fn poll(session: &mut Session, context: &Context) -> Vec<Packet
     output.push(player_alter(
         Some(session.state_mask),
         result["coin"].as_u64(),
-        None,
+        settlement_items(&result),
     ));
     output
 }

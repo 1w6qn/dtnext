@@ -17,6 +17,8 @@ const STATE: &[&str] = &["dnExt", "arkhub", "dex"];
 const OK: u32 = 100;
 const GOLD_ID: i64 = 5001;
 const SCAN_REWARD: i64 = 15;
+const SETTLEMENT_DROP_ITEMS: [i64; 4] = [5004, 5005, 5014, 5015];
+const SETTLEMENT_DROP_ONE_IN: usize = 5;
 const CAPTURE_STANDARD: u32 = 1;
 const CAPTURE_PHEROMONE: u32 = 2;
 const MAX_ENCOUNTER: usize = 10;
@@ -202,8 +204,13 @@ pub(super) fn execute(
             result
         }
         "settleDuel" | "settleMultiplayerDuel" => {
-            let (mut result, npc_battle_id) =
-                settle_duel(&mut dex, args, action == "settleMultiplayerDuel")?;
+            let (mut result, npc_battle_id) = settle_duel(
+                &mut dex,
+                &content()?,
+                args,
+                action == "settleMultiplayerDuel",
+                &uid,
+            )?;
             if let Some(npc_battle_id) = npc_battle_id {
                 if let Some(package) = package {
                     if let Some(id) = super::grant_npc_duel_pixel(state, package, npc_battle_id)? {
@@ -247,7 +254,7 @@ pub(super) fn execute(
                 .encounter
                 .as_ref()
                 .is_some_and(|encounter| encounter.guide);
-            let mut result = end_capture(&mut dex, now, args)?;
+            let mut result = end_capture(&mut dex, &content()?, now, args, &uid)?;
             let path = ["dnExt", "arkhub", "guideFlags", "capture_catch_guide_02"];
             if capture_guide
                 && result["settleInfo"]["isSuccess"] == true
@@ -466,6 +473,51 @@ impl<'a> Content<'a> {
         values(self.items, "ItemData").find(|item| item.i64("ItemNumId") == Some(id))
     }
 
+    fn grant_settlement_rewards(
+        &self,
+        dex: &mut Dex,
+        coin: i64,
+        drop_seed: Option<u64>,
+    ) -> Result<(Vec<Value>, Vec<Value>), RuleError> {
+        if coin == 0 {
+            return Ok((Vec::new(), Vec::new()));
+        }
+        dex.coin = dex
+            .coin
+            .checked_add(coin)
+            .ok_or_else(|| RuleError::internal("ArkDex coin overflow"))?;
+        let mut rewards = vec![json!({"id": GOLD_ID, "count": coin})];
+        let mut changes = Vec::new();
+        if let Some((id, count)) = drop_seed.and_then(|seed| self.roll_settlement_item(dex, seed)) {
+            dex.items.insert(id, count);
+            rewards.push(json!({"id": id, "count": 1}));
+            changes.push(json!({"itemId": id, "count": count}));
+        }
+        Ok((rewards, changes))
+    }
+
+    fn roll_settlement_item(&self, dex: &Dex, seed: u64) -> Option<(i64, i64)> {
+        let mut rng = SeededRng::new(seed);
+        if random_index(&mut rng, SETTLEMENT_DROP_ONE_IN) != 0 {
+            return None;
+        }
+        // 国服奖池待取证。本地池使用活动内容包中的常规诱引剂和信息素。
+        let candidates = SETTLEMENT_DROP_ITEMS
+            .into_iter()
+            .filter_map(|id| {
+                let item = self
+                    .item(id)
+                    .filter(|item| item.i64("ItemType") == Some(3))?;
+                let limit = item.i64("StackLimit")?;
+                let count = dex.items.get(&id).copied().unwrap_or_default();
+                (count < limit).then(|| (id, count + 1))
+            })
+            .collect::<Vec<_>>();
+        candidates
+            .get(random_index(&mut rng, candidates.len()))
+            .copied()
+    }
+
     fn grant_configured_reward(
         &self,
         dex: &mut Dex,
@@ -592,13 +644,15 @@ fn request_rng(args: &Value, now: i64, sequence: u64, uid: &str) -> Result<Seede
         Some(value) => value
             .as_u64()
             .ok_or_else(|| RuleError::bad_request("seed must be an unsigned integer"))?,
-        None => uid
-            .bytes()
-            .fold(now as u64 ^ sequence.rotate_left(32), |hash, byte| {
-                (hash ^ u64::from(byte)).wrapping_mul(0x100_0000_01b3)
-            }),
+        None => player_seed(uid, now as u64 ^ sequence.rotate_left(32)),
     };
     Ok(SeededRng::new(seed))
+}
+
+fn player_seed(uid: &str, seed: u64) -> u64 {
+    uid.bytes().fold(seed, |hash, byte| {
+        (hash ^ u64::from(byte)).wrapping_mul(0x100_0000_01b3)
+    })
 }
 
 fn random_index(rng: &mut SeededRng, len: usize) -> usize {
@@ -1082,7 +1136,13 @@ fn start_pheromone_capture(
     })
 }
 
-fn end_capture(dex: &mut Dex, now: i64, args: &Value) -> Result<Value, RuleError> {
+fn end_capture(
+    dex: &mut Dex,
+    content: &Content<'_>,
+    now: i64,
+    args: &Value,
+    uid: &str,
+) -> Result<Value, RuleError> {
     let battle_id = args["battleId"]
         .as_str()
         .ok_or_else(|| RuleError::bad_request("battleId is required"))?;
@@ -1149,16 +1209,15 @@ fn end_capture(dex: &mut Dex, now: i64, args: &Value) -> Result<Value, RuleError
             }
         }
     }
-    let mut rewards = Vec::new();
-    if success {
-        dex.coin = dex
-            .coin
-            .checked_add(SCAN_REWARD)
-            .ok_or_else(|| RuleError::internal("ArkDex coin overflow"))?;
-        rewards.push(json!({ "id": GOLD_ID, "count": SCAN_REWARD }));
-    }
+    let drop_seed = encounter
+        .creatures
+        .first()
+        .map(|creature| player_seed(uid, creature.unique_id ^ u64::from_le_bytes(*b"capture!")));
+    let consume_lure = encounter.uses_lure && success;
+    let (rewards, item_changes) =
+        content.grant_settlement_rewards(dex, if success { SCAN_REWARD } else { 0 }, drop_seed)?;
     let mut removed_lure = None;
-    if encounter.uses_lure && success {
+    if consume_lure {
         if let Some(lure) = &mut dex.active_lure {
             lure.uses -= 1;
             if lure.uses <= 0 {
@@ -1181,6 +1240,7 @@ fn end_capture(dex: &mut Dex, now: i64, args: &Value) -> Result<Value, RuleError
     }
     dex.encounter = None;
     Ok(
-        json!({ "settleInfo": { "isSuccess": success, "endTime": millis(now), "creatures": creatures, "rewards": rewards }, "coin": dex.coin, "activeLure": dex.active_lure, "removedLureId": removed_lure }),
+        json!({ "settleInfo": { "isSuccess": success, "endTime": millis(now), "creatures": creatures, "rewards": rewards },
+            "coin": dex.coin, "itemChanges": item_changes, "activeLure": dex.active_lure, "removedLureId": removed_lure }),
     )
 }
