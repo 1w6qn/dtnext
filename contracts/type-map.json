@@ -7,14 +7,14 @@
     "classes": 24518,
     "request_classes": 747,
     "response_classes": 686,
-    "paths": 484,
-    "both": 378,
+    "paths": 486,
+    "both": 380,
     "request_only": 3,
     "response_only": 2,
     "unmatched": 101,
     "bind_pairs": 13,
     "bind_hits": 13,
-    "manual_overrides": 243
+    "manual_overrides": 245
   },
   "ground_truth": [
     {
@@ -1066,6 +1066,188 @@
       },
       "envelope": "delta",
       "evidence": "PC 2.7.71 Torappu.Activity.Act13Side.Act13SideService.LONG_MISSION_ALL_COMMIT 与 Act13SideLongTermMissionAllCommitRequest/Response。"
+    },
+    {
+      "path": "/activity/act1dp/battleFinish",
+      "request": {
+        "class": "ActVasebreakerBattleFinishRequest",
+        "confidence": "manual-override",
+        "base": "DefaultFinishBattleRequest",
+        "fields": [
+          {
+            "name": "data",
+            "ty": "string"
+          },
+          {
+            "name": "battleData",
+            "ty": "CommonFinishBattleRequest.BattleDataInRequest"
+          },
+          {
+            "name": "startingSquad",
+            "ty": "List<string>"
+          },
+          {
+            "name": "oneClickActivation",
+            "ty": "ActVasebreakerBattleFinishTrack.OneClickActivation"
+          },
+          {
+            "name": "trapStatus",
+            "ty": "List<ActVasebreakerBattleFinishTrack.TrapStatus>"
+          }
+        ]
+      },
+      "response": {
+        "class": "ActVasebreakerBattleFinishResponse",
+        "confidence": "manual-override",
+        "base": "DefaultFinishBattleResponse",
+        "fields": [
+          {
+            "name": "result",
+            "ty": "int"
+          },
+          {
+            "name": "apFailReturn",
+            "ty": "int"
+          },
+          {
+            "name": "expScale",
+            "ty": "float"
+          },
+          {
+            "name": "goldScale",
+            "ty": "float"
+          },
+          {
+            "name": "itemReturn",
+            "ty": "List<CommonFinishBattleResponse.RewardModel>"
+          },
+          {
+            "name": "rewards",
+            "ty": "List<CommonFinishBattleResponse.RewardModel>"
+          },
+          {
+            "name": "firstRewards",
+            "ty": "List<CommonFinishBattleResponse.RewardModel>"
+          },
+          {
+            "name": "unlockStages",
+            "ty": "string[]"
+          },
+          {
+            "name": "unusualRewards",
+            "ty": "List<CommonFinishBattleResponse.RewardModel>"
+          },
+          {
+            "name": "overrideRewards",
+            "ty": "List<CommonFinishBattleResponse.RewardModel>"
+          },
+          {
+            "name": "additionalRewards",
+            "ty": "List<CommonFinishBattleResponse.RewardModel>"
+          },
+          {
+            "name": "diamondMaterialRewards",
+            "ty": "List<CommonFinishBattleResponse.RewardModel>"
+          },
+          {
+            "name": "furnitureRewards",
+            "ty": "List<CommonFinishBattleResponse.RewardModel>"
+          },
+          {
+            "name": "pryResult",
+            "ty": "List<PryResult>"
+          },
+          {
+            "name": "alert",
+            "ty": "List<ServiceAlertStruct>"
+          },
+          {
+            "name": "suggestFriend",
+            "ty": "bool"
+          },
+          {
+            "name": "extra",
+            "ty": "FinishBattleResponseExtraData"
+          },
+          {
+            "name": "rewardPt",
+            "ty": "int"
+          },
+          {
+            "name": "pushMessage",
+            "ty": "List<PlayerPushMessage>"
+          },
+          {
+            "name": "playerDataDelta",
+            "ty": "PlayerDataDelta"
+          }
+        ]
+      },
+      "envelope": "delta",
+      "evidence": "PC 2.7.91 Torappu.Activity.CommonVasebreaker.ActVasebreakerService.BATTLE_FINISH 和继承 DefaultFinishBattleRequest/Response 的同族 DTO。"
+    },
+    {
+      "path": "/activity/act1dp/battleStart",
+      "request": {
+        "class": "ActVasebreakerBattleStartRequest",
+        "confidence": "manual-override",
+        "base": null,
+        "fields": [
+          {
+            "name": "stageId",
+            "ty": "string"
+          },
+          {
+            "name": "squad",
+            "ty": "CommonStartBattleRequest.SquadModel"
+          },
+          {
+            "name": "assistFriend",
+            "ty": "SquadFriendData"
+          }
+        ]
+      },
+      "response": {
+        "class": "ActVasebreakerBattleStartResponse",
+        "confidence": "manual-override",
+        "base": "DefaultStartBattleResponse",
+        "fields": [
+          {
+            "name": "result",
+            "ty": "int"
+          },
+          {
+            "name": "battleId",
+            "ty": "string"
+          },
+          {
+            "name": "apFailReturn",
+            "ty": "int"
+          },
+          {
+            "name": "isApProtect",
+            "ty": "bool"
+          },
+          {
+            "name": "inApProtectPeriod",
+            "ty": "bool"
+          },
+          {
+            "name": "notifyPowerScoreNotEnoughIfFailed",
+            "ty": "bool"
+          },
+          {
+            "name": "playerDataDelta",
+            "ty": "PlayerDataDelta"
+          },
+          {
+            "name": "pushMessage",
+            "ty": "List<PlayerPushMessage>"
+          }
+        ]
+      },
+      "envelope": "delta",
+      "evidence": "PC 2.7.91 Torappu.Activity.CommonVasebreaker.ActVasebreakerService.BATTLE_START、ActVasebreakerBattleStartRequest 和继承 DefaultStartBattleResponse 的同族响应。"
     },
     {
       "path": "/activity/act24side/alchemy",

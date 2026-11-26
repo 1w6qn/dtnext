@@ -23,6 +23,7 @@ mod act45side;
 mod act46side;
 mod act54side;
 mod act55side;
+mod act_dp;
 mod activity_checkin;
 mod activity_mission;
 mod mainline_bp;
@@ -70,7 +71,8 @@ pub use resources::import_switch_releases;
 pub use request::{
     Act12SideCommand, Act24SideCommand, Act29SideCommand, Act35SideCommand, Act38SideCommand,
     FireworkWorkshopCommand,
-    Act3D0Command, Act42SideCommand, Act44SideCommand, Act46SideCommand, Act54SideCommand, ActivityMissionClaim,
+    Act3D0Command, Act42SideCommand, Act44SideCommand, Act46SideCommand, Act54SideCommand,
+    ActDpCommand, ActivityMissionClaim,
     ArcadeCommand, ArkOdcCommand, BossRushCommand, ClueOp, MailGrantItem, MainlineBpClaim, Rlv2Command, ShardRequest,
     StoryCollectionLegacyCommand,
 };
@@ -583,6 +585,7 @@ impl ShardWorker {
         self.refresh_mainline_bp(uid, ts)?;
         self.refresh_vec_break(uid, ts)?;
         self.refresh_boss_rush(uid, ts)?;
+        self.refresh_act_dp(uid, ts)?;
         self.refresh_arkodc(uid, ts)?;
         self.refresh_autochess(uid, ts)?;
         self.refresh_mission_only(uid, ts)?;
@@ -670,6 +673,7 @@ impl ShardWorker {
         self.refresh_mainline_bp(uid, ts)?;
         self.refresh_vec_break(uid, ts)?;
         self.refresh_boss_rush(uid, ts)?;
+        self.refresh_act_dp(uid, ts)?;
         self.refresh_arkodc(uid, ts)?;
         let newspaper_push = self.refresh_act55side(uid, ts)?;
         self.player_mut(uid).map_err(anyhow_to_shard)?;
@@ -5040,23 +5044,43 @@ impl ShardWorker {
             return self.quest_battle_finish_shell(uid, 1, act24_id.is_some());
         }
         let package = self.resources.package.clone();
-        let (outcome, social_patch, mut prepared, checkin_counter, volcano, volcano_unlocks, outer_open, boss_rush) = {
+        let (
+            outcome,
+            social_patch,
+            mut prepared,
+            checkin_counter,
+            volcano,
+            volcano_unlocks,
+            outer_open,
+            entry_operation,
+        ) = {
             let player = self.player_mut(uid).map_err(anyhow_to_shard)?;
             let mut prepared = player.player.fork();
             let pending = dtnext_rules::ext::ext_get(&mut prepared, &["battle", "pendingBattle"]);
             let mut outcome = dtnext_rules::standard_battle_finish_with_stats(
                 &mut prepared, package.as_deref(), now, data, battle_data,
             )?;
-            let mut boss_rush = false;
-            if outcome.applied && !outcome.is_practice && outcome.complete_state >= 2
-                && outcome.stage_id.as_deref() == Some(dtnext_rules::boss_rush::MAIN_ENTRY)
-            {
+            let mut entry_operation = None;
+            if outcome.applied && !outcome.is_practice && outcome.complete_state >= 2 {
                 if let Some(package) = package.as_deref() {
-                    let version = prepared.version();
-                    outcome.unlock_stages.extend(dtnext_rules::boss_rush::refresh(
-                        &mut prepared, package, now,
-                    )?);
-                    boss_rush = prepared.version() != version;
+                    if outcome.stage_id.as_deref() == Some(dtnext_rules::boss_rush::MAIN_ENTRY) {
+                        let version = prepared.version();
+                        outcome.unlock_stages.extend(dtnext_rules::boss_rush::refresh(
+                            &mut prepared, package, now,
+                        )?);
+                        if prepared.version() != version {
+                            entry_operation = Some(persist::OP_BOSS_RUSH);
+                        }
+                    }
+                    if outcome.stage_id.as_deref() == Some(dtnext_rules::act_dp::MAIN_ENTRY) {
+                        let version = prepared.version();
+                        outcome.unlock_stages.extend(dtnext_rules::act_dp::refresh(
+                            &mut prepared, package, now,
+                        )?);
+                        if prepared.version() != version {
+                            entry_operation = Some(persist::OP_ACT_DP);
+                        }
+                    }
                 }
             }
             let volcano = outcome.stage_id.as_deref().is_some_and(|stage| {
@@ -5154,7 +5178,7 @@ impl ShardWorker {
                 volcano,
                 volcano_unlocks,
                 outer_open,
-                boss_rush,
+                entry_operation,
             )
         };
         let stage_id = outcome.stage_id.as_deref();
@@ -5220,8 +5244,8 @@ impl ShardWorker {
             })
         }) {
             Some(persist::OP_STORY_COLLECTION)
-        } else if boss_rush {
-            Some(persist::OP_BOSS_RUSH)
+        } else if let Some(operation) = entry_operation {
+            Some(operation)
         } else if outcome.mainline_bp && self.store.is_some() {
             Some(persist::OP_MAINLINE_BP)
         } else {

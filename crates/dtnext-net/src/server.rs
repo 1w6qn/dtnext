@@ -73,6 +73,9 @@ mod activity_mission_routes;
 #[path = "arcade_routes.rs"]
 mod arcade_routes;
 
+#[path = "act_dp_routes.rs"]
+mod act_dp_routes;
+
 #[path = "boss_rush_routes.rs"]
 mod boss_rush_routes;
 
@@ -3980,6 +3983,9 @@ async fn handle_inner(
         | Handler::ActivityRewardMilestone
         | Handler::ActivityRewardAllMilestone => {
             arcade_routes::dispatch(handler, &state, &uid, &body, clock, endpoint.status).await
+        }
+        Handler::ActDpBattleStart | Handler::ActDpBattleFinish => {
+            act_dp_routes::dispatch(handler, &state, &uid, &body, clock, endpoint.status).await
         }
         Handler::BossRushBattleStart
         | Handler::BossRushBattleFinish
