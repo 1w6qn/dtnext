@@ -36,6 +36,7 @@ impl ShardWorker {
                     activity_id,
                     "act11d0" | "act5sre" | "act21side" | "act21sre" | "act24side" | "act24sre"
                         | "act25side" | "act25sre"
+                        | "act29side" | "act29sre"
                 ) {
                     let package =
                         package.ok_or_else(|| ShardError::unavailable("活动内容包不可用"))?;

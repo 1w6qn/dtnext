@@ -50,6 +50,7 @@ mod act27side;
 mod act20side;
 mod act21side;
 mod act25side;
+mod act29side;
 
 pub(crate) use act11d0::{record_wolumonde_battle, WolumondeBattle};
 pub(crate) use act24side::{record_act24side_battle, refresh_act24side_missions};
@@ -65,6 +66,10 @@ pub(crate) use act21side::{record_siracusano_battle, SiracusanoBattle};
 pub use act21side::refresh_siracusano;
 pub(crate) use act25side::record_lone_trail_battle;
 pub use act25side::refresh_lone_trail;
+pub(crate) use act29side::{
+    act29side_reward_edition, record_act29side_battle, refresh_act29side_missions,
+    refresh_tuning_missions, saved_tuning_completions,
+};
 
 pub enum ActivityClaim<'a> {
     Single(&'a str),
@@ -95,6 +100,7 @@ pub fn confirm_activity_missions(
         crate::act27side::ORIGINAL | crate::act27side::RERUN => {
             act27side::confirm(state, pkg, now, activity_id, claim)
         }
+        id if act29side::is_edition(id) => act29side::confirm_missions(state, pkg, now, id, claim),
         _ => Ok(MissionOutcome::default()),
     }
 }
@@ -128,7 +134,6 @@ const ARKHUB_MISSION_COIN_ITEM: &str = "act1arkhub_token_seal";
 /// 活动任务的存档桶名（客户端 MissionType.ACTIVITY）。
 const ACTIVITY_MISSION_TYPE: &str = "ACTIVITY";
 const ARKODC_REWARD_MISSION: &str = "ArkodcRewardGroupAtLeast";
-const TUNING_DAILY_MISSION: &str = "Act29SideCompleteDailyInvest";
 const DEEPSEA_ORIGINAL: &str = "act17side";
 const DEEPSEA_RERUN: &str = "act17sre";
 const DEEPSEA_RETRO: &str = "permanent_sub_4_Stultifera_Navis";
@@ -3561,7 +3566,7 @@ pub(crate) fn activity_battle_event_count(extra: &Value, enemies: &Value, unit: 
         .fold(0, i64::saturating_add)
 }
 
-fn deepsea_stage_condition(meta: &MissionDef, extra_info: &Value) -> bool {
+fn activity_stage_condition(meta: &MissionDef, extra_info: &Value) -> bool {
     let Some(info) = extra_info.as_object() else {
         return false;
     };
@@ -3611,7 +3616,7 @@ fn deepsea_battle_progress(meta: &MissionDef, ctx: &DeepSeaBattleMissionCtx<'_>)
             .map(|row| deepsea_stat_count(&row["Value"]))
             .fold(0i64, i64::saturating_add),
         ("CompleteStageCondition", _) if stage_matches(2) && reaches(1) => {
-            i64::from(deepsea_stage_condition(meta, ctx.extra_info))
+            i64::from(activity_stage_condition(meta, ctx.extra_info))
         }
         ("CompleteStageWithTechTree", "0") if ctx.tech_recorded && stage_matches(2) && reaches(1) => {
             let equipped = param(3)
@@ -3639,65 +3644,6 @@ pub(crate) fn on_deepsea_battle_finish(
     update_deepsea_missions(state, pkg, now, ctx.activity_id, |meta| {
         deepsea_battle_progress(meta, ctx)
     })
-}
-
-fn tuning_missions<'a>(pkg: &'a Package, id: &'a str) -> impl Iterator<Item = MissionDef> + 'a {
-    pkg.root_record(ACTIVITY_TABLE, ACTIVITY_CLASS)
-        .and_then(|root| root.list(ACTIVITY_MISSION_FIELD))
-        .into_iter()
-        .flat_map(|list| (0..list.len()).filter_map(move |index| list.table(index)))
-        .filter(move |row| {
-            row.str("MissionGroup") == Some(id) && row.str("Template") == Some(TUNING_DAILY_MISSION)
-        })
-        .filter_map(move |row| {
-            Some(meta_from_record(pkg, row.str("Id")?, &row, Some(ACTIVITY_MISSION_TYPE)))
-        })
-}
-
-pub(crate) fn saved_tuning_completions(state: &mut PlayerState, pkg: &Package, id: &str) -> i64 {
-    tuning_missions(pkg, id).map(|meta| {
-        if state_of(state, &meta.ty, &meta.id) == MISSION_STATE_CLAIMED {
-            param_at(&meta, 1).parse::<i64>().unwrap_or(0)
-        } else {
-            progress_of(state, &meta).first().map(|(_, value)| *value).unwrap_or(0)
-        }
-    }).max().unwrap_or(0)
-}
-
-pub(crate) fn refresh_tuning_missions(
-    state: &mut PlayerState,
-    pkg: &Package,
-    now: i64,
-    activity_id: &str,
-) -> Result<(), RuleError> {
-    let Some(group) = activity_group(pkg, activity_id) else {
-        return Ok(());
-    };
-    let count = crate::act29side::daily_completed(state, activity_id);
-    for meta in tuning_missions(pkg, activity_id) {
-        refresh_tuning_mission(state, pkg, now, &meta, &group, count)?;
-    }
-    Ok(())
-}
-
-fn refresh_tuning_mission(
-    state: &mut PlayerState,
-    pkg: &Package,
-    now: i64,
-    meta: &MissionDef,
-    group: &GroupDef,
-    count: i64,
-) -> Result<bool, RuleError> {
-    let target = param_at(meta, 1).parse::<i64>().unwrap_or(0);
-    if param_at(meta, 0) != "0" || target <= 0
-        || state_of(state, &meta.ty, &meta.id) == MISSION_STATE_CLAIMED
-        || !conditions_met(state, pkg, meta)
-        || !activity_reward_window_open(state, pkg, now, meta, group)
-    {
-        return Ok(false);
-    }
-    let saved = progress_of(state, meta).first().map(|(_, value)| *value).unwrap_or(0);
-    write_node(state, meta, MISSION_STATE_ACTIVE, target, saved.max(count))
 }
 
 /// 特勤干员任务：SpecialOperatorTable.NodeUnlockMissionData 以任务 id 为键（dict）。
@@ -3846,9 +3792,9 @@ fn confirm_loaded_activity_mission(
             return Ok(());
         }
     }
-    if v2 && meta.template == TUNING_DAILY_MISSION {
-        let count = crate::act29side::daily_completed(state, &meta.mission_group);
-        out.changed |= refresh_tuning_mission(state, pkg, now, meta, group, count)?;
+    let is_act29side = act29side::is_edition(&meta.mission_group);
+    if is_act29side {
+        out.changed |= act29side::refresh_claim(state, pkg, now, meta, group)?;
     }
     if v2 && matches!(meta.mission_group.as_str(), crate::act11d0::ORIGINAL | crate::act11d0::RERUN) {
         return act11d0::claim(state, pkg, now, meta, group, out);
@@ -3862,7 +3808,7 @@ fn confirm_loaded_activity_mission(
         || !progress_full(state, meta)
         || !conditions_met(state, pkg, meta)
         || !activity_reward_window_open(state, pkg, now, meta, group)
-        || (siracusano && stage_state(state, "main_01-10") < 2)
+        || ((siracusano || is_act29side) && stage_state(state, "main_01-10") < 2)
         || (lone_trail && !crate::act25side::content::stage_clear(state, crate::act25side::content::ENTRY_STAGE))
     {
         return Ok(());
@@ -3871,6 +3817,8 @@ fn confirm_loaded_activity_mission(
         std::borrow::Cow::Owned(act21side::claim_rewards(state, pkg, meta)?)
     } else if lone_trail {
         std::borrow::Cow::Owned(act25side::claim_rewards(state, pkg, meta)?)
+    } else if is_act29side {
+        std::borrow::Cow::Owned(act29side::claim_rewards(state, pkg, meta)?)
     } else if meta.mission_group == crate::act13d5::RERUN {
         std::borrow::Cow::Owned(meta.rewards.iter().cloned()
             .flat_map(|reward| crate::template_shop::casimir_rerun_rewards(pkg, state, reward))
@@ -3916,6 +3864,9 @@ fn confirm_loaded_activity_mission(
     }
     if lone_trail {
         crate::medal_progress::settle_lone_trail_medals(state, pkg, now)?;
+    }
+    if is_act29side {
+        crate::medal_progress::settle_tuning_medals(state, pkg, now)?;
     }
     Ok(())
 }
