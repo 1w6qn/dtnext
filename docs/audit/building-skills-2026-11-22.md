@@ -56,7 +56,7 @@
 
 1. **控制中枢字段投影**：`hire.spUp{base,up}`、`sSpeed`、`roomSpeed` 等子字段没有完整投影；当前主要保证规则计算和生产消费链，不声称客户端所有展示字段齐全。
 2. **会客室倾向**：当前 `tendency.rs` 使用固定步长 `0.30`、最多 10 层；基础权重、暖机斜率、叠加上限及部分已拥有/未拥有倾向没有可靠官服对照。内容包描述没有说明“已拥有”按库存还是线索板判定，当前按板处理，待官服存档确认。载荷版本 35 已修正 `meet_team&char` 的同伴来源，并将 `control_clue_cost` 限定为放大会客室实际产生的倾向；这只收口作用域，不校准概率参数。
-3. **加工站 DTO**：`activeBonus` 已投影九色鹿的已证实配置；`frate`、`fFix`、按配方的 `costFormula` 仍没有非空官服样本，不猜测数值。条件技能在合成结算中有实现，不应据 DTO 空字段误判为全完成。合成 WAL 版本 3 已将铁匠天赋的成本与余料利用的副产物概率同时限定到异铁组产物 `30043`；版本 1/2 保留原作用域。
+3. **加工站 DTO**：`activeBonus` 已投影九色鹿的已证实配置；`frate`、`fFix`、按配方的 `costFormula` 仍没有非空官服样本，不猜测数值。心情成本四字段（`cost`/`costRe`/`costForce`/`costDevide`）的 `limit`/`from`/`reduction`/`change`/`cost` 均为 **raw AP**（360000/点）：客户端用配方 `moodCost`（内容包 `ApCost`，raw AP）与 `limit`/`from` 比较，2024 官服响应 `account_syncStatus_res_1008` 的 `costRe.from=720000`、`change=-360000` 直接印证 2 点 / -1 点；旧投影误写点数，现已换算。条件技能在合成结算中有实现，不应据 DTO 空字段误判为全完成。合成 WAL 版本 3 已将铁匠天赋的成本与余料利用的副产物概率同时限定到异铁组产物 `30043`；版本 1/2 保留原作用域。
    - 2.7.91 内容包对照：配方 `26`（`30043`）与配方 `29`（`30033`）的基础心情成本都是 2 点；同时启用两条异铁组技能后，前者变为 1 点、副产物倍率 1.9，后者仍是 2 点、倍率 1.0。探针覆盖当前规则函数；历史 WAL 兼容仅经代码核对，未做整条日志回放。
    - 九色鹿蓄力已由合成 WAL v4 修正。官服进驻响应 `building_assignChar_res_1159.json` 与合成响应 `building_workshopSynthesis_res_1173.json` 显示：`activeBonus` 是技能配置，`status.workshop.bonus` 才是计数。因果的 `apCond` 为 `1440000` raw AP、`bonusNeed` 为 `40`；服务端已按同一结构投影，业报使用已知的 8 点/80 点档位。`frate`、`costFormula`、`fFix.asRarity` 仍没有非空样本，暂不据字段名猜测数值语义。
 4. **回收站字段语义**：输出池 `TargetTags` 是 `vec<string>`，其中一些值能解析为物品 ID，但与加速输入表不是一一对应；不能把它当作回收输入过滤条件。2.7.91 客户端元数据将 `_LoadPoolItems` / `_FindDuplicates` 列在产物池详情弹窗类下，但本地映射未取得方法体，不能据此断言字段用途。请求与 `productList` 也未记录日常产物的输入来源。`IsNew`、`RecycleTwoPersonUnlockLevel` 同样仅确认存在，未确认应由服务端如何投影；额外池计数与提效软/硬上限仍缺官服状态对照。

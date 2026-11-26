@@ -17,6 +17,12 @@
 //! - 九色鹿「因果/业报」→ `activeBonus` 的 `apCond` / `bonusNeed` 配置；计数仍保存在
 //!   `building.status.workshop.bonus`，不写入房间 buff。
 //!
+//! 线格式的 `limit` / `from` / `reduction` / `change` / `cost` 均为 **raw AP**
+//! （360000/点）：客户端直接用 `Formula.moodCost`（内容包 `ApCost`，raw AP）比较
+//! `limit` / `from`；真实官服档 `account_syncStatus_res_1008` 的
+//! `costRe {type:"W_SKILL", from:720000, change:-360000}` 也是 2 点 / -1 点的 raw AP。
+//! 合成解析器内部仍以点为单位，投影时统一换算。
+//!
 //! 未投影（参考实现同样不产生）：`frate`（加工站充能）、`fFix`（固定副产物）、
 //! `costFormula`（按配方 id 的减免）、以及条件/计数型技能（`workshop_formula_dorm`、
 //! `workshop_formula_drop`、`&ext`、`workshop_formula_frost` 资源点加成等）。
@@ -106,6 +112,10 @@ fn json_number(value: f64) -> Value {
     }
 }
 
+fn ap_raw(points: f64) -> f64 {
+    points * crate::mood::MOOD_AP_PER_POINT as f64
+}
+
 fn parse_number(raw: &str) -> Option<f64> {
     let cleaned = raw.trim().trim_end_matches('%').trim();
     cleaned.parse::<f64>().ok()
@@ -182,27 +192,27 @@ fn project_buff(out: &mut Value, buff: &ActiveBuff, fixed_ap_cost: bool) {
         };
         match rule.kind {
             CostRuleKind::Absolute => {
-                out["costForce"] = json!({"type": first_type, "cost": json_number(rule.amount)});
+                out["costForce"] = json!({"type": first_type, "cost": json_number(ap_raw(rule.amount))});
             }
             CostRuleKind::Divide => {
                 out["costDevide"] = json!({
                     "type": first_type,
-                    "limit": rule.need.round() as i64,
+                    "limit": ap_raw(rule.need).round() as i64,
                     "denominator": json_number(rule.amount),
                 });
             }
             CostRuleKind::Delta if rule.threshold => {
                 out["costRe"] = json!({
                     "type": first_type,
-                    "from": rule.need.round() as i64,
-                    "change": json_number(rule.amount),
+                    "from": ap_raw(rule.need).round() as i64,
+                    "change": json_number(ap_raw(rule.amount)),
                 });
             }
             CostRuleKind::Delta => {
                 out["cost"] = json!({
                     "type": first_type,
-                    "limit": rule.need.round() as i64,
-                    "reduction": json_number(rule.amount.abs()),
+                    "limit": ap_raw(rule.need).round() as i64,
+                    "reduction": json_number(ap_raw(rule.amount.abs())),
                 });
             }
         }
@@ -215,7 +225,7 @@ fn project_buff(out: &mut Value, buff: &ActiveBuff, fixed_ap_cost: bool) {
             &description[description.find("心情消耗恒定为").unwrap_or(0)..],
             "<@cc.vup>",
         ) {
-            out["costForce"] = json!({"type": first_type, "cost": json_number(cost)});
+            out["costForce"] = json!({"type": first_type, "cost": json_number(ap_raw(cost))});
         }
         return;
     }
@@ -229,7 +239,7 @@ fn project_buff(out: &mut Value, buff: &ActiveBuff, fixed_ap_cost: bool) {
         if let (Some(denominator), Some(limit)) = (denominator, limit) {
             out["costDevide"] = json!({
                 "type": first_type,
-                "limit": limit.round() as i64,
+                "limit": ap_raw(limit).round() as i64,
                 "denominator": json_number(denominator),
             });
         }
@@ -247,14 +257,14 @@ fn project_buff(out: &mut Value, buff: &ActiveBuff, fixed_ap_cost: bool) {
                 if between.contains("以上") {
                     out["costRe"] = json!({
                         "type": first_type,
-                        "from": limit.round() as i64,
-                        "change": json_number(change),
+                        "from": ap_raw(limit).round() as i64,
+                        "change": json_number(ap_raw(change)),
                     });
                 } else {
                     out["cost"] = json!({
                         "type": first_type,
-                        "limit": limit.round() as i64,
-                        "reduction": json_number(change.abs()),
+                        "limit": ap_raw(limit).round() as i64,
+                        "reduction": json_number(ap_raw(change.abs())),
                     });
                 }
             }
