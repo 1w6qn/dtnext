@@ -42,6 +42,7 @@ use crate::{GrantedItem, RuleError};
 
 #[path = "mission_rewards_v2.rs"]
 mod mission_rewards_v2;
+mod guide_v3;
 
 const MISSION_TABLE: &str = "mission_table";
 const ACTIVITY_TABLE: &str = "activity_table";
@@ -2482,7 +2483,21 @@ pub fn refresh_missions(
     touched += sync_sub_missions(state, pkg)?;
     touched += unlock_ready_missions(state, pkg)?;
     touched += refresh_active(state, pkg)?;
+    touched += guide_v3::refresh(state, pkg, now)?;
     Ok(touched)
+}
+
+pub(crate) fn on_newcomer_unlock(
+    state: &mut PlayerState,
+    pkg: &Package,
+    stage_id: &str,
+    now: i64,
+) -> Result<(), RuleError> {
+    if stage_id == crate::open_server::v3::UNLOCK_STAGE {
+        crate::open_server::v3::refresh_daily(state, pkg, now)?;
+        guide_v3::refresh(state, pkg, now)?;
+    }
+    Ok(())
 }
 
 /// 主线任务没有显式 PreMissionIds，按官方编号推进下一条。
@@ -3062,6 +3077,9 @@ fn confirm_one_version(
     out: &mut MissionOutcome,
     v2: bool,
 ) -> Result<(), RuleError> {
+    if mission_id.starts_with("newguide_") {
+        return guide_v3::confirm(state, pkg, now, mission_id, out);
+    }
     let Some(meta) = load_mission(pkg, mission_id) else {
         return confirm_data_only_mission(state, pkg, now, mission_id, out, v2);
     };
@@ -3314,9 +3332,15 @@ fn auto_confirm_missions_version(
     if mission_type.is_empty() {
         return Ok(out);
     }
-    let ids = state
+    if mission_type == guide_v3::BUCKET {
+        guide_v3::refresh(state, pkg, now)?;
+    }
+    let mut ids = state
         .object_keys(&["mission", "missions", mission_type])
         .unwrap_or_default();
+    if mission_type == guide_v3::BUCKET {
+        ids.sort_unstable();
+    }
     for mission_id in ids {
         confirm_one_version(state, pkg, now, &mission_id, &mut out, v2)?;
     }

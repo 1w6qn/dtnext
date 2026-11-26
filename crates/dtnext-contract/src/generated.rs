@@ -884,7 +884,7 @@ pub struct Endpoint {
     pub client_types: bool,
 }
 
-pub const ENDPOINT_COUNT: usize = 443;
+pub const ENDPOINT_COUNT: usize = 447;
 
 pub static ENDPOINTS: &[Endpoint] = &[
     Endpoint { service: "/account/login", path: "/account/login", method: Method::Post, request: Some("LoginRequest"), response: "LoginResponse", envelope: EnvelopeKind::Plain, priority: 0, status: 200, implemented: true, source: "client-observed", handler: Some(Handler::Login), auth: false, client_surface: true, client_types: true },
@@ -896,6 +896,8 @@ pub static ENDPOINTS: &[Endpoint] = &[
     Endpoint { service: "/activity/actBlessOnly/getCheckInReward", path: "/activity/actBlessOnly/getCheckInReward", method: Method::Post, request: Some("ActivityBlessingCheckInRequest"), response: "ActivityCheckInResponse", envelope: EnvelopeKind::Delta, priority: 1, status: 200, implemented: true, source: "client-observed", handler: Some(Handler::ActivityCheckin), auth: true, client_surface: false, client_types: false },
     Endpoint { service: "/activity/actCheckinAccess/getCheckInReward", path: "/activity/actCheckinAccess/getCheckInReward", method: Method::Post, request: Some("ActivityAccessCheckInRequest"), response: "ActivityCheckInResponse", envelope: EnvelopeKind::Delta, priority: 1, status: 200, implemented: true, source: "client-observed", handler: Some(Handler::ActivityCheckin), auth: true, client_surface: false, client_types: false },
     Endpoint { service: "/activity/actCheckinvs/sign", path: "/activity/actCheckinvs/sign", method: Method::Post, request: Some("ActivityCheckInVsSignRequest"), response: "ActivityCheckInResponse", envelope: EnvelopeKind::Delta, priority: 1, status: 200, implemented: true, source: "client-observed", handler: Some(Handler::ActivityCheckin), auth: true, client_surface: false, client_types: false },
+    Endpoint { service: "/activity/actRewardOnly/getReward", path: "/activity/actRewardOnly/getReward", method: Method::Post, request: Some("ActivityRewardOnlyGetRewardRequest"), response: "ActivityRewardOnlyGetRewardResponse", envelope: EnvelopeKind::Delta, priority: 1, status: 200, implemented: true, source: "client-observed", handler: Some(Handler::ActivityCheckin), auth: true, client_surface: false, client_types: false },
+    Endpoint { service: "/activity/actRewardOnly/setChoice", path: "/activity/actRewardOnly/setChoice", method: Method::Post, request: Some("ActivityRewardOnlySetChoiceRequest"), response: "ActivityRewardOnlySetChoiceResponse", envelope: EnvelopeKind::Delta, priority: 1, status: 200, implemented: true, source: "client-observed", handler: Some(Handler::ActivityCheckin), auth: true, client_surface: false, client_types: false },
     Endpoint { service: "/activity/arcade/battleFinish", path: "/activity/arcade/battleFinish", method: Method::Post, request: Some("ActivityMiniBattleFinishRequest"), response: "ActivityMiniBattleFinishResponse", envelope: EnvelopeKind::Delta, priority: 1, status: 200, implemented: true, source: "client-decompiled", handler: Some(Handler::ActivityArcadeBattleFinish), auth: true, client_surface: true, client_types: false },
     Endpoint { service: "/activity/arcade/battleStart", path: "/activity/arcade/battleStart", method: Method::Post, request: Some("ActivityMiniBattleStartRequest"), response: "ActivityMiniBattleStartResponse", envelope: EnvelopeKind::Delta, priority: 1, status: 200, implemented: true, source: "client-decompiled", handler: Some(Handler::ActivityArcadeBattleStart), auth: true, client_surface: true, client_types: false },
     Endpoint { service: "/activity/arkhub/enterHall", path: "/activity/arkhub/enterHall", method: Method::Post, request: Some("ActArkhubEnterHallRequest"), response: "ActArkhubEnterHallResponse", envelope: EnvelopeKind::Delta, priority: 1, status: 200, implemented: true, source: "client-decompiled", handler: Some(Handler::ArkhubEnterHall), auth: true, client_surface: false, client_types: false },
@@ -1147,6 +1149,8 @@ pub static ENDPOINTS: &[Endpoint] = &[
     Endpoint { service: "/npcAudio/changeLan", path: "/npcAudio/changeLan", method: Method::Post, request: Some("NpcAudioChangeLanRequest"), response: "NpcAudioChangeLanResponse", envelope: EnvelopeKind::Delta, priority: 1, status: 200, implemented: true, source: "client-observed", handler: Some(Handler::NpcAudioChangeLan), auth: true, client_surface: true, client_types: false },
     Endpoint { service: "/online/v1/loginout", path: "/online/v1/loginout", method: Method::Post, request: Some("OnlineLoginoutRequest"), response: "OnlineLoginoutResponse", envelope: EnvelopeKind::Plain, priority: 1, status: 200, implemented: true, source: "client-observed", handler: Some(Handler::OnlineLoginout), auth: true, client_surface: true, client_types: false },
     Endpoint { service: "/online/v1/ping", path: "/online/v1/ping", method: Method::Post, request: Some("OnlinePingRequest"), response: "OnlinePingResponse", envelope: EnvelopeKind::Plain, priority: 1, status: 200, implemented: true, source: "client-observed", handler: Some(Handler::OnlinePing), auth: true, client_surface: true, client_types: false },
+    Endpoint { service: "/openServerV3/getCheckInReward", path: "/openServerV3/getCheckInReward", method: Method::Post, request: Some("OpenServerV3GetCheckInRewardRequest"), response: "OpenServerV3GetCheckInRewardResponse", envelope: EnvelopeKind::Delta, priority: 1, status: 200, implemented: true, source: "client-observed", handler: Some(Handler::ActivityCheckin), auth: true, client_surface: false, client_types: false },
+    Endpoint { service: "/openServerV3/getMilestoneReward", path: "/openServerV3/getMilestoneReward", method: Method::Post, request: Some("OpenServerV3GetMilestoneRewardRequest"), response: "OpenServerV3GetMilestoneRewardResponse", envelope: EnvelopeKind::Delta, priority: 1, status: 200, implemented: true, source: "client-observed", handler: Some(Handler::ActivityCheckin), auth: true, client_surface: false, client_types: false },
     Endpoint { service: "/pay/confirmOrder", path: "/pay/confirmOrder", method: Method::Post, request: Some("PayConfirmOrderRequest"), response: "PayConfirmOrderResponse", envelope: EnvelopeKind::Delta, priority: 1, status: 200, implemented: true, source: "client-observed", handler: Some(Handler::PayConfirmOrder), auth: true, client_surface: true, client_types: false },
     Endpoint { service: "/pay/confirmOrderAppstore", path: "/pay/confirmOrderAppstore", method: Method::Post, request: Some("PayConfirmOrderAppstoreRequest"), response: "PayConfirmOrderAppstoreResponse", envelope: EnvelopeKind::Delta, priority: 1, status: 200, implemented: true, source: "client-observed", handler: Some(Handler::PayConfirmOrderAppstore), auth: true, client_surface: true, client_types: false },
     Endpoint { service: "/pay/confirmOrderAppstoreNew", path: "/pay/confirmOrderAppstoreNew", method: Method::Post, request: Some("PayConfirmOrderAppstoreNewRequest"), response: "PayConfirmOrderAppstoreNewResponse", envelope: EnvelopeKind::Delta, priority: 1, status: 200, implemented: true, source: "client-observed", handler: Some(Handler::PayConfirmOrderAppstoreNew), auth: true, client_surface: true, client_types: false },
@@ -2298,45 +2302,62 @@ pub mod request {
         }
     }
 
-    /// /activity/actBlessOnly/changeFestivalChar 的请求体（ActivityBlessingFestivalCharRequest；body mode optional-object）。
+    /// /activity/actBlessOnly/changeFestivalChar 的请求体（ActivityBlessingFestivalCharRequest；body mode strict-object）。
     #[derive(Debug, Clone, Default, PartialEq)]
     pub struct ActivityBlessingFestivalCharRequest {
+        pub activity_id: String,
+        pub index: i64,
+        pub new_char: String,
     }
 
     impl ActivityBlessingFestivalCharRequest {
-        pub const BODY_MODE: BodyMode = BodyMode::OptionalObject;
+        pub const BODY_MODE: BodyMode = BodyMode::StrictObject;
 
         pub fn parse(bytes: &[u8]) -> Result<Self, BodyError> {
-            let _body = Body::parse(bytes, Self::BODY_MODE)?;
-            Ok(Self::default())
+            let body = Body::parse(bytes, Self::BODY_MODE)?;
+            Ok(Self {
+                activity_id: body.required_string(&["activityId"])?,
+                index: body.required_i64(&["index"])?,
+                new_char: body.required_string(&["newChar"])?,
+            })
         }
     }
 
-    /// /activity/actBlessOnly/getCheckInReward 的请求体（ActivityBlessingCheckInRequest；body mode optional-object）。
+    /// /activity/actBlessOnly/getCheckInReward 的请求体（ActivityBlessingCheckInRequest；body mode strict-object）。
     #[derive(Debug, Clone, Default, PartialEq)]
     pub struct ActivityBlessingCheckInRequest {
+        pub activity_id: String,
+        pub index: i64,
+        pub is_festival: i64,
     }
 
     impl ActivityBlessingCheckInRequest {
-        pub const BODY_MODE: BodyMode = BodyMode::OptionalObject;
+        pub const BODY_MODE: BodyMode = BodyMode::StrictObject;
 
         pub fn parse(bytes: &[u8]) -> Result<Self, BodyError> {
-            let _body = Body::parse(bytes, Self::BODY_MODE)?;
-            Ok(Self::default())
+            let body = Body::parse(bytes, Self::BODY_MODE)?;
+            Ok(Self {
+                activity_id: body.required_string(&["activityId"])?,
+                index: body.required_i64(&["index"])?,
+                is_festival: body.required_i64(&["isFestival"])?,
+            })
         }
     }
 
-    /// /activity/actCheckinAccess/getCheckInReward 的请求体（ActivityAccessCheckInRequest；body mode optional-object）。
+    /// /activity/actCheckinAccess/getCheckInReward 的请求体（ActivityAccessCheckInRequest；body mode strict-object）。
     #[derive(Debug, Clone, Default, PartialEq)]
     pub struct ActivityAccessCheckInRequest {
+        pub activity_id: String,
     }
 
     impl ActivityAccessCheckInRequest {
-        pub const BODY_MODE: BodyMode = BodyMode::OptionalObject;
+        pub const BODY_MODE: BodyMode = BodyMode::StrictObject;
 
         pub fn parse(bytes: &[u8]) -> Result<Self, BodyError> {
-            let _body = Body::parse(bytes, Self::BODY_MODE)?;
-            Ok(Self::default())
+            let body = Body::parse(bytes, Self::BODY_MODE)?;
+            Ok(Self {
+                activity_id: body.required_string(&["activityId"])?,
+            })
         }
     }
 
@@ -2355,6 +2376,44 @@ pub mod request {
             Ok(Self {
                 act_id: body.required_string(&["actId"])?,
                 taste_choice: body.required_i64(&["tasteChoice"])?,
+            })
+        }
+    }
+
+    /// /activity/actRewardOnly/getReward 的请求体（ActivityRewardOnlyGetRewardRequest；body mode strict-object）。
+    #[derive(Debug, Clone, Default, PartialEq)]
+    pub struct ActivityRewardOnlyGetRewardRequest {
+        pub activity_id: String,
+        pub pool_id: String,
+    }
+
+    impl ActivityRewardOnlyGetRewardRequest {
+        pub const BODY_MODE: BodyMode = BodyMode::StrictObject;
+
+        pub fn parse(bytes: &[u8]) -> Result<Self, BodyError> {
+            let body = Body::parse(bytes, Self::BODY_MODE)?;
+            Ok(Self {
+                activity_id: body.required_string(&["activityId"])?,
+                pool_id: body.required_string(&["poolId"])?,
+            })
+        }
+    }
+
+    /// /activity/actRewardOnly/setChoice 的请求体（ActivityRewardOnlySetChoiceRequest；body mode strict-object）。
+    #[derive(Debug, Clone, Default, PartialEq)]
+    pub struct ActivityRewardOnlySetChoiceRequest {
+        pub activity_id: String,
+        pub pool_id: String,
+    }
+
+    impl ActivityRewardOnlySetChoiceRequest {
+        pub const BODY_MODE: BodyMode = BodyMode::StrictObject;
+
+        pub fn parse(bytes: &[u8]) -> Result<Self, BodyError> {
+            let body = Body::parse(bytes, Self::BODY_MODE)?;
+            Ok(Self {
+                activity_id: body.required_string(&["activityId"])?,
+                pool_id: body.required_string(&["poolId"])?,
             })
         }
     }
@@ -2592,6 +2651,7 @@ pub mod request {
     #[derive(Debug, Clone, Default, PartialEq)]
     pub struct ActivityAllPlayerBehaviorRewardRequest {
         pub activity_id: String,
+        pub all_behavior_id: String,
     }
 
     impl ActivityAllPlayerBehaviorRewardRequest {
@@ -2601,6 +2661,7 @@ pub mod request {
             let body = Body::parse(bytes, Self::BODY_MODE)?;
             Ok(Self {
                 activity_id: body.required_string(&["activityId"])?,
+                all_behavior_id: body.required_string(&["allBehaviorId"])?,
             })
         }
     }
@@ -2691,6 +2752,7 @@ pub mod request {
     #[derive(Debug, Clone, Default, PartialEq)]
     pub struct ActivityCheckInVideoRewardRequest {
         pub activity_id: String,
+        pub index: i64,
     }
 
     impl ActivityCheckInVideoRewardRequest {
@@ -2700,6 +2762,7 @@ pub mod request {
             let body = Body::parse(bytes, Self::BODY_MODE)?;
             Ok(Self {
                 activity_id: body.required_string(&["activityId"])?,
+                index: body.required_i64(&["index"])?,
             })
         }
     }
@@ -2739,6 +2802,8 @@ pub mod request {
     #[derive(Debug, Clone, Default, PartialEq)]
     pub struct ActivityCheckInAccessRequest {
         pub activity_id: String,
+        pub index: Option<i64>,
+        pub is_festival: Option<i64>,
     }
 
     impl ActivityCheckInAccessRequest {
@@ -2748,6 +2813,8 @@ pub mod request {
             let body = Body::parse(bytes, Self::BODY_MODE)?;
             Ok(Self {
                 activity_id: body.required_string(&["activityId"])?,
+                index: body.i64(&["index"])?,
+                is_festival: body.i64(&["isFestival"])?,
             })
         }
     }
@@ -2826,6 +2893,7 @@ pub mod request {
     #[derive(Debug, Clone, Default, PartialEq)]
     pub struct ActivityPrayOnlyRewardRequest {
         pub activity_id: String,
+        pub pray_array: serde_json::Value,
     }
 
     impl ActivityPrayOnlyRewardRequest {
@@ -2835,6 +2903,7 @@ pub mod request {
             let body = Body::parse(bytes, Self::BODY_MODE)?;
             Ok(Self {
                 activity_id: body.required_string(&["activityId"])?,
+                pray_array: body.required_json(&["prayArray"])?,
             })
         }
     }
@@ -6799,6 +6868,40 @@ pub mod request {
             Ok(Self {
                 id: body.required_string(&["id"])?,
                 voice_lan: body.required_string(&["voiceLan"])?,
+            })
+        }
+    }
+
+    /// /openServerV3/getCheckInReward 的请求体（OpenServerV3GetCheckInRewardRequest；body mode strict-object）。
+    #[derive(Debug, Clone, Default, PartialEq)]
+    pub struct OpenServerV3GetCheckInRewardRequest {
+        pub index: i64,
+    }
+
+    impl OpenServerV3GetCheckInRewardRequest {
+        pub const BODY_MODE: BodyMode = BodyMode::StrictObject;
+
+        pub fn parse(bytes: &[u8]) -> Result<Self, BodyError> {
+            let body = Body::parse(bytes, Self::BODY_MODE)?;
+            Ok(Self {
+                index: body.required_i64(&["index"])?,
+            })
+        }
+    }
+
+    /// /openServerV3/getMilestoneReward 的请求体（OpenServerV3GetMilestoneRewardRequest；body mode strict-object）。
+    #[derive(Debug, Clone, Default, PartialEq)]
+    pub struct OpenServerV3GetMilestoneRewardRequest {
+        pub levels: serde_json::Value,
+    }
+
+    impl OpenServerV3GetMilestoneRewardRequest {
+        pub const BODY_MODE: BodyMode = BodyMode::StrictObject;
+
+        pub fn parse(bytes: &[u8]) -> Result<Self, BodyError> {
+            let body = Body::parse(bytes, Self::BODY_MODE)?;
+            Ok(Self {
+                levels: body.required_json(&["levels"])?,
             })
         }
     }

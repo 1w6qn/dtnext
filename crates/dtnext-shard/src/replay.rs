@@ -5095,37 +5095,6 @@ impl<'a> Context<'a> {
                     );
                 }
             }
-            OP_CHECK_IN => {
-                let Some(package) = package.map(|value| &**value) else {
-                    return;
-                };
-                match dtnext_rules::checkin::legacy::check_in(state, package, record.ts) {
-                    Ok(outcome) => {
-                        // 与 HTTP 路径同口径：只有真正发出发签到奖励才计入勋章累计。
-                        if !outcome.sign_in.is_empty() {
-                            dtnext_rules::record_checkin(state);
-                            if let Err(err) =
-                                dtnext_rules::medal_progress::settle_event_counter_medals(
-                                    state,
-                                    package,
-                                    record.ts,
-                                    "TotalCheckinCount",
-                                )
-                            {
-                                tracing::warn!(error = %err, "replay check-in medals failed");
-                            }
-                        }
-                    }
-                    Err(err) => {
-                        tracing::warn!(
-                            seq = record.seq,
-                            uid = %record.uid,
-                            error = %err,
-                            "replay checkIn failed; skipping (original request did not apply)"
-                        );
-                    }
-                }
-            }
             OP_TEAM_COLLECTION_REWARD => {
                 let Some(payload) = record_payload(record) else {
                     return;

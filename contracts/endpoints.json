@@ -8125,7 +8125,8 @@
       "body": {
         "mode": "strict-object",
         "fields": [
-          { "name": "activity_id", "wire": ["activityId"], "ty": "string", "required": true, "source": "client" }
+          { "name": "activity_id", "wire": ["activityId"], "ty": "string", "required": true, "source": "client" },
+          { "name": "pray_array", "wire": ["prayArray"], "ty": "json", "required": true, "source": "client" }
         ]
       },
       "handler": "activity-checkin",
@@ -8169,7 +8170,8 @@
       "body": {
         "mode": "strict-object",
         "fields": [
-          { "name": "activity_id", "wire": ["activityId"], "ty": "string", "required": true, "source": "client" }
+          { "name": "activity_id", "wire": ["activityId"], "ty": "string", "required": true, "source": "client" },
+          { "name": "index", "wire": ["index"], "ty": "i64", "required": true, "source": "client" }
         ]
       },
       "handler": "activity-checkin",
@@ -8236,7 +8238,8 @@
       "body": {
         "mode": "strict-object",
         "fields": [
-          { "name": "activity_id", "wire": ["activityId"], "ty": "string", "required": true, "source": "client" }
+          { "name": "activity_id", "wire": ["activityId"], "ty": "string", "required": true, "source": "client" },
+          { "name": "all_behavior_id", "wire": ["allBehaviorId"], "ty": "string", "required": true, "source": "client" }
         ]
       },
       "handler": "activity-checkin",
@@ -8258,7 +8261,9 @@
       "body": {
         "mode": "strict-object",
         "fields": [
-          { "name": "activity_id", "wire": ["activityId"], "ty": "string", "required": true, "source": "client" }
+          { "name": "activity_id", "wire": ["activityId"], "ty": "string", "required": true, "source": "client" },
+          { "name": "index", "wire": ["index"], "ty": "i64", "required": false, "source": "client" },
+          { "name": "is_festival", "wire": ["isFestival"], "ty": "i64", "required": false, "source": "client" }
         ]
       },
       "handler": "activity-checkin",
@@ -8301,7 +8306,14 @@
       "source": "client-observed",
       "surface": "generic",
       "type_source": "internal",
-      "body": { "mode": "optional-object", "fields": [] },
+      "body": {
+        "mode": "strict-object",
+        "fields": [
+          { "name": "activity_id", "wire": ["activityId"], "ty": "string", "required": true, "source": "client" },
+          { "name": "index", "wire": ["index"], "ty": "i64", "required": true, "source": "client" },
+          { "name": "is_festival", "wire": ["isFestival"], "ty": "i64", "required": true, "source": "client" }
+        ]
+      },
       "handler": "activity-checkin",
       "auth": true
     },
@@ -8318,7 +8330,14 @@
       "source": "client-observed",
       "surface": "generic",
       "type_source": "internal",
-      "body": { "mode": "optional-object", "fields": [] },
+      "body": {
+        "mode": "strict-object",
+        "fields": [
+          { "name": "activity_id", "wire": ["activityId"], "ty": "string", "required": true, "source": "client" },
+          { "name": "index", "wire": ["index"], "ty": "i64", "required": true, "source": "client" },
+          { "name": "new_char", "wire": ["newChar"], "ty": "string", "required": true, "source": "client" }
+        ]
+      },
       "handler": "activity-checkin",
       "auth": true
     },
@@ -8335,7 +8354,12 @@
       "source": "client-observed",
       "surface": "generic",
       "type_source": "internal",
-      "body": { "mode": "optional-object", "fields": [] },
+      "body": {
+        "mode": "strict-object",
+        "fields": [
+          { "name": "activity_id", "wire": ["activityId"], "ty": "string", "required": true, "source": "client" }
+        ]
+      },
       "handler": "activity-checkin",
       "auth": true
     },
@@ -8356,6 +8380,96 @@
         "mode": "strict-object",
         "fields": [
           { "name": "activity_id", "wire": ["activityId"], "ty": "string", "required": true, "source": "client" }
+        ]
+      },
+      "handler": "activity-checkin",
+      "auth": true
+    },
+    {
+      "service": "activity/actRewardOnly/setChoice",
+      "path": "/activity/actRewardOnly/setChoice",
+      "method": "POST",
+      "request": "ActivityRewardOnlySetChoiceRequest",
+      "response": "ActivityRewardOnlySetChoiceResponse",
+      "envelope": "delta",
+      "priority": 1,
+      "status": 200,
+      "state": "implemented",
+      "source": "client-observed",
+      "surface": "generic",
+      "type_source": "internal",
+      "body": {
+        "mode": "strict-object",
+        "fields": [
+          { "name": "activity_id", "wire": ["activityId"], "ty": "string", "required": true, "source": "client" },
+          { "name": "pool_id", "wire": ["poolId"], "ty": "string", "required": true, "source": "client" }
+        ]
+      },
+      "handler": "activity-checkin",
+      "auth": true
+    },
+    {
+      "service": "activity/actRewardOnly/getReward",
+      "path": "/activity/actRewardOnly/getReward",
+      "method": "POST",
+      "request": "ActivityRewardOnlyGetRewardRequest",
+      "response": "ActivityRewardOnlyGetRewardResponse",
+      "envelope": "delta",
+      "priority": 1,
+      "status": 200,
+      "state": "implemented",
+      "source": "client-observed",
+      "surface": "generic",
+      "type_source": "internal",
+      "body": {
+        "mode": "strict-object",
+        "fields": [
+          { "name": "activity_id", "wire": ["activityId"], "ty": "string", "required": true, "source": "client" },
+          { "name": "pool_id", "wire": ["poolId"], "ty": "string", "required": true, "source": "client" }
+        ]
+      },
+      "handler": "activity-checkin",
+      "auth": true
+    },
+    {
+      "service": "openServerV3/getCheckInReward",
+      "path": "/openServerV3/getCheckInReward",
+      "method": "POST",
+      "request": "OpenServerV3GetCheckInRewardRequest",
+      "response": "OpenServerV3GetCheckInRewardResponse",
+      "envelope": "delta",
+      "priority": 1,
+      "status": 200,
+      "state": "implemented",
+      "source": "client-observed",
+      "surface": "generic",
+      "type_source": "internal",
+      "body": {
+        "mode": "strict-object",
+        "fields": [
+          { "name": "index", "wire": ["index"], "ty": "i64", "required": true, "source": "client" }
+        ]
+      },
+      "handler": "activity-checkin",
+      "auth": true
+    },
+    {
+      "service": "openServerV3/getMilestoneReward",
+      "path": "/openServerV3/getMilestoneReward",
+      "method": "POST",
+      "request": "OpenServerV3GetMilestoneRewardRequest",
+      "response": "OpenServerV3GetMilestoneRewardResponse",
+      "envelope": "delta",
+      "priority": 1,
+      "status": 200,
+      "state": "implemented",
+      "source": "client-observed",
+      "surface": "generic",
+      "type_source": "internal",
+      "body": {
+        "mode": "strict-object",
+        "fields": [
+          { "name": "levels", "wire": ["levels"], "ty": "json", "required": true, "source": "client" }
         ]
       },
       "handler": "activity-checkin",

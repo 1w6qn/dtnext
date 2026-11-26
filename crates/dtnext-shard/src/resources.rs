@@ -17,6 +17,8 @@ use super::ShardOptions;
 /// 同一次启动共享规则数据和奇象交换提交记录。玩家状态仍由各分片独占。
 pub(super) struct ShardResources {
     pub(super) package: Option<Arc<Package>>,
+    pub(super) switch_releases: dtnext_rules::activity_checkin::SwitchReleases,
+    pub(super) checkin_totals: super::activity_checkin::CheckinTotals,
     pub(super) arkhub_exchanges: Option<Arc<super::arkhub::ExchangeJournal>>,
     pub(super) autochess: Option<Arc<dtnext_rules::autochess::AutoChessData>>,
     pub(super) rlv2_map: dtnext_rules::rlv2_map::MapConfig,
@@ -48,7 +50,7 @@ pub(super) struct ShardResources {
 }
 
 impl ShardResources {
-    pub(super) fn load(options: &ShardOptions) -> anyhow::Result<Self> {
+    pub(super) fn load(options: &ShardOptions, shards: usize) -> anyhow::Result<Self> {
         let rlv2_map = match options.rlv2_map_path.as_deref() {
             Some(path) => {
                 let bytes = std::fs::read(path)
@@ -94,6 +96,16 @@ impl ShardResources {
             }
             source
         };
+        let switch_releases = load_blobs("activity/")
+            .blob("switch-releases.json")
+            .and_then(|bytes| match serde_json::from_slice(&bytes) {
+                Ok(releases) => Some(releases),
+                Err(error) => {
+                    tracing::warn!(%error, "invalid switch reward release configuration");
+                    None
+                }
+            })
+            .unwrap_or_default();
         let shop_source = load_blobs("shop/");
         let depot_source = load_blobs("depot/");
         // 凭证表只读，一次性加载后各分片共享（缺失/非法 -> 干员凭证池禁用，其余凭证照常）。
@@ -324,6 +336,8 @@ impl ShardResources {
             })
             .transpose()?;
         Ok(Self {
+            checkin_totals: super::activity_checkin::CheckinTotals::new(shards),
+            switch_releases,
             package,
             arkhub_exchanges,
             autochess,
