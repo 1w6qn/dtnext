@@ -7,14 +7,14 @@
     "classes": 24518,
     "request_classes": 747,
     "response_classes": 686,
-    "paths": 436,
-    "both": 333,
+    "paths": 446,
+    "both": 343,
     "request_only": 3,
     "response_only": 2,
     "unmatched": 98,
     "bind_pairs": 13,
     "bind_hits": 13,
-    "manual_overrides": 197
+    "manual_overrides": 207
   },
   "ground_truth": [
     {
@@ -2558,6 +2558,371 @@
       "evidence": "PC 2.7.71 Torappu.Activity.Act12side.Act12sideService.GET_CHARM_FIRST_REWARD 与 GetCharmFirstRewardRequest/Response，PC 2.7.91 DTO 字段一致。"
     },
     {
+      "path": "/activity/typeAct20side/competitionFinish",
+      "request": {
+        "class": "CarCompetitionFinishRequest",
+        "confidence": "manual-override",
+        "base": "CommonFinishBattleRequest",
+        "fields": [
+          {
+            "name": "activityId",
+            "ty": "string"
+          },
+          {
+            "name": "data",
+            "ty": "string"
+          },
+          {
+            "name": "battleData",
+            "ty": "CommonFinishBattleRequest.BattleDataInRequest"
+          }
+        ]
+      },
+      "response": {
+        "class": "CarCompetitionFinishResponse",
+        "confidence": "manual-override",
+        "base": "DefaultFinishBattleResponse",
+        "fields": [
+          {
+            "name": "playerDataDelta",
+            "ty": "PlayerDataDelta"
+          },
+          {
+            "name": "pushMessage",
+            "ty": "List<PlayerPushMessage>"
+          },
+          {
+            "name": "result",
+            "ty": "int"
+          },
+          {
+            "name": "apFailReturn",
+            "ty": "int"
+          },
+          {
+            "name": "itemReturn",
+            "ty": "List<RewardModel>"
+          },
+          {
+            "name": "rewards",
+            "ty": "List<RewardModel>"
+          },
+          {
+            "name": "unusualRewards",
+            "ty": "List<RewardModel>"
+          },
+          {
+            "name": "overrideRewards",
+            "ty": "List<RewardModel>"
+          },
+          {
+            "name": "additionalRewards",
+            "ty": "List<RewardModel>"
+          },
+          {
+            "name": "diamondMaterialRewards",
+            "ty": "List<RewardModel>"
+          },
+          {
+            "name": "furnitureRewards",
+            "ty": "List<RewardModel>"
+          },
+          {
+            "name": "goldScale",
+            "ty": "float"
+          },
+          {
+            "name": "expScale",
+            "ty": "float"
+          },
+          {
+            "name": "firstRewards",
+            "ty": "List<RewardModel>"
+          },
+          {
+            "name": "unlockStages",
+            "ty": "string[]"
+          },
+          {
+            "name": "pryResult",
+            "ty": "List<PryResult>"
+          },
+          {
+            "name": "alert",
+            "ty": "List<ServiceAlertStruct>"
+          },
+          {
+            "name": "suggestFriend",
+            "ty": "bool"
+          },
+          {
+            "name": "extra",
+            "ty": "FinishBattleResponseExtraData"
+          },
+          {
+            "name": "performance",
+            "ty": "int"
+          },
+          {
+            "name": "expression",
+            "ty": "int"
+          },
+          {
+            "name": "operation",
+            "ty": "int"
+          },
+          {
+            "name": "total",
+            "ty": "int"
+          },
+          {
+            "name": "level",
+            "ty": "CartCompetitionRank"
+          },
+          {
+            "name": "isNew",
+            "ty": "bool"
+          }
+        ]
+      },
+      "envelope": "delta",
+      "evidence": "PC 2.7.71 Torappu.Activity.Act20side.Act20sideService.CAR_COMPETITION_FINISH 与同命名空间 DTO。2.7.91 仍有对应声明。"
+    },
+    {
+      "path": "/activity/typeAct20side/competitionStart",
+      "request": {
+        "class": "CarCompetitionStartRequest",
+        "confidence": "manual-override",
+        "base": null,
+        "fields": [
+          {
+            "name": "activityId",
+            "ty": "string"
+          },
+          {
+            "name": "stageId",
+            "ty": "string"
+          },
+          {
+            "name": "car",
+            "ty": "PlayerCartInfo.Cart"
+          }
+        ]
+      },
+      "response": {
+        "class": "CarCompetitionStartResponse",
+        "confidence": "manual-override",
+        "base": "DefaultStartBattleResponse",
+        "fields": [
+          {
+            "name": "playerDataDelta",
+            "ty": "PlayerDataDelta"
+          },
+          {
+            "name": "result",
+            "ty": "int"
+          },
+          {
+            "name": "battleId",
+            "ty": "string"
+          },
+          {
+            "name": "isApProtect",
+            "ty": "bool"
+          },
+          {
+            "name": "apFailReturn",
+            "ty": "int"
+          },
+          {
+            "name": "notifyPowerScoreNotEnoughIfFailed",
+            "ty": "bool"
+          },
+          {
+            "name": "inApProtectPeriod",
+            "ty": "bool"
+          }
+        ]
+      },
+      "envelope": "delta",
+      "evidence": "PC 2.7.71 Torappu.Activity.Act20side.Act20sideService.CAR_COMPETITION_START 与同命名空间 DTO。2.7.91 仍有对应声明。"
+    },
+    {
+      "path": "/activity/typeAct20side/confirmExhiCar",
+      "request": {
+        "class": "ExhibitionCarConfirmRequest",
+        "confidence": "manual-override",
+        "base": null,
+        "fields": [
+          {
+            "name": "activityId",
+            "ty": "string"
+          },
+          {
+            "name": "car",
+            "ty": "PlayerCartInfo.Cart"
+          }
+        ]
+      },
+      "response": {
+        "class": "ExhibitionCarConfirmResponse",
+        "confidence": "manual-override",
+        "base": "PlayerDeltaResponse",
+        "fields": [
+          {
+            "name": "playerDataDelta",
+            "ty": "PlayerDataDelta"
+          }
+        ]
+      },
+      "envelope": "delta",
+      "evidence": "PC 2.7.71 Torappu.Activity.Act20side.Act20sideService.CAR_CONFIRM_EXHI_CAR 与同命名空间 DTO。2.7.91 仍有对应声明。"
+    },
+    {
+      "path": "/activity/typeAct20side/judge",
+      "request": {
+        "class": "CarExhibitionJudgeRequest",
+        "confidence": "manual-override",
+        "base": null,
+        "fields": [
+          {
+            "name": "activityId",
+            "ty": "string"
+          }
+        ]
+      },
+      "response": {
+        "class": "CarExhibitionJudgeResponse",
+        "confidence": "manual-override",
+        "base": "PlayerDeltaResponse",
+        "fields": [
+          {
+            "name": "playerDataDelta",
+            "ty": "PlayerDataDelta"
+          },
+          {
+            "name": "pushMessage",
+            "ty": "List<PlayerPushMessage>"
+          },
+          {
+            "name": "versus",
+            "ty": "ExhibitionVersus"
+          }
+        ]
+      },
+      "envelope": "delta",
+      "evidence": "PC 2.7.71 Torappu.Activity.Act20side.Act20sideService.CAR_EXHIBITION_JUDGE 与同命名空间 DTO。2.7.91 仍有对应声明。"
+    },
+    {
+      "path": "/activity/typeAct20side/pick",
+      "request": {
+        "class": "CarExhibitionPickRequest",
+        "confidence": "manual-override",
+        "base": null,
+        "fields": [
+          {
+            "name": "activityId",
+            "ty": "string"
+          },
+          {
+            "name": "picked",
+            "ty": "int"
+          }
+        ]
+      },
+      "response": {
+        "class": "CarExhibitionPickResponse",
+        "confidence": "manual-override",
+        "base": "PlayerDeltaResponse",
+        "fields": [
+          {
+            "name": "playerDataDelta",
+            "ty": "PlayerDataDelta"
+          },
+          {
+            "name": "pushMessage",
+            "ty": "List<PlayerPushMessage>"
+          },
+          {
+            "name": "items",
+            "ty": "List<RewardItemModel>"
+          }
+        ]
+      },
+      "envelope": "delta",
+      "evidence": "PC 2.7.71 Torappu.Activity.Act20side.Act20sideService.CAR_EXHIBITION_PICK 与同命名空间 DTO。2.7.91 仍有对应声明。"
+    },
+    {
+      "path": "/activity/typeAct20side/quickGetMilestoneAward",
+      "request": {
+        "class": "ClaimMilestoneAwardRequest",
+        "confidence": "manual-override",
+        "base": null,
+        "fields": [
+          {
+            "name": "activityId",
+            "ty": "string"
+          }
+        ]
+      },
+      "response": {
+        "class": "ClaimMilestoneAwardResponse",
+        "confidence": "manual-override",
+        "base": "PlayerDeltaResponse",
+        "fields": [
+          {
+            "name": "playerDataDelta",
+            "ty": "PlayerDataDelta"
+          },
+          {
+            "name": "pushMessage",
+            "ty": "List<PlayerPushMessage>"
+          },
+          {
+            "name": "items",
+            "ty": "List<RewardItemModel>"
+          }
+        ]
+      },
+      "envelope": "delta",
+      "evidence": "PC 2.7.71 Torappu.Activity.Act20side.Act20sideService.CAR_MILESTONE_CLAIM_ALL 与同命名空间 DTO。2.7.91 仍有对应声明。"
+    },
+    {
+      "path": "/activity/typeAct20side/quickRecycle",
+      "request": {
+        "class": "RecycleExtraPartsRequest",
+        "confidence": "manual-override",
+        "base": null,
+        "fields": [
+          {
+            "name": "activityId",
+            "ty": "string"
+          }
+        ]
+      },
+      "response": {
+        "class": "RecycleExtraPartsResponse",
+        "confidence": "manual-override",
+        "base": "PlayerDeltaResponse",
+        "fields": [
+          {
+            "name": "playerDataDelta",
+            "ty": "PlayerDataDelta"
+          },
+          {
+            "name": "pushMessage",
+            "ty": "List<PlayerPushMessage>"
+          },
+          {
+            "name": "items",
+            "ty": "List<RewardItemModel>"
+          }
+        ]
+      },
+      "envelope": "delta",
+      "evidence": "PC 2.7.71 Torappu.Activity.Act20side.Act20sideService.CAR_COLLECTION_RECYCLE 与同命名空间 DTO。2.7.91 仍有对应声明。"
+    },
+    {
       "path": "/activity/typeAct3d0/gacha",
       "request": {
         "class": "Act3D0GachaRequest",
@@ -5076,6 +5441,33 @@
       "request": null,
       "response": null,
       "envelope": "plain"
+    },
+    {
+      "path": "/car/confirmBattleCar",
+      "request": {
+        "class": "CarConfirmRequest",
+        "confidence": "manual-override",
+        "base": null,
+        "fields": [
+          {
+            "name": "car",
+            "ty": "PlayerCartInfo.Cart"
+          }
+        ]
+      },
+      "response": {
+        "class": "CarConfirmResponse",
+        "confidence": "manual-override",
+        "base": "PlayerDeltaResponse",
+        "fields": [
+          {
+            "name": "playerDataDelta",
+            "ty": "PlayerDataDelta"
+          }
+        ]
+      },
+      "envelope": "delta",
+      "evidence": "PC 2.7.71 Torappu.Activity.Act20side.Act20sideService.CAR_CONFIRM_CAR 与同命名空间 DTO。2.7.91 仍有对应声明。"
     },
     {
       "path": "/cg/addCgCollection",
@@ -8598,6 +8990,196 @@
       },
       "envelope": "delta",
       "evidence": "客户端 Torappu/RetroTrailRewardRequest.cs（retroId/rewardId）与 RetroTrailRewardResponse.cs（基类 PlayerDeltaResponse）。路由多 get 前缀、类名按名词短语命名，启发式不命中。"
+    },
+    {
+      "path": "/retro/typeAct20side/competitionFinish",
+      "request": {
+        "class": "RetroCarCompetitionFinishRequest",
+        "confidence": "manual-override",
+        "base": "CommonFinishBattleRequest",
+        "fields": [
+          {
+            "name": "retroId",
+            "ty": "string"
+          },
+          {
+            "name": "data",
+            "ty": "string"
+          },
+          {
+            "name": "battleData",
+            "ty": "CommonFinishBattleRequest.BattleDataInRequest"
+          }
+        ]
+      },
+      "response": {
+        "class": "RetroCarCompetitionFinishResponse",
+        "confidence": "manual-override",
+        "base": "CarCompetitionFinishResponse",
+        "fields": [
+          {
+            "name": "playerDataDelta",
+            "ty": "PlayerDataDelta"
+          },
+          {
+            "name": "pushMessage",
+            "ty": "List<PlayerPushMessage>"
+          },
+          {
+            "name": "result",
+            "ty": "int"
+          },
+          {
+            "name": "apFailReturn",
+            "ty": "int"
+          },
+          {
+            "name": "itemReturn",
+            "ty": "List<RewardModel>"
+          },
+          {
+            "name": "rewards",
+            "ty": "List<RewardModel>"
+          },
+          {
+            "name": "unusualRewards",
+            "ty": "List<RewardModel>"
+          },
+          {
+            "name": "overrideRewards",
+            "ty": "List<RewardModel>"
+          },
+          {
+            "name": "additionalRewards",
+            "ty": "List<RewardModel>"
+          },
+          {
+            "name": "diamondMaterialRewards",
+            "ty": "List<RewardModel>"
+          },
+          {
+            "name": "furnitureRewards",
+            "ty": "List<RewardModel>"
+          },
+          {
+            "name": "goldScale",
+            "ty": "float"
+          },
+          {
+            "name": "expScale",
+            "ty": "float"
+          },
+          {
+            "name": "firstRewards",
+            "ty": "List<RewardModel>"
+          },
+          {
+            "name": "unlockStages",
+            "ty": "string[]"
+          },
+          {
+            "name": "pryResult",
+            "ty": "List<PryResult>"
+          },
+          {
+            "name": "alert",
+            "ty": "List<ServiceAlertStruct>"
+          },
+          {
+            "name": "suggestFriend",
+            "ty": "bool"
+          },
+          {
+            "name": "extra",
+            "ty": "FinishBattleResponseExtraData"
+          },
+          {
+            "name": "performance",
+            "ty": "int"
+          },
+          {
+            "name": "expression",
+            "ty": "int"
+          },
+          {
+            "name": "operation",
+            "ty": "int"
+          },
+          {
+            "name": "total",
+            "ty": "int"
+          },
+          {
+            "name": "level",
+            "ty": "CartCompetitionRank"
+          },
+          {
+            "name": "isNew",
+            "ty": "bool"
+          }
+        ]
+      },
+      "envelope": "delta",
+      "evidence": "PC 2.7.71 Torappu.Activity.Act20side.Act20sideService.RETRO_CAR_COMPETITION_FINISH 与同命名空间 DTO。2.7.91 仍有对应声明。"
+    },
+    {
+      "path": "/retro/typeAct20side/competitionStart",
+      "request": {
+        "class": "RetroCarCompetitionStartRequest",
+        "confidence": "manual-override",
+        "base": null,
+        "fields": [
+          {
+            "name": "retroId",
+            "ty": "string"
+          },
+          {
+            "name": "stageId",
+            "ty": "string"
+          },
+          {
+            "name": "car",
+            "ty": "PlayerCartInfo.Cart"
+          }
+        ]
+      },
+      "response": {
+        "class": "RetroCarCompetitionStartResponse",
+        "confidence": "manual-override",
+        "base": "DefaultStartBattleResponse",
+        "fields": [
+          {
+            "name": "playerDataDelta",
+            "ty": "PlayerDataDelta"
+          },
+          {
+            "name": "result",
+            "ty": "int"
+          },
+          {
+            "name": "battleId",
+            "ty": "string"
+          },
+          {
+            "name": "isApProtect",
+            "ty": "bool"
+          },
+          {
+            "name": "apFailReturn",
+            "ty": "int"
+          },
+          {
+            "name": "notifyPowerScoreNotEnoughIfFailed",
+            "ty": "bool"
+          },
+          {
+            "name": "inApProtectPeriod",
+            "ty": "bool"
+          }
+        ]
+      },
+      "envelope": "delta",
+      "evidence": "PC 2.7.71 Torappu.Activity.Act20side.Act20sideService.RETRO_CAR_COMPETITION_START 与同命名空间 DTO。2.7.91 仍有对应声明。"
     },
     {
       "path": "/retro/unlockRetroBlock",

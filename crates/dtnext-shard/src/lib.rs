@@ -6,6 +6,8 @@ mod act13d5;
 mod act24side;
 mod act13side;
 mod act17side;
+mod act20side;
+mod act20side_social;
 mod act29side;
 mod act35side;
 mod act38side;
@@ -45,6 +47,7 @@ mod storage;
 mod tower;
 pub use arkhub::{arkhub_pixel_publish_period, arkhub_pixel_shard, ArkhubCommand, ARKHUB_ACTIVITY_ID, ARKHUB_PIXEL_BYTES, ARKHUB_PIXEL_PUBLISH_LIMIT};
 pub use dtnext_rules::act13side::Action as Act13SideAction;
+pub use dtnext_rules::act20side::{Act20SideCommand, Act20SideScope};
 pub use dtnext_rules::act38side::PlateSlot as FireworkPlateSlot;
 pub use dtnext_rules::act17side::{Action as Act17SideCommand, TechBranch as Act17SideTechBranch};
 pub use dtnext_rules::social_profile::SocialProfileContext;
@@ -530,6 +533,7 @@ impl ShardWorker {
         self.refresh_act13d5(uid, ts)?;
         self.refresh_act13side(uid, ts)?;
         self.refresh_act17side(uid, ts)?;
+        self.refresh_act20side(uid, ts)?;
         self.refresh_act29side(uid, ts)?;
         self.refresh_act3d0(uid, ts)?;
         self.refresh_act35side(uid, ts)?;
@@ -598,6 +602,7 @@ impl ShardWorker {
         self.refresh_act13d5(uid, ts)?;
         self.refresh_act13side(uid, ts)?;
         self.refresh_act17side(uid, ts)?;
+        self.refresh_act20side(uid, ts)?;
         self.refresh_act29side(uid, ts)?;
         self.refresh_act3d0(uid, ts)?;
         self.refresh_act35side(uid, ts)?;
@@ -4867,6 +4872,7 @@ impl ShardWorker {
                     "sixStarTags": six_star_tags,
                     "obsidian": outcome.obsidian_entry,
                     "deepSea": deepsea,
+                    "cartParts": prepared.get(&["dnExt", "battle", "pendingBattle", "cartParts"]),
                 }))
                 .map_err(|err| ShardError::internal(err.to_string()))?;
                 self.store
@@ -5121,6 +5127,7 @@ impl ShardWorker {
                 "wolumonde": activity_progress,
                 "act13sideDailyMatches": outcome.act13side_daily_matches,
                 "deepSea": outcome.deepsea,
+                "act20sideMissions": &outcome.act20side_missions,
             }))
             .map_err(|err| ShardError::internal(err.to_string()))?;
             self.store

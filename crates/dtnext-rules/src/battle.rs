@@ -48,6 +48,7 @@ use dtnext_data::{Package, Record};
 use dtnext_state::PlayerState;
 use serde_json::{json, Value};
 
+use crate::act20side::{self, battle as cart};
 use crate::act3d0::battle as obsidian;
 use crate::ext::{ext_get, ext_set, EXT};
 use crate::grant::{grant_rewards, item_type_name, RewardBundle};
@@ -265,6 +266,7 @@ pub struct StandardBattleFinishOutcome {
     pub tuning_unlock: Option<String>,
     pub wolumonde_missions: Vec<(String, i64, i64)>,
     pub deepsea: Option<crate::act17side::BattleFacts>,
+    pub act20side_missions: Vec<(String, i64, i64)>,
     /// 六星关卡本次新获得的推演分数（0 = 非六星关/演习/未提高等级）。
     pub six_star_gain: i64,
     /// 本场是否带助战干员（任务事件用；来自 battleStart 凭证）。
@@ -527,16 +529,19 @@ fn apply_battle_favor(
     if gain <= 0 {
         return;
     }
+    let has_event_bonus = crate::act11d0::stage_belongs(stage) || act20side::stage_belongs(stage);
     for inst in squad_inst_ids(squad) {
         let mut points = gain as f64;
         if obsidian_bonus.contains(&inst) {
             points *= 1.5;
         }
         let inst = inst.to_string();
-        if crate::act11d0::stage_belongs(stage) {
-            if let Some(package) = package {
-                if let Some(Value::String(char_id)) = state.get(&["troop", "chars", &inst, "charId"]) {
+        if let Some(package) = package.filter(|_| has_event_bonus) {
+            if let Some(char_id) = state.get_str(&["troop", "chars", &inst, "charId"]) {
+                if crate::act11d0::stage_belongs(stage) {
                     points = crate::act11d0::favor_gain(package, stage, started_at, &char_id, gain);
+                } else if cart::favor_bonus(package, stage, started_at, &char_id) {
+                    points *= 1.5;
                 }
             }
         }
@@ -638,7 +643,7 @@ pub(crate) fn resolve_stage_at(package: &Package, stage_id: &str, now: i64) -> O
 }
 
 pub(crate) fn stage_record_at<'a>(package: &'a Package, stage_id: &str, now: i64) -> Option<dtnext_data::Record<'a>> {
-    if crate::act11d0::retro_stage(package, stage_id, now) {
+    if crate::act11d0::retro_stage(package, stage_id, now) || act20side::retro_stage(package, stage_id, now) {
         package.record("retro_table", "StageList", stage_id)
     } else {
         package.record(STAGE_TABLE, STAGES_CONTAINER, stage_id)
@@ -794,6 +799,7 @@ pub(crate) fn resolve_player_stage_at(
         || !crate::act11d0::player_stage_open(state, package, &stage.stage_id, now)
         || !crate::act12side::stage_available(state, package, now, &stage)
         || !crate::act24side::stage_available(state, package, now, &stage)
+        || !act20side::player_stage_open(state, package, &stage.stage_id, now)
     {
         return None;
     }
@@ -921,6 +927,9 @@ pub fn stage_not_open_yet(package: &Package, stage_id: &str, now: i64) -> bool {
         return !open;
     }
     if let Some(open) = crate::act13side::zone_open(package, now, stage_id) {
+        return !open;
+    }
+    if let Some(open) = act20side::stage_open(package, stage_id, now) {
         return !open;
     }
     if let Some(open) = crate::act29side::original_zone_open(package, stage_id, now) {
@@ -1171,6 +1180,12 @@ pub(crate) fn scan_unlock_chain(
             || (crate::act11d0::stage_belongs(stage_id)
                 && (stage_not_open_yet(package, stage_id, now)
                     || !crate::act11d0::player_stage_open(state, package, stage_id, now)))
+        {
+            continue;
+        }
+        if act20side::stage_belongs(stage_id)
+            && (stage_not_open_yet(package, stage_id, now)
+                || !act20side::player_stage_open(state, package, stage_id, now))
         {
             continue;
         }
@@ -1710,6 +1725,9 @@ fn battle_start_checked(
     let Some((stage, mut obsidian_entry)) = resolved else {
         return Ok(rejected);
     };
+    if requested.starts_with("act20side_sp") {
+        return Ok(rejected);
+    }
     let fixed_wolumonde_squad = matches!(requested, "act11d0_s01#f#" | "act11d0_s02#f#");
     if fixed_wolumonde_squad && options.assist_friend.is_some_and(|id| !id.is_empty()) {
         return Ok(rejected);
@@ -1844,6 +1862,10 @@ fn battle_start_checked(
     }
     if let Some(deepsea) = deepsea {
         ext_set(state, &["battle", PENDING_BATTLE, "deepSea"], deepsea)?;
+    }
+    if act20side::stage_belongs(&stage.stage_id) {
+        let parts = cart::configured_parts(state, package, &stage.stage_id, options.is_replay);
+        ext_set(state, &["battle", PENDING_BATTLE, "cartParts"], json!(parts))?;
     }
     // 任务事件：消耗理智（CostAp 分支 0，按实扣理智累加）。WAL 重放走 battle_start_replay。
     crate::mission::on_cost_ap(state, package, ap_charged)?;
@@ -2209,6 +2231,17 @@ fn battle_finish_checked(
         }
         return Ok(outcome);
     }
+    if act20side::stage_belongs(&stage.stage_id) && act20side::active_id(package, started_at).is_some() {
+        let (_, extra_info, _) = battle_stats_payload(&report);
+        let accessories: Vec<String> = serde_json::from_value(pending["cartParts"].clone()).unwrap_or_default();
+        outcome.act20side_missions = crate::mission::record_act20side_battle(
+            state, package, started_at,
+            &crate::mission::Act20sideBattle {
+                stage_id: &stage.stage_id, stars: complete_state, kills, clears: i64::from(complete_state >= 2),
+                extra_info: &extra_info, accessories: &accessories,
+            },
+        )?;
+    }
     crate::mission::on_act3d0_enemy_kills(state, package, now, kills)?;
     if let Some(entry) = obsidian_entry.filter(|entry| entry.edition == ObsidianEdition::Original) {
         let refund = if complete_state == FAIL_STATE { entry.ticket_fail_return } else { 0 };
@@ -2358,6 +2391,9 @@ fn battle_finish_checked(
     if let Some(battle) = &activity_battle {
         crate::act12side::on_battle(state, package, now, battle)?;
     }
+    if stage.stage_id == "act20side_tr01" && complete_state >= 2 {
+        act20side::refresh_workshop(state, package, now)?;
+    }
     if outcome.complete_times_delta > 0 && !campaign_entry {
         outcome.tarot =
             crate::act54side::battle_clear(state, package, now, &stage, &battle_id, state_before >= 2)?;
@@ -2451,6 +2487,9 @@ fn battle_finish_checked(
             victory_state,
             &mut first_reward_bundles,
             &mut drop_bundles,
+        );
+        cart::adjust_drops(
+            package, started_at, &stage, victory_state, &mut first_reward_bundles, &mut drop_bundles,
         );
     }
     if let Some(entry) = obsidian_entry {
@@ -2754,6 +2793,9 @@ pub fn battle_finish_replay(
         state_before
     };
     if let Some(package) = package {
+        if replay.stage_id == "act20side_tr01" && replay.complete_state >= 2 {
+            act20side::refresh_workshop(state, package, now)?;
+        }
         crate::mission::on_act3d0_enemy_kills(state, package, now, replay.kills)?;
         if let Some(entry) = ext_get(state, &["battle", PENDING_BATTLE])
             .as_ref()
@@ -2962,6 +3004,14 @@ pub fn save_battle_replay(
     let Some(stage_id) = replay_stage_for_battle(state, battle_id) else {
         return Ok(None);
     };
+    if act20side::stage_belongs(&stage_id) {
+        let parts = ext_get(state, &["battle", PENDING_BATTLE]).and_then(|pending| {
+            (pending["battleId"].as_str() == Some(battle_id)).then(|| pending["cartParts"].clone())
+        });
+        if let Some(parts) = parts.filter(Value::is_array) {
+            ext_set(state, &["act20side", "replayParts", &stage_id], parts)?;
+        }
+    }
     write_replay(state, &stage_id, replay)?;
     if let Some(pending) = ext_get(state, &["battle", PENDING_BATTLE])
         .filter(|pending| pending.get("battleId").and_then(Value::as_str) == Some(battle_id))
