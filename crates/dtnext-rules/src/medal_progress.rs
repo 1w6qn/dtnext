@@ -4403,11 +4403,16 @@ pub fn record_battle_stats(
         return Ok(out);
     }
     let lone_trail = crate::act25side::content::stage_belongs(stats.stage_id);
-    let battle_time = if lone_trail { started_at } else { now };
+    let battle_time =
+        if lone_trail || stage_activity_id(stats.stage_id) == Some(crate::act24side::COLLAB_SEQUEL) {
+            started_at
+        } else {
+            now
+        };
     let activity_open = if lone_trail {
         Some(crate::act25side::content::edition_at(pkg, battle_time, false).is_some())
     } else if crate::act24side::is_stage(stats.stage_id) {
-        crate::act24side::stage_open(pkg, stats.stage_id, now)
+        crate::act24side::stage_open(pkg, stats.stage_id, battle_time)
     } else if crate::act12side::is_stage(stats.stage_id) {
         Some(crate::act12side::active_id(pkg, now).is_some())
     } else {

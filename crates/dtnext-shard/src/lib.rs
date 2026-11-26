@@ -4800,12 +4800,12 @@ impl ShardWorker {
             if let Some(id) = act24_id {
                 let package = package
                     .as_deref()
-                    .ok_or_else(|| ShardError::unavailable("落叶逐火内容包不可用"))?;
+                    .ok_or_else(|| ShardError::unavailable("狩猎活动内容包不可用"))?;
                 dtnext_rules::act24side::check_battle_start(
                     &mut prepared, package, now, id, stage, is_replay,
                 )?;
             } else if dtnext_rules::act24side::is_stage(stage) {
-                return Err(RuleError::bad_request("请使用落叶逐火活动战斗入口").into());
+                return Err(RuleError::bad_request("请使用狩猎活动战斗入口").into());
             }
             let outcome = dtnext_rules::standard_battle_start(
                 &mut prepared,

@@ -1,8 +1,9 @@
-//! 落叶逐火：作战准备、炼金素材和源石技艺炼金站。
+//! 怪物猎人联动的作战准备、炼金与狩猎图鉴。
 
 mod battle;
 mod content;
 mod drops;
+mod hunt;
 
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -19,15 +20,25 @@ use content::{Activity, IDS, RERUN, TYPE};
 
 pub use battle::{check_battle_start, prepare_battle, BattleRewards};
 pub(crate) use battle::{
-    finish_battle, record_replay, stage_available, stage_open, Battle as MissionBattle,
+    finish_battle, record_replay, stage_available, stage_item_unlocked, stage_open,
+    Battle as MissionBattle,
 };
+pub(crate) use hunt::record_encounters;
 
 const EXT: &str = "act24side";
 pub const MAIN_ENTRY: &str = "main_01-10";
-pub(crate) const FAVOR: &[&str] = &["char_1029_yato2", "char_1030_noirc2", "char_4077_palico"];
+pub const COLLAB_SEQUEL: &str = "act50side";
 
 pub fn is_stage(stage_id: &str) -> bool {
-    stage_id.starts_with("act24side_")
+    stage_id.starts_with("act24side_") || stage_id.starts_with("act50side_")
+}
+
+pub(crate) fn favor(id: &str) -> &'static [&'static str] {
+    if id == COLLAB_SEQUEL {
+        &["char_1048_orchd2", "char_1049_catap2", "char_4215_buddy"]
+    } else {
+        &["char_1029_yato2", "char_1030_noirc2", "char_4077_palico"]
+    }
 }
 
 pub fn refresh(state: &mut PlayerState, package: &Package, now: i64) -> Result<(), RuleError> {
@@ -39,6 +50,20 @@ pub fn refresh(state: &mut PlayerState, package: &Package, now: i64) -> Result<(
             let activity = content::load(package, id)?;
             initialize(state, id, &activity, now)?;
             battle::refresh_replays(state, id)?;
+            if id == COLLAB_SEQUEL {
+                for (anchor, stage) in [
+                    (MAIN_ENTRY, "act50side_st01"),
+                    ("act50side_st02", "act50side_ex01"),
+                ] {
+                    let rank = stage_rank(state, anchor);
+                    if rank >= 2
+                        && !state.contains(&["dungeon", "stages", stage])
+                        && stage_open(package, stage, now) == Some(true)
+                    {
+                        crate::battle::scan_unlock_chain(state, package, anchor, rank, now)?;
+                    }
+                }
+            }
             crate::mission::refresh_act24side_missions(state, package, id, now)?;
         }
     }
@@ -68,7 +93,7 @@ fn initialize(
         ),
         ("alchemy", json!({"price": 0, "item": {}, "gacha": {}})),
         ("tool", json!({})),
-        ("favorList", json!(FAVOR)),
+        ("favorList", json!(favor(id))),
         (
             "hunt",
             json!({"infoBook": {}, "enemyKillCntStats": {}, "collectRewards": 0}),
@@ -83,13 +108,18 @@ fn initialize(
     }
     for (&tool, data) in &activity.tools {
         let path = ["activity", TYPE, id, "tool", tool];
-        let status = state.get_i64(&path).unwrap_or_default();
-        if status == 0 {
+        let status = state.get_i64(&path);
+        if status.unwrap_or_default() == 0 {
             let unlocked = data
                 .stage_id
                 .is_some_and(|stage| stage_rank(state, stage) >= 2);
-            state.set_i64(&path, i64::from(unlocked))?;
+            if unlocked || status.is_none() {
+                state.set_i64(&path, i64::from(unlocked))?;
+            }
         }
+    }
+    if activity.meal_day_limit == 0 {
+        return Ok(());
     }
     let day = day_key(now);
     let day_path = ["dnExt", EXT, id, "mealDay"];
@@ -128,7 +158,7 @@ fn unlocked_activity<'a>(
             .get(&["activity", TYPE, id, "globalBan"])
             .is_some_and(|value| value.as_bool() == Some(true))
     {
-        return Err(RuleError::bad_request("落叶逐火当前不可用"));
+        return Err(RuleError::bad_request("狩猎活动当前不可用"));
     }
     initialize(state, id, &activity, now)?;
     if id == RERUN {
@@ -274,7 +304,18 @@ pub fn alchemy(
                     .max(0)
                     .saturating_mul(good.weight.max(1)) as u64
             } else if !good.limited && !finite {
-                good.weight.max(1) as u64
+                if id == COLLAB_SEQUEL && good.weight <= 0 {
+                    // 国服无限炼金记录的各奖品次数。内容包该池权重均为零。
+                    match good.reward.id.as_str() {
+                        "4001" => 18,
+                        "31043" => 28,
+                        "31083" => 27,
+                        "31093" => 39,
+                        _ => 1,
+                    }
+                } else {
+                    good.weight.max(1) as u64
+                }
             } else {
                 0
             }
@@ -327,11 +368,8 @@ pub fn collect_hunt_rewards(
     if state.get_i64(&claimed).unwrap_or_default() != 0 {
         return Ok(Vec::new());
     }
-    if !activity.hunt_entries.iter().all(|key| {
-        state
-            .get_i64(&["activity", TYPE, id, "hunt", "infoBook", key])
-            .unwrap_or_default()
-            > 0
+    if !activity.hunt_entries.keys().all(|key| {
+        state.contains(&["activity", TYPE, id, "hunt", "infoBook", key])
     }) {
         return Err(RuleError::bad_request("狩猎图鉴尚未收集完成"));
     }
@@ -342,17 +380,44 @@ pub fn collect_hunt_rewards(
 
 pub(crate) fn grant_activity_item(
     state: &mut PlayerState,
+    package: Option<&Package>,
+    now: i64,
     reward: &RewardBundle,
 ) -> Result<bool, RuleError> {
-    let Some(suffix) = reward.id.strip_prefix("act24side_melding_") else {
+    let id = if let Some(index) = reward.id.strip_prefix("act50side_melding_") {
+        if !is_melding_index(index) {
+            return Ok(false);
+        }
+        COLLAB_SEQUEL
+    } else if let Some(suffix) = reward.id.strip_prefix("act24side_melding_") {
+        let (id, index) = suffix
+            .strip_suffix("_rep_1")
+            .map_or((content::ORIGINAL, suffix), |index| (RERUN, index));
+        if !is_melding_index(index) {
+            return Ok(false);
+        }
+        id
+    } else if reward.id.starts_with("act50side_monster_clue_")
+        || reward.id == "act50side_special_level_unlock"
+    {
+        let package = package.ok_or_else(|| RuleError::internal("狩猎活动内容包缺失"))?;
+        let activity = content::load(package, COLLAB_SEQUEL)?;
+        if let Some((&enemy, _)) = activity.hunt_entries.iter().find(|(_, item)| **item == reward.id) {
+            state.set_i64(&["activity", TYPE, COLLAB_SEQUEL, "hunt", "infoBook", enemy], 1)?;
+            return Ok(true);
+        }
+        if activity.stage_unlock_items.values().any(|&item| item == reward.id) {
+            state.set_i64(&["activity", TYPE, COLLAB_SEQUEL, "unlockItemMap", &reward.id], 1)?;
+            let rank = stage_rank(state, "act50side_08");
+            if rank >= 2 {
+                crate::battle::scan_unlock_chain(state, package, "act50side_08", rank, now)?;
+            }
+            return Ok(true);
+        }
+        return Ok(false);
+    } else {
         return Ok(false);
     };
-    let (id, index) = suffix
-        .strip_suffix("_rep_1")
-        .map_or((content::ORIGINAL, suffix), |index| (RERUN, index));
-    if !matches!(index, "1" | "2" | "3" | "4" | "5" | "6") {
-        return Ok(false);
-    }
     let held = ["activity", TYPE, id, "alchemy", "item", reward.id.as_str()];
     let gained = ["dnExt", EXT, id, "gained", reward.id.as_str()];
     for path in [held.as_slice(), gained.as_slice()] {
@@ -360,6 +425,10 @@ pub(crate) fn grant_activity_item(
         state.set_i64(path, current.saturating_add(reward.count))?;
     }
     Ok(true)
+}
+
+fn is_melding_index(index: &str) -> bool {
+    matches!(index, "1" | "2" | "3" | "4" | "5" | "6")
 }
 
 fn convert_repeat(

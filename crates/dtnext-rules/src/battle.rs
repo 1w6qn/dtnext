@@ -819,6 +819,7 @@ pub(crate) fn resolve_player_stage_at(
         || !crate::act11d0::player_stage_open(state, package, &stage.stage_id, now)
         || !crate::act12side::stage_available(state, package, now, &stage)
         || !crate::act24side::stage_available(state, package, now, &stage)
+        || !crate::act24side::stage_item_unlocked(state, package, &stage.stage_id)
         || !act20side::player_stage_open(state, package, &stage.stage_id, now)
         || !crate::act21side::player_stage_open(state, package, &stage.stage_id, now)
         || !crate::act25side::content::player_stage_open(state, package, &stage.stage_id, now)
@@ -1230,6 +1231,12 @@ pub(crate) fn scan_unlock_chain(
         if crate::act25side::content::stage_belongs(stage_id)
             && (stage_not_open_yet(package, stage_id, now)
                 || !crate::act25side::content::player_stage_open(state, package, stage_id, now))
+        {
+            continue;
+        }
+        if stage_id.starts_with("act50side_")
+            && (stage_not_open_yet(package, stage_id, now)
+                || !crate::act24side::stage_item_unlocked(state, package, stage_id))
         {
             continue;
         }
@@ -2327,6 +2334,9 @@ fn battle_finish_checked(
         }
         return Ok(outcome);
     }
+    if act24_id == Some(crate::act24side::COLLAB_SEQUEL) {
+        crate::act24side::record_encounters(state, package, &report["battleData"]["stats"])?;
+    }
     if act20side::stage_belongs(&stage.stage_id) && act20side::active_id(package, started_at).is_some() {
         let (_, extra_info, _) = battle_stats_payload(&report);
         let accessories: Vec<String> = serde_json::from_value(pending["cartParts"].clone()).unwrap_or_default();
@@ -2672,8 +2682,8 @@ fn battle_finish_checked(
         }
     }
     let casimir_boost = crate::act13d5::battle_favor(Some(package), now, &stage.stage_id);
-    let boosted_chars = if act24_id.is_some() {
-        crate::act24side::FAVOR
+    let boosted_chars = if let Some(id) = act24_id {
+        crate::act24side::favor(id)
     } else if act27_id.is_some() {
         volcano::FAVOR.as_slice()
     } else if activity_battle.is_some() {

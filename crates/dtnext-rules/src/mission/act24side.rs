@@ -1,8 +1,8 @@
 use super::*;
-use crate::act24side::MissionBattle;
+use crate::act24side::{COLLAB_SEQUEL, MissionBattle};
 
 pub(super) fn is_edition(id: &str) -> bool {
-    matches!(id, "act24side" | "act24sre")
+    matches!(id, "act24side" | "act24sre" | COLLAB_SEQUEL)
 }
 
 pub(super) fn confirm_act24side_missions(
@@ -133,10 +133,33 @@ pub(super) fn update_mission(
                 let threshold = int_or(param_at(meta, 5), 0);
                 threshold > 0
                     && activity_battle_event_count(
-                        battle.extra_info, battle.enemy_stats, param_at(meta, 3), param_at(meta, 4),
+                        battle.extra_info,
+                        battle.enemy_stats,
+                        param_at(meta, 3),
+                        param_at(meta, 4),
                     ) >= threshold
             });
             (1, saved.max(i64::from(reached)))
+        }
+        ("PassActStageAndTargetSimple", "0") if param_at(meta, 1) == COLLAB_SEQUEL => {
+            pass_stages_and_ride(state, meta, battle)?
+        }
+        ("StageWithCondition", "0") if meta.mission_group == COLLAB_SEQUEL => {
+            let killed = qualifying_stage(meta, battle).map_or(0, |battle| {
+                killed_count(battle.enemy_stats, param_at(meta, 2))
+            });
+            (int_or(param_at(meta, 3), 0), saved.saturating_add(killed))
+        }
+        ("StageWithCondition", "3") if meta.mission_group == COLLAB_SEQUEL => {
+            let count = qualifying_stage(meta, battle).map_or(0, |battle| {
+                activity_battle_event_count(
+                    battle.extra_info,
+                    battle.enemy_stats,
+                    param_at(meta, 2),
+                    param_at(meta, 3),
+                )
+            });
+            (int_or(param_at(meta, 4), 0), saved.saturating_add(count))
         }
         ("StageWithCondition", "4") => {
             let count = battle
@@ -152,6 +175,76 @@ pub(super) fn update_mission(
         return Ok(false);
     }
     write_node(state, meta, MISSION_STATE_ACTIVE, target, value)
+}
+
+fn pass_stages_and_ride(
+    state: &mut PlayerState,
+    meta: &MissionDef,
+    battle: Option<&MissionBattle<'_>>,
+) -> Result<(i64, i64), RuleError> {
+    let mut target = 0;
+    let mut value = 0;
+    for stage in param_at(meta, 2)
+        .split(';')
+        .filter(|stage| !stage.is_empty())
+    {
+        target += 1;
+        let passed = stage_state(state, stage) >= 2
+            || battle.is_some_and(|battle| battle.stage == stage && battle.rank >= 2);
+        value += i64::from(passed);
+    }
+    for unit in param_at(meta, 3).split(';').filter(|unit| !unit.is_empty()) {
+        target += 1;
+        // 同一种御龙只算一项，跨场次保存已经完成的种类。
+        let path = [
+            "dnExt",
+            "act24side",
+            &meta.mission_group,
+            "missionRides",
+            &meta.id,
+            unit,
+        ];
+        let mut recorded = state.get_i64(&path).unwrap_or_default() > 0;
+        if !recorded
+            && battle.is_some_and(|battle| {
+                battle.rank >= 2
+                    && activity_battle_event_count(
+                        battle.extra_info,
+                        battle.enemy_stats,
+                        unit,
+                        param_at(meta, 4),
+                    ) > 0
+            })
+        {
+            state.set_i64(&path, 1)?;
+            recorded = true;
+        }
+        value += i64::from(recorded);
+    }
+    Ok((target, value))
+}
+
+fn qualifying_stage<'a>(
+    meta: &MissionDef,
+    battle: Option<&'a MissionBattle<'a>>,
+) -> Option<&'a MissionBattle<'a>> {
+    battle.filter(|battle| battle.rank >= 2 && stage_matches(param_at(meta, 1), battle.stage))
+}
+
+fn killed_count(stats: &Value, enemy: &str) -> i64 {
+    stats
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter(|row| {
+            let key = &row["Key"];
+            key["enemyId"].as_str() == Some(enemy)
+                && key["counterType"].as_str() == Some("HP_ZERO")
+                && key["isInvalidKilled"].as_bool() != Some(true)
+                && count(&key["isInvalidKilled"]).unwrap_or_default() == 0
+        })
+        .filter_map(|row| count(&row["Value"]))
+        .fold(0, i64::saturating_add)
 }
 
 fn stage_matches(stages: &str, stage: &str) -> bool {
