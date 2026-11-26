@@ -1083,14 +1083,15 @@ fn stage_belongs_to_activity(pkg: &Package, stage_id: &str, activity_id: &str) -
     false
 }
 
-/// 活动累计族统一门控：3★ 通关 + 本场关卡属于该活动 + 当前时刻在活动窗口内。
+/// 活动累计默认要求通关。逐影集趣提交的败局也计入吹散云团奖章。
 fn activity_cumulative_gate(
     pkg: &Package,
     activity: &str,
     stats: &BattleMedalStats<'_>,
     now: i64,
 ) -> bool {
-    if activity.is_empty() || stats.complete_state < 2 {
+    let count_defeat = stats.complete_state == 1 && crate::act_dp::is_activity(pkg, activity);
+    if activity.is_empty() || (stats.complete_state < 2 && !count_defeat) {
         return false;
     }
     if matches!(activity, crate::act44side::ORIGINAL | crate::act44side::RERUN) {
@@ -4814,7 +4815,8 @@ pub fn record_battle_stats(
     stats: &BattleMedalStats<'_>,
 ) -> Result<BattleMedalOutcome, RuleError> {
     let mut out = BattleMedalOutcome::default();
-    if stats.complete_state < 2 {
+    let act_dp = crate::act_dp::stage_belongs(pkg, stats.stage_id);
+    if stats.complete_state < 2 && !(act_dp && stats.complete_state == 1) {
         return Ok(out);
     }
     let lone_trail = crate::act25side::content::stage_belongs(stats.stage_id);
@@ -4831,7 +4833,7 @@ pub fn record_battle_stats(
     let collab_sequel = stage_activity_id(stats.stage_id) == Some(crate::act24side::COLLAB_SEQUEL);
     let vec_break = crate::vec_break::stage_belongs(pkg, stats.stage_id);
     let boss_rush = crate::boss_rush::stage_belongs(pkg, stats.stage_id);
-    let battle_time = if act19side || lone_trail || tuning || terra || firework || gunsmith || ruin || snow || collab_sequel || act53side || act54side || act55side || vec_break || boss_rush {
+    let battle_time = if act19side || lone_trail || tuning || terra || firework || gunsmith || ruin || snow || collab_sequel || act53side || act54side || act55side || vec_break || boss_rush || act_dp {
         started_at
     } else {
         now
@@ -4868,7 +4870,7 @@ pub fn record_battle_stats(
     }
     let defs = medal_defs(pkg, battle_time);
     for def in defs.iter() {
-        if !BATTLE_MEDAL_TEMPLATES.contains(&def.template.as_str()) {
+        if stats.complete_state < 2 || !BATTLE_MEDAL_TEMPLATES.contains(&def.template.as_str()) {
             continue;
         }
         if entry_done(state, &def.id) {
@@ -4914,7 +4916,7 @@ pub fn record_battle_stats(
     // refresh_medals 的回算路径对这类章直接跳过（见 evaluate 的 PassStageSome 分支）。
     let stage_medals: Vec<&MedalDef> = defs
         .iter()
-        .filter(|def| def.template == "PassStageSome")
+        .filter(|def| stats.complete_state >= 2 && def.template == "PassStageSome")
         .collect();
     if !stage_medals.is_empty() {
         // 关卡状态快照按需加载：绝大多数战斗没有命中任何活动关卡章，避免每场都扫 1922 关。
@@ -4983,6 +4985,9 @@ pub fn record_battle_stats(
         if !CUMULATIVE_BATTLE_TEMPLATES.contains(&def.template.as_str()) {
             continue;
         }
+        if stats.complete_state < 2 && def.template != "TotalSimpleTokenCount" {
+            continue;
+        }
         let Some((key, delta)) = cumulative_battle_delta(pkg, def, stats, battle_time) else {
             continue;
         };
@@ -5024,7 +5029,7 @@ pub fn record_battle_stats(
                 .saturating_add(counter_value(state, &key))
                 .max(saved_progress(state, &def.id));
             let exists = state.get(&["medal", "medals", &def.id]).is_some();
-            if progress < target && !exists && !balloons && !ruin && !vec_break && !act53side && !snow {
+            if progress < target && !exists && !balloons && !ruin && !vec_break && !act53side && !snow && !act_dp {
                 continue;
             }
             ensure_medal_entry(state, &def.id)?;
