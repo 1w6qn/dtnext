@@ -262,6 +262,7 @@ pub struct StandardBattleFinishOutcome {
     pub unlock_stages: Vec<String>,
     pub carving_unlock: Option<String>,
     pub informant_unlock: Option<String>,
+    pub firework_unlocks: crate::act38side::Unlocks,
     pub gunsmith_push: Vec<Value>,
     pub newspaper_unlocks: crate::act55side::Unlocks,
     pub tarot: crate::act54side::Update,
@@ -537,6 +538,7 @@ fn apply_battle_favor(
         || crate::act25side::content::stage_belongs(stage)
         || crate::act29side::stage_belongs(stage)
         || crate::act36side::is_stage(stage)
+        || crate::act38side::stage_belongs(stage)
         || crate::act42side::stage_belongs(stage)
         || crate::act44side::stage_belongs(stage);
     for inst in squad_inst_ids(squad) {
@@ -562,6 +564,7 @@ fn apply_battle_favor(
                 } else if cart::favor_bonus(package, stage, started_at, &char_id)
                     || crate::act29side::favor_bonus(package, stage, started_at, &char_id)
                     || crate::act36side::favor_bonus(package, stage, started_at, &char_id)
+                    || crate::act38side::favor_bonus(package, stage, started_at, &char_id)
                     || crate::act44side::favor_bonus(package, stage, started_at, &char_id)
                 {
                     points *= 1.5;
@@ -665,6 +668,7 @@ pub(crate) fn resolve_stage_at(package: &Package, stage_id: &str, now: i64) -> O
     let mut stage = resolve_stage_record(package, stage_id, stage_record_at(package, stage_id, now), Some(now))?;
     crate::act25side::content::stage_variant(package, now, &mut stage);
     volcano::apply_original_challenge(package, now, &mut stage);
+    crate::act38side::stage_variant(package, now, &mut stage);
     crate::act42side::economy::stage_variant(package, now, &mut stage);
     crate::act44side::stage_variant(package, now, &mut stage);
     Some(stage)
@@ -677,6 +681,7 @@ pub(crate) fn stage_record_at<'a>(package: &'a Package, stage_id: &str, now: i64
         || crate::act25side::content::retro_stage(package, stage_id, now)
         || volcano::retro_stage(package, stage_id, now)
         || crate::act29side::retro_stage(package, stage_id, now)
+        || crate::act38side::retro_stage(package, stage_id, now)
         || crate::act42side::economy::retro_stage(package, stage_id, now)
         || crate::act44side::retro_stage(package, stage_id, now)
     {
@@ -841,6 +846,7 @@ pub(crate) fn resolve_player_stage_at(
         || !crate::act25side::content::player_stage_open(state, package, &stage.stage_id, now)
         || !volcano::player_stage_open(state, package, &stage.stage_id, now)
         || !crate::act29side::player_stage_open(state, package, &stage.stage_id, now)
+        || !crate::act38side::player_stage_open(state, package, &stage.stage_id, now)
         || !crate::act42side::player_stage_open(state, package, &stage.stage_id, now)
         || !crate::act44side::player_stage_open(state, package, &stage.stage_id, now)
     {
@@ -957,6 +963,9 @@ pub(super) fn squad_char_stats(state: &mut PlayerState, squad: &Value) -> Vec<(S
 /// 957 关无窗口（主线老关 / 剿灭 camp_* / 资源关 / 悖论模拟 mem_ 等常驻内容）。
 /// 48 条 EndTs<=0 视为「开放后常驻」。
 pub fn stage_not_open_yet(package: &Package, stage_id: &str, now: i64) -> bool {
+    if let Some(open) = crate::act38side::stage_open(package, stage_id, now) {
+        return !open;
+    }
     if let Some(open) = crate::act42side::economy::stage_open(package, stage_id, now) {
         return !open;
     }
@@ -1276,6 +1285,12 @@ pub(crate) fn scan_unlock_chain(
         if crate::act29side::stage_belongs(stage_id)
             && (stage_not_open_yet(package, stage_id, now)
                 || !crate::act29side::player_stage_open(state, package, stage_id, now))
+        {
+            continue;
+        }
+        if crate::act38side::stage_belongs(stage_id)
+            && (stage_not_open_yet(package, stage_id, now)
+                || !crate::act38side::player_stage_open(state, package, stage_id, now))
         {
             continue;
         }
@@ -2251,6 +2266,7 @@ fn battle_finish_checked(
         || terra_battle
         || crate::act25side::content::stage_belongs(&stage_id)
         || crate::act29side::stage_belongs(&stage_id)
+        || crate::act38side::stage_belongs(&stage_id)
         || crate::act42side::stage_belongs(&stage_id)
     {
         merge_activity_battle_stats(&mut report, battle_data);
@@ -2593,6 +2609,8 @@ fn battle_finish_checked(
         advance_main_stage_progress(state, package, now, &stage.stage_id)?;
         outcome.unlock_stages =
             scan_unlock_chain(state, package, &stage.stage_id, victory_state, now)?;
+        outcome.firework_unlocks =
+            crate::act38side::refresh(state, package, now, Some(&stage.stage_id))?;
         crate::act21side::on_public_stage_clear(state, package, &stage.stage_id, started_at)?;
         outcome.lone_trail_push = crate::act25side::on_stage_clear(state, package, now, &stage.stage_id)?;
         if stage.stage_id == crate::act36side::MAIN_ENTRY
@@ -2636,6 +2654,9 @@ fn battle_finish_checked(
     let (mut drop_bundles, mut unusual_bundles, mut additional_bundles, furniture_bundles) =
         if campaign_entry { Default::default() } else { roll_stage_drops(&stage, &battle_id) };
     if !campaign_entry {
+        crate::act38side::adjust_drops(
+            package, started_at, &stage, victory_state, &mut first_reward_bundles, &mut drop_bundles,
+        );
         crate::act44side::adjust_drops(
             package, started_at, &stage, victory_state, &mut first_reward_bundles, &mut drop_bundles,
         );
@@ -2911,6 +2932,7 @@ fn battle_finish_checked(
         )?;
     }
     crate::mission::record_informant_battle(state, package, started_at, &stage.stage_id, victory_state)?;
+    crate::mission::record_firework_battle(state, package, started_at, &stage.stage_id, victory_state)?;
     if crate::act11d0::stage_belongs(&stage.stage_id) {
         outcome.wolumonde_missions = crate::mission::record_wolumonde_battle(
             state,

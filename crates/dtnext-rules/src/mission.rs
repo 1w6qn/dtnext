@@ -52,6 +52,7 @@ mod act21side;
 mod act25side;
 mod act29side;
 mod act36side;
+mod act38side;
 mod act42side;
 mod act44side;
 
@@ -74,6 +75,8 @@ pub(crate) use act29side::{
     refresh_tuning_missions, saved_tuning_completions,
 };
 pub(crate) use act36side::{record_act36side_clear, refresh_act36side_missions};
+pub(crate) use act38side::record_firework_battle;
+pub use act38side::refresh_firework_missions;
 pub(crate) use act42side::{record_gunsmith_battle, refresh_gunsmith_missions};
 pub(crate) use act44side::record_informant_battle;
 pub use act44side::refresh_informant;
@@ -109,6 +112,9 @@ pub fn confirm_activity_missions(
         }
         id if act29side::is_edition(id) => act29side::confirm_missions(state, pkg, now, id, claim),
         crate::act36side::ID => act36side::confirm_missions(state, pkg, now, claim),
+        crate::act38side::ORIGINAL | crate::act38side::RERUN => {
+            act38side::confirm_firework_missions(state, pkg, now, activity_id, claim)
+        }
         crate::act42side::content::ORIGINAL | crate::act42side::content::RERUN => {
             act42side::confirm_gunsmith_missions(state, pkg, now, activity_id, claim)
         }
@@ -3826,6 +3832,18 @@ fn confirm_loaded_activity_mission(
     }
     let siracusano = matches!(meta.mission_group.as_str(), crate::act21side::ORIGINAL | crate::act21side::RERUN);
     let lone_trail = act25side::is_edition(&meta.mission_group);
+    let firework = matches!(
+        meta.mission_group.as_str(),
+        crate::act38side::ORIGINAL | crate::act38side::RERUN
+    );
+    if firework {
+        if !act38side::claim_open(state, pkg, now, &meta.mission_group)
+            || !activity_reward_window_open(state, pkg, now, meta, group)
+        {
+            return Ok(());
+        }
+        out.changed |= act38side::refresh_mission(state, pkg, meta)?;
+    }
     let gunsmith = matches!(
         meta.mission_group.as_str(),
         crate::act42side::content::ORIGINAL | crate::act42side::content::RERUN
@@ -3862,6 +3880,8 @@ fn confirm_loaded_activity_mission(
         std::borrow::Cow::Owned(act25side::claim_rewards(state, pkg, meta)?)
     } else if is_act29side {
         std::borrow::Cow::Owned(act29side::claim_rewards(state, pkg, meta)?)
+    } else if meta.mission_group == crate::act38side::RERUN {
+        std::borrow::Cow::Owned(act38side::rerun_rewards(state, pkg, meta)?)
     } else if gunsmith {
         std::borrow::Cow::Owned(act42side::claim_rewards(state, pkg, meta)?)
     } else if meta.mission_group == act44side::RERUN {
@@ -3914,6 +3934,9 @@ fn confirm_loaded_activity_mission(
     }
     if is_act29side {
         crate::medal_progress::settle_tuning_medals(state, pkg, now)?;
+    }
+    if firework {
+        crate::medal_progress::settle_firework_medals(state, pkg, now)?;
     }
     if gunsmith {
         crate::medal_progress::settle_gunsmith_medals(state, pkg, now)?;

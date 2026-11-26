@@ -82,6 +82,11 @@ pub enum Act38SideCommand {
     },
 }
 
+pub enum FireworkWorkshopCommand {
+    ChangeAnimal(String),
+    SaveSlots(Vec<FireworkPlateSlot>),
+}
+
 pub enum Act42SideCommand {
     GetDailyRewards,
     GetDailyTrustedItem,
@@ -1558,6 +1563,12 @@ pub enum ShardRequest {
         command: Act38SideCommand,
         reply: oneshot::Sender<ShardResult>,
     },
+    FireworkWorkshop {
+        uid: String,
+        now: i64,
+        command: FireworkWorkshopCommand,
+        reply: oneshot::Sender<ShardResult>,
+    },
     Act42Side {
         uid: String,
         now: i64,
@@ -2444,6 +2455,7 @@ impl ShardRequest {
             | Self::Act35Side { uid, now, .. }
             | Self::Act36SideClaim { uid, now, .. }
             | Self::Act38Side { uid, now, .. }
+            | Self::FireworkWorkshop { uid, now, .. }
             | Self::Act42Side { uid, now, .. }
             | Self::Act44Side { uid, now, .. }
             | Self::Act27Side { uid, now, .. }

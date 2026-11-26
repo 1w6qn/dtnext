@@ -14,6 +14,7 @@
 //!   终档保持 order 并置 count=1，不从普通 info 推断档位。失败由分片返回明确错误。
 //! - 营业窗口与活动映射使用 BasicInfo.TemplateShopId/Type/Id；同步现存 coin/actCoin，
 //!   两处余额不一致时拒绝。特典中古市场按抽选券库存结算，购买时同步活动与商店余额。
+//!   狂欢夜集市以商店余额为准，购买后更新活动余额。
 //!   无活动映射的店使用目录窗口。
 //! - 先在隔离状态完成校验、精确计价和严格发奖；缺少定义或期限的奖励拒绝整单。
 //!   分片编码响应并成功追加 shopVersion:2 结果收据后提交，恢复不重算奖励或勋章。
@@ -23,7 +24,10 @@
 mod act13side;
 pub(crate) mod act25side;
 mod act29side;
+pub(crate) mod act38side;
 mod act44side;
+
+pub use act38side::refresh_firework_exchange;
 
 use std::collections::HashMap;
 use std::path::Path;
@@ -399,6 +403,16 @@ impl TemplateShopTables {
         if !shop_open(shop_id, shop, package, now) {
             return Ok(BuyOutcome::rejected());
         }
+        let firework_edition = act38side::edition(shop_id);
+        if let Some(edition) = firework_edition {
+            if !crate::act38side::entry_unlocked(state)
+                || !package.is_some_and(|package| {
+                    crate::act38side::edition_at(package, now, true) == Some(edition)
+                })
+            {
+                return Ok(BuyOutcome::rejected());
+            }
+        }
         use crate::act21side::economy::{ORIGINAL_SHOP, RERUN_SHOP};
         if matches!(
             shop_id,
@@ -453,7 +467,9 @@ impl TemplateShopTables {
         }
         let currency = crate::act44side::currency_for_shop(shop_id);
         let mut mirrors = Vec::new();
-        let coin = if let Some((activity_id, item_id)) = currency {
+        let coin = if let Some(edition) = firework_edition {
+            crate::act38side::currency_balance(state, edition)
+        } else if let Some((activity_id, item_id)) = currency {
             crate::act44side::currency_balance(state, activity_id, item_id, shop_id)
         } else {
             mirrors = coin_mirrors(state, package, shop_id, now);
@@ -498,9 +514,14 @@ impl TemplateShopTables {
                 {
                     return Err(RuleError::internal("模板商店阶梯存档无效"));
                 }
-                let (order, consumed) = progress_state(entry, progress_id);
+                let (mut order, consumed) = progress_state(entry, progress_id);
                 if consumed != 0 {
                     return Ok(BuyOutcome::rejected());
+                }
+                if firework_edition == Some(crate::act38side::ORIGINAL)
+                    && progress_id == act38side::ERATO_PROGRESS
+                {
+                    order = order.max(act38side::erato_order(state));
                 }
                 // 按显式 order 查找，不依赖数组顺序或普通商品购买记录。
                 let mut orders = std::collections::BTreeSet::new();
@@ -570,7 +591,9 @@ impl TemplateShopTables {
                 {
                     return Ok(BuyOutcome::rejected());
                 }
-                if shop_id == act44side::ORIGINAL_SHOP
+                if (shop_id == act44side::ORIGINAL_SHOP
+                    || (firework_edition == Some(crate::act38side::ORIGINAL)
+                        && reward.id == act38side::PERFUMER_SKIN))
                     && reward.item_type == "CHAR_SKIN"
                     && (count != 1
                         || state
@@ -609,21 +632,30 @@ impl TemplateShopTables {
         };
         if let [reward] = rewards.as_slice() {
             if reward.item_type == "FURN"
-                && matches!(
-                    shop_id,
-                    ACT5SRE_SHOP_ID
-                        | "shop_act20sre"
-                        | RERUN_SHOP
-                        | act25side::RERUN_SHOP
-                        | act42side_economy::RERUN_SHOP
-                        | volcano_event::RERUN_SHOP
-                        | act29side::RERUN_SHOP
-                        | act44side::RERUN_SHOP
-                )
+                && (firework_edition == Some(crate::act38side::RERUN)
+                    || matches!(
+                        shop_id,
+                        ACT5SRE_SHOP_ID
+                            | "shop_act20sre"
+                            | RERUN_SHOP
+                            | act25side::RERUN_SHOP
+                            | act42side_economy::RERUN_SHOP
+                            | volcano_event::RERUN_SHOP
+                            | act29side::RERUN_SHOP
+                            | act44side::RERUN_SHOP
+                    ))
             {
                 let package =
                     package.ok_or_else(|| RuleError::internal("复刻商店家具需要内容包"))?;
                 rewards = match shop_id {
+                    _ if firework_edition == Some(crate::act38side::RERUN) => {
+                        crate::grant::replicate_furniture(
+                            state,
+                            package,
+                            crate::act38side::RERUN,
+                            reward,
+                        )?
+                    }
                     ACT5SRE_SHOP_ID => crate::act11d0::replicate_furniture(state, package, reward)?,
                     "shop_act20sre" => {
                         crate::act20side::replicate_furniture(state, package, reward)?
@@ -696,6 +728,14 @@ impl TemplateShopTables {
         if let Some((activity_id, item_id)) = currency {
             state.set_i64(&["inventory", item_id], remaining)?;
             state.set_i64(&["activity", "TYPE_ACT44SIDE", activity_id, "coin"], remaining)?;
+        }
+        if let Some(edition) = firework_edition {
+            crate::act38side::sync_currency(state, edition)?;
+        }
+        if firework_edition == Some(crate::act38side::ORIGINAL)
+            && progress.is_some_and(|(id, _, _)| id == act38side::ERATO_PROGRESS)
+        {
+            refresh_firework_exchange(state)?;
         }
         for path in mirrors {
             let path: Vec<&str> = path.iter().map(String::as_str).collect();

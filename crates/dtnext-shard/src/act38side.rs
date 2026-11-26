@@ -1,23 +1,21 @@
-use dtnext_rules::act38side::{self, Action, Outcome};
+use dtnext_rules::act38side::{self, workshop, Action, Outcome, Unlocks};
 use serde_json::{json, Value};
 
-use super::{persist, response, Act38SideCommand, ShardError, ShardResult, ShardWorker};
+use super::{
+    persist, response, Act38SideCommand, FireworkWorkshopCommand, ShardError, ShardResult,
+    ShardWorker,
+};
 
 impl ShardWorker {
-    pub(super) fn refresh_act38side(
-        &mut self,
-        uid: &str,
-        now: i64,
-        cleared_stage: Option<&str>,
-    ) -> Result<bool, ShardError> {
-        let mut opened = false;
+    pub(super) fn refresh_act38side(&mut self, uid: &str, now: i64) -> Result<(), ShardError> {
         self.commit_user_request_checked(uid, now, persist::OP_ACT38SIDE, |player, package| {
             if let Some(package) = package {
-                opened = act38side::refresh(&mut player.player, package, now, cleared_stage)?;
+                act38side::refresh(&mut player.player, package, now, None)?;
             }
+            dtnext_rules::template_shop::refresh_firework_exchange(&mut player.player)?;
             Self::tower_bytes(Vec::new())
         })?;
-        Ok(opened)
+        Ok(())
     }
 
     pub(super) fn act38side_command(
@@ -71,13 +69,41 @@ impl ShardWorker {
             Self::tower_bytes(body)
         })
     }
+
+    pub(super) fn firework_workshop_command(
+        &mut self,
+        uid: &str,
+        now: i64,
+        command: FireworkWorkshopCommand,
+    ) -> ShardResult {
+        let action = match &command {
+            FireworkWorkshopCommand::ChangeAnimal(animal) => workshop::Action::ChangeAnimal(animal),
+            FireworkWorkshopCommand::SaveSlots(slots) => workshop::Action::SaveSlots(slots),
+        };
+        self.commit_user_request_checked(uid, now, persist::OP_ACT38SIDE, |player, package| {
+            let package =
+                package.ok_or_else(|| ShardError::unavailable("烟花装配工坊内容包不可用"))?;
+            workshop::apply(&mut player.player, package, now, action)?;
+            let delta = player.take_delta_part();
+            let body = match &command {
+                FireworkWorkshopCommand::ChangeAnimal(animal) => {
+                    let animal = serde_json::to_vec(animal).map_err(json_error)?;
+                    response::firework_change_animal_body(&animal, delta.as_bytes())
+                }
+                FireworkWorkshopCommand::SaveSlots(_) => {
+                    response::firework_save_plate_slots_body(delta.as_bytes())
+                }
+            };
+            Self::tower_bytes(body)
+        })
+    }
 }
 
 pub(super) fn with_unlock_push(
     push: Option<Vec<u8>>,
-    opened: bool,
+    unlocks: &Unlocks,
 ) -> Result<Option<Vec<u8>>, ShardError> {
-    if !opened {
+    if !unlocks.workshop && unlocks.plates.is_empty() && unlocks.animals.is_empty() {
         return Ok(push);
     }
     let mut messages: Vec<Value> = push
@@ -86,7 +112,15 @@ pub(super) fn with_unlock_push(
         .transpose()
         .map_err(json_error)?
         .unwrap_or_default();
-    messages.push(json!({"path": "fireworkUnlock", "payload": {}}));
+    if unlocks.workshop {
+        messages.push(json!({"path": "fireworkUnlock", "payload": {}}));
+    }
+    for plate in &unlocks.plates {
+        messages.push(json!({"path": "fireworkPlateUnlock", "payload": {"plateId": plate}}));
+    }
+    for animal in &unlocks.animals {
+        messages.push(json!({"path": "fireworkAnimalUnlock", "payload": {"animalId": animal}}));
+    }
     serde_json::to_vec(&messages).map(Some).map_err(json_error)
 }
 
