@@ -730,7 +730,10 @@ pub fn resolve_stage(package: &Package, stage_id: &str) -> Option<StandardBattle
 
 pub(crate) fn resolve_stage_at(package: &Package, stage_id: &str, now: i64) -> Option<StandardBattleStage> {
     let mut stage = resolve_stage_record(package, stage_id, stage_record_at(package, stage_id, now), Some(now))?;
-    if let Some(zone) = crate::act9d0::limited_zone(package, stage_id, now) {
+    if let Some(zone) = crate::default_activity::limited_zone(package, stage_id, now)
+        .map(str::to_owned)
+        .or_else(|| crate::act9d0::limited_zone(package, stage_id, now))
+    {
         stage.zone_id = zone;
     }
     crate::act25side::content::stage_variant(package, now, &mut stage);
@@ -1146,8 +1149,13 @@ pub fn stage_not_open_yet(package: &Package, stage_id: &str, now: i64) -> bool {
     if let Some(open) = snow_mountain::stage_open(package, stage_id, now) {
         return !open;
     }
-    if let Some(open) = crate::act9d0::stage_open(package, stage_id, now) {
+    if let Some(open) = crate::default_activity::stage_open(package, stage_id, now)
+        .or_else(|| crate::act9d0::stage_open(package, stage_id, now))
+    {
         return !open;
+    }
+    if crate::default_activity::stage_belongs(stage_id) {
+        return true;
     }
     let Some(record) = package.record(STAGE_TABLE, STAGE_VALID_INFO_CONTAINER, stage_id) else {
         return false;
@@ -2580,7 +2588,9 @@ fn battle_finish_checked(
     let arkodc_battle = crate::arkodc::standard_stage(&stage_id);
     let started_at = pending.get("ts").and_then(Value::as_i64).unwrap_or(now);
     let act9d0_retro = pending["act9d0Retro"].as_bool() == Some(true);
-    let act9d0_edition = (!act9d0_retro)
+    let default_battle = !act9d0_retro
+        && crate::default_activity::stage_open(package, &stage_id, started_at) == Some(true);
+    let act9d0_edition = (!act9d0_retro && !default_battle)
         .then(|| crate::act9d0::edition_for_stage(package, &stage_id, started_at))
         .flatten()
         .filter(|id| !crate::act9d0::custom_edition(id));
@@ -2614,6 +2624,7 @@ fn battle_finish_checked(
         || mainss_activity == Some("act4mainss")
         || crystal_arrow_battle
         || act9d0_edition.is_some()
+        || default_battle
         || arkodc_battle
         || crate::act25side::content::stage_belongs(&stage_id)
         || crate::act29side::stage_belongs(&stage_id)
@@ -2625,7 +2636,9 @@ fn battle_finish_checked(
     {
         merge_activity_battle_stats(&mut report, battle_data);
     }
-    let kills = if act27_id.is_some() || crystal_arrow_battle || arkodc_battle || act9d0_edition.is_some() {
+    let kills = if act27_id.is_some() || crystal_arrow_battle || arkodc_battle
+        || act9d0_edition.is_some() || default_battle
+    {
         report_fields(&report).2
     } else {
         kills
@@ -3088,6 +3101,12 @@ fn battle_finish_checked(
         advance_main_stage_progress(state, package, now, &stage.stage_id)?;
         outcome.unlock_stages =
             scan_unlock_chain(state, package, &stage.stage_id, victory_state, now)?;
+        if stage.stage_id == crate::default_activity::MAIN_ENTRY
+            && crate::default_activity::rewarding(package, now)
+        {
+            crate::default_activity::refresh(state, package, now)?;
+            crate::mission::refresh_default_activity_missions(state, package, now)?;
+        }
         if arkodc_battle || (stage.stage_id == crate::arkodc::MAIN_STAGE && state_before < 2) {
             outcome.arkodc_push = crate::arkodc::on_stage_clear(
                 state, package, now, &stage.stage_id, state_before < 2,
@@ -3225,7 +3244,12 @@ fn battle_finish_checked(
             &mut first_reward_bundles,
             &mut drop_bundles,
         );
-        if !act9d0_retro {
+        if default_battle {
+            crate::default_activity::adjust_drops(
+                package, started_at, &stage, victory_state,
+                &mut first_reward_bundles, &mut drop_bundles,
+            );
+        } else if !act9d0_retro {
             crate::act9d0::adjust_drops(
                 package, started_at, &stage, victory_state,
                 &mut first_reward_bundles, &mut drop_bundles,
@@ -3402,16 +3426,18 @@ fn battle_finish_checked(
     } else {
         casimir_boost.as_slice()
     };
-    let act9d0_boost = if act9d0_edition.is_some() {
+    let stage_activity_boost = if default_battle {
+        crate::default_activity::battle_favor(package, &stage.stage_id, started_at)
+    } else if act9d0_edition.is_some() {
         crate::act9d0::battle_favor(package, &stage.stage_id, started_at)
     } else {
         Vec::new()
     };
     let combined_boost;
-    let boosted_chars = if collection_boost.is_empty() && act9d0_boost.is_empty() {
+    let boosted_chars = if collection_boost.is_empty() && stage_activity_boost.is_empty() {
         boosted_chars
     } else {
-        combined_boost = boosted_chars.iter().copied().chain(collection_boost).chain(act9d0_boost)
+        combined_boost = boosted_chars.iter().copied().chain(collection_boost).chain(stage_activity_boost)
             .collect::<Vec<_>>();
         combined_boost.as_slice()
     };
@@ -3516,6 +3542,9 @@ fn battle_finish_checked(
     // 单场战斗统计类勋章（PassStageKilled / SimpleCountMore 等）：按本场战报的
     // enemyStats 与 extraBattleInfo 即时判定（达成型），返回本场新达成的勋章 id。
     let (enemy_stats, extra_info, total_heal) = battle_stats_payload(&report);
+    if default_battle {
+        crate::mission::record_default_activity_battle(state, package, &mission_ctx)?;
+    }
     if act9d0_edition.is_some() {
         crate::mission::record_act9d0_battle(
             state, package, started_at, &mission_ctx, &extra_info, &enemy_stats,

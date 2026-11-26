@@ -725,6 +725,26 @@ pub(super) fn run_shard(
             } => {
                 let _ = reply.send(worker.claim_collection_rewards(&uid, now, &activity_id, index));
             }
+            ShardRequest::DefaultActivityShopInfo {
+                uid,
+                now,
+                activity_id,
+                reply,
+            } => {
+                let _ = reply.send(worker.default_activity_shop_info(&uid, now, &activity_id));
+            }
+            ShardRequest::DefaultActivityExchangeShop {
+                uid,
+                now,
+                activity_id,
+                good_id,
+                count,
+                reply,
+            } => {
+                let _ = reply.send(worker.default_activity_exchange_shop(
+                    &uid, now, &activity_id, &good_id, count,
+                ));
+            }
             ShardRequest::MainlineBp {
                 uid,
                 now,

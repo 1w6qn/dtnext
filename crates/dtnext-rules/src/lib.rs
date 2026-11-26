@@ -20,6 +20,7 @@ pub mod act32side;
 pub mod act3d0;
 pub mod act5d0;
 pub mod act9d0;
+pub mod default_activity;
 pub mod act35side;
 pub mod act36side;
 pub mod act38side;

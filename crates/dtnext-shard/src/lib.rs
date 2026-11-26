@@ -30,6 +30,7 @@ mod team_quest;
 mod interlock;
 mod activity_checkin;
 mod activity_mission;
+mod default_activity;
 mod fifth_anniv;
 mod mainline_bp;
 mod april_fool;
@@ -588,6 +589,7 @@ impl ShardWorker {
         self.refresh_act29side(uid, ts)?;
         self.refresh_act32side(uid, ts)?;
         self.refresh_act9d0(uid, ts)?;
+        self.refresh_default_activity(uid, ts)?;
         self.refresh_act21side(uid, ts)?;
         self.refresh_act3d0(uid, ts)?;
         self.refresh_act35side(uid, ts)?;
@@ -694,6 +696,7 @@ impl ShardWorker {
         self.refresh_act29side(uid, ts)?;
         self.refresh_act32side(uid, ts)?;
         self.refresh_act9d0(uid, ts)?;
+        self.refresh_default_activity(uid, ts)?;
         self.refresh_act21side(uid, ts)?;
         self.refresh_act3d0(uid, ts)?;
         self.refresh_act35side(uid, ts)?;
@@ -5037,6 +5040,10 @@ impl ShardWorker {
                 self.append_activity_battle(uid, now, persist::OP_ACT25SIDE, &mut prepared)?;
             } else if dtnext_rules::act32side::stage_belongs(&outcome.stage_id) {
                 self.append_activity_battle(uid, now, persist::OP_ACT32SIDE, &mut prepared)?;
+            } else if !is_retro && package.as_deref().is_some_and(|package| {
+                dtnext_rules::default_activity::stage_open(package, &outcome.stage_id, now) == Some(true)
+            }) {
+                self.append_activity_battle(uid, now, persist::OP_DEFAULT_ACTIVITY, &mut prepared)?;
             } else if package.as_deref().is_some_and(|package| {
                 dtnext_rules::act9d0::stage_belongs(package, &outcome.stage_id)
             }) {
@@ -5222,6 +5229,7 @@ impl ShardWorker {
             outer_open,
             entry_operation,
             continued,
+            default_activity_finished,
         ) = {
             let player = self.player_mut(uid).map_err(anyhow_to_shard)?;
             let mut prepared = player.player.fork();
@@ -5229,11 +5237,24 @@ impl ShardWorker {
             let mut outcome = dtnext_rules::standard_battle_finish_with_stats(
                 &mut prepared, package.as_deref(), now, data, battle_data,
             )?;
+            let default_activity_finished = outcome.stage_id.as_deref().is_some_and(|stage| {
+                let started_at = pending.as_ref()
+                    .and_then(|row| row["ts"].as_i64())
+                    .unwrap_or(now);
+                package.as_deref().is_some_and(|package| {
+                    dtnext_rules::default_activity::stage_open(package, stage, started_at) == Some(true)
+                })
+            });
             let mut entry_operation = None;
             if let Some(package) = package.as_deref().filter(|_| {
                 outcome.applied && !outcome.is_practice && outcome.complete_state >= 2
             }) {
                 let stage = outcome.stage_id.as_deref();
+                if stage == Some(dtnext_rules::default_activity::MAIN_ENTRY)
+                    && dtnext_rules::default_activity::rewarding(package, now)
+                {
+                    entry_operation = Some(persist::OP_DEFAULT_ACTIVITY);
+                }
                 if stage == Some(dtnext_rules::boss_rush::MAIN_ENTRY) {
                     let version = prepared.version();
                     outcome.unlock_stages.extend(dtnext_rules::boss_rush::refresh(
@@ -5405,6 +5426,7 @@ impl ShardWorker {
                 outer_open,
                 entry_operation,
                 continued,
+                default_activity_finished,
             )
         };
         let stage_id = outcome.stage_id.as_deref();
@@ -5412,6 +5434,8 @@ impl ShardWorker {
             Some(OP_QUEST_BATTLE_FINISH)
         } else if act24_id.is_some() {
             Some(persist::OP_ACT24SIDE)
+        } else if default_activity_finished {
+            Some(persist::OP_DEFAULT_ACTIVITY)
         } else if stage_id.is_some_and(dtnext_rules::interlock::stage_belongs) {
             Some(persist::OP_INTERLOCK)
         } else if outcome.act36side_entered || stage_id.is_some_and(dtnext_rules::act36side::is_stage)

@@ -308,6 +308,34 @@ async fn handle_inner(
     }
 
     match handler {
+        Handler::DefaultActivityShopInfo => {
+            let Ok(req) = dtnext_contract::request::ActivityGetShopListRequest::parse(&body) else {
+                return Ok(bad_request());
+            };
+            let out = send_to_shard(&state, &uid, |reply| ShardRequest::DefaultActivityShopInfo {
+                uid: uid.clone(),
+                now: clock.server_time_seconds(),
+                activity_id: req.activity_id,
+                reply,
+            })
+            .await;
+            Ok(shard_reply(out, endpoint.status))
+        }
+        Handler::DefaultActivityExchangeShop => {
+            let Ok(req) = dtnext_contract::request::ActivityFirstExchangeShopRequest::parse(&body) else {
+                return Ok(bad_request());
+            };
+            let out = send_to_shard(&state, &uid, |reply| ShardRequest::DefaultActivityExchangeShop {
+                uid: uid.clone(),
+                now: clock.server_time_seconds(),
+                activity_id: req.activity_id,
+                good_id: req.good_id,
+                count: req.count,
+                reply,
+            })
+            .await;
+            Ok(shard_reply(out, endpoint.status))
+        }
         Handler::TypeAct9d0ReadNews => {
             let Ok(req) = dtnext_contract::request::Act9D0ReadNewsRequest::parse(&body) else {
                 return Ok(bad_request());

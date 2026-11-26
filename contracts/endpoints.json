@@ -9061,6 +9061,61 @@
       }
     },
     {
+      "service": "activity/getActivityShopInfo",
+      "path": "/activity/getActivityShopInfo",
+      "method": "POST",
+      "request": "ActivityGetShopListRequest",
+      "response": "ActivityGetShopListResponse",
+      "envelope": "plain",
+      "priority": 1,
+      "status": 200,
+      "state": "implemented",
+      "source": "client-decompiled",
+      "body": {
+        "mode": "strict-object",
+        "fields": [
+          { "name": "activity_id", "wire": ["activityId"], "ty": "string", "required": true }
+        ]
+      },
+      "handler": "default-activity-shop-info",
+      "auth": true,
+      "response_layout": {
+        "fields": [
+          { "name": "shop_list", "wire": "shopList", "kind": "json" }
+        ]
+      },
+      "note": "PC 2.7.71 ActivityServiceCode.GET_SHOP_INFO and PC 2.7.91 shop DTO."
+    },
+    {
+      "service": "activity/exchangeActivityShopItem",
+      "path": "/activity/exchangeActivityShopItem",
+      "method": "POST",
+      "request": "ActivityFirstExchangeShopRequest",
+      "response": "ActivityFirstExchangeShopResponse",
+      "envelope": "delta",
+      "priority": 1,
+      "status": 200,
+      "state": "implemented",
+      "source": "client-decompiled",
+      "body": {
+        "mode": "strict-object",
+        "fields": [
+          { "name": "activity_id", "wire": ["activityId"], "ty": "string", "required": true },
+          { "name": "good_id", "wire": ["goodId"], "ty": "string", "required": true },
+          { "name": "count", "wire": ["count"], "ty": "i64", "required": true }
+        ]
+      },
+      "handler": "default-activity-exchange-shop",
+      "auth": true,
+      "response_layout": {
+        "fields": [
+          { "name": "item", "kind": "json" },
+          { "name": "playerDataDelta", "kind": "delta" }
+        ]
+      },
+      "note": "PC 2.7.71 ActivityServiceCode.EXCHANGE_SHOP_ITEM and PC 2.7.91 shop DTO."
+    },
+    {
       "service": "activity/confirmActivityMission",
       "path": "/activity/confirmActivityMission",
       "method": "POST",
