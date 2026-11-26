@@ -2547,6 +2547,10 @@ fn evaluate_progress(
             counter_progress(ctx, state, template, param, param_num(param, 1, 0))
                 .and_then(progress_pair)
         }
+        crate::act38side::MEDAL_TEMPLATE => Some((
+            crate::act38side::medal_progress(state, pkg, now, param.first()?)?,
+            param_num(param, 1, 0),
+        )),
         "CrisisStageScoreBeforeTime" => {
             // param = [赛季 id, 关卡 id, 分数门槛, 截止时间戳]：赛季历史最高单场风险等级
             // >= 门槛且当前时刻不晚于截止时间即达成（deadline <= 0 表示不限时）。
@@ -2974,6 +2978,7 @@ enum MedalScope<'a> {
     Arcade(&'a [&'a str]),
     ArkOdc(&'a str),
     Newspaper(&'a str),
+    Firework,
     Rl06Ending,
 }
 
@@ -2985,7 +2990,7 @@ impl MedalScope<'_> {
     fn needs_baselines(self) -> bool {
         !matches!(
             self,
-            Self::StoryGroup(_) | Self::Arcade(_) | Self::ArkOdc(_) | Self::Newspaper(_) | Self::Rl06Ending
+            Self::StoryGroup(_) | Self::Arcade(_) | Self::ArkOdc(_) | Self::Newspaper(_) | Self::Firework | Self::Rl06Ending
         )
     }
 
@@ -3007,6 +3012,7 @@ impl MedalScope<'_> {
                     crate::act55side::MEDAL_ALL | crate::act55side::MEDAL_SCORE
                 ) && def.params.first().is_some_and(|id| id == activity_id)
             }
+            Self::Firework => def.template == crate::act38side::MEDAL_TEMPLATE,
             Self::CounterTemplate(template) => {
                 def.template == template && counter_key(&def.template, &def.params).is_some()
             }
@@ -3081,6 +3087,15 @@ pub(crate) fn settle_newspaper_medals(
     activity_id: &str,
 ) -> Result<(), RuleError> {
     refresh_medals_inner(state, pkg, now, MedalScope::Newspaper(activity_id))?;
+    Ok(())
+}
+
+pub(crate) fn settle_firework_medals(
+    state: &mut PlayerState,
+    pkg: &Package,
+    now: i64,
+) -> Result<(), RuleError> {
+    refresh_medals_inner(state, pkg, now, MedalScope::Firework)?;
     Ok(())
 }
 
@@ -3193,7 +3208,7 @@ fn refresh_medals_inner(
                     .and_then(|first| first.get(1))
                     .and_then(Value::as_i64);
                 let target = match existing_target {
-                    Some(value) if value > 0 => value,
+                    Some(value) if value > 0 && template != crate::act38side::MEDAL_TEMPLATE => value,
                     _ => derived_target,
                 };
                 if target <= 0 {
@@ -3212,7 +3227,10 @@ fn refresh_medals_inner(
                 let progress = progress.max(0).max(saved_progress);
                 // 存档里还没有这条勋章时，只在达成（进度到目标）才建条目：不认识的「半程进度」
                 // 交给官方事件写入，避免首次同步凭空给真实存档补出几十个 0 进度条目。
-                if current.is_none() && progress < target {
+                if current.is_none()
+                    && progress < target
+                    && (progress == 0 || template != crate::act38side::MEDAL_TEMPLATE)
+                {
                     continue;
                 }
                 ensure_medal_entry(state, medal_id)?;

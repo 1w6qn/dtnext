@@ -24,11 +24,18 @@ pub const FULL_POTENTIAL_CONTAINER: &str = "FullPotentialCharacters";
 /// 满潜能凭证的道具类型名；仍必须按 FullPotentialCharacters 绑定干员。
 pub const FULL_POTENTIAL_TYPE: &str = "VOUCHER_FULL_POTENTIAL";
 pub(crate) const ARKODC_SUPPLY_PACK: &str = "randomMaterial_act53side";
+pub(crate) const FIREWORK_BUCKET: &str = "randomMaterial_act38side";
 
 // PRTS r430419 确认候选材料及数量。官服权重未公开，私服缺省配置显式等权。
 static ARKODC_SUPPLY_POOL: LazyLock<Value> = LazyLock::new(|| {
     serde_json::from_str(include_str!("depot/arkodc_supply_pack.json"))
         .expect("旅行小记补给包内置配置无效")
+});
+
+// 参考池列出候选材料和数量，缺省权重采用等权，可由运营配置覆盖。
+static FIREWORK_BUCKET_POOL: LazyLock<Value> = LazyLock::new(|| {
+    serde_json::from_str(include_str!("depot/firework_bucket.json"))
+        .expect("狂欢烟花桶内置配置无效")
 });
 
 /// 凭证池条目（响应里的 ItemBundle）。
@@ -365,7 +372,7 @@ pub fn detail_json(info: &VoucherInfo) -> Value {
     })
 }
 
-/// 运营配置优先；旅行小记的固定候选池另有内置权重配置。
+/// 运营配置优先；已知候选池可使用内置权重配置。
 fn random_info(
     package: Option<&Package>,
     table: Option<&VoucherTable>,
@@ -389,7 +396,11 @@ fn random_info(
     let info = table
         .and_then(|table| table.raw.get(id))
         .and_then(|entry| entry.get(field))
-        .or_else(|| (!char_pool && id == ARKODC_SUPPLY_PACK).then(|| &*ARKODC_SUPPLY_POOL))?
+        .or_else(|| match (char_pool, id) {
+            (false, ARKODC_SUPPLY_PACK) => Some(&*ARKODC_SUPPLY_POOL),
+            (false, FIREWORK_BUCKET) => Some(&*FIREWORK_BUCKET_POOL),
+            _ => None,
+        })?
         .as_object()?;
     if info.get("voucherId")?.as_str()? != id || info.get("pool")?.as_array()?.is_empty() {
         return None;

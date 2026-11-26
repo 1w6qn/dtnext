@@ -43,6 +43,18 @@ pub enum Act35SideCommand {
     Settle,
 }
 
+pub enum Act38SideCommand {
+    GetInfo,
+    CompletePuzzle {
+        puzzle_id: String,
+        solution: Vec<FireworkPlateSlot>,
+    },
+    UseHint {
+        puzzle_id: String,
+        solution: Vec<FireworkPlateSlot>,
+    },
+}
+
 pub enum Act46SideCommand {
     StartGame {
         activity_id: String,
@@ -1372,6 +1384,13 @@ pub enum ShardRequest {
         command: Act35SideCommand,
         reply: oneshot::Sender<ShardResult>,
     },
+    Act38Side {
+        uid: String,
+        now: i64,
+        activity_id: String,
+        command: Act38SideCommand,
+        reply: oneshot::Sender<ShardResult>,
+    },
     Act46Side {
         uid: String,
         now: i64,
@@ -2216,6 +2235,7 @@ impl ShardRequest {
             | Self::Arcade { uid, now, .. }
             | Self::FootballBattleStart { uid, now, .. }
             | Self::Act35Side { uid, now, .. }
+            | Self::Act38Side { uid, now, .. }
             | Self::ArkOdc { uid, now, .. }
             | Self::Act55SideSettleGame { uid, now, .. }
             | Self::Act46Side { uid, now, .. }

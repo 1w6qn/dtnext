@@ -206,6 +206,95 @@
       "evidence": "2.7.71 Torappu.UI.Carving.CarvingService.SETTLE 及同族 DTO。"
     },
     {
+      "path": "/activity/act38side/getInfo",
+      "request": "FireworkPuzzleGetInfoRequest",
+      "response": "FireworkPuzzleGetInfoResponse",
+      "response_base": "PlayerDeltaResponse",
+      "request_fields": [
+        {
+          "name": "activityId",
+          "ty": "string"
+        }
+      ],
+      "response_fields": [
+        {
+          "name": "playerDataDelta",
+          "ty": "PlayerDataDelta"
+        },
+        {
+          "name": "puzzleData",
+          "ty": "Dictionary<string, FireworkData.PlateContent>"
+        },
+        {
+          "name": "puzzleInfoMap",
+          "ty": "Dictionary<string, Act38SideServerPuzzleInfo>"
+        }
+      ],
+      "evidence": "PC 2.7.91 Torappu.UI.Firework.FireworkService.GET_INFO、客户端字符串表及同族 DTO。"
+    },
+    {
+      "path": "/activity/act38side/completePuzzle",
+      "request": "FireworkCompletePuzzleRequest",
+      "response": "FireworkCompletePuzzleResponse",
+      "response_base": "PlayerDeltaResponse",
+      "request_fields": [
+        {
+          "name": "activityId",
+          "ty": "string"
+        },
+        {
+          "name": "puzzleId",
+          "ty": "string"
+        },
+        {
+          "name": "solutionList",
+          "ty": "List<FireworkData.PlateSlotData>"
+        }
+      ],
+      "response_fields": [
+        {
+          "name": "playerDataDelta",
+          "ty": "PlayerDataDelta"
+        },
+        {
+          "name": "rewardItems",
+          "ty": "List<RewardItemModel>"
+        }
+      ],
+      "evidence": "PC 2.7.91 Torappu.UI.Firework.FireworkService.COMPLETE_PUZZLE、客户端字符串表及同族 DTO。"
+    },
+    {
+      "path": "/activity/act38side/useHint",
+      "request": "FireworkUseHintRequest",
+      "response": "FireworkUseHintResponse",
+      "response_base": "PlayerDeltaResponse",
+      "request_fields": [
+        {
+          "name": "activityId",
+          "ty": "string"
+        },
+        {
+          "name": "puzzleId",
+          "ty": "string"
+        },
+        {
+          "name": "solutionList",
+          "ty": "List<FireworkData.PlateSlotData>"
+        }
+      ],
+      "response_fields": [
+        {
+          "name": "playerDataDelta",
+          "ty": "PlayerDataDelta"
+        },
+        {
+          "name": "solution",
+          "ty": "FireworkData.PlateSlotData"
+        }
+      ],
+      "evidence": "PC 2.7.91 Torappu.UI.Firework.FireworkService.USE_HINT、客户端字符串表及同族 DTO。"
+    },
+    {
       "path": "/activity/act46side/startGame",
       "request": "MonopolyStartGameRequest",
       "response": "MonopolyStartGameResponse",
