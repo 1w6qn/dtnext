@@ -291,6 +291,7 @@ pub fn grant_reward(
             Ok(true)
         }
         "ACTIVITY_ITEM" if crate::act29side::grant_activity_item(state, reward)? => Ok(true),
+        "ACTIVITY_ITEM" if crate::act32side::grant_currency(state, package, now, reward)? => Ok(true),
         "ACTIVITY_ITEM" if crate::act36side::grant_recipe(state, reward)? => Ok(true),
         "ACTIVITY_ITEM" if crate::act42side::economy::grant_currency(state, reward)? => Ok(true),
         "ACTIVITY_ITEM" if crate::act44side::grant_currency(state, reward)? => Ok(true),
@@ -564,6 +565,9 @@ pub(crate) fn grant_activity_rewards(
             .or_else(|| match reward.item_type.as_str() {
                 "LIMITED_TKT_GACHA_10" => package
                     .record("gacha_table", "LimitTenGachaItem", &reward.id)?
+                    .i64("EndTime"),
+                "LINKAGE_TKT_GACHA_10" => package
+                    .record("gacha_table", "LinkageGachaItem", &reward.id)?
                     .i64("EndTime"),
                 "AP_SUPPLY" => package
                     .record("item_table", "ApSupplies", &reward.id)

@@ -399,6 +399,15 @@ impl TemplateShopTables {
         if !shop_open(shop_id, shop, package, now) {
             return Ok(BuyOutcome::rejected());
         }
+        if shop_id == crate::act32side::SHOP {
+            let Some(package) = package.filter(|package| crate::act32side::rewarding(package, now)) else {
+                return Ok(BuyOutcome::rejected());
+            };
+            if !crate::act32side::unlocked(state) {
+                return Ok(BuyOutcome::rejected());
+            }
+            crate::act32side::sync_currency(state, package, now)?;
+        }
         use crate::act21side::economy::{ORIGINAL_SHOP, RERUN_SHOP};
         if matches!(
             shop_id,

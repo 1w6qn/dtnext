@@ -1,15 +1,6 @@
-//! /templateTrap/setTrapSquad —— 陷阱队写档。
-//!
-//! 语义对齐参考实现 D:/develop/DoctorateTs/app/game/modules/templateTrap：
-//! - trapDomainId / trapSquad 缺失（或类型不符）时返回业务失败（路由回
-//!   {result:1, ...player.delta}），不写档；
-//! - 存档里已建模 templateTrap.domains 但缺少该领域时同样返回业务失败（参考实现
-//!   修复前的 TypeError→500 有实测记录，这里按修复后语义 fail-closed）；
-//! - 成功时把 trapSquad 写进 templateTrap.domains[trapDomainId].squad 并回显请求值。
-//!
-//! templateTrap 分区整体读改写：陷阱数量/队伍是嵌套对象，状态层对非整数 JSON 落
-//! Raw 叶子，按子路径写会报 hits a non-object。
+//! 陷阱队写档。活动规则决定领域开放时间及可编入的陷阱。
 
+use dtnext_data::Package;
 use dtnext_state::PlayerState;
 use serde_json::Value;
 
@@ -28,6 +19,23 @@ fn rejected() -> TrapSquadOutcome {
         applied: false,
         changed: false,
     }
+}
+
+pub fn submit_trap_squad(
+    state: &mut PlayerState,
+    package: Option<&Package>,
+    now: i64,
+    domain: Option<&str>,
+    squad: Option<&[String]>,
+) -> Result<TrapSquadOutcome, RuleError> {
+    if domain.map(str::trim) == Some(crate::act32side::ID)
+        && !package.zip(squad).is_some_and(|(package, squad)| {
+            crate::act32side::valid_trap_squad(state, package, now, squad)
+        })
+    {
+        return Ok(rejected());
+    }
+    set_trap_squad(state, domain, squad)
 }
 
 /// 设置陷阱队：写 templateTrap.domains[trapDomainId].squad。

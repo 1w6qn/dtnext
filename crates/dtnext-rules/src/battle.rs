@@ -50,6 +50,7 @@ use serde_json::{json, Value};
 
 use crate::act20side::{self, battle as cart};
 use crate::act27side::event as volcano;
+use crate::act32side::{self, battle as crystal_arrow};
 use crate::act3d0::battle as obsidian;
 use crate::ext::{ext_get, ext_set, EXT};
 use crate::grant::{grant_rewards, item_type_name, RewardBundle};
@@ -208,6 +209,7 @@ pub struct StandardBattleFinishOutcome {
     pub act24side: crate::act24side::BattleRewards,
     pub act36side_entered: bool,
     pub act36side_unlock: crate::act36side::HandbookUnlock,
+    pub trap_unlocks: Vec<act32side::TrapUnlock>,
     pub applied: bool,
     pub result: i64,
     pub stage_id: Option<String>,
@@ -400,6 +402,7 @@ pub(crate) fn seeded_stage_drop(battle_id: &str, stage_id: &str, index: usize) -
 fn roll_stage_drops(
     stage: &StandardBattleStage,
     battle_id: &str,
+    rank: i64,
 ) -> (
     Vec<RewardBundle>,
     Vec<RewardBundle>,
@@ -410,14 +413,22 @@ fn roll_stage_drops(
     let mut unusual = Vec::new();
     let mut additional = Vec::new();
     let mut furniture = Vec::new();
+    let crystal_arrow_materials = rank == COMPLETE_STATE && act32side::stage_belongs(&stage.stage_id);
     for (index, entry) in stage.drop_entries.iter().enumerate() {
-        let chance = drop_chance(entry.drop_type, entry.occ_percent);
-        if chance <= 0
-            || (seeded_stage_drop(battle_id, &stage.stage_id, index) % 100) as i64 >= chance
-        {
+        let roll = seeded_stage_drop(battle_id, &stage.stage_id, index);
+        let count = if crystal_arrow_materials && entry.drop_type == 2 {
+            crystal_arrow::material_count(&stage.stage_id, &entry.item_id, roll)
+        } else {
+            None
+        }
+        .unwrap_or_else(|| {
+            let chance = drop_chance(entry.drop_type, entry.occ_percent);
+            i64::from(((roll % 100) as i64) < chance)
+        });
+        if count <= 0 {
             continue;
         }
-        let bundle = RewardBundle::new(entry.item_id.clone(), 1, entry.item_type.clone());
+        let bundle = RewardBundle::new(entry.item_id.clone(), count, entry.item_type.clone());
         if entry.item_type == "FURN" {
             furniture.push(bundle);
             continue;
@@ -536,6 +547,7 @@ fn apply_battle_favor(
         || crate::act21side::stage_belongs(stage)
         || crate::act25side::content::stage_belongs(stage)
         || crate::act29side::stage_belongs(stage)
+        || act32side::stage_belongs(stage)
         || crate::act36side::is_stage(stage)
         || crate::act42side::stage_belongs(stage)
         || crate::act44side::stage_belongs(stage);
@@ -561,6 +573,7 @@ fn apply_battle_favor(
                     }
                 } else if cart::favor_bonus(package, stage, started_at, &char_id)
                     || crate::act29side::favor_bonus(package, stage, started_at, &char_id)
+                    || crystal_arrow::favor_bonus(package, stage, started_at, &char_id)
                     || crate::act36side::favor_bonus(package, stage, started_at, &char_id)
                     || crate::act44side::favor_bonus(package, stage, started_at, &char_id)
                 {
@@ -832,6 +845,7 @@ pub(crate) fn resolve_player_stage_at(
     }
     let stage = resolve_stage_at(package, stage_id, now)?;
     if stage_not_open_yet(package, &stage.stage_id, now)
+        || (act32side::stage_belongs(&stage.stage_id) && !act32side::unlocked(state))
         || !crate::act11d0::player_stage_open(state, package, &stage.stage_id, now)
         || (crate::act36side::is_stage(&stage.stage_id) && !crate::act36side::entered(state))
         || !crate::act12side::stage_available(state, package, now, &stage)
@@ -957,6 +971,9 @@ pub(super) fn squad_char_stats(state: &mut PlayerState, squad: &Value) -> Vec<(S
 /// 957 关无窗口（主线老关 / 剿灭 camp_* / 资源关 / 悖论模拟 mem_ 等常驻内容）。
 /// 48 条 EndTs<=0 视为「开放后常驻」。
 pub fn stage_not_open_yet(package: &Package, stage_id: &str, now: i64) -> bool {
+    if act32side::stage_belongs(stage_id) {
+        return !crystal_arrow::stage_open(package, stage_id, now);
+    }
     if let Some(open) = crate::act42side::economy::stage_open(package, stage_id, now) {
         return !open;
     }
@@ -1276,6 +1293,11 @@ pub(crate) fn scan_unlock_chain(
         if crate::act29side::stage_belongs(stage_id)
             && (stage_not_open_yet(package, stage_id, now)
                 || !crate::act29side::player_stage_open(state, package, stage_id, now))
+        {
+            continue;
+        }
+        if act32side::stage_belongs(stage_id)
+            && (!crystal_arrow::stage_open(package, stage_id, now) || !act32side::unlocked(state))
         {
             continue;
         }
@@ -1818,7 +1840,7 @@ fn battle_start_checked(
         battle_id: String::new(),
         ..Default::default()
     };
-    if requested.is_empty() {
+    if requested.is_empty() || (options.is_retro && act32side::stage_belongs(requested)) {
         return Ok(rejected);
     }
     let Some(package) = package else {
@@ -2242,20 +2264,25 @@ fn battle_finish_checked(
         .and_then(|value| value.get("activityId"))
         .and_then(Value::as_str);
     let terra_battle = crate::act36side::is_stage(&stage_id);
+    let crystal_arrow_battle = act32side::stage_belongs(&stage_id);
     let started_at = pending.get("ts").and_then(Value::as_i64).unwrap_or(now);
+    if crystal_arrow_battle && !crystal_arrow::stage_open(package, &stage_id, started_at) {
+        return Ok(empty);
+    }
     let act27_id = volcano::stage_belongs(&stage_id)
         .then(|| volcano::edition(package, started_at, false))
         .flatten();
     if act24_id.is_some()
         || act27_id.is_some()
         || terra_battle
+        || crystal_arrow_battle
         || crate::act25side::content::stage_belongs(&stage_id)
         || crate::act29side::stage_belongs(&stage_id)
         || crate::act42side::stage_belongs(&stage_id)
     {
         merge_activity_battle_stats(&mut report, battle_data);
     }
-    let kills = if act27_id.is_some() {
+    let kills = if act27_id.is_some() || crystal_arrow_battle {
         report_fields(&report).2
     } else {
         kills
@@ -2410,6 +2437,9 @@ fn battle_finish_checked(
     if let Some(id) = act27_id {
         volcano::record_campaign(state, package, id, &stage.stage_id, kills)?;
     }
+    if crystal_arrow_battle {
+        crystal_arrow::record_campaign(state, package, &stage.stage_id, started_at, kills)?;
+    }
     crate::mission::on_act3d0_enemy_kills(state, package, now, kills)?;
     if let Some(entry) = obsidian_entry.filter(|entry| entry.edition == ObsidianEdition::Original) {
         let refund = if complete_state == FAIL_STATE { entry.ticket_fail_return } else { 0 };
@@ -2555,6 +2585,11 @@ fn battle_finish_checked(
             crate::act55side::refresh(state, package, now, Some(&stage.stage_id))?;
         outcome.tuning_unlock =
             crate::act29side::on_battle_clear(state, package, now, &stage.stage_id, state_before)?;
+        if crystal_arrow_battle {
+            outcome.trap_unlocks = crystal_arrow::record_clear(
+                state, package, &stage.stage_id, started_at, complete_state,
+            )?;
+        }
     }
     if terra_battle {
         crate::mission::record_act36side_clear(
@@ -2595,6 +2630,9 @@ fn battle_finish_checked(
             scan_unlock_chain(state, package, &stage.stage_id, victory_state, now)?;
         crate::act21side::on_public_stage_clear(state, package, &stage.stage_id, started_at)?;
         outcome.lone_trail_push = crate::act25side::on_stage_clear(state, package, now, &stage.stage_id)?;
+        if stage.stage_id == act32side::MAIN_ENTRY {
+            act32side::refresh(state, package, now)?;
+        }
         if stage.stage_id == crate::act36side::MAIN_ENTRY
             && state_before < 2
             && crate::act36side::rewarding(package, now)
@@ -2634,7 +2672,11 @@ fn battle_finish_checked(
     grant_player_exp(state, Some(package), outcome.exp_gain)?;
     // 实际发放的掉落写入 WAL，重放使用已记录的奖励。
     let (mut drop_bundles, mut unusual_bundles, mut additional_bundles, furniture_bundles) =
-        if campaign_entry { Default::default() } else { roll_stage_drops(&stage, &battle_id) };
+        if campaign_entry {
+            Default::default()
+        } else {
+            roll_stage_drops(&stage, &battle_id, victory_state)
+        };
     if !campaign_entry {
         crate::act44side::adjust_drops(
             package, started_at, &stage, victory_state, &mut first_reward_bundles, &mut drop_bundles,
@@ -2650,6 +2692,10 @@ fn battle_finish_checked(
         crate::act29side::adjust_stage_drops(
             package, started_at, &stage, victory_state, &battle_id,
             &mut first_reward_bundles, &mut drop_bundles, &mut additional_bundles,
+        );
+        crystal_arrow::adjust_drops(
+            package, started_at, &stage, victory_state,
+            &mut first_reward_bundles, &mut drop_bundles,
         );
         crate::act11d0::adjust_drops(
             package, started_at, &stage, victory_state, &mut first_reward_bundles, &mut drop_bundles,
@@ -3027,6 +3073,9 @@ pub fn battle_finish_replay(
         }
         return Ok(());
     }
+    let started_at = ext_get(state, &["battle", PENDING_BATTLE])
+        .and_then(|pending| pending.get("ts").and_then(Value::as_i64))
+        .unwrap_or(now);
     {
         let mut entry = read_stage_entry(state, replay.stage_id);
         set_i64_in(&mut entry, "state", replay.state_after);
@@ -3040,6 +3089,10 @@ pub fn battle_finish_replay(
         write_stage_entry(state, replay.stage_id, &entry)?;
     }
     if let Some(package) = package {
+        let crystal_arrow_battle = act32side::stage_belongs(replay.stage_id);
+        if crystal_arrow_battle {
+            crystal_arrow::record_campaign(state, package, replay.stage_id, started_at, replay.kills)?;
+        }
         if replay.stage_id == "act20side_tr01" && replay.complete_state >= 2 {
             act20side::refresh_workshop(state, package, now)?;
         }
@@ -3065,14 +3118,16 @@ pub fn battle_finish_replay(
             crate::act13d5::on_stage_clear(state, package, now, replay.stage_id)?;
             crate::act44side::refresh(state, package, now, Some(replay.stage_id))?;
             crate::act55side::refresh(state, package, now, Some(replay.stage_id))?;
+            if crystal_arrow_battle {
+                crystal_arrow::record_clear(state, package, replay.stage_id, started_at, replay.complete_state)?;
+            }
         }
         if replay.complete_state == 2 || replay.complete_state == COMPLETE_STATE {
             advance_main_stage_progress(state, package, now, replay.stage_id)?;
             scan_unlock_chain(state, package, replay.stage_id, replay.complete_state, now)?;
-            if replay.stage_id == "main_01-10" {
-                let started_at = ext_get(state, &["battle", PENDING_BATTLE])
-                    .and_then(|entry| entry.get("ts").and_then(Value::as_i64)).unwrap_or(now);
+            if replay.stage_id == act32side::MAIN_ENTRY {
                 crate::act21side::on_public_stage_clear(state, package, replay.stage_id, started_at)?;
+                act32side::refresh(state, package, now)?;
             }
         }
         if let Some(matches) = replay.act13side_daily_matches {
@@ -3140,9 +3195,6 @@ pub fn battle_finish_replay(
             obsidian::refund_tickets(state, &entry, replay.obsidian_ticket_refund)?;
         }
     }
-    let started_at = ext_get(state, &["battle", PENDING_BATTLE])
-        .and_then(|pending| pending.get("ts").and_then(Value::as_i64))
-        .unwrap_or(now);
     let casimir_boost = crate::act13d5::battle_favor(package, now, replay.stage_id);
     let boosted_chars = if replay.act13side_daily_matches.is_some() {
         crate::act13side::FAVOR_CHARS
