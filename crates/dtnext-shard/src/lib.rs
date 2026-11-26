@@ -584,6 +584,7 @@ impl ShardWorker {
         self.refresh_story_collections(uid, ts)?;
         self.refresh_arcade(uid, ts)?;
         self.refresh_mainline_bp(uid, ts)?;
+        self.refresh_main_buff(uid, ts)?;
         self.refresh_vec_break(uid, ts)?;
         self.refresh_boss_rush(uid, ts)?;
         self.refresh_act_dp(uid, ts)?;
@@ -675,6 +676,7 @@ impl ShardWorker {
         self.refresh_story_collections(uid, ts)?;
         self.refresh_arcade(uid, ts)?;
         self.refresh_mainline_bp(uid, ts)?;
+        self.refresh_main_buff(uid, ts)?;
         self.refresh_vec_break(uid, ts)?;
         self.refresh_boss_rush(uid, ts)?;
         self.refresh_act_dp(uid, ts)?;
@@ -1606,6 +1608,14 @@ impl ShardWorker {
 
     /// 任务领奖在准备态完成，成功追加 WAL 后发布。
     fn confirm_mission(&mut self, uid: &str, now: i64, mission_id: &str) -> ShardResult {
+        if dtnext_rules::mission::main_buff::is_mission_id(mission_id) {
+            return self.commit_user_request_checked(
+                uid,
+                now,
+                persist::OP_MAIN_BUFF,
+                |player, package| player.confirm_mission_response(now, mission_id, package),
+            );
+        }
         self.commit_mission_medal_request(
             uid,
             now,
@@ -5276,6 +5286,8 @@ impl ShardWorker {
             Some(operation)
         } else if outcome.mainline_bp && self.store.is_some() {
             Some(persist::OP_MAINLINE_BP)
+        } else if outcome.main_buff {
+            Some(persist::OP_MAIN_BUFF)
         } else {
             None
         };

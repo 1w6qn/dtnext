@@ -62,6 +62,7 @@ mod act46side;
 mod act53side;
 mod act54side;
 mod act55side;
+pub mod main_buff;
 pub mod mission_only;
 mod boss_rush;
 
@@ -116,6 +117,7 @@ pub fn confirm_activity_missions(
 ) -> Result<MissionOutcome, RuleError> {
     match activity_id {
         mission_only::ID => mission_only::confirm(state, pkg, now, claim),
+        main_buff::ID => main_buff::claim(state, pkg, now, claim),
         crate::act11d0::ORIGINAL | crate::act11d0::RERUN => {
             act11d0::confirm_wolumonde_missions(state, pkg, now, activity_id, claim)
         }
@@ -3747,6 +3749,9 @@ fn confirm_loaded_activity_mission(
     out: &mut MissionOutcome,
     v2: bool,
 ) -> Result<(), RuleError> {
+    if meta.mission_group == main_buff::ID {
+        return main_buff::claim_one(state, pkg, now, meta, group, out);
+    }
     if crate::boss_rush::is_activity(pkg, &meta.mission_group) {
         return boss_rush::confirm_mission(state, pkg, now, meta, group, out);
     }
