@@ -7910,6 +7910,328 @@
       "auth": true
     },
     {
+      "service": "activity/typeAct20side/competitionFinish",
+      "path": "/activity/typeAct20side/competitionFinish",
+      "method": "POST",
+      "request": "CarCompetitionFinishRequest",
+      "response": "CarCompetitionFinishResponse",
+      "envelope": "delta",
+      "priority": 1,
+      "status": 200,
+      "state": "implemented",
+      "source": "client-decompiled",
+      "body": {
+        "mode": "strict-object",
+        "fields": [
+          { "name": "activity_id", "wire": ["activityId"], "ty": "string", "required": true },
+          { "name": "data", "wire": ["data"], "ty": "string", "required": true },
+          { "name": "battle_data", "wire": ["battleData"], "ty": "json", "required": true }
+        ]
+      },
+      "handler": "act20side-competition-finish",
+      "auth": true,
+      "response_layout": {
+        "fields": [
+          { "name": "result", "kind": "i64" },
+          { "name": "ap_fail_return", "wire": "apFailReturn", "kind": "i64" },
+          { "name": "exp_scale", "wire": "expScale", "kind": "json" },
+          { "name": "gold_scale", "wire": "goldScale", "kind": "json" },
+          { "name": "item_return", "wire": "itemReturn", "kind": "json" },
+          { "name": "rewards", "kind": "json" },
+          { "name": "first_rewards", "wire": "firstRewards", "kind": "json" },
+          { "name": "unlock_stages", "wire": "unlockStages", "kind": "json" },
+          { "name": "unusual_rewards", "wire": "unusualRewards", "kind": "json" },
+          { "name": "override_rewards", "wire": "overrideRewards", "kind": "json" },
+          { "name": "additional_rewards", "wire": "additionalRewards", "kind": "json" },
+          { "name": "diamond_material_rewards", "wire": "diamondMaterialRewards", "kind": "json" },
+          { "name": "furniture_rewards", "wire": "furnitureRewards", "kind": "json" },
+          { "name": "pry_result", "wire": "pryResult", "kind": "json" },
+          { "name": "alert", "kind": "json" },
+          { "name": "suggest_friend", "wire": "suggestFriend", "kind": "bool" },
+          { "name": "extra", "kind": "optional-json" },
+          { "name": "performance", "kind": "i64" },
+          { "name": "expression", "kind": "i64" },
+          { "name": "operation", "kind": "i64" },
+          { "name": "total", "kind": "i64" },
+          { "name": "level", "kind": "json" },
+          { "name": "is_new", "wire": "isNew", "kind": "bool" },
+          { "name": "playerDataDelta", "kind": "delta" }
+        ]
+      }
+    },
+    {
+      "service": "activity/typeAct20side/competitionStart",
+      "path": "/activity/typeAct20side/competitionStart",
+      "method": "POST",
+      "request": "CarCompetitionStartRequest",
+      "response": "CarCompetitionStartResponse",
+      "envelope": "delta",
+      "priority": 1,
+      "status": 200,
+      "state": "implemented",
+      "source": "client-decompiled",
+      "body": {
+        "mode": "strict-object",
+        "fields": [
+          { "name": "activity_id", "wire": ["activityId"], "ty": "string", "required": true },
+          { "name": "stage_id", "wire": ["stageId"], "ty": "string", "required": true },
+          { "name": "car", "wire": ["car"], "ty": "json", "required": true }
+        ]
+      },
+      "handler": "act20side-competition-start",
+      "auth": true,
+      "response_layout": {
+        "fields": [
+          { "name": "result", "kind": "i64" },
+          { "name": "battle_id", "wire": "battleId", "kind": "json" },
+          { "name": "ap_fail_return", "wire": "apFailReturn", "kind": "i64" },
+          { "name": "is_ap_protect", "wire": "isApProtect", "kind": "bool" },
+          { "name": "in_ap_protect_period", "wire": "inApProtectPeriod", "kind": "bool" },
+          { "name": "notify_power_score_not_enough_if_failed", "wire": "notifyPowerScoreNotEnoughIfFailed", "kind": "bool" },
+          { "name": "playerDataDelta", "kind": "delta" }
+        ]
+      }
+    },
+    {
+      "service": "activity/typeAct20side/confirmExhiCar",
+      "path": "/activity/typeAct20side/confirmExhiCar",
+      "method": "POST",
+      "request": "ExhibitionCarConfirmRequest",
+      "response": "ExhibitionCarConfirmResponse",
+      "envelope": "delta",
+      "priority": 1,
+      "status": 200,
+      "state": "implemented",
+      "source": "client-decompiled",
+      "body": {
+        "mode": "strict-object",
+        "fields": [
+          { "name": "activity_id", "wire": ["activityId"], "ty": "string", "required": true },
+          { "name": "car", "wire": ["car"], "ty": "json", "required": true }
+        ]
+      },
+      "handler": "act20side-exhibition-car",
+      "auth": true,
+      "response_layout": {
+        "fields": [
+          { "name": "playerDataDelta", "kind": "delta" }
+        ]
+      }
+    },
+    {
+      "service": "activity/typeAct20side/judge",
+      "path": "/activity/typeAct20side/judge",
+      "method": "POST",
+      "request": "CarExhibitionJudgeRequest",
+      "response": "CarExhibitionJudgeResponse",
+      "envelope": "delta",
+      "priority": 1,
+      "status": 200,
+      "state": "implemented",
+      "source": "client-decompiled",
+      "body": {
+        "mode": "strict-object",
+        "fields": [
+          { "name": "activity_id", "wire": ["activityId"], "ty": "string", "required": true }
+        ]
+      },
+      "handler": "act20side-judge",
+      "auth": true,
+      "response_layout": {
+        "fields": [
+          { "name": "versus", "kind": "json" },
+          { "name": "playerDataDelta", "kind": "delta" }
+        ]
+      }
+    },
+    {
+      "service": "activity/typeAct20side/pick",
+      "path": "/activity/typeAct20side/pick",
+      "method": "POST",
+      "request": "CarExhibitionPickRequest",
+      "response": "CarExhibitionPickResponse",
+      "envelope": "delta",
+      "priority": 1,
+      "status": 200,
+      "state": "implemented",
+      "source": "client-decompiled",
+      "body": {
+        "mode": "strict-object",
+        "fields": [
+          { "name": "activity_id", "wire": ["activityId"], "ty": "string", "required": true },
+          { "name": "picked", "wire": ["picked"], "ty": "i64", "required": true, "min": -2147483648, "max": 2147483647 }
+        ]
+      },
+      "handler": "act20side-pick",
+      "auth": true,
+      "response_layout": {
+        "fields": [
+          { "name": "items", "kind": "json" },
+          { "name": "playerDataDelta", "kind": "delta" }
+        ]
+      }
+    },
+    {
+      "service": "activity/typeAct20side/quickGetMilestoneAward",
+      "path": "/activity/typeAct20side/quickGetMilestoneAward",
+      "method": "POST",
+      "request": "ClaimMilestoneAwardRequest",
+      "response": "ClaimMilestoneAwardResponse",
+      "envelope": "delta",
+      "priority": 1,
+      "status": 200,
+      "state": "implemented",
+      "source": "client-decompiled",
+      "body": {
+        "mode": "strict-object",
+        "fields": [
+          { "name": "activity_id", "wire": ["activityId"], "ty": "string", "required": true }
+        ]
+      },
+      "handler": "act20side-claim-packs",
+      "auth": true,
+      "response_layout": {
+        "fields": [
+          { "name": "items", "kind": "json" },
+          { "name": "playerDataDelta", "kind": "delta" }
+        ]
+      }
+    },
+    {
+      "service": "activity/typeAct20side/quickRecycle",
+      "path": "/activity/typeAct20side/quickRecycle",
+      "method": "POST",
+      "request": "RecycleExtraPartsRequest",
+      "response": "RecycleExtraPartsResponse",
+      "envelope": "delta",
+      "priority": 1,
+      "status": 200,
+      "state": "implemented",
+      "source": "client-decompiled",
+      "body": {
+        "mode": "strict-object",
+        "fields": [
+          { "name": "activity_id", "wire": ["activityId"], "ty": "string", "required": true }
+        ]
+      },
+      "handler": "act20side-recycle",
+      "auth": true,
+      "response_layout": {
+        "fields": [
+          { "name": "items", "kind": "json" },
+          { "name": "playerDataDelta", "kind": "delta" }
+        ]
+      }
+    },
+    {
+      "service": "car/confirmBattleCar",
+      "path": "/car/confirmBattleCar",
+      "method": "POST",
+      "request": "CarConfirmRequest",
+      "response": "CarConfirmResponse",
+      "envelope": "delta",
+      "priority": 1,
+      "status": 200,
+      "state": "implemented",
+      "source": "client-decompiled",
+      "body": {
+        "mode": "strict-object",
+        "fields": [
+          { "name": "car", "wire": ["car"], "ty": "json", "required": true }
+        ]
+      },
+      "handler": "act20side-battle-car",
+      "auth": true,
+      "response_layout": {
+        "fields": [
+          { "name": "playerDataDelta", "kind": "delta" }
+        ]
+      }
+    },
+    {
+      "service": "retro/typeAct20side/competitionFinish",
+      "path": "/retro/typeAct20side/competitionFinish",
+      "method": "POST",
+      "request": "RetroCarCompetitionFinishRequest",
+      "response": "RetroCarCompetitionFinishResponse",
+      "envelope": "delta",
+      "priority": 1,
+      "status": 200,
+      "state": "implemented",
+      "source": "client-decompiled",
+      "body": {
+        "mode": "strict-object",
+        "fields": [
+          { "name": "retro_id", "wire": ["retroId"], "ty": "string", "required": true },
+          { "name": "data", "wire": ["data"], "ty": "string", "required": true },
+          { "name": "battle_data", "wire": ["battleData"], "ty": "json", "required": true }
+        ]
+      },
+      "handler": "act20side-retro-competition-finish",
+      "auth": true,
+      "response_layout": {
+        "fields": [
+          { "name": "result", "kind": "i64" },
+          { "name": "ap_fail_return", "wire": "apFailReturn", "kind": "i64" },
+          { "name": "exp_scale", "wire": "expScale", "kind": "json" },
+          { "name": "gold_scale", "wire": "goldScale", "kind": "json" },
+          { "name": "item_return", "wire": "itemReturn", "kind": "json" },
+          { "name": "rewards", "kind": "json" },
+          { "name": "first_rewards", "wire": "firstRewards", "kind": "json" },
+          { "name": "unlock_stages", "wire": "unlockStages", "kind": "json" },
+          { "name": "unusual_rewards", "wire": "unusualRewards", "kind": "json" },
+          { "name": "override_rewards", "wire": "overrideRewards", "kind": "json" },
+          { "name": "additional_rewards", "wire": "additionalRewards", "kind": "json" },
+          { "name": "diamond_material_rewards", "wire": "diamondMaterialRewards", "kind": "json" },
+          { "name": "furniture_rewards", "wire": "furnitureRewards", "kind": "json" },
+          { "name": "pry_result", "wire": "pryResult", "kind": "json" },
+          { "name": "alert", "kind": "json" },
+          { "name": "suggest_friend", "wire": "suggestFriend", "kind": "bool" },
+          { "name": "extra", "kind": "optional-json" },
+          { "name": "performance", "kind": "i64" },
+          { "name": "expression", "kind": "i64" },
+          { "name": "operation", "kind": "i64" },
+          { "name": "total", "kind": "i64" },
+          { "name": "level", "kind": "json" },
+          { "name": "is_new", "wire": "isNew", "kind": "bool" },
+          { "name": "playerDataDelta", "kind": "delta" }
+        ]
+      }
+    },
+    {
+      "service": "retro/typeAct20side/competitionStart",
+      "path": "/retro/typeAct20side/competitionStart",
+      "method": "POST",
+      "request": "RetroCarCompetitionStartRequest",
+      "response": "RetroCarCompetitionStartResponse",
+      "envelope": "delta",
+      "priority": 1,
+      "status": 200,
+      "state": "implemented",
+      "source": "client-decompiled",
+      "body": {
+        "mode": "strict-object",
+        "fields": [
+          { "name": "retro_id", "wire": ["retroId"], "ty": "string", "required": true },
+          { "name": "stage_id", "wire": ["stageId"], "ty": "string", "required": true },
+          { "name": "car", "wire": ["car"], "ty": "json", "required": true }
+        ]
+      },
+      "handler": "act20side-retro-competition-start",
+      "auth": true,
+      "response_layout": {
+        "fields": [
+          { "name": "result", "kind": "i64" },
+          { "name": "battle_id", "wire": "battleId", "kind": "json" },
+          { "name": "ap_fail_return", "wire": "apFailReturn", "kind": "i64" },
+          { "name": "is_ap_protect", "wire": "isApProtect", "kind": "bool" },
+          { "name": "in_ap_protect_period", "wire": "inApProtectPeriod", "kind": "bool" },
+          { "name": "notify_power_score_not_enough_if_failed", "wire": "notifyPowerScoreNotEnoughIfFailed", "kind": "bool" },
+          { "name": "playerDataDelta", "kind": "delta" }
+        ]
+      }
+    },
+    {
       "service": "activity/typeAct3d0/selectFaction",
       "path": "/activity/typeAct3d0/selectFaction",
       "method": "POST",

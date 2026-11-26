@@ -260,6 +260,8 @@ pub fn grant_reward(
         "ACTIVITY_ITEM" | "ACTIVITY_COIN" | "ET_STAGE"
             if crate::act3d0::grant_activity_item(state, package, now, reward)? => Ok(true),
         "ACTIVITY_COIN" if crate::act11d0::grant_currency(state, reward)? => Ok(true),
+        "ACTIVITY_COIN" | "ACTIVITY_ITEM" | "ACT_CART_COMPONENT"
+            if crate::act20side::grant_item(state, package, now, reward)? => Ok(true),
         "ACTIVITY_ITEM" if crate::act29side::grant_activity_item(state, reward)? => Ok(true),
         "AP_GAMEPLAY" => {
             grant_ap(state, now, reward.count)?;
@@ -563,4 +565,56 @@ pub(crate) fn grant_activity_rewards(
         return Err(RuleError::internal("活动奖励未实际发放"));
     }
     Ok(items)
+}
+
+pub(crate) fn replicate_furniture(
+    state: &mut PlayerState,
+    package: &Package,
+    activity_id: &str,
+    reward: &RewardBundle,
+) -> Result<Vec<RewardBundle>, RuleError> {
+    let entries = package
+        .record("replicate_table", "Replications", activity_id)
+        .and_then(|replication| replication.list("ReplicateList"))
+        .ok_or_else(|| RuleError::internal("缺少复刻家具转换表"))?;
+    let (entry, item) = (0..entries.len())
+        .filter_map(|index| {
+            let entry = entries.table(index)?;
+            Some((entry, entry.table("Item")?))
+        })
+        .find(|(_, item)| item.str("Id") == Some(reward.id.as_str()))
+        .ok_or_else(|| RuleError::internal("缺少复刻家具转换定义"))?;
+    let valid = 1..=i64::from(i32::MAX);
+    let limit = item
+        .i64("Count")
+        .filter(|count| valid.contains(count))
+        .ok_or_else(|| RuleError::internal("复刻家具数量上限无效"))?;
+    let owned = state
+        .get_i64(&["building", "furniture", &reward.id, "count"])
+        .unwrap_or(0)
+        .max(0);
+    // 先补足活动限定家具，重复取得的部分逐件换为情报凭证。
+    let furniture = reward.count.min((limit - owned).max(0));
+    let duplicates = reward.count - furniture;
+    let mut rewards = Vec::with_capacity(2);
+    if furniture > 0 {
+        rewards.push(RewardBundle::new(reward.id.clone(), furniture, "FURN"));
+    }
+    if duplicates > 0 {
+        let vouchers = entry
+            .table("ReplicateTokenItem")
+            .filter(|token| {
+                token.str("Id") == Some("REP_COIN")
+                    && token
+                        .i64("Type")
+                        .and_then(|value| package.enum_name(crate::item::ITEM_TYPE_ENUM, value))
+                        == Some("REP_COIN")
+            })
+            .and_then(|token| token.i64("Count"))
+            .and_then(|count| count.checked_mul(duplicates))
+            .filter(|count| valid.contains(count))
+            .ok_or_else(|| RuleError::internal("复刻家具转换数量无效"))?;
+        rewards.push(RewardBundle::new("REP_COIN", vouchers, "REP_COIN"));
+    }
+    Ok(rewards)
 }

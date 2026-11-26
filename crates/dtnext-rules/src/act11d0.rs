@@ -146,50 +146,7 @@ pub(crate) fn replicate_furniture(
     package: &Package,
     reward: &RewardBundle,
 ) -> Result<Vec<RewardBundle>, RuleError> {
-    let entries = package
-        .record("replicate_table", "Replications", RERUN)
-        .and_then(|replication| replication.list("ReplicateList"))
-        .ok_or_else(|| RuleError::internal("缺少沃伦姆德复刻家具转换表"))?;
-    let (entry, item) = (0..entries.len())
-        .filter_map(|index| {
-            let entry = entries.table(index)?;
-            Some((entry, entry.table("Item")?))
-        })
-        .find(|(_, item)| item.str("Id") == Some(reward.id.as_str()))
-        .ok_or_else(|| RuleError::internal("缺少沃伦姆德复刻家具转换定义"))?;
-    let valid = 1..=i64::from(i32::MAX);
-    let limit = item
-        .i64("Count")
-        .filter(|count| valid.contains(count))
-        .ok_or_else(|| RuleError::internal("沃伦姆德复刻家具数量上限无效"))?;
-    let owned = state
-        .get_i64(&["building", "furniture", &reward.id, "count"])
-        .unwrap_or(0)
-        .max(0);
-    // 先补足活动限定家具，重复取得的部分逐件换为情报凭证。
-    let furniture = reward.count.min((limit - owned).max(0));
-    let duplicates = reward.count - furniture;
-    let mut rewards = Vec::with_capacity(2);
-    if furniture > 0 {
-        rewards.push(RewardBundle::new(reward.id.clone(), furniture, "FURN"));
-    }
-    if duplicates > 0 {
-        let vouchers = entry
-            .table("ReplicateTokenItem")
-            .filter(|token| {
-                token.str("Id") == Some("REP_COIN")
-                    && token
-                        .i64("Type")
-                        .and_then(|value| package.enum_name(crate::item::ITEM_TYPE_ENUM, value))
-                        == Some("REP_COIN")
-            })
-            .and_then(|token| token.i64("Count"))
-            .and_then(|count| count.checked_mul(duplicates))
-            .filter(|count| valid.contains(count))
-            .ok_or_else(|| RuleError::internal("沃伦姆德复刻家具转换数量无效"))?;
-        rewards.push(RewardBundle::new("REP_COIN", vouchers, "REP_COIN"));
-    }
-    Ok(rewards)
+    crate::grant::replicate_furniture(state, package, RERUN, reward)
 }
 
 /// 旧版 StageDropInfo 仅保留物品和展示档位，数量来自首开与复刻的关卡记录。

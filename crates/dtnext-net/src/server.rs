@@ -15,6 +15,9 @@ use dtnext_shard::{ClueOp, ShardRequest, ShardResult};
 
 use crate::state::ServerState;
 
+#[path = "act20side_routes.rs"]
+mod act20side_routes;
+
 #[path = "act29side_routes.rs"]
 mod act29side_routes;
 
@@ -235,6 +238,18 @@ async fn handle_inner(
     }
 
     match handler {
+        Handler::Act20sideBattleCar
+        | Handler::Act20sideExhibitionCar
+        | Handler::Act20sideJudge
+        | Handler::Act20sidePick
+        | Handler::Act20sideClaimPacks
+        | Handler::Act20sideRecycle
+        | Handler::Act20sideCompetitionStart
+        | Handler::Act20sideCompetitionFinish
+        | Handler::Act20sideRetroCompetitionStart
+        | Handler::Act20sideRetroCompetitionFinish => {
+            act20side_routes::dispatch(handler, &state, &uid, &body, clock, endpoint.status).await
+        }
         Handler::Act29sideCommitMelody
         | Handler::Act29sideStartMajorInvest
         | Handler::Act29sideSyncthesize => {

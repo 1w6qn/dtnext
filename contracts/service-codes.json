@@ -319,6 +319,55 @@
    "refs": 0
   },
   {
+   "code": "CAR_COMPETITION_FINISH",
+   "path": "/activity/typeAct20side/competitionFinish",
+   "raw_path": "/activity/typeAct20side/competitionFinish",
+   "match": "exact",
+   "refs": 0
+  },
+  {
+   "code": "CAR_COMPETITION_START",
+   "path": "/activity/typeAct20side/competitionStart",
+   "raw_path": "/activity/typeAct20side/competitionStart",
+   "match": "exact",
+   "refs": 0
+  },
+  {
+   "code": "CAR_CONFIRM_EXHI_CAR",
+   "path": "/activity/typeAct20side/confirmExhiCar",
+   "raw_path": "/activity/typeAct20side/confirmExhiCar",
+   "match": "exact",
+   "refs": 0
+  },
+  {
+   "code": "CAR_EXHIBITION_JUDGE",
+   "path": "/activity/typeAct20side/judge",
+   "raw_path": "/activity/typeAct20side/judge",
+   "match": "exact",
+   "refs": 0
+  },
+  {
+   "code": "CAR_EXHIBITION_PICK",
+   "path": "/activity/typeAct20side/pick",
+   "raw_path": "/activity/typeAct20side/pick",
+   "match": "exact",
+   "refs": 0
+  },
+  {
+   "code": "CAR_MILESTONE_CLAIM_ALL",
+   "path": "/activity/typeAct20side/quickGetMilestoneAward",
+   "raw_path": "/activity/typeAct20side/quickGetMilestoneAward",
+   "match": "exact",
+   "refs": 0
+  },
+  {
+   "code": "CAR_COLLECTION_RECYCLE",
+   "path": "/activity/typeAct20side/quickRecycle",
+   "raw_path": "/activity/typeAct20side/quickRecycle",
+   "match": "exact",
+   "refs": 0
+  },
+  {
    "code": "ACT3D0_GACHA",
    "path": "/activity/typeAct3d0/gacha",
    "raw_path": "/activity/typeAct3d0/gacha",
@@ -989,6 +1038,13 @@
    "code": "REMOVE_FAVOURITE",
    "path": "/cg/removeCgCollection",
    "raw_path": "/cg/removeCgCollection",
+   "match": "exact",
+   "refs": 0
+  },
+  {
+   "code": "CAR_CONFIRM_CAR",
+   "path": "/car/confirmBattleCar",
+   "raw_path": "/car/confirmBattleCar",
    "match": "exact",
    "refs": 0
   },
@@ -1851,6 +1907,20 @@
    "code": "RETRO_TRAIL_REWARDGET",
    "path": "/retro/getRetroTrailReward",
    "raw_path": "/retro/getRetroTrailReward",
+   "match": "exact",
+   "refs": 0
+  },
+  {
+   "code": "RETRO_CAR_COMPETITION_FINISH",
+   "path": "/retro/typeAct20side/competitionFinish",
+   "raw_path": "/retro/typeAct20side/competitionFinish",
+   "match": "exact",
+   "refs": 0
+  },
+  {
+   "code": "RETRO_CAR_COMPETITION_START",
+   "path": "/retro/typeAct20side/competitionStart",
+   "raw_path": "/retro/typeAct20side/competitionStart",
    "match": "exact",
    "refs": 0
   },

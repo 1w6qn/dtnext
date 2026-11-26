@@ -1,6 +1,8 @@
 //! 每分片线程独占本片玩家状态并按 uid 执行命令。
 //! 请求循环见 `runtime`，状态库、WAL 与恢复生命周期见 `storage`，规则解释见 `replay`。
 
+mod act20side;
+mod act20side_social;
 mod act29side;
 mod act35side;
 mod act38side;
@@ -39,6 +41,7 @@ mod stage_fog;
 mod storage;
 mod tower;
 pub use arkhub::{arkhub_pixel_publish_period, arkhub_pixel_shard, ArkhubCommand, ARKHUB_ACTIVITY_ID, ARKHUB_PIXEL_BYTES, ARKHUB_PIXEL_PUBLISH_LIMIT};
+pub use dtnext_rules::act20side::{Act20SideCommand, Act20SideScope};
 pub use dtnext_rules::act38side::PlateSlot as FireworkPlateSlot;
 pub use dtnext_rules::social_profile::SocialProfileContext;
 pub use request::parse_recycle_cost_items;
@@ -518,6 +521,7 @@ impl ShardWorker {
         self.player_mut(uid).map_err(anyhow_to_shard)?;
         self.refresh_retro(uid, ts)?;
         self.refresh_wolumonde(uid, ts)?;
+        self.refresh_act20side(uid, ts)?;
         self.refresh_act29side(uid, ts)?;
         self.refresh_act3d0(uid, ts)?;
         self.refresh_act35side(uid, ts)?;
@@ -581,6 +585,7 @@ impl ShardWorker {
 
     fn sync_status(&mut self, uid: &str, ts: i64) -> ShardResult {
         self.refresh_wolumonde(uid, ts)?;
+        self.refresh_act20side(uid, ts)?;
         self.refresh_act29side(uid, ts)?;
         self.refresh_act3d0(uid, ts)?;
         self.refresh_act35side(uid, ts)?;
@@ -4756,7 +4761,7 @@ impl ShardWorker {
     ) -> ShardResult {
         let package = self.resources.package.clone();
         let battle_id = training_battle_id(now, uid);
-        let (outcome, prepared) = {
+        let (outcome, mut prepared) = {
             let player = self.player_mut(uid).map_err(anyhow_to_shard)?;
             let mut prepared = player.player.fork();
             let outcome = dtnext_rules::standard_battle_start(
@@ -4822,6 +4827,7 @@ impl ShardWorker {
                 "providerIsFriend": provider_is_friend,
                 "isReplay": is_replay,
                 "sixStarTags": six_star_tags,
+                "cartParts": prepared.get(&["dnExt", "battle", "pendingBattle", "cartParts"]),
                 "obsidian": outcome.obsidian_entry,
             }))
             .map_err(|err| ShardError::internal(err.to_string()))?;
@@ -5008,6 +5014,7 @@ impl ShardWorker {
                 "obsidianTicketRefund": outcome.item_return.as_ref().map(|item| item.count),
                 "obsidianFavorBonus": &outcome.obsidian_favor_bonus,
                 "wolumonde": activity_progress,
+                "act20sideMissions": &outcome.act20side_missions,
             }))
             .map_err(|err| ShardError::internal(err.to_string()))?;
             self.store
