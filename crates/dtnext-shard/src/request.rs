@@ -55,6 +55,13 @@ pub enum Act38SideCommand {
     },
 }
 
+pub enum Act44SideCommand {
+    StartGame,
+    NextState { state: i64 },
+    SelectChoice { index: i64 },
+    UseInsight,
+}
+
 pub enum Act46SideCommand {
     StartGame {
         activity_id: String,
@@ -1391,6 +1398,13 @@ pub enum ShardRequest {
         command: Act38SideCommand,
         reply: oneshot::Sender<ShardResult>,
     },
+    Act44Side {
+        uid: String,
+        now: i64,
+        activity_id: String,
+        command: Act44SideCommand,
+        reply: oneshot::Sender<ShardResult>,
+    },
     Act46Side {
         uid: String,
         now: i64,
@@ -2236,6 +2250,7 @@ impl ShardRequest {
             | Self::FootballBattleStart { uid, now, .. }
             | Self::Act35Side { uid, now, .. }
             | Self::Act38Side { uid, now, .. }
+            | Self::Act44Side { uid, now, .. }
             | Self::ArkOdc { uid, now, .. }
             | Self::Act55SideSettleGame { uid, now, .. }
             | Self::Act46Side { uid, now, .. }

@@ -1,4 +1,4 @@
-use dtnext_rules::{act35side, arcade};
+use dtnext_rules::{act35side, act44side, arcade};
 
 use super::{persist, response, ArcadeCommand, ShardError, ShardResult, ShardWorker};
 
@@ -19,18 +19,12 @@ impl ShardWorker {
         now: i64,
         command: ArcadeCommand,
     ) -> ShardResult {
-        let carving_claim = match &command {
-            ArcadeCommand::Claim { activity_id, .. } => self
-                .resources
-                .package
-                .as_deref()
-                .is_some_and(|package| act35side::is_activity(package, activity_id)),
-            _ => false,
-        };
-        let operation = if carving_claim {
-            persist::OP_ACT35SIDE
-        } else {
-            persist::OP_ARCADE
+        let operation = match (&command, self.resources.package.as_deref()) {
+            (ArcadeCommand::Claim { activity_id, .. }, Some(package))
+                if act35side::is_activity(package, activity_id) => persist::OP_ACT35SIDE,
+            (ArcadeCommand::Claim { activity_id, .. }, Some(package))
+                if act44side::is_activity(package, activity_id) => persist::OP_ACT44SIDE,
+            _ => persist::OP_ARCADE,
         };
         self.commit_user_request_checked(uid, now, operation, |player, package| {
             let package =
@@ -107,8 +101,17 @@ impl ShardWorker {
                     activity_id,
                     milestone_id,
                 } => {
-                    let (milestones, items) = if carving_claim {
+                    let (milestones, items) = if operation == persist::OP_ACT35SIDE {
                         let claim = act35side::claim(
+                            &mut player.player,
+                            package,
+                            now,
+                            &activity_id,
+                            milestone_id.as_deref(),
+                        )?;
+                        (claim.milestone_list, claim.items)
+                    } else if operation == persist::OP_ACT44SIDE {
+                        let claim = act44side::claim(
                             &mut player.player,
                             package,
                             now,

@@ -21,6 +21,9 @@ mod act35side_routes;
 #[path = "act38side_routes.rs"]
 mod act38side_routes;
 
+#[path = "act44side_routes.rs"]
+mod act44side_routes;
+
 #[path = "act46side_routes.rs"]
 mod act46side_routes;
 
@@ -312,6 +315,12 @@ async fn handle_inner(
         }
         Handler::Act38sideGetInfo | Handler::Act38sideCompletePuzzle | Handler::Act38sideUseHint => {
             act38side_routes::dispatch(handler, &state, &uid, &body, clock, endpoint.status).await
+        }
+        Handler::Act44sideStartGame
+        | Handler::Act44sideNextState
+        | Handler::Act44sideSelectChoice
+        | Handler::Act44sideUseInsight => {
+            act44side_routes::dispatch(handler, &state, &uid, &body, clock, endpoint.status).await
         }
         Handler::Act46sideStartGame
         | Handler::Act46sideMove
