@@ -1,5 +1,5 @@
 use bytes::Bytes;
-use dtnext_rules::mission::{ActivityClaim, confirm_activity_missions, mission_only};
+use dtnext_rules::mission::{ActivityClaim, confirm_activity_missions, main_buff, mission_only};
 
 use super::{
     ActivityMissionClaim, ShardError, ShardReply, ShardResult, ShardWorker, anyhow_to_shard,
@@ -7,6 +7,20 @@ use super::{
 };
 
 impl ShardWorker {
+    pub(super) fn refresh_main_buff(&mut self, uid: &str, now: i64) -> Result<(), ShardError> {
+        let Some(package) = self.resources.package.clone() else {
+            return Ok(());
+        };
+        let state = &mut self.player_mut(uid).map_err(anyhow_to_shard)?.player;
+        if main_buff::needs_refresh(state, &package, now) {
+            self.commit_user_request_checked(uid, now, persist::OP_MAIN_BUFF, |player, _| {
+                main_buff::refresh(&mut player.player, &package, now)?;
+                Self::tower_bytes(Vec::new())
+            })?;
+        }
+        Ok(())
+    }
+
     pub(super) fn refresh_mission_only(&mut self, uid: &str, now: i64) -> Result<(), ShardError> {
         let Some(package) = self.resources.package.clone() else {
             return Ok(());
@@ -64,6 +78,7 @@ impl ShardWorker {
                         | dtnext_rules::act24side::COLLAB_SEQUEL
                         | dtnext_rules::arkodc::ACTIVITY_ID
                         | dtnext_rules::mainline_bp::ID
+                        | main_buff::ID
                         | "act54side"
                         | mission_only::ID
                         | dtnext_rules::act55side::ID

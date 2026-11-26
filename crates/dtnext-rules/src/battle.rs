@@ -241,6 +241,7 @@ pub struct StandardBattleFinishOutcome {
     pub favor_gain: i64,
     pub obsidian_favor_bonus: Vec<i64>,
     pub mainline_bp: bool,
+    pub main_buff: bool,
     pub kills: i64,
     pub campaign_gained: i64,
     pub campaign_fee_before: i64,
@@ -546,6 +547,7 @@ fn apply_battle_favor(
     obsidian_bonus: &[i64],
     boosted_chars: &[&str],
     mainline_bp: Option<&crate::mainline_bp::BattleBonus>,
+    main_buff: Option<&crate::mission::main_buff::FavorBonus>,
 ) {
     if gain <= 0 {
         return;
@@ -617,9 +619,11 @@ fn apply_battle_favor(
         {
             points *= 1.5;
         }
-        if let Some(bonus) = mainline_bp {
+        if mainline_bp.is_some() || main_buff.is_some() {
             if let Some(char_id) = state.get_str(&["troop", "chars", &inst, "charId"]) {
-                points *= 1.0 + bonus.favor_percent(&char_id) as f64 / 100.0;
+                let percent = mainline_bp.map_or(0, |bonus| bonus.favor_percent(&char_id))
+                    + main_buff.map_or(0, |bonus| bonus.percent(&char_id));
+                points *= 1.0 + percent as f64 / 100.0;
             }
         }
         state.add_favor_point(&inst, points);
@@ -2727,6 +2731,11 @@ fn battle_finish_checked(
         outcome.ap_fail_return = gain.ap_return.max(0).min(ap_charged);
         if outcome.ap_fail_return > 0 { grant_ap(state, now, outcome.ap_fail_return)?; }
     }
+    let main_buff = if campaign_entry {
+        None
+    } else {
+        crate::mission::main_buff::battle_bonus(state, package, started_at, &stage)
+    };
     let state_before = {
         let mut entry = read_stage_entry(state, &stage.stage_id);
         let state_before = get_i64_in(&entry, "state");
@@ -2897,6 +2906,10 @@ fn battle_finish_checked(
         crate::mainline_bp::BattleBonus::default()
     };
     outcome.mainline_bp = mainline_bp.active;
+    outcome.main_buff = main_buff.is_some();
+    if !campaign_entry && victory_state >= 2 {
+        outcome.main_buff |= crate::mission::main_buff::on_clear(state, package, now, &stage)?;
+    }
     // 实际发放的掉落写入 WAL，重放使用已记录的奖励。
     let (mut drop_bundles, mut unusual_bundles, mut additional_bundles, mut furniture_bundles) =
         if campaign_entry {
@@ -3117,6 +3130,7 @@ fn battle_finish_checked(
         apply_battle_favor(
             state, Some(package), started_at, &stage.stage_id, &squad, outcome.favor_gain,
             &outcome.obsidian_favor_bonus, boosted_chars, mainline_bp.active.then_some(&mainline_bp),
+            main_buff.as_ref(),
         );
     }
     // 剿灭关：击杀数计入每周合成玉进度并按上限发放 4003。
@@ -3518,7 +3532,7 @@ pub fn battle_finish_replay(
     } else {
         apply_battle_favor(
             state, package, started_at, replay.stage_id, replay.squad, replay.favor_gain,
-            replay.obsidian_favor_bonus, boosted_chars, None,
+            replay.obsidian_favor_bonus, boosted_chars, None, None,
         );
     }
     if let Some(addon) = replay.addon {
