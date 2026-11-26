@@ -18,6 +18,9 @@ use crate::state::ServerState;
 #[path = "act35side_routes.rs"]
 mod act35side_routes;
 
+#[path = "act38side_routes.rs"]
+mod act38side_routes;
+
 #[path = "act46side_routes.rs"]
 mod act46side_routes;
 
@@ -306,6 +309,9 @@ async fn handle_inner(
         | Handler::Act35sideNextRound
         | Handler::Act35sideSettle => {
             act35side_routes::dispatch(handler, &state, &uid, &body, clock, endpoint.status).await
+        }
+        Handler::Act38sideGetInfo | Handler::Act38sideCompletePuzzle | Handler::Act38sideUseHint => {
+            act38side_routes::dispatch(handler, &state, &uid, &body, clock, endpoint.status).await
         }
         Handler::Act46sideStartGame
         | Handler::Act46sideMove

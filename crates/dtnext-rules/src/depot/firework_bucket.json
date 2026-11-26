@@ -1,0 +1,27 @@
+{
+    "voucherId": "randomMaterial_act38side",
+    "pickNum": 1,
+    "picId": "randomMaterial_act38side",
+    "startTime": -1,
+    "endTime": -1,
+    "pool": [
+        {"itemId": "30013", "itemType": "MATERIAL", "itemNum": 1, "groupId": "1", "sortId": 1, "weight": 1},
+        {"itemId": "30023", "itemType": "MATERIAL", "itemNum": 1, "groupId": "1", "sortId": 2, "weight": 1},
+        {"itemId": "30033", "itemType": "MATERIAL", "itemNum": 1, "groupId": "1", "sortId": 3, "weight": 1},
+        {"itemId": "30043", "itemType": "MATERIAL", "itemNum": 1, "groupId": "1", "sortId": 4, "weight": 1},
+        {"itemId": "30053", "itemType": "MATERIAL", "itemNum": 1, "groupId": "1", "sortId": 5, "weight": 1},
+        {"itemId": "30063", "itemType": "MATERIAL", "itemNum": 1, "groupId": "1", "sortId": 6, "weight": 1},
+        {"itemId": "30073", "itemType": "MATERIAL", "itemNum": 1, "groupId": "2", "sortId": 1, "weight": 1},
+        {"itemId": "30083", "itemType": "MATERIAL", "itemNum": 1, "groupId": "2", "sortId": 2, "weight": 1},
+        {"itemId": "30093", "itemType": "MATERIAL", "itemNum": 1, "groupId": "2", "sortId": 3, "weight": 1},
+        {"itemId": "30103", "itemType": "MATERIAL", "itemNum": 1, "groupId": "2", "sortId": 4, "weight": 1},
+        {"itemId": "31013", "itemType": "MATERIAL", "itemNum": 1, "groupId": "2", "sortId": 5, "weight": 1},
+        {"itemId": "31023", "itemType": "MATERIAL", "itemNum": 1, "groupId": "2", "sortId": 6, "weight": 1},
+        {"itemId": "31033", "itemType": "MATERIAL", "itemNum": 1, "groupId": "3", "sortId": 1, "weight": 1},
+        {"itemId": "31043", "itemType": "MATERIAL", "itemNum": 1, "groupId": "3", "sortId": 2, "weight": 1},
+        {"itemId": "31053", "itemType": "MATERIAL", "itemNum": 1, "groupId": "3", "sortId": 3, "weight": 1},
+        {"itemId": "31063", "itemType": "MATERIAL", "itemNum": 1, "groupId": "3", "sortId": 4, "weight": 1},
+        {"itemId": "31073", "itemType": "MATERIAL", "itemNum": 1, "groupId": "3", "sortId": 5, "weight": 1},
+        {"itemId": "31083", "itemType": "MATERIAL", "itemNum": 1, "groupId": "3", "sortId": 6, "weight": 1}
+    ]
+}
