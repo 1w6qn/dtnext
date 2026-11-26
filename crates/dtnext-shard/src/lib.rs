@@ -31,6 +31,7 @@ mod arcade;
 mod arkhub;
 mod arkodc;
 mod boss_rush;
+mod football;
 mod autochess;
 mod enemy_duel;
 mod building;
@@ -72,8 +73,8 @@ pub use request::{
     Act12SideCommand, Act24SideCommand, Act29SideCommand, Act35SideCommand, Act38SideCommand,
     FireworkWorkshopCommand,
     Act3D0Command, Act42SideCommand, Act44SideCommand, Act46SideCommand, Act54SideCommand, ActivityMissionClaim,
-    ArcadeCommand, ArkOdcCommand, BossRushCommand, ClueOp, MailGrantItem, MainlineBpClaim, Rlv2Command, ShardRequest,
-    StoryCollectionLegacyCommand,
+    ArcadeCommand, ArkOdcCommand, BossRushCommand, ClueOp, FootballCommand, MailGrantItem,
+    MainlineBpClaim, Rlv2Command, ShardRequest, StoryCollectionLegacyCommand,
 };
 pub use router::{
     ControlError, ControlHandle, ControlPlayer, ControlPlayerMeta, ControlReply, ControlRequest,
@@ -131,7 +132,7 @@ use persist::{
     OP_DEPOT_USE_OPTION_VOUCHER, OP_DEPOT_VOUCHER_GACHA, OP_EDIT_LOCK_QUEUE, OP_EDIT_NAME_CARD,
     OP_EDIT_SIX_STAR_TAG, OP_EQUIP_MISSION_PROGRESS, OP_EVOLVE_CHAR, OP_EVOLVE_CHAR_USE_ITEM,
     OP_EXCHANGE_DIAMOND_SHARD, OP_EXCHANGE_MISSION_REWARDS, OP_FINISH_STORY, OP_FINISH_STORY_STAGE,
-    OP_FOOTBALL_BATTLE_START, OP_GACHA_ADVANCED, OP_GACHA_CHOOSE_POOL_UP, OP_GACHA_FREE_CHAR,
+    OP_GACHA_ADVANCED, OP_GACHA_CHOOSE_POOL_UP, OP_GACHA_FREE_CHAR,
     OP_GACHA_TEN_ADVANCED, OP_GAIN_ALL_INTIMACY, OP_GAIN_ASSIST_INTIMACY, OP_GAIN_INTIMACY,
     OP_GET_COW_LEVEL_REWARD, OP_GET_MAINLINE_CACHE, OP_GET_MAINLINE_RECORD_REWARDS,
     OP_GRANT_MAIL_ITEMS, OP_INVITE_PROCESS, OP_INVITE_SWITCH_ACCEPT, OP_LONG_TERM_CHECK_IN_REWARD,
@@ -581,6 +582,7 @@ impl ShardWorker {
         self.refresh_act54side(uid, ts)?;
         self.refresh_story_collections(uid, ts)?;
         self.refresh_arcade(uid, ts)?;
+        self.refresh_football(uid, ts)?;
         self.refresh_mainline_bp(uid, ts)?;
         self.refresh_vec_break(uid, ts)?;
         self.refresh_boss_rush(uid, ts)?;
@@ -670,6 +672,7 @@ impl ShardWorker {
         self.refresh_act54side(uid, ts)?;
         self.refresh_story_collections(uid, ts)?;
         self.refresh_arcade(uid, ts)?;
+        self.refresh_football(uid, ts)?;
         self.refresh_mainline_bp(uid, ts)?;
         self.refresh_vec_break(uid, ts)?;
         self.refresh_boss_rush(uid, ts)?;
@@ -5062,23 +5065,44 @@ impl ShardWorker {
             return self.quest_battle_finish_shell(uid, 1, act24_id.is_some());
         }
         let package = self.resources.package.clone();
-        let (outcome, social_patch, mut prepared, checkin_counter, volcano, volcano_unlocks, outer_open, boss_rush) = {
+        let (
+            outcome,
+            social_patch,
+            mut prepared,
+            checkin_counter,
+            volcano,
+            volcano_unlocks,
+            outer_open,
+            entry_operation,
+        ) = {
             let player = self.player_mut(uid).map_err(anyhow_to_shard)?;
             let mut prepared = player.player.fork();
             let pending = dtnext_rules::ext::ext_get(&mut prepared, &["battle", "pendingBattle"]);
             let mut outcome = dtnext_rules::standard_battle_finish_with_stats(
                 &mut prepared, package.as_deref(), now, data, battle_data,
             )?;
-            let mut boss_rush = false;
-            if outcome.applied && !outcome.is_practice && outcome.complete_state >= 2
-                && outcome.stage_id.as_deref() == Some(dtnext_rules::boss_rush::MAIN_ENTRY)
-            {
-                if let Some(package) = package.as_deref() {
+            let mut entry_operation = None;
+            if let Some(package) = package.as_deref().filter(|_| {
+                outcome.applied && !outcome.is_practice && outcome.complete_state >= 2
+            }) {
+                let stage = outcome.stage_id.as_deref();
+                if stage == Some(dtnext_rules::boss_rush::MAIN_ENTRY) {
                     let version = prepared.version();
                     outcome.unlock_stages.extend(dtnext_rules::boss_rush::refresh(
                         &mut prepared, package, now,
                     )?);
-                    boss_rush = prepared.version() != version;
+                    if prepared.version() != version {
+                        entry_operation = Some(persist::OP_BOSS_RUSH);
+                    }
+                }
+                if stage == Some(dtnext_rules::football::MAIN_ENTRY) {
+                    let version = prepared.version();
+                    outcome.unlock_stages.extend(dtnext_rules::football::refresh(
+                        &mut prepared, package, now,
+                    )?);
+                    if prepared.version() != version {
+                        entry_operation = Some(persist::OP_ACT_FOOTBALL);
+                    }
                 }
             }
             let volcano = outcome.stage_id.as_deref().is_some_and(|stage| {
@@ -5176,7 +5200,7 @@ impl ShardWorker {
                 volcano,
                 volcano_unlocks,
                 outer_open,
-                boss_rush,
+                entry_operation,
             )
         };
         let stage_id = outcome.stage_id.as_deref();
@@ -5242,8 +5266,8 @@ impl ShardWorker {
             })
         }) {
             Some(persist::OP_STORY_COLLECTION)
-        } else if boss_rush {
-            Some(persist::OP_BOSS_RUSH)
+        } else if entry_operation.is_some() {
+            entry_operation
         } else if outcome.mainline_bp && self.store.is_some() {
             Some(persist::OP_MAINLINE_BP)
         } else {
@@ -5793,102 +5817,6 @@ impl ShardWorker {
         Self::tower_bytes(response::training_ground_battle_finish_body(
             outcome.result,
             &items,
-            part.as_bytes(),
-        ))
-    }
-
-    /// battleStart 的 WAL payload（活动小游戏复用通用战斗内核字段）。
-    fn battle_start_payload(
-        outcome: &dtnext_rules::StandardBattleStartOutcome,
-        squad: &serde_json::Value,
-        is_practice: bool,
-        assist_friend: Option<&str>,
-        is_replay: bool,
-    ) -> Vec<u8> {
-        serde_json::to_vec(&serde_json::json!({
-            "stageId": &outcome.stage_id,
-            "battleId": &outcome.battle_id,
-            "isPractice": is_practice,
-            "apCharged": outcome.ap_charged,
-            "apFailReturn": outcome.ap_fail_return,
-            "practiceCost": outcome.practice_cost,
-            "loginTime": outcome.login_time,
-            "squad": squad,
-            "assistFriend": assist_friend,
-            "isReplay": is_replay,
-        }))
-        .unwrap_or_default()
-    }
-
-    /// 活动小游戏：/activity/football/battleStart（关卡命中才走标准内核；WAL op=199）。
-    fn football_battle_start(
-        &mut self,
-        uid: &str,
-        now: i64,
-        stage_id: Option<&str>,
-        squad: &serde_json::Value,
-    ) -> ShardResult {
-        let package = self.resources.package.clone();
-        let battle_id = training_battle_id(now, uid);
-        let mini = {
-            let player = self.player_mut(uid).map_err(anyhow_to_shard)?;
-            dtnext_rules::mini_battle_start(
-                &mut player.player,
-                package.as_deref(),
-                now,
-                stage_id,
-                &dtnext_rules::BattleStartOptions::default(),
-                squad,
-                &battle_id,
-            )
-            .map_err(ShardError::from)?
-        };
-        if mini.wrote {
-            let payload = Self::battle_start_payload(&mini.outcome, squad, false, None, false);
-            self.log_record(now, uid, OP_FOOTBALL_BATTLE_START, &payload);
-        }
-        let part = self.tower_part(uid);
-        let outcome = mini.outcome;
-        tracing::info!(
-            stage_id = stage_id.unwrap_or(""),
-            result = outcome.result,
-            wrote = mini.wrote,
-            "football battleStart"
-        );
-        let battle_id = serde_json::to_vec(&outcome.battle_id).unwrap_or_default();
-        Self::tower_bytes(response::activity_football_battle_start_body(
-            outcome.result,
-            &battle_id,
-            outcome.ap_fail_return,
-            outcome.is_ap_protect,
-            outcome.in_ap_protect_period,
-            outcome.notify_power_score_not_enough_if_failed,
-            part.as_bytes(),
-        ))
-    }
-
-    /// 活动小游戏：/activity/football/battleFinish（固定响应，不写档）。
-    fn football_battle_finish(&mut self, uid: &str) -> ShardResult {
-        let part = self.tower_part(uid);
-        Self::tower_bytes(response::activity_football_battle_finish_body(
-            0,
-            0,
-            b"0",
-            b"0",
-            b"[]",
-            b"[]",
-            b"[]",
-            b"[]",
-            b"[]",
-            b"[]",
-            b"[]",
-            false,
-            b"[]",
-            0,
-            99,
-            true,
-            0,
-            0,
             part.as_bytes(),
         ))
     }

@@ -49,6 +49,16 @@ pub fn submit_trap_squad(
     {
         return Ok(rejected());
     }
+    if let Some(domain) = domain.map(str::trim) {
+        if (domain == crate::football::TRAP_DOMAIN
+            || package.is_some_and(|package| crate::football::training::owns_domain(package, domain)))
+            && !package.zip(squad).is_some_and(|(package, squad)| {
+                crate::football::training::valid_squad(state, package, now, domain, squad)
+            })
+        {
+            return Ok(rejected());
+        }
+    }
     set_trap_squad(state, domain, squad)
 }
 
