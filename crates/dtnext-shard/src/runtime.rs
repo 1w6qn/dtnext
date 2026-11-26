@@ -703,6 +703,15 @@ pub(super) fn run_shard(
                 let result = worker.confirm_activity_mission(&uid, now, &activity_id, claim);
                 let _ = reply.send(result);
             }
+            ShardRequest::MainlineBp {
+                uid,
+                now,
+                activity_id,
+                claim,
+                reply,
+            } => {
+                let _ = reply.send(worker.claim_mainline_bp(&uid, now, &activity_id, claim));
+            }
             ShardRequest::ConfirmMission {
                 uid,
                 now,

@@ -25,6 +25,7 @@ mod act54side;
 mod act55side;
 mod activity_checkin;
 mod activity_mission;
+mod mainline_bp;
 mod april_fool;
 mod arcade;
 mod arkhub;
@@ -70,7 +71,7 @@ pub use request::{
     Act12SideCommand, Act24SideCommand, Act29SideCommand, Act35SideCommand, Act38SideCommand,
     FireworkWorkshopCommand,
     Act3D0Command, Act42SideCommand, Act44SideCommand, Act46SideCommand, Act54SideCommand, ActivityMissionClaim,
-    ArcadeCommand, ArkOdcCommand, BossRushCommand, ClueOp, MailGrantItem, Rlv2Command, ShardRequest,
+    ArcadeCommand, ArkOdcCommand, BossRushCommand, ClueOp, MailGrantItem, MainlineBpClaim, Rlv2Command, ShardRequest,
     StoryCollectionLegacyCommand,
 };
 pub use router::{
@@ -579,6 +580,7 @@ impl ShardWorker {
         self.refresh_act54side(uid, ts)?;
         self.refresh_story_collections(uid, ts)?;
         self.refresh_arcade(uid, ts)?;
+        self.refresh_mainline_bp(uid, ts)?;
         self.refresh_vec_break(uid, ts)?;
         self.refresh_boss_rush(uid, ts)?;
         self.refresh_arkodc(uid, ts)?;
@@ -665,6 +667,7 @@ impl ShardWorker {
         self.refresh_act54side(uid, ts)?;
         self.refresh_story_collections(uid, ts)?;
         self.refresh_arcade(uid, ts)?;
+        self.refresh_mainline_bp(uid, ts)?;
         self.refresh_vec_break(uid, ts)?;
         self.refresh_boss_rush(uid, ts)?;
         self.refresh_arkodc(uid, ts)?;
@@ -5219,6 +5222,8 @@ impl ShardWorker {
             Some(persist::OP_STORY_COLLECTION)
         } else if boss_rush {
             Some(persist::OP_BOSS_RUSH)
+        } else if outcome.mainline_bp && self.store.is_some() {
+            Some(persist::OP_MAINLINE_BP)
         } else {
             None
         };

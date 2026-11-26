@@ -58,6 +58,12 @@ pub enum ActivityMissionClaim {
     Group(String),
 }
 
+pub enum MainlineBpClaim {
+    Milestone(String),
+    All(i64),
+    Infinite(i64),
+}
+
 pub enum Act35SideCommand {
     Create { challenge_id: String },
     ToBuy,
@@ -722,6 +728,13 @@ pub enum ShardRequest {
         now: i64,
         activity_id: String,
         claim: ActivityMissionClaim,
+        reply: oneshot::Sender<ShardResult>,
+    },
+    MainlineBp {
+        uid: String,
+        now: i64,
+        activity_id: String,
+        claim: MainlineBpClaim,
         reply: oneshot::Sender<ShardResult>,
     },
     /// 模块 #4：/mission/confirmMission（WAL op=57）。
@@ -2393,6 +2406,7 @@ impl ShardRequest {
             | Self::ExchangeDiamondShard { uid, now, .. }
             | Self::UseItems { uid, now, .. }
             | Self::ConfirmActivityMission { uid, now, .. }
+            | Self::MainlineBp { uid, now, .. }
             | Self::ConfirmMission { uid, now, .. }
             | Self::ConfirmMissionList { uid, now, .. }
             | Self::AutoConfirmMissions { uid, now, .. }

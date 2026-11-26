@@ -151,6 +151,7 @@ pub fn confirm_activity_missions(
         crate::arkodc::ACTIVITY_ID => act53side::confirm(state, pkg, now, claim),
         crate::act54side::ID => act54side::confirm(state, pkg, now, claim),
         crate::act55side::ID => act55side::confirm(state, pkg, now, claim),
+        crate::mainline_bp::ID => crate::mainline_bp::claim_missions(state, pkg, now, claim),
         id if crate::boss_rush::is_activity(pkg, id) => boss_rush::confirm(state, pkg, now, id, claim),
         _ => Ok(MissionOutcome::default()),
     }
@@ -733,7 +734,7 @@ fn write_node(
     write_mission_node(state, &meta.ty, &meta.id, node_state, target, value)
 }
 
-fn write_mission_node(
+pub(crate) fn write_mission_node(
     state: &mut PlayerState,
     bucket: &str,
     mission_id: &str,
@@ -3143,6 +3144,25 @@ fn activity_mission(pkg: &Package, mission_id: &str) -> Option<MissionDef> {
     None
 }
 
+pub(crate) fn activity_missions_for_group(pkg: &Package, group_id: &str) -> Vec<MissionDef> {
+    let Some(list) = pkg
+        .root_record(ACTIVITY_TABLE, ACTIVITY_CLASS)
+        .and_then(|root| root.list(ACTIVITY_MISSION_FIELD))
+    else {
+        return Vec::new();
+    };
+    (0..list.len())
+        .filter_map(|index| list.table(index))
+        .filter(|row| row.str("MissionGroup") == Some(group_id))
+        .filter_map(|row| {
+            let id = row.str("Id")?;
+            let mut meta = meta_from_record(pkg, id, &row, Some(ACTIVITY_MISSION_TYPE));
+            meta.rewards = rewards_of(pkg, &row);
+            Some(meta)
+        })
+        .collect()
+}
+
 pub(crate) fn activity_group(pkg: &Package, group_id: &str) -> Option<GroupDef> {
     let root = pkg.root_record(ACTIVITY_TABLE, ACTIVITY_CLASS)?;
     let groups = root.list("MissionGroup")?;
@@ -3706,7 +3726,10 @@ fn confirm_data_only_mission(
     let Some(meta) = activity_mission(pkg, mission_id) else {
         return Ok(());
     };
-    if matches!(meta.mission_group.as_str(), "act13side" | "act13sre") {
+    if matches!(
+        meta.mission_group.as_str(),
+        "act13side" | "act13sre" | crate::mainline_bp::ID
+    ) {
         return Ok(());
     }
     let Some(group) = activity_group(pkg, &meta.mission_group) else {

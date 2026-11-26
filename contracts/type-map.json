@@ -7,11 +7,11 @@
     "classes": 24518,
     "request_classes": 747,
     "response_classes": 686,
-    "paths": 481,
+    "paths": 484,
     "both": 378,
     "request_only": 3,
     "response_only": 2,
-    "unmatched": 98,
+    "unmatched": 101,
     "bind_pairs": 13,
     "bind_hits": 13,
     "manual_overrides": 243
@@ -2711,6 +2711,24 @@
       },
       "envelope": "delta",
       "evidence": "PC 2.7.91 Act55SideService.SETTLE_GAME、Act55SideSettleGameRequest/Response；_HandleSettleGame 使用同一路由。"
+    },
+    {
+      "path": "/activity/actMainlineBP/rewardAll",
+      "request": null,
+      "response": null,
+      "envelope": "plain"
+    },
+    {
+      "path": "/activity/actMainlineBP/rewardInf",
+      "request": null,
+      "response": null,
+      "envelope": "plain"
+    },
+    {
+      "path": "/activity/actMainlineBP/rewardMilestone",
+      "request": null,
+      "response": null,
+      "envelope": "plain"
     },
     {
       "path": "/activity/arcade/battleFinish",
