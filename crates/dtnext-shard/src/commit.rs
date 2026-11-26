@@ -180,19 +180,98 @@ impl ShardWorker {
         action: impl FnOnce(&mut PlayerWorker, Option<&Package>) -> ShardResult,
     ) -> ShardResult {
         self.commit_staged_request(uid, action, |worker, staged, reply| {
-            let player = worker.players.get_mut(uid).expect("prepared quest player");
-            let parts = persist::changed_partitions(&mut player.player, staged);
-            if !parts.is_empty() {
-                let bytes = serde_json::to_vec(
-                    &serde_json::json!({"questVersion": 2, "partitions": parts}),
-                )
-                .map_err(|error| ShardError::internal(error.to_string()))?;
-                worker
-                    .store
-                    .as_mut()
-                    .ok_or_else(|| ShardError::unavailable("任务持久化不可用"))?
-                    .append_checked(now, uid, op, &bytes)
-                    .map_err(anyhow_to_shard)?;
+            worker.append_quest_state(uid, now, op, staged)?;
+            Ok(reply)
+        })
+    }
+
+    fn append_quest_state(
+        &mut self,
+        uid: &str,
+        now: i64,
+        op: u16,
+        staged: &mut PlayerState,
+    ) -> Result<(), ShardError> {
+        let player = self.players.get_mut(uid).expect("prepared quest player");
+        let parts = persist::changed_partitions(&mut player.player, staged);
+        if !parts.is_empty() {
+            let bytes = serde_json::to_vec(
+                &serde_json::json!({"questVersion": 2, "partitions": parts}),
+            )
+            .map_err(|error| ShardError::internal(error.to_string()))?;
+            self.store
+                .as_mut()
+                .ok_or_else(|| ShardError::unavailable("任务持久化不可用"))?
+                .append_checked(now, uid, op, &bytes)
+                .map_err(anyhow_to_shard)?;
+        }
+        Ok(())
+    }
+
+    pub(super) fn commit_checkin_story_stage(
+        &mut self,
+        uid: &str,
+        now: i64,
+        stage_id: &str,
+    ) -> ShardResult {
+        self.commit_staged_request(
+            uid,
+            |player, package| player.finish_story_stage_response(now, stage_id, package),
+            |worker, staged, (reply, counter)| {
+                if let Some(counter) = counter {
+                    worker.commit_checkin_counter(
+                        uid,
+                        staged,
+                        dtnext_rules::activity_checkin::all_player::ACTIVITY_ID,
+                        counter,
+                        1,
+                    )?;
+                } else {
+                    worker.append_quest_state(uid, now, OP_FINISH_STORY_STAGE, staged)?;
+                }
+                Ok(reply)
+            },
+        )
+    }
+
+    pub(super) fn commit_activity_vote_request(
+        &mut self,
+        uid: &str,
+        now: i64,
+        activity_id: &str,
+        taste_choice: i64,
+        action: impl FnOnce(&mut PlayerWorker, Option<&Package>) -> ShardResult,
+    ) -> ShardResult {
+        let (counter, field) = match taste_choice {
+            1 => ("sweet", "sweetVote"),
+            2 => ("salty", "saltyVote"),
+            _ => return self.commit_user_request_checked(uid, now, OP_ACTIVITY_CHECKIN, action),
+        };
+        self.commit_staged_request(uid, action, |worker, staged, reply| {
+            let player = worker.players.get_mut(uid).expect("prepared vote player");
+            let vote_count = |state: &mut PlayerState| {
+                state
+                    .get(&["activity", "CHECKIN_VS", activity_id])
+                    .and_then(|value| value.get(field).and_then(serde_json::Value::as_i64))
+                    .unwrap_or(0)
+            };
+            let increment = vote_count(staged).saturating_sub(vote_count(&mut player.player));
+            if increment > 0 {
+                worker.commit_checkin_counter(uid, staged, activity_id, counter, increment)?;
+            } else {
+                let partitions = persist::changed_partitions(&mut player.player, staged);
+                if !partitions.is_empty() {
+                    let payload = serde_json::json!({
+                        "operation": OP_ACTIVITY_CHECKIN,
+                        "partitions": partitions,
+                    });
+                    worker.append_optional_checked_json(
+                        uid,
+                        now,
+                        persist::OP_USER_COMMIT_V2,
+                        &payload,
+                    )?;
+                }
             }
             Ok(reply)
         })

@@ -178,7 +178,7 @@ impl ShardRouter {
         let shards = shards.max(1);
         // 启动前验证种子可加载，避免运行期才暴露坏存档。
         seed.load().context("validate player seed")?;
-        let resources = Arc::new(ShardResources::load(&options)?);
+        let resources = Arc::new(ShardResources::load(&options, shards)?);
         let settings = ShardSettings::from(options);
         let mut handles = Vec::with_capacity(shards);
         let mut controls = Vec::with_capacity(shards);

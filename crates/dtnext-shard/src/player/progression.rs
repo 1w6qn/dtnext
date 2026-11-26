@@ -416,6 +416,7 @@ impl PlayerWorker {
         path: &str,
         body: &serde_json::Value,
         package: Option<&Package>,
+        totals: Option<&std::collections::BTreeMap<String, i64>>,
     ) -> ShardResult {
         let package = package.ok_or_else(|| {
             ShardError::internal("内容包未加载，无法处理活动登录或签到请求")
@@ -426,6 +427,7 @@ impl PlayerWorker {
             now,
             path,
             body,
+            totals,
         )
         .map_err(ShardError::from)?;
         let mut response = fields
@@ -786,9 +788,22 @@ impl PlayerWorker {
         now: i64,
         stage_id: &str,
         package: Option<&Package>,
-    ) -> ShardResult {
+    ) -> Result<(ShardReply, Option<&'static str>), ShardError> {
         let outcome = dtnext_rules::finish_story_stage(&mut self.player, package, now, stage_id)
             .map_err(ShardError::from)?;
+        let counter = match package {
+            Some(package) if outcome.changed => {
+                dtnext_rules::activity_checkin::all_player::record_stage_clear(
+                    &mut self.player,
+                    package,
+                    now,
+                    stage_id,
+                    false,
+                )
+                .map_err(ShardError::from)?
+            }
+            _ => None,
+        };
         tracing::info!(
             stage_id,
             result = outcome.result,
@@ -798,13 +813,16 @@ impl PlayerWorker {
         );
         let rewards = Self::granted_items_json(&outcome.rewards)?;
         let part = self.take_delta_part();
-        Ok(ShardReply {
-            bytes: Bytes::from(response::quest_finish_story_stage_body(
-                &rewards,
-                part.as_bytes(),
-            )),
-            gzip: false,
-        })
+        Ok((
+            ShardReply {
+                bytes: Bytes::from(response::quest_finish_story_stage_body(
+                    &rewards,
+                    part.as_bytes(),
+                )),
+                gzip: false,
+            },
+            counter,
+        ))
     }
 
     /// 模块 #8：/quest/getMainlineCache 的规则处理（发缓存奖励并清空）。

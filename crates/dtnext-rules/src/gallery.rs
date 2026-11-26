@@ -432,7 +432,7 @@ fn expand_reward(
     Ok(())
 }
 
-fn grant_bundles(
+pub(crate) fn grant_bundles(
     state: &mut PlayerState,
     package: &Package,
     now: i64,

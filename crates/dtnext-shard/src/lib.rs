@@ -1,6 +1,7 @@
 //! 每分片线程独占本片玩家状态并按 uid 执行命令。
 //! 请求循环见 `runtime`，状态库、WAL 与恢复生命周期见 `storage`，规则解释见 `replay`。
 
+mod activity_checkin;
 mod april_fool;
 mod arkhub;
 mod autochess;
@@ -311,6 +312,7 @@ fn validate_control_token(value: &str, what: &str) -> std::result::Result<(), Co
 
 /// 一个分片执行线程：玩家 map + 种子 + 内容包 + 持久化。
 struct ShardWorker {
+    shard_id: usize,
     seed: PlayerSeed,
     resources: Arc<resources::ShardResources>,
     shop_free_cash: bool,
@@ -352,12 +354,20 @@ impl ShardWorker {
                 ),
             }
         }
+        if let Some(store) = store.as_ref() {
+            if let Err(error) = resources.checkin_totals.load(shard_id, store) {
+                tracing::error!(shard_id, %error, "load check-in activity counters failed");
+            }
+        } else if settings.log_dir.is_none() {
+            resources.checkin_totals.init_memory(shard_id);
+        }
         let snapshot_interval = if settings.snapshot_interval_ms > 0 {
             Some(Duration::from_millis(settings.snapshot_interval_ms))
         } else {
             None
         };
         let mut worker = Self {
+            shard_id,
             seed,
             resources,
             max_players: settings.max_players,
@@ -489,6 +499,20 @@ impl ShardWorker {
         self.player_mut(uid).map_err(anyhow_to_shard)?;
         self.refresh_retro(uid, ts)?;
         self.refresh_autochess(uid, ts)?;
+        let resources = self.resources.clone();
+        self.commit_user_request_checked(uid, ts, OP_ACTIVITY_CHECKIN, |player, package| {
+            if let Some(package) = package {
+                dtnext_rules::activity_checkin::refresh(
+                    &mut player.player,
+                    package,
+                    ts,
+                    |id| resources.checkin_totals.totals(id),
+                    &resources.switch_releases,
+                )
+                .map_err(ShardError::from)?;
+            }
+            Ok(ShardReply { bytes: Bytes::new(), gzip: false })
+        })?;
         self.log_record(ts, uid, OP_SYNC_DATA, &[]);
         let package = self.resources.package.clone();
         // 本轮 refresh_medals 首次点亮的勋章：只在本次响应里推一次。
@@ -2064,11 +2088,9 @@ impl ShardWorker {
         })
     }
 
-    /// 模块 #8：/quest/finishStoryStage（准备成功并写 WAL 后结算首通奖励；WAL op=92）。
+    /// /quest/finishStoryStage。参与全服签到计数的首通和分片统计一起提交。
     fn finish_story_stage(&mut self, uid: &str, now: i64, stage_id: &str) -> ShardResult {
-        self.commit_quest_request(uid, now, OP_FINISH_STORY_STAGE, |player, package| {
-            player.finish_story_stage_response(now, stage_id, package)
-        })
+        self.commit_checkin_story_stage(uid, now, stage_id)
     }
 
     /// 模块 #9：/reslock/*（准备态通过后才记 WAL 和搬动物品；WAL op=96）。
@@ -2141,13 +2163,13 @@ impl ShardWorker {
 
     /// 签到和团队领奖使用相同的准备、WAL、提交顺序。
     fn check_in(&mut self, uid: &str, now: i64) -> ShardResult {
-        self.commit_user_request(uid, now, OP_CHECK_IN, |player, package| {
+        self.commit_user_request_checked(uid, now, OP_CHECK_IN, |player, package| {
             player.check_in_response(now, package)
         })
     }
 
     fn long_term_check_in_reward(&mut self, uid: &str, now: i64, group_id: &str) -> ShardResult {
-        self.commit_user_request(uid, now, OP_LONG_TERM_CHECK_IN_REWARD, |player, package| {
+        self.commit_user_request_checked(uid, now, OP_LONG_TERM_CHECK_IN_REWARD, |player, package| {
             player.long_term_check_in_reward_response(now, group_id, package)
         })
     }
@@ -2159,9 +2181,18 @@ impl ShardWorker {
         path: &str,
         body: &serde_json::Value,
     ) -> ShardResult {
-        self.commit_user_request(uid, now, OP_ACTIVITY_CHECKIN, |player, package| {
-            player.activity_checkin_response(now, path, body, package)
-        })
+        let vote = matches!(path, "/actcheckinvs/sign" | "/activity/actCheckinvs/sign");
+        let id = body.get(if vote { "actId" } else { "activityId" }).and_then(serde_json::Value::as_str);
+        let totals = id.and_then(|id| self.checkin_totals(id));
+        let action = |player: &mut PlayerWorker, package: Option<&Package>| {
+            player.activity_checkin_response(now, path, body, package, totals.as_ref())
+        };
+        if let Some(id) = id.filter(|_| vote) {
+            let taste_choice = body.get("tasteChoice").and_then(serde_json::Value::as_i64).unwrap_or(0);
+            self.commit_activity_vote_request(uid, now, id, taste_choice, action)
+        } else {
+            self.commit_user_request_checked(uid, now, OP_ACTIVITY_CHECKIN, action)
+        }
     }
 
     fn cg_get_collection(&mut self, uid: &str) -> ShardResult {
@@ -2679,21 +2710,21 @@ impl ShardWorker {
 
     /// 开服连签奖励以已验证分区写入当前 WAL 镜像。
     fn chain_login_reward(&mut self, uid: &str, now: i64, index: i64) -> ShardResult {
-        self.commit_user_request(uid, now, OP_ACTIVITY_CHECKIN, |player, package| {
+        self.commit_user_request_checked(uid, now, OP_ACTIVITY_CHECKIN, |player, package| {
             player.chain_login_reward_response(now, index, package)
         })
     }
 
     /// 开服连签终奖以已验证分区写入当前 WAL 镜像。
     fn chain_login_final_rewards(&mut self, uid: &str, now: i64) -> ShardResult {
-        self.commit_user_request(uid, now, OP_ACTIVITY_CHECKIN, |player, package| {
+        self.commit_user_request_checked(uid, now, OP_ACTIVITY_CHECKIN, |player, package| {
             player.chain_login_final_rewards_response(now, package)
         })
     }
 
     /// 开服累计签到奖励以已验证分区写入当前 WAL 镜像。
     fn open_server_checkin_reward(&mut self, uid: &str, now: i64, index: i64) -> ShardResult {
-        self.commit_user_request(uid, now, OP_ACTIVITY_CHECKIN, |player, package| {
+        self.commit_user_request_checked(uid, now, OP_ACTIVITY_CHECKIN, |player, package| {
             player.open_server_checkin_reward_response(now, index, package)
         })
     }
@@ -4773,13 +4804,28 @@ impl ShardWorker {
             return self.quest_battle_finish_shell(uid, 1);
         }
         let package = self.resources.package.clone();
-        let (outcome, social_patch, prepared) = {
+        let (outcome, social_patch, mut prepared, checkin_counter) = {
             let player = self.player_mut(uid).map_err(anyhow_to_shard)?;
             let mut prepared = player.player.fork();
             let pending = dtnext_rules::ext::ext_get(&mut prepared, &["battle", "pendingBattle"]);
             let outcome =
                 dtnext_rules::standard_battle_finish(&mut prepared, package.as_deref(), now, data)
                     .map_err(ShardError::from)?;
+            let checkin_counter = match (package.as_deref(), outcome.stage_id.as_deref()) {
+                (Some(package), Some(stage_id))
+                    if outcome.applied && !outcome.is_practice && outcome.complete_times_delta > 0 =>
+                {
+                    dtnext_rules::activity_checkin::all_player::record_stage_clear(
+                        &mut prepared,
+                        package,
+                        now,
+                        stage_id,
+                        outcome.assist_friend && !outcome.is_replay,
+                    )
+                    .map_err(ShardError::from)?
+                }
+                _ => None,
+            };
             let mut social_patch = serde_json::Map::new();
             if outcome.applied
                 && outcome.complete_state >= 2
@@ -4827,9 +4873,26 @@ impl ShardWorker {
                     }
                 }
             }
-            (outcome, serde_json::Value::Object(social_patch), prepared)
+            (
+                outcome,
+                serde_json::Value::Object(social_patch),
+                prepared,
+                checkin_counter,
+            )
         };
-        if outcome.applied {
+        if let Some(counter) = checkin_counter {
+            self.commit_checkin_counter(
+                uid,
+                &mut prepared,
+                dtnext_rules::activity_checkin::all_player::ACTIVITY_ID,
+                counter,
+                1,
+            )?;
+            self.players
+                .get_mut(uid)
+                .expect("prepared battle player")
+                .publish_state(prepared);
+        } else if outcome.applied {
             let first_rewards: Vec<serde_json::Value> = outcome
                 .first_rewards
                 .iter()

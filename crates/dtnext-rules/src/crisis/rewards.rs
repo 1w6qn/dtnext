@@ -14,8 +14,7 @@ use super::{
     child, json_str, map_stage_type, read_crisis_v2, store_crisis_v2, CrisisEmptyOutcome,
     CrisisTables, CRISIS_V2_STATE_CLAIMED, CRISIS_V2_STATE_READY,
 };
-use crate::ext::{ext_get, ext_set_i64};
-use crate::grant::{grant_rewards, merge_item, RewardBundle};
+use crate::grant::{grant_consumable_instance, grant_rewards, merge_item, RewardBundle};
 use crate::{GrantedItem, RuleError};
 
 const COIN_TYPE: &str = "CRS_SHOP_COIN_V2";
@@ -243,86 +242,6 @@ fn consumable_expiry(package: Option<&Package>, reward: &RewardBundle) -> Result
     Ok(-1)
 }
 
-/// 同物品同到期复用最小数字实例，否则分配大于全消耗品最大 Int32 编号的新实例。
-fn grant_consumable(
-    state: &mut PlayerState,
-    reward: &RewardBundle,
-    expiry: i64,
-) -> Result<(), RuleError> {
-    if reward.count <= 0 || reward.count > i64::from(i32::MAX) {
-        return Err(RuleError::internal("危机合约 V2 消耗品奖励数量无效"));
-    }
-    let item = reward.id.as_str();
-    let mut existing: Option<(i32, String)> = None;
-    let mut seen = BTreeSet::new();
-    let keys = state.object_keys(&["consumable", item]);
-    if keys.is_none() && state.contains(&["consumable", item]) {
-        return Err(RuleError::internal("危机合约 V2 消耗品实例表无效"));
-    }
-    for key in keys.unwrap_or_default() {
-        // 旧发奖产生的空键等历史记录没有可靠期限，不修复、不复用，也不把它当作编号。
-        let Ok(id) = key.parse::<i32>() else {
-            continue;
-        };
-        if !seen.insert(id) {
-            return Err(RuleError::internal("危机合约 V2 消耗品实例编号重复"));
-        }
-        if state.get_i64(&["consumable", item, &key, "ts"]) == Some(expiry)
-            && existing
-                .as_ref()
-                .map(|(previous, _)| id < *previous)
-                .unwrap_or(true)
-        {
-            existing = Some((id, key));
-        }
-    }
-    let key = if let Some((_, key)) = existing {
-        key
-    } else {
-        let mut maximum = match ext_get(state, &["crisisV2", "consumableCursorV2"]) {
-            None => 0,
-            Some(value) => value
-                .as_i64()
-                .filter(|id| *id >= 0 && *id <= i64::from(i32::MAX))
-                .ok_or_else(|| RuleError::internal("危机合约 V2 消耗品实例游标无效"))?,
-        };
-        let items = state.object_keys(&["consumable"]);
-        if items.is_none() && state.contains(&["consumable"]) {
-            return Err(RuleError::internal("危机合约 V2 消耗品分区无效"));
-        }
-        for other in items.unwrap_or_default() {
-            for key in state
-                .object_keys(&["consumable", &other])
-                .unwrap_or_default()
-            {
-                if let Ok(id) = key.parse::<i32>() {
-                    maximum = maximum.max(i64::from(id));
-                }
-            }
-        }
-        let id = maximum
-            .checked_add(1)
-            .filter(|id| *id <= i64::from(i32::MAX))
-            .ok_or_else(|| RuleError::internal("消耗品 Int32 实例编号已用尽"))?;
-        ext_set_i64(state, &["crisisV2", "consumableCursorV2"], id)?;
-        let key = id.to_string();
-        state.set_value(
-            &["consumable", item, &key],
-            json!({ "ts": expiry, "count": 0 }),
-        )?;
-        key
-    };
-    let count = state
-        .get_i64(&["consumable", item, &key, "count"])
-        .ok_or_else(|| RuleError::internal("危机合约 V2 消耗品实例数量缺失或无效"))?;
-    let next = count
-        .checked_add(reward.count)
-        .filter(|next| count >= 0 && *next <= i64::from(i32::MAX))
-        .ok_or_else(|| RuleError::internal("危机合约 V2 消耗品实例数量溢出或无效"))?;
-    state.set_i64(&["consumable", item, &key, "count"], next)?;
-    Ok(())
-}
-
 /// 校验合并后的数量与加法，避免通用发奖管道的 saturating_add 静默截断奖励。
 fn check_reward_capacity(
     state: &mut PlayerState,
@@ -497,7 +416,12 @@ pub fn v2_confirm_missions(
     for reward in others {
         if crate::item::is_consumable_type(&reward.item_type) {
             let expiry = consumable_expiry(package, &reward)?;
-            grant_consumable(&mut next, &reward, expiry)?;
+            grant_consumable_instance(
+                &mut next,
+                &reward,
+                expiry,
+                &["crisisV2", "consumableCursorV2"],
+            )?;
             merge_item(
                 &mut outcome.items,
                 GrantedItem {

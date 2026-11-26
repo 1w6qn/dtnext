@@ -1524,7 +1524,9 @@ fn battle_start_checked(
     }
     // 开放窗口：尚未开放的关卡（未上线的活动关 / 新章节 / 突袭关）拒绝开战。
     // 与 UnlockCondition 拒绝同口径：result=1 空壳、不扣理智、不写凭证。
-    if stage_not_open_yet(package, &stage.stage_id, now) {
+    if stage_not_open_yet(package, &stage.stage_id, now)
+        || !crate::open_server::v3::resource_zone_available(state, package, &stage.zone_id, now)
+    {
         return Ok(rejected);
     }
     // 解锁条件：StageData.UnlockCondition（如 camp_01 需要 main_01-05 通关、main_0x-01 需要前置关 COMPLETE）。
@@ -2092,9 +2094,16 @@ fn battle_finish_checked(
             });
         }
     }
+    if complete_state >= 2 && !is_practice && !campaign_entry {
+        crate::activity_checkin::record_year5_ap(
+            state, package, now, &stage.stage_id,
+            ap_charged.saturating_mul(outcome.complete_times_delta.max(1)),
+        )?;
+    }
     // 任务进度：关卡通关 / 助战 / 代理 / 接管 / 剿灭 / 击杀事件
     // （语义对齐参考实现 mission/templates/stage.ts 的分支口径）。
     if complete_state >= 2 {
+        crate::mission::on_newcomer_unlock(state, package, &stage.stage_id, now)?;
         crate::mission::on_battle_finish(
             state,
             package,
@@ -2212,6 +2221,13 @@ pub fn battle_finish_replay(
         }
         if !replay.campaign {
             let pending = ext_get(state, &["battle", PENDING_BATTLE]).unwrap_or(Value::Null);
+            if replay.complete_state >= 2 {
+                let ap = pending.get("apCharged").and_then(Value::as_i64).unwrap_or(0);
+                crate::activity_checkin::record_year5_ap(
+                    state, package, now, replay.stage_id,
+                    ap.saturating_mul(replay.complete_times_delta.max(1)),
+                )?;
+            }
             let selected = six_star_selected_tags(state, &pending, replay.stage_id);
             crate::six_star::accrue_six_star_point(
                 state,
@@ -2268,6 +2284,7 @@ pub fn battle_finish_replay(
     }
     if replay.complete_state >= 2 {
         if let Some(package) = package {
+            crate::mission::on_newcomer_unlock(state, package, replay.stage_id, now)?;
             crate::mission::on_battle_finish(
                 state,
                 package,

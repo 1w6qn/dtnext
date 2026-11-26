@@ -8,7 +8,7 @@
 /// 旧 WAL 使用原规则重放，避免升级后用新规则重新解释已提交的签到与团队奖励。
 pub mod legacy;
 
-use dtnext_data::Package;
+use dtnext_data::{Package, Record};
 use dtnext_state::PlayerState;
 use serde_json::{Map, Value};
 
@@ -31,8 +31,7 @@ pub const ITEM_TYPE_ENUM: &str = "enum__Torappu_ItemType";
 /// 每日刷新边界：官方 04:00（UTC+8）→ epoch UTC 20:00，即 now + 4h 的 UTC 日界。
 pub const DAILY_REFRESH_OFFSET_SECS: i64 = 4 * 3600;
 
-/// 当前生效的签到组（SignStartTime <= now <= SignEndTime），返回 (groupId, 奖励列表)。
-fn current_group(package: &Package, now: i64) -> Option<(String, Vec<RewardBundle>)> {
+fn current_group(package: &Package, now: i64) -> Option<(String, Record<'_>)> {
     let keys = package.keys(CHECKIN_TABLE, CHECKIN_GROUPS)?;
     for key in keys {
         let Some(record) = package.record(CHECKIN_TABLE, CHECKIN_GROUPS, &key) else {
@@ -41,24 +40,7 @@ fn current_group(package: &Package, now: i64) -> Option<(String, Vec<RewardBundl
         let start = record.i64("SignStartTime").unwrap_or(0);
         let end = record.i64("SignEndTime").unwrap_or(0);
         if start > 0 && end > 0 && start <= now && now <= end {
-            let rewards = record
-                .list("Items")
-                .map(|items| {
-                    let mut out = Vec::with_capacity(items.len());
-                    for index in 0..items.len() {
-                        let Some(item) = items.table(index) else {
-                            continue;
-                        };
-                        out.push(RewardBundle {
-                            id: item.str("ItemId").unwrap_or("").to_string(),
-                            count: item.i64("Count").unwrap_or(0),
-                            item_type: item_type_name(package, item.i64("ItemType").unwrap_or(0)),
-                        });
-                    }
-                    out
-                })
-                .unwrap_or_default();
-            return Some((key, rewards));
+            return Some((key, record));
         }
     }
     None
@@ -144,19 +126,19 @@ pub struct CheckInOutcome {
     pub changed: bool,
 }
 
-/// 每日签到。
-pub fn check_in(
+fn prepare_day(
     state: &mut PlayerState,
     package: &Package,
     now: i64,
-) -> Result<CheckInOutcome, RuleError> {
-    let (group_id, rewards) = current_group(package, now)
-        .ok_or_else(|| RuleError::internal("签到内容未覆盖当前时间，请更新内容包"))?;
+    group_id: &str,
+) -> Result<(Map<String, Value>, i64, bool), RuleError> {
     let mut map = read_partition(state);
     let legacy_marker = map.remove("checkInRefreshDay");
     let legacy_day = legacy_marker.as_ref().and_then(Value::as_i64);
     let stored_day = ext_get_i64(state, &["checkIn", "refreshDay"]).or(legacy_day);
-    let day = now.saturating_add(DAILY_REFRESH_OFFSET_SECS).div_euclid(86400);
+    let day = now
+        .saturating_add(DAILY_REFRESH_OFFSET_SECS)
+        .div_euclid(86400);
     if stored_day.is_some_and(|stored| stored > day) {
         return Err(RuleError::bad_request("签到时间早于已记录的游戏日"));
     }
@@ -174,7 +156,7 @@ pub fn check_in(
         {
             return Err(RuleError::bad_request("签到时间早于存档中的签到组"));
         }
-        map.insert("checkInGroupId".to_string(), Value::String(group_id));
+        map.insert("checkInGroupId".to_string(), Value::String(group_id.into()));
         map.insert("checkInHistory".to_string(), Value::Array(Vec::new()));
         set_int(&mut map, "checkInRewardIndex", 0);
         set_int(&mut map, "canCheckIn", 1);
@@ -186,6 +168,39 @@ pub fn check_in(
         set_int(&mut map, "checkInRewardIndex", next);
         changed = true;
     }
+    Ok((map, day, changed))
+}
+
+/// 同步大厅时开放当天的签到档位，奖励仍由 /user/checkIn 结算。
+pub fn refresh_daily(
+    state: &mut PlayerState,
+    package: &Package,
+    now: i64,
+) -> Result<(), RuleError> {
+    let Some((group_id, _)) = current_group(package, now) else {
+        return Ok(());
+    };
+    // 时钟倒流时保留已投影的状态，照常允许客户端同步其他分区。
+    let Ok((map, day, changed)) = prepare_day(state, package, now, &group_id) else {
+        return Ok(());
+    };
+    if changed {
+        let mut prepared = state.fork();
+        write_partition(&mut prepared, &map)?;
+        ext_set_i64(&mut prepared, &["checkIn", "refreshDay"], day)?;
+        *state = prepared;
+    }
+    Ok(())
+}
+
+pub fn check_in(
+    state: &mut PlayerState,
+    package: &Package,
+    now: i64,
+) -> Result<CheckInOutcome, RuleError> {
+    let (group_id, group) = current_group(package, now)
+        .ok_or_else(|| RuleError::internal("签到内容未覆盖当前时间，请更新内容包"))?;
+    let (mut map, day, changed) = prepare_day(state, package, now, &group_id)?;
 
     if int_of(&map, "canCheckIn") != 1 {
         if changed {
@@ -202,11 +217,17 @@ pub fn check_in(
 
     // 修复旧版月切遗留的 -1，但不把越界进度钳到最后一档重复发奖。
     let index = int_of(&map, "checkInRewardIndex").max(0);
-    let reward = usize::try_from(index)
+    let item = usize::try_from(index)
         .ok()
-        .and_then(|index| rewards.get(index))
-        .filter(|reward| !reward.id.is_empty() && reward.count > 0)
+        .and_then(|index| group.list("Items")?.table(index))
+        .filter(|item| item.str("ItemId").is_some_and(|id| !id.is_empty()))
+        .filter(|item| item.i64("Count").is_some_and(|count| count > 0))
         .ok_or_else(|| RuleError::internal("签到奖励档位无效"))?;
+    let reward = RewardBundle {
+        id: item.str("ItemId").unwrap_or_default().to_string(),
+        count: item.i64("Count").unwrap_or_default(),
+        item_type: item_type_name(package, item.i64("ItemType").unwrap_or_default()),
+    };
     let subscription = subscription_rewards(state, package, now)?;
     // 累计签到天数（长期签到进度）：每次真正完成签到 +1，与 checkInRewardIndex 分开保存。
     let show_count = int_of(&map, "showCount").max(0).saturating_add(1);
@@ -216,19 +237,21 @@ pub fn check_in(
     match map.get_mut("checkInHistory").and_then(Value::as_array_mut) {
         Some(history) => history.push(Value::from(0)),
         None => {
-            map.insert("checkInHistory".to_string(), Value::Array(vec![Value::from(0)]));
+            map.insert(
+                "checkInHistory".to_string(),
+                Value::Array(vec![Value::from(0)]),
+            );
         }
     }
 
     // 奖励、领取记录和刷新锚在同一准备态提交；直接调用规则时也不留下部分发奖。
     let mut prepared = state.fork();
-    let sign_in = grant_rewards(&mut prepared, Some(package), now, std::slice::from_ref(reward))?;
+    let sign_in = grant_rewards(&mut prepared, Some(package), now, &[reward])?;
     if sign_in.is_empty() {
         return Err(RuleError::internal("签到奖励未实际发放"));
     }
     let subscription_items = grant_rewards(&mut prepared, Some(package), now, &subscription)?;
     // 只在本次真正完成签到时领取本周事相结晶，与签到奖励和记录一起原子提交。
-    // 旧 op100 仍走 checkin::legacy；新提交的实际分区由分片 WAL 冻结。
     crate::retro_refresh::claim_on_checkin(&mut prepared, package, now)?;
     write_partition(&mut prepared, &map)?;
     ext_set_i64(&mut prepared, &["checkIn", "refreshDay"], day)?;

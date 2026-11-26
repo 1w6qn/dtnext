@@ -19,15 +19,17 @@
 //!
 //! 与参考实现的偏离：参考实现把 reward 返回成数组，而客户端 GetChainLogInRewardResponse.reward
 //! 是单条 ActivityItemModel（type/id/count），本实现按客户端契约回单条对象（不可领取时 null）；
-//! 终奖 rewards 回数组。活动 V3（长签/里程碑/礼包）不属于这 3 个端点，未实现。
+//! 终奖 rewards 回数组。V3 的签到和里程碑使用独立的客户端分区。
 
 use dtnext_data::{Package, Record};
 use dtnext_state::PlayerState;
 use serde_json::{Map, Value};
 
-use crate::ext::{ext_get, ext_set};
+use crate::ext::{ext_get_i64, ext_set_i64};
 use crate::grant::{grant_rewards, item_type_name, RewardBundle};
 use crate::{GrantedItem, RuleError};
+
+pub mod v3;
 
 /// open_server_table 根类（FlatBuffers 根记录）。
 pub const OPEN_SERVER_TABLE: &str = "open_server_table";
@@ -47,10 +49,13 @@ pub const CHAIN_DAYS: usize = 7;
 pub const CHECKIN_DAYS: usize = 14;
 /// 连签终奖下标。
 pub const CHAIN_FINAL_INDEX: usize = 6;
+const REFRESH_DAY: &[&str] = &["openServer", "refreshDay"];
+const CHAIN_CLAIMED: &[&str] = &["openServer", "chainClaimed"];
 
 /// 当前时间对应的 day key（04:00 UTC+8 边界）。
 pub fn day_key(now: i64) -> i64 {
-    (now + DAILY_REFRESH_OFFSET_SECS).div_euclid(86400)
+    now.saturating_add(DAILY_REFRESH_OFFSET_SECS)
+        .div_euclid(86400)
 }
 
 /// 当前生效时段 id（StartTs <= now <= EndTs），无匹配返回 None。
@@ -127,8 +132,11 @@ fn object_mut<'a>(map: &'a mut Map<String, Value>, key: &str) -> &'a mut Map<Str
     entry.as_object_mut().expect("object inserted above")
 }
 
-fn bool_of(map: &Map<String, Value>, key: &str) -> bool {
-    map.get(key).and_then(Value::as_bool).unwrap_or(false)
+fn slot_value(value: &Value) -> i64 {
+    value
+        .as_i64()
+        .or_else(|| value.as_bool().map(i64::from))
+        .unwrap_or(0)
 }
 
 /// history 数组视图（元素统一成 int，避免客户端反序列化 null）。
@@ -142,28 +150,38 @@ fn history_mut<'a>(map: &'a mut Map<String, Value>, key: &str) -> &'a mut Vec<Va
     let array = entry.as_array_mut().expect("array inserted above");
     for slot in array.iter_mut() {
         if !slot.is_i64() {
-            *slot = Value::from(1);
+            *slot = Value::from(slot_value(slot));
         }
     }
     array
 }
 
-/// 连签推进一步（history 稠密追加 1；已达 7 天不再推进）。
-fn advance_chain_login(chain: &mut Map<String, Value>, gap_days: i64) {
-    let has_history = chain.get("history").map(Value::is_array).unwrap_or(false);
-    if gap_days > 1 || !has_history {
-        chain.insert("nowIndex".to_string(), Value::from(-1));
-        chain.insert("history".to_string(), Value::Array(Vec::new()));
-    }
+fn advance_chain_login(
+    state: &mut PlayerState,
+    chain: &mut Map<String, Value>,
+    gap_days: i64,
+) -> Result<(), RuleError> {
     let length = {
         let history = history_mut(chain, "history");
         if history.len() >= CHAIN_DAYS {
-            return;
+            return Ok(());
         }
-        history.push(Value::from(1));
+        let mut claimed = ext_get_i64(state, CHAIN_CLAIMED).unwrap_or(0);
+        if gap_days > 1 {
+            // 中断只清空本轮连签天数，已领取的奖励不能在下一轮重复领取。
+            for (index, slot) in history.iter().enumerate() {
+                if slot_value(slot) == 0 {
+                    claimed |= 1 << index;
+                }
+            }
+            ext_set_i64(state, CHAIN_CLAIMED, claimed)?;
+            history.clear();
+        }
+        history.push(Value::from(i64::from(claimed & (1 << history.len()) == 0)));
         history.len()
     };
     chain.insert("nowIndex".to_string(), Value::from(length as i64 - 1));
+    Ok(())
 }
 
 /// 累计签到推进一步（history 稠密追加 1；已达 14 天不再推进）。
@@ -172,6 +190,13 @@ fn advance_checkin(check_in: &mut Map<String, Value>) {
     if history.len() < CHECKIN_DAYS {
         history.push(Value::from(1));
     }
+}
+
+fn update_availability(map: &mut Map<String, Value>, key: &str, days: usize, active: bool) {
+    let activity = object_mut(map, key);
+    let history = history_mut(activity, "history");
+    let exhausted = history.len() >= days && history.iter().all(|slot| slot_value(slot) == 0);
+    activity.insert("isAvailable".to_string(), Value::Bool(active && !exhausted));
 }
 
 /// 兜底初始化 + 惰性每日推进；返回活动是否生效（状态一律由调用方写回）。
@@ -186,23 +211,8 @@ fn ensure_daily(
 
     {
         let chain = object_mut(map, "chainLogin");
-        if !chain.contains_key("history") {
-            chain.insert("history".to_string(), Value::Array(Vec::new()));
-        }
         if !chain.contains_key("nowIndex") {
             chain.insert("nowIndex".to_string(), Value::from(-1));
-        }
-        if bool_of(chain, "isAvailable") != active {
-            chain.insert("isAvailable".to_string(), Value::Bool(active));
-        }
-    }
-    {
-        let check_in = object_mut(map, "checkIn");
-        if !check_in.contains_key("history") {
-            check_in.insert("history".to_string(), Value::Array(Vec::new()));
-        }
-        if bool_of(check_in, "isAvailable") != active {
-            check_in.insert("isAvailable".to_string(), Value::Bool(active));
         }
     }
     {
@@ -219,27 +229,20 @@ fn ensure_daily(
         }
     }
 
-    if !active {
-        return Ok(false);
-    }
-
     let day = day_key(now);
-    // 每日刷新标记是服务端私有状态：落 dnExt.openServer.refreshDay（不下发客户端）。
-    let stored = ext_get(state, &["openServer", "refreshDay"]).and_then(|value| value.as_i64());
-    match stored {
-        None => {
-            ext_set(state, &["openServer", "refreshDay"], Value::from(day))?;
-            advance_chain_login(object_mut(map, "chainLogin"), 0);
-            advance_checkin(object_mut(map, "checkIn"));
-        }
-        Some(previous) if day > previous => {
-            ext_set(state, &["openServer", "refreshDay"], Value::from(day))?;
-            advance_chain_login(object_mut(map, "chainLogin"), day - previous);
-            advance_checkin(object_mut(map, "checkIn"));
-        }
-        Some(_) => {}
+    let stored = ext_get_i64(state, REFRESH_DAY);
+    if active && stored.is_none_or(|previous| day > previous) {
+        ext_set_i64(state, REFRESH_DAY, day)?;
+        advance_chain_login(
+            state,
+            object_mut(map, "chainLogin"),
+            day - stored.unwrap_or(day),
+        )?;
+        advance_checkin(object_mut(map, "checkIn"));
     }
-    Ok(true)
+    update_availability(map, "chainLogin", CHAIN_DAYS, active);
+    update_availability(map, "checkIn", CHECKIN_DAYS, active);
+    Ok(active && stored.is_none_or(|previous| day >= previous))
 }
 
 /// 登录同步时惰性推进开服连签与累计签到。04:00 游戏日锚保证同日幂等。
@@ -259,7 +262,11 @@ pub fn refresh_daily(
 
 fn history_slot(map: &Map<String, Value>, key: &str, index: usize) -> Option<i64> {
     let object = map.get(key)?.as_object()?;
-    object.get("history")?.as_array()?.get(index)?.as_i64()
+    object
+        .get("history")?
+        .as_array()?
+        .get(index)
+        .map(slot_value)
 }
 
 fn clear_history_slot(map: &mut Map<String, Value>, key: &str, index: usize) {
@@ -276,27 +283,36 @@ fn reward_bundle(item: &GrantedItem) -> RewardBundle {
     RewardBundle::new(item.id.clone(), item.count, item.ty.clone())
 }
 
-/// 读档 → 惰性刷新 → 找档位奖励；返回 (map, active, reward)。
-fn prepare(
+fn claim_reward(
     state: &mut PlayerState,
     package: &Package,
     now: i64,
     container: &str,
+    activity: &str,
+    days: usize,
     index: usize,
-) -> Result<(Map<String, Value>, bool, Option<GrantedItem>), RuleError> {
+) -> Result<Option<GrantedItem>, RuleError> {
     let mut prepared = state.fork();
     let mut map = read_partition(&mut prepared);
     let active = ensure_daily(&mut prepared, &mut map, package, now)?;
-    let reward = if active {
+    let reward = if active && history_slot(&map, activity, index) == Some(1) {
         active_schedule_id(package, now)
             .and_then(|id| data_record(package, &id))
             .and_then(|record| reward_at(package, &record, container, index))
     } else {
         None
     };
+    if let Some(reward) = &reward {
+        let granted = grant_rewards(&mut prepared, Some(package), now, &[reward_bundle(reward)])?;
+        if granted.is_empty() {
+            return Err(RuleError::internal("开服签到奖励未发放"));
+        }
+        clear_history_slot(&mut map, activity, index);
+        update_availability(&mut map, activity, days, active);
+    }
     write_partition(&mut prepared, &map)?;
     *state = prepared;
-    Ok((map, active, reward))
+    Ok(reward)
 }
 
 /// 领取连签第 index 天奖励；不可领取返回 None（活动未生效 / 未达成 / 已领取 / 未知档位）。
@@ -306,23 +322,18 @@ pub fn chain_login_reward(
     now: i64,
     index: i64,
 ) -> Result<Option<GrantedItem>, RuleError> {
-    if index < 0 {
+    if index < 0 || index >= CHAIN_FINAL_INDEX as i64 {
         return Ok(None);
     }
-    let (mut map, _active, reward) =
-        prepare(state, package, now, CHAIN_LOGIN_CONTAINER, index as usize)?;
-    let Some(reward) = reward else {
-        write_partition(state, &map)?;
-        return Ok(None);
-    };
-    if history_slot(&map, "chainLogin", index as usize) != Some(1) {
-        write_partition(state, &map)?;
-        return Ok(None);
-    }
-    clear_history_slot(&mut map, "chainLogin", index as usize);
-    grant_rewards(state, Some(package), now, &[reward_bundle(&reward)])?;
-    write_partition(state, &map)?;
-    Ok(Some(reward))
+    claim_reward(
+        state,
+        package,
+        now,
+        CHAIN_LOGIN_CONTAINER,
+        "chainLogin",
+        CHAIN_DAYS,
+        index as usize,
+    )
 }
 
 /// 领取连签终奖（第 7 天）。
@@ -331,25 +342,16 @@ pub fn chain_login_final_rewards(
     package: &Package,
     now: i64,
 ) -> Result<Vec<GrantedItem>, RuleError> {
-    let (mut map, _active, reward) = prepare(
+    let reward = claim_reward(
         state,
         package,
         now,
         CHAIN_LOGIN_CONTAINER,
+        "chainLogin",
+        CHAIN_DAYS,
         CHAIN_FINAL_INDEX,
     )?;
-    let Some(reward) = reward else {
-        write_partition(state, &map)?;
-        return Ok(Vec::new());
-    };
-    if history_slot(&map, "chainLogin", CHAIN_FINAL_INDEX) != Some(1) {
-        write_partition(state, &map)?;
-        return Ok(Vec::new());
-    }
-    clear_history_slot(&mut map, "chainLogin", CHAIN_FINAL_INDEX);
-    grant_rewards(state, Some(package), now, &[reward_bundle(&reward)])?;
-    write_partition(state, &map)?;
-    Ok(vec![reward])
+    Ok(reward.into_iter().collect())
 }
 
 /// 领取累计签到第 index 档奖励。
@@ -359,31 +361,16 @@ pub fn open_server_checkin_reward(
     now: i64,
     index: i64,
 ) -> Result<Option<GrantedItem>, RuleError> {
-    if index < 0 {
+    if index < 0 || index >= CHECKIN_DAYS as i64 {
         return Ok(None);
     }
-    let (mut map, _active, reward) =
-        prepare(state, package, now, CHECKIN_CONTAINER, index as usize)?;
-    let Some(reward) = reward else {
-        write_partition(state, &map)?;
-        return Ok(None);
-    };
-    if history_slot(&map, "checkIn", index as usize) != Some(1) {
-        write_partition(state, &map)?;
-        return Ok(None);
-    }
-    clear_history_slot(&mut map, "checkIn", index as usize);
-    {
-        let check_in = object_mut(&mut map, "checkIn");
-        let history = history_mut(check_in, "history");
-        let exhausted =
-            history.len() >= CHECKIN_DAYS && history.iter().all(|slot| slot.as_i64() == Some(0));
-        if exhausted {
-            let check_in = object_mut(&mut map, "checkIn");
-            check_in.insert("isAvailable".to_string(), Value::Bool(false));
-        }
-    }
-    grant_rewards(state, Some(package), now, &[reward_bundle(&reward)])?;
-    write_partition(state, &map)?;
-    Ok(Some(reward))
+    claim_reward(
+        state,
+        package,
+        now,
+        CHECKIN_CONTAINER,
+        "checkIn",
+        CHECKIN_DAYS,
+        index as usize,
+    )
 }
