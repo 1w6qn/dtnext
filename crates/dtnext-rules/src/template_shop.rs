@@ -58,8 +58,6 @@ const FILE_TEMPLATE_SHOP: &str = "templateShop.json";
 pub const ROOT: &str = "tshop";
 /// 历史 WAL 的枢纽店币镜像；新请求通过内容包活动映射。
 const ARKHUB_SHOP_ID: &str = "shop_act1arkhub";
-/// 历史 WAL 的 act53side 币镜像。
-const ACT53_SHOP_ID: &str = "shop_act53side";
 const ACT11D0_SHOP_ID: &str = "shop_act11d0";
 const ACT5SRE_SHOP_ID: &str = "shop_act5sre";
 const ACT12_ORIGINAL_SHOP_ID: &str = "shop_act12side";
@@ -293,7 +291,7 @@ fn normalize_shop(shop_id: &str, raw: &Value) -> Value {
 fn activity_coin_path(shop_id: &str) -> Option<[&'static str; 4]> {
     match shop_id {
         ARKHUB_SHOP_ID => Some(["activity", "ARK_HUB", "act1arkhub", "coin"]),
-        ACT53_SHOP_ID => Some(["activity", "TYPE_ACT53SIDE", "act53side", "actCoin"]),
+        crate::arkodc::SHOP_ID => Some(crate::arkodc::COIN_PATH),
         _ => None,
     }
 }
@@ -465,6 +463,14 @@ impl TemplateShopTables {
         if shop_id == crate::act36side::SHOP {
             crate::act36side::sync_coin(state)?;
         }
+        if shop_id == crate::arkodc::SHOP_ID {
+            if !package.is_some_and(|package| crate::arkodc::rewarding(package, now))
+                || !crate::arkodc::entered(state)
+            {
+                return Ok(BuyOutcome::rejected());
+            }
+            crate::arkodc::sync_currency(state)?;
+        }
         if shop_id == crate::act54side::SHOP {
             if !package.is_some_and(|package| crate::act54side::rewarding(package, now))
                 || !crate::act54side::entered(state)
@@ -620,7 +626,7 @@ impl TemplateShopTables {
                 {
                     return Ok(BuyOutcome::rejected());
                 }
-                if (shop_id == act44side::ORIGINAL_SHOP
+                if (matches!(shop_id, act44side::ORIGINAL_SHOP | crate::arkodc::SHOP_ID)
                     || (firework_edition == Some(crate::act38side::ORIGINAL)
                         && reward.id == act38side::PERFUMER_SKIN))
                     && reward.item_type == "CHAR_SKIN"
@@ -1061,6 +1067,9 @@ fn coin_mirrors(
     let mut paths = Vec::new();
     if let Some(path) = act25side::coin_mirror(shop_id).filter(|path| state.contains(path)) {
         paths.push(path.map(str::to_owned).to_vec());
+    }
+    if shop_id == crate::arkodc::SHOP_ID && state.contains(&crate::arkodc::COIN_PATH) {
+        paths.push(crate::arkodc::COIN_PATH.map(str::to_owned).to_vec());
     }
     // 当前内容包的 ActivityType=65 解码为 ENUM，旧磁带钱包按已确认的存档路径更新。
     if shop_id == crate::act54side::SHOP && state.contains(&crate::act54side::COIN_PATH) {

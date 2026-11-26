@@ -1,7 +1,16 @@
-//! 安洁莉娜的旅行小记：探索状态、互动、战斗和领奖。
+//! 直到大地变成一颗酸橙及安洁莉娜的旅行小记。
 
+mod activity;
 mod content;
+mod drops;
 mod story;
+
+pub(crate) use activity::{
+    adjust_drops, entered, favor_bonus, grant_currency, on_stage_clear, record_campaign,
+    stage_open, standard_stage, sync_currency,
+};
+pub use activity::{rewarding, stage_belongs};
+pub(crate) use drops::roll_drops;
 
 use std::collections::hash_map::DefaultHasher;
 use std::hash::{Hash, Hasher};
@@ -17,9 +26,11 @@ use crate::RuleError;
 
 use content::{Activity, Actor, Content, Operation};
 
-const ACTIVITY_ID: &str = "act53side";
+pub const ACTIVITY_ID: &str = "act53side";
 const ACTIVITY_TYPE: &str = "TYPE_ACT53SIDE";
-const MAIN_STAGE: &str = "main_01-10";
+pub const MAIN_STAGE: &str = "main_01-10";
+pub(crate) const SHOP_ID: &str = "shop_act53side";
+pub(crate) const COIN_PATH: [&str; 4] = ["activity", ACTIVITY_TYPE, ACTIVITY_ID, "actCoin"];
 const ROOT: &str = "arkodc";
 const FIRST_BATTLE: &str = "act53side_sp01";
 const SECOND_BATTLE: &str = "act53side_sp02";
@@ -46,28 +57,18 @@ pub fn refresh(state: &mut PlayerState, package: &Package, now: i64) -> Result<(
     let Some(activity) = Activity::load(package, ACTIVITY_ID) else {
         return Ok(());
     };
-    if !(activity.start_ts..=activity.reward_end_ts).contains(&now) || !cleared(state, MAIN_STAGE) {
+    if !(activity.start_ts..=activity.reward_end_ts).contains(&now) || !entered(state) {
         return Ok(());
     }
-    initialize(state, &activity)?;
+    activity::initialize(state, package)?;
+    if cleared(state, &activity.entry_stage_id) {
+        initialize_topic(state, &activity)?;
+    }
     crate::mission::refresh_arkodc_missions(state, package, now, &activity.id, &activity.topic_id)?;
     Ok(())
 }
 
-fn initialize(state: &mut PlayerState, activity: &Activity) -> Result<(), RuleError> {
-    let coin = state
-        .get_i64(&["tshop", "shop_act53side", "coin"])
-        .unwrap_or_default();
-    for (field, value) in [
-        ("actCoin", json!(coin)),
-        ("campaignCnt", json!(0)),
-        ("favorList", json!([])),
-    ] {
-        let path = ["activity", ACTIVITY_TYPE, &activity.id, field];
-        if state.get(&path).is_none() {
-            state.set_value(&path, value)?;
-        }
-    }
+fn initialize_topic(state: &mut PlayerState, activity: &Activity) -> Result<(), RuleError> {
     for (field, value) in [
         ("varSeqs", json!({})),
         ("rewards", json!({})),
@@ -76,6 +77,18 @@ fn initialize(state: &mut PlayerState, activity: &Activity) -> Result<(), RuleEr
         let path = [ROOT, "topics", &activity.topic_id, field];
         if state.get(&path).is_none() {
             state.set_value(&path, value)?;
+        }
+    }
+    for stage in &activity.battle_stage_ids {
+        let path = [ROOT, &activity.topic_id, "best", stage];
+        if let Some(rank) = ext_get_i64(state, &path) {
+            let progress = ["dungeon", "stages", stage, "state"];
+            if rank > state.get_i64(&progress).unwrap_or_default() {
+                let mut entry = crate::battle::read_stage_entry(state, stage);
+                entry["state"] = json!(rank);
+                crate::battle::write_stage_entry(state, stage, &entry)?;
+            }
+            ext_remove(state, &path)?;
         }
     }
     Ok(())
@@ -99,12 +112,12 @@ fn open(
         .filter(|activity| activity.id == ACTIVITY_ID && activity.topic_id == topic_id)
         .ok_or_else(|| RuleError::bad_request("未知的旅行小记活动或主题"))?;
     if !(activity.start_ts..=activity.end_ts).contains(&now)
-        || !cleared(state, MAIN_STAGE)
+        || !entered(state)
         || !cleared(state, &activity.entry_stage_id)
     {
         return Err(RuleError::bad_request("旅行小记尚未开放"));
     }
-    initialize(state, &activity)?;
+    initialize_topic(state, &activity)?;
     Ok(activity)
 }
 
@@ -232,11 +245,10 @@ pub fn interact(
         return Err(RuleError::bad_request("旅行小记互动条件未满足"));
     }
     if let Some(stage) = story::reward_stage(actor_id) {
-        let best = ext_get_i64(state, &[ROOT, topic_id, "best", stage]).unwrap_or(0);
-        let imported_rank = state
+        let rank = state
             .get_i64(&["dungeon", "stages", stage, "state"])
             .unwrap_or(0);
-        if best.max(imported_rank) < 3 {
+        if rank < 3 {
             return Err(RuleError::bad_request("物资箱需三星通关对应的剧情作战"));
         }
     }
@@ -373,6 +385,10 @@ pub fn start_battle(
         started_at: now,
         origins,
     };
+    let mut entry = crate::battle::read_stage_entry(state, stage_id);
+    let starts = entry["startTimes"].as_i64().unwrap_or_default();
+    entry["startTimes"] = json!(starts.saturating_add(1));
+    crate::battle::write_stage_entry(state, stage_id, &entry)?;
     save_battle(state, "pending", &battle)?;
     ext_set_i64(state, &[ROOT, "sequence"], sequence)?;
     Ok(id)
@@ -398,9 +414,15 @@ fn matching_report(battle: &Battle, data: &str) -> Option<Value> {
     let matches = report.get("battleId").and_then(Value::as_str) == Some(battle.id.as_str())
         && report
             .get("stageId")
-            .and_then(Value::as_str)
-            .is_none_or(|id| id == battle.stage_id);
+            .is_none_or(|id| id.as_str() == Some(battle.stage_id.as_str()));
     matches.then_some(report)
+}
+
+fn battle_origin<'a>(battle: &'a Battle, actor: &str, operation: &str) -> Option<&'a BattleOrigin> {
+    battle.origins.iter().find(|origin| {
+        (origin.actor_id == actor || (actor.is_empty() && origin.actor_id == "board_p1"))
+            && origin.operation_id == operation
+    })
 }
 
 pub fn finish_battle(
@@ -422,9 +444,10 @@ pub fn finish_battle(
     let Some((battle, report)) = read_battle(state, "pending")?
         .and_then(|battle| matching_report(&battle, data).map(|report| (battle, report)))
     else {
-        if read_battle(state, "receipt")?
-            .is_some_and(|battle| matching_report(&battle, data).is_some())
-        {
+        if read_battle(state, "receipt")?.is_some_and(|battle| {
+            battle_origin(&battle, actor_id, operation_id).is_some()
+                && matching_report(&battle, data).is_some()
+        }) {
             return Ok(());
         }
         return Err(RuleError::bad_request("旅行小记战报与待结算对局不匹配"));
@@ -435,13 +458,7 @@ pub fn finish_battle(
     if now < battle.started_at || now > activity.reward_end_ts {
         return Err(RuleError::bad_request("旅行小记战斗结算已结束"));
     }
-    let origin = battle
-        .origins
-        .iter()
-        .find(|origin| {
-            (origin.actor_id == actor_id || (actor_id.is_empty() && origin.actor_id == "board_p1"))
-                && origin.operation_id == operation_id
-        })
+    let origin = battle_origin(&battle, actor_id, operation_id)
         .ok_or_else(|| RuleError::bad_request("旅行小记战报与场景操作不匹配"))?;
     let rank = report
         .get("completeState")
@@ -454,11 +471,15 @@ pub fn finish_battle(
         })
     });
     if !aborted {
-        let best_path = [ROOT, &battle.topic_id, "best", &battle.stage_id];
-        let previous = ext_get_i64(state, &best_path).unwrap_or_default();
-        if rank > previous {
-            ext_set_i64(state, &best_path, rank)?;
+        initialize_topic(state, &activity)?;
+        let mut entry = crate::battle::read_stage_entry(state, &battle.stage_id);
+        let previous = entry["state"].as_i64().unwrap_or_default();
+        entry["state"] = json!(previous.max(rank));
+        if rank >= 2 {
+            let clears = entry["completeTimes"].as_i64().unwrap_or_default();
+            entry["completeTimes"] = json!(clears.saturating_add(1));
         }
+        crate::battle::write_stage_entry(state, &battle.stage_id, &entry)?;
         if let Some(effect) = story::battle_effect(&origin.actor_id, rank) {
             let (key, before, after) = effect;
             if variable(state, &battle.topic_id, key) == before {

@@ -4750,10 +4750,11 @@ pub fn record_battle_stats(
     let gunsmith = crate::act42side::stage_belongs(stats.stage_id);
     let act54side = crate::act54side::stage_belongs(stats.stage_id);
     let act19side = crate::act19side::stage_belongs(stats.stage_id);
+    let act53side = crate::arkodc::standard_stage(stats.stage_id);
     let ruin = crate::act44side::stage_belongs(stats.stage_id);
     let collab_sequel = stage_activity_id(stats.stage_id) == Some(crate::act24side::COLLAB_SEQUEL);
     let vec_break = crate::vec_break::stage_belongs(pkg, stats.stage_id);
-    let battle_time = if act19side || lone_trail || tuning || terra || firework || gunsmith || ruin || collab_sequel || act54side || vec_break {
+    let battle_time = if act19side || lone_trail || tuning || terra || firework || gunsmith || ruin || collab_sequel || act53side || act54side || vec_break {
         started_at
     } else {
         now
@@ -4770,6 +4771,8 @@ pub fn record_battle_stats(
         Some(crate::act44side::edition_at(pkg, battle_time, false).is_some())
     } else if act54side {
         Some(crate::act54side::stage_open(pkg, stats.stage_id, battle_time))
+    } else if act53side {
+        Some(crate::arkodc::stage_open(pkg, stats.stage_id, battle_time))
     } else if crate::act24side::is_stage(stats.stage_id) {
         crate::act24side::stage_open(pkg, stats.stage_id, battle_time)
     } else if crate::act12side::is_stage(stats.stage_id) {
@@ -4867,7 +4870,7 @@ pub fn record_battle_stats(
                 continue;
             }
             let exists = state.get(&["medal", "medals", def.id.as_str()]).is_some();
-            if !exists && progress < target && !act19side && !vec_break && !act38side::is_medal(&def.id) && !act44side::is_medal(&def.id) {
+            if !exists && progress < target && !act19side && !act53side && !vec_break && !act38side::is_medal(&def.id) && !act44side::is_medal(&def.id) {
                 continue;
             }
             ensure_medal_entry(state, &def.id)?;
@@ -4930,7 +4933,7 @@ pub fn record_battle_stats(
                 .saturating_add(counter_value(state, &key))
                 .max(saved_progress(state, &def.id));
             let exists = state.get(&["medal", "medals", &def.id]).is_some();
-            if progress < target && !exists && !balloons && !ruin && !vec_break {
+            if progress < target && !exists && !balloons && !ruin && !vec_break && !act53side {
                 continue;
             }
             ensure_medal_entry(state, &def.id)?;

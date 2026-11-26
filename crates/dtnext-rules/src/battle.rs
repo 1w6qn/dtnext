@@ -270,6 +270,7 @@ pub struct StandardBattleFinishOutcome {
     pub tarot: crate::act54side::Update,
     pub lone_trail_push: Vec<Value>,
     pub act45side_push: Vec<Value>,
+    pub arkodc_push: Option<Value>,
     /// 活动关卡胜利时的每日事务命中；空列表仍要重放长期事务和信赖加成。
     pub act13side_daily_matches: Option<Vec<String>>,
     pub tuning_unlock: Option<String>,
@@ -460,7 +461,7 @@ pub(crate) fn default_stage_state(stage_id: &str) -> Value {
 
 /// 读一次战斗涉及的关卡条目（只读这一条，不拉整个 260KB 的 dungeon 分区）。
 /// 条目缺失时按默认值构造；缺失字段补默认值（教学关补 1 次免理智）。
-fn read_stage_entry(state: &mut PlayerState, stage_id: &str) -> Value {
+pub(crate) fn read_stage_entry(state: &mut PlayerState, stage_id: &str) -> Value {
     let mut entry = match state.get(&[DUNGEON, "stages", stage_id]) {
         Some(value) if value.is_object() => value,
         _ => default_stage_state(stage_id),
@@ -480,7 +481,7 @@ fn read_stage_entry(state: &mut PlayerState, stage_id: &str) -> Value {
 }
 
 /// 写回一条关卡条目（只写这一条；delta 投影也只是 `stages.<id>` 这棵小子树）。
-fn write_stage_entry(
+pub(crate) fn write_stage_entry(
     state: &mut PlayerState,
     stage_id: &str,
     entry: &Value,
@@ -556,6 +557,7 @@ fn apply_battle_favor(
         || crate::act42side::stage_belongs(stage)
         || crate::act44side::stage_belongs(stage)
         || crate::act45side::stage_belongs(stage)
+        || crate::arkodc::stage_belongs(stage)
         || crate::act54side::stage_belongs(stage);
     for inst in squad_inst_ids(squad) {
         let mut points = gain as f64;
@@ -591,6 +593,7 @@ fn apply_battle_favor(
                     || crate::act36side::favor_bonus(package, stage, started_at, &char_id)
                     || crate::act38side::favor_bonus(package, stage, started_at, &char_id)
                     || crate::act44side::favor_bonus(package, stage, started_at, &char_id)
+                    || crate::arkodc::favor_bonus(package, stage, started_at, &char_id)
                     || (crate::act54side::stage_belongs(stage)
                         && crate::act54side::favor_bonus(package, stage, started_at, &char_id))
                 {
@@ -883,6 +886,8 @@ pub(crate) fn resolve_player_stage_at(
         || !crate::act38side::player_stage_open(state, package, &stage.stage_id, now)
         || !crate::act42side::player_stage_open(state, package, &stage.stage_id, now)
         || !crate::act44side::player_stage_open(state, package, &stage.stage_id, now)
+        || (crate::arkodc::stage_belongs(&stage.stage_id)
+            && (!crate::arkodc::standard_stage(&stage.stage_id) || !crate::arkodc::entered(state)))
         || (crate::act54side::stage_belongs(&stage.stage_id) && !crate::act54side::entered(state))
     {
         return None;
@@ -998,6 +1003,9 @@ pub(super) fn squad_char_stats(state: &mut PlayerState, squad: &Value) -> Vec<(S
 /// 957 关无窗口（主线老关 / 剿灭 camp_* / 资源关 / 悖论模拟 mem_ 等常驻内容）。
 /// 48 条 EndTs<=0 视为「开放后常驻」。
 pub fn stage_not_open_yet(package: &Package, stage_id: &str, now: i64) -> bool {
+    if crate::arkodc::stage_belongs(stage_id) {
+        return !crate::arkodc::stage_open(package, stage_id, now);
+    }
     if crate::act54side::stage_belongs(stage_id) {
         return !crate::act54side::stage_open(package, stage_id, now);
     }
@@ -1378,6 +1386,11 @@ pub(crate) fn scan_unlock_chain(
         }
         if crate::act54side::stage_belongs(stage_id)
             && (stage_not_open_yet(package, stage_id, now) || !crate::act54side::entered(state))
+        {
+            continue;
+        }
+        if crate::arkodc::stage_belongs(stage_id)
+            && (!crate::arkodc::standard_stage(stage_id) || !crate::arkodc::stage_open(package, stage_id, now))
         {
             continue;
         }
@@ -1908,7 +1921,9 @@ fn battle_start_checked(
         battle_id: String::new(),
         ..Default::default()
     };
-    if requested.is_empty() || (options.is_retro && act32side::stage_belongs(requested)) {
+    if requested.is_empty()
+        || (options.is_retro && (act32side::stage_belongs(requested) || crate::arkodc::stage_belongs(requested)))
+    {
         return Ok(rejected);
     }
     let Some(package) = package else {
@@ -2344,8 +2359,15 @@ fn battle_finish_checked(
     let terra_battle = crate::act36side::is_stage(&stage_id);
     let dorothy_battle = crate::act19side::stage_belongs(&stage_id);
     let crystal_arrow_battle = act32side::stage_belongs(&stage_id);
+    let arkodc_battle = crate::arkodc::standard_stage(&stage_id);
     let started_at = pending.get("ts").and_then(Value::as_i64).unwrap_or(now);
     if crystal_arrow_battle && !crystal_arrow::stage_open(package, &stage_id, started_at) {
+        return Ok(empty);
+    }
+    if crate::arkodc::stage_belongs(&stage_id)
+        && (!arkodc_battle || !crate::arkodc::stage_open(package, &stage_id, started_at)
+            || !crate::arkodc::rewarding(package, now))
+    {
         return Ok(empty);
     }
     let act27_id = volcano::stage_belongs(&stage_id)
@@ -2356,6 +2378,7 @@ fn battle_finish_checked(
         || terra_battle
         || dorothy_battle
         || crystal_arrow_battle
+        || arkodc_battle
         || crate::act25side::content::stage_belongs(&stage_id)
         || crate::act29side::stage_belongs(&stage_id)
         || crate::act38side::stage_belongs(&stage_id)
@@ -2363,7 +2386,7 @@ fn battle_finish_checked(
     {
         merge_activity_battle_stats(&mut report, battle_data);
     }
-    let kills = if act27_id.is_some() || crystal_arrow_battle {
+    let kills = if act27_id.is_some() || crystal_arrow_battle || arkodc_battle {
         report_fields(&report).2
     } else {
         kills
@@ -2523,6 +2546,9 @@ fn battle_finish_checked(
     }
     if crystal_arrow_battle {
         crystal_arrow::record_campaign(state, package, &stage.stage_id, started_at, kills)?;
+    }
+    if arkodc_battle {
+        crate::arkodc::record_campaign(state, package, &stage.stage_id, started_at, kills)?;
     }
     crate::mission::on_act3d0_enemy_kills(state, package, now, kills)?;
     if let Some(entry) = obsidian_entry.filter(|entry| entry.edition == ObsidianEdition::Original) {
@@ -2737,6 +2763,11 @@ fn battle_finish_checked(
         advance_main_stage_progress(state, package, now, &stage.stage_id)?;
         outcome.unlock_stages =
             scan_unlock_chain(state, package, &stage.stage_id, victory_state, now)?;
+        if arkodc_battle || (stage.stage_id == crate::arkodc::MAIN_STAGE && state_before < 2) {
+            outcome.arkodc_push = crate::arkodc::on_stage_clear(
+                state, package, now, &stage.stage_id, state_before < 2,
+            )?;
+        }
         outcome.firework_unlocks =
             crate::act38side::refresh(state, package, now, Some(&stage.stage_id))?;
         crate::act21side::on_public_stage_clear(state, package, &stage.stage_id, started_at)?;
@@ -2795,6 +2826,10 @@ fn battle_finish_checked(
             Default::default()
         } else if let Some((normal, furniture)) = crate::act19side::drops::roll(
             package, started_at, &stage.stage_id, &battle_id, victory_state,
+        ) {
+            (normal, Vec::new(), Vec::new(), furniture)
+        } else if let Some((normal, furniture)) = crate::arkodc::roll_drops(
+            package, &stage.stage_id, &battle_id, victory_state,
         ) {
             (normal, Vec::new(), Vec::new(), furniture)
         } else {
@@ -2874,6 +2909,11 @@ fn battle_finish_checked(
             package, started_at, &stage, victory_state, &battle_id,
             &mut first_reward_bundles, &mut drop_bundles,
         );
+        if arkodc_battle {
+            crate::arkodc::adjust_drops(
+                package, &stage, victory_state, &mut first_reward_bundles, &mut drop_bundles,
+            );
+        }
     }
     if let Some(entry) = obsidian_entry {
         obsidian::add_drops(

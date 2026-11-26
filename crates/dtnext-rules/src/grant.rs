@@ -298,6 +298,7 @@ pub fn grant_reward(
         "ACTIVITY_ITEM" if crate::act42side::economy::grant_currency(state, reward)? => Ok(true),
         "ACTIVITY_ITEM" if crate::act38side::grant_currency(state, reward)? => Ok(true),
         "ACTIVITY_ITEM" if crate::act44side::grant_currency(state, reward)? => Ok(true),
+        "ACTIVITY_ITEM" if crate::arkodc::grant_currency(state, reward)? => Ok(true),
         "ACTIVITY_ITEM" if crate::act54side::grant_currency(state, reward)? => Ok(true),
         "AP_GAMEPLAY" => {
             grant_ap(state, now, reward.count)?;
