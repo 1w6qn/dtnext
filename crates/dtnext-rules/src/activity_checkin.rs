@@ -2,6 +2,7 @@
 
 pub mod all_player;
 pub mod dyn_act;
+mod grid_gacha;
 mod login_variants;
 mod special;
 pub use special::record_ap as record_year5_ap;
@@ -178,6 +179,14 @@ fn response_field(name: &str, items: &[GrantedItem]) -> Map<String, Value> {
     let mut fields = Map::new();
     fields.insert(name.to_string(), granted_json(items));
     fields
+}
+
+fn orundum_receipt(count: i64) -> GrantedItem {
+    GrantedItem {
+        id: "4003".into(),
+        count,
+        ty: "DIAMOND_SHD".into(),
+    }
 }
 
 fn response_checkin(items: &[GrantedItem]) -> Map<String, Value> {
@@ -685,7 +694,13 @@ pub fn refresh(
             Some("CHECKIN_VIDEO") => video_bless::refresh_video(state, package, now, id),
             Some("BLESS_ONLY") => video_bless::refresh_bless(state, package, now, id),
             Some("CHECKIN_VS") => versus::refresh(state, package, now, id, totals(id).as_ref()),
-            Some("PRAY_ONLY") => login_variants::refresh_pray(state, package, now, id),
+            Some("PRAY_ONLY") if now <= end => login_variants::refresh_pray(state, package, now, id),
+            Some("GRID_GACHA") if now <= end => {
+                grid_gacha::refresh(state, package, now, id, grid_gacha::Version::Original)
+            }
+            Some("GRID_GACHA_V2") if now <= end => {
+                grid_gacha::refresh(state, package, now, id, grid_gacha::Version::V2)
+            }
             Some("UNIQUE_ONLY") => login_variants::refresh_unique(state, package, now, id),
             Some("REWARD_ONLY") => special::refresh_reward_only(state, id),
             Some("YEAR_5_GENERAL") => special::refresh_year5(state, id),
@@ -706,6 +721,7 @@ pub fn claim(
     path: &str,
     body: &Value,
     totals: Option<&BTreeMap<String, i64>>,
+    seed: u64,
 ) -> Result<Value, RuleError> {
     let route = path.trim_matches('/');
     let route = route.strip_prefix("activity/").unwrap_or(route);
@@ -724,7 +740,13 @@ pub fn claim(
             body.get("dynOpt").and_then(Value::as_str),
         )?,
         "loginOnly/getReward" => login_claim(state, package, now, id()?)?,
-        "prayOnly/getReward" => login_variants::pray_claim(state, package, now, body)?,
+        "prayOnly/getReward" => login_variants::pray_claim(state, package, now, body, seed)?,
+        "gridGacha/gacha" => {
+            grid_gacha::claim(state, package, now, body, grid_gacha::Version::Original, seed)?
+        }
+        "gridGachaV2/doTodayGacha" => {
+            grid_gacha::claim(state, package, now, body, grid_gacha::Version::V2, seed)?
+        }
         "loginOnlyUnique/getReward" => login_variants::unique_claim(state, package, now, id()?)?,
         "getSwitchOnlyReward" => {
             switch_claim(state, package, now, id()?, request_string(body, "reward")?)?

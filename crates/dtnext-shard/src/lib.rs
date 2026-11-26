@@ -2315,8 +2315,9 @@ impl ShardWorker {
         let vote = matches!(path, "/actcheckinvs/sign" | "/activity/actCheckinvs/sign");
         let id = body.get(if vote { "actId" } else { "activityId" }).and_then(serde_json::Value::as_str);
         let totals = id.and_then(|id| self.checkin_totals(id));
+        let seed = rand::random::<u64>();
         let action = |player: &mut PlayerWorker, package: Option<&Package>| {
-            player.activity_checkin_response(now, path, body, package, totals.as_ref())
+            player.activity_checkin_response(now, path, body, package, totals.as_ref(), seed)
         };
         if let Some(id) = id.filter(|_| vote) {
             let taste_choice = body.get("tasteChoice").and_then(serde_json::Value::as_i64).unwrap_or(0);
