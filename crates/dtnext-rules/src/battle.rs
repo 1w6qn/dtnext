@@ -244,6 +244,7 @@ pub struct StandardBattleFinishOutcome {
     pub obsidian_favor_bonus: Vec<i64>,
     pub mainline_bp: bool,
     pub main_buff: bool,
+    pub mainss: bool,
     pub kills: i64,
     pub campaign_gained: i64,
     pub campaign_fee_before: i64,
@@ -550,6 +551,7 @@ fn apply_battle_favor(
     boosted_chars: &[&str],
     mainline_bp: Option<&crate::mainline_bp::BattleBonus>,
     main_buff: Option<&crate::mission::main_buff::FavorBonus>,
+    mainss_favored: &[&str],
 ) {
     if gain <= 0 {
         return;
@@ -618,6 +620,12 @@ fn apply_battle_favor(
             && state
                 .get_str(&["troop", "chars", &inst, "charId"])
                 .is_some_and(|id| boosted_chars.contains(&id.as_str()))
+        {
+            points *= 1.5;
+        }
+        if !mainss_favored.is_empty()
+            && state.get_str(&["troop", "chars", &inst, "charId"])
+                .is_some_and(|id| mainss_favored.contains(&id.as_str()))
         {
             points *= 1.5;
         }
@@ -726,7 +734,8 @@ pub(crate) fn resolve_stage_at(package: &Package, stage_id: &str, now: i64) -> O
 }
 
 pub(crate) fn stage_record_at<'a>(package: &'a Package, stage_id: &str, now: i64) -> Option<dtnext_data::Record<'a>> {
-    if crate::act11d0::retro_stage(package, stage_id, now)
+    if crate::mainss::is_permanent_stage(package, stage_id, now)
+        || crate::act11d0::retro_stage(package, stage_id, now)
         || crate::act5d0::retro_stage(package, stage_id, now)
         || act20side::retro_stage(package, stage_id, now)
         || crate::act19side::retro_stage(package, stage_id, now)
@@ -904,6 +913,7 @@ pub(crate) fn resolve_player_stage_at(
     let stage = resolve_stage_at(package, stage_id, now)?;
     if stage_not_open_yet(package, &stage.stage_id, now)
         || (stage.zone_id == year5::ZONE_ID && !year5::chapter_ready(state, package, now))
+        || !crate::mainss::player_stage_open(state, package, &stage.stage_id, now)
         || (act32side::stage_belongs(&stage.stage_id) && !act32side::unlocked(state))
         || !crate::act11d0::player_stage_open(state, package, &stage.stage_id, now)
         || !crate::act5d0::player_stage_open(state, package, &stage.stage_id, now)
@@ -1041,6 +1051,9 @@ pub(super) fn squad_char_stats(state: &mut PlayerState, squad: &Value) -> Vec<(S
 /// 957 关无窗口（主线老关 / 剿灭 camp_* / 资源关 / 悖论模拟 mem_ 等常驻内容）。
 /// 48 条 EndTs<=0 视为「开放后常驻」。
 pub fn stage_not_open_yet(package: &Package, stage_id: &str, now: i64) -> bool {
+    if let Some(open) = crate::mainss::stage_open(package, stage_id, now) {
+        return !open;
+    }
     if let Some(open) = crate::april_fool::rap_stage_open(package, stage_id, now) {
         return !open;
     }
@@ -1332,7 +1345,10 @@ pub(crate) fn advance_main_stage_progress(
         chapter_stage = stage;
         conditions = &chapter_stage.unlock_conditions;
     }
-    if !stage_conditions_satisfied(state, conditions) || stage_not_open_yet(package, next_stage, now) {
+    if !stage_conditions_satisfied(state, conditions)
+        || stage_not_open_yet(package, next_stage, now)
+        || !crate::mainss::player_stage_open(state, package, next_stage, now)
+    {
         return Ok(false);
     }
     Ok(state.set_value(
@@ -1383,6 +1399,11 @@ pub(crate) fn scan_unlock_chain(
             || crate::boss_rush::stage_belongs(package, stage_id)
             || crate::act_dp::stage_belongs(package, stage_id)
         {
+            continue;
+        }
+        if crate::mainss::stage_open(package, stage_id, now).is_some_and(|open| {
+            !open || !crate::mainss::player_stage_open(state, package, stage_id, now)
+        }) {
             continue;
         }
         if let Some(open) = crate::story_collection::stage_gate(package, stage_id, now) {
@@ -2153,8 +2174,11 @@ fn battle_start_checked(
     // EP14 再战激励只在未通关时标记保护，仍在开战时扣除理智。
     let in_ap_protect_period = ap_protect_period(package, &stage.zone_id, now)
         && (!in_year5_chapter || get_i64_in(&entry, "state") < 2);
+    let mainss = crate::mainss::is_stage(package, &stage.stage_id);
+    let full_first_fail_refund = mainss && in_ap_protect_period
+        && get_i64_in(&entry, "state") < 2;
     let ap_protected = no_cost
-        || (in_ap_protect_period && !in_year5_chapter)
+        || (in_ap_protect_period && !in_year5_chapter && !mainss)
         || stage.ap_cost == 0
         || use_practice_ticket;
     let ap_charged = if ap_protected { 0 } else { stage.ap_cost };
@@ -2165,7 +2189,7 @@ fn battle_start_checked(
         }
     }
     let mut ap_fail_return = stage.ap_fail_return;
-    if no_cost || (in_year5_chapter && in_ap_protect_period) {
+    if no_cost || full_first_fail_refund || (in_year5_chapter && in_ap_protect_period) {
         ap_fail_return = stage.ap_cost;
     } else if in_year5_chapter {
         ap_fail_return = ap_fail_return.min(stage.ap_cost.saturating_sub(1));
@@ -2175,7 +2199,8 @@ fn battle_start_checked(
     }
     // 参考实现口径：免理智 / 保护期置 1，但 0 理智关与演习不标记保护。
     let is_ap_protect =
-        if (no_cost || in_ap_protect_period) && stage.ap_cost > 0 && !use_practice_ticket {
+        if (no_cost || (in_ap_protect_period && !mainss) || full_first_fail_refund)
+            && stage.ap_cost > 0 && !use_practice_ticket {
             1
         } else {
             0
@@ -2479,6 +2504,7 @@ fn battle_finish_checked(
     let terra_battle = crate::act36side::is_stage(&stage_id);
     let brawl_battle = crate::act5d0::stage_belongs(&stage_id);
     let dorothy_battle = crate::act19side::stage_belongs(&stage_id);
+    let mainss_activity = crate::mainss::activity_for_stage(package, &stage_id);
     let crystal_arrow_battle = act32side::stage_belongs(&stage_id);
     let arkodc_battle = crate::arkodc::standard_stage(&stage_id);
     let started_at = pending.get("ts").and_then(Value::as_i64).unwrap_or(now);
@@ -2499,6 +2525,7 @@ fn battle_finish_checked(
         || terra_battle
         || brawl_battle
         || dorothy_battle
+        || mainss_activity == Some("act4mainss")
         || crystal_arrow_battle
         || arkodc_battle
         || crate::act25side::content::stage_belongs(&stage_id)
@@ -2598,6 +2625,7 @@ fn battle_finish_checked(
         applied: true,
         result: 0,
         stage_id: Some(stage.stage_id.clone()),
+        mainss: mainss_activity.is_some(),
         complete_state,
         is_practice,
         campaign: stage.is_campaign(),
@@ -2703,7 +2731,7 @@ fn battle_finish_checked(
     });
     // —— 失败：state 0 → 1、记录遭遇敌人、按 noCostCnt/ApFailReturn 返还理智 ——
     if complete_state == FAIL_STATE && !campaign_entry {
-        let mut refund = if stage.zone_id == year5::ZONE_ID {
+        let mut refund = if stage.zone_id == year5::ZONE_ID || outcome.mainss {
             pending.get("apFailReturn").and_then(Value::as_i64).unwrap_or(stage.ap_fail_return)
         } else {
             stage.ap_fail_return
@@ -2780,6 +2808,7 @@ fn battle_finish_checked(
     let year5_drops = (!campaign_entry && stage.zone_id == year5::ZONE_ID)
         .then(|| year5::stages::temporary_drops(package, &stage.stage_id, started_at))
         .flatten();
+    crate::mainss::first_rewards(package, &stage.stage_id, started_at, &mut first_reward_bundles);
     if dorothy_battle {
         crate::act19side::hidden::adjust_first_clear_rewards(
             &stage.stage_id,
@@ -2913,6 +2942,10 @@ fn battle_finish_checked(
     }
     // 解锁链：本次通关可能打开依赖本关的后续关卡（参考实现 scanUnlockChain，battle 模式）。
     if victory_state == 2 || victory_state == COMPLETE_STATE {
+        outcome.mainss |= crate::mainss::on_clear(state, package, &stage.stage_id, started_at, now)?;
+        if mainss_activity == Some("act4mainss") {
+            crate::mainline_clue::record_battle(state, package, &stage.stage_id, &report)?;
+        }
         advance_main_stage_progress(state, package, now, &stage.stage_id)?;
         outcome.unlock_stages =
             scan_unlock_chain(state, package, &stage.stage_id, victory_state, now)?;
@@ -3013,6 +3046,11 @@ fn battle_finish_checked(
         if brawl_battle {
             crate::act5d0::adjust_drops(
                 package, started_at, &stage.stage_id, &battle_id, victory_state, &mut drop_bundles,
+            );
+        }
+        if victory_state == COMPLETE_STATE {
+            outcome.mainss |= crate::mainss::repeat_rewards(
+                state, package, &stage, started_at, ap_charged, &mut unusual_bundles,
             );
         }
         if crate::story_collection::entered(state) {
@@ -3223,10 +3261,13 @@ fn battle_finish_checked(
     if let Some(group) = deepsea_group {
         apply_deepsea_favor(state, &squad, group, outcome.favor_gain);
     } else {
+        let mainss_favored = crate::mainss::favored(package, &stage, started_at);
+        outcome.mainss |= !mainss_favored.is_empty();
         apply_battle_favor(
             state, Some(package), started_at, &stage.stage_id, &squad, outcome.favor_gain,
             &outcome.obsidian_favor_bonus, boosted_chars, mainline_bp.active.then_some(&mainline_bp),
             main_buff.as_ref(),
+            mainss_favored,
         );
     }
     // 剿灭关：击杀数计入每周合成玉进度并按上限发放 4003。
@@ -3626,7 +3667,7 @@ pub fn battle_finish_replay(
     } else {
         apply_battle_favor(
             state, package, started_at, replay.stage_id, replay.squad, replay.favor_gain,
-            replay.obsidian_favor_bonus, boosted_chars, None, None,
+            replay.obsidian_favor_bonus, boosted_chars, None, None, &[],
         );
     }
     if let Some(addon) = replay.addon {

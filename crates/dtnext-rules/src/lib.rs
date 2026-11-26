@@ -76,6 +76,7 @@ pub mod medal;
 pub mod medal_progress;
 pub mod meeting_board;
 pub mod mainline_bp;
+pub mod mainss;
 pub mod mission;
 pub mod mood;
 pub mod open_server;

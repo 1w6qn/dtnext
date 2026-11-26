@@ -52,6 +52,7 @@ pub fn unlock_retro_block(
         .and_then(|record| record.i64("StartTime"))
         .is_some_and(|start| start > 0 && now >= start);
     if !available
+        || crate::mainss::is_permanent_block(package, retro_id)
         || !state.contains(&["retro", "block", retro_id])
         || (retro_id == crate::act25side::content::RETRO
             && (crate::act25side::content::edition_at(package, now, false).is_some()

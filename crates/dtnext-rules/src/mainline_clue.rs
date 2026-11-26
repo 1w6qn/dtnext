@@ -1,53 +1,251 @@
 //! 七周年主线线索（`/mainlineClue/unlockClue`、`readClue`、`getRewards`）。
 //!
-//! 权威表是 `activity_table.Anniv7thData`：`ClueData` 登记线索 id，
-//! `ClueRewardData` 定义按已解锁线索数发放的奖励档。存档落点为
-//! `mainline.clue.state.<id> = 2` 与 `mainline.clue.reward.<recordId> = 1`。
-//! 未知线索整笔拒绝；重复解锁/重复领奖幂等。
+//! `activity_table.Anniv7thData` 定义终端入口、线索条件和奖励档。达成条件的线索
+//! 先记为 LOCK，玩家在终端解锁后才计入奖励进度。阅读只确认已解锁的线索。
 
-use dtnext_data::Package;
+use std::collections::BTreeSet;
+
+use dtnext_data::{Package, Record};
 use dtnext_state::PlayerState;
+use serde_json::{Value, json};
 
-use crate::grant::{grant_rewards, RewardBundle};
+use crate::battle::{COMPLETE_STATE, FAIL_STATE, STAGE_TABLE, STAGES_CONTAINER};
+use crate::ext::{ext_get_i64, ext_set_i64};
+use crate::grant::{RewardBundle, grant_rewards};
+use crate::medal_progress::stat_number;
 use crate::{GrantedItem, RuleError};
 
 pub const ACTIVITY_TABLE: &str = "activity_table";
 pub const ACTIVITY_ROOT_CLASS: &str = "clz_Torappu_ActivityTable";
 pub const ANNIV7TH_FIELD: &str = "Anniv7thData";
 
-fn is_known_clue(package: &Package, clue_id: &str) -> bool {
-    let Some(root) = package.root_record(ACTIVITY_TABLE, ACTIVITY_ROOT_CLASS) else {
-        return false;
-    };
-    let Some(data) = root.table(ANNIV7TH_FIELD) else {
-        return false;
-    };
-    let Some(list) = data.list("ClueData") else {
-        return false;
-    };
-    (0..list.len()).any(|index| {
-        list.table(index)
-            .and_then(|entry| entry.table("Value"))
-            .and_then(|record| record.str("ClueId"))
-            == Some(clue_id)
-    })
+const TERMINAL_UNLOCK: &[&str] = &["mainline", "clue", "unlock"];
+const CLUE_LOCK: i64 = 1;
+const CLUE_UNLOCK: i64 = 2;
+const LEAKS_CLEARED: &[&str] = &["mainlineClue", "leaksCleared"];
+const AFFECTED_ENEMIES_DEFEATED: &[&str] = &["mainlineClue", "affectedEnemiesDefeated"];
+
+fn config(package: &Package) -> Option<Record<'_>> {
+    package
+        .root_record(ACTIVITY_TABLE, ACTIVITY_ROOT_CLASS)?
+        .table(ANNIV7TH_FIELD)
 }
 
-/// 将线索标记为已解锁/已阅读（`state = UNLOCK(2)`）。
-pub fn mark_mainline_clue_read(
+fn clues(data: Record<'_>) -> impl Iterator<Item = Record<'_>> {
+    data.list("ClueData")
+        .into_iter()
+        .flat_map(|list| (0..list.len()).filter_map(move |index| list.table(index)?.table("Value")))
+}
+
+fn unlock_stage(data: Record<'_>) -> Option<&str> {
+    data.table("ConstData")?.str("UnlockStageId")
+}
+
+fn stage_zone<'a>(package: &'a Package, stage_id: &str) -> Option<&'a str> {
+    package
+        .record(STAGE_TABLE, STAGES_CONTAINER, stage_id)?
+        .str("ZoneId")
+}
+
+fn terminal_unlocked(state: &mut PlayerState) -> bool {
+    state.get(TERMINAL_UNLOCK).and_then(|value| value.as_bool()) == Some(true)
+}
+
+fn stage_rank(state: &mut PlayerState, stage_id: &str) -> i64 {
+    state
+        .get_i64(&["dungeon", "stages", stage_id, "state"])
+        .unwrap_or(0)
+}
+
+fn required_count(desc: &str, prefix: &str, suffix: &str) -> Option<i64> {
+    desc.strip_prefix(prefix)
+        .and_then(|text| text.strip_suffix(suffix))?
+        .parse::<i64>()
+        .ok()
+}
+
+/// 从通关记录恢复终端入口和已达成的线索，供作战结算与登录同步共用。
+pub fn refresh(state: &mut PlayerState, package: &Package) -> Result<(), RuleError> {
+    let Some(data) = config(package) else {
+        return Ok(());
+    };
+    let Some(gate) = unlock_stage(data) else {
+        return Ok(());
+    };
+    let Some(zone) = stage_zone(package, gate) else {
+        return Ok(());
+    };
+    if !terminal_unlocked(state) {
+        if stage_rank(state, gate) <= FAIL_STATE {
+            return Ok(());
+        }
+        if state.get(&["mainline", "clue"]).is_none() {
+            state.set_value(
+                &["mainline", "clue"],
+                json!({"unlock": true, "state": {}, "reward": {}}),
+            )?;
+        } else {
+            state.set_value(TERMINAL_UNLOCK, Value::Bool(true))?;
+        }
+    }
+
+    let pending: Vec<_> = clues(data)
+        .filter_map(|clue| {
+            let id = clue.str("ClueId")?;
+            let desc = clue.str("UnlockDesc")?;
+            (state
+                .get_i64(&["mainline", "clue", "state", id])
+                .unwrap_or(0)
+                == 0)
+                .then_some((id, desc))
+        })
+        .collect();
+    if pending.is_empty() {
+        return Ok(());
+    }
+
+    // 线索表只提供显示编号。章节同时包含常规与险地 ID，要按 StageData.Code 对应。
+    let cleared_codes: BTreeSet<_> = state
+        .object_keys(&["dungeon", "stages"])
+        .into_iter()
+        .flatten()
+        .filter(|id| stage_rank(state, id) >= COMPLETE_STATE)
+        .filter_map(|id| package.record(STAGE_TABLE, STAGES_CONTAINER, &id))
+        .filter(|stage| stage.str("ZoneId") == Some(zone))
+        .filter_map(|stage| stage.str("Code"))
+        .collect();
+    let leaks = ext_get_i64(state, LEAKS_CLEARED).unwrap_or(0);
+    let affected = ext_get_i64(state, AFFECTED_ENEMIES_DEFEATED).unwrap_or(0);
+    for (id, desc) in pending {
+        let stage_code = desc
+            .strip_prefix("以完美作战通关")
+            .or_else(|| desc.strip_prefix("以3星评价通关"));
+        if stage_code.is_some_and(|code| cleared_codes.contains(code))
+            || required_count(desc, "消除", "个泄漏源").is_some_and(|n| leaks >= n)
+            || required_count(desc, "累计击败", "个受到泄漏源影响的敌人")
+                .is_some_and(|n| affected >= n)
+        {
+            state.set_i64(&["mainline", "clue", "state", id], CLUE_LOCK)?;
+        }
+    }
+    Ok(())
+}
+
+/// 内容资源的 LogExtraBattleInfo SIMPLE 键包含记录对象标识和事件名。
+fn battle_count(extra: &Value, event: &str) -> i64 {
+    extra
+        .as_object()
+        .into_iter()
+        .flatten()
+        .filter(|(key, _)| {
+            key.strip_prefix("SIMPLE,")
+                .and_then(|key| key.split_once(','))
+                .is_some_and(|(_, name)| name == event)
+        })
+        .map(|(_, value)| stat_number(Some(value)).max(0))
+        .fold(0, i64::saturating_add)
+}
+
+fn record_battle_extra(
+    state: &mut PlayerState,
+    package: &Package,
+    stage_id: &str,
+    extra: &Value,
+) -> Result<(), RuleError> {
+    let Some(data) = config(package) else {
+        return Ok(());
+    };
+    let Some(zone) = unlock_stage(data).and_then(|gate| stage_zone(package, gate)) else {
+        return Ok(());
+    };
+    if stage_zone(package, stage_id) != Some(zone) {
+        return Ok(());
+    }
+    for (path, event, prefix, suffix) in [
+        (LEAKS_CLEARED, "kill_murad", "消除", "个泄漏源"),
+        (
+            AFFECTED_ENEMIES_DEFEATED,
+            "kill_murad_polluted",
+            "累计击败",
+            "个受到泄漏源影响的敌人",
+        ),
+    ] {
+        let count = battle_count(extra, event);
+        if count > 0 {
+            // 导入档只含线索状态。第一次计数从已达成档位的下限开始。
+            let previous = ext_get_i64(state, path).unwrap_or_else(|| {
+                clues(data)
+                    .filter_map(|clue| {
+                        let id = clue.str("ClueId")?;
+                        let visible = state
+                            .get_i64(&["mainline", "clue", "state", id])
+                            .unwrap_or(0);
+                        (visible >= CLUE_LOCK)
+                            .then(|| required_count(clue.str("UnlockDesc")?, prefix, suffix))
+                            .flatten()
+                    })
+                    .max()
+                    .unwrap_or(0)
+            });
+            ext_set_i64(state, path, previous.saturating_add(count))?;
+        }
+    }
+    refresh(state, package)
+}
+
+/// 主线作战胜利后累计战报统计，并刷新达到条件的线索。
+pub(crate) fn record_battle(
+    state: &mut PlayerState,
+    package: &Package,
+    stage_id: &str,
+    report: &Value,
+) -> Result<(), RuleError> {
+    let extra = report
+        .pointer("/battleData/stats/extraBattleInfo")
+        .unwrap_or(&Value::Null);
+    record_battle_extra(state, package, stage_id, extra)
+}
+
+fn clue_state(state: &mut PlayerState, package: &Package, clue_id: &str) -> Result<i64, RuleError> {
+    if !config(package)
+        .is_some_and(|data| clues(data).any(|clue| clue.str("ClueId") == Some(clue_id)))
+    {
+        return Err(RuleError::bad_request("未知线索"));
+    }
+    if !terminal_unlocked(state) {
+        return Err(RuleError::bad_request("共享终端未解锁"));
+    }
+    Ok(state
+        .get_i64(&["mainline", "clue", "state", clue_id])
+        .unwrap_or(0))
+}
+
+pub fn unlock_mainline_clue(
     state: &mut PlayerState,
     package: &Package,
     clue_id: &str,
 ) -> Result<(), RuleError> {
     let clue_id = clue_id.trim();
-    if clue_id.is_empty() {
-        return Err(RuleError::bad_request("缺少线索 id"));
+    match clue_state(state, package, clue_id)? {
+        CLUE_LOCK => {
+            state.set_i64(&["mainline", "clue", "state", clue_id], CLUE_UNLOCK)?;
+            Ok(())
+        }
+        CLUE_UNLOCK => Ok(()),
+        _ => Err(RuleError::bad_request("尚未达成线索条件")),
     }
-    if !is_known_clue(package, clue_id) {
-        return Err(RuleError::bad_request("未知线索"));
+}
+
+pub fn mark_mainline_clue_read(
+    state: &mut PlayerState,
+    package: &Package,
+    clue_id: &str,
+) -> Result<(), RuleError> {
+    if clue_state(state, package, clue_id.trim())? == CLUE_UNLOCK {
+        Ok(())
+    } else {
+        Err(RuleError::bad_request("线索未解锁"))
     }
-    state.set_i64(&["mainline", "clue", "state", clue_id], 2)?;
-    Ok(())
 }
 
 /// 按已解锁线索数领取奖励档；`ids` 是奖励记录 id（`clueActivity_*`）。
@@ -60,28 +258,23 @@ pub fn claim_mainline_clue_rewards(
     if record_ids.is_empty() {
         return Ok(Vec::new());
     }
-    let Some(root) = package.root_record(ACTIVITY_TABLE, ACTIVITY_ROOT_CLASS) else {
-        return Ok(Vec::new());
-    };
-    let Some(data) = root.table(ANNIV7TH_FIELD) else {
+    let Some(data) = config(package) else {
         return Ok(Vec::new());
     };
     let Some(configs) = data.list("ClueRewardData") else {
         return Ok(Vec::new());
     };
-    let unlocked = state
-        .get(&["mainline", "clue", "state"])
-        .and_then(|value| value.as_object().cloned())
-        .map(|map| {
-            map.values()
-                .filter(|value| value.as_i64().unwrap_or(0) >= 2)
-                .count() as i64
-        })
-        .unwrap_or(0);
+    if !terminal_unlocked(state) {
+        return Err(RuleError::bad_request("共享终端未解锁"));
+    }
+    let unlocked = clues(data)
+        .filter_map(|clue| clue.str("ClueId"))
+        .filter(|id| state.get_i64(&["mainline", "clue", "state", id]) == Some(CLUE_UNLOCK))
+        .count() as i64;
     let mut prepared = state.fork();
     let mut items = Vec::new();
     let mut changed = false;
-    let mut seen = std::collections::BTreeSet::new();
+    let mut seen = BTreeSet::new();
     for record_id in record_ids {
         if record_id.is_empty() || !seen.insert(record_id.as_str()) {
             continue;
@@ -99,7 +292,10 @@ pub fn claim_mainline_clue_rewards(
         let Some(config) = found else {
             continue;
         };
-        if unlocked < config.i64("ClueRecord").unwrap_or(0) {
+        if !config
+            .i64("ClueRecord")
+            .is_some_and(|required| unlocked >= required)
+        {
             continue;
         }
         let reward_path = ["mainline", "clue", "reward", record_id.as_str()];
@@ -123,12 +319,15 @@ pub fn claim_mainline_clue_rewards(
 
 /// 当前已解锁线索数（供响应/调试复用）。
 pub fn unlocked_clue_count(state: &mut PlayerState) -> i64 {
+    if !terminal_unlocked(state) {
+        return 0;
+    }
     state
         .get(&["mainline", "clue", "state"])
         .and_then(|value| value.as_object().cloned())
         .map(|map| {
             map.values()
-                .filter(|value| value.as_i64().unwrap_or(0) >= 2)
+                .filter(|value| value.as_i64() == Some(CLUE_UNLOCK))
                 .count() as i64
         })
         .unwrap_or(0)

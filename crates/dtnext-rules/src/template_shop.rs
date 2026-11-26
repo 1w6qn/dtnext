@@ -16,6 +16,7 @@
 //!   两处余额不一致时拒绝。特典中古市场按抽选券库存结算，购买时同步活动与商店余额。
 //!   狂欢夜集市以商店余额为准，购买后更新活动余额。
 //!   无活动映射的店使用目录窗口。
+//! - 离解复合缺外置货单时按公开活动货单补齐；三期主线活动商店按来源期限发小样。
 //! - 先在隔离状态完成校验、精确计价和严格发奖；缺少定义或期限的奖励拒绝整单。
 //!   分片编码响应并成功追加 shopVersion:2 结果收据后提交，恢复不重算奖励或勋章。
 //! - get_good_list_replay/buy_good_replay 只保留历史无版本 op189/190 的恢复语义；
@@ -30,6 +31,7 @@ mod act55side;
 mod act44side;
 mod act45side;
 pub(crate) mod act46side;
+mod mainss;
 
 pub use act38side::refresh_firework_exchange;
 
@@ -97,6 +99,7 @@ impl TemplateShopTables {
     pub fn from_value(raw: &Value) -> Self {
         let mut shops = act13side::builtin_shops();
         act44side::add_fallbacks(&mut shops);
+        shops.insert(mainss::EP15_SHOP.to_owned(), mainss::ep15_catalog());
         if let Some(entries) = raw.as_object() {
             for (shop_id, entry) in entries {
                 if entry.is_null() && shops.contains_key(shop_id) {
@@ -420,6 +423,15 @@ impl TemplateShopTables {
         if !shop_open(shop_id, shop, package, now) {
             return Ok(BuyOutcome::rejected());
         }
+        let mainss_rewards = mainss::ShopRewards::for_shop(shop_id);
+        if mainss_rewards.is_some() {
+            let Some(package) = package else {
+                return Ok(BuyOutcome::rejected());
+            };
+            if !crate::mainss::sync_shop(state, package, now, shop_id)? {
+                return Ok(BuyOutcome::rejected());
+            }
+        }
         if let Some((edition, _, _)) = act46side::CURRENCIES
             .into_iter()
             .find(|(_, shop, _)| *shop == shop_id)
@@ -659,6 +671,12 @@ impl TemplateShopTables {
                     good.get("item")
                         .ok_or_else(|| RuleError::internal("模板商店奖励缺失"))?,
                 )?;
+                if mainss_rewards
+                    .as_ref()
+                    .is_some_and(|shop| shop.owned(state, &reward))
+                {
+                    return Ok(BuyOutcome::rejected());
+                }
                 if shop_id == act42side_economy::ORIGINAL_SHOP
                     && reward.item_type == "CHAR_SKIN"
                     && state
@@ -800,7 +818,17 @@ impl TemplateShopTables {
                 })
                 .collect();
         }
-        let items = grant_template_rewards(state, package, now, &rewards)?;
+        let mainss_items = match (&mainss_rewards, package, rewards.as_slice()) {
+            (Some(shop), Some(package), [reward]) => shop.grant(state, package, now, reward)?,
+            _ => None,
+        };
+        let items = match mainss_items {
+            Some(items) => items
+                .into_iter()
+                .map(|item| json!({"id":item.id,"type":item.ty,"count":item.count}))
+                .collect(),
+            None => grant_template_rewards(state, package, now, &rewards)?,
+        };
         let entry = shop_entry(&mut root, shop_id);
         if let Some((id, order, consumed)) = progress {
             store_progress(entry, id, order, consumed);

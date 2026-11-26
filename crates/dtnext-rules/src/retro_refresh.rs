@@ -2,7 +2,7 @@
 //!
 //! 原生 `supplement=true` 表示本周已经补充（没有领取机会），不是“可以领取”。
 //! 周锚属于服务端状态，放在 dnExt.retro；旧 lst/nst 只无损归档，不解释其含义。
-//! 无官服 fresh 抓包，新增块采用已开放两种类型均需解锁的保守本地政策；不猜测原活动参与继承。
+//! 主线活动常驻章节由活动规则投影，其余回溯块使用事相结晶解锁。
 
 use dtnext_data::Package;
 use dtnext_state::PlayerState;
@@ -217,6 +217,9 @@ fn build_plan(state: &mut PlayerState, pkg: &Package, now: i64) -> Result<Plan, 
         .ok_or_else(|| RuleError::internal("回溯内容缺少活动清单"))?;
     ids.sort_unstable();
     for id in ids {
+        if crate::mainss::is_permanent_block(pkg, &id) {
+            continue;
+        }
         let act = pkg
             .record(RETRO_TABLE, ACT_LIST, &id)
             .ok_or_else(|| RuleError::internal("回溯活动记录损坏"))?;
@@ -229,7 +232,6 @@ fn build_plan(state: &mut PlayerState, pkg: &Package, now: i64) -> Result<Plan, 
             return Err(RuleError::internal("回溯内容包含未知活动类型"));
         }
         if !blocks.contains_key(&id) {
-            // 保守本地政策：两类已开放块都可付费解锁，不凭空继承原活动参与。
             blocks.insert(id.clone(), json!({"locked": true, "open": false}));
             outcome.added_blocks += 1;
         }
