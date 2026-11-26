@@ -8256,6 +8256,59 @@
       }
     },
     {
+      "service": "activity/act54side/reading",
+      "path": "/activity/act54side/reading",
+      "method": "POST",
+      "request": "Act54SideDivineRequest",
+      "response": "Act54SideDivineResponse",
+      "envelope": "delta",
+      "priority": 1,
+      "status": 200,
+      "state": "implemented",
+      "source": "client-decompiled",
+      "body": {
+        "mode": "strict-object",
+        "fields": [
+          { "name": "activity_id", "wire": ["activityId"], "ty": "string", "required": true },
+          { "name": "spread_id", "wire": ["spreadId"], "ty": "string", "required": true }
+        ]
+      },
+      "handler": "act54side-reading",
+      "auth": true,
+      "response_layout": {
+        "fields": [
+          { "name": "rewards", "kind": "json" },
+          { "name": "playerDataDelta", "kind": "delta" }
+        ]
+      }
+    },
+    {
+      "service": "activity/act54side/getFinalReward",
+      "path": "/activity/act54side/getFinalReward",
+      "method": "POST",
+      "request": "Act54SideGetCollectionRewardRequest",
+      "response": "Act54SideGetCollectionRewardResponse",
+      "envelope": "delta",
+      "priority": 1,
+      "status": 200,
+      "state": "implemented",
+      "source": "client-decompiled",
+      "body": {
+        "mode": "strict-object",
+        "fields": [
+          { "name": "activity_id", "wire": ["activityId"], "ty": "string", "required": true }
+        ]
+      },
+      "handler": "act54side-get-final-reward",
+      "auth": true,
+      "response_layout": {
+        "fields": [
+          { "name": "rewards", "kind": "json" },
+          { "name": "playerDataDelta", "kind": "delta" }
+        ]
+      }
+    },
+    {
       "service": "activity/getChainLogInReward",
       "path": "/activity/getChainLogInReward",
       "method": "POST",

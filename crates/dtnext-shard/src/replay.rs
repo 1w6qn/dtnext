@@ -2016,11 +2016,14 @@ impl<'a> Context<'a> {
                         error = %err,
                         "replay campaignV2 battleFinish failed; skipping"
                     );
-                } else if let Some(patch) = payload
+                    return;
+                }
+                let social = payload
                     .get("socialPatch")
-                    .and_then(serde_json::Value::as_object)
-                {
-                    // 新 finish 的社交事实与战斗同一条 WAL；旧记录缺字段时完全沿用旧语义。
+                    .and_then(serde_json::Value::as_object);
+                let tarot = payload.get("act54side").filter(|value| value.is_object());
+                if social.is_some() || tarot.is_some() {
+                    // 社交事件和塔罗牌结果随战斗写入同一条记录。
                     let paths: [(&str, &[&str]); 3] = [
                         ("credit", &["dnExt", "socialCredit"]),
                         ("outbox", &["dnExt", "socialOutbox"]),
@@ -2028,11 +2031,17 @@ impl<'a> Context<'a> {
                     ];
                     let mut prepared = state.fork();
                     for (key, path) in paths {
-                        if let Some(value) = patch.get(key) {
+                        if let Some(value) = social.and_then(|patch| patch.get(key)) {
                             if let Err(error) = prepared.set_value(path, value.clone()) {
                                 tracing::error!(seq = record.seq, %error, "replay battle social patch failed");
                                 return;
                             }
+                        }
+                    }
+                    if let Some(progress) = tarot {
+                        if let Err(error) = dtnext_rules::act54side::restore(&mut prepared, progress) {
+                            tracing::error!(seq = record.seq, %error, "replay tarot progress failed");
+                            return;
                         }
                     }
                     *state = prepared;

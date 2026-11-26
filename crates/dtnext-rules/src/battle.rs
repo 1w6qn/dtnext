@@ -250,6 +250,7 @@ pub struct StandardBattleFinishOutcome {
     /// 本次通关新解锁的关卡 id（响应 unlockStages）。
     pub unlock_stages: Vec<String>,
     pub carving_unlock: Option<String>,
+    pub tarot: crate::act54side::Update,
     /// 六星关卡本次新获得的推演分数（0 = 非六星关/演习/未提高等级）。
     pub six_star_gain: i64,
     /// 本场是否带助战干员（任务事件用；来自 battleStart 凭证）。
@@ -1975,7 +1976,7 @@ fn battle_finish_checked(
         outcome.ap_fail_return = gain.ap_return.max(0).min(ap_charged);
         if outcome.ap_fail_return > 0 { grant_ap(state, now, outcome.ap_fail_return)?; }
     }
-    {
+    let was_cleared = {
         let mut entry = read_stage_entry(state, &stage.stage_id);
         let state_before = get_i64_in(&entry, "state");
         let first_clear = state_before != COMPLETE_STATE && victory_state == COMPLETE_STATE;
@@ -1995,10 +1996,15 @@ fn battle_finish_checked(
             outcome.complete_times_delta = 1;
         }
         write_stage_entry(state, &stage.stage_id, &entry)?;
-    }
+        state_before >= 2
+    };
     if complete_state >= 2 || campaign_entry {
         outcome.carving_unlock =
             crate::act35side::refresh(state, package, now, Some((&stage.stage_id, kills)))?;
+    }
+    if outcome.complete_times_delta > 0 && !campaign_entry {
+        outcome.tarot =
+            crate::act54side::battle_clear(state, package, now, &stage, &battle_id, was_cleared)?;
     }
     // 六星关卡推演计分：行动完成时每个词条等级 1 分，重复只补尚未给出的等级；
     // 章节（里程碑组）之间互不继承。剿灭入口不参与。
