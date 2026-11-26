@@ -1612,6 +1612,13 @@ pub enum ShardRequest {
         activity_id: String,
         reply: oneshot::Sender<ShardResult>,
     },
+    Act5D0ClaimReward {
+        uid: String,
+        now: i64,
+        activity_id: String,
+        reward_id: String,
+        reply: oneshot::Sender<ShardResult>,
+    },
     StoryCollectionLegacy {
         uid: String,
         now: i64,
@@ -2536,6 +2543,7 @@ impl ShardRequest {
             | Self::Act29Side { uid, now, .. }
             | Self::Act20Side { uid, now, .. }
             | Self::Act3D0 { uid, now, .. }
+            | Self::Act5D0ClaimReward { uid, now, .. }
             | Self::StoryCollectionLegacy { uid, now, .. }
             | Self::Act35Side { uid, now, .. }
             | Self::Act36SideClaim { uid, now, .. }
