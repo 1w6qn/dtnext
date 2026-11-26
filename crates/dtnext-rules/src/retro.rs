@@ -94,6 +94,7 @@ pub fn unlock_retro_block(
     state.set_i64(&["retro", "coin"], left)?;
     state.set_i64(&["retro", "block", retro_id, "locked"], 0)?;
     state.set_i64(&["retro", "block", retro_id, "open"], 1)?;
+    crate::act9d0::seed_retro_stages(state, package, retro_id, now)?;
     if retro_id == crate::act12side::ARCHIVE_ID {
         crate::act12side::refresh(state, package, now)?;
     }

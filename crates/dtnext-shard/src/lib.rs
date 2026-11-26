@@ -2,7 +2,7 @@
 //! 请求循环见 `runtime`，状态库、WAL 与恢复生命周期见 `storage`，规则解释见 `replay`。
 
 mod act12side;
-mod act13d5;
+mod act9d0;
 mod act24side;
 mod act25side;
 mod act13side;
@@ -539,7 +539,11 @@ impl ShardWorker {
         let payload =
             serde_json::to_vec(&serde_json::json!({"retroVersion": 1, "partitions": partitions}))
                 .map_err(|error| ShardError::internal(error.to_string()))?;
-        self.log_record(now, uid, persist::OP_RETRO_REFRESH, &payload);
+        self.store
+            .as_mut()
+            .ok_or_else(|| ShardError::unavailable("回溯持久化不可用"))?
+            .append_checked(now, uid, persist::OP_RETRO_REFRESH, &payload)
+            .map_err(anyhow_to_shard)?;
         let player = self.players.get_mut(uid).expect("player was prepared");
         player.publish_state(prepared);
         Ok(())
@@ -576,6 +580,7 @@ impl ShardWorker {
         self.refresh_act20side(uid, ts)?;
         self.refresh_act29side(uid, ts)?;
         self.refresh_act32side(uid, ts)?;
+        self.refresh_act9d0(uid, ts)?;
         self.refresh_act21side(uid, ts)?;
         self.refresh_act3d0(uid, ts)?;
         self.refresh_act35side(uid, ts)?;
@@ -674,6 +679,7 @@ impl ShardWorker {
         self.refresh_act20side(uid, ts)?;
         self.refresh_act29side(uid, ts)?;
         self.refresh_act32side(uid, ts)?;
+        self.refresh_act9d0(uid, ts)?;
         self.refresh_act21side(uid, ts)?;
         self.refresh_act3d0(uid, ts)?;
         self.refresh_act35side(uid, ts)?;
@@ -4997,6 +5003,10 @@ impl ShardWorker {
                 self.append_activity_battle(uid, now, persist::OP_ACT25SIDE, &mut prepared)?;
             } else if dtnext_rules::act32side::stage_belongs(&outcome.stage_id) {
                 self.append_activity_battle(uid, now, persist::OP_ACT32SIDE, &mut prepared)?;
+            } else if package.as_deref().is_some_and(|package| {
+                dtnext_rules::act9d0::stage_belongs(package, &outcome.stage_id)
+            }) {
+                self.append_activity_battle(uid, now, persist::OP_ACT9D0, &mut prepared)?;
             } else if dtnext_rules::act42side::stage_belongs(&outcome.stage_id) {
                 self.append_activity_battle(uid, now, persist::OP_ACT42SIDE, &mut prepared)?;
             } else if dtnext_rules::act44side::stage_belongs(&outcome.stage_id) {
@@ -5362,6 +5372,12 @@ impl ShardWorker {
             Some(persist::OP_ARKODC)
         } else if stage_id.is_some_and(dtnext_rules::act55side::stage_belongs) {
             Some(persist::OP_ACT55SIDE)
+        } else if stage_id.is_some_and(|stage| package.as_deref().is_some_and(|package| {
+            dtnext_rules::act9d0::stage_belongs(package, stage)
+                || (!outcome.is_practice && outcome.complete_state >= 2
+                    && dtnext_rules::act9d0::entry_clear(package, stage, now))
+        })) {
+            Some(persist::OP_ACT9D0)
         } else if outcome.year5_settled || stage_id.is_some_and(dtnext_rules::act21side::stage_belongs) {
             Some(OP_QUEST_BATTLE_FINISH)
         } else if volcano {
@@ -6345,7 +6361,7 @@ impl ShardWorker {
         retro_id: &str,
         activity_id: &str,
     ) -> ShardResult {
-        self.commit_user_request(
+        self.commit_user_request_checked(
             uid,
             now,
             persist::OP_RETRO_PASS_REWARD,

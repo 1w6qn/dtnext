@@ -131,6 +131,13 @@ impl TemplateShopTables {
         shops
             .entry(crate::act55side::SHOP)
             .or_insert_with(act55side::catalog);
+        let historical: Map<String, Value> =
+            serde_json::from_str(include_str!("../../../data/act9d0/shops.json"))
+                .expect("内置别传商店货单");
+        for (shop_id, entry) in historical {
+            let normalized = normalize_shop(&shop_id, &entry);
+            shops.entry(shop_id).or_insert(normalized);
+        }
         Self { shops }
     }
 
@@ -421,6 +428,12 @@ impl TemplateShopTables {
             return Ok(BuyOutcome::rejected());
         };
         if !shop_open(shop_id, shop, package, now) {
+            return Ok(BuyOutcome::rejected());
+        }
+        let act9d0_edition = package.and_then(|package| {
+            Some((package, crate::act9d0::edition_for_shop(package, shop_id, now)?))
+        });
+        if act9d0_edition.is_some_and(|(package, id)| !crate::act9d0::entered(state, package, id)) {
             return Ok(BuyOutcome::rejected());
         }
         let mainss_rewards = mainss::ShopRewards::for_shop(shop_id);
@@ -795,6 +808,19 @@ impl TemplateShopTables {
                     .flat_map(|reward| casimir_rerun_rewards(package, state, reward))
                     .collect();
             }
+        }
+        if let Some((package, edition)) = act9d0_edition {
+            let mut converted = Vec::with_capacity(rewards.len());
+            for reward in rewards {
+                if reward.item_type == "FURN"
+                    && crate::grant::has_furniture_conversion(package, edition, &reward.id)
+                {
+                    converted.extend(crate::grant::replicate_furniture(state, package, edition, &reward)?);
+                } else {
+                    converted.push(reward);
+                }
+            }
+            rewards = converted;
         }
         act13side::convert_rewards(
             state,

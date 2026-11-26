@@ -1557,3 +1557,5 @@ pub const OP_ACT_FOOTBALL: u16 = 347;
 pub const OP_ACT42D0: u16 = 348;
 /// 共竞目标投影与玩家领奖，随 OP_USER_COMMIT_V2 恢复已提交分区。
 pub const OP_TEAM_QUEST: u16 = 349;
+/// 别传活动的钱包、战斗凭证及结算分区随 OP_USER_COMMIT_V2 恢复。
+pub const OP_ACT9D0: u16 = 350;
