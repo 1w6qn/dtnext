@@ -191,6 +191,24 @@ pub enum BossRushCommand {
     ClaimMilestone { milestone_id: Option<String> },
 }
 
+pub enum Act42D0Command {
+    Start {
+        stage_id: String,
+        challenge: bool,
+        buffs: Vec<String>,
+        squad: serde_json::Value,
+        assist_friend: serde_json::Value,
+    },
+    Finish {
+        challenge: bool,
+        data: String,
+        battle_data: serde_json::Value,
+    },
+    Claim {
+        milestones: Vec<String>,
+    },
+}
+
 pub enum ActDpCommand {
     Start {
         stage_id: String,
@@ -1535,6 +1553,13 @@ pub enum ShardRequest {
         command: BossRushCommand,
         reply: oneshot::Sender<ShardResult>,
     },
+    Act42D0 {
+        uid: String,
+        now: i64,
+        activity_id: String,
+        command: Act42D0Command,
+        reply: oneshot::Sender<ShardResult>,
+    },
     ActDp {
         uid: String,
         now: i64,
@@ -2549,6 +2574,7 @@ impl ShardRequest {
             | Self::Act24Side { uid, now, .. }
             | Self::Arcade { uid, now, .. }
             | Self::BossRush { uid, now, .. }
+            | Self::Act42D0 { uid, now, .. }
             | Self::ActDp { uid, now, .. }
             | Self::Football { uid, now, .. }
             | Self::Act9D0ReadNews { uid, now, .. }

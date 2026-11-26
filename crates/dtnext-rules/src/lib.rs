@@ -22,6 +22,7 @@ pub mod act5d0;
 pub mod act35side;
 pub mod act36side;
 pub mod act38side;
+pub mod act42d0;
 pub mod act42side;
 pub mod act44side;
 pub mod act45side;

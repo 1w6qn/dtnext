@@ -16,6 +16,7 @@ mod act35side;
 mod vec_break;
 mod act36side;
 mod act38side;
+mod act42d0;
 mod act3d0;
 mod act5d0;
 mod act42side;
@@ -74,7 +75,7 @@ pub use resources::import_switch_releases;
 pub use request::{
     Act12SideCommand, Act24SideCommand, Act29SideCommand, Act35SideCommand, Act38SideCommand,
     FireworkWorkshopCommand,
-    Act3D0Command, Act42SideCommand, Act44SideCommand, Act46SideCommand, Act54SideCommand, ActDpCommand, ActivityMissionClaim,
+    Act3D0Command, Act42D0Command, Act42SideCommand, Act44SideCommand, Act46SideCommand, Act54SideCommand, ActDpCommand, ActivityMissionClaim,
     ArcadeCommand, ArkOdcCommand, BossRushCommand, ClueOp, FootballCommand, MailGrantItem,
     MainlineBpClaim, Rlv2Command, ShardRequest, StoryCollectionLegacyCommand,
 };
@@ -592,6 +593,7 @@ impl ShardWorker {
         self.refresh_vec_break(uid, ts)?;
         self.refresh_boss_rush(uid, ts)?;
         self.refresh_act_dp(uid, ts)?;
+        self.refresh_act42d0(uid, ts)?;
         self.refresh_arkodc(uid, ts)?;
         self.refresh_autochess(uid, ts)?;
         self.refresh_enemy_duel(uid, ts)?;
@@ -688,6 +690,7 @@ impl ShardWorker {
         self.refresh_vec_break(uid, ts)?;
         self.refresh_boss_rush(uid, ts)?;
         self.refresh_act_dp(uid, ts)?;
+        self.refresh_act42d0(uid, ts)?;
         self.refresh_arkodc(uid, ts)?;
         self.refresh_enemy_duel(uid, ts)?;
         self.refresh_recruit_only(uid, ts)?;
@@ -5176,6 +5179,13 @@ impl ShardWorker {
                     )?);
                     if prepared.version() != version {
                         entry_operation = Some(persist::OP_ACT_FOOTBALL);
+                    }
+                }
+                if stage == Some(dtnext_rules::act42d0::MAIN_ENTRY) {
+                    let version = prepared.version();
+                    dtnext_rules::act42d0::refresh(&mut prepared, package, now)?;
+                    if prepared.version() != version {
+                        entry_operation = Some(persist::OP_ACT42D0);
                     }
                 }
             }

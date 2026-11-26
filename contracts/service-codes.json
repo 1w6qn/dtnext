@@ -708,6 +708,46 @@
    "note": "PC 2.7.91 Torappu.Activity.CommonVasebreaker.ActVasebreakerService.BATTLE_FINISH。"
   },
   {
+   "code": "ACT42D0_NORMAL_BATTLE_START",
+   "path": "/activity/act42d0/battleStart",
+   "raw_path": "/activity/act42d0/battleStart",
+   "match": "exact",
+   "refs": 0,
+   "note": "2.7.71 Torappu.Activity.Act42D0/Act42D0Service.cs:11。"
+  },
+  {
+   "code": "ACT42D0_NORMAL_BATTLE_FINISH",
+   "path": "/activity/act42d0/battleFinish",
+   "raw_path": "/activity/act42d0/battleFinish",
+   "match": "exact",
+   "refs": 0,
+   "note": "2.7.71 Torappu.Activity.Act42D0/Act42D0Service.cs:14。"
+  },
+  {
+   "code": "ACT42D0_CHALLENGE_BATTLE_START",
+   "path": "/activity/act42d0/challengeStart",
+   "raw_path": "/activity/act42d0/challengeStart",
+   "match": "exact",
+   "refs": 0,
+   "note": "2.7.71 Torappu.Activity.Act42D0/Act42D0Service.cs:17。"
+  },
+  {
+   "code": "ACT42D0_CHALLENGE_BATTLE_FINISH",
+   "path": "/activity/act42d0/challengeFinish",
+   "raw_path": "/activity/act42d0/challengeFinish",
+   "match": "exact",
+   "refs": 0,
+   "note": "2.7.71 Torappu.Activity.Act42D0/Act42D0Service.cs:20。"
+  },
+  {
+   "code": "ACT42D0_RECV_MILESTONE",
+   "path": "/activity/act42d0/recvMilestone",
+   "raw_path": "/activity/act42d0/recvMilestone",
+   "match": "exact",
+   "refs": 0,
+   "note": "2.7.71 Torappu.Activity.Act42D0/Act42D0Service.cs:23。"
+  },
+  {
    "code": "BOSS_RUSH_BATTLE_START",
    "path": "/activity/bossRush/battleStart",
    "raw_path": "/activity/bossRush/battleStart",
