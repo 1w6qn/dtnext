@@ -5,7 +5,7 @@ use dtnext_state::PlayerState;
 use serde_json::Value;
 
 use super::{activity_row_type, ROOT_CLASS, TABLE};
-use crate::april_fool::{archive_open_since_2021, RAP_ACTIVITY};
+use crate::april_fool::{announcement_open, archive_open_since_2021, RAP_ACTIVITY};
 use crate::RuleError;
 
 const KIND: &str = "AVG_ONLY";
@@ -65,11 +65,15 @@ pub(crate) fn can_finish_story(package: &Package, story: Record<'_>, now: i64) -
     let Some(id) = trigger.str("Key") else {
         return true;
     };
-    let Some(row) = package
-        .record(TABLE, "BasicInfo", id)
-        .filter(|row| activity_row_type(package, *row) == Some(KIND))
-    else {
+    let Some(row) = package.record(TABLE, "BasicInfo", id) else {
         return true;
     };
-    is_open(row, now) || (id == CONVICTION_ACTIVITY && archive_open_since_2021(package, now))
+    match activity_row_type(package, row) {
+        Some(KIND) => {
+            is_open(row, now) || (id == CONVICTION_ACTIVITY && archive_open_since_2021(package, now))
+        }
+        Some("TYPE_ACT17D7") if id == RAP_ACTIVITY => archive_open_since_2021(package, now),
+        Some("APRIL_FOOL") => announcement_open(package, id, now).unwrap_or(true),
+        _ => true,
+    }
 }

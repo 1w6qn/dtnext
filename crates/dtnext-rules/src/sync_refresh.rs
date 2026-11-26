@@ -54,9 +54,6 @@ pub fn refresh_sync(
     crate::checkin::refresh_daily(state, pkg, now)?;
     crate::open_server::refresh_daily(state, pkg, now)?;
     crate::open_server::v3::refresh_daily(state, pkg, now)?;
-    // 存档可能跨过活动窗口；大厅对 APRIL_FOOL 直接使用玩家 isOpen，
-    // 不能把旧种子的 true 原样下发。轻量窗口投影须先于 60s 回算门控。
-    crate::april_fool::refresh(state, pkg, now)?;
     crate::campaign::refresh(state, pkg, now)?;
     if gate_allows_skip(state, now) {
         return Ok(SyncRefresh {

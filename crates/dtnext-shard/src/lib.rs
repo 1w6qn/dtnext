@@ -719,13 +719,23 @@ impl ShardWorker {
         self.refresh_recruit_only(uid, ts)?;
         self.refresh_float_parade(uid, ts)?;
         let newspaper_push = self.refresh_act55side(uid, ts)?;
-        let package = self.resources.package.clone();
+        let resources = self.resources.clone();
         let player = self.player_mut(uid).map_err(anyhow_to_shard)?;
-        if let Some(package) = package.as_deref().filter(|package| {
-            dtnext_rules::activity_checkin::avg_only::needs_refresh(&mut player.player, package, ts)
+        if let Some(package) = resources.package.as_deref().filter(|package| {
+            dtnext_rules::activity_checkin::needs_status_refresh(
+                &mut player.player,
+                package,
+                ts,
+                &resources.switch_releases,
+            )
         }) {
             return self.commit_user_request_checked(uid, ts, OP_ACTIVITY_CHECKIN, |player, _| {
-                dtnext_rules::activity_checkin::avg_only::refresh(&mut player.player, package, ts)?;
+                dtnext_rules::activity_checkin::refresh_status(
+                    &mut player.player,
+                    package,
+                    ts,
+                    &resources.switch_releases,
+                )?;
                 Ok(player.sync_status_reply(ts, newspaper_push.as_deref()))
             });
         }

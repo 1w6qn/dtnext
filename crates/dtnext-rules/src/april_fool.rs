@@ -89,6 +89,12 @@ pub(crate) fn archive_open_since_2021(package: &Package, now: i64) -> bool {
         || archive_open(package, now, false)
 }
 
+pub(crate) fn announcement_open(package: &Package, family: &str, now: i64) -> Option<bool> {
+    FAMILIES
+        .contains(&family)
+        .then(|| window(package, family, now, false))
+}
+
 pub(crate) fn rap_stage_open(package: &Package, stage: &str, now: i64) -> Option<bool> {
     (stage == RAP_STAGE).then(|| archive_open_since_2021(package, now))
 }
@@ -217,13 +223,26 @@ fn act7_unlocked(state: &mut PlayerState, package: &Package, id: &str) -> Result
     Ok(previous.is_some_and(|key| stage_state(state, "act7fun", key) >= 2))
 }
 
-pub fn refresh(state: &mut PlayerState, package: &Package, now: i64) -> Result<(), RuleError> {
+fn featured(package: &Package, family: &str, now: i64) -> bool {
+    activity_info(package, family).is_some_and(|info| in_window(info, now, false))
+}
+
+pub(crate) fn needs_refresh(state: &mut PlayerState, package: &Package, now: i64) -> bool {
+    FAMILIES.iter().any(|family| {
+        if featured(package, family, now) {
+            state.get(&["activity", "APRIL_FOOL", family, "isOpen"]) != Some(Value::Bool(true))
+        } else {
+            state.contains(&["activity", "APRIL_FOOL", family])
+        }
+    })
+}
+
+pub(crate) fn refresh(state: &mut PlayerState, package: &Package, now: i64) -> Result<(), RuleError> {
     for family in FAMILIES {
-        let path = ["activity", "APRIL_FOOL", family, "isOpen"];
-        let featured =
-            activity_info(package, family).is_some_and(|info| in_window(info, now, false));
-        if featured || state.get(&path).is_some() {
-            state.set_value(&path, json!(featured))?;
+        if featured(package, family, now) {
+            state.set_value(&["activity", "APRIL_FOOL", family, "isOpen"], Value::Bool(true))?;
+        } else {
+            state.remove_value_with_delta(&["activity", "APRIL_FOOL", family])?;
         }
         if window(package, family, now, true) {
             initialize(state, package, family)?;

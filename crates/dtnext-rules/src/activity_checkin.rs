@@ -1,7 +1,7 @@
 //! 基于 ActivityTable 的登录与签到领奖规则。
 
 pub mod all_player;
-pub mod avg_only;
+pub(crate) mod avg_only;
 pub mod dyn_act;
 mod flip_only;
 pub mod float_parade;
@@ -18,6 +18,7 @@ use dtnext_data::{Package, Record};
 use dtnext_state::PlayerState;
 use serde_json::{Map, Value};
 
+use crate::april_fool;
 use crate::grant::{RewardBundle, grant_activity_rewards};
 use crate::{GrantedItem, RuleError};
 
@@ -130,6 +131,30 @@ fn activity_window(
         )));
     }
     Ok((start, end))
+}
+
+fn active_switches(package: &Package, now: i64) -> impl Iterator<Item = (&str, Record<'_>)> {
+    let rows = package
+        .root_record(TABLE, ROOT_CLASS)
+        .and_then(|root| root.table("Activity"))
+        .and_then(|activity| activity.list("SwitchCheckinData"));
+    (0..rows.map_or(0, |rows| rows.len())).filter_map(move |index| {
+        let entry = rows?.table(index)?;
+        let id = entry.str("Key")?;
+        let row = package.record(TABLE, "BasicInfo", id)?;
+        let start = row.i64("StartTime")?;
+        let end = row
+            .i64("RewardEndTime")
+            .filter(|end| *end >= start)
+            .or_else(|| row.i64("EndTime"))?;
+        if activity_row_type(package, row) != Some("SWITCH_ONLY")
+            || start <= 0
+            || !(start..=end).contains(&now)
+        {
+            return None;
+        }
+        Some((id, entry.table("Value")?))
+    })
 }
 
 fn reward_list(
@@ -508,15 +533,19 @@ fn login_claim(
     Ok(response_field("reward", &items))
 }
 
+fn switch_released(releases: Option<&BTreeMap<String, i64>>, reward_id: &str, now: i64) -> bool {
+    releases
+        .and_then(|rows| rows.get(reward_id))
+        .is_some_and(|ts| *ts > 0 && *ts <= now)
+}
+
 fn refresh_switch(
     state: &mut PlayerState,
-    package: &Package,
+    config: Record<'_>,
     id: &str,
     now: i64,
     releases: Option<&BTreeMap<String, i64>>,
 ) -> Result<(), RuleError> {
-    let config =
-        detail(package, "SwitchCheckinData", id).ok_or_else(|| bad_request("开关签到配置缺失"))?;
     let list = config
         .list("Rewards")
         .ok_or_else(|| RuleError::internal("开关签到奖励配置缺失"))?;
@@ -528,18 +557,15 @@ fn refresh_switch(
             .and_then(|row| row.str("Key"))
             .ok_or_else(|| RuleError::internal("开关签到奖励 ID 缺失"))?;
         let old = activity.remove(reward_id).and_then(|value| value.as_i64());
-        let flag = flags.entry(reward_id).or_insert_with(|| {
-            Value::from(match old {
+        let flag = flags.entry(reward_id).or_insert(Value::Null);
+        if flag.as_i64().is_none() {
+            *flag = Value::from(match old {
                 Some(0) => 2,
                 Some(1) => 1,
                 _ => 0,
-            })
-        });
-        if flag.as_i64() == Some(0)
-            && releases
-                .and_then(|rows| rows.get(reward_id))
-                .is_some_and(|ts| *ts > 0 && *ts <= now)
-        {
+            });
+        }
+        if flag.as_i64() == Some(0) && switch_released(releases, reward_id, now) {
             *flag = Value::from(1);
         }
     }
@@ -563,7 +589,7 @@ fn switch_claim(
         .and_then(|row| row.list("Value"))
         .ok_or_else(|| bad_request("开关签到奖励不存在"))?;
     let path = ["activity", "SWITCH_ONLY", id, "rewards", reward_id];
-    refresh_switch(state, package, id, now, releases)?;
+    refresh_switch(state, config, id, now, releases)?;
     match state.get_i64(&path) {
         Some(2) => return Ok(response_field("items", &[])),
         Some(1) => {}
@@ -652,7 +678,52 @@ fn activity_row_type<'a>(package: &'a Package, row: Record<'_>) -> Option<&'a st
         .or((value == 67).then_some("REWARD_ONLY"))
 }
 
-/// 登录与跨日同步只推进当前玩家的活动，领奖独立提交。
+pub fn needs_status_refresh(
+    state: &mut PlayerState,
+    package: &Package,
+    now: i64,
+    switch_releases: &SwitchReleases,
+) -> bool {
+    avg_only::needs_refresh(state, package, now)
+        || april_fool::needs_refresh(state, package, now)
+        || active_switches(package, now).any(|(id, config)| {
+            let path = ["activity", "SWITCH_ONLY", id, "rewards"];
+            let Some(Value::Object(flags)) = state.get(&path) else {
+                return true;
+            };
+            let releases = switch_releases.get(id);
+            config.list("Rewards").is_some_and(|list| {
+                (0..list.len()).any(|index| {
+                    let Some(reward_id) = list.table(index).and_then(|row| row.str("Key")) else {
+                        return false;
+                    };
+                    match flags.get(reward_id).and_then(Value::as_i64) {
+                        Some(0) => switch_released(releases, reward_id, now),
+                        Some(_) => false,
+                        None => true,
+                    }
+                })
+            })
+        })
+}
+
+pub fn refresh_status(
+    state: &mut PlayerState,
+    package: &Package,
+    now: i64,
+    switch_releases: &SwitchReleases,
+) -> Result<(), RuleError> {
+    avg_only::refresh(state, package, now)?;
+    april_fool::refresh(state, package, now)?;
+    for (id, config) in active_switches(package, now) {
+        if let Err(error) = refresh_switch(state, config, id, now, switch_releases.get(id)) {
+            tracing::warn!(activity_id = id, %error, "refresh switch activity failed");
+        }
+    }
+    Ok(())
+}
+
+/// 登录推进当前玩家的活动，领奖独立提交。
 pub fn refresh(
     state: &mut PlayerState,
     package: &Package,
@@ -660,7 +731,7 @@ pub fn refresh(
     totals: impl Fn(&str) -> Option<BTreeMap<String, i64>>,
     switch_releases: &SwitchReleases,
 ) -> Result<(), RuleError> {
-    avg_only::refresh(state, package, now)?;
+    refresh_status(state, package, now, switch_releases)?;
     let Some(root) = package.root_record(TABLE, ROOT_CLASS) else {
         return Ok(());
     };
@@ -714,7 +785,6 @@ pub fn refresh(
             Some("REWARD_ONLY") => special::refresh_reward_only(state, id),
             Some(year5::TYPE) => year5::refresh(state, id),
             Some("FLIP_ONLY") => flip_only::refresh(state, package, id, now, now <= end),
-            Some("SWITCH_ONLY") => refresh_switch(state, package, id, now, switch_releases.get(id)),
             _ => continue,
         };
         if let Err(error) = result {
