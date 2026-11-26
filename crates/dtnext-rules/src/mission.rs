@@ -56,6 +56,7 @@ const ARKHUB_MISSION_COIN_ITEM: &str = "act1arkhub_token_seal";
 /// 活动任务的存档桶名（官方 MissionType 无此枚举，按参考实现约定使用字符串桶）。
 const ACTIVITY_MISSION_TYPE: &str = "ACTIVITY";
 const ARKODC_REWARD_MISSION: &str = "ArkodcRewardGroupAtLeast";
+const TUNING_DAILY_MISSION: &str = "Act29SideCompleteDailyInvest";
 /// 特勤干员任务桶名。
 const SPECIAL_OPERATOR_MISSION_TYPE: &str = "SPECIAL_OPERATOR";
 const MISSION_TYPE_ENUM: &str = "enum__Torappu_MissionType";
@@ -3018,6 +3019,65 @@ fn activity_reward_window_open(
     start >= 0 && reward_end >= start && now >= start && now <= reward_end
 }
 
+fn tuning_missions<'a>(pkg: &'a Package, id: &'a str) -> impl Iterator<Item = MissionDef> + 'a {
+    pkg.root_record(ACTIVITY_TABLE, ACTIVITY_CLASS)
+        .and_then(|root| root.list(ACTIVITY_MISSION_FIELD))
+        .into_iter()
+        .flat_map(|list| (0..list.len()).filter_map(move |index| list.table(index)))
+        .filter(move |row| {
+            row.str("MissionGroup") == Some(id) && row.str("Template") == Some(TUNING_DAILY_MISSION)
+        })
+        .filter_map(move |row| {
+            Some(meta_from_record(pkg, row.str("Id")?, &row, Some(ACTIVITY_MISSION_TYPE)))
+        })
+}
+
+pub(crate) fn saved_tuning_completions(state: &mut PlayerState, pkg: &Package, id: &str) -> i64 {
+    tuning_missions(pkg, id).map(|meta| {
+        if state_of(state, &meta.ty, &meta.id) == MISSION_STATE_CLAIMED {
+            param_at(&meta, 1).parse::<i64>().unwrap_or(0)
+        } else {
+            progress_of(state, &meta).first().map(|(_, value)| *value).unwrap_or(0)
+        }
+    }).max().unwrap_or(0)
+}
+
+pub(crate) fn refresh_tuning_missions(
+    state: &mut PlayerState,
+    pkg: &Package,
+    now: i64,
+    activity_id: &str,
+) -> Result<(), RuleError> {
+    let Some(group) = activity_group(pkg, activity_id) else {
+        return Ok(());
+    };
+    let count = crate::act29side::daily_completed(state, activity_id);
+    for meta in tuning_missions(pkg, activity_id) {
+        refresh_tuning_mission(state, pkg, now, &meta, &group, count)?;
+    }
+    Ok(())
+}
+
+fn refresh_tuning_mission(
+    state: &mut PlayerState,
+    pkg: &Package,
+    now: i64,
+    meta: &MissionDef,
+    group: &GroupDef,
+    count: i64,
+) -> Result<bool, RuleError> {
+    let target = param_at(meta, 1).parse::<i64>().unwrap_or(0);
+    if param_at(meta, 0) != "0" || target <= 0
+        || state_of(state, &meta.ty, &meta.id) == MISSION_STATE_CLAIMED
+        || !conditions_met(state, pkg, meta)
+        || !activity_reward_window_open(state, pkg, now, meta, group)
+    {
+        return Ok(false);
+    }
+    let saved = progress_of(state, meta).first().map(|(_, value)| *value).unwrap_or(0);
+    write_node(state, meta, MISSION_STATE_ACTIVE, target, saved.max(count))
+}
+
 /// 特勤干员任务：SpecialOperatorTable.NodeUnlockMissionData 以任务 id 为键（dict）。
 fn special_operator_mission(pkg: &Package, mission_id: &str) -> Option<MissionDef> {
     let root = pkg.root_record(SPECIAL_OPERATOR_TABLE, SPECIAL_OPERATOR_CLASS)?;
@@ -3124,6 +3184,10 @@ fn confirm_data_only_mission(
         if collected < target {
             return Ok(());
         }
+    }
+    if v2 && meta.template == TUNING_DAILY_MISSION {
+        let count = crate::act29side::daily_completed(state, &meta.mission_group);
+        out.changed |= refresh_tuning_mission(state, pkg, now, &meta, &group, count)?;
     }
     if state_of(state, &meta.ty, mission_id) != MISSION_STATE_ACTIVE
         || !progress_full(state, &meta)

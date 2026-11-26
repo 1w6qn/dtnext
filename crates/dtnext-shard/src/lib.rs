@@ -1,6 +1,7 @@
 //! 每分片线程独占本片玩家状态并按 uid 执行命令。
 //! 请求循环见 `runtime`，状态库、WAL 与恢复生命周期见 `storage`，规则解释见 `replay`。
 
+mod act29side;
 mod act35side;
 mod act38side;
 mod act44side;
@@ -39,8 +40,8 @@ pub use dtnext_rules::act38side::PlateSlot as FireworkPlateSlot;
 pub use dtnext_rules::social_profile::SocialProfileContext;
 pub use request::parse_recycle_cost_items;
 pub use request::{
-    Act35SideCommand, Act38SideCommand, Act44SideCommand, Act46SideCommand, Act54SideCommand,
-    ArcadeCommand, ArkOdcCommand, ClueOp, MailGrantItem, Rlv2Command, ShardRequest,
+    Act29SideCommand, Act35SideCommand, Act38SideCommand, Act44SideCommand, Act46SideCommand,
+    Act54SideCommand, ArcadeCommand, ArkOdcCommand, ClueOp, MailGrantItem, Rlv2Command, ShardRequest,
 };
 pub use router::{
     ControlError, ControlHandle, ControlPlayer, ControlPlayerMeta, ControlReply, ControlRequest,
@@ -512,6 +513,7 @@ impl ShardWorker {
         // 先确保状态已物化（恢复失败时不要写一条无法重放的 WAL 记录）。
         self.player_mut(uid).map_err(anyhow_to_shard)?;
         self.refresh_retro(uid, ts)?;
+        self.refresh_act29side(uid, ts)?;
         self.refresh_act35side(uid, ts)?;
         self.refresh_act38side(uid, ts, None)?;
         self.refresh_act44side(uid, ts)?;
@@ -572,6 +574,7 @@ impl ShardWorker {
     }
 
     fn sync_status(&mut self, uid: &str, ts: i64) -> ShardResult {
+        self.refresh_act29side(uid, ts)?;
         self.refresh_act35side(uid, ts)?;
         self.refresh_act38side(uid, ts, None)?;
         self.refresh_act44side(uid, ts)?;
@@ -5045,6 +5048,8 @@ impl ShardWorker {
         let push_message =
             act44side::with_unlock_push(push_message, outcome.informant_unlock.as_deref())?;
         let push_message = act54side::with_push(push_message, outcome.tarot.push)?;
+        let push_message =
+            act29side::with_unlock_push(push_message, outcome.tuning_unlock.as_deref())?;
         Self::tower_bytes(response::quest_battle_finish_body(
             outcome.result,
             outcome.ap_fail_return,
@@ -5868,7 +5873,10 @@ impl ShardWorker {
             ms_after = milestone.ms_after,
             "vecBreak battleFinish"
         );
-        let push_message = Self::equipment_mission_push(&outcome.equip_missions);
+        let push_message = act29side::with_unlock_push(
+            Self::equipment_mission_push(&outcome.equip_missions),
+            outcome.tuning_unlock.as_deref(),
+        )?;
         Self::tower_bytes(response::vec_break_v2_battle_finish_body(
             outcome.result,
             outcome.ap_fail_return,
