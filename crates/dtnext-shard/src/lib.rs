@@ -685,11 +685,16 @@ impl ShardWorker {
         self.refresh_recruit_only(uid, ts)?;
         self.refresh_float_parade(uid, ts)?;
         let newspaper_push = self.refresh_act55side(uid, ts)?;
-        self.player_mut(uid).map_err(anyhow_to_shard)?;
-        let player = self
-            .players
-            .get_mut(uid)
-            .expect("player entry was just ensured");
+        let package = self.resources.package.clone();
+        let player = self.player_mut(uid).map_err(anyhow_to_shard)?;
+        if let Some(package) = package.as_deref().filter(|package| {
+            dtnext_rules::activity_checkin::avg_only::needs_refresh(&mut player.player, package, ts)
+        }) {
+            return self.commit_user_request_checked(uid, ts, OP_ACTIVITY_CHECKIN, |player, _| {
+                dtnext_rules::activity_checkin::avg_only::refresh(&mut player.player, package, ts)?;
+                Ok(player.sync_status_reply(ts, newspaper_push.as_deref()))
+            });
+        }
         Ok(player.sync_status_reply(ts, newspaper_push.as_deref()))
     }
 
@@ -2592,11 +2597,11 @@ impl ShardWorker {
                 },
             );
         }
-        self.commit_story_request(
+        self.commit_prepared_request_checked(
             uid,
             now,
             OP_FINISH_STORY,
-            serde_json::json!({ "storyId": story_id }),
+            serde_json::json!({ "storyId": story_id, "storyReviewVersion": 2 }),
             |player, package| player.finish_story_response(now, story_id, package),
         )
     }

@@ -1,6 +1,7 @@
 //! 基于 ActivityTable 的登录与签到领奖规则。
 
 pub mod all_player;
+pub mod avg_only;
 pub mod dyn_act;
 mod flip_only;
 pub mod float_parade;
@@ -659,6 +660,7 @@ pub fn refresh(
     totals: impl Fn(&str) -> Option<BTreeMap<String, i64>>,
     switch_releases: &SwitchReleases,
 ) -> Result<(), RuleError> {
+    avg_only::refresh(state, package, now)?;
     let Some(root) = package.root_record(TABLE, ROOT_CLASS) else {
         return Ok(());
     };
