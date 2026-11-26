@@ -6,9 +6,9 @@ mod flip_only;
 mod grid_gacha;
 mod login_variants;
 mod special;
-pub use special::record_ap as record_year5_ap;
 mod versus;
 mod video_bless;
+pub(crate) mod year5;
 
 use std::collections::BTreeMap;
 
@@ -705,7 +705,7 @@ pub fn refresh(
             }
             Some("UNIQUE_ONLY") => login_variants::refresh_unique(state, package, now, id),
             Some("REWARD_ONLY") => special::refresh_reward_only(state, id),
-            Some("YEAR_5_GENERAL") => special::refresh_year5(state, id),
+            Some(year5::TYPE) => year5::refresh(state, id),
             Some("FLIP_ONLY") => flip_only::refresh(state, package, id, now, now <= end),
             Some("SWITCH_ONLY") => refresh_switch(state, package, id, now, switch_releases.get(id)),
             _ => continue,
@@ -714,6 +714,7 @@ pub fn refresh(
             tracing::warn!(activity_id = id, %error, "refresh login activity failed");
         }
     }
+    year5::open_chapter(state, package, now)?;
     Ok(())
 }
 
@@ -809,7 +810,7 @@ pub fn claim(
             body,
             route.ends_with("getReward"),
         )?,
-        "year5General/getInfReward" => special::year5_claim(state, package, now, id()?)?,
+        "year5General/getInfReward" => year5::claim(state, package, now, id()?, body)?,
         "openServerV3/getCheckInReward" => {
             let outcome =
                 crate::open_server::v3::check_in_reward(state, package, now, request_index(body)?)?;

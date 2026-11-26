@@ -31,6 +31,7 @@ const LONE_TRAIL_SUPPLY_PACK: &str = "randomMaterial_rhine2";
 const SIESTA_SUPPLY_PACK: &str = "randomMaterial_siesta2";
 const REBUILD_SUPPLY_PACK: &str = "randomMaterial_act46side";
 const URSUS_COMPILATION: &str = "randomMaterial_act55side";
+const YEAR5_SUPPLY_PACK: &str = "randomMaterial_10";
 
 // PRTS r430419 确认候选材料及数量。官服权重未公开，私服缺省配置显式等权。
 static ARKODC_SUPPLY_POOL: LazyLock<Value> = LazyLock::new(|| {
@@ -78,6 +79,13 @@ static REBUILD_SUPPLY_POOL: LazyLock<Value> = LazyLock::new(|| {
 static URSUS_COMPILATION_POOL: LazyLock<Value> = LazyLock::new(|| {
     serde_json::from_str(include_str!("depot/act55side_ursus_compilation.json"))
         .expect("乌萨斯汇编集内置配置无效")
+});
+
+// 候选与排序来自 2024 年官服详情抓包。VII 官服权重未公开。
+// 按企鹅物流同系列历史样本拟合为 T3 25%、T2 75%，组内等权。
+static YEAR5_SUPPLY_POOL: LazyLock<Value> = LazyLock::new(|| {
+    serde_json::from_str(include_str!("depot/year5_supply_pack.json"))
+        .expect("罗德岛物资补给VII 内置配置无效")
 });
 
 /// 凭证池条目（响应里的 ItemBundle）。
@@ -447,6 +455,7 @@ fn random_info(
             (false, SIESTA_SUPPLY_PACK) => Some(&*SIESTA_SUPPLY_POOL),
             (false, REBUILD_SUPPLY_PACK) => Some(&*REBUILD_SUPPLY_POOL),
             (false, URSUS_COMPILATION) => Some(&*URSUS_COMPILATION_POOL),
+            (false, YEAR5_SUPPLY_PACK) => Some(&*YEAR5_SUPPLY_POOL),
             _ => None,
         })?
         .as_object()?;
@@ -469,7 +478,16 @@ pub fn material_info_json_with_table(
     table: Option<&VoucherTable>,
     id: &str,
 ) -> Option<Value> {
-    random_info(package, table, id, false)
+    let mut info = random_info(package, table, id, false)?;
+    if id == YEAR5_SUPPLY_PACK {
+        // 官服详情只列候选材料。抽样权重由服务端配置持有。
+        for row in info.get_mut("pool")?.as_array_mut()? {
+            if let Some(row) = row.as_object_mut() {
+                row.remove("weight");
+            }
+        }
+    }
+    Some(info)
 }
 
 /// 读取内置随机池详情。没有内置配置的凭证返回 null。
