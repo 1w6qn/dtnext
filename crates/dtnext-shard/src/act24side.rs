@@ -69,6 +69,7 @@ impl ShardWorker {
                     false,
                     None,
                     Some(id),
+                    None,
                 )
             }
             Act24SideCommand::BattleFinish { data, battle_data } => {
@@ -78,6 +79,7 @@ impl ShardWorker {
                     data.as_deref(),
                     Some(id),
                     battle_data.as_ref(),
+                    false,
                     false,
                 )
             }

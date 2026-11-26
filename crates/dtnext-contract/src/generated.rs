@@ -768,6 +768,22 @@ pub enum Handler {
     UseOptionVoucher,
     /// `voucher-gacha`
     VoucherGacha,
+    /// `fifth-anniv-explore-single`
+    FifthAnnivExploreSingle,
+    /// `fifth-anniv-explore-all`
+    FifthAnnivExploreAll,
+    /// `fifth-anniv-explore-pass`
+    FifthAnnivExplorePass,
+    /// `fifth-anniv-explore-give-up`
+    FifthAnnivExploreGiveUp,
+    /// `fifth-anniv-explore-event`
+    FifthAnnivExploreEvent,
+    /// `fifth-anniv-explore-init`
+    FifthAnnivExploreInit,
+    /// `fifth-anniv-explore-target`
+    FifthAnnivExploreTarget,
+    /// `fifth-anniv-explore-settle`
+    FifthAnnivExploreSettle,
     /// `firework-change-animal`
     FireworkChangeAnimal,
     /// `firework-save-plate-slots`
@@ -834,6 +850,10 @@ pub enum Handler {
     RemoveAllReceivedMail,
     /// `mail-collection-get-list`
     MailCollectionGetList,
+    /// `fifth-anniv-archive-claim`
+    FifthAnnivArchiveClaim,
+    /// `fifth-anniv-archive-enter`
+    FifthAnnivArchiveEnter,
     /// `mainline-clue-rewards`
     MainlineClueRewards,
     /// `mainline-clue-read`
@@ -878,6 +898,8 @@ pub enum Handler {
     PerformanceStoryStartStory,
     /// `arkhub-review-pixel-art`
     ArkhubReviewPixelArt,
+    /// `quest-battle-continue`
+    QuestBattleContinue,
     /// `quest-battle-finish`
     QuestBattleFinish,
     /// `quest-battle-start`
@@ -1268,7 +1290,7 @@ pub struct Endpoint {
     pub client_types: bool,
 }
 
-pub const ENDPOINT_COUNT: usize = 631;
+pub const ENDPOINT_COUNT: usize = 642;
 
 pub static ENDPOINTS: &[Endpoint] = &[
     Endpoint { service: "/account/login", path: "/account/login", method: Method::Post, request: Some("LoginRequest"), response: "LoginResponse", envelope: EnvelopeKind::Plain, priority: 0, status: 200, implemented: true, source: "client-observed", handler: Some(Handler::Login), auth: false, client_surface: true, client_types: true },
@@ -1662,6 +1684,14 @@ pub static ENDPOINTS: &[Endpoint] = &[
     Endpoint { service: "/depot/useMaterialVoucher", path: "/depot/useMaterialVoucher", method: Method::Post, request: Some("UseMaterialVoucherRequest"), response: "UseMaterialVoucherResponse", envelope: EnvelopeKind::Delta, priority: 1, status: 200, implemented: true, source: "client-observed", handler: Some(Handler::UseMaterialVoucher), auth: true, client_surface: true, client_types: true },
     Endpoint { service: "/depot/useOptionVoucher", path: "/depot/useOptionVoucher", method: Method::Post, request: Some("UseOptionalVoucherRequest"), response: "UseOptionalVoucherResponse", envelope: EnvelopeKind::Delta, priority: 1, status: 200, implemented: true, source: "client-observed", handler: Some(Handler::UseOptionVoucher), auth: true, client_surface: true, client_types: true },
     Endpoint { service: "/depot/voucherGacha", path: "/depot/voucherGacha", method: Method::Post, request: Some("VoucherGachaDetailRequest"), response: "VoucherGachaDetailResponse", envelope: EnvelopeKind::Delta, priority: 1, status: 200, implemented: true, source: "client-observed", handler: Some(Handler::VoucherGacha), auth: true, client_surface: true, client_types: true },
+    Endpoint { service: "/explore/confirmMission", path: "/explore/confirmMission", method: Method::Post, request: Some("ExploreClaimSingleMissionRequest"), response: "ExploreClaimSingleMissionResponse", envelope: EnvelopeKind::Delta, priority: 1, status: 200, implemented: true, source: "client-decompiled", handler: Some(Handler::FifthAnnivExploreSingle), auth: true, client_surface: false, client_types: false },
+    Endpoint { service: "/explore/confirmMissionList", path: "/explore/confirmMissionList", method: Method::Post, request: Some("ExploreClaimAllMissionRequest"), response: "ExploreClaimAllMissionListResponse", envelope: EnvelopeKind::Delta, priority: 1, status: 200, implemented: true, source: "client-decompiled", handler: Some(Handler::FifthAnnivExploreAll), auth: true, client_surface: false, client_types: false },
+    Endpoint { service: "/explore/confirmPassTarget", path: "/explore/confirmPassTarget", method: Method::Post, request: Some("ExploreConfirmPassTargetRequest"), response: "ExploreConfirmPassTargetResponse", envelope: EnvelopeKind::Delta, priority: 1, status: 200, implemented: true, source: "client-decompiled", handler: Some(Handler::FifthAnnivExplorePass), auth: true, client_surface: false, client_types: false },
+    Endpoint { service: "/explore/giveUpGame", path: "/explore/giveUpGame", method: Method::Post, request: Some("ExploreGiveUpGameRequest"), response: "ExploreGiveUpGameResponse", envelope: EnvelopeKind::Delta, priority: 1, status: 200, implemented: true, source: "client-decompiled", handler: Some(Handler::FifthAnnivExploreGiveUp), auth: true, client_surface: false, client_types: false },
+    Endpoint { service: "/explore/selectEventChoice", path: "/explore/selectEventChoice", method: Method::Post, request: Some("ExploreSelectEventOptionRequest"), response: "ExploreSelectEventOptionResponse", envelope: EnvelopeKind::Delta, priority: 1, status: 200, implemented: true, source: "client-decompiled", handler: Some(Handler::FifthAnnivExploreEvent), auth: true, client_surface: false, client_types: false },
+    Endpoint { service: "/explore/selectInitGroup", path: "/explore/selectInitGroup", method: Method::Post, request: Some("ExploreSelectInitGroupRequest"), response: "ExploreSelectInitGroupResponse", envelope: EnvelopeKind::Delta, priority: 1, status: 200, implemented: true, source: "client-decompiled", handler: Some(Handler::FifthAnnivExploreInit), auth: true, client_surface: false, client_types: false },
+    Endpoint { service: "/explore/selectTargetChoice", path: "/explore/selectTargetChoice", method: Method::Post, request: Some("ExploreSelectTargetOptionRequest"), response: "ExploreSelectTargetOptionResponse", envelope: EnvelopeKind::Delta, priority: 1, status: 200, implemented: true, source: "client-decompiled", handler: Some(Handler::FifthAnnivExploreTarget), auth: true, client_surface: false, client_types: false },
+    Endpoint { service: "/explore/settleGame", path: "/explore/settleGame", method: Method::Post, request: Some("ExploreSettleGameRequest"), response: "ExploreSettleGameResponse", envelope: EnvelopeKind::Delta, priority: 1, status: 200, implemented: true, source: "client-decompiled", handler: Some(Handler::FifthAnnivExploreSettle), auth: true, client_surface: false, client_types: false },
     Endpoint { service: "/firework/changeAnimal", path: "/firework/changeAnimal", method: Method::Post, request: Some("FireworkChangeAnimalRequest"), response: "FireworkChangeAnimalResponse", envelope: EnvelopeKind::Delta, priority: 1, status: 200, implemented: true, source: "client-decompiled", handler: Some(Handler::FireworkChangeAnimal), auth: true, client_surface: true, client_types: true },
     Endpoint { service: "/firework/savePlateSlots", path: "/firework/savePlateSlots", method: Method::Post, request: Some("FireworkSavePlateSlotRequest"), response: "FireworkSavePlateSlotResponse", envelope: EnvelopeKind::Delta, priority: 1, status: 200, implemented: true, source: "client-decompiled", handler: Some(Handler::FireworkSavePlateSlots), auth: true, client_surface: true, client_types: true },
     Endpoint { service: "/gacha/advancedGacha", path: "/gacha/advancedGacha", method: Method::Post, request: Some("AdvancedGachaRequest"), response: "AdvancedGachaResponse", envelope: EnvelopeKind::Delta, priority: 1, status: 200, implemented: true, source: "client-observed", handler: Some(Handler::AdvancedGacha), auth: true, client_surface: true, client_types: true },
@@ -1695,6 +1725,8 @@ pub static ENDPOINTS: &[Endpoint] = &[
     Endpoint { service: "/mail/receiveMail", path: "/mail/receiveMail", method: Method::Post, request: Some("ReceiveMailRequest"), response: "ReceiveMailResponse", envelope: EnvelopeKind::Delta, priority: 1, status: 200, implemented: true, source: "client-observed", handler: Some(Handler::ReceiveMail), auth: true, client_surface: true, client_types: false },
     Endpoint { service: "/mail/removeAllReceivedMail", path: "/mail/removeAllReceivedMail", method: Method::Post, request: Some("RemoveAllRecievedMailRequest"), response: "RemoveAllRecievedMailResponse", envelope: EnvelopeKind::Delta, priority: 1, status: 200, implemented: true, source: "client-observed", handler: Some(Handler::RemoveAllReceivedMail), auth: true, client_surface: true, client_types: false },
     Endpoint { service: "/mailCollection/getList", path: "/mailCollection/getList", method: Method::Post, request: Some("MailCollectionGetListRequest"), response: "MailCollectionGetListResponse", envelope: EnvelopeKind::Plain, priority: 1, status: 200, implemented: true, source: "client-observed", handler: Some(Handler::MailCollectionGetList), auth: true, client_surface: true, client_types: false },
+    Endpoint { service: "/mainline/confirmCharVoiceRecordReward", path: "/mainline/confirmCharVoiceRecordReward", method: Method::Post, request: Some("MissionArchiveClaimNodeRewardRequest"), response: "MissionArchiveClaimNodeRewardResponse", envelope: EnvelopeKind::Delta, priority: 1, status: 200, implemented: true, source: "client-decompiled", handler: Some(Handler::FifthAnnivArchiveClaim), auth: true, client_surface: false, client_types: false },
+    Endpoint { service: "/mainline/enterCharVoiceRecord", path: "/mainline/enterCharVoiceRecord", method: Method::Post, request: Some("MissionArchiveClaimEntryRewardRequest"), response: "MissionArchiveClaimEntryRewardResponse", envelope: EnvelopeKind::Delta, priority: 1, status: 200, implemented: true, source: "client-decompiled", handler: Some(Handler::FifthAnnivArchiveEnter), auth: true, client_surface: false, client_types: false },
     Endpoint { service: "/mainlineClue/getRewards", path: "/mainlineClue/getRewards", method: Method::Post, request: Some("Anniv7thGetRewardsRequest"), response: "Anniv7thGetRewardsResponse", envelope: EnvelopeKind::Delta, priority: 1, status: 200, implemented: true, source: "client-decompiled", handler: Some(Handler::MainlineClueRewards), auth: true, client_surface: true, client_types: false },
     Endpoint { service: "/mainlineClue/readClue", path: "/mainlineClue/readClue", method: Method::Post, request: Some("Anniv7thReadClueRequest"), response: "PlayerDeltaResponse", envelope: EnvelopeKind::Delta, priority: 1, status: 200, implemented: true, source: "client-decompiled", handler: Some(Handler::MainlineClueRead), auth: true, client_surface: true, client_types: false },
     Endpoint { service: "/mainlineClue/unlockClue", path: "/mainlineClue/unlockClue", method: Method::Post, request: Some("Anniv7thUnlockClueRequest"), response: "PlayerDeltaResponse", envelope: EnvelopeKind::Delta, priority: 1, status: 200, implemented: true, source: "client-decompiled", handler: Some(Handler::MainlineClueUnlock), auth: true, client_surface: true, client_types: false },
@@ -1719,6 +1751,7 @@ pub static ENDPOINTS: &[Endpoint] = &[
     Endpoint { service: "/pay/getUnconfirmedOrderIdList", path: "/pay/getUnconfirmedOrderIdList", method: Method::Post, request: Some("PayGetUnconfirmedOrderIdListRequest"), response: "PayGetUnconfirmedOrderIdListResponse", envelope: EnvelopeKind::Delta, priority: 1, status: 200, implemented: true, source: "client-observed", handler: Some(Handler::PayGetUnconfirmedOrderIdList), auth: true, client_surface: true, client_types: false },
     Endpoint { service: "/performanceStory/startStory", path: "/performanceStory/startStory", method: Method::Post, request: Some("PerformanceStoryRequest"), response: "PerformanceStoryResponse", envelope: EnvelopeKind::Delta, priority: 1, status: 200, implemented: true, source: "client-observed", handler: Some(Handler::PerformanceStoryStartStory), auth: true, client_surface: true, client_types: false },
     Endpoint { service: "/pixelArt/review", path: "/pixelArt/review", method: Method::Post, request: Some("ActArkhubReviewPixelArtRequest"), response: "ActArkhubReviewPixelArtResponse", envelope: EnvelopeKind::Delta, priority: 1, status: 200, implemented: true, source: "client-decompiled", handler: Some(Handler::ArkhubReviewPixelArt), auth: true, client_surface: false, client_types: false },
+    Endpoint { service: "/quest/battleContinue", path: "/quest/battleContinue", method: Method::Post, request: Some("QuestBattleContinueRequest"), response: "QuestBattleContinueResponse", envelope: EnvelopeKind::Delta, priority: 1, status: 200, implemented: true, source: "client-observed", handler: Some(Handler::QuestBattleContinue), auth: true, client_surface: false, client_types: false },
     Endpoint { service: "/quest/battleFinish", path: "/quest/battleFinish", method: Method::Post, request: Some("DefaultFinishBattleRequest"), response: "DefaultFinishBattleResponse", envelope: EnvelopeKind::Delta, priority: 1, status: 200, implemented: true, source: "client-decompiled", handler: Some(Handler::QuestBattleFinish), auth: true, client_surface: true, client_types: true },
     Endpoint { service: "/quest/battleStart", path: "/quest/battleStart", method: Method::Post, request: Some("DefaultStartBattleRequest"), response: "DefaultStartBattleResponse", envelope: EnvelopeKind::Delta, priority: 1, status: 200, implemented: true, source: "client-decompiled", handler: Some(Handler::QuestBattleStart), auth: true, client_surface: true, client_types: true },
     Endpoint { service: "/quest/changeSquadName", path: "/quest/changeSquadName", method: Method::Post, request: Some("SquadRenameRequest"), response: "SquadRenameResponse", envelope: EnvelopeKind::Delta, priority: 1, status: 200, implemented: true, source: "client-observed", handler: Some(Handler::QuestChangeSquadName), auth: true, client_surface: true, client_types: true },
@@ -10449,6 +10482,135 @@ pub mod request {
         }
     }
 
+    /// /explore/confirmMission 的请求体（ExploreClaimSingleMissionRequest；body mode strict-object）。
+    #[derive(Debug, Clone, Default, PartialEq)]
+    pub struct ExploreClaimSingleMissionRequest {
+        pub id: String,
+    }
+
+    impl ExploreClaimSingleMissionRequest {
+        pub const BODY_MODE: BodyMode = BodyMode::StrictObject;
+
+        pub fn parse(bytes: &[u8]) -> Result<Self, BodyError> {
+            let body = Body::parse(bytes, Self::BODY_MODE)?;
+            Ok(Self {
+                id: body.required_string(&["id"])?,
+            })
+        }
+    }
+
+    /// /explore/confirmMissionList 的请求体（ExploreClaimAllMissionRequest；body mode strict-object）。
+    #[derive(Debug, Clone, Default, PartialEq)]
+    pub struct ExploreClaimAllMissionRequest {
+        pub id_list: Vec<String>,
+    }
+
+    impl ExploreClaimAllMissionRequest {
+        pub const BODY_MODE: BodyMode = BodyMode::StrictObject;
+
+        pub fn parse(bytes: &[u8]) -> Result<Self, BodyError> {
+            let body = Body::parse(bytes, Self::BODY_MODE)?;
+            Ok(Self {
+                id_list: body.required_string_list(&["idList"])?,
+            })
+        }
+    }
+
+    /// /explore/confirmPassTarget 的请求体（ExploreConfirmPassTargetRequest；body mode optional-object）。
+    #[derive(Debug, Clone, Default, PartialEq)]
+    pub struct ExploreConfirmPassTargetRequest {
+    }
+
+    impl ExploreConfirmPassTargetRequest {
+        pub const BODY_MODE: BodyMode = BodyMode::OptionalObject;
+
+        pub fn parse(bytes: &[u8]) -> Result<Self, BodyError> {
+            let _body = Body::parse(bytes, Self::BODY_MODE)?;
+            Ok(Self::default())
+        }
+    }
+
+    /// /explore/giveUpGame 的请求体（ExploreGiveUpGameRequest；body mode optional-object）。
+    #[derive(Debug, Clone, Default, PartialEq)]
+    pub struct ExploreGiveUpGameRequest {
+    }
+
+    impl ExploreGiveUpGameRequest {
+        pub const BODY_MODE: BodyMode = BodyMode::OptionalObject;
+
+        pub fn parse(bytes: &[u8]) -> Result<Self, BodyError> {
+            let _body = Body::parse(bytes, Self::BODY_MODE)?;
+            Ok(Self::default())
+        }
+    }
+
+    /// /explore/selectEventChoice 的请求体（ExploreSelectEventOptionRequest；body mode strict-object）。
+    #[derive(Debug, Clone, Default, PartialEq)]
+    pub struct ExploreSelectEventOptionRequest {
+        pub index: i64,
+    }
+
+    impl ExploreSelectEventOptionRequest {
+        pub const BODY_MODE: BodyMode = BodyMode::StrictObject;
+
+        pub fn parse(bytes: &[u8]) -> Result<Self, BodyError> {
+            let body = Body::parse(bytes, Self::BODY_MODE)?;
+            Ok(Self {
+                index: crate::body::require_i64_in("index", body.required_i64(&["index"])?, Some(0i64), Some(2147483647i64))?,
+            })
+        }
+    }
+
+    /// /explore/selectInitGroup 的请求体（ExploreSelectInitGroupRequest；body mode strict-object）。
+    #[derive(Debug, Clone, Default, PartialEq)]
+    pub struct ExploreSelectInitGroupRequest {
+        pub group_id: String,
+        pub heritage: bool,
+    }
+
+    impl ExploreSelectInitGroupRequest {
+        pub const BODY_MODE: BodyMode = BodyMode::StrictObject;
+
+        pub fn parse(bytes: &[u8]) -> Result<Self, BodyError> {
+            let body = Body::parse(bytes, Self::BODY_MODE)?;
+            Ok(Self {
+                group_id: body.required_string(&["groupId"])?,
+                heritage: body.required_bool(&["heritage"])?,
+            })
+        }
+    }
+
+    /// /explore/selectTargetChoice 的请求体（ExploreSelectTargetOptionRequest；body mode strict-object）。
+    #[derive(Debug, Clone, Default, PartialEq)]
+    pub struct ExploreSelectTargetOptionRequest {
+        pub index: i64,
+    }
+
+    impl ExploreSelectTargetOptionRequest {
+        pub const BODY_MODE: BodyMode = BodyMode::StrictObject;
+
+        pub fn parse(bytes: &[u8]) -> Result<Self, BodyError> {
+            let body = Body::parse(bytes, Self::BODY_MODE)?;
+            Ok(Self {
+                index: crate::body::require_i64_in("index", body.required_i64(&["index"])?, Some(0i64), Some(2147483647i64))?,
+            })
+        }
+    }
+
+    /// /explore/settleGame 的请求体（ExploreSettleGameRequest；body mode optional-object）。
+    #[derive(Debug, Clone, Default, PartialEq)]
+    pub struct ExploreSettleGameRequest {
+    }
+
+    impl ExploreSettleGameRequest {
+        pub const BODY_MODE: BodyMode = BodyMode::OptionalObject;
+
+        pub fn parse(bytes: &[u8]) -> Result<Self, BodyError> {
+            let _body = Body::parse(bytes, Self::BODY_MODE)?;
+            Ok(Self::default())
+        }
+    }
+
     /// /firework/changeAnimal 的请求体（FireworkChangeAnimalRequest；body mode strict-object）。
     #[derive(Debug, Clone, Default, PartialEq)]
     pub struct FireworkChangeAnimalRequest {
@@ -11027,6 +11189,42 @@ pub mod request {
         }
     }
 
+    /// /mainline/confirmCharVoiceRecordReward 的请求体（MissionArchiveClaimNodeRewardRequest；body mode strict-object）。
+    #[derive(Debug, Clone, Default, PartialEq)]
+    pub struct MissionArchiveClaimNodeRewardRequest {
+        pub topic_id: String,
+        pub node_id: String,
+    }
+
+    impl MissionArchiveClaimNodeRewardRequest {
+        pub const BODY_MODE: BodyMode = BodyMode::StrictObject;
+
+        pub fn parse(bytes: &[u8]) -> Result<Self, BodyError> {
+            let body = Body::parse(bytes, Self::BODY_MODE)?;
+            Ok(Self {
+                topic_id: body.required_string(&["topicId"])?,
+                node_id: body.required_string(&["nodeId"])?,
+            })
+        }
+    }
+
+    /// /mainline/enterCharVoiceRecord 的请求体（MissionArchiveClaimEntryRewardRequest；body mode strict-object）。
+    #[derive(Debug, Clone, Default, PartialEq)]
+    pub struct MissionArchiveClaimEntryRewardRequest {
+        pub topic_id: String,
+    }
+
+    impl MissionArchiveClaimEntryRewardRequest {
+        pub const BODY_MODE: BodyMode = BodyMode::StrictObject;
+
+        pub fn parse(bytes: &[u8]) -> Result<Self, BodyError> {
+            let body = Body::parse(bytes, Self::BODY_MODE)?;
+            Ok(Self {
+                topic_id: body.required_string(&["topicId"])?,
+            })
+        }
+    }
+
     /// /mainlineClue/getRewards 的请求体（Anniv7thGetRewardsRequest；body mode strict-object）。
     #[derive(Debug, Clone, Default, PartialEq)]
     pub struct Anniv7thGetRewardsRequest {
@@ -11401,6 +11599,25 @@ pub mod request {
         }
     }
 
+    /// /quest/battleContinue 的请求体（QuestBattleContinueRequest；body mode strict-object）。
+    #[derive(Debug, Clone, Default, PartialEq)]
+    pub struct QuestBattleContinueRequest {
+        pub data: String,
+        pub battle_data: serde_json::Value,
+    }
+
+    impl QuestBattleContinueRequest {
+        pub const BODY_MODE: BodyMode = BodyMode::StrictObject;
+
+        pub fn parse(bytes: &[u8]) -> Result<Self, BodyError> {
+            let body = Body::parse(bytes, Self::BODY_MODE)?;
+            Ok(Self {
+                data: body.required_string(&["data"])?,
+                battle_data: body.json(&["battleData"])?,
+            })
+        }
+    }
+
     /// /quest/battleFinish 的请求体（DefaultFinishBattleRequest；body mode optional-object）。
     #[derive(Debug, Clone, Default, PartialEq)]
     pub struct DefaultFinishBattleRequest {
@@ -11435,6 +11652,7 @@ pub mod request {
         pub start_ts: Option<i64>,
         pub pry: Option<i64>,
         pub battle_type: Option<i64>,
+        pub continuous: serde_json::Value,
         pub is_retro: Option<bool>,
         pub extra: serde_json::Value,
     }
@@ -11453,6 +11671,7 @@ pub mod request {
                 start_ts: body.i64(&["startTs"])?,
                 pry: body.i64(&["pry"])?,
                 battle_type: body.i64(&["battleType"])?,
+                continuous: body.json(&["continuous"])?,
                 is_retro: body.bool(&["isRetro"])?,
                 extra: body.json(&["extra"])?,
             })
@@ -17954,6 +18173,67 @@ pub mod response {
         ])
     }
 
+    /// /explore/confirmMission 的响应体（成功状态 200）。
+    pub fn fifth_anniv_explore_single_body(reward: &[u8], delta: &[u8]) -> Vec<u8> {
+        body(&[
+            ("reward", Part::Json(reward)),
+            ("playerDataDelta", Part::Delta(delta)),
+        ])
+    }
+
+    /// /explore/confirmMissionList 的响应体（成功状态 200）。
+    pub fn fifth_anniv_explore_all_body(reward: &[u8], delta: &[u8]) -> Vec<u8> {
+        body(&[
+            ("reward", Part::Json(reward)),
+            ("playerDataDelta", Part::Delta(delta)),
+        ])
+    }
+
+    /// /explore/confirmPassTarget 的响应体（成功状态 200）。
+    pub fn fifth_anniv_explore_pass_body(delta: &[u8]) -> Vec<u8> {
+        body(&[
+            ("playerDataDelta", Part::Delta(delta)),
+        ])
+    }
+
+    /// /explore/giveUpGame 的响应体（成功状态 200）。
+    pub fn fifth_anniv_explore_give_up_body(delta: &[u8]) -> Vec<u8> {
+        body(&[
+            ("playerDataDelta", Part::Delta(delta)),
+        ])
+    }
+
+    /// /explore/selectEventChoice 的响应体（成功状态 200）。
+    pub fn fifth_anniv_explore_event_body(success: bool, abilities_delta: &[u8], choice_chose: &[u8], delta: &[u8]) -> Vec<u8> {
+        body(&[
+            ("success", Part::Bool(success)),
+            ("abilitiesDelta", Part::Json(abilities_delta)),
+            ("choiceChose", Part::Json(choice_chose)),
+            ("playerDataDelta", Part::Delta(delta)),
+        ])
+    }
+
+    /// /explore/selectInitGroup 的响应体（成功状态 200）。
+    pub fn fifth_anniv_explore_init_body(delta: &[u8]) -> Vec<u8> {
+        body(&[
+            ("playerDataDelta", Part::Delta(delta)),
+        ])
+    }
+
+    /// /explore/selectTargetChoice 的响应体（成功状态 200）。
+    pub fn fifth_anniv_explore_target_body(delta: &[u8]) -> Vec<u8> {
+        body(&[
+            ("playerDataDelta", Part::Delta(delta)),
+        ])
+    }
+
+    /// /explore/settleGame 的响应体（成功状态 200）。
+    pub fn fifth_anniv_explore_settle_body(delta: &[u8]) -> Vec<u8> {
+        body(&[
+            ("playerDataDelta", Part::Delta(delta)),
+        ])
+    }
+
     /// /firework/changeAnimal 的响应体（成功状态 200）。
     pub fn firework_change_animal_body(animal: &[u8], delta: &[u8]) -> Vec<u8> {
         body(&[
@@ -18185,6 +18465,22 @@ pub mod response {
         ])
     }
 
+    /// /mainline/confirmCharVoiceRecordReward 的响应体（成功状态 200）。
+    pub fn fifth_anniv_archive_claim_body(reward: &[u8], delta: &[u8]) -> Vec<u8> {
+        body(&[
+            ("reward", Part::Json(reward)),
+            ("playerDataDelta", Part::Delta(delta)),
+        ])
+    }
+
+    /// /mainline/enterCharVoiceRecord 的响应体（成功状态 200）。
+    pub fn fifth_anniv_archive_enter_body(reward: &[u8], delta: &[u8]) -> Vec<u8> {
+        body(&[
+            ("reward", Part::Json(reward)),
+            ("playerDataDelta", Part::Delta(delta)),
+        ])
+    }
+
     /// /mainlineClue/getRewards 的响应体（成功状态 200）。
     pub fn mainline_clue_rewards_body(items: &[u8], delta: &[u8]) -> Vec<u8> {
         body(&[
@@ -18342,6 +18638,16 @@ pub mod response {
         body(&[
             ("code", Part::I64(code)),
             ("message", Part::Json(message)),
+            ("playerDataDelta", Part::Delta(delta)),
+        ])
+    }
+
+    /// /quest/battleContinue 的响应体（成功状态 200）。
+    pub fn quest_battle_continue_body(result: i64, battle_id: &[u8], ap_fail_return: i64, delta: &[u8]) -> Vec<u8> {
+        body(&[
+            ("result", Part::I64(result)),
+            ("battleId", Part::Json(battle_id)),
+            ("apFailReturn", Part::I64(ap_fail_return)),
             ("playerDataDelta", Part::Delta(delta)),
         ])
     }
@@ -19606,5 +19912,5 @@ pub mod response {
     }
 
     /// 生成的响应体编码函数数量。
-    pub const RESPONSE_COUNT: usize = 537;
+    pub const RESPONSE_COUNT: usize = 548;
 }

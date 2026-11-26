@@ -95,6 +95,8 @@ mod interlock_routes;
 
 #[path = "mainline_bp_routes.rs"]
 mod mainline_bp_routes;
+#[path = "fifth_anniv_routes.rs"]
+mod fifth_anniv_routes;
 
 #[path = "arkodc_routes.rs"]
 mod arkodc_routes;
@@ -4096,6 +4098,20 @@ async fn handle_inner(
             {
                 return Ok(bad_request());
             }
+            let continuous_times = match (req.battle_type, &req.continuous) {
+                (Some(1), continuous) => {
+                    let Some(times) = continuous
+                        .get("battleTimes")
+                        .and_then(serde_json::Value::as_i64)
+                        .filter(|times| (2..=6).contains(times))
+                    else {
+                        return Ok(bad_request());
+                    };
+                    Some(times)
+                }
+                (_, serde_json::Value::Null) => None,
+                _ => return Ok(bad_request()),
+            };
             let now = clock.server_time_seconds();
             let uid_for_shard = uid.clone();
             let assist = match resolve_battle_assist(&state, &uid, &req.assist_friend).await {
@@ -4126,6 +4142,24 @@ async fn handle_inner(
                 is_replay,
                 is_retro: req.is_retro.unwrap_or(false),
                 six_star_tags,
+                continuous_times,
+                reply,
+            })
+            .await;
+            Ok(shard_reply(out, endpoint.status))
+        }
+        Handler::QuestBattleContinue => {
+            let Some(req) = dtnext_contract::request::QuestBattleContinueRequest::parse(&body).ok()
+            else {
+                return Ok(bad_request());
+            };
+            let now = clock.server_time_seconds();
+            let uid_for_shard = uid.clone();
+            let out = send_to_shard(&state, &uid, |reply| ShardRequest::QuestBattleContinue {
+                uid: uid_for_shard,
+                now,
+                data: req.data,
+                battle_data: (!req.battle_data.is_null()).then_some(req.battle_data),
                 reply,
             })
             .await;
@@ -4319,6 +4353,18 @@ async fn handle_inner(
         | Handler::HalfidleReplaceRate
         | Handler::HalfidleSetAssistChar => {
             halfidle_routes::dispatch(handler, &state, &uid, &body, clock, endpoint.status).await
+        }
+        Handler::FifthAnnivArchiveEnter
+        | Handler::FifthAnnivArchiveClaim
+        | Handler::FifthAnnivExploreSingle
+        | Handler::FifthAnnivExploreAll
+        | Handler::FifthAnnivExploreInit
+        | Handler::FifthAnnivExploreEvent
+        | Handler::FifthAnnivExploreTarget
+        | Handler::FifthAnnivExplorePass
+        | Handler::FifthAnnivExploreSettle
+        | Handler::FifthAnnivExploreGiveUp => {
+            fifth_anniv_routes::dispatch(&state, &uid, &path, &body, clock, endpoint.status).await
         }
         Handler::ActivityFootballBattleStart | Handler::ActivityFootballBattleFinish => {
             football_routes::dispatch(handler, &state, &uid, &body, clock, endpoint.status).await

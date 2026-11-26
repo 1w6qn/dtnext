@@ -65,10 +65,16 @@
 
 | 玩法 | 状态与执行入口 |
 | --- | --- |
+| 连续代理 | 2024 年国服协议通过 `battleType=1` 开始 2 至 6 场作战。通关 TR-6 后，可在支持代理的已三星关卡使用。开战扣不可退的理智，通关时扣余款。续战复用单场结算并创建下一张凭证，每场的奖励和进度即时入账。终局汇总已结算奖励。当前场次、历史奖励和最近的重试回执保存在 `dnExt.battle.pendingBattle.continuous`，与玩家分区同批写入 WAL。见[连战规则](../crates/dtnext-rules/src/battle/continuous.rs)及[初版官宣](https://ak.hypergryph.com/news/2023105399.html)。 |
+| 隐秘战线与尘封密室 | 通关 14-5 和 14-23 分别开放两套玩法。战线在 `mainline.explore` 保存小队、在局决策、历史、继承和 27 项任务。密室在 `mainline.charVoiceRecord` 保存入场及五条留言的领奖状态，首次进入发放魔王。EG-6 读取关卡表的特殊条件，记录自有阿米娅的两次三星通关和 14-23 的剧情进度，领取地图源石后可播放。战线任务、EP14 战斗和剧情通关可解锁留言。进度与奖励随玩家分区提交，限时开放与常驻共用存档。见[规则入口](../crates/dtnext-rules/src/fifth_anniv.rs)、[隐秘战线](https://prts.wiki/w/关卡一览/主题曲/隐秘战线)和[尘封密室](https://prts.wiki/w/关卡一览/主题曲/尘封密室)。 |
 | 集成战略 | `rlv2` 是分片实时执行和重放的共同入口。开局、探索、战斗、特殊区域和结算各自管理生命周期。客户端状态写入 `current` 与 `outer`，随机状态和探索控制信息留在 `dnExt`。见 [规则门面](../crates/dtnext-rules/src/rlv2.rs)、[局外与黑流树海](research/rlv2-meta-flow.md)、[区域与零件](research/rlv2-zone-reward.md)、[商店与应急助力](research/rlv2-shop-data.md)。 |
 | 保全派驻 | `tower` 保存客户端状态，`dnExt.tower` 保存助战事实与待入库报酬。分片先准备状态与响应，再记录 WAL，重放复用规则和已记录种子。见[保全派驻规则](../crates/dtnext-rules/src/tower.rs)和[周期调研](research/tower-period-semantics.md)。 |
 | 卫戍协议 | 个人局固定开局内容包并将局内状态保存在所属分片的 `dnExt`。联合房间串行保存席位、匹配索引和场景，分片先原子提交进度、余额与结算收据，再确认席位入账。HTTP 与独立 TCP 处理契约和投递。见[卫戍协议专题](research/stronghold-spec.md)。 |
 | 公开招募 | 规则管理空闲、进行中和可领取三态。内容包提供候选和费用，WAL 保存抽取结果，刷新标签前先结算办公室。见[招募规则](../crates/dtnext-rules/src/recruit.rs)。 |
+
+国服 2024 年二连、三连、六连抓包用于核对 `/quest/battleContinue` 和普通 `battleFinish` 的响应。续战的可返理智为当前场可免的部分加未开战场次的费用。按 DT-7 二连样本，已有理智盾在开战时占用，成功后归还。连续代理的失败与主动放弃缺少同期回包，服务端按终止本串、保留已完成奖励处理。2025 年推出的代理指挥+使用独立的 `battleType=2`，一场作战按倍数结算。[连续代理前瞻](https://www.bilibili.com/read/cv27409411/) · [六周年公告](https://ak.hypergryph.com/news/3062) · [PRTS 代理指挥](https://prts.wiki/w/新人入门)
+
+EP14 的探索和档案协议按 PC 2.7.91 声明及 2024 年国服状态核对。危机阈值、结局前置和任务奖励读取内容包。普通事件的属性需求、收益和概率在首节点有存档样本，缺少样本的选项按阶段拟合，路线图按本地种子生成。[五周年公告](https://ak.hypergryph.com/news/2024041632.html) · [EG-6 前置](https://prts.wiki/w/EG-6_慈悲遗愿)
 
 ### 限时活动
 

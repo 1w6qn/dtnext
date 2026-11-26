@@ -30,6 +30,7 @@ mod team_quest;
 mod interlock;
 mod activity_checkin;
 mod activity_mission;
+mod fifth_anniv;
 mod mainline_bp;
 mod april_fool;
 mod arcade;
@@ -602,6 +603,7 @@ impl ShardWorker {
         self.refresh_mainline_bp(uid, ts)?;
         self.refresh_main_buff(uid, ts)?;
         self.refresh_mainss(uid, ts)?;
+        self.refresh_fifth_anniv(uid, ts)?;
         self.refresh_vec_break(uid, ts)?;
         self.refresh_boss_rush(uid, ts)?;
         self.refresh_act_dp(uid, ts)?;
@@ -4932,6 +4934,7 @@ impl ShardWorker {
         is_retro: bool,
         six_star_tags: Option<&[String]>,
         act24_id: Option<&str>,
+        continuous_times: Option<i64>,
     ) -> ShardResult {
         let package = self.resources.package.clone();
         let battle_id = training_battle_id(now, uid);
@@ -4949,21 +4952,21 @@ impl ShardWorker {
             } else if dtnext_rules::act24side::is_stage(stage) {
                 return Err(RuleError::bad_request("请使用狩猎活动战斗入口").into());
             }
-            let outcome = dtnext_rules::standard_battle_start(
-                &mut prepared,
-                package.as_deref(),
-                now,
-                stage_id.unwrap_or(""),
-                &dtnext_rules::BattleStartOptions {
-                    use_practice_ticket,
-                    assist_friend,
-                    is_replay,
-                    is_retro,
-                },
-                squad,
-                &battle_id,
-            )
-            .map_err(ShardError::from)?;
+            let options = dtnext_rules::BattleStartOptions {
+                use_practice_ticket,
+                assist_friend,
+                is_replay,
+                is_retro,
+            };
+            let outcome = if let Some(times) = continuous_times {
+                dtnext_rules::battle::continuous::start(
+                    &mut prepared, package.as_deref(), now, stage, &options, squad, &battle_id, times,
+                )?
+            } else {
+                dtnext_rules::standard_battle_start(
+                    &mut prepared, package.as_deref(), now, stage, &options, squad, &battle_id,
+                )?
+            };
             if outcome.result == 0 {
                 if let (Some(id), Some(package)) = (act24_id, package.as_deref()) {
                     dtnext_rules::act24side::prepare_battle(
@@ -5004,7 +5007,9 @@ impl ShardWorker {
             (outcome, prepared)
         };
         if outcome.result == 0 {
-            if act24_id.is_some() {
+            if continuous_times.is_some() {
+                self.append_activity_battle(uid, now, OP_QUEST_BATTLE_START, &mut prepared)?;
+            } else if act24_id.is_some() {
                 self.append_activity_battle(uid, now, persist::OP_ACT24SIDE, &mut prepared)?;
             } else if dtnext_rules::interlock::stage_belongs(&outcome.stage_id) {
                 self.append_activity_battle(uid, now, persist::OP_INTERLOCK, &mut prepared)?;
@@ -5122,7 +5127,7 @@ impl ShardWorker {
         Ok(())
     }
 
-    /// 通用战斗内核：/quest/battleFinish（WAL op=197；命中凭证且结算成功才记）。
+    /// 单场与连续代理共用战斗结算，续战在同一次提交里开启下一场。
     fn quest_battle_finish(
         &mut self,
         uid: &str,
@@ -5131,9 +5136,16 @@ impl ShardWorker {
         act24_id: Option<&str>,
         battle_data: Option<&serde_json::Value>,
         lone_trail_entry: bool,
+        continuing: bool,
     ) -> ShardResult {
+        use dtnext_rules::battle::continuous::{self, Submission};
+
         let Some(data) = data.map(str::trim).filter(|value| !value.is_empty()) else {
-            return self.quest_battle_finish_shell(uid, 1, act24_id.is_some());
+            return if continuing {
+                self.quest_continue_reply(uid, "", 0, None)
+            } else {
+                self.quest_battle_finish_shell(uid, 1, act24_id.is_some())
+            };
         };
         let wrong_entry = {
             let player = self.player_mut(uid).map_err(anyhow_to_shard)?;
@@ -5157,13 +5169,35 @@ impl ShardWorker {
                 })
         };
         if wrong_entry {
-            return self.quest_battle_finish_shell(uid, 1, act24_id.is_some());
+            return if continuing {
+                self.quest_continue_reply(uid, "", 0, None)
+            } else {
+                self.quest_battle_finish_shell(uid, 1, act24_id.is_some())
+            };
         }
+        let submission = {
+            let player = self.player_mut(uid).map_err(anyhow_to_shard)?;
+            continuous::submission(&mut player.player, data, continuing)?
+        };
+        let round = match submission {
+            Submission::Standard => None,
+            Submission::Current(round) => Some(round),
+            Submission::RetryContinue(receipt, delta) => {
+                return self.quest_continue_reply(uid, &receipt.battle_id, receipt.ap_fail_return, delta.as_deref());
+            }
+            Submission::RetryFinish(outcome, delta) => {
+                return self.quest_finish_receipt(uid, &outcome, None, delta.as_deref());
+            }
+            Submission::Rejected if continuing => return self.quest_continue_reply(uid, "", 0, None),
+            Submission::Rejected => return self.quest_battle_finish_shell(uid, 1, act24_id.is_some()),
+        };
+        let was_continuous = round.is_some();
+        let next_battle_id = continuing.then(|| training_battle_id(now, uid));
         let resources = self.resources.clone();
         let package = resources.package.clone();
         let persist_team_quest_unlock = self.store.is_some();
         let (
-            outcome,
+            mut outcome,
             social_patch,
             mut prepared,
             checkin_counter,
@@ -5171,6 +5205,7 @@ impl ShardWorker {
             volcano_unlocks,
             outer_open,
             entry_operation,
+            continued,
         ) = {
             let player = self.player_mut(uid).map_err(anyhow_to_shard)?;
             let mut prepared = player.player.fork();
@@ -5330,6 +5365,20 @@ impl ShardWorker {
                     }
                 }
             }
+            let continued = match (round, package.as_deref()) {
+                (Some(round), Some(package)) if outcome.applied => Some(continuous::advance(
+                    round,
+                    &mut prepared,
+                    package,
+                    now,
+                    &mut outcome,
+                    next_battle_id.as_deref().unwrap_or(""),
+                )?),
+                _ => None,
+            };
+            if continued.is_some() {
+                continuous::remember_delta(&mut prepared)?;
+            }
             (
                 outcome,
                 serde_json::Value::Object(social_patch),
@@ -5339,10 +5388,13 @@ impl ShardWorker {
                 volcano_unlocks,
                 outer_open,
                 entry_operation,
+                continued,
             )
         };
         let stage_id = outcome.stage_id.as_deref();
-        let activity_operation = if act24_id.is_some() {
+        let activity_operation = if was_continuous {
+            Some(OP_QUEST_BATTLE_FINISH)
+        } else if act24_id.is_some() {
             Some(persist::OP_ACT24SIDE)
         } else if stage_id.is_some_and(dtnext_rules::interlock::stage_belongs) {
             Some(persist::OP_INTERLOCK)
@@ -5411,6 +5463,8 @@ impl ShardWorker {
                     && dtnext_rules::act9d0::entry_clear(package, stage, now))
         })) {
             Some(persist::OP_ACT9D0)
+        } else if outcome.fifth_anniv_settled {
+            Some(persist::OP_FIFTH_ANNIV)
         } else if outcome.year5_settled || stage_id.is_some_and(dtnext_rules::act21side::stage_belongs) {
             Some(OP_QUEST_BATTLE_FINISH)
         } else if volcano {
@@ -5523,16 +5577,12 @@ impl ShardWorker {
                 }
             }
         }
-        let part = self.tower_part(uid);
-        let rewards = Self::granted_items_json(&outcome.rewards)?;
-        let first_rewards = Self::granted_items_json(&outcome.first_rewards)?;
-        let unusual_rewards = Self::granted_items_json(&outcome.unusual_rewards)?;
-        let additional_rewards = Self::granted_items_json(&outcome.additional_rewards)?;
-        let furniture_rewards = Self::granted_items_json(&outcome.furniture_rewards)?;
-        let unlock_stages =
-            serde_json::to_vec(&outcome.unlock_stages).unwrap_or_else(|_| b"[]".to_vec());
-        let exp_scale = serde_json::to_vec(&outcome.exp_scale).unwrap_or_default();
-        let gold_scale = serde_json::to_vec(&outcome.gold_scale).unwrap_or_default();
+        if continuing {
+            return match continued {
+                Some(receipt) => self.quest_continue_reply(uid, &receipt.battle_id, receipt.ap_fail_return, None),
+                None => self.quest_continue_reply(uid, "", 0, None),
+            };
+        }
         tracing::info!(
             stage_id = outcome.stage_id.as_deref().unwrap_or(""),
             applied = outcome.applied,
@@ -5551,11 +5601,11 @@ impl ShardWorker {
         let push_message = act38side::with_unlock_push(push_message, &outcome.firework_unlocks)?;
         let push_message =
             act44side::with_unlock_push(push_message, outcome.informant_unlock.as_deref())?;
-        let mut activity_push = outcome.tarot.push;
-        activity_push.extend(outcome.lone_trail_push);
-        activity_push.extend(outcome.gunsmith_push);
-        activity_push.extend(outcome.act45side_push);
-        activity_push.extend(outcome.arkodc_push);
+        let mut activity_push = std::mem::take(&mut outcome.tarot.push);
+        activity_push.extend(std::mem::take(&mut outcome.lone_trail_push));
+        activity_push.extend(std::mem::take(&mut outcome.gunsmith_push));
+        activity_push.extend(std::mem::take(&mut outcome.act45side_push));
+        activity_push.extend(outcome.arkodc_push.take());
         activity_push.extend(outcome.trap_unlocks.iter().map(|trap| serde_json::json!({
             "path": "templateTrapUnlock",
             "payload": {"domainId": dtnext_rules::act32side::ID, "trapId": &trap.id, "isFirst": trap.is_first},
@@ -5568,30 +5618,29 @@ impl ShardWorker {
         let push_message =
             act29side::with_unlock_push(push_message, outcome.tuning_unlock.as_deref())?;
         let push_message = act36side::with_unlock_push(push_message, &outcome.act36side_unlock)?;
-        let ticket_refund = outcome
-            .item_return
-            .as_ref()
-            .map(|item| serde_json::to_vec(&[item.to_json()]))
-            .transpose()
-            .map_err(|err| ShardError::internal(err.to_string()))?;
         if let Some(id) = act24_id {
+            let part = self.tower_part(uid);
             let push_message =
                 act24side::with_unlock_push(push_message, id, &outcome.act24side.unlocked_tools)?;
             let regular = Self::granted_items_json(&outcome.act24side.regular)?;
             let first = Self::granted_items_json(&outcome.act24side.first)?;
             let meal = Self::granted_items_json(&outcome.act24side.meal)?;
+            let ticket_refund = outcome.item_return.as_ref()
+                .map(|item| serde_json::to_vec(&[item.to_json()]))
+                .transpose()
+                .map_err(|error| ShardError::internal(error.to_string()))?;
             return Self::tower_bytes(response::act24side_battle_finish_body(
                 outcome.result,
                 outcome.ap_fail_return,
                 ticket_refund.as_deref(),
-                &exp_scale,
-                &gold_scale,
-                &rewards,
-                &first_rewards,
-                &unlock_stages,
-                &unusual_rewards,
-                &additional_rewards,
-                &furniture_rewards,
+                &serde_json::to_vec(&outcome.exp_scale).unwrap_or_default(),
+                &serde_json::to_vec(&outcome.gold_scale).unwrap_or_default(),
+                &Self::granted_items_json(&outcome.rewards)?,
+                &Self::granted_items_json(&outcome.first_rewards)?,
+                &serde_json::to_vec(&outcome.unlock_stages).unwrap_or_default(),
+                &Self::granted_items_json(&outcome.unusual_rewards)?,
+                &Self::granted_items_json(&outcome.additional_rewards)?,
+                &Self::granted_items_json(&outcome.furniture_rewards)?,
                 b"[]",
                 false,
                 b"[]",
@@ -5602,22 +5651,63 @@ impl ShardWorker {
                 part.as_bytes(),
             ));
         }
+        self.quest_finish_receipt(uid, &outcome, push_message.as_deref(), None)
+    }
+
+    fn quest_continuous_delta(&mut self, uid: &str, cached: Option<&str>) -> String {
+        cached.and_then(player::delta_part)
+            .unwrap_or_else(|| self.tower_part(uid))
+    }
+
+    fn quest_continue_reply(
+        &mut self,
+        uid: &str,
+        battle_id: &str,
+        ap_fail_return: i64,
+        cached_delta: Option<&str>,
+    ) -> ShardResult {
+        let part = self.quest_continuous_delta(uid, cached_delta);
+        let id = serde_json::to_vec(battle_id)
+            .map_err(|error| ShardError::internal(error.to_string()))?;
+        Self::tower_bytes(response::quest_battle_continue_body(
+            i64::from(!battle_id.is_empty()),
+            &id,
+            ap_fail_return,
+            part.as_bytes(),
+        ))
+    }
+
+    fn quest_finish_receipt(
+        &mut self,
+        uid: &str,
+        outcome: &dtnext_rules::StandardBattleFinishOutcome,
+        push_message: Option<&[u8]>,
+        cached_delta: Option<&str>,
+    ) -> ShardResult {
+        let part = self.quest_continuous_delta(uid, cached_delta);
+        let exp_scale = serde_json::to_vec(&outcome.exp_scale).unwrap_or_default();
+        let gold_scale = serde_json::to_vec(&outcome.gold_scale).unwrap_or_default();
+        let unlock_stages = serde_json::to_vec(&outcome.unlock_stages).unwrap_or_default();
+        let ticket_refund = outcome.item_return.as_ref()
+            .map(|item| serde_json::to_vec(&[item.to_json()]))
+            .transpose()
+            .map_err(|error| ShardError::internal(error.to_string()))?;
         Self::tower_bytes(response::quest_battle_finish_body(
             outcome.result,
             outcome.ap_fail_return,
             ticket_refund.as_deref(),
             &exp_scale,
             &gold_scale,
-            &rewards,
-            &first_rewards,
+            &Self::granted_items_json(&outcome.rewards)?,
+            &Self::granted_items_json(&outcome.first_rewards)?,
             &unlock_stages,
-            &unusual_rewards,
-            &additional_rewards,
-            &furniture_rewards,
+            &Self::granted_items_json(&outcome.unusual_rewards)?,
+            &Self::granted_items_json(&outcome.additional_rewards)?,
+            &Self::granted_items_json(&outcome.furniture_rewards)?,
             b"[]",
             false,
             b"[]",
-            push_message.as_deref(),
+            push_message,
             part.as_bytes(),
         ))
     }

@@ -727,6 +727,9 @@ pub(super) fn run_shard(
             } => {
                 let _ = reply.send(worker.claim_mainline_bp(&uid, now, &activity_id, claim));
             }
+            ShardRequest::FifthAnniv { uid, now, path, body, reply } => {
+                let _ = reply.send(worker.fifth_anniv(&uid, now, &path, &body));
+            }
             ShardRequest::ConfirmMission {
                 uid,
                 now,
@@ -1595,6 +1598,7 @@ pub(super) fn run_shard(
                 is_replay,
                 is_retro,
                 six_star_tags,
+                continuous_times,
                 reply,
             } => {
                 let out = worker.quest_battle_start(
@@ -1610,6 +1614,25 @@ pub(super) fn run_shard(
                     is_retro,
                     six_star_tags.as_deref(),
                     None,
+                    continuous_times,
+                );
+                let _ = reply.send(out);
+            }
+            ShardRequest::QuestBattleContinue {
+                uid,
+                now,
+                data,
+                battle_data,
+                reply,
+            } => {
+                let out = worker.quest_battle_finish(
+                    &uid,
+                    now,
+                    Some(&data),
+                    None,
+                    battle_data.as_ref(),
+                    false,
+                    true,
                 );
                 let _ = reply.send(out);
             }
@@ -1621,7 +1644,15 @@ pub(super) fn run_shard(
                 lone_trail_entry,
                 reply,
             } => {
-                let out = worker.quest_battle_finish(&uid, now, data.as_deref(), None, battle_data.as_ref(), lone_trail_entry);
+                let out = worker.quest_battle_finish(
+                    &uid,
+                    now,
+                    data.as_deref(),
+                    None,
+                    battle_data.as_ref(),
+                    lone_trail_entry,
+                    false,
+                );
                 let _ = reply.send(out);
             }
             ShardRequest::Act25Side { uid, now, edition, command, reply } => {

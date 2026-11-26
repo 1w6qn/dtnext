@@ -1565,3 +1565,5 @@ pub const OP_ACT9D0: u16 = 351;
 pub const OP_MULTIPLAY_V3: u16 = 352;
 /// 联锁竞赛的编队、驻守、战斗与奖励由 OP_USER_COMMIT_V2 保存已提交分区。
 pub const OP_INTERLOCK: u16 = 353;
+/// 隐秘战线与尘封密室的结算、解锁与奖励以已提交分区记录。
+pub const OP_FIFTH_ANNIV: u16 = 354;
