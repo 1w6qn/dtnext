@@ -3,6 +3,505 @@
   "note": "M0 种子契约：字段名/类型以客户端反编译类为目标；先手写少量端点验证生成器管线，后续由 C# 契约抽取器替换。",
   "endpoints": [
     {
+      "service": "act25side/battleFinish",
+      "path": "/act25side/battleFinish",
+      "method": "POST",
+      "request": "Act25sideBattleFinishRequest",
+      "response": "Act25sideBattleFinishResponse",
+      "envelope": "delta",
+      "priority": 1,
+      "status": 200,
+      "state": "implemented",
+      "source": "client-decompiled",
+      "type_source": "client",
+      "body": {
+        "mode": "optional-object",
+        "fields": [
+          {
+            "name": "data",
+            "wire": [
+              "data"
+            ],
+            "ty": "string",
+            "required": false,
+            "source": "client"
+          },
+          {
+            "name": "battle_data",
+            "wire": [
+              "battleData"
+            ],
+            "ty": "json",
+            "required": false,
+            "source": "client"
+          },
+          {
+            "name": "complete_time",
+            "wire": [
+              "completeTime"
+            ],
+            "ty": "i64",
+            "required": false,
+            "source": "compat"
+          },
+          {
+            "name": "is_cheat",
+            "wire": [
+              "isCheat"
+            ],
+            "ty": "string",
+            "required": false,
+            "source": "compat"
+          }
+        ]
+      },
+      "handler": "act25side-battle-finish",
+      "auth": true,
+      "response_layout": {
+        "fields": [
+          {
+            "name": "result",
+            "kind": "i64",
+            "source": "client"
+          },
+          {
+            "name": "ap_fail_return",
+            "wire": "apFailReturn",
+            "kind": "i64",
+            "source": "compat"
+          },
+          {
+            "name": "item_return",
+            "wire": "itemReturn",
+            "kind": "optional-json",
+            "source": "client"
+          },
+          {
+            "name": "exp_scale",
+            "wire": "expScale",
+            "kind": "json",
+            "source": "compat"
+          },
+          {
+            "name": "gold_scale",
+            "wire": "goldScale",
+            "kind": "json",
+            "source": "compat"
+          },
+          {
+            "name": "rewards",
+            "kind": "json",
+            "source": "client"
+          },
+          {
+            "name": "first_rewards",
+            "wire": "firstRewards",
+            "kind": "json",
+            "source": "client"
+          },
+          {
+            "name": "unlock_stages",
+            "wire": "unlockStages",
+            "kind": "json",
+            "source": "client"
+          },
+          {
+            "name": "unusual_rewards",
+            "wire": "unusualRewards",
+            "kind": "json",
+            "source": "compat"
+          },
+          {
+            "name": "additional_rewards",
+            "wire": "additionalRewards",
+            "kind": "json",
+            "source": "compat"
+          },
+          {
+            "name": "furniture_rewards",
+            "wire": "furnitureRewards",
+            "kind": "json",
+            "source": "compat"
+          },
+          {
+            "name": "alert",
+            "kind": "json",
+            "source": "compat"
+          },
+          {
+            "name": "suggest_friend",
+            "wire": "suggestFriend",
+            "kind": "bool",
+            "source": "compat"
+          },
+          {
+            "name": "pry_result",
+            "wire": "pryResult",
+            "kind": "json",
+            "source": "compat"
+          },
+          {
+            "name": "push_message",
+            "wire": "pushMessage",
+            "kind": "optional-json"
+          },
+          {
+            "name": "playerDataDelta",
+            "kind": "delta"
+          }
+        ]
+      }
+    },
+    {
+      "service": "act25side/battleStart",
+      "path": "/act25side/battleStart",
+      "method": "POST",
+      "request": "Act25sideBattleStartRequest",
+      "response": "Act25sideBattleStartResponse",
+      "envelope": "delta",
+      "priority": 1,
+      "status": 200,
+      "state": "implemented",
+      "source": "client-decompiled",
+      "type_source": "client",
+      "body": {
+        "mode": "optional-object",
+        "fields": [
+          {
+            "name": "stage_id",
+            "wire": [
+              "stageId"
+            ],
+            "ty": "string",
+            "required": false,
+            "source": "client"
+          },
+          {
+            "name": "use_practice_ticket",
+            "wire": [
+              "usePracticeTicket"
+            ],
+            "ty": "bool",
+            "required": false,
+            "source": "client"
+          },
+          {
+            "name": "squad",
+            "wire": [
+              "squad"
+            ],
+            "ty": "json",
+            "required": false,
+            "source": "client"
+          },
+          {
+            "name": "assist_friend",
+            "wire": [
+              "assistFriend"
+            ],
+            "ty": "json",
+            "required": false,
+            "source": "client"
+          },
+          {
+            "name": "is_replay",
+            "wire": [
+              "isReplay"
+            ],
+            "ty": "bool",
+            "required": false,
+            "source": "client"
+          },
+          {
+            "name": "start_ts",
+            "wire": [
+              "startTs"
+            ],
+            "ty": "i64",
+            "required": false,
+            "source": "client"
+          },
+          {
+            "name": "pry",
+            "wire": [
+              "pry"
+            ],
+            "ty": "i64",
+            "required": false,
+            "source": "client"
+          },
+          {
+            "name": "battle_type",
+            "wire": [
+              "battleType"
+            ],
+            "ty": "i64",
+            "required": false,
+            "source": "client"
+          },
+          {
+            "name": "is_retro",
+            "wire": [
+              "isRetro"
+            ],
+            "ty": "bool",
+            "required": false,
+            "source": "client"
+          },
+          {
+            "name": "extra",
+            "wire": [
+              "extra"
+            ],
+            "ty": "json",
+            "required": false,
+            "source": "client"
+          }
+        ]
+      },
+      "handler": "act25side-battle-start",
+      "auth": true,
+      "response_layout": {
+        "fields": [
+          {
+            "name": "result",
+            "kind": "i64",
+            "source": "client"
+          },
+          {
+            "name": "battle_id",
+            "wire": "battleId",
+            "kind": "json",
+            "source": "client"
+          },
+          {
+            "name": "ap_fail_return",
+            "wire": "apFailReturn",
+            "kind": "i64",
+            "source": "compat"
+          },
+          {
+            "name": "is_ap_protect",
+            "wire": "isApProtect",
+            "kind": "i64",
+            "source": "compat"
+          },
+          {
+            "name": "in_ap_protect_period",
+            "wire": "inApProtectPeriod",
+            "kind": "bool",
+            "source": "compat"
+          },
+          {
+            "name": "notify_power_score_not_enough_if_failed",
+            "wire": "notifyPowerScoreNotEnoughIfFailed",
+            "kind": "bool",
+            "source": "compat"
+          },
+          {
+            "name": "playerDataDelta",
+            "kind": "delta"
+          }
+        ]
+      }
+    },
+    {
+      "service": "act25side/dailyRefresh",
+      "path": "/act25side/dailyRefresh",
+      "method": "POST",
+      "request": "Act25sideDailyRefreshRequest",
+      "response": "Act25sideDailyRefreshResponse",
+      "envelope": "delta",
+      "priority": 1,
+      "status": 200,
+      "state": "implemented",
+      "source": "client-decompiled",
+      "type_source": "client",
+      "body": {
+        "mode": "strict-object",
+        "fields": [
+          {
+            "name": "act_id",
+            "wire": [
+              "actId"
+            ],
+            "ty": "string",
+            "required": true,
+            "source": "client"
+          }
+        ]
+      },
+      "handler": "act25side-daily-refresh",
+      "auth": true,
+      "response_layout": {
+        "fields": [
+          {
+            "name": "token_delta",
+            "wire": "tokenDelta",
+            "kind": "i64",
+            "source": "client"
+          },
+          {
+            "name": "reach_recv_max",
+            "wire": "reachRecvMax",
+            "kind": "bool",
+            "source": "client"
+          },
+          {
+            "name": "playerDataDelta",
+            "kind": "delta"
+          }
+        ]
+      }
+    },
+    {
+      "service": "act25side/finishInvestigation",
+      "path": "/act25side/finishInvestigation",
+      "method": "POST",
+      "request": "Act25sideFinishInvestigationRequest",
+      "response": "Act25sideFinishInvestigationResponse",
+      "envelope": "delta",
+      "priority": 1,
+      "status": 200,
+      "state": "implemented",
+      "source": "client-decompiled",
+      "type_source": "client",
+      "body": {
+        "mode": "strict-object",
+        "fields": [
+          {
+            "name": "act_id",
+            "wire": [
+              "actId"
+            ],
+            "ty": "string",
+            "required": true,
+            "source": "client"
+          },
+          {
+            "name": "area_id",
+            "wire": [
+              "areaId"
+            ],
+            "ty": "string",
+            "required": true,
+            "source": "client"
+          }
+        ]
+      },
+      "handler": "act25side-finish-investigation",
+      "auth": true,
+      "response_layout": {
+        "fields": [
+          {
+            "name": "items",
+            "wire": "items",
+            "kind": "json",
+            "source": "client"
+          },
+          {
+            "name": "playerDataDelta",
+            "kind": "delta"
+          }
+        ]
+      }
+    },
+    {
+      "service": "act25side/harvest",
+      "path": "/act25side/harvest",
+      "method": "POST",
+      "request": "Act25sideDailyHarvestRequest",
+      "response": "Act25sideDailyHarvestResponse",
+      "envelope": "delta",
+      "priority": 1,
+      "status": 200,
+      "state": "implemented",
+      "source": "client-decompiled",
+      "type_source": "client",
+      "body": {
+        "mode": "strict-object",
+        "fields": [
+          {
+            "name": "act_id",
+            "wire": [
+              "actId"
+            ],
+            "ty": "string",
+            "required": true,
+            "source": "client"
+          }
+        ]
+      },
+      "handler": "act25side-harvest",
+      "auth": true,
+      "response_layout": {
+        "fields": [
+          {
+            "name": "items",
+            "wire": "items",
+            "kind": "json",
+            "source": "client"
+          },
+          {
+            "name": "additional_items",
+            "wire": "additionalItems",
+            "kind": "json",
+            "source": "client"
+          },
+          {
+            "name": "playerDataDelta",
+            "kind": "delta"
+          }
+        ]
+      }
+    },
+    {
+      "service": "act25side/investigate",
+      "path": "/act25side/investigate",
+      "method": "POST",
+      "request": "Act25sideResearchRequest",
+      "response": "Act25sideResearchResponse",
+      "envelope": "delta",
+      "priority": 1,
+      "status": 200,
+      "state": "implemented",
+      "source": "client-decompiled",
+      "type_source": "client",
+      "body": {
+        "mode": "strict-object",
+        "fields": [
+          {
+            "name": "act_id",
+            "wire": [
+              "actId"
+            ],
+            "ty": "string",
+            "required": true,
+            "source": "client"
+          },
+          {
+            "name": "area_id",
+            "wire": [
+              "areaId"
+            ],
+            "ty": "string",
+            "required": true,
+            "source": "client"
+          }
+        ]
+      },
+      "handler": "act25side-investigate",
+      "auth": true,
+      "response_layout": {
+        "fields": [
+          {
+            "name": "playerDataDelta",
+            "kind": "delta"
+          }
+        ]
+      }
+    },
+    {
       "service": "account/login",
       "path": "/account/login",
       "method": "POST",

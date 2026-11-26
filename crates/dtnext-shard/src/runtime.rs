@@ -1593,9 +1593,15 @@ pub(super) fn run_shard(
                 uid,
                 now,
                 data,
+                battle_data,
+                lone_trail_entry,
                 reply,
             } => {
-                let out = worker.quest_battle_finish(&uid, now, data.as_deref(), None, None);
+                let out = worker.quest_battle_finish(&uid, now, data.as_deref(), None, battle_data.as_ref(), lone_trail_entry);
+                let _ = reply.send(out);
+            }
+            ShardRequest::Act25Side { uid, now, edition, command, reply } => {
+                let out = worker.act25side_command(&uid, now, &edition, command);
                 let _ = reply.send(out);
             }
             ShardRequest::Act24Side {

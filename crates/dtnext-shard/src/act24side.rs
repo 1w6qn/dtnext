@@ -78,6 +78,7 @@ impl ShardWorker {
                     data.as_deref(),
                     Some(id),
                     battle_data.as_ref(),
+                    false,
                 )
             }
             command => command,

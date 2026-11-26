@@ -4,6 +4,54 @@
  "note": "客户端 ServiceCode 面（含服务端补充项）。path 已归一化（trim + 补前导 /），raw_path 保留原始字面量（含无前导斜杠、尾随空格等畸形）；match 表示该路径与客户端常量的对应方式：exact 精确常量、segment 段拼接、loose 宽松匹配、missing 客户端无此常量（服务端独有）；refs 为同批路由统计命中条数。",
  "codes": [
   {
+   "code": "BATTLE_FINISH",
+   "path": "/act25side/battleFinish",
+   "raw_path": "/act25side/battleFinish",
+   "match": "exact",
+   "refs": 0,
+   "note": "PC 2.7.71 Torappu.Activity.Act25side.Act25sideService.BATTLE_FINISH。"
+  },
+  {
+   "code": "BATTLE_START",
+   "path": "/act25side/battleStart",
+   "raw_path": "/act25side/battleStart",
+   "match": "exact",
+   "refs": 0,
+   "note": "PC 2.7.71 Torappu.Activity.Act25side.Act25sideService.BATTLE_START。"
+  },
+  {
+   "code": "DAILY_REFRESH",
+   "path": "/act25side/dailyRefresh",
+   "raw_path": "/act25side/dailyRefresh",
+   "match": "exact",
+   "refs": 0,
+   "note": "PC 2.7.71 Torappu.Activity.Act25side.Act25sideService.DAILY_REFRESH。"
+  },
+  {
+   "code": "FINISH_INVESTIGATE",
+   "path": "/act25side/finishInvestigation",
+   "raw_path": "/act25side/finishInvestigation",
+   "match": "exact",
+   "refs": 0,
+   "note": "PC 2.7.71 Torappu.Activity.Act25side.Act25sideService.FINISH_INVESTIGATE。"
+  },
+  {
+   "code": "DAILY_HARVSET",
+   "path": "/act25side/harvest",
+   "raw_path": "/act25side/harvest",
+   "match": "exact",
+   "refs": 0,
+   "note": "PC 2.7.71 Torappu.Activity.Act25side.Act25sideService.DAILY_HARVSET。"
+  },
+  {
+   "code": "INVESTIGATE",
+   "path": "/act25side/investigate",
+   "raw_path": "/act25side/investigate",
+   "match": "exact",
+   "refs": 0,
+   "note": "PC 2.7.71 Torappu.Activity.Act25side.Act25sideService.INVESTIGATE。"
+  },
+  {
    "code": "DAILY_MISSION_RANDOM",
    "path": "/activity/act13side/dailyMissionRandom",
    "raw_path": "/activity/act13side/dailyMissionRandom",

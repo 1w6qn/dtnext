@@ -454,7 +454,7 @@ pub struct FinishStoryOutcome {
     pub carving_unlock: Option<String>,
     pub informant_unlock: Option<String>,
     pub newspaper_unlocks: crate::act55side::Unlocks,
-    pub tarot_push: Vec<Value>,
+    pub activity_push: Vec<Value>,
     /// 是否写过存档（决定 delta 是否有内容）。
     pub changed: bool,
 }
@@ -536,6 +536,10 @@ pub fn finish_story_stage(
     // 解锁链：剧情关结算即 COMPLETE，锚点档位按 3 计算（参考实现 finishStoryStage 恒传 3）。
     let unlock_stages = crate::battle::scan_unlock_chain(&mut draft, package, stage_id, 3, now)?;
     crate::act21side::on_public_stage_clear(&mut draft, package, stage_id, now)?;
+    let mut activity_push = crate::act25side::on_stage_clear(&mut draft, package, now, stage_id)?;
+    if stage_id == "act25side_st04" {
+        crate::medal_progress::settle_lone_trail_medals(&mut draft, package, now)?;
+    }
     let rewards = grant_rewards(
         &mut draft,
         Some(package),
@@ -546,7 +550,7 @@ pub fn finish_story_stage(
     let carving_unlock = crate::act35side::refresh(&mut draft, package, now, Some((stage_id, 0)))?;
     let informant_unlock = crate::act44side::refresh(&mut draft, package, now, Some(stage_id))?;
     let newspaper_unlocks = crate::act55side::refresh(&mut draft, package, now, Some(stage_id))?;
-    let tarot_push = crate::act54side::refresh(&mut draft, package, now, Some(stage_id))?.push;
+    activity_push.extend(crate::act54side::refresh(&mut draft, package, now, Some(stage_id))?.push);
     *state = draft;
     Ok(FinishStoryOutcome {
         result: 0,
@@ -555,7 +559,7 @@ pub fn finish_story_stage(
         carving_unlock,
         informant_unlock,
         newspaper_unlocks,
-        tarot_push,
+        activity_push,
         changed: true,
     })
 }

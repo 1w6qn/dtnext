@@ -19,6 +19,7 @@
 //!   完成旧 WAL 迁移、确认不再需要恢复后方可移除。
 
 mod act13side;
+pub(crate) mod act25side;
 
 use std::collections::HashMap;
 use std::path::Path;
@@ -96,6 +97,7 @@ impl TemplateShopTables {
                 .or_insert_with(|| casimir::catalog(shop_id));
         }
         deepsea::add_fallbacks(&mut shops);
+        act25side::add_fallbacks(&mut shops);
         Self { shops }
     }
 
@@ -379,11 +381,18 @@ impl TemplateShopTables {
             return Ok(BuyOutcome::rejected());
         }
         use crate::act21side::economy::{ORIGINAL_SHOP, RERUN_SHOP};
-        if matches!(shop_id, ACT11D0_SHOP_ID | ACT5SRE_SHOP_ID | ORIGINAL_SHOP | RERUN_SHOP)
-            && state
-                .get_i64(&["dungeon", "stages", "main_01-10", "state"])
-                .unwrap_or_default()
-                < 2
+        if matches!(
+            shop_id,
+            ACT11D0_SHOP_ID
+                | ACT5SRE_SHOP_ID
+                | ORIGINAL_SHOP
+                | RERUN_SHOP
+                | act25side::ORIGINAL_SHOP
+                | act25side::RERUN_SHOP
+        ) && state
+            .get_i64(&["dungeon", "stages", "main_01-10", "state"])
+            .unwrap_or_default()
+            < 2
         {
             return Ok(BuyOutcome::rejected());
         }
@@ -541,15 +550,22 @@ impl TemplateShopTables {
         };
         if let [reward] = rewards.as_slice() {
             if reward.item_type == "FURN"
-                && matches!(shop_id, ACT5SRE_SHOP_ID | "shop_act20sre" | RERUN_SHOP)
+                && matches!(
+                    shop_id,
+                    ACT5SRE_SHOP_ID | "shop_act20sre" | RERUN_SHOP | act25side::RERUN_SHOP
+                )
             {
-                let package = package.ok_or_else(|| RuleError::internal("复刻商店家具需要内容包"))?;
-                rewards = if shop_id == ACT5SRE_SHOP_ID {
-                    crate::act11d0::replicate_furniture(state, package, reward)?
-                } else if shop_id == "shop_act20sre" {
-                    crate::act20side::replicate_furniture(state, package, reward)?
-                } else {
-                    crate::act21side::economy::replicate_furniture(state, package, reward)?
+                let package =
+                    package.ok_or_else(|| RuleError::internal("复刻商店家具需要内容包"))?;
+                rewards = match shop_id {
+                    ACT5SRE_SHOP_ID => crate::act11d0::replicate_furniture(state, package, reward)?,
+                    "shop_act20sre" => {
+                        crate::act20side::replicate_furniture(state, package, reward)?
+                    }
+                    act25side::RERUN_SHOP => {
+                        act25side::replicate_furniture(state, package, reward)?
+                    }
+                    _ => crate::act21side::economy::replicate_furniture(state, package, reward)?,
                 };
             }
         }
@@ -871,13 +887,16 @@ fn coin_mirrors(
     shop_id: &str,
     now: i64,
 ) -> Vec<Vec<String>> {
+    let mut paths = Vec::new();
+    if let Some(path) = act25side::coin_mirror(shop_id).filter(|path| state.contains(path)) {
+        paths.push(path.map(str::to_owned).to_vec());
+    }
     let Some(index) = shop_windows(package) else {
-        return Vec::new();
+        return paths;
     };
     let Some(windows) = index.windows.get(shop_id) else {
-        return Vec::new();
+        return paths;
     };
-    let mut paths = Vec::new();
     for window in windows {
         if window.activity_id.is_empty()
             || window.activity_type.is_empty()

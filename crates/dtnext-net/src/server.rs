@@ -54,6 +54,9 @@ mod act46side_routes;
 #[path = "act54side_routes.rs"]
 mod act54side_routes;
 
+#[path = "act25side_routes.rs"]
+mod act25side_routes;
+
 #[path = "activity_mission_routes.rs"]
 mod activity_mission_routes;
 
@@ -432,6 +435,12 @@ async fn handle_inner(
         | Handler::Act46sideEndRound
         | Handler::Act46sideSettleGame => {
             act46side_routes::dispatch(handler, &state, &uid, &body, clock, endpoint.status).await
+        }
+        Handler::Act25sideDailyRefresh
+        | Handler::Act25sideFinishInvestigation
+        | Handler::Act25sideHarvest
+        | Handler::Act25sideInvestigate => {
+            act25side_routes::dispatch(handler, &state, &uid, &body, clock, endpoint.status).await
         }
         Handler::Act54sideReading | Handler::Act54sideGetFinalReward => {
             act54side_routes::dispatch(handler, &state, &uid, &body, clock, endpoint.status).await
@@ -3727,11 +3736,16 @@ async fn handle_inner(
             };
             Ok(json_ok(PAY_APPSTORE_STUB.to_vec()))
         }
-        Handler::QuestBattleStart => {
+        Handler::QuestBattleStart | Handler::Act25sideBattleStart => {
             let Some(req) = dtnext_contract::request::DefaultStartBattleRequest::parse(&body).ok()
             else {
                 return Ok(bad_request());
             };
+            if handler == Handler::Act25sideBattleStart
+                && !req.stage_id.as_deref().is_some_and(|stage| stage.starts_with("act25side_"))
+            {
+                return Ok(bad_request());
+            }
             let now = clock.server_time_seconds();
             let uid_for_shard = uid.clone();
             let assist = match resolve_battle_assist(&state, &uid, &req.assist_friend).await {
@@ -3767,7 +3781,7 @@ async fn handle_inner(
             .await;
             Ok(shard_reply(out, endpoint.status))
         }
-        Handler::QuestBattleFinish => {
+        Handler::QuestBattleFinish | Handler::Act25sideBattleFinish => {
             let Some(req) = dtnext_contract::request::DefaultFinishBattleRequest::parse(&body).ok()
             else {
                 return Ok(bad_request());
@@ -3778,6 +3792,8 @@ async fn handle_inner(
                 uid: uid_for_shard,
                 now,
                 data: req.data,
+                battle_data: (!req.battle_data.is_null()).then_some(req.battle_data),
+                lone_trail_entry: handler == Handler::Act25sideBattleFinish,
                 reply,
             })
             .await;

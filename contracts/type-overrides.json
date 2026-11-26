@@ -3,6 +3,286 @@
   "note": "启发式（路径分词 vs 类名）匹配不到的路径，由人工核对反编译客户端后补上。每条必须带 evidence。",
   "overrides": [
     {
+      "path": "/act25side/battleFinish",
+      "request": "Act25sideBattleFinishRequest",
+      "response": "Act25sideBattleFinishResponse",
+      "request_fields": [
+        {
+          "name": "data",
+          "ty": "string"
+        },
+        {
+          "name": "battleData",
+          "ty": "CommonFinishBattleRequest.BattleDataInRequest"
+        }
+      ],
+      "response_fields": [
+        {
+          "name": "playerDataDelta",
+          "ty": "PlayerDataDelta"
+        },
+        {
+          "name": "pushMessage",
+          "ty": "List<PlayerPushMessage>"
+        },
+        {
+          "name": "result",
+          "ty": "int"
+        },
+        {
+          "name": "apFailReturn",
+          "ty": "int"
+        },
+        {
+          "name": "itemReturn",
+          "ty": "List<RewardModel>"
+        },
+        {
+          "name": "rewards",
+          "ty": "List<RewardModel>"
+        },
+        {
+          "name": "unusualRewards",
+          "ty": "List<RewardModel>"
+        },
+        {
+          "name": "overrideRewards",
+          "ty": "List<RewardModel>"
+        },
+        {
+          "name": "additionalRewards",
+          "ty": "List<RewardModel>"
+        },
+        {
+          "name": "diamondMaterialRewards",
+          "ty": "List<RewardModel>"
+        },
+        {
+          "name": "furnitureRewards",
+          "ty": "List<RewardModel>"
+        },
+        {
+          "name": "goldScale",
+          "ty": "float"
+        },
+        {
+          "name": "expScale",
+          "ty": "float"
+        },
+        {
+          "name": "firstRewards",
+          "ty": "List<RewardModel>"
+        },
+        {
+          "name": "unlockStages",
+          "ty": "string[]"
+        },
+        {
+          "name": "pryResult",
+          "ty": "List<PryResult>"
+        },
+        {
+          "name": "alert",
+          "ty": "List<ServiceAlertStruct>"
+        },
+        {
+          "name": "suggestFriend",
+          "ty": "bool"
+        },
+        {
+          "name": "extra",
+          "ty": "FinishBattleResponseExtraData"
+        }
+      ],
+      "evidence": "PC 2.7.71 Torappu.Activity.Act25side.Act25sideService.BATTLE_FINISH 与 Act25sideBattleFinishRequest/Act25sideBattleFinishResponse。"
+    },
+    {
+      "path": "/act25side/battleStart",
+      "request": "Act25sideBattleStartRequest",
+      "response": "Act25sideBattleStartResponse",
+      "request_fields": [
+        {
+          "name": "usePracticeTicket",
+          "ty": "bool"
+        },
+        {
+          "name": "stageId",
+          "ty": "string"
+        },
+        {
+          "name": "squad",
+          "ty": "CommonStartBattleRequest.SquadModel"
+        },
+        {
+          "name": "assistFriend",
+          "ty": "SquadFriendData"
+        },
+        {
+          "name": "isReplay",
+          "ty": "bool"
+        },
+        {
+          "name": "startTs",
+          "ty": "long"
+        },
+        {
+          "name": "isRetro",
+          "ty": "bool"
+        },
+        {
+          "name": "pry",
+          "ty": "int"
+        },
+        {
+          "name": "battleType",
+          "ty": "DefaultStartBattleRequest.BattleType"
+        },
+        {
+          "name": "multiple",
+          "ty": "CommonStartBattleRequest.MultipleBattleModel"
+        },
+        {
+          "name": "extra",
+          "ty": "StartBattleExtraData"
+        }
+      ],
+      "response_fields": [
+        {
+          "name": "playerDataDelta",
+          "ty": "PlayerDataDelta"
+        },
+        {
+          "name": "pushMessage",
+          "ty": "List<PlayerPushMessage>"
+        },
+        {
+          "name": "result",
+          "ty": "int"
+        },
+        {
+          "name": "battleId",
+          "ty": "string"
+        },
+        {
+          "name": "isApProtect",
+          "ty": "bool"
+        },
+        {
+          "name": "apFailReturn",
+          "ty": "int"
+        },
+        {
+          "name": "notifyPowerScoreNotEnoughIfFailed",
+          "ty": "bool"
+        },
+        {
+          "name": "inApProtectPeriod",
+          "ty": "bool"
+        }
+      ],
+      "evidence": "PC 2.7.71 Torappu.Activity.Act25side.Act25sideService.BATTLE_START 与 Act25sideBattleStartRequest/Act25sideBattleStartResponse。"
+    },
+    {
+      "path": "/act25side/dailyRefresh",
+      "request": "Act25sideDailyRefreshRequest",
+      "response": "Act25sideDailyRefreshResponse",
+      "request_fields": [
+        {
+          "name": "actId",
+          "ty": "string"
+        }
+      ],
+      "response_fields": [
+        {
+          "name": "playerDataDelta",
+          "ty": "PlayerDataDelta"
+        },
+        {
+          "name": "tokenDelta",
+          "ty": "int"
+        },
+        {
+          "name": "reachRecvMax",
+          "ty": "bool"
+        }
+      ],
+      "evidence": "PC 2.7.71 Torappu.Activity.Act25side.Act25sideService.DAILY_REFRESH 与 Act25sideDailyRefreshRequest/Act25sideDailyRefreshResponse。"
+    },
+    {
+      "path": "/act25side/finishInvestigation",
+      "request": "Act25sideFinishInvestigationRequest",
+      "response": "Act25sideFinishInvestigationResponse",
+      "request_fields": [
+        {
+          "name": "actId",
+          "ty": "string"
+        },
+        {
+          "name": "areaId",
+          "ty": "string"
+        }
+      ],
+      "response_fields": [
+        {
+          "name": "playerDataDelta",
+          "ty": "PlayerDataDelta"
+        },
+        {
+          "name": "items",
+          "ty": "List<ItemBundle>"
+        }
+      ],
+      "evidence": "PC 2.7.71 Torappu.Activity.Act25side.Act25sideService.FINISH_INVESTIGATE 与 Act25sideFinishInvestigationRequest/Act25sideFinishInvestigationResponse。"
+    },
+    {
+      "path": "/act25side/harvest",
+      "request": "Act25sideDailyHarvestRequest",
+      "response": "Act25sideDailyHarvestResponse",
+      "request_fields": [
+        {
+          "name": "actId",
+          "ty": "string"
+        }
+      ],
+      "response_fields": [
+        {
+          "name": "playerDataDelta",
+          "ty": "PlayerDataDelta"
+        },
+        {
+          "name": "items",
+          "ty": "List<ItemBundle>"
+        },
+        {
+          "name": "additionalItems",
+          "ty": "List<ItemBundle>"
+        }
+      ],
+      "evidence": "PC 2.7.71 Torappu.Activity.Act25side.Act25sideService.DAILY_HARVSET 与 Act25sideDailyHarvestRequest/Act25sideDailyHarvestResponse。"
+    },
+    {
+      "path": "/act25side/investigate",
+      "request": "Act25sideResearchRequest",
+      "response": "Act25sideResearchResponse",
+      "request_fields": [
+        {
+          "name": "actId",
+          "ty": "string"
+        },
+        {
+          "name": "areaId",
+          "ty": "string"
+        }
+      ],
+      "response_fields": [
+        {
+          "name": "playerDataDelta",
+          "ty": "PlayerDataDelta"
+        }
+      ],
+      "evidence": "PC 2.7.71 Torappu.Activity.Act25side.Act25sideService.INVESTIGATE 与 Act25sideResearchRequest/Act25sideResearchResponse。"
+    },
+    {
       "path": "/siracusaMap/avgItemCardGain",
       "request": "SiracusaMapAvgItemCardGainRequest",
       "response": "SiracusaMapAvgItemCardGainResponse",

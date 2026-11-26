@@ -802,6 +802,11 @@ fn additive_baselines(state: &mut PlayerState, defs: &[MedalDef]) -> HashMap<Str
                 if def.id == "medal_activity_21side_04" && pair.get(1).and_then(Value::as_i64) == Some(4000) {
                     key = "ActivityCoinCost|act21side".to_string();
                 }
+                if def.id == "medal_activity_25side_03"
+                    && pair.get(1).and_then(Value::as_i64) != Some(param_num(&def.params, 2, 0))
+                {
+                    return None;
+                }
                 pair.first().and_then(Value::as_i64)
             })
             .unwrap_or(0)
@@ -2759,6 +2764,11 @@ fn evaluate_progress(
                 .count() as i64;
             Some((progress, target))
         }
+        "Act25SideFinInvestigation" => {
+            let edition = crate::act25side::content::edition_at(pkg, now, true)?;
+            let target = param_num(param, 0, 0);
+            (target > 0).then(|| (crate::act25side::completed_areas(state, edition), target))
+        }
         "ActivityLikeOperaComment" => {
             // param = [目标点赞数]；进度 = `siracusaMap.opera.like` 的键数（真实档 10/10）。
             let target = param_num(param, 0, 0);
@@ -2950,13 +2960,15 @@ struct MedalDef {
     has_reward_group: bool,
 }
 
-static MEDAL_DEFS: Mutex<Option<((usize, bool), Arc<Vec<MedalDef>>)>> = Mutex::new(None);
+static MEDAL_DEFS: Mutex<Option<((usize, bool, bool), Arc<Vec<MedalDef>>)>> = Mutex::new(None);
 
 /// 取（或构建）勋章表快照：每次 syncData 要遍历 1679 枚勋章，缓存可省掉逐条解析。
 fn medal_defs(package: &Package, now: i64) -> Arc<Vec<MedalDef>> {
     let original_casimir =
         crate::act13d5::edition_at(package, now, true) == Some(crate::act13d5::ORIGINAL);
-    let key = (package as *const Package as usize, original_casimir);
+    let original_lone_trail =
+        crate::act25side::content::edition_at(package, now, true) == Some(crate::act25side::content::ORIGINAL);
+    let key = (package as *const Package as usize, original_casimir, original_lone_trail);
     if let Ok(guard) = MEDAL_DEFS.lock() {
         if let Some((cached, defs)) = guard.as_ref() {
             if *cached == key {
@@ -2973,6 +2985,9 @@ fn medal_defs(package: &Package, now: i64) -> Arc<Vec<MedalDef>> {
             let mut params = str_list(&rec, "UnlockParam");
             if original_casimir {
                 crate::act13d5::original_medal_params(&id, &mut params);
+            }
+            if original_lone_trail {
+                lone_trail_original_params(package, &id, &mut params);
             }
             defs.push(MedalDef {
                 id,
@@ -3092,6 +3107,7 @@ enum MedalScope<'a> {
     Dossoles,
     DeepSea,
     Siracusano,
+    LoneTrail,
     Rl06Ending,
 }
 
@@ -3152,6 +3168,7 @@ impl MedalScope<'_> {
             Self::DeepSea => matches!(def.template.as_str(), "ActivityTechTreeActive" | "ActivityTreasureGain")
                 || def.id == "medal_activity_17side_03",
             Self::Siracusano => def.id.starts_with("medal_activity_21side_"),
+            Self::LoneTrail => def.id.starts_with("medal_activity_25side_"),
             Self::CounterTemplate(template) => {
                 def.template == template && counter_key(&def.template, &def.params).is_some()
             }
@@ -3174,6 +3191,7 @@ impl MedalScope<'_> {
                         || (shop == crate::act17side::ORIGINAL_SHOP && def.id == "medal_activity_17side_04")
                         || (shop == "shop_act20side" && def.id == "medal_activity_20side_03")
                         || (shop == crate::act21side::economy::ORIGINAL_SHOP && def.id == "medal_activity_21side_04")
+                        || (shop == "shop_act25side" && def.id == "medal_activity_25side_03")
                         || def
                         .params
                         .first()
@@ -3298,6 +3316,47 @@ pub fn settle_siracusano_medals(
         refresh_medals_inner(state, pkg, now, MedalScope::Siracusano)?;
     }
     Ok(())
+}
+
+pub(crate) fn settle_lone_trail_medals(
+    state: &mut PlayerState,
+    pkg: &Package,
+    now: i64,
+) -> Result<(), RuleError> {
+    if crate::act25side::content::edition_at(pkg, now, true).is_some() {
+        refresh_medals_inner(state, pkg, now, MedalScope::LoneTrail)?;
+    }
+    Ok(())
+}
+
+fn lone_trail_original_params(pkg: &Package, id: &str, params: &mut Vec<String>) {
+    use crate::act25side::content::ORIGINAL;
+
+    match id {
+        "medal_activity_25side_02" => {
+            if let Some(end) = pkg.record(ACTIVITY_TABLE, ACTIVITY_BASIC_INFO, ORIGINAL)
+                .and_then(|row| row.i64("RewardEndTime"))
+            {
+                if let Some(deadline) = params.get_mut(1) {
+                    *deadline = end.to_string();
+                }
+            }
+        }
+        "medal_activity_25side_03" => {
+            *params = vec![ORIGINAL.into(), "act25side_token_fdrchips".into(), "4000".into()];
+        }
+        "medal_activity_25side_05" => {
+            if let Some(ids) = params.first_mut() {
+                *ids = ids.replace("25sreActivity_", "25sideActivity_");
+            }
+        }
+        "medal_activity_25side_07" => {
+            if let Some(edition) = params.first_mut() {
+                *edition = ORIGINAL.into();
+            }
+        }
+        _ => {}
+    }
 }
 
 fn wolumonde_original_params(def: &MedalDef) -> Option<Vec<String>> {
@@ -3435,6 +3494,7 @@ fn refresh_medals_inner(
     let casimir_open = crate::act13d5::edition_at(pkg, now, true).is_some();
     let ideal_city_edition = crate::act20side::reward_id(pkg, now);
     let siracusano_edition = crate::act21side::edition_at(pkg, now, true);
+    let lone_trail_edition = crate::act25side::content::edition_at(pkg, now, true);
     for def in defs
         .iter()
         .filter(|def| !def.template.is_empty() && scope.includes(pkg, def))
@@ -3447,9 +3507,11 @@ fn refresh_medals_inner(
         let wolumonde = medal_id.starts_with("medal_activity_11d0_");
         let ideal_city = medal_id.starts_with("medal_activity_20side_");
         let siracusano = medal_id.starts_with("medal_activity_21side_");
+        let lone_trail = medal_id.starts_with("medal_activity_25side_");
         if (wolumonde && wolumonde_edition.is_none())
             || (ideal_city && ideal_city_edition.is_none())
             || (siracusano && siracusano_edition.is_none())
+            || (lone_trail && lone_trail_edition.is_none())
         {
             continue;
         }
@@ -3534,6 +3596,7 @@ fn refresh_medals_inner(
                             && !matches!(medal_id.as_str(), "medal_activity_13side_04" | "medal_activity_13side_06")
                             && !ideal_city
                             && !siracusano
+                            && !lone_trail
                             && !matches!(
                                 template,
                                 crate::act38side::MEDAL_TEMPLATE | crate::act44side::MEDAL_TEMPLATE
@@ -3553,8 +3616,9 @@ fn refresh_medals_inner(
                     .and_then(Value::as_i64);
                 // 进度只增不减，也不夹到目标位（官方会保留超过目标的真实计数，如 66/30）。
                 let saved_progress = current_progress.unwrap_or(0).max(0);
-                let progress = if (wolumonde || ideal_city || siracusano) && template == "MissionCompleteSome"
-                    || siracusano && template == "ActivityCoinCost"
+                let progress = if (wolumonde || ideal_city || siracusano || lone_trail)
+                    && template == "MissionCompleteSome"
+                    || (siracusano || lone_trail) && template == "ActivityCoinCost"
                 {
                     progress.max(0)
                 } else {
@@ -4228,7 +4292,17 @@ fn cumulative_battle_delta(
             }
             (stats.total_heal > 0).then_some((key, stats.total_heal))
         }
-        "ActivityCutTree" | "ActivityConfinementTotal" | "Act25SideSimpleEventAtLeast" => {
+        "Act25SideSimpleEventAtLeast" => {
+            let activity = param.first().map(String::as_str)?;
+            if !crate::act25side::content::stage_belongs(stats.stage_id)
+                || crate::act25side::content::edition_at(pkg, now, false) != Some(activity)
+            {
+                return None;
+            }
+            let delta = battle_info_stat(stats.extra_info, param.get(1)?);
+            (delta > 0).then_some((key, delta))
+        }
+        "ActivityCutTree" | "ActivityConfinementTotal" => {
             // param = [活动, 装置/统计键, 目标累计数]；键按复合键子串聚合（同 battle_info_stat）。
             let activity = param.first().map(String::as_str).unwrap_or("");
             if !activity_cumulative_gate(pkg, activity, stats, now) {
@@ -4263,13 +4337,18 @@ pub fn record_battle_stats(
     state: &mut PlayerState,
     pkg: &Package,
     now: i64,
+    started_at: i64,
     stats: &BattleMedalStats<'_>,
 ) -> Result<BattleMedalOutcome, RuleError> {
     let mut out = BattleMedalOutcome::default();
     if stats.complete_state < 2 {
         return Ok(out);
     }
-    let activity_open = if crate::act24side::is_stage(stats.stage_id) {
+    let lone_trail = crate::act25side::content::stage_belongs(stats.stage_id);
+    let battle_time = if lone_trail { started_at } else { now };
+    let activity_open = if lone_trail {
+        Some(crate::act25side::content::edition_at(pkg, battle_time, false).is_some())
+    } else if crate::act24side::is_stage(stats.stage_id) {
         crate::act24side::stage_open(pkg, stats.stage_id, now)
     } else if crate::act12side::is_stage(stats.stage_id) {
         Some(crate::act12side::active_id(pkg, now).is_some())
@@ -4279,7 +4358,7 @@ pub fn record_battle_stats(
     if activity_open == Some(false) {
         return Ok(out);
     }
-    let defs = medal_defs(pkg, now);
+    let defs = medal_defs(pkg, battle_time);
     for def in defs.iter() {
         if !BATTLE_MEDAL_TEMPLATES.contains(&def.template.as_str()) {
             continue;
@@ -4384,7 +4463,7 @@ pub fn record_battle_stats(
             continue;
         }
         let Some((key, delta)) =
-            cumulative_battle_delta(pkg, &def.template, &def.params, stats, now)
+            cumulative_battle_delta(pkg, &def.template, &def.params, stats, battle_time)
         else {
             continue;
         };
