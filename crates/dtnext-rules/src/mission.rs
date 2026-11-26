@@ -3900,6 +3900,11 @@ fn confirm_loaded_activity_mission(
     )?;
     out.changed = true;
     grant_mission_rewards(state, pkg, now, &rewards, out, &meta.ty, v2)?;
+    if meta.mission_group == crate::act24side::COLLAB_SEQUEL
+        && rewards.iter().any(|reward| reward.item_type == "CHAR")
+    {
+        crate::medal_progress::refresh_medals(state, pkg, now)?;
+    }
     if is_act24side {
         refresh_act24side_missions(state, pkg, &meta.mission_group, now)?;
     }

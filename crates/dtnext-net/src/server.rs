@@ -3803,7 +3803,7 @@ async fn handle_inner(
                 uid: uid_for_shard,
                 now,
                 data: req.data,
-                battle_data: req.battle_data,
+                battle_data: (!req.battle_data.is_null()).then_some(req.battle_data),
                 lone_trail_entry: handler == Handler::Act25sideBattleFinish,
                 reply,
             })

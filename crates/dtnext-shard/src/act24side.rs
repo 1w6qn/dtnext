@@ -84,7 +84,7 @@ impl ShardWorker {
             command => command,
         };
         self.commit_user_request_checked(uid, now, persist::OP_ACT24SIDE, |player, package| {
-            let package = package.ok_or_else(|| ShardError::unavailable("落叶逐火内容包不可用"))?;
+            let package = package.ok_or_else(|| ShardError::unavailable("狩猎活动内容包不可用"))?;
             let state = &mut player.player;
             let body = match command {
                 Act24SideCommand::Eat { meal } => {
