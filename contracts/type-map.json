@@ -7,14 +7,14 @@
     "classes": 24518,
     "request_classes": 747,
     "response_classes": 686,
-    "paths": 498,
-    "both": 387,
+    "paths": 502,
+    "both": 391,
     "request_only": 3,
     "response_only": 2,
     "unmatched": 106,
     "bind_pairs": 13,
     "bind_hits": 13,
-    "manual_overrides": 252
+    "manual_overrides": 256
   },
   "ground_truth": [
     {
@@ -4862,6 +4862,150 @@
       },
       "envelope": "delta",
       "evidence": "PC 2.7.71 Torappu.Activity.Act5D0Service.GET_MILESTONE_ITEM_REWARD 与 Torappu.Activity.Act5D0.Act5D0MileStoneRequest、Act5D0MileStoneItemResponse。"
+    },
+    {
+      "path": "/activity/typeAct5d1/buyGoods",
+      "request": {
+        "class": "Act5D1BuyGoodsRequest",
+        "confidence": "manual-override",
+        "base": null,
+        "fields": [
+          {
+            "name": "activityId",
+            "ty": "string"
+          },
+          {
+            "name": "goodId",
+            "ty": "string"
+          },
+          {
+            "name": "count",
+            "ty": "int"
+          }
+        ]
+      },
+      "response": {
+        "class": "Act5D1BuyGoodsResponse",
+        "confidence": "manual-override",
+        "base": "PlayerDeltaResponse",
+        "fields": [
+          {
+            "name": "item",
+            "ty": "RewardItemModel"
+          },
+          {
+            "name": "playerDataDelta",
+            "ty": "PlayerDataDelta"
+          },
+          {
+            "name": "pushMessage",
+            "ty": "List<PlayerPushMessage>"
+          }
+        ]
+      },
+      "envelope": "delta",
+      "evidence": "PC 2.7.71 Torappu.Activity.Act5D1.Act5D1UIService.BUY_GOODS 与同命名空间 DTO。响应继承 PlayerDeltaResponse。"
+    },
+    {
+      "path": "/activity/typeAct5d1/buyRune",
+      "request": {
+        "class": "Act5D1BuyRuneRequest",
+        "confidence": "manual-override",
+        "base": null,
+        "fields": [
+          {
+            "name": "stageId",
+            "ty": "string"
+          },
+          {
+            "name": "runeId",
+            "ty": "string"
+          },
+          {
+            "name": "activityId",
+            "ty": "string"
+          }
+        ]
+      },
+      "response": {
+        "class": "Act5D1BuyRuneResponse",
+        "confidence": "manual-override",
+        "base": "PlayerDeltaResponse",
+        "fields": [
+          {
+            "name": "playerDataDelta",
+            "ty": "PlayerDataDelta"
+          },
+          {
+            "name": "pushMessage",
+            "ty": "List<PlayerPushMessage>"
+          }
+        ]
+      },
+      "envelope": "delta",
+      "evidence": "PC 2.7.71 Torappu.Activity.Act5D1.Act5D1UIService.BUY_RUNE 与同命名空间 DTO。响应继承 PlayerDeltaResponse。"
+    },
+    {
+      "path": "/activity/typeAct5d1/getGoodsList",
+      "request": {
+        "class": "Act5D1GetGoodsListRequest",
+        "confidence": "manual-override",
+        "base": null,
+        "fields": [
+          {
+            "name": "activityId",
+            "ty": "string"
+          }
+        ]
+      },
+      "response": {
+        "class": "Act5D1GetGoodsListResponse",
+        "confidence": "manual-override",
+        "base": null,
+        "fields": [
+          {
+            "name": "goodList",
+            "ty": "Act5D1ShopGood[]"
+          },
+          {
+            "name": "progressGoodList",
+            "ty": "Dictionary<string, Act5D1ProgressGoodItem[]>"
+          }
+        ]
+      },
+      "envelope": "plain",
+      "evidence": "PC 2.7.71 Torappu.Activity.Act5D1.Act5D1UIService.GET_GOODS_LIST 与同命名空间 DTO。"
+    },
+    {
+      "path": "/activity/typeAct5d1/getInfo",
+      "request": {
+        "class": "Act5D1GetDetailRequest",
+        "confidence": "manual-override",
+        "base": null,
+        "fields": [
+          {
+            "name": "activityId",
+            "ty": "string"
+          },
+          {
+            "name": "keys",
+            "ty": "List<string>"
+          }
+        ]
+      },
+      "response": {
+        "class": "Act5D1GetDetailResponse",
+        "confidence": "manual-override",
+        "base": null,
+        "fields": [
+          {
+            "name": "actData",
+            "ty": "Act5D1Data"
+          }
+        ]
+      },
+      "envelope": "plain",
+      "evidence": "PC 2.7.71 Torappu.Activity.Act5D1.Act5D1UIService.GET_DETAIL 与同命名空间 DTO。"
     },
     {
       "path": "/activity/typeAct9d0/readNews",

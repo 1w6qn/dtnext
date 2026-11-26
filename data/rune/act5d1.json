@@ -1,8 +1,8 @@
 {
-  "schemaVersion": 1,
+  "schemaVersion": 2,
   "activityId": "act5d1",
   "keyKind": "prtsSemantic",
-  "status": "research-archive-not-wire",
+  "status": "server-archive",
   "fetchedAt": "2026-11-17",
   "dayDefinition": "北京时间自然日期计日，2019-11-19为day1，day1/day2共用首段；day8=2019-11-26",
   "activity": {
@@ -605,6 +605,13 @@
           "warnings": [],
           "groupEvidence": "semantic-inference"
         }
+      ],
+      "enemyIds": [
+        "enemy_1000_gopro_2",
+        "enemy_1000_gopro_3",
+        "enemy_1015_litamr",
+        "enemy_1006_shield",
+        "enemy_1018_aoemag_2"
       ]
     },
     {
@@ -1224,6 +1231,14 @@
           "warnings": [],
           "groupEvidence": "semantic-inference"
         }
+      ],
+      "enemyIds": [
+        "enemy_1007_slime_3",
+        "enemy_1003_ncbow_2",
+        "enemy_1033_handax",
+        "enemy_1005_yokai",
+        "enemy_1005_yokai_2",
+        "enemy_1040_bombd"
       ]
     },
     {
@@ -1422,7 +1437,8 @@
           "description": "部署费用的自然回复速度降低25%",
           "rawTemplate": "{{危机合约词条|global_costrecovery_1|目标：深度渗透 I|1|部署费用的自然回复速度降低25%|下}}",
           "warnings": [],
-          "groupEvidence": "matrix"
+          "groupEvidence": "matrix",
+          "needsPurchase": true
         },
         {
           "id": "archive:beta:rune_01-03:global_squadnum_1:c1bd17e7",
@@ -1452,7 +1468,8 @@
           "description": "最多可编入10名干员进入作战",
           "rawTemplate": "{{危机合约词条|global_squadnum_1|目标：隐秘行动 I|1|最多可编入10名干员进入作战|下}}",
           "warnings": [],
-          "groupEvidence": "matrix"
+          "groupEvidence": "matrix",
+          "needsPurchase": true
         },
         {
           "id": "archive:beta:rune_01-03:global_lifepoint_1:2e15487a",
@@ -1482,7 +1499,8 @@
           "description": "我方防御点可承受的敌方数量变为1",
           "rawTemplate": "{{危机合约词条|global_lifepoint_1|目标：最后防线|1|我方防御点可承受的敌方数量变为1}}",
           "warnings": [],
-          "groupEvidence": "matrix"
+          "groupEvidence": "matrix",
+          "needsPurchase": true
         },
         {
           "id": "archive:beta:rune_01-03:enemy_def_1:873301ea",
@@ -1512,7 +1530,8 @@
           "description": "所有敌人的防御力提升50%",
           "rawTemplate": "{{危机合约词条|enemy_def_1|反装甲 I|1|所有敌人的防御力提升50%}}",
           "warnings": [],
-          "groupEvidence": "matrix"
+          "groupEvidence": "matrix",
+          "needsPurchase": true
         },
         {
           "id": "archive:beta:rune_01-03:enemy_movespeed_1:b65ec268",
@@ -1542,7 +1561,8 @@
           "description": "所有敌人的移动速度提升50%",
           "rawTemplate": "{{危机合约词条|enemy_movespeed_1|反机动|1|所有敌人的移动速度提升50%}}",
           "warnings": [],
-          "groupEvidence": "matrix"
+          "groupEvidence": "matrix",
+          "needsPurchase": true
         },
         {
           "id": "archive:beta:rune_01-03:enemy_attackradius_1:a505fe37",
@@ -1565,7 +1585,8 @@
           "description": "所有敌人的攻击范围提升50%",
           "rawTemplate": "{{危机合约词条|enemy_attackradius_1|反狙击 I|1|所有敌人的攻击范围提升50%}}",
           "warnings": [],
-          "groupEvidence": "matrix"
+          "groupEvidence": "matrix",
+          "needsPurchase": true
         },
         {
           "id": "archive:beta:rune_01-03:enemy_reveng_2:912705f6",
@@ -1595,7 +1616,8 @@
           "description": "所有<寻仇者>和<复仇者>的防御力提升100%，生命值提升80%",
           "rawTemplate": "{{危机合约词条|enemy_reveng_2|目标：绞碎利刃 II|2|所有<寻仇者>和<复仇者>的防御力提升100%，生命值提升80%|下}}",
           "warnings": [],
-          "groupEvidence": "matrix"
+          "groupEvidence": "matrix",
+          "needsPurchase": true
         },
         {
           "id": "archive:beta:rune_01-03:enemy_haxe_2:ed7f11cf",
@@ -1618,7 +1640,8 @@
           "description": "所有<武装人员>的生命值提升80%，攻击力提升40%，法术抗性提升至50，重量提升两个等级",
           "rawTemplate": "{{危机合约词条|enemy_haxe_2|目标：破坏武装 II|2|所有<武装人员>的生命值提升80%，攻击力提升40%，法术抗性提升至50，重量提升两个等级|下}}",
           "warnings": [],
-          "groupEvidence": "matrix"
+          "groupEvidence": "matrix",
+          "needsPurchase": true
         },
         {
           "id": "archive:beta:rune_01-03:enemy_atk_2:14b0142a",
@@ -1648,7 +1671,8 @@
           "description": "所有敌人的攻击力提升35%",
           "rawTemplate": "{{危机合约词条|enemy_atk_2|源石环境：刺激 II|2|所有敌人的攻击力提升35%|下}}",
           "warnings": [],
-          "groupEvidence": "matrix"
+          "groupEvidence": "matrix",
+          "needsPurchase": true
         },
         {
           "id": "archive:beta:rune_01-03:enemy_hp_2:9ff39f64",
@@ -1678,7 +1702,8 @@
           "description": "所有敌人的生命值提升60%",
           "rawTemplate": "{{危机合约词条|enemy_hp_2|源石环境：活性 II|2|所有敌人的生命值提升60%|下}}",
           "warnings": [],
-          "groupEvidence": "matrix"
+          "groupEvidence": "matrix",
+          "needsPurchase": true
         },
         {
           "id": "archive:beta:rune_01-03:char_exclude_defenderguard_2:29984e49",
@@ -1708,7 +1733,8 @@
           "description": "禁止部署近卫和重装干员",
           "rawTemplate": "{{危机合约词条|char_exclude_defenderguard_2|目标：战略调度|2|禁止部署近卫和重装干员|右}}",
           "warnings": [],
-          "groupEvidence": "matrix"
+          "groupEvidence": "matrix",
+          "needsPurchase": true
         },
         {
           "id": "archive:beta:rune_01-03:char_exclude_casterhealer_2:1a196ca3",
@@ -1738,7 +1764,8 @@
           "description": "禁止部署术师和医疗干员",
           "rawTemplate": "{{危机合约词条|char_exclude_casterhealer_2|目标：战略调度|2|禁止部署术师和医疗干员}}",
           "warnings": [],
-          "groupEvidence": "matrix"
+          "groupEvidence": "matrix",
+          "needsPurchase": true
         },
         {
           "id": "archive:beta:rune_01-03:global_costrecovery_2:cd431256",
@@ -1761,7 +1788,8 @@
           "description": "部署费用的自然回复速度降低50%",
           "rawTemplate": "{{危机合约词条|global_costrecovery_2|目标：深度渗透 II|2|部署费用的自然回复速度降低50%}}",
           "warnings": [],
-          "groupEvidence": "matrix"
+          "groupEvidence": "matrix",
+          "needsPurchase": true
         },
         {
           "id": "archive:beta:rune_01-03:global_squadnum_2:b4a23807",
@@ -1791,7 +1819,8 @@
           "description": "最多可编入7名干员进入作战",
           "rawTemplate": "{{危机合约词条|global_squadnum_2|目标：隐秘行动 II|2|最多可编入7名干员进入作战|下}}",
           "warnings": [],
-          "groupEvidence": "matrix"
+          "groupEvidence": "matrix",
+          "needsPurchase": true
         },
         {
           "id": "archive:beta:rune_01-03:global_forbidloc_2:b2dc1164",
@@ -1821,7 +1850,8 @@
           "description": "战场中的6个位置无法部署我方单位<br/><br/>坐标(Y,X)以左下角为原点(0,0)，无法部署的位置坐标如下：<br/>(2,3)(2,4)(2,5)(3,6)(5,5)(5,7)",
           "rawTemplate": "{{危机合约词条|global_forbidloc_2|环境：险峻地势II|2|战场中的6个位置无法部署我方单位<br/><br/>坐标(Y,X)以左下角为原点(0,0)，无法部署的位置坐标如下：<br/>(2,3)(2,4)(2,5)(3,6)(5,5)(5,7)|下}}",
           "warnings": [],
-          "groupEvidence": "matrix"
+          "groupEvidence": "matrix",
+          "needsPurchase": true
         },
         {
           "id": "archive:beta:rune_01-03:enemy_reveng_3:04cf2ce8",
@@ -1851,7 +1881,8 @@
           "description": "所有<寻仇者>和<复仇者>的防御力提升200%，生命值提升120%，攻击力提升80%",
           "rawTemplate": "{{危机合约词条|enemy_reveng_3|目标：绞碎利刃 III|3|所有<寻仇者>和<复仇者>的防御力提升200%，生命值提升120%，攻击力提升80%}}",
           "warnings": [],
-          "groupEvidence": "matrix"
+          "groupEvidence": "matrix",
+          "needsPurchase": true
         },
         {
           "id": "archive:beta:rune_01-03:enemy_haxe_3:c6c82172",
@@ -1874,7 +1905,8 @@
           "description": "所有<武装人员>的生命值提升150%，攻击力提升80%，法术抗性提升至75，重量提升两个等级",
           "rawTemplate": "{{危机合约词条|enemy_haxe_3|目标：破坏武装 III|3|所有<武装人员>的生命值提升150%，攻击力提升80%，法术抗性提升至75，重量提升两个等级}}",
           "warnings": [],
-          "groupEvidence": "matrix"
+          "groupEvidence": "matrix",
+          "needsPurchase": true
         },
         {
           "id": "archive:beta:rune_01-03:enemy_atk_3:5c3c2b3a",
@@ -1904,7 +1936,8 @@
           "description": "所有敌人的攻击力提升80%",
           "rawTemplate": "{{危机合约词条|enemy_atk_3|源石环境：刺激 III|3|所有敌人的攻击力提升80%}}",
           "warnings": [],
-          "groupEvidence": "matrix"
+          "groupEvidence": "matrix",
+          "needsPurchase": true
         },
         {
           "id": "archive:beta:rune_01-03:enemy_hp_3:c88f22e9",
@@ -1934,7 +1967,8 @@
           "description": "所有敌人的生命值提升150%",
           "rawTemplate": "{{危机合约词条|enemy_hp_3|源石环境：活性 III|3|所有敌人的生命值提升150%}}",
           "warnings": [],
-          "groupEvidence": "matrix"
+          "groupEvidence": "matrix",
+          "needsPurchase": true
         },
         {
           "id": "archive:beta:rune_01-03:char_hp_3:f4aca402",
@@ -1957,7 +1991,8 @@
           "description": "所有我方单位的生命值上限降低75%",
           "rawTemplate": "{{危机合约词条|char_hp_3|源石环境：侵蚀 III|3|所有我方单位的生命值上限降低75%}}",
           "warnings": [],
-          "groupEvidence": "matrix"
+          "groupEvidence": "matrix",
+          "needsPurchase": true
         },
         {
           "id": "archive:beta:rune_01-03:global_squadnum_3:3012dc76",
@@ -1987,7 +2022,8 @@
           "description": "最多可编入4名干员进入作战",
           "rawTemplate": "{{危机合约词条|global_squadnum_3|目标：隐秘行动 III|3|最多可编入4名干员进入作战}}",
           "warnings": [],
-          "groupEvidence": "matrix"
+          "groupEvidence": "matrix",
+          "needsPurchase": true
         },
         {
           "id": "archive:beta:rune_01-03:global_forbidloc_3:abf63e3d",
@@ -2017,8 +2053,17 @@
           "description": "战场中的10个位置无法部署我方单位<br/><br/>坐标(Y,X)以左下角为原点(0,0)，无法部署的位置坐标如下：<br/>(1,3)(1,4)(2,3)(2,4)(2,5)(2,8)(3,6)(4,8)(5,5)(5,7)",
           "rawTemplate": "{{危机合约词条|global_forbidloc_3|环境：险峻地势III|3|战场中的10个位置无法部署我方单位<br/><br/>坐标(Y,X)以左下角为原点(0,0)，无法部署的位置坐标如下：<br/>(1,3)(1,4)(2,3)(2,4)(2,5)(2,8)(3,6)(4,8)(5,5)(5,7)}}",
           "warnings": [],
-          "groupEvidence": "matrix"
+          "groupEvidence": "matrix",
+          "needsPurchase": true
         }
+      ],
+      "enemyIds": [
+        "enemy_1015_litamr",
+        "enemy_1025_reveng",
+        "enemy_1025_reveng_2",
+        "enemy_1035_haxe",
+        "enemy_1006_shield",
+        "enemy_1023_jmage_2"
       ]
     }
   ],
@@ -2440,7 +2485,9 @@
       "price": 3000,
       "currency": "合约赏金（旧）",
       "limited": true,
-      "raw": "1;;{{皮肤头像|推进之王|30px|1|link=https://prts.wiki/w/时装回廊/生命之地#遗石}} 遗石;;1;;3000;;#f0d2ac"
+      "raw": "1;;{{皮肤头像|推进之王|30px|1|link=https://prts.wiki/w/时装回廊/生命之地#遗石}} 遗石;;1;;3000;;#f0d2ac",
+      "itemId": "char_112_siege@wild#2",
+      "itemType": "CHAR_SKIN"
     },
     {
       "id": "archive:beta:shop:2",
@@ -2450,7 +2497,9 @@
       "price": 500,
       "currency": "合约赏金（旧）",
       "limited": true,
-      "raw": "1;;{{材料消耗|双极纳米片||30}} 双极纳米片;;5;;500;;#f0d2ac"
+      "raw": "1;;{{材料消耗|双极纳米片||30}} 双极纳米片;;5;;500;;#f0d2ac",
+      "itemId": "30125",
+      "itemType": "MATERIAL"
     },
     {
       "id": "archive:beta:shop:3",
@@ -2460,7 +2509,9 @@
       "price": 150,
       "currency": "合约赏金（旧）",
       "limited": true,
-      "raw": "1;;{{材料消耗|白马醇||30}} 白马醇;;10;;150;;#f0d2ac"
+      "raw": "1;;{{材料消耗|白马醇||30}} 白马醇;;10;;150;;#f0d2ac",
+      "itemId": "30074",
+      "itemType": "MATERIAL"
     },
     {
       "id": "archive:beta:shop:4",
@@ -2470,7 +2521,9 @@
       "price": 150,
       "currency": "合约赏金（旧）",
       "limited": true,
-      "raw": "1;;{{材料消耗|五水研磨石||30}} 五水研磨石;;10;;150;;#f0d2ac"
+      "raw": "1;;{{材料消耗|五水研磨石||30}} 五水研磨石;;10;;150;;#f0d2ac",
+      "itemId": "30094",
+      "itemType": "MATERIAL"
     },
     {
       "id": "archive:beta:shop:5",
@@ -2480,7 +2533,9 @@
       "price": 150,
       "currency": "合约赏金（旧）",
       "limited": true,
-      "raw": "1;;{{材料消耗|三水锰矿||30}} 三水锰矿;;10;;150;;#f0d2ac"
+      "raw": "1;;{{材料消耗|三水锰矿||30}} 三水锰矿;;10;;150;;#f0d2ac",
+      "itemId": "30084",
+      "itemType": "MATERIAL"
     },
     {
       "id": "archive:beta:shop:6",
@@ -2490,7 +2545,9 @@
       "price": 35,
       "currency": "合约赏金（旧）",
       "limited": true,
-      "raw": "1;;{{材料消耗|聚酸酯组||30}} 聚酸酯组;;40;;35;;#f0d2ac"
+      "raw": "1;;{{材料消耗|聚酸酯组||30}} 聚酸酯组;;40;;35;;#f0d2ac",
+      "itemId": "30033",
+      "itemType": "MATERIAL"
     },
     {
       "id": "archive:beta:shop:7",
@@ -2500,7 +2557,9 @@
       "price": 60,
       "currency": "合约赏金（旧）",
       "limited": true,
-      "raw": "1;;{{材料消耗|RMA70-12||30}} RMA70-12;;30;;60;;#f0d2ac"
+      "raw": "1;;{{材料消耗|RMA70-12||30}} RMA70-12;;30;;60;;#f0d2ac",
+      "itemId": "30103",
+      "itemType": "MATERIAL"
     },
     {
       "id": "archive:beta:shop:8",
@@ -2510,7 +2569,9 @@
       "price": 15,
       "currency": "合约赏金（旧）",
       "limited": true,
-      "raw": "1;;{{材料消耗|龙门币||30}} 龙门币<small>'''×2000'''</small>;;75;;15;;#f0d2ac"
+      "raw": "1;;{{材料消耗|龙门币||30}} 龙门币<small>'''×2000'''</small>;;75;;15;;#f0d2ac",
+      "itemId": "4001",
+      "itemType": "GOLD"
     },
     {
       "id": "archive:beta:shop:9",
@@ -2520,7 +2581,9 @@
       "price": 15,
       "currency": "合约赏金（旧）",
       "limited": true,
-      "raw": "1;;{{材料消耗|中级作战记录||30}} 中级作战记录<small>'''×2'''</small>;;75;;15;;#f0d2ac"
+      "raw": "1;;{{材料消耗|中级作战记录||30}} 中级作战记录<small>'''×2'''</small>;;75;;15;;#f0d2ac",
+      "itemId": "2003",
+      "itemType": "CARD_EXP"
     },
     {
       "id": "archive:beta:shop:10",
@@ -2530,7 +2593,9 @@
       "price": 20,
       "currency": "合约赏金（旧）",
       "limited": true,
-      "raw": "1;;{{材料消耗|家具零件||30}} 家具零件<small>'''×20'''</small>;;50;;20;;#f0d2ac"
+      "raw": "1;;{{材料消耗|家具零件||30}} 家具零件<small>'''×20'''</small>;;50;;20;;#f0d2ac",
+      "itemId": "3401",
+      "itemType": "MATERIAL"
     },
     {
       "id": "archive:beta:shop:11",
@@ -2540,7 +2605,9 @@
       "price": 55,
       "currency": "合约赏金（旧）",
       "limited": false,
-      "raw": "0;;{{材料消耗|聚酸酯组||30}} 聚酸酯组;;∞;;55;;"
+      "raw": "0;;{{材料消耗|聚酸酯组||30}} 聚酸酯组;;∞;;55;;",
+      "itemId": "30033",
+      "itemType": "MATERIAL"
     },
     {
       "id": "archive:beta:shop:12",
@@ -2550,7 +2617,9 @@
       "price": 90,
       "currency": "合约赏金（旧）",
       "limited": false,
-      "raw": "0;;{{材料消耗|RMA70-12||30}} RMA70-12;;∞;;90;;"
+      "raw": "0;;{{材料消耗|RMA70-12||30}} RMA70-12;;∞;;90;;",
+      "itemId": "30103",
+      "itemType": "MATERIAL"
     },
     {
       "id": "archive:beta:shop:13",
@@ -2560,7 +2629,9 @@
       "price": 1,
       "currency": "合约赏金（旧）",
       "limited": false,
-      "raw": "0;;{{材料消耗|龙门币||30}} 龙门币<small>'''×85'''</small>;;∞;;1;;"
+      "raw": "0;;{{材料消耗|龙门币||30}} 龙门币<small>'''×85'''</small>;;∞;;1;;",
+      "itemId": "4001",
+      "itemType": "GOLD"
     },
     {
       "id": "archive:beta:shop:14",
@@ -2570,7 +2641,9 @@
       "price": 12,
       "currency": "合约赏金（旧）",
       "limited": false,
-      "raw": "0;;{{材料消耗|中级作战记录||30}} 中级作战记录<small>'''×1'''</small>;;∞;;12;;"
+      "raw": "0;;{{材料消耗|中级作战记录||30}} 中级作战记录<small>'''×1'''</small>;;∞;;12;;",
+      "itemId": "2003",
+      "itemType": "CARD_EXP"
     },
     {
       "id": "archive:beta:shop:15",
@@ -2580,7 +2653,9 @@
       "price": 15,
       "currency": "合约赏金（旧）",
       "limited": false,
-      "raw": "0;;{{材料消耗|技巧概要·卷2||30}} 技巧概要·卷2<small>'''×1'''</small>;;∞;;15;;"
+      "raw": "0;;{{材料消耗|技巧概要·卷2||30}} 技巧概要·卷2<small>'''×1'''</small>;;∞;;15;;",
+      "itemId": "3302",
+      "itemType": "MATERIAL"
     },
     {
       "id": "archive:beta:shop:16",
@@ -2590,7 +2665,9 @@
       "price": 15,
       "currency": "合约赏金（旧）",
       "limited": false,
-      "raw": "0;;{{材料消耗|固源岩||30}} 固源岩;;∞;;15;;"
+      "raw": "0;;{{材料消耗|固源岩||30}} 固源岩;;∞;;15;;",
+      "itemId": "30012",
+      "itemType": "MATERIAL"
     },
     {
       "id": "archive:beta:shop:17",
@@ -2600,7 +2677,9 @@
       "price": 20,
       "currency": "合约赏金（旧）",
       "limited": false,
-      "raw": "0;;{{材料消耗|糖||30}} 糖;;∞;;20;;"
+      "raw": "0;;{{材料消耗|糖||30}} 糖;;∞;;20;;",
+      "itemId": "30022",
+      "itemType": "MATERIAL"
     },
     {
       "id": "archive:beta:shop:18",
@@ -2610,7 +2689,9 @@
       "price": 20,
       "currency": "合约赏金（旧）",
       "limited": false,
-      "raw": "0;;{{材料消耗|聚酸酯||30}} 聚酸酯;;∞;;20;;"
+      "raw": "0;;{{材料消耗|聚酸酯||30}} 聚酸酯;;∞;;20;;",
+      "itemId": "30032",
+      "itemType": "MATERIAL"
     },
     {
       "id": "archive:beta:shop:19",
@@ -2620,7 +2701,9 @@
       "price": 25,
       "currency": "合约赏金（旧）",
       "limited": false,
-      "raw": "0;;{{材料消耗|异铁||30}} 异铁;;∞;;25;;"
+      "raw": "0;;{{材料消耗|异铁||30}} 异铁;;∞;;25;;",
+      "itemId": "30042",
+      "itemType": "MATERIAL"
     },
     {
       "id": "archive:beta:shop:20",
@@ -2630,7 +2713,9 @@
       "price": 25,
       "currency": "合约赏金（旧）",
       "limited": false,
-      "raw": "0;;{{材料消耗|酮凝集||30}} 酮凝集;;∞;;25;;"
+      "raw": "0;;{{材料消耗|酮凝集||30}} 酮凝集;;∞;;25;;",
+      "itemId": "30052",
+      "itemType": "MATERIAL"
     },
     {
       "id": "archive:beta:shop:21",
@@ -2640,7 +2725,9 @@
       "price": 35,
       "currency": "合约赏金（旧）",
       "limited": false,
-      "raw": "0;;{{材料消耗|装置||30}} 装置;;∞;;35;;"
+      "raw": "0;;{{材料消耗|装置||30}} 装置;;∞;;35;;",
+      "itemId": "30062",
+      "itemType": "MATERIAL"
     },
     {
       "id": "archive:beta:shop:22",
@@ -2650,7 +2737,9 @@
       "price": 60,
       "currency": "合约赏金（旧）",
       "limited": false,
-      "raw": "0;;{{材料消耗|先锋芯片||30}} 先锋芯片;;∞;;60;;"
+      "raw": "0;;{{材料消耗|先锋芯片||30}} 先锋芯片;;∞;;60;;",
+      "itemId": "3211",
+      "itemType": "MATERIAL"
     },
     {
       "id": "archive:beta:shop:23",
@@ -2660,7 +2749,9 @@
       "price": 60,
       "currency": "合约赏金（旧）",
       "limited": false,
-      "raw": "0;;{{材料消耗|近卫芯片||30}} 近卫芯片;;∞;;60;;"
+      "raw": "0;;{{材料消耗|近卫芯片||30}} 近卫芯片;;∞;;60;;",
+      "itemId": "3221",
+      "itemType": "MATERIAL"
     },
     {
       "id": "archive:beta:shop:24",
@@ -2670,7 +2761,9 @@
       "price": 60,
       "currency": "合约赏金（旧）",
       "limited": false,
-      "raw": "0;;{{材料消耗|重装芯片||30}} 重装芯片;;∞;;60;;"
+      "raw": "0;;{{材料消耗|重装芯片||30}} 重装芯片;;∞;;60;;",
+      "itemId": "3231",
+      "itemType": "MATERIAL"
     },
     {
       "id": "archive:beta:shop:25",
@@ -2680,7 +2773,9 @@
       "price": 60,
       "currency": "合约赏金（旧）",
       "limited": false,
-      "raw": "0;;{{材料消耗|狙击芯片||30}} 狙击芯片;;∞;;60;;"
+      "raw": "0;;{{材料消耗|狙击芯片||30}} 狙击芯片;;∞;;60;;",
+      "itemId": "3241",
+      "itemType": "MATERIAL"
     },
     {
       "id": "archive:beta:shop:26",
@@ -2690,7 +2785,9 @@
       "price": 60,
       "currency": "合约赏金（旧）",
       "limited": false,
-      "raw": "0;;{{材料消耗|术师芯片||30}} 术师芯片;;∞;;60;;"
+      "raw": "0;;{{材料消耗|术师芯片||30}} 术师芯片;;∞;;60;;",
+      "itemId": "3251",
+      "itemType": "MATERIAL"
     },
     {
       "id": "archive:beta:shop:27",
@@ -2700,7 +2797,9 @@
       "price": 60,
       "currency": "合约赏金（旧）",
       "limited": false,
-      "raw": "0;;{{材料消耗|医疗芯片||30}} 医疗芯片;;∞;;60;;"
+      "raw": "0;;{{材料消耗|医疗芯片||30}} 医疗芯片;;∞;;60;;",
+      "itemId": "3261",
+      "itemType": "MATERIAL"
     },
     {
       "id": "archive:beta:shop:28",
@@ -2710,7 +2809,9 @@
       "price": 60,
       "currency": "合约赏金（旧）",
       "limited": false,
-      "raw": "0;;{{材料消耗|辅助芯片||30}} 辅助芯片;;∞;;60;;"
+      "raw": "0;;{{材料消耗|辅助芯片||30}} 辅助芯片;;∞;;60;;",
+      "itemId": "3271",
+      "itemType": "MATERIAL"
     },
     {
       "id": "archive:beta:shop:29",
@@ -2720,7 +2821,9 @@
       "price": 60,
       "currency": "合约赏金（旧）",
       "limited": false,
-      "raw": "0;;{{材料消耗|特种芯片||30}} 特种芯片;;∞;;60;;"
+      "raw": "0;;{{材料消耗|特种芯片||30}} 特种芯片;;∞;;60;;",
+      "itemId": "3281",
+      "itemType": "MATERIAL"
     }
   ],
   "sources": [
@@ -2878,40 +2981,188 @@
     }
   ],
   "gaps": [
-    "全部archive:*和key均为本地研究标识，不是官方runeId、任务ID或商品ID；stageId由levelId去除level_推导，需与历史官方表交叉核对",
-    "每日矩阵未绘互斥连线；group依据同语义族归并，occupation_restriction跨职业限制的互斥边界未由每日独立证据确认",
-    "支援合约标示0级；启用后总危机等级是否强制归0，尚缺2019客户端/官方教程证据",
-    "总危机等级相加、无漏怪要求、completeState与score/from/to语义尚缺2019协议证据",
-    "没有从PRTS获得每日/常驻危机等级任务的ID、逐档阈值/奖励、任务领奖状态机；这里只收录七组明确的常驻挑战各700赏金及每日挑战指定合约",
-    "行动协议用于解锁常驻合约有公告证据，但未找到逐项消耗、前置完成数、解锁状态枚举；unlockDay仅为时间门槛",
-    "PRTS合约详情有11月28/30日section闭合标签写成11月24日；抽取按四级日期标题分段避免串日",
-    "原PRTS每日11月26、12月2应急合约在等级1行却模板等级填2；本catalog score=1，并保留警告",
-    "PRTS主页面与模块可能有晚期编辑；读取2019 section且保留修订ID，不能替代2019客户端官方资产"
+    "合约、任务、轮换及商品使用本地标识。原始活动下发内容尚未找到。",
+    "常驻危机等级 11–16、18 的赏金额采用归档值；初始免费合约以同期录屏可证的三项危机和支援为准。",
+    "每日互斥分组依据合约语义补齐，部分职业限制缺少初代界面交叉印证。",
+    "所选合约通过当前 RuneData 结构编码。原始 2019 battle payload 与原生战斗未核验。"
   ],
-  "implementationBoundary": {
-    "mode": "conservative-server-archive",
-    "confirmed": [
-      "三张历史levelId",
-      "13段每日轮换",
-      "常驻第二周追加时间",
-      "PRTS合约名/危机等级/效应数值",
-      "七组常驻挑战及其各700旧赏金奖励",
-      "旧商店库存/售价"
+  "progression": {
+    "unlockCosts": [
+      20,
+      40,
+      80
     ],
-    "unconfirmed": [
-      "原始wire runeId",
-      "总分算法的2019官方协议定义",
-      "支援强制归零",
-      "三星/无漏怪为结算条件",
-      "2019 rune解锁状态枚举",
-      "逐条行动协议解锁费用",
-      "危机等级任务逐档奖励"
+    "dailyChallenge": {
+      "coin": 200,
+      "pt": 20
+    },
+    "dailyAttempt": {
+      "coin": 150,
+      "pt": 10
+    },
+    "dailyClear": {
+      "coin": 150,
+      "pt": 20
+    },
+    "dailyRisk": [
+      {
+        "target": 1,
+        "coin": 100,
+        "pt": 10
+      },
+      {
+        "target": 2,
+        "coin": 90,
+        "pt": 10
+      },
+      {
+        "target": 3,
+        "coin": 80,
+        "pt": 10
+      },
+      {
+        "target": 4,
+        "coin": 70,
+        "pt": 10
+      },
+      {
+        "target": 5,
+        "coin": 60,
+        "pt": 10
+      },
+      {
+        "target": 6,
+        "coin": 50,
+        "pt": 0
+      },
+      {
+        "target": 7,
+        "coin": 30,
+        "pt": 0
+      },
+      {
+        "target": 8,
+        "coin": 20,
+        "pt": 0
+      }
     ],
-    "integrationPolicy": [
-      "archive:*仅供本服务归档入口使用，不能当作客户端官方符文资产ID",
-      "支援归零和三星通关如采用，必须标明本地保守边界而非已证官服规则",
-      "仅实施可证的时间门槛；不推断消耗行动协议或自动解锁",
-      "不使用后续/crisis或/crisisV2赛季任务、商店与货币数据补首期"
+    "permanentRisk": [
+      {
+        "target": 1,
+        "coin": 800,
+        "pt": 50
+      },
+      {
+        "target": 2,
+        "coin": 800,
+        "pt": 50
+      },
+      {
+        "target": 3,
+        "coin": 800,
+        "pt": 50
+      },
+      {
+        "target": 4,
+        "coin": 600,
+        "pt": 40
+      },
+      {
+        "target": 5,
+        "coin": 600,
+        "pt": 40
+      },
+      {
+        "target": 6,
+        "coin": 600,
+        "pt": 40
+      },
+      {
+        "target": 7,
+        "coin": 400,
+        "pt": 30
+      },
+      {
+        "target": 8,
+        "coin": 400,
+        "pt": 30
+      },
+      {
+        "target": 9,
+        "coin": 400,
+        "pt": 0
+      },
+      {
+        "target": 10,
+        "coin": 300,
+        "pt": 0
+      },
+      {
+        "target": 11,
+        "coin": 300,
+        "pt": 0
+      },
+      {
+        "target": 12,
+        "coin": 300,
+        "pt": 0
+      },
+      {
+        "target": 13,
+        "coin": 200,
+        "pt": 0
+      },
+      {
+        "target": 14,
+        "coin": 200,
+        "pt": 0
+      },
+      {
+        "target": 15,
+        "coin": 200,
+        "pt": 0
+      },
+      {
+        "target": 16,
+        "coin": 100,
+        "pt": 0
+      },
+      {
+        "target": 17,
+        "coin": 100,
+        "pt": 0
+      },
+      {
+        "target": 18,
+        "coin": 100,
+        "pt": 0
+      }
+    ],
+    "permanentUnlocks": [
+      {
+        "target": 1,
+        "coin": 150
+      },
+      {
+        "target": 2,
+        "coin": 150
+      },
+      {
+        "target": 4,
+        "coin": 200
+      },
+      {
+        "target": 8,
+        "coin": 200
+      },
+      {
+        "target": 12,
+        "coin": 300
+      },
+      {
+        "target": 16,
+        "coin": 300
+      }
     ]
   }
 }

@@ -7,7 +7,7 @@ server_uid = "1"
 dev_secret = "1"
 major_version = "446"
 
-# 初代危机合约 PRTS 归档：显式选择历史第 1..14 日；默认关闭，需要 log_dir。
+# 初代危机合约归档：第 1..14 日作战，第 15..21 日仅商店；默认关闭，需要 log_dir。
 # rune_archive_day = 1
 
 # 集成战略地图配置；相对进程工作目录，缺省用内置地图。

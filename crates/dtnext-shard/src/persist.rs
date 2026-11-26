@@ -1340,7 +1340,7 @@ pub const OP_RETRO_PASS_REWARD: u16 = 268;
 /// 明确以 Minimal 创建的新账号的 v3 寻访来源见证；导入与旧日志不推定新账号。
 pub const OP_GACHA_FRESH_ORIGIN: u16 = 269;
 
-/// PRTS 初代危机合约归档：版本化 activity/dnExt 分区收据，独立于历史 op200/201。
+/// 初代危机合约归档：活动进度与实际发货分区收据。
 pub const OP_RUNE_ARCHIVE_COMMIT: u16 = 270;
 
 /// 形艺特辑：版本化状态与隐藏 JPEG 缩略图分区收据。
