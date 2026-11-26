@@ -802,6 +802,9 @@ fn additive_baselines(state: &mut PlayerState, defs: &[MedalDef]) -> HashMap<Str
                 if def.id == "medal_activity_21side_04" && pair.get(1).and_then(Value::as_i64) == Some(4000) {
                     key = "ActivityCoinCost|act21side".to_string();
                 }
+                if def.id == "medal_activity_19side_04" && pair.get(1).and_then(Value::as_i64) == Some(4000) {
+                    key = "ActivityCoinCost|act19side".to_string();
+                }
                 if def.id == "medal_activity_25side_03"
                     && pair.get(1).and_then(Value::as_i64) != Some(param_num(&def.params, 2, 0))
                 {
@@ -841,6 +844,9 @@ fn freeze_baselines(
     }
     if defs.iter().any(|def| def.id == "medal_activity_21side_04") {
         keys.push("ActivityCoinCost|act21side".to_owned());
+    }
+    if defs.iter().any(|def| def.id == "medal_activity_19side_04") {
+        keys.push("ActivityCoinCost|act19side".to_owned());
     }
     if defs.iter().any(|def| def.id == "medal_activity_29side_03") {
         keys.push("ActivityCoinCost|act29side".to_owned());
@@ -1305,8 +1311,10 @@ fn evaluate(
             let activity_owned = wanted
                 .iter()
                 .any(|id| stage_activity_id(id).is_some() || stage_activity(pkg, id).is_some());
-            // 崔林特尔梅之金复刻保留原关卡成绩，且套组仅在首开和复刻窗口内回算。
-            if activity_owned && !raw.starts_with("act29side_") {
+            // 绿野幻梦复刻和崔林特尔梅之金在活动窗口内保留已达标的关卡成绩。
+            let dorothy_rerun = raw.starts_with("act19side_")
+                && crate::act19side::edition_at(pkg, now, true) == Some(crate::act19side::RERUN);
+            if activity_owned && !dorothy_rerun && !raw.starts_with("act29side_") {
                 return None;
             }
             let target = match param.get(2).and_then(|raw| raw.trim().parse::<i64>().ok()) {
@@ -1711,6 +1719,17 @@ fn evaluate(
             let shop_id = activity_template_shop(pkg, activity)?;
             let base = ctx.baselines.get(&key).copied().unwrap_or(0);
             let mut spent = counter_value(state, &format!("ActivityCoinCost|{shop_id}"));
+            if activity == crate::act19side::RERUN {
+                let original = ctx.baselines
+                    .get("ActivityCoinCost|act19side")
+                    .copied()
+                    .unwrap_or(0)
+                    .saturating_add(counter_value(state, "ActivityCoinCost|shop_act19side"));
+                return Some(Derived::Progress {
+                    progress: original.max(base.saturating_add(spent)),
+                    target,
+                });
+            }
             if activity == crate::act29side::RERUN {
                 // 两期货币分开消费，首开记录满足复刻下调的目标时仍可点亮。
                 let original = ctx.baselines
@@ -3142,6 +3161,7 @@ enum MedalScope<'a> {
     Wolumonde,
     Dossoles,
     DeepSea,
+    Act19Side,
     Siracusano,
     LoneTrail,
     Volcano,
@@ -3207,6 +3227,7 @@ impl MedalScope<'_> {
             Self::Dossoles => def.id.starts_with("medal_activity_12side_") && def.template != "ActivityCoinCost",
             Self::DeepSea => matches!(def.template.as_str(), "ActivityTechTreeActive" | "ActivityTreasureGain")
                 || def.id == "medal_activity_17side_03",
+            Self::Act19Side => def.id.starts_with("medal_activity_19side_"),
             Self::Siracusano => def.id.starts_with("medal_activity_21side_"),
             Self::LoneTrail => def.id.starts_with("medal_activity_25side_"),
             Self::Volcano => def.id.starts_with("medal_activity_27side_"),
@@ -3230,6 +3251,7 @@ impl MedalScope<'_> {
                         || (def.id == "medal_activity_12side_05" && crate::act12side::is_shop(shop))
                         || (shop == "shop_act13side" && def.id == "medal_activity_13side_06")
                         || (shop == crate::act17side::ORIGINAL_SHOP && def.id == "medal_activity_17side_04")
+                        || (shop == "shop_act19side" && def.id == "medal_activity_19side_04")
                         || (shop == "shop_act20side" && def.id == "medal_activity_20side_03")
                         || (shop == crate::act21side::economy::ORIGINAL_SHOP && def.id == "medal_activity_21side_04")
                         || (shop == "shop_act25side" && def.id == "medal_activity_25side_03")
@@ -3348,6 +3370,17 @@ pub(crate) fn settle_act13side_medals(
     Ok(())
 }
 
+pub(crate) fn settle_act19side_medals(
+    state: &mut PlayerState,
+    pkg: &Package,
+    now: i64,
+) -> Result<(), RuleError> {
+    if crate::act19side::edition_at(pkg, now, true).is_some() && crate::act19side::entered(state) {
+        refresh_medals_inner(state, pkg, now, MedalScope::Act19Side)?;
+    }
+    Ok(())
+}
+
 pub(crate) fn settle_tuning_medals(
     state: &mut PlayerState,
     pkg: &Package,
@@ -3449,6 +3482,25 @@ fn wolumonde_original_params(def: &MedalDef) -> Option<Vec<String>> {
             let missions = params.first_mut()?;
             *missions = missions.replace("5sreActivity_", "11D0Activity_");
             Some(params)
+        }
+        _ => None,
+    }
+}
+
+fn act19side_original_params(pkg: &Package, def: &MedalDef) -> Option<Vec<String>> {
+    use crate::act19side::ORIGINAL;
+
+    match def.id.as_str() {
+        "medal_activity_19side_03" => {
+            let end = pkg.record(ACTIVITY_TABLE, ACTIVITY_BASIC_INFO, ORIGINAL)?.i64("RewardEndTime")?;
+            Some(vec![def.params.first()?.clone(), end.to_string()])
+        }
+        "medal_activity_19side_04" => {
+            Some(vec![ORIGINAL.into(), "act19side_token_reagents".into(), "4000".into()])
+        }
+        "medal_activity_19side_05" => {
+            let group = crate::mission::activity_group(pkg, ORIGINAL)?;
+            Some(vec![group.mission_ids.join(";"), group.mission_ids.len().to_string()])
         }
         _ => None,
     }
@@ -3612,6 +3664,7 @@ fn refresh_medals_inner(
     let wolumonde_edition = crate::act11d0::edition_at(pkg, now, true);
     let casimir_open = crate::act13d5::edition_at(pkg, now, true).is_some();
     let ideal_city_edition = crate::act20side::reward_id(pkg, now);
+    let act19side_edition = crate::act19side::edition_at(pkg, now, true);
     let siracusano_edition = crate::act21side::edition_at(pkg, now, true);
     let lone_trail_edition = crate::act25side::content::edition_at(pkg, now, true);
     let volcano_edition = crate::act27side::reward_edition(pkg, now);
@@ -3628,6 +3681,7 @@ fn refresh_medals_inner(
         let template = def.template.as_str();
         let wolumonde = medal_id.starts_with("medal_activity_11d0_");
         let ideal_city = medal_id.starts_with("medal_activity_20side_");
+        let act19side = medal_id.starts_with("medal_activity_19side_");
         let siracusano = medal_id.starts_with("medal_activity_21side_");
         let tuning = medal_id.starts_with("medal_activity_29side_");
         let volcano = medal_id.starts_with("medal_activity_27side_");
@@ -3635,6 +3689,7 @@ fn refresh_medals_inner(
         let gunsmith = medal_id.starts_with("medal_activity_42side_");
         if (wolumonde && wolumonde_edition.is_none())
             || (ideal_city && ideal_city_edition.is_none())
+            || (act19side && (act19side_edition.is_none() || !crate::act19side::entered(state)))
             || (siracusano && siracusano_edition.is_none())
             || (lone_trail && lone_trail_edition.is_none())
             || (volcano && volcano_edition.is_none())
@@ -3649,6 +3704,8 @@ fn refresh_medals_inner(
             siracusano_original_params(pkg, def)
         } else if wolumonde && wolumonde_edition == Some(crate::act11d0::ORIGINAL) {
             wolumonde_original_params(def)
+        } else if act19side && act19side_edition == Some(crate::act19side::ORIGINAL) {
+            act19side_original_params(pkg, def)
         } else if ideal_city && ideal_city_edition == Some(crate::act20side::ORIGINAL) {
             ideal_city_original_params(pkg, def)
         } else if tuning && tuning_edition == Some(crate::act29side::ORIGINAL) {
@@ -3727,6 +3784,7 @@ fn refresh_medals_inner(
                             )
                             && !matches!(medal_id.as_str(), "medal_activity_13side_04" | "medal_activity_13side_06")
                             && !ideal_city
+                            && !act19side
                             && !siracusano
                             && !lone_trail
                             && !volcano
@@ -3754,6 +3812,7 @@ fn refresh_medals_inner(
                 let progress = if (wolumonde || ideal_city || siracusano || lone_trail || volcano || tuning)
                     && template == "MissionCompleteSome"
                     || (siracusano || lone_trail || tuning) && template == "ActivityCoinCost"
+                    || act19side && matches!(template, "MissionCompleteSome" | "ActivityCoinCost")
                     || gunsmith && matches!(template, "MissionCompleteSome" | "ActivityCoinCost" | crate::act42side::MEDAL_TEMPLATE)
                 {
                     progress.max(0)
@@ -3764,7 +3823,7 @@ fn refresh_medals_inner(
                 // 交给官方事件写入，避免首次同步凭空给真实存档补出几十个 0 进度条目。
                 if current.is_none()
                     && progress < target
-                    && (progress == 0 || (template != crate::act38side::MEDAL_TEMPLATE && !wolumonde && !dossoles && !ideal_city && !siracusano && !lone_trail && !volcano && !tuning))
+                    && (progress == 0 || (template != crate::act38side::MEDAL_TEMPLATE && !wolumonde && !dossoles && !ideal_city && !act19side && !siracusano && !lone_trail && !volcano && !tuning))
                 {
                     continue;
                 }
@@ -3881,6 +3940,8 @@ pub struct BattleMedalStats<'a> {
     pub complete_state: i64,
     /// stats.enemyStats：行形如 {"Key":{"enemyId":..,"counterType":..},"Value":N}。
     pub enemy_stats: &'a Value,
+    /// stats.charStats：尚未激活的动力装甲由单位死亡计数记录。
+    pub char_stats: &'a Value,
     /// stats.extraBattleInfo：统计名到计数的对象 map。
     pub extra_info: &'a Value,
     /// stats.totalHeal：本场总治疗量（ActivityBattleHeal 累计用）。
@@ -4300,6 +4361,56 @@ fn battle_template_done(template: &str, param: &[String], stats: &BattleMedalSta
     }
 }
 
+fn act19side_battle_medal_done(def: &MedalDef, stats: &BattleMedalStats<'_>) -> bool {
+    let param = &def.params;
+    if stats.complete_state < param_num(param, 0, 3)
+        || !param.get(1).is_some_and(|stage| stage == stats.stage_id)
+    {
+        return false;
+    }
+    let event_count = |unit: &str, event: &str| {
+        crate::mission::activity_battle_event_count(stats.extra_info, stats.enemy_stats, unit, event)
+    };
+    match def.template.as_str() {
+        "PassStageKilled" => {
+            let Some(ids) = param.get(2).and_then(|units| units.split_once(';')) else {
+                return false;
+            };
+            let count = crate::act19side::hidden::armor_defeated(
+                stats.enemy_stats,
+                stats.extra_info,
+                stats.char_stats,
+                ids,
+            );
+            count >= param_num(param, 3, 1).max(1)
+        }
+        "PassStageKilledLess" => {
+            param.get(2).is_some_and(|unit| {
+                crate::act19side::hidden::enemy_encountered(stats.enemy_stats, unit)
+                    && event_count(unit, "killed") <= param_num(param, 3, 0).max(0)
+            })
+        }
+        "PassStageWithSimpleCountMore" => {
+            let Some((unit, event)) = param.get(2).zip(param.get(3)) else {
+                return false;
+            };
+            event_count(unit, event) >= param_num(param, 4, 1).max(1)
+        }
+        "PassStageWithSimpleTokenCountLess" => {
+            let Some((events, token)) = stats.extra_info.as_object().zip(param.get(2)) else {
+                return false;
+            };
+            let count = events
+                .iter()
+                .filter(|(key, _)| key.rsplit(',').next() == Some(token.as_str()))
+                .map(|(_, value)| stat_number(Some(value)).max(0))
+                .fold(0, i64::saturating_add);
+            count <= param_num(param, 3, 0).max(0)
+        }
+        _ => false,
+    }
+}
+
 /// 一场战斗的勋章结算结果：新达成的勋章 id + 累计计数增量。
 ///
 /// 两者都要写进 WAL：重放时用 id 补 fts，用计数器增量复现累计进度。
@@ -4494,9 +4605,12 @@ pub fn record_battle_stats(
     let tuning = crate::act29side::stage_belongs(stats.stage_id);
     let terra = crate::act36side::is_stage(stats.stage_id);
     let gunsmith = crate::act42side::stage_belongs(stats.stage_id);
-    let battle_time = if lone_trail || tuning || terra || gunsmith { started_at } else { now };
+    let act19side = crate::act19side::stage_belongs(stats.stage_id);
+    let battle_time = if act19side || lone_trail || tuning || terra || gunsmith { started_at } else { now };
     let activity_open = if lone_trail {
         Some(crate::act25side::content::edition_at(pkg, battle_time, false).is_some())
+    } else if act19side {
+        Some(crate::act19side::edition_at(pkg, battle_time, false).is_some())
     } else if gunsmith {
         Some(crate::act42side::content::edition_at(pkg, battle_time, false).is_some())
     } else if crate::act24side::is_stage(stats.stage_id) {
@@ -4533,12 +4647,17 @@ pub fn record_battle_stats(
         ) {
             continue;
         }
-        if !battle_template_done(&def.template, &def.params, stats) {
+        let done = if def.id.starts_with("medal_activity_19side_") {
+            act19side_battle_medal_done(def, stats)
+        } else {
+            battle_template_done(&def.template, &def.params, stats)
+        };
+        if !done {
             continue;
         }
         ensure_medal_entry(state, &def.id)?;
         // 官服样本里多数模板达成时冻结 `val=[[1,1]]`（见 battle_template_writes_val）。
-        if battle_template_writes_val(&def.template) {
+        if battle_template_writes_val(&def.template) || def.id == "medal_activity_19side_08" {
             state.set_value(
                 &["medal", "medals", def.id.as_str(), "val"],
                 json!([[1, 1]]),
@@ -4592,7 +4711,7 @@ pub fn record_battle_stats(
             }
             // 不在本仓凭空建「半程进度」条目（官服档已有的条目才更新 val）。
             let exists = state.get(&["medal", "medals", def.id.as_str()]).is_some();
-            if !exists && progress < target {
+            if !exists && progress < target && !act19side {
                 continue;
             }
             ensure_medal_entry(state, &def.id)?;

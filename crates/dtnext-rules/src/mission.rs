@@ -45,6 +45,7 @@ mod mission_rewards_v2;
 mod act3d0_daily;
 mod guide_v3;
 mod act11d0;
+mod act19side;
 mod act24side;
 mod act27side;
 mod act20side;
@@ -60,6 +61,7 @@ pub(crate) use act27side::{record_act27side_battle, refresh_act27side_missions, 
 pub use act11d0::{
     refresh_wolumonde, restore_wolumonde_progress,
 };
+pub(crate) use act19side::{record_act19side_battle, refresh_act19side_missions};
 pub(crate) use act20side::{
     record_act20side, record_act20side_battle, refresh_act20side, Act20sideBattle, Act20sideEvent,
 };
@@ -92,6 +94,7 @@ pub fn confirm_activity_missions(
         crate::act11d0::ORIGINAL | crate::act11d0::RERUN => {
             act11d0::confirm_wolumonde_missions(state, pkg, now, activity_id, claim)
         }
+        id if act19side::is_edition(id) => act19side::confirm_missions(state, pkg, now, id, claim),
         crate::act21side::ORIGINAL | crate::act21side::RERUN => {
             act21side::confirm_siracusano_missions(state, pkg, now, activity_id, claim)
         }
@@ -3368,6 +3371,10 @@ fn activity_reward_window_open(
         return crate::act13d5::unlocked(state)
             && crate::act13d5::edition_at(pkg, now, true) == Some(meta.mission_group.as_str());
     }
+    if act19side::is_edition(&meta.mission_group) {
+        return crate::act19side::entered(state)
+            && crate::act19side::edition_at(pkg, now, true) == Some(meta.mission_group.as_str());
+    }
     // 参考实现 activityId 精确匹配 MissionGroup.Id；不按 id 前缀猜测活动归属。
     let Some(activity) = pkg.record(ACTIVITY_TABLE, "BasicInfo", &meta.mission_group) else {
         return false;
@@ -3793,6 +3800,13 @@ fn confirm_loaded_activity_mission(
     {
         out.changed |= update_act13d5_mission(state, pkg, meta, None)?;
     }
+    let is_act19side = act19side::is_edition(&meta.mission_group);
+    if is_act19side {
+        if !activity_reward_window_open(state, pkg, now, meta, group) {
+            return Ok(());
+        }
+        out.changed |= act19side::update_mission(state, pkg, meta, None)?;
+    }
     if v2 && meta.template == ARKODC_REWARD_MISSION {
         let Some(topic_id) = meta.param.get(1) else {
             return Ok(());
@@ -3843,6 +3857,8 @@ fn confirm_loaded_activity_mission(
     }
     let rewards = if siracusano {
         std::borrow::Cow::Owned(act21side::claim_rewards(state, pkg, meta)?)
+    } else if is_act19side {
+        std::borrow::Cow::Owned(act19side::claim_rewards(state, pkg, meta)?)
     } else if lone_trail {
         std::borrow::Cow::Owned(act25side::claim_rewards(state, pkg, meta)?)
     } else if is_act29side {
@@ -3891,6 +3907,9 @@ fn confirm_loaded_activity_mission(
     complete_rewardless_activity_group(state, &meta.mission_group, group)?;
     if siracusano {
         crate::medal_progress::settle_siracusano_medals(state, pkg, now)?;
+    }
+    if is_act19side {
+        crate::medal_progress::settle_act19side_medals(state, pkg, now)?;
     }
     if lone_trail {
         crate::medal_progress::settle_lone_trail_medals(state, pkg, now)?;

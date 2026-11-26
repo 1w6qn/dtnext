@@ -543,6 +543,7 @@ impl ShardWorker {
         self.refresh_act13d5(uid, ts)?;
         self.refresh_act13side(uid, ts)?;
         self.refresh_act17side(uid, ts)?;
+        self.refresh_act19side(uid, ts)?;
         self.refresh_act20side(uid, ts)?;
         self.refresh_act29side(uid, ts)?;
         self.refresh_act21side(uid, ts)?;
@@ -617,6 +618,7 @@ impl ShardWorker {
         self.refresh_act13d5(uid, ts)?;
         self.refresh_act13side(uid, ts)?;
         self.refresh_act17side(uid, ts)?;
+        self.refresh_act19side(uid, ts)?;
         self.refresh_act20side(uid, ts)?;
         self.refresh_act29side(uid, ts)?;
         self.refresh_act21side(uid, ts)?;
@@ -2154,8 +2156,18 @@ impl ShardWorker {
     /// 模块 #8：/quest/unlockHideStage（准备成功并写 WAL 后解锁隐藏关；WAL op=91）。
     fn unlock_hide_stage(&mut self, uid: &str, now: i64, stage_id: &str) -> ShardResult {
         self.commit_quest_request(uid, now, OP_UNLOCK_HIDE_STAGE, |player, package| {
-            player.unlock_hide_stage_response(stage_id, package)
+            player.unlock_hide_stage_response(stage_id, package, now)
         })
+    }
+
+    fn refresh_act19side(&mut self, uid: &str, now: i64) -> Result<(), ShardError> {
+        self.commit_user_request_checked(uid, now, persist::OP_ACT19SIDE, |player, package| {
+            if let Some(package) = package {
+                dtnext_rules::act19side::refresh(&mut player.player, package, now)?;
+            }
+            Self::tower_bytes(Vec::new())
+        })?;
+        Ok(())
     }
 
     /// 模块 #8：/quest/editStageSixStarTag（词条保存；WAL op=275）。
@@ -4872,6 +4884,8 @@ impl ShardWorker {
                 self.append_activity_battle(uid, now, persist::OP_ACT24SIDE, &mut prepared)?;
             } else if dtnext_rules::act12side::is_stage(&outcome.stage_id) {
                 self.append_activity_battle(uid, now, persist::OP_ACT12SIDE, &mut prepared)?;
+            } else if dtnext_rules::act19side::stage_belongs(&outcome.stage_id) {
+                self.append_activity_battle(uid, now, persist::OP_ACT19SIDE, &mut prepared)?;
             } else if dtnext_rules::act25side::content::stage_belongs(&outcome.stage_id) {
                 self.append_activity_battle(uid, now, persist::OP_ACT25SIDE, &mut prepared)?;
             } else if dtnext_rules::act42side::stage_belongs(&outcome.stage_id) {
@@ -5102,6 +5116,14 @@ impl ShardWorker {
             Some(persist::OP_ACT36SIDE)
         } else if stage_id.is_some_and(dtnext_rules::act12side::is_stage) {
             Some(persist::OP_ACT12SIDE)
+        } else if stage_id.is_some_and(|stage| {
+            dtnext_rules::act19side::stage_belongs(stage)
+                || (stage == dtnext_rules::act19side::MAIN_ENTRY
+                    && !outcome.is_practice
+                    && outcome.complete_state >= 2
+                    && package.as_deref().is_some_and(|package| dtnext_rules::act19side::has_activity(package, now)))
+        }) {
+            Some(persist::OP_ACT19SIDE)
         } else if stage_id.is_some_and(dtnext_rules::act25side::content::stage_belongs) {
             Some(persist::OP_ACT25SIDE)
         } else if stage_id.is_some_and(dtnext_rules::act29side::stage_belongs) {
