@@ -25,6 +25,7 @@ mod act54side;
 mod act55side;
 mod activity_checkin;
 mod activity_mission;
+mod mainline_bp;
 mod april_fool;
 mod arcade;
 mod arkhub;
@@ -68,7 +69,7 @@ pub use request::{
     Act12SideCommand, Act24SideCommand, Act29SideCommand, Act35SideCommand, Act38SideCommand,
     FireworkWorkshopCommand,
     Act3D0Command, Act42SideCommand, Act44SideCommand, Act46SideCommand, Act54SideCommand, ActivityMissionClaim,
-    ArcadeCommand, ArkOdcCommand, ClueOp, MailGrantItem, Rlv2Command, ShardRequest,
+    ArcadeCommand, ArkOdcCommand, ClueOp, MailGrantItem, MainlineBpClaim, Rlv2Command, ShardRequest,
 };
 pub use router::{
     ControlError, ControlHandle, ControlPlayer, ControlPlayerMeta, ControlReply, ControlRequest,
@@ -562,6 +563,7 @@ impl ShardWorker {
         self.refresh_act54side(uid, ts)?;
         self.refresh_act55side(uid, ts)?;
         self.refresh_arcade(uid, ts)?;
+        self.refresh_mainline_bp(uid, ts)?;
         self.refresh_vec_break(uid, ts)?;
         self.refresh_arkodc(uid, ts)?;
         self.refresh_autochess(uid, ts)?;
@@ -640,6 +642,7 @@ impl ShardWorker {
         self.refresh_act54side(uid, ts)?;
         self.refresh_act55side(uid, ts)?;
         self.refresh_arcade(uid, ts)?;
+        self.refresh_mainline_bp(uid, ts)?;
         self.refresh_vec_break(uid, ts)?;
         self.refresh_arkodc(uid, ts)?;
         self.player_mut(uid).map_err(anyhow_to_shard)?;
@@ -5175,6 +5178,8 @@ impl ShardWorker {
             Some(OP_QUEST_BATTLE_FINISH)
         } else if volcano {
             Some(persist::OP_ACT27SIDE)
+        } else if outcome.mainline_bp && self.store.is_some() {
+            Some(persist::OP_MAINLINE_BP)
         } else {
             None
         };

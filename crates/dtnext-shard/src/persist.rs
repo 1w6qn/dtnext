@@ -1537,3 +1537,4 @@ pub const OP_ACT32SIDE: u16 = 334;
 
 /// 矢量突破的活动状态、战斗凭证及领奖，以已提交分区记录。
 pub const OP_VEC_BREAK: u16 = 335;
+pub const OP_MAINLINE_BP: u16 = 336;

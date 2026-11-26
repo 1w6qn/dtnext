@@ -164,6 +164,12 @@ pub enum Handler {
     Act54sideReading,
     /// `act55side-settle-game`
     Act55sideSettleGame,
+    /// `mainline-bp-reward-all`
+    MainlineBpRewardAll,
+    /// `mainline-bp-reward-inf`
+    MainlineBpRewardInf,
+    /// `mainline-bp-reward-milestone`
+    MainlineBpRewardMilestone,
     /// `activity-arcade-battle-finish`
     ActivityArcadeBattleFinish,
     /// `activity-arcade-battle-start`
@@ -1120,7 +1126,7 @@ pub struct Endpoint {
     pub client_types: bool,
 }
 
-pub const ENDPOINT_COUNT: usize = 557;
+pub const ENDPOINT_COUNT: usize = 560;
 
 pub static ENDPOINTS: &[Endpoint] = &[
     Endpoint { service: "/account/login", path: "/account/login", method: Method::Post, request: Some("LoginRequest"), response: "LoginResponse", envelope: EnvelopeKind::Plain, priority: 0, status: 200, implemented: true, source: "client-observed", handler: Some(Handler::Login), auth: false, client_surface: true, client_types: true },
@@ -1195,6 +1201,9 @@ pub static ENDPOINTS: &[Endpoint] = &[
     Endpoint { service: "/activity/actCheckinvs/sign", path: "/activity/actCheckinvs/sign", method: Method::Post, request: Some("ActivityCheckInVsSignRequest"), response: "ActivityCheckInResponse", envelope: EnvelopeKind::Delta, priority: 1, status: 200, implemented: true, source: "client-observed", handler: Some(Handler::ActivityCheckin), auth: true, client_surface: false, client_types: false },
     Endpoint { service: "/activity/actFlip/getGrandReward", path: "/activity/actFlip/getGrandReward", method: Method::Post, request: Some("ActivityFlipGetGrandRewardRequest"), response: "ActivityFlipGetGrandRewardResponse", envelope: EnvelopeKind::Delta, priority: 1, status: 200, implemented: true, source: "client-observed", handler: Some(Handler::ActivityCheckin), auth: true, client_surface: false, client_types: false },
     Endpoint { service: "/activity/actFlip/raffle", path: "/activity/actFlip/raffle", method: Method::Post, request: Some("ActivityFlipRaffleRequest"), response: "ActivityFlipRaffleResponse", envelope: EnvelopeKind::Delta, priority: 1, status: 200, implemented: true, source: "client-observed", handler: Some(Handler::ActivityCheckin), auth: true, client_surface: false, client_types: false },
+    Endpoint { service: "/activity/actMainlineBP/rewardAll", path: "/activity/actMainlineBP/rewardAll", method: Method::Post, request: Some("MainlineBpRewardAllRequest"), response: "MainlineBpRewardAllResponse", envelope: EnvelopeKind::Delta, priority: 1, status: 200, implemented: true, source: "client-decompiled", handler: Some(Handler::MainlineBpRewardAll), auth: true, client_surface: true, client_types: false },
+    Endpoint { service: "/activity/actMainlineBP/rewardInf", path: "/activity/actMainlineBP/rewardInf", method: Method::Post, request: Some("MainlineBpRewardInfRequest"), response: "MainlineBpRewardInfResponse", envelope: EnvelopeKind::Delta, priority: 1, status: 200, implemented: true, source: "client-decompiled", handler: Some(Handler::MainlineBpRewardInf), auth: true, client_surface: true, client_types: false },
+    Endpoint { service: "/activity/actMainlineBP/rewardMilestone", path: "/activity/actMainlineBP/rewardMilestone", method: Method::Post, request: Some("MainlineBpRewardMilestoneRequest"), response: "MainlineBpRewardMilestoneResponse", envelope: EnvelopeKind::Delta, priority: 1, status: 200, implemented: true, source: "client-decompiled", handler: Some(Handler::MainlineBpRewardMilestone), auth: true, client_surface: true, client_types: false },
     Endpoint { service: "/activity/actRewardOnly/getReward", path: "/activity/actRewardOnly/getReward", method: Method::Post, request: Some("ActivityRewardOnlyGetRewardRequest"), response: "ActivityRewardOnlyGetRewardResponse", envelope: EnvelopeKind::Delta, priority: 1, status: 200, implemented: true, source: "client-observed", handler: Some(Handler::ActivityCheckin), auth: true, client_surface: false, client_types: false },
     Endpoint { service: "/activity/actRewardOnly/setChoice", path: "/activity/actRewardOnly/setChoice", method: Method::Post, request: Some("ActivityRewardOnlySetChoiceRequest"), response: "ActivityRewardOnlySetChoiceResponse", envelope: EnvelopeKind::Delta, priority: 1, status: 200, implemented: true, source: "client-observed", handler: Some(Handler::ActivityCheckin), auth: true, client_surface: false, client_types: false },
     Endpoint { service: "/activity/arcade/battleFinish", path: "/activity/arcade/battleFinish", method: Method::Post, request: Some("ArcadeFinishBattleRequest"), response: "ArcadeFinishBattleResponse", envelope: EnvelopeKind::Delta, priority: 1, status: 200, implemented: true, source: "client-decompiled", handler: Some(Handler::ActivityArcadeBattleFinish), auth: true, client_surface: true, client_types: true },
@@ -1732,7 +1741,7 @@ pub mod surface {
         pub implemented: bool,
     }
 
-    pub const CODE_COUNT: usize = 474;
+    pub const CODE_COUNT: usize = 477;
 
     pub static ALL: &[ServiceCode] = &[
         ServiceCode { code: "LOGIN", path: "/account/login", kind: MatchKind::Exact, refs: 0, implemented: true },
@@ -1800,6 +1809,9 @@ pub mod surface {
         ServiceCode { code: "ACT54SIDE_GET_COLLECTION_REWARD", path: "/activity/act54side/getFinalReward", kind: MatchKind::Exact, refs: 0, implemented: true },
         ServiceCode { code: "ACT54SIDE_DIVINE", path: "/activity/act54side/reading", kind: MatchKind::Exact, refs: 0, implemented: true },
         ServiceCode { code: "SETTLE_GAME", path: "/activity/act55side/settleGame", kind: MatchKind::Exact, refs: 0, implemented: true },
+        ServiceCode { code: "CONFIRM_BP_ALL_REWAED", path: "/activity/actMainlineBP/rewardAll", kind: MatchKind::Exact, refs: 0, implemented: true },
+        ServiceCode { code: "CONFIRM_BP_UNLIMIT_REWAED", path: "/activity/actMainlineBP/rewardInf", kind: MatchKind::Exact, refs: 0, implemented: true },
+        ServiceCode { code: "CONFIRM_BP_LIMIT_REWARD", path: "/activity/actMainlineBP/rewardMilestone", kind: MatchKind::Exact, refs: 0, implemented: true },
         ServiceCode { code: "ARCADE_BATTLE_FINISH", path: "/activity/arcade/battleFinish", kind: MatchKind::Exact, refs: 1, implemented: true },
         ServiceCode { code: "ARCADE_BATTLE_START", path: "/activity/arcade/battleStart", kind: MatchKind::Exact, refs: 1, implemented: true },
         ServiceCode { code: "CONFIRM_MISSION", path: "/activity/confirmActivityMission", kind: MatchKind::Exact, refs: 0, implemented: true },
@@ -4139,6 +4151,63 @@ pub mod request {
             Ok(Self {
                 activity_id: body.required_string(&["activityId"])?,
                 position: body.required_i64(&["position"])?,
+            })
+        }
+    }
+
+    /// /activity/actMainlineBP/rewardAll 的请求体（MainlineBpRewardAllRequest；body mode strict-object）。
+    #[derive(Debug, Clone, Default, PartialEq)]
+    pub struct MainlineBpRewardAllRequest {
+        pub activity_id: String,
+        pub inf_milestone_cnt: i64,
+    }
+
+    impl MainlineBpRewardAllRequest {
+        pub const BODY_MODE: BodyMode = BodyMode::StrictObject;
+
+        pub fn parse(bytes: &[u8]) -> Result<Self, BodyError> {
+            let body = Body::parse(bytes, Self::BODY_MODE)?;
+            Ok(Self {
+                activity_id: body.required_string(&["activityId"])?,
+                inf_milestone_cnt: body.required_i64(&["infMilestoneCnt"])?,
+            })
+        }
+    }
+
+    /// /activity/actMainlineBP/rewardInf 的请求体（MainlineBpRewardInfRequest；body mode strict-object）。
+    #[derive(Debug, Clone, Default, PartialEq)]
+    pub struct MainlineBpRewardInfRequest {
+        pub activity_id: String,
+        pub inf_milestone_cnt: i64,
+    }
+
+    impl MainlineBpRewardInfRequest {
+        pub const BODY_MODE: BodyMode = BodyMode::StrictObject;
+
+        pub fn parse(bytes: &[u8]) -> Result<Self, BodyError> {
+            let body = Body::parse(bytes, Self::BODY_MODE)?;
+            Ok(Self {
+                activity_id: body.required_string(&["activityId"])?,
+                inf_milestone_cnt: body.required_i64(&["infMilestoneCnt"])?,
+            })
+        }
+    }
+
+    /// /activity/actMainlineBP/rewardMilestone 的请求体（MainlineBpRewardMilestoneRequest；body mode strict-object）。
+    #[derive(Debug, Clone, Default, PartialEq)]
+    pub struct MainlineBpRewardMilestoneRequest {
+        pub activity_id: String,
+        pub milestone_id: String,
+    }
+
+    impl MainlineBpRewardMilestoneRequest {
+        pub const BODY_MODE: BodyMode = BodyMode::StrictObject;
+
+        pub fn parse(bytes: &[u8]) -> Result<Self, BodyError> {
+            let body = Body::parse(bytes, Self::BODY_MODE)?;
+            Ok(Self {
+                activity_id: body.required_string(&["activityId"])?,
+                milestone_id: body.required_string(&["milestoneId"])?,
             })
         }
     }
@@ -13286,6 +13355,30 @@ pub mod response {
         ])
     }
 
+    /// /activity/actMainlineBP/rewardAll 的响应体（成功状态 200）。
+    pub fn mainline_bp_reward_all_body(reward: &[u8], delta: &[u8]) -> Vec<u8> {
+        body(&[
+            ("reward", Part::Json(reward)),
+            ("playerDataDelta", Part::Delta(delta)),
+        ])
+    }
+
+    /// /activity/actMainlineBP/rewardInf 的响应体（成功状态 200）。
+    pub fn mainline_bp_reward_inf_body(reward: &[u8], delta: &[u8]) -> Vec<u8> {
+        body(&[
+            ("reward", Part::Json(reward)),
+            ("playerDataDelta", Part::Delta(delta)),
+        ])
+    }
+
+    /// /activity/actMainlineBP/rewardMilestone 的响应体（成功状态 200）。
+    pub fn mainline_bp_reward_milestone_body(reward: &[u8], delta: &[u8]) -> Vec<u8> {
+        body(&[
+            ("reward", Part::Json(reward)),
+            ("playerDataDelta", Part::Delta(delta)),
+        ])
+    }
+
     /// /activity/arcade/battleFinish 的响应体（成功状态 200）。
     pub fn activity_arcade_battle_finish_body(result: i64, ap_fail_return: i64, exp_scale: &[u8], gold_scale: &[u8], item_return: &[u8], rewards: &[u8], first_rewards: &[u8], unlock_stages: &[u8], unusual_rewards: &[u8], override_rewards: &[u8], additional_rewards: &[u8], diamond_material_rewards: &[u8], furniture_rewards: &[u8], pry_result: &[u8], alert: &[u8], suggest_friend: bool, score: i64, prev_highest_score: i64, milestone_before: i64, milestone_add: i64, is_milestone_max: bool, unlock_badge_list: &[u8], delta: &[u8]) -> Vec<u8> {
         body(&[
@@ -16941,5 +17034,5 @@ pub mod response {
     }
 
     /// 生成的响应体编码函数数量。
-    pub const RESPONSE_COUNT: usize = 463;
+    pub const RESPONSE_COUNT: usize = 466;
 }
