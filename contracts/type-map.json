@@ -7,14 +7,14 @@
     "classes": 24518,
     "request_classes": 747,
     "response_classes": 686,
-    "paths": 487,
-    "both": 380,
+    "paths": 488,
+    "both": 381,
     "request_only": 3,
     "response_only": 2,
     "unmatched": 102,
     "bind_pairs": 13,
     "bind_hits": 13,
-    "manual_overrides": 245
+    "manual_overrides": 246
   },
   "ground_truth": [
     {
@@ -4413,6 +4413,45 @@
       },
       "envelope": "delta",
       "evidence": "PC 2.7.71 Torappu.Activity.Act4D0.Act4D0Service.UNLOCK_STORY 与同命名空间 DTO。2.7.91 仍含同名声明。"
+    },
+    {
+      "path": "/activity/typeAct5d0/getReward",
+      "request": {
+        "class": "Act5D0MileStoneRequest",
+        "confidence": "manual-override",
+        "base": null,
+        "fields": [
+          {
+            "name": "activityId",
+            "ty": "string"
+          },
+          {
+            "name": "rewardId",
+            "ty": "string"
+          }
+        ]
+      },
+      "response": {
+        "class": "Act5D0MileStoneItemResponse",
+        "confidence": "manual-override",
+        "base": "PlayerDeltaResponse",
+        "fields": [
+          {
+            "name": "playerDataDelta",
+            "ty": "PlayerDataDelta"
+          },
+          {
+            "name": "pushMessage",
+            "ty": "List<PlayerPushMessage>"
+          },
+          {
+            "name": "reward",
+            "ty": "List<ActivityItemModel>"
+          }
+        ]
+      },
+      "envelope": "delta",
+      "evidence": "PC 2.7.71 Torappu.Activity.Act5D0Service.GET_MILESTONE_ITEM_REWARD 与 Torappu.Activity.Act5D0.Act5D0MileStoneRequest、Act5D0MileStoneItemResponse。"
     },
     {
       "path": "/activity/typeAct9d0/readNews",

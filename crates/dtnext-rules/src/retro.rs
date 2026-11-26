@@ -102,6 +102,9 @@ pub fn unlock_retro_block(
     if retro_id == crate::act19side::RETRO {
         crate::act19side::seed_stage_entries(state, package, now)?;
     }
+    if retro_id == crate::act5d0::RETRO {
+        crate::act5d0::seed_stage_entries(state, package, now)?;
+    }
     if retro_id == crate::act25side::content::RETRO {
         crate::act25side::content::seed_stage_entries(state, package, now)?;
     }
