@@ -1,3 +1,4 @@
+use std::collections::BTreeMap;
 use std::io;
 
 use dtnext_shard::{ArkhubCommand, ShardRequest};
@@ -23,6 +24,8 @@ pub(super) struct Offer {
     to: String,
     from_creature: Value,
     to_creature: Value,
+    from_avatar: Vec<u8>,
+    to_avatar: Vec<u8>,
     created_at: i64,
     expires_at: i64,
 }
@@ -59,14 +62,22 @@ pub(super) async fn dispatch(
             let mut body = ProtoBuilder::new();
             let mut offers = gateway.exchanges.lock().expect("ArkHub exchanges");
             offers.retain(|_, offer| offer.expires_at > now);
+            let mut avatars = BTreeMap::new();
             for offer in offers.values().filter(|offer| match kind {
                 0 => &offer.from == uid,
                 1 => &offer.to == uid,
                 _ => false,
             }) {
                 body.bytes(1, offer.body().as_slice());
+                avatars.insert(&offer.from, &offer.from_avatar);
+                avatars.insert(&offer.to, &offer.to_avatar);
             }
             body.varint(2, kind);
+            for (uid, avatar) in avatars {
+                let mut entry = ProtoBuilder::new();
+                entry.string(1, uid).bytes(2, avatar);
+                body.bytes(3, entry.as_slice());
+            }
             Ok(vec![packet(GET_ALL_CREATURE_EXCHANGE_INFO_RESP, body)])
         }
         PRESET_CREATURE_EXCHANGE_REQ => {
@@ -83,12 +94,14 @@ pub(super) async fn dispatch(
             }
         }
         CREATE_CREATURE_EXCHANGE_REQ => {
-            let Some(to) = input
+            let Some(target) = input
                 .string(1)
                 .filter(|to| *to != uid && in_same_hall(context, uid, to))
+                .and_then(|to| gateway.connected_hall_session(to))
             else {
                 return Ok(vec![status(TARGET_LEFT, None)]);
             };
+            let to = &target.uid;
             let outgoing = input.num(2).unwrap_or_default();
             let incoming = input.num(3).unwrap_or_default();
             let Some(from) = shard(context, uid, "inspect", json!({"outgoing": outgoing})).await
@@ -111,6 +124,8 @@ pub(super) async fn dispatch(
                 to: to.to_owned(),
                 from_creature: from["creature"].clone(),
                 to_creature: to_info["creature"].clone(),
+                from_avatar: session.scene.avatar.clone(),
+                to_avatar: target.scene.avatar,
                 created_at: now,
                 expires_at: now.saturating_add(from["ttl"].as_i64().unwrap_or_default()),
             };
@@ -120,13 +135,23 @@ pub(super) async fn dispatch(
             {
                 let mut offers = gateway.exchanges.lock().expect("ArkHub exchanges");
                 offers.retain(|_, offer| offer.expires_at > now);
-                if !in_same_hall(context, uid, to) || offers.len() >= 1024 || offers.contains_key(&key) {
+                if !in_same_hall(context, uid, to)
+                    || offers.len() >= 1024
+                    || offers.contains_key(&key)
+                {
                     return Ok(vec![status(INVALID, None)]);
                 }
                 offers.insert(key.clone(), offer);
             }
-            if command(context, uid, "recordExchangeRequest", json!({})).await.is_none() {
-                gateway.exchanges.lock().expect("ArkHub exchanges").remove(&key);
+            if command(context, uid, "recordExchangeRequest", json!({}))
+                .await
+                .is_none()
+            {
+                gateway
+                    .exchanges
+                    .lock()
+                    .expect("ArkHub exchanges")
+                    .remove(&key);
                 return Ok(vec![status(INVALID, None)]);
             }
             gateway.notify(to, notify);
@@ -191,7 +216,10 @@ fn in_same_hall(context: &Context, from: &str, to: &str) -> bool {
 }
 
 fn friends(context: &Context, from: &str, to: &str) -> bool {
-    context.state.social().read(|social| social.has_friend(from, to))
+    context
+        .state
+        .social()
+        .read(|social| social.has_friend(from, to))
 }
 
 async fn settle(context: &Context, offer: &Offer) -> io::Result<bool> {
@@ -246,7 +274,10 @@ async fn commit(context: &Context, uid: &str, args: Value) -> io::Result<bool> {
         .try_send(ShardRequest::Arkhub {
             uid: uid.to_owned(),
             now: context.clock.server_time_seconds(),
-            command: ArkhubCommand::Exchange { action: "commit", args },
+            command: ArkhubCommand::Exchange {
+                action: "commit",
+                args,
+            },
             reply,
         })
         .is_err()
@@ -267,7 +298,11 @@ async fn apply(context: &Context, uid: &str, id: &str) -> Option<Packet> {
             return Some(packet(CREATURE_ALTER_NOTIFY, body));
         }
     }
-    tracing::warn!(uid, exchange_id = id, "ArkHub committed exchange change unavailable");
+    tracing::warn!(
+        uid,
+        exchange_id = id,
+        "ArkHub committed exchange change unavailable"
+    );
     None
 }
 

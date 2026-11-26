@@ -5,6 +5,7 @@ use std::time::{Duration, Instant};
 use rand::{rngs::OsRng, RngCore};
 use serde_json::{json, Value};
 
+use super::duel_round::{Lineup, RoundResult, BATTLE, LOADING, PREPARE, SETTLE};
 use super::messages::*;
 use super::play::{
     code_body, joined_packet, now_millis, number, player_alter, response, reward_items,
@@ -14,10 +15,6 @@ use super::{command, error_packet, fields, packet, with_sequence, Context, Packe
 
 const MATCHING: u64 = 0x200;
 const DUEL_BATTLE: u64 = 0x800;
-const LOADING: u64 = 1;
-const PREPARE: u64 = 2;
-const BATTLE: u64 = 3;
-const SETTLE: u64 = 5;
 const OK: u64 = 100;
 const UNAVAILABLE: u64 = 204;
 const FINISHED: u64 = 205;
@@ -53,19 +50,17 @@ struct Game {
     until: Instant,
     end_time: u64,
     players: BTreeMap<String, Player>,
-    winners: Vec<String>,
+    rounds: Vec<RoundResult>,
     winner: Option<String>,
     terminated: bool,
 }
 
 struct Player {
-    available: BTreeSet<u64>,
-    deployed: Vec<(u64, Vec<u8>)>,
-    used: BTreeSet<u64>,
+    lineup: Lineup,
     started: bool,
     loaded: bool,
     prepared: bool,
-    vote: Option<String>,
+    report: Option<Option<String>>,
     finished: bool,
 }
 
@@ -79,18 +74,15 @@ impl Game {
                     .as_array()
                     .into_iter()
                     .flatten()
-                    .filter_map(|creature| creature["uniqueId"].as_u64())
-                    .collect();
+                    .filter_map(|creature| creature["uniqueId"].as_u64());
                 (
                     entry.uid.clone(),
                     Player {
-                        available,
-                        deployed: Vec::new(),
-                        used: BTreeSet::new(),
+                        lineup: Lineup::new(available, number(&info, "characterLimit") as usize),
                         started: false,
                         loaded: false,
                         prepared: false,
-                        vote: None,
+                        report: None,
                         finished: false,
                     },
                 )
@@ -102,13 +94,13 @@ impl Game {
             id: format!("arkhub:{battle_id}"),
             battle_id,
             mode,
-            seed: u64::from(OsRng.next_u32()),
+            seed: u64::from(OsRng.next_u32() & i32::MAX as u32),
             round: 1,
             stage: LOADING,
             until: Instant::now(),
             end_time: 0,
             players,
-            winners: Vec::new(),
+            rounds: Vec::new(),
             winner: None,
             terminated: false,
         };
@@ -128,78 +120,16 @@ impl Game {
             .varint(2, self.round)
             .varint(3, self.end_time)
             .varint(4, self.seed);
-        if self.stage == BATTLE {
-            for (uid, player) in &self.players {
-                let mut lineup = ProtoBuilder::new();
-                for (_, slot) in &player.deployed {
-                    lineup.bytes(1, slot);
-                }
-                lineup.packed_varints(2, player.used.iter().copied());
-                let mut entry = ProtoBuilder::new();
-                entry.string(1, uid).bytes(2, lineup.as_slice());
-                body.bytes(5, entry.as_slice());
-            }
-        }
         body
-    }
-
-    fn advance(&mut self, context: &Context) {
-        let expired = Instant::now() >= self.until;
-        match self.stage {
-            LOADING if self.players.values().all(|player| player.loaded) => {
-                self.stage(context, PREPARE, number(&self.info, "prepareMs"));
-            }
-            PREPARE if expired || self.players.values().all(|player| player.prepared) => {
-                for player in self.players.values_mut() {
-                    player
-                        .used
-                        .extend(player.deployed.iter().map(|(id, _)| *id));
-                }
-                self.stage(context, BATTLE, number(&self.info, "battleMs"));
-            }
-            BATTLE => {
-                let winner = self
-                    .players
-                    .values()
-                    .next()
-                    .and_then(|player| player.vote.clone());
-                if let Some(winner) = winner.filter(|winner| {
-                    self.players
-                        .values()
-                        .all(|player| player.vote.as_ref() == Some(winner))
-                }) {
-                    self.winners.push(winner.clone());
-                    let rounds = number(&self.info, "maxRounds").max(1);
-                    if self.winners.iter().filter(|uid| **uid == winner).count() as u64 > rounds / 2
-                        || self.round >= rounds
-                    {
-                        self.winner = Some(winner);
-                        self.stage(context, SETTLE, 300_000);
-                    } else {
-                        self.round += 1;
-                        for player in self.players.values_mut() {
-                            player.prepared = false;
-                            player.deployed.clear();
-                            player.vote = None;
-                        }
-                        self.stage(context, PREPARE, number(&self.info, "prepareMs"));
-                    }
-                } else if expired {
-                    self.terminate(context);
-                }
-            }
-            LOADING if expired => self.terminate(context),
-            _ => {}
-        }
-    }
-
-    fn terminate(&mut self, context: &Context) {
-        self.terminated = true;
-        self.stage(context, SETTLE, 300_000);
     }
 
     fn stage_packet(&self, uid: &str, reward: &Value) -> Packet {
         let mut body = self.body();
+        if self.stage == BATTLE {
+            for (uid, player) in &self.players {
+                body.bytes(5, player.lineup.battle_entry(uid).as_slice());
+            }
+        }
         if self.stage == SETTLE {
             let mut result = code_body(if self.terminated {
                 2
@@ -210,14 +140,81 @@ impl Game {
                 result.string(2, winner);
             }
             reward_items(&mut result, 3, reward);
-            for winner in &self.winners {
-                let mut round = ProtoBuilder::new();
-                round.string(1, winner);
-                result.bytes(4, round.as_slice());
+            for round in &self.rounds {
+                result.bytes(4, round.packet_body().as_slice());
             }
             body.bytes(6, result.as_slice());
         }
         packet(DUEL_STAGE_CHANGE_NOTIFY, body)
+    }
+
+    fn advance(&mut self, context: &Context) {
+        let expired = Instant::now() >= self.until;
+        match self.stage {
+            LOADING if self.players.values().all(|player| player.loaded) => {
+                self.stage(context, PREPARE, number(&self.info, "prepareMs"));
+            }
+            PREPARE if expired || self.players.values().all(|player| player.prepared) => {
+                self.stage(context, BATTLE, number(&self.info, "battleMs"));
+            }
+            BATTLE if self.players.values().all(|player| player.report.is_some()) => {
+                let mut claims = self
+                    .players
+                    .values()
+                    .filter_map(|player| player.report.as_ref().and_then(Option::as_ref));
+                let winner = claims.next().cloned();
+                if claims.any(|claim| Some(claim) != winner.as_ref()) {
+                    if expired {
+                        self.terminate(context);
+                    }
+                    return;
+                }
+                self.finish_round(context, winner);
+            }
+            LOADING | BATTLE if expired => self.terminate(context),
+            _ => {}
+        }
+    }
+
+    fn terminate(&mut self, context: &Context) {
+        self.terminated = true;
+        self.stage(context, SETTLE, 300_000);
+    }
+
+    fn finish_round(&mut self, context: &Context, winner: Option<String>) {
+        self.rounds.push(RoundResult::new(
+            winner,
+            self.players
+                .iter()
+                .map(|(uid, player)| (uid.as_str(), &player.lineup)),
+        ));
+        let max_rounds = number(&self.info, "maxRounds").max(1);
+        let mut wins = BTreeMap::<&str, u64>::new();
+        for winner in self
+            .rounds
+            .iter()
+            .filter_map(|round| round.winner.as_deref())
+        {
+            *wins.entry(winner).or_default() += 1;
+        }
+        let mut ranks = wins.into_iter().collect::<Vec<_>>();
+        ranks.sort_unstable_by_key(|&(_, wins)| std::cmp::Reverse(wins));
+        let lead = ranks
+            .first()
+            .copied()
+            .filter(|&(_, wins)| ranks.get(1).is_none_or(|&(_, second)| wins > second));
+        if self.round >= max_rounds || lead.is_some_and(|(_, wins)| wins > max_rounds / 2) {
+            self.winner = lead.map(|(uid, _)| uid.to_owned());
+            self.stage(context, SETTLE, 300_000);
+        } else {
+            self.round += 1;
+            for player in self.players.values_mut() {
+                player.prepared = false;
+                player.lineup.next_round();
+                player.report = None;
+            }
+            self.stage(context, PREPARE, number(&self.info, "prepareMs"));
+        }
     }
 }
 
@@ -252,11 +249,13 @@ pub(super) fn join(
         .iter()
         .filter(|entry| {
             entry.queue == queue
-                && gateway.connected_hall_session(&entry.uid).is_some_and(|peer| {
-                    // 入队先于连接发布状态，匹配状态以队列为准。
-                    peer.token == entry.token
-                        && queue.table.is_none_or(|(id, _)| peer.scene.room.id == id)
-                })
+                && gateway
+                    .connected_hall_session(&entry.uid)
+                    .is_some_and(|peer| {
+                        // 入队先于连接发布状态，匹配状态以队列为准。
+                        peer.token == entry.token
+                            && queue.table.is_none_or(|(id, _)| peer.scene.room.id == id)
+                    })
         })
         .take(count - 1)
         .map(|entry| entry.uid.clone())
@@ -358,21 +357,10 @@ pub(super) async fn poll(session: &mut Session, context: &Context) -> Vec<Packet
     let result = if terminated {
         Value::Null
     } else {
-        if command(
-            context,
-            uid,
-            "registerMultiplayerDuel",
-            json!({"battleId": battle_id, "modeType": mode}),
-        )
-        .await
-        .is_none()
-        {
-            return Vec::new();
-        }
         let Some(result) = command(
             context,
             uid,
-            "settleDuel",
+            "settleMultiplayerDuel",
             json!({"battleId": battle_id, "modeType": mode, "win": win}),
         )
         .await
@@ -461,20 +449,9 @@ pub(super) async fn dispatch(
             LOADING_FINISH_REQ if battle && player.started => player.loaded = true,
             LEAVE_DUEL_REQ if battle && game.stage != SETTLE => game.terminate(context),
             ROUND_PREPARE_REQ if expected && game.stage == PREPARE => {
-                let mut slots = BTreeSet::new();
-                let mut deployed = Vec::new();
-                for bytes in req.messages(3) {
-                    let id = fields(bytes)?.num(1).unwrap_or_default();
-                    if !player.available.contains(&id)
-                        || player.used.contains(&id)
-                        || !slots.insert(id)
-                        || deployed.len() as u64 >= number(&game.info, "characterLimit")
-                    {
-                        return Ok(vec![error_packet(UNAVAILABLE)]);
-                    }
-                    deployed.push((id, bytes.to_vec()));
+                if !player.lineup.prepare(&req)? {
+                    return Ok(vec![error_packet(UNAVAILABLE)]);
                 }
-                player.deployed = deployed;
                 player.prepared = req.num(2) == Some(1);
                 let mut state = ProtoBuilder::new();
                 state.string(1, uid).varint(2, u64::from(player.prepared));
@@ -490,13 +467,22 @@ pub(super) async fn dispatch(
             DUEL_ROUND_RESULT_REPORT_REQ
                 if expected && game.stage == BATTLE && req.num(2) == Some(game.round) =>
             {
-                if let Some(winner) = req.string(3).filter(|winner| !winner.is_empty()) {
-                    if !game.players.contains_key(winner) {
-                        return Ok(vec![error_packet(UNAVAILABLE)]);
-                    }
-                    game.players.get_mut(uid).expect("registered duelist").vote =
-                        Some(winner.to_owned());
+                let winner = req.string(3).filter(|winner| !winner.is_empty());
+                if winner.is_some_and(|winner| !game.players.contains_key(winner))
+                    || (winner.is_none() && req.bytes(4).is_none())
+                {
+                    return Ok(vec![error_packet(UNAVAILABLE)]);
                 }
+                let report = game.players.get_mut(uid).expect("registered duelist");
+                let winner = winner.map(str::to_owned);
+                if report
+                    .report
+                    .as_ref()
+                    .is_some_and(|previous| previous != &winner)
+                {
+                    return Ok(vec![error_packet(UNAVAILABLE)]);
+                }
+                report.report = Some(winner);
             }
             UPLOAD_BATTLE_DATA_REQ if expected => {}
             _ => return Ok(vec![error_packet(FINISHED)]),

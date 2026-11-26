@@ -12,8 +12,46 @@ use super::{
 const OK: u64 = 100;
 const FAILED: u64 = 606;
 
+#[derive(Clone, Default)]
+pub(super) struct Display {
+    pub(super) visible_id: u64,
+    selected_id: u64,
+    album_id: u64,
+    show_nickname: bool,
+    hidden: bool,
+    remaining: u64,
+}
+
+impl Display {
+    fn new(settings: &Value, remaining: u64) -> Self {
+        Self {
+            visible_id: num(settings, "visiblePixelArtId"),
+            selected_id: num(settings, "displayPixelArtId"),
+            album_id: num(settings, "albumDisplayId"),
+            show_nickname: settings["showNickname"] == true,
+            hidden: settings["hideDisplay"] == true,
+            remaining,
+        }
+    }
+
+    pub(super) fn profile(profile: &Value, now: i64) -> Self {
+        let period = arkhub_pixel_publish_period(now);
+        let remaining = ARKHUB_PIXEL_PUBLISH_LIMIT
+            .saturating_sub(num(&profile["local"]["pixelPublishPeriod"], period));
+        Self::new(&profile["pixelDisplay"], remaining)
+    }
+
+    fn write_delta(&self, body: &mut ProtoBuilder) {
+        body.varint(5, self.selected_id)
+            .varint(6, u64::from(self.show_nickname))
+            .varint(7, self.album_id)
+            .varint(9, self.remaining)
+            .varint(11, u64::from(self.hidden));
+    }
+}
+
 pub(super) async fn dispatch(
-    session: &Session,
+    session: &mut Session,
     context: &Context,
     frame: &Frame,
 ) -> io::Result<Option<Vec<Packet>>> {
@@ -99,14 +137,13 @@ pub(super) async fn dispatch(
                     PUBLISH_PIXEL_ART_REQ => {
                         change
                             .bytes(1, creation(id, &row).as_slice())
-                            .varint(9, num(&row, "remainingPublishCount"))
-                            .varint(10, id);
+                            .packed_varints(10, [id]);
                     }
                     DELETE_PIXEL_ART_REQ => {
-                        change.varint(2, id);
+                        change.packed_varints(2, [id]);
                     }
                     _ => {
-                        change.varint(4, id);
+                        change.packed_varints(4, [id]);
                     }
                 }
             } else {
@@ -123,15 +160,44 @@ pub(super) async fn dispatch(
                 .ok()
                 .flatten();
             if owner != uid && row.is_some_and(|row| row["uid"] == owner) {
+                let creator = command(context, owner, "pixelCreator", json!({}))
+                    .await
+                    .unwrap_or_default();
                 if let Some(row) = command(
                     context,
                     uid,
                     "collectPixelArt",
-                    json!({"id": id, "uid": owner}),
+                    json!({
+                        "id": id, "uid": owner, "showNickname": creator["showNickname"],
+                        "nickname": text(&creator, "nickname"),
+                        "nickNumber": text(&creator, "nickNumber"),
+                    }),
                 )
                 .await
                 {
                     change.bytes(3, collection(id, &row).as_slice());
+                    if let Some(image) = command(
+                        context,
+                        owner,
+                        "recordPixelCollector",
+                        json!({"id": id, "collector": uid}),
+                    )
+                    .await
+                    {
+                        if let Some(settings) =
+                            command(context, owner, "pixelSettings", json!({})).await
+                        {
+                            let display =
+                                Display::new(&settings, num(&settings, "remainingPublishCount"));
+                            let mut update = ProtoBuilder::new();
+                            update.bytes(1, creation(id, &image).as_slice());
+                            display.write_delta(&mut update);
+                            context
+                                .state
+                                .arkhub()
+                                .notify(owner, packet(PIXEL_ART_ALTER_NOTIFY, update));
+                        }
+                    }
                 } else {
                     output.push(error_packet(FAILED));
                 }
@@ -145,17 +211,18 @@ pub(super) async fn dispatch(
         | SET_PIXEL_ART_SHOW_DISPLAY_REQ => {
             let body = fields(&frame.body)?;
             let id = body.num(1).unwrap_or_default();
-            let (action, field) = match frame.sub_id {
-                SET_PIXEL_ART_DISPLAY_REQ => ("setPixelArtDisplay", 5),
-                SET_PIXEL_ART_ALBUM_DISPLAY_REQ => ("setPixelArtAlbumDisplay", 7),
-                SET_PIXEL_ART_NICKNAME_VISIBLE_REQ => ("setPixelArtNicknameVisible", 6),
-                _ => ("setPixelArtShowDisplay", 11),
+            let action = match frame.sub_id {
+                SET_PIXEL_ART_DISPLAY_REQ => "setPixelArtDisplay",
+                SET_PIXEL_ART_ALBUM_DISPLAY_REQ => "setPixelArtAlbumDisplay",
+                SET_PIXEL_ART_NICKNAME_VISIBLE_REQ => "setPixelArtNicknameVisible",
+                _ => "setPixelArtShowDisplay",
             };
             if command(context, uid, action, json!({"id": id}))
                 .await
                 .is_some()
             {
-                change.varint(field, id);
+                output.push(display_delta(session, context, change).await);
+                return Ok(Some(output));
             } else {
                 output.push(error_packet(FAILED));
             }
@@ -163,12 +230,28 @@ pub(super) async fn dispatch(
         _ => return Ok(None),
     }
     if !change.as_slice().is_empty() {
-        output.push(packet(PIXEL_ART_ALTER_NOTIFY, change));
+        output.push(display_delta(session, context, change).await);
     }
     Ok(Some(output))
 }
 
-pub(super) fn document(local: &Value, now: i64) -> ProtoBuilder {
+async fn display_delta(session: &mut Session, context: &Context, mut body: ProtoBuilder) -> Packet {
+    if let Some(settings) = command(context, &session.uid, "pixelSettings", json!({})).await {
+        session.scene.pixel = Display::new(&settings, num(&settings, "remainingPublishCount"));
+    }
+    session.scene.pixel.write_delta(&mut body);
+    packet(PIXEL_ART_ALTER_NOTIFY, body)
+}
+
+pub(super) async fn npc_reward(session: &mut Session, context: &Context, id: &str) -> Packet {
+    let mut body = ProtoBuilder::new();
+    body.string(8, id);
+    display_delta(session, context, body).await
+}
+
+pub(super) fn document(profile: &Value, now: i64) -> ProtoBuilder {
+    let local = &profile["local"];
+    let display = Display::profile(profile, now);
     let mut doc = ProtoBuilder::new();
     if let Some(album) = local["album"].as_object() {
         for (key, value) in album {
@@ -184,15 +267,19 @@ pub(super) fn document(local: &Value, now: i64) -> ProtoBuilder {
             }
         }
     }
-    let period = arkhub_pixel_publish_period(now);
-    let remaining =
-        ARKHUB_PIXEL_PUBLISH_LIMIT.saturating_sub(num(&local["pixelPublishPeriod"], period));
-    doc.varint(3, num(&local["setPixelArtDisplay"], "id"))
-        .varint(4, num(&local["setPixelArtNicknameVisible"], "id"))
-        .varint(5, num(&local["setPixelArtAlbumDisplay"], "id"))
-        .varint(7, remaining)
+    doc.varint(3, display.selected_id)
+        .varint(4, u64::from(display.show_nickname))
+        .varint(5, display.album_id)
+        .varint(7, display.remaining)
         .varint(8, now as u64)
-        .varint(10, num(&local["setPixelArtShowDisplay"], "id"));
+        .varint(10, u64::from(display.hidden));
+    if let Some(obtained) = local["npcPixelArts"].as_object() {
+        for (id, value) in obtained {
+            if value == true {
+                doc.string(6, id);
+            }
+        }
+    }
     doc
 }
 
@@ -204,7 +291,8 @@ fn creation(id: u64, row: &Value) -> ProtoBuilder {
         .varint(4, num(row, "created"))
         .varint(5, num(row, "updated"))
         .varint(6, num(row, "publishedAt"))
-        .varint(7, num(row, "revision"));
+        .varint(7, num(row, "revision"))
+        .varint(8, num(row, "collectedCount"));
     body
 }
 
@@ -212,7 +300,9 @@ fn collection(id: u64, row: &Value) -> ProtoBuilder {
     let mut body = ProtoBuilder::new();
     body.varint(1, id)
         .string(2, text(row, "uid"))
-        .varint(5, 1)
+        .string(3, text(row, "nickname"))
+        .string(4, text(row, "nickNumber"))
+        .varint(5, u64::from(row["anonymous"] != false))
         .varint(6, num(row, "collectedAt"));
     body
 }

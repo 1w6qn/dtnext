@@ -6,8 +6,10 @@ use crate::RuleError;
 
 mod dex;
 mod invitation;
+mod npc_pixel;
 
 pub use dex::{apply_exchange, prepare_exchange};
+pub use npc_pixel::grant_npc_duel_pixel;
 
 pub const ACTIVITY_ID: &str = "act1arkhub";
 pub const HUB: &[&str] = &["activity", "ARK_HUB", ACTIVITY_ID];
@@ -38,25 +40,39 @@ pub fn configuration(package: &Package) -> Option<dtnext_data::Record<'_>> {
         .table("Value")
 }
 
-pub fn initialize(state: &mut PlayerState, package: Option<&Package>) -> Result<(), RuleError> {
+fn initialize(state: &mut PlayerState) -> Result<(), RuleError> {
+    let coin = state
+        .get_i64(COIN)
+        .or_else(|| state.get_i64(SHOP_COIN))
+        .unwrap_or_default();
     if state.get(HUB).is_none() {
-        let coin = state.get_i64(SHOP_COIN).unwrap_or(0);
         let secretary = state.get(&["status", "secretary"]).unwrap_or(json!(""));
         let skin = state
             .get(&["status", "secretarySkinId"])
             .unwrap_or(json!(""));
+        let special = state
+            .get(&["status", "secretarySkinSp"])
+            .unwrap_or(json!(false));
         write(
             state,
             HUB,
             json!({
                 "coin": coin, "secretary": secretary, "secretarySkinId": skin,
-                "secretarySkinSp": false, "protectTs": -1, "squads": [],
+                "secretarySkinSp": special, "protectTs": -1, "squads": [],
                 "globalBan": false, "reviewedPixelArts": {}
             }),
         )?;
     }
-    if let Some(package) = package {
-        update_missions(state, package, None)?;
+    if state.get_i64(COIN).is_none() {
+        state.set_i64(COIN, coin)?;
+    }
+    if state.get(&["tshop", "shop_act1arkhub"]).is_none() {
+        state.set_value(
+            &["tshop", "shop_act1arkhub"],
+            json!({"coin": coin, "info": [], "progressInfo": {}}),
+        )?;
+    } else if state.get_i64(SHOP_COIN).is_none() {
+        state.set_i64(SHOP_COIN, coin)?;
     }
     Ok(())
 }
@@ -68,48 +84,64 @@ pub fn execute(
     action: &str,
     args: &Value,
 ) -> Result<Value, RuleError> {
-    initialize(state, None)?;
+    if matches!(action, "enterHall" | "profile" | "syncInfo") {
+        check_entry(state, package, now, action == "syncInfo")?;
+    }
+    initialize(state)?;
     let response = match action {
         "syncInfo" | "enterHall" | "getFriendUidList" | "getPixelArt" => json!({}),
         "profile" => json!({
             "nickname": state.get(&["status", "nickName"]).unwrap_or(json!("")),
             "nickNumber": state.get(&["status", "nickNumber"]).unwrap_or(json!("")),
             "level": state.get_i64(&["status", "level"]).unwrap_or(1),
+            "sceneSpawn": args["mapId"].as_i64().and_then(|map| scene_spawn(package?, map)),
             "hub": state.get(HUB),
             "local": state.get(PRIVATE),
+            "pixelDisplay": pixel_display(state),
             "dex": dex::execute(state, package, now, "profileDex", args)?,
         }),
         "setSecretary" => {
             let secretary = text(args, "secretary", 80)?;
             let skin = text(args, "secretarySkinId", 100)?;
             let special = args["secretarySkinSp"].as_bool().unwrap_or_default();
+            let package =
+                package.ok_or_else(|| RuleError::internal("内容包未加载，无法校验参展形象"))?;
+            crate::char_rotation::validate_owned_appearance(state, package, secretary, skin)?;
             write(state, &hub("secretary"), json!(secretary))?;
             write(state, &hub("secretarySkinId"), json!(skin))?;
             write(state, &hub("secretarySkinSp"), json!(special))?;
             json!({"result": 0})
         }
         "setSquad" => {
+            let content = dex::Content::load(package)?;
+            let max_slots = content.limit("OperatorTeamSize")?;
             let index = args["index"]
                 .as_u64()
                 .filter(|n| *n < 4)
                 .ok_or_else(invalid)? as usize;
-            let slots = args["slots"]
-                .as_array()
-                .filter(|list| list.len() <= 12)
-                .ok_or_else(invalid)?;
+            let slots = crate::quest::parse_slots(&args["slots"])?;
+            if slots.len() > max_slots {
+                return Err(invalid());
+            }
             let mut inst_ids = std::collections::BTreeSet::new();
-            for slot in slots.iter().filter(|slot| !slot.is_null()) {
-                let id = slot["charInstId"]
-                    .as_i64()
-                    .filter(|id| *id >= 0)
-                    .ok_or_else(invalid)?;
+            for slot in slots.iter().flatten() {
+                let id = slot.char_inst_id;
                 if id != 0
-                    && (!inst_ids.insert(id)
+                    && (id < 0
+                        || !inst_ids.insert(id)
                         || state.get(&["troop", "chars", &id.to_string()]).is_none())
                 {
                     return Err(invalid());
                 }
             }
+            let slots: Vec<_> = slots
+                .iter()
+                .map(|slot| {
+                    slot.as_ref()
+                        .map(crate::quest::slot_json)
+                        .unwrap_or(Value::Null)
+                })
+                .collect();
             let mut squads = state
                 .get(&hub("squads"))
                 .and_then(|v| v.as_array().cloned())
@@ -203,16 +235,45 @@ pub fn execute(
             json!({})
         }
         "updateSettings" => {
-            let updates = args.as_object().filter(|map| map.len() <= 64).ok_or_else(invalid)?;
-            let mut saved = state.get(&private("settings")).and_then(|value| value.as_object().cloned()).unwrap_or_default();
+            let updates = args
+                .as_object()
+                .filter(|map| map.len() <= 64)
+                .ok_or_else(invalid)?;
+            let mut saved = state
+                .get(&private("settings"))
+                .and_then(|value| value.as_object().cloned())
+                .unwrap_or_default();
             saved.extend(updates.clone());
             write(state, &private("settings"), Value::Object(saved))?;
             json!({})
+        }
+        "pixelCreator" => {
+            let display = pixel_display(state);
+            json!({
+                "showNickname": display["showNickname"],
+                "nickname": state.get(&["status", "nickName"]),
+                "nickNumber": state.get(&["status", "nickNumber"]),
+            })
+        }
+        "pixelSettings" => {
+            let mut display = pixel_display(state);
+            let used = state
+                .get_i64(&[
+                    "dnExt",
+                    "arkhub",
+                    "pixelPublishPeriod",
+                    pixel_publish_period(now),
+                ])
+                .unwrap_or_default();
+            display["remainingPublishCount"] =
+                json!(PIXEL_PUBLISH_LIMIT.saturating_sub(used.max(0) as u64));
+            display
         }
         "savePixelArt"
         | "publishPixelArt"
         | "deletePixelArt"
         | "collectPixelArt"
+        | "recordPixelCollector"
         | "deletePixelArtCollection"
         | "setPixelArtAlbumDisplay"
         | "setPixelArtDisplay"
@@ -221,10 +282,57 @@ pub fn execute(
         _ => dex::execute(state, package, now, action, args)?,
     };
     if let Some(package) = package {
-        update_missions(state, package, Some(now))?;
+        update_missions(state, package, now)?;
         update_medals(state, package, now)?;
     }
     Ok(response)
+}
+
+fn check_entry(
+    state: &mut PlayerState,
+    package: Option<&Package>,
+    now: i64,
+    reward_period: bool,
+) -> Result<(), RuleError> {
+    if state
+        .get_i64(&["dungeon", "stages", "main_01-10", "state"])
+        .unwrap_or_default()
+        < 3
+    {
+        return Err(RuleError::bad_request("奇象巡展需要通关主线 1-10"));
+    }
+    let entries = package
+        .and_then(|package| package.root_record(TABLE, ROOT))
+        .and_then(|root| root.list("BasicInfo"))
+        .ok_or_else(|| RuleError::internal("奇象巡展活动日历未加载"))?;
+    let event = (0..entries.len())
+        .filter_map(|index| entries.table(index))
+        .find(|entry| entry.str("Key") == Some(ACTIVITY_ID))
+        .and_then(|entry| entry.table("Value"))
+        .ok_or_else(|| RuleError::bad_request("奇象巡展未开放"))?;
+    let start = event.i64("StartTime").unwrap_or_default();
+    let end = event.i64("EndTime").unwrap_or_default();
+    let deadline = if reward_period {
+        event.i64("RewardEndTime").unwrap_or(end).max(end)
+    } else {
+        end
+    };
+    if now < start || now > deadline {
+        return Err(RuleError::bad_request("奇象巡展未开放"));
+    }
+    Ok(())
+}
+
+fn scene_spawn(package: &Package, map: i64) -> Option<[f32; 3]> {
+    let scenes = package
+        .record("arkvent_table", "ArkventDataMap", ACTIVITY_ID)?
+        .list("SceneDataMap")?;
+    let position = (0..scenes.len())
+        .filter_map(|index| scenes.table(index))
+        .find(|entry| entry.i64("Key") == Some(map))?
+        .table("Value")?
+        .table("SpawnPos")?;
+    Some(["X", "Y", "Z"].map(|axis| position.f32(axis).unwrap_or_default()))
 }
 
 fn pixel_state(
@@ -306,7 +414,9 @@ fn pixel_state(
         }
         "deletePixelArt" => {
             state.remove_value(&album).map_err(internal)?;
-            Ok(json!({}))
+            clear_pixel_selection(state, "setPixelArtDisplay", &id)?;
+            clear_pixel_selection(state, "setPixelArtAlbumDisplay", &id)?;
+            Ok(pixel_display(state))
         }
         "collectPixelArt" => {
             if state.get(&collection).is_none() {
@@ -317,7 +427,13 @@ fn pixel_state(
                 if uid.is_empty() || count >= 30 {
                     return Err(RuleError::bad_request("画像收藏无效或已满"));
                 }
-                write(state, &collection, json!({"uid": uid, "collectedAt": now}))?;
+                let mut item = json!({"uid": uid, "collectedAt": now, "anonymous": true});
+                if args["showNickname"] == true {
+                    item["anonymous"] = json!(false);
+                    item["nickname"] = json!(text(args, "nickname", 128)?);
+                    item["nickNumber"] = json!(text(args, "nickNumber", 32)?);
+                }
+                write(state, &collection, item)?;
                 let seen = ["dnExt", "arkhub", "collectedOnce", id.as_str()];
                 if state.get(&seen).is_none() {
                     let total = state.get_i64(&private("pixelCollected")).unwrap_or(0);
@@ -331,29 +447,90 @@ fn pixel_state(
             }
             Ok(state.get(&collection).unwrap_or_default())
         }
+        "recordPixelCollector" => {
+            let collector = text(args, "collector", 64)?;
+            let seen = [
+                "dnExt",
+                "arkhub",
+                "album",
+                id.as_str(),
+                "collectors",
+                collector,
+            ];
+            let published = ["dnExt", "arkhub", "album", id.as_str(), "published"];
+            if state.get(&published) != Some(json!(true)) {
+                return Err(invalid());
+            }
+            if state.get(&seen).is_none() {
+                write(state, &seen, json!(true))?;
+                let path = ["dnExt", "arkhub", "album", id.as_str(), "collectedCount"];
+                let count = state.get_i64(&path).unwrap_or_default().saturating_add(1);
+                state.set_i64(&path, count)?;
+            }
+            Ok(state.get(&album).unwrap_or_default())
+        }
         "deletePixelArtCollection" => {
             state.remove_value(&collection).map_err(internal)?;
-            Ok(json!({}))
+            clear_pixel_selection(state, "setPixelArtAlbumDisplay", &id)?;
+            Ok(pixel_display(state))
         }
         _ => {
-            if action == "setPixelArtDisplay"
-                && id != "0"
-                && state.get(&album).is_none()
-                && state.get(&collection).is_none()
-            {
+            let valid = match action {
+                "setPixelArtDisplay" => {
+                    id == "0"
+                        || state
+                            .get(&album)
+                            .is_some_and(|row| row["published"] == true)
+                }
+                "setPixelArtAlbumDisplay" => {
+                    id == "0" || state.get(&album).is_some() || state.get(&collection).is_some()
+                }
+                _ => id == "0" || id == "1",
+            };
+            if !valid {
                 return Err(invalid());
             }
             write(state, &private(action), args.clone())?;
-            Ok(json!({}))
+            Ok(pixel_display(state))
         }
     }
 }
 
-fn update_missions(
-    state: &mut PlayerState,
-    package: &Package,
-    now: Option<i64>,
-) -> Result<(), RuleError> {
+fn clear_pixel_selection(state: &mut PlayerState, action: &str, id: &str) -> Result<(), RuleError> {
+    let path = private(action);
+    let selected = state.get(&path).and_then(|row| row["id"].as_u64());
+    if selected.is_some_and(|selected| selected.to_string() == id) {
+        state.remove_value(&path).map_err(internal)?;
+    }
+    Ok(())
+}
+
+fn pixel_display(state: &mut PlayerState) -> Value {
+    let selection = |state: &mut PlayerState, action: &str| {
+        state
+            .get(&private(action))
+            .and_then(|row| row["id"].as_u64())
+            .unwrap_or_default()
+    };
+    let stored = selection(state, "setPixelArtDisplay");
+    let album = selection(state, "setPixelArtAlbumDisplay");
+    let show_nickname = selection(state, "setPixelArtNicknameVisible") != 0;
+    let hide_display = selection(state, "setPixelArtShowDisplay") != 0;
+    let published = stored != 0
+        && state
+            .get(&["dnExt", "arkhub", "album", &stored.to_string()])
+            .is_some_and(|row| row["published"] == true);
+    let display = if published { stored } else { 0 };
+    json!({
+        "displayPixelArtId": display,
+        "visiblePixelArtId": if hide_display { 0 } else { display },
+        "albumDisplayId": album,
+        "showNickname": show_nickname,
+        "hideDisplay": hide_display,
+    })
+}
+
+fn update_missions(state: &mut PlayerState, package: &Package, now: i64) -> Result<(), RuleError> {
     let Some(list) = package
         .root_record(TABLE, ROOT)
         .and_then(|root| root.list("MissionData"))
@@ -398,7 +575,7 @@ fn update_missions(
                 "activeCreatureCollected"
             }
             "ArkhubCreatureCollection" => "creatureCollected",
-            "ArkhubCreatureCaptured" => "creatureCaptured",
+            "ArkhubCreatureCaptured" if params.str(3) == Some("2") => "pheromoneScans",
             "ArkhubCreatureExchange" => "creatureExchanged",
             "ArkhubPassDexBattle" => "duelCount",
             "ArkhubPublishPixelArt" => "pixelPublished",
@@ -414,14 +591,15 @@ fn update_missions(
             "ArkhubDailyMissionCompleted" => "dailySupplyDays",
             _ => continue,
         };
-        let in_window = template != "ArkhubDailyMissionCompleted"
-            || now.is_some_and(|now| {
-                params
-                    .str(2)
-                    .and_then(local_timestamp)
-                    .zip(params.str(3).and_then(local_timestamp))
-                    .is_some_and(|(start, end)| (start..=end).contains(&now))
-            });
+        let in_window = match counter {
+            "activeCreatureCollected" => now >= PHASE_TWO,
+            "dailySupplyDays" | "phaseTwoSupplyDays" => params
+                .str(2)
+                .and_then(local_timestamp)
+                .zip(params.str(3).and_then(local_timestamp))
+                .is_some_and(|(start, end)| (start..=end).contains(&now)),
+            _ => true,
+        };
         let value = if in_window {
             state.get_i64(&private(counter)).unwrap_or(0)
         } else {
@@ -485,11 +663,17 @@ fn update_medals(state: &mut PlayerState, package: &Package, now: i64) -> Result
             state.get_i64(&private(counter)).unwrap_or(0) >= required
         });
         let prior = entry["val"][0][0].as_i64().unwrap_or(0);
-        let current = if eligible {
+        let mut current = if eligible {
             state.get_i64(&private(counter)).unwrap_or(0)
         } else {
             0
         };
+        if counter == "pixelCollected" {
+            let npc_pixels = state
+                .object_keys(&private("npcPixelArts"))
+                .map_or(0, |keys| keys.len());
+            current = current.saturating_add(npc_pixels as i64);
+        }
         let value = prior.max(current).min(target);
         entry["val"] = json!([[value, target]]);
         if value >= target {

@@ -1,8 +1,10 @@
+mod duel_round;
 mod exchange;
 mod http;
 pub(crate) use http::{is_hall_invite, process_invite, refresh_invites, send_invite};
 mod messages;
 mod multiplayer;
+mod pheromone;
 mod pixel;
 mod play;
 mod scene;
@@ -12,7 +14,7 @@ pub(crate) use http::{
     dispatch as http_dispatch, download as http_download, Request as HttpRequest, BODY_LIMIT,
 };
 
-use std::collections::{BTreeMap, HashMap};
+use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::io;
 use std::net::{IpAddr, SocketAddr};
 use std::sync::{Arc, Mutex};
@@ -42,6 +44,7 @@ pub(crate) struct Gateway {
     reconnect: Mutex<HashMap<String, Reconnect>>,
     exchanges: Mutex<BTreeMap<(String, String), exchange::Offer>>,
     duels: Mutex<multiplayer::Duels>,
+    pheromones: Mutex<BTreeMap<u64, pheromone::Spawn>>,
 }
 
 struct Reconnect {
@@ -160,13 +163,15 @@ impl Gateway {
             .collect()
     }
 
-    fn private_room(&self, id: u32) -> Option<scene::Room> {
+    fn private_room(&self, id: Option<u32>, code: &str) -> Option<scene::Room> {
         let reconnect = self.reconnect.lock().ok()?;
         reconnect.values().find_map(|entry| {
             let room = &entry.session.scene.room;
             (entry.session.entered
-                && room.id == id
-                && !room.code.is_empty()
+                && entry.session.map_id == scene::HALL_MAP_ID
+                && id.is_none_or(|id| room.id == id)
+                && !code.is_empty()
+                && room.code.eq_ignore_ascii_case(code)
                 && entry
                     .sender
                     .as_ref()
@@ -219,12 +224,16 @@ impl Gateway {
         let entry = reconnect.get(uid)?;
         (entry.session.entered
             && entry.session.map_id == scene::HALL_MAP_ID
-            && entry.sender.as_ref().is_some_and(|sender| !sender.is_closed()))
+            && entry
+                .sender
+                .as_ref()
+                .is_some_and(|sender| !sender.is_closed()))
         .then(|| entry.session.clone())
     }
 
     fn hall_room(&self, uid: &str) -> Option<scene::Room> {
-        self.connected_hall_session(uid).map(|session| session.scene.room)
+        self.connected_hall_session(uid)
+            .map(|session| session.scene.room)
     }
 
     fn notify(&self, uid: &str, packet: Packet) {
@@ -343,6 +352,7 @@ async fn connection(stream: TcpStream, context: &Context) -> io::Result<()> {
     tick.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
     let mut session = Session::default();
     let mut known = BTreeMap::new();
+    let mut known_spawns = BTreeSet::new();
     loop {
         let output = tokio::select! {
             received = frames.recv() => {
@@ -350,18 +360,36 @@ async fn connection(stream: TcpStream, context: &Context) -> io::Result<()> {
                 let frame = frame?;
                 let room = session.scene.room.clone();
                 let map = session.map_id;
-                let output = handle_frame(&mut session, context, &frame).await?;
+                let previous = session.scene.position;
+                let mut output = handle_frame(&mut session, context, &frame).await?;
+                if frame.main_id == GAMEPLAY_MAIN_ID && frame.sub_id == MOVE_REQ && output.is_empty() {
+                    output.extend(play::walk_for_encounter(&mut session, context, previous).await);
+                }
                 if !session.uid.is_empty() && !context.state.arkhub().publish(&session, &sender) {
                     return Ok(());
                 }
                 if room != session.scene.room || map != session.map_id || !session.entered {
                     known.clear();
+                    known_spawns.clear();
                 }
                 output
             }
-            Some(packet) = notifications.recv(), if !session.uid.is_empty() => {
+            Some(mut packet) = notifications.recv(), if !session.uid.is_empty() => {
                 if !context.state.arkhub().current(&session) {
                     return Ok(());
+                }
+                if packet.sub_id == CREATURE_ALTER_NOTIFY && fields(&packet.body)?.num(5) == Some(0) {
+                    if let Some(dex) = command(context, &session.uid, "profileDex", Value::Null).await {
+                        session.scene.following_template = play::number(&dex, "followingCreatureTemplateId");
+                        if let Some(current) = dex["followingCreatureUniqueId"].as_u64().filter(|&id| id > 0) {
+                            let mut field = ProtoBuilder::new();
+                            field.varint(5, current);
+                            packet.body.extend_from_slice(field.as_slice());
+                        }
+                    }
+                    if !context.state.arkhub().publish(&session, &sender) {
+                        return Ok(());
+                    }
                 }
                 vec![packet]
             }
@@ -370,7 +398,8 @@ async fn connection(stream: TcpStream, context: &Context) -> io::Result<()> {
                     return Ok(());
                 }
                 let mut output = scene::sync_peers(&session, context, &mut known);
-                output.extend(multiplayer::poll(&mut session, context).await);
+                output.extend(pheromone::sync(context, &session, &mut known_spawns));
+                output.extend(play::poll_duel(&mut session, context).await);
                 if !context.state.arkhub().publish(&session, &sender) {
                     return Ok(());
                 }
@@ -460,6 +489,7 @@ async fn login(context: &Context, session: &mut Session, frame: &Frame) -> io::R
     }];
     if !is_login && session.entered {
         output.push(scene::reconnect(session, context).await);
+        output.extend(play::resume_duel(session, context).await);
     }
     Ok(output)
 }

@@ -1,7 +1,10 @@
 use std::io;
+use std::time::{Duration, Instant};
 
+use rand::{rngs::OsRng, RngCore};
 use serde_json::{json, Value};
 
+use super::duel_round::{Lineup, RoundResult, BATTLE, LOADING, PREPARE, SETTLE};
 use super::messages::*;
 use super::wire::{Frame, ProtoBuilder};
 use super::{command, error_packet, fields, packet, with_sequence, Context, Packet, Session};
@@ -25,6 +28,9 @@ const DUEL_BATTLE: u64 = 0x800;
 #[derive(Clone, Default)]
 pub(super) struct PlayState {
     capture_id: Option<String>,
+    walk_distance: f32,
+    next_encounter: Option<Instant>,
+    offered_creature: Option<u64>,
     duel: Option<Duel>,
     pub(super) multiplayer_mode: Option<u64>,
     pub(super) multiplayer_id: Option<u64>,
@@ -131,10 +137,56 @@ fn capture_battle_info(info: &Value) -> ProtoBuilder {
     body
 }
 
-fn encounter_packet(info: &Value) -> Packet {
+pub(super) fn encounter_packet(info: &Value) -> Packet {
     let mut body = ProtoBuilder::new();
     body.bytes(1, capture_battle_info(info).as_slice());
     packet(ENCOUNTER_CREATURE_NOTIFY, body)
+}
+
+pub(super) async fn walk_for_encounter(
+    session: &mut Session,
+    context: &Context,
+    previous: [f32; 3],
+) -> Option<Packet> {
+    if !session.entered
+        || !matches!(session.map_id, -820_616_879 | -820_813_487 | -820_747_951)
+        || session.state_mask & 3 == 0
+        || session.play.capture_id.is_some()
+        || session.play.battle_id().is_some()
+        || session.scene.guide_flags.get("capture_catch_guide_02") != Some(&2)
+        || session
+            .play
+            .next_encounter
+            .is_some_and(|next| next > Instant::now())
+    {
+        return None;
+    }
+    let position = session.scene.position;
+    session.play.walk_distance += (position[0] - previous[0])
+        .hypot(position[2] - previous[2])
+        .min(2.0);
+    if session.play.walk_distance < 6.0 {
+        return None;
+    }
+    session.play.walk_distance = 0.0;
+    // 当前内容包只有栖息地 ID。野外移动按本地距离和节流参数触发。
+    session.play.next_encounter = Some(Instant::now() + Duration::from_secs(5));
+    if OsRng.next_u32() % 4 != 0 {
+        return None;
+    }
+    let result = command(
+        context,
+        &session.uid,
+        "prepareCapture",
+        json!({"mapId": session.map_id}),
+    )
+    .await?;
+    let info = &result["battleInfo"];
+    let id = info["creatures"][0]["uniqueId"].as_u64()?;
+    if session.play.offered_creature.replace(id) == Some(id) {
+        return None;
+    }
+    Some(encounter_packet(info))
 }
 
 pub(super) fn reward_items(body: &mut ProtoBuilder, field: u32, info: &Value) {
@@ -176,6 +228,22 @@ pub(super) fn player_alter(
     packet(SYNC_ALTER_DATA_NOTIFY, body)
 }
 
+fn lure_alter(result: &Value) -> Option<Packet> {
+    let mut buffs = ProtoBuilder::new();
+    if let Some(old) = result["removedLureId"].as_u64() {
+        buffs.packed_varints(2, std::iter::once(old));
+    }
+    if result["activeLure"].is_object() {
+        buffs.bytes(1, super::scene::lure_buff(&result["activeLure"]).as_slice());
+    }
+    if buffs.as_slice().is_empty() {
+        return None;
+    }
+    let mut body = ProtoBuilder::new();
+    body.bytes(3, buffs.as_slice());
+    Some(packet(SYNC_ALTER_DATA_NOTIFY, body))
+}
+
 async fn capture(
     session: &mut Session,
     context: &Context,
@@ -184,15 +252,9 @@ async fn capture(
     let (sequence, request) = with_sequence(&frame.body)?;
     match frame.sub_id {
         GET_CAPTURE_INFO_REQ => {
-            let result = command(
-                context,
-                &session.uid,
-                "getCaptureInfo",
-                json!({
-                    "creatureInstId": request.num(1).unwrap_or_default(),
-                }),
-            )
-            .await;
+            let target = request.num(1).unwrap_or_default();
+            let args = capture_target(context, session, target);
+            let result = command(context, &session.uid, "getCaptureInfo", args).await;
             let info = result
                 .as_ref()
                 .map(|value| &value["battleInfo"])
@@ -218,18 +280,10 @@ async fn capture(
                     code_body(TARGET_BUSY),
                 )]);
             }
-            let result = command(
-                context,
-                &session.uid,
-                "startCapture",
-                json!({
-                    "mapId": session.map_id,
-                    "creatureInstId": target,
-                    "troopIndex": param.num(2).unwrap_or_default() as i32,
-                    "troopInfo": param.string(3).unwrap_or_default(),
-                }),
-            )
-            .await;
+            let mut args = capture_target(context, session, target);
+            args["troopIndex"] = json!(param.num(2).unwrap_or_default() as i32);
+            args["troopInfo"] = json!(param.string(3).unwrap_or_default());
+            let result = command(context, &session.uid, "startCapture", args).await;
             let code = result_code(result.as_ref(), fallback);
             if let Some(result) = result
                 .as_ref()
@@ -280,6 +334,15 @@ async fn capture(
                     )
                     .await
                 }
+                None if complete == 1 => {
+                    command(
+                        context,
+                        &session.uid,
+                        "endCapture",
+                        json!({"battleId": "", "completeState": 1, "captured": slots}),
+                    )
+                    .await
+                }
                 _ => None,
             };
             let mut settle = ProtoBuilder::new();
@@ -295,12 +358,21 @@ async fn capture(
                 }
                 reward_items(&mut settle, 4, info);
                 session.play.capture_id = None;
+                session.play.offered_creature = None;
                 session.state_mask &= !CAPTURE_BATTLE;
                 notify.push(player_alter(
                     Some(session.state_mask),
                     result["coin"].as_u64(),
                     None,
                 ));
+                notify.extend(lure_alter(result));
+                if let Some(status) = result["captureGuide"].as_u64() {
+                    notify.push(super::scene::guide_change(
+                        session,
+                        "capture_catch_guide_02",
+                        status,
+                    ));
+                }
                 let mut changes = ProtoBuilder::new();
                 if info["isSuccess"] == true {
                     let profile = command(context, &session.uid, "profileDex", json!({})).await;
@@ -336,6 +408,14 @@ async fn capture(
     }
 }
 
+fn capture_target(context: &Context, session: &Session, target: u64) -> Value {
+    let mut args = json!({"mapId": session.map_id, "creatureInstId": target});
+    if let Some(spawn) = super::pheromone::target(context, session, target) {
+        args["pheromone"] = spawn;
+    }
+    args
+}
+
 async fn shop(session: &Session, context: &Context, frame: &Frame) -> io::Result<Vec<Packet>> {
     let (sequence, request) = with_sequence(&frame.body)?;
     let (action, response_id, args, fallback) = match frame.sub_id {
@@ -355,7 +435,12 @@ async fn shop(session: &Session, context: &Context, frame: &Frame) -> io::Result
         USE_ITEM_REQ => (
             "useItem",
             USE_ITEM_RESP,
-            json!({"itemId": request.num(1).unwrap_or_default(), "count": request.num(2).unwrap_or(1), "mapId": session.map_id}),
+            json!({
+                "itemId": request.num(1).unwrap_or_default(),
+                "count": request.num(2).unwrap_or(1), "mapId": session.map_id,
+                "spawnId": super::pheromone::new_id(),
+                "expiresAt": context.clock.server_time_seconds().saturating_add(super::pheromone::LIFETIME.as_secs() as i64),
+            }),
             if request.num(1).unwrap_or_default() == 0 {
                 ITEM_INVALID
             } else {
@@ -435,9 +520,8 @@ async fn shop(session: &Session, context: &Context, frame: &Frame) -> io::Result
             if let Some(count) = info["itemCount"].as_u64() {
                 notifications.push(player_alter(None, info["coin"].as_u64(), Some((id, count))));
             }
-            if info["battleInfo"].is_object() {
-                notifications.push(encounter_packet(&info["battleInfo"]));
-            }
+            notifications.extend(lure_alter(info));
+            super::pheromone::publish(context, session, &info["pheromone"]);
         }
         _ => unreachable!(),
     }
@@ -461,7 +545,11 @@ fn write_squads(body: &mut ProtoBuilder, data: &Value) {
     }
 }
 
-async fn creatures(session: &Session, context: &Context, frame: &Frame) -> io::Result<Vec<Packet>> {
+async fn creatures(
+    session: &mut Session,
+    context: &Context,
+    frame: &Frame,
+) -> io::Result<Vec<Packet>> {
     let request = fields(&frame.body)?;
     let unique_id = request.num(1).unwrap_or_default();
     let (action, args) = match frame.sub_id {
@@ -498,6 +586,9 @@ async fn creatures(session: &Session, context: &Context, frame: &Frame) -> io::R
     let Some(result) = result.as_ref().filter(|_| code == OK) else {
         return Ok(vec![error_packet(code)]);
     };
+    if let Some(template) = result["followingCreatureTemplateId"].as_u64() {
+        session.scene.following_template = template;
+    }
     let body = creature_change(result);
     Ok(if body.as_slice().is_empty() {
         Vec::new()
@@ -525,11 +616,6 @@ pub(super) fn creature_change(result: &Value) -> ProtoBuilder {
     body
 }
 
-const LOADING: u64 = 1;
-const PREPARE: u64 = 2;
-const BATTLE: u64 = 3;
-const SETTLE: u64 = 5;
-
 impl PlayState {
     pub(super) fn battle_id(&self) -> Option<u64> {
         self.duel
@@ -552,7 +638,11 @@ struct Duel {
     battle_ms: u64,
     seed: u64,
     stage: u64,
+    deadline: Instant,
+    end_time: u64,
     started: bool,
+    lineup: Lineup,
+    results: Vec<RoundResult>,
 }
 
 impl Duel {
@@ -560,14 +650,61 @@ impl Duel {
         duel_id == Some(self.id.as_str()) && battle_id == Some(self.battle_id)
     }
 
-    fn stage_body(&self, context: &Context, duration: u64) -> ProtoBuilder {
+    fn set_stage(&mut self, context: &Context, stage: u64, duration: u64) {
+        self.stage = stage;
+        self.deadline = Instant::now() + Duration::from_millis(duration);
+        self.end_time = now_millis(context).saturating_add(duration);
+    }
+
+    fn stage_body(&self) -> ProtoBuilder {
         let mut body = ProtoBuilder::new();
         body.varint(1, self.stage)
             .varint(2, self.round)
-            .varint(3, now_millis(context).saturating_add(duration))
+            .varint(3, self.end_time)
             .varint(4, self.seed);
         body
     }
+
+    fn stage_packet(&self, uid: &str) -> Packet {
+        let mut body = self.stage_body();
+        if self.stage == BATTLE {
+            body.bytes(5, self.lineup.battle_entry(uid).as_slice());
+        }
+        packet(DUEL_STAGE_CHANGE_NOTIFY, body)
+    }
+}
+
+pub(super) async fn poll_duel(session: &mut Session, context: &Context) -> Vec<Packet> {
+    let Some(duel) = session.play.duel.as_mut() else {
+        return super::multiplayer::poll(session, context).await;
+    };
+    if Instant::now() < duel.deadline {
+        return Vec::new();
+    }
+    if duel.stage == PREPARE {
+        duel.set_stage(context, BATTLE, duel.battle_ms);
+        return vec![duel.stage_packet(&session.uid)];
+    }
+    if !cancel_duel(context, &session.uid, duel.battle_id).await {
+        return Vec::new();
+    }
+    duel.set_stage(context, SETTLE, 0);
+    let mut body = duel.stage_body();
+    body.bytes(6, code_body(2).as_slice());
+    session.play.duel = None;
+    session.state_mask &= !DUEL_BATTLE;
+    vec![
+        packet(DUEL_STAGE_CHANGE_NOTIFY, body),
+        player_alter(Some(session.state_mask), None, None),
+    ]
+}
+
+pub(super) async fn resume_duel(session: &mut Session, context: &Context) -> Vec<Packet> {
+    if let Some(duel) = &session.play.duel {
+        return vec![duel.stage_packet(&session.uid)];
+    }
+    session.play.multiplayer_revision = None;
+    super::multiplayer::poll(session, context).await
 }
 
 async fn duel(session: &mut Session, context: &Context, frame: &Frame) -> io::Result<Vec<Packet>> {
@@ -582,7 +719,7 @@ async fn duel(session: &mut Session, context: &Context, frame: &Frame) -> io::Re
                 .play
                 .duel
                 .as_mut()
-                .filter(|d| d.matches(request.string(1), request.num(2)))
+                .filter(|d| d.stage == LOADING && d.matches(request.string(1), request.num(2)))
             else {
                 return Ok(vec![response(
                     START_DUEL_RESP,
@@ -627,31 +764,20 @@ async fn duel(session: &mut Session, context: &Context, frame: &Frame) -> io::Re
                     if duel.stage != LOADING {
                         return Ok(Vec::new());
                     }
-                    duel.stage = PREPARE;
-                    Ok(vec![packet(
-                        DUEL_STAGE_CHANGE_NOTIFY,
-                        duel.stage_body(context, duel.prepare_ms),
-                    )])
+                    duel.set_stage(context, PREPARE, duel.prepare_ms);
+                    Ok(vec![duel.stage_packet(&session.uid)])
                 }
                 ROUND_PREPARE_REQ
                     if request.num(1) == Some(duel.battle_id) && duel.stage == PREPARE =>
                 {
-                    if request.num(2).unwrap_or_default() == 0 {
+                    if !duel.lineup.prepare(&request)? {
+                        return Ok(vec![error_packet(DUEL_UNAVAILABLE)]);
+                    }
+                    if request.num(2) != Some(1) {
                         return Ok(Vec::new());
                     }
-                    let mut battle_info = ProtoBuilder::new();
-                    for slot in request.messages(3) {
-                        fields(slot)?;
-                        battle_info.bytes(1, slot);
-                    }
-                    let mut player = ProtoBuilder::new();
-                    player
-                        .string(1, &session.uid)
-                        .bytes(2, battle_info.as_slice());
-                    duel.stage = BATTLE;
-                    let mut body = duel.stage_body(context, duel.battle_ms);
-                    body.bytes(5, player.as_slice());
-                    Ok(vec![packet(DUEL_STAGE_CHANGE_NOTIFY, body)])
+                    duel.set_stage(context, BATTLE, duel.battle_ms);
+                    Ok(vec![duel.stage_packet(&session.uid)])
                 }
                 DUEL_ROUND_RESULT_REPORT_REQ if request.num(1) == Some(duel.battle_id) => {
                     let round = request.num(2).unwrap_or_default();
@@ -660,9 +786,15 @@ async fn duel(session: &mut Session, context: &Context, frame: &Frame) -> io::Re
                     if duel.stage != BATTLE || (round != 0 && round != duel.round) {
                         return Ok(vec![error_packet(DUEL_FINISHED)]);
                     }
-                    if winner.is_none() && !final_report {
+                    if (winner.is_none() && !final_report)
+                        || winner.is_some_and(|winner| winner.len() > 64)
+                    {
                         return Ok(vec![error_packet(DUEL_FINISHED)]);
                     }
+                    let round_result = RoundResult::new(
+                        winner.map(str::to_owned),
+                        std::iter::once((session.uid.as_str(), &duel.lineup)),
+                    );
                     let wins = duel.wins + u64::from(winner == Some(session.uid.as_str()));
                     let win = wins > duel.max_rounds / 2;
                     let can_win =
@@ -670,11 +802,10 @@ async fn duel(session: &mut Session, context: &Context, frame: &Frame) -> io::Re
                     if !final_report && !win && can_win && duel.round < duel.max_rounds {
                         duel.wins = wins;
                         duel.round += 1;
-                        duel.stage = PREPARE;
-                        return Ok(vec![packet(
-                            DUEL_STAGE_CHANGE_NOTIFY,
-                            duel.stage_body(context, duel.prepare_ms),
-                        )]);
+                        duel.results.push(round_result);
+                        duel.lineup.next_round();
+                        duel.set_stage(context, PREPARE, duel.prepare_ms);
+                        return Ok(vec![duel.stage_packet(&session.uid)]);
                     }
                     let result = command(
                         context,
@@ -693,21 +824,36 @@ async fn duel(session: &mut Session, context: &Context, frame: &Frame) -> io::Re
                             code
                         })]);
                     };
-                    duel.stage = SETTLE;
+                    duel.results.push(round_result);
+                    duel.set_stage(context, SETTLE, 0);
                     let mut settlement = ProtoBuilder::new();
                     settlement.varint(1, u64::from(win));
                     if win {
                         settlement.string(2, &session.uid);
+                    } else if let Some(winner) =
+                        duel.results.last().and_then(|row| row.winner.as_ref())
+                    {
+                        settlement.string(2, winner);
                     }
                     reward_items(&mut settlement, 3, result);
-                    let mut body = duel.stage_body(context, 0);
+                    for round in &duel.results {
+                        settlement.bytes(4, round.packet_body().as_slice());
+                    }
+                    let mut body = duel.stage_body();
                     body.bytes(6, settlement.as_slice());
                     session.play.duel = None;
                     session.state_mask &= !DUEL_BATTLE;
-                    Ok(vec![
+                    let mut output = vec![
                         packet(DUEL_STAGE_CHANGE_NOTIFY, body),
                         player_alter(Some(session.state_mask), result["coin"].as_u64(), None),
-                    ])
+                    ];
+                    if let Some(flag) = result["unlockedGuide"].as_str() {
+                        output.push(super::scene::guide_change(session, flag, 1));
+                    }
+                    if let Some(id) = result["npcPixelArt"].as_str() {
+                        output.push(super::pixel::npc_reward(session, context, id).await);
+                    }
+                    Ok(output)
                 }
                 UPLOAD_BATTLE_DATA_REQ if request.num(1) == Some(duel.battle_id) => Ok(Vec::new()),
                 _ => Ok(vec![error_packet(DUEL_FINISHED)]),
@@ -721,16 +867,39 @@ async fn cancel_duel(context: &Context, uid: &str, battle_id: u64) -> bool {
     result_code(result.as_ref(), DUEL_FINISHED) == OK
 }
 
-pub(super) async fn table_duel(session: &mut Session, context: &Context, target: u64, squad: i32, sequence: &[u8]) -> Vec<Packet> {
-    let mut reply = vec![response(INTERACT_WITH_UNIT_RESP, sequence, code_body(DUEL_UNAVAILABLE))];
-    if session.play.battle_id().is_some() || session.play.capture_id.is_some() || session.play.multiplayer_mode.is_some() {
+pub(super) async fn table_duel(
+    session: &mut Session,
+    context: &Context,
+    target: u64,
+    squad: i32,
+    sequence: &[u8],
+) -> Vec<Packet> {
+    let mut reply = vec![response(
+        INTERACT_WITH_UNIT_RESP,
+        sequence,
+        code_body(DUEL_UNAVAILABLE),
+    )];
+    if session.play.battle_id().is_some()
+        || session.play.capture_id.is_some()
+        || session.play.multiplayer_mode.is_some()
+    {
         return reply;
     }
-    let Some(info) = command(context, &session.uid, "joinDuel", json!({"tableId": target, "squadIdx": squad})).await.filter(|info| info["code"] == OK && info["multiplayer"] == true) else {
+    let Some(info) = command(
+        context,
+        &session.uid,
+        "joinDuel",
+        json!({"tableId": target, "squadIdx": squad, "mapId": session.map_id}),
+    )
+    .await
+    .filter(|info| info["code"] == OK && info["multiplayer"] == true) else {
         return reply;
     };
     if let Some(update) = super::multiplayer::join(session, context, info, target) {
-        reply = vec![response(INTERACT_WITH_UNIT_RESP, sequence, code_body(0)), update];
+        reply = vec![
+            response(INTERACT_WITH_UNIT_RESP, sequence, code_body(0)),
+            update,
+        ];
     }
     reply
 }
@@ -761,6 +930,7 @@ async fn join_duel(
             "targetId": param.num(2).unwrap_or_default(),
             "optionId": param.num(3).unwrap_or_default(),
             "squadIdx": param.num(4).unwrap_or_default() as i32,
+            "mapId": session.map_id,
         }),
     )
     .await;
@@ -772,14 +942,21 @@ async fn join_duel(
         return Ok(vec![response(JOIN_DUEL_RESP, sequence, body)]);
     };
     if info["multiplayer"] == true {
-        return Ok(match super::multiplayer::join(session, context, info.clone(), param.num(2).unwrap_or_default()) {
-            Some(update) => {
-                let mut body = code_body(OK);
-                body.varint(2, mode);
-                vec![response(JOIN_DUEL_RESP, sequence, body), update]
-            }
-            None => reject(),
-        });
+        return Ok(
+            match super::multiplayer::join(
+                session,
+                context,
+                info.clone(),
+                param.num(2).unwrap_or_default(),
+            ) {
+                Some(update) => {
+                    let mut body = code_body(OK);
+                    body.varint(2, mode);
+                    vec![response(JOIN_DUEL_RESP, sequence, body), update]
+                }
+                None => reject(),
+            },
+        );
     }
     let (Some(id), Some(_), Some(battle_id)) = (
         info["duelId"].as_str(),
@@ -789,7 +966,7 @@ async fn join_duel(
         return Ok(reject());
     };
     let mode = info["modeType"].as_u64().unwrap_or(mode);
-    let duel = Duel {
+    let mut duel = Duel {
         id: id.to_owned(),
         battle_id,
         mode,
@@ -801,15 +978,17 @@ async fn join_duel(
         battle_ms: number(info, "battleMs"),
         seed: number(info, "randSeed"),
         stage: LOADING,
+        deadline: Instant::now(),
+        end_time: 0,
         started: false,
+        lineup: Lineup::new(
+            rows(&info["players"][0], "creatures").filter_map(|row| row["uniqueId"].as_u64()),
+            number(info, "characterLimit") as usize,
+        ),
+        results: Vec::new(),
     };
-    let joined = joined_packet(
-        info,
-        &duel.id,
-        duel.battle_id,
-        duel.mode,
-        duel.stage_body(context, duel.loading_ms),
-    );
+    duel.set_stage(context, LOADING, duel.loading_ms);
+    let joined = joined_packet(info, &duel.id, duel.battle_id, duel.mode, duel.stage_body());
     session.play.duel = Some(duel);
     let mut body = code_body(OK);
     body.varint(2, mode);
@@ -830,9 +1009,34 @@ pub(super) fn joined_packet(
         if let Some(nickname) = player["nickname"].as_str() {
             entry.string(2, nickname);
         }
+        if let Some(number) = player["nickNumber"].as_str() {
+            entry.string(3, number);
+        } else if let Some(number) = player["nickNumber"].as_u64() {
+            entry.string(3, &number.to_string());
+        }
+        let outlook = &player["outlook"];
+        let secretary = outlook["secretary"].as_str().unwrap_or_default();
+        let skin = outlook["secretarySkinId"].as_str().unwrap_or_default();
+        let special = u64::from(outlook["secretarySkinSp"] == true);
+        let mut avatar = ProtoBuilder::new();
+        avatar
+            .string(1, player["avatar"]["type"].as_str().unwrap_or("DEFAULT"))
+            .string(2, player["avatar"]["id"].as_str().unwrap_or_default())
+            .string(3, secretary)
+            .string(4, skin)
+            .varint(5, special);
+        entry
+            .bytes(4, avatar.as_slice())
+            .varint(8, number(player, "level"));
         for creature in rows(player, "creatures") {
             entry.bytes(9, creature_brief(creature).as_slice());
         }
+        let mut appearance = ProtoBuilder::new();
+        appearance
+            .string(1, secretary)
+            .string(2, skin)
+            .varint(3, special);
+        entry.bytes(10, appearance.as_slice());
         configuration.bytes(5, entry.as_slice());
     }
     for npc in rows(duel_info, "npcInfo") {
