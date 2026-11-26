@@ -575,6 +575,9 @@ pub fn buy_store_good(
             // 限定商店商品按当期 LIMITED 池动态生成，与列表端点共用同一份清单。
             generated = crate::limited_shop::limit_list(tables.table(kind), gacha, now);
             &generated
+        } else if kind == ShopListKind::Rep {
+            generated = tables.rep_list_at(now);
+            &generated
         } else {
             tables.table(kind)
         };

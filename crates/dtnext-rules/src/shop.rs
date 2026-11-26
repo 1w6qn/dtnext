@@ -216,6 +216,49 @@ impl ShopTables {
         }
     }
 
+    /// 复刻补货增加既有商品的总限购量，继续使用同一 goodId 的累计购买记录。
+    pub(crate) fn rep_list_at(&self, now: i64) -> Value {
+        let mut out = self.rep.clone();
+        let Some(increases) = out
+            .as_object_mut()
+            .and_then(|table| table.remove("stockIncreases"))
+        else {
+            return out;
+        };
+        let Some(goods) = out.get_mut("goodList").and_then(Value::as_array_mut) else {
+            return out;
+        };
+        for increase in increases.as_array().into_iter().flatten() {
+            let Some(changes) = increase
+                .get("goods")
+                .and_then(Value::as_object)
+                .filter(|_| {
+                    increase
+                        .get("startTime")
+                        .and_then(Value::as_i64)
+                        .is_some_and(|start| (1..=now).contains(&start))
+                })
+            else {
+                continue;
+            };
+            for good in goods.iter_mut() {
+                let count = good
+                    .get("goodId")
+                    .and_then(Value::as_str)
+                    .and_then(|id| changes.get(id))
+                    .and_then(Value::as_i64);
+                let avail = good
+                    .get("availCount")
+                    .and_then(Value::as_i64)
+                    .filter(|avail| *avail >= 0);
+                if let Some((avail, count)) = avail.zip(count.filter(|count| *count > 0)) {
+                    good["availCount"] = json!(avail.saturating_add(count));
+                }
+            }
+        }
+        out
+    }
+
     /// 已加载的售卖表份数（诊断用）。
     pub fn loaded_lists(&self) -> usize {
         [
@@ -325,8 +368,7 @@ impl ShopTables {
                 out
             }
             ShopListKind::Rep => {
-                // 官方 REP 载荷带 newFlag，原样透传。
-                let mut out = self.rep.clone();
+                let mut out = self.rep_list_at(now);
                 ensure_array(&mut out, "goodList");
                 raise_avail_to_bought(&mut out, state, "REP");
                 out

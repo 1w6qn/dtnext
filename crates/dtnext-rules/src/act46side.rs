@@ -1,7 +1,10 @@
-//! 「雪山降临1101」重建玩法的玩家活动状态与结算。
+//! 「雪山降临1101」期次、重建进度与结算。
 
+pub(crate) mod battle;
 mod content;
 mod game;
+
+pub use battle::{stage_belongs, TRAP_DOMAIN};
 
 use std::collections::BTreeMap;
 
@@ -16,7 +19,16 @@ use crate::RuleError;
 use content::{Activity, Stage, ACTIVITY_TYPE as TYPE};
 use game::{Game, RunState};
 
-const MAIN_ENTRY: &str = "main_01-10";
+pub const MAIN_ENTRY: &str = "main_01-10";
+pub(crate) const ORIGINAL: &str = "act46side";
+pub(crate) const RERUN: &str = "act46sre";
+pub(crate) const FAVOR_CHARACTERS: [&str; 4] = [
+    "char_1045_svash2",
+    "char_1046_sbell2",
+    "char_1047_halo2",
+    "char_4211_snhunt",
+];
+pub(crate) const MEDAL_TEMPLATE: &str = "Act46sidePassMonopolyStage";
 const LOCKED: i64 = 0;
 const UNLOCKED: i64 = 1;
 const PASSED: i64 = 2;
@@ -52,20 +64,37 @@ pub struct Settlement {
     pub newly_unlocked: Option<String>,
 }
 
+pub fn edition_at(package: &Package, now: i64, include_reward: bool) -> Option<&'static str> {
+    [RERUN, ORIGINAL].into_iter().find(|id| {
+        content::times(package, id).is_some_and(|(start, end, reward_end)| {
+            (start..=if include_reward { reward_end } else { end }).contains(&now)
+        })
+    })
+}
+
 pub fn refresh(
     state: &mut PlayerState,
     package: &Package,
     now: i64,
     cleared_stage: Option<&str>,
 ) -> Result<Option<String>, RuleError> {
-    let Some(activity) = content::active(package, now)? else {
+    if cleared_stage.is_none_or(|stage| stage == MAIN_ENTRY) {
+        battle::carry_archive_unlock(state, package, now)?;
+        battle::seed_stage_entries(state, package, now)?;
+        battle::refresh_traps(state, package, now)?;
+    }
+    let Some(id) = edition_at(package, now, true) else {
         return Ok(None);
     };
+    let activity = content::load(package, id)?;
     if cleared_stage.is_some_and(|stage| stage != activity.entry_requirement && stage != MAIN_ENTRY)
     {
         return Ok(None);
     }
-    refresh_activity(state, &activity, now).map(|opened| opened.then_some(activity.id))
+    let opened = refresh_activity(state, &activity, now)?;
+    crate::grant::sync_act46_currency(state, id)?;
+    crate::mission::refresh_act46side_missions(state, package, now)?;
+    Ok(opened.then_some(activity.id))
 }
 
 fn refresh_activity(
@@ -88,19 +117,19 @@ fn refresh_activity(
         None | Some(Value::Null) => {
             state.set_value(
                 &base,
-                json!({"coin":0,"favorList":[],"outerOpen":open,"game":null,"monoStages":{}}),
+                json!({"coin":0,"favorList":FAVOR_CHARACTERS,"outerOpen":open,"game":null,"monoStages":{}}),
             )?;
         }
         Some(Value::Object(saved)) => {
-            for (field, value) in [
-                ("coin", json!(0)),
-                ("favorList", json!([])),
-                ("game", Value::Null),
-            ] {
+            for (field, value) in [("coin", json!(0)), ("game", Value::Null)] {
                 if !saved.contains_key(field) {
                     state.set_value(&["activity", TYPE, id, field], value)?;
                 }
             }
+            state.set_value(
+                &["activity", TYPE, id, "favorList"],
+                json!(FAVOR_CHARACTERS),
+            )?;
             state.set_value(&["activity", TYPE, id, "outerOpen"], json!(open))?;
         }
         Some(_) => return Err(RuleError::internal("研发部活动存档结构无效")),
@@ -128,7 +157,7 @@ fn unlock_stages(
             row["state"] = json!(UNLOCKED);
             newly_unlocked = Some(stage.id.clone());
         }
-        previous_passed = status == PASSED;
+        previous_passed &= status == PASSED;
         state.set_value(&path, row)?;
     }
     Ok(newly_unlocked)
@@ -163,7 +192,7 @@ pub fn apply(
         let stage = activity
             .stage(stage_id)
             .ok_or_else(|| RuleError::bad_request("未知的重建场地"))?;
-        if stage.start_ts > now || stage_status(state, activity_id, &stage.id) < UNLOCKED {
+        if stage.start_ts > now || !stage_available(state, &activity, stage) {
             return Err(RuleError::bad_request("重建场地尚未解锁"));
         }
         if let Some(game) = saved {
@@ -200,6 +229,15 @@ pub fn apply(
     state.set_value(&game_path, encode(&game)?)?;
     ext_set(state, &private_path, encode(&run)?)?;
     Ok(Outcome::Turn(outcome))
+}
+
+fn stage_available(state: &mut PlayerState, activity: &Activity, stage: &Stage) -> bool {
+    activity
+        .stages
+        .iter()
+        .take_while(|earlier| earlier.id != stage.id)
+        .all(|earlier| stage_status(state, &activity.id, &earlier.id) == PASSED)
+        && stage_status(state, &activity.id, &stage.id) >= UNLOCKED
 }
 
 fn stage_status(state: &mut PlayerState, activity_id: &str, stage_id: &str) -> i64 {

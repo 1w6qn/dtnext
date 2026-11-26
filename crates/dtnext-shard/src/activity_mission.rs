@@ -43,6 +43,7 @@ impl ShardWorker {
                         | "act42side" | "act42sre"
                         | "act44side" | "act44sre"
                         | "act45side"
+                        | "act46side" | "act46sre"
                         | dtnext_rules::act24side::COLLAB_SEQUEL
                         | "act54side"
                 ) {
