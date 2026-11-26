@@ -1882,6 +1882,8 @@ fn target_of(meta: &MissionDef) -> i64 {
         },
         // 「任意一关达成即完成」：Param[2] 是星数门槛，target 恒 1。
         "CompleteAnyStage" => 1,
+        // 活动指定关卡的通关次数或累计击杀数。
+        "CompleteStageAct" | "EnemyKill" => param(2),
         // 击杀/次数类：Param[1] 是目标值。
         "CompleteStageAnyType"
         | "EnemyKillInAnyStage"
@@ -2638,12 +2640,19 @@ pub fn on_complete_break_reward(
 pub fn on_battle_finish(
     state: &mut PlayerState,
     pkg: &Package,
+    now: i64,
     ctx: &BattleMissionCtx,
 ) -> Result<usize, RuleError> {
-    let Some(keys) = pkg.keys(MISSION_TABLE, "Missions") else {
-        return Ok(0);
-    };
     let mut touched = 0;
+    if !ctx.is_practice
+        && matches!(ctx.complete_state, 2 | 3)
+        && ctx.stage_id.starts_with("act13d5_")
+    {
+        touched += update_act13d5_missions(state, pkg, now, Some(ctx))?;
+    }
+    let Some(keys) = pkg.keys(MISSION_TABLE, "Missions") else {
+        return Ok(touched);
+    };
     for mission_id in keys {
         let Some(meta) = meta_of(pkg, &mission_id) else {
             continue;
@@ -2912,6 +2921,84 @@ fn activity_group(pkg: &Package, group_id: &str) -> Option<GroupDef> {
     None
 }
 
+pub(crate) fn refresh_act13d5_missions(
+    state: &mut PlayerState,
+    pkg: &Package,
+    now: i64,
+) -> Result<usize, RuleError> {
+    update_act13d5_missions(state, pkg, now, None)
+}
+
+fn update_act13d5_missions(
+    state: &mut PlayerState,
+    pkg: &Package,
+    now: i64,
+    battle: Option<&BattleMissionCtx>,
+) -> Result<usize, RuleError> {
+    let Some(edition) = crate::act13d5::edition_at(pkg, now, battle.is_none()) else {
+        return Ok(0);
+    };
+    if !crate::act13d5::unlocked(state) {
+        return Ok(0);
+    }
+    let Some(group) = activity_group(pkg, edition) else {
+        return Ok(0);
+    };
+    if !group_unlocked(state, &group) {
+        return Ok(0);
+    }
+    let Some(list) = pkg
+        .root_record(ACTIVITY_TABLE, ACTIVITY_CLASS)
+        .and_then(|root| root.list(ACTIVITY_MISSION_FIELD))
+    else {
+        return Ok(0);
+    };
+    let mut touched = 0;
+    for row in (0..list.len()).filter_map(|index| list.table(index)) {
+        if row.str("MissionGroup") != Some(edition) {
+            continue;
+        }
+        let Some(id) = row.str("Id") else {
+            continue;
+        };
+        if group.mission_ids.iter().any(|mission_id| mission_id == id) {
+            let meta = meta_from_record(pkg, id, &row, Some(ACTIVITY_MISSION_TYPE));
+            touched += usize::from(update_act13d5_mission(state, pkg, &meta, battle)?);
+        }
+    }
+    Ok(touched)
+}
+
+fn update_act13d5_mission(
+    state: &mut PlayerState,
+    pkg: &Package,
+    meta: &MissionDef,
+    battle: Option<&BattleMissionCtx>,
+) -> Result<bool, RuleError> {
+    if state_of(state, &meta.ty, &meta.id) == MISSION_STATE_CLAIMED
+        || !conditions_met(state, pkg, meta)
+    {
+        return Ok(false);
+    }
+    let saved = progress_of(state, meta)
+        .first()
+        .map_or(0, |(_, value)| *value);
+    let stages = param_at(meta, 1);
+    let battle = battle.filter(|ctx| stages.split('^').any(|id| id == ctx.stage_id));
+    let value = match (meta.template.as_str(), param_at(meta, 0)) {
+        ("CompleteAnyStage", "0") => saved.max(evaluate_value(state, pkg, meta)),
+        // 复刻继承关卡存档，场外活动专区从本期战报累计。
+        ("CompleteStageAct", "1") => {
+            let required = int_or(param_at(meta, 3), 2);
+            let cleared = battle.is_some_and(|ctx| ctx.complete_state >= required);
+            saved.saturating_add(i64::from(cleared))
+        }
+        ("EnemyKill", "0") => saved.saturating_add(battle.map_or(0, |ctx| ctx.kills)),
+        _ => return Ok(false),
+    };
+    write_node(state, meta, MISSION_STATE_ACTIVE, target_of(meta), value.max(0))
+}
+
 fn arkodc_reward_progress(meta: &MissionDef, rewards: &Map<String, Value>) -> Option<(i64, i64)> {
     let [branch, _, wanted, target, ..] = meta.param.as_slice() else {
         return None;
@@ -3004,6 +3091,10 @@ fn activity_reward_window_open(
 ) -> bool {
     if !group.mission_ids.iter().any(|id| id == &meta.id) || !group_unlocked(state, group) {
         return false;
+    }
+    if crate::act13d5::is_edition(&meta.mission_group) {
+        return crate::act13d5::unlocked(state)
+            && crate::act13d5::edition_at(pkg, now, true) == Some(meta.mission_group.as_str());
     }
     // 参考实现 activityId 精确匹配 MissionGroup.Id；不按 id 前缀猜测活动归属。
     let Some(activity) = pkg.record(ACTIVITY_TABLE, "BasicInfo", &meta.mission_group) else {
@@ -3164,12 +3255,17 @@ fn confirm_data_only_mission(
         out.changed = true;
         return Ok(());
     }
-    let Some(meta) = activity_mission(pkg, mission_id) else {
+    let Some(mut meta) = activity_mission(pkg, mission_id) else {
         return Ok(());
     };
     let Some(group) = activity_group(pkg, &meta.mission_group) else {
         return Ok(());
     };
+    if crate::act13d5::is_edition(&meta.mission_group)
+        && activity_reward_window_open(state, pkg, now, &meta, &group)
+    {
+        out.changed |= update_act13d5_mission(state, pkg, &meta, None)?;
+    }
     if v2 && meta.template == ARKODC_REWARD_MISSION {
         let Some(topic_id) = meta.param.get(1) else {
             return Ok(());
@@ -3196,6 +3292,13 @@ fn confirm_data_only_mission(
     {
         return Ok(());
     }
+    if meta.mission_group == crate::act13d5::RERUN {
+        meta.rewards = meta
+            .rewards
+            .into_iter()
+            .flat_map(|reward| crate::template_shop::casimir_rerun_rewards(pkg, state, reward))
+            .collect();
+    }
     state.set_i64(
         &[
             "mission",
@@ -3208,6 +3311,9 @@ fn confirm_data_only_mission(
     )?;
     out.changed = true;
     grant_mission_rewards(state, pkg, now, &meta.rewards, out, &meta.ty, v2)?;
+    if crate::act13d5::is_edition(&meta.mission_group) {
+        crate::medal_progress::settle_casimir_progress_medals(state, pkg, now)?;
+    }
     sync_arkhub_mission_coin(state, &meta.rewards)?;
     if group.rewards.is_empty()
         && group

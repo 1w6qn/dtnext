@@ -2092,7 +2092,7 @@ impl<'a> Context<'a> {
                     })
                     .unwrap_or_default();
                 if let Some(pkg) = package.map(|value| &**value) {
-                    dtnext_rules::medal_progress::prepare_battle_medal_replay(state, pkg);
+                    dtnext_rules::medal_progress::prepare_battle_medal_replay(state, pkg, record.ts);
                 }
                 dtnext_rules::apply_battle_counters(state, &counters);
                 // 先补 fts 再补 val：累计型的 val 一旦先落地（progress>=target），entry_done

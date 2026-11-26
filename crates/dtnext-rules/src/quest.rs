@@ -547,6 +547,7 @@ pub fn finish_story_stage(
         now,
         &story_rewards(package, stage_id),
     )?;
+    crate::act13d5::on_stage_clear(&mut draft, package, now, stage_id)?;
     let carving_unlock = crate::act35side::refresh(&mut draft, package, now, Some((stage_id, 0)))?;
     let informant_unlock = crate::act44side::refresh(&mut draft, package, now, Some(stage_id))?;
     let newspaper_unlocks = crate::act55side::refresh(&mut draft, package, now, Some(stage_id))?;

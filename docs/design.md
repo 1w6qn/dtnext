@@ -76,6 +76,7 @@
 
 | 玩法 | 状态与证据入口 |
 | --- | --- |
+| 玛莉娅·临光 | 首开 `act13d5` 与复刻 `act7sre` 共用关卡进度，各自在 `activity.TYPE_ACT9D0` 保存新闻阅读时间和证券余额镜像。战斗和剧情解锁新闻，任务按期结算。后续常驻时间取 `retro_table`。首开勋章参数取国服 1.1.90，复刻参数沿用现行表。商店优先使用部署目录，缺失时用两期货架记录。样本未覆盖的商品编号按目录顺序补齐，两星证券暂按理智的一半向下取整。见[规则](../crates/dtnext-rules/src/act13d5.rs)、[首开内容表](https://github.com/Kengxxiao/ArknightsGameData/tree/a6bc8d1458ea4e49bddda4bdd96c54ccb6fc39d7/zh_CN/gamedata/excel)、[PRTS 首开 r431258](https://prts.wiki/w/玛莉娅临光?oldid=431258)、[PRTS 复刻](https://prts.wiki/w/玛莉娅临光2021)和[官方复刻公告](https://ak.hypergryph.com/news/2021090846.html)。 |
 | 奇象巡展 | 网关处理会场、信息素、交换与拟合，分片结算捕捉、道具和奖励。会场和进行中的拟合保存在进程内。扫描或胜利的随机道具池待核对。见[网关](../crates/dtnext-net/src/arkhub/mod.rs)和 [PRTS r430656](https://prts.wiki/index.php?title=奇象巡展&oldid=430656)。 |
 | 烟花筹委会 | 所属分片一并保存委托、首通奖励与蚀刻章。本地用内容包样片生成题面，材料凭证优先使用配置权重。见[规则](../crates/dtnext-rules/src/act38side.rs)和 [PRTS 初版](https://prts.wiki/w/揭幕者们#烟花筹委会)、[复刻](https://prts.wiki/w/揭幕者们2025#烟花筹委会)。 |
 | 喀兰贸易技术研发部、宝石铭刻、相谈室·御影 | 原版和复刻各按内容包结算，公开活动分区保存续局状态，`dnExt` 保留抽样与过程数据，分片同时提交进度与奖励。见[研发部](../crates/dtnext-rules/src/act46side.rs)、[宝石铭刻](../crates/dtnext-rules/src/act35side.rs)和[相谈室](../crates/dtnext-rules/src/act44side.rs)。 |
