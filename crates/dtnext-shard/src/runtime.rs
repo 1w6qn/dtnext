@@ -1710,6 +1710,15 @@ pub(super) fn run_shard(
             } => {
                 let _ = reply.send(worker.act_dp_command(&uid, now, command));
             }
+            ShardRequest::Football {
+                uid,
+                now,
+                activity_id,
+                command,
+                reply,
+            } => {
+                let _ = reply.send(worker.football_command(&uid, now, &activity_id, command));
+            }
             ShardRequest::RuneArchiveBattleStart {
                 uid,
                 now,
@@ -1725,20 +1734,6 @@ pub(super) fn run_shard(
                 reply,
             } => {
                 let _ = reply.send(worker.rune_archive_finish(&uid, now, data.as_deref()));
-            }
-            ShardRequest::FootballBattleStart {
-                uid,
-                now,
-                stage_id,
-                squad,
-                reply,
-            } => {
-                let out = worker.football_battle_start(&uid, now, stage_id.as_deref(), &squad);
-                let _ = reply.send(out);
-            }
-            ShardRequest::FootballBattleFinish { uid, reply } => {
-                let out = worker.football_battle_finish(&uid);
-                let _ = reply.send(out);
             }
             ShardRequest::VecBreakChangeBuff {
                 uid,

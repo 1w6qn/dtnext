@@ -79,6 +79,9 @@ mod act_dp_routes;
 #[path = "boss_rush_routes.rs"]
 mod boss_rush_routes;
 
+#[path = "football_routes.rs"]
+mod football_routes;
+
 #[path = "mainline_bp_routes.rs"]
 mod mainline_bp_routes;
 
@@ -4042,36 +4045,8 @@ async fn handle_inner(
         | Handler::MainlineBpRewardInf => {
             mainline_bp_routes::dispatch(handler, &state, &uid, &body, clock, endpoint.status).await
         }
-        Handler::ActivityFootballBattleStart => {
-            let Some(req) = dtnext_contract::request::FootballBattleStartRequest::parse(&body).ok()
-            else {
-                return Ok(bad_request());
-            };
-            let now = clock.server_time_seconds();
-            let uid_for_shard = uid.clone();
-            let out = send_to_shard(&state, &uid, |reply| ShardRequest::FootballBattleStart {
-                uid: uid_for_shard,
-                now,
-                stage_id: req.stage_id,
-                squad: req.squad,
-                reply,
-            })
-            .await;
-            Ok(shard_reply(out, endpoint.status))
-        }
-        Handler::ActivityFootballBattleFinish => {
-            let Some(_req) =
-                dtnext_contract::request::FootballBattleFinishRequest::parse(&body).ok()
-            else {
-                return Ok(bad_request());
-            };
-            let uid_for_shard = uid.clone();
-            let out = send_to_shard(&state, &uid, |reply| ShardRequest::FootballBattleFinish {
-                uid: uid_for_shard,
-                reply,
-            })
-            .await;
-            Ok(shard_reply(out, endpoint.status))
+        Handler::ActivityFootballBattleStart | Handler::ActivityFootballBattleFinish => {
+            football_routes::dispatch(handler, &state, &uid, &body, clock, endpoint.status).await
         }
         Handler::RuneBattleStart => {
             let Ok(request) = dtnext_contract::request::RuneStartBattleRequest::parse(&body) else {

@@ -205,6 +205,21 @@ pub enum ActDpCommand {
     },
 }
 
+pub enum FootballCommand {
+    Start {
+        stage_id: String,
+        squad: serde_json::Value,
+        assist_friend: Option<String>,
+    },
+    Finish {
+        data: String,
+        battle_data: serde_json::Value,
+    },
+    ClaimMilestone {
+        milestone_id: Option<String>,
+    },
+}
+
 pub enum ArkOdcCommand {
     BattleStart {
         group_id: String,
@@ -1526,23 +1541,17 @@ pub enum ShardRequest {
         command: ActDpCommand,
         reply: oneshot::Sender<ShardResult>,
     },
+    Football {
+        uid: String,
+        now: i64,
+        activity_id: String,
+        command: FootballCommand,
+        reply: oneshot::Sender<ShardResult>,
+    },
     ArkOdc {
         uid: String,
         now: i64,
         command: ArkOdcCommand,
-        reply: oneshot::Sender<ShardResult>,
-    },
-    /// 活动小游戏：/activity/football/battleStart（关卡命中才走标准内核；WAL op=199）。
-    FootballBattleStart {
-        uid: String,
-        now: i64,
-        stage_id: Option<String>,
-        squad: serde_json::Value,
-        reply: oneshot::Sender<ShardResult>,
-    },
-    /// 活动小游戏：/activity/football/battleFinish（固定响应，不写档、不写 WAL）。
-    FootballBattleFinish {
-        uid: String,
         reply: oneshot::Sender<ShardResult>,
     },
     Act9D0ReadNews {
@@ -2541,7 +2550,7 @@ impl ShardRequest {
             | Self::Arcade { uid, now, .. }
             | Self::BossRush { uid, now, .. }
             | Self::ActDp { uid, now, .. }
-            | Self::FootballBattleStart { uid, now, .. }
+            | Self::Football { uid, now, .. }
             | Self::Act9D0ReadNews { uid, now, .. }
             | Self::Act13Side { uid, now, .. }
             | Self::Act17Side { uid, now, .. }
@@ -2648,7 +2657,6 @@ impl ShardRequest {
             | Self::QuestCharProfessions { .. }
             | Self::MedalSetCustomData { .. }
             | Self::QuestGetBattleReplay { .. }
-            | Self::FootballBattleFinish { .. }
             | Self::Act20SideExhibitionProfile { .. }
             | Self::Act3D0GachaInfo { .. }
             | Self::MailCollectionSnapshot { .. }

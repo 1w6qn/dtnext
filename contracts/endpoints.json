@@ -18190,6 +18190,7 @@
       "response_layout": {
         "fields": [
           { "name": "items", "kind": "json" },
+          { "name": "push_message", "wire": "pushMessage", "kind": "optional-json", "source": "compat" },
           { "name": "playerDataDelta", "kind": "delta" }
         ]
       }
@@ -18217,6 +18218,7 @@
         "fields": [
           { "name": "milestone_list", "wire": "milestoneList", "kind": "json" },
           { "name": "items", "kind": "json" },
+          { "name": "push_message", "wire": "pushMessage", "kind": "optional-json", "source": "compat" },
           { "name": "playerDataDelta", "kind": "delta" }
         ]
       }
@@ -18318,7 +18320,7 @@
       "source": "client-decompiled",
       "type_source": "internal",
       "body": {
-        "mode": "optional-object",
+        "mode": "strict-object",
         "fields": [
           {
             "name": "activity_id",
@@ -18326,7 +18328,7 @@
               "activityId"
             ],
             "ty": "string",
-            "required": false,
+            "required": true,
             "source": "client"
           },
           {
@@ -18335,7 +18337,7 @@
               "stageId"
             ],
             "ty": "string",
-            "required": false,
+            "required": true,
             "source": "client"
           },
           {
@@ -18377,25 +18379,25 @@
             "name": "ap_fail_return",
             "wire": "apFailReturn",
             "kind": "i64",
-            "source": "compat"
+            "source": "client"
           },
           {
             "name": "is_ap_protect",
             "wire": "isApProtect",
-            "kind": "i64",
-            "source": "compat"
+            "kind": "bool",
+            "source": "client"
           },
           {
             "name": "in_ap_protect_period",
             "wire": "inApProtectPeriod",
             "kind": "bool",
-            "source": "compat"
+            "source": "client"
           },
           {
             "name": "notify_power_score_not_enough_if_failed",
             "wire": "notifyPowerScoreNotEnoughIfFailed",
             "kind": "bool",
-            "source": "compat"
+            "source": "client"
           },
           {
             "name": "playerDataDelta",
@@ -18417,7 +18419,7 @@
       "source": "client-decompiled",
       "type_source": "internal",
       "body": {
-        "mode": "optional-object",
+        "mode": "strict-object",
         "fields": [
           {
             "name": "activity_id",
@@ -18425,7 +18427,7 @@
               "activityId"
             ],
             "ty": "string",
-            "required": false,
+            "required": true,
             "source": "client"
           },
           {
@@ -18434,7 +18436,7 @@
               "data"
             ],
             "ty": "string",
-            "required": false,
+            "required": true,
             "source": "client"
           },
           {
@@ -18461,19 +18463,25 @@
             "name": "ap_fail_return",
             "wire": "apFailReturn",
             "kind": "i64",
-            "source": "compat"
+            "source": "client"
           },
           {
             "name": "exp_scale",
             "wire": "expScale",
             "kind": "json",
-            "source": "compat"
+            "source": "client"
           },
           {
             "name": "gold_scale",
             "wire": "goldScale",
             "kind": "json",
-            "source": "compat"
+            "source": "client"
+          },
+          {
+            "name": "item_return",
+            "wire": "itemReturn",
+            "kind": "json",
+            "source": "client"
           },
           {
             "name": "rewards",
@@ -18496,66 +18504,89 @@
             "name": "unusual_rewards",
             "wire": "unusualRewards",
             "kind": "json",
-            "source": "compat"
+            "source": "client"
+          },
+          {
+            "name": "override_rewards",
+            "wire": "overrideRewards",
+            "kind": "json",
+            "source": "client"
           },
           {
             "name": "additional_rewards",
             "wire": "additionalRewards",
             "kind": "json",
-            "source": "compat"
+            "source": "client"
+          },
+          {
+            "name": "diamond_material_rewards",
+            "wire": "diamondMaterialRewards",
+            "kind": "json",
+            "source": "client"
           },
           {
             "name": "furniture_rewards",
             "wire": "furnitureRewards",
             "kind": "json",
-            "source": "compat"
+            "source": "client"
           },
           {
             "name": "alert",
             "kind": "json",
-            "source": "compat"
+            "source": "client"
           },
           {
             "name": "suggest_friend",
             "wire": "suggestFriend",
             "kind": "bool",
-            "source": "compat"
+            "source": "client"
           },
           {
             "name": "pry_result",
             "wire": "pryResult",
             "kind": "json",
-            "source": "compat"
+            "source": "client"
+          },
+          {
+            "name": "extra",
+            "kind": "optional-json",
+            "source": "client"
           },
           {
             "name": "enemy_score",
             "wire": "enemyScore",
             "kind": "i64",
-            "source": "compat"
+            "source": "client"
           },
           {
             "name": "self_score",
             "wire": "selfScore",
             "kind": "i64",
-            "source": "compat"
+            "source": "client"
           },
           {
             "name": "is_new_record",
             "wire": "isNewRecord",
             "kind": "bool",
-            "source": "compat"
+            "source": "client"
           },
           {
             "name": "milestone_before",
             "wire": "milestoneBefore",
             "kind": "i64",
-            "source": "compat"
+            "source": "client"
           },
           {
             "name": "milestone_add",
             "wire": "milestoneAdd",
             "kind": "i64",
-            "source": "compat"
+            "source": "client"
+          },
+          {
+            "name": "push_message",
+            "wire": "pushMessage",
+            "kind": "optional-json",
+            "source": "client"
           },
           {
             "name": "playerDataDelta",

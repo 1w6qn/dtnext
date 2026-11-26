@@ -158,6 +158,12 @@
 
 时间啊，向前！使用 PC 2.7.91 内容包的活动与关卡时间，首日表值为 07:00，公告为 12:00。三批关卡需使用包含 39 条活动关卡记录的完整内容包。三星常规材料和家具出现率取企鹅物流国服样本，TL-1 至 TL-3 使用单项频数，TL-4 至 TL-9 保留联合抽样。家具在当期两套幸运家具内逐件等权，二星代币按理智折半向下取整。乌萨斯汇编集默认在 21 种常规 T3 材料中等权抽取，部署目录可覆盖。商店库存与价格取首开货单，商品键及分组键按同类商店推定。见[关卡样本](https://penguin-stats.io/en/result/cn/stage/act55side_zone1/act55side_04)、[官方公告](https://ak.hypergryph.com/news/0787.html)和 [PRTS 首开货单](https://prts.wiki/index.php?title=时间啊，向前！&oldid=450528#炮火所掩埋的)。
 
+#### 阵地足球锦标
+
+国服 2026 年 `ACT_FOOTBALL` 从 PC 2.7.91 内容包的 `Activity.ActFootballData` 读取 14 关、6 名可入队的预设干员及 55 档奖杯奖励。主线 1-10、关卡前置和 `StageValidInfo` 共同控制晋级赛、淘汰赛和特训赛开放。两种训练效果随特训通关解锁，通过 `/templateTrap/setTrapSquad` 最多装备一种。锦标积分券由非教学关获胜及首胜获取，按当期可用档位封顶为 1500 或 2750，玩家在奖励期通过通用里程碑接口单领或全领。
+
+`activity.ACT_FOOTBALL` 保存最高净胜球对应的比分、奖杯积分和领取记录，关卡状态位于 `dungeon.stages`。开战凭证与最近结算回执保存于 `dnExt.football`。结算核对解密战报中的战斗编号，取消或中断的比赛不计分，正式比赛用双方比分判胜，教学关采用战报评级。分片通过检查式 WAL 一并提交进度、实际发奖和勋章。PC 安装版将常规进球与点球分别写入 `extraBattleInfo`。本服按 PRTS 的净胜球口径将两者相加，用于结算显示和锦标攻势奖章，官服响应的比分字段缺少抓包样本。[活动规则](../crates/dtnext-rules/src/football.rs) · [国服活动公告](https://ak.hypergryph.com/news/0701) · [第二段开放公告](https://ak.hypergryph.com/news/7364) · [PRTS r434049](https://prts.wiki/w/阵地足球锦标?oldid=434049)
+
 ### 模组任务
 
 任务将开战编队、职业形态和胜利战报与 `uniequip_table.MissionList` 匹配。进度归属自有干员，编成限制纳入助战。所需战报统计缺失时保留原值。结算上限取任务目标，进度写入 `equipment.missions` 与 WAL，首次达标发送 `equipmentMission`。见[规则](../crates/dtnext-rules/src/equipment_mission.rs)与[机制索引](kb/index.md#progression)。

@@ -11,6 +11,7 @@
 >> **实施状态（第一百三十二切片，2026-11-11）**：§1.2 P0 的 4 个活动模板（`ActivityUnlockSiracusaArea` / `ActivityLikeOperaComment` / `ActivityTechTreeActive` / `ActivityTreasureGain`）+ 相邻 `CharmUnlock` 已落地（5 模板 5 枚，真实档零差异，`tmp/slice-medal-area/probe.mjs` 55 断言）；`ActivityFinishCharCardTask` / `GainCarAccessories` 待 val 口径裁决，需事件族与无数据源族仍按 §8 优先级待做。
 >
 > 证据标记：**[读码]** 本仓/参考实现源码或内容包字段直读；**[统计]** 脚本对 excel + 真实存档的统计；**[实测]** 战报/存档样本直接观测；**[推断]** 未验证假设。
+> `Act1FootballScores` 已实现，判定取活动存档中非教学关的最高净胜球，按内容表分别统计达到 3 球的 5 关和 8 关。[阵地足球锦标](../design.md#阵地足球锦标)
 
 ## 1. 结论摘要
 
@@ -110,7 +111,7 @@
 | `ActMultiplayVerify2PassStageWithScore` | 3/3 | act2vmulti(MULTIPLAY_VERIFY2) | 促融共竞活动期间，在常规项目初级赛中，任一比赛表现评级达到3枚嘉奖印章 | 促融共竞杯（多人）路由未实现 |
 | `Act55sideNewspaperScore` | 2/0 | act55side(69) | 《求真报》销量达到 4000，镀层要求 5000 | 已接入[战时新闻委员会印刷结算](../design.md#9-规则层) |
 | `Act1ArcadeCollectAllBadge` | 2/1 | act1museum(ARCADE)<br>act1arcade(ARCADE) | 活动期间解锁秘籍打印卡中的全部名人堂珐琅 | 已实现，见[视相博物馆规则与存档](../design.md#9-规则层) |
-| `Act1FootballScores` | 2/0 | act1football(ACT_FOOTBALL) | 阵地足球锦标活动期间，累计5关的净胜球数达到3（不包含教学关） | 阵地足球端点仅桩 |
+| `Act1FootballScores` | 2/0 | act1football(ACT_FOOTBALL) | 阵地足球锦标活动期间，5 关及 8 关最高净胜球达到 3（不包含教学关） | 已实现，见[阵地足球锦标](../design.md#阵地足球锦标) |
 | `ActivityAutoChessPassWithBandAccumulative` | 2/0 | act2autochess(DEFAULT) | 卫戍协议:盟约下半期活动期间，以5种不同的策略通关过任意模拟（不包含入门协议） | 卫戍协议路由未实现 |
 | `ActivityAutoChessBandBadgeCount` | 2/0 | act1autochess(DEFAULT) | 卫戍协议:盟约活动期间，累计1个策略在任意模拟下通关3次（不包含入门协议） | 卫戍协议路由未实现 |
 | `ActMultiV3TotalStar` | 2/0 | act2multi(MULTIPLAY_V3)<br>act1multi(MULTIPLAY_V3) | 促融共竞#2活动期间，[常规项目]累计获得50枚嘉奖印章 | 促融共竞（多人）路由未实现（37 端点族缺失） |
