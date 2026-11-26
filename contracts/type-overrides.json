@@ -849,6 +849,78 @@
       "evidence": "2.7.71 ActivityServiceCode.REWARD_ALL_MILESTONE、同名 DTO，以及 Act1ArcadeMilestoneGroupViewModel 的全部领取入口。"
     },
     {
+      "path": "/activity/act27side/nextDay",
+      "request": "GroceryNextDayRequest",
+      "response": "GroceryNextDayResponse",
+      "request_fields": [
+        { "name": "activityId", "ty": "string" }
+      ],
+      "evidence": "2.7.71 Torappu.UI.Grocery.GroceryService.GROCERY_NEXT_DAY 及对应请求／响应 DTO，PC 2.7.91 DTO 字段一致。"
+    },
+    {
+      "path": "/activity/act27side/saleStart",
+      "request": "GroceryStartSaleRequest",
+      "response": "GroceryStartSaleResponse",
+      "request_fields": [
+        { "name": "activityId", "ty": "string" }
+      ],
+      "evidence": "2.7.71 Torappu.UI.Grocery.GroceryService.GROCERY_START_SALE 及对应请求／响应 DTO，PC 2.7.91 DTO 字段一致。"
+    },
+    {
+      "path": "/activity/act27side/inquirePurchase",
+      "request": "GroceryOrderInquireRequest",
+      "response": "GroceryOrderInquireResponse",
+      "request_fields": [
+        { "name": "activityId", "ty": "string" },
+        { "name": "goodId", "ty": "string" },
+        { "name": "shopId", "ty": "string" }
+      ],
+      "evidence": "2.7.71 Torappu.UI.Grocery.GroceryService.GROCERY_ORDER_INQUIRE_PURCHASE 及对应请求／响应 DTO，PC 2.7.91 DTO 字段一致。"
+    },
+    {
+      "path": "/activity/act27side/purchase",
+      "request": "GroceryOrderPurchaseRequest",
+      "response": "GroceryOrderPurchaseResponse",
+      "request_fields": [
+        { "name": "activityId", "ty": "string" },
+        { "name": "strategyIds", "ty": "List<int>" }
+      ],
+      "evidence": "2.7.71 Torappu.UI.Grocery.GroceryService.GROCERY_ORDER_PURCHASE 及对应请求／响应 DTO，PC 2.7.91 DTO 字段一致。"
+    },
+    {
+      "path": "/activity/act27side/inquireSell",
+      "request": "GrocerySellInquireRequest",
+      "response": "GrocerySellInquireResponse",
+      "request_fields": [
+        { "name": "activityId", "ty": "string" }
+      ],
+      "evidence": "2.7.71 Torappu.UI.Grocery.GroceryService.GROCERY_SELL_INQUIRE 及对应请求／响应 DTO，PC 2.7.91 DTO 字段一致。"
+    },
+    {
+      "path": "/activity/act27side/sell",
+      "request": "GrocerySellRequest",
+      "response": "GrocerySellResponse",
+      "request_fields": [
+        { "name": "activityId", "ty": "string" },
+        { "name": "price", "ty": "int" }
+      ],
+      "evidence": "2.7.71 Torappu.UI.Grocery.GroceryService.GROCERY_SELL 及对应请求／响应 DTO，PC 2.7.91 DTO 字段一致。"
+    },
+    {
+      "path": "/activity/act27side/saleSettle",
+      "request": "GrocerySaleSettleRequest",
+      "response": "GrocerySaleSettleResponse",
+      "request_fields": [
+        { "name": "activityId", "ty": "string" }
+      ],
+      "response_fields": [
+        { "name": "playerDataDelta", "ty": "PlayerDataDelta" },
+        { "name": "pointPrev", "ty": "int" },
+        { "name": "rewards", "ty": "List<RewardItemModel>" }
+      ],
+      "evidence": "2.7.71 Torappu.UI.Grocery.GroceryService.GROCERY_SALE_SETTLE 及对应请求／响应 DTO，PC 2.7.91 DTO 字段一致。"
+    },
+    {
       "path": "/activity/act44side/startGame",
       "request": "InformantStartGameRequest",
       "response": "InformantStartGameResponse",

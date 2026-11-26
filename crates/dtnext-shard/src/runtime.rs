@@ -1593,9 +1593,10 @@ pub(super) fn run_shard(
                 uid,
                 now,
                 data,
+                battle_data,
                 reply,
             } => {
-                let out = worker.quest_battle_finish(&uid, now, data.as_deref(), None, None);
+                let out = worker.quest_battle_finish(&uid, now, data.as_deref(), None, Some(&battle_data));
                 let _ = reply.send(out);
             }
             ShardRequest::Act24Side {
@@ -1873,6 +1874,10 @@ pub(super) fn run_shard(
                 reply,
             } => {
                 let out = worker.act44side_command(&uid, now, &activity_id, command);
+                let _ = reply.send(out);
+            }
+            ShardRequest::Act27Side { uid, now, activity_id, command, reply } => {
+                let out = worker.act27side_command(&uid, now, &activity_id, command);
                 let _ = reply.send(out);
             }
             ShardRequest::Act54Side {

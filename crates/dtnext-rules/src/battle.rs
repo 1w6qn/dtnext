@@ -49,6 +49,7 @@ use dtnext_state::PlayerState;
 use serde_json::{json, Value};
 
 use crate::act20side::{self, battle as cart};
+use crate::act27side::event as volcano;
 use crate::act3d0::battle as obsidian;
 use crate::ext::{ext_get, ext_set, EXT};
 use crate::grant::{grant_rewards, item_type_name, RewardBundle};
@@ -644,13 +645,17 @@ pub fn resolve_stage(package: &Package, stage_id: &str) -> Option<StandardBattle
 }
 
 pub(crate) fn resolve_stage_at(package: &Package, stage_id: &str, now: i64) -> Option<StandardBattleStage> {
-    resolve_stage_record(package, stage_id, stage_record_at(package, stage_id, now), Some(now))
+    let mut stage =
+        resolve_stage_record(package, stage_id, stage_record_at(package, stage_id, now), Some(now))?;
+    volcano::apply_original_challenge(package, now, &mut stage);
+    Some(stage)
 }
 
 pub(crate) fn stage_record_at<'a>(package: &'a Package, stage_id: &str, now: i64) -> Option<dtnext_data::Record<'a>> {
     if crate::act11d0::retro_stage(package, stage_id, now)
         || act20side::retro_stage(package, stage_id, now)
         || crate::act21side::retro_stage(package, stage_id, now)
+        || volcano::retro_stage(package, stage_id, now)
     {
         package.record("retro_table", "StageList", stage_id)
     } else {
@@ -809,6 +814,7 @@ pub(crate) fn resolve_player_stage_at(
         || !crate::act24side::stage_available(state, package, now, &stage)
         || !act20side::player_stage_open(state, package, &stage.stage_id, now)
         || !crate::act21side::player_stage_open(state, package, &stage.stage_id, now)
+        || !volcano::player_stage_open(state, package, &stage.stage_id, now)
     {
         return None;
     }
@@ -923,6 +929,9 @@ pub(super) fn squad_char_stats(state: &mut PlayerState, squad: &Value) -> Vec<(S
 /// 957 关无窗口（主线老关 / 剿灭 camp_* / 资源关 / 悖论模拟 mem_ 等常驻内容）。
 /// 48 条 EndTs<=0 视为「开放后常驻」。
 pub fn stage_not_open_yet(package: &Package, stage_id: &str, now: i64) -> bool {
+    if let Some(open) = volcano::stage_open(package, stage_id, now) {
+        return !open;
+    }
     if let Some(open) = crate::act24side::stage_open(package, stage_id, now) {
         return !open;
     }
@@ -1204,6 +1213,12 @@ pub(crate) fn scan_unlock_chain(
         if crate::act21side::stage_belongs(stage_id)
             && (stage_not_open_yet(package, stage_id, now)
                 || !crate::act21side::player_stage_open(state, package, stage_id, now))
+        {
+            continue;
+        }
+        if volcano::stage_belongs(stage_id)
+            && (stage_not_open_yet(package, stage_id, now)
+                || !volcano::player_stage_open(state, package, stage_id, now))
         {
             continue;
         }
@@ -2045,7 +2060,7 @@ fn battle_stats_payload(report: &Value) -> (Value, Value, i64) {
     (enemy_stats, extra_info, total_heal)
 }
 
-fn merge_act24side_stats(report: &mut Value, battle_data: Option<&Value>) {
+fn merge_battle_stats(report: &mut Value, battle_data: Option<&Value>) {
     let outer = battle_data.and_then(|data| data.get("stats"));
     let inner = report.pointer("/battleData/stats");
     let mut stats = serde_json::Map::new();
@@ -2085,7 +2100,7 @@ pub fn battle_finish(
     battle_finish_checked(state, package, now, data, false, None)
 }
 
-pub fn act24side_battle_finish(
+pub fn battle_finish_with_log(
     state: &mut PlayerState,
     package: Option<&Package>,
     now: i64,
@@ -2153,11 +2168,19 @@ fn battle_finish_checked(
         .get("act24side")
         .and_then(|value| value.get("activityId"))
         .and_then(Value::as_str);
-    if act24_id.is_some() {
-        merge_act24side_stats(&mut report, battle_data);
-    }
-    let obsidian_entry = pending_obsidian(&pending);
     let started_at = pending.get("ts").and_then(Value::as_i64).unwrap_or(now);
+    let act27_id = volcano::stage_belongs(&stage_id)
+        .then(|| volcano::edition(package, started_at, false))
+        .flatten();
+    if act24_id.is_some() || act27_id.is_some() {
+        merge_battle_stats(&mut report, battle_data);
+    }
+    let kills = if act27_id.is_some() {
+        report_fields(&report).2
+    } else {
+        kills
+    };
+    let obsidian_entry = pending_obsidian(&pending);
     let stage = if obsidian::is_stage(&stage_id) {
         let edition = obsidian_entry.map_or(ObsidianEdition::Permanent, |entry| entry.edition);
         resolve_obsidian_stage(package, &stage_id, edition, started_at).map(|(stage, _)| stage)
@@ -2294,6 +2317,9 @@ fn battle_finish_checked(
                 extra_info: &extra_info, accessories: &accessories,
             },
         )?;
+    }
+    if let Some(id) = act27_id {
+        volcano::record_campaign(state, package, id, &stage.stage_id, kills)?;
     }
     crate::mission::on_act3d0_enemy_kills(state, package, now, kills)?;
     if let Some(entry) = obsidian_entry.filter(|entry| entry.edition == ObsidianEdition::Original) {
@@ -2548,6 +2574,9 @@ fn battle_finish_checked(
         crate::act21side::economy::adjust_drops(
             package, started_at, &stage, victory_state, &mut first_reward_bundles, &mut drop_bundles,
         );
+        volcano::adjust_drops(
+            package, started_at, &stage, victory_state, &mut first_reward_bundles, &mut drop_bundles,
+        );
     }
     if let Some(entry) = obsidian_entry {
         obsidian::add_drops(
@@ -2621,6 +2650,8 @@ fn battle_finish_checked(
     let casimir_boost = crate::act13d5::battle_favor(Some(package), now, &stage.stage_id);
     let boosted_chars = if act24_id.is_some() {
         crate::act24side::FAVOR
+    } else if act27_id.is_some() {
+        volcano::FAVOR.as_slice()
     } else if activity_battle.is_some() {
         crate::act12side::FAVOR.as_slice()
     } else if outcome.act13side_daily_matches.is_some() {
@@ -2703,6 +2734,17 @@ fn battle_finish_checked(
     // 单场战斗统计类勋章（PassStageKilled / SimpleCountMore 等）：按本场战报的
     // enemyStats 与 extraBattleInfo 即时判定（达成型），返回本场新达成的勋章 id。
     let (enemy_stats, extra_info, total_heal) = battle_stats_payload(&report);
+    if let Some(id) = act27_id {
+        crate::mission::record_act27side_battle(
+            state, package, id,
+            &crate::mission::Act27sideBattle {
+                stage: &stage.stage_id,
+                rank: victory_state,
+                enemy_stats: &enemy_stats,
+                extra_info: &extra_info,
+            },
+        )?;
+    }
     if let Some(id) = act24_id {
         outcome.act24side = crate::act24side::finish_battle(
             state,

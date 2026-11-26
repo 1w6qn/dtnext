@@ -47,6 +47,8 @@ mod act38side_routes;
 
 #[path = "act44side_routes.rs"]
 mod act44side_routes;
+#[path = "act27side_routes.rs"]
+mod act27side_routes;
 
 #[path = "act46side_routes.rs"]
 mod act46side_routes;
@@ -425,6 +427,15 @@ async fn handle_inner(
         | Handler::Act44sideSelectChoice
         | Handler::Act44sideUseInsight => {
             act44side_routes::dispatch(handler, &state, &uid, &body, clock, endpoint.status).await
+        }
+        Handler::Act27sideNextDay
+        | Handler::Act27sideSaleStart
+        | Handler::Act27sideInquirePurchase
+        | Handler::Act27sidePurchase
+        | Handler::Act27sideInquireSell
+        | Handler::Act27sideSell
+        | Handler::Act27sideSaleSettle => {
+            act27side_routes::dispatch(handler, &state, &uid, &body, clock, endpoint.status).await
         }
         Handler::Act46sideStartGame
         | Handler::Act46sideMove
@@ -3778,6 +3789,7 @@ async fn handle_inner(
                 uid: uid_for_shard,
                 now,
                 data: req.data,
+                battle_data: req.battle_data,
                 reply,
             })
             .await;

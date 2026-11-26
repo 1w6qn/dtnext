@@ -1,4 +1,4 @@
-use dtnext_rules::{act35side, act44side, arcade};
+use dtnext_rules::{act27side, act35side, act44side, arcade};
 
 use super::{persist, response, ArcadeCommand, ShardError, ShardResult, ShardWorker};
 
@@ -24,6 +24,8 @@ impl ShardWorker {
                 if act35side::is_activity(package, activity_id) => persist::OP_ACT35SIDE,
             (ArcadeCommand::Claim { activity_id, .. }, Some(package))
                 if act44side::is_activity(package, activity_id) => persist::OP_ACT44SIDE,
+            (ArcadeCommand::Claim { activity_id, .. }, _)
+                if act27side::is_activity(activity_id) => persist::OP_ACT27SIDE,
             _ => persist::OP_ARCADE,
         };
         self.commit_user_request_checked(uid, now, operation, |player, package| {
@@ -117,6 +119,11 @@ impl ShardWorker {
                             now,
                             &activity_id,
                             milestone_id.as_deref(),
+                        )?;
+                        (claim.milestone_list, claim.items)
+                    } else if operation == persist::OP_ACT27SIDE {
+                        let claim = act27side::claim(
+                            &mut player.player, package, now, &activity_id, milestone_id.as_deref(),
                         )?;
                         (claim.milestone_list, claim.items)
                     } else {

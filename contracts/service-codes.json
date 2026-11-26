@@ -107,6 +107,62 @@
    "note": "客户端 2.7.71 Torappu.Activity.Act9D0.Act9D0Service.READ_NEWS。"
   },
   {
+   "code": "GROCERY_NEXT_DAY",
+   "path": "/activity/act27side/nextDay",
+   "raw_path": "/activity/act27side/nextDay",
+   "match": "exact",
+   "refs": 0,
+   "note": "2.7.71 Torappu.UI.Grocery.GroceryService.GROCERY_NEXT_DAY。"
+  },
+  {
+   "code": "GROCERY_START_SALE",
+   "path": "/activity/act27side/saleStart",
+   "raw_path": "/activity/act27side/saleStart",
+   "match": "exact",
+   "refs": 0,
+   "note": "2.7.71 Torappu.UI.Grocery.GroceryService.GROCERY_START_SALE。"
+  },
+  {
+   "code": "GROCERY_ORDER_INQUIRE_PURCHASE",
+   "path": "/activity/act27side/inquirePurchase",
+   "raw_path": "/activity/act27side/inquirePurchase",
+   "match": "exact",
+   "refs": 0,
+   "note": "2.7.71 Torappu.UI.Grocery.GroceryService.GROCERY_ORDER_INQUIRE_PURCHASE。"
+  },
+  {
+   "code": "GROCERY_ORDER_PURCHASE",
+   "path": "/activity/act27side/purchase",
+   "raw_path": "/activity/act27side/purchase",
+   "match": "exact",
+   "refs": 0,
+   "note": "2.7.71 Torappu.UI.Grocery.GroceryService.GROCERY_ORDER_PURCHASE。"
+  },
+  {
+   "code": "GROCERY_SELL_INQUIRE",
+   "path": "/activity/act27side/inquireSell",
+   "raw_path": "/activity/act27side/inquireSell",
+   "match": "exact",
+   "refs": 0,
+   "note": "2.7.71 Torappu.UI.Grocery.GroceryService.GROCERY_SELL_INQUIRE。"
+  },
+  {
+   "code": "GROCERY_SELL",
+   "path": "/activity/act27side/sell",
+   "raw_path": "/activity/act27side/sell",
+   "match": "exact",
+   "refs": 0,
+   "note": "2.7.71 Torappu.UI.Grocery.GroceryService.GROCERY_SELL。"
+  },
+  {
+   "code": "GROCERY_SALE_SETTLE",
+   "path": "/activity/act27side/saleSettle",
+   "raw_path": "/activity/act27side/saleSettle",
+   "match": "exact",
+   "refs": 0,
+   "note": "2.7.71 Torappu.UI.Grocery.GroceryService.GROCERY_SALE_SETTLE。"
+  },
+  {
    "code": "INFORMANT_START_GAME",
    "path": "/activity/act44side/startGame",
    "raw_path": "/activity/act44side/startGame",

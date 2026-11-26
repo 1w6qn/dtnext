@@ -1532,3 +1532,5 @@ pub const OP_ACT17SIDE: u16 = 325;
 pub const OP_ACT20SIDE: u16 = 326;
 /// 叙拉古人地图进度与奖励，随 OP_USER_COMMIT_V2 记录已提交分区。
 pub const OP_ACT21SIDE: u16 = 327;
+/// 火山旅梦营业、关卡进度与奖励，随 OP_USER_COMMIT_V2 保存已提交分区。
+pub const OP_ACT27SIDE: u16 = 328;
