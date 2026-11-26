@@ -1,0 +1,279 @@
+use rand::{rngs::StdRng, seq::SliceRandom, SeedableRng};
+use serde::{Deserialize, Serialize};
+use serde_json::Value;
+
+use super::economy::Economy;
+use crate::RuleError;
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct SpecialPreparation {
+    pub options: Vec<PreparationSlot>,
+    pub players_queue: Vec<PreparationPlayer>,
+    pub sp_id: String,
+    pub fin_ts: i64,
+    pub curr_queue_index: i8,
+    pub is_coop_selection: bool,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct PreparationSlot {
+    pub unit_id: String,
+    pub slot_id: u8,
+    pub price: u8,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct PreparationPlayer {
+    pub uid_index: u8,
+    pub choice: i8,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct BountyEffect {
+    pub effect_id: String,
+    pub enemy_id: String,
+    pub count: u8,
+    pub coin: u8,
+    pub rounds: u8,
+    pub reward_on_victory: bool,
+}
+
+impl SpecialPreparation {
+    pub fn open(
+        season: &Value,
+        mode_id: &str,
+        round: u8,
+        seed: u64,
+        now: i64,
+    ) -> Result<Option<Self>, RuleError> {
+        let multi = mode_id.starts_with("mode_multi_");
+        let ordinary = if multi {
+            matches!(mode_id, "mode_multi_funny" | "mode_multi_normal")
+        } else if let Some(difficulty) = mode_id
+            .strip_prefix("mode_single_")
+            .and_then(|id| id.parse::<u8>().ok())
+        {
+            difficulty <= 8
+        } else {
+            return Ok(None);
+        };
+        let round_key = round.to_string();
+        let Some(entries) = season["battleDataDict"][mode_id][&round_key].as_array() else {
+            return Ok(None);
+        };
+        if !entries.iter().any(|entry| entry["isSpPrepare"] == true) {
+            return Ok(None);
+        }
+
+        // 内容表标记回合并定义事件。以下模式到事件族的映射是服务端近似规则。
+        let (id, mut candidates) = match round {
+            3 => (
+                "enemy_initial_1",
+                bounty_candidates(season, "enemyeffect_3_"),
+            ),
+            6 => ("equip_free_2", equipment_candidates(season)),
+            9 if ordinary => ("buff_select_1", tactic_candidates(season)),
+            9 => ("bossInitial_1", bounty_candidates(season, "enemyeffect_b_")),
+            11 => (
+                "bounty_hunter_1",
+                bounty_candidates(season, "enemyeffect_16_"),
+            ),
+            _ => return Err(RuleError::internal("缺少卫戍协议机变回合处理")),
+        };
+        let id = if multi {
+            id.to_string()
+        } else {
+            format!("{id}_s")
+        };
+        let duration = season["modeDataDict"][mode_id]["specialPhaseTime"]
+            .as_i64()
+            .filter(|duration| *duration > 0)
+            .ok_or_else(|| RuleError::internal("缺少卫戍协议机变时限"))?;
+        if season["effectChoiceInfoDict"][&id]["choiceEventId"].as_str() != Some(id.as_str())
+            || candidates.len() < 3
+        {
+            return Err(RuleError::internal("缺少卫戍协议机变事件或候选"));
+        }
+        candidates.sort_unstable();
+        candidates.shuffle(&mut StdRng::seed_from_u64(seed));
+        let options = candidates
+            .into_iter()
+            .take(if multi { 6 } else { 3 })
+            .enumerate()
+            .map(|(index, id)| PreparationSlot {
+                unit_id: id.to_string(),
+                slot_id: index as u8,
+                price: 0,
+            })
+            .collect();
+        Ok(Some(Self {
+            options,
+            players_queue: vec![PreparationPlayer {
+                uid_index: 0,
+                choice: -1,
+            }],
+            sp_id: id,
+            fin_ts: now.saturating_add(duration),
+            curr_queue_index: 0,
+            is_coop_selection: false,
+        }))
+    }
+
+    pub fn pick(
+        &mut self,
+        season: &Value,
+        economy: &mut Economy,
+        slot_id: u8,
+    ) -> Result<Option<BountyEffect>, RuleError> {
+        if self.curr_queue_index != 0 {
+            return Err(RuleError::bad_request("卫戍协议机变选择已结束"));
+        }
+        let choice_player = self
+            .players_queue
+            .first_mut()
+            .ok_or_else(|| RuleError::internal("缺少卫戍协议机变席位"))?;
+        let option = self
+            .options
+            .iter()
+            .find(|option| option.slot_id == slot_id)
+            .ok_or_else(|| RuleError::bad_request("卫戍协议机变选项不存在"))?;
+        let id = &option.unit_id;
+        let bounty = if !season["trapChessDataDict"][id].is_null() {
+            economy.grant_equipment(season, id, option.price)?;
+            None
+        } else if let Some(bounty) = bounty_effect(season, id) {
+            Some(bounty)
+        } else {
+            apply_tactic(season, economy, id)?;
+            None
+        };
+        choice_player.choice = slot_id as i8;
+        self.curr_queue_index = -1;
+        Ok(bounty)
+    }
+
+    pub fn timeout(
+        &mut self,
+        season: &Value,
+        economy: &mut Economy,
+    ) -> Result<Option<BountyEffect>, RuleError> {
+        let slots: Vec<_> = self.options.iter().map(|option| option.slot_id).collect();
+        for slot_id in slots {
+            match self.pick(season, economy, slot_id) {
+                Ok(bounty) => return Ok(bounty),
+                Err(RuleError::BadRequest(_)) => continue,
+                Err(error) => return Err(error),
+            }
+        }
+        self.curr_queue_index = -1;
+        Ok(None)
+    }
+}
+
+fn equipment_candidates(season: &Value) -> Vec<&str> {
+    season["trapShopChessDatas"]
+        .as_object()
+        .into_iter()
+        .flatten()
+        .filter(|(id, row)| {
+            row["itemLevel"]
+                .as_i64()
+                .is_some_and(|level| (2..=5).contains(&level))
+                && row["hideInShop"] != true
+                && season["trapChessDataDict"][*id]["identifier"].is_number()
+        })
+        .map(|(id, _)| id.as_str())
+        .collect()
+}
+
+fn bounty_candidates<'a>(season: &'a Value, prefix: &str) -> Vec<&'a str> {
+    season["effectBuffInfoDataDict"]
+        .as_object()
+        .into_iter()
+        .flatten()
+        .map(|(id, _)| id.as_str())
+        .filter(|id| id.starts_with(prefix) && bounty_effect(season, id).is_some())
+        .collect()
+}
+
+fn bounty_effect(season: &Value, effect_id: &str) -> Option<BountyEffect> {
+    let effect = season["effectBuffInfoDataDict"][effect_id]
+        .as_array()?
+        .first()?;
+    let reward_on_victory = match effect["key"].as_str()? {
+        "add_enemy_kill_gain_coin" => false,
+        "add_enemy_selfbattle_win_gain_coin" => true,
+        _ => return None,
+    };
+    let enemy_id = blackboard(effect, "enemy_id")?["valueStr"].as_str()?;
+    let count = u8::try_from(board_integer(effect, "count")?).ok()?;
+    let coin = u8::try_from(board_integer(effect, "coin")?).ok()?;
+    let rounds = u8::try_from(board_integer(effect, "round")?).ok()?;
+    if enemy_id.is_empty() || count == 0 || rounds == 0 {
+        return None;
+    }
+    Some(BountyEffect {
+        effect_id: effect_id.to_string(),
+        enemy_id: enemy_id.to_string(),
+        count,
+        coin,
+        rounds,
+        reward_on_victory,
+    })
+}
+
+fn tactic_candidates(season: &Value) -> Vec<&str> {
+    season["effectBuffInfoDataDict"]
+        .as_object()
+        .into_iter()
+        .flatten()
+        .filter(|(id, rows)| {
+            id.starts_with("allybuff_select_")
+                && matches!(
+                    rows[0]["key"].as_str(),
+                    Some(
+                        "global_special_choice_gain_coin"
+                            | "global_special_choice_refresh_free"
+                            | "global_special_choice_bond_addlayer"
+                    )
+                )
+        })
+        .map(|(id, _)| id.as_str())
+        .collect()
+}
+
+fn apply_tactic(season: &Value, economy: &mut Economy, id: &str) -> Result<(), RuleError> {
+    let tactic = &season["effectBuffInfoDataDict"][id][0];
+    let count = board_integer(tactic, "count")
+        .ok_or_else(|| RuleError::internal("无效的卫戍协议战术决策数值"))?;
+    match tactic["key"].as_str() {
+        Some("global_special_choice_gain_coin") => economy.grant_coin(count),
+        Some("global_special_choice_refresh_free") => economy.grant_free_refreshes(count),
+        Some("global_special_choice_bond_addlayer") => {
+            let ids: Vec<_> = blackboard(tactic, "bond_list")
+                .and_then(|row| row["valueStr"].as_str())
+                .ok_or_else(|| RuleError::internal("缺少卫戍协议战术决策盟约"))?
+                .split(',')
+                .map(str::to_owned)
+                .collect();
+            economy.grant_bond_layers(season, &ids, count)
+        }
+        _ => Err(RuleError::internal("缺少卫戍协议战术决策处理")),
+    }
+}
+
+fn blackboard<'a>(effect: &'a Value, key: &str) -> Option<&'a Value> {
+    effect["blackboard"]
+        .as_array()?
+        .iter()
+        .find(|row| row["key"].as_str() == Some(key))
+}
+
+fn board_integer(effect: &Value, key: &str) -> Option<i32> {
+    let value = blackboard(effect, key)?["value"].as_f64()?;
+    (value.fract() == 0.0 && (0.0..=f64::from(i32::MAX)).contains(&value)).then_some(value as i32)
+}

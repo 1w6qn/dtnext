@@ -160,28 +160,40 @@ pub enum Handler {
     AutoChessCreateTeam,
     /// `auto-chess-finish-guide-battle`
     AutoChessFinishGuideBattle,
+    /// `auto-chess-get-friend-char-assist-list`
+    AutoChessGetFriendCharAssistList,
     /// `auto-chess-get-good-list`
     AutoChessGetGoodList,
     /// `auto-chess-get-scene-info`
     AutoChessGetSceneInfo,
+    /// `auto-chess-join-team`
+    AutoChessJoinTeam,
     /// `auto-chess-multi-battle-finish`
     AutoChessMultiBattleFinish,
     /// `auto-chess-multi-battle-start`
     AutoChessMultiBattleStart,
+    /// `auto-chess-query-match`
+    AutoChessQueryMatch,
     /// `auto-chess-quit-game`
     AutoChessQuitGame,
     /// `auto-chess-recv-accumulative-prize`
     AutoChessRecvAccumulativePrize,
     /// `auto-chess-remove-chess-pool-char`
     AutoChessRemoveChessPoolChar,
+    /// `auto-chess-set-chess-pool-assist`
+    AutoChessSetChessPoolAssist,
     /// `auto-chess-set-chess-pool-deploy`
     AutoChessSetChessPoolDeploy,
     /// `auto-chess-set-chess-pool-diy-char`
     AutoChessSetChessPoolDiyChar,
     /// `auto-chess-settle-game`
     AutoChessSettleGame,
+    /// `auto-chess-settle-like`
+    AutoChessSettleLike,
     /// `auto-chess-start-guide-battle`
     AutoChessStartGuideBattle,
+    /// `auto-chess-start-match`
+    AutoChessStartMatch,
     /// `auto-chess-sync-info`
     AutoChessSyncInfo,
     /// `set-background`
@@ -1013,24 +1025,24 @@ pub static ENDPOINTS: &[Endpoint] = &[
     Endpoint { service: "/autoChessPerm/chooseSkinVoice", path: "/autoChessPerm/chooseSkinVoice", method: Method::Post, request: Some("AutoChessChooseSkinVoiceRequest"), response: "AutoChessChooseSkinVoiceResponse", envelope: EnvelopeKind::Delta, priority: 1, status: 200, implemented: true, source: "client-decompiled", handler: Some(Handler::AutoChessChooseSkinVoice), auth: true, client_surface: false, client_types: false },
     Endpoint { service: "/autoChessPerm/createTeam", path: "/autoChessPerm/createTeam", method: Method::Post, request: Some("AutoChessCreateTeamRequest"), response: "AutoChessCreateTeamResponse", envelope: EnvelopeKind::Delta, priority: 1, status: 200, implemented: true, source: "client-decompiled", handler: Some(Handler::AutoChessCreateTeam), auth: true, client_surface: false, client_types: false },
     Endpoint { service: "/autoChessPerm/finishGuideBattle", path: "/autoChessPerm/finishGuideBattle", method: Method::Post, request: Some("AutoChessTrainingBattleFinishRequest"), response: "AutoChessTrainingBattleFinishResponse", envelope: EnvelopeKind::Delta, priority: 1, status: 200, implemented: true, source: "client-decompiled", handler: Some(Handler::AutoChessFinishGuideBattle), auth: true, client_surface: false, client_types: false },
-    Endpoint { service: "/autoChessPerm/getFriendCharAssistList", path: "/autoChessPerm/getFriendCharAssistList", method: Method::Post, request: Some("AutoChessGetFriendAssistListRequest"), response: "AutoChessGetFriendAssistListResponse", envelope: EnvelopeKind::Delta, priority: 1, status: 200, implemented: false, source: "client-decompiled", handler: None, auth: true, client_surface: false, client_types: false },
+    Endpoint { service: "/autoChessPerm/getFriendCharAssistList", path: "/autoChessPerm/getFriendCharAssistList", method: Method::Post, request: Some("AutoChessGetFriendAssistListRequest"), response: "AutoChessGetFriendAssistListResponse", envelope: EnvelopeKind::Delta, priority: 1, status: 200, implemented: true, source: "client-decompiled", handler: Some(Handler::AutoChessGetFriendCharAssistList), auth: true, client_surface: false, client_types: false },
     Endpoint { service: "/autoChessPerm/getGoodList", path: "/autoChessPerm/getGoodList", method: Method::Post, request: Some("TemplateGetGoodListRequest"), response: "TemplateGetGoodListResponse", envelope: EnvelopeKind::Plain, priority: 1, status: 200, implemented: true, source: "client-inferred", handler: Some(Handler::AutoChessGetGoodList), auth: true, client_surface: false, client_types: false },
     Endpoint { service: "/autoChessPerm/getSceneInfo", path: "/autoChessPerm/getSceneInfo", method: Method::Post, request: Some("ActAutoChessGetSceneInfoRequest"), response: "ActAutoChessGetSceneInfoResponse", envelope: EnvelopeKind::Delta, priority: 1, status: 200, implemented: true, source: "client-decompiled", handler: Some(Handler::AutoChessGetSceneInfo), auth: true, client_surface: false, client_types: false },
-    Endpoint { service: "/autoChessPerm/joinTeam", path: "/autoChessPerm/joinTeam", method: Method::Post, request: Some("AutoChessJoinTeamRequest"), response: "AutoChessJoinTeamResponse", envelope: EnvelopeKind::Delta, priority: 1, status: 200, implemented: false, source: "client-decompiled", handler: None, auth: true, client_surface: false, client_types: false },
+    Endpoint { service: "/autoChessPerm/joinTeam", path: "/autoChessPerm/joinTeam", method: Method::Post, request: Some("AutoChessJoinTeamRequest"), response: "AutoChessJoinTeamResponse", envelope: EnvelopeKind::Delta, priority: 1, status: 200, implemented: true, source: "client-decompiled", handler: Some(Handler::AutoChessJoinTeam), auth: true, client_surface: false, client_types: false },
     Endpoint { service: "/autoChessPerm/multiBattleFinish", path: "/autoChessPerm/multiBattleFinish", method: Method::Post, request: Some("AutoChessMultiBattleFinishRequest"), response: "AutoChessMultiBattleFinishResponse", envelope: EnvelopeKind::Delta, priority: 1, status: 200, implemented: true, source: "client-decompiled", handler: Some(Handler::AutoChessMultiBattleFinish), auth: true, client_surface: false, client_types: false },
     Endpoint { service: "/autoChessPerm/multiBattleStart", path: "/autoChessPerm/multiBattleStart", method: Method::Post, request: Some("AutoChessMultiBattleStartRequest"), response: "AutoChessMultiBattleStartResponse", envelope: EnvelopeKind::Delta, priority: 1, status: 200, implemented: true, source: "client-decompiled", handler: Some(Handler::AutoChessMultiBattleStart), auth: true, client_surface: false, client_types: false },
-    Endpoint { service: "/autoChessPerm/queryMatch", path: "/autoChessPerm/queryMatch", method: Method::Post, request: Some("AutoChessQueryMatchRequest"), response: "AutoChessQueryMatchResponse", envelope: EnvelopeKind::Delta, priority: 1, status: 200, implemented: false, source: "client-decompiled", handler: None, auth: true, client_surface: false, client_types: false },
+    Endpoint { service: "/autoChessPerm/queryMatch", path: "/autoChessPerm/queryMatch", method: Method::Post, request: Some("AutoChessQueryMatchRequest"), response: "AutoChessQueryMatchResponse", envelope: EnvelopeKind::Delta, priority: 1, status: 200, implemented: true, source: "client-decompiled", handler: Some(Handler::AutoChessQueryMatch), auth: true, client_surface: false, client_types: false },
     Endpoint { service: "/autoChessPerm/quitGame", path: "/autoChessPerm/quitGame", method: Method::Post, request: Some("AutoChessQuitGameRequest"), response: "AutoChessQuitGameResponse", envelope: EnvelopeKind::Delta, priority: 1, status: 200, implemented: true, source: "client-decompiled", handler: Some(Handler::AutoChessQuitGame), auth: true, client_surface: false, client_types: false },
     Endpoint { service: "/autoChessPerm/recvAccumulativePrize", path: "/autoChessPerm/recvAccumulativePrize", method: Method::Post, request: Some("TemplateRecvAccumulativePrizeRequest"), response: "TemplateBuyGoodResponse", envelope: EnvelopeKind::Delta, priority: 1, status: 200, implemented: true, source: "client-inferred", handler: Some(Handler::AutoChessRecvAccumulativePrize), auth: true, client_surface: false, client_types: false },
     Endpoint { service: "/autoChessPerm/removeChessPoolChar", path: "/autoChessPerm/removeChessPoolChar", method: Method::Post, request: Some("AutoChessRemoveChessPoolCharRequest"), response: "AutoChessRemoveChessPoolCharResponse", envelope: EnvelopeKind::Delta, priority: 1, status: 200, implemented: true, source: "client-decompiled", handler: Some(Handler::AutoChessRemoveChessPoolChar), auth: true, client_surface: false, client_types: false },
     Endpoint { service: "/autoChessPerm/report", path: "/autoChessPerm/report", method: Method::Post, request: Some("ActivityReportPlayerRequest"), response: "ActivityReportPlayerResponse", envelope: EnvelopeKind::Delta, priority: 1, status: 200, implemented: false, source: "client-inferred", handler: None, auth: true, client_surface: false, client_types: false },
-    Endpoint { service: "/autoChessPerm/setChessPoolAssist", path: "/autoChessPerm/setChessPoolAssist", method: Method::Post, request: Some("AutoChessSetFriendAssistRequest"), response: "AutoChessSetFriendAssistResponse", envelope: EnvelopeKind::Delta, priority: 1, status: 200, implemented: false, source: "client-decompiled", handler: None, auth: true, client_surface: false, client_types: false },
+    Endpoint { service: "/autoChessPerm/setChessPoolAssist", path: "/autoChessPerm/setChessPoolAssist", method: Method::Post, request: Some("AutoChessSetFriendAssistRequest"), response: "AutoChessSetFriendAssistResponse", envelope: EnvelopeKind::Delta, priority: 1, status: 200, implemented: true, source: "client-decompiled", handler: Some(Handler::AutoChessSetChessPoolAssist), auth: true, client_surface: false, client_types: false },
     Endpoint { service: "/autoChessPerm/setChessPoolDeploy", path: "/autoChessPerm/setChessPoolDeploy", method: Method::Post, request: Some("AutoChessSetChessPoolDeployRequest"), response: "AutoChessSetChessPoolDeployResponse", envelope: EnvelopeKind::Delta, priority: 1, status: 200, implemented: true, source: "client-decompiled", handler: Some(Handler::AutoChessSetChessPoolDeploy), auth: true, client_surface: false, client_types: false },
     Endpoint { service: "/autoChessPerm/setChessPoolDiyChar", path: "/autoChessPerm/setChessPoolDiyChar", method: Method::Post, request: Some("AutoChessSetChessPoolDiyCharRequest"), response: "AutoChessSetChessPoolDiyCharResponse", envelope: EnvelopeKind::Delta, priority: 1, status: 200, implemented: true, source: "client-decompiled", handler: Some(Handler::AutoChessSetChessPoolDiyChar), auth: true, client_surface: false, client_types: false },
     Endpoint { service: "/autoChessPerm/settleGame", path: "/autoChessPerm/settleGame", method: Method::Post, request: Some("AutoChessSettleGameRequest"), response: "AutoChessSettleGameResponse", envelope: EnvelopeKind::Delta, priority: 1, status: 200, implemented: true, source: "client-decompiled", handler: Some(Handler::AutoChessSettleGame), auth: true, client_surface: false, client_types: false },
-    Endpoint { service: "/autoChessPerm/settleLike", path: "/autoChessPerm/settleLike", method: Method::Post, request: Some("AutoChessSettleLikeRequest"), response: "AutoChessSettleLikeResponse", envelope: EnvelopeKind::Delta, priority: 1, status: 200, implemented: false, source: "client-decompiled", handler: None, auth: true, client_surface: false, client_types: false },
+    Endpoint { service: "/autoChessPerm/settleLike", path: "/autoChessPerm/settleLike", method: Method::Post, request: Some("AutoChessSettleLikeRequest"), response: "AutoChessSettleLikeResponse", envelope: EnvelopeKind::Delta, priority: 1, status: 200, implemented: true, source: "client-decompiled", handler: Some(Handler::AutoChessSettleLike), auth: true, client_surface: false, client_types: false },
     Endpoint { service: "/autoChessPerm/startGuideBattle", path: "/autoChessPerm/startGuideBattle", method: Method::Post, request: Some("AutoChessTrainingBattleStartRequest"), response: "AutoChessTrainingBattleStartResponse", envelope: EnvelopeKind::Delta, priority: 1, status: 200, implemented: true, source: "client-decompiled", handler: Some(Handler::AutoChessStartGuideBattle), auth: true, client_surface: false, client_types: false },
-    Endpoint { service: "/autoChessPerm/startMatch", path: "/autoChessPerm/startMatch", method: Method::Post, request: Some("AutoChessStartMatchRequest"), response: "AutoChessStartMatchResponse", envelope: EnvelopeKind::Delta, priority: 1, status: 200, implemented: false, source: "client-decompiled", handler: None, auth: true, client_surface: false, client_types: false },
+    Endpoint { service: "/autoChessPerm/startMatch", path: "/autoChessPerm/startMatch", method: Method::Post, request: Some("AutoChessStartMatchRequest"), response: "AutoChessStartMatchResponse", envelope: EnvelopeKind::Delta, priority: 1, status: 200, implemented: true, source: "client-decompiled", handler: Some(Handler::AutoChessStartMatch), auth: true, client_surface: false, client_types: false },
     Endpoint { service: "/autoChessPerm/syncInfo", path: "/autoChessPerm/syncInfo", method: Method::Post, request: Some("ActAutoChessSyncInfoRequest"), response: "ActAutoChessSyncInfoResponse", envelope: EnvelopeKind::Delta, priority: 1, status: 200, implemented: true, source: "client-decompiled", handler: Some(Handler::AutoChessSyncInfo), auth: true, client_surface: false, client_types: false },
     Endpoint { service: "/background/setBackground", path: "/background/setBackground", method: Method::Post, request: Some("SetBackgroundRequest"), response: "SetBackgroundResponse", envelope: EnvelopeKind::Delta, priority: 1, status: 200, implemented: true, source: "client-observed", handler: Some(Handler::SetBackground), auth: true, client_surface: true, client_types: false },
     Endpoint { service: "/building/accelerateOrder", path: "/building/accelerateOrder", method: Method::Post, request: Some("BuildingTradingLaborAccelRequest"), response: "BuildingTradingLaborAccelResponse", envelope: EnvelopeKind::Delta, priority: 1, status: 202, implemented: true, source: "client-observed", handler: Some(Handler::AccelerateOrder), auth: true, client_surface: true, client_types: true },
@@ -11094,6 +11106,15 @@ pub mod response {
         ])
     }
 
+    /// /autoChessPerm/getFriendCharAssistList 的响应体（成功状态 200）。
+    pub fn auto_chess_get_friend_char_assist_list_body(assist_list: &[u8], push_message: &[u8], delta: &[u8]) -> Vec<u8> {
+        body(&[
+            ("assistList", Part::Json(assist_list)),
+            ("pushMessage", Part::Json(push_message)),
+            ("playerDataDelta", Part::Delta(delta)),
+        ])
+    }
+
     /// /autoChessPerm/getGoodList 的响应体（成功状态 200）。
     pub fn auto_chess_get_good_list_body(data: &[u8], next_sync_time: i64) -> Vec<u8> {
         body(&[
@@ -11109,6 +11130,16 @@ pub mod response {
             ("sceneId", Part::Json(scene_id)),
             ("address", Part::Json(address)),
             ("token", Part::Json(token)),
+            ("pushMessage", Part::Json(push_message)),
+            ("playerDataDelta", Part::Delta(delta)),
+        ])
+    }
+
+    /// /autoChessPerm/joinTeam 的响应体（成功状态 200）。
+    pub fn auto_chess_join_team_body(result: i64, team: &[u8], push_message: &[u8], delta: &[u8]) -> Vec<u8> {
+        body(&[
+            ("result", Part::I64(result)),
+            ("team", Part::Json(team)),
             ("pushMessage", Part::Json(push_message)),
             ("playerDataDelta", Part::Delta(delta)),
         ])
@@ -11141,6 +11172,16 @@ pub mod response {
         ])
     }
 
+    /// /autoChessPerm/queryMatch 的响应体（成功状态 200）。
+    pub fn auto_chess_query_match_body(result: i64, team: &[u8], push_message: &[u8], delta: &[u8]) -> Vec<u8> {
+        body(&[
+            ("result", Part::I64(result)),
+            ("team", Part::Json(team)),
+            ("pushMessage", Part::Json(push_message)),
+            ("playerDataDelta", Part::Delta(delta)),
+        ])
+    }
+
     /// /autoChessPerm/quitGame 的响应体（成功状态 200）。
     pub fn auto_chess_quit_game_body(result: i64, battle_info: &[u8], push_message: &[u8], delta: &[u8]) -> Vec<u8> {
         body(&[
@@ -11162,6 +11203,14 @@ pub mod response {
 
     /// /autoChessPerm/removeChessPoolChar 的响应体（成功状态 200）。
     pub fn auto_chess_remove_chess_pool_char_body(push_message: &[u8], delta: &[u8]) -> Vec<u8> {
+        body(&[
+            ("pushMessage", Part::Json(push_message)),
+            ("playerDataDelta", Part::Delta(delta)),
+        ])
+    }
+
+    /// /autoChessPerm/setChessPoolAssist 的响应体（成功状态 200）。
+    pub fn auto_chess_set_chess_pool_assist_body(push_message: &[u8], delta: &[u8]) -> Vec<u8> {
         body(&[
             ("pushMessage", Part::Json(push_message)),
             ("playerDataDelta", Part::Delta(delta)),
@@ -11194,11 +11243,28 @@ pub mod response {
         ])
     }
 
+    /// /autoChessPerm/settleLike 的响应体（成功状态 200）。
+    pub fn auto_chess_settle_like_body(push_message: &[u8], delta: &[u8]) -> Vec<u8> {
+        body(&[
+            ("pushMessage", Part::Json(push_message)),
+            ("playerDataDelta", Part::Delta(delta)),
+        ])
+    }
+
     /// /autoChessPerm/startGuideBattle 的响应体（成功状态 200）。
     pub fn auto_chess_start_guide_battle_body(result: i64, battle_id: &[u8], push_message: &[u8], delta: &[u8]) -> Vec<u8> {
         body(&[
             ("result", Part::I64(result)),
             ("battleId", Part::Json(battle_id)),
+            ("pushMessage", Part::Json(push_message)),
+            ("playerDataDelta", Part::Delta(delta)),
+        ])
+    }
+
+    /// /autoChessPerm/startMatch 的响应体（成功状态 200）。
+    pub fn auto_chess_start_match_body(result: i64, push_message: &[u8], delta: &[u8]) -> Vec<u8> {
+        body(&[
+            ("result", Part::I64(result)),
             ("pushMessage", Part::Json(push_message)),
             ("playerDataDelta", Part::Delta(delta)),
         ])
@@ -13808,5 +13874,5 @@ pub mod response {
     }
 
     /// 生成的响应体编码函数数量。
-    pub const RESPONSE_COUNT: usize = 377;
+    pub const RESPONSE_COUNT: usize = 383;
 }

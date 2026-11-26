@@ -238,6 +238,7 @@ fn fixed_slot(
         && previous.is_some_and(|slot| {
             integer(slot, "type") == Some(ASSIST)
                 && text(slot, "charId") == char_id
+                && template_matches(text(slot, "tmplId"), template, char_id)
                 && slot
                     .get("assistInfo")
                     .is_some_and(|info| !text(info, "uid").is_empty())
@@ -347,6 +348,125 @@ fn fixed_slot(
         });
     }
     Ok(slot)
+}
+
+fn template_matches(left: &str, right: &str, char_id: &str) -> bool {
+    let left = if left.is_empty() { char_id } else { left };
+    let right = if right.is_empty() { char_id } else { right };
+    left == right
+}
+
+pub fn assist_candidate(
+    state: &mut PlayerState,
+    package: &Package,
+    data: &AutoChessData,
+    act_id: &str,
+    version: &str,
+    uid: &str,
+    args: &Value,
+) -> Result<Value, RuleError> {
+    let season = data
+        .season(act_id, version)
+        .ok_or_else(|| RuleError::bad_request("卫戍协议序列不可用"))?;
+    let rows = season["charShopChessDatas"]
+        .as_object()
+        .ok_or_else(|| RuleError::internal("缺少卫戍协议棋池目录"))?;
+    let chess_id = text(args, "assistChessId");
+    let query = text(args, "charId");
+    let target = if chess_id.is_empty() {
+        None
+    } else {
+        Some(
+            rows.get(chess_id)
+                .filter(|row| {
+                    row["isHidden"] != true && matches!(chess_type(package, row), Ok("NORMAL"))
+                })
+                .ok_or_else(|| RuleError::bad_request("该棋位不提供助战"))?,
+        )
+    };
+    let social = crate::social_profile::social_profile(state, uid);
+    let Some(units) = social["assistCharList"].as_array() else {
+        return Ok(Value::Null);
+    };
+    for unit in units {
+        let char_id = text(unit, "charId");
+        if char_id.is_empty() {
+            continue;
+        }
+        let template = text(unit, "currentTmpl");
+        let row = match target {
+            Some(row)
+                if text(row, "charId") == char_id
+                    && template_matches(text(row, "tmplId"), template, char_id) =>
+            {
+                row
+            }
+            None if char_id == query || (!template.is_empty() && template == query) => {
+                let Some(row) = rows.values().find(|row| {
+                    text(row, "charId") == char_id
+                        && template_matches(text(row, "tmplId"), template, char_id)
+                        && row["isHidden"] != true
+                        && matches!(chess_type(package, row), Ok("NORMAL"))
+                }) else {
+                    continue;
+                };
+                row
+            }
+            _ => continue,
+        };
+        let entry = json!({
+            "uid": uid, "nickName": social["nickName"], "nickNumber": social["nickNumber"],
+            "serverName": social["serverName"], "level": social["level"], "avatar": social["avatar"],
+            "lastOnlineTime": social["lastOnlineTime"], "recentVisited": false,
+            "secretary": social["secretary"], "secretarySkinId": social["secretarySkinId"],
+            "secretarySkinSp": social["secretarySkinSp"], "assistSlotIndex": 0,
+            "assistCharList": [unit],
+        });
+        if chess_id.is_empty() {
+            return Ok(json!({"entry": entry}));
+        }
+        let current = profile(unit, template).unwrap_or(unit);
+        let mut slot = slot_value(None, chess_id);
+        slot["type"] = json!(ASSIST);
+        slot["charId"] = json!(char_id);
+        slot["tmplId"] = json!(text(row, "tmplId"));
+        slot["potentialRank"] = json!(integer(unit, "potentialRank").unwrap_or(0).clamp(0, 5));
+        slot["cultivateEffect"] = json!(effect(data, unit)?);
+        slot["skin"] = json!(current
+            .get("skinId")
+            .or_else(|| current.get("skin"))
+            .and_then(Value::as_str)
+            .unwrap_or(""));
+        let skill = integer(current, "skillIndex")
+            .or_else(|| integer(current, "defaultSkillIndex"))
+            .or_else(|| integer(unit, "skillIndex"))
+            .unwrap_or(0);
+        let skill = if skill_allowed(package, season, chess_id, &slot, skill) {
+            skill
+        } else {
+            integer(row, "defaultSkillIndex").unwrap_or(0)
+        };
+        if !skill_allowed(package, season, chess_id, &slot, skill) {
+            return Err(RuleError::internal("卫戍协议助战技能配置无效"));
+        }
+        slot["skillIndex"] = json!(skill);
+        let equip = text(unit, "currentEquip");
+        let modules = current
+            .get("equip")
+            .or_else(|| current.get("equips"))
+            .unwrap_or(&Value::Null);
+        if modules.get(equip).is_some_and(|module| {
+            integer(module, "locked") == Some(0) && integer(module, "level").unwrap_or(0) > 0
+        }) && equip_allowed(package, &slot, equip, &Roster::new())
+        {
+            slot["currentEquip"] = json!(equip);
+        }
+        slot["assistInfo"] = json!({
+            "uid": uid, "nickName": social["nickName"], "nickNumber": social["nickNumber"], "alias": "",
+        });
+        return Ok(json!({"version": version, "contentHash": data.content_hash, "slot": slot}));
+    }
+    Ok(Value::Null)
 }
 
 fn context<'a>(
@@ -711,6 +831,59 @@ pub fn execute(
             } else {
                 return Err(RuleError::bad_request("fixed chess slot cannot be removed"));
             }
+        }
+        "setChessPoolAssist" => {
+            let chess_id = text(args, "assistChessId");
+            let uid = text(args, "assistUid");
+            let row = rows
+                .get(chess_id)
+                .filter(|row| {
+                    row["isHidden"] != true && matches!(chess_type(package, row), Ok("NORMAL"))
+                })
+                .ok_or_else(|| RuleError::bad_request("该棋位不提供助战"))?;
+            let candidate = &args["candidate"];
+            let slot = &candidate["slot"];
+            if uid.is_empty()
+                || text(&slot["assistInfo"], "uid") != uid
+                || text(candidate, "version") != version
+                || text(candidate, "contentHash") != data.content_hash
+                || integer(slot, "type") != Some(ASSIST)
+                || text(slot, "chessId") != chess_id
+                || text(slot, "charId") != text(row, "charId")
+                || text(slot, "tmplId") != text(row, "tmplId")
+                || !skill_allowed(
+                    package,
+                    season,
+                    chess_id,
+                    slot,
+                    integer(slot, "skillIndex").unwrap_or(-1),
+                )
+                || !equip_allowed(package, slot, text(slot, "currentEquip"), &owned)
+            {
+                return Err(RuleError::bad_request("助战干员不可用"));
+            }
+            let occupied = squad.get(chess_id).and_then(|slot| integer(slot, "type"));
+            if !matches!(occupied, Some(BACK_UP | ASSIST)) {
+                return Err(RuleError::bad_request("已有干员的棋位不可借用助战"));
+            }
+            let borrow_count = integer(&season["constData"], "borrowCount")
+                .and_then(|count| usize::try_from(count).ok())
+                .ok_or_else(|| RuleError::internal("卫戍协议助战上限配置无效"))?;
+            if occupied != Some(ASSIST)
+                && squad
+                    .values()
+                    .filter(|slot| integer(slot, "type") == Some(ASSIST))
+                    .count()
+                    >= borrow_count
+            {
+                return Err(RuleError::bad_request("卫戍协议助战已达上限"));
+            }
+            let mut updated = slot_value(squad.get(chess_id), chess_id);
+            updated
+                .as_object_mut()
+                .expect("valid squad slot")
+                .extend(slot.as_object().expect("validated assist snapshot").clone());
+            squad.insert(chess_id.to_owned(), updated);
         }
         _ => {
             return Err(RuleError::bad_request(

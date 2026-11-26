@@ -296,6 +296,26 @@ impl Store {
         Ok(())
     }
 
+    /// Publish related non-player records and their lookup keys as one durable change.
+    pub fn aux_apply_durable(&self, upserts: &[(String, Vec<u8>)], removals: &[String]) -> Result<()> {
+        if upserts.is_empty() && removals.is_empty() {
+            return Ok(());
+        }
+        let mut txn = self.db.begin_write()?;
+        txn.set_durability(Durability::Immediate)?;
+        {
+            let mut table = txn.open_table(AUX)?;
+            for key in removals {
+                table.remove(key.as_str())?;
+            }
+            for (key, value) in upserts {
+                table.insert(key.as_str(), value.as_slice())?;
+            }
+        }
+        txn.commit()?;
+        Ok(())
+    }
+
     /// 非玩家数据删除。
     pub fn aux_remove(&self, key: &str) -> Result<()> {
         self.aux_remove_with(key, Durability::None)

@@ -38,6 +38,26 @@ impl Terms {
 }
 
 pub(super) fn settle(state: &mut PlayerState, run: &Run) -> Result<Value, RuleError> {
+    settle_with(state, run, true, false, 0)
+}
+
+pub(super) fn settle_cooperative(
+    state: &mut PlayerState,
+    run: &Run,
+    eligible: bool,
+    violation: bool,
+) -> Result<Value, RuleError> {
+    let trophy = if eligible { trophy_points(run) } else { 0 };
+    settle_with(state, run, eligible, violation, trophy)
+}
+
+fn settle_with(
+    state: &mut PlayerState,
+    run: &Run,
+    eligible: bool,
+    violation: bool,
+    trophy_gain: i64,
+) -> Result<Value, RuleError> {
     if run.phase != Phase::Finished {
         return Err(RuleError::bad_request("卫戍协议模拟尚未结束"));
     }
@@ -67,7 +87,11 @@ pub(super) fn settle(state: &mut PlayerState, run: &Run) -> Result<Value, RuleEr
     let score = i64::from(round_score(run.pass_round)) + if defeated_final_boss { 50 } else { 0 };
     // 官服取整待用实测确认。
     let reward = score.saturating_mul(*factor_percent) / 100;
-    let award = reward.min(cap.saturating_sub(earned).max(0));
+    let award = if eligible {
+        reward.min(cap.saturating_sub(earned).max(0))
+    } else {
+        0
+    };
 
     let mut next = state.fork();
     if award > 0 {
@@ -86,6 +110,24 @@ pub(super) fn settle(state: &mut PlayerState, run: &Run) -> Result<Value, RuleEr
             json!((complete + 1).min(i64::from(i32::MAX))),
         )?;
     }
+    let updated_trophy = trophy.saturating_add(trophy_gain).min(i64::from(i32::MAX));
+    if updated_trophy != trophy {
+        next.set_value(&trophy_path, json!(updated_trophy))?;
+    }
+    if violation {
+        let ban = [
+            ROOT,
+            "seasons",
+            run.activity_id.as_str(),
+            "match",
+            "bannedUntilTs",
+        ];
+        let until = next
+            .get_i64(&ban)
+            .unwrap_or(0)
+            .max(run.end_ts.saturating_add(120));
+        next.set_value(&ban, json!(until))?;
+    }
 
     let result = json!({
         "result": 0,
@@ -95,7 +137,7 @@ pub(super) fn settle(state: &mut PlayerState, run: &Run) -> Result<Value, RuleEr
             "startTs": run.start_ts,
             "endTs": run.end_ts,
             "gameFinished": true,
-            "isViolation": false,
+            "isViolation": violation,
             "bossRecord": run.boss_record,
             "onStageChars": deployed_chars(run),
             "onStageBond": run.economy.bonds.iter().filter(|(_, bond)| bond.is_active)
@@ -107,13 +149,33 @@ pub(super) fn settle(state: &mut PlayerState, run: &Run) -> Result<Value, RuleEr
                 "channel": 0,
                 "passRound": run.pass_round,
                 "gameCode": run.game_code,
-                "card": player_card(run, trophy),
+                "card": player_card(run, updated_trophy),
             }],
-            "recordInfos": {"trophy": 0, "farmCoinDelta": award, "farmCoin": earned + award},
+            "recordInfos": {"trophy": updated_trophy - trophy, "farmCoinDelta": award, "farmCoin": earned + award},
         },
     });
     *state = next;
     Ok(result)
+}
+
+fn trophy_points(run: &Run) -> i64 {
+    // V3_1 contains the four reward bands. The point values use the published
+    // predecessor table until a matching V3_1 settlement sample is available.
+    match run.pass_round {
+        0..=4 => 0,
+        5..=8 => 1,
+        9..=11 => 2,
+        12..=13 => 3,
+        _ => match (run.mode_id.as_str(), run.pass_round > 14) {
+            ("mode_multi_abyss", true) => 8,
+            ("mode_multi_abyss", false) => 6,
+            ("mode_multi_hard", true) => 7,
+            ("mode_multi_normal", true) => 5,
+            ("mode_multi_hard", false) => 5,
+            ("mode_multi_normal", false) => 4,
+            _ => 3,
+        },
+    }
 }
 
 // PRTS《卫戍协议·规程》序列 I 的对局认证表。
@@ -170,7 +232,7 @@ fn deployed_chars(run: &Run) -> Vec<Value> {
         .collect()
 }
 
-fn player_card(run: &Run, trophy: i64) -> Value {
+pub(super) fn player_card(run: &Run, trophy: i64) -> Value {
     let profile = &run.profile;
     let avatar = &profile["avatar"];
     let skin = &profile["skin"];

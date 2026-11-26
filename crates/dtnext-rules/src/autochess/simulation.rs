@@ -9,12 +9,18 @@ use serde_json::{json, Value};
 use super::{
     boss::{BossSimulation, StepAction},
     economy::{BoardCells, Economy},
-    season, AutoChessData,
+    effects::{BondLayerChange, EffectContext, EffectState},
+    season,
+    special_preparation::{BountyEffect, SpecialPreparation},
+    AutoChessData,
 };
 use crate::RuleError;
 
 #[path = "settlement.rs"]
 mod settlement;
+
+#[path = "cooperative.rs"]
+pub mod cooperative;
 
 const ROOT: [&str; 3] = ["dnExt", "autochess", "runs"];
 const ECONOMY_ACTIONS: &[&str] = &[
@@ -34,13 +40,14 @@ enum Phase {
     Strategy,
     Diy,
     Loading,
+    SpecialPreparation,
     Preparation,
     Battle,
     Paused,
     Finished,
 }
 
-#[derive(Serialize, Deserialize)]
+#[derive(Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 struct Round {
     level_id: String,
@@ -92,6 +99,21 @@ struct Run {
     purchases: BTreeMap<i32, Purchase>,
     enemy_plan: Vec<EnemyPlan>,
     boss: Option<BossSimulation>,
+    #[serde(default)]
+    effects: EffectState,
+    #[serde(default)]
+    special_preparation: Option<SpecialPreparation>,
+    #[serde(default)]
+    bounties: Vec<ActiveBounty>,
+    #[serde(default)]
+    hidden_boss_gate: super::hidden_boss::HiddenBossGate,
+}
+
+#[derive(Serialize, Deserialize)]
+struct ActiveBounty {
+    start_round: u8,
+    effect_instance_id: i32,
+    effect: BountyEffect,
 }
 
 #[derive(Serialize, Deserialize)]
@@ -102,6 +124,8 @@ struct EnemyPlan {
     action_index: u8,
     count: u8,
     round: u8,
+    #[serde(default)]
+    effect_instance_id: i32,
 }
 
 #[derive(Serialize, Deserialize)]
@@ -197,6 +221,13 @@ impl Run {
             "modeRange": self.mode_range, "matchFlag": self.match_flag,
             "current": current, "squad": self.squad, "diy": self.diy, "economy": self.economy,
             "bossRecord": self.boss_record, "enemyPlan": self.enemy_plan,
+            "specialPreparation": self.special_preparation,
+            "bounties": self.bounties.iter().filter(|bounty| bounty.active(self.round)).map(|row| json!({
+                "effectInstanceId":row.effect_instance_id,"enemyId":row.effect.enemy_id,
+                "count":row.effect.count,"coin":row.effect.coin,"fixedPosition":-1
+            })).collect::<Vec<_>>(),
+            "playerSkill": season.map(|season| self.effects.skill_status(season, &self.band_id, self.round)),
+            "roundCoinCost": self.effects.round_coin_cost(),
             "boss": self.boss.as_ref().map(|boss| json!({
                 "history": boss.history, "lastSavedStep": boss.last_saved_step(),
             })),
@@ -392,6 +423,34 @@ pub fn create_team(
     if !(0..=1).contains(&mode_range) || address.is_empty() {
         return Err(RuleError::bad_request("卫戍协议队伍配置无效"));
     }
+    let run = compose_run(
+        state, package, data, uid, now, activity, version, season, config, args, identity, false,
+    )?;
+    state.set_value(
+        &["autochessPerm", "seasons", activity, "team"],
+        run.team_info(),
+    )?;
+    run.save(state)?;
+    Ok(json!({"result": 0, "team": run.team_info()}))
+}
+
+fn compose_run(
+    state: &mut PlayerState,
+    package: &Package,
+    data: &AutoChessData,
+    uid: &str,
+    now: i64,
+    activity: &str,
+    version: &str,
+    season: &Value,
+    config: &Value,
+    args: &Value,
+    identity: RunIdentity,
+    cooperative: bool,
+) -> Result<Run, RuleError> {
+    let mode = text(args, "modeId");
+    let address = text(args, "serverAddress");
+    let mode_range = int(args, "matchOpt");
     let mut rng = StdRng::seed_from_u64(identity.seed);
     let stage = random_row(
         rows(season, "stageDatasDict")?
@@ -401,8 +460,15 @@ pub fn create_team(
     )?;
     let (boss_id, rounds) = schedule(data, season, mode, &mut rng)?;
     let mut enemy_types = vec!["SPECIAL".to_owned()];
-    let enemy_count = usize::try_from(int(&data.shared["constData"], "specialEnemyNumSingle"))
-        .map_err(|_| RuleError::internal("invalid AutoChess enemy type count"))?;
+    let enemy_count = usize::try_from(int(
+        &data.shared["constData"],
+        if cooperative {
+            "specialEnemyNum"
+        } else {
+            "specialEnemyNumSingle"
+        },
+    ))
+    .map_err(|_| RuleError::internal("invalid AutoChess enemy type count"))?;
     if enemy_count > 8 {
         return Err(RuleError::internal("invalid AutoChess enemy type count"));
     }
@@ -449,7 +515,8 @@ pub fn create_team(
         .and_then(|value| value.as_str().map(str::to_owned))
         .unwrap_or_default();
     let deadline = now.saturating_add(enter_seconds(package, data, "INFO_CHECK")?);
-    let run = Run {
+    let stage_seed = rng.gen();
+    Ok(Run {
         content_hash: data.content_hash.clone(),
         activity_id: activity.to_owned(),
         version_id: version.to_owned(),
@@ -464,7 +531,7 @@ pub fn create_team(
         profile: crate::social_profile::social_profile(state, uid),
         skin_id,
         stage_id: text(stage, "stageId").to_owned(),
-        stage_seed: rng.gen(),
+        stage_seed,
         enemy_types,
         rounds,
         boss_id,
@@ -490,13 +557,11 @@ pub fn create_team(
         settlement: settlement::Terms::from_content(season, config)?,
         enemy_plan: Vec::new(),
         boss: None,
-    };
-    state.set_value(
-        &["autochessPerm", "seasons", activity, "team"],
-        run.team_info(),
-    )?;
-    run.save(state)?;
-    Ok(json!({"result": 0, "team": run.team_info()}))
+        effects: EffectState::new(stage_seed),
+        special_preparation: None,
+        bounties: Vec::new(),
+        hidden_boss_gate: data.hidden_boss_gate,
+    })
 }
 
 fn empty_team() -> Value {
@@ -629,7 +694,10 @@ fn begin_round(
         .get(&run.round)
         .ok_or_else(|| RuleError::internal("missing AutoChess round"))?;
     // The pinned content has round timings and strategy effects but no ordinary income table.
-    let income = (3 + i32::from(run.round)).min(12);
+    let base_income = (3 + i32::from(run.round)).min(12);
+    let income = run
+        .effects
+        .begin_round(season, &run.band_id, run.round, base_income)?;
     if round.boss_id.is_empty() {
         run.economy.board_cells = BoardCells::single_normal();
     } else {
@@ -637,13 +705,30 @@ fn begin_round(
     }
     run.economy
         .begin_round(data, season, &run.mode_id, &run.squad, run.round, income)?;
-    run.phase = Phase::Preparation;
-    run.deadline = now.saturating_add(round.preparation_seconds);
+    run.effects.grant_preparation_rewards(
+        data,
+        season,
+        &run.band_id,
+        &run.mode_id,
+        &run.squad,
+        &mut run.economy,
+        run.round,
+    )?;
+    let seed = (u64::from(run.stage_seed as u32) << 8) | u64::from(run.round);
+    run.special_preparation = SpecialPreparation::open(season, &run.mode_id, run.round, seed, now)?;
+    if let Some(special) = &run.special_preparation {
+        run.phase = Phase::SpecialPreparation;
+        run.deadline = special.fin_ts;
+    } else {
+        run.phase = Phase::Preparation;
+        run.deadline = preparation_deadline(run, now, round.preparation_seconds);
+    }
     run.purchases.clear();
     Ok(())
 }
 
 fn begin_battle(run: &mut Run, season: &Value) -> Result<(), RuleError> {
+    end_preparation(run, season)?;
     let round = &run.rounds[&run.round];
     run.boss = if round.boss_id.is_empty() {
         None
@@ -680,9 +765,102 @@ fn begin_battle(run: &mut Run, season: &Value) -> Result<(), RuleError> {
         simulation.publish(0, spawns)?;
         Some(simulation)
     };
-    run.economy.end_preparation();
     run.phase = Phase::Battle;
     run.deadline = 0;
+    Ok(())
+}
+
+fn end_preparation(run: &mut Run, season: &Value) -> Result<(), RuleError> {
+    run.effects
+        .end_preparation(season, &run.band_id, &mut run.economy, run.round)?;
+    run.enemy_plan
+        .retain(|spawn| spawn.round != run.round || spawn.effect_instance_id == 0);
+    for bounty in run
+        .bounties
+        .iter()
+        .filter(|bounty| bounty.active(run.round))
+    {
+        run.enemy_plan.push(EnemyPlan {
+            enemy_type: 6,
+            enemy_key: bounty.effect.enemy_id.clone(),
+            count: bounty.effect.count,
+            action_index: 0,
+            round: run.round,
+            effect_instance_id: bounty.effect_instance_id,
+        });
+    }
+    run.economy.end_preparation();
+    Ok(())
+}
+
+impl ActiveBounty {
+    fn active(&self, round: u8) -> bool {
+        round >= self.start_round && round - self.start_round < self.effect.rounds
+    }
+}
+
+fn complete_special(
+    run: &mut Run,
+    season: &Value,
+    slot: Option<u8>,
+    now: i64,
+) -> Result<(), RuleError> {
+    let special = run
+        .special_preparation
+        .as_mut()
+        .ok_or_else(|| RuleError::internal("缺少卫戍协议特殊休整"))?;
+    let reward = match slot {
+        Some(slot) => special.pick(season, &mut run.economy, slot)?,
+        None => special.timeout(season, &mut run.economy)?,
+    };
+    if let Some(effect) = reward {
+        let effect_instance_id = 1 + run.bounties.len() as i32;
+        run.bounties.push(ActiveBounty {
+            start_round: run.round,
+            effect_instance_id,
+            effect,
+        });
+    }
+    run.phase = Phase::Preparation;
+    run.deadline = preparation_deadline(run, now, run.rounds[&run.round].preparation_seconds);
+    Ok(())
+}
+
+fn preparation_deadline(run: &Run, now: i64, seconds: i64) -> i64 {
+    if run.mode_id.starts_with("mode_single_") {
+        0
+    } else {
+        now.saturating_add(seconds)
+    }
+}
+
+fn credit_bounties(run: &mut Run, args: &Value) -> Result<(), RuleError> {
+    let killed: BTreeSet<_> = args["killed"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter_map(Value::as_i64)
+        .collect();
+    let mut instance = 1;
+    for spawn in run
+        .enemy_plan
+        .iter()
+        .filter(|spawn| spawn.round == run.round)
+    {
+        let end = instance + i64::from(spawn.count);
+        if let Some(row) = run
+            .bounties
+            .iter()
+            .find(|row| row.effect_instance_id == spawn.effect_instance_id)
+        {
+            if !row.effect.reward_on_victory {
+                let count = (instance..end).filter(|id| killed.contains(id)).count() as i32;
+                run.effects
+                    .credit_next_round(i32::from(row.effect.coin) * count)?;
+            }
+        }
+        instance = end;
+    }
     Ok(())
 }
 
@@ -743,6 +921,10 @@ fn end_round(
         return Err(RuleError::bad_request("卫戍协议战报敌方单位不匹配"));
     }
     run.hp = run.hp.saturating_sub(escaped.len() as i64).max(0);
+    credit_bounties(run, args)?;
+    run.effects
+        .record_self_battle_survivors(season, &mut run.economy, &args["characters"])?;
+    run.effects.finish_battle(season, &mut run.economy)?;
     if run.hp == 0 {
         finish(run, now, 2);
         return Ok(());
@@ -754,22 +936,43 @@ fn end_round(
     begin_round(run, data, season, now)
 }
 
-fn record_boss_outcome(run: &mut Run, season: &Value, now: i64) {
+fn record_boss_outcome(
+    run: &mut Run,
+    data: &AutoChessData,
+    season: &Value,
+    now: i64,
+) -> Result<(), RuleError> {
     let Some(boss) = run.boss.as_ref() else {
-        return;
+        return Ok(());
     };
     run.hp = i64::from(boss.team_hp);
     if !boss.finished() {
-        return;
+        return Ok(());
     }
+    run.effects.finish_battle(season, &mut run.economy)?;
     if boss.hp == 0 {
         let id = &run.rounds[&run.round].boss_id;
-        run.boss_record.push(
-            json!({"bossId": id, "isHiddenBoss": season["bossInfoDict"][id]["isHidingBoss"]}),
-        );
+        let hidden = season["bossInfoDict"][id]["isHidingBoss"] == true;
+        run.boss_record
+            .push(json!({"bossId": id, "isHiddenBoss": hidden}));
         run.pass_round = run.round;
+        let layers = i64::from(super::effects::active_bond_layers(&run.economy));
+        if !hidden && can_enter_hidden(run, season, false, layers, run.hp) {
+            run.round += 1;
+            begin_round(run, data, season, now)?;
+            return Ok(());
+        }
     }
     finish(run, now, if run.boss_record.is_empty() { 2 } else { 3 });
+    Ok(())
+}
+
+fn can_enter_hidden(run: &Run, season: &Value, coop: bool, layers: i64, hp: i64) -> bool {
+    run.round
+        .checked_add(1)
+        .and_then(|round| run.rounds.get(&round))
+        .is_some_and(|next| season["bossInfoDict"][&next.boss_id]["isHidingBoss"] == true)
+        && run.hidden_boss_gate.eligible(coop, layers, hp)
 }
 
 fn tick(
@@ -789,6 +992,7 @@ fn tick(
         }
         Phase::Strategy => choose_strategy(run, package, data, season, "", now)?,
         Phase::Diy => select_diy(run, season, &json!([]))?,
+        Phase::SpecialPreparation => complete_special(run, season, None, now)?,
         Phase::Preparation => begin_battle(run, season)?,
         _ => {}
     }
@@ -856,6 +1060,19 @@ pub fn socket_command(
             true
         }
         (false, "loadingReady", _) => false,
+        (false, "specialPreparationPick", Phase::SpecialPreparation) => {
+            let slot = u8::try_from(int(args, "slotId"))
+                .map_err(|_| RuleError::bad_request("无效的卫戍协议机变槽位"))?;
+            complete_special(&mut run, season, Some(slot), now)?;
+            true
+        }
+        (false, "addBondLayers", Phase::Battle) if run.boss.is_none() => {
+            apply_bond_packet(&mut run, season, args)?
+        }
+        (false, "useSkill", Phase::Preparation) => {
+            apply_player_skill(&mut run, data, season, args)?;
+            true
+        }
         (false, "preparationReady", Phase::Preparation) if int(args, "readyType") == 1 => {
             begin_battle(&mut run, season)?;
             true
@@ -865,13 +1082,21 @@ pub fn socket_command(
             true
         }
         (false, "pause", Phase::Preparation) => {
-            run.pause_remaining = run.deadline.saturating_sub(now).max(0);
+            run.pause_remaining = if run.deadline == 0 {
+                -1
+            } else {
+                run.deadline.saturating_sub(now).max(0)
+            };
             run.deadline = 0;
             run.phase = Phase::Paused;
             true
         }
         (false, "resume", Phase::Paused) => {
-            run.deadline = now.saturating_add(run.pause_remaining);
+            run.deadline = if run.pause_remaining < 0 {
+                0
+            } else {
+                now.saturating_add(run.pause_remaining)
+            };
             run.phase = Phase::Preparation;
             true
         }
@@ -899,33 +1124,11 @@ pub fn socket_command(
             } else {
                 boss.timeout(step)?;
             }
-            record_boss_outcome(&mut run, season, now);
+            record_boss_outcome(&mut run, data, season, now)?;
             true
         }
         (false, action, Phase::Preparation) if ECONOMY_ACTIONS.contains(&action) => {
-            if action == "shopBuy" {
-                let request_id = i32::try_from(int(args, "requestId"))
-                    .map_err(|_| RuleError::bad_request("卫戍协议购买请求号无效"))?;
-                let purchase = Purchase {
-                    slot_id: u8::try_from(int(args, "slotId"))
-                        .map_err(|_| RuleError::bad_request("卫戍协议商品槽位无效"))?,
-                    is_special: args["isSpecial"] == true,
-                };
-                if let Some(previous) = run.purchases.get(&request_id) {
-                    if previous.slot_id == purchase.slot_id
-                        && previous.is_special == purchase.is_special
-                    {
-                        return Ok(run.view(team, data));
-                    }
-                    return Err(RuleError::bad_request("重复卫戍购买请求不一致"));
-                }
-                if run.purchases.len() >= 256 {
-                    return Err(RuleError::bad_request("本回合卫戍协议购买次数超过限制"));
-                }
-                run.purchases.insert(request_id, purchase);
-            }
-            run.economy
-                .apply(data, season, &run.mode_id, &run.squad, action, args)?;
+            operate_economy(&mut run, data, season, action, args)?;
             true
         }
         _ => return Err(RuleError::bad_request("当前卫戍协议相位不接受该操作")),
@@ -934,6 +1137,77 @@ pub fn socket_command(
         run.save(state)?;
     }
     Ok(run.view(team, data))
+}
+
+fn operate_economy(
+    run: &mut Run,
+    data: &AutoChessData,
+    season: &Value,
+    action: &str,
+    args: &Value,
+) -> Result<(), RuleError> {
+    if action == "shopBuy" {
+        let request_id = i32::try_from(int(args, "requestId"))
+            .map_err(|_| RuleError::bad_request("卫戍协议购买请求号无效"))?;
+        let purchase = Purchase {
+            slot_id: u8::try_from(int(args, "slotId"))
+                .map_err(|_| RuleError::bad_request("卫戍协议商品槽位无效"))?,
+            is_special: args["isSpecial"] == true,
+        };
+        if let Some(previous) = run.purchases.get(&request_id) {
+            if previous.slot_id == purchase.slot_id && previous.is_special == purchase.is_special {
+                return Ok(());
+            }
+            return Err(RuleError::bad_request("重复卫戍购买请求不一致"));
+        }
+        if run.purchases.len() >= 256 {
+            return Err(RuleError::bad_request("本回合卫戍协议购买次数超过限制"));
+        }
+        run.purchases.insert(request_id, purchase);
+    }
+    let context = EffectContext {
+        data,
+        season,
+        mode_id: &run.mode_id,
+        squad: &run.squad,
+        band_id: &run.band_id,
+        round: run.round,
+    };
+    run.effects
+        .operate_economy(&context, &mut run.economy, action, args)
+}
+
+fn apply_bond_packet(run: &mut Run, season: &Value, args: &Value) -> Result<bool, RuleError> {
+    let source =
+        i32::try_from(int(args, "source")).map_err(|_| RuleError::bad_request("无效的盟约来源"))?;
+    let sequence = i16::try_from(int(args, "sequence"))
+        .map_err(|_| RuleError::bad_request("无效的盟约回报序号"))?;
+    let changes: Vec<BondLayerChange> = serde_json::from_value(args["changes"].clone())
+        .map_err(|_| RuleError::bad_request("无效的盟约回报"))?;
+    run.effects
+        .apply_bond_packet(season, &mut run.economy, source, sequence, &changes)
+}
+
+fn apply_player_skill(
+    run: &mut Run,
+    data: &AutoChessData,
+    season: &Value,
+    args: &Value,
+) -> Result<(), RuleError> {
+    let target = u8::try_from(int(args, "targetType"))
+        .map_err(|_| RuleError::bad_request("无效的卫戍协议策略目标"))?;
+    let params: Vec<i32> = serde_json::from_value(args["params"].clone())
+        .map_err(|_| RuleError::bad_request("无效的卫戍协议策略参数"))?;
+    let context = EffectContext {
+        data,
+        season,
+        mode_id: &run.mode_id,
+        squad: &run.squad,
+        band_id: &run.band_id,
+        round: run.round,
+    };
+    run.effects
+        .use_skill_with_context(&context, &mut run.economy, target, &params)
 }
 
 pub fn http_command(
@@ -1018,28 +1292,12 @@ pub fn http_command(
             if run.scene_id != text(args, "sceneId") || run.phase.is_lobby() {
                 return Err(RuleError::bad_request("卫戍协议战报场景不匹配"));
             }
-            let login_time = run
-                .login_time
-                .ok_or_else(|| RuleError::bad_request("卫戍协议战斗尚未开始"))?;
-            let report = crate::tower::decrypt_battle_data(text(args, "data"), login_time)
-                .map_err(|_| RuleError::bad_request("卫戍协议战报解密失败"))?;
-            if report["battleId"].as_str() != Some(&run.battle_id)
-                || args
-                    .pointer("/battleData/isCheat")
-                    .and_then(Value::as_str)
-                    .is_some_and(|flag| !flag.is_empty() && flag != "0")
-            {
-                return Err(RuleError::bad_request("卫戍协议战报校验失败"));
-            }
+            validate_finish_report(&run, args)?;
             if !run.finished_log {
                 run.finished_log = true;
                 run.save(state)?;
             }
-            Ok(json!({
-                "result": 0, "apFailReturn": 0, "itemReturn": [], "rewards": [],
-                "unusualRewards": [], "overrideRewards": [], "additionalRewards": [],
-                "diamondMaterialRewards": [], "furnitureRewards": [],
-            }))
+            Ok(finish_report_response())
         }
         "settleGame" => {
             if run.phase.is_lobby() {
@@ -1067,4 +1325,29 @@ pub fn http_command(
         }
         _ => Err(RuleError::bad_request("未知的卫戍协议模拟操作")),
     }
+}
+
+fn validate_finish_report(run: &Run, args: &Value) -> Result<(), RuleError> {
+    let login_time = run
+        .login_time
+        .ok_or_else(|| RuleError::bad_request("卫戍协议战斗尚未开始"))?;
+    let report = crate::tower::decrypt_battle_data(text(args, "data"), login_time)
+        .map_err(|_| RuleError::bad_request("卫戍协议战报解密失败"))?;
+    if report["battleId"].as_str() != Some(&run.battle_id)
+        || args
+            .pointer("/battleData/isCheat")
+            .and_then(Value::as_str)
+            .is_some_and(|flag| !flag.is_empty() && flag != "0")
+    {
+        return Err(RuleError::bad_request("卫戍协议战报校验失败"));
+    }
+    Ok(())
+}
+
+fn finish_report_response() -> Value {
+    json!({
+        "result": 0, "apFailReturn": 0, "itemReturn": [], "rewards": [],
+        "unusualRewards": [], "overrideRewards": [], "additionalRewards": [],
+        "diamondMaterialRewards": [], "furnitureRewards": [],
+    })
 }

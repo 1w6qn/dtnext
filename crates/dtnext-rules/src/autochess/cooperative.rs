@@ -1,0 +1,1579 @@
+use super::*;
+
+const MAX_SEATS: usize = 4;
+const MIN_SEATS: usize = 2;
+const BUILDING_TTL_SECONDS: i64 = 15 * 60;
+const FINISHED_TTL_SECONDS: i64 = 24 * 60 * 60;
+const MODE_KIND_ENUM: &str = "enum__Torappu_ActAutoChessModeType";
+
+#[derive(Clone, Copy, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+enum RoomPhase {
+    Building,
+    Matching,
+    Briefing,
+    Strategy,
+    Diy,
+    Loading,
+    SpecialPreparation,
+    Preparation,
+    Battle,
+    HelpBattle,
+    Finished,
+}
+
+impl RoomPhase {
+    fn is_lobby(self) -> bool {
+        matches!(
+            self,
+            Self::Building | Self::Matching | Self::Briefing | Self::Strategy | Self::Diy
+        )
+    }
+}
+
+#[derive(Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Room {
+    seed: u64,
+    owner_uid: String,
+    phase: RoomPhase,
+    deadline: i64,
+    auto_match: bool,
+    match_range: u8,
+    match_open: bool,
+    revision: u64,
+    strategy_cursor: usize,
+    seats: Vec<Seat>,
+    boss: Option<BossSimulation>,
+    help: Option<HelpRound>,
+    #[serde(default)]
+    special_queue: Option<SpecialPreparation>,
+    disbanded: bool,
+    last_chat: Option<Chat>,
+    first_leave: Option<String>,
+}
+
+#[derive(Serialize, Deserialize)]
+struct Seat {
+    run: Run,
+    ready: bool,
+    report: Option<RoundReport>,
+    settled: bool,
+    trophy: i64,
+    passed_strategy: bool,
+    earns_rewards: bool,
+    #[serde(default)]
+    diy_origin: Option<Value>,
+}
+
+#[derive(Serialize, Deserialize, Default)]
+#[serde(rename_all = "camelCase")]
+struct RoundReport {
+    escaped: Vec<i32>,
+    characters: Vec<Value>,
+}
+
+#[derive(Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct HelpRound {
+    defenders: Vec<usize>,
+    enemies: Vec<HelpEnemy>,
+    reports: BTreeMap<usize, Vec<i32>>,
+}
+
+#[derive(Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct HelpEnemy {
+    owner_index: usize,
+    enemy_id: String,
+    instance_id: i32,
+    token: bool,
+    special: bool,
+}
+
+#[derive(Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct Chat {
+    revision: u64,
+    uid: String,
+    group: String,
+    emoji: String,
+}
+
+impl Seat {
+    fn new(run: Run, ready: bool, trophy: i64) -> Self {
+        Self {
+            run,
+            ready,
+            trophy,
+            report: None,
+            settled: false,
+            passed_strategy: false,
+            earns_rewards: true,
+            diy_origin: None,
+        }
+    }
+
+    fn alive(&self) -> bool {
+        self.run.phase != Phase::Finished
+    }
+}
+
+pub fn multi_mode(
+    data: &AutoChessData,
+    package: &Package,
+    activity: &str,
+    mode: &str,
+    now: i64,
+) -> bool {
+    season::active_version(data, now).is_ok_and(|(active, version)| {
+        active == activity
+            && data.season(active, version).is_some_and(|season| {
+                enum_is(
+                    package,
+                    &season["modeDataDict"][mode]["modeType"],
+                    MODE_KIND_ENUM,
+                    "MULTI",
+                )
+            })
+    })
+}
+
+fn admit(
+    state: &mut PlayerState,
+    package: &Package,
+    data: &AutoChessData,
+    uid: &str,
+    now: i64,
+    args: &Value,
+    identity: RunIdentity,
+    invited: bool,
+) -> Result<Seat, RuleError> {
+    let activity = text(args, "activityId");
+    let mode = text(args, "modeId");
+    if !multi_mode(data, package, activity, mode, now) {
+        return Err(RuleError::bad_request("当前卫戍协议模式不可联合"));
+    }
+    season::check_entry(state)?;
+    if has_run(state, activity) {
+        return Err(RuleError::bad_request("请先结束当前卫戍协议个人模拟"));
+    }
+    let (active, version) = season::active_version(data, now)?;
+    season::refresh(state, package, data, now)?;
+    let entry = state
+        .get(&["autochessPerm", "seasons", active, "mode", mode])
+        .unwrap_or_default();
+    if entry["open"] != true || (!invited && entry["unlock"] != true) {
+        return Err(RuleError::bad_request("当前卫戍协议模式不可进入"));
+    }
+    if state
+        .get_i64(&["autochessPerm", "seasons", active, "match", "bannedUntilTs"])
+        .unwrap_or(0)
+        > now
+    {
+        return Err(RuleError::bad_request("当前处于卫戍协议匹配限制"));
+    }
+    let trophy = state
+        .get_i64(&["autochessPerm", "seasons", active, "trophyNum"])
+        .unwrap_or(0);
+    let content = data
+        .season(active, version)
+        .ok_or_else(|| RuleError::internal("missing AutoChess season"))?;
+    let run = compose_run(
+        state,
+        package,
+        data,
+        uid,
+        now,
+        active,
+        version,
+        content,
+        &content["modeDataDict"][mode],
+        args,
+        identity,
+        true,
+    )?;
+    Ok(Seat::new(run, false, trophy))
+}
+
+impl Room {
+    pub fn new(
+        state: &mut PlayerState,
+        package: &Package,
+        data: &AutoChessData,
+        uid: &str,
+        now: i64,
+        args: &Value,
+        identity: RunIdentity,
+        auto_match: bool,
+    ) -> Result<Self, RuleError> {
+        let seed = identity.seed;
+        let range = int(args, "matchOpt");
+        if !(0..=1).contains(&range) || text(args, "serverAddress").is_empty() {
+            return Err(RuleError::bad_request("无效的卫戍协议匹配配置"));
+        }
+        let mut seat = admit(state, package, data, uid, now, args, identity, false)?;
+        seat.ready = true;
+        let (phase, deadline) = if auto_match {
+            (RoomPhase::Matching, now.saturating_add(match_time(data)))
+        } else {
+            (
+                RoomPhase::Building,
+                now.saturating_add(BUILDING_TTL_SECONDS),
+            )
+        };
+        Ok(Self {
+            seed,
+            owner_uid: uid.to_owned(),
+            phase,
+            deadline,
+            auto_match,
+            match_range: range as u8,
+            match_open: args["matchFlag"] == true,
+            revision: 0,
+            strategy_cursor: 0,
+            seats: vec![seat],
+            boss: None,
+            help: None,
+            special_queue: None,
+            disbanded: false,
+            last_chat: None,
+            first_leave: None,
+        })
+    }
+
+    fn template(&self) -> &Run {
+        &self.seats[0].run
+    }
+
+    pub fn id(&self) -> &str {
+        &self.template().team_id
+    }
+    pub fn activity(&self) -> &str {
+        &self.template().activity_id
+    }
+    pub fn mode(&self) -> &str {
+        &self.template().mode_id
+    }
+    pub fn revision(&self) -> u64 {
+        self.revision
+    }
+    pub fn is_disbanded(&self) -> bool {
+        self.disbanded
+    }
+    pub fn all_settled(&self) -> bool {
+        self.seats.iter().all(|seat| seat.settled)
+    }
+    pub fn member_ids(&self) -> impl Iterator<Item = &str> {
+        self.seats.iter().map(|seat| seat.run.uid.as_str())
+    }
+    pub fn active_member_ids(&self) -> impl Iterator<Item = &str> {
+        self.seats
+            .iter()
+            .filter(|seat| !seat.settled)
+            .map(|seat| seat.run.uid.as_str())
+    }
+    pub fn scene_id(&self) -> &str {
+        &self.template().scene_id
+    }
+    pub fn active_boss_round(&self) -> Option<u8> {
+        (self.phase == RoomPhase::Battle && self.boss.is_some())
+            .then(|| {
+                self.seats
+                    .iter()
+                    .find(|seat| seat.alive())
+                    .map(|seat| seat.run.round)
+            })
+            .flatten()
+    }
+
+    pub fn boss_frame(
+        &self,
+        data: &AutoChessData,
+        uid: &str,
+        args: &Value,
+        sequence: i32,
+    ) -> Result<Value, RuleError> {
+        self.template().season(data)?;
+        let seat = self.index(uid)?;
+        if self.token_scope(seat, args)? {
+            return Err(RuleError::bad_request("队伍票据不能读取领袖步进"));
+        }
+        let boss = self
+            .boss
+            .as_ref()
+            .ok_or_else(|| RuleError::internal("卫戍协议领袖步进尚未开始"))?;
+        Ok(json!({
+            "bossFrame":true, "actions":boss.frame_for(sequence, seat as u8),
+            "lastSavedStep":boss.last_saved_step(),
+        }))
+    }
+
+    fn index(&self, uid: &str) -> Result<usize, RuleError> {
+        self.seats
+            .iter()
+            .position(|seat| seat.run.uid == uid)
+            .ok_or_else(|| RuleError::bad_request("玩家不在该卫戍协议队伍"))
+    }
+
+    pub fn is_matchmaking(&self, now: i64) -> bool {
+        !self.disbanded
+            && self.phase == RoomPhase::Matching
+            && now < self.deadline
+            && self.seats.len() < MAX_SEATS
+    }
+
+    pub fn is_expired(&self, now: i64) -> bool {
+        (self.phase == RoomPhase::Building && now >= self.deadline)
+            || (self.auto_match
+                && self.phase == RoomPhase::Matching
+                && now >= self.deadline
+                && self.seats.len() < MIN_SEATS)
+            || (self.phase == RoomPhase::Finished && now >= self.deadline && self.all_settled())
+    }
+
+    pub fn matches(&self, activity: &str, mode: &str, trophy: i64, range: i64, now: i64) -> bool {
+        self.activity() == activity
+            && self.mode() == mode
+            && self.is_matchmaking(now)
+            && ((self.match_range == 0 && range == 0)
+                || trophy_level(self.seats[0].trophy).abs_diff(trophy_level(trophy)) <= 1)
+    }
+
+    pub fn player_trophy(state: &mut PlayerState, activity: &str) -> i64 {
+        state
+            .get_i64(&["autochessPerm", "seasons", activity, "trophyNum"])
+            .unwrap_or(0)
+    }
+
+    fn changed(&mut self) {
+        self.revision = self.revision.saturating_add(1);
+    }
+
+    pub fn join(
+        &mut self,
+        state: &mut PlayerState,
+        package: &Package,
+        data: &AutoChessData,
+        uid: &str,
+        now: i64,
+        mut identity: RunIdentity,
+        invited: bool,
+    ) -> Result<i64, RuleError> {
+        if self.index(uid).is_ok() {
+            return Ok(0);
+        }
+        if self.disbanded
+            || self.is_expired(now)
+            || !matches!(self.phase, RoomPhase::Building | RoomPhase::Matching)
+        {
+            return Ok(4);
+        }
+        if self.seats.len() == MAX_SEATS {
+            return Ok(5);
+        }
+        if !invited && !self.is_matchmaking(now) {
+            return Ok(4);
+        }
+        let template = self.template();
+        let member_seed = identity.seed;
+        identity.seed = self.seed;
+        identity.team_id = template.team_id.clone();
+        identity.scene_id = template.scene_id.clone();
+        let args = json!({
+            "activityId": template.activity_id, "modeId": template.mode_id,
+            "serverAddress": template.address, "matchOpt": self.match_range,
+        });
+        let mut seat = admit(state, package, data, uid, now, &args, identity, invited)?;
+        if seat.run.content_hash != template.content_hash
+            || seat.run.version_id != template.version_id
+        {
+            return Ok(4);
+        }
+        seat.run.stage_seed = template.stage_seed;
+        seat.run.hidden_boss_gate = template.hidden_boss_gate;
+        seat.run.enemy_types = template.enemy_types.clone();
+        seat.run.economy = Economy::new(member_seed);
+        seat.run.effects = EffectState::new(member_seed as i32);
+        seat.ready = self.phase == RoomPhase::Matching;
+        self.seats.push(seat);
+        if self.phase == RoomPhase::Matching && self.seats.len() == MAX_SEATS {
+            self.start_briefing(package, data, now)?;
+        }
+        self.changed();
+        Ok(0)
+    }
+
+    pub fn team(&self, uid: &str) -> Result<Value, RuleError> {
+        Ok(self.seats[self.index(uid)?].run.team_info())
+    }
+
+    pub fn match_result(&self, uid: &str) -> Result<Value, RuleError> {
+        let pending = self.phase == RoomPhase::Matching;
+        Ok(json!({"result": 0, "team": if pending { empty_team() } else { self.team(uid)? }}))
+    }
+
+    pub fn summary(&self, uid: &str) -> Result<Value, RuleError> {
+        let seat = &self.seats[self.index(uid)?];
+        Ok(if self.phase.is_lobby() || seat.settled {
+            empty_battle()
+        } else {
+            seat.run.battle_info()
+        })
+    }
+
+    pub fn set_address(&mut self, uid: &str, address: &str) -> Result<(), RuleError> {
+        let index = self.index(uid)?;
+        if !address.is_empty() && self.seats[index].run.address != address {
+            self.seats[index].run.address = address.to_owned();
+            self.changed();
+        }
+        Ok(())
+    }
+
+    pub fn scene(&self, data: &AutoChessData, uid: &str, wanted: &str) -> Result<Value, RuleError> {
+        let seat = &self.seats[self.index(uid)?];
+        Ok(
+            if self.phase.is_lobby()
+                || seat.run.scene_id != wanted
+                || seat.settled
+                || seat.run.season(data).is_err()
+            {
+                json!({"result": 6, "sceneId": "", "address": "", "token": ""})
+            } else {
+                let mut value = seat.run.scene_info();
+                value["result"] = json!(0);
+                value
+            },
+        )
+    }
+
+    fn token_scope(&self, index: usize, args: &Value) -> Result<bool, RuleError> {
+        let run = &self.seats[index].run;
+        let id = text(args, "serverId");
+        let token = text(args, "serverToken");
+        if run.team_id == id && run.team_token == token {
+            Ok(true)
+        } else if !self.phase.is_lobby() && run.scene_id == id && run.scene_token == token {
+            Ok(false)
+        } else {
+            Err(RuleError::bad_request("卫戍协议票据无效"))
+        }
+    }
+
+    pub fn sync(
+        &mut self,
+        package: &Package,
+        data: &AutoChessData,
+        now: i64,
+    ) -> Result<(), RuleError> {
+        self.template().season(data)?;
+        if self.disbanded || now < self.deadline || self.deadline == 0 {
+            return Ok(());
+        }
+        match self.phase {
+            RoomPhase::Building => self.disbanded = true,
+            RoomPhase::Matching if self.seats.len() >= MIN_SEATS => {
+                self.start_briefing(package, data, now)?
+            }
+            RoomPhase::Matching if self.auto_match => self.disbanded = true,
+            RoomPhase::Matching => self.to_building(now),
+            RoomPhase::Briefing => self.start_strategy(package, data, now)?,
+            RoomPhase::Strategy => self.choose_strategy(package, data, now, "")?,
+            RoomPhase::Diy => self.start_loading(data, now)?,
+            RoomPhase::Loading => self.expire_loading(data, now)?,
+            RoomPhase::SpecialPreparation => {
+                if self.special_queue.is_some() {
+                    self.pick_special(data, None, None, now)?;
+                } else {
+                    self.finish_special_preparation(data, now)?;
+                }
+            }
+            RoomPhase::Preparation => self.start_battle(data, now)?,
+            RoomPhase::Battle if self.boss.is_none() => self.end_self_battle(data, now)?,
+            RoomPhase::HelpBattle => self.end_help(data, now)?,
+            _ => return Ok(()),
+        }
+        self.changed();
+        Ok(())
+    }
+
+    pub fn cancel_queue(&mut self, uid: &str, now: i64) -> Result<(), RuleError> {
+        if self.phase == RoomPhase::Matching && self.auto_match {
+            self.remove_lobby_member(uid, now)?;
+            self.changed();
+        }
+        Ok(())
+    }
+
+    fn remove_lobby_member(&mut self, uid: &str, now: i64) -> Result<(), RuleError> {
+        let index = self.index(uid)?;
+        if self.owner_uid == uid && !self.auto_match || self.seats.len() == 1 {
+            self.disbanded = true;
+        } else {
+            self.seats.remove(index);
+            if self.owner_uid == uid {
+                self.owner_uid = self.seats[0].run.uid.clone();
+            }
+            if !self.auto_match && self.phase == RoomPhase::Matching {
+                self.to_building(now);
+            }
+        }
+        Ok(())
+    }
+
+    fn to_building(&mut self, now: i64) {
+        self.phase = RoomPhase::Building;
+        self.deadline = now.saturating_add(BUILDING_TTL_SECONDS);
+    }
+
+    fn start_briefing(
+        &mut self,
+        package: &Package,
+        data: &AutoChessData,
+        now: i64,
+    ) -> Result<(), RuleError> {
+        self.phase = RoomPhase::Briefing;
+        self.deadline = now.saturating_add(enter_seconds(package, data, "INFO_CHECK")?);
+        for seat in &mut self.seats {
+            seat.ready = false;
+            seat.run.start_ts = now;
+            seat.run.phase = Phase::Briefing;
+        }
+        Ok(())
+    }
+
+    fn start_strategy(
+        &mut self,
+        package: &Package,
+        data: &AutoChessData,
+        now: i64,
+    ) -> Result<(), RuleError> {
+        self.phase = RoomPhase::Strategy;
+        self.strategy_cursor = 0;
+        self.deadline = now.saturating_add(enter_seconds(package, data, "BAND_CHECK")?);
+        for seat in &mut self.seats {
+            seat.run.phase = Phase::Strategy;
+        }
+        Ok(())
+    }
+
+    fn choose_strategy(
+        &mut self,
+        package: &Package,
+        data: &AutoChessData,
+        now: i64,
+        band: &str,
+    ) -> Result<(), RuleError> {
+        let season = self.template().season(data)?;
+        let bands = rows(season, "bandDataListDict")?;
+        let used = |id: &str| self.seats.iter().any(|seat| seat.run.band_id == id);
+        let candidate = if band.is_empty() {
+            bands
+                .iter()
+                .filter(|(id, row)| {
+                    !used(id)
+                        && !list_has(&row["inactiveModeIdList"], self.mode())
+                        && int(row, "totalHp") > 0
+                })
+                .min_by_key(|(id, row)| (int(row, "sortId"), id.as_str()))
+                .map(|(id, _)| id.as_str())
+                .ok_or_else(|| RuleError::internal("卫戍协议可选策略不足"))?
+        } else if used(band) {
+            return Err(RuleError::bad_request("策略已被同盟成员选用"));
+        } else {
+            band
+        };
+        choose_strategy(
+            &mut self.seats[self.strategy_cursor].run,
+            package,
+            data,
+            season,
+            candidate,
+            now,
+        )?;
+        if let Some(cursor) = self.next_strategy() {
+            self.strategy_cursor = cursor;
+            self.deadline = now.saturating_add(enter_seconds(package, data, "BAND_CHECK")?);
+        } else {
+            self.phase = RoomPhase::Diy;
+            self.deadline = now.saturating_add(enter_seconds(package, data, "CUSTOM_CHECK")?);
+            for seat in &mut self.seats {
+                seat.ready = false;
+            }
+        }
+        Ok(())
+    }
+
+    fn next_strategy(&self) -> Option<usize> {
+        (1..=self.seats.len())
+            .map(|offset| (self.strategy_cursor + offset) % self.seats.len())
+            .find(|&index| self.seats[index].run.band_id.is_empty())
+    }
+
+    fn start_loading(&mut self, data: &AutoChessData, now: i64) -> Result<(), RuleError> {
+        let season = self.template().season(data)?;
+        for seat in &mut self.seats {
+            if seat.run.phase == Phase::Diy {
+                select_diy(&mut seat.run, season, &json!([]))?;
+            }
+            seat.diy_origin = None;
+            seat.ready = false;
+        }
+        self.phase = RoomPhase::Loading;
+        self.deadline = now.saturating_add(match_time(data));
+        Ok(())
+    }
+
+    fn expire_loading(&mut self, data: &AutoChessData, now: i64) -> Result<(), RuleError> {
+        for seat in &mut self.seats {
+            if !seat.ready {
+                finish(&mut seat.run, now, 1);
+                seat.earns_rewards = false;
+            }
+        }
+        self.prepare_round(data, now)
+    }
+
+    fn all_ready(&self) -> bool {
+        self.seats
+            .iter()
+            .filter(|seat| seat.alive())
+            .all(|seat| seat.ready)
+    }
+
+    fn prepare_round(&mut self, data: &AutoChessData, now: i64) -> Result<(), RuleError> {
+        let season = self.template().season(data)?;
+        let mut deadline = None;
+        let mut special = false;
+        for seat in &mut self.seats {
+            if seat.alive() {
+                begin_round(&mut seat.run, data, season, now)?;
+                deadline = Some(seat.run.deadline);
+                special |= seat.run.phase == Phase::SpecialPreparation;
+            }
+            seat.ready = false;
+            seat.report = None;
+        }
+        self.help = None;
+        self.special_queue = None;
+        if special {
+            if let Some(mut shared) = self
+                .seats
+                .iter()
+                .find_map(|seat| seat.run.special_preparation.clone())
+            {
+                let selection = &season["effectChoiceInfoDict"][&shared.sp_id]["selectionType"];
+                if selection.as_str() == Some("ROBIN") || selection.as_i64() == Some(0) {
+                    shared.players_queue = self
+                        .seats
+                        .iter()
+                        .enumerate()
+                        .filter(|(_, seat)| seat.alive())
+                        .map(
+                            |(index, _)| super::super::special_preparation::PreparationPlayer {
+                                uid_index: index as u8,
+                                choice: -1,
+                            },
+                        )
+                        .collect();
+                    shared.is_coop_selection = true;
+                    self.special_queue = Some(shared);
+                }
+            }
+        }
+        if let Some(deadline) = deadline {
+            self.phase = if special {
+                RoomPhase::SpecialPreparation
+            } else {
+                RoomPhase::Preparation
+            };
+            self.deadline = deadline;
+        } else {
+            self.finalize(now);
+        }
+        Ok(())
+    }
+
+    fn pick_special(
+        &mut self,
+        data: &AutoChessData,
+        actor: Option<usize>,
+        slot: Option<u8>,
+        now: i64,
+    ) -> Result<(), RuleError> {
+        let season = self.template().season(data)?;
+        let queue = self
+            .special_queue
+            .as_mut()
+            .ok_or_else(|| RuleError::internal("缺少卫戍协议联合机变队列"))?;
+        let cursor = usize::try_from(queue.curr_queue_index)
+            .map_err(|_| RuleError::bad_request("卫戍协议联合机变已结束"))?;
+        let index = usize::from(queue.players_queue[cursor].uid_index);
+        if actor.is_some_and(|actor| actor != index) {
+            return Err(RuleError::bad_request("尚未轮到本席位选择机变"));
+        }
+        let taken: BTreeSet<_> = queue
+            .players_queue
+            .iter()
+            .filter_map(|entry| u8::try_from(entry.choice).ok())
+            .collect();
+        if slot.is_some_and(|slot| taken.contains(&slot)) {
+            return Err(RuleError::bad_request("机变选项已经被选走"));
+        }
+        let run = &mut self.seats[index].run;
+        let seconds = int(&season["modeDataDict"][&run.mode_id], "specialPhaseTime").max(1);
+        if run.phase == Phase::SpecialPreparation {
+            if slot.is_none() {
+                run.special_preparation
+                    .as_mut()
+                    .expect("special preparation exists")
+                    .options
+                    .retain(|option| !taken.contains(&option.slot_id));
+            }
+            complete_special(run, season, slot, now)?;
+            queue.players_queue[cursor].choice = run
+                .special_preparation
+                .as_ref()
+                .map_or(-1, |special| special.players_queue[0].choice);
+        }
+        let next = (cursor + 1..queue.players_queue.len())
+            .find(|&next| self.seats[usize::from(queue.players_queue[next].uid_index)].alive());
+        if let Some(next) = next {
+            queue.curr_queue_index = next as i8;
+            self.deadline = now.saturating_add(seconds);
+            queue.fin_ts = self.deadline;
+        } else {
+            queue.curr_queue_index = -1;
+            self.finish_special_preparation(data, now)?;
+        }
+        Ok(())
+    }
+
+    fn finish_special_preparation(
+        &mut self,
+        data: &AutoChessData,
+        now: i64,
+    ) -> Result<(), RuleError> {
+        let season = self.template().season(data)?;
+        for seat in &mut self.seats {
+            if seat.run.phase == Phase::SpecialPreparation {
+                complete_special(&mut seat.run, season, None, now)?;
+            }
+            if seat.alive() {
+                seat.run.deadline =
+                    now.saturating_add(seat.run.rounds[&seat.run.round].preparation_seconds);
+                self.deadline = seat.run.deadline;
+                seat.ready = false;
+            }
+        }
+        self.phase = RoomPhase::Preparation;
+        Ok(())
+    }
+
+    fn start_battle(&mut self, data: &AutoChessData, now: i64) -> Result<(), RuleError> {
+        let season = self.template().season(data)?;
+        let mut enemy_ids = BTreeSet::new();
+        let mut spawn_actions = Vec::new();
+        let mut enemy_groups = BTreeMap::new();
+        let mut hp = 0i16;
+        let mut boss_hp = 0i32;
+        let mut boss_reduce = 0;
+        let groups = self.groups();
+        self.boss = None;
+        for (index, seat) in self.seats.iter_mut().enumerate() {
+            if !seat.alive() {
+                continue;
+            }
+            end_preparation(&mut seat.run, season)?;
+            let round = &seat.run.rounds[&seat.run.round];
+            if !round.boss_id.is_empty() {
+                boss_hp = int(
+                    &season["bossInfoDict"][&round.boss_id]["bloodDataDict"],
+                    &seat.run.mode_id,
+                )
+                .try_into()
+                .unwrap_or(0);
+                boss_reduce = round.boss_reduce_seconds;
+                let group = groups
+                    .iter()
+                    .position(|group| group.contains(&index))
+                    .unwrap_or_default() as i32
+                    + 1;
+                for (id, _, _) in spawn_ids(&seat.run, index) {
+                    enemy_ids.insert(id);
+                    enemy_groups.insert(id, group);
+                    spawn_actions.push(StepAction {
+                        operation: 5,
+                        params: vec![id, 0, group],
+                    });
+                }
+                hp = hp.saturating_add(seat.run.hp as i16);
+            }
+            seat.run.phase = Phase::Battle;
+            seat.ready = false;
+        }
+        if boss_hp > 0 {
+            let mut boss = BossSimulation::new(boss_hp, hp, boss_reduce, enemy_ids);
+            boss.set_groups(
+                groups
+                    .iter()
+                    .enumerate()
+                    .flat_map(|(group, seats)| {
+                        seats
+                            .iter()
+                            .map(move |&seat| (seat as u8, group as i32 + 1))
+                    })
+                    .collect(),
+                enemy_groups,
+            );
+            boss.publish(0, spawn_actions)?;
+            self.boss = Some(boss);
+        }
+        self.phase = RoomPhase::Battle;
+        self.deadline = if self.boss.is_some() {
+            0
+        } else {
+            now.saturating_add(match_time(data))
+        };
+        Ok(())
+    }
+
+    fn groups(&self) -> Vec<Vec<usize>> {
+        self.seats
+            .iter()
+            .enumerate()
+            .filter(|(_, seat)| seat.alive())
+            .map(|(index, _)| index)
+            .collect::<Vec<_>>()
+            .chunks(2)
+            .map(<[usize]>::to_vec)
+            .collect()
+    }
+
+    fn end_self_battle(&mut self, data: &AutoChessData, now: i64) -> Result<(), RuleError> {
+        let mut enemies = Vec::new();
+        let mut defenders = Vec::new();
+        for (index, seat) in self.seats.iter_mut().enumerate() {
+            if !seat.alive() {
+                continue;
+            }
+            match seat.report.as_ref() {
+                Some(report) if report.escaped.is_empty() => defenders.push(index),
+                Some(report) => {
+                    let escaped: BTreeSet<_> = report.escaped.iter().copied().collect();
+                    enemies.extend(
+                        spawn_ids(&seat.run, index)
+                            .filter(|(_, original, _)| escaped.contains(original))
+                            .map(|(id, _, enemy)| HelpEnemy {
+                                owner_index: index,
+                                enemy_id: enemy.enemy_key.clone(),
+                                instance_id: id,
+                                token: false,
+                                special: matches!(enemy.enemy_type, 4 | 5),
+                            }),
+                    );
+                }
+                None => {
+                    enemies.extend(spawn_ids(&seat.run, index).map(|(id, _, enemy)| HelpEnemy {
+                        owner_index: index,
+                        enemy_id: enemy.enemy_key.clone(),
+                        instance_id: id,
+                        token: false,
+                        special: matches!(enemy.enemy_type, 4 | 5),
+                    }));
+                }
+            }
+        }
+        if enemies.is_empty() || defenders.is_empty() {
+            return self.end_round(data, now, &enemies);
+        }
+        defenders.sort_by_key(|&index| {
+            (
+                std::cmp::Reverse(self.seats[index].run.economy.deployment_count()),
+                index,
+            )
+        });
+        defenders.truncate(2);
+        self.help = Some(HelpRound {
+            defenders,
+            enemies,
+            reports: BTreeMap::new(),
+        });
+        self.phase = RoomPhase::HelpBattle;
+        self.deadline = now.saturating_add(match_time(data));
+        Ok(())
+    }
+
+    fn end_help(&mut self, data: &AutoChessData, now: i64) -> Result<(), RuleError> {
+        let help = self
+            .help
+            .take()
+            .ok_or_else(|| RuleError::internal("missing AutoChess help battle"))?;
+        let escaped = help
+            .enemies
+            .into_iter()
+            .enumerate()
+            .filter_map(|(i, enemy)| {
+                let defender = help.defenders[i % help.defenders.len()];
+                help.reports
+                    .get(&defender)
+                    .is_none_or(|ids| ids.contains(&enemy.instance_id))
+                    .then_some(enemy)
+            })
+            .collect::<Vec<_>>();
+        self.end_round(data, now, &escaped)
+    }
+
+    fn end_round(
+        &mut self,
+        data: &AutoChessData,
+        now: i64,
+        enemies: &[HelpEnemy],
+    ) -> Result<(), RuleError> {
+        let season = self.template().season(data)?;
+        let cap = int(&season["constData"], "costPlayerHpLimit");
+        for (index, seat) in self.seats.iter_mut().enumerate() {
+            if !seat.alive() {
+                continue;
+            }
+            let count = enemies
+                .iter()
+                .filter(|enemy| enemy.owner_index == index)
+                .count() as i64;
+            seat.run
+                .effects
+                .finish_battle(season, &mut seat.run.economy)?;
+            seat.run.hp = (seat.run.hp - count.min(cap.max(1))).max(0);
+            if seat.run.hp == 0 {
+                finish(&mut seat.run, now, 2);
+            } else {
+                seat.run.pass_round = seat.run.round;
+                seat.run.round = seat
+                    .run
+                    .round
+                    .checked_add(1)
+                    .ok_or_else(|| RuleError::internal("AutoChess round overflow"))?;
+            }
+        }
+        self.prepare_round(data, now)
+    }
+
+    fn finalize(&mut self, now: i64) {
+        self.phase = RoomPhase::Finished;
+        self.deadline = now.saturating_add(FINISHED_TTL_SECONDS);
+    }
+
+    pub fn socket(
+        &mut self,
+        state: &mut PlayerState,
+        package: &Package,
+        data: &AutoChessData,
+        uid: &str,
+        now: i64,
+        action: &str,
+        args: &Value,
+    ) -> Result<Value, RuleError> {
+        let index = self.index(uid)?;
+        let team = self.token_scope(index, args)?;
+        self.sync(package, data, now)?;
+        if self.disbanded {
+            return Ok(json!({"left":true}));
+        }
+        let season = self.template().season(data)?;
+        let owner = self.owner_uid == uid;
+        match (team, action, self.phase) {
+            (_, "connect" | "tick", _) => {
+                return Ok(self.view_observing(index, team, data, observation(args)))
+            }
+            (true, "leave", phase) if phase.is_lobby() => {
+                if matches!(phase, RoomPhase::Building | RoomPhase::Matching) {
+                    self.remove_lobby_member(uid, now)?;
+                } else {
+                    self.disbanded = true;
+                }
+                self.changed();
+                return Ok(json!({"left": true}));
+            }
+            (true, "kick", RoomPhase::Building) if owner && text(args, "uid") != uid => {
+                self.remove_lobby_member(text(args, "uid"), now)?;
+            }
+            (true, "readyInRoom", RoomPhase::Building) => {
+                if !owner {
+                    self.seats[index].ready = args["ready"] == true;
+                }
+            }
+            (true, "changeMatchOption", RoomPhase::Building) if owner => {
+                self.match_range = u8::try_from(int(args, "option"))
+                    .ok()
+                    .filter(|range| *range <= 1)
+                    .ok_or_else(|| RuleError::bad_request("无效的卫戍协议搜寻范围"))?;
+            }
+            (true, "changeMatchFlag", RoomPhase::Building) if owner => {
+                self.match_open = args["matchFlag"] == true;
+            }
+            (true, "changeMode", RoomPhase::Building) if owner => {
+                self.change_mode(state, package, data, text(args, "modeId"), now)?;
+            }
+            (true, "startMatch", RoomPhase::Building) if owner && self.all_ready() => {
+                if self.match_open && self.seats.len() < MAX_SEATS {
+                    self.phase = RoomPhase::Matching;
+                    self.deadline = now.saturating_add(match_time(data));
+                } else if self.seats.len() >= MIN_SEATS {
+                    self.start_briefing(package, data, now)?;
+                } else {
+                    return Err(RuleError::bad_request("至少需要两名同盟成员"));
+                }
+            }
+            (true, "cancelMatch", RoomPhase::Matching) if owner && !self.auto_match => {
+                self.to_building(now)
+            }
+            (true, "enemyAssignReady", RoomPhase::Briefing) => {
+                self.seats[index].ready = args["ready"] == true;
+                if self.all_ready() {
+                    self.start_strategy(package, data, now)?;
+                }
+            }
+            (true, "chooseStrategy", RoomPhase::Strategy) if self.strategy_cursor == index => {
+                if args["skip"] == true {
+                    if self.seats[index].passed_strategy {
+                        return Err(RuleError::bad_request("该席位已经让渡过策略选择"));
+                    }
+                    self.seats[index].passed_strategy = true;
+                    self.strategy_cursor = self
+                        .next_strategy()
+                        .filter(|&next| next != index)
+                        .ok_or_else(|| RuleError::bad_request("没有可接手的同盟成员"))?;
+                    self.deadline = now.saturating_add(enter_seconds(package, data, "BAND_CHECK")?);
+                } else if !text(args, "strategy").is_empty() {
+                    self.choose_strategy(package, data, now, text(args, "strategy"))?;
+                } else {
+                    return Err(RuleError::bad_request("缺少卫戍协议策略 ID"));
+                }
+            }
+            (true, "diyChooseReady", RoomPhase::Diy) if !self.seats[index].ready => {
+                let seat = &mut self.seats[index];
+                seat.diy_origin = Some(seat.run.squad.clone());
+                select_diy(&mut seat.run, season, &args["identifiers"])?;
+                seat.ready = true;
+                if self.all_ready() {
+                    self.start_loading(data, now)?;
+                }
+            }
+            (true, "diyChooseRevoke", RoomPhase::Diy) if self.seats[index].ready => {
+                let seat = &mut self.seats[index];
+                if let Some(squad) = seat.diy_origin.take() {
+                    seat.run.squad = squad;
+                    seat.run.diy.clear();
+                    seat.run.phase = Phase::Diy;
+                    seat.ready = false;
+                }
+            }
+            (false, "loadingReady", RoomPhase::Loading) if self.seats[index].alive() => {
+                if !self.seats[index].ready {
+                    load_enemies(&mut self.seats[index].run, args)?;
+                    self.seats[index].ready = true;
+                    if self.all_ready() {
+                        self.prepare_round(data, now)?;
+                    }
+                }
+            }
+            (false, "preparationReady", RoomPhase::Preparation) if self.seats[index].alive() => {
+                self.seats[index].ready = int(args, "readyType") == 1;
+                if self.all_ready() {
+                    self.start_battle(data, now)?;
+                }
+            }
+            (false, "specialPreparationPick", RoomPhase::SpecialPreparation)
+                if self.seats[index].run.phase == Phase::SpecialPreparation =>
+            {
+                let slot = u8::try_from(int(args, "slotId"))
+                    .map_err(|_| RuleError::bad_request("无效的卫戍协议机变槽位"))?;
+                if self.special_queue.is_some() {
+                    self.pick_special(data, Some(index), Some(slot), now)?;
+                } else {
+                    complete_special(&mut self.seats[index].run, season, Some(slot), now)?;
+                    self.seats[index].ready = true;
+                    if self.all_ready() {
+                        self.finish_special_preparation(data, now)?;
+                    }
+                }
+            }
+            (false, "addBondLayers", RoomPhase::Battle)
+                if self.boss.is_none()
+                    && self.seats[index].alive()
+                    && self.seats[index].report.is_none() =>
+            {
+                if !apply_bond_packet(&mut self.seats[index].run, season, args)? {
+                    return Ok(self.view_observing(index, team, data, observation(args)));
+                }
+            }
+            (false, "useSkill", RoomPhase::Preparation)
+                if self.seats[index].alive() && !self.seats[index].ready =>
+            {
+                apply_player_skill(&mut self.seats[index].run, data, season, args)?;
+            }
+            (false, "selfBattleFinish", RoomPhase::Battle)
+                if self.boss.is_none() && self.seats[index].alive() =>
+            {
+                let seat = &mut self.seats[index];
+                let round = int(args, "round");
+                if round < i64::from(seat.run.round) || seat.report.is_some() {
+                    return Ok(self.view(index, team, data));
+                }
+                if round != i64::from(seat.run.round) {
+                    return Err(RuleError::bad_request("卫戍协议战报回合不匹配"));
+                }
+                let max = spawn_ids(&seat.run, index).count() as i32;
+                let escaped = read_escaped(&args["escaped"], |id| (1..=max).contains(&id))?;
+                let characters = args["characters"]
+                    .as_array()
+                    .filter(|arr| arr.len() <= 64)
+                    .cloned()
+                    .unwrap_or_default();
+                credit_bounties(&mut seat.run, args)?;
+                seat.run.effects.record_self_battle_survivors(
+                    season,
+                    &mut seat.run.economy,
+                    &args["characters"],
+                )?;
+                seat.report = Some(RoundReport {
+                    escaped,
+                    characters,
+                });
+                if self
+                    .seats
+                    .iter()
+                    .filter(|seat| seat.alive())
+                    .all(|seat| seat.report.is_some())
+                {
+                    self.end_self_battle(data, now)?;
+                }
+            }
+            (false, "helpBattleFinish", RoomPhase::HelpBattle) => {
+                if int(args, "round") != i64::from(self.seats[index].run.round) {
+                    return Err(RuleError::bad_request("卫戍协议联防战报回合不匹配"));
+                }
+                let help = self.help.as_mut().expect("help phase has state");
+                let position = help
+                    .defenders
+                    .iter()
+                    .position(|&defender| defender == index)
+                    .ok_or_else(|| RuleError::bad_request("此席位不负责联防"))?;
+                if !help.reports.contains_key(&index) {
+                    let escaped = read_escaped(&args["escaped"], |id| {
+                        help.enemies.iter().enumerate().any(|(i, enemy)| {
+                            i % help.defenders.len() == position && enemy.instance_id == id
+                        })
+                    })?;
+                    help.reports.insert(index, escaped);
+                }
+                if help.reports.len() == help.defenders.len() {
+                    self.end_help(data, now)?;
+                }
+            }
+            (false, "bossActions" | "bossAdvance", RoomPhase::Battle) if self.boss.is_some() => {
+                let step = i32::try_from(int(args, "step"))
+                    .map_err(|_| RuleError::bad_request("无效的卫戍协议步进帧"))?;
+                let boss = self.boss.as_mut().expect("checked boss phase");
+                if action == "bossActions" {
+                    if !self.seats[index].alive() || int(args, "playerIndex") != index as i64 {
+                        return Err(RuleError::bad_request("卫戍协议领袖战席位不匹配"));
+                    }
+                    let sequence = i32::try_from(int(args, "sequence"))
+                        .map_err(|_| RuleError::bad_request("无效的卫戍协议动作序号"))?;
+                    let actions: Vec<StepAction> = serde_json::from_value(args["actions"].clone())
+                        .map_err(|_| RuleError::bad_request("无效的卫戍协议领袖动作"))?;
+                    boss.apply(index as u8, sequence, step, &actions)?;
+                } else {
+                    if step >= boss.last_saved_step() {
+                        boss.timeout(step)?;
+                    }
+                }
+                if boss.finished() {
+                    self.finish_boss(data, now)?;
+                }
+            }
+            (false, "quit", phase) if !phase.is_lobby() => self.quit(uid, data, now)?,
+            (
+                false,
+                "shopBuy" | "shopRefresh" | "shopFrozen" | "shopUpgrade" | "useEquip"
+                | "destroyChess" | "changePosition",
+                RoomPhase::Preparation,
+            ) if self.seats[index].alive() && !self.seats[index].ready => {
+                operate_economy(&mut self.seats[index].run, data, season, action, args)?;
+            }
+            (_, "chat", _) => {
+                let group = text(args, "emojiGroup");
+                let emoji = text(args, "emojiId");
+                if group.is_empty() || group.len() > 64 || emoji.is_empty() || emoji.len() > 64 {
+                    return Err(RuleError::bad_request("无效的卫戍协议表情"));
+                }
+                self.last_chat = Some(Chat {
+                    revision: self.revision.saturating_add(1),
+                    uid: uid.to_owned(),
+                    group: group.to_owned(),
+                    emoji: emoji.to_owned(),
+                });
+            }
+            (false, "observe" | "cancelObserve", _) => {
+                // View selection is carried on this connection. It does not modify the shared board.
+                let observer = if action == "observe" {
+                    args["index"].as_u64().map(|value| value as usize)
+                } else {
+                    None
+                };
+                return Ok(self.view_observing(index, team, data, observer));
+            }
+            _ => return Err(RuleError::bad_request("当前卫戍协议联合相位不接受该操作")),
+        }
+        self.changed();
+        Ok(self.view_observing(index, team, data, observation(args)))
+    }
+
+    fn change_mode(
+        &mut self,
+        state: &mut PlayerState,
+        package: &Package,
+        data: &AutoChessData,
+        mode: &str,
+        now: i64,
+    ) -> Result<(), RuleError> {
+        if mode == self.mode() {
+            return Ok(());
+        }
+        let activity = self.activity();
+        if !multi_mode(data, package, activity, mode, now) {
+            return Err(RuleError::bad_request("无效的卫戍协议联合模式"));
+        }
+        season::refresh(state, package, data, now)?;
+        let entry = state
+            .get(&["autochessPerm", "seasons", activity, "mode", mode])
+            .unwrap_or_default();
+        if entry["open"] != true || entry["unlock"] != true {
+            return Err(RuleError::bad_request("该卫戍协议模式未解锁"));
+        }
+        let season = self.template().season(data)?;
+        let mut rng = StdRng::seed_from_u64(self.seed);
+        let stage = random_row(
+            rows(season, "stageDatasDict")?
+                .values()
+                .filter(|row| list_has(&row["mode"], mode)),
+            &mut rng,
+        )?;
+        let (boss, rounds) = schedule(data, season, mode, &mut rng)?;
+        for seat in &mut self.seats {
+            seat.run.mode_id = mode.to_owned();
+            seat.run.stage_id = text(stage, "stageId").to_owned();
+            seat.run.boss_id = boss.clone();
+            seat.run.rounds = rounds.clone();
+            seat.run.settlement =
+                settlement::Terms::from_content(season, &season["modeDataDict"][mode])?;
+            seat.ready = seat.run.uid == self.owner_uid;
+        }
+        Ok(())
+    }
+
+    fn finish_boss(&mut self, data: &AutoChessData, now: i64) -> Result<(), RuleError> {
+        let season = self.template().season(data)?;
+        let victory = self.boss.as_ref().is_some_and(|boss| boss.hp == 0);
+        let hp = self.boss.as_ref().map_or(0, |boss| i64::from(boss.team_hp));
+        let layers = self
+            .seats
+            .iter()
+            .filter(|seat| seat.alive())
+            .map(|seat| i64::from(super::super::effects::active_bond_layers(&seat.run.economy)))
+            .sum();
+        let hidden = victory
+            && self
+                .seats
+                .iter()
+                .find(|seat| seat.alive())
+                .is_some_and(|seat| can_enter_hidden(&seat.run, season, true, layers, hp));
+        let shares = self.seats.iter().filter(|seat| seat.alive()).count() as i64;
+        let mut position = 0;
+        for seat in &mut self.seats {
+            if !seat.alive() {
+                continue;
+            }
+            seat.run
+                .effects
+                .finish_battle(season, &mut seat.run.economy)?;
+            if victory {
+                seat.run.pass_round = seat.run.round;
+                let id = seat.run.rounds[&seat.run.round].boss_id.clone();
+                let hidden = id != seat.run.boss_id;
+                seat.run
+                    .boss_record
+                    .push(json!({"bossId": id, "isHiddenBoss": hidden}));
+            }
+            if hidden {
+                seat.run.round += 1;
+                seat.run.hp = hp / shares + i64::from(position < hp % shares);
+                position += 1;
+            } else {
+                let code = if victory || !seat.run.boss_record.is_empty() {
+                    3
+                } else {
+                    2
+                };
+                finish(&mut seat.run, now, code);
+            }
+        }
+        if hidden {
+            self.prepare_round(data, now)?;
+        } else {
+            self.finalize(now);
+        }
+        Ok(())
+    }
+
+    pub fn quit(&mut self, uid: &str, data: &AutoChessData, now: i64) -> Result<(), RuleError> {
+        let index = self.index(uid)?;
+        if !self.seats[index].alive() || self.phase.is_lobby() {
+            return Ok(());
+        }
+        if self.template().season(data).is_err() {
+            for seat in self.seats.iter_mut().filter(|seat| seat.alive()) {
+                let code = if seat.run.boss_record.is_empty() {
+                    1
+                } else {
+                    3
+                };
+                finish(&mut seat.run, now, code);
+            }
+            self.finalize(now);
+            self.changed();
+            return Ok(());
+        }
+        let others_alive = self.seats.iter().filter(|seat| seat.alive()).count() > 1;
+        if others_alive && self.first_leave.is_none() {
+            self.first_leave = Some(uid.to_owned());
+        }
+        let seat = &mut self.seats[index];
+        seat.earns_rewards = !others_alive;
+        finish(&mut seat.run, now, 1);
+        if self.seats.iter().all(|seat| !seat.alive()) {
+            self.finalize(now);
+        } else if self.all_ready() {
+            match self.phase {
+                RoomPhase::Loading => self.prepare_round(data, now)?,
+                RoomPhase::Preparation => self.start_battle(data, now)?,
+                _ => {}
+            }
+        }
+        self.changed();
+        Ok(())
+    }
+
+    pub fn battle_http(
+        &mut self,
+        state: &mut PlayerState,
+        uid: &str,
+        action: &str,
+        args: &Value,
+    ) -> Result<Value, RuleError> {
+        let index = self.index(uid)?;
+        let run = &mut self.seats[index].run;
+        if self.phase.is_lobby() || text(args, "sceneId") != run.scene_id {
+            return Err(RuleError::bad_request("卫戍协议场景不匹配"));
+        }
+        if action == "multiBattleStart" {
+            if run.login_time.is_none() {
+                run.login_time = Some(crate::tower::login_time_of(state));
+                self.changed();
+            }
+            return Ok(json!({"result": 0, "battleId": self.seats[index].run.battle_id}));
+        }
+        validate_finish_report(run, args)?;
+        if !run.finished_log {
+            run.finished_log = true;
+            self.changed();
+        }
+        Ok(finish_report_response())
+    }
+
+    pub fn settle_player(&self, state: &mut PlayerState, uid: &str) -> Result<Value, RuleError> {
+        let index = self.index(uid)?;
+        let seat = &self.seats[index];
+        if seat.alive() {
+            return Ok(json!({"result":6, "gameSettleData":null}));
+        }
+        let activity = self.activity();
+        let receipt = ["dnExt", "autochess", "settlements", activity];
+        if let Some(value) = state
+            .get(&receipt)
+            .filter(|value| value["gameId"] == seat.run.scene_id)
+        {
+            return Ok(value["response"].clone());
+        }
+        let first_leave = self.first_leave.as_deref() == Some(uid);
+        let mut response =
+            settlement::settle_cooperative(state, &seat.run, seat.earns_rewards, first_leave)?;
+        let output = &mut response["gameSettleData"];
+        output["gameFinished"] = json!(self.phase == RoomPhase::Finished);
+        output["teamInfo"] = json!(self.seats.iter().enumerate().map(|(position, member)| {
+            json!({"uid":member.run.uid, "uidIndex":position, "channel":0, "passRound":member.run.pass_round,
+                "gameCode": if member.alive() { 4 } else { member.run.game_code },
+                "card": settlement::player_card(&member.run, member.trophy)})
+        }).collect::<Vec<_>>());
+        state.set_value(
+            &receipt,
+            json!({"gameId":seat.run.scene_id, "roomId":self.id(), "response":response}),
+        )?;
+        state.set_value(
+            &["autochessPerm", "seasons", activity, "scene", "lastMate"],
+            json!(self
+                .member_ids()
+                .filter(|other| *other != uid)
+                .collect::<Vec<_>>()),
+        )?;
+        clear_team(state, activity)?;
+        Ok(response)
+    }
+
+    pub fn acknowledge_settlement(&mut self, uid: &str) -> Result<(), RuleError> {
+        let index = self.index(uid)?;
+        if !self.seats[index].settled {
+            self.seats[index].settled = true;
+            self.changed();
+        }
+        Ok(())
+    }
+
+    pub fn view(&self, index: usize, team: bool, data: &AutoChessData) -> Value {
+        self.view_observing(index, team, data, None)
+    }
+
+    fn view_observing(
+        &self,
+        index: usize,
+        team: bool,
+        data: &AutoChessData,
+        observer: Option<usize>,
+    ) -> Value {
+        let observer = observer.filter(|&target| target < self.seats.len() && target != index);
+        let seat = &self.seats[index];
+        let selected = observer.unwrap_or(index);
+        let own = &seat.run;
+        let mut view = own.view(team, data);
+        let view_round = self
+            .seats
+            .iter()
+            .find(|seat| seat.alive())
+            .map_or(own.round, |seat| seat.run.round);
+        let phase = serde_json::to_value(self.phase).expect("room phase");
+        if team && self.phase.is_lobby() {
+            view["scene"] = json!({});
+        }
+        view["phase"] = phase;
+        view["deadline"] = json!(self.deadline);
+        view["round"] = json!(view_round);
+        view["current"] = json!(own.rounds.get(&view_round));
+        view["seat"] = json!(index);
+        view["ownerUid"] = json!(self.owner_uid);
+        view["matchFlag"] = json!(self.match_open);
+        view["modeRange"] = json!(self.match_range);
+        view["revision"] = json!(self.revision);
+        view["cooperative"] = json!(true);
+        view["chat"] = json!(self.last_chat);
+        view["strategyUid"] = json!(
+            self.seats[self.strategy_cursor.min(self.seats.len() - 1)]
+                .run
+                .uid
+        );
+        view["strategyCanSkip"] = json!(
+            self.next_strategy()
+                .is_some_and(|next| next != self.strategy_cursor)
+                && !self.seats[self.strategy_cursor.min(self.seats.len() - 1)].passed_strategy
+        );
+        view["observer"] = json!(observer.map_or(-1, |index| index as i32));
+        view["economy"] = json!(self.seats[selected].run.economy);
+        view["observationSeat"] = json!(selected);
+        view["specialPreparation"] = json!(self
+            .special_queue
+            .as_ref()
+            .or(self.seats[selected].run.special_preparation.as_ref()));
+        view["seats"] = json!(self
+            .seats
+            .iter()
+            .map(|seat| {
+                let mut player = seat.run.view(false, data);
+                player["ready"] = json!(seat.ready);
+                player["finished"] = json!(!seat.alive());
+                player["reported"] = json!(seat.report.is_some());
+                player["helpReported"] = json!(self.help.as_ref().is_some_and(|help| self
+                    .index(&seat.run.uid)
+                    .is_ok_and(|index| help.reports.contains_key(&index))));
+                player["trophy"] = json!(seat.trophy);
+                player["passedStrategy"] = json!(seat.passed_strategy);
+                player
+            })
+            .collect::<Vec<_>>());
+        view["boss"] = self.boss.as_ref().map(|boss| json!({
+            "history":boss.history_for(index as u8), "lastSavedStep":boss.last_saved_step(), "teamHp":boss.team_hp,
+        })).unwrap_or(Value::Null);
+        view["groups"] = json!(self.groups());
+        if let Some(help) = self.help.as_ref() {
+            let position = help
+                .defenders
+                .iter()
+                .position(|&defender| defender == selected)
+                .unwrap_or(0);
+            view["help"] = json!({
+                "defender": help.defenders[position],
+                "enemies": help.enemies.iter().skip(position).step_by(help.defenders.len()).collect::<Vec<_>>(),
+                "characters": self.seats[help.defenders[position]].report.as_ref().map(|report| &report.characters),
+            });
+        }
+        view
+    }
+}
+
+fn observation(args: &Value) -> Option<usize> {
+    args["observer"]
+        .as_u64()
+        .and_then(|index| usize::try_from(index).ok())
+}
+
+fn read_escaped(raw: &Value, known: impl Fn(i32) -> bool) -> Result<Vec<i32>, RuleError> {
+    let mut ids = BTreeSet::new();
+    for value in raw
+        .as_array()
+        .ok_or_else(|| RuleError::bad_request("缺少卫戍协议战报"))?
+    {
+        value
+            .as_i64()
+            .and_then(|id| i32::try_from(id).ok())
+            .filter(|&id| known(id) && ids.insert(id))
+            .ok_or_else(|| RuleError::bad_request("无效的卫戍协议漏怪实例"))?;
+    }
+    Ok(ids.into_iter().collect())
+}
+
+fn spawn_ids(run: &Run, index: usize) -> impl Iterator<Item = (i32, i32, &EnemyPlan)> {
+    let base = 2048 * index as i32;
+    run.enemy_plan
+        .iter()
+        .filter(|row| row.round == run.round)
+        .flat_map(|row| std::iter::repeat_n(row, usize::from(row.count)))
+        .enumerate()
+        .map(move |(position, row)| {
+            let original = position as i32 + 1;
+            (base + original, original, row)
+        })
+}
+
+fn trophy_level(points: i64) -> usize {
+    [10, 30, 60, 100]
+        .into_iter()
+        .filter(|&threshold| points >= threshold)
+        .count()
+}
+
+fn match_time(data: &AutoChessData) -> i64 {
+    data.shared["constData"]["matchTimeMax"]
+        .as_f64()
+        .map_or(120, |seconds| seconds as i64)
+        .max(1)
+}

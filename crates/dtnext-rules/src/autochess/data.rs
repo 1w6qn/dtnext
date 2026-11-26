@@ -11,6 +11,7 @@ pub struct AutoChessData {
     pub shared: Value,
     pub versions: Value,
     pub seasons: Value,
+    pub hidden_boss_gate: super::hidden_boss::HiddenBossGate,
 }
 
 impl AutoChessData {
@@ -30,6 +31,7 @@ impl AutoChessData {
             shared,
             versions,
             seasons,
+            hidden_boss_gate: super::hidden_boss::HiddenBossGate::default(),
         };
         let version = data.version(VERSION_ID)?;
         if version.get("activityId")?.as_str()? != ACTIVITY_ID {

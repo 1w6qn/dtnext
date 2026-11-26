@@ -820,6 +820,15 @@ pub fn encode_player_status(players: &[RuntimePlayer]) -> io::Result<Vec<u8>> {
     Ok(writer.into_inner())
 }
 
+/// AutoChessChatData.Read, RVA 0x214a9a0.
+pub fn encode_battle_chat(uid: &str, emoji_group: &str, emoji_id: &str) -> io::Result<Vec<u8>> {
+    let mut writer = Writer::new();
+    writer.write_string2(uid)?;
+    writer.write_string2(emoji_group)?;
+    writer.write_string2(emoji_id)?;
+    Ok(writer.into_inner())
+}
+
 pub fn encode_shop_frozen(player_index: i8, frozen: bool) -> Vec<u8> {
     let mut writer = Writer::new();
     writer.write_i8(player_index).write_bool(frozen);
