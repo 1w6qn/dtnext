@@ -1,4 +1,4 @@
-use dtnext_rules::{act27side, act35side, act44side, arcade, boss_rush, enemy_duel, vec_break};
+use dtnext_rules::{act27side, act35side, act44side, act_dp, arcade, boss_rush, enemy_duel, vec_break};
 use serde_json::json;
 
 use super::{persist, response, ArcadeCommand, BossRushCommand, ShardError, ShardResult, ShardWorker};
@@ -41,6 +41,8 @@ impl ShardWorker {
         let operation = match (&command, self.resources.package.as_deref()) {
             (ArcadeCommand::Claim { activity_id, .. }, Some(package))
                 if vec_break::is_activity(package, activity_id) => persist::OP_VEC_BREAK,
+            (ArcadeCommand::Claim { activity_id, .. }, Some(package))
+                if act_dp::is_activity(package, activity_id) => persist::OP_ACT_DP,
             (ArcadeCommand::Claim { activity_id, .. }, Some(package))
                 if act35side::is_activity(package, activity_id) => persist::OP_ACT35SIDE,
             (ArcadeCommand::Claim { activity_id, .. }, Some(package))
@@ -127,6 +129,15 @@ impl ShardWorker {
                     let (milestones, items) = if operation == persist::OP_VEC_BREAK {
                         let claim = vec_break::claim(
                             &mut player.player, package, now, &activity_id, milestone_id.as_deref(),
+                        )?;
+                        (claim.milestones, claim.items)
+                    } else if operation == persist::OP_ACT_DP {
+                        let claim = act_dp::claim(
+                            &mut player.player,
+                            package,
+                            now,
+                            &activity_id,
+                            milestone_id.as_deref(),
                         )?;
                         (claim.milestones, claim.items)
                     } else if operation == persist::OP_ACT35SIDE {

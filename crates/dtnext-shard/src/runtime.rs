@@ -1693,6 +1693,14 @@ pub(super) fn run_shard(
             ShardRequest::BossRush { uid, now, activity_id, command, reply } => {
                 let _ = reply.send(worker.boss_rush_command(&uid, now, &activity_id, command));
             }
+            ShardRequest::ActDp {
+                uid,
+                now,
+                command,
+                reply,
+            } => {
+                let _ = reply.send(worker.act_dp_command(&uid, now, command));
+            }
             ShardRequest::RuneArchiveBattleStart {
                 uid,
                 now,

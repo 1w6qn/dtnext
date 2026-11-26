@@ -27,6 +27,7 @@ pub mod act45side;
 pub mod act46side;
 pub mod act54side;
 pub mod act55side;
+pub mod act_dp;
 pub mod activity_checkin;
 pub mod april_fool;
 pub mod arcade;

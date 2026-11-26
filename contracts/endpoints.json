@@ -17387,6 +17387,89 @@
       }
     },
     {
+      "service": "activity/act1dp/battleStart",
+      "path": "/activity/act1dp/battleStart",
+      "method": "POST",
+      "request": "ActVasebreakerBattleStartRequest",
+      "response": "ActVasebreakerBattleStartResponse",
+      "envelope": "delta",
+      "priority": 1,
+      "status": 200,
+      "state": "implemented",
+      "source": "client-decompiled",
+      "type_source": "client",
+      "body": {
+        "mode": "strict-object",
+        "fields": [
+          { "name": "stage_id", "wire": ["stageId"], "ty": "string", "required": true },
+          { "name": "squad", "wire": ["squad"], "ty": "json", "required": false },
+          { "name": "assist_friend", "wire": ["assistFriend"], "ty": "json", "required": false }
+        ]
+      },
+      "handler": "act-dp-battle-start",
+      "auth": true,
+      "response_layout": {
+        "fields": [
+          { "name": "result", "kind": "i64" },
+          { "name": "battle_id", "wire": "battleId", "kind": "json" },
+          { "name": "ap_fail_return", "wire": "apFailReturn", "kind": "i64" },
+          { "name": "is_ap_protect", "wire": "isApProtect", "kind": "bool" },
+          { "name": "in_ap_protect_period", "wire": "inApProtectPeriod", "kind": "bool" },
+          { "name": "notify_power_score_not_enough_if_failed", "wire": "notifyPowerScoreNotEnoughIfFailed", "kind": "bool" },
+          { "name": "playerDataDelta", "kind": "delta" }
+        ]
+      }
+    },
+    {
+      "service": "activity/act1dp/battleFinish",
+      "path": "/activity/act1dp/battleFinish",
+      "method": "POST",
+      "request": "ActVasebreakerBattleFinishRequest",
+      "response": "ActVasebreakerBattleFinishResponse",
+      "envelope": "delta",
+      "priority": 1,
+      "status": 200,
+      "state": "implemented",
+      "source": "client-decompiled",
+      "type_source": "client",
+      "body": {
+        "mode": "strict-object",
+        "fields": [
+          { "name": "data", "wire": ["data"], "ty": "string", "required": true },
+          { "name": "battle_data", "wire": ["battleData"], "ty": "json", "required": true },
+          { "name": "starting_squad", "wire": ["startingSquad"], "ty": "string-list", "required": false },
+          { "name": "one_click_activation", "wire": ["oneClickActivation"], "ty": "json", "required": false },
+          { "name": "trap_status", "wire": ["trapStatus"], "ty": "json", "required": false }
+        ]
+      },
+      "handler": "act-dp-battle-finish",
+      "auth": true,
+      "response_layout": {
+        "fields": [
+          { "name": "result", "kind": "i64" },
+          { "name": "ap_fail_return", "wire": "apFailReturn", "kind": "i64" },
+          { "name": "exp_scale", "wire": "expScale", "kind": "json" },
+          { "name": "gold_scale", "wire": "goldScale", "kind": "json" },
+          { "name": "item_return", "wire": "itemReturn", "kind": "json" },
+          { "name": "rewards", "kind": "json" },
+          { "name": "first_rewards", "wire": "firstRewards", "kind": "json" },
+          { "name": "unlock_stages", "wire": "unlockStages", "kind": "json" },
+          { "name": "unusual_rewards", "wire": "unusualRewards", "kind": "json" },
+          { "name": "override_rewards", "wire": "overrideRewards", "kind": "json" },
+          { "name": "additional_rewards", "wire": "additionalRewards", "kind": "json" },
+          { "name": "diamond_material_rewards", "wire": "diamondMaterialRewards", "kind": "json" },
+          { "name": "furniture_rewards", "wire": "furnitureRewards", "kind": "json" },
+          { "name": "pry_result", "wire": "pryResult", "kind": "json" },
+          { "name": "alert", "kind": "json" },
+          { "name": "suggest_friend", "wire": "suggestFriend", "kind": "bool" },
+          { "name": "extra", "kind": "json" },
+          { "name": "reward_pt", "wire": "rewardPt", "kind": "i64" },
+          { "name": "push_message", "wire": "pushMessage", "kind": "optional-json" },
+          { "name": "playerDataDelta", "kind": "delta" }
+        ]
+      }
+    },
+    {
       "service": "activity/bossRush/battleStart",
       "path": "/activity/bossRush/battleStart",
       "method": "POST",
