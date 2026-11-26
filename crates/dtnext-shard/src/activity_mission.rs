@@ -34,7 +34,13 @@ impl ShardWorker {
             |player, package| {
                 let items = if matches!(
                     activity_id,
-                    "act11d0" | "act5sre" | "act21side" | "act21sre" | "act24side" | "act24sre"
+                    "act11d0"
+                        | "act5sre"
+                        | "act21side"
+                        | "act21sre"
+                        | "act24side"
+                        | "act24sre"
+                        | "act36side"
                 ) {
                     let package =
                         package.ok_or_else(|| ShardError::unavailable("活动内容包不可用"))?;
