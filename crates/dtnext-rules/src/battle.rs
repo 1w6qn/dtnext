@@ -52,6 +52,7 @@ use crate::act20side::{self, battle as cart};
 use crate::act27side::event as volcano;
 use crate::act32side::{self, battle as crystal_arrow};
 use crate::act3d0::battle as obsidian;
+use crate::act46side::battle as snow_mountain;
 use crate::ext::{ext_get, ext_set, EXT};
 use crate::grant::{grant_rewards, item_type_name, RewardBundle};
 use crate::item::grant_ap;
@@ -210,6 +211,7 @@ pub struct StandardBattleFinishOutcome {
     pub act36side_entered: bool,
     pub act36side_unlock: crate::act36side::HandbookUnlock,
     pub trap_unlocks: Vec<act32side::TrapUnlock>,
+    pub snow_trap_unlocks: Vec<act32side::TrapUnlock>,
     pub applied: bool,
     pub result: i64,
     pub stage_id: Option<String>,
@@ -556,6 +558,7 @@ fn apply_battle_favor(
         || crate::act42side::stage_belongs(stage)
         || crate::act44side::stage_belongs(stage)
         || crate::act45side::stage_belongs(stage)
+        || snow_mountain::stage_belongs(stage)
         || crate::act54side::stage_belongs(stage);
     for inst in squad_inst_ids(squad) {
         let mut points = gain as f64;
@@ -591,6 +594,7 @@ fn apply_battle_favor(
                     || crate::act36side::favor_bonus(package, stage, started_at, &char_id)
                     || crate::act38side::favor_bonus(package, stage, started_at, &char_id)
                     || crate::act44side::favor_bonus(package, stage, started_at, &char_id)
+                    || snow_mountain::favor_bonus(package, stage, started_at, &char_id)
                     || (crate::act54side::stage_belongs(stage)
                         && crate::act54side::favor_bonus(package, stage, started_at, &char_id))
                 {
@@ -698,6 +702,7 @@ pub(crate) fn resolve_stage_at(package: &Package, stage_id: &str, now: i64) -> O
     crate::act38side::stage_variant(package, now, &mut stage);
     crate::act42side::economy::stage_variant(package, now, &mut stage);
     crate::act44side::stage_variant(package, now, &mut stage);
+    snow_mountain::stage_variant(package, now, &mut stage);
     Some(stage)
 }
 
@@ -712,6 +717,7 @@ pub(crate) fn stage_record_at<'a>(package: &'a Package, stage_id: &str, now: i64
         || crate::act38side::retro_stage(package, stage_id, now)
         || crate::act42side::economy::retro_stage(package, stage_id, now)
         || crate::act44side::retro_stage(package, stage_id, now)
+        || snow_mountain::retro_stage(package, stage_id, now)
     {
         package.record("retro_table", "StageList", stage_id)
     } else {
@@ -883,6 +889,7 @@ pub(crate) fn resolve_player_stage_at(
         || !crate::act38side::player_stage_open(state, package, &stage.stage_id, now)
         || !crate::act42side::player_stage_open(state, package, &stage.stage_id, now)
         || !crate::act44side::player_stage_open(state, package, &stage.stage_id, now)
+        || !snow_mountain::player_stage_open(state, package, &stage.stage_id, now)
         || (crate::act54side::stage_belongs(&stage.stage_id) && !crate::act54side::entered(state))
     {
         return None;
@@ -1050,6 +1057,9 @@ pub fn stage_not_open_yet(package: &Package, stage_id: &str, now: i64) -> bool {
         return !open;
     }
     if let Some(open) = crate::act44side::stage_open(package, stage_id, now) {
+        return !open;
+    }
+    if let Some(open) = snow_mountain::stage_open(package, stage_id, now) {
         return !open;
     }
     let Some(record) = package.record(STAGE_TABLE, STAGE_VALID_INFO_CONTAINER, stage_id) else {
@@ -1373,6 +1383,12 @@ pub(crate) fn scan_unlock_chain(
         if crate::act44side::stage_belongs(stage_id)
             && (stage_not_open_yet(package, stage_id, now)
                 || !crate::act44side::player_stage_open(state, package, stage_id, now))
+        {
+            continue;
+        }
+        if snow_mountain::stage_belongs(stage_id)
+            && (stage_not_open_yet(package, stage_id, now)
+                || !snow_mountain::player_stage_open(state, package, stage_id, now))
         {
             continue;
         }
@@ -1914,6 +1930,11 @@ fn battle_start_checked(
     let Some(package) = package else {
         return Ok(rejected);
     };
+    if options.is_retro && snow_mountain::stage_belongs(requested)
+        && !snow_mountain::retro_stage(package, requested, now)
+    {
+        return Ok(rejected);
+    }
     let resolved = if crate::act17side::is_stage(requested) {
         resolve_stage(package, requested).map(|stage| (stage, None))
     } else {
@@ -2360,6 +2381,7 @@ fn battle_finish_checked(
         || crate::act29side::stage_belongs(&stage_id)
         || crate::act38side::stage_belongs(&stage_id)
         || crate::act42side::stage_belongs(&stage_id)
+        || snow_mountain::stage_belongs(&stage_id)
     {
         merge_activity_battle_stats(&mut report, battle_data);
     }
@@ -2695,6 +2717,14 @@ fn battle_finish_checked(
                 state, package, &stage.stage_id, started_at, complete_state,
             )?;
         }
+        if snow_mountain::stage_belongs(&stage.stage_id) {
+            outcome.snow_trap_unlocks = snow_mountain::record_trap_clear(
+                state, package, started_at, &stage.stage_id,
+            )?;
+            crate::mission::record_act46side_battle(
+                state, package, started_at, &stage.stage_id, complete_state,
+            )?;
+        }
     }
     if terra_battle {
         crate::mission::record_act36side_clear(
@@ -2805,6 +2835,9 @@ fn battle_finish_checked(
             package, started_at, &stage, victory_state, &mut first_reward_bundles, &mut drop_bundles,
         );
         crate::act44side::adjust_drops(
+            package, started_at, &stage, victory_state, &mut first_reward_bundles, &mut drop_bundles,
+        );
+        snow_mountain::adjust_drops(
             package, started_at, &stage, victory_state, &mut first_reward_bundles, &mut drop_bundles,
         );
         crate::act13d5::adjust_drops(
@@ -3260,6 +3293,12 @@ pub fn battle_finish_replay(
             crate::act55side::refresh(state, package, now, Some(replay.stage_id))?;
             if crystal_arrow_battle {
                 crystal_arrow::record_clear(state, package, replay.stage_id, started_at, replay.complete_state)?;
+            }
+            if snow_mountain::stage_belongs(replay.stage_id) {
+                snow_mountain::record_trap_clear(state, package, started_at, replay.stage_id)?;
+                crate::mission::record_act46side_battle(
+                    state, package, started_at, replay.stage_id, replay.complete_state,
+                )?;
             }
         }
         if replay.complete_state == 2 || replay.complete_state == COMPLETE_STATE {
