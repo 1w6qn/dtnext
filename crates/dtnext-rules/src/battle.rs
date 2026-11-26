@@ -260,6 +260,8 @@ pub struct StandardBattleFinishOutcome {
     pub informant_unlock: Option<String>,
     pub newspaper_unlocks: crate::act55side::Unlocks,
     pub tarot: crate::act54side::Update,
+    /// 活动关卡胜利时的每日事务命中；空列表仍要重放长期事务和信赖加成。
+    pub act13side_daily_matches: Option<Vec<String>>,
     pub tuning_unlock: Option<String>,
     pub wolumonde_missions: Vec<(String, i64, i64)>,
     /// 六星关卡本次新获得的推演分数（0 = 非六星关/演习/未提高等级）。
@@ -328,6 +330,8 @@ pub struct FinishReplay<'a> {
     pub is_replay: bool,
     /// 战报是否标记手动接管代理（任务事件重放用）。
     pub auto_replay_cancelled: bool,
+    /// 已匹配的事务 ID，只在真实的长夜临光活动胜利时记录。
+    pub act13side_daily_matches: Option<&'a [String]>,
 }
 
 // ---------------------------------------------------------------------------
@@ -858,7 +862,7 @@ fn stage_start_cond(package: &Package, stage_id: &str) -> Option<StageStartCond>
 /// 编队槽位 → (charId, evolvePhase, level)；槽位为空或 charInstId 不在 troop.chars 时跳过。
 ///
 /// 客户端 wire 是 squad: {slots: [{charInstId, ...} | null]}（battleStart 请求体）。
-fn squad_char_stats(state: &mut PlayerState, squad: &Value) -> Vec<(String, i64, i64)> {
+pub(super) fn squad_char_stats(state: &mut PlayerState, squad: &Value) -> Vec<(String, i64, i64)> {
     let Some(slots) = squad.get("slots").and_then(Value::as_array) else {
         return Vec::new();
     };
@@ -902,6 +906,9 @@ pub fn stage_not_open_yet(package: &Package, stage_id: &str, now: i64) -> bool {
         return false;
     }
     if let Some(open) = crate::act13d5::stage_open(package, stage_id, now) {
+        return !open;
+    }
+    if let Some(open) = crate::act13side::zone_open(package, now, stage_id) {
         return !open;
     }
     if let Some(open) = crate::act29side::original_zone_open(package, stage_id, now) {
@@ -1706,7 +1713,9 @@ fn battle_start_checked(
     }
     // 开放窗口：尚未开放的关卡（未上线的活动关 / 新章节 / 突袭关）拒绝开战。
     // 与 UnlockCondition 拒绝同口径：result=1 空壳、不扣理智、不写凭证。
-    if !crate::open_server::v3::resource_zone_available(state, package, &stage.zone_id, now) {
+    if crate::act13side::stage_available(state, package, now, &stage.stage_id) == Some(false)
+        || !crate::open_server::v3::resource_zone_available(state, package, &stage.zone_id, now)
+    {
         return Ok(rejected);
     }
     // 解锁条件：StageData.UnlockCondition（如 camp_01 需要 main_01-05 通关、main_0x-01 需要前置关 COMPLETE）。
@@ -2328,6 +2337,24 @@ fn battle_finish_checked(
         outcome.unlock_stages =
             scan_unlock_chain(state, package, &stage.stage_id, victory_state, now)?;
     }
+    if outcome.complete_times_delta > 0
+        && stage.stage_id.starts_with("act13side_")
+        && crate::act13side::playing(package, now)
+        && pending
+            .get("entry")
+            .and_then(Value::as_str)
+            .is_none_or(|entry| entry == "quest")
+    {
+        outcome.act13side_daily_matches = Some(crate::act13side::battle::record_win(
+            state,
+            package,
+            now,
+            &stage.stage_id,
+            victory_state,
+            &report["battleData"]["stats"],
+            &squad,
+        )?);
+    }
     outcome.changed = true;
     if outcome.gold_gain > 0 {
         let gold = state.get_i64(&["status", "gold"]).unwrap_or(0);
@@ -2372,6 +2399,14 @@ fn battle_finish_checked(
         crate::act12side::adjust_drops(
             package, now, &stage, victory_state, &battle_id,
             &mut first_reward_bundles, &mut drop_bundles,
+        );
+        crate::act13side::battle::adjust_stage_drops(
+            package,
+            now,
+            &stage,
+            victory_state,
+            &mut first_reward_bundles,
+            &mut drop_bundles,
         );
     }
     if let Some(entry) = obsidian_entry {
@@ -2429,6 +2464,8 @@ fn battle_finish_checked(
         crate::act24side::FAVOR
     } else if activity_battle.is_some() {
         crate::act12side::FAVOR.as_slice()
+    } else if outcome.act13side_daily_matches.is_some() {
+        crate::act13side::FAVOR_CHARS
     } else {
         casimir_boost.as_slice()
     };
@@ -2661,6 +2698,16 @@ pub fn battle_finish_replay(
             advance_main_stage_progress(state, package, now, replay.stage_id)?;
             scan_unlock_chain(state, package, replay.stage_id, replay.complete_state, now)?;
         }
+        if let Some(matches) = replay.act13side_daily_matches {
+            crate::act13side::battle::replay_win(
+                state,
+                package,
+                now,
+                replay.stage_id,
+                replay.complete_state,
+                matches,
+            )?;
+        }
         if !replay.campaign {
             let pending = ext_get(state, &["battle", PENDING_BATTLE]).unwrap_or(Value::Null);
             if replay.complete_state >= 2 {
@@ -2722,9 +2769,15 @@ pub fn battle_finish_replay(
     let started_at = ext_get(state, &["battle", PENDING_BATTLE])
         .and_then(|pending| pending.get("ts").and_then(Value::as_i64))
         .unwrap_or(now);
+    let casimir_boost = crate::act13d5::battle_favor(package, now, replay.stage_id);
+    let boosted_chars = if replay.act13side_daily_matches.is_some() {
+        crate::act13side::FAVOR_CHARS
+    } else {
+        casimir_boost.as_slice()
+    };
     apply_battle_favor(
         state, package, started_at, replay.stage_id, replay.squad, replay.favor_gain,
-        replay.obsidian_favor_bonus, &crate::act13d5::battle_favor(package, now, replay.stage_id),
+        replay.obsidian_favor_bonus, boosted_chars,
     );
     if let Some(addon) = replay.addon {
         state.set_value(

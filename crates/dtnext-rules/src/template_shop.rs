@@ -17,6 +17,8 @@
 //! - get_good_list_replay/buy_good_replay 只保留历史无版本 op189/190 的恢复语义；
 //!   完成旧 WAL 迁移、确认不再需要恢复后方可移除。
 
+mod act13side;
+
 use std::collections::HashMap;
 use std::path::Path;
 use std::sync::{Arc, Mutex};
@@ -52,23 +54,21 @@ const ACTIVITY_TABLE: &str = "activity_table";
 const ACTIVITY_CLASS: &str = "clz_Torappu_ActivityTable";
 
 /// 模板商店静态表（加载期归一为字典形态）。
-#[derive(Debug, Clone, Default)]
+#[derive(Debug, Clone)]
 pub struct TemplateShopTables {
     shops: Map<String, Value>,
 }
 
 impl TemplateShopTables {
-    /// 从 data/shop 目录加载并归一；文件缺失/解析失败返回 internal 错误。
+    /// 从 data/shop 目录加载并归一。
     pub fn from_dir(dir: &Path) -> Result<Self, RuleError> {
         Self::from_source(&DirSource::new(dir))
     }
 
-    /// 从任意字节源加载并归一；缺 blob/解析失败返回 internal 错误（与 `from_dir` 一致）。
+    /// 从任意字节源加载并归一；未提供外部目录时使用内置商店。
     pub fn from_source(src: &dyn BlobSource) -> Result<Self, RuleError> {
         let Some(bytes) = src.blob(FILE_TEMPLATE_SHOP) else {
-            return Err(RuleError::internal(format!(
-                "读取模板商店表失败: {FILE_TEMPLATE_SHOP}"
-            )));
+            return Ok(Self::default());
         };
         let raw: Value = serde_json::from_slice(&bytes).map_err(|err| {
             RuleError::internal(format!("解析模板商店表失败 {FILE_TEMPLATE_SHOP}: {err}"))
@@ -78,9 +78,12 @@ impl TemplateShopTables {
 
     /// 从已解析的 JSON 构造（数组/字典双形态归一）。
     pub fn from_value(raw: &Value) -> Self {
-        let mut shops = Map::new();
+        let mut shops = act13side::builtin_shops();
         if let Some(entries) = raw.as_object() {
             for (shop_id, entry) in entries {
+                if entry.is_null() && shops.contains_key(shop_id) {
+                    continue;
+                }
                 shops.insert(shop_id.clone(), normalize_shop(shop_id, entry));
             }
         }
@@ -118,6 +121,12 @@ impl TemplateShopTables {
             data,
             next_sync_time,
         })
+    }
+}
+
+impl Default for TemplateShopTables {
+    fn default() -> Self {
+        Self::from_value(&Value::Null)
     }
 }
 
@@ -539,6 +548,13 @@ impl TemplateShopTables {
                     .collect();
             }
         }
+        act13side::convert_rewards(
+            state,
+            package,
+            shop_id,
+            self.shops.get(act13side::ORIGINAL),
+            &mut rewards,
+        )?;
         let items = grant_template_rewards(state, package, now, &rewards)?;
         let entry = shop_entry(&mut root, shop_id);
         if let Some((id, order, consumed)) = progress {
@@ -820,7 +836,7 @@ fn shop_open(shop_id: &str, shop: &Value, package: Option<&Package>, now: i64) -
     true
 }
 
-/// BasicInfo 的精确活动映射；只同步已存在的 coin/actCoin，不凭 shopId 猜活动类型或造状态。
+/// BasicInfo 的精确活动映射；只同步已存在的活动币字段。
 fn coin_mirrors(
     state: &mut PlayerState,
     package: Option<&Package>,
@@ -842,7 +858,12 @@ fn coin_mirrors(
         {
             continue;
         }
-        for field in ["coin", "actCoin"] {
+        let fields: &[&str] = if window.activity_type == "TYPE_ACT13SIDE" {
+            &["token"]
+        } else {
+            &["coin", "actCoin"]
+        };
+        for &field in fields {
             if state.contains(&[
                 "activity",
                 &window.activity_type,

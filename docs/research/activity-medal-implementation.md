@@ -123,7 +123,7 @@
 | `Act42D0UnlockArea` | 2/2 | act42d0(TYPE_ACT42D0) | 纷争演绎活动期间，解锁拟构战场中的S区：战场核心 | 纷争演绎无路由；activity.TYPE_ACT42D0 真实档为空 |
 | `Act42D0FinishChallenge` | 2/0 | act42d0(TYPE_ACT42D0) | 纷争演绎活动期间，完成创伤干预内3个作战 | 纷争演绎无路由；activity.TYPE_ACT42D0 真实档为空 |
 | `Act25SideFinInvestigation` | 2/2 | — | 完成[专项调查]中任意两个区域的调查，并领取奖励 | 无存档字段且无事件源（对应活动路由未实现） |
-| `ActivityReachPrestigeLevel` | 2/0 | act13sre(TYPE_ACT13SIDE) | 长夜临光活动期间，三大阵营中的任意阵营的声望到达[尊敬] | 长夜临光无路由；activity.TYPE_ACT13SIDE 为空 |
+| `ActivityReachPrestigeLevel` | 2/0 | act13sre(TYPE_ACT13SIDE) | 长夜临光活动期间，三大阵营中的任意阵营的声望到达[尊敬] | 已接入[长夜临光](../design.md#限时活动)的阵营声望，三个阵营均达标时结算镀层 |
 | `ActivitySandboxCreateItem` | 2/2 | act1sandbox(DEFAULT) | 生息演算：沙中之火活动期间，累计制作60个食品 | 生息演算数据在 sandboxPerm（仅空模板）；rlv2/sbv 路由未实现 |
 | `Act55sideCompleteAllNewspaper` | 1/0 | act55side(69) | 完成五份报纸的组版发布 | 已接入[战时新闻委员会印刷结算](../design.md#9-规则层) |
 | `ActivityArkhubPixelCollect` | 1/0 | act1arkhub(ARK_HUB) | 从任意途径收集到4幅画像 | 奇象巡展路由未实现 |
@@ -142,7 +142,7 @@
 | `ActivityAct38d1DimScoreSome` | 1/0 | act38d1(DEFAULT) | 在尖灭测试作战中，圣所判定的六项分数历史最高分均达到100分 | 尖灭测试无路由；参考实现为日期占位 |
 | `ActivityAct38d1UnlockNodeSome` | 1/0 | act38d1(DEFAULT) | 在尖灭测试作战中，激活全部三个测试地块 | 尖灭测试无路由；参考实现为日期占位 |
 | `ActivityAct38d1UseAssist` | 1/0 | act38d1(DEFAULT) | 在尖灭测试作战中，使用助战并通关任意测试不小于5次 | 尖灭测试无路由；参考实现为日期占位 |
-| `ActivityCostAgenda` | 1/0 | act13sre(TYPE_ACT13SIDE) | 长夜临光活动期间，在[博士的办公桌]中累计消耗20次议程提案完成每日事务 | 长夜临光无路由；activity.TYPE_ACT13SIDE 为空 |
+| `ActivityCostAgenda` | 1/0 | act13sre(TYPE_ACT13SIDE) | 长夜临光活动期间，在[博士的办公桌]中累计消耗20次议程提案完成每日事务 | 已接入[长夜临光](../design.md#限时活动)的每日事务提交，按实际消耗的议程提案累计 |
 | `ActivityMilestoneReward` | 1/1 | act12side / act12sre | 收集荣誉陈列区全部照片 | 按对应版本的照片里程碑领取记录结算 |
 | `ActivityCharmRecycleReward` | 1/1 | act12side / act12sre | 在回收柜台获得埃内斯托的礼物 | 按实发礼物计数，首开 10 次、复刻 5 次 |
 | `ActivityCasimirReadNews` | 1/1 | act13d5 / act7sre (TYPE_ACT9D0) | 阅读玛莉娅·临光活动中的15条新闻 | 已接入[玛莉娅·临光新闻进度](../design.md#限时活动) |

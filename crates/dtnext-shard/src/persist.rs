@@ -1526,3 +1526,4 @@ pub const OP_ACT3D0: u16 = 320;
 pub const OP_ACT12SIDE: u16 = 321;
 pub const OP_ACT13D5: u16 = 322;
 pub const OP_ACT24SIDE: u16 = 323;
+pub const OP_ACT13SIDE: u16 = 324;

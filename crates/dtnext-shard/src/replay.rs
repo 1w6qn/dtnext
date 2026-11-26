@@ -2017,6 +2017,9 @@ impl<'a> Context<'a> {
                         value: entry,
                     })
                 });
+                let act13side_daily_matches = payload
+                    .get("act13sideDailyMatches")
+                    .and_then(|value| serde_json::from_value::<Vec<String>>(value.clone()).ok());
                 let package = package.map(|value| &**value);
                 if let Err(err) = dtnext_rules::standard_battle_finish_replay(
                     state,
@@ -2065,6 +2068,7 @@ impl<'a> Context<'a> {
                             .and_then(serde_json::Value::as_bool)
                             .unwrap_or(false),
                         addon: addon.as_ref(),
+                        act13side_daily_matches: act13side_daily_matches.as_deref(),
                     },
                 ) {
                     tracing::warn!(
@@ -2562,6 +2566,7 @@ impl<'a> Context<'a> {
                             .and_then(serde_json::Value::as_bool)
                             .unwrap_or(false),
                         addon: None,
+                        act13side_daily_matches: None,
                     };
                     if let Err(err) = dtnext_rules::standard_battle_finish_replay(
                         state,

@@ -4,6 +4,7 @@
 mod act12side;
 mod act13d5;
 mod act24side;
+mod act13side;
 mod act29side;
 mod act35side;
 mod act38side;
@@ -42,6 +43,7 @@ mod stage_fog;
 mod storage;
 mod tower;
 pub use arkhub::{arkhub_pixel_publish_period, arkhub_pixel_shard, ArkhubCommand, ARKHUB_ACTIVITY_ID, ARKHUB_PIXEL_BYTES, ARKHUB_PIXEL_PUBLISH_LIMIT};
+pub use dtnext_rules::act13side::Action as Act13SideAction;
 pub use dtnext_rules::act38side::PlateSlot as FireworkPlateSlot;
 pub use dtnext_rules::social_profile::SocialProfileContext;
 pub use request::parse_recycle_cost_items;
@@ -524,6 +526,7 @@ impl ShardWorker {
         self.refresh_act12side(uid, ts)?;
         self.refresh_act24side(uid, ts)?;
         self.refresh_act13d5(uid, ts)?;
+        self.refresh_act13side(uid, ts)?;
         self.refresh_act29side(uid, ts)?;
         self.refresh_act3d0(uid, ts)?;
         self.refresh_act35side(uid, ts)?;
@@ -590,6 +593,7 @@ impl ShardWorker {
         self.refresh_act12side(uid, ts)?;
         self.refresh_act24side(uid, ts)?;
         self.refresh_act13d5(uid, ts)?;
+        self.refresh_act13side(uid, ts)?;
         self.refresh_act29side(uid, ts)?;
         self.refresh_act3d0(uid, ts)?;
         self.refresh_act35side(uid, ts)?;
@@ -5106,6 +5110,7 @@ impl ShardWorker {
                 "obsidianTicketRefund": outcome.item_return.as_ref().map(|item| item.count),
                 "obsidianFavorBonus": &outcome.obsidian_favor_bonus,
                 "wolumonde": activity_progress,
+                "act13sideDailyMatches": outcome.act13side_daily_matches,
             }))
             .map_err(|err| ShardError::internal(err.to_string()))?;
             self.store
