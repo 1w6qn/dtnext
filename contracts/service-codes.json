@@ -106,6 +106,30 @@
    "refs": 0
   },
   {
+    "code": "GET_INFO",
+    "path": "/activity/act38side/getInfo",
+    "raw_path": "/activity/act38side/getInfo",
+    "match": "exact",
+    "refs": 0,
+    "note": "PC 2.7.91 Torappu.UI.Firework.FireworkService.GET_INFO。"
+  },
+  {
+    "code": "COMPLETE_PUZZLE",
+    "path": "/activity/act38side/completePuzzle",
+    "raw_path": "/activity/act38side/completePuzzle",
+    "match": "exact",
+    "refs": 0,
+    "note": "PC 2.7.91 Torappu.UI.Firework.FireworkService.COMPLETE_PUZZLE。"
+  },
+  {
+    "code": "USE_HINT",
+    "path": "/activity/act38side/useHint",
+    "raw_path": "/activity/act38side/useHint",
+    "match": "exact",
+    "refs": 0,
+    "note": "PC 2.7.91 Torappu.UI.Firework.FireworkService.USE_HINT。"
+  },
+  {
    "code": "MONOPOLY_START_GAME",
    "path": "/activity/act46side/startGame",
    "raw_path": "/activity/act46side/startGame",

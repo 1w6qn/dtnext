@@ -2,6 +2,7 @@
 //! 请求循环见 `runtime`，状态库、WAL 与恢复生命周期见 `storage`，规则解释见 `replay`。
 
 mod act35side;
+mod act38side;
 mod act46side;
 mod act55side;
 mod activity_checkin;
@@ -32,11 +33,12 @@ mod shop_wal;
 mod storage;
 mod tower;
 pub use arkhub::{arkhub_pixel_publish_period, arkhub_pixel_shard, ArkhubCommand, ARKHUB_ACTIVITY_ID, ARKHUB_PIXEL_BYTES, ARKHUB_PIXEL_PUBLISH_LIMIT};
+pub use dtnext_rules::act38side::PlateSlot as FireworkPlateSlot;
 pub use dtnext_rules::social_profile::SocialProfileContext;
 pub use request::parse_recycle_cost_items;
 pub use request::{
-    Act35SideCommand, Act46SideCommand, ArcadeCommand, ArkOdcCommand, ClueOp, MailGrantItem,
-    Rlv2Command, ShardRequest,
+    Act35SideCommand, Act38SideCommand, Act46SideCommand, ArcadeCommand, ArkOdcCommand, ClueOp,
+    MailGrantItem, Rlv2Command, ShardRequest,
 };
 pub use router::{
     ControlError, ControlHandle, ControlPlayer, ControlPlayerMeta, ControlReply, ControlRequest,
@@ -509,6 +511,7 @@ impl ShardWorker {
         self.player_mut(uid).map_err(anyhow_to_shard)?;
         self.refresh_retro(uid, ts)?;
         self.refresh_act35side(uid, ts)?;
+        self.refresh_act38side(uid, ts, None)?;
         self.refresh_act46side(uid, ts, None)?;
         self.refresh_act55side(uid, ts)?;
         self.refresh_arcade(uid, ts)?;
@@ -566,6 +569,7 @@ impl ShardWorker {
 
     fn sync_status(&mut self, uid: &str, ts: i64) -> ShardResult {
         self.refresh_act35side(uid, ts)?;
+        self.refresh_act38side(uid, ts, None)?;
         self.refresh_act46side(uid, ts, None)?;
         self.refresh_act55side(uid, ts)?;
         self.refresh_arcade(uid, ts)?;
@@ -4975,7 +4979,18 @@ impl ShardWorker {
             );
             self.log_equip_missions(now, uid, &outcome.equip_missions);
         }
+        let mut firework_opened = false;
         let outer_open = if outcome.applied && !outcome.is_practice && outcome.complete_state >= 2 {
+            if matches!(
+                outcome.stage_id.as_deref(),
+                Some(dtnext_rules::act38side::ENTRY_STAGE | dtnext_rules::act38side::MAIN_ENTRY)
+            ) {
+                firework_opened = self.refresh_act38side(uid, now, outcome.stage_id.as_deref())
+                    .unwrap_or_else(|error| {
+                        tracing::warn!(uid, ?error, "refresh firework committee after quest battle failed");
+                        false
+                    });
+            }
             if outcome.stage_id.as_deref() == Some(dtnext_rules::arcade::MAIN_ENTRY) {
                 if let Err(error) = self.refresh_arcade(uid, now) {
                     tracing::warn!(uid, ?error, "refresh arcade after quest battle failed");
@@ -5019,6 +5034,7 @@ impl ShardWorker {
         let push_message =
             act35side::with_unlock_push(push_message, outcome.carving_unlock.as_deref())?;
         let push_message = act55side::with_unlock_push(push_message, &outcome.newspaper_unlocks)?;
+        let push_message = act38side::with_unlock_push(push_message, firework_opened)?;
         Self::tower_bytes(response::quest_battle_finish_body(
             outcome.result,
             outcome.ap_fail_return,
