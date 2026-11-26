@@ -50,6 +50,9 @@ pub(super) fn run_shard(
             ShardRequest::EnemyDuelCommand { uid, now, action, args, reply } => {
                 let _ = reply.send(worker.enemy_duel_command(&uid, now, &action, &args));
             }
+            ShardRequest::MultiplayV3 { uid, now, action, args, reply } => {
+                let _ = reply.send(worker.multiplay_v3_command(&uid, now, action, &args));
+            }
             ShardRequest::Arkhub { uid, now, command, reply } => {
                 let _ = reply.send(worker.arkhub_command(&uid, now, command));
             }

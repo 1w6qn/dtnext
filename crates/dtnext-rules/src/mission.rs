@@ -68,6 +68,7 @@ mod mainss;
 pub mod mission_only;
 pub mod collection;
 mod boss_rush;
+mod multiplay_v3;
 
 pub(crate) use act5d0::record_act5d0_battle;
 pub use act5d0::refresh_act5d0;
@@ -106,6 +107,9 @@ pub(crate) use act54side::refresh_act54side_missions;
 pub(crate) use act55side::advance_act55side_missions;
 pub use act55side::refresh_act55side_missions;
 pub(crate) use boss_rush::{refresh_boss_rush_missions, record_boss_rush_battle, BossRushBattleMissionCtx};
+pub(crate) use multiplay_v3::{
+    multiplay_v3_medal_progress, record_multiplay_v3_battle, refresh_multiplay_v3_missions,
+};
 pub(crate) use mainss::advance_mainss_missions;
 pub(crate) use mainss::refresh_mainss_permanent_missions;
 pub use mainss::refresh_mainss_missions;
@@ -168,6 +172,9 @@ pub fn confirm_activity_missions(
         id if crate::mainss::is_activity(pkg, id) => mainss::confirm(state, pkg, now, id, claim),
         id if collection::is_activity(pkg, id) => collection::confirm(state, pkg, now, id, claim),
         id if crate::boss_rush::is_activity(pkg, id) => boss_rush::confirm(state, pkg, now, id, claim),
+        id if crate::multiplay_v3::is_activity(pkg, id) => {
+            multiplay_v3::confirm(state, pkg, now, id, claim)
+        }
         _ => Ok(MissionOutcome::default()),
     }
 }
@@ -3923,6 +3930,9 @@ fn confirm_loaded_activity_mission(
     }
     if crate::boss_rush::is_activity(pkg, &meta.mission_group) {
         return boss_rush::confirm_mission(state, pkg, now, meta, group, out);
+    }
+    if crate::multiplay_v3::is_activity(pkg, &meta.mission_group) {
+        return multiplay_v3::confirm_mission(state, pkg, now, meta, group, out, v2);
     }
     if crate::mainss::is_activity(pkg, &meta.mission_group) {
         if !crate::mainss::entered(state)
