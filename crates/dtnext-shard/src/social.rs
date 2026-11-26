@@ -183,6 +183,13 @@ impl ShardWorker {
                         &mut player.player,
                         package,
                         sort_keys,
+                        |state, id| {
+                            context.and_then(|context| {
+                                crate::team_quest::public_view(
+                                    state, &self.resources, id, uid, context.now,
+                                )
+                            })
+                        },
                     );
                 }
                 view

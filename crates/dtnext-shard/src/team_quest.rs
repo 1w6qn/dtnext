@@ -1,0 +1,205 @@
+use dtnext_rules::{
+    RuleError,
+    team_quest::{self as rules, Content},
+};
+use dtnext_state::PlayerState;
+use serde_json::Value;
+
+use crate::{
+    ShardError, ShardResult, ShardWorker, TeamQuestCommand, anyhow_to_shard, persist, response,
+};
+
+mod journal;
+pub(crate) use journal::Journal;
+
+fn json_error(error: serde_json::Error) -> ShardError {
+    ShardError::internal(error.to_string())
+}
+
+pub(super) fn refresh_player(
+    state: &mut PlayerState,
+    resources: &crate::resources::ShardResources,
+    uid: &str,
+    now: i64,
+) -> Result<(), ShardError> {
+    for content in resources.team_quest_contents.values() {
+        if (content.start..=content.reward_end).contains(&now) && rules::eligible(state, content) {
+            project(
+                state,
+                resources,
+                content,
+                uid,
+                now,
+                &TeamQuestCommand::Refresh,
+            )?;
+        }
+    }
+    Ok(())
+}
+
+pub(super) fn public_view(
+    state: &mut PlayerState,
+    resources: &crate::resources::ShardResources,
+    id: &str,
+    uid: &str,
+    now: i64,
+) -> Option<Value> {
+    let content = resources.team_quest_contents.get(id)?;
+    if !(content.start..=content.reward_end).contains(&now) || !rules::eligible(state, content) {
+        return None;
+    }
+    resources
+        .team_quest_journal
+        .as_ref()?
+        .public_view(id, uid, now)
+        .ok()
+}
+
+fn project(
+    state: &mut PlayerState,
+    resources: &crate::resources::ShardResources,
+    content: &Content,
+    uid: &str,
+    now: i64,
+    command: &TeamQuestCommand,
+) -> Result<i64, ShardError> {
+    let journal = resources
+        .team_quest_journal
+        .as_ref()
+        .ok_or_else(|| ShardError::unavailable("共竞目标小队状态暂不可用"))?;
+    let (mut stats, mut share) = rules::progress::read(state, &content.target_id);
+    let (imported_stats, imported_share) = rules::imported_stats(state, content);
+    for (value, imported) in stats.iter_mut().zip(imported_stats) {
+        *value = (*value).max(imported);
+    }
+    for (value, imported) in share.iter_mut().zip(imported_share) {
+        *value = (*value).max(imported);
+    }
+    let invite_path = ["invite", "ACTIVITY", content.id.as_str()];
+    let imported_closed = state
+        .get(&invite_path)
+        .is_some_and(|entry| entry["closeAccept"] == true);
+    journal.update(
+        content,
+        uid,
+        now,
+        journal::Progress { stats, share },
+        imported_closed,
+        command,
+        |view| {
+            rules::project(
+                state,
+                content,
+                view.team,
+                view.progress.stats,
+                view.progress.share,
+            )?;
+            state
+                .set_value(&invite_path, view.inbox)
+                .map_err(anyhow_to_shard)?;
+            Ok(view.result)
+        },
+    )
+}
+
+impl ShardWorker {
+    pub(super) fn refresh_team_quest(&mut self, uid: &str, now: i64) -> Result<(), ShardError> {
+        let resources = self.resources.clone();
+        if !resources
+            .team_quest_contents
+            .values()
+            .any(|content| (content.start..=content.reward_end).contains(&now))
+        {
+            return Ok(());
+        }
+        self.commit_user_request_checked(uid, now, persist::OP_TEAM_QUEST, |player, _| {
+            refresh_player(&mut player.player, &resources, uid, now)?;
+            Self::tower_bytes(Vec::new())
+        })?;
+        Ok(())
+    }
+
+    pub(super) fn team_quest_command(
+        &mut self,
+        uid: &str,
+        now: i64,
+        id: &str,
+        command: TeamQuestCommand,
+    ) -> ShardResult {
+        let resources = self.resources.clone();
+        let content = resources
+            .team_quest_contents
+            .get(id)
+            .ok_or_else(|| RuleError::bad_request("无效的共竞目标活动"))?;
+        let end = match command {
+            TeamQuestCommand::Refresh
+            | TeamQuestCommand::Confirm { .. }
+            | TeamQuestCommand::Claim { .. } => content.reward_end,
+            _ => content.end,
+        };
+        if !(content.start..=end).contains(&now) {
+            return Err(RuleError::bad_request("共竞目标活动未开放").into());
+        }
+
+        self.commit_user_request_checked(uid, now, persist::OP_TEAM_QUEST, |player, package| {
+            if !rules::eligible(&mut player.player, content) {
+                return Err(RuleError::bad_request("共竞目标活动尚未解锁").into());
+            }
+            let result = project(&mut player.player, &resources, content, uid, now, &command)?;
+            let bytes = match command {
+                TeamQuestCommand::Refresh => {
+                    response::team_quest_refresh_info_body(player.take_delta_part().as_bytes())
+                }
+                TeamQuestCommand::Confirm { mission_ids } => {
+                    let items = rules::confirm(&mut player.player, content, &mission_ids)?;
+                    response::team_quest_confirm_mission_list_body(
+                        &serde_json::to_vec(&items).map_err(json_error)?,
+                        player.take_delta_part().as_bytes(),
+                    )
+                }
+                TeamQuestCommand::Claim { milestone_id } => {
+                    let package =
+                        package.ok_or_else(|| ShardError::unavailable("共竞目标活动内容不可用"))?;
+                    let claim = rules::claim(
+                        &mut player.player,
+                        package,
+                        content,
+                        milestone_id.as_deref(),
+                        now,
+                    )?;
+                    let items = serde_json::to_vec(&claim.items).map_err(json_error)?;
+                    let delta = player.take_delta_part();
+                    if milestone_id.is_some() {
+                        response::activity_reward_milestone_body(&items, delta.as_bytes())
+                    } else {
+                        response::activity_reward_all_milestone_body(
+                            &serde_json::to_vec(&claim.milestones).map_err(json_error)?,
+                            &items,
+                            delta.as_bytes(),
+                        )
+                    }
+                }
+                TeamQuestCommand::Join { .. } => {
+                    response::team_quest_join_team_body(result, player.take_delta_part().as_bytes())
+                }
+                TeamQuestCommand::Leave { .. } => response::team_quest_leave_team_body(
+                    result,
+                    player.take_delta_part().as_bytes(),
+                ),
+                TeamQuestCommand::RefreshInvites => {
+                    response::invite_refresh_list_body(player.take_delta_part().as_bytes())
+                }
+                TeamQuestCommand::SendInvite { .. } => {
+                    response::invite_send_body(result, player.take_delta_part().as_bytes())
+                }
+                TeamQuestCommand::ProcessInvite { .. } => {
+                    response::invite_process_body(result, player.take_delta_part().as_bytes())
+                }
+                TeamQuestCommand::SwitchInvite { .. } => {
+                    response::invite_switch_accept_body(result, player.take_delta_part().as_bytes())
+                }
+            };
+            Self::tower_bytes(bytes)
+        })
+    }
+}

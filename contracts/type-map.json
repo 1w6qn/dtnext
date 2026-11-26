@@ -7,11 +7,11 @@
     "classes": 24518,
     "request_classes": 747,
     "response_classes": 686,
-    "paths": 494,
+    "paths": 498,
     "both": 387,
     "request_only": 3,
     "response_only": 2,
-    "unmatched": 102,
+    "unmatched": 106,
     "bind_pairs": 13,
     "bind_hits": 13,
     "manual_overrides": 252
@@ -4134,6 +4134,30 @@
       },
       "envelope": "delta",
       "evidence": "2.7.71 ActivityServiceCode.REWARD_MILESTONE、同名 DTO，以及 Act1ArcadeMilestoneGroupViewModel 的领取入口。"
+    },
+    {
+      "path": "/activity/teamQuest/confirmMissionList",
+      "request": null,
+      "response": null,
+      "envelope": "plain"
+    },
+    {
+      "path": "/activity/teamQuest/joinTeam",
+      "request": null,
+      "response": null,
+      "envelope": "plain"
+    },
+    {
+      "path": "/activity/teamQuest/leaveTeam",
+      "request": null,
+      "response": null,
+      "envelope": "plain"
+    },
+    {
+      "path": "/activity/teamQuest/refreshInfo",
+      "request": null,
+      "response": null,
+      "envelope": "plain"
     },
     {
       "path": "/activity/tryGetCharmFirstReward",

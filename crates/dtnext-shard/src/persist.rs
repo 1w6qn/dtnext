@@ -1555,3 +1555,5 @@ pub const OP_COLLECTION: u16 = 346;
 /// 阵地足球进度、战斗凭证和奖励，随 OP_USER_COMMIT_V2 保存已提交分区。
 pub const OP_ACT_FOOTBALL: u16 = 347;
 pub const OP_ACT42D0: u16 = 348;
+/// 共竞目标投影与玩家领奖，随 OP_USER_COMMIT_V2 恢复已提交分区。
+pub const OP_TEAM_QUEST: u16 = 349;
