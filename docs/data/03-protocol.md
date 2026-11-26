@@ -31,6 +31,7 @@ pwsh -NoProfile -File scripts/contract.ps1
 - `lenient`、`nullable-object`、`optional-object`、`strict-object` 决定空体、null 与对象的处理；宽松模式也不是任意字节都接受。
 - 路由表生成后，`dtnext-net` 仍需匹配 handler 并向正确的处理层投递。
 - 客户端可能有动态活动路径和 multipart 请求。涉及这类端点时查看该客户端证据及当前网络处理，不能从 JSON 小请求类推。
+- 奇象巡展的 `enterHall` 和 `syncInfo` 返回独立 TCP 网关的地址。可用 `arkhub_listen` 指定监听地址，用 `arkhub_host` 指定客户端可达的主机名。默认沿用游戏 HTTP 的监听 IP，尝试绑定 30000–30049，主机名取 HTTP 的 `Host`。启动时通过 `DTNEXT_ARKHUB_PB_VERSION` 和 `DTNEXT_ARKHUB_DATA_VERSION` 提供客户端协议和数据版本，TCP 版本检查要求两者均匹配。`savePixelArt` 单独接收 multipart，画像下载使用 GET。
 
 ## 响应与失败
 

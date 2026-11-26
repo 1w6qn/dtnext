@@ -581,6 +581,7 @@ dependencies = [
  "http-body-util",
  "hyper",
  "hyper-util",
+ "rand 0.8.8",
  "serde",
  "serde_json",
  "tokio",
@@ -608,6 +609,7 @@ name = "dtnext-shard"
 version = "0.1.0"
 dependencies = [
  "anyhow",
+ "base64 0.22.1",
  "bytes",
  "crc32fast",
  "dtnext-contract",
@@ -617,6 +619,7 @@ dependencies = [
  "dtnext-state",
  "dtnext-store",
  "flate2",
+ "md-5",
  "rand 0.8.8",
  "serde_json",
  "tokio",

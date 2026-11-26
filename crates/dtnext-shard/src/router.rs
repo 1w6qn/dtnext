@@ -15,6 +15,12 @@ impl ShardHandle {
             .send(req)
             .map_err(|_| anyhow::anyhow!("shard {} is gone", self.id))
     }
+
+    pub fn try_send(&self, req: ShardRequest) -> Result<()> {
+        self.tx
+            .try_send(req)
+            .map_err(|_| anyhow::anyhow!("shard {} is busy or closed", self.id))
+    }
 }
 
 // ---------------------------------------------------------------------------
@@ -187,7 +193,7 @@ impl ShardRouter {
             let settings = settings.clone();
             let join = std::thread::Builder::new()
                 .name(format!("shard-{id}"))
-                .spawn(move || run_shard(id, seed, rx, ctx_rx, resources, settings))
+                .spawn(move || run_shard(id, shards, seed, rx, ctx_rx, resources, settings))
                 .with_context(|| format!("spawn shard {id}"))?;
             handles.push(ShardHandle { id, tx });
             controls.push(ControlHandle { id, tx: ctx_tx });
@@ -263,7 +269,7 @@ impl Drop for ShardRouter {
     }
 }
 
-fn shard_id_for(uid: &str, shards: usize) -> usize {
+pub(super) fn shard_id_for(uid: &str, shards: usize) -> usize {
     let mut hasher = DefaultHasher::new();
     uid.hash(&mut hasher);
     (hasher.finish() as usize) % shards

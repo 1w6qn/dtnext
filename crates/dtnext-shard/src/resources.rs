@@ -14,9 +14,10 @@ use dtnext_rules::{
 
 use super::ShardOptions;
 
-/// 同一次启动的实时请求与恢复共享这份只读资源；玩家状态与存储不在此共享。
+/// 同一次启动共享规则数据和奇象交换提交记录。玩家状态仍由各分片独占。
 pub(super) struct ShardResources {
     pub(super) package: Option<Arc<Package>>,
+    pub(super) arkhub_exchanges: Option<Arc<super::arkhub::ExchangeJournal>>,
     pub(super) autochess: Option<Arc<dtnext_rules::autochess::AutoChessData>>,
     pub(super) rlv2_map: dtnext_rules::rlv2_map::MapConfig,
     pub(super) rlv2_pools: dtnext_rules::rlv2_pools::PoolConfig,
@@ -308,8 +309,23 @@ impl ShardResources {
             .map(dtnext_rules::load_char_names)
             .unwrap_or_default();
 
+        let arkhub_exchanges = options
+            .log_dir
+            .as_ref()
+            .filter(|_| {
+                package
+                    .as_deref()
+                    .and_then(dtnext_rules::arkhub::configuration)
+                    .is_some()
+            })
+            .map(|dir| {
+                super::arkhub::ExchangeJournal::open(&dir.join("arkhub-exchanges.redb"))
+                    .map(Arc::new)
+            })
+            .transpose()?;
         Ok(Self {
             package,
+            arkhub_exchanges,
             autochess,
             rlv2_map,
             rlv2_pools,

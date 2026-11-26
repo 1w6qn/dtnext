@@ -1502,4 +1502,6 @@ pub const OP_RLV2_REFRESH_MONTH_MISSION: u16 = 302;
 pub const OP_SAVE_IMPORT: u16 = 304;
 /// 活动登录与签到；已提交分区由 OP_USER_COMMIT_V2 冻结并恢复。
 pub const OP_ACTIVITY_CHECKIN: u16 = 305;
+/// 奇象巡展玩家状态，使用 OP_USER_COMMIT_V2 记录已提交分区。
+pub const OP_ARKHUB: u16 = 306;
 pub const OP_AUTOCHESS: u16 = 307;

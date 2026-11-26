@@ -7,6 +7,7 @@ mod rlv2;
 
 pub(super) fn run_shard(
     id: usize,
+    shards: usize,
     seed: PlayerSeed,
     rx: Receiver<ShardRequest>,
     ctx_rx: Receiver<ControlRequest>,
@@ -17,6 +18,7 @@ pub(super) fn run_shard(
     // maybe_snapshot，进程被 kill -9 时状态库还停留在旧快照。用带超时的 recv 轮询。
     let poll_interval = Duration::from_millis((settings.snapshot_interval_ms / 2).clamp(50, 1_000));
     let mut worker = ShardWorker::new(id, seed, resources, settings);
+    worker.recover_arkhub_exchanges(id, shards);
     let mut requested_shutdown = false;
     loop {
         let req = match rx.recv_timeout(poll_interval) {
@@ -24,6 +26,7 @@ pub(super) fn run_shard(
             Err(std::sync::mpsc::RecvTimeoutError::Timeout) => {
                 // 空闲轮询档期：先把管理面控制命令处理掉，再落快照。
                 drain_control(&mut worker, &ctx_rx, 8);
+                worker.recover_arkhub_exchanges(id, shards);
                 worker.maybe_snapshot();
                 continue;
             }
@@ -43,6 +46,9 @@ pub(super) fn run_shard(
         match req {
             ShardRequest::AutoChess { uid, now, action, args, reply } => {
                 let _ = reply.send(worker.autochess_command(&uid, now, action, &args));
+            }
+            ShardRequest::Arkhub { uid, now, command, reply } => {
+                let _ = reply.send(worker.arkhub_command(&uid, now, command));
             }
             ShardRequest::Rlv2 {
                 uid,

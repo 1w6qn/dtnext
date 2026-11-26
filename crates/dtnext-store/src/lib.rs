@@ -298,8 +298,16 @@ impl Store {
 
     /// 非玩家数据删除。
     pub fn aux_remove(&self, key: &str) -> Result<()> {
+        self.aux_remove_with(key, Durability::None)
+    }
+
+    pub fn aux_remove_durable(&self, key: &str) -> Result<()> {
+        self.aux_remove_with(key, Durability::Immediate)
+    }
+
+    fn aux_remove_with(&self, key: &str, durability: Durability) -> Result<()> {
         let mut txn = self.db.begin_write()?;
-        txn.set_durability(Durability::None)?;
+        txn.set_durability(durability)?;
         {
             let mut table = txn.open_table(AUX)?;
             table.remove(key)?;

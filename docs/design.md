@@ -30,7 +30,9 @@
 
 网络侧并非单线程 reactor，投递使用有界通道；不要把设计目标概括为所有层均无锁、永不阻塞。
 
-分片启动前由 `dtnext-shard/src/resources.rs` 统一读取配置库和内容包，生成各分片共享的只读 `ShardResources`；基建与加工配方、家具索引、邮件种子等只加载一份。`ShardSettings` 单独携带存储路径、容量、快照间隔及开关。每个分片在线程内打开自己的状态库和 WAL；玩家物化与快照重放都通过 `replay::Context::from_resources` 取规则输入，与实时请求使用同一份资源。
+分片启动前由 `dtnext-shard/src/resources.rs` 统一读取配置库和内容包；各分片共享基建与加工配方、家具索引、邮件种子等只读数据。`ShardSettings` 单独携带存储路径、容量、快照间隔及开关。每个分片在线程内打开自己的状态库和 WAL；玩家物化与快照重放都通过 `replay::Context::from_resources` 取规则输入，与实时请求使用同一份资源。
+
+奇象巡展 `act1arkhub` 的 HTTP 契约负责活动同步、画像和会场地址。`dtnext-net::arkhub` 的 TCP 网关管理会场、连接、待答复交换请求和拟合对局。收藏、任务、画像状态与对局奖励由 UID 所属分片提交，`dtnext-rules::arkhub` 使用内容包和业务时间计算结果。会场和正在进行的对局保存在进程内。国服 2026 年夏日嘉年华的会场、双人和四人对决形态见[官方公告](https://ak.hypergryph.com/news/8571)和 [PRTS 奇象巡展](https://prts.wiki/w/%E5%A5%87%E8%B1%A1%E5%B7%A1%E5%B1%95)。
 
 ## 4. 请求生命周期
 
@@ -64,6 +66,7 @@
 - WAL 常规追加是 `flush`，不是每请求 `fsync`。请求成功不等同断电不丢；`append` 与 `append_checked` 的失败处理也不同。
 - 邮件领取不靠两次写入或 WAL 补偿：`mail.rs` 的 `mail_commit` 在同一 redb 事务保存玩家分区、恢复序号和邮箱行，成功后才发布候选状态。独立发放附件仍走 `OP_GRANT_MAIL_ITEMS`。
 - 支付订单保存在状态库 aux 行；旧订单文件仅在启动时导入。确认发货通过 `OP_PAY_CONFIRM` 记录待重放结果，恢复时同步更新玩家状态和订单行。
+- 奇象巡展常规状态变更用 `OP_USER_COMMIT_V2` 保存已结算分区。画像状态与二进制记录在所属分片的同一 redb 事务中保存。跨分片生物交换先预留双方并校验候选态，再向 `log_dir/arkhub-exchanges.redb` 写入提交决定。双方分片各自将玩家分区与幂等标记一起提交，启动或后续请求会补做已决定的交换。画像写入与生物交换需要分片状态库可用。
 
 入口：`dtnext-shard/src/storage.rs` 的 `ShardStore`、快照与物化恢复，`dtnext-shard/src/replay.rs` 的只读 `Context` 与分发器，`dtnext-shard/src/replay/` 下的支付、集成战略与保全派驻重放模块，以及 `dtnext-shard/src/persist.rs` 和 `dtnext-store/src/lib.rs`。恢复要求同一规则语义、可用的数据版本及已记录的时间／随机输入。
 

@@ -1928,6 +1928,12 @@ pub enum ShardRequest {
         args: serde_json::Value,
         reply: oneshot::Sender<ShardResult>,
     },
+    Arkhub {
+        uid: String,
+        now: i64,
+        command: crate::ArkhubCommand,
+        reply: oneshot::Sender<ShardResult>,
+    },
     /// 形艺特辑业务与缩略图读取不推进无关周期。
     GalleryCommand {
         uid: String,
@@ -2172,6 +2178,7 @@ impl ShardRequest {
             | Self::VecBreakOffenseFinish { uid, now, .. }
             | Self::Rlv2 { uid, now, .. } => Some((uid.as_str(), *now)),
             Self::AutoChess { .. }
+            | Self::Arkhub { .. }
             | Self::GalleryCommand { .. }
             | Self::GalleryThumbnail { .. }
             | Self::GetThumbnailUrl { .. }

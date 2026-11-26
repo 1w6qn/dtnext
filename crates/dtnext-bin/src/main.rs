@@ -230,6 +230,14 @@ async fn main() -> anyhow::Result<()> {
         dtnext_net::capture::DEFAULT_BODY_LIMIT,
     );
     let backend = manage_backend::RouterBackend::new(&router, capture.clone());
+    let arkhub_listener = match dtnext_net::arkhub::bind(listener.local_addr()?.ip(), cfg.arkhub_listen.as_deref()).await {
+        Ok(listener) => Some(listener),
+        Err(error) => {
+            tracing::warn!(%error, "ArkHub TCP listener unavailable");
+            None
+        }
+    };
+    let arkhub_port = arkhub_listener.as_ref().map(|listener| listener.local_addr().map(|addr| addr.port())).transpose()?.unwrap_or_default();
     let state = Arc::new(dtnext_net::ServerState::new(
         cfg.server_uid.clone(),
         cfg.dev_secret.clone(),
@@ -238,8 +246,16 @@ async fn main() -> anyhow::Result<()> {
         router,
         social,
         capture,
-    ));
+    ).with_arkhub(arkhub_port, cfg.arkhub_host.clone()));
     let clock = Clock::new(frozen);
+    let arkhub_task = arkhub_listener.map(|listener| {
+        let state = Arc::clone(&state);
+        tokio::spawn(async move {
+            if let Err(error) = dtnext_net::arkhub::serve(listener, clock, state).await {
+                tracing::warn!(%error, "ArkHub TCP listener stopped");
+            }
+        })
+    });
 
     // 管理面：独立 OS 线程 + 独立 current_thread runtime。绑定/配置文件失败只禁用管理面，
     // 不影响游戏面（与 docs/gui-design.md §5.1 一致）。
@@ -324,6 +340,9 @@ async fn main() -> anyhow::Result<()> {
     }
     if let Some(join) = manage_thread.take() {
         let _ = join.join();
+    }
+    if let Some(task) = arkhub_task {
+        task.abort();
     }
     let shutdown_state = state.clone();
     let _ = tokio::task::spawn_blocking(move || shutdown_state.shutdown()).await;

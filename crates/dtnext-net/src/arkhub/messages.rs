@@ -1,0 +1,102 @@
+//! ArkHub 2.7.71 的消息编号，来源为客户端 `LongServiceProtocolTypeID`、
+//! `NotGameplayProtocol` 和 `ActArkhubGamePlayProtocol`。
+
+/// 心跳请求的 MainID。帧使用二进制时间戳载荷。
+pub const PING: u32 = 1;
+/// 心跳响应的 MainID。DoctorateTs 的心跳应答使用 SubID 0。
+pub const PONG: u32 = 2;
+/// 登录与重连共用的 MainID（`MsgNotGamePlay`）。
+pub const LOGIN_MAIN_ID: u32 = 4;
+/// 以下 83 个玩法 SubID 所属的 MainID（`MsgGamePlay`）。
+pub const GAMEPLAY_MAIN_ID: u32 = 8;
+
+// 登录与重连的 SubID（MainID 4）。
+pub const USER_LOGIN_REQ: u64 = 4001;
+pub const USER_LOGIN_RESP: u64 = 4002;
+pub const USER_RECONNECT_REQ: u64 = 4003;
+pub const USER_RECONNECT_RESP: u64 = 4004;
+pub const LOGIN_REQ: u64 = USER_LOGIN_REQ;
+pub const LOGIN_RESP: u64 = USER_LOGIN_RESP;
+pub const RECONNECT_REQ: u64 = USER_RECONNECT_REQ;
+pub const RECONNECT_RESP: u64 = USER_RECONNECT_RESP;
+
+// ActArkhubGamePlayProtocol.Base<TData>.SubID（MainID 8，保留完整 64 位）。
+pub const CHECK_VERSION_REQ: u64 = 0x0001_59f8_a2fc_3d89;
+pub const CHECK_VERSION_RESP: u64 = 0x0001_59f8_a2fc_79f4;
+pub const MOVE_REQ: u64 = 0x0002_c89b_38b3_2a34;
+pub const CHANGE_SCENE_REQ: u64 = 0x0002_c89b_38b3_b60b;
+pub const LOGOUT_SCENE_REQ: u64 = 0x0002_c89b_38b3_c3c9;
+pub const INTERACT_WITH_UNIT_REQ: u64 = 0x0002_c89b_38b3_6055;
+pub const INTERACT_WITH_UNIT_RESP: u64 = 0x0002_c89b_38b3_d134;
+pub const FORCE_SET_POSITION_NOTIFY: u64 = 0x0002_c89b_38b3_e70f;
+pub const SYNC_ENTER_SCENE_RESULT_NOTIFY: u64 = 0x0002_c89b_38b3_7d3d;
+pub const LEAVE_SCENE_NOTIFY: u64 = 0x0002_c89b_38b3_a5a8;
+pub const SYNC_SCENE_NOTIFY: u64 = 0x0002_c89b_38b3_360a;
+pub const SYNC_STATE_NOTIFY: u64 = 0x0002_c89b_38b3_1d8f;
+pub const SYNC_ALTER_DATA_NOTIFY: u64 = 0x0002_c89b_38b3_6462;
+pub const ON_RECONNECT_NOTIFY: u64 = 0x0002_c89b_38b3_f32d;
+pub const DO_ROLE_PLAYING_REQ: u64 = 0x0002_c89b_38b3_170a;
+pub const SUBMIT_ACTOR_OP_REQ: u64 = 0x0002_c89b_38b3_116d;
+pub const SUBMIT_ACTOR_OP_RESP: u64 = 0x0002_c89b_38b3_8cd6;
+pub const GET_BUSINESS_CARD_REQ: u64 = 0x0002_c89b_38b3_22c3;
+pub const GET_BUSINESS_CARD_RESP: u64 = 0x0002_c89b_38b3_613c;
+pub const UPDATE_PLAYER_SETTINGS_REQ: u64 = 0x0002_c89b_38b3_6054;
+pub const UPDATE_PLAYER_SETTINGS_RESP: u64 = 0x0002_c89b_38b3_db61;
+pub const CHANGE_OUTLOOK_REQ: u64 = 0x0002_c89b_38b3_d83c;
+pub const CHANGE_OUTLOOK_RESP: u64 = 0x0002_c89b_38b3_f7a7;
+pub const MODIFY_PLAYER_ACTION_REQ: u64 = 0x0002_c89b_38b3_9680;
+pub const REPORT_PLAYER_ACTIVE_REQ: u64 = 0x0002_c89b_38b3_ab0c;
+pub const NOTIFY_ERROR_MESSAGE_NOTIFY: u64 = 0x0000_1ffd_3000_9df1;
+pub const DELETE_CREATURE_REQ: u64 = 0x0002_9854_b7c2_64e3;
+pub const SET_CREATURE_LIKE_REQ: u64 = 0x0002_9854_b7c2_8d19;
+pub const SET_FOLLOWING_CREATURE_REQ: u64 = 0x0002_9854_b7c2_0b13;
+pub const SET_CREATURE_SQUAD_REQ: u64 = 0x0002_9854_b7c2_cbf4;
+pub const CREATURE_ALTER_NOTIFY: u64 = 0x0002_9854_b7c2_d119;
+pub const ENCOUNTER_CREATURE_NOTIFY: u64 = 0x0002_9854_b7c2_0f13;
+pub const GET_CAPTURE_INFO_REQ: u64 = 0x0002_9854_b7c2_ad8b;
+pub const GET_CAPTURE_INFO_RESP: u64 = 0x0002_9854_b7c2_b4de;
+pub const START_CAPTURE_REQ: u64 = 0x0002_9854_b7c2_67d7;
+pub const START_CAPTURE_RESP: u64 = 0x0002_9854_b7c2_b07e;
+pub const END_CAPTURE_REQ: u64 = 0x0002_9854_b7c2_04e8;
+pub const END_CAPTURE_RESP: u64 = 0x0002_9854_b7c2_6451;
+pub const JOIN_DUEL_REQ: u64 = 0x0002_9854_b7c2_77bf;
+pub const JOIN_DUEL_RESP: u64 = 0x0002_9854_b7c2_a2e2;
+pub const CANCEL_DUEL_REQ: u64 = 0x0002_9854_b7c2_1661;
+pub const ON_JOIN_DUEL_NOTIFY: u64 = 0x0002_9854_b7c2_ef4f;
+pub const CREATURE_EXCHANGE_STATE_NOTIFY: u64 = 0x0002_9854_b7c2_83a3;
+pub const PRESET_CREATURE_EXCHANGE_REQ: u64 = 0x0002_9854_b7c2_369e;
+pub const CREATE_CREATURE_EXCHANGE_REQ: u64 = 0x0002_9854_b7c2_394d;
+pub const ANSWER_CREATURE_EXCHANGE_REQ: u64 = 0x0002_9854_b7c2_be4f;
+pub const GET_ALL_CREATURE_EXCHANGE_INFO_REQ: u64 = 0x0002_9854_b7c2_1f3a;
+pub const GET_ALL_CREATURE_EXCHANGE_INFO_RESP: u64 = 0x0002_9854_b7c2_5f13;
+pub const ENTER_SCENE_REQ: u64 = 0x0001_8fb6_4de2_9cdb;
+pub const START_DUEL_REQ: u64 = 0x0003_e546_f8fa_a515;
+pub const START_DUEL_RESP: u64 = 0x0003_e546_f8fa_2dce;
+pub const LOADING_FINISH_REQ: u64 = 0x0003_e546_f8fa_f090;
+pub const ROUND_PREPARE_REQ: u64 = 0x0003_e546_f8fa_9c6e;
+pub const DUEL_ROUND_RESULT_REPORT_REQ: u64 = 0x0003_e546_f8fa_293a;
+pub const DUEL_STAGE_CHANGE_NOTIFY: u64 = 0x0003_e546_f8fa_f4f3;
+pub const LEAVE_DUEL_REQ: u64 = 0x0003_e546_f8fa_d282;
+pub const ON_OTHER_PREPARE_CHANGE_NOTIFY: u64 = 0x0003_e546_f8fa_f809;
+pub const UPLOAD_BATTLE_DATA_REQ: u64 = 0x0003_e546_f8fa_ab16;
+pub const REQUEST_PIXEL_ART_UPLOAD_TOKEN_REQ: u64 = 0x0002_9ce2_31d6_03b3;
+pub const REQUEST_PIXEL_ART_UPLOAD_TOKEN_RESP: u64 = 0x0002_9ce2_31d6_0cf6;
+pub const SAVE_PIXEL_ART_REQ: u64 = 0x0002_9ce2_31d6_74d5;
+pub const PUBLISH_PIXEL_ART_REQ: u64 = 0x0002_9ce2_31d6_d615;
+pub const PUBLISH_PIXEL_ART_RESP: u64 = 0x0002_9ce2_31d6_8b8e;
+pub const DELETE_PIXEL_ART_REQ: u64 = 0x0002_9ce2_31d6_d13b;
+pub const DELETE_PIXEL_ART_RESP: u64 = 0x0002_9ce2_31d6_7d3e;
+pub const COLLECT_PIXEL_ART_REQ: u64 = 0x0002_9ce2_31d6_1490;
+pub const DELETE_PIXEL_ART_COLLECTION_REQ: u64 = 0x0002_9ce2_31d6_5453;
+pub const DELETE_PIXEL_ART_COLLECTION_RESP: u64 = 0x0002_9ce2_31d6_ea56;
+pub const SET_PIXEL_ART_ALBUM_DISPLAY_REQ: u64 = 0x0002_9ce2_31d6_3285;
+pub const SET_PIXEL_ART_DISPLAY_REQ: u64 = 0x0002_9ce2_31d6_e074;
+pub const SET_PIXEL_ART_NICKNAME_VISIBLE_REQ: u64 = 0x0002_9ce2_31d6_ce0c;
+pub const SET_PIXEL_ART_SHOW_DISPLAY_REQ: u64 = 0x0002_9ce2_31d6_f1fb;
+pub const PIXEL_ART_ALTER_NOTIFY: u64 = 0x0002_9ce2_31d6_2bbd;
+pub const USE_ITEM_REQ: u64 = 0x0002_08c3_28f5_b1ab;
+pub const USE_ITEM_RESP: u64 = 0x0002_08c3_28f5_de74;
+pub const BUY_ITEM_REQ: u64 = 0x0002_08c3_28f5_6f2c;
+pub const BUY_ITEM_RESP: u64 = 0x0002_08c3_28f5_568f;
+pub const GET_SHOP_INFO_REQ: u64 = 0x0002_08c3_28f5_ba6f;
+pub const GET_SHOP_INFO_RESP: u64 = 0x0002_08c3_28f5_229c;

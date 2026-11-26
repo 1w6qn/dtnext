@@ -17,51 +17,8 @@ pub fn parse(action: &str, content_type: &str, body: &[u8]) -> Option<(Value, Op
         if action != "saveDiyMagazineV2" {
             return None;
         }
-        let boundary = content_type.split(';').skip(1).find_map(|part| {
-            let (key, value) = part.trim().split_once('=')?;
-            key.eq_ignore_ascii_case("boundary")
-                .then(|| value.trim_matches('"'))
-        })?;
-        if boundary.is_empty()
-            || boundary.len() > 70
-            || !boundary.bytes().all(|b| b.is_ascii_graphic())
-        {
-            return None;
-        }
-        let delimiter = format!("--{boundary}");
-        let next = format!("\r\n--{boundary}");
-        let mut rest = body.strip_prefix(delimiter.as_bytes())?;
         let mut json = None;
-        let mut count = 0;
-        loop {
-            if let Some(tail) = rest.strip_prefix(b"--") {
-                if !tail.is_empty() && tail != b"\r\n" {
-                    return None;
-                }
-                break;
-            }
-            count += 1;
-            if count > 4 {
-                return None;
-            }
-            rest = rest.strip_prefix(b"\r\n")?;
-            let h = find(rest, b"\r\n\r\n")?;
-            if h > 8192 {
-                return None;
-            }
-            let headers = std::str::from_utf8(&rest[..h]).ok()?;
-            let disposition = headers.split("\r\n").find_map(|line| {
-                let (key, value) = line.split_once(':')?;
-                key.eq_ignore_ascii_case("content-disposition")
-                    .then_some(value)
-            })?;
-            let name = disposition.split(';').skip(1).find_map(|part| {
-                let (key, value) = part.trim().split_once('=')?;
-                (key == "name").then(|| value.trim_matches('"'))
-            })?;
-            rest = &rest[h + 4..];
-            let end = find(rest, next.as_bytes())?;
-            let data = &rest[..end];
+        for (name, data) in crate::multipart::parts(content_type, body)? {
             match name {
                 "json" | "magazine" => {
                     if json.is_some() {
@@ -82,7 +39,6 @@ pub fn parse(action: &str, content_type: &str, body: &[u8]) -> Option<(Value, Op
                 }
                 _ => return None,
             }
-            rest = &rest[end + next.len()..];
         }
         json?.as_object()?.clone()
     } else {
@@ -109,9 +65,6 @@ pub fn parse(action: &str, content_type: &str, body: &[u8]) -> Option<(Value, Op
     Some((Value::Object(value), image))
 }
 
-fn find(bytes: &[u8], needle: &[u8]) -> Option<usize> {
-    bytes.windows(needle.len()).position(|part| part == needle)
-}
 fn jpeg(bytes: &[u8]) -> bool {
     bytes.len() >= 4
         && bytes.len() <= IMAGE_LIMIT
