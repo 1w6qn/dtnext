@@ -24,6 +24,9 @@ mod act46side_routes;
 #[path = "arcade_routes.rs"]
 mod arcade_routes;
 
+#[path = "arkodc_routes.rs"]
+mod arkodc_routes;
+
 #[path = "social_routes.rs"]
 mod social_routes;
 
@@ -214,6 +217,13 @@ async fn handle_inner(
     }
 
     match handler {
+        Handler::ArkOdcBattleStart
+        | Handler::ArkOdcBattleFinish
+        | Handler::ArkOdcSavePosition
+        | Handler::ArkOdcTriggerInteraction
+        | Handler::ArkOdcRestart => {
+            arkodc_routes::dispatch(handler, &state, &uid, &body, clock, endpoint.status).await
+        }
         Handler::AutoChessSyncInfo
         | Handler::AutoChessCreateTeam
         | Handler::AutoChessGetSceneInfo

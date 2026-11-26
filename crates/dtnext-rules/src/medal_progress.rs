@@ -81,6 +81,7 @@ const ACTIVITY_BASIC_INFO: &str = "BasicInfo";
 const ACTIVITY_CLASS: &str = "clz_Torappu_ActivityTable";
 /// 区域 → 活动 id 映射（`activity_table.ZoneToActivity`，dict<string,string>）。
 const ACTIVITY_ZONE_MAP: &str = "ZoneToActivity";
+const ARKODC_VAR_MEDAL: &str = "ArkodcVarSeqAtLeast";
 /// 关卡表（取 `Stages[stageId].ZoneId` 反查活动）。
 const STAGE_TABLE: &str = "stage_table";
 const STAGE_CONTAINER: &str = "Stages";
@@ -1457,6 +1458,13 @@ fn evaluate(
             progress: crate::act35side::cleared_courses(state, pkg, param.first()?)?,
             target: param_num(param, 1, 0),
         }),
+        ARKODC_VAR_MEDAL => {
+            let topic = param.first().filter(|topic| !topic.is_empty())?;
+            let variable = param.get(1).filter(|variable| !variable.is_empty())?;
+            let target = param_num(param, 2, 0);
+            let progress = state.get_i64(&["arkodc", "topics", topic, "varSeqs", variable])?;
+            (target > 0).then_some(Derived::Progress { progress, target })
+        }
         "Act1ArcadeCollectAllBadge" => {
             crate::arcade::has_all_badges(state, pkg, now, param.first()?).map(Derived::Flag)
         }
@@ -2956,6 +2964,7 @@ enum MedalScope<'a> {
     },
     ActivityShop(&'a str),
     Arcade(&'a [&'a str]),
+    ArkOdc(&'a str),
     Rl06Ending,
 }
 
@@ -2965,7 +2974,10 @@ impl MedalScope<'_> {
     }
 
     fn needs_baselines(self) -> bool {
-        !matches!(self, Self::StoryGroup(_) | Self::Arcade(_) | Self::Rl06Ending)
+        !matches!(
+            self,
+            Self::StoryGroup(_) | Self::Arcade(_) | Self::ArkOdc(_) | Self::Rl06Ending
+        )
     }
 
     fn includes(self, pkg: &Package, def: &MedalDef) -> bool {
@@ -2976,6 +2988,10 @@ impl MedalScope<'_> {
                     && def.params.first().map(String::as_str) == Some(group)
             }
             Self::Arcade(ids) => ids.contains(&def.id.as_str()),
+            Self::ArkOdc(topic) => {
+                def.template == ARKODC_VAR_MEDAL
+                    && def.params.first().is_some_and(|id| id == topic)
+            }
             Self::CounterTemplate(template) => {
                 def.template == template && counter_key(&def.template, &def.params).is_some()
             }
@@ -3032,6 +3048,15 @@ pub fn refresh_medals(
     now: i64,
 ) -> Result<MedalRefresh, RuleError> {
     refresh_medals_inner(state, pkg, now, MedalScope::All)
+}
+
+pub(crate) fn settle_arkodc_medals(
+    state: &mut PlayerState,
+    pkg: &Package,
+    now: i64,
+    topic_id: &str,
+) -> Result<MedalRefresh, RuleError> {
+    refresh_medals_inner(state, pkg, now, MedalScope::ArkOdc(topic_id))
 }
 
 /// 剧情解锁事件只结算该组及其集齐章，不补发其它模板或消费其它事件的 pending。

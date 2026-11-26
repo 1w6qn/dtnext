@@ -7,6 +7,7 @@ mod activity_checkin;
 mod april_fool;
 mod arcade;
 mod arkhub;
+mod arkodc;
 mod autochess;
 mod building;
 mod persist;
@@ -33,7 +34,8 @@ pub use arkhub::{arkhub_pixel_publish_period, arkhub_pixel_shard, ArkhubCommand,
 pub use dtnext_rules::social_profile::SocialProfileContext;
 pub use request::parse_recycle_cost_items;
 pub use request::{
-    Act35SideCommand, Act46SideCommand, ArcadeCommand, ClueOp, MailGrantItem, Rlv2Command, ShardRequest,
+    Act35SideCommand, Act46SideCommand, ArcadeCommand, ArkOdcCommand, ClueOp, MailGrantItem,
+    Rlv2Command, ShardRequest,
 };
 pub use router::{
     ControlError, ControlHandle, ControlPlayer, ControlPlayerMeta, ControlReply, ControlRequest,
@@ -506,6 +508,7 @@ impl ShardWorker {
         self.refresh_act35side(uid, ts)?;
         self.refresh_act46side(uid, ts, None)?;
         self.refresh_arcade(uid, ts)?;
+        self.refresh_arkodc(uid, ts)?;
         self.refresh_autochess(uid, ts)?;
         let resources = self.resources.clone();
         self.commit_user_request_checked(uid, ts, OP_ACTIVITY_CHECKIN, |player, package| {
@@ -561,6 +564,7 @@ impl ShardWorker {
         self.refresh_act35side(uid, ts)?;
         self.refresh_act46side(uid, ts, None)?;
         self.refresh_arcade(uid, ts)?;
+        self.refresh_arkodc(uid, ts)?;
         self.player_mut(uid).map_err(anyhow_to_shard)?;
         let player = self
             .players
@@ -2413,6 +2417,19 @@ impl ShardWorker {
 
     /// 模块 #10：/story/finishStory（先写 WAL，再写 status.flags；WAL op=107）。
     fn finish_story(&mut self, uid: &str, now: i64, story_id: &str) -> ShardResult {
+        if story_id == dtnext_rules::arkodc::GUIDE_STORY_ID {
+            return self.commit_user_request_checked(
+                uid,
+                now,
+                persist::OP_ARKODC,
+                |player, package| {
+                    let package =
+                        package.ok_or_else(|| ShardError::unavailable("旅行小记内容包不可用"))?;
+                    dtnext_rules::arkodc::finish_guide(&mut player.player, package, now)?;
+                    player.finish_story_response(now, story_id, Some(package))
+                },
+            );
+        }
         self.commit_story_request(
             uid,
             now,
@@ -4957,6 +4974,13 @@ impl ShardWorker {
             if outcome.stage_id.as_deref() == Some(dtnext_rules::arcade::MAIN_ENTRY) {
                 if let Err(error) = self.refresh_arcade(uid, now) {
                     tracing::warn!(uid, ?error, "refresh arcade after quest battle failed");
+                }
+                if let Err(error) = self.refresh_arkodc(uid, now) {
+                    tracing::warn!(
+                        uid,
+                        ?error,
+                        "refresh travel journal after quest battle failed"
+                    );
                 }
             }
             self.refresh_act46side(uid, now, outcome.stage_id.as_deref()).unwrap_or_else(|error| {
