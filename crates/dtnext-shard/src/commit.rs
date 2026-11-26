@@ -42,7 +42,7 @@ fn is_stationed_instance(player: &mut PlayerState, target: i64) -> bool {
 }
 
 impl ShardWorker {
-    fn commit_staged_request<T>(
+    pub(super) fn commit_staged_request<T>(
         &mut self,
         uid: &str,
         action: impl FnOnce(&mut PlayerWorker, Option<&Package>) -> Result<T, ShardError>,

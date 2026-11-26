@@ -260,6 +260,30 @@
    "refs": 1
   },
   {
+   "code": "CONFIRM_MISSION",
+   "path": "/activity/confirmActivityMission",
+   "raw_path": "/activity/confirmActivityMission",
+   "match": "exact",
+   "refs": 0,
+   "note": "2.7.71 Torappu.Activity/ActivityServiceCode.cs:9。"
+  },
+  {
+   "code": "CONFIRM_MISSION_GROUP",
+   "path": "/activity/confirmActivityMissionGroup",
+   "raw_path": "/activity/confirmActivityMissionGroup",
+   "match": "exact",
+   "refs": 0,
+   "note": "2.7.71 Torappu.Activity/ActivityServiceCode.cs:15。"
+  },
+  {
+   "code": "CHECK_COLLECTION_MISSIONS",
+   "path": "/activity/confirmActivityMissionList",
+   "raw_path": "/activity/confirmActivityMissionList",
+   "match": "exact",
+   "refs": 0,
+   "note": "2.7.71 Torappu.Activity/ActivityServiceCode.cs:24。"
+  },
+  {
    "code": "ACTIVITY_CHAINFINAL",
    "path": "/activity/getChainLogInFinalRewards",
    "raw_path": "/activity/getChainLogInFinalRewards",

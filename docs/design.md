@@ -76,6 +76,7 @@
 
 | 玩法 | 状态与证据入口 |
 | --- | --- |
+| 沃伦姆德的薄暮 | 首开 `act11d0`、复刻 `act5sre` 和常驻别传共用关卡进度。规则按开战时刻选择限时掉落或常驻关卡表。两期焦朽事记各自计数，复刻继承五条古旧日记。领取搜查令写入背包，开启迷雾与扣令一并提交。常驻通过回溯区块开放，记录修复沿用 `retro` 规则。首通币和八月集市货单据 [PRTS 首开 r431174](https://prts.wiki/index.php?title=沃伦姆德的薄暮&oldid=431174) 与 [2021 复刻](https://prts.wiki/w/沃伦姆德的薄暮复刻)，复刻继承与情报凭证见[官方公告](https://ak.hypergryph.com/news/2021069089.html)。商店商品编号按历史存档和货单顺序复原。留声机阵营转换取自两期 `config_buff_template_holder`，战报键形状来自 PC 2.7.91 的 `LogExtraBattleInfo`。日记检查占领事件，勋章按装置实例计算期末归属。见[活动规则](../crates/dtnext-rules/src/act11d0.rs)与[任务规则](../crates/dtnext-rules/src/mission/act11d0.rs)。 |
 | 奇象巡展 | 网关处理会场、信息素、交换与拟合，分片结算捕捉、道具和奖励。会场和进行中的拟合保存在进程内。扫描或胜利的随机道具池待核对。见[网关](../crates/dtnext-net/src/arkhub/mod.rs)和 [PRTS r430656](https://prts.wiki/index.php?title=奇象巡展&oldid=430656)。 |
 | 烟花筹委会 | 所属分片一并保存委托、首通奖励与蚀刻章。本地用内容包样片生成题面，材料凭证优先使用配置权重。见[规则](../crates/dtnext-rules/src/act38side.rs)和 [PRTS 初版](https://prts.wiki/w/揭幕者们#烟花筹委会)、[复刻](https://prts.wiki/w/揭幕者们2025#烟花筹委会)。 |
 | 喀兰贸易技术研发部、宝石铭刻、相谈室·御影 | 原版和复刻各按内容包结算，公开活动分区保存续局状态，`dnExt` 保留抽样与过程数据，分片同时提交进度与奖励。见[研发部](../crates/dtnext-rules/src/act46side.rs)、[宝石铭刻](../crates/dtnext-rules/src/act35side.rs)和[相谈室](../crates/dtnext-rules/src/act44side.rs)。 |

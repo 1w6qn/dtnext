@@ -66,6 +66,96 @@
       "evidence": "2.7.71 Torappu.Activity.Act1Arcade.ArcadeBattleStartConfig.serviceCode 与同族 DTO。"
     },
     {
+      "path": "/activity/confirmActivityMission",
+      "request": "ActivityConfirmMissionRequest",
+      "response": "ActivityConfirmMissionResponse",
+      "request_fields": [
+        {
+          "name": "missionId",
+          "ty": "string"
+        },
+        {
+          "name": "activityId",
+          "ty": "string"
+        }
+      ],
+      "response_fields": [
+        {
+          "name": "items",
+          "ty": "List<RewardItemModel>"
+        },
+        {
+          "name": "playerDataDelta",
+          "ty": "PlayerDataDelta"
+        },
+        {
+          "name": "pushMessage",
+          "ty": "List<PlayerPushMessage>"
+        }
+      ],
+      "evidence": "PC 2.7.71 Torappu.Activity/ActivityServiceCode.cs:9 CONFIRM_MISSION 与 Torappu.Activity/ActivityConfirmMissionRequest.cs、ActivityConfirmMissionResponse.cs。请求字段与 items 响应由 PC 2.7.91 类型声明复核。"
+    },
+    {
+      "path": "/activity/confirmActivityMissionGroup",
+      "request": "ActivityConfirmMissionGroupRequest",
+      "response": "ActivityConfirmMissionGroupResponse",
+      "request_fields": [
+        {
+          "name": "groupId",
+          "ty": "string"
+        },
+        {
+          "name": "activityId",
+          "ty": "string"
+        }
+      ],
+      "response_fields": [
+        {
+          "name": "items",
+          "ty": "List<RewardItemModel>"
+        },
+        {
+          "name": "playerDataDelta",
+          "ty": "PlayerDataDelta"
+        },
+        {
+          "name": "pushMessage",
+          "ty": "List<PlayerPushMessage>"
+        }
+      ],
+      "evidence": "PC 2.7.71 Torappu.Activity/ActivityServiceCode.cs:15 CONFIRM_MISSION_GROUP 与 Torappu.Activity/ActivityConfirmMissionGroupRequest.cs、ActivityConfirmMissionGroupResponse.cs。请求字段与 items 响应由 PC 2.7.91 类型声明复核。"
+    },
+    {
+      "path": "/activity/confirmActivityMissionList",
+      "request": "ActivityMissionCheckRequest",
+      "response": "ActivityMissionCheckResponse",
+      "request_fields": [
+        {
+          "name": "missionIds",
+          "ty": "List<string>"
+        },
+        {
+          "name": "activityId",
+          "ty": "string"
+        }
+      ],
+      "response_fields": [
+        {
+          "name": "items",
+          "ty": "List<RewardItemModel>"
+        },
+        {
+          "name": "playerDataDelta",
+          "ty": "PlayerDataDelta"
+        },
+        {
+          "name": "pushMessage",
+          "ty": "List<PlayerPushMessage>"
+        }
+      ],
+      "evidence": "PC 2.7.71 Torappu.Activity/ActivityServiceCode.cs:24 CHECK_COLLECTION_MISSIONS 与 Torappu.Activity/ActivityMissionCheckRequest.cs、ActivityMissionCheckResponse.cs。请求字段与 items 响应由 PC 2.7.91 类型声明复核。"
+    },
+    {
       "path": "/activity/arcade/battleFinish",
       "request": "ArcadeFinishBattleRequest",
       "response": "ArcadeFinishBattleResponse",

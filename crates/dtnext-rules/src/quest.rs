@@ -378,8 +378,8 @@ const STORY_FIRST_CLEAR_DROP_TYPES: [i64; 2] = [1, 8];
 ///
 /// 旧实现读的是 `SixStarDisplayRewardList`（六星关展示奖励，90 关全是 main_15-* 及其 `#s`），
 /// 与剧情关无关；缺表时还回退「源石 4002 ×1」，于是任意关卡都能靠 finishStoryStage 白拿源石。
-fn story_rewards(package: &Package, stage_id: &str) -> Vec<RewardBundle> {
-    let Some(record) = stage_record(package, stage_id) else {
+fn story_rewards(package: &Package, stage_id: &str, now: i64) -> Vec<RewardBundle> {
+    let Some(record) = crate::battle::stage_record_at(package, stage_id, now) else {
         return Vec::new();
     };
     let Some(detail) = record
@@ -483,7 +483,7 @@ pub fn finish_story_stage(
             ..Default::default()
         });
     };
-    let Some(record) = stage_record(package, stage_id) else {
+    let Some(record) = crate::battle::stage_record_at(package, stage_id, now) else {
         return Ok(FinishStoryOutcome {
             result: 1,
             ..Default::default()
@@ -495,13 +495,15 @@ pub fn finish_story_stage(
             ..Default::default()
         });
     }
-    if crate::battle::stage_not_open_yet(package, stage_id, now) {
+    if crate::battle::stage_not_open_yet(package, stage_id, now)
+        || !crate::act11d0::player_stage_open(state, package, stage_id, now)
+    {
         return Ok(FinishStoryOutcome {
             result: 1,
             ..Default::default()
         });
     }
-    let Some(stage) = crate::battle::resolve_stage(package, stage_id) else {
+    let Some(stage) = crate::battle::resolve_stage_at(package, stage_id, now) else {
         return Ok(FinishStoryOutcome {
             result: 1,
             ..Default::default()
@@ -540,12 +542,12 @@ pub fn finish_story_stage(
     // 主线指针独立于关卡补建：已入档下关与无反向依赖的跨区起点同样可推进。
     crate::battle::advance_main_stage_progress(&mut draft, package, now, stage_id)?;
     // 解锁链：剧情关结算即 COMPLETE，锚点档位按 3 计算（参考实现 finishStoryStage 恒传 3）。
-    let unlock_stages = crate::battle::scan_unlock_chain(&mut draft, package, stage_id, 3)?;
+    let unlock_stages = crate::battle::scan_unlock_chain(&mut draft, package, now, stage_id, 3)?;
     let rewards = grant_rewards(
         &mut draft,
         Some(package),
         now,
-        &story_rewards(package, stage_id),
+        &story_rewards(package, stage_id, now),
     )?;
     let carving_unlock = crate::act35side::refresh(&mut draft, package, now, Some((stage_id, 0)))?;
     let informant_unlock = crate::act44side::refresh(&mut draft, package, now, Some(stage_id))?;
