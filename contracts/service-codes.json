@@ -660,6 +660,38 @@
    "refs": 1
   },
   {
+   "code": "BOSS_RUSH_BATTLE_START",
+   "path": "/activity/bossRush/battleStart",
+   "raw_path": "/activity/bossRush/battleStart",
+   "match": "exact",
+   "refs": 0,
+   "note": "PC 2.7.71 Torappu.UI.BossRush.BossRushService。"
+  },
+  {
+   "code": "BOSS_RUSH_BATTLE_FINISH",
+   "path": "/activity/bossRush/battleFinish",
+   "raw_path": "/activity/bossRush/battleFinish",
+   "match": "exact",
+   "refs": 0,
+   "note": "PC 2.7.71 Torappu.UI.BossRush.BossRushService。"
+  },
+  {
+   "code": "BOSS_RUSH_RELIC_SELECT",
+   "path": "/activity/bossRush/relicSelect",
+   "raw_path": "/activity/bossRush/relicSelect",
+   "match": "exact",
+   "refs": 0,
+   "note": "PC 2.7.71 Torappu.UI.BossRush.BossRushService。"
+  },
+  {
+   "code": "BOSS_RUSH_RELIC_UPGRADE",
+   "path": "/activity/bossRush/relicUpgrade",
+   "raw_path": "/activity/bossRush/relicUpgrade",
+   "match": "exact",
+   "refs": 0,
+   "note": "PC 2.7.71 Torappu.UI.BossRush.BossRushService。"
+  },
+  {
    "code": "CONFIRM_MISSION",
    "path": "/activity/confirmActivityMission",
    "raw_path": "/activity/confirmActivityMission",

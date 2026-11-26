@@ -4823,7 +4823,8 @@ pub fn record_battle_stats(
     let snow = crate::act46side::stage_belongs(stats.stage_id);
     let collab_sequel = stage_activity_id(stats.stage_id) == Some(crate::act24side::COLLAB_SEQUEL);
     let vec_break = crate::vec_break::stage_belongs(pkg, stats.stage_id);
-    let battle_time = if act19side || lone_trail || tuning || terra || firework || gunsmith || ruin || snow || collab_sequel || act53side || act54side || act55side || vec_break {
+    let boss_rush = crate::boss_rush::stage_belongs(pkg, stats.stage_id);
+    let battle_time = if act19side || lone_trail || tuning || terra || firework || gunsmith || ruin || snow || collab_sequel || act53side || act54side || act55side || vec_break || boss_rush {
         started_at
     } else {
         now

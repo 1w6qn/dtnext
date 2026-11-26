@@ -875,7 +875,9 @@ pub(crate) fn resolve_player_stage_at(
         let (stage, entry) = resolve_obsidian_stage(package, stage_id, edition, now)?;
         return Some((stage, Some(entry)));
     }
-    if crate::vec_break::stage_belongs(package, stage_id) {
+    if crate::vec_break::stage_belongs(package, stage_id)
+        || crate::boss_rush::stage_belongs(package, stage_id)
+    {
         return None;
     }
     let stage = resolve_stage_at(package, stage_id, now)?;
@@ -1326,7 +1328,9 @@ pub(crate) fn scan_unlock_chain(
     let mut writes: Vec<(String, Value)> = Vec::new();
     for &position in dependents {
         let stage_id = &index.ids[position];
-        if crate::vec_break::stage_belongs(package, stage_id) {
+        if crate::vec_break::stage_belongs(package, stage_id)
+            || crate::boss_rush::stage_belongs(package, stage_id)
+        {
             continue;
         }
         if let Some(open) = crate::story_collection::stage_gate(package, stage_id, now) {
@@ -2214,7 +2218,7 @@ pub fn battle_start_replay(
 // ---------------------------------------------------------------------------
 
 /// 失败结算把本关敌人写进 `dexNav.enemy.stage[stageId]`（参考实现失败分支）。
-fn write_dex_enemy(
+pub(crate) fn write_dex_enemy(
     state: &mut PlayerState,
     stage_id: &str,
     enemies: Vec<Value>,
@@ -2396,6 +2400,9 @@ fn battle_finish_checked(
     let Some(package) = package else {
         return Ok(empty);
     };
+    if crate::boss_rush::stage_belongs(package, &stage_id) {
+        return Ok(empty);
+    }
     let act24_id = pending
         .get("act24side")
         .and_then(|value| value.get("activityId"))

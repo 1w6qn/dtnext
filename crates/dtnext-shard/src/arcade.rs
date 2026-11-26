@@ -1,6 +1,6 @@
-use dtnext_rules::{act27side, act35side, act44side, arcade, vec_break};
+use dtnext_rules::{act27side, act35side, act44side, arcade, boss_rush, vec_break};
 
-use super::{persist, response, ArcadeCommand, ShardError, ShardResult, ShardWorker};
+use super::{persist, response, ArcadeCommand, BossRushCommand, ShardError, ShardResult, ShardWorker};
 
 impl ShardWorker {
     pub(super) fn refresh_arcade(&mut self, uid: &str, now: i64) -> Result<(), ShardError> {
@@ -19,6 +19,15 @@ impl ShardWorker {
         now: i64,
         command: ArcadeCommand,
     ) -> ShardResult {
+        if let ArcadeCommand::Claim { activity_id, milestone_id } = &command {
+            if self.resources.package.as_deref().is_some_and(|package| {
+                boss_rush::is_activity(package, activity_id)
+            }) {
+                return self.boss_rush_command(uid, now, activity_id, BossRushCommand::ClaimMilestone {
+                    milestone_id: milestone_id.clone(),
+                });
+            }
+        }
         let operation = match (&command, self.resources.package.as_deref()) {
             (ArcadeCommand::Claim { activity_id, .. }, Some(package))
                 if vec_break::is_activity(package, activity_id) => persist::OP_VEC_BREAK,
