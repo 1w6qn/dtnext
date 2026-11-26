@@ -20,6 +20,7 @@
 
 mod act13side;
 pub(crate) mod act25side;
+mod act29side;
 
 use std::collections::HashMap;
 use std::path::Path;
@@ -103,6 +104,9 @@ impl TemplateShopTables {
         shops
             .entry(volcano_event::ORIGINAL_SHOP)
             .or_insert_with(volcano::catalog);
+        shops
+            .entry(act29side::ORIGINAL_SHOP.to_owned())
+            .or_insert_with(act29side::original_catalog);
         Self { shops }
     }
 
@@ -399,10 +403,13 @@ impl TemplateShopTables {
                 | RERUN_SHOP
                 | act25side::ORIGINAL_SHOP
                 | act25side::RERUN_SHOP
-        ) && state
-            .get_i64(&["dungeon", "stages", "main_01-10", "state"])
-            .unwrap_or_default()
-            < 2
+                | act29side::ORIGINAL_SHOP
+                | act29side::RERUN_SHOP
+        )
+            && state
+                .get_i64(&["dungeon", "stages", "main_01-10", "state"])
+                .unwrap_or_default()
+                < 2
         {
             return Ok(BuyOutcome::rejected());
         }
@@ -564,6 +571,7 @@ impl TemplateShopTables {
                     shop_id,
                     ACT5SRE_SHOP_ID | "shop_act20sre" | RERUN_SHOP | act25side::RERUN_SHOP
                         | volcano_event::RERUN_SHOP
+                        | act29side::RERUN_SHOP
                 )
             {
                 let package =
@@ -578,6 +586,9 @@ impl TemplateShopTables {
                     }
                     volcano_event::RERUN_SHOP => {
                         volcano_event::convert_furniture(state, package, reward)?
+                    }
+                    act29side::RERUN_SHOP => {
+                        crate::grant::replicate_furniture(state, package, crate::act29side::RERUN, reward)?
                     }
                     _ => crate::act21side::economy::replicate_furniture(state, package, reward)?,
                 };

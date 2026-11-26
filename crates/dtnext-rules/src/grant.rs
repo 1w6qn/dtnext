@@ -140,7 +140,7 @@ pub fn grant_rewards_with_chars(
     Ok(out)
 }
 
-/// 活动干员文件夹先解锁对应干员，已有干员时发放可用于提升潜能的文件夹。
+/// 活动文件夹首次授予干员，之后在领取时直接提升该干员的潜能。
 pub(crate) fn grant_activity_potential(
     state: &mut PlayerState,
     package: &Package,
@@ -155,37 +155,54 @@ pub(crate) fn grant_activity_potential(
     let char_id = mapping
         .str("CharId")
         .ok_or_else(|| RuleError::internal("活动文件夹缺少干员"))?;
-    let owned = state
+    let owned_inst = state
         .object_keys(&["troop", "chars"])
         .unwrap_or_default()
         .iter()
-        .any(|key| {
-            state.get_str(&["troop", "chars", key, "charId"]).as_deref() == Some(char_id)
+        .find_map(|key| {
+            if state.get_str(&["troop", "chars", key, "charId"]).as_deref() == Some(char_id) {
+                key.parse::<i64>().ok().filter(|inst| *inst > 0)
+            } else {
+                None
+            }
         });
-    let mut remaining = reward.count;
-    let mut char_get = Value::Null;
-    if !owned {
+    let (inst, mut char_get, copies) = if let Some(inst) = owned_inst {
+        let get = json!({
+            "charInstId": inst, "charId": char_id, "isNew": false, "itemGet": [], "potent": null,
+        });
+        (inst, get, reward.count)
+    } else {
         let received = grant_rewards_with_chars(
             state,
             package,
             now,
             &[RewardBundle::new(char_id, 1, "CHAR")],
         )?;
-        char_get = received
+        let get = received
             .reward_items
             .first()
             .and_then(|item| item.get("charGet"))
             .cloned()
             .unwrap_or(Value::Null);
-        remaining -= 1;
-    }
-    if remaining > 0 {
-        grant_rewards_with_chars(
-            state,
-            package,
-            now,
-            &[RewardBundle::new(&reward.id, remaining, &reward.item_type)],
-        )?;
+        let inst = get["charInstId"]
+            .as_i64()
+            .ok_or_else(|| RuleError::internal("活动文件夹发放后缺少干员实例"))?;
+        (inst, get, reward.count - 1)
+    };
+    if copies > 0 {
+        let max = package
+            .record(crate::char_ops::CHARACTER_TABLE, crate::char_ops::CHARS_CONTAINER, char_id)
+            .and_then(|record| record.i64("MaxPotentialLevel"))
+            .unwrap_or(5);
+        let current = state
+            .get_i64(&["troop", "chars", &inst.to_string(), "potentialRank"])
+            .unwrap_or(0);
+        let next = current.saturating_add(copies).min(max);
+        if next > current {
+            crate::char_ops::set_char_value(state, inst, "potentialRank", json!(next))?;
+            crate::mission::on_boost_potential(state, package, next)?;
+            char_get["potent"] = json!({"delta": next - current, "now": next});
+        }
     }
     Ok(json!({
         "id": reward.id, "count": reward.count, "type": reward.item_type, "charGet": char_get,
