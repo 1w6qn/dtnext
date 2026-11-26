@@ -17,11 +17,17 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use dtnext_data::Package;
 use dtnext_state::PlayerState;
+use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 
 use crate::char_grant::{grant_char, CharGetOutcome};
 use crate::item::deduct;
 use crate::RuleError;
+
+mod recruit_only;
+pub use recruit_only::{
+    has_open_entry as recruit_only_entry_open, refresh as refresh_recruit_only,
+};
 
 /// gacha_table 根类。
 const GACHA_TABLE: &str = "gacha_table";
@@ -916,12 +922,22 @@ pub fn finish_normal_gacha(
 }
 
 /// refreshTags 的结果。
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
 pub struct RefreshOutcome {
-    pub changed: bool,
     pub tags: Vec<i64>,
     /// Some(扣减后的剩余次数) 表示确实消耗了一次人脉；None 表示未刷新。
     pub stock: Option<i64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    recruit_only: Option<recruit_only::GuaranteeUse>,
+}
+
+impl RefreshOutcome {
+    pub fn guaranteed_tag(&self) -> Option<i64> {
+        self.recruit_only
+            .as_ref()
+            .map(recruit_only::GuaranteeUse::tag_id)
+    }
 }
 
 /// 刷新招募标签前推进办公室产出，再按实际进驻与人脉库存结算。
@@ -929,22 +945,21 @@ pub fn refresh_normal_tags_at(
     state: &mut PlayerState,
     package: &Package,
     slot_id: i64,
-    tags: Option<&[i64]>,
-    stock: Option<Option<i64>>,
     now: i64,
     seed: u64,
+    recorded: Option<&RefreshOutcome>,
 ) -> Result<RefreshOutcome, RuleError> {
     check_slot_state(state, slot_id, &[1])?;
     let clock = crate::accrue::building_clock(state);
-    let now = now.max(clock.unwrap_or(now));
+    let elapsed_at = now.max(clock.unwrap_or(now));
     if clock.is_some() {
-        crate::accrue::accrue_building_outputs_to(state, Some(package), now)?;
+        crate::accrue::accrue_building_outputs_to(state, Some(package), elapsed_at)?;
     }
-    let outcome = refresh_normal_tags_impl(state, package, slot_id, tags, stock, seed)?;
+    let outcome = refresh_normal_tags_impl(state, package, slot_id, now, seed, recorded)?;
     if clock.is_some() && outcome.stock.is_some() && crate::accrue::hire_idle_mood_enabled(state) {
-        crate::recompute_char_scales_at(state, Some(package), now)?;
+        crate::recompute_char_scales_at(state, Some(package), elapsed_at)?;
     } else if clock.is_some() {
-        crate::accrue::refresh_hire_timeline(state, package, now)?;
+        crate::accrue::refresh_hire_timeline(state, package, elapsed_at)?;
     }
     Ok(outcome)
 }
@@ -953,23 +968,17 @@ fn refresh_normal_tags_impl(
     state: &mut PlayerState,
     package: &Package,
     slot_id: i64,
-    tags: Option<&[i64]>,
-    stock: Option<Option<i64>>,
+    now: i64,
     seed: u64,
+    recorded: Option<&RefreshOutcome>,
 ) -> Result<RefreshOutcome, RuleError> {
-    if !slot_exists(state, slot_id) {
-        return Ok(RefreshOutcome {
-            changed: false,
-            tags: read_slot_tags(state, slot_id),
-            stock: None,
-        });
-    }
+    let unchanged = |state: &mut PlayerState| RefreshOutcome {
+        tags: read_slot_tags(state, slot_id),
+        stock: None,
+        recruit_only: None,
+    };
     let Some(mut rooms) = state.object_keys(&["building", "rooms", "HIRE"]) else {
-        return Ok(RefreshOutcome {
-            changed: false,
-            tags: read_slot_tags(state, slot_id),
-            stock: None,
-        });
+        return Ok(unchanged(state));
     };
     rooms.sort();
     let mut hire_room: Option<String> = None;
@@ -990,47 +999,37 @@ fn refresh_normal_tags_impl(
         }
     }
     let Some(room) = hire_room else {
-        return Ok(RefreshOutcome {
-            changed: false,
-            tags: read_slot_tags(state, slot_id),
-            stock: None,
-        });
+        return Ok(unchanged(state));
     };
-    // 重放时直接套用记录值（Some(None) = 未消耗），执行时读房间剩余次数。
-    let next_stock = match stock {
-        Some(recorded) => recorded,
+    let stock_path = ["building", "rooms", "HIRE", room.as_str(), "refreshCount"];
+    let outcome = match recorded {
+        Some(recorded) => recorded.clone(),
         None => {
-            let current = state
-                .get_i64(&["building", "rooms", "HIRE", room.as_str(), "refreshCount"])
-                .unwrap_or(0);
+            let current = state.get_i64(&stock_path).unwrap_or(0);
             if current <= 0 {
-                None
-            } else {
-                Some(current - 1)
+                return Ok(unchanged(state));
+            }
+            let data = load(package)?;
+            let mut rng = Rng::new(seed);
+            let mut tags = refresh_tags(&data, &mut rng)?;
+            let recruit_only =
+                recruit_only::guarantee(state, package, now, &data, &mut rng, &mut tags);
+            RefreshOutcome {
+                tags,
+                stock: Some(current - 1),
+                recruit_only,
             }
         }
     };
-    let Some(next_stock) = next_stock else {
-        return Ok(RefreshOutcome {
-            changed: false,
-            tags: read_slot_tags(state, slot_id),
-            stock: None,
-        });
+    let Some(next_stock) = outcome.stock else {
+        return Ok(unchanged(state));
     };
-    state.set_i64(
-        &["building", "rooms", "HIRE", room.as_str(), "refreshCount"],
-        next_stock,
-    )?;
-
-    let data = load(package)?;
-    let mut rng = Rng::new(seed);
-    let tags = tags_from_record_or_draw(tags, &data, &mut rng)?;
-    write_slot_value(state, slot_id, "tags", json!(tags))?;
-    Ok(RefreshOutcome {
-        changed: true,
-        tags,
-        stock: Some(next_stock),
-    })
+    state.set_i64(&stock_path, next_stock)?;
+    write_slot_value(state, slot_id, "tags", json!(outcome.tags))?;
+    if let Some(used) = &outcome.recruit_only {
+        used.apply(state)?;
+    }
+    Ok(outcome)
 }
 
 /// 标签 id → 名称（响应/调试用）。
