@@ -111,6 +111,8 @@ mod shop_routes;
 mod autochess_routes;
 #[path = "enemy_duel_routes.rs"]
 mod enemy_duel_routes;
+#[path = "multiplay_routes.rs"]
+mod multiplay_routes;
 #[path = "multiplay_v3_routes.rs"]
 mod multiplay_v3_routes;
 
@@ -263,15 +265,23 @@ async fn handle_inner(
     let origin = authority.as_ref()
         .map(|authority| format!("{}://{authority}", req.uri().scheme_str().unwrap_or("http"))).unwrap_or_default();
     let arkhub = path.starts_with("/activity/arkhub/") || handler == Handler::ArkhubReviewPixelArt;
-    let limit = if arkhub { Some(crate::arkhub::BODY_LIMIT) } else if path.starts_with("/gallery/") { Some(crate::gallery::BODY_LIMIT) } else { None };
+    let multiplay_log = handler == Handler::MultiplayUploadClientLog;
+    let limit = if arkhub {
+        Some(crate::arkhub::BODY_LIMIT)
+    } else if path.starts_with("/gallery/") {
+        Some(crate::gallery::BODY_LIMIT)
+    } else if multiplay_log {
+        Some(multiplay_routes::UPLOAD_BODY_LIMIT)
+    } else {
+        None
+    };
     let body = if let Some(limit) = limit {
         match http_body_util::Limited::new(req.into_body(), limit).collect().await {
             Ok(body) => body.to_bytes(), Err(_) => return Ok(bad_request()),
         }
     } else { read_body(req).await };
-    // SDK 请求可能携带手机号、姓名、身份证和验证码；本地服务不处理这些资料，
-    // 也不将它们复制进抓包环。游戏业务请求仍沿用现有脱敏与体积上限。
-    if is_user_sdk_handler(handler) || handler == Handler::ArkhubSavePixelArt {
+    // SDK 请求和客户端诊断日志可能携带个人资料，抓包仅保留请求体字节数。
+    if is_user_sdk_handler(handler) || handler == Handler::ArkhubSavePixelArt || multiplay_log {
         draft.omit_request_body(body.len());
     } else {
         draft.set_request_body(&body);
@@ -463,6 +473,20 @@ async fn handle_inner(
         | Handler::EnemyDuelMultiBattleStart
         | Handler::EnemyDuelMultiBattleFinish => {
             enemy_duel_routes::dispatch(handler, &state, &uid, &body, clock, host).await
+        }
+        Handler::MultiplayCopySquad
+        | Handler::MultiplaySquadFormation
+        | Handler::MultiplaySetSquadName
+        | Handler::MultiplayCreateTeam
+        | Handler::MultiplayJoinTeam
+        | Handler::MultiplayGetFriendTeamList
+        | Handler::MultiplayStartMatch
+        | Handler::MultiplayQueryMatch
+        | Handler::MultiplayBattleStart
+        | Handler::MultiplayBattleFinish
+        | Handler::MultiplayGetForbiddenStatus
+        | Handler::MultiplayUploadClientLog => {
+            multiplay_routes::dispatch(handler, &state, &uid, &body, clock, host).await
         }
         Handler::MultiplayV3GetInfo
         | Handler::MultiplayV3SetSquads

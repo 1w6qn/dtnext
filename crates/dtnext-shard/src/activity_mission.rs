@@ -132,6 +132,7 @@ impl ShardWorker {
                         | mission_only::ID
                         | dtnext_rules::act55side::ID
                         | dtnext_rules::interlock::ID
+                        | dtnext_rules::multiplay::ID
                 ) || dtnext_rules::halfidle::is_activity(activity_id)
                     || package.is_some_and(|package| {
                         dtnext_rules::boss_rush::is_activity(package, activity_id)
