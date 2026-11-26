@@ -51,6 +51,7 @@ mod act20side;
 mod act21side;
 mod act25side;
 mod act29side;
+mod act36side;
 
 pub(crate) use act11d0::{record_wolumonde_battle, WolumondeBattle};
 pub(crate) use act24side::{record_act24side_battle, refresh_act24side_missions};
@@ -70,6 +71,7 @@ pub(crate) use act29side::{
     act29side_reward_edition, record_act29side_battle, refresh_act29side_missions,
     refresh_tuning_missions, saved_tuning_completions,
 };
+pub(crate) use act36side::{record_act36side_clear, refresh_act36side_missions};
 
 pub enum ActivityClaim<'a> {
     Single(&'a str),
@@ -101,6 +103,7 @@ pub fn confirm_activity_missions(
             act27side::confirm(state, pkg, now, activity_id, claim)
         }
         id if act29side::is_edition(id) => act29side::confirm_missions(state, pkg, now, id, claim),
+        crate::act36side::ID => act36side::confirm_missions(state, pkg, now, claim),
         _ => Ok(MissionOutcome::default()),
     }
 }
@@ -3754,6 +3757,14 @@ fn confirm_loaded_activity_mission(
     v2: bool,
 ) -> Result<(), RuleError> {
     let mission_id = meta.id.as_str();
+    if meta.mission_group == crate::act36side::ID {
+        if !crate::act36side::entered(state)
+            || !activity_reward_window_open(state, pkg, now, meta, group)
+        {
+            return Ok(());
+        }
+        out.changed |= act36side::update_mission(state, pkg, meta, None)?;
+    }
     let is_act24side = act24side::is_edition(&meta.mission_group);
     let is_act27side = crate::act27side::is_activity(&meta.mission_group);
     if is_act24side {

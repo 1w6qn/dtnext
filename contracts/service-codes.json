@@ -503,6 +503,14 @@
    "refs": 0
   },
   {
+   "code": "CLAIM_COLLECT_REWARD",
+   "path": "/act36side/confirmDexNavReward",
+   "raw_path": "/act36side/confirmDexNavReward",
+   "match": "exact",
+   "refs": 0,
+   "note": "PC 2.7.71 Torappu.Activity.Act36side.Act36sideService.CLAIM_COLLECT_REWARD。"
+  },
+  {
     "code": "GET_INFO",
     "path": "/activity/act38side/getInfo",
     "raw_path": "/activity/act38side/getInfo",

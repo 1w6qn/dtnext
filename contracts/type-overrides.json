@@ -1502,6 +1502,20 @@
       "evidence": "2.7.71 Torappu.UI.Carving.CarvingService.SETTLE 及同族 DTO。"
     },
     {
+      "path": "/act36side/confirmDexNavReward",
+      "request": "FoodHandbookClaimCollectRewardRequest",
+      "response": "FoodHandbookClaimCollectRewardResponse",
+      "response_base": "PlayerDeltaResponse",
+      "request_fields": [
+        { "name": "actId", "ty": "string" }
+      ],
+      "response_fields": [
+        { "name": "playerDataDelta", "ty": "PlayerDataDelta" },
+        { "name": "reward", "ty": "List<RewardItemModel>" }
+      ],
+      "evidence": "PC 2.7.71 Torappu.Activity.Act36side.Act36sideService.CLAIM_COLLECT_REWARD 及同命名空间请求、响应类。"
+    },
+    {
       "path": "/activity/act38side/getInfo",
       "request": "FireworkPuzzleGetInfoRequest",
       "response": "FireworkPuzzleGetInfoResponse",

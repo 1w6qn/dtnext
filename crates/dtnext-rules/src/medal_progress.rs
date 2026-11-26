@@ -4444,7 +4444,8 @@ pub fn record_battle_stats(
     }
     let lone_trail = crate::act25side::content::stage_belongs(stats.stage_id);
     let tuning = crate::act29side::stage_belongs(stats.stage_id);
-    let battle_time = if lone_trail || tuning { started_at } else { now };
+    let terra = crate::act36side::is_stage(stats.stage_id);
+    let battle_time = if lone_trail || tuning || terra { started_at } else { now };
     let activity_open = if lone_trail {
         Some(crate::act25side::content::edition_at(pkg, battle_time, false).is_some())
     } else if crate::act24side::is_stage(stats.stage_id) {
@@ -4454,7 +4455,7 @@ pub fn record_battle_stats(
     } else if tuning {
         Some(crate::act29side::active_id(pkg, battle_time).is_some())
     } else {
-        stage_activity(pkg, stats.stage_id).map(|activity| medal_activity_open(pkg, activity, now))
+        stage_activity(pkg, stats.stage_id).map(|activity| medal_activity_open(pkg, activity, battle_time))
     };
     if activity_open == Some(false) {
         return Ok(out);
