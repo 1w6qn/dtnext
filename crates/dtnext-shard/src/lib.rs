@@ -8,6 +8,7 @@ mod act13side;
 mod act17side;
 mod act20side;
 mod act20side_social;
+mod act21side;
 mod act29side;
 mod act35side;
 mod act38side;
@@ -48,6 +49,7 @@ mod tower;
 pub use arkhub::{arkhub_pixel_publish_period, arkhub_pixel_shard, ArkhubCommand, ARKHUB_ACTIVITY_ID, ARKHUB_PIXEL_BYTES, ARKHUB_PIXEL_PUBLISH_LIMIT};
 pub use dtnext_rules::act13side::Action as Act13SideAction;
 pub use dtnext_rules::act20side::{Act20SideCommand, Act20SideScope};
+pub use dtnext_rules::act21side::Command as Act21SideCommand;
 pub use dtnext_rules::act38side::PlateSlot as FireworkPlateSlot;
 pub use dtnext_rules::act17side::{Action as Act17SideCommand, TechBranch as Act17SideTechBranch};
 pub use dtnext_rules::social_profile::SocialProfileContext;
@@ -535,6 +537,7 @@ impl ShardWorker {
         self.refresh_act17side(uid, ts)?;
         self.refresh_act20side(uid, ts)?;
         self.refresh_act29side(uid, ts)?;
+        self.refresh_act21side(uid, ts)?;
         self.refresh_act3d0(uid, ts)?;
         self.refresh_act35side(uid, ts)?;
         self.refresh_act38side(uid, ts, None)?;
@@ -604,6 +607,7 @@ impl ShardWorker {
         self.refresh_act17side(uid, ts)?;
         self.refresh_act20side(uid, ts)?;
         self.refresh_act29side(uid, ts)?;
+        self.refresh_act21side(uid, ts)?;
         self.refresh_act3d0(uid, ts)?;
         self.refresh_act35side(uid, ts)?;
         self.refresh_act38side(uid, ts, None)?;
@@ -4763,7 +4767,7 @@ impl ShardWorker {
         ))
     }
 
-    /// 通用战斗内核：/quest/battleStart（WAL op=196；开战成功才记）。
+    /// /quest/battleStart 成功后提交开战凭证和已扣除的费用。
     fn quest_battle_start(
         &mut self,
         uid: &str,
@@ -4854,6 +4858,8 @@ impl ShardWorker {
                 self.append_activity_battle(uid, now, persist::OP_ACT24SIDE, &mut prepared)?;
             } else if dtnext_rules::act12side::is_stage(&outcome.stage_id) {
                 self.append_activity_battle(uid, now, persist::OP_ACT12SIDE, &mut prepared)?;
+            } else if dtnext_rules::act21side::stage_belongs(&outcome.stage_id) {
+                self.append_activity_battle(uid, now, OP_QUEST_BATTLE_START, &mut prepared)?;
             } else {
                 let deepsea = dtnext_rules::ext::ext_get(&mut prepared, &["battle", "pendingBattle", "deepSea"]);
                 let payload = serde_json::to_vec(&serde_json::json!({
@@ -5053,6 +5059,17 @@ impl ShardWorker {
                 checkin_counter,
             )
         };
+        let stage_id = outcome.stage_id.as_deref();
+        let activity_operation = if act24_id.is_some() {
+            Some(persist::OP_ACT24SIDE)
+        } else if stage_id.is_some_and(dtnext_rules::act12side::is_stage) {
+            Some(persist::OP_ACT12SIDE)
+        } else if stage_id.is_some_and(dtnext_rules::act21side::stage_belongs) {
+            Some(OP_QUEST_BATTLE_FINISH)
+        } else {
+            None
+        };
+        let wolumonde = stage_id.is_some_and(dtnext_rules::act11d0::stage_belongs);
         if let Some(counter) = checkin_counter {
             self.commit_checkin_counter(
                 uid,
@@ -5061,34 +5078,14 @@ impl ShardWorker {
                 counter,
                 1,
             )?;
-            self.players
-                .get_mut(uid)
-                .expect("prepared battle player")
-                .publish_state(prepared);
-        } else if outcome.applied
-            && (act24_id.is_some()
-                || outcome.stage_id.as_deref().is_some_and(dtnext_rules::act12side::is_stage))
-        {
-            let operation = if act24_id.is_some() {
-                persist::OP_ACT24SIDE
-            } else {
-                persist::OP_ACT12SIDE
-            };
+        } else if let Some(operation) = activity_operation.filter(|_| outcome.applied) {
             self.append_activity_battle(uid, now, operation, &mut prepared)?;
-            self.players
-                .get_mut(uid)
-                .expect("prepared battle player")
-                .publish_state(prepared);
         } else if outcome.applied {
             let first_rewards: Vec<serde_json::Value> = outcome
                 .first_rewards
                 .iter()
                 .map(|item| item.to_json())
                 .collect();
-            let wolumonde = outcome
-                .stage_id
-                .as_deref()
-                .is_some_and(dtnext_rules::act11d0::stage_belongs);
             let activity_progress = wolumonde.then(|| serde_json::json!({
                 "missions": &outcome.wolumonde_missions,
                 "medalIds": &outcome.medals,
@@ -5135,18 +5132,22 @@ impl ShardWorker {
                 .ok_or_else(|| ShardError::unavailable("战斗持久化不可用"))?
                 .append_checked(now, uid, OP_QUEST_BATTLE_FINISH, &payload)
                 .map_err(anyhow_to_shard)?;
+        }
+        if checkin_counter.is_some() || outcome.applied {
             let player = self.players.get_mut(uid).expect("prepared battle player");
             player.publish_state(prepared);
-            if !wolumonde {
-                self.log_battle_medals(
-                    now,
-                    uid,
-                    &outcome.medals,
-                    &outcome.medal_counters,
-                    &outcome.medal_vals,
-                );
+            if checkin_counter.is_none() && activity_operation.is_none() {
+                if !wolumonde {
+                    self.log_battle_medals(
+                        now,
+                        uid,
+                        &outcome.medals,
+                        &outcome.medal_counters,
+                        &outcome.medal_vals,
+                    );
+                }
+                self.log_equip_missions(now, uid, &outcome.equip_missions);
             }
-            self.log_equip_missions(now, uid, &outcome.equip_missions);
         }
         let mut firework_opened = false;
         let outer_open = if outcome.applied && !outcome.is_practice && outcome.complete_state >= 2 {

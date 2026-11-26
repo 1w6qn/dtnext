@@ -5,12 +5,12 @@ pub(super) fn is_edition(id: &str) -> bool {
     matches!(id, "act24side" | "act24sre")
 }
 
-pub fn confirm_act24side_missions(
+pub(super) fn confirm_act24side_missions(
     state: &mut PlayerState,
     pkg: &Package,
     now: i64,
     activity_id: &str,
-    claim: WolumondeClaim<'_>,
+    claim: ActivityClaim<'_>,
 ) -> Result<MissionOutcome, RuleError> {
     let mut out = MissionOutcome::default();
     if !is_edition(activity_id) || !crate::act24side::entered(state) {
@@ -20,15 +20,15 @@ pub fn confirm_act24side_missions(
         return Ok(out);
     };
     let ids = match claim {
-        WolumondeClaim::Single(id) => {
+        ActivityClaim::Single(id) => {
             if group.mission_ids.iter().any(|member| member == id) {
                 confirm_data_only_mission(state, pkg, now, id, &mut out, true)?;
             }
             return Ok(out);
         }
-        WolumondeClaim::List(ids) => ids,
-        WolumondeClaim::Group(id) if id == activity_id => &group.mission_ids,
-        WolumondeClaim::Group(_) => return Ok(out),
+        ActivityClaim::List(ids) => ids,
+        ActivityClaim::Group(id) if id == activity_id => &group.mission_ids,
+        ActivityClaim::Group(_) => return Ok(out),
     };
     let mut seen = HashSet::new();
     for id in ids

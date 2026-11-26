@@ -3,6 +3,94 @@
   "note": "启发式（路径分词 vs 类名）匹配不到的路径，由人工核对反编译客户端后补上。每条必须带 evidence。",
   "overrides": [
     {
+      "path": "/siracusaMap/avgItemCardGain",
+      "request": "SiracusaMapAvgItemCardGainRequest",
+      "response": "SiracusaMapAvgItemCardGainResponse",
+      "request_fields": [
+        { "name": "groupId", "ty": "string" },
+        { "name": "taskId", "ty": "string" },
+        { "name": "itemCardId", "ty": "string" }
+      ],
+      "response_fields": [
+        { "name": "playerDataDelta", "ty": "PlayerDataDelta" },
+        { "name": "pushMessage", "ty": "List<PlayerPushMessage>" }
+      ],
+      "evidence": "PC 2.7.71 Torappu.UI.SiracusaMap.SiracusaMapService.AVG_ITEM_CARD_GAIN 与同命名空间 SiracusaMapAvgItemCardGainRequest/Response。"
+    },
+    {
+      "path": "/siracusaMap/avgOptionSelect",
+      "request": "SiracusaMapAvgOptionSelectRequest",
+      "response": "SiracusaMapAvgOptionSelectResponse",
+      "request_fields": [
+        { "name": "groupId", "ty": "string" },
+        { "name": "taskId", "ty": "string" },
+        { "name": "optionId", "ty": "string" }
+      ],
+      "response_fields": [
+        { "name": "playerDataDelta", "ty": "PlayerDataDelta" },
+        { "name": "pushMessage", "ty": "List<PlayerPushMessage>" }
+      ],
+      "evidence": "PC 2.7.71 Torappu.UI.SiracusaMap.SiracusaMapService.AVG_OPTION_SELECT 与同命名空间 SiracusaMapAvgOptionSelectRequest/Response。"
+    },
+    {
+      "path": "/siracusaMap/avgTaskFinish",
+      "request": "SiracusaMapAvgTaskFinishRequest",
+      "response": "SiracusaMapAvgTaskFinishResponse",
+      "request_fields": [
+        { "name": "groupId", "ty": "string" },
+        { "name": "taskId", "ty": "string" }
+      ],
+      "response_fields": [
+        { "name": "playerDataDelta", "ty": "PlayerDataDelta" },
+        { "name": "pushMessage", "ty": "List<PlayerPushMessage>" }
+      ],
+      "evidence": "PC 2.7.71 Torappu.UI.SiracusaMap.SiracusaMapService.AVG_TASK_FINISH 与同命名空间 SiracusaMapAvgTaskFinishRequest/Response。"
+    },
+    {
+      "path": "/siracusaMap/cardSelect",
+      "request": "SiracusaMapCharCardSelectRequest",
+      "response": "SiracusaMapCharCardSelectResponse",
+      "request_fields": [
+        { "name": "groupId", "ty": "string" },
+        { "name": "cardId", "ty": "string" }
+      ],
+      "response_fields": [
+        { "name": "playerDataDelta", "ty": "PlayerDataDelta" },
+        { "name": "pushMessage", "ty": "List<PlayerPushMessage>" }
+      ],
+      "evidence": "PC 2.7.71 Torappu.UI.SiracusaMap.SiracusaMapService.CHAR_CARD_SELECT 与同命名空间 SiracusaMapCharCardSelectRequest/Response。"
+    },
+    {
+      "path": "/siracusaMap/operaCommentLike",
+      "request": "SiracusaMapOperaCommentLikeRequest",
+      "response": "SiracusaMapOperaCommentLikeResponse",
+      "request_fields": [
+        { "name": "groupId", "ty": "string" },
+        { "name": "operaId", "ty": "string" },
+        { "name": "commentId", "ty": "string" }
+      ],
+      "response_fields": [
+        { "name": "playerDataDelta", "ty": "PlayerDataDelta" },
+        { "name": "pushMessage", "ty": "List<PlayerPushMessage>" }
+      ],
+      "evidence": "PC 2.7.71 Torappu.UI.SiracusaMap.SiracusaMapService.AVG_OPERA_COMMENT_LIKE 与同命名空间 SiracusaMapOperaCommentLikeRequest/Response。"
+    },
+    {
+      "path": "/siracusaMap/taskRingGainReward",
+      "request": "SiracusaTaskRingGainRewardRequest",
+      "response": "SiracusaTaskRingGainRewardResponse",
+      "request_fields": [
+        { "name": "groupId", "ty": "string" },
+        { "name": "taskRingId", "ty": "string" }
+      ],
+      "response_fields": [
+        { "name": "playerDataDelta", "ty": "PlayerDataDelta" },
+        { "name": "pushMessage", "ty": "List<PlayerPushMessage>" },
+        { "name": "items", "ty": "List<RewardItemModel>" }
+      ],
+      "evidence": "PC 2.7.71 Torappu.UI.SiracusaMap.SiracusaMapService.TASK_RING_GAIN_REWARD 与同命名空间 SiracusaTaskRingGainRewardRequest/Response。"
+    },
+    {
       "path": "/activity/act13side/dailyMissionRandom",
       "request": "Act13SideDailyMissionSearchRequest",
       "response": "Act13SideDailyMissionSearchResponse",
