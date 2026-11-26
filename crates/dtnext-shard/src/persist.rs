@@ -1559,3 +1559,5 @@ pub const OP_ACT42D0: u16 = 348;
 pub const OP_TEAM_QUEST: u16 = 349;
 /// 次生预案的活动进度、生产余量和战斗回执由 OP_USER_COMMIT_V2 恢复。
 pub const OP_HALFIDLE: u16 = 350;
+/// 别传活动的钱包、战斗凭证及结算分区随 OP_USER_COMMIT_V2 恢复。
+pub const OP_ACT9D0: u16 = 351;
