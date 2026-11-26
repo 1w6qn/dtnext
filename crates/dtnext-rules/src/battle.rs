@@ -560,7 +560,8 @@ fn apply_battle_favor(
         || crate::act44side::stage_belongs(stage)
         || crate::act45side::stage_belongs(stage)
         || snow_mountain::stage_belongs(stage)
-        || crate::act54side::stage_belongs(stage);
+        || crate::act54side::stage_belongs(stage)
+        || crate::act55side::stage_belongs(stage);
     for inst in squad_inst_ids(squad) {
         let mut points = gain as f64;
         if obsidian_bonus.contains(&inst) {
@@ -598,6 +599,7 @@ fn apply_battle_favor(
                     || snow_mountain::favor_bonus(package, stage, started_at, &char_id)
                     || (crate::act54side::stage_belongs(stage)
                         && crate::act54side::favor_bonus(package, stage, started_at, &char_id))
+                    || crate::act55side::favor_bonus(package, stage, started_at, &char_id)
                 {
                     points *= 1.5;
                 }
@@ -894,6 +896,7 @@ pub(crate) fn resolve_player_stage_at(
         || (crate::act54side::stage_belongs(&stage.stage_id) && !crate::act54side::entered(state))
         || (crate::story_collection::stage_belongs(package, &stage.stage_id)
             && !crate::story_collection::entered(state))
+        || (crate::act55side::stage_belongs(&stage.stage_id) && !crate::act55side::entered(state))
     {
         return None;
     }
@@ -1010,6 +1013,9 @@ pub(super) fn squad_char_stats(state: &mut PlayerState, squad: &Value) -> Vec<(S
 pub fn stage_not_open_yet(package: &Package, stage_id: &str, now: i64) -> bool {
     if let Some(open) = crate::story_collection::stage_gate(package, stage_id, now) {
         return !open;
+    }
+    if crate::act55side::stage_belongs(stage_id) {
+        return !crate::act55side::stage_open(package, stage_id, now);
     }
     if crate::act54side::stage_belongs(stage_id) {
         return !crate::act54side::stage_open(package, stage_id, now);
@@ -1935,7 +1941,10 @@ fn battle_start_checked(
         battle_id: String::new(),
         ..Default::default()
     };
-    if requested.is_empty() || (options.is_retro && act32side::stage_belongs(requested)) {
+    if requested.is_empty()
+        || (options.is_retro
+            && (act32side::stage_belongs(requested) || crate::act55side::stage_belongs(requested)))
+    {
         return Ok(rejected);
     }
     let Some(package) = package else {
@@ -2393,6 +2402,7 @@ fn battle_finish_checked(
         || crate::act38side::stage_belongs(&stage_id)
         || crate::act42side::stage_belongs(&stage_id)
         || snow_mountain::stage_belongs(&stage_id)
+        || crate::act55side::stage_belongs(&stage_id)
     {
         merge_activity_battle_stats(&mut report, battle_data);
     }
@@ -2753,6 +2763,7 @@ fn battle_finish_checked(
         act20side::refresh_workshop(state, package, now)?;
     }
     if outcome.complete_times_delta > 0 && !campaign_entry {
+        crate::mission::advance_act55side_missions(state, package, started_at, &stage.stage_id)?;
         outcome.tarot = crate::act54side::battle_clear(
             state, package, now, started_at, &stage, &battle_id, state_before >= 2,
         )?;
@@ -2831,7 +2842,7 @@ fn battle_finish_checked(
     }
     grant_player_exp(state, Some(package), outcome.exp_gain)?;
     // 实际发放的掉落写入 WAL，重放使用已记录的奖励。
-    let (mut drop_bundles, mut unusual_bundles, mut additional_bundles, furniture_bundles) =
+    let (mut drop_bundles, mut unusual_bundles, mut additional_bundles, mut furniture_bundles) =
         if campaign_entry {
             Default::default()
         } else if let Some((normal, furniture)) = crate::act19side::drops::roll(
@@ -2933,6 +2944,10 @@ fn battle_finish_checked(
         crate::act54side::adjust_drops(
             package, started_at, &stage, victory_state, &battle_id,
             &mut first_reward_bundles, &mut drop_bundles,
+        );
+        crate::act55side::adjust_drops(
+            package, started_at, &stage, victory_state, &battle_id,
+            &mut first_reward_bundles, &mut drop_bundles, &mut furniture_bundles,
         );
     }
     if let Some(entry) = obsidian_entry {

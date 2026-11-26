@@ -60,6 +60,7 @@ mod act44side;
 mod act45side;
 mod act46side;
 mod act54side;
+mod act55side;
 
 pub(crate) use act11d0::{record_wolumonde_battle, WolumondeBattle};
 pub(crate) use act24side::{record_act24side_battle, refresh_act24side_missions};
@@ -92,6 +93,8 @@ pub(crate) use act45side::record_act45side_battle;
 pub use act45side::refresh_act45side_missions;
 pub(crate) use act46side::{record_act46side_battle, refresh_act46side_missions};
 pub(crate) use act54side::refresh_act54side_missions;
+pub(crate) use act55side::advance_act55side_missions;
+pub use act55side::refresh_act55side_missions;
 
 pub enum ActivityClaim<'a> {
     Single(&'a str),
@@ -140,6 +143,7 @@ pub fn confirm_activity_missions(
             act46side::confirm(state, pkg, now, activity_id, claim)
         }
         crate::act54side::ID => act54side::confirm(state, pkg, now, claim),
+        crate::act55side::ID => act55side::confirm(state, pkg, now, claim),
         _ => Ok(MissionOutcome::default()),
     }
 }

@@ -42,6 +42,13 @@ pub fn submit_trap_squad(
     {
         return Ok(rejected());
     }
+    if domain.map(str::trim) == Some(crate::act55side::TRAP_DOMAIN)
+        && !package.zip(squad).is_some_and(|(package, squad)| {
+            crate::act55side::valid_trap_squad(state, package, now, squad)
+        })
+    {
+        return Ok(rejected());
+    }
     set_trap_squad(state, domain, squad)
 }
 
