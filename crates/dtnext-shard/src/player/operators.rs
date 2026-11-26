@@ -33,12 +33,13 @@ impl PlayerWorker {
     /// 模块 #5：/charBuild/upgradeSkill 的规则处理（逐档累计扣费）。
     pub(crate) fn upgrade_skill_response(
         &mut self,
+        now: i64,
         char_inst_id: i64,
         target_level: i64,
         package: Option<&Package>,
     ) -> ShardResult {
         let outcome =
-            dtnext_rules::upgrade_skill(&mut self.player, package, char_inst_id, target_level)
+            dtnext_rules::upgrade_skill(&mut self.player, package, now, char_inst_id, target_level)
                 .map_err(ShardError::from)?;
         tracing::info!(
             char_inst_id,
@@ -234,7 +235,7 @@ impl PlayerWorker {
         package: Option<&Package>,
     ) -> ShardResult {
         let outcome = with_building_growth(&mut self.player, package, char_inst_id, now, |state| {
-            dtnext_rules::upgrade_char(state, package, char_inst_id, exp_mats)
+            dtnext_rules::upgrade_char(state, package, now, char_inst_id, exp_mats)
         })
         .map_err(ShardError::from)?;
         tracing::info!(
@@ -259,7 +260,7 @@ impl PlayerWorker {
         package: Option<&Package>,
     ) -> ShardResult {
         let outcome = with_building_growth(&mut self.player, package, char_inst_id, now, |state| {
-            dtnext_rules::evolve_char(state, package, char_inst_id, dest_evolve_phase)
+            dtnext_rules::evolve_char(state, package, now, char_inst_id, dest_evolve_phase)
         })
         .map_err(ShardError::from)?;
         tracing::info!(
@@ -396,6 +397,7 @@ impl PlayerWorker {
     /// 模块 #6：/charBuild/unlockEquipment 的规则处理。
     pub(crate) fn unlock_equipment_response(
         &mut self,
+        now: i64,
         char_inst_id: i64,
         template_id: Option<&str>,
         equip_id: &str,
@@ -404,6 +406,7 @@ impl PlayerWorker {
         let outcome = dtnext_rules::unlock_equipment(
             &mut self.player,
             package,
+            now,
             char_inst_id,
             template_id,
             equip_id,
@@ -423,6 +426,7 @@ impl PlayerWorker {
     /// 模块 #6：/charBuild/upgradeEquipment 的规则处理。
     pub(crate) fn upgrade_equipment_response(
         &mut self,
+        now: i64,
         char_inst_id: i64,
         template_id: Option<&str>,
         equip_id: &str,
@@ -432,6 +436,7 @@ impl PlayerWorker {
         let outcome = dtnext_rules::upgrade_equipment(
             &mut self.player,
             package,
+            now,
             char_inst_id,
             template_id,
             equip_id,

@@ -309,6 +309,23 @@ impl ShardWorker {
         })
     }
 
+    pub(super) fn commit_prepared_request_checked(
+        &mut self,
+        uid: &str,
+        now: i64,
+        op: u16,
+        payload: serde_json::Value,
+        action: impl FnOnce(&mut PlayerWorker, Option<&Package>) -> ShardResult,
+    ) -> ShardResult {
+        self.commit_staged_request(uid, action, |worker, staged, reply| {
+            let player = worker.players.get(uid).expect("player was prepared");
+            if staged.version() != player.player.version() {
+                worker.append_optional_checked_json(uid, now, op, &payload)?;
+            }
+            Ok(reply)
+        })
+    }
+
     /// Tower 规则和响应先在候选状态完成；有 WAL 载荷时检查追加结果后才发布。
     pub(super) fn commit_tower_request(
         &mut self,

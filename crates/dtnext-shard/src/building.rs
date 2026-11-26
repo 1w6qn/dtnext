@@ -49,6 +49,7 @@ pub(super) fn apply_workshop(
     rng: &mut impl WorkshopRng,
     version: i64,
 ) -> Result<SynthesisOutcome, dtnext_rules::RuleError> {
+    let event_time = now;
     let clock = if version >= 2 {
         dtnext_rules::accrue::building_clock(state)
     } else {
@@ -72,7 +73,7 @@ pub(super) fn apply_workshop(
     )? else {
         return Ok(SynthesisOutcome::default());
     };
-    let outcome = dtnext_rules::apply_workshop_synthesis(state, &plan)?;
+    let outcome = dtnext_rules::apply_workshop_synthesis(state, package, event_time, &plan)?;
     if version >= 4 {
         dtnext_rules::workshop_synth::enable_fixed_workshop_charge(state, now)?;
         dtnext_rules::workshop::apply_workshop_projection(state, package)?;

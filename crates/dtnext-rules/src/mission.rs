@@ -60,6 +60,7 @@ mod act44side;
 mod act45side;
 mod act53side;
 mod act54side;
+pub mod mission_only;
 
 pub(crate) use act11d0::{record_wolumonde_battle, WolumondeBattle};
 pub(crate) use act24side::{record_act24side_battle, refresh_act24side_missions};
@@ -107,6 +108,7 @@ pub fn confirm_activity_missions(
     claim: ActivityClaim<'_>,
 ) -> Result<MissionOutcome, RuleError> {
     match activity_id {
+        mission_only::ID => mission_only::confirm(state, pkg, now, claim),
         crate::act11d0::ORIGINAL | crate::act11d0::RERUN => {
             act11d0::confirm_wolumonde_missions(state, pkg, now, activity_id, claim)
         }
@@ -3711,6 +3713,12 @@ fn confirm_loaded_activity_mission(
     v2: bool,
 ) -> Result<(), RuleError> {
     let mission_id = meta.id.as_str();
+    let is_mission_only = meta.mission_group == mission_only::ID;
+    if is_mission_only
+        && (!mission_only::reward_open(pkg, now) || !mission_only::objective_complete(state, meta))
+    {
+        return Ok(());
+    }
     let is_act54side = meta.mission_group == crate::act54side::ID;
     if is_act54side {
         if !crate::act54side::entered(state)
@@ -3853,6 +3861,8 @@ fn confirm_loaded_activity_mission(
         std::borrow::Cow::Owned(act38side::rerun_rewards(state, pkg, meta)?)
     } else if gunsmith {
         std::borrow::Cow::Owned(act42side::claim_rewards(state, pkg, meta)?)
+    } else if is_mission_only {
+        std::borrow::Cow::Owned(mission_only::task_rewards(pkg, meta)?)
     } else if meta.mission_group == act44side::RERUN {
         std::borrow::Cow::Owned(act44side::rerun_rewards(state, pkg, meta)?)
     } else if meta.mission_group == crate::act13d5::RERUN {
@@ -4265,6 +4275,9 @@ fn confirm_mission_group_version(
     group_id: &str,
     v2: bool,
 ) -> Result<MissionOutcome, RuleError> {
+    if group_id == mission_only::ID {
+        return mission_only::confirm_group(state, pkg, now, v2);
+    }
     let mut out = MissionOutcome::default();
     if state
         .get_i64(&["mission", "missionGroups", group_id])

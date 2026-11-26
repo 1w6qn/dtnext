@@ -1588,8 +1588,11 @@ fn push_item(items: &mut Vec<(String, i64)>, item_id: &str, count: i64) {
 /// 执行计划：扣成本/手续费/心情、加主产物与副产物、写蓄力计数与恢复计数。
 pub fn apply_workshop_synthesis(
     state: &mut PlayerState,
+    package: &Package,
+    now: i64,
     plan: &SynthesisPlan,
 ) -> Result<SynthesisOutcome, RuleError> {
+    let gold_before = state.get_i64(&["status", "gold"]).unwrap_or(0);
     for (ty, id, total) in &plan.costs {
         if *total <= 0 {
             continue;
@@ -1606,6 +1609,13 @@ pub fn apply_workshop_synthesis(
         let gold = state.get_i64(&["status", "gold"]).unwrap_or(0);
         state.set_i64(&["status", "gold"], (gold - fee).max(0))?;
     }
+    let gold_after = state.get_i64(&["status", "gold"]).unwrap_or(0);
+    crate::mission::mission_only::record_gold(
+        state,
+        package,
+        now,
+        gold_before.saturating_sub(gold_after),
+    )?;
     if let Some(inst) = plan.workshop_char {
         let cost = plan.ap_cost_per * plan.applied;
         let key = inst.to_string();
@@ -1685,6 +1695,7 @@ pub fn workshop_synthesis(
     state: &mut PlayerState,
     formulas: &HashMap<String, WorkshopFormula>,
     package: &Package,
+    now: i64,
     formula_id: &str,
     times: i64,
 ) -> Result<SynthesisOutcome, RuleError> {
@@ -1698,7 +1709,7 @@ pub fn workshop_synthesis(
         Some(plan) => {
             let item_id = plan.item_id.clone();
             let produced = plan.item_count.saturating_mul(plan.applied);
-            let outcome = apply_workshop_synthesis(state, &plan)?;
+            let outcome = apply_workshop_synthesis(state, package, now, &plan)?;
             enable_fixed_workshop_charge(state, 1)?;
             crate::workshop::apply_workshop_projection(state, package)?;
             if produced > 0 {

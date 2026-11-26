@@ -135,6 +135,10 @@ fn charge(
             if held < amount {
                 return Ok(false);
             }
+            if ty == "GOLD" {
+                crate::item::debit_gold(state, package, now, amount)?;
+                return Ok(true);
+            }
             if let Some(field) = status_field(ty) {
                 state.set_i64(&["status", field], held - amount)?;
                 return Ok(true);

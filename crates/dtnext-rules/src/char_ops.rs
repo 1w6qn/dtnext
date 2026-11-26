@@ -387,11 +387,15 @@ pub(crate) fn costs_affordable(state: &mut PlayerState, costs: &[CharCostItem]) 
 }
 
 /// 扣减材料（先校验后扣，避免半途失败）。
-pub(crate) fn pay_costs(state: &mut PlayerState, costs: &[CharCostItem]) -> Result<(), RuleError> {
+pub(crate) fn pay_costs(
+    state: &mut PlayerState,
+    package: &Package,
+    now: i64,
+    costs: &[CharCostItem],
+) -> Result<(), RuleError> {
     for cost in costs {
         if cost.ty == "GOLD" {
-            let gold = state.get_i64(&["status", "gold"]).unwrap_or(0);
-            state.set_i64(&["status", "gold"], gold - cost.count)?;
+            crate::item::debit_gold(state, Some(package), now, cost.count)?;
         } else {
             state.inventory_add(&cost.id, -cost.count)?;
         }
@@ -447,6 +451,7 @@ pub fn set_default_skill(
 pub fn upgrade_skill(
     state: &mut PlayerState,
     package: Option<&Package>,
+    now: i64,
     char_inst_id: i64,
     target_level: i64,
 ) -> Result<CharOutcome, RuleError> {
@@ -483,7 +488,7 @@ pub fn upgrade_skill(
     if !costs_affordable(state, &plan.costs) {
         return Ok(CharOutcome::empty(char_inst_id));
     }
-    pay_costs(state, &plan.costs)?;
+    pay_costs(state, package, now, &plan.costs)?;
     set_char_value(
         state,
         char_inst_id,

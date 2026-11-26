@@ -59,6 +59,7 @@ impl PlayerWorker {
         let timed = self.accrue_before_building_action(ts)?;
         let outcome = dtnext_rules::settle_manufacture(
             &mut self.player,
+            self.package.as_deref(),
             formulas,
             room_slot_ids,
             supplement,
@@ -473,8 +474,14 @@ impl PlayerWorker {
         self.accrue_before_trade(trading, ts)?;
         let mission_items =
             delivery_mission_items(&mut self.player, room_slot_ids, DeliverySelection::All);
-        let outcome = dtnext_rules::settle_sale(&mut self.player, trading, room_slot_ids, ts)
-            .map_err(ShardError::from)?;
+        let outcome = dtnext_rules::settle_sale(
+            &mut self.player,
+            self.package.as_deref(),
+            trading,
+            room_slot_ids,
+            ts,
+        )
+        .map_err(ShardError::from)?;
         if outcome.settled_orders > 0 {
             let package = self.package.clone();
             dtnext_rules::recompute_char_scales_at(&mut self.player, package.as_deref(), ts)
@@ -516,8 +523,14 @@ impl PlayerWorker {
             .unwrap_or(DeliverySelection::First);
         let mission_items =
             delivery_mission_items(&mut self.player, &[slot_id.to_string()], selection);
-        let outcome = dtnext_rules::delivery_order(&mut self.player, slot_id, order_id)
-            .map_err(ShardError::from)?;
+        let outcome = dtnext_rules::delivery_order(
+            &mut self.player,
+            self.package.as_deref(),
+            ts,
+            slot_id,
+            order_id,
+        )
+        .map_err(ShardError::from)?;
         if outcome.delivered {
             let package = self.package.clone();
             dtnext_rules::recompute_char_scales_at(&mut self.player, package.as_deref(), ts)
@@ -559,8 +572,13 @@ impl PlayerWorker {
         let mission_items =
             delivery_mission_items(&mut self.player, slot_list, DeliverySelection::All);
         let orders = mission_items.len() as i64;
-        let delivered =
-            dtnext_rules::delivery_batch(&mut self.player, slot_list).map_err(ShardError::from)?;
+        let delivered = dtnext_rules::delivery_batch(
+            &mut self.player,
+            self.package.as_deref(),
+            ts,
+            slot_list,
+        )
+        .map_err(ShardError::from)?;
         if orders > 0 {
             let package = self.package.clone();
             dtnext_rules::recompute_char_scales_at(&mut self.player, package.as_deref(), ts)
@@ -971,7 +989,7 @@ impl PlayerWorker {
     ) -> std::result::Result<ShardReply, RuleError> {
         let outcome = dtnext_rules::construction::apply_timed_change(
             &mut self.player, package, now,
-            |state| dtnext_rules::upgrade_room(state, package, room_slot_id, target_level),
+            |state| dtnext_rules::upgrade_room(state, package, now, room_slot_id, target_level),
             |outcome| outcome.upgraded,
         )?;
         if let Some(reject) = outcome.reject.as_ref() {
