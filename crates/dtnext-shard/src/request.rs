@@ -2505,6 +2505,13 @@ pub enum ShardRequest {
         args: serde_json::Value,
         reply: oneshot::Sender<ShardResult>,
     },
+    AutoChessVerify1 {
+        uid: String,
+        now: i64,
+        action: &'static str,
+        args: serde_json::Value,
+        reply: oneshot::Sender<ShardResult>,
+    },
     EnemyDuelCommand {
         uid: String,
         now: i64,
@@ -2823,6 +2830,7 @@ impl ShardRequest {
             | Self::VecBreakOriginalFinish { uid, now, .. }
             | Self::Rlv2 { uid, now, .. } => Some((uid.as_str(), *now)),
             Self::AutoChess { .. }
+            | Self::AutoChessVerify1 { .. }
             | Self::EnemyDuelCommand { .. }
             | Self::MultiplayV3 { .. }
             | Self::Multiplay { .. }

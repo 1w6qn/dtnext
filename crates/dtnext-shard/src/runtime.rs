@@ -48,6 +48,9 @@ pub(super) fn run_shard(
             ShardRequest::AutoChess { uid, now, action, args, reply } => {
                 let _ = reply.send(worker.autochess_command(&uid, now, action, &args));
             }
+            ShardRequest::AutoChessVerify1 { uid, now, action, args, reply } => {
+                let _ = reply.send(worker.autochess_verify1_command(&uid, now, action, &args));
+            }
             ShardRequest::EnemyDuelCommand { uid, now, action, args, reply } => {
                 let _ = reply.send(worker.enemy_duel_command(&uid, now, &action, &args));
             }

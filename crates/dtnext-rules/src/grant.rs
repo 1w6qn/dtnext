@@ -507,6 +507,10 @@ pub fn grant_rewards(
     let mut out: Vec<GrantedItem> = Vec::new();
     for reward in rewards {
         if let Some(package) = package.filter(|_| reward.item_type == "ACTIVITY_ITEM" && reward.count > 0) {
+            if let Some(granted) = crate::autochess_verify1::progression::grant_points(state, package, now, reward)? {
+                merge_items(&mut out, granted);
+                continue;
+            }
             if let Some(granted) = crate::multiplay_verify2::grant_points(state, package, now, reward)? {
                 merge_items(&mut out, granted);
                 continue;

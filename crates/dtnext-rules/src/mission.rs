@@ -178,6 +178,7 @@ pub fn confirm_activity_missions(
             act44side::confirm_informant_missions(state, pkg, now, id, claim)
         }
         crate::act45side::ID => act45side::confirm(state, pkg, now, claim),
+        crate::autochess_verify1::ID => crate::autochess_verify1::progression::confirm_missions(state, pkg, now, claim),
         crate::halfidle::ID => halfidle::confirm(state, pkg, now, claim),
         crate::act46side::ORIGINAL | crate::act46side::RERUN => {
             act46side::confirm(state, pkg, now, activity_id, claim)
@@ -4291,6 +4292,15 @@ fn confirm_one_version(
 ) -> Result<(), RuleError> {
     if mission_id.starts_with("newguide_") {
         return guide_v3::confirm(state, pkg, now, mission_id, out);
+    }
+    if mission_id.starts_with("1vautochessActivity_") {
+        let granted = crate::autochess_verify1::progression::confirm_missions(
+            state, pkg, now, ActivityClaim::Single(mission_id),
+        )?;
+        merge_items(&mut out.items, granted.items);
+        out.reward_items.extend(granted.reward_items);
+        out.changed |= granted.changed;
+        return Ok(());
     }
     let Some(meta) = load_mission(pkg, mission_id) else {
         return confirm_data_only_mission(state, pkg, now, mission_id, out, v2);

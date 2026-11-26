@@ -230,6 +230,48 @@ pub enum Handler {
     ArkhubSetSquad,
     /// `arkhub-sync-info`
     ArkhubSyncInfo,
+    /// `auto-chess-verify1-battle-finish`
+    AutoChessVerify1BattleFinish,
+    /// `auto-chess-verify1-battle-start`
+    AutoChessVerify1BattleStart,
+    /// `auto-chess-verify1-buy`
+    AutoChessVerify1Buy,
+    /// `auto-chess-verify1-choose-band`
+    AutoChessVerify1ChooseBand,
+    /// `auto-chess-verify1-choose-talent`
+    AutoChessVerify1ChooseTalent,
+    /// `auto-chess-verify1-freeze-store`
+    AutoChessVerify1FreezeStore,
+    /// `auto-chess-verify1-get-friend-char-assist-list`
+    AutoChessVerify1GetFriendCharAssistList,
+    /// `auto-chess-verify1-refresh-store`
+    AutoChessVerify1RefreshStore,
+    /// `auto-chess-verify1-remove-chess-pool-char`
+    AutoChessVerify1RemoveChessPoolChar,
+    /// `auto-chess-verify1-round-battle-finish`
+    AutoChessVerify1RoundBattleFinish,
+    /// `auto-chess-verify1-round-battle-start`
+    AutoChessVerify1RoundBattleStart,
+    /// `auto-chess-verify1-sale`
+    AutoChessVerify1Sale,
+    /// `auto-chess-verify1-set-chess-pool-assist`
+    AutoChessVerify1SetChessPoolAssist,
+    /// `auto-chess-verify1-set-chess-pool-deploy`
+    AutoChessVerify1SetChessPoolDeploy,
+    /// `auto-chess-verify1-set-chess-pool-diy-char`
+    AutoChessVerify1SetChessPoolDiyChar,
+    /// `auto-chess-verify1-settle-game`
+    AutoChessVerify1SettleGame,
+    /// `auto-chess-verify1-start-game`
+    AutoChessVerify1StartGame,
+    /// `auto-chess-verify1-sync-chess-pool`
+    AutoChessVerify1SyncChessPool,
+    /// `auto-chess-verify1-update-store`
+    AutoChessVerify1UpdateStore,
+    /// `auto-chess-verify1-use-spell`
+    AutoChessVerify1UseSpell,
+    /// `auto-chess-verify1-wear-equipment`
+    AutoChessVerify1WearEquipment,
     /// `boss-rush-battle-finish`
     BossRushBattleFinish,
     /// `boss-rush-battle-start`
@@ -1346,7 +1388,7 @@ pub struct Endpoint {
     pub client_types: bool,
 }
 
-pub const ENDPOINT_COUNT: usize = 670;
+pub const ENDPOINT_COUNT: usize = 691;
 
 pub static ENDPOINTS: &[Endpoint] = &[
     Endpoint { service: "/account/login", path: "/account/login", method: Method::Post, request: Some("LoginRequest"), response: "LoginResponse", envelope: EnvelopeKind::Plain, priority: 0, status: 200, implemented: true, source: "client-observed", handler: Some(Handler::Login), auth: false, client_surface: true, client_types: true },
@@ -1456,6 +1498,27 @@ pub static ENDPOINTS: &[Endpoint] = &[
     Endpoint { service: "/activity/arkhub/setSecretary", path: "/activity/arkhub/setSecretary", method: Method::Post, request: Some("ActArkhubSetSecretaryRequest"), response: "ActArkhubSetSecretaryResponse", envelope: EnvelopeKind::Delta, priority: 1, status: 200, implemented: true, source: "client-decompiled", handler: Some(Handler::ArkhubSetSecretary), auth: true, client_surface: false, client_types: false },
     Endpoint { service: "/activity/arkhub/setSquad", path: "/activity/arkhub/setSquad", method: Method::Post, request: Some("ActArkhubSetSquadRequest"), response: "ActArkhubSetSquadResponse", envelope: EnvelopeKind::Delta, priority: 1, status: 200, implemented: true, source: "client-decompiled", handler: Some(Handler::ArkhubSetSquad), auth: true, client_surface: false, client_types: false },
     Endpoint { service: "/activity/arkhub/syncInfo", path: "/activity/arkhub/syncInfo", method: Method::Post, request: Some("ActArkhubSyncInfoRequest"), response: "ActArkhubSyncInfoResponse", envelope: EnvelopeKind::Delta, priority: 1, status: 200, implemented: true, source: "client-decompiled", handler: Some(Handler::ArkhubSyncInfo), auth: true, client_surface: false, client_types: false },
+    Endpoint { service: "/activity/autoChess/battleFinish", path: "/activity/autoChess/battleFinish", method: Method::Post, request: Some("Act1VAutoChessBattleFinishRequest"), response: "Act1VAutoChessBattleFinishResponse", envelope: EnvelopeKind::Delta, priority: 1, status: 200, implemented: true, source: "client-decompiled", handler: Some(Handler::AutoChessVerify1BattleFinish), auth: true, client_surface: true, client_types: false },
+    Endpoint { service: "/activity/autoChess/battleStart", path: "/activity/autoChess/battleStart", method: Method::Post, request: Some("Act1VAutoChessBattleStartRequest"), response: "Act1VAutoChessBattleStartResponse", envelope: EnvelopeKind::Delta, priority: 1, status: 200, implemented: true, source: "client-decompiled", handler: Some(Handler::AutoChessVerify1BattleStart), auth: true, client_surface: true, client_types: false },
+    Endpoint { service: "/activity/autoChess/buy", path: "/activity/autoChess/buy", method: Method::Post, request: Some("AutoChessBuyRequest"), response: "AutoChessInGameCommonResponse", envelope: EnvelopeKind::Delta, priority: 1, status: 200, implemented: true, source: "client-decompiled", handler: Some(Handler::AutoChessVerify1Buy), auth: true, client_surface: true, client_types: false },
+    Endpoint { service: "/activity/autoChess/chooseBand", path: "/activity/autoChess/chooseBand", method: Method::Post, request: Some("Act1VAutoChessChooseBandRequest"), response: "Act1VAutoChessChooseBandResponse", envelope: EnvelopeKind::Delta, priority: 1, status: 200, implemented: true, source: "client-decompiled", handler: Some(Handler::AutoChessVerify1ChooseBand), auth: true, client_surface: true, client_types: false },
+    Endpoint { service: "/activity/autoChess/chooseTalent", path: "/activity/autoChess/chooseTalent", method: Method::Post, request: Some("AutoChessChooseTalentRequest"), response: "AutoChessInGameCommonResponse", envelope: EnvelopeKind::Delta, priority: 1, status: 200, implemented: true, source: "client-decompiled", handler: Some(Handler::AutoChessVerify1ChooseTalent), auth: true, client_surface: true, client_types: false },
+    Endpoint { service: "/activity/autoChess/freezeStore", path: "/activity/autoChess/freezeStore", method: Method::Post, request: Some("AutoChessFreezeStoreRequest"), response: "AutoChessInGameCommonResponse", envelope: EnvelopeKind::Delta, priority: 1, status: 200, implemented: true, source: "client-decompiled", handler: Some(Handler::AutoChessVerify1FreezeStore), auth: true, client_surface: true, client_types: false },
+    Endpoint { service: "/activity/autoChess/getFriendCharAssistList", path: "/activity/autoChess/getFriendCharAssistList", method: Method::Post, request: Some("Act1VAutoChessGetFriendAssistListRequest"), response: "Act1VAutoChessGetFriendAssistListResponse", envelope: EnvelopeKind::Delta, priority: 1, status: 200, implemented: true, source: "client-decompiled", handler: Some(Handler::AutoChessVerify1GetFriendCharAssistList), auth: true, client_surface: true, client_types: false },
+    Endpoint { service: "/activity/autoChess/refreshStore", path: "/activity/autoChess/refreshStore", method: Method::Post, request: Some("AutoChessRefreshStoreRequest"), response: "AutoChessInGameCommonResponse", envelope: EnvelopeKind::Delta, priority: 1, status: 200, implemented: true, source: "client-decompiled", handler: Some(Handler::AutoChessVerify1RefreshStore), auth: true, client_surface: true, client_types: false },
+    Endpoint { service: "/activity/autoChess/removeChessPoolChar", path: "/activity/autoChess/removeChessPoolChar", method: Method::Post, request: Some("Act1VAutoChessRemoveChessPoolCharRequest"), response: "Act1VAutoChessRemoveChessPoolCharResponse", envelope: EnvelopeKind::Delta, priority: 1, status: 200, implemented: true, source: "client-decompiled", handler: Some(Handler::AutoChessVerify1RemoveChessPoolChar), auth: true, client_surface: true, client_types: false },
+    Endpoint { service: "/activity/autoChess/roundBattleFinish", path: "/activity/autoChess/roundBattleFinish", method: Method::Post, request: Some("AutoChessRoundBattleFinishRequest"), response: "AutoChessRoundBattleFinishResponse", envelope: EnvelopeKind::Delta, priority: 1, status: 200, implemented: true, source: "client-decompiled", handler: Some(Handler::AutoChessVerify1RoundBattleFinish), auth: true, client_surface: true, client_types: false },
+    Endpoint { service: "/activity/autoChess/roundBattleStart", path: "/activity/autoChess/roundBattleStart", method: Method::Post, request: Some("AutoChessRoundBattleStartRequest"), response: "AutoChessRoundBattleStartResponse", envelope: EnvelopeKind::Delta, priority: 1, status: 200, implemented: true, source: "client-decompiled", handler: Some(Handler::AutoChessVerify1RoundBattleStart), auth: true, client_surface: true, client_types: false },
+    Endpoint { service: "/activity/autoChess/sale", path: "/activity/autoChess/sale", method: Method::Post, request: Some("AutoChessSaleRequest"), response: "AutoChessInGameCommonResponse", envelope: EnvelopeKind::Delta, priority: 1, status: 200, implemented: true, source: "client-decompiled", handler: Some(Handler::AutoChessVerify1Sale), auth: true, client_surface: true, client_types: false },
+    Endpoint { service: "/activity/autoChess/setChessPoolAssist", path: "/activity/autoChess/setChessPoolAssist", method: Method::Post, request: Some("Act1VAutoChessSetFriendAssistRequest"), response: "Act1VAutoChessSetFriendAssistResponse", envelope: EnvelopeKind::Delta, priority: 1, status: 200, implemented: true, source: "client-decompiled", handler: Some(Handler::AutoChessVerify1SetChessPoolAssist), auth: true, client_surface: true, client_types: false },
+    Endpoint { service: "/activity/autoChess/setChessPoolDeploy", path: "/activity/autoChess/setChessPoolDeploy", method: Method::Post, request: Some("Act1VAutoChessSetChessPoolDeployRequest"), response: "Act1VAutoChessSetChessPoolDeployResponse", envelope: EnvelopeKind::Delta, priority: 1, status: 200, implemented: true, source: "client-decompiled", handler: Some(Handler::AutoChessVerify1SetChessPoolDeploy), auth: true, client_surface: true, client_types: false },
+    Endpoint { service: "/activity/autoChess/setChessPoolDiyChar", path: "/activity/autoChess/setChessPoolDiyChar", method: Method::Post, request: Some("Act1VAutoChessSetChessPoolDiyCharRequest"), response: "Act1VAutoChessSetChessPoolDiyCharResponse", envelope: EnvelopeKind::Delta, priority: 1, status: 200, implemented: true, source: "client-decompiled", handler: Some(Handler::AutoChessVerify1SetChessPoolDiyChar), auth: true, client_surface: true, client_types: false },
+    Endpoint { service: "/activity/autoChess/settleGame", path: "/activity/autoChess/settleGame", method: Method::Post, request: Some("Act1VAutoChessSettleGameRequest"), response: "Act1VAutoChessSettleGameResponse", envelope: EnvelopeKind::Delta, priority: 1, status: 200, implemented: true, source: "client-decompiled", handler: Some(Handler::AutoChessVerify1SettleGame), auth: true, client_surface: true, client_types: false },
+    Endpoint { service: "/activity/autoChess/startGame", path: "/activity/autoChess/startGame", method: Method::Post, request: Some("Act1VAutoChessStartGameRequest"), response: "Act1VAutoChessStartGameResponse", envelope: EnvelopeKind::Delta, priority: 1, status: 200, implemented: true, source: "client-decompiled", handler: Some(Handler::AutoChessVerify1StartGame), auth: true, client_surface: true, client_types: false },
+    Endpoint { service: "/activity/autoChess/syncChessPool", path: "/activity/autoChess/syncChessPool", method: Method::Post, request: Some("Act1VAutoChessSyncChessPoolRequest"), response: "Act1VAutoChessSyncChessPoolResponse", envelope: EnvelopeKind::Delta, priority: 1, status: 200, implemented: true, source: "client-decompiled", handler: Some(Handler::AutoChessVerify1SyncChessPool), auth: true, client_surface: true, client_types: false },
+    Endpoint { service: "/activity/autoChess/updateStore", path: "/activity/autoChess/updateStore", method: Method::Post, request: Some("AutoChessUpdateStoreRequest"), response: "AutoChessInGameCommonResponse", envelope: EnvelopeKind::Delta, priority: 1, status: 200, implemented: true, source: "client-decompiled", handler: Some(Handler::AutoChessVerify1UpdateStore), auth: true, client_surface: true, client_types: false },
+    Endpoint { service: "/activity/autoChess/useSpell", path: "/activity/autoChess/useSpell", method: Method::Post, request: Some("AutoChessUseSpellRequest"), response: "AutoChessInGameCommonResponse", envelope: EnvelopeKind::Delta, priority: 1, status: 200, implemented: true, source: "client-decompiled", handler: Some(Handler::AutoChessVerify1UseSpell), auth: true, client_surface: true, client_types: false },
+    Endpoint { service: "/activity/autoChess/wearEquipment", path: "/activity/autoChess/wearEquipment", method: Method::Post, request: Some("AutoChessWearEquipmentRequest"), response: "AutoChessInGameCommonResponse", envelope: EnvelopeKind::Delta, priority: 1, status: 200, implemented: true, source: "client-decompiled", handler: Some(Handler::AutoChessVerify1WearEquipment), auth: true, client_surface: true, client_types: false },
     Endpoint { service: "/activity/bossRush/battleFinish", path: "/activity/bossRush/battleFinish", method: Method::Post, request: Some("BossRushFinishBattleRequest"), response: "BossRushFinishBattleResponse", envelope: EnvelopeKind::Delta, priority: 1, status: 200, implemented: true, source: "client-decompiled", handler: Some(Handler::BossRushBattleFinish), auth: true, client_surface: true, client_types: true },
     Endpoint { service: "/activity/bossRush/battleStart", path: "/activity/bossRush/battleStart", method: Method::Post, request: Some("BossRushStartBattleRequest"), response: "BossRushStartBattleResponse", envelope: EnvelopeKind::Delta, priority: 1, status: 200, implemented: true, source: "client-decompiled", handler: Some(Handler::BossRushBattleStart), auth: true, client_surface: true, client_types: true },
     Endpoint { service: "/activity/bossRush/relicSelect", path: "/activity/bossRush/relicSelect", method: Method::Post, request: Some("BossRushRelicSelectRequest"), response: "BossRushRelicSelectResponse", envelope: EnvelopeKind::Delta, priority: 1, status: 200, implemented: true, source: "client-decompiled", handler: Some(Handler::BossRushRelicSelect), auth: true, client_surface: true, client_types: true },
@@ -2071,7 +2134,7 @@ pub mod surface {
         pub implemented: bool,
     }
 
-    pub const CODE_COUNT: usize = 556;
+    pub const CODE_COUNT: usize = 577;
 
     pub static ALL: &[ServiceCode] = &[
         ServiceCode { code: "LOGIN", path: "/account/login", kind: MatchKind::Exact, refs: 0, implemented: true },
@@ -2151,6 +2214,27 @@ pub mod surface {
         ServiceCode { code: "CONFIRM_BP_LIMIT_REWARD", path: "/activity/actMainlineBP/rewardMilestone", kind: MatchKind::Exact, refs: 0, implemented: true },
         ServiceCode { code: "ARCADE_BATTLE_FINISH", path: "/activity/arcade/battleFinish", kind: MatchKind::Exact, refs: 1, implemented: true },
         ServiceCode { code: "ARCADE_BATTLE_START", path: "/activity/arcade/battleStart", kind: MatchKind::Exact, refs: 1, implemented: true },
+        ServiceCode { code: "ACT_AUTO_CHESS_VERIFY1_FINISH_BATTLE", path: "/activity/autoChess/battleFinish", kind: MatchKind::Exact, refs: 0, implemented: true },
+        ServiceCode { code: "ACT_AUTO_CHESS_VERIFY1_START_BATTLE", path: "/activity/autoChess/battleStart", kind: MatchKind::Exact, refs: 0, implemented: true },
+        ServiceCode { code: "ACT_AUTO_CHESS_VERIFY1_BUY", path: "/activity/autoChess/buy", kind: MatchKind::Segment, refs: 0, implemented: true },
+        ServiceCode { code: "ACT_AUTO_CHESS_VERIFY1_CHOOSE_BAND", path: "/activity/autoChess/chooseBand", kind: MatchKind::Exact, refs: 0, implemented: true },
+        ServiceCode { code: "ACT_AUTO_CHESS_VERIFY1_CHOOSE_TALENT", path: "/activity/autoChess/chooseTalent", kind: MatchKind::Segment, refs: 0, implemented: true },
+        ServiceCode { code: "ACT_AUTO_CHESS_VERIFY1_FORZE_STORE", path: "/activity/autoChess/freezeStore", kind: MatchKind::Segment, refs: 0, implemented: true },
+        ServiceCode { code: "ACT_AUTO_CHESS_VERIFY1_GET_FRIEND_ASSIST", path: "/activity/autoChess/getFriendCharAssistList", kind: MatchKind::Exact, refs: 0, implemented: true },
+        ServiceCode { code: "ACT_AUTO_CHESS_VERIFY1_REFRESH_STORE", path: "/activity/autoChess/refreshStore", kind: MatchKind::Segment, refs: 0, implemented: true },
+        ServiceCode { code: "ACT_AUTO_CHESS_VERIFY1_REMOVE_CHESS_POOL_CHAR", path: "/activity/autoChess/removeChessPoolChar", kind: MatchKind::Exact, refs: 0, implemented: true },
+        ServiceCode { code: "ACT_AUTO_CHESS_VERIFY1_ROUND_BATTLE_FINISH", path: "/activity/autoChess/roundBattleFinish", kind: MatchKind::Segment, refs: 0, implemented: true },
+        ServiceCode { code: "ACT_AUTO_CHESS_VERIFY1_ROUND_BATTLE_START", path: "/activity/autoChess/roundBattleStart", kind: MatchKind::Segment, refs: 0, implemented: true },
+        ServiceCode { code: "ACT_AUTO_CHESS_VERIFY1_SALE", path: "/activity/autoChess/sale", kind: MatchKind::Segment, refs: 0, implemented: true },
+        ServiceCode { code: "ACT_AUTO_CHESS_VERIFY1_SET_CHESS_ASSIST", path: "/activity/autoChess/setChessPoolAssist", kind: MatchKind::Exact, refs: 0, implemented: true },
+        ServiceCode { code: "ACT_AUTO_CHESS_VERIFY1_SET_CHESS_POOL_DEPLOY", path: "/activity/autoChess/setChessPoolDeploy", kind: MatchKind::Exact, refs: 0, implemented: true },
+        ServiceCode { code: "ACT_AUTO_CHESS_VERIFY1_SET_CHESS_POOL_DIY_CHAR", path: "/activity/autoChess/setChessPoolDiyChar", kind: MatchKind::Exact, refs: 0, implemented: true },
+        ServiceCode { code: "ACT_AUTO_CHESS_VERIFY1_SETTLE_GAME", path: "/activity/autoChess/settleGame", kind: MatchKind::Exact, refs: 0, implemented: true },
+        ServiceCode { code: "ACT_AUTO_CHESS_VERIFY1_START_GAME", path: "/activity/autoChess/startGame", kind: MatchKind::Exact, refs: 0, implemented: true },
+        ServiceCode { code: "ACT_AUTO_CHESS_VERIFY1_SYNC_CHESS_POOL", path: "/activity/autoChess/syncChessPool", kind: MatchKind::Exact, refs: 0, implemented: true },
+        ServiceCode { code: "ACT_AUTO_CHESS_VERIFY1_UPDATE_STORE", path: "/activity/autoChess/updateStore", kind: MatchKind::Segment, refs: 0, implemented: true },
+        ServiceCode { code: "ACT_AUTO_CHESS_VERIFY1_USE_SPELL", path: "/activity/autoChess/useSpell", kind: MatchKind::Segment, refs: 0, implemented: true },
+        ServiceCode { code: "ACT_AUTO_CHESS_VERIFY1_WEAR_EQUIPMENT", path: "/activity/autoChess/wearEquipment", kind: MatchKind::Segment, refs: 0, implemented: true },
         ServiceCode { code: "BOSS_RUSH_BATTLE_FINISH", path: "/activity/bossRush/battleFinish", kind: MatchKind::Exact, refs: 0, implemented: true },
         ServiceCode { code: "BOSS_RUSH_BATTLE_START", path: "/activity/bossRush/battleStart", kind: MatchKind::Exact, refs: 0, implemented: true },
         ServiceCode { code: "BOSS_RUSH_RELIC_SELECT", path: "/activity/bossRush/relicSelect", kind: MatchKind::Exact, refs: 0, implemented: true },
@@ -5336,6 +5420,417 @@ pub mod request {
             let body = Body::parse(bytes, Self::BODY_MODE)?;
             Ok(Self {
                 activity_id: body.required_string(&["activityId"])?,
+            })
+        }
+    }
+
+    /// /activity/autoChess/battleFinish 的请求体（Act1VAutoChessBattleFinishRequest；body mode strict-object）。
+    #[derive(Debug, Clone, Default, PartialEq)]
+    pub struct Act1VAutoChessBattleFinishRequest {
+        pub act_id: String,
+        pub data: String,
+        pub battle_data: serde_json::Value,
+    }
+
+    impl Act1VAutoChessBattleFinishRequest {
+        pub const BODY_MODE: BodyMode = BodyMode::StrictObject;
+
+        pub fn parse(bytes: &[u8]) -> Result<Self, BodyError> {
+            let body = Body::parse(bytes, Self::BODY_MODE)?;
+            Ok(Self {
+                act_id: body.required_string(&["actId"])?,
+                data: body.required_string(&["data"])?,
+                battle_data: body.json(&["battleData"])?,
+            })
+        }
+    }
+
+    /// /activity/autoChess/battleStart 的请求体（Act1VAutoChessBattleStartRequest；body mode strict-object）。
+    #[derive(Debug, Clone, Default, PartialEq)]
+    pub struct Act1VAutoChessBattleStartRequest {
+        pub act_id: String,
+    }
+
+    impl Act1VAutoChessBattleStartRequest {
+        pub const BODY_MODE: BodyMode = BodyMode::StrictObject;
+
+        pub fn parse(bytes: &[u8]) -> Result<Self, BodyError> {
+            let body = Body::parse(bytes, Self::BODY_MODE)?;
+            Ok(Self {
+                act_id: body.required_string(&["actId"])?,
+            })
+        }
+    }
+
+    /// /activity/autoChess/buy 的请求体（AutoChessBuyRequest；body mode strict-object）。
+    #[derive(Debug, Clone, Default, PartialEq)]
+    pub struct AutoChessBuyRequest {
+        pub act_id: String,
+        pub store_slot_type: i64,
+        pub slot_id: i64,
+        pub game_info: serde_json::Value,
+    }
+
+    impl AutoChessBuyRequest {
+        pub const BODY_MODE: BodyMode = BodyMode::StrictObject;
+
+        pub fn parse(bytes: &[u8]) -> Result<Self, BodyError> {
+            let body = Body::parse(bytes, Self::BODY_MODE)?;
+            Ok(Self {
+                act_id: body.required_string(&["actId"])?,
+                store_slot_type: body.required_i64(&["storeSlotType"])?,
+                slot_id: body.required_i64(&["slotId"])?,
+                game_info: body.json(&["gameInfo"])?,
+            })
+        }
+    }
+
+    /// /activity/autoChess/chooseBand 的请求体（Act1VAutoChessChooseBandRequest；body mode strict-object）。
+    #[derive(Debug, Clone, Default, PartialEq)]
+    pub struct Act1VAutoChessChooseBandRequest {
+        pub act_id: String,
+        pub band_id: String,
+    }
+
+    impl Act1VAutoChessChooseBandRequest {
+        pub const BODY_MODE: BodyMode = BodyMode::StrictObject;
+
+        pub fn parse(bytes: &[u8]) -> Result<Self, BodyError> {
+            let body = Body::parse(bytes, Self::BODY_MODE)?;
+            Ok(Self {
+                act_id: body.required_string(&["actId"])?,
+                band_id: body.required_string(&["bandId"])?,
+            })
+        }
+    }
+
+    /// /activity/autoChess/chooseTalent 的请求体（AutoChessChooseTalentRequest；body mode strict-object）。
+    #[derive(Debug, Clone, Default, PartialEq)]
+    pub struct AutoChessChooseTalentRequest {
+        pub act_id: String,
+        pub effect_id: String,
+    }
+
+    impl AutoChessChooseTalentRequest {
+        pub const BODY_MODE: BodyMode = BodyMode::StrictObject;
+
+        pub fn parse(bytes: &[u8]) -> Result<Self, BodyError> {
+            let body = Body::parse(bytes, Self::BODY_MODE)?;
+            Ok(Self {
+                act_id: body.required_string(&["actId"])?,
+                effect_id: body.required_string(&["effectId"])?,
+            })
+        }
+    }
+
+    /// /activity/autoChess/freezeStore 的请求体（AutoChessFreezeStoreRequest；body mode strict-object）。
+    #[derive(Debug, Clone, Default, PartialEq)]
+    pub struct AutoChessFreezeStoreRequest {
+        pub act_id: String,
+        pub opt: i64,
+    }
+
+    impl AutoChessFreezeStoreRequest {
+        pub const BODY_MODE: BodyMode = BodyMode::StrictObject;
+
+        pub fn parse(bytes: &[u8]) -> Result<Self, BodyError> {
+            let body = Body::parse(bytes, Self::BODY_MODE)?;
+            Ok(Self {
+                act_id: body.required_string(&["actId"])?,
+                opt: body.required_i64(&["opt"])?,
+            })
+        }
+    }
+
+    /// /activity/autoChess/getFriendCharAssistList 的请求体（Act1VAutoChessGetFriendAssistListRequest；body mode strict-object）。
+    #[derive(Debug, Clone, Default, PartialEq)]
+    pub struct Act1VAutoChessGetFriendAssistListRequest {
+        pub act_id: String,
+        pub char_id: String,
+    }
+
+    impl Act1VAutoChessGetFriendAssistListRequest {
+        pub const BODY_MODE: BodyMode = BodyMode::StrictObject;
+
+        pub fn parse(bytes: &[u8]) -> Result<Self, BodyError> {
+            let body = Body::parse(bytes, Self::BODY_MODE)?;
+            Ok(Self {
+                act_id: body.required_string(&["actId"])?,
+                char_id: body.required_string(&["charId"])?,
+            })
+        }
+    }
+
+    /// /activity/autoChess/refreshStore 的请求体（AutoChessRefreshStoreRequest；body mode strict-object）。
+    #[derive(Debug, Clone, Default, PartialEq)]
+    pub struct AutoChessRefreshStoreRequest {
+        pub act_id: String,
+    }
+
+    impl AutoChessRefreshStoreRequest {
+        pub const BODY_MODE: BodyMode = BodyMode::StrictObject;
+
+        pub fn parse(bytes: &[u8]) -> Result<Self, BodyError> {
+            let body = Body::parse(bytes, Self::BODY_MODE)?;
+            Ok(Self {
+                act_id: body.required_string(&["actId"])?,
+            })
+        }
+    }
+
+    /// /activity/autoChess/removeChessPoolChar 的请求体（Act1VAutoChessRemoveChessPoolCharRequest；body mode strict-object）。
+    #[derive(Debug, Clone, Default, PartialEq)]
+    pub struct Act1VAutoChessRemoveChessPoolCharRequest {
+        pub act_id: String,
+        pub chess_id: String,
+    }
+
+    impl Act1VAutoChessRemoveChessPoolCharRequest {
+        pub const BODY_MODE: BodyMode = BodyMode::StrictObject;
+
+        pub fn parse(bytes: &[u8]) -> Result<Self, BodyError> {
+            let body = Body::parse(bytes, Self::BODY_MODE)?;
+            Ok(Self {
+                act_id: body.required_string(&["actId"])?,
+                chess_id: body.required_string(&["chessId"])?,
+            })
+        }
+    }
+
+    /// /activity/autoChess/roundBattleFinish 的请求体（AutoChessRoundBattleFinishRequest；body mode strict-object）。
+    #[derive(Debug, Clone, Default, PartialEq)]
+    pub struct AutoChessRoundBattleFinishRequest {
+        pub act_id: String,
+        pub data: String,
+    }
+
+    impl AutoChessRoundBattleFinishRequest {
+        pub const BODY_MODE: BodyMode = BodyMode::StrictObject;
+
+        pub fn parse(bytes: &[u8]) -> Result<Self, BodyError> {
+            let body = Body::parse(bytes, Self::BODY_MODE)?;
+            Ok(Self {
+                act_id: body.required_string(&["actId"])?,
+                data: body.required_string(&["data"])?,
+            })
+        }
+    }
+
+    /// /activity/autoChess/roundBattleStart 的请求体（AutoChessRoundBattleStartRequest；body mode strict-object）。
+    #[derive(Debug, Clone, Default, PartialEq)]
+    pub struct AutoChessRoundBattleStartRequest {
+        pub act_id: String,
+        pub dispatch_char_chess: Vec<i64>,
+        pub game_info: serde_json::Value,
+    }
+
+    impl AutoChessRoundBattleStartRequest {
+        pub const BODY_MODE: BodyMode = BodyMode::StrictObject;
+
+        pub fn parse(bytes: &[u8]) -> Result<Self, BodyError> {
+            let body = Body::parse(bytes, Self::BODY_MODE)?;
+            Ok(Self {
+                act_id: body.required_string(&["actId"])?,
+                dispatch_char_chess: body.required_i64_list(&["dispatchCharChess"])?,
+                game_info: body.json(&["gameInfo"])?,
+            })
+        }
+    }
+
+    /// /activity/autoChess/sale 的请求体（AutoChessSaleRequest；body mode strict-object）。
+    #[derive(Debug, Clone, Default, PartialEq)]
+    pub struct AutoChessSaleRequest {
+        pub act_id: String,
+        pub inst_id: i64,
+    }
+
+    impl AutoChessSaleRequest {
+        pub const BODY_MODE: BodyMode = BodyMode::StrictObject;
+
+        pub fn parse(bytes: &[u8]) -> Result<Self, BodyError> {
+            let body = Body::parse(bytes, Self::BODY_MODE)?;
+            Ok(Self {
+                act_id: body.required_string(&["actId"])?,
+                inst_id: body.required_i64(&["instId"])?,
+            })
+        }
+    }
+
+    /// /activity/autoChess/setChessPoolAssist 的请求体（Act1VAutoChessSetFriendAssistRequest；body mode strict-object）。
+    #[derive(Debug, Clone, Default, PartialEq)]
+    pub struct Act1VAutoChessSetFriendAssistRequest {
+        pub act_id: String,
+        pub assist_chess_id: String,
+        pub assist_uid: String,
+    }
+
+    impl Act1VAutoChessSetFriendAssistRequest {
+        pub const BODY_MODE: BodyMode = BodyMode::StrictObject;
+
+        pub fn parse(bytes: &[u8]) -> Result<Self, BodyError> {
+            let body = Body::parse(bytes, Self::BODY_MODE)?;
+            Ok(Self {
+                act_id: body.required_string(&["actId"])?,
+                assist_chess_id: body.required_string(&["assistChessId"])?,
+                assist_uid: body.required_string(&["assistUid"])?,
+            })
+        }
+    }
+
+    /// /activity/autoChess/setChessPoolDeploy 的请求体（Act1VAutoChessSetChessPoolDeployRequest；body mode strict-object）。
+    #[derive(Debug, Clone, Default, PartialEq)]
+    pub struct Act1VAutoChessSetChessPoolDeployRequest {
+        pub act_id: String,
+        pub chess_pool: serde_json::Value,
+    }
+
+    impl Act1VAutoChessSetChessPoolDeployRequest {
+        pub const BODY_MODE: BodyMode = BodyMode::StrictObject;
+
+        pub fn parse(bytes: &[u8]) -> Result<Self, BodyError> {
+            let body = Body::parse(bytes, Self::BODY_MODE)?;
+            Ok(Self {
+                act_id: body.required_string(&["actId"])?,
+                chess_pool: body.required_json(&["chessPool"])?,
+            })
+        }
+    }
+
+    /// /activity/autoChess/setChessPoolDiyChar 的请求体（Act1VAutoChessSetChessPoolDiyCharRequest；body mode strict-object）。
+    #[derive(Debug, Clone, Default, PartialEq)]
+    pub struct Act1VAutoChessSetChessPoolDiyCharRequest {
+        pub act_id: String,
+        pub diy_chess_pool: serde_json::Value,
+    }
+
+    impl Act1VAutoChessSetChessPoolDiyCharRequest {
+        pub const BODY_MODE: BodyMode = BodyMode::StrictObject;
+
+        pub fn parse(bytes: &[u8]) -> Result<Self, BodyError> {
+            let body = Body::parse(bytes, Self::BODY_MODE)?;
+            Ok(Self {
+                act_id: body.required_string(&["actId"])?,
+                diy_chess_pool: body.required_json(&["diyChessPool"])?,
+            })
+        }
+    }
+
+    /// /activity/autoChess/settleGame 的请求体（Act1VAutoChessSettleGameRequest；body mode strict-object）。
+    #[derive(Debug, Clone, Default, PartialEq)]
+    pub struct Act1VAutoChessSettleGameRequest {
+        pub act_id: String,
+        pub quite_battle: i64,
+    }
+
+    impl Act1VAutoChessSettleGameRequest {
+        pub const BODY_MODE: BodyMode = BodyMode::StrictObject;
+
+        pub fn parse(bytes: &[u8]) -> Result<Self, BodyError> {
+            let body = Body::parse(bytes, Self::BODY_MODE)?;
+            Ok(Self {
+                act_id: body.required_string(&["actId"])?,
+                quite_battle: body.required_i64(&["quiteBattle"])?,
+            })
+        }
+    }
+
+    /// /activity/autoChess/startGame 的请求体（Act1VAutoChessStartGameRequest；body mode strict-object）。
+    #[derive(Debug, Clone, Default, PartialEq)]
+    pub struct Act1VAutoChessStartGameRequest {
+        pub act_id: String,
+        pub mode_id: String,
+    }
+
+    impl Act1VAutoChessStartGameRequest {
+        pub const BODY_MODE: BodyMode = BodyMode::StrictObject;
+
+        pub fn parse(bytes: &[u8]) -> Result<Self, BodyError> {
+            let body = Body::parse(bytes, Self::BODY_MODE)?;
+            Ok(Self {
+                act_id: body.required_string(&["actId"])?,
+                mode_id: body.required_string(&["modeId"])?,
+            })
+        }
+    }
+
+    /// /activity/autoChess/syncChessPool 的请求体（Act1VAutoChessSyncChessPoolRequest；body mode strict-object）。
+    #[derive(Debug, Clone, Default, PartialEq)]
+    pub struct Act1VAutoChessSyncChessPoolRequest {
+        pub act_id: String,
+    }
+
+    impl Act1VAutoChessSyncChessPoolRequest {
+        pub const BODY_MODE: BodyMode = BodyMode::StrictObject;
+
+        pub fn parse(bytes: &[u8]) -> Result<Self, BodyError> {
+            let body = Body::parse(bytes, Self::BODY_MODE)?;
+            Ok(Self {
+                act_id: body.required_string(&["actId"])?,
+            })
+        }
+    }
+
+    /// /activity/autoChess/updateStore 的请求体（AutoChessUpdateStoreRequest；body mode strict-object）。
+    #[derive(Debug, Clone, Default, PartialEq)]
+    pub struct AutoChessUpdateStoreRequest {
+        pub act_id: String,
+    }
+
+    impl AutoChessUpdateStoreRequest {
+        pub const BODY_MODE: BodyMode = BodyMode::StrictObject;
+
+        pub fn parse(bytes: &[u8]) -> Result<Self, BodyError> {
+            let body = Body::parse(bytes, Self::BODY_MODE)?;
+            Ok(Self {
+                act_id: body.required_string(&["actId"])?,
+            })
+        }
+    }
+
+    /// /activity/autoChess/useSpell 的请求体（AutoChessUseSpellRequest；body mode strict-object）。
+    #[derive(Debug, Clone, Default, PartialEq)]
+    pub struct AutoChessUseSpellRequest {
+        pub act_id: String,
+        pub inst_id: i64,
+        pub char_chess_insts: Vec<i64>,
+        pub game_info: serde_json::Value,
+    }
+
+    impl AutoChessUseSpellRequest {
+        pub const BODY_MODE: BodyMode = BodyMode::StrictObject;
+
+        pub fn parse(bytes: &[u8]) -> Result<Self, BodyError> {
+            let body = Body::parse(bytes, Self::BODY_MODE)?;
+            Ok(Self {
+                act_id: body.required_string(&["actId"])?,
+                inst_id: body.required_i64(&["instId"])?,
+                char_chess_insts: body.required_i64_list(&["charChessInsts"])?,
+                game_info: body.json(&["gameInfo"])?,
+            })
+        }
+    }
+
+    /// /activity/autoChess/wearEquipment 的请求体（AutoChessWearEquipmentRequest；body mode strict-object）。
+    #[derive(Debug, Clone, Default, PartialEq)]
+    pub struct AutoChessWearEquipmentRequest {
+        pub act_id: String,
+        pub char_inst: i64,
+        pub equip_inst: i64,
+        pub unload_inst: i64,
+        pub change_equip: i64,
+    }
+
+    impl AutoChessWearEquipmentRequest {
+        pub const BODY_MODE: BodyMode = BodyMode::StrictObject;
+
+        pub fn parse(bytes: &[u8]) -> Result<Self, BodyError> {
+            let body = Body::parse(bytes, Self::BODY_MODE)?;
+            Ok(Self {
+                act_id: body.required_string(&["actId"])?,
+                char_inst: body.required_i64(&["charInst"])?,
+                equip_inst: body.required_i64(&["equipInst"])?,
+                unload_inst: body.required_i64(&["unloadInst"])?,
+                change_equip: body.required_i64(&["changeEquip"])?,
             })
         }
     }
@@ -16390,6 +16885,214 @@ pub mod response {
         ])
     }
 
+    /// /activity/autoChess/battleFinish 的响应体（成功状态 200）。
+    pub fn auto_chess_verify1_battle_finish_body(result: i64, ap_fail_return: i64, item_return: &[u8], rewards: &[u8], unusual_rewards: &[u8], override_rewards: &[u8], additional_rewards: &[u8], diamond_material_rewards: &[u8], furniture_rewards: &[u8], delta: &[u8], push_message: Option<&[u8]>) -> Vec<u8> {
+        body(&[
+            ("result", Part::I64(result)),
+            ("apFailReturn", Part::I64(ap_fail_return)),
+            ("itemReturn", Part::Json(item_return)),
+            ("rewards", Part::Json(rewards)),
+            ("unusualRewards", Part::Json(unusual_rewards)),
+            ("overrideRewards", Part::Json(override_rewards)),
+            ("additionalRewards", Part::Json(additional_rewards)),
+            ("diamondMaterialRewards", Part::Json(diamond_material_rewards)),
+            ("furnitureRewards", Part::Json(furniture_rewards)),
+            ("playerDataDelta", Part::Delta(delta)),
+            ("pushMessage", Part::OptionalJson(push_message)),
+        ])
+    }
+
+    /// /activity/autoChess/battleStart 的响应体（成功状态 200）。
+    pub fn auto_chess_verify1_battle_start_body(result: i64, battle_id: &[u8], delta: &[u8], push_message: Option<&[u8]>) -> Vec<u8> {
+        body(&[
+            ("result", Part::I64(result)),
+            ("battleId", Part::Json(battle_id)),
+            ("playerDataDelta", Part::Delta(delta)),
+            ("pushMessage", Part::OptionalJson(push_message)),
+        ])
+    }
+
+    /// /activity/autoChess/buy 的响应体（成功状态 200）。
+    pub fn auto_chess_verify1_buy_body(message: &[u8], delta: &[u8], push_message: Option<&[u8]>) -> Vec<u8> {
+        body(&[
+            ("message", Part::Json(message)),
+            ("playerDataDelta", Part::Delta(delta)),
+            ("pushMessage", Part::OptionalJson(push_message)),
+        ])
+    }
+
+    /// /activity/autoChess/chooseBand 的响应体（成功状态 200）。
+    pub fn auto_chess_verify1_choose_band_body(delta: &[u8], push_message: Option<&[u8]>) -> Vec<u8> {
+        body(&[
+            ("playerDataDelta", Part::Delta(delta)),
+            ("pushMessage", Part::OptionalJson(push_message)),
+        ])
+    }
+
+    /// /activity/autoChess/chooseTalent 的响应体（成功状态 200）。
+    pub fn auto_chess_verify1_choose_talent_body(message: &[u8], delta: &[u8], push_message: Option<&[u8]>) -> Vec<u8> {
+        body(&[
+            ("message", Part::Json(message)),
+            ("playerDataDelta", Part::Delta(delta)),
+            ("pushMessage", Part::OptionalJson(push_message)),
+        ])
+    }
+
+    /// /activity/autoChess/freezeStore 的响应体（成功状态 200）。
+    pub fn auto_chess_verify1_freeze_store_body(message: &[u8], delta: &[u8], push_message: Option<&[u8]>) -> Vec<u8> {
+        body(&[
+            ("message", Part::Json(message)),
+            ("playerDataDelta", Part::Delta(delta)),
+            ("pushMessage", Part::OptionalJson(push_message)),
+        ])
+    }
+
+    /// /activity/autoChess/getFriendCharAssistList 的响应体（成功状态 200）。
+    pub fn auto_chess_verify1_get_friend_char_assist_list_body(assist_list: &[u8], delta: &[u8], push_message: Option<&[u8]>) -> Vec<u8> {
+        body(&[
+            ("assistList", Part::Json(assist_list)),
+            ("playerDataDelta", Part::Delta(delta)),
+            ("pushMessage", Part::OptionalJson(push_message)),
+        ])
+    }
+
+    /// /activity/autoChess/refreshStore 的响应体（成功状态 200）。
+    pub fn auto_chess_verify1_refresh_store_body(message: &[u8], delta: &[u8], push_message: Option<&[u8]>) -> Vec<u8> {
+        body(&[
+            ("message", Part::Json(message)),
+            ("playerDataDelta", Part::Delta(delta)),
+            ("pushMessage", Part::OptionalJson(push_message)),
+        ])
+    }
+
+    /// /activity/autoChess/removeChessPoolChar 的响应体（成功状态 200）。
+    pub fn auto_chess_verify1_remove_chess_pool_char_body(delta: &[u8], push_message: Option<&[u8]>) -> Vec<u8> {
+        body(&[
+            ("playerDataDelta", Part::Delta(delta)),
+            ("pushMessage", Part::OptionalJson(push_message)),
+        ])
+    }
+
+    /// /activity/autoChess/roundBattleFinish 的响应体（成功状态 200）。
+    pub fn auto_chess_verify1_round_battle_finish_body(result: i64, round_complete_state: i64, our_side: &[u8], enemy_side: &[u8], message: &[u8], delta: &[u8], push_message: Option<&[u8]>) -> Vec<u8> {
+        body(&[
+            ("result", Part::I64(result)),
+            ("roundCompleteState", Part::I64(round_complete_state)),
+            ("ourSide", Part::Json(our_side)),
+            ("enemySide", Part::Json(enemy_side)),
+            ("message", Part::Json(message)),
+            ("playerDataDelta", Part::Delta(delta)),
+            ("pushMessage", Part::OptionalJson(push_message)),
+        ])
+    }
+
+    /// /activity/autoChess/roundBattleStart 的响应体（成功状态 200）。
+    pub fn auto_chess_verify1_round_battle_start_body(result: i64, battle_id: &[u8], message: &[u8], delta: &[u8], push_message: Option<&[u8]>) -> Vec<u8> {
+        body(&[
+            ("result", Part::I64(result)),
+            ("battleId", Part::Json(battle_id)),
+            ("message", Part::Json(message)),
+            ("playerDataDelta", Part::Delta(delta)),
+            ("pushMessage", Part::OptionalJson(push_message)),
+        ])
+    }
+
+    /// /activity/autoChess/sale 的响应体（成功状态 200）。
+    pub fn auto_chess_verify1_sale_body(message: &[u8], delta: &[u8], push_message: Option<&[u8]>) -> Vec<u8> {
+        body(&[
+            ("message", Part::Json(message)),
+            ("playerDataDelta", Part::Delta(delta)),
+            ("pushMessage", Part::OptionalJson(push_message)),
+        ])
+    }
+
+    /// /activity/autoChess/setChessPoolAssist 的响应体（成功状态 200）。
+    pub fn auto_chess_verify1_set_chess_pool_assist_body(delta: &[u8], push_message: Option<&[u8]>) -> Vec<u8> {
+        body(&[
+            ("playerDataDelta", Part::Delta(delta)),
+            ("pushMessage", Part::OptionalJson(push_message)),
+        ])
+    }
+
+    /// /activity/autoChess/setChessPoolDeploy 的响应体（成功状态 200）。
+    pub fn auto_chess_verify1_set_chess_pool_deploy_body(delta: &[u8], push_message: Option<&[u8]>) -> Vec<u8> {
+        body(&[
+            ("playerDataDelta", Part::Delta(delta)),
+            ("pushMessage", Part::OptionalJson(push_message)),
+        ])
+    }
+
+    /// /activity/autoChess/setChessPoolDiyChar 的响应体（成功状态 200）。
+    pub fn auto_chess_verify1_set_chess_pool_diy_char_body(delta: &[u8], push_message: Option<&[u8]>) -> Vec<u8> {
+        body(&[
+            ("playerDataDelta", Part::Delta(delta)),
+            ("pushMessage", Part::OptionalJson(push_message)),
+        ])
+    }
+
+    /// /activity/autoChess/settleGame 的响应体（成功状态 200）。
+    pub fn auto_chess_verify1_settle_game_body(complete_state: i64, mode_id: &[u8], start_at: i64, finish_at: i64, rounds: i64, our_side: &[u8], enemy_side: &[u8], unlock_band: &[u8], on_stage_chars: &[u8], on_stage_equips: &[u8], normal: &[u8], delta: &[u8], push_message: Option<&[u8]>) -> Vec<u8> {
+        body(&[
+            ("completeState", Part::I64(complete_state)),
+            ("modeId", Part::Json(mode_id)),
+            ("startAt", Part::I64(start_at)),
+            ("finishAt", Part::I64(finish_at)),
+            ("rounds", Part::I64(rounds)),
+            ("ourSide", Part::Json(our_side)),
+            ("enemySide", Part::Json(enemy_side)),
+            ("unlockBand", Part::Json(unlock_band)),
+            ("onStageChars", Part::Json(on_stage_chars)),
+            ("onStageEquips", Part::Json(on_stage_equips)),
+            ("normal", Part::Json(normal)),
+            ("playerDataDelta", Part::Delta(delta)),
+            ("pushMessage", Part::OptionalJson(push_message)),
+        ])
+    }
+
+    /// /activity/autoChess/startGame 的响应体（成功状态 200）。
+    pub fn auto_chess_verify1_start_game_body(delta: &[u8], push_message: Option<&[u8]>) -> Vec<u8> {
+        body(&[
+            ("playerDataDelta", Part::Delta(delta)),
+            ("pushMessage", Part::OptionalJson(push_message)),
+        ])
+    }
+
+    /// /activity/autoChess/syncChessPool 的响应体（成功状态 200）。
+    pub fn auto_chess_verify1_sync_chess_pool_body(changed: &[u8], delta: &[u8], push_message: Option<&[u8]>) -> Vec<u8> {
+        body(&[
+            ("changed", Part::Json(changed)),
+            ("playerDataDelta", Part::Delta(delta)),
+            ("pushMessage", Part::OptionalJson(push_message)),
+        ])
+    }
+
+    /// /activity/autoChess/updateStore 的响应体（成功状态 200）。
+    pub fn auto_chess_verify1_update_store_body(message: &[u8], delta: &[u8], push_message: Option<&[u8]>) -> Vec<u8> {
+        body(&[
+            ("message", Part::Json(message)),
+            ("playerDataDelta", Part::Delta(delta)),
+            ("pushMessage", Part::OptionalJson(push_message)),
+        ])
+    }
+
+    /// /activity/autoChess/useSpell 的响应体（成功状态 200）。
+    pub fn auto_chess_verify1_use_spell_body(message: &[u8], delta: &[u8], push_message: Option<&[u8]>) -> Vec<u8> {
+        body(&[
+            ("message", Part::Json(message)),
+            ("playerDataDelta", Part::Delta(delta)),
+            ("pushMessage", Part::OptionalJson(push_message)),
+        ])
+    }
+
+    /// /activity/autoChess/wearEquipment 的响应体（成功状态 200）。
+    pub fn auto_chess_verify1_wear_equipment_body(message: &[u8], delta: &[u8], push_message: Option<&[u8]>) -> Vec<u8> {
+        body(&[
+            ("message", Part::Json(message)),
+            ("playerDataDelta", Part::Delta(delta)),
+            ("pushMessage", Part::OptionalJson(push_message)),
+        ])
+    }
+
     /// /activity/bossRush/battleFinish 的响应体（成功状态 200）。
     pub fn boss_rush_battle_finish_body(result: i64, ap_fail_return: i64, exp_scale: &[u8], gold_scale: &[u8], item_return: &[u8], rewards: &[u8], first_rewards: &[u8], unlock_stages: &[u8], unusual_rewards: &[u8], override_rewards: &[u8], additional_rewards: &[u8], diamond_material_rewards: &[u8], furniture_rewards: &[u8], pry_result: &[u8], alert: &[u8], suggest_friend: bool, wave: i64, milestone_before: i64, milestone_add: i64, is_milestone_max: bool, token_add: i64, is_token_max: bool, push_message: Option<&[u8]>, delta: &[u8]) -> Vec<u8> {
         body(&[
@@ -20871,5 +21574,5 @@ pub mod response {
     }
 
     /// 生成的响应体编码函数数量。
-    pub const RESPONSE_COUNT: usize = 576;
+    pub const RESPONSE_COUNT: usize = 597;
 }
