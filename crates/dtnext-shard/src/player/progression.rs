@@ -416,6 +416,7 @@ impl PlayerWorker {
         path: &str,
         body: &serde_json::Value,
         package: Option<&Package>,
+        switch_releases: Option<&std::collections::BTreeMap<String, i64>>,
         totals: Option<&std::collections::BTreeMap<String, i64>>,
         seed: u64,
     ) -> ShardResult {
@@ -428,6 +429,7 @@ impl PlayerWorker {
             now,
             path,
             body,
+            switch_releases,
             totals,
             seed,
         )
@@ -449,6 +451,16 @@ impl PlayerWorker {
                 &["activity", family, id],
                 &["status", "diamondShard"],
             ]),
+            // 首次响应丢失时，重试也能恢复客户端的牌面与领奖标记。
+            (None, Some(id)) => match path {
+                "/activity/actFlip/raffle" | "/activity/actFlip/getGrandReward" => {
+                    self.take_delta_part_with_forced(&[&["activity", "FLIP_ONLY", id]])
+                }
+                "/activity/getSwitchOnlyReward" => {
+                    self.take_delta_part_with_forced(&[&["activity", "SWITCH_ONLY", id]])
+                }
+                _ => self.take_delta_part(),
+            },
             _ => self.take_delta_part(),
         };
         let delta = serde_json::from_str(&format!("{{{part}}}"))

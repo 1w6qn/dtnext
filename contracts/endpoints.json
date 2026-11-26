@@ -10723,6 +10723,51 @@
       "auth": true
     },
     {
+      "service": "activity/actFlip/raffle",
+      "path": "/activity/actFlip/raffle",
+      "method": "POST",
+      "request": "ActivityFlipRaffleRequest",
+      "response": "ActivityFlipRaffleResponse",
+      "envelope": "delta",
+      "priority": 1,
+      "status": 200,
+      "state": "implemented",
+      "source": "client-observed",
+      "surface": "generic",
+      "type_source": "internal",
+      "body": {
+        "mode": "strict-object",
+        "fields": [
+          { "name": "activity_id", "wire": ["activityId"], "ty": "string", "required": true, "source": "client" },
+          { "name": "position", "wire": ["position"], "ty": "i64", "required": true, "source": "client" }
+        ]
+      },
+      "handler": "activity-checkin",
+      "auth": true
+    },
+    {
+      "service": "activity/actFlip/getGrandReward",
+      "path": "/activity/actFlip/getGrandReward",
+      "method": "POST",
+      "request": "ActivityFlipGetGrandRewardRequest",
+      "response": "ActivityFlipGetGrandRewardResponse",
+      "envelope": "delta",
+      "priority": 1,
+      "status": 200,
+      "state": "implemented",
+      "source": "client-observed",
+      "surface": "generic",
+      "type_source": "internal",
+      "body": {
+        "mode": "strict-object",
+        "fields": [
+          { "name": "activity_id", "wire": ["activityId"], "ty": "string", "required": true, "source": "client" }
+        ]
+      },
+      "handler": "activity-checkin",
+      "auth": true
+    },
+    {
       "service": "activity/getSwitchOnlyReward",
       "path": "/activity/getSwitchOnlyReward",
       "method": "POST",

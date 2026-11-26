@@ -63,6 +63,7 @@ pub use dtnext_rules::act38side::PlateSlot as FireworkPlateSlot;
 pub use dtnext_rules::act17side::{Action as Act17SideCommand, TechBranch as Act17SideTechBranch};
 pub use dtnext_rules::social_profile::SocialProfileContext;
 pub use request::parse_recycle_cost_items;
+pub use resources::import_switch_releases;
 pub use request::{
     Act12SideCommand, Act24SideCommand, Act29SideCommand, Act35SideCommand, Act38SideCommand,
     FireworkWorkshopCommand,
@@ -2312,12 +2313,22 @@ impl ShardWorker {
         path: &str,
         body: &serde_json::Value,
     ) -> ShardResult {
+        let resources = self.resources.clone();
         let vote = matches!(path, "/actcheckinvs/sign" | "/activity/actCheckinvs/sign");
         let id = body.get(if vote { "actId" } else { "activityId" }).and_then(serde_json::Value::as_str);
         let totals = id.and_then(|id| self.checkin_totals(id));
+        let switch_releases = id.and_then(|id| resources.switch_releases.get(id));
         let seed = rand::random::<u64>();
         let action = |player: &mut PlayerWorker, package: Option<&Package>| {
-            player.activity_checkin_response(now, path, body, package, totals.as_ref(), seed)
+            player.activity_checkin_response(
+                now,
+                path,
+                body,
+                package,
+                switch_releases,
+                totals.as_ref(),
+                seed,
+            )
         };
         if let Some(id) = id.filter(|_| vote) {
             let taste_choice = body.get("tasteChoice").and_then(serde_json::Value::as_i64).unwrap_or(0);

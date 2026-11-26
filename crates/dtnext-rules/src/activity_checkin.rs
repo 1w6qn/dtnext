@@ -2,6 +2,7 @@
 
 pub mod all_player;
 pub mod dyn_act;
+mod flip_only;
 mod grid_gacha;
 mod login_variants;
 mod special;
@@ -546,6 +547,7 @@ fn switch_claim(
     now: i64,
     id: &str,
     reward_id: &str,
+    releases: Option<&BTreeMap<String, i64>>,
 ) -> Result<Map<String, Value>, RuleError> {
     require_type(package, id, "SWITCH_ONLY")?;
     activity_window(package, id, now)?;
@@ -555,7 +557,7 @@ fn switch_claim(
         .and_then(|row| row.list("Value"))
         .ok_or_else(|| bad_request("开关签到奖励不存在"))?;
     let path = ["activity", "SWITCH_ONLY", id, "rewards", reward_id];
-    refresh_switch(state, package, id, now, None)?;
+    refresh_switch(state, package, id, now, releases)?;
     match state.get_i64(&path) {
         Some(2) => return Ok(response_field("items", &[])),
         Some(1) => {}
@@ -704,6 +706,7 @@ pub fn refresh(
             Some("UNIQUE_ONLY") => login_variants::refresh_unique(state, package, now, id),
             Some("REWARD_ONLY") => special::refresh_reward_only(state, id),
             Some("YEAR_5_GENERAL") => special::refresh_year5(state, id),
+            Some("FLIP_ONLY") => flip_only::refresh(state, package, id, now, now <= end),
             Some("SWITCH_ONLY") => refresh_switch(state, package, id, now, switch_releases.get(id)),
             _ => continue,
         };
@@ -720,6 +723,7 @@ pub fn claim(
     now: i64,
     path: &str,
     body: &Value,
+    switch_releases: Option<&BTreeMap<String, i64>>,
     totals: Option<&BTreeMap<String, i64>>,
     seed: u64,
 ) -> Result<Value, RuleError> {
@@ -748,9 +752,16 @@ pub fn claim(
             grid_gacha::claim(state, package, now, body, grid_gacha::Version::V2, seed)?
         }
         "loginOnlyUnique/getReward" => login_variants::unique_claim(state, package, now, id()?)?,
-        "getSwitchOnlyReward" => {
-            switch_claim(state, package, now, id()?, request_string(body, "reward")?)?
-        }
+        "actFlip/raffle" => flip_only::raffle(state, package, now, id()?, body, seed)?,
+        "actFlip/getGrandReward" => flip_only::grand(state, package, now, id()?)?,
+        "getSwitchOnlyReward" => switch_claim(
+            state,
+            package,
+            now,
+            id()?,
+            request_string(body, "reward")?,
+            switch_releases,
+        )?,
         "checkinAllPlayer/getActivityCheckInReward" => checkin_claim(
             state,
             package,

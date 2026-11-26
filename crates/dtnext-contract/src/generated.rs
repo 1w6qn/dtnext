@@ -1120,7 +1120,7 @@ pub struct Endpoint {
     pub client_types: bool,
 }
 
-pub const ENDPOINT_COUNT: usize = 555;
+pub const ENDPOINT_COUNT: usize = 557;
 
 pub static ENDPOINTS: &[Endpoint] = &[
     Endpoint { service: "/account/login", path: "/account/login", method: Method::Post, request: Some("LoginRequest"), response: "LoginResponse", envelope: EnvelopeKind::Plain, priority: 0, status: 200, implemented: true, source: "client-observed", handler: Some(Handler::Login), auth: false, client_surface: true, client_types: true },
@@ -1193,6 +1193,8 @@ pub static ENDPOINTS: &[Endpoint] = &[
     Endpoint { service: "/activity/actBlessOnly/getCheckInReward", path: "/activity/actBlessOnly/getCheckInReward", method: Method::Post, request: Some("ActivityBlessingCheckInRequest"), response: "ActivityCheckInResponse", envelope: EnvelopeKind::Delta, priority: 1, status: 200, implemented: true, source: "client-observed", handler: Some(Handler::ActivityCheckin), auth: true, client_surface: false, client_types: false },
     Endpoint { service: "/activity/actCheckinAccess/getCheckInReward", path: "/activity/actCheckinAccess/getCheckInReward", method: Method::Post, request: Some("ActivityAccessCheckInRequest"), response: "ActivityCheckInResponse", envelope: EnvelopeKind::Delta, priority: 1, status: 200, implemented: true, source: "client-observed", handler: Some(Handler::ActivityCheckin), auth: true, client_surface: false, client_types: false },
     Endpoint { service: "/activity/actCheckinvs/sign", path: "/activity/actCheckinvs/sign", method: Method::Post, request: Some("ActivityCheckInVsSignRequest"), response: "ActivityCheckInResponse", envelope: EnvelopeKind::Delta, priority: 1, status: 200, implemented: true, source: "client-observed", handler: Some(Handler::ActivityCheckin), auth: true, client_surface: false, client_types: false },
+    Endpoint { service: "/activity/actFlip/getGrandReward", path: "/activity/actFlip/getGrandReward", method: Method::Post, request: Some("ActivityFlipGetGrandRewardRequest"), response: "ActivityFlipGetGrandRewardResponse", envelope: EnvelopeKind::Delta, priority: 1, status: 200, implemented: true, source: "client-observed", handler: Some(Handler::ActivityCheckin), auth: true, client_surface: false, client_types: false },
+    Endpoint { service: "/activity/actFlip/raffle", path: "/activity/actFlip/raffle", method: Method::Post, request: Some("ActivityFlipRaffleRequest"), response: "ActivityFlipRaffleResponse", envelope: EnvelopeKind::Delta, priority: 1, status: 200, implemented: true, source: "client-observed", handler: Some(Handler::ActivityCheckin), auth: true, client_surface: false, client_types: false },
     Endpoint { service: "/activity/actRewardOnly/getReward", path: "/activity/actRewardOnly/getReward", method: Method::Post, request: Some("ActivityRewardOnlyGetRewardRequest"), response: "ActivityRewardOnlyGetRewardResponse", envelope: EnvelopeKind::Delta, priority: 1, status: 200, implemented: true, source: "client-observed", handler: Some(Handler::ActivityCheckin), auth: true, client_surface: false, client_types: false },
     Endpoint { service: "/activity/actRewardOnly/setChoice", path: "/activity/actRewardOnly/setChoice", method: Method::Post, request: Some("ActivityRewardOnlySetChoiceRequest"), response: "ActivityRewardOnlySetChoiceResponse", envelope: EnvelopeKind::Delta, priority: 1, status: 200, implemented: true, source: "client-observed", handler: Some(Handler::ActivityCheckin), auth: true, client_surface: false, client_types: false },
     Endpoint { service: "/activity/arcade/battleFinish", path: "/activity/arcade/battleFinish", method: Method::Post, request: Some("ArcadeFinishBattleRequest"), response: "ArcadeFinishBattleResponse", envelope: EnvelopeKind::Delta, priority: 1, status: 200, implemented: true, source: "client-decompiled", handler: Some(Handler::ActivityArcadeBattleFinish), auth: true, client_surface: true, client_types: true },
@@ -4101,6 +4103,42 @@ pub mod request {
             Ok(Self {
                 act_id: body.required_string(&["actId"])?,
                 taste_choice: body.required_i64(&["tasteChoice"])?,
+            })
+        }
+    }
+
+    /// /activity/actFlip/getGrandReward 的请求体（ActivityFlipGetGrandRewardRequest；body mode strict-object）。
+    #[derive(Debug, Clone, Default, PartialEq)]
+    pub struct ActivityFlipGetGrandRewardRequest {
+        pub activity_id: String,
+    }
+
+    impl ActivityFlipGetGrandRewardRequest {
+        pub const BODY_MODE: BodyMode = BodyMode::StrictObject;
+
+        pub fn parse(bytes: &[u8]) -> Result<Self, BodyError> {
+            let body = Body::parse(bytes, Self::BODY_MODE)?;
+            Ok(Self {
+                activity_id: body.required_string(&["activityId"])?,
+            })
+        }
+    }
+
+    /// /activity/actFlip/raffle 的请求体（ActivityFlipRaffleRequest；body mode strict-object）。
+    #[derive(Debug, Clone, Default, PartialEq)]
+    pub struct ActivityFlipRaffleRequest {
+        pub activity_id: String,
+        pub position: i64,
+    }
+
+    impl ActivityFlipRaffleRequest {
+        pub const BODY_MODE: BodyMode = BodyMode::StrictObject;
+
+        pub fn parse(bytes: &[u8]) -> Result<Self, BodyError> {
+            let body = Body::parse(bytes, Self::BODY_MODE)?;
+            Ok(Self {
+                activity_id: body.required_string(&["activityId"])?,
+                position: body.required_i64(&["position"])?,
             })
         }
     }

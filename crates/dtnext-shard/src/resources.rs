@@ -1,7 +1,7 @@
 //! 启动时加载的共享只读资源与各分片的运行设置。
 
 use std::collections::HashMap;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
 use anyhow::Context;
@@ -11,13 +11,41 @@ use dtnext_rules::{
     BlobSource, BuildingConstants, ClueConstants, FurnitureIndex, ManufactFormula,
     TradingConstants, WorkshopFormula,
 };
+use dtnext_rules::activity_checkin::SwitchReleases;
 
 use super::ShardOptions;
+
+const SWITCH_RELEASES_KEY: &str = "activity/switch-releases.json";
+
+fn parse_switch_releases(bytes: &[u8]) -> anyhow::Result<SwitchReleases> {
+    let releases: SwitchReleases = serde_json::from_slice(bytes)?;
+    anyhow::ensure!(
+        releases.iter().all(|(id, rows)| !id.trim().is_empty()
+            && rows.iter().all(|(id, ts)| !id.trim().is_empty() && *ts > 0)),
+        "开关签到须配置有效的活动 ID、奖励 ID 和 Unix 秒"
+    );
+    Ok(releases)
+}
+
+pub fn import_switch_releases(store: &dtnext_store::Store, path: &Path) -> anyhow::Result<bool> {
+    let bytes = match std::fs::read(path) {
+        Ok(bytes) => bytes,
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(false),
+        Err(error) => return Err(error).with_context(|| format!("读取开关签到配置：{}", path.display())),
+    };
+    parse_switch_releases(&bytes)
+        .with_context(|| format!("解析开关签到配置：{}", path.display()))?;
+    if store.config_get(SWITCH_RELEASES_KEY)?.as_deref() == Some(bytes.as_slice()) {
+        return Ok(false);
+    }
+    store.config_set(SWITCH_RELEASES_KEY, &bytes)?;
+    Ok(true)
+}
 
 /// 同一次启动共享规则数据和奇象交换提交记录。玩家状态仍由各分片独占。
 pub(super) struct ShardResources {
     pub(super) package: Option<Arc<Package>>,
-    pub(super) switch_releases: dtnext_rules::activity_checkin::SwitchReleases,
+    pub(super) switch_releases: SwitchReleases,
     pub(super) checkin_totals: super::activity_checkin::CheckinTotals,
     pub(super) arkhub_exchanges: Option<Arc<super::arkhub::ExchangeJournal>>,
     pub(super) autochess: Option<Arc<dtnext_rules::autochess::AutoChessData>>,
@@ -99,7 +127,7 @@ impl ShardResources {
         };
         let switch_releases = load_blobs("activity/")
             .blob("switch-releases.json")
-            .and_then(|bytes| match serde_json::from_slice(&bytes) {
+            .and_then(|bytes| match parse_switch_releases(&bytes) {
                 Ok(releases) => Some(releases),
                 Err(error) => {
                     tracing::warn!(%error, "invalid switch reward release configuration");
