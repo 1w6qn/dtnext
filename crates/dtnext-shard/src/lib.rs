@@ -62,6 +62,7 @@ pub use dtnext_rules::social_profile::SocialProfileContext;
 pub use request::parse_recycle_cost_items;
 pub use request::{
     Act12SideCommand, Act24SideCommand, Act29SideCommand, Act35SideCommand, Act38SideCommand,
+    FireworkWorkshopCommand,
     Act3D0Command, Act42SideCommand, Act44SideCommand, Act46SideCommand, Act54SideCommand, ActivityMissionClaim,
     ArcadeCommand, ArkOdcCommand, ClueOp, MailGrantItem, Rlv2Command, ShardRequest,
 };
@@ -549,7 +550,7 @@ impl ShardWorker {
         self.refresh_act3d0(uid, ts)?;
         self.refresh_act35side(uid, ts)?;
         self.refresh_act36side(uid, ts)?;
-        self.refresh_act38side(uid, ts, None)?;
+        self.refresh_act38side(uid, ts)?;
         self.refresh_act42side(uid, ts)?;
         self.refresh_act44side(uid, ts)?;
         self.refresh_act46side(uid, ts, None)?;
@@ -623,7 +624,7 @@ impl ShardWorker {
         self.refresh_act3d0(uid, ts)?;
         self.refresh_act35side(uid, ts)?;
         self.refresh_act36side(uid, ts)?;
-        self.refresh_act38side(uid, ts, None)?;
+        self.refresh_act38side(uid, ts)?;
         self.refresh_act42side(uid, ts)?;
         self.refresh_act44side(uid, ts)?;
         self.refresh_act46side(uid, ts, None)?;
@@ -3096,6 +3097,9 @@ impl ShardWorker {
             rotated |= dtnext_rules::credit_shop::refresh_daily(&mut prepared, now)
                 .map_err(ShardError::from)?;
         }
+        if matches!(kind, dtnext_rules::ShopListKind::High | dtnext_rules::ShopListKind::Classic) {
+            rotated |= dtnext_rules::template_shop::refresh_firework_exchange(&mut prepared)?;
+        }
         let _ = char_id_list;
         let body = tables.list_body(
             kind,
@@ -4394,8 +4398,10 @@ impl ShardWorker {
         })
     }
 
-    /// 模板商店列表只读；op189 只保留给历史补币日志恢复。
     fn template_shop_get_good_list(&mut self, uid: &str, now: i64, shop_id: &str) -> ShardResult {
+        if shop_id == "shop_act38side" {
+            self.refresh_act38side(uid, now)?;
+        }
         let tables = self
             .resources
             .template_shop
@@ -5108,6 +5114,10 @@ impl ShardWorker {
             Some(persist::OP_ACT25SIDE)
         } else if stage_id.is_some_and(dtnext_rules::act29side::stage_belongs) {
             Some(persist::OP_ACT29SIDE)
+        } else if stage_id.is_some_and(dtnext_rules::act38side::stage_belongs)
+            || stage_id == Some(dtnext_rules::act38side::MAIN_ENTRY)
+        {
+            Some(persist::OP_ACT38SIDE)
         } else if stage_id.is_some_and(dtnext_rules::act42side::stage_belongs) {
             Some(persist::OP_ACT42SIDE)
         } else if stage_id.is_some_and(dtnext_rules::act44side::stage_belongs) {
@@ -5199,22 +5209,11 @@ impl ShardWorker {
                 self.log_equip_missions(now, uid, &outcome.equip_missions);
             }
         }
-        let mut firework_opened = false;
         let outer_open = if outcome.applied && !outcome.is_practice && outcome.complete_state >= 2 {
             if outcome.stage_id.as_deref() == Some(dtnext_rules::act24side::MAIN_ENTRY) {
                 if let Err(error) = self.refresh_act24side(uid, now) {
                     tracing::warn!(uid, ?error, "refresh monster hunt activity after quest battle failed");
                 }
-            }
-            if matches!(
-                outcome.stage_id.as_deref(),
-                Some(dtnext_rules::act38side::ENTRY_STAGE | dtnext_rules::act38side::MAIN_ENTRY)
-            ) {
-                firework_opened = self.refresh_act38side(uid, now, outcome.stage_id.as_deref())
-                    .unwrap_or_else(|error| {
-                        tracing::warn!(uid, ?error, "refresh firework committee after quest battle failed");
-                        false
-                    });
             }
             if outcome.stage_id.as_deref() == Some(dtnext_rules::arcade::MAIN_ENTRY) {
                 if let Err(error) = self.refresh_arcade(uid, now) {
@@ -5260,7 +5259,7 @@ impl ShardWorker {
             act35side::with_unlock_push(push_message, outcome.carving_unlock.as_deref())?;
         let push_message = act55side::with_unlock_push(push_message, &outcome.newspaper_unlocks)?;
         let push_message = act27side::with_unlock_push(push_message, volcano_unlocks)?;
-        let push_message = act38side::with_unlock_push(push_message, firework_opened)?;
+        let push_message = act38side::with_unlock_push(push_message, &outcome.firework_unlocks)?;
         let push_message =
             act44side::with_unlock_push(push_message, outcome.informant_unlock.as_deref())?;
         let mut activity_push = outcome.tarot.push;

@@ -1,6 +1,17 @@
 //! 委托的开放、烟花范围校验、提示与首通结算。
 
+mod battle;
 mod content;
+pub mod workshop;
+
+pub use battle::stage_belongs;
+pub(crate) use battle::{
+    adjust_drops, favor_bonus, player_stage_open, retro_stage, seed_stage_entries, stage_open,
+    stage_variant,
+};
+pub(crate) use content::{
+    currency_balance, edition_at, grant_currency, shop_currency, sync_currency,
+};
 
 use std::collections::HashSet;
 
@@ -16,6 +27,9 @@ use crate::RuleError;
 use content::{Activity, Plates};
 
 const ACTIVITY_TYPE: &str = "TYPE_ACT38SIDE";
+pub(crate) const ORIGINAL: &str = "act38side";
+pub(crate) const RERUN: &str = "act38sre";
+pub(crate) const RETRO: &str = "permanent_sidestory_28_i_portatori_dei_velluti";
 pub const MAIN_ENTRY: &str = "main_01-10";
 pub const ENTRY_STAGE: &str = "act38side_tr01";
 pub(crate) const MEDAL_TEMPLATE: &str = "Act38SideCompletePuzzle";
@@ -51,6 +65,13 @@ pub enum Outcome {
     },
     Completed(Vec<Value>),
     Hint(PlateSlot),
+}
+
+#[derive(Debug, Clone, Default)]
+pub struct Unlocks {
+    pub workshop: bool,
+    pub plates: Vec<String>,
+    pub animals: Vec<String>,
 }
 
 #[derive(Serialize)]
@@ -179,32 +200,14 @@ impl Board {
     }
 }
 
-fn eligible(state: &mut PlayerState) -> bool {
-    [MAIN_ENTRY, ENTRY_STAGE].iter().all(|stage| {
-        state
-            .get_i64(&["dungeon", "stages", stage, "state"])
-            .is_some_and(|value| value >= 2)
-    })
+fn passed(state: &mut PlayerState, stage: &str) -> bool {
+    state
+        .get_i64(&["dungeon", "stages", stage, "state"])
+        .is_some_and(|value| value >= 2)
 }
 
-fn unlock_entry(state: &mut PlayerState) -> Result<bool, RuleError> {
-    let previous = state.get(&["firework", "unlock"]);
-    if previous == Some(Value::Bool(true)) {
-        return Ok(false);
-    }
-    if state.get(&["firework"]).is_none_or(|value| value.is_null()) {
-        state.set_value(
-            &["firework"],
-            json!({
-                "unlock": true,
-                "plate": {"unlock": {"firework_plate_1": 1, "firework_plate_3": 1}, "slots": []},
-                "animal": {"unlock": {"firework_animal_3": 1}, "select": "firework_animal_3"},
-            }),
-        )?;
-    } else {
-        state.set_value(&["firework", "unlock"], Value::Bool(true))?;
-    }
-    Ok(previous.and_then(|value| value.as_i64()) != Some(1))
+pub(crate) fn entry_unlocked(state: &mut PlayerState) -> bool {
+    passed(state, MAIN_ENTRY)
 }
 
 fn puzzle_path<'a>(activity: &'a str, puzzle: &'a str) -> [&'a str; 5] {
@@ -236,11 +239,31 @@ fn initialize(
 ) -> Result<(), RuleError> {
     let base = ["activity", ACTIVITY_TYPE, &activity.id];
     if state.get(&base).is_none_or(|value| value.is_null()) {
+        state.set_value(&base, json!({"coin": 0, "fireworkPuzzleDict": {}}))?;
+    } else if state
+        .get(&[
+            "activity",
+            ACTIVITY_TYPE,
+            &activity.id,
+            "fireworkPuzzleDict",
+        ])
+        .is_some_and(|value| value.is_null())
+    {
         state.set_value(
-            &base,
-            json!({"coin": 0, "favorList": [], "fireworkPuzzleDict": {}}),
+            &[
+                "activity",
+                ACTIVITY_TYPE,
+                &activity.id,
+                "fireworkPuzzleDict",
+            ],
+            json!({}),
         )?;
     }
+    state.set_value(
+        &["activity", ACTIVITY_TYPE, &activity.id, "favorList"],
+        json!(battle::TRUST_BONUS),
+    )?;
+    sync_currency(state, &activity.id)?;
     for (id, schedule) in &activity.puzzles {
         let path = puzzle_path(&activity.id, id);
         let at = puzzle_field(&activity.id, id, "puzzleStatus");
@@ -261,19 +284,22 @@ pub fn refresh(
     package: &Package,
     now: i64,
     cleared_stage: Option<&str>,
-) -> Result<bool, RuleError> {
-    if cleared_stage.is_some_and(|stage| stage != MAIN_ENTRY && stage != ENTRY_STAGE) {
-        return Ok(false);
+) -> Result<Unlocks, RuleError> {
+    if cleared_stage.is_some_and(|stage| stage != MAIN_ENTRY && !stage_belongs(stage))
+        || !entry_unlocked(state)
+    {
+        return Ok(Unlocks::default());
     }
-    let unlocked = eligible(state);
-    let mut opened = false;
+    let unlocked = passed(state, ENTRY_STAGE);
     for activity in content::activities(package, now) {
         initialize(state, &activity?, now, unlocked)?;
-        if unlocked {
-            opened |= unlock_entry(state)?;
-        }
     }
-    Ok(opened)
+    seed_stage_entries(state, package, now)?;
+    crate::mission::refresh_firework_missions(state, package, now)?;
+    if unlocked && workshop::available(state, package, now) {
+        return workshop::refresh(state, package);
+    }
+    Ok(Unlocks::default())
 }
 
 fn saved_solution(state: &mut PlayerState, act_id: &str, puzzle_id: &str) -> Vec<PlateSlot> {
@@ -299,11 +325,10 @@ pub fn apply(
         }
     }
     let activity = current.ok_or_else(|| RuleError::bad_request("烟花筹委会尚未开放"))?;
-    if !eligible(state) {
+    if !entry_unlocked(state) || !passed(state, ENTRY_STAGE) {
         return Err(RuleError::bad_request("通关 PV-TR-1 后解锁烟花筹委会"));
     }
     initialize(state, &activity, now, true)?;
-    unlock_entry(state)?;
     let reward = RewardBundle::new(FIREWORK_BUCKET, activity.reward_count, "VOUCHER_MGACHA");
     let plates = Plates::load(package)?;
 

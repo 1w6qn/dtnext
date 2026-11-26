@@ -1652,6 +1652,35 @@
       "evidence": "PC 2.7.91 Torappu.UI.Firework.FireworkService.USE_HINT、客户端字符串表及同族 DTO。"
     },
     {
+      "path": "/firework/changeAnimal",
+      "request": "FireworkChangeAnimalRequest",
+      "response": "FireworkChangeAnimalResponse",
+      "response_base": "PlayerDeltaResponse",
+      "request_fields": [
+        { "name": "animal", "ty": "string" },
+        { "name": "groupId", "ty": "string" }
+      ],
+      "response_fields": [
+        { "name": "playerDataDelta", "ty": "PlayerDataDelta" },
+        { "name": "animal", "ty": "string" }
+      ],
+      "evidence": "PC 2.7.91 Torappu.UI.Firework.FireworkService.CHANGE_ANIMAL 与同命名空间 FireworkChangeAnimalRequest/Response。"
+    },
+    {
+      "path": "/firework/savePlateSlots",
+      "request": "FireworkSavePlateSlotRequest",
+      "response": "FireworkSavePlateSlotResponse",
+      "response_base": "PlayerDeltaResponse",
+      "request_fields": [
+        { "name": "groupId", "ty": "string" },
+        { "name": "slots", "ty": "List<FireworkData.PlateSlotData>" }
+      ],
+      "response_fields": [
+        { "name": "playerDataDelta", "ty": "PlayerDataDelta" }
+      ],
+      "evidence": "PC 2.7.91 Torappu.UI.Firework.FireworkService.SAVE_PLATE_SLOTS 与同命名空间 FireworkSavePlateSlotRequest/Response。"
+    },
+    {
       "path": "/activity/act46side/startGame",
       "request": "MonopolyStartGameRequest",
       "response": "MonopolyStartGameResponse",

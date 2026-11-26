@@ -59,6 +59,9 @@ pub fn unlock_retro_block(
         || (retro_id == crate::act44side::RETRO
             && (crate::act44side::edition_at(package, now, false).is_some()
                 || !crate::act44side::passed(state, crate::act44side::MAIN_ENTRY)))
+        || (retro_id == crate::act38side::RETRO
+            && (crate::act38side::edition_at(package, now, false).is_some()
+                || !crate::act38side::entry_unlocked(state)))
     {
         return Ok(RetroUnlockOutcome {
             unlocked: false,
@@ -98,6 +101,9 @@ pub fn unlock_retro_block(
     }
     if retro_id == crate::act44side::RETRO {
         crate::act44side::seed_stage_entries(state, package, now)?;
+    }
+    if retro_id == crate::act38side::RETRO {
+        crate::act38side::refresh(state, package, now, None)?;
     }
     Ok(RetroUnlockOutcome {
         unlocked: true,

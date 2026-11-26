@@ -824,6 +824,7 @@ impl PlayerWorker {
             _ => Vec::new(),
         };
         let push = crate::act27side::with_unlock_push(push, volcano_unlocks)?;
+        let push = crate::act38side::with_unlock_push(push, &outcome.firework_unlocks)?;
         let push = crate::act44side::with_unlock_push(push, outcome.informant_unlock.as_deref())?;
         let push = crate::act54side::with_push(push, outcome.activity_push)?;
         let part = self.take_delta_part();
