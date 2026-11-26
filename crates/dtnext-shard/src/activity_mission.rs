@@ -130,6 +130,7 @@ impl ShardWorker {
                         | main_buff::ID
                         | "act54side"
                         | mission_only::ID
+                        | dtnext_rules::default_activity::ID
                         | dtnext_rules::act55side::ID
                         | dtnext_rules::interlock::ID
                         | dtnext_rules::multiplay::ID

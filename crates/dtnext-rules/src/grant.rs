@@ -351,6 +351,14 @@ pub fn grant_reward(
         "ACTIVITY_ITEM" if crate::interlock::grant_points(state, package, now, reward)? => Ok(true),
         "ACTIVITY_ITEM" if crate::activity_checkin::year5::grant_currency(state, reward)? => Ok(true),
         "ACTIVITY_ITEM" if crate::mainss::grant_currency(state, package, reward)? => Ok(true),
+        "ACTIVITY_COIN"
+            if match package {
+                Some(package) => crate::default_activity::grant_currency(state, package, now, reward)?,
+                None => false,
+            } =>
+        {
+            Ok(true)
+        }
         "ACTIVITY_ITEM" | "ACTIVITY_COIN"
             if match package {
                 Some(package) => crate::act9d0::grant_currency(state, package, now, reward)?,

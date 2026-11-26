@@ -7,14 +7,14 @@
     "classes": 24518,
     "request_classes": 747,
     "response_classes": 686,
-    "paths": 554,
-    "both": 443,
+    "paths": 556,
+    "both": 445,
     "request_only": 3,
     "response_only": 2,
     "unmatched": 106,
     "bind_pairs": 13,
     "bind_hits": 13,
-    "manual_overrides": 308
+    "manual_overrides": 310
   },
   "ground_truth": [
     {
@@ -3799,6 +3799,49 @@
       "evidence": "PC 2.7.71 Torappu.Activity/ActivityServiceCode.cs:24 CHECK_COLLECTION_MISSIONS 与 Torappu.Activity/ActivityMissionCheckRequest.cs、ActivityMissionCheckResponse.cs。请求字段与 items 响应由 PC 2.7.91 类型声明复核。"
     },
     {
+      "path": "/activity/exchangeActivityShopItem",
+      "request": {
+        "class": "ActivityFirstExchangeShopRequest",
+        "confidence": "manual-override",
+        "base": null,
+        "fields": [
+          {
+            "name": "activityId",
+            "ty": "string"
+          },
+          {
+            "name": "goodId",
+            "ty": "string"
+          },
+          {
+            "name": "count",
+            "ty": "int"
+          }
+        ]
+      },
+      "response": {
+        "class": "ActivityFirstExchangeShopResponse",
+        "confidence": "manual-override",
+        "base": "PlayerDeltaResponse",
+        "fields": [
+          {
+            "name": "item",
+            "ty": "RewardItemModel"
+          },
+          {
+            "name": "playerDataDelta",
+            "ty": "PlayerDataDelta"
+          },
+          {
+            "name": "pushMessage",
+            "ty": "List<PlayerPushMessage>"
+          }
+        ]
+      },
+      "envelope": "delta",
+      "evidence": "PC 2.7.71 ActivityServiceCode.EXCHANGE_SHOP_ITEM 与 ActivityFirstShopSingleState，PC 2.7.91 ActivityFirstExchangeShopRequest/Response。"
+    },
+    {
       "path": "/activity/floatParade/raffle",
       "request": null,
       "response": null,
@@ -3940,6 +3983,33 @@
       },
       "envelope": "delta",
       "evidence": "PC 2.7.71 Torappu.Activity/ActivityServiceCode.cs:21 GET_COLLECTION_REWARD 与 ActivityGetCollectionRewardRequest、ActivityGetCollectionRewardResponse。请求字段与 items 响应由 PC 2.7.91 类型声明复核。"
+    },
+    {
+      "path": "/activity/getActivityShopInfo",
+      "request": {
+        "class": "ActivityGetShopListRequest",
+        "confidence": "manual-override",
+        "base": null,
+        "fields": [
+          {
+            "name": "activityId",
+            "ty": "string"
+          }
+        ]
+      },
+      "response": {
+        "class": "ActivityGetShopListResponse",
+        "confidence": "manual-override",
+        "base": null,
+        "fields": [
+          {
+            "name": "shopList",
+            "ty": "List<ActivityShopData>"
+          }
+        ]
+      },
+      "envelope": "plain",
+      "evidence": "PC 2.7.71 ActivityServiceCode.GET_SHOP_INFO 与 ActivityFirstMissionShopState，PC 2.7.91 ActivityGetShopListRequest/Response。"
     },
     {
       "path": "/activity/getChainLogInFinalRewards",

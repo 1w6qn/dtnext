@@ -80,6 +80,9 @@ EP14 的探索和档案协议按 PC 2.7.91 声明及 2024 年国服状态核对�
 
 活动玩法和领奖分别遵守 `activity_table` 的开放期、奖励期。登录与签到由分片按北京时间 04:00 推进。活动进度、奖励与领取标记随玩家分区一同提交，全服计数和玩家状态落同一分片事务后再汇总。业务覆盖见[审计导航](audit/README.md)，活动勋章见[模板实现](research/activity-medal-implementation.md)。
 
+- `DEFAULT` 的专用活动数据对应 2019 年《骑兵与猎人》首开 `1stact`。通关 1-10 后开启活动，GT 与 EX 关随活动开放，HX 与突袭于第八天开放。关卡战报和任务向 `activity.DEFAULT.1stact.coin` 发放猎人金币，兑换扣费、奖励及限购与玩家分区一同提交。奖励期结束后保存余额和兑换记录。首开和复刻共用关卡进度，分别保存代币和兑换记录。现行包缺首开商店清单，物品和数量取 PRTS 首开记录，货号与槽位按清单顺序编排。三星代币按首开掉落表，二星沿用活动的折半规则。原版地图入口依赖同期客户端的分区配置与资源。 [规则](../crates/dtnext-rules/src/default_activity.rs) · [首开公告](https://ak.hypergryph.com/news/2019054881.html) · [PRTS 首开记录 r431508](https://prts.wiki/index.php?title=骑兵与猎人&oldid=431508)
+- 现行包的另外四条 `DEFAULT` 基本信息保留历史活动标识。两期《卫戍协议：盟约》原属 `AUTOCHESS_SEASON`，《尖灭测试作战》原属 `TYPE_ACT38D1`，《沙中之火》原属 `SANDBOX`。 [盟约历史内容](https://github.com/Kengxxiao/ArknightsGameData/blob/86da4cfa3a4b958c3615fccf5afbc10b5c7f1bfb/zh_CN/gamedata/excel/activity_table.json) · [尖灭历史内容](https://github.com/Kengxxiao/ArknightsGameData/blob/e786d0db648b3eef55be18984ea908f27cbf646c/zh_CN/gamedata/excel/activity_table.json) · [沙中之火历史内容](https://github.com/Kengxxiao/ArknightsGameData/blob/7c3f2b5769414d488e7261890bcc49fbcc67e598/zh_CN/gamedata/excel/activity_table.json#L3-L5)
+
 - 初代危机合约（`TYPE_ACT5D1`）从显式配置的归档日选择作战轮换和商店期。规则层维护合约、分期最高分、任务、旧货币和库存，分片验证战报并原子提交活动进度和发货分区。[归档配置与数据依据](../data/rune/README.md)
 
 - 别传模板 `TYPE_ACT9D0` 覆盖国服 PC 2.7.91 内容包的 61 期。关卡和首通状态跨首开、复刻及常驻沿用，限时区使用当期 `ZoneValidInfo`，战斗按开战时的期次结算。任务和货币分期保存。活动钱包镜像、信赖名单、新闻与迷你剿灭最高击杀数投影到 `activity.TYPE_ACT9D0`，兑换期结束后将活动节点移入 `dnExt`。复刻任务与商店按 `ReplicateList` 转换重复家具。四项已有专用玩法的活动见下表。

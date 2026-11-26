@@ -278,7 +278,9 @@ pub(crate) fn record_participation(
     stage: &str,
     now: i64,
 ) -> Result<(), RuleError> {
-    if edition_for_stage(package, stage, now).is_some() {
+    if edition_for_stage(package, stage, now).is_some()
+        || crate::default_activity::stage_open(package, stage, now) == Some(true)
+    {
         if let Some(retro_id) = linked_retro(package, stage) {
             state.set_value(
                 &["dnExt", "act9d0", "participated", retro_id],
@@ -318,6 +320,9 @@ pub(crate) fn seed_retro_stages(
 }
 
 pub(crate) fn retro_stage(package: &Package, stage: &str, now: i64) -> bool {
+    if crate::default_activity::stage_open(package, stage, now).is_some() {
+        return false;
+    }
     let Some(family) = native_zone(package, stage).and_then(|(_, _, row)| token_family(row)) else {
         return false;
     };
@@ -358,6 +363,9 @@ pub(crate) fn player_stage_open(
     stage: &str,
     now: i64,
 ) -> bool {
+    if let Some(open) = crate::default_activity::stage_open(package, stage, now) {
+        return open && crate::default_activity::entered(state);
+    }
     let Some((native, _, _)) = native_zone(package, stage) else {
         return true;
     };

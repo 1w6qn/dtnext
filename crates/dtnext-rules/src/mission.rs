@@ -48,6 +48,7 @@ mod guide_v3;
 mod halfidle;
 mod act11d0;
 mod act9d0;
+mod default_activity;
 mod act19side;
 mod act24side;
 mod act27side;
@@ -79,6 +80,8 @@ pub(crate) use act5d0::record_act5d0_battle;
 pub use act5d0::refresh_act5d0;
 pub(crate) use act11d0::{record_wolumonde_battle, WolumondeBattle};
 pub use act9d0::{record_act9d0_battle, refresh_act9d0_missions};
+pub use default_activity::refresh as refresh_default_activity_missions;
+pub(crate) use default_activity::record_battle as record_default_activity_battle;
 pub(crate) use act24side::{record_act24side_battle, refresh_act24side_missions};
 pub(crate) use act27side::{record_act27side_battle, refresh_act27side_missions, Act27sideBattle};
 pub use act11d0::{
@@ -138,6 +141,7 @@ pub fn confirm_activity_missions(
     claim: ActivityClaim<'_>,
 ) -> Result<MissionOutcome, RuleError> {
     match activity_id {
+        crate::default_activity::ID => default_activity::confirm(state, pkg, now, claim),
         mission_only::ID => mission_only::confirm(state, pkg, now, claim),
         main_buff::ID => main_buff::claim(state, pkg, now, claim),
         crate::act5d0::ORIGINAL | crate::act5d0::RERUN => {
@@ -3530,6 +3534,10 @@ fn activity_reward_window_open(
     if !group.mission_ids.iter().any(|id| id == &meta.id) || !group_unlocked(state, group) {
         return false;
     }
+    if meta.mission_group == crate::default_activity::ID {
+        return crate::default_activity::rewarding(pkg, now)
+            && crate::default_activity::entered(state);
+    }
     if crate::act13d5::is_edition(&meta.mission_group) {
         return crate::act13d5::unlocked(state)
             && crate::act13d5::edition_at(pkg, now, true) == Some(meta.mission_group.as_str());
@@ -4140,6 +4148,8 @@ fn confirm_loaded_activity_mission(
     }
     let rewards = if generic_act9d0 {
         std::borrow::Cow::Owned(act9d0::claim_rewards(state, pkg, meta)?)
+    } else if meta.mission_group == crate::default_activity::ID {
+        std::borrow::Cow::Owned(default_activity::rewards(meta))
     } else if siracusano {
         std::borrow::Cow::Owned(act21side::claim_rewards(state, pkg, meta)?)
     } else if is_act19side {

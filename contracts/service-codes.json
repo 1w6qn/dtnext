@@ -884,6 +884,22 @@
    "note": "PC 2.7.71 Torappu.Activity.Act1Lock.Act1LockService.FINAL_BATTLE_FINISH，PC 2.7.91 路径一致。"
   },
   {
+   "code": "GET_SHOP_INFO",
+   "path": "/activity/getActivityShopInfo",
+   "raw_path": "/activity/getActivityShopInfo",
+   "match": "exact",
+   "refs": 0,
+   "note": "PC 2.7.71 Torappu.Activity/ActivityServiceCode.cs:18。"
+  },
+  {
+   "code": "EXCHANGE_SHOP_ITEM",
+   "path": "/activity/exchangeActivityShopItem",
+   "raw_path": "/activity/exchangeActivityShopItem",
+   "match": "exact",
+   "refs": 0,
+   "note": "PC 2.7.71 Torappu.Activity/ActivityServiceCode.cs:12。"
+  },
+  {
    "code": "CONFIRM_MISSION",
    "path": "/activity/confirmActivityMission",
    "raw_path": "/activity/confirmActivityMission",

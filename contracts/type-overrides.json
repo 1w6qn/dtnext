@@ -1230,6 +1230,40 @@
       "evidence": "2.7.71 Torappu.Activity.Act1Arcade.ArcadeBattleStartConfig.serviceCode 与同族 DTO。"
     },
     {
+      "path": "/activity/getActivityShopInfo",
+      "request": "ActivityGetShopListRequest",
+      "response": "ActivityGetShopListResponse",
+      "request_base": "Object",
+      "response_base": "Object",
+      "envelope": "plain",
+      "request_fields": [
+        { "name": "activityId", "ty": "string" }
+      ],
+      "response_fields": [
+        { "name": "shopList", "ty": "List<ActivityShopData>" }
+      ],
+      "evidence": "PC 2.7.71 ActivityServiceCode.GET_SHOP_INFO 与 ActivityFirstMissionShopState，PC 2.7.91 ActivityGetShopListRequest/Response。"
+    },
+    {
+      "path": "/activity/exchangeActivityShopItem",
+      "request": "ActivityFirstExchangeShopRequest",
+      "response": "ActivityFirstExchangeShopResponse",
+      "request_base": "Object",
+      "response_base": "PlayerDeltaResponse",
+      "envelope": "delta",
+      "request_fields": [
+        { "name": "activityId", "ty": "string" },
+        { "name": "goodId", "ty": "string" },
+        { "name": "count", "ty": "int" }
+      ],
+      "response_fields": [
+        { "name": "item", "ty": "RewardItemModel" },
+        { "name": "playerDataDelta", "ty": "PlayerDataDelta" },
+        { "name": "pushMessage", "ty": "List<PlayerPushMessage>" }
+      ],
+      "evidence": "PC 2.7.71 ActivityServiceCode.EXCHANGE_SHOP_ITEM 与 ActivityFirstShopSingleState，PC 2.7.91 ActivityFirstExchangeShopRequest/Response。"
+    },
+    {
       "path": "/activity/confirmActivityMission",
       "request": "ActivityConfirmMissionRequest",
       "response": "ActivityConfirmMissionResponse",

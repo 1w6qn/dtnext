@@ -1572,3 +1572,4 @@ pub const OP_MULTIPLAY: u16 = 355;
 pub const OP_MULTIPLAY_VERIFY2: u16 = 356;
 /// 初版矢量突破的战斗、驻防和领奖，随 OP_USER_COMMIT_V2 保存。
 pub const OP_VEC_BREAK_ORIGINAL: u16 = 357;
+pub const OP_DEFAULT_ACTIVITY: u16 = 370;
