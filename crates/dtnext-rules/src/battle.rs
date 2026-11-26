@@ -263,6 +263,7 @@ pub struct StandardBattleFinishOutcome {
     pub newspaper_unlocks: crate::act55side::Unlocks,
     pub tarot: crate::act54side::Update,
     pub lone_trail_push: Vec<Value>,
+    pub act45side_push: Vec<Value>,
     /// 活动关卡胜利时的每日事务命中；空列表仍要重放长期事务和信赖加成。
     pub act13side_daily_matches: Option<Vec<String>>,
     pub tuning_unlock: Option<String>,
@@ -535,7 +536,8 @@ fn apply_battle_favor(
     let has_event_bonus = crate::act11d0::stage_belongs(stage)
         || act20side::stage_belongs(stage)
         || crate::act21side::stage_belongs(stage)
-        || crate::act25side::content::stage_belongs(stage);
+        || crate::act25side::content::stage_belongs(stage)
+        || crate::act45side::stage_belongs(stage);
     for inst in squad_inst_ids(squad) {
         let mut points = gain as f64;
         if obsidian_bonus.contains(&inst) {
@@ -548,8 +550,15 @@ fn apply_battle_favor(
                     points = crate::act11d0::favor_gain(package, stage, started_at, &char_id, gain);
                 } else if crate::act21side::stage_belongs(stage) {
                     points = crate::act21side::economy::favor_gain(package, stage, started_at, &char_id, gain);
-                } else if crate::act25side::content::stage_belongs(stage) {
-                    if crate::act25side::content::favor_bonus(package, started_at, &char_id) {
+                } else if crate::act25side::content::stage_belongs(stage)
+                    || crate::act45side::stage_belongs(stage)
+                {
+                    let bonus = if crate::act45side::stage_belongs(stage) {
+                        crate::act45side::favor_bonus(package, started_at, &char_id)
+                    } else {
+                        crate::act25side::content::favor_bonus(package, started_at, &char_id)
+                    };
+                    if bonus {
                         points *= 1.5;
                     }
                 } else if cart::favor_bonus(package, stage, started_at, &char_id) {
@@ -937,6 +946,9 @@ pub(super) fn squad_char_stats(state: &mut PlayerState, squad: &Value) -> Vec<(S
 /// 957 关无窗口（主线老关 / 剿灭 camp_* / 资源关 / 悖论模拟 mem_ 等常驻内容）。
 /// 48 条 EndTs<=0 视为「开放后常驻」。
 pub fn stage_not_open_yet(package: &Package, stage_id: &str, now: i64) -> bool {
+    if crate::act45side::stage_belongs(stage_id) {
+        return !crate::act45side::stage_open(package, stage_id, now);
+    }
     if let Some(open) = crate::act25side::content::stage_open(package, stage_id, now) {
         return !open;
     }
@@ -1208,6 +1220,9 @@ pub(crate) fn scan_unlock_chain(
     let mut writes: Vec<(String, Value)> = Vec::new();
     for &position in dependents {
         let stage_id = &index.ids[position];
+        if crate::act45side::stage_belongs(stage_id) && stage_not_open_yet(package, stage_id, now) {
+            continue;
+        }
         if crate::act12side::manual_fog_stage(package, now, stage_id)
             || (crate::act11d0::stage_belongs(stage_id)
                 && (stage_not_open_yet(package, stage_id, now)
@@ -2517,6 +2532,14 @@ fn battle_finish_checked(
             scan_unlock_chain(state, package, &stage.stage_id, victory_state, now)?;
         crate::act21side::on_public_stage_clear(state, package, &stage.stage_id, started_at)?;
         outcome.lone_trail_push = crate::act25side::on_stage_clear(state, package, now, &stage.stage_id)?;
+        if crate::act45side::stage_belongs(&stage.stage_id) {
+            crate::mission::record_act45side_battle(state, package, started_at, &stage.stage_id, victory_state)?;
+        } else if stage.stage_id == crate::act45side::MAIN_ENTRY {
+            crate::mission::refresh_act45side_missions(state, package, now)?;
+        }
+        if crate::act45side::stage_belongs(&stage.stage_id) || stage.stage_id == crate::act45side::MAIN_ENTRY {
+            outcome.act45side_push = crate::act45side::refresh(state, package, now)?;
+        }
     }
     if outcome.complete_times_delta > 0
         && stage.stage_id.starts_with("act13side_")
@@ -2596,6 +2619,9 @@ fn battle_finish_checked(
             package, started_at, &stage, victory_state, &mut first_reward_bundles, &mut drop_bundles,
         );
         crate::act25side::content::adjust_drops(
+            package, started_at, &stage, victory_state, &mut first_reward_bundles, &mut drop_bundles,
+        );
+        crate::act45side::adjust_drops(
             package, started_at, &stage, victory_state, &mut first_reward_bundles, &mut drop_bundles,
         );
         volcano::adjust_drops(
