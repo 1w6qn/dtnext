@@ -71,6 +71,7 @@ pub mod mission_only;
 pub mod collection;
 mod boss_rush;
 mod multiplay_v3;
+pub(crate) mod interlock;
 
 pub(crate) use act5d0::record_act5d0_battle;
 pub use act5d0::refresh_act5d0;
@@ -137,6 +138,7 @@ pub fn confirm_activity_missions(
         crate::act5d0::ORIGINAL | crate::act5d0::RERUN => {
             act5d0::confirm(state, pkg, now, activity_id, claim)
         }
+        crate::interlock::ID => interlock::claim(state, pkg, now, claim),
         crate::act11d0::ORIGINAL | crate::act11d0::RERUN => {
             act11d0::confirm_wolumonde_missions(state, pkg, now, activity_id, claim)
         }
