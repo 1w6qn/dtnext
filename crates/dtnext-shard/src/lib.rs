@@ -592,6 +592,7 @@ impl ShardWorker {
         self.refresh_enemy_duel(uid, ts)?;
         self.refresh_mission_only(uid, ts)?;
         self.refresh_recruit_only(uid, ts)?;
+        self.refresh_float_parade(uid, ts)?;
         let resources = self.resources.clone();
         self.commit_user_request_checked(uid, ts, OP_ACTIVITY_CHECKIN, |player, package| {
             if let Some(package) = package {
@@ -680,6 +681,7 @@ impl ShardWorker {
         self.refresh_arkodc(uid, ts)?;
         self.refresh_enemy_duel(uid, ts)?;
         self.refresh_recruit_only(uid, ts)?;
+        self.refresh_float_parade(uid, ts)?;
         let newspaper_push = self.refresh_act55side(uid, ts)?;
         self.player_mut(uid).map_err(anyhow_to_shard)?;
         let player = self
@@ -2352,7 +2354,11 @@ impl ShardWorker {
             let taste_choice = body.get("tasteChoice").and_then(serde_json::Value::as_i64).unwrap_or(0);
             self.commit_activity_vote_request(uid, now, id, taste_choice, action)
         } else {
-            self.commit_user_request_checked(uid, now, OP_ACTIVITY_CHECKIN, action)
+            let operation = match path {
+                "/activity/floatParade/raffle" => persist::OP_FLOAT_PARADE,
+                _ => OP_ACTIVITY_CHECKIN,
+            };
+            self.commit_user_request_checked(uid, now, operation, action)
         }
     }
 

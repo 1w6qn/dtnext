@@ -3,6 +3,7 @@
 pub mod all_player;
 pub mod dyn_act;
 mod flip_only;
+pub mod float_parade;
 mod grid_gacha;
 mod login_variants;
 mod special;
@@ -140,25 +141,29 @@ fn reward_list(
         let item = list
             .table(index)
             .ok_or_else(|| RuleError::internal("活动奖励列表包含无效条目"))?;
-        let id = item
-            .str("Id")
-            .filter(|value| !value.trim().is_empty())
-            .ok_or_else(|| RuleError::internal("活动奖励缺少物品 id"))?;
-        let count = item
-            .i64("Count")
-            .filter(|value| *value > 0)
-            .ok_or_else(|| RuleError::internal(format!("活动奖励数量无效: {id}")))?;
-        let item_type = item
-            .i64("Type")
-            .and_then(|value| package.enum_name(ITEM_ENUM, value))
-            .filter(|value| *value != "NONE")
-            .ok_or_else(|| RuleError::internal(format!("活动奖励类型无效: {id}")))?;
-        rewards.push(RewardBundle::new(id, count, item_type));
+        rewards.push(reward_from_record(package, item)?);
     }
     if rewards.is_empty() && !allow_empty {
         return Err(RuleError::internal("活动奖励配置为空"));
     }
     Ok(rewards)
+}
+
+fn reward_from_record(package: &Package, item: Record<'_>) -> Result<RewardBundle, RuleError> {
+    let id = item
+        .str("Id")
+        .filter(|value| !value.trim().is_empty())
+        .ok_or_else(|| RuleError::internal("活动奖励缺少物品 id"))?;
+    let count = item
+        .i64("Count")
+        .filter(|value| *value > 0)
+        .ok_or_else(|| RuleError::internal(format!("活动奖励数量无效: {id}")))?;
+    let item_type = item
+        .i64("Type")
+        .and_then(|value| package.enum_name(ITEM_ENUM, value))
+        .filter(|value| *value != "NONE")
+        .ok_or_else(|| RuleError::internal(format!("活动奖励类型无效: {id}")))?;
+    Ok(RewardBundle::new(id, count, item_type))
 }
 
 fn rewards_from_record(
@@ -755,6 +760,12 @@ pub fn claim(
         "loginOnlyUnique/getReward" => login_variants::unique_claim(state, package, now, id()?)?,
         "actFlip/raffle" => flip_only::raffle(state, package, now, id()?, body, seed)?,
         "actFlip/getGrandReward" => flip_only::grand(state, package, now, id()?)?,
+        "floatParade/raffle" => {
+            let strategy = body["strategy"]
+                .as_i64()
+                .ok_or_else(|| bad_request("strategy 必须是整数"))?;
+            float_parade::raffle(state, package, id()?, now, strategy, seed)?
+        }
         "getSwitchOnlyReward" => switch_claim(
             state,
             package,

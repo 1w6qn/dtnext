@@ -434,15 +434,12 @@ impl PlayerWorker {
             seed,
         )
         .map_err(ShardError::from)?;
-        let mut response = fields
-            .as_object()
-            .cloned()
-            .ok_or_else(|| ShardError::internal("活动签到规则返回了非对象响应"))?;
         let activity_id = body.get("activityId").and_then(serde_json::Value::as_str);
         let lottery_type = match path {
             "/activity/prayOnly/getReward" => Some("PRAY_ONLY"),
             "/activity/gridGacha/gacha" => Some("GRID_GACHA"),
             "/activity/gridGachaV2/doTodayGacha" => Some("GRID_GACHA_V2"),
+            "/activity/floatParade/raffle" => Some("FLOAT_PARADE"),
             _ => None,
         };
         let part = match (lottery_type, activity_id) {
@@ -469,6 +466,25 @@ impl PlayerWorker {
                 _ => self.take_delta_part(),
             },
             _ => self.take_delta_part(),
+        };
+        if path == "/activity/floatParade/raffle" {
+            let encode = |key: &str| {
+                serde_json::to_vec(&fields[key])
+                    .map_err(|error| ShardError::internal(error.to_string()))
+            };
+            let awards = encode("awards")?;
+            let zone_awards = encode("zoneAwards")?;
+            return Ok(ShardReply {
+                bytes: Bytes::from(response::activity_float_parade_raffle_body(
+                    &awards,
+                    &zone_awards,
+                    part.as_bytes(),
+                )),
+                gzip: false,
+            });
+        }
+        let serde_json::Value::Object(mut response) = fields else {
+            return Err(ShardError::internal("活动签到规则返回了非对象响应"));
         };
         let delta = serde_json::from_str(&format!("{{{part}}}"))
             .map_err(|error| ShardError::internal(error.to_string()))?;

@@ -3084,8 +3084,14 @@ async fn handle_inner(
             .await;
             Ok(shard_reply(out, endpoint.status))
         }
-        Handler::ActivityCheckin => {
-            let body = if path == "/activity/year5General/getInfReward" {
+        Handler::ActivityCheckin | Handler::ActivityFloatParadeRaffle => {
+            let body = if handler == Handler::ActivityFloatParadeRaffle {
+                let Ok(req) = dtnext_contract::request::ActivityFloatParadeRaffleRequest::parse(&body)
+                else {
+                    return Ok(bad_request());
+                };
+                serde_json::json!({"activityId": req.activity_id, "strategy": req.strategy})
+            } else if path == "/activity/year5General/getInfReward" {
                 let Ok(request) = dtnext_contract::request::Act1MainSSGetInfRewardRequest::parse(&body)
                 else {
                     return Ok(bad_request());
