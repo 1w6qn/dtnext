@@ -70,6 +70,9 @@ mod activity_mission_routes;
 #[path = "arcade_routes.rs"]
 mod arcade_routes;
 
+#[path = "boss_rush_routes.rs"]
+mod boss_rush_routes;
+
 #[path = "arkodc_routes.rs"]
 mod arkodc_routes;
 
@@ -3966,6 +3969,12 @@ async fn handle_inner(
         | Handler::ActivityRewardAllMilestone => {
             arcade_routes::dispatch(handler, &state, &uid, &body, clock, endpoint.status).await
         }
+        Handler::BossRushBattleStart
+        | Handler::BossRushBattleFinish
+        | Handler::BossRushRelicSelect
+        | Handler::BossRushRelicUpgrade => {
+            boss_rush_routes::dispatch(handler, &state, &uid, &body, clock, endpoint.status).await
+        }
         Handler::ActivityFootballBattleStart => {
             let Some(req) = dtnext_contract::request::FootballBattleStartRequest::parse(&body).ok()
             else {
@@ -4211,7 +4220,7 @@ async fn handle_inner(
             else {
                 return Ok(bad_request());
             };
-            let assist_char = match resolve_vec_break_assist(&state, &uid, &req.assist_friend).await {
+            let assist_char = match resolve_assist_snapshot(&state, &uid, &req.assist_friend).await {
                 Ok(assist_char) => assist_char,
                 Err(response) => return Ok(response),
             };
@@ -5434,7 +5443,7 @@ async fn resolve_battle_assist(
     })
 }
 
-async fn resolve_vec_break_assist(
+async fn resolve_assist_snapshot(
     state: &ServerState,
     uid: &str,
     friend: &serde_json::Value,

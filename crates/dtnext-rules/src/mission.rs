@@ -60,6 +60,7 @@ mod act44side;
 mod act45side;
 mod act53side;
 mod act54side;
+mod boss_rush;
 
 pub(crate) use act11d0::{record_wolumonde_battle, WolumondeBattle};
 pub(crate) use act24side::{record_act24side_battle, refresh_act24side_missions};
@@ -92,6 +93,7 @@ pub(crate) use act45side::record_act45side_battle;
 pub use act45side::refresh_act45side_missions;
 pub(crate) use act53side::refresh as refresh_arkodc_missions;
 pub(crate) use act54side::refresh_act54side_missions;
+pub(crate) use boss_rush::{refresh_boss_rush_missions, record_boss_rush_battle, BossRushBattleMissionCtx};
 
 pub enum ActivityClaim<'a> {
     Single(&'a str),
@@ -138,6 +140,7 @@ pub fn confirm_activity_missions(
         crate::act45side::ID => act45side::confirm(state, pkg, now, claim),
         crate::arkodc::ACTIVITY_ID => act53side::confirm(state, pkg, now, claim),
         crate::act54side::ID => act54side::confirm(state, pkg, now, claim),
+        id if crate::boss_rush::is_activity(pkg, id) => boss_rush::confirm(state, pkg, now, id, claim),
         _ => Ok(MissionOutcome::default()),
     }
 }
@@ -3710,6 +3713,9 @@ fn confirm_loaded_activity_mission(
     out: &mut MissionOutcome,
     v2: bool,
 ) -> Result<(), RuleError> {
+    if crate::boss_rush::is_activity(pkg, &meta.mission_group) {
+        return boss_rush::confirm_mission(state, pkg, now, meta, group, out);
+    }
     let mission_id = meta.id.as_str();
     let is_act54side = meta.mission_group == crate::act54side::ID;
     if is_act54side {

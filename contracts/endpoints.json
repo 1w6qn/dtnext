@@ -17298,6 +17298,139 @@
       }
     },
     {
+      "service": "activity/bossRush/battleStart",
+      "path": "/activity/bossRush/battleStart",
+      "method": "POST",
+      "request": "BossRushStartBattleRequest",
+      "response": "BossRushStartBattleResponse",
+      "envelope": "delta",
+      "priority": 1,
+      "status": 200,
+      "state": "implemented",
+      "source": "client-decompiled",
+      "body": {
+        "mode": "strict-object",
+        "fields": [
+          { "name": "activity_id", "wire": ["activityId"], "ty": "string", "required": true },
+          { "name": "stage_id", "wire": ["stageId"], "ty": "string", "required": true },
+          { "name": "team_id", "wire": ["teamId"], "ty": "string", "required": false },
+          { "name": "own_slots", "wire": ["ownSlots"], "ty": "json", "required": true },
+          { "name": "assist_friend", "wire": ["assistFriend"], "ty": "json", "required": false }
+        ]
+      },
+      "handler": "boss-rush-battle-start",
+      "auth": true,
+      "response_layout": {
+        "fields": [
+          { "name": "result", "kind": "i64" },
+          { "name": "battle_id", "wire": "battleId", "kind": "json" },
+          { "name": "playerDataDelta", "kind": "delta" }
+        ]
+      }
+    },
+    {
+      "service": "activity/bossRush/battleFinish",
+      "path": "/activity/bossRush/battleFinish",
+      "method": "POST",
+      "request": "BossRushFinishBattleRequest",
+      "response": "BossRushFinishBattleResponse",
+      "envelope": "delta",
+      "priority": 1,
+      "status": 200,
+      "state": "implemented",
+      "source": "client-decompiled",
+      "body": {
+        "mode": "strict-object",
+        "fields": [
+          { "name": "activity_id", "wire": ["activityId"], "ty": "string", "required": true },
+          { "name": "data", "wire": ["data"], "ty": "string", "required": true },
+          { "name": "battle_data", "wire": ["battleData"], "ty": "json", "required": true }
+        ]
+      },
+      "handler": "boss-rush-battle-finish",
+      "auth": true,
+      "response_layout": {
+        "fields": [
+          { "name": "result", "kind": "i64" },
+          { "name": "ap_fail_return", "wire": "apFailReturn", "kind": "i64" },
+          { "name": "exp_scale", "wire": "expScale", "kind": "json" },
+          { "name": "gold_scale", "wire": "goldScale", "kind": "json" },
+          { "name": "item_return", "wire": "itemReturn", "kind": "json" },
+          { "name": "rewards", "kind": "json" },
+          { "name": "first_rewards", "wire": "firstRewards", "kind": "json" },
+          { "name": "unlock_stages", "wire": "unlockStages", "kind": "json" },
+          { "name": "unusual_rewards", "wire": "unusualRewards", "kind": "json" },
+          { "name": "override_rewards", "wire": "overrideRewards", "kind": "json" },
+          { "name": "additional_rewards", "wire": "additionalRewards", "kind": "json" },
+          { "name": "diamond_material_rewards", "wire": "diamondMaterialRewards", "kind": "json" },
+          { "name": "furniture_rewards", "wire": "furnitureRewards", "kind": "json" },
+          { "name": "pry_result", "wire": "pryResult", "kind": "json" },
+          { "name": "alert", "kind": "json" },
+          { "name": "suggest_friend", "wire": "suggestFriend", "kind": "bool" },
+          { "name": "wave", "kind": "i64" },
+          { "name": "milestone_before", "wire": "milestoneBefore", "kind": "i64" },
+          { "name": "milestone_add", "wire": "milestoneAdd", "kind": "i64" },
+          { "name": "is_milestone_max", "wire": "isMilestoneMax", "kind": "bool" },
+          { "name": "token_add", "wire": "tokenAdd", "kind": "i64" },
+          { "name": "is_token_max", "wire": "isTokenMax", "kind": "bool" },
+          { "name": "push_message", "wire": "pushMessage", "kind": "optional-json" },
+          { "name": "playerDataDelta", "kind": "delta" }
+        ]
+      }
+    },
+    {
+      "service": "activity/bossRush/relicSelect",
+      "path": "/activity/bossRush/relicSelect",
+      "method": "POST",
+      "request": "BossRushRelicSelectRequest",
+      "response": "BossRushRelicSelectResponse",
+      "envelope": "delta",
+      "priority": 1,
+      "status": 200,
+      "state": "implemented",
+      "source": "client-decompiled",
+      "body": {
+        "mode": "strict-object",
+        "fields": [
+          { "name": "activity_id", "wire": ["activityId"], "ty": "string", "required": true },
+          { "name": "relic_id", "wire": ["relicId"], "ty": "string", "required": true }
+        ]
+      },
+      "handler": "boss-rush-relic-select",
+      "auth": true,
+      "response_layout": {
+        "fields": [
+          { "name": "playerDataDelta", "kind": "delta" }
+        ]
+      }
+    },
+    {
+      "service": "activity/bossRush/relicUpgrade",
+      "path": "/activity/bossRush/relicUpgrade",
+      "method": "POST",
+      "request": "BossRushRelicUpgradeRequest",
+      "response": "BossRushRelicUpgradeResponse",
+      "envelope": "delta",
+      "priority": 1,
+      "status": 200,
+      "state": "implemented",
+      "source": "client-decompiled",
+      "body": {
+        "mode": "strict-object",
+        "fields": [
+          { "name": "activity_id", "wire": ["activityId"], "ty": "string", "required": true },
+          { "name": "relic_id", "wire": ["relicId"], "ty": "string", "required": true }
+        ]
+      },
+      "handler": "boss-rush-relic-upgrade",
+      "auth": true,
+      "response_layout": {
+        "fields": [
+          { "name": "playerDataDelta", "kind": "delta" }
+        ]
+      }
+    },
+    {
       "service": "siracusaMap/avgItemCardGain",
       "path": "/siracusaMap/avgItemCardGain",
       "method": "POST",

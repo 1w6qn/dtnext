@@ -34,6 +34,7 @@ pub mod arkhub;
 pub mod arkodc;
 pub mod autochess;
 pub mod battle;
+pub mod boss_rush;
 pub mod blob_source;
 pub mod building_skills;
 pub mod business_card;
