@@ -1896,6 +1896,15 @@ impl<'a> Context<'a> {
                         tracing::warn!(error = %err, "replay six star tags failed");
                     }
                 }
+                if let Some(parts) = payload.get("cartParts").filter(|value| value.is_array()) {
+                    if let Err(err) = dtnext_rules::ext::ext_set(
+                        state,
+                        &["battle", "pendingBattle", "cartParts"],
+                        parts.clone(),
+                    ) {
+                        tracing::warn!(error = %err, "replay cart equipment failed");
+                    }
+                }
                 if record.op == OP_QUEST_BATTLE_START {
                     if let Some(facts) = payload.get("deepSea").filter(|value| value.is_object()) {
                         if let Err(err) = dtnext_rules::ext::ext_set(
@@ -2092,7 +2101,9 @@ impl<'a> Context<'a> {
                 let tarot = payload.get("act54side").filter(|value| value.is_object());
                 let wolumonde = payload.get("wolumonde").filter(|value| !value.is_null());
                 let deepsea = payload.get("deepSea").filter(|value| value.is_object());
-                if social.is_some() || tarot.is_some() || wolumonde.is_some() || deepsea.is_some() {
+                let car_missions = payload.get("act20sideMissions")
+                    .filter(|value| value.as_array().is_some_and(|rows| !rows.is_empty()));
+                if social.is_some() || tarot.is_some() || wolumonde.is_some() || deepsea.is_some() || car_missions.is_some() {
                     // 社交事件和塔罗牌结果随战斗写入同一条记录。
                     let paths: [(&str, &[&str]); 3] = [
                         ("credit", &["dnExt", "socialCredit"]),
@@ -2111,6 +2122,17 @@ impl<'a> Context<'a> {
                     if let Some(progress) = tarot {
                         if let Err(error) = dtnext_rules::act54side::restore(&mut prepared, progress) {
                             tracing::error!(seq = record.seq, %error, "replay tarot progress failed");
+                            return;
+                        }
+                    }
+                    if let Some(progress) = car_missions {
+                        let progress = serde_json::from_value::<Vec<(String, i64, i64)>>(progress.clone())
+                            .map_err(anyhow::Error::from)
+                            .and_then(|progress| dtnext_rules::mission::restore_act20side_progress(
+                                &mut prepared, &progress,
+                            ).map_err(anyhow::Error::from));
+                        if let Err(error) = progress {
+                            tracing::error!(seq = record.seq, %error, "replay Ideal City battle progress failed");
                             return;
                         }
                     }

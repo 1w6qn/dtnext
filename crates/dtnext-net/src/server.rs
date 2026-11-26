@@ -27,6 +27,9 @@ mod act13side_routes;
 #[path = "act17side_routes.rs"]
 mod act17side_routes;
 
+#[path = "act20side_routes.rs"]
+mod act20side_routes;
+
 #[path = "act29side_routes.rs"]
 mod act29side_routes;
 
@@ -289,6 +292,18 @@ async fn handle_inner(
         | Handler::DeepSeaEvent
         | Handler::DeepSeaBranch => {
             act17side_routes::dispatch(handler, &state, &uid, &body, clock, endpoint.status).await
+        }
+        Handler::Act20sideBattleCar
+        | Handler::Act20sideExhibitionCar
+        | Handler::Act20sideJudge
+        | Handler::Act20sidePick
+        | Handler::Act20sideClaimPacks
+        | Handler::Act20sideRecycle
+        | Handler::Act20sideCompetitionStart
+        | Handler::Act20sideCompetitionFinish
+        | Handler::Act20sideRetroCompetitionStart
+        | Handler::Act20sideRetroCompetitionFinish => {
+            act20side_routes::dispatch(handler, &state, &uid, &body, clock, endpoint.status).await
         }
         Handler::Act29sideCommitMelody
         | Handler::Act29sideStartMajorInvest
