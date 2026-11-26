@@ -5,6 +5,7 @@
 use super::*;
 pub use dtnext_rules::act12side::Action as Act12SideCommand;
 use dtnext_rules::grant::RewardBundle;
+use dtnext_rules::vec_break::Version as VecBreakVersion;
 
 mod rlv2;
 pub use rlv2::Rlv2Command;
@@ -2424,6 +2425,7 @@ pub enum ShardRequest {
     VecBreakSetDefend {
         uid: String,
         now: i64,
+        version: VecBreakVersion,
         activity_id: String,
         stage_id: String,
         squad_slots: serde_json::Value,
@@ -2454,6 +2456,21 @@ pub enum ShardRequest {
         reply: oneshot::Sender<ShardResult>,
     },
     VecBreakOffenseFinish {
+        uid: String,
+        now: i64,
+        data: String,
+        battle_data: serde_json::Value,
+        reply: oneshot::Sender<ShardResult>,
+    },
+    VecBreakOriginalStart {
+        uid: String,
+        now: i64,
+        stage_id: String,
+        squad: serde_json::Value,
+        assist_char: serde_json::Value,
+        reply: oneshot::Sender<ShardResult>,
+    },
+    VecBreakOriginalFinish {
         uid: String,
         now: i64,
         data: String,
@@ -2772,6 +2789,8 @@ impl ShardRequest {
             | Self::VecBreakDefendFinish { uid, now, .. }
             | Self::VecBreakOffenseStart { uid, now, .. }
             | Self::VecBreakOffenseFinish { uid, now, .. }
+            | Self::VecBreakOriginalStart { uid, now, .. }
+            | Self::VecBreakOriginalFinish { uid, now, .. }
             | Self::Rlv2 { uid, now, .. } => Some((uid.as_str(), *now)),
             Self::AutoChess { .. }
             | Self::EnemyDuelCommand { .. }

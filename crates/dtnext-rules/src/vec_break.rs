@@ -16,13 +16,28 @@ use crate::battle::{
 use crate::ext::{ext_get, ext_remove, ext_set};
 use crate::grant::grant_rewards_with_chars;
 use crate::medal_progress::{
-    record_battle_stats, settle_activity_medal_group, stat_number, BattleMedalStats,
+    record_battle_stats, settle_activity_medal_group, settle_ungrouped_activity_medals,
+    stat_number, BattleMedalStats,
 };
 use crate::tower::{decrypt_battle_data, login_time_of};
 use crate::RuleError;
 
-const ACTIVITY: &str = "VEC_BREAK_V2";
 const EXT: &str = "vecBreak";
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub enum Version {
+    Original,
+    V2,
+}
+
+impl Version {
+    fn activity_key(self) -> &'static str {
+        match self {
+            Self::Original => "VEC_BREAK",
+            Self::V2 => "VEC_BREAK_V2",
+        }
+    }
+}
 
 #[derive(Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 pub enum BattleMode {
@@ -46,6 +61,7 @@ struct Battle {
 }
 
 pub struct StartBattle<'a> {
+    pub version: Version,
     pub activity_id: &'a str,
     pub stage_id: &'a str,
     pub squad: &'a Value,
@@ -62,11 +78,14 @@ pub struct Finish {
     pub fin_ts: i64,
     pub unlocked_stages: Vec<String>,
     pub medals: Vec<String>,
+    pub rewards: Vec<Value>,
+    pub first_rewards: Vec<Value>,
 }
 
 pub struct Claim {
     pub milestones: Vec<String>,
     pub items: Vec<Value>,
+    pub medals: Vec<String>,
 }
 
 fn activity_error() -> RuleError {
@@ -83,20 +102,23 @@ fn entry_open(state: &mut PlayerState, package: &Package, season: &Season<'_>, n
         })
         .min()
         .is_some_and(|(_, id)| {
+            if let Some(stage) = season.original_stage(id) {
+                return stage_state(state, &stage.prerequisite) >= 2;
+            }
             resolve_stage_at(package, id, now)
                 .is_some_and(|stage| stage_conditions_satisfied(state, &stage.unlock_conditions))
         })
 }
 
-pub fn is_activity(package: &Package, id: &str) -> bool {
-    find_season(package, id).is_some()
+pub fn version(package: &Package, id: &str) -> Option<Version> {
+    find_season(package, id).map(|season| season.version())
 }
 
 pub(crate) fn stage_belongs(package: &Package, stage: &str) -> bool {
     let Some((id, _)) = stage.split_once('_') else {
         return false;
     };
-    id.ends_with("break")
+    (id == "act1vecb" || id.ends_with("break"))
         && find_season(package, id).is_some_and(|season| season.kind(stage).is_some())
 }
 
@@ -106,40 +128,64 @@ fn stage_state(state: &mut PlayerState, stage: &str) -> i64 {
         .unwrap_or(0)
 }
 
-fn read_season(state: &mut PlayerState, id: &str) -> Value {
+fn read_season(state: &mut PlayerState, season: &Season<'_>) -> Value {
     state
-        .get(&["activity", ACTIVITY, id])
+        .get(&["activity", season.version().activity_key(), season.id])
         .filter(Value::is_object)
-        .unwrap_or_else(
-            || json!({"milestone":{"point":0,"got":[]},"activatedBuff":[],"defendStages":{}}),
-        )
+        .unwrap_or_else(|| match season.version() {
+            Version::Original => {
+                json!({"milestone":{"point":0,"got":[]},"buffDict":{},"defend":{}})
+            }
+            Version::V2 => {
+                json!({"milestone":{"point":0,"got":[]},"activatedBuff":[],"defendStages":{}})
+            }
+        })
 }
 
-fn write_season(state: &mut PlayerState, id: &str, node: Value) -> Result<(), RuleError> {
-    state.set_value(&["activity", ACTIVITY, id], node)?;
+fn write_season(
+    state: &mut PlayerState,
+    season: &Season<'_>,
+    node: Value,
+) -> Result<(), RuleError> {
+    state.set_value(
+        &["activity", season.version().activity_key(), season.id],
+        node,
+    )?;
     Ok(())
 }
 
-fn slots_at<'a>(node: &'a Value, stage: &str) -> &'a [Value] {
-    node["defendStages"][stage]["defendSquad"]
-        .as_array()
-        .map(Vec::as_slice)
-        .unwrap_or_default()
+fn slots_at<'a>(season: &Season<'_>, node: &'a Value, stage: &str) -> &'a [Value] {
+    let slots = match season.version() {
+        Version::Original => &node["defend"][stage],
+        Version::V2 => &node["defendStages"][stage]["defendSquad"],
+    };
+    slots.as_array().map(Vec::as_slice).unwrap_or_default()
 }
 
-fn occupied(node: &Value, stage: &str) -> bool {
-    slots_at(node, stage)
+fn write_defend_slots(season: &Season<'_>, node: &mut Value, stage: &str, slots: &[Value]) {
+    match season.version() {
+        Version::Original => node["defend"][stage] = json!(slots),
+        Version::V2 => node["defendStages"][stage]["defendSquad"] = json!(slots),
+    }
+}
+
+fn occupied(season: &Season<'_>, node: &Value, stage: &str) -> bool {
+    slots_at(season, node, stage)
         .iter()
         .any(|slot| slot["charInstId"].as_i64().is_some_and(|id| id > 0))
 }
 
-fn excluded_chars(state: &mut PlayerState, node: &Value, except: Option<&str>) -> BTreeSet<String> {
-    node["defendStages"]
-        .as_object()
-        .into_iter()
-        .flatten()
-        .filter(|(stage, _)| Some(stage.as_str()) != except)
-        .flat_map(|(_, entry)| entry["defendSquad"].as_array().into_iter().flatten())
+fn excluded_chars(
+    state: &mut PlayerState,
+    season: &Season<'_>,
+    node: &Value,
+    except: Option<&str>,
+) -> BTreeSet<String> {
+    season
+        .stages
+        .iter()
+        .filter(|(stage, kind)| *kind == StageKind::Defense && Some(*stage) != except)
+        .flat_map(|(stage, _)| slots_at(season, node, stage))
         .filter_map(|slot| squad::char_identity(state, slot.get("charInstId")?.as_i64()?))
         .collect()
 }
@@ -161,7 +207,7 @@ fn available_buff<'a>(season: &Season<'a>, node: &Value, buff: &str) -> Option<&
         .stages
         .iter()
         .filter_map(|(stage, kind)| {
-            (*kind == StageKind::Defense && occupied(node, stage))
+            (*kind == StageKind::Defense && occupied(season, node, stage))
                 .then(|| season.defense(stage))
                 .flatten()
         })
@@ -177,6 +223,39 @@ fn valid_buffs(season: &Season<'_>, node: &Value, ids: &[String]) -> Vec<String>
         .collect()
 }
 
+fn equipped_buffs(season: &Season<'_>, node: &Value) -> Vec<String> {
+    if season.version() == Version::Original {
+        return season
+            .stages
+            .iter()
+            .filter(|(stage, kind)| *kind == StageKind::Defense && occupied(season, node, stage))
+            .filter_map(|(stage, _)| Some(season.defense(stage)?.buff.to_owned()))
+            .collect();
+    }
+    valid_buffs(season, node, &active_buffs(node))
+}
+
+fn update_buffs(season: &Season<'_>, node: &mut Value) {
+    match season.version() {
+        Version::Original => {
+            node["buffDict"] = Value::Object(
+                season
+                    .stages
+                    .iter()
+                    .filter_map(|(stage, _)| {
+                        let buff = season.defense(stage)?.buff;
+                        Some((
+                            buff.to_owned(),
+                            json!({"state": i64::from(occupied(season, node, stage))}),
+                        ))
+                    })
+                    .collect(),
+            );
+        }
+        Version::V2 => node["activatedBuff"] = json!(equipped_buffs(season, node)),
+    }
+}
+
 fn stage_open(
     state: &mut PlayerState,
     package: &Package,
@@ -186,6 +265,9 @@ fn stage_open(
     kind: StageKind,
     now: i64,
 ) -> bool {
+    if let Some(stage) = season.original_stage(id) {
+        return now >= stage.start && stage_state(state, &stage.prerequisite) >= 2;
+    }
     if package
         .record(STAGE_TABLE, STAGE_VALID_INFO_CONTAINER, id)
         .is_some_and(|row| {
@@ -214,7 +296,7 @@ fn stage_open(
                     .is_some_and(|index| {
                         info.ordered_stages[..index]
                             .iter()
-                            .all(|stage| occupied(node, stage))
+                            .all(|stage| occupied(season, node, stage))
                     })
         });
     }
@@ -243,15 +325,29 @@ fn update_available_stages(
 }
 
 pub fn refresh(state: &mut PlayerState, package: &Package, now: i64) -> Result<(), RuleError> {
-    for season in
-        seasons(package).filter(|season| (season.start..=season.reward_end).contains(&now))
-    {
+    for season in seasons(package) {
+        if now > season.reward_end && season.version() == Version::Original {
+            state.remove_value_with_delta(&[
+                "activity",
+                season.version().activity_key(),
+                season.id,
+            ])?;
+            ext_remove(state, &[EXT, "replacement", season.id])?;
+            if ext_get(state, &[EXT, "pending"])
+                .is_some_and(|pending| pending["activityId"].as_str() == Some(season.id))
+            {
+                ext_remove(state, &[EXT, "pending"])?;
+            }
+            continue;
+        }
+        if !(season.start..=season.reward_end).contains(&now) {
+            continue;
+        }
         if entry_open(state, package, &season, now) {
-            let mut node = read_season(state, season.id);
-            let buffs = valid_buffs(&season, &node, &active_buffs(&node));
-            node["activatedBuff"] = json!(buffs);
+            let mut node = read_season(state, &season);
+            update_buffs(&season, &mut node);
             update_available_stages(state, package, &season, &node, now)?;
-            write_season(state, season.id, node)?;
+            write_season(state, &season, node)?;
         }
     }
     Ok(())
@@ -260,10 +356,12 @@ pub fn refresh(state: &mut PlayerState, package: &Package, now: i64) -> Result<(
 fn playable_season<'a>(
     state: &mut PlayerState,
     package: &'a Package,
+    version: Version,
     activity_id: &str,
     now: i64,
 ) -> Result<Season<'a>, RuleError> {
     find_season(package, activity_id)
+        .filter(|season| season.version() == version)
         .filter(|season| (season.start..=season.end).contains(&now))
         .filter(|season| entry_open(state, package, season, now))
         .ok_or_else(activity_error)
@@ -276,33 +374,37 @@ pub fn change_buff(
     now: i64,
     buffs: &[String],
 ) -> Result<(), RuleError> {
-    let season = playable_season(state, package, activity_id, now)?;
-    let mut node = read_season(state, season.id);
+    let season = playable_season(state, package, Version::V2, activity_id, now)?;
+    let mut node = read_season(state, &season);
     if valid_buffs(&season, &node, buffs).len() != buffs.len() {
         return Err(RuleError::bad_request(
             "战备补给未解锁、同组重复或超过装配上限",
         ));
     }
     node["activatedBuff"] = json!(buffs);
-    write_season(state, season.id, node)
+    write_season(state, &season, node)
 }
 
 pub fn set_defend(
     state: &mut PlayerState,
     package: &Package,
+    version: Version,
     activity_id: &str,
     stage_id: &str,
     now: i64,
     slots: &Value,
 ) -> Result<(), RuleError> {
-    let season = playable_season(state, package, activity_id, now)?;
+    let season = playable_season(state, package, version, activity_id, now)?;
     let info = season
         .defense(stage_id)
         .ok_or_else(|| RuleError::bad_request("未知驻防点"))?;
-    let mut node = read_season(state, season.id);
-    let slots: Vec<_> = slots
+    let mut node = read_season(state, &season);
+    let slots = slots
         .as_array()
-        .ok_or_else(|| RuleError::bad_request("驻防编队必须为数组"))?
+        .map(Vec::as_slice)
+        .or_else(|| (version == Version::Original && slots.is_null()).then_some(&[]))
+        .ok_or_else(|| RuleError::bad_request("驻防编队必须为数组"))?;
+    let slots: Vec<_> = slots
         .iter()
         .map(|slot| squad::stationed_slot(state, slot))
         .collect::<Result<_, _>>()?;
@@ -314,21 +416,26 @@ pub fn set_defend(
             .position(|stage| *stage == stage_id)
         {
             for stage in &info.ordered_stages[index..] {
-                if occupied(&node, stage) {
-                    node["defendStages"][*stage]["defendSquad"] = json!([]);
+                if occupied(&season, &node, stage) {
+                    write_defend_slots(&season, &mut node, stage, &[]);
                 }
                 ext_remove(state, &[EXT, "replacement", season.id, stage])?;
             }
         }
     } else {
-        let excluded = excluded_chars(state, &node, Some(stage_id));
-        if slots.len() > info.limit || slots.iter().any(|(id, _)| excluded.contains(id)) {
+        let excluded = excluded_chars(state, &season, &node, Some(stage_id));
+        let mut seen = BTreeSet::new();
+        if slots.len() > info.limit
+            || slots
+                .iter()
+                .any(|(id, _)| excluded.contains(id) || !seen.insert(id))
+        {
             return Err(RuleError::bad_request(
                 "驻防编队人数超限或干员已在其他控制点驻防",
             ));
         }
         let slots: Vec<_> = slots.into_iter().map(|(_, slot)| slot).collect();
-        if slots != slots_at(&node, stage_id) {
+        if slots != slots_at(&season, &node, stage_id) {
             if !stage_open(
                 state,
                 package,
@@ -341,14 +448,13 @@ pub fn set_defend(
             {
                 return Err(RuleError::bad_request("替换驻防队伍须使用该队伍通关"));
             }
-            node["defendStages"][stage_id]["defendSquad"] = json!(slots);
+            write_defend_slots(&season, &mut node, stage_id, &slots);
         }
         ext_remove(state, &pending)?;
     }
-    let buffs = valid_buffs(&season, &node, &active_buffs(&node));
-    node["activatedBuff"] = json!(buffs);
+    update_buffs(&season, &mut node);
     update_available_stages(state, package, &season, &node, now)?;
-    write_season(state, season.id, node)
+    write_season(state, &season, node)
 }
 
 pub fn start_battle(
@@ -357,8 +463,8 @@ pub fn start_battle(
     now: i64,
     request: StartBattle<'_>,
 ) -> Result<(), RuleError> {
-    let season = playable_season(state, package, request.activity_id, now)?;
-    let node = read_season(state, season.id);
+    let season = playable_season(state, package, request.version, request.activity_id, now)?;
+    let node = read_season(state, &season);
     let kind = season
         .kind(request.stage_id)
         .filter(|kind| (*kind == StageKind::Defense) == (request.mode == BattleMode::Defense))
@@ -374,7 +480,7 @@ pub fn start_battle(
         12
     };
     let except = (kind == StageKind::Defense).then_some(request.stage_id);
-    let excluded = excluded_chars(state, &node, except);
+    let excluded = excluded_chars(state, &season, &node, except);
     let (slots, squad) = squad::player_squad(state, request.squad, &excluded, limit)?;
     for tmpl in slots
         .iter()
@@ -391,7 +497,7 @@ pub fn start_battle(
     }
     let buffs = if request.mode == BattleMode::Offense && season.buff_available_in(request.stage_id)
     {
-        valid_buffs(&season, &node, &active_buffs(&node))
+        equipped_buffs(&season, &node)
     } else {
         Vec::new()
     };
@@ -422,6 +528,42 @@ pub fn start_battle(
         serde_json::to_value(battle).map_err(|error| RuleError::internal(error.to_string()))?,
     )?;
     Ok(())
+}
+
+pub fn start_original_battle(
+    state: &mut PlayerState,
+    package: &Package,
+    now: i64,
+    stage_id: &str,
+    squad: &Value,
+    assist: &Value,
+    battle_id: &str,
+) -> Result<(), RuleError> {
+    let (activity_id, _) = stage_id
+        .split_once('_')
+        .ok_or_else(|| RuleError::bad_request("未知矢量突破关卡"))?;
+    let season = find_season(package, activity_id)
+        .filter(|season| season.version() == Version::Original)
+        .ok_or_else(activity_error)?;
+    let mode = match season.kind(stage_id) {
+        Some(StageKind::Offense(_)) => BattleMode::Offense,
+        Some(StageKind::Defense) => BattleMode::Defense,
+        _ => return Err(RuleError::bad_request("未知矢量突破关卡")),
+    };
+    start_battle(
+        state,
+        package,
+        now,
+        StartBattle {
+            version: Version::Original,
+            activity_id,
+            stage_id,
+            squad,
+            assist,
+            mode,
+            battle_id,
+        },
+    )
 }
 
 fn best_record(
@@ -471,14 +613,14 @@ fn settle_defense(
 ) -> Result<(), RuleError> {
     let stage = battle.stage_id.as_str();
     let previous = &node["defendStages"][stage];
-    let stationed = occupied(node, stage);
+    let stationed = occupied(season, node, stage);
     let prior_limited = stat_number(previous.get("recvTimeLimited")) != 0;
-    let previous_slots = slots_at(node, stage).to_vec();
+    let previous_slots = slots_at(season, node, stage).to_vec();
     let mut assigned = false;
     let replacement = [EXT, "replacement", season.id, stage];
     // 另一条驻防指令可能在开战后撤走上级点或占用了本队干员。
     if let Some(info) = season.defense(stage) {
-        let excluded = excluded_chars(state, node, Some(stage));
+        let excluded = excluded_chars(state, season, node, Some(stage));
         let valid = info
             .ordered_stages
             .iter()
@@ -486,7 +628,7 @@ fn settle_defense(
             .is_some_and(|index| {
                 info.ordered_stages[..index]
                     .iter()
-                    .all(|id| occupied(node, id))
+                    .all(|id| occupied(season, node, id))
             })
             && battle.slots.iter().all(|slot| {
                 slot["charInstId"]
@@ -503,6 +645,13 @@ fn settle_defense(
         if !valid || assigned || battle.slots == previous_slots {
             ext_remove(state, &replacement)?;
         }
+    }
+    if season.version() == Version::Original {
+        if assigned {
+            write_defend_slots(season, node, stage, &battle.slots);
+        }
+        update_buffs(season, node);
+        return Ok(());
     }
     node["defendStages"][stage] = json!({
         "stageId": stage,
@@ -524,23 +673,26 @@ pub fn finish_battle(
     state: &mut PlayerState,
     package: &Package,
     now: i64,
-    mode: BattleMode,
+    version: Version,
+    mode: Option<BattleMode>,
     data: &str,
     battle_data: &Value,
 ) -> Result<Finish, RuleError> {
     let Some(battle) = ext_get(state, &[EXT, "pending"])
         .and_then(|value| serde_json::from_value::<Battle>(value).ok())
-        .filter(|pending| pending.mode == mode)
+        .filter(|pending| mode.is_none_or(|mode| pending.mode == mode))
     else {
         return Ok(Finish::default());
     };
-    let Some(season) = find_season(package, &battle.activity_id) else {
+    let Some(season) =
+        find_season(package, &battle.activity_id).filter(|season| season.version() == version)
+    else {
         return Ok(Finish::default());
     };
     let Some(kind) = season.kind(&battle.stage_id) else {
         return Ok(Finish::default());
     };
-    let mut node = read_season(state, season.id);
+    let mut node = read_season(state, &season);
     let point = stat_number(node["milestone"].get("point")).max(0);
     let mut outcome = Finish {
         ms_before: point,
@@ -593,16 +745,33 @@ pub fn finish_battle(
             .min(cap)
             .max(point);
         node["milestone"]["point"] = json!(outcome.ms_after);
+        if let Some(item) = season.original_point_item() {
+            let earned = outcome.ms_after - point;
+            let normal = season.points(&battle.stage_id, false, now).0.min(earned);
+            let first_bonus = earned - normal;
+            if normal > 0 {
+                outcome
+                    .rewards
+                    .push(json!({"id": item, "type": "ACTIVITY_ITEM", "count": normal}));
+            }
+            if first_bonus > 0 {
+                outcome
+                    .first_rewards
+                    .push(json!({"id": item, "type": "ACTIVITY_ITEM", "count": first_bonus}));
+            }
+        }
         match kind {
             StageKind::Defense => {
                 settle_defense(state, &season, &mut node, &battle, timed > 0, now)?
             }
             StageKind::Offense(level) => {
-                best_record(state, &season, &battle, level, now)?;
-                if previous < 3 && rank == 3 {
-                    let key = [EXT, "medalClear", &battle.stage_id];
-                    if ext_get(state, &key).is_none() {
-                        ext_set(state, &key, json!(battle.buffs))?;
+                if version == Version::V2 {
+                    best_record(state, &season, &battle, level, now)?;
+                    if previous < 3 && rank == 3 {
+                        let key = [EXT, "medalClear", &battle.stage_id];
+                        if ext_get(state, &key).is_none() {
+                            ext_set(state, &key, json!(battle.buffs))?;
+                        }
                     }
                 }
             }
@@ -615,7 +784,7 @@ pub fn finish_battle(
     outcome.fin_ts = now;
     if clear {
         outcome.unlocked_stages = update_available_stages(state, package, &season, &node, now)?;
-        write_season(state, season.id, node)?;
+        write_season(state, &season, node)?;
         merge_activity_battle_stats(&mut report, Some(battle_data));
         let stats = &report["battleData"]["stats"];
         outcome.medals = record_battle_stats(
@@ -634,14 +803,23 @@ pub fn finish_battle(
             },
         )?
         .achieved;
-        outcome.medals.extend(settle_activity_medal_group(
-            state,
-            package,
-            now,
-            season.medal_group,
-        )?);
+        outcome
+            .medals
+            .extend(settle_medals(state, package, now, &season)?);
     }
     Ok(outcome)
+}
+
+fn settle_medals(
+    state: &mut PlayerState,
+    package: &Package,
+    now: i64,
+    season: &Season<'_>,
+) -> Result<Vec<String>, RuleError> {
+    match season.version() {
+        Version::Original => settle_ungrouped_activity_medals(state, package, now, season.id),
+        Version::V2 => settle_activity_medal_group(state, package, now, season.medal_group),
+    }
 }
 
 pub fn claim(
@@ -655,7 +833,7 @@ pub fn claim(
         .filter(|season| (season.start..=season.reward_end).contains(&now))
         .filter(|season| entry_open(state, package, season, now))
         .ok_or_else(activity_error)?;
-    let mut node = read_season(state, season.id);
+    let mut node = read_season(state, &season);
     let points = stat_number(node["milestone"].get("point"));
     let mut got = node["milestone"]["got"]
         .as_array()
@@ -683,21 +861,31 @@ pub fn claim(
         }
     }
     let items = grant_rewards_with_chars(state, package, now, &rewards)?.reward_items;
-    if !milestones.is_empty() {
+    let medals = if milestones.is_empty() {
+        Vec::new()
+    } else {
         node["milestone"]["got"] = Value::Array(got);
-        write_season(state, season.id, node)?;
-        settle_activity_medal_group(state, package, now, season.medal_group)?;
-    }
-    Ok(Claim { milestones, items })
+        write_season(state, &season, node)?;
+        settle_medals(state, package, now, &season)?
+    };
+    Ok(Claim {
+        milestones,
+        items,
+        medals,
+    })
 }
 
 pub fn season_record(state: &mut PlayerState, package: Option<&Package>, now: i64) -> Value {
     let mut records = Map::new();
-    for season in package.into_iter().flat_map(seasons) {
+    for season in package
+        .into_iter()
+        .flat_map(seasons)
+        .filter(|season| season.version() == Version::V2)
+    {
         if season.start > now {
             continue;
         }
-        let node = read_season(state, season.id);
+        let node = read_season(state, &season);
         let mut stage_info = Map::new();
         let mut best = None;
         for &(stage, kind) in &season.stages {

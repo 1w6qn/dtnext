@@ -2,6 +2,7 @@
 
 use super::*;
 use crate::resources::{ShardResources, ShardSettings};
+use dtnext_rules::vec_break::BattleMode;
 
 mod rlv2;
 
@@ -1814,13 +1815,15 @@ pub(super) fn run_shard(
             ShardRequest::VecBreakSetDefend {
                 uid,
                 now,
+                version,
                 activity_id,
                 stage_id,
                 squad_slots,
                 reply,
             } => {
-                let out =
-                    worker.vec_break_set_defend(&uid, now, &activity_id, &stage_id, &squad_slots);
+                let out = worker.vec_break_set_defend(
+                    &uid, now, version, &activity_id, &stage_id, &squad_slots,
+                );
                 let _ = reply.send(out);
             }
             ShardRequest::VecBreakDefendStart {
@@ -1841,7 +1844,7 @@ pub(super) fn run_shard(
                 uid, now, data, battle_data, reply,
             } => {
                 let out = worker.vec_break_finish(
-                    &uid, now, dtnext_rules::vec_break::BattleMode::Defense, &data, &battle_data,
+                    &uid, now, Some(BattleMode::Defense), &data, &battle_data,
                 );
                 let _ = reply.send(out);
             }
@@ -1849,8 +1852,20 @@ pub(super) fn run_shard(
                 uid, now, data, battle_data, reply,
             } => {
                 let out = worker.vec_break_finish(
-                    &uid, now, dtnext_rules::vec_break::BattleMode::Offense, &data, &battle_data,
+                    &uid, now, Some(BattleMode::Offense), &data, &battle_data,
                 );
+                let _ = reply.send(out);
+            }
+            ShardRequest::VecBreakOriginalStart {
+                uid, now, stage_id, squad, assist_char, reply,
+            } => {
+                let out = worker.vec_break_original_start(&uid, now, &stage_id, &squad, &assist_char);
+                let _ = reply.send(out);
+            }
+            ShardRequest::VecBreakOriginalFinish {
+                uid, now, data, battle_data, reply,
+            } => {
+                let out = worker.vec_break_finish(&uid, now, None, &data, &battle_data);
                 let _ = reply.send(out);
             }
             ShardRequest::ArkOdc {
