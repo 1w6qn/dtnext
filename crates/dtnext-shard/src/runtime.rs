@@ -1835,6 +1835,15 @@ pub(super) fn run_shard(
                 let out = worker.act3d0_command(&uid, now, &activity_id, command);
                 let _ = reply.send(out);
             }
+            ShardRequest::StoryCollectionLegacy {
+                uid,
+                now,
+                activity_id,
+                command,
+                reply,
+            } => {
+                let _ = reply.send(worker.story_collection_legacy(&uid, now, &activity_id, command));
+            }
             ShardRequest::Act3D0GachaInfo {
                 uid,
                 now,

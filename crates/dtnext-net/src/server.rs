@@ -39,6 +39,9 @@ mod act29side_routes;
 #[path = "act3d0_routes.rs"]
 mod act3d0_routes;
 
+#[path = "story_collection_legacy_routes.rs"]
+mod story_collection_legacy_routes;
+
 #[path = "act35side_routes.rs"]
 mod act35side_routes;
 
@@ -336,6 +339,12 @@ async fn handle_inner(
         | Handler::Act3d0GetMilestoneReward
         | Handler::Act3d0Gacha => {
             act3d0_routes::dispatch(handler, &state, &uid, &body, clock, endpoint.status).await
+        }
+        Handler::StoryCollectionLegacyGetReward
+        | Handler::StoryCollectionLegacyUnlockStory
+        | Handler::StoryCollectionLegacyFinishStory => {
+            story_collection_legacy_routes::dispatch(handler, &state, &uid, &body, clock, endpoint.status)
+                .await
         }
         Handler::ArkOdcBattleStart
         | Handler::ArkOdcBattleFinish
