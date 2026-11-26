@@ -4,20 +4,14 @@ use super::{persist, response, Act46SideCommand, ShardError, ShardResult, ShardW
 use dtnext_rules::act46side::{self, Action, Outcome};
 
 impl ShardWorker {
-    pub(super) fn refresh_act46side(
-        &mut self,
-        uid: &str,
-        now: i64,
-        cleared_stage: Option<&str>,
-    ) -> Result<Option<String>, ShardError> {
-        let mut opened = None;
+    pub(super) fn refresh_act46side(&mut self, uid: &str, now: i64) -> Result<(), ShardError> {
         self.commit_user_request_checked(uid, now, persist::OP_ACT46SIDE, |player, package| {
             if let Some(package) = package {
-                opened = act46side::refresh(&mut player.player, package, now, cleared_stage)?;
+                act46side::refresh(&mut player.player, package, now, None)?;
             }
             Self::tower_bytes(Vec::new())
         })?;
-        Ok(opened)
+        Ok(())
     }
 
     pub(super) fn act46side_command(

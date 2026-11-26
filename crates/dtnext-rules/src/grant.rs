@@ -277,12 +277,16 @@ pub fn grant_reward(
         "ACTIVITY_ITEM" | "ACTIVITY_COIN" | "ET_STAGE"
             if crate::act3d0::grant_activity_item(state, package, now, reward)? => Ok(true),
         "ACTIVITY_COIN" if crate::act11d0::grant_currency(state, reward)? => Ok(true),
+        "ACTIVITY_ITEM"
+            if crate::story_collection::grant_currency(state, package, reward)?
+                || crate::story_collection::legacy::grant_currency(state, reward)? => Ok(true),
         "CHARM" => crate::act12side::grant_charm(state, package, now, reward),
         "ACTIVITY_ITEM" if crate::act12side::grant_activity_item(state, reward)? => Ok(true),
         "ACTIVITY_ITEM" if crate::act13d5::grant_securities(state, reward)? => Ok(true),
         "ACTIVITY_ITEM" if crate::act24side::grant_activity_item(state, package, now, reward)? => Ok(true),
         "ACTIVITY_ITEM" if crate::act27side::event::grant_currency(state, reward)? => Ok(true),
         "ACTIVITY_ITEM" if crate::act45side::grant_currency(state, reward)? => Ok(true),
+        "ACTIVITY_ITEM" if grant_act46_currency(state, reward)? => Ok(true),
         "ACTIVITY_ITEM" if crate::act13side::grant_activity_item(state, reward)? => Ok(true),
         "ACTIVITY_ITEM" if crate::act17side::grant_compass(state, reward)? => Ok(true),
         "ACTIVITY_ITEM" if crate::act19side::grant_currency(state, reward)? => Ok(true),
@@ -300,6 +304,7 @@ pub fn grant_reward(
         "ACTIVITY_ITEM" if crate::act44side::grant_currency(state, reward)? => Ok(true),
         "ACTIVITY_ITEM" if crate::arkodc::grant_currency(state, reward)? => Ok(true),
         "ACTIVITY_ITEM" if crate::act54side::grant_currency(state, reward)? => Ok(true),
+        "ACTIVITY_ITEM" if crate::act55side::grant_currency(state, reward)? => Ok(true),
         "AP_GAMEPLAY" => {
             grant_ap(state, now, reward.count)?;
             Ok(true)
@@ -605,6 +610,63 @@ pub(crate) fn grant_activity_rewards(
         return Err(RuleError::internal("活动奖励未实际发放"));
     }
     Ok(items)
+}
+
+fn grant_act46_currency(state: &mut PlayerState, reward: &RewardBundle) -> Result<bool, RuleError> {
+    let Some((edition, shop, item)) = crate::template_shop::act46side::CURRENCIES
+        .into_iter()
+        .find(|(_, _, item)| *item == reward.id.as_str())
+    else {
+        return Ok(false);
+    };
+    credit_act46_currency(state, edition, shop, item, reward.count)?;
+    Ok(true)
+}
+
+pub(crate) fn sync_act46_currency(state: &mut PlayerState, edition: &str) -> Result<(), RuleError> {
+    if let Some((edition, shop, item)) = crate::template_shop::act46side::CURRENCIES
+        .into_iter()
+        .find(|(activity, _, _)| *activity == edition)
+    {
+        credit_act46_currency(state, edition, shop, item, 0)?;
+    }
+    Ok(())
+}
+
+fn credit_act46_currency(
+    state: &mut PlayerState,
+    edition: &str,
+    shop: &str,
+    item: &str,
+    gain: i64,
+) -> Result<(), RuleError> {
+    let shop_path = ["tshop", shop];
+    let shop_coin = ["tshop", shop, "coin"];
+    let activity_coin = ["activity", "TYPE_ACT46SIDE", edition, "coin"];
+    let inventory = ["inventory", item];
+    let saved = state
+        .get_i64(&shop_coin)
+        .or_else(|| state.get_i64(&activity_coin).filter(|count| *count != 0))
+        .or_else(|| state.get_i64(&inventory))
+        .unwrap_or(0);
+    let balance = saved
+        .checked_add(gain)
+        .filter(|_| saved >= 0)
+        .ok_or_else(|| RuleError::internal("观测站后勤处余额无效"))?;
+    if !state.contains(&shop_path) {
+        state.set_value(
+            &shop_path,
+            serde_json::json!({"coin": balance, "info": [], "progressInfo": {}}),
+        )?;
+    } else {
+        state.set_i64(&shop_coin, balance)?;
+    }
+    state.set_i64(&activity_coin, balance)?;
+    // 旧通用发奖曾将探测器写入背包，结转后只保留活动和商店余额。
+    if state.contains(&inventory) {
+        state.remove_value_with_delta(&inventory)?;
+    }
+    Ok(())
 }
 
 pub(crate) fn replicate_furniture(

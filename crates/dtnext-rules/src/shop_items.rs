@@ -129,7 +129,8 @@ fn verified_permanent_type(item_id: &str) -> Option<&'static str> {
         | "randomMaterial_rhine2"
         | "randomMaterial_siesta2"
         | "randomMaterial_leith2"
-        | "randomMaterial_act38side" => "VOUCHER_MGACHA",
+        | "randomMaterial_act38side"
+        | "randomMaterial_act46side" => "VOUCHER_MGACHA",
         "voucher_recruitR5_pick2"
         | "voucher_item_4pick1_1803"
         | "voucher_recruitR5_pick1803"

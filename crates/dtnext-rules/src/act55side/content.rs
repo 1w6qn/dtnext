@@ -2,12 +2,12 @@ use std::collections::BTreeMap;
 
 use dtnext_data::{List, Package, Record};
 
-use crate::grant::RewardBundle;
 use crate::RuleError;
+use crate::grant::RewardBundle;
 
 pub(super) const ACTIVITY_TYPE: &str = "TYPE_ACT55SIDE";
 const ACTIVITY_TYPE_ID: i64 = 69;
-const TABLE: &str = "activity_table";
+pub(super) const TABLE: &str = "activity_table";
 const CLASS: &str = "clz_Torappu_ActivityTable";
 
 pub(super) struct Activity {
@@ -16,6 +16,7 @@ pub(super) struct Activity {
     pub end: i64,
     pub entry_stage: String,
     pub papers: Vec<Paper>,
+    pub influence_thresholds: Vec<(i64, i64)>,
 }
 
 pub(super) struct Paper {
@@ -65,13 +66,13 @@ fn entries(package: &Package) -> Option<List<'_>> {
         .list("TypeAct55SideData")
 }
 
-fn basic_info<'a>(package: &'a Package, id: &str) -> Option<Record<'a>> {
+pub(super) fn basic_info<'a>(package: &'a Package, id: &str) -> Option<Record<'a>> {
     let row = package.record(TABLE, "BasicInfo", id)?;
     // 2.7.91 发布包有活动内容，但 ActivityType 枚举仍缺少该成员。
     (row.i64("Type")? == ACTIVITY_TYPE_ID).then_some(row)
 }
 
-fn window(row: Record<'_>) -> Option<(i64, i64)> {
+pub(super) fn window(row: Record<'_>) -> Option<(i64, i64)> {
     let start = row.i64("StartTime")?;
     let end = row.i64("EndTime")?;
     (start > 0 && start <= end).then_some((start, end))
@@ -82,6 +83,12 @@ fn rows(list: List<'_>) -> impl Iterator<Item = (&str, Record<'_>)> {
         let entry = list.table(index)?;
         Some((entry.str("Key")?, entry.table("Value")?))
     })
+}
+
+pub(super) fn trap_for_level(list: List<'_>, level: i64) -> Option<&str> {
+    rows(list)
+        .find(|(_, row)| row.i64("SortId") == Some(level))
+        .map(|(id, _)| id)
 }
 
 fn strings(list: List<'_>) -> Option<Vec<&str>> {
@@ -144,12 +151,23 @@ fn read_activity(
         });
     }
     papers.sort_by(|a, b| (a.sort_id, &a.id).cmp(&(b.sort_id, &b.id)));
+    let influence = detail.list("BattleItemLevelDataList")?;
+    let influence_thresholds = (0..influence.len())
+        .map(|index| {
+            let row = influence.table(index)?;
+            Some((
+                row.i64("Score").unwrap_or_default(),
+                row.i64("Level").unwrap_or_default(),
+            ))
+        })
+        .collect::<Option<_>>()?;
     (!papers.is_empty()).then_some(Activity {
         id: id.to_owned(),
         start,
         end,
         entry_stage: constants.str("EntryRequirement")?.to_owned(),
         papers,
+        influence_thresholds,
     })
 }
 

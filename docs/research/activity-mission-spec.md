@@ -252,7 +252,7 @@ fn seed_activity_missions(state, pkg, act_id, now) -> usize {
 `activity_target` 的最小实现（先覆盖能自洽的模板，其余返回 None **不播种**）：
 - `CompleteAnyStage`：target=1（param[1] 是关卡集合，param[2] 是通关状态门槛；见
   `mission.rs:646-658` 的 `evaluate_value` 同口径逻辑，可抽公用函数）。
-- `CompleteStageAct`：target=param[2]（累计通关次数；act55side/act53side 均为 3）。
+- `CompleteStageAct`：target=param[2]（累计通关目标，PC 2.7.91 内容包的 act55side 为 15、45、85 次）。
 - `ArkhubMissionCompleted` → 1；`ArkhubDailyMissionCompleted` → param[4]；
   `ArkhubCreatureCollection/Captured/Exchange/PassDexBattle/PublishPixelArt/CollectPixelArt` → param[2]
   （与 `unlockActivity.ts:159-177` 的 `arkhubMissionTarget` 对齐，字段语义需按 param 实测）。

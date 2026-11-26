@@ -19,11 +19,6 @@ use crate::RuleError;
 /// 物品表/容器。
 pub const ITEM_TABLE: &str = "item_table";
 pub const ITEMS_CONTAINER: &str = "Items";
-/// 满潜能凭证反查表（charId -> ItemId）。
-pub const FULL_POTENTIAL_CONTAINER: &str = "FullPotentialCharacters";
-/// 满潜能凭证的道具类型名（通用道具，任意干员可用）。
-pub const FULL_POTENTIAL_TYPE: &str = "VOUCHER_FULL_POTENTIAL";
-
 use super::{VoucherInfo, VoucherItem, VoucherRng, VoucherTable};
 
 fn fnv1a_add(hash: &mut u64, bytes: &[u8]) {
@@ -461,96 +456,4 @@ pub fn use_option_voucher(
         )?;
     }
     Ok(Some(choices))
-}
-
-/// 满潜能凭证 -> 持有该干员的实例（显式 charInstId 优先，否则按 itemId 反查 charId）。
-pub fn full_potential_target(
-    state: &mut PlayerState,
-    package: Option<&Package>,
-    item_id: &str,
-    char_inst_id: Option<i64>,
-) -> Option<i64> {
-    if let Some(inst_id) = char_inst_id {
-        return Some(inst_id);
-    }
-    let package = package?;
-    let keys = package.keys(ITEM_TABLE, FULL_POTENTIAL_CONTAINER)?;
-    let char_id = keys.into_iter().find(|key| {
-        package
-            .record(ITEM_TABLE, FULL_POTENTIAL_CONTAINER, key)
-            .and_then(|record| record.str("ItemId").map(|value| value == item_id))
-            .unwrap_or(false)
-    })?;
-    let inst_keys = state.object_keys(&["troop", "chars"])?;
-    for raw_key in inst_keys {
-        let Ok(inst_id) = raw_key.parse::<i64>() else {
-            continue;
-        };
-        let matched = state
-            .get(&["troop", "chars", raw_key.as_str()])
-            .and_then(|value| {
-                value
-                    .get("charId")
-                    .and_then(Value::as_str)
-                    .map(|id| id == char_id)
-            })
-            .unwrap_or(false);
-        if matched {
-            return Some(inst_id);
-        }
-    }
-    None
-}
-
-/// /depot/useFullPotentialItem：把目标干员潜能提到上限（消耗 1 件满潜能凭证）。
-pub fn use_full_potential(
-    state: &mut PlayerState,
-    package: Option<&Package>,
-    item_id: &str,
-    char_inst_id: Option<i64>,
-) -> Result<bool, RuleError> {
-    let Some(package) = package else {
-        return Err(RuleError::internal("内容包缺失，无法读取凭证配置"));
-    };
-    let Some(target_inst) = full_potential_target(state, Some(package), item_id, char_inst_id)
-    else {
-        return Ok(false);
-    };
-    let Some(char_id) = state
-        .get(&["troop", "chars", target_inst.to_string().as_str()])
-        .and_then(|value| {
-            value
-                .get("charId")
-                .and_then(Value::as_str)
-                .map(|id| id.to_string())
-        })
-    else {
-        return Ok(false);
-    };
-    let Some(record) = package.record(
-        crate::char_ops::CHARACTER_TABLE,
-        crate::char_ops::CHARS_CONTAINER,
-        &char_id,
-    ) else {
-        return Ok(false);
-    };
-    let Some((item_type, _)) = item_meta(package, item_id) else {
-        return Ok(false);
-    };
-    if item_type != FULL_POTENTIAL_TYPE {
-        return Ok(false);
-    }
-    let max_potential = record.i64("MaxPotentialLevel").unwrap_or(6).max(1);
-    let target_rank = max_potential - 1;
-    let outcome =
-        crate::char_ops::boost_potential(state, Some(package), target_inst, item_id, target_rank)?;
-    Ok(outcome.changed)
-}
-
-/// 读取满潜能反查（供启动期日志/诊断）。
-pub fn full_potential_count(package: Option<&Package>) -> usize {
-    package
-        .and_then(|package| package.keys(ITEM_TABLE, FULL_POTENTIAL_CONTAINER))
-        .map(|keys| keys.len())
-        .unwrap_or(0)
 }

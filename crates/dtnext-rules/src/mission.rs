@@ -58,8 +58,10 @@ mod act38side;
 mod act42side;
 mod act44side;
 mod act45side;
+mod act46side;
 mod act53side;
 mod act54side;
+mod act55side;
 pub mod mission_only;
 
 pub(crate) use act11d0::{record_wolumonde_battle, WolumondeBattle};
@@ -91,8 +93,11 @@ pub(crate) use act44side::record_informant_battle;
 pub use act44side::refresh_informant;
 pub(crate) use act45side::record_act45side_battle;
 pub use act45side::refresh_act45side_missions;
+pub(crate) use act46side::{record_act46side_battle, refresh_act46side_missions};
 pub(crate) use act53side::refresh as refresh_arkodc_missions;
 pub(crate) use act54side::refresh_act54side_missions;
+pub(crate) use act55side::advance_act55side_missions;
+pub use act55side::refresh_act55side_missions;
 
 pub enum ActivityClaim<'a> {
     Single(&'a str),
@@ -138,8 +143,12 @@ pub fn confirm_activity_missions(
             act44side::confirm_informant_missions(state, pkg, now, id, claim)
         }
         crate::act45side::ID => act45side::confirm(state, pkg, now, claim),
+        crate::act46side::ORIGINAL | crate::act46side::RERUN => {
+            act46side::confirm(state, pkg, now, activity_id, claim)
+        }
         crate::arkodc::ACTIVITY_ID => act53side::confirm(state, pkg, now, claim),
         crate::act54side::ID => act54side::confirm(state, pkg, now, claim),
+        crate::act55side::ID => act55side::confirm(state, pkg, now, claim),
         _ => Ok(MissionOutcome::default()),
     }
 }
@@ -3840,6 +3849,16 @@ fn confirm_loaded_activity_mission(
         }
         out.changed |= act44side::refresh_mission(state, pkg, meta)?;
     }
+    let rebuild = matches!(
+        meta.mission_group.as_str(),
+        crate::act46side::ORIGINAL | crate::act46side::RERUN
+    );
+    if rebuild {
+        if !act46side::claim_open(state, pkg, now, &meta.mission_group) {
+            return Ok(());
+        }
+        out.changed |= act46side::refresh_mission(state, pkg, meta)?;
+    }
     if state_of(state, &meta.ty, mission_id) != MISSION_STATE_ACTIVE
         || !progress_full(state, meta)
         || !conditions_met(state, pkg, meta)
@@ -3865,6 +3884,8 @@ fn confirm_loaded_activity_mission(
         std::borrow::Cow::Owned(mission_only::task_rewards(pkg, meta)?)
     } else if meta.mission_group == act44side::RERUN {
         std::borrow::Cow::Owned(act44side::rerun_rewards(state, pkg, meta)?)
+    } else if meta.mission_group == crate::act46side::RERUN {
+        std::borrow::Cow::Owned(act46side::rerun_rewards(state, pkg, meta)?)
     } else if meta.mission_group == crate::act13d5::RERUN {
         std::borrow::Cow::Owned(meta.rewards.iter().cloned()
             .flat_map(|reward| crate::template_shop::casimir_rerun_rewards(pkg, state, reward))
@@ -3954,6 +3975,9 @@ fn confirm_loaded_activity_mission(
     }
     if informant {
         crate::medal_progress::settle_act44side_mission_medals(state, pkg, now)?;
+    }
+    if rebuild {
+        crate::medal_progress::settle_act46side_mission_medals(state, pkg, now)?;
     }
     Ok(())
 }

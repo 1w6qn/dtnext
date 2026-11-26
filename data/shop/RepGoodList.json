@@ -313,6 +313,19 @@
       "availCount": 4
     }
   ],
+  "stockIncreases": [
+    {
+      "startTime": 1795291200,
+      "goods": {
+        "good_REP_1": 20,
+        "good_REP_24": 4,
+        "good_REP_26": 4,
+        "good_REP_101": 15,
+        "good_REP_102": 20,
+        "good_REP_103": 20
+      }
+    }
+  ],
   "newFlag": [
     "ES"
   ]
