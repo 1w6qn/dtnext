@@ -6,7 +6,7 @@ use hyper::Response;
 
 use dtnext_contract::{request, Handler};
 use dtnext_core::Clock;
-use dtnext_shard::{Act38SideCommand, ShardRequest};
+use dtnext_shard::{Act38SideCommand, FireworkWorkshopCommand, ShardRequest};
 
 use super::{bad_request, send_to_shard, shard_reply};
 use crate::state::ServerState;
@@ -59,6 +59,32 @@ pub(super) async fn dispatch(
                 },
             )
         }
+        // 2.7.91 的 PlayerData 为装配工坊保存一个 firework 分区。
+        Handler::FireworkChangeAnimal => {
+            let req = parse!(FireworkChangeAnimalRequest);
+            return Ok(workshop(
+                state,
+                uid,
+                clock,
+                status,
+                FireworkWorkshopCommand::ChangeAnimal(req.animal),
+            )
+            .await);
+        }
+        Handler::FireworkSavePlateSlots => {
+            let req = parse!(FireworkSavePlateSlotRequest);
+            let Ok(slots) = serde_json::from_value(req.slots) else {
+                return Ok(bad_request());
+            };
+            return Ok(workshop(
+                state,
+                uid,
+                clock,
+                status,
+                FireworkWorkshopCommand::SaveSlots(slots),
+            )
+            .await);
+        }
         _ => unreachable!("non-act38side handler {handler:?}"),
     };
 
@@ -71,4 +97,21 @@ pub(super) async fn dispatch(
     })
     .await;
     Ok(shard_reply(out, status))
+}
+
+async fn workshop(
+    state: &ServerState,
+    uid: &str,
+    clock: Clock,
+    status: u16,
+    command: FireworkWorkshopCommand,
+) -> Response<Full<Bytes>> {
+    let out = send_to_shard(state, uid, |reply| ShardRequest::FireworkWorkshop {
+        uid: uid.to_owned(),
+        now: clock.server_time_seconds(),
+        command,
+        reply,
+    })
+    .await;
+    shard_reply(out, status)
 }

@@ -3,11 +3,88 @@
 use std::collections::BTreeMap;
 
 use dtnext_data::{List, Package, Record};
+use dtnext_state::PlayerState;
+use serde_json::json;
 
-use super::{Board, Cell, Mask, PlateSlot, ACTIVITY_TYPE};
-use crate::RuleError;
+use super::{Board, Cell, Mask, PlateSlot, ACTIVITY_TYPE, ORIGINAL, RERUN};
+use crate::{RewardBundle, RuleError};
 
 const TABLE: &str = "activity_table";
+const ORIGINAL_COIN: &str = "act38side_token_ticket";
+const RERUN_COIN: &str = "act38side_token_ticket_rep_1";
+
+pub(crate) fn edition_at(package: &Package, now: i64, rewards: bool) -> Option<&'static str> {
+    [ORIGINAL, RERUN].into_iter().find(|&id| {
+        let end_field = if rewards { "RewardEndTime" } else { "EndTime" };
+        package.record(TABLE, "BasicInfo", id).is_some_and(|row| {
+            matches!((row.i64("StartTime"), row.i64(end_field)),
+                (Some(start), Some(end)) if start > 0 && (start..=end).contains(&now))
+        })
+    })
+}
+
+pub(crate) fn shop_currency(edition: &str) -> Option<(&'static str, &'static str)> {
+    match edition {
+        ORIGINAL => Some(("shop_act38side", ORIGINAL_COIN)),
+        RERUN => Some(("shop_act38sre", RERUN_COIN)),
+        _ => None,
+    }
+}
+
+pub(super) fn is_currency(id: &str) -> bool {
+    matches!(id, ORIGINAL_COIN | RERUN_COIN)
+}
+
+pub(crate) fn currency_balance(state: &mut PlayerState, edition: &str) -> i64 {
+    let Some((shop, _)) = shop_currency(edition) else {
+        return 0;
+    };
+    state
+        .get_i64(&["tshop", shop, "coin"])
+        .or_else(|| state.get_i64(&["activity", ACTIVITY_TYPE, edition, "coin"]))
+        .unwrap_or(0)
+}
+
+fn write_currency(state: &mut PlayerState, edition: &str, count: i64) -> Result<(), RuleError> {
+    let (shop, _) =
+        shop_currency(edition).ok_or_else(|| RuleError::internal("狂欢夜集市期次无效"))?;
+    let balance = currency_balance(state, edition)
+        .checked_add(count)
+        .filter(|&balance| balance >= 0)
+        .ok_or_else(|| RuleError::internal("狂欢夜集市余额无效"))?;
+    let shop_path = ["tshop", shop];
+    let coin_path = ["tshop", shop, "coin"];
+    if state.get(&shop_path).is_none_or(|value| value.is_null()) {
+        state.set_value(
+            &shop_path,
+            json!({"coin": balance, "info": [], "progressInfo": {}}),
+        )?;
+    } else if state.get_i64(&coin_path) != Some(balance) {
+        state.set_i64(&coin_path, balance)?;
+    }
+    let activity_path = ["activity", ACTIVITY_TYPE, edition, "coin"];
+    if state.contains(&activity_path[..3]) && state.get_i64(&activity_path) != Some(balance) {
+        state.set_i64(&activity_path, balance)?;
+    }
+    Ok(())
+}
+
+pub(crate) fn sync_currency(state: &mut PlayerState, edition: &str) -> Result<(), RuleError> {
+    write_currency(state, edition, 0)
+}
+
+pub(crate) fn grant_currency(
+    state: &mut PlayerState,
+    reward: &RewardBundle,
+) -> Result<bool, RuleError> {
+    let edition = match reward.id.as_str() {
+        ORIGINAL_COIN => ORIGINAL,
+        RERUN_COIN => RERUN,
+        _ => return Ok(false),
+    };
+    write_currency(state, edition, reward.count)?;
+    Ok(true)
+}
 
 pub(super) struct Activity {
     pub id: String,
@@ -80,7 +157,11 @@ fn root(package: &Package) -> Option<Record<'_>> {
     package.root_record(TABLE, "clz_Torappu_ActivityTable")
 }
 
-fn entries(list: List<'_>) -> impl Iterator<Item = Record<'_>> {
+pub(super) fn firework(package: &Package) -> Option<Record<'_>> {
+    root(package)?.table("FireworkData")
+}
+
+pub(super) fn entries(list: List<'_>) -> impl Iterator<Item = Record<'_>> {
     (0..list.len()).filter_map(move |i| list.table(i))
 }
 
@@ -96,8 +177,7 @@ pub(super) struct Plates {
 impl Plates {
     pub fn load(package: &Package) -> Result<Self, RuleError> {
         let invalid = || RuleError::internal("烟花样片配置缺失或无效");
-        let rows = root(package)
-            .and_then(|root| root.table("FireworkData"))
+        let rows = firework(package)
             .and_then(|firework| firework.list("PlateData"))
             .ok_or_else(invalid)?;
         let mut all = Vec::new();

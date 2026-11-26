@@ -10308,6 +10308,59 @@
       }
     },
     {
+      "service": "firework/changeAnimal",
+      "path": "/firework/changeAnimal",
+      "method": "POST",
+      "request": "FireworkChangeAnimalRequest",
+      "response": "FireworkChangeAnimalResponse",
+      "envelope": "delta",
+      "priority": 1,
+      "status": 200,
+      "state": "implemented",
+      "source": "client-decompiled",
+      "body": {
+        "mode": "strict-object",
+        "fields": [
+          { "name": "animal", "wire": ["animal"], "ty": "string", "required": true },
+          { "name": "group_id", "wire": ["groupId"], "ty": "string", "required": false }
+        ]
+      },
+      "handler": "firework-change-animal",
+      "auth": true,
+      "response_layout": {
+        "fields": [
+          { "name": "animal", "kind": "json" },
+          { "name": "playerDataDelta", "kind": "delta" }
+        ]
+      }
+    },
+    {
+      "service": "firework/savePlateSlots",
+      "path": "/firework/savePlateSlots",
+      "method": "POST",
+      "request": "FireworkSavePlateSlotRequest",
+      "response": "FireworkSavePlateSlotResponse",
+      "envelope": "delta",
+      "priority": 1,
+      "status": 200,
+      "state": "implemented",
+      "source": "client-decompiled",
+      "body": {
+        "mode": "strict-object",
+        "fields": [
+          { "name": "group_id", "wire": ["groupId"], "ty": "string", "required": false },
+          { "name": "slots", "wire": ["slots"], "ty": "json", "required": true }
+        ]
+      },
+      "handler": "firework-save-plate-slots",
+      "auth": true,
+      "response_layout": {
+        "fields": [
+          { "name": "playerDataDelta", "kind": "delta" }
+        ]
+      }
+    },
+    {
       "service": "activity/act46side/startGame",
       "path": "/activity/act46side/startGame",
       "method": "POST",
