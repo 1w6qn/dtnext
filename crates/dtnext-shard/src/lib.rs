@@ -1,6 +1,7 @@
 //! 每分片线程独占本片玩家状态并按 uid 执行命令。
 //! 请求循环见 `runtime`，状态库、WAL 与恢复生命周期见 `storage`，规则解释见 `replay`。
 
+mod act17side;
 mod act29side;
 mod act35side;
 mod act38side;
@@ -37,6 +38,7 @@ mod storage;
 mod tower;
 pub use arkhub::{arkhub_pixel_publish_period, arkhub_pixel_shard, ArkhubCommand, ARKHUB_ACTIVITY_ID, ARKHUB_PIXEL_BYTES, ARKHUB_PIXEL_PUBLISH_LIMIT};
 pub use dtnext_rules::act38side::PlateSlot as FireworkPlateSlot;
+pub use dtnext_rules::act17side::{Action as Act17SideCommand, TechBranch as Act17SideTechBranch};
 pub use dtnext_rules::social_profile::SocialProfileContext;
 pub use request::parse_recycle_cost_items;
 pub use request::{
@@ -513,6 +515,7 @@ impl ShardWorker {
         // 先确保状态已物化（恢复失败时不要写一条无法重放的 WAL 记录）。
         self.player_mut(uid).map_err(anyhow_to_shard)?;
         self.refresh_retro(uid, ts)?;
+        self.refresh_act17side(uid, ts)?;
         self.refresh_act29side(uid, ts)?;
         self.refresh_act35side(uid, ts)?;
         self.refresh_act38side(uid, ts, None)?;
@@ -574,6 +577,7 @@ impl ShardWorker {
     }
 
     fn sync_status(&mut self, uid: &str, ts: i64) -> ShardResult {
+        self.refresh_act17side(uid, ts)?;
         self.refresh_act29side(uid, ts)?;
         self.refresh_act35side(uid, ts)?;
         self.refresh_act38side(uid, ts, None)?;
@@ -4448,6 +4452,7 @@ impl ShardWorker {
                     use_practice_ticket,
                     assist_friend,
                     is_replay,
+                    is_retro: false,
                 },
                 squad,
                 &battle_id,
@@ -4729,6 +4734,7 @@ impl ShardWorker {
         provider_uid: Option<&str>,
         provider_is_friend: bool,
         is_replay: bool,
+        is_retro: bool,
         six_star_tags: Option<&[String]>,
     ) -> ShardResult {
         let package = self.resources.package.clone();
@@ -4745,6 +4751,7 @@ impl ShardWorker {
                     use_practice_ticket,
                     assist_friend,
                     is_replay,
+                    is_retro,
                 },
                 squad,
                 &battle_id,
@@ -4785,6 +4792,8 @@ impl ShardWorker {
             (outcome, prepared)
         };
         if outcome.result == 0 {
+            let mut prepared = prepared;
+            let deepsea = dtnext_rules::ext::ext_get(&mut prepared, &["battle", "pendingBattle", "deepSea"]);
             let payload = serde_json::to_vec(&serde_json::json!({
                 "stageId": &outcome.stage_id,
                 "battleId": &outcome.battle_id,
@@ -4799,6 +4808,7 @@ impl ShardWorker {
                 "providerIsFriend": provider_is_friend,
                 "isReplay": is_replay,
                 "sixStarTags": six_star_tags,
+                "deepSea": deepsea,
             }))
             .map_err(|err| ShardError::internal(err.to_string()))?;
             self.store
@@ -4971,6 +4981,7 @@ impl ShardWorker {
                 "autoReplayCancelled": outcome.auto_replay_cancelled,
                 "socialPatch": social_patch,
                 "act54side": outcome.tarot.saved,
+                "deepSea": outcome.deepsea,
             }))
             .map_err(|err| ShardError::internal(err.to_string()))?;
             self.store
