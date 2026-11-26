@@ -1810,6 +1810,9 @@ impl<'a> Context<'a> {
                     &squad,
                     assist_friend.as_deref(),
                     is_replay,
+                    payload
+                        .get("obsidian")
+                        .and_then(|entry| serde_json::from_value(entry.clone()).ok()),
                 ) {
                     tracing::warn!(
                         seq = record.seq,
@@ -1952,6 +1955,13 @@ impl<'a> Context<'a> {
                 let unusual_rewards = payload_reward_list(payload.get("unusualRewards"));
                 let additional_rewards = payload_reward_list(payload.get("additionalRewards"));
                 let furniture_rewards = payload_reward_list(payload.get("furnitureRewards"));
+                let obsidian_favor_bonus: Vec<i64> = payload
+                    .get("obsidianFavorBonus")
+                    .and_then(serde_json::Value::as_array)
+                    .into_iter()
+                    .flatten()
+                    .filter_map(serde_json::Value::as_i64)
+                    .collect();
                 let addon = payload.get("addon").and_then(|value| {
                     let char_id = value.get("charId").and_then(serde_json::Value::as_str)?;
                     let stage_id = value.get("stageId").and_then(serde_json::Value::as_str)?;
@@ -1979,6 +1989,10 @@ impl<'a> Context<'a> {
                             .get("campaignKind")
                             .and_then(serde_json::Value::as_i64),
                         ap_fail_return,
+                        obsidian_ticket_refund: payload
+                            .get("obsidianTicketRefund")
+                            .and_then(serde_json::Value::as_i64)
+                            .unwrap_or(0),
                         exp_gain,
                         gold_gain,
                         first_clear,
@@ -1991,6 +2005,7 @@ impl<'a> Context<'a> {
                         additional_rewards: &additional_rewards,
                         furniture_rewards: &furniture_rewards,
                         favor_gain,
+                        obsidian_favor_bonus: &obsidian_favor_bonus,
                         squad: &squad,
                         kills,
                         enemies: &enemies,
@@ -2304,6 +2319,7 @@ impl<'a> Context<'a> {
                     &squad,
                     assist_friend.as_deref(),
                     is_replay,
+                    None,
                 ) {
                     tracing::warn!(seq = record.seq, uid = %record.uid, error = %err, "replay vecBreak battleStart failed; skipping");
                     return;
@@ -2461,6 +2477,7 @@ impl<'a> Context<'a> {
                             .get("campaignKind")
                             .and_then(serde_json::Value::as_i64),
                         ap_fail_return,
+                        obsidian_ticket_refund: 0,
                         exp_gain,
                         gold_gain,
                         first_clear,
@@ -2473,6 +2490,7 @@ impl<'a> Context<'a> {
                         additional_rewards: &additional_rewards,
                         furniture_rewards: &furniture_rewards,
                         favor_gain,
+                        obsidian_favor_bonus: &[],
                         squad: &squad,
                         kills,
                         enemies: &enemies,

@@ -7,14 +7,14 @@
     "classes": 24518,
     "request_classes": 747,
     "response_classes": 686,
-    "paths": 402,
-    "both": 299,
+    "paths": 406,
+    "both": 303,
     "request_only": 3,
     "response_only": 2,
     "unmatched": 98,
     "bind_pairs": 13,
     "bind_hits": 13,
-    "manual_overrides": 163
+    "manual_overrides": 167
   },
   "ground_truth": [
     {
@@ -1675,6 +1675,158 @@
       },
       "envelope": "delta",
       "evidence": "2.7.71 ActivityServiceCode.REWARD_MILESTONE、同名 DTO，以及 Act1ArcadeMilestoneGroupViewModel 的领取入口。"
+    },
+    {
+      "path": "/activity/typeAct3d0/gacha",
+      "request": {
+        "class": "Act3D0GachaRequest",
+        "confidence": "manual-override",
+        "base": null,
+        "fields": [
+          {
+            "name": "count",
+            "ty": "int"
+          },
+          {
+            "name": "poolId",
+            "ty": "string"
+          },
+          {
+            "name": "activityId",
+            "ty": "string"
+          }
+        ]
+      },
+      "response": {
+        "class": "Act3D0GachaResponse",
+        "confidence": "manual-override",
+        "base": "PlayerDeltaResponse",
+        "fields": [
+          {
+            "name": "playerDataDelta",
+            "ty": "PlayerDataDelta"
+          },
+          {
+            "name": "pushMessage",
+            "ty": "List<PlayerPushMessage>"
+          },
+          {
+            "name": "items",
+            "ty": "List<ActivityItemModel>"
+          },
+          {
+            "name": "unlock",
+            "ty": "List<string>"
+          },
+          {
+            "name": "clues",
+            "ty": "List<string>"
+          }
+        ]
+      },
+      "envelope": "delta",
+      "evidence": "PC 2.7.71 Torappu.Activity.Act3D0.Act3d0Service.GACHA 与同命名空间 Act3D0GachaRequest/Response。"
+    },
+    {
+      "path": "/activity/typeAct3d0/getGachaInfo",
+      "request": {
+        "class": "Act3D0GachaInfoRequest",
+        "confidence": "manual-override",
+        "base": null,
+        "fields": [
+          {
+            "name": "activityId",
+            "ty": "string"
+          }
+        ]
+      },
+      "response": {
+        "class": "Act3D0GachaInfoResponse",
+        "confidence": "manual-override",
+        "base": null,
+        "fields": [
+          {
+            "name": "info",
+            "ty": "Dictionary<string, Act3D0Data.InfinitePoolPercent>"
+          }
+        ]
+      },
+      "envelope": "plain",
+      "evidence": "PC 2.7.71 Torappu.Activity.Act3D0.Act3d0Service.GET_GACHA_INFO 与同命名空间 Act3D0GachaInfoRequest/Response。"
+    },
+    {
+      "path": "/activity/typeAct3d0/getMilestoneReward",
+      "request": {
+        "class": "Act3D0MileStoneRequest",
+        "confidence": "manual-override",
+        "base": null,
+        "fields": [
+          {
+            "name": "activityId",
+            "ty": "string"
+          },
+          {
+            "name": "rewardId",
+            "ty": "string"
+          }
+        ]
+      },
+      "response": {
+        "class": "Act3D0MileStoneResponse",
+        "confidence": "manual-override",
+        "base": "PlayerDeltaResponse",
+        "fields": [
+          {
+            "name": "playerDataDelta",
+            "ty": "PlayerDataDelta"
+          },
+          {
+            "name": "pushMessage",
+            "ty": "List<PlayerPushMessage>"
+          },
+          {
+            "name": "item",
+            "ty": "ActivityItemModel"
+          }
+        ]
+      },
+      "envelope": "delta",
+      "evidence": "PC 2.7.71 Torappu.Activity.Act3D0.Act3d0Service.GET_MILESTONE_REWARD 与同命名空间 Act3D0MileStoneRequest/Response。"
+    },
+    {
+      "path": "/activity/typeAct3d0/selectFaction",
+      "request": {
+        "class": "Act3D0SelectFactionRequest",
+        "confidence": "manual-override",
+        "base": null,
+        "fields": [
+          {
+            "name": "activityId",
+            "ty": "string"
+          },
+          {
+            "name": "faction",
+            "ty": "string"
+          }
+        ]
+      },
+      "response": {
+        "class": "Act3D0SelectFactionResponse",
+        "confidence": "manual-override",
+        "base": "PlayerDeltaResponse",
+        "fields": [
+          {
+            "name": "playerDataDelta",
+            "ty": "PlayerDataDelta"
+          },
+          {
+            "name": "pushMessage",
+            "ty": "List<PlayerPushMessage>"
+          }
+        ]
+      },
+      "envelope": "delta",
+      "evidence": "PC 2.7.71 Torappu.Activity.Act3D0.Act3d0Service.SELECT_FACTION 与同命名空间 Act3D0SelectFactionRequest/Response。"
     },
     {
       "path": "/activity/vecBreakV2/battleFinish",

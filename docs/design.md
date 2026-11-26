@@ -80,7 +80,10 @@
 | 烟花筹委会 | 所属分片一并保存委托、首通奖励与蚀刻章。本地用内容包样片生成题面，材料凭证优先使用配置权重。见[规则](../crates/dtnext-rules/src/act38side.rs)和 [PRTS 初版](https://prts.wiki/w/揭幕者们#烟花筹委会)、[复刻](https://prts.wiki/w/揭幕者们2025#烟花筹委会)。 |
 | 喀兰贸易技术研发部、宝石铭刻、相谈室·御影 | 原版和复刻各按内容包结算，公开活动分区保存续局状态，`dnExt` 保留抽样与过程数据，分片同时提交进度与奖励。见[研发部](../crates/dtnext-rules/src/act46side.rs)、[宝石铭刻](../crates/dtnext-rules/src/act35side.rs)和[相谈室](../crates/dtnext-rules/src/act44side.rs)。 |
 | 循心觅迹 | `activity.TYPE_ACT29SIDE` 保存集谱与查访进度，`dnExt.act29side` 记录日刷新和例行查访累计数。节符实际掉落写入战斗 WAL，重复掉落和查访补给权重采用本地规则。见[规则](../crates/dtnext-rules/src/act29side.rs)和 [PRTS 查访记录 r441621](https://prts.wiki/index.php?title=崔林特尔梅之金/PRTS金律记录&oldid=441621)。 |
+| 火蓝之心 | 首开 `act3d0` 与复刻 `act11d7` 共用关卡进度，在 `activity.TYPE_ACT3D0` 各自保存阵营、门票、扭蛋币、黑曜石里程碑和扭蛋库存。战斗 WAL 固定开战版本与门票费用，结算记录实际掉落、返票和信赖加成。常驻别传按 `retro_table` 结算。见[活动规则](../crates/dtnext-rules/src/act3d0.rs)与[战斗规则](../crates/dtnext-rules/src/act3d0/battle.rs)。 |
 | 视相博物馆 | 校验开战凭证和战报，按历史最佳分跨过的评级发放卡券，按珐琅层级推进殿堂勋章。`activity.ARCADE` 保存项目、珐琅和兑换台进度，`dnExt.arcade` 保存待结算凭证与最近回执。见[规则](../crates/dtnext-rules/src/arcade.rs)与 [PRTS 演化](https://prts.wiki/w/视相博物馆：演化)。 |
+
+火蓝之心以 2019 年 0.7.52 首开、2020 年 8 月复刻为准。扭蛋池、里程碑和复刻情报凭证读取内容包，扭蛋提交冻结发奖后的库存与资产。首开限定日常沿用原任务及领奖 ID，现行包缺表时取 2019 客户端归档。现行客户端的每日任务页面仍依赖本地任务表。有限池按剩余件数加权，无限池按当期公开分类比例抽取，同类奖品按配置权重抽取，权重缺失时等权。嘉年华调整前的 OF-F1 和 OF-F2 代币数量按历史倍率回推。关卡活动货币按三星通关结算，二星数量缺少历史数据。[首开公告](https://ak.hypergryph.com/news/2019084752.html) · [8 月 29 日更新](https://ak.hypergryph.com/news/2019084946.html) · [复刻公告](https://ak.hypergryph.com/news/2020087812.html) · [PRTS 首开 r431710](https://prts.wiki/w/火蓝之心?oldid=431710) · [PRTS 复刻 r434765](https://prts.wiki/w/火蓝之心2020?oldid=434765) · [2019 客户端任务表](https://github.com/barnett2010/ArknightsGameData/blob/7dfa6b30e6c258275b99dea7e5c78ca635aec098/excel/mission_table.json)
 | 战时新闻委员会 | 按版位和稿件标签计分，分期保留最高销量与版面，首次印刷及进阶奖励和勋章随分区提交。乌萨斯汇编集材料池需部署配置。见[规则](../crates/dtnext-rules/src/act55side.rs)与 [PRTS r450528](https://prts.wiki/index.php?title=时间啊，向前！&oldid=450528#战时新闻委员会)。 |
 | 今日答案！、安洁莉娜的旅行小记 | 分片保存牌阵、剧情变量、领取状态及实际战斗结果。旅行小记按全区域解锁变量结算灿烂黄昏奖章。塔罗牌和补给包的未公开概率采用本地配置或默认值。见[今日答案！](../crates/dtnext-rules/src/act54side.rs)和[旅行小记](../crates/dtnext-rules/src/arkodc.rs)。 |
 

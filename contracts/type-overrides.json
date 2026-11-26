@@ -54,6 +54,65 @@
       "evidence": "PC 2.7.71 Torappu.UI.Tuning.TuningService.COMMIT_MELODY；例行查访用 TuningChatDailyResponse，密令和隐藏查访用 TuningChatMajorHiddenResponse，两者继承 TuningChatCommitResponse。"
     },
     {
+      "path": "/activity/typeAct3d0/gacha",
+      "request": "Act3D0GachaRequest",
+      "response": "Act3D0GachaResponse",
+      "request_fields": [
+        { "name": "count", "ty": "int" },
+        { "name": "poolId", "ty": "string" },
+        { "name": "activityId", "ty": "string" }
+      ],
+      "response_fields": [
+        { "name": "playerDataDelta", "ty": "PlayerDataDelta" },
+        { "name": "pushMessage", "ty": "List<PlayerPushMessage>" },
+        { "name": "items", "ty": "List<ActivityItemModel>" },
+        { "name": "unlock", "ty": "List<string>" },
+        { "name": "clues", "ty": "List<string>" }
+      ],
+      "evidence": "PC 2.7.71 Torappu.Activity.Act3D0.Act3d0Service.GACHA 与同命名空间 Act3D0GachaRequest/Response。"
+    },
+    {
+      "path": "/activity/typeAct3d0/getGachaInfo",
+      "request": "Act3D0GachaInfoRequest",
+      "response": "Act3D0GachaInfoResponse",
+      "request_fields": [
+        { "name": "activityId", "ty": "string" }
+      ],
+      "response_fields": [
+        { "name": "info", "ty": "Dictionary<string, Act3D0Data.InfinitePoolPercent>" }
+      ],
+      "evidence": "PC 2.7.71 Torappu.Activity.Act3D0.Act3d0Service.GET_GACHA_INFO 与同命名空间 Act3D0GachaInfoRequest/Response。"
+    },
+    {
+      "path": "/activity/typeAct3d0/getMilestoneReward",
+      "request": "Act3D0MileStoneRequest",
+      "response": "Act3D0MileStoneResponse",
+      "request_fields": [
+        { "name": "activityId", "ty": "string" },
+        { "name": "rewardId", "ty": "string" }
+      ],
+      "response_fields": [
+        { "name": "playerDataDelta", "ty": "PlayerDataDelta" },
+        { "name": "pushMessage", "ty": "List<PlayerPushMessage>" },
+        { "name": "item", "ty": "ActivityItemModel" }
+      ],
+      "evidence": "PC 2.7.71 Torappu.Activity.Act3D0.Act3d0Service.GET_MILESTONE_REWARD 与同命名空间 Act3D0MileStoneRequest/Response。"
+    },
+    {
+      "path": "/activity/typeAct3d0/selectFaction",
+      "request": "Act3D0SelectFactionRequest",
+      "response": "Act3D0SelectFactionResponse",
+      "request_fields": [
+        { "name": "activityId", "ty": "string" },
+        { "name": "faction", "ty": "string" }
+      ],
+      "response_fields": [
+        { "name": "playerDataDelta", "ty": "PlayerDataDelta" },
+        { "name": "pushMessage", "ty": "List<PlayerPushMessage>" }
+      ],
+      "evidence": "PC 2.7.71 Torappu.Activity.Act3D0.Act3d0Service.SELECT_FACTION 与同命名空间 Act3D0SelectFactionRequest/Response。"
+    },
+    {
       "path": "/activity/arcade/battleStart",
       "request": "ArcadeStartBattleRequest",
       "response": "ArcadeStartBattleResponse",

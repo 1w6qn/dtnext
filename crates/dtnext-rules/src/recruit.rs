@@ -903,6 +903,7 @@ pub fn finish_normal_gacha(
     write_slot_value(state, slot_id, "selectTags", Value::Array(updated))?;
     write_empty_slot(state, slot_id, &record.tags)?;
     let char_get = grant_char(state, package, now, &record.char_id, "NORMAL")?;
+    crate::mission::on_act3d0_recruit_finished(state, package, now)?;
     // 勋章 RecruitCount：公开招募完成次数（实时/重放共用本函数）。
     crate::medal_progress::record_recruit(state);
     // 事件侧定向结算：本次招募若正好让某枚 RecruitCount 章达标，就在同一个响应里推送
