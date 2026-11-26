@@ -139,7 +139,7 @@
 |---|---|---|---|---|---|
 | ActivityAutoChessPassGame | 5/2 | 卫戍协议:盟约下半期活动期间，通关1次[险境模拟] | activity.AUTOCHESS_VERIFY1（空）+ 自走棋路由（未实现） | C 需先实现路由 | 需先实现活动模块/路由（契约+net+shard+rules 全链路，≥500 行/活动；本批不做） |
 | ActivityEnemyDuelRank | 3/0 | 争锋频道：绿藤城活动期间，在任意模式中获得1次前三名 | 争锋频道活动数据（activity 无对应键）+ 路由（未实现） | C 需先实现路由 | 需先实现活动模块/路由（契约+net+shard+rules 全链路，≥500 行/活动；本批不做） |
-| ActivityMilestonePoint | 3/2 | 在[相谈室·御影]中，获取87500个“宝物袋” | 相谈室·御影活动数据（activity 空）+ 路由（未实现） | C 需先实现路由 | 需先实现活动模块/路由（契约+net+shard+rules 全链路，≥500 行/活动；本批不做） |
+| ActivityMilestonePoint | 3/2 | 在[相谈室·御影]中，获取87500个“宝物袋” | 两期各自的 `activity.TYPE_ACT44SIDE.*.milestone.point` | 相谈室已接入 | 随当日收入累计结算，复刻按当期门槛核对两期进度 |
 | ActivityAutoChessBandBadgeCount | 2/0 | 卫戍协议:盟约活动期间，累计1个策略在任意模拟下通关3次（不包含入门协议） | activity.AUTOCHESS_VERIFY1（空）+ 自走棋路由（未实现） | C 需先实现路由 | 需先实现活动模块/路由（契约+net+shard+rules 全链路，≥500 行/活动；本批不做） |
 | ActivityAutoChessPassWithBandAccumulative | 2/0 | 卫戍协议:盟约下半期活动期间，以5种不同的策略通关过任意模拟（不包含入门协议） | activity.AUTOCHESS_VERIFY1（空）+ 自走棋路由（未实现） | C 需先实现路由 | 需先实现活动模块/路由（契约+net+shard+rules 全链路，≥500 行/活动；本批不做） |
 | ActivityReachPrestigeLevel | 2/0 | 长夜临光活动期间，三大阵营中的任意阵营的声望到达[尊敬] | 长夜临光活动数据（activity 空）+ 路由（未实现） | C 需先实现路由 | 需先实现活动模块/路由（契约+net+shard+rules 全链路，≥500 行/活动；本批不做） |

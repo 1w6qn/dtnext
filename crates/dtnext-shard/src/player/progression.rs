@@ -814,6 +814,7 @@ impl PlayerWorker {
         let rewards = Self::granted_items_json(&outcome.rewards)?;
         let push = crate::act35side::with_unlock_push(None, outcome.carving_unlock.as_deref())?;
         let push = crate::act55side::with_unlock_push(push, &outcome.newspaper_unlocks)?;
+        let push = crate::act44side::with_unlock_push(push, outcome.informant_unlock.as_deref())?;
         let part = self.take_delta_part();
         Ok((
             ShardReply {

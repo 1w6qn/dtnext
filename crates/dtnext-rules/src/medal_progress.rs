@@ -1458,6 +1458,11 @@ fn evaluate(
             progress: crate::act35side::cleared_courses(state, pkg, param.first()?)?,
             target: param_num(param, 1, 0),
         }),
+        crate::act44side::MEDAL_TEMPLATE => {
+            let target = param_num(param, 1, 0);
+            let (progress, target) = crate::act44side::medal_progress(state, pkg, now, param.first()?, target)?;
+            (target > 0).then_some(Derived::Progress { progress, target })
+        }
         ARKODC_VAR_MEDAL => {
             let topic = param.first().filter(|topic| !topic.is_empty())?;
             let variable = param.get(1).filter(|variable| !variable.is_empty())?;
@@ -2979,6 +2984,7 @@ enum MedalScope<'a> {
     ArkOdc(&'a str),
     Newspaper(&'a str),
     Firework,
+    Informant,
     Rl06Ending,
 }
 
@@ -2990,7 +2996,13 @@ impl MedalScope<'_> {
     fn needs_baselines(self) -> bool {
         !matches!(
             self,
-            Self::StoryGroup(_) | Self::Arcade(_) | Self::ArkOdc(_) | Self::Newspaper(_) | Self::Firework | Self::Rl06Ending
+            Self::StoryGroup(_)
+                | Self::Arcade(_)
+                | Self::ArkOdc(_)
+                | Self::Newspaper(_)
+                | Self::Firework
+                | Self::Informant
+                | Self::Rl06Ending
         )
     }
 
@@ -3013,6 +3025,7 @@ impl MedalScope<'_> {
                 ) && def.params.first().is_some_and(|id| id == activity_id)
             }
             Self::Firework => def.template == crate::act38side::MEDAL_TEMPLATE,
+            Self::Informant => def.template == crate::act44side::MEDAL_TEMPLATE,
             Self::CounterTemplate(template) => {
                 def.template == template && counter_key(&def.template, &def.params).is_some()
             }
@@ -3096,6 +3109,15 @@ pub(crate) fn settle_firework_medals(
     now: i64,
 ) -> Result<(), RuleError> {
     refresh_medals_inner(state, pkg, now, MedalScope::Firework)?;
+    Ok(())
+}
+
+pub(crate) fn settle_informant_medals(
+    state: &mut PlayerState,
+    pkg: &Package,
+    now: i64,
+) -> Result<(), RuleError> {
+    refresh_medals_inner(state, pkg, now, MedalScope::Informant)?;
     Ok(())
 }
 
@@ -3208,7 +3230,12 @@ fn refresh_medals_inner(
                     .and_then(|first| first.get(1))
                     .and_then(Value::as_i64);
                 let target = match existing_target {
-                    Some(value) if value > 0 && template != crate::act38side::MEDAL_TEMPLATE => value,
+                    Some(value)
+                        if value > 0
+                            && !matches!(
+                                template,
+                                crate::act38side::MEDAL_TEMPLATE | crate::act44side::MEDAL_TEMPLATE
+                            ) => value,
                     _ => derived_target,
                 };
                 if target <= 0 {
