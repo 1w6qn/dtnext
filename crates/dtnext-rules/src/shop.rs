@@ -376,7 +376,28 @@ impl ShopTables {
             ShopListKind::Skin => {
                 let mut out = self.skin.clone();
                 filter_skin_goods(&mut out, package);
-                set_field(&mut out, "gachaGoodList", json!([]));
+                let voucher = crate::shop_buy::review_skin_voucher_detail(package, self, now);
+                let mut blindboxes = Vec::new();
+                if let Some(rows) = self.skin.get("gachaGoodList").and_then(Value::as_array) {
+                    for row in rows.iter().filter(|row| crate::shop_buy::blindbox_open(package, row, now)) {
+                        // 重复商品先不上架；展示和购买都按同一目录。
+                        if rows.iter().filter(|other| other["goodId"] == row["goodId"]).count() != 1 {
+                            continue;
+                        }
+                        let mut row = row.clone();
+                        if let Some(fields) = row.as_object_mut() {
+                            fields.remove("weights");
+                            fields.insert("chooseSkinVoucherInfo".into(), voucher.clone().unwrap_or(Value::Null));
+                        }
+                        if voucher.is_some() {
+                            blindboxes.push(row);
+                        }
+                    }
+                }
+                if let Some(fields) = out.as_object_mut() {
+                    fields.remove("reviewVoucherPeriods");
+                }
+                set_field(&mut out, "gachaGoodList", Value::Array(blindboxes));
                 out
             }
             ShopListKind::Cash => {

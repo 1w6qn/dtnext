@@ -1933,6 +1933,7 @@ pub enum ShardRequest {
     /// 模块 #17：/depot/getVoucherDetail（只读；凭证详情 + delta）。
     DepotVoucherDetail {
         uid: String,
+        now: i64,
         item_id: String,
         reply: oneshot::Sender<ShardResult>,
     },

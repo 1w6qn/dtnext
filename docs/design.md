@@ -81,6 +81,8 @@
 
 好友确认申请时分别读取双方的 `gamedata_const.BaseMaxFriendNum` 与当前会客室相位的 `building_data.MeetingData.Phases[].FriendSlotInc`；任一方满员会保留申请。未建会客室只用基础上限。见[国服扩容公告](https://ak.hypergryph.com/news/8571)。
 
+可选时装回顾展目录配置在 `SkinGoodList.json`。 `gachaGoodList` 各行沿用原生展示字段，需明确 `currencyUnit=DIAMOND_SHD`、价格、开售与结束时间、限购次数、`gachaItemInfo.skins` 和按时装 ID 的正整数 `weights`；权重不发给客户端。仅从尚未拥有的池内抽取，全有时改发不失效的回顾入场券。 `reviewVoucherPeriods` 为 `[{startTs, skinIds, description}]`，使用最近已生效的一期校验指定凭证实例与白名单。未配置不出售，也不从普通服装目录推测兑换资格。见[官方回顾展规则](https://ak.hypergryph.com/news/5101.html)。
+
 部署可在 TOML 的 `[survey_urls]` 下按问卷 ID 配置 HTTPS URL。未配置的 ID 仍拒绝；客户端直接打开配置的地址，服务端不附带 UID、令牌等玩家数据。未复原官服问卷服务。
 
 常规月卡只认已付款订单，初始奖励取组合包目录，按游戏日续期 30 日（当前包剩余不超过 60 日可再买 30 日）。订单发货标记、奖励和有效期同一事务提交；当天已签到且此前无当天月卡时，支付确认回包补发当日奖励。服务不接收客户端自报付款状态，也未接入外部支付网关。

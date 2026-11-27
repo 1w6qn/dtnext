@@ -2215,10 +2215,11 @@ pub(super) fn run_shard(
             }
             ShardRequest::DepotVoucherDetail {
                 uid,
+                now,
                 item_id,
                 reply,
             } => {
-                let out = worker.depot_voucher_detail(&uid, &item_id);
+                let out = worker.depot_voucher_detail(&uid, now, &item_id);
                 let _ = reply.send(out);
             }
             ShardRequest::DepotCharGachaInfo {
