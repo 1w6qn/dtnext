@@ -2057,7 +2057,7 @@ pub static ENDPOINTS: &[Endpoint] = &[
     Endpoint { service: "/pay/external/status", path: "/pay/external/status", method: Method::Post, request: None, response: "PayExternalStatusResponse", envelope: EnvelopeKind::Plain, priority: 1, status: 200, implemented: true, source: "server-defined", handler: Some(Handler::PayExternalStatus), auth: true, client_surface: false, client_types: false },
     Endpoint { service: "/pay/getUnconfirmedOrderIdList", path: "/pay/getUnconfirmedOrderIdList", method: Method::Post, request: Some("PayGetUnconfirmedOrderIdListRequest"), response: "PayGetUnconfirmedOrderIdListResponse", envelope: EnvelopeKind::Delta, priority: 1, status: 200, implemented: true, source: "client-observed", handler: Some(Handler::PayGetUnconfirmedOrderIdList), auth: true, client_surface: true, client_types: false },
     Endpoint { service: "/performanceStory/startStory", path: "/performanceStory/startStory", method: Method::Post, request: Some("PerformanceStoryRequest"), response: "PerformanceStoryResponse", envelope: EnvelopeKind::Delta, priority: 1, status: 200, implemented: true, source: "client-observed", handler: Some(Handler::PerformanceStoryStartStory), auth: true, client_surface: true, client_types: false },
-    Endpoint { service: "/pixelArt/review", path: "/pixelArt/review", method: Method::Post, request: Some("ActArkhubReviewPixelArtRequest"), response: "ActArkhubReviewPixelArtResponse", envelope: EnvelopeKind::Delta, priority: 1, status: 200, implemented: true, source: "client-decompiled", handler: Some(Handler::ArkhubReviewPixelArt), auth: true, client_surface: false, client_types: false },
+    Endpoint { service: "/pixelArt/review", path: "/pixelArt/review", method: Method::Post, request: Some("ActArkhubReviewPixelArtRequest"), response: "ActArkhubReviewPixelArtResponse", envelope: EnvelopeKind::Delta, priority: 1, status: 200, implemented: true, source: "client-decompiled", handler: Some(Handler::ArkhubReviewPixelArt), auth: false, client_surface: false, client_types: false },
     Endpoint { service: "/quest/battleContinue", path: "/quest/battleContinue", method: Method::Post, request: Some("QuestBattleContinueRequest"), response: "QuestBattleContinueResponse", envelope: EnvelopeKind::Delta, priority: 1, status: 200, implemented: true, source: "client-observed", handler: Some(Handler::QuestBattleContinue), auth: true, client_surface: false, client_types: false },
     Endpoint { service: "/quest/battleFinish", path: "/quest/battleFinish", method: Method::Post, request: Some("DefaultFinishBattleRequest"), response: "DefaultFinishBattleResponse", envelope: EnvelopeKind::Delta, priority: 1, status: 200, implemented: true, source: "client-decompiled", handler: Some(Handler::QuestBattleFinish), auth: true, client_surface: true, client_types: true },
     Endpoint { service: "/quest/battleStart", path: "/quest/battleStart", method: Method::Post, request: Some("DefaultStartBattleRequest"), response: "DefaultStartBattleResponse", envelope: EnvelopeKind::Delta, priority: 1, status: 200, implemented: true, source: "client-decompiled", handler: Some(Handler::QuestBattleStart), auth: true, client_surface: true, client_types: true },
@@ -5695,7 +5695,7 @@ pub mod request {
     #[derive(Debug, Clone, Default, PartialEq)]
     pub struct ActArkhubGetPixelArtRequest {
         pub activity_id: String,
-        pub pixel_art_ids: Vec<i64>,
+        pub pixel_art_ids: serde_json::Value,
     }
 
     impl ActArkhubGetPixelArtRequest {
@@ -5705,7 +5705,7 @@ pub mod request {
             let body = Body::parse(bytes, Self::BODY_MODE)?;
             Ok(Self {
                 activity_id: body.required_string(&["activityId"])?,
-                pixel_art_ids: body.required_i64_list(&["pixelArtIds"])?,
+                pixel_art_ids: body.required_json(&["pixelArtIds"])?,
             })
         }
     }

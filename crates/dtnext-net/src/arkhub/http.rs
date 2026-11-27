@@ -24,6 +24,7 @@ pub(crate) struct Request<'a> {
     pub origin: &'a str,
     pub host: &'a str,
     pub clock: Clock,
+    pub pixel_reviewer: bool,
 }
 
 pub(crate) async fn dispatch(handler: Handler, context: Request<'_>) -> Response<Full<Bytes>> {
@@ -35,6 +36,7 @@ pub(crate) async fn dispatch(handler: Handler, context: Request<'_>) -> Response
         origin,
         host,
         clock,
+        pixel_reviewer,
     } = context;
     let now = clock.server_time_seconds();
     macro_rules! parse {
@@ -94,8 +96,10 @@ pub(crate) async fn dispatch(handler: Handler, context: Request<'_>) -> Response
             )
         }
         Handler::ArkhubReviewPixelArt => {
-            let args = parse!(ActArkhubReviewPixelArtRequest, body);
-            ("reviewPixelArt", json!({"items": args.items}))
+            if !pixel_reviewer {
+                return review_reply(StatusCode::FORBIDDEN, "没有画像审核权限");
+            }
+            return review(state, now, body).await;
         }
         Handler::ArkhubReport => {
             let args = parse!(ActivityReportPlayerRequest, body);
@@ -108,28 +112,41 @@ pub(crate) async fn dispatch(handler: Handler, context: Request<'_>) -> Response
         Handler::ArkhubGetPixelArt => {
             let args = parse!(ActArkhubGetPixelArtRequest, body);
             activity!(args.activity_id);
-            if args.pixel_art_ids.len() > PIXEL_LIMIT
-                || args.pixel_art_ids.iter().any(|&id| id <= 0)
-            {
+            let Ok(ids) = serde_json::from_value::<Vec<u64>>(args.pixel_art_ids) else {
+                return bad_request();
+            };
+            if ids.len() > PIXEL_LIMIT || ids.contains(&0) {
+                return bad_request();
+            }
+            let Ok(base) = state.arkhub_pixel_public_origin.clone().map_or_else(|| url::Url::parse(origin), Ok) else { return bad_request(); };
+            if !matches!(base.scheme(), "http" | "https") || !base.username().is_empty()
+                || base.password().is_some() || base.host().is_none() {
                 return bad_request();
             }
             let mut images = Map::new();
-            for id in args.pixel_art_ids {
-                let key = id.to_string();
-                if images.contains_key(&key) {
-                    continue;
-                }
-                let row = match pixel(state, id as u64, now, false).await {
+            for id in ids.into_iter().collect::<std::collections::BTreeSet<_>>() {
+                let row = match read_pixel(state, id, now, false, true).await {
                     Ok(row) => row,
                     Err(status) => return status_response(status),
                 };
                 let Some(row) = row else { continue };
-                if row["uid"] == uid || row["published"] == true {
-                    let Some(token) = row["downloadKey"].as_str() else {
-                        continue;
+                let owner = row["uid"] == uid;
+                let status = dtnext_rules::arkhub::pixel_status(&row);
+                if status == 2 {
+                    if owner || row["wasPublic"] == true {
+                        images.insert(id.to_string(), json!({"url": "", "isBanned": true}));
+                    }
+                    continue;
+                }
+                if owner || dtnext_rules::arkhub::pixel_public(&row) {
+                    let Some(token) = row["downloadKey"].as_str().filter(|key| valid_key(key)) else {
+                        return status_response(StatusCode::INTERNAL_SERVER_ERROR);
                     };
-                    let url = format!("{origin}/activity/arkhub/pixel?id={id}&key={token}");
-                    images.insert(key, json!({"url": url, "isBanned": false}));
+                    let Ok(mut link) = base.join("/activity/arkhub/pixel") else {
+                        return bad_request();
+                    };
+                    link.query_pairs_mut().append_pair("id", &id.to_string()).append_pair("key", token);
+                    images.insert(id.to_string(), json!({"url": link.as_str(), "isBanned": false}));
                 }
             }
             ("getPixelArt", json!({"pixelArts": images}))
@@ -270,16 +287,84 @@ fn upload_failure(status: i64) -> Response<Full<Bytes>> {
     )
 }
 
+#[derive(serde::Deserialize)]
+#[serde(deny_unknown_fields)]
+struct ReviewItem {
+    uid: String,
+    pixel_art_id: u64,
+    status: u64,
+}
+
+async fn review(state: &ServerState, now: i64, body: &[u8]) -> Response<Full<Bytes>> {
+    let items = contract::ActArkhubReviewPixelArtRequest::parse(body).ok()
+        .and_then(|args| serde_json::from_value::<Vec<ReviewItem>>(args.items).ok());
+    let Some(items) = items.filter(|items| !items.is_empty() && items.len() <= PIXEL_LIMIT) else {
+        return review_reply(StatusCode::BAD_REQUEST, "无效的画像审核批次");
+    };
+    let mut seen = std::collections::BTreeSet::new();
+    for item in &items {
+        if !matches!(item.status, 2 | 3) || item.pixel_art_id == 0
+            || item.uid.is_empty() || item.uid.len() > 64 || item.uid.chars().any(char::is_control)
+            || state.handle_for(&item.uid).id != arkhub_pixel_shard(item.pixel_art_id)
+            || !seen.insert(item.pixel_art_id)
+        {
+            return review_reply(StatusCode::BAD_REQUEST, "无效或重复的画像审核条目");
+        }
+    }
+    // 先核对全批所有者和状态；独立分片提交若遇故障，重复整个批次不会反复派发。
+    for check_only in [true, false] {
+        for item in &items {
+            let out = request(state, &item.uid, now, ArkhubCommand::ReviewPixel {
+                id: item.pixel_art_id, status: item.status, check_only,
+            }).await;
+            match out {
+                Some(Ok(reply)) => {
+                    if !check_only {
+                        if let Ok(row) = serde_json::from_slice::<Value>(&reply.bytes) {
+                            if row["changed"] == true {
+                                super::pixel::notify_review(state, &item.uid, item.pixel_art_id, &row["image"]);
+                            }
+                        }
+                    }
+                }
+                Some(Err(e)) if e.status == 400 => {
+                    return review_reply(StatusCode::BAD_REQUEST, "找不到对应作者已提交的画像");
+                }
+                _ => return review_reply(StatusCode::SERVICE_UNAVAILABLE, "画像审核未全部提交，请重试"),
+            }
+        }
+    }
+    review_reply(StatusCode::OK, "")
+}
+
+fn review_reply(status: StatusCode, message: &str) -> Response<Full<Bytes>> {
+    let message = serde_json::to_vec(message).expect("review message");
+    json_status(status, response::arkhub_review_pixel_art_body(
+        if status == StatusCode::OK { 0 } else { i64::from(status.as_u16()) },
+        &message, EMPTY_DELTA,
+    ))
+}
+
+fn valid_key(key: &str) -> bool {
+    key.len() == 32 && key.bytes().all(|byte| byte.is_ascii_hexdigit())
+}
+
 pub(super) async fn pixel(
     state: &ServerState,
     id: u64,
     now: i64,
     public_only: bool,
 ) -> Result<Option<Value>, StatusCode> {
+    read_pixel(state, id, now, public_only, false).await
+}
+
+async fn read_pixel(
+    state: &ServerState, id: u64, now: i64, public_only: bool, metadata_only: bool,
+) -> Result<Option<Value>, StatusCode> {
     let Some(shard) = state.shard_handle_at(arkhub_pixel_shard(id)) else {
         return Ok(None);
     };
-    let result: ShardResult = send(shard, "", now, ArkhubCommand::Pixel { id, public_only })
+    let result: ShardResult = send(shard, "", now, ArkhubCommand::Pixel { id, public_only, metadata_only })
         .await
         .ok_or(StatusCode::SERVICE_UNAVAILABLE)?;
     match result {
@@ -301,11 +386,11 @@ pub(crate) async fn download(state: &ServerState, now: i64, query: &str) -> Resp
     else {
         return bad_request();
     };
-    if key.len() != 32 || !key.bytes().all(|byte| byte.is_ascii_hexdigit()) {
+    if id == 0 || !valid_key(key) {
         return bad_request();
     }
     match pixel(state, id, now, false).await {
-        Ok(Some(row)) if row["downloadKey"] == key => {
+        Ok(Some(row)) if row["downloadKey"] == key && dtnext_rules::arkhub::pixel_status(&row) != 2 => {
             let Some(data) = row["data"]
                 .as_str()
                 .and_then(|text| STANDARD.decode(text).ok())
@@ -316,7 +401,7 @@ pub(crate) async fn download(state: &ServerState, now: i64, query: &str) -> Resp
             Response::builder()
                 .status(StatusCode::OK)
                 .header(hyper::header::CONTENT_TYPE, "application/octet-stream")
-                .header(hyper::header::CACHE_CONTROL, "private, no-cache")
+                .header(hyper::header::CACHE_CONTROL, "private, no-store")
                 .header("X-Content-Type-Options", "nosniff")
                 .body(Full::new(Bytes::from(data)))
                 .expect("valid pixel response")

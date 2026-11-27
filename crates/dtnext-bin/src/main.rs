@@ -298,6 +298,7 @@ async fn main() -> anyhow::Result<()> {
         social,
         capture,
     ).with_arkhub(arkhub_port, cfg.arkhub_host.clone())
+        .with_arkhub_pixel_review(cfg.arkhub_pixel_review_token_env.as_deref(), cfg.arkhub_pixel_public_origin.as_deref())?
         .with_autochess(autochess_port, cfg.autochess_host.clone())
         .with_enemy_duel(enemy_duel_port, cfg.enemy_duel_host.clone())
         .with_multiplay(multiplay_port, cfg.multiplay_host.clone())
