@@ -8255,36 +8255,6 @@
             "kind": "json"
           },
           {
-            "name": "last_week_visitors",
-            "wire": "lastWeekVisitors",
-            "kind": "json"
-          },
-          {
-            "name": "today_visit",
-            "wire": "todayVisit",
-            "kind": "i64"
-          },
-          {
-            "name": "weekly_visit",
-            "wire": "weeklyVisit",
-            "kind": "i64"
-          },
-          {
-            "name": "last_week_visit",
-            "wire": "lastWeekVisit",
-            "kind": "i64"
-          },
-          {
-            "name": "last_week_sp_reward",
-            "wire": "lastWeekSpReward",
-            "kind": "i64"
-          },
-          {
-            "name": "last_show_ts",
-            "wire": "lastShowTs",
-            "kind": "i64"
-          },
-          {
             "name": "playerDataDelta",
             "kind": "delta"
           }
@@ -8330,6 +8300,11 @@
       "auth": true,
       "response_layout": {
         "fields": [
+          {
+            "name": "next_ts",
+            "wire": "nextTs",
+            "kind": "i64"
+          },
           {
             "name": "playerDataDelta",
             "kind": "delta"

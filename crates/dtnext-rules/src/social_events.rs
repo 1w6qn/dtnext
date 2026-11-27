@@ -28,11 +28,19 @@ pub(crate) fn queue(
     )?;
     Ok(())
 }
-fn meeting(state: &mut PlayerState) -> Option<String> {
-    state
-        .object_keys(&["building", "rooms", "MEETING"])?
-        .into_iter()
-        .next()
+pub(crate) fn prune_board_receipts(state: &mut PlayerState, now: i64) -> Result<(), RuleError> {
+    let current_day = crate::social_credit::day_index(now);
+    if ext_get(state,&["meetingBoard","receiptPruneDay"]).and_then(|v| v.as_i64()) != Some(current_day) {
+        if let Some(Value::Object(mut receipts)) = ext_get(state,&["socialReceipts"]) {
+            receipts.retain(|id,logged| {
+                if !id.starts_with("board-visit:") && !id.starts_with("board-emoji:") { return true; }
+                logged.as_i64().is_none_or(|at| crate::meeting_board::board_week(at) >= crate::meeting_board::board_week(now).saturating_sub(1))
+            });
+            ext_set(state,&["socialReceipts"],Value::Object(receipts))?;
+        }
+        ext_set(state,&["meetingBoard","receiptPruneDay"],json!(current_day))?;
+    }
+    Ok(())
 }
 
 pub fn apply(
@@ -123,17 +131,42 @@ pub fn apply(
                 json!(now),
             )?;
             let share = args.get("share").and_then(Value::as_i64).unwrap_or(0);
-            let day = now.saturating_add(14_400).div_euclid(86_400);
-            let event = format!("visit:{uid}:{target}:{day}:{share}");
+            let card = crate::meeting_board::visitor_card(state, uid);
+            let event = format!("board-visit:{uid}:{target}:{now}");
             queue(
                 state,
                 &event,
                 target,
                 "visit",
                 now,
-                json!({"uid":uid,"share":share}),
+                json!({"uid":uid,"share":share,"boardCard": card}),
             )?;
             Ok(json!({"id":event}))
+        }
+        "boardEmoji" => {
+            let target = text(args, "target")?;
+            let emoji = text(args, "emoji")?;
+            if emoji.len() > 96 || !emoji.bytes().all(|c| c.is_ascii_alphanumeric() || matches!(c, b'_' | b'-')) {
+                return Err(RuleError::bad_request("无效会客室表情 ID"));
+            }
+            if let Some(required) = args["unlockItems"].as_array().filter(|items| !items.is_empty()) {
+                let owned = state.get(&["emoticon","unlockTheme"]).unwrap_or(Value::Null);
+                if !owned.as_array().is_some_and(|owned| required.iter().any(|item| owned.contains(item))) {
+                    return Err(RuleError::bad_request("表情套组尚未解锁"));
+                }
+            }
+            let last_visit = ext_get(state, &["socialRelations","lastVisits",target]).and_then(|v|v.as_i64());
+            if target == uid || last_visit.is_none_or(|v| v > now || crate::meeting_board::board_week(v) != crate::meeting_board::board_week(now)) {
+                return Err(RuleError::bad_request("请先拜访该好友的会客室"));
+            }
+            let path = ["meetingBoard","nextEmoji",target];
+            let next = ext_get(state,&path).and_then(|v| v.as_i64()).unwrap_or(0);
+            if now < next { return Ok(json!({"nextTs":next})); }
+            let next = now.saturating_add(crate::meeting_board::emote_time(package));
+            let id = format!("board-emoji:{uid}:{target}:{now}");
+            queue(state,&id,target,"boardEmoji",now,json!({"uid":uid,"emoji":emoji}))?;
+            ext_set(state,&path,json!(next))?;
+            Ok(json!({"nextTs":next}))
         }
         "assist" => {
             let event = text(args, "event")?;
@@ -167,6 +200,13 @@ pub fn apply(
             }
             let ts = args.get("ts").and_then(Value::as_i64).unwrap_or(now);
             let payload = args.get("payload").unwrap_or(&Value::Null);
+            if (event.starts_with("board-visit:") || event.starts_with("board-emoji:"))
+                && crate::meeting_board::board_week(ts) < crate::meeting_board::board_week(now).saturating_sub(1) {
+                return Ok(Value::Null);
+            }
+            if event.starts_with("board-visit:") || event.starts_with("board-emoji:") {
+                prune_board_receipts(state, now)?;
+            }
             match text(args, "kind")? {
                 "clue" => {
                     if payload
@@ -179,28 +219,8 @@ pub fn apply(
                         crate::clue::accept_clue_gift(state, &constants, payload, now)?;
                     }
                 }
-                "visit" => {
-                    let visitor = text(payload, "uid")?;
-                    ext_set(state, &["socialRelations", "visitors", visitor], json!(ts))?;
-                    if let Some(slot) = meeting(state) {
-                        let share = state
-                            .get_i64(&["building", "rooms", "MEETING", &slot, "infoShare", "ts"])
-                            .unwrap_or(0);
-                        if share > 0 && payload.get("share").and_then(Value::as_i64) == Some(share)
-                        {
-                            let mut visitors = state
-                                .get(&["building", "rooms", "MEETING", &slot, "visitedUser"])
-                                .and_then(|v| v.as_array().cloned())
-                                .unwrap_or_default();
-                            if !visitors.iter().any(|v| v.as_str() == Some(visitor)) {
-                                visitors.push(json!(visitor));
-                                state.set_value(
-                                    &["building", "rooms", "MEETING", &slot, "visitedUser"],
-                                    Value::Array(visitors),
-                                )?;
-                            }
-                        }
-                    }
+                "boardEmoji" => {
+                    crate::meeting_board::record_board_emoji(state, now, ts, text(payload,"uid")?, text(payload,"emoji")?)?;
                 }
                 "assist" => {
                     crate::social_credit::record_delivered_assist(

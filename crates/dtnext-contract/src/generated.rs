@@ -21722,15 +21722,9 @@ pub mod response {
     }
 
     /// /building/getOthersMessageBoardContent 的响应体（成功状态 200）。
-    pub fn get_others_message_board_content_body(this_week_visitors: &[u8], last_week_visitors: &[u8], today_visit: i64, weekly_visit: i64, last_week_visit: i64, last_week_sp_reward: i64, last_show_ts: i64, delta: &[u8]) -> Vec<u8> {
+    pub fn get_others_message_board_content_body(this_week_visitors: &[u8], delta: &[u8]) -> Vec<u8> {
         body(&[
             ("thisWeekVisitors", Part::Json(this_week_visitors)),
-            ("lastWeekVisitors", Part::Json(last_week_visitors)),
-            ("todayVisit", Part::I64(today_visit)),
-            ("weeklyVisit", Part::I64(weekly_visit)),
-            ("lastWeekVisit", Part::I64(last_week_visit)),
-            ("lastWeekSpReward", Part::I64(last_week_sp_reward)),
-            ("lastShowTs", Part::I64(last_show_ts)),
             ("playerDataDelta", Part::Delta(delta)),
         ])
     }
@@ -21794,8 +21788,9 @@ pub mod response {
     }
 
     /// /building/sendEmoji 的响应体（成功状态 202）。
-    pub fn send_emoji_body(delta: &[u8]) -> Vec<u8> {
+    pub fn send_emoji_body(next_ts: i64, delta: &[u8]) -> Vec<u8> {
         body(&[
+            ("nextTs", Part::I64(next_ts)),
             ("playerDataDelta", Part::Delta(delta)),
         ])
     }

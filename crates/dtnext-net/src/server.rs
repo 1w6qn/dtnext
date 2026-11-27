@@ -743,6 +743,7 @@ async fn handle_inner(
         | Handler::GetInfoShareVisitorsNum
         | Handler::GetRecentVisitors
         | Handler::VisitBuilding
+        | Handler::SendEmoji
         | Handler::GetFriendList
         | Handler::GetFriendAndRequestSendList
         | Handler::GetFriendRequestList
@@ -1832,77 +1833,28 @@ async fn handle_inner(
             Ok(shard_reply(out, endpoint.status))
         }
         Handler::GetOthersMessageBoardContent => {
-            let Some(req) =
-                dtnext_contract::request::BuildingPayloadGetOthersMessageBoardContentRequest::parse(
-                    &body,
-                )
-                .ok()
-            else {
+            let Ok(req) = dtnext_contract::request::BuildingPayloadGetOthersMessageBoardContentRequest::parse(&body) else {
                 return Ok(bad_request());
             };
-            let now = clock.server_time_seconds();
-            let target = req.uid.or(req.friend_id).unwrap_or_default();
-            // 空 uid / 自己 → 空板（lastShowTs = now，参考实现同语义）。
-            let empty = |now: i64| {
-                json_ok(
-                    dtnext_contract::response::get_others_message_board_content_body(
-                        b"[]",
-                        b"[]",
-                        0,
-                        0,
-                        0,
-                        0,
-                        now,
-                        dtnext_contract::encode::EMPTY_DELTA,
-                    ),
-                )
-            };
-            if target.is_empty() || target == uid {
-                return Ok(empty(now));
+            if req.uid.as_ref().zip(req.friend_id.as_ref()).is_some_and(|(a,b)| a != b) {
+                return Ok(bad_request());
             }
-            let target_for_shard = target.clone();
-            let out = send_to_shard(&state, &target, |reply| {
-                ShardRequest::MessageBoardSnapshot {
-                    uid: target_for_shard,
-                    reply,
-                }
-            })
-            .await;
-            let Some(Ok(reply)) = out else {
-                return Ok(service_unavailable());
-            };
-            let Ok(board) = serde_json::from_slice::<serde_json::Value>(&reply.bytes) else {
-                return Ok(service_unavailable());
-            };
-            let field = |name: &str| {
-                board
-                    .get(name)
-                    .and_then(serde_json::Value::as_i64)
-                    .unwrap_or(0)
-            };
-            Ok(json_ok(
-                dtnext_contract::response::get_others_message_board_content_body(
-                    b"[]",
-                    b"[]",
-                    0,
-                    field("weeklyVisit"),
-                    field("lastWeekVisit"),
-                    field("lastWeekSpReward"),
-                    field("lastShowTs"),
-                    dtnext_contract::encode::EMPTY_DELTA,
-                ),
-            ))
-        }
-        Handler::SendEmoji => {
-            let Some(_req) = dtnext_contract::request::BuildingSendEmojiRequest::parse(&body).ok()
-            else {
+            let Some(target) = req.uid.or(req.friend_id).filter(|target| !target.is_empty() && target != &uid) else {
                 return Ok(bad_request());
             };
-            // 纯透传（参考实现 sendEmoji 不落任何状态 → 空 delta）。
-            Ok(json_status(
-                StatusCode::ACCEPTED,
-                dtnext_contract::response::send_emoji_body(dtnext_contract::encode::EMPTY_DELTA),
-            ))
+            if !state.social().read(|graph| graph.has_friend(&uid, &target)) {
+                return Ok(bad_request());
+            }
+            let now = clock.server_time_seconds();
+            let out = send_to_shard(&state, &target, |reply| {
+                ShardRequest::MessageBoardSnapshot { uid: target.clone(), now, reply }
+            }).await;
+            match out {
+                Some(Ok(reply)) => Ok(json_ok(dtnext_contract::response::get_others_message_board_content_body(
+                    &reply.bytes, dtnext_contract::encode::EMPTY_DELTA,
+                ))),
+                out => Ok(shard_reply(out, endpoint.status)),
+            }
         }
         Handler::WorkshopSynthesis => {
             let Some(req) =

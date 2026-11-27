@@ -304,6 +304,7 @@ async fn main() -> anyhow::Result<()> {
         .with_multiplay(multiplay_port, cfg.multiplay_host.clone())
         .with_multiplay_v3(multiplay_v3_port, cfg.multiplay_v3_host.clone())
         .with_survey_urls(&cfg.survey_urls)?
+        .with_building_emoji_catalog(&cfg.building_emoji_catalog)?
         .with_external_pay(cfg.external_pay.as_ref(), cfg.log_dir.is_some(), cfg.shop_free_cash_purchase)?);
     let clock = Clock::new(frozen);
     let arkhub_task = arkhub_listener.map(|listener| {
