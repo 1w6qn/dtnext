@@ -1233,7 +1233,7 @@ impl<'a> Context<'a> {
                 }
             }
             OP_SHOP_BUY_GACHA_SKIN_GOOD => {
-                // 无盲盒数据，恒拒绝，不写 WAL；防御性忽略历史记录。
+                // 新盲盒只写商店回执；旧版端点没有成功记录。
             }
             OP_SHOP_DECOMPOSE_POTENTIAL | OP_SHOP_DECOMPOSE_CLASSIC_POTENTIAL => {
                 let Some(payload) = record_payload(record) else {

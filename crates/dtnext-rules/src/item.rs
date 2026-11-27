@@ -112,6 +112,7 @@ pub(crate) fn is_consumable_type(item_type: &str) -> bool {
             | "VOUCHER_ELITE_II_5"
             | "VOUCHER_ELITE_II_6"
             | "VOUCHER_SKIN"
+            | "VOUCHER_SKIN_V2"
             | "EXTERMINATION_AGENT"
             | "OPTIONAL_VOUCHER_PICK"
             | "VOUCHER_LEVELMAX_4"

@@ -4872,6 +4872,7 @@ async fn handle_inner(
             let uid_for_shard = uid.clone();
             let out = send_to_shard(&state, &uid, |reply| ShardRequest::DepotVoucherDetail {
                 uid: uid_for_shard,
+                now: clock.server_time_seconds(),
                 item_id: req.item_id,
                 reply,
             })

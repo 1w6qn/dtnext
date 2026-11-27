@@ -3627,11 +3627,21 @@ impl ShardWorker {
         Self::tower_bytes(response::shop_buy_skin_good_body(part.as_bytes()))
     }
 
-    /// 模块 #19：/shop/buyGachaSkinGood（无盲盒数据，恒业务拒绝 + skinId null）。
-    fn shop_buy_gacha_skin_good(&mut self, _uid: &str, _now: i64, _good_id: &str) -> ShardResult {
-        Err(ShardError::from(RuleError::bad_request(
-            "当前没有已配置的盲盒皮肤商品",
-        )))
+    /// /shop/buyGachaSkinGood：提交实际抽中的奖励，WAL 不重新抽样。
+    fn shop_buy_gacha_skin_good(&mut self, uid: &str, now: i64, good_id: &str) -> ShardResult {
+        let package = self.resources.package.clone();
+        let tables = self.resources.shop.clone().unwrap_or_default();
+        let mut prepared = self.player_mut(uid).map_err(anyhow_to_shard)?.player.fork();
+        let outcome = dtnext_rules::buy_gacha_skin_good(
+            &mut prepared, package.as_deref(), &tables, now, good_id, rand::random(),
+        )?;
+        let skin_id = serde_json::to_vec(&outcome.skin_id)
+            .map_err(|err| ShardError::internal(err.to_string()))?;
+        let items = Self::granted_items_json(&outcome.items)?;
+        self.commit_shop_result(uid, now, OP_SHOP_BUY_GACHA_SKIN_GOOD, &outcome, prepared,
+            serde_json::json!({"goodId":good_id,"skinId":outcome.skin_id}))?;
+        let delta = self.tower_part(uid);
+        Self::tower_bytes(response::shop_buy_gacha_skin_good_body(&skin_id, &items, delta.as_bytes()))
     }
 
     /// 模块 #19：/shop/buyGPGood（外部支付未接入；shop_free_cash 关闭时业务拒绝）。
@@ -6265,8 +6275,16 @@ impl ShardWorker {
     }
 
     /// 凭证详情使用原生 plain 响应，不消费玩家 delta。
-    fn depot_voucher_detail(&mut self, uid: &str, item_id: &str) -> ShardResult {
+    fn depot_voucher_detail(&mut self, uid: &str, now: i64, item_id: &str) -> ShardResult {
         self.player_mut(uid).map_err(anyhow_to_shard)?;
+        if item_id == dtnext_rules::shop_buy::REVIEW_SKIN_VOUCHER {
+            let detail = self.resources.shop.as_ref().and_then(|tables| {
+                dtnext_rules::shop_buy::review_skin_voucher_detail(
+                    self.resources.package.as_deref(), tables, now,
+                )
+            }).unwrap_or_else(|| serde_json::json!({}));
+            return Self::depot_plain_body(detail);
+        }
         let body = dtnext_rules::voucher_info(
             self.resources.package.as_deref(),
             self.resources.voucher.as_deref(),
@@ -6508,6 +6526,27 @@ impl ShardWorker {
         voucher_count: Option<i64>,
         choices: &serde_json::Value,
     ) -> ShardResult {
+        if item_id == dtnext_rules::shop_buy::REVIEW_SKIN_VOUCHER {
+            let selected = choices.as_array()
+                .filter(|items| items.len() == 1 && items[0]["count"].as_i64() == Some(1))
+                .and_then(|items| items[0]["id"].as_str());
+            let Some(skin) = selected.filter(|_| voucher_count.unwrap_or(1) == 1) else {
+                return Err(ShardError::from(RuleError::bad_request("必须选择一件回顾时装")));
+            };
+            let package = self.resources.package.clone();
+            let shop = self.resources.shop.clone().unwrap_or_default();
+            let mut prepared = self.player_mut(uid).map_err(anyhow_to_shard)?.player.fork();
+            let outcome = dtnext_rules::shop_buy::redeem_review_skin(
+                &mut prepared, package.as_deref(), &shop, now, skin,
+                inst_id.and_then(|id| id.parse::<i64>().ok()),
+            )?;
+            let items: Vec<_> = outcome.items.iter().map(|item| item.to_json()).collect();
+            self.commit_shop_result(uid, now, OP_SHOP_USE_VOUCHER_SKIN, &outcome, prepared,
+                serde_json::json!({"itemId":item_id,"instId":inst_id,"skinId":skin}))?;
+            let part = self.tower_part(uid);
+            let body = Self::depot_merged_body(serde_json::json!({"itemGet":items}), &part)?;
+            return Self::tower_bytes(body);
+        }
         let voucher = self.resources.voucher.clone();
         self.commit_depot_request(uid, now, OP_DEPOT_USE_OPTION_VOUCHER, |state, package| {
             let outcome = dtnext_rules::depot::use_option_voucher_with_items(

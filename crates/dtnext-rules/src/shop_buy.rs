@@ -9,7 +9,7 @@
 //! - `buyFurniGroup` 全成或全败；进度商品（HS/CLASSIC `progressGoodId`）一次只买 1 档；
 //! - `buyCashGood` / `buyGPGood` 是外部支付通道（CASH 商品），私服无支付回调，默认拒绝；
 //!   仅当配置 `shop_free_cash_purchase = true`（`ShardOptions.shop_free_cash`）时才免费发货；
-//! - `buyGachaSkinGood` 需要盲盒池数据，当前内容包/静态表都没有盲盒商品 → 一律业务拒绝；
+//! - `buyGachaSkinGood` 只出售明确配置了范围、权重和限购的盲盒；
 //! - 切片 161（task-93）：GP 礼包先过目录（内容包 `ShopGPDataDict`）+ 组/商品时间窗 + 等级校验
 //!   （与列表端点共用 `ShopTables::gp_pack_sellable`）；月卡只下发不售卖（订阅账本未实现）。
 //! - 兑换券按指定有效实例扣除；限时奖励缺来源期限时明确拒绝；无版本旧 WAL 单独保留 legacy。
@@ -1257,8 +1257,141 @@ pub fn buy_skin_good(
 }
 
 /// 盲盒皮肤购买：当前内容包与静态表都没有盲盒池商品 → 一律业务拒绝（响应仍可解析）。
-pub fn buy_gacha_skin_good() -> BuyOutcome {
-    BuyOutcome::rejected()
+pub const REVIEW_SKIN_VOUCHER: &str = "voucher_skin_2";
+
+/// 最新已生效的罗德岛风尚回顾，不使用普通商店的 isRedeem 白名单。
+pub fn review_skin_voucher_detail(
+    package: Option<&Package>, tables: &ShopTables, now: i64,
+) -> Option<Value> {
+    let rows = tables.table(ShopListKind::Skin).get("reviewVoucherPeriods")?.as_array()?;
+    let package = package?;
+    if item_type_of(Some(package), REVIEW_SKIN_VOUCHER).as_deref() != Some("VOUCHER_SKIN_V2") {
+        return None;
+    }
+    let row = rows.iter().filter(|row| {
+        row["startTs"].as_i64().is_some_and(|start| start > 0 && start <= now)
+    }).max_by_key(|row| row["startTs"].as_i64())?;
+    let items = row["skinIds"].as_array()?;
+    let mut unique = std::collections::BTreeSet::new();
+    if items.is_empty() || items.len() > 512 {
+        return None;
+    }
+    let mut grants = Vec::new();
+    for item in items {
+        let id = item.as_str().filter(|id| !id.is_empty())?;
+        if !skin_exists(Some(package), id) || !unique.insert(id) {
+            return None;
+        }
+        grants.push(json!({"id":id,"count":1,"type":"CHAR_SKIN"}));
+    }
+    Some(json!({
+        "voucherType":"SKIN_VOUCHER", "pickNum":1, "voucherBgDec":"",
+        "extraDataDic":{}, "itemList":grants,
+        "validTimeInfo":{"startTs":-1,"endTs":-1},
+        "voucherDescDetail":row["description"].as_str().unwrap_or("")
+    }))
+}
+
+pub fn redeem_review_skin(
+    state: &mut PlayerState, package: Option<&Package>, tables: &ShopTables, now: i64,
+    skin_id: &str, inst_id: Option<i64>,
+) -> Result<BuyOutcome, RuleError> {
+    atomic_purchase(state, |state| {
+        let permitted = review_skin_voucher_detail(package, tables, now)
+            .and_then(|value| value["itemList"].as_array().cloned())
+            .is_some_and(|items| items.iter().any(|item| item["id"].as_str() == Some(skin_id)));
+        if !permitted || inst_id.is_none() || owns_skin(state, skin_id) {
+            return Ok(BuyOutcome::rejected());
+        }
+        if !charge_consumable(state, now, REVIEW_SKIN_VOUCHER, inst_id, 1)? {
+            return Ok(BuyOutcome::rejected());
+        }
+        let items = grant_rewards(state, package, now, &[RewardBundle::new(skin_id, 1, "CHAR_SKIN")])?;
+        if items.is_empty() {
+            return Ok(BuyOutcome::rejected());
+        }
+        Ok(BuyOutcome::accepted(items))
+    })
+}
+
+fn owns_skin(state: &mut PlayerState, id: &str) -> bool {
+    state.get_i64(&["skin", "characterSkins", id]).unwrap_or(0) > 0
+}
+
+fn blindbox_options<'a>(package: &Package, row: &'a Value) -> Option<Vec<(&'a str, u64)>> {
+    let skins = row.pointer("/gachaItemInfo/skins")?.as_array()?;
+    let weights = row["weights"].as_object()?;
+    let size = skins.len();
+    if skins.is_empty() || size > 512 || size != weights.len() {
+        return None;
+    }
+    let mut ids = std::collections::BTreeSet::new();
+    let mut options = Vec::with_capacity(size);
+    for skin in skins {
+        let id = skin["skinId"].as_str().filter(|id| !id.is_empty())?;
+        if !ids.insert(id) || !skin_exists(Some(package), id) {
+            return None;
+        }
+        let weight = weights.get(id)?.as_u64().filter(|n| (1..=1_000_000_000).contains(n))?;
+        options.push((id, weight));
+    }
+    Some(options)
+}
+
+pub(crate) fn blindbox_open(package: Option<&Package>, row: &Value, now: i64) -> bool {
+    let Some(package) = package else { return false; };
+    matches!((row["startDateTime"].as_i64(), row["endDateTime"].as_i64()),
+        (Some(start), Some(end)) if start > 0 && start <= now && now <= end && start < end)
+        && row["goodId"].as_str().is_some_and(|id| !id.is_empty())
+        && row["currencyUnit"].as_str() == Some("DIAMOND_SHD")
+        && row["price"].as_i64().is_some_and(|n| (1..=i64::from(i32::MAX)).contains(&n))
+        && row["count"].as_i64().is_some_and(|n| (1..=100).contains(&n))
+        && row.pointer("/gachaItemInfo/chooseSkinVoucherId").and_then(Value::as_str) == Some(REVIEW_SKIN_VOUCHER)
+        && blindbox_options(package, row).is_some()
+}
+
+pub fn buy_gacha_skin_good(
+    state: &mut PlayerState, package: Option<&Package>, tables: &ShopTables,
+    now: i64, good_id: &str, seed: u64,
+) -> Result<BuyOutcome, RuleError> {
+    atomic_purchase(state, |state| {
+        let Some(package) = package else { return Ok(BuyOutcome::rejected()); };
+        let mut rows = tables.table(ShopListKind::Skin).get("gachaGoodList")
+            .and_then(Value::as_array).into_iter().flatten()
+            .filter(|row| row["goodId"].as_str() == Some(good_id));
+        let Some(row) = rows.next().filter(|row| rows.next().is_none() && blindbox_open(Some(package), row, now))
+        else {
+            return Ok(BuyOutcome::rejected());
+        };
+        let cap = row["count"].as_i64().unwrap_or_default();
+        if exceeds_avail(state, "SKIN", good_id, 1, cap)
+            || review_skin_voucher_detail(Some(package), tables, now).is_none()
+        {
+            return Ok(BuyOutcome::rejected());
+        }
+        let pool = blindbox_options(package, row).expect("validated blindbox");
+        let eligible: Vec<_> = pool.into_iter().filter(|(id, _)| !owns_skin(state, id)).collect();
+        let (skin_id, reward) = if eligible.is_empty() {
+            (None, RewardBundle::new(REVIEW_SKIN_VOUCHER, 1, "VOUCHER_SKIN_V2"))
+        } else {
+            let total: u64 = eligible.iter().map(|item| item.1).sum();
+            let mut draw = crate::random::splitmix64(seed) % total;
+            let id = eligible.into_iter().find_map(|(id, weight)| {
+                if draw < weight { Some(id) } else { draw -= weight; None }
+            }).expect("positive blindbox weights");
+            (Some(id.to_owned()), RewardBundle::new(id, 1, "CHAR_SKIN"))
+        };
+        if !charge(state, Some(package), now, &Currency::item("4003", Some("DIAMOND_SHD")),
+            row["price"].as_i64().unwrap_or_default())? {
+            return Ok(BuyOutcome::rejected());
+        }
+        let items = grant_rewards(state, Some(package), now, &[reward])?;
+        if items.is_empty() {
+            return Ok(BuyOutcome::rejected());
+        }
+        record_purchase(state, "SKIN", good_id, 1)?;
+        Ok(BuyOutcome { accepted:true, items, skin_id })
+    })
 }
 
 /// 礼包商店（GP）：外部支付通道未接入，`free_cash` 为 false 时一律拒绝；
@@ -1474,6 +1607,13 @@ pub fn use_voucher_skin(
     item_id_hint: Option<&str>,
     inst_id: Option<i64>,
 ) -> Result<BuyOutcome, RuleError> {
+    if item_id_hint == Some(REVIEW_SKIN_VOUCHER) {
+        return match skin_id_hint {
+            Some(id) if good_id == id || good_id.strip_prefix("SS_") == Some(id) =>
+                redeem_review_skin(state, package, tables, now, id, inst_id),
+            _ => Ok(BuyOutcome::rejected()),
+        };
+    }
     atomic_purchase(state, |state| {
         if inst_id.is_none()
             || skin_id_hint.is_none_or(str::is_empty)
