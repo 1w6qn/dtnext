@@ -1546,7 +1546,7 @@ pub enum ShardRequest {
         is_replay: bool,
         is_retro: bool,
         six_star_tags: Option<Vec<String>>,
-        continuous_times: Option<i64>,
+        auto_deploy: Option<dtnext_rules::battle::continuous::AutoDeploy>,
         reply: oneshot::Sender<ShardResult>,
     },
     /// 通用战斗内核：/quest/battleContinue。

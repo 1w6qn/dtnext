@@ -1921,7 +1921,7 @@ pub fn paradox_battle_start(
         squad,
         battle_id,
         None,
-        false,
+        ApMode::Standard,
     )?;
     Ok(MiniBattleStart {
         wrote: outcome.result == 0,
@@ -1961,7 +1961,14 @@ pub fn battle_start(
     squad: &Value,
     battle_id: &str,
 ) -> Result<StandardBattleStartOutcome, RuleError> {
-    quest_start(state, package, now, stage_id, options, squad, battle_id, false)
+    quest_start(state, package, now, stage_id, options, squad, battle_id, ApMode::Standard)
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum ApMode {
+    Standard,
+    Sequential,
+    Multiple,
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -1973,7 +1980,7 @@ fn quest_start(
     options: &BattleStartOptions<'_>,
     squad: &Value,
     battle_id: &str,
-    continuous: bool,
+    ap_mode: ApMode,
 ) -> Result<StandardBattleStartOutcome, RuleError> {
     let rejected = || StandardBattleStartOutcome {
         result: 1,
@@ -2007,7 +2014,7 @@ fn quest_start(
         }
     }
     battle_start_checked(
-        state, package, now, stage_id, false, options, squad, battle_id, None, continuous,
+        state, package, now, stage_id, false, options, squad, battle_id, None, ap_mode,
     )
 }
 
@@ -2028,7 +2035,7 @@ pub(crate) fn start_interlock(
         return Ok(StandardBattleStartOutcome { result: 1, ..Default::default() });
     }
     battle_start_checked(
-        state, Some(package), now, &stage_id, false, options, squad, battle_id, Some(stage), false,
+        state, Some(package), now, &stage_id, false, options, squad, battle_id, Some(stage), ApMode::Standard,
     )
 }
 
@@ -2052,7 +2059,7 @@ pub fn campaign_battle_start(
         Err(_) => return Ok(rejected()),
     };
     let outcome = battle_start_checked(
-        &mut draft, Some(package), now, stage_id, false, options, squad, battle_id, None, false,
+        &mut draft, Some(package), now, stage_id, false, options, squad, battle_id, None, ApMode::Standard,
     )?;
     if outcome.result == 0 {
         ext_set(&mut draft, &["battle", PENDING_BATTLE, "campaignKind"], json!(kind.as_i64()))?;
@@ -2073,7 +2080,7 @@ fn battle_start_checked(
     squad: &Value,
     battle_id: &str,
     interlock_stage: Option<StandardBattleStage>,
-    continuous: bool,
+    ap_mode: ApMode,
 ) -> Result<StandardBattleStartOutcome, RuleError> {
     let use_practice_ticket = options.use_practice_ticket;
     let requested = stage_id.trim();
@@ -2232,9 +2239,10 @@ fn battle_start_checked(
         || (in_ap_protect_period && !in_year5_chapter && !mainss)
         || stage.ap_cost == 0
         || use_practice_ticket;
-    let ap_charged = if ap_protected && !continuous { 0 } else { stage.ap_cost };
+    let deferred_ap = ap_mode != ApMode::Standard;
+    let ap_charged = if ap_protected && !deferred_ap { 0 } else { stage.ap_cost };
     if ap_charged > 0 {
-        let ap = if continuous {
+        let ap = if deferred_ap {
             crate::item::current_ap(state, now)
         } else {
             state.get_i64(&["status", "ap"]).unwrap_or(0)
@@ -2260,7 +2268,10 @@ fn battle_start_checked(
         } else {
             0
         };
-    let ap_debit = if continuous {
+    let ap_debit = if ap_mode == ApMode::Multiple {
+        ap_fail_return = ap_charged;
+        0
+    } else if ap_mode == ApMode::Sequential {
         ap_fail_return = if is_ap_protect != 0 {
             ap_charged
         } else {
@@ -2270,7 +2281,7 @@ fn battle_start_checked(
     } else {
         ap_charged
     };
-    if continuous && !continuous::debit_ap(state, now, ap_debit)? {
+    if deferred_ap && !continuous::debit_ap(state, now, ap_debit)? {
         return Ok(rejected);
     }
     let login_time = crate::tower::login_time_of(state);
@@ -2291,9 +2302,9 @@ fn battle_start_checked(
             obsidian_entry,
             escort_task: escort_task.as_deref(),
         },
-        if continuous { 0 } else { ap_debit },
+        if deferred_ap { 0 } else { ap_debit },
     )?;
-    if continuous && no_cost {
+    if ap_mode == ApMode::Sequential && no_cost {
         state.set_i64(&[DUNGEON, "stages", &stage.stage_id, "noCostCnt"], 0)?;
         ext_set(state, &["battle", PENDING_BATTLE, "continuousApShield"], json!(true))?;
     }
@@ -2556,7 +2567,7 @@ fn battle_finish_checked(
         .unwrap_or_else(|| crate::tower::login_time_of(state));
     let mut report = crate::tower::decrypt_battle_data(data, login_time)
         .map_err(|_| RuleError::bad_request("战斗数据解密失败：载荷格式非法"))?;
-    let (battle_id, complete_state, kills) = report_fields(&report);
+    let (battle_id, mut complete_state, kills) = report_fields(&report);
     if battle_id.is_empty() || battle_id != pending_battle {
         return Ok(empty);
     }
@@ -2712,6 +2723,15 @@ fn battle_finish_checked(
         .unwrap_or(0)
         .max(0);
     let continuous = pending.get("continuous").is_some();
+    let multiple = pending.get("multipleTimes").map(|value| {
+        value.as_i64()
+            .filter(|times| (2..=continuous::MAX_ROUNDS).contains(times))
+            .filter(|_| !continuous && !campaign_entry && !is_practice && ap_charged > 0)
+            .ok_or_else(|| RuleError::internal("代理指挥+凭证无效"))
+    }).transpose()?;
+    if multiple.is_some() && (continuous::flag(&report, "giveUp") || continuous::flag(&report, "interrupt")) {
+        complete_state = FAIL_STATE;
+    }
     if continuous && complete_state >= 2 {
         let deferred = pending.get("apFailReturn").and_then(Value::as_i64).unwrap_or(0);
         if !continuous::debit_ap(state, now, deferred)? {
@@ -2738,7 +2758,22 @@ fn battle_finish_checked(
         .and_then(|value| value.get("stats"))
         .and_then(|value| value.get("autoReplayCancelled"))
         .map(|value| value.as_bool() == Some(true) || value.as_i64().unwrap_or(0) != 0)
-        .unwrap_or(false);
+        .unwrap_or(false)
+        || (multiple.is_some()
+            && battle_data.and_then(|data| data.get("stats"))
+                .is_some_and(|stats| continuous::flag(stats, "autoReplayCancelled")));
+    let runs = multiple
+        .filter(|_| complete_state == COMPLETE_STATE && !auto_replay_cancelled)
+        .unwrap_or(1);
+    let total_won_ap = ap_charged
+        .checked_mul(runs)
+        .ok_or_else(|| RuleError::internal("代理指挥+理智总额溢出"))?;
+    if multiple.is_some() && complete_state >= 2 {
+        if !continuous::debit_ap(state, now, total_won_ap)? {
+            return Err(RuleError::bad_request("剩余理智不足以结算代理指挥+"));
+        }
+        crate::mission::on_cost_ap(state, package, total_won_ap)?;
+    }
     // 标记已结算：重复提交同一 battleId 由上方 settled 分支返回 result 1。
     ext_set(state, &["battle", PENDING_BATTLE, "settled"], json!(1))?;
     let mut outcome = StandardBattleFinishOutcome {
@@ -2854,7 +2889,7 @@ fn battle_finish_checked(
     });
     // —— 失败：state 0 → 1、记录遭遇敌人、按 noCostCnt/ApFailReturn 返还理智 ——
     if complete_state == FAIL_STATE && !campaign_entry {
-        let mut refund = if continuous || stage.zone_id == year5::ZONE_ID || outcome.mainss || interlock.is_some() {
+        let mut refund = if multiple.is_some() || continuous || stage.zone_id == year5::ZONE_ID || outcome.mainss || interlock.is_some() {
             pending.get("apFailReturn").and_then(Value::as_i64).unwrap_or(stage.ap_fail_return)
         } else {
             stage.ap_fail_return
@@ -2878,7 +2913,7 @@ fn battle_finish_checked(
                 outcome.state_after = state_before;
             }
             let no_cost = get_i64_in(&entry, "noCostCnt");
-            if no_cost > 0 && !continuous {
+            if no_cost > 0 && !continuous && multiple.is_none() {
                 refund = stage.ap_cost;
                 let next = no_cost - 1;
                 set_i64_in(&mut entry, "noCostCnt", next);
@@ -2896,12 +2931,12 @@ fn battle_finish_checked(
             .map(str::to_string)
             .collect();
         let refund = refund.max(0).min(ap_charged);
-        outcome.ap_fail_return = refund;
+        outcome.ap_fail_return = refund + multiple.map_or(0, |count| (count - 1) * ap_charged);
         outcome.changed = true;
         if !enemy_keys.is_empty() {
             write_dex_enemy(state, &stage.stage_id, enemy_keys)?;
         }
-        if refund > 0 && !continuous {
+        if refund > 0 && !continuous && multiple.is_none() {
             grant_ap(state, now, refund)?;
         }
         crate::mission::on_collection_battle(state, package, now, &crate::mission::CollectionBattle {
@@ -2949,8 +2984,8 @@ fn battle_finish_checked(
     }
     outcome.exp_scale = exp_scale;
     outcome.gold_scale = gold_scale;
-    outcome.exp_gain = (stage.exp_gain as f64 * exp_scale).floor() as i64;
-    outcome.gold_gain = (stage.gold_gain as f64 * gold_scale).floor() as i64;
+    outcome.exp_gain = ((stage.exp_gain as f64 * exp_scale).floor() as i64).saturating_mul(runs);
+    outcome.gold_gain = ((stage.gold_gain as f64 * gold_scale).floor() as i64).saturating_mul(runs);
     if let Some((_, gain)) = &campaign_gain {
         outcome.exp_scale = 1.0;
         outcome.gold_scale = 1.0;
@@ -2995,9 +3030,9 @@ fn battle_finish_checked(
         set_i64_in(&mut entry, "state", state_after);
         // 通关次数只按合法档位（PASS=2 / COMPLETE=3）累加；非法 completeState 不推进任何计数。
         if complete_state == 2 || complete_state == COMPLETE_STATE {
-            let times = get_i64_in(&entry, "completeTimes") + 1;
+            let times = get_i64_in(&entry, "completeTimes").saturating_add(runs);
             set_i64_in(&mut entry, "completeTimes", times);
-            outcome.complete_times_delta = 1;
+            outcome.complete_times_delta = runs;
         }
         write_stage_entry(state, &stage.stage_id, &entry)?;
         state_before
@@ -3166,7 +3201,7 @@ fn battle_finish_checked(
     grant_player_exp(state, Some(package), outcome.exp_gain)?;
     let mainline_bp = if !campaign_entry {
         crate::mainline_bp::settle_battle(
-            state, package, started_at, now, &stage, ap_charged, victory_state == COMPLETE_STATE,
+            state, package, started_at, now, &stage, total_won_ap, victory_state == COMPLETE_STATE,
         )?
     } else {
         crate::mainline_bp::BattleBonus::default()
@@ -3177,183 +3212,207 @@ fn battle_finish_checked(
         outcome.main_buff |= crate::mission::main_buff::on_clear(state, package, now, &stage)?;
     }
     // 实际发放的掉落写入 WAL，重放使用已记录的奖励。
-    let (mut drop_bundles, mut unusual_bundles, mut additional_bundles, mut furniture_bundles) =
-        if campaign_entry {
-            Default::default()
-        } else if let Some((normal, furniture)) = crate::act19side::drops::roll(
-            package, started_at, &stage.stage_id, &battle_id, victory_state,
-        ) {
-            (normal, Vec::new(), Vec::new(), furniture)
-        } else if let Some((normal, furniture)) = crate::arkodc::roll_drops(
-            package, &stage.stage_id, &battle_id, victory_state,
-        ) {
-            (normal, Vec::new(), Vec::new(), furniture)
+    let mut first_rewards_for_battle = Vec::new();
+    let mut drops = Vec::new();
+    let mut unusual = Vec::new();
+    let mut additional = Vec::new();
+    let mut furniture = Vec::new();
+    for round in 0..runs {
+        let battle_id = if round == 0 { battle_id.clone() } else { format!("{battle_id}:multiple:{round}") };
+        // 额外场次只生成常规掉落；首通候选仍只来自真正的战报。
+        let mut first_reward_bundles = if round == 0 {
+            std::mem::take(&mut first_reward_bundles)
         } else {
-            roll_stage_drops(&stage, &battle_id, victory_state)
+            Vec::new()
         };
-    if let Some(drop_info) = year5_drops.filter(|_| victory_state == COMPLETE_STATE) {
-        let (first, regular) = year5::stages::token_rewards(drop_info, ap_charged);
-        if first > 0 {
-            first_reward_bundles.push(RewardBundle::new(year5::COIN_ID, first, "ACTIVITY_ITEM"));
+        let (mut drop_bundles, mut unusual_bundles, mut additional_bundles, mut furniture_bundles) =
+            if campaign_entry {
+                Default::default()
+            } else if let Some((normal, furniture)) = crate::act19side::drops::roll(
+                package, started_at, &stage.stage_id, &battle_id, victory_state,
+            ) {
+                (normal, Vec::new(), Vec::new(), furniture)
+            } else if let Some((normal, furniture)) = crate::arkodc::roll_drops(
+                package, &stage.stage_id, &battle_id, victory_state,
+            ) {
+                (normal, Vec::new(), Vec::new(), furniture)
+            } else {
+                roll_stage_drops(&stage, &battle_id, victory_state)
+            };
+        if let Some(drop_info) = year5_drops.filter(|_| victory_state == COMPLETE_STATE) {
+            let (first, regular) = year5::stages::token_rewards(drop_info, ap_charged);
+            if first > 0 {
+                first_reward_bundles.push(RewardBundle::new(year5::COIN_ID, first, "ACTIVITY_ITEM"));
+            }
+            if regular > 0 {
+                unusual_bundles.push(RewardBundle::new(year5::COIN_ID, regular, "ACTIVITY_ITEM"));
+            }
         }
-        if regular > 0 {
-            unusual_bundles.push(RewardBundle::new(year5::COIN_ID, regular, "ACTIVITY_ITEM"));
-        }
-    }
-    if !campaign_entry {
-        if brawl_battle {
-            crate::act5d0::adjust_drops(
-                package, started_at, &stage.stage_id, &battle_id, victory_state, &mut drop_bundles,
-            );
-        }
-        if victory_state == COMPLETE_STATE {
-            outcome.mainss |= crate::mainss::repeat_rewards(
-                state, package, &stage, started_at, ap_charged, &mut unusual_bundles,
-            );
-        }
-        if crate::story_collection::entered(state) {
-            outcome.story_collection = crate::story_collection::adjust_drops(
-                package, started_at, &stage, victory_state, ap_charged,
-                &mut first_reward_bundles, &mut unusual_bundles, &mut additional_bundles,
-            );
-            outcome.story_collection |= crate::story_collection::legacy::adjust_drops(
-                package, started_at, &stage, victory_state, ap_charged,
-                &mut first_reward_bundles, &mut unusual_bundles, &mut additional_bundles,
-            );
-        }
-        if stage.stage_id == crate::story_collection::MAIN_ENTRY
-            && crate::story_collection::has_open_rewards(package, now)
-        {
-            crate::story_collection::refresh(state, package, now)?;
-            outcome.story_collection = true;
-        }
-        crate::act38side::adjust_drops(
-            package, started_at, &stage, victory_state, &mut first_reward_bundles, &mut drop_bundles,
-        );
-        crate::act44side::adjust_drops(
-            package, started_at, &stage, victory_state, &mut first_reward_bundles, &mut drop_bundles,
-        );
-        snow_mountain::adjust_drops(
-            package, started_at, &stage, victory_state, &mut first_reward_bundles, &mut drop_bundles,
-        );
-        crate::act13d5::adjust_drops(
-            package,
-            started_at,
-            &stage,
-            victory_state,
-            &mut first_reward_bundles,
-            &mut drop_bundles,
-        );
-        if default_battle {
-            crate::default_activity::adjust_drops(
-                package, started_at, &stage, victory_state,
-                &mut first_reward_bundles, &mut drop_bundles,
-            );
-        } else if !act9d0_retro {
-            crate::act9d0::adjust_drops(
-                package, started_at, &stage, victory_state,
-                &mut first_reward_bundles, &mut drop_bundles,
-            );
-        }
-        crate::act29side::adjust_stage_drops(
-            package, started_at, &stage, victory_state, &battle_id,
-            &mut first_reward_bundles, &mut drop_bundles, &mut additional_bundles,
-        );
-        crystal_arrow::adjust_drops(
-            package, started_at, &stage, victory_state,
-            &mut first_reward_bundles, &mut drop_bundles,
-        );
-        crate::act11d0::adjust_drops(
-            package, started_at, &stage, victory_state, &mut first_reward_bundles, &mut drop_bundles,
-        );
-        if dorothy_battle {
-            crate::act19side::adjust_drops(
+        if !campaign_entry {
+            if brawl_battle {
+                crate::act5d0::adjust_drops(
+                    package, started_at, &stage.stage_id, &battle_id, victory_state, &mut drop_bundles,
+                );
+            }
+            if victory_state == COMPLETE_STATE {
+                outcome.mainss |= crate::mainss::repeat_rewards(
+                    state, package, &stage, started_at, ap_charged, &mut unusual_bundles,
+                );
+            }
+            if crate::story_collection::entered(state) {
+                outcome.story_collection |= crate::story_collection::adjust_drops(
+                    package, started_at, &stage, victory_state, ap_charged,
+                    &mut first_reward_bundles, &mut unusual_bundles, &mut additional_bundles,
+                );
+                outcome.story_collection |= crate::story_collection::legacy::adjust_drops(
+                    package, started_at, &stage, victory_state, ap_charged,
+                    &mut first_reward_bundles, &mut unusual_bundles, &mut additional_bundles,
+                );
+            }
+            if stage.stage_id == crate::story_collection::MAIN_ENTRY
+                && crate::story_collection::has_open_rewards(package, now)
+            {
+                crate::story_collection::refresh(state, package, now)?;
+                outcome.story_collection = true;
+            }
+            crate::act38side::adjust_drops(
                 package, started_at, &stage, victory_state, &mut first_reward_bundles, &mut drop_bundles,
             );
-        }
-        crate::act12side::adjust_drops(
-            package, now, &stage, victory_state, &battle_id,
-            &mut first_reward_bundles, &mut drop_bundles,
-        );
-        crate::act13side::battle::adjust_stage_drops(
-            package,
-            now,
-            &stage,
-            victory_state,
-            &mut first_reward_bundles,
-            &mut drop_bundles,
-        );
-        cart::adjust_drops(
-            package, started_at, &stage, victory_state, &mut first_reward_bundles, &mut drop_bundles,
-        );
-        crate::act21side::economy::adjust_drops(
-            package, started_at, &stage, victory_state, &mut first_reward_bundles, &mut drop_bundles,
-        );
-        crate::act25side::content::adjust_drops(
-            package, started_at, &stage, victory_state, &mut first_reward_bundles, &mut drop_bundles,
-        );
-        crate::act45side::adjust_drops(
-            package, started_at, &stage, victory_state, &mut first_reward_bundles, &mut drop_bundles,
-        );
-        volcano::adjust_drops(
-            package, started_at, &stage, victory_state, &mut first_reward_bundles, &mut drop_bundles,
-        );
-        if terra_battle {
-            crate::act36side::adjust_drops(
+            crate::act44side::adjust_drops(
+                package, started_at, &stage, victory_state, &mut first_reward_bundles, &mut drop_bundles,
+            );
+            snow_mountain::adjust_drops(
+                package, started_at, &stage, victory_state, &mut first_reward_bundles, &mut drop_bundles,
+            );
+            crate::act13d5::adjust_drops(
+                package,
+                started_at,
                 &stage,
                 victory_state,
-                &battle_id,
                 &mut first_reward_bundles,
                 &mut drop_bundles,
             );
-        }
-        crate::act42side::economy::adjust_drops(
-            package, started_at, &stage, victory_state, &mut first_reward_bundles, &mut drop_bundles,
-        );
-        crate::act54side::adjust_drops(
-            package, started_at, &stage, victory_state, &battle_id,
-            &mut first_reward_bundles, &mut drop_bundles,
-        );
-        if arkodc_battle {
-            crate::arkodc::adjust_drops(
-                package, &stage, victory_state, &mut first_reward_bundles, &mut drop_bundles,
+            if default_battle {
+                crate::default_activity::adjust_drops(
+                    package, started_at, &stage, victory_state,
+                    &mut first_reward_bundles, &mut drop_bundles,
+                );
+            } else if !act9d0_retro {
+                crate::act9d0::adjust_drops(
+                    package, started_at, &stage, victory_state,
+                    &mut first_reward_bundles, &mut drop_bundles,
+                );
+            }
+            crate::act29side::adjust_stage_drops(
+                package, started_at, &stage, victory_state, &battle_id,
+                &mut first_reward_bundles, &mut drop_bundles, &mut additional_bundles,
+            );
+            crystal_arrow::adjust_drops(
+                package, started_at, &stage, victory_state,
+                &mut first_reward_bundles, &mut drop_bundles,
+            );
+            crate::act11d0::adjust_drops(
+                package, started_at, &stage, victory_state, &mut first_reward_bundles, &mut drop_bundles,
+            );
+            if dorothy_battle {
+                crate::act19side::adjust_drops(
+                    package, started_at, &stage, victory_state, &mut first_reward_bundles, &mut drop_bundles,
+                );
+            }
+            crate::act12side::adjust_drops(
+                package, now, &stage, victory_state, &battle_id,
+                &mut first_reward_bundles, &mut drop_bundles,
+            );
+            crate::act13side::battle::adjust_stage_drops(
+                package,
+                now,
+                &stage,
+                victory_state,
+                &mut first_reward_bundles,
+                &mut drop_bundles,
+            );
+            cart::adjust_drops(
+                package, started_at, &stage, victory_state, &mut first_reward_bundles, &mut drop_bundles,
+            );
+            crate::act21side::economy::adjust_drops(
+                package, started_at, &stage, victory_state, &mut first_reward_bundles, &mut drop_bundles,
+            );
+            crate::act25side::content::adjust_drops(
+                package, started_at, &stage, victory_state, &mut first_reward_bundles, &mut drop_bundles,
+            );
+            crate::act45side::adjust_drops(
+                package, started_at, &stage, victory_state, &mut first_reward_bundles, &mut drop_bundles,
+            );
+            volcano::adjust_drops(
+                package, started_at, &stage, victory_state, &mut first_reward_bundles, &mut drop_bundles,
+            );
+            if terra_battle {
+                crate::act36side::adjust_drops(
+                    &stage,
+                    victory_state,
+                    &battle_id,
+                    &mut first_reward_bundles,
+                    &mut drop_bundles,
+                );
+            }
+            crate::act42side::economy::adjust_drops(
+                package, started_at, &stage, victory_state, &mut first_reward_bundles, &mut drop_bundles,
+            );
+            crate::act54side::adjust_drops(
+                package, started_at, &stage, victory_state, &battle_id,
+                &mut first_reward_bundles, &mut drop_bundles,
+            );
+            if arkodc_battle {
+                crate::arkodc::adjust_drops(
+                    package, &stage, victory_state, &mut first_reward_bundles, &mut drop_bundles,
+                );
+            }
+            crate::act55side::adjust_drops(
+                package, started_at, &stage, victory_state, &battle_id,
+                &mut first_reward_bundles, &mut drop_bundles, &mut furniture_bundles,
             );
         }
-        crate::act55side::adjust_drops(
-            package, started_at, &stage, victory_state, &battle_id,
-            &mut first_reward_bundles, &mut drop_bundles, &mut furniture_bundles,
-        );
-    }
-    if let Some(entry) = obsidian_entry {
-        obsidian::add_drops(
-            entry.edition,
-            &stage.stage_id,
-            victory_state,
-            started_at,
-            (seeded_stage_drop(&battle_id, &stage.stage_id, 0) % 3) as i64 - 1,
-            &mut first_reward_bundles,
-            &mut unusual_bundles,
-        );
-    }
-    if let Some(group) = deepsea_group {
-        let compass = if group == crate::act17side::ORIGINAL {
-            crate::act17side::ORIGINAL_COMPASS
-        } else {
-            crate::act17side::REISSUE_COMPASS
-        };
-        for bundle in &mut first_reward_bundles {
-            if crate::act17side::compass_group(&bundle.id).is_some() {
-                bundle.id = compass.to_owned();
-                bundle.count = crate::act17side::first_compass(&stage.stage_id, stage.ap_cost);
+        if let Some(entry) = obsidian_entry {
+            obsidian::add_drops(
+                entry.edition,
+                &stage.stage_id,
+                victory_state,
+                started_at,
+                (seeded_stage_drop(&battle_id, &stage.stage_id, 0) % 3) as i64 - 1,
+                &mut first_reward_bundles,
+                &mut unusual_bundles,
+            );
+        }
+        if let Some(group) = deepsea_group {
+            let compass = if group == crate::act17side::ORIGINAL {
+                crate::act17side::ORIGINAL_COMPASS
+            } else {
+                crate::act17side::REISSUE_COMPASS
+            };
+            for bundle in &mut first_reward_bundles {
+                if crate::act17side::compass_group(&bundle.id).is_some() {
+                    bundle.id = compass.to_owned();
+                    bundle.count = crate::act17side::first_compass(&stage.stage_id, stage.ap_cost);
+                }
+            }
+            for bundle in &mut drop_bundles {
+                if crate::act17side::compass_group(&bundle.id).is_some() {
+                    bundle.id = compass.to_owned();
+                    bundle.count = if victory_state == COMPLETE_STATE { stage.ap_cost } else { stage.ap_cost / 2 };
+                }
             }
         }
-        for bundle in &mut drop_bundles {
-            if crate::act17side::compass_group(&bundle.id).is_some() {
-                bundle.id = compass.to_owned();
-                bundle.count = if victory_state == COMPLETE_STATE { stage.ap_cost } else { stage.ap_cost / 2 };
-            }
+        if round == 0 {
+            first_rewards_for_battle = first_reward_bundles;
         }
+        drops.extend(drop_bundles);
+        unusual.extend(unusual_bundles);
+        additional.extend(additional_bundles);
+        furniture.extend(furniture_bundles);
     }
+    let mut first_reward_bundles = first_rewards_for_battle;
+    let (drop_bundles, mut unusual_bundles, additional_bundles, furniture_bundles) =
+        (drops, unusual, additional, furniture);
     if outcome.first_clear && act9d0_retro {
         crate::retro_pass::record_clear(state, package, &stage.stage_id, started_at)?;
     }
@@ -3387,7 +3446,7 @@ fn battle_finish_checked(
         COMPLETE_STATE => stage.complete_favor.max(0),
         2 => stage.pass_favor.max(0),
         _ => 0,
-    };
+    }.saturating_mul(runs);
     if let Some((_, gain)) = &campaign_gain { outcome.favor_gain = gain.favor; }
     if let Some(entry) = obsidian_entry {
         if outcome.favor_gain > 0 {
@@ -3496,7 +3555,7 @@ fn battle_finish_checked(
             package,
             started_at,
             &stage.stage_id,
-            ap_charged.saturating_sub(outcome.ap_fail_return),
+            total_won_ap.saturating_sub(outcome.ap_fail_return),
             pending.get("isRetro").and_then(Value::as_bool) == Some(true),
         )?;
         outcome.year5_settled = year5_points || year5_drops.is_some() || !year5_favor.is_empty();
@@ -3506,7 +3565,7 @@ fn battle_finish_checked(
     crate::mission::on_collection_battle(state, package, now, &crate::mission::CollectionBattle {
         stage_id: &stage.stage_id,
         started_at,
-        ap_spent: ap_charged.saturating_sub(outcome.ap_fail_return),
+        ap_spent: total_won_ap.saturating_sub(outcome.ap_fail_return),
         rank: complete_state,
         kills,
         campaign: stage.is_campaign(),
@@ -3528,7 +3587,7 @@ fn battle_finish_checked(
             state,
             package,
             now,
-            ap_charged.saturating_sub(outcome.ap_fail_return),
+            total_won_ap.saturating_sub(outcome.ap_fail_return),
             kills,
         )?;
         crate::mission::on_newcomer_unlock(state, package, &stage.stage_id, now)?;
@@ -3696,6 +3755,9 @@ fn battle_finish_checked(
     }
     if let Some(settlement) = &interlock {
         settlement.on_clear(state, package, now, &pending, &stage_id, &outcome)?;
+    }
+    if let Some(count) = multiple {
+        outcome.ap_fail_return += (count - runs) * ap_charged;
     }
     Ok(outcome)
 }
