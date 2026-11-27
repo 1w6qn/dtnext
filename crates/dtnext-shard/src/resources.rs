@@ -46,6 +46,7 @@ pub fn import_switch_releases(store: &dtnext_store::Store, path: &Path) -> anyho
 /// 同一次启动共享规则数据和奇象交换提交记录。玩家状态仍由各分片独占。
 pub(super) struct ShardResources {
     pub(super) package: Option<Arc<Package>>,
+    pub(super) stage_drop_patterns: Option<dtnext_rules::battle::drop_patterns::DropPatterns>,
     pub(super) switch_releases: SwitchReleases,
     pub(super) checkin_totals: super::activity_checkin::CheckinTotals,
     pub(super) team_quest_contents: BTreeMap<String, dtnext_rules::team_quest::Content>,
@@ -84,6 +85,11 @@ pub(super) struct ShardResources {
 
 impl ShardResources {
     pub(super) fn load(options: &ShardOptions, shards: usize) -> anyhow::Result<Self> {
+        let stage_drop_patterns = options.stage_drop_patterns_path.as_deref()
+            .map(|path| -> anyhow::Result<_> {
+                let bytes = std::fs::read(path)?;
+                Ok(dtnext_rules::battle::drop_patterns::DropPatterns::from_json(&bytes)?)
+            }).transpose().context("读取普通关逐局掉落模式")?;
         let rlv2_map = match options.rlv2_map_path.as_deref() {
             Some(path) => {
                 let bytes = std::fs::read(path)
@@ -422,6 +428,7 @@ impl ShardResources {
             team_quest_journal,
             switch_releases,
             package,
+            stage_drop_patterns,
             arkhub_exchanges,
             autochess,
             autochess_season,

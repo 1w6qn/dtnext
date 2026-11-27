@@ -60,6 +60,7 @@ use crate::item::grant_ap;
 use crate::{GrantedItem, RuleError};
 
 pub mod continuous;
+pub mod drop_patterns;
 
 pub use obsidian::{BattleEdition as ObsidianEdition, BattleEntry as ObsidianBattleEntry};
 
@@ -2513,7 +2514,7 @@ pub fn battle_finish(
     now: i64,
     data: &str,
 ) -> Result<StandardBattleFinishOutcome, RuleError> {
-    battle_finish_checked(state, package, now, data, false, None)
+    battle_finish_checked(state, package, now, data, false, None, None)
 }
 
 pub fn battle_finish_with_stats(
@@ -2523,7 +2524,18 @@ pub fn battle_finish_with_stats(
     data: &str,
     battle_data: Option<&Value>,
 ) -> Result<StandardBattleFinishOutcome, RuleError> {
-    battle_finish_checked(state, package, now, data, false, battle_data)
+    battle_finish_with_patterns(state, package, now, data, battle_data, None)
+}
+
+pub fn battle_finish_with_patterns(
+    state: &mut PlayerState,
+    package: Option<&Package>,
+    now: i64,
+    data: &str,
+    battle_data: Option<&Value>,
+    drop_patterns: Option<&drop_patterns::DropPatterns>,
+) -> Result<StandardBattleFinishOutcome, RuleError> {
+    battle_finish_checked(state, package, now, data, false, battle_data, drop_patterns)
 }
 
 /// 只允许剿灭凭证从剿灭结算，拒绝请求在副本中验证，不消费凭证或留下部分变更。
@@ -2534,7 +2546,7 @@ pub fn campaign_battle_finish(
     data: &str,
 ) -> Result<StandardBattleFinishOutcome, RuleError> {
     let mut draft = state.fork();
-    let outcome = battle_finish_checked(&mut draft, package, now, data, true, None)?;
+    let outcome = battle_finish_checked(&mut draft, package, now, data, true, None, None)?;
     if outcome.applied { *state = draft; }
     Ok(outcome)
 }
@@ -2546,6 +2558,7 @@ fn battle_finish_checked(
     data: &str,
     campaign_entry: bool,
     battle_data: Option<&Value>,
+    drop_patterns: Option<&drop_patterns::DropPatterns>,
 ) -> Result<StandardBattleFinishOutcome, RuleError> {
     let empty = StandardBattleFinishOutcome { result: 1, ..Default::default() };
     let Some(pending) = ext_get(state, &["battle", PENDING_BATTLE]) else {
@@ -3237,7 +3250,9 @@ fn battle_finish_checked(
             ) {
                 (normal, Vec::new(), Vec::new(), furniture)
             } else {
-                roll_stage_drops(&stage, &battle_id, victory_state)
+                drop_patterns.filter(|_| victory_state == COMPLETE_STATE)
+                    .and_then(|patterns| patterns.roll(&stage, &battle_id, started_at))
+                    .unwrap_or_else(|| roll_stage_drops(&stage, &battle_id, victory_state))
             };
         if let Some(drop_info) = year5_drops.filter(|_| victory_state == COMPLETE_STATE) {
             let (first, regular) = year5::stages::token_rewards(drop_info, ap_charged);

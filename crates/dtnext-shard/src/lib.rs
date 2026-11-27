@@ -232,6 +232,7 @@ pub struct ShardOptions {
     pub autochess_season_path: Option<PathBuf>,
     /// 共享只读内容包（mmap + schema，Arc 计数）。
     pub package: Option<Arc<Package>>,
+    pub stage_drop_patterns_path: Option<PathBuf>,
     /// 服务端配置库（`data/config.redb`）：商店/危机/凭证/寻访详情/邮件种子都从这里读；
     /// None = 静态配置全部禁用（端点退化）。
     pub config: Option<Arc<dtnext_store::Store>>,
@@ -268,6 +269,7 @@ impl Default for ShardOptions {
             autochess_hidden_boss: None,
             autochess_season_path: None,
             package: None,
+            stage_drop_patterns_path: None,
             config: None,
             rlv2_map_path: None,
             rlv2_pool_path: None,
@@ -5241,8 +5243,9 @@ impl ShardWorker {
             let player = self.player_mut(uid).map_err(anyhow_to_shard)?;
             let mut prepared = player.player.fork();
             let pending = dtnext_rules::ext::ext_get(&mut prepared, &["battle", "pendingBattle"]);
-            let mut outcome = dtnext_rules::standard_battle_finish_with_stats(
+            let mut outcome = dtnext_rules::battle::battle_finish_with_patterns(
                 &mut prepared, package.as_deref(), now, data, battle_data,
+                resources.stage_drop_patterns.as_ref(),
             )?;
             let default_activity_finished = outcome.stage_id.as_deref().is_some_and(|stage| {
                 let started_at = pending.as_ref()
