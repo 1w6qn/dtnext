@@ -15461,7 +15461,7 @@ pub mod request {
     #[derive(Debug, Clone, Default, PartialEq)]
     pub struct ClimbTowerHalftimeRecruitRequest {
         pub group_id: Option<String>,
-        pub char_id: String,
+        pub char_id: Option<String>,
         pub give_up: Option<bool>,
     }
 
@@ -15471,8 +15471,8 @@ pub mod request {
         pub fn parse(bytes: &[u8]) -> Result<Self, BodyError> {
             let body = Body::parse(bytes, Self::BODY_MODE)?;
             Ok(Self {
-                group_id: body.string(&["groupId"])?,
-                char_id: body.required_string(&["charId"])?,
+                group_id: body.nullable_string(&["groupId"])?,
+                char_id: body.nullable_string(&["charId"])?,
                 give_up: body.bool(&["giveUp"])?,
             })
         }

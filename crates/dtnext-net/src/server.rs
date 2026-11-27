@@ -5100,6 +5100,10 @@ async fn handle_inner(
             else {
                 return Ok(bad_request());
             };
+            let resolved_assists = match resolve_tower_assists(&state, &uid, &req.assist).await {
+                Ok(assists) => assists,
+                Err(response) => return Ok(response),
+            };
             let now = clock.server_time_seconds();
             let uid_for_shard = uid.clone();
             let out = send_to_shard(&state, &uid, |reply| ShardRequest::TowerInitCard {
@@ -5107,6 +5111,7 @@ async fn handle_inner(
                 now,
                 slots: req.slots,
                 assist: req.assist,
+                resolved_assists,
                 reply,
             })
             .await;
@@ -5157,7 +5162,8 @@ async fn handle_inner(
             let out = send_to_shard(&state, &uid, |reply| ShardRequest::TowerRecruit {
                 uid: uid_for_shard,
                 now,
-                char_id: req.char_id,
+                group_id: req.group_id.unwrap_or_default(),
+                char_id: req.char_id.unwrap_or_default(),
                 give_up: req.give_up.unwrap_or(false),
                 reply,
             })
@@ -6092,6 +6098,72 @@ async fn resolve_assist_snapshot(
         })
         .cloned()
         .ok_or_else(bad_request)
+}
+
+async fn resolve_tower_assists(
+    state: &ServerState,
+    uid: &str,
+    requested: &serde_json::Value,
+) -> Result<Vec<serde_json::Value>, Response<Full<Bytes>>> {
+    use serde_json::Value;
+
+    if requested.is_null() {
+        return Ok(Vec::new());
+    }
+    let requested = requested.as_array().ok_or_else(bad_request)?;
+    let identities = requested
+        .iter()
+        .map(|entry| {
+            let provider = entry["uid"]
+                .as_str()
+                .filter(|provider| !provider.is_empty() && *provider != uid)
+                .ok_or_else(bad_request)?;
+            let char_id = entry["charId"]
+                .as_str()
+                .filter(|id| !id.is_empty())
+                .ok_or_else(bad_request)?;
+            let template_id = match &entry["templateId"] {
+                Value::Null => "",
+                Value::String(id) => id,
+                _ => return Err(bad_request()),
+            };
+            Ok((provider, char_id, template_id))
+        })
+        .collect::<Result<Vec<_>, _>>()?;
+    let providers: Vec<_> = identities.iter().map(|(uid, _, _)| (*uid).to_owned()).collect();
+    let profiles = social_routes::social_profiles(state, &providers).await?;
+    identities
+        .into_iter()
+        .zip(profiles)
+        .map(|((provider, char_id, template_id), profile)| {
+            let profile: Value = serde_json::from_slice(&profile).map_err(|_| service_unavailable())?;
+            let mut character = profile["assistCharList"]
+                .as_array()
+                .and_then(|entries| {
+                    entries.iter().find(|entry| {
+                        entry["charId"].as_str() == Some(char_id)
+                            && (template_id.is_empty() || entry["tmpl"].get(template_id).is_some())
+                    })
+                })
+                .cloned()
+                .ok_or_else(bad_request)?;
+            character["uid"] = Value::String(provider.to_owned());
+            character["templateId"] = Value::String(template_id.to_owned());
+            character["skin"] = character["skinId"].clone();
+            character["defaultSkillIndex"] = character["skillIndex"].clone();
+            if let Some(templates) = character.get_mut("tmpl").and_then(Value::as_object_mut) {
+                for template in templates.values_mut().filter_map(Value::as_object_mut) {
+                    if let Some(skin) = template.get("skinId").cloned() {
+                        template.insert("skin".to_owned(), skin);
+                    }
+                    if let Some(skill) = template.get("skillIndex").cloned() {
+                        template.insert("defaultSkillIndex".to_owned(), skill);
+                    }
+                }
+            }
+            Ok(character)
+        })
+        .collect()
 }
 
 /// 普通开战的助战形态来自 SquadFriendData.assistChar，实例号与本方编队无关。

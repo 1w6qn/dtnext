@@ -68,7 +68,7 @@
 | 连续代理 | 2024 年国服协议通过 `battleType=1` 开始连续作战；当前服务端接受 2 至 10 场。通关 TR-6 后，可在支持代理的已三星关卡使用。开战扣不可退的理智，通关时扣余款。续战复用单场结算并创建下一张凭证，每场的奖励和进度即时入账。终局汇总已结算奖励。当前场次、历史奖励和最近的重试回执保存在 `dnExt.battle.pendingBattle.continuous`，与玩家分区同批写入 WAL。见[连战规则](../crates/dtnext-rules/src/battle/continuous.rs)及[初版官宣](https://ak.hypergryph.com/news/2023105399.html)。 |
 | 隐秘战线与尘封密室 | 通关 14-5 和 14-23 分别开放两套玩法。战线在 `mainline.explore` 保存小队、在局决策、历史、继承和 27 项任务。密室在 `mainline.charVoiceRecord` 保存入场及五条留言的领奖状态，首次进入发放魔王。EG-6 读取关卡表的特殊条件，记录自有阿米娅的两次三星通关和 14-23 的剧情进度，领取地图源石后可播放。战线任务、EP14 战斗和剧情通关可解锁留言。进度与奖励随玩家分区提交，限时开放与常驻共用存档。见[规则入口](../crates/dtnext-rules/src/fifth_anniv.rs)、[隐秘战线](https://prts.wiki/w/关卡一览/主题曲/隐秘战线)和[尘封密室](https://prts.wiki/w/关卡一览/主题曲/尘封密室)。 |
 | 集成战略 | `rlv2` 是分片实时执行和重放的共同入口。开局、探索、战斗、特殊区域和结算各自管理生命周期。客户端状态写入 `current` 与 `outer`，随机状态和探索控制信息留在 `dnExt`。见 [规则门面](../crates/dtnext-rules/src/rlv2.rs)、[局外与黑流树海](research/rlv2-meta-flow.md)、[区域与零件](research/rlv2-zone-reward.md)、[商店与应急助力](research/rlv2-shop-data.md)。 |
-| 保全派驻 | `tower` 保存客户端状态，`dnExt.tower` 保存助战事实与待入库报酬。分片先准备状态与响应，再记录 WAL，重放复用规则和已记录种子。见[保全派驻规则](../crates/dtnext-rules/src/tower.rs)和[周期调研](research/tower-period-semantics.md)。 |
+| 保全派驻 | `tower` 投影对局与赛季，`dnExt.tower` 保存战斗凭证、待入库报酬和独立的无助战纪录。规则按对局、编队与奖励组织，分片通过检查式分区 WAL 原子提交状态和物品，重放恢复已生成的候选与发放结果。见[保全派驻](research/tower-spec.md)。 |
 | 卫戍协议 | 个人局固定开局内容包并将局内状态保存在所属分片的 `dnExt`。联合房间串行保存席位、匹配索引和场景，分片先原子提交进度、余额与结算收据，再确认席位入账。HTTP 与独立 TCP 处理契约和投递。见[卫戍协议专题](research/stronghold-spec.md)。 |
 | 2024 首期卫戍协议 | `AUTOCHESS_VERIFY1` 由玩家分片串行处理对局、好友助战快照和领奖。旧客户端从活动分区读取对局投影，服务端校验和重试所需的数据保存在 `dnExt.autochessVerify1`。局内变化与结算通过通用分区 WAL 提交。见[首期卫戍协议](research/stronghold-spec.md#2024-首期卫戍协议)。 |
 | 公开招募 | 规则管理空闲、进行中和可领取三态。内容包提供候选和费用，WAL 保存抽取结果，刷新标签前先结算办公室。见[招募规则](../crates/dtnext-rules/src/recruit.rs)。 |

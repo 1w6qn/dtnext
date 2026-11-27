@@ -1993,7 +1993,7 @@ pub enum ShardRequest {
         choices: serde_json::Value,
         reply: oneshot::Sender<ShardResult>,
     },
-    /// 模块 #18：/tower/createGame（WAL op=134；按塔表建层，current 置 INIT_GOD_CARD）。
+    /// /tower/createGame
     TowerCreateGame {
         uid: String,
         now: i64,
@@ -2001,14 +2001,14 @@ pub enum ShardRequest {
         is_hard: bool,
         reply: oneshot::Sender<ShardResult>,
     },
-    /// 模块 #18：/tower/initGodCard（WAL op=135）。
+    /// /tower/initGodCard
     TowerInitGodCard {
         uid: String,
         now: i64,
         god_card_id: String,
         reply: oneshot::Sender<ShardResult>,
     },
-    /// 模块 #18：/tower/initGame（WAL op=136；strategy + 八职业战术配置）。
+    /// /tower/initGame
     TowerInitGame {
         uid: String,
         now: i64,
@@ -2016,50 +2016,52 @@ pub enum ShardRequest {
         tactical: serde_json::Value,
         reply: oneshot::Sender<ShardResult>,
     },
-    /// 模块 #18：/tower/initCard（WAL op=137）。
+    /// /tower/initCard
     TowerInitCard {
         uid: String,
         now: i64,
         slots: serde_json::Value,
         assist: serde_json::Value,
+        resolved_assists: Vec<serde_json::Value>,
         reply: oneshot::Sender<ShardResult>,
     },
-    /// 模块 #18：/tower/battleStart（WAL op=138）。
+    /// /tower/battleStart
     TowerBattleStart {
         uid: String,
         now: i64,
         stage_id: String,
         reply: oneshot::Sender<ShardResult>,
     },
-    /// 模块 #18：/tower/battleFinish（WAL op=139；只记解密结论，不记原始 data）。
+    /// /tower/battleFinish
     TowerBattleFinish {
         uid: String,
         now: i64,
         data: String,
         reply: oneshot::Sender<ShardResult>,
     },
-    /// 模块 #18：/tower/recruit（WAL op=140）。
+    /// /tower/recruit
     TowerRecruit {
         uid: String,
         now: i64,
+        group_id: String,
         char_id: String,
         give_up: bool,
         reply: oneshot::Sender<ShardResult>,
     },
-    /// 模块 #18：/tower/chooseSubGodCard（WAL op=141）。
+    /// /tower/chooseSubGodCard
     TowerChooseSubGodCard {
         uid: String,
         now: i64,
         sub_god_card_id: String,
         reply: oneshot::Sender<ShardResult>,
     },
-    /// 模块 #18：/tower/settleGame（WAL op=142；经济结算，DURABLE）。
+    /// /tower/settleGame
     TowerSettleGame {
         uid: String,
         now: i64,
         reply: oneshot::Sender<ShardResult>,
     },
-    /// 模块 #18：/tower/layerReward（WAL op=143；DURABLE）。
+    /// /tower/layerReward
     TowerLayerReward {
         uid: String,
         now: i64,
@@ -2067,14 +2069,14 @@ pub enum ShardRequest {
         layers: serde_json::Value,
         reply: oneshot::Sender<ShardResult>,
     },
-    /// 模块 #18：/tower/seasonMissonsAward（WAL op=144；DURABLE）。
+    /// /tower/seasonMissonsAward
     TowerSeasonMissionAward {
         uid: String,
         now: i64,
         mission_ids: Vec<String>,
         reply: oneshot::Sender<ShardResult>,
     },
-    /// 模块 #18：/tower/sweepGame（WAL op=145；DURABLE）。
+    /// /tower/sweepGame
     TowerSweepGame {
         uid: String,
         now: i64,

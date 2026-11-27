@@ -326,25 +326,6 @@ impl ShardWorker {
         })
     }
 
-    /// Tower 规则和响应先在候选状态完成；有 WAL 载荷时检查追加结果后才发布。
-    pub(super) fn commit_tower_request(
-        &mut self,
-        uid: &str,
-        now: i64,
-        op: u16,
-        action: impl FnOnce(
-            &mut PlayerWorker,
-            Option<&Package>,
-        ) -> Result<(ShardReply, Option<serde_json::Value>), ShardError>,
-    ) -> ShardResult {
-        self.commit_staged_request(uid, action, |worker, _, (reply, payload)| {
-            if let Some(payload) = payload {
-                worker.append_optional_checked_json(uid, now, op, &payload)?;
-            }
-            Ok(reply)
-        })
-    }
-
     pub(super) fn commit_rlv2_scrap_request(
         &mut self,
         uid: &str,
