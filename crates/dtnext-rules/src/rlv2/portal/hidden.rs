@@ -25,7 +25,7 @@ pub(in crate::rlv2) fn enter_hidden(
     target: &str,
     choice: &str,
     now: i64,
-) -> Result<Option<Value>, RuleError> {
+) -> Result<(Option<Value>, Vec<Value>), RuleError> {
     let mut target = target.to_string();
     if target == "zone_portal_revival" {
         let floor = player
@@ -150,8 +150,9 @@ pub(in crate::rlv2) fn enter_hidden(
         .get_mut("map")
         .ok_or_else(|| RuleError::bad_request("当前地图缺失"))?;
     map["zones"][target_key.to_string()] = map_zone;
+    let mut pushes = Vec::new();
     if target == "zone_portal_travel_1" {
-        super::super::sarkaz_story::enter_travel(state, pkg, current, now, target_key);
+        pushes.extend(super::super::sarkaz_story::enter_travel(state, pkg, current, now, target_key)?);
     } else {
         crate::ext::ext_set(
             state,
@@ -185,6 +186,8 @@ pub(in crate::rlv2) fn enter_hidden(
         }
     }
     player["cursor"] = json!({"zone":target_key,"position":null});
+    super::super::sarkaz_relics::hidden_rewards(state, pkg, detail, current, player, now)?;
+    super::super::sarkaz_refresh::refresh_projection(state, pkg, current);
     let relics = [
         "rogue_4_relic_encounter_1",
         "rogue_4_relic_encounter_2",
@@ -211,11 +214,13 @@ pub(in crate::rlv2) fn enter_hidden(
         .copied()
         .collect::<Vec<_>>();
     if eligible.is_empty() {
-        return Ok(None);
+        return Ok((None, pushes));
     }
     let id = eligible[(rng_seed as usize) % eligible.len()];
-    super::super::gain_exploration_relic(state, pkg, current, "rogue_4", id, now)?;
-    Ok(Some(json!({"id":id,"type":"ITEM","count":1})))
+    pushes.extend(super::super::battle_reward::grant_reward_item(
+        state, pkg, "rogue_4", detail, player, current, &json!({"id":id,"count":1}), now,
+    )?);
+    Ok((Some(json!({"id":id,"type":"ITEM","count":1})), pushes))
 }
 
 pub(in crate::rlv2) fn leave(

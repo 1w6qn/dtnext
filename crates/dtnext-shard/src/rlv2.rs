@@ -316,6 +316,7 @@ impl ShardWorker {
                     "blackstreamArtifactKills": report.blackstream_artifact_kills,
                     "blackstreamHpLeft": report.blackstream_hp_left,
                     "phantom": report.phantom,
+                    "sarkaz": report.sarkaz,
                 })).map_err(|error| ShardError::internal(error.to_string()))?;
                 tracing::info!(
                     complete_state = report.complete_state, victory = finish.victory,

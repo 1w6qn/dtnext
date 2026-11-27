@@ -479,7 +479,9 @@ pub fn choose_initial_relic(
     }
 
     let mut troop = state.get(&["rlv2", "current", "troop"]).unwrap_or_else(|| json!({"chars":{}}));
-    super::training_effects::apply_band(state, pkg, &theme, &granted_id, &mut troop)?;
+    if theme != super::sarkaz::THEME {
+        super::training_effects::apply_band(state, pkg, &theme, &granted_id, &mut troop)?;
+    }
 
     // 分队效果里能直接落 current 的三类：set_dice / level_limitation_up / immediate_reward。
     // recruit_cost、upgrade_cost、battle_extra_reward 等属对局内 buff 注册表（切片 173+）。
@@ -522,21 +524,11 @@ pub fn choose_initial_relic(
                     let hp = buff.num("count").unwrap_or(1.0) as i64;
                     property["hp"] = json!({"current":hp,"max":hp});
                 }
-                "immediate_reward" => {
+                "immediate_reward" if theme != super::sarkaz::THEME => {
                     let (Some(id), Some(amount)) = (buff.text("id"), buff.num("count")) else {
                         continue;
                     };
-                    if theme == super::sarkaz::THEME {
-                        let detail = pkg.record(RLV2_TABLE, RLV2_DETAILS, &theme)
-                            .ok_or_else(|| RuleError::internal("缺少萨卡兹主题数据"))?;
-                        let mut current = json!({"inventory":inventory,"module":module,"game":{"mode":"NORMAL"}});
-                        player["property"] = property;
-                        grant_reward_item(state, pkg, &theme, &detail, &mut player, &mut current,
-                            &json!({"id":id,"count":amount as i64}), now)?;
-                        property = player["property"].take();
-                        inventory = current["inventory"].take();
-                        module = current["module"].take();
-                    } else if theme == "rogue_5" && id.ends_with("_stash_recruit_limit") {
+                    if theme == "rogue_5" && id.ends_with("_stash_recruit_limit") {
                         if let Some(detail) = pkg.record(RLV2_TABLE, RLV2_DETAILS, &theme) {
                             super::training_effects::adjust_stash(&detail, &mut inventory, amount as i64);
                         }
@@ -562,6 +554,19 @@ pub fn choose_initial_relic(
             .map(|(_, e)| e.clone())
             .collect();
         obj.insert("pending".into(), Value::Array(rest));
+    }
+    if theme == super::sarkaz::THEME {
+        let detail = pkg.record(RLV2_TABLE, RLV2_DETAILS, &theme)
+            .ok_or_else(|| RuleError::internal("缺少萨卡兹主题数据"))?;
+        let mut current = super::sarkaz::current(state)?;
+        current["inventory"] = inventory;
+        current["module"] = module;
+        current["troop"] = troop;
+        super::sarkaz_relics::on_gain(
+            state, pkg, &detail, &mut current, &mut player, &granted_id, now,
+        )?;
+        current["player"] = player;
+        return super::sarkaz::write_current(state, current);
     }
     state.set_value(&["rlv2", "current", "player"], player)?;
     state.set_value(&["rlv2", "current", "inventory"], inventory)?;
