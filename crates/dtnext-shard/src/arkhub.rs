@@ -39,6 +39,12 @@ pub enum ArkhubCommand {
     Pixel {
         id: u64,
         public_only: bool,
+        metadata_only: bool,
+    },
+    ReviewPixel {
+        id: u64,
+        status: u64,
+        check_only: bool,
     },
 }
 
@@ -76,14 +82,20 @@ impl ShardWorker {
         }
         match command {
             ArkhubCommand::Exchange { .. } => unreachable!(),
-            ArkhubCommand::Pixel { id, public_only } => {
-                let Some(row) = self.arkhub_pixel(id)? else {
+            ArkhubCommand::Pixel { id, public_only, metadata_only } => {
+                let Some(mut row) = self.arkhub_pixel(id)? else {
                     return missing();
                 };
-                if public_only && row["published"].as_bool() != Some(true) {
+                if public_only && !arkhub::pixel_public(&row) {
                     return missing();
                 }
+                if metadata_only {
+                    row.as_object_mut().expect("pixel record").remove("data");
+                }
                 Self::tower_bytes(encode(&row)?)
+            }
+            ArkhubCommand::ReviewPixel { id, status, check_only } => {
+                self.arkhub_review_pixel(uid, id, status, check_only)
             }
             ArkhubCommand::AllocatePixel { shard_id, md5, id } => {
                 self.arkhub_allocate_pixel(uid, now, shard_id, &md5, id)
@@ -141,9 +153,6 @@ impl ShardWorker {
                         "setSecretary" => response::arkhub_set_secretary_body(0, delta),
                         "setSquad" => response::arkhub_set_squad_body(delta),
                         "report" => response::arkhub_report_body(delta),
-                        "reviewPixelArt" => {
-                            response::arkhub_review_pixel_art_body(0, b"\"\"", delta)
-                        }
                         "refreshHallInvites" => response::invite_refresh_list_body(delta),
                         "processHallInvite" => encode_body(&[
                             ("result", Part::I64(value["result"].as_i64().unwrap_or(2))),
@@ -273,9 +282,36 @@ impl ShardWorker {
         } else {
             row["published"] = result["published"].clone();
             row["publishedAt"] = result["publishedAt"].clone();
+            if let Some(status) = result.get("reviewStatus") {
+                row["reviewStatus"] = status.clone();
+            }
         }
         self.arkhub_commit_pixel(uid, id, prepared, &row)?;
         Self::tower_bytes(bytes)
+    }
+
+    fn arkhub_review_pixel(
+        &mut self, uid: &str, id: u64, status: u64, check_only: bool,
+    ) -> ShardResult {
+        let mut pixel = self.arkhub_pixel(id)?
+            .filter(|row| row["uid"] == uid && row["published"] == true)
+            .ok_or_else(invalid)?;
+        let mut player = self.player_mut(uid).map_err(anyhow_to_shard)?.player.fork();
+        let image = arkhub::review_pixel_art(&mut player, uid, id, status)?;
+        if check_only {
+            return Self::tower_bytes(b"{}".to_vec());
+        }
+        let previous = arkhub::pixel_status(&pixel);
+        if previous != status {
+            if previous == 3 || status == 3 {
+                pixel["wasPublic"] = json!(true);
+            }
+            pixel["reviewStatus"] = json!(status);
+            // 改变审核结论时撤销已发链接；以后重新核准也不会恢复旧链接。
+            pixel["downloadKey"] = json!(format!("{:016x}{:016x}", OsRng.next_u64(), OsRng.next_u64()));
+        }
+        self.arkhub_commit_pixel(uid, id, player, &pixel)?;
+        Self::tower_bytes(encode(&json!({"image": image, "changed": previous != status}))?)
     }
 
     fn arkhub_pixel(&self, id: u64) -> Result<Option<Value>, ShardError> {
