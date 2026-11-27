@@ -18139,14 +18139,14 @@
       "service": "shop/getCashGoodPurchaseResult",
       "path": "/shop/getCashGoodPurchaseResult",
       "method": "POST",
-      "request": "GetCashGoodPurchaseResultRequest",
-      "response": "GetCashGoodPurchaseResultResponse",
+      "request": "ShopCashGoodPurchaseRequest",
+      "response": "ShopCashGoodPurchaseResponse",
       "envelope": "delta",
       "priority": 1,
       "status": 200,
       "state": "implemented",
       "source": "client-observed",
-      "type_source": "internal",
+      "type_source": "client",
       "body": {
         "mode": "optional-object",
         "fields": []
@@ -18158,14 +18158,14 @@
       "service": "shop/checkForbidden",
       "path": "/shop/checkForbidden",
       "method": "POST",
-      "request": "PlayerCheckForbiddenRequest",
+      "request": "PlayerSyncParam",
       "response": "PlayerCheckForbiddenResult",
-      "envelope": "delta",
+      "envelope": "plain",
       "priority": 1,
       "status": 200,
       "state": "implemented",
       "source": "client-observed",
-      "type_source": "internal",
+      "type_source": "client",
       "body": {
         "mode": "optional-object",
         "fields": []
@@ -18635,11 +18635,6 @@
       "response_layout": {
         "fields": [
           {
-            "name": "result",
-            "kind": "i64",
-            "source": "compat"
-          },
-          {
             "name": "items",
             "kind": "json"
           },
@@ -18914,11 +18909,6 @@
       "auth": true,
       "response_layout": {
         "fields": [
-          {
-            "name": "result",
-            "kind": "i64",
-            "source": "compat"
-          },
           {
             "name": "items",
             "kind": "json"
@@ -20794,12 +20784,12 @@
       "method": "POST",
       "request": "PayCreateOrderRequest",
       "response": "PayCreateOrderResponse",
-      "envelope": "delta",
+      "envelope": "plain",
       "priority": 1,
       "status": 200,
       "state": "implemented",
       "source": "client-observed",
-      "type_source": "internal",
+      "type_source": "client",
       "body": {
         "mode": "optional-object",
         "fields": [
@@ -20820,6 +20810,24 @@
             "ty": "string",
             "required": true,
             "source": "client"
+          },
+          {
+            "name": "channel",
+            "wire": [
+              "channel"
+            ],
+            "ty": "string",
+            "required": false,
+            "source": "compat"
+          },
+          {
+            "name": "request_id",
+            "wire": [
+              "requestId"
+            ],
+            "ty": "string",
+            "required": false,
+            "source": "compat"
           }
         ]
       },
@@ -20829,29 +20837,31 @@
         "fields": [
           {
             "name": "result",
-            "kind": "i64",
-            "source": "client"
+            "kind": "i64"
           },
           {
             "name": "order_id",
             "wire": "orderId",
-            "kind": "json",
-            "source": "compat"
+            "kind": "json"
           },
           {
             "name": "extension",
-            "kind": "json",
-            "source": "compat"
+            "kind": "json"
+          },
+          {
+            "name": "order_id_list",
+            "wire": "orderIdList",
+            "kind": "json"
           },
           {
             "name": "alert_minor",
             "wire": "alertMinor",
-            "kind": "i64",
-            "source": "compat"
+            "kind": "bool"
           },
           {
-            "name": "playerDataDelta",
-            "kind": "delta"
+            "name": "err_msg",
+            "wire": "errMsg",
+            "kind": "json"
           }
         ]
       }
@@ -20867,7 +20877,7 @@
       "status": 200,
       "state": "implemented",
       "source": "client-observed",
-      "type_source": "internal",
+      "type_source": "client",
       "body": {
         "mode": "optional-object",
         "fields": [

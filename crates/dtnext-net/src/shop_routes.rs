@@ -144,7 +144,7 @@ pub(super) async fn dispatch(
             .await
         }
         Handler::ShopCashPurchaseResult => {
-            let _ = parse!(dtnext_contract::request::GetCashGoodPurchaseResultRequest);
+            let _ = parse!(dtnext_contract::request::ShopCashGoodPurchaseRequest);
             let uid_for_shard = uid.to_owned();
             send_to_shard(state, uid, |reply| ShardRequest::ShopCashPurchaseResult {
                 uid: uid_for_shard,
@@ -153,7 +153,7 @@ pub(super) async fn dispatch(
             .await
         }
         Handler::ShopCheckForbidden => {
-            let _ = parse!(dtnext_contract::request::PlayerCheckForbiddenRequest);
+            let _ = parse!(dtnext_contract::request::PlayerSyncParam);
             let uid_for_shard = uid.to_owned();
             send_to_shard(state, uid, |reply| ShardRequest::ShopCheckForbidden {
                 uid: uid_for_shard,

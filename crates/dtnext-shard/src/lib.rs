@@ -226,6 +226,8 @@ impl PlayerSeed {
     }
 }
 
+type PurchaseRestrictions = std::collections::BTreeMap<String, dtnext_core::config::PurchaseRestrictions>;
+
 /// 分片运行时选项。
 pub struct ShardOptions {
     /// 命令日志/快照根目录；None 表示不做持久化（进程内易失）。
@@ -244,6 +246,7 @@ pub struct ShardOptions {
     pub rlv2_pool_path: Option<PathBuf>,
     /// 是否允许无支付凭证的现金商品/组合包直接发货（默认 false，仅供本地验证）。
     pub shop_free_cash: bool,
+    pub purchase_restrictions: Arc<PurchaseRestrictions>,
     /// 旧支付订单文件（data/pay/orders.json）：首次启动一次性导入分片状态库 aux，之后不读写。
     pub pay_orders_path: Option<PathBuf>,
 
@@ -277,6 +280,7 @@ impl Default for ShardOptions {
             rlv2_map_path: None,
             rlv2_pool_path: None,
             shop_free_cash: false,
+            purchase_restrictions: Default::default(),
             pay_orders_path: None,
             crisis_v1_season: "cc1".to_string(),
             crisis_v2_season: "cc1".to_string(),
@@ -383,6 +387,7 @@ struct ShardWorker {
     seed: PlayerSeed,
     resources: Arc<resources::ShardResources>,
     shop_free_cash: bool,
+    purchase_restrictions: Arc<PurchaseRestrictions>,
     max_players: usize,
     players: HashMap<String, PlayerWorker>,
     /// 单调递增的访问序号，用于 LRU 淘汰。
@@ -442,6 +447,7 @@ impl ShardWorker {
             store,
             snapshot_interval,
             shop_free_cash: settings.shop_free_cash,
+            purchase_restrictions: settings.purchase_restrictions,
             specialization_time_zero: settings.specialization_time_zero,
             profile_baseline: None,
         };
@@ -3371,30 +3377,36 @@ impl ShardWorker {
         })
     }
 
-    /// 模块 #19：/shop/getCashGoodPurchaseResult（只读；回填 CASH.info）。
-    fn shop_cash_purchase_result(&mut self, uid: &str) -> ShardResult {
-        let tables = self.resources.shop.clone().unwrap_or_default();
-        let player = self.player_mut(uid).map_err(anyhow_to_shard)?;
-        let body = tables.cash_purchase_result(&mut player.player);
-        let part = player.take_delta_part();
-        let bytes = Self::depot_merged_body(body, &part)?;
-        Ok(ShardReply {
-            bytes: Bytes::from(bytes),
-            gzip: false,
-        })
+    fn purchase_restrictions(&self, uid: &str) -> impl Iterator<Item = &dtnext_core::config::PurchaseRestrictions> {
+        self.purchase_restrictions.get("*").into_iter()
+            .chain(self.purchase_restrictions.get(uid).filter(|_| uid != "*"))
     }
 
-    /// 模块 #19：/shop/checkForbidden（只读；正常账号两个空数组）。
+    fn require_purchase_allowed(&self, uid: &str, id: &str, gacha: bool) -> Result<(), ShardError> {
+        let blocked = self.purchase_restrictions(uid).any(|rules| if gacha {
+            rules.gacha.contains(id)
+        } else if id.starts_with("CS_") {
+            let canonical = dtnext_rules::shop_buy::strip_revision_suffix(id);
+            rules.shop.iter().any(|banned| dtnext_rules::shop_buy::strip_revision_suffix(banned) == canonical)
+        } else {
+            rules.shop.contains(id)
+        });
+        if blocked {
+            return Err(RuleError::bad_request(if gacha { "该寻访池已停用" } else { "该商品已暂停销售" }).into());
+        }
+        Ok(())
+    }
+
     fn shop_check_forbidden(&mut self, uid: &str) -> ShardResult {
-        let tables = self.resources.shop.clone().unwrap_or_default();
-        let player = self.player_mut(uid).map_err(anyhow_to_shard)?;
-        let body = tables.check_forbidden();
-        let part = player.take_delta_part();
-        let bytes = Self::depot_merged_body(body, &part)?;
-        Ok(ShardReply {
-            bytes: Bytes::from(bytes),
-            gzip: false,
-        })
+        use std::collections::BTreeSet;
+        let mut gacha = BTreeSet::new();
+        let mut shop = BTreeSet::new();
+        for restrictions in self.purchase_restrictions(uid) {
+            gacha.extend(restrictions.gacha.iter());
+            shop.extend(restrictions.shop.iter());
+        }
+        Self::tower_bytes(serde_json::to_vec(&serde_json::json!({"gacha":gacha,"shop":shop}))
+            .map_err(|err| ShardError::internal(err.to_string()))?)
     }
 
     /// 8 个同构商店的响应体（result + items + delta）。
@@ -3457,6 +3469,7 @@ impl ShardWorker {
         good_id: &str,
         count: i64,
     ) -> ShardResult {
+        self.require_purchase_allowed(uid, good_id, false)?;
         let Some(list_kind) = dtnext_rules::ShopListKind::from_wire(kind) else {
             return Err(ShardError::internal(format!(
                 "unknown shop list kind: {kind}"
@@ -3511,8 +3524,12 @@ impl ShardWorker {
         Self::tower_bytes(Self::shop_store_body(list_kind, result, &items, &part))
     }
 
-    /// 模块 #19：/shop/buyCashGood（外部支付未接入；shop_free_cash 关闭时业务拒绝）。
+    /// 源石档位领取已付款收据，开发模式例外。
     fn shop_buy_cash_good(&mut self, uid: &str, now: i64, good_id: &str) -> ShardResult {
+        if !self.shop_free_cash {
+            return self.shop_claim_paid_good(uid, now, good_id, true);
+        }
+        self.require_purchase_allowed(uid, good_id, false)?;
         let package = self.resources.package.clone();
         let tables = self.resources.shop.clone().unwrap_or_default();
         let free_cash = self.shop_free_cash;
@@ -3541,12 +3558,7 @@ impl ShardWorker {
         let part = self.tower_part(uid);
         tracing::info!(good_id, accepted = outcome.accepted, "shopBuyCashGood");
         let items = Self::granted_items_json(&outcome.items)?;
-        let result = i64::from(!outcome.accepted);
-        Self::tower_bytes(response::shop_buy_cash_good_body(
-            result,
-            &items,
-            part.as_bytes(),
-        ))
+        Self::tower_bytes(response::shop_buy_cash_good_body(&items, part.as_bytes()))
     }
 
     /// 模块 #19：/shop/buyFurniGood（COIN_FURN=3401 / DIAMOND=4002）。
@@ -3558,6 +3570,7 @@ impl ShardWorker {
         buy_count: i64,
         cost_type: Option<&str>,
     ) -> ShardResult {
+        self.require_purchase_allowed(uid, good_id, false)?;
         let package = self.resources.package.clone();
         let tables = self.resources.shop.clone().unwrap_or_default();
         let (outcome, prepared) = {
@@ -3612,6 +3625,9 @@ impl ShardWorker {
         goods: &serde_json::Value,
         cost_type: Option<&str>,
     ) -> ShardResult {
+        for id in goods.as_array().into_iter().flatten().filter_map(|row| row["id"].as_str()) {
+            self.require_purchase_allowed(uid, id, false)?;
+        }
         let package = self.resources.package.clone();
         let tables = self.resources.shop.clone().unwrap_or_default();
         let (outcome, prepared) = {
@@ -3654,6 +3670,7 @@ impl ShardWorker {
 
     /// 模块 #19：/shop/buySkinGood（响应只有 delta；静态表价或 SS_<skinId> 动态价）。
     fn shop_buy_skin_good(&mut self, uid: &str, now: i64, good_id: &str) -> ShardResult {
+        self.require_purchase_allowed(uid, good_id, false)?;
         let package = self.resources.package.clone();
         let tables = self.resources.shop.clone().unwrap_or_default();
         let (outcome, prepared) = {
@@ -3684,6 +3701,7 @@ impl ShardWorker {
 
     /// /shop/buyGachaSkinGood：提交实际抽中的奖励，WAL 不重新抽样。
     fn shop_buy_gacha_skin_good(&mut self, uid: &str, now: i64, good_id: &str) -> ShardResult {
+        self.require_purchase_allowed(uid, good_id, false)?;
         let package = self.resources.package.clone();
         let tables = self.resources.shop.clone().unwrap_or_default();
         let mut prepared = self.player_mut(uid).map_err(anyhow_to_shard)?.player.fork();
@@ -3699,8 +3717,14 @@ impl ShardWorker {
         Self::tower_bytes(response::shop_buy_gacha_skin_good_body(&skin_id, &items, delta.as_bytes()))
     }
 
-    /// 模块 #19：/shop/buyGPGood（外部支付未接入；shop_free_cash 关闭时业务拒绝）。
+    /// 付费组合包领取订单收据，显式零价组合包可直接领取。
     fn shop_buy_gp_good(&mut self, uid: &str, now: i64, good_id: &str) -> ShardResult {
+        if !self.shop_free_cash && !self.resources.shop.as_deref()
+            .is_some_and(|tables| dtnext_rules::shop_buy::gp_good_is_free(tables, good_id))
+        {
+            return self.shop_claim_paid_good(uid, now, good_id, false);
+        }
+        self.require_purchase_allowed(uid, good_id, false)?;
         let package = self.resources.package.clone();
         let tables = self.resources.shop.clone().unwrap_or_default();
         let free_cash = self.shop_free_cash;
@@ -3729,12 +3753,7 @@ impl ShardWorker {
         let part = self.tower_part(uid);
         tracing::info!(good_id, accepted = outcome.accepted, "shopBuyGPGood");
         let items = Self::granted_items_json(&outcome.items)?;
-        let result = i64::from(!outcome.accepted);
-        Self::tower_bytes(response::shop_buy_gp_good_body(
-            result,
-            &items,
-            part.as_bytes(),
-        ))
+        Self::tower_bytes(response::shop_buy_gp_good_body(&items, part.as_bytes()))
     }
 
     /// 模块 #19：/shop/buyGPGoodWithTicket（组合包票券按 Usage 里的价格抵扣）。
@@ -3745,6 +3764,7 @@ impl ShardWorker {
         good_id: &str,
         ticket_id: &str,
     ) -> ShardResult {
+        self.require_purchase_allowed(uid, good_id, false)?;
         let package = self.resources.package.clone();
         let tables = self.resources.shop.clone().unwrap_or_default();
         let (outcome, prepared) = {
@@ -3853,6 +3873,7 @@ impl ShardWorker {
         item_id: Option<&str>,
         inst_id: Option<i64>,
     ) -> ShardResult {
+        self.require_purchase_allowed(uid, good_id, false)?;
         let package = self.resources.package.clone();
         let tables = self.resources.shop.clone().unwrap_or_default();
         let (outcome, prepared) = {
@@ -4372,6 +4393,7 @@ impl ShardWorker {
         use_tkt: i64,
         item_id: Option<&str>,
     ) -> ShardResult {
+        self.require_purchase_allowed(uid, pool_id, true)?;
         let package = self.resources.package.clone();
         let gacha = self.resources.gacha.clone();
         self.commit_gacha_request(uid, now, OP_GACHA_ADVANCED, |staged, wal_payload| {
@@ -4434,6 +4456,7 @@ impl ShardWorker {
         use_tkt: i64,
         item_list: &serde_json::Value,
     ) -> ShardResult {
+        self.require_purchase_allowed(uid, pool_id, true)?;
         let package = self.resources.package.clone();
         let gacha = self.resources.gacha.clone();
         self.commit_gacha_request(uid, now, OP_GACHA_TEN_ADVANCED, |staged, wal_payload| {
@@ -4566,6 +4589,7 @@ impl ShardWorker {
 
     /// 模块 #21：/gacha/getFreeChar（限定池 300 抽赠送；WAL op=185）。
     fn gacha_free_char(&mut self, uid: &str, now: i64, pool_id: &str) -> ShardResult {
+        self.require_purchase_allowed(uid, pool_id, true)?;
         let package = self.resources.package.clone();
         let gacha = self.resources.gacha.clone();
         self.commit_gacha_request(uid, now, OP_GACHA_FREE_CHAR, |staged, wal_payload| {
@@ -4650,6 +4674,7 @@ impl ShardWorker {
         good_id: &str,
         count: i64,
     ) -> ShardResult {
+        self.require_purchase_allowed(uid, good_id, false)?;
         let tables = self
             .resources
             .template_shop

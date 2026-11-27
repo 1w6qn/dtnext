@@ -103,6 +103,9 @@ pub struct Config {
     /// 是否允许无支付凭证的现金商品/组合包直接发货（默认 false；仅本地验证用）
     #[serde(default)]
     pub shop_free_cash_purchase: bool,
+    /// 按 UID 或 "*" 配置暂停销售的商品 ID 和寻访池 ID。
+    #[serde(default)]
+    pub purchase_restrictions: std::collections::BTreeMap<String, PurchaseRestrictions>,
     /// 危机合约 V1 静态地图目录（`data/crisis/*.json`）；缺省 `data/crisis`
     #[serde(default)]
     pub crisis_v1_path: Option<String>,
@@ -281,6 +284,7 @@ impl Default for Config {
             building_emoji_catalog: Default::default(),
             config_path: None,
             shop_free_cash_purchase: false,
+            purchase_restrictions: Default::default(),
             log: LogConfig::default(),
             manage: ManageConfig::default(),
         }
@@ -354,4 +358,11 @@ pub struct AlipayConfig {
     pub alipay_public_key_file: String,
     #[serde(default)]
     pub sandbox: bool,
+}
+
+#[derive(Debug, Clone, Default, Deserialize)]
+#[serde(default, deny_unknown_fields)]
+pub struct PurchaseRestrictions {
+    pub shop: std::collections::BTreeSet<String>,
+    pub gacha: std::collections::BTreeSet<String>,
 }

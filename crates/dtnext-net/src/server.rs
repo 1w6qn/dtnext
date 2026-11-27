@@ -173,6 +173,7 @@ async fn handle(
     state: Arc<ServerState>,
 ) -> Result<Response<Full<Bytes>>, Infallible> {
     if req.uri().path().starts_with("/pay/external/")
+        || req.uri().path() == "/pay/createOrder"
         || matches!(req.uri().path(), "/pixelArt/review" | "/activity/arkhub/getPixelArt" | "/activity/arkhub/pixel")
     {
         let mut draft = crate::capture::CaptureDraft::disabled();
@@ -294,11 +295,12 @@ async fn handle_inner(
     let origin = authority.as_ref()
         .map(|authority| format!("{}://{authority}", req.uri().scheme_str().unwrap_or("http"))).unwrap_or_default();
     let external = path.starts_with("/pay/external/");
-    let external_headers = external.then(|| req.headers().clone());
+    let payment_request = external || handler == Handler::PayCreateOrder;
+    let external_headers = payment_request.then(|| req.headers().clone());
     let arkhub = path.starts_with("/activity/arkhub/") || handler == Handler::ArkhubReviewPixelArt;
     let pixel_reviewer = handler == Handler::ArkhubReviewPixelArt && state.arkhub_pixel_reviewer(req.headers());
     let multiplay_log = handler == Handler::MultiplayUploadClientLog;
-    let limit = if external {
+    let limit = if payment_request {
         Some(external_pay::BODY_LIMIT)
     } else if arkhub {
         Some(crate::arkhub::BODY_LIMIT)
@@ -315,7 +317,7 @@ async fn handle_inner(
         }
     } else { read_body(req).await };
     // SDK 请求和客户端诊断日志可能携带个人资料，抓包仅保留请求体字节数。
-    if external || is_user_sdk_handler(handler) || handler == Handler::ArkhubSavePixelArt || multiplay_log {
+    if payment_request || is_user_sdk_handler(handler) || handler == Handler::ArkhubSavePixelArt || multiplay_log {
         draft.omit_request_body(body.len());
     } else {
         draft.set_request_body(&body);
@@ -4344,6 +4346,17 @@ async fn handle_inner(
                 return Ok(bad_request());
             };
             let now = clock.server_time_seconds();
+            match (req.channel, req.request_id) {
+                (Some(channel), Some(request_id)) => {
+                    return Ok(external_pay::create_native(
+                        &state, now, &uid,
+                        external_headers.as_ref().expect("payment headers"),
+                        req.store_id, req.good_id, channel, request_id,
+                    ).await);
+                }
+                (None, None) => {}
+                _ => return Ok(bad_request()),
+            }
             let uid_for_shard = uid.clone();
             let out = send_to_shard(&state, &uid, |reply| ShardRequest::PayCreateOrder {
                 uid: uid_for_shard,
