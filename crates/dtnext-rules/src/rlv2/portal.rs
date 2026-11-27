@@ -4,7 +4,7 @@ mod sky;
 
 use super::*;
 
-pub(super) use hidden::{destination as hidden_destination, enter_hidden, leave as leave_hidden};
+pub(super) use hidden::{destination as hidden_destination, enter_caerula, enter_hidden, leave as leave_hidden};
 pub(super) use sky::{enter as enter_sky, finish as finish_sky, visit as visit_sky};
 
 pub(super) fn sky_entry_supported(choice: &str) -> bool {

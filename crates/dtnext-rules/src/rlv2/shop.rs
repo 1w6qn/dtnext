@@ -67,7 +67,8 @@ pub(super) fn build_shop_content(
     refresh_generation: i64,
     pool_config: Option<&RunPoolConfig>,
 ) -> Value {
-    let has = |key: &str| reward_keys.iter().any(|reward| reward == key);
+    let investment = theme != "rogue_2" || !matches!(current["game"]["mode"].as_str(), Some("MONTH_TEAM" | "CHALLENGE"));
+    let has = |key: &str| investment && reward_keys.iter().any(|reward| reward == key);
     let attached = node
         .get("attach")
         .and_then(Value::as_array)
@@ -720,7 +721,12 @@ fn pay_shop_price(
             return false;
         }
         property.insert("gold".into(), json!(gold - price_count));
-        if theme == "rogue_6" { run_counter_add(state, &["goldSpent"], price_count); }
+        if theme == "rogue_2" {
+            super::caerula_commission::gold_spent(player, price_count);
+        }
+        if theme == "rogue_6" {
+            run_counter_add(state, &["goldSpent"], price_count);
+        }
         return true;
     }
     if !hp_id.is_empty() && price_id == hp_id {
@@ -827,6 +833,9 @@ fn buy_shop_good(
         ticket_indexes.push(index);
     } else if kind == "ACTIVE_TOOL" {
         add_active_tool(current, &item_id, now);
+        if theme == "rogue_2" {
+            super::caerula_progress::note_collectible(state, &item_id)?;
+        }
         if theme == "rogue_6" {
             count_exploration_item(state, theme, 1);
             run_counter_add(state, &["activeTools"], 1);
@@ -1547,6 +1556,8 @@ fn apply_refresh_shop(state: &mut PlayerState, pkg: &Package, now: i64) -> Resul
             .and_then(|san| san.get("sanity"))
             .and_then(Value::as_i64)
             .unwrap_or(100);
+        super::caerula_modes::progress(pkg, &current, &mut player, "ITEM_COST", "DICE_POINT", 1);
+        super::caerula_commission::spent_dice(&mut player, 1);
         let base =
             sancheck_group(pkg, &theme, san).unwrap_or_else(|| "rogue_2_dicegroup_1".to_string());
         let mode = current
@@ -1555,7 +1566,7 @@ fn apply_refresh_shop(state: &mut PlayerState, pkg: &Package, now: i64) -> Resul
             .and_then(Value::as_str)
             .unwrap_or_default();
         let group = if mode == "CHALLENGE" {
-            challenge_group(&base).unwrap_or(base)
+            challenge_group(&current, &base).unwrap_or(base)
         } else {
             base
         };

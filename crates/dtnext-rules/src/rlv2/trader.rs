@@ -54,7 +54,7 @@ pub fn bank_put(state: &mut PlayerState, pkg: &Package, now: i64) -> Result<bool
         .and_then(|game| game.get("mode"))
         .and_then(Value::as_str)
         .unwrap_or_default();
-    if mode == "MONTH_TEAM" {
+    if mode == "MONTH_TEAM" || (theme == "rogue_2" && mode == "CHALLENGE") {
         return Ok(false);
     }
     let Some(mut player) = current.get("player").cloned() else {
@@ -167,6 +167,9 @@ pub fn bank_put(state: &mut PlayerState, pkg: &Package, now: i64) -> Result<bool
     if let Some(property) = player.get_mut("property").and_then(Value::as_object_mut) {
         property.insert("gold".into(), json!(gold - 1));
     }
+    if theme == "rogue_2" {
+        super::caerula_commission::gold_spent(&mut player, 1);
+    }
     if let Some(status) = player.get_mut("status").and_then(Value::as_object_mut) {
         let put = status.get("bankPut").and_then(Value::as_i64).unwrap_or(0);
         status.insert("bankPut".into(), json!(put + 1));
@@ -234,7 +237,7 @@ pub fn bank_withdraw(
         .and_then(|game| game.get("mode"))
         .and_then(Value::as_str)
         .unwrap_or_default();
-    if mode == "MONTH_TEAM" {
+    if mode == "MONTH_TEAM" || (theme == "rogue_2" && mode == "CHALLENGE") {
         return Ok(false);
     }
     let Some(mut player) = current.get("player").cloned() else {
@@ -351,6 +354,7 @@ pub fn bank_withdraw(
         return Ok(false);
     }
     let inventory_before = current.get("inventory").cloned();
+    let mission_before = (theme == "rogue_2").then(|| super::caerula_commission::resource(&player, &current)).flatten();
     if !exchange_key_cost.is_empty() {
         if let Some(consumable) = current
             .get_mut("inventory")
@@ -366,6 +370,9 @@ pub fn bank_withdraw(
     }
     bank["show"] = json!(true);
     bank["current"] = json!(current_bank - total_spent);
+    if theme == "rogue_2" {
+        super::caerula_commission::resources(&mut player, &current, mission_before);
+    }
     if let Some(property) = player.get_mut("property").and_then(Value::as_object_mut) {
         let gold = property.get("gold").and_then(Value::as_i64).unwrap_or(0);
         property.insert("gold".into(), json!(gold.saturating_add(taken)));

@@ -34,6 +34,8 @@ fn common(pkg: &Package) -> Option<Record<'_>> {
 
 fn theme_developments<'a>(pkg: &'a Package, theme: &str) -> Option<List<'a>> {
     match theme {
+        "rogue_2" => pkg.root_record(RLV2_TABLE, "clz_Torappu_RoguelikeTopicTable")?
+            .table("CustomizeData")?.table("Rl02")?.list("Developments"),
         "rogue_5" => pkg.root_record(RLV2_TABLE, "clz_Torappu_RoguelikeTopicTable")?
             .table("CustomizeData")?.table("Rl05")?.table("CommonDevelopment")?.list("Developments"),
         THEME => developments(pkg),
@@ -103,15 +105,23 @@ pub(super) fn difficulty_active(
 }
 
 pub(super) fn display_values(pkg: &Package, unlocked: Option<&Value>, key: &str) -> Vec<i64> {
-    developments(pkg)
+    theme_display_values(pkg, THEME, unlocked, key).collect()
+}
+
+pub(super) fn theme_display_values<'a>(
+    pkg: &'a Package,
+    theme: &str,
+    unlocked: Option<&'a Value>,
+    key: &'a str,
+) -> impl Iterator<Item = i64> + 'a {
+    theme_developments(pkg, theme)
         .into_iter()
         .flat_map(nodes)
-        .filter(|(id, _)| buff_unlocked(unlocked, id))
+        .filter(move |(id, _)| buff_unlocked(unlocked, id))
         .flat_map(|(_, row)| row.list("BuffDisplayInfo"))
         .flat_map(|rows| (0..rows.len()).filter_map(move |i| rows.table(i)))
-        .filter(|row| row.str("DisplayType") == Some(key))
+        .filter(move |row| row.str("DisplayType") == Some(key))
         .filter_map(|row| row.i64("DisplayNum"))
-        .collect()
 }
 
 pub(crate) fn sample_efficiency(pkg: &Package, current: &Value, unlocked: Option<&Value>) -> i64 {
@@ -244,7 +254,7 @@ pub fn unlock_buff(
     buff_id: &str,
     now: i64,
 ) -> Result<bool, RuleError> {
-    if !matches!(theme, "rogue_5" | THEME) || current_theme(state).is_some() {
+    if !matches!(theme, "rogue_2" | "rogue_5" | THEME) || current_theme(state).is_some() {
         return Ok(false);
     }
     let Some(list) = theme_developments(pkg, theme) else {
@@ -290,6 +300,9 @@ pub fn unlock_buff(
     buff["pointCost"] = json!(total_cost);
     buff["unlocked"] = unlocked.clone();
     state.set_value(&path, buff)?;
+    if theme == "rogue_2" {
+        super::caerula_progress::sync_upgraded_bands(state, &unlocked)?;
+    }
     if theme != THEME {
         return Ok(true);
     }

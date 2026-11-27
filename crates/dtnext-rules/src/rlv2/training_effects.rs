@@ -319,6 +319,9 @@ pub(super) fn battle_runes(
     theme: &str,
     zone: i64,
 ) -> Vec<Value> {
+    if theme == super::caerula_progress::THEME {
+        return super::caerula_difficulty::battle_runes(state, pkg, zone);
+    }
     if operator(theme).is_none() {
         return Vec::new();
     }
