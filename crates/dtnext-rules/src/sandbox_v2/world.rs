@@ -5,6 +5,7 @@ use std::sync::LazyLock;
 
 mod events;
 mod report;
+mod story;
 
 const INACTIVE: i64 = 0;
 const ACTIVE: i64 = 1;
@@ -71,7 +72,13 @@ pub(super) fn initial(ctx: &mut Context<'_>) -> Result<()> {
     Ok(())
 }
 
-fn empty_dungeon(map_id: &str, day: i64, ap: i64, max_day: i64, season_days: i64) -> Value {
+pub(super) fn empty_dungeon(
+    map_id: &str,
+    day: i64,
+    ap: i64,
+    max_day: i64,
+    season_days: i64,
+) -> Value {
     json!({
         "game":{"mapId":map_id,"day":day,"maxDay":max_day,"ap":ap,"maxAp":ap},
         "map":{"season":{"type":0,"remain":season_days,"total":season_days},"zone":{},"node":{}},
@@ -218,6 +225,7 @@ fn create(ctx: &mut Context<'_>, guide: bool) -> Result<Value> {
     set_mode_runes(ctx);
     economy::sync_unlocks(ctx);
     if !guide {
+        story::initialize(ctx)?;
         record_days(ctx, 1);
         let initial_count = ctx.save["main"]["map"]["node"]
             .as_object()
@@ -300,6 +308,7 @@ fn set_mode_runes(ctx: &mut Context<'_>) {
 fn discard_ap(ctx: &mut Context<'_>) -> Result<Value> {
     ensure_active(ctx)?;
     let dungeon = active_dungeon(ctx);
+    battle::ensure_can_advance(ctx, dungeon)?;
     ctx.save[dungeon]["game"]["ap"] = json!(0);
     Ok(json!({}))
 }
@@ -307,6 +316,7 @@ fn discard_ap(ctx: &mut Context<'_>) -> Result<Value> {
 fn next_day(ctx: &mut Context<'_>) -> Result<Value> {
     ensure_active(ctx)?;
     let dungeon = active_dungeon(ctx);
+    battle::ensure_can_advance(ctx, dungeon)?;
     let from_day = number(&ctx.save[dungeon]["game"]["day"]);
     ensure!(
         number(&ctx.save[dungeon]["game"]["ap"]) == 0,
@@ -358,6 +368,7 @@ fn next_day(ctx: &mut Context<'_>) -> Result<Value> {
         ctx.save["status"]["state"] = json!(SETTLE_DATE);
     }
     if ordinary {
+        story::advance(ctx)?;
         record_days(ctx, next);
         save_archive(ctx, assessment)?;
         ctx.mission("SandboxCrossDay", 1, None)?;
@@ -417,13 +428,16 @@ fn settle_game(ctx: &mut Context<'_>) -> Result<Value> {
 }
 
 fn advance_season(ctx: &mut Context<'_>, dungeon: &str) -> bool {
+    if dungeon == "rift" {
+        return false;
+    }
     let season = &mut ctx.save[dungeon]["map"]["season"];
     let remain = number(&season["remain"]);
     if remain > 1 {
         season["remain"] = json!(remain - 1);
         return false;
     }
-    if flag(&ctx.save["status"]["isChallenge"]) || dungeon == "rift" {
+    if flag(&ctx.save["status"]["isChallenge"]) {
         return false;
     }
     let series = &ctx.data["gameConst"]["seasonTransitionLoop"];
@@ -487,6 +501,8 @@ fn load(ctx: &mut Context<'_>, req: &Value) -> Result<Value> {
         }
     }
     ctx.private["world"]["score"] = snapshot["score"].clone();
+    ctx.private["world"]["raid"] = snapshot["raid"].clone();
+    ctx.private["world"]["story"] = snapshot["story"].clone();
     ctx.save["status"]["state"] = json!(SETTLE_DATE);
     ctx.save["archive"]["loadTs"] = json!(ctx.now);
     ctx.save["archive"]["loadTimes"] =
@@ -534,8 +550,10 @@ fn save_archive(ctx: &mut Context<'_>, assessment: bool) -> Result<()> {
                 .map(|value| ((*key).into(), value.clone()))
         })
         .collect();
-    ctx.private["world"]["archives"][day.to_string()] =
-        json!({"save":values, "score":ctx.private["world"]["score"]});
+    ctx.private["world"]["archives"][day.to_string()] = json!({
+        "save":values, "score":ctx.private["world"]["score"],
+        "raid":ctx.private["world"]["raid"], "story":ctx.private["world"]["story"]
+    });
     trim_archives(ctx);
     Ok(())
 }
@@ -562,6 +580,7 @@ pub(super) fn complete_node(
     node_id: &str,
     won: bool,
 ) -> Result<()> {
+    let won = won && story::permits_node_clear(ctx, dungeon, node_id);
     let stage = stage_at(&mut ctx.save[dungeon], node_id)?;
     let current = number(&stage["state"]);
     stage["state"] = json!(current.max(if won { 2 } else { 1 }));
@@ -707,6 +726,21 @@ pub(super) fn battle_story(
     npc_output: &Value,
 ) -> Result<Vec<Value>> {
     events::battle_story(ctx, node_id, npc_output)
+}
+
+pub(super) fn battle_clear_story(
+    ctx: &mut Context<'_>,
+    node: &str,
+    output: &Value,
+    survived: bool,
+    bosses: &[String],
+    cleared_raids: &[String],
+) -> Result<Vec<Value>> {
+    story::battle_clear(ctx, node, output, survived, bosses, cleared_raids)
+}
+
+pub(super) fn story_blocks_battle(ctx: &Context<'_>, dungeon: &str, node: &str) -> bool {
+    story::blocks_battle(ctx, dungeon, node)
 }
 
 fn state(ctx: &Context<'_>) -> i64 {

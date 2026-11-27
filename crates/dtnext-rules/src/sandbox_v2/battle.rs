@@ -57,6 +57,29 @@ pub(super) fn trigger_raid(
     raid::trigger(ctx, dungeon, node, choice)
 }
 
+pub(super) fn spawn_story_raid(
+    ctx: &mut Context<'_>,
+    group: &str,
+    source: &str,
+    start: &str,
+    target: &str,
+    days: i64,
+) -> Result<()> {
+    raid::spawn_story(ctx, group, source, start, target, days)
+}
+
+pub(super) fn refresh_raid_conditions(ctx: &mut Context<'_>) -> Result<()> {
+    raid::refresh_conditions(ctx)
+}
+
+pub(super) fn ensure_can_advance(ctx: &Context<'_>, dungeon: &str) -> Result<()> {
+    ensure!(
+        raid::emergency(ctx, dungeon).is_none(),
+        "敌袭已抵达驻地，请先迎敌"
+    );
+    Ok(())
+}
+
 fn num(value: &Value) -> i64 {
     value.as_i64().unwrap_or_default()
 }
@@ -232,6 +255,16 @@ fn start(ctx: &mut Context<'_>, req: &Value, monthly: bool) -> Result<Value> {
         Some(entry) => field(entry, "nodeId")?,
         None => field(req, "nodeId")?,
     };
+    if !monthly {
+        ensure!(
+            !world::story_blocks_battle(ctx, dungeon, node),
+            "需先处理此处的剧情事件"
+        );
+        ensure!(
+            raid::emergency(ctx, dungeon).is_none_or(|home| home == node),
+            "敌袭已抵达驻地，请先迎敌"
+        );
+    }
     let previous = &ctx.private["battle"];
     if previous["dungeon"] == dungeon
         && previous["node"] == node
@@ -298,7 +331,7 @@ fn start(ctx: &mut Context<'_>, req: &Value, monthly: bool) -> Result<Value> {
     }
     challenge::extra_runes(ctx, &mut runes);
     if dungeon == "rift" {
-        rift::extra_runes(ctx, &mut runes);
+        rift::extra_runes(ctx, node, &mut runes);
     }
     if let Some(entry) = month_entry {
         if let Some(group) = entry["conditionGroup"].as_str() {
@@ -332,7 +365,9 @@ fn start(ctx: &mut Context<'_>, req: &Value, monthly: bool) -> Result<Value> {
         if node_stage.is_null() {
             *node_stage = json!({"id": stage_id, "state": 0, "view": "", "action": []});
         }
-        node_stage["state"] = json!(num(&node_stage["state"]).max(1));
+        if rush.is_empty() {
+            node_stage["state"] = json!(num(&node_stage["state"]).max(1));
+        }
     }
     let id = battle_uuid(ctx, node);
     let login_time = crate::tower::login_time_of(ctx.player);

@@ -1,3 +1,5 @@
+mod talent;
+
 use std::collections::hash_map::DefaultHasher;
 use std::hash::{Hash, Hasher};
 
@@ -245,7 +247,7 @@ fn start(ctx: &mut Context<'_>, node: &str, inst: &str) -> Result<Value> {
         sequence & 0xfff,
         (random_id ^ sequence as u64) & 0xffffffffffff
     );
-    let mut roster = vec![start_row(inst, racer)];
+    let mut roster = vec![start_row(ctx, inst, racer)];
     let mut standings = vec![finish_row(inst, racer)];
     let choices: Vec<_> = ctx.data["racingData"]["racerBasicInfo"]
         .as_object()
@@ -259,7 +261,7 @@ fn start(ctx: &mut Context<'_>, node: &str, inst: &str) -> Result<Value> {
             choices[(random(ctx, (&battle_id, index)) % choices.len() as u64) as usize];
         let racer = json!({"id":id,"attrib":conf["attributeMaxValue"],"name":name(ctx, &format!("{battle_id}/{inst}"))?,
             "skill":{"born":born_talent(id),"learned":""}});
-        roster.push(start_row(&inst, &racer));
+        roster.push(start_row(ctx, &inst, &racer));
         standings.push(finish_row(&inst, &racer));
     }
     roster.sort_by_key(|row| random(ctx, (&battle_id, row["inst"].as_str().unwrap_or(""))));
@@ -478,25 +480,10 @@ fn name(ctx: &Context<'_>, seed: &str) -> Result<Value> {
     Ok(json!({"prefix":pick(0)?,"suffix":pick(1)?}))
 }
 
-fn start_row(inst: &str, racer: &Value) -> Value {
-    let mut attributes = racer["attrib"].as_array().cloned().unwrap_or_default();
-    // Static bonuses can be applied directly. Triggered talents need the battle blackboard.
-    let bonuses: &[(usize, i64)] = match racer["skill"]["learned"].as_str().unwrap_or("") {
-        "talent_racing_2" => &[(0, 5)],
-        "talent_racing_6" => &[(0, 3), (1, 5)],
-        "talent_racing_9" => &[(1, 7)],
-        "talent_racing_16" => &[(2, 10)],
-        "talent_racing_17" => &[(3, 7)],
-        "talent_racing_18" => &[(2, 7), (3, 5)],
-        _ => &[],
-    };
-    for &(index, bonus) in bonuses {
-        if let Some(value) = attributes.get_mut(index) {
-            *value = json!(value.as_i64().unwrap_or(0).saturating_add(bonus));
-        }
-    }
-    json!({"inst":inst,"id":racer["id"],"attrib":attributes,
-        "skill":{"born":null,"learned":null}})
+fn start_row(ctx: &Context<'_>, inst: &str, racer: &Value) -> Value {
+    let learned = talent::learned(ctx, racer["skill"]["learned"].as_str().unwrap_or(""));
+    json!({"inst":inst,"id":racer["id"],"attrib":racer["attrib"],
+        "skill":{"born":null,"learned":learned}})
 }
 
 fn finish_row(inst: &str, racer: &Value) -> Value {

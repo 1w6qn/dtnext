@@ -65,13 +65,16 @@ fn apply_entities(
     dungeon: &str,
     node: &str,
     output: &Value,
+    enemy_rush: bool,
 ) -> (bool, bool, Vec<String>) {
     let mut target_cleared = false;
     let mut base_lost = false;
     let mut bosses = Vec::new();
     let state = &mut ctx.save[dungeon]["stage"]["node"][node];
-    if let Some(map) = output["exploredMap"].as_str().filter(|s| s.len() <= 16_384) {
-        state["view"] = json!(map);
+    if !enemy_rush {
+        if let Some(map) = output["exploredMap"].as_str().filter(|s| s.len() <= 16_384) {
+            state["view"] = json!(map);
+        }
     }
     for entry in list(&output["entityStatus"]).iter().take(4096) {
         let Some(id) = entry["key"]["entityId"]
@@ -85,6 +88,9 @@ fn apply_entities(
         };
         let value = &entry["value"];
         let group = entity_group(ctx.data, id);
+        if enemy_rush && !matches!(group, "base" | "port" | "gate") {
+            continue;
+        }
         let dead = flag(&value["isDead"]);
         let hp = value["hpRatio"].as_i64().unwrap_or(10_000).clamp(0, 10_000);
         let hp = if dead { 0 } else { hp };
@@ -118,7 +124,10 @@ fn apply_entities(
             entities.push(entity);
         }
     }
-    for info in list(&output["killedEnemies"]).iter().take(4096) {
+    for info in list(&output["killedEnemies"])
+        .iter()
+        .take(if enemy_rush { 0 } else { 4096 })
+    {
         if (3..=4).contains(&list(info).len()) && list(info).iter().all(|v| v.as_u64().is_some()) {
             append_once(&mut state["actionKill"], info.clone());
         }
@@ -374,15 +383,31 @@ pub(super) fn finish_world(
 ) -> Result<Value> {
     let dungeon = field(pending, "dungeon")?;
     let node = field(pending, "node")?;
+    let is_rush = !list(&pending["rush"]).is_empty();
     let first = num(&ctx.save[dungeon]["stage"]["node"][node]["state"]) < 2;
-    let (target_cleared, base_lost, bosses) = apply_entities(ctx, dungeon, node, output);
+    let (target_cleared, base_lost, bosses) = apply_entities(ctx, dungeon, node, output, is_rush);
     let costs = apply_construction(ctx, dungeon, node, pending, output)?;
-    let (rewards, captured) = drops(ctx, dungeon, node, output)?;
-    let raids = raid::settle(ctx, dungeon, node, &pending["rush"], output);
-    let succeeded = won || target_cleared;
-    let random = random_rewards(ctx, pending, succeeded, first)?;
+    let (mut rewards, captured) = if is_rush {
+        (Items::new(), 0)
+    } else {
+        drops(ctx, dungeon, node, output)?
+    };
+    let raids = raid::settle(ctx, dungeon, node, &pending["rush"], output, won);
+    for (item, count) in &raids.rewards {
+        economy::change_item(ctx, item, *count)?;
+        accrue(&mut rewards, item, *count);
+    }
+    let succeeded = !base_lost
+        && if is_rush {
+            raids.cleared > 0 || won
+        } else {
+            won || target_cleared
+        };
+    let random = random_rewards(ctx, pending, succeeded && !is_rush, first)?;
     let mut push = Vec::new();
-    world::complete_node(ctx, dungeon, node, succeeded)?;
+    if !is_rush || target_cleared && succeeded {
+        world::complete_node(ctx, dungeon, node, succeeded)?;
+    }
     if dungeon == "rift" {
         rift::battle_progress(
             ctx, node, output, kills, captured, &rewards, &bosses, &raids, base_lost,
@@ -394,7 +419,18 @@ pub(super) fn finish_world(
             challenge::mark_settlement(ctx);
         }
     } else {
+        push.extend(world::battle_clear_story(
+            ctx,
+            node,
+            output,
+            !base_lost,
+            &bosses,
+            &raids.cleared_sources,
+        )?);
         push.extend(world::battle_story(ctx, node, &output["npcOutput"])?);
+        if !is_rush {
+            raid::record_crabs(ctx, output)?;
+        }
         if base_lost {
             ctx.save["status"]["state"] = json!(3);
         }
@@ -408,9 +444,8 @@ pub(super) fn finish_world(
             ctx.record_battle_operator(id);
         }
     }
-    let rush = !list(&pending["rush"]).is_empty();
     let mut response = json!({"success": succeeded, "rewards": bundles(&rewards), "randomRewards": bundles(&random),
-        "costItems": bundles(&costs), "isEnemyRush": rush, "enemyRushCount": if rush { json!([raids.current, raids.total]) } else { json!([]) }});
+        "costItems": bundles(&costs), "isEnemyRush": is_rush, "enemyRushCount": if is_rush { json!([raids.current, raids.total]) } else { json!([]) }});
     if !push.is_empty() {
         response["pushMessage"] = json!(push);
     }
