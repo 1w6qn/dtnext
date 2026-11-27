@@ -32,11 +32,15 @@ enum Raw {
     /// 自有字节（导入时规范化出来的分区）。
     Owned(Arc<Vec<u8>>),
     /// 低内存模式下的分区，解压后仍是原来的 JSON。
-    Packed { bytes: Arc<[u8]>, json_len: usize },
+    Packed {
+        bytes: Arc<[u8]>,
+        json_len: usize,
+        from_tree: bool,
+    },
 }
 
 impl Raw {
-    fn try_pack(json: &[u8]) -> Option<Self> {
+    fn try_pack(json: &[u8], from_tree: bool) -> Option<Self> {
         // 小分区的压缩收益有限，避免给频繁读取的状态字段增加解压开销。
         if json.len() < 4096 {
             return None;
@@ -45,6 +49,7 @@ impl Raw {
         (bytes.len() < json.len()).then(|| Self::Packed {
             bytes: bytes.into(),
             json_len: json.len(),
+            from_tree,
         })
     }
 
@@ -60,7 +65,7 @@ impl Raw {
         match self {
             Raw::Shared(buffer, range) => out.extend_from_slice(&buffer[range.clone()]),
             Raw::Owned(bytes) => out.extend_from_slice(bytes),
-            Raw::Packed { bytes, json_len } => {
+            Raw::Packed { bytes, json_len, .. } => {
                 let start = out.len();
                 out.resize(start + *json_len, 0);
                 let written = lz4_flex::decompress_into(bytes, &mut out[start..])
@@ -74,7 +79,7 @@ impl Raw {
         match self {
             Raw::Shared(buffer, range) => Obj::parse_object(&buffer[range.clone()]),
             Raw::Owned(bytes) => Obj::parse_object(bytes),
-            Raw::Packed { bytes, json_len } => {
+            Raw::Packed { bytes, json_len, .. } => {
                 let json = lz4_flex::decompress(bytes, *json_len)?;
                 Obj::parse_object(&json)
             }
@@ -104,7 +109,7 @@ struct Partition {
     key: String,
     /// 带引号、已转义的 JSON 键（避免每次拼接重新转义）。
     key_json: Vec<u8>,
-    /// 惰性解析前使用的 JSON 字节。
+    /// 原始分区字节，或与解析树相符的压缩字节。
     raw: Option<Raw>,
     /// 类型化槽树（被修改或深读取过）。
     tree: Option<Arc<Obj>>,
@@ -136,10 +141,10 @@ impl Partition {
 
     /// 追加本分区的紧凑 JSON 字节（未改的 raw 直拷，槽树则直接编码）。
     fn write_into(&self, out: &mut Vec<u8>) {
-        if let Some(tree) = &self.tree {
-            tree.encode(out);
-        } else if let Some(raw) = &self.raw {
+        if let Some(raw) = &self.raw {
             raw.write_into(out);
+        } else if let Some(tree) = &self.tree {
+            tree.encode(out);
         } else {
             out.extend_from_slice(b"{}");
         }
@@ -151,15 +156,16 @@ impl Partition {
         out
     }
 
-    /// 取槽树（首次访问时从原始字节解析，解析成功后 raw 失效）。
     fn tree_ref(&mut self) -> Result<&Obj> {
         if self.tree.is_none() {
             let tree = match self.raw.as_ref() {
                 Some(raw) => raw.parse_object()?,
                 None => Obj::empty(),
             };
-            // 解析失败仍须保留原字节：加载期修复需要原值，读取失败不能变成清空分区。
-            self.raw = None;
+            // 解析导入字节可能规范化对象的键。由槽树编码的压缩字节可跨只读访问复用。
+            if !matches!(self.raw, Some(Raw::Packed { from_tree: true, .. })) {
+                self.raw = None;
+            }
             self.tree = Some(Arc::new(tree));
         }
         Ok(self.tree.as_deref().expect("tree is present"))
@@ -168,7 +174,13 @@ impl Partition {
     /// 快照共享期间只在写入所属分区时复制槽树。
     fn tree_mut(&mut self) -> Result<&mut Obj> {
         self.tree_ref()?;
+        self.raw = None;
         Ok(Arc::make_mut(self.tree.as_mut().expect("tree is present")))
+    }
+
+    fn has_reusable_content(&self) -> bool {
+        self.raw.is_some()
+            || self.tree.as_ref().is_some_and(|tree| Arc::strong_count(tree) > 1)
     }
 }
 
@@ -286,11 +298,10 @@ impl PlayerState {
             return false;
         };
         let (left, right) = (&self.parts[left], &other.parts[right]);
-        match (&left.tree, &right.tree, &left.raw, &right.raw) {
-            (Some(left), Some(right), _, _) => Arc::ptr_eq(left, right),
-            (_, _, Some(left), Some(right)) => left.shares_bytes(right),
-            _ => false,
-        }
+        let same_tree = matches!((&left.tree, &right.tree),
+            (Some(left), Some(right)) if Arc::ptr_eq(left, right));
+        same_tree || matches!((&left.raw, &right.raw),
+            (Some(left), Some(right)) if left.shares_bytes(right))
     }
 
     /// 释放派生缓存和解析树，保留分区内容、版本及两类脏位。
@@ -298,13 +309,18 @@ impl PlayerState {
         self.full = None;
         for part in &mut self.parts {
             if let Some(tree) = part.tree.take() {
+                if part.raw.is_some() {
+                    continue;
+                }
                 let mut json = Vec::with_capacity(part.size_hint);
                 tree.encode(&mut json);
                 drop(tree);
                 part.size_hint = json.len();
-                part.raw = Some(Raw::try_pack(&json).unwrap_or_else(|| Raw::Owned(Arc::new(json))));
+                part.raw = Some(
+                    Raw::try_pack(&json, true).unwrap_or_else(|| Raw::Owned(Arc::new(json))),
+                );
             } else if let Some(Raw::Owned(json)) = &part.raw {
-                if let Some(packed) = Raw::try_pack(json) {
+                if let Some(packed) = Raw::try_pack(json, false) {
                     part.raw = Some(packed);
                 }
             }
@@ -546,11 +562,7 @@ impl PlayerState {
             return Ok(false);
         }
         let part = &mut self.parts[idx];
-        if part
-            .tree
-            .as_ref()
-            .is_some_and(|tree| Arc::strong_count(tree) > 1 && !tree.contains_at(rest))
-        {
+        if part.has_reusable_content() && !part.tree_ref()?.contains_at(rest) {
             return Ok(false);
         }
         let removed = part.tree_mut()?.remove_at(rest);
@@ -895,12 +907,8 @@ impl PlayerState {
             }
         } else {
             let part = &mut self.parts[idx];
-            let unchanged = part
-                .tree
-                .as_ref()
-                .filter(|tree| Arc::strong_count(tree) > 1)
-                .and_then(|tree| tree.get_at(rest))
-                .is_some_and(|old| old.matches_write(&next));
+            let unchanged = part.has_reusable_content()
+                && part.tree_ref()?.get_at(rest).is_some_and(|old| old.matches_write(&next));
             !unchanged && part.tree_mut()?.set_at(rest, next)?
         };
         if changed {
