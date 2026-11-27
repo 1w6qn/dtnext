@@ -4,6 +4,16 @@ use serde::{Deserialize, Serialize};
 
 use super::*;
 
+mod divine;
+pub(super) mod agent;
+pub(super) mod relic_exchange;
+pub(super) use divine::{
+    battle_stage as divine_battle_stage, begin as begin_divine, choice_available as divine_choice_available,
+    followup as divine_followup, next_scene as divine_next_scene, project_options as divine_project_options,
+    scene_options as divine_scene_options,
+    trial_failure as divine_trial_failure,
+};
+
 const THEME: &str = "rogue_5";
 const GOLD: &str = "rogue_5_gold";
 const TICKET: &str = "rogue_5_divinationkit";
@@ -908,6 +918,10 @@ pub fn copper_command(
     let mut result = CopperDraw::default();
     match command {
         CopperCommand::Redraw { freeze_indexes } => {
+            let front = &current["player"]["pending"][0];
+            if divine::pending(&mut candidate, front) {
+                return Err(RuleError::bad_request("事件投钱检定不能重投"));
+            }
             result = prepare_redraw(
                 &mut candidate,
                 pkg,
@@ -920,15 +934,22 @@ pub fn copper_command(
         }
         CopperCommand::ConfirmDraw => {
             let event = remove_event(&mut current, "DRAW_COPPER")?;
-            apply_draw_rewards(
-                &mut candidate,
-                pkg,
-                &coins,
-                &mut current,
-                &event["content"]["drawCopper"],
-                now,
-            )?;
-            run_counter_add(&mut candidate, &["copperDraws"], 1);
+            if divine::confirm(&mut candidate, pkg, &mut current, &event, now)? {
+                candidate.set_value(&["rlv2", "current", "buff"], current["buff"].clone())?;
+            } else {
+                apply_draw_rewards(
+                    &mut candidate,
+                    pkg,
+                    &coins,
+                    &mut current,
+                    &event["content"]["drawCopper"],
+                    now,
+                )?;
+                super::jiyuan_combat::confirm_divine_draw(
+                    &mut candidate, pkg, &mut current, &event["content"]["drawCopper"], now,
+                )?;
+                run_counter_add(&mut candidate, &["copperDraws"], 1);
+            }
         }
         CopperCommand::Change { index } => {
             let event = remove_event(&mut current, "CHANGE_COPPER")?;
@@ -1019,6 +1040,7 @@ pub fn copper_command(
     } else {
         "PENDING"
     });
+    super::jiyuan_combat::update_copper_owned(pkg, &mut current);
     let map_before = current["map"].clone();
     project_node_refresh(pkg, &mut current);
     if current["map"] != map_before {
@@ -1030,6 +1052,7 @@ pub fn copper_command(
         &["rlv2", "current", "inventory"],
         current["inventory"].take(),
     )?;
+    super::jiyuan_progress::update_challenge(&mut candidate, pkg)?;
     *state = candidate;
     Ok(result)
 }
@@ -1102,7 +1125,24 @@ fn apply_draw_rewards(
     draw: &Value,
     now: i64,
 ) -> Result<(), RuleError> {
-    let buffs = draw["copper"]
+    let buffs = drawn_buffs(pkg, coins, current, draw)
+        .into_iter()
+        .filter(|buff| matches!(buff.key.as_str(), "immediate_reward" | "immediate_cost"));
+    apply_reward_buffs(state, pkg, current, buffs, now)
+}
+
+pub(super) fn newly_drawn_buffs(pkg: &Package, current: &Value, draw: &Value) -> Vec<RelicBuff> {
+    let Some(module) = document(pkg, "Copper") else { return Vec::new() };
+    drawn_buffs(pkg, &records(&module, "CopperData"), current, draw)
+}
+
+fn drawn_buffs(
+    pkg: &Package,
+    coins: &BTreeMap<&str, Record<'_>>,
+    current: &Value,
+    draw: &Value,
+) -> Vec<RelicBuff> {
+    draw["copper"]
         .as_array()
         .into_iter()
         .flatten()
@@ -1111,12 +1151,34 @@ fn apply_draw_rewards(
         .filter_map(|index| current["module"]["copper"]["bag"][index]["id"].as_str())
         .filter_map(|id| coins.get(id))
         .flat_map(|coin| coin_buffs(pkg, coin))
-        .filter(|buff| {
-            matches!(buff.key.as_str(), "immediate_reward" | "immediate_cost")
-                && buff.text("trig_type").as_deref() == Some("TAKE_OUT")
-        })
-        .collect::<Vec<_>>();
-    apply_reward_buffs(state, pkg, current, buffs.into_iter(), now)
+        .filter(|buff| buff.text("trig_type").as_deref() == Some("TAKE_OUT"))
+        .collect()
+}
+
+pub(super) fn lucky_counts(
+    pkg: &Package,
+    current: &Value,
+    slots: Option<&[Value]>,
+    drawn_only: bool,
+) -> BTreeMap<&'static str, i64> {
+    let mut counts = BTreeMap::new();
+    let Some(module) = document(pkg, "Copper") else { return counts };
+    let Some(bag) = current["module"]["copper"]["bag"].as_object() else { return counts };
+    let coins = records(&module, "CopperData");
+    for (index, item) in bag {
+        if drawn_only && !drawn(item)
+            || slots.is_some_and(|slots| !slots.iter().any(|slot| slot.as_str() == Some(index)))
+        {
+            continue;
+        }
+        let Some(coin) = item["id"].as_str().and_then(|id| coins.get(id)) else { continue };
+        for kind in ["LOW", "MID", "HIGH"] {
+            if coin.str("LuckyLevel") == Some(kind) || coin.bool("IsAllLuckyLevel") == Some(true) {
+                *counts.entry(kind).or_insert(0) += 1;
+            }
+        }
+    }
+    counts
 }
 
 fn apply_reward_buffs(
@@ -1177,7 +1239,7 @@ pub(super) fn active_buffs(pkg: &Package, current: &Value) -> Vec<RelicBuff> {
                     Some("TAKE_OUT") => drawn(item),
                     Some("GAIN") => matches!(
                         buff.key.as_str(),
-                        "node_finish_reward" | "battle_extra_drop"
+                        "node_finish_reward" | "battle_extra_drop" | "node_extra_exp" | "unlock_system"
                     ),
                     _ => false,
                 })

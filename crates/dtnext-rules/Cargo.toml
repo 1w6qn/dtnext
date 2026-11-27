@@ -16,3 +16,4 @@ cbc = { workspace = true }
 hex = { workspace = true }
 base64 = { workspace = true }
 rand = { workspace = true }
+zip = { workspace = true }

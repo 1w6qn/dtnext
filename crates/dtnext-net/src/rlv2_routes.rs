@@ -294,9 +294,13 @@ pub(super) async fn dispatch(
             parse!(RoguelikeReadStepZeroRequest);
             Rlv2Command::GridZoneReadStepZero
         }
-        Handler::Rlv2BattleFinish => Rlv2Command::BattleFinish {
-            data: parse!(RoguelikeFinishBattleRequest).data,
-        },
+        Handler::Rlv2BattleFinish => {
+            let req = parse!(RoguelikeFinishBattleRequest);
+            Rlv2Command::BattleFinish {
+                data: req.data,
+                sky_snapshot: req.rlv2_data["battleSnapshot"].as_str().map(str::to_owned),
+            }
+        }
         Handler::Rlv2ChooseBattleReward => {
             let req = parse!(RoguelikeSelectRewardRequest);
             Rlv2Command::ChooseBattleReward {

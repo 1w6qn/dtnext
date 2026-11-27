@@ -412,7 +412,7 @@ fn make_zones(
             let scene = match kind.name {
                 "TRIAL_GATE" if layout == Layout::Jinxi => Some("scene_ro5_lokksp_enter".to_owned()),
                 "TRIAL_GATE" => {
-                    let stems = ["12", "13", "14", "23", "24", "34"];
+                    let stems = ["12", "13", "14", "23", "24", "34", "16", "26", "36", "46", "56"];
                     let variant = rng_below(rng, stems.len());
                     let scene = format!("scene_ro5_lokk{}_enter", stems[variant]);
                     if zone_id == "zone_sky_1" && ending_gate.is_none() {
@@ -582,6 +582,9 @@ pub(in crate::rlv2) fn choice_condition(
         player["property"]["population"]["cost"].as_i64().unwrap_or_default()
     } else if condition.contains("票券") {
         current["inventory"]["consumable"]["rogue_5_divinationkit"].as_i64().unwrap_or_default()
+    } else if condition.contains("烛火") {
+        return player["cursor"]["zone"].as_i64().filter(|zone| is_zone(current, *zone))
+            .map(|zone| ap(current, zone) <= threshold);
     } else if condition.contains("生命值上限") {
         player["property"]["hp"]["max"].as_i64().unwrap_or_default()
     } else if condition.contains("生命值") {
@@ -591,8 +594,10 @@ pub(in crate::rlv2) fn choice_condition(
     };
     if condition.contains("大于等于") {
         Some(resource >= threshold)
-    } else {
+    } else if condition.contains("小于等于") {
         Some(resource <= threshold)
+    } else {
+        Some(resource == threshold)
     }
 }
 

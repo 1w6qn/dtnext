@@ -28,7 +28,7 @@ pub enum Rlv2Command {
         squad: serde_json::Value,
     },
     /// /rlv2/battleFinish（WAL op=221；payload 为解密后的权威战报结果）。
-    BattleFinish { data: String },
+    BattleFinish { data: String, sky_snapshot: Option<String> },
     /// /rlv2/chooseBattleReward（WAL op=222；payload {index,sub}）。
     ChooseBattleReward { index: i64, sub: i64 },
     /// /rlv2/finishBattleReward（WAL op=223；payload 空）。

@@ -25,6 +25,8 @@ pub struct BattleOutcome {
     pub blackstream_artifact_kills: i64,
     pub blackstream_hp_left: Option<i64>,
     pub phantom: super::phantom_battle::PhantomBattleFacts,
+    pub sky_snapshot: Option<super::portal::sky_battle::SkyBattleSnapshot>,
+    pub sky_counts: Option<[i32; 2]>,
 }
 
 impl BattleOutcome {
@@ -272,7 +274,6 @@ pub(super) fn start_battle_at_node(
             }
         }
     }
-    let battle_id = battle_id_for(now, &theme, zone, x, y);
     {
         let node = map
             .get_mut("zones")
@@ -292,6 +293,12 @@ pub(super) fn start_battle_at_node(
     // moveAndBattleStart 揭示目标列与紧邻的下一列（官方 1675/1689/1703）。
     recompute_fog(state, &zone_key, &mut map, &[x, x + 1])?;
     let event_index = next_event_index(state)?;
+    let sky_battle = sky_zone && stage_id.starts_with("ro5_sv_");
+    let battle_id = if sky_battle {
+        battle_id_for(now, &format!("{theme}|{event_index}"), zone, x, y)
+    } else {
+        battle_id_for(now, &theme, zone, x, y)
+    };
     let sanity = state
         .get(&["rlv2", "current", "module", "san", "sanity"])
         .and_then(|value| value.as_i64())
@@ -310,6 +317,12 @@ pub(super) fn start_battle_at_node(
         super::monthly::visit_node(state, pkg, node_type);
     }
     let mut runes = super::training_effects::battle_runes(state, pkg, &theme, zone);
+    if theme == "rogue_5" {
+        runes.extend(super::jiyuan_combat::battle_runes(pkg, &current, &stage_id, zone));
+        if super::jiyuan_combat::update_copper_owned(pkg, &mut current) {
+            state.set_value(&["rlv2", "current", "inventory", "relic"], current["inventory"]["relic"].clone())?;
+        }
+    }
     if theme == "rogue_1" {
         runes.extend(super::development::phantom_battle_runes(state, pkg));
     }
@@ -333,8 +346,12 @@ pub(super) fn start_battle_at_node(
         } }
     }]);
     if theme == "rogue_5" {
-        player["pending"][0]["content"]["battle"]["enemyHpInfo"] =
-            super::jiyuan::enemy_hp_info(state);
+        let battle = &mut player["pending"][0]["content"]["battle"];
+        if sky_battle {
+            super::portal::sky_battle::prepare(state, &zone_key, &node_index, &stage_id, now, battle)?;
+        } else {
+            battle["enemyHpInfo"] = super::jiyuan::enemy_hp_info(state);
+        }
     }
     if theme == "rogue_1" {
         super::monthly::visit_node(state, pkg, node_type);
@@ -548,6 +565,14 @@ fn start_queued_battle_inner(
     battle.insert("state".to_string(), json!(1));
     if theme == "rogue_5" {
         battle.insert("enemyHpInfo".into(), super::jiyuan::enemy_hp_info(state));
+        let mut runes = super::training_effects::battle_runes(state, pkg, &theme, zone);
+        if let Some(mut current) = state.get(&["rlv2", "current"]) {
+            runes.extend(super::jiyuan_combat::battle_runes(pkg, &current, &stage, zone));
+            if super::jiyuan_combat::update_copper_owned(pkg, &mut current) {
+                state.set_value(&["rlv2", "current", "inventory", "relic"], current["inventory"]["relic"].clone())?;
+            }
+        }
+        battle.insert("unKeepBuff".into(), json!(runes));
     }
     if theme == super::sarkaz::THEME {
         let mut runes = super::sarkaz::development_runes(state, pkg);
@@ -641,6 +666,7 @@ pub fn battle_finish_with_data(
     pkg: &Package,
     now: i64,
     data: &str,
+    sky_snapshot: Option<&str>,
 ) -> Result<(BattleOutcome, BattleFinishOutcome), RuleError> {
     let login_time = crate::tower::login_time_of(state);
     let report = crate::tower::decrypt_battle_data(data, login_time)
@@ -675,7 +701,18 @@ pub fn battle_finish_with_data(
         }
         result
     }
+    let active = crate::ext::ext_get(state, &["rlv2", "battle"]);
+    let sky_battle = active.as_ref().is_some_and(|battle| {
+        battle["stage"].as_str().is_some_and(|stage| stage.starts_with("ro5_sv_"))
+    });
+    if sky_battle
+        && report["battleId"].as_str() != active.as_ref().and_then(|battle| battle["battleId"].as_str())
+    {
+        return Err(RuleError::bad_request("战报与当前祸乱战斗不匹配"));
+    }
     let outcome = BattleOutcome {
+        sky_snapshot: sky_snapshot.filter(|_| sky_battle).and_then(super::portal::sky_battle::decode),
+        sky_counts: sky_battle.then(|| super::portal::sky_battle::counts(&report)).flatten(),
         complete_state: report
             .get("completeState")
             .and_then(Value::as_i64)
@@ -855,9 +892,12 @@ fn battle_finish_inner(
     let sarkaz_draw = sarkaz_duel && outcome.jiyuan.duel_result == 2
         && !outcome.give_up && !outcome.interrupt;
     let jiyuan_duel = theme == "rogue_5" && super::jiyuan::duel(stage);
+    let jiyuan_draw = jiyuan_duel && outcome.jiyuan.duel_result == 2
+        && !outcome.give_up && !outcome.interrupt;
     let jiyuan_recall = theme == "rogue_5" && stage == super::jiyuan::RECALL_STAGE;
-    let jiyuan_instrument = theme == "rogue_5"
-        && state.get(&["rlv2", "current"]).is_some_and(|current| super::jiyuan::has_instrument(&current));
+    let rl05_base = (theme == "rogue_5")
+        .then(|| super::jiyuan_combat::base_rewards(stage, zone, node_type))
+        .flatten();
     let mut victory = if duel || sky_battle {
         outcome.perfect() && !outcome.give_up && !outcome.interrupt
     } else if sarkaz_duel {
@@ -882,6 +922,19 @@ fn battle_finish_inner(
         add_property_i64(&mut player, "shield", -battle_damage.0);
         add_hp(&mut player, "current", -battle_damage.1);
         victory &= hp > battle_damage.1;
+    }
+    if theme == "rogue_5" && !candle_trial && !jiyuan_duel && !sky_battle
+        && !outcome.give_up && !outcome.interrupt
+    {
+        if let Some(left) = outcome.blackstream_hp_left {
+            let shield = player["property"]["shield"].as_i64().unwrap_or(0).max(0);
+            let hp = player["property"]["hp"]["current"].as_i64().unwrap_or(0).max(0);
+            let loss = hp.saturating_add(shield).saturating_sub(left).max(0);
+            battle_damage = (loss.min(shield), loss.saturating_sub(shield).min(hp));
+            add_property_i64(&mut player, "shield", -battle_damage.0);
+            add_hp(&mut player, "current", -battle_damage.1);
+            victory &= hp > battle_damage.1;
+        }
     }
     let mut observed_hp_loss = None;
     let phantom = if theme == "rogue_1" {
@@ -1069,7 +1122,10 @@ fn battle_finish_inner(
         } else {
             &[]
         };
-        super::jiyuan::apply_battle_candles(state, &snapshot, candle_chars)?;
+        let gained = super::jiyuan::apply_battle_candles(state, &snapshot, candle_chars)?;
+        if theme == "rogue_5" {
+            super::jiyuan_combat::advance_battle_layers(state, pkg, sky_battle, gained)?;
+        }
     }
     if theme == "rogue_6" && !outcome.give_up && !outcome.interrupt {
         let mut current = state
@@ -1174,7 +1230,7 @@ fn battle_finish_inner(
         };
         let rows = player_level_table(&detail);
         let mut property = player.get("property").cloned().unwrap_or_else(|| json!({}));
-        let mut earn = if candle_trial || jiyuan_duel || jiyuan_recall || !victory {
+        let mut earn = if !victory {
             json!({"damage":0,"hp":0,"shield":0,"exp":0,"populationMax":0,"squadCapacity":0,"maxHpUp":0})
         } else {
             let unlocked = (theme == "rogue_6")
@@ -1182,9 +1238,6 @@ fn battle_finish_inner(
                 .flatten();
             let mut exp_bonus =
                 super::development::display_values(pkg, unlocked.as_ref(), "display_exp");
-            if jiyuan_instrument {
-                exp_bonus.push(-50);
-            }
             if theme == "rogue_1" {
                 exp_bonus.push(super::development::phantom_display_total(state, pkg, "display_exp"));
                 if let Some(current) = state.get(&["rlv2", "current"]) {
@@ -1216,6 +1269,14 @@ fn battle_finish_inner(
                 if theme == "rogue_1" {
                     super::phantom_battle::base_rewards(stage, zone, node_type, outcome.perfect())
                         .map(|(exp, _)| exp)
+                } else if theme == "rogue_5" {
+                    let base = rl05_base.map_or(0, |(exp, _)| exp);
+                    let bonus = if let Some(current) = state.get(&["rlv2", "current"]) {
+                        super::jiyuan_combat::exp_bonus(state, pkg, &current, stage, node_type)
+                    } else {
+                        Vec::new()
+                    };
+                    Some(super::jiyuan_combat::apply_bonus(base, &bonus))
                 } else {
                     rl06_base.map(|(exp, _)| exp)
                 },
@@ -1268,6 +1329,17 @@ fn battle_finish_inner(
         }
         let before_level = player["property"]["level"].as_i64().unwrap_or(1);
         player["property"] = property;
+        let mut rl05_loot = (0, 0);
+        if theme == "rogue_5" && victory {
+            if let Some(current) = state.get(&["rlv2", "current"]) {
+                if !jiyuan_duel {
+                    super::jiyuan_combat::battle_recovery(pkg, &current, &mut player, &mut earn);
+                }
+                rl05_loot = super::jiyuan_combat::settle_battle_loot(
+                    state, pkg, &current, outcome, &mut player, &mut earn,
+                );
+            }
+        }
         if theme == super::sarkaz::THEME {
             let mut current = super::sarkaz::current(state)?;
             let level = player["property"]["level"].as_i64().unwrap_or(before_level);
@@ -1303,6 +1375,13 @@ fn battle_finish_inner(
                 "rewards": if sarkaz_draw {
                     let current = super::sarkaz::current(state)?;
                     super::sarkaz::battle_rewards(pkg, &current, now, snapshot["battleId"].as_str().unwrap_or_default(), node_type, outcome, true)
+                } else if jiyuan_draw {
+                    let mut rewards = super::jiyuan_combat::duel_rewards(
+                        &detail, &Value::Null, outcome.jiyuan.duel_group, false, now,
+                        snapshot["battleId"].as_str().unwrap_or_default(),
+                    );
+                    super::jiyuan_combat::tag_rewards(&mut rewards, (0, 0));
+                    rewards
                 } else if !victory {
                     Vec::new()
                 } else if hunt && !hunt_boss {
@@ -1344,12 +1423,16 @@ fn battle_finish_inner(
                 } else if sky_battle {
                     let current = state.get(&["rlv2", "current"])
                         .ok_or_else(|| RuleError::internal("岁兽残识对局缺失"))?;
-                    super::portal::sky_battle_rewards(
+                    let mut rewards = super::portal::sky_battle_rewards(
                         &detail,
                         &current,
                         now,
                         snapshot["battleId"].as_str().unwrap_or_default(),
-                    )
+                    );
+                    super::jiyuan_combat::append_gold(pkg, &current, rl05_base.map_or(0, |base| base.1), &mut rewards);
+                    super::jiyuan_copper::battle_drops(pkg, &current, &mut rewards);
+                    super::jiyuan_combat::tag_rewards(&mut rewards, rl05_loot);
+                    rewards
                 } else if theme == super::sarkaz::THEME {
                     let current = super::sarkaz::current(state)?;
                     let battle_id = snapshot["battleId"].as_str().unwrap_or_default();
@@ -1357,13 +1440,22 @@ fn battle_finish_inner(
                     super::battle_reward::append_recruit_ticket_rewards(state, pkg, &detail, &theme, now, battle_id, &mut rewards)?;
                     rewards
                 } else if theme == "rogue_5" {
+                    let mut rewards = Vec::new();
+                    if let Some(current) = state.get(&["rlv2", "current"]) {
+                        super::jiyuan_combat::append_gold(pkg, &current, rl05_base.map_or(0, |base| base.1), &mut rewards);
+                        if jiyuan_duel {
+                            rewards.extend(super::jiyuan_combat::duel_rewards(
+                                &detail, &current, outcome.jiyuan.duel_group, true, now,
+                                snapshot["battleId"].as_str().unwrap_or_default(),
+                            ));
+                        }
+                    }
                     let mut rewards = super::jiyuan::battle_rewards(
                         &detail,
                         stage,
-                        outcome.kill_cnt,
                         now,
                         snapshot["battleId"].as_str().unwrap_or_default(),
-                        jiyuan_instrument,
+                        rewards,
                     );
                     if !jiyuan_duel && !candle_trial && !jiyuan_recall && stage != "ro5_dv_5" {
                         super::battle_reward::append_recruit_ticket_rewards(
@@ -1393,6 +1485,7 @@ fn battle_finish_inner(
                             }
                         }
                     }
+                    super::jiyuan_combat::tag_rewards(&mut rewards, rl05_loot);
                     rewards
                 } else if theme == "rogue_1" {
                     super::phantom_battle::battle_rewards(
@@ -1466,8 +1559,13 @@ fn battle_finish_inner(
         .ok_or_else(|| RuleError::internal("战斗结算时待办事件缺失"))?;
     pending[position] = event;
     player["state"] = json!("PENDING");
-    if sky_battle && !victory {
-        crate::ext::ext_set_i64(state, &["rlv2", "run", "sky", "failedBattle"], 1)?;
+    if sky_battle {
+        super::portal::sky_battle::settle(
+            state, zone, &node_index, stage, outcome.sky_snapshot.as_ref(), outcome.sky_counts, victory,
+        )?;
+        if !victory {
+            crate::ext::ext_set_i64(state, &["rlv2", "run", "sky", "failedBattle"], 1)?;
+        }
     }
     if theme == "rogue_1" {
         super::phantom_opening::refresh_mission(state, pkg, &mut player);

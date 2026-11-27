@@ -35,6 +35,7 @@ mod dice;
 mod encounter;
 mod exploration;
 pub(crate) mod jiyuan;
+mod jiyuan_combat;
 mod jiyuan_copper;
 pub use jiyuan_copper::{copper_command, CopperCommand};
 pub(crate) mod jiyuan_progress;
@@ -221,6 +222,12 @@ fn scene_choice_available(
     detail: &Record<'_>,
     choice: &ChoiceRow,
 ) -> bool {
+    if let Some(enabled) = jiyuan_copper::relic_exchange::choice_available(detail, current, &choice.id) {
+        return enabled;
+    }
+    if let Some(enabled) = jiyuan_copper::divine_choice_available(current, player, &choice.id, &choice.description) {
+        return enabled;
+    }
     if let Some(allowed) = sarkaz_story::choice_condition(current, &choice.id) {
         return allowed;
     }

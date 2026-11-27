@@ -259,6 +259,8 @@ pub(super) fn apply(context: &Context<'_>, state: &mut PlayerState, record: &Rec
                 enemy_kills: serde_json::from_value(payload["enemyKills"].clone()).unwrap_or_default(),
                 radian_kill_event: payload["radianKillEvent"].as_i64().unwrap_or(0),
                 jiyuan: serde_json::from_value(payload["jiyuan"].clone()).unwrap_or_default(),
+                sky_snapshot: serde_json::from_value(payload["skySnapshot"].clone()).unwrap_or_default(),
+                sky_counts: serde_json::from_value(payload["skyCounts"].clone()).unwrap_or_default(),
                 blackstream_dog_exits: payload["blackstreamDogExits"].as_i64().unwrap_or(0),
                 blackstream_ending_facts: payload["blackstreamEndingFacts"].as_i64().unwrap_or(0),
                 blackstream_artifact_kills: payload["blackstreamArtifactKills"].as_i64().unwrap_or(0),

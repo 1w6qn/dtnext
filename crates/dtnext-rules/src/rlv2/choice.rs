@@ -1410,6 +1410,11 @@ fn select_choice_inner(
     if matches!(theme.as_str(), "rogue_5" | "rogue_6") && pending[..pos].iter().any(|event| event["type"].as_str() == Some("EXPEDITION")) {
         return Err(RuleError::bad_request("请先处理先行一步"));
     }
+    if theme == "rogue_5" && pending[..pos].iter().any(|event| {
+        matches!(event["type"].as_str(), Some("DRAW_COPPER" | "CHANGE_COPPER" | "GILD_COPPER" | "SACRIFICE"))
+    }) {
+        return Err(RuleError::bad_request("请先处理当前界园事件"));
+    }
     let event = pending[pos].clone();
     let event_type = event
         .get("type")
@@ -1434,6 +1439,8 @@ fn select_choice_inner(
     let Some(scene) = scene else {
         return Err(RuleError::bad_request("当前场景事件内容缺失"));
     };
+    let trial_failed = choice == "choice_leave"
+        && scene["id"].as_str().is_some_and(super::jiyuan_copper::divine_trial_failure);
     let phantom_route = theme == "rogue_1"
         && scene["id"].as_str().is_some_and(super::phantom_endings::route_scene);
     let is_incident = event_type == "SCENE"
@@ -1470,6 +1477,25 @@ fn select_choice_inner(
         return Err(RuleError::bad_request("该场景选项的持有条件未满足"));
     }
     if theme == "rogue_5" {
+        if super::jiyuan_copper::agent::jump(
+            state, pkg, &detail, &current, &player, choice,
+            pos, &event_index, now,
+        )? {
+            return Ok(SelectChoiceOutcome::default());
+        }
+        if let Some(next) = super::jiyuan_copper::divine_next_scene(pkg, &current, choice, now, &event_index) {
+            data.next_scene = next.to_owned();
+        }
+        let mut next_player = player.clone();
+        if let Some(draw) = super::jiyuan_copper::begin_divine(
+            state, pkg, &detail, &current, scene, choice, &data.next_scene, now,
+        )? {
+            let mut current = current;
+            apply_choice_cost(state, pkg, &theme, &mut current, &mut next_player, &data, now)?;
+            next_player["pending"][pos] = draw;
+            state.set_value(&["rlv2", "current", "player"], next_player)?;
+            return Ok(SelectChoiceOutcome::default());
+        }
         let kind = pkg.enum_name("enum__Torappu_RoguelikeGameChoiceType", data.ty);
         if matches!(kind, Some("GILD_COPPER" | "GILD_COPPER_ALL")) {
             let continuation = if data.next_scene.is_empty() {
@@ -1608,6 +1634,12 @@ fn select_choice_inner(
     };
     let carnival = (phantom_node == 128 && super::phantom_battle::drama_id(&current) == 26)
         .then(|| player["property"].clone());
+    let divine_applied = theme == "rogue_5" && super::jiyuan_copper::divine_followup(
+        state, pkg, &detail, &mut current, &mut player, choice, now, &event_index,
+    )?;
+    if divine_applied {
+        additional_rewards.clear();
+    }
     if is_wish {
         dice_rewards = std::mem::take(&mut additional_rewards);
     } else {
@@ -1615,11 +1647,11 @@ fn select_choice_inner(
             let remaining = player["property"]["hp"]["max"].as_i64().unwrap_or(1);
             player["property"]["hp"]["max"] = json!(remaining.saturating_sub(5).max(1));
             clamp_hp_current(&mut player);
-        } else if is_incident || phantom_node == 128
+        } else if !divine_applied && (is_incident || phantom_node == 128
             || is_portal
             || (theme == "rogue_5" && matches!(choice, "choice_ro5_bosslokk_4" | "choice_ro5_heaven3_1"))
             || (theme == "rogue_6" && (data.description.contains("零件箱容量")
-                || matches!(choice, "choice_ro6_final1_8" | "choice_ro6_final1_10")))
+                || matches!(choice, "choice_ro6_final1_8" | "choice_ro6_final1_10"))))
         {
             if grid_payment {
                 scrap::consume_by_kind(pkg, &mut current, scrap::Kind::Move, 1, now, None)?;
@@ -1631,7 +1663,9 @@ fn select_choice_inner(
             super::phantom_battle::carnival_refund(&mut player, &before, now, &event_index);
         }
         let previewed_rewards = !additional_rewards.is_empty();
-        let mut deterministic_items = if let Some(rewards) = super::jiyuan::story_choice_rewards(choice) {
+        let mut deterministic_items = if divine_applied {
+            Vec::new()
+        } else if let Some(rewards) = super::jiyuan::story_choice_rewards(choice) {
             additional_rewards.clear();
             rewards
         } else if previewed_rewards && data.item_id.is_empty() {
@@ -1832,6 +1866,12 @@ fn select_choice_inner(
             events.push(super::sarkaz::enqueue_exchange(state, &current, &event)?);
             next_state = "PENDING";
         }
+        6 if theme == "rogue_5" && data.func_icon == "sacrifice" => {
+            events.push(super::jiyuan_copper::relic_exchange::enqueue(
+                state, &detail, &current, &event, choice,
+            )?);
+            next_state = "PENDING";
+        }
         6 if theme == "rogue_6" && data.func_icon == "sacrifice_scrap" => {
             let seq = next_event_index(state)?;
             let unlocked = state.get(&["rlv2", "outer", &theme, "buff", "unlocked"]);
@@ -1993,7 +2033,7 @@ fn select_choice_inner(
                     state, pkg, &detail, &mut current, &mut player, "rogue_6_next_weather_2", 1, now, &event_index,
                 )?);
             }
-            let left_trial = matches!(choice, "choice_ro5_bosslokk_5" | "choice_ro5_lokksp_2")
+            let left_trial = trial_failed || matches!(choice, "choice_ro5_bosslokk_5" | "choice_ro5_lokksp_2")
                 || (choice.starts_with("choice_ro5_lokk") && data.description.contains("不消耗烛火"));
             if left_trial && super::portal::leave_sky_trial(state, &mut player)? {
                 next_state = "WAIT_MOVE";
@@ -2096,13 +2136,14 @@ fn select_choice_inner(
                 None
             };
             let jiyuan_stage = if theme == "rogue_5" {
-                super::jiyuan::choice_stage(pkg, choice, &current, now, &event_index)?
+                super::jiyuan_copper::divine_battle_stage(choice, now, &event_index)
+                    .or(super::jiyuan::choice_stage(pkg, choice, &current, now, &event_index)?)
             } else {
                 None
             };
             if (data.func_icon == "battle" || duel_stage.is_some() || jiyuan_stage.is_some()) && data.next_scene.is_empty() {
-                if let Some(stage) = jiyuan_stage {
-                    if !stage_exists(&detail, &stage) {
+                if let Some(stage) = jiyuan_stage.as_deref() {
+                    if !stage_exists(&detail, stage) {
                         return Err(RuleError::internal("界园遭遇战关卡不在内容包中"));
                     }
                     let (zone, node, ..) = cursor_node_with_index(&current)
@@ -2131,7 +2172,8 @@ fn select_choice_inner(
                     }
                     current["map"]["zones"][&zone]["nodes"][&node]["stage"] = json!(stage);
                     map_changed = true;
-                } else if is_incident && !super::jiyuan::choice_battle(choice) {
+                } else if is_incident && !super::jiyuan::choice_battle(choice) && jiyuan_stage.is_none()
+                {
                     if let (Some(stage), Some((zone_key, node_index, _, _, _, _))) = (
                         incident_battle_stage(&detail, &theme, choice, &data.description),
                         cursor_node_with_index(&current),
@@ -2276,6 +2318,8 @@ fn select_choice_inner(
         for event in &mut events {
             if let Some(scene) = event.pointer_mut("/content/scene") {
                 super::jiyuan::filter_scene(state, &current, scene);
+                super::jiyuan_copper::divine_project_options(pkg, &detail, &current, &player, scene);
+                super::jiyuan_copper::agent::project_box(scene, choice, &event_index, now);
             }
         }
     }
@@ -2304,6 +2348,8 @@ fn select_choice_inner(
                     next_state = "PENDING";
                 }
                 advance
+            } else if trial_failed {
+                sky_return_if_exhausted(state, pkg, now, &detail, &mut current, &mut player, &event_index)?
             } else {
                 Some(advance_after_node_leave(state, pkg, now, &theme, &detail, &mut current, &mut player, &event_index)?)
             };

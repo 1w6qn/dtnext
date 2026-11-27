@@ -1349,8 +1349,10 @@ pub fn scrap_sacrifice_choice(
     choice: Option<&str>,
     leave: bool,
 ) -> Result<Vec<Value>, RuleError> {
-    if current_theme(state).as_deref() == Some(super::sarkaz::THEME) {
-        return super::sarkaz::resolve_exchange(state, pkg, now, choice, leave);
+    match current_theme(state).as_deref() {
+        Some(super::sarkaz::THEME) => return super::sarkaz::resolve_exchange(state, pkg, now, choice, leave),
+        Some("rogue_5") => return super::jiyuan_copper::relic_exchange::resolve(state, pkg, now, choice, leave),
+        _ => {}
     }
     let mut current = live(state)?;
     let mut player = current["player"].clone();

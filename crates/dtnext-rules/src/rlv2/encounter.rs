@@ -31,6 +31,9 @@ pub(super) fn followup_choices(detail: &Record<'_>, choice_id: &str) -> Vec<Stri
 }
 
 pub(super) fn scene_choices(detail: &Record<'_>, scene_id: &str) -> Vec<String> {
+    if let Some(options) = super::jiyuan_copper::divine_scene_options(scene_id) {
+        return options;
+    }
     if let Some(options) = super::phantom_endings::choices(scene_id) {
         return options;
     }
