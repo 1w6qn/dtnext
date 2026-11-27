@@ -29728,6 +29728,66 @@
           {"name": "playerDataDelta", "kind": "delta"}
         ]
       }
+    },
+    {
+      "service": "/pay/external/create",
+      "path": "/pay/external/create",
+      "method": "POST",
+      "response": "PayExternalCreateResponse",
+      "envelope": "plain",
+      "priority": 1,
+      "status": 200,
+      "state": "implemented",
+      "source": "server-defined",
+      "surface": "generic",
+      "type_source": "internal",
+      "handler": "pay-external-create",
+      "auth": true
+    },
+    {
+      "service": "/pay/external/status",
+      "path": "/pay/external/status",
+      "method": "POST",
+      "response": "PayExternalStatusResponse",
+      "envelope": "plain",
+      "priority": 1,
+      "status": 200,
+      "state": "implemented",
+      "source": "server-defined",
+      "surface": "generic",
+      "type_source": "internal",
+      "handler": "pay-external-status",
+      "auth": true
+    },
+    {
+      "service": "/pay/external/notify/wechat",
+      "path": "/pay/external/notify/wechat",
+      "method": "POST",
+      "response": "PayExternalNotifyWechatResponse",
+      "envelope": "plain",
+      "priority": 1,
+      "status": 200,
+      "state": "implemented",
+      "source": "server-defined",
+      "surface": "generic",
+      "type_source": "internal",
+      "handler": "pay-external-notify-wechat",
+      "auth": false
+    },
+    {
+      "service": "/pay/external/notify/alipay",
+      "path": "/pay/external/notify/alipay",
+      "method": "POST",
+      "response": "PayExternalNotifyAlipayResponse",
+      "envelope": "plain",
+      "priority": 1,
+      "status": 200,
+      "state": "implemented",
+      "source": "server-defined",
+      "surface": "generic",
+      "type_source": "internal",
+      "handler": "pay-external-notify-alipay",
+      "auth": false
     }
   ]
 }
