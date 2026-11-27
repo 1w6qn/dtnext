@@ -2,7 +2,7 @@
 
 use super::*;
 use crate::char_growth::{char_equips, official_skills, GAME_DATA_CLASS, GAME_DATA_TABLE};
-use crate::char_ops::{CHARACTER_TABLE, CHARS_CONTAINER};
+use crate::char_ops::{CHARACTER_TABLE, CHAR_PATCH_TABLE, CHARS_CONTAINER, PATCH_INFOS_CONTAINER};
 use dtnext_data::List;
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -1248,7 +1248,7 @@ pub fn get_ticket_assist_list(
                 );
                 recruit["population"] = json!(cost.max(0));
             }
-            project_assist_skills(pkg, source, &mut recruit);
+            project_capped_skills(pkg, &mut recruit);
             super::training_effects::project_char(state, &theme, char_id, &mut recruit);
             let mut shown = orig.clone();
             shown["assistSlotIndex"] = json!(slot);
@@ -1325,7 +1325,7 @@ fn build_assist_recruit_candidate(
         "troopInstId": "0",
     });
     if let Some(object) = candidate.as_object_mut() {
-        for field in ["currentEquip", "equip"] {
+        for field in ["currentEquip", "equip", "currentTmpl", "tmpl"] {
             if let Some(value) = source.get(field).filter(|value| !value.is_null()) {
                 object.insert(field.to_string(), value.clone());
             }
@@ -1334,40 +1334,123 @@ fn build_assist_recruit_candidate(
     Some(candidate)
 }
 
-// 历史官服 2.7.91：精二借用降为精一时保留技能槽，重置专精并按新阶段锁技能。
-fn project_assist_skills(pkg: &Package, source: &Value, candidate: &mut Value) {
-    if source["evolvePhase"].as_i64() != Some(2) || candidate["evolvePhase"].as_i64() != Some(1) {
-        return;
-    }
-    let Some(char_id) = source["charId"].as_str() else {
+fn project_capped_skills(pkg: &Package, candidate: &mut Value) {
+    let Some(phase) = candidate["evolvePhase"].as_i64().filter(|phase| *phase < 2) else {
         return;
     };
-    let rules = source["currentTmpl"]
-        .as_str()
-        .and_then(|id| pkg.record("char_patch_table", "PatchChars", id))
-        .or_else(|| pkg.record(CHARACTER_TABLE, CHARS_CONTAINER, char_id))
-        .and_then(|row| row.list("Skills"));
+    let Some(char_id) = candidate["charId"].as_str().map(str::to_owned) else {
+        return;
+    };
     let level = candidate["level"].as_i64().unwrap_or(1);
-    if let Some(skills) = candidate["skills"].as_array_mut() {
-        for (index, skill) in skills.iter_mut().enumerate() {
-            let Some(skill) = skill.as_object_mut() else {
-                continue;
+    let base = pkg.record(CHARACTER_TABLE, CHARS_CONTAINER, &char_id);
+    if let Some(available) = base.as_ref().and_then(|row| row.list("Skills")) {
+        cap_skill_profile(pkg, &available, (phase, level), candidate);
+    }
+    // 升变标识也会用于查找召唤物，只有内容包登记了升变的干员才能使用它。
+    if candidate["currentTmpl"] == char_id
+        && base.is_some()
+        && pkg.record(CHAR_PATCH_TABLE, PATCH_INFOS_CONTAINER, &char_id).is_none()
+        && candidate["tmpl"].as_object().is_some_and(|profiles| {
+            profiles.len() == 1 && profiles.contains_key(&char_id)
+        })
+    {
+        if let Some(candidate) = candidate.as_object_mut() {
+            candidate.remove("currentTmpl");
+            candidate.remove("tmpl");
+        }
+    }
+    if let Some(templates) = candidate.get_mut("tmpl").and_then(Value::as_object_mut) {
+        for (id, profile) in templates {
+            let definition = if *id == char_id {
+                base.clone()
+            } else {
+                pkg.record(CHAR_PATCH_TABLE, "PatchChars", id)
             };
-            skill.insert("specializeLevel".to_string(), json!(0));
-            if let Some(cond) = rules
-                .as_ref()
-                .and_then(|list| list.table(index))
-                .and_then(|row| {
-                    row.table("InitialUnlockCond")
-                        .or_else(|| row.table("UnlockCond"))
-                })
-            {
-                let phase_required = cond.i64("Phase").unwrap_or(0);
-                let level_required = cond.i64("Level").unwrap_or(0);
-                skill.insert(
-                    "unlock".to_string(),
-                    json!(i64::from((1, level) >= (phase_required, level_required))),
-                );
+            if let Some(available) = definition.and_then(|row| row.list("Skills")) {
+                cap_skill_profile(pkg, &available, (phase, level), profile);
+            }
+        }
+    }
+}
+
+fn cap_skill_profile(
+    pkg: &Package,
+    available: &List<'_>,
+    effective_level: (i64, i64),
+    profile: &mut Value,
+) {
+    let preferred = profile["defaultSkillIndex"]
+        .as_i64()
+        .and_then(|index| usize::try_from(index).ok());
+    let Some(skills) = profile.get_mut("skills").and_then(Value::as_array_mut) else {
+        return;
+    };
+    for (index, skill) in skills.iter_mut().enumerate() {
+        let Some(skill) = skill.as_object_mut() else {
+            continue;
+        };
+        let skill_id = skill.get("skillId").and_then(Value::as_str);
+        let matches = |row: &Record<'_>| row.str("SkillId") == skill_id;
+        let row = available.table(index).filter(matches).or_else(|| {
+            (0..available.len()).filter_map(|i| available.table(i)).find(matches)
+        });
+        if let Some(row) = row {
+            let condition = row.table("InitialUnlockCond").or_else(|| row.table("UnlockCond"));
+            let required = (
+                condition.as_ref().and_then(|row| row.i64("Phase")).unwrap_or(0),
+                condition.as_ref().and_then(|row| row.i64("Level")).unwrap_or(0),
+            );
+            skill.insert("unlock".into(), json!(i64::from(effective_level >= required)));
+        }
+        skill.insert("specializeLevel".into(), json!(0));
+    }
+    let unlocked = |skill: &Value| skill["unlock"] == 1 || skill["unlock"] == true;
+    let selected = preferred
+        .filter(|&index| skills.get(index).is_some_and(unlocked))
+        .or_else(|| skills.iter().position(unlocked))
+        .map_or(-1, |index| index as i64);
+    profile["defaultSkillIndex"] = json!(selected);
+    if let Some(equip) = profile["currentEquip"].as_str()
+        .and_then(|id| pkg.record("uniequip_table", "EquipDict", id))
+    {
+        let required = (
+            equip.i64("UnlockEvolvePhase").unwrap_or(0),
+            equip.i64("UnlockLevel").unwrap_or(0),
+        );
+        if effective_level < required {
+            profile["currentEquip"] = Value::Null;
+        }
+    }
+}
+
+pub(crate) fn repair_recruit_skills(pkg: &Package, current: &mut Value) {
+    if let Some(chars) = current.pointer_mut("/troop/chars").and_then(Value::as_object_mut) {
+        for operator in chars.values_mut() {
+            project_capped_skills(pkg, operator);
+        }
+    }
+    let Some(tickets) = current.pointer_mut("/inventory/recruit").and_then(Value::as_object_mut)
+    else {
+        return;
+    };
+    for ticket in tickets.values_mut() {
+        if let Some(candidates) = ticket.get_mut("list").and_then(Value::as_array_mut) {
+            for candidate in candidates {
+                project_capped_skills(pkg, candidate);
+            }
+        }
+        if let Some(result) = ticket.get_mut("result") {
+            project_capped_skills(pkg, result);
+        }
+        for key in ["assistList", "starFriendAssistList"] {
+            if let Some(lists) = ticket.get_mut(key).and_then(Value::as_object_mut) {
+                for entries in lists.values_mut().filter_map(Value::as_array_mut) {
+                    for entry in entries {
+                        if let Some(candidate) = entry.get_mut("recruit") {
+                            project_capped_skills(pkg, candidate);
+                        }
+                    }
+                }
             }
         }
     }
@@ -1485,6 +1568,7 @@ fn recruit_assist_char_inner(
     let candle = mark_candle_ticket(&mut result, pkg, &theme, ticket_id);
     result["favorPoint"] = json!(crate::intimacy::load_max_favor(pkg));
     super::training_effects::project_char(state, &theme, assist_char_id, &mut result);
+    project_capped_skills(pkg, &mut result);
     let mut player = current.get("player").cloned().unwrap_or_else(|| json!({}));
     let cost = result
         .get("population")
@@ -2003,6 +2087,15 @@ pub(super) fn project_direct_upgrade(source: &Value, candidate: &mut Value) {
             candidate[field] = value.clone();
         }
     }
+    if let Some(operator) = candidate.as_object_mut() {
+        for field in ["skills", "defaultSkillIndex", "currentEquip", "equip", "currentTmpl", "tmpl"] {
+            if let Some(value) = source.get(field) {
+                operator.insert(field.into(), value.clone());
+            } else if matches!(field, "currentTmpl" | "tmpl") {
+                operator.remove(field);
+            }
+        }
+    }
     candidate["upgradeLimited"] = json!(false);
     candidate["upgradePhase"] = json!(1);
 }
@@ -2087,8 +2180,7 @@ fn value_to_string(value: &Value) -> String {
     }
 }
 
-/// 主账号干员 → 招募候选（官方抓包 res1049：候选是源干员字段的裁剪拷贝，
-/// 保留 skills/equip/currentEquip，去掉 gainTime/voiceLan/currentTmpl/tmpl）。
+/// 主账号干员 → 招募候选。技能在直升和其它招募效果确定最终精英阶段后投影。
 pub(super) fn build_recruit_candidate(
     source: &Value,
     index: usize,
@@ -2175,7 +2267,7 @@ pub(super) fn build_recruit_candidate(
             .map(value_to_string)
             .unwrap_or_default()),
     );
-    for key in ["master", "equip", "currentEquip"] {
+    for key in ["master", "equip", "currentEquip", "currentTmpl", "tmpl"] {
         if let Some(value) = source.get(key) {
             if !value.is_null() {
                 obj.insert(key.to_string(), value.clone());
@@ -2683,10 +2775,11 @@ fn active_recruit_ticket_inner(
     let list: Vec<Value> = rows
         .into_iter()
         .map(|(_, mut value)| {
-        if let Some(source) = value["charId"].as_str().and_then(|id| owned.get(id)) {
-            effects.project_direct_recruit(pkg, source, &mut value);
-        }
-        value
+            if let Some(source) = value["charId"].as_str().and_then(|id| owned.get(id)) {
+                effects.project_direct_recruit(pkg, source, &mut value);
+            }
+            project_capped_skills(pkg, &mut value);
+            value
         })
         .collect();
     ticket["state"] = json!(1);
@@ -2868,6 +2961,7 @@ fn recruit_char_inner(
             }
         }
     }
+    project_capped_skills(pkg, &mut result);
     // 官方 chars[].instId 就是请求的 optionId（候选序号）；防御性补齐。
     result["instId"] = json!(option_id);
     let mut player = current.get("player").cloned().unwrap_or_else(|| json!({}));

@@ -269,6 +269,11 @@ pub fn prepare(
     static SCHEMA: OnceLock<Value> = OnceLock::new();
     let schema = SCHEMA.get_or_init(|| serde_json::from_str(DEFAULTS).expect("save repair schema"));
     normalize(&mut repaired, schema);
+    if let Some(package) = package {
+        if let Some(current) = repaired.pointer_mut("/rlv2/current") {
+            crate::rlv2::repair_recruit_skills(package, current);
+        }
+    }
     for path in [
         "/roguelike/current/initialRewards/relic/items",
         "/roguelike/current/initialRewards/recruit/items",

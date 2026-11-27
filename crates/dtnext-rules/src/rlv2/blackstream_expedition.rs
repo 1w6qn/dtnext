@@ -195,11 +195,7 @@ fn confirm_sarkaz_return(state: &mut PlayerState, pkg: &Package, now: i64) -> Re
         if let Some(owned) = super::recruit::owned_operator(state, entry).filter(|owned| {
             operator["isUpgrade"].as_bool() == Some(true) && owned["evolvePhase"].as_i64() == Some(2)
         }) {
-            for key in ["evolvePhase", "level", "exp"] {
-                entry[key] = owned[key].clone();
-            }
-            entry["upgradeLimited"] = json!(false);
-            entry["upgradePhase"] = json!(1);
+            super::recruit::project_direct_upgrade(&owned, entry);
             run_counter_add(state, &["upgradeChar"], 1);
         }
     }
@@ -274,11 +270,7 @@ pub(super) fn on_new_floor(
             if let Some(owned) = super::recruit::owned_operator(state, operator)
                 .filter(|owned| owned["evolvePhase"].as_i64() == Some(2))
             {
-                for key in ["evolvePhase", "level", "exp"] {
-                    operator[key] = owned[key].clone();
-                }
-                operator["upgradeLimited"] = json!(false);
-                operator["upgradePhase"] = json!(1);
+                super::recruit::project_direct_upgrade(&owned, operator);
                 run_counter_add(state, &["upgradeChar"], 1);
                 upgraded = true;
             }
