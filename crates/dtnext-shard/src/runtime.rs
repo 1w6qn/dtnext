@@ -585,6 +585,9 @@ pub(super) fn run_shard(
                     worker.social_profile(&uid, require_existing, context.as_ref(), &sort_keys);
                 let _ = reply.send(out);
             }
+            ShardRequest::SocialFriendLimit { uid, reply } => {
+                let _ = reply.send(worker.social_friend_limit(&uid));
+            }
             ShardRequest::SetPushFlag {
                 uid,
                 now,

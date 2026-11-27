@@ -149,6 +149,25 @@ impl ShardWorker {
         })
     }
 
+    pub(super) fn social_friend_limit(&mut self, uid: &str) -> ShardResult {
+        if !self.players.contains_key(uid) {
+            let known = match self.store.as_ref() {
+                Some(store) => store.has_player(uid).map_err(anyhow_to_shard)?,
+                None => false,
+            };
+            if !known {
+                return Err(ShardError::from(RuleError::bad_request("玩家不存在")));
+            }
+        }
+        let package = self.resources.package.clone();
+        let player = self.player_mut(uid).map_err(anyhow_to_shard)?;
+        let limit = dtnext_rules::meeting_board::friend_limit(package.as_deref(), &mut player.player);
+        Ok(ShardReply {
+            bytes: Bytes::from(limit.to_string()),
+            gzip: false,
+        })
+    }
+
     pub(super) fn social_profile(
         &mut self,
         uid: &str,

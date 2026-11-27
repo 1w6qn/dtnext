@@ -73,6 +73,8 @@
 | 2024 首期卫戍协议 | `AUTOCHESS_VERIFY1` 由玩家分片串行处理对局、好友助战快照和领奖。旧客户端从活动分区读取对局投影，服务端校验和重试所需的数据保存在 `dnExt.autochessVerify1`。局内变化与结算通过通用分区 WAL 提交。见[首期卫戍协议](research/stronghold-spec.md#2024-首期卫戍协议)。 |
 | 公开招募 | 规则管理空闲、进行中和可领取三态。内容包提供候选和费用，WAL 保存抽取结果，刷新标签前先结算办公室。见[招募规则](../crates/dtnext-rules/src/recruit.rs)。 |
 
+好友确认申请时分别读取双方的 `gamedata_const.BaseMaxFriendNum` 与当前会客室相位的 `building_data.MeetingData.Phases[].FriendSlotInc`；任一方满员会保留申请。未建会客室只用基础上限。见[国服扩容公告](https://ak.hypergryph.com/news/8571)。
+
 国服 2024 年二连、三连、六连抓包用于核对 `/quest/battleContinue` 和普通 `battleFinish` 的响应。续战的可返理智为当前场可免的部分加未开战场次的费用。按 DT-7 二连样本，已有理智盾在开战时占用，成功后归还。连续代理的失败与主动放弃缺少同期回包，服务端按终止本串、保留已完成奖励处理。2025 年推出的代理指挥+使用独立的 `battleType=2`，一场作战按倍数结算。[连续代理前瞻](https://www.bilibili.com/read/cv27409411/) · [六周年公告](https://ak.hypergryph.com/news/3062) · [PRTS 代理指挥](https://prts.wiki/w/新人入门)
 
 EP14 的探索和档案协议按 PC 2.7.91 声明及 2024 年国服状态核对。危机阈值、结局前置和任务奖励读取内容包。普通事件的属性需求、收益和概率在首节点有存档样本，缺少样本的选项按阶段拟合，路线图按本地种子生成。[五周年公告](https://ak.hypergryph.com/news/2024041632.html) · [EG-6 前置](https://prts.wiki/w/EG-6_慈悲遗愿)

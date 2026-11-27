@@ -438,8 +438,19 @@ pub(super) async fn dispatch(
                 return Ok(social_bad_request("缺少好友 uid"));
             }
             let now = clock.server_time_seconds();
+            let limits = if action == 1 && uid != friend_id {
+                match tokio::try_join!(
+                    social_friend_limit(&state, &uid),
+                    social_friend_limit(&state, &friend_id),
+                ) {
+                    Ok(limits) => Some(limits),
+                    Err(response) => return Ok(response),
+                }
+            } else {
+                None
+            };
             let (processed, clear_red_dot) = match state.social().update(|social| {
-                let processed = social.process_request(&uid, &friend_id, action, now);
+                let processed = social.process_request(&uid, &friend_id, action, now, limits);
                 let clear_red_dot = social.requests(&uid).is_empty();
                 (processed, clear_red_dot)
             }) {
@@ -971,6 +982,22 @@ pub(super) async fn social_player_ids(state: &ServerState) -> Result<Vec<String>
 }
 
 /// 按请求顺序读取真实账号资料；任一失败则完整保留错误，不返回半截列表。
+async fn social_friend_limit(
+    state: &ServerState,
+    uid: &str,
+) -> Result<usize, Response<Full<Bytes>>> {
+    let out = send_to_shard(state, uid, |reply| ShardRequest::SocialFriendLimit {
+        uid: uid.to_string(),
+        reply,
+    })
+    .await;
+    match out {
+        Some(Ok(reply)) => serde_json::from_slice(&reply.bytes).map_err(|_| service_unavailable()),
+        Some(Err(err)) => Err(shard_reply(Some(Err(err)), 200)),
+        None => Err(service_unavailable()),
+    }
+}
+
 pub(super) async fn social_profiles(
     state: &ServerState,
     uids: &[String],

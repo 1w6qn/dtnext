@@ -474,6 +474,33 @@ fn meeting_slot_level(state: &mut PlayerState) -> Option<i64> {
     None
 }
 
+/// 好友位以内容包的基础上限和已建会客室的当前相位为准。
+pub fn friend_limit(package: Option<&Package>, state: &mut PlayerState) -> usize {
+    const BASE: usize = 115;
+    let Some(package) = package else {
+        return BASE;
+    };
+    let base = package
+        .root_record(crate::battle::GAME_DATA_TABLE, crate::battle::GAME_DATA_CLASS)
+        .and_then(|row| row.i64("BaseMaxFriendNum"))
+        .and_then(|value| usize::try_from(value).ok())
+        .filter(|value| *value > 0)
+        .unwrap_or(BASE);
+    let extra = meeting_slot_level(state)
+        .and_then(|level| level.checked_sub(1))
+        .and_then(|index| usize::try_from(index).ok())
+        .and_then(|index| {
+            package.root_record(BUILDING_TABLE, BUILDING_ROOT_CLASS)?
+                .table("MeetingData")?
+                .list("Phases")?
+                .table(index)?
+                .i64("FriendSlotInc")
+        })
+        .and_then(|value| usize::try_from(value).ok())
+        .unwrap_or(0);
+    base.saturating_add(extra)
+}
+
 /// 单次情报分享/访问的信用量：building_data.MeetingData.Phases[level-1].FriendSlotInc，
 /// 缺相位/值 <=0 时回退 creditGuaranteed（参考实现 _meetingCreditPerVisit）。
 pub fn meeting_credit_per_visit(package: Option<&Package>, state: &mut PlayerState) -> i64 {
