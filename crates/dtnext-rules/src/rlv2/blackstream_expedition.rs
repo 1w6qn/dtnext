@@ -21,6 +21,11 @@ pub fn expedition_choice(
     if current["game"]["theme"].as_str() == Some("rogue_2") {
         return super::caerula_events::dispatch(state, pkg, current, choice, leave);
     }
+    if current.pointer("/game/theme").and_then(Value::as_str) == Some(super::sami_story::THEME) {
+        let detail = pkg.record(RLV2_TABLE, RLV2_DETAILS, super::sami_story::THEME)
+            .ok_or_else(|| RuleError::internal("萨米主题缺失"))?;
+        return super::sami_story::expedition_choice(state, &detail, current, choice, leave);
+    }
     if current.pointer("/game/theme").and_then(Value::as_str) == Some("rogue_5") {
         let mut candidate = state.fork();
         super::jiyuan::expedition_choice(&mut candidate, pkg, current, choice, leave)?;
@@ -302,6 +307,9 @@ pub fn confirm_expedition_return(state: &mut PlayerState, pkg: &Package, now: i6
     }
     if current_theme(state).as_deref() == Some("rogue_2") {
         return super::caerula_events::confirm_return(state, pkg, now);
+    }
+    if current_theme(state).as_deref() == Some(super::sami_story::THEME) {
+        return super::sami_story::confirm_expedition_return(state, pkg);
     }
     if !matches!(current_theme(state).as_deref(), Some("rogue_5" | THEME)) {
         return Err(RuleError::bad_request("当前主题尚不支持先行一步"));
