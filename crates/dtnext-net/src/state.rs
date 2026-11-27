@@ -343,7 +343,7 @@ impl ServerState {
 }
 
 /// dev 模式的 uid 约束：非空、≤64、字母数字开头、仅 [A-Za-z0-9_.-]。
-fn valid_dev_uid(uid: &str) -> bool {
+pub(crate) fn valid_dev_uid(uid: &str) -> bool {
     if uid.is_empty() || uid.len() > 64 {
         return false;
     }

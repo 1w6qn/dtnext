@@ -2159,19 +2159,6 @@ pub(super) fn run_shard(
                 let out = worker.invite_switch_accept(&uid, now, &invite_type, &invite_id, operate);
                 let _ = reply.send(out);
             }
-            ShardRequest::InviteProcess {
-                uid,
-                now,
-                invite_type,
-                invite_id,
-                from_uid,
-                from_idx,
-                reply,
-            } => {
-                let out =
-                    worker.invite_process(&uid, now, &invite_type, &invite_id, &from_uid, from_idx);
-                let _ = reply.send(out);
-            }
             ShardRequest::MailCollectionSnapshot { uid, reply } => {
                 let out = worker.mail_collection_snapshot(&uid);
                 let _ = reply.send(out);

@@ -24,7 +24,7 @@
 
 TOP10 修复优先级（路径 + 一句修法）：
 
-1. `/invite/sendInvite`、`/invite/processInvite`（MISSING）：把邀请写入目标账号 `invite[type][id].inviteList` 并推 delta；process 需校验 fromUid/fromIdx 后回写发起方。
+1. 活动邀请已按实际房间与收件箱实现。参见 [协议说明](../data/03-protocol.md)。
 2. ~~`/social/getFriendAndRequestSendList`（DEV）~~ **已修（第一百一十二切片）**：响应改为 `{friendsList:[{uid,friendAlias}],requestSendIdList:[uid]}`，envelope 改 plain、请求体清空；客户端 `GetFriendAndRequestSendListResponse` 不继承 `PlayerDeltaResponse`。
 3. ~~`/mailCollection/getList`（DEV）~~ **已修（2026-11-16）**：保留正确 wire 键 `collections`/`extra`；改为当前玩家的隐藏收藏账本加已读／已领邮件历史，删除及重启后保留，成功读领时原子写入并推送。官方精确触发时机未证实，见[报告](mailCollection-2026-11-16.md)。
 4. `/user/checkIn` 月卡订阅奖励恒空（DEV）：`crates/dtnext-rules/src/checkin.rs:140` 的 `entry.list("Value")` 改为 `entry.list("Items")`（内容包 `MonthlySubItem` 条目类 `clz_Torappu_MonthlyDailyBonusGroup` 只有 `Items` 无 `Value`）。
@@ -86,10 +86,10 @@ TOP10 修复优先级（路径 + 一句修法）：
 | 45 | /mail/receiveMail | OK（2026-11-16 复核） | 修复失败后前置附件仍到账的缺陷；原子提交及旧 OP88 重放兼容，角色附件保留原生 `charGet:GachaResult`；冷恢复及重复领取通过，见[报告](mail-2026-11-16.md) |
 | 46 | /mail/removeAllReceivedMail | OK（2026-11-16 复核） | 只删请求命中的已读／已领邮件，保护未读空信和未领附件；删除前保留收藏历史，类型隔离及原生流程通过，见[报告](mail-2026-11-16.md) |
 | 47 | /mailCollection/getList | OK（2026-11-16 复核） | 当前 UID 的 `dnExt.mailCollection.collections` 合并旧已读／已领历史；不再目录全解锁，不过滤目录外已拥有 ID，删除和重启后保留，空历史回空。官方精确解锁时机未证实，见[报告](mailCollection-2026-11-16.md) |
-| 48 | /invite/processInvite | MISSING | `lib.rs:6409` 只从自己的 inviteList 删除 (fromUid,fromIdx) 条目；无跨玩家邀请、无 item/奖励结算（契约 delta only） |
-| 49 | /invite/refreshInviteList | WEAK | `server.rs:3065` 只回 delta；客户端 `CommonInvitedRefreshHandler` 响应类型正是 `PlayerEmptyDeltaResponse`（wire OK），但邀请列表须由某处 playerDataDelta 写入，本项目从不写 → 列表永远空 |
-| 50 | /invite/sendInvite | MISSING | `server.rs:3076` 固定 `invite_send_body(0,delta)`，不投递目标、不写目标 inviteList，跨玩家邀请功能不存在 |
-| 51 | /invite/switchInviteAccept | WEAK | `lib.rs:6374` 写 `invite[type][id].closeAccept=(operate==0)`，但入口列表不存在，实际不可达 |
+| 48 | /invite/processInvite | OK | 按活动、收件账号、来源和序号处理，接受校验好友及实际房间/队伍；未原版 UI 实测 |
+| 49 | /invite/refreshInviteList | OK | 已支持活动通过 delta 投影当前收件箱，不额外返回列表字段 |
+| 50 | /invite/sendInvite | OK | 活动真实投递，未知活动不再返回伪成功；未原版 UI 实测 |
+| 51 | /invite/switchInviteAccept | OK | 已支持活动读取拒收设置；集成大厅统一 ACTIVITY / 0 路径 |
 | 52 | /businessCard/editNameCard | OK | 2026-11-16 实机修复复核：原生1/2/4/8组合mask、皮肤拥有权、可移除组件唯一性／数量、模板范围、misc布尔兼容、原子校验及幂等任务事件；原生读回和重启恢复通过，见 [报告](businessCard-2026-11-16.md) |
 | 53 | /businessCard/getOtherPlayerNameCard | OK（2026-11-16 复核） | 详情查询拒绝未知UID、恢复已有冷存档／WAL；补模板映射及secretarySkinSp，助战好感度按原生int投影；真实客户端响应完整解码、冷启动及只读检查通过，见 [报告](businessCard-2026-11-16.md)；上方分类汇总保留原静态审计计数 |
 | 54 | /setting/perf/setLowPower | OK | 2026-11-16：校验 0..1、原生 bool 模型、省电开关／重复及 WAL 恢复通过；类型映射已补齐，见联合报告。 |

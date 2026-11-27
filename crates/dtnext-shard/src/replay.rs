@@ -4925,37 +4925,6 @@ impl<'a> Context<'a> {
                     );
                 }
             }
-            OP_INVITE_PROCESS => {
-                let Some(payload) = record_payload(record) else {
-                    return;
-                };
-                let invite_type = payload
-                    .get("inviteType")
-                    .and_then(serde_json::Value::as_str)
-                    .unwrap_or_default();
-                let invite_id = payload
-                    .get("inviteId")
-                    .and_then(serde_json::Value::as_str)
-                    .unwrap_or_default();
-                let from_uid = payload
-                    .get("fromUid")
-                    .and_then(serde_json::Value::as_str)
-                    .unwrap_or_default();
-                let from_idx = payload
-                    .get("fromIdx")
-                    .and_then(serde_json::Value::as_i64)
-                    .unwrap_or(-1);
-                if let Err(err) =
-                    dtnext_rules::process_invite(state, invite_type, invite_id, from_uid, from_idx)
-                {
-                    tracing::warn!(
-                        seq = record.seq,
-                        uid = %record.uid,
-                        error = %err,
-                        "replay processInvite failed; skipping"
-                    );
-                }
-            }
             OP_TEMPLATE_TRAP_SET_SQUAD => {
                 let Some(payload) = record_payload(record) else {
                     return;

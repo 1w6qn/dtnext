@@ -111,7 +111,8 @@ impl Inbox {
         if self.invitations.len() == 50 {
             self.invitations.remove(0);
         }
-        self.next_index = self.next_index.checked_add(1).unwrap_or(1);
+        let Some(next) = self.next_index.checked_add(1) else { return false; };
+        self.next_index = next;
         self.invitations.push(Invitation {
             from: from.to_owned(),
             code: code.to_owned(),
@@ -122,12 +123,11 @@ impl Inbox {
         true
     }
 
-    pub fn remove(&mut self, from: &str, index: i64) -> bool {
-        let before = self.invitations.len();
-        self.invitations
-            .retain(|row| row.from != from || i64::from(row.index) != index);
+    pub fn take(&mut self, from: &str, index: i64) -> Option<Invitation> {
+        let position = self.invitations.iter().position(|row| row.from == from && i64::from(row.index) == index)?;
+        let invitation = self.invitations.remove(position);
         self.unread &= !self.invitations.is_empty();
-        before != self.invitations.len()
+        Some(invitation)
     }
 
     pub fn view(&self) -> Value {

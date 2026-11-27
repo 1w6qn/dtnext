@@ -13,7 +13,8 @@ use crate::state::ServerState;
 
 pub(super) fn invite_activity<'a>(kind: Option<&str>, id: Option<&'a str>) -> Option<&'a str> {
     if matches!(kind, Some("ACTIVITY" | "0")) {
-        id.filter(|id| dtnext_rules::autochess::data::is_legacy_activity(id))
+        id.filter(|id| dtnext_rules::autochess::data::is_legacy_activity(id)
+            || *id == dtnext_rules::autochess::data::ACTIVITY_ID)
     } else {
         None
     }
@@ -28,7 +29,7 @@ pub(super) async fn invite(
     mut args: Value,
 ) -> Response<Full<Bytes>> {
     args["activityId"] = json!(activity);
-    args["legacySeason"] = json!(true);
+    args["legacySeason"] = json!(dtnext_rules::autochess::data::is_legacy_activity(activity));
     let result = send_to_shard(state, uid, |reply| ShardRequest::AutoChess {
         uid: uid.to_owned(),
         now,

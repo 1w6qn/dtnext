@@ -376,6 +376,9 @@ pub(super) async fn send_invite(
     let Some(team_id) = state.multiplay_v3().room_for_invite(uid, activity) else {
         return result(3);
     };
+    if state.multiplay_v3().room_presence(target, activity).is_some() {
+        return result(2);
+    }
     let args = json!({"activityId": activity, "fromUid": uid, "teamId": team_id});
     match command_json(state, target, now, Action::InviteReceive, args).await {
         Ok(fields) => result(fields.get("result").and_then(Value::as_i64).unwrap_or(3)),
@@ -395,7 +398,14 @@ pub(super) async fn process_invite(
     else {
         return bad_request();
     };
-    let team_id = state.multiplay_v3().room_for_invite(from_uid, activity);
+    let team_id = if operate == 1
+        && state.social().read(|social| social.has_friend(uid, from_uid))
+        && state.multiplay_v3().room_presence(uid, activity).is_none()
+    {
+        state.multiplay_v3().room_for_invite(from_uid, activity)
+    } else {
+        None
+    };
     let args = json!({
         "activityId": activity,
         "fromUid": from_uid,

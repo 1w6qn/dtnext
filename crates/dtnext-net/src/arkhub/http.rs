@@ -188,7 +188,7 @@ pub(crate) async fn dispatch(handler: Handler, context: Request<'_>) -> Response
 }
 
 pub(crate) fn is_hall_invite(kind: Option<&str>, id: Option<&str>) -> bool {
-    kind == Some("ACTIVITY") && id == Some(ARKHUB_ACTIVITY_ID)
+    matches!(kind, Some("ACTIVITY" | "0")) && id == Some(ARKHUB_ACTIVITY_ID)
 }
 
 pub(crate) async fn refresh_invites(
@@ -215,7 +215,7 @@ pub(crate) async fn send_invite(
     let Some(target) = target.filter(|target| !target.is_empty() && *target != uid) else {
         return bad_request();
     };
-    let denied = || json_status(StatusCode::OK, response::invite_send_body(1, EMPTY_DELTA));
+    let denied = || json_status(StatusCode::OK, response::invite_send_body(3, EMPTY_DELTA));
     let Some(room) = state.arkhub().hall_room(uid) else {
         return denied();
     };
@@ -251,9 +251,15 @@ pub(crate) async fn process_invite(
     let (Some(from), Some(index)) = (args.from_uid, args.from_idx) else {
         return bad_request();
     };
+    let accept = args.operate == Some(1);
+    let room = if accept && state.social().read(|social| social.has_friend(uid, &from)) {
+        state.arkhub().hall_room(&from).map(|room| room.id)
+    } else {
+        None
+    };
     let command = ArkhubCommand::Http {
         action: "processHallInvite",
-        args: json!({"fromUid": from, "index": index, "accept": args.operate == Some(1)}),
+        args: json!({"fromUid": from, "index": index, "accept": accept, "roomId": room}),
     };
     shard_reply(
         request(state, uid, clock.server_time_seconds(), command).await,
