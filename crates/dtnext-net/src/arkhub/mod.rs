@@ -63,6 +63,10 @@ impl Gateway {
         }
     }
 
+    pub(crate) fn battle_expire(&self, uid: &str, now: i64) -> Option<i64> {
+        self.duels.lock().ok()?.battle_expire(uid, now)
+    }
+
     fn address<'a>(&'a self, request_host: &'a str) -> Option<(&'a str, u16)> {
         let host = self
             .host

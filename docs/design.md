@@ -73,6 +73,8 @@
 | 2024 首期卫戍协议 | `AUTOCHESS_VERIFY1` 由玩家分片串行处理对局、好友助战快照和领奖。旧客户端从活动分区读取对局投影，服务端校验和重试所需的数据保存在 `dnExt.autochessVerify1`。局内变化与结算通过通用分区 WAL 提交。见[首期卫戍协议](research/stronghold-spec.md#2024-首期卫戍协议)。 |
 | 公开招募 | 规则管理空闲、进行中和可领取三态。内容包提供候选和费用，WAL 保存抽取结果，刷新标签前先结算办公室。见[招募规则](../crates/dtnext-rules/src/recruit.rs)。 |
 
+好友邀请排序只投影明确请求的活动及公开的 `inBattle/battleExpire`。旧版卫戍协议·盟约读所属活动的联合房间日志，奇象巡展读网关正在进行的对战；申请人和昵称搜索不展示这些新字段，不返回房间 ID 或票据。
+
 好友确认申请时分别读取双方的 `gamedata_const.BaseMaxFriendNum` 与当前会客室相位的 `building_data.MeetingData.Phases[].FriendSlotInc`；任一方满员会保留申请。未建会客室只用基础上限。见[国服扩容公告](https://ak.hypergryph.com/news/8571)。
 
 部署可在 TOML 的 `[survey_urls]` 下按问卷 ID 配置 HTTPS URL。未配置的 ID 仍拒绝；客户端直接打开配置的地址，服务端不附带 UID、令牌等玩家数据。未复原官服问卷服务。

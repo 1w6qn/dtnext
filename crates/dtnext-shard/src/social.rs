@@ -202,12 +202,18 @@ impl ShardWorker {
                         &mut player.player,
                         package,
                         sort_keys,
-                        |state, id| {
-                            context.and_then(|context| {
-                                crate::team_quest::public_view(
-                                    state, &self.resources, id, uid, context.now,
-                                )
-                            })
+                        |state, family, id| {
+                            let context = context?;
+                            if family == "AUTOCHESS_SEASON" {
+                                let (active_id, _) = self.resources.autochess_season.as_ref()?.active_version(context.now)?;
+                                if active_id != id {
+                                    return None;
+                                }
+                                let rooms = self.resources.autochess_rooms.as_ref()?;
+                                let expire = rooms.public_battle_expire(uid, id, context.now).ok()?;
+                                return Some(dtnext_rules::social_sort::battle_presence(expire));
+                            }
+                            crate::team_quest::public_view(state, &self.resources, id, uid, context.now)
                         },
                     );
                 }
