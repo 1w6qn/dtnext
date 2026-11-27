@@ -584,7 +584,7 @@ fn compose_run(
         match_flag: args["matchFlag"] == true,
         squad,
         diy: Vec::new(),
-        economy: Economy::new(rng.gen(), cooperative && data.is_legacy()),
+        economy: Economy::new(rng.gen(), cooperative),
         login_time: None,
         finished_log: false,
         boss_record: Vec::new(),

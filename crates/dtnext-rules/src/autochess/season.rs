@@ -168,6 +168,7 @@ pub fn refresh_version(
         .ok_or_else(|| RuleError::internal("missing AutoChess modes"))?;
     refresh_modes(modes, package, rows, now, period)?;
     state.set_value(&["autochessPerm"], root)?;
+    super::shop::sync_permanent_balance(state, data, now)?;
     chess_pool::sync(state, package, data, activity_id, version_id)
 }
 

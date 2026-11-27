@@ -727,20 +727,22 @@ fn battle_command(request: BattleRequest<'_>) -> (&'static str, Value, Reply) {
             round,
             from_rejoin,
             escaped,
-            ..
+            killed,
         } => {
-            let escaped: Vec<_> = escaped
-                .into_iter()
-                .map(|enemy| {
-                    json!({
-                        "ownerIndex": enemy.owner_index, "enemyId": enemy.enemy_id,
-                        "instanceId": enemy.instance_id, "token": enemy.token,
-                    })
+            let project_enemy = |enemy: codec::HelpBattleEnemy<'_>| {
+                json!({
+                    "ownerIndex": enemy.owner_index, "enemyId": enemy.enemy_id,
+                    "instanceId": enemy.instance_id, "token": enemy.token,
                 })
-                .collect();
+            };
+            let escaped: Vec<_> = escaped.into_iter().map(project_enemy).collect();
+            let kills: Vec<_> = killed.into_iter().map(|kill| json!({
+                "killerIndex": kill.killer_index, "enemy": project_enemy(kill.enemy),
+                "attackerInstanceId": kill.attacker_instance_id, "damageSource": kill.damage_source,
+            })).collect();
             (
                 "helpBattleFinish",
-                json!({"round": round, "fromRejoin": from_rejoin, "escaped": escaped}),
+                json!({"round": round, "fromRejoin": from_rejoin, "escaped": escaped, "killed": kills}),
                 Reply::Phase,
             )
         }

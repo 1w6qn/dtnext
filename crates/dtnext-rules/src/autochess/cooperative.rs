@@ -1,5 +1,5 @@
 use super::*;
-use super::super::{data::is_legacy_activity, titles};
+use super::super::titles;
 
 const MAX_SEATS: usize = 4;
 const MIN_SEATS: usize = 2;
@@ -75,6 +75,17 @@ struct Seat {
 struct TitleHistory {
     boss_damage: u64,
     lp_lost: u64,
+    #[serde(default)]
+    regulation: RegulationTitleHistory,
+}
+
+#[derive(Serialize, Deserialize, Default)]
+#[serde(default, rename_all = "camelCase")]
+struct RegulationTitleHistory {
+    help_kills: u64,
+    funds_lost: u64,
+    boss_max_hp: u64,
+    selected_bounties: BTreeSet<i32>,
 }
 
 #[derive(Serialize, Deserialize, Default)]
@@ -90,6 +101,8 @@ struct HelpRound {
     defenders: Vec<usize>,
     enemies: Vec<HelpEnemy>,
     reports: BTreeMap<usize, Vec<i32>>,
+    #[serde(default)]
+    kill_totals: BTreeMap<usize, BTreeMap<usize, u64>>,
 }
 
 #[derive(Serialize, Deserialize)]
@@ -113,7 +126,6 @@ struct Chat {
 
 impl Seat {
     fn new(run: Run, ready: bool, trophy: i64) -> Self {
-        let title_history = is_legacy_activity(&run.activity_id).then(TitleHistory::default);
         Self {
             run,
             ready,
@@ -123,7 +135,7 @@ impl Seat {
             passed_strategy: false,
             earns_rewards: true,
             diy_origin: None,
-            title_history,
+            title_history: Some(TitleHistory::default()),
         }
     }
 
@@ -131,11 +143,21 @@ impl Seat {
         self.run.phase != Phase::Finished
     }
 
-    fn title_candidate(&self) -> Option<titles::Candidate> {
-        let history = self.title_history.as_ref()?;
-        if !self.earns_rewards || self.run.pass_round == 0 || !matches!(self.run.game_code, 2 | 3) {
-            return None;
+    fn complete_special(&mut self, season: &Value, slot: Option<u8>, now: i64) -> Result<(), RuleError> {
+        let previous_count = self.run.bounties.len();
+        complete_special(&mut self.run, season, slot, now)?;
+        if let (Some(_), Some(history), Some(bounty)) = (
+            slot,
+            &mut self.title_history,
+            self.run.bounties.get(previous_count),
+        ) {
+            history.regulation.selected_bounties.insert(bounty.effect_instance_id);
         }
+        Ok(())
+    }
+
+    fn title_candidate(&self) -> Option<titles::Candidate> {
+        let history = self.eligible_title_history()?;
         let counters = self.run.economy.title_counters()?;
         Some(titles::Candidate {
             boss_damage: history.boss_damage,
@@ -146,6 +168,69 @@ impl Seat {
             equipment_uses: counters.equipment_uses,
             funds_spent: counters.funds_spent,
             cleared: self.run.game_code == 3,
+        })
+    }
+
+    fn eligible_title_history(&self) -> Option<&TitleHistory> {
+        self.title_history.as_ref().filter(|_| {
+            self.earns_rewards && self.run.pass_round > 0 && matches!(self.run.game_code, 2 | 3)
+        })
+    }
+
+    fn regulation_title_candidate(&self, season: &Value) -> Option<titles::RegulationCandidate> {
+        let history = self.eligible_title_history()?;
+        let economy = &self.run.economy;
+        let counters = economy.title_counters()?;
+        let layers: Vec<_> = economy
+            .bonds
+            .values()
+            .filter(|bond| bond.is_active)
+            .map(|bond| bond.stack_persist_cnt.saturating_add(bond.stack_tmp_cnt))
+            .collect();
+        let balanced_bonds = layers.len() >= 8
+            && matches!(
+                (layers.iter().min(), layers.iter().max()),
+                (Some(min), Some(max)) if max.saturating_sub(*min) <= 20
+            );
+        let equipped_elite_items = economy
+            .characters
+            .values()
+            .flat_map(|unit| &unit.equip_inst_ids)
+            .filter_map(|id| economy.equipment.get(id))
+            .filter(|item| season["trapChessDataDict"][&item.chess_id]["isGolden"] == true)
+            .count();
+        let elite_lineup: BTreeSet<_> = economy
+            .characters
+            .values()
+            .filter(|unit| {
+                season["charChessDataDict"][&unit.chess_id]["isGolden"] == true
+                    && economy
+                        .positions
+                        .get(&unit.inst_id)
+                        .is_some_and(|position| {
+                            economy.board_cells.battlefield.contains(&position.position)
+                        })
+            })
+            .map(|unit| unit.chess_id.as_str())
+            .collect();
+        let elite_lineup = elite_lineup.len() >= 3
+            && elite_lineup.iter().any(|&id| {
+                let normal = season["chessNormalIdLookupDict"][id].as_str().unwrap_or(id);
+                int(&season["charShopChessDatas"][normal], "chessLevel") == 1
+            });
+        Some(titles::RegulationCandidate {
+            active_layers: u64::try_from(super::super::effects::active_bond_layers(economy))
+                .unwrap_or(0),
+            balanced_bonds,
+            help_kills: history.regulation.help_kills,
+            equipment_obtained: counters.equipment_obtained,
+            equipped_elite_items,
+            funds_spent: counters.funds_spent,
+            funds_lost: history.regulation.funds_lost,
+            promotions: counters.character_promotions,
+            elite_lineup,
+            boss_damage: history.boss_damage,
+            boss_max_hp: history.regulation.boss_max_hp,
         })
     }
 }
@@ -436,7 +521,7 @@ impl Room {
         seat.run.stage_seed = template.stage_seed;
         seat.run.hidden_boss_gate = template.hidden_boss_gate;
         seat.run.enemy_types = template.enemy_types.clone();
-        seat.run.economy = Economy::new(member_seed, data.is_legacy());
+        seat.run.economy = Economy::new(member_seed, true);
         seat.run.effects = EffectState::new(member_seed as i32);
         seat.ready = self.phase == RoomPhase::Matching;
         self.seats.push(seat);
@@ -775,18 +860,18 @@ impl Room {
         if slot.is_some_and(|slot| taken.contains(&slot)) {
             return Err(RuleError::bad_request("机变选项已经被选走"));
         }
-        let run = &mut self.seats[index].run;
-        let seconds = int(&season["modeDataDict"][&run.mode_id], "specialPhaseTime").max(1);
-        if run.phase == Phase::SpecialPreparation {
+        let seat = &mut self.seats[index];
+        let seconds = int(&season["modeDataDict"][&seat.run.mode_id], "specialPhaseTime").max(1);
+        if seat.run.phase == Phase::SpecialPreparation {
             if slot.is_none() {
-                run.special_preparation
+                seat.run.special_preparation
                     .as_mut()
                     .expect("special preparation exists")
                     .options
                     .retain(|option| !taken.contains(&option.slot_id));
             }
-            complete_special(run, season, slot, now)?;
-            queue.players_queue[cursor].choice = run
+            seat.complete_special(season, slot, now)?;
+            queue.players_queue[cursor].choice = seat.run
                 .special_preparation
                 .as_ref()
                 .map_or(-1, |special| special.players_queue[0].choice);
@@ -844,7 +929,17 @@ impl Room {
             if !seat.alive() {
                 continue;
             }
+            let unspent = seat.run.economy.coin;
             end_preparation(&mut seat.run, season)?;
+            if !data.is_legacy() {
+                if let Some(title) = &mut seat.title_history {
+                    let discarded = unspent
+                        .saturating_sub(seat.run.effects.carried_funds())
+                        .max(0);
+                    title.regulation.funds_lost =
+                        title.regulation.funds_lost.saturating_add(discarded as u64);
+                }
+            }
             let round = &seat.run.rounds[&seat.run.round];
             if !round.boss_id.is_empty() {
                 boss_hp = int(
@@ -885,7 +980,7 @@ impl Room {
                     })
                     .collect(),
                 enemy_groups,
-                data.is_legacy(),
+                true,
             );
             boss.publish(0, spawn_actions)?;
             self.boss = Some(boss);
@@ -976,6 +1071,7 @@ impl Room {
             defenders,
             enemies,
             reports: BTreeMap::new(),
+            kill_totals: BTreeMap::new(),
         });
         self.phase = RoomPhase::HelpBattle;
         self.deadline = now.saturating_add(match_time(data));
@@ -987,15 +1083,25 @@ impl Room {
             .help
             .take()
             .ok_or_else(|| RuleError::internal("missing AutoChess help battle"))?;
-        let report = help
-            .defenders
-            .iter()
-            .rev()
-            .find_map(|defender| help.reports.get(defender));
+        let report = help.defenders.iter().rev().find_map(|defender| {
+            help.reports
+                .get(defender)
+                .map(|escaped| (defender, escaped))
+        });
+        if let Some((reporter, _)) = report {
+            if let Some(totals) = help.kill_totals.get(reporter) {
+                for (&index, &kills) in totals {
+                    if let Some(history) = &mut self.seats[index].title_history {
+                        history.regulation.help_kills =
+                            history.regulation.help_kills.saturating_add(kills);
+                    }
+                }
+            }
+        }
         let escaped = help
             .enemies
             .into_iter()
-            .filter(|enemy| report.is_none_or(|ids| ids.contains(&enemy.instance_id)))
+            .filter(|enemy| report.is_none_or(|(_, ids)| ids.contains(&enemy.instance_id)))
             .collect::<Vec<_>>();
         self.end_round(data, now, &escaped)
     }
@@ -1012,10 +1118,12 @@ impl Room {
             if !seat.alive() {
                 continue;
             }
-            let count = enemies
+            let escaped: BTreeSet<_> = enemies
                 .iter()
                 .filter(|enemy| enemy.owner_index == index)
-                .count() as i64;
+                .map(|enemy| enemy.instance_id)
+                .collect();
+            let count = escaped.len() as i64;
             seat.run
                 .effects
                 .finish_battle(season, &mut seat.run.economy)?;
@@ -1024,6 +1132,15 @@ impl Room {
             if let Some(history) = &mut seat.title_history {
                 let loss = u64::try_from(previous_hp - seat.run.hp).unwrap_or(0);
                 history.lp_lost = history.lp_lost.saturating_add(loss);
+                if !data.is_legacy() {
+                    let missed_bounty_value = missed_bounty_value(
+                        season, &seat.run, index, &escaped, &history.regulation.selected_bounties,
+                    );
+                    history.regulation.funds_lost = history
+                        .regulation
+                        .funds_lost
+                        .saturating_add(missed_bounty_value);
+                }
             }
             if seat.run.hp == 0 {
                 finish(&mut seat.run, now, 2);
@@ -1217,7 +1334,7 @@ impl Room {
                 if self.special_queue.is_some() {
                     self.pick_special(data, Some(index), Some(slot), now)?;
                 } else {
-                    complete_special(&mut self.seats[index].run, season, Some(slot), now)?;
+                    self.seats[index].complete_special(season, Some(slot), now)?;
                     self.seats[index].ready = true;
                     if self.all_ready() {
                         self.finish_special_preparation(data, now)?;
@@ -1315,6 +1432,10 @@ impl Room {
                     return Err(RuleError::bad_request("卫戍协议联防战报回合不匹配"));
                 }
                 let escaped = help.read_escaped(&args["escaped"])?;
+                if !data.is_legacy() {
+                    let kills = help.read_kills(&args["killed"], &escaped, &self.seats);
+                    help.kill_totals.insert(index, kills);
+                }
                 help.reports.insert(index, escaped);
                 if help.reports.len() == help.defenders.len() {
                     self.end_help(data, now)?;
@@ -1451,6 +1572,14 @@ impl Room {
                 history.boss_damage = history
                     .boss_damage
                     .saturating_add(boss.damage_by_seat(index as u8));
+                if !data.is_legacy() {
+                    let id = &seat.run.rounds[&seat.run.round].boss_id;
+                    let max_hp = season["bossInfoDict"][id]["bloodDataDict"][&seat.run.mode_id]
+                        .as_u64()
+                        .unwrap_or(0);
+                    history.regulation.boss_max_hp =
+                        history.regulation.boss_max_hp.saturating_add(max_hp);
+                }
             }
             credit_boss_treasures(&mut seat.run, boss, enemy_instance_offset(index))?;
             seat.run
@@ -1577,17 +1706,30 @@ impl Room {
         let output = &mut response["gameSettleData"];
         let finished = self.phase == RoomPhase::Finished;
         output["gameFinished"] = json!(finished);
-        let titles = if finished && data.is_legacy() {
-            let candidates: Vec<_> = self.seats.iter().map(Seat::title_candidate).collect();
-            let catalogue = &self.template().season(data)?["playerTitleDataDict"];
-            titles::award(catalogue, &candidates)
+        let titles = if finished {
+            let season = self.template().season(data)?;
+            let catalogue = &season["playerTitleDataDict"];
+            if data.is_legacy() {
+                let candidates: Vec<_> = self.seats.iter().map(Seat::title_candidate).collect();
+                titles::award(catalogue, &candidates)
+                    .into_iter()
+                    .map(|title| title.into_iter().collect())
+                    .collect()
+            } else {
+                let candidates: Vec<_> = self
+                    .seats
+                    .iter()
+                    .map(|seat| seat.regulation_title_candidate(season))
+                    .collect();
+                titles::award_regulation(catalogue, &candidates)
+            }
         } else {
-            vec![None; self.seats.len()]
+            vec![Vec::new(); self.seats.len()]
         };
         output["teamInfo"] = json!(self.seats.iter().enumerate().map(|(position, member)| {
             json!({"uid":member.run.uid, "uidIndex":position, "channel":0, "passRound":member.run.pass_round,
                 "gameCode": if member.alive() { 4 } else { member.run.game_code },
-                "card": settlement::player_card(&member.run, member.trophy, titles[position])})
+                "card": settlement::player_card(&member.run, member.trophy, &titles[position])})
         }).collect::<Vec<_>>());
         state.set_value(
             &receipt,
@@ -1705,24 +1847,114 @@ impl Room {
 }
 
 impl HelpRound {
+    fn reported_enemy(&self, value: &Value) -> Option<&HelpEnemy> {
+        self.enemies.iter().find(|enemy| {
+            value["instanceId"].as_i64() == Some(i64::from(enemy.instance_id))
+                && value["ownerIndex"].as_u64() == Some(enemy.owner_index as u64)
+                && value["enemyId"].as_str() == Some(enemy.enemy_id.as_str())
+                && value["token"].as_bool() == Some(enemy.token)
+        })
+    }
+
     fn read_escaped(&self, raw: &Value) -> Result<Vec<i32>, RuleError> {
         let mut ids = BTreeSet::new();
         for value in raw
             .as_array()
             .ok_or_else(|| RuleError::bad_request("缺少卫戍协议联防战报"))?
         {
-            let enemy = self.enemies.iter().find(|enemy| {
-                value["instanceId"].as_i64() == Some(i64::from(enemy.instance_id))
-                    && value["ownerIndex"].as_u64() == Some(enemy.owner_index as u64)
-                    && value["enemyId"].as_str() == Some(enemy.enemy_id.as_str())
-                    && value["token"].as_bool() == Some(enemy.token)
-            });
-            enemy
+            self.reported_enemy(value)
                 .filter(|enemy| ids.insert(enemy.instance_id))
                 .ok_or_else(|| RuleError::bad_request("无效的卫戍协议联防漏怪实例"))?;
         }
         Ok(ids.into_iter().collect())
     }
+
+    fn read_kills(&self, raw: &Value, escaped: &[i32], seats: &[Seat]) -> BTreeMap<usize, u64> {
+        let mut known_attackers = BTreeMap::new();
+        let mut offset = 0i32;
+        for &index in &self.defenders {
+            let economy = &seats[index].run.economy;
+            let ids = economy
+                .characters
+                .keys()
+                .chain(economy.equipment.keys())
+                .chain(economy.positions.keys());
+            for id in ids.clone() {
+                known_attackers.insert(id.saturating_add(offset), index);
+            }
+            // Match SeatBoard::rebase_instances, which appends the second defence
+            // board's combat instances beyond the first board's IDs.
+            offset = offset.saturating_add(ids.copied().max().unwrap_or(0));
+        }
+        let mut owners = BTreeMap::new();
+        for record in raw.as_array().into_iter().flatten() {
+            let Some(killer) = record["killerIndex"]
+                .as_u64()
+                .and_then(|id| usize::try_from(id).ok())
+            else {
+                continue;
+            };
+            let Some(enemy) = self.reported_enemy(&record["enemy"]) else {
+                continue;
+            };
+            let Some(attacker) = record["attackerInstanceId"]
+                .as_i64()
+                .and_then(|id| i32::try_from(id).ok())
+            else {
+                continue;
+            };
+            if !self.defenders.contains(&killer)
+                || record["enemy"]["special"].as_bool().is_some_and(|special| special != enemy.special)
+                || !matches!(
+                    (record["damageSource"].as_u64(), attacker),
+                    (Some(1 | 2), 1..) | (Some(3), -1..)
+                )
+                || known_attackers
+                    .get(&attacker)
+                    .is_some_and(|&owner| owner != killer)
+                || escaped.binary_search(&enemy.instance_id).is_ok()
+            {
+                continue;
+            }
+            owners
+                .entry(enemy.instance_id)
+                .and_modify(|owner| {
+                    if *owner != Some(killer) {
+                        *owner = None;
+                    }
+                })
+                .or_insert(Some(killer));
+        }
+        let mut count = BTreeMap::new();
+        for owner in owners.into_values().flatten() {
+            *count.entry(owner).or_default() += 1;
+        }
+        count
+    }
+}
+
+fn missed_bounty_value(
+    season: &Value,
+    run: &Run,
+    index: usize,
+    escaped: &BTreeSet<i32>,
+    selected: &BTreeSet<i32>,
+) -> u64 {
+    let values: BTreeMap<_, _> = run
+        .bounties
+        .iter()
+        .filter(|row| selected.contains(&row.effect_instance_id) && row.active(run.round))
+        .filter_map(|row| {
+            Some((
+                row.effect_instance_id,
+                season["effectInfoDataDict"][&row.effect.effect_id]["enemyPrice"].as_u64()?,
+            ))
+        })
+        .collect();
+    spawn_ids(run, index)
+        .filter(|(id, _, _)| escaped.contains(id))
+        .filter_map(|(_, _, spawn)| values.get(&spawn.effect_instance_id))
+        .sum()
 }
 
 fn observation(args: &Value) -> Option<usize> {

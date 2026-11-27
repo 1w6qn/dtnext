@@ -91,7 +91,7 @@ impl AutoChessData {
             shared,
             versions,
             seasons,
-            hidden_boss_gate: super::hidden_boss::HiddenBossGate::default(),
+            hidden_boss_gate: super::hidden_boss::HiddenBossGate::regulation_default(),
             legacy_reward_ends: None,
         };
         let version = data.version(VERSION_ID)?;

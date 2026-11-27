@@ -11,9 +11,22 @@ pub struct HiddenBossGate {
 }
 
 impl HiddenBossGate {
+    pub(super) fn regulation_default() -> Self {
+        Self {
+            solo_min_active_bond_layers: Some(1200),
+            solo_min_remaining_hp: Some(1),
+            multi_min_active_bond_layers: Some(1200),
+            multi_min_remaining_hp: Some(1),
+        }
+    }
+
     pub(super) fn historical(activity: &str) -> Self {
         // 阈值来自 PRTS 的盟约上下半期记录，对应第 14 回合领袖获胜之后。
-        let (solo, multi) = if activity == "act2autochess" { (351, 1201) } else { (301, 1001) };
+        let (solo, multi) = if activity == "act2autochess" {
+            (351, 1201)
+        } else {
+            (301, 1001)
+        };
         Self {
             solo_min_active_bond_layers: Some(solo),
             solo_min_remaining_hp: Some(2),
