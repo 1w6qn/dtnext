@@ -26,6 +26,7 @@
 
 ## 历史资料
 
+- [《明日方舟》官方 PC 与 Android 客户端链接存档（2026-11-27）](archive/official-client-downloads-2026-11-27.md)
 - [本轮改写前的完整文档](archive/common-docs-2026-11-17/index.md)
 - [原 README 实施流水](archive/readme-2026-11-16.md)
 - [第一版架构设计](archive/design-v1.md)
