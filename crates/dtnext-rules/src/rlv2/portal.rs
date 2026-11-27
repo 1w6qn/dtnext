@@ -101,7 +101,7 @@ pub(super) use grid::{initialize_zone_dynamics, settle_resident_victory, is_wand
 
 pub(super) use grid::{is_portal as in_grid_portal, leave_if_exhausted as grid_leave_if_exhausted};
 pub(super) use grid::portal_family_available;
-pub(super) use grid::{complete_domain_node, variation as utopia_variation};
+pub(super) use grid::{complete_domain_node, resolve_scene_node, variation as utopia_variation};
 
 pub fn grid_move_to(
     state: &mut PlayerState,
