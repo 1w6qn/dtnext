@@ -1009,7 +1009,7 @@ fn advance_after_exit(
     quiet_room: bool,
 ) -> Result<LeaveAdvance, RuleError> {
     let pool_config = active_pool_config(state, theme)?;
-    let unchanged = LeaveAdvance {
+    let mut unchanged = LeaveAdvance {
         map_changed: false,
         next_state: "WAIT_MOVE",
         events: Vec::new(),
@@ -1032,6 +1032,11 @@ fn advance_after_exit(
     let Some((zone_key, node)) = cursor_node(current) else {
         return Ok(unchanged);
     };
+    if theme == super::sarkaz::THEME {
+        if let Some((_, index, zone, ..)) = cursor_node_with_index(current) {
+            unchanged.pushes = super::sarkaz_era::on_node_leave(state, pkg, current, now, zone, &index, true)?;
+        }
+    }
     let cursor_x = node
         .get("pos")
         .and_then(|pos| pos.get("x"))
@@ -1076,12 +1081,10 @@ fn advance_after_exit(
         return Ok(unchanged);
     }
     if super::portal::leave_hidden(state, current, player, zone)? {
-        return Ok(LeaveAdvance {
-            map_changed: false,
-            next_state: "WAIT_MOVE",
-            events: Vec::new(),
-            pushes: Vec::new(),
-        });
+        if theme == super::sarkaz::THEME {
+            super::sarkaz_relics::project_layers(pkg, detail, current, player);
+        }
+        return Ok(unchanged);
     }
     let is_portal_zone = current
         .get("map")
@@ -1186,6 +1189,7 @@ fn advance_after_exit(
     if theme == super::sarkaz::THEME {
         super::sarkaz_story::configure_floor(state, current, next_zone, &mut generated);
         super::sarkaz_challenge::configure_floor(pkg, current, next_zone, &mut generated["zones"][next_zone.to_string()], map_seed);
+        super::sarkaz_refresh::project(state, pkg, current, &mut generated["zones"][next_zone.to_string()]);
         super::sarkaz::on_floor(state, pkg, current, player, next_zone, now)?;
         super::blackstream_expedition::prepare_sarkaz_return(state, current)?;
         state.set_value(&["rlv2", "current", "inventory"], current["inventory"].clone())?;
@@ -1219,6 +1223,9 @@ fn advance_after_exit(
     merge_generated_zones(&mut map, &generated);
     current["map"] = map;
     player["cursor"] = json!({ "zone": next_zone, "position": null });
+    if theme == super::sarkaz::THEME {
+        super::sarkaz_relics::project_layers(pkg, detail, current, player);
+    }
     if theme == "rogue_1" && !returning_to_castle {
         super::phantom_battle::cross_zone(state, player)?;
     }
@@ -1317,7 +1324,7 @@ fn advance_after_exit(
         map_changed: true,
         next_state,
         events,
-        pushes: Vec::new(),
+        pushes: unchanged.pushes,
     })
 }
 
@@ -1608,11 +1615,14 @@ fn select_choice_inner(
     } else {
         None
     };
-    let is_wish = matches!(data.ty, CHOICE_WISH | CHOICE_WISH_ALL);
+    let sarkaz_wish_all = theme == super::sarkaz::THEME && super::sarkaz_wish::is_all(choice);
+    let is_wish = matches!(data.ty, CHOICE_WISH | CHOICE_WISH_ALL) && !sarkaz_wish_all;
     let mut current = current;
     let mut player = player;
     let inventory_before = current.get("inventory").cloned();
+    let map_before = current.get("map").cloned();
     let module_before = current.get("module").cloned();
+    let troop_before = current.get("troop").cloned();
     let buff_before = current.get("buff").cloned();
     let mut items: Vec<Value> = Vec::new();
     let mut push_messages = Vec::new();
@@ -1817,7 +1827,10 @@ fn select_choice_inner(
     }
     let mut map_changed = false;
     if theme == super::sarkaz::THEME {
-        map_changed = super::sarkaz_story::apply_choice(state, pkg, &mut current, &mut player, choice, now)?;
+        map_changed = super::sarkaz_story::apply_choice(state, pkg, &detail, &mut current, &mut player, choice, now, &mut push_messages)?;
+        if matches!(choice, "choice_ro4_normal6_1" | "choice_ro4_normal6_2") {
+            push_messages.extend(super::sarkaz_era::start_prosperity(state, pkg, &mut current, now)?);
+        }
     }
     if theme == "rogue_5" {
         if pkg.enum_name("enum__Torappu_RoguelikeGameChoiceType", data.ty) == Some("PACIFY_WRATH") {
@@ -1947,7 +1960,12 @@ fn select_choice_inner(
                 }
                 player["cursor"] = json!({ "zone": zone_index, "position": null });
             } else if let Some(target) = hidden_target.as_deref() {
-                if let Some(reward) = super::portal::enter_hidden(
+                if let Some((_, index, zone, ..)) = cursor_node_with_index(&current) {
+                    push_messages.extend(super::sarkaz_era::on_node_leave(
+                        state, pkg, &mut current, now, zone, &index, target != "zone_portal_travel_1",
+                    )?);
+                }
+                let (reward, pushes) = super::portal::enter_hidden(
                     state,
                     pkg,
                     &detail,
@@ -1956,9 +1974,11 @@ fn select_choice_inner(
                     target,
                     choice,
                     now,
-                )? {
+                )?;
+                if let Some(reward) = reward {
                     items.push(reward);
                 }
+                push_messages.extend(pushes);
                 map_changed = true;
             } else if sky_entry {
                 super::portal::enter_sky(state, pkg, &detail, &mut current, &mut player, choice, now)?;
@@ -2090,7 +2110,7 @@ fn select_choice_inner(
             set_event_seq(state, seq + 1)?;
             next_state = "PENDING";
         }
-        CHOICE_WISH | CHOICE_WISH_ALL => {
+        CHOICE_WISH | CHOICE_WISH_ALL if !sarkaz_wish_all => {
             let group = choice_dice_group
                 .clone()
                 .unwrap_or_else(|| "rogue_2_dicegroup_8".to_string());
@@ -2329,6 +2349,15 @@ fn select_choice_inner(
                 super::sarkaz_story::filter_options(state, &current, scene);
             }
         }
+        if pending.is_empty() && events.is_empty() && next_state == "WAIT_MOVE" && !map_changed {
+            let advance = advance_after_node_leave(
+                state, pkg, now, &theme, &detail, &mut current, &mut player, &event_index,
+            )?;
+            map_changed = advance.map_changed;
+            next_state = advance.next_state;
+            push_messages.extend(advance.pushes);
+            events = advance.events;
+        }
     }
     pending.extend(events);
     if theme == "rogue_5" && pending.is_empty() && next_state == "WAIT_MOVE" {
@@ -2370,6 +2399,12 @@ fn select_choice_inner(
     player["pending"] = Value::Array(pending);
     if theme == "rogue_6" {
         map_changed |= super::blackstream::after_action(state, pkg, now, &mut current, &mut player)?;
+    }
+    if theme == super::sarkaz::THEME {
+        map_changed |= current.get("map") != map_before.as_ref();
+        if current.get("troop") != troop_before.as_ref() {
+            state.set_value(&["rlv2", "current", "troop"], current["troop"].clone())?;
+        }
     }
     state.set_value(&["rlv2", "current", "player"], player)?;
     if map_changed {

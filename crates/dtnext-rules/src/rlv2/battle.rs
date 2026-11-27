@@ -27,6 +27,7 @@ pub struct BattleOutcome {
     pub phantom: super::phantom_battle::PhantomBattleFacts,
     pub sky_snapshot: Option<super::portal::sky_battle::SkyBattleSnapshot>,
     pub sky_counts: Option<[i32; 2]>,
+    pub sarkaz: super::sarkaz_relics::BattleFacts,
 }
 
 impl BattleOutcome {
@@ -252,9 +253,6 @@ pub(super) fn start_battle_at_node(
     if theme == super::sarkaz::THEME {
         super::sarkaz::move_cost(&mut current);
         player["property"] = current["player"]["property"].clone();
-        if !from.is_null() {
-            super::sarkaz_story::advance_disaster(pkg, &mut current, now, zone, &node_index);
-        }
         if key_spend.is_some() {
             run_counter_add(state, &["sarkaz", "openRoad"], 1);
         }
@@ -299,6 +297,12 @@ pub(super) fn start_battle_at_node(
     } else {
         battle_id_for(now, &theme, zone, x, y)
     };
+    if theme == super::sarkaz::THEME {
+        super::sarkaz_relics::node_rewards(
+            state, pkg, &detail, &mut current, &mut player, node_type, now, event_index,
+        )?;
+        super::sarkaz_challenge::after_node(state, pkg, &mut current, &mut player, node_type, now)?;
+    }
     let sanity = state
         .get(&["rlv2", "current", "module", "san", "sanity"])
         .and_then(|value| value.as_i64())
@@ -328,7 +332,7 @@ pub(super) fn start_battle_at_node(
     }
     if theme == super::sarkaz::THEME {
         runes.extend(super::sarkaz::development_runes(state, pkg));
-        runes.extend(super::sarkaz_story::disaster_runes(&current));
+        runes.extend(super::sarkaz_era::battle_runes(&current));
         runes.extend(super::sarkaz_challenge::battle_runes(&current, zone));
     }
     player["pending"] = json!([{
@@ -364,10 +368,18 @@ pub(super) fn start_battle_at_node(
         state.set_value(&["rlv2", "current", "buff", "capsule"], current["buff"]["capsule"].take())?;
     }
     if theme == super::sarkaz::THEME {
-        let boxes = super::sarkaz_challenge::battle_boxes(&current, pkg, &stage_id, seed(now, &theme, &battle_id));
+        let boxes = super::sarkaz_relics::battle_boxes(pkg, &detail, &current, &stage_id, seed(now, &theme, &battle_id));
         let battle = &mut player["pending"][0]["content"]["battle"];
-        battle["chestCnt"] = json!(boxes.as_object().into_iter().flat_map(|items| items.values()).filter_map(Value::as_i64).sum::<i64>());
+        if super::sarkaz_challenge::id(&current) == Some(12) {
+            battle["chestCnt"] = json!(super::sarkaz_relics::box_count(&boxes));
+        }
         battle["boxInfo"] = boxes;
+        super::sarkaz_refresh::project(state, pkg, &current, &mut map["zones"][&zone_key]);
+        for section in ["inventory", "troop"] {
+            if state.get(&["rlv2", "current", section]).as_ref() != current.get(section) {
+                state.set_value(&["rlv2", "current", section], current[section].clone())?;
+            }
+        }
     }
     state.set_value(&["rlv2", "current", "player"], player)?;
     state.set_value(&["rlv2", "current", "map"], map)?;
@@ -577,11 +589,12 @@ fn start_queued_battle_inner(
     if theme == super::sarkaz::THEME {
         let mut runes = super::sarkaz::development_runes(state, pkg);
         if let Some(current) = state.get(&["rlv2", "current"]) {
-            runes.extend(super::sarkaz_story::disaster_runes(&current));
+            runes.extend(super::sarkaz_era::battle_runes(&current));
             runes.extend(super::sarkaz_challenge::battle_runes(&current, zone));
-            let boxes = super::sarkaz_challenge::battle_boxes(&current, pkg, &stage, seed(now, &theme, &battle_id));
-            let count = boxes.as_object().into_iter().flat_map(|items| items.values()).filter_map(Value::as_i64).sum::<i64>();
-            battle.insert("chestCnt".into(), json!(count));
+            let boxes = super::sarkaz_relics::battle_boxes(pkg, &detail, &current, &stage, seed(now, &theme, &battle_id));
+            if super::sarkaz_challenge::id(&current) == Some(12) {
+                battle.insert("chestCnt".into(), json!(super::sarkaz_relics::box_count(&boxes)));
+            }
             battle.insert("boxInfo".into(), boxes);
         }
         battle.insert("unKeepBuff".into(), json!(runes));
@@ -752,6 +765,11 @@ pub fn battle_finish_with_data(
             .filter(|left| *left >= 0),
         phantom: if current_theme(state).as_deref() == Some("rogue_1") {
             super::phantom_battle::report(pkg, &report)
+        } else {
+            Default::default()
+        },
+        sarkaz: if current_theme(state).as_deref() == Some(super::sarkaz::THEME) {
+            super::sarkaz_relics::battle_facts(&report)
         } else {
             Default::default()
         },
@@ -1249,7 +1267,7 @@ fn battle_finish_inner(
             }
             if theme == super::sarkaz::THEME {
                 let current = super::sarkaz::current(state)?;
-                exp_bonus.extend(super::sarkaz_challenge::reward_bonus(pkg, &current, "rogue_4_exp"));
+                exp_bonus.extend(super::sarkaz_relics::battle_exp_bonus(pkg, &current));
             }
             if theme == "rogue_6" {
                 if let Some(current) = state.get(&["rlv2", "current"]) {
@@ -1340,15 +1358,38 @@ fn battle_finish_inner(
                 );
             }
         }
-        if theme == super::sarkaz::THEME {
+        let sarkaz_rewards = if theme == super::sarkaz::THEME {
             let mut current = super::sarkaz::current(state)?;
             let level = player["property"]["level"].as_i64().unwrap_or(before_level);
+            let battle_id = snapshot["battleId"].as_str().unwrap_or_default();
+            let rewards = if victory || sarkaz_draw {
+                super::sarkaz::battle_rewards(pkg, &current, now, battle_id, node_type, outcome, sarkaz_draw)
+            } else {
+                Vec::new()
+            };
+            super::sarkaz_relics::battle_finished(
+                state, pkg, &detail, &mut current, &mut player, stage, node_type,
+                victory, outcome, before_level, level, now,
+            )?;
             super::sarkaz::finish_battle(pkg, &mut current, before_level, level);
-            if victory && super::sarkaz_story::battle_story(state, pkg, &mut current, stage, outcome, now)? {
-                state.set_value(&["rlv2", "current", "inventory"], current["inventory"].take())?;
+            if victory {
+                super::sarkaz_era::extend(&mut current, outcome.sarkaz.maze_exits);
+                if outcome.enemy_kills.get("enemy_2091_skzgds").copied().unwrap_or(0) > 0 {
+                    push_messages.extend(super::sarkaz_era::start_prosperity(state, pkg, &mut current, now)?);
+                }
+                push_messages.extend(super::sarkaz_story::battle_story(
+                    state, pkg, &mut current, &detail, &mut player, stage, outcome, now,
+                )?);
             }
-            state.set_value(&["rlv2", "current", "module"], current["module"].take())?;
-        }
+            for section in ["inventory", "module", "troop", "buff", "map"] {
+                if !current[section].is_null() {
+                    state.set_value(&["rlv2", "current", section], current[section].take())?;
+                }
+            }
+            rewards
+        } else {
+            Vec::new()
+        };
         if theme == "rogue_6" {
             if let Some(current) = state.get(&["rlv2", "current"]) {
                 super::blackstream_relics::triggers::level_rewards(
@@ -1373,8 +1414,7 @@ fn battle_finish_inner(
             "content": { "battleReward": {
                 "earn": earn,
                 "rewards": if sarkaz_draw {
-                    let current = super::sarkaz::current(state)?;
-                    super::sarkaz::battle_rewards(pkg, &current, now, snapshot["battleId"].as_str().unwrap_or_default(), node_type, outcome, true)
+                    sarkaz_rewards
                 } else if jiyuan_draw {
                     let mut rewards = super::jiyuan_combat::duel_rewards(
                         &detail, &Value::Null, outcome.jiyuan.duel_group, false, now,
@@ -1434,9 +1474,8 @@ fn battle_finish_inner(
                     super::jiyuan_combat::tag_rewards(&mut rewards, rl05_loot);
                     rewards
                 } else if theme == super::sarkaz::THEME {
-                    let current = super::sarkaz::current(state)?;
                     let battle_id = snapshot["battleId"].as_str().unwrap_or_default();
-                    let mut rewards = super::sarkaz::battle_rewards(pkg, &current, now, battle_id, node_type, outcome, false);
+                    let mut rewards = sarkaz_rewards;
                     super::battle_reward::append_recruit_ticket_rewards(state, pkg, &detail, &theme, now, battle_id, &mut rewards)?;
                     rewards
                 } else if theme == "rogue_5" {

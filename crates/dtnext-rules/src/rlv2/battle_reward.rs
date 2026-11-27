@@ -391,6 +391,11 @@ pub(super) fn grant_reward_item(
                 }
             } else {
                 gain_exploration_relic(state, pkg, current, theme, id, now)?;
+                if theme == super::sarkaz::THEME && count > 0 {
+                    pushes.extend(super::sarkaz_relics::on_gain(
+                        state, pkg, detail, current, player, id, now,
+                    )?);
+                }
                 if theme == "rogue_5" && count > 0 && relic_buffs(pkg, theme, id)
                     .is_some_and(|buffs| buffs.iter().any(|buff| buff.key == "wrath_pacify"))
                 {
@@ -421,7 +426,7 @@ pub(super) fn grant_reward_item(
                     }
                 }
             }
-            if count > 0 {
+            if count > 0 && theme != super::sarkaz::THEME {
                 let mut troop = current
                     .get("troop")
                     .cloned()
@@ -549,7 +554,7 @@ pub(super) fn grant_reward_item(
             super::sarkaz::limit_bonus(current, count);
         }
         "ABSTRACT_DISASTER" if theme == super::sarkaz::THEME => {
-            current["module"]["disaster"] = json!({"curDisaster":null,"disperseStep":0});
+            pushes.extend(super::sarkaz_era::clear(state, pkg, current)?);
         }
         "ACTIVE_TOOL" if theme == "rogue_6" && count > 0 => {
             add_active_tool(current, id, now);
@@ -867,6 +872,8 @@ fn finish_battle_reward_inner(
     });
 
     let module_before = current.get("module").cloned();
+    let inventory_before = current.get("inventory").cloned();
+    let troop_before = current.get("troop").cloned();
     let mut map_changed = false;
     let mut pushes = Vec::new();
     let still_pending = player
@@ -918,6 +925,17 @@ fn finish_battle_reward_inner(
         }
         if map_changed && current.get("inventory").is_some() {
             state.set_value(&["rlv2", "current", "inventory"], current["inventory"].clone())?;
+        }
+    }
+    if theme == super::sarkaz::THEME {
+        for (section, before) in [
+            ("module", module_before.as_ref()),
+            ("inventory", inventory_before.as_ref()),
+            ("troop", troop_before.as_ref()),
+        ] {
+            if current.get(section) != before {
+                state.set_value(&["rlv2", "current", section], current[section].clone())?;
+            }
         }
     }
     // 官方 1687/1701：清事件后按 visited ∪ [cursor_x, cursor_x+vision-1] 重算迷雾，

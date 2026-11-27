@@ -196,6 +196,8 @@ fn idea_cost(choice: &str) -> i64 {
         .and_then(|choice| choice.split_once('_'))
     {
         Some(("normal8", "2")) => 1,
+        Some(("normal6", "2")) => 1,
+        Some(("chest2", "10")) => 3,
         Some(("normal8", "1")) => 2,
         Some((family, "1")) if family.starts_with("nportal") || family.starts_with("eportal") => 2,
         Some((family, "4")) if family.starts_with("sala") => 2,
@@ -285,10 +287,12 @@ fn set_destination(player: &mut Value, ending: &str) {
 pub(super) fn apply_choice(
     state: &mut PlayerState,
     pkg: &Package,
+    detail: &Record<'_>,
     current: &mut Value,
     player: &mut Value,
     choice: &str,
     now: i64,
+    pushes: &mut Vec<Value>,
 ) -> Result<bool, RuleError> {
     let cost = idea_cost(choice);
     if cost > 0 {
@@ -297,10 +301,14 @@ pub(super) fn apply_choice(
     if let Some((fragment, relic)) = key_trade(choice) {
         super::sarkaz::consume_item(current, fragment, 1)?;
         if !has(current, KEY) {
-            gain_exploration_relic(state, pkg, current, THEME, KEY, now)?;
+            pushes.extend(grant_reward_item(
+                state, pkg, THEME, detail, player, current, &json!({"id":KEY,"count":1}), now,
+            )?);
         }
         if !has(current, relic) {
-            gain_exploration_relic(state, pkg, current, THEME, relic, now)?;
+            pushes.extend(grant_reward_item(
+                state, pkg, THEME, detail, player, current, &json!({"id":relic,"count":1}), now,
+            )?);
         }
         set_destination(player, "ro4_ending_5");
     }
@@ -316,10 +324,14 @@ pub(super) fn apply_choice(
                 super::sarkaz::add_fragment(state, pkg, current, id, now)?;
             }
         }
-        "choice_ro4_sacrifice1_9" => gain_exploration_relic(state, pkg, current, THEME, HORN, now)?,
+        "choice_ro4_sacrifice1_9" => pushes.extend(grant_reward_item(
+            state, pkg, THEME, detail, player, current, &json!({"id":HORN,"count":1}), now,
+        )?),
         "choice_ro4_sacrifice1_12" => {
             player["property"]["gold"] = json!(0);
-            gain_exploration_relic(state, pkg, current, THEME, PETAL, now)?;
+            pushes.extend(grant_reward_item(
+                state, pkg, THEME, detail, player, current, &json!({"id":PETAL,"count":1}), now,
+            )?);
         }
         "choice_ro4_end2_1" if !has(current, KEY) => set_destination(player, "ro4_ending_3"),
         choice if choice.starts_with("choice_ro4_end1_") => {
@@ -443,14 +455,12 @@ pub(super) fn enter_travel(
     current: &mut Value,
     now: i64,
     zone: i64,
-) {
+) -> Result<Vec<Value>, RuleError> {
     let key = zone.to_string();
     let mut map_zone = current["map"]["zones"][&key].take();
     configure_nodes(state, current, 4, &mut map_zone);
     current["map"]["zones"][key] = map_zone;
-    if current["module"]["disaster"]["curDisaster"].is_null() {
-        generate_disaster(pkg, current, now, zone, "entry", Some("rogue_4_disaster_9"));
-    }
+    super::sarkaz_era::enter_paradox(state, pkg, current, now, zone)
 }
 
 pub(super) fn next_floor(current: &Value, zone: i64) -> i64 {
@@ -482,27 +492,12 @@ pub(super) fn battle_story(
     state: &mut PlayerState,
     pkg: &Package,
     current: &mut Value,
+    detail: &Record<'_>,
+    player: &mut Value,
     stage: &str,
     outcome: &super::battle::BattleOutcome,
     now: i64,
-) -> Result<bool, RuleError> {
-    if outcome
-        .enemy_kills
-        .get("enemy_2091_skzgds")
-        .copied()
-        .unwrap_or(0)
-        > 0
-    {
-        let zone = current["player"]["cursor"]["zone"].as_i64().unwrap_or(1);
-        generate_disaster(
-            pkg,
-            current,
-            now,
-            zone,
-            "window",
-            Some("rogue_4_disaster_8"),
-        );
-    }
+) -> Result<Vec<Value>, RuleError> {
     if stage == "ro4_duel_b"
         && outcome
             .enemy_kills
@@ -512,8 +507,9 @@ pub(super) fn battle_story(
             >= 2
         && !has(current, KARMA)
     {
-        gain_exploration_relic(state, pkg, current, THEME, KARMA, now)?;
-        return Ok(true);
+        return grant_reward_item(
+            state, pkg, THEME, detail, player, current, &json!({"id":KARMA,"count":1}), now,
+        );
     }
     if has(current, PREMONITION)
         && outcome
@@ -527,178 +523,7 @@ pub(super) fn battle_story(
             relics.retain(|_, item| item["id"].as_str() != Some(PREMONITION));
         }
         super::sarkaz::add_fragment(state, pkg, current, DESPAIR, now)?;
-        return Ok(true);
+        super::sarkaz::refresh_fragment_weights(pkg, current);
     }
-    Ok(false)
-}
-
-pub(super) fn advance_disaster(
-    pkg: &Package,
-    current: &mut Value,
-    now: i64,
-    zone: i64,
-    node_index: &str,
-) {
-    let active = &current["module"]["disaster"];
-    if active["curDisaster"].is_string() {
-        let steps = active["disperseStep"]
-            .as_i64()
-            .unwrap_or(0)
-            .saturating_sub(1);
-        if steps > 0 {
-            current["module"]["disaster"]["disperseStep"] = json!(steps);
-        } else {
-            current["module"]["disaster"] = json!({"curDisaster":null,"disperseStep":0});
-        }
-        return;
-    }
-    generate_disaster(pkg, current, now, zone, node_index, None);
-}
-
-fn generate_disaster(
-    pkg: &Package,
-    current: &mut Value,
-    now: i64,
-    zone: i64,
-    node_index: &str,
-    forced: Option<&str>,
-) {
-    let mut rng = SeededRng::new(seed(now, THEME, &format!("disaster|{zone}|{node_index}")));
-    let mut rate = 30.0;
-    let mut duration = if forced == Some("rogue_4_disaster_8") {
-        6
-    } else {
-        5
-    };
-    let hidden = is_travel(current, zone);
-    let floor = stage_pool_floor(current, zone);
-    if let Some(relics) = current["inventory"]["relic"].as_object() {
-        for relic in relics.values().filter_map(|relic| relic["id"].as_str()) {
-            for buff in relic_buffs(pkg, THEME, relic).into_iter().flatten() {
-                for (key, value, text) in buff.entries {
-                    if buff.key == "disaster_rate_up" && key == "rate" {
-                        let position = usize::try_from(floor - 1).unwrap_or(0);
-                        let bonus = text
-                            .as_deref()
-                            .and_then(|rates| rates.split(',').nth(position))
-                            .and_then(|value| value.parse::<f64>().ok())
-                            .unwrap_or_default();
-                        rate += bonus * 100.0;
-                    }
-                    if buff.key == "extend_disaster" && key == "step" {
-                        duration += value.unwrap_or_default() as i64;
-                    }
-                }
-            }
-        }
-    }
-    if forced.is_none() && (rng_below(&mut rng, 100) as f64) >= rate {
-        return;
-    }
-    let required = forced.or(hidden.then_some("rogue_4_disaster_9"));
-    let grade = current["game"]["modeGrade"].as_i64().unwrap_or(0);
-    let level = 1 + i64::from(grade >= 6) + i64::from(grade >= 12);
-    let Some(rows) = pkg
-        .record(RLV2_TABLE, RLV2_MODULES, THEME)
-        .and_then(|module| module.table("Disaster"))
-        .and_then(|disaster| disaster.list("DisasterData"))
-    else {
-        return;
-    };
-    let candidates = (0..rows.len())
-        .filter_map(|index| {
-            let entry = rows.table(index)?;
-            let row = entry.table("Value")?;
-            let kind = row.str("Type")?;
-            (row.i64("Level") == Some(level)
-                && required.map_or(
-                    !matches!(kind, "rogue_4_disaster_8" | "rogue_4_disaster_9"),
-                    |id| id == kind,
-                ))
-            .then(|| entry.str("Key"))?
-        })
-        .collect::<Vec<_>>();
-    if !candidates.is_empty() {
-        let id = candidates[rng_below(&mut rng, candidates.len())];
-        current["module"]["disaster"] = json!({"curDisaster":id,"disperseStep":duration.max(1)});
-    }
-}
-
-pub(super) fn disaster_runes(current: &Value) -> Vec<Value> {
-    let Some((kind, grade)) = current["module"]["disaster"]["curDisaster"]
-        .as_str()
-        .and_then(|id| id.strip_prefix("rogue_4_disaster_"))
-        .and_then(|id| id.split_once('_'))
-    else {
-        return Vec::new();
-    };
-    let phase = match grade {
-        "a" => 0,
-        "b" => 1,
-        "c" => 2,
-        _ => return Vec::new(),
-    };
-    let rune = |key: &str, blackboard: Value| json!({"key":key,"blackboard":blackboard});
-    // 2025-01-20 moveAndBattleStart 抓包给出 C 阶战斗符文；各档数值按内容包 DisasterData。
-    match kind {
-        "1" => {
-            let scale = [1.0, 1.5, 2.0][phase];
-            vec![
-                rune(
-                    "level_hidden_group_enable",
-                    json!([{"key":"key","valueStr":"calamity"}]),
-                ),
-                rune(
-                    "char_attribute_mul",
-                    json!([
-                        {"key":"selector.profession","valueStr":"trap"},
-                        {"key":"selector.char","valueStr":"trap_760_skztzs"},
-                        {"key":"max_hp","value":scale}
-                    ]),
-                ),
-                rune(
-                    "enemy_attribute_mul",
-                    json!([
-                        {"key":"selector.enemy","valueStr":"enemy_2073_skzrck"},
-                        {"key":"max_hp","value":scale}
-                    ]),
-                ),
-            ]
-        }
-        "2" => vec![rune(
-            "global_buff_normal",
-            json!([
-                {"key":"key","valueStr":"enemy_atk_down"},
-                {"key":"selector.tag","valueStr":"sarkaz"},
-                {"key":"atk","value":([1.2, 1.35, 1.5][phase])}
-            ]),
-        )],
-        "3" => vec![rune(
-            "global_buff_normal",
-            json!([
-                {"key":"key","valueStr":"deploy_damage_except_trap[once]"},
-                {"key":"hp_ratio","value":([0.25, 0.5, 0.7][phase])}
-            ]),
-        )],
-        "4" => vec![rune(
-            "char_attribute_add",
-            json!([{"key":"cost","value":([2, 3, 5][phase])}]),
-        )],
-        "5" => vec![rune(
-            "global_buff_normal",
-            json!([
-                {"key":"key","valueStr":"enemy_max_hp_down"},
-                {"key":"max_hp","value":([1.2, 1.3, 1.5][phase])}
-            ]),
-        )],
-        "6" => vec![rune(
-            "level_char_limit_add",
-            json!([{"key":"value","value":([-1, -2, -3][phase])}]),
-        )],
-        "8" => vec![rune(
-            "char_attribute_mul",
-            json!([{"key":"max_hp","value":([0.2, 0.3, 0.5][phase])}]),
-        )],
-        _ => Vec::new(),
-    }
+    Ok(Vec::new())
 }
