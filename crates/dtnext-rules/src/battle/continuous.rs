@@ -4,7 +4,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 
 use super::{
-    quest_start, report_fields, stage_record_at, BattleStartOptions, StandardBattleFinishOutcome,
+    quest_start, report_fields, stage_record_at, ApMode, BattleStartOptions, StandardBattleFinishOutcome,
     StandardBattleStartOutcome, COMPLETE_STATE, DUNGEON, PENDING_BATTLE,
 };
 use crate::ext::{ext_get, ext_set};
@@ -12,7 +12,13 @@ use crate::grant::merge_items;
 use crate::{GrantedItem, RuleError};
 
 const RUN_PATH: &[&str] = &["battle", PENDING_BATTLE, "continuous"];
-const MAX_ROUNDS: i64 = 6;
+pub const MAX_ROUNDS: i64 = 10;
+
+#[derive(Clone, Copy)]
+pub enum AutoDeploy {
+    Continuous(i64),
+    Multiple(i64),
+}
 
 #[derive(Default, Serialize, Deserialize)]
 struct Rewards {
@@ -154,8 +160,11 @@ pub fn start(
     options: &BattleStartOptions<'_>,
     squad: &Value,
     battle_id: &str,
-    count: i64,
+    mode: AutoDeploy,
 ) -> Result<StandardBattleStartOutcome, RuleError> {
+    let count = match mode {
+        AutoDeploy::Continuous(count) | AutoDeploy::Multiple(count) => count,
+    };
     let rejected = || StandardBattleStartOutcome {
         result: 1,
         ..Default::default()
@@ -188,7 +197,10 @@ pub fn start(
         options,
         squad,
         battle_id,
-        true,
+        match mode {
+            AutoDeploy::Continuous(_) => ApMode::Sequential,
+            AutoDeploy::Multiple(_) => ApMode::Multiple,
+        },
     )?;
     if outcome.result != 0 || outcome.obsidian_entry.is_some() {
         return Ok(rejected());
@@ -200,6 +212,12 @@ pub fn start(
             .is_none_or(|total| total > balance)
     {
         return Ok(rejected());
+    }
+    if matches!(mode, AutoDeploy::Multiple(_)) {
+        ext_set(&mut draft, &["battle", PENDING_BATTLE, "multipleTimes"], json!(count))?;
+        outcome.ap_fail_return += (count - 1) * ap_cost;
+        *state = draft;
+        return Ok(outcome);
     }
     let run = Run {
         count,
@@ -222,7 +240,7 @@ fn save(state: &mut PlayerState, run: &Run) -> Result<(), RuleError> {
     Ok(())
 }
 
-fn flag(report: &Value, key: &str) -> bool {
+pub(super) fn flag(report: &Value, key: &str) -> bool {
     report
         .get(key)
         .is_some_and(|flag| flag.as_bool() == Some(true) || flag.as_i64() == Some(1))
@@ -328,7 +346,7 @@ pub fn advance(
             },
             &round.pending["squad"],
             next_battle_id,
-            true,
+            ApMode::Sequential,
         )?;
         if next.result == 0 && next.ap_charged == round.run.ap_cost && next.obsidian_entry.is_none()
         {

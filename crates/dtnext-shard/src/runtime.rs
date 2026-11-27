@@ -1628,7 +1628,7 @@ pub(super) fn run_shard(
                 is_replay,
                 is_retro,
                 six_star_tags,
-                continuous_times,
+                auto_deploy,
                 reply,
             } => {
                 let out = worker.quest_battle_start(
@@ -1644,7 +1644,7 @@ pub(super) fn run_shard(
                     is_retro,
                     six_star_tags.as_deref(),
                     None,
-                    continuous_times,
+                    auto_deploy,
                 );
                 let _ = reply.send(out);
             }

@@ -4958,7 +4958,7 @@ impl ShardWorker {
         is_retro: bool,
         six_star_tags: Option<&[String]>,
         act24_id: Option<&str>,
-        continuous_times: Option<i64>,
+        auto_deploy: Option<dtnext_rules::battle::continuous::AutoDeploy>,
     ) -> ShardResult {
         let package = self.resources.package.clone();
         let battle_id = training_battle_id(now, uid);
@@ -4982,9 +4982,9 @@ impl ShardWorker {
                 is_replay,
                 is_retro,
             };
-            let outcome = if let Some(times) = continuous_times {
+            let outcome = if let Some(mode) = auto_deploy {
                 dtnext_rules::battle::continuous::start(
-                    &mut prepared, package.as_deref(), now, stage, &options, squad, &battle_id, times,
+                    &mut prepared, package.as_deref(), now, stage, &options, squad, &battle_id, mode,
                 )?
             } else {
                 dtnext_rules::standard_battle_start(
@@ -5031,7 +5031,7 @@ impl ShardWorker {
             (outcome, prepared)
         };
         if outcome.result == 0 {
-            if continuous_times.is_some() {
+            if auto_deploy.is_some() {
                 self.append_activity_battle(uid, now, OP_QUEST_BATTLE_START, &mut prepared)?;
             } else if act24_id.is_some() {
                 self.append_activity_battle(uid, now, persist::OP_ACT24SIDE, &mut prepared)?;
@@ -5183,6 +5183,7 @@ impl ShardWorker {
                         .get("entry")
                         .and_then(serde_json::Value::as_str)
                         .is_some_and(|entry| entry != "quest")
+                        || (continuing && pending.get("multipleTimes").is_some())
                         || pending
                             .pointer("/act24side/activityId")
                             .and_then(serde_json::Value::as_str)
@@ -5235,6 +5236,7 @@ impl ShardWorker {
             entry_operation,
             continued,
             default_activity_finished,
+            was_multiple,
         ) = {
             let player = self.player_mut(uid).map_err(anyhow_to_shard)?;
             let mut prepared = player.player.fork();
@@ -5432,10 +5434,11 @@ impl ShardWorker {
                 entry_operation,
                 continued,
                 default_activity_finished,
+                pending.as_ref().is_some_and(|row| row.get("multipleTimes").is_some()),
             )
         };
         let stage_id = outcome.stage_id.as_deref();
-        let activity_operation = if was_continuous {
+        let activity_operation = if was_continuous || was_multiple {
             Some(OP_QUEST_BATTLE_FINISH)
         } else if act24_id.is_some() {
             Some(persist::OP_ACT24SIDE)

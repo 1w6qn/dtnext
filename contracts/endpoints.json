@@ -17369,6 +17369,13 @@
             "source": "compat"
           },
           {
+            "name": "multiple",
+            "wire": ["multiple"],
+            "ty": "json",
+            "required": false,
+            "source": "client"
+          },
+          {
             "name": "is_retro",
             "wire": [
               "isRetro"

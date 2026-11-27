@@ -4230,18 +4230,22 @@ async fn handle_inner(
             {
                 return Ok(bad_request());
             }
-            let continuous_times = match (req.battle_type, &req.continuous) {
-                (Some(1), continuous) => {
-                    let Some(times) = continuous
-                        .get("battleTimes")
-                        .and_then(serde_json::Value::as_i64)
-                        .filter(|times| (2..=6).contains(times))
-                    else {
-                        return Ok(bad_request());
-                    };
-                    Some(times)
+            use dtnext_rules::battle::continuous::{AutoDeploy, MAX_ROUNDS};
+            let read_times = |value: &serde_json::Value| {
+                value.get("battleTimes").and_then(serde_json::Value::as_i64)
+                    .filter(|times| (2..=MAX_ROUNDS).contains(times))
+            };
+            let auto_deploy = match (req.battle_type.unwrap_or(0), &req.continuous, &req.multiple) {
+                (0, serde_json::Value::Null, serde_json::Value::Null) => None,
+                (1, value, serde_json::Value::Null)
+                | (1, serde_json::Value::Null, value) => {
+                    let Some(times) = read_times(value) else { return Ok(bad_request()); };
+                    Some(AutoDeploy::Continuous(times))
                 }
-                (_, serde_json::Value::Null) => None,
+                (2, serde_json::Value::Null, value) => {
+                    let Some(times) = read_times(value) else { return Ok(bad_request()); };
+                    Some(AutoDeploy::Multiple(times))
+                }
                 _ => return Ok(bad_request()),
             };
             let now = clock.server_time_seconds();
@@ -4274,7 +4278,7 @@ async fn handle_inner(
                 is_replay,
                 is_retro: req.is_retro.unwrap_or(false),
                 six_star_tags,
-                continuous_times,
+                auto_deploy,
                 reply,
             })
             .await;

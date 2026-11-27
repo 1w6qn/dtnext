@@ -12899,6 +12899,7 @@ pub mod request {
         pub pry: Option<i64>,
         pub battle_type: Option<i64>,
         pub continuous: serde_json::Value,
+        pub multiple: serde_json::Value,
         pub is_retro: Option<bool>,
         pub extra: serde_json::Value,
     }
@@ -12918,6 +12919,7 @@ pub mod request {
                 pry: body.i64(&["pry"])?,
                 battle_type: body.i64(&["battleType"])?,
                 continuous: body.json(&["continuous"])?,
+                multiple: body.json(&["multiple"])?,
                 is_retro: body.bool(&["isRetro"])?,
                 extra: body.json(&["extra"])?,
             })
