@@ -1187,8 +1187,7 @@ pub const OP_CRISIS_V2_GET_INFO: u16 = 175;
 pub const OP_CRISIS_V2_BATTLE_START: u16 = 176;
 /// crisisV2/battleFinish
 pub const OP_CRISIS_V2_BATTLE_FINISH: u16 = 177;
-/// crisisV2/getSnapshot
-pub const OP_CRISIS_V2_GET_SNAPSHOT: u16 = 178;
+// 178 为旧快照路由保留。
 /// crisisV2/getGoodList
 pub const OP_CRISIS_V2_GET_GOOD_LIST: u16 = 179;
 /// crisisV2/buyGood

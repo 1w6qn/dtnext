@@ -2,7 +2,9 @@
 //!
 //! 本服商品 id 只标识本目录，不冒充官服商品 id；列表与购买共用相同的筛选条件。
 //! 目录只提供历史数值，物品存在性与类型仍以本次规则收到的内容包为准。
-//! 干员分层潜能、进阶商品及期限消耗品尚缺完整契约，不进入可购买目录。
+
+mod v2;
+pub use v2::{buy_v2, refresh_v2_progress};
 
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -16,13 +18,14 @@ use super::{CrisisEmptyOutcome, CrisisTables};
 use crate::grant::{grant_rewards, RewardBundle};
 use crate::RuleError;
 
-const CATALOG: &str = include_str!("../../../../data/crisis/prts-catalog.json");
+const CATALOG: &str = include_str!("../../../../data/crisis-shop/prts-catalog.json");
 const CLIENT_MAX: i64 = i32::MAX as i64;
 
 #[derive(Debug, Clone, Default)]
 pub struct Catalog {
     v1: BTreeMap<String, Season>,
     v2: BTreeMap<String, Season>,
+    v2_permanent: v2::PermanentCatalog,
 }
 
 #[derive(Debug, Clone, Deserialize)]
@@ -170,9 +173,11 @@ impl Catalog {
                 }
             }
         }
+        let v2_permanent = v2::PermanentCatalog::load(&document)?;
         Ok(Self {
             v1: document.v1,
             v2: document.v2,
+            v2_permanent,
         })
     }
 
@@ -193,16 +198,25 @@ impl Catalog {
 
     /// 官方旧商品 id 没有可信映射时，不能把其正购买计数视为本服限购零次。
     /// 必须比较本代际所有赛季的精确 id；旧赛季本服记录不应误锁新赛季。
-    fn has_unmapped_purchases(&self, v2: bool, counts: &BTreeMap<String, i64>) -> bool {
+    fn has_unmapped_purchases(
+        &self,
+        v2: bool,
+        season: &str,
+        permanent: bool,
+        counts: &BTreeMap<String, i64>,
+    ) -> bool {
         let seasons = if v2 { &self.v2 } else { &self.v1 };
-        let known: BTreeSet<&str> = seasons
+        let mut known: BTreeSet<&str> = seasons
             .values()
             .flat_map(|season| season.permanent.iter().chain(&season.season))
             .map(|good| good.good_id.as_str())
             .collect();
-        counts
-            .iter()
-            .any(|(id, count)| *count > 0 && !known.contains(id.as_str()))
+        self.v2_permanent.add_known_ids(v2, &mut known);
+        counts.iter().any(|(id, count)| {
+            *count > 0
+                && !known.contains(id.as_str())
+                && (!v2 || v2::history_affects(id, season, permanent))
+        })
     }
 }
 
@@ -239,7 +253,7 @@ impl Good {
             || self.start_ts < 0
             || self.end_ts < 0
             || !((self.start_ts == 0 && self.end_ts == 0) || (self.end_ts > self.start_ts))
-            || self.item_supply_time < 0
+            || self.item_supply_time < -1
             || !self.progress_good_id.is_empty()
             || self.good_type.as_deref().is_some_and(|ty| ty != "NORMAL")
             || self.is_single.is_some_and(|value| value != 0 && value != 1)
@@ -283,33 +297,7 @@ impl Good {
     }
 
     fn supported(&self, package: &Package) -> bool {
-        match self.item.ty.as_str() {
-            "CHAR_SKIN" => package
-                .record("skin_table", "CharSkins", &self.item.id)
-                .is_some(),
-            "FURN" => package
-                .root_record("building_data", "clz_Torappu_BuildingData")
-                .and_then(|root| root.table("CustomData"))
-                .and_then(|custom| custom.list("Furnitures"))
-                .is_some_and(|list| {
-                    (0..list.len()).any(|index| {
-                        list.table(index).is_some_and(|entry| {
-                            entry.str("Key") == Some(self.item.id.as_str())
-                                && entry.table("Value").is_some()
-                        })
-                    })
-                }),
-            ty if matches!(ty, "MATERIAL" | "CARD_EXP")
-                || crate::item::status_field(ty).is_some() =>
-            {
-                package
-                    .record("item_table", "Items", &self.item.id)
-                    .and_then(|item| item.i64("ItemType"))
-                    .and_then(|value| package.enum_name(crate::item::ITEM_TYPE_ENUM, value))
-                    == Some(ty)
-            }
-            _ => false,
-        }
+        self.item.supported(package)
     }
 
     fn to_json(&self, package: &Package, season_id: &str, v2: bool, index: usize) -> Value {
@@ -324,11 +312,11 @@ impl Good {
         let title = self
             .title
             .clone()
-            .unwrap_or_else(|| if v2 { json!("") } else { json!(2) });
+            .unwrap_or_else(|| if v2 { json!("None") } else { json!(2) });
         json!({
             "goodId": self.good_id,
             "displayName": self.display_name,
-            "item": {"id": self.item.id, "count": self.item.count, "type": self.item.ty},
+            "item": self.item.to_json(),
             "price": self.price,
             "availCount": self.avail_count,
             "progressGoodId": "",
@@ -344,6 +332,45 @@ impl Good {
             "startTs": self.start_ts,
             "endTs": self.end_ts,
         })
+    }
+}
+
+impl Item {
+    fn supported(&self, package: &Package) -> bool {
+        match self.ty.as_str() {
+            "CHAR" => package
+                .record("character_table", "Characters", &self.id)
+                .is_some(),
+            "CHAR_SKIN" => package
+                .record("skin_table", "CharSkins", &self.id)
+                .is_some(),
+            "FURN" => package
+                .root_record("building_data", "clz_Torappu_BuildingData")
+                .and_then(|root| root.table("CustomData"))
+                .and_then(|custom| custom.list("Furnitures"))
+                .is_some_and(|list| {
+                    (0..list.len()).any(|index| {
+                        list.table(index).is_some_and(|entry| {
+                            entry.str("Key") == Some(self.id.as_str())
+                                && entry.table("Value").is_some()
+                        })
+                    })
+                }),
+            ty if matches!(ty, "MATERIAL" | "CARD_EXP")
+                || crate::item::status_field(ty).is_some() =>
+            {
+                package
+                    .record("item_table", "Items", &self.id)
+                    .and_then(|item| item.i64("ItemType"))
+                    .and_then(|value| package.enum_name(crate::item::ITEM_TYPE_ENUM, value))
+                    == Some(ty)
+            }
+            _ => false,
+        }
+    }
+
+    fn to_json(&self) -> Value {
+        json!({"id": self.id, "count": self.count, "type": self.ty})
     }
 }
 
@@ -409,10 +436,6 @@ fn purchase_counts(shop: &Value) -> Result<BTreeMap<String, i64>, RuleError> {
     Ok(counts)
 }
 
-fn v1_season_shop_open(tables: &CrisisTables, now: i64) -> bool {
-    !tables.v1_season_id().is_empty() && tables.v1_rules.rewards_open(now)
-}
-
 /// 原生 getGoodList：空目录、缺内容包或该内容包不支持的商品不进入列表。
 /// 存在未映射历史正购买计数时隐藏有限商品，不伪造其剩余限购数量。
 pub fn list(
@@ -425,32 +448,116 @@ pub fn list(
     if !v2 {
         super::v1::check_entry(state)?;
     }
-    let shop = read_shop(state, v2)?;
-    let unmapped_purchases = tables
-        .shop
-        .has_unmapped_purchases(v2, &purchase_counts(&shop)?);
     let mut result = json!({"permanent": [], "season": [], "progressGoodList": {}});
-    let (Some(package), Some((season, season_id))) = (package, tables.shop.season(tables, v2))
-    else {
+    let Some(package) = package else {
         return Ok(result);
     };
-    for (key, goods) in [("permanent", &season.permanent), ("season", &season.season)] {
-        if !v2 && key == "season" && !v1_season_shop_open(tables, now) {
+    let catalog = &tables.shop;
+    let permanent_catalog = &catalog.v2_permanent;
+    let selected = catalog.season(tables, v2);
+    let season_id = selected.as_ref().map(|(_, id)| id.as_str()).unwrap_or("");
+    let shop = read_shop(state, v2)?;
+    let ledger = PurchaseLedger::load(state, v2, &shop)?;
+    let reference_now = tables.v2_schedule.reference_now(now);
+    for (key, permanent) in [("permanent", true), ("season", false)] {
+        if !permanent && !season_shop_open(tables, now, v2) {
             continue;
         }
+        let unmapped = catalog.has_unmapped_purchases(v2, season_id, permanent, &ledger.own);
+        let goods = selected
+            .as_ref()
+            .map(|(season, _)| {
+                if permanent {
+                    &season.permanent[..]
+                } else {
+                    &season.season[..]
+                }
+            })
+            .unwrap_or(&[]);
         let list: Vec<_> = goods
             .iter()
+            .chain(permanent_catalog.extra_goods(v2, permanent))
             .enumerate()
             .filter(|(_, good)| {
-                good.history_allowed(unmapped_purchases)
+                good.history_allowed(unmapped)
                     && good.open(now)
                     && good.supported(package)
+                    && (!v2 || good.item_supply_time <= reference_now)
             })
-            .map(|(index, good)| good.to_json(package, &season_id, v2, index))
+            .map(|(index, good)| {
+                let mut item = good.to_json(package, season_id, v2, index);
+                let wire_id = if v2 {
+                    permanent_catalog
+                        .native_id(v2, &good.good_id)
+                        .unwrap_or(&good.good_id)
+                } else {
+                    &good.good_id
+                };
+                item["goodId"] = json!(wire_id);
+                if good.avail_count >= 0 {
+                    let counted = ledger.own.get(wire_id).copied().unwrap_or(0);
+                    let purchased = ledger.effective(permanent_catalog, good, v2);
+                    let external = purchased.saturating_sub(counted);
+                    item["availCount"] = json!(good.avail_count.saturating_sub(external).max(0));
+                }
+                if v2 && permanent {
+                    let supply_ts = permanent_catalog.supply_time(good);
+                    item["itemSupplyTime"] = json!(tables.v2_schedule.shift_time(supply_ts));
+                }
+                if v2 && !permanent {
+                    item["startTs"] = json!(tables.v2_schedule.shop_start());
+                    item["endTs"] = json!(tables.v2_schedule.shop_end());
+                    item["rarity"] = json!(permanent_catalog.rarity(good));
+                }
+                item
+            })
             .collect();
         result[key] = json!(list);
     }
+    if v2 {
+        permanent_catalog.append_progress(&mut result, package, season_id, tables, now);
+    }
     Ok(result)
+}
+
+fn season_shop_open(tables: &CrisisTables, now: i64, v2: bool) -> bool {
+    if v2 {
+        tables.v2_schedule.shop_open(now)
+    } else {
+        !tables.v1_season_id().is_empty() && tables.v1_rules.rewards_open(now)
+    }
+}
+
+struct PurchaseLedger {
+    own: BTreeMap<String, i64>,
+    other: BTreeMap<String, i64>,
+}
+
+impl PurchaseLedger {
+    fn load(state: &mut PlayerState, v2: bool, shop: &Value) -> Result<Self, RuleError> {
+        Ok(Self {
+            own: purchase_counts(shop)?,
+            other: purchase_counts(&read_shop(state, !v2)?)?,
+        })
+    }
+
+    fn effective(&self, catalog: &v2::PermanentCatalog, good: &Good, v2: bool) -> i64 {
+        let local = self.own.get(&good.good_id).copied().unwrap_or(0);
+        let imported = catalog
+            .native_id(v2, &good.good_id)
+            .and_then(|key| self.own.get(key).copied())
+            .unwrap_or(0);
+        if let Some((other, native)) = catalog.shared_key(v2, good) {
+            let other_local = self.other.get(&other).copied().unwrap_or(0);
+            let other_imported = self.other.get(native).copied().unwrap_or(0);
+            // 两个商店的库存互通，同一购买可能出现在两个原生台账。
+            local
+                .saturating_add(other_local)
+                .saturating_add(imported.max(other_imported))
+        } else {
+            local.saturating_add(imported)
+        }
+    }
 }
 
 fn check_capacity(
@@ -509,44 +616,67 @@ pub fn buy(
         return Err(RuleError::bad_request("危机合约商品 id 或购买数量无效"));
     }
     let package = package.ok_or_else(|| RuleError::bad_request("危机合约商店缺少内容包"))?;
-    let (season, _) = tables
-        .shop
-        .season(tables, v2)
-        .ok_or_else(|| RuleError::bad_request("当前危机合约赛季没有商品目录"))?;
-    let (good, permanent) = season
-        .permanent
+    let catalog = &tables.shop;
+    let permanent_catalog = &catalog.v2_permanent;
+    let selected = catalog.season(tables, v2);
+    let season_id = selected.as_ref().map(|(_, id)| id.as_str()).unwrap_or("");
+    let (good, permanent) = selected
         .iter()
-        .map(|good| (good, true))
-        .chain(season.season.iter().map(|good| (good, false)))
-        .find(|(good, _)| good.good_id == good_id)
+        .flat_map(|(season, _)| {
+            season
+                .permanent
+                .iter()
+                .map(|good| (good, true))
+                .chain(season.season.iter().map(|good| (good, false)))
+        })
+        .chain(
+            permanent_catalog
+                .extra_goods(v2, true)
+                .iter()
+                .map(|good| (good, true)),
+        )
+        .find(|(good, _)| permanent_catalog.matches_key(v2, &good.good_id, good_id))
         .ok_or_else(|| RuleError::bad_request("危机合约商品不属于当前赛季"))?;
-    if !v2 && (perm.is_some_and(|flag| flag != i64::from(permanent))
-        || (!permanent && !v1_season_shop_open(tables, now)))
+    if (!v2 && perm.is_some_and(|flag| flag != i64::from(permanent)))
+        || (!permanent && !season_shop_open(tables, now, v2))
     {
-        return Err(RuleError::bad_request("危机合约商品分区不符或特设商店未开放"));
+        return Err(RuleError::bad_request(
+            "危机合约商品分区不符或特设商店未开放",
+        ));
     }
     if v2 && perm.is_some_and(|flag| flag != 0 && flag != 1) {
         return Err(RuleError::bad_request("危机合约商品商店分区无效"));
     }
-    if !good.open(now) || !good.supported(package) {
+    if !good.open(now)
+        || !good.supported(package)
+        || (v2
+            && permanent
+            && permanent_catalog.supply_time(good) > tables.v2_schedule.reference_now(now))
+    {
         return Err(RuleError::bad_request(
             "危机合约商品未开放或当前内容包不支持",
         ));
     }
     let mut next = state.fork();
     let mut shop = read_shop(&mut next, v2)?;
-    let counts = purchase_counts(&shop)?;
-    if !good.history_allowed(tables.shop.has_unmapped_purchases(v2, &counts)) {
+    let ledger = PurchaseLedger::load(&mut next, v2, &shop)?;
+    if !good.history_allowed(catalog.has_unmapped_purchases(v2, season_id, permanent, &ledger.own))
+    {
         return Err(RuleError::bad_request(
             "危机合约存在未迁移的历史购买记录，暂不可购买有限商品",
         ));
     }
-    let purchased = counts.get(good_id).copied().unwrap_or(0);
+    let purchased = ledger.own.get(&good.good_id).copied().unwrap_or(0);
     let purchased = purchased
         .checked_add(count)
         .filter(|value| *value <= CLIENT_MAX)
         .ok_or_else(|| RuleError::bad_request("危机合约商品购买次数溢出"))?;
-    if good.avail_count >= 0 && purchased > good.avail_count {
+    if good.avail_count >= 0
+        && ledger
+            .effective(permanent_catalog, good, v2)
+            .saturating_add(count)
+            > good.avail_count
+    {
         return Err(RuleError::bad_request("危机合约商品超过限购次数"));
     }
     let cost = good
@@ -584,11 +714,11 @@ pub fn buy(
         .ok_or_else(|| RuleError::internal("危机合约购买记录无效"))?;
     if let Some(entry) = info
         .iter_mut()
-        .find(|entry| entry.get("id").and_then(Value::as_str) == Some(good_id))
+        .find(|entry| entry.get("id").and_then(Value::as_str) == Some(good.good_id.as_str()))
     {
         entry["count"] = json!(purchased);
     } else {
-        info.push(json!({"id": good_id, "count": purchased}));
+        info.push(json!({"id": good.good_id, "count": purchased}));
     }
     next.set_value(&[partition(v2), "shop"], shop)?;
     *state = next;

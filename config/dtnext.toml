@@ -10,6 +10,10 @@ major_version = "446"
 # 初代危机合约归档：第 1..14 日作战，第 15..21 日仅商店；默认关闭，需要 log_dir。
 # rune_archive_day = 1
 
+# 危机合约 V2 默认使用归档原赛期。选 cc1..cc5，可用 Unix 秒指定本服重开时间。
+# crisis_v2_season = "cc5"
+# crisis_v2_start_ts = 1782460800
+
 # 可选国服普通关逐局掉落快照；不在请求路径联网。
 # stage_drop_patterns_path = "data/stage-drops-cn.json"
 

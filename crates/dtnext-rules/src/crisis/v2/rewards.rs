@@ -1,20 +1,14 @@
-//! V2 领奖的严格入口；旧命令 WAL 必须继续走冻结的 legacy 实现。
-//!
-//! 先在隔离状态中完成整批节点核验、数量检查和发奖，全部成功才替换调用方状态。
-//! 显式空奖励数组是合法定义；缺字段、坏条目与不支持的类型都不能消费 READY。
-//! 本域礼包走数字消耗品实例；干员奖励尚无本域内容与协议明细证据，明确拒绝。
-
 use std::collections::{BTreeMap, BTreeSet};
 
 use dtnext_data::Package;
 use dtnext_state::PlayerState;
-use serde_json::{json, Value};
+use serde_json::{Value, json};
 
 use super::{
-    child, json_str, map_stage_type, read_crisis_v2, store_crisis_v2, CrisisEmptyOutcome,
-    CrisisTables, CRISIS_V2_STATE_CLAIMED, CRISIS_V2_STATE_READY,
+    CRISIS_V2_STATE_CLAIMED, CRISIS_V2_STATE_READY, CrisisEmptyOutcome, CrisisTables, child,
+    json_str, map_stage_type, read_crisis_v2, store_crisis_v2, v2_check_entry,
 };
-use crate::grant::{grant_consumable_instance, grant_rewards, merge_item, RewardBundle};
+use crate::grant::{RewardBundle, grant_consumable_instance, grant_rewards, merge_item};
 use crate::{GrantedItem, RuleError};
 
 const COIN_TYPE: &str = "CRS_SHOP_COIN_V2";
@@ -177,6 +171,7 @@ fn node_rewards(
     kind: MissionKind,
     node: &Value,
     package: Option<&Package>,
+    limited_open: bool,
 ) -> Result<Vec<RewardBundle>, RuleError> {
     let mut rewards = Vec::new();
     match kind {
@@ -186,6 +181,9 @@ fn node_rewards(
                 .and_then(Value::as_array)
                 .ok_or_else(invalid_reward)?;
             for entry in list {
+                if !limited_open && entry["isTimeLimit"].as_bool() == Some(true) {
+                    continue;
+                }
                 decode_reward(
                     entry.get("reward").ok_or_else(invalid_reward)?,
                     package,
@@ -199,6 +197,9 @@ fn node_rewards(
                 .and_then(Value::as_array)
                 .ok_or_else(invalid_reward)?;
             for entry in list {
+                if !limited_open && entry["isTimeLimit"].as_bool() == Some(true) {
+                    continue;
+                }
                 decode_reward(entry, package, &mut rewards)?;
             }
         }
@@ -297,6 +298,7 @@ pub fn v2_confirm_missions(
     map_id: Option<&str>,
     missions: &Value,
 ) -> Result<CrisisEmptyOutcome, RuleError> {
+    v2_check_entry(state)?;
     let mut outcome = CrisisEmptyOutcome::default();
     let map_id = map_id.unwrap_or("").trim();
     let Some(list) = missions.as_array().filter(|list| !list.is_empty()) else {
@@ -309,6 +311,18 @@ pub fn v2_confirm_missions(
     if season_id.is_empty() || map_id.is_empty() {
         return Ok(outcome);
     }
+    if !tables.v2_schedule.shop_open(now) {
+        return Ok(outcome);
+    }
+    let stage = &info["mapStageDataMap"][map_id];
+    if tables
+        .v2_schedule
+        .shift_time(super::json_i64(stage, "startTime"))
+        > now
+    {
+        return Ok(outcome);
+    }
+    let limited_open = tables.v2_schedule.limited_rewards_open(stage, now);
     let permanent = match map_stage_type(info, map_id) {
         Some("PERMANENT") => true,
         Some("TEMPORARY") => false,
@@ -367,7 +381,7 @@ pub fn v2_confirm_missions(
         if !ready {
             continue;
         }
-        rewards.extend(node_rewards(kind, node, package)?);
+        rewards.extend(node_rewards(kind, node, package, limited_open)?);
         if kind == MissionKind::Treasure {
             entry["state"] = json!(CRISIS_V2_STATE_CLAIMED);
         } else {
@@ -403,9 +417,11 @@ pub fn v2_confirm_missions(
                 .filter(|count| *count >= 0)
                 .ok_or_else(|| RuleError::internal("危机合约 V2 商店币余额无效"))?,
         };
-        root["shop"]["coin"] = json!(current
-            .checked_add(coin)
-            .ok_or_else(|| RuleError::internal("危机合约 V2 商店币余额溢出"))?);
+        root["shop"]["coin"] = json!(
+            current
+                .checked_add(coin)
+                .ok_or_else(|| RuleError::internal("危机合约 V2 商店币余额溢出"))?
+        );
         outcome.items.push(GrantedItem {
             id: COIN_ID.to_string(),
             count: coin,

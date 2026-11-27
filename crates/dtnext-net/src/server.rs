@@ -3979,13 +3979,17 @@ async fn handle_inner(
             };
             let now = clock.server_time_seconds();
             let uid_for_shard = uid.clone();
-            let used_assist = battle_assist_used(&body);
+            let assist = match resolve_assist_snapshot(&state, &uid, &req.assist_friend).await {
+                Ok(assist) => assist,
+                Err(response) => return Ok(response),
+            };
             let out = send_to_shard(&state, &uid, |reply| ShardRequest::CrisisV2BattleStart {
                 uid: uid_for_shard,
                 now,
                 map_id: req.map_id,
                 rune_slots: req.rune_slots,
-                used_assist,
+                squad: req.squad,
+                assist,
                 reply,
             })
             .await;
@@ -3999,8 +4003,8 @@ async fn handle_inner(
             let uid_for_shard = uid.clone();
             let out = send_to_shard(&state, &uid, |reply| ShardRequest::CrisisV2BattleFinish {
                 uid: uid_for_shard, now,
-                battle_data: req.data.unwrap_or_default(),
-                battle_log: req.battle_log.unwrap_or_default(),
+                encrypted: req.data.unwrap_or_default(),
+                battle_data: req.battle_data,
                 reply,
             }).await;
             Ok(shard_reply(out, endpoint.status))
@@ -4011,11 +4015,9 @@ async fn handle_inner(
             else {
                 return Ok(bad_request());
             };
-            let now = clock.server_time_seconds();
             let uid_for_shard = uid.clone();
             let out = send_to_shard(&state, &uid, |reply| ShardRequest::CrisisV2GetSnapshot {
                 uid: uid_for_shard,
-                now,
                 reply,
             })
             .await;

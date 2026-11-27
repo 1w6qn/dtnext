@@ -425,7 +425,6 @@ pub(super) struct Context<'a> {
     pub(super) clue: &'a ClueConstants,
     pub(super) furniture: &'a FurnitureIndex,
     pub(super) shop: Option<&'a dtnext_rules::ShopTables>,
-    pub(super) crisis: Option<&'a dtnext_rules::CrisisTables>,
     pub(super) gacha: Option<&'a dtnext_rules::GachaTables>,
 }
 
@@ -444,7 +443,6 @@ impl<'a> Context<'a> {
             clue: &resources.clue,
             furniture: resources.furniture.as_ref(),
             shop: resources.shop.as_deref(),
-            crisis: resources.crisis.as_deref(),
             gacha: resources.gacha.as_deref(),
         }
     }
@@ -526,7 +524,6 @@ impl<'a> Context<'a> {
             clue,
             furniture,
             shop,
-            crisis,
             gacha,
         } = *self;
         let skill_scope = record_payload(record).filter(|payload| {
@@ -1299,117 +1296,7 @@ impl<'a> Context<'a> {
                 }
             }
 
-            OP_CRISIS_V2_BUY_GOOD => {
-                let Some(payload) = record_payload(record) else {
-                    return;
-                };
-                let good_id = payload
-                    .get("goodId")
-                    .and_then(serde_json::Value::as_str)
-                    .unwrap_or_default();
-                let count = payload
-                    .get("count")
-                    .and_then(serde_json::Value::as_i64)
-                    .unwrap_or(0);
-                let result = dtnext_rules::v2_buy_good(state, good_id, count);
-                if let Err(err) = result {
-                    tracing::warn!(error = %err, "replay crisis buy failed");
-                }
-            }
-            OP_CRISIS_V2_GET_INFO => {
-                if let Some(tables) = crisis {
-                    let _ = dtnext_rules::v2_get_info(state, tables, record.ts);
-                }
-            }
-            OP_CRISIS_V2_BATTLE_START => {
-                let Some(payload) = record_payload(record) else {
-                    return;
-                };
-                let Some(tables) = crisis else {
-                    return;
-                };
-                let map_id = payload
-                    .get("mapId")
-                    .and_then(serde_json::Value::as_str)
-                    .unwrap_or_default();
-                let rune_slots: Vec<String> = payload
-                    .get("runeSlots")
-                    .and_then(serde_json::Value::as_array)
-                    .map(|list| {
-                        list.iter()
-                            .filter_map(serde_json::Value::as_str)
-                            .map(str::to_string)
-                            .collect()
-                    })
-                    .unwrap_or_default();
-                let used_assist = payload
-                    .get("usedAssist")
-                    .and_then(serde_json::Value::as_bool)
-                    .unwrap_or(false);
-                if let Err(err) = dtnext_rules::v2_battle_start(
-                    state,
-                    tables,
-                    record.ts,
-                    map_id,
-                    &rune_slots,
-                    used_assist,
-                ) {
-                    tracing::warn!(error = %err, "replay crisisV2 battleStart failed");
-                }
-            }
-            OP_CRISIS_V2_BATTLE_FINISH => {
-                if let Some(tables) = crisis {
-                    let season_id = tables.v2_season_id();
-                    let before = crisis_assist_count(state, "CrisisV2UseAssist", &season_id);
-                    // 新 WAL payload 带 cleared（live 的战报判定）；旧记录缺该字段 → None →
-                    // 规则层按旧行为计分（兼容，见 crisis.rs v2_battle_finish_replay）。
-                    let cleared = record_payload(record).and_then(|payload| {
-                        payload.get("cleared").and_then(serde_json::Value::as_bool)
-                    });
-                    if let Err(err) =
-                        dtnext_rules::v2_battle_finish_replay(state, tables, record.ts, cleared)
-                    {
-                        tracing::warn!(error = %err, "replay crisisV2 battleFinish failed");
-                    }
-                    if let Err(err) = settle_crisis_assist_event(
-                        state,
-                        package.map(|p| p.as_ref()),
-                        record.ts,
-                        "CrisisV2UseAssist",
-                        &season_id,
-                        before,
-                    ) {
-                        tracing::warn!(error = %err, "replay crisisV2 assist medals failed");
-                    }
-                }
-            }
-            OP_CRISIS_V2_CONFIRM_MISSIONS => {
-                let Some(payload) = record_payload(record) else {
-                    return;
-                };
-                let Some(tables) = crisis else {
-                    return;
-                };
-                let map_id = payload.get("mapId").and_then(serde_json::Value::as_str);
-                let missions = payload
-                    .get("missions")
-                    .cloned()
-                    .unwrap_or(serde_json::Value::Null);
-                if let Err(err) = dtnext_rules::crisis::v2_confirm_missions_legacy(
-                    state,
-                    package.map(|value| &**value),
-                    tables,
-                    record.ts,
-                    map_id,
-                    &missions,
-                ) {
-                    tracing::warn!(error = %err, "replay crisisV2 confirmMissions failed");
-                }
-            }
-            OP_CRISIS_GET_GOOD_LIST
-            | OP_CRISIS_GET_ALL_ITEMS
-            | OP_CRISIS_V2_GET_SNAPSHOT
-            | OP_CRISIS_V2_GET_GOOD_LIST => {}
+            OP_CRISIS_GET_GOOD_LIST | OP_CRISIS_GET_ALL_ITEMS => {}
             OP_RECAL_RUNE_BATTLE_START => {
                 let Some(payload) = record_payload(record) else {
                     return;

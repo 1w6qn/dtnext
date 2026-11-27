@@ -140,7 +140,7 @@ use persist::{
     OP_CRISIS_GET_INFO, OP_CRISIS_UNLOCK_MAP_RANK, OP_CRISIS_UNLOCK_RUNE,
     OP_CRISIS_V2_BATTLE_FINISH, OP_CRISIS_V2_BATTLE_START, OP_CRISIS_V2_BUY_GOOD,
     OP_CRISIS_V2_CONFIRM_MISSIONS, OP_CRISIS_V2_GET_GOOD_LIST, OP_CRISIS_V2_GET_INFO,
-    OP_CRISIS_V2_GET_SNAPSHOT, OP_DELETE_ORDER, OP_DELIVERY_BATCH_ORDER, OP_DELIVERY_ORDER,
+    OP_DELETE_ORDER, OP_DELIVERY_BATCH_ORDER, OP_DELIVERY_ORDER,
     OP_DEPOT_USE_CHAR_VOUCHER, OP_DEPOT_USE_FULL_POTENTIAL, OP_DEPOT_USE_MATERIAL_VOUCHER,
     OP_DEPOT_USE_OPTION_VOUCHER, OP_DEPOT_VOUCHER_GACHA, OP_EDIT_LOCK_QUEUE, OP_EDIT_NAME_CARD,
     OP_EDIT_SIX_STAR_TAG, OP_EQUIP_MISSION_PROGRESS, OP_EVOLVE_CHAR, OP_EVOLVE_CHAR_USE_ITEM,
@@ -249,6 +249,7 @@ pub struct ShardOptions {
     pub crisis_v1_season: String,
     /// 危机合约 V2 赛季文件名（data/crisisV2/<season>.json）。
     pub crisis_v2_season: String,
+    pub crisis_v2_start_ts: Option<i64>,
     /// 显式初代危机合约归档日；None = 禁用。
     pub rune_archive_day: Option<u8>,
 
@@ -277,6 +278,7 @@ impl Default for ShardOptions {
             pay_orders_path: None,
             crisis_v1_season: "cc1".to_string(),
             crisis_v2_season: "cc1".to_string(),
+            crisis_v2_start_ts: None,
             rune_archive_day: None,
             mail_legacy_path: None,
             max_players_per_shard: DEFAULT_MAX_PLAYERS_PER_SHARD,
@@ -579,6 +581,7 @@ impl ShardWorker {
         // 先确保状态已物化（恢复失败时不要写一条无法重放的 WAL 记录）。
         self.player_mut(uid).map_err(anyhow_to_shard)?;
         self.refresh_retro(uid, ts)?;
+        self.refresh_crisis_v2(uid, ts)?;
         self.refresh_wolumonde(uid, ts)?;
         self.refresh_act5d0(uid, ts)?;
         self.refresh_act5d1(uid, ts)?;
@@ -688,6 +691,7 @@ impl ShardWorker {
 
     fn sync_status(&mut self, uid: &str, ts: i64) -> ShardResult {
         self.refresh_autochess_verify1(uid, ts)?;
+        self.refresh_crisis_v2(uid, ts)?;
         self.refresh_wolumonde(uid, ts)?;
         self.refresh_act5d0(uid, ts)?;
         self.refresh_act5d1(uid, ts)?;
@@ -4120,14 +4124,30 @@ impl ShardWorker {
         })
     }
 
+    fn refresh_crisis_v2(&mut self, uid: &str, now: i64) -> std::result::Result<(), ShardError> {
+        let Some(tables) = self.resources.crisis.clone() else {
+            return Ok(());
+        };
+        let player = self.player_mut(uid).map_err(anyhow_to_shard)?;
+        if !dtnext_rules::crisis::v2_needs_refresh(&mut player.player, &tables, now) {
+            return Ok(());
+        }
+        self.crisis_transaction(uid, now, OP_CRISIS_V2_GET_INFO, |player, _| {
+            dtnext_rules::crisis::v2_refresh(&mut player.player, &tables, now)
+                .map_err(ShardError::from)?;
+            Ok(ShardReply { bytes: Bytes::new(), gzip: false })
+        })?;
+        Ok(())
+    }
+
     fn crisis_v2_get_info(&mut self, uid: &str, now: i64) -> ShardResult {
         let tables = self.resources.crisis.clone().unwrap_or_default();
         self.crisis_transaction(uid, now, OP_CRISIS_V2_GET_INFO, |player, _| {
-            let out = dtnext_rules::v2_get_info(&mut player.player, &tables, now);
-            let info =
-                serde_json::to_vec(&out.info).map_err(|e| ShardError::internal(e.to_string()))?;
+            let info = dtnext_rules::crisis::v2_get_info(&mut player.player, &tables, now)
+                .map_err(ShardError::from)?;
+            let info = serde_json::to_vec(&info).map_err(|e| ShardError::internal(e.to_string()))?;
             Self::tower_bytes(response::crisis_v2_get_info_body(
-                out.ts,
+                now,
                 &info,
                 player.take_delta_part().as_bytes(),
             ))
@@ -4139,20 +4159,15 @@ impl ShardWorker {
         uid: &str,
         now: i64,
         map_id: &str,
-        rune_slots: Vec<String>,
-        used_assist: bool,
+        rune_slots: &[String],
+        squad: &serde_json::Value,
+        assist: &serde_json::Value,
     ) -> ShardResult {
         let tables = self.resources.crisis.clone().unwrap_or_default();
-        let battle_id = training_battle_id(now, uid);
+        let battle_id = random_battle_id();
         self.crisis_transaction(uid, now, OP_CRISIS_V2_BATTLE_START, |player, _| {
             dtnext_rules::crisis::v2_battle_start_live(
-                &mut player.player,
-                &tables,
-                now,
-                map_id,
-                &rune_slots,
-                used_assist,
-                &battle_id,
+                &mut player.player, &tables, now, map_id, rune_slots, squad, assist, &battle_id,
             )
             .map_err(ShardError::from)?;
             let id =
@@ -4169,28 +4184,13 @@ impl ShardWorker {
         &mut self,
         uid: &str,
         now: i64,
-        battle_data: &str,
-        battle_log: &str,
+        encrypted: &str,
+        battle_data: &serde_json::Value,
     ) -> ShardResult {
         let tables = self.resources.crisis.clone().unwrap_or_default();
-        let season_id = tables.v2_season_id();
         self.crisis_transaction(uid, now, OP_CRISIS_V2_BATTLE_FINISH, |player, package| {
-            let before = crisis_assist_count(&mut player.player, "CrisisV2UseAssist", &season_id);
-            let out = dtnext_rules::v2_battle_finish(
-                &mut player.player,
-                &tables,
-                now,
-                Some(battle_data),
-                Some(battle_log),
-            )
-            .map_err(ShardError::from)?;
-            settle_crisis_assist_event(
-                &mut player.player,
-                package,
-                now,
-                "CrisisV2UseAssist",
-                &season_id,
-                before,
+            let out = dtnext_rules::crisis::v2_battle_finish(
+                &mut player.player, package, &tables, now, encrypted, Some(battle_data),
             )
             .map_err(ShardError::from)?;
             let map = serde_json::to_vec(&out.map_id).unwrap();
@@ -4198,25 +4198,18 @@ impl ShardWorker {
             let record = serde_json::to_vec(&out.score_record).unwrap();
             let current = serde_json::to_vec(&out.score_current).unwrap();
             let count = serde_json::to_vec(&out.rune_count).unwrap();
+            let comment_new = serde_json::to_vec(&out.comment_new).unwrap();
+            let comment_old = serde_json::to_vec(&out.comment_old).unwrap();
             Self::tower_bytes(response::crisis_v2_battle_finish_body(
-                0,
-                &map,
-                &runes,
-                out.is_new_record,
-                &record,
-                &current,
-                &count,
-                b"[]",
-                b"[]",
-                now,
-                player.take_delta_part().as_bytes(),
+                0, &map, &runes, out.is_new_record, &record, &current, &count,
+                &comment_new, &comment_old, out.ts, player.take_delta_part().as_bytes(),
             ))
         })
     }
 
-    fn crisis_v2_get_snapshot(&mut self, uid: &str, _now: i64) -> ShardResult {
+    fn crisis_v2_get_snapshot(&mut self, uid: &str) -> ShardResult {
         let player = self.player_mut(uid).map_err(anyhow_to_shard)?;
-        let body = dtnext_rules::v2_get_snapshot();
+        let body = dtnext_rules::crisis::v2_get_snapshot(&mut player.player);
         let simple = serde_json::to_vec(&body["simple"]).unwrap();
         let detail = serde_json::to_vec(&body["detail"]).unwrap();
         Self::tower_bytes(response::crisis_v2_get_snapshot_body(
@@ -4228,17 +4221,16 @@ impl ShardWorker {
 
     fn crisis_v2_get_good_list(&mut self, uid: &str, now: i64) -> ShardResult {
         let tables = self.resources.crisis.clone().unwrap_or_default();
-        let package = self.resources.package.clone();
-        let player = self.player_mut(uid).map_err(anyhow_to_shard)?;
-        let body = dtnext_rules::crisis::shop::list(
-            &mut player.player,
-            package.as_deref(),
-            &tables,
-            now,
-            true,
-        )
-        .map_err(ShardError::from)?;
-        Self::crisis_good_list_bytes(&body, &player.take_delta_part(), true)
+        self.crisis_transaction(uid, now, OP_CRISIS_V2_GET_GOOD_LIST, |player, package| {
+            dtnext_rules::crisis::v2_check_entry(&mut player.player).map_err(ShardError::from)?;
+            dtnext_rules::crisis::shop::refresh_v2_progress(&mut player.player, &tables, now)
+                .map_err(ShardError::from)?;
+            let body = dtnext_rules::crisis::shop::list(
+                &mut player.player, package, &tables, now, true,
+            )
+            .map_err(ShardError::from)?;
+            Self::crisis_good_list_bytes(&body, &player.take_delta_part(), true)
+        })
     }
 
     fn crisis_v2_buy_good(
@@ -4251,19 +4243,14 @@ impl ShardWorker {
     ) -> ShardResult {
         let tables = self.resources.crisis.clone().unwrap_or_default();
         self.crisis_transaction(uid, now, OP_CRISIS_V2_BUY_GOOD, |player, package| {
-            let out = dtnext_rules::crisis::shop::buy(
-                &mut player.player,
-                package,
-                &tables,
-                now,
-                true,
-                good_id,
-                count,
-                perm,
+            dtnext_rules::crisis::v2_check_entry(&mut player.player).map_err(ShardError::from)?;
+            let items = dtnext_rules::crisis::shop::buy_v2(
+                &mut player.player, package, &tables, now, good_id, count, perm,
             )
             .map_err(ShardError::from)?;
+            let items = serde_json::to_vec(&items).map_err(|e| ShardError::internal(e.to_string()))?;
             Self::tower_bytes(response::crisis_v2_buy_good_body(
-                &Self::granted_items_json(&out.items)?,
+                &items,
                 player.take_delta_part().as_bytes(),
             ))
         })
@@ -4282,7 +4269,7 @@ impl ShardWorker {
             now,
             OP_CRISIS_V2_CONFIRM_MISSIONS,
             |player, package| {
-                let out = dtnext_rules::v2_confirm_missions(
+                let out = dtnext_rules::crisis::v2_confirm_missions(
                     &mut player.player,
                     package,
                     &tables,
@@ -7381,30 +7368,4 @@ fn training_battle_id(now: i64, uid: &str) -> String {
         &text[16..20],
         &text[20..32],
     )
-}
-
-/// 仅真正记录了本场助战事件时结算对应赛季，失败/重复 finish 不触发历史补发。
-fn crisis_assist_count(state: &mut PlayerState, template: &str, season_id: &str) -> i64 {
-    let key = format!("{template}|{season_id}");
-    state
-        .get_i64(&["dnExt", "medal", "counters", &key])
-        .unwrap_or(0)
-}
-
-fn settle_crisis_assist_event(
-    state: &mut PlayerState,
-    package: Option<&Package>,
-    now: i64,
-    template: &str,
-    season_id: &str,
-    before: i64,
-) -> std::result::Result<(), RuleError> {
-    if crisis_assist_count(state, template, season_id) > before {
-        if let Some(package) = package {
-            dtnext_rules::medal_progress::settle_crisis_assist_medals(
-                state, package, now, template, season_id,
-            )?;
-        }
-    }
-    Ok(())
 }

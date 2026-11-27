@@ -1256,28 +1256,6 @@ pub fn settle_event_counter_medals(
 }
 
 /// 助战完成事件只结算当前模板与当前赛季，不能顺带回算其它赛季的助战章。
-pub fn settle_crisis_assist_medals(
-    state: &mut PlayerState,
-    pkg: &Package,
-    now: i64,
-    template: &str,
-    season_id: &str,
-) -> Result<Vec<String>, RuleError> {
-    if !matches!(template, "CrisisUseAssist" | "CrisisV2UseAssist") || season_id.is_empty() {
-        return Ok(Vec::new());
-    }
-    Ok(refresh_medals_inner(
-        state,
-        pkg,
-        now,
-        MedalScope::CrisisAssist {
-            template,
-            season_id,
-        },
-    )?
-    .finished_ids)
-}
-
 pub fn settle_crisis_v1_medals(
     state: &mut PlayerState,
     pkg: &Package,
@@ -1287,6 +1265,16 @@ pub fn settle_crisis_v1_medals(
     if !season_id.is_empty() {
         refresh_medals_inner(state, pkg, now, MedalScope::CrisisV1(season_id))?;
     }
+    Ok(())
+}
+
+pub fn settle_crisis_v2_medals(
+    state: &mut PlayerState,
+    pkg: &Package,
+    now: i64,
+    season_id: &str,
+) -> Result<(), RuleError> {
+    refresh_medals_inner(state, pkg, now, MedalScope::CrisisV2(season_id))?;
     Ok(())
 }
 
@@ -3334,11 +3322,8 @@ enum MedalScope<'a> {
     All,
     StoryGroup(&'a str),
     CounterTemplate(&'a str),
-    CrisisAssist {
-        template: &'a str,
-        season_id: &'a str,
-    },
     CrisisV1(&'a str),
+    CrisisV2(&'a str),
     ActivityShop(&'a str),
     Ids(&'a [&'a str]),
     ArkOdc(&'a str),
@@ -3432,16 +3417,14 @@ impl MedalScope<'_> {
             Self::CounterTemplate(template) => {
                 def.template == template && counter_key(&def.template, &def.params).is_some()
             }
-            Self::CrisisAssist {
-                template,
-                season_id,
-            } => {
-                def.template == template
-                    && def.params.first().map(String::as_str) == Some(season_id)
-            }
             Self::CrisisV1(season_id) => {
                 matches!(def.template.as_str(), "CrisisStageScoreSome" | "CrisisStageScoreBeforeTime"
                     | "CrisisTaskSome" | "CrisisUnlockPermRuneSome" | "CrisisTempClearSome" | "CrisisUseAssist")
+                    && def.params.first().is_some_and(|id| id == season_id)
+            }
+            Self::CrisisV2(season_id) => {
+                matches!(def.template.as_str(), "CrisisV2NodeSome" | "CrisisV2DimScoreTotal"
+                    | "CrisisV2DimScoreSome" | "CrisisV2UseAssist")
                     && def.params.first().is_some_and(|id| id == season_id)
             }
             Self::Rl06Ending => {

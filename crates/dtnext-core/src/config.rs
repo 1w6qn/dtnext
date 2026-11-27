@@ -109,6 +109,8 @@ pub struct Config {
     /// 危机合约 V2 赛季文件名（缺省 cc1）
     #[serde(default)]
     pub crisis_v2_season: Option<String>,
+    /// 危机合约 V2 归档赛季重开的 Unix 秒；缺省沿用原始赛期。
+    pub crisis_v2_start_ts: Option<i64>,
     /// 初代危机合约归档日。第 1～14 日作战与商店开放，第 15～21 日仅开放商店。
     #[serde(default)]
     pub rune_archive_day: Option<u8>,
@@ -257,6 +259,7 @@ impl Default for Config {
             crisis_v2_path: None,
             crisis_v1_season: None,
             crisis_v2_season: None,
+            crisis_v2_start_ts: None,
             rune_archive_day: None,
             gacha_detail_path: None,
             pay_orders_path: None,

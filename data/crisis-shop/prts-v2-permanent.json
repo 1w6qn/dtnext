@@ -1,0 +1,1212 @@
+{
+  "sources": [
+    "https://ak.hypergryph.com/news/2023115187.html",
+    "https://ak.hypergryph.com/news/2024011437",
+    "https://ak.hypergryph.com/news/4080",
+    "https://prts.wiki/w/危机合约?oldid=448688",
+    "opendoctoratepy-ex-public/data/shop/shop.json for lookup keys and sorting, matched to item/type/quantity/price/stock"
+  ],
+  "availableFrom": 1700832600,
+  "coinTransferTs": 1720512000,
+  "permanent": [
+    {
+      "goodId": "prts_v2_permanent_30013",
+      "displayName": "固源岩组",
+      "item": {
+        "id": "30013",
+        "count": 1,
+        "type": "MATERIAL"
+      },
+      "price": 45,
+      "availCount": -1,
+      "startTs": 0,
+      "endTs": 0,
+      "seasonId": "crisis_v2_season_1_1",
+      "isSingle": 0,
+      "slotId1": 10,
+      "slotId2": 1,
+      "title": "None",
+      "goodType": "NORMAL"
+    },
+    {
+      "goodId": "prts_v2_permanent_30063",
+      "displayName": "全新装置",
+      "item": {
+        "id": "30063",
+        "count": 1,
+        "type": "MATERIAL"
+      },
+      "price": 75,
+      "availCount": -1,
+      "startTs": 0,
+      "endTs": 0,
+      "seasonId": "crisis_v2_season_1_1",
+      "isSingle": 0,
+      "slotId1": 10,
+      "slotId2": 2,
+      "title": "None",
+      "goodType": "NORMAL"
+    },
+    {
+      "goodId": "prts_v2_permanent_30033",
+      "displayName": "聚酸酯组",
+      "item": {
+        "id": "30033",
+        "count": 1,
+        "type": "MATERIAL"
+      },
+      "price": 45,
+      "availCount": -1,
+      "startTs": 0,
+      "endTs": 0,
+      "seasonId": "crisis_v2_season_1_1",
+      "isSingle": 0,
+      "slotId1": 10,
+      "slotId2": 3,
+      "title": "None",
+      "goodType": "NORMAL"
+    },
+    {
+      "goodId": "prts_v2_permanent_30023",
+      "displayName": "糖组",
+      "item": {
+        "id": "30023",
+        "count": 1,
+        "type": "MATERIAL"
+      },
+      "price": 45,
+      "availCount": -1,
+      "startTs": 0,
+      "endTs": 0,
+      "seasonId": "crisis_v2_season_1_1",
+      "isSingle": 0,
+      "slotId1": 10,
+      "slotId2": 4,
+      "title": "None",
+      "goodType": "NORMAL"
+    },
+    {
+      "goodId": "prts_v2_permanent_30043",
+      "displayName": "异铁组",
+      "item": {
+        "id": "30043",
+        "count": 1,
+        "type": "MATERIAL"
+      },
+      "price": 60,
+      "availCount": -1,
+      "startTs": 0,
+      "endTs": 0,
+      "seasonId": "crisis_v2_season_1_1",
+      "isSingle": 0,
+      "slotId1": 10,
+      "slotId2": 5,
+      "title": "None",
+      "goodType": "NORMAL"
+    },
+    {
+      "goodId": "prts_v2_permanent_30053",
+      "displayName": "酮凝集",
+      "item": {
+        "id": "30053",
+        "count": 1,
+        "type": "MATERIAL"
+      },
+      "price": 60,
+      "availCount": -1,
+      "startTs": 0,
+      "endTs": 0,
+      "seasonId": "crisis_v2_season_1_1",
+      "isSingle": 0,
+      "slotId1": 10,
+      "slotId2": 6,
+      "title": "None",
+      "goodType": "NORMAL"
+    },
+    {
+      "goodId": "prts_v2_permanent_30073",
+      "displayName": "扭转醇",
+      "item": {
+        "id": "30073",
+        "count": 1,
+        "type": "MATERIAL"
+      },
+      "price": 45,
+      "availCount": -1,
+      "startTs": 0,
+      "endTs": 0,
+      "seasonId": "crisis_v2_season_1_1",
+      "isSingle": 0,
+      "slotId1": 10,
+      "slotId2": 7,
+      "title": "None",
+      "goodType": "NORMAL"
+    },
+    {
+      "goodId": "prts_v2_permanent_30083",
+      "displayName": "轻锰矿",
+      "item": {
+        "id": "30083",
+        "count": 1,
+        "type": "MATERIAL"
+      },
+      "price": 60,
+      "availCount": -1,
+      "startTs": 0,
+      "endTs": 0,
+      "seasonId": "crisis_v2_season_1_1",
+      "isSingle": 0,
+      "slotId1": 10,
+      "slotId2": 8,
+      "title": "None",
+      "goodType": "NORMAL"
+    },
+    {
+      "goodId": "prts_v2_permanent_30093",
+      "displayName": "研磨石",
+      "item": {
+        "id": "30093",
+        "count": 1,
+        "type": "MATERIAL"
+      },
+      "price": 60,
+      "availCount": -1,
+      "startTs": 0,
+      "endTs": 0,
+      "seasonId": "crisis_v2_season_1_1",
+      "isSingle": 0,
+      "slotId1": 10,
+      "slotId2": 9,
+      "title": "None",
+      "goodType": "NORMAL"
+    },
+    {
+      "goodId": "prts_v2_permanent_30103",
+      "displayName": "RMA70-12",
+      "item": {
+        "id": "30103",
+        "count": 1,
+        "type": "MATERIAL"
+      },
+      "price": 75,
+      "availCount": -1,
+      "startTs": 0,
+      "endTs": 0,
+      "seasonId": "crisis_v2_season_1_1",
+      "isSingle": 0,
+      "slotId1": 10,
+      "slotId2": 10,
+      "title": "None",
+      "goodType": "NORMAL"
+    },
+    {
+      "goodId": "prts_v2_permanent_char_274_astesi@epoque#23",
+      "displayName": "奇工妙想",
+      "item": {
+        "id": "char_274_astesi@epoque#23",
+        "count": 1,
+        "type": "CHAR_SKIN"
+      },
+      "price": 980,
+      "availCount": 1,
+      "startTs": 0,
+      "endTs": 0,
+      "seasonId": "crisis_v2_season_1_1",
+      "isSingle": 1,
+      "slotId1": 15,
+      "slotId2": 9,
+      "title": "None",
+      "goodType": "NORMAL",
+      "itemSupplyTime": 1700832600
+    },
+    {
+      "goodId": "prts_v2_permanent_char_366_acdrop@whirlwind#4",
+      "displayName": "下午茶时光",
+      "item": {
+        "id": "char_366_acdrop@whirlwind#4",
+        "count": 1,
+        "type": "CHAR_SKIN"
+      },
+      "price": 980,
+      "availCount": 1,
+      "startTs": 0,
+      "endTs": 0,
+      "seasonId": "crisis_v2_season_1_1",
+      "isSingle": 1,
+      "slotId1": 15,
+      "slotId2": 8,
+      "title": "None",
+      "goodType": "NORMAL",
+      "itemSupplyTime": 1700832600
+    },
+    {
+      "goodId": "prts_v2_permanent_char_356_broca@marthe#4",
+      "displayName": "组间休息",
+      "item": {
+        "id": "char_356_broca@marthe#4",
+        "count": 1,
+        "type": "CHAR_SKIN"
+      },
+      "price": 980,
+      "availCount": 1,
+      "startTs": 0,
+      "endTs": 0,
+      "seasonId": "crisis_v2_season_1_1",
+      "isSingle": 1,
+      "slotId1": 15,
+      "slotId2": 7,
+      "title": "None",
+      "goodType": "NORMAL",
+      "itemSupplyTime": 1700832600
+    },
+    {
+      "goodId": "prts_v2_permanent_char_378_asbest@whirlwind#3",
+      "displayName": "幽谷奏鸣",
+      "item": {
+        "id": "char_378_asbest@whirlwind#3",
+        "count": 1,
+        "type": "CHAR_SKIN"
+      },
+      "price": 980,
+      "availCount": 1,
+      "startTs": 0,
+      "endTs": 0,
+      "seasonId": "crisis_v2_season_1_1",
+      "isSingle": 1,
+      "slotId1": 15,
+      "slotId2": 6,
+      "title": "None",
+      "goodType": "NORMAL",
+      "itemSupplyTime": 1700832600
+    },
+    {
+      "goodId": "prts_v2_permanent_char_225_haak@nian#5",
+      "displayName": "妙手玄心",
+      "item": {
+        "id": "char_225_haak@nian#5",
+        "count": 1,
+        "type": "CHAR_SKIN"
+      },
+      "price": 980,
+      "availCount": 1,
+      "startTs": 0,
+      "endTs": 0,
+      "seasonId": "crisis_v2_season_1_1",
+      "isSingle": 1,
+      "slotId1": 15,
+      "slotId2": 5,
+      "title": "None",
+      "goodType": "NORMAL",
+      "itemSupplyTime": 1700832600
+    },
+    {
+      "goodId": "prts_v2_permanent_char_171_bldsk@summer#7",
+      "displayName": "悠然假日 HD31",
+      "item": {
+        "id": "char_171_bldsk@summer#7",
+        "count": 1,
+        "type": "CHAR_SKIN"
+      },
+      "price": 980,
+      "availCount": 1,
+      "startTs": 0,
+      "endTs": 0,
+      "seasonId": "crisis_v2_season_1_1",
+      "isSingle": 1,
+      "slotId1": 15,
+      "slotId2": 4,
+      "title": "None",
+      "goodType": "NORMAL",
+      "itemSupplyTime": 1700832600
+    },
+    {
+      "goodId": "prts_v2_permanent_char_129_bluep@marthe#3",
+      "displayName": "浅滩律动",
+      "item": {
+        "id": "char_129_bluep@marthe#3",
+        "count": 1,
+        "type": "CHAR_SKIN"
+      },
+      "price": 980,
+      "availCount": 1,
+      "startTs": 0,
+      "endTs": 0,
+      "seasonId": "crisis_v2_season_1_1",
+      "isSingle": 1,
+      "slotId1": 15,
+      "slotId2": 3,
+      "title": "None",
+      "goodType": "NORMAL",
+      "itemSupplyTime": 1700832600
+    },
+    {
+      "goodId": "prts_v2_permanent_char_222_bpipe@race#1",
+      "displayName": "皇后一号",
+      "item": {
+        "id": "char_222_bpipe@race#1",
+        "count": 1,
+        "type": "CHAR_SKIN"
+      },
+      "price": 980,
+      "availCount": 1,
+      "startTs": 0,
+      "endTs": 0,
+      "seasonId": "crisis_v2_season_1_1",
+      "isSingle": 1,
+      "slotId1": 15,
+      "slotId2": 2,
+      "title": "None",
+      "goodType": "NORMAL",
+      "itemSupplyTime": 1700832600
+    },
+    {
+      "goodId": "prts_v2_permanent_char_215_mantic@epoque#4",
+      "displayName": "无形悼挽",
+      "item": {
+        "id": "char_215_mantic@epoque#4",
+        "count": 1,
+        "type": "CHAR_SKIN"
+      },
+      "price": 980,
+      "availCount": 1,
+      "startTs": 0,
+      "endTs": 0,
+      "seasonId": "crisis_v2_season_1_1",
+      "isSingle": 1,
+      "slotId1": 15,
+      "slotId2": 1,
+      "title": "None",
+      "goodType": "NORMAL",
+      "itemSupplyTime": 1700832600
+    },
+    {
+      "goodId": "prts_v2_permanent_tier6_pioneer",
+      "displayName": "先锋皇家信物",
+      "item": {
+        "id": "tier6_pioneer",
+        "count": 1,
+        "type": "MATERIAL"
+      },
+      "price": 750,
+      "availCount": 4,
+      "startTs": 0,
+      "endTs": 0,
+      "seasonId": "crisis_v2_season_1_1",
+      "isSingle": 0,
+      "slotId1": 13,
+      "slotId2": 6,
+      "title": "None",
+      "goodType": "NORMAL",
+      "itemSupplyTime": 1700832600
+    },
+    {
+      "goodId": "prts_v2_permanent_tier6_guard",
+      "displayName": "近卫皇家信物",
+      "item": {
+        "id": "tier6_guard",
+        "count": 1,
+        "type": "MATERIAL"
+      },
+      "price": 750,
+      "availCount": 4,
+      "startTs": 0,
+      "endTs": 0,
+      "seasonId": "crisis_v2_season_1_1",
+      "isSingle": 0,
+      "slotId1": 13,
+      "slotId2": 5,
+      "title": "None",
+      "goodType": "NORMAL",
+      "itemSupplyTime": 1700832600
+    },
+    {
+      "goodId": "prts_v2_permanent_tier6_sniper",
+      "displayName": "狙击皇家信物",
+      "item": {
+        "id": "tier6_sniper",
+        "count": 1,
+        "type": "MATERIAL"
+      },
+      "price": 750,
+      "availCount": 4,
+      "startTs": 0,
+      "endTs": 0,
+      "seasonId": "crisis_v2_season_1_1",
+      "isSingle": 0,
+      "slotId1": 13,
+      "slotId2": 4,
+      "title": "None",
+      "goodType": "NORMAL",
+      "itemSupplyTime": 1700832600
+    },
+    {
+      "goodId": "prts_v2_permanent_tier6_caster",
+      "displayName": "术师皇家信物",
+      "item": {
+        "id": "tier6_caster",
+        "count": 1,
+        "type": "MATERIAL"
+      },
+      "price": 750,
+      "availCount": 4,
+      "startTs": 0,
+      "endTs": 0,
+      "seasonId": "crisis_v2_season_1_1",
+      "isSingle": 0,
+      "slotId1": 13,
+      "slotId2": 3,
+      "title": "None",
+      "goodType": "NORMAL",
+      "itemSupplyTime": 1700832600
+    },
+    {
+      "goodId": "prts_v2_permanent_tier6_supporter",
+      "displayName": "辅助皇家信物",
+      "item": {
+        "id": "tier6_supporter",
+        "count": 1,
+        "type": "MATERIAL"
+      },
+      "price": 750,
+      "availCount": 4,
+      "startTs": 0,
+      "endTs": 0,
+      "seasonId": "crisis_v2_season_1_1",
+      "isSingle": 0,
+      "slotId1": 13,
+      "slotId2": 2,
+      "title": "None",
+      "goodType": "NORMAL",
+      "itemSupplyTime": 1700832600
+    },
+    {
+      "goodId": "prts_v2_permanent_tier6_special",
+      "displayName": "特种皇家信物",
+      "item": {
+        "id": "tier6_special",
+        "count": 1,
+        "type": "MATERIAL"
+      },
+      "price": 750,
+      "availCount": 4,
+      "startTs": 0,
+      "endTs": 0,
+      "seasonId": "crisis_v2_season_1_1",
+      "isSingle": 0,
+      "slotId1": 13,
+      "slotId2": 1,
+      "title": "None",
+      "goodType": "NORMAL",
+      "itemSupplyTime": 1700832600
+    },
+    {
+      "goodId": "prts_v2_permanent_tier5_pioneer",
+      "displayName": "先锋遗产信物",
+      "item": {
+        "id": "tier5_pioneer",
+        "count": 1,
+        "type": "MATERIAL"
+      },
+      "price": 200,
+      "availCount": 4,
+      "startTs": 0,
+      "endTs": 0,
+      "seasonId": "crisis_v2_season_1_1",
+      "isSingle": 0,
+      "slotId1": 11,
+      "slotId2": 8,
+      "title": "None",
+      "goodType": "NORMAL",
+      "itemSupplyTime": 1700832600
+    },
+    {
+      "goodId": "prts_v2_permanent_tier5_guard",
+      "displayName": "近卫遗产信物",
+      "item": {
+        "id": "tier5_guard",
+        "count": 1,
+        "type": "MATERIAL"
+      },
+      "price": 200,
+      "availCount": 4,
+      "startTs": 0,
+      "endTs": 0,
+      "seasonId": "crisis_v2_season_1_1",
+      "isSingle": 0,
+      "slotId1": 11,
+      "slotId2": 7,
+      "title": "None",
+      "goodType": "NORMAL",
+      "itemSupplyTime": 1700832600
+    },
+    {
+      "goodId": "prts_v2_permanent_tier5_tank",
+      "displayName": "重装遗产信物",
+      "item": {
+        "id": "tier5_tank",
+        "count": 1,
+        "type": "MATERIAL"
+      },
+      "price": 200,
+      "availCount": 4,
+      "startTs": 0,
+      "endTs": 0,
+      "seasonId": "crisis_v2_season_1_1",
+      "isSingle": 0,
+      "slotId1": 11,
+      "slotId2": 6,
+      "title": "None",
+      "goodType": "NORMAL",
+      "itemSupplyTime": 1700832600
+    },
+    {
+      "goodId": "prts_v2_permanent_tier5_sniper",
+      "displayName": "狙击遗产信物",
+      "item": {
+        "id": "tier5_sniper",
+        "count": 1,
+        "type": "MATERIAL"
+      },
+      "price": 200,
+      "availCount": 4,
+      "startTs": 0,
+      "endTs": 0,
+      "seasonId": "crisis_v2_season_1_1",
+      "isSingle": 0,
+      "slotId1": 11,
+      "slotId2": 5,
+      "title": "None",
+      "goodType": "NORMAL",
+      "itemSupplyTime": 1700832600
+    },
+    {
+      "goodId": "prts_v2_permanent_tier5_caster",
+      "displayName": "术师遗产信物",
+      "item": {
+        "id": "tier5_caster",
+        "count": 1,
+        "type": "MATERIAL"
+      },
+      "price": 200,
+      "availCount": 4,
+      "startTs": 0,
+      "endTs": 0,
+      "seasonId": "crisis_v2_season_1_1",
+      "isSingle": 0,
+      "slotId1": 11,
+      "slotId2": 4,
+      "title": "None",
+      "goodType": "NORMAL",
+      "itemSupplyTime": 1700832600
+    },
+    {
+      "goodId": "prts_v2_permanent_tier5_medic",
+      "displayName": "医疗遗产信物",
+      "item": {
+        "id": "tier5_medic",
+        "count": 1,
+        "type": "MATERIAL"
+      },
+      "price": 200,
+      "availCount": 4,
+      "startTs": 0,
+      "endTs": 0,
+      "seasonId": "crisis_v2_season_1_1",
+      "isSingle": 0,
+      "slotId1": 11,
+      "slotId2": 3,
+      "title": "None",
+      "goodType": "NORMAL",
+      "itemSupplyTime": 1700832600
+    },
+    {
+      "goodId": "prts_v2_permanent_tier5_supporter",
+      "displayName": "辅助遗产信物",
+      "item": {
+        "id": "tier5_supporter",
+        "count": 1,
+        "type": "MATERIAL"
+      },
+      "price": 200,
+      "availCount": 4,
+      "startTs": 0,
+      "endTs": 0,
+      "seasonId": "crisis_v2_season_1_1",
+      "isSingle": 0,
+      "slotId1": 11,
+      "slotId2": 2,
+      "title": "None",
+      "goodType": "NORMAL",
+      "itemSupplyTime": 1700832600
+    },
+    {
+      "goodId": "prts_v2_permanent_tier5_special",
+      "displayName": "特种遗产信物",
+      "item": {
+        "id": "tier5_special",
+        "count": 1,
+        "type": "MATERIAL"
+      },
+      "price": 200,
+      "availCount": 4,
+      "startTs": 0,
+      "endTs": 0,
+      "seasonId": "crisis_v2_season_1_1",
+      "isSingle": 0,
+      "slotId1": 11,
+      "slotId2": 1,
+      "title": "None",
+      "goodType": "NORMAL",
+      "itemSupplyTime": 1700832600
+    }
+  ],
+  "progress": [
+    {
+      "goodId": "good_cs_0_0_bibeak",
+      "progressId": "char_bibeak_progress",
+      "certificateId": "OLD1",
+      "activityShopId": "shop_act31side",
+      "slotId": 1,
+      "tiers": [
+        {
+          "displayName": "柏喙",
+          "item": {
+            "id": "char_252_bibeak",
+            "count": 1,
+            "type": "CHAR"
+          },
+          "price": 980
+        },
+        {
+          "displayName": "柏喙的信物",
+          "item": {
+            "id": "p_char_252_bibeak",
+            "count": 1,
+            "type": "MATERIAL"
+          },
+          "price": 60
+        },
+        {
+          "displayName": "柏喙的信物",
+          "item": {
+            "id": "p_char_252_bibeak",
+            "count": 1,
+            "type": "MATERIAL"
+          },
+          "price": 80
+        },
+        {
+          "displayName": "柏喙的信物",
+          "item": {
+            "id": "p_char_252_bibeak",
+            "count": 1,
+            "type": "MATERIAL"
+          },
+          "price": 100
+        },
+        {
+          "displayName": "柏喙的信物",
+          "item": {
+            "id": "p_char_252_bibeak",
+            "count": 1,
+            "type": "MATERIAL"
+          },
+          "price": 120
+        },
+        {
+          "displayName": "柏喙的信物",
+          "item": {
+            "id": "p_char_252_bibeak",
+            "count": 1,
+            "type": "MATERIAL"
+          },
+          "price": 130
+        }
+      ]
+    },
+    {
+      "goodId": "good_cs_0_0_folivo",
+      "progressId": "char_folivo_progress",
+      "certificateId": "OLD2",
+      "activityShopId": "shop_act1mainss",
+      "slotId": 2,
+      "tiers": [
+        {
+          "displayName": "稀音",
+          "item": {
+            "id": "char_336_folivo",
+            "count": 1,
+            "type": "CHAR"
+          },
+          "price": 980
+        },
+        {
+          "displayName": "稀音的信物",
+          "item": {
+            "id": "p_char_336_folivo",
+            "count": 1,
+            "type": "MATERIAL"
+          },
+          "price": 60
+        },
+        {
+          "displayName": "稀音的信物",
+          "item": {
+            "id": "p_char_336_folivo",
+            "count": 1,
+            "type": "MATERIAL"
+          },
+          "price": 80
+        },
+        {
+          "displayName": "稀音的信物",
+          "item": {
+            "id": "p_char_336_folivo",
+            "count": 1,
+            "type": "MATERIAL"
+          },
+          "price": 100
+        },
+        {
+          "displayName": "稀音的信物",
+          "item": {
+            "id": "p_char_336_folivo",
+            "count": 1,
+            "type": "MATERIAL"
+          },
+          "price": 120
+        },
+        {
+          "displayName": "稀音的信物",
+          "item": {
+            "id": "p_char_336_folivo",
+            "count": 1,
+            "type": "MATERIAL"
+          },
+          "price": 130
+        }
+      ]
+    },
+    {
+      "goodId": "good_cs_0_0_tuye",
+      "progressId": "char_tuye_progress",
+      "certificateId": "OLD3",
+      "activityShopId": "shop_act35side",
+      "slotId": 3,
+      "tiers": [
+        {
+          "displayName": "图耶",
+          "item": {
+            "id": "char_402_tuye",
+            "count": 1,
+            "type": "CHAR"
+          },
+          "price": 980
+        },
+        {
+          "displayName": "图耶的信物",
+          "item": {
+            "id": "p_char_402_tuye",
+            "count": 1,
+            "type": "MATERIAL"
+          },
+          "price": 60
+        },
+        {
+          "displayName": "图耶的信物",
+          "item": {
+            "id": "p_char_402_tuye",
+            "count": 1,
+            "type": "MATERIAL"
+          },
+          "price": 80
+        },
+        {
+          "displayName": "图耶的信物",
+          "item": {
+            "id": "p_char_402_tuye",
+            "count": 1,
+            "type": "MATERIAL"
+          },
+          "price": 100
+        },
+        {
+          "displayName": "图耶的信物",
+          "item": {
+            "id": "p_char_402_tuye",
+            "count": 1,
+            "type": "MATERIAL"
+          },
+          "price": 120
+        },
+        {
+          "displayName": "图耶的信物",
+          "item": {
+            "id": "p_char_402_tuye",
+            "count": 1,
+            "type": "MATERIAL"
+          },
+          "price": 130
+        }
+      ]
+    },
+    {
+      "goodId": "good_cs_0_0_erato",
+      "progressId": "char_erato_progress",
+      "certificateId": "OLD4",
+      "activityShopId": "shop_act38side",
+      "slotId": 4,
+      "tiers": [
+        {
+          "displayName": "埃拉托",
+          "item": {
+            "id": "char_4043_erato",
+            "count": 1,
+            "type": "CHAR"
+          },
+          "price": 980
+        },
+        {
+          "displayName": "埃拉托的信物",
+          "item": {
+            "id": "p_char_4043_erato",
+            "count": 1,
+            "type": "MATERIAL"
+          },
+          "price": 60
+        },
+        {
+          "displayName": "埃拉托的信物",
+          "item": {
+            "id": "p_char_4043_erato",
+            "count": 1,
+            "type": "MATERIAL"
+          },
+          "price": 80
+        },
+        {
+          "displayName": "埃拉托的信物",
+          "item": {
+            "id": "p_char_4043_erato",
+            "count": 1,
+            "type": "MATERIAL"
+          },
+          "price": 100
+        },
+        {
+          "displayName": "埃拉托的信物",
+          "item": {
+            "id": "p_char_4043_erato",
+            "count": 1,
+            "type": "MATERIAL"
+          },
+          "price": 120
+        },
+        {
+          "displayName": "埃拉托的信物",
+          "item": {
+            "id": "p_char_4043_erato",
+            "count": 1,
+            "type": "MATERIAL"
+          },
+          "price": 130
+        }
+      ]
+    }
+  ],
+  "shopKeys": {
+    "prts_v2_permanent_30013": {
+      "officialId": "good_cs_0_1_material1",
+      "supplyTime": -1
+    },
+    "prts_v2_permanent_30063": {
+      "officialId": "good_cs_0_1_material2",
+      "supplyTime": -1
+    },
+    "prts_v2_permanent_30033": {
+      "officialId": "good_cs_0_1_material3",
+      "supplyTime": -1
+    },
+    "prts_v2_permanent_30023": {
+      "officialId": "good_cs_0_1_material4",
+      "supplyTime": -1
+    },
+    "prts_v2_permanent_30043": {
+      "officialId": "good_cs_0_1_material5",
+      "supplyTime": -1
+    },
+    "prts_v2_permanent_30053": {
+      "officialId": "good_cs_0_1_material6",
+      "supplyTime": -1
+    },
+    "prts_v2_permanent_30073": {
+      "officialId": "good_cs_0_1_material7",
+      "supplyTime": -1
+    },
+    "prts_v2_permanent_30083": {
+      "officialId": "good_cs_0_1_material8",
+      "supplyTime": -1
+    },
+    "prts_v2_permanent_30093": {
+      "officialId": "good_cs_0_1_material9",
+      "supplyTime": -1
+    },
+    "prts_v2_permanent_30103": {
+      "officialId": "good_cs_0_1_material10",
+      "supplyTime": -1
+    },
+    "prts_v2_permanent_char_274_astesi@epoque#23": {
+      "officialId": "good_cs_0_0_skin1",
+      "supplyTime": -1
+    },
+    "prts_v2_permanent_char_366_acdrop@whirlwind#4": {
+      "officialId": "good_cs_0_0_skin2",
+      "supplyTime": -1
+    },
+    "prts_v2_permanent_char_356_broca@marthe#4": {
+      "officialId": "good_cs_0_0_skin3",
+      "supplyTime": -1
+    },
+    "prts_v2_permanent_char_378_asbest@whirlwind#3": {
+      "officialId": "good_cs_0_0_skin4",
+      "supplyTime": -1
+    },
+    "prts_v2_permanent_char_225_haak@nian#5": {
+      "officialId": "good_cs_0_0_skin5",
+      "supplyTime": -1
+    },
+    "prts_v2_permanent_char_171_bldsk@summer#7": {
+      "officialId": "good_cs_0_0_skin6",
+      "supplyTime": -1
+    },
+    "prts_v2_permanent_char_129_bluep@marthe#3": {
+      "officialId": "good_cs_0_0_skin7",
+      "supplyTime": -1
+    },
+    "prts_v2_permanent_char_222_bpipe@race#1": {
+      "officialId": "good_cs_0_0_skin8",
+      "supplyTime": -1
+    },
+    "prts_v2_permanent_char_215_mantic@epoque#4": {
+      "officialId": "good_cs_0_0_skin9",
+      "supplyTime": -1
+    },
+    "prts_v2_permanent_tier6_pioneer": {
+      "officialId": "good_cs_0_0_material1",
+      "supplyTime": -1
+    },
+    "prts_v2_permanent_tier6_guard": {
+      "officialId": "good_cs_0_0_material2",
+      "supplyTime": -1
+    },
+    "prts_v2_permanent_tier6_sniper": {
+      "officialId": "good_cs_0_0_material3",
+      "supplyTime": -1
+    },
+    "prts_v2_permanent_tier6_caster": {
+      "officialId": "good_cs_0_0_material4",
+      "supplyTime": -1
+    },
+    "prts_v2_permanent_tier6_supporter": {
+      "officialId": "good_cs_0_0_material5",
+      "supplyTime": -1
+    },
+    "prts_v2_permanent_tier6_special": {
+      "officialId": "good_cs_0_0_material6",
+      "supplyTime": -1
+    },
+    "prts_v2_permanent_tier5_pioneer": {
+      "officialId": "good_cs_0_0_material7",
+      "supplyTime": -1
+    },
+    "prts_v2_permanent_tier5_guard": {
+      "officialId": "good_cs_0_0_material8",
+      "supplyTime": -1
+    },
+    "prts_v2_permanent_tier5_tank": {
+      "officialId": "good_cs_0_0_material9",
+      "supplyTime": -1
+    },
+    "prts_v2_permanent_tier5_sniper": {
+      "officialId": "good_cs_0_0_material10",
+      "supplyTime": -1
+    },
+    "prts_v2_permanent_tier5_caster": {
+      "officialId": "good_cs_0_0_material11",
+      "supplyTime": -1
+    },
+    "prts_v2_permanent_tier5_medic": {
+      "officialId": "good_cs_0_0_material12",
+      "supplyTime": -1
+    },
+    "prts_v2_permanent_tier5_supporter": {
+      "officialId": "good_cs_0_0_material13",
+      "supplyTime": -1
+    },
+    "prts_v2_permanent_tier5_special": {
+      "officialId": "good_cs_0_0_material14",
+      "supplyTime": -1
+    },
+    "prts_v2_permanent_char_131_flameb@whirlwind#6": {
+      "officialId": "good_cs_1_1_skin1",
+      "supplyTime": 1701720000
+    },
+    "prts_v2_permanent_furni_contract2_s1_01": {
+      "officialId": "good_cs_1_1_furniture1",
+      "supplyTime": 1701720000
+    },
+    "prts_v2_permanent_char_192_falco@marthe#6": {
+      "officialId": "good_cs_2_1_skin1",
+      "supplyTime": 1712779200
+    },
+    "prts_v2_permanent_furni_contract2_s2_01": {
+      "officialId": "good_cs_2_1_furniture1",
+      "supplyTime": 1712779200
+    },
+    "prts_v2_permanent_tier6_tank": {
+      "officialId": "good_cs_2_1_material1",
+      "supplyTime": -1
+    },
+    "prts_v2_permanent_char_4063_quartz@epoque#39": {
+      "officialId": "good_cs_3_1_skin1",
+      "supplyTime": 1739908800
+    },
+    "prts_v2_permanent_furni_contract2_s3_01": {
+      "officialId": "good_cs_3_1_furniture1",
+      "supplyTime": 1739908800
+    },
+    "prts_v2_permanent_char_366_acdrop@summer#21": {
+      "officialId": "good_cs_4_1_skin1",
+      "supplyTime": 1756324800
+    },
+    "prts_v2_permanent_furni_contract2_s4_01": {
+      "officialId": "good_cs_4_1_furniture1",
+      "supplyTime": 1756324800
+    },
+    "prts_v2_permanent_tier6_medic": {
+      "officialId": "good_cs_4_1_material1",
+      "supplyTime": -1
+    },
+    "prts_v2_cc4_season_01_30155": {
+      "officialId": "cs_04_shop_1",
+      "rarity": "unusual"
+    },
+    "prts_v2_cc4_season_02_mod_unlock_token": {
+      "officialId": "cs_04_shop_2",
+      "rarity": "unusual"
+    },
+    "prts_v2_cc4_season_03_30104": {
+      "officialId": "cs_04_shop_3",
+      "rarity": "unusual"
+    },
+    "prts_v2_cc4_season_04_31024": {
+      "officialId": "cs_04_shop_4",
+      "rarity": "unusual"
+    },
+    "prts_v2_cc4_season_05_31054": {
+      "officialId": "cs_04_shop_5",
+      "rarity": "unusual"
+    },
+    "prts_v2_cc4_season_06_31074": {
+      "officialId": "cs_04_shop_6",
+      "rarity": "unusual"
+    },
+    "prts_v2_cc4_season_07_31084": {
+      "officialId": "cs_04_shop_7",
+      "rarity": "unusual"
+    },
+    "prts_v2_cc4_season_08_30033": {
+      "officialId": "cs_04_shop_8",
+      "rarity": "rare"
+    },
+    "prts_v2_cc4_season_09_30093": {
+      "officialId": "cs_04_shop_9",
+      "rarity": "rare"
+    },
+    "prts_v2_cc4_season_10_31023": {
+      "officialId": "cs_04_shop_10",
+      "rarity": "rare"
+    },
+    "prts_v2_cc4_season_11_31043": {
+      "officialId": "cs_04_shop_11",
+      "rarity": "rare"
+    },
+    "prts_v2_cc4_season_12_31063": {
+      "officialId": "cs_04_shop_12",
+      "rarity": "rare"
+    },
+    "prts_v2_cc4_season_13_4001": {
+      "officialId": "cs_04_shop_13",
+      "rarity": "rare"
+    },
+    "prts_v2_cc4_season_14_2003": {
+      "officialId": "cs_04_shop_14",
+      "rarity": "rare"
+    },
+    "prts_v2_cc4_season_15_3401": {
+      "officialId": "cs_04_shop_15",
+      "rarity": "rare"
+    },
+    "prts_v2_cc4_season_16_30012": {
+      "officialId": "cs_04_shop_16",
+      "rarity": "common"
+    },
+    "prts_v2_cc4_season_17_30022": {
+      "officialId": "cs_04_shop_17",
+      "rarity": "common"
+    },
+    "prts_v2_cc4_season_18_30032": {
+      "officialId": "cs_04_shop_18",
+      "rarity": "common"
+    },
+    "prts_v2_cc4_season_19_30042": {
+      "officialId": "cs_04_shop_19",
+      "rarity": "common"
+    },
+    "prts_v2_cc4_season_20_30052": {
+      "officialId": "cs_04_shop_20",
+      "rarity": "common"
+    },
+    "prts_v2_cc4_season_21_30062": {
+      "officialId": "cs_04_shop_21",
+      "rarity": "common"
+    },
+    "prts_v2_cc4_season_22_4001": {
+      "officialId": "cs_04_shop_22",
+      "rarity": "common"
+    },
+    "prts_v2_permanent_char_336_folivo@wild#11": {
+      "officialId": "good_cs_5_1_skin1",
+      "supplyTime": 1783627200
+    },
+    "prts_v2_permanent_furni_contract2_s5_01": {
+      "officialId": "good_cs_5_1_furniture1",
+      "supplyTime": 1783627200
+    }
+  },
+  "classicKeys": {
+    "prts_v1_permanent_char_274_astesi@epoque#23": "good_rs_12_1_skin2",
+    "prts_v1_permanent_char_366_acdrop@whirlwind#4": "good_rs_11_1_skin2",
+    "prts_v1_permanent_char_356_broca@marthe#4": "good_rs_10_1_skin2",
+    "prts_v1_permanent_char_378_asbest@whirlwind#3": "good_rs_8_1_skin2",
+    "prts_v1_permanent_char_225_haak@nian#5": "good_rs_7_1_skin2",
+    "prts_v1_permanent_char_171_bldsk@summer#7": "good_rs_6_1_skin1",
+    "prts_v1_permanent_char_129_bluep@marthe#3": "good_rs_5_1_skin1",
+    "prts_v1_permanent_char_222_bpipe@race#1": "good_rs_3_1_skin1",
+    "prts_v1_permanent_char_215_mantic@epoque#4": "good_rs_1_1_skin1",
+    "prts_v1_permanent_tier6_pioneer": "good_rs_t6_pioneer",
+    "prts_v1_permanent_tier6_guard": "good_rs_t6_guard",
+    "prts_v1_permanent_tier6_sniper": "good_rs_t6_sniper",
+    "prts_v1_permanent_tier6_caster": "good_rs_t6_caster",
+    "prts_v1_permanent_tier6_supporter": "good_rs_t6_supporter",
+    "prts_v1_permanent_tier6_special": "good_rs_t6_special",
+    "prts_v1_permanent_tier5_pioneer": "good_rs_t5_pioneer",
+    "prts_v1_permanent_tier5_guard": "good_rs_t5_guard",
+    "prts_v1_permanent_tier5_tank": "good_rs_t5_tank",
+    "prts_v1_permanent_tier5_sniper": "good_rs_t5_sniper",
+    "prts_v1_permanent_tier5_caster": "good_rs_t5_caster",
+    "prts_v1_permanent_tier5_medic": "good_rs_t5_medic",
+    "prts_v1_permanent_tier5_supporter": "good_rs_t5_supporter",
+    "prts_v1_permanent_tier5_special": "good_rs_t5_special"
+  }
+}

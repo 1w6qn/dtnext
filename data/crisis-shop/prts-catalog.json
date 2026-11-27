@@ -153,6 +153,15 @@
       "retrieved": "2026-11-17",
       "sha256": "cb0ff9ad7bfdd7f55e73bedddd62a2213aa3e64526a9eae81d94cd35abe23457",
       "scope": "historical listed prices, per-purchase quantities and total stock; local prts_ goodIds are not official wire IDs; zero start/end are configured historical replay availability"
+    },
+    {
+      "seasonId": "crisis_v2_season_5_1",
+      "title": "危机合约/涤墨作战",
+      "url": "https://prts.wiki/index.php?oldid=430595",
+      "revision": 430595,
+      "retrieved": "2026-11-27",
+      "sha256": "e30053c876cd6d3a0df5e616980d54c4294cc8557e393c4fc164a04a7cbc7c2d",
+      "scope": "historical listed prices, per-purchase quantities and total stock"
     }
   ],
   "v1": {
@@ -14795,6 +14804,592 @@
             "id": "4001",
             "count": 70,
             "type": "GOLD"
+          },
+          "price": 1,
+          "availCount": -1,
+          "startTs": 0,
+          "endTs": 0,
+          "slotId": 22,
+          "rarity": "TIER_4",
+          "goodType": "NORMAL"
+        }
+      ]
+    },
+    "crisis_v2_season_5_1": {
+      "permanent": [
+        {
+          "goodId": "prts_v2_permanent_char_131_flameb@whirlwind#6",
+          "displayName": "单刀",
+          "item": {
+            "id": "char_131_flameb@whirlwind#6",
+            "count": 1,
+            "type": "CHAR_SKIN"
+          },
+          "price": 2000,
+          "availCount": 1,
+          "startTs": 0,
+          "endTs": 0,
+          "seasonId": "crisis_v2_season_1_1",
+          "isSingle": 1,
+          "slotId1": 1,
+          "slotId2": 1,
+          "title": "SEASON",
+          "goodType": "NORMAL"
+        },
+        {
+          "goodId": "prts_v2_permanent_furni_contract2_s1_01",
+          "displayName": "浊燃之旗",
+          "item": {
+            "id": "furni_contract2_s1_01",
+            "count": 1,
+            "type": "FURN"
+          },
+          "price": 1800,
+          "availCount": 1,
+          "startTs": 0,
+          "endTs": 0,
+          "seasonId": "crisis_v2_season_1_1",
+          "isSingle": 1,
+          "slotId1": 1,
+          "slotId2": 2,
+          "title": "SEASON",
+          "goodType": "NORMAL"
+        },
+        {
+          "goodId": "prts_v2_permanent_char_192_falco@marthe#6",
+          "displayName": "从容时刻",
+          "item": {
+            "id": "char_192_falco@marthe#6",
+            "count": 1,
+            "type": "CHAR_SKIN"
+          },
+          "price": 2000,
+          "availCount": 1,
+          "startTs": 0,
+          "endTs": 0,
+          "seasonId": "crisis_v2_season_2_1",
+          "isSingle": 1,
+          "slotId1": 2,
+          "slotId2": 1,
+          "title": "SEASON",
+          "goodType": "NORMAL"
+        },
+        {
+          "goodId": "prts_v2_permanent_furni_contract2_s2_01",
+          "displayName": "潮曦之旗",
+          "item": {
+            "id": "furni_contract2_s2_01",
+            "count": 1,
+            "type": "FURN"
+          },
+          "price": 1800,
+          "availCount": 1,
+          "startTs": 0,
+          "endTs": 0,
+          "seasonId": "crisis_v2_season_2_1",
+          "isSingle": 1,
+          "slotId1": 2,
+          "slotId2": 2,
+          "title": "SEASON",
+          "goodType": "NORMAL"
+        },
+        {
+          "goodId": "prts_v2_permanent_tier6_tank",
+          "displayName": "重装皇家信物",
+          "item": {
+            "id": "tier6_tank",
+            "count": 1,
+            "type": "MATERIAL"
+          },
+          "price": 750,
+          "availCount": 4,
+          "startTs": 0,
+          "endTs": 0,
+          "seasonId": "crisis_v2_season_2_1",
+          "isSingle": 0,
+          "slotId1": 2,
+          "slotId2": 3,
+          "title": "SEASON",
+          "goodType": "NORMAL"
+        },
+        {
+          "goodId": "prts_v2_permanent_char_4063_quartz@epoque#39",
+          "displayName": "封面佣兵",
+          "item": {
+            "id": "char_4063_quartz@epoque#39",
+            "count": 1,
+            "type": "CHAR_SKIN"
+          },
+          "price": 2000,
+          "availCount": 1,
+          "startTs": 0,
+          "endTs": 0,
+          "seasonId": "crisis_v2_season_3_1",
+          "isSingle": 1,
+          "slotId1": 3,
+          "slotId2": 1,
+          "title": "SEASON",
+          "goodType": "NORMAL"
+        },
+        {
+          "goodId": "prts_v2_permanent_furni_contract2_s3_01",
+          "displayName": "净罪之旗",
+          "item": {
+            "id": "furni_contract2_s3_01",
+            "count": 1,
+            "type": "FURN"
+          },
+          "price": 1800,
+          "availCount": 1,
+          "startTs": 0,
+          "endTs": 0,
+          "seasonId": "crisis_v2_season_3_1",
+          "isSingle": 1,
+          "slotId1": 3,
+          "slotId2": 2,
+          "title": "SEASON",
+          "goodType": "NORMAL"
+        },
+        {
+          "goodId": "prts_v2_permanent_char_366_acdrop@summer#21",
+          "displayName": "悠然假日 HD75",
+          "item": {
+            "id": "char_366_acdrop@summer#21",
+            "count": 1,
+            "type": "CHAR_SKIN"
+          },
+          "price": 2000,
+          "availCount": 1,
+          "startTs": 0,
+          "endTs": 0,
+          "seasonId": "crisis_v2_season_4_1",
+          "isSingle": 1,
+          "slotId1": 4,
+          "slotId2": 1,
+          "title": "SEASON",
+          "goodType": "NORMAL"
+        },
+        {
+          "goodId": "prts_v2_permanent_furni_contract2_s4_01",
+          "displayName": "弧光之旗",
+          "item": {
+            "id": "furni_contract2_s4_01",
+            "count": 1,
+            "type": "FURN"
+          },
+          "price": 1800,
+          "availCount": 1,
+          "startTs": 0,
+          "endTs": 0,
+          "seasonId": "crisis_v2_season_4_1",
+          "isSingle": 1,
+          "slotId1": 4,
+          "slotId2": 2,
+          "title": "SEASON",
+          "goodType": "NORMAL"
+        },
+        {
+          "goodId": "prts_v2_permanent_tier6_medic",
+          "displayName": "医疗皇家信物",
+          "item": {
+            "id": "tier6_medic",
+            "count": 1,
+            "type": "MATERIAL"
+          },
+          "price": 750,
+          "availCount": 4,
+          "startTs": 0,
+          "endTs": 0,
+          "seasonId": "crisis_v2_season_4_1",
+          "isSingle": 0,
+          "slotId1": 4,
+          "slotId2": 3,
+          "title": "SEASON",
+          "goodType": "NORMAL"
+        },
+        {
+          "goodId": "prts_v2_permanent_char_336_folivo@wild#11",
+          "displayName": "新地形",
+          "item": {
+            "id": "char_336_folivo@wild#11",
+            "type": "CHAR_SKIN",
+            "count": 1
+          },
+          "price": 2000,
+          "availCount": 1,
+          "startTs": 0,
+          "endTs": 0,
+          "seasonId": "crisis_v2_season_5_1",
+          "isSingle": 1,
+          "slotId1": 510,
+          "slotId2": 2,
+          "title": "SEASON",
+          "goodType": "NORMAL"
+        },
+        {
+          "goodId": "prts_v2_permanent_furni_contract2_s5_01",
+          "displayName": "涤墨之旗",
+          "item": {
+            "id": "furni_contract2_s5_01",
+            "type": "FURN",
+            "count": 1
+          },
+          "price": 1800,
+          "availCount": 1,
+          "startTs": 0,
+          "endTs": 0,
+          "seasonId": "crisis_v2_season_5_1",
+          "isSingle": 1,
+          "slotId1": 510,
+          "slotId2": 1,
+          "title": "SEASON",
+          "goodType": "NORMAL"
+        }
+      ],
+      "season": [
+        {
+          "goodId": "prts_v2_cc5_season_01_30115",
+          "displayName": "聚合剂",
+          "item": {
+            "id": "30115",
+            "type": "MATERIAL",
+            "count": 1
+          },
+          "price": 200,
+          "availCount": 2,
+          "startTs": 0,
+          "endTs": 0,
+          "slotId": 1,
+          "rarity": "TIER_5",
+          "goodType": "NORMAL"
+        },
+        {
+          "goodId": "prts_v2_cc5_season_02_mod_unlock_token",
+          "displayName": "模组数据块",
+          "item": {
+            "id": "mod_unlock_token",
+            "type": "MATERIAL",
+            "count": 1
+          },
+          "price": 120,
+          "availCount": 1,
+          "startTs": 0,
+          "endTs": 0,
+          "slotId": 2,
+          "rarity": "TIER_5",
+          "goodType": "NORMAL"
+        },
+        {
+          "goodId": "prts_v2_cc5_season_03_30014",
+          "displayName": "提纯源岩",
+          "item": {
+            "id": "30014",
+            "type": "MATERIAL",
+            "count": 1
+          },
+          "price": 55,
+          "availCount": 3,
+          "startTs": 0,
+          "endTs": 0,
+          "slotId": 3,
+          "rarity": "TIER_4",
+          "goodType": "NORMAL"
+        },
+        {
+          "goodId": "prts_v2_cc5_season_04_31024",
+          "displayName": "炽合金块",
+          "item": {
+            "id": "31024",
+            "type": "MATERIAL",
+            "count": 1
+          },
+          "price": 65,
+          "availCount": 3,
+          "startTs": 0,
+          "endTs": 0,
+          "slotId": 4,
+          "rarity": "TIER_4",
+          "goodType": "NORMAL"
+        },
+        {
+          "goodId": "prts_v2_cc5_season_05_31064",
+          "displayName": "转质盐聚块",
+          "item": {
+            "id": "31064",
+            "type": "MATERIAL",
+            "count": 1
+          },
+          "price": 60,
+          "availCount": 3,
+          "startTs": 0,
+          "endTs": 0,
+          "slotId": 5,
+          "rarity": "TIER_4",
+          "goodType": "NORMAL"
+        },
+        {
+          "goodId": "prts_v2_cc5_season_06_31074",
+          "displayName": "固化纤维板",
+          "item": {
+            "id": "31074",
+            "type": "MATERIAL",
+            "count": 1
+          },
+          "price": 65,
+          "availCount": 3,
+          "startTs": 0,
+          "endTs": 0,
+          "slotId": 6,
+          "rarity": "TIER_4",
+          "goodType": "NORMAL"
+        },
+        {
+          "goodId": "prts_v2_cc5_season_07_31114",
+          "displayName": "聚能动力单元",
+          "item": {
+            "id": "31114",
+            "type": "MATERIAL",
+            "count": 1
+          },
+          "price": 70,
+          "availCount": 3,
+          "startTs": 0,
+          "endTs": 0,
+          "slotId": 7,
+          "rarity": "TIER_4",
+          "goodType": "NORMAL"
+        },
+        {
+          "goodId": "prts_v2_cc5_season_08_30023",
+          "displayName": "糖组",
+          "item": {
+            "id": "30023",
+            "type": "MATERIAL",
+            "count": 1
+          },
+          "price": 15,
+          "availCount": 10,
+          "startTs": 0,
+          "endTs": 0,
+          "slotId": 8,
+          "rarity": "TIER_3",
+          "goodType": "NORMAL"
+        },
+        {
+          "goodId": "prts_v2_cc5_season_09_30053",
+          "displayName": "酮凝集组",
+          "item": {
+            "id": "30053",
+            "type": "MATERIAL",
+            "count": 1
+          },
+          "price": 20,
+          "availCount": 10,
+          "startTs": 0,
+          "endTs": 0,
+          "slotId": 9,
+          "rarity": "TIER_3",
+          "goodType": "NORMAL"
+        },
+        {
+          "goodId": "prts_v2_cc5_season_10_31013",
+          "displayName": "凝胶",
+          "item": {
+            "id": "31013",
+            "type": "MATERIAL",
+            "count": 1
+          },
+          "price": 20,
+          "availCount": 10,
+          "startTs": 0,
+          "endTs": 0,
+          "slotId": 10,
+          "rarity": "TIER_3",
+          "goodType": "NORMAL"
+        },
+        {
+          "goodId": "prts_v2_cc5_season_11_31043",
+          "displayName": "半自然溶剂",
+          "item": {
+            "id": "31043",
+            "type": "MATERIAL",
+            "count": 1
+          },
+          "price": 20,
+          "availCount": 10,
+          "startTs": 0,
+          "endTs": 0,
+          "slotId": 11,
+          "rarity": "TIER_3",
+          "goodType": "NORMAL"
+        },
+        {
+          "goodId": "prts_v2_cc5_season_12_31073",
+          "displayName": "褐素纤维",
+          "item": {
+            "id": "31073",
+            "type": "MATERIAL",
+            "count": 1
+          },
+          "price": 25,
+          "availCount": 10,
+          "startTs": 0,
+          "endTs": 0,
+          "slotId": 12,
+          "rarity": "TIER_3",
+          "goodType": "NORMAL"
+        },
+        {
+          "goodId": "prts_v2_cc5_season_13_4001",
+          "displayName": "龙门币",
+          "item": {
+            "id": "4001",
+            "type": "GOLD",
+            "count": 6000
+          },
+          "price": 17,
+          "availCount": 10,
+          "startTs": 0,
+          "endTs": 0,
+          "slotId": 13,
+          "rarity": "TIER_4",
+          "goodType": "NORMAL"
+        },
+        {
+          "goodId": "prts_v2_cc5_season_14_2003",
+          "displayName": "中级作战记录",
+          "item": {
+            "id": "2003",
+            "type": "CARD_EXP",
+            "count": 6
+          },
+          "price": 17,
+          "availCount": 10,
+          "startTs": 0,
+          "endTs": 0,
+          "slotId": 14,
+          "rarity": "TIER_4",
+          "goodType": "NORMAL"
+        },
+        {
+          "goodId": "prts_v2_cc5_season_15_3401",
+          "displayName": "家具零件",
+          "item": {
+            "id": "3401",
+            "type": "MATERIAL",
+            "count": 20
+          },
+          "price": 8,
+          "availCount": 20,
+          "startTs": 0,
+          "endTs": 0,
+          "slotId": 15,
+          "rarity": "TIER_3",
+          "goodType": "NORMAL"
+        },
+        {
+          "goodId": "prts_v2_cc5_season_16_30012",
+          "displayName": "固源岩",
+          "item": {
+            "id": "30012",
+            "type": "MATERIAL",
+            "count": 1
+          },
+          "price": 5,
+          "availCount": 5,
+          "startTs": 0,
+          "endTs": 0,
+          "slotId": 16,
+          "rarity": "TIER_2",
+          "goodType": "NORMAL"
+        },
+        {
+          "goodId": "prts_v2_cc5_season_17_30022",
+          "displayName": "糖",
+          "item": {
+            "id": "30022",
+            "type": "MATERIAL",
+            "count": 1
+          },
+          "price": 8,
+          "availCount": 5,
+          "startTs": 0,
+          "endTs": 0,
+          "slotId": 17,
+          "rarity": "TIER_2",
+          "goodType": "NORMAL"
+        },
+        {
+          "goodId": "prts_v2_cc5_season_18_30032",
+          "displayName": "聚酸酯",
+          "item": {
+            "id": "30032",
+            "type": "MATERIAL",
+            "count": 1
+          },
+          "price": 8,
+          "availCount": 5,
+          "startTs": 0,
+          "endTs": 0,
+          "slotId": 18,
+          "rarity": "TIER_2",
+          "goodType": "NORMAL"
+        },
+        {
+          "goodId": "prts_v2_cc5_season_19_30042",
+          "displayName": "异铁",
+          "item": {
+            "id": "30042",
+            "type": "MATERIAL",
+            "count": 1
+          },
+          "price": 10,
+          "availCount": 5,
+          "startTs": 0,
+          "endTs": 0,
+          "slotId": 19,
+          "rarity": "TIER_2",
+          "goodType": "NORMAL"
+        },
+        {
+          "goodId": "prts_v2_cc5_season_20_30052",
+          "displayName": "酮凝集",
+          "item": {
+            "id": "30052",
+            "type": "MATERIAL",
+            "count": 1
+          },
+          "price": 10,
+          "availCount": 5,
+          "startTs": 0,
+          "endTs": 0,
+          "slotId": 20,
+          "rarity": "TIER_2",
+          "goodType": "NORMAL"
+        },
+        {
+          "goodId": "prts_v2_cc5_season_21_30062",
+          "displayName": "装置",
+          "item": {
+            "id": "30062",
+            "type": "MATERIAL",
+            "count": 1
+          },
+          "price": 12,
+          "availCount": 5,
+          "startTs": 0,
+          "endTs": 0,
+          "slotId": 21,
+          "rarity": "TIER_2",
+          "goodType": "NORMAL"
+        },
+        {
+          "goodId": "prts_v2_cc5_season_22_4001",
+          "displayName": "龙门币",
+          "item": {
+            "id": "4001",
+            "type": "GOLD",
+            "count": 70
           },
           "price": 1,
           "availCount": -1,
