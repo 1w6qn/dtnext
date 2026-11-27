@@ -220,7 +220,9 @@ impl ShardResources {
                 &v2_source,
                 &options.crisis_v1_season,
                 &options.crisis_v2_season,
-            ).with_package(options.package.as_deref());
+            )
+            .with_v2_start(options.crisis_v2_start_ts)
+            .with_package(options.package.as_deref());
             tracing::info!(
                 v1_loaded = tables.v1_data().is_some(),
                 v2_loaded = tables.v2_info().is_some(),

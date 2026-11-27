@@ -23994,5 +23994,10 @@
       }
     },
     "deleted": {}
+  },
+  "serverRules": {
+    "startTs": 1755158400,
+    "battleEndTs": 1756324800,
+    "rewardEndTs": 1756324800
   }
 }

@@ -196,10 +196,8 @@ pub use construction::{
     UpgradeReject, ITEM_TYPE_GOLD, ROOM_TYPE_FUNCTIONAL,
 };
 pub use crisis::{
-    v2_battle_finish, v2_battle_finish_replay,
-    v2_battle_start, v2_buy_good, v2_confirm_missions, v2_get_info,
-    v2_get_snapshot, CrisisBattleStart, CrisisEmptyOutcome, CrisisTables, CrisisV1Finish,
-    CrisisV1Info, CrisisV2Finish, CrisisV2Info, CRISIS_V1_DIR, CRISIS_V2_DIR,
+    CrisisBattleStart, CrisisEmptyOutcome, CrisisTables, CrisisV1Finish, CrisisV1Info,
+    CRISIS_V1_DIR, CRISIS_V2_DIR,
 };
 pub use depot::{
     apply_char_voucher, apply_material_voucher, char_info_json, detail_json, full_potential_count,

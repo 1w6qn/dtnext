@@ -2677,29 +2677,19 @@ pub(super) fn run_shard(
                 let _ = reply.send(out);
             }
             ShardRequest::CrisisV2BattleStart {
-                uid,
-                now,
-                map_id,
-                rune_slots,
-                used_assist,
-                reply,
+                uid, now, map_id, rune_slots, squad, assist, reply,
             } => {
-                let out =
-                    worker.crisis_v2_battle_start(&uid, now, &map_id, rune_slots, used_assist);
+                let out = worker.crisis_v2_battle_start(&uid, now, &map_id, &rune_slots, &squad, &assist);
                 let _ = reply.send(out);
             }
             ShardRequest::CrisisV2BattleFinish {
-                uid,
-                now,
-                battle_data,
-                battle_log,
-                reply,
+                uid, now, encrypted, battle_data, reply,
             } => {
-                let out = worker.crisis_v2_battle_finish(&uid, now, &battle_data, &battle_log);
+                let out = worker.crisis_v2_battle_finish(&uid, now, &encrypted, &battle_data);
                 let _ = reply.send(out);
             }
-            ShardRequest::CrisisV2GetSnapshot { uid, now, reply } => {
-                let out = worker.crisis_v2_get_snapshot(&uid, now);
+            ShardRequest::CrisisV2GetSnapshot { uid, reply } => {
+                let out = worker.crisis_v2_get_snapshot(&uid);
                 let _ = reply.send(out);
             }
             ShardRequest::CrisisV2GetGoodList { uid, now, reply } => {

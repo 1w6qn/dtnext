@@ -2275,25 +2275,20 @@ pub enum ShardRequest {
         now: i64,
         map_id: String,
         rune_slots: Vec<String>,
-        used_assist: bool,
+        squad: serde_json::Value,
+        assist: serde_json::Value,
         reply: oneshot::Sender<ShardResult>,
     },
-    /// 模块 #20：/crisisV2/battleFinish（WAL op=177）。
-    ///
-    /// `battle_data` 是客户端 `CommonFinishBattleRequest.data`（AES 战报，含 completeState）；
-    /// `battle_log` 是 `IFinishBattleWithLog.battleLog`（BattleLogger.Journal 的 base64+zip，
-    /// 只有 gameResult/击杀数等，**不是计分源**，仅透传给规则层记录/后续使用）。
+    /// /crisisV2/battleFinish（WAL op=177）。
     CrisisV2BattleFinish {
         uid: String,
         now: i64,
-        battle_data: String,
-        battle_log: String,
+        encrypted: String,
+        battle_data: serde_json::Value,
         reply: oneshot::Sender<ShardResult>,
     },
-    /// 模块 #20：/crisisV2/getSnapshot（WAL op=178）。
     CrisisV2GetSnapshot {
         uid: String,
-        now: i64,
         reply: oneshot::Sender<ShardResult>,
     },
     /// 模块 #20：/crisisV2/getGoodList（WAL op=179）。

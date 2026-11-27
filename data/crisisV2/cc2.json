@@ -22298,5 +22298,10 @@
     "playerDataDelta": {
         "modified": {},
         "deleted": {}
+    },
+    "serverRules": {
+        "startTs": 1711612800,
+        "battleEndTs": 1712779200,
+        "rewardEndTs": 1712779200
     }
 }

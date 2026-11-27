@@ -8,7 +8,7 @@
 
 ## 来源和数据约定
 
-- 运行目录为 [`data/crisis/prts-catalog.json`](../../data/crisis/prts-catalog.json)。17 条来源记录包含页面名称、固定修订号、抓取日期和原始 API 响应 SHA-256，可按修订重查；没有启动期在线抓取。
+- 运行目录为 [`data/crisis-shop/prts-catalog.json`](../../data/crisis-shop/prts-catalog.json)。17 条来源记录包含页面名称、固定修订号、抓取日期和原始 API 响应 SHA-256，可按修订重查；没有启动期在线抓取。
 - V1 黄铁使用 [PRTS 固定修订 402146](https://prts.wiki/index.php?oldid=402146)；V2 四季分别使用 [浊燃 430592](https://prts.wiki/index.php?oldid=430592)、[潮曦 430593](https://prts.wiki/index.php?oldid=430593)、[净罪 430566](https://prts.wiki/index.php?oldid=430566)、[弧光 430594](https://prts.wiki/index.php?oldid=430594)。其它 V1 赛季来源见目录的 `sources`。
 - 只取赛季页面自身列出的商品事实，剔除 HTML 注释，不把跨页嵌入的现行全局商店当作历史目录。每份数量与可购买份数分开，`∞` 映射为 `availCount=-1`。常设商品随赛季累计，继承商品保持原 ID、原购买次数，不逐季补货。
 - `prts_v1_*`、`prts_v2_*` 是**本服归档商品 ID，不是官服 goodId**。列表下发、客户端回传和服务端计数共用这些稳定 ID；没有按第三方服务端编号伪造官方标识。
