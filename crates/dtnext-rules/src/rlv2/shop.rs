@@ -156,6 +156,29 @@ pub(super) fn build_shop_content(
             }
         }
     }
+    let sarkaz = theme == super::sarkaz::THEME;
+    if sarkaz {
+        // 2025-01-20 的进店与刷新响应均有一个思绪货位，售价以已观测的商品为准。
+        let observed_prices = [
+            ("rogue_4_fragment_D_07", 6),
+            ("rogue_4_fragment_D_19", 2),
+            ("rogue_4_fragment_F_02", 6),
+            ("rogue_4_fragment_F_04", 6),
+            ("rogue_4_fragment_F_08", 4),
+            ("rogue_4_fragment_F_27", 2),
+            ("rogue_4_fragment_F_29", 6),
+            (super::sarkaz::IDEA, 4),
+        ];
+        let fragments = item_pool(detail, theme, "fragment");
+        let offers: Vec<_> = observed_prices
+            .into_iter()
+            .filter(|(id, _)| fragments.iter().any(|fragment| fragment.as_str() == *id))
+            .collect();
+        if !offers.is_empty() {
+            let (id, price) = offers[rng_below(&mut rng, offers.len())];
+            specs.push((id.to_owned(), price));
+        }
+    }
     // 抓包商品数：r4 zone_1_shop 9、其余 r4 店 10；r3 半价店 9、普通店 6-7。
     // 内容包没有货架槽位表，只能按店 id 补齐藏品候选（WEAK：类型分布未取证）。
     let target_goods = match theme_no {
@@ -166,7 +189,11 @@ pub(super) fn build_shop_content(
         _ => specs.len(),
     };
     while specs.len() < target_goods {
+        let count = specs.len();
         take_shop_item(detail, theme, "relic", 8, &mut rng, &mut specs, pool_config);
+        if specs.len() == count {
+            break;
+        }
     }
     if theme == "rogue_5" && (1..=8).contains(&zone) {
         if zone == 1 {
@@ -230,46 +257,18 @@ pub(super) fn build_shop_content(
             })
         })
         .collect();
-    // r4 回收列表：原始抓包每个商店都有 recycleGoods（f_1..f_N、fragment 池、price=origCost=1/2、
-    // 无折扣、count=1；长度按店 5-12）。内容包没有回收价表，价格 1/2 与条数按抓包分布拟合（WEAK）。
-    let recycle: Vec<Value> = if theme_no == 4 {
-        let pool = item_pool(detail, theme, "fragment");
-        if pool.is_empty() {
-            Vec::new()
-        } else {
-            let count = match id.as_str() {
-                "zone_6_shop" => 7 + rng_below(&mut rng, 2),
-                "default_shop" => 8 + rng_below(&mut rng, 5),
-                _ => 5 + rng_below(&mut rng, 4),
-            };
-            (0..count)
-                .filter_map(|index| {
-                    let Some(pick) =
-                        pool_index(&mut rng, &pool, pool_config, PoolKind::ItemFragment)
-                    else {
-                        return None;
-                    };
-                    let item_id = pool[pick].clone();
-                    let price = if rng_chance(&mut rng, 0.29) { 2 } else { 1 };
-                    Some(json!({
-                        "index": format!("f_{}", index + 1),
-                        "itemId": item_id,
-                        "priceId": format!("{theme}_gold"),
-                        "priceCount": price,
-                        "origCost": price,
-                        "displayPriceChg": false,
-                        "count": 1,
-                    }))
-                })
-                .collect()
-        }
+    let open = if sarkaz {
+        current["game"]["mode"].as_str() == Some("NORMAL")
     } else {
-        Vec::new()
+        theme_no != 1 && (has("bank_reward_1") || has("bank_reward_2") || has("bank_reward_3"))
     };
-    let open = theme_no != 1 && (has("bank_reward_1") || has("bank_reward_2") || has("bank_reward_3"));
     let can_withdraw = open && has("bank_reward_1");
     let can_battle = theme_no != 1 && has("bank_reward_2");
-    let refresh_cnt = if theme_no != 1 && has("bank_reward_5") { 1 } else { 0 };
+    let can_refresh = if sarkaz {
+        sarkaz_shop_upgrade(current, "node_update_6")
+    } else {
+        theme_no != 1 && has("bank_reward_5")
+    };
     let withdraw_method = if theme_no == 2 { "exchange" } else { "fee_add" };
     let refresh_method = if theme_no == 2 { "dice" } else { "direct" };
     let mut bank = json!({
@@ -279,9 +278,8 @@ pub(super) fn build_shop_content(
         "withdraw": 0,
         "cost": if theme_no == 2 { 0 } else { 1 },
     });
-    // r4 抓包 bank 多一个 withdrawLimit=20（44/44 快照）；其它主题无抓包，不输出。
-    if theme_no == 4 {
-        bank["withdrawLimit"] = json!(20);
+    if sarkaz {
+        bank["withdrawLimit"] = json!(super::trader::sarkaz_withdraw_limit(detail, current));
     }
     let mut shop = json!({
         "bank": bank,
@@ -289,15 +287,16 @@ pub(super) fn build_shop_content(
         "goods": goods,
         "canBattle": can_battle,
         "hasBoss": true,
-        "refreshCnt": refresh_cnt,
-        "showRefresh": refresh_cnt > 0 || theme_no == 4,
+        "refreshCnt": i64::from(can_refresh),
+        "showRefresh": can_refresh,
         "withdrawMethod": withdraw_method,
         "refreshMethod": refresh_method,
         "_done": false,
     });
-    if theme_no == 4 {
-        shop["recycleGoods"] = json!(recycle);
-        shop["recycleCount"] = json!(5);
+    if sarkaz {
+        let enabled = sarkaz_shop_upgrade(current, "node_update_7");
+        shop["recycleCount"] = json!(if enabled { 5 } else { 0 });
+        sync_sarkaz_recycle(&mut shop, current, detail);
     }
     shop
 }
@@ -860,8 +859,8 @@ fn buy_shop_good(
     } else if kind == "EXPLORE_TOOL" {
         add_explore_tool(current, &item_id, 1, now);
         count_exploration_item(state, theme, 1);
-    } else if kind == "FRAGMENT" && theme_number(theme) == 4 {
-        add_shop_fragment(current, theme, &item_id, now);
+    } else if kind == "FRAGMENT" && theme == super::sarkaz::THEME {
+        super::sarkaz::add_fragment(state, pkg, current, &item_id, now)?;
     } else {
         let item = json!({ "id": item_id, "type": "ITEM", "count": 1 });
         pushes.extend(grant_reward_item(state, pkg, theme, detail, player, current, &item, now)?);
@@ -920,48 +919,81 @@ fn hire_shop_good(
     Ok(true)
 }
 
-/// 回收店里的一次报价：移除对应 recycleGoods 条目、金币入账、recycleCount--。
-fn recycle_shop_good(
-    theme: &str,
-    detail: &Record<'_>,
+fn sarkaz_shop_upgrade(current: &Value, id: &str) -> bool {
+    current["game"]["mode"].as_str() == Some("NORMAL")
+        && super::sarkaz_upgrade::unlocked(current, "BATTLE_SHOP", id)
+}
+
+fn sarkaz_recycle_price(weight: i64) -> i64 {
+    if weight >= 4 { 2 } else { 1 }
+}
+
+fn sync_sarkaz_recycle(shop: &mut Value, current: &Value, detail: &Record<'_>) {
+    let enabled = sarkaz_shop_upgrade(current, "node_update_7");
+    let remaining = shop["recycleCount"].as_i64().unwrap_or(0).clamp(0, 5);
+    let remaining = if enabled { remaining } else { 0 };
+    shop["recycleCount"] = json!(remaining);
+
+    let gold = shop_gold_id(detail, super::sarkaz::THEME);
+    let mut slots: Vec<_> = current
+        .pointer("/module/fragment/fragments")
+        .and_then(Value::as_object)
+        .into_iter()
+        .flatten()
+        .filter(|(_, fragment)| fragment["used"].as_bool() != Some(true))
+        .filter_map(|(index, fragment)| {
+            Some((index, fragment["id"].as_str()?, fragment["weight"].as_i64()?))
+        })
+        .collect();
+    slots.sort_by_key(|(index, _, _)| index.strip_prefix("f_").and_then(|n| n.parse::<u64>().ok()));
+    let goods = if remaining > 0 {
+        slots.into_iter().map(|(index, id, weight)| {
+            let price = sarkaz_recycle_price(weight);
+            json!({
+                "index": index,
+                "itemId": id,
+                "priceId": gold,
+                "priceCount": price,
+                "origCost": price,
+                "displayPriceChg": false,
+                "count": 1,
+            })
+        }).collect()
+    } else {
+        Vec::new()
+    };
+    shop["recycleGoods"] = Value::Array(goods);
+}
+
+fn recycle_sarkaz_fragment(
+    current: &mut Value,
     player: &mut Value,
     shop: &mut Value,
-    recycle: &str,
-) -> bool {
-    let Some(list) = shop.get_mut("recycleGoods").and_then(Value::as_array_mut) else {
-        return false;
-    };
-    let Some(position) = list
-        .iter()
-        .position(|good| good.get("index").and_then(Value::as_str) == Some(recycle))
-    else {
-        return false;
-    };
-    let good = list[position].clone();
-    let count = good.get("count").and_then(Value::as_i64).unwrap_or(0);
-    if count <= 0 {
-        return false;
+    index: &str,
+) -> Result<(), RuleError> {
+    let remaining = shop["recycleCount"].as_i64().unwrap_or(0).clamp(0, 5);
+    if remaining == 0 || !sarkaz_shop_upgrade(current, "node_update_7") {
+        return Err(RuleError::bad_request("本商店当前不能回购思绪"));
     }
-    let price = good.get("priceCount").and_then(Value::as_i64).unwrap_or(0);
-    let price_id = good
-        .get("priceId")
-        .and_then(Value::as_str)
-        .unwrap_or_default();
-    let gold_id = shop_gold_id(detail, theme);
-    if price_id != gold_id {
-        return false;
-    }
-    if let Some(property) = player.get_mut("property").and_then(Value::as_object_mut) {
-        let gold = property.get("gold").and_then(Value::as_i64).unwrap_or(0);
-        property.insert("gold".into(), json!(gold.saturating_add(price)));
-    } else {
-        return false;
-    }
-    list.remove(position);
-    if let Some(recycle_count) = shop.get("recycleCount").and_then(Value::as_i64) {
-        shop["recycleCount"] = json!((recycle_count - 1).max(0));
-    }
-    true
+    let fragment = current
+        .pointer_mut("/module/fragment/fragments")
+        .and_then(Value::as_object_mut)
+        .and_then(|fragments| fragments.get_mut(index))
+        .filter(|fragment| fragment["used"].as_bool() != Some(true))
+        .ok_or_else(|| RuleError::bad_request("没有这缕可回购的思绪"))?;
+    let weight = fragment["weight"]
+        .as_i64()
+        .ok_or_else(|| RuleError::bad_request("思绪负荷缺失"))?;
+    let gold = player
+        .pointer("/property/gold")
+        .and_then(Value::as_i64)
+        .ok_or_else(|| RuleError::bad_request("源石锭余额缺失"))?;
+
+    player["property"]["gold"] = json!(gold.saturating_add(sarkaz_recycle_price(weight)));
+    fragment["used"] = json!(true);
+    super::sarkaz::update_weight(current);
+    shop["recycleCount"] = json!(remaining - 1);
+    Ok(())
 }
 
 fn recycle_rl06_scrap(
@@ -1072,10 +1104,10 @@ pub fn shop_action_with_pushes(
     recycle: &[String],
     leave: bool,
 ) -> Result<(bool, Vec<Value>), RuleError> {
-    if !matches!(current_theme(state).as_deref(), Some("rogue_5" | "rogue_6")) {
+    if !matches!(current_theme(state).as_deref(), Some(super::sarkaz::THEME | "rogue_5" | "rogue_6")) {
         return apply_shop_action(state, pkg, now, buy, recycle, leave);
     }
-    // 同一结账可包含招募与零件交易；后续动作失败时不提交已写入的分区和计数。
+    // 一次结账可能修改收集、奖励和探索计数，所有动作成功后才发布。
     let mut candidate = state.fork();
     let outcome = apply_shop_action(&mut candidate, pkg, now, buy, recycle, leave)?;
     if outcome.0 {
@@ -1175,6 +1207,8 @@ fn apply_shop_action(
                     state, pkg, &detail, &mut current, &mut player, &mut shop, &event_index, now,
                 )?;
             }
+        } else if theme == super::sarkaz::THEME {
+            return Err(RuleError::bad_request("当前无法购买所选商品"));
         }
     }
     let can_recycle = theme != "rogue_6" || rl06_can_recycle(state, rl06_node_type);
@@ -1191,8 +1225,11 @@ fn apply_shop_action(
                 &event_index,
                 &mut pushes,
             )?
+        } else if theme == super::sarkaz::THEME {
+            recycle_sarkaz_fragment(&mut current, &mut player, &mut shop, recycle_index)?;
+            true
         } else {
-            recycle_shop_good(&theme, &detail, &mut player, &mut shop, recycle_index)
+            false
         };
         if recycled {
             sold += 1;
@@ -1200,6 +1237,9 @@ fn apply_shop_action(
     }
     if bought == 0 && sold == 0 && !leave {
         return Ok((false, Vec::new()));
+    }
+    if theme == super::sarkaz::THEME {
+        sync_sarkaz_recycle(&mut shop, &current, &detail);
     }
     // 先完成商品附带的招募，再从商店推进地图。
     let leave = leave
@@ -1606,7 +1646,9 @@ fn apply_refresh_shop(state: &mut PlayerState, pkg: &Package, now: i64) -> Resul
         return Ok(true);
     }
     let refresh_cnt = shop.get("refreshCnt").and_then(Value::as_i64).unwrap_or(0);
-    if refresh_cnt <= 0 {
+    if refresh_cnt <= 0
+        || (theme == super::sarkaz::THEME && !sarkaz_shop_upgrade(&current, "node_update_6"))
+    {
         return Ok(false);
     }
     let method = shop
@@ -1697,11 +1739,20 @@ fn apply_refresh_shop(state: &mut PlayerState, pkg: &Package, now: i64) -> Resul
     {
         return Ok(false);
     }
-    let Some(rebuilt) =
+    let Some(mut rebuilt) =
         rebuild_shop_for_event(state, pkg, now, &theme, &detail, &current, event_index, 1)
     else {
         return Ok(false);
     };
+    if theme == super::sarkaz::THEME {
+        if shop["bank"].is_object() {
+            rebuilt["bank"] = shop["bank"].clone();
+            rebuilt["bank"]["withdrawLimit"] =
+                json!(super::trader::sarkaz_withdraw_limit(&detail, &current));
+        }
+        rebuilt["recycleCount"] = shop["recycleCount"].clone();
+        sync_sarkaz_recycle(&mut rebuilt, &current, &detail);
+    }
     if let Some(event) = pending
         .iter_mut()
         .find(|event| event.get("index").and_then(Value::as_str) == Some(event_index_text.as_str()))

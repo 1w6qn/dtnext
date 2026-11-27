@@ -143,6 +143,8 @@ pub(super) fn abort(state: &mut PlayerState) -> Result<(), RuleError> {
     Ok(())
 }
 
+pub(super) use practitioner_character as monthly_character;
+
 pub(super) fn practitioner_character(pkg: &Package, id: &str) -> Result<Value, RuleError> {
     let mut character = mercenary::character(pkg, id, 1)
         .ok_or_else(|| RuleError::internal("实践者养成数据缺失"))?;

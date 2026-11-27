@@ -63,6 +63,13 @@ pub(super) fn gain_item(
     now: i64,
     kind: &str,
 ) -> Result<(), RuleError> {
+    if super::current_theme(state).as_deref() == Some("rogue_4") {
+        match kind {
+            "RELIC" => super::run_counter_add(state, &["gainedRelics"], 1),
+            "ACTIVE_TOOL" => super::run_counter_add(state, &["activeTools"], 1),
+            _ => {}
+        }
+    }
     record(state, pkg, now, &[("Rlv2GainItem", kind, 1)])
 }
 
@@ -79,6 +86,14 @@ pub(super) fn visit_node(
 }
 
 pub(super) fn pass_zone(state: &mut PlayerState, pkg: &Package, now: i64) -> Result<(), RuleError> {
+    if super::current_theme(state).as_deref() == Some("rogue_4") {
+        if let Some(zone) = state.get_i64(&["rlv2", "current", "player", "cursor", "zone"]) {
+            let id = state.get(&["rlv2", "current", "map", "zones", &zone.to_string(), "id"]);
+            if id.as_ref().and_then(Value::as_str) == Some("zone_3") {
+                super::run_counter_add(state, &["sarkaz", "passedZone3"], 1);
+            }
+        }
+    }
     record(state, pkg, now, &[("Rlv2PassZone", "", 1)])
 }
 
@@ -88,7 +103,9 @@ pub(super) fn record_battle_squad(
     now: i64,
     squad: &Value,
 ) -> Result<(), RuleError> {
-    if active_rlv2_editions(state, pkg, now).is_empty() {
+    if super::current_theme(state).as_deref() != Some("rogue_4")
+        && active_rlv2_editions(state, pkg, now).is_empty()
+    {
         return Ok(());
     }
     let ids = super::jiyuan::squad_members(squad);
@@ -115,6 +132,13 @@ pub(super) fn battle_finished(
 ) -> Result<(), RuleError> {
     if outcome.give_up || outcome.interrupt {
         return Ok(());
+    }
+    if victory && super::current_theme(state).as_deref() == Some("rogue_4")
+        && (snapshot["collectionSquad"].as_array().is_some_and(|squad| squad.iter()
+            .any(|id| id.as_str() == Some("char_4151_tinman")))
+            || outcome.deployments.contains_key("char_4151_tinman"))
+    {
+        super::run_counter_add(state, &["sarkaz", "tinmanWins"], 1);
     }
     let squad: Vec<_> = snapshot["collectionSquad"]
         .as_array()

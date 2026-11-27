@@ -1,10 +1,11 @@
-//! 黑流树海更新期委托与实践者报酬。样本共用堆栈上限，任务进度与领取标记独立。
+//! 集成战略更新期委托与月度队伍报酬。
 
 use super::*;
 use crate::grant::{grant_rewards_with_chars, RewardBundle};
 
 const THEME: &str = "rogue_6";
 const JIYUAN: &str = "rogue_5";
+const RL04: &str = "rogue_4";
 const REFRESH_LIMIT: i64 = 4;
 
 fn detail<'a>(pkg: &'a Package, theme: &str) -> Option<Record<'a>> {
@@ -54,17 +55,21 @@ fn draw_task(
             }
             let target = task.list("ParamList")?.str(0)?.parse::<i64>().ok()?;
             let weight = task.i64("InnerClassWeight")?.max(0);
-            (target > 0 && weight > 0).then_some((id, target, weight))
+            (target > 0 && weight > 0).then_some((id, target, weight, task.str("Template")?))
         })
         .collect();
-    let total: i64 = pool.iter().map(|&(_, _, weight)| weight).sum();
+    let total: i64 = pool.iter().map(|&(_, _, weight, _)| weight).sum();
     let mut pick = (rng.next_f64() * total as f64) as i64;
-    let (id, target, _) = pool.into_iter().find(|&(_, _, weight)| {
+    let (id, target, _, template) = pool.into_iter().find(|&(_, _, weight, _)| {
         pick -= weight;
         pick < 0
     })?;
     let class = ["NONE", "C", "B", "A"][class as usize];
-    Some(json!({"type":class,"mission":{"type":class,"id":id,"target":target,"value":0,"state":0}}))
+    let mut mission = json!({"type":class,"id":id,"target":target,"value":0,"state":0});
+    if id.starts_with("rogue_4_") {
+        mission["tmpl"] = json!(template);
+    }
+    Some(json!({"type":class,"mission":mission}))
 }
 
 fn initial_missions(
@@ -76,7 +81,7 @@ fn initial_missions(
     let mut excluded = Vec::new();
     for class in [3, 2, 1, 1] {
         let slot = draw_task(detail, class, &excluded, rng)
-            .ok_or_else(|| RuleError::internal("黑流树海委托池不足"))?;
+            .ok_or_else(|| RuleError::internal("集成战略委托池不足"))?;
         excluded.push(
             slot["mission"]["id"]
                 .as_str()
@@ -125,10 +130,11 @@ pub(super) fn initialise_theme_missions(
     };
     let path = ["rlv2", "outer", theme, "mission"];
     let mission = state.get(&path).unwrap_or(Value::Null);
-    let updated = current_period(pkg, &detail, now, theme, &mission)?
-        .unwrap_or_else(|| json!({"updateId":"","refresh":0,"list":[]}));
-    if updated != mission {
-        state.set_value(&path, updated)?;
+    let updated = current_period(pkg, &detail, now, theme, &mission)?;
+    if let Some(updated) = updated.or_else(|| (theme != RL04).then(|| json!({"updateId":"","refresh":0,"list":[]}))) {
+        if updated != mission {
+            state.set_value(&path, updated)?;
+        }
     }
     Ok(())
 }
@@ -140,7 +146,10 @@ pub fn refresh_month_mission(
     theme: &str,
     index: i64,
 ) -> Result<bool, RuleError> {
-    if !matches!(theme, THEME | JIYUAN) || current_theme(state).is_some() {
+    if !matches!(theme, THEME | JIYUAN | RL04) || current_theme(state).is_some() {
+        return Ok(false);
+    }
+    if theme == RL04 && !super::sarkaz_progress::topic_open(state, pkg, now) {
         return Ok(false);
     }
     let Some(detail) = detail(pkg, theme) else {
@@ -162,7 +171,7 @@ pub fn refresh_month_mission(
     let Some(i) = usize::try_from(index).ok().filter(|&i| i < rows.len()) else {
         return Ok(false);
     };
-    if refresh >= REFRESH_LIMIT || rows[i]["mission"]["state"].as_i64() == Some(2) {
+    if refresh >= REFRESH_LIMIT || mission_complete(&rows[i]["mission"], theme) {
         return Ok(false);
     }
     let class = match rows[i]["type"].as_str() {
@@ -185,11 +194,19 @@ pub fn refresh_month_mission(
     Ok(true)
 }
 
+fn mission_complete(task: &Value, theme: &str) -> bool {
+    let status = task["state"].as_i64().unwrap_or(0);
+    status == 2 || (theme == RL04 && status == 1
+        && task["value"].as_i64().zip(task["target"].as_i64()).is_some_and(|(value, target)| value >= target))
+}
+
 fn run_count(state: &mut PlayerState, key: &str) -> i64 {
     crate::ext::ext_get_i64(state, &["rlv2", "run", key]).unwrap_or(0)
 }
 
-fn task_progress(state: &mut PlayerState, row: &Record<'_>, won: bool) -> Option<i64> {
+fn task_progress(
+    state: &mut PlayerState, row: &Record<'_>, theme: &str, record: &Value, won: bool,
+) -> Option<i64> {
     let args = row.list("ParamList")?;
     let parameter = args.str(1).unwrap_or("");
     let keyed = |state: &mut PlayerState, branch: &str| {
@@ -199,8 +216,27 @@ fn task_progress(state: &mut PlayerState, row: &Record<'_>, won: bool) -> Option
             .map(|key| crate::ext::ext_get_i64(state, &["rlv2", "run", branch, key]).unwrap_or(0))
             .sum()
     };
-    let counter = match row.str("Template")? {
-        "KillCerternEnemy" => return Some(keyed(state, "enemyKills")),
+    let template = row.str("Template")?;
+    if theme == RL04 {
+        let count = |key| record[key].as_i64().unwrap_or(0);
+        match template {
+            "PassNodeType" => return Some(parameter.split(',')
+                .map(|kind| record["cntArrivedNodeType"][kind].as_i64().unwrap_or(0)).sum()),
+            "PassNode" => return Some(count("cntArrivedNode")),
+            "GainCharacter" => return Some(count("cntRecruitChar")),
+            "FreeGainCharacter" => return Some(count("cntRecruitFree")),
+            "HelpfulGainCharacter" => return Some(count("cntRecruitAssist")),
+            "AccelerateCharacter" => return Some(count("cntUpgradeChar")),
+            "PassFloor" => return Some((count("cntZone") - i64::from(!won)).max(0)),
+            "BuyItemInStore" => return Some(count("cntShopBuy")),
+            _ => {}
+        }
+    }
+    let counter = match template {
+        "KillCerternEnemy" | "KillBoss" => return Some(keyed(state, "enemyKills")),
+        "UseAlchemy" => return Some(super::sarkaz_progress::run_count(state, "alchemy")),
+        "TempUpgrade" => return Some(super::sarkaz_progress::run_count(state, "tempUpgrade")),
+        "OpenRoad" => return Some(super::sarkaz_progress::run_count(state, "openRoad")),
         "PassBattleStage" => return Some(keyed(state, "wonStages")),
         "PassNodeSkyType" => return Some(keyed(state, "visitedSkyNodeTypes")),
         "PassNodeType" => return Some(keyed(state, "visitedNodeTypes")),
@@ -244,6 +280,7 @@ pub(crate) fn settle_missions(
     start: i64,
     theme: &str,
     outer: &mut Value,
+    record: &Value,
     won: bool,
     available: i64,
 ) -> Result<i64, RuleError> {
@@ -251,7 +288,9 @@ pub(crate) fn settle_missions(
         return Ok(0);
     };
     let Some(mut mission) = current_period(pkg, &detail, now, theme, &outer["mission"])? else {
-        outer["mission"] = json!({"updateId":"","refresh":0,"list":[]});
+        if theme != RL04 {
+            outer["mission"] = json!({"updateId":"","refresh":0,"list":[]});
+        }
         return Ok(0);
     };
     let mut earned = 0_i64;
@@ -261,13 +300,13 @@ pub(crate) fn settle_missions(
             .collect();
         for slot in mission["list"].as_array_mut().into_iter().flatten() {
             let task = &mut slot["mission"];
-            if task["state"].as_i64() == Some(2) {
+            if mission_complete(task, theme) {
                 continue;
             }
             let Some(row) = task["id"].as_str().and_then(|id| rows.get(id)) else {
                 continue;
             };
-            let Some(progress) = task_progress(state, row, won).filter(|&n| n > 0) else {
+            let Some(progress) = task_progress(state, row, theme, record, won).filter(|&n| n > 0) else {
                 continue;
             };
             let target = task["target"].as_i64().unwrap_or(i64::MAX);
@@ -278,7 +317,7 @@ pub(crate) fn settle_missions(
                 .min(target);
             task["value"] = json!(value);
             if value >= target {
-                task["state"] = json!(2);
+                task["state"] = json!(if theme == RL04 { 1 } else { 2 });
                 earned = earned.saturating_add(row.i64("TokenRewardNum").unwrap_or(0));
             }
         }
@@ -300,6 +339,12 @@ pub(super) fn practitioner<'a>(
     monthly_character(pkg, detail, THEME, id, now)
 }
 
+pub(super) fn narrator<'a>(
+    pkg: &'a Package, detail: &Record<'a>, id: &str, now: i64,
+) -> Option<&'a str> {
+    monthly_character(pkg, detail, RL04, id, now)
+}
+
 pub(super) fn monthly_character<'a>(
     pkg: &'a Package, detail: &Record<'a>, theme: &str, id: &str, now: i64,
 ) -> Option<&'a str> {
@@ -317,7 +362,7 @@ pub(super) fn monthly_character<'a>(
     row.list("TeamChars")?.table(0)?.str("TeamCharId")
 }
 
-fn practitioner_task(char_id: &str) -> (&'static str, &str) {
+fn practitioner_task<'a>(char_id: &'a str, tmpl_id: Option<&'a str>) -> (&'static str, &'a str) {
     // MonthSquad 只提供任务文案；技能型委托绑定技能 ID，不能按任意技能触发判定。
     match char_id {
         "char_4234_pedro" => ("skillTriggers", "skchr_pedro_2"),
@@ -327,7 +372,10 @@ fn practitioner_task(char_id: &str) -> (&'static str, &str) {
         "char_2023_ling" => ("summonDeployments", "char_2023_ling"),
         "char_2024_chyue" => ("skillTriggers", "skchr_chyue_3"),
         "char_2026_yu" => ("skillTriggers", "skchr_yu_3"),
-        _ => ("charDeployments", char_id),
+        "char_4134_cetsyr" => ("skillTriggers", "skchr_cetsyr_2"),
+        "char_4078_bdhkgt" => ("skillTriggers", "skchr_bdhkgt_2"),
+        "char_4133_logos" => ("skillTriggers", "skchr_logos_3"),
+        _ => ("charDeployments", tmpl_id.unwrap_or(char_id)),
     }
 }
 
@@ -351,9 +399,13 @@ pub(crate) fn settle_practitioner(
     let Some(char_id) = monthly_character(pkg, &detail, theme, id, start) else {
         return Ok(None);
     };
-    let (kind, target_id) = practitioner_task(char_id);
+    let tmpl_id = row.list("TeamChars").and_then(|chars| chars.table(0)).and_then(|character| character.str("TeamTmplId"));
+    let (kind, target_id) = practitioner_task(char_id, tmpl_id);
     let target = if matches!(char_id, "char_2023_ling" | "char_2024_chyue") { 20 } else { 10 };
-    let delta = crate::ext::ext_get_i64(state, &["rlv2", "run", kind, target_id]).unwrap_or(0);
+    let mut delta = crate::ext::ext_get_i64(state, &["rlv2", "run", kind, target_id]).unwrap_or(0);
+    if theme == RL04 && kind == "charDeployments" && tmpl_id.is_some() {
+        delta = delta.max(crate::ext::ext_get_i64(state, &["rlv2", "run", kind, char_id]).unwrap_or(0));
+    }
     if !outer["monthTeam"].is_object() {
         outer["monthTeam"] = json!({"reward":{},"mission":{}});
     }
@@ -364,6 +416,11 @@ pub(crate) fn settle_practitioner(
         .unwrap_or(0)
         .saturating_add(delta)
         .min(target);
+    let progress = if theme == RL04 {
+        progress.max(team["mission"][id][0].as_i64().unwrap_or(0))
+    } else {
+        progress
+    };
     let complete = before || progress >= target;
     let mut items = Vec::new();
     let mut to = points;
@@ -386,7 +443,7 @@ pub(crate) fn settle_practitioner(
                 .max(points);
         }
     }
-    let process = if theme == JIYUAN { json!([progress, target]) } else { json!([progress]) };
+    let process = if matches!(theme, RL04 | JIYUAN) { json!([progress, target]) } else { json!([progress]) };
     team["mission"][id] = process.clone();
     Ok(Some(json!({
         "bp":{"cnt":to-points,"from":points,"to":to},"gp":0,"items":items,

@@ -283,6 +283,12 @@ pub(crate) fn generate_rogue4_hidden_zone(
     seed: u64,
     layout_index: usize,
 ) -> Option<Value> {
+    if zone_id == "zone_portal_travel_1" {
+        let mut grid = grid_rogue4_zone_inner(detail, 4, seed, &FloorConfig::default(), true);
+        grid.key = zone_index.to_string();
+        grid.index = zone_index;
+        return Some(grid.into_zone_with_id(zone_id));
+    }
     const NORMAL: i64 = 16;
     const SHOP: i64 = 8;
     const BATTLE: i64 = 1;
@@ -294,7 +300,7 @@ pub(crate) fn generate_rogue4_hidden_zone(
     const BOSS: i64 = 4;
     let layouts: &[&[&[i64]]] = &[
         &[&[NORMAL], &[SHOP], &[BATTLE, BATTLE], &[INCIDENT]],
-        &[&[DUEL], &[WISH], &[ELITE]],
+        &[&[DUEL], &[WISH, WISH], &[ELITE]],
         &[&[BATTLE, BATTLE], &[WISH], &[ELITE]],
         &[&[BATTLE], &[WISH], &[ELITE]],
         &[&[ELITE, ELITE], &[STORY, STORY], &[BOSS]],
@@ -310,7 +316,10 @@ pub(crate) fn generate_rogue4_hidden_zone(
         None,
     );
     let mut normal = stage_pool(detail, &format!("ro4_n_{source_floor}_"));
-    let mut elite = stage_pool(detail, &format!("ro4_e_{source_floor}_"));
+    let elite_floor = if layout_index == 4 { 4 } else { source_floor };
+    let mut elite = stage_pool(detail, &format!("ro4_e_{elite_floor}_"));
+    let mut duel = stage_pool(detail, "ro4_duel_");
+    duel.retain(|id| id != "ro4_duel_b");
     let boss = stage_pool(detail, &format!("ro4_b_{source_floor}"));
     if normal.is_empty() {
         normal = stage_pool(detail, "ro4_n_");
@@ -335,7 +344,8 @@ pub(crate) fn generate_rogue4_hidden_zone(
             }
             let pool = match ty {
                 &BATTLE => &normal,
-                &ELITE | &DUEL => &elite,
+                &ELITE => &elite,
+                &DUEL => &duel,
                 &BOSS => &boss,
                 _ => continue,
             };
@@ -1005,35 +1015,32 @@ fn hidden_kind_of(ty: i64) -> i64 {
     if ty & 0b111 != 0 { 2 } else { 1 }
 }
 
-/// rogue_4：萨卡兹固定布局 2/2/2/1，无 zone_end（照参考实现）。
+/// 第Ⅰ层两条战斗入口、两列可选路线、末列诡意行商。
 fn grid_rogue4(detail: &Record<'_>, seed: u64, rules: &FloorConfig) -> Grid {
-    let mut grid = Grid::new(seed, "1", 1, 1, vec![2, 2, 2, 1], None);
+    let mut rng = Rng::new(seed, "map|rogue4|first-floor");
+    let heights = vec![2, 2 + rng.below(2), 2 + rng.below(2), 1];
+    let mut grid = Grid::new(seed, "1", 1, 1, heights.clone(), None);
     let normal = stage_pool(detail, "ro4_n_1_");
-    let layout: [[i64; 2]; 3] = [
-        [BATTLE_NORMAL, BATTLE_NORMAL],
-        [BATTLE_NORMAL, INCIDENT],
-        [BATTLE_NORMAL, INCIDENT],
-    ];
-    for x in 0..3 {
-        for y in 0..2 {
-            grid.set_type(x, y, layout[x][y]);
+    let elite = stage_pool(detail, "ro4_e_1_");
+    for (x, height) in heights.into_iter().take(3).enumerate() {
+        for y in 0..height {
+            let kind = if x == 0 { BATTLE_NORMAL } else {
+                pick_uniform(&mut rng, &[BATTLE_NORMAL, BATTLE_ELITE, INCIDENT], rules)
+            };
+            grid.set_type(x, y, kind);
+            let pool = match kind {
+                BATTLE_NORMAL => &normal,
+                BATTLE_ELITE => &elite,
+                _ => continue,
+            };
+            if let Some(stage) = pick_stage(&mut rng, pool) {
+                grid.set_stage(x, y, stage);
+            }
         }
     }
-    grid.set_type(3, 0, SHOP);
-    // 参考实现：本层 4 个 BATTLE_NORMAL 按列序依次取 ro4_n_1_1..4（第 5 个不用）。
-    let mut stage_idx = 0usize;
-    for x in 0..3 {
-        for y in 0..2 {
-            if grid.types[x][y] != BATTLE_NORMAL {
-                continue;
-            }
-            if let Some(stage) = normal.get(stage_idx) {
-                grid.set_stage(x, y, stage.clone());
-            }
-            stage_idx += 1;
-        }
-    }
-    grid.build_edges(true, Vertical::None, rules);
+    grid.set_type(3, 0, BATTLE_SHOP);
+    grid.set_zone_end(3, 0);
+    grid.build_edges(false, Vertical::ChanceFrom(1, 0.5), rules);
     grid
 }
 
@@ -1236,7 +1243,7 @@ fn grid_rogue3_zone(detail: &Record<'_>, zone: i64, seed: u64, rules: &FloorConf
 // rogue_4（萨卡兹的无终奇语）：官方「区域」节点排布（sarkaz-layout.ts:69-177）
 // ---------------------------------------------------------------------------
 
-const ANY4: [i64; 9] = [
+const ANY4: [i64; 10] = [
     BATTLE_NORMAL,
     BATTLE_ELITE,
     INCIDENT,
@@ -1246,6 +1253,7 @@ const ANY4: [i64; 9] = [
     EXPEDITION,
     DUEL,
     ENTERTAINMENT,
+    PORTAL,
 ];
 
 struct R4Column {
@@ -1331,7 +1339,7 @@ fn rogue4_layout(zone: i64) -> R4Layout {
             max_branches: 4,
             forbidden: vec![],
             required: vec![DUEL],
-            boss_stage: None,
+            boss_stage: Some("ro4_b_4"),
             battle_columns: None,
         },
         6 => R4Layout {
@@ -1377,16 +1385,31 @@ fn rogue4_layout(zone: i64) -> R4Layout {
 /// rogue_4 第 2..8 层：按官方排布逐列铺类型，ANY 列随机（排除 forbidden）、required 补位、
 /// zone_4 前四列战斗列恰 2、末列 BOSS 指定关卡；逐列全连（各主题下一列节点数 ≤ maxBranches）。
 fn grid_rogue4_zone(detail: &Record<'_>, zone: i64, seed: u64, rules: &FloorConfig) -> Grid {
-    let layout = rogue4_layout(zone);
+    grid_rogue4_zone_inner(detail, zone, seed, rules, false)
+}
+
+fn grid_rogue4_zone_inner(
+    detail: &Record<'_>, zone: i64, seed: u64, rules: &FloorConfig, travel: bool,
+) -> Grid {
+    let mut layout = rogue4_layout(zone);
+    if travel {
+        layout.battle_columns = None;
+        layout.forbidden.push(PORTAL);
+    }
     let heights: Vec<usize> = layout.columns.iter().map(|c| c.rows).collect();
     let mut grid = Grid::new(seed, &zone.to_string(), zone, zone, heights, None);
     let normal = stage_pool(detail, &format!("ro4_n_{zone}_"));
     let elite = stage_pool(detail, &format!("ro4_e_{zone}_"));
-    let duel = stage_pool(detail, "ro4_duel_");
+    let mut duel = stage_pool(detail, "ro4_duel_");
+    duel.retain(|id| id != "ro4_duel_b");
     let boss = layout
         .boss_stage
         .map(str::to_string)
-        .or_else(|| first_stage(detail, &format!("ro4_b_{zone}")));
+        .or_else(|| {
+            let mut rng = Rng::new(seed, "map|rogue4|mid-boss");
+            let bosses = ["ro4_b_1", "ro4_b_2", "ro4_b_3"].map(str::to_owned);
+            pick_stage(&mut rng, &bosses)
+        });
     let mut required_left: Vec<i64> = layout
         .required
         .iter()
@@ -1395,34 +1418,25 @@ fn grid_rogue4_zone(detail: &Record<'_>, zone: i64, seed: u64, rules: &FloorConf
         .collect();
     let mut normal_idx = 0usize;
     let mut elite_idx = 0usize;
-    let mut battle_columns = 0usize;
+    let battle_column = layout.battle_columns.map(|(within, _)| {
+        let mut rng = Rng::new(seed, "map|rogue4|fourth-floor-battle-column");
+        rng.below(within - 1) + 1
+    });
     for (x, column) in layout.columns.iter().enumerate() {
-        let column_is_battle = column
-            .types
-            .iter()
-            .any(|ty| *ty == BATTLE_NORMAL || *ty == BATTLE_ELITE);
-        let mut force_non_battle = false;
-        if let Some((within, exactly)) = layout.battle_columns {
-            if x < within && column_is_battle {
-                if battle_columns >= exactly {
-                    force_non_battle = true;
-                } else {
-                    battle_columns += 1;
-                }
-            }
-        }
         for y in 0..column.rows {
             let mut rng = Rng::new(seed, &format!("map|node_type|rogue_4|{zone}|{x}|{y}"));
             let mut ty = column.types[y % column.types.len()];
-            if force_non_battle && (ty == BATTLE_NORMAL || ty == BATTLE_ELITE) {
-                ty = INCIDENT;
-            }
             // ANY 列：从该层可用类型里随机（排除禁区）。
             if column.types.len() > 1 && column.types == ANY4 {
                 let pool: Vec<i64> = ANY4
                     .iter()
                     .copied()
                     .filter(|ty| !layout.forbidden.contains(ty))
+                    .filter(|ty| {
+                        battle_column.is_none_or(|battle| {
+                            matches!(*ty, BATTLE_NORMAL | BATTLE_ELITE) == (x == battle)
+                        })
+                    })
                     .collect();
                 ty = if pool.is_empty() {
                     INCIDENT
@@ -1431,15 +1445,12 @@ fn grid_rogue4_zone(detail: &Record<'_>, zone: i64, seed: u64, rules: &FloorConf
                 };
             }
             // 必现类型：首个非战斗、非必现的位置强制补一个。
-            if !required_left.is_empty()
-                && ty != BATTLE_NORMAL
-                && ty != BATTLE_ELITE
-                && !layout.required.contains(&ty)
-            {
-                if let Some(want) = required_left.first().copied() {
-                    ty = want;
-                    required_left.remove(0);
-                }
+            if let Some(index) = required_left.iter().position(|required| *required == ty) {
+                required_left.remove(index);
+            } else if let Some(want) = required_left.first().copied()
+                .filter(|_| x > 0 && column.types == ANY4) {
+                ty = want;
+                required_left.remove(0);
             }
             grid.set_type(x, y, ty);
             match ty {
@@ -1467,13 +1478,16 @@ fn grid_rogue4_zone(detail: &Record<'_>, zone: i64, seed: u64, rules: &FloorConf
                     if let Some(stage) = &boss {
                         grid.set_stage(x, y, stage.clone());
                     }
-                    grid.set_zone_end(x, y);
                 }
                 _ => {}
             }
+            if x + 1 == layout.columns.len() {
+                grid.set_zone_end(x, y);
+            }
         }
     }
-    grid.build_edges(true, Vertical::None, rules);
+    let vertical = if travel { Vertical::None } else { Vertical::ChanceFrom(1, 0.5) };
+    grid.build_edges(false, vertical, rules);
     // 参考实现按 maxBranches 截断出边（sarkaz-layout.ts:315-325）；本排布各列节点数均 ≤
     // maxBranches，截断不改变结果，但保留该语义以防后续排布变更。
     if layout.max_branches > 0 {

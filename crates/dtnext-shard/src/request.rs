@@ -8,7 +8,7 @@ use dtnext_rules::grant::RewardBundle;
 use dtnext_rules::vec_break::Version as VecBreakVersion;
 
 mod rlv2;
-pub use rlv2::Rlv2Command;
+pub use rlv2::{Rlv2Command, Rlv2SarkazCommand};
 
 pub enum TeamQuestCommand {
     Refresh,

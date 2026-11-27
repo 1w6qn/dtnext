@@ -4523,6 +4523,85 @@
       "evidence": "2.7.71 客户端 Torappu/RoguelikeRollNodeRequest.cs 的 nodeIndex:string，RoguelikeRollNodeResponse.cs 继承 PlayerDeltaResponse；路径与类名可精确对应但旧扫描未绑定。"
     },
     {
+      "path": "/rlv2/loseFragment",
+      "request": "RL04LoseFragmentRequest",
+      "response": "RL04LoseFragmentResponse",
+      "request_fields": [
+        { "name": "fragmentIndex", "ty": "string" }
+      ],
+      "response_fields": [
+        { "name": "playerDataDelta", "ty": "PlayerDataDelta" },
+        { "name": "pushMessage", "ty": "List<PlayerPushMessage>" }
+      ],
+      "evidence": "2.7.71 Torappu.UI.Roguelike.RL04/RL04Service.cs 的 LOSE_FRAGMENT 与同目录请求、响应类。2025-01-20 国服 rogue_4 请求和响应抓包复核。"
+    },
+    {
+      "path": "/rlv2/useInspiration",
+      "request": "RL04UseInspirationRequest",
+      "response": "RL04UseInspirationResponse",
+      "request_fields": [
+        { "name": "fragmentIndex", "ty": "string" }
+      ],
+      "response_fields": [
+        { "name": "playerDataDelta", "ty": "PlayerDataDelta" },
+        { "name": "pushMessage", "ty": "List<PlayerPushMessage>" }
+      ],
+      "evidence": "2.7.71 Torappu.UI.Roguelike.RL04/RL04Service.cs 的 USE_INSPIRATION 与同目录请求、响应类。2025-01-20 国服 rogue_4 请求和响应抓包复核。"
+    },
+    {
+      "path": "/rlv2/setTroopCarry",
+      "request": "RL04SetFragmentCharRequest",
+      "response": "RL04SetFragmentCharResponse",
+      "request_fields": [
+        { "name": "troopCarry", "ty": "List<string>" }
+      ],
+      "response_fields": [
+        { "name": "playerDataDelta", "ty": "PlayerDataDelta" },
+        { "name": "pushMessage", "ty": "List<PlayerPushMessage>" }
+      ],
+      "evidence": "2.7.71 Torappu.UI.Roguelike.RL04/RL04Service.cs 的 SET_FRAGMENT_CHAR 与同目录请求、响应类。2025-01-20 国服 rogue_4 请求和响应抓包复核。"
+    },
+    {
+      "path": "/rlv2/alchemy",
+      "request": "RL04StartAlchemyRequest",
+      "response": "RL04StartAlchemyResponse",
+      "request_fields": [
+        { "name": "fragmentIndex", "ty": "List<string>" },
+        { "name": "leave", "ty": "bool" }
+      ],
+      "response_fields": [
+        { "name": "playerDataDelta", "ty": "PlayerDataDelta" },
+        { "name": "pushMessage", "ty": "List<PlayerPushMessage>" }
+      ],
+      "evidence": "2.7.71 Torappu.UI.Roguelike.RL04/RL04Service.cs 的 ALCHEMY 与同目录请求、响应类。2025-01-20 国服 rogue_4 请求和响应抓包复核。"
+    },
+    {
+      "path": "/rlv2/alchemyReward",
+      "request": "RL04ClaimAlchemyRewardRequest",
+      "response": "RL04ClaimAlchemyRewardResponse",
+      "request_fields": [
+        { "name": "index", "ty": "int" }
+      ],
+      "response_fields": [
+        { "name": "playerDataDelta", "ty": "PlayerDataDelta" },
+        { "name": "pushMessage", "ty": "List<PlayerPushMessage>" }
+      ],
+      "evidence": "2.7.71 Torappu.UI.Roguelike.RL04/RL04Service.cs 的 CLAIM_ALCHEMY_REWARD 与同目录请求、响应类。2025-01-20 国服 rogue_4 请求和响应抓包复核。"
+    },
+    {
+      "path": "/rlv2/upgradeNode",
+      "request": "RoguelikeUpgradeNodeRequest",
+      "response": "RoguelikeUpgradeNodeResponse",
+      "request_fields": [
+        { "name": "nodeType", "ty": "RoguelikeEventType" }
+      ],
+      "response_fields": [
+        { "name": "playerDataDelta", "ty": "PlayerDataDelta" },
+        { "name": "pushMessage", "ty": "List<PlayerPushMessage>" }
+      ],
+      "evidence": "2.7.71 Torappu.Network/ServiceCode.cs 的 ROGUELIKE_UPGRADE_NODE 与 Torappu 下的请求、响应类。2025-01-20 国服 rogue_4 请求和响应抓包复核。"
+    },
+    {
       "path": "/rlv2/expeditionChoice",
       "request": "RoguelikeExpeditionRequest",
       "response": "RoguelikeExpeditionResponse",

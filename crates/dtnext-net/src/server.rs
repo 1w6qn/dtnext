@@ -776,6 +776,12 @@ async fn handle_inner(
             | Handler::Rlv2ConfirmTraderReturn
             | Handler::Rlv2ConfirmZoneReward
             | Handler::Rlv2RerollNode
+            | Handler::Rlv2LoseFragment
+            | Handler::Rlv2UseInspiration
+            | Handler::Rlv2SetTroopCarry
+            | Handler::Rlv2Alchemy
+            | Handler::Rlv2AlchemyReward
+            | Handler::Rlv2UpgradeNode
             | Handler::Rlv2BattleFinish
             | Handler::Rlv2ChooseBattleReward
             | Handler::Rlv2FinishBattleReward

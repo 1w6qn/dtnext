@@ -1,4 +1,4 @@
-//! 黑流树海局外成长「生命游戏」。
+//! 集成战略局外成长节点与前置关系。
 
 use dtnext_data::{List, Package, Record};
 use dtnext_state::PlayerState;
@@ -41,11 +41,21 @@ fn theme_developments<'a>(pkg: &'a Package, theme: &str) -> Option<List<'a>> {
     match theme {
         "rogue_1" => pkg.root_record(RLV2_TABLE, "clz_Torappu_RoguelikeTopicTable")?
             .table("CustomizeData")?.table("Rl01")?.list("Developments"),
+        super::sarkaz::THEME => sarkaz_development(pkg)?.list("Developments"),
         "rogue_5" => pkg.root_record(RLV2_TABLE, "clz_Torappu_RoguelikeTopicTable")?
             .table("CustomizeData")?.table("Rl05")?.table("CommonDevelopment")?.list("Developments"),
         THEME => developments(pkg),
         _ => None,
     }
+}
+
+pub(super) fn sarkaz_development(pkg: &Package) -> Option<Record<'_>> {
+    pkg.root_record(RLV2_TABLE, "clz_Torappu_RoguelikeTopicTable")?
+        .table("CustomizeData")?.table("Rl04")?.table("CommonDevelopment")
+}
+
+pub(super) fn sarkaz_battle_runes(pkg: &Package, unlocked: Option<&Value>) -> Vec<Value> {
+    development_runes(|key| theme_display_values(pkg, super::sarkaz::THEME, unlocked, key).sum())
 }
 
 fn open(pkg: &Package, theme: &str, node: &Record<'_>, now: i64) -> bool {
@@ -110,15 +120,23 @@ pub(super) fn difficulty_active(
 }
 
 pub(super) fn display_values(pkg: &Package, unlocked: Option<&Value>, key: &str) -> Vec<i64> {
-    developments(pkg)
+    theme_display_values(pkg, THEME, unlocked, key).collect()
+}
+
+pub(super) fn theme_display_values<'a>(
+    pkg: &'a Package,
+    theme: &str,
+    unlocked: Option<&'a Value>,
+    key: &'a str,
+) -> impl Iterator<Item = i64> + 'a {
+    theme_developments(pkg, theme)
         .into_iter()
         .flat_map(nodes)
-        .filter(|(id, _)| buff_unlocked(unlocked, id))
+        .filter(move |(id, _)| buff_unlocked(unlocked, id))
         .flat_map(|(_, row)| row.list("BuffDisplayInfo"))
         .flat_map(|rows| (0..rows.len()).filter_map(move |i| rows.table(i)))
-        .filter(|row| row.str("DisplayType") == Some(key))
+        .filter(move |row| row.str("DisplayType") == Some(key))
         .filter_map(|row| row.i64("DisplayNum"))
-        .collect()
 }
 
 pub(crate) fn sample_efficiency(pkg: &Package, current: &Value, unlocked: Option<&Value>) -> i64 {
@@ -329,7 +347,7 @@ pub fn unlock_buff(
     buff_id: &str,
     now: i64,
 ) -> Result<bool, RuleError> {
-    if !matches!(theme, "rogue_1" | "rogue_5" | THEME) || current_theme(state).is_some() {
+    if !matches!(theme, "rogue_1" | super::sarkaz::THEME | "rogue_5" | THEME) || current_theme(state).is_some() {
         return Ok(false);
     }
     let Some(list) = theme_developments(pkg, theme) else {

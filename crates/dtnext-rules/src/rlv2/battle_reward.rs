@@ -66,7 +66,11 @@ pub(super) fn append_recruit_ticket_rewards(
     let Some(current) = state.get(&["rlv2", "current"]) else {
         return Ok(());
     };
-    let pool = super::recruit::battle_recruit_ticket_pool(detail, theme);
+    let mut pool = super::recruit::battle_recruit_ticket_pool(detail, theme);
+    if theme == super::sarkaz::THEME {
+        let current = super::sarkaz::current(state)?;
+        super::sarkaz_challenge::filter_tickets(&current, &mut pool);
+    }
     if pool.is_empty() {
         return Ok(());
     }
@@ -230,8 +234,7 @@ pub(super) fn append_recruit_ticket_rewards(
 ///
 /// 已落地类型：GOLD/HP/HPMAX/POPULATION/EXP/SQUAD_CAPACITY/SHIELD/KEY_POINT/DICE_POINT/
 /// RELIC/RECRUIT_TICKET/UPGRADE_TICKET/LOCKED_TREASURE/CAPSULE/BP_POINT；
-/// 机制计数类（ACTIVE_TOOL/CUSTOM_TICKET/FRAGMENT 等）统一落 inventory.consumable（WEAK：
-/// rogue_4 构想按缕存在 module.fragment，本实现没有该模块的状态机）。
+/// 主题专用模块处理思绪、零件等局内物品。
 pub(super) fn grant_reward_item(
     state: &mut PlayerState,
     pkg: &Package,
@@ -253,6 +256,9 @@ pub(super) fn grant_reward_item(
             add_property_i64(player, "gold", count);
             if phantom_exploring && count > 0 {
                 run_counter_add(state, &["goldGained"], count);
+            }
+            if theme == super::sarkaz::THEME && count > 0 {
+                run_counter_add(state, &["sarkaz", "goldGained"], count);
             }
             if (matches!(theme, "rogue_5" | "rogue_6") || phantom_exploring) && count < 0 {
                 run_counter_add(state, &["goldSpent"], count.saturating_neg());
@@ -525,9 +531,9 @@ pub(super) fn grant_reward_item(
                 totem["totemPiece"] = Value::Array(pieces);
             }
         }
-        "FRAGMENT" if theme == "rogue_4" => {
+        "FRAGMENT" if theme == super::sarkaz::THEME => {
             for _ in 0..count.max(0) {
-                super::add_shop_fragment(current, theme, id, now);
+                super::sarkaz::add_fragment(state, pkg, current, id, now)?;
             }
         }
         "ACTIVE_TOOL" if theme == "rogue_1" && count > 0 => {
@@ -538,6 +544,12 @@ pub(super) fn grant_reward_item(
         "ACTIVE_TOOL" if theme == "rogue_5" && count > 0 => {
             add_active_tool(current, id, now);
             run_counter_add(state, &["activeTools"], 1);
+        }
+        "MAX_WEIGHT" if theme == super::sarkaz::THEME => {
+            super::sarkaz::limit_bonus(current, count);
+        }
+        "ABSTRACT_DISASTER" if theme == super::sarkaz::THEME => {
+            current["module"]["disaster"] = json!({"curDisaster":null,"disperseStep":0});
         }
         "ACTIVE_TOOL" if theme == "rogue_6" && count > 0 => {
             add_active_tool(current, id, now);
@@ -779,6 +791,7 @@ pub fn choose_battle_reward(
     scrap::removal_delta(state, &current)?;
     state.set_value(&["rlv2", "current"], current)?;
     super::jiyuan_progress::update_challenge(state, pkg)?;
+    super::sarkaz_challenge::update(state, pkg)?;
     Ok((true, pushes))
 }
 

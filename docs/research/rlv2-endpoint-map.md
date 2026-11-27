@@ -84,7 +84,7 @@
 | /rlv2/nodeMission/giveUp | RoguelikeGiveUpNodeMissionRequest（空体） | delta | 0/0/0 | 未实现 | 放弃任务 | 否（可选） |
 | /rlv2/nodeMission/closeTip | RoguelikeReadMissionTipRequest（空体） | delta | 1/1/0 | 未实现 | 关闭任务提示 | 否 |
 | /rlv2/rerollNode | RoguelikeRollNodeRequest{nodeIndex} | RoguelikeRollNodeResponse（delta） | 0/0/0 | 已实现（rogue_4，WEAK） | 节点重抽；内容包 rollNodeData + 构想成本 | 条件（地图带 refresh 时） |
-| /rlv2/upgradeNode | RoguelikeUpgradeNodeRequest{nodeType} | RoguelikeUpgradeNodeResponse（delta） | 0/0/0 | 未实现 | 节点升级（nodeUpgrade 主题） | 否（可选） |
+| /rlv2/upgradeNode | RoguelikeUpgradeNodeRequest{nodeType} | RoguelikeUpgradeNodeResponse（delta） | 5 份国服配对样本 | 已接入 | RL04 印象固化与加深 | 否（可选） |
 | /rlv2/confirmZoneReward | RoguelikeZoneRewardRequest{itemType} | RoguelikeZoneRewardResponse（delta） | 2/2/0 | 已实现 | 区域奖励展示通知消费（不发奖） | 条件（zoneReward 界面出现时） |
 | /rlv2/specialZone/leave | RoguelikeSpecialZoneLeaveRequest（空体） | delta | 0/0/0 | 已实现（WEAK） | 离开 rogue_3/4/5/6 特殊区 | 条件 |
 
@@ -108,11 +108,11 @@
 | 路由 | 请求类 | 响应类（额外顶层） | 抓包 req/res/裸 | 本仓 | 触发的 pending / UI 动作 | 阻塞主循环 |
 | --- | --- | --- | --- | --- | --- | --- |
 | /rlv2/useTotem | RL03UseTotemRequest/Response | delta | 7/7/0 | 未实现 | 使用图腾（rogue_3） | 否（可选） |
-| /rlv2/alchemy | RL04StartAlchemyRequest/Response{leave,index[]} | delta | 0/0/0 | 未实现 | 消费 ALCHEMY（rogue_4） | 条件 |
-| /rlv2/alchemyReward | RL04ClaimAlchemyRewardRequest/Response{index} | delta | 0/0/0 | 未实现 | 消费 ALCHEMY_REWARD | 条件 |
-| /rlv2/loseFragment | RL04LoseFragmentRequest/Response{fragmentIndex} | delta | 0/0/0 | 未实现 | 丢弃碎片 | 否（可选） |
-| /rlv2/useInspiration | RL04UseInspirationRequest/Response | delta | 0/0/0 | 未实现 | 使用灵感 | 否（可选） |
-| /rlv2/setTroopCarry | RL04SetFragmentCharRequest/Response{troopCarry[]} | delta | 0/0/0 | 未实现 | 配置携带干员 | 否（配置类） |
+| /rlv2/alchemy | RL04StartAlchemyRequest{fragmentIndex[],leave} | delta | 29 份国服配对样本 | 已接入 | 在 ALCHEMY 开始解读或离开 | 条件 |
+| /rlv2/alchemyReward | RL04ClaimAlchemyRewardRequest{index} | delta | 24 份国服配对样本 | 已接入 | 领取 ALCHEMY_REWARD 后回到解读 | 条件 |
+| /rlv2/loseFragment | RL04LoseFragmentRequest{fragmentIndex} | delta | 6 份国服配对样本 | 已接入 | 丢弃一缕思绪 | 否（可选） |
+| /rlv2/useInspiration | RL04UseInspirationRequest{fragmentIndex} | delta | 7 份国服配对样本 | 已接入 | 激活一缕灵感 | 否（可选） |
+| /rlv2/setTroopCarry | RL04SetFragmentCharRequest{troopCarry[]} | delta + 可选 pushMessage | 23 份国服配对样本 | 已接入 | 配置负荷干员 | 否（配置类） |
 | /rlv2/copper/change | RoguelikeChangeCopperRequest/Response{index} | delta | 0/0/0 | 未实现 | 换通宝（产生 CHANGE_COPPER） | 否（可选） |
 | /rlv2/copper/confirmDraw | RoguelikeConfirmDrawCopperRequest/Response（空体） | delta | 0/0/0 | 未实现 | 确认投币（消费 DRAW_COPPER） | 条件（投钱检定必确认） |
 | /rlv2/copper/redraw | RoguelikeRedrawCopperRequest/Response（空体） | delta + copper[],divineEventId | 0/0/0 | 未实现 | 重投通宝（产生 DRAW_COPPER） | 否（可选） |

@@ -44,7 +44,7 @@ fn create_game_inner(
     let requested_mode = normalize_mode_name(args.mode.as_str())
         .ok_or_else(|| RuleError::bad_request(format!("未知集成战略模式：{}", args.mode)))?;
     let mut mode = requested_mode;
-    if !matches!(theme, "rogue_1" | "rogue_5" | "rogue_6") && mode == "CHALLENGE"
+    if !matches!(theme, "rogue_1" | super::sarkaz::THEME | "rogue_5" | "rogue_6") && mode == "CHALLENGE"
         && find_init_row(
             &detail,
             mode,
@@ -69,17 +69,23 @@ fn create_game_inner(
     if theme == "rogue_1" {
         super::phantom_opening::check_entry(state, pkg, &detail, args, mode, now)?;
     }
-    let practitioner = if theme == "rogue_6" {
+    let mut practitioner = if theme == "rogue_6" {
         super::blackstream_opening::check_entry(state, pkg, &detail, args, mode, now)?
+    } else if theme == super::sarkaz::THEME {
+        super::sarkaz_progress::check_entry(state, pkg, &detail, args, mode, now)?;
+        super::sarkaz::narrator(pkg, &detail, args.predefined_id.as_deref(), mode, now)?
     } else if theme == "rogue_5" {
         super::jiyuan_progress::check_entry(state, pkg, &detail, args, mode, now)?
     } else {
         None
     };
-    let previous = (!matches!(theme, "rogue_1" | "rogue_6"))
+    let previous = (!matches!(theme, "rogue_1" | super::sarkaz::THEME | "rogue_6"))
         .then(|| state.get(&["rlv2", "current", "player", "property"]))
         .flatten();
     ensure_outer_theme(state, pkg, theme, &detail, &init)?;
+    if theme == super::sarkaz::THEME {
+        super::sarkaz_progress::initialise_outer(state, pkg, &detail, now)?;
+    }
     if theme == "rogue_6" && mode == "NORMAL" {
         super::monthly::initialise_missions(state, pkg, now)?;
         super::blackstream_progress::sync(state, pkg, now)?;
@@ -119,19 +125,19 @@ fn create_game_inner(
     crate::ext::ext_remove(state, &["rlv2", "run"])?;
     let mut game = Value::Object(game);
     let pending = if theme == "rogue_6" {
-        super::blackstream_opening::prepare(state, pkg, &detail, &init, &mut game, pool_config, practitioner)?
+        super::blackstream_opening::prepare(state, pkg, &detail, &init, &mut game, pool_config, practitioner.take())?
     } else if theme == "rogue_1" {
         super::phantom_opening::prepare(state, pkg, &detail, &init, &mut game, now, pool_config)?
     } else {
         let (pending, outer) = legacy_opening_pending(
             state, pkg, theme, mode, &detail, &init, now, pool_config, practitioner.as_ref(),
         );
-        if let Some(character) = practitioner {
-            crate::ext::ext_set(state, &["rlv2", "run", "mappedCharacter"], character)?;
-        }
         game["outer"] = outer;
         pending
     };
+    if let Some(character) = practitioner {
+        crate::ext::ext_set(state, &["rlv2", "run", "mappedCharacter"], character)?;
+    }
     let initial_events = pending.len() as i64;
     let mut player = json!({
         "state": "INIT",
@@ -196,6 +202,10 @@ fn create_game_inner(
             unlocked.as_ref(),
         ),
     });
+    if theme == super::sarkaz::THEME {
+        super::sarkaz::initialise(state, pkg, &mut current, unlocked.as_ref(), now)?;
+        super::sarkaz_challenge::initialise(&mut current);
+    }
     if matches!(theme, "rogue_5" | "rogue_6") {
         current["inventory"]["stashRecruit"] = json!([]);
         current["inventory"]["stashRecruitLimit"] = json!(super::training_effects::stash_limit(&detail, theme, &current["inventory"], 0));
@@ -223,6 +233,7 @@ fn create_game_inner(
     if theme == "rogue_5" {
         super::jiyuan_progress::update_challenge(state, pkg)?;
     }
+    super::sarkaz_challenge::update(state, pkg)?;
     if let Some(snapshot) = map_snapshot {
         crate::ext::ext_set(state, &["rlv2", "run", "mapConfigV1"], snapshot)?;
     }
@@ -254,13 +265,11 @@ fn legacy_opening_pending(
     let record = state
         .get(&["rlv2", "outer", theme, "record"])
         .unwrap_or(Value::Null);
-    let special = theme == "rogue_5" && matches!(mode, "MONTH_TEAM" | "CHALLENGE");
     let predefined = init.str("PredefinedId").unwrap_or_default();
-    let mode_relics = if special { super::jiyuan_progress::opening_relics(mode, predefined) } else { &[] };
+    let special = matches!(theme, super::sarkaz::THEME | "rogue_5") && matches!(mode, "MONTH_TEAM" | "CHALLENGE");
     let support = !special && has_reached_zone3(&record);
-    let legacy: Vec<String> = (!special).then_some(&record).and_then(|record| record
-        .get("legacy")
-        .and_then(Value::as_array))
+    let legacy: Vec<String> = (!special).then_some(&record)
+        .and_then(|record| record["legacy"].as_array())
         .map(|rows| {
             rows.iter()
                 .filter_map(|v| v.as_str().map(str::to_string))
@@ -271,7 +280,13 @@ fn legacy_opening_pending(
     let support_choices = startbuff_choices(pkg, theme, detail, now, pool_config);
     let explore_tool_items = challenge_explore_tool_items(detail, mode);
 
-    let mut total_step = 3i64 + i64::from(!mode_relics.is_empty()) + i64::from(mapped_character.is_some());
+    let mode_relics = match theme {
+        super::sarkaz::THEME if special => super::sarkaz_progress::opening_relics(mode, predefined),
+        "rogue_5" if special => super::jiyuan_progress::opening_relics(mode, predefined),
+        _ => &[],
+    };
+    let mut total_step =
+        3i64 + i64::from(!mode_relics.is_empty()) + i64::from(mapped_character.is_some());
     if !gift_items.is_empty() {
         total_step += 1;
     }
@@ -284,14 +299,29 @@ fn legacy_opening_pending(
     let mut pending: Vec<Value> = Vec::new();
     let mut step = 1i64;
     if !mode_relics.is_empty() {
-        pending.push(pending_event("GAME_INIT_MODE_RELIC", step,
-            json!({"initModeRelic":{"step":[step,total_step],"items":mode_relics}})));
+        pending.push(pending_event(
+            "GAME_INIT_MODE_RELIC",
+            step,
+            json!({"initModeRelic":{"step":[step,total_step],"items":mode_relics}}),
+        ));
         step += 1;
     }
     if let Some(character) = mapped_character {
-        let mut team = super::jiyuan_progress::opening_team(character, predefined);
-        team["step"] = json!([step,total_step]);
-        pending.push(pending_event("GAME_INIT_TEAM", step, json!({"initTeam":team})));
+        let team = if theme == "rogue_5" {
+            let mut team = super::jiyuan_progress::opening_team(character, predefined);
+            team["step"] = json!([step,total_step]);
+            team
+        } else { json!({
+            "step": [step, total_step],
+            "team": predefined,
+            "chars": [{
+                "charId": character["charId"],
+                "tmplId": character["currentTmpl"],
+                "uniEquipIdOfChar": character["currentEquip"],
+                "type": "MONTHLY",
+            }],
+        }) };
+        pending.push(pending_event("GAME_INIT_TEAM", step, json!({"initTeam": team})));
         step += 1;
     }
     pending.push(pending_event(
@@ -496,7 +526,17 @@ pub fn choose_initial_relic(
                     let (Some(id), Some(amount)) = (buff.text("id"), buff.num("count")) else {
                         continue;
                     };
-                    if theme == "rogue_5" && id.ends_with("_stash_recruit_limit") {
+                    if theme == super::sarkaz::THEME {
+                        let detail = pkg.record(RLV2_TABLE, RLV2_DETAILS, &theme)
+                            .ok_or_else(|| RuleError::internal("缺少萨卡兹主题数据"))?;
+                        let mut current = json!({"inventory":inventory,"module":module,"game":{"mode":"NORMAL"}});
+                        player["property"] = property;
+                        grant_reward_item(state, pkg, &theme, &detail, &mut player, &mut current,
+                            &json!({"id":id,"count":amount as i64}), now)?;
+                        property = player["property"].take();
+                        inventory = current["inventory"].take();
+                        module = current["module"].take();
+                    } else if theme == "rogue_5" && id.ends_with("_stash_recruit_limit") {
                         if let Some(detail) = pkg.record(RLV2_TABLE, RLV2_DETAILS, &theme) {
                             super::training_effects::adjust_stash(&detail, &mut inventory, amount as i64);
                         }

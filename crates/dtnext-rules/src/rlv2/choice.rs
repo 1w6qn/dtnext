@@ -149,6 +149,14 @@ fn choice_deterministic_items(
     pool_config: Option<&RunPoolConfig>,
 ) -> Vec<(String, i64)> {
     let mut rewards = Vec::<(String, i64)>::new();
+    if theme == super::sarkaz::THEME {
+        if super::sarkaz_story::handles_reward(choice_id) {
+            return rewards;
+        }
+        if let Some(items) = super::sarkaz_upgrade::rest_reward(choice_id) {
+            return items;
+        }
+    }
     let effects = description_get_effects(&choice.description);
     for (value, context) in &effects {
         let suffix = if context.contains("目标生命上限") || (theme == "rogue_5" && context.contains("目标生命值上限")) {
@@ -1112,6 +1120,8 @@ fn advance_after_exit(
     } else if theme == "rogue_1" && (zone >= 6
         || (zone == 5 && !super::phantom_endings::continues(current))) {
         return Ok(unchanged);
+    } else if theme == super::sarkaz::THEME {
+        super::sarkaz_story::next_floor(current, zone)
     } else if theme == "rogue_6" && (1000..1006).contains(&zone) {
         zone - 998 - i64::from(recalled)
     } else if theme == "rogue_5" {
@@ -1173,6 +1183,13 @@ fn advance_after_exit(
     } else {
         generate_run_zone(state, pkg, theme, next_zone, map_seed)?
     };
+    if theme == super::sarkaz::THEME {
+        super::sarkaz_story::configure_floor(state, current, next_zone, &mut generated);
+        super::sarkaz_challenge::configure_floor(pkg, current, next_zone, &mut generated["zones"][next_zone.to_string()], map_seed);
+        super::sarkaz::on_floor(state, pkg, current, player, next_zone, now)?;
+        super::blackstream_expedition::prepare_sarkaz_return(state, current)?;
+        state.set_value(&["rlv2", "current", "inventory"], current["inventory"].clone())?;
+    }
     if theme == "rogue_5" {
         super::jiyuan::prepare_floor(current, &mut generated, next_zone);
         super::jiyuan::on_new_floor(state, pkg, current, next_zone)?;
@@ -1581,6 +1598,9 @@ fn select_choice_inner(
         .and_then(Value::as_array)
         .cloned()
         .unwrap_or_default();
+    if theme == super::sarkaz::THEME && super::sarkaz_story::handles_reward(choice) {
+        additional_rewards.clear();
+    }
     let phantom_node = if theme == "rogue_1" {
         cursor_node(&current).and_then(|(_, node)| node["type"].as_i64()).unwrap_or(0)
     } else {
@@ -1603,7 +1623,7 @@ fn select_choice_inner(
         {
             if grid_payment {
                 scrap::consume_by_kind(pkg, &mut current, scrap::Kind::Move, 1, now, None)?;
-            } else if !grid_entry && !(phantom_node == 128 && super::phantom_battle::drama_id(&current) == 13) {
+            } else if !grid_entry && !super::sarkaz_story::uses_idea(choice) && !(phantom_node == 128 && super::phantom_battle::drama_id(&current) == 13) {
                 apply_choice_cost(state, pkg, &theme, &mut current, &mut player, &data, now)?;
             }
         }
@@ -1762,6 +1782,9 @@ fn select_choice_inner(
         super::phantom_endings::update_route(&current, &mut player);
     }
     let mut map_changed = false;
+    if theme == super::sarkaz::THEME {
+        map_changed = super::sarkaz_story::apply_choice(state, pkg, &mut current, &mut player, choice, now)?;
+    }
     if theme == "rogue_5" {
         if pkg.enum_name("enum__Torappu_RoguelikeGameChoiceType", data.ty) == Some("PACIFY_WRATH") {
             super::jiyuan_copper::pacify(state, pkg, &mut current)?;
@@ -1803,6 +1826,10 @@ fn select_choice_inner(
             }));
             events.push(chain_scene_event(&detail, &current, &player, choice, &data.next_scene, seq + 1));
             set_event_seq(state, seq + 2)?;
+            next_state = "PENDING";
+        }
+        6 if theme == super::sarkaz::THEME && choice == "choice_ro4_sacrifice1_1" => {
+            events.push(super::sarkaz::enqueue_exchange(state, &current, &event)?);
             next_state = "PENDING";
         }
         6 if theme == "rogue_6" && data.func_icon == "sacrifice_scrap" => {
@@ -2057,7 +2084,9 @@ fn select_choice_inner(
             next_state = "PENDING";
         }
         _ => {
-            let duel_stage = if theme == "rogue_6" && data.func_icon == "duel" {
+            let duel_stage = if theme == super::sarkaz::THEME {
+                super::sarkaz_story::duel_stage(choice)
+            } else if theme == "rogue_6" && data.func_icon == "duel" {
                 match choice {
                     "choice_ro6_sala1_3" => Some("ro6_duel_1"),
                     "choice_ro6_sala2_3" => Some("ro6_duel_2"),
@@ -2247,6 +2276,13 @@ fn select_choice_inner(
         for event in &mut events {
             if let Some(scene) = event.pointer_mut("/content/scene") {
                 super::jiyuan::filter_scene(state, &current, scene);
+            }
+        }
+    }
+    if theme == super::sarkaz::THEME {
+        for event in &mut events {
+            if let Some(scene) = event.pointer_mut("/content/scene") {
+                super::sarkaz_story::filter_options(state, &current, scene);
             }
         }
     }
