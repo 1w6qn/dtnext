@@ -16,7 +16,7 @@
 //! 已知 WEAK（无源处，等阶段 2/3 再修）：
 //! - buff 效率 6/6 抓包都是 1.2000000000000002，来源不明（参考实现非 rogue_6 为 1），先常量化；
 //! - buff.score 上限按真实存档实测常量（rogue_2=22400 / rogue_3=20000 / rogue_1 按 22400）；
-//! - 黑流树海常规行动按内容包比例累计演化算子；其它主题沿用 6/6 样本的 gp=0。
+//! - 萨米、界园及黑流树海常规行动按内容包比例累计成长点。
 //! - HARD 难度在内容包 Difficulties 里没有 ModeDifficulty=3 行，2125 抓包 factor=1.2，等于
 //!   普通难度 Grade=4 的 1.2：先按「HARD 回退到 (NORMAL, 4)」处理（单样本 WEAK）；
 //! - detailStr 用纯 Rust zlib stored block（0x78 0x01，不压缩）而不是 deflate：客户端 inflate
@@ -85,6 +85,7 @@ pub struct GameSettleOutcome {
     pub game: Value,
     pub outer: Value,
     pub mission_samples: i64,
+    pub relic_samples: i64,
     pub sp_operator_info: Vec<Value>,
 }
 
@@ -168,8 +169,16 @@ fn game_settle_inner(
         )?;
         crate::rlv2::phantom_opening::sync_modes(pkg, &mut outer, now);
     }
+    if theme == "rogue_2" && success == 1 {
+        let detail = pkg.record(RLV2_TABLE, RLV2_DETAILS, &theme)
+            .ok_or_else(|| RuleError::internal("水月与深蓝之树主题缺失"))?;
+        crate::rlv2::caerula_story::record_clear(&detail, &mut outer, &brief, now)?;
+    }
     if theme == "rogue_6" {
         crate::rlv2::blackstream_progress::settle(state, pkg, &mut outer, &current, &brief, success == 1, now)?;
+    }
+    if theme == "rogue_3" {
+        crate::rlv2::sami_progress::settle(state, pkg, &mut outer, &current, &brief, success == 1, now)?;
     }
     if theme == "rogue_4" {
         crate::rlv2::sarkaz_progress::settle(state, pkg, &mut outer, &current, &brief, success == 1, now)?;
@@ -211,12 +220,14 @@ fn game_settle_inner(
     };
     if let Some(bp) = score.get_mut("bp").and_then(Value::as_object_mut) {
         bp.insert("to".into(), json!(bp_to));
-        if matches!(theme.as_str(), "rogue_1" | "rogue_4" | "rogue_5" | "rogue_6") {
+        if matches!(theme.as_str(), "rogue_1" | "rogue_3" | "rogue_4" | "rogue_5" | "rogue_6") {
             bp.insert("cnt".into(), json!(bp_to - bp_from));
         }
     }
     let mut buff_score_after = if matches!(theme.as_str(), "rogue_4" | "rogue_5" | "rogue_6") {
         buff_score_before.saturating_add(if mode == "NORMAL" { score_i64 } else { 0 })
+    } else if theme == "rogue_2" && mode != "NORMAL" {
+        buff_score_before
     } else {
         buff_score_before.saturating_add(score_i64).min(buff_score_cap(&theme))
     };
@@ -244,7 +255,7 @@ fn game_settle_inner(
         score["gpChange"] = json!([point_owned_before, after]);
     }
 
-    if matches!(theme.as_str(), "rogue_4" | "rogue_5" | "rogue_6") && mode == "NORMAL" {
+    if matches!(theme.as_str(), "rogue_2" | "rogue_3" | "rogue_4" | "rogue_5" | "rogue_6") && mode == "NORMAL" {
         let growth_left =
             crate::rlv2::development::remaining_growth_cost(pkg, &theme, outer.pointer("/buff/unlocked"), now);
         let ratio = pkg
@@ -254,7 +265,7 @@ fn game_settle_inner(
             .filter(|ratio| *ratio > 0)
             .unwrap_or(200);
         let path = ["rlv2", "progress", &theme, "operatorRemainder"];
-        let saved = if theme == "rogue_4" {
+        let saved = if matches!(theme.as_str(), "rogue_2" | "rogue_3" | "rogue_4") {
             buff_score_before.max(0) % ratio
         } else {
             crate::ext::ext_get_i64(state, &path).unwrap_or(0).max(0)
@@ -274,7 +285,9 @@ fn game_settle_inner(
         } else {
             total % ratio
         };
-        crate::ext::ext_set_i64(state, &path, remainder)?;
+        if theme != "rogue_3" {
+            crate::ext::ext_set_i64(state, &path, remainder)?;
+        }
         outer["buff"]["pointOwned"] = json!(point_owned);
         score["gp"] = json!(earned);
         score["gpChange"] = json!([point_owned_before, point_owned]);
@@ -297,7 +310,20 @@ fn game_settle_inner(
     }
     let mut final_points = bp_to;
     let mut mission_samples = 0;
+    let mut relic_samples = 0;
     let mut month_team = None;
+    let mut sami_challenge = None;
+    if theme == "rogue_3" {
+        if mode == "MONTH_TEAM" {
+            month_team = crate::rlv2::sami_modes::settle_month_team(
+                state, pkg, &mut outer, &current, bp_from, bp_cap.unwrap_or(i64::MAX), now,
+            )?;
+            final_points = month_team.as_ref().and_then(|team| team.pointer("/bp/to"))
+                .and_then(Value::as_i64).unwrap_or(bp_from);
+        } else if mode == "CHALLENGE" {
+            sami_challenge = crate::rlv2::sami_modes::settle_challenge(state, pkg, &mut outer, &current, now)?;
+        }
+    }
     let mut phantom_challenge = None;
     if theme == "rogue_1" {
         let predefined = crate::rlv2::phantom_opening::settle_predefined(
@@ -311,8 +337,9 @@ fn game_settle_inner(
             phantom_challenge = predefined;
         }
     }
-    let mut jiyuan_challenge = None;
     let mut sarkaz_challenge = None;
+    let mut caerula_challenge = None;
+    let mut jiyuan_challenge = None;
     if matches!(theme.as_str(), "rogue_4" | "rogue_5" | "rogue_6") {
         let start = current.pointer("/game/start").and_then(Value::as_i64).unwrap_or(now);
         let cap = bp_cap.unwrap_or(i64::MAX);
@@ -325,20 +352,38 @@ fn game_settle_inner(
             let id = current.pointer("/game/predefined").and_then(Value::as_str).unwrap_or_default();
             month_team = crate::rlv2::monthly::settle_practitioner(state, pkg, now, start, &theme, id, &mut outer, bp_from, cap)?;
             final_points = month_team.as_ref().and_then(|team| team.pointer("/bp/to")).and_then(Value::as_i64).unwrap_or(bp_from);
-        } else if theme == "rogue_5" && mode == "CHALLENGE" {
-            jiyuan_challenge = crate::rlv2::jiyuan_progress::settle_challenge(
-                state, pkg, &current, &mut outer, now,
-            )?;
         } else if theme == "rogue_4" && mode == "CHALLENGE" {
             sarkaz_challenge = Some(crate::rlv2::sarkaz_progress::settle_challenge(
                 state, pkg, &current, &mut outer, &brief, &record, success == 1, now,
             )?);
+        } else if theme == "rogue_5" && mode == "CHALLENGE" {
+            jiyuan_challenge = crate::rlv2::jiyuan_progress::settle_challenge(
+                state, pkg, &current, &mut outer, now,
+            )?;
         }
     }
     if theme == "rogue_6" {
         crate::rlv2::blackstream_relic_archive::settle(
             state, pkg, &mut outer, &current, &brief, &record, success == 1, now,
         )?;
+    }
+    if theme == "rogue_2" {
+        let collected = crate::rlv2::caerula_progress::settle(
+            state, pkg, &mut outer, &current, &brief, &record, success == 1, now,
+        )?;
+        relic_samples = collected.saturating_mul(crate::rlv2::caerula_progress::COLLECTION_SAMPLES)
+            .min(bp_cap.unwrap_or(i64::MAX).saturating_sub(final_points).max(0));
+        final_points = final_points.saturating_add(relic_samples);
+        crate::rlv2::caerula_modes::sync_outer(pkg, &mut outer, now);
+        if mode == "MONTH_TEAM" {
+            month_team = crate::rlv2::caerula_modes::settle_month_team(
+                state, pkg, now, &mut outer, &current, bp_from, bp_cap.unwrap_or(i64::MAX),
+            )?;
+            final_points = month_team.as_ref().and_then(|team| team.pointer("/bp/to"))
+                .and_then(Value::as_i64).unwrap_or(bp_from);
+        } else if mode == "CHALLENGE" {
+            caerula_challenge = crate::rlv2::caerula_modes::settle_challenge(state, pkg, now, &mut outer, &brief)?;
+        }
     }
     // ---- 写入局外结算态 ----
     if let Some(bp) = outer.get_mut("bp").and_then(Value::as_object_mut) {
@@ -348,6 +393,9 @@ fn game_settle_inner(
         buff.insert("score".into(), json!(buff_score_after));
     }
     state.set_value(&["rlv2", "outer", &theme], outer.clone())?;
+    if theme == "rogue_2" {
+        crate::medal_progress::settle_rl02_medals(state, pkg, now)?;
+    }
     if theme == "rogue_4" && matches!(mode.as_str(), "NORMAL" | "MONTH_TEAM") {
         crate::medal_progress::settle_rl04_medals(state, pkg, now, &record)?;
     }
@@ -371,7 +419,8 @@ fn game_settle_inner(
     let mut game = Map::new();
     game.insert("brief".into(), brief.clone());
     game.insert("record".into(), record.clone());
-    if ordinary_rewards && !(matches!(theme.as_str(), "rogue_1" | "rogue_4" | "rogue_6") && mode == "MONTH_TEAM"
+    if ordinary_rewards && !(theme == "rogue_3" && mode != "NORMAL")
+        && !(matches!(theme.as_str(), "rogue_1" | "rogue_2" | "rogue_4" | "rogue_6") && mode == "MONTH_TEAM"
         || theme == "rogue_4" && mode == "CHALLENGE")
     {
         game.insert("score".into(), score);
@@ -379,7 +428,7 @@ fn game_settle_inner(
     if let Some(month_team) = month_team {
         game.insert("monthTeam".into(), month_team);
     }
-    if let Some(challenge) = phantom_challenge.or(jiyuan_challenge).or(sarkaz_challenge) {
+    if let Some(challenge) = phantom_challenge.or(sarkaz_challenge).or(caerula_challenge).or(jiyuan_challenge).or(sami_challenge) {
         game.insert("challenge".into(), challenge);
     } else if mode == "CHALLENGE" {
         game.insert(
@@ -402,6 +451,7 @@ fn game_settle_inner(
         game: Value::Object(game),
         outer,
         mission_samples,
+        relic_samples,
         sp_operator_info,
     })
 }
@@ -494,15 +544,18 @@ fn build_score(
         } else {
             0
         })
-    } else if theme == "rogue_5" {
-        let percent = 100 + crate::rlv2::development::jiyuan_value(pkg, outer.pointer("/buff/unlocked"), "display_grow_point");
-        (percent as f64 / 100.0, if mode == "NORMAL" { score.saturating_mul(percent) / 100 } else { 0 })
     } else if theme == "rogue_6" {
         let percent = crate::rlv2::development::sample_efficiency(pkg, current, outer.pointer("/buff/unlocked"));
         (percent as f64 / 100.0, if mode == "NORMAL" { score.saturating_mul(percent) / 100 } else { 0 })
     } else if theme == "rogue_4" {
         let percent = crate::rlv2::sarkaz_progress::sample_efficiency(pkg, current, outer.pointer("/buff/unlocked"));
         (percent as f64 / 100.0, if mode == "NORMAL" { score.saturating_mul(percent) / 100 } else { 0 })
+    } else if theme == "rogue_3" {
+        let percent = crate::rlv2::sami_progress::sample_efficiency(state, pkg);
+        (percent as f64 / 100.0, if mode == "NORMAL" { score.saturating_mul(percent) / 100 } else { 0 })
+    } else if theme == "rogue_2" {
+        let percent = crate::rlv2::caerula_progress::sample_efficiency(pkg, outer);
+        (percent as f64 / 100.0, score.saturating_mul(percent) / 100)
     } else {
         (BUFF_EFFICIENCY, (score as f64 * BUFF_EFFICIENCY).floor() as i64)
     };
@@ -528,6 +581,9 @@ fn build_score(
 /// - HARD 特例（WEAK）：内容包没有 ModeDifficulty=3 行，2125 抓包 1.2 = 普通难度 Grade 4，
 ///   先按 (NORMAL, 4) 回退。
 fn score_factor(pkg: &Package, theme: &str, mode: &str, mode_grade: i64) -> f64 {
+    if theme == "rogue_2" && matches!(mode, "MONTH_TEAM" | "CHALLENGE") {
+        return 0.0;
+    }
     let Some(detail) = pkg.record(RLV2_TABLE, RLV2_DETAILS, theme) else {
         return 1.0;
     };
@@ -1047,6 +1103,16 @@ pub fn build_summary(
             return Err(RuleError::internal("黑流树海结局不在内容包中"));
         }
         actual.to_owned()
+    } else if success == 1 && theme == "rogue_2" {
+        let stage = crate::ext::ext_get(state, &["rlv2", "battle", "stage"]);
+        stage.as_ref().and_then(Value::as_str)
+            .and_then(|stage| crate::rlv2::caerula_story::stage_ending(&current, battle_zone.unwrap_or_default(), stage))
+            .ok_or_else(|| RuleError::internal("水月与深蓝之树胜利结算没有结局关卡"))?.to_owned()
+    } else if success == 1 && theme == "rogue_3" {
+        let stage = crate::ext::ext_get(state, &["rlv2", "battle", "stage"]);
+        stage.as_ref().and_then(Value::as_str)
+            .and_then(|stage| crate::rlv2::sami_story::stage_ending(stage, battle_zone.unwrap_or_default(), &current))
+            .ok_or_else(|| RuleError::internal("萨米胜利结算没有结局关卡"))?.to_owned()
     } else if success == 1 {
         player
             .get("toEnding")
@@ -1208,7 +1274,9 @@ pub fn build_summary(
 ///
 /// mission.before/after 投影委托槽，只有委托的新入账计入 missionBp；
 /// 常规探索和实践者报酬分别由 game.score 和 game.monthTeam 展示。
-pub fn build_settle_outer(outer_before: &Value, outer_after: &Value, mission_samples: i64) -> Value {
+pub fn build_settle_outer(
+    outer_before: &Value, outer_after: &Value, mission_samples: i64, relic_samples: i64,
+) -> Value {
     let point_after = outer_get_i64(outer_after, "bp", "point");
     let gp = outer_get_i64(outer_after, "buff", "pointOwned")
         - outer_get_i64(outer_before, "buff", "pointOwned");
@@ -1217,27 +1285,25 @@ pub fn build_settle_outer(outer_before: &Value, outer_after: &Value, mission_sam
             "before": outer_mission_list(outer_before),
             "after": outer_mission_list(outer_after),
         },
-        "missionBp": bp_entry(point_after - mission_samples, point_after),
-        "relicBp": bp_entry(point_after, point_after),
+        "missionBp": bp_entry(point_after - relic_samples - mission_samples, point_after - relic_samples),
+        "relicBp": bp_entry(point_after - relic_samples, point_after),
         "totemBp": bp_entry(point_after, point_after),
         "relicUnlock": [],
         "totemUnlock": [],
         "gp": gp,
     });
-    for (section, list) in [("copper", "copperUnlock"), ("relic", "relicUnlock")] {
-        let pointer = format!("/collect/{section}");
-        if let Some(rows) = outer_after.pointer(&pointer).and_then(Value::as_object) {
-            let before = outer_before.pointer(&pointer).and_then(Value::as_object);
-            let attained = |item: &Value| item["state"].as_i64() == Some(2);
-            let ids: Vec<_> = rows.iter().filter(|(id, row)| {
-                (section == "copper" || id.starts_with("rogue_4_") || id.starts_with("rogue_5_"))
-                    && attained(row) && !before.and_then(|rows| rows.get(*id)).is_some_and(attained)
-            }).map(|(id, _)| id).collect();
-            if !ids.is_empty() {
-                result[list] = json!(ids);
+    let mut unlocked = Vec::new();
+    for field in ["relic", "activeTool"] {
+        for (id, row) in outer_after["collect"][field].as_object().into_iter().flatten() {
+            if (id.starts_with("rogue_2_") || field == "relic" && id.starts_with("rogue_4_"))
+                && row["state"].as_i64() == Some(2)
+                && outer_before["collect"][field][id]["state"].as_i64() != Some(2)
+            {
+                unlocked.push(id);
             }
         }
     }
+    result["relicUnlock"] = json!(unlocked);
     if let Some(rows) = outer_after
         .pointer("/collect/scrap")
         .and_then(Value::as_object)

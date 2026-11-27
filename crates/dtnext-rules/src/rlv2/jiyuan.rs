@@ -653,6 +653,7 @@ pub(super) fn sky_shop_stock(
     refresh_cost: i64,
 ) -> Result<Value, RuleError> {
     let mut shop = build_shop_content(
+        state,
         detail,
         pkg,
         current,

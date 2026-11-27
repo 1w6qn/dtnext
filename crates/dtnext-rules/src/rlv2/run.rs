@@ -44,7 +44,7 @@ fn create_game_inner(
     let requested_mode = normalize_mode_name(args.mode.as_str())
         .ok_or_else(|| RuleError::bad_request(format!("未知集成战略模式：{}", args.mode)))?;
     let mut mode = requested_mode;
-    if !matches!(theme, "rogue_1" | super::sarkaz::THEME | "rogue_5" | "rogue_6") && mode == "CHALLENGE"
+    if !matches!(theme, "rogue_1" | "rogue_2" | super::sarkaz::THEME | "rogue_5" | "rogue_6") && mode == "CHALLENGE"
         && find_init_row(
             &detail,
             mode,
@@ -71,6 +71,8 @@ fn create_game_inner(
     }
     let mut practitioner = if theme == "rogue_6" {
         super::blackstream_opening::check_entry(state, pkg, &detail, args, mode, now)?
+    } else if theme == "rogue_2" {
+        super::caerula_modes::check_entry(state, pkg, &detail, mode, args.predefined_id.as_deref(), args.mode_grade, now)?
     } else if theme == super::sarkaz::THEME {
         super::sarkaz_progress::check_entry(state, pkg, &detail, args, mode, now)?;
         super::sarkaz::narrator(pkg, &detail, args.predefined_id.as_deref(), mode, now)?
@@ -79,12 +81,15 @@ fn create_game_inner(
     } else {
         None
     };
-    let previous = (!matches!(theme, "rogue_1" | super::sarkaz::THEME | "rogue_6"))
+    let previous = (!matches!(theme, "rogue_1" | "rogue_2" | super::sarkaz::THEME | "rogue_6"))
         .then(|| state.get(&["rlv2", "current", "player", "property"]))
         .flatten();
     ensure_outer_theme(state, pkg, theme, &detail, &init)?;
     if theme == super::sarkaz::THEME {
         super::sarkaz_progress::initialise_outer(state, pkg, &detail, now)?;
+    }
+    if theme == "rogue_2" {
+        super::caerula_progress::check_entry(state, &detail, mode, args.mode_grade, now)?;
     }
     if theme == "rogue_6" && mode == "NORMAL" {
         super::monthly::initialise_missions(state, pkg, now)?;
@@ -156,6 +161,11 @@ fn create_game_inner(
             player["innerMission"] = mission;
         }
     }
+    if theme == "rogue_2" {
+        if let Some(mission) = super::caerula_modes::opening_mission(&detail, mode, args.predefined_id.as_deref().unwrap_or_default()) {
+            player["innerMission"] = mission;
+        }
+    }
     if theme == "rogue_6" {
         player["property"]["hpShowState"] = json!("NORMAL");
         super::development::apply_initial(pkg, unlocked.as_ref(), &mut player);
@@ -218,7 +228,7 @@ fn create_game_inner(
     if theme == "rogue_6" {
         let relics = super::blackstream_relic_archive::unlock_snapshot(state, pkg, now);
         crate::ext::ext_set(state, super::blackstream_relics::UNLOCKS, json!(relics))?;
-        crate::ext::ext_set(state, &["rlv2", "run", "lifeGame"], unlocked.unwrap_or_else(|| json!({})))?;
+        crate::ext::ext_set(state, &["rlv2", "run", "lifeGame"], unlocked.clone().unwrap_or_else(|| json!({})))?;
         scrap::initialise(
             state,
             pkg,
@@ -229,6 +239,13 @@ fn create_game_inner(
             now,
         )?;
     }
+    let mut pushes = if theme == "rogue_2" {
+        let mut pushes = super::caerula_progress::opening(state, pkg, &mut current, &init, unlocked.as_ref(), now)?;
+        pushes.extend(super::caerula_modes::opening_virtues(state, pkg, &detail, &mut current, now, pool_config)?);
+        pushes
+    } else {
+        Vec::new()
+    };
     state.set_value(&["rlv2", "current"], current)?;
     if theme == "rogue_5" {
         super::jiyuan_progress::update_challenge(state, pkg)?;
@@ -244,11 +261,10 @@ fn create_game_inner(
     set_event_seq(state, initial_events)?;
 
     // 官方 createGame 不写 pinned（pinned 只在客户端换主题时置位），这里不动它。
-    Ok(if theme == "rogue_6" {
-        vec![json!({ "path": "rlv2ScrapLimit", "payload": {} })]
-    } else {
-        Vec::new()
-    })
+    if theme == "rogue_6" {
+        pushes.push(json!({ "path": "rlv2ScrapLimit", "payload": {} }));
+    }
+    Ok(pushes)
 }
 
 fn legacy_opening_pending(
@@ -266,10 +282,15 @@ fn legacy_opening_pending(
         .get(&["rlv2", "outer", theme, "record"])
         .unwrap_or(Value::Null);
     let predefined = init.str("PredefinedId").unwrap_or_default();
-    let special = matches!(theme, super::sarkaz::THEME | "rogue_5") && matches!(mode, "MONTH_TEAM" | "CHALLENGE");
-    let support = !special && has_reached_zone3(&record);
-    let legacy: Vec<String> = (!special).then_some(&record)
-        .and_then(|record| record["legacy"].as_array())
+    let special = matches!(theme, "rogue_2" | super::sarkaz::THEME | "rogue_5") && matches!(mode, "MONTH_TEAM" | "CHALLENGE");
+    let support = !special && if theme == "rogue_2" {
+        super::caerula_progress::support_available(state, &record)
+    } else {
+        has_reached_zone3(&record)
+    };
+    let legacy: Vec<String> = (!special).then_some(&record).and_then(|record| record
+        .get("legacy")
+        .and_then(Value::as_array))
         .map(|rows| {
             rows.iter()
                 .filter_map(|v| v.as_str().map(str::to_string))
@@ -279,8 +300,8 @@ fn legacy_opening_pending(
     let gift_items = init_gift_items(pkg, theme, &legacy);
     let support_choices = startbuff_choices(pkg, theme, detail, now, pool_config);
     let explore_tool_items = challenge_explore_tool_items(detail, mode);
-
     let mode_relics = match theme {
+        "rogue_2" if special => super::caerula_modes::opening_relics(mode, predefined),
         super::sarkaz::THEME if special => super::sarkaz_progress::opening_relics(mode, predefined),
         "rogue_5" if special => super::jiyuan_progress::opening_relics(mode, predefined),
         _ => &[],
@@ -307,7 +328,11 @@ fn legacy_opening_pending(
         step += 1;
     }
     if let Some(character) = mapped_character {
-        let team = if theme == "rogue_5" {
+        let team = if theme == "rogue_2" {
+            let mut team = super::caerula_modes::opening_team(character, predefined);
+            team["step"] = json!([step,total_step]);
+            team
+        } else if theme == "rogue_5" {
             let mut team = super::jiyuan_progress::opening_team(character, predefined);
             team["step"] = json!([step,total_step]);
             team
@@ -330,11 +355,11 @@ fn legacy_opening_pending(
         json!({
             "initRelic": {
                 "step": [step, total_step],
-                "items": if special {
+                "items": if special && theme != "rogue_2" {
                     Value::Object(vec_strings(init, "InitialBandRelic").into_iter().enumerate()
                         .map(|(index, id)| (index.to_string(), json!({"id":id,"count":1}))).collect())
                 } else {
-                    init_relic_items(state, pkg, theme, detail, init)
+                    init_relic_items(state, pkg, theme, detail, init, mode)
                 },
             }
         }),
@@ -364,13 +389,19 @@ fn legacy_opening_pending(
         ));
         step += 1;
     }
+    let mut recruit_options = vec_strings(init, "InitialRecruitGroup");
+    if theme == "rogue_2" && !special
+        && state.get_i64(&["rlv2", "outer", theme, "collect", "recruitSet", "recruit_group_random", "state"]) != Some(1)
+    {
+        recruit_options.retain(|id| id != "recruit_group_random");
+    }
     pending.push(pending_event(
         "GAME_INIT_RECRUIT_SET",
         step,
         json!({
             "initRecruitSet": {
                 "step": [step, total_step],
-                "option": vec_strings(init, "InitialRecruitGroup"),
+                "option": recruit_options,
             }
         }),
     ));
@@ -440,6 +471,9 @@ pub fn choose_initial_relic(
     };
     if theme == "rogue_1" && event_index != 0 {
         return Err(RuleError::bad_request("请先完成当前古堡开局步骤"));
+    }
+    if theme == "rogue_2" && event_index != 0 {
+        return Ok(());
     }
     let Some(relic) = pending[event_index]
         .get("content")
@@ -524,6 +558,9 @@ pub fn choose_initial_relic(
                     let hp = buff.num("count").unwrap_or(1.0) as i64;
                     property["hp"] = json!({"current":hp,"max":hp});
                 }
+                    if theme == "rogue_2" && buff.text("id").as_deref() == Some("rogue_2_hp") => {
+                    property["hp"]["current"] = json!(buff.num("count").unwrap_or(1.0) as i64);
+                }
                 "immediate_reward" if theme != super::sarkaz::THEME => {
                     let (Some(id), Some(amount)) = (buff.text("id"), buff.num("count")) else {
                         continue;
@@ -537,6 +574,19 @@ pub fn choose_initial_relic(
                         let max = vision_max(pkg, &theme);
                         let value = vision_value(&module) + amount as i64;
                         set_vision_value(&mut module, value, max);
+                    } else if theme == "rogue_2" && id == "rogue_2_hpmax" {
+                        for key in ["max", "current"] {
+                            let before = property["hp"][key].as_i64().unwrap_or(0);
+                            property["hp"][key] = json!(before.saturating_add(amount as i64));
+                        }
+                    } else if theme == "rogue_2" && id == super::caerula_combat::SURVIVOR_CONTRACT {
+                        if let Some(current) = state.get(&["rlv2", "current"]) {
+                            super::caerula_modes::progress(pkg, &current, &mut player, "ITEM_GET", "RELIC", amount as i64);
+                        }
+                        let mut current = json!({"inventory":inventory});
+                        add_inventory_relic(&mut current, &id, now);
+                        super::caerula_combat::update_battle_layers(pkg, &mut current, None);
+                        inventory = current["inventory"].take();
                     } else {
                         apply_resource_gain(&mut property, &id, amount as i64);
                     }
@@ -568,6 +618,7 @@ pub fn choose_initial_relic(
         current["player"] = player;
         return super::sarkaz::write_current(state, current);
     }
+    super::recruit_effects::freeze_caerula_tactical_upgrades(state, pkg, &granted_id)?;
     state.set_value(&["rlv2", "current", "player"], player)?;
     state.set_value(&["rlv2", "current", "inventory"], inventory)?;
     state.set_value(&["rlv2", "current", "module"], module)?;

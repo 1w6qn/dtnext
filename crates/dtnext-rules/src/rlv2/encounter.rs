@@ -40,6 +40,12 @@ pub(super) fn scene_choices(detail: &Record<'_>, scene_id: &str) -> Vec<String> 
     if let Some(options) = super::sarkaz_story::scene_options(scene_id) {
         return options;
     }
+    if let Some(options) = super::caerula_story::scene_options(scene_id) {
+        return options;
+    }
+    if let Some(options) = super::caerula_events::scene_options(scene_id) {
+        return options;
+    }
     if let Some((stem, choices)) = super::blackstream_story::scene_options(scene_id) {
         return choices.iter().map(|id| format!("choice_ro6_{stem}_{id}")).collect();
     }

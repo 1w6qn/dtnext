@@ -60,6 +60,7 @@ mod replay;
 mod request;
 mod resources;
 mod rlv2;
+pub use dtnext_rules::rlv2::NodeMissionAction;
 mod router;
 mod rune;
 mod runtime;

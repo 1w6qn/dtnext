@@ -28,7 +28,16 @@ pub(crate) mod blackstream_relic_archive;
 mod blackstream_relic_exchange;
 mod blackstream_relics;
 pub(crate) mod blackstream_story;
+mod caerula_difficulty;
+pub(crate) mod caerula_modes;
+pub(crate) mod caerula_progress;
+pub(crate) mod caerula_story;
 mod choice;
+mod caerula_commission;
+mod caerula_archive;
+mod caerula_combat;
+mod caerula_events;
+pub use caerula_commission::{node_mission, NodeMissionAction};
 pub(crate) mod common;
 pub(crate) mod development;
 mod dice;
@@ -185,6 +194,7 @@ struct ChoiceRow {
     ty: i64,
     next_scene: String,
     func_icon: String,
+    item_id: String,
     locked: String,
     description: String,
 }
@@ -205,8 +215,8 @@ fn detail_choices(detail: &Record<'_>) -> Vec<ChoiceRow> {
         let Some(value) = entry.table("Value") else {
             continue;
         };
-        let func_icon = value
-            .table("DisplayData")
+        let display = value.table("DisplayData");
+        let func_icon = display.as_ref()
             .and_then(|display| display.str("FuncIconId"))
             .unwrap_or_default()
             .to_string();
@@ -215,6 +225,7 @@ fn detail_choices(detail: &Record<'_>) -> Vec<ChoiceRow> {
             ty: value.i64("Type").unwrap_or(0),
             next_scene: value.str("NextSceneId").unwrap_or_default().to_string(),
             func_icon,
+            item_id: display.as_ref().and_then(|row| row.str("ItemId")).unwrap_or_default().to_owned(),
             locked: value.str("LockedCoverDesc").unwrap_or_default().to_string(),
             description: value.str("Description").unwrap_or_default().to_string(),
         });
@@ -328,6 +339,12 @@ fn scene_choice_available(
     }
     if !choice.locked.is_empty() {
         return false;
+    }
+    if let Some(available) = caerula_story::choice_available(current, player, &choice.id) {
+        return available;
+    }
+    if let Some(available) = caerula_events::choice_available(detail, current, &choice.id) {
+        return available;
     }
     choice_costs_affordable(current, player, &choice.description)
 }
@@ -499,6 +516,7 @@ fn item_pool(detail: &Record<'_>, theme: &str, kind: &str) -> Vec<String> {
                     && key.starts_with(&prefix)
                     && !key.contains("_boss_")
                     && !(theme == "rogue_1" && phantom_endings::route_item(key))
+                    && !(theme == "rogue_2" && caerula_story::quest_relic(key))
                     && !(matches!(theme, "rogue_5" | "rogue_6")
                         && key
                             .strip_prefix(&prefix)
@@ -534,6 +552,9 @@ fn item_pool_kind(kind: &str) -> PoolKind {
 
 /// 可进入的场景池：先按主题前缀过滤，再按节点类型挑事件族；未知类型用通用事件池。
 fn scene_pool(detail: &Record<'_>, theme: &str, node_type: i64) -> Vec<String> {
+    if theme == "rogue_2" && node_type == EV_PORTAL {
+        return vec!["scene_ro2_teleport_enter".into()];
+    }
     let mut all = Vec::new();
     let mut themed = Vec::new();
     let short = format!("scene_ro{}_", theme_number(theme));
@@ -565,6 +586,9 @@ fn scene_pool(detail: &Record<'_>, theme: &str, node_type: i64) -> Vec<String> {
             if matches_node {
                 all.push(key.to_owned());
             }
+            continue;
+        }
+        if theme == "rogue_2" && caerula_story::story_scene(key) {
             continue;
         }
         all.push(key.to_string());
@@ -699,6 +723,9 @@ fn build_scene_content(
     event_index: i64,
     pool_config: Option<&RunPoolConfig>,
 ) -> Result<Value, RuleError> {
+    if theme == "rogue_2" && node_type == caerula_commission::NODE {
+        return Ok(caerula_commission::offer(detail, player, now, event_index));
+    }
     let mut scenes = scene_pool(detail, theme, node_type);
 
     if theme == "rogue_6" && node_type == 32 {
@@ -860,8 +887,11 @@ fn roll_choice_rewards(
     event_index: i64,
     pool_config: Option<&RunPoolConfig>,
 ) -> Vec<Value> {
-    if stem.contains("task") {
+    if stem.contains("task") || (theme == "rogue_2" && !choice.item_id.is_empty()) {
         return Vec::new();
+    }
+    if let Some(id) = caerula_events::encounter_relic(&choice.id, now, &event_index.to_string()) {
+        return vec![json!({"id":id,"type":"ITEM","count":1})];
     }
     let kind = match choice.func_icon.as_str() {
         "relic" => "relic",
@@ -883,6 +913,8 @@ fn roll_choice_rewards(
             pool.extend(blackstream_relics::fallback(current));
         }
         pool
+    } else if theme == "rogue_2" {
+        caerula_archive::pool(state, detail, current, kind)
     } else {
         item_pool(detail, theme, kind)
     };
@@ -1233,9 +1265,12 @@ fn ensure_outer_theme(
             .find(|(key, _)| key == &id)
             .map(|(_, row)| row.band_level)
             .unwrap_or(0);
-        let unlocked = level == 0
-            && !(theme == "rogue_6" && blackstream_progress::conditional_band(&id))
-            && (theme != "rogue_1" || id == "rogue_1_band_1");
+        let unlocked = match theme {
+            "rogue_1" => level == 0 && id == "rogue_1_band_1",
+            "rogue_2" => level == 0 && !caerula_progress::conditionally_unlocked_band(&id),
+            "rogue_6" => level == 0 && !blackstream_progress::conditional_band(&id),
+            _ => level == 0,
+        };
         band.insert(id, json!({"state": i64::from(unlocked), "progress": null}));
     }
     collect.insert("band".into(), Value::Object(band));
@@ -1303,6 +1338,7 @@ fn init_relic_items(
     theme: &str,
     detail: &Record<'_>,
     init: &Record<'_>,
+    mode: &str,
 ) -> Value {
     let ids = vec_strings(init, "InitialBandRelic");
     let band = state
@@ -1310,10 +1346,19 @@ fn init_relic_items(
         .and_then(|v| v.as_object().cloned())
         .unwrap_or_default();
     let band_refs = band_ref_rows(detail);
+    let special = theme == "rogue_2" && matches!(mode, "MONTH_TEAM" | "CHALLENGE");
+    let available = |id: &str| {
+        if special && !band_refs.iter().any(|(key, row)| key == id && row.band_level > 0) {
+            return true;
+        }
+        band.is_empty() || band.get(id).and_then(|row| row["state"].as_i64()) == Some(1)
+    };
     let max_level: std::collections::HashMap<String, i64> = {
         let mut map: std::collections::HashMap<String, i64> = std::collections::HashMap::new();
         for (id, row) in &band_refs {
-            if row.normal_band_id.is_empty() {
+            if row.normal_band_id.is_empty()
+                || theme == "rogue_2" && (!available(id) || !ids.contains(id))
+            {
                 continue;
             }
             let level = row.band_level;
@@ -1336,9 +1381,7 @@ fn init_relic_items(
             continue;
         }
         if !band.is_empty() {
-            let Some(entry) = band.get(&id) else { continue };
-            let unlocked = entry.get("state").and_then(Value::as_i64) == Some(1);
-            if !unlocked {
+            if !available(&id) {
                 continue;
             }
             // 进阶分队只出该组的最高阶（抓包里 22 个候选只剩 13 个：band_14/18/22 +
@@ -1987,10 +2030,17 @@ fn gain_exploration_relic(
 ) -> Result<(), RuleError> {
     if !id.is_empty() {
         add_inventory_relic(current, id, now);
+        if theme == "rogue_2" && matches!(id, caerula_combat::SURVIVOR_CONTRACT | caerula_combat::BATTLE_KILL_RELIC) {
+            caerula_combat::update_battle_layers(pkg, current, None);
+        }
         if pkg.record(RLV2_TABLE, RLV2_DETAILS, theme).is_some_and(|detail| {
             roguelike_item_type(pkg, &detail, id).as_deref() == Some("RELIC")
         }) {
             collection::gain_item(state, pkg, now, "RELIC")?;
+            if theme == "rogue_2" {
+                caerula_progress::note_collectible(state, id)?;
+                caerula_archive::gain_relic(state);
+            }
         }
         count_exploration_item(state, theme, 1);
         if matches!(theme, "rogue_5" | "rogue_6") {

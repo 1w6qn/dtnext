@@ -66,10 +66,18 @@ pub fn dice_choice(
     };
     match choice {
         "LEAVE" => {
-            let inventory_before = current.get("inventory").cloned();
             let module_before = current.get("module").cloned();
+            let troop_before = (theme == "rogue_2").then(|| current["troop"].clone());
+            if theme == "rogue_2" && dice["_isSancheck"].as_bool() != Some(true) {
+                let highest = dice["_history"].as_array().into_iter().flatten()
+                    .chain(std::iter::once(&old_result)).filter_map(|result| result["diceRoll"].as_i64()).max().unwrap_or(0);
+                super::caerula_commission::rolled(&mut player, highest);
+            }
+            let mission_before = (theme == "rogue_2").then(|| super::caerula_commission::resource(&player, &current)).flatten();
+            let inventory_before = current.get("inventory").cloned();
             let buff_before = current.get("buff").cloned();
             let mut troop_changed = false;
+            let mut virtue_rewards = Vec::new();
             if let Some(mutation) = old_result.get("mutation") {
                 troop_changed = apply_dice_mutation(&mut current, mutation);
             }
@@ -88,6 +96,12 @@ pub fn dice_choice(
                 for virtue in virtues.iter().filter_map(Value::as_str) {
                     if !squad.iter().any(|entry| entry.as_str() == Some(virtue)) {
                         squad.push(json!(virtue));
+                        if theme == "rogue_2" {
+                            virtue_rewards.extend(super::caerula_modes::virtue_relics(
+                                state,
+                                &detail, &current, virtue, now, &event_index, pool_config.as_ref(),
+                            ));
+                        }
                     }
                 }
                 buff["squadBuff"] = Value::Array(squad);
@@ -98,7 +112,7 @@ pub fn dice_choice(
                 .and_then(Value::as_array)
                 .cloned()
                 .unwrap_or_default();
-            for reward in rewards {
+            for reward in rewards.into_iter().chain(virtue_rewards) {
                 grant_reward_item(
                     state,
                     pkg,
@@ -109,6 +123,10 @@ pub fn dice_choice(
                     &reward,
                     now,
                 )?;
+            }
+            if theme == "rogue_2" {
+                super::caerula_commission::resources(&mut player, &current, mission_before);
+                super::caerula_progress::note_symbols(state, &current)?;
             }
             // 发奖可能前插 RECRUIT pending，必须在发奖后重新读 pending，再按事件 index 移除 DICE。
             let mut pending = player
@@ -121,6 +139,10 @@ pub fn dice_choice(
                     && event.get("type").and_then(Value::as_str) == Some("DICE")
             }) {
                 pending.remove(pos);
+            }
+            if theme == "rogue_2" {
+                super::caerula_combat::finish_treasure_roll(state, &event_index, &old_result, &mut pending)?;
+                crate::ext::ext_remove(state, &["rlv2", "run", "wish", &event_index])?;
             }
             // r2 灯火检定来源的商店刷新：DICE LEAVE 时才真正换货并消耗 refreshCnt。
             // dnExt 只保存目标商店事件 index，重放时 refreshShop → diceChoice 仍按原顺序生效。
@@ -136,7 +158,7 @@ pub fn dice_choice(
                     .strip_prefix("e_")
                     .and_then(|value| value.parse::<i64>().ok());
                 if let Some(shop_event_index) = shop_event_index {
-                    if let Some(rebuilt) = rebuild_shop_for_event(
+                    if let Some(mut rebuilt) = rebuild_shop_for_event(
                         state,
                         pkg,
                         now,
@@ -146,6 +168,10 @@ pub fn dice_choice(
                         shop_event_index,
                         1,
                     ) {
+                        if theme == "rogue_2" {
+                            super::shop::offer_caerula_refresh_relic(pkg, &detail, &current, &mut rebuilt,
+                                old_result["diceRoll"].as_i64().unwrap_or_default(), now, &refresh_target, pool_config.as_ref());
+                        }
                         if let Some(shop_event) = pending.iter_mut().find(|event| {
                             event.get("index").and_then(Value::as_str)
                                 == Some(refresh_target.as_str())
@@ -157,6 +183,9 @@ pub fn dice_choice(
                 }
             }
             let next_state = if pending.is_empty() {
+                if theme == "rogue_2" && dice["_isSancheck"] == true {
+                    troop_changed |= super::caerula_events::prepare_return(state, &mut current, &player);
+                }
                 "WAIT_MOVE"
             } else {
                 "PENDING"
@@ -166,7 +195,7 @@ pub fn dice_choice(
             current["player"] = player;
             let player = current.get("player").cloned().unwrap_or_else(|| json!({}));
             state.set_value(&["rlv2", "current", "player"], player)?;
-            if troop_changed {
+            if troop_changed || troop_before.as_ref().is_some_and(|before| current["troop"] != *before) {
                 if let Some(troop) = current.get("troop").cloned() {
                     state.set_value(&["rlv2", "current", "troop"], troop)?;
                 }
@@ -200,7 +229,10 @@ pub fn dice_choice(
                 .and_then(|dice| dice.get("count"))
                 .and_then(Value::as_i64)
                 .unwrap_or(0);
-            if dice_count <= 0 {
+            let wish = (theme == "rogue_2").then(|| {
+                crate::ext::ext_get(state, &["rlv2", "run", "wish", &event_index])
+            }).flatten();
+            if wish.is_none() && dice_count <= 0 {
                 return Err(RuleError::bad_request("骰子数量不足，无法重投"));
             }
             let mut history = dice
@@ -210,7 +242,7 @@ pub fn dice_choice(
                 .unwrap_or_default();
             history.push(old_result.clone());
             let history_len = history.len() as i64;
-            let new_result = dice_reroll_result(
+            let mut new_result = dice_reroll_result(
                 pkg,
                 &theme,
                 now,
@@ -221,21 +253,35 @@ pub fn dice_choice(
                 &old_result,
                 pool_config.as_ref(),
             );
+            if let Some(chosen) = wish.as_ref().and_then(Value::as_array) {
+                let roll = new_result["diceRoll"].as_i64().unwrap_or(0);
+                new_result["reward"] = json!(super::caerula_combat::wish_rewards(state, &detail, &current, chosen, roll, now, &event_index));
+            }
             dice["result"] = new_result;
             dice["_history"] = Value::Array(history);
             dice["rerollCount"] = json!((reroll_count - 1).max(0));
             // 「自我审视」是本局限一次的能力：用过即写 run 级标记（随 player 持久化）。
-            player["diceRerollUsed"] = json!(true);
             event["content"]["dice"] = dice;
-            if let Some(module_dice) = module.get_mut("dice").and_then(Value::as_object_mut) {
-                module_dice.insert("count".into(), json!(dice_count - 1));
+            if wish.is_none() {
+                player["diceRerollUsed"] = json!(true);
+                if let Some(module_dice) = module.get_mut("dice").and_then(Value::as_object_mut) {
+                    module_dice.insert("count".into(), json!(dice_count - 1));
+                }
+                super::caerula_modes::progress(pkg, &current, &mut player, "ITEM_COST", "DICE_POINT", 1);
             }
             let mut pending = pending;
             pending[0] = event;
             player["state"] = json!("PENDING");
             player["pending"] = Value::Array(pending);
-            current["player"] = player;
+            let mission_before = (theme == "rogue_2").then(|| super::caerula_commission::resource(&player, &current)).flatten();
             current["module"] = module;
+            if theme == "rogue_2" {
+                if wish.is_none() {
+                    super::caerula_combat::on_spend_dice(pkg, &mut current, 1);
+                }
+                super::caerula_commission::resources(&mut player, &current, mission_before);
+            }
+            current["player"] = player;
             let player = current.get("player").cloned().unwrap_or_else(|| json!({}));
             let module = current.get("module").cloned().unwrap_or_else(|| json!({}));
             state.set_value(&["rlv2", "current", "player"], player)?;
@@ -297,7 +343,7 @@ fn apply_dice_mutation(current: &mut Value, mutation: &Value) -> bool {
 }
 
 /// module.dice.id → Dice.DiceFaceCount；读不到时按官方抓包常见值 6 面回退（WEAK）。
-fn dice_face_count(pkg: &Package, theme: &str, dice_id: &str) -> i64 {
+pub(super) fn dice_face_count(pkg: &Package, theme: &str, dice_id: &str) -> i64 {
     if dice_id.is_empty() {
         return 6;
     }
@@ -359,8 +405,11 @@ pub(super) fn sancheck_group(pkg: &Package, theme: &str, san: i64) -> Option<Str
     best.map(|(_, group)| group)
 }
 
-/// CHALLENGE（深海）灯火档 = 基础灯火组 +18（g1..g4 → g19..g22；抓包 run2 一局）。
-pub(super) fn challenge_group(group: &str) -> Option<String> {
+/// 倾听呼唤使用可在所有灯火档掷出启示的专属骰组。
+pub(super) fn challenge_group(current: &Value, group: &str) -> Option<String> {
+    if !matches!(super::caerula_modes::investigation(current), Some(5..=8)) {
+        return None;
+    }
     let num = group
         .strip_prefix("rogue_2_dicegroup_")?
         .parse::<i64>()
@@ -453,18 +502,20 @@ fn mutation_pool(detail: &Record<'_>) -> Vec<String> {
 }
 
 /// 启示池：SquadBuffData 全部 id（rogue_2_virtue_1..14）。
-fn virtue_pool(detail: &Record<'_>, theme: &str) -> Vec<String> {
+fn virtue_pool(detail: &Record<'_>, theme: &str, current: &Value) -> Vec<String> {
     let Some(rows) = detail.list("SquadBuffData") else {
         return Vec::new();
     };
     let prefix = format!("{theme}_virtue_");
+    let enhanced = matches!(super::caerula_modes::investigation(current), Some(5..=8));
     let mut out = Vec::new();
     for i in 0..rows.len() {
         let Some(row) = rows.table(i) else {
             continue;
         };
         if let Some(key) = row.str("Key") {
-            if key.starts_with(&prefix) {
+            if key.strip_prefix(&prefix).and_then(|n| n.parse::<u8>().ok())
+                .is_some_and(|n| if enhanced { (8..=14).contains(&n) } else { (1..=7).contains(&n) }) {
                 out.push(key.to_string());
             }
         }
@@ -472,6 +523,31 @@ fn virtue_pool(detail: &Record<'_>, theme: &str) -> Vec<String> {
     out
 }
 
+pub(super) fn grant_immediate_mutation(
+    detail: &Record<'_>, current: &mut Value, now: i64, source: &str,
+) {
+    let theme = super::caerula_story::THEME;
+    let chars = pick_n(seed(now, theme, source), &mutation_candidates(current), 1);
+    let ids = pick_n(seed(now, theme, &format!("{source}|mutation")), &mutation_pool(detail), 1);
+    if let Some(id) = ids.first() {
+        apply_dice_mutation(current, &json!({"id": id, "chars": chars}));
+    }
+}
+
+pub(super) fn grant_immediate_virtues(
+    detail: &Record<'_>, current: &mut Value, now: i64, source: &str, count: usize,
+) {
+    let theme = super::caerula_story::THEME;
+    let mut pool = virtue_pool(detail, theme, current);
+    let squad = &mut current["buff"]["squadBuff"];
+    if !squad.is_array() {
+        *squad = json!([]);
+    }
+    if let Some(owned) = squad.as_array_mut() {
+        pool.retain(|id| !owned.iter().any(|entry| entry.as_str() == Some(id.as_str())));
+        owned.extend(pick_n(seed(now, theme, source), &pool, count).into_iter().map(Value::String));
+    }
+}
 /// 统一投点 + 档位选择 + 效果生成。
 ///
 /// - 面数：module.dice.id → DiceFaceCount（空 id 回退 6）；
@@ -547,9 +623,16 @@ pub(super) fn roll_dice_result(
                 &candidates,
                 count,
             );
-            let pool = mutation_pool(detail);
+            let mut pool = mutation_pool(detail);
+            let mutation_range = match super::caerula_modes::investigation(current) {
+                Some(number @ 1..=4) => (number + 4)..=(number + 4),
+                _ if current["game"]["equivalentGrade"].as_i64().unwrap_or(0) >= 17 => 13..=18,
+                _ => 1..=4,
+            };
+            pool.retain(|id| id.rsplit('_').next().and_then(|n| n.parse::<i64>().ok()).is_some_and(|n| mutation_range.contains(&n)));
+            let started = current["game"]["start"].as_i64().unwrap_or(now);
             let mutation = pick_pool_n(
-                seed(now, theme, &format!("dice-mutation-id|{seed_key}")),
+                seed(started, theme, "run-mutation"),
                 &pool,
                 1,
                 pool_config,
@@ -562,7 +645,7 @@ pub(super) fn roll_dice_result(
                 );
             }
         } else if show == DICE_SHOW_VIRTUE {
-            let pool = virtue_pool(detail, theme);
+            let pool = virtue_pool(detail, theme, current);
             let virtue = pick_pool_n(
                 seed(now, theme, &format!("dice-virtue|{seed_key}")),
                 &pool,
