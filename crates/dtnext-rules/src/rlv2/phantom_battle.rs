@@ -124,6 +124,89 @@ pub(super) fn relic_modifiers(pkg: &Package, current: &Value, key: &str, item: &
         .collect()
 }
 
+fn native_battle_rune(key: &str, strings: &[(&str, &str)], numbers: &[(&str, f64)]) -> Value {
+    let blackboard: Vec<_> = strings
+        .iter()
+        .map(|(key, value)| json!({ "key": key, "value": 0, "valueStr": value }))
+        .chain(
+            numbers
+                .iter()
+                .map(|(key, value)| json!({ "key": key, "value": value })),
+        )
+        .collect();
+    json!({ "key": key, "blackboard": blackboard })
+}
+
+fn append_encore_runes(
+    runes: &mut Vec<Value>,
+    current: &Value,
+    zone: &str,
+    stage: &str,
+    elite: bool,
+    scarlet_heria: bool,
+) {
+    // 两个效果共用关卡预置的 extra，包含敌人、波次和路线。事件战和首领没有这组动作。
+    if elite
+        && stage.starts_with("ro1_e_")
+        && (scarlet_heria || zone_has(current, zone, "variation_17"))
+    {
+        runes.push(native_battle_rune(
+            "level_hidden_group_enable",
+            &[("key", "extra")],
+            &[],
+        ));
+    }
+    if zone_has(current, zone, "variation_14") {
+        runes.push(native_battle_rune(
+            "global_buff_normal",
+            &[("key", "rogue_1_encore_atk_up_by_time")],
+            &[
+                ("atk", 0.01),
+                ("max_stack_cnt", 50.0),
+                ("trig_cnt", 50.0),
+                ("interval", 1.0),
+                ("first_trigger_interval", 1.0),
+            ],
+        ));
+    }
+    if zone_has(current, zone, "variation_8") {
+        let prefab = ("key", "rogue_1_encore_damage_pure");
+        for (targets, damage) in [
+            (&[prefab, ("selector.side", "ally")][..], 50.0),
+            (
+                &[
+                    prefab,
+                    ("selector.side", "enemy"),
+                    ("selector.boss_option", "not_boss"),
+                ][..],
+                100.0,
+            ),
+        ] {
+            runes.push(native_battle_rune(
+                "global_buff_normal",
+                targets,
+                &[
+                    ("atk", 0.5),
+                    ("attack_speed", 50.0),
+                    ("value", damage),
+                    ("rogue_1_damage_pure[trigger].interval", 1.0),
+                    ("rogue_1_damage_pure[trigger].first_trigger_interval", 1.0),
+                ],
+            ));
+        }
+    }
+    if zone_has(current, zone, "variation_20") {
+        // 此预制体在 ON_OWNER_BORN 给持有者施加冻结，重复部署也会触发。
+        for key in ["char_ability_new", "enemy_ability_new"] {
+            runes.push(native_battle_rune(
+                key,
+                &[("key", "rogue_2_frozen[limited]")],
+                &[("freeze", 10.0)],
+            ));
+        }
+    }
+}
+
 pub(super) fn start(
     pkg: &Package,
     current: &mut Value,
@@ -231,6 +314,7 @@ pub(super) fn start(
                 &[("respawn_time", 1.0), ("max_hp", 1.0), ("def", 1.0)],
             );
         }
+        append_encore_runes(runes, current, &zone, stage, elite, active && capsule == 20);
     }
 }
 
@@ -380,6 +464,11 @@ pub(super) fn battle_rewards(
     let mut rng = SeededRng::new(seed(now, THEME, &format!("castle-reward|{battle_id}")));
     let mut rewards = Vec::new();
     if let Some((_, base_gold)) = base_rewards(stage, zone, node_type, false) {
+        let gold_multiplier = if zone_has(&current, &zone_key, "variation_18") {
+            2
+        } else {
+            1
+        };
         let mut bonuses = relic_modifiers(pkg, &current, "up_reward", GOLD);
         if effects.capsule == 2 {
             bonuses.push(50);
@@ -391,12 +480,18 @@ pub(super) fn battle_rewards(
             })
             .round()
             .max(0.0) as i64;
-        reward(&mut rewards, GOLD, gold, false);
+        reward(
+            &mut rewards,
+            GOLD,
+            gold.saturating_mul(gold_multiplier),
+            false,
+        );
         if effects.boxes > 0 {
+            let box_value = if effects.capsule == 15 { 6 } else { 1 };
             reward(
                 &mut rewards,
                 GOLD,
-                effects.boxes * if effects.capsule == 15 { 6 } else { 1 },
+                effects.boxes.saturating_mul(box_value * gold_multiplier),
                 true,
             );
         }
