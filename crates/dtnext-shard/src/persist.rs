@@ -1563,3 +1563,6 @@ pub const OP_RLV2_SARKAZ: u16 = 362;
 
 /// 好友隐私设置，随 OP_USER_COMMIT_V2 记录变更分区。
 pub const OP_SET_FRIEND_PRIVATE: u16 = 371;
+/// 生日绑定与分享计数/奖励分区，由 OP_USER_COMMIT_V2 原子保存。
+pub const OP_BIND_BIRTHDAY: u16 = 372;
+pub const OP_CONFIRM_SHARE_MISSION: u16 = 373;

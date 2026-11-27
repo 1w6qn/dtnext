@@ -1082,6 +1082,19 @@ pub enum ShardRequest {
         bg_id: String,
         reply: oneshot::Sender<ShardResult>,
     },
+    BindBirthday {
+        uid: String,
+        now: i64,
+        month: i64,
+        day: i64,
+        reply: oneshot::Sender<ShardResult>,
+    },
+    ConfirmShareMission {
+        uid: String,
+        now: i64,
+        share_mission_id: String,
+        reply: oneshot::Sender<ShardResult>,
+    },
     SetFriendPrivate {
         uid: String,
         now: i64,
@@ -2677,6 +2690,8 @@ impl ShardRequest {
             | Self::UpgradeEquipment { uid, now, .. }
             | Self::SetHomeTheme { uid, now, .. }
             | Self::SetBackground { uid, now, .. }
+            | Self::BindBirthday { uid, now, .. }
+            | Self::ConfirmShareMission { uid, now, .. }
             | Self::SetFriendPrivate { uid, now, .. }
             | Self::SetLowPower { uid, now, .. }
             | Self::NpcAudioChangeLan { uid, now, .. }

@@ -7,14 +7,14 @@
     "classes": 24518,
     "request_classes": 747,
     "response_classes": 686,
-    "paths": 602,
-    "both": 457,
+    "paths": 604,
+    "both": 459,
     "request_only": 3,
     "response_only": 2,
     "unmatched": 140,
     "bind_pairs": 13,
     "bind_hits": 13,
-    "manual_overrides": 318
+    "manual_overrides": 320
   },
   "ground_truth": [
     {
@@ -15060,6 +15060,37 @@
       "evidence": "客户端 Assembly-CSharp/Torappu/SetLowPowerRequest.cs:6-9 的 newValue:int；SetLowPowerResponse.cs:6 继承 PlayerDeltaResponse，无自有字段。路径包含 perf，启发式未匹配。"
     },
     {
+      "path": "/share/confirmShareMission",
+      "request": {
+        "class": "ConfirmShareMissionRequest",
+        "confidence": "manual-override",
+        "base": null,
+        "fields": [
+          {
+            "name": "shareMissionId",
+            "ty": "string"
+          }
+        ]
+      },
+      "response": {
+        "class": "ConfirmShareMissionResponse",
+        "confidence": "manual-override",
+        "base": "PlayerDeltaResponse",
+        "fields": [
+          {
+            "name": "items",
+            "ty": "List<RewardItemModel>"
+          },
+          {
+            "name": "playerDataDelta",
+            "ty": "PlayerDataDelta"
+          }
+        ]
+      },
+      "envelope": "delta",
+      "evidence": "PC Torappu.UI.CrossAppShare.ConfirmShareMissionRequest/Response 与模块 ServiceCode。"
+    },
+    {
       "path": "/shop/buyCashGood",
       "request": {
         "class": "BuyCashGoodRequest",
@@ -17758,6 +17789,37 @@
       },
       "envelope": "plain",
       "evidence": "切片171（commit 8ccd3de）按 HGSDK/游戏层响应类手工对齐过请求/响应字段，但当时直接改了 contracts/type-map.json 没写进本清单，切片174 全量重生成时被冲掉（12 条 /user/* 回归，QA17 MF-2）。此处把同一份字段持久化：类名与字段来自 UserIdentityAuthRequest/UserIdentityAuthResponse 反编译源（Torappu 与 HGSDK 同名类并存，启发式默认选中 Torappu 版；HGSDK 登录/账号类的字段不在 Assembly-CSharp/Torappu 根目录，生成器解析不到，故显式列出）。字段与 HEAD type-map 逐项一致，confidence 记为 manual-override。"
+    },
+    {
+      "path": "/user/bindBirthday",
+      "request": {
+        "class": "BirthdaySettingRequest",
+        "confidence": "manual-override",
+        "base": null,
+        "fields": [
+          {
+            "name": "month",
+            "ty": "int"
+          },
+          {
+            "name": "day",
+            "ty": "int"
+          }
+        ]
+      },
+      "response": {
+        "class": "BirthdaySettingResponse",
+        "confidence": "manual-override",
+        "base": "PlayerDeltaResponse",
+        "fields": [
+          {
+            "name": "playerDataDelta",
+            "ty": "PlayerDataDelta"
+          }
+        ]
+      },
+      "envelope": "delta",
+      "evidence": "PC BirthdaySettingRequest/Response、BirthdayUtil 与 PlayerBirthday。"
     },
     {
       "path": "/user/bindNickName",

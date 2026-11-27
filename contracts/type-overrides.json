@@ -3,6 +3,56 @@
   "note": "启发式（路径分词 vs 类名）匹配不到的路径，由人工核对反编译客户端后补上。每条必须带 evidence。",
   "overrides": [
     {
+      "path": "/share/confirmShareMission",
+      "request": "ConfirmShareMissionRequest",
+      "response": "ConfirmShareMissionResponse",
+      "request_base": "Object",
+      "response_base": "PlayerDeltaResponse",
+      "envelope": "delta",
+      "request_fields": [
+        {
+          "name": "shareMissionId",
+          "ty": "string"
+        }
+      ],
+      "response_fields": [
+        {
+          "name": "items",
+          "ty": "List<RewardItemModel>"
+        },
+        {
+          "name": "playerDataDelta",
+          "ty": "PlayerDataDelta"
+        }
+      ],
+      "evidence": "PC Torappu.UI.CrossAppShare.ConfirmShareMissionRequest/Response 与模块 ServiceCode。"
+    },
+    {
+      "path": "/user/bindBirthday",
+      "request": "BirthdaySettingRequest",
+      "response": "BirthdaySettingResponse",
+      "request_base": "Object",
+      "response_base": "PlayerDeltaResponse",
+      "envelope": "delta",
+      "request_fields": [
+        {
+          "name": "month",
+          "ty": "int"
+        },
+        {
+          "name": "day",
+          "ty": "int"
+        }
+      ],
+      "response_fields": [
+        {
+          "name": "playerDataDelta",
+          "ty": "PlayerDataDelta"
+        }
+      ],
+      "evidence": "PC BirthdaySettingRequest/Response、BirthdayUtil 与 PlayerBirthday。"
+    },
+    {
       "path": "/setting/friendPrivate",
       "request": "SetFriendPrivateRequest",
       "response": "SetFriendPrivateResponse",

@@ -3,6 +3,103 @@
   "note": "M0 种子契约：字段名/类型以客户端反编译类为目标；先手写少量端点验证生成器管线，后续由 C# 契约抽取器替换。",
   "endpoints": [
     {
+      "service": "share/confirmShareMission",
+      "path": "/share/confirmShareMission",
+      "method": "POST",
+      "request": "ConfirmShareMissionRequest",
+      "response": "ConfirmShareMissionResponse",
+      "envelope": "delta",
+      "priority": 1,
+      "status": 200,
+      "state": "implemented",
+      "source": "client-observed",
+      "type_source": "client",
+      "handler": "confirm-share-mission",
+      "auth": true,
+      "body": {
+        "mode": "optional-object",
+        "fields": [
+          {
+            "name": "share_mission_id",
+            "wire": [
+              "shareMissionId"
+            ],
+            "ty": "string",
+            "required": true,
+            "source": "client"
+          }
+        ]
+      },
+      "response_layout": {
+        "fields": [
+          {
+            "name": "items",
+            "wire": "items",
+            "kind": "json",
+            "source": "client"
+          },
+          {
+            "name": "playerDataDelta",
+            "kind": "delta"
+          }
+        ]
+      }
+    },
+    {
+      "service": "user/bindBirthday",
+      "path": "/user/bindBirthday",
+      "method": "POST",
+      "request": "BirthdaySettingRequest",
+      "response": "BirthdaySettingResponse",
+      "envelope": "delta",
+      "priority": 1,
+      "status": 200,
+      "state": "implemented",
+      "source": "client-observed",
+      "type_source": "client",
+      "handler": "bind-birthday",
+      "auth": true,
+      "body": {
+        "mode": "optional-object",
+        "fields": [
+          {
+            "name": "month",
+            "wire": [
+              "month"
+            ],
+            "ty": "i64",
+            "required": true,
+            "source": "client",
+            "check": {
+              "min": 1,
+              "max": 12
+            }
+          },
+          {
+            "name": "day",
+            "wire": [
+              "day"
+            ],
+            "ty": "i64",
+            "required": true,
+            "source": "client",
+            "check": {
+              "min": 1,
+              "max": 31
+            }
+          }
+        ]
+      },
+      "response_layout": {
+        "fields": [
+          {
+            "name": "playerDataDelta",
+            "kind": "delta"
+          }
+        ]
+      }
+    },
+    {
       "service": "setting/friendPrivate",
       "path": "/setting/friendPrivate",
       "method": "POST",

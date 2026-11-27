@@ -4,6 +4,22 @@
  "note": "客户端 ServiceCode 面（含服务端补充项）。path 已归一化（trim + 补前导 /），raw_path 保留原始字面量（含无前导斜杠、尾随空格等畸形）；match 表示该路径与客户端常量的对应方式：exact 精确常量、segment 段拼接、loose 宽松匹配、missing 客户端无此常量（服务端独有）；refs 为同批路由统计命中条数。",
  "codes": [
   {
+   "code": "CROSS_APP_SHARE_CONFIRM_SHARE_MISSION",
+   "path": "/share/confirmShareMission",
+   "raw_path": "/share/confirmShareMission",
+   "match": "exact",
+   "refs": 0,
+   "note": "PC Torappu.UI.CrossAppShare.ConfirmShareMissionRequest/Response 与模块 ServiceCode。"
+  },
+  {
+   "code": "BIRTHDAY_SETTING",
+   "path": "/user/bindBirthday",
+   "raw_path": "/user/bindBirthday",
+   "match": "exact",
+   "refs": 0,
+   "note": "PC BirthdaySettingRequest/Response、BirthdayUtil 与 PlayerBirthday。"
+  },
+  {
    "code": "SET_FRIEND_PRIVATE",
    "path": "/setting/friendPrivate",
    "raw_path": "/setting/friendPrivate",
