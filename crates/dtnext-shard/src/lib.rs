@@ -6933,6 +6933,15 @@ impl ShardWorker {
         )
     }
 
+    fn quest_assist_context(&mut self, uid: &str, squad_id: Option<&str>) -> ShardResult {
+        let player = &mut self.player_mut(uid).map_err(anyhow_to_shard)?.player;
+        let excluded = dtnext_rules::quest::squad_operator_ids(player, squad_id)?;
+        let last_battle = player.get(&["dnExt", "socialAssistLastBattle"]);
+        let bytes = serde_json::to_vec(&(excluded, last_battle))
+            .map_err(|err| ShardError::internal(err.to_string()))?;
+        Ok(ShardReply { bytes: Bytes::from(bytes), gzip: false })
+    }
+
     /// 模块 #8：/quest/getAssistList 的职业查询（只读；缺内容包时逐项 null）。
     fn quest_char_professions(&mut self, char_ids: &[String]) -> ShardResult {
         let professions: Vec<Option<String>> = match self.resources.package.as_deref() {

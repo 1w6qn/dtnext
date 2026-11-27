@@ -1275,6 +1275,10 @@ pub(super) fn run_shard(
                 let out = worker.get_mainline_record_rewards(&uid, now, &stage_ids);
                 let _ = reply.send(out);
             }
+            ShardRequest::QuestAssistContext { uid, squad_id, reply } => {
+                let out = worker.quest_assist_context(&uid, squad_id.as_deref());
+                let _ = reply.send(out);
+            }
             ShardRequest::QuestCharProfessions { char_ids, reply } => {
                 let out = worker.quest_char_professions(&char_ids);
                 let _ = reply.send(out);
