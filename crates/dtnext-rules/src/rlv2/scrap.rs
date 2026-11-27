@@ -1349,6 +1349,9 @@ pub fn scrap_sacrifice_choice(
     choice: Option<&str>,
     leave: bool,
 ) -> Result<Vec<Value>, RuleError> {
+    if current_theme(state).as_deref() == Some(super::sami_story::THEME) {
+        return super::sami_exchange::resolve(state, pkg, now, choice, leave);
+    }
     let mut current = live(state)?;
     let mut player = current["player"].clone();
     let pending = player

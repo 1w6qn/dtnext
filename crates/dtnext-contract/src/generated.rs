@@ -1156,6 +1156,8 @@ pub enum Handler {
     Rlv2StashRecruitTicket,
     /// `rlv2-use-stashed-ticket`
     Rlv2UseStashedTicket,
+    /// `rlv2-use-totem`
+    Rlv2UseTotem,
     /// `rune-battle-finish`
     RuneBattleFinish,
     /// `rune-battle-start`
@@ -1394,7 +1396,7 @@ pub struct Endpoint {
     pub client_types: bool,
 }
 
-pub const ENDPOINT_COUNT: usize = 709;
+pub const ENDPOINT_COUNT: usize = 710;
 
 pub static ENDPOINTS: &[Endpoint] = &[
     Endpoint { service: "/account/login", path: "/account/login", method: Method::Post, request: Some("LoginRequest"), response: "LoginResponse", envelope: EnvelopeKind::Plain, priority: 0, status: 200, implemented: true, source: "client-observed", handler: Some(Handler::Login), auth: false, client_surface: true, client_types: true },
@@ -1999,6 +2001,7 @@ pub static ENDPOINTS: &[Endpoint] = &[
     Endpoint { service: "/rlv2/specialZone/leave", path: "/rlv2/specialZone/leave", method: Method::Post, request: Some("RoguelikeSpecialZoneLeaveRequest"), response: "RoguelikeSpecialZoneLeaveResponse", envelope: EnvelopeKind::Delta, priority: 1, status: 200, implemented: true, source: "client-decompiled", handler: Some(Handler::Rlv2SpecialZoneLeave), auth: true, client_surface: true, client_types: false },
     Endpoint { service: "/rlv2/stashRecruitTicket", path: "/rlv2/stashRecruitTicket", method: Method::Post, request: Some("RoguelikeStashTicketRequest"), response: "RoguelikeStashTicketResponse", envelope: EnvelopeKind::Delta, priority: 1, status: 200, implemented: true, source: "client-observed", handler: Some(Handler::Rlv2StashRecruitTicket), auth: true, client_surface: true, client_types: false },
     Endpoint { service: "/rlv2/useStashedTicket", path: "/rlv2/useStashedTicket", method: Method::Post, request: Some("RoguelikeStashedTicketUseRequest"), response: "RoguelikeStashedTicketUseResponse", envelope: EnvelopeKind::Delta, priority: 1, status: 200, implemented: true, source: "client-observed", handler: Some(Handler::Rlv2UseStashedTicket), auth: true, client_surface: true, client_types: false },
+    Endpoint { service: "/rlv2/useTotem", path: "/rlv2/useTotem", method: Method::Post, request: Some("RL03UseTotemRequest"), response: "RL03UseTotemResponse", envelope: EnvelopeKind::Delta, priority: 1, status: 200, implemented: true, source: "client-observed", handler: Some(Handler::Rlv2UseTotem), auth: true, client_surface: false, client_types: false },
     Endpoint { service: "/rune/battleFinish", path: "/rune/battleFinish", method: Method::Post, request: Some("RuneFinishBattleRequest"), response: "RuneFinishBattleResponse", envelope: EnvelopeKind::Delta, priority: 1, status: 200, implemented: true, source: "client-decompiled", handler: Some(Handler::RuneBattleFinish), auth: true, client_surface: true, client_types: true },
     Endpoint { service: "/rune/battleStart", path: "/rune/battleStart", method: Method::Post, request: Some("RuneStartBattleRequest"), response: "RuneStartBattleResponse", envelope: EnvelopeKind::Delta, priority: 1, status: 200, implemented: true, source: "client-decompiled", handler: Some(Handler::RuneBattleStart), auth: true, client_surface: true, client_types: true },
     Endpoint { service: "/setting/perf/setLowPower", path: "/setting/perf/setLowPower", method: Method::Post, request: Some("SetLowPowerRequest"), response: "SetLowPowerResponse", envelope: EnvelopeKind::Delta, priority: 1, status: 200, implemented: true, source: "client-observed", handler: Some(Handler::SetLowPower), auth: true, client_surface: true, client_types: false },
@@ -14186,6 +14189,25 @@ pub mod request {
         }
     }
 
+    /// /rlv2/useTotem 的请求体（RL03UseTotemRequest；body mode strict-object）。
+    #[derive(Debug, Clone, Default, PartialEq)]
+    pub struct RL03UseTotemRequest {
+        pub totem_index: Vec<String>,
+        pub node_index: Option<Vec<String>>,
+    }
+
+    impl RL03UseTotemRequest {
+        pub const BODY_MODE: BodyMode = BodyMode::StrictObject;
+
+        pub fn parse(bytes: &[u8]) -> Result<Self, BodyError> {
+            let body = Body::parse(bytes, Self::BODY_MODE)?;
+            Ok(Self {
+                totem_index: body.required_string_list(&["totemIndex"])?,
+                node_index: body.string_list(&["nodeIndex"])?,
+            })
+        }
+    }
+
     /// /rune/battleFinish 的请求体（RuneFinishBattleRequest；body mode optional-object）。
     #[derive(Debug, Clone, Default, PartialEq)]
     pub struct RuneFinishBattleRequest {
@@ -21067,6 +21089,15 @@ pub mod response {
         ])
     }
 
+    /// /rlv2/useTotem 的响应体（成功状态 200）。
+    pub fn rlv2_use_totem_body(node_index: &[u8], delta: &[u8], push_message: Option<&[u8]>) -> Vec<u8> {
+        body(&[
+            ("nodeIndex", Part::Json(node_index)),
+            ("playerDataDelta", Part::Delta(delta)),
+            ("pushMessage", Part::OptionalJson(push_message)),
+        ])
+    }
+
     /// /rune/battleFinish 的响应体（成功状态 200）。
     pub fn rune_battle_finish_body(result: i64, ap_fail_return: i64, item_return: &[u8], rewards: &[u8], unusual_rewards: &[u8], additional_rewards: &[u8], furniture_rewards: &[u8], gold_scale: &[u8], exp_scale: &[u8], first_rewards: &[u8], unlock_stages: &[u8], pry_result: &[u8], alert: &[u8], suggest_friend: bool, score: i64, from: i64, to: i64, delta: &[u8]) -> Vec<u8> {
         body(&[
@@ -21690,5 +21721,5 @@ pub mod response {
     }
 
     /// 生成的响应体编码函数数量。
-    pub const RESPONSE_COUNT: usize = 600;
+    pub const RESPONSE_COUNT: usize = 601;
 }

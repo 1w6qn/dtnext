@@ -33,6 +33,8 @@ pub(crate) mod common;
 pub(crate) mod development;
 mod dice;
 mod encounter;
+pub(crate) mod sami_story;
+mod sami_exchange;
 mod exploration;
 pub(crate) mod jiyuan;
 mod mercenary;
@@ -42,6 +44,11 @@ mod portal;
 mod recruit;
 mod recruit_effects;
 mod run;
+mod sami_chaos;
+pub(crate) mod sami_modes;
+pub(crate) mod sami_progress;
+mod sami_totem;
+pub use sami_totem::{use_totem, UseTotemOutcome};
 pub(crate) mod scrap;
 mod shop;
 mod trader;
@@ -208,6 +215,15 @@ fn scene_choice_available(
     detail: &Record<'_>,
     choice: &ChoiceRow,
 ) -> bool {
+    if let Some(available) = sami_story::choice_condition(current, &choice.id) {
+        return available;
+    }
+    if sami_exchange::is_exchange(&choice.id) {
+        return sami_exchange::allowed(current, detail, &choice.id);
+    }
+    if let Some(available) = sami_exchange::choice_condition(current, &choice.id) {
+        return available;
+    }
     if let Some(available) = jiyuan::choice_condition(current, player, &choice.id) {
         return available;
     }
@@ -449,12 +465,16 @@ fn item_pool(detail: &Record<'_>, theme: &str, kind: &str) -> Vec<String> {
                     && rarity >= 2
                     && key.starts_with(&prefix)
                     && !key.contains("_boss_")
+                    && !(theme == "rogue_3" && key.starts_with("rogue_3_relic_curse_"))
                     && !(matches!(theme, "rogue_5" | "rogue_6")
                         && key
                             .strip_prefix(&prefix)
                             .is_some_and(|id| id.starts_with("relic_final_")))
             }
-            "totem" => ty == 25 && key.starts_with(&prefix),
+            "totem" => {
+                ty == 25 && key.starts_with(&prefix)
+                    && !(theme == "rogue_3" && key.contains("_boss"))
+            }
             "ticket" => ty == 7 && key.starts_with(&prefix),
             "tool" => ty == 13 && key.starts_with(&prefix),
             "vision" => ty == 28 && key.starts_with(&prefix),
@@ -1164,8 +1184,11 @@ fn ensure_outer_theme(
             .find(|(key, _)| key == &id)
             .map(|(_, row)| row.band_level)
             .unwrap_or(0);
-        let unlocked =
-            level == 0 && !(theme == "rogue_6" && blackstream_progress::conditional_band(&id));
+        let unlocked = match theme {
+            "rogue_3" => id == "rogue_3_band_1",
+            "rogue_6" => level == 0 && !blackstream_progress::conditional_band(&id),
+            _ => level == 0,
+        };
         band.insert(id, json!({"state": i64::from(unlocked), "progress": null}));
     }
     collect.insert("band".into(), Value::Object(band));
@@ -1552,7 +1575,7 @@ fn module_state(
             json!({
                 "value": 0,
                 "level": 0,
-                "curMaxValue": 4,
+                "curMaxValue": sami_chaos::initial_threshold(pkg, mode, mode_grade),
                 "chaosList": [],
                 "predict": "",
                 "deltaChaos": { "dValue": 0, "preLevel": 0, "afterLevel": 0, "dChaos": [] },
@@ -1563,7 +1586,7 @@ fn module_state(
     if module.table("TotemBuff").is_some() {
         out.insert(
             "totem".into(),
-            json!({ "totemPiece": [], "predictTotemId": "rogue_3_totem_B_E2" }),
+            json!({ "totemPiece": [], "predictTotemId": "" }),
         );
     }
     if module.table("Vision").is_some() {

@@ -1,5 +1,32 @@
-use super::exploration::{refresh_cursor_fog, set_vision_value, vision_max, vision_value};
+use super::exploration::refresh_cursor_fog;
 use super::*;
+
+pub(super) fn gain_sami_totem(
+    state: &mut PlayerState,
+    pkg: &Package,
+    current: &mut Value,
+    id: &str,
+    now: i64,
+) -> Result<(), RuleError> {
+    let Some(totem) = current.pointer("/module/totem").filter(|totem| totem.is_object()) else {
+        return Ok(());
+    };
+    let mut pieces = totem["totemPiece"].as_array().cloned().unwrap_or_default();
+    let index = pieces.iter()
+        .filter_map(|piece| piece["index"].as_str()?.strip_prefix("t_")?.parse::<usize>().ok())
+        .max().unwrap_or(pieces.len()).saturating_add(1);
+    let index = format!("t_{index}");
+    let mut piece = json!({"id": id, "index": index, "used": false, "ts": now});
+    super::sami_progress::mark_collected(state, pkg, "totem", id, now)?;
+    if let Some(affix) = super::sami_chaos::totem_affix(current, pkg, &index) {
+        super::sami_progress::mark_collected(state, pkg, "affix", &affix, now)?;
+        piece["affix"] = json!(affix);
+    }
+    pieces.push(piece);
+    current["module"]["totem"]["totemPiece"] = Value::Array(pieces);
+    run_counter_add(state, &["samiTotem"], 1);
+    Ok(())
+}
 
 pub(super) fn recruit_ticket_variant(
     pkg: &Package,
@@ -239,6 +266,9 @@ pub(super) fn grant_reward_item(
     match kind.as_str() {
         "GOLD" => {
             add_property_i64(player, "gold", count);
+            if theme == "rogue_3" && count > 0 && player["state"].as_str() != Some("INIT") {
+                run_counter_add(state, &["samiGold"], count);
+            }
             if theme == "rogue_6" && count < 0 {
                 run_counter_add(state, &["goldSpent"], count.saturating_neg());
             }
@@ -357,6 +387,9 @@ pub(super) fn grant_reward_item(
         "SHIELD" => add_property_i64(player, "shield", count),
         "RELIC" | "LEGACY" => {
             let id = actual.unwrap_or(id);
+            if theme == "rogue_3" && count > 0 && player["state"].as_str() != Some("INIT") {
+                run_counter_add(state, &["samiRelics"], count);
+            }
             if theme == "rogue_6" {
                 if count > 0 {
                     pushes.extend(super::blackstream_relics::gain(
@@ -365,6 +398,30 @@ pub(super) fn grant_reward_item(
                 }
             } else {
                 gain_exploration_relic(state, pkg, current, theme, id, now)?;
+                if theme == "rogue_3" && count > 0 {
+                    for buff in relic_buffs(pkg, theme, id).into_iter().flatten() {
+                        let sign = match buff.key.as_str() {
+                            "immediate_reward" => 1,
+                            "immediate_cost" => -1,
+                            _ => continue,
+                        };
+                        let Some(resource) = buff.text("id") else { continue };
+                        let Some(amount) = buff.num("count") else { continue };
+                        let Some(kind) = roguelike_item_type(pkg, detail, &resource) else { continue };
+                        if matches!(kind.as_str(), "HPMAX" | "HP" | "GOLD" | "VISION" | "CHAOS" | "CHAOS_PURIFY" | "CHAOS_LEVEL" | "SHIELD" | "POPULATION" | "SQUAD_CAPACITY") {
+                            pushes.extend(grant_reward_item(
+                                state, pkg, theme, detail, player, current,
+                                &json!({"id":resource,"count":sign * amount as i64}), now,
+                            )?);
+                            if kind == "HPMAX" && sign * (amount as i64) < 0 {
+                                for key in ["current", "max"] {
+                                    let hp = &mut player["property"]["hp"][key];
+                                    *hp = json!(hp.as_i64().unwrap_or(1).max(1));
+                                }
+                            }
+                        }
+                    }
+                }
             }
             if count > 0 {
                 let mut troop = current
@@ -427,48 +484,23 @@ pub(super) fn grant_reward_item(
         {
             gain_recruit_ticket(state, player, current, id, now)?;
         }
-        "VISION" => {
-            // 抗干扰指数是 module.vision 资源，不是背包消耗品（官方 inventory.ts:703）。
-            if let Some(module) = current.get_mut("module") {
-                let max = vision_max(pkg, theme);
-                let value = vision_value(module) + count;
-                set_vision_value(module, value, max);
-            }
+        "VISION" if theme == "rogue_3" => {
+            current["player"] = player.clone();
+            super::sami_chaos::change_vision(current, pkg, count);
+            super::sami_modes::record_vision(state, current)?;
+            *player = current["player"].clone();
         }
-        "CHAOS_PURIFY" => {
-            if let Some(chaos) = current
-                .get_mut("module")
-                .and_then(|module| module.get_mut("chaos"))
-            {
-                let value = chaos.get("value").and_then(Value::as_i64).unwrap_or(0);
-                chaos["value"] = json!(value.saturating_sub(count).max(0));
+        "CHAOS" | "CHAOS_PURIFY" | "CHAOS_LEVEL" if theme == "rogue_3" => {
+            match kind.as_str() {
+                "CHAOS" => super::sami_chaos::change(current, pkg, count),
+                "CHAOS_PURIFY" => super::sami_chaos::change(current, pkg, count.saturating_neg()),
+                _ => super::sami_chaos::change_level(current, pkg, count),
             }
+            super::sami_chaos::record_changes(state, pkg, current, now)?;
         }
-        "TOTEM" => {
-            if let Some(totem) = current
-                .get_mut("module")
-                .and_then(|module| module.get_mut("totem"))
-            {
-                let mut pieces = totem
-                    .get("totemPiece")
-                    .and_then(Value::as_array)
-                    .cloned()
-                    .unwrap_or_default();
-                for _ in 0..count.max(0) {
-                    let index = pieces
-                        .iter()
-                        .filter_map(|piece| piece.get("index").and_then(Value::as_str))
-                        .filter_map(|index| index.strip_prefix("t_")?.parse::<usize>().ok())
-                        .max()
-                        .map_or(pieces.len() + 1, |index| index + 1);
-                    pieces.push(json!({
-                        "id": id,
-                        "index": format!("t_{index}"),
-                        "used": false,
-                        "ts": now,
-                    }));
-                }
-                totem["totemPiece"] = Value::Array(pieces);
+        "TOTEM" if theme == "rogue_3" => {
+            for _ in 0..count.max(0) {
+                gain_sami_totem(state, pkg, current, id, now)?;
             }
         }
         "FRAGMENT" if theme == "rogue_4" => {

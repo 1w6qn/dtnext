@@ -16,7 +16,7 @@
 //! 已知 WEAK（无源处，等阶段 2/3 再修）：
 //! - buff 效率 6/6 抓包都是 1.2000000000000002，来源不明（参考实现非 rogue_6 为 1），先常量化；
 //! - buff.score 上限按真实存档实测常量（rogue_2=22400 / rogue_3=20000 / rogue_1 按 22400）；
-//! - 黑流树海常规行动按内容包比例累计演化算子；其它主题沿用 6/6 样本的 gp=0。
+//! - 萨米、界园及黑流树海常规行动按内容包比例累计成长点。
 //! - HARD 难度在内容包 Difficulties 里没有 ModeDifficulty=3 行，2125 抓包 factor=1.2，等于
 //!   普通难度 Grade=4 的 1.2：先按「HARD 回退到 (NORMAL, 4)」处理（单样本 WEAK）；
 //! - detailStr 用纯 Rust zlib stored block（0x78 0x01，不压缩）而不是 deflate：客户端 inflate
@@ -165,6 +165,9 @@ fn game_settle_inner(
     if theme == "rogue_6" {
         crate::rlv2::blackstream_progress::settle(state, pkg, &mut outer, &current, &brief, success == 1, now)?;
     }
+    if theme == "rogue_3" {
+        crate::rlv2::sami_progress::settle(state, pkg, &mut outer, &current, &brief, success == 1, now)?;
+    }
     if theme == "rogue_6" && mode == "NORMAL" {
         crate::rlv2::blackstream_opening::settle_normal_opening(
             state, &current, &mut outer, mode_grade, success == 1,
@@ -198,7 +201,7 @@ fn game_settle_inner(
     };
     if let Some(bp) = score.get_mut("bp").and_then(Value::as_object_mut) {
         bp.insert("to".into(), json!(bp_to));
-        if theme == "rogue_6" {
+        if matches!(theme.as_str(), "rogue_3" | "rogue_6") {
             bp.insert("cnt".into(), json!(bp_to - bp_from));
         }
     }
@@ -209,7 +212,7 @@ fn game_settle_inner(
     };
     score["accumulation"] = json!([buff_score_before, buff_score_after]);
 
-    if matches!(theme.as_str(), "rogue_5" | "rogue_6") && mode == "NORMAL" {
+    if matches!(theme.as_str(), "rogue_3" | "rogue_5" | "rogue_6") && mode == "NORMAL" {
         let growth_left =
             crate::rlv2::development::remaining_growth_cost(pkg, &theme, outer.pointer("/buff/unlocked"), now);
         let ratio = pkg
@@ -219,7 +222,11 @@ fn game_settle_inner(
             .filter(|ratio| *ratio > 0)
             .unwrap_or(200);
         let path = ["rlv2", "progress", &theme, "operatorRemainder"];
-        let saved = crate::ext::ext_get_i64(state, &path).unwrap_or(0).max(0);
+        let saved = if theme == "rogue_3" {
+            buff_score_before.max(0) % ratio
+        } else {
+            crate::ext::ext_get_i64(state, &path).unwrap_or(0).max(0)
+        };
         let available = growth_left.saturating_sub(point_owned_before).max(0);
         let total = saved.saturating_add(score_i64.max(0));
         let earned = (total / ratio).min(available);
@@ -229,7 +236,9 @@ fn game_settle_inner(
         } else {
             total % ratio
         };
-        crate::ext::ext_set_i64(state, &path, remainder)?;
+        if theme != "rogue_3" {
+            crate::ext::ext_set_i64(state, &path, remainder)?;
+        }
         outer["buff"]["pointOwned"] = json!(point_owned);
         score["gp"] = json!(earned);
         score["gpChange"] = json!([point_owned_before, point_owned]);
@@ -253,6 +262,18 @@ fn game_settle_inner(
     let mut final_points = bp_to;
     let mut mission_samples = 0;
     let mut month_team = None;
+    let mut sami_challenge = None;
+    if theme == "rogue_3" {
+        if mode == "MONTH_TEAM" {
+            month_team = crate::rlv2::sami_modes::settle_month_team(
+                state, pkg, &mut outer, &current, bp_from, bp_cap.unwrap_or(i64::MAX), now,
+            )?;
+            final_points = month_team.as_ref().and_then(|team| team.pointer("/bp/to"))
+                .and_then(Value::as_i64).unwrap_or(bp_from);
+        } else if mode == "CHALLENGE" {
+            sami_challenge = crate::rlv2::sami_modes::settle_challenge(state, pkg, &mut outer, &current, now)?;
+        }
+    }
     if theme == "rogue_6" {
         let start = current.pointer("/game/start").and_then(Value::as_i64).unwrap_or(now);
         let cap = bp_cap.unwrap_or(i64::MAX);
@@ -300,13 +321,15 @@ fn game_settle_inner(
     let mut game = Map::new();
     game.insert("brief".into(), brief.clone());
     game.insert("record".into(), record.clone());
-    if theme != "rogue_6" || mode != "MONTH_TEAM" {
+    if !(theme == "rogue_3" && mode != "NORMAL" || theme == "rogue_6" && mode == "MONTH_TEAM") {
         game.insert("score".into(), score);
     }
     if let Some(month_team) = month_team {
         game.insert("monthTeam".into(), month_team);
     }
-    if mode == "CHALLENGE" {
+    if let Some(challenge) = sami_challenge {
+        game.insert("challenge".into(), challenge);
+    } else if mode == "CHALLENGE" {
         game.insert(
             "challenge".into(),
             json!({
@@ -406,6 +429,9 @@ fn build_score(
     let point_owned = outer_get_i64(outer, "buff", "pointOwned");
     let (efficiency, bp_cnt) = if theme == "rogue_6" {
         let percent = crate::rlv2::development::sample_efficiency(pkg, current, outer.pointer("/buff/unlocked"));
+        (percent as f64 / 100.0, if mode == "NORMAL" { score.saturating_mul(percent) / 100 } else { 0 })
+    } else if theme == "rogue_3" {
+        let percent = crate::rlv2::sami_progress::sample_efficiency(state, pkg);
         (percent as f64 / 100.0, if mode == "NORMAL" { score.saturating_mul(percent) / 100 } else { 0 })
     } else {
         (BUFF_EFFICIENCY, (score as f64 * BUFF_EFFICIENCY).floor() as i64)
@@ -951,6 +977,11 @@ pub fn build_summary(
             return Err(RuleError::internal("黑流树海结局不在内容包中"));
         }
         actual.to_owned()
+    } else if success == 1 && theme == "rogue_3" {
+        let stage = crate::ext::ext_get(state, &["rlv2", "battle", "stage"]);
+        stage.as_ref().and_then(Value::as_str)
+            .and_then(|stage| crate::rlv2::sami_story::stage_ending(stage, battle_zone.unwrap_or_default(), &current))
+            .ok_or_else(|| RuleError::internal("萨米胜利结算没有结局关卡"))?.to_owned()
     } else if success == 1 {
         player
             .get("toEnding")

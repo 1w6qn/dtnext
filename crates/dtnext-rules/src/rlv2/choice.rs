@@ -254,6 +254,8 @@ fn choice_deterministic_items(
         let mut candidates = super::blackstream_relics::pool(state, detail, current, source);
         if candidates.is_empty() { candidates.extend(super::blackstream_relics::fallback(current)); }
         candidates
+    } else if theme == super::sami_story::THEME && kind == "relic" {
+        super::sami_chaos::relic_pool(state, detail, current, now)
     } else { item_pool(detail, theme, kind) };
     if pool.is_empty() {
         return Vec::new();
@@ -325,15 +327,7 @@ fn apply_choice_cost(
     }
     let amount = numeric_loss(&choice.description).unwrap_or(0);
     if choice.description.contains("提升") && choice.description.contains("坍缩值") {
-        let value = current
-            .pointer("/module/chaos/value")
-            .and_then(Value::as_i64)
-            .unwrap_or(0);
-        let maximum = current
-            .pointer("/module/chaos/curMaxValue")
-            .and_then(Value::as_i64)
-            .unwrap_or(i64::MAX);
-        current["module"]["chaos"]["value"] = json!(value.saturating_add(amount).min(maximum));
+        super::sami_chaos::change(current, pkg, amount);
         return Ok(());
     }
     if theme == "rogue_6" {
@@ -432,7 +426,12 @@ fn apply_choice_cost(
         if value < amount {
             return Err(RuleError::bad_request("抗干扰指数不足"));
         }
-        if let Some(module) = current.get_mut("module") {
+        if theme == super::sami_story::THEME {
+            super::sami_chaos::change_vision(current, pkg, -amount);
+            if let Some(module_player) = current.get("player") {
+                player["property"]["hp"] = module_player["property"]["hp"].clone();
+            }
+        } else if let Some(module) = current.get_mut("module") {
             exploration::set_vision_value(
                 module,
                 value - amount,
@@ -570,6 +569,11 @@ fn grant_choice_item(
         .and_then(|id| super::blackstream_difficulty::relic_variant(pkg, current, id))
     {
         item["id"] = json!(variant);
+    }
+    if theme == super::sami_story::THEME {
+        if let (Some((_, node)), Some(id), Some(count)) = (cursor_node(current), item["id"].as_str(), item["count"].as_i64()) {
+            item["count"] = json!(super::sami_totem::scale_node_reward(pkg, &node, id, count));
+        }
     }
     let pushes = grant_reward_item(state, pkg, theme, detail, player, current, &item, now)?;
     // 官方响应 items 是 RoguelikeItemBundle {id,count}（抓包 11/44 份带 items，均无 type 字段）。
@@ -980,6 +984,9 @@ fn advance_after_exit(
         .and_then(Value::as_str)
         .is_some_and(|id| id.starts_with("zone_s_"));
     if is_portal_zone {
+        if theme == super::sami_story::THEME {
+            run_counter_add(state, &["passedZones"], 1);
+        }
         let origin = player
             .get("trace")
             .and_then(Value::as_array)
@@ -1001,7 +1008,10 @@ fn advance_after_exit(
     }
     let recalled = theme == "rogue_6" && (1000..1004).contains(&zone)
         && super::blackstream::take_recall(state, current)?;
-    let next_zone = if theme == "rogue_6" && (1000..1006).contains(&zone) {
+    let next_zone = if theme == super::sami_story::THEME {
+        let Some(next) = super::sami_story::next_floor(current, zone) else { return Ok(unchanged) };
+        next
+    } else if theme == "rogue_6" && (1000..1006).contains(&zone) {
         zone - 998 - i64::from(recalled)
     } else if theme == "rogue_5" {
         super::jiyuan::next_floor(current, zone)
@@ -1057,7 +1067,10 @@ fn advance_after_exit(
         player["state"] = json!("WAIT_MOVE");
         return Ok(LeaveAdvance {map_changed:true,pushes,..unchanged});
     }
-    let (mut generated, truth) = generate_run_zone(state, pkg, theme, next_zone, map_seed)?;
+    let (mut generated, mut truth) = generate_run_zone(state, pkg, theme, next_zone, map_seed)?;
+    if theme == super::sami_story::THEME {
+        super::sami_story::prepare_floor(state, detail, current, &mut generated, truth.as_mut(), next_zone, now, map_seed)?;
+    }
     if theme == "rogue_5" {
         super::jiyuan::prepare_floor(state, current, &mut generated, next_zone);
         super::jiyuan::on_new_floor(state, current)?;
@@ -1084,6 +1097,15 @@ fn advance_after_exit(
     let mut next_state = "WAIT_MOVE";
     match theme {
         "rogue_3" => {
+            if let Some(id) = super::sami_chaos::take_prediction(current) {
+                super::battle_reward::gain_sami_totem(state, pkg, current, &id, now)?;
+            }
+            super::sami_chaos::enter_zone(current, pkg, next_zone);
+            super::sami_progress::enter_zone(state, pkg, &mut current["module"], next_zone);
+            super::sami_chaos::record_changes(state, pkg, current, now)?;
+            super::sami_story::prepare_expedition_return(state, current, next_zone, now)?;
+            state.set_value(&["rlv2", "current", "module"], current["module"].clone())?;
+            run_counter_add(state, &["passedZones"], 1);
             let seq = next_event_index(state)?;
             events.push(json!({
                 "index": format!("e_{seq}"),
@@ -1234,7 +1256,7 @@ fn select_choice_inner(
     }) {
         return Err(RuleError::bad_request("请先处理当前招募券"));
     }
-    if matches!(theme.as_str(), "rogue_5" | "rogue_6") && pending[..pos].iter().any(|event| event["type"].as_str() == Some("EXPEDITION")) {
+    if matches!(theme.as_str(), "rogue_3" | "rogue_5" | "rogue_6") && pending[..pos].iter().any(|event| event["type"].as_str() == Some("EXPEDITION")) {
         return Err(RuleError::bad_request("请先处理先行一步"));
     }
     let event = pending[pos].clone();
@@ -1275,6 +1297,10 @@ fn select_choice_inner(
     let Some(mut data) = find_choice(&detail, choice) else {
         return Err(RuleError::bad_request(format!("未知的场景选项：{choice}")));
     };
+    if choice == "choice_ro3_ex3_1" {
+        let mut rng = SeededRng::new(seed(now, &theme, &event_index));
+        data.next_scene = format!("scene_ro3_ex3_{}", 1 + rng_below(&mut rng, 5));
+    }
     let quiet_room = theme == "rogue_6" && scene["id"].as_str()
         .is_some_and(|id| id.starts_with("scene_ro6_surprise_"));
     if quiet_room {
@@ -1403,8 +1429,12 @@ fn select_choice_inner(
     if is_wish {
         dice_rewards = std::mem::take(&mut additional_rewards);
     } else {
-        if is_incident
+        if let Some(relic) = super::sami_story::relic_cost(choice) {
+            super::sami_story::consume_relic(state, &mut current, relic)?;
+        } else if is_incident
             || is_portal
+            || (theme == super::sami_story::THEME
+                && (choice.starts_with("choice_ro3_ex2_") || data.description.contains("坍缩值")))
             || (theme == "rogue_5" && matches!(choice, "choice_ro5_bosslokk_4" | "choice_ro5_heaven3_1"))
             || (theme == "rogue_6" && (data.description.contains("零件箱容量")
                 || matches!(choice, "choice_ro6_final1_8" | "choice_ro6_final1_10")))
@@ -1416,7 +1446,12 @@ fn select_choice_inner(
             }
         }
         let previewed_rewards = !additional_rewards.is_empty();
-        let mut deterministic_items = if previewed_rewards && data.item_id.is_empty() {
+        let mut deterministic_items = if let Some(rewards) = super::sami_story::choice_rewards(choice)
+            .or_else(|| super::sami_exchange::reward(state, &detail, &current, choice, now))
+        {
+            additional_rewards.clear();
+            rewards
+        } else if previewed_rewards && data.item_id.is_empty() {
             Vec::new()
         } else {
             choice_deterministic_items(state, &current, &theme, &detail, &data, choice, now, pool_config.as_ref())
@@ -1560,6 +1595,11 @@ fn select_choice_inner(
         player["toEnding"] = json!("ro5_ending_4");
         player["chgEnding"] = json!(true);
     }
+    if theme == super::sami_story::THEME {
+        let (changed, pushes) = super::sami_story::select(state, &mut current, &mut player, choice)?;
+        map_changed = changed;
+        push_messages.extend(pushes);
+    }
     if theme == "rogue_5" && scene["id"].as_str() == Some("scene_ro5_end1_enter")
         && matches!(choice, "choice_ro5_end1_1" | "choice_ro5_end1_3")
     {
@@ -1626,6 +1666,10 @@ fn select_choice_inner(
             set_event_seq(state, seq + 1)?;
             next_state = "PENDING";
         }
+        6 | 11 if theme == super::sami_story::THEME && super::sami_exchange::is_exchange(choice) => {
+            events.push(super::sami_exchange::enqueue(state, &event, choice)?);
+            next_state = "PENDING";
+        }
         6 if theme == "rogue_6" && data.func_icon == "sacrifice" => {
             events.push(super::blackstream_relic_exchange::enqueue(
                 state, &detail, &current, &event, choice,
@@ -1676,6 +1720,7 @@ fn select_choice_inner(
                     merge_generated_zones(&mut map, &generated);
                     current["map"] = map;
                     crate::ext::ext_set(state, &["rlv2", "truth", &zone_index.to_string()], truth)?;
+                    super::sami_story::enter_portal(&current, &mut player, &zone_index.to_string());
                     map_changed = true;
                 }
                 player["cursor"] = json!({ "zone": zone_index, "position": null });
@@ -1806,6 +1851,7 @@ fn select_choice_inner(
                         },
                         "priceId": if choice == "choice_ro5_scout_3" { "rogue_5_hp" } else { "" },
                         "cost": i64::from(choice == "choice_ro5_scout_3"),
+                        "_originEventIndex": event_index,
                         "_choiceId": choice,
                     }
                 },
@@ -1863,7 +1909,19 @@ fn select_choice_inner(
             } else {
                 None
             };
-            if (data.func_icon == "battle" || duel_stage.is_some() || jiyuan_stage.is_some()) && data.next_scene.is_empty() {
+            let sami_stage = super::sami_story::choice_stage(choice)
+                .map(str::to_owned)
+                .or_else(|| super::sami_exchange::battle_stage(&detail, choice, now));
+            if (data.func_icon == "battle" || duel_stage.is_some() || jiyuan_stage.is_some() || sami_stage.is_some()) && data.next_scene.is_empty() {
+                if let Some(stage) = sami_stage {
+                    if !stage_exists(&detail, &stage) {
+                        return Err(RuleError::internal("萨米遭遇战关卡不在内容包中"));
+                    }
+                    let (zone, node, ..) = cursor_node_with_index(&current)
+                        .ok_or_else(|| RuleError::bad_request("萨米遭遇战缺少节点"))?;
+                    current["map"]["zones"][&zone]["nodes"][&node]["stage"] = json!(stage);
+                    map_changed = true;
+                }
                 if let Some(stage) = jiyuan_stage {
                     if !stage_exists(&detail, &stage) {
                         return Err(RuleError::internal("界园遭遇战关卡不在内容包中"));
@@ -2023,7 +2081,7 @@ fn select_choice_inner(
         }
     }
     pending.extend(events);
-    if theme == "rogue_5" && next_state == "WAIT_MOVE" && !pending.is_empty() {
+    if matches!(theme.as_str(), "rogue_3" | "rogue_5") && next_state == "WAIT_MOVE" && !pending.is_empty() {
         next_state = "PENDING";
     }
     player["state"] = json!(next_state);
@@ -2050,6 +2108,9 @@ fn select_choice_inner(
         }
     }
     if current.get("module") != module_before.as_ref() {
+        if theme == super::sami_story::THEME {
+            super::sami_chaos::record_changes(state, pkg, &current, now)?;
+        }
         scrap::removal_delta(state, &current)?;
         if let Some(module) = current.get("module").cloned() {
             state.set_value(&["rlv2", "current", "module"], module)?;

@@ -34,6 +34,10 @@ pub(super) fn dispatch(
         Rlv2Command::GiveUpGame => worker.rlv2_give_up_game(uid, now),
         Rlv2Command::FinishEvent => worker.rlv2_finish_event(uid, now),
         Rlv2Command::ConfirmPredict => worker.rlv2_confirm_predict(uid, now),
+        Rlv2Command::UseTotem {
+            totem_index,
+            node_index,
+        } => worker.rlv2_use_totem(uid, now, &totem_index, &node_index),
         Rlv2Command::MoveAndBattleStart {
             to,
             stage_id,
