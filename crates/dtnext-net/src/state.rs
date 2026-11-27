@@ -44,6 +44,8 @@ pub struct ServerState {
     autochess: Option<(u16, Option<String>)>,
     enemy_duel: crate::enemy_duel::Gateway,
     multiplay: crate::multiplay::Gateway,
+    pub(crate) multiplay_policy: dtnext_core::config::MultiplayPolicy,
+    pub(crate) multiplay_client_logs: Option<crate::multiplay_client_logs::Sink>,
     multiplay_v3: crate::multiplay_v3::Gateway,
 }
 
@@ -72,6 +74,8 @@ impl ServerState {
             autochess: None,
             enemy_duel: crate::enemy_duel::Gateway::default(),
             multiplay: crate::multiplay::Gateway::default(),
+            multiplay_policy: Default::default(),
+            multiplay_client_logs: None,
             multiplay_v3: crate::multiplay_v3::Gateway::default(),
         }
     }
@@ -142,6 +146,13 @@ impl ServerState {
     pub fn with_multiplay(mut self, port: Option<u16>, host: Option<String>) -> Self {
         self.multiplay = crate::multiplay::Gateway::new(port, host);
         self
+    }
+
+    pub fn with_multiplay_policy(mut self, policy: dtnext_core::config::MultiplayPolicy) -> std::io::Result<Self> {
+        self.multiplay_client_logs = policy.client_log_dir.as_deref()
+            .map(crate::multiplay_client_logs::Sink::open).transpose()?;
+        self.multiplay_policy = policy;
+        Ok(self)
     }
 
     pub(crate) fn multiplay(&self) -> &crate::multiplay::Gateway {
