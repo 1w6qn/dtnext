@@ -283,7 +283,11 @@ impl Val {
     }
 
     pub(crate) fn from_f64(value: f64) -> Val {
-        Val::Float(value)
+        if value.is_finite() {
+            Val::Float(value)
+        } else {
+            Val::Raw(b"null".to_vec())
+        }
     }
 
     pub(crate) fn to_value(&self) -> Value {
@@ -317,19 +321,15 @@ impl Val {
         }
     }
 
-    /// 两个值编码后字节相同即视为相等（同值写入不标脏的判定）。
-    ///
-    /// 常见同型叶子走零分配快路径：类型化标量直接比数值/字节，避免为每次写入
-    /// 各编码一份字节（AP/信赖结算每 tick 数百次写入，编码两遍曾是主要开销）。
-    pub(crate) fn encoded_eq(&self, other: &Val) -> bool {
+    /// 判断写入是否可复用现有槽值，避免在 AP 和信赖结算时编码两次标量。
+    pub(crate) fn matches_write(&self, other: &Val) -> bool {
         match (self, other) {
             (Val::Int(a), Val::Int(b)) => a == b,
             (Val::Raw(a), Val::Raw(b)) => a == b,
             (Val::Float(a), Val::Float(b)) => a.to_bits() == b.to_bits(),
-            // 整型叶子与整值浮点叶子编码后等价（num_val 归一后两型可能相遇）。
-            (Val::Int(a), Val::Float(b)) | (Val::Float(b), Val::Int(a)) => {
-                b.is_finite() && b.fract() == 0.0 && *a as f64 == *b
-            }
+            // 浮点结算沿用数值相等的现有整数；显式整数写入须供 get_i64 读取。
+            (Val::Int(a), Val::Float(b)) => b.fract() == 0.0 && *a as f64 == *b,
+            (Val::Float(_), Val::Int(_)) => false,
             (Val::Int(a), Val::Raw(b)) | (Val::Raw(b), Val::Int(a)) => {
                 let mut tmp = Vec::new();
                 write_i64(&mut tmp, *a);
@@ -410,8 +410,7 @@ impl Obj {
         cur.array_len()
     }
 
-    /// 沿路径取当前值的克隆（路径不存在返回 None）。
-    pub(crate) fn value_at(&self, segments: &[&str]) -> Option<Value> {
+    pub(crate) fn get_at(&self, segments: &[&str]) -> Option<&Val> {
         let (head, rest) = segments.split_first()?;
         let mut cur = self.get(head)?;
         for seg in rest {
@@ -420,27 +419,17 @@ impl Obj {
                 _ => return None,
             }
         }
-        Some(cur.to_value())
+        Some(cur)
+    }
+
+    /// 沿路径取当前值的克隆（路径不存在返回 None）。
+    pub(crate) fn value_at(&self, segments: &[&str]) -> Option<Value> {
+        self.get_at(segments).map(Val::to_value)
     }
 
     /// 路径是否存在（只查键，不克隆值）。
     pub(crate) fn contains_at(&self, segments: &[&str]) -> bool {
-        let Some((head, rest)) = segments.split_first() else {
-            return true;
-        };
-        let Some(mut cur) = self.get(head) else {
-            return false;
-        };
-        for seg in rest {
-            match cur {
-                Val::Obj(obj) => match obj.get(seg) {
-                    Some(next) => cur = next,
-                    None => return false,
-                },
-                _ => return false,
-            }
-        }
-        true
+        segments.is_empty() || self.get_at(segments).is_some()
     }
 
     pub(crate) fn i64_at(&self, segments: &[&str]) -> Option<i64> {
@@ -477,9 +466,9 @@ impl Obj {
 
     /// 写直接子键的浮点值；返回是否真的变化（同值跳过，便于聚合脏标记）。
     pub(crate) fn set_leaf_f64(&mut self, key: &str, value: f64) -> bool {
-        let next = Val::Float(value);
+        let next = Val::from_f64(value);
         if let Some(old) = self.get(key) {
-            if old.encoded_eq(&next) {
+            if old.matches_write(&next) {
                 return false;
             }
         }
@@ -529,7 +518,7 @@ impl Obj {
         };
         if rest.is_empty() {
             if let Some(old) = self.get(head) {
-                if old.encoded_eq(&val) {
+                if old.matches_write(&val) {
                     return Ok(false);
                 }
             }
