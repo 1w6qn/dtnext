@@ -2422,6 +2422,12 @@ pub enum ShardRequest {
         reply: oneshot::Sender<ShardResult>,
     },
 
+    ExternalPay {
+        now: i64,
+        command: crate::ExternalPayCommand,
+        reply: oneshot::Sender<ShardResult>,
+    },
+
     /// 模块 #24：/pay/getUnconfirmedOrderIdList（只读）。
     PayGetUnconfirmedOrderIdList {
         uid: String,
@@ -2882,6 +2888,7 @@ impl ShardRequest {
             | Self::GalleryThumbnail { .. }
             | Self::GetThumbnailUrl { .. }
             | Self::SocialPlayerIds { .. }
+            | Self::ExternalPay { .. }
             | Self::SocialRead { .. }
             | Self::SocialCommand { .. }
             | Self::SocialProfile { .. }
