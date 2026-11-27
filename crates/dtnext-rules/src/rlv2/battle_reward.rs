@@ -635,13 +635,13 @@ pub(super) fn grant_reward_item(
         }
         "CUSTOM_TICKET" if theme == "rogue_2" && id == "rogue_2_custom_ticket_purify" => {
             if count > 0 && !super::caerula_combat::purify_candidates(current).is_empty() {
-                gain_recruit_ticket(state, player, current, id, now)?;
+                gain_recruit_ticket(state, pkg, player, current, id, now)?;
             }
         }
         "RECRUIT_TICKET" | "UPGRADE_TICKET" | "CUSTOM_TICKET"
             if kind != "CUSTOM_TICKET" || id.ends_with("_candle") =>
         {
-            gain_recruit_ticket(state, player, current, id, now)?;
+            gain_recruit_ticket(state, pkg, player, current, id, now)?;
         }
         "VISION" if theme == "rogue_3" => {
             current["player"] = player.clone();

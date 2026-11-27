@@ -843,8 +843,7 @@ fn finish_ticket_recruit_effects(
 
 /// 招募券入账到 inventory.recruit 的槽位 t_1/t_2/...（不生成 pending）。
 ///
-/// 商店购买与战斗奖励共用同一槽位规则；调用方决定随后是否直接激活候选
-/// （商店）或只插入 RECRUIT 待办（战斗奖励）。
+/// 商店购买与奖励共用同一槽位规则。调用方在客户端要打开招募时激活。
 pub(super) fn add_recruit_ticket_entry(current: &mut Value, ticket_id: &str, now: i64) -> String {
     let mut inv = inventory_obj(current);
     let mut recruit = inv
@@ -875,25 +874,23 @@ pub(super) fn add_recruit_ticket_entry(current: &mut Value, ticket_id: &str, now
 /// 招募券入账：inventory.recruit 的槽位 t_1/t_2/...，并确保存在对应 RECRUIT pending。
 ///
 /// 官方抓包（chooseBattleReward 2025-01-20T08-26-03）：选到招募券时 inventory.recruit 新增
-/// t_N（state=1 且 list 是服务端摇出的候选），pending 头部插入
-/// {index:"e_N",type:"RECRUIT",content:{recruit:{ticket:"t_N"}}}。本实现先记录待激活票，
-/// 后由 activeRecruitTicket 生成并冻结候选。
+/// t_N（state=1 且 list 载有冻结候选）和 RECRUIT 待办随同一回包下发。
 pub(super) fn gain_recruit_ticket(
     state: &mut PlayerState,
+    pkg: &Package,
     player: &mut Value,
     current: &mut Value,
     ticket_id: &str,
     now: i64,
 ) -> Result<(), RuleError> {
     let index = add_recruit_ticket_entry(current, ticket_id, now);
-    if let Some(ticket) = current
-        .get_mut("inventory")
-        .and_then(|inv| inv.get_mut("recruit"))
-        .and_then(|recruit| recruit.get_mut(index.as_str()))
-    {
-        ticket["from"] = json!("battle");
-    }
+    current["inventory"]["recruit"][&index]["from"] = json!("battle");
     ensure_recruit_pending(state, player, &index)?;
+    current["player"] = player.clone();
+    if !activate_recruit_ticket_in_current(state, pkg, now, &index, current)? {
+        return Err(RuleError::internal("奖励招募券缺少候选配置"));
+    }
+    *player = current["player"].clone();
     Ok(())
 }
 
@@ -2387,14 +2384,33 @@ fn active_recruit_ticket_inner(
     now: i64,
     id: &str,
 ) -> Result<bool, RuleError> {
-    let Some(theme) = current_theme(state) else {
+    let Some(mut current) = state.get(&["rlv2", "current"]) else {
+        return Err(RuleError::bad_request("当前没有进行中的集成战略对局"));
+    };
+    let changed = activate_recruit_ticket_in_current(state, pkg, now, id, &mut current)?;
+    if changed {
+        state.set_value(&["rlv2", "current", "player"], current["player"].take())?;
+        state.set_value(&["rlv2", "current", "inventory"], current["inventory"].take())?;
+    }
+    Ok(changed)
+}
+
+fn activate_recruit_ticket_in_current(
+    state: &mut PlayerState,
+    pkg: &Package,
+    now: i64,
+    id: &str,
+    current: &mut Value,
+) -> Result<bool, RuleError> {
+    let Some(theme) = current["game"]["theme"]
+        .as_str()
+        .filter(|theme| !theme.is_empty())
+        .map(str::to_owned)
+    else {
         return Err(RuleError::bad_request("当前没有进行中的集成战略对局"));
     };
     let Some(detail) = pkg.record(RLV2_TABLE, RLV2_DETAILS, &theme) else {
         return Err(RuleError::bad_request(format!("未知集成战略主题：{theme}")));
-    };
-    let Some(current) = state.get(&["rlv2", "current"]) else {
-        return Err(RuleError::bad_request("当前没有进行中的集成战略对局"));
     };
     let Some(mut inventory) = current.get("inventory").cloned() else {
         return Ok(false);
@@ -2411,12 +2427,7 @@ fn active_recruit_ticket_inner(
         return Ok(false);
     }
     if ticket_state == 1 {
-        let mut player = current.get("player").cloned().unwrap_or_else(|| json!({}));
-        if !ensure_recruit_pending(state, &mut player, id)? {
-            return Ok(false);
-        }
-        state.set_value(&["rlv2", "current", "player"], player)?;
-        return Ok(true);
+        return ensure_recruit_pending(state, &mut current["player"], id);
     }
     if ticket_state != 0 {
         return Ok(false);
@@ -2430,11 +2441,8 @@ fn active_recruit_ticket_inner(
         ticket["state"] = json!(1);
         ticket["list"] = json!(super::caerula_combat::purify_candidates(&current));
         ticket["result"] = Value::Null;
-        state.set_value(&["rlv2", "current", "inventory", "recruit", id], ticket)?;
-        let mut player = current["player"].clone();
-        if ensure_recruit_pending(state, &mut player, id)? {
-            state.set_value(&["rlv2", "current", "player"], player)?;
-        }
+        current["inventory"]["recruit"][id] = ticket;
+        ensure_recruit_pending(state, &mut current["player"], id)?;
         return Ok(true);
     }
     if theme == "rogue_5" && ticket_id == super::jiyuan::BORROW_TICKET {
@@ -2442,7 +2450,7 @@ fn active_recruit_ticket_inner(
         ticket["state"] = json!(1);
         ticket["list"] = json!(choices);
         ticket["result"] = Value::Null;
-        state.set_value(&["rlv2", "current", "inventory", "recruit", id], ticket)?;
+        current["inventory"]["recruit"][id] = ticket;
         return Ok(true);
     }
     let Some(info) = recruit_ticket_info(&detail, &ticket_id) else {
@@ -2787,8 +2795,7 @@ fn active_recruit_ticket_inner(
     ticket["result"] = json!(null);
     recruit.insert(id.to_string(), ticket);
     inventory["recruit"] = Value::Object(recruit);
-    let mut player = current.get("player").cloned().unwrap_or_else(|| json!({}));
-    ensure_recruit_pending(state, &mut player, id)?;
+    ensure_recruit_pending(state, &mut current["player"], id)?;
     save_ticket_recruit_effects(
         state,
         id,
@@ -2796,9 +2803,40 @@ fn active_recruit_ticket_inner(
         &limited_direct_options,
         None,
     )?;
-    state.set_value(&["rlv2", "current", "player"], player)?;
-    state.set_value(&["rlv2", "current", "inventory"], inventory)?;
+    current["inventory"] = inventory;
     Ok(true)
+}
+
+/// 补齐已有战后招募待办里尚未冻结的候选，沿用原发券时间。
+pub(crate) fn repair_pending_reward_tickets(
+    state: &PlayerState,
+    pkg: &Package,
+    current: &mut Value,
+) -> Result<Option<Value>, RuleError> {
+    let tickets = current["player"]["pending"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter(|event| event["type"] == "RECRUIT")
+        .filter_map(|event| {
+            let id = event.pointer("/content/recruit/ticket")?.as_str()?;
+            let ticket = &current["inventory"]["recruit"][id];
+            if ticket["state"] == 0 && ticket["from"] == "battle" {
+                Some((id.to_owned(), ticket["ts"].as_i64()?))
+            } else {
+                None
+            }
+        })
+        .collect::<Vec<_>>();
+    if tickets.is_empty() {
+        return Ok(None);
+    }
+    let mut candidate = state.fork();
+    let mut changed = false;
+    for (id, now) in tickets {
+        changed |= activate_recruit_ticket_in_current(&mut candidate, pkg, now, &id, current)?;
+    }
+    Ok(if changed { candidate.get(&["dnExt"]) } else { None })
 }
 
 /// /rlv2/recruitChar（切片 184）：state1 → 2，扣希望、移除该票 RECRUIT、troop.chars 入队。
