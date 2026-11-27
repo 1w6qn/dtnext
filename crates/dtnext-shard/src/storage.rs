@@ -9,7 +9,7 @@ use anyhow::{Context, Result};
 use dtnext_state::PlayerState;
 use dtnext_store::Store as PlayerDb;
 
-use crate::persist::{self, Record, WalWriter};
+use crate::persist::{self, PendingRecord, WalWriter};
 use crate::{replay, PlayerSeed, PlayerWorker, ShardWorker};
 
 /// 分片持久化状态：状态库（redb）+ WAL 尾部 + WAL 写入器。
@@ -18,8 +18,8 @@ pub(super) struct ShardStore {
     shard_id: u32,
     /// 玩家状态库（按分区分行；只写被改过的分区）。
     db: PlayerDb,
-    /// 快照之后、尚未物化进 players 的 WAL 记录（按 uid 分组）。
-    pending: HashMap<String, Vec<Record>>,
+    /// 快照之后、尚未物化进 players 的 WAL 记录位置（按 uid 分组）。
+    pending: HashMap<String, Vec<PendingRecord>>,
     wal: WalWriter,
     /// 追加失败后可能存在半条记录；在恢复扫描前禁止继续向该尾部写入。
     wal_failed: bool,
@@ -41,35 +41,23 @@ pub(super) struct StorageStatus {
 }
 
 impl ShardStore {
-    pub(super) fn open(log_dir: &Path, shard_id: usize) -> Result<Self> {
+    pub(super) fn open(log_dir: &Path, shard_id: usize, cache_bytes: usize) -> Result<Self> {
         let dir = log_dir.join(format!("shard-{shard_id}"));
-        let mut recovery = persist::recover(&dir, shard_id as u32)?;
         let db_path = dir.join(dtnext_store::PLAYER_DB_FILE);
-        let db = PlayerDb::open(&db_path, 32 * 1024 * 1024)
+        let db = PlayerDb::open(&db_path, cache_bytes)
             .with_context(|| format!("open state store {}", db_path.display()))?;
+        // 常规快照边界来自状态库，先读取它可直接过滤已落库的 WAL 帧。
+        let read_checkpoint = || -> Result<u64> {
+            Ok(db.meta_get("snapshot_seq")?
+                .as_deref()
+                .and_then(dtnext_store::decode_seq)
+                .unwrap_or(0))
+        };
+        let mut recovery = persist::recover(&dir, shard_id as u32, read_checkpoint()?)?;
         let imported = import_legacy_state(&db, &dir, &mut recovery)
             .with_context(|| format!("import legacy state in {}", dir.display()))?;
-        // 真正的快照边界在状态库的 shard_meta 里：旧 recover() 只看 snapshot.bin（已迁走/删除），
-        // 否则会把早已落库的 WAL 记录当待重放，且新 WAL 从 0 开始编号，
-        // 导致 seq < base_seq 的新记录在下次启动被当作已覆盖而永久丢失。
-        let db_seq = db
-            .meta_get("snapshot_seq")?
-            .as_deref()
-            .and_then(dtnext_store::decode_seq)
-            .unwrap_or(0);
-        let base = recovery.snapshot_seq.max(db_seq);
-        for records in recovery.pending.values_mut() {
-            records.retain(|record| record.seq >= base);
-        }
-        recovery.pending.retain(|_, records| !records.is_empty());
-        let next_seq = base.max(recovery.next_seq);
-        if next_seq != recovery.next_seq {
-            recovery.wal.close();
-            recovery.wal = WalWriter::create(&dir, shard_id as u32, next_seq)?;
-        }
-        recovery.next_seq = next_seq;
-        recovery.snapshot_seq = base;
         if imported > 0 {
+            recovery.advance_checkpoint(&dir, shard_id as u32, read_checkpoint()?)?;
             tracing::info!(
                 shard = shard_id,
                 players = imported,
@@ -168,13 +156,7 @@ impl ShardStore {
             self.pending
                 .entry(uid.to_owned())
                 .or_default()
-                .push(Record {
-                    seq,
-                    ts: 0,
-                    uid: uid.to_owned(),
-                    op: persist::OP_SAVE_IMPORT,
-                    payload,
-                });
+                .push(PendingRecord::save_import(seq, payload));
         }
         Ok(())
     }
@@ -361,6 +343,12 @@ impl ShardStore {
                 (0u64, state)
             }
         };
+        let records = self
+            .pending
+            .get(uid)
+            .map(|records| persist::load_pending(uid, records, base_seq))
+            .transpose()?
+            .unwrap_or_default();
         // 旧存档把服务端扩展键（战斗凭证/回放/抽卡保底/每日刷新标记）塞在业务分区里：
         // 物化时一次性搬进服务端专用分区 `dnExt`（幂等），再重放 WAL。
         let migrated = dtnext_rules::migrate_extensions(&mut state);
@@ -372,27 +360,22 @@ impl ShardStore {
                 "migrated legacy extension keys into dnExt"
             );
         }
-        if let Some(records) = self.pending.get(uid) {
-            for record in records {
-                if record.seq >= base_seq {
-                    if record.op == persist::OP_SAVE_IMPORT {
-                        state = PlayerState::from_save_shared(Arc::new(record.payload.clone()))
-                            .with_context(|| {
-                                format!("replay save import seq {} for uid {uid}", record.seq)
-                            })?;
-                        self.full_save.insert(uid.to_owned());
-                        continue;
-                    }
-                    if record.op == persist::OP_SAVE_REPAIR {
-                        dtnext_rules::save_repair::replay(&mut state, &record.payload)
-                            .with_context(|| {
-                                format!("replay save repair seq {} for uid {uid}", record.seq)
-                            })?;
-                        continue;
-                    }
-                    context.apply(&self.db, &mut state, record);
-                }
+        for record in records {
+            if record.op == persist::OP_SAVE_IMPORT {
+                let seq = record.seq;
+                state = PlayerState::from_save_shared(Arc::new(record.payload))
+                    .with_context(|| format!("replay save import seq {seq} for uid {uid}"))?;
+                self.full_save.insert(uid.to_owned());
+                continue;
             }
+            if record.op == persist::OP_SAVE_REPAIR {
+                dtnext_rules::save_repair::replay(&mut state, &record.payload)
+                    .with_context(|| {
+                        format!("replay save repair seq {} for uid {uid}", record.seq)
+                    })?;
+                continue;
+            }
+            context.apply(&self.db, &mut state, &record);
         }
         let repair = dtnext_rules::save_repair::prepare(&mut state, package.map(Arc::as_ref), uid)?;
         if !repair.is_empty() {

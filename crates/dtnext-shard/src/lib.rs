@@ -420,7 +420,8 @@ impl ShardWorker {
     ) -> Self {
         let mut store = None;
         if let Some(log_dir) = settings.log_dir.as_deref() {
-            match ShardStore::open(log_dir, shard_id) {
+            let cache_mib = if settings.max_hot_players == 0 { 32 } else { 8 };
+            match ShardStore::open(log_dir, shard_id, cache_mib * 1024 * 1024) {
                 Ok(opened) => store = Some(opened),
                 Err(err) => tracing::warn!(
                     shard = shard_id,

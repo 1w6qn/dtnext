@@ -28,7 +28,7 @@ log_dir = "run/logs"
 # 每分片驻留玩家上限；超出时淘汰最久未访问的玩家，开启持久化时先保存。
 max_players_per_shard = 512
 # 每分片保留槽树与同步响应缓存的玩家数，0 表示不限制。
-max_hot_players_per_shard = 16
+max_hot_players_per_shard = 1
 
 # 导入旧存档 JSON（user 全量）作为初始玩家状态；缺省用内置最小状态
 # seed_save = "D:/develop/DoctorateTs/data/user/databases/1.json"
