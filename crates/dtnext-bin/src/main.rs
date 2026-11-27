@@ -303,6 +303,8 @@ async fn main() -> anyhow::Result<()> {
         .with_autochess(autochess_port, cfg.autochess_host.clone())
         .with_enemy_duel(enemy_duel_port, cfg.enemy_duel_host.clone())
         .with_multiplay(multiplay_port, cfg.multiplay_host.clone())
+        .with_multiplay_policy(cfg.multiplay_policy)
+        .context("open configured multiplayer diagnostic directory")?
         .with_multiplay_v3(multiplay_v3_port, cfg.multiplay_v3_host.clone())
         .with_survey_urls(&cfg.survey_urls)?
         .with_building_emoji_catalog(&cfg.building_emoji_catalog)?

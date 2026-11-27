@@ -151,10 +151,33 @@ pub(super) async fn dispatch(
         }
         Handler::MultiplayUploadClientLog => {
             let request = parse!(UploadLogRequest);
-            (
-                Action::UploadClientLog,
-                json!({"activityId": request.activity_id, "sceneId": request.scene_id}),
-            )
+            if request.scene_id.is_empty()
+                || request.scene_id.len() > 128
+                || request.data.trim().is_empty()
+            {
+                return Ok(bad_request());
+            }
+            let Some(sink) = &state.multiplay_client_logs else {
+                return Ok(service_unavailable());
+            };
+            let args = json!({"activityId": request.activity_id, "sceneId": request.scene_id});
+            if let Err(response) =
+                command_fields(state, uid, now, Action::UploadClientLog, args).await
+            {
+                return Ok(response);
+            }
+            if !sink
+                .save(uid, request.activity_id, request.scene_id, request.data)
+                .await
+            {
+                return Ok(service_unavailable());
+            }
+            return Ok(json_ok(
+                dtnext_contract::response::multiplay_upload_client_log_body(
+                    b"\"modified\":{},\"deleted\":{}",
+                    None,
+                ),
+            ));
         }
         _ => return Ok(bad_request()),
     };
@@ -216,6 +239,18 @@ async fn admission(
     args: Value,
 ) -> HttpResponse {
     let gateway = state.multiplay();
+    let policy = &state.multiplay_policy;
+    if args["activityId"] == dtnext_rules::multiplay::ID
+        && (policy.close
+            || policy.forbidden_for(uid, now) != 0
+            || (policy.match_close && action == Action::StartMatch))
+    {
+        let mut fields = json!({"result":1,"playerDataDelta":{"modified":{},"deleted":{}}});
+        if action != Action::StartMatch {
+            fields["team"] = Value::Null;
+        }
+        return value_response(fields);
+    }
     let address = if matches!(action, Action::CreateTeam | Action::StartMatch) {
         let Some(address) = gateway.address(host) else {
             return service_unavailable();
@@ -353,11 +388,22 @@ async fn status(
             });
         fields.insert("isFriend".into(), json!(is_friend));
     } else {
-        if state.multiplay().address(host).is_none() {
-            fields.insert("multiplayerClose".into(), json!(true));
-            fields.insert("multiplayerMatchClose".into(), json!(true));
-        }
-        fields.insert("multiplayerUploadLogClose".into(), json!(true));
+        let policy = &state.multiplay_policy;
+        let closed = fields
+            .get("multiplayerClose")
+            .and_then(Value::as_bool)
+            .unwrap_or(true)
+            || policy.close
+            || state.multiplay().address(host).is_none();
+        return json_ok(
+            dtnext_contract::response::multiplay_get_forbidden_status_body(
+                fields.get("frozen").and_then(Value::as_i64).unwrap_or(0),
+                policy.forbidden_for(uid, now),
+                closed,
+                closed || policy.match_close,
+                state.multiplay_client_logs.is_none(),
+            ),
+        );
     }
     value_response(Value::Object(fields))
 }
