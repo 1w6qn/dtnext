@@ -3874,8 +3874,9 @@ impl ShardWorker {
 
     fn crisis_get_info(&mut self, uid: &str, now: i64) -> ShardResult {
         let tables = self.resources.crisis.clone().unwrap_or_default();
-        self.crisis_transaction(uid, now, OP_CRISIS_GET_INFO, |player, _| {
-            let out = dtnext_rules::v1_get_info(&mut player.player, &tables, now);
+        self.crisis_transaction(uid, now, OP_CRISIS_GET_INFO, |player, package| {
+            let out = dtnext_rules::crisis::v1_get_info(&mut player.player, package, &tables, now)
+                .map_err(ShardError::from)?;
             let data =
                 serde_json::to_vec(&out.data).map_err(|e| ShardError::internal(e.to_string()))?;
             Self::tower_bytes(response::crisis_get_info_body(
@@ -3893,9 +3894,11 @@ impl ShardWorker {
         stage_id: &str,
         rune: Vec<String>,
         used_assist: bool,
+        stage_type: Option<i64>,
+        start_ts: Option<i64>,
     ) -> ShardResult {
         let tables = self.resources.crisis.clone().unwrap_or_default();
-        let battle_id = training_battle_id(now, uid);
+        let battle_id = random_battle_id();
         self.crisis_transaction(uid, now, OP_CRISIS_BATTLE_START, |player, _| {
             dtnext_rules::crisis::v1_battle_start_live(
                 &mut player.player,
@@ -3905,6 +3908,8 @@ impl ShardWorker {
                 &rune,
                 used_assist,
                 &battle_id,
+                stage_type,
+                start_ts,
             )
             .map_err(ShardError::from)?;
             let id =
@@ -3923,31 +3928,30 @@ impl ShardWorker {
         let tables = self.resources.crisis.clone().unwrap_or_default();
         let season_id = tables.v1_season_id();
         self.crisis_transaction(uid, now, OP_CRISIS_BATTLE_FINISH, |player, package| {
-            let before = crisis_assist_count(&mut player.player, "CrisisUseAssist", &season_id);
             let out = dtnext_rules::crisis::v1_battle_finish_live(
                 &mut player.player,
                 &tables,
                 now,
-                Some(data),
+                data,
             )
             .map_err(ShardError::from)?;
-            settle_crisis_assist_event(
-                &mut player.player,
-                package,
-                now,
-                "CrisisUseAssist",
-                &season_id,
-                before,
-            )
-            .map_err(ShardError::from)?;
+            if let Some(package) = package.filter(|_| out.cleared) {
+                dtnext_rules::medal_progress::settle_crisis_v1_medals(&mut player.player, package, now, &season_id)
+                    .map_err(ShardError::from)?;
+            }
             let update = serde_json::to_vec(
-                &serde_json::json!({"point":{"before":out.before,"after":out.after}}),
+                &serde_json::json!({
+                    "point": {"before": out.before, "after": out.after},
+                    "completeness": {"before": out.completeness_before, "after": out.completeness_after},
+                    "unlocked": out.unlocked,
+                }),
             )
             .map_err(|e| ShardError::internal(e.to_string()))?;
             Self::tower_bytes(response::crisis_battle_finish_body(
                 0,
                 out.score,
                 &update,
+                out.ts,
                 player.take_delta_part().as_bytes(),
             ))
         })
@@ -3959,45 +3963,46 @@ impl ShardWorker {
         now: i64,
         season_id: &str,
         task_id: Option<&str>,
-        point_id: Option<&str>,
+        point_id: Option<i64>,
         claim_all: bool,
+        stage_type: i64,
     ) -> ShardResult {
+        use dtnext_rules::crisis::{StageKind, V1Claim};
+
         let tables = self.resources.crisis.clone().unwrap_or_default();
-        let op = if claim_all {
-            OP_CRISIS_CHALLENGE_REWARD_ALL
-        } else if point_id.is_some() {
-            OP_CRISIS_CHALLENGE_REWARD_POINT
-        } else {
-            OP_CRISIS_CHALLENGE_REWARD_TASK
+        let kind = StageKind::try_from(stage_type).map_err(ShardError::from)?;
+        let (op, claim) = match (claim_all, point_id, task_id) {
+            (true, _, _) => (OP_CRISIS_CHALLENGE_REWARD_ALL, V1Claim::All),
+            (_, Some(point), _) => (OP_CRISIS_CHALLENGE_REWARD_POINT, V1Claim::Point(point)),
+            (_, _, Some(task)) => (OP_CRISIS_CHALLENGE_REWARD_TASK, V1Claim::Task(task)),
+            _ => return Err(ShardError::from(dtnext_rules::RuleError::bad_request("缺少危机合约 V1 挑战标识"))),
         };
-        self.crisis_transaction(uid, now, op, |player, _| {
-            let state = &mut player.player;
-            let out = if claim_all {
-                dtnext_rules::crisis::v1_challenge_reward_all_live(state, &tables, now, season_id)
-            } else if let Some(id) = point_id {
-                dtnext_rules::crisis::v1_challenge_reward_point_live(
-                    state, &tables, now, season_id, id,
-                )
-            } else {
-                dtnext_rules::crisis::v1_challenge_reward_task_live(
-                    state,
-                    &tables,
-                    now,
-                    season_id,
-                    task_id.unwrap_or_default(),
-                )
-            }
+        self.crisis_transaction(uid, now, op, |player, package| {
+            let out = dtnext_rules::crisis::v1_claim_live(
+                &mut player.player, package, &tables, now, season_id, kind, claim,
+            )
             .map_err(ShardError::from)?;
-            let items = Self::granted_items_json(&out.items)?;
+            if let Some(package) = package.filter(|_| !out.is_empty()) {
+                dtnext_rules::medal_progress::settle_crisis_v1_medals(
+                    &mut player.player, package, now, &tables.v1_season_id(),
+                ).map_err(ShardError::from)?;
+            }
+            let items = Self::granted_items_json(&out)?;
             let part = player.take_delta_part();
             Self::tower_bytes(match op {
                 OP_CRISIS_CHALLENGE_REWARD_ALL => {
                     response::crisis_challenge_reward_all_body(&items, part.as_bytes())
                 }
                 OP_CRISIS_CHALLENGE_REWARD_POINT => {
-                    response::crisis_challenge_reward_point_body(&items, part.as_bytes())
+                    response::crisis_challenge_reward_point_body(
+                        point_id.expect("point claim"), &items, part.as_bytes(),
+                    )
                 }
-                _ => response::crisis_challenge_reward_task_body(&items, part.as_bytes()),
+                _ => {
+                    let task = serde_json::to_vec(task_id.expect("task claim"))
+                        .map_err(|e| ShardError::internal(e.to_string()))?;
+                    response::crisis_challenge_reward_task_body(&task, &items, part.as_bytes())
+                }
             })
         })
     }
@@ -4045,26 +4050,28 @@ impl ShardWorker {
         })
     }
 
-    fn crisis_get_all_items(&mut self, uid: &str, _now: i64) -> ShardResult {
-        let player = self.player_mut(uid).map_err(anyhow_to_shard)?;
-        let body = dtnext_rules::v1_get_all_items(&mut player.player);
-        let shop =
-            serde_json::to_vec(&body["shop"]).map_err(|e| ShardError::internal(e.to_string()))?;
-        let boxes =
-            serde_json::to_vec(&body["box"]).map_err(|e| ShardError::internal(e.to_string()))?;
-        Self::tower_bytes(response::crisis_get_all_items_body(
-            &shop,
-            &boxes,
-            player.take_delta_part().as_bytes(),
-        ))
+    fn crisis_get_all_items(&mut self, uid: &str, now: i64) -> ShardResult {
+        let tables = self.resources.crisis.clone().unwrap_or_default();
+        self.crisis_transaction(uid, now, OP_CRISIS_GET_ALL_ITEMS, |player, package| {
+            let (items, shop, boxes) = dtnext_rules::crisis::v1_get_all_items_live(
+                &mut player.player, package, &tables, now,
+            ).map_err(ShardError::from)?;
+            let shop = serde_json::to_vec(&shop).map_err(|e| ShardError::internal(e.to_string()))?;
+            let boxes = serde_json::to_vec(&boxes).map_err(|e| ShardError::internal(e.to_string()))?;
+            Self::tower_bytes(response::crisis_get_all_items_body(
+                &Self::granted_items_json(&items)?, &shop, &boxes, player.take_delta_part().as_bytes(),
+            ))
+        })
     }
 
-    fn crisis_unlock_map_rank(&mut self, uid: &str, now: i64, map_id: &str) -> ShardResult {
+    fn crisis_unlock_map_rank(&mut self, uid: &str, now: i64, map_id: &str, level: Option<i64>) -> ShardResult {
         let tables = self.resources.crisis.clone().unwrap_or_default();
-        self.crisis_transaction(uid, now, OP_CRISIS_UNLOCK_MAP_RANK, |player, _| {
-            dtnext_rules::crisis::v1_unlock_map_rank_live(&mut player.player, &tables, map_id)
-                .map_err(ShardError::from)?;
+        self.crisis_transaction(uid, now, OP_CRISIS_UNLOCK_MAP_RANK, |player, package| {
+            let items = dtnext_rules::crisis::v1_unlock_map_rank_live(
+                &mut player.player, package, &tables, now, map_id, level,
+            ).map_err(ShardError::from)?;
             Self::tower_bytes(response::crisis_unlock_map_rank_body(
+                &Self::granted_items_json(&items)?,
                 player.take_delta_part().as_bytes(),
             ))
         })
@@ -4075,17 +4082,25 @@ impl ShardWorker {
         uid: &str,
         now: i64,
         season_id: &str,
-        rune_id: &str,
+        stage_id: Option<&str>,
+        rune_ids: &[String],
     ) -> ShardResult {
         let tables = self.resources.crisis.clone().unwrap_or_default();
-        self.crisis_transaction(uid, now, OP_CRISIS_UNLOCK_RUNE, |player, _| {
+        self.crisis_transaction(uid, now, OP_CRISIS_UNLOCK_RUNE, |player, package| {
             dtnext_rules::crisis::v1_unlock_rune_live(
                 &mut player.player,
                 &tables,
+                now,
                 season_id,
-                rune_id,
+                stage_id,
+                rune_ids,
             )
             .map_err(ShardError::from)?;
+            if let Some(package) = package {
+                dtnext_rules::medal_progress::settle_crisis_v1_medals(
+                    &mut player.player, package, now, &tables.v1_season_id(),
+                ).map_err(ShardError::from)?;
+            }
             Self::tower_bytes(response::crisis_unlock_rune_body(
                 player.take_delta_part().as_bytes(),
             ))

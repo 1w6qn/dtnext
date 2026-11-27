@@ -42,8 +42,7 @@
 //!
 //! 限时获得类模板（`GotCharsBeforeTime` / `GotItemBeforeTime`）比对「获得时间 ≤ 参数里的截止时间」：
 //! 干员取 `troop.chars[].gainTime`，物品取 `skin.skinTs` / `background.bgs[].unlock` /
-//! `avatar.avatar_icon[].ts`（家具等没有时间戳的品类不回算）；`CrisisStageScoreSome` 用
-//! `crisis.season.<season>.{permanent,temporary}.point` 比评价门槛（轮换地点用 temporary）。
+//! `avatar.avatar_icon[].ts`（家具等没有时间戳的品类不回算）。
 //!
 //! 保全派驻（`PassTower`）的隐藏章要求「整局保全工作没有出现失误」，官方存档没有这项记录，
 //! 因此由塔的结算路径把「无失误通关」写进服务端专用分区 `dnExt.tower.noMistake.<towerId>`，
@@ -560,7 +559,7 @@ fn load_crisis_v2(state: &mut PlayerState) -> HashMap<String, CrisisV2Season> {
     out
 }
 
-/// 危机合约 V1 存档快照：赛季 id → 常驻任务完成集合、永久词条等级。
+/// 危机合约 V1 存档快照：赛季 id → 常驻任务领奖集合、永久词条状态。
 fn load_crisis_v1(state: &mut PlayerState) -> HashMap<String, CrisisV1Season> {
     let mut out = HashMap::new();
     let Some(Value::Object(seasons)) = state.get(&["crisis", "season"]) else {
@@ -575,7 +574,7 @@ fn load_crisis_v1(state: &mut PlayerState) -> HashMap<String, CrisisV1Season> {
             .and_then(|c| c.get("taskList"))
         {
             for (task_id, task) in tasks {
-                if task.get("fts").and_then(Value::as_i64).unwrap_or(0) > 0 {
+                if task.get("rts").and_then(Value::as_i64).unwrap_or(-1) >= 0 {
                     season.tasks_done.insert(task_id.clone());
                 }
             }
@@ -1279,6 +1278,18 @@ pub fn settle_crisis_assist_medals(
     .finished_ids)
 }
 
+pub fn settle_crisis_v1_medals(
+    state: &mut PlayerState,
+    pkg: &Package,
+    now: i64,
+    season_id: &str,
+) -> Result<(), RuleError> {
+    if !season_id.is_empty() {
+        refresh_medals_inner(state, pkg, now, MedalScope::CrisisV1(season_id))?;
+    }
+    Ok(())
+}
+
 /// 购买事件只结算由官方 BasicInfo.TemplateShopId 精确指向当前商店的活动消费章。
 pub fn settle_activity_coin_medals(
     state: &mut PlayerState,
@@ -1719,8 +1730,7 @@ fn evaluate(
             })
         }
         "CrisisStageScoreSome" => {
-            // param = [赛季 id, 关卡 id（轮换地点是分号列表）, 评价类型, 分数门槛]：
-            // 常驻地点比对 `crisis.season.<season>.permanent.point`，轮换地点比对 `temporary.point`。
+            // param = [赛季 id, 关卡 id（可为分号列表）, 评价类型, 分数门槛]。
             let season_id = param.first().map(String::as_str).unwrap_or("");
             let stages = param.get(1).map(String::as_str).unwrap_or("");
             let threshold = param.get(3).and_then(|raw| raw.trim().parse::<i64>().ok());
@@ -1740,10 +1750,13 @@ fn evaluate(
             else {
                 return None;
             };
+            let scores = crate::ext::ext_get(state, &["crisis", "v1Progress", season_id, "scores"]);
             let score = if stages.contains(';') {
-                temporary
+                scores.as_ref().map_or(temporary, |scores| {
+                    stages.split(';').filter_map(|stage| scores[stage].as_i64()).max().unwrap_or(-1)
+                })
             } else {
-                permanent
+                scores.as_ref().and_then(|scores| scores[stages].as_i64()).unwrap_or(permanent)
             };
             Some(Derived::Progress {
                 progress: i64::from(score >= threshold),
@@ -2768,7 +2781,7 @@ fn evaluate_progress(
         }
         "CrisisTaskSome" => {
             // param = [赛季 id, 分号分隔的常驻任务 id 清单, 目标任务数]；
-            // 完成 = permanent.challenge.taskList.<id>.fts > 0。
+            // 领取奖励后计入完成数。
             let season_id = param.first().map(String::as_str).unwrap_or("");
             let tasks = param.get(1).map(String::as_str).unwrap_or("");
             if season_id.is_empty() || tasks.is_empty() {
@@ -2787,9 +2800,16 @@ fn evaluate_progress(
                 .count() as i64;
             Some((hits, param_num(param, 2, 0)))
         }
+        "CrisisTempClearSome" => {
+            let season_id = param.first()?;
+            let rotations = param.get(1)?;
+            let completed = crate::ext::ext_get(state, &["crisis", "v1Progress", season_id, "completedRotations"])?;
+            let hits = rotations.split(';').filter(|round| completed[*round].as_bool() == Some(true)).count() as i64;
+            Some((hits, param_num(param, 2, 0)))
+        }
         "CrisisUnlockPermRuneSome" => {
             // param = [赛季 id, 分号分隔的 3 级词条 id 清单, 目标词条数]；
-            // 解锁 = permanent.rune.<id> 等级 ≥ 1（官服档实证：进度 = 清单内已解锁数）。
+            // 合约状态最低位代表已解锁。
             let season_id = param.first().map(String::as_str).unwrap_or("");
             let runes = param.get(1).map(String::as_str).unwrap_or("");
             if season_id.is_empty() || runes.is_empty() {
@@ -2804,7 +2824,7 @@ fn evaluate_progress(
             let hits = runes
                 .split(';')
                 .filter(|rune| !rune.is_empty())
-                .filter(|rune| season.rune_levels.get(*rune).copied().unwrap_or(0) >= 1)
+                .filter(|rune| season.rune_levels.get(*rune).is_some_and(|mask| mask & 1 != 0))
                 .count() as i64;
             Some((hits, param_num(param, 2, 0)))
         }
@@ -3318,6 +3338,7 @@ enum MedalScope<'a> {
         template: &'a str,
         season_id: &'a str,
     },
+    CrisisV1(&'a str),
     ActivityShop(&'a str),
     Ids(&'a [&'a str]),
     ArkOdc(&'a str),
@@ -3417,6 +3438,11 @@ impl MedalScope<'_> {
             } => {
                 def.template == template
                     && def.params.first().map(String::as_str) == Some(season_id)
+            }
+            Self::CrisisV1(season_id) => {
+                matches!(def.template.as_str(), "CrisisStageScoreSome" | "CrisisStageScoreBeforeTime"
+                    | "CrisisTaskSome" | "CrisisUnlockPermRuneSome" | "CrisisTempClearSome" | "CrisisUseAssist")
+                    && def.params.first().is_some_and(|id| id == season_id)
             }
             Self::Rl06Ending => {
                 matches!(def.template.as_str(), "Rlv2EndingCollect" | "Rlv2EndingWithModeGrade")

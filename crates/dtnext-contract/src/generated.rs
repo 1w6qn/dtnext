@@ -11083,6 +11083,8 @@ pub mod request {
     pub struct CrisisV1BattleStartRequest {
         pub stage_id: String,
         pub rune: Vec<String>,
+        pub stage_type: serde_json::Value,
+        pub start_ts: Option<i64>,
     }
 
     impl CrisisV1BattleStartRequest {
@@ -11093,6 +11095,8 @@ pub mod request {
             Ok(Self {
                 stage_id: body.required_string(&["stageId"])?,
                 rune: body.required_string_list(&["rune"])?,
+                stage_type: body.json(&["stageType"])?,
+                start_ts: body.i64(&["startTs"])?,
             })
         }
     }
@@ -11121,7 +11125,8 @@ pub mod request {
     /// /crisis/challengeRewardAll 的请求体（CrisisV1ChallengeRewardAllRequest；body mode optional-object）。
     #[derive(Debug, Clone, Default, PartialEq)]
     pub struct CrisisV1ChallengeRewardAllRequest {
-        pub season_id: String,
+        pub season_id: Option<String>,
+        pub stage_type: serde_json::Value,
     }
 
     impl CrisisV1ChallengeRewardAllRequest {
@@ -11130,7 +11135,8 @@ pub mod request {
         pub fn parse(bytes: &[u8]) -> Result<Self, BodyError> {
             let body = Body::parse(bytes, Self::BODY_MODE)?;
             Ok(Self {
-                season_id: body.required_string(&["seasonId"])?,
+                season_id: body.string(&["seasonId"])?,
+                stage_type: body.json(&["cType"])?,
             })
         }
     }
@@ -11138,8 +11144,10 @@ pub mod request {
     /// /crisis/challengeRewardPoint 的请求体（CrisisV1ChallengeRewardPointRequest；body mode optional-object）。
     #[derive(Debug, Clone, Default, PartialEq)]
     pub struct CrisisV1ChallengeRewardPointRequest {
-        pub season_id: String,
-        pub point_id: String,
+        pub season_id: Option<String>,
+        pub point_id: Option<String>,
+        pub point: Option<i64>,
+        pub stage_type: serde_json::Value,
     }
 
     impl CrisisV1ChallengeRewardPointRequest {
@@ -11148,8 +11156,10 @@ pub mod request {
         pub fn parse(bytes: &[u8]) -> Result<Self, BodyError> {
             let body = Body::parse(bytes, Self::BODY_MODE)?;
             Ok(Self {
-                season_id: body.required_string(&["seasonId"])?,
-                point_id: body.required_string(&["pointId"])?,
+                season_id: body.string(&["seasonId"])?,
+                point_id: body.string(&["pointId"])?,
+                point: body.i64(&["point"])?,
+                stage_type: body.json(&["cType"])?,
             })
         }
     }
@@ -11157,8 +11167,9 @@ pub mod request {
     /// /crisis/challengeRewardTask 的请求体（CrisisV1ChallengeRewardTaskRequest；body mode optional-object）。
     #[derive(Debug, Clone, Default, PartialEq)]
     pub struct CrisisV1ChallengeRewardTaskRequest {
-        pub season_id: String,
+        pub season_id: Option<String>,
         pub task_id: String,
+        pub stage_type: serde_json::Value,
     }
 
     impl CrisisV1ChallengeRewardTaskRequest {
@@ -11167,8 +11178,9 @@ pub mod request {
         pub fn parse(bytes: &[u8]) -> Result<Self, BodyError> {
             let body = Body::parse(bytes, Self::BODY_MODE)?;
             Ok(Self {
-                season_id: body.required_string(&["seasonId"])?,
+                season_id: body.string(&["seasonId"])?,
                 task_id: body.required_string(&["taskId"])?,
+                stage_type: body.json(&["cType"])?,
             })
         }
     }
@@ -11204,14 +11216,17 @@ pub mod request {
     /// /crisis/getInfo 的请求体（CrisisV1GetInfoRequest；body mode optional-object）。
     #[derive(Debug, Clone, Default, PartialEq)]
     pub struct CrisisV1GetInfoRequest {
+        pub keys: Option<Vec<String>>,
     }
 
     impl CrisisV1GetInfoRequest {
         pub const BODY_MODE: BodyMode = BodyMode::OptionalObject;
 
         pub fn parse(bytes: &[u8]) -> Result<Self, BodyError> {
-            let _body = Body::parse(bytes, Self::BODY_MODE)?;
-            Ok(Self::default())
+            let body = Body::parse(bytes, Self::BODY_MODE)?;
+            Ok(Self {
+                keys: body.string_list(&["keys"])?,
+            })
         }
     }
 
@@ -11219,6 +11234,7 @@ pub mod request {
     #[derive(Debug, Clone, Default, PartialEq)]
     pub struct CrisisV1UnlockMapRankRequest {
         pub map_id: String,
+        pub level: Option<i64>,
     }
 
     impl CrisisV1UnlockMapRankRequest {
@@ -11228,6 +11244,7 @@ pub mod request {
             let body = Body::parse(bytes, Self::BODY_MODE)?;
             Ok(Self {
                 map_id: body.required_string(&["mapId"])?,
+                level: body.i64(&["lv"])?,
             })
         }
     }
@@ -11236,7 +11253,8 @@ pub mod request {
     #[derive(Debug, Clone, Default, PartialEq)]
     pub struct CrisisV1UnlockRuneRequest {
         pub season_id: String,
-        pub rune_id: String,
+        pub rune_id: serde_json::Value,
+        pub stage_id: Option<String>,
     }
 
     impl CrisisV1UnlockRuneRequest {
@@ -11246,7 +11264,8 @@ pub mod request {
             let body = Body::parse(bytes, Self::BODY_MODE)?;
             Ok(Self {
                 season_id: body.required_string(&["seasonId"])?,
-                rune_id: body.required_string(&["runeId"])?,
+                rune_id: body.required_json(&["runeId"])?,
+                stage_id: body.string(&["stageId"])?,
             })
         }
     }
@@ -19715,11 +19734,12 @@ pub mod response {
     }
 
     /// /crisis/battleFinish 的响应体（成功状态 200）。
-    pub fn crisis_battle_finish_body(result: i64, score: i64, update_info: &[u8], delta: &[u8]) -> Vec<u8> {
+    pub fn crisis_battle_finish_body(result: i64, score: i64, update_info: &[u8], ts: i64, delta: &[u8]) -> Vec<u8> {
         body(&[
             ("result", Part::I64(result)),
             ("score", Part::I64(score)),
             ("updateInfo", Part::Json(update_info)),
+            ("ts", Part::I64(ts)),
             ("playerDataDelta", Part::Delta(delta)),
         ])
     }
@@ -19752,24 +19772,27 @@ pub mod response {
     }
 
     /// /crisis/challengeRewardPoint 的响应体（成功状态 200）。
-    pub fn crisis_challenge_reward_point_body(items: &[u8], delta: &[u8]) -> Vec<u8> {
+    pub fn crisis_challenge_reward_point_body(point: i64, items: &[u8], delta: &[u8]) -> Vec<u8> {
         body(&[
+            ("point", Part::I64(point)),
             ("items", Part::Json(items)),
             ("playerDataDelta", Part::Delta(delta)),
         ])
     }
 
     /// /crisis/challengeRewardTask 的响应体（成功状态 200）。
-    pub fn crisis_challenge_reward_task_body(items: &[u8], delta: &[u8]) -> Vec<u8> {
+    pub fn crisis_challenge_reward_task_body(task_id: &[u8], items: &[u8], delta: &[u8]) -> Vec<u8> {
         body(&[
+            ("taskId", Part::Json(task_id)),
             ("items", Part::Json(items)),
             ("playerDataDelta", Part::Delta(delta)),
         ])
     }
 
     /// /crisis/getAllItems 的响应体（成功状态 200）。
-    pub fn crisis_get_all_items_body(shop: &[u8], boxes: &[u8], delta: &[u8]) -> Vec<u8> {
+    pub fn crisis_get_all_items_body(items: &[u8], shop: &[u8], boxes: &[u8], delta: &[u8]) -> Vec<u8> {
         body(&[
+            ("items", Part::Json(items)),
             ("shop", Part::Json(shop)),
             ("box", Part::Json(boxes)),
             ("playerDataDelta", Part::Delta(delta)),
@@ -19796,8 +19819,9 @@ pub mod response {
     }
 
     /// /crisis/unlockMapRank 的响应体（成功状态 200）。
-    pub fn crisis_unlock_map_rank_body(delta: &[u8]) -> Vec<u8> {
+    pub fn crisis_unlock_map_rank_body(items: &[u8], delta: &[u8]) -> Vec<u8> {
         body(&[
+            ("items", Part::Json(items)),
             ("playerDataDelta", Part::Delta(delta)),
         ])
     }

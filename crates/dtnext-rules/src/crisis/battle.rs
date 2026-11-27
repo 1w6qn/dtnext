@@ -11,7 +11,7 @@ pub fn v2_battle_start_live(
     battle_id: &str,
 ) -> Result<(), RuleError> {
     let mut draft = state.fork();
-    discard_obsolete_pending(&mut draft, tables)?;
+    discard_obsolete_pending(&mut draft, tables, now)?;
     start(
         &mut draft,
         tables,

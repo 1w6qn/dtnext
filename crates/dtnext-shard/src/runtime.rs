@@ -2581,9 +2581,19 @@ pub(super) fn run_shard(
                 stage_id,
                 rune,
                 used_assist,
+                stage_type,
+                start_ts,
                 reply,
             } => {
-                let out = worker.crisis_battle_start(&uid, now, &stage_id, rune, used_assist);
+                let out = worker.crisis_battle_start(
+                    &uid,
+                    now,
+                    &stage_id,
+                    rune,
+                    used_assist,
+                    stage_type,
+                    start_ts,
+                );
                 let _ = reply.send(out);
             }
             ShardRequest::CrisisBattleFinish {
@@ -2602,6 +2612,7 @@ pub(super) fn run_shard(
                 task_id,
                 point_id,
                 claim_all,
+                stage_type,
                 reply,
             } => {
                 let out = worker.crisis_challenge_reward(
@@ -2609,8 +2620,9 @@ pub(super) fn run_shard(
                     now,
                     &season_id,
                     task_id.as_deref(),
-                    point_id.as_deref(),
+                    point_id,
                     claim_all,
+                    stage_type,
                 );
                 let _ = reply.send(out);
             }
@@ -2637,19 +2649,27 @@ pub(super) fn run_shard(
                 uid,
                 now,
                 map_id,
+                level,
                 reply,
             } => {
-                let out = worker.crisis_unlock_map_rank(&uid, now, &map_id);
+                let out = worker.crisis_unlock_map_rank(&uid, now, &map_id, level);
                 let _ = reply.send(out);
             }
             ShardRequest::CrisisUnlockRune {
                 uid,
                 now,
                 season_id,
-                rune_id,
+                stage_id,
+                rune_ids,
                 reply,
             } => {
-                let out = worker.crisis_unlock_rune(&uid, now, &season_id, &rune_id);
+                let out = worker.crisis_unlock_rune(
+                    &uid,
+                    now,
+                    &season_id,
+                    stage_id.as_deref(),
+                    &rune_ids,
+                );
                 let _ = reply.send(out);
             }
             ShardRequest::CrisisV2GetInfo { uid, now, reply } => {
