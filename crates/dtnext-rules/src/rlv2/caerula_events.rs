@@ -7,8 +7,69 @@ const DISPATCH: &[&str] = &["rlv2", "run", "caerulaDispatch"];
 const EXCHANGE_CHOICE: &str = "choice_ro2_sacrifice_1";
 const DISPATCH_CHOICE: &str = "choice_ro2_expedition_1";
 
+pub(super) fn encounter_relic(choice: &str, now: i64, event: &str) -> Option<&'static str> {
+    if choice != "choice_ro2_1_1" {
+        return None;
+    }
+    let mut rng = SeededRng::new(seed(now, THEME, &format!("tidewatcher|{event}")));
+    Some(["rogue_2_relic_fight_38", "rogue_2_relic_fight_39"][rng_below(&mut rng, 2)])
+}
+
+pub(super) fn project_terminal(
+    state: &mut PlayerState,
+    current: &Value,
+    scene: &mut Value,
+    event: &str,
+    now: i64,
+) {
+    if scene["id"].as_str() != Some("scene_ro2_6_1") {
+        return;
+    }
+    let cleared = super::caerula_archive::has_cleared(state, current);
+    let mut rng = SeededRng::new(seed(now, THEME, &format!("terminal|{event}")));
+    let hidden = ["choice_ro2_6_2", "choice_ro2_6_3", "choice_ro2_6_4", "choice_ro2_6_5"]
+        [rng_below(&mut rng, 4)];
+    for branch in ["choices", "choiceAdditional"] {
+        if let Some(options) = scene[branch].as_object_mut() {
+            options.retain(|id, _| if cleared { id != hidden } else { id == "choice_ro2_6_5" });
+        }
+    }
+}
+
 pub(super) fn scene_options(scene: &str) -> Option<Vec<String>> {
     let choices: &[&str] = match scene {
+        "scene_ro2_ent1_enter" => &["choice_ro2_ent1_1", "choice_ro2_ent1_8"],
+        "scene_ro2_ent1_1" => &["choice_ro2_ent1_9", "choice_ro2_ent1_8"],
+        "scene_ro2_ent1_2" => &["choice_ro2_ent1_2"],
+        "scene_ro2_ent1_3" => &["choice_ro2_ent1_3"],
+        "scene_ro2_ent1_4" => &["choice_ro2_ent1_4"],
+        "scene_ro2_ent1_5" => &["choice_ro2_ent1_5"],
+        "scene_ro2_ent1_6" => &["choice_ro2_ent1_6"],
+        "scene_ro2_ent1_7" => &["choice_ro2_ent1_7"],
+        "scene_ro2_ent1_8" => &["choice_ro2_ent1_10"],
+        "scene_ro2_1_enter" => &["choice_ro2_1_1", "choice_ro2_1_2", "choice_ro2_1_3"],
+        "scene_ro2_4_enter" => &["choice_ro2_4_1", "choice_ro2_4_2", "choice_ro2_4_3"],
+        "scene_ro2_5_enter" => &["choice_ro2_5_1", "choice_ro2_5_2", "choice_ro2_5_3"],
+        "scene_ro2_6_enter" => &["choice_ro2_6_1", "choice_ro2_6_10"],
+        "scene_ro2_6_1" => &["choice_ro2_6_2", "choice_ro2_6_3", "choice_ro2_6_4", "choice_ro2_6_5"],
+        "scene_ro2_6_2" => &["choice_ro2_6_6"],
+        "scene_ro2_6_3" => &["choice_ro2_6_7"],
+        "scene_ro2_6_4" => &["choice_ro2_6_8"],
+        "scene_ro2_6_5" => &["choice_ro2_6_9"],
+        "scene_ro2_blood1_enter" => &["choice_ro2_blood1_1", "choice_ro2_blood1_2"],
+        "scene_ro2_liar1_enter" => &["choice_ro2_liar1_1", "choice_ro2_liar1_2"],
+        "scene_ro2_liar2_enter" => &["choice_ro2_liar2_1", "choice_ro2_liar2_2", "choice_leave"],
+        "scene_ro2_liar2_1" => &["choice_ro2_liar2_3"],
+        "scene_ro2_liar2_2" => &["choice_ro2_liar2_4", "choice_ro2_liar2_5"],
+        "scene_ro2_san1_enter" => &["choice_ro2_san1_1", "choice_ro2_san1_2", "choice_ro2_san1_3"],
+        "scene_ro2_san1_2" => &["choice_ro2_san1_4"],
+        "scene_ro2_1_1" | "scene_ro2_1_2" | "scene_ro2_1_3" |
+        "scene_ro2_4_1" | "scene_ro2_4_2" | "scene_ro2_4_3" |
+        "scene_ro2_5_1" | "scene_ro2_5_2" | "scene_ro2_5_3" |
+        "scene_ro2_6_6" | "scene_ro2_6_7" |
+        "scene_ro2_blood1_1" | "scene_ro2_blood1_2" |
+        "scene_ro2_liar1_1" | "scene_ro2_liar1_2" |
+        "scene_ro2_san1_1" | "scene_ro2_san1_3" => &["choice_leave"],
         "scene_ro2_sacrifice_enter" => &[EXCHANGE_CHOICE, "choice_ro2_sacrifice_2"],
         "scene_ro2_expedition_enter" => &[DISPATCH_CHOICE, "choice_ro2_expedition_2"],
         "scene_ro2_expedition_1"
@@ -33,6 +94,8 @@ fn exchange_rarity(detail: &Record<'_>, id: &str) -> Option<i64> {
 
 pub(super) fn choice_available(detail: &Record<'_>, current: &Value, choice: &str) -> Option<bool> {
     match choice {
+        "choice_ro2_liar2_1" => Some(super::blackstream::has_relic(current, "rogue_2_relic_grace_60")),
+        "choice_ro2_liar2_2" => Some(super::blackstream::has_relic(current, "rogue_2_relic_grace_81")),
         EXCHANGE_CHOICE => Some(
             current["inventory"]["relic"]
                 .as_object()
@@ -110,7 +173,7 @@ pub(super) fn resolve_exchange(
         let rarity = exchange_rarity(&detail, offered)
             .ok_or_else(|| RuleError::bad_request("该收藏品不可交换"))?;
         let pool_config = active_pool_config(&mut candidate, THEME)?;
-        let all = item_pool(&detail, THEME, "relic");
+        let all = super::caerula_archive::pool(&mut candidate, &detail, &current, "relic");
         let pool: Vec<_> = all
             .into_iter()
             .filter(|id| {

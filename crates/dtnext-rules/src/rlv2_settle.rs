@@ -166,7 +166,7 @@ fn game_settle_inner(
     if theme == "rogue_2" && success == 1 {
         let detail = pkg.record(RLV2_TABLE, RLV2_DETAILS, &theme)
             .ok_or_else(|| RuleError::internal("水月与深蓝之树主题缺失"))?;
-        crate::rlv2::caerula_story::record_clear(&detail, &mut outer, &brief, now)?;
+        crate::rlv2::caerula_story::record_clear(state, &detail, &mut outer, &brief, now)?;
     }
     if theme == "rogue_6" {
         crate::rlv2::blackstream_progress::settle(state, pkg, &mut outer, &current, &brief, success == 1, now)?;

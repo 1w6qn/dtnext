@@ -489,7 +489,9 @@ pub(super) fn sky_shop(
     let visited = ["rlv2", "run", "jiyuanShopVisited"];
     let first = crate::ext::ext_get_i64(state, &visited).is_none();
     crate::ext::ext_set_i64(state, &visited, 1)?;
+    let event_index = next_event_index(state)?;
     let mut shop = build_shop_content(
+        state,
         detail,
         pkg,
         current,
@@ -498,7 +500,7 @@ pub(super) fn sky_shop(
         &Value::Null,
         &[],
         now,
-        next_event_index(state)?,
+        event_index,
         0,
         None,
     );

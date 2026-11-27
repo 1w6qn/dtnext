@@ -25,6 +25,10 @@ pub struct BattleOutcome {
     pub blackstream_artifact_kills: i64,
     pub blackstream_hp_left: Option<i64>,
     pub caerula_knight_lost: bool,
+    pub caerula_healing: i64,
+    pub caerula_drifter_escapes: i64,
+    pub caerula_endbook_facts: u8,
+    pub caerula_relic_kills: i64,
 }
 
 impl BattleOutcome {
@@ -32,7 +36,7 @@ impl BattleOutcome {
         self.complete_state == 3
     }
 
-    fn victory(&self) -> bool {
+    pub(super) fn victory(&self) -> bool {
         self.complete_state >= 2
     }
 }
@@ -535,7 +539,10 @@ fn start_queued_battle_inner(
         .ok_or_else(|| RuleError::bad_request("战斗事件数据无效"))?;
     battle.insert("state".to_string(), json!(1));
     if theme == "rogue_2" {
-        let current = state.get(&["rlv2", "current"]).ok_or_else(|| RuleError::internal("对局状态缺失"))?;
+        let mut current = state.get(&["rlv2", "current"]).ok_or_else(|| RuleError::internal("对局状态缺失"))?;
+        if super::caerula_combat::update_battle_layers(pkg, &mut current, None) {
+            state.set_value(&["rlv2", "current", "inventory", "relic"], current["inventory"]["relic"].clone())?;
+        }
         let detail = pkg.record(RLV2_TABLE, RLV2_DETAILS, &theme).ok_or_else(|| RuleError::internal("水月主题配置缺失"))?;
         let (dice, boxes) = super::caerula_combat::start_values(pkg, &detail, &current, &mut player, &stage, zone, now, 0);
         let mut runes = super::training_effects::battle_runes(state, pkg, &theme, zone);
@@ -691,9 +698,35 @@ pub fn battle_finish_with_data(
             .and_then(Value::as_i64)
             .filter(|left| *left >= 0),
         caerula_knight_lost: super::caerula_story::knight_lost(&report),
+        caerula_healing: report.pointer("/battleData/stats/totalHeal")
+            .and_then(Value::as_f64).map_or(0, |heal| (heal.max(0.0) * 1000.0).round() as i64),
+        caerula_drifter_escapes: super::caerula_archive::drifter_escapes(&report),
+        caerula_endbook_facts: super::caerula_story::endbook_battle_facts(&report),
+        caerula_relic_kills: logged_counter(&report, super::caerula_combat::BATTLE_KILL_COUNTER),
     };
     let finish = battle_finish(state, pkg, now, &outcome)?;
     Ok((outcome, finish))
+}
+
+pub(super) fn logged_counter(report: &Value, suffix: &str) -> i64 {
+    let info = &report["battleData"]["stats"]["extraBattleInfo"];
+    let values = info
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter_map(|entry| Some((entry["Key"].as_str()?, &entry["Value"])));
+    let keyed = info
+        .as_object()
+        .into_iter()
+        .flatten()
+        .map(|(key, value)| (key.as_str(), value));
+    values
+        .chain(keyed)
+        .filter(|(key, _)| key.rsplit(',').next() == Some(suffix))
+        .filter_map(|(_, value)| value.as_i64())
+        .max()
+        .unwrap_or(0)
+        .clamp(0, 999)
 }
 
 /// 结算一场集成战略战斗（已拿到权威结果，WAL 重放直接走这里）。
@@ -834,12 +867,24 @@ fn battle_finish_inner(
                 || (!outcome.give_up && !outcome.interrupt))
     };
     let mut battle_damage = (0_i64, 0_i64);
+    let mut caerula_battle = super::caerula_combat::PostBattle::default();
     if theme == "rogue_2" {
         let mut current = state.get(&["rlv2", "current"]).ok_or_else(|| RuleError::internal("对局状态缺失"))?;
-        let before = super::caerula_commission::resource(&player, &current);
-        battle_damage = super::caerula_combat::finish(state, pkg, &mut current, &mut player, zone, outcome)?;
-        if player["property"]["hp"]["current"].as_i64() == Some(0) { victory = false; }
-        super::caerula_commission::resources(&mut player, &current, before);
+        caerula_battle = super::caerula_combat::finish(
+            state, pkg, &mut current, &mut player, zone, outcome,
+            !final_battle && !zone_end && node_type & 4 == 0,
+        )?;
+        battle_damage = caerula_battle.damage;
+        super::caerula_archive::lose_hp(state, caerula_battle.hp_cost);
+        if caerula_battle.protected || player["property"]["hp"]["current"].as_i64() == Some(0) {
+            victory = false;
+        }
+        for (kind, count) in [("GOLD", caerula_battle.gold), ("POPULATION", caerula_battle.hope)] {
+            if count > 0 {
+                super::caerula_modes::progress(pkg, &current, &mut player, "ITEM_GET", kind, count);
+            }
+        }
+        super::caerula_archive::battle(state, pkg, &snapshot, outcome, stage, victory, battle_damage.1)?;
         super::caerula_commission::battle_dice(&mut player, &pending[position], outcome);
         super::caerula_commission::battle(pkg, &mut player, &snapshot, outcome, victory);
         if victory && snapshot["caerulaHighmore"].as_bool() == Some(true) {
@@ -1116,6 +1161,7 @@ fn battle_finish_inner(
         || candle_trial
         || jiyuan_duel
         || recovered > 0
+        || caerula_battle.protected
     {
         let Some(detail) = pkg.record(RLV2_TABLE, RLV2_DETAILS, &theme) else {
             return Err(RuleError::bad_request(format!("未知集成战略主题：{theme}")));
@@ -1161,6 +1207,8 @@ fn battle_finish_inner(
             );
             if theme == "rogue_2" {
                 run_counter_add(state, &["expEarned"], earn["exp"].as_i64().unwrap_or(0));
+                run_counter_add(state, &["hopeGained"], earn["populationMax"].as_i64().unwrap_or(0));
+                super::caerula_archive::record_capacity(state, &property)?;
                 if let Some(current) = state.get(&["rlv2", "current"]) {
                     super::caerula_modes::progress(pkg, &current, &mut player, "ITEM_GET", "POPULATION", earn["populationMax"].as_i64().unwrap_or(0));
                 }
@@ -1193,12 +1241,15 @@ fn battle_finish_inner(
         if recovered > 0 {
             earn["hp"] = json!(earn["hp"].as_i64().unwrap_or(0) + recovered);
         }
-        if theme == "rogue_2" && victory {
-            if let Some(current) = state.get(&["rlv2", "current"]) {
-                super::caerula_progress::battle_recovery(
-                    state, pkg, &current, &mut property, &mut earn, battle_damage.1 == 0,
-                );
-            }
+        if caerula_battle.hp != 0 {
+            earn["hp"] = json!(earn["hp"].as_i64().unwrap_or(0) + caerula_battle.hp);
+        }
+        if caerula_battle.hope != 0 {
+            earn["populationMax"] = json!(earn["populationMax"].as_i64().unwrap_or(0) + caerula_battle.hope);
+        }
+        if theme == "rogue_2" && victory && battle_damage.1 == 0 {
+            let hp = property["hp"]["current"].as_i64().unwrap_or(0) - caerula_battle.hp;
+            super::caerula_progress::perfect_battle_shield(state, &mut property, &mut earn, hp);
         }
         if theme == "rogue_6"
             && (victory || duel || recovered > 0)
@@ -1316,7 +1367,7 @@ fn battle_finish_inner(
         })
     } else {
         let success = if victory { 1 } else { 0 };
-        if battle_damage != (0, 0) {
+        if theme == "rogue_2" {
             state.set_value(
                 &["rlv2", "current", "player", "property"],
                 player["property"].clone(),
@@ -1326,6 +1377,9 @@ fn battle_finish_inner(
             if let Some(ending) = ending {
                 player["toEnding"] = json!(ending);
                 state.set_value(&["rlv2", "current", "player", "toEnding"], json!(ending))?;
+                if theme == "rogue_2" {
+                    super::caerula_story::record_endbook_battle(state, stage, &ending, outcome.caerula_endbook_facts)?;
+                }
             }
             if theme == "rogue_2" {
                 if let Some(current) = state.get(&["rlv2", "current"]) {

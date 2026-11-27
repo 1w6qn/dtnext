@@ -254,7 +254,8 @@ fn choice_deterministic_items(
         let mut candidates = super::blackstream_relics::pool(state, detail, current, source);
         if candidates.is_empty() { candidates.extend(super::blackstream_relics::fallback(current)); }
         candidates
-    } else { item_pool(detail, theme, kind) };
+    } else if theme == "rogue_2" { super::caerula_archive::pool(state, detail, current, kind) }
+    else { item_pool(detail, theme, kind) };
     if pool.is_empty() {
         return Vec::new();
     }
@@ -305,7 +306,9 @@ fn apply_choice_cost(
     choice: &ChoiceData,
     now: i64,
 ) -> Result<(), RuleError> {
-    let Some(loss) = tagged_loss(&choice.description) else {
+    let Some(loss) = tagged_loss(&choice.description).or_else(|| {
+        (theme == "rogue_2" && choice.description.contains("消耗所有源石锭")).then(|| "所有".to_owned())
+    }) else {
         return Ok(());
     };
     if choice.description.contains("麻烦") {
@@ -425,6 +428,9 @@ fn apply_choice_cost(
     }
     if choice.description.contains("掷骰次数") {
         debit_module(current, &["dice", "count"], amount.max(1))?;
+        if theme == "rogue_2" {
+            super::caerula_combat::on_spend_dice(pkg, current, amount.max(1));
+        }
         super::caerula_modes::progress(pkg, current, player, "ITEM_COST", "DICE_POINT", amount.max(1));
         return Ok(());
     }
@@ -1076,6 +1082,7 @@ fn advance_after_exit(
     }
     let (mut generated, truth) = generate_run_zone(state, pkg, theme, next_zone, map_seed)?;
     if theme == "rogue_2" {
+        super::caerula_archive::floor(state, pkg, current, player, zone)?;
         super::caerula_combat::cross_floor(state, current, player, zone)?;
         super::caerula_story::prepare_floor(state, detail, current, &mut generated, next_zone)?;
     }
@@ -1444,7 +1451,8 @@ fn select_choice_inner(
         dice_rewards = std::mem::take(&mut additional_rewards);
     } else {
         if is_incident
-            || (theme == "rogue_2" && event_type == "SCENE" && tagged_loss(&data.description).is_some())
+            || (theme == "rogue_2" && event_type == "SCENE" &&
+                (tagged_loss(&data.description).is_some() || choice == "choice_ro2_5_1"))
             || (theme == "rogue_2"
                 && (choice == "choice_ro2_teleport_1"
                     || scene["id"].as_str().is_some_and(super::caerula_story::story_scene)))
@@ -1460,6 +1468,16 @@ fn select_choice_inner(
             {
                 apply_choice_cost(state, pkg, &theme, &mut current, &mut player, &data, now)?;
             }
+            if theme == "rogue_2" {
+                let before = current["player"]["property"]["hp"]["current"].as_i64().unwrap_or(0);
+                let after = player["property"]["hp"]["current"].as_i64().unwrap_or(before);
+                super::caerula_archive::lose_hp(state, before.saturating_sub(after));
+                if scene["id"].as_str().is_some_and(|id| id.starts_with("scene_ro2_ent1_")) {
+                    if let Some(next) = super::caerula_archive::printer_roll(state, choice, &event_index, now)? {
+                        data.next_scene = next.to_owned();
+                    }
+                }
+            }
         }
         let previewed_rewards = !additional_rewards.is_empty();
         let mut deterministic_items = if previewed_rewards && data.item_id.is_empty() {
@@ -1468,7 +1486,16 @@ fn select_choice_inner(
             choice_deterministic_items(state, &current, &theme, &detail, &data, choice, now, pool_config.as_ref())
         };
         if theme == "rogue_2" {
-            super::caerula_commission::reward_items(&detail, &current, choice, now, &mut deterministic_items);
+            super::caerula_commission::reward_items(state, &detail, &current, choice, now, &mut deterministic_items);
+            if choice == "choice_ro2_liar1_1" {
+                add_choice_reward(&mut deterministic_items, "rogue_2_relic_grace_60".into(), 1);
+            }
+            if !previewed_rewards {
+                if let Some(relic) = super::caerula_events::encounter_relic(choice, now, &event_index) {
+                    deterministic_items.retain(|(id, _)| !id.starts_with("rogue_2_relic_"));
+                    add_choice_reward(&mut deterministic_items, relic.into(), 1);
+                }
+            }
         }
         if theme == "rogue_5" {
             if let Some((item, count)) = super::jiyuan::entry_ap(&detail, &data.item_id) {
@@ -1551,7 +1578,8 @@ fn select_choice_inner(
             // 开局支援的「随机收藏品」：内容包没有支援选项奖励池（WEAK）。
             let pool = if theme == "rogue_6" {
                 super::blackstream_relics::random_pool(state, &detail, &current)
-            } else { item_pool(&detail, &theme, "relic") };
+            } else if theme == "rogue_2" { super::caerula_archive::pool(state, &detail, &current, "relic") }
+            else { item_pool(&detail, &theme, "relic") };
             if !pool.is_empty() {
                 let mut rng = SeededRng::new(seed(now, &theme, &format!("support|{choice}")));
                 let pick = rng_below(&mut rng, pool.len());
@@ -1870,7 +1898,7 @@ fn select_choice_inner(
                 let id = format!("e_{seq}");
                 let result = &mut dice["dice"]["result"];
                 let roll = result["diceRoll"].as_i64().unwrap_or(0);
-                let rewards = super::caerula_combat::wish_rewards(&detail, &current, &dice_rewards, roll, now, &id);
+                let rewards = super::caerula_combat::wish_rewards(state, &detail, &current, &dice_rewards, roll, now, &id);
                 result["reward"] = json!(rewards);
                 crate::ext::ext_set(state, &["rlv2", "run", "wish", &id], json!(dice_rewards))?;
             }
@@ -1910,9 +1938,16 @@ fn select_choice_inner(
             } else {
                 None
             };
-            if (data.func_icon == "battle" || duel_stage.is_some() || jiyuan_stage.is_some()) && data.next_scene.is_empty() {
-                if let Some(stage) = jiyuan_stage {
-                    if !stage_exists(&detail, &stage) {
+            let caerula_stage = match choice {
+                "choice_ro2_liar2_3" => Some("ro2_ev_1"),
+                "choice_ro2_san1_4" => Some("ro2_ev_2"),
+                _ => None,
+            };
+            if (data.func_icon == "battle" || duel_stage.is_some() || jiyuan_stage.is_some() || caerula_stage.is_some())
+                && data.next_scene.is_empty()
+            {
+                if let Some(stage) = jiyuan_stage.as_deref().or(caerula_stage) {
+                    if !stage_exists(&detail, stage) {
                         return Err(RuleError::internal("界园遭遇战关卡不在内容包中"));
                     }
                     let (zone, node, ..) = cursor_node_with_index(&current)
@@ -2080,6 +2115,10 @@ fn select_choice_inner(
         super::caerula_commission::resources(&mut player, &current, mission_before);
         for event in &mut events {
             super::caerula_commission::continue_reward(state, &current, event, now);
+            let seq = event["index"].as_str().unwrap_or_default().to_owned();
+            if let Some(scene) = event.pointer_mut("/content/scene") {
+                super::caerula_events::project_terminal(state, &current, scene, &seq, now);
+            }
         }
     }
     pending.extend(events);

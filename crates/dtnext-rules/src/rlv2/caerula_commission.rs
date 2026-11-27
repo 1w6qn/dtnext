@@ -297,6 +297,7 @@ fn reward_scene(scene: &str, now: i64, seq: i64, extra: bool) -> Option<Value> {
 }
 
 pub(super) fn reward_items(
+    state: &mut PlayerState,
     detail: &Record<'_>,
     current: &Value,
     choice: &str,
@@ -331,7 +332,7 @@ pub(super) fn reward_items(
             *items = vec![("rogue_2_gold".into(), 8), ("rogue_2_key".into(), 2)];
         }
         ("3", "1" | "8") => {
-            let mut pool = item_pool(detail, THEME, "relic");
+            let mut pool = super::caerula_archive::pool(state, detail, current, "relic");
             pool.retain(|id| !super::blackstream::has_relic(current, id));
             let Some(relics) = detail.list("Items") else {
                 return;

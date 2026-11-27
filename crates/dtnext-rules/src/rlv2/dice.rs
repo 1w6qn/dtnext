@@ -66,6 +66,8 @@ pub fn dice_choice(
     };
     match choice {
         "LEAVE" => {
+            let module_before = current.get("module").cloned();
+            let troop_before = (theme == "rogue_2").then(|| current["troop"].clone());
             if theme == "rogue_2" && dice["_isSancheck"].as_bool() != Some(true) {
                 let highest = dice["_history"].as_array().into_iter().flatten()
                     .chain(std::iter::once(&old_result)).filter_map(|result| result["diceRoll"].as_i64()).max().unwrap_or(0);
@@ -73,7 +75,6 @@ pub fn dice_choice(
             }
             let mission_before = (theme == "rogue_2").then(|| super::caerula_commission::resource(&player, &current)).flatten();
             let inventory_before = current.get("inventory").cloned();
-            let module_before = current.get("module").cloned();
             let buff_before = current.get("buff").cloned();
             let mut troop_changed = false;
             let mut virtue_rewards = Vec::new();
@@ -97,6 +98,7 @@ pub fn dice_choice(
                         squad.push(json!(virtue));
                         if theme == "rogue_2" {
                             virtue_rewards.extend(super::caerula_modes::virtue_relics(
+                                state,
                                 &detail, &current, virtue, now, &event_index, pool_config.as_ref(),
                             ));
                         }
@@ -156,7 +158,7 @@ pub fn dice_choice(
                     .strip_prefix("e_")
                     .and_then(|value| value.parse::<i64>().ok());
                 if let Some(shop_event_index) = shop_event_index {
-                    if let Some(rebuilt) = rebuild_shop_for_event(
+                    if let Some(mut rebuilt) = rebuild_shop_for_event(
                         state,
                         pkg,
                         now,
@@ -166,6 +168,10 @@ pub fn dice_choice(
                         shop_event_index,
                         1,
                     ) {
+                        if theme == "rogue_2" {
+                            super::shop::offer_caerula_refresh_relic(pkg, &detail, &current, &mut rebuilt,
+                                old_result["diceRoll"].as_i64().unwrap_or_default(), now, &refresh_target, pool_config.as_ref());
+                        }
                         if let Some(shop_event) = pending.iter_mut().find(|event| {
                             event.get("index").and_then(Value::as_str)
                                 == Some(refresh_target.as_str())
@@ -189,7 +195,7 @@ pub fn dice_choice(
             current["player"] = player;
             let player = current.get("player").cloned().unwrap_or_else(|| json!({}));
             state.set_value(&["rlv2", "current", "player"], player)?;
-            if troop_changed {
+            if troop_changed || troop_before.as_ref().is_some_and(|before| current["troop"] != *before) {
                 if let Some(troop) = current.get("troop").cloned() {
                     state.set_value(&["rlv2", "current", "troop"], troop)?;
                 }
@@ -249,7 +255,7 @@ pub fn dice_choice(
             );
             if let Some(chosen) = wish.as_ref().and_then(Value::as_array) {
                 let roll = new_result["diceRoll"].as_i64().unwrap_or(0);
-                new_result["reward"] = json!(super::caerula_combat::wish_rewards(&detail, &current, chosen, roll, now, &event_index));
+                new_result["reward"] = json!(super::caerula_combat::wish_rewards(state, &detail, &current, chosen, roll, now, &event_index));
             }
             dice["result"] = new_result;
             dice["_history"] = Value::Array(history);
@@ -270,6 +276,9 @@ pub fn dice_choice(
             let mission_before = (theme == "rogue_2").then(|| super::caerula_commission::resource(&player, &current)).flatten();
             current["module"] = module;
             if theme == "rogue_2" {
+                if wish.is_none() {
+                    super::caerula_combat::on_spend_dice(pkg, &mut current, 1);
+                }
                 super::caerula_commission::resources(&mut player, &current, mission_before);
             }
             current["player"] = player;

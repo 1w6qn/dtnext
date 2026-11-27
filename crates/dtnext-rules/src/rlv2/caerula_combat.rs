@@ -1,10 +1,15 @@
 use super::*;
+use std::collections::BTreeMap;
 
 const THEME: &str = "rogue_2";
 const EVOLVED: &str = "rogue_2_mutation_19";
 const BOX_TRAPS: [&str; 3] = ["trap_065_normbox", "trap_066_rarebox", "trap_068_badbox"];
 const FLOOR_GOLD: &[&str] = &["rlv2", "run", "echoGoldBaseline"];
 const EARNED_GOLD: &[&str] = &["rlv2", "run", "goldEarned"];
+const FAIL_PROTECTION: &str = "rogue_2_relic_fight_119";
+pub(super) const SURVIVOR_CONTRACT: &str = "rogue_2_relic_fight_158";
+pub(super) const BATTLE_KILL_RELIC: &str = "rogue_2_relic_fight_131";
+pub(super) const BATTLE_KILL_COUNTER: &str = "relic131KillCnt";
 
 pub(super) fn light(current: &Value) -> i64 {
     current["module"]["san"]["sanity"].as_i64().unwrap_or(100)
@@ -13,6 +18,18 @@ pub(super) fn light(current: &Value) -> i64 {
 pub(super) fn add_light(current: &mut Value, delta: i64) {
     let next = light(current).saturating_add(delta).clamp(0, 100);
     current["module"]["san"]["sanity"] = json!(next);
+}
+
+pub(super) fn on_spend_dice(pkg: &Package, current: &mut Value, spent: i64) {
+    let gain: i64 = super::caerula_difficulty::held_buffs(pkg, current)
+        .filter(|buff| buff.key == "gain_on_dice_roll"
+            && buff.text("id").as_deref() == Some("rogue_2_san"))
+        .filter_map(|buff| buff.num("count"))
+        .map(|count| count as i64)
+        .sum();
+    if gain > 0 && spent > 0 {
+        add_light(current, gain.saturating_mul(spent));
+    }
 }
 
 pub(super) fn variation(current: &Value, zone: i64, n: u8) -> bool {
@@ -109,7 +126,7 @@ pub(super) fn enter_nonbattle(
         let zone_key = zone.to_string();
         let path = ["rlv2", "run", "echoWish", &zone_key];
         if crate::ext::ext_get_i64(state, &path).unwrap_or(0) == 0 {
-            let mut candidates = item_pool(detail, THEME, "relic");
+            let mut candidates = super::caerula_archive::pool(state, detail, current, "relic");
             candidates.retain(|id| !super::blackstream::has_relic(current, id));
             if let Some(id) = pick_n(
                 seed(now, THEME, &format!("echo-wish|{zone}")),
@@ -183,6 +200,16 @@ pub(super) fn start_values(
     (json!(rolls), Value::Object(boxes))
 }
 
+#[derive(Default)]
+pub(super) struct PostBattle {
+    pub damage: (i64, i64),
+    pub hp: i64,
+    pub hp_cost: i64,
+    pub hope: i64,
+    pub gold: i64,
+    pub protected: bool,
+}
+
 pub(super) fn finish(
     state: &mut PlayerState,
     pkg: &Package,
@@ -190,9 +217,10 @@ pub(super) fn finish(
     player: &mut Value,
     zone: i64,
     outcome: &BattleOutcome,
-) -> Result<(i64, i64), RuleError> {
+    may_protect: bool,
+) -> Result<PostBattle, RuleError> {
     if outcome.interrupt || outcome.give_up {
-        return Ok((0, 0));
+        return Ok(PostBattle::default());
     }
     let hp = player["property"]["hp"]["current"]
         .as_i64()
@@ -208,24 +236,184 @@ pub(super) fn finish(
     let hp_loss = (loss - shield_loss).min(hp);
     add_property_i64(player, "shield", -shield_loss);
     add_hp(player, "current", -hp_loss);
-    let mut light_loss =
-        5 * (i64::from(hp_loss > 0) + i64::from((hp - hp_loss).saturating_mul(2) < hp_max));
-    light_loss += super::caerula_difficulty::held_buffs(pkg, current)
-        .filter(|buff| {
-            buff.key == "battle_extra_reward" && buff.text("id").as_deref() == Some("rogue_2_san")
-        })
-        .filter_map(|buff| buff.num("count"))
-        .filter(|count| *count < 0.0)
-        .map(|count| -(count as i64))
-        .sum::<i64>();
-    if variation(current, zone, 1) {
-        light_loss *= 2;
+    let combat_hp = hp - hp_loss;
+    let victory = outcome.complete_state >= 2 && combat_hp > 0;
+    let base_light_loss =
+        5 * (i64::from(hp_loss > 0) + i64::from(combat_hp.saturating_mul(2) < hp_max));
+    let mut light_scale = 1.0_f64;
+    let mut cursed_light_loss = 0;
+    let mut light_gain = 0;
+    let mut hp_gain = 0;
+    let mut hp_cost = 0;
+    let mut hope = 0;
+    let mut gold = 0;
+    let mut dice = 0;
+    for buff in super::caerula_difficulty::held_buffs(pkg, current) {
+        if buff.key == "battle_san_scale" {
+            if let Some(scale) = buff.num("scale") {
+                let percent = (scale * 100.0).round().clamp(-100.0, 0.0);
+                light_scale *= (100.0 + percent) / 100.0;
+            }
+            continue;
+        }
+        let count = buff.num("count").unwrap_or(0.0) as i64;
+        match (buff.key.as_str(), buff.text("id").as_deref()) {
+            ("gain_on_perfect", Some("rogue_2_san")) if victory && hp_loss == 0 => {
+                light_gain += count;
+            }
+            ("battle_extra_reward", Some("rogue_2_san")) if count < 0 => {
+                cursed_light_loss -= count;
+            }
+            ("battle_extra_reward", Some("rogue_2_hp")) if count < 0 => hp_cost -= count,
+            ("battle_extra_reward", Some("rogue_2_hp")) => hp_gain += count,
+            ("battle_extra_reward", Some("rogue_2_population")) => hope += count,
+            ("battle_extra_reward", Some("rogue_2_gold")) => gold += count,
+            ("battle_extra_reward", Some("rogue_2_dice")) => dice += count,
+            _ => {}
+        }
     }
+    let light_loss = (base_light_loss as f64 * light_scale).floor() as i64 + cursed_light_loss;
+    let light_loss = light_loss * if variation(current, zone, 1) { 2 } else { 1 };
     if light_loss != 0 {
         add_light(current, -light_loss);
     }
+    if light_gain != 0 {
+        let before = super::caerula_commission::resource(player, current);
+        add_light(current, light_gain);
+        super::caerula_commission::resources(player, current, before);
+    }
+
+    let protection = if !victory && may_protect {
+        failure_protection(pkg, current)
+    } else {
+        0
+    };
+    let protected = protection > 0;
+    if update_battle_layers(pkg, current, Some(outcome)) || protected {
+        state.set_value(
+            &["rlv2", "current", "inventory", "relic"],
+            current["inventory"]["relic"].clone(),
+        )?;
+    }
+
+    let protected_hp = combat_hp.saturating_add(protection).min(hp_max);
+    let hp_cost = hp_cost.min(protected_hp.saturating_sub(1).max(0));
+    let final_hp = if protected_hp > 0 {
+        (protected_hp - hp_cost).saturating_add(hp_gain).min(hp_max)
+    } else {
+        0
+    };
+    add_hp(player, "current", final_hp - combat_hp);
+    if hope != 0 {
+        let before = player["property"]["population"]["max"].as_i64().unwrap_or(0);
+        player["property"]["population"]["max"] = json!(before.saturating_add(hope));
+        run_counter_add(state, &["hopeGained"], hope);
+    }
+    if gold != 0 {
+        add_property_i64(player, "gold", gold);
+        run_counter_add(state, &["goldEarned"], gold);
+    }
+    if dice != 0 {
+        let count = current["module"]["dice"]["count"].as_i64().unwrap_or(0);
+        current["module"]["dice"]["count"] = json!(count.saturating_add(dice));
+    }
     state.set_value(&["rlv2", "current", "module"], current["module"].clone())?;
-    Ok((shield_loss, hp_loss))
+    Ok(PostBattle {
+        damage: (shield_loss, hp_loss),
+        hp: final_hp - combat_hp,
+        hp_cost,
+        hope,
+        gold,
+        protected,
+    })
+}
+
+fn failure_protection(pkg: &Package, current: &mut Value) -> i64 {
+    let Some(relic) = current["inventory"]["relic"]
+        .as_object_mut()
+        .into_iter()
+        .flat_map(Map::values_mut)
+        .find(|relic| {
+            relic["id"].as_str() == Some(FAIL_PROTECTION) && relic["used"].as_bool() != Some(true)
+        })
+    else {
+        return 0;
+    };
+    let hp = relic_buffs(pkg, THEME, FAIL_PROTECTION)
+        .into_iter()
+        .flatten()
+        .find(|buff| buff.key == "battle_fail_protect")
+        .and_then(|buff| buff.num("hp"))
+        .unwrap_or(0.0) as i64;
+    if hp > 0 {
+        relic["used"] = json!(true);
+    }
+    hp.max(0)
+}
+
+pub(super) fn update_battle_layers(
+    pkg: &Package,
+    current: &mut Value,
+    outcome: Option<&BattleOutcome>,
+) -> bool {
+    let gold = current["player"]["property"]["gold"].as_i64().unwrap_or(0);
+    let Some(relics) = current["inventory"]["relic"].as_object_mut() else {
+        return false;
+    };
+    let mut by_subtype = BTreeMap::<&str, i64>::new();
+    if let Some(detail) = pkg.record(RLV2_TABLE, RLV2_DETAILS, THEME) {
+        for id in relics.values()
+            .filter(|relic| relic["used"].as_bool() != Some(true))
+            .filter_map(|relic| relic["id"].as_str())
+        {
+            let Some(item) = scrap::row(&detail, "Items", id).filter(|item| item.i64("Type") == Some(9)) else {
+                continue;
+            };
+            if let Some(subtype) = item.i64("SubType")
+                .and_then(|id| pkg.enum_name("enum__Torappu_RoguelikeGameItemSubType", id))
+            {
+                *by_subtype.entry(subtype).or_default() += 1;
+            }
+        }
+    }
+    let mut changed = false;
+    for relic in relics.values_mut().filter(|relic| relic["used"].as_bool() != Some(true)) {
+        let Some(id) = relic["id"].as_str() else { continue };
+        let before = relic["layer"].as_i64();
+        let Some(layer) = relic_buffs(pkg, THEME, id).into_iter().flatten().find_map(|buff| {
+            let scale = buff.num("scale").map_or(1, |scale| scale as i64);
+            let maximum = buff.num("max").map_or(i64::MAX, |max| max as i64).max(0);
+            let layer = match buff.key.as_str() {
+                "layer_after_battle_data" => {
+                    let gained = outcome.map_or(0, |outcome| match buff.text("suffix").as_deref() {
+                        Some(BATTLE_KILL_COUNTER) => outcome.caerula_relic_kills,
+                        None => 1,
+                        _ => 0,
+                    });
+                    let initial = buff.num("init").unwrap_or_default() as i64;
+                    before.unwrap_or(initial).saturating_add(gained.saturating_mul(scale))
+                }
+                "layer_relic_owned" => {
+                    let categories = buff.text("sub_type")?;
+                    categories.split(',').filter_map(|id| by_subtype.get(id.trim())).sum::<i64>()
+                        .saturating_mul(scale)
+                }
+                "layer_char_attribute_add" if buff.text("stack_by_res").as_deref() == Some("rogue_2_gold") => {
+                    let cost = (buff.num("stack_by_res_cnt")? as i64).max(1);
+                    gold / cost
+                }
+                _ => return None,
+            };
+            Some(layer.clamp(0, maximum))
+        }) else {
+            continue;
+        };
+        if before != Some(layer) {
+            relic["layer"] = json!(layer);
+            changed = true;
+        }
+    }
+    changed
 }
 
 pub(super) fn adjust_exp(current: &Value, zone: i64, bonuses: &mut Vec<i64>) {
@@ -275,6 +463,7 @@ pub(super) fn finish_treasure_roll(
 }
 
 pub(super) fn wish_rewards(
+    state: &mut PlayerState,
     detail: &Record<'_>,
     current: &Value,
     chosen: &[Value],
@@ -288,7 +477,7 @@ pub(super) fn wish_rewards(
         Vec::new()
     };
     if roll >= 6 || roll < 2 {
-        let mut pool = item_pool(detail, THEME, "relic");
+        let mut pool = super::caerula_archive::pool(state, detail, current, "relic");
         pool.retain(|id| {
             !super::blackstream::has_relic(current, id)
                 && !chosen
@@ -348,8 +537,20 @@ pub(super) fn rewards(
             &mut rewards,
         )?;
     }
-    let mut relics = item_pool(detail, THEME, "relic");
+    let mut relics = super::caerula_archive::pool(state, detail, current, "relic");
     relics.retain(|id| !id.contains("_final_") && !super::blackstream::has_relic(current, id));
+    let extra_rewards = |key: &str| {
+        super::caerula_difficulty::held_buffs(pkg, current)
+            .filter(|buff| buff.key == key)
+            .filter_map(|buff| buff.num("count"))
+            .map(|count| count as i64)
+            .sum::<i64>().clamp(0, 10)
+    };
+    for _ in 0..extra_rewards("battle_extra_recruit_ticket") {
+        super::battle_reward::append_recruit_ticket_rewards(
+            state, pkg, detail, THEME, now, battle_id, &mut rewards,
+        )?;
+    }
     if (node & 6 != 0 || rng_chance(&mut rng, 0.30)) && !relics.is_empty() {
         let pick = pick_n(
             seed(now, THEME, &format!("combat-relic|{battle_id}")),
@@ -357,6 +558,14 @@ pub(super) fn rewards(
             if node & 6 != 0 { 2 } else { 1 },
         );
         rewards.push(json!({"index":rewards.len(),"done":0,"items":pick.iter().enumerate().map(|(sub,id)| json!({"id":id,"sub":sub,"count":1})).collect::<Vec<_>>()}));
+        relics.retain(|id| !pick.contains(id));
+    }
+    for id in pick_n(
+        seed(now, THEME, &format!("extra-combat-relic|{battle_id}")),
+        &relics,
+        extra_rewards("battle_extra_relic") as usize,
+    ) {
+        reward(&mut rewards, &id, 1);
     }
     if rng_chance(&mut rng, 0.14)
         && buff_unlocked(
@@ -377,14 +586,6 @@ pub(super) fn rewards(
             reward(&mut rewards, id, 1);
         }
     }
-    let dice = super::caerula_difficulty::held_buffs(pkg, current)
-        .filter(|buff| {
-            buff.key == "battle_extra_reward" && buff.text("id").as_deref() == Some("rogue_2_dice")
-        })
-        .filter_map(|buff| buff.num("count"))
-        .map(|count| count as i64)
-        .sum();
-    reward(&mut rewards, "rogue_2_dice", dice);
     if variation(current, zone, 7) {
         reward(&mut rewards, "rogue_2_hpmax", 1);
     }
@@ -425,6 +626,35 @@ fn mutation(buff: &Value) -> Option<&str> {
         .iter()
         .filter_map(Value::as_str)
         .find(|id| id.starts_with("rogue_2_mutation_") && *id != EVOLVED)
+}
+
+pub(super) fn purify(operator: &mut Value) -> bool {
+    let Some(id) = mutation(&operator["charBuff"]).map(str::to_owned) else {
+        return false;
+    };
+    if let Some(buffs) = operator["charBuff"].as_array_mut() {
+        buffs.retain(|buff| buff.as_str() != Some(&id));
+    }
+    true
+}
+
+pub(super) fn purify_candidates(current: &Value) -> Vec<Value> {
+    current["troop"]["chars"]
+        .as_object()
+        .into_iter()
+        .flatten()
+        .filter(|(_, operator)| mutation(&operator["charBuff"]).is_some())
+        .enumerate()
+        .map(|(i, (inst, operator))| {
+            let mut candidate = operator.clone();
+            candidate["instId"] = json!(i.to_string());
+            candidate["troopInstId"] = json!(inst);
+            candidate["population"] = json!(0);
+            candidate["isUpgrade"] = json!(false);
+            candidate["isCure"] = json!(true);
+            candidate
+        })
+        .collect()
 }
 
 pub(super) fn evolve(current: &mut Value, together: bool, now: i64) {

@@ -270,15 +270,29 @@ pub(super) fn grant_reward_item(
             }
         }
         "HP" => {
+            let before = player["property"]["hp"]["current"].as_i64().unwrap_or(0);
             add_hp(player, "current", count);
             clamp_hp_current(player);
+            if theme == "rogue_2" && count < 0 {
+                let after = player["property"]["hp"]["current"].as_i64().unwrap_or(before);
+                super::caerula_archive::lose_hp(state, before.saturating_sub(after));
+            }
         }
         "HPMAX" => {
-            add_hp(player, "current", count);
-            add_hp(player, "max", count);
+            if theme == "rogue_2" && count < 0 {
+                let before = player["property"]["hp"]["current"].as_i64().unwrap_or(0);
+                let maximum = player["property"]["hp"]["max"].as_i64().unwrap_or(1);
+                player["property"]["hp"]["max"] = json!(maximum.saturating_add(count).max(1));
+                clamp_hp_current(player);
+                let after = player["property"]["hp"]["current"].as_i64().unwrap_or(before);
+                super::caerula_archive::lose_hp(state, before.saturating_sub(after));
+            } else {
+                add_hp(player, "current", count);
+                add_hp(player, "max", count);
+            }
         }
         "POPULATION" => {
-            if theme == "rogue_6" && count > 0 {
+            if matches!(theme, "rogue_2" | "rogue_6") && count > 0 {
                 run_counter_add(state, &["hopeGained"], count);
             }
             let key = if count >= 0 { "max" } else { "cost" };
@@ -321,7 +335,7 @@ pub(super) fn grant_reward_item(
                     level += 1;
                     if row.population_up != 0 {
                         super::caerula_modes::progress(pkg, current, player, "ITEM_GET", "POPULATION", row.population_up);
-                        if theme == "rogue_6" {
+                        if matches!(theme, "rogue_2" | "rogue_6") {
                             run_counter_add(state, &["hopeGained"], row.population_up);
                         }
                         if let Some(pop) = property
@@ -362,6 +376,9 @@ pub(super) fn grant_reward_item(
                 property.insert("level".into(), json!(level));
                 property.insert("exp".into(), json!(exp));
                 player["property"] = Value::Object(property);
+                if theme == "rogue_2" {
+                    super::caerula_archive::record_capacity(state, &player["property"])?;
+                }
                 if theme == "rogue_6" {
                     super::blackstream_relics::triggers::level_rewards(
                         pkg, current, player, before,
@@ -376,6 +393,9 @@ pub(super) fn grant_reward_item(
         }
         "SQUAD_CAPACITY" => {
             add_property_i64(player, "capacity", count);
+            if theme == "rogue_2" {
+                super::caerula_archive::record_capacity(state, &player["property"])?;
+            }
             if theme == "rogue_6" {
                 super::blackstream_relic_archive::record_max(
                     state,
@@ -396,12 +416,38 @@ pub(super) fn grant_reward_item(
             } else {
                 gain_exploration_relic(state, pkg, current, theme, id, now)?;
                 if theme == "rogue_2" && count > 0 {
-                    if id == "rogue_2_relic_grace_63" {
-                        super::caerula_combat::upgrade_dice(pkg, current);
+                    for buff in relic_buffs(pkg, theme, id).into_iter().flatten() {
+                        let amount = buff.num("count").unwrap_or(0.0) as i64;
+                        match buff.key.as_str() {
+                            "immediate_reward" | "immediate_cost" => {
+                                let Some(reward) = buff.text("id").filter(|reward| reward != id) else {
+                                    continue;
+                                };
+                                let count = if buff.key == "immediate_cost" { -amount } else { amount };
+                                if count != 0 {
+                                    pushes.extend(grant_reward_item(
+                                        state, pkg, theme, detail, player, current,
+                                        &json!({"id":reward,"count":count}), now,
+                                    )?);
+                                }
+                            }
+                            "immediate_mutation" => dice::grant_immediate_mutation(detail, current, now, id),
+                            "immediate_virtue" => dice::grant_immediate_virtues(
+                                detail, current, now, id, amount.max(0) as usize,
+                            ),
+                            "upgrade_dice" => super::caerula_combat::upgrade_dice(pkg, current),
+                            "count_a_to_b" if buff.text("id_a").as_deref() == Some("rogue_2_hp")
+                                && buff.text("id_b").as_deref() == Some("rogue_2_shield") =>
+                            {
+                                let hp = player["property"]["hp"]["current"].as_i64().unwrap_or(0);
+                                let converted = hp.saturating_sub(1).max(0);
+                                add_hp(player, "current", -converted);
+                                add_property_i64(player, "shield", converted);
+                            }
+                            _ => {}
+                        }
                     }
-                    pushes.extend(super::caerula_story::relic_effects(
-                        pkg, detail, player, current, id, now,
-                    ));
+                    pushes.extend(super::caerula_story::relic_ending_preview(current, player, id));
                 }
             }
             if count > 0 {
@@ -463,6 +509,11 @@ pub(super) fn grant_reward_item(
                         gain_exploration_relic(state, pkg, current, theme, relic_id, now)?;
                     }
                 }
+            }
+        }
+        "CUSTOM_TICKET" if theme == "rogue_2" && id == "rogue_2_custom_ticket_purify" => {
+            if count > 0 && !super::caerula_combat::purify_candidates(current).is_empty() {
+                gain_recruit_ticket(state, player, current, id, now)?;
             }
         }
         "RECRUIT_TICKET" | "UPGRADE_TICKET" | "CUSTOM_TICKET"
@@ -699,6 +750,7 @@ pub fn choose_battle_reward(
                 dice.insert("count".into(), json!(left - 1));
             }
             super::caerula_modes::progress(pkg, &current, &mut player, "ITEM_COST", "DICE_POINT", 1);
+            super::caerula_combat::on_spend_dice(pkg, &mut current, 1);
             let seq = next_event_index(state)?;
             let content = dice_event_content(
                 pkg,

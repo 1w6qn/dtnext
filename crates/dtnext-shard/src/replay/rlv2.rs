@@ -265,6 +265,11 @@ pub(super) fn apply(context: &Context<'_>, state: &mut PlayerState, record: &Rec
                 blackstream_artifact_kills: payload["blackstreamArtifactKills"].as_i64().unwrap_or(0),
                 blackstream_hp_left: payload["blackstreamHpLeft"].as_i64(),
                 caerula_knight_lost: payload["caerulaKnightLost"].as_bool().unwrap_or(false),
+                caerula_healing: payload["caerulaHealing"].as_i64().unwrap_or(0),
+                caerula_drifter_escapes: payload["caerulaDrifterEscapes"].as_i64().unwrap_or(0),
+                caerula_endbook_facts: payload["caerulaEndbookFacts"].as_u64()
+                    .and_then(|value| u8::try_from(value).ok()).unwrap_or(0),
+                caerula_relic_kills: payload["caerulaRelicKills"].as_i64().unwrap_or(0),
             };
             if let Err(err) = dtnext_rules::rlv2::battle_finish(state, package, record.ts, &outcome)
             {

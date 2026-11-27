@@ -1,17 +1,131 @@
-//! Pure resolution of recruit and promotion buffs on held roguelike relics.
+//! Recruit and promotion buffs on held roguelike relics.
 
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 
 use dtnext_data::Package;
-use serde_json::Value;
+use dtnext_state::PlayerState;
+use serde_json::{Value, json};
 
+use crate::RuleError;
 use crate::char_ops::{CHARACTER_TABLE, CHARS_CONTAINER};
+use crate::ext::{ext_get, ext_set};
 use crate::workshop_synth::SeededRng;
 
-use super::{relic_buffs, rng_chance, RelicBuff};
+use super::{RelicBuff, relic_buffs, rng_below, rng_chance, seed};
 
 const RARITY_ENUM: &str = "enum__Torappu_RarityRank";
 const PROFESSION_ENUM: &str = "enum__Torappu_ProfessionCategory";
+const TACTICAL_UPGRADES: &[&str] = &["rlv2", "run", "caerulaTacticalUpgrades"];
+
+fn caerula_tactical_band(id: &str) -> bool {
+    matches!(
+        id,
+        "rogue_2_band_5" | "rogue_2_band_6" | "rogue_2_band_7" | "rogue_2_band_8"
+    )
+}
+
+pub(super) fn freeze_caerula_tactical_upgrades(
+    state: &mut PlayerState,
+    pkg: &Package,
+    band: &str,
+) -> Result<BTreeSet<String>, RuleError> {
+    if !caerula_tactical_band(band) {
+        return Ok(BTreeSet::new());
+    }
+    if let Some(Value::Array(saved)) = ext_get(state, TACTICAL_UPGRADES) {
+        return Ok(saved
+            .iter()
+            .filter_map(Value::as_str)
+            .map(str::to_owned)
+            .collect());
+    }
+
+    let mut roster = BTreeMap::<(i64, String), BTreeSet<String>>::new();
+    if let Some(Value::Object(chars)) = state.get(&["troop", "chars"]) {
+        for char in chars
+            .values()
+            .filter(|char| char["evolvePhase"].as_i64() == Some(2))
+        {
+            let Some(id) = char["charId"].as_str() else {
+                continue;
+            };
+            let Some(operator) = pkg.record(CHARACTER_TABLE, CHARS_CONTAINER, id) else {
+                continue;
+            };
+            let Some(rarity) = operator.i64("Rarity") else {
+                continue;
+            };
+            let Some(profession) = operator
+                .i64("Profession")
+                .and_then(|id| pkg.enum_name(PROFESSION_ENUM, id))
+            else {
+                continue;
+            };
+            roster
+                .entry((rarity + 1, profession.to_owned()))
+                .or_default()
+                .insert(id.to_owned());
+        }
+    }
+    let mut pools: BTreeMap<_, Vec<_>> = roster
+        .into_iter()
+        .map(|(class, ids)| (class, ids.into_iter().collect()))
+        .collect();
+    let start = state
+        .get_i64(&["rlv2", "current", "game", "start"])
+        .unwrap_or_default();
+    let mut rng = SeededRng::new(seed(start, "rogue_2", &format!("tactical-upgrade|{band}")));
+    let mut upgraded = BTreeSet::new();
+    // 每条 direct_upgrade 对适用职业分别抽样，重复条目不放回，单条的 count 共用一次判定。
+    for buff in relic_buffs(pkg, "rogue_2", band)
+        .into_iter()
+        .flatten()
+        .filter(|buff| buff.key == "direct_upgrade")
+    {
+        let rarity = integer(&buff, "rarity");
+        let count = integer(&buff, "count").max(0) as usize;
+        let Some(professions) = buff.text("profession") else {
+            continue;
+        };
+        for profession in professions.split(',').map(str::trim) {
+            let Some(pool) = pools.get_mut(&(rarity, profession.to_owned())) else {
+                continue;
+            };
+            let selected: Vec<_> = (0..count.min(pool.len()))
+                .map(|_| {
+                    let index = rng_below(&mut rng, pool.len());
+                    pool.swap_remove(index)
+                })
+                .collect();
+            if roll_chance(&mut rng, &buff) {
+                upgraded.extend(selected);
+            }
+        }
+    }
+    ext_set(state, TACTICAL_UPGRADES, json!(upgraded))?;
+    Ok(upgraded)
+}
+
+pub(super) fn caerula_tactical_upgrades(
+    state: &mut PlayerState,
+    pkg: &Package,
+    current: &Value,
+) -> Result<BTreeSet<String>, RuleError> {
+    if current["game"]["theme"].as_str() != Some("rogue_2") {
+        return Ok(BTreeSet::new());
+    }
+    let band = current["inventory"]["relic"]
+        .as_object()
+        .into_iter()
+        .flat_map(|slots| slots.values())
+        .filter(|slot| slot["used"].as_bool() != Some(true))
+        .filter_map(|slot| slot["id"].as_str())
+        .find(|id| caerula_tactical_band(id));
+    match band {
+        Some(id) => freeze_caerula_tactical_upgrades(state, pkg, id),
+        None => Ok(BTreeSet::new()),
+    }
+}
 
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub(super) struct CandidateEffects {
@@ -116,7 +230,9 @@ pub(super) fn candidate_effects(
                         result.direct_upgrade = true;
                     }
                 }
-                "direct_upgrade" if !upgrading && !result.direct_upgrade => {
+                "direct_upgrade"
+                    if !upgrading && !result.direct_upgrade && !caerula_tactical_band(relic_id) =>
+                {
                     if has_candidate_count(buff) && roll_chance(&mut rng, buff) {
                         result.direct_upgrade = true;
                     }

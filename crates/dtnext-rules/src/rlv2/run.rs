@@ -496,12 +496,13 @@ pub fn choose_initial_relic(
                             let before = property["hp"][key].as_i64().unwrap_or(0);
                             property["hp"][key] = json!(before.saturating_add(amount as i64));
                         }
-                    } else if theme == "rogue_2" && id == "rogue_2_relic_fight_158" {
+                    } else if theme == "rogue_2" && id == super::caerula_combat::SURVIVOR_CONTRACT {
                         if let Some(current) = state.get(&["rlv2", "current"]) {
                             super::caerula_modes::progress(pkg, &current, &mut player, "ITEM_GET", "RELIC", amount as i64);
                         }
                         let mut current = json!({"inventory":inventory});
                         add_inventory_relic(&mut current, &id, now);
+                        super::caerula_combat::update_battle_layers(pkg, &mut current, None);
                         inventory = current["inventory"].take();
                     } else {
                         apply_resource_gain(&mut property, &id, amount as i64);
@@ -521,6 +522,7 @@ pub fn choose_initial_relic(
             .collect();
         obj.insert("pending".into(), Value::Array(rest));
     }
+    super::recruit_effects::freeze_caerula_tactical_upgrades(state, pkg, &granted_id)?;
     state.set_value(&["rlv2", "current", "player"], player)?;
     state.set_value(&["rlv2", "current", "inventory"], inventory)?;
     state.set_value(&["rlv2", "current", "module"], module)?;
