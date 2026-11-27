@@ -29,11 +29,17 @@ pub fn finish_event(state: &mut PlayerState, pkg: &Package, now: i64) -> Result<
         .and_then(Value::as_array)
         .cloned()
         .unwrap_or_default();
-    let mode_relic = pending
-        .first()
-        .and_then(|event| event.get("type"))
-        .and_then(Value::as_str)
-        == Some("GAME_INIT_MODE_RELIC");
+    let first = pending.first().and_then(|event| event["type"].as_str());
+    let current = state.get(&["rlv2", "current"]).unwrap_or_default();
+    let special = theme == "rogue_2"
+        && matches!(current["game"]["mode"].as_str(), Some("CHALLENGE" | "MONTH_TEAM"));
+    if special && matches!(first, Some("GAME_INIT_MODE_RELIC" | "GAME_INIT_TEAM")) {
+        return super::caerula_modes::finish_opening_event(state, pkg, now, current, player);
+    }
+    if theme == "rogue_2" && !super::blackstream_opening::initial_tickets_processed(&pending, &current) {
+        return Err(RuleError::bad_request("请先完成初始招募"));
+    }
+    let mode_relic = first == Some("GAME_INIT_MODE_RELIC");
     if mode_relic {
         let rest = pending.into_iter().skip(1).collect::<Vec<_>>();
         player["pending"] = Value::Array(rest);
@@ -59,6 +65,9 @@ pub fn finish_event(state: &mut PlayerState, pkg: &Package, now: i64) -> Result<
     let mut module = state
         .get(&["rlv2", "current", "module"])
         .unwrap_or_else(|| json!({}));
+    if theme == "rogue_2" {
+        super::caerula_difficulty::grant_floor_dice(pkg, &current, &mut module);
+    }
     if truth.is_some() {
         apply_zone_vision_penalty(state, pkg, theme.as_str(), 1, &mut module);
         crate::ext::ext_set(
@@ -83,9 +92,13 @@ pub fn finish_event(state: &mut PlayerState, pkg: &Package, now: i64) -> Result<
     };
     player["state"] = json!(next_state);
     player["cursor"] = json!({"zone":1,"position":null});
+    super::caerula_modes::progress(pkg, &current, &mut player, "ZONE_ENTER", "", 1);
     player["trace"] = json!([]);
     player["pending"] = Value::Array(next_pending);
     state.set_value(&["rlv2", "current", "player"], player)?;
+    if special {
+        super::caerula_modes::record_month_floor(state, &current, pkg, 1)?;
+    }
     state.set_value(&["rlv2", "current", "map"], map)?;
     state.set_value(&["rlv2", "current", "module"], module)?;
     if theme == "rogue_5" {
@@ -543,10 +556,16 @@ pub fn move_to(
     now: i64,
     to: &Value,
 ) -> Result<(), RuleError> {
-    if current_theme(state).as_deref() == Some("rogue_6") {
-        return Err(RuleError::bad_request("黑流树海必须使用网格移动"));
+    match current_theme(state).as_deref() {
+        Some("rogue_6") => Err(RuleError::bad_request("黑流树海必须使用网格移动")),
+        Some("rogue_2") => {
+            let mut candidate = state.fork();
+            move_to_event(&mut candidate, pkg, now, to)?;
+            *state = candidate;
+            Ok(())
+        }
+        _ => move_to_event(state, pkg, now, to),
     }
-    move_to_event(state, pkg, now, to)
 }
 
 pub(super) fn move_to_event(
@@ -770,6 +789,11 @@ pub(super) fn move_to_event(
                 &node_index,
             ],
         );
+        let caerula_scene = if theme == "rogue_2" {
+            super::caerula_story::take_scene(state, &current, &zone_key, &node_index)?
+        } else {
+            None
+        };
         let fate_scene = if theme == "rogue_6" {
             super::blackstream::fifth_floor_scene(state, zone, &node_index)
                 .or_else(|| super::blackstream_story::stage_scene(state, &current, &target, node_type))
@@ -785,7 +809,7 @@ pub(super) fn move_to_event(
         } else {
             None
         };
-        let mut scene = if let Some(scene_id) = pinned_scene.as_ref().and_then(Value::as_str).or(fate_scene).or(duel_scene) {
+        let mut scene = if let Some(scene_id) = pinned_scene.as_ref().and_then(Value::as_str).or(caerula_scene.as_deref()).or(fate_scene).or(duel_scene) {
             super::choice::pinned_scene_content(
                 &detail,
                 &current,
@@ -837,6 +861,9 @@ pub(super) fn move_to_event(
         player["cursor"] = json!({ "zone": zone, "position": to });
         player["trace"] = Value::Array(trace);
         player["pending"] = json!([event]);
+        if theme == "rogue_2" {
+            super::caerula_commission::enter(player, node_type, key_edge);
+        }
         if theme == "rogue_6" && node_type == EV_REST {
             let unlocked = super::development::run_unlocked(state);
             if target.get("fts").is_none() && buff_unlocked(unlocked.as_ref(), "rogue_6_outbuff_31") {
@@ -884,12 +911,29 @@ pub(super) fn move_to_event(
         recompute_fog(state, &zone_key, &mut map, &[x])?;
         current["map"] = map;
     }
+    if theme == "rogue_2" {
+        let inventory_before = current["inventory"].clone();
+        super::caerula_combat::enter_nonbattle(state, pkg, &detail, &mut current, zone, node_type, now)?;
+        if current["inventory"] != inventory_before {
+            state.set_value(&["rlv2", "current", "inventory"], current["inventory"].clone())?;
+        }
+    }
     // 官方 delta 只带被改动的 current 分区（player/map，锁路时再加 inventory），
     // 逐个路径写回；整块写 current 会让 delta 带出全部 8 个分区。
-    let player = current
+    let mut player = current
         .get("player")
         .cloned()
         .ok_or_else(|| RuleError::bad_request("当前没有进行中的集成战略对局"))?;
+    if matches!(key_spend, Some(RouteKeySpend::Consumable)) {
+        let cost = detail.table("GameConst").and_then(|row| row.i64("UnlockRouteItemCount")).unwrap_or(1).max(1);
+        super::caerula_modes::progress(pkg, &current, &mut player, "ITEM_COST", "KEY_POINT", cost);
+    }
+    if theme == "rogue_2" {
+        if let Some(name) = pkg.enum_name("enum__Torappu_RoguelikeEventType", node_type) {
+            super::caerula_modes::progress(pkg, &current, &mut player, "NODE_ENTER", name, 1);
+        }
+        super::collection::visit_node(state, pkg, now, node_type)?;
+    }
     state.set_value(&["rlv2", "current", "player"], player)?;
     let map = current
         .get("map")
@@ -1022,8 +1066,14 @@ pub(super) fn generate_run_zone(
         .as_ref()
         .map(|snapshot| RunPoolConfig::from_snapshot(theme, snapshot))
         .transpose()?;
-    let (mut generated, mut truth) =
-        crate::rlv2_map::generate_zone(pkg, theme, zone, seed, config.as_ref())?;
+    let (mut generated, mut truth) = if theme == "rogue_2" && zone > 1 {
+        let current = state.get(&["rlv2", "current"]).ok_or_else(|| RuleError::internal("水月对局状态缺失"))?;
+        let detail = pkg.record(RLV2_TABLE, RLV2_DETAILS, theme).ok_or_else(|| RuleError::internal("水月主题配置缺失"))?;
+        let variations = super::caerula_combat::floor_variations(&detail, &current, zone, seed);
+        (crate::rlv2_map::generate_rogue2_run_zone(&detail, zone, seed, config.as_ref(), variations), None)
+    } else {
+        crate::rlv2_map::generate_zone(pkg, theme, zone, seed, config.as_ref())?
+    };
     if let Some(pool_config) = pool_config.as_ref() {
         if let Some(detail) = pkg.record(RLV2_TABLE, RLV2_DETAILS, theme) {
             crate::rlv2_map::apply_stage_pool_config(

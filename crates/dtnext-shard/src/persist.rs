@@ -1557,3 +1557,5 @@ pub const OP_AUTOCHESS_VERIFY1: u16 = 358;
 pub const OP_TOWER: u16 = 359;
 /// 回流剿灭训练窗口与客户端投影，随 OP_USER_COMMIT_V2 恢复已提交分区。
 pub const OP_CAMPAIGN_RETURN_TRAINING: u16 = 360;
+/// 水月与深蓝之树地区委托。
+pub const OP_RLV2_NODE_MISSION: u16 = 368;

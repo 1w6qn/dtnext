@@ -52,6 +52,7 @@ const SACRIFICE: i64 = 1024;
 const EXPEDITION: i64 = 2048;
 const BATTLE_SHOP: i64 = 4096;
 const PORTAL: i64 = 8192;
+const MISSION: i64 = 16_384;
 const STORY: i64 = 32_768;
 const STORY_HIDDEN: i64 = 65_536;
 const ALCHEMY: i64 = 131_072;
@@ -158,7 +159,7 @@ pub(crate) fn generate_zone(
     let seed = fnv1a(seed, &format!("map|zone|{theme}|{zone}"));
     let grid = match theme {
         "rogue_1" => grid_rogue1_zone(&detail, zone, seed, rules),
-        "rogue_2" => grid_rogue2_zone(&detail, zone, seed, rules),
+        "rogue_2" => grid_rogue2_zone(&detail, zone, seed, rules, 0),
         "rogue_3" => grid_rogue3_zone(&detail, zone, seed, rules),
         "rogue_4" => grid_rogue4_zone(&detail, zone, seed, rules),
         "rogue_5" => grid_rogue5_zone(&detail, zone, seed, rules),
@@ -166,6 +167,39 @@ pub(crate) fn generate_zone(
     };
     let truth = mist.then(|| grid.truth());
     Ok((grid.into_zone(), truth))
+}
+
+pub(crate) fn generate_rogue2_run_zone(detail: &Record<'_>, zone: i64, seed: u64, config: Option<&RunMapConfig>, variations: Vec<String>) -> Value {
+    let default = FloorConfig::default();
+    let rules = config.and_then(|config| config.floor(zone)).unwrap_or(&default);
+    let seed = fnv1a(seed, &format!("map|zone|rogue_2|{zone}"));
+    let bonus_columns = if variations.iter().any(|id| id == "rogue_2_variation_1") { 2 } else { 0 };
+    let mut grid = grid_rogue2_zone(detail, zone, seed, rules, bonus_columns);
+    grid.variation = variations;
+    grid.into_zone()
+}
+
+pub(crate) fn generate_rogue2_hidden_zone(detail: &Record<'_>, seed: u64) -> Option<Value> {
+    let mut grid = Grid::new(seed, "7", 7, 7, vec![2, 2, 2, 1], None);
+    for y in 0..2 {
+        grid.set_type(0, y, WISH);
+        for x in 1..=2 {
+            grid.set_type(x, y, BATTLE_NORMAL);
+            let mut rng = Rng::new(seed, &format!("map|hidden_battle|{x}|{y}"));
+            let floor = 5 + rng.below(2);
+            let stages = stage_pool(detail, &format!("ro2_n_{floor}_"));
+            grid.set_stage(x, y, pick_stage(&mut rng, &stages)?);
+        }
+    }
+    let mut rng = Rng::new(seed, "map|hidden_boss");
+    let bosses = ["ro2_b_8", "ro2_b_9", "ro2_b_10"].into_iter()
+        .filter_map(|stage| first_stage(detail, stage))
+        .collect::<Vec<_>>();
+    grid.set_type(3, 0, BATTLE_BOSS);
+    grid.set_stage(3, 0, pick_stage(&mut rng, &bosses)?);
+    grid.set_zone_end(3, 0);
+    grid.build_edges(true, Vertical::None, &FloorConfig::default());
+    Some(grid.into_zone())
 }
 
 /// 生成抓包确认的 rogue_3 深埋迷境布局。
@@ -856,6 +890,7 @@ fn column_weights(theme: &str, zone: i64) -> &'static [(i64, i64)] {
             (EXPEDITION, 10),
             (BATTLE_SHOP, 10),
             (PORTAL, 10),
+            (MISSION, 10),
         ],
         ("rogue_3", 2..) => &[
             (BATTLE_NORMAL, 60),
@@ -1109,8 +1144,7 @@ fn grid_rogue5(detail: &Record<'_>, seed: u64, rules: &FloorConfig) -> Grid {
 //   样本里没有层中 BOSS，故按抓包剔除）；
 // - rogue_2/rogue_3/rogue_4/rogue_5 的 edition/relic 改写（结局首领、zoneRefresh、unlock_node）
 //   不改写节点类型，留给 rlv2.rs 的后续切片；
-// - rogue_2 的 variation（大群的呼唤）与 rogue_1 的幻觉 variation 在 2..7 层恒为空数组
-//   （variation 判定依赖难度/分队，不在本切片的纯函数范围内）。
+// - 水月与深蓝之树的后续层由规则层选择「大群的呼唤」，地图生成器接收已确定的效果。
 // ===========================================================================
 
 /// 主题序号字符串："rogue_2" -> "2"。
@@ -1277,19 +1311,28 @@ fn grid_rogue1_zone(detail: &Record<'_>, zone: i64, seed: u64, rules: &FloorConf
     grid
 }
 
-/// rogue_2 第 2..7 层：node-scenes.ts:178-226 排布 + 抓包层尾
-/// （z2/z4 两颗得偿所愿、z3/z5 险路恶敌、隐藏层 z7 险路恶敌单点；z6 无抓包，按 z7 投影）。
-fn grid_rogue2_zone(detail: &Record<'_>, zone: i64, seed: u64, rules: &FloorConfig) -> Grid {
+/// 水月与深蓝之树后续常规区域与结局第六层。
+fn grid_rogue2_zone(detail: &Record<'_>, zone: i64, seed: u64, rules: &FloorConfig, bonus_columns: usize) -> Grid {
+    if zone == 6 {
+        let mut grid = Grid::new(seed, "6", 6, 6, vec![1, 1, 1, 1], None);
+        for (x, node) in [BATTLE_SHOP, REST, BATTLE_NORMAL, BATTLE_BOSS].into_iter().enumerate() {
+            grid.set_type(x, 0, node);
+        }
+        assign_shop_stage(&mut grid, detail, "rogue_2", zone, 0, 0);
+        assign_battle_stage(&mut grid, detail, "rogue_2", zone, seed, 2, 0, BATTLE_NORMAL);
+        fill_tail(&mut grid, detail, "rogue_2", zone, &[BATTLE_BOSS]);
+        grid.build_edges(false, Vertical::None, rules);
+        return grid;
+    }
     let (columns, max_branch, tail) = match zone {
         2 => (5usize, 3usize, vec![WISH, WISH]),
         3 => (6, 4, vec![BATTLE_BOSS]),
         4 => (6, 4, vec![WISH, WISH]),
         5 => (7, 4, vec![BATTLE_BOSS]),
-        // 隐藏层（zone_6/zone_7）：抓包 z7 = 4 列 [2,2,1,1]，层尾险路恶敌 1 个；
-        // zone_6 无样本，按同形状投影。
         _ => (4, 2, vec![BATTLE_BOSS]),
     };
     let mut heights = zone_heights(seed, "rogue_2", zone, columns - 1, max_branch, rules);
+    heights.extend((0..bonus_columns).map(|position| 1 + Rng::new(seed, &format!("map|echo|{zone}|{position}")).below(max_branch)));
     heights.push(tail.len());
     let mut grid = Grid::new(seed, &zone.to_string(), zone, zone, heights, None);
     fill_mid_columns(&mut grid, detail, "rogue_2", zone, seed, rules);

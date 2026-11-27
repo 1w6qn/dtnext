@@ -269,6 +269,7 @@ impl ShardWorker {
                     "blackstreamEndingFacts": report.blackstream_ending_facts,
                     "blackstreamArtifactKills": report.blackstream_artifact_kills,
                     "blackstreamHpLeft": report.blackstream_hp_left,
+                    "caerulaKnightLost": report.caerula_knight_lost,
                 })).map_err(|error| ShardError::internal(error.to_string()))?;
                 tracing::info!(
                     complete_state = report.complete_state, victory = finish.victory,
@@ -666,7 +667,7 @@ impl ShardWorker {
                 let outcome = dtnext_rules::rlv2_settle::game_settle(&mut staged.player, package, now)
                     .map_err(ShardError::from)?;
                 let mut outer = dtnext_rules::rlv2_settle::build_settle_outer(
-                    &outer_before, &outcome.outer, outcome.mission_samples,
+                    &outer_before, &outcome.outer, outcome.mission_samples, outcome.relic_samples,
                 );
                 if !outcome.sp_operator_info.is_empty() {
                     outer["spOperatorInfo"] = serde_json::Value::Array(outcome.sp_operator_info);
@@ -900,6 +901,29 @@ impl ShardWorker {
         })
     }
 
+    pub(super) fn rlv2_node_mission(
+        &mut self,
+        uid: &str,
+        now: i64,
+        action: crate::NodeMissionAction,
+    ) -> ShardResult {
+        self.commit_prepared_request_checked(
+            uid,
+            now,
+            crate::persist::OP_RLV2_NODE_MISSION,
+            serde_json::json!({"action":action}),
+            |worker, package| {
+                let package = package.ok_or_else(|| ShardError::internal("内容包未加载"))?;
+                dtnext_rules::rlv2::node_mission(&mut worker.player, package, now, action)?;
+                let part = worker.take_delta_part();
+                Ok(ShardReply {
+                    bytes: Bytes::from(response::rlv2_node_mission_confirm_body(part.as_bytes())),
+                    gzip: false,
+                })
+            },
+        )
+    }
+
     /// /rlv2/readEndingChange：确认结局变化提示。
     pub(super) fn rlv2_read_ending_change(&mut self, uid: &str, now: i64) -> ShardResult {
         let changed = {
@@ -992,8 +1016,9 @@ impl ShardWorker {
 
     pub(super) fn rlv2_confirm_expedition_return(&mut self, uid: &str, now: i64) -> ShardResult {
         self.commit_prepared_request(uid, now, crate::persist::OP_RLV2_CONFIRM_EXPEDITION_RETURN,
-            serde_json::json!({}), |player, _| {
-                dtnext_rules::rlv2::confirm_expedition_return(&mut player.player).map_err(ShardError::from)?;
+            serde_json::json!({}), |player, package| {
+                let package = package.ok_or_else(|| ShardError::internal("内容包未加载"))?;
+                dtnext_rules::rlv2::confirm_expedition_return(&mut player.player, package, now).map_err(ShardError::from)?;
                 let part = player.take_delta_part();
                 Ok(ShardReply{bytes:Bytes::from(response::rlv2_confirm_expedition_return_body(part.as_bytes())),gzip:false})
         })

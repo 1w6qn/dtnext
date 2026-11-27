@@ -126,7 +126,7 @@ pub(super) fn check_entry(
             let id = args.predefined_id.as_deref().unwrap_or_default();
             let char_id = monthly::practitioner(pkg, detail, id, now)
                 .ok_or_else(|| RuleError::bad_request("该实践者列表未开放"))?;
-            practitioner_character(pkg, char_id).map(Some)
+            monthly_character(pkg, char_id).map(Some)
         }
         _ => Err(RuleError::bad_request("黑流树海不支持此行动模式和保密等级")),
     }
@@ -143,7 +143,7 @@ pub(super) fn abort(state: &mut PlayerState) -> Result<(), RuleError> {
     Ok(())
 }
 
-fn practitioner_character(pkg: &Package, id: &str) -> Result<Value, RuleError> {
+pub(super) fn monthly_character(pkg: &Package, id: &str) -> Result<Value, RuleError> {
     let mut character = mercenary::character(pkg, id, 1)
         .ok_or_else(|| RuleError::internal("实践者养成数据缺失"))?;
     character["type"] = json!("MONTHLY");
@@ -603,7 +603,7 @@ pub(super) fn finish_event(
     Ok(pushes)
 }
 
-fn initial_tickets_processed(pending: &[Value], current: &Value) -> bool {
+pub(super) fn initial_tickets_processed(pending: &[Value], current: &Value) -> bool {
     let Some(tickets) = pending
         .iter()
         .find_map(|event| event.pointer("/content/initRecruit/tickets"))

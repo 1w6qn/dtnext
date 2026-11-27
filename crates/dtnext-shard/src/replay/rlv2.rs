@@ -33,12 +33,22 @@ pub(super) fn is_op(op: u16) -> bool {
             | OP_RLV2_SCRAP_SACRIFICE_CHOICE
             | OP_RLV2_UNLOCK_BUFF | OP_RLV2_EXPEDITION_CHOICE | OP_RLV2_CONFIRM_EXPEDITION_RETURN
             | OP_RLV2_CLAIM_SAMPLES | OP_RLV2_PURCHASE_LEVELS | OP_RLV2_REFRESH_MONTH_MISSION
+            | crate::persist::OP_RLV2_NODE_MISSION
     )
 }
 
 pub(super) fn apply(context: &Context<'_>, state: &mut PlayerState, record: &Record) {
     let package = context.package;
     match record.op {
+        crate::persist::OP_RLV2_NODE_MISSION => {
+            let (Some(package), Some(payload)) = (package, record_payload(record)) else { return };
+            let Ok(action) = serde_json::from_value(payload["action"].clone()) else { return };
+            let mut candidate = state.fork();
+            match dtnext_rules::rlv2::node_mission(&mut candidate, package, record.ts, action) {
+                Ok(_) => *state = candidate,
+                Err(error) => tracing::warn!(seq = record.seq, uid = %record.uid, %error, "replay rlv2 nodeMission failed"),
+            }
+        }
         OP_RLV2_CREATE_GAME => {
             // 建局重放：用记录时间戳作 now（pending 里的确定性随机由此与实时一致），
             // 规则层整段重写 current，幂等。
@@ -254,6 +264,7 @@ pub(super) fn apply(context: &Context<'_>, state: &mut PlayerState, record: &Rec
                 blackstream_ending_facts: payload["blackstreamEndingFacts"].as_i64().unwrap_or(0),
                 blackstream_artifact_kills: payload["blackstreamArtifactKills"].as_i64().unwrap_or(0),
                 blackstream_hp_left: payload["blackstreamHpLeft"].as_i64(),
+                caerula_knight_lost: payload["caerulaKnightLost"].as_bool().unwrap_or(false),
             };
             if let Err(err) = dtnext_rules::rlv2::battle_finish(state, package, record.ts, &outcome)
             {
@@ -763,7 +774,8 @@ pub(super) fn apply(context: &Context<'_>, state: &mut PlayerState, record: &Rec
             }
         }
         OP_RLV2_CONFIRM_EXPEDITION_RETURN => {
-            if let Err(err) = dtnext_rules::rlv2::confirm_expedition_return(state) {
+            let Some(package) = package else { return };
+            if let Err(err) = dtnext_rules::rlv2::confirm_expedition_return(state, package, record.ts) {
                 tracing::warn!(seq=record.seq, uid=%record.uid, error=%err, "replay rlv2 confirmExpeditionReturn failed");
             }
         }

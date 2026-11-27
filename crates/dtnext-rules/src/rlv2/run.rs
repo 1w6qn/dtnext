@@ -44,7 +44,7 @@ fn create_game_inner(
     let requested_mode = normalize_mode_name(args.mode.as_str())
         .ok_or_else(|| RuleError::bad_request(format!("未知集成战略模式：{}", args.mode)))?;
     let mut mode = requested_mode;
-    if theme != "rogue_6" && mode == "CHALLENGE"
+    if !matches!(theme, "rogue_2" | "rogue_6") && mode == "CHALLENGE"
         && find_init_row(
             &detail,
             mode,
@@ -66,13 +66,20 @@ fn create_game_inner(
             args.mode, args.mode_grade
         )));
     };
-    let practitioner = if theme == "rogue_6" {
+    let mut practitioner = if theme == "rogue_6" {
         super::blackstream_opening::check_entry(state, pkg, &detail, args, mode, now)?
+    } else if theme == "rogue_2" {
+        super::caerula_modes::check_entry(state, pkg, &detail, mode, args.predefined_id.as_deref(), args.mode_grade, now)?
     } else {
         None
     };
-    let previous = (theme != "rogue_6").then(|| state.get(&["rlv2", "current", "player", "property"])).flatten();
+    let previous = (!matches!(theme, "rogue_2" | "rogue_6"))
+        .then(|| state.get(&["rlv2", "current", "player", "property"]))
+        .flatten();
     ensure_outer_theme(state, pkg, theme, &detail, &init)?;
+    if theme == "rogue_2" {
+        super::caerula_progress::check_entry(state, &detail, mode, args.mode_grade, now)?;
+    }
     if theme == "rogue_6" && mode == "NORMAL" {
         super::monthly::initialise_missions(state, pkg, now)?;
         super::blackstream_progress::sync(state, pkg, now)?;
@@ -105,9 +112,9 @@ fn create_game_inner(
     crate::ext::ext_remove(state, &["rlv2", "run"])?;
     let mut game = Value::Object(game);
     let pending = if theme == "rogue_6" {
-        super::blackstream_opening::prepare(state, pkg, &detail, &init, &mut game, pool_config, practitioner)?
+        super::blackstream_opening::prepare(state, pkg, &detail, &init, &mut game, pool_config, practitioner.take())?
     } else {
-        let (pending, outer) = legacy_opening_pending(state, pkg, theme, mode, &detail, &init, now, pool_config);
+        let (pending, outer) = legacy_opening_pending(state, pkg, theme, mode, &detail, &init, now, pool_config, practitioner.as_ref());
         game["outer"] = outer;
         pending
     };
@@ -124,6 +131,16 @@ fn create_game_inner(
     });
 
     let unlocked = state.get(&["rlv2", "outer", theme, "buff", "unlocked"]);
+    if theme == "rogue_2" {
+        if let Some(mission) = super::caerula_modes::opening_mission(&detail, mode, args.predefined_id.as_deref().unwrap_or_default()) {
+            player["innerMission"] = mission;
+        }
+    }
+    if theme == "rogue_2" && mode == "MONTH_TEAM" {
+        if let Some(character) = practitioner {
+            crate::ext::ext_set(state, &["rlv2", "run", "mappedCharacter"], character)?;
+        }
+    }
     if theme == "rogue_6" {
         player["property"]["hpShowState"] = json!("NORMAL");
         super::development::apply_initial(pkg, unlocked.as_ref(), &mut player);
@@ -167,7 +184,7 @@ fn create_game_inner(
     if theme == "rogue_6" {
         let relics = super::blackstream_relic_archive::unlock_snapshot(state, pkg, now);
         crate::ext::ext_set(state, super::blackstream_relics::UNLOCKS, json!(relics))?;
-        crate::ext::ext_set(state, &["rlv2", "run", "lifeGame"], unlocked.unwrap_or_else(|| json!({})))?;
+        crate::ext::ext_set(state, &["rlv2", "run", "lifeGame"], unlocked.clone().unwrap_or_else(|| json!({})))?;
         scrap::initialise(
             state,
             pkg,
@@ -178,6 +195,13 @@ fn create_game_inner(
             now,
         )?;
     }
+    let mut pushes = if theme == "rogue_2" {
+        let mut pushes = super::caerula_progress::opening(state, pkg, &mut current, &init, unlocked.as_ref(), now)?;
+        pushes.extend(super::caerula_modes::opening_virtues(state, pkg, &detail, &mut current, now, pool_config)?);
+        pushes
+    } else {
+        Vec::new()
+    };
     state.set_value(&["rlv2", "current"], current)?;
     if let Some(snapshot) = map_snapshot {
         crate::ext::ext_set(state, &["rlv2", "run", "mapConfigV1"], snapshot)?;
@@ -189,11 +213,10 @@ fn create_game_inner(
     set_event_seq(state, initial_events)?;
 
     // 官方 createGame 不写 pinned（pinned 只在客户端换主题时置位），这里不动它。
-    Ok(if theme == "rogue_6" {
-        vec![json!({ "path": "rlv2ScrapLimit", "payload": {} })]
-    } else {
-        Vec::new()
-    })
+    if theme == "rogue_6" {
+        pushes.push(json!({ "path": "rlv2ScrapLimit", "payload": {} }));
+    }
+    Ok(pushes)
 }
 
 fn legacy_opening_pending(
@@ -205,14 +228,21 @@ fn legacy_opening_pending(
     init: &Record<'_>,
     now: i64,
     pool_config: Option<&RunPoolConfig>,
+    mapped_character: Option<&Value>,
 ) -> (Vec<Value>, Value) {
     let record = state
         .get(&["rlv2", "outer", theme, "record"])
         .unwrap_or(Value::Null);
-    let support = has_reached_zone3(&record);
-    let legacy: Vec<String> = record
+    let predefined = init.str("PredefinedId").unwrap_or_default();
+    let special = theme == "rogue_2" && matches!(mode, "MONTH_TEAM" | "CHALLENGE");
+    let support = !special && if theme == "rogue_2" {
+        super::caerula_progress::support_available(state, &record)
+    } else {
+        has_reached_zone3(&record)
+    };
+    let legacy: Vec<String> = (!special).then_some(&record).and_then(|record| record
         .get("legacy")
-        .and_then(Value::as_array)
+        .and_then(Value::as_array))
         .map(|rows| {
             rows.iter()
                 .filter_map(|v| v.as_str().map(str::to_string))
@@ -222,8 +252,12 @@ fn legacy_opening_pending(
     let gift_items = init_gift_items(pkg, theme, &legacy);
     let support_choices = startbuff_choices(pkg, theme, detail, now, pool_config);
     let explore_tool_items = challenge_explore_tool_items(detail, mode);
+    let mode_relics = match theme {
+        "rogue_2" if special => super::caerula_modes::opening_relics(mode, predefined),
+        _ => &[],
+    };
 
-    let mut total_step = 3i64;
+    let mut total_step = 3i64 + i64::from(!mode_relics.is_empty()) + i64::from(mapped_character.is_some());
     if !gift_items.is_empty() {
         total_step += 1;
     }
@@ -235,13 +269,24 @@ fn legacy_opening_pending(
     }
     let mut pending: Vec<Value> = Vec::new();
     let mut step = 1i64;
+    if !mode_relics.is_empty() {
+        pending.push(pending_event("GAME_INIT_MODE_RELIC", step,
+            json!({"initModeRelic":{"step":[step,total_step],"items":mode_relics}})));
+        step += 1;
+    }
+    if let Some(character) = mapped_character {
+        let mut team = super::caerula_modes::opening_team(character, predefined);
+        team["step"] = json!([step,total_step]);
+        pending.push(pending_event("GAME_INIT_TEAM", step, json!({"initTeam":team})));
+        step += 1;
+    }
     pending.push(pending_event(
         "GAME_INIT_RELIC",
         step,
         json!({
             "initRelic": {
                 "step": [step, total_step],
-                "items": init_relic_items(state, pkg, theme, detail, init),
+                "items": init_relic_items(state, pkg, theme, detail, init, mode),
             }
         }),
     ));
@@ -270,13 +315,19 @@ fn legacy_opening_pending(
         ));
         step += 1;
     }
+    let mut recruit_options = vec_strings(init, "InitialRecruitGroup");
+    if theme == "rogue_2" && !special
+        && state.get_i64(&["rlv2", "outer", theme, "collect", "recruitSet", "recruit_group_random", "state"]) != Some(1)
+    {
+        recruit_options.retain(|id| id != "recruit_group_random");
+    }
     pending.push(pending_event(
         "GAME_INIT_RECRUIT_SET",
         step,
         json!({
             "initRecruitSet": {
                 "step": [step, total_step],
-                "option": vec_strings(init, "InitialRecruitGroup"),
+                "option": recruit_options,
             }
         }),
     ));
@@ -289,7 +340,7 @@ fn legacy_opening_pending(
                 "step": [step, total_step],
                 "tickets": [],
                 "showChar": [],
-                "team": null,
+                "team": special.then_some(predefined),
             }
         }),
     ));
@@ -344,6 +395,9 @@ pub fn choose_initial_relic(
     else {
         return Ok(());
     };
+    if theme == "rogue_2" && event_index != 0 {
+        return Ok(());
+    }
     let Some(relic) = pending[event_index]
         .get("content")
         .and_then(|c| c.get("initRelic"))
@@ -420,6 +474,10 @@ pub fn choose_initial_relic(
                         obj.insert("maxLevel".into(), json!(cur + up));
                     }
                 }
+                "item_cover_set"
+                    if theme == "rogue_2" && buff.text("id").as_deref() == Some("rogue_2_hp") => {
+                    property["hp"]["current"] = json!(buff.num("count").unwrap_or(1.0) as i64);
+                }
                 "immediate_reward" => {
                     let (Some(id), Some(amount)) = (buff.text("id"), buff.num("count")) else {
                         continue;
@@ -433,6 +491,18 @@ pub fn choose_initial_relic(
                         let max = vision_max(pkg, &theme);
                         let value = vision_value(&module) + amount as i64;
                         set_vision_value(&mut module, value, max);
+                    } else if theme == "rogue_2" && id == "rogue_2_hpmax" {
+                        for key in ["max", "current"] {
+                            let before = property["hp"][key].as_i64().unwrap_or(0);
+                            property["hp"][key] = json!(before.saturating_add(amount as i64));
+                        }
+                    } else if theme == "rogue_2" && id == "rogue_2_relic_fight_158" {
+                        if let Some(current) = state.get(&["rlv2", "current"]) {
+                            super::caerula_modes::progress(pkg, &current, &mut player, "ITEM_GET", "RELIC", amount as i64);
+                        }
+                        let mut current = json!({"inventory":inventory});
+                        add_inventory_relic(&mut current, &id, now);
+                        inventory = current["inventory"].take();
                     } else {
                         apply_resource_gain(&mut property, &id, amount as i64);
                     }

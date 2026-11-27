@@ -96,6 +96,23 @@ pub(super) fn append_recruit_ticket_rewards(
         .and_then(|group| group.get_mut("items"))
         .and_then(Value::as_array_mut)
     {
+        let preferred = match super::caerula_modes::investigation(&current) {
+            Some(11) => Some("rogue_2_recruit_ticket_special"),
+            Some(12) => Some("rogue_2_recruit_ticket_support"),
+            _ => None,
+        };
+        if let Some(ticket) = preferred.filter(|id| {
+            pool.iter().any(|item| item.as_str() == *id)
+                && pool_config.as_ref().and_then(|config| config.weight(PoolKind::RecruitTicket, id)) != Some(0)
+                && !items.iter().any(|item| item["id"].as_str() == Some(*id))
+        }) {
+            // 未知实际提高倍率，用战斗种子在一半胜场追加指定职业候选。
+            let mut rng = SeededRng::new(seed(now, theme, &format!("investigation-ticket|{battle_id}")));
+            if rng_chance(&mut rng, 0.5) {
+                let sub = items.len();
+                items.push(json!({"sub":sub,"id":ticket,"count":1}));
+            }
+        }
         for item in items {
             if let Some(ticket_id) = item["id"].as_str() {
                 item["id"] = json!(recruit_ticket_variant(
@@ -236,9 +253,18 @@ pub(super) fn grant_reward_item(
     let count = item.get("count").and_then(Value::as_i64).unwrap_or(1);
     let actual = item.get("_actual_id").and_then(Value::as_str);
     let kind = roguelike_item_type(pkg, detail, id).unwrap_or_else(|| "NONE".to_string());
+    if player["state"].as_str() != Some("INIT") {
+        super::caerula_modes::progress(pkg, current, player, "ITEM_GET", &kind, count);
+        super::caerula_modes::progress(pkg, current, player, "ITEM_COST", &kind, count.saturating_neg());
+    }
     match kind.as_str() {
         "GOLD" => {
             add_property_i64(player, "gold", count);
+            if theme == "rogue_2" && count > 0
+                && player["cursor"]["zone"].as_i64().unwrap_or(0) > 0
+            {
+                run_counter_add(state, &["goldEarned"], count);
+            }
             if theme == "rogue_6" && count < 0 {
                 run_counter_add(state, &["goldSpent"], count.saturating_neg());
             }
@@ -271,6 +297,9 @@ pub(super) fn grant_reward_item(
             }
         }
         "EXP" => {
+            if theme == "rogue_2" && count > 0 {
+                run_counter_add(state, &["expEarned"], count);
+            }
             let before = player["property"]["level"].as_i64().unwrap_or(1);
             let rows = super::battle::player_level_table(detail);
             add_property_i64(player, "exp", count);
@@ -291,6 +320,7 @@ pub(super) fn grant_reward_item(
                     exp -= row.exp;
                     level += 1;
                     if row.population_up != 0 {
+                        super::caerula_modes::progress(pkg, current, player, "ITEM_GET", "POPULATION", row.population_up);
                         if theme == "rogue_6" {
                             run_counter_add(state, &["hopeGained"], row.population_up);
                         }
@@ -365,6 +395,14 @@ pub(super) fn grant_reward_item(
                 }
             } else {
                 gain_exploration_relic(state, pkg, current, theme, id, now)?;
+                if theme == "rogue_2" && count > 0 {
+                    if id == "rogue_2_relic_grace_63" {
+                        super::caerula_combat::upgrade_dice(pkg, current);
+                    }
+                    pushes.extend(super::caerula_story::relic_effects(
+                        pkg, detail, player, current, id, now,
+                    ));
+                }
             }
             if count > 0 {
                 let mut troop = current
@@ -418,7 +456,12 @@ pub(super) fn grant_reward_item(
                     consumable.insert(key_id.clone(), json!(have - key_cnt));
                     inv["consumable"] = Value::Object(consumable);
                     current["inventory"] = inv;
-                    gain_exploration_relic(state, pkg, current, theme, relic_id, now)?;
+                    super::caerula_modes::progress(pkg, current, player, "ITEM_COST", "KEY_POINT", key_cnt);
+                    if theme == "rogue_2" && roguelike_item_type(pkg, detail, relic_id).as_deref() == Some("RELIC") {
+                        pushes.extend(grant_reward_item(state, pkg, theme, detail, player, current, &json!({"id":relic_id,"count":1}), now)?);
+                    } else {
+                        gain_exploration_relic(state, pkg, current, theme, relic_id, now)?;
+                    }
                 }
             }
         }
@@ -476,6 +519,10 @@ pub(super) fn grant_reward_item(
                 super::add_shop_fragment(current, theme, id, now);
             }
         }
+        "ACTIVE_TOOL" if theme == "rogue_2" && count > 0 => {
+            add_active_tool(current, id, now);
+            super::caerula_progress::note_collectible(state, id)?;
+        }
         "ACTIVE_TOOL" if theme == "rogue_6" && count > 0 => {
             add_active_tool(current, id, now);
             super::blackstream_relic_archive::mark_attained(state, pkg, current, id, now)?;
@@ -502,6 +549,10 @@ pub(super) fn grant_reward_item(
                 dice.insert("count".into(), json!((cur + count).max(0)));
             }
         }
+        "SAN_POINT" if theme == "rogue_2" => super::caerula_combat::add_light(current, count),
+        "PILL" | "BIGPILL" if theme == "rogue_2" && count > 0 => {
+            super::caerula_combat::evolve(current, kind == "BIGPILL", now);
+        }
         "CAPSULE" => {
             if !id.is_empty() {
                 if let Some(buff) = current.get_mut("buff").and_then(Value::as_object_mut) {
@@ -523,6 +574,9 @@ pub(super) fn grant_reward_item(
         }
         "NONE" | "BAND" | "GROW_POINT" | "RL_BP" | "RL_GP" => {}
         _ => consumable_add(current, id, count),
+    }
+    if theme == "rogue_2" && matches!(kind.as_str(), "RELIC" | "CAPSULE") {
+        super::caerula_progress::note_symbols(state, current)?;
     }
     Ok(pushes)
 }
@@ -602,6 +656,18 @@ pub fn choose_battle_reward(
     else {
         return Ok((false, Vec::new()));
     };
+    let mission_before = (theme == "rogue_2").then(|| super::caerula_commission::resource(&player, &current)).flatten();
+    let treasure = theme == "rogue_2" && item["id"].as_str() == Some("rogue_2_treasure");
+    if treasure {
+        let resources = match sub {
+            0 => current["inventory"]["consumable"]["rogue_2_key"].as_i64().unwrap_or(0),
+            1 => current["module"]["dice"]["count"].as_i64().unwrap_or(0),
+            _ => 1,
+        };
+        if resources < 1 {
+            return Err(RuleError::bad_request("开启漂流秘匣所需资源不足"));
+        }
+    }
     if let Some(group) = pending[pos]
         .get_mut("content")
         .and_then(|c| c.get_mut("battleReward"))
@@ -612,25 +678,12 @@ pub fn choose_battle_reward(
         group["done"] = json!(1);
     }
     player["pending"] = Value::Array(pending);
-    let pushes = grant_reward_item(
-        state,
-        pkg,
-        &theme,
-        &detail,
-        &mut player,
-        &mut current,
-        &item,
-        now,
-    )?;
-    // 漂流秘匣：选到 LOCKED_TREASURE 立刻开一次 g9 骰子（抓包 302/324：sub=1 的
-    // rogue_2_treasure → count-1 且 pending[0]=DICE group9）；次数不足则不掷。
-    let treasure = roguelike_item_type(
-        pkg,
-        &detail,
-        item.get("id").and_then(Value::as_str).unwrap_or(""),
-    )
-    .unwrap_or_default();
-    if theme.as_str() == "rogue_2" && treasure == "LOCKED_TREASURE" {
+    let pushes = if treasure && sub != 0 {
+        Vec::new()
+    } else {
+        grant_reward_item(state, pkg, &theme, &detail, &mut player, &mut current, &item, now)?
+    };
+    if treasure && sub == 1 {
         let left = current
             .get("module")
             .and_then(|module| module.get("dice"))
@@ -645,6 +698,7 @@ pub fn choose_battle_reward(
             {
                 dice.insert("count".into(), json!(left - 1));
             }
+            super::caerula_modes::progress(pkg, &current, &mut player, "ITEM_COST", "DICE_POINT", 1);
             let seq = next_event_index(state)?;
             let content = dice_event_content(
                 pkg,
@@ -659,6 +713,7 @@ pub fn choose_battle_reward(
                 Vec::new(),
                 pool_config.as_ref(),
             );
+            crate::ext::ext_set(state, &["rlv2", "run", "treasure", &format!("e_{seq}")], item["_actual_id"].clone())?;
             let mut pending_now = player
                 .get("pending")
                 .and_then(Value::as_array)
@@ -678,6 +733,9 @@ pub fn choose_battle_reward(
             player["state"] = json!("PENDING");
             set_event_seq(state, seq + 1)?;
         }
+    }
+    if theme == "rogue_2" {
+        super::caerula_commission::resources(&mut player, &current, mission_before);
     }
     current["player"] = player;
     // 选到抗干扰指数等奖励后按当前 cursor 重算可见列（官方 1681 vision2→3 扩列）。
