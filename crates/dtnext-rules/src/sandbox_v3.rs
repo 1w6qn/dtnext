@@ -20,6 +20,7 @@ const GAP_REPORT: i64 = 3;
 const EXPEDITION: i64 = 4;
 const NORM_GAP: i64 = 5;
 const GAME_FINISH: i64 = 6;
+const MAP_MUSIC: &str = "music_sandbox_v3_2";
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Action {
@@ -210,15 +211,27 @@ fn root_defaults(player: &mut PlayerState) -> Result<()> {
     Ok(())
 }
 
+fn map_music_available(data: &Value, level: i64) -> bool {
+    data["archiveMusicUnlockData"][MAP_MUSIC].is_object()
+        && data["gameConst"]["highBgmBaseLevel"]
+            .as_i64()
+            .is_some_and(|minimum| minimum > 0 && level >= minimum)
+}
+
+fn archive_map_music(music: &mut Value) -> Result<bool> {
+    if list(music).iter().any(|track| track == MAP_MUSIC) {
+        return Ok(false);
+    }
+    if music.is_null() {
+        *music = json!([]);
+    }
+    add_unique(music, json!(MAP_MUSIC))?;
+    Ok(true)
+}
+
 pub fn refresh(player: &mut PlayerState, content: &Content) -> Result<()> {
     root_defaults(player)?;
-    for topic in content
-        .topics
-        .as_object()
-        .into_iter()
-        .flatten()
-        .map(|(id, _)| id)
-    {
+    for (topic, data) in content.topics.as_object().into_iter().flatten() {
         let path = [PARTITION, "template", TEMPLATE, topic];
         if !player.contains(&path) {
             player.set_value(&path, Value::Null)?;
@@ -227,6 +240,18 @@ pub fn refresh(player: &mut PlayerState, content: &Content) -> Result<()> {
         if !player.contains(&summary_path) {
             let save = player.get(&path).unwrap_or_default();
             player.set_value(&summary_path, summary(&save))?;
+        }
+        let level = player
+            .get_i64(&[PARTITION, "template", TEMPLATE, topic, "base", "level"])
+            .unwrap_or_default();
+        if map_music_available(data, level) {
+            let path = [
+                PARTITION, "template", TEMPLATE, topic, "collect", "complete", "music",
+            ];
+            let mut music = player.get(&path).unwrap_or_default();
+            if archive_map_music(&mut music)? {
+                player.set_value(&path, music)?;
+            }
         }
     }
     Ok(())
@@ -242,8 +267,14 @@ pub fn select_topic(
     root_defaults(player)?;
     let path = [PARTITION, "template", TEMPLATE, topic];
     let mut save = player.get(&path).unwrap_or_default();
+    let data = &content.topics[topic];
     if save.is_null() && !pin {
-        save = world::initial(&content.topics[topic])?;
+        save = world::initial(data)?;
+        player.set_value(&path, save.clone())?;
+    } else if !pin
+        && map_music_available(data, number(&save["base"]["level"]))
+        && archive_map_music(&mut save["collect"]["complete"]["music"])?
+    {
         player.set_value(&path, save.clone())?;
     }
     player.set_value(&[PARTITION, "summary", TEMPLATE, topic], summary(&save))?;
@@ -307,6 +338,9 @@ pub fn apply(
         }
     }?;
     world::refresh_progress(&mut ctx, action, &previous, &previous_private)?;
+    if map_music_available(ctx.data, number(&ctx.save["base"]["level"])) {
+        archive_map_music(&mut ctx.save["collect"]["complete"]["music"])?;
+    }
     if ctx.save != previous {
         ctx.player
             .set_value(&[PARTITION, "summary", TEMPLATE, topic], summary(&ctx.save))?;

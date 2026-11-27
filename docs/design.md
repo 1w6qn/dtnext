@@ -127,7 +127,9 @@ EP14 的探索和档案协议按 PC 2.7.91 声明及 2024 年国服状态核对�
 
 基地布局以玩家手动摆放的建筑和已清理残骸保存。建造和升级按官方蓝图的地块范围、占地朝向、通道与交叉枢纽重算。补给车轨道需从出发站连到终点，渠道兼作道路。设施、动物和布局分别计分，能源按实际占地判定增幅范围，供给站、兽栏和农田的加成在下一次外勤开局时计入。待开发区结算将每个建设日取得的幸运掉落兑换为景观建筑。 [官方蓝图](https://ak.hypergryph.com/ra/relaunchanchor) · [后勤部](https://prts.wiki/w/重启锚点/后勤部) · [信息记录中心](https://prts.wiki/w/重启锚点/信息记录中心?oldid=441624)
 
-基地第 9–12 级按内容表校验直行轨道、建造评分、RA-19 和两类建设货币。主支线来访、常驻和留声机进度随基地与外勤推进。五条隐藏基地访客任务和留声机第 2 首的触发条件仍待取证。待开发区拼图、跨天派遣场景和奖池配对、临时招募池仍需国服实战对拍。 [存档证据](research/sandbox-v2v3-medal-semantics.md) · [主支线日志](https://prts.wiki/w/重启锚点/日志)
+基地第 9–12 级按内容表校验直行轨道、建造评分、RA-19 和两类建设货币。主支线来访、常驻和留声机进度随基地与外勤推进。PC 地图页在基地达到 `gameConst.highBgmBaseLevel` 后改播《荒原黎明》，当前配置为 10 级。服务端在升级和存档同步时补记留声机第 2 首。 [游戏内音乐](https://prts.wiki/w/音乐鉴赏/游戏内音乐一览#sys_sandbox_2_main2) · [主支线日志](https://prts.wiki/w/重启锚点/日志)
+
+隐藏访客任务 `basenpcline_8/9/14/16/19` 的内容表记录只有标识和展示配置。基地 5 级样本中第 8、9、14、16 项尚未完成，历史参考档中这四项已完成，但该档 29 个关卡也已全部通关。第 19 项见于上线日内容表，在这两份进度样本中均未出现。各项的首次触发仍需对应操作的官服前后 delta。待开发区拼图、跨天派遣场景和奖池配对、临时招募池仍需国服实战对拍。 [官方基地建设说明](https://web-news.hypergryph.com/api/bulletin/8522?code=sandbox_2) · [历史参考档](https://github.com/pfyy/OpenBachelorS/blob/1d577f2/data/sandbox_tmpl.json) · [上线日内容表](https://github.com/pfyy/OpenBachelorS/blob/71cbe6e/res/excel/sandbox_perm_table.json)
 
 ### 经典危机合约
 
