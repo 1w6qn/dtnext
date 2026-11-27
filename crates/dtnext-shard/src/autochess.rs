@@ -314,6 +314,8 @@ impl ShardWorker {
                     if let Some(activity) = args["activityId"].as_str() {
                         autochess::season::set_team(&mut player.player, activity, value["team"].clone())?;
                     }
+                } else if action == "settleGame" && !legacy && value["result"] == 0 {
+                    autochess::shop::sync_permanent_balance(&mut player.player, &data, now)?;
                 }
                 let delta = if action == "syncInfo" && legacy {
                     let activity = route_activity.ok_or_else(|| RuleError::bad_request("缺少卫戍协议活动 ID"))?;
@@ -381,7 +383,7 @@ impl ShardWorker {
                         b"[]",
                         delta,
                     ),
-                    "report" if legacy => response::auto_chess_season_report_body(b"[]", delta),
+                    "report" => response::auto_chess_season_report_body(b"[]", delta),
                     "multiBattleStart" => response::auto_chess_multi_battle_start_body(
                         value["result"].as_i64().unwrap_or(1),
                         &encode(&value["battleId"])?,

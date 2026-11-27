@@ -56,7 +56,9 @@ Android 国服 2.4.01 元数据确认 `/activity/autoChess/*` 的 21 条 HTTP �
 
 ## 原生客户端契约与现状
 
-当前已登记 24 条 HTTP 契约，已有 23 条接入，举报保持待实现。局外覆盖同步、棋池和助战、教程、兑换、主题及语音。个人和联合模拟共用场景入口、开始与完成战报和结算入口，联合另有加入、搜寻、匹配查询及结算点赞。`/autoChessPerm` 是 2.7.92 元数据确认的 HTTP 前缀，存档分区为 `autochessPerm`。2.7.71 使用历史前缀 `/activity/autochessSeason/*`。
+已接入 24 条规程 HTTP 契约。局外覆盖同步、棋池和助战、教程、兑换、主题及语音。个人和联合模拟共用场景入口、开始与完成战报和结算入口，联合另有加入、搜寻、匹配查询、结算点赞及举报。`/autoChessPerm` 是 2.7.92 元数据确认的 HTTP 前缀，存档分区为 `autochessPerm`。2.7.71 使用历史前缀 `/activity/autochessSeason/*`。
+
+举报通过 2.7.92 的 `/autoChessPerm/report` 接收 `activityId`、`uid` 和 `reasons`。所属分片校验最近一份联合结算收据中的队友、内容表中的原因及当日上限，同局同对象重复提交返回原结果。举报记录由 WAL 持久化到 `dnExt`，响应为玩家增量信封。隔离联测覆盖合法提交、无效对象及原因、空公开增量和重启后重复提交。
 
 | 用途 | `/autoChessPerm/` 后缀 |
 | --- | --- |
@@ -100,6 +102,12 @@ Android 国服 2.4.01 元数据确认 `/activity/autoChess/*` 的 21 条 HTTP �
 
 2026-11-27 的隔离服务验证使用下半期正式活动表和合成战报完成两席 14 回合。伤害领先席获 `comment_1`，实际消费领先席获 `comment_6`。首席结算后重启服务，第二席结算的团队卡片与首席一致，首席重试沿用原回执。独立规则探针另覆盖六项指标、并列、缺失计数、伤害归属和重放去重。
 
+### 规程联合结算称号
+
+2.7.92 的结算卡片使用 `gameSettleData.teamInfo[].card.titleList`，每席可列多个称号。称号 ID、类别及档位取自开局版本的 `playerTitleDataDict`。普通称号的两个本服门槛分别为全队激活盟约层数占比 20%／35%、联防击败 5／15 名敌人、获得 8／16 件装备、消费 60／100 资金、完成 3／6 次干员精锐化，以及对所遇领袖造成其合计最大生命 20%／35% 的伤害。联防击败以有效战报的击败者归属累计。 [PRTS 规程联合成就](https://prts.wiki/w/卫戍协议·规程#联合成就奖杯与成就)
+
+特殊称号接入百花齐放、精挑细选、富贵浮云和孤胆先锋。救火队长按全局联防击败数最高且为正的席位评选，并列取原始席号靠前者。幕后领袖仍缺少可确认辅助者及其伤害贡献的战报数据。隔离联测中，联防击败五名敌人的席位同时获得可靠后盾和救火队长，两席结算和重试返回相同的团队称号。 [PRTS 特殊称号](https://prts.wiki/w/卫戍协议·规程#联合成就奖杯与成就) [救火队长玩家记录](https://www.taptap.cn/moment/872796858378879925)
+
 ### 原生 Socket 已确认部分
 
 2026-11-26 离线读取当前安装版 `GameAssembly.dll` 与元数据，对照本机 `DoctorateTs/reference/client-src/Assembly-CSharp/` 方法体树。安装版 DLL SHA-256 为 `CF7956BF88A61986859EF55C026D231713E2D12CF69FFD9A19779AB491CF76FF`。该旧树的文档基线为 2.7.71，存在错误 IL，本文逐项说明安装版已复核的范围。
@@ -124,7 +132,7 @@ Android 国服 2.4.01 元数据确认 `/activity/autoChess/*` 的 21 条 HTTP �
 | --- | --- |
 | 原生嵌套 DTO 的准确编解码、关联号、首批推送 | 工作包 1、3、5。读取当前版方法体，补一段含载荷的个人和联合会话。 |
 | 对局认证、难度倍率、隐秘核心、取整与奖杯公式 | 工作包 4、6。对照同版本内容和结算前后差异，解释 `roundScoreDataList` 与 Wiki 分表的用途。 |
-| 常规商店目录、余额来源、季店存档键和累计领奖响应 | 工作包 2、4。现有内容给出季店 `shop_act3autochess` 的 15 商品，以及常规店 ID `shop_autochess_permanent`。常规店目录需从正式 shop 配置接入，正文和存档样本用于确认投影。 |
+| 常规商店商品键及累计领奖响应 | 工作包 2、4。季店 `shop_act3autochess` 有 15 项商品。常规店 `shop_autochess_permanent` 有五项已确认商品，仍需同版本响应样本核对官服商品键和分组键。 |
 | 助战与移除棋池成员的具体语义 | 工作包 2。补相应请求正文及变更前后棋池，确认固定棋位、DIY、助战、技能及模组校验。 |
 | 阶段切换时间、个人暂离时效、跨阶段在途局处置 | 工作包 3、7。按当前规程配置、客户端恢复分支及后续公告核对，保存适用版本。 |
 
@@ -166,7 +174,9 @@ Android 国服 2.4.01 元数据确认 `/activity/autoChess/*` 的 21 条 HTTP �
 | 玩家提交与房间恢复 | 工作包 2、3、5、6。玩家处理接入 `dtnext-shard` 的请求、运行时和准备态提交，复用 `OP_USER_COMMIT_V2` 保存已提交分区。房间另保存局 ID、席位、阶段、序号、截止时间、内容引用、随机恢复输入和结算待投递记录。确认语义成功后发送对应响应或推送。 |
 | 结算与兑换 | 工作包 4、6、7。独立计算认证、节点、奖杯、任务和蚀刻章，分片原子更新进度与结算回执。季店与常规店复用严格奖励计划，增加 `AUTOCHESS_SKIN` 向 `autochessPerm.skins` 的专用发货处理，消费和库存同事务推进。 |
 
-当前已实现端点带生成的响应布局，其余保持 `planned`。棋池涉及的移除、模组和自选去重规则仍需与本文证据缺口一起核对。季店已按安装版 `AutoChessSeasonShopProvider.GetCurShop`（RVA `0x28e96e0`）使用 `shopId` 作为存档键，`TemplateShopPage.HandlerBuyRequest`（RVA `0x1788700`）证实购买余额读取 `PlayerTemplateShop.coin`。常规店复用正式模板商店目录，当前发布配置尚缺相应条目。新主题初始 `voiceLan=0`，SINGLE 主题的语言选择仍需补客户端证据。
+已实现端点使用生成的响应布局。棋池涉及的移除、模组和自选去重规则仍需与本文证据缺口一起核对。季店已按安装版 `AutoChessSeasonShopProvider.GetCurShop`（RVA `0x28e96e0`）使用 `shopId` 作为存档键。常规店 `AutoChessPermShopProvider.GetCurShop`（RVA `0x28e7cb0`）读取 `autochessPerm.shop.permShop`。`TemplateShopPage.HandlerBuyRequest`（RVA `0x1788700`）证实购买界面读取当前商店的 `coin`。新主题初始 `voiceLan=0`，SINGLE 主题的语言选择仍需补客户端证据。
+
+`shop_autochess_permanent` 优先使用已发布的商店配置。内置目录包括折光时装「斜照」、头像「船舰」、表情套组「虫动」，各限购一次、售价 1250 认证，以及各售价 25 认证、无限兑换的 1000 龙门币和 1 份中级作战记录。所用物品 ID 来自 V3_1 同版内容包，商品和分组使用本服稳定键。两家商店共同消耗当前序列认证，常规店仅镜像季店余额，保有独立库存和购买记录。 [官方常规奖励公告](https://ak.hypergryph.com/news/0787) [PRTS 常规兑换货单 r451499](https://prts.wiki/w/卫戍协议?oldid=451499#功勋兑换处常规兑换)
 
 个人场景由所属分片在 `dnExt.autochess.runs` 保存固定版本、已选内容、棋盘、资金、随机状态和领袖动作历史。结束时计算认证，更新序列获取累计、季店余额和通关次数，再在同一提交中保存收据及清除当前局。场景恢复需要开局内容包，认证结算使用开局固定的倍率、上限和兑换目录。
 
@@ -174,7 +184,7 @@ Android 国服 2.4.01 元数据确认 `/activity/autoChess/*` 的 21 条 HTTP �
 
 双人联防把漏怪汇成同一支敌波，四席获得同一批敌人和两份有序部署。席位按部署人数、仍在场人数和原始席号排序，优先席放在迎敌侧。2.7.92 的 `_ResetPlayerIndexerInHelpBattle`（`0xbf8f10`）按部署顺序分配左右场区，服务端发送各自的归一化位置。两套部署的实例号在联防帧内互不重叠，HP、技力和再部署比例随各自棋子传入。结算采用迎敌席有效战报，超时后可回退到另一席的战报，原属席按同一波剩余敌人扣减目标生命。并列处理和战报优先级属于本地规则。 [PRTS 联防规则](https://prts.wiki/w/卫戍协议/帮助v2)
 
-V3_1 的隐秘核心在个人规程等级 5、联合险境模拟及更高难度开放。须击倒第 14 回合普通领袖并满足额外条件，才能进入标记为 `??` 的第 15 回合，隐秘失败仍保留普通通关。11 月 15 日的玩家战报确认四人绝境通过了第 15 回合，画面缺少进入前目标生命及全队盟约总层数。内容包提供额外领袖模板，2.7.92 的 `AutoChessBattleBossRoundInfo.Read`（`0x2933430`）与 `AutoChessBattleSettleBossSettleRecordInfo.Read`（`0x293b720`）接收 `isHiddenBoss`，均未给出数值门槛或比较方式。当前服务端以开局固定的 `[autochess_hidden_boss]` 为准，个人使用 `solo_min_active_bond_layers` 和 `solo_min_remaining_hp`，联合使用 `multi_min_active_bond_layers` 和 `multi_min_remaining_hp`。对应两项均配置才开放额外回合。 [PRTS 规程序列 I](https://prts.wiki/w/卫戍协议·规程) [绝境模拟原始战报](https://www.sina.cn/news/detail/5365540579443316.html) [参考实现版本讨论](https://github.com/sganggs/Stronghold-Protocol/issues/921)
+V3_1 的隐秘核心在个人规程等级 5、联合险境模拟及更高难度开放。须击倒第 14 回合普通领袖并满足额外条件，才能进入标记为 `??` 的第 15 回合，隐秘失败仍保留普通通关。11 月 15 日的玩家战报确认四人绝境通过了第 15 回合，画面缺少进入前目标生命及全队盟约总层数。内容包提供额外领袖模板，2.7.92 的 `AutoChessBattleBossRoundInfo.Read`（`0x2933430`）与 `AutoChessBattleSettleBossSettleRecordInfo.Read`（`0x293b720`）接收 `isHiddenBoss`，均未给出官服数值门槛或比较方式。规程默认采用本服门槛，已激活盟约合计至少 1200 层，目标生命至少 1 点。联合按全队存活席合计。新开局固定门槛，可用 `[autochess_hidden_boss]` 覆盖。个人使用 `solo_min_active_bond_layers` 和 `solo_min_remaining_hp`，联合使用 `multi_min_active_bond_layers` 和 `multi_min_remaining_hp`。显式覆盖时，对应两项均配置才开放额外回合。 [PRTS 规程序列 I](https://prts.wiki/w/卫戍协议·规程) [绝境模拟原始战报](https://www.sina.cn/news/detail/5365540579443316.html) [参考实现版本讨论](https://github.com/sganggs/Stronghold-Protocol/issues/921)
 
 路标档案馆于 2026 年 3 月 29 日发布的实测属于「盟约」下半。独立模拟在第 14 回合击倒领袖后，测试得到已激活盟约合计至少 351 层且剩余目标生命至少 2 点。同盟模拟公开了 1174 层未进入、1203 层可进入和剩 3 点生命可进入的样本。作者据此推测全队激活层数需大于 1200、生命合计需大于 1，联合的精确边界仍待对照。V3_1 暂无同类边界实测。 [独立模拟实测 4:10](https://www.bilibili.com/video/BV1eLXXBqEgF/?t=250) [同盟模拟样本 4:55](https://www.bilibili.com/video/BV1eLXXBqEgF/?t=295)
 

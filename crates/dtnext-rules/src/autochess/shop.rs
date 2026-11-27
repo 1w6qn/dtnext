@@ -1,4 +1,5 @@
 use std::collections::BTreeSet;
+use std::sync::OnceLock;
 
 use dtnext_data::Package;
 use dtnext_state::PlayerState;
@@ -10,6 +11,8 @@ use crate::{RewardBundle, RuleError, TemplateShopTables};
 const ROOT: &str = "autochessPerm";
 const MAX_COUNT: i64 = i32::MAX as i64;
 const GOOD_TYPE: &str = "enum__Torappu_UI_TemplateShop_TemplateShopData_GoodType";
+const PERMANENT_ID: &str = "shop_autochess_permanent";
+const PERMANENT_STATE: [&str; 3] = [ROOT, "shop", "permShop"];
 
 pub fn execute(
     state: &mut PlayerState,
@@ -24,6 +27,10 @@ pub fn execute(
     let (shop, path) = resolve_shop(data, template_shop, shop_id, now)?;
     let path: Vec<&str> = path.iter().map(String::as_str).collect();
     let mut entry = shop_entry(state.get(&path))?;
+    let permanent = path == PERMANENT_STATE;
+    let wallet = active_season_shop(data, now)
+        .and_then(|season_shop| season_shop.get("shopId").and_then(Value::as_str))
+        .map(season_balance_path);
     if action == "getGoodList" {
         let next_sync_time = shop
             .get("shopGroup")
@@ -34,6 +41,9 @@ pub fn execute(
             .filter(|start| *start > now)
             .min()
             .unwrap_or(-1);
+        if permanent {
+            entry["coin"] = json!(wallet.map_or(Ok(0), |wallet| stored_balance(state, &wallet))?);
+        }
         state.set_value(&path, Value::Object(entry))?;
         return Ok(json!({"data": shop, "nextSyncTime": next_sync_time}));
     }
@@ -125,8 +135,19 @@ pub fn execute(
                 }
                 _ => return Err(RuleError::internal("卫戍商店商品类型不支持")),
             };
-            // HandlerBuyRequest (RVA 0x1788700) compares price * count with curShop.coin.
-            let coin = entry["coin"].as_i64().expect("validated shop coin");
+            if permanent && owns_cosmetic(state, &reward) {
+                return Err(RuleError::bad_request("已拥有该商品"));
+            }
+            // 2.7.92 的两家商店各从自己的 curShop.coin 显示余额。
+            let wallet_path = if permanent {
+                Some(wallet.ok_or_else(|| RuleError::bad_request("当前没有可用的卫戍认证"))?)
+            } else {
+                None
+            };
+            let coin = match wallet_path {
+                Some(wallet) => stored_balance(state, &wallet)?,
+                None => entry["coin"].as_i64().expect("validated shop coin"),
+            };
             if coin < price {
                 return Err(RuleError::bad_request("卫戍商店认证不足"));
             }
@@ -140,6 +161,10 @@ pub fn execute(
             entry.insert("coin".to_owned(), json!(coin - price));
             entry.insert("coinUsed".to_owned(), json!(coin_used));
             next.set_value(&path, Value::Object(entry))?;
+            if let Some(wallet) = wallet_path {
+                next.set_value(&wallet, json!(coin - price))?;
+            }
+            sync_permanent_balance(&mut next, data, now)?;
             *state = next;
             Ok(json!({"itemList": items, "pushMessage": []}))
         }
@@ -192,6 +217,67 @@ pub fn execute(
     }
 }
 
+pub fn sync_permanent_balance(
+    state: &mut PlayerState,
+    data: &AutoChessData,
+    now: i64,
+) -> Result<(), RuleError> {
+    if data
+        .shared
+        .get("permShopId")
+        .and_then(Value::as_str)
+        .is_none_or(str::is_empty)
+    {
+        return Ok(());
+    }
+    let balance = active_season_shop(data, now)
+        .and_then(|shop| shop.get("shopId").and_then(Value::as_str))
+        .map_or(Ok(0), |shop_id| {
+            stored_balance(state, &season_balance_path(shop_id))
+        })?;
+    let path = [ROOT, "shop", "permShop", "coin"];
+    if state.get_i64(&path) != Some(balance) {
+        state.set_value(&path, json!(balance))?;
+    }
+    Ok(())
+}
+
+fn active_season_shop(data: &AutoChessData, now: i64) -> Option<&Value> {
+    let (activity_id, version_id) = data.active_version(now)?;
+    data.season(activity_id, version_id)?.get("seasonShop")
+}
+
+fn season_balance_path(shop_id: &str) -> [&str; 5] {
+    [ROOT, "shop", "seasonShop", shop_id, "coin"]
+}
+
+fn stored_balance(state: &mut PlayerState, path: &[&str]) -> Result<i64, RuleError> {
+    let Some(value) = state.get(path) else {
+        return Ok(0);
+    };
+    value
+        .as_i64()
+        .filter(|balance| (0..=MAX_COUNT).contains(balance))
+        .ok_or_else(|| RuleError::internal("卫戍商店认证余额无效"))
+}
+
+fn owns_cosmetic(state: &mut PlayerState, reward: &RewardBundle) -> bool {
+    let id = reward.id.as_str();
+    match reward.item_type.as_str() {
+        "CHAR_SKIN" => state.get_i64(&["skin", "characterSkins", id]).unwrap_or(0) > 0,
+        "PLAYER_AVATAR" => state.contains(&["avatar", "avatar_icon", id]),
+        "EMOTICON_SET" => state
+            .get(&["emoticon", "unlockTheme"])
+            .and_then(|themes| {
+                themes
+                    .as_array()
+                    .map(|themes| themes.iter().any(|theme| theme == id))
+            })
+            .unwrap_or(false),
+        _ => false,
+    }
+}
+
 fn resolve_shop(
     data: &AutoChessData,
     tables: Option<&TemplateShopTables>,
@@ -199,14 +285,32 @@ fn resolve_shop(
     now: i64,
 ) -> Result<(Value, Vec<String>), RuleError> {
     if data.shared.get("permShopId").and_then(Value::as_str) == Some(shop_id) {
-        let tables = tables.ok_or_else(|| RuleError::internal("卫戍常规商店目录未加载"))?;
-        let shop = tables.get_good_list(shop_id, now).map_err(|_| {
-            RuleError::internal(format!("正式模板商店目录缺少卫戍常规商店 {shop_id}"))
-        })?;
-        return Ok((
-            shop.data,
-            vec![ROOT.to_owned(), "shop".to_owned(), "permShop".to_owned()],
-        ));
+        let shop =
+            if let Some(shop) = tables.and_then(|tables| tables.get_good_list(shop_id, now).ok()) {
+                shop.data
+            } else if shop_id == PERMANENT_ID {
+                // r451499 货单复原。官服分组及商品键待采集，发布目录可覆盖本地目录。
+                static CATALOG: OnceLock<Value> = OnceLock::new();
+                let mut shop = CATALOG
+                    .get_or_init(|| {
+                        serde_json::from_str(include_str!(
+                            "../../../../data/autochess/permanent-shop.json"
+                        ))
+                        .expect("内置卫戍常规商店目录")
+                    })
+                    .clone();
+                if let Some(price) =
+                    active_season_shop(data, now).and_then(|season| season.get("price"))
+                {
+                    shop["price"] = price.clone();
+                }
+                shop
+            } else {
+                return Err(RuleError::internal(format!(
+                    "正式模板商店目录缺少卫戍常规商店 {shop_id}"
+                )));
+            };
+        return Ok((shop, PERMANENT_STATE.map(str::to_owned).to_vec()));
     }
     let versions = data
         .versions
@@ -451,6 +555,18 @@ fn grant_rewards(
                     &[ROOT, "skins", &reward.id],
                     json!({"unlockTs": now, "voiceLan": 0}),
                 )?;
+            }
+            items.push(json!({"id": reward.id, "type": reward.item_type, "count": 1}));
+        } else if reward.item_type == "EMOTICON_SET" {
+            let configured_type = package
+                .record("item_table", "Items", &reward.id)
+                .and_then(|item| item.i64("ItemType"))
+                .and_then(|kind| package.enum_name(crate::item::ITEM_TYPE_ENUM, kind));
+            if reward.count != 1 || configured_type != Some("EMOTICON_SET") {
+                return Err(RuleError::internal("卫戍商店表情套组配置无效"));
+            }
+            if !crate::grant::grant_reward(state, Some(package), now, reward)? {
+                return Err(RuleError::bad_request("已拥有该商品"));
             }
             items.push(json!({"id": reward.id, "type": reward.item_type, "count": 1}));
         } else {

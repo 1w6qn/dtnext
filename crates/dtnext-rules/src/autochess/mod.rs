@@ -71,7 +71,7 @@ pub fn execute(
         }
         "startGuideBattle" => training::start(state, data, now, activity_id, version_id, args, battle_id),
         "finishGuideBattle" => training::finish(state, data, now, activity_id, args),
-        "report" if data.is_legacy() => report(state, data, activity_id, now, args),
+        "report" => report(state, data, activity_id, now, args),
         _ => Err(RuleError::bad_request("卫戍协议命令不可用")),
     }
 }

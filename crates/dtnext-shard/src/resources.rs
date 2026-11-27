@@ -314,10 +314,15 @@ impl ShardResources {
         let package = options.package.clone();
         let autochess_gate = options.autochess_hidden_boss.clone()
             .map(serde_json::from_value).transpose()
-            .context("parse autochess_hidden_boss")?.unwrap_or_default();
+            .context("parse autochess_hidden_boss")?;
         let autochess = package.as_deref()
             .and_then(dtnext_rules::autochess::AutoChessData::load)
-            .map(|mut data| { data.hidden_boss_gate = autochess_gate; data })
+            .map(|mut data| {
+                if let Some(gate) = autochess_gate.filter(|_| !data.is_legacy()) {
+                    data.hidden_boss_gate = gate;
+                }
+                data
+            })
             .map(Arc::new);
         let (packed_season, autochess) = if autochess.as_deref().is_some_and(|data| data.is_legacy()) {
             (autochess, None)
@@ -331,11 +336,10 @@ impl ShardResources {
             let mut hash = Sha256::new();
             hash.update(package.content_hash.as_bytes());
             hash.update(&bytes);
-            let mut data = dtnext_rules::autochess::AutoChessData::load_legacy_json(
+            let data = dtnext_rules::autochess::AutoChessData::load_legacy_json(
                 format!("{:x}", hash.finalize()),
                 &bytes,
             ).with_context(|| format!("解析历史卫戍协议活动表 {}", path.display()))?;
-            data.hidden_boss_gate = autochess_gate;
             Some(Arc::new(data))
         } else {
             packed_season

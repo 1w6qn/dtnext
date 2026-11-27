@@ -96,6 +96,8 @@ pub(super) struct TitleCounters {
     pub funds_spent: u64,
     pub character_promotions: u64,
     pub equipment_uses: u64,
+    #[serde(default)]
+    pub equipment_obtained: u64,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -892,6 +894,9 @@ impl Economy {
                 chess_identifier: number(&rows[id], "identifier")?,
             },
         );
+        if let Some(counters) = &mut self.title_counters {
+            counters.equipment_obtained = counters.equipment_obtained.saturating_add(1);
+        }
         Ok(())
     }
 

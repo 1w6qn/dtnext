@@ -125,6 +125,10 @@ impl EffectState {
         Ok(())
     }
 
+    pub(super) fn carried_funds(&self) -> i32 {
+        self.carry_coin
+    }
+
     pub(crate) fn grant_preparation_rewards(
         &mut self,
         data: &AutoChessData,
