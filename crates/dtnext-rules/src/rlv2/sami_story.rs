@@ -377,7 +377,9 @@ pub(super) fn filter_scene(state: &mut PlayerState, current: &Value, scene: &mut
 }
 
 pub(super) fn portal_variation(current: &Value, zone: &str) -> Option<&'static str> {
-    let values = current["map"]["zones"][zone]["variation"].as_array()?;
+    let region = current["map"]["zones"].get(zone)?;
+    region["id"].as_str()?.strip_prefix("zone_s_")?;
+    let values = region["variation"].as_array()?;
     [
         "variation_shop",
         "variation_shelter",
