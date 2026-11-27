@@ -44,7 +44,7 @@ fn create_game_inner(
     let requested_mode = normalize_mode_name(args.mode.as_str())
         .ok_or_else(|| RuleError::bad_request(format!("未知集成战略模式：{}", args.mode)))?;
     let mut mode = requested_mode;
-    if theme != "rogue_6" && mode == "CHALLENGE"
+    if !matches!(theme, "rogue_5" | "rogue_6") && mode == "CHALLENGE"
         && find_init_row(
             &detail,
             mode,
@@ -68,6 +68,8 @@ fn create_game_inner(
     };
     let practitioner = if theme == "rogue_6" {
         super::blackstream_opening::check_entry(state, pkg, &detail, args, mode, now)?
+    } else if theme == "rogue_5" {
+        super::jiyuan_progress::check_entry(state, pkg, &detail, args, mode, now)?
     } else {
         None
     };
@@ -76,6 +78,9 @@ fn create_game_inner(
     if theme == "rogue_6" && mode == "NORMAL" {
         super::monthly::initialise_missions(state, pkg, now)?;
         super::blackstream_progress::sync(state, pkg, now)?;
+    }
+    if theme == "rogue_5" && mode == "NORMAL" {
+        super::monthly::initialise_theme_missions(state, pkg, theme, now)?;
     }
 
     // 官方 createGame 会把 outer.record.last 刷成本次开局时间（抓包 outer 的 record 就是
@@ -107,7 +112,12 @@ fn create_game_inner(
     let pending = if theme == "rogue_6" {
         super::blackstream_opening::prepare(state, pkg, &detail, &init, &mut game, pool_config, practitioner)?
     } else {
-        let (pending, outer) = legacy_opening_pending(state, pkg, theme, mode, &detail, &init, now, pool_config);
+        let (pending, outer) = legacy_opening_pending(
+            state, pkg, theme, mode, &detail, &init, now, pool_config, practitioner.as_ref(),
+        );
+        if let Some(character) = practitioner {
+            crate::ext::ext_set(state, &["rlv2", "run", "mappedCharacter"], character)?;
+        }
         game["outer"] = outer;
         pending
     };
@@ -129,6 +139,9 @@ fn create_game_inner(
         super::development::apply_initial(pkg, unlocked.as_ref(), &mut player);
     } else {
         player["hpShowState"] = json!("NORMAL");
+    }
+    if theme == "rogue_5" {
+        super::development::apply_jiyuan_initial(pkg, unlocked.as_ref(), &mut player);
     }
     let mut current = json!({
         "player": player,
@@ -163,6 +176,10 @@ fn create_game_inner(
         current["inventory"]["stashRecruit"] = json!([]);
         current["inventory"]["stashRecruitLimit"] = json!(super::training_effects::stash_limit(&detail, theme, &current["inventory"], 0));
     }
+    if theme == "rogue_5" {
+        let kits = super::development::jiyuan_value(pkg, unlocked.as_ref(), "display_divinationkit");
+        consumable_add(&mut current, "rogue_5_divinationkit", kits);
+    }
     super::training_effects::snapshot(state, pkg, theme)?;
     if theme == "rogue_6" {
         let relics = super::blackstream_relic_archive::unlock_snapshot(state, pkg, now);
@@ -179,6 +196,9 @@ fn create_game_inner(
         )?;
     }
     state.set_value(&["rlv2", "current"], current)?;
+    if theme == "rogue_5" {
+        super::jiyuan_progress::update_challenge(state, pkg)?;
+    }
     if let Some(snapshot) = map_snapshot {
         crate::ext::ext_set(state, &["rlv2", "run", "mapConfigV1"], snapshot)?;
     }
@@ -205,14 +225,18 @@ fn legacy_opening_pending(
     init: &Record<'_>,
     now: i64,
     pool_config: Option<&RunPoolConfig>,
+    mapped_character: Option<&Value>,
 ) -> (Vec<Value>, Value) {
     let record = state
         .get(&["rlv2", "outer", theme, "record"])
         .unwrap_or(Value::Null);
-    let support = has_reached_zone3(&record);
-    let legacy: Vec<String> = record
+    let special = theme == "rogue_5" && matches!(mode, "MONTH_TEAM" | "CHALLENGE");
+    let predefined = init.str("PredefinedId").unwrap_or_default();
+    let mode_relics = if special { super::jiyuan_progress::opening_relics(mode, predefined) } else { &[] };
+    let support = !special && has_reached_zone3(&record);
+    let legacy: Vec<String> = (!special).then_some(&record).and_then(|record| record
         .get("legacy")
-        .and_then(Value::as_array)
+        .and_then(Value::as_array))
         .map(|rows| {
             rows.iter()
                 .filter_map(|v| v.as_str().map(str::to_string))
@@ -223,7 +247,7 @@ fn legacy_opening_pending(
     let support_choices = startbuff_choices(pkg, theme, detail, now, pool_config);
     let explore_tool_items = challenge_explore_tool_items(detail, mode);
 
-    let mut total_step = 3i64;
+    let mut total_step = 3i64 + i64::from(!mode_relics.is_empty()) + i64::from(mapped_character.is_some());
     if !gift_items.is_empty() {
         total_step += 1;
     }
@@ -235,13 +259,29 @@ fn legacy_opening_pending(
     }
     let mut pending: Vec<Value> = Vec::new();
     let mut step = 1i64;
+    if !mode_relics.is_empty() {
+        pending.push(pending_event("GAME_INIT_MODE_RELIC", step,
+            json!({"initModeRelic":{"step":[step,total_step],"items":mode_relics}})));
+        step += 1;
+    }
+    if let Some(character) = mapped_character {
+        let mut team = super::jiyuan_progress::opening_team(character, predefined);
+        team["step"] = json!([step,total_step]);
+        pending.push(pending_event("GAME_INIT_TEAM", step, json!({"initTeam":team})));
+        step += 1;
+    }
     pending.push(pending_event(
         "GAME_INIT_RELIC",
         step,
         json!({
             "initRelic": {
                 "step": [step, total_step],
-                "items": init_relic_items(state, pkg, theme, detail, init),
+                "items": if special {
+                    Value::Object(vec_strings(init, "InitialBandRelic").into_iter().enumerate()
+                        .map(|(index, id)| (index.to_string(), json!({"id":id,"count":1}))).collect())
+                } else {
+                    init_relic_items(state, pkg, theme, detail, init)
+                },
             }
         }),
     ));
@@ -289,7 +329,7 @@ fn legacy_opening_pending(
                 "step": [step, total_step],
                 "tickets": [],
                 "showChar": [],
-                "team": null,
+                "team": special.then_some(predefined),
             }
         }),
     ));

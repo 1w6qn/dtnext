@@ -48,6 +48,9 @@ pub(super) fn scene_choices(detail: &Record<'_>, scene_id: &str) -> Vec<String> 
     if let Some(options) = super::jiyuan::scene_options(scene_id) {
         return options;
     }
+    if let Some(options) = super::portal::sky_scene_options(scene_id) {
+        return options;
+    }
     let (stem, suffixes): (&str, &[u8]) = match scene_id {
         "scene_ro5_double5_enter" => ("ro5_double5", &[1, 2, 3]),
         "scene_ro5_double5_2" => ("ro5_double5", &[4, 7, 8]),

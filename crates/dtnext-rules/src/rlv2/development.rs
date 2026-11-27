@@ -194,13 +194,42 @@ pub(super) fn apply_initial(pkg: &Package, unlocked: Option<&Value>, player: &mu
     }
 }
 
+pub(crate) fn jiyuan_value(pkg: &Package, unlocked: Option<&Value>, key: &str) -> i64 {
+    theme_developments(pkg, "rogue_5")
+        .into_iter()
+        .flat_map(nodes)
+        .filter(|(id, _)| buff_unlocked(unlocked, id))
+        .flat_map(|(_, row)| row.list("BuffDisplayInfo"))
+        .flat_map(|rows| (0..rows.len()).filter_map(move |i| rows.table(i)))
+        .filter(|row| row.str("DisplayType") == Some(key))
+        .filter_map(|row| row.i64("DisplayNum"))
+        .sum()
+}
+
+pub(super) fn apply_jiyuan_initial(pkg: &Package, unlocked: Option<&Value>, player: &mut Value) {
+    super::add_property_i64(player, "gold", jiyuan_value(pkg, unlocked, "display_gold"));
+    super::add_property_i64(player, "capacity", jiyuan_value(pkg, unlocked, "display_squad_capacity"));
+    let hp = jiyuan_value(pkg, unlocked, "display_hp");
+    super::add_hp(player, "max", hp);
+    super::add_hp(player, "current", hp);
+}
+
+pub(super) fn jiyuan_battle_runes(state: &mut PlayerState, pkg: &Package) -> Vec<Value> {
+    let unlocked = state.get(&["rlv2", "outer", "rogue_5", "buff", "unlocked"]);
+    development_runes(|key| jiyuan_value(pkg, unlocked.as_ref(), key))
+}
+
 pub(super) fn battle_runes(state: &mut PlayerState, pkg: &Package) -> Vec<Value> {
     let unlocked = run_unlocked(state);
-    let vals = |key| {
+    let vals = |key: &str| {
         display_values(pkg, unlocked.as_ref(), key)
             .into_iter()
             .sum::<i64>()
     };
+    development_runes(vals)
+}
+
+fn development_runes(vals: impl Fn(&str) -> i64) -> Vec<Value> {
     let chars = [
         ("atk", vals("display_bat_attack")),
         ("def", vals("display_bat_def")),

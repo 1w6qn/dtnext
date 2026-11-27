@@ -35,6 +35,9 @@ mod dice;
 mod encounter;
 mod exploration;
 pub(crate) mod jiyuan;
+mod jiyuan_copper;
+pub use jiyuan_copper::{copper_command, CopperCommand};
+pub(crate) mod jiyuan_progress;
 mod mercenary;
 pub(crate) mod monthly;
 pub use monthly::refresh_month_mission;
@@ -208,6 +211,9 @@ fn scene_choice_available(
     detail: &Record<'_>,
     choice: &ChoiceRow,
 ) -> bool {
+    if let Some(available) = portal::sky_choice_condition(current, player, choice) {
+        return available;
+    }
     if let Some(available) = jiyuan::choice_condition(current, player, &choice.id) {
         return available;
     }
@@ -323,7 +329,13 @@ fn choice_costs_affordable(current: &Value, player: &Value, description: &str) -
             offset = context_end;
             continue;
         }
-        let balance = if context.contains("源石锭") {
+        let balance = if context.starts_with("票券") && current["game"]["theme"].as_str() == Some("rogue_5") {
+            current["inventory"]["consumable"]["rogue_5_divinationkit"].as_i64().unwrap_or(0)
+        } else if context.starts_with("烛火") && current["game"]["theme"].as_str() == Some("rogue_5") {
+            player["cursor"]["zone"].as_i64()
+                .and_then(|zone| current.pointer(&format!("/module/sky/zones/{zone}/ap")))
+                .and_then(Value::as_i64).unwrap_or(0)
+        } else if context.contains("源石锭") {
             player
                 .pointer("/property/gold")
                 .and_then(Value::as_i64)
@@ -1595,40 +1607,14 @@ fn module_state(
     if module.table("NodeUpgrade").is_some() {
         out.insert("nodeUpgrade".into(), json!({ "nodeTypeInfoMap": {} }));
     }
-    if let Some(copper) = module.table("Copper") {
-        out.insert(
-            "copper".into(),
-            json!({
-                "bag": {},
-                "redrawCost": 2,
-                "redrawFreeze": copper_freeze_slots(&copper),
-                "redrawFreezeCnt": 0,
-                "forcedRerollUses": {},
-                "exchangeTransformed": [],
-                "drawTimes": 0,
-                "lowOnlyDraws": 0,
-            }),
-        );
+    if module.table("Copper").is_some() {
+        out.insert("copper".into(), jiyuan_copper::projection());
     }
     if module.table("Wrath").is_some() {
         out.insert("wrath".into(), json!({ "wraths": [], "newWrath": -1 }));
     }
     if module.table("Sky").is_some() {
-        // 天空（界园）八节照参考实现；candle 模块参考实现跳过（Candle 组件不需要下发状态）。
-        out.insert(
-            "sky".into(),
-            json!({
-                "zones": {},
-                "activeZone": null,
-                "returnZone": 0,
-                "returnNode": null,
-                "secretOnceUsed": [],
-                "curNode": null,
-                "allRewardDone": [],
-                "enterCount": 0,
-                "skyBattleWins": 0,
-            }),
-        );
+        out.insert("sky".into(), json!({"zones": {}}));
     }
     if module.table("GridZone").is_some() {
         out.insert(
@@ -1764,17 +1750,6 @@ fn fragment_thresholds(fragment: &Record<'_>) -> (i64, i64) {
     let limit = consts.i64("LimitWeightThresholdValue").unwrap_or(5);
     let over = consts.i64("OverWeightThresholdValue").unwrap_or(5);
     (limit, over)
-}
-
-/// rogue_5 重抽冻结档位数：ModuleConsts.CopperDrawFreezeCostCount 的长度（本包 [1,5] → 2）。
-fn copper_freeze_slots(copper: &Record<'_>) -> i64 {
-    let Some(consts) = copper.table("ModuleConsts") else {
-        return 2;
-    };
-    consts
-        .list("CopperDrawFreezeCostCount")
-        .map(|list| list.len() as i64)
-        .unwrap_or(2)
 }
 
 // ---------------------------------------------------------------------------
@@ -1971,8 +1946,11 @@ fn gain_exploration_relic(
             collection::gain_item(state, pkg, now, "RELIC")?;
         }
         count_exploration_item(state, theme, 1);
-        if theme == "rogue_6" {
+        if matches!(theme, "rogue_5" | "rogue_6") {
             run_counter_add(state, &["gainedRelics"], 1);
+        }
+        if theme == "rogue_5" && current["game"]["mode"] == "NORMAL" {
+            run_counter_add(state, &["archive", "relic", id], 1);
         }
     }
     Ok(())

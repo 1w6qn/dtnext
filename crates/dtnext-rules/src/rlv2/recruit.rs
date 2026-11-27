@@ -450,7 +450,9 @@ fn choose_initial_recruit_set_inner(
         return Err(RuleError::bad_request(format!("未知集成战略主题：{theme}")));
     };
     let current = state.get(&["rlv2", "current"]).unwrap_or(Value::Null);
-    let mut picked = if is_blackstream {
+    let mut picked = if theme == "rogue_5" && is_monthly {
+        super::jiyuan_progress::monthly_tickets(&theme, select, now, pool_config.as_ref())
+    } else if is_blackstream {
         blackstream_initial_tickets(
             state,
             &current,
@@ -525,7 +527,7 @@ fn choose_initial_recruit_set_inner(
                     .and_then(Value::as_object_mut)
                 {
                     init.insert("tickets".into(), Value::Array(tickets.clone()));
-                    if is_blackstream && is_monthly {
+                    if (is_blackstream || theme == "rogue_5") && is_monthly {
                         show_blackstream_practitioner(&current, &detail, init);
                     }
                 }
@@ -2643,6 +2645,7 @@ fn recruit_char_inner(
         result = ch.clone();
         super::jiyuan::set_candle(&mut result);
         super::jiyuan::borrow_candle(state)?;
+        run_counter_add(state, &["candledChars"], 1);
         Some(inst)
     } else if upgrade {
         let inst = result["troopInstId"]

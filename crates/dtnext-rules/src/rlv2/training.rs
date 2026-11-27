@@ -280,9 +280,7 @@ pub(super) fn victory(
             radian_event,
         )?;
     }
-    let sky = current
-        .pointer(&format!("/module/sky/zones/{zone}/nodes/{index}/evtType"))
-        .and_then(Value::as_str);
+    let sky = super::portal::sky_node_kind(current, zone, index);
     let resident = theme == "rogue_6" && super::portal::is_wandering_resident(state, zone, index);
     let node = match (sky, kind) {
         (Some("BATTLE"), _) => "BATTLE",

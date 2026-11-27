@@ -8,6 +8,43 @@ use crate::persist::{
 };
 
 impl ShardWorker {
+    pub(super) fn rlv2_copper(
+        &mut self,
+        uid: &str,
+        now: i64,
+        command: dtnext_rules::rlv2::CopperCommand,
+    ) -> ShardResult {
+        use dtnext_rules::rlv2::CopperCommand;
+
+        let payload = serde_json::to_value(&command)
+            .map_err(|err| ShardError::internal(err.to_string()))?;
+        self.commit_prepared_request_checked(
+            uid,
+            now,
+            crate::persist::OP_RLV2_COPPER,
+            payload,
+            |player, package| {
+                let package = package.ok_or_else(|| ShardError::internal("内容包未加载，无法处理通宝"))?;
+                let draw = dtnext_rules::rlv2::copper_command(&mut player.player, package, now, &command)?;
+                let part = player.take_delta_part();
+                let delta = part.as_bytes();
+                let bytes = match command {
+                    CopperCommand::Redraw { .. } => {
+                        let copper = serde_json::to_vec(&draw.copper).map_err(|err| ShardError::internal(err.to_string()))?;
+                        let divine = serde_json::to_vec(&draw.divine_event_id).map_err(|err| ShardError::internal(err.to_string()))?;
+                        let reasons = serde_json::to_vec(&draw.hit_reason).map_err(|err| ShardError::internal(err.to_string()))?;
+                        let exchange = serde_json::to_vec(&draw.exchange_info).map_err(|err| ShardError::internal(err.to_string()))?;
+                        response::rlv2_copper_redraw_body(&copper, &divine, &reasons, &exchange, delta)
+                    }
+                    CopperCommand::ConfirmDraw => response::rlv2_copper_confirm_draw_body(delta),
+                    CopperCommand::Change { .. } => response::rlv2_copper_change_body(delta),
+                    CopperCommand::Gild { .. } => response::rlv2_copper_gild_body(delta),
+                };
+                Ok(ShardReply { bytes: Bytes::from(bytes), gzip: false })
+            },
+        )
+    }
+
     /// 模块 #172：/rlv2/createGame（建局；current 全量 + 主题 outer 补齐）。
     pub(super) fn rlv2_create_game(
         &mut self,

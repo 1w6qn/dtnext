@@ -164,6 +164,14 @@ pub(super) fn build_shop_content(
     while specs.len() < target_goods {
         take_shop_item(detail, theme, "relic", 8, &mut rng, &mut specs, pool_config);
     }
+    if theme == "rogue_5" && (1..=8).contains(&zone) {
+        if zone == 1 {
+            specs.push(("rogue_5_relic_legacy_151".into(), 8));
+        }
+        if let Some(coin) = super::jiyuan_copper::stock_coin(detail, now, &format!("shop-copper|{zone}|{event_index}|{refresh_generation}"), false) {
+            specs.push(coin);
+        }
+    }
     let goods: Vec<Value> = specs
         .iter()
         .enumerate()
@@ -621,12 +629,19 @@ pub(super) fn sync_rl06_scrap_recycle(shop: &mut Value, current: &Value, detail:
 
 /// 定位 BATTLE_SHOP pending（旧版参考实现的 SHOP 形状也兼容）。
 pub(super) fn find_shop_event(pending: &[Value]) -> Option<usize> {
+    if pending_has_copper(pending) {
+        return None;
+    }
     pending.iter().position(|event| {
         matches!(
             event.get("type").and_then(Value::as_str),
             Some("BATTLE_SHOP") | Some("SHOP")
         )
     })
+}
+
+fn pending_has_copper(pending: &[Value]) -> bool {
+    pending.iter().any(|event| event["type"].as_str() == Some("CHANGE_COPPER"))
 }
 
 /// 商店战尚未结算时，所有商店/银行动作都必须停在规则层，避免零价拿货或
@@ -720,7 +735,9 @@ fn pay_shop_price(
             return false;
         }
         property.insert("gold".into(), json!(gold - price_count));
-        if theme == "rogue_6" { run_counter_add(state, &["goldSpent"], price_count); }
+        if matches!(theme, "rogue_5" | "rogue_6") {
+            run_counter_add(state, &["goldSpent"], price_count);
+        }
         return true;
     }
     if !hp_id.is_empty() && price_id == hp_id {
@@ -737,6 +754,9 @@ fn pay_shop_price(
             return false;
         }
         hp.insert("current".into(), json!(current_hp - price_count));
+        if theme == "rogue_5" {
+            run_counter_add(state, &["hpSpent"], price_count);
+        }
         return true;
     }
 
@@ -829,6 +849,8 @@ fn buy_shop_good(
         add_active_tool(current, &item_id, now);
         if theme == "rogue_6" {
             count_exploration_item(state, theme, 1);
+        }
+        if matches!(theme, "rogue_5" | "rogue_6") {
             run_counter_add(state, &["activeTools"], 1);
         }
     } else if kind == "EXPLORE_TOOL" {
@@ -1046,13 +1068,14 @@ pub fn shop_action_with_pushes(
     recycle: &[String],
     leave: bool,
 ) -> Result<(bool, Vec<Value>), RuleError> {
-    if current_theme(state).as_deref() != Some("rogue_6") {
+    if !matches!(current_theme(state).as_deref(), Some("rogue_5" | "rogue_6")) {
         return apply_shop_action(state, pkg, now, buy, recycle, leave);
     }
     // 同一结账可包含招募与零件交易；后续动作失败时不提交已写入的分区和计数。
     let mut candidate = state.fork();
     let outcome = apply_shop_action(&mut candidate, pkg, now, buy, recycle, leave)?;
     if outcome.0 {
+        super::jiyuan_progress::update_challenge(&mut candidate, pkg)?;
         *state = candidate;
     }
     Ok(outcome)
@@ -1170,6 +1193,7 @@ fn apply_shop_action(
     }
     // 先完成商品附带的招募，再从商店推进地图。
     let leave = leave
+        && !player["pending"].as_array().is_some_and(|pending| pending_has_copper(pending))
         && !(theme == "rogue_6"
             && (!ticket_indexes.is_empty()
                 || player["pending"]
@@ -1517,6 +1541,54 @@ fn apply_refresh_shop(state: &mut PlayerState, pkg: &Package, now: i64) -> Resul
         state.set_value(&["rlv2", "current", "player"], player)?;
         return Ok(true);
     }
+    if theme == "rogue_5" {
+        if let Some((zone, node, ..)) = cursor_node_with_index(&current) {
+            if super::jiyuan::is_sky_shop(&current, &zone, &node) {
+                let count = shop["refreshCnt"].as_i64().unwrap_or(0);
+                let cost = shop["refreshCost"].as_i64().unwrap_or(1);
+                if count <= 0 || !pay_shop_price(
+                    state, &mut player, &mut current, &detail, &theme, "rogue_5_divinationkit", cost,
+                ) {
+                    return Ok(false);
+                }
+                let shop = super::jiyuan::sky_shop_stock(
+                    state, pkg, &current, &detail, &zone, &node, now, false, count - 1, cost + 1,
+                )?;
+                super::jiyuan::save_sky_shop(state, &zone, &node, &shop)?;
+                super::jiyuan::project_sky_shelf(&mut current, &zone, &node, &shop);
+                replace_shop_content(&mut pending[shop_position], shop);
+                player["pending"] = json!(pending);
+                state.set_value(&["rlv2", "current", "player"], player)?;
+                state.set_value(&["rlv2", "current", "inventory"], current["inventory"].take())?;
+                state.set_value(&["rlv2", "current", "module"], current["module"].take())?;
+                run_counter_add(state, &["shopRefresh"], 1);
+                return Ok(true);
+            }
+        }
+    }
+    if theme == "rogue_6" {
+        let mut shop = shop;
+        let Some((zone, node, _, _, _, map_node)) = cursor_node_with_index(&current) else {
+            return Ok(false);
+        };
+        let node_type = map_node["type"].as_i64().unwrap_or(0);
+        let Some(remaining) = rl06_refresh_remaining(state, &current, &shop, node_type) else {
+            return Ok(false);
+        };
+        let cost = rl06_refresh_cost(pkg, &current, node_type, remaining);
+        let gold = shop_gold_id(&detail, &theme);
+        if !pay_shop_price(state, &mut player, &mut current, &detail, &theme, &gold, cost)
+            || !refresh_rl06_shelf(state, pkg, &current, &detail, &mut shop, now, event_index)?
+        {
+            return Ok(false);
+        }
+        project_rl06_shelf(&mut current, &zone, &node, &shop);
+        state.set_value(&["rlv2", "current", "module"], current["module"].take())?;
+        replace_shop_content(&mut pending[shop_position], shop);
+        player["pending"] = Value::Array(pending);
+        state.set_value(&["rlv2", "current", "player"], player)?;
+        return Ok(true);
+    }
     let refresh_cnt = shop.get("refreshCnt").and_then(Value::as_i64).unwrap_or(0);
     if refresh_cnt <= 0 {
         return Ok(false);
@@ -1661,7 +1733,7 @@ pub fn shop_battle_start(
         .and_then(Value::as_array)
         .cloned()
         .unwrap_or_default();
-    if pending_has_battle(&pending) {
+    if pending_has_battle(&pending) || pending_has_copper(&pending) {
         return Ok(false);
     }
     let Some(shop_position) = pending

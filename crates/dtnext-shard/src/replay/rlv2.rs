@@ -1,6 +1,7 @@
 //! 集成战略 V2 WAL 重放。
 
 use super::{record_payload, Context};
+use crate::persist::OP_RLV2_COPPER;
 use crate::persist::{
     Record, OP_RLV2_ACTIVE_RECRUIT_TICKET, OP_RLV2_BANK_PUT, OP_RLV2_BANK_WITHDRAW,
     OP_RLV2_BATTLE_FINISH, OP_RLV2_CHOOSE_BATTLE_REWARD, OP_RLV2_CHOOSE_INITIAL_EXPLORE_TOOL,
@@ -24,6 +25,7 @@ use dtnext_state::PlayerState;
 pub(super) fn is_op(op: u16) -> bool {
     matches!(
         op,
+        OP_RLV2_COPPER |
         OP_RLV2_CREATE_GAME..=OP_RLV2_GAME_SETTLE
             | OP_RLV2_SHOP_ACTION..=OP_RLV2_REROLL_NODE
             | OP_RLV2_GET_TICKET_ASSIST_LIST..=OP_RLV2_GRID_ZONE_READ_STEP_ZERO
@@ -39,6 +41,13 @@ pub(super) fn is_op(op: u16) -> bool {
 pub(super) fn apply(context: &Context<'_>, state: &mut PlayerState, record: &Record) {
     let package = context.package;
     match record.op {
+        OP_RLV2_COPPER => {
+            let (Some(package), Some(payload)) = (package, record_payload(record)) else { return };
+            let Ok(command) = serde_json::from_value(payload) else { return };
+            if let Err(err) = dtnext_rules::rlv2::copper_command(state, package, record.ts, &command) {
+                tracing::warn!(seq = record.seq, uid = %record.uid, error = %err, "replay rlv2 copper failed");
+            }
+        }
         OP_RLV2_CREATE_GAME => {
             // 建局重放：用记录时间戳作 now（pending 里的确定性随机由此与实时一致），
             // 规则层整段重写 current，幂等。

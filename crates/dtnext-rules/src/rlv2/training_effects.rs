@@ -343,6 +343,10 @@ pub(super) fn battle_runes(
             }
         }
     }
+    if theme == "rogue_5" {
+        runes.extend(super::development::jiyuan_battle_runes(state, pkg));
+        runes.extend(super::jiyuan::ending_runes(state, pkg, &current, zone).into_iter().map(rune));
+    }
     if theme != "rogue_5" || !super::mercenary::in_troop(&current, RADIAN, false) {
         return runes;
     }
@@ -356,10 +360,7 @@ pub(super) fn battle_runes(
         .pointer(&format!("/module/sky/zones/{zone}"))
         .is_some()
     {
-        current
-            .pointer("/module/sky/returnZone")
-            .and_then(Value::as_i64)
-            .unwrap_or(1)
+        super::portal::sky_origin_zone(state).unwrap_or(1)
     } else {
         zone
     };

@@ -5,7 +5,14 @@ mod sky;
 use super::*;
 
 pub(super) use hidden::{destination as hidden_destination, enter_hidden, leave as leave_hidden};
-pub(super) use sky::{enter as enter_sky, finish as finish_sky, visit as visit_sky};
+pub(super) use sky::{
+    battle_rewards as sky_battle_rewards, change_ap as change_sky_ap,
+    choice_condition as sky_choice_condition, ending_gate as is_sky_ending_gate, enter as enter_sky,
+    finish as finish_sky, is_zone as is_sky_zone, leave_if_exhausted as sky_leave_if_exhausted,
+    leave_trial as leave_sky_trial, node_kind as sky_node_kind, origin_zone as sky_origin_zone, scene as sky_scene,
+    record_trade as record_sky_trade, scene_options as sky_scene_options,
+    trade_available as sky_trade_available, visit as visit_sky,
+};
 
 pub(super) fn sky_entry_supported(choice: &str) -> bool {
     sky::entry_supported(choice)
@@ -23,7 +30,7 @@ pub(super) fn leave_special(
     if grid::leave(state, current, player, zone)? {
         return Ok(true);
     }
-    if sky::leave(current, player, zone)? {
+    if sky::leave(state, current, player, zone)? {
         return Ok(true);
     }
     if hidden::leave(state, current, player, zone)? {
@@ -47,6 +54,7 @@ fn leave_special_zone_inner(state: &mut PlayerState, pkg: &Package, now: i64) ->
         .get("player")
         .cloned()
         .ok_or_else(|| RuleError::bad_request("当前没有进行中的集成战略对局"))?;
+    let inventory_before = current.get("inventory").cloned();
     if current.pointer("/game/theme").and_then(Value::as_str) == Some("rogue_6")
         && player.get("pending").and_then(Value::as_array).is_some_and(|events| !events.is_empty())
     {
@@ -67,11 +75,18 @@ fn leave_special_zone_inner(state: &mut PlayerState, pkg: &Package, now: i64) ->
     if current.pointer("/game/theme").and_then(Value::as_str) == Some("rogue_5") {
         let detail = pkg.record(RLV2_TABLE, RLV2_DETAILS, "rogue_5")
             .ok_or_else(|| RuleError::internal("界园内容包缺失"))?;
-        let advance = advance_after_node_leave(state, pkg, now, "rogue_5", &detail, &mut current, &mut player, "sky-return")?;
+        let advance = super::choice::advance_after_sky_return(
+            state, pkg, now, &detail, &mut current, &mut player, "sky-return",
+        )?;
         player["state"] = json!(advance.next_state);
         player["pending"] = json!(advance.events);
     }
     state.set_value(&["rlv2", "current", "player"], player)?;
+    if current.get("inventory") != inventory_before.as_ref() {
+        if let Some(inventory) = current.get("inventory").cloned() {
+            state.set_value(&["rlv2", "current", "inventory"], inventory)?;
+        }
+    }
     if let Some(map) = current.get("map").cloned() {
         state.set_value(&["rlv2", "current", "map"], map)?;
     }

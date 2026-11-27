@@ -29,11 +29,19 @@ pub fn finish_event(state: &mut PlayerState, pkg: &Package, now: i64) -> Result<
         .and_then(Value::as_array)
         .cloned()
         .unwrap_or_default();
-    let mode_relic = pending
-        .first()
-        .and_then(|event| event.get("type"))
-        .and_then(Value::as_str)
-        == Some("GAME_INIT_MODE_RELIC");
+    let first = pending.first().and_then(|event| event["type"].as_str());
+    if theme == "rogue_5" {
+        let current = state.get(&["rlv2", "current"]).unwrap_or_default();
+        if matches!(current["game"]["mode"].as_str(), Some("CHALLENGE" | "MONTH_TEAM")) {
+            if matches!(first, Some("GAME_INIT_MODE_RELIC" | "GAME_INIT_TEAM")) {
+                return super::jiyuan_progress::finish_opening_event(state, pkg, now, current, player);
+            }
+            if !super::blackstream_opening::initial_tickets_processed(&pending, &current) {
+                return Err(RuleError::bad_request("请先完成初始招募"));
+            }
+        }
+    }
+    let mode_relic = first == Some("GAME_INIT_MODE_RELIC");
     if mode_relic {
         let rest = pending.into_iter().skip(1).collect::<Vec<_>>();
         player["pending"] = Value::Array(rest);
@@ -88,27 +96,30 @@ pub fn finish_event(state: &mut PlayerState, pkg: &Package, now: i64) -> Result<
     state.set_value(&["rlv2", "current", "player"], player)?;
     state.set_value(&["rlv2", "current", "map"], map)?;
     state.set_value(&["rlv2", "current", "module"], module)?;
+    set_event_seq(state, next_seq)?;
     if theme == "rogue_5" {
         let detail = pkg
             .record(RLV2_TABLE, RLV2_DETAILS, &theme)
             .ok_or_else(|| RuleError::internal("界园内容包缺失"))?;
         if let Some(mut current) = state.get(&["rlv2", "current"]) {
-            if super::recruit::reward_stashed_recruit_on_floor(
+            run_counter_add(state, &["enteredZones", "zone_1"], 1);
+            super::jiyuan_progress::record_month_floor(state, pkg, &current, 1)?;
+            let event = super::jiyuan_copper::enter_floor(state, pkg, &mut current, now, 1)?;
+            current["player"]["pending"] = json!([event]);
+            current["player"]["state"] = json!("PENDING");
+            state.set_value(&["rlv2", "current", "player"], current["player"].take())?;
+            state.set_value(&["rlv2", "current", "module"], current["module"].take())?;
+            super::recruit::reward_stashed_recruit_on_floor(
                 state,
                 pkg,
                 &detail,
                 &mut current,
                 1,
                 now,
-            )? {
-                state.set_value(
-                    &["rlv2", "current", "inventory"],
-                    current["inventory"].clone(),
-                )?;
-            }
+            )?;
+            state.set_value(&["rlv2", "current", "inventory"], current["inventory"].take())?;
         }
     }
-    set_event_seq(state, next_seq)?;
     Ok(Vec::new())
 }
 
@@ -351,6 +362,9 @@ pub fn reroll_node(
     let Some(theme) = current_theme(state) else {
         return Err(RuleError::bad_request("当前没有进行中的集成战略对局"));
     };
+    if theme == "rogue_5" && !node_index.is_empty() {
+        return super::jiyuan_copper::reroll_node(state, pkg, node_index);
+    }
     if theme != "rogue_4" || node_index.is_empty() {
         return Ok(false);
     }
@@ -543,8 +557,15 @@ pub fn move_to(
     now: i64,
     to: &Value,
 ) -> Result<(), RuleError> {
-    if current_theme(state).as_deref() == Some("rogue_6") {
-        return Err(RuleError::bad_request("黑流树海必须使用网格移动"));
+    match current_theme(state).as_deref() {
+        Some("rogue_6") => return Err(RuleError::bad_request("黑流树海必须使用网格移动")),
+        Some("rogue_5") => {
+            let mut candidate = state.fork();
+            move_to_event(&mut candidate, pkg, now, to)?;
+            *state = candidate;
+            return Ok(());
+        }
+        _ => {}
     }
     move_to_event(state, pkg, now, to)
 }
@@ -664,7 +685,8 @@ pub(super) fn move_to_event(
         .as_ref()
         .map(|(_, position)| position)
         .unwrap_or(&from);
-    let key_edge = check_reachable(nodes, reach_from, x, y, entry_x)?;
+    let sky_zone = super::portal::is_sky_zone(&current, zone);
+    let key_edge = !sky_zone && check_reachable(nodes, reach_from, x, y, entry_x)?;
     // 锁路扣费（rogue_3 的钥匙是抗干扰指数本身，官方 1703）。
     let key_spend = if key_edge {
         spend_route_key(pkg, &theme, &detail, &mut current)?
@@ -672,7 +694,7 @@ pub(super) fn move_to_event(
         None
     };
     let module_before_move = current.get("module").cloned();
-    super::portal::visit_sky(&mut current, zone, &node_index)?;
+    super::portal::visit_sky(state, &mut current, zone, &node_index, false)?;
     // 落点事件（BATTLE_SHOP / SCENE）。银行档位从 outer[theme].bank.reward 读。
     let event_index = next_event_index(state)?;
     let reward_keys = state
@@ -785,7 +807,10 @@ pub(super) fn move_to_event(
         } else {
             None
         };
-        let mut scene = if let Some(scene_id) = pinned_scene.as_ref().and_then(Value::as_str).or(fate_scene).or(duel_scene) {
+        let sky_scene = sky_zone.then(|| super::portal::sky_scene(state, zone, &node_index)).flatten();
+        let mut scene = if let Some(scene_id) = pinned_scene.as_ref().and_then(Value::as_str)
+            .or(fate_scene).or(duel_scene).or(sky_scene.as_deref())
+        {
             super::choice::pinned_scene_content(
                 &detail,
                 &current,
@@ -916,12 +941,11 @@ pub(super) fn move_to_event(
         }
     }
     if theme == "rogue_5" {
-        super::training::nonbattle_node(state, &current, zone, &node_index, node_type)?;
-        if current.get("module") != module_before_move.as_ref()
-            && current.pointer(&format!("/module/sky/zones/{zone_key}")).is_some()
-        {
-            super::training::spent(state, &current, "spZoneSteps", 1)?;
+        if current["map"]["zones"][&zone_key]["type"].as_str() != Some("SP") {
+            super::monthly::visit_node(state, pkg, node_type);
         }
+        super::training::nonbattle_node(state, &current, zone, &node_index, node_type)?;
+        super::jiyuan_progress::update_challenge(state, pkg)?;
     }
     Ok(())
 }
@@ -1022,8 +1046,13 @@ pub(super) fn generate_run_zone(
         .as_ref()
         .map(|snapshot| RunPoolConfig::from_snapshot(theme, snapshot))
         .transpose()?;
+    let rogue5_options = if theme == "rogue_5" {
+        super::jiyuan::floor_options(state)
+    } else {
+        Default::default()
+    };
     let (mut generated, mut truth) =
-        crate::rlv2_map::generate_zone(pkg, theme, zone, seed, config.as_ref())?;
+        crate::rlv2_map::generate_zone(pkg, theme, zone, seed, config.as_ref(), rogue5_options)?;
     if let Some(pool_config) = pool_config.as_ref() {
         if let Some(detail) = pkg.record(RLV2_TABLE, RLV2_DETAILS, theme) {
             crate::rlv2_map::apply_stage_pool_config(

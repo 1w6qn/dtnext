@@ -151,7 +151,7 @@ fn choice_deterministic_items(
     let mut rewards = Vec::<(String, i64)>::new();
     let effects = description_get_effects(&choice.description);
     for (value, context) in &effects {
-        let suffix = if context.contains("目标生命上限") {
+        let suffix = if context.contains("目标生命上限") || (theme == "rogue_5" && context.contains("目标生命值上限")) {
             Some("hpmax")
         } else if context.contains("目标生命") || context.contains("生命值") {
             Some("hp")
@@ -173,6 +173,8 @@ fn choice_deterministic_items(
             Some("upgrade_ticket_all")
         } else if context.contains("票券") && theme == "rogue_5" {
             Some("divinationkit")
+        } else if context.contains("烛火") && theme == "rogue_5" {
+            Some("sky_ap")
         } else {
             None
         };
@@ -236,7 +238,9 @@ fn choice_deterministic_items(
         Some("totem")
     } else if choice.description.contains("收藏品") {
         Some("relic")
-    } else if choice.description.contains("招募券") && choice.description.contains("随机") {
+    } else if (choice.description.contains("招募券") && choice.description.contains("随机"))
+        || (theme == "rogue_5" && choice.description.contains("招募一名随机"))
+    {
         Some("ticket")
     } else if choice.description.contains("随机")
         && (icon == "fragment" || choice.description.contains("思绪"))
@@ -375,6 +379,46 @@ fn apply_choice_cost(
             );
         }
     }
+    if theme == "rogue_5" {
+        let tail = choice.description.split_once("lose>")
+            .and_then(|(_, text)| text.split_once("</>")).map(|(_, tail)| tail)
+            .unwrap_or_default();
+        let zone = player["cursor"]["zone"].as_i64().unwrap_or_default();
+        let sky = super::portal::is_sky_zone(current, zone);
+        if tail.starts_with("烛火") && super::portal::change_sky_ap(current, player, -amount)? {
+            return Ok(());
+        }
+        if tail.starts_with("票券") {
+            let id = "rogue_5_divinationkit";
+            let balance = current["inventory"]["consumable"][id].as_i64().unwrap_or(0);
+            if balance < amount {
+                return Err(RuleError::bad_request("票券不足"));
+            }
+            current["inventory"]["consumable"][id] = json!(balance - amount);
+            return Ok(());
+        }
+        if sky && (tail.starts_with("目标生命值上限") || tail.starts_with("目标生命上限")) {
+            return debit_hp_max(player, amount);
+        }
+        if sky && tail.starts_with("目标生命值") {
+            debit_hp(player, amount, true)?;
+            run_counter_add(state, &["hpSpent"], amount);
+            if tail.contains("及等量上限") {
+                debit_hp_max(player, amount)?;
+            }
+            return Ok(());
+        }
+        if sky && tail.starts_with("希望") {
+            let balance = player["property"]["population"]["cost"].as_i64().unwrap_or(0);
+            let amount = if loss == "一半" { (balance + 1) / 2 } else { amount };
+            return debit_population(player, amount, tail.contains("及等量上限"));
+        }
+        if sky && tail.starts_with("护盾") {
+            let balance = player["property"]["shield"].as_i64().unwrap_or(0);
+            let amount = if loss == "一半" { (balance + 1) / 2 } else { amount };
+            return debit_property(player, "shield", amount);
+        }
+    }
     if choice.description.contains("源石锭") {
         let gold = player
             .pointer("/property/gold")
@@ -388,7 +432,9 @@ fn apply_choice_cost(
             amount
         };
         debit_property(player, "gold", cost)?;
-        if theme == "rogue_6" { run_counter_add(state, &["goldSpent"], cost); }
+        if matches!(theme, "rogue_5" | "rogue_6") {
+            run_counter_add(state, &["goldSpent"], cost);
+        }
         return Ok(());
     }
     if choice.description.contains("目标生命值上限") && theme == "rogue_6" {
@@ -413,7 +459,11 @@ fn apply_choice_cost(
         } else {
             amount
         };
-        return debit_hp(player, cost, choice.description.contains("至少保留"));
+        debit_hp(player, cost, choice.description.contains("至少保留"))?;
+        if theme == "rogue_5" {
+            run_counter_add(state, &["hpSpent"], cost);
+        }
+        return Ok(());
     }
     if choice.description.contains("希望") {
         return debit_population(player, amount, choice.description.contains("及等量上限"));
@@ -886,6 +936,45 @@ pub(super) fn advance_after_node_leave(
     advance_after_exit(state, pkg, now, theme, detail, current, player, seed_event_index, false)
 }
 
+pub(super) fn advance_after_sky_return(
+    state: &mut PlayerState,
+    pkg: &Package,
+    now: i64,
+    detail: &Record<'_>,
+    current: &mut Value,
+    player: &mut Value,
+    seed_event_index: &str,
+) -> Result<LeaveAdvance, RuleError> {
+    current["player"] = player.clone();
+    let mut advance = advance_after_exit(
+        state, pkg, now, "rogue_5", detail, current, player, seed_event_index, false,
+    )?;
+    if !advance.map_changed {
+        advance.events.push(super::jiyuan_copper::draw_for_transition(
+            state, pkg, current, now, "sky-leave",
+        )?);
+        advance.next_state = "PENDING";
+    }
+    advance.map_changed = true;
+    Ok(advance)
+}
+
+pub(super) fn sky_return_if_exhausted(
+    state: &mut PlayerState,
+    pkg: &Package,
+    now: i64,
+    detail: &Record<'_>,
+    current: &mut Value,
+    player: &mut Value,
+    seed_event_index: &str,
+) -> Result<Option<LeaveAdvance>, RuleError> {
+    let zone = player.pointer("/cursor/zone").and_then(Value::as_i64).unwrap_or_default();
+    if !super::portal::sky_leave_if_exhausted(state, current, player, zone)? {
+        return Ok(None);
+    }
+    advance_after_sky_return(state, pkg, now, detail, current, player, seed_event_index).map(Some)
+}
+
 fn advance_after_exit(
     state: &mut PlayerState,
     pkg: &Package,
@@ -904,6 +993,20 @@ fn advance_after_exit(
         events: Vec::new(),
         pushes: Vec::new(),
     };
+    let zone = player.pointer("/cursor/zone").and_then(Value::as_i64).unwrap_or_default();
+    if super::portal::is_sky_zone(current, zone) {
+        let failed = crate::ext::ext_remove(state, &["rlv2", "run", "sky", "failedBattle"])?;
+        if let (false, Some(x), Some(y)) = (
+            failed,
+            player.pointer("/cursor/position/x").and_then(Value::as_i64),
+            player.pointer("/cursor/position/y").and_then(Value::as_i64),
+        ) {
+            super::portal::finish_sky(state, current, player, zone, &(x * 100 + y).to_string())?;
+        }
+        return Ok(sky_return_if_exhausted(
+            state, pkg, now, detail, current, player, seed_event_index,
+        )?.unwrap_or(unchanged));
+    }
     let Some((zone_key, node)) = cursor_node(current) else {
         return Ok(unchanged);
     };
@@ -935,20 +1038,6 @@ fn advance_after_exit(
         .and_then(|cursor| cursor.get("zone"))
         .and_then(Value::as_i64)
         .unwrap_or(0);
-    if let Some(position) = player.pointer("/cursor/position") {
-        if let (Some(x), Some(y)) = (
-            position.get("x").and_then(Value::as_i64),
-            position.get("y").and_then(Value::as_i64),
-        ) {
-            super::portal::finish_sky(current, zone, &(x * 100 + y).to_string())?;
-        }
-    }
-    if current
-        .pointer(&format!("/module/sky/zones/{zone}"))
-        .is_some()
-    {
-        return Ok(unchanged);
-    }
     let mut chased = false;
     if theme == "rogue_6" {
         if super::portal::in_grid_portal(state, zone) {
@@ -1059,8 +1148,11 @@ fn advance_after_exit(
     }
     let (mut generated, truth) = generate_run_zone(state, pkg, theme, next_zone, map_seed)?;
     if theme == "rogue_5" {
-        super::jiyuan::prepare_floor(state, current, &mut generated, next_zone);
-        super::jiyuan::on_new_floor(state, current)?;
+        super::jiyuan::prepare_floor(current, &mut generated, next_zone);
+        super::jiyuan::on_new_floor(state, pkg, current, next_zone)?;
+        run_counter_add(state, &["passedZones"], 1);
+        run_counter_add(state, &["enteredZones", &format!("zone_{next_zone}")], 1);
+        super::jiyuan_progress::record_month_floor(state, pkg, current, next_zone)?;
     }
     let mut map = current.get("map").cloned().unwrap_or_else(|| json!({"zones":{}}));
     merge_generated_zones(&mut map, &generated);
@@ -1083,6 +1175,10 @@ fn advance_after_exit(
     let mut events = Vec::new();
     let mut next_state = "WAIT_MOVE";
     match theme {
+        "rogue_5" => {
+            events.push(super::jiyuan_copper::enter_floor(state, pkg, current, now, next_zone)?);
+            next_state = "PENDING";
+        }
         "rogue_3" => {
             let seq = next_event_index(state)?;
             events.push(json!({
@@ -1175,6 +1271,7 @@ pub fn select_choice(
 ) -> Result<SelectChoiceOutcome, RuleError> {
     let mut candidate = state.fork();
     let outcome = select_choice_inner(&mut candidate, pkg, now, choice)?;
+    super::jiyuan_progress::update_challenge(&mut candidate, pkg)?;
     *state = candidate;
     Ok(outcome)
 }
@@ -1285,11 +1382,32 @@ fn select_choice_inner(
         }
     }
     if (theme == "rogue_5" && (!super::training_effects::choice_available(state, choice)
-        || !super::jiyuan::show_choice(state, &current, choice)))
+        || !super::jiyuan::show_choice(state, &current, choice)
+        || !super::portal::sky_trade_available(state, choice)))
         || (theme == "rogue_6" && !super::blackstream_story::show_choice(state, &detail, &current, choice, now))
         || !super::scene_choice_available_id(&current, &player, &detail, choice)
     {
         return Err(RuleError::bad_request("该场景选项的持有条件未满足"));
+    }
+    if theme == "rogue_5" {
+        let kind = pkg.enum_name("enum__Torappu_RoguelikeGameChoiceType", data.ty);
+        if matches!(kind, Some("GILD_COPPER" | "GILD_COPPER_ALL")) {
+            let continuation = if data.next_scene.is_empty() {
+                None
+            } else {
+                let seq = next_event_index(state)?;
+                set_event_seq(state, seq + 1)?;
+                let scene = pinned_scene_content(&detail, &current, &player, &data.next_scene);
+                Some(pending_event("SCENE", seq + 1, json!({"scene": scene})))
+            };
+            let event = super::jiyuan_copper::gild_event(
+                state, pkg, &data.description, kind == Some("GILD_COPPER_ALL"), continuation,
+            )?;
+            let mut player = player;
+            player["pending"][pos] = event;
+            state.set_value(&["rlv2", "current", "player"], player)?;
+            return Ok(SelectChoiceOutcome::default());
+        }
     }
     if theme == "rogue_6" && super::blackstream_story::handles(choice) {
         let mut current = current;
@@ -1403,7 +1521,11 @@ fn select_choice_inner(
     if is_wish {
         dice_rewards = std::mem::take(&mut additional_rewards);
     } else {
-        if is_incident
+        if theme == "rogue_5" && choice == "choice_ro5_market_32" {
+            let remaining = player["property"]["hp"]["max"].as_i64().unwrap_or(1);
+            player["property"]["hp"]["max"] = json!(remaining.saturating_sub(5).max(1));
+            clamp_hp_current(&mut player);
+        } else if is_incident
             || is_portal
             || (theme == "rogue_5" && matches!(choice, "choice_ro5_bosslokk_4" | "choice_ro5_heaven3_1"))
             || (theme == "rogue_6" && (data.description.contains("零件箱容量")
@@ -1416,7 +1538,10 @@ fn select_choice_inner(
             }
         }
         let previewed_rewards = !additional_rewards.is_empty();
-        let mut deterministic_items = if previewed_rewards && data.item_id.is_empty() {
+        let mut deterministic_items = if let Some(rewards) = super::jiyuan::story_choice_rewards(choice) {
+            additional_rewards.clear();
+            rewards
+        } else if previewed_rewards && data.item_id.is_empty() {
             Vec::new()
         } else {
             choice_deterministic_items(state, &current, &theme, &detail, &data, choice, now, pool_config.as_ref())
@@ -1556,25 +1681,19 @@ fn select_choice_inner(
         }
     }
     let mut map_changed = false;
-    if theme == "rogue_5" && choice == "choice_ro5_scout_6" {
-        player["toEnding"] = json!("ro5_ending_4");
-        player["chgEnding"] = json!(true);
-    }
-    if theme == "rogue_5" && scene["id"].as_str() == Some("scene_ro5_end1_enter")
-        && matches!(choice, "choice_ro5_end1_1" | "choice_ro5_end1_3")
-    {
-        let Some(source) = current.pointer_mut("/map/zones/5/nodes").and_then(Value::as_object_mut) else {
-            return Err(RuleError::internal("见字祠地图缺失"));
-        };
-        let selected = if choice == "choice_ro5_end1_3" { "ro5_b_5_b" } else { "ro5_b_5" };
-        for node in source.values_mut().filter(|node| node["zone_end"].as_bool() == Some(true)) {
-            node["stage"] = json!(selected);
-            map_changed = true;
+    if theme == "rogue_5" {
+        if pkg.enum_name("enum__Torappu_RoguelikeGameChoiceType", data.ty) == Some("PACIFY_WRATH") {
+            super::jiyuan_copper::pacify(state, pkg, &mut current)?;
         }
-        player["toEnding"] = json!(if super::blackstream::has_relic(&current, "rogue_5_relic_final_6") {
-            "ro5_ending_4"
-        } else { "ro5_ending_2" });
-        player["chgEnding"] = json!(true);
+        if let Some((zone, stage)) = super::jiyuan::ending_boss_choice(pkg, choice, &data.item_id)? {
+            if !stage_exists(&detail, &stage) || !super::jiyuan::replace_boss(&mut current["map"], zone, &stage) {
+                return Err(RuleError::internal("界园结局关卡或地图缺失"));
+            }
+            map_changed = true;
+            if zone == 5 && !super::jiyuan::continues(&current, zone) {
+                super::jiyuan::change_ending(&mut player, "ro5_ending_2");
+            }
+        }
     }
     let mut next_state = "WAIT_MOVE";
     let mut events: Vec<Value> = Vec::new();
@@ -1766,7 +1885,14 @@ fn select_choice_inner(
                     state, pkg, &detail, &mut current, &mut player, "rogue_6_next_weather_2", 1, now, &event_index,
                 )?);
             }
-            let advance = advance_after_exit(
+            let left_trial = matches!(choice, "choice_ro5_bosslokk_5" | "choice_ro5_lokksp_2")
+                || (choice.starts_with("choice_ro5_lokk") && data.description.contains("不消耗烛火"));
+            if left_trial && super::portal::leave_sky_trial(state, &mut player)? {
+                next_state = "WAIT_MOVE";
+            } else if !super::portal::is_sky_zone(
+                &current, player.pointer("/cursor/zone").and_then(Value::as_i64).unwrap_or_default(),
+            ) {
+                let advance = advance_after_exit(
                 state,
                 pkg,
                 now,
@@ -1777,10 +1903,11 @@ fn select_choice_inner(
                 &event_index,
                 quiet_room,
             )?;
-            map_changed = advance.map_changed;
-            next_state = advance.next_state;
-            events = advance.events;
-            push_messages.extend(advance.pushes);
+                map_changed = advance.map_changed;
+                next_state = advance.next_state;
+                events = advance.events;
+                push_messages.extend(advance.pushes);
+            }
         }
         CHOICE_EXPEDITION_ALL | CHOICE_EXPEDITION_RETURN_ALL
             if theme == "rogue_5" && matches!(choice, "choice_ro5_end2_1" | "choice_ro5_end3_1") =>
@@ -1800,7 +1927,7 @@ fn select_choice_inner(
                     "expedition": {
                         "type": match choice {
                             "choice_ro6_scout_3" => "ENDING_RELIC",
-                            "choice_ro5_scout_4" | "choice_ro5_scout_5" => "GUIDED",
+                            "choice_ro5_scout_4" | "choice_ro5_scout_5" | "choice_ro5_lokksp_3" => "GUIDED",
                             "choice_ro5_scout_3" => "CANDLE",
                             _ => "NORMAL",
                         },
@@ -2022,7 +2149,43 @@ fn select_choice_inner(
             }
         }
     }
+    if theme == "rogue_5" {
+        super::portal::record_sky_trade(state, choice, &data.description)?;
+        for event in &mut events {
+            if let Some(scene) = event.pointer_mut("/content/scene") {
+                super::jiyuan::filter_scene(state, &current, scene);
+            }
+        }
+    }
     pending.extend(events);
+    if theme == "rogue_5" && pending.is_empty() && next_state == "WAIT_MOVE" {
+        let zone = player.pointer("/cursor/zone").and_then(Value::as_i64).unwrap_or_default();
+        if super::portal::is_sky_zone(&current, zone)
+            && !(data.ty == CHOICE_LEAVE
+                && (choice == "choice_ro5_bosslokk_5" || data.description.contains("不消耗烛火")))
+        {
+            let advance = if sky_entry {
+                let advance = sky_return_if_exhausted(
+                    state, pkg, now, &detail, &mut current, &mut player, &event_index,
+                )?;
+                if advance.is_none() {
+                    pending.push(super::jiyuan_copper::draw_for_transition(
+                        state, pkg, &mut current, now, "sky-enter",
+                    )?);
+                    next_state = "PENDING";
+                }
+                advance
+            } else {
+                Some(advance_after_node_leave(state, pkg, now, &theme, &detail, &mut current, &mut player, &event_index)?)
+            };
+            if let Some(advance) = advance {
+                map_changed |= advance.map_changed;
+                next_state = advance.next_state;
+                pending = advance.events;
+                push_messages.extend(advance.pushes);
+            }
+        }
+    }
     if theme == "rogue_5" && next_state == "WAIT_MOVE" && !pending.is_empty() {
         next_state = "PENDING";
     }

@@ -48,6 +48,15 @@ pub(super) fn recruit(
     )
 }
 
+pub(super) fn freeze_copper(
+    state: &mut PlayerState,
+    pkg: &Package,
+    now: i64,
+    count: i64,
+) -> Result<(), RuleError> {
+    record(state, pkg, now, &[("Rlv2FreezeCopper", "", count)])
+}
+
 pub(super) fn gain_item(
     state: &mut PlayerState,
     pkg: &Package,
@@ -134,7 +143,7 @@ pub(super) fn battle_finished(
 fn condition(template: &str, params: &[String], theme: &str, key: &str) -> bool {
     let param = |index: usize| params.get(index).map(String::as_str);
     match template {
-        "Rlv2RecruitChar" | "Rlv2PerfectBattle" | "Rlv2PassZone" => true,
+        "Rlv2RecruitChar" | "Rlv2PerfectBattle" | "Rlv2PassZone" | "Rlv2FreezeCopper" => true,
         "Rlv2GainItem" => param(2) == Some(key) && (key != "CAPSULE" || theme == "rogue_1"),
         "Rlv2PassNodeType" => param(2) == Some(key),
         "Rlv2KillCertainEnemy" | "Rlv2RecruitSpecificChar" => {
