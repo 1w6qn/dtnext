@@ -91,13 +91,12 @@ fn sync_challenges(outer: &mut Value, detail: &Record<'_>, now: i64) {
             continue;
         };
         let group = row.i64("ChallengeGroup").unwrap_or(1);
-        let status = &mut outer["challenge"]["grade"][id];
-        if status.as_i64() == Some(2) {
+        if outer["challenge"]["grade"][id].as_i64() == Some(2) {
             completed_groups.insert(group);
         } else if (group == 1 || completed_groups.contains(&(group - 1)))
             && ready_groups.insert(group)
         {
-            *status = json!(1);
+            outer["challenge"]["grade"][id] = json!(1);
         }
     }
 }

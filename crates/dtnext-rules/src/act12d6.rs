@@ -218,7 +218,7 @@ fn inc(value: &mut Value, by: i64) {
 fn empty_current() -> Value {
     json!({
         "status":{"cursor":{"zoneIndex":0,"position":{"x":0,"y":0},"state":NONE}},
-        "initialRewards":{"relic":{"items":{}},"scene":{"choices":{}},"recruit":{"items":{}}},
+        "initialRewards":{"relic":{"items":[]},"scene":{"choices":{}},"recruit":{"items":[]}},
         "map":{"zones":{}},"inventory":{},"chars":{},"record":{"unlockRelic":[],"unlockMode":[]}
     })
 }
