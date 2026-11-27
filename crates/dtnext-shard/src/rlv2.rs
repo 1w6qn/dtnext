@@ -283,14 +283,20 @@ impl ShardWorker {
     }
 
     /// 模块 #177：/rlv2/battleFinish（解密战报、结算经验与 pending；官方响应只有 playerDataDelta）。
-    pub(super) fn rlv2_battle_finish(&mut self, uid: &str, now: i64, data: &str) -> ShardResult {
+    pub(super) fn rlv2_battle_finish(
+        &mut self,
+        uid: &str,
+        now: i64,
+        data: &str,
+        sky_snapshot: Option<&str>,
+    ) -> ShardResult {
         self.commit_staged_request(
             uid,
             |player, package| {
                 let package = package
                     .ok_or_else(|| ShardError::internal("内容包未加载，无法处理集成战略请求"))?;
                 let (report, finish) = dtnext_rules::rlv2::battle_finish_with_data(
-                    &mut player.player, package, now, data,
+                    &mut player.player, package, now, data, sky_snapshot,
                 )?;
                 let payload = serde_json::to_vec(&serde_json::json!({
                     "completeState": report.complete_state,
@@ -302,6 +308,8 @@ impl ShardWorker {
                     "skillTriggers": report.skill_triggers,
                     "enemyKills": report.enemy_kills,
                     "radianKillEvent": report.radian_kill_event,
+                    "skySnapshot": report.sky_snapshot,
+                    "skyCounts": report.sky_counts,
                     "jiyuan": report.jiyuan,
                     "blackstreamDogExits": report.blackstream_dog_exits,
                     "blackstreamEndingFacts": report.blackstream_ending_facts,

@@ -416,10 +416,6 @@ pub(super) fn on_story_relic(current: &Value, player: &mut Value, id: &str) {
     }
 }
 
-pub(super) fn has_instrument(current: &Value) -> bool {
-    has(current, INSTRUMENT)
-}
-
 pub(super) fn ending_runes(
     state: &mut PlayerState,
     pkg: &Package,
@@ -487,7 +483,8 @@ pub(super) fn choice_stage(
 pub(super) fn duel(stage: &str) -> bool {
     matches!(
         stage,
-        "ro5_duel_1" | "ro5_duel_2" | "ro5_duel_3" | "ro5_duel_4"
+        "ro5_duel_1" | "ro5_duel_1_b" | "ro5_duel_2" | "ro5_duel_2_b" | "ro5_duel_2_c"
+            | "ro5_duel_3" | "ro5_duel_4"
     )
 }
 
@@ -496,7 +493,12 @@ pub(super) fn trial(stage: &str) -> bool {
 }
 
 pub(super) fn queued_stage(stage: &str) -> bool {
-    matches!(stage, "ro5_dv_5" | RECALL_STAGE) || trial(stage) || duel(stage)
+    matches!(
+        stage,
+        "ro5_dv_5" | RECALL_STAGE
+            | "ro5_t_9_a" | "ro5_t_9_b" | "ro5_t_9_c" | "ro5_e_t_9_b" | "ro5_e_t_9_c"
+            | "ro5_n_4_1" | "ro5_n_4_2" | "ro5_n_4_3" | "ro5_n_4_4" | "ro5_n_4_5" | "ro5_n_4_6"
+    ) || trial(stage) || duel(stage)
 }
 
 pub(super) fn enemy_hp_info(state: &mut PlayerState) -> Value {
@@ -567,28 +569,29 @@ pub(super) fn settle_stele(
 pub(super) fn battle_rewards(
     detail: &Record<'_>,
     stage: &str,
-    kills: i64,
     now: i64,
     battle: &str,
-    half_gold: bool,
+    mut rewards: Vec<Value>,
 ) -> Vec<Value> {
     let reward = |index: usize, id: &str, count: i64| json!({"index": index, "done": 0, "items": [{"id": id, "count": count, "sub": 0}]});
-    if stage == "ro5_dv_5" {
-        return vec![reward(0, PAINT, 1)];
+    match stage {
+        "ro5_dv_5" => rewards.push(reward(rewards.len(), PAINT, 1)),
+        RECALL_STAGE => rewards.push(reward(rewards.len(), DOLL, 1)),
+        _ => {}
     }
-    if stage == RECALL_STAGE {
-        return vec![reward(0, DOLL, 1)];
-    }
-    if trial(stage) || stage.starts_with("ro5_duel_") {
-        return Vec::new();
+    if trial(stage) || duel(stage) || matches!(stage, "ro5_dv_5" | RECALL_STAGE) {
+        return rewards;
     }
     let mut rng = SeededRng::new(seed(now, THEME, &format!("battle-reward|{battle}")));
-    // 内容包没有战斗源石锭掉落表；基础经济沿用参考实现的曲线，留存券仍走正常招募。
-    let cap = (14 + kills.clamp(0, 40) / 10 * 5).min(30);
-    let gold = 5 + rng_below(&mut rng, (cap - 4) as usize) as i64;
-    let gold = if half_gold { gold / 2 } else { gold };
-    let mut rewards = vec![reward(0, "rogue_5_gold", gold)];
-    let tickets: Vec<_> = item_pool(detail, THEME, "ticket")
+    let tickets = profession_tickets(detail);
+    if !tickets.is_empty() {
+        rewards.push(reward(rewards.len(), &tickets[rng_below(&mut rng, tickets.len())], 1));
+    }
+    rewards
+}
+
+pub(super) fn profession_tickets(detail: &Record<'_>) -> Vec<String> {
+    item_pool(detail, THEME, "ticket")
         .into_iter()
         .filter(|id| {
             id.strip_prefix("rogue_5_recruit_ticket_")
@@ -606,11 +609,7 @@ pub(super) fn battle_rewards(
                     )
                 })
         })
-        .collect();
-    if !tickets.is_empty() {
-        rewards.push(reward(1, &tickets[rng_below(&mut rng, tickets.len())], 1));
-    }
-    rewards
+        .collect()
 }
 
 pub(super) fn is_sky_shop(current: &Value, zone: &str, node: &str) -> bool {
@@ -1020,13 +1019,19 @@ pub(super) fn squad_members(squad: &Value) -> BTreeSet<String> {
 }
 
 #[derive(Debug, Clone, Default, serde::Serialize, serde::Deserialize)]
-#[serde(rename_all = "camelCase")]
+#[serde(default, rename_all = "camelCase")]
 pub struct JiyuanBattleFacts {
     pub(super) candle_survivors: Vec<String>,
     pub(super) duel_candle_chars: Vec<String>,
     pub(super) duel_result: i64,
+    pub(super) duel_group: i64,
     pub(super) body_hp: Option<f64>,
     pub(super) body_defeated: bool,
+    pub(super) gourd_kills: [i64; 3],
+    pub(super) gourd_escapes: i64,
+    pub(super) moving_gourd_kills: i64,
+    pub(super) sculpture_loot: i64,
+    pub(super) sculptures_alive: i64,
 }
 
 pub(super) fn battle_report(report: &Value) -> JiyuanBattleFacts {
@@ -1044,10 +1049,9 @@ pub(super) fn battle_report(report: &Value) -> JiyuanBattleFacts {
     let mut survivors = BTreeSet::new();
     let mut challengers = BTreeSet::new();
     let mut facts = JiyuanBattleFacts::default();
-    for (key, _) in keyed
-        .chain(pairs)
-        .filter(|(_, v)| v.as_i64().is_some_and(|n| n > 0))
-    {
+    for (key, count) in keyed.chain(pairs).filter_map(|(key, value)| {
+        value.as_i64().filter(|count| *count > 0).map(|count| (key, count.min(1_000)))
+    }) {
         let mut parts = key.split(',');
         match (
             parts.next(),
@@ -1073,6 +1077,8 @@ pub(super) fn battle_report(report: &Value) -> JiyuanBattleFacts {
                 }
             }
             (Some("SIMPLE"), Some(id), Some(event), None, None)
+                if super::jiyuan_combat::record_battle_loot(&mut facts, id, event, count) => {}
+            (Some("SIMPLE"), Some(id), Some(event), None, None)
                 if !id.is_empty() && id.len() <= 128 =>
             {
                 match event {
@@ -1090,7 +1096,12 @@ pub(super) fn battle_report(report: &Value) -> JiyuanBattleFacts {
                 if group.parse::<u32>().is_ok() =>
             {
                 if matches!(value, "1" | "2" | "3") {
-                    facts.duel_result = facts.duel_result.max(value.parse::<i64>().unwrap_or(0));
+                    let result = value.parse::<i64>().unwrap_or(0);
+                    let group = group.parse::<i64>().unwrap_or(0);
+                    if result > facts.duel_result || (result == facts.duel_result && group < facts.duel_group) {
+                        facts.duel_result = result;
+                        facts.duel_group = group;
+                    }
                 }
             }
             _ => {}
@@ -1105,19 +1116,19 @@ pub(super) fn apply_battle_candles(
     state: &mut PlayerState,
     battle: &Value,
     survivors: &[String],
-) -> Result<(), RuleError> {
+) -> Result<i64, RuleError> {
     if survivors.is_empty() {
-        return Ok(());
+        return Ok(0);
     }
     let Some(mut troop) = state.get(&["rlv2", "current", "troop"]) else {
-        return Ok(());
+        return Ok(0);
     };
     let normal = state
         .get(&["rlv2", "current", "game", "mode"])
         .and_then(|mode| mode.as_str().map(str::to_owned))
         .as_deref()
         == Some("NORMAL");
-    let mut changed = false;
+    let mut gained = 0;
     for inst in battle["candleSquad"]
         .as_array()
         .into_iter()
@@ -1131,7 +1142,7 @@ pub(super) fn apply_battle_candles(
             continue;
         }
         if set_candle(ch) {
-            changed = true;
+            gained += 1;
             run_counter_add(state, &["candledChars"], 1);
             if normal {
                 if let Some(char_id) = ch["charId"].as_str() {
@@ -1140,10 +1151,10 @@ pub(super) fn apply_battle_candles(
             }
         }
     }
-    if changed {
+    if gained > 0 {
         state.set_value(&["rlv2", "current", "troop"], troop)?;
     }
-    Ok(())
+    Ok(gained)
 }
 
 pub(super) fn project_sky_shelf(current: &mut Value, zone: &str, node: &str, shop: &Value) {

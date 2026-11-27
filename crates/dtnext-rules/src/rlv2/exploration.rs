@@ -920,6 +920,11 @@ pub(super) fn move_to_event(
         }
         if theme == "rogue_5" {
             super::jiyuan::filter_scene(state, &current, &mut scene);
+            current["player"]["cursor"] = json!({"zone":zone,"position":to});
+            super::jiyuan_copper::agent::add_entry(pkg, &current, &mut scene);
+            super::jiyuan_copper::divine_project_options(
+                pkg, &detail, &current, &current["player"], &mut scene,
+            );
         }
         json!({
             "index": format!("e_{event_index}"),

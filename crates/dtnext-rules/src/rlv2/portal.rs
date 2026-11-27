@@ -1,6 +1,7 @@
 mod grid;
 mod hidden;
 mod sky;
+pub(super) mod sky_battle;
 
 use super::*;
 

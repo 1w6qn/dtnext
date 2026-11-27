@@ -47,7 +47,7 @@ pub(super) fn dispatch(
                 worker.rlv2_move_and_battle_start(uid, now, &to, &squad)
             }
         }
-        Rlv2Command::BattleFinish { data } => worker.rlv2_battle_finish(uid, now, &data),
+        Rlv2Command::BattleFinish { data, sky_snapshot } => worker.rlv2_battle_finish(uid, now, &data, sky_snapshot.as_deref()),
         Rlv2Command::ChooseBattleReward { index, sub } => {
             worker.rlv2_choose_battle_reward(uid, now, index, sub)
         }

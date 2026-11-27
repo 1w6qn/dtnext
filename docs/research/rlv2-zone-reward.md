@@ -220,6 +220,10 @@ state = "WAIT_MOVE";
 
 【客户端】；参考实现 `sky.ts:1-27` 的注释确认「官方线格式只有 zones」，另把 `activeZone/returnZone/returnNode/secretOnceUsed/curNode/allRewardDone/enterCount/skyBattleWins` 作为服务端扩展键（客户端忽略未知字段）。【读码】【推断】
 
+祸乱续战以原生战斗快照为准。2.7.71 Cpp2IL 的 `RoguelikeFinishBattleRequest.rlv2Data` 包含 `RoguelikeOutput.battleSnapshot`，下次开战时同一字符串出现在 `PlayerRoguelikePendingEvent.BattleContent.battleSnapshot`。本机 PC 客户端的 `RoguelikeBattleManager.FetchGameOverBattleSnapshot`（RVA `0xD90FF0`）把本次击溃写为 `actionKill`，每行依次记录子调度器、波次、片段、生成动作和击溃数。`Roguelike2SchedulerPreprocessor._ProcessActionSingleCountViaInputResults`（RVA `0x9735D0`）按该动作键读取累计值。快照 JSON 由单条目 ZIP 压缩，再编码为 Base64。【客户端原生代码】
+
+`RL05SpecialZoneNodePlugin.LoadData`（本机 PC 客户端 RVA `0x235DAF0`）从 `battleProgress` 前两个整数按 `max(0, 总数 - 剩余数) / 总数` 绘制进度条。`LogExtraBattleInfoForTotalEnemyCnt` 把本次开战敌人数写入 `SIMPLE,<实体 ID>,sky_total_count`。祸乱战报同时按敌人实体 ID 累计 `sky_kill_count`。服务端在同节点、同关卡内保持战斗种子，败退时合并本次击溃，胜利后清理快照。WAL 重放使用同一份有界战报摘要。进度条与续战分别使用计数和动作快照，续战保留击溃数量，重新进入时其余敌人以满生命出现。【客户端原生代码】【实现】[PRTS 岁兽残识节点机制](https://prts.wiki/w/界园#事件节点)
+
 ### 4.2 客户端如何识别特殊区
 
 `Torappu.UI.Roguelike.RL05/RL05DungeonSpZonePlugin.cs:39-119`：
