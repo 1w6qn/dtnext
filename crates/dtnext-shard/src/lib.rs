@@ -4524,7 +4524,7 @@ impl ShardWorker {
             let gacha = gacha.clone();
             let outcome = {
                 let player = &mut *staged;
-                dtnext_rules::gacha::claim_free_char_v3(
+                dtnext_rules::gacha::claim_free_char_v4(
                     &mut player.player,
                     &package,
                     gacha.as_deref(),
@@ -4548,7 +4548,7 @@ impl ShardWorker {
             };
             if outcome.is_some() {
                 let payload = serde_json::to_vec(
-                    &serde_json::json!({ "poolId": pool_id, "gachaVersion": 3 }),
+                    &serde_json::json!({ "poolId": pool_id, "gachaVersion": 4 }),
                 )
                 .unwrap_or_default();
                 *wal_payload = Some(

@@ -145,7 +145,7 @@ fn replay_gacha_record(
         .get("gachaVersion")
         .and_then(serde_json::Value::as_i64)
         .unwrap_or(1);
-    if !matches!(version, 1..=3) {
+    if !(matches!(version, 1..=3) || version == 4 && record.op == OP_GACHA_FREE_CHAR) {
         tracing::warn!(
             seq = record.seq,
             version,
@@ -387,12 +387,11 @@ fn replay_gacha_record(
             .map(|_| ())
         }
         OP_GACHA_FREE_CHAR => {
-            let apply = if version == 3 {
-                dtnext_rules::gacha::claim_free_char_v3
-            } else if v2 {
-                dtnext_rules::claim_free_char
-            } else {
-                dtnext_rules::gacha::claim_free_char_legacy
+            let apply = match version {
+                4 => dtnext_rules::gacha::claim_free_char_v4,
+                3 => dtnext_rules::gacha::claim_free_char_v3,
+                2 => dtnext_rules::claim_free_char,
+                _ => dtnext_rules::gacha::claim_free_char_legacy,
             };
             apply(&mut prepared, package, gacha, record.ts, pool).map(|_| ())
         }

@@ -3206,7 +3206,7 @@ pub fn claim_free_char(
     claim_free_char_impl(state, package, tables, now, pool_id, false)
 }
 
-/// 新 op185/version3：赠送目标及门槛不变，附加契约币使用真实数字实例和精确商店到期时间。
+/// op185 v3 的历史账目包含契约币；只在回放该版本时保留。
 pub fn claim_free_char_v3(
     state: &mut PlayerState,
     package: &Package,
@@ -3214,11 +3214,37 @@ pub fn claim_free_char_v3(
     now: i64,
     pool_id: &str,
 ) -> Result<Option<CharGetOutcome>, RuleError> {
+    claim_free_char_versioned(state, package, tables, now, pool_id, true)
+}
+
+/// 限定赠送与普通抽取分开：只发干员，不产出契约币，也不触碰保底。
+pub fn claim_free_char_v4(
+    state: &mut PlayerState,
+    package: &Package,
+    tables: Option<&GachaTables>,
+    now: i64,
+    pool_id: &str,
+) -> Result<Option<CharGetOutcome>, RuleError> {
+    claim_free_char_versioned(state, package, tables, now, pool_id, false)
+}
+
+fn claim_free_char_versioned(
+    state: &mut PlayerState,
+    package: &Package,
+    tables: Option<&GachaTables>,
+    now: i64,
+    pool_id: &str,
+    historical_contract: bool,
+) -> Result<Option<CharGetOutcome>, RuleError> {
     let tables = tables.ok_or_else(|| RuleError::internal("寻访静态表未加载"))?;
     let pool = tables
         .pool(pool_id)
         .ok_or_else(|| RuleError::bad_request(format!("卡池不存在：{pool_id}")))?;
     if pool.rule_type != "LIMITED" || !pool.has_free_char || pool.free_count <= 0 {
+        return Ok(None);
+    }
+    // 卡池结束时赠送计数失效；交换所的额外开放时间不延长此入口。
+    if !historical_contract && (now < pool.open_time || now > pool.end_time) {
         return Ok(None);
     }
     if pool.limited_char_id.is_empty() || !char_exists(package, &pool.limited_char_id) {
@@ -3234,13 +3260,17 @@ pub fn claim_free_char_v3(
     if count < pool.free_count || recruited {
         return Ok(None);
     }
-    limited_coin_expiry_v3(tables, pool)?;
+    if historical_contract {
+        limited_coin_expiry_v3(tables, pool)?;
+    }
     state.set_value(
         &["gacha", "limit", pool_id, "recruitedFreeChar"],
         json!(true),
     )?;
     let mut outcome = grant_char(state, package, now, &pool.limited_char_id, "LIMITED")?;
-    grant_extra_item_v3(state, tables, &mut outcome, pool)?;
+    if historical_contract {
+        grant_extra_item_v3(state, tables, &mut outcome, pool)?;
+    }
     Ok(Some(outcome))
 }
 
