@@ -736,6 +736,7 @@ pub enum ShardRequest {
     /// 会客室：读一个账号的留言板内容（只读；玩家不在内存时用种子存档拼）。
     MessageBoardSnapshot {
         uid: String,
+        now: i64,
         reply: oneshot::Sender<ShardResult>,
     },
     /// 会客室：访问好友基建（访客信用每日计次；WAL op=45）。

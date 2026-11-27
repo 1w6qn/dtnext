@@ -129,6 +129,9 @@ pub struct Config {
     /// 外部收款默认关闭；凭据从专用文件和环境变量加载。
     #[serde(default)]
     pub external_pay: Option<ExternalPayConfig>,
+    /// 基建客户端表情 ID 映射到解锁物品；空列表代表基础表情。
+    #[serde(default)]
+    pub building_emoji_catalog: std::collections::BTreeMap<String, Vec<String>>,
     /// 服务端配置库（redb）路径；缺省 `data/config.redb`。启动时把 data/ 下的非内容包配置
     /// （商店/危机/凭证/寻访详情/邮件种子）一次性导入，之后以库为准。
     #[serde(default)]
@@ -275,6 +278,7 @@ impl Default for Config {
             gacha_detail_path: None,
             pay_orders_path: None,
             external_pay: None,
+            building_emoji_catalog: Default::default(),
             config_path: None,
             shop_free_cash_purchase: false,
             log: LogConfig::default(),

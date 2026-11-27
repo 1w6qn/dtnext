@@ -861,7 +861,7 @@ impl PlayerWorker {
                 })
             }
             ClueOp::BoardContent => {
-                let board = dtnext_rules::get_message_board_content(&mut self.player, now)
+                let board = dtnext_rules::get_message_board_content(&mut self.player, package.as_deref(), now)
                     .map_err(ShardError::from)?;
                 tracing::info!(
                     weekly_visit = board.weekly_visit,
@@ -872,9 +872,9 @@ impl PlayerWorker {
                 let part = self.take_delta_part();
                 Ok(ShardReply {
                     bytes: Bytes::from(response::get_message_board_content_body(
-                        b"[]",
-                        b"[]",
-                        0,
+                        &serde_json::to_vec(&board.this_week).expect("JSON visitors"),
+                        &serde_json::to_vec(&board.last_week).expect("JSON visitors"),
+                        board.today_visit,
                         board.weekly_visit,
                         board.last_week_visit,
                         board.last_week_sp_reward,
@@ -885,7 +885,7 @@ impl PlayerWorker {
                 })
             }
             ClueOp::ConfirmBoardReward => {
-                let outcome = dtnext_rules::confirm_message_board_reward(&mut self.player, now)
+                let outcome = dtnext_rules::confirm_message_board_reward(&mut self.player, package.as_deref(), now)
                     .map_err(ShardError::from)?;
                 let reward = if outcome.reward > 0 {
                     serde_json::to_vec(&serde_json::json!([{

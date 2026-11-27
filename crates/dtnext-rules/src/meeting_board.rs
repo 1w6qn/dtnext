@@ -1,21 +1,8 @@
-//! 会客室留言板 / 情报分享 / 访客信用（M2 第四十三切片）。
-//!
-//! 语义对齐参考实现 DoctorateTs app/game/modules/building/logic/misc.ts：
-//! - messageLeave（留言板）挂在会客室（MEETING）首个槽位上：
-//!   \{inUse, lastVisitTs, lastShowTs, lastUpdateSpTs, sp:{lastWeek, lastWeekSum, thisWeek, thisWeekSum}\}；
-//! - getMessageBoardContent 懒初始化 messageLeave 并把 lastShowTs 推进到当前时间，
-//!   返回 weeklyVisit = sp.thisWeek / lastWeekVisit = sp.lastWeekSum / lastWeekSpReward = sp.lastWeek；
-//! - getOthersMessageBoardContent 只读对方存档的 messageLeave（不写对方状态）；
-//! - confirmMessageBoardReward 领取 sp.lastWeek → status.socialPoint，并累计 lastWeekSum、清零 lastWeek；
-//! - startInfoShare 推进 infoShare.ts = now 且刷新 infoShare.reward（socialReward 有未领取信用 → 1），
-//!   同时推进会客室干员 AP 累积（_accrueCharAp）。
-//!
-//! 与参考实现的已知差异：
-//! - 留言板访客明细（thisWeekVisitors / lastWeekVisitors / todayVisit）未建模——私服无真实访问
-//!   记录，恒返回空列表 / 0（与参考实现当前行为一致）；
-//! - startInfoShare 不 emit 任务事件（本仓库暂无任务系统）；
-//! - 直接读内容包常数：clue_data.messageLeaveBoardConstData.visitorBonus / visitorBonusLimit、
-//!   building_data.CreditInitiativeLimit / CreditGuaranteed；缺表/缺字段回退官方值。
+//! 会客室留言板、情报分享与访客信用。历史名片与表情由分片跨玩家事件维护。
+
+mod history;
+pub use history::public_card as public_board_visitor;
+pub(crate) use history::{visitor_card, visit as record_board_visit, emoji as record_board_emoji, emote_time, week as board_week};
 
 use dtnext_data::Package;
 use dtnext_state::PlayerState;
@@ -102,7 +89,7 @@ pub fn load_meeting_board_constants(package: &Package) -> MeetingBoardConstants 
 /// 留言板内容（客户端 BuildingPayloadGetMessageBoardContentResponse 的数值字段）。
 ///
 /// 访客明细恒为空列表、todayVisit 恒 0（无真实访问记录），由调用方拼常量。
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct BoardContent {
     /// 本周访客数（sp.thisWeek）。
     pub weekly_visit: i64,
@@ -112,6 +99,10 @@ pub struct BoardContent {
     pub last_week_sp_reward: i64,
     /// 上次展示时间（leave.lastShowTs）。
     pub last_show_ts: i64,
+    pub this_week: Vec<Value>,
+    pub last_week: Vec<Value>,
+    pub today_visit: i64,
+    history_credit: i64,
 }
 
 /// 空留言板（缺会客室/无留言板记录时）。
@@ -121,6 +112,7 @@ pub fn empty_board(now: i64) -> BoardContent {
         last_week_visit: 0,
         last_week_sp_reward: 0,
         last_show_ts: now,
+        ..BoardContent::default()
     }
 }
 
@@ -157,6 +149,7 @@ fn board_of(leave: &Value) -> BoardContent {
         last_week_visit: sp_i64(leave, "lastWeekSum"),
         last_week_sp_reward: sp_i64(leave, "lastWeek"),
         last_show_ts: leave.get("lastShowTs").and_then(Value::as_i64).unwrap_or(0),
+        ..BoardContent::default()
     }
 }
 
@@ -179,33 +172,33 @@ fn store_leave(state: &mut PlayerState, slot_id: &str, leave: &Value) -> Result<
 /// 读取留言板内容并推进 lastShowTs（客户端每次打开留言板都会拉一次）。
 pub fn get_message_board_content(
     state: &mut PlayerState,
+    package: Option<&Package>,
     now: i64,
 ) -> Result<BoardContent, RuleError> {
     let Some(slot_id) = meeting_slot(state) else {
         return Ok(empty_board(now));
     };
     let mut leave = read_leave(state, &slot_id).unwrap_or_else(default_message_leave);
-    if leave.get("lastShowTs").and_then(Value::as_i64) != Some(now) {
+    // 原生 UI 按本次响应的 lastShowTs 判断访客是否是未读；增量单独推进阅读时间。
+    let mut board = board_of(&leave);
+    if leave.get("lastShowTs").and_then(Value::as_i64).is_none_or(|ts| ts < now) {
         if let Some(object) = leave.as_object_mut() {
             object.insert("lastShowTs".to_string(), json!(now));
         }
         store_leave(state, &slot_id, &leave)?;
     }
-    Ok(board_of(&leave))
+    history::decorate(state, package, now, &mut board);
+    Ok(board)
 }
 
 /// 读取他人留言板内容（只读，不推进 lastShowTs、不写对方状态）。
 pub fn others_message_board_content(state: &mut PlayerState, now: i64) -> BoardContent {
-    let Some(slot_id) = meeting_slot(state) else {
-        return empty_board(now);
-    };
-    match read_leave(state, &slot_id) {
-        Some(leave) => board_of(&leave),
-        None => BoardContent {
-            last_show_ts: 0,
-            ..empty_board(now)
-        },
+    let mut board = BoardContent::default();
+    if let Some(slot) = meeting_slot(state) {
+        if let Some(leave) = read_leave(state, &slot) { board = board_of(&leave); }
+        history::decorate(state, None, now, &mut board);
     }
+    board
 }
 
 /// 确认留言板奖励结果。
@@ -218,15 +211,14 @@ pub struct BoardRewardOutcome {
 /// 领取上周留言板社交点（sp.lastWeek → status.socialPoint）。
 pub fn confirm_message_board_reward(
     state: &mut PlayerState,
+    package: Option<&Package>,
     now: i64,
 ) -> Result<BoardRewardOutcome, RuleError> {
     let Some(slot_id) = meeting_slot(state) else {
         return Ok(BoardRewardOutcome::default());
     };
-    let Some(mut leave) = read_leave(state, &slot_id) else {
-        return Ok(BoardRewardOutcome::default());
-    };
-    let reward = sp_i64(&leave, "lastWeek");
+    let mut leave = read_leave(state, &slot_id).unwrap_or_else(default_message_leave);
+    let reward = sp_i64(&leave, "lastWeek").max(0).saturating_add(history::claim(state, package, now)?);
     if reward <= 0 {
         return Ok(BoardRewardOutcome::default());
     }
@@ -235,12 +227,12 @@ pub fn confirm_message_board_reward(
         &["status", "socialPoint"],
         social_point.saturating_add(reward),
     )?;
-    let last_week_sum = sp_i64(&leave, "lastWeekSum").saturating_add(reward);
+    let credit_sum = sp_i64(&leave, "lastWeekSum").saturating_add(reward);
     if let Some(object) = leave.as_object_mut() {
         object.insert("lastUpdateSpTs".to_string(), json!(now));
         if let Some(sp) = object.get_mut("sp").and_then(Value::as_object_mut) {
             sp.insert("lastWeek".to_string(), json!(0));
-            sp.insert("lastWeekSum".to_string(), json!(last_week_sum));
+            sp.insert("lastWeekSum".to_string(), json!(credit_sum));
         }
     }
     store_leave(state, &slot_id, &leave)?;
