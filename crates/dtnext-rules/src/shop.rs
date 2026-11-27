@@ -10,7 +10,6 @@
 //!   不把卡池/活动/周期刷新压成同一种商品起止时间；购买侧仍执行自己的时间与限购校验；
 //! - 商品窗口不做过期顺移（例如 `now±N 天`），缺少新载荷时不伪造下一期商品。
 //! - `getGoodPurchaseState` 的 store 由请求 goodIdMap 的桶名决定（未知桶忽略），result 扁平 {goodId:1|-1}；
-//! - `checkForbidden` 按 CS `PlayerCheckForbiddenResult` 回 `{gacha:[],shop:[]}`（参考实现字段名错误，不采用）。
 //! - 切片 161（task-93）：GP 礼包商店的展示数据来自官方响应载荷 `data/shop/GPGoodList.json`
 //!   （取证见 `tmp/s161/NOTES.md`），并用内容包 `shop_client_table.ShopGPDataDict` 做目录校验、
 //!   按组/商品时间窗与等级过滤；`chooseGroup`/`condtionTriggerGroup`（官方拼写）/`conditionChooseGroup`
@@ -618,19 +617,7 @@ impl ShopTables {
         json!({ "result": Value::Object(result) })
     }
 
-    /// `getCashGoodPurchaseResult`：回填 CASH 购买记录（参考实现占位语义）。
-    pub fn cash_purchase_result(&self, state: &mut PlayerState) -> Value {
-        let info = state
-            .get(&["shop", "CASH", "info"])
-            .filter(Value::is_array)
-            .unwrap_or_else(|| json!([]));
-        json!({ "result": { "info": info } })
-    }
 
-    /// `checkForbidden`：正常账号两个空数组（CS `PlayerCheckForbiddenResult`）。
-    pub fn check_forbidden(&self) -> Value {
-        json!({ "gacha": [], "shop": [] })
-    }
 }
 
 /// 现金礼包是否可售（fail-closed 校验，加载期过滤 + 购买前复核共用）。
@@ -879,7 +866,7 @@ fn gp_good_known(package: Option<&Package>, good_id: &str) -> bool {
 }
 
 /// 内容包根字段 `ShopMonthlySubGoodId`（月卡 goodId 的唯一权威来源）。
-pub(crate) fn monthly_sub_good_id(package: Option<&Package>) -> Option<String> {
+pub fn monthly_sub_good_id(package: Option<&Package>) -> Option<String> {
     let package = package?;
     let root = package.root_record(SHOP_TABLE, SHOP_CLIENT_CLASS)?;
     let id = root.str("ShopMonthlySubGoodId")?;

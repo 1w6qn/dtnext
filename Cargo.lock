@@ -625,6 +625,7 @@ dependencies = [
  "bytes",
  "crc32fast",
  "dtnext-contract",
+ "dtnext-core",
  "dtnext-data",
  "dtnext-mail",
  "dtnext-rules",

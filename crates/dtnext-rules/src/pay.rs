@@ -111,7 +111,7 @@ impl PayTables {
                         .and_then(Value::as_str)
                         .unwrap_or_default()
                         .to_string(),
-                    on_sale: item.get("status").and_then(Value::as_i64).unwrap_or(1) == 1,
+                    on_sale: item.get("status").and_then(Value::as_i64) == Some(1),
                     platform: item.get("platform").and_then(Value::as_i64).unwrap_or(1),
                 })
             })
@@ -154,6 +154,10 @@ pub struct PayOrder {
     pub delivered_at: Option<i64>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub external: Option<ExternalPayOrder>,
+    #[serde(default)]
+    pub developer: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub receipt: Option<PayReceipt>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -164,6 +168,15 @@ pub struct ExternalPayOrder {
     pub request_id: String,
     pub expires_at: i64,
     pub transaction_id: Option<String>,
+}
+
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct PayReceipt {
+    pub items: Vec<GrantedItem>,
+    pub check_in_items: Vec<GrantedItem>,
+    #[serde(default)]
+    pub presented: bool,
 }
 
 impl PayOrder {
@@ -205,81 +218,76 @@ pub fn save_orders(path: &Path, orders: &[PayOrder]) -> Result<(), RuleError> {
 }
 
 /// 未确认（未发货）订单 id 列表。
-pub fn unconfirmed_order_ids(orders: &[PayOrder], uid: i64) -> Vec<String> {
+pub fn unconfirmed_order_ids(
+    orders: &[PayOrder],
+    uid: i64,
+    now: i64,
+    developer: bool,
+) -> Vec<String> {
     orders
         .iter()
         .filter(|order| {
             uid > 0
                 && order.uid == uid
-                && !order.delivered()
-                && (order.external.is_none() || order.status == STATUS_PAID)
+                && ((order.status == STATUS_PAID && !order.delivered())
+                    || (order.delivered() && order.receipt.as_ref().is_some_and(|r| !r.presented))
+                    || (developer
+                        && order.developer
+                        && order.status == STATUS_CREATED
+                        && now < order.created_at.saturating_add(900)))
         })
         .map(|order| order.order_id.clone())
         .collect()
 }
 
-/// 下单结果。
-#[derive(Debug, Clone, Default)]
-pub struct PayCreateOutcome {
-    pub accepted: bool,
-    pub order_id: String,
-    pub extension: Option<String>,
-}
-
-/// 下单：校验商品位与 goodId，写一条 created 订单并给出支付扩展参数。
+/// 创建仅供本地测试的订单；同一商品的短时重试复用未完成订单。
 pub fn create_order(
     tables: &PayTables,
     uid: i64,
     store_id: i64,
     good_id: &str,
     now: i64,
-    orders: &mut Vec<PayOrder>,
-) -> PayCreateOutcome {
-    let Some(product) = tables.product(store_id).filter(|_| uid > 0) else {
-        return PayCreateOutcome::default();
-    };
-    if !product.on_sale || good_id.trim().is_empty() {
-        return PayCreateOutcome::default();
+    orders: &[PayOrder],
+) -> Option<(PayOrder, bool)> {
+    let product = tables.product(store_id).filter(|product| {
+        uid > 0
+            && store_id > 0
+            && product.on_sale
+            && product.price >= 0
+            && !good_id.is_empty()
+            && product.product_id == good_id
+    })?;
+    if let Some(order) = orders.iter().find(|order| {
+        order.uid == uid
+            && order.developer
+            && order.store_id == store_id
+            && order.good_id == good_id
+            && order.status == STATUS_CREATED
+            && now < order.created_at.saturating_add(900)
+    }) {
+        return Some((order.clone(), false));
     }
-    if !product.product_id.is_empty() && product.product_id != good_id {
-        return PayCreateOutcome::default();
-    }
-    // 订单号必须跨进程唯一：冻结时间下仅靠时间+计数器会与历史订单撞号，因此对已有订单去重。
-    let (order_id, seed) = loop {
-        let seed = order_seed(uid, now);
-        let order_id = format!("{}{}", utc_datetime14(now), random_digits(seed, 18));
+    let order_id = loop {
+        let order_id = gen_order_id(uid, now);
         if !orders.iter().any(|order| order.order_id == order_id) {
-            break (order_id, seed);
+            break order_id;
         }
     };
-    let extension = json!({
-        "appCode": random_hex(seed, 16),
-        "amount": product.price,
-        "productName": product.name,
-        "extension": { "appStoreProductId": good_id },
-        "uid": random_digits(seed ^ 0x5DEECE66D, 13),
-        "outOrderId": order_id,
-        "ts": now,
-        "platform": product.platform,
-        "sign": random_hex(seed ^ 0xA5A5A5A5, 32),
-    });
-    orders.push(PayOrder {
-        order_id: order_id.clone(),
-        uid,
-        store_id,
-        good_id: good_id.to_string(),
-        amount: product.price,
-        product_name: product.name.clone(),
-        status: STATUS_CREATED.to_string(),
-        created_at: now,
-        delivered_at: None,
-        external: None,
-    });
-    PayCreateOutcome {
-        accepted: true,
-        order_id,
-        extension: Some(extension.to_string()),
-    }
+    Some((
+        PayOrder {
+            order_id,
+            uid,
+            store_id,
+            good_id: good_id.to_string(),
+            amount: product.price,
+            product_name: product.name.clone(),
+            status: STATUS_CREATED.to_string(),
+            created_at: now,
+            developer: true,
+            ..PayOrder::default()
+        },
+        true,
+    ))
 }
 
 /// 确认发货结果。
@@ -330,21 +338,29 @@ pub fn confirm_order(
         return Ok(PayConfirmOutcome::reject(""));
     }
     if orders[index].delivered() {
-        let good_id = orders[index].good_id.clone();
-        return Ok(PayConfirmOutcome::reject(&good_id));
+        return Ok(PayConfirmOutcome::reject(&orders[index].good_id));
     }
-    let external = orders[index].external.as_ref();
-    if ((!fake_mode || external.is_some()) && orders[index].status != STATUS_PAID)
-        || external.is_some_and(|e| e.transaction_id.is_none())
-    {
-        let good_id = orders[index].good_id.clone();
-        return Ok(PayConfirmOutcome::reject(&good_id));
+    let order = &orders[index];
+    let eligible_developer = fake_mode
+        && order.developer
+        && order.external.is_none()
+        && order.status == STATUS_CREATED
+        && now < order.created_at.saturating_add(900);
+    let verified_paid = order.status == STATUS_PAID
+        && order.amount > 0
+        && !order.developer
+        && order
+            .external
+            .as_ref()
+            .is_none_or(|ext| ext.transaction_id.is_some());
+    if !eligible_developer && !verified_paid {
+        return Ok(PayConfirmOutcome::reject(&order.good_id));
     }
     let store_id = orders[index].store_id;
     let good_id = orders[index].good_id.clone();
     let current = tables.product(store_id);
     let valid = current.is_some_and(|product| {
-        product.on_sale && !product.product_id.is_empty() && product.product_id == good_id
+        product.on_sale && product.product_id == good_id && product.price == orders[index].amount
     });
     if !valid && orders[index].external.is_none() {
         return Ok(PayConfirmOutcome::reject(&good_id));
@@ -374,6 +390,11 @@ pub fn confirm_order(
     };
     orders[index].status = STATUS_DELIVERED.to_string();
     orders[index].delivered_at = Some(now);
+    orders[index].receipt = Some(PayReceipt {
+        items: outcome.items.clone(),
+        check_in_items: outcome.check_in_items.clone(),
+        presented: false,
+    });
     Ok(outcome)
 }
 
@@ -408,7 +429,7 @@ pub fn replay_confirm(
             status: STATUS_DELIVERED.to_string(),
             created_at: now,
             delivered_at: Some(now),
-            external: None,
+            ..PayOrder::default()
         }),
     }
     Ok(PayConfirmOutcome::ok(good_id, items))
@@ -429,18 +450,26 @@ fn deliver_subscription(
         .table(crate::shop::ShopListKind::Gp)
         .get("monthlySub")
         .and_then(Value::as_array)
-        .and_then(|rows| rows.iter().find(|row| row["goodId"].as_str() == Some(good_id)))
+        .and_then(|rows| {
+            rows.iter()
+                .find(|row| row["goodId"].as_str() == Some(good_id))
+        })
     else {
         return Ok(None);
     };
     let rewards = crate::shop_buy::gp_pack_rewards(Some(package), pack);
     if rewards.is_empty()
-        || rewards.iter().any(|item| item.count <= 0 || item.item_type.is_empty())
+        || rewards
+            .iter()
+            .any(|item| item.count <= 0 || item.item_type.is_empty())
     {
         return Ok(None);
     }
     let Some(max_days) = package
-        .root_record(crate::battle::GAME_DATA_TABLE, crate::battle::GAME_DATA_CLASS)
+        .root_record(
+            crate::battle::GAME_DATA_TABLE,
+            crate::battle::GAME_DATA_CLASS,
+        )
         .and_then(|row| row.i64("MonthlySubRemainTimeLimitDays"))
         .filter(|days| *days >= 30)
     else {
@@ -474,7 +503,8 @@ fn deliver_subscription(
         return Ok(None);
     }
     // 若今天已签到且此前未享受当天月卡，支付确认补发一次当天奖励。
-    let already_signed = crate::ext::ext_get_i64(&mut prepared, &["checkIn", "refreshDay"]) == Some(day)
+    let already_signed = crate::ext::ext_get_i64(&mut prepared, &["checkIn", "refreshDay"])
+        == Some(day)
         && prepared.get_i64(&["checkIn", "canCheckIn"]) == Some(0);
     let was_active_today = old_start > 0 && old_start <= now && old_end >= day_start;
     let check_in_items = if already_signed && !was_active_today {
@@ -484,7 +514,10 @@ fn deliver_subscription(
         Vec::new()
     };
     *state = prepared;
-    Ok(Some(PayConfirmOutcome { check_in_items, ..PayConfirmOutcome::ok(good_id, items) }))
+    Ok(Some(PayConfirmOutcome {
+        check_in_items,
+        ..PayConfirmOutcome::ok(good_id, items)
+    }))
 }
 
 /// 按 goodId 前缀发货；返回 None 表示发货失败（订单保留）。
@@ -529,19 +562,6 @@ fn random_digits(seed: u64, len: usize) -> String {
     for _ in 0..len {
         state = splitmix64(state);
         out.push(char::from_digit((state % 10) as u32, 10).unwrap_or('0'));
-    }
-    out
-}
-
-fn random_hex(seed: u64, len: usize) -> String {
-    const HEX: [char; 16] = [
-        '0', '1', '2', '3', '4', '5', '6', '7', '8', '9', 'a', 'b', 'c', 'd', 'e', 'f',
-    ];
-    let mut out = String::with_capacity(len);
-    let mut state = seed;
-    for _ in 0..len {
-        state = splitmix64(state);
-        out.push(HEX[(state % 16) as usize]);
     }
     out
 }

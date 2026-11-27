@@ -8,13 +8,13 @@
     "request_classes": 747,
     "response_classes": 686,
     "paths": 691,
-    "both": 548,
+    "both": 550,
     "request_only": 3,
     "response_only": 2,
-    "unmatched": 138,
+    "unmatched": 136,
     "bind_pairs": 13,
     "bind_hits": 13,
-    "manual_overrides": 410
+    "manual_overrides": 413
   },
   "ground_truth": [
     {
@@ -12889,7 +12889,7 @@
       "path": "/pay/confirmOrder",
       "request": {
         "class": "PayConfirmOrderRequest",
-        "confidence": "exact",
+        "confidence": "manual-override",
         "base": null,
         "fields": [
           {
@@ -12904,7 +12904,7 @@
       },
       "response": {
         "class": "PayConfirmOrderResponse",
-        "confidence": "exact",
+        "confidence": "manual-override",
         "base": "PlayerDeltaResponse",
         "fields": [
           {
@@ -12912,16 +12912,21 @@
             "ty": "PlayerDataDelta"
           },
           {
-            "name": "items",
-            "ty": "List<RewardItemModel>"
+            "name": "result",
+            "ty": "int"
           },
           {
-            "name": "checkInItems",
-            "ty": "List<RewardItemModel>"
+            "name": "goodId",
+            "ty": "string"
+          },
+          {
+            "name": "receiveItems",
+            "ty": "PayConfirmOrderResponse.Good"
           }
         ]
       },
-      "envelope": "delta"
+      "envelope": "delta",
+      "evidence": "PC 2.7.91 PayConfirmOrderResponse / nested Good / ShopBuyItemHandler reads receiveItems."
     },
     {
       "path": "/pay/confirmOrderAppstore",
@@ -18855,9 +18860,29 @@
     },
     {
       "path": "/shop/checkForbidden",
-      "request": null,
-      "response": null,
-      "envelope": "plain"
+      "request": {
+        "class": "PlayerSyncParam",
+        "confidence": "manual-override",
+        "base": null,
+        "fields": []
+      },
+      "response": {
+        "class": "PlayerCheckForbiddenResult",
+        "confidence": "manual-override",
+        "base": "PlayerSyncResult",
+        "fields": [
+          {
+            "name": "gacha",
+            "ty": "List<string>"
+          },
+          {
+            "name": "shop",
+            "ty": "List<string>"
+          }
+        ]
+      },
+      "envelope": "plain",
+      "evidence": "PC 2.7.91 UISyncDataUtil.CheckForbiddenSyncItem binds PlayerSyncParam and PlayerCheckForbiddenResult."
     },
     {
       "path": "/shop/decomposeClassicPotentialItem",
@@ -18946,9 +18971,29 @@
     },
     {
       "path": "/shop/getCashGoodPurchaseResult",
-      "request": null,
-      "response": null,
-      "envelope": "plain"
+      "request": {
+        "class": "ShopCashGoodPurchaseRequest",
+        "confidence": "manual-override",
+        "base": null,
+        "fields": []
+      },
+      "response": {
+        "class": "ShopCashGoodPurchaseResponse",
+        "confidence": "manual-override",
+        "base": "PlayerDeltaResponse",
+        "fields": [
+          {
+            "name": "playerDataDelta",
+            "ty": "PlayerDataDelta"
+          },
+          {
+            "name": "receiveCashGoodResult",
+            "ty": "List<ShopCashGoodPurchaseResponse.Good>"
+          }
+        ]
+      },
+      "envelope": "delta",
+      "evidence": "PC 2.7.91 ServiceCode.SHOP_GET_CASH_PURCHASE_RESULT and matching ShopCashGoodPurchase DTO; exact route binding not captured."
     },
     {
       "path": "/shop/getClassicGoodList",

@@ -15,7 +15,27 @@
 
 协议来源：[微信下单](https://pay.wechatpay.cn/doc/v3/merchant/4012791877)、[微信查单](https://pay.wechatpay.cn/doc/v3/merchant/4012791880)、[微信回调](https://pay.wechatpay.cn/doc/v3/merchant/4012791882)、[支付宝页面支付 SDK](https://github.com/alipay/alipay-sdk-nodejs-all#pageexecute-示例代码)、[支付宝查询](https://aipay.alipay.com/docs/subscribe/api-list/other-basic-interfaces/alipay-trade-query.html)。
 
-## 调用
+## 游戏支付与商店接口
+
+- POST /pay/createOrder 保留客户端的 storeId、goodId 和原生普通 JSON 响应。可信前端可同时传入 channel（wechat/alipay）、requestId 和独立 Bearer 凭据；它与 /pay/external/create 使用相同的订单、核价和幂等保护。成功的 extension 是 JSON 字符串，解码后含 status、expiresAt、amountCents 等字段，待付订单另有 codeUrl 或 checkoutUrl。不要把 Bearer 或商户密钥交给原版客户端。
+- 不提供 channel/requestId 时，生产模式明确返回下单不可用；原版客户端的官方 SDK 和 App Store 收据并未接入。仅在 shop_free_cash_purchase=true 且有分片存储时可创建 15 分钟有效的本地开发订单；开发订单不能购买月卡，也不能解锁历史未付款订单。
+- POST /pay/confirmOrder 按当前账号的 orderId 确认，客户端的 enterTs 不参与计价、窗口或支付认证。付款回调先记账并原子发货；确认只返回本次尚未展示的 receiveItems，不会再发一次。网关已经收款但服务未收到通知时，可查询 /pay/external/status 可触发网关对账。
+- POST /shop/buyCashGood 和 /shop/buyGPGood 在生产模式只领取本账号同商品已付款的收据，不能发起收款或免付；现金档位接受同一版本化商品的基础 ID。商店目录显式零价且实际限购的 GP 可直接领取，仍检查内容目录、等级、窗口和额度。常规月卡的补签奖励走 confirmOrder 或下述批量收据。
+- POST /shop/getCashGoodPurchaseResult 返回当前账号未展示的 receiveCashGoodResult（每次最多 50 条）及玩家增量。确认、直购和批量查询共用展示标记；读到后不重复推送。收据与发货同事务持久化；服务或连接中断后资产可由全量同步恢复，已标记展示的弹窗不保证重放。形状依据 PC 2.7.91 的 ShopCashGoodPurchase DTO；本次没有在原版客户端实测这个路由绑定。
+- POST /shop/checkForbidden 原生返回 shop 和 gacha 字符串列表。服务端把全局与本账号限制取并集，并在对应商品购买和寻访抽取时校验；限制新增购买，不撤销已确认付款的发货。未配置时返回两个空数组。配置示例：
+
+```toml
+[purchase_restrictions."*"]
+shop = ["CS_6"]
+gacha = ["NORM_EXAMPLE"]
+
+[purchase_restrictions."42"]
+shop = ["GP_EXAMPLE"]
+```
+
+购买窗口等规则仍以已有商店目录为准，不凭公告补造 SKU。官方参考：[2026 感谢庆典组合包的独立上架期与限购](https://ak.hypergryph.com/news/0787)、[首充双倍按档位重置公告](https://ak.hypergryph.com/news/3062)。
+
+## 网关 API
 
 | 请求 | 鉴权与输入 | 结果 |
 | --- | --- | --- |

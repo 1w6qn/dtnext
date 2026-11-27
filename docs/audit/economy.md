@@ -68,11 +68,11 @@ TOP 10 需要修的问题（按严重度）：
 | /shop/buyRepGood | 官服：采购凭证区按活动批次补货 | shop_buy.rs:380-605 | WEAK | 批次不定期且内容包无批次表 → 不做轮转（无证据，不发明语义）；当前静态表买后不可补 |
 | /shop/buySkinGood | 夹具 159 皮肤；价格 18（源石） | shop_buy.rs:788-836 | WEAK | 价格/折扣来自夹具未核；已拥有检查在实现内（参考实现无） |
 | /shop/buySocialGood | 官方信用商店每日刷新 | shop_buy.rs:380-479,510-544 | OK | 第一百零三切片：按日期种子生成当日商品 + 每日重置 + 合同总量按信物数（D1 已修） |
-| /shop/checkForbidden | CS PlayerCheckForbiddenResult | shop.rs:310-320 | OK | 回 {gacha:[],shop:[]} |
+| /shop/checkForbidden | PC 2.7.91 PlayerSyncParam / PlayerCheckForbiddenResult | shard::shop_check_forbidden | OK | 全局和本账号限制取并集；购买与抽取入口同步校验 |
 | /shop/decomposeClassicPotentialItem | 参考实现 troop.ts | shop_buy.rs:921-1000 | OK | 按潜能道具全部库存转凭证，不扣货币 |
 | /shop/decomposePotentialItem | 参考实现 troop.ts | shop_buy.rs:921-980 | OK | 同上 |
 | /shop/getCashGoodList | 夹具 6 条（含测试礼包 CS_6_r1 diamondNum=99999） | shop.rs:247-251 | WEAK | 正常；但 CS_6 测试商品应剔除或不可售 |
-| /shop/getCashGoodPurchaseResult | CS 契约 | shop.rs:301-309 | OK | 回固定结构 |
+| /shop/getCashGoodPurchaseResult | PC 2.7.91 ShopCashGoodPurchase DTO（精确路由绑定未实测） | shard::pay | OK | 读取落盘的尚未展示收据；不发奖、不回填首充历史 |
 | /shop/getClassicGoodList | 官方响应载荷 data/shop/ClassicGoodList.json | shop.rs:193-212 | WEAK | 第一百六十四切片：官方抓包 38 件（34 无期限 + 1 当前 + 3 未来）、progressGoodList 49 组、newFlag，透传语义同 High。残留：同 High（需随 live-ops 刷新） |
 | /shop/getEPGSGoodList | 官方响应载荷 data/shop/EPGSGoodList.json | shop.rs:228-233 | WEAK | 第一百六十四切片：官方 54 件（`startTime`+`sortId`，`availCount=-1` 为无限库存，无 `newFlag`），购买按窗口与库存校验、-1 可复购。残留：活动开闭无独立数据源，靠 `startTime` 近似 |
 | /shop/getExtraGoodList | 活动时间窗 | shop.rs:242-254,435-460 | WEAK | 第一百四十一切片：按商品自身窗口过滤（不再顺移 now+90 天）；活动开关仍未校验 |
@@ -97,10 +97,10 @@ TOP 10 需要修的问题（按严重度）：
 ### pay（6）
 | 路由 | 权威依据 | 我们的实现（文件:行） | 判定 | 说明与建议 |
 | --- | --- | --- | --- | --- |
-| /pay/confirmOrder | AllProductList 386 条（夹具，形状可信） | pay.rs:281-321,dtnext-shard/src/lib.rs:8159-8250 | OK | 第一百五十九切片复核：发货走 `buy_cash_good` 与直购共用首充账本（`pay.rs:368`），倍率已正确（B3）；订单状态机/复核正确 |
+| /pay/confirmOrder | PC 2.7.91 PayConfirmOrderResponse.Good | shard::pay | OK | 只认本人已付款订单或明确开启的开发订单；发货与收据原子落盘，首充与直购共用账本 |
 | /pay/confirmOrderAppstore | 客户端不走 | server.rs:4224-4244,5837 | WEAK | 回固定体（参考实现同） |
 | /pay/confirmOrderAppstoreNew | 同上 | server.rs:4224-4244 | WEAK | 回固定体 |
-| /pay/createOrder | 夹具 AllProductList 386 条 | pay.rs:200-252 | WEAK | 商品表为参考夹具（数值未与官方核）；默认 fake 模式=无支付校验（私服预期） |
+| /pay/createOrder | PC 2.7.91 PayCreateOrderResponse | net::external_pay / shard::pay | OK | 可信前端可接配置的微信或支付宝；不接官服 SDK；开发订单需显式开关 |
 | /pay/createOrderAppstore | 客户端不走 | server.rs:5837 | WEAK | 回固定体 |
 | /pay/getUnconfirmedOrderIdList | 分片 state.redb aux 行 pay:orders（durable） | pay.rs:183-198,dtnext-shard/src/lib.rs:8928 | OK | 第一百七十切片：订单从全局 JSON load-modify-save 迁入玩家所在分片 aux（单写者、durable、旧文件一次性导入）；kill -9 重放不丢单不双发 |
 
