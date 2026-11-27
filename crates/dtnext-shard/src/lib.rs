@@ -61,6 +61,7 @@ mod request;
 mod resources;
 mod rlv2;
 mod sandbox_v2;
+pub use dtnext_rules::rlv2::NodeMissionAction;
 mod router;
 mod rune;
 mod runtime;

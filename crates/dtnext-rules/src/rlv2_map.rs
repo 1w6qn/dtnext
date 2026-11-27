@@ -121,7 +121,6 @@ fn max_zone(theme: &str) -> Option<i64> {
 }
 
 /// 生成公开地图与可选的迷雾真相，真相只能写入 dnExt。
-/// 保持首层和自定义层的真实类型及关卡；内置后续层保留旧 WAL 的恢复行为。
 pub(crate) fn generate_zone(
     pkg: &Package,
     theme: &str,
@@ -147,14 +146,10 @@ pub(crate) fn generate_zone(
     let override_rules = config.and_then(|config| config.floor(zone));
     let rules = override_rules.unwrap_or(&default);
     if theme == "rogue_5" {
-        let seed = if zone == 1 {
-            seed
-        } else {
-            fnv1a(seed, &format!("map|zone|{theme}|{zone}"))
-        };
+        let seed = if zone == 1 { seed } else { fnv1a(seed, &format!("map|zone|{theme}|{zone}")) };
         return Ok((rogue5::generate(&detail, zone, seed, rules, rogue5_options)?, None));
     }
-    let mist = theme == "rogue_3" && (zone == 1 || override_rules.is_some());
+    let mist = theme == "rogue_3";
     if zone == 1 {
         let grid = match theme {
             "rogue_2" => grid_rogue2(&detail, seed, rules),
@@ -168,13 +163,46 @@ pub(crate) fn generate_zone(
     // 第 >=2 层：先按 (theme, zone) 派生层内种子，生成器内部所有键控 RNG 都以此 seed 为根。
     let seed = fnv1a(seed, &format!("map|zone|{theme}|{zone}"));
     let grid = match theme {
-        "rogue_2" => grid_rogue2_zone(&detail, zone, seed, rules),
+        "rogue_2" => grid_rogue2_zone(&detail, zone, seed, rules, 0),
         "rogue_3" => grid_rogue3_zone(&detail, zone, seed, rules),
         "rogue_4" => grid_rogue4_zone(&detail, zone, seed, rules),
         other => return Err(RuleError::bad_request(format!("未知集成战略主题：{other}"))),
     };
     let truth = mist.then(|| grid.truth());
     Ok((grid.into_zone(), truth))
+}
+
+pub(crate) fn generate_rogue2_run_zone(detail: &Record<'_>, zone: i64, seed: u64, config: Option<&RunMapConfig>, variations: Vec<String>) -> Value {
+    let default = FloorConfig::default();
+    let rules = config.and_then(|config| config.floor(zone)).unwrap_or(&default);
+    let seed = fnv1a(seed, &format!("map|zone|rogue_2|{zone}"));
+    let bonus_columns = if variations.iter().any(|id| id == "rogue_2_variation_1") { 2 } else { 0 };
+    let mut grid = grid_rogue2_zone(detail, zone, seed, rules, bonus_columns);
+    grid.variation = variations;
+    grid.into_zone()
+}
+
+pub(crate) fn generate_rogue2_hidden_zone(detail: &Record<'_>, seed: u64) -> Option<Value> {
+    let mut grid = Grid::new(seed, "7", 7, 7, vec![2, 2, 2, 1], None);
+    for y in 0..2 {
+        grid.set_type(0, y, WISH);
+        for x in 1..=2 {
+            grid.set_type(x, y, BATTLE_NORMAL);
+            let mut rng = Rng::new(seed, &format!("map|hidden_battle|{x}|{y}"));
+            let floor = 5 + rng.below(2);
+            let stages = stage_pool(detail, &format!("ro2_n_{floor}_"));
+            grid.set_stage(x, y, pick_stage(&mut rng, &stages)?);
+        }
+    }
+    let mut rng = Rng::new(seed, "map|hidden_boss");
+    let bosses = ["ro2_b_8", "ro2_b_9", "ro2_b_10"].into_iter()
+        .filter_map(|stage| first_stage(detail, stage))
+        .collect::<Vec<_>>();
+    grid.set_type(3, 0, BATTLE_BOSS);
+    grid.set_stage(3, 0, pick_stage(&mut rng, &bosses)?);
+    grid.set_zone_end(3, 0);
+    grid.build_edges(true, Vertical::None, &FloorConfig::default());
+    Some(grid.into_zone())
 }
 
 /// 生成抓包确认的 rogue_3 深埋迷境布局。
@@ -197,13 +225,50 @@ pub(crate) fn generate_rogue3_portal_zone(
             if !(2..=6).contains(&floor) {
                 return None;
             }
-            let mut grid = grid_rogue3_zone(detail, floor, seed, &FloorConfig::default());
-            grid.key = zone_index.to_string();
-            grid.index = zone_index;
-            let truth = grid.truth();
-            let mut zone = grid.into_zone_with_id(zone_id);
-            zone["index"] = json!(zone_index);
-            return Some((zone, truth));
+            let layout = parts.next()?;
+            let heights = match layout {
+                "1a" => vec![2, 3],
+                "1b" => vec![2, 3, 2],
+                "1c" => vec![2, 2, 2],
+                "1d" => vec![2, 3, 1],
+                "1e" => vec![2, 2, 1],
+                "2a" | "2c" => vec![2, 2, 2],
+                "2b" => vec![3, 3],
+                "3a" => vec![3, 1],
+                "3b" => vec![3, 2],
+                "3c" => vec![2, 3],
+                _ => return None,
+            };
+            let key = zone_index.to_string();
+            let mut grid = Grid::new(seed, &key, zone_index, zone_index, heights, None);
+            let last = grid.heights.len() - 1;
+            for x in 0..=last {
+                for y in 0..grid.heights[x] {
+                    let mut rng = Rng::new(seed, &format!("sami|portal|{zone_id}|{x}|{y}"));
+                    let ty = match (layout, x) {
+                        ("2b", _) => BATTLE_SHOP,
+                        ("2a" | "2c", _) => [INCIDENT, REST, SACRIFICE][rng.below(3)],
+                        ("3a", x) if x == last => WISH,
+                        (id, x) if id.starts_with('3') || x == 0 => [BATTLE_NORMAL, BATTLE_ELITE][rng.below(2)],
+                        (_, x) if x == last => [INCIDENT, ENTERTAINMENT][rng.below(2)],
+                        _ => [BATTLE_NORMAL, INCIDENT, REST, EXPEDITION][rng.below(4)],
+                    };
+                    grid.set_type(x, y, ty);
+                    if let Some(stage) = portal_stage(detail, floor, ty, seed, zone_index, &format!("{x}:{y}"), pool_config) {
+                        grid.set_stage(x, y, stage);
+                    }
+                    if x > 0 {
+                        grid.mask_node(x, y, hidden_kind_of(ty));
+                    } else {
+                        grid.set_visibility(x, y, 0);
+                    }
+                    if x == last {
+                        grid.set_zone_end(x, y);
+                    }
+                }
+            }
+            grid.build_edges(false, Vertical::None, &FloorConfig::default());
+            return Some(project_sami_portal(grid, zone_id));
         }
     };
     let key = zone_index.to_string();
@@ -271,10 +336,23 @@ pub(crate) fn generate_rogue3_portal_zone(
         }
         _ => return None,
     }
-    let truth = grid.truth();
-    Some((grid.into_zone_with_id(zone_id), truth))
+    Some(project_sami_portal(grid, zone_id))
 }
 
+fn project_sami_portal(mut grid: Grid, zone_id: &str) -> (Value, Value) {
+    if let Some((layout, suffix)) = zone_id.rsplit_once('_') {
+        let variation = if layout.ends_with("_2b") {
+            "variation_shop".to_owned()
+        } else if layout.ends_with("_2a") || layout.ends_with("_2c") {
+            "variation_shelter".to_owned()
+        } else {
+            format!("variation_{suffix}")
+        };
+        grid.variation = vec![variation];
+    }
+    let truth = grid.truth();
+    (grid.into_zone_with_id(zone_id), truth)
+}
 pub(crate) fn generate_rogue4_hidden_zone(
     detail: &Record<'_>,
     zone_id: &str,
@@ -304,6 +382,7 @@ pub(crate) fn generate_rogue4_hidden_zone(
         &[&[BATTLE, BATTLE], &[WISH], &[ELITE]],
         &[&[BATTLE], &[WISH], &[ELITE]],
         &[&[ELITE, ELITE], &[STORY, STORY], &[BOSS]],
+        &[&[INCIDENT], &[INCIDENT], &[INCIDENT], &[STORY]],
     ];
     let layout = *layouts.get(layout_index)?;
     let heights = layout.iter().map(|column| column.len()).collect::<Vec<_>>();
@@ -865,6 +944,7 @@ fn column_weights(theme: &str, zone: i64) -> &'static [(i64, i64)] {
             (EXPEDITION, 10),
             (BATTLE_SHOP, 10),
             (PORTAL, 10),
+            (16_384, 10),
         ],
         ("rogue_3", 2..) => &[
             (BATTLE_NORMAL, 60),
@@ -1058,7 +1138,6 @@ fn grid_rogue4(detail: &Record<'_>, seed: u64, rules: &FloorConfig) -> Grid {
 //   样本里没有层中 BOSS，故按抓包剔除）；
 // - rogue_2/rogue_3/rogue_4 的 edition/relic 改写（结局首领、zoneRefresh、unlock_node）
 //   不改写节点类型，留给 rlv2.rs 的后续切片；
-// - rogue_2 的 variation（大群的呼唤）在 2..7 层恒为空数组。
 // ===========================================================================
 
 /// 主题序号字符串："rogue_2" -> "2"。
@@ -1188,17 +1267,27 @@ fn fill_tail(grid: &mut Grid, detail: &Record<'_>, theme: &str, zone: i64, tail:
 
 /// rogue_2 第 2..7 层：node-scenes.ts:178-226 排布 + 抓包层尾
 /// （z2/z4 两颗得偿所愿、z3/z5 险路恶敌、隐藏层 z7 险路恶敌单点；z6 无抓包，按 z7 投影）。
-fn grid_rogue2_zone(detail: &Record<'_>, zone: i64, seed: u64, rules: &FloorConfig) -> Grid {
+fn grid_rogue2_zone(detail: &Record<'_>, zone: i64, seed: u64, rules: &FloorConfig, bonus_columns: usize) -> Grid {
+    if zone == 6 {
+        let mut grid = Grid::new(seed, "6", 6, 6, vec![1, 1, 1, 1], None);
+        for (x, node) in [BATTLE_SHOP, REST, BATTLE_NORMAL, BATTLE_BOSS].into_iter().enumerate() {
+            grid.set_type(x, 0, node);
+        }
+        assign_shop_stage(&mut grid, detail, "rogue_2", zone, 0, 0);
+        assign_battle_stage(&mut grid, detail, "rogue_2", zone, seed, 2, 0, BATTLE_NORMAL);
+        fill_tail(&mut grid, detail, "rogue_2", zone, &[BATTLE_BOSS]);
+        grid.build_edges(false, Vertical::None, rules);
+        return grid;
+    }
     let (columns, max_branch, tail) = match zone {
         2 => (5usize, 3usize, vec![WISH, WISH]),
         3 => (6, 4, vec![BATTLE_BOSS]),
         4 => (6, 4, vec![WISH, WISH]),
         5 => (7, 4, vec![BATTLE_BOSS]),
-        // 隐藏层（zone_6/zone_7）：抓包 z7 = 4 列 [2,2,1,1]，层尾险路恶敌 1 个；
-        // zone_6 无样本，按同形状投影。
         _ => (4, 2, vec![BATTLE_BOSS]),
     };
     let mut heights = zone_heights(seed, "rogue_2", zone, columns - 1, max_branch, rules);
+    heights.extend((0..bonus_columns).map(|position| 1 + Rng::new(seed, &format!("map|echo|{zone}|{position}")).below(max_branch)));
     heights.push(tail.len());
     let mut grid = Grid::new(seed, &zone.to_string(), zone, zone, heights, None);
     fill_mid_columns(&mut grid, detail, "rogue_2", zone, seed, rules);
@@ -1215,17 +1304,33 @@ fn grid_rogue3_zone(detail: &Record<'_>, zone: i64, seed: u64, rules: &FloorConf
         3 => (5, 4, vec![BATTLE_BOSS]),
         4 => (5, 4, vec![WISH, WISH, BATTLE_SHOP]),
         5 => (6, 4, vec![BATTLE_BOSS]),
-        6 => (4, 2, vec![WISH, WISH]),
+        6 => (4, 2, vec![BATTLE_BOSS]),
         _ => (5, 1, vec![BATTLE_BOSS]),
     };
-    let mut heights = zone_heights(seed, "rogue_3", zone, columns - 1, max_branch, rules);
+    let mut heights = if zone == 6 {
+        vec![1, 2, 2]
+    } else {
+        zone_heights(seed, "rogue_3", zone, columns - 1, max_branch, rules)
+    };
     heights.push(tail.len());
     let mut grid = Grid::new(seed, &zone.to_string(), zone, zone, heights, None);
     fill_mid_columns(&mut grid, detail, "rogue_3", zone, seed, rules);
+    if zone >= 6 {
+        grid.set_type(0, 0, BATTLE_SHOP);
+        assign_shop_stage(&mut grid, detail, "rogue_3", zone, 0, 0);
+        if zone == 6 {
+            grid.set_type(1, 0, REST);
+            grid.set_type(1, 1, INCIDENT);
+            grid.set_type(2, 1, BATTLE_ELITE);
+            list_assign_battle_stage(&mut grid, detail, "rogue_3", 6, seed, 2, 1);
+        }
+        grid.set_type(2, 0, BATTLE_NORMAL);
+        list_assign_battle_stage(&mut grid, detail, "rogue_3", 6, seed, 2, 0);
+    }
     fill_tail(&mut grid, detail, "rogue_3", zone, &tail);
     grid.build_edges(false, Vertical::From(1), rules);
     // 迷雾：起点列（x=0）真实可读，其余列一律 type=256 + visibility（战斗 2 / 非战斗 1），
-    // 与第 1 层一致；被遮蔽节点不带 stage（本引擎暂无「移动后揭示」写回，见 NOTES §风险）。
+    // 被遮蔽节点的关卡保存在迷雾真值中。
     for x in 0..grid.heights.len() {
         for y in 0..grid.heights[x] {
             if x == 0 {

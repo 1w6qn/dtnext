@@ -413,6 +413,11 @@ fn load_rlv2(state: &mut PlayerState) -> HashMap<String, Rlv2Theme> {
                 row.ending_grade.insert("NORMAL".into(), grade);
             }
         }
+        if theme == "rogue_2" {
+            if let Some(grade) = crate::rlv2::caerula_progress::best_normal_grade(&entry) {
+                row.ending_grade.insert("NORMAL".into(), grade);
+            }
+        }
         if theme == "rogue_6" {
             for mode in ["NORMAL", "MONTH_TEAM"] {
                 let endings = crate::rlv2::blackstream_progress::ending_clears(state, &entry, mode);
@@ -2204,6 +2209,8 @@ fn evaluate_progress(
             let passed = if theme == "rogue_4" {
                 row.stage_sum.max(counter_progress(ctx, state, template, param, target)
                     .and_then(progress_pair).map(|(value, _)| value).unwrap_or(0))
+            } else if theme == "rogue_2" {
+                row.stage_sum.max(crate::rlv2::caerula_progress::progress(state, "passedNodes"))
             } else {
                 row.stage_sum
             };
@@ -2220,7 +2227,7 @@ fn evaluate_progress(
             let row = ctx.rlv2_theme(state, theme)?;
             Some((row.ending_modes.len() as i64, target))
         }
-        "Rlv2EndingWithModeGrade" if param.first().is_some_and(|theme| matches!(theme.as_str(), "rogue_4" | "rogue_6")) => {
+        "Rlv2EndingWithModeGrade" if param.first().is_some_and(|theme| matches!(theme.as_str(), "rogue_2" | "rogue_4" | "rogue_6")) => {
             let target = param_num(param, 2, 0);
             if target <= 0 { return None; }
             let row = ctx.rlv2_theme(state, param.first()?)?;
@@ -2228,6 +2235,25 @@ fn evaluate_progress(
                 .filter_map(|mode| row.ending_grade.get(mode))
                 .copied().max().unwrap_or(0);
             Some((best, target))
+        }
+        "Rlv2PassZone" | "Rlv2CompleteNodeMission" | "Rlv2Recruit" | "Rlv2FinishBattleWithSpecChar"
+            if param.first().is_some_and(|theme| theme == "rogue_2") =>
+        {
+            let (key, target) = match template {
+                "Rlv2PassZone" => ("passedZone3", param_num(param, 2, 0)),
+                "Rlv2CompleteNodeMission" => ("nodeMissions", param_num(param, 1, 0)),
+                "Rlv2Recruit" => ("recruits", param_num(param, 1, 0)),
+                _ => ("highmoreWins", param_num(param, 3, 0)),
+            };
+            (target > 0).then(|| (crate::rlv2::caerula_progress::progress(state, key), target))
+        }
+        "Rlv2UnlockBand" if param.first().is_some_and(|theme| theme == "rogue_2") => {
+            let band = state.get(&["rlv2", "outer", "rogue_2", "collect", "band"])?;
+            let count = band.as_object()?.iter().filter(|(id, row)| {
+                crate::rlv2::caerula_progress::conditionally_unlocked_band(id)
+                    && row["state"].as_i64() == Some(1)
+            }).count();
+            Some((count as i64, param_num(param, 1, 0)))
         }
         "Rlv2CollectRelic" => {
             // param = [主题, 收藏品数]；进度 = collect.relic 里 state == 2（已收进编目）的件数。
@@ -3405,6 +3431,7 @@ enum MedalScope<'a> {
     Act45SideCharacter,
     Volcano,
     Rl04Progress,
+    Rl02Progress,
     Rl06Ending,
     SandboxV2(&'a str),
 }
@@ -3432,6 +3459,7 @@ impl MedalScope<'_> {
                 | Self::Volcano
                 | Self::Act45SideCharacter
                 | Self::Rl06Ending
+                | Self::Rl02Progress
         )
     }
 
@@ -3491,6 +3519,7 @@ impl MedalScope<'_> {
                     && def.params.first().is_some_and(|id| id == season_id)
             }
             Self::Rl04Progress => def.params.first().is_some_and(|theme| theme == "rogue_4"),
+            Self::Rl02Progress => def.params.first().is_some_and(|theme| theme == "rogue_2"),
             Self::Rl06Ending => {
                 matches!(def.template.as_str(), "Rlv2EndingCollect" | "Rlv2EndingWithModeGrade")
                     && def.params.first().is_some_and(|theme| theme == "rogue_6")
@@ -3545,6 +3574,13 @@ pub(crate) fn settle_rl04_medals(
         bump_counter(state, &format!("{template}|rogue_4"), delta);
     }
     refresh_medals_inner(state, pkg, now, MedalScope::Rl04Progress)?;
+    Ok(())
+}
+
+pub(crate) fn settle_rl02_medals(
+    state: &mut PlayerState, pkg: &Package, now: i64,
+) -> Result<(), RuleError> {
+    refresh_medals_inner(state, pkg, now, MedalScope::Rl02Progress)?;
     Ok(())
 }
 

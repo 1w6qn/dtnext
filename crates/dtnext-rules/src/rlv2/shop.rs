@@ -55,6 +55,7 @@ fn employ_goods(
 /// 规律投影：普通层 zone_<layer>_shop、attach 商店 default_shop（半价）、
 /// 1 券 + 1 战术道具 + 分层藏品，bank 档位决定 bank/canBattle/showRefresh。
 pub(super) fn build_shop_content(
+    state: &mut PlayerState,
     detail: &Record<'_>,
     pkg: &Package,
     current: &Value,
@@ -67,7 +68,8 @@ pub(super) fn build_shop_content(
     refresh_generation: i64,
     pool_config: Option<&RunPoolConfig>,
 ) -> Value {
-    let has = |key: &str| reward_keys.iter().any(|reward| reward == key);
+    let investment = theme != "rogue_2" || !matches!(current["game"]["mode"].as_str(), Some("MONTH_TEAM" | "CHALLENGE"));
+    let has = |key: &str| investment && reward_keys.iter().any(|reward| reward == key);
     let attached = node
         .get("attach")
         .and_then(Value::as_array)
@@ -84,7 +86,8 @@ pub(super) fn build_shop_content(
     let theme_no = theme_number(theme);
     let half = match theme_no {
         2 | 6 => false,
-        3 => id == "default_shop" || id == "zone_6_shop",
+        3 => id == "default_shop" || id == "zone_6_shop"
+            || super::sami_story::portal_variation(current, &zone.to_string()) == Some("variation_shop"),
         4 => id == "zone_6_shop",
         _ => id == "default_shop",
     };
@@ -93,25 +96,32 @@ pub(super) fn build_shop_content(
         theme,
         &format!("shop|{zone}|{event_index}|{refresh_generation}"),
     ));
+    let caerula_relics = (theme == "rogue_2").then(|| super::caerula_archive::pool(state, detail, current, "relic"));
+    let draw = |kind: &str| {
+        if let Some(pool) = caerula_relics.as_ref().filter(|_| kind == "relic") {
+            return pool.clone();
+        }
+        item_pool(detail, theme, kind)
+    };
     let mut specs: Vec<(String, i64)> = Vec::new();
+    let sarkaz = theme == super::sarkaz::THEME;
     if theme_no == 1 && zone == 1 {
         let ticket = ["pioneer", "caster", "medic"][rng_below(&mut rng, 3)];
         specs.push((format!("rogue_1_recruit_ticket_{ticket}"), 4));
     } else {
-        take_shop_item(detail, theme, "ticket", 4, &mut rng, &mut specs, pool_config);
+        take_shop_item(&draw, "ticket", 4, &mut rng, &mut specs, pool_config);
     }
-    if theme_no != 6 {
-        take_shop_item(detail, theme, "relic", 8, &mut rng, &mut specs, pool_config);
+    if theme_no != 6 && !sarkaz {
+        take_shop_item(&draw, "relic", 8, &mut rng, &mut specs, pool_config);
     }
-    take_shop_item(detail, theme, "tool", 8, &mut rng, &mut specs, pool_config);
-    if theme_no != 6 {
-        take_shop_item(detail, theme, "relic", 8, &mut rng, &mut specs, pool_config);
-        take_shop_item(detail, theme, "relic", 12, &mut rng, &mut specs, pool_config);
+    take_shop_item(&draw, "tool", 8, &mut rng, &mut specs, pool_config);
+    if theme_no != 6 && !sarkaz {
+        take_shop_item(&draw, "relic", 8, &mut rng, &mut specs, pool_config);
+        take_shop_item(&draw, "relic", 12, &mut rng, &mut specs, pool_config);
     }
     if theme_no == 3 {
         take_shop_item(
-            detail,
-            theme,
+            &draw,
             "relic",
             16,
             &mut rng,
@@ -122,26 +132,24 @@ pub(super) fn build_shop_content(
     if theme_no == 1 {
         for reward in ["bank_reward_1", "bank_reward_5"] {
             if has(reward) {
-                take_shop_item(detail, theme, "relic", 8, &mut rng, &mut specs, pool_config);
+                take_shop_item(&draw, "relic", 8, &mut rng, &mut specs, pool_config);
             }
         }
     }
     if !matches!(theme_no, 1 | 6) && has("bank_reward_4") {
         take_shop_item(
-            detail,
-            theme,
+            &draw,
             "vision",
             12,
             &mut rng,
             &mut specs,
             pool_config,
         );
-        take_shop_item(detail, theme, "totem", 8, &mut rng, &mut specs, pool_config);
+        take_shop_item(&draw, "totem", 8, &mut rng, &mut specs, pool_config);
     }
     if !matches!(theme_no, 1 | 6) && has("bank_reward_2") {
         take_shop_item(
-            detail,
-            theme,
+            &draw,
             "boss_relic",
             1,
             &mut rng,
@@ -152,30 +160,12 @@ pub(super) fn build_shop_content(
     if !matches!(theme_no, 1 | 6) {
         for reward in ["bank_reward_3", "bank_reward_5"] {
             if has(reward) {
-                take_shop_item(detail, theme, "relic", 8, &mut rng, &mut specs, pool_config);
+                take_shop_item(&draw, "relic", 8, &mut rng, &mut specs, pool_config);
             }
         }
     }
-    let sarkaz = theme == super::sarkaz::THEME;
     if sarkaz {
-        // 2025-01-20 的进店与刷新响应均有一个思绪货位，售价以已观测的商品为准。
-        let observed_prices = [
-            ("rogue_4_fragment_D_07", 6),
-            ("rogue_4_fragment_D_19", 2),
-            ("rogue_4_fragment_F_02", 6),
-            ("rogue_4_fragment_F_04", 6),
-            ("rogue_4_fragment_F_08", 4),
-            ("rogue_4_fragment_F_27", 2),
-            ("rogue_4_fragment_F_29", 6),
-            (super::sarkaz::IDEA, 4),
-        ];
-        let fragments = item_pool(detail, theme, "fragment");
-        let offers: Vec<_> = observed_prices
-            .into_iter()
-            .filter(|(id, _)| fragments.iter().any(|fragment| fragment.as_str() == *id))
-            .collect();
-        if !offers.is_empty() {
-            let (id, price) = offers[rng_below(&mut rng, offers.len())];
+        if let Some((id, price)) = super::sarkaz_weights::shop_fragment(pkg, &mut rng) {
             specs.push((id.to_owned(), price));
         }
     }
@@ -190,7 +180,21 @@ pub(super) fn build_shop_content(
     };
     while specs.len() < target_goods {
         let count = specs.len();
-        take_shop_item(detail, theme, "relic", 8, &mut rng, &mut specs, pool_config);
+        if sarkaz {
+            let rarity = super::sarkaz_weights::shop_relic_tier(&mut rng);
+            for tier in [rarity, 2, 3, 4] {
+                let candidates = super::sarkaz::relic_candidates(pkg, current, tier..=tier).unwrap_or_default();
+                let available: Vec<_> = candidates.into_iter()
+                    .filter(|id| specs.iter().all(|(selected, _)| selected != id))
+                    .collect();
+                if !available.is_empty() {
+                    specs.push((available[rng_below(&mut rng, available.len())].into(), tier * 4));
+                    break;
+                }
+            }
+        } else {
+            take_shop_item(&draw, "relic", 8, &mut rng, &mut specs, pool_config);
+        }
         if specs.len() == count {
             break;
         }
@@ -203,7 +207,7 @@ pub(super) fn build_shop_content(
             specs.push(coin);
         }
     }
-    let goods: Vec<Value> = specs
+    let mut goods: Vec<Value> = specs
         .iter()
         .enumerate()
         .map(|(index, (item_id, cost))| {
@@ -230,8 +234,12 @@ pub(super) fn build_shop_content(
             } else {
                 1.0
             };
-            let price = ((base as f64) * ratio).ceil() as i64;
-            let display = if theme_no == 2 { ratio != 1.0 } else { half };
+            let price = if sarkaz {
+                sarkaz_price(pkg, detail, current, &item_id, base, half)
+            } else {
+                (base as f64 * ratio).ceil() as i64
+            };
+            let display = if sarkaz { price != base } else if theme_no == 2 { ratio != 1.0 } else { half };
             // _retainDiscount 的口径（抓包）：
             // - r2：写 rd 本身；
             // - r3/r4：无论全价/半价都写 1，折扣由 displayPriceChg 表达（§7.2#3）；
@@ -257,6 +265,9 @@ pub(super) fn build_shop_content(
             })
         })
         .collect();
+    if theme_no == 2 {
+        sync_caerula_gold_prices(pkg, current, &mut goods);
+    }
     let open = if sarkaz {
         current["game"]["mode"].as_str() == Some("NORMAL")
     } else {
@@ -301,6 +312,76 @@ pub(super) fn build_shop_content(
     shop
 }
 
+const CAERULA_DISCOUNT_RELIC: &str = "rogue_2_relic_grace_49";
+const CAERULA_REFRESH_RELIC: &str = "rogue_2_relic_grace_68";
+
+fn sync_caerula_gold_prices(pkg: &Package, current: &Value, goods: &mut [Value]) {
+    let active = current["inventory"]["relic"].as_object().is_some_and(|relics| {
+        relics.values().any(|relic| {
+            relic["id"].as_str() == Some(CAERULA_DISCOUNT_RELIC)
+                && relic["used"].as_bool() != Some(true)
+        })
+    });
+    let multiplier: f64 = if active {
+        relic_buffs(pkg, "rogue_2", CAERULA_DISCOUNT_RELIC)
+            .into_iter().flatten()
+            .filter(|buff| buff.key == "shop_discount" && buff.text("id").as_deref() == Some("rogue_2_gold"))
+            .filter_map(|buff| buff.num("up"))
+            .map(|up| (1.0 + up).max(0.0))
+            .product()
+    } else {
+        1.0
+    };
+    for good in goods {
+        if good["priceId"].as_str() != Some("rogue_2_gold") || good["count"].as_i64().unwrap_or(0) <= 0 {
+            continue;
+        }
+        let Some(base) = good["origCost"].as_i64().filter(|&cost| cost > 0) else { continue };
+        let Some(retained) = good["_retainDiscount"].as_f64().filter(|ratio| ratio.is_finite() && *ratio > 0.0) else { continue };
+        // 保留骰子折扣，按原价重新计算，购买铁锤或重复打开商店时不会被再次乘算。
+        let ratio = retained * multiplier;
+        good["priceCount"] = json!(((base as f64 * ratio).ceil() as i64).max(1));
+        good["displayPriceChg"] = json!(ratio != 1.0);
+    }
+}
+
+pub(super) fn offer_caerula_refresh_relic(
+    pkg: &Package,
+    detail: &Record<'_>,
+    current: &Value,
+    shop: &mut Value,
+    roll: i64,
+    now: i64,
+    event: &str,
+    pool_config: Option<&RunPoolConfig>,
+) {
+    if roll < 7 || roguelike_item_type(pkg, detail, CAERULA_REFRESH_RELIC).as_deref() != Some("RELIC")
+        || super::blackstream::has_relic(current, CAERULA_REFRESH_RELIC)
+        || pool_config.and_then(|config| config.weight(PoolKind::ItemRelic, CAERULA_REFRESH_RELIC)) == Some(0)
+    {
+        return;
+    }
+    let Some(goods) = shop["goods"].as_array_mut() else { return };
+    if goods.iter().any(|good| good["itemId"].as_str() == Some(CAERULA_REFRESH_RELIC)) {
+        return;
+    }
+    // PRTS 已确认骰点门槛，缺少官服出现率和货位样本。
+    let mut rng = SeededRng::new(seed(now, "rogue_2", &format!("merchant-refresh-relic|{event}")));
+    if !rng_chance(&mut rng, 0.25) {
+        return;
+    }
+    let offer = goods.iter_mut().filter(|good| {
+        good["itemId"].as_str().is_some_and(|id| {
+            roguelike_item_type(pkg, detail, id).as_deref() == Some("RELIC")
+        })
+    }).max_by_key(|good| good["origCost"].as_i64().unwrap_or_default());
+    if let Some(offer) = offer {
+        offer["itemId"] = json!(CAERULA_REFRESH_RELIC);
+        offer["origCost"] = json!(12);
+        sync_caerula_gold_prices(pkg, current, goods);
+    }
+}
+
 fn shop_gold_id(detail: &Record<'_>, theme: &str) -> String {
     detail
         .table("GameConst")
@@ -316,6 +397,46 @@ fn shop_gold_id(detail: &Record<'_>, theme: &str) -> String {
 
 pub(super) fn is_rl06_merchant(node_type: i64) -> bool {
     matches!(node_type, EV_SHOP | EV_BATTLE_SHOP | RL06_SCRAP_SHOP)
+}
+
+pub(super) fn configure_sami_shop(
+    state: &mut PlayerState,
+    detail: &Record<'_>,
+    current: &Value,
+    shop: &mut Value,
+    now: i64,
+    event_index: i64,
+    generation: i64,
+) {
+    if generation == 0 && super::sami_progress::unlocked(state, 19) {
+        shop["refreshCnt"] = json!(1);
+        shop["showRefresh"] = json!(true);
+    }
+    let Some(goods) = shop["goods"].as_array_mut() else {
+        return;
+    };
+    let mut rng = SeededRng::new(seed(now, "rogue_3", &format!("invite|{event_index}|{generation}")));
+    if super::sami_chaos::invite_available(state, detail, current, now)
+        && rng_chance(&mut rng, 0.8)
+    {
+        if let Some(good) = goods.iter_mut().rev().find(|good| {
+            good["itemId"].as_str().is_some_and(|id| id.starts_with("rogue_3_relic_"))
+        }) {
+            good["itemId"] = json!("rogue_3_relic_boss_4a");
+            good["origCost"] = json!(1);
+            good["priceCount"] = json!(1);
+            good["displayPriceChg"] = json!(false);
+        }
+    }
+    for good in goods {
+        let Some(base) = good["origCost"].as_i64() else {
+            continue;
+        };
+        let previous = good["priceCount"].as_i64().unwrap_or(base);
+        let price = super::sami_chaos::shop_price(current, base, previous);
+        good["priceCount"] = json!(price);
+        good["displayPriceChg"] = json!(price != base);
+    }
 }
 
 fn rl06_can_recycle(state: &mut PlayerState, node_type: i64) -> bool {
@@ -738,6 +859,10 @@ fn pay_shop_price(
             return false;
         }
         property.insert("gold".into(), json!(gold - price_count));
+        if theme == "rogue_2" {
+            super::caerula_commission::gold_spent(player, price_count);
+            super::caerula_archive::shop_spend(state, price_count);
+        }
         if matches!(theme, "rogue_1" | "rogue_5" | "rogue_6") {
             run_counter_add(state, &["goldSpent"], price_count);
         }
@@ -759,6 +884,8 @@ fn pay_shop_price(
         hp.insert("current".into(), json!(current_hp - price_count));
         if theme == "rogue_5" {
             run_counter_add(state, &["hpSpent"], price_count);
+        } else if theme == "rogue_2" {
+            super::caerula_archive::lose_hp(state, price_count);
         }
         return true;
     }
@@ -794,6 +921,7 @@ fn buy_shop_good(
     ticket_indexes: &mut Vec<String>,
     pushes: &mut Vec<Value>,
 ) -> Result<bool, RuleError> {
+    let half = shop["id"] == "zone_6_shop";
     let Some(goods) = shop.get_mut("goods").and_then(Value::as_array_mut) else {
         return Ok(false);
     };
@@ -830,11 +958,21 @@ fn buy_shop_good(
             return Ok(false);
         };
         price
+    } else if theme == super::sarkaz::THEME && price_id == "rogue_4_gold"
+        && good["_retainDiscount"].as_f64() != Some(0.0)
+    {
+        good["origCost"].as_i64().map_or_else(
+            || good["priceCount"].as_i64().unwrap_or(0),
+            |base| sarkaz_price(pkg, detail, current, &item_id, base, half),
+        )
     } else {
         good.get("priceCount").and_then(Value::as_i64).unwrap_or(0)
     };
     if !pay_shop_price(state, player, current, detail, theme, &price_id, price_count) {
         return Ok(false);
+    }
+    if theme == super::sarkaz::THEME {
+        super::sarkaz_relics::trade_rewards(state, pkg, detail, current, player, true, now)?;
     }
     if let Some(good) = goods.get_mut(position).and_then(Value::as_object_mut) {
         good.insert("count".into(), json!(count - 1));
@@ -850,6 +988,9 @@ fn buy_shop_good(
         ticket_indexes.push(index);
     } else if kind == "ACTIVE_TOOL" && theme != "rogue_1" {
         add_active_tool(current, &item_id, now);
+        if theme == "rogue_2" {
+            super::caerula_progress::note_collectible(state, &item_id)?;
+        }
         if theme == "rogue_6" {
             count_exploration_item(state, theme, 1);
         }
@@ -865,7 +1006,28 @@ fn buy_shop_good(
         let item = json!({ "id": item_id, "type": "ITEM", "count": 1 });
         pushes.extend(grant_reward_item(state, pkg, theme, detail, player, current, &item, now)?);
     }
+    if theme == super::sarkaz::THEME {
+        for good in goods.iter_mut().filter(|good| {
+            good["priceId"] == "rogue_4_gold" && good["_retainDiscount"].as_f64() != Some(0.0)
+        }) {
+            if let (Some(id), Some(base)) = (good["itemId"].as_str(), good["origCost"].as_i64()) {
+                let price = sarkaz_price(pkg, detail, current, id, base, half);
+                good["priceCount"] = json!(price);
+                good["displayPriceChg"] = json!(price != base);
+            }
+        }
+    } else if theme == "rogue_2" && item_id == CAERULA_DISCOUNT_RELIC {
+        sync_caerula_gold_prices(pkg, current, goods);
+    }
     Ok(true)
+}
+
+fn sarkaz_price(
+    pkg: &Package, detail: &Record<'_>, current: &Value, id: &str, base: i64, half: bool,
+) -> i64 {
+    let ratio = if half { 0.5 } else { 1.0 };
+    (base as f64 * ratio * super::sarkaz_era::shop_multiplier(current)
+        * super::sarkaz_relics::shop_multiplier(pkg, detail, current, id)).ceil() as i64
 }
 
 fn hire_shop_good(
@@ -1064,6 +1226,7 @@ pub(super) fn rebuild_shop_for_event(
         })
         .unwrap_or_default();
     let mut shop = build_shop_content(
+        state,
         detail,
         pkg,
         current,
@@ -1076,6 +1239,10 @@ pub(super) fn rebuild_shop_for_event(
         generation,
         pool_config.as_ref(),
     );
+    if theme == "rogue_3" {
+        configure_sami_shop(state, detail, current, &mut shop, now, event_index, generation);
+        super::sami_totem::discount_shop(&mut shop, &node);
+    }
     shop["refreshCnt"] = json!(0);
     shop["showRefresh"] = json!(true);
     Some(shop)
@@ -1172,11 +1339,17 @@ fn apply_shop_action(
     let Some(mut shop) = shop_content(&pending[shop_position]) else {
         return Err(RuleError::bad_request("商店事件内容缺失"));
     };
+    if theme == "rogue_2" {
+        if let Some(goods) = shop["goods"].as_array_mut() {
+            sync_caerula_gold_prices(pkg, &current, goods);
+        }
+    }
     let employ = rl06_node_type == super::mercenary::NODE;
 
     let inventory_before = current.get("inventory").cloned();
     let buff_before = current.get("buff").cloned();
     let module_before = current.get("module").cloned();
+    let troop_before = current.get("troop").cloned();
     let map_before = current.get("map").cloned();
     let mut bought = 0;
     let mut sold = 0;
@@ -1338,6 +1511,13 @@ fn apply_shop_action(
         state.set_value(&["rlv2", "current", "buff"], current["buff"].clone())?;
     }
     current["player"] = player.clone();
+    if matches!(theme.as_str(), super::sarkaz::THEME | "rogue_2") && current.get("troop") != troop_before.as_ref() {
+        state.set_value(&["rlv2", "current", "troop"], current["troop"].clone())?;
+    }
+    if theme == "rogue_2" && player["pending"].as_array().is_some_and(|events| !events.is_empty()) {
+        player["state"] = json!("PENDING");
+        current["player"] = player.clone();
+    }
     scrap::removal_delta(state, &current)?;
     // 招募激活会重新读取 current；先保存同一笔交易里的零件箱与节点变更，避免被旧快照覆盖。
     if !ticket_indexes.is_empty() {
@@ -1672,11 +1852,14 @@ fn apply_refresh_shop(state: &mut PlayerState, pkg: &Package, now: i64) -> Resul
             .get_mut("module")
             .ok_or_else(|| RuleError::bad_request("骰子模块缺失"))?;
         module["dice"]["count"] = json!(dice_count - 1);
-        let san = module
+        super::caerula_combat::on_spend_dice(pkg, &mut current, 1);
+        let san = current["module"]
             .get("san")
             .and_then(|san| san.get("sanity"))
             .and_then(Value::as_i64)
             .unwrap_or(100);
+        super::caerula_modes::progress(pkg, &current, &mut player, "ITEM_COST", "DICE_POINT", 1);
+        super::caerula_commission::spent_dice(&mut player, 1);
         let base =
             sancheck_group(pkg, &theme, san).unwrap_or_else(|| "rogue_2_dicegroup_1".to_string());
         let mode = current
@@ -1685,7 +1868,7 @@ fn apply_refresh_shop(state: &mut PlayerState, pkg: &Package, now: i64) -> Resul
             .and_then(Value::as_str)
             .unwrap_or_default();
         let group = if mode == "CHALLENGE" {
-            challenge_group(&base).unwrap_or(base)
+            challenge_group(&current, &base).unwrap_or(base)
         } else {
             base
         };
@@ -1905,15 +2088,14 @@ fn r2_price_ratio(rng: &mut SeededRng) -> f64 {
 
 /// 往商店商品表里按类别随机取一件（池空时跳过）。
 fn take_shop_item(
-    detail: &Record<'_>,
-    theme: &str,
+    draw: &impl Fn(&str) -> Vec<String>,
     kind: &str,
     price: i64,
     rng: &mut SeededRng,
     out: &mut Vec<(String, i64)>,
     pool_config: Option<&RunPoolConfig>,
 ) {
-    let pool = item_pool(detail, theme, kind);
+    let pool = draw(kind);
     if pool.is_empty() {
         return;
     }

@@ -126,7 +126,7 @@ pub(super) fn check_entry(
             let id = args.predefined_id.as_deref().unwrap_or_default();
             let char_id = monthly::practitioner(pkg, detail, id, now)
                 .ok_or_else(|| RuleError::bad_request("该实践者列表未开放"))?;
-            practitioner_character(pkg, char_id).map(Some)
+            monthly_character(pkg, char_id).map(Some)
         }
         _ => Err(RuleError::bad_request("黑流树海不支持此行动模式和保密等级")),
     }

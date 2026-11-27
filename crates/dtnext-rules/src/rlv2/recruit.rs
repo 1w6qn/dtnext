@@ -489,6 +489,8 @@ fn choose_initial_recruit_set_inner(
             is_monthly,
             pool_config.as_ref(),
         )?
+    } else if theme == "rogue_2" && is_monthly {
+        super::caerula_modes::monthly_tickets(&theme, select, now, pool_config.as_ref())
     } else {
         pick_recruit_tickets(
             pkg,
@@ -1534,10 +1536,10 @@ fn recruit_assist_char_inner(
     ticket["list"] = json!([]);
     ticket["assistList"] = json!({});
     ticket["starFriendAssistList"] = json!({});
+    let upgrade = result["isUpgrade"].as_bool() == Some(true);
     if theme == "rogue_6" {
-        let upgraded = result["isUpgrade"].as_bool() == Some(true);
         run_counter_add(state, &["hopeSpent"], cost);
-        if upgraded {
+        if upgrade {
             run_counter_add(state, &["upgradedChars"], 1);
         } else {
             run_counter_add(state, &["hiredChars"], 1);
@@ -1551,6 +1553,9 @@ fn recruit_assist_char_inner(
         }
     }
     ticket["result"] = result.clone();
+    if theme == "rogue_2" && !upgrade {
+        run_counter_add(state, &["recruits"], 1);
+    }
     if theme == "rogue_6" && ticket["from"].as_str() != Some("initial") {
         run_counter_add(state, &["recruits"], 1);
     }
@@ -1570,6 +1575,16 @@ fn recruit_assist_char_inner(
             true,
             false,
         );
+    }
+    if !upgrade {
+        super::caerula_modes::recruit(pkg, &current, &mut player, assist_char_id);
+    }
+    if theme == "rogue_2" {
+        super::caerula_commission::recruited(&mut player, upgrade);
+        if upgrade {
+            run_counter_add(state, &["caerulaUpgrades"], 1);
+        }
+        super::caerula_archive::record_roster(state, pkg, &current["troop"]["chars"])?;
     }
     super::training_effects::after_recruit(state, pkg, &mut current, &mut player, &result, now)?;
     if current["module"] != module_before {
@@ -1912,6 +1927,15 @@ pub(super) fn owned_operator(state: &mut PlayerState, result: &Value) -> Option<
 }
 
 fn difficulty_hope_delta(pkg: &Package, current: &Value, rarity: i64, initial: bool) -> i64 {
+    if super::caerula_difficulty::grade(current) >= 4 {
+        return i64::from(rarity >= 2);
+    }
+    if current["game"]["theme"].as_str() == Some("rogue_3")
+        && current["game"]["mode"].as_str() == Some("NORMAL")
+        && current["game"]["modeGrade"].as_i64().unwrap_or(0) >= 6
+    {
+        return i64::from(rarity >= 3);
+    }
     if initial {
         0
     } else if current["game"]["theme"] == "rogue_1" {
@@ -1973,7 +1997,7 @@ fn candidate_effects(
     )
 }
 
-fn project_direct_upgrade(source: &Value, candidate: &mut Value) {
+pub(super) fn project_direct_upgrade(source: &Value, candidate: &mut Value) {
     for field in ["evolvePhase", "level", "exp"] {
         if let Some(value) = source.get(field) {
             candidate[field] = value.clone();
@@ -2310,6 +2334,17 @@ fn active_recruit_ticket_inner(
         .and_then(Value::as_str)
         .unwrap_or("")
         .to_string();
+    if theme == "rogue_2" && ticket_id == "rogue_2_custom_ticket_purify" {
+        ticket["state"] = json!(1);
+        ticket["list"] = json!(super::caerula_combat::purify_candidates(&current));
+        ticket["result"] = Value::Null;
+        state.set_value(&["rlv2", "current", "inventory", "recruit", id], ticket)?;
+        let mut player = current["player"].clone();
+        if ensure_recruit_pending(state, &mut player, id)? {
+            state.set_value(&["rlv2", "current", "player"], player)?;
+        }
+        return Ok(true);
+    }
     if theme == "rogue_5" && ticket_id == super::jiyuan::BORROW_TICKET {
         let choices = super::jiyuan::candle_candidates(&current);
         ticket["state"] = json!(1);
@@ -2341,21 +2376,42 @@ fn active_recruit_ticket_inner(
     let mut rows: Vec<(i64, Value)> = Vec::new();
     let mut once_slots_by_option = BTreeMap::new();
     let mut limited_direct_options = Vec::new();
+    let tactical_upgrades = super::recruit_effects::caerula_tactical_upgrades(state, pkg, &current)?;
     let effects = band_recruit_effect(state, pkg, &current);
     let mut owned = std::collections::BTreeMap::new();
-    let can_promote = matches!(theme.as_str(), "rogue_1" | "rogue_5" | "rogue_6");
+    let can_promote = matches!(theme.as_str(), "rogue_1" | "rogue_2" | "rogue_5" | "rogue_6");
     let candle_discount = if theme == "rogue_5" && ticket["from"].as_str() == Some("stash") {
         2
     } else {
         0
     };
     let temporary = ticket_id.contains("_recruit_ticket_temp_");
+    let selected_totem_temp = if theme == "rogue_3" && !initial && !temporary {
+        super::sami_totem::temporary_recruit_rarities(pkg, &current)
+            .into_iter()
+            .filter(|&rarity| list_contains_i64(&rarities, rarity))
+            .filter_map(|rarity| {
+                let seed = seed(now, &theme, &format!("totem-temp|{id}|{rarity}"));
+                temporary_recruit_char(pkg, &current, rarity, professions, seed)
+                    .map(|char_id| (rarity, char_id))
+            })
+            .collect::<Vec<_>>()
+    } else {
+        Vec::new()
+    };
+    let totem_index = rng_below(
+        &mut SeededRng::new(seed(now, &theme, &format!("totem-rarity|{id}"))),
+        selected_totem_temp.len(),
+    );
+    let totem_temp = selected_totem_temp.into_iter().nth(totem_index);
     let sarkaz_temporary = super::sarkaz_challenge::guaranteed_temporary(&current, initial, &ticket_id);
     let phantom_advanced = theme == "rogue_1" && ticket_id.ends_with("_sp");
     let phantom_red = theme == "rogue_1" && ticket_id.ends_with("_red");
     let guaranteed = (theme == "rogue_6" && initial && ticket_id == RL06_RANDOM_TICKET)
         || sarkaz_temporary || phantom_advanced || phantom_red;
-    let temp_rarity = if phantom_red {
+    let temp_rarity = if let Some((rarity, _)) = &totem_temp {
+        *rarity
+    } else if phantom_red {
         5
     } else if phantom_advanced || sarkaz_temporary {
         3
@@ -2365,7 +2421,9 @@ fn active_recruit_ticket_inner(
         rarities.i64(0).unwrap_or(5)
     };
     let direct_temporary = theme == "rogue_6" && temporary && ticket_id.ends_with("_up");
-    let temp_char = if temporary || guaranteed {
+    let temp_char = if let Some((_, char_id)) = totem_temp {
+        Some(char_id)
+    } else if temporary || guaranteed {
         let run_seed = if theme == "rogue_6" {
             super::blackstream_opening::run_seed(state, &current) as i64
         } else {
@@ -2381,14 +2439,28 @@ fn active_recruit_ticket_inner(
             )
             .ok_or_else(|| RuleError::bad_request("没有符合条件的临时干员"))?,
         )
+    } else if !initial && matches!(super::caerula_modes::investigation(&current), Some(9..=12)) {
+        // 条目公布临时招募出现率提高，概率未公开。按招募券实例固定抽样。
+        let start = current["game"]["start"].as_i64().unwrap_or(now);
+        let pick_seed = seed(start, &theme, &format!("investigation-temp|{id}"));
+        let mut rng = SeededRng::new(pick_seed);
+        rng_chance(&mut rng, 0.3).then(|| temporary_recruit_char(pkg, &current, temp_rarity, professions, pick_seed)).flatten()
     } else {
         None
     };
-    if let Some(chars) = (!temporary)
+    if let Some(mut chars) = (!temporary)
         .then(|| state.get(&["troop", "chars"]))
         .flatten()
         .and_then(|value| value.as_object().cloned())
     {
+        if theme == "rogue_2" && current["game"]["mode"].as_str() == Some("MONTH_TEAM") {
+            if let Some(mapped) = current["troop"]["chars"].as_object().and_then(|troop| {
+                troop.values().find(|member| member["type"].as_str() == Some("MONTHLY"))
+            }) {
+                chars.retain(|_, character| character["charId"] != mapped["charId"]);
+                chars.insert("mapped".into(), mapped.clone());
+            }
+        }
         let mut entries: Vec<(i64, String, Value)> = chars
             .into_iter()
             .map(|(key, value)| (key.parse::<i64>().unwrap_or(i64::MAX), key, value))
@@ -2468,7 +2540,11 @@ fn active_recruit_ticket_inner(
                     result["upgradePhase"] = json!(1);
                     result["isUpgrade"] = json!(true);
                     result["troopInstId"] = json!(inst);
-                    result["type"] = json!("UPGRADE");
+                    result["type"] = if theme == "rogue_2" && existing["type"].as_str() == Some("MONTHLY") {
+                        json!("MONTHLY")
+                    } else {
+                        json!("UPGRADE")
+                    };
                     super::training_effects::project_char(state, &theme, char_id, &mut result);
                     mark_candle_ticket(&mut result, pkg, &theme, &ticket_id);
                     rows.push((rarity, result));
@@ -2509,10 +2585,13 @@ fn active_recruit_ticket_inner(
                 &max_levels,
             );
             super::training_effects::project_char(state, &theme, char_id, &mut result);
-            if recruit_effects.direct_upgrade {
+            let tactical_upgrade = source["evolvePhase"].as_i64() == Some(2)
+                && result["upgradeLimited"].as_bool() == Some(true)
+                && tactical_upgrades.contains(char_id);
+            if recruit_effects.direct_upgrade || tactical_upgrade {
                 project_direct_upgrade(&source, &mut result);
             }
-            if recruit_effects.limited_direct_upgrade {
+            if recruit_effects.limited_direct_upgrade && !tactical_upgrade {
                 limited_direct_options.push(index.to_string());
             }
             mark_candle_ticket(&mut result, pkg, &theme, &ticket_id);
@@ -2703,8 +2782,27 @@ fn recruit_char_inner(
     };
     let candle_only = current["game"]["theme"].as_str() == Some("rogue_5")
         && ticket["id"].as_str() == Some(super::jiyuan::BORROW_TICKET);
+    let cure_only = current["game"]["theme"].as_str() == Some("rogue_2")
+        && ticket["id"].as_str() == Some("rogue_2_custom_ticket_purify");
+    let custom_only = candle_only || cure_only;
     let upgrade = result["isUpgrade"].as_bool() == Some(true);
-    let existing = if candle_only {
+    let existing = if cure_only {
+        let inst = result["troopInstId"].as_str().unwrap_or_default().to_owned();
+        let Some(operator) = current["troop"]["chars"].get(&inst)
+            .filter(|operator| operator["charId"] == result["charId"])
+        else {
+            return Ok(RecruitOutcome::empty());
+        };
+        result = operator.clone();
+        if !super::caerula_combat::purify(&mut result) {
+            return Ok(RecruitOutcome::empty());
+        }
+        result["isCure"] = json!(true);
+        result["isUpgrade"] = json!(false);
+        result["population"] = json!(0);
+        result["troopInstId"] = json!(inst);
+        Some(inst)
+    } else if candle_only {
         let inst = result["troopInstId"]
             .as_str()
             .unwrap_or_default()
@@ -2808,10 +2906,12 @@ fn recruit_char_inner(
         for key in ["isUpgrade", "isCure", "population", "troopInstId"] {
             object.remove(key);
         }
-        object.insert(
-            "instId".into(),
-            json!(troop_no.parse::<i64>().unwrap_or_default()),
-        );
+        let instance = if cure_only {
+            current["troop"]["chars"][&troop_no]["instId"].clone()
+        } else {
+            json!(troop_no.parse::<i64>().unwrap_or_default())
+        };
+        object.insert("instId".into(), instance);
     }
     troop_chars.insert(troop_no, troop_char);
     troop["chars"] = Value::Object(troop_chars);
@@ -2835,6 +2935,9 @@ fn recruit_char_inner(
         }
     }
     ticket["result"] = result.clone();
+    if current.pointer("/game/theme").and_then(Value::as_str) == Some("rogue_2") && !upgrade && !cure_only {
+        run_counter_add(state, &["recruits"], 1);
+    }
     if current.pointer("/game/theme").and_then(Value::as_str) == Some("rogue_6")
         && ticket["from"].as_str() != Some("initial")
     {
@@ -2844,7 +2947,19 @@ fn recruit_char_inner(
     inventory["recruit"] = Value::Object(recruit);
     current["inventory"] = inventory;
     let module_before = current["module"].clone();
-    if !candle_only {
+    if !custom_only && !upgrade {
+        if let Some(id) = result["charId"].as_str() {
+            super::caerula_modes::recruit(pkg, &current, &mut player, id);
+        }
+    }
+    if current["game"]["theme"].as_str() == Some("rogue_2") && !cure_only {
+        super::caerula_commission::recruited(&mut player, upgrade);
+        if upgrade {
+            run_counter_add(state, &["caerulaUpgrades"], 1);
+        }
+        super::caerula_archive::record_roster(state, pkg, &current["troop"]["chars"])?;
+    }
+    if !custom_only {
         super::training_effects::after_recruit(
             state,
             pkg,
@@ -2891,7 +3006,7 @@ fn recruit_char_inner(
     state.set_value(&["rlv2", "current", "troop"], troop)?;
     super::sarkaz::refresh_troop(state, pkg)?;
     finish_ticket_recruit_effects(state, ticket_index, Some(option_id), true)?;
-    if !candle_only && !upgrade {
+    if !custom_only && !upgrade {
         scrap::on_recruit(state)?;
         if let Some(id) = result["charId"].as_str() {
             super::collection::recruit(state, pkg, now, id)?;
@@ -2908,7 +3023,7 @@ fn recruit_char_inner(
                 super::training::candle_acquired(state, id)?;
             }
         }
-    } else {
+    } else if !cure_only {
         super::training::recruit(state, &current, &result, candle)?;
     }
     Ok(RecruitOutcome {

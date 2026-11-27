@@ -652,7 +652,9 @@ pub(super) fn sky_shop_stock(
     refreshes: i64,
     refresh_cost: i64,
 ) -> Result<Value, RuleError> {
+    let event_index = next_event_index(state)?;
     let mut shop = build_shop_content(
+        state,
         detail,
         pkg,
         current,
@@ -661,7 +663,7 @@ pub(super) fn sky_shop_stock(
         &Value::Null,
         &[],
         now,
-        next_event_index(state)?,
+        event_index,
         refresh_cost - 1,
         None,
     );

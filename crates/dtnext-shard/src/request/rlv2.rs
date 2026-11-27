@@ -1,6 +1,7 @@
 /// 集成战略命令参数。WAL 操作号与协议载荷说明保留在对应变体上。
 pub enum Rlv2Command {
     Copper(dtnext_rules::rlv2::CopperCommand),
+    NodeMission(dtnext_rules::rlv2::NodeMissionAction),
     ExpeditionChoice { choice: Option<String>, leave: bool },
     ConfirmExpeditionReturn,
     /// /rlv2/createGame（WAL op=214）。
@@ -21,6 +22,11 @@ pub enum Rlv2Command {
     FinishEvent,
     /// /rlv2/confirmPredict（WAL op=219；确认预测，payload 空）。
     ConfirmPredict,
+    /// /rlv2/useTotem（WAL op=361；载荷含密文板实例和手动选中的节点）。
+    UseTotem {
+        totem_index: Vec<String>,
+        node_index: Vec<String>,
+    },
     /// /rlv2/moveAndBattleStart（WAL op=220；原地开战记录 stageId/squad）。
     MoveAndBattleStart {
         to: serde_json::Value,

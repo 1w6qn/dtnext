@@ -32,6 +32,12 @@ pub fn finish_event(state: &mut PlayerState, pkg: &Package, now: i64) -> Result<
         .and_then(Value::as_array)
         .cloned()
         .unwrap_or_default();
+    if theme == "rogue_3" {
+        let current = state.get(&["rlv2", "current"]).unwrap_or_default();
+        if let Some(pushes) = super::sami_modes::finish_opening(state, pkg, now, current)? {
+            return Ok(pushes);
+        }
+    }
     let first = pending.first().and_then(|event| event["type"].as_str());
     if theme == "rogue_5" {
         let current = state.get(&["rlv2", "current"]).unwrap_or_default();
@@ -60,6 +66,15 @@ pub fn finish_event(state: &mut PlayerState, pkg: &Package, now: i64) -> Result<
         if !super::blackstream_opening::initial_tickets_processed(&pending, &current) {
             return Err(RuleError::bad_request("请先完成初始招募"));
         }
+    }
+    let current = state.get(&["rlv2", "current"]).unwrap_or_default();
+    let special = theme == "rogue_2"
+        && matches!(current["game"]["mode"].as_str(), Some("CHALLENGE" | "MONTH_TEAM"));
+    if special && matches!(first, Some("GAME_INIT_MODE_RELIC" | "GAME_INIT_TEAM")) {
+        return super::caerula_modes::finish_opening_event(state, pkg, now, current, player);
+    }
+    if theme == "rogue_2" && !super::blackstream_opening::initial_tickets_processed(&pending, &current) {
+        return Err(RuleError::bad_request("请先完成初始招募"));
     }
     let mode_relic = first == Some("GAME_INIT_MODE_RELIC");
     if mode_relic {
@@ -91,12 +106,24 @@ pub fn finish_event(state: &mut PlayerState, pkg: &Package, now: i64) -> Result<
         let mut current = super::sarkaz::current(state)?;
         super::sarkaz_story::configure_floor(state, &current, 1, &mut map);
         super::sarkaz_challenge::configure_floor(pkg, &current, 1, &mut map["zones"]["1"], map_seed);
+        super::sarkaz_refresh::project(state, pkg, &current, &mut map["zones"]["1"]);
         super::sarkaz::on_floor(state, pkg, &mut current, &mut player, 1, now)?;
         module = current["module"].take();
         state.set_value(&["rlv2", "current", "inventory"], current["inventory"].take())?;
+    } else if theme == "rogue_2" {
+        super::caerula_difficulty::grant_floor_dice(pkg, &current, &mut module);
+    } else if theme == "rogue_3" {
+        let mut current = state
+            .get(&["rlv2", "current"])
+            .ok_or_else(|| RuleError::internal("对局状态缺失"))?;
+        current["player"] = player;
+        super::sami_chaos::enter_zone(&mut current, pkg, 1);
+        super::sami_progress::enter_zone(state, pkg, &mut current["module"], 1);
+        super::sami_chaos::record_changes(state, pkg, &current, now)?;
+        player = current["player"].take();
+        module = current["module"].take();
     }
     if truth.is_some() {
-        apply_zone_vision_penalty(state, pkg, theme.as_str(), 1, &mut module);
         crate::ext::ext_set(
             state,
             &["rlv2", "truth", "1"],
@@ -121,6 +148,7 @@ pub fn finish_event(state: &mut PlayerState, pkg: &Package, now: i64) -> Result<
     };
     player["state"] = json!(next_state);
     player["cursor"] = json!({"zone":1,"position":null});
+    super::caerula_modes::progress(pkg, &current, &mut player, "ZONE_ENTER", "", 1);
     player["trace"] = json!([]);
     player["pending"] = Value::Array(next_pending);
     if theme == "rogue_1" {
@@ -128,6 +156,9 @@ pub fn finish_event(state: &mut PlayerState, pkg: &Package, now: i64) -> Result<
         crate::ext::ext_set_i64(state, &["rlv2", "run", "items"], 0)?;
     }
     state.set_value(&["rlv2", "current", "player"], player)?;
+    if special {
+        super::caerula_modes::record_month_floor(state, &current, pkg, 1)?;
+    }
     state.set_value(&["rlv2", "current", "map"], map)?;
     state.set_value(&["rlv2", "current", "module"], module)?;
     set_event_seq(state, next_seq)?;
@@ -234,9 +265,9 @@ pub fn confirm_zone_reward(state: &mut PlayerState, item_type: &str) -> Result<b
     if item_type.is_empty() {
         return Err(RuleError::bad_request("区域奖励类型不能为空"));
     }
-    if current_theme(state).is_none() {
+    let Some(theme) = current_theme(state) else {
         return Err(RuleError::bad_request("当前没有进行中的集成战略对局"));
-    }
+    };
     let Some(player) = state.get(&["rlv2", "current", "player"]) else {
         return Err(RuleError::bad_request("当前没有进行中的集成战略对局"));
     };
@@ -248,114 +279,18 @@ pub fn confirm_zone_reward(state: &mut PlayerState, item_type: &str) -> Result<b
         return Err(RuleError::bad_request("当前没有进行中的集成战略对局"));
     }
 
+    let reward_path = ["rlv2", "current", "player", "zoneReward", item_type];
+    if theme == super::sarkaz::THEME {
+        return state.remove_value_with_delta(&reward_path).map_err(Into::into);
+    }
     let mut changed = false;
     if player.get("state").and_then(Value::as_str) != Some("WAIT_MOVE") {
         changed |= state.set_value(&["rlv2", "current", "player", "state"], json!("WAIT_MOVE"))?;
     }
-    let reward_path = ["rlv2", "current", "player", "zoneReward", item_type];
     if state.contains(&reward_path) {
         changed |= state.remove_value_with_delta(&reward_path)?;
     }
     Ok(changed)
-}
-
-/// 内容包 `rollNodeData.groups` 的节点类型名 → 客户端位标志。
-fn roll_node_type(name: &str) -> Option<i64> {
-    Some(match name {
-        "BATTLE_NORMAL" => 1,
-        "BATTLE_ELITE" => 2,
-        "BATTLE_BOSS" => 4,
-        "SHOP" => 8,
-        "REST" => 16,
-        "INCIDENT" => 32,
-        "TREASURE" => 64,
-        "ENTERTAINMENT" => 128,
-        "UNKNOWN" => 256,
-        "WISH" => 512,
-        "SACRIFICE" => 1_024,
-        "EXPEDITION" => 2_048,
-        "BATTLE_SHOP" => 4_096,
-        "PORTAL" => 8_192,
-        "MISSION" => 16_384,
-        "STORY" => 32_768,
-        "STORY_HIDDEN" => 65_536,
-        "ALCHEMY" => 131_072,
-        "DUEL" => 262_144,
-        "STASHED_RECRUIT" => 524_288,
-        "SPECIAL_ZONE" => 1_048_576,
-        "SCRAP_SHOP" => 2_097_152,
-        "DOOR" => 4_194_304,
-        "FINAL" => 8_388_608,
-        "EVACUATE" => 16_777_216,
-        "EMPLOY" => super::mercenary::NODE,
-        "LIGHT" => 67_108_864,
-        "BATTLE_SAVAGE" => 134_217_728,
-        "EMPTY" => 268_435_456,
-        _ => return None,
-    })
-}
-
-/// 从当前 zone 的内容包刷新组中选一个与旧类型不同的可生成节点。
-fn pick_roll_node_type(
-    detail: &Record<'_>,
-    zone_id: &str,
-    current_type: i64,
-    rng: &mut SeededRng,
-) -> Option<i64> {
-    let groups = detail
-        .table("rollNodeData")?
-        .table(zone_id)?
-        .table("groups")?;
-    // rogue_4 PRTS：险路恶敌/去伪存真不可刷新生成；兴致盎然/命运所指也不会因刷新生成。
-    let blocked = [4, 128, 32_768, 65_536, 131_072];
-    let names = [
-        "BATTLE_NORMAL",
-        "BATTLE_ELITE",
-        "BATTLE_BOSS",
-        "SHOP",
-        "REST",
-        "INCIDENT",
-        "TREASURE",
-        "ENTERTAINMENT",
-        "UNKNOWN",
-        "WISH",
-        "SACRIFICE",
-        "EXPEDITION",
-        "BATTLE_SHOP",
-        "PORTAL",
-        "MISSION",
-        "STORY",
-        "STORY_HIDDEN",
-        "ALCHEMY",
-        "DUEL",
-        "STASHED_RECRUIT",
-        "SPECIAL_ZONE",
-        "SCRAP_SHOP",
-        "DOOR",
-        "FINAL",
-        "EVACUATE",
-        "EMPLOY",
-        "LIGHT",
-        "BATTLE_SAVAGE",
-        "EMPTY",
-    ];
-    let mut candidates = Vec::new();
-    for name in names {
-        let Some(ty) = roll_node_type(name) else {
-            continue;
-        };
-        if ty == current_type || blocked.contains(&ty) || groups.table(name).is_none() {
-            continue;
-        }
-        candidates.push(ty);
-    }
-    if candidates.is_empty() && current_type != 1 {
-        candidates.push(1);
-    }
-    if candidates.is_empty() {
-        return None;
-    }
-    Some(candidates[rng_below(rng, candidates.len())])
 }
 
 /// 重掷后的战斗关卡：内容包 Stages 顺序是唯一池来源。
@@ -382,12 +317,7 @@ fn reroll_stage(detail: &Record<'_>, zone: i64, ty: i64, rng: &mut SeededRng) ->
     }
 }
 
-/// `/rlv2/rerollNode`：rogue_4「变化」节点的保守完整语义。
-///
-/// 官方存档确认刷新字段为 `{usedCount,count,cost}`；内容包 `rollNodeData` 给出
-/// 当前 zone 的可生成类型，`GameConst.refreshNodeItemId` 给出消耗。当前只开放
-/// rogue_4 标准地图 zone：严格校验后扣构想、`usedCount+1`、换型并重选战斗 stage。
-/// 没有官方 reroll 响应抓包，权重/buff 与其它主题仍标 WEAK。
+/// 刷新使用内容包分区候选与本局分队、藏品的权重和成本。
 pub fn reroll_node(
     state: &mut PlayerState,
     pkg: &Package,
@@ -440,7 +370,7 @@ pub fn reroll_node(
     let Some(current_type) = node.get("type").and_then(Value::as_i64) else {
         return Ok(false);
     };
-    if matches!(current_type, 4 | 131_072) {
+    if matches!(current_type, 4 | 8_192 | 32_768 | 65_536 | 131_072) || node["fts"].is_i64() {
         return Ok(false);
     }
     let Some(refresh) = node.get("refresh").and_then(Value::as_object) else {
@@ -451,17 +381,14 @@ pub fn reroll_node(
         .and_then(Value::as_i64)
         .unwrap_or(0)
         .max(0);
-    let raw_count = refresh.get("count").and_then(Value::as_i64).unwrap_or(1);
-    // 参考实现地图曾用 99 作为生成器占位；官方 rogue_4 基础次数为 1。
-    let max_count = if raw_count >= 90 { 1 } else { raw_count.max(0) };
+    let base = i64::from(super::sarkaz_challenge::id(&current) != Some(5));
+    let max_count = base + super::sarkaz::buff_amount(pkg, &current, "add_node_refresh_count", "count");
     if used_count >= max_count {
         return Ok(false);
     }
-    let cost = refresh
-        .get("cost")
-        .and_then(Value::as_i64)
-        .unwrap_or(0)
-        .max(0);
+    let shop = (current_type != EV_BATTLE_SHOP)
+        .then(|| super::sarkaz_refresh::forced_shop(state, pkg, &current, zone_id)).flatten();
+    let cost = shop.unwrap_or_else(|| super::sarkaz_refresh::cost(pkg, &current, used_count));
     let cost_item_id = detail
         .table("GameConst")
         .and_then(|consts| consts.str("RefreshNodeItemId"))
@@ -509,8 +436,10 @@ pub fn reroll_node(
         &theme,
         &format!("reroll-node|{zone_id}|{node_index}|{used_count}"),
     ));
-    let Some(mut next_type) = super::sarkaz_story::forced_reroll(&current, zone_id)
-        .or_else(|| pick_roll_node_type(&detail, zone_id, current_type, &mut rng)) else {
+    let Some(mut next_type) = shop.map(|_| EV_BATTLE_SHOP)
+        .or_else(|| super::sarkaz_story::forced_reroll(&current, zone_id))
+        .or_else(|| super::sarkaz_refresh::pick(state, pkg, &detail, &current, zone_id, current_type, &mut rng))
+    else {
         return Ok(false);
     };
     let floor = super::sarkaz_story::stage_pool_floor(&current, zone);
@@ -534,6 +463,8 @@ pub fn reroll_node(
             .or_insert_with(|| json!({}));
         if let Some(refresh) = refresh.as_object_mut() {
             refresh.insert("usedCount".into(), json!(used_count + 1));
+            refresh.insert("count".into(), json!(max_count));
+            refresh.insert("cost".into(), json!(super::sarkaz_refresh::cost(pkg, &current, used_count + 1)));
         }
     }
 
@@ -568,7 +499,12 @@ pub fn reroll_node(
         let have = state.get_i64(&path).unwrap_or(0);
         state.set_i64(&path, (have - consumable_debit).max(0))?;
     }
-    let current = super::sarkaz::current(state)?;
+    let mut current = super::sarkaz::current(state)?;
+    if shop.is_some() {
+        super::sarkaz_refresh::mark_shop_used(state, zone_id)?;
+        super::sarkaz_refresh::refresh_projection(state, pkg, &mut current);
+        state.set_value(&["rlv2", "current", "map"], current["map"].take())?;
+    }
     state.set_i64(&["rlv2", "current", "module", "fragment", "totalWeight"], super::sarkaz::total_weight(&current))?;
     Ok(true)
 }
@@ -597,16 +533,15 @@ pub fn move_to(
     to: &Value,
 ) -> Result<(), RuleError> {
     match current_theme(state).as_deref() {
-        Some("rogue_6") => return Err(RuleError::bad_request("黑流树海必须使用网格移动")),
-        Some("rogue_5" | super::sarkaz::THEME) => {
+        Some("rogue_6") => Err(RuleError::bad_request("黑流树海必须使用网格移动")),
+        Some("rogue_2" | "rogue_5" | super::sarkaz::THEME) => {
             let mut candidate = state.fork();
             move_to_event(&mut candidate, pkg, now, to)?;
             *state = candidate;
-            return Ok(());
+            Ok(())
         }
-        _ => {}
+        _ => move_to_event(state, pkg, now, to),
     }
-    move_to_event(state, pkg, now, to)
 }
 
 pub(super) fn move_to_event(
@@ -744,9 +679,6 @@ pub(super) fn move_to_event(
         if key_spend.is_some() {
             run_counter_add(state, &["sarkaz", "openRoad"], 1);
         }
-        if !from.is_null() {
-            super::sarkaz_story::advance_disaster(pkg, &mut current, now, zone, &node_index);
-        }
         super::sarkaz_upgrade::on_enter(state, pkg, &mut current, node_type, now)?;
     }
     super::portal::visit_sky(state, &mut current, zone, &node_index, false)?;
@@ -775,9 +707,17 @@ pub(super) fn move_to_event(
         .unwrap_or_default();
     let sky_shop = theme == "rogue_5" && super::jiyuan::is_sky_shop(&current, &zone_key, &node_index);
     let employ = theme == "rogue_6" && node_type == super::mercenary::NODE;
+    let sami_shelter = theme == super::sami_story::THEME
+        && super::sami_story::portal_variation(&current, &zone_key) == Some("variation_shelter");
     let event = if theme == super::sarkaz::THEME && node_type == super::sarkaz::EV_ALCHEMY {
         let mut event = super::sarkaz::open_alchemy(&current, event_index);
         event["content"]["alchemy"]["isEnd"] = json!(target["zone_end"].as_bool().unwrap_or(false));
+        if super::sarkaz_era::alchemy_blocked(&current, now, event_index) {
+            event["content"]["alchemy"]["canAlchemy"] = json!(false);
+            crate::ext::ext_set(
+                state, &["rlv2", "run", "sarkaz", "philosophyBlocked"], event["index"].clone(),
+            )?;
+        }
         event
     } else if node_type == EV_BATTLE_SHOP
         || node_type == EV_SHOP
@@ -812,6 +752,7 @@ pub(super) fn move_to_event(
             previous
         } else {
             let mut shop = build_shop_content(
+                state,
                 &detail,
                 pkg,
                 &current,
@@ -827,6 +768,11 @@ pub(super) fn move_to_event(
             if theme == "rogue_1" {
                 super::trader::open_phantom_bank(state, &current, &detail, &mut shop, now, event_index)?;
                 super::phantom_battle::enter_shop(state, pkg, &mut current, &detail, &mut shop, now, event_index)?;
+            } else if theme == "rogue_3" {
+                super::shop::configure_sami_shop(
+                    state, &detail, &current, &mut shop, now, event_index, 0,
+                );
+                super::sami_totem::discount_shop(&mut shop, &target);
             }
             if theme == "rogue_6" {
                 let lost = super::shop::configure_rl06_shop(
@@ -868,6 +814,14 @@ pub(super) fn move_to_event(
                 &node_index,
             ],
         );
+        let caerula_scene = if theme == "rogue_2" {
+            super::caerula_story::take_scene(state, &current, &zone_key, &node_index)?
+        } else {
+            None
+        };
+        let sami_scene = (theme == super::sami_story::THEME)
+            .then(|| super::sami_story::scene(state, &detail, &current, &zone_key, &node_index, &target, node_type, now))
+            .flatten();
         let fate_scene = if theme == "rogue_6" {
             super::blackstream::fifth_floor_scene(state, zone, &node_index)
                 .or_else(|| super::blackstream_story::stage_scene(state, &current, &target, node_type))
@@ -879,7 +833,7 @@ pub(super) fn move_to_event(
             super::phantom_endings::scene(
                 state, &current, zone, node_type, &node_index, pool_config.as_ref(),
             )?
-        } else { None };
+        } else { sami_scene.as_deref() };
         let duel_scene = if theme == "rogue_6" && node_type == 262_144 {
             match target["stage"].as_str() {
                 Some("ro6_duel_1") => Some("scene_ro6_sala1_enter"),
@@ -891,7 +845,7 @@ pub(super) fn move_to_event(
         };
         let sky_scene = sky_zone.then(|| super::portal::sky_scene(state, zone, &node_index)).flatten();
         let mut scene = if let Some(scene_id) = pinned_scene.as_ref().and_then(Value::as_str)
-            .or(fate_scene).or(duel_scene).or(sky_scene.as_deref())
+            .or(caerula_scene.as_deref()).or(fate_scene).or(duel_scene).or(sky_scene.as_deref())
         {
             super::choice::pinned_scene_content(
                 &detail,
@@ -919,6 +873,11 @@ pub(super) fn move_to_event(
         }
         if theme == super::sarkaz::THEME {
             super::sarkaz_story::filter_options(state, &current, &mut scene);
+            if node_type == EV_WISH {
+                super::sarkaz_wish::configure(
+                    pkg, &detail, &current, &current["player"], &mut scene, now, event_index,
+                )?;
+            }
             if node_type == EV_REST {
                 super::sarkaz_upgrade::rest_choices(&current, &mut scene);
             }
@@ -930,6 +889,9 @@ pub(super) fn move_to_event(
             super::jiyuan_copper::divine_project_options(
                 pkg, &detail, &current, &current["player"], &mut scene,
             );
+        }
+        if theme == super::sami_story::THEME {
+            super::sami_story::filter_scene(state, &current, &mut scene);
         }
         json!({
             "index": format!("e_{event_index}"),
@@ -954,7 +916,17 @@ pub(super) fn move_to_event(
         player["state"] = json!("PENDING");
         player["cursor"] = json!({ "zone": zone, "position": to });
         player["trace"] = Value::Array(trace);
+        if theme == "rogue_2" {
+            super::caerula_archive::node(state, node_type, &event["content"]["scene"])?;
+        }
         player["pending"] = json!([event]);
+        if theme == "rogue_2" {
+            super::caerula_commission::enter(player, node_type, key_edge);
+        }
+        if theme == super::sami_story::THEME && sami_shelter {
+            let hope = player.pointer("/property/population/max").and_then(Value::as_i64).unwrap_or(0);
+            player["property"]["population"]["max"] = json!(hope.saturating_add(2));
+        }
         if theme == "rogue_6" && node_type == EV_REST {
             let unlocked = super::development::run_unlocked(state);
             if target.get("fts").is_none() && buff_unlocked(unlocked.as_ref(), "rogue_6_outbuff_31") {
@@ -993,6 +965,15 @@ pub(super) fn move_to_event(
             node["type"] = json!(node_type);
         }
     }
+    if theme == "rogue_3" && target["fts"].as_i64().unwrap_or(0) == 0
+        && super::sami_totem::grant_node_rewards(state, pkg, &detail, &mut current, &target, now)?
+    {
+        for part in ["inventory", "buff"] {
+            if let Some(value) = current.get(part).cloned() {
+                state.set_value(&["rlv2", "current", part], value)?;
+            }
+        }
+    }
     // moveTo 只额外揭示目标列（官方 1719/1725），不点亮下一列。
     {
         let mut map = current
@@ -1001,6 +982,13 @@ pub(super) fn move_to_event(
             .ok_or_else(|| RuleError::bad_request("当前没有地图"))?;
         recompute_fog(state, &zone_key, &mut map, &[x])?;
         current["map"] = map;
+    }
+    if theme == "rogue_2" {
+        let inventory_before = current["inventory"].clone();
+        super::caerula_combat::enter_nonbattle(state, pkg, &detail, &mut current, zone, node_type, now)?;
+        if current["inventory"] != inventory_before {
+            state.set_value(&["rlv2", "current", "inventory"], current["inventory"].clone())?;
+        }
     }
     // 官方 delta 只带被改动的 current 分区（player/map，锁路时再加 inventory），
     // 逐个路径写回；整块写 current 会让 delta 带出全部 8 个分区。
@@ -1011,6 +999,19 @@ pub(super) fn move_to_event(
     if theme == "rogue_1" {
         super::monthly::visit_node(state, pkg, node_type);
         super::phantom_opening::refresh_mission(state, pkg, &mut player);
+    }
+    if matches!(key_spend, Some(RouteKeySpend::Consumable)) {
+        let cost = detail.table("GameConst").and_then(|row| row.i64("UnlockRouteItemCount")).unwrap_or(1).max(1);
+        super::caerula_modes::progress(pkg, &current, &mut player, "ITEM_COST", "KEY_POINT", cost);
+    }
+    if theme == "rogue_2" {
+        if let Some(name) = pkg.enum_name("enum__Torappu_RoguelikeEventType", node_type) {
+            super::caerula_modes::progress(pkg, &current, &mut player, "NODE_ENTER", name, 1);
+        }
+        super::collection::visit_node(state, pkg, now, node_type)?;
+    }
+    if theme == "rogue_3" {
+        super::monthly::visit_node(state, pkg, node_type);
     }
     state.set_value(&["rlv2", "current", "player"], player)?;
     let map = current
@@ -1038,6 +1039,13 @@ pub(super) fn move_to_event(
         }
     }
     super::sarkaz_challenge::update(state, pkg)?;
+    if theme == super::sarkaz::THEME {
+        for section in ["inventory", "troop"] {
+            if state.get(&["rlv2", "current", section]).as_ref() != current.get(section) {
+                state.set_value(&["rlv2", "current", section], current[section].clone())?;
+            }
+        }
+    }
     if theme == "rogue_5" {
         if current["map"]["zones"][&zone_key]["type"].as_str() != Some("SP") {
             super::monthly::visit_node(state, pkg, node_type);
@@ -1133,7 +1141,7 @@ pub(super) const HIDE_BATTLE: i64 = 2;
 const HIDE_INVISIBLE: i64 = 1;
 
 /// dnExt 真相分区：dnExt.rlv2.truth.<zone_key> = {"nodes":{<index>:{type[,stage]}}}。
-fn truth_zone(state: &mut PlayerState, zone_key: &str) -> Option<Value> {
+pub(super) fn truth_zone(state: &mut PlayerState, zone_key: &str) -> Option<Value> {
     crate::ext::ext_get(state, &["rlv2", "truth", zone_key])
 }
 
@@ -1192,6 +1200,11 @@ fn generate_run_zone_inner(
             &detail, zone, seed, config.as_ref(), grade, predefined, returning,
         )?;
         (generated, None)
+    } else if theme == "rogue_2" && zone > 1 {
+        let current = state.get(&["rlv2", "current"]).ok_or_else(|| RuleError::internal("水月对局状态缺失"))?;
+        let detail = pkg.record(RLV2_TABLE, RLV2_DETAILS, theme).ok_or_else(|| RuleError::internal("水月主题配置缺失"))?;
+        let variations = super::caerula_combat::floor_variations(&detail, &current, zone, seed);
+        (crate::rlv2_map::generate_rogue2_run_zone(&detail, zone, seed, config.as_ref(), variations), None)
     } else {
         crate::rlv2_map::generate_zone(pkg, theme, zone, seed, config.as_ref(), rogue5_options)?
     };
@@ -1252,8 +1265,6 @@ pub(super) fn vision_max(pkg: &Package, theme: &str) -> Option<i64> {
     vision.table("ModuleConsts")?.i64("MaxVision")
 }
 
-/// 写 module.vision：夹在 [0, max]、isMax=到达上限（官方 chaos.ts:411-416 同口径；
-/// WEAK：rogue_3_relic_res_12 的 vision_limitation_up 解除上限未实现）。
 pub(super) fn set_vision_value(module: &mut Value, value: i64, max: Option<i64>) {
     let Some(vision) = module.get_mut("vision").and_then(Value::as_object_mut) else {
         return;
@@ -1267,31 +1278,6 @@ pub(super) fn set_vision_value(module: &mut Value, value: i64, max: Option<i64>)
     if let Some(max) = max {
         vision.insert("isMax".into(), json!(value >= max));
     }
-}
-
-/// rogue_3 难度 >=12：进入第 1/3/5 层时抗干扰指数 -1（抓包 grade15 进层 vision 2）。
-fn apply_zone_vision_penalty(
-    state: &mut PlayerState,
-    pkg: &Package,
-    theme: &str,
-    zone: i64,
-    module: &mut Value,
-) {
-    if theme != "rogue_3" || !matches!(zone, 1 | 3 | 5) {
-        return;
-    }
-    let grade = state
-        .get(&["rlv2", "current", "game", "modeGrade"])
-        .and_then(|value| value.as_i64())
-        .unwrap_or(0);
-    if grade < 12 {
-        return;
-    }
-    let Some(max) = vision_max(pkg, theme) else {
-        return;
-    };
-    let value = vision_value(module);
-    set_vision_value(module, value - 1, Some(max));
 }
 
 /// 节点 pos.x。
@@ -1395,14 +1381,18 @@ pub(super) fn recompute_fog(
             .and_then(|value| value.get("type"))
             .and_then(Value::as_i64)
             .unwrap_or_else(|| node.get("type").and_then(Value::as_i64).unwrap_or(0));
-        let visible = visible_columns.contains(&x) || visited.contains(&x) || boss.contains(&x);
+        let visible = visible_columns.contains(&x) || visited.contains(&x) || boss.contains(&x)
+            || truth_node.and_then(|node| node["totemVisible"].as_bool()).unwrap_or(false);
         if visible {
             node["type"] = json!(real_ty);
             if has_visibility {
-                node["visibility"] = json!(0);
+                node["visibility"] = json!(if !visited.contains(&x)
+                    && super::sami_totem::has_effect(node, "node_effect_B_E1_a") { 3 } else { 0 });
             }
             if is_portal_zone && real_ty == EV_EXPEDITION {
-                node["attach"] = json!(["node_effect_B_E5_a"]);
+                if node.get("attach").is_none() {
+                    node["attach"] = json!(["node_effect_B_E5_a"]);
+                }
             }
             if node.get("stage").is_none() && real_ty & 0b111 != 0 {
                 if let Some(stage) = truth_node
@@ -1424,9 +1414,6 @@ pub(super) fn recompute_fog(
             }
             if let Some(object) = node.as_object_mut() {
                 object.remove("stage");
-                if is_portal_zone {
-                    object.remove("attach");
-                }
             }
         }
     }
@@ -1468,6 +1455,15 @@ pub(super) fn refresh_cursor_fog(
         return Ok(());
     };
     if zone <= 0 {
+        return Ok(());
+    }
+    if current["game"]["theme"].as_str() == Some(super::sami_story::THEME)
+        && current["player"]["cursor"]["position"].is_null()
+    {
+        let vision = current_vision(current);
+        if let Some(map) = current.get_mut("map") {
+            reveal_entry_layer(state, &zone.to_string(), map, vision)?;
+        }
         return Ok(());
     }
     let Some(cx) = current
@@ -1522,15 +1518,14 @@ pub(super) fn spend_route_key(
         .unwrap_or(1)
         .max(1);
     if item_id.ends_with("_vision") {
-        let Some(module) = current.get_mut("module") else {
+        let Some(module) = current.get("module") else {
             return Ok(None);
         };
         let have = vision_value(module);
         if have < count {
             return Err(RuleError::bad_request("钥匙不足，无法开启该路线"));
         }
-        let max = vision_max(pkg, theme);
-        set_vision_value(module, have - count, max);
+        super::sami_chaos::change_vision(current, pkg, -count);
         return Ok(Some(RouteKeySpend::Vision));
     }
     if theme == super::sarkaz::THEME && item_id == super::sarkaz::IDEA {

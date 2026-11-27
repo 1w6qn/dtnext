@@ -75,6 +75,13 @@ pub(super) async fn dispatch(
             parse!(RoguelikeConfirmPredictRequest);
             Rlv2Command::ConfirmPredict
         }
+        Handler::Rlv2UseTotem => {
+            let req = parse!(RL03UseTotemRequest);
+            Rlv2Command::UseTotem {
+                totem_index: req.totem_index,
+                node_index: req.node_index.unwrap_or_default(),
+            }
+        }
         Handler::Rlv2CopperRedraw => Rlv2Command::Copper(CopperCommand::Redraw {
             freeze_indexes: parse!(RoguelikeRedrawCopperRequest).freeze_indexes.unwrap_or_default(),
         }),
@@ -95,6 +102,18 @@ pub(super) async fn dispatch(
         Handler::Rlv2ReadEndingChange => {
             parse!(RoguelikeReadEndingChangeRequest);
             Rlv2Command::ReadEndingChange
+        }
+        Handler::Rlv2NodeMissionConfirm => {
+            parse!(RoguelikeConfirmNodeMissionRequest);
+            Rlv2Command::NodeMission(dtnext_shard::NodeMissionAction::Confirm)
+        }
+        Handler::Rlv2NodeMissionGiveUp => {
+            parse!(RoguelikeGiveUpNodeMissionRequest);
+            Rlv2Command::NodeMission(dtnext_shard::NodeMissionAction::GiveUp)
+        }
+        Handler::Rlv2NodeMissionCloseTip => {
+            parse!(RoguelikeReadMissionTipRequest);
+            Rlv2Command::NodeMission(dtnext_shard::NodeMissionAction::CloseTip)
         }
         Handler::Rlv2SetPinned => Rlv2Command::SetPinned {
             id: parse!(RoguelikePinTopicRequest).id,

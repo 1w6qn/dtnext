@@ -65,6 +65,7 @@ pub fn refresh_sync(
     crate::rlv2::blackstream_progress::sync(state, pkg, now)?;
     crate::rlv2::jiyuan_progress::sync(state, pkg, now)?;
     crate::rlv2::sarkaz_progress::sync(state, pkg, now)?;
+    crate::rlv2::sami_progress::sync(state, pkg, now)?;
     refresh_missions(state, pkg, now)?;
     crate::equipment_mission::seed_owned_missions(state, pkg)?;
     let medals = refresh_medals(state, pkg, now)?;

@@ -266,6 +266,9 @@ fn choice_deterministic_items(
         let mut candidates = super::blackstream_relics::pool(state, detail, current, source);
         if candidates.is_empty() { candidates.extend(super::blackstream_relics::fallback(current)); }
         candidates
+    } else if theme == "rogue_2" { super::caerula_archive::pool(state, detail, current, kind)
+    } else if theme == super::sami_story::THEME && kind == "relic" {
+        super::sami_chaos::relic_pool(state, detail, current, now)
     } else { item_pool(detail, theme, kind) };
     if pool.is_empty() {
         return Vec::new();
@@ -317,7 +320,9 @@ fn apply_choice_cost(
     choice: &ChoiceData,
     now: i64,
 ) -> Result<(), RuleError> {
-    let Some(loss) = tagged_loss(&choice.description) else {
+    let Some(loss) = tagged_loss(&choice.description).or_else(|| {
+        (theme == "rogue_2" && choice.description.contains("消耗所有源石锭")).then(|| "所有".to_owned())
+    }) else {
         return Ok(());
     };
     if choice.description.contains("麻烦") {
@@ -337,15 +342,7 @@ fn apply_choice_cost(
     }
     let amount = numeric_loss(&choice.description).unwrap_or(0);
     if choice.description.contains("提升") && choice.description.contains("坍缩值") {
-        let value = current
-            .pointer("/module/chaos/value")
-            .and_then(Value::as_i64)
-            .unwrap_or(0);
-        let maximum = current
-            .pointer("/module/chaos/curMaxValue")
-            .and_then(Value::as_i64)
-            .unwrap_or(i64::MAX);
-        current["module"]["chaos"]["value"] = json!(value.saturating_add(amount).min(maximum));
+        super::sami_chaos::change(current, pkg, amount);
         return Ok(());
     }
     if theme == "rogue_6" {
@@ -440,6 +437,9 @@ fn apply_choice_cost(
             amount
         };
         debit_property(player, "gold", cost)?;
+        if theme == "rogue_2" {
+            super::caerula_commission::gold_spent(player, cost);
+        }
         if matches!(theme, "rogue_1" | "rogue_5" | "rogue_6") {
             run_counter_add(state, &["goldSpent"], cost);
         }
@@ -491,7 +491,12 @@ fn apply_choice_cost(
         return debit_population(player, amount, choice.description.contains("及等量上限"));
     }
     if choice.description.contains("掷骰次数") {
-        return debit_module(current, &["dice", "count"], amount.max(1));
+        debit_module(current, &["dice", "count"], amount.max(1))?;
+        if theme == "rogue_2" {
+            super::caerula_combat::on_spend_dice(pkg, current, amount.max(1));
+        }
+        super::caerula_modes::progress(pkg, current, player, "ITEM_COST", "DICE_POINT", amount.max(1));
+        return Ok(());
     }
     if choice.description.contains("灯火") {
         return debit_module(current, &["san", "sanity"], amount);
@@ -504,7 +509,12 @@ fn apply_choice_cost(
         if value < amount {
             return Err(RuleError::bad_request("抗干扰指数不足"));
         }
-        if let Some(module) = current.get_mut("module") {
+        if theme == super::sami_story::THEME {
+            super::sami_chaos::change_vision(current, pkg, -amount);
+            if let Some(module_player) = current.get("player") {
+                player["property"]["hp"] = module_player["property"]["hp"].clone();
+            }
+        } else if let Some(module) = current.get_mut("module") {
             exploration::set_vision_value(
                 module,
                 value - amount,
@@ -643,6 +653,11 @@ fn grant_choice_item(
     {
         item["id"] = json!(variant);
     }
+    if theme == super::sami_story::THEME {
+        if let (Some((_, node)), Some(id), Some(count)) = (cursor_node(current), item["id"].as_str(), item["count"].as_i64()) {
+            item["count"] = json!(super::sami_totem::scale_node_reward(pkg, &node, id, count));
+        }
+    }
     let pushes = grant_reward_item(state, pkg, theme, detail, player, current, &item, now)?;
     // 官方响应 items 是 RoguelikeItemBundle {id,count}（抓包 11/44 份带 items，均无 type 字段）。
     items.push(json!({
@@ -682,6 +697,16 @@ pub(super) fn dice_event_content(
     if !reward.is_empty() {
         result.insert("reward".into(), Value::Array(reward));
     }
+    let reroll_count = if theme == "rogue_2" && is_sancheck && reroll_count > 0 {
+        let minimum = pkg.record(RLV2_TABLE, RLV2_MODULES, theme)
+            .and_then(|module| module.table("Dice"))
+            .and_then(|dice| scrap::row(&dice, "DiceRuleGroups", group))
+            .and_then(|row| row.i64("MinGoodNum")).unwrap_or(6);
+        let rolled = result["diceRoll"].as_i64().unwrap_or(0);
+        i64::from(rolled < minimum)
+    } else {
+        reroll_count
+    };
     json!({
         "dice": {
             "result": Value::Object(result),
@@ -1009,7 +1034,7 @@ fn advance_after_exit(
     quiet_room: bool,
 ) -> Result<LeaveAdvance, RuleError> {
     let pool_config = active_pool_config(state, theme)?;
-    let unchanged = LeaveAdvance {
+    let mut unchanged = LeaveAdvance {
         map_changed: false,
         next_state: "WAIT_MOVE",
         events: Vec::new(),
@@ -1032,6 +1057,18 @@ fn advance_after_exit(
     let Some((zone_key, node)) = cursor_node(current) else {
         return Ok(unchanged);
     };
+    if theme == super::sarkaz::THEME {
+        if let Some((_, index, zone, ..)) = cursor_node_with_index(current) {
+            if let Some(pushes) = super::sarkaz_rescue::enter_after_node(
+                state, pkg, detail, current, player, zone, &index, now,
+            )? {
+                unchanged.pushes = pushes;
+                unchanged.map_changed = true;
+                return Ok(unchanged);
+            }
+            unchanged.pushes = super::sarkaz_era::on_node_leave(state, pkg, current, now, zone, &index, true)?;
+        }
+    }
     let cursor_x = node
         .get("pos")
         .and_then(|pos| pos.get("x"))
@@ -1076,12 +1113,10 @@ fn advance_after_exit(
         return Ok(unchanged);
     }
     if super::portal::leave_hidden(state, current, player, zone)? {
-        return Ok(LeaveAdvance {
-            map_changed: false,
-            next_state: "WAIT_MOVE",
-            events: Vec::new(),
-            pushes: Vec::new(),
-        });
+        if theme == super::sarkaz::THEME {
+            super::sarkaz_relics::project_layers(pkg, detail, current, player);
+        }
+        return Ok(unchanged);
     }
     let is_portal_zone = current
         .get("map")
@@ -1091,6 +1126,9 @@ fn advance_after_exit(
         .and_then(Value::as_str)
         .is_some_and(|id| id.starts_with("zone_s_"));
     if is_portal_zone {
+        if theme == super::sami_story::THEME {
+            run_counter_add(state, &["passedZones"], 1);
+        }
         let origin = player
             .get("trace")
             .and_then(Value::as_array)
@@ -1122,6 +1160,9 @@ fn advance_after_exit(
         return Ok(unchanged);
     } else if theme == super::sarkaz::THEME {
         super::sarkaz_story::next_floor(current, zone)
+    } else if theme == super::sami_story::THEME {
+        let Some(next) = super::sami_story::next_floor(current, zone) else { return Ok(unchanged) };
+        next
     } else if theme == "rogue_6" && (1000..1006).contains(&zone) {
         zone - 998 - i64::from(recalled)
     } else if theme == "rogue_5" {
@@ -1178,7 +1219,7 @@ fn advance_after_exit(
         player["state"] = json!("WAIT_MOVE");
         return Ok(LeaveAdvance {map_changed:true,pushes,..unchanged});
     }
-    let (mut generated, truth) = if returning_to_castle {
+    let (mut generated, mut truth) = if returning_to_castle {
         super::exploration::return_to_castle_floor(state, pkg, zone, map_seed)?
     } else {
         generate_run_zone(state, pkg, theme, next_zone, map_seed)?
@@ -1186,9 +1227,16 @@ fn advance_after_exit(
     if theme == super::sarkaz::THEME {
         super::sarkaz_story::configure_floor(state, current, next_zone, &mut generated);
         super::sarkaz_challenge::configure_floor(pkg, current, next_zone, &mut generated["zones"][next_zone.to_string()], map_seed);
+        super::sarkaz_refresh::project(state, pkg, current, &mut generated["zones"][next_zone.to_string()]);
         super::sarkaz::on_floor(state, pkg, current, player, next_zone, now)?;
         super::blackstream_expedition::prepare_sarkaz_return(state, current)?;
         state.set_value(&["rlv2", "current", "inventory"], current["inventory"].clone())?;
+    } else if theme == "rogue_2" {
+        super::caerula_archive::floor(state, pkg, current, player, zone)?;
+        super::caerula_combat::cross_floor(state, current, player, zone)?;
+        super::caerula_story::prepare_floor(state, detail, current, &mut generated, next_zone)?;
+    } else if theme == super::sami_story::THEME {
+        super::sami_story::prepare_floor(state, detail, current, &mut generated, truth.as_mut(), next_zone, now, map_seed)?;
     }
     if theme == "rogue_5" {
         super::jiyuan::prepare_floor(current, &mut generated, next_zone);
@@ -1219,6 +1267,13 @@ fn advance_after_exit(
     merge_generated_zones(&mut map, &generated);
     current["map"] = map;
     player["cursor"] = json!({ "zone": next_zone, "position": null });
+    if theme == "rogue_2" {
+        super::caerula_modes::progress(pkg, current, player, "ZONE_ENTER", "", next_zone);
+        super::caerula_modes::record_month_floor(state, current, pkg, next_zone)?;
+    }
+    if theme == super::sarkaz::THEME {
+        super::sarkaz_relics::project_layers(pkg, detail, current, player);
+    }
     if theme == "rogue_1" && !returning_to_castle {
         super::phantom_battle::cross_zone(state, player)?;
     }
@@ -1243,12 +1298,22 @@ fn advance_after_exit(
 
     let mut events = Vec::new();
     let mut next_state = "WAIT_MOVE";
+    let mut floor_pushes = Vec::new();
     match theme {
         "rogue_5" => {
             events.push(super::jiyuan_copper::enter_floor(state, pkg, current, now, next_zone)?);
             next_state = "PENDING";
         }
         "rogue_3" => {
+            if let Some(id) = super::sami_chaos::take_prediction(current) {
+                super::battle_reward::gain_sami_totem(state, pkg, current, &id, now)?;
+            }
+            super::sami_chaos::enter_zone(current, pkg, next_zone);
+            super::sami_progress::enter_zone(state, pkg, &mut current["module"], next_zone);
+            super::sami_chaos::record_changes(state, pkg, current, now)?;
+            super::sami_story::prepare_expedition_return(state, current, next_zone, now)?;
+            state.set_value(&["rlv2", "current", "module"], current["module"].clone())?;
+            run_counter_add(state, &["passedZones"], 1);
             let seq = next_event_index(state)?;
             events.push(json!({
                 "index": format!("e_{seq}"),
@@ -1259,6 +1324,12 @@ fn advance_after_exit(
             next_state = "PENDING";
         }
         "rogue_2" if zone >= 1 => {
+            if zone == 3 {
+                run_counter_add(state, &["passedZone3"], 1);
+            }
+            floor_pushes.extend(super::caerula_difficulty::enter_floor(state, pkg, current, next_zone, now)?);
+            state.set_value(&["rlv2", "current", "module"], current["module"].clone())?;
+            state.set_value(&["rlv2", "current", "inventory"], current["inventory"].clone())?;
             let san = current
                 .get("module")
                 .and_then(|module| module.get("san"))
@@ -1273,11 +1344,11 @@ fn advance_after_exit(
                 .and_then(Value::as_str)
                 .unwrap_or_default();
             let group = if mode == "CHALLENGE" {
-                challenge_group(&base).unwrap_or(base)
+                challenge_group(current, &base).unwrap_or(base)
             } else {
                 base
             };
-            let unlocked = state.get(&["rlv2", "outer", theme, "buff", "unlocked"]);
+            let unlocked = super::caerula_progress::run_development(state);
             let reroll_count = if free_reroll_available(unlocked.as_ref(), player) {
                 1
             } else {
@@ -1317,7 +1388,7 @@ fn advance_after_exit(
         map_changed: true,
         next_state,
         events,
-        pushes: Vec::new(),
+        pushes: floor_pushes,
     })
 }
 
@@ -1407,7 +1478,7 @@ fn select_choice_inner(
     }) {
         return Err(RuleError::bad_request("请先处理当前招募券"));
     }
-    if matches!(theme.as_str(), "rogue_5" | "rogue_6") && pending[..pos].iter().any(|event| event["type"].as_str() == Some("EXPEDITION")) {
+    if matches!(theme.as_str(), "rogue_2" | "rogue_3" | "rogue_5" | "rogue_6") && pending[..pos].iter().any(|event| event["type"].as_str() == Some("EXPEDITION")) {
         return Err(RuleError::bad_request("请先处理先行一步"));
     }
     if theme == "rogue_5" && pending[..pos].iter().any(|event| {
@@ -1459,6 +1530,10 @@ fn select_choice_inner(
     let Some(mut data) = find_choice(&detail, choice) else {
         return Err(RuleError::bad_request(format!("未知的场景选项：{choice}")));
     };
+    if choice == "choice_ro3_ex3_1" {
+        let mut rng = SeededRng::new(seed(now, &theme, &event_index));
+        data.next_scene = format!("scene_ro3_ex3_{}", 1 + rng_below(&mut rng, 5));
+    }
     let quiet_room = theme == "rogue_6" && scene["id"].as_str()
         .is_some_and(|id| id.starts_with("scene_ro6_surprise_"));
     if quiet_room {
@@ -1570,6 +1645,9 @@ fn select_choice_inner(
     }
     let rogue2_teleport =
         data.ty == CHOICE_TELEPORT && theme == "rogue_2" && choice == "choice_ro2_teleport_3";
+    if rogue2_teleport && scene["id"].as_str() != Some("scene_ro2_teleport_1") {
+        return Err(RuleError::bad_request("请先消耗钥匙再进入绀碧摇篮"));
+    }
     let sky_entry = data.ty == CHOICE_TELEPORT
         && theme == "rogue_5"
         && super::portal::sky_entry_supported(choice);
@@ -1608,12 +1686,20 @@ fn select_choice_inner(
     } else {
         None
     };
-    let is_wish = matches!(data.ty, CHOICE_WISH | CHOICE_WISH_ALL);
+    let sarkaz_wish_all = theme == super::sarkaz::THEME && super::sarkaz_wish::is_all(choice);
+    let is_wish = matches!(data.ty, CHOICE_WISH | CHOICE_WISH_ALL) && !sarkaz_wish_all;
     let mut current = current;
     let mut player = player;
+    let mission_before = if theme == "rogue_2" {
+        super::caerula_commission::accept(&mut player, scene, choice)?;
+        super::caerula_commission::resource(&player, &current)
+    } else { None };
     let inventory_before = current.get("inventory").cloned();
+    let map_before = current.get("map").cloned();
     let module_before = current.get("module").cloned();
+    let troop_before = current.get("troop").cloned();
     let buff_before = current.get("buff").cloned();
+    let caerula_troop_before = (theme == "rogue_2").then(|| current["troop"].clone());
     let mut items: Vec<Value> = Vec::new();
     let mut push_messages = Vec::new();
     let mut dice_rewards: Vec<Value> = Vec::new();
@@ -1643,20 +1729,41 @@ fn select_choice_inner(
     if is_wish {
         dice_rewards = std::mem::take(&mut additional_rewards);
     } else {
-        if theme == "rogue_5" && choice == "choice_ro5_market_32" {
+        if let Some(relic) = super::sami_story::relic_cost(choice) {
+            super::sami_story::consume_relic(state, &mut current, relic)?;
+        } else if theme == "rogue_5" && choice == "choice_ro5_market_32" {
             let remaining = player["property"]["hp"]["max"].as_i64().unwrap_or(1);
             player["property"]["hp"]["max"] = json!(remaining.saturating_sub(5).max(1));
             clamp_hp_current(&mut player);
         } else if !divine_applied && (is_incident || phantom_node == 128
+            || (theme == "rogue_2" && event_type == "SCENE" &&
+                (tagged_loss(&data.description).is_some() || choice == "choice_ro2_5_1"))
+            || (theme == "rogue_2"
+                && (choice == "choice_ro2_teleport_1"
+                    || scene["id"].as_str().is_some_and(super::caerula_story::story_scene)))
             || is_portal
+            || (theme == super::sami_story::THEME
+                && (choice.starts_with("choice_ro3_ex2_") || data.description.contains("坍缩值")))
             || (theme == "rogue_5" && matches!(choice, "choice_ro5_bosslokk_4" | "choice_ro5_heaven3_1"))
             || (theme == "rogue_6" && (data.description.contains("零件箱容量")
                 || matches!(choice, "choice_ro6_final1_8" | "choice_ro6_final1_10"))))
         {
             if grid_payment {
                 scrap::consume_by_kind(pkg, &mut current, scrap::Kind::Move, 1, now, None)?;
-            } else if !grid_entry && !super::sarkaz_story::uses_idea(choice) && !(phantom_node == 128 && super::phantom_battle::drama_id(&current) == 13) {
+            } else if !grid_entry
+                && !super::caerula_story::choice_cost(&mut current, &mut player, choice)
+                && !super::sarkaz_story::uses_idea(choice) && !(phantom_node == 128 && super::phantom_battle::drama_id(&current) == 13) {
                 apply_choice_cost(state, pkg, &theme, &mut current, &mut player, &data, now)?;
+            }
+            if theme == "rogue_2" {
+                let before = current["player"]["property"]["hp"]["current"].as_i64().unwrap_or(0);
+                let after = player["property"]["hp"]["current"].as_i64().unwrap_or(before);
+                super::caerula_archive::lose_hp(state, before.saturating_sub(after));
+                if scene["id"].as_str().is_some_and(|id| id.starts_with("scene_ro2_ent1_")) {
+                    if let Some(next) = super::caerula_archive::printer_roll(state, choice, &event_index, now)? {
+                        data.next_scene = next.to_owned();
+                    }
+                }
             }
         }
         if let Some(before) = carnival {
@@ -1665,6 +1772,10 @@ fn select_choice_inner(
         let previewed_rewards = !additional_rewards.is_empty();
         let mut deterministic_items = if divine_applied {
             Vec::new()
+        } else if let Some(rewards) = super::sami_story::choice_rewards(choice)
+            .or_else(|| super::sami_exchange::reward(state, &detail, &current, choice, now))
+        {
+            rewards
         } else if let Some(rewards) = super::jiyuan::story_choice_rewards(choice) {
             additional_rewards.clear();
             rewards
@@ -1673,6 +1784,18 @@ fn select_choice_inner(
         } else {
             choice_deterministic_items(state, &current, &theme, &detail, &data, choice, now, pool_config.as_ref())
         };
+        if theme == "rogue_2" {
+            super::caerula_commission::reward_items(state, &detail, &current, choice, now, &mut deterministic_items);
+            if choice == "choice_ro2_liar1_1" {
+                add_choice_reward(&mut deterministic_items, "rogue_2_relic_grace_60".into(), 1);
+            }
+            if !previewed_rewards {
+                if let Some(relic) = super::caerula_events::encounter_relic(choice, now, &event_index) {
+                    deterministic_items.retain(|(id, _)| !id.starts_with("rogue_2_relic_"));
+                    add_choice_reward(&mut deterministic_items, relic.into(), 1);
+                }
+            }
+        }
         if theme == "rogue_5" {
             if let Some((item, count)) = super::jiyuan::entry_ap(&detail, &data.item_id) {
                 deterministic_items.retain(|(id, _)| id != &data.item_id);
@@ -1759,7 +1882,8 @@ fn select_choice_inner(
             // 开局支援的「随机收藏品」：内容包没有支援选项奖励池（WEAK）。
             let pool = if theme == "rogue_6" {
                 super::blackstream_relics::random_pool(state, &detail, &current)
-            } else { item_pool(&detail, &theme, "relic") };
+            } else if theme == "rogue_2" { super::caerula_archive::pool(state, &detail, &current, "relic") }
+            else { item_pool(&detail, &theme, "relic") };
             if !pool.is_empty() {
                 let mut rng = SeededRng::new(seed(now, &theme, &format!("support|{choice}")));
                 let pick = rng_below(&mut rng, pool.len());
@@ -1817,7 +1941,15 @@ fn select_choice_inner(
     }
     let mut map_changed = false;
     if theme == super::sarkaz::THEME {
-        map_changed = super::sarkaz_story::apply_choice(state, pkg, &mut current, &mut player, choice, now)?;
+        map_changed = super::sarkaz_story::apply_choice(state, pkg, &detail, &mut current, &mut player, choice, now, &mut push_messages)?;
+        if matches!(choice, "choice_ro4_normal6_1" | "choice_ro4_normal6_2") {
+            push_messages.extend(super::sarkaz_era::start_prosperity(state, pkg, &mut current, now)?);
+        }
+    }
+    if theme == super::sami_story::THEME {
+        let (changed, pushes) = super::sami_story::select(state, &mut current, &mut player, choice)?;
+        map_changed = changed;
+        push_messages.extend(pushes);
     }
     if theme == "rogue_5" {
         if pkg.enum_name("enum__Torappu_RoguelikeGameChoiceType", data.ty) == Some("PACIFY_WRATH") {
@@ -1862,6 +1994,10 @@ fn select_choice_inner(
             set_event_seq(state, seq + 2)?;
             next_state = "PENDING";
         }
+        6 if theme == "rogue_2" && choice == "choice_ro2_sacrifice_1" => {
+            events.push(super::caerula_events::begin_exchange(state, &event, &player)?);
+            next_state = "PENDING";
+        }
         6 if theme == super::sarkaz::THEME && choice == "choice_ro4_sacrifice1_1" => {
             events.push(super::sarkaz::enqueue_exchange(state, &current, &event)?);
             next_state = "PENDING";
@@ -1891,6 +2027,10 @@ fn select_choice_inner(
                 "content":{"sacrifice":{"type":3,"priceId":"","cost":0,"_choiceId":choice}},
             }));
             set_event_seq(state, seq + 1)?;
+            next_state = "PENDING";
+        }
+        6 | 11 if theme == super::sami_story::THEME && super::sami_exchange::is_exchange(choice) => {
+            events.push(super::sami_exchange::enqueue(state, &event, choice)?);
             next_state = "PENDING";
         }
         6 if theme == "rogue_6" && data.func_icon == "sacrifice" => {
@@ -1943,11 +2083,17 @@ fn select_choice_inner(
                     merge_generated_zones(&mut map, &generated);
                     current["map"] = map;
                     crate::ext::ext_set(state, &["rlv2", "truth", &zone_index.to_string()], truth)?;
+                    super::sami_story::enter_portal(&current, &mut player, &zone_index.to_string());
                     map_changed = true;
                 }
                 player["cursor"] = json!({ "zone": zone_index, "position": null });
             } else if let Some(target) = hidden_target.as_deref() {
-                if let Some(reward) = super::portal::enter_hidden(
+                if let Some((_, index, zone, ..)) = cursor_node_with_index(&current) {
+                    push_messages.extend(super::sarkaz_era::on_node_leave(
+                        state, pkg, &mut current, now, zone, &index, target != "zone_portal_travel_1",
+                    )?);
+                }
+                push_messages.extend(super::portal::enter_hidden(
                     state,
                     pkg,
                     &detail,
@@ -1956,36 +2102,14 @@ fn select_choice_inner(
                     target,
                     choice,
                     now,
-                )? {
-                    items.push(reward);
-                }
+                )?);
                 map_changed = true;
             } else if sky_entry {
                 super::portal::enter_sky(state, pkg, &detail, &mut current, &mut player, choice, now)?;
                 map_changed = true;
             } else if rogue2_teleport {
-                let source_zone = player
-                    .pointer("/cursor/zone")
-                    .and_then(Value::as_i64)
-                    .unwrap_or(0);
-                let target_zone = source_zone + 2;
                 let map_seed = seed(now, &theme, &format!("teleport|{choice}|{event_index}"));
-                let (generated, truth) =
-                    generate_run_zone(state, pkg, &theme, target_zone, map_seed)?;
-                let mut map = current
-                    .get("map")
-                    .cloned()
-                    .unwrap_or_else(|| json!({"zones":{}}));
-                merge_generated_zones(&mut map, &generated);
-                current["map"] = map;
-                if let Some(truth) = truth {
-                    crate::ext::ext_set(
-                        state,
-                        &["rlv2", "truth", &target_zone.to_string()],
-                        truth,
-                    )?;
-                }
-                player["cursor"] = json!({"zone":target_zone,"position":null});
+                super::portal::enter_caerula(state, &detail, &mut current, &mut player, map_seed)?;
                 let sanity = current
                     .pointer("/module/san/sanity")
                     .and_then(Value::as_i64)
@@ -1997,7 +2121,7 @@ fn select_choice_inner(
                     .and_then(Value::as_str)
                     .unwrap_or_default();
                 let group = if mode == "CHALLENGE" {
-                    challenge_group(&base).unwrap_or(base)
+                    challenge_group(&current, &base).unwrap_or(base)
                 } else {
                     base
                 };
@@ -2081,6 +2205,7 @@ fn select_choice_inner(
                         },
                         "priceId": if choice == "choice_ro5_scout_3" { "rogue_5_hp" } else { "" },
                         "cost": i64::from(choice == "choice_ro5_scout_3"),
+                        "_originEventIndex": event_index,
                         "_choiceId": choice,
                     }
                 },
@@ -2090,15 +2215,12 @@ fn select_choice_inner(
             set_event_seq(state, seq + 1)?;
             next_state = "PENDING";
         }
-        CHOICE_WISH | CHOICE_WISH_ALL => {
+        CHOICE_WISH | CHOICE_WISH_ALL if !sarkaz_wish_all => {
             let group = choice_dice_group
                 .clone()
                 .unwrap_or_else(|| "rogue_2_dicegroup_8".to_string());
             let seq = next_event_index(state)?;
-            events.push(json!({
-                "index": format!("e_{seq}"),
-                "type": "DICE",
-                "content": dice_event_content(
+            let mut dice = dice_event_content(
                     pkg,
                     &theme,
                     now,
@@ -2108,9 +2230,26 @@ fn select_choice_inner(
                     &group,
                     false,
                     0,
-                    dice_rewards,
+                    dice_rewards.clone(),
                     pool_config.as_ref(),
-                ),
+            );
+            if theme == "rogue_2" {
+                let id = format!("e_{seq}");
+                let result = &mut dice["dice"]["result"];
+                let roll = result["diceRoll"].as_i64().unwrap_or(0);
+                let rewards = super::caerula_combat::wish_rewards(state, &detail, &current, &dice_rewards, roll, now, &id);
+                result["reward"] = json!(rewards);
+                crate::ext::ext_set(state, &["rlv2", "run", "wish", &id], json!(dice_rewards))?;
+            }
+            if theme == "rogue_2" && dice["dice"]["result"]["diceRoll"].as_i64() == Some(1)
+                && buff_unlocked(super::caerula_progress::run_development(state).as_ref(), "rogue_2_outbuff_45")
+            {
+                dice["dice"]["rerollCount"] = json!(1);
+            }
+            events.push(json!({
+                "index": format!("e_{seq}"),
+                "type": "DICE",
+                "content": dice,
             }));
             events.push(chain_scene_event(
                 &detail,
@@ -2124,6 +2263,7 @@ fn select_choice_inner(
             next_state = "PENDING";
         }
         _ => {
+            let terminal_battle = theme == super::sarkaz::THEME && choice == "choice_ro4_end3_1";
             let duel_stage = if theme == super::sarkaz::THEME {
                 super::sarkaz_story::duel_stage(choice)
             } else if theme == "rogue_6" && data.func_icon == "duel" {
@@ -2141,8 +2281,38 @@ fn select_choice_inner(
             } else {
                 None
             };
-            if (data.func_icon == "battle" || duel_stage.is_some() || jiyuan_stage.is_some()) && data.next_scene.is_empty() {
-                if let Some(stage) = jiyuan_stage.as_deref() {
+            let sami_stage = super::sami_story::choice_stage(choice)
+                .map(str::to_owned)
+                .or_else(|| super::sami_exchange::battle_stage(&detail, choice, now));
+            let caerula_stage = match choice {
+                "choice_ro2_liar2_3" => Some("ro2_ev_1"),
+                "choice_ro2_san1_4" => Some("ro2_ev_2"),
+                _ => None,
+            };
+            if (data.func_icon == "battle" || duel_stage.is_some() || jiyuan_stage.is_some() || terminal_battle || caerula_stage.is_some() || sami_stage.is_some())
+                && data.next_scene.is_empty()
+            {
+                if let Some(stage) = sami_stage {
+                    if !stage_exists(&detail, &stage) {
+                        return Err(RuleError::internal("萨米遭遇战关卡不在内容包中"));
+                    }
+                    let (zone, node, ..) = cursor_node_with_index(&current)
+                        .ok_or_else(|| RuleError::bad_request("萨米遭遇战缺少节点"))?;
+                    current["map"]["zones"][&zone]["nodes"][&node]["stage"] = json!(stage);
+                    map_changed = true;
+                }
+                if terminal_battle {
+                    let (zone, node, ..) = cursor_node_with_index(&current)
+                        .filter(|(zone, _, _, _, _, _)| current["map"]["zones"][zone]["id"] == super::sarkaz_rescue::TERMINAL_ZONE)
+                        .ok_or_else(|| RuleError::bad_request("当前不在败北断章"))?;
+                    let stage = super::sarkaz_rescue::TERMINAL_STAGE;
+                    if !stage_exists(&detail, stage) {
+                        return Err(RuleError::internal("败北断章关卡不在内容包中"));
+                    }
+                    current["map"]["zones"][&zone]["nodes"][&node]["stage"] = json!(stage);
+                    map_changed = true;
+                }
+                if let Some(stage) = jiyuan_stage.as_deref().or(caerula_stage) {
                     if !stage_exists(&detail, stage) {
                         return Err(RuleError::internal("界园遭遇战关卡不在内容包中"));
                     }
@@ -2212,29 +2382,36 @@ fn select_choice_inner(
                 choice_dice_group.filter(|_| data.ty == 4 && theme == "rogue_2")
             {
                 let seq = next_event_index(state)?;
+                let mut dice = dice_event_content(
+                    pkg, &theme, now, seq, &current, &detail, &group, false, 0,
+                    Vec::new(), pool_config.as_ref(),
+                );
+                let knight_dice = choice == "choice_ro2_bossa1_2";
+                let next_scene = if knight_dice {
+                    if dice.pointer("/dice/result/diceEventId").and_then(Value::as_str)
+                        == Some("rogue_2_diceEve_23")
+                    {
+                        dice["dice"]["result"]["reward"] = json!([
+                            {"id":"rogue_2_relic_grace_83", "count":1}
+                        ]);
+                        "scene_ro2_bossa1_1"
+                    } else {
+                        "scene_ro2_bossa1_2"
+                    }
+                } else {
+                    data.next_scene.as_str()
+                };
                 events.push(json!({
                     "index": format!("e_{seq}"),
                     "type": "DICE",
-                    "content": dice_event_content(
-                        pkg,
-                        &theme,
-                        now,
-                        seq,
-                        &current,
-                        &detail,
-                        &group,
-                        false,
-                        0,
-                        Vec::new(),
-                        pool_config.as_ref(),
-                    ),
+                    "content": dice,
                 }));
                 events.push(chain_scene_event(
                     &detail,
                     &current,
                     &player,
                     choice,
-                    &data.next_scene,
+                    next_scene,
                     seq + 1,
                 ));
                 set_event_seq(state, seq + 2)?;
@@ -2313,6 +2490,16 @@ fn select_choice_inner(
             }
         }
     }
+    if theme == "rogue_2" {
+        super::caerula_commission::resources(&mut player, &current, mission_before);
+        for event in &mut events {
+            super::caerula_commission::continue_reward(state, &current, event, now);
+            let seq = event["index"].as_str().unwrap_or_default().to_owned();
+            if let Some(scene) = event.pointer_mut("/content/scene") {
+                super::caerula_events::project_terminal(state, &current, scene, &seq, now);
+            }
+        }
+    }
     if theme == "rogue_5" {
         super::portal::record_sky_trade(state, choice, &data.description)?;
         for event in &mut events {
@@ -2328,6 +2515,18 @@ fn select_choice_inner(
             if let Some(scene) = event.pointer_mut("/content/scene") {
                 super::sarkaz_story::filter_options(state, &current, scene);
             }
+        }
+        let explicit_leave = matches!(data.ty, CHOICE_LEAVE | CHOICE_ZONE_END) && data.func_icon != "battle";
+        if pending.is_empty() && events.is_empty() && next_state == "WAIT_MOVE"
+            && !map_changed && !explicit_leave
+        {
+            let advance = advance_after_node_leave(
+                state, pkg, now, &theme, &detail, &mut current, &mut player, &event_index,
+            )?;
+            map_changed = advance.map_changed;
+            next_state = advance.next_state;
+            push_messages.extend(advance.pushes);
+            events = advance.events;
         }
     }
     pending.extend(events);
@@ -2361,7 +2560,7 @@ fn select_choice_inner(
             }
         }
     }
-    if matches!(theme.as_str(), "rogue_1" | "rogue_5")
+    if matches!(theme.as_str(), "rogue_1" | "rogue_2" | "rogue_3" | "rogue_5")
         && next_state == "WAIT_MOVE" && !pending.is_empty()
     {
         next_state = "PENDING";
@@ -2370,6 +2569,12 @@ fn select_choice_inner(
     player["pending"] = Value::Array(pending);
     if theme == "rogue_6" {
         map_changed |= super::blackstream::after_action(state, pkg, now, &mut current, &mut player)?;
+    }
+    if theme == super::sarkaz::THEME {
+        map_changed |= current.get("map") != map_before.as_ref();
+        if current.get("troop") != troop_before.as_ref() {
+            state.set_value(&["rlv2", "current", "troop"], current["troop"].clone())?;
+        }
     }
     state.set_value(&["rlv2", "current", "player"], player)?;
     if map_changed {
@@ -2390,6 +2595,9 @@ fn select_choice_inner(
         }
     }
     if current.get("module") != module_before.as_ref() {
+        if theme == super::sami_story::THEME {
+            super::sami_chaos::record_changes(state, pkg, &current, now)?;
+        }
         scrap::removal_delta(state, &current)?;
         if let Some(module) = current.get("module").cloned() {
             state.set_value(&["rlv2", "current", "module"], module)?;
@@ -2398,6 +2606,11 @@ fn select_choice_inner(
     if current.get("buff") != buff_before.as_ref() {
         if let Some(buff) = current.get("buff").cloned() {
             state.set_value(&["rlv2", "current", "buff"], buff)?;
+        }
+    }
+    if let Some(before) = caerula_troop_before {
+        if current["troop"] != before {
+            state.set_value(&["rlv2", "current", "troop"], current["troop"].clone())?;
         }
     }
     Ok(SelectChoiceOutcome {

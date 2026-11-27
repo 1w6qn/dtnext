@@ -5,7 +5,7 @@ pub(super) mod sky_battle;
 
 use super::*;
 
-pub(super) use hidden::{destination as hidden_destination, enter_hidden, leave as leave_hidden};
+pub(super) use hidden::{destination as hidden_destination, enter_caerula, enter_hidden, leave as leave_hidden};
 pub(super) use sky::{
     battle_rewards as sky_battle_rewards, change_ap as change_sky_ap,
     choice_condition as sky_choice_condition, ending_gate as is_sky_ending_gate, enter as enter_sky,

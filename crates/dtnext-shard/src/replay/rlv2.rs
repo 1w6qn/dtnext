@@ -19,6 +19,7 @@ use crate::persist::{
     OP_RLV2_SCRAP_SACRIFICE_CHOICE, OP_RLV2_EXPEDITION_CHOICE, OP_RLV2_CONFIRM_EXPEDITION_RETURN,
     OP_RLV2_SPECIAL_ZONE_LEAVE, OP_RLV2_UNLOCK_BUFF, OP_RLV2_USE_STASHED_TICKET,
     OP_RLV2_CLAIM_SAMPLES, OP_RLV2_PURCHASE_LEVELS, OP_RLV2_REFRESH_MONTH_MISSION,
+    OP_RLV2_USE_TOTEM,
 };
 use dtnext_state::PlayerState;
 
@@ -35,6 +36,8 @@ pub(super) fn is_op(op: u16) -> bool {
             | OP_RLV2_SCRAP_SACRIFICE_CHOICE
             | OP_RLV2_UNLOCK_BUFF | OP_RLV2_EXPEDITION_CHOICE | OP_RLV2_CONFIRM_EXPEDITION_RETURN
             | OP_RLV2_CLAIM_SAMPLES | OP_RLV2_PURCHASE_LEVELS | OP_RLV2_REFRESH_MONTH_MISSION
+            | crate::persist::OP_RLV2_NODE_MISSION
+            | OP_RLV2_USE_TOTEM
     )
 }
 
@@ -46,6 +49,15 @@ pub(super) fn apply(context: &Context<'_>, state: &mut PlayerState, record: &Rec
             let Ok(command) = serde_json::from_value(payload) else { return };
             if let Err(err) = dtnext_rules::rlv2::copper_command(state, package, record.ts, &command) {
                 tracing::warn!(seq = record.seq, uid = %record.uid, error = %err, "replay rlv2 copper failed");
+            }
+        }
+        crate::persist::OP_RLV2_NODE_MISSION => {
+            let (Some(package), Some(payload)) = (package, record_payload(record)) else { return };
+            let Ok(action) = serde_json::from_value(payload["action"].clone()) else { return };
+            let mut candidate = state.fork();
+            match dtnext_rules::rlv2::node_mission(&mut candidate, package, record.ts, action) {
+                Ok(_) => *state = candidate,
+                Err(error) => tracing::warn!(seq = record.seq, uid = %record.uid, %error, "replay rlv2 nodeMission failed"),
             }
         }
         OP_RLV2_CREATE_GAME => {
@@ -196,6 +208,27 @@ pub(super) fn apply(context: &Context<'_>, state: &mut PlayerState, record: &Rec
                 );
             }
         }
+        OP_RLV2_USE_TOTEM => {
+            let (Some(package), Some(payload)) = (package, record_payload(record)) else {
+                return;
+            };
+            #[derive(serde::Deserialize)]
+            #[serde(rename_all = "camelCase")]
+            struct UseTotem {
+                totem_index: Vec<String>,
+                node_index: Vec<String>,
+            }
+            let Ok(args) = serde_json::from_value::<UseTotem>(payload) else {
+                return;
+            };
+            let mut candidate = state.fork();
+            match dtnext_rules::rlv2::use_totem(
+                &mut candidate, package, record.ts, &args.totem_index, &args.node_index,
+            ) {
+                Ok(_) => *state = candidate,
+                Err(err) => tracing::warn!(seq = record.seq, uid = %record.uid, error = %err, "replay rlv2 useTotem failed"),
+            }
+        }
         OP_RLV2_MOVE_AND_BATTLE_START => {
             let Some(payload) = record_payload(record) else {
                 return;
@@ -266,6 +299,14 @@ pub(super) fn apply(context: &Context<'_>, state: &mut PlayerState, record: &Rec
                 blackstream_artifact_kills: payload["blackstreamArtifactKills"].as_i64().unwrap_or(0),
                 blackstream_hp_left: payload["blackstreamHpLeft"].as_i64(),
                 phantom: serde_json::from_value(payload["phantom"].clone()).unwrap_or_default(),
+                sarkaz: serde_json::from_value(payload["sarkaz"].clone()).unwrap_or_default(),
+                caerula_knight_lost: payload["caerulaKnightLost"].as_bool().unwrap_or(false),
+                caerula_healing: payload["caerulaHealing"].as_i64().unwrap_or(0),
+                caerula_drifter_escapes: payload["caerulaDrifterEscapes"].as_i64().unwrap_or(0),
+                caerula_endbook_facts: payload["caerulaEndbookFacts"].as_u64()
+                    .and_then(|value| u8::try_from(value).ok()).unwrap_or(0),
+                caerula_relic_kills: payload["caerulaRelicKills"].as_i64().unwrap_or(0),
+                sami_box_gold: payload["samiBoxGold"].as_i64().unwrap_or(0),
             };
             if let Err(err) = dtnext_rules::rlv2::battle_finish(state, package, record.ts, &outcome)
             {
@@ -741,8 +782,10 @@ pub(super) fn apply(context: &Context<'_>, state: &mut PlayerState, record: &Rec
         }
         OP_RLV2_CONFIRM_EXPEDITION_RETURN => {
             let Some(package) = package else { return };
-            if let Err(err) = dtnext_rules::rlv2::confirm_expedition_return(state, package, record.ts) {
-                tracing::warn!(seq=record.seq, uid=%record.uid, error=%err, "replay rlv2 confirmExpeditionReturn failed");
+            let mut candidate = state.fork();
+            match dtnext_rules::rlv2::confirm_expedition_return(&mut candidate, package, record.ts) {
+                Ok(_) => *state = candidate,
+                Err(err) => tracing::warn!(seq=record.seq, uid=%record.uid, error=%err, "replay rlv2 confirmExpeditionReturn failed"),
             }
         }
         OP_RLV2_REFRESH_MONTH_MISSION => {
