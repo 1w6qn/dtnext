@@ -1566,3 +1566,6 @@ pub const OP_SET_FRIEND_PRIVATE: u16 = 371;
 /// 生日绑定与分享计数/奖励分区，由 OP_USER_COMMIT_V2 原子保存。
 pub const OP_BIND_BIRTHDAY: u16 = 372;
 pub const OP_CONFIRM_SHARE_MISSION: u16 = 373;
+
+/// 沙洲遗闻的演算进度、存档和战斗凭证，随 OP_USER_COMMIT_V2 保存。
+pub const OP_SANDBOX_V2: u16 = 371;

@@ -2524,6 +2524,13 @@ pub enum ShardRequest {
         command: Rlv2Command,
         reply: oneshot::Sender<ShardResult>,
     },
+    SandboxV2 {
+        uid: String,
+        now: i64,
+        action: dtnext_rules::sandbox_v2::Action,
+        args: serde_json::Value,
+        reply: oneshot::Sender<ShardResult>,
+    },
     AutoChess {
         uid: String,
         now: i64,
@@ -2857,6 +2864,7 @@ impl ShardRequest {
             | Self::VecBreakOffenseFinish { uid, now, .. }
             | Self::VecBreakOriginalStart { uid, now, .. }
             | Self::VecBreakOriginalFinish { uid, now, .. }
+            | Self::SandboxV2 { uid, now, .. }
             | Self::Rlv2 { uid, now, .. } => Some((uid.as_str(), *now)),
             Self::AutoChess { .. }
             | Self::AutoChessVerify1 { .. }

@@ -4,6 +4,358 @@
  "note": "客户端 ServiceCode 面（含服务端补充项）。path 已归一化（trim + 补前导 /），raw_path 保留原始字面量（含无前导斜杠、尾随空格等畸形）；match 表示该路径与客户端常量的对应方式：exact 精确常量、segment 段拼接、loose 宽松匹配、missing 客户端无此常量（服务端独有）；refs 为同批路由统计命中条数。",
  "codes": [
   {
+   "code": "SANDBOX_CHANGE_TOPIC",
+   "path": "/sandboxPerm/changeTopic",
+   "raw_path": "/sandboxPerm/changeTopic",
+   "match": "exact",
+   "refs": 0,
+   "note": "PC 2.7.91 SandboxPermService.CHANGE_TOPIC / SandboxPermChangeTopicRequest"
+  },
+  {
+   "code": "SANDBOX_PIN_TOPIC",
+   "path": "/sandboxPerm/pinTopic",
+   "raw_path": "/sandboxPerm/pinTopic",
+   "match": "exact",
+   "refs": 0,
+   "note": "PC 2.7.91 SandboxPermService.PIN_TOPIC / SandboxPermPinTopicRequest"
+  },
+  {
+   "code": "SANDBOX_WORKBENCH_ALCHEMY",
+   "path": "/sandboxPerm/sandboxV2/alchemy",
+   "raw_path": "/sandboxPerm/sandboxV2/alchemy",
+   "match": "exact",
+   "refs": 0,
+   "note": "PC 2.7.91 SandboxV2Service.WORKBENCH_ALCHEMY / SandboxV2AlchemyRequest"
+  },
+  {
+   "code": "SANDBOX_BASEMENT_UPGRADE",
+   "path": "/sandboxPerm/sandboxV2/baseUpgrade",
+   "raw_path": "/sandboxPerm/sandboxV2/baseUpgrade",
+   "match": "exact",
+   "refs": 0,
+   "note": "PC 2.7.91 SandboxV2Service.BASEMENT_UPGRADE / SandboxV2BasementUpgradeRequest"
+  },
+  {
+   "code": "SANDBOX_BATTLE_FINISH",
+   "path": "/sandboxPerm/sandboxV2/battleFinish",
+   "raw_path": "/sandboxPerm/sandboxV2/battleFinish",
+   "match": "exact",
+   "refs": 0,
+   "note": "PC 2.7.91 SandboxV2Service.BATTLE_FINISH / SandboxV2BattleFinishRequest"
+  },
+  {
+   "code": "SANDBOX_BATTLE_START",
+   "path": "/sandboxPerm/sandboxV2/battleStart",
+   "raw_path": "/sandboxPerm/sandboxV2/battleStart",
+   "match": "exact",
+   "refs": 0,
+   "note": "PC 2.7.91 SandboxV2Service.BATTLE_START / SandboxV2BattleStartRequest"
+  },
+  {
+   "code": "SANDBOX_WORKBENCH_CRAFT",
+   "path": "/sandboxPerm/sandboxV2/build",
+   "raw_path": "/sandboxPerm/sandboxV2/build",
+   "match": "exact",
+   "refs": 0,
+   "note": "PC 2.7.91 SandboxV2Service.WORKBENCH_CRAFT / SandboxV2CraftRequest"
+  },
+  {
+   "code": "SANDBOX_COOK_FOOD",
+   "path": "/sandboxPerm/sandboxV2/cook",
+   "raw_path": "/sandboxPerm/sandboxV2/cook",
+   "match": "exact",
+   "refs": 0,
+   "note": "PC 2.7.91 SandboxV2Service.COOK_FOOD / SandboxV2CookFoodRequest"
+  },
+  {
+   "code": "SANDBOX_CREATE_GAME",
+   "path": "/sandboxPerm/sandboxV2/createGame",
+   "raw_path": "/sandboxPerm/sandboxV2/createGame",
+   "match": "exact",
+   "refs": 0,
+   "note": "PC 2.7.91 SandboxV2Service.CREATE_GAME / SandboxV2CreateGameRequest"
+  },
+  {
+   "code": "SANDBOX_DISCARD_AP",
+   "path": "/sandboxPerm/sandboxV2/discardAp",
+   "raw_path": "/sandboxPerm/sandboxV2/discardAp",
+   "match": "exact",
+   "refs": 0,
+   "note": "PC 2.7.91 SandboxV2Service.DISCARD_AP / SandboxV2DiscardApRequest"
+  },
+  {
+   "code": "SANDBOX_COOK_DINE",
+   "path": "/sandboxPerm/sandboxV2/eatFood",
+   "raw_path": "/sandboxPerm/sandboxV2/eatFood",
+   "match": "exact",
+   "refs": 0,
+   "note": "PC 2.7.91 SandboxV2Service.COOK_DINE / SandboxV2DineRequest"
+  },
+  {
+   "code": "SANDBOX_START_CHALLENGE",
+   "path": "/sandboxPerm/sandboxV2/enterChallenge",
+   "raw_path": "/sandboxPerm/sandboxV2/enterChallenge",
+   "match": "exact",
+   "refs": 0,
+   "note": "PC 2.7.91 SandboxV2Service.START_CHALLENGE / SandboxV2StartChallengeRequest"
+  },
+  {
+   "code": "SANDBOX_EVENT_CHOICE",
+   "path": "/sandboxPerm/sandboxV2/eventChoice",
+   "raw_path": "/sandboxPerm/sandboxV2/eventChoice",
+   "match": "exact",
+   "refs": 0,
+   "note": "PC 2.7.91 SandboxV2Service.EVENT_CHOICE / SandboxV2EventChoiceRequest"
+  },
+  {
+   "code": "SANDBOX_EXIT_CHALLENGE",
+   "path": "/sandboxPerm/sandboxV2/exitChallenge",
+   "raw_path": "/sandboxPerm/sandboxV2/exitChallenge",
+   "match": "exact",
+   "refs": 0,
+   "note": "PC 2.7.91 SandboxV2Service.EXIT_CHALLENGE / SandboxV2ChallengeExitRequest"
+  },
+  {
+   "code": "SANDBOX_COOK_DRINK",
+   "path": "/sandboxPerm/sandboxV2/extract",
+   "raw_path": "/sandboxPerm/sandboxV2/extract",
+   "match": "exact",
+   "refs": 0,
+   "note": "PC 2.7.91 SandboxV2Service.COOK_DRINK / SandboxV2CookDrinkRequest"
+  },
+  {
+   "code": "SANDBOX_GET_CHALLENGE_REWARD",
+   "path": "/sandboxPerm/sandboxV2/getChallengeReward",
+   "raw_path": "/sandboxPerm/sandboxV2/getChallengeReward",
+   "match": "exact",
+   "refs": 0,
+   "note": "PC 2.7.91 SandboxV2Service.GET_CHALLENGE_REWARD / SandboxV2GetChallengeRewardRequest"
+  },
+  {
+   "code": "SANDBOX_GUIDE_LOAD",
+   "path": "/sandboxPerm/sandboxV2/guideLoad",
+   "raw_path": "/sandboxPerm/sandboxV2/guideLoad",
+   "match": "exact",
+   "refs": 0,
+   "note": "PC 2.7.91 SandboxV2Service.GUIDE_LOAD / SandboxV2GuideLoadRequest"
+  },
+  {
+   "code": "SANDBOX_CONSTRUCT_SAVE",
+   "path": "/sandboxPerm/sandboxV2/homeBuildSave",
+   "raw_path": "/sandboxPerm/sandboxV2/homeBuildSave",
+   "match": "exact",
+   "refs": 0,
+   "note": "PC 2.7.91 SandboxV2Service.CONSTRUCT_SAVE / SandboxV2ConstructOperationRequest"
+  },
+  {
+   "code": "SANDBOX_READ_ARCHIVE",
+   "path": "/sandboxPerm/sandboxV2/load",
+   "raw_path": "/sandboxPerm/sandboxV2/load",
+   "match": "exact",
+   "refs": 0,
+   "note": "PC 2.7.91 SandboxV2Service.READ_ARCHIVE / SandboxV2ReadArchiveRequest"
+  },
+  {
+   "code": "SANDBOX_MONTH_BATTLE_FINISH",
+   "path": "/sandboxPerm/sandboxV2/monthBattleFinish",
+   "raw_path": "/sandboxPerm/sandboxV2/monthBattleFinish",
+   "match": "exact",
+   "refs": 0,
+   "note": "PC 2.7.91 SandboxV2Service.MONTH_BATTLE_FINISH / SandboxV2BattleFinishRequest"
+  },
+  {
+   "code": "SANDBOX_MONTH_BATTLE_START",
+   "path": "/sandboxPerm/sandboxV2/monthBattleStart",
+   "raw_path": "/sandboxPerm/sandboxV2/monthBattleStart",
+   "match": "exact",
+   "refs": 0,
+   "note": "PC 2.7.91 SandboxV2Service.MONTH_BATTLE_START / SandboxV2MonthBattleStartRequest"
+  },
+  {
+   "code": "SANDBOX_NEXT_DAY",
+   "path": "/sandboxPerm/sandboxV2/nextDay",
+   "raw_path": "/sandboxPerm/sandboxV2/nextDay",
+   "match": "exact",
+   "refs": 0,
+   "note": "PC 2.7.91 SandboxV2Service.NEXT_DAY / SandboxV2NextDayRequest"
+  },
+  {
+   "code": "SANDBOX_RACING_BATTLE_FINISH",
+   "path": "/sandboxPerm/sandboxV2/racing/battleFinish",
+   "raw_path": "/sandboxPerm/sandboxV2/racing/battleFinish",
+   "match": "exact",
+   "refs": 0,
+   "note": "PC 2.7.91 SandboxV2Service.RACING_BATTLE_FINISH / SandboxV2RacingBattleFinishRequest"
+  },
+  {
+   "code": "SANDBOX_RACING_BATTLE_START",
+   "path": "/sandboxPerm/sandboxV2/racing/battleStart",
+   "raw_path": "/sandboxPerm/sandboxV2/racing/battleStart",
+   "match": "exact",
+   "refs": 0,
+   "note": "PC 2.7.91 SandboxV2Service.RACING_BATTLE_START / SandboxV2RacingBattleStartRequest"
+  },
+  {
+   "code": "SANDBOX_RACING_LEARN_TALENT",
+   "path": "/sandboxPerm/sandboxV2/racing/learnTalent",
+   "raw_path": "/sandboxPerm/sandboxV2/racing/learnTalent",
+   "match": "exact",
+   "refs": 0,
+   "note": "PC 2.7.91 SandboxV2Service.RACING_LEARN_TALENT / SandboxV2RacingLearnTalentRequest"
+  },
+  {
+   "code": "SANDBOX_RACING_REGISTER_RACER",
+   "path": "/sandboxPerm/sandboxV2/racing/register",
+   "raw_path": "/sandboxPerm/sandboxV2/racing/register",
+   "match": "exact",
+   "refs": 0,
+   "note": "PC 2.7.91 SandboxV2Service.RACING_REGISTER_RACER / SandboxV2RacingRegisterRequest"
+  },
+  {
+   "code": "SANDBOX_RACING_RELEASE_RACER",
+   "path": "/sandboxPerm/sandboxV2/racing/release",
+   "raw_path": "/sandboxPerm/sandboxV2/racing/release",
+   "match": "exact",
+   "refs": 0,
+   "note": "PC 2.7.91 SandboxV2Service.RACING_RELEASE_RACER / SandboxV2RacingReleaseRequest"
+  },
+  {
+   "code": "SANDBOX_RACING_SAVE_RACER_MARK",
+   "path": "/sandboxPerm/sandboxV2/racing/saveMark",
+   "raw_path": "/sandboxPerm/sandboxV2/racing/saveMark",
+   "match": "exact",
+   "refs": 0,
+   "note": "PC 2.7.91 SandboxV2Service.RACING_SAVE_RACER_MARK / SandboxV2RacingSaveMarkRequest"
+  },
+  {
+   "code": "SANDBOX_REMOVE_SUPPLY",
+   "path": "/sandboxPerm/sandboxV2/removeSupply",
+   "raw_path": "/sandboxPerm/sandboxV2/removeSupply",
+   "match": "exact",
+   "refs": 0,
+   "note": "PC 2.7.91 SandboxV2Service.REMOVE_SUPPLY / SandboxV2RemoveSupplyRequest"
+  },
+  {
+   "code": "SANDBOX_RIFT_CLOSE",
+   "path": "/sandboxPerm/sandboxV2/riftClose",
+   "raw_path": "/sandboxPerm/sandboxV2/riftClose",
+   "match": "exact",
+   "refs": 0,
+   "note": "PC 2.7.91 SandboxV2Service.RIFT_CLOSE / SandboxV2RiftCloseRequest"
+  },
+  {
+   "code": "SANDBOX_RIFT_CREATE",
+   "path": "/sandboxPerm/sandboxV2/riftCreate",
+   "raw_path": "/sandboxPerm/sandboxV2/riftCreate",
+   "match": "exact",
+   "refs": 0,
+   "note": "PC 2.7.91 SandboxV2Service.RIFT_CREATE / SandboxV2RiftCreateRequest"
+  },
+  {
+   "code": "SANDBOX_RIFT_SET_DIFFICULTY",
+   "path": "/sandboxPerm/sandboxV2/riftSetDifficulty",
+   "raw_path": "/sandboxPerm/sandboxV2/riftSetDifficulty",
+   "match": "exact",
+   "refs": 0,
+   "note": "PC 2.7.91 SandboxV2Service.RIFT_SET_DIFFICULTY / SandboxV2RiftSetDifficultyRequest"
+  },
+  {
+   "code": "SANDBOX_RIFT_SET_TEAM",
+   "path": "/sandboxPerm/sandboxV2/riftSetTeam",
+   "raw_path": "/sandboxPerm/sandboxV2/riftSetTeam",
+   "match": "exact",
+   "refs": 0,
+   "note": "PC 2.7.91 SandboxV2Service.RIFT_SET_TEAM / SandboxV2RiftSetTeamRequest"
+  },
+  {
+   "code": "SANDBOX_RIFT_SETTLE",
+   "path": "/sandboxPerm/sandboxV2/riftSettle",
+   "raw_path": "/sandboxPerm/sandboxV2/riftSettle",
+   "match": "exact",
+   "refs": 0,
+   "note": "PC 2.7.91 SandboxV2Service.RIFT_SETTLE / SandboxV2RiftSettleRequest"
+  },
+  {
+   "code": "SANDBOX_SET_SQUAD",
+   "path": "/sandboxPerm/sandboxV2/setSquad",
+   "raw_path": "/sandboxPerm/sandboxV2/setSquad",
+   "match": "exact",
+   "refs": 0,
+   "note": "PC 2.7.91 SandboxV2Service.SET_SQUAD / SandboxV2SetSquadRequest"
+  },
+  {
+   "code": "SANDBOX_SET_SUPPLY",
+   "path": "/sandboxPerm/sandboxV2/setSupply",
+   "raw_path": "/sandboxPerm/sandboxV2/setSupply",
+   "match": "exact",
+   "refs": 0,
+   "note": "PC 2.7.91 SandboxV2Service.SET_SUPPLY / SandboxV2SetSupplyRequest"
+  },
+  {
+   "code": "SANDBOX_SETTLE_CHALLENGE",
+   "path": "/sandboxPerm/sandboxV2/settleChallenge",
+   "raw_path": "/sandboxPerm/sandboxV2/settleChallenge",
+   "match": "exact",
+   "refs": 0,
+   "note": "PC 2.7.91 SandboxV2Service.SETTLE_CHALLENGE / SandboxV2ChallengeSettleRequest"
+  },
+  {
+   "code": "SANDBOX_SETTLE_DAY",
+   "path": "/sandboxPerm/sandboxV2/settleDay",
+   "raw_path": "/sandboxPerm/sandboxV2/settleDay",
+   "match": "exact",
+   "refs": 0,
+   "note": "PC 2.7.91 SandboxV2Service.SETTLE_DAY / SandboxV2SettleDayRequest"
+  },
+  {
+   "code": "SANDBOX_SETTLE_GAME",
+   "path": "/sandboxPerm/sandboxV2/settleGame",
+   "raw_path": "/sandboxPerm/sandboxV2/settleGame",
+   "match": "exact",
+   "refs": 0,
+   "note": "PC 2.7.91 SandboxV2Service.SETTLE_GAME / SandboxV2SettleGameRequest"
+  },
+  {
+   "code": "SANDBOX_SHOP_BUY",
+   "path": "/sandboxPerm/sandboxV2/shopBuy",
+   "raw_path": "/sandboxPerm/sandboxV2/shopBuy",
+   "match": "exact",
+   "refs": 0,
+   "note": "PC 2.7.91 SandboxV2Service.SHOP_BUY / SandboxV2ShopBuyRequest"
+  },
+  {
+   "code": "SANDBOX_EXPEDITION",
+   "path": "/sandboxPerm/sandboxV2/startMission",
+   "raw_path": "/sandboxPerm/sandboxV2/startMission",
+   "match": "exact",
+   "refs": 0,
+   "note": "PC 2.7.91 SandboxV2Service.EXPEDITION / SandboxV2ExpeditionRequest"
+  },
+  {
+   "code": "SANDBOX_EXPLORE_MODE",
+   "path": "/sandboxPerm/sandboxV2/switchMode",
+   "raw_path": "/sandboxPerm/sandboxV2/switchMode",
+   "match": "exact",
+   "refs": 0,
+   "note": "PC 2.7.91 SandboxV2Service.EXPLORE_MODE / SandboxV2ExploreModeRequest"
+  },
+  {
+   "code": "SANDBOX_TO_LOAD",
+   "path": "/sandboxPerm/sandboxV2/toLoad",
+   "raw_path": "/sandboxPerm/sandboxV2/toLoad",
+   "match": "exact",
+   "refs": 0,
+   "note": "国服 2024-05-02 toLoad 请求与回包抓包 / PC 2.7.91 SandboxV2LoadArchiveRequest"
+  },
+  {
+   "code": "SANDBOX_UNLOCK_TECH",
+   "path": "/sandboxPerm/sandboxV2/unlockTech",
+   "raw_path": "/sandboxPerm/sandboxV2/unlockTech",
+   "match": "exact",
+   "refs": 0,
+   "note": "PC 2.7.91 SandboxV2Service.UNLOCK_TECH / SandboxV2ScienceUnlockRequest"
+  },
+  {
    "code": "CROSS_APP_SHARE_CONFIRM_SHARE_MISSION",
    "path": "/share/confirmShareMission",
    "raw_path": "/share/confirmShareMission",

@@ -55,6 +55,7 @@ pub(super) struct ShardResources {
     pub(super) autochess: Option<Arc<dtnext_rules::autochess::AutoChessData>>,
     pub(super) autochess_season: Option<Arc<dtnext_rules::autochess::AutoChessData>>,
     pub(super) autochess_rooms: Option<Arc<super::autochess::rooms::RoomJournal>>,
+    pub(super) sandbox_v2: Option<dtnext_rules::sandbox_v2::Content>,
     pub(super) rlv2_map: dtnext_rules::rlv2_map::MapConfig,
     pub(super) rlv2_pools: dtnext_rules::rlv2_pools::PoolConfig,
     /// 缺失时禁用干员凭证池，其余凭证照常。
@@ -312,6 +313,15 @@ impl ShardResources {
             };
 
         let package = options.package.clone();
+        let sandbox_v2 = package.as_deref().and_then(|package| {
+            match dtnext_rules::sandbox_v2::Content::load(package) {
+                Ok(content) => content,
+                Err(error) => {
+                    tracing::warn!(%error, "无法加载沙洲遗闻内容");
+                    None
+                }
+            }
+        });
         let autochess_gate = options.autochess_hidden_boss.clone()
             .map(serde_json::from_value).transpose()
             .context("parse autochess_hidden_boss")?;
@@ -439,6 +449,7 @@ impl ShardResources {
             autochess,
             autochess_season,
             autochess_rooms,
+            sandbox_v2,
             rlv2_map,
             rlv2_pools,
             voucher,

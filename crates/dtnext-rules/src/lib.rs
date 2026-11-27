@@ -112,6 +112,7 @@ pub mod rlv2;
 pub mod rlv2_map;
 pub mod rlv2_pools;
 pub mod rlv2_settle;
+pub mod sandbox_v2;
 pub mod rune;
 pub mod room;
 pub mod room_speed;

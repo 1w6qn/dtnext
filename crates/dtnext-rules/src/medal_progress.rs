@@ -708,6 +708,15 @@ fn counter_key(template: &str, param: &[String]) -> Option<String> {
         | "BuildingRecycleProductCount"
         | "TotalCheckinCount"
         | "FullPotentialOverflow" => Some(template.to_string()),
+        "Sbv2BattleFinishWithChar" => {
+            let topic = param.first().filter(|id| !id.is_empty())?;
+            let char_id = param.get(1).filter(|id| !id.is_empty())?;
+            Some(format!("{template}|{topic}|{char_id}"))
+        }
+        "Sbv2PassRiftCount" => {
+            let topic = param.first().filter(|id| !id.is_empty())?;
+            Some(format!("{template}|{topic}"))
+        }
         "PermUpgrade" | "UseAlchemy" | "Rlv2Recruit" | "Rlv2PassZone" | "Rlv2FinishBattleWithSpecChar" | "Rlv2PassNode"
             if param.first().is_some_and(|theme| theme == "rogue_4") =>
         {
@@ -952,6 +961,23 @@ fn bump_counter(state: &mut PlayerState, key: &str, delta: i64) {
     }
     let next = counter_value(state, key).saturating_add(delta);
     let _ = crate::ext::ext_set_i64(state, &["medal", "counters", key], next);
+}
+
+pub(crate) fn record_sandbox_v2(state: &mut PlayerState, topic: &str, char_id: Option<&str>) {
+    let key = match char_id {
+        Some(id) => format!("Sbv2BattleFinishWithChar|{topic}|{id}"),
+        None => format!("Sbv2PassRiftCount|{topic}"),
+    };
+    bump_counter(state, &key, 1);
+}
+
+pub(crate) fn record_sandbox_v2_catch(state: &mut PlayerState, topic: &str, item: &str, count: i64) {
+    if count <= 0 {
+        return;
+    }
+    let path = &["medal", "sandboxV2Catches", topic, item];
+    let total = crate::ext::ext_get_i64(state, path).unwrap_or(0).saturating_add(count);
+    let _ = crate::ext::ext_set_i64(state, path, total);
 }
 
 pub(crate) fn record_rlv2_weather_clear(
@@ -1902,7 +1928,6 @@ fn evaluate(
     }
 }
 /// 生息演算 V2（沙洲遗闻）主题分区：`sandboxPerm.template.SANDBOX_V2.<主题>`。
-/// 本仓未实现 sbv 玩法路由，该分区只可能来自导入档；缺失时返回 None（不建勋章条目）。
 fn sandbox_v2_topic(state: &mut PlayerState, theme: &str) -> Option<Value> {
     state.get(&["sandboxPerm", "template", "SANDBOX_V2", theme])
 }
@@ -2235,6 +2260,10 @@ fn evaluate_progress(
             let level = rlv2_bp_level(pkg, theme, row.bp_point);
             Some((level, target))
         }
+        "Sbv2BattleFinishWithChar" | "Sbv2PassRiftCount" => {
+            let index = if template == "Sbv2BattleFinishWithChar" { 2 } else { 1 };
+            progress_pair(counter_progress(ctx, state, template, param, param_num(param, index, 0))?)
+        }
         "Sbv2UpgradeBase" => {
             // param = [主题, 目标等级]；进度 = 驻扎地等级 base.baseLv（客户端 BaseInfo.baseLv）。
             let theme = param.first().map(String::as_str).unwrap_or("");
@@ -2346,7 +2375,7 @@ fn evaluate_progress(
             // ① main.stage.node[*].animal[].enemy[]——兽栏已放入的猎获动物（官方真实档 1002.json
             //    HOME 节点含 sandbox_1_animal_7 count=1，且该档 _09 已达成）；
             // ② build.animal——背包里的动物道具库存（同上真实档 6 键值全 0）。
-            // 官方没有「累计捕捉数」字段，两者之和只是下界；点亮门槛 1 时足够。
+            // 导入档仅能从兽栏和仓库取下界。新捕捉记录可能与这两处重叠。
             let theme = param.first().map(String::as_str).unwrap_or("");
             let target = param_num(param, 1, 0);
             if theme.is_empty() || target <= 0 {
@@ -2398,7 +2427,12 @@ fn evaluate_progress(
                     caught += count.as_i64().unwrap_or(0);
                 }
             }
-            Some((caught, target))
+            let recorded = crate::ext::ext_get(state, &["medal", "sandboxV2Catches", theme]);
+            let recorded = recorded.as_ref().and_then(Value::as_object).into_iter().flatten()
+                .filter(|(id, _)| in_wanted(id))
+                .filter_map(|(_, count)| count.as_i64())
+                .fold(0i64, i64::saturating_add);
+            Some((caught.max(recorded), target))
         }
         "Sbv2UnlockTech" => {
             // param = [主题, 科技节点数]；进度 = tech.unlock 的长度（已点亮技术脉络节点）。
@@ -3372,6 +3406,7 @@ enum MedalScope<'a> {
     Volcano,
     Rl04Progress,
     Rl06Ending,
+    SandboxV2(&'a str),
 }
 
 impl MedalScope<'_> {
@@ -3460,6 +3495,8 @@ impl MedalScope<'_> {
                 matches!(def.template.as_str(), "Rlv2EndingCollect" | "Rlv2EndingWithModeGrade")
                     && def.params.first().is_some_and(|theme| theme == "rogue_6")
             }
+            Self::SandboxV2(topic) => def.template.starts_with("Sbv2")
+                && def.params.first().is_some_and(|id| id == topic),
             Self::ActivityShop(shop) => {
                 def.template == "ActivityCoinCost"
                     && ((shop == "shop_act11d0" && def.id == "medal_activity_11d0_09")
@@ -3480,6 +3517,13 @@ impl MedalScope<'_> {
             }
         }
     }
+}
+
+pub(crate) fn settle_sandbox_v2_medals(
+    state: &mut PlayerState, pkg: &Package, now: i64, topic: &str,
+) -> Result<(), RuleError> {
+    refresh_medals_inner(state, pkg, now, MedalScope::SandboxV2(topic))?;
+    Ok(())
 }
 
 pub(crate) fn settle_rl04_medals(

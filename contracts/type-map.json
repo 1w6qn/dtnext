@@ -7,14 +7,14 @@
     "classes": 24518,
     "request_classes": 747,
     "response_classes": 686,
-    "paths": 604,
-    "both": 459,
+    "paths": 648,
+    "both": 503,
     "request_only": 3,
     "response_only": 2,
     "unmatched": 140,
     "bind_pairs": 13,
     "bind_hits": 13,
-    "manual_overrides": 320
+    "manual_overrides": 364
   },
   "ground_truth": [
     {
@@ -15004,6 +15004,1626 @@
       },
       "envelope": "delta",
       "evidence": "2.7.71 Torappu/RuneStartBattleRequest.cs 与 RuneStartBattleResponse.cs；2.7.91 PC 原生元数据交叉核验。Rune 的词序为 StartBattle/FinishBattle，不能按路径 battleStart/battleFinish 后缀匹配 HandBookAddonStage。start 请求继承 CommonStartBattleRequest，另有 rune:List<string>、isPractice:bool；finish 请求继承 CommonFinishBattleRequest，另有 battleLog:string；finish 响应继承 CommonFinishBattleResponse，另有 score/from/to:int。"
+    },
+    {
+      "path": "/sandboxPerm/changeTopic",
+      "request": {
+        "class": "SandboxPermChangeTopicRequest",
+        "confidence": "manual-override",
+        "base": null,
+        "fields": [
+          {
+            "name": "topicId",
+            "ty": "string"
+          }
+        ]
+      },
+      "response": {
+        "class": "SandboxPermChangeTopicResponse",
+        "confidence": "manual-override",
+        "base": "PlayerDeltaResponse",
+        "fields": [
+          {
+            "name": "result",
+            "ty": "int"
+          },
+          {
+            "name": "playerDataDelta",
+            "ty": "PlayerDataDelta"
+          }
+        ]
+      },
+      "envelope": "delta",
+      "evidence": "PC 2.7.91 SandboxPermService.CHANGE_TOPIC / SandboxPermChangeTopicRequest"
+    },
+    {
+      "path": "/sandboxPerm/pinTopic",
+      "request": {
+        "class": "SandboxPermPinTopicRequest",
+        "confidence": "manual-override",
+        "base": null,
+        "fields": [
+          {
+            "name": "topicId",
+            "ty": "string"
+          }
+        ]
+      },
+      "response": {
+        "class": "SandboxPermPinTopicResponse",
+        "confidence": "manual-override",
+        "base": "PlayerDeltaResponse",
+        "fields": [
+          {
+            "name": "playerDataDelta",
+            "ty": "PlayerDataDelta"
+          }
+        ]
+      },
+      "envelope": "delta",
+      "evidence": "PC 2.7.91 SandboxPermService.PIN_TOPIC / SandboxPermPinTopicRequest"
+    },
+    {
+      "path": "/sandboxPerm/sandboxV2/alchemy",
+      "request": {
+        "class": "SandboxV2AlchemyRequest",
+        "confidence": "manual-override",
+        "base": null,
+        "fields": [
+          {
+            "name": "topicId",
+            "ty": "string"
+          },
+          {
+            "name": "recipeId",
+            "ty": "string"
+          },
+          {
+            "name": "count",
+            "ty": "int"
+          }
+        ]
+      },
+      "response": {
+        "class": "SandboxV2AlchemyResponse",
+        "confidence": "manual-override",
+        "base": "PlayerDeltaResponse",
+        "fields": [
+          {
+            "name": "item",
+            "ty": "SandboxV2CommonRewardItem"
+          },
+          {
+            "name": "playerDataDelta",
+            "ty": "PlayerDataDelta"
+          }
+        ]
+      },
+      "envelope": "delta",
+      "evidence": "PC 2.7.91 SandboxV2Service.WORKBENCH_ALCHEMY / SandboxV2AlchemyRequest"
+    },
+    {
+      "path": "/sandboxPerm/sandboxV2/baseUpgrade",
+      "request": {
+        "class": "SandboxV2BasementUpgradeRequest",
+        "confidence": "manual-override",
+        "base": null,
+        "fields": [
+          {
+            "name": "topicId",
+            "ty": "string"
+          }
+        ]
+      },
+      "response": {
+        "class": "SandboxV2BasementUpgradeResponse",
+        "confidence": "manual-override",
+        "base": "PlayerDeltaResponse",
+        "fields": [
+          {
+            "name": "playerDataDelta",
+            "ty": "PlayerDataDelta"
+          }
+        ]
+      },
+      "envelope": "delta",
+      "evidence": "PC 2.7.91 SandboxV2Service.BASEMENT_UPGRADE / SandboxV2BasementUpgradeRequest"
+    },
+    {
+      "path": "/sandboxPerm/sandboxV2/battleFinish",
+      "request": {
+        "class": "SandboxV2BattleFinishRequest",
+        "confidence": "manual-override",
+        "base": "CommonFinishBattleRequest",
+        "fields": [
+          {
+            "name": "topicId",
+            "ty": "string"
+          },
+          {
+            "name": "sandboxV2Data",
+            "ty": "SandboxOutput"
+          },
+          {
+            "name": "data",
+            "ty": "string"
+          },
+          {
+            "name": "battleData",
+            "ty": "BattleDataInRequest"
+          }
+        ]
+      },
+      "response": {
+        "class": "SandboxV2BattleFinishResponse",
+        "confidence": "manual-override",
+        "base": "CommonFinishBattleResponse",
+        "fields": [
+          {
+            "name": "result",
+            "ty": "int"
+          },
+          {
+            "name": "success",
+            "ty": "bool"
+          },
+          {
+            "name": "isEnemyRush",
+            "ty": "bool"
+          },
+          {
+            "name": "enemyRushCount",
+            "ty": "List<int>"
+          },
+          {
+            "name": "rewards",
+            "ty": "List<SandboxV2CommonRewardItem>"
+          },
+          {
+            "name": "randomRewards",
+            "ty": "List<SandboxV2CommonRewardItem>"
+          },
+          {
+            "name": "playerDataDelta",
+            "ty": "PlayerDataDelta"
+          }
+        ]
+      },
+      "envelope": "delta",
+      "evidence": "PC 2.7.91 SandboxV2Service.BATTLE_FINISH / SandboxV2BattleFinishRequest"
+    },
+    {
+      "path": "/sandboxPerm/sandboxV2/battleStart",
+      "request": {
+        "class": "SandboxV2BattleStartRequest",
+        "confidence": "manual-override",
+        "base": null,
+        "fields": [
+          {
+            "name": "topicId",
+            "ty": "string"
+          },
+          {
+            "name": "nodeId",
+            "ty": "string"
+          },
+          {
+            "name": "squadIdx",
+            "ty": "int"
+          }
+        ]
+      },
+      "response": {
+        "class": "SandboxV2BattleStartResponse",
+        "confidence": "manual-override",
+        "base": "CommonStartBattleResponse",
+        "fields": [
+          {
+            "name": "battleId",
+            "ty": "string"
+          },
+          {
+            "name": "result",
+            "ty": "int"
+          },
+          {
+            "name": "isEnemyRush",
+            "ty": "bool"
+          },
+          {
+            "name": "extraRunes",
+            "ty": "List<string>"
+          },
+          {
+            "name": "lureInsect",
+            "ty": "List<string>"
+          },
+          {
+            "name": "shinyAnimals",
+            "ty": "Dictionary<string, int>"
+          },
+          {
+            "name": "shinyUniEnemy",
+            "ty": "List<string>"
+          },
+          {
+            "name": "playerDataDelta",
+            "ty": "PlayerDataDelta"
+          }
+        ]
+      },
+      "envelope": "delta",
+      "evidence": "PC 2.7.91 SandboxV2Service.BATTLE_START / SandboxV2BattleStartRequest"
+    },
+    {
+      "path": "/sandboxPerm/sandboxV2/build",
+      "request": {
+        "class": "SandboxV2CraftRequest",
+        "confidence": "manual-override",
+        "base": null,
+        "fields": [
+          {
+            "name": "topicId",
+            "ty": "string"
+          },
+          {
+            "name": "itemId",
+            "ty": "string"
+          },
+          {
+            "name": "count",
+            "ty": "int"
+          },
+          {
+            "name": "autoSquad",
+            "ty": "bool"
+          }
+        ]
+      },
+      "response": {
+        "class": "SandboxV2CraftResponse",
+        "confidence": "manual-override",
+        "base": "PlayerDeltaResponse",
+        "fields": [
+          {
+            "name": "item",
+            "ty": "SandboxV2CommonRewardItem"
+          },
+          {
+            "name": "toSquad",
+            "ty": "bool"
+          },
+          {
+            "name": "playerDataDelta",
+            "ty": "PlayerDataDelta"
+          }
+        ]
+      },
+      "envelope": "delta",
+      "evidence": "PC 2.7.91 SandboxV2Service.WORKBENCH_CRAFT / SandboxV2CraftRequest"
+    },
+    {
+      "path": "/sandboxPerm/sandboxV2/cook",
+      "request": {
+        "class": "SandboxV2CookFoodRequest",
+        "confidence": "manual-override",
+        "base": null,
+        "fields": [
+          {
+            "name": "topicId",
+            "ty": "string"
+          },
+          {
+            "name": "main",
+            "ty": "List<string>"
+          },
+          {
+            "name": "sub",
+            "ty": "List<string>"
+          },
+          {
+            "name": "count",
+            "ty": "int"
+          }
+        ]
+      },
+      "response": {
+        "class": "SandboxV2CookFoodResponse",
+        "confidence": "manual-override",
+        "base": "PlayerDeltaResponse",
+        "fields": [
+          {
+            "name": "instId",
+            "ty": "string"
+          },
+          {
+            "name": "food",
+            "ty": "PlayerSandboxV2.Cook.Food"
+          },
+          {
+            "name": "newBook",
+            "ty": "bool"
+          },
+          {
+            "name": "playerDataDelta",
+            "ty": "PlayerDataDelta"
+          }
+        ]
+      },
+      "envelope": "delta",
+      "evidence": "PC 2.7.91 SandboxV2Service.COOK_FOOD / SandboxV2CookFoodRequest"
+    },
+    {
+      "path": "/sandboxPerm/sandboxV2/createGame",
+      "request": {
+        "class": "SandboxV2CreateGameRequest",
+        "confidence": "manual-override",
+        "base": null,
+        "fields": [
+          {
+            "name": "topicId",
+            "ty": "string"
+          }
+        ]
+      },
+      "response": {
+        "class": "SandboxV2CreateGameResponse",
+        "confidence": "manual-override",
+        "base": "PlayerDeltaResponse",
+        "fields": [
+          {
+            "name": "playerDataDelta",
+            "ty": "PlayerDataDelta"
+          }
+        ]
+      },
+      "envelope": "delta",
+      "evidence": "PC 2.7.91 SandboxV2Service.CREATE_GAME / SandboxV2CreateGameRequest"
+    },
+    {
+      "path": "/sandboxPerm/sandboxV2/discardAp",
+      "request": {
+        "class": "SandboxV2DiscardApRequest",
+        "confidence": "manual-override",
+        "base": null,
+        "fields": [
+          {
+            "name": "topicId",
+            "ty": "string"
+          }
+        ]
+      },
+      "response": {
+        "class": "SandboxV2DiscardApResponse",
+        "confidence": "manual-override",
+        "base": "PlayerDeltaResponse",
+        "fields": [
+          {
+            "name": "playerDataDelta",
+            "ty": "PlayerDataDelta"
+          }
+        ]
+      },
+      "envelope": "delta",
+      "evidence": "PC 2.7.91 SandboxV2Service.DISCARD_AP / SandboxV2DiscardApRequest"
+    },
+    {
+      "path": "/sandboxPerm/sandboxV2/eatFood",
+      "request": {
+        "class": "SandboxV2DineRequest",
+        "confidence": "manual-override",
+        "base": null,
+        "fields": [
+          {
+            "name": "topicId",
+            "ty": "string"
+          },
+          {
+            "name": "charInstId",
+            "ty": "int"
+          },
+          {
+            "name": "foodInstId",
+            "ty": "string"
+          }
+        ]
+      },
+      "response": {
+        "class": "SandboxV2DineResponse",
+        "confidence": "manual-override",
+        "base": "PlayerDeltaResponse",
+        "fields": [
+          {
+            "name": "playerDataDelta",
+            "ty": "PlayerDataDelta"
+          }
+        ]
+      },
+      "envelope": "delta",
+      "evidence": "PC 2.7.91 SandboxV2Service.COOK_DINE / SandboxV2DineRequest"
+    },
+    {
+      "path": "/sandboxPerm/sandboxV2/enterChallenge",
+      "request": {
+        "class": "SandboxV2StartChallengeRequest",
+        "confidence": "manual-override",
+        "base": null,
+        "fields": [
+          {
+            "name": "topicId",
+            "ty": "string"
+          }
+        ]
+      },
+      "response": {
+        "class": "SandboxV2StartChallengeResponse",
+        "confidence": "manual-override",
+        "base": "PlayerDeltaResponse",
+        "fields": [
+          {
+            "name": "playerDataDelta",
+            "ty": "PlayerDataDelta"
+          }
+        ]
+      },
+      "envelope": "delta",
+      "evidence": "PC 2.7.91 SandboxV2Service.START_CHALLENGE / SandboxV2StartChallengeRequest"
+    },
+    {
+      "path": "/sandboxPerm/sandboxV2/eventChoice",
+      "request": {
+        "class": "SandboxV2EventChoiceRequest",
+        "confidence": "manual-override",
+        "base": null,
+        "fields": [
+          {
+            "name": "topicId",
+            "ty": "string"
+          },
+          {
+            "name": "nodeId",
+            "ty": "string"
+          },
+          {
+            "name": "eventId",
+            "ty": "string"
+          },
+          {
+            "name": "choiceId",
+            "ty": "string"
+          }
+        ]
+      },
+      "response": {
+        "class": "SandboxV2EventChoiceResponse",
+        "confidence": "manual-override",
+        "base": "PlayerDeltaResponse",
+        "fields": [
+          {
+            "name": "success",
+            "ty": "bool"
+          },
+          {
+            "name": "items",
+            "ty": "List<RewardItemModel>"
+          },
+          {
+            "name": "finish",
+            "ty": "bool"
+          },
+          {
+            "name": "playerDataDelta",
+            "ty": "PlayerDataDelta"
+          }
+        ]
+      },
+      "envelope": "delta",
+      "evidence": "PC 2.7.91 SandboxV2Service.EVENT_CHOICE / SandboxV2EventChoiceRequest"
+    },
+    {
+      "path": "/sandboxPerm/sandboxV2/exitChallenge",
+      "request": {
+        "class": "SandboxV2ChallengeExitRequest",
+        "confidence": "manual-override",
+        "base": null,
+        "fields": [
+          {
+            "name": "topicId",
+            "ty": "string"
+          }
+        ]
+      },
+      "response": {
+        "class": "SandboxV2ChallengeExitResponse",
+        "confidence": "manual-override",
+        "base": "PlayerDeltaResponse",
+        "fields": [
+          {
+            "name": "playerDataDelta",
+            "ty": "PlayerDataDelta"
+          }
+        ]
+      },
+      "envelope": "delta",
+      "evidence": "PC 2.7.91 SandboxV2Service.EXIT_CHALLENGE / SandboxV2ChallengeExitRequest"
+    },
+    {
+      "path": "/sandboxPerm/sandboxV2/extract",
+      "request": {
+        "class": "SandboxV2CookDrinkRequest",
+        "confidence": "manual-override",
+        "base": null,
+        "fields": [
+          {
+            "name": "topicId",
+            "ty": "string"
+          },
+          {
+            "name": "material",
+            "ty": "List<SandboxV2CookDrinkItem>"
+          },
+          {
+            "name": "food",
+            "ty": "List<SandboxV2CookDrinkItem>"
+          }
+        ]
+      },
+      "response": {
+        "class": "SandboxV2CookDrinkResponse",
+        "confidence": "manual-override",
+        "base": "PlayerDeltaResponse",
+        "fields": [
+          {
+            "name": "item",
+            "ty": "SandboxV2CommonRewardItem"
+          },
+          {
+            "name": "playerDataDelta",
+            "ty": "PlayerDataDelta"
+          }
+        ]
+      },
+      "envelope": "delta",
+      "evidence": "PC 2.7.91 SandboxV2Service.COOK_DRINK / SandboxV2CookDrinkRequest"
+    },
+    {
+      "path": "/sandboxPerm/sandboxV2/getChallengeReward",
+      "request": {
+        "class": "SandboxV2GetChallengeRewardRequest",
+        "confidence": "manual-override",
+        "base": null,
+        "fields": [
+          {
+            "name": "topicId",
+            "ty": "string"
+          },
+          {
+            "name": "rewardIds",
+            "ty": "List<string>"
+          }
+        ]
+      },
+      "response": {
+        "class": "SandboxV2GetChallengeRewardResponse",
+        "confidence": "manual-override",
+        "base": "PlayerDeltaResponse",
+        "fields": [
+          {
+            "name": "items",
+            "ty": "List<RewardItem>"
+          },
+          {
+            "name": "playerDataDelta",
+            "ty": "PlayerDataDelta"
+          }
+        ]
+      },
+      "envelope": "delta",
+      "evidence": "PC 2.7.91 SandboxV2Service.GET_CHALLENGE_REWARD / SandboxV2GetChallengeRewardRequest"
+    },
+    {
+      "path": "/sandboxPerm/sandboxV2/guideLoad",
+      "request": {
+        "class": "SandboxV2GuideLoadRequest",
+        "confidence": "manual-override",
+        "base": null,
+        "fields": [
+          {
+            "name": "topicId",
+            "ty": "string"
+          }
+        ]
+      },
+      "response": {
+        "class": "SandboxV2GuideLoadResponse",
+        "confidence": "manual-override",
+        "base": "PlayerDeltaResponse",
+        "fields": [
+          {
+            "name": "playerDataDelta",
+            "ty": "PlayerDataDelta"
+          }
+        ]
+      },
+      "envelope": "delta",
+      "evidence": "PC 2.7.91 SandboxV2Service.GUIDE_LOAD / SandboxV2GuideLoadRequest"
+    },
+    {
+      "path": "/sandboxPerm/sandboxV2/homeBuildSave",
+      "request": {
+        "class": "SandboxV2ConstructOperationRequest",
+        "confidence": "manual-override",
+        "base": null,
+        "fields": [
+          {
+            "name": "topicId",
+            "ty": "string"
+          },
+          {
+            "name": "nodeId",
+            "ty": "string"
+          },
+          {
+            "name": "operation",
+            "ty": "JArray"
+          },
+          {
+            "name": "catchedAnimals",
+            "ty": "Dictionary<int, Dictionary<string, int>>"
+          }
+        ]
+      },
+      "response": {
+        "class": "SandboxV2ConstructOperationResponse",
+        "confidence": "manual-override",
+        "base": "PlayerDeltaResponse",
+        "fields": [
+          {
+            "name": "playerDataDelta",
+            "ty": "PlayerDataDelta"
+          }
+        ]
+      },
+      "envelope": "delta",
+      "evidence": "PC 2.7.91 SandboxV2Service.CONSTRUCT_SAVE / SandboxV2ConstructOperationRequest"
+    },
+    {
+      "path": "/sandboxPerm/sandboxV2/load",
+      "request": {
+        "class": "SandboxV2ReadArchiveRequest",
+        "confidence": "manual-override",
+        "base": null,
+        "fields": [
+          {
+            "name": "topicId",
+            "ty": "string"
+          },
+          {
+            "name": "day",
+            "ty": "int"
+          }
+        ]
+      },
+      "response": {
+        "class": "SandboxV2ReadArchiveResponse",
+        "confidence": "manual-override",
+        "base": "PlayerDeltaResponse",
+        "fields": [
+          {
+            "name": "playerDataDelta",
+            "ty": "PlayerDataDelta"
+          }
+        ]
+      },
+      "envelope": "delta",
+      "evidence": "PC 2.7.91 SandboxV2Service.READ_ARCHIVE / SandboxV2ReadArchiveRequest"
+    },
+    {
+      "path": "/sandboxPerm/sandboxV2/monthBattleFinish",
+      "request": {
+        "class": "SandboxV2BattleFinishRequest",
+        "confidence": "manual-override",
+        "base": "CommonFinishBattleRequest",
+        "fields": [
+          {
+            "name": "topicId",
+            "ty": "string"
+          },
+          {
+            "name": "sandboxV2Data",
+            "ty": "SandboxOutput"
+          },
+          {
+            "name": "data",
+            "ty": "string"
+          },
+          {
+            "name": "battleData",
+            "ty": "BattleDataInRequest"
+          }
+        ]
+      },
+      "response": {
+        "class": "SandboxV2MonthBattleFinishResponse",
+        "confidence": "manual-override",
+        "base": "CommonFinishBattleResponse",
+        "fields": [
+          {
+            "name": "result",
+            "ty": "int"
+          },
+          {
+            "name": "success",
+            "ty": "bool"
+          },
+          {
+            "name": "enemyRushCount",
+            "ty": "List<int>"
+          },
+          {
+            "name": "firstPass",
+            "ty": "bool"
+          },
+          {
+            "name": "playerDataDelta",
+            "ty": "PlayerDataDelta"
+          }
+        ]
+      },
+      "envelope": "delta",
+      "evidence": "PC 2.7.91 SandboxV2Service.MONTH_BATTLE_FINISH / SandboxV2BattleFinishRequest"
+    },
+    {
+      "path": "/sandboxPerm/sandboxV2/monthBattleStart",
+      "request": {
+        "class": "SandboxV2MonthBattleStartRequest",
+        "confidence": "manual-override",
+        "base": null,
+        "fields": [
+          {
+            "name": "topicId",
+            "ty": "string"
+          },
+          {
+            "name": "squadIdx",
+            "ty": "int"
+          },
+          {
+            "name": "monthRushId",
+            "ty": "string"
+          }
+        ]
+      },
+      "response": {
+        "class": "SandboxV2MonthBattleStartResponse",
+        "confidence": "manual-override",
+        "base": "CommonStartBattleResponse",
+        "fields": [
+          {
+            "name": "battleId",
+            "ty": "string"
+          },
+          {
+            "name": "result",
+            "ty": "int"
+          },
+          {
+            "name": "extraRunes",
+            "ty": "List<string>"
+          },
+          {
+            "name": "playerDataDelta",
+            "ty": "PlayerDataDelta"
+          }
+        ]
+      },
+      "envelope": "delta",
+      "evidence": "PC 2.7.91 SandboxV2Service.MONTH_BATTLE_START / SandboxV2MonthBattleStartRequest"
+    },
+    {
+      "path": "/sandboxPerm/sandboxV2/nextDay",
+      "request": {
+        "class": "SandboxV2NextDayRequest",
+        "confidence": "manual-override",
+        "base": null,
+        "fields": [
+          {
+            "name": "topicId",
+            "ty": "string"
+          }
+        ]
+      },
+      "response": {
+        "class": "SandboxV2NextDayResponse",
+        "confidence": "manual-override",
+        "base": "PlayerDeltaResponse",
+        "fields": [
+          {
+            "name": "playerDataDelta",
+            "ty": "PlayerDataDelta"
+          }
+        ]
+      },
+      "envelope": "delta",
+      "evidence": "PC 2.7.91 SandboxV2Service.NEXT_DAY / SandboxV2NextDayRequest"
+    },
+    {
+      "path": "/sandboxPerm/sandboxV2/racing/battleFinish",
+      "request": {
+        "class": "SandboxV2RacingBattleFinishRequest",
+        "confidence": "manual-override",
+        "base": "CommonFinishBattleRequest",
+        "fields": [
+          {
+            "name": "topicId",
+            "ty": "string"
+          },
+          {
+            "name": "racingData",
+            "ty": "RacingOutput"
+          },
+          {
+            "name": "data",
+            "ty": "string"
+          },
+          {
+            "name": "battleData",
+            "ty": "BattleDataInRequest"
+          }
+        ]
+      },
+      "response": {
+        "class": "SandboxV2RacingBattleFinishResponse",
+        "confidence": "manual-override",
+        "base": "CommonFinishBattleResponse",
+        "fields": [
+          {
+            "name": "result",
+            "ty": "int"
+          },
+          {
+            "name": "giveUp",
+            "ty": "bool"
+          },
+          {
+            "name": "myRacer",
+            "ty": "string"
+          },
+          {
+            "name": "myMedalId",
+            "ty": "string"
+          },
+          {
+            "name": "rankList",
+            "ty": "List<RacerInfo>"
+          },
+          {
+            "name": "isNewBest",
+            "ty": "bool"
+          },
+          {
+            "name": "bestTime",
+            "ty": "int"
+          },
+          {
+            "name": "rewards",
+            "ty": "List<SandboxV2CommonRewardItem>"
+          },
+          {
+            "name": "playerDataDelta",
+            "ty": "PlayerDataDelta"
+          }
+        ]
+      },
+      "envelope": "delta",
+      "evidence": "PC 2.7.91 SandboxV2Service.RACING_BATTLE_FINISH / SandboxV2RacingBattleFinishRequest"
+    },
+    {
+      "path": "/sandboxPerm/sandboxV2/racing/battleStart",
+      "request": {
+        "class": "SandboxV2RacingBattleStartRequest",
+        "confidence": "manual-override",
+        "base": null,
+        "fields": [
+          {
+            "name": "topicId",
+            "ty": "string"
+          },
+          {
+            "name": "nodeId",
+            "ty": "string"
+          },
+          {
+            "name": "instId",
+            "ty": "string"
+          }
+        ]
+      },
+      "response": {
+        "class": "SandboxV2RacingBattleStartResponse",
+        "confidence": "manual-override",
+        "base": "CommonStartBattleResponse",
+        "fields": [
+          {
+            "name": "battleId",
+            "ty": "string"
+          },
+          {
+            "name": "result",
+            "ty": "int"
+          },
+          {
+            "name": "myRacer",
+            "ty": "string"
+          },
+          {
+            "name": "racers",
+            "ty": "List<RacerInfo>"
+          },
+          {
+            "name": "extraRunes",
+            "ty": "List<string>"
+          },
+          {
+            "name": "playerDataDelta",
+            "ty": "PlayerDataDelta"
+          }
+        ]
+      },
+      "envelope": "delta",
+      "evidence": "PC 2.7.91 SandboxV2Service.RACING_BATTLE_START / SandboxV2RacingBattleStartRequest"
+    },
+    {
+      "path": "/sandboxPerm/sandboxV2/racing/learnTalent",
+      "request": {
+        "class": "SandboxV2RacingLearnTalentRequest",
+        "confidence": "manual-override",
+        "base": null,
+        "fields": [
+          {
+            "name": "topicId",
+            "ty": "string"
+          },
+          {
+            "name": "instId",
+            "ty": "string"
+          }
+        ]
+      },
+      "response": {
+        "class": "SandboxV2RacingLearnTalentResponse",
+        "confidence": "manual-override",
+        "base": "PlayerDeltaResponse",
+        "fields": [
+          {
+            "name": "instId",
+            "ty": "string"
+          },
+          {
+            "name": "talent",
+            "ty": "string"
+          },
+          {
+            "name": "playerDataDelta",
+            "ty": "PlayerDataDelta"
+          }
+        ]
+      },
+      "envelope": "delta",
+      "evidence": "PC 2.7.91 SandboxV2Service.RACING_LEARN_TALENT / SandboxV2RacingLearnTalentRequest"
+    },
+    {
+      "path": "/sandboxPerm/sandboxV2/racing/register",
+      "request": {
+        "class": "SandboxV2RacingRegisterRequest",
+        "confidence": "manual-override",
+        "base": null,
+        "fields": [
+          {
+            "name": "topicId",
+            "ty": "string"
+          },
+          {
+            "name": "instId",
+            "ty": "string"
+          }
+        ]
+      },
+      "response": {
+        "class": "SandboxV2RacingRegisterResponse",
+        "confidence": "manual-override",
+        "base": "PlayerDeltaResponse",
+        "fields": [
+          {
+            "name": "name",
+            "ty": "PlayerSandboxV2.Racing.RacerName"
+          },
+          {
+            "name": "playerDataDelta",
+            "ty": "PlayerDataDelta"
+          }
+        ]
+      },
+      "envelope": "delta",
+      "evidence": "PC 2.7.91 SandboxV2Service.RACING_REGISTER_RACER / SandboxV2RacingRegisterRequest"
+    },
+    {
+      "path": "/sandboxPerm/sandboxV2/racing/release",
+      "request": {
+        "class": "SandboxV2RacingReleaseRequest",
+        "confidence": "manual-override",
+        "base": null,
+        "fields": [
+          {
+            "name": "topicId",
+            "ty": "string"
+          },
+          {
+            "name": "instIds",
+            "ty": "List<string>"
+          },
+          {
+            "name": "tmp",
+            "ty": "bool"
+          }
+        ]
+      },
+      "response": {
+        "class": "SandboxV2RacingReleaseResponse",
+        "confidence": "manual-override",
+        "base": "PlayerDeltaResponse",
+        "fields": [
+          {
+            "name": "playerDataDelta",
+            "ty": "PlayerDataDelta"
+          }
+        ]
+      },
+      "envelope": "delta",
+      "evidence": "PC 2.7.91 SandboxV2Service.RACING_RELEASE_RACER / SandboxV2RacingReleaseRequest"
+    },
+    {
+      "path": "/sandboxPerm/sandboxV2/racing/saveMark",
+      "request": {
+        "class": "SandboxV2RacingSaveMarkRequest",
+        "confidence": "manual-override",
+        "base": null,
+        "fields": [
+          {
+            "name": "topicId",
+            "ty": "string"
+          },
+          {
+            "name": "instId",
+            "ty": "string"
+          },
+          {
+            "name": "mark",
+            "ty": "bool"
+          }
+        ]
+      },
+      "response": {
+        "class": "SandboxV2RacingSaveMarkResponse",
+        "confidence": "manual-override",
+        "base": "PlayerDeltaResponse",
+        "fields": [
+          {
+            "name": "instId",
+            "ty": "string"
+          },
+          {
+            "name": "mark",
+            "ty": "bool"
+          },
+          {
+            "name": "playerDataDelta",
+            "ty": "PlayerDataDelta"
+          }
+        ]
+      },
+      "envelope": "delta",
+      "evidence": "PC 2.7.91 SandboxV2Service.RACING_SAVE_RACER_MARK / SandboxV2RacingSaveMarkRequest"
+    },
+    {
+      "path": "/sandboxPerm/sandboxV2/removeSupply",
+      "request": {
+        "class": "SandboxV2RemoveSupplyRequest",
+        "confidence": "manual-override",
+        "base": null,
+        "fields": [
+          {
+            "name": "topicId",
+            "ty": "string"
+          },
+          {
+            "name": "charInstId",
+            "ty": "int"
+          }
+        ]
+      },
+      "response": {
+        "class": "SandboxV2RemoveSupplyResponse",
+        "confidence": "manual-override",
+        "base": "PlayerDeltaResponse",
+        "fields": [
+          {
+            "name": "playerDataDelta",
+            "ty": "PlayerDataDelta"
+          }
+        ]
+      },
+      "envelope": "delta",
+      "evidence": "PC 2.7.91 SandboxV2Service.REMOVE_SUPPLY / SandboxV2RemoveSupplyRequest"
+    },
+    {
+      "path": "/sandboxPerm/sandboxV2/riftClose",
+      "request": {
+        "class": "SandboxV2RiftCloseRequest",
+        "confidence": "manual-override",
+        "base": null,
+        "fields": [
+          {
+            "name": "topicId",
+            "ty": "string"
+          }
+        ]
+      },
+      "response": {
+        "class": "SandboxV2RiftCloseResponse",
+        "confidence": "manual-override",
+        "base": "PlayerDeltaResponse",
+        "fields": [
+          {
+            "name": "playerDataDelta",
+            "ty": "PlayerDataDelta"
+          }
+        ]
+      },
+      "envelope": "delta",
+      "evidence": "PC 2.7.91 SandboxV2Service.RIFT_CLOSE / SandboxV2RiftCloseRequest"
+    },
+    {
+      "path": "/sandboxPerm/sandboxV2/riftCreate",
+      "request": {
+        "class": "SandboxV2RiftCreateRequest",
+        "confidence": "manual-override",
+        "base": null,
+        "fields": [
+          {
+            "name": "topicId",
+            "ty": "string"
+          }
+        ]
+      },
+      "response": {
+        "class": "SandboxV2RiftCreateResponse",
+        "confidence": "manual-override",
+        "base": "PlayerDeltaResponse",
+        "fields": [
+          {
+            "name": "playerDataDelta",
+            "ty": "PlayerDataDelta"
+          }
+        ]
+      },
+      "envelope": "delta",
+      "evidence": "PC 2.7.91 SandboxV2Service.RIFT_CREATE / SandboxV2RiftCreateRequest"
+    },
+    {
+      "path": "/sandboxPerm/sandboxV2/riftSetDifficulty",
+      "request": {
+        "class": "SandboxV2RiftSetDifficultyRequest",
+        "confidence": "manual-override",
+        "base": null,
+        "fields": [
+          {
+            "name": "topicId",
+            "ty": "string"
+          },
+          {
+            "name": "difficulty",
+            "ty": "string"
+          }
+        ]
+      },
+      "response": {
+        "class": "SandboxV2RiftSetDifficultyResponse",
+        "confidence": "manual-override",
+        "base": "PlayerDeltaResponse",
+        "fields": [
+          {
+            "name": "playerDataDelta",
+            "ty": "PlayerDataDelta"
+          }
+        ]
+      },
+      "envelope": "delta",
+      "evidence": "PC 2.7.91 SandboxV2Service.RIFT_SET_DIFFICULTY / SandboxV2RiftSetDifficultyRequest"
+    },
+    {
+      "path": "/sandboxPerm/sandboxV2/riftSetTeam",
+      "request": {
+        "class": "SandboxV2RiftSetTeamRequest",
+        "confidence": "manual-override",
+        "base": null,
+        "fields": [
+          {
+            "name": "topicId",
+            "ty": "string"
+          },
+          {
+            "name": "team",
+            "ty": "string"
+          }
+        ]
+      },
+      "response": {
+        "class": "SandboxV2RiftSetTeamResponse",
+        "confidence": "manual-override",
+        "base": "PlayerDeltaResponse",
+        "fields": [
+          {
+            "name": "playerDataDelta",
+            "ty": "PlayerDataDelta"
+          }
+        ]
+      },
+      "envelope": "delta",
+      "evidence": "PC 2.7.91 SandboxV2Service.RIFT_SET_TEAM / SandboxV2RiftSetTeamRequest"
+    },
+    {
+      "path": "/sandboxPerm/sandboxV2/riftSettle",
+      "request": {
+        "class": "SandboxV2RiftSettleRequest",
+        "confidence": "manual-override",
+        "base": null,
+        "fields": [
+          {
+            "name": "topicId",
+            "ty": "string"
+          }
+        ]
+      },
+      "response": {
+        "class": "SandboxV2RiftSettleResponse",
+        "confidence": "manual-override",
+        "base": "PlayerDeltaResponse",
+        "fields": [
+          {
+            "name": "playerDataDelta",
+            "ty": "PlayerDataDelta"
+          }
+        ]
+      },
+      "envelope": "delta",
+      "evidence": "PC 2.7.91 SandboxV2Service.RIFT_SETTLE / SandboxV2RiftSettleRequest"
+    },
+    {
+      "path": "/sandboxPerm/sandboxV2/setSquad",
+      "request": {
+        "class": "SandboxV2SetSquadRequest",
+        "confidence": "manual-override",
+        "base": null,
+        "fields": [
+          {
+            "name": "topicId",
+            "ty": "string"
+          },
+          {
+            "name": "index",
+            "ty": "int"
+          },
+          {
+            "name": "slots",
+            "ty": "List<RequestSquadSlot>"
+          },
+          {
+            "name": "tools",
+            "ty": "List<string>"
+          }
+        ]
+      },
+      "response": {
+        "class": "SandboxV2SetSquadResponse",
+        "confidence": "manual-override",
+        "base": "PlayerDeltaResponse",
+        "fields": [
+          {
+            "name": "playerDataDelta",
+            "ty": "PlayerDataDelta"
+          }
+        ]
+      },
+      "envelope": "delta",
+      "evidence": "PC 2.7.91 SandboxV2Service.SET_SQUAD / SandboxV2SetSquadRequest"
+    },
+    {
+      "path": "/sandboxPerm/sandboxV2/setSupply",
+      "request": {
+        "class": "SandboxV2SetSupplyRequest",
+        "confidence": "manual-override",
+        "base": null,
+        "fields": [
+          {
+            "name": "topicId",
+            "ty": "string"
+          },
+          {
+            "name": "charList",
+            "ty": "List<int>"
+          }
+        ]
+      },
+      "response": {
+        "class": "SandboxV2SetSupplyResponse",
+        "confidence": "manual-override",
+        "base": "PlayerDeltaResponse",
+        "fields": [
+          {
+            "name": "playerDataDelta",
+            "ty": "PlayerDataDelta"
+          }
+        ]
+      },
+      "envelope": "delta",
+      "evidence": "PC 2.7.91 SandboxV2Service.SET_SUPPLY / SandboxV2SetSupplyRequest"
+    },
+    {
+      "path": "/sandboxPerm/sandboxV2/settleChallenge",
+      "request": {
+        "class": "SandboxV2ChallengeSettleRequest",
+        "confidence": "manual-override",
+        "base": null,
+        "fields": [
+          {
+            "name": "topicId",
+            "ty": "string"
+          }
+        ]
+      },
+      "response": {
+        "class": "SandboxV2ChallengeSettleResponse",
+        "confidence": "manual-override",
+        "base": "PlayerDeltaResponse",
+        "fields": [
+          {
+            "name": "playerDataDelta",
+            "ty": "PlayerDataDelta"
+          }
+        ]
+      },
+      "envelope": "delta",
+      "evidence": "PC 2.7.91 SandboxV2Service.SETTLE_CHALLENGE / SandboxV2ChallengeSettleRequest"
+    },
+    {
+      "path": "/sandboxPerm/sandboxV2/settleDay",
+      "request": {
+        "class": "SandboxV2SettleDayRequest",
+        "confidence": "manual-override",
+        "base": null,
+        "fields": [
+          {
+            "name": "topicId",
+            "ty": "string"
+          }
+        ]
+      },
+      "response": {
+        "class": "SandboxV2SettleDayResponse",
+        "confidence": "manual-override",
+        "base": "PlayerDeltaResponse",
+        "fields": [
+          {
+            "name": "playerDataDelta",
+            "ty": "PlayerDataDelta"
+          }
+        ]
+      },
+      "envelope": "delta",
+      "evidence": "PC 2.7.91 SandboxV2Service.SETTLE_DAY / SandboxV2SettleDayRequest"
+    },
+    {
+      "path": "/sandboxPerm/sandboxV2/settleGame",
+      "request": {
+        "class": "SandboxV2SettleGameRequest",
+        "confidence": "manual-override",
+        "base": null,
+        "fields": [
+          {
+            "name": "topicId",
+            "ty": "string"
+          }
+        ]
+      },
+      "response": {
+        "class": "SandboxV2SettleGameResponse",
+        "confidence": "manual-override",
+        "base": "PlayerDeltaResponse",
+        "fields": [
+          {
+            "name": "playerDataDelta",
+            "ty": "PlayerDataDelta"
+          }
+        ]
+      },
+      "envelope": "delta",
+      "evidence": "PC 2.7.91 SandboxV2Service.SETTLE_GAME / SandboxV2SettleGameRequest"
+    },
+    {
+      "path": "/sandboxPerm/sandboxV2/shopBuy",
+      "request": {
+        "class": "SandboxV2ShopBuyRequest",
+        "confidence": "manual-override",
+        "base": null,
+        "fields": [
+          {
+            "name": "topicId",
+            "ty": "string"
+          },
+          {
+            "name": "index",
+            "ty": "int"
+          },
+          {
+            "name": "count",
+            "ty": "int"
+          }
+        ]
+      },
+      "response": {
+        "class": "SandboxV2ShopBuyResponse",
+        "confidence": "manual-override",
+        "base": "PlayerDeltaResponse",
+        "fields": [
+          {
+            "name": "item",
+            "ty": "SandboxV2ShopBuyItem"
+          },
+          {
+            "name": "playerDataDelta",
+            "ty": "PlayerDataDelta"
+          }
+        ]
+      },
+      "envelope": "delta",
+      "evidence": "PC 2.7.91 SandboxV2Service.SHOP_BUY / SandboxV2ShopBuyRequest"
+    },
+    {
+      "path": "/sandboxPerm/sandboxV2/startMission",
+      "request": {
+        "class": "SandboxV2ExpeditionRequest",
+        "confidence": "manual-override",
+        "base": null,
+        "fields": [
+          {
+            "name": "topicId",
+            "ty": "string"
+          },
+          {
+            "name": "nodeId",
+            "ty": "string"
+          },
+          {
+            "name": "eventId",
+            "ty": "string"
+          },
+          {
+            "name": "choiceId",
+            "ty": "string"
+          },
+          {
+            "name": "charList",
+            "ty": "List<int>"
+          }
+        ]
+      },
+      "response": {
+        "class": "SandboxV2ExpeditionResponse",
+        "confidence": "manual-override",
+        "base": "PlayerDeltaResponse",
+        "fields": [
+          {
+            "name": "finish",
+            "ty": "bool"
+          },
+          {
+            "name": "playerDataDelta",
+            "ty": "PlayerDataDelta"
+          }
+        ]
+      },
+      "envelope": "delta",
+      "evidence": "PC 2.7.91 SandboxV2Service.EXPEDITION / SandboxV2ExpeditionRequest"
+    },
+    {
+      "path": "/sandboxPerm/sandboxV2/switchMode",
+      "request": {
+        "class": "SandboxV2ExploreModeRequest",
+        "confidence": "manual-override",
+        "base": null,
+        "fields": [
+          {
+            "name": "topicId",
+            "ty": "string"
+          },
+          {
+            "name": "mode",
+            "ty": "int"
+          }
+        ]
+      },
+      "response": {
+        "class": "PlayerDeltaResponse",
+        "confidence": "manual-override",
+        "base": "IPlayerPushMsgResponse",
+        "fields": [
+          {
+            "name": "playerDataDelta",
+            "ty": "PlayerDataDelta"
+          }
+        ]
+      },
+      "envelope": "delta",
+      "evidence": "PC 2.7.91 SandboxV2Service.EXPLORE_MODE / SandboxV2ExploreModeRequest"
+    },
+    {
+      "path": "/sandboxPerm/sandboxV2/toLoad",
+      "request": {
+        "class": "SandboxV2LoadArchiveRequest",
+        "confidence": "manual-override",
+        "base": null,
+        "fields": [
+          {
+            "name": "topicId",
+            "ty": "string"
+          }
+        ]
+      },
+      "response": {
+        "class": "SandboxV2LoadArchiveResponse",
+        "confidence": "manual-override",
+        "base": "PlayerDeltaResponse",
+        "fields": [
+          {
+            "name": "playerDataDelta",
+            "ty": "PlayerDataDelta"
+          }
+        ]
+      },
+      "envelope": "delta",
+      "evidence": "国服 2024-05-02 toLoad 请求与回包抓包 / PC 2.7.91 SandboxV2LoadArchiveRequest"
+    },
+    {
+      "path": "/sandboxPerm/sandboxV2/unlockTech",
+      "request": {
+        "class": "SandboxV2ScienceUnlockRequest",
+        "confidence": "manual-override",
+        "base": null,
+        "fields": [
+          {
+            "name": "topicId",
+            "ty": "string"
+          },
+          {
+            "name": "techId",
+            "ty": "string"
+          }
+        ]
+      },
+      "response": {
+        "class": "SandboxV2ScienceUnlockResponse",
+        "confidence": "manual-override",
+        "base": "PlayerDeltaResponse",
+        "fields": [
+          {
+            "name": "playerDataDelta",
+            "ty": "PlayerDataDelta"
+          }
+        ]
+      },
+      "envelope": "delta",
+      "evidence": "PC 2.7.91 SandboxV2Service.UNLOCK_TECH / SandboxV2ScienceUnlockRequest"
     },
     {
       "path": "/setting/friendPrivate",
