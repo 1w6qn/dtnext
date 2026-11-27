@@ -588,25 +588,10 @@ pub(super) fn finish_initial_holdings(
         if item.starts_with("rogue_4_fragment_") {
             super::sarkaz::add_fragment(state, pkg, &mut current, item, now)?;
         } else {
-            add_inventory_relic(&mut current, item, now);
-            for buff in relic_buffs(pkg, THEME, item).into_iter().flatten() {
-                if buff.key != "immediate_reward" {
-                    continue;
-                }
-                let (Some(id), Some(count)) = (buff.text("id"), buff.num("count")) else {
-                    continue;
-                };
-                grant_reward_item(
-                    state,
-                    pkg,
-                    THEME,
-                    &detail,
-                    &mut player,
-                    &mut current,
-                    &json!({"id":id,"count":count as i64}),
-                    now,
-                )?;
-            }
+            grant_reward_item(
+                state, pkg, THEME, &detail, &mut player, &mut current,
+                &json!({"id":item,"count":1}), now,
+            )?;
         }
     }
     current["player"] = player;

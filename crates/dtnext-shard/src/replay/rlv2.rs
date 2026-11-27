@@ -266,6 +266,7 @@ pub(super) fn apply(context: &Context<'_>, state: &mut PlayerState, record: &Rec
                 blackstream_artifact_kills: payload["blackstreamArtifactKills"].as_i64().unwrap_or(0),
                 blackstream_hp_left: payload["blackstreamHpLeft"].as_i64(),
                 phantom: serde_json::from_value(payload["phantom"].clone()).unwrap_or_default(),
+                sarkaz: serde_json::from_value(payload["sarkaz"].clone()).unwrap_or_default(),
             };
             if let Err(err) = dtnext_rules::rlv2::battle_finish(state, package, record.ts, &outcome)
             {
