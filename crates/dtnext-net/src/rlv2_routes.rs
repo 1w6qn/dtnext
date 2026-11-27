@@ -75,6 +75,13 @@ pub(super) async fn dispatch(
             parse!(RoguelikeConfirmPredictRequest);
             Rlv2Command::ConfirmPredict
         }
+        Handler::Rlv2UseTotem => {
+            let req = parse!(RL03UseTotemRequest);
+            Rlv2Command::UseTotem {
+                totem_index: req.totem_index,
+                node_index: req.node_index.unwrap_or_default(),
+            }
+        }
         Handler::Rlv2CopperRedraw => Rlv2Command::Copper(CopperCommand::Redraw {
             freeze_indexes: parse!(RoguelikeRedrawCopperRequest).freeze_indexes.unwrap_or_default(),
         }),

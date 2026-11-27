@@ -22,6 +22,11 @@ pub enum Rlv2Command {
     FinishEvent,
     /// /rlv2/confirmPredict（WAL op=219；确认预测，payload 空）。
     ConfirmPredict,
+    /// /rlv2/useTotem（WAL op=361；载荷含密文板实例和手动选中的节点）。
+    UseTotem {
+        totem_index: Vec<String>,
+        node_index: Vec<String>,
+    },
     /// /rlv2/moveAndBattleStart（WAL op=220；原地开战记录 stageId/squad）。
     MoveAndBattleStart {
         to: serde_json::Value,

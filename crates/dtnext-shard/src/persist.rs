@@ -1568,3 +1568,5 @@ pub const OP_BIND_BIRTHDAY: u16 = 372;
 pub const OP_CONFIRM_SHARE_MISSION: u16 = 373;
 /// 水月与深蓝之树地区委托。
 pub const OP_RLV2_NODE_MISSION: u16 = 368;
+/// /rlv2/useTotem（载荷 {totemIndex,nodeIndex}）。
+pub const OP_RLV2_USE_TOTEM: u16 = 361;

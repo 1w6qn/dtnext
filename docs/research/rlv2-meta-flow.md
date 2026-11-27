@@ -25,7 +25,7 @@
 | --- | --- | --- |
 | `/rlv2/battlePass/getReward` | `{theme,rewards:[bp_level_N,...]}` | `items + playerDataDelta`；批量只发达标、开放、未领的档位，`bp.reward[id]=1`，不扣累计样本。 |
 | `/rlv2/battlePass/buyReward` | `{theme,reward:bp_level_N,cost}` | `items + playerDataDelta`；服务端按当前/目标等级重算价格，扣 `status.androidDiamond`，保留已有档内样本并发放此次跨过的未领奖励。 |
-| `/rlv2/normal/unlockBuff` | `{theme,buff}` | `playerDataDelta`；仅 RL06 局外可点亮，校验开放批次、前置与算子余额。 |
+| `/rlv2/normal/unlockBuff` | `{theme,buff}` | `playerDataDelta`；RL03、RL06 局外可点亮，校验开放批次、前置与成长资源余额。 |
 | `/rlv2/normal/refreshMission` | `{theme,index}` | `playerDataDelta`；RL06 初始化当前期，或按槽位刷新一条未完成的同级委托。 |
 
 - `MilestoneUpdates` 的 `UpdateTime/MaxBpCount` 控制累计和领奖；领取内容读 `Milestones.ItemID/ItemType/ItemCount`，不读展示用的 `GrandPrizes`。当前包预载 2026-12-01 04:00（北京时间）的 Lv125／43,000，上线前仍按 Lv110／37,000。RL06 购买开放时间为 2027-03-01 04:00（北京时间，`Topics.FullStoredTime`）。
@@ -41,6 +41,7 @@
 
 - 挑战自然按当局难度结算层间与漏怪的坍缩增长。范式深化、净化消退、抗干扰指数、远见和密文修辞分别写入原生模块状态。密文宣告以布局、本因和当前地图校验目标，写回地图与已使用的密文板。涉及风雪与战斗的效果随开战符文发送。
 - 失与得以库存实例和稀有度选择兑换分支。先行一步在换层生成归来回执，确认后发放抗干扰指数、进阶及额外报酬。深埋迷境映射内容包区域 ID，应用区域环境并沿入口返回原图。
+- 深埋迷境的三项战斗环境随 `BATTLE.unKeepBuff` 下发，作用域限定于 `zone_s_` 区域。距离环境使我方攻击力降低 40%，距离至少两格时敌方承伤翻倍。国服 PC 2.7.91 的 `damage_scale[type]` 在半径检查失败时生效，检查比较包含等于半径的坐标，因而将半径设为 2 的前一个单精度值。技能环境通过 `AutoSkillTrigger` 接管手动技能，技力消耗为原来的 70%。敌方重装环境在既有移速 −50%、防御 +800 与法抗 +30 的基础上增加一级重量。符文依据 PC 2.7.91 战斗模板、集成战略内容表及客户端比较逻辑。 [PRTS 深埋迷境](https://prts.wiki/w/探索者的银凇止境#深埋迷境)
 - 第三层胜利后继续探索。木裂前兆、悲观者囚笼和黄沙幻境分别提供结局关键品。第五层按花与维度流质进入后续区域，终局按实际完成的首领登记。文化比较的资源、树节点和拓展开启日期读取主题内容包。
 
 地图布局与抽样权重中缺少实包的分支采用确定性近似。战斗符文和特殊事件客户端表现仍需按各分支实测。参见[主题规则](https://prts.wiki/w/探索者的银凇止境)、[事件一览](https://prts.wiki/w/探索者的银凇止境/事件一览)、[密文板研究](https://prts.wiki/w/探索者的银凇止境/密文板研究)及下文抓包证据。

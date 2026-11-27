@@ -86,7 +86,8 @@ pub(super) fn build_shop_content(
     let theme_no = theme_number(theme);
     let half = match theme_no {
         2 | 6 => false,
-        3 => id == "default_shop" || id == "zone_6_shop",
+        3 => id == "default_shop" || id == "zone_6_shop"
+            || super::sami_story::portal_variation(current, &zone.to_string()) == Some("variation_shop"),
         4 => id == "zone_6_shop",
         _ => id == "default_shop",
     };
@@ -396,6 +397,46 @@ fn shop_gold_id(detail: &Record<'_>, theme: &str) -> String {
 
 pub(super) fn is_rl06_merchant(node_type: i64) -> bool {
     matches!(node_type, EV_SHOP | EV_BATTLE_SHOP | RL06_SCRAP_SHOP)
+}
+
+pub(super) fn configure_sami_shop(
+    state: &mut PlayerState,
+    detail: &Record<'_>,
+    current: &Value,
+    shop: &mut Value,
+    now: i64,
+    event_index: i64,
+    generation: i64,
+) {
+    if generation == 0 && super::sami_progress::unlocked(state, 19) {
+        shop["refreshCnt"] = json!(1);
+        shop["showRefresh"] = json!(true);
+    }
+    let Some(goods) = shop["goods"].as_array_mut() else {
+        return;
+    };
+    let mut rng = SeededRng::new(seed(now, "rogue_3", &format!("invite|{event_index}|{generation}")));
+    if super::sami_chaos::invite_available(state, detail, current, now)
+        && rng_chance(&mut rng, 0.8)
+    {
+        if let Some(good) = goods.iter_mut().rev().find(|good| {
+            good["itemId"].as_str().is_some_and(|id| id.starts_with("rogue_3_relic_"))
+        }) {
+            good["itemId"] = json!("rogue_3_relic_boss_4a");
+            good["origCost"] = json!(1);
+            good["priceCount"] = json!(1);
+            good["displayPriceChg"] = json!(false);
+        }
+    }
+    for good in goods {
+        let Some(base) = good["origCost"].as_i64() else {
+            continue;
+        };
+        let previous = good["priceCount"].as_i64().unwrap_or(base);
+        let price = super::sami_chaos::shop_price(current, base, previous);
+        good["priceCount"] = json!(price);
+        good["displayPriceChg"] = json!(price != base);
+    }
 }
 
 fn rl06_can_recycle(state: &mut PlayerState, node_type: i64) -> bool {
@@ -1198,6 +1239,10 @@ pub(super) fn rebuild_shop_for_event(
         generation,
         pool_config.as_ref(),
     );
+    if theme == "rogue_3" {
+        configure_sami_shop(state, detail, current, &mut shop, now, event_index, generation);
+        super::sami_totem::discount_shop(&mut shop, &node);
+    }
     shop["refreshCnt"] = json!(0);
     shop["showRefresh"] = json!(true);
     Some(shop)
@@ -1466,7 +1511,7 @@ fn apply_shop_action(
         state.set_value(&["rlv2", "current", "buff"], current["buff"].clone())?;
     }
     current["player"] = player.clone();
-    if matches!(theme, super::sarkaz::THEME | "rogue_2") && current.get("troop") != troop_before.as_ref() {
+    if matches!(theme.as_str(), super::sarkaz::THEME | "rogue_2") && current.get("troop") != troop_before.as_ref() {
         state.set_value(&["rlv2", "current", "troop"], current["troop"].clone())?;
     }
     if theme == "rogue_2" && player["pending"].as_array().is_some_and(|events| !events.is_empty()) {

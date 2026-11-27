@@ -44,6 +44,7 @@ fn theme_developments<'a>(pkg: &'a Package, theme: &str) -> Option<List<'a>> {
         super::sarkaz::THEME => sarkaz_development(pkg)?.list("Developments"),
         "rogue_2" => pkg.root_record(RLV2_TABLE, "clz_Torappu_RoguelikeTopicTable")?
             .table("CustomizeData")?.table("Rl02")?.list("Developments"),
+        "rogue_3" => sami(pkg)?.list("Developments"),
         "rogue_5" => pkg.root_record(RLV2_TABLE, "clz_Torappu_RoguelikeTopicTable")?
             .table("CustomizeData")?.table("Rl05")?.table("CommonDevelopment")?.list("Developments"),
         THEME => developments(pkg),
@@ -58,6 +59,12 @@ pub(super) fn sarkaz_development(pkg: &Package) -> Option<Record<'_>> {
 
 pub(super) fn sarkaz_battle_runes(pkg: &Package, unlocked: Option<&Value>) -> Vec<Value> {
     development_runes(|key| theme_display_values(pkg, super::sarkaz::THEME, unlocked, key).sum())
+}
+
+pub(super) fn sami(pkg: &Package) -> Option<Record<'_>> {
+    pkg.root_record(RLV2_TABLE, "clz_Torappu_RoguelikeTopicTable")?
+        .table("CustomizeData")?
+        .table("Rl03")
 }
 
 fn open(pkg: &Package, theme: &str, node: &Record<'_>, now: i64) -> bool {
@@ -327,8 +334,8 @@ fn development_runes(vals: impl Fn(&str) -> i64) -> Vec<Value> {
     out
 }
 
-fn unlock_difficulty_links(list: List<'_>, unlocked: &mut Value) {
-    // PRTS r450683：溯游节点接通不花算子；EnableGrade 只限制探索中的效果。
+pub(super) fn unlock_difficulty_links(list: List<'_>, unlocked: &mut Value) {
+    // 难度节点接通不消费成长点，EnableGrade 控制当局生效。
     while let Some(id) = nodes(list)
         .filter(|(id, node)| {
             node.i64("NodeType") == Some(3) && id.contains("_difficulty_")
@@ -349,7 +356,7 @@ pub fn unlock_buff(
     buff_id: &str,
     now: i64,
 ) -> Result<bool, RuleError> {
-    if !matches!(theme, "rogue_1" | "rogue_2" | super::sarkaz::THEME | "rogue_5" | THEME) || current_theme(state).is_some() {
+    if !matches!(theme, "rogue_1" | "rogue_2" | "rogue_3" | super::sarkaz::THEME | "rogue_5" | THEME) || current_theme(state).is_some() {
         return Ok(false);
     }
     let Some(list) = theme_developments(pkg, theme) else {
@@ -388,7 +395,7 @@ pub fn unlock_buff(
         .and_then(Value::as_i64)
         .unwrap_or(0)
         .checked_add(cost)
-        .ok_or_else(|| RuleError::internal("生命游戏累计消耗超出范围"))?;
+        .ok_or_else(|| RuleError::internal("集成战略成长点累计消耗超出范围"))?;
     unlocked[id] = json!(1);
     unlock_difficulty_links(list, &mut unlocked);
     buff["pointOwned"] = json!(owned - cost);
@@ -403,6 +410,9 @@ pub fn unlock_buff(
             super::caerula_archive::project(state, &detail, &mut outer, now);
             state.set_value(path, outer)?;
         }
+    }
+    if theme == "rogue_3" {
+        super::sami_progress::unlock_culture_band(state, id)?;
     }
     if theme != THEME {
         return Ok(true);

@@ -44,7 +44,7 @@ fn create_game_inner(
     let requested_mode = normalize_mode_name(args.mode.as_str())
         .ok_or_else(|| RuleError::bad_request(format!("未知集成战略模式：{}", args.mode)))?;
     let mut mode = requested_mode;
-    if !matches!(theme, "rogue_1" | "rogue_2" | super::sarkaz::THEME | "rogue_5" | "rogue_6") && mode == "CHALLENGE"
+    if !matches!(theme, "rogue_1" | "rogue_2" | "rogue_3" | super::sarkaz::THEME | "rogue_5" | "rogue_6") && mode == "CHALLENGE"
         && find_init_row(
             &detail,
             mode,
@@ -79,6 +79,9 @@ fn create_game_inner(
     } else if theme == "rogue_5" {
         super::jiyuan_progress::check_entry(state, pkg, &detail, args, mode, now)?
     } else {
+        if theme == "rogue_3" {
+            super::sami_progress::check_entry(state, pkg, &detail, args, mode, now)?;
+        }
         None
     };
     let previous = (!matches!(theme, "rogue_1" | "rogue_2" | super::sarkaz::THEME | "rogue_6"))
@@ -90,6 +93,9 @@ fn create_game_inner(
     }
     if theme == "rogue_2" {
         super::caerula_progress::check_entry(state, &detail, mode, args.mode_grade, now)?;
+    }
+    if theme == "rogue_3" {
+        super::sami_progress::sync(state, pkg, now)?;
     }
     if theme == "rogue_6" && mode == "NORMAL" {
         super::monthly::initialise_missions(state, pkg, now)?;
@@ -143,7 +149,7 @@ fn create_game_inner(
     if let Some(character) = practitioner {
         crate::ext::ext_set(state, &["rlv2", "run", "mappedCharacter"], character)?;
     }
-    let initial_events = pending.len() as i64;
+    let mut initial_events = pending.len() as i64;
     let mut player = json!({
         "state": "INIT",
         "property": init_property(&init, previous.as_ref()),
@@ -182,6 +188,9 @@ fn create_game_inner(
     }
     if theme == "rogue_5" {
         super::development::apply_jiyuan_initial(pkg, unlocked.as_ref(), &mut player);
+    }
+    if theme == "rogue_3" {
+        super::sami_progress::prepare(state, pkg, &game, &mut player)?;
     }
     let mut current = json!({
         "player": player,
@@ -246,6 +255,10 @@ fn create_game_inner(
     } else {
         Vec::new()
     };
+    if theme == "rogue_3" {
+        super::sami_modes::prepare_run(state, pkg, &detail, &init, &mut current, now)?;
+        initial_events = current["player"]["pending"].as_array().map_or(0, |events| events.len() as i64);
+    }
     state.set_value(&["rlv2", "current"], current)?;
     if theme == "rogue_5" {
         super::jiyuan_progress::update_challenge(state, pkg)?;
@@ -472,7 +485,7 @@ pub fn choose_initial_relic(
     if theme == "rogue_1" && event_index != 0 {
         return Err(RuleError::bad_request("请先完成当前古堡开局步骤"));
     }
-    if theme == "rogue_2" && event_index != 0 {
+    if matches!(theme.as_str(), "rogue_2" | "rogue_3") && event_index != 0 {
         return Ok(());
     }
     let Some(relic) = pending[event_index]
@@ -558,7 +571,12 @@ pub fn choose_initial_relic(
                     let hp = buff.num("count").unwrap_or(1.0) as i64;
                     property["hp"] = json!({"current":hp,"max":hp});
                 }
+                "item_cover_set"
                     if theme == "rogue_2" && buff.text("id").as_deref() == Some("rogue_2_hp") => {
+                    property["hp"]["current"] = json!(buff.num("count").unwrap_or(1.0) as i64);
+                }
+                "item_cover_set"
+                    if theme == "rogue_3" && buff.text("id").as_deref() == Some("rogue_3_hp") => {
                     property["hp"]["current"] = json!(buff.num("count").unwrap_or(1.0) as i64);
                 }
                 "immediate_reward" if theme != super::sarkaz::THEME => {
@@ -594,6 +612,19 @@ pub fn choose_initial_relic(
                 _ => {}
             }
         }
+    }
+    if theme == "rogue_3" && granted_id == "rogue_3_band_12" {
+        let game = state.get(&["rlv2", "current", "game"]).unwrap_or_default();
+        let slots = if game["predefined"].as_str() == Some("rogue_3_challenge_12") { 6 } else { 3 };
+        let mut current = json!({"game":game,"player":player,"inventory":inventory,"module":module});
+        for slot in 0..slots {
+            if let Some(id) = super::sami_chaos::random_totem(&current, pkg, &format!("open-band-{slot}")) {
+                super::battle_reward::gain_sami_totem(state, pkg, &mut current, &id, now)?;
+            }
+        }
+        player = current["player"].take();
+        inventory = current["inventory"].take();
+        module = current["module"].take();
     }
     if let Some(obj) = player.as_object_mut() {
         obj.insert("property".into(), property);
@@ -667,12 +698,20 @@ pub fn choose_initial_explore_tool(
     };
     pending.remove(position);
     player["pending"] = Value::Array(pending);
-    player["state"] = json!("WAIT_MOVE");
+    if current["game"]["theme"].as_str() != Some("rogue_3")
+        || player["cursor"]["zone"].as_i64().unwrap_or(0) > 0
+    {
+        player["state"] = json!("WAIT_MOVE");
+    }
     current["player"] = player.clone();
     add_explore_tool(&mut current, &item_id, count, now);
     state.set_value(&["rlv2", "current", "player"], player)?;
     if let Some(inventory) = current.get("inventory").cloned() {
         state.set_value(&["rlv2", "current", "inventory"], inventory)?;
+    }
+    if current["game"]["theme"].as_str() == Some("rogue_3") && current["game"]["mode"].as_str() == Some("CHALLENGE") {
+        state.set_value(&["rlv2", "outer", "rogue_3", "challenge", "collect", "exploreTool", &item_id],
+            json!({"state":2,"progress":null}))?;
     }
     Ok(true)
 }
@@ -686,10 +725,10 @@ pub fn give_up_game(
     let Some(theme) = current_theme(state) else {
         return Ok(GiveUpOutcome::NoRun);
     };
-    if matches!(theme.as_str(), "rogue_1" | "rogue_6")
+    if matches!(theme.as_str(), "rogue_1" | "rogue_3" | "rogue_6")
         && state.get(&["rlv2", "current", "player", "state"]).as_ref().and_then(Value::as_str) == Some("INIT")
     {
-        if matches!(theme.as_str(), "rogue_1") {
+        if matches!(theme.as_str(), "rogue_1" | "rogue_3") {
             crate::ext::ext_remove(state, &["rlv2", "run"])?;
             crate::rlv2_settle::clear_current(state)?;
         } else {
