@@ -1448,6 +1448,8 @@ pub const BUILDING_ELAPSED_TRADE_ORDER_DURATION_SCOPE: u8 = 38;
 pub const BUILDING_ELAPSED_CONTROL_STATIC_SKILL_SCOPE: u8 = 39;
 /// 版本 40 在 04:00/16:00 生成 normal/assist/private 信赖气泡，替代逐秒累积。
 pub const BUILDING_ELAPSED_FAVOR_BUBBLES: u8 = 40;
+/// 41：加工站按配方显示铁匠及晶体技能，不重新解释旧 WAL。
+pub const BUILDING_ELAPSED_WORKSHOP_FORMULA_WIRE: u8 = 41;
 /// /building/settleRecycleRoom（payload: {roomSlotIdList}）。
 pub const OP_SETTLE_RECYCLE_ROOM: u16 = 282;
 /// /building/boostRecycleRoom（payload: {roomSlotId,costItemList}）。
