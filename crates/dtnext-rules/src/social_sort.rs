@@ -43,7 +43,7 @@ pub fn social_sort_activity(
     state: &mut PlayerState,
     package: &Package,
     sort_keys: &[String],
-    mut current: impl FnMut(&mut PlayerState, &str) -> Option<Value>,
+    mut current: impl FnMut(&mut PlayerState, &str, &str) -> Option<Value>,
 ) -> Value {
     let mut activities = Map::new();
     for key in sort_keys {
@@ -53,10 +53,15 @@ pub fn social_sort_activity(
         else {
             continue;
         };
-        if activity_type != "TEAM_QUEST"
-            || !identifier(activity_type)
+        if !matches!(activity_type, "TEAM_QUEST" | "AUTOCHESS_SEASON")
             || !identifier(activity_id)
         {
+            continue;
+        }
+        if activity_type == "AUTOCHESS_SEASON" && crate::autochess::data::is_legacy_activity(activity_id) {
+            if let Some(public) = current(state, activity_type, activity_id) {
+                insert(&mut activities, activity_type, activity_id, public);
+            }
             continue;
         }
         // BasicInfo 索引已指向字典 Value 的 BasicData，不再把记录当 Key/Value wrapper。
@@ -71,7 +76,10 @@ pub fn social_sort_activity(
         {
             continue;
         }
-        let public = current(state, activity_id).or_else(|| {
+        if activity_type != "TEAM_QUEST" {
+            continue;
+        }
+        let public = current(state, activity_type, activity_id).or_else(|| {
             state
                 .get(&["activity", activity_type, activity_id])
                 .as_ref()
@@ -80,12 +88,19 @@ pub fn social_sort_activity(
         let Some(public) = public else {
             continue;
         };
-        let family = activities
-            .entry(activity_type.to_string())
-            .or_insert_with(|| Value::Object(Map::new()));
-        if let Some(entries) = family.as_object_mut() {
-            entries.insert(activity_id.to_string(), public);
-        }
+        insert(&mut activities, activity_type, activity_id, public);
     }
     Value::Object(activities)
+}
+
+fn insert(activities: &mut Map<String, Value>, activity_type: &str, activity_id: &str, public: Value) {
+    let family = activities.entry(activity_type.to_string())
+        .or_insert_with(|| Value::Object(Map::new()));
+    if let Some(entries) = family.as_object_mut() {
+        entries.insert(activity_id.to_string(), public);
+    }
+}
+
+pub fn battle_presence(expire: Option<i64>) -> Value {
+    json!({ "inBattle": expire.is_some(), "battleExpire": expire.unwrap_or(0) })
 }

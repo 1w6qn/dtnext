@@ -123,6 +123,18 @@ impl RoomJournal {
         Ok(Some(room))
     }
 
+    pub(crate) fn public_battle_expire(
+        &self,
+        uid: &str,
+        activity: &str,
+        now: i64,
+    ) -> Result<Option<i64>, ShardError> {
+        let _lock = self.lock()?;
+        Ok(self.member_room(uid)?
+            .filter(|room| room.activity() == activity)
+            .and_then(|room| room.public_battle_expire(uid, now)))
+    }
+
     pub fn sync_team(
         &self,
         state: &mut PlayerState,

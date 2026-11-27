@@ -667,6 +667,14 @@ pub(super) async fn dispatch(
                                 &multiplay_activities,
                                 now,
                             );
+                            let arkhub_key = "activity.ARK_HUB.act1arkhub";
+                            if sort_keys.iter().any(|key| key == arkhub_key) {
+                                if let Some(uid) = profile["uid"].as_str() {
+                                    let presence = state.arkhub().battle_expire(uid, now);
+                                    profile["activity"]["ARK_HUB"][dtnext_shard::ARKHUB_ACTIVITY_ID] =
+                                        dtnext_rules::social_sort::battle_presence(presence);
+                                }
+                            }
                             profile_pick(&profile, &sort_keys)
                         })
                         .collect()
@@ -674,6 +682,9 @@ pub(super) async fn dispatch(
                 2 => {
                     // GET_FRIEND_REQUEST：收件箱申请者的完整名片。
                     let ids = state.social().read(|social| social.requests(&uid));
+                    let sort_keys: Vec<_> = sort_keys.into_iter()
+                        .filter(|key| !key.starts_with("activity.AUTOCHESS_SEASON."))
+                        .collect();
                     let profiles = match social_profiles_for(
                         &state,
                         &uid,

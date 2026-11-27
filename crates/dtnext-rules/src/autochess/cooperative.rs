@@ -456,6 +456,16 @@ impl Room {
         Ok(json!({"result": 0, "team": if pending { empty_team() } else { self.team(uid)? }}))
     }
 
+    /// 好友邀请只消费是否在局内和本阶段截止，不读取队伍或场景票据。
+    pub fn public_battle_expire(&self, uid: &str, now: i64) -> Option<i64> {
+        if self.disbanded || self.phase.is_lobby() || self.phase == RoomPhase::Finished || self.deadline <= now {
+            return None;
+        }
+        self.seats.iter()
+            .any(|seat| seat.run.uid == uid && !seat.settled && seat.alive())
+            .then_some(self.deadline)
+    }
+
     pub fn summary(&self, uid: &str) -> Result<Value, RuleError> {
         let seat = &self.seats[self.index(uid)?];
         Ok(if self.phase.is_lobby() || seat.settled {

@@ -65,6 +65,20 @@ struct Player {
     finished: bool,
 }
 
+impl Duels {
+    pub(super) fn battle_expire(&self, uid: &str, now: i64) -> Option<i64> {
+        let instant = Instant::now();
+        self.games.values()
+            .filter(|game| game.stage != SETTLE
+                && !game.terminated
+                && game.players.get(uid).is_some_and(|player| !player.finished))
+            .filter_map(|game| game.until.checked_duration_since(instant))
+            .filter(|remaining| !remaining.is_zero())
+            .map(|remaining| now.saturating_add(remaining.as_secs().max(1) as i64))
+            .max()
+    }
+}
+
 impl Game {
     fn new(context: &Context, mode: u64, mut info: Value, entries: Vec<Waiting>) -> Self {
         let battle_id = ((OsRng.next_u64() & ((1 << 40) - 1)) | (1 << 51)).max(1);
