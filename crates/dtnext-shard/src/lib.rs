@@ -840,7 +840,7 @@ impl ShardWorker {
             },
             ts,
             true,
-            persist::BUILDING_ELAPSED_FAVOR_BUBBLES,
+            persist::BUILDING_ELAPSED_WORKSHOP_FORMULA_WIRE,
         )
         .map_err(anyhow_to_shard)?;
         if changed {
@@ -850,7 +850,7 @@ impl ShardWorker {
                         ts,
                         uid,
                         persist::OP_BUILDING_ELAPSED_RECYCLE,
-                        &[persist::BUILDING_ELAPSED_FAVOR_BUBBLES],
+                        &[persist::BUILDING_ELAPSED_WORKSHOP_FORMULA_WIRE],
                     )
                     .map_err(anyhow_to_shard)?;
             }

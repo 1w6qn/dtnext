@@ -23,24 +23,32 @@
 //! `costRe {type:"W_SKILL", from:720000, change:-360000}` 也是 2 点 / -1 点的 raw AP。
 //! 合成解析器内部仍以点为单位，投影时统一换算。
 //!
-//! 未投影（参考实现同样不产生）：`frate`（加工站充能）、`fFix`（固定副产物）、
-//! `costFormula`（按配方 id 的减免）、以及条件/计数型技能（`workshop_formula_dorm`、
-//! `workshop_formula_drop`、`&ext`、`workshop_formula_frost` 资源点加成等）。
-//! 修正门控下与合成共用成本解析；晶体技能不再泛化到 `W_EVOLVE`。2.7.91 DTO 虽有
-//! `costFormula {formulaIds, reduction}` / `frate {fid, rate}`，但前者减免符号、后者附加概率
-//! 的口径尚无本版本实测，故晶体配方专属成本与概率暂不投影，不猜测客户端语义。
+//! 配方限定技能从合成规则派生 `costFormula`（有符号 raw AP）与 `frate`（中性为 1）。
+//! 条件技能依旧由合成规则处理。当前 PC DTO 未消费 `fFix`，保留旧档的中性形状，不写伪造值。
 use dtnext_data::Package;
 use dtnext_state::PlayerState;
 use serde_json::{json, Value};
 
 use crate::building_skills::{active_buffs_with_slot_selection, buff_group_key};
 use crate::workshop_synth::{
-    crystal_workshop_skill, fixed_workshop_ap_cost_enabled, fixed_workshop_charge_enabled,
-    load_workshop_bonus, parse_cost_rule, ws_bonus_threshold, CostRuleKind,
+    crystal_workshop_skill, effective_ap_cost, extra_outcome_multiplier,
+    fixed_workshop_ap_cost_enabled, fixed_workshop_charge_enabled, iron_group_workshop_skill,
+    load_workshop_bonus, load_workshop_formulas, parse_cost_rule, ws_bonus_threshold, CostRuleKind,
+    WorkshopProbContext,
 };
 use crate::{ActiveBuff, RuleError};
 
 const WORKSHOP_ROOM: &str = "WORKSHOP";
+const FORMULA_WIRE: &[&str] = &["building", "workshopFormulaWireSince"];
+
+pub fn formula_wire_enabled(state: &mut PlayerState) -> bool {
+    crate::ext::ext_get_i64(state, FORMULA_WIRE).is_some()
+}
+
+pub fn enable_formula_wire(state: &mut PlayerState, now: i64) -> Result<(), RuleError> {
+    crate::ext::ext_set_i64(state, FORMULA_WIRE, now)?;
+    Ok(())
+}
 
 /// 中性投影（无进驻干员/无相关技能时与官方默认结构一致）。
 pub fn neutral_workshop_buff() -> Value {
@@ -274,7 +282,7 @@ fn project_buff(out: &mut Value, buff: &ActiveBuff, fixed_ap_cost: bool) {
 
 /// 无状态工具入口，按旧选档生成加工站投影（无相关技能 = 中性结构）。
 pub fn workshop_buff_for(package: &Package, char_id: &str, level: i64, phase: i64) -> Value {
-    workshop_buff_for_with_slot_selection(package, char_id, level, phase, false, false, json!({}))
+    workshop_buff_for_with_slot_selection(package, char_id, level, phase, false, false, false, json!({}))
 }
 
 fn workshop_buff_for_with_slot_selection(
@@ -284,10 +292,11 @@ fn workshop_buff_for_with_slot_selection(
     phase: i64,
     highest_per_slot: bool,
     fixed_ap_cost: bool,
+    formula_wire: bool,
     active_bonus: Value,
 ) -> Value {
     let mut out = neutral_workshop_buff();
-    for buff in active_buffs_with_slot_selection(
+    let buffs = active_buffs_with_slot_selection(
         package,
         char_id,
         level,
@@ -295,11 +304,49 @@ fn workshop_buff_for_with_slot_selection(
         WORKSHOP_ROOM,
         false,
         highest_per_slot,
-    ) {
-        project_buff(&mut out, &buff, fixed_ap_cost);
+    );
+    let mut scoped = Vec::new();
+    for buff in buffs {
+        if formula_wire && (crystal_workshop_skill(&buff.buff_id) || iron_group_workshop_skill(&buff.buff_id)) {
+            scoped.push(buff);
+        } else {
+            project_buff(&mut out, &buff, fixed_ap_cost);
+        }
+    }
+    if !scoped.is_empty() {
+        project_formula_buffs(&mut out, package, &scoped);
     }
     out["activeBonus"] = active_bonus;
     out
+}
+
+fn project_formula_buffs(out: &mut Value, package: &Package, buffs: &[ActiveBuff]) {
+    let mut formulas: Vec<_> = load_workshop_formulas(package).into_values()
+        .filter(|formula| matches!(formula.item_id.as_str(), "31033" | "31034" | "30145" | "30043"))
+        .collect();
+    formulas.sort_by(|a, b| a.formula_id.cmp(&b.formula_id));
+    let mut costs = Vec::new();
+    let mut rates = Vec::new();
+    for formula in formulas {
+        let delta = effective_ap_cost(buffs, &formula) - formula.ap_cost;
+        if delta != 0 {
+            costs.push((formula.formula_id.clone(), delta));
+        }
+        if !formula.extra_outcome_group.is_empty() {
+            let rate = extra_outcome_multiplier(buffs, &formula, &WorkshopProbContext::default());
+            if rate.is_finite() && rate > 1.0 {
+                rates.push(json!({"fid": formula.formula_id, "rate": json_number(rate)}));
+            }
+        }
+    }
+    // 客户端 CostFormula 仅有一个共享 reduction，不能合并两个不同减免。
+    if let Some(delta) = costs.first().map(|(_, delta)| *delta) {
+        if costs.iter().all(|(_, value)| *value == delta) {
+            let ids: Vec<_> = costs.into_iter().map(|(id, _)| id).collect();
+            out["costFormula"] = json!({"formulaIds": ids, "reduction": delta});
+        }
+    }
+    out["frate"] = Value::Array(rates);
 }
 
 fn active_bonus_projection(
@@ -369,6 +416,7 @@ pub fn apply_workshop_projection(
     let highest_per_slot = crate::accrue::building_clock(state).is_some();
     let fixed_ap_cost = fixed_workshop_ap_cost_enabled(state);
     let charge_projection = fixed_workshop_charge_enabled(state);
+    let formula_wire = formula_wire_enabled(state);
     let mut any_charge_skill = false;
     let mut changed = 0_usize;
     for slot_id in slot_keys {
@@ -409,6 +457,7 @@ pub fn apply_workshop_projection(
                             phase,
                             highest_per_slot,
                             fixed_ap_cost,
+                            formula_wire,
                             active_bonus,
                         )
                     }

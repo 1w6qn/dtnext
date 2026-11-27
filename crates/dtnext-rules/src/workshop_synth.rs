@@ -110,7 +110,7 @@ pub(crate) fn crystal_workshop_skill(buff_id: &str) -> bool {
     )
 }
 
-fn iron_group_workshop_skill(buff_id: &str) -> bool {
+pub(crate) fn iron_group_workshop_skill(buff_id: &str) -> bool {
     matches!(
         buff_id,
         "workshop_formula_cost5[100]" | "workshop_formula_device[021]"

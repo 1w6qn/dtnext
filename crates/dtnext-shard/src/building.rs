@@ -255,6 +255,9 @@ pub(super) fn tick_elapsed(
     let activate_favor_bubbles = version >= crate::persist::BUILDING_ELAPSED_FAVOR_BUBBLES
         && package.is_some()
         && !dtnext_rules::intimacy::favor_bubbles_enabled(player);
+    let activate_workshop_formula_wire = version >= crate::persist::BUILDING_ELAPSED_WORKSHOP_FORMULA_WIRE
+        && package.is_some()
+        && !dtnext_rules::workshop::formula_wire_enabled(player);
     if !activate_recycle
         && !activate_clue
         && !activate_warehouse
@@ -296,6 +299,7 @@ pub(super) fn tick_elapsed(
         && !activate_trade_order_duration_scope
         && !activate_control_static_skill_scope
         && !activate_favor_bubbles
+        && !activate_workshop_formula_wire
         && clock.is_some_and(|last| last >= ts)
     {
         return Ok(false);
@@ -382,6 +386,9 @@ pub(super) fn tick_elapsed(
     if activate_workshop_ap_cost {
         dtnext_rules::workshop_synth::enable_fixed_workshop_ap_cost(player, ts)?;
     }
+    if activate_workshop_formula_wire {
+        dtnext_rules::workshop::enable_formula_wire(player, ts)?;
+    }
     if activate_dorm_measure_scope {
         dtnext_rules::mood::enable_dorm_measure_scope(player, ts)?;
     }
@@ -448,6 +455,7 @@ pub(super) fn tick_elapsed(
         || activate_dorm_skill_scopes
         || activate_precise_ap
         || activate_workshop_ap_cost
+        || activate_workshop_formula_wire
         || activate_dorm_measure_scope
         || activate_trade_long_mood
         || activate_trade_partner_presence
