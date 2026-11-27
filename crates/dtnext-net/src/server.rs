@@ -748,6 +748,7 @@ async fn handle_inner(
             | Handler::Rlv2GiveUpGame
             | Handler::Rlv2FinishEvent
             | Handler::Rlv2ConfirmPredict
+            | Handler::Rlv2UseTotem
             | Handler::Rlv2ReadEndingChange
             | Handler::Rlv2SetPinned
             | Handler::Rlv2MoveAndBattleStart

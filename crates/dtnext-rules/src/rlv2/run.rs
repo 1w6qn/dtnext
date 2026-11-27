@@ -44,7 +44,7 @@ fn create_game_inner(
     let requested_mode = normalize_mode_name(args.mode.as_str())
         .ok_or_else(|| RuleError::bad_request(format!("未知集成战略模式：{}", args.mode)))?;
     let mut mode = requested_mode;
-    if theme != "rogue_6" && mode == "CHALLENGE"
+    if !matches!(theme, "rogue_3" | "rogue_6") && mode == "CHALLENGE"
         && find_init_row(
             &detail,
             mode,
@@ -69,10 +69,16 @@ fn create_game_inner(
     let practitioner = if theme == "rogue_6" {
         super::blackstream_opening::check_entry(state, pkg, &detail, args, mode, now)?
     } else {
+        if theme == "rogue_3" {
+            super::sami_progress::check_entry(state, pkg, &detail, args, mode, now)?;
+        }
         None
     };
     let previous = (theme != "rogue_6").then(|| state.get(&["rlv2", "current", "player", "property"])).flatten();
     ensure_outer_theme(state, pkg, theme, &detail, &init)?;
+    if theme == "rogue_3" {
+        super::sami_progress::sync(state, pkg, now)?;
+    }
     if theme == "rogue_6" && mode == "NORMAL" {
         super::monthly::initialise_missions(state, pkg, now)?;
         super::blackstream_progress::sync(state, pkg, now)?;
@@ -111,7 +117,7 @@ fn create_game_inner(
         game["outer"] = outer;
         pending
     };
-    let initial_events = pending.len() as i64;
+    let mut initial_events = pending.len() as i64;
     let mut player = json!({
         "state": "INIT",
         "property": init_property(&init, previous.as_ref()),
@@ -129,6 +135,9 @@ fn create_game_inner(
         super::development::apply_initial(pkg, unlocked.as_ref(), &mut player);
     } else {
         player["hpShowState"] = json!("NORMAL");
+    }
+    if theme == "rogue_3" {
+        super::sami_progress::prepare(state, pkg, &game, &mut player)?;
     }
     let mut current = json!({
         "player": player,
@@ -177,6 +186,10 @@ fn create_game_inner(
             args.mode_grade,
             now,
         )?;
+    }
+    if theme == "rogue_3" {
+        super::sami_modes::prepare_run(state, pkg, &detail, &init, &mut current, now)?;
+        initial_events = current["player"]["pending"].as_array().map_or(0, |events| events.len() as i64);
     }
     state.set_value(&["rlv2", "current"], current)?;
     if let Some(snapshot) = map_snapshot {
@@ -344,6 +357,9 @@ pub fn choose_initial_relic(
     else {
         return Ok(());
     };
+    if theme == "rogue_3" && event_index != 0 {
+        return Ok(());
+    }
     let Some(relic) = pending[event_index]
         .get("content")
         .and_then(|c| c.get("initRelic"))
@@ -420,6 +436,10 @@ pub fn choose_initial_relic(
                         obj.insert("maxLevel".into(), json!(cur + up));
                     }
                 }
+                "item_cover_set"
+                    if theme == "rogue_3" && buff.text("id").as_deref() == Some("rogue_3_hp") => {
+                    property["hp"]["current"] = json!(buff.num("count").unwrap_or(1.0) as i64);
+                }
                 "immediate_reward" => {
                     let (Some(id), Some(amount)) = (buff.text("id"), buff.num("count")) else {
                         continue;
@@ -440,6 +460,19 @@ pub fn choose_initial_relic(
                 _ => {}
             }
         }
+    }
+    if theme == "rogue_3" && granted_id == "rogue_3_band_12" {
+        let game = state.get(&["rlv2", "current", "game"]).unwrap_or_default();
+        let slots = if game["predefined"].as_str() == Some("rogue_3_challenge_12") { 6 } else { 3 };
+        let mut current = json!({"game":game,"player":player,"inventory":inventory,"module":module});
+        for slot in 0..slots {
+            if let Some(id) = super::sami_chaos::random_totem(&current, pkg, &format!("open-band-{slot}")) {
+                super::battle_reward::gain_sami_totem(state, pkg, &mut current, &id, now)?;
+            }
+        }
+        player = current["player"].take();
+        inventory = current["inventory"].take();
+        module = current["module"].take();
     }
     if let Some(obj) = player.as_object_mut() {
         obj.insert("property".into(), property);
@@ -499,12 +532,20 @@ pub fn choose_initial_explore_tool(
     };
     pending.remove(position);
     player["pending"] = Value::Array(pending);
-    player["state"] = json!("WAIT_MOVE");
+    if current["game"]["theme"].as_str() != Some("rogue_3")
+        || player["cursor"]["zone"].as_i64().unwrap_or(0) > 0
+    {
+        player["state"] = json!("WAIT_MOVE");
+    }
     current["player"] = player.clone();
     add_explore_tool(&mut current, &item_id, count, now);
     state.set_value(&["rlv2", "current", "player"], player)?;
     if let Some(inventory) = current.get("inventory").cloned() {
         state.set_value(&["rlv2", "current", "inventory"], inventory)?;
+    }
+    if current["game"]["theme"].as_str() == Some("rogue_3") && current["game"]["mode"].as_str() == Some("CHALLENGE") {
+        state.set_value(&["rlv2", "outer", "rogue_3", "challenge", "collect", "exploreTool", &item_id],
+            json!({"state":2,"progress":null}))?;
     }
     Ok(true)
 }
@@ -518,10 +559,15 @@ pub fn give_up_game(
     let Some(theme) = current_theme(state) else {
         return Ok(GiveUpOutcome::NoRun);
     };
-    if theme == "rogue_6"
+    if matches!(theme.as_str(), "rogue_3" | "rogue_6")
         && state.get(&["rlv2", "current", "player", "state"]).as_ref().and_then(Value::as_str) == Some("INIT")
     {
-        super::blackstream_opening::abort(state)?;
+        if theme == "rogue_3" {
+            crate::ext::ext_remove(state, &["rlv2", "run"])?;
+            crate::rlv2_settle::clear_current(state)?;
+        } else {
+            super::blackstream_opening::abort(state)?;
+        }
         return Ok(GiveUpOutcome::Cleared);
     }
     let summary = crate::rlv2_settle::build_summary(state, pkg, now, 0)?;

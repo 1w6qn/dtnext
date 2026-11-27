@@ -1851,6 +1851,12 @@ pub(super) fn owned_operator(state: &mut PlayerState, result: &Value) -> Option<
 }
 
 fn difficulty_hope_delta(pkg: &Package, current: &Value, rarity: i64, initial: bool) -> i64 {
+    if current["game"]["theme"].as_str() == Some("rogue_3")
+        && current["game"]["mode"].as_str() == Some("NORMAL")
+        && current["game"]["modeGrade"].as_i64().unwrap_or(0) >= 6
+    {
+        return i64::from(rarity >= 3);
+    }
     if initial {
         0
     } else {
@@ -1907,7 +1913,7 @@ fn candidate_effects(
     )
 }
 
-fn project_direct_upgrade(source: &Value, candidate: &mut Value) {
+pub(super) fn project_direct_upgrade(source: &Value, candidate: &mut Value) {
     for field in ["evolvePhase", "level", "exp"] {
         if let Some(value) = source.get(field) {
             candidate[field] = value.clone();
@@ -2285,13 +2291,35 @@ fn active_recruit_ticket_inner(
     };
     let temporary = ticket_id.contains("_recruit_ticket_temp_");
     let guaranteed = theme == "rogue_6" && initial && ticket_id == RL06_RANDOM_TICKET;
-    let temp_rarity = if guaranteed {
+    let selected_totem_temp = if theme == "rogue_3" && !initial && !temporary {
+        super::sami_totem::temporary_recruit_rarities(pkg, &current)
+            .into_iter()
+            .filter(|&rarity| list_contains_i64(&rarities, rarity))
+            .filter_map(|rarity| {
+                let seed = seed(now, &theme, &format!("totem-temp|{id}|{rarity}"));
+                temporary_recruit_char(pkg, &current, rarity, professions, seed)
+                    .map(|char_id| (rarity, char_id))
+            })
+            .collect::<Vec<_>>()
+    } else {
+        Vec::new()
+    };
+    let totem_index = rng_below(
+        &mut SeededRng::new(seed(now, &theme, &format!("totem-rarity|{id}"))),
+        selected_totem_temp.len(),
+    );
+    let totem_temp = selected_totem_temp.into_iter().nth(totem_index);
+    let temp_rarity = if let Some((rarity, _)) = &totem_temp {
+        *rarity
+    } else if guaranteed {
         4
     } else {
         rarities.i64(0).unwrap_or(5)
     };
     let direct_temporary = theme == "rogue_6" && temporary && ticket_id.ends_with("_up");
-    let temp_char = if temporary || guaranteed {
+    let temp_char = if let Some((_, char_id)) = totem_temp {
+        Some(char_id)
+    } else if temporary || guaranteed {
         let run_seed = if theme == "rogue_6" {
             super::blackstream_opening::run_seed(state, &current) as i64
         } else {

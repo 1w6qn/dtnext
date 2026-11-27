@@ -29,6 +29,12 @@ pub fn finish_event(state: &mut PlayerState, pkg: &Package, now: i64) -> Result<
         .and_then(Value::as_array)
         .cloned()
         .unwrap_or_default();
+    if theme == "rogue_3" {
+        let current = state.get(&["rlv2", "current"]).unwrap_or_default();
+        if let Some(pushes) = super::sami_modes::finish_opening(state, pkg, now, current)? {
+            return Ok(pushes);
+        }
+    }
     let mode_relic = pending
         .first()
         .and_then(|event| event.get("type"))
@@ -59,8 +65,18 @@ pub fn finish_event(state: &mut PlayerState, pkg: &Package, now: i64) -> Result<
     let mut module = state
         .get(&["rlv2", "current", "module"])
         .unwrap_or_else(|| json!({}));
+    if theme == "rogue_3" {
+        let mut current = state
+            .get(&["rlv2", "current"])
+            .ok_or_else(|| RuleError::internal("对局状态缺失"))?;
+        current["player"] = player;
+        super::sami_chaos::enter_zone(&mut current, pkg, 1);
+        super::sami_progress::enter_zone(state, pkg, &mut current["module"], 1);
+        super::sami_chaos::record_changes(state, pkg, &current, now)?;
+        player = current["player"].take();
+        module = current["module"].take();
+    }
     if truth.is_some() {
-        apply_zone_vision_penalty(state, pkg, theme.as_str(), 1, &mut module);
         crate::ext::ext_set(
             state,
             &["rlv2", "truth", "1"],
@@ -685,6 +701,8 @@ pub(super) fn move_to_event(
         .unwrap_or_default();
     let sky_shop = theme == "rogue_5" && super::jiyuan::is_sky_shop(&current, &zone_key, &node_index);
     let employ = theme == "rogue_6" && node_type == super::mercenary::NODE;
+    let sami_shelter = theme == super::sami_story::THEME
+        && super::sami_story::portal_variation(&current, &zone_key) == Some("variation_shelter");
     let event = if node_type == EV_BATTLE_SHOP
         || node_type == EV_SHOP
         || employ
@@ -730,6 +748,12 @@ pub(super) fn move_to_event(
                 0,
                 pool_config.as_ref(),
             );
+            if theme == "rogue_3" {
+                super::shop::configure_sami_shop(
+                    state, &detail, &current, &mut shop, now, event_index, 0,
+                );
+                super::sami_totem::discount_shop(&mut shop, &target);
+            }
             if theme == "rogue_6" {
                 let lost = super::shop::configure_rl06_shop(
                     state,
@@ -770,12 +794,15 @@ pub(super) fn move_to_event(
                 &node_index,
             ],
         );
+        let sami_scene = (theme == super::sami_story::THEME)
+            .then(|| super::sami_story::scene(state, &detail, &current, &zone_key, &node_index, &target, node_type, now))
+            .flatten();
         let fate_scene = if theme == "rogue_6" {
             super::blackstream::fifth_floor_scene(state, zone, &node_index)
                 .or_else(|| super::blackstream_story::stage_scene(state, &current, &target, node_type))
         } else if theme == "rogue_5" {
             super::jiyuan::scene(state, &current, zone, &node_index, node_type)
-        } else { None };
+        } else { sami_scene.as_deref() };
         let duel_scene = if theme == "rogue_6" && node_type == 262_144 {
             match target["stage"].as_str() {
                 Some("ro6_duel_1") => Some("scene_ro6_sala1_enter"),
@@ -813,6 +840,9 @@ pub(super) fn move_to_event(
         if theme == "rogue_5" {
             super::jiyuan::filter_scene(state, &current, &mut scene);
         }
+        if theme == super::sami_story::THEME {
+            super::sami_story::filter_scene(state, &current, &mut scene);
+        }
         json!({
             "index": format!("e_{event_index}"),
             "type": "SCENE",
@@ -837,6 +867,10 @@ pub(super) fn move_to_event(
         player["cursor"] = json!({ "zone": zone, "position": to });
         player["trace"] = Value::Array(trace);
         player["pending"] = json!([event]);
+        if theme == super::sami_story::THEME && sami_shelter {
+            let hope = player.pointer("/property/population/max").and_then(Value::as_i64).unwrap_or(0);
+            player["property"]["population"]["max"] = json!(hope.saturating_add(2));
+        }
         if theme == "rogue_6" && node_type == EV_REST {
             let unlocked = super::development::run_unlocked(state);
             if target.get("fts").is_none() && buff_unlocked(unlocked.as_ref(), "rogue_6_outbuff_31") {
@@ -875,6 +909,15 @@ pub(super) fn move_to_event(
             node["type"] = json!(node_type);
         }
     }
+    if theme == "rogue_3" && target["fts"].as_i64().unwrap_or(0) == 0
+        && super::sami_totem::grant_node_rewards(state, pkg, &detail, &mut current, &target, now)?
+    {
+        for part in ["inventory", "buff"] {
+            if let Some(value) = current.get(part).cloned() {
+                state.set_value(&["rlv2", "current", part], value)?;
+            }
+        }
+    }
     // moveTo 只额外揭示目标列（官方 1719/1725），不点亮下一列。
     {
         let mut map = current
@@ -890,6 +933,9 @@ pub(super) fn move_to_event(
         .get("player")
         .cloned()
         .ok_or_else(|| RuleError::bad_request("当前没有进行中的集成战略对局"))?;
+    if theme == "rogue_3" {
+        super::monthly::visit_node(state, pkg, node_type);
+    }
     state.set_value(&["rlv2", "current", "player"], player)?;
     let map = current
         .get("map")
@@ -1003,7 +1049,7 @@ pub(super) const HIDE_BATTLE: i64 = 2;
 const HIDE_INVISIBLE: i64 = 1;
 
 /// dnExt 真相分区：dnExt.rlv2.truth.<zone_key> = {"nodes":{<index>:{type[,stage]}}}。
-fn truth_zone(state: &mut PlayerState, zone_key: &str) -> Option<Value> {
+pub(super) fn truth_zone(state: &mut PlayerState, zone_key: &str) -> Option<Value> {
     crate::ext::ext_get(state, &["rlv2", "truth", zone_key])
 }
 
@@ -1077,8 +1123,6 @@ pub(super) fn vision_max(pkg: &Package, theme: &str) -> Option<i64> {
     vision.table("ModuleConsts")?.i64("MaxVision")
 }
 
-/// 写 module.vision：夹在 [0, max]、isMax=到达上限（官方 chaos.ts:411-416 同口径；
-/// WEAK：rogue_3_relic_res_12 的 vision_limitation_up 解除上限未实现）。
 pub(super) fn set_vision_value(module: &mut Value, value: i64, max: Option<i64>) {
     let Some(vision) = module.get_mut("vision").and_then(Value::as_object_mut) else {
         return;
@@ -1092,31 +1136,6 @@ pub(super) fn set_vision_value(module: &mut Value, value: i64, max: Option<i64>)
     if let Some(max) = max {
         vision.insert("isMax".into(), json!(value >= max));
     }
-}
-
-/// rogue_3 难度 >=12：进入第 1/3/5 层时抗干扰指数 -1（抓包 grade15 进层 vision 2）。
-fn apply_zone_vision_penalty(
-    state: &mut PlayerState,
-    pkg: &Package,
-    theme: &str,
-    zone: i64,
-    module: &mut Value,
-) {
-    if theme != "rogue_3" || !matches!(zone, 1 | 3 | 5) {
-        return;
-    }
-    let grade = state
-        .get(&["rlv2", "current", "game", "modeGrade"])
-        .and_then(|value| value.as_i64())
-        .unwrap_or(0);
-    if grade < 12 {
-        return;
-    }
-    let Some(max) = vision_max(pkg, theme) else {
-        return;
-    };
-    let value = vision_value(module);
-    set_vision_value(module, value - 1, Some(max));
 }
 
 /// 节点 pos.x。
@@ -1210,14 +1229,18 @@ pub(super) fn recompute_fog(
             .and_then(|value| value.get("type"))
             .and_then(Value::as_i64)
             .unwrap_or_else(|| node.get("type").and_then(Value::as_i64).unwrap_or(0));
-        let visible = visible_columns.contains(&x) || visited.contains(&x) || boss.contains(&x);
+        let visible = visible_columns.contains(&x) || visited.contains(&x) || boss.contains(&x)
+            || truth_node.and_then(|node| node["totemVisible"].as_bool()).unwrap_or(false);
         if visible {
             node["type"] = json!(real_ty);
             if has_visibility {
-                node["visibility"] = json!(0);
+                node["visibility"] = json!(if !visited.contains(&x)
+                    && super::sami_totem::has_effect(node, "node_effect_B_E1_a") { 3 } else { 0 });
             }
             if is_portal_zone && real_ty == EV_EXPEDITION {
-                node["attach"] = json!(["node_effect_B_E5_a"]);
+                if node.get("attach").is_none() {
+                    node["attach"] = json!(["node_effect_B_E5_a"]);
+                }
             }
             if node.get("stage").is_none() && real_ty & 0b111 != 0 {
                 if let Some(stage) = truth_node
@@ -1239,9 +1262,6 @@ pub(super) fn recompute_fog(
             }
             if let Some(object) = node.as_object_mut() {
                 object.remove("stage");
-                if is_portal_zone {
-                    object.remove("attach");
-                }
             }
         }
     }
@@ -1285,6 +1305,15 @@ pub(super) fn refresh_cursor_fog(
     if zone <= 0 {
         return Ok(());
     }
+    if current["game"]["theme"].as_str() == Some(super::sami_story::THEME)
+        && current["player"]["cursor"]["position"].is_null()
+    {
+        let vision = current_vision(current);
+        if let Some(map) = current.get_mut("map") {
+            reveal_entry_layer(state, &zone.to_string(), map, vision)?;
+        }
+        return Ok(());
+    }
     let Some(cx) = current
         .get("player")
         .and_then(|player| player.get("cursor"))
@@ -1318,7 +1347,7 @@ pub(super) enum RouteKeySpend {
 /// 未配置 key 物品时返回 None。
 pub(super) fn spend_route_key(
     pkg: &Package,
-    theme: &str,
+    _theme: &str,
     detail: &Record<'_>,
     current: &mut Value,
 ) -> Result<Option<RouteKeySpend>, RuleError> {
@@ -1337,15 +1366,14 @@ pub(super) fn spend_route_key(
         .unwrap_or(1)
         .max(1);
     if item_id.ends_with("_vision") {
-        let Some(module) = current.get_mut("module") else {
+        let Some(module) = current.get("module") else {
             return Ok(None);
         };
         let have = vision_value(module);
         if have < count {
             return Err(RuleError::bad_request("钥匙不足，无法开启该路线"));
         }
-        let max = vision_max(pkg, theme);
-        set_vision_value(module, have - count, max);
+        super::sami_chaos::change_vision(current, pkg, -count);
         return Ok(Some(RouteKeySpend::Vision));
     }
     let have = current

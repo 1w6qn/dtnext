@@ -1,4 +1,4 @@
-//! 黑流树海局外成长「生命游戏」。
+//! 集成战略局外成长节点与前置关系。
 
 use dtnext_data::{List, Package, Record};
 use dtnext_state::PlayerState;
@@ -34,11 +34,18 @@ fn common(pkg: &Package) -> Option<Record<'_>> {
 
 fn theme_developments<'a>(pkg: &'a Package, theme: &str) -> Option<List<'a>> {
     match theme {
+        "rogue_3" => sami(pkg)?.list("Developments"),
         "rogue_5" => pkg.root_record(RLV2_TABLE, "clz_Torappu_RoguelikeTopicTable")?
             .table("CustomizeData")?.table("Rl05")?.table("CommonDevelopment")?.list("Developments"),
         THEME => developments(pkg),
         _ => None,
     }
+}
+
+pub(super) fn sami(pkg: &Package) -> Option<Record<'_>> {
+    pkg.root_record(RLV2_TABLE, "clz_Torappu_RoguelikeTopicTable")?
+        .table("CustomizeData")?
+        .table("Rl03")
 }
 
 fn open(pkg: &Package, theme: &str, node: &Record<'_>, now: i64) -> bool {
@@ -103,15 +110,23 @@ pub(super) fn difficulty_active(
 }
 
 pub(super) fn display_values(pkg: &Package, unlocked: Option<&Value>, key: &str) -> Vec<i64> {
-    developments(pkg)
+    theme_display_values(pkg, THEME, unlocked, key).collect()
+}
+
+pub(super) fn theme_display_values<'a>(
+    pkg: &'a Package,
+    theme: &str,
+    unlocked: Option<&'a Value>,
+    key: &'a str,
+) -> impl Iterator<Item = i64> + 'a {
+    theme_developments(pkg, theme)
         .into_iter()
         .flat_map(nodes)
-        .filter(|(id, _)| buff_unlocked(unlocked, id))
+        .filter(move |(id, _)| buff_unlocked(unlocked, id))
         .flat_map(|(_, row)| row.list("BuffDisplayInfo"))
         .flat_map(|rows| (0..rows.len()).filter_map(move |i| rows.table(i)))
-        .filter(|row| row.str("DisplayType") == Some(key))
+        .filter(move |row| row.str("DisplayType") == Some(key))
         .filter_map(|row| row.i64("DisplayNum"))
-        .collect()
 }
 
 pub(crate) fn sample_efficiency(pkg: &Package, current: &Value, unlocked: Option<&Value>) -> i64 {
@@ -222,8 +237,8 @@ pub(super) fn battle_runes(state: &mut PlayerState, pkg: &Package) -> Vec<Value>
     out
 }
 
-fn unlock_difficulty_links(list: List<'_>, unlocked: &mut Value) {
-    // PRTS r450683：溯游节点接通不花算子；EnableGrade 只限制探索中的效果。
+pub(super) fn unlock_difficulty_links(list: List<'_>, unlocked: &mut Value) {
+    // 难度节点接通不消费成长点，EnableGrade 控制当局生效。
     while let Some(id) = nodes(list)
         .filter(|(id, node)| {
             node.i64("NodeType") == Some(3) && id.contains("_difficulty_")
@@ -244,7 +259,7 @@ pub fn unlock_buff(
     buff_id: &str,
     now: i64,
 ) -> Result<bool, RuleError> {
-    if !matches!(theme, "rogue_5" | THEME) || current_theme(state).is_some() {
+    if !matches!(theme, "rogue_3" | "rogue_5" | THEME) || current_theme(state).is_some() {
         return Ok(false);
     }
     let Some(list) = theme_developments(pkg, theme) else {
@@ -283,13 +298,16 @@ pub fn unlock_buff(
         .and_then(Value::as_i64)
         .unwrap_or(0)
         .checked_add(cost)
-        .ok_or_else(|| RuleError::internal("生命游戏累计消耗超出范围"))?;
+        .ok_or_else(|| RuleError::internal("集成战略成长点累计消耗超出范围"))?;
     unlocked[id] = json!(1);
     unlock_difficulty_links(list, &mut unlocked);
     buff["pointOwned"] = json!(owned - cost);
     buff["pointCost"] = json!(total_cost);
     buff["unlocked"] = unlocked.clone();
     state.set_value(&path, buff)?;
+    if theme == "rogue_3" {
+        super::sami_progress::unlock_culture_band(state, id)?;
+    }
     if theme != THEME {
         return Ok(true);
     }

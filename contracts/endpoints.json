@@ -20837,6 +20837,36 @@
       "surface": "generic"
     },
     {
+      "service": "rlv2/useTotem",
+      "path": "/rlv2/useTotem",
+      "method": "POST",
+      "request": "RL03UseTotemRequest",
+      "response": "RL03UseTotemResponse",
+      "envelope": "delta",
+      "priority": 1,
+      "status": 200,
+      "state": "implemented",
+      "source": "client-observed",
+      "type_source": "internal",
+      "body": {
+        "mode": "strict-object",
+        "fields": [
+          { "name": "totem_index", "wire": ["totemIndex"], "ty": "string-list", "required": true },
+          { "name": "node_index", "wire": ["nodeIndex"], "ty": "string-list", "required": false }
+        ]
+      },
+      "handler": "rlv2-use-totem",
+      "auth": true,
+      "response_layout": {
+        "fields": [
+          { "name": "node_index", "wire": "nodeIndex", "kind": "json" },
+          { "name": "playerDataDelta", "kind": "delta" },
+          { "name": "push_message", "wire": "pushMessage", "kind": "optional-json" }
+        ]
+      },
+      "surface": "generic"
+    },
+    {
       "service": "rlv2/confirmPredict",
       "path": "/rlv2/confirmPredict",
       "method": "POST",
