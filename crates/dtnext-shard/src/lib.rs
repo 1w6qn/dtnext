@@ -56,6 +56,7 @@ mod commit;
 mod gallery;
 mod mail;
 mod pay;
+pub use pay::ExternalPayCommand;
 mod replay;
 mod request;
 mod resources;
