@@ -11,6 +11,7 @@ mod special_preparation;
 pub mod simulation;
 pub mod season;
 pub mod shop;
+mod titles;
 mod training;
 
 pub use data::AutoChessData;

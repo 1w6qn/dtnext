@@ -43,6 +43,8 @@ pub struct BossSimulation {
     multiplayer_receipts: BTreeMap<u8, BTreeMap<i32, Vec<StepAction>>>,
     #[serde(default)]
     recipient_sequences: BTreeMap<i32, Vec<(u8, i32, i32)>>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    damage_by_seat: Option<BTreeMap<u8, u64>>,
 }
 
 impl BossSimulation {
@@ -62,6 +64,7 @@ impl BossSimulation {
             enemy_groups: BTreeMap::new(),
             multiplayer_receipts: BTreeMap::new(),
             recipient_sequences: BTreeMap::new(),
+            damage_by_seat: None,
         }
     }
 
@@ -73,9 +76,19 @@ impl BossSimulation {
         self.last_rule_step
     }
 
-    pub fn set_groups(&mut self, groups: BTreeMap<u8, i32>, enemy_groups: BTreeMap<i32, i32>) {
+    pub fn damage_by_seat(&self, seat: u8) -> u64 {
+        self.damage_by_seat.as_ref().and_then(|damage| damage.get(&seat)).copied().unwrap_or_default()
+    }
+
+    pub fn set_groups(
+        &mut self,
+        groups: BTreeMap<u8, i32>,
+        enemy_groups: BTreeMap<i32, i32>,
+        track_titles: bool,
+    ) {
         self.groups = groups;
         self.enemy_groups = enemy_groups;
+        self.damage_by_seat = track_titles.then(BTreeMap::new);
     }
 
     pub fn history_for(&self, seat: u8) -> BTreeMap<i32, Vec<StepAction>> {
@@ -169,7 +182,16 @@ impl BossSimulation {
             }
             let target = action.params[0];
             match action.operation {
-                COST_BOSS_HP => self.hp = (self.hp - target).max(0),
+                COST_BOSS_HP => {
+                    let damage = target.min(self.hp);
+                    self.hp -= damage;
+                    if let (Some(by_seat), Ok(attacker_seat)) =
+                        (&mut self.damage_by_seat, u8::try_from(action.params[3]))
+                    {
+                        let credited = by_seat.entry(attacker_seat).or_default();
+                        *credited = credited.saturating_add(damage as u64);
+                    }
+                }
                 ENEMY_KILLED | ENEMY_ESCAPED if self.enemy_finished.insert(target) => {
                     if action.operation == ENEMY_ESCAPED {
                         self.team_hp -= 1;
