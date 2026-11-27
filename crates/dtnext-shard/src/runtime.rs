@@ -2835,6 +2835,9 @@ pub(super) fn run_shard(
                 let out = worker.template_shop_buy_good(&uid, now, &shop_id, &good_id, count);
                 let _ = reply.send(out);
             }
+            ShardRequest::ExternalPay { now, command, reply } => {
+                let _ = reply.send(worker.external_pay(now, command));
+            }
             ShardRequest::PayGetUnconfirmedOrderIdList { uid, now, reply } => {
                 let out = worker.pay_get_unconfirmed_order_id_list(&uid, now);
                 let _ = reply.send(out);

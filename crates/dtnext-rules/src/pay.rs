@@ -152,6 +152,18 @@ pub struct PayOrder {
     pub created_at: i64,
     #[serde(default)]
     pub delivered_at: Option<i64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub external: Option<ExternalPayOrder>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ExternalPayOrder {
+    pub channel: String,
+    pub merchant: String,
+    pub request_id: String,
+    pub expires_at: i64,
+    pub transaction_id: Option<String>,
 }
 
 impl PayOrder {
@@ -196,7 +208,12 @@ pub fn save_orders(path: &Path, orders: &[PayOrder]) -> Result<(), RuleError> {
 pub fn unconfirmed_order_ids(orders: &[PayOrder], uid: i64) -> Vec<String> {
     orders
         .iter()
-        .filter(|order| uid > 0 && order.uid == uid && !order.delivered())
+        .filter(|order| {
+            uid > 0
+                && order.uid == uid
+                && !order.delivered()
+                && (order.external.is_none() || order.status == STATUS_PAID)
+        })
         .map(|order| order.order_id.clone())
         .collect()
 }
@@ -256,6 +273,7 @@ pub fn create_order(
         status: STATUS_CREATED.to_string(),
         created_at: now,
         delivered_at: None,
+        external: None,
     });
     PayCreateOutcome {
         accepted: true,
@@ -315,7 +333,10 @@ pub fn confirm_order(
         let good_id = orders[index].good_id.clone();
         return Ok(PayConfirmOutcome::reject(&good_id));
     }
-    if !fake_mode && orders[index].status != STATUS_PAID {
+    let external = orders[index].external.as_ref();
+    if ((!fake_mode || external.is_some()) && orders[index].status != STATUS_PAID)
+        || external.is_some_and(|e| e.transaction_id.is_none())
+    {
         let good_id = orders[index].good_id.clone();
         return Ok(PayConfirmOutcome::reject(&good_id));
     }
@@ -325,7 +346,7 @@ pub fn confirm_order(
     let valid = current.is_some_and(|product| {
         product.on_sale && !product.product_id.is_empty() && product.product_id == good_id
     });
-    if !valid {
+    if !valid && orders[index].external.is_none() {
         return Ok(PayConfirmOutcome::reject(&good_id));
     }
     let outcome = if let Some(package) = package.filter(|package| {
@@ -334,11 +355,14 @@ pub fn confirm_order(
         // 月卡只认可信的 paid 订单，不走用于开发的免支付发货。
         let order = &orders[index];
         if order.status != STATUS_PAID
-            || current.is_none_or(|product| product.price <= 0 || product.price != order.amount)
+            || (order.external.is_none()
+                && current
+                    .is_none_or(|product| product.price <= 0 || product.price != order.amount))
         {
             return Ok(PayConfirmOutcome::reject(&good_id));
         }
-        let Some(outcome) = deliver_subscription(state, package, now, shop_tables, &good_id)? else {
+        let Some(outcome) = deliver_subscription(state, package, now, shop_tables, &good_id)?
+        else {
             return Ok(PayConfirmOutcome::reject(&good_id));
         };
         outcome
@@ -384,6 +408,7 @@ pub fn replay_confirm(
             status: STATUS_DELIVERED.to_string(),
             created_at: now,
             delivered_at: Some(now),
+            external: None,
         }),
     }
     Ok(PayConfirmOutcome::ok(good_id, items))

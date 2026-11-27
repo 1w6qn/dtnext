@@ -302,7 +302,8 @@ async fn main() -> anyhow::Result<()> {
         .with_enemy_duel(enemy_duel_port, cfg.enemy_duel_host.clone())
         .with_multiplay(multiplay_port, cfg.multiplay_host.clone())
         .with_multiplay_v3(multiplay_v3_port, cfg.multiplay_v3_host.clone())
-        .with_survey_urls(&cfg.survey_urls)?);
+        .with_survey_urls(&cfg.survey_urls)?
+        .with_external_pay(cfg.external_pay.as_ref(), cfg.log_dir.is_some(), cfg.shop_free_cash_purchase)?);
     let clock = Clock::new(frozen);
     let arkhub_task = arkhub_listener.map(|listener| {
         let state = Arc::clone(&state);

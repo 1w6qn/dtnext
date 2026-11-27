@@ -1,0 +1,541 @@
+mod alipay;
+mod wechat;
+
+use base64::{Engine as _, engine::general_purpose::STANDARD};
+use bytes::Bytes;
+use dtnext_core::config::ExternalPayConfig;
+use dtnext_rules::PayOrder;
+use dtnext_rules::pay::{ExternalPayOrder, STATUS_CREATED};
+use dtnext_shard::{ExternalPayCommand, ShardRequest};
+use http::{HeaderMap, StatusCode};
+use http_body_util::Full;
+use hyper::Response;
+use rand::{RngCore, rngs::OsRng};
+use ring::{rand::SystemRandom, signature};
+use rsa::{
+    RsaPublicKey,
+    pkcs1::{DecodeRsaPublicKey, EncodeRsaPublicKey},
+    pkcs8::DecodePublicKey,
+    traits::PublicKeyParts,
+};
+use serde::Deserialize;
+use serde_json::json;
+use sha2::{Digest, Sha256};
+use std::{
+    collections::BTreeMap,
+    time::{Duration, SystemTime, UNIX_EPOCH},
+};
+use subtle::ConstantTimeEq;
+use url::Url;
+
+use super::{ServerState, bad_request, json_ok, service_unavailable, shard_reply, unauthorized};
+
+const CHECKOUT_SECONDS: i64 = 900;
+pub(super) const BODY_LIMIT: usize = 64 * 1024;
+type Reply = Response<Full<Bytes>>;
+
+#[derive(Debug)]
+pub(crate) enum PayError {
+    Config,
+    Invalid,
+    Upstream,
+}
+
+struct Keys {
+    secret: signature::RsaKeyPair,
+    platform_der: Vec<u8>,
+}
+
+impl Keys {
+    fn sign(&self, message: &[u8]) -> Result<String, PayError> {
+        let mut out = vec![0; self.secret.public().modulus_len()];
+        self.secret
+            .sign(
+                &signature::RSA_PKCS1_SHA256,
+                &SystemRandom::new(),
+                message,
+                &mut out,
+            )
+            .map_err(|_| PayError::Upstream)?;
+        Ok(STANDARD.encode(out))
+    }
+
+    fn verify(&self, message: &[u8], signature: &str) -> Result<(), PayError> {
+        let raw = STANDARD.decode(signature).map_err(|_| PayError::Invalid)?;
+        signature::UnparsedPublicKey::new(
+            &signature::RSA_PKCS1_2048_8192_SHA256,
+            &self.platform_der,
+        )
+        .verify(message, &raw)
+        .map_err(|_| PayError::Invalid)
+    }
+}
+
+fn load_keys(private_path: &str, public_path: &str) -> Result<Keys, PayError> {
+    let private =
+        zeroize::Zeroizing::new(std::fs::read(private_path).map_err(|_| PayError::Config)?);
+    let public = std::fs::read_to_string(public_path).map_err(|_| PayError::Config)?;
+    let (label, private_der) = pem_rfc7468::decode_vec(&private).map_err(|_| PayError::Config)?;
+    let private_der = zeroize::Zeroizing::new(private_der);
+    let secret = match label {
+        "PRIVATE KEY" => signature::RsaKeyPair::from_pkcs8(&private_der),
+        "RSA PRIVATE KEY" => signature::RsaKeyPair::from_der(&private_der),
+        _ => return Err(PayError::Config),
+    }
+    .map_err(|_| PayError::Config)?;
+    let public = RsaPublicKey::from_public_key_pem(&public)
+        .or_else(|_| RsaPublicKey::from_pkcs1_pem(&public))
+        .map_err(|_| PayError::Config)?;
+    let private_public =
+        RsaPublicKey::from_pkcs1_der(secret.public().as_ref()).map_err(|_| PayError::Config)?;
+    if !(2048..=8192).contains(&public.n().bits()) || private_public.n() == public.n() {
+        return Err(PayError::Config);
+    }
+    let platform_der = public
+        .to_pkcs1_der()
+        .map_err(|_| PayError::Config)?
+        .as_bytes()
+        .to_vec();
+    Ok(Keys {
+        secret,
+        platform_der,
+    })
+}
+
+fn now() -> i64 {
+    SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map_or(0, |d| d.as_secs() as i64)
+}
+
+fn random_hex<const N: usize>() -> String {
+    let mut bytes = [0u8; N];
+    OsRng.fill_bytes(&mut bytes);
+    bytes.iter().map(|b| format!("{b:02x}")).collect()
+}
+
+fn nonce() -> String {
+    random_hex::<16>()
+}
+
+struct Charge {
+    id: String,
+    cents: i64,
+    subject: String,
+    notify_url: String,
+    expires_at: i64,
+}
+
+struct Paid {
+    order_id: String,
+    transaction_id: String,
+    cents: i64,
+}
+
+enum Provider {
+    Wechat(wechat::Wechat),
+    Alipay(alipay::Alipay),
+}
+
+struct Merchant {
+    account: String,
+    provider: Provider,
+}
+
+impl Merchant {
+    fn channel(&self) -> &'static str {
+        match self.provider {
+            Provider::Wechat(_) => "wechat",
+            Provider::Alipay(_) => "alipay",
+        }
+    }
+    async fn create(&self, charge: &Charge) -> Result<(&'static str, String), PayError> {
+        match &self.provider {
+            Provider::Wechat(provider) => provider.create(charge).await.map(|v| ("codeUrl", v)),
+            Provider::Alipay(provider) => provider.create(charge).map(|v| ("checkoutUrl", v)),
+        }
+    }
+    async fn query(&self, order_id: &str) -> Result<Option<Paid>, PayError> {
+        match &self.provider {
+            Provider::Wechat(provider) => provider.query(order_id).await,
+            Provider::Alipay(provider) => provider.query(order_id).await,
+        }
+    }
+    fn verify_notification(&self, headers: &HeaderMap, body: &[u8]) -> Result<Paid, PayError> {
+        match &self.provider {
+            Provider::Wechat(provider) => provider.notify(headers, body),
+            Provider::Alipay(provider) => provider.notify(body),
+        }
+    }
+}
+
+pub(crate) struct Gateway {
+    token: [u8; 32],
+    notify_base: Url,
+    prices: BTreeMap<i64, i64>,
+    wechat: Option<Merchant>,
+    alipay: Option<Merchant>,
+}
+
+impl Gateway {
+    pub(crate) fn new(cfg: &ExternalPayConfig) -> Result<Self, PayError> {
+        let token = std::env::var(&cfg.access_token_env).map_err(|_| PayError::Config)?;
+        if token.len() < 32
+            || token.len() > 256
+            || !token
+                .bytes()
+                .all(|c| c.is_ascii_alphanumeric() || matches!(c, b'-' | b'_'))
+        {
+            return Err(PayError::Config);
+        }
+        let notify_base = Url::parse(&cfg.notify_base_url).map_err(|_| PayError::Config)?;
+        if notify_base.scheme() != "https"
+            || notify_base.host_str().is_none()
+            || !notify_base.username().is_empty()
+            || notify_base.password().is_some()
+            || notify_base.query().is_some()
+            || notify_base.fragment().is_some()
+            || notify_base.path() != "/"
+        {
+            return Err(PayError::Config);
+        }
+        let prices = cfg
+            .prices_cents
+            .iter()
+            .map(|(id, cents)| {
+                let store_id = id
+                    .parse::<i64>()
+                    .ok()
+                    .filter(|v| *v > 0 && v.to_string() == *id)
+                    .ok_or(PayError::Config)?;
+                if !(1..=i64::from(i32::MAX)).contains(cents) {
+                    return Err(PayError::Config);
+                }
+                Ok((store_id, *cents))
+            })
+            .collect::<Result<BTreeMap<_, _>, _>>()?;
+        if prices.is_empty() || (cfg.wechat.is_none() && cfg.alipay.is_none()) {
+            return Err(PayError::Config);
+        }
+        let http = reqwest::Client::builder()
+            .https_only(true)
+            .no_proxy()
+            .redirect(reqwest::redirect::Policy::none())
+            .connect_timeout(Duration::from_secs(5))
+            .timeout(Duration::from_secs(10))
+            .user_agent("DoctorateNext/1")
+            .build()
+            .map_err(|_| PayError::Config)?;
+        let wechat = cfg
+            .wechat
+            .as_ref()
+            .map(|cfg| {
+                let provider = wechat::Wechat::new(cfg, http.clone())?;
+                Ok(Merchant {
+                    account: format!("{}:{}", cfg.app_id, cfg.mch_id),
+                    provider: Provider::Wechat(provider),
+                })
+            })
+            .transpose()?;
+        let alipay = cfg
+            .alipay
+            .as_ref()
+            .map(|cfg| {
+                let provider = alipay::Alipay::new(cfg, http.clone())?;
+                Ok(Merchant {
+                    account: format!("{}:{}:{}", cfg.app_id, cfg.seller_id, cfg.sandbox),
+                    provider: Provider::Alipay(provider),
+                })
+            })
+            .transpose()?;
+        Ok(Self {
+            token: Sha256::digest(token.as_bytes()).into(),
+            notify_base,
+            prices,
+            wechat,
+            alipay,
+        })
+    }
+    fn get(&self, channel: &str) -> Option<&Merchant> {
+        match channel {
+            "wechat" => self.wechat.as_ref(),
+            "alipay" => self.alipay.as_ref(),
+            _ => None,
+        }
+    }
+    fn authorized(&self, headers: &HeaderMap) -> bool {
+        let mut authorization = headers.get_all(http::header::AUTHORIZATION).iter();
+        let token = authorization
+            .next()
+            .and_then(|v| v.to_str().ok())
+            .and_then(|v| v.strip_prefix("Bearer "));
+        authorization.next().is_none()
+            && token.is_some_and(|token| {
+                let got: [u8; 32] = Sha256::digest(token.as_bytes()).into();
+                self.token.ct_eq(&got).into()
+            })
+    }
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+struct Create {
+    channel: String,
+    store_id: i64,
+    good_id: String,
+    request_id: String,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+struct Status {
+    order_id: String,
+}
+
+fn tokenized(value: &str, max: usize) -> bool {
+    !value.is_empty()
+        && value.len() <= max
+        && value
+            .bytes()
+            .all(|c| c.is_ascii_alphanumeric() || matches!(c, b'-' | b'_'))
+}
+
+fn order_shard(id: &str) -> Option<usize> {
+    if id.len() != 32
+        || !id
+            .bytes()
+            .all(|c| c.is_ascii_hexdigit() && !c.is_ascii_uppercase())
+    {
+        return None;
+    }
+    usize::from_str_radix(&id[..4], 16).ok()
+}
+
+fn public(order: &PayOrder) -> serde_json::Value {
+    let expires = order.external.as_ref().map(|e| e.expires_at);
+    let status = if order.status == STATUS_CREATED && expires.is_some_and(|ts| ts <= now()) {
+        "expired"
+    } else {
+        order.status.as_str()
+    };
+    json!({ "orderId": order.order_id, "status": status, "channel": order.external.as_ref().map(|e| e.channel.as_str()),
+        "goodId": order.good_id, "amountCents": order.amount, "currency":"CNY", "expiresAt": expires,
+        "deliveredAt": order.delivered_at })
+}
+
+async fn shard(
+    state: &ServerState,
+    index: usize,
+    now: i64,
+    command: ExternalPayCommand,
+) -> Result<PayOrder, Reply> {
+    let handle = state.shard_handle_at(index).ok_or_else(bad_request)?;
+    let (reply, rx) = tokio::sync::oneshot::channel();
+    handle
+        .try_send(ShardRequest::ExternalPay {
+            now,
+            command,
+            reply,
+        })
+        .map_err(|_| service_unavailable())?;
+    match rx.await {
+        Ok(Ok(out)) => serde_json::from_slice(&out.bytes).map_err(|_| service_unavailable()),
+        out => Err(shard_reply(out.ok(), 200)),
+    }
+}
+
+async fn settle(
+    state: &ServerState,
+    now: i64,
+    merchant: &Merchant,
+    paid: Paid,
+) -> Result<PayOrder, Reply> {
+    let index = order_shard(&paid.order_id).ok_or_else(bad_request)?;
+    shard(
+        state,
+        index,
+        now,
+        ExternalPayCommand::Paid {
+            order_id: paid.order_id,
+            channel: merchant.channel().into(),
+            merchant: merchant.account.clone(),
+            transaction_id: paid.transaction_id,
+            cents: paid.cents,
+        },
+    )
+    .await
+}
+
+pub(super) async fn authenticated(
+    state: &ServerState,
+    game_now: i64,
+    uid: &str,
+    headers: &HeaderMap,
+    body: &[u8],
+    create: bool,
+) -> Reply {
+    let Some(gateway) = &state.external_pay else {
+        return service_unavailable();
+    };
+    if !gateway.authorized(headers) {
+        return unauthorized();
+    }
+    let uid_shard = state.handle_for(uid).id;
+    if create {
+        let Ok(req) = serde_json::from_slice::<Create>(body) else {
+            return bad_request();
+        };
+        if !tokenized(&req.request_id, 64) || !tokenized(&req.good_id, 100) || uid_shard > 0xffff {
+            return bad_request();
+        }
+        let (Some(merchant), Some(cents)) =
+            (gateway.get(&req.channel), gateway.prices.get(&req.store_id))
+        else {
+            return bad_request();
+        };
+        let checkout_now = now();
+        let order = match shard(
+            state,
+            uid_shard,
+            game_now,
+            ExternalPayCommand::Create {
+                uid: uid.to_string(),
+                store_id: req.store_id,
+                good_id: req.good_id,
+                cents: *cents,
+                order_id: format!("{uid_shard:04x}{}", random_hex::<14>()),
+                checkout_now,
+                external: ExternalPayOrder {
+                    channel: req.channel,
+                    merchant: merchant.account.clone(),
+                    request_id: req.request_id,
+                    expires_at: checkout_now + CHECKOUT_SECONDS,
+                    transaction_id: None,
+                },
+            },
+        )
+        .await
+        {
+            Ok(order) => order,
+            Err(response) => return response,
+        };
+        let mut out = public(&order);
+        if out["status"] == "created" {
+            let charge = Charge {
+                id: order.order_id.clone(),
+                cents: order.amount,
+                subject: order.product_name,
+                notify_url: gateway
+                    .notify_base
+                    .join(&format!("pay/external/notify/{}", merchant.channel()))
+                    .expect("fixed notification path")
+                    .to_string(),
+                expires_at: order.external.expect("external order").expires_at,
+            };
+            match merchant.create(&charge).await {
+                Ok((name, value)) => out[name] = json!(value),
+                Err(_) => {
+                    // 订单已持久化。客户端复用 requestId 重试或按 orderId 对账，不另起订单。
+                    return super::json_status(
+                        StatusCode::BAD_GATEWAY,
+                        serde_json::to_vec(&json!({
+                            "orderId": charge.id, "error": "payment_gateway_unavailable",
+                        }))
+                        .expect("JSON response"),
+                    );
+                }
+            }
+        }
+        return json_ok(serde_json::to_vec(&out).expect("JSON response"));
+    }
+    let Ok(req) = serde_json::from_slice::<Status>(body) else {
+        return bad_request();
+    };
+    if order_shard(&req.order_id) != Some(uid_shard) {
+        return bad_request();
+    }
+    let mut order = match shard(
+        state,
+        uid_shard,
+        game_now,
+        ExternalPayCommand::Lookup {
+            uid: uid.to_string(),
+            order_id: req.order_id,
+        },
+    )
+    .await
+    {
+        Ok(order) => order,
+        Err(response) => return response,
+    };
+    if order.status == STATUS_CREATED {
+        let Some(merchant) = order.external.as_ref().and_then(|ext| {
+            gateway
+                .get(&ext.channel)
+                .filter(|merchant| merchant.account == ext.merchant)
+        }) else {
+            return service_unavailable();
+        };
+        match merchant.query(&order.order_id).await {
+            Ok(Some(paid)) if paid.order_id == order.order_id => {
+                match settle(state, game_now, merchant, paid).await {
+                    Ok(current) => order = current,
+                    Err(response) => return response,
+                }
+            }
+            Ok(None) => {}
+            _ => {
+                return super::json_status(
+                    StatusCode::BAD_GATEWAY,
+                    b"{\"error\":\"payment_gateway_unavailable\"}".to_vec(),
+                );
+            }
+        }
+    }
+    json_ok(serde_json::to_vec(&public(&order)).expect("JSON response"))
+}
+
+pub(super) async fn notification(
+    state: &ServerState,
+    game_now: i64,
+    channel: &str,
+    headers: &HeaderMap,
+    body: &[u8],
+) -> Reply {
+    let Some(merchant) = state.external_pay.as_ref().and_then(|g| g.get(channel)) else {
+        return service_unavailable();
+    };
+    let paid = match merchant.verify_notification(headers, body) {
+        Ok(paid) => paid,
+        Err(_) => return failure(channel, StatusCode::BAD_REQUEST),
+    };
+    if let Err(response) = settle(state, game_now, merchant, paid).await {
+        return failure(channel, response.status());
+    }
+    if channel == "wechat" {
+        Response::builder()
+            .status(StatusCode::NO_CONTENT)
+            .body(Full::new(Bytes::new()))
+            .expect("204")
+    } else {
+        Response::builder()
+            .header(http::header::CONTENT_TYPE, "text/plain; charset=utf-8")
+            .body(Full::new(Bytes::from_static(b"success")))
+            .expect("Alipay ack")
+    }
+}
+
+fn failure(channel: &str, status: StatusCode) -> Reply {
+    if channel == "wechat" {
+        super::json_status(
+            status,
+            br#"{"code":"FAIL","message":"payment notification rejected"}"#.to_vec(),
+        )
+    } else {
+        Response::builder()
+            .status(status)
+            .header(http::header::CONTENT_TYPE, "text/plain; charset=utf-8")
+            .body(Full::new(Bytes::from_static(b"failure")))
+            .expect("Alipay failure ack")
+    }
+}

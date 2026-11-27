@@ -104,6 +104,9 @@ mod fifth_anniv_routes;
 #[path = "arkodc_routes.rs"]
 mod arkodc_routes;
 
+#[path = "external_pay/mod.rs"]
+pub(crate) mod external_pay;
+
 #[path = "social_routes.rs"]
 mod social_routes;
 
@@ -164,6 +167,13 @@ async fn handle(
     clock: Clock,
     state: Arc<ServerState>,
 ) -> Result<Response<Full<Bytes>>, Infallible> {
+    if req.uri().path().starts_with("/pay/external/") {
+        let mut draft = crate::capture::CaptureDraft::disabled();
+        let mut response = handle_inner(req, clock, state, &mut draft).await?;
+        response.headers_mut().insert(hyper::header::CACHE_CONTROL, hyper::header::HeaderValue::from_static("no-store"));
+        response.headers_mut().insert(hyper::header::REFERRER_POLICY, hyper::header::HeaderValue::from_static("no-referrer"));
+        return Ok(response);
+    }
     let started = std::time::Instant::now();
     let method = req.method().clone();
     let path = req.uri().path().to_owned();
@@ -276,9 +286,13 @@ async fn handle_inner(
     let host = authority.as_ref().map_or("", |authority| authority.host());
     let origin = authority.as_ref()
         .map(|authority| format!("{}://{authority}", req.uri().scheme_str().unwrap_or("http"))).unwrap_or_default();
+    let external = path.starts_with("/pay/external/");
+    let external_headers = external.then(|| req.headers().clone());
     let arkhub = path.starts_with("/activity/arkhub/") || handler == Handler::ArkhubReviewPixelArt;
     let multiplay_log = handler == Handler::MultiplayUploadClientLog;
-    let limit = if arkhub {
+    let limit = if external {
+        Some(external_pay::BODY_LIMIT)
+    } else if arkhub {
         Some(crate::arkhub::BODY_LIMIT)
     } else if path.starts_with("/gallery/") {
         Some(crate::gallery::BODY_LIMIT)
@@ -293,7 +307,7 @@ async fn handle_inner(
         }
     } else { read_body(req).await };
     // SDK 请求和客户端诊断日志可能携带个人资料，抓包仅保留请求体字节数。
-    if is_user_sdk_handler(handler) || handler == Handler::ArkhubSavePixelArt || multiplay_log {
+    if external || is_user_sdk_handler(handler) || handler == Handler::ArkhubSavePixelArt || multiplay_log {
         draft.omit_request_body(body.len());
     } else {
         draft.set_request_body(&body);
@@ -317,6 +331,20 @@ async fn handle_inner(
     }
 
     match handler {
+        Handler::PayExternalCreate | Handler::PayExternalStatus => {
+            Ok(external_pay::authenticated(
+                &state, clock.server_time_seconds(), &uid,
+                external_headers.as_ref().expect("external headers"), &body,
+                handler == Handler::PayExternalCreate,
+            ).await)
+        }
+        Handler::PayExternalNotifyWechat | Handler::PayExternalNotifyAlipay => {
+            let channel = if handler == Handler::PayExternalNotifyWechat { "wechat" } else { "alipay" };
+            Ok(external_pay::notification(
+                &state, clock.server_time_seconds(), channel,
+                external_headers.as_ref().expect("external headers"), &body,
+            ).await)
+        }
         Handler::DefaultActivityShopInfo => {
             let Ok(req) = dtnext_contract::request::ActivityGetShopListRequest::parse(&body) else {
                 return Ok(bad_request());

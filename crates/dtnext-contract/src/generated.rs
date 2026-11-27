@@ -996,6 +996,14 @@ pub enum Handler {
     PayCreateOrder,
     /// `pay-create-order-appstore`
     PayCreateOrderAppstore,
+    /// `pay-external-create`
+    PayExternalCreate,
+    /// `pay-external-notify-alipay`
+    PayExternalNotifyAlipay,
+    /// `pay-external-notify-wechat`
+    PayExternalNotifyWechat,
+    /// `pay-external-status`
+    PayExternalStatus,
     /// `pay-get-unconfirmed-order-id-list`
     PayGetUnconfirmedOrderIdList,
     /// `performance-story-start-story`
@@ -1518,7 +1526,7 @@ pub struct Endpoint {
     pub client_types: bool,
 }
 
-pub const ENDPOINT_COUNT: usize = 771;
+pub const ENDPOINT_COUNT: usize = 775;
 
 pub static ENDPOINTS: &[Endpoint] = &[
     Endpoint { service: "/account/login", path: "/account/login", method: Method::Post, request: Some("LoginRequest"), response: "LoginResponse", envelope: EnvelopeKind::Plain, priority: 0, status: 200, implemented: true, source: "client-observed", handler: Some(Handler::Login), auth: false, client_surface: true, client_types: true },
@@ -2043,6 +2051,10 @@ pub static ENDPOINTS: &[Endpoint] = &[
     Endpoint { service: "/pay/confirmOrderAppstoreNew", path: "/pay/confirmOrderAppstoreNew", method: Method::Post, request: Some("PayConfirmOrderAppstoreNewRequest"), response: "PayConfirmOrderAppstoreNewResponse", envelope: EnvelopeKind::Delta, priority: 1, status: 200, implemented: true, source: "client-observed", handler: Some(Handler::PayConfirmOrderAppstoreNew), auth: true, client_surface: true, client_types: false },
     Endpoint { service: "/pay/createOrder", path: "/pay/createOrder", method: Method::Post, request: Some("PayCreateOrderRequest"), response: "PayCreateOrderResponse", envelope: EnvelopeKind::Delta, priority: 1, status: 200, implemented: true, source: "client-observed", handler: Some(Handler::PayCreateOrder), auth: true, client_surface: true, client_types: false },
     Endpoint { service: "/pay/createOrderAppstore", path: "/pay/createOrderAppstore", method: Method::Post, request: Some("PayCreateOrderAppstoreRequest"), response: "PayCreateOrderAppstoreResponse", envelope: EnvelopeKind::Delta, priority: 1, status: 200, implemented: true, source: "client-observed", handler: Some(Handler::PayCreateOrderAppstore), auth: true, client_surface: true, client_types: false },
+    Endpoint { service: "/pay/external/create", path: "/pay/external/create", method: Method::Post, request: None, response: "PayExternalCreateResponse", envelope: EnvelopeKind::Plain, priority: 1, status: 200, implemented: true, source: "server-defined", handler: Some(Handler::PayExternalCreate), auth: true, client_surface: false, client_types: false },
+    Endpoint { service: "/pay/external/notify/alipay", path: "/pay/external/notify/alipay", method: Method::Post, request: None, response: "PayExternalNotifyAlipayResponse", envelope: EnvelopeKind::Plain, priority: 1, status: 200, implemented: true, source: "server-defined", handler: Some(Handler::PayExternalNotifyAlipay), auth: false, client_surface: false, client_types: false },
+    Endpoint { service: "/pay/external/notify/wechat", path: "/pay/external/notify/wechat", method: Method::Post, request: None, response: "PayExternalNotifyWechatResponse", envelope: EnvelopeKind::Plain, priority: 1, status: 200, implemented: true, source: "server-defined", handler: Some(Handler::PayExternalNotifyWechat), auth: false, client_surface: false, client_types: false },
+    Endpoint { service: "/pay/external/status", path: "/pay/external/status", method: Method::Post, request: None, response: "PayExternalStatusResponse", envelope: EnvelopeKind::Plain, priority: 1, status: 200, implemented: true, source: "server-defined", handler: Some(Handler::PayExternalStatus), auth: true, client_surface: false, client_types: false },
     Endpoint { service: "/pay/getUnconfirmedOrderIdList", path: "/pay/getUnconfirmedOrderIdList", method: Method::Post, request: Some("PayGetUnconfirmedOrderIdListRequest"), response: "PayGetUnconfirmedOrderIdListResponse", envelope: EnvelopeKind::Delta, priority: 1, status: 200, implemented: true, source: "client-observed", handler: Some(Handler::PayGetUnconfirmedOrderIdList), auth: true, client_surface: true, client_types: false },
     Endpoint { service: "/performanceStory/startStory", path: "/performanceStory/startStory", method: Method::Post, request: Some("PerformanceStoryRequest"), response: "PerformanceStoryResponse", envelope: EnvelopeKind::Delta, priority: 1, status: 200, implemented: true, source: "client-observed", handler: Some(Handler::PerformanceStoryStartStory), auth: true, client_surface: true, client_types: false },
     Endpoint { service: "/pixelArt/review", path: "/pixelArt/review", method: Method::Post, request: Some("ActArkhubReviewPixelArtRequest"), response: "ActArkhubReviewPixelArtResponse", envelope: EnvelopeKind::Delta, priority: 1, status: 200, implemented: true, source: "client-decompiled", handler: Some(Handler::ArkhubReviewPixelArt), auth: true, client_surface: false, client_types: false },

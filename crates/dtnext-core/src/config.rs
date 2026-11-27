@@ -120,6 +120,9 @@ pub struct Config {
     /// 支付订单持久化文件（`data/pay/orders.json`）；缺省同路径。首次启动一次性导入分片状态库。
     #[serde(default)]
     pub pay_orders_path: Option<String>,
+    /// 外部收款默认关闭；凭据从专用文件和环境变量加载。
+    #[serde(default)]
+    pub external_pay: Option<ExternalPayConfig>,
     /// 服务端配置库（redb）路径；缺省 `data/config.redb`。启动时把 data/ 下的非内容包配置
     /// （商店/危机/凭证/寻访详情/邮件种子）一次性导入，之后以库为准。
     #[serde(default)]
@@ -263,6 +266,7 @@ impl Default for Config {
             rune_archive_day: None,
             gacha_detail_path: None,
             pay_orders_path: None,
+            external_pay: None,
             config_path: None,
             shop_free_cash_purchase: false,
             log: LogConfig::default(),
@@ -304,4 +308,38 @@ fn default_snapshot_interval_ms() -> u64 {
 }
 fn default_log_filter() -> String {
     "info".to_string()
+}
+
+#[derive(Debug, Clone, serde::Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct ExternalPayConfig {
+    pub notify_base_url: String,
+    pub access_token_env: String,
+    /// 键为商品位 ID；值为经营者明确核准的 CNY 分。
+    pub prices_cents: std::collections::BTreeMap<String, i64>,
+    pub wechat: Option<WechatPayConfig>,
+    pub alipay: Option<AlipayConfig>,
+}
+
+#[derive(Debug, Clone, serde::Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct WechatPayConfig {
+    pub app_id: String,
+    pub mch_id: String,
+    pub merchant_serial: String,
+    pub private_key_file: String,
+    pub platform_key_id: String,
+    pub platform_public_key_file: String,
+    pub api_v3_key_env: String,
+}
+
+#[derive(Debug, Clone, serde::Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct AlipayConfig {
+    pub app_id: String,
+    pub seller_id: String,
+    pub private_key_file: String,
+    pub alipay_public_key_file: String,
+    #[serde(default)]
+    pub sandbox: bool,
 }
