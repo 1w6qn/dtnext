@@ -564,7 +564,7 @@ impl ShopTables {
             return false;
         }
         match sub {
-            // 月卡购买链路是支付回调写 status.monthlySubscription*，私服未实现订阅账本：
+            // 月卡按内容包商品 ID 展示；已付款订单才可从支付确认入口发货。
             // 只下发不售卖（见 tmp/s161/NOTES.md §3）。
             "monthlySub" => monthly_sub_good_id(package).is_some_and(|known| known == good_id),
             "level" => {
@@ -858,7 +858,7 @@ fn gp_good_known(package: Option<&Package>, good_id: &str) -> bool {
 }
 
 /// 内容包根字段 `ShopMonthlySubGoodId`（月卡 goodId 的唯一权威来源）。
-fn monthly_sub_good_id(package: Option<&Package>) -> Option<String> {
+pub(crate) fn monthly_sub_good_id(package: Option<&Package>) -> Option<String> {
     let package = package?;
     let root = package.root_record(SHOP_TABLE, SHOP_CLIENT_CLASS)?;
     let id = root.str("ShopMonthlySubGoodId")?;

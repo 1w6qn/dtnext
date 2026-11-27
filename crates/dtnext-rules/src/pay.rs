@@ -3,12 +3,10 @@
 //! 语义对齐参考实现 D:/develop/DoctorateTs/app/game/modules/pay：
 //! - 商品表 data/shop/AllProductList.json（productList 386 条，形状可信/数值不可信），
 //!   下单必须命中在售商品且 storeId 与 goodId 一致；
-//! - 订单持久化到外部 JSON 文件（data/pay/orders.json），状态机 created -> paid -> delivered；
-//!   本地缺省 fake 模式：created/paid 均可直接发货，real 模式只认 paid；
-//! - 发货按 goodId 前缀：CS_ 走现金包（钻石，含首充双倍），GP_ 走组合包；
-//!   GP_ 且无发放项（月卡等）拒绝且订单保留；
-//! - 重放（WAL）不查静态表：按记录里的 orderId/goodId/storeId 重新执行一次发货并标记 ordered，
-//!   订单文件缺失时用记录补建条目。
+//! - 分片保存订单，状态机为 created -> paid -> delivered；客户端不能写付款状态。
+//! - CS_ 发放现金包（含首充双倍），GP_ 发放组合包。常规月卡按内容包 ID 单独识别，
+//!   只接受已付款且金额匹配的订单，不走开发免支付模式。
+//! - 新发货由分片原子落盘。旧 WAL 仍按原发货路径重放，不为旧记录补造订阅。
 
 use std::path::Path;
 use std::sync::atomic::{AtomicU64, Ordering};
@@ -198,7 +196,7 @@ pub fn save_orders(path: &Path, orders: &[PayOrder]) -> Result<(), RuleError> {
 pub fn unconfirmed_order_ids(orders: &[PayOrder], uid: i64) -> Vec<String> {
     orders
         .iter()
-        .filter(|order| order.uid == uid && !order.delivered())
+        .filter(|order| uid > 0 && order.uid == uid && !order.delivered())
         .map(|order| order.order_id.clone())
         .collect()
 }
@@ -220,7 +218,7 @@ pub fn create_order(
     now: i64,
     orders: &mut Vec<PayOrder>,
 ) -> PayCreateOutcome {
-    let Some(product) = tables.product(store_id) else {
+    let Some(product) = tables.product(store_id).filter(|_| uid > 0) else {
         return PayCreateOutcome::default();
     };
     if !product.on_sale || good_id.trim().is_empty() {
@@ -272,6 +270,7 @@ pub struct PayConfirmOutcome {
     pub result: i64,
     pub good_id: String,
     pub items: Vec<GrantedItem>,
+    pub check_in_items: Vec<GrantedItem>,
 }
 
 impl PayConfirmOutcome {
@@ -280,6 +279,7 @@ impl PayConfirmOutcome {
             result: 0,
             good_id: good_id.to_string(),
             items,
+            check_in_items: Vec::new(),
         }
     }
 
@@ -288,6 +288,7 @@ impl PayConfirmOutcome {
             result: 1,
             good_id: good_id.to_string(),
             items: Vec::new(),
+            check_in_items: Vec::new(),
         }
     }
 }
@@ -307,7 +308,7 @@ pub fn confirm_order(
     let Some(index) = orders.iter().position(|order| order.order_id == order_id) else {
         return Ok(PayConfirmOutcome::reject(""));
     };
-    if orders[index].uid != uid {
+    if uid <= 0 || orders[index].uid != uid {
         return Ok(PayConfirmOutcome::reject(""));
     }
     if orders[index].delivered() {
@@ -327,12 +328,29 @@ pub fn confirm_order(
     if !valid {
         return Ok(PayConfirmOutcome::reject(&good_id));
     }
-    let Some(items) = deliver(state, package, now, shop_tables, &good_id)? else {
-        return Ok(PayConfirmOutcome::reject(&good_id));
+    let outcome = if let Some(package) = package.filter(|package| {
+        crate::shop::monthly_sub_good_id(Some(package)).as_deref() == Some(good_id.as_str())
+    }) {
+        // 月卡只认可信的 paid 订单，不走用于开发的免支付发货。
+        let order = &orders[index];
+        if order.status != STATUS_PAID
+            || current.is_none_or(|product| product.price <= 0 || product.price != order.amount)
+        {
+            return Ok(PayConfirmOutcome::reject(&good_id));
+        }
+        let Some(outcome) = deliver_subscription(state, package, now, shop_tables, &good_id)? else {
+            return Ok(PayConfirmOutcome::reject(&good_id));
+        };
+        outcome
+    } else {
+        let Some(items) = deliver(state, package, now, shop_tables, &good_id)? else {
+            return Ok(PayConfirmOutcome::reject(&good_id));
+        };
+        PayConfirmOutcome::ok(&good_id, items)
     };
     orders[index].status = STATUS_DELIVERED.to_string();
     orders[index].delivered_at = Some(now);
-    Ok(PayConfirmOutcome::ok(&good_id, items))
+    Ok(outcome)
 }
 
 /// WAL 重放：按记录重新执行一次发货（不查订单状态/支付模式/商品表），并把订单标记 delivered。
@@ -369,6 +387,79 @@ pub fn replay_confirm(
         }),
     }
     Ok(PayConfirmOutcome::ok(good_id, items))
+}
+
+fn deliver_subscription(
+    state: &mut PlayerState,
+    package: &Package,
+    now: i64,
+    shop: &ShopTables,
+    good_id: &str,
+) -> Result<Option<PayConfirmOutcome>, RuleError> {
+    const DAY: i64 = 86_400;
+    const DURATION: i64 = 30 * DAY;
+    const START: &[&str] = &["status", "monthlySubscriptionStartTime"];
+    const END: &[&str] = &["status", "monthlySubscriptionEndTime"];
+    let Some(pack) = shop
+        .table(crate::shop::ShopListKind::Gp)
+        .get("monthlySub")
+        .and_then(Value::as_array)
+        .and_then(|rows| rows.iter().find(|row| row["goodId"].as_str() == Some(good_id)))
+    else {
+        return Ok(None);
+    };
+    let rewards = crate::shop_buy::gp_pack_rewards(Some(package), pack);
+    if rewards.is_empty()
+        || rewards.iter().any(|item| item.count <= 0 || item.item_type.is_empty())
+    {
+        return Ok(None);
+    }
+    let Some(max_days) = package
+        .root_record(crate::battle::GAME_DATA_TABLE, crate::battle::GAME_DATA_CLASS)
+        .and_then(|row| row.i64("MonthlySubRemainTimeLimitDays"))
+        .filter(|days| *days >= 30)
+    else {
+        return Ok(None);
+    };
+    let offset = crate::checkin::DAILY_REFRESH_OFFSET_SECS;
+    let day = now.saturating_add(offset).div_euclid(DAY);
+    let day_start = day.saturating_mul(DAY).saturating_sub(offset);
+    let old_start = state.get_i64(START).unwrap_or(0);
+    let old_end = state.get_i64(END).unwrap_or(0);
+    if old_start > now || (old_end >= now && old_start <= 0) {
+        return Ok(None);
+    }
+    let active = old_end >= now;
+    let end = if active {
+        old_end.saturating_add(DURATION)
+    } else {
+        day_start.saturating_add(DURATION).saturating_sub(1)
+    };
+    // 客户端常量是购买前的剩余天数门槛（当前包 60），本次还会增加 30 日。
+    if end.saturating_sub(day_start) >= max_days.saturating_mul(DAY).saturating_add(DURATION) {
+        return Ok(None);
+    }
+    let mut prepared = state.fork();
+    if !active {
+        prepared.set_i64(START, now)?;
+    }
+    prepared.set_i64(END, end)?;
+    let items = grant_rewards(&mut prepared, Some(package), now, &rewards)?;
+    if items.is_empty() {
+        return Ok(None);
+    }
+    // 若今天已签到且此前未享受当天月卡，支付确认补发一次当天奖励。
+    let already_signed = crate::ext::ext_get_i64(&mut prepared, &["checkIn", "refreshDay"]) == Some(day)
+        && prepared.get_i64(&["checkIn", "canCheckIn"]) == Some(0);
+    let was_active_today = old_start > 0 && old_start <= now && old_end >= day_start;
+    let check_in_items = if already_signed && !was_active_today {
+        let daily = crate::checkin::subscription_rewards(&mut prepared, package, now)?;
+        grant_rewards(&mut prepared, Some(package), now, &daily)?
+    } else {
+        Vec::new()
+    };
+    *state = prepared;
+    Ok(Some(PayConfirmOutcome { check_in_items, ..PayConfirmOutcome::ok(good_id, items) }))
 }
 
 /// 按 goodId 前缀发货；返回 None 表示发货失败（订单保留）。
