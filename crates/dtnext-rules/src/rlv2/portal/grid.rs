@@ -40,6 +40,9 @@ const RAIN_VIEW: i64 = 67_108_864;
 const RESIDENT: i64 = 134_217_728;
 const GLADE: i64 = 268_435_456;
 
+const GRID_NOT_REACHED: i64 = 0;
+const GRID_FINISHED: i64 = 2;
+
 #[derive(Clone, Copy)]
 struct TypeRule {
     kind: i64,
@@ -341,6 +344,27 @@ fn is_revisitable(kind: i64) -> bool {
         kind,
         8 | SHOP | SECRET_SHOP | EMERGENCY_AID | GLADE | VISIBLE_END | VISIBLE_PATH | TUNNEL
     )
+}
+
+pub(in crate::rlv2) fn resolve_scene_node(current: &mut Value) {
+    let Some((zone, node, _, _, _, map_node)) = super::super::choice::cursor_node_with_index(current) else {
+        return;
+    };
+    if map_node.get("fts").is_none() {
+        return;
+    }
+    let Some(zone_id) = current["map"]["zones"][zone]["id"].as_str() else {
+        return;
+    };
+    let path = format!("/module/gridZone/zones/{zone_id}/nodes/{node}");
+    let Some(grid_node) = current.pointer_mut(&path) else {
+        return;
+    };
+    if grid_node["state"].as_i64() == Some(GRID_NOT_REACHED)
+        && node_kind(&map_node, grid_node).is_some_and(|kind| !is_revisitable(kind))
+    {
+        grid_node["state"] = json!(GRID_FINISHED);
+    }
 }
 
 fn deferred_story(node: &Value, grid: &Value) -> bool {
@@ -1394,6 +1418,7 @@ fn finish_grid_route(
     }
     let mut reveal = BTreeSet::new();
     let mut rain_ap = false;
+    let opens_scene = current.pointer("/player/pending/0/type").and_then(Value::as_str) == Some("SCENE");
     for id in plan.route.iter().chain(plan.tunnel_exit.iter()) {
         let map_node = &mut map["zones"][map_key]["nodes"][id];
         map_node["fts"] = json!(now);
@@ -1408,8 +1433,11 @@ fn finish_grid_route(
         }
         let next_state = if (id == last || id == landing) && is_revisitable(kind) && kind != GLADE {
             1
+        } else if id == last && opens_scene {
+            // PC 2.7.91 的 CheckPending 按重载后的节点类型开页，FINISHED 会把事件节点视为林间空地。
+            GRID_NOT_REACHED
         } else {
-            2
+            GRID_FINISHED
         };
         if grid_node["state"].as_i64() != Some(next_state) {
             grid_node["state"] = json!(next_state);

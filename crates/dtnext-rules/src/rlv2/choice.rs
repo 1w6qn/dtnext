@@ -1593,6 +1593,7 @@ fn select_choice_inner(
     if theme == "rogue_6" && super::blackstream_story::handles(choice) {
         let mut current = current;
         let mut player = player;
+        super::portal::resolve_scene_node(&mut current);
         let preview = scene["choiceAdditional"][choice]["rewards"][0]["id"].as_str();
         let mut change = super::blackstream_story::resolve(
             state, pkg, &detail, &mut current, &mut player, now, choice, &data.next_scene, &data.item_id, preview,
@@ -1697,6 +1698,9 @@ fn select_choice_inner(
     let inventory_before = current.get("inventory").cloned();
     let map_before = current.get("map").cloned();
     let module_before = current.get("module").cloned();
+    if theme == "rogue_6" && event_type == "SCENE" {
+        super::portal::resolve_scene_node(&mut current);
+    }
     let troop_before = current.get("troop").cloned();
     let buff_before = current.get("buff").cloned();
     let caerula_troop_before = (theme == "rogue_2").then(|| current["troop"].clone());
