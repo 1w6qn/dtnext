@@ -687,6 +687,7 @@ impl ShardWorker {
     }
 
     fn sync_status(&mut self, uid: &str, ts: i64) -> ShardResult {
+        self.refresh_campaign_return_training(uid, ts)?;
         self.refresh_autochess_verify1(uid, ts)?;
         self.refresh_crisis_v2(uid, ts)?;
         self.refresh_wolumonde(uid, ts)?;
@@ -757,6 +758,25 @@ impl ShardWorker {
             });
         }
         Ok(player.sync_status_reply(ts, newspaper_push.as_deref()))
+    }
+
+    fn refresh_campaign_return_training(&mut self, uid: &str, now: i64) -> Result<(), ShardError> {
+        let Some(package) = self.resources.package.clone() else {
+            return Ok(());
+        };
+        let player = self.player_mut(uid).map_err(anyhow_to_shard)?;
+        if dtnext_rules::campaign::needs_return_training_refresh(&mut player.player, now) {
+            self.commit_user_request_checked(
+                uid,
+                now,
+                persist::OP_CAMPAIGN_RETURN_TRAINING,
+                |player, _| {
+                    dtnext_rules::campaign::refresh(&mut player.player, &package, now)?;
+                    Self::tower_bytes(Vec::new())
+                },
+            )?;
+        }
+        Ok(())
     }
 
     fn refresh_mainss(&mut self, uid: &str, now: i64) -> Result<(), ShardError> {

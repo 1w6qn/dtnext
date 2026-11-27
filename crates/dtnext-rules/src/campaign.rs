@@ -16,6 +16,9 @@ const CAMPAIGN_TABLE: &str = "campaign_table";
 const CAMPAIGNS_CONTAINER: &str = "Campaigns";
 const MISSIONS_CONTAINER: &str = "CampaignMissions";
 const DEFAULT_TOTAL_FEE: i64 = 1200;
+const RETURN_OPEN: &[&str] = &["backflow", "currentV2", "campaignFullOpen"];
+const RETURN_WINDOW: &[&str] = &["campaign", "returnTraining"];
+const DAY_SECONDS: i64 = 86_400;
 
 /// 与官方 CampaignStageType / DropGains 的枚举键一致；WAL 必须保存该值。
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -272,8 +275,84 @@ fn string_list(record: Record<'_>, field: &str) -> Vec<String> {
         .collect()
 }
 
+#[derive(Clone, Copy)]
+struct ReturnTrainingWindow {
+    start: i64,
+    end: i64,
+}
+
+/// 原生今天开关和剩余天数来自可信玩家存档。没有回归权益时，不凭离线时间推导。
+fn return_training_window(state: &mut PlayerState, now: i64) -> Option<ReturnTrainingWindow> {
+    if state.get(&["backflow", "open"]).and_then(|v| v.as_bool()) != Some(true) {
+        return None;
+    }
+    let current = state.get(&["backflow", "currentV2"])?;
+    let start = current["start"].as_i64().filter(|ts| *ts > 0 && *ts <= now)?;
+    let finish = current["finishTs"].as_i64().filter(|ts| *ts > start)?;
+    let open = &current["campaignFullOpen"];
+    if open["today"].as_bool() != Some(true) {
+        return None;
+    }
+    let days = open["remain"].as_i64().and_then(|n| i32::try_from(n).ok())?;
+    if days <= 0 {
+        return None;
+    }
+
+    let end = if let Some(frozen) = crate::ext::ext_get(state, RETURN_WINDOW)
+        .filter(|anchor| anchor["start"].as_i64() == Some(start))
+    {
+        frozen["end"].as_i64()?.min(finish)
+    } else {
+        // 首次读取导入权益时，按存档的登录游戏日计算，不从导入当天重新计满。
+        let observed = state
+            .get_i64(&["status", "lastOnlineTs"])
+            .filter(|ts| *ts >= start && *ts <= now)
+            .unwrap_or(start);
+        crate::reset::latest_game_day_start(observed)
+            .saturating_add(i64::from(days) * DAY_SECONDS)
+            .min(finish)
+    };
+    Some(ReturnTrainingWindow { start, end })
+}
+
+fn refresh_return_training(
+    state: &mut PlayerState,
+    now: i64,
+    window: Option<ReturnTrainingWindow>,
+) -> Result<bool, RuleError> {
+    let Some(window) = window else {
+        return Ok(false);
+    };
+    let mut changed = crate::ext::ext_set(
+        state,
+        RETURN_WINDOW,
+        json!({"start": window.start, "end": window.end}),
+    )?;
+    let game_day = crate::reset::latest_game_day_start(now);
+    let seconds = window.end.saturating_sub(game_day).max(0);
+    let remain = seconds.saturating_add(DAY_SECONDS - 1) / DAY_SECONDS;
+    let active = now < window.end;
+    let mut native = state.get(RETURN_OPEN).unwrap_or(Value::Null);
+    if let Some(fields) = native.as_object_mut() {
+        fields.insert("today".into(), json!(active));
+        fields.insert("remain".into(), json!(if active { remain } else { 0 }));
+        changed |= state.set_value(RETURN_OPEN, native)?;
+    }
+    Ok(changed)
+}
+
+/// 只有存在回流权益的账号才在高频状态同步中检查此窗口；到期那次也要下发关闭。
+pub fn needs_return_training_refresh(state: &mut PlayerState, now: i64) -> bool {
+    return_training_window(state, now).is_some()
+}
+
 /// 刷新临时根对象；调用方通过全部校验后再整体提交，拒绝请求不得顺手跨周写档。
-fn refresh_root(root: &mut Value, package: &Package, now: i64) -> Result<(), RuleError> {
+fn refresh_root(
+    root: &mut Value,
+    package: &Package,
+    now: i64,
+    return_window: Option<ReturnTrainingWindow>,
+) -> Result<(), RuleError> {
     ensure_week(root, package, now);
     let data = campaign_root(package).ok_or_else(|| RuleError::bad_request("剿灭开放配置缺失"))?;
     let permanent = active_period(data, "CampaignGroups", now);
@@ -289,8 +368,8 @@ fn refresh_root(root: &mut Value, package: &Package, now: i64) -> Result<(), Rul
         .unwrap_or_default()
         .into_iter()
         .collect();
-    if all_open.is_some() {
-        // 全开放只包含已经结束轮换的委托，不能提前开放表中的未来轮换关卡。
+    if all_open.is_some() || return_window.is_some_and(|window| now < window.end) {
+        // 公共／回流全开只包含已结束轮换的委托，当前委托和未来关卡保持原规则。
         if let Some(list) = data.list("CampaignRotateStageOpenTimes") {
             for index in 0..list.len() {
                 let Some(entry) = list.table(index) else {
@@ -305,7 +384,7 @@ fn refresh_root(root: &mut Value, package: &Package, now: i64) -> Result<(), Rul
             }
         }
     }
-    training_stages.remove(rotate_stage);
+    training_stages.retain(|id| id != rotate_stage && !permanent_stages.contains(id));
     root["activeGroupId"] = json!(permanent
         .and_then(|entry| entry.str("GroupId"))
         .unwrap_or(""));
@@ -348,13 +427,13 @@ fn refresh_root(root: &mut Value, package: &Package, now: i64) -> Result<(), Rul
 pub fn refresh(state: &mut PlayerState, package: &Package, now: i64) -> Result<bool, RuleError> {
     let mut root = root_value(state);
     let before = root.clone();
-    refresh_root(&mut root, package, now)?;
+    let return_window = return_training_window(state, now);
+    refresh_root(&mut root, package, now, return_window)?;
     refresh_missions(&mut root, package, now);
     let seeded = seed_unlocked_campaigns(state, package, now, &root)?;
-    if root == before {
-        return Ok(seeded);
-    }
-    Ok(state.set_value(&["campaignsV2"], root)?)
+    let returned = refresh_return_training(state, now, return_window)?;
+    let projected = root != before && state.set_value(&["campaignsV2"], root)?;
+    Ok(seeded || returned || projected)
 }
 
 fn seed_unlocked_campaigns(
@@ -413,6 +492,8 @@ fn commit_root(
     root: Value,
 ) -> Result<(), RuleError> {
     seed_unlocked_campaigns(state, package, now, &root)?;
+    let return_window = return_training_window(state, now);
+    refresh_return_training(state, now, return_window)?;
     state.set_value(&["campaignsV2"], root)?;
     Ok(())
 }
@@ -506,7 +587,7 @@ pub fn validate_campaign_stage(
     stage_id: &str,
 ) -> Result<CampaignStageKind, RuleError> {
     let mut root = root_value(state);
-    refresh_root(&mut root, package, now)?;
+    refresh_root(&mut root, package, now, return_training_window(state, now))?;
     let kind = stage_kind(&root, package, now, stage_id)?;
     check_campaign_unlock(state, package, kind, stage_id)?;
     Ok(kind)
@@ -581,7 +662,7 @@ pub fn accrue_campaign_result(
     let kills = kills.clamp(0, campaign_max_kills(package, stage_id)?);
     let gain = campaign_gain(package, stage_id, kind, kills)?;
     let mut root = root_value(state);
-    refresh_root(&mut root, package, now)?;
+    refresh_root(&mut root, package, now, return_training_window(state, now))?;
     let instances = object_mut(&mut root, "instances");
     let instance = instances
         .entry(stage_id.to_string())
@@ -652,7 +733,7 @@ pub fn break_reward(
 ) -> Result<BreakRewardOutcome, RuleError> {
     let ladders = legacy::ladders(package, stage_id)?;
     let mut root = root_value(state);
-    refresh_root(&mut root, package, now)?;
+    refresh_root(&mut root, package, now, return_training_window(state, now))?;
     let max_kills = instance_max_kills(&root, stage_id);
     let instances = object_mut(&mut root, "instances");
     let instance = instances
@@ -719,7 +800,7 @@ pub fn ex_mission_reward(
         return Ok(0);
     };
     let mut root = root_value(state);
-    refresh_root(&mut root, package, now)?;
+    refresh_root(&mut root, package, now, return_training_window(state, now))?;
     refresh_missions(&mut root, package, now);
     let status = root
         .get("missions")
@@ -804,7 +885,7 @@ pub fn battle_sweep(
     inst_id: Option<i64>,
 ) -> Result<SweepOutcome, RuleError> {
     let mut root = root_value(state);
-    refresh_root(&mut root, package, now)?;
+    refresh_root(&mut root, package, now, return_training_window(state, now))?;
     let (before, _, remaining) = budget(&root, package, now);
     let Ok(kind) = stage_kind(&root, package, now, stage_id) else {
         return Ok(reject_sweep(before));

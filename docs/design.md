@@ -117,6 +117,12 @@ EP14 的探索和档案协议按 PC 2.7.91 声明及 2024 年国服状态核对�
 
 #限定寻访的累计赠送（`/gacha/getFreeChar`）按内容包的 `LimitParam` 校验卡池时间、门槛及指定干员，只发放干员一次，不产出寻访数据契约，也不改变保底。领赠结束时间以卡池为准，不沿用交换所截止时间。op185 自 v4 使用此规则，之前的历史记录按原账目回放。[将雪投火官方公告](https://ak.hypergryph.com/news/4916.html)
 
+### 剿灭与回流训练
+
+公共全开和轮换由 `campaign_table` 投影。回流专属全开使用可信存档中已生效的原生 `backflow.currentV2.campaignFullOpen` 权益。首次按存档最近登录所在游戏日和 `remain` 换算截止时间，无可靠登录时刻则使用回流起始游戏日，并以 `finishTs` 为上限。截止时间冻结在隐藏分区；全量与状态同步刷新客户端的 `today/remain` 和 `campaignsV2.open.training`。已结束轮换图按训练开放，保留主线和关卡前置，不发周合成玉、不授权扫荡；当前委托与未来轮换不受影响。公共全开优先展示原有组号，不为回流伪造公共组，也不猜测公共全开是否暂停专属倒计时。开战时记录关卡类型，过期后已开始的对局仍按训练结算。
+
+导入时可在服务端信任的玩家快照中保留 `backflow.open=true`、`currentV2.start/finishTs` 及 `campaignFullOpen.today=true/remain`。这条链路不实现整套回归任务，也不把达到某个离线天数等同于获得剿灭权益：公告未公开该专属权益的准确授予门槛。见[剿灭规则](../crates/dtnext-rules/src/campaign.rs)、[回归系统官宣](https://ak.hypergryph.com/news/6252)及[历史剿灭审计](audit/campaignV2-2026-11-16.md)。
+
 ## 限时活动
 
 活动玩法和领奖分别遵守 `activity_table` 的开放期、奖励期。登录与签到由分片按北京时间 04:00 推进。活动进度、奖励与领取标记随玩家分区一同提交，全服计数和玩家状态落同一分片事务后再汇总。业务覆盖见[审计导航](audit/README.md)，活动勋章见[模板实现](research/activity-medal-implementation.md)。
