@@ -1,4 +1,5 @@
 use super::*;
+use super::super::{data::is_legacy_activity, titles};
 
 const MAX_SEATS: usize = 4;
 const MIN_SEATS: usize = 2;
@@ -66,6 +67,14 @@ struct Seat {
     earns_rewards: bool,
     #[serde(default)]
     diy_origin: Option<Value>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    title_history: Option<TitleHistory>,
+}
+
+#[derive(Serialize, Deserialize, Default)]
+struct TitleHistory {
+    boss_damage: u64,
+    lp_lost: u64,
 }
 
 #[derive(Serialize, Deserialize, Default)]
@@ -104,6 +113,7 @@ struct Chat {
 
 impl Seat {
     fn new(run: Run, ready: bool, trophy: i64) -> Self {
+        let title_history = is_legacy_activity(&run.activity_id).then(TitleHistory::default);
         Self {
             run,
             ready,
@@ -113,11 +123,30 @@ impl Seat {
             passed_strategy: false,
             earns_rewards: true,
             diy_origin: None,
+            title_history,
         }
     }
 
     fn alive(&self) -> bool {
         self.run.phase != Phase::Finished
+    }
+
+    fn title_candidate(&self) -> Option<titles::Candidate> {
+        let history = self.title_history.as_ref()?;
+        if !self.earns_rewards || self.run.pass_round == 0 || !matches!(self.run.game_code, 2 | 3) {
+            return None;
+        }
+        let counters = self.run.economy.title_counters()?;
+        Some(titles::Candidate {
+            boss_damage: history.boss_damage,
+            active_layers: u64::try_from(super::super::effects::active_bond_layers(&self.run.economy))
+                .unwrap_or(0),
+            lp_lost: history.lp_lost,
+            promotions: counters.character_promotions,
+            equipment_uses: counters.equipment_uses,
+            funds_spent: counters.funds_spent,
+            cleared: self.run.game_code == 3,
+        })
     }
 }
 
@@ -407,7 +436,7 @@ impl Room {
         seat.run.stage_seed = template.stage_seed;
         seat.run.hidden_boss_gate = template.hidden_boss_gate;
         seat.run.enemy_types = template.enemy_types.clone();
-        seat.run.economy = Economy::new(member_seed);
+        seat.run.economy = Economy::new(member_seed, data.is_legacy());
         seat.run.effects = EffectState::new(member_seed as i32);
         seat.ready = self.phase == RoomPhase::Matching;
         self.seats.push(seat);
@@ -846,6 +875,7 @@ impl Room {
                     })
                     .collect(),
                 enemy_groups,
+                data.is_legacy(),
             );
             boss.publish(0, spawn_actions)?;
             self.boss = Some(boss);
@@ -979,7 +1009,12 @@ impl Room {
             seat.run
                 .effects
                 .finish_battle(season, &mut seat.run.economy)?;
-            seat.run.hp = (seat.run.hp - count.min(cap.max(1))).max(0);
+            let previous_hp = seat.run.hp;
+            seat.run.hp = (previous_hp - count.min(cap.max(1))).max(0);
+            if let Some(history) = &mut seat.title_history {
+                let loss = u64::try_from(previous_hp - seat.run.hp).unwrap_or(0);
+                history.lp_lost = history.lp_lost.saturating_add(loss);
+            }
             if seat.run.hp == 0 {
                 finish(&mut seat.run, now, 2);
             } else {
@@ -1402,6 +1437,11 @@ impl Room {
             if !seat.alive() {
                 continue;
             }
+            if let Some(history) = &mut seat.title_history {
+                history.boss_damage = history
+                    .boss_damage
+                    .saturating_add(boss.damage_by_seat(index as u8));
+            }
             credit_boss_treasures(&mut seat.run, boss, enemy_instance_offset(index))?;
             seat.run
                 .effects
@@ -1525,11 +1565,19 @@ impl Room {
             state, package, data, &seat.run, seat.earns_rewards, first_leave,
         )?;
         let output = &mut response["gameSettleData"];
-        output["gameFinished"] = json!(self.phase == RoomPhase::Finished);
+        let finished = self.phase == RoomPhase::Finished;
+        output["gameFinished"] = json!(finished);
+        let titles = if finished && data.is_legacy() {
+            let candidates: Vec<_> = self.seats.iter().map(Seat::title_candidate).collect();
+            let catalogue = &self.template().season(data)?["playerTitleDataDict"];
+            titles::award(catalogue, &candidates)
+        } else {
+            vec![None; self.seats.len()]
+        };
         output["teamInfo"] = json!(self.seats.iter().enumerate().map(|(position, member)| {
             json!({"uid":member.run.uid, "uidIndex":position, "channel":0, "passRound":member.run.pass_round,
                 "gameCode": if member.alive() { 4 } else { member.run.game_code },
-                "card": settlement::player_card(&member.run, member.trophy)})
+                "card": settlement::player_card(&member.run, member.trophy, titles[position])})
         }).collect::<Vec<_>>());
         state.set_value(
             &receipt,

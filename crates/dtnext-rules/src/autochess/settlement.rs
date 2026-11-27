@@ -231,7 +231,7 @@ fn settlement_response(run: &Run, violation: bool, trophy: i64, records: Value) 
                 "channel": 0,
                 "passRound": run.pass_round,
                 "gameCode": run.game_code,
-                "card": player_card(run, trophy),
+                "card": player_card(run, trophy, None),
             }],
             "recordInfos": records,
         },
@@ -312,13 +312,12 @@ fn deployed_chars(run: &Run) -> Vec<Value> {
         .collect()
 }
 
-pub(super) fn player_card(run: &Run, trophy: i64) -> Value {
+pub(super) fn player_card(run: &Run, trophy: i64, title: Option<&str>) -> Value {
     let profile = &run.profile;
     let avatar = &profile["avatar"];
     let skin = &profile["skin"];
     let skin_id = text(skin, "selected");
-    json!({
-        "titleList": [],
+    let mut card = json!({
         "nickname": text(profile, "nickName"),
         "nicknameNumber": text(profile, "nickNumber"),
         "level": int(profile, "level"),
@@ -330,5 +329,11 @@ pub(super) fn player_card(run: &Run, trophy: i64) -> Value {
         "avatarId": text(avatar, "id"),
         "nameCardSkinId": skin_id,
         "nameCardSkinTmpl": int(&skin["tmpl"], skin_id),
-    })
+    });
+    if super::super::data::is_legacy_activity(&run.activity_id) {
+        card["title"] = json!(title.unwrap_or_default());
+    } else {
+        card["titleList"] = json!([]);
+    }
+    card
 }

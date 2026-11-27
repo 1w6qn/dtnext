@@ -156,7 +156,7 @@ impl EffectState {
         let mut next = economy.clone();
         let mut effects = self.clone();
         let mut rng = effects.skill_rng(context.round);
-        effects.spend_skill(&mut next, status.cost);
+        effects.spend_skill(&mut next, status.cost)?;
         match (skill["targetType"].as_str(), target_type, params) {
             (Some("NO_TARGET"), NO_TARGET, []) => {
                 effects.use_no_target(context, &mut next, status.id, &effect, &mut rng)?;
@@ -234,7 +234,7 @@ impl EffectState {
         }
         let reward = hp_lost.min(i64::from(cap)) as i32;
         let coin = add_coin(economy.coin - i32::from(status.cost), reward)?;
-        self.spend_skill(economy, status.cost);
+        self.spend_skill(economy, status.cost)?;
         economy.coin = coin;
         Ok(())
     }
@@ -270,7 +270,7 @@ impl EffectState {
         }
         let coin =
             u8::try_from(effect.number("coin")?).map_err(|_| effect.invalid_parameter("coin"))?;
-        self.spend_skill(economy, status.cost);
+        self.spend_skill(economy, status.cost)?;
         self.skill_available_round = context
             .round
             .saturating_add(byte(&skill["skillAvailCount"]));
@@ -600,12 +600,13 @@ impl EffectState {
         Ok(())
     }
 
-    fn spend_skill(&mut self, economy: &mut Economy, cost: u8) {
+    fn spend_skill(&mut self, economy: &mut Economy, cost: u8) -> Result<(), RuleError> {
         let cost = i32::from(cost);
-        economy.coin -= cost;
+        economy.spend(cost)?;
         self.round_coin_cost = self.round_coin_cost.saturating_add(cost);
         self.skill_uses = self.skill_uses.saturating_add(1);
         self.round_skill_uses = self.round_skill_uses.saturating_add(1);
+        Ok(())
     }
 
     fn skill_rng(&self, round: u8) -> StdRng {

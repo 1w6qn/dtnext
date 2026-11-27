@@ -90,6 +90,14 @@ struct BondRefresh {
     minimum: u8,
 }
 
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub(super) struct TitleCounters {
+    pub funds_spent: u64,
+    pub character_promotions: u64,
+    pub equipment_uses: u64,
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Economy {
@@ -110,12 +118,14 @@ pub struct Economy {
     #[serde(default)]
     pub bonds: BTreeMap<String, BondStatus>,
     pub board_cells: BoardCells,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    title_counters: Option<TitleCounters>,
     rng: u64,
     next_inst_id: i32,
 }
 
 impl Economy {
-    pub fn new(seed: u64) -> Self {
+    pub fn new(seed: u64, track_titles: bool) -> Self {
         Self {
             coin: 0,
             shop_level: 1,
@@ -131,9 +141,14 @@ impl Economy {
             positions: BTreeMap::new(),
             bonds: BTreeMap::new(),
             board_cells: BoardCells::default(),
+            title_counters: track_titles.then(TitleCounters::default),
             rng: seed,
             next_inst_id: 1,
         }
+    }
+
+    pub(super) fn title_counters(&self) -> Option<&TitleCounters> {
+        self.title_counters.as_ref()
     }
 
     pub fn begin_round(
@@ -346,6 +361,9 @@ impl Economy {
         next.open_promotion_shop(&shop)?;
         next.fill_bench();
         next.refresh_bonds(&shop)?;
+        if let Some(counters) = &mut next.title_counters {
+            counters.character_promotions = counters.character_promotions.saturating_add(1);
+        }
         *self = next;
         Ok(())
     }
@@ -646,12 +664,17 @@ impl Economy {
         Ok(())
     }
 
-    fn spend(&mut self, price: i32) -> Result<(), RuleError> {
+    pub(super) fn spend(&mut self, price: i32) -> Result<(), RuleError> {
         self.coin = self
             .coin
             .checked_sub(price)
             .filter(|coin| *coin >= 0)
             .ok_or_else(|| RuleError::bad_request("卫戍协议资金不足"))?;
+        if let Some(counters) = &mut self.title_counters {
+            counters.funds_spent = counters
+                .funds_spent
+                .saturating_add(u64::try_from(price).unwrap_or_default());
+        }
         Ok(())
     }
 
@@ -793,6 +816,9 @@ impl Economy {
                 self.positions.remove(&id);
             }
             self.open_promotion_shop(shop)?;
+            if let Some(counters) = &mut self.title_counters {
+                counters.character_promotions = counters.character_promotions.saturating_add(1);
+            }
         } else if self.reserve_count(shop.season) >= limit(shop.season, "maxDeckChessCnt")? {
             return Err(RuleError::bad_request("卫戍协议干员整备区已满"));
         }
@@ -996,6 +1022,9 @@ impl Economy {
             unit.equip_inst_ids.push(equip_id);
         }
         self.positions.remove(&equip_id);
+        if let Some(counters) = &mut self.title_counters {
+            counters.equipment_uses = counters.equipment_uses.saturating_add(1);
+        }
         Ok(())
     }
 
