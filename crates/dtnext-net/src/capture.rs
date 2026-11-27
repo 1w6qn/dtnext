@@ -132,6 +132,10 @@ pub struct CaptureDraft {
 }
 
 impl CaptureDraft {
+    pub(crate) fn disabled() -> Self {
+        Self::new(0, "", 0, "", "", "", None, None, 0)
+    }
+
     pub fn seq(&self) -> u64 {
         self.seq
     }

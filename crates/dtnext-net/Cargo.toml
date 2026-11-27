@@ -22,6 +22,15 @@ dtnext-social = { path = "../dtnext-social" }
 dtnext-store = { path = "../dtnext-store" }
 flate2 = { workspace = true }
 serde = { workspace = true }
-serde_json = { workspace = true }
+serde_json = { workspace = true, features = ["raw_value"] }
 zip = { workspace = true }
 url = "2"
+
+# 外部支付：TLS 客户端、RSA2 签名、微信 API v3 通知解密。
+reqwest = { version = "0.12", default-features = false, features = ["rustls-tls", "json"] }
+rsa = { workspace = true }
+sha2 = { workspace = true }
+ring = "0.17"
+subtle = "2.6"
+pem-rfc7468 = { version = "0.7", features = ["alloc"] }
+zeroize = "1"

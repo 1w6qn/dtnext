@@ -1,0 +1,29 @@
+# 将需要的配置段合并到现用 dtnext.toml。不要直接部署示例值。
+# auth_mode = "single"
+# server_uid = "1"
+# log_dir = "logs"
+# shop_free_cash_purchase = false
+
+[external_pay]
+notify_base_url = "https://pay.example.com"
+access_token_env = "DTNEXT_EXTERNAL_PAY_ACCESS_TOKEN"
+
+[external_pay.prices_cents]
+# 商品位 ID = 明确批准的人民币分；必须和 AllProductList.json 一致。
+"49" = 600
+
+[external_pay.wechat]
+app_id = "wx0123456789abcdef"
+mch_id = "1234567890"
+merchant_serial = "0000000000000000000000000000000000000000"
+private_key_file = "secrets/wechat-merchant-private.pem"
+platform_key_id = "PUB_KEY_ID_替换为实际编号"
+platform_public_key_file = "secrets/wechat-platform-public.pem"
+api_v3_key_env = "DTNEXT_WECHATPAY_API_V3_KEY"
+
+[external_pay.alipay]
+app_id = "2021000000000000"
+seller_id = "2088000000000000"
+private_key_file = "secrets/alipay-app-private.pem"
+alipay_public_key_file = "secrets/alipay-platform-public.pem"
+sandbox = true

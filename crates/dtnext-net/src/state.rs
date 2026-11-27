@@ -37,6 +37,7 @@ pub struct ServerState {
     router: ShardRouter,
     social: SocialStore,
     capture: Arc<Capture>,
+    pub(crate) external_pay: Option<crate::server::external_pay::Gateway>,
     survey_urls: std::collections::BTreeMap<String, url::Url>,
     arkhub: crate::arkhub::Gateway,
     autochess: Option<(u16, Option<String>)>,
@@ -63,6 +64,7 @@ impl ServerState {
             router,
             social,
             capture,
+            external_pay: None,
             survey_urls: Default::default(),
             arkhub: crate::arkhub::Gateway::default(),
             autochess: None,
@@ -70,6 +72,22 @@ impl ServerState {
             multiplay: crate::multiplay::Gateway::default(),
             multiplay_v3: crate::multiplay_v3::Gateway::default(),
         }
+    }
+
+    pub fn with_external_pay(
+        mut self,
+        cfg: Option<&dtnext_core::config::ExternalPayConfig>,
+        durable: bool,
+        free_cash: bool,
+    ) -> dtnext_core::Result<Self> {
+        if let Some(cfg) = cfg {
+            if !durable || free_cash || self.auth_mode != AuthMode::Single {
+                return Err(dtnext_core::Error::config("外部支付需要单账号模式及分片持久化，且必须关闭免费现金购买"));
+            }
+            self.external_pay = Some(crate::server::external_pay::Gateway::new(cfg)
+                .map_err(|_| dtnext_core::Error::config("外部支付配置无效：请核对商户、证书、环境变量及核价表"))?);
+        }
+        Ok(self)
     }
 
     pub fn with_survey_urls(

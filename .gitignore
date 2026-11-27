@@ -12,6 +12,7 @@
 *.rmeta
 
 # Runtime data
+/secrets/
 /data/pkg/
 /data/resources/
 /data/resource-cache/
