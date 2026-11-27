@@ -26090,7 +26090,7 @@
             "wire": [
               "pixelArtIds"
             ],
-            "ty": "i64-list",
+            "ty": "json",
             "required": true
           }
         ]
@@ -26236,7 +26236,7 @@
         ]
       },
       "handler": "arkhub-review-pixel-art",
-      "auth": true,
+      "auth": false,
       "response_layout": {
         "fields": [
           {
@@ -26253,7 +26253,7 @@
           }
         ]
       },
-      "note": "Torappu.UI.ActArkhub.ActArkhubService (2.7.71/2.7.91); module service codes are outside the global ServiceCode manifest."
+      "note": "Torappu.UI.ActArkhub.ActArkhubService (2.7.71/2.7.91); Privileged moderation callback; uses a dedicated Bearer token rather than player auth."
     },
     {
       "service": "activity/arkhub/pixel",

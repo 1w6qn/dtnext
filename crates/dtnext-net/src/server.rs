@@ -167,7 +167,9 @@ async fn handle(
     clock: Clock,
     state: Arc<ServerState>,
 ) -> Result<Response<Full<Bytes>>, Infallible> {
-    if req.uri().path().starts_with("/pay/external/") {
+    if req.uri().path().starts_with("/pay/external/")
+        || matches!(req.uri().path(), "/pixelArt/review" | "/activity/arkhub/getPixelArt" | "/activity/arkhub/pixel")
+    {
         let mut draft = crate::capture::CaptureDraft::disabled();
         let mut response = handle_inner(req, clock, state, &mut draft).await?;
         response.headers_mut().insert(hyper::header::CACHE_CONTROL, hyper::header::HeaderValue::from_static("no-store"));
@@ -289,6 +291,7 @@ async fn handle_inner(
     let external = path.starts_with("/pay/external/");
     let external_headers = external.then(|| req.headers().clone());
     let arkhub = path.starts_with("/activity/arkhub/") || handler == Handler::ArkhubReviewPixelArt;
+    let pixel_reviewer = handler == Handler::ArkhubReviewPixelArt && state.arkhub_pixel_reviewer(req.headers());
     let multiplay_log = handler == Handler::MultiplayUploadClientLog;
     let limit = if external {
         Some(external_pay::BODY_LIMIT)
@@ -697,6 +700,7 @@ async fn handle_inner(
         | Handler::ArkhubReport
         | Handler::ArkhubReviewPixelArt => Ok(crate::arkhub::http_dispatch(handler, crate::arkhub::HttpRequest {
             state: &state, uid: &uid, body: &body, content_type: &content_type, origin: &origin, host, clock,
+            pixel_reviewer,
         }).await),
         Handler::SendClue
         | Handler::SendClueAuto

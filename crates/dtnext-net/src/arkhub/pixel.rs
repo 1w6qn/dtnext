@@ -249,6 +249,12 @@ pub(super) async fn npc_reward(session: &mut Session, context: &Context, id: &st
     display_delta(session, context, body).await
 }
 
+pub(super) fn notify_review(state: &crate::ServerState, uid: &str, id: u64, image: &Value) {
+    let mut body = ProtoBuilder::new();
+    body.bytes(1, creation(id, image).as_slice()).packed_varints(10, [id]);
+    state.arkhub().notify(uid, packet(PIXEL_ART_ALTER_NOTIFY, body));
+}
+
 pub(super) fn document(profile: &Value, now: i64) -> ProtoBuilder {
     let local = &profile["local"];
     let display = Display::profile(profile, now);
@@ -287,7 +293,7 @@ fn creation(id: u64, row: &Value) -> ProtoBuilder {
     let mut body = ProtoBuilder::new();
     body.varint(1, id)
         .string(2, text(row, "md5"))
-        .varint(3, if row["published"] == true { 3 } else { 0 })
+        .varint(3, dtnext_rules::arkhub::pixel_status(row))
         .varint(4, num(row, "created"))
         .varint(5, num(row, "updated"))
         .varint(6, num(row, "publishedAt"))
