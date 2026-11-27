@@ -1,7 +1,7 @@
 //! 邮箱 aux 存储、领取事务与收集记录。
 
 use super::*;
-use std::collections::HashSet;
+use std::collections::{BTreeMap, HashSet};
 use dtnext_mail::{MailItem, MailState};
 
 /// 状态库 aux 里邮箱行的 key 前缀（"mail:<uid>"）。
@@ -233,8 +233,11 @@ impl ShardWorker {
         let mut state = MailState::default();
         state.user.insert(uid.to_string(), list);
         let out = state.mailbox(uid, mail_ids, sys_mail_ids, survey_mail_ids);
-        let normal: Vec<_> = out.iter().filter(|mail| !mail.is_survey()).collect();
         let surveys: Vec<_> = out.iter().filter_map(MailItem::as_survey_item).collect();
+        let normal: Vec<_> = out.into_iter().filter(|mail| !mail.is_survey()).map(|mut mail| {
+            mail.archive_extra = None;
+            mail
+        }).collect();
         let normal = serde_json::to_vec(&normal)
             .map_err(|err| ShardError::internal(format!("encode mail box: {err}")))?;
         let surveys = serde_json::to_vec(&surveys)
@@ -342,6 +345,35 @@ impl ShardWorker {
         ids
     }
 
+    fn mail_collection_extra(
+        player: &mut PlayerState,
+        list: &[MailItem],
+        owned: &BTreeSet<String>,
+    ) -> BTreeMap<String, dtnext_mail::MailArchiveItem> {
+        let previous = player.get(&["dnExt", "mailCollection", "extra"]);
+        let mut entries = BTreeMap::new();
+        if let Some(rows) = previous.as_ref().and_then(serde_json::Value::as_object) {
+            for (id, row) in rows {
+                if let Ok(entry) = serde_json::from_value::<dtnext_mail::MailArchiveItem>(row.clone()) {
+                    if owned.contains(id) && entry.matches(id) {
+                        entries.insert(id.clone(), entry);
+                    }
+                }
+            }
+        }
+        for mail in list {
+            if mail.is_survey() || (mail.receive_at == -1 && mail.state != 1) {
+                continue;
+            }
+            if let Some(entry) = mail.archive_extra.as_ref().filter(|entry| {
+                owned.contains(&mail.collection_id) && entry.matches(&mail.collection_id)
+            }) {
+                entries.entry(entry.id.clone()).or_insert_with(|| entry.clone());
+            }
+        }
+        entries
+    }
+
     /// 邮件与玩家奖励必须落在一个 redb Immediate 事务里，不能靠“标记后回滚”补偿。
     fn mail_commit(
         &mut self,
@@ -382,6 +414,12 @@ impl ShardWorker {
                     &["dnExt", "mailCollection", "collections"],
                     serde_json::json!(history),
                 )
+                .map_err(anyhow_to_shard)?;
+        }
+        let extra = Self::mail_collection_extra(&mut prepared, archive_source, &history);
+        if !extra.is_empty() {
+            prepared
+                .set_value(&["dnExt", "mailCollection", "extra"], serde_json::json!(extra))
                 .map_err(anyhow_to_shard)?;
         }
         // 普通附件仍按 type+id 聚合；干员保留逐次 charGet，不能把获取明细合并掉。
@@ -503,11 +541,12 @@ impl ShardWorker {
         let player = self.player_mut(uid).map_err(anyhow_to_shard)?;
         let history = Self::mail_collection_history(&mut player.player, &inbox);
         // 客户端可能比服务端内容包新；已拥有的记录不能再被旧展示目录过滤掉。
+        let extra = Self::mail_collection_extra(&mut player.player, &inbox, &history);
         let collections: Vec<_> = history.into_iter().collect();
         tracing::info!(count = collections.len(), "getMailCollectionList");
         let body = serde_json::to_vec(&serde_json::json!({
             "collections": collections,
-            "extra": Vec::<serde_json::Value>::new(),
+            "extra": extra.into_values().collect::<Vec<_>>(),
         }))
         .map_err(|err| ShardError::internal(err.to_string()))?;
         Ok(ShardReply {

@@ -82,6 +82,9 @@ pub struct Config {
     /// 邮件种子模板文件（JSON：{\"mails\":[MailTemplate,...]} 或裸数组）；缺省不发种子邮件
     #[serde(default)]
     pub mail_seed_file: Option<String>,
+    /// 本地运营配置的问卷 ID 到 HTTPS 链接；缺省不开放问卷。
+    #[serde(default)]
+    pub survey_urls: std::collections::BTreeMap<String, String>,
     /// 仓库凭证表（干员兑换券池）；缺省 `data/depot/voucher.json`，文件缺失时干员凭证不可用
     #[serde(default)]
     pub voucher_path: Option<String>,
@@ -243,6 +246,7 @@ impl Default for Config {
             social_path: None,
             mail_path: None,
             mail_seed_file: None,
+            survey_urls: Default::default(),
             voucher_path: None,
             shop_path: None,
             crisis_v1_path: None,

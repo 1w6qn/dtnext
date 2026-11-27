@@ -3636,7 +3636,12 @@ async fn handle_inner(
             if req.survey_id.trim().is_empty() {
                 return Ok(bad_request());
             }
-            // 本地尚未配置问卷服务。成功回调会直接打开 url，不能以空对象伪装成功。
+            if let Some(url) = state.survey_url(&req.survey_id) {
+                let encoded = serde_json::Value::String(url.to_owned()).to_string();
+                return Ok(json_ok(dtnext_contract::response::survey_start_survey_body(
+                    encoded.as_bytes(),
+                )));
+            }
             Ok(json_status(
                 StatusCode::BAD_REQUEST,
                 dtnext_contract::errors::body_with_msg(

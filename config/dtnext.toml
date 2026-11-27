@@ -30,6 +30,10 @@ max_players_per_shard = 512
 # 历史卫戍协议「盟约」同版本解码活动表，路径相对工作目录。
 # autochess_season_path = "data/autochess-season/activity_table.json"
 
+# 可选：按问卷 ID 配置客户端打开的 HTTPS URL。
+# [survey_urls]
+# example = "https://example.org/survey"
+
 [resource_update]
 config = "config/resources.toml"
 root = "data/resources"
