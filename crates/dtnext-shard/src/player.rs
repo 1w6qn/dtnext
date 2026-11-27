@@ -50,6 +50,11 @@ impl PlayerWorker {
         self.cache = None;
     }
 
+    pub(super) fn compact_memory(&mut self) {
+        self.invalidate_responses();
+        self.player.compact_memory();
+    }
+
     pub(super) fn new(player: PlayerState, package: Option<Arc<Package>>) -> Self {
         Self {
             player,

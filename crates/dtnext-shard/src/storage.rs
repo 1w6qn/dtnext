@@ -530,6 +530,7 @@ impl ShardWorker {
                 .with_context(|| format!("save evicted player {uid}"))?;
         }
         self.players.remove(&uid);
+        self.hot_players.remove(&uid);
         tracing::warn!(
             uid = %uid,
             players = self.players.len(),

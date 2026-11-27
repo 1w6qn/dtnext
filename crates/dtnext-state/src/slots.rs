@@ -860,14 +860,14 @@ fn scan_literal(b: &[u8], i: &mut usize, info: &mut ScanInfo) -> Result<()> {
 
 /// 规范整数判定：只接受可被 i64 表示、且与 i64 十进制表示逐字节一致的数字 token。
 fn parse_int_token(token: &[u8]) -> Option<i64> {
-    if token.is_empty() || token.len() > 20 {
+    if token.len() > 20 {
         return None;
     }
-    let text = std::str::from_utf8(token).ok()?;
-    let n: i64 = text.parse().ok()?;
-    if n.to_string().as_bytes() == token {
-        Some(n)
-    } else {
-        None
+    match token {
+        [b'0'] => Some(0),
+        [b'1'..=b'9', ..] | [b'-', b'1'..=b'9', ..] => {
+            std::str::from_utf8(token).ok()?.parse().ok()
+        }
+        _ => None,
     }
 }

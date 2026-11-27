@@ -31,13 +31,28 @@ enum Raw {
     Shared(Arc<Vec<u8>>, Range<usize>),
     /// 自有字节（导入时规范化出来的分区）。
     Owned(Arc<Vec<u8>>),
+    /// 低内存模式下的分区，解压后仍是原来的 JSON。
+    Packed { bytes: Arc<[u8]>, json_len: usize },
 }
 
 impl Raw {
+    fn try_pack(json: &[u8]) -> Option<Self> {
+        // 小分区的压缩收益有限，避免给频繁读取的状态字段增加解压开销。
+        if json.len() < 4096 {
+            return None;
+        }
+        let bytes = lz4_flex::compress(json);
+        (bytes.len() < json.len()).then(|| Self::Packed {
+            bytes: bytes.into(),
+            json_len: json.len(),
+        })
+    }
+
     fn size_hint(&self) -> usize {
         match self {
             Raw::Shared(_, range) => range.len(),
             Raw::Owned(bytes) => bytes.len(),
+            Raw::Packed { json_len, .. } => *json_len,
         }
     }
 
@@ -45,6 +60,13 @@ impl Raw {
         match self {
             Raw::Shared(buffer, range) => out.extend_from_slice(&buffer[range.clone()]),
             Raw::Owned(bytes) => out.extend_from_slice(bytes),
+            Raw::Packed { bytes, json_len } => {
+                let start = out.len();
+                out.resize(start + *json_len, 0);
+                let written = lz4_flex::decompress_into(bytes, &mut out[start..])
+                    .expect("in-memory partition was compressed by LZ4");
+                assert_eq!(written, *json_len);
+            }
         }
     }
 
@@ -52,6 +74,10 @@ impl Raw {
         match self {
             Raw::Shared(buffer, range) => Obj::parse_object(&buffer[range.clone()]),
             Raw::Owned(bytes) => Obj::parse_object(bytes),
+            Raw::Packed { bytes, json_len } => {
+                let json = lz4_flex::decompress(bytes, *json_len)?;
+                Obj::parse_object(&json)
+            }
         }
     }
 
@@ -61,6 +87,9 @@ impl Raw {
                 Arc::ptr_eq(left, right) && left_range == right_range
             }
             (Raw::Owned(left), Raw::Owned(right)) => Arc::ptr_eq(left, right),
+            (Raw::Packed { bytes: left, .. }, Raw::Packed { bytes: right, .. }) => {
+                Arc::ptr_eq(left, right)
+            }
             _ => false,
         }
     }
@@ -261,6 +290,24 @@ impl PlayerState {
             (Some(left), Some(right), _, _) => Arc::ptr_eq(left, right),
             (_, _, Some(left), Some(right)) => left.shares_bytes(right),
             _ => false,
+        }
+    }
+
+    /// 释放派生缓存和解析树，保留分区内容、版本及两类脏位。
+    pub fn compact_memory(&mut self) {
+        self.full = None;
+        for part in &mut self.parts {
+            if let Some(tree) = part.tree.take() {
+                let mut json = Vec::with_capacity(part.size_hint);
+                tree.encode(&mut json);
+                drop(tree);
+                part.size_hint = json.len();
+                part.raw = Some(Raw::try_pack(&json).unwrap_or_else(|| Raw::Owned(Arc::new(json))));
+            } else if let Some(Raw::Owned(json)) = &part.raw {
+                if let Some(packed) = Raw::try_pack(json) {
+                    part.raw = Some(packed);
+                }
+            }
         }
     }
 

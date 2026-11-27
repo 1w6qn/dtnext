@@ -120,6 +120,8 @@ impl ShardWorker {
     pub(super) fn social_read(&mut self, uid: &str, now: i64) -> ShardResult {
         if !self.players.contains_key(uid) {
             self.social_profile(uid, true, None, &[])?;
+        } else {
+            self.touch_resident_player(uid);
         }
         let player = self.players.get_mut(uid).expect("existing player");
         let context =
@@ -186,6 +188,8 @@ impl ShardWorker {
                 return Err(ShardError::from(RuleError::bad_request("玩家不存在")));
             }
             self.player_mut(uid).map_err(anyhow_to_shard)?;
+        } else {
+            self.touch_resident_player(uid);
         }
         let mut profile = match self.players.get_mut(uid) {
             Some(player) => {
