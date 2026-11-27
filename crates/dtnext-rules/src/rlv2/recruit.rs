@@ -1017,12 +1017,6 @@ pub struct RecruitOutcome {
     pub changed: bool,
 }
 
-#[derive(Debug, Clone, Default, PartialEq, Eq)]
-pub struct TicketAssistOutcome {
-    pub assist_list: Vec<Value>,
-    pub changed: bool,
-}
-
 fn profession_id(profession: &str) -> Option<i64> {
     match profession {
         "WARRIOR" => Some(0),
@@ -1115,30 +1109,14 @@ fn stashed_ticket_id(detail: &Record<'_>, ticket_id: &str) -> Option<String> {
     recruit_ticket_info(detail, &fallback).map(|_| fallback)
 }
 
-/// 按职业缓存助战资料，供后续选择与 WAL 重放使用。
+/// 按职业冻结两类助战，后续招募只消费已下发的候选。
 pub fn get_ticket_assist_list(
     state: &mut PlayerState,
     pkg: &Package,
     ticket_index: &str,
     profession: &str,
-    assist_list: &[Value],
-) -> Result<TicketAssistOutcome, RuleError> {
-    let mut candidate = state.fork();
-    let outcome =
-        get_ticket_assist_list_inner(&mut candidate, pkg, ticket_index, profession, assist_list)?;
-    if outcome.changed {
-        *state = candidate;
-    }
-    Ok(outcome)
-}
-
-fn get_ticket_assist_list_inner(
-    state: &mut PlayerState,
-    pkg: &Package,
-    ticket_index: &str,
-    profession: &str,
-    assist_list: &[Value],
-) -> Result<TicketAssistOutcome, RuleError> {
+    profiles: &[Value],
+) -> Result<(), RuleError> {
     let Some(theme) = current_theme(state) else {
         return Err(RuleError::bad_request("当前没有进行中的集成战略对局"));
     };
@@ -1153,19 +1131,19 @@ fn get_ticket_assist_list_inner(
         ])
         .and_then(|value| value.as_str().map(str::to_string))
     else {
-        return Ok(TicketAssistOutcome::default());
+        return Ok(());
     };
     let Some(detail) = pkg.record(RLV2_TABLE, RLV2_DETAILS, &theme) else {
         return Err(RuleError::bad_request(format!("未知集成战略主题：{theme}")));
     };
     let Some(info) = recruit_ticket_info(&detail, &ticket_id) else {
-        return Ok(TicketAssistOutcome::default());
+        return Ok(());
     };
     if !ticket_allows_profession(&info, profession) {
-        return Ok(TicketAssistOutcome::default());
+        return Ok(());
     }
     let Some(mut current) = state.get(&["rlv2", "current"]) else {
-        return Ok(TicketAssistOutcome::default());
+        return Ok(());
     };
     let Some(mut ticket) = current
         .get("inventory")
@@ -1173,12 +1151,12 @@ fn get_ticket_assist_list_inner(
         .and_then(|value| value.get(ticket_index))
         .cloned()
     else {
-        return Ok(TicketAssistOutcome::default());
+        return Ok(());
     };
     if ticket.get("state").and_then(Value::as_i64) != Some(1)
         || !ticket_allows_assist(&current, &ticket)
     {
-        return Ok(TicketAssistOutcome::default());
+        return Ok(());
     }
 
     let max_levels = pkg
@@ -1187,115 +1165,116 @@ fn get_ticket_assist_list_inner(
         .unwrap_or_default();
     let band_effects = band_recruit_effect(state, pkg, &current);
     let initial = ticket["from"].as_str() == Some("initial");
-    let mut snapshot = Vec::with_capacity(assist_list.len());
+    let limit = pkg
+        .root_record(GAME_DATA_TABLE, GAME_DATA_CLASS)
+        .and_then(|record| record.i64("MaxSquadAssistDisplayNum"))
+        .and_then(|limit| usize::try_from(limit).ok())
+        .unwrap_or(0);
+    let mut normal = Vec::new();
+    let mut stars = Vec::new();
+    let mut used = BTreeSet::new();
+    let mut next_index = 0;
     let mut once_slots_by_option = BTreeMap::new();
-    for entry in assist_list {
-        let Some(orig) = entry.get("orig") else {
-            continue;
-        };
+    for orig in profiles {
         let Some(uid) = orig.get("uid").and_then(Value::as_str) else {
             continue;
         };
-        let Some(slot) = orig
-            .get("assistSlotIndex")
-            .and_then(Value::as_u64)
-            .and_then(|index| usize::try_from(index).ok())
-        else {
+        let list = if orig["isStarFriend"].as_bool() == Some(true) {
+            &mut stars
+        } else {
+            &mut normal
+        };
+        let Some(slots) = orig["assistCharList"].as_array() else {
             continue;
         };
-        let Some(source) = orig
-            .get("assistCharList")
-            .and_then(Value::as_array)
-            .and_then(|entries| entries.get(slot))
-        else {
-            continue;
-        };
-        let Some(char_id) = source.get("charId").and_then(Value::as_str) else {
-            continue;
-        };
-        if super::mercenary::in_troop(&current, char_id, true)
-            || crate::quest::char_profession(pkg, char_id).as_deref() != Some(profession)
-        {
-            continue;
-        }
-        let rarity = pkg
-            .record(CHARACTER_TABLE, CHARS_CONTAINER, char_id)
-            .and_then(|row| row.i64("Rarity"));
-        if theme == "rogue_6" && !rarity.is_some_and(|rarity| ticket_allows_rarity(&info, rarity)) {
-            continue;
-        }
-        let mut recruit = if let Some(recruit) = entry.get("recruit") {
-            if recruit.get("charId").and_then(Value::as_str) != Some(char_id) {
+        for (slot, source) in slots.iter().enumerate() {
+            if list.len() >= limit {
+                break;
+            }
+            let Some(char_id) = source["charId"].as_str() else {
+                continue;
+            };
+            if used.contains(char_id) {
                 continue;
             }
-            recruit.clone()
-        } else {
-            let Some(recruit) =
-                build_assist_recruit_candidate(pkg, &theme, snapshot.len(), source, &max_levels)
+            if super::mercenary::in_troop(&current, char_id, false)
+                || crate::quest::char_profession(pkg, char_id).as_deref() != Some(profession)
+            {
+                continue;
+            }
+            let rarity = pkg
+                .record(CHARACTER_TABLE, CHARS_CONTAINER, char_id)
+                .and_then(|row| row.i64("Rarity"));
+            if theme == "rogue_6"
+                && !rarity.is_some_and(|rarity| ticket_allows_rarity(&info, rarity))
+            {
+                continue;
+            }
+            let Some(mut recruit) =
+                build_assist_recruit_candidate(pkg, &theme, next_index, source, &max_levels)
             else {
                 continue;
             };
-            recruit
-        };
-        if let Some(rarity) = rarity {
-            let base = recruit_population_for(&theme, rarity);
-            let base = base + difficulty_hope_delta(pkg, &current, rarity, initial);
-            let effects = candidate_effects(
-                state,
-                pkg,
-                &current,
-                char_id,
-                false,
-                0,
-                ticket_index,
-                &format!("assist:{profession}:{uid}:{char_id}"),
-            );
-            let effect_key = format!("assist:{profession}:{uid}:{char_id}");
-            if !effects.recruit_cost_once_slots.is_empty() {
-                once_slots_by_option.insert(effect_key.clone(), effects.recruit_cost_once_slots);
+            if let Some(rarity) = rarity {
+                let base = recruit_population_for(&theme, rarity);
+                let base = base + difficulty_hope_delta(pkg, &current, rarity, initial);
+                let effects = candidate_effects(
+                    state,
+                    pkg,
+                    &current,
+                    char_id,
+                    false,
+                    0,
+                    ticket_index,
+                    &format!("assist:{profession}:{uid}:{char_id}"),
+                );
+                let effect_key = format!("assist:{profession}:{uid}:{char_id}");
+                if !effects.recruit_cost_once_slots.is_empty() {
+                    once_slots_by_option
+                        .insert(effect_key.clone(), effects.recruit_cost_once_slots);
+                }
+                if effects.direct_upgrade && source["evolvePhase"].as_i64() == Some(2) {
+                    project_direct_upgrade(source, &mut recruit);
+                }
+                let cost = super::training_effects::hope_cost(
+                    state,
+                    pkg,
+                    &theme,
+                    char_id,
+                    base + band_effects.hope_delta(pkg, char_id, false) + effects.cost_delta,
+                    false,
+                );
+                recruit["population"] = json!(cost.max(0));
             }
-            let cost = super::training_effects::hope_cost(
-                state,
-                pkg,
-                &theme,
-                char_id,
-                base + band_effects.hope_delta(pkg, char_id, false) + effects.cost_delta,
-                false,
-            );
-            recruit["population"] = json!(cost.max(0));
+            project_assist_skills(pkg, source, &mut recruit);
+            super::training_effects::project_char(state, &theme, char_id, &mut recruit);
+            let mut shown = orig.clone();
+            shown["assistSlotIndex"] = json!(slot);
+            list.push(json!({ "orig": shown, "recruit": recruit }));
+            used.insert(char_id);
+            next_index += 1;
         }
-        super::training_effects::project_char(state, &theme, char_id, &mut recruit);
-        snapshot.push(json!({ "orig": orig, "recruit": recruit }));
     }
 
-    let mut assists = ticket
-        .get("assistList")
-        .and_then(Value::as_object)
-        .cloned()
-        .unwrap_or_default();
-    let assist_list_value = Value::Array(snapshot.clone());
-    let list_changed = assists.get(profession) != Some(&assist_list_value);
-    if list_changed {
-        assists.insert(profession.to_string(), assist_list_value);
-        ticket["assistList"] = Value::Object(assists);
-        current["inventory"]["recruit"][ticket_index] = ticket;
-        state.set_value(
-            &["rlv2", "current", "inventory"],
-            current["inventory"].clone(),
-        )?;
+    for (key, entries) in [("assistList", normal), ("starFriendAssistList", stars)] {
+        if !ticket[key].is_object() {
+            ticket[key] = json!({});
+        }
+        ticket[key][profession] = Value::Array(entries);
     }
-    let effects_changed = (list_changed || !snapshot.is_empty())
-        && save_ticket_recruit_effects(
-            state,
-            ticket_index,
-            &once_slots_by_option,
-            &[],
-            Some(&format!("assist:{profession}:")),
-        )?;
-    Ok(TicketAssistOutcome {
-        assist_list: snapshot,
-        changed: list_changed || effects_changed,
-    })
+    current["inventory"]["recruit"][ticket_index] = ticket;
+    state.set_value(
+        &["rlv2", "current", "inventory"],
+        current["inventory"].take(),
+    )?;
+    save_ticket_recruit_effects(
+        state,
+        ticket_index,
+        &once_slots_by_option,
+        &[],
+        Some(&format!("assist:{profession}:")),
+    )?;
+    Ok(())
 }
 
 fn build_assist_recruit_candidate(
@@ -1335,9 +1314,9 @@ fn build_assist_recruit_candidate(
         "potentialRank": source.get("potentialRank").and_then(Value::as_i64).unwrap_or(0),
         "mainSkillLvl": source.get("mainSkillLvl").and_then(Value::as_i64).unwrap_or(1),
         "skills": source.get("skills").cloned().unwrap_or_else(|| json!([])),
-        "defaultSkillIndex": source.get("skillIndex").and_then(Value::as_i64).unwrap_or(0).max(0),
+        "defaultSkillIndex": 0,
         "skin": source.get("skinId").cloned().unwrap_or(Value::Null),
-        "upgradeLimited": true,
+        "upgradeLimited": source_evolve == 2,
         "upgradePhase": 0,
         "charBuff": [],
         "isCure": false,
@@ -1351,6 +1330,45 @@ fn build_assist_recruit_candidate(
         }
     }
     Some(candidate)
+}
+
+// 历史官服 2.7.91：精二借用降为精一时保留技能槽，重置专精并按新阶段锁技能。
+fn project_assist_skills(pkg: &Package, source: &Value, candidate: &mut Value) {
+    if source["evolvePhase"].as_i64() != Some(2) || candidate["evolvePhase"].as_i64() != Some(1) {
+        return;
+    }
+    let Some(char_id) = source["charId"].as_str() else {
+        return;
+    };
+    let rules = source["currentTmpl"]
+        .as_str()
+        .and_then(|id| pkg.record("char_patch_table", "PatchChars", id))
+        .or_else(|| pkg.record(CHARACTER_TABLE, CHARS_CONTAINER, char_id))
+        .and_then(|row| row.list("Skills"));
+    let level = candidate["level"].as_i64().unwrap_or(1);
+    if let Some(skills) = candidate["skills"].as_array_mut() {
+        for (index, skill) in skills.iter_mut().enumerate() {
+            let Some(skill) = skill.as_object_mut() else {
+                continue;
+            };
+            skill.insert("specializeLevel".to_string(), json!(0));
+            if let Some(cond) = rules
+                .as_ref()
+                .and_then(|list| list.table(index))
+                .and_then(|row| {
+                    row.table("InitialUnlockCond")
+                        .or_else(|| row.table("UnlockCond"))
+                })
+            {
+                let phase_required = cond.i64("Phase").unwrap_or(0);
+                let level_required = cond.i64("Level").unwrap_or(0);
+                skill.insert(
+                    "unlock".to_string(),
+                    json!(i64::from((1, level) >= (phase_required, level_required))),
+                );
+            }
+        }
+    }
 }
 
 /// 仅从 getTicketAssistList 已落盘的快照中消费助战选择。
@@ -1430,34 +1448,32 @@ fn recruit_assist_char_inner(
     if !ticket_allows_profession(&info, profession) {
         return Ok(RecruitOutcome::empty());
     }
-    let Some(entries) = ticket
-        .get("assistList")
-        .and_then(|value| value.get(profession))
-        .and_then(Value::as_array)
+    let Some(cached) = ["starFriendAssistList", "assistList"]
+        .into_iter()
+        .filter_map(|key| ticket[key][profession].as_array())
+        .flatten()
+        .find(|entry| {
+            entry
+                .get("orig")
+                .and_then(|orig| orig.get("uid"))
+                .and_then(Value::as_str)
+                == Some(assist_uid)
+                && entry
+                    .get("recruit")
+                    .and_then(|recruit| recruit.get("charId"))
+                    .and_then(Value::as_str)
+                    == Some(assist_char_id)
+        })
     else {
         return Ok(RecruitOutcome::empty());
     };
-    let Some(cached) = entries.iter().find(|entry| {
-        entry
-            .get("orig")
-            .and_then(|orig| orig.get("uid"))
-            .and_then(Value::as_str)
-            == Some(assist_uid)
-            && entry
-                .get("recruit")
-                .and_then(|recruit| recruit.get("charId"))
-                .and_then(Value::as_str)
-                == Some(assist_char_id)
-    }) else {
-        return Ok(RecruitOutcome::empty());
-    };
-    if super::mercenary::in_troop(&current, assist_char_id, true)
+    if super::mercenary::in_troop(&current, assist_char_id, false)
         || crate::quest::char_profession(pkg, assist_char_id).as_deref() != Some(profession)
         || (theme == "rogue_6"
             && !pkg
                 .record(CHARACTER_TABLE, CHARS_CONTAINER, assist_char_id)
-            .and_then(|row| row.i64("Rarity"))
-            .is_some_and(|rarity| ticket_allows_rarity(&info, rarity)))
+                .and_then(|row| row.i64("Rarity"))
+                .is_some_and(|rarity| ticket_allows_rarity(&info, rarity)))
     {
         return Ok(RecruitOutcome::empty());
     }
@@ -1517,6 +1533,7 @@ fn recruit_assist_char_inner(
     ticket["state"] = json!(2);
     ticket["list"] = json!([]);
     ticket["assistList"] = json!({});
+    ticket["starFriendAssistList"] = json!({});
     if theme == "rogue_6" {
         let upgraded = result["isUpgrade"].as_bool() == Some(true);
         run_counter_add(state, &["hopeSpent"], cost);
@@ -1543,7 +1560,16 @@ fn recruit_assist_char_inner(
     current["troop"] = troop;
     let module_before = current["module"].clone();
     if theme == "rogue_1" {
-        super::phantom_opening::recruit(state, pkg, &mut player, assist_char_id, cost, false, true, false);
+        super::phantom_opening::recruit(
+            state,
+            pkg,
+            &mut player,
+            assist_char_id,
+            cost,
+            false,
+            true,
+            false,
+        );
     }
     super::training_effects::after_recruit(state, pkg, &mut current, &mut player, &result, now)?;
     if current["module"] != module_before {
