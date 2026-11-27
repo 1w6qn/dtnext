@@ -51,7 +51,7 @@ pub(super) fn create(
         .filter(|id| available(run, id))
         .map(|id| item(&id, 1))
         .collect();
-    run.current["initialRewards"]["relic"] = reward("initial_relic", teams);
+    run.current["initialRewards"]["relic"] = initial_reward_options("initial_relic", teams);
     let tickets = ordinary_tickets(run);
     let mut initial: Vec<_> = run
         .choose(tickets, 3)
@@ -62,7 +62,7 @@ pub(super) fn create(
         let id = format!("{}_sp", text(&ticket["id"]));
         *ticket = item(&id, 1);
     }
-    run.current["initialRewards"]["recruit"] = reward("initial_recruit", initial);
+    run.current["initialRewards"]["recruit"] = initial_reward_options("initial_recruit", initial);
     if last_passed_zone >= 2 {
         let choices = run.choose(
             (1..=6).map(|i| format!("choice_startbuff_{i}")).collect(),
@@ -88,6 +88,10 @@ pub(super) fn text(value: &Value) -> &str {
 
 pub(super) fn item(id: &str, count: i64) -> Value {
     json!({"id":id,"count":count})
+}
+
+fn initial_reward_options(index: &str, items: Vec<Value>) -> Value {
+    json!({"index":index,"items":items,"done":false})
 }
 
 fn reward(index: &str, choices: Vec<Value>) -> Value {
@@ -322,21 +326,24 @@ pub(super) fn initial_reward(
     select: &str,
 ) -> Result<Value, RuleError> {
     run.require(phase)?;
-    let option = &run.current["initialRewards"][branch]["items"][select];
-    let id = text(&option["id"]).to_owned();
-    if id.is_empty() || number(&option["count"]) <= 0 {
-        return Err(RuleError::bad_request("开局选项不存在"));
-    }
-    let gained = gain(run, &id, 1)?;
+    let option = run.current["initialRewards"][branch]["items"]
+        .as_array()
+        .and_then(|items| {
+            items.iter().position(|item| {
+                !select.is_empty() && item["id"] == select && number(&item["count"]) > 0
+            })
+        })
+        .ok_or_else(|| RuleError::bad_request("开局选项不存在"))?;
+    let gained = gain(run, select, 1)?;
     if phase == FIRST_RELIC {
-        run.current["record"]["initialRelic"] = json!(id);
+        run.current["record"]["initialRelic"] = json!(select);
     } else {
         run.meta.counters["initial_ticket"][run.meta.next_item.to_string()] = json!(true);
         let items = &mut run.current["initialRewards"][branch]["items"];
-        inc(&mut items[select]["count"], -1);
+        inc(&mut items[option]["count"], -1);
         if items
-            .as_object()
-            .is_some_and(|items| items.values().any(|item| number(&item["count"]) > 0))
+            .as_array()
+            .is_some_and(|items| items.iter().any(|item| number(&item["count"]) > 0))
         {
             return Ok(json!({"items":[gained]}));
         }

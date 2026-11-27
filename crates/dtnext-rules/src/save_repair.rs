@@ -269,6 +269,17 @@ pub fn prepare(
     static SCHEMA: OnceLock<Value> = OnceLock::new();
     let schema = SCHEMA.get_or_init(|| serde_json::from_str(DEFAULTS).expect("save repair schema"));
     normalize(&mut repaired, schema);
+    for path in [
+        "/roguelike/current/initialRewards/relic/items",
+        "/roguelike/current/initialRewards/recruit/items",
+    ] {
+        let Some(items) = repaired.pointer_mut(path) else {
+            continue;
+        };
+        if let Some(options) = items.as_object_mut() {
+            *items = Value::Array(std::mem::take(options).into_values().collect());
+        }
+    }
     let root = repaired
         .as_object_mut()
         .context("player state must be an object")?;
@@ -298,6 +309,21 @@ pub fn prepare(
     if let Some(items) = root.get_mut("consumable").and_then(Value::as_object_mut) {
         for instances in items.values_mut() {
             normalize(instances, &json!({}));
+        }
+    }
+    if let Some(themes) = root
+        .get_mut("rlv2")
+        .and_then(|rlv2| rlv2.get_mut("outer"))
+        .and_then(Value::as_object_mut)
+    {
+        for theme in themes.values_mut() {
+            if let Some(grades) = theme
+                .pointer_mut("/challenge/grade")
+                .and_then(Value::as_object_mut)
+            {
+                // 客户端用非空枚举解码；未解锁的缺失条目不承载进度。
+                grades.retain(|_, grade| !grade.is_null());
+            }
         }
     }
     repair_records(root);
