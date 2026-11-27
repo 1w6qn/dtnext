@@ -90,7 +90,10 @@ pub fn bank_put(state: &mut PlayerState, pkg: &Package, now: i64) -> Result<bool
         .and_then(|game| game.get("mode"))
         .and_then(Value::as_str)
         .unwrap_or_default();
-    if mode == "MONTH_TEAM" || (theme == "rogue_1" && mode == "CHALLENGE") {
+    if mode == "MONTH_TEAM"
+        || (theme == "rogue_1" && mode == "CHALLENGE")
+        || (theme == super::sarkaz::THEME && mode != "NORMAL")
+    {
         return Ok(false);
     }
     let Some(mut player) = current.get("player").cloned() else {
@@ -256,7 +259,17 @@ pub fn bank_put(state: &mut PlayerState, pkg: &Package, now: i64) -> Result<bool
     Ok(true)
 }
 
-/// 下一次取款费用：r4 等 fee_add 主题为 min(次数, 7)；rogue_1 为 2^(n-1) 封顶 32。
+pub(super) fn sarkaz_withdraw_limit(detail: &Record<'_>, current: &Value) -> i64 {
+    if super::sarkaz_upgrade::unlocked(current, "BATTLE_SHOP", "node_update_8") {
+        return 20;
+    }
+    detail.table("GameConst")
+        .and_then(|row| bank_reward_field_i64(&row, "BankDrawLimit", "bankDrawLimit"))
+        .filter(|limit| *limit > 0)
+        .unwrap_or(12)
+}
+
+/// 通用递增费率。幻影主题的费用翻倍直至 32。
 fn bank_withdraw_fee(theme: &str, draw_number: i64, bank_draw_limit: i64) -> i64 {
     let n = draw_number.max(1);
     if theme == "rogue_1" {
@@ -292,7 +305,11 @@ pub fn bank_withdraw(
         .and_then(|game| game.get("mode"))
         .and_then(Value::as_str)
         .unwrap_or_default();
-    if mode == "MONTH_TEAM" || (theme == "rogue_1" && mode == "CHALLENGE") {
+    let sarkaz = theme == super::sarkaz::THEME;
+    if mode == "MONTH_TEAM"
+        || (theme == "rogue_1" && mode == "CHALLENGE")
+        || (sarkaz && mode != "NORMAL")
+    {
         return Ok(false);
     }
     let Some(mut player) = current.get("player").cloned() else {
@@ -376,10 +393,25 @@ pub fn bank_withdraw(
         .and_then(|consts| consts.i64("bankDrawLimit"))
         .unwrap_or(0)
         .max(0);
-    let withdraw_limit = shop
-        .pointer("/bank/withdrawLimit")
-        .and_then(Value::as_i64)
-        .unwrap_or(bank_draw_limit);
+    let withdraw_limit = if sarkaz {
+        sarkaz_withdraw_limit(&detail, &current)
+    } else {
+        shop.pointer("/bank/withdrawLimit")
+            .and_then(Value::as_i64)
+            .unwrap_or(bank_draw_limit)
+    };
+    let fee_cap = if super::sarkaz_upgrade::unlocked(&current, "BATTLE_SHOP", "node_update_10") {
+        7
+    } else {
+        12
+    };
+    let fee = |draw_number: i64| {
+        if sarkaz {
+            draw_number.clamp(1, fee_cap)
+        } else {
+            bank_withdraw_fee(&theme, draw_number, bank_draw_limit)
+        }
+    };
     let total_spent;
     let taken;
     if method == "exchange" {
@@ -395,7 +427,7 @@ pub fn bank_withdraw(
         let mut spent = 0i64;
         let mut got = 0i64;
         for k in 0..loops {
-            let fee = bank_withdraw_fee(&theme, withdraw_before + k + 1, bank_draw_limit);
+            let fee = fee(withdraw_before + k + 1);
             if current_bank - spent < fee {
                 break;
             }
@@ -434,9 +466,12 @@ pub fn bank_withdraw(
         let next_cost = if method == "exchange" {
             withdraw_after.max(1)
         } else {
-            bank_withdraw_fee(&theme, withdraw_after + 1, bank_draw_limit)
+            fee(withdraw_after + 1)
         };
         bank_view.insert("cost".into(), json!(next_cost));
+        if sarkaz {
+            bank_view.insert("withdrawLimit".into(), json!(withdraw_limit));
+        }
     }
     if let Some(event) = pending
         .iter_mut()

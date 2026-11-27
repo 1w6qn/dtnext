@@ -22321,6 +22321,163 @@
       "surface": "generic"
     },
     {
+      "service": "rlv2/loseFragment",
+      "path": "/rlv2/loseFragment",
+      "method": "POST",
+      "request": "RL04LoseFragmentRequest",
+      "response": "RL04LoseFragmentResponse",
+      "envelope": "delta",
+      "priority": 1,
+      "status": 200,
+      "state": "implemented",
+      "source": "client-observed",
+      "body": {
+        "mode": "strict-object",
+        "fields": [
+          { "name": "fragment_index", "wire": ["fragmentIndex"], "ty": "string", "required": true }
+        ]
+      },
+      "handler": "rlv2-lose-fragment",
+      "auth": true,
+      "response_layout": {
+        "fields": [
+          { "name": "push_message", "wire": "pushMessage", "kind": "optional-json" },
+          { "name": "playerDataDelta", "kind": "delta" }
+        ]
+      }
+    },
+    {
+      "service": "rlv2/useInspiration",
+      "path": "/rlv2/useInspiration",
+      "method": "POST",
+      "request": "RL04UseInspirationRequest",
+      "response": "RL04UseInspirationResponse",
+      "envelope": "delta",
+      "priority": 1,
+      "status": 200,
+      "state": "implemented",
+      "source": "client-observed",
+      "body": {
+        "mode": "strict-object",
+        "fields": [
+          { "name": "fragment_index", "wire": ["fragmentIndex"], "ty": "string", "required": true }
+        ]
+      },
+      "handler": "rlv2-use-inspiration",
+      "auth": true,
+      "response_layout": {
+        "fields": [
+          { "name": "push_message", "wire": "pushMessage", "kind": "optional-json" },
+          { "name": "playerDataDelta", "kind": "delta" }
+        ]
+      }
+    },
+    {
+      "service": "rlv2/setTroopCarry",
+      "path": "/rlv2/setTroopCarry",
+      "method": "POST",
+      "request": "RL04SetFragmentCharRequest",
+      "response": "RL04SetFragmentCharResponse",
+      "envelope": "delta",
+      "priority": 1,
+      "status": 200,
+      "state": "implemented",
+      "source": "client-observed",
+      "body": {
+        "mode": "strict-object",
+        "fields": [
+          { "name": "troop_carry", "wire": ["troopCarry"], "ty": "string-list", "required": true }
+        ]
+      },
+      "handler": "rlv2-set-troop-carry",
+      "auth": true,
+      "response_layout": {
+        "fields": [
+          { "name": "push_message", "wire": "pushMessage", "kind": "optional-json" },
+          { "name": "playerDataDelta", "kind": "delta" }
+        ]
+      }
+    },
+    {
+      "service": "rlv2/alchemy",
+      "path": "/rlv2/alchemy",
+      "method": "POST",
+      "request": "RL04StartAlchemyRequest",
+      "response": "RL04StartAlchemyResponse",
+      "envelope": "delta",
+      "priority": 1,
+      "status": 200,
+      "state": "implemented",
+      "source": "client-observed",
+      "body": {
+        "mode": "strict-object",
+        "fields": [
+          { "name": "fragment_index", "wire": ["fragmentIndex"], "ty": "string-list", "required": false },
+          { "name": "leave", "wire": ["leave"], "ty": "bool", "required": true }
+        ]
+      },
+      "handler": "rlv2-alchemy",
+      "auth": true,
+      "response_layout": {
+        "fields": [
+          { "name": "push_message", "wire": "pushMessage", "kind": "optional-json" },
+          { "name": "playerDataDelta", "kind": "delta" }
+        ]
+      }
+    },
+    {
+      "service": "rlv2/alchemyReward",
+      "path": "/rlv2/alchemyReward",
+      "method": "POST",
+      "request": "RL04ClaimAlchemyRewardRequest",
+      "response": "RL04ClaimAlchemyRewardResponse",
+      "envelope": "delta",
+      "priority": 1,
+      "status": 200,
+      "state": "implemented",
+      "source": "client-observed",
+      "body": {
+        "mode": "strict-object",
+        "fields": [
+          { "name": "index", "wire": ["index"], "ty": "i64", "required": true }
+        ]
+      },
+      "handler": "rlv2-alchemy-reward",
+      "auth": true,
+      "response_layout": {
+        "fields": [
+          { "name": "push_message", "wire": "pushMessage", "kind": "optional-json" },
+          { "name": "playerDataDelta", "kind": "delta" }
+        ]
+      }
+    },
+    {
+      "service": "rlv2/upgradeNode",
+      "path": "/rlv2/upgradeNode",
+      "method": "POST",
+      "request": "RoguelikeUpgradeNodeRequest",
+      "response": "RoguelikeUpgradeNodeResponse",
+      "envelope": "delta",
+      "priority": 1,
+      "status": 200,
+      "state": "implemented",
+      "source": "client-observed",
+      "body": {
+        "mode": "strict-object",
+        "fields": [
+          { "name": "node_type", "wire": ["nodeType"], "ty": "string", "required": true }
+        ]
+      },
+      "handler": "rlv2-upgrade-node",
+      "auth": true,
+      "response_layout": {
+        "fields": [
+          { "name": "push_message", "wire": "pushMessage", "kind": "optional-json" },
+          { "name": "playerDataDelta", "kind": "delta" }
+        ]
+      }
+    },
+    {
       "service": "gallery/getFirstRewards",
       "path": "/gallery/getFirstRewards",
       "method": "POST",

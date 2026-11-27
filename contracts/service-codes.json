@@ -3558,6 +3558,46 @@
    "refs": 0
   },
   {
+   "code": "RL04_LOSE_FRAGMENT",
+   "path": "/rlv2/loseFragment",
+   "raw_path": "/rlv2/loseFragment",
+   "match": "exact",
+   "refs": 0,
+   "note": "2.7.71 Torappu.UI.Roguelike.RL04/RL04Service.cs 的 LOSE_FRAGMENT。"
+  },
+  {
+   "code": "RL04_USE_INSPIRATION",
+   "path": "/rlv2/useInspiration",
+   "raw_path": "/rlv2/useInspiration",
+   "match": "exact",
+   "refs": 0,
+   "note": "2.7.71 Torappu.UI.Roguelike.RL04/RL04Service.cs 的 USE_INSPIRATION。"
+  },
+  {
+   "code": "RL04_SET_FRAGMENT_CHAR",
+   "path": "/rlv2/setTroopCarry",
+   "raw_path": "/rlv2/setTroopCarry",
+   "match": "exact",
+   "refs": 0,
+   "note": "2.7.71 Torappu.UI.Roguelike.RL04/RL04Service.cs 的 SET_FRAGMENT_CHAR。"
+  },
+  {
+   "code": "RL04_ALCHEMY",
+   "path": "/rlv2/alchemy",
+   "raw_path": "/rlv2/alchemy",
+   "match": "exact",
+   "refs": 0,
+   "note": "2.7.71 Torappu.UI.Roguelike.RL04/RL04Service.cs 的 ALCHEMY。"
+  },
+  {
+   "code": "RL04_CLAIM_ALCHEMY_REWARD",
+   "path": "/rlv2/alchemyReward",
+   "raw_path": "/rlv2/alchemyReward",
+   "match": "exact",
+   "refs": 0,
+   "note": "2.7.71 Torappu.UI.Roguelike.RL04/RL04Service.cs 的 CLAIM_ALCHEMY_REWARD。"
+  },
+  {
    "code": "RL06_CHANGE_VEHICLE",
    "path": "/rlv2/scrap/changeVehicle",
    "raw_path": "/rlv2/scrap/changeVehicle",

@@ -48,6 +48,11 @@ mod portal;
 mod recruit;
 mod recruit_effects;
 mod run;
+mod sarkaz;
+mod sarkaz_challenge;
+pub(crate) mod sarkaz_progress;
+pub(crate) mod sarkaz_story;
+mod sarkaz_upgrade;
 pub(crate) mod scrap;
 mod shop;
 mod trader;
@@ -93,6 +98,8 @@ use recruit::{add_recruit_ticket_entry, gain_recruit_ticket};
 pub use run::{
     choose_initial_explore_tool, choose_initial_relic, create_game, give_up_game, set_pinned,
 };
+pub use sarkaz::{alchemy, alchemy_reward, lose_fragment, set_troop_carry, use_inspiration};
+pub use sarkaz_upgrade::upgrade_node;
 pub use scrap::{
     scrap_change_vehicle, scrap_discard, scrap_identify, scrap_sacrifice_choice,
     ScrapIdentifyOutcome,
@@ -214,6 +221,9 @@ fn scene_choice_available(
     detail: &Record<'_>,
     choice: &ChoiceRow,
 ) -> bool {
+    if let Some(allowed) = sarkaz_story::choice_condition(current, &choice.id) {
+        return allowed;
+    }
     if let Some(available) = portal::sky_choice_condition(current, player, choice) {
         return available;
     }
@@ -525,6 +535,9 @@ fn scene_pool(detail: &Record<'_>, theme: &str, node_type: i64) -> Vec<String> {
             continue;
         };
         if !key.ends_with("_enter") {
+            continue;
+        }
+        if theme == sarkaz::THEME && key == "scene_ro4_normal8_enter" {
             continue;
         }
         if theme == "rogue_1" {
@@ -1614,19 +1627,18 @@ fn module_state(
         out.insert("vision".into(), json!({ "value": 0, "isMax": false }));
     }
     if let Some(fragment) = module.table("Fragment") {
-        let (limit, over) = fragment_thresholds(&fragment);
+        let limit = fragment.table("ModuleConsts")
+            .and_then(|row| row.i64("LimitWeightThresholdValue")).unwrap_or(5);
         out.insert(
             "fragment".into(),
             json!({
                 "totalWeight": 0,
                 "limitWeight": limit,
-                "overWeight": over,
+                "overWeight": limit * 3 / 2,
                 "fragments": {},
                 "troopWeights": {},
                 "troopCarry": [],
                 "currInspiration": null,
-                "inspirationUsed": 0,
-                "battleInspirationUsed": 0,
             }),
         );
     }
@@ -1772,16 +1784,6 @@ fn unlocked_dice_points(pkg: &Package, theme: &str, unlocked: Option<&Value>) ->
         }
     }
     total
-}
-
-/// rogue_4 思维负荷阈值：内容包 ModuleConsts 明确给 5/5（参考实现硬编码 3/4 已过时）。
-fn fragment_thresholds(fragment: &Record<'_>) -> (i64, i64) {
-    let Some(consts) = fragment.table("ModuleConsts") else {
-        return (5, 5);
-    };
-    let limit = consts.i64("LimitWeightThresholdValue").unwrap_or(5);
-    let over = consts.i64("OverWeightThresholdValue").unwrap_or(5);
-    (limit, over)
 }
 
 // ---------------------------------------------------------------------------
@@ -2041,58 +2043,4 @@ fn add_explore_tool(current: &mut Value, item_id: &str, count: i64, now: i64) {
     );
     inv["exploreTool"] = Value::Object(tools);
     current["inventory"] = inv;
-}
-
-/// r4 构想碎片入账：`module.fragment.fragments` 的 f_N 槽位。
-///
-/// 抓包确认字段形状（used/ts/weight/value/ei）；weight 1..5、value 1..4 的官方
-/// 分布未取证，这里按 (now,id) 确定性派生，保持 WAL 重放一致。
-fn add_shop_fragment(current: &mut Value, theme: &str, item_id: &str, now: i64) {
-    if item_id.is_empty() {
-        return;
-    }
-    let Some(module) = current.get_mut("module").and_then(Value::as_object_mut) else {
-        return;
-    };
-    let mut fragment = module
-        .get("fragment")
-        .and_then(Value::as_object)
-        .cloned()
-        .unwrap_or_else(|| {
-            json!({
-                "totalWeight": 0,
-                "limitWeight": 10,
-                "overWeight": 0,
-                "fragments": {},
-                "troopWeights": {},
-                "troopCarry": [],
-                "currInspiration": null,
-            })
-            .as_object()
-            .cloned()
-            .unwrap_or_default()
-        });
-    let mut fragments = fragment
-        .get("fragments")
-        .and_then(Value::as_object)
-        .cloned()
-        .unwrap_or_default();
-    let index = next_slot_index(fragments.keys(), "f_", 1);
-    let mut rng = SeededRng::new(seed(now, theme, &format!("shop-fragment|{item_id}")));
-    let weight = 1 + rng_below(&mut rng, 5) as i64;
-    let value = 1 + rng_below(&mut rng, 4) as i64;
-    fragments.insert(
-        index.clone(),
-        json!({
-            "index": index,
-            "id": item_id,
-            "used": false,
-            "ts": now,
-            "weight": weight,
-            "value": value,
-            "ei": -1,
-        }),
-    );
-    fragment.insert("fragments".into(), Value::Object(fragments));
-    module.insert("fragment".into(), Value::Object(fragment));
 }

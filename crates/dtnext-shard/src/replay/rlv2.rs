@@ -773,7 +773,8 @@ pub(super) fn apply(context: &Context<'_>, state: &mut PlayerState, record: &Rec
             }
         }
         OP_RLV2_CONFIRM_EXPEDITION_RETURN => {
-            if let Err(err) = dtnext_rules::rlv2::confirm_expedition_return(state) {
+            let Some(package) = package else { return };
+            if let Err(err) = dtnext_rules::rlv2::confirm_expedition_return(state, package, record.ts) {
                 tracing::warn!(seq=record.seq, uid=%record.uid, error=%err, "replay rlv2 confirmExpeditionReturn failed");
             }
         }

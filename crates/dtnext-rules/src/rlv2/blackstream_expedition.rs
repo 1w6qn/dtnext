@@ -1,4 +1,4 @@
-//! 黑流树海「先行一步」：派遣、下一层归队、确认已读。
+//! 「先行一步」协议入口、萨卡兹和黑流树海的派遣与归队。
 use super::*;
 
 use super::blackstream_story::{self as story, BEACON, PACT};
@@ -6,6 +6,7 @@ use super::blackstream_story::{self as story, BEACON, PACT};
 const THEME: &str = "rogue_6";
 const NORMAL: i64 = 0;
 const ENDING: i64 = 6;
+const SARKAZ: &str = super::sarkaz::THEME;
 
 pub fn expedition_choice(
     state: &mut PlayerState,
@@ -20,6 +21,12 @@ pub fn expedition_choice(
     if current.pointer("/game/theme").and_then(Value::as_str) == Some("rogue_5") {
         let mut candidate = state.fork();
         super::jiyuan::expedition_choice(&mut candidate, pkg, current, choice, leave)?;
+        *state = candidate;
+        return Ok(());
+    }
+    if current.pointer("/game/theme").and_then(Value::as_str) == Some(SARKAZ) {
+        let mut candidate = state.fork();
+        sarkaz_dispatch(&mut candidate, pkg, &mut current, choice, leave)?;
         *state = candidate;
         return Ok(());
     }
@@ -93,6 +100,120 @@ pub fn expedition_choice(
     }
     state.set_value(&["rlv2", "current", "player"], player)?;
     Ok(())
+}
+
+fn sarkaz_dispatch(
+    state: &mut PlayerState,
+    pkg: &Package,
+    current: &mut Value,
+    choice: Option<&str>,
+    leave: bool,
+) -> Result<(), RuleError> {
+    let mut pending = current["player"]["pending"].as_array().cloned()
+        .ok_or_else(|| RuleError::bad_request("没有待处理的先行一步"))?;
+    let origin = pending.first()
+        .filter(|event| event["type"].as_str() == Some("EXPEDITION"))
+        .and_then(|event| event.pointer("/content/expedition"))
+        .filter(|event| event["_choiceId"].as_str() == Some("choice_ro4_scout_1"))
+        .and_then(|event| event["_originEventIndex"].as_str())
+        .ok_or_else(|| RuleError::bad_request("没有待处理的先行一步"))?;
+    let origin_position = pending.iter().position(|event| {
+        event["index"].as_str() == Some(origin) && event["content"]["scene"]["id"].as_str() == Some("scene_ro4_scout_enter")
+    }).ok_or_else(|| RuleError::internal("先行一步续幕缺失"))?;
+    if let Some(inst) = choice.filter(|inst| !leave && !inst.is_empty()) {
+        if current["troop"]["chars"].get(inst).is_none() {
+            return Err(RuleError::bad_request("请选择本局已招募干员"));
+        }
+        let troop = &mut current["troop"];
+        let expedition = troop["expedition"].as_array_mut()
+            .ok_or_else(|| RuleError::internal("先行一步队列无效"))?;
+        if expedition.iter().any(|operator| operator.as_str() == Some(inst)) {
+            return Err(RuleError::bad_request("该干员已经派遣"));
+        }
+        expedition.push(json!(inst));
+        troop["expeditionDetails"][inst] = json!(NORMAL);
+        let detail = pkg.record(RLV2_TABLE, RLV2_DETAILS, SARKAZ)
+            .ok_or_else(|| RuleError::internal("萨卡兹内容包缺失"))?;
+        pending[origin_position]["content"]["scene"] = super::choice::pinned_scene_content(
+            &detail, current, &current["player"], "scene_ro4_scout_2",
+        );
+        run_counter_add(state, &["expeditions"], 1);
+    }
+    pending.remove(0);
+    current["player"]["pending"] = json!(pending);
+    super::sarkaz::write_current(state, current.take())
+}
+
+pub(super) fn prepare_sarkaz_return(
+    state: &mut PlayerState,
+    current: &mut Value,
+) -> Result<(), RuleError> {
+    if current["troop"]["hasExpeditionReturn"].as_bool() == Some(true) {
+        return Ok(());
+    }
+    let Some(expedition) = current["troop"]["expedition"].as_array().filter(|rows| !rows.is_empty()) else {
+        return Ok(());
+    };
+    let unlocked = state.get(&["rlv2", "outer", SARKAZ, "buff", "unlocked"]);
+    let idea = buff_unlocked(unlocked.as_ref(), "rogue_4_outbuff_23");
+    let gold = super::blackstream::has_relic(current, "rogue_4_relic_explore_10");
+    let mut operators = Vec::new();
+    let mut rewards = Vec::new();
+    for inst in expedition.iter().filter_map(Value::as_str) {
+        let operator = &current["troop"]["chars"][inst];
+        let upgraded = operator["upgradeLimited"].as_bool() == Some(true)
+            && super::recruit::owned_operator(state, operator)
+                .is_some_and(|owned| owned["evolvePhase"].as_i64() == Some(2));
+        operators.push(json!({"instId":inst,"isUpgrade":upgraded,"isCure":false}));
+        rewards.push(json!({"id":"rogue_4_population","count":2,"instId":inst}));
+        if idea { rewards.push(json!({"id":super::sarkaz::IDEA,"count":1,"instId":inst})); }
+        if gold { rewards.push(json!({"id":"rogue_4_gold","count":5,"instId":inst})); }
+    }
+    current["troop"]["expeditionReturn"] = json!({"char":operators,"rewards":rewards});
+    current["troop"]["hasExpeditionReturn"] = json!(true);
+    state.set_value(&["rlv2", "current", "troop"], current["troop"].clone())?;
+    Ok(())
+}
+
+fn confirm_sarkaz_return(state: &mut PlayerState, pkg: &Package, now: i64) -> Result<(), RuleError> {
+    let mut current = super::sarkaz::current(state)?;
+    if current["troop"]["hasExpeditionReturn"].as_bool() != Some(true) {
+        return Ok(());
+    }
+    let returned = current["troop"]["expeditionReturn"].take();
+    for operator in returned["char"].as_array().into_iter().flatten() {
+        let Some(inst) = operator["instId"].as_str() else { continue; };
+        let Some(entry) = current["troop"]["chars"].get_mut(inst) else { continue; };
+        if let Some(owned) = super::recruit::owned_operator(state, entry).filter(|owned| {
+            operator["isUpgrade"].as_bool() == Some(true) && owned["evolvePhase"].as_i64() == Some(2)
+        }) {
+            for key in ["evolvePhase", "level", "exp"] {
+                entry[key] = owned[key].clone();
+            }
+            entry["upgradeLimited"] = json!(false);
+            entry["upgradePhase"] = json!(1);
+            run_counter_add(state, &["upgradeChar"], 1);
+        }
+    }
+    for reward in returned["rewards"].as_array().into_iter().flatten() {
+        let Some(id) = reward["id"].as_str() else { continue; };
+        let count = reward["count"].as_i64().unwrap_or(0);
+        if id == super::sarkaz::IDEA {
+            for _ in 0..count {
+                super::sarkaz::add_fragment(state, pkg, &mut current, id, now)?;
+            }
+        } else {
+            apply_resource_gain(&mut current["player"]["property"], id, count);
+        }
+    }
+    current["troop"]["expedition"] = json!([]);
+    current["troop"]["hasExpeditionReturn"] = json!(false);
+    if let Some(troop) = current["troop"].as_object_mut() {
+        troop.remove("expeditionDetails");
+    }
+    state.remove_value_with_delta(&["rlv2", "current", "troop", "expeditionDetails"])?;
+    super::sarkaz::update_troop_weights(pkg, &mut current);
+    super::sarkaz::write_current(state, current)
 }
 
 pub(super) fn on_new_floor(
@@ -169,7 +290,13 @@ pub(super) fn on_new_floor(
     Ok(pushes)
 }
 
-pub fn confirm_expedition_return(state: &mut PlayerState) -> Result<(), RuleError> {
+pub fn confirm_expedition_return(state: &mut PlayerState, pkg: &Package, now: i64) -> Result<(), RuleError> {
+    if current_theme(state).as_deref() == Some(SARKAZ) {
+        let mut candidate = state.fork();
+        confirm_sarkaz_return(&mut candidate, pkg, now)?;
+        *state = candidate;
+        return Ok(());
+    }
     if !matches!(current_theme(state).as_deref(), Some("rogue_5" | THEME)) {
         return Err(RuleError::bad_request("当前主题尚不支持先行一步"));
     }

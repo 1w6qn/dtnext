@@ -9,7 +9,7 @@ pub(in crate::rlv2) fn destination(theme: &str, choice: &str) -> Option<String> 
         Some(index) => format!("zone_portal_normal_{index}"),
         None => match family.strip_prefix("eportal") {
             Some(index) => format!("zone_portal_end_{index}"),
-            None if family == "normal8" => "zone_portal_revival".to_string(),
+            None if family == "normal8" => "zone_portal_travel_1".to_string(),
             None => return None,
         },
     };
@@ -131,6 +131,7 @@ pub(in crate::rlv2) fn enter_hidden(
     } else {
         source_zone.clamp(1, 7)
     };
+    let source_floor = super::super::sarkaz_challenge::hidden_stage_floor(current, source_floor);
     let rng_seed = seed(
         now,
         "rogue_4",
@@ -149,11 +150,15 @@ pub(in crate::rlv2) fn enter_hidden(
         .get_mut("map")
         .ok_or_else(|| RuleError::bad_request("当前地图缺失"))?;
     map["zones"][target_key.to_string()] = map_zone;
-    crate::ext::ext_set(
-        state,
-        &["rlv2", "portal", "hidden", &target_key.to_string()],
-        json!({"returnZone":source_zone,"returnPosition":source_position}),
-    )?;
+    if target == "zone_portal_travel_1" {
+        super::super::sarkaz_story::enter_travel(state, pkg, current, now, target_key);
+    } else {
+        crate::ext::ext_set(
+            state,
+            &["rlv2", "portal", "hidden", &target_key.to_string()],
+            json!({"returnZone":source_zone,"returnPosition":source_position}),
+        )?;
+    }
     for y in 0..2 {
         crate::ext::ext_remove(
             state,
@@ -225,7 +230,7 @@ pub(in crate::rlv2) fn leave(
     else {
         return Ok(false);
     };
-    if !map_id.starts_with("zone_portal_") {
+    if !map_id.starts_with("zone_portal_") || map_id == "zone_portal_travel_1" {
         return Ok(false);
     }
     let Some(origin) = crate::ext::ext_get(state, &["rlv2", "portal", "hidden", &zone.to_string()])

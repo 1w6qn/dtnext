@@ -94,6 +94,7 @@ pub enum Rlv2Command {
     ConfirmZoneReward { item_type: String },
     /// /rlv2/rerollNode（WAL op=261；payload {nodeIndex}）。
     RerollNode { node_index: String },
+    Sarkaz(Rlv2SarkazCommand),
     ScrapChangeVehicle { inst_id: Option<String> },
     ScrapDiscard { inst_id: String },
     ScrapIdentify { count: i64 },
@@ -117,4 +118,27 @@ pub enum Rlv2Command {
     GridZoneEmptyStep,
     /// /rlv2/gridZone/readStepZero（WAL op=292；空载荷）。
     GridZoneReadStepZero,
+}
+
+/// 萨卡兹的无终奇语局内命令。
+pub enum Rlv2SarkazCommand {
+    LoseFragment {
+        fragment_index: String,
+    },
+    UseInspiration {
+        fragment_index: String,
+    },
+    SetTroopCarry {
+        troop_carry: Vec<String>,
+    },
+    Alchemy {
+        leave: bool,
+        fragment_index: Vec<String>,
+    },
+    AlchemyReward {
+        index: i64,
+    },
+    UpgradeNode {
+        node_type: String,
+    },
 }

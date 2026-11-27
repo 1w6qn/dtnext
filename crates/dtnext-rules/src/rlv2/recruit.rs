@@ -123,6 +123,11 @@ fn pick_recruit_tickets(
     pool_config: Option<&RunPoolConfig>,
 ) -> Vec<String> {
     let _ = pkg;
+    if theme == super::sarkaz::THEME {
+        if let Some(tickets) = super::sarkaz_challenge::initial_tickets(select) {
+            return tickets.into_iter().map(str::to_owned).collect();
+        }
+    }
     let pool = ticket_pool(detail, theme);
     let base_pool: Vec<String> = {
         let mut base: Vec<String> = PROFESSIONS
@@ -1567,6 +1572,7 @@ fn recruit_assist_char_inner(
         current["inventory"].clone(),
     )?;
     state.set_value(&["rlv2", "current", "troop"], current["troop"].clone())?;
+    super::sarkaz::refresh_troop(state, pkg)?;
     scrap::on_recruit(state)?;
     super::training::recruit(state, &current, &result, candle)?;
     super::collection::recruit(state, pkg, now, assist_char_id)?;
@@ -2318,13 +2324,14 @@ fn active_recruit_ticket_inner(
         0
     };
     let temporary = ticket_id.contains("_recruit_ticket_temp_");
+    let sarkaz_temporary = super::sarkaz_challenge::guaranteed_temporary(&current, initial, &ticket_id);
     let phantom_advanced = theme == "rogue_1" && ticket_id.ends_with("_sp");
     let phantom_red = theme == "rogue_1" && ticket_id.ends_with("_red");
     let guaranteed = (theme == "rogue_6" && initial && ticket_id == RL06_RANDOM_TICKET)
-        || phantom_advanced || phantom_red;
+        || sarkaz_temporary || phantom_advanced || phantom_red;
     let temp_rarity = if phantom_red {
         5
-    } else if phantom_advanced {
+    } else if phantom_advanced || sarkaz_temporary {
         3
     } else if guaranteed {
         4
@@ -2412,7 +2419,8 @@ fn active_recruit_ticket_inner(
                         &format!("upgrade:{char_id}"),
                     );
                     let base =
-                        base + effects.hope_delta(pkg, char_id, true) + recruit_effects.cost_delta;
+                        base + effects.hope_delta(pkg, char_id, true) + recruit_effects.cost_delta
+                            + super::sarkaz_challenge::upgrade_hope(&current, true);
                     let cost =
                         super::training_effects::hope_cost(state, pkg, &theme, char_id, base, true);
                     let mut result = build_recruit_candidate(
@@ -2855,6 +2863,7 @@ fn recruit_char_inner(
     state.set_value(&["rlv2", "current", "player"], player)?;
     state.set_value(&["rlv2", "current", "inventory"], inventory)?;
     state.set_value(&["rlv2", "current", "troop"], troop)?;
+    super::sarkaz::refresh_troop(state, pkg)?;
     finish_ticket_recruit_effects(state, ticket_index, Some(option_id), true)?;
     if !candle_only && !upgrade {
         scrap::on_recruit(state)?;

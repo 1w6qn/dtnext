@@ -408,6 +408,11 @@ fn load_rlv2(state: &mut PlayerState) -> HashMap<String, Rlv2Theme> {
                 }
             }
         }
+        if theme == "rogue_4" {
+            if let Some(grade) = crate::rlv2::sarkaz_progress::best_normal_grade(&entry) {
+                row.ending_grade.insert("NORMAL".into(), grade);
+            }
+        }
         if theme == "rogue_6" {
             for mode in ["NORMAL", "MONTH_TEAM"] {
                 let endings = crate::rlv2::blackstream_progress::ending_clears(state, &entry, mode);
@@ -703,6 +708,11 @@ fn counter_key(template: &str, param: &[String]) -> Option<String> {
         | "BuildingRecycleProductCount"
         | "TotalCheckinCount"
         | "FullPotentialOverflow" => Some(template.to_string()),
+        "PermUpgrade" | "UseAlchemy" | "Rlv2Recruit" | "Rlv2PassZone" | "Rlv2FinishBattleWithSpecChar" | "Rlv2PassNode"
+            if param.first().is_some_and(|theme| theme == "rogue_4") =>
+        {
+            Some(format!("{template}|rogue_4"))
+        }
         "Rlv2KillWeather" => {
             let theme = param.first().filter(|id| !id.is_empty())?;
             Some(format!("{template}|{theme}"))
@@ -2146,6 +2156,17 @@ fn evaluate_progress(
             counter_progress(ctx, state, template, param, param_num(param, 1, 0))
                 .and_then(progress_pair)
         }
+        "PermUpgrade" | "UseAlchemy" | "Rlv2Recruit" | "Rlv2PassZone" | "Rlv2FinishBattleWithSpecChar"
+            if param.first().is_some_and(|theme| theme == "rogue_4") =>
+        {
+            let target_index = match template {
+                "Rlv2PassZone" => 2,
+                "Rlv2FinishBattleWithSpecChar" => 3,
+                _ => 1,
+            };
+            counter_progress(ctx, state, template, param, param_num(param, target_index, 0))
+                .and_then(progress_pair)
+        }
         "Rlv2PassNode" => {
             // param = [主题, 节点数]。进度 = record.stageCnt 各关通关次数合计
             //（官服档 val 是达成时冻结值，当前合计只会更大；主题不存在 = 不处理）。
@@ -2155,7 +2176,13 @@ fn evaluate_progress(
                 return None;
             }
             let row = ctx.rlv2_theme(state, theme)?;
-            Some((row.stage_sum, target))
+            let passed = if theme == "rogue_4" {
+                row.stage_sum.max(counter_progress(ctx, state, template, param, target)
+                    .and_then(progress_pair).map(|(value, _)| value).unwrap_or(0))
+            } else {
+                row.stage_sum
+            };
+            Some((passed, target))
         }
         "Rlv2EndingCollect" => {
             // param = [主题, 结局种数]；官服文案限定「常规行动或实践者列表下」，
@@ -2168,10 +2195,10 @@ fn evaluate_progress(
             let row = ctx.rlv2_theme(state, theme)?;
             Some((row.ending_modes.len() as i64, target))
         }
-        "Rlv2EndingWithModeGrade" if param.first().is_some_and(|theme| theme == "rogue_6") => {
+        "Rlv2EndingWithModeGrade" if param.first().is_some_and(|theme| matches!(theme.as_str(), "rogue_4" | "rogue_6")) => {
             let target = param_num(param, 2, 0);
             if target <= 0 { return None; }
-            let row = ctx.rlv2_theme(state, "rogue_6")?;
+            let row = ctx.rlv2_theme(state, param.first()?)?;
             let best = param.get(1)?.split(',')
                 .filter_map(|mode| row.ending_grade.get(mode))
                 .copied().max().unwrap_or(0);
@@ -3343,6 +3370,7 @@ enum MedalScope<'a> {
     LoneTrail,
     Act45SideCharacter,
     Volcano,
+    Rl04Progress,
     Rl06Ending,
 }
 
@@ -3427,6 +3455,7 @@ impl MedalScope<'_> {
                     | "CrisisV2DimScoreSome" | "CrisisV2UseAssist")
                     && def.params.first().is_some_and(|id| id == season_id)
             }
+            Self::Rl04Progress => def.params.first().is_some_and(|theme| theme == "rogue_4"),
             Self::Rl06Ending => {
                 matches!(def.template.as_str(), "Rlv2EndingCollect" | "Rlv2EndingWithModeGrade")
                     && def.params.first().is_some_and(|theme| theme == "rogue_6")
@@ -3451,6 +3480,28 @@ impl MedalScope<'_> {
             }
         }
     }
+}
+
+pub(crate) fn settle_rl04_medals(
+    state: &mut PlayerState, pkg: &Package, now: i64, record: &Value,
+) -> Result<(), RuleError> {
+    let count = |key: &str| record[key].as_i64().unwrap_or(0);
+    let passed_nodes = count("cntArrivedNode").saturating_sub(record["cntArrivedNodeType"]["NONE"].as_i64().unwrap_or(0));
+    let fixed_chars = record["troopChars"].as_array().into_iter().flatten()
+        .filter(|character| character["type"].as_str() == Some("MONTHLY")).count() as i64;
+    let counters = [
+        ("PermUpgrade", crate::rlv2::sarkaz_progress::run_count(state, "permUpgrade")),
+        ("UseAlchemy", crate::rlv2::sarkaz_progress::run_count(state, "alchemy")),
+        ("Rlv2Recruit", count("cntRecruitChar").saturating_sub(fixed_chars)),
+        ("Rlv2PassZone", crate::rlv2::sarkaz_progress::run_count(state, "passedZone3")),
+        ("Rlv2FinishBattleWithSpecChar", crate::rlv2::sarkaz_progress::run_count(state, "tinmanWins")),
+        ("Rlv2PassNode", passed_nodes),
+    ];
+    for (template, delta) in counters {
+        bump_counter(state, &format!("{template}|rogue_4"), delta);
+    }
+    refresh_medals_inner(state, pkg, now, MedalScope::Rl04Progress)?;
+    Ok(())
 }
 
 pub(crate) fn settle_rl06_ending_medals(

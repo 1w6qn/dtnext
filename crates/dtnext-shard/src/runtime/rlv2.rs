@@ -110,6 +110,7 @@ pub(super) fn dispatch(
         }
         Rlv2Command::RerollNode { node_index } => worker.rlv2_reroll_node(uid, now, &node_index),
         Rlv2Command::Copper(command) => worker.rlv2_copper(uid, now, command),
+        Rlv2Command::Sarkaz(command) => worker.rlv2_sarkaz_request(uid, now, command),
         Rlv2Command::ExpeditionChoice { choice, leave } =>
             worker.rlv2_expedition_choice(uid, now, choice.as_deref(), leave),
         Rlv2Command::ConfirmExpeditionReturn => worker.rlv2_confirm_expedition_return(uid, now),

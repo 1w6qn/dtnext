@@ -64,6 +64,7 @@ pub fn refresh_sync(
     // 刷新本身可能在末尾（`clear_pending_finished`、首次写 fts）改状态。
     crate::rlv2::blackstream_progress::sync(state, pkg, now)?;
     crate::rlv2::jiyuan_progress::sync(state, pkg, now)?;
+    crate::rlv2::sarkaz_progress::sync(state, pkg, now)?;
     refresh_missions(state, pkg, now)?;
     crate::equipment_mission::seed_owned_missions(state, pkg)?;
     let medals = refresh_medals(state, pkg, now)?;

@@ -9,7 +9,7 @@ use hyper::Response;
 use dtnext_contract::{Handler, request};
 use dtnext_core::Clock;
 use dtnext_rules::rlv2::CopperCommand;
-use dtnext_shard::{Rlv2Command, ShardRequest};
+use dtnext_shard::{Rlv2Command, Rlv2SarkazCommand, ShardRequest};
 
 use super::{bad_request, send_to_shard, shard_reply, social_routes};
 use crate::state::ServerState;
@@ -153,6 +153,28 @@ pub(super) async fn dispatch(
         Handler::Rlv2DiceChoice => Rlv2Command::DiceChoice {
             choice: parse!(RoguelikeDiceChoiceRequest).choice,
         },
+        Handler::Rlv2LoseFragment => Rlv2Command::Sarkaz(Rlv2SarkazCommand::LoseFragment {
+            fragment_index: parse!(RL04LoseFragmentRequest).fragment_index,
+        }),
+        Handler::Rlv2UseInspiration => Rlv2Command::Sarkaz(Rlv2SarkazCommand::UseInspiration {
+            fragment_index: parse!(RL04UseInspirationRequest).fragment_index,
+        }),
+        Handler::Rlv2SetTroopCarry => Rlv2Command::Sarkaz(Rlv2SarkazCommand::SetTroopCarry {
+            troop_carry: parse!(RL04SetFragmentCharRequest).troop_carry,
+        }),
+        Handler::Rlv2Alchemy => {
+            let req = parse!(RL04StartAlchemyRequest);
+            Rlv2Command::Sarkaz(Rlv2SarkazCommand::Alchemy {
+                leave: req.leave,
+                fragment_index: req.fragment_index.unwrap_or_default(),
+            })
+        }
+        Handler::Rlv2AlchemyReward => Rlv2Command::Sarkaz(Rlv2SarkazCommand::AlchemyReward {
+            index: parse!(RL04ClaimAlchemyRewardRequest).index,
+        }),
+        Handler::Rlv2UpgradeNode => Rlv2Command::Sarkaz(Rlv2SarkazCommand::UpgradeNode {
+            node_type: parse!(RoguelikeUpgradeNodeRequest).node_type,
+        }),
         Handler::Rlv2ExpeditionChoice => {
             let req = parse!(RoguelikeExpeditionRequest);
             Rlv2Command::ExpeditionChoice { choice: req.choice, leave: req.leave.unwrap_or(false) }

@@ -87,7 +87,7 @@ pub use request::{
     FireworkWorkshopCommand,
     Act3D0Command, Act42D0Command, Act42SideCommand, Act44SideCommand, Act46SideCommand, Act54SideCommand, ActDpCommand, ActivityMissionClaim,
     ArcadeCommand, ArkOdcCommand, BossRushCommand, ClueOp, FootballCommand, InterlockCommand, MailGrantItem,
-    MainlineBpClaim, Rlv2Command, ShardRequest, StoryCollectionLegacyCommand,
+    MainlineBpClaim, Rlv2Command, Rlv2SarkazCommand, ShardRequest, StoryCollectionLegacyCommand,
 };
 pub use router::{
     ControlError, ControlHandle, ControlPlayer, ControlPlayerMeta, ControlReply, ControlRequest,

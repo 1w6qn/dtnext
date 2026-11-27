@@ -2,6 +2,7 @@
 
 use super::*;
 use crate::persist::{
+    OP_RLV2_SARKAZ,
     OP_RLV2_SCRAP_CHANGE_VEHICLE, OP_RLV2_SCRAP_DISCARD, OP_RLV2_SCRAP_IDENTIFY,
     OP_RLV2_SCRAP_SACRIFICE_CHOICE,
     OP_RLV2_CLAIM_SAMPLES, OP_RLV2_PURCHASE_LEVELS, OP_RLV2_REFRESH_MONTH_MISSION, OP_RLV2_UNLOCK_BUFF,
@@ -1030,10 +1031,61 @@ impl ShardWorker {
 
     pub(super) fn rlv2_confirm_expedition_return(&mut self, uid: &str, now: i64) -> ShardResult {
         self.commit_prepared_request(uid, now, crate::persist::OP_RLV2_CONFIRM_EXPEDITION_RETURN,
-            serde_json::json!({}), |player, _| {
-                dtnext_rules::rlv2::confirm_expedition_return(&mut player.player).map_err(ShardError::from)?;
+            serde_json::json!({}), |player, package| {
+                let package = package.ok_or_else(|| ShardError::unavailable("内容包未加载"))?;
+                dtnext_rules::rlv2::confirm_expedition_return(&mut player.player, package, now).map_err(ShardError::from)?;
                 let part = player.take_delta_part();
                 Ok(ShardReply{bytes:Bytes::from(response::rlv2_confirm_expedition_return_body(part.as_bytes())),gzip:false})
+        })
+    }
+
+    pub(super) fn rlv2_sarkaz_request(
+        &mut self,
+        uid: &str,
+        now: i64,
+        command: Rlv2SarkazCommand,
+    ) -> ShardResult {
+        use dtnext_rules::rlv2;
+
+        self.commit_user_request_checked(uid, now, OP_RLV2_SARKAZ, |staged, package| {
+            let package = package.ok_or_else(|| ShardError::unavailable("内容包未加载"))?;
+            let state = &mut staged.player;
+            let (result, encode): (_, fn(Option<&[u8]>, &[u8]) -> Vec<u8>) = match command {
+                Rlv2SarkazCommand::LoseFragment { fragment_index } => (
+                    rlv2::lose_fragment(state, package, now, &fragment_index),
+                    response::rlv2_lose_fragment_body,
+                ),
+                Rlv2SarkazCommand::UseInspiration { fragment_index } => (
+                    rlv2::use_inspiration(state, package, now, &fragment_index),
+                    response::rlv2_use_inspiration_body,
+                ),
+                Rlv2SarkazCommand::SetTroopCarry { troop_carry } => (
+                    rlv2::set_troop_carry(state, package, now, &troop_carry),
+                    response::rlv2_set_troop_carry_body,
+                ),
+                Rlv2SarkazCommand::Alchemy {
+                    leave,
+                    fragment_index,
+                } => (
+                    rlv2::alchemy(state, package, now, leave, &fragment_index),
+                    response::rlv2_alchemy_body,
+                ),
+                Rlv2SarkazCommand::AlchemyReward { index } => (
+                    rlv2::alchemy_reward(state, package, now, index),
+                    response::rlv2_alchemy_reward_body,
+                ),
+                Rlv2SarkazCommand::UpgradeNode { node_type } => (
+                    rlv2::upgrade_node(state, package, now, &node_type),
+                    response::rlv2_upgrade_node_body,
+                ),
+            };
+            let pushes = result.map_err(ShardError::from)?;
+            let pushes = (!pushes.is_empty()).then(|| rlv2_push_bytes(&pushes));
+            let delta = staged.take_delta_part();
+            Ok(ShardReply {
+                bytes: Bytes::from(encode(pushes.as_deref(), delta.as_bytes())),
+                gzip: false,
+            })
         })
     }
 
