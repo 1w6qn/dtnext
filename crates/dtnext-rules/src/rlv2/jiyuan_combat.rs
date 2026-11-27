@@ -535,24 +535,7 @@ pub(super) fn battle_runes(pkg: &Package, current: &Value, stage: &str, zone: i6
             ));
         }
     }
-    for (threshold, key, value) in [
-        (10, "atk", 0.5),
-        (15, "range_radius", 0.8),
-        (15, "is_hard_level", 1.0),
-        (15, "ep_damage_ratio", 0.2),
-    ] {
-        if grade >= threshold {
-            runes.push(rune(
-                "enemy_talent_blackboard_assign",
-                &[("value", value)],
-                &[
-                    ("selector.enemy", "enemy_2121_dyspl2"),
-                    ("talent_key", "Possess"),
-                    ("key", key),
-                ],
-            ));
-        }
-    }
+    boss_skill_runes(grade, stage, &mut runes);
     if grade >= 18 {
         runes.push(rune(
             "level_hidden_group_enable",
@@ -562,6 +545,59 @@ pub(super) fn battle_runes(pkg: &Package, current: &Value, stage: &str, zone: i6
     }
     runes.extend(wrath_runes(current));
     runes
+}
+
+fn boss_skill_runes(grade: i64, stage: &str, runes: &mut Vec<Value>) {
+    if grade >= 16 && stage == "ro5_b_7" {
+        // 高难召唤分支定义在客户端读取的拓展Ⅱ关卡中。
+        runes.push(rune(
+            "enemy_skill_blackboard_assign",
+            &[],
+            &[
+                ("selector.enemy", "enemy_2123_dyjsww"),
+                ("skill_name", "SummonBranchEnemy"),
+                ("key", "branch_id"),
+                ("value_str", "dyjsww_summon_hard"),
+            ],
+        ));
+    }
+
+    for (threshold, enemy, skill, key, value) in [
+        (13, "enemy_2118_dylbhm", "ChangeYinYang", "hp_ratio", 1.5),
+        (
+            14,
+            "enemy_2119_dyshhj|enemy_2119_dyshhj_2",
+            "Bombard",
+            "respawn_time",
+            90.0,
+        ),
+        (17, "enemy_2126_dycyue", "SendPunchCard", "cnt", 2.0),
+        (17, "enemy_2127_dysuih", "SendFireCard", "cnt", 2.0),
+    ] {
+        if grade >= threshold {
+            runes.push(rune(
+                "enemy_skill_blackboard_assign",
+                &[("value", value)],
+                &[("selector.enemy", enemy), ("skill_name", skill), ("key", key)],
+            ));
+        }
+    }
+
+    for (threshold, enemy, talent, key, value) in [
+        (10, "enemy_2121_dyspl2", "Possess", "atk", 0.5),
+        (15, "enemy_2121_dyspl2", "Possess", "range_radius", 0.8),
+        (15, "enemy_2121_dyspl2", "Possess", "is_hard_level", 1.0),
+        (15, "enemy_2121_dyspl2", "Possess", "ep_damage_ratio", 0.2),
+        (18, "enemy_2126_dycyue", "MasterBlcok", "prob", 1.0),
+    ] {
+        if grade >= threshold {
+            runes.push(rune(
+                "enemy_talent_blackboard_assign",
+                &[("value", value)],
+                &[("selector.enemy", enemy), ("talent_key", talent), ("key", key)],
+            ));
+        }
+    }
 }
 
 const OPERATORS: &[(&str, &str)] = &[(
@@ -817,15 +853,14 @@ pub(super) fn settle_battle_loot(
     (gold.max(0), facts.sculpture_loot * 4)
 }
 
-pub(super) fn tag_rewards(rewards: &mut Vec<Value>, (gourd_gold, sculpture_gold): (i64, i64)) {
+pub(super) fn tag_rewards(
+    rewards: &mut Vec<Value>,
+    (gourd_gold, sculpture_gold): (i64, i64),
+    copper_gift: Option<usize>,
+) {
     let mut open = (0..).filter(|index| !matches!(index, 1 | 4 | 5));
-    let mut tagged_copper = false;
-    for group in rewards.iter_mut() {
-        let coin = group["items"][0]["id"]
-            .as_str()
-            .is_some_and(|id| id.starts_with("rogue_5_copper_"));
-        group["index"] = if coin && !tagged_copper {
-            tagged_copper = true;
+    for (position, group) in rewards.iter_mut().enumerate() {
+        group["index"] = if copper_gift == Some(position) {
             json!(4)
         } else {
             json!(open.next().unwrap_or_default())
@@ -840,45 +875,56 @@ pub(super) fn tag_rewards(rewards: &mut Vec<Value>, (gourd_gold, sculpture_gold)
 }
 
 pub(super) fn duel_rewards(
+    state: &mut PlayerState,
+    pkg: &Package,
     detail: &Record<'_>,
-    current: &Value,
+    snapshot: &Value,
     group: i64,
     won: bool,
     now: i64,
-    battle_id: &str,
-) -> Vec<Value> {
+) -> Result<Vec<Value>, RuleError> {
+    let Some(current) = state.get(&["rlv2", "current"]) else {
+        return Ok(Vec::new());
+    };
+    let stage = snapshot["stage"].as_str().unwrap_or_default();
+    let battle_id = snapshot["battleId"].as_str().unwrap_or_default();
+    let doubles = matches!(stage, "ro5_duel_2" | "ro5_duel_2_b" | "ro5_duel_2_c" | "ro5_duel_4");
+    let key = format!("duel|{battle_id}");
+    let roll = seed(now, THEME, &key);
+    let tickets = super::jiyuan::profession_tickets(detail);
     let mut rewards = Vec::new();
     let mut reward = |items: Vec<Value>| {
         if !items.is_empty() {
             rewards.push(json!({"index": rewards.len(), "done": 0, "items": items}));
         }
     };
-    let key = format!("duel|{battle_id}");
-    let roll = seed(now, THEME, &key);
-    let tickets = super::jiyuan::profession_tickets(detail);
-    let mut ticket = |id: &str| reward(vec![json!({"id": id, "count": 1, "sub": 0})]);
-    if !won {
-        if let Some(id) = pick_n(roll, &tickets, 1).first() {
-            ticket(id);
-        }
-        return rewards;
+    let (coins, extra_tickets) = match (won, group, doubles) {
+        (true, 1, _) => (2, 0),
+        (true, 2, _) => (1, 0),
+        (true, 3, _) => (0, 1 + rng_below(&mut SeededRng::new(roll), 2)),
+        (false, 1, _) => (1, 0),
+        (false, 2, _) | (false, 3, false) => (2, 0),
+        (false, 3, true) => (1, 1),
+        _ => (0, 0),
+    };
+    let unlocked = state.get(&["rlv2", "outer", THEME, "buff", "unlocked"]);
+    let coin_choices = 1 + usize::from(buff_unlocked(unlocked.as_ref(), "rogue_5_outbuff_27"));
+    for slot in 0..coins {
+        reward(
+            super::jiyuan_copper::stock_coin_options(
+                detail, now, &format!("{key}|coin|{slot}"), false, coin_choices,
+            )
+            .into_iter()
+            .enumerate()
+            .map(|(sub, (id, _))| json!({"id": id, "count": 1, "sub": sub}))
+            .collect(),
+        );
     }
-    if group == 3 {
-        let extra = 1 + rng_below(&mut SeededRng::new(roll), 2);
-        for id in pick_n(roll ^ 1, &tickets, extra) {
-            ticket(&id);
-        }
+    for id in pick_n(roll ^ 1, &tickets, extra_tickets) {
+        let id = super::battle_reward::recruit_ticket_variant(pkg, &current, THEME, &id, "battle");
+        reward(vec![json!({"id": id, "count": 1, "sub": 0})]);
     }
-    if matches!(group, 1 | 2) {
-        for slot in 0..(3 - group) {
-            if let Some((id, _)) =
-                super::jiyuan_copper::stock_coin(detail, now, &format!("{key}|coin|{slot}"), false)
-            {
-                reward(vec![json!({"id": id, "count": 1, "sub": 0})]);
-            }
-        }
-    }
-    if matches!(group, 2 | 3) {
+    if won && matches!(group, 2 | 3) {
         let held: BTreeSet<_> = current["inventory"]["relic"]
             .as_object()
             .into_iter()
@@ -893,12 +939,17 @@ pub(super) fn duel_rewards(
             reward(vec![json!({"id": id, "count": 1, "sub": 0})]);
         }
     }
-    reward(
-        pick_n(roll ^ 3, &tickets, 2)
-            .into_iter()
-            .enumerate()
-            .map(|(sub, id)| json!({"id": id, "count": 1, "sub": sub}))
-            .collect(),
-    );
-    rewards
+    let choices: Vec<_> = pick_n(roll ^ 3, &tickets, 2)
+        .into_iter()
+        .enumerate()
+        .map(|(sub, id)| json!({"id": id, "count": 1, "sub": sub}))
+        .collect();
+    if !choices.is_empty() {
+        let mut choice_group = vec![json!({"index": 0, "done": 0, "items": choices})];
+        super::battle_reward::append_recruit_ticket_rewards(
+            state, pkg, detail, THEME, now, battle_id, &mut choice_group,
+        )?;
+        rewards.extend(choice_group);
+    }
+    Ok(rewards)
 }

@@ -3,6 +3,77 @@ use super::*;
 const BAND: &str = "rogue_5_band_24";
 const USED_DRAW: &[&str] = &["rlv2", "run", "agentDrawUsed"];
 
+pub(in crate::rlv2) fn grant_node_rewards(
+    state: &mut PlayerState,
+    pkg: &Package,
+    detail: &Record<'_>,
+    current: &mut Value,
+    zone: i64,
+    node: &str,
+    event: i64,
+    now: i64,
+) -> Result<(), RuleError> {
+    if !crate::rlv2::blackstream::has_relic(current, BAND) {
+        return Ok(());
+    }
+    let (field, mask) = if crate::rlv2::portal::is_sky_zone(current, zone) {
+        match crate::rlv2::portal::sky_node_kind(current, zone, node) {
+            Some("ORIGIN" | "BATTLE" | "BATTLE_HARD" | "TRIAL_GATE") | None => return Ok(()),
+            Some(_) => ("node_sky", "NOBAT_EXCLUDE_TRAIL_GATE"),
+        }
+    } else {
+        ("node", "NOBAT")
+    };
+    let Some(buffs) = relic_buffs(pkg, THEME, BAND) else {
+        return Ok(());
+    };
+
+    let mut rng = SeededRng::new(seed(now, THEME, &format!("agent-node|{event}")));
+    let mut player = current["player"].take();
+    let mut stash_delta = 0;
+    for buff in buffs.iter().filter(|buff| {
+        buff.key == "node_into_reward" && buff.text(field).as_deref() == Some(mask)
+    }) {
+        let (Some(id), Some(count), Some(probability)) =
+            (buff.text("id"), buff.num("count"), buff.num("prob"))
+        else {
+            continue;
+        };
+        let count = count as i64;
+        if !rng_chance(&mut rng, probability) || count <= 0 {
+            continue;
+        }
+        if id == "rogue_5_stash_recruit_limit" {
+            stash_delta += count;
+        } else {
+            grant_reward_item(
+                state,
+                pkg,
+                THEME,
+                detail,
+                &mut player,
+                current,
+                &json!({"id": id, "count": count}),
+                now,
+            )?;
+        }
+    }
+    current["player"] = player;
+
+    if stash_delta > 0 {
+        let inventory = &mut current["inventory"];
+        let old_limit = inventory["stashRecruitLimit"].clone();
+        crate::rlv2::training_effects::adjust_stash(detail, inventory, stash_delta);
+        if inventory["stashRecruitLimit"] != old_limit {
+            state.set_value(
+                &["rlv2", "current", "inventory", "stashRecruitLimit"],
+                inventory["stashRecruitLimit"].clone(),
+            )?;
+        }
+    }
+    Ok(())
+}
+
 fn entry_choice(pkg: &Package, current: &Value, scene: &str) -> Option<String> {
     if !crate::rlv2::blackstream::has_relic(current, BAND) {
         return None;
