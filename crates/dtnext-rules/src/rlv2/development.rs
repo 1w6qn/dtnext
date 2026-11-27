@@ -22,7 +22,12 @@ fn nodes<'a>(list: List<'a>) -> impl Iterator<Item = (&'a str, Record<'a>)> {
 
 fn growth_cost(theme: &str, id: &str, node: &Record<'_>) -> Option<i64> {
     let cost = node.i64("TokenCost")?;
-    (id.strip_prefix(theme).is_some_and(|id| id.starts_with("_outbuff_")) && cost > 0).then_some(cost)
+    let growth_node = if theme == "rogue_1" {
+        id.starts_with("outbuff_")
+    } else {
+        id.strip_prefix(theme).is_some_and(|id| id.starts_with("_outbuff_"))
+    };
+    (growth_node && cost > 0).then_some(cost)
 }
 
 fn common(pkg: &Package) -> Option<Record<'_>> {
@@ -34,6 +39,8 @@ fn common(pkg: &Package) -> Option<Record<'_>> {
 
 fn theme_developments<'a>(pkg: &'a Package, theme: &str) -> Option<List<'a>> {
     match theme {
+        "rogue_1" => pkg.root_record(RLV2_TABLE, "clz_Torappu_RoguelikeTopicTable")?
+            .table("CustomizeData")?.table("Rl01")?.list("Developments"),
         "rogue_5" => pkg.root_record(RLV2_TABLE, "clz_Torappu_RoguelikeTopicTable")?
             .table("CustomizeData")?.table("Rl05")?.table("CommonDevelopment")?.list("Developments"),
         THEME => developments(pkg),
@@ -229,6 +236,55 @@ pub(super) fn battle_runes(state: &mut PlayerState, pkg: &Package) -> Vec<Value>
     development_runes(vals)
 }
 
+pub(crate) fn phantom_efficiency(pkg: &Package, unlocked: Option<&Value>) -> i64 {
+    100 + phantom_total(pkg, unlocked, "display_grow_point")
+}
+
+fn phantom_total(pkg: &Package, unlocked: Option<&Value>, key: &str) -> i64 {
+    theme_developments(pkg, "rogue_1")
+        .into_iter()
+        .flat_map(nodes)
+        .filter(|(id, _)| buff_unlocked(unlocked, id))
+        .flat_map(|(_, row)| row.list("BuffDisplayInfo"))
+        .flat_map(|rows| (0..rows.len()).filter_map(move |i| rows.table(i)))
+        .filter(|row| row.str("DisplayType") == Some(key))
+        .filter_map(|row| row.i64("DisplayNum"))
+        .sum()
+}
+
+pub(super) fn apply_phantom_initial(pkg: &Package, unlocked: Option<&Value>, player: &mut Value) {
+    let total = |key| phantom_total(pkg, unlocked, key);
+    super::add_property_i64(player, "gold", total("display_gold"));
+    super::add_property_i64(player, "capacity", total("display_squad_capacity"));
+    let hp = total("display_hp");
+    super::add_hp(player, "max", hp);
+    super::add_hp(player, "current", hp);
+}
+
+fn phantom_run_unlocked(state: &mut PlayerState) -> Option<Value> {
+    let game = state.get(&["rlv2", "current", "game"])?;
+    if game["theme"] != "rogue_1" || !matches!(game["mode"].as_str(), Some("NORMAL" | "EASY")) {
+        return None;
+    }
+    state.get(&["rlv2", "outer", "rogue_1", "buff", "unlocked"])
+}
+
+pub(super) fn phantom_display_total(state: &mut PlayerState, pkg: &Package, key: &str) -> i64 {
+    let unlocked = phantom_run_unlocked(state);
+    phantom_total(pkg, unlocked.as_ref(), key)
+}
+
+pub(super) fn phantom_battle_runes(state: &mut PlayerState, pkg: &Package) -> Vec<Value> {
+    let unlocked = phantom_run_unlocked(state);
+    let total = |key: &str| phantom_total(pkg, unlocked.as_ref(), key);
+    let mut runes = development_runes(total);
+    let temp = total("display_temp_hp");
+    if temp > 0 {
+        runes.push(json!({"key":"level_life_point_add","blackboard":[{"key":"value","value":temp,"valueStr":null}]}));
+    }
+    runes
+}
+
 fn development_runes(vals: impl Fn(&str) -> i64) -> Vec<Value> {
     let chars = [
         ("atk", vals("display_bat_attack")),
@@ -273,7 +329,7 @@ pub fn unlock_buff(
     buff_id: &str,
     now: i64,
 ) -> Result<bool, RuleError> {
-    if !matches!(theme, "rogue_5" | THEME) || current_theme(state).is_some() {
+    if !matches!(theme, "rogue_1" | "rogue_5" | THEME) || current_theme(state).is_some() {
         return Ok(false);
     }
     let Some(list) = theme_developments(pkg, theme) else {

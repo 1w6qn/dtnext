@@ -134,6 +134,29 @@ fn pick_recruit_tickets(
         base
     };
     let rng_seed = seed(now, theme, select);
+    if theme == "rogue_1" {
+        let challenge_professions = match select {
+            "recruit_group_c4" => Some(["sniper", "caster"]),
+            "recruit_group_c5" => Some(["warrior", "tank"]),
+            _ => None,
+        };
+        if let Some(professions) = challenge_professions {
+            return professions.into_iter()
+                .flat_map(|profession| [ticket_id(theme, profession), ticket_id(theme, &format!("{profession}_sp"))])
+                .collect();
+        }
+        if select == "recruit_group_random" {
+            let melee = ["pioneer", "warrior", "tank", "special"];
+            let ranged = ["sniper", "caster", "medic", "support"];
+            let advanced = melee.into_iter().chain(ranged).map(|profession| ticket_id(theme, &format!("{profession}_sp"))).collect::<Vec<_>>();
+            let mut out = pick_pool_n(rng_seed, &advanced, 1, pool_config, PoolKind::RecruitTicket);
+            for (kind, professions) in [("melee", melee), ("ranged", ranged)] {
+                let ids = professions.into_iter().map(|profession| ticket_id(theme, profession)).collect::<Vec<_>>();
+                out.extend(pick_pool_n(seed(now, theme, kind), &ids, 1, pool_config, PoolKind::RecruitTicket));
+            }
+            return out;
+        }
+    }
     let desc = recruit_group_desc(detail, select).unwrap_or_default();
     if desc.is_empty() {
         return pick_pool_n(
@@ -472,6 +495,7 @@ fn choose_initial_recruit_set_inner(
             pool_config.as_ref(),
         )
     };
+    let regular_count = picked.len();
     picked.extend(initial_recruit_bonus_tickets(
         pkg,
         &theme,
@@ -494,7 +518,7 @@ fn choose_initial_recruit_set_inner(
         .cloned()
         .unwrap_or_default();
     let mut tickets = Vec::new();
-    for ticket in &picked {
+    for (order, ticket) in picked.iter().enumerate() {
         let index = next_slot_index(recruit_map.keys(), "t_", 1);
         recruit_map.insert(
             index.clone(),
@@ -506,8 +530,8 @@ fn choose_initial_recruit_set_inner(
                 "result": null,
                 "ts": now,
                 "from": "initial",
-                "mustExtra": i64::from(is_blackstream && ticket == RL06_RANDOM_TICKET),
-                "needAssist": true,
+                "mustExtra": i64::from((is_blackstream && ticket == RL06_RANDOM_TICKET) || (theme == "rogue_1" && ticket.ends_with("_sp"))),
+                "needAssist": theme != "rogue_1" || order < regular_count,
             }),
         );
         tickets.push(json!(index));
@@ -1058,7 +1082,7 @@ fn ticket_allows_assist(current: &Value, ticket: &Value) -> bool {
         .and_then(Value::as_str)
         == Some("INIT")
         && ticket.get("needAssist").and_then(Value::as_bool) == Some(true)
-        && (current.pointer("/game/theme").and_then(Value::as_str) != Some("rogue_6")
+        && (!matches!(current.pointer("/game/theme").and_then(Value::as_str), Some("rogue_1" | "rogue_6"))
             || ticket["index"]
                 .as_str()
                 .is_some_and(|id| blackstream_initial_ticket_ready(current, id)))
@@ -1513,6 +1537,9 @@ fn recruit_assist_char_inner(
     current["inventory"] = inventory;
     current["troop"] = troop;
     let module_before = current["module"].clone();
+    if theme == "rogue_1" {
+        super::phantom_opening::recruit(state, pkg, &mut player, assist_char_id, cost, false, true, false);
+    }
     super::training_effects::after_recruit(state, pkg, &mut current, &mut player, &result, now)?;
     if current["module"] != module_before {
         state.set_value(&["rlv2", "current", "module"], current["module"].clone())?;
@@ -1855,13 +1882,18 @@ pub(super) fn owned_operator(state: &mut PlayerState, result: &Value) -> Option<
 fn difficulty_hope_delta(pkg: &Package, current: &Value, rarity: i64, initial: bool) -> i64 {
     if initial {
         0
+    } else if current["game"]["theme"] == "rogue_1" {
+        i64::from(current["game"]["mode"] == "NORMAL"
+            && current["game"]["modeGrade"].as_i64().unwrap_or(0) >= 9
+            && current["player"]["cursor"]["zone"].as_i64().unwrap_or(0) >= 4
+            && rarity == 5)
     } else {
         super::blackstream_difficulty::recruit_hope_surcharge(pkg, current, rarity)
     }
 }
 
 fn recruit_zone_id(current: &Value) -> Option<String> {
-    let zone = current.pointer("/cursor/zone")?;
+    let zone = current.pointer("/player/cursor/zone")?;
     if let Some(zone) = zone.as_str() {
         if zone.starts_with("zone_") || zone.starts_with("portal_zone_") {
             return Some(zone.to_owned());
@@ -2227,7 +2259,7 @@ fn active_recruit_ticket_inner(
     };
     let ticket_state = ticket.get("state").and_then(Value::as_i64).unwrap_or(0);
     let initial = ticket["from"].as_str() == Some("initial");
-    if theme == "rogue_6" && initial && !blackstream_initial_ticket_ready(&current, id) {
+    if matches!(theme.as_str(), "rogue_1" | "rogue_6") && initial && !blackstream_initial_ticket_ready(&current, id) {
         return Ok(false);
     }
     if ticket_state == 1 {
@@ -2279,15 +2311,22 @@ fn active_recruit_ticket_inner(
     let mut limited_direct_options = Vec::new();
     let effects = band_recruit_effect(state, pkg, &current);
     let mut owned = std::collections::BTreeMap::new();
-    let training_theme = matches!(theme.as_str(), "rogue_5" | "rogue_6");
+    let can_promote = matches!(theme.as_str(), "rogue_1" | "rogue_5" | "rogue_6");
     let candle_discount = if theme == "rogue_5" && ticket["from"].as_str() == Some("stash") {
         2
     } else {
         0
     };
     let temporary = ticket_id.contains("_recruit_ticket_temp_");
-    let guaranteed = theme == "rogue_6" && initial && ticket_id == RL06_RANDOM_TICKET;
-    let temp_rarity = if guaranteed {
+    let phantom_advanced = theme == "rogue_1" && ticket_id.ends_with("_sp");
+    let phantom_red = theme == "rogue_1" && ticket_id.ends_with("_red");
+    let guaranteed = (theme == "rogue_6" && initial && ticket_id == RL06_RANDOM_TICKET)
+        || phantom_advanced || phantom_red;
+    let temp_rarity = if phantom_red {
+        5
+    } else if phantom_advanced {
+        3
+    } else if guaranteed {
         4
     } else {
         rarities.i64(0).unwrap_or(5)
@@ -2348,11 +2387,11 @@ fn active_recruit_ticket_inner(
                     })
                 })
             {
-                if training_theme
+                if can_promote
                     && existing["upgradeLimited"].as_bool() == Some(true)
                     && source["evolvePhase"].as_i64() == Some(2)
                 {
-                    let costs = if theme == "rogue_6" {
+                    let costs = if matches!(theme.as_str(), "rogue_1" | "rogue_6") {
                         [0, 0, 0, 1, 2, 3]
                     } else {
                         [0, 0, 0, 1, 1, 3]
@@ -2402,7 +2441,7 @@ fn active_recruit_ticket_inner(
                 }
                 continue;
             }
-            if ticket_id.contains("_upgrade_ticket_") && training_theme {
+            if ticket_id.contains("_upgrade_ticket_") && can_promote {
                 continue;
             }
             let index = rows.len();
@@ -2612,7 +2651,7 @@ fn recruit_char_inner(
         return Ok(RecruitOutcome::empty());
     }
     let is_blackstream = current.pointer("/game/theme").and_then(Value::as_str) == Some("rogue_6");
-    if is_blackstream
+    if (is_blackstream || current.pointer("/game/theme").and_then(Value::as_str) == Some("rogue_1"))
         && ticket["from"].as_str() == Some("initial")
         && !blackstream_initial_ticket_ready(&current, ticket_index)
     {
@@ -2781,6 +2820,12 @@ fn recruit_char_inner(
             now,
         )?;
     }
+    if current["game"]["theme"] == "rogue_1" {
+        super::phantom_opening::recruit(
+            state, pkg, &mut player, result["charId"].as_str().unwrap_or_default(), cost,
+            upgrade, false, matches!(result["type"].as_str(), Some("FREE" | "THIRD_LOW")),
+        );
+    }
     if current["module"] != module_before {
         state.set_value(&["rlv2", "current", "module"], current["module"].clone())?;
     }
@@ -2867,9 +2912,9 @@ fn close_recruit_ticket_inner(state: &mut PlayerState, id: &str) -> Result<bool,
         return Ok(false);
     }
     let theme = current.pointer("/game/theme").and_then(Value::as_str);
-    let blackstream_initial =
-        theme == Some("rogue_6") && ticket["from"].as_str() == Some("initial");
-    if blackstream_initial && !blackstream_initial_ticket_ready(&current, id) {
+    let strict_initial =
+        matches!(theme, Some("rogue_1" | "rogue_6")) && ticket["from"].as_str() == Some("initial");
+    if strict_initial && !blackstream_initial_ticket_ready(&current, id) {
         return Ok(false);
     }
     let stashed = ticket["from"].as_str() == Some("stash");
@@ -2880,7 +2925,7 @@ fn close_recruit_ticket_inner(state: &mut PlayerState, id: &str) -> Result<bool,
     inventory["recruit"] = Value::Object(recruit);
     let borrowed = inventory["recruit"][id]["id"].as_str() == Some(super::jiyuan::BORROW_TICKET);
     state.set_value(&["rlv2", "current", "inventory"], inventory)?;
-    if blackstream_initial
+    if strict_initial
         || (stashed && matches!(theme, Some("rogue_5" | "rogue_6")))
         || (borrowed && theme == Some("rogue_5"))
     {

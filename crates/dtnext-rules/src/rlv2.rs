@@ -38,9 +38,12 @@ pub(crate) mod jiyuan;
 mod jiyuan_copper;
 pub use jiyuan_copper::{copper_command, CopperCommand};
 pub(crate) mod jiyuan_progress;
+pub(crate) mod phantom_endings;
 mod mercenary;
 pub(crate) mod monthly;
+mod phantom_battle;
 pub use monthly::refresh_month_mission;
+pub(crate) mod phantom_opening;
 mod portal;
 mod recruit;
 mod recruit_effects;
@@ -351,10 +354,16 @@ fn choice_costs_affordable(current: &Value, player: &Value, description: &str) -
                 .and_then(Value::as_i64)
                 .unwrap_or(0)
         } else if context.contains("希望") {
-            player
+            let spent = player
                 .pointer("/property/population/cost")
                 .and_then(Value::as_i64)
-                .unwrap_or(0)
+                .unwrap_or(0);
+            if current["game"]["theme"].as_str() == Some("rogue_1") {
+                player.pointer("/property/population/max").and_then(Value::as_i64)
+                    .unwrap_or(0).saturating_sub(spent)
+            } else {
+                spent
+            }
         } else if context.contains("掷骰次数") {
             current
                 .pointer("/module/dice/count")
@@ -406,6 +415,11 @@ fn choice_costs_affordable(current: &Value, player: &Value, description: &str) -
             return false;
         }
         if context.contains("至少保留") && balance - cost < 1 {
+            return false;
+        }
+        if current["game"]["theme"].as_str() == Some("rogue_1")
+            && context.contains("目标生命") && balance <= cost
+        {
             return false;
         }
         if context.contains("目标生命上限") && balance <= cost {
@@ -461,6 +475,7 @@ fn item_pool(detail: &Record<'_>, theme: &str, kind: &str) -> Vec<String> {
                     && rarity >= 2
                     && key.starts_with(&prefix)
                     && !key.contains("_boss_")
+                    && !(theme == "rogue_1" && phantom_endings::route_item(key))
                     && !(matches!(theme, "rogue_5" | "rogue_6")
                         && key
                             .strip_prefix(&prefix)
@@ -512,12 +527,28 @@ fn scene_pool(detail: &Record<'_>, theme: &str, node_type: i64) -> Vec<String> {
         if !key.ends_with("_enter") {
             continue;
         }
+        if theme == "rogue_1" {
+            let matches_node = match node_type {
+                EV_REST => key == "scene_rest_enter",
+                64 => key.starts_with("scene_treasure"),
+                128 => key.starts_with("scene_ent"),
+                _ => !key.starts_with("scene_treasure") && !key.starts_with("scene_ent")
+                    && key != "scene_rest_enter" && key != "scene_startbuff_enter"
+                    && !phantom_endings::route_scene(key),
+            };
+            if matches_node {
+                all.push(key.to_owned());
+            }
+            continue;
+        }
         all.push(key.to_string());
         if key.starts_with(&short) {
             themed.push(key.to_string());
         }
     }
-    // rogue_1 的场景 id 没有 ro1 段，只能退回该主题的全部 enter 场景。
+    if theme == "rogue_1" {
+        return all;
+    }
     let base = if themed.is_empty() {
         all.clone()
     } else {
@@ -1176,8 +1207,9 @@ fn ensure_outer_theme(
             .find(|(key, _)| key == &id)
             .map(|(_, row)| row.band_level)
             .unwrap_or(0);
-        let unlocked =
-            level == 0 && !(theme == "rogue_6" && blackstream_progress::conditional_band(&id));
+        let unlocked = level == 0
+            && !(theme == "rogue_6" && blackstream_progress::conditional_band(&id))
+            && (theme != "rogue_1" || id == "rogue_1_band_1");
         band.insert(id, json!({"state": i64::from(unlocked), "progress": null}));
     }
     collect.insert("band".into(), Value::Object(band));
@@ -1923,7 +1955,7 @@ fn add_inventory_relic(current: &mut Value, relic_id: &str, now: i64) {
 }
 
 fn count_exploration_item(state: &mut PlayerState, theme: &str, count: i64) {
-    if theme == "rogue_6"
+    if matches!(theme, "rogue_1" | "rogue_6")
         && crate::ext::ext_get_i64(state, &["rlv2", "run", "exploring"]) == Some(1)
     {
         run_counter_add(state, &["items"], count);

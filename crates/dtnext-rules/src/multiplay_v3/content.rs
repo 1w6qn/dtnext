@@ -216,7 +216,7 @@ fn field_value(package: &Package, record: Record<'_>, field: &SchemaField, depth
             }
             Value::Object(entries)
         }
-        Kind::VecTable | Kind::VecStr | Kind::VecBool | Kind::VecInt(_) | Kind::VecF32 => {
+        Kind::VecTable | Kind::VecStr | Kind::VecBool | Kind::VecInt(_) | Kind::VecF32 | Kind::VecF64 => {
             Value::Array(
                 record
                     .list(name)
@@ -230,6 +230,7 @@ fn field_value(package: &Package, record: Record<'_>, field: &SchemaField, depth
                             Kind::VecBool => list.bool(index).map(Value::from),
                             Kind::VecInt(_) => list.i64(index).map(Value::from),
                             Kind::VecF32 => list.f32(index).map(Value::from),
+                            Kind::VecF64 => list.f64(index).map(Value::from),
                             _ => None,
                         })
                     })
