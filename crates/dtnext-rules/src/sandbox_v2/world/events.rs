@@ -1,5 +1,6 @@
 use super::{
-    active_dungeon, ensure_active, flag, number, record_ap, roll, unlock_node, Context, MAIN_LAYOUT,
+    active_dungeon, ensure_active, flag, number, record_ap, roll, story, unlock_node, Context,
+    MAIN_LAYOUT,
 };
 use crate::sandbox_v2::battle;
 use crate::sandbox_v2::economy;
@@ -144,15 +145,16 @@ pub(super) fn choose(ctx: &mut Context<'_>, req: &Value) -> Result<Value> {
             .as_str()
             .filter(|id| !id.is_empty())
         {
-            complete_quest(ctx, id);
+            if !story::controls_choice(sel.choice) {
+                complete_quest(ctx, id);
+            }
         }
         if number(&ctx.save["main"]["map"]["node"][sel.node]["type"]) == 9 {
             unlock_node(ctx, "main", sel.node)?;
         }
     }
     match sel.choice {
-        "choice_gate1_1" => unlock_node(ctx, sel.dungeon, sel.node)?,
-        "choice_gate1_2" | "choice_forest_1_5" | "choice_bug_2_2" | "choice_pig_1_2" => {
+        "choice_forest_1_5" | "choice_bug_2_2" | "choice_pig_1_2" => {
             battle::trigger_raid(ctx, sel.dungeon, sel.node, sel.choice)?;
         }
         "choice_weather_1_1" => {
@@ -179,6 +181,9 @@ pub(super) fn choose(ctx: &mut Context<'_>, req: &Value) -> Result<Value> {
     };
     if let Some(effect) = effect {
         add_effect(ctx, sel.dungeon, effect)?;
+    }
+    if sel.dungeon == "main" {
+        story::choice(ctx, sel.choice)?;
     }
     Ok(json!({"success":true,"items":items,"finish":finish}))
 }
@@ -451,7 +456,13 @@ pub(super) fn refresh_rift_offers(ctx: &mut Context<'_>) -> Result<()> {
     Ok(())
 }
 
-fn spawn_npc(ctx: &mut Context<'_>, node: &str, id: &str, source: i64, quest: &str) -> Result<()> {
+pub(super) fn spawn_npc(
+    ctx: &mut Context<'_>,
+    node: &str,
+    id: &str,
+    source: i64,
+    quest: &str,
+) -> Result<()> {
     let config = &ctx.data["npcData"][id];
     let badge = ctx.data["questData"][quest]["questLine"]
         .as_str()
@@ -577,6 +588,14 @@ pub(super) fn battle_story(
         {
             continue;
         }
+        let source = list(node)[index]["src"]["id"]
+            .as_str()
+            .unwrap_or_default()
+            .to_owned();
+        if !story::can_finish_dialog(ctx, &source, node_id, interaction) {
+            continue;
+        }
+        let node = &mut ctx.save["main"]["npc"]["node"][node_id];
         let npc = array_mut(node).remove(index);
         if list(node).is_empty() {
             if let Some(nodes) = ctx.save["main"]["npc"]["node"].as_object_mut() {
@@ -618,29 +637,21 @@ pub(super) fn battle_story(
             economy::change_item(ctx, "sandbox_1_craft_2", 1)?;
             begin_quest(ctx, "mainline1_4", 1);
             spawn_npc(ctx, "nA659", "npc_tfalco1_main1_4", 1, "mainline1_4")?;
-        } else if quest == "mainline1_4" {
-            begin_quest(ctx, "mainline1_5", 30);
-            spawn(
-                &mut ctx.save["main"],
-                ctx.data,
-                "n8375",
-                "questevent_gate1",
-                json!({"type":1,"id":"guide_gateline1"}),
-                3,
-            )?;
+        } else {
+            story::dialog(ctx, quest, &mut push)?;
         }
     }
     Ok(push)
 }
 
-fn begin_quest(ctx: &mut Context<'_>, id: &str, goal: i64) {
+pub(super) fn begin_quest(ctx: &mut Context<'_>, id: &str, goal: i64) {
     let pending = array_mut(&mut ctx.save["quest"]["pending"]);
     if !pending.iter().any(|row| row["id"].as_str() == Some(id)) {
         pending.push(json!({"id":id,"state":0,"progress":[[0,goal]],"progIdx":-1}));
     }
 }
 
-fn complete_quest(ctx: &mut Context<'_>, id: &str) {
+pub(super) fn complete_quest(ctx: &mut Context<'_>, id: &str) {
     let quest_rows = array_mut(&mut ctx.save["quest"]["pending"]);
     if let Some(row) = quest_rows
         .iter_mut()
@@ -772,7 +783,7 @@ fn list(value: &Value) -> &[Value] {
     value.as_array().map(Vec::as_slice).unwrap_or_default()
 }
 
-fn array_mut(value: &mut Value) -> &mut Vec<Value> {
+pub(super) fn array_mut(value: &mut Value) -> &mut Vec<Value> {
     if !value.is_array() {
         *value = json!([]);
     }

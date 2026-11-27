@@ -1,9 +1,11 @@
-use std::collections::BTreeMap;
+mod generation;
 
-use anyhow::{Context as _, Result, bail, ensure};
-use serde_json::{Value, json};
+use std::collections::{BTreeMap, BTreeSet};
 
-use super::{Action, Context, append_once, economy, field, flag, list, num, raid, strings, world};
+use anyhow::{bail, ensure, Context as _, Result};
+use serde_json::{json, Value};
+
+use super::{append_once, economy, field, flag, list, num, raid, strings, world, Action, Context};
 
 pub(super) fn apply(ctx: &mut Context<'_>, action: Action, req: &Value) -> Result<Value> {
     match action {
@@ -74,25 +76,34 @@ pub(in crate::sandbox_v2) fn reserve_rift(ctx: &mut Context<'_>, rift: &str) -> 
     }
     let current_day = num(&ctx.save["main"]["game"]["day"]);
     let unlocked = flag(&ctx.save["riftInfo"]["isUnlocked"]);
-    ensure!(
-        unlocked || hunt && flag(&ctx.save["challenge"]["hasSettleDayDoc"]),
-        "陌域委托尚未开启"
-    );
-    if random {
+    let hunt_ready = current_day > 1 && flag(&ctx.save["challenge"]["hasSettleDayDoc"]);
+    ensure!(if hunt { hunt_ready } else { unlocked }, "陌域委托尚未开启");
+    let fixed_order = ordered_keys(&ctx.data["fixedRiftData"]);
+    let done = |id: &str| strings(&ctx.save["riftInfo"]["fixFinish"]).any(|done| done == id);
+    if random || fixed {
         ensure!(
-            ordered_keys(&ctx.data["fixedRiftData"])
+            fixed_order
                 .iter()
-                .all(|id| strings(&ctx.save["riftInfo"]["fixFinish"]).any(|done| done == *id)),
-            "请先完成固有陌域"
+                .take_while(|&&id| id != rift)
+                .all(|id| done(id)),
+            "请先完成前置固有陌域"
+        );
+        ensure!(
+            rift != "fixed_dungeon_1" || !done(rift),
+            "该固有陌域不可重复探访"
         );
     }
-    let last = ctx.save["riftInfo"]["reserveTimes"][rift].as_i64();
-    let cycle = num(&ctx.data["gameConst"]["daysBetweenAssessment"]).max(1);
+    let last = ctx.private["riftReservedDay"][rift].as_i64();
+    let cycle = num(&ctx.data["riftConst"]["refreshRate"]).max(1)
+        * num(&ctx.data["gameConst"]["daysBetweenAssessment"]).max(1);
     ensure!(
         fixed || last.is_none_or(|day| current_day >= day.saturating_add(cycle)),
         "陌域委托仍在冷却中"
     );
-    let seq = num(&ctx.private["riftSeq"]).max(0).saturating_add(1);
+    let seq = num(&ctx.private["riftSeq"])
+        .max(num(&ctx.save["riftInfo"]["reservation"]["instId"]))
+        .max(0)
+        .saturating_add(1);
     let seed = crate::tower::tower_seed(ctx.uid, seq as u64, current_day, rift);
     let base = &ctx.data["mapData"];
     let mut climate =
@@ -105,7 +116,7 @@ pub(in crate::sandbox_v2) fn reserve_rift(ctx: &mut Context<'_>, rift: &str) -> 
         let suffix = rift.rsplit('_').next().context("固有陌域编号无效")?;
         let map = format!("{}_rift_fixed_{suffix}", ctx.topic);
         let (goal, effect) = match suffix {
-            "1" => ("wild_hunt_2", ""),
+            "1" => ("wild_hunt_2", "sandbox_1_special_01"),
             "2" => ("defend_base_2", "sandbox_1_special_02"),
             "3" => ("thief_cap_1", "sandbox_1_special_03"),
             "4" => ("miner_convoy_1", "sandbox_1_special_04"),
@@ -121,10 +132,15 @@ pub(in crate::sandbox_v2) fn reserve_rift(ctx: &mut Context<'_>, rift: &str) -> 
         enemy = "sandbox_1_enemy_none";
         (map, goal, effect, "", "")
     } else {
-        let map_prefix = format!("{}_{}", ctx.topic, if hunt { "hunt_" } else { "rift_" });
+        let map_prefix = format!(
+            "{}_{}_{}_",
+            ctx.topic,
+            if hunt { "hunt" } else { "rift" },
+            generation::terrain_pool(terrain)
+        );
         let keys: Vec<_> = ordered_keys(base)
             .into_iter()
-            .filter(|id| id.starts_with(&map_prefix) && !id.contains("fixed"))
+            .filter(|id| id.starts_with(&map_prefix))
             .collect();
         let map = pick(&keys, seed).context("陌域地图缺失")?.to_string();
         let main = ordered_keys(&ctx.data["riftMainTargetData"]);
@@ -172,7 +188,12 @@ pub(in crate::sandbox_v2) fn reserve_rift(ctx: &mut Context<'_>, rift: &str) -> 
     ensure!(base[&map].is_object(), "陌域地图缺失");
     ctx.save["riftInfo"]["reservation"] = json!({"instId": seq, "rift": rift, "mainTarget": goal, "subTarget": subtarget,
         "climate": climate, "terrain": terrain, "map": map, "enemy": enemy, "effect": effect, "difficulty": difficulty, "team": ""});
-    ctx.save["riftInfo"]["reserveTimes"][rift] = json!(current_day);
+    if !fixed {
+        if ctx.save["riftInfo"]["reserveTimes"][rift].is_null() {
+            ctx.save["riftInfo"]["reserveTimes"][rift] = json!(1);
+        }
+        ctx.private["riftReservedDay"][rift] = json!(current_day);
+    }
     ctx.private["riftSeq"] = json!(seq);
     Ok(())
 }
@@ -207,48 +228,26 @@ fn begin_reserved_rift(ctx: &mut Context<'_>) -> Result<bool> {
     if flag(&ctx.save["status"]["isRift"]) || ctx.save["riftInfo"]["reservation"].is_null() {
         return Ok(false);
     }
+    ensure!(ctx.private["battle"].is_null(), "请先完成当前战斗");
     let reservation = ctx.save["riftInfo"]["reservation"].clone();
-    let map_id = field(&reservation, "map")?;
+    let team = field(&reservation, "team")?;
+    ensure!(
+        ctx.data["riftTeamBuffData"][team].is_array(),
+        "请选择陌域战术倾向"
+    );
     let target = field(&reservation, "mainTarget")?;
-    let max_day = num(&ctx.data["riftMainTargetData"][target]["targetDayCount"]).max(1);
-    let ap = num(&ctx.save["main"]["game"]["maxAp"]).max(1);
-    let mut dungeon = world::dungeon(ctx, map_id, 1, ap, max_day)?;
-    let center = field(&ctx.data["mapData"][map_id], "centerNodeId")?;
-    let port = ctx.data["mapData"][ctx.data["gameConst"]["mainMapId"]
-        .as_str()
-        .unwrap_or_default()]["monthModeNodeId"]
-        .as_str()
-        .unwrap_or_default();
-    if let Some(stage_id) = ctx.save["main"]["map"]["node"][port]["stageId"].as_str() {
-        dungeon["map"]["node"][center]["stageId"] = json!(stage_id);
-        dungeon["stage"]["node"][center]["id"] = json!(stage_id);
-    }
-    for key in ["port", "building"] {
-        let value = &ctx.save["main"]["stage"]["node"][port][key];
-        if value.is_array() {
-            dungeon["stage"]["node"][center][key] = value.clone();
-        }
-    }
-    let pin = dungeon["map"]["node"]
-        .as_object()
-        .into_iter()
-        .flatten()
-        .filter(|(id, row)| id.as_str() != center && num(&row["relate"]["depth"]) <= max_day)
-        .max_by_key(|(_, row)| num(&row["relate"]["depth"]))
-        .map(|(id, _)| id.as_str())
-        .unwrap_or(center)
-        .to_string();
-    prepare_objective(ctx.data, &mut dungeon, &pin, target);
+    let level = difficulty_level(ctx);
+    let (dungeon, objective) = generation::generate(ctx, &reservation, level)?;
+    let max_day = num(&dungeon["game"]["maxDay"]);
     let goal = if target.starts_with("defend_base_") {
         max_day - 1
-    } else if target == "res_collection" {
-        60
-    } else if target == "dum_hunt" {
-        2
-    } else if target == "partner_battle" {
-        4
     } else {
-        1
+        match target {
+            "res_collection" => 60,
+            "dum_hunt" => 2,
+            "partner_battle" => 4,
+            _ => 1,
+        }
     };
     let sub = match reservation["subTarget"].as_str().unwrap_or_default() {
         "sandbox_1_subquest_03" => 50,
@@ -257,105 +256,126 @@ fn begin_reserved_rift(ctx: &mut Context<'_>) -> Result<bool> {
         "" => 0,
         _ => 2,
     };
-    ctx.save["riftInfo"]["gameInfo"] = json!({"status":0, "mainProgress":[0,goal], "subProgress":[0,sub],
-        "mainFail":false,"pin":{"nodeId":pin,"badge":2,"src":{"type":2,"id":reservation["rift"]}}});
+    let pin = objective
+        .as_deref()
+        .filter(|_| target.starts_with("boss_hunt_") || target.starts_with("defend_base_"))
+        .map(|node| json!({"nodeId":node,"badge":4,"src":{"type":3,"id":target}}));
+    ctx.save["riftInfo"]["gameInfo"] = json!({"status":0,"mainProgress":[0,goal],"subProgress":[0,sub],"mainFail":false,"pin":pin});
+    ctx.private["riftObjective"] = json!(objective);
+    ctx.private["riftLit"] = json!(lit_nodes(&dungeon));
+    ctx.private["riftRare"] = dungeon["enemy"]["rareAnimal"].clone();
+    ctx.private["riftUpgrades"] = json!([]);
     ctx.save["rift"] = dungeon;
     ctx.save["riftInfo"]["settleInfo"] = Value::Null;
-    ctx.private["beforeRift"] =
-        json!({"state": ctx.save["status"]["state"], "usedChar": ctx.save["troop"]["usedChar"]});
+    ctx.private["beforeRift"] = json!({"state":ctx.save["status"]["state"],
+        "usedChar":ctx.save["troop"]["usedChar"],"extraDrink":ctx.save["cook"]["extraDrink"],
+        "nodeRunes":ctx.save["buff"]["rune"]["node"]});
+    ctx.save["buff"]["rune"]["node"] = json!({});
+    let hunt = reservation["rift"] == ctx.data["riftConst"]["huntDungeonId"];
+    let random = reservation["rift"] == ctx.data["riftConst"]["randomDungeonId"];
+    if random && level >= 3 {
+        let efficiency = ctx.save["cook"]["extraDrink"].as_i64().unwrap_or(100);
+        ctx.save["cook"]["extraDrink"] = json!(efficiency * 70 / 100);
+    }
     ctx.save["status"]["isRift"] = json!(true);
     ctx.save["status"]["state"] = json!(1);
     ctx.save["troop"]["usedChar"] = json!([]);
-    ctx.private["battle"] = Value::Null;
-    if reservation["rift"] == ctx.data["riftConst"]["huntDungeonId"] {
+    if hunt {
         ctx.mission("SandboxCreateHuntRift", 1, None)?;
     }
     Ok(true)
 }
 
-fn prepare_objective(data: &Value, dungeon: &mut Value, pin: &str, target: &str) {
-    if let Some(index) = target
-        .strip_prefix("hostage_rescue_")
-        .and_then(|suffix| suffix.parse::<u8>().ok())
-    {
-        let id = format!("npc_rift_trsrhuntr{index:02}");
-        if data["npcData"][&id].is_object() {
-            dungeon["npc"]["node"][pin] = json!([{"id":id,"instId":1,"type":0,"enable":true,
-                "day":-1,"dialog":{"2":{}},"badge":2,"src":{"type":2,"id":target}}]);
-        }
-    }
-    let group_id = match target {
-        "wild_hunt_1" => "deer_god",
-        "wild_hunt_2" => "turtle_god",
-        "prey_hunt_1" => "xbcas_prey",
-        _ if target.starts_with("miner_convoy_") => "messenger_group",
-        _ => "",
-    };
-    if let Some(group) = raid::group(data, group_id) {
-        let kind = match target {
-            "wild_hunt_1" => 0,
-            "wild_hunt_2" => 1,
-            "prey_hunt_1" => 3,
-            _ => 2,
-        };
-        let enemy_id = &group["enemy"][0]["enemyKey"];
-        dungeon["enemy"]["rareAnimal"]["ra_1"] = json!({"rareAnimalType":kind,"enemyId":enemy_id,
-            "enemyGroupKey":group_id,"day":0,"path":[pin],"badge":0,"src":{"type":2,"id":target}});
-    }
-    let stage_suffix = match target {
-        "boss_hunt_1" => "82",
-        "boss_hunt_2" => "21",
-        "boss_hunt_3" => "22",
-        "boss_hunt_5" => "84",
-        "boss_hunt_6" => "23",
-        "boss_hunt_7" => "19",
-        "boss_hunt_8" => "18",
-        "boss_hunt_9" => "83",
-        "boss_hunt_10" => "20",
-        _ => return,
-    };
-    let stage_id = format!("sandbox_1_{stage_suffix}");
-    if data["stageData"][&stage_id].is_object() {
-        dungeon["map"]["node"][pin]["stageId"] = json!(stage_id);
-        dungeon["map"]["node"][pin]["type"] = json!(7);
-        dungeon["stage"]["node"][pin]["id"] = json!(stage_id);
-    }
+fn lit_nodes(dungeon: &Value) -> BTreeSet<String> {
+    dungeon["map"]["node"]
+        .as_object()
+        .into_iter()
+        .flatten()
+        .filter(|(_, node)| num(&node["state"]) > 0)
+        .map(|(id, _)| id.clone())
+        .collect()
 }
 
-pub(super) fn extra_runes(ctx: &Context<'_>, runes: &mut Vec<Value>) {
+pub(super) fn extra_runes(ctx: &Context<'_>, node: &str, runes: &mut Vec<Value>) {
     let reservation = &ctx.save["riftInfo"]["reservation"];
     let team = reservation["team"].as_str().unwrap_or_default();
-    let level = num(&ctx.save["riftInfo"]["teamLv"]).clamp(0, 6);
+    let level = num(&ctx.save["riftInfo"]["teamLv"]).clamp(1, 6);
     let pressure = difficulty_level(ctx);
     let hunt = reservation["rift"] == ctx.data["riftConst"]["huntDungeonId"];
-    let pressure_prefix = if hunt {
-        "hunt_difficulty"
-    } else {
-        "dungeon_difficulty"
-    };
-    let candidates = (1..=level)
+    let random = reservation["rift"] == ctx.data["riftConst"]["randomDungeonId"];
+    let mut candidates = (1..=level)
         .map(|lv| format!("{}_{team}_lv{lv:02}", ctx.topic))
-        .chain(
-            (if hunt { 0 } else { 1 }..=pressure)
-                .map(|lv| format!("{}_{pressure_prefix}_{lv}", ctx.topic)),
-        )
-        .chain(std::iter::once(format!(
-            "{}_rift_add_placeable_char_{level}",
-            ctx.topic
-        )))
-        .chain(
-            reservation["enemy"]
-                .as_str()
-                .and_then(|id| id.rsplit('_').next())
-                .map(|short| {
-                    format!(
-                        "rift_enemy_replace_{}",
-                        if short == "none" { "normal" } else { short }
-                    )
-                }),
-        );
-    for id in candidates.filter(|id| ctx.data["runeDatas"][id].is_object()) {
-        runes.push(json!(id));
+        .collect::<Vec<_>>();
+    let slot_level = if level == 5 { 4 } else { level };
+    candidates.push(format!(
+        "{}_rift_add_placeable_char_{slot_level}",
+        ctx.topic
+    ));
+    if random {
+        candidates
+            .extend((1..=pressure).map(|lv| format!("{}_dungeon_difficulty_{lv}", ctx.topic)));
+    } else if hunt {
+        // The authored rune IDs represent hidden groups and effects and differ from pressure IDs.
+        if pressure <= 1 {
+            candidates.push(format!("{}_hunt_difficulty_0a", ctx.topic));
+        }
+        if pressure < 3 {
+            candidates.push(format!("{}_hunt_difficulty_0", ctx.topic));
+        } else {
+            candidates.extend([1, 3].map(|lv| format!("{}_hunt_difficulty_{lv}", ctx.topic)));
+        }
+        candidates.extend((4..=pressure).map(|lv| format!("{}_hunt_difficulty_{lv}", ctx.topic)));
+    }
+    let effect = match reservation["effect"]
+        .as_str()
+        .and_then(|id| id.rsplit('_').next())
+    {
+        Some("02") => Some("01"),
+        Some("03") => Some("02"),
+        Some("04") => Some("03"),
+        _ => None,
+    };
+    if let Some(effect) = effect {
+        candidates.push(format!("{}_dungeon_specialbuff_{effect}", ctx.topic));
+    }
+    if let Some(enemy) = reservation["enemy"]
+        .as_str()
+        .and_then(|id| id.rsplit('_').next())
+    {
+        let enemy = if enemy == "none" { "normal" } else { enemy };
+        candidates.push(format!("rift_enemy_replace_{enemy}"));
+    }
+    if reservation["mainTarget"]
+        .as_str()
+        .is_some_and(|target| target.starts_with("boss_hunt_"))
+        && ctx.save["riftInfo"]["gameInfo"]["pin"]["nodeId"] == node
+    {
+        candidates.push(format!("{}_dungeon_bosshunt", ctx.topic));
+    }
+    let map_node = &ctx.save["rift"]["map"]["node"][node];
+    let weather = num(&map_node["weatherLv"]);
+    if let Some(zone) = map_node["zone"].as_str().filter(|_| weather > 0) {
+        let climate = num(&ctx.save["rift"]["map"]["zone"][zone]["weather"]);
+        if let Some(id) = ctx.data["weatherData"]
+            .as_object()
+            .into_iter()
+            .flatten()
+            .find_map(|(id, row)| {
+                (num(&row["weatherType"]) == climate && num(&row["weatherLevel"]) == weather)
+                    .then_some(id)
+            })
+        {
+            candidates.push(format!("{}_{id}", ctx.topic));
+        }
+    }
+    for id in candidates
+        .into_iter()
+        .filter(|id| ctx.data["runeDatas"][id].is_object())
+    {
+        let value = json!(id);
+        if !runes.contains(&value) {
+            runes.push(value);
+        }
     }
 }
 
@@ -385,9 +405,18 @@ pub(super) fn advance_day(ctx: &mut Context<'_>) {
     }
     if defend {
         advance_progress(&mut game["mainProgress"], 1);
+        if achieved(&game["mainProgress"]) {
+            game["pin"] = Value::Null;
+        }
     }
     if max > 0 && day > max {
         game["status"] = json!(1);
+    }
+    if ctx.save["riftInfo"]["reservation"]["effect"] == "sandbox_1_special_05" {
+        ctx.save["troop"]["usedChar"] = ctx.private["riftFatigue"]
+            .as_array()
+            .map_or_else(|| json!([]), |chars| json!(chars));
+        ctx.private["riftFatigue"] = Value::Null;
     }
 }
 
@@ -405,27 +434,69 @@ pub(super) fn battle_progress(
     let reservation = ctx.save["riftInfo"]["reservation"].clone();
     let goal = reservation["mainTarget"].as_str().unwrap_or_default();
     let sub = reservation["subTarget"].as_str().unwrap_or_default();
-    let stage_explored = flag(&ctx.save["rift"]["stage"]["node"][node]["state"]);
-    let game = &mut ctx.save["riftInfo"]["gameInfo"];
     if base_lost {
+        let game = &mut ctx.save["riftInfo"]["gameInfo"];
         game["mainFail"] = json!(true);
         game["status"] = json!(1);
         return;
     }
-    let at_pin = game["pin"]["nodeId"] == node;
+    let at_pin = ctx.private["riftObjective"] == node
+        || ctx.save["riftInfo"]["gameInfo"]["pin"]["nodeId"] == node;
+    if reservation["effect"] == "sandbox_1_special_05" {
+        let operators = ctx.private["battle"]["operators"].clone();
+        for id in list(&operators) {
+            append_once(&mut ctx.private["riftFatigue"], id.clone());
+        }
+    }
     let progress = if goal.starts_with("boss_hunt_") {
         let key = ctx.data["riftMainTargetData"][goal]["questIconId"]
             .as_str()
             .unwrap_or_default();
+        let done = |suffix: &str| {
+            bosses.iter().any(|id| id.ends_with(suffix))
+                || list(&ctx.save["rift"]["stage"]["node"][node]["cave"])
+                    .iter()
+                    .any(|enemy| {
+                        num(&enemy["hpRatio"]) == 0
+                            && enemy["key"].as_str().is_some_and(|id| id.ends_with(suffix))
+                    })
+        };
         i64::from(
             at_pin
-                && bosses.iter().any(|id| {
-                    key.rsplit_once('_')
-                        .is_some_and(|(_, suffix)| id.ends_with(suffix))
-                }),
+                && key.rsplit_once('_').is_some_and(|(_, suffix)| done(suffix))
+                && (goal != "boss_hunt_10" || done("xbbtl")),
         )
     } else if goal.starts_with("wild_hunt_") || goal == "prey_hunt_1" || goal == "dum_hunt" {
-        captured
+        let objective_hunted = strings(&output["huntedUniEnemies"])
+            .filter(|id| {
+                ctx.private["riftRare"][*id].is_object()
+                    && ctx.save["rift"]["enemy"]["rareAnimal"][*id].is_null()
+            })
+            .collect::<BTreeSet<_>>()
+            .len() as i64;
+        let captures: i64 = rewards
+            .iter()
+            .filter(|(id, _)| {
+                let suffix = id
+                    .rsplit('_')
+                    .next()
+                    .and_then(|suffix| suffix.parse::<i64>().ok());
+                let animal = id.contains("_animal_");
+                animal
+                    && match goal {
+                        "wild_hunt_1" => matches!(suffix, Some(26 | 36)),
+                        "wild_hunt_2" => matches!(suffix, Some(27 | 37)),
+                        "dum_hunt" => matches!(suffix, Some(25 | 35)),
+                        _ => matches!(suffix, Some(21 | 22 | 24 | 31 | 32 | 34)),
+                    }
+            })
+            .map(|(_, count)| count)
+            .sum();
+        if goal == "dum_hunt" {
+            captures
+        } else {
+            objective_hunted.max(captures)
+        }
     } else if goal.starts_with("miner_convoy_") {
         list(&output["messengerReachExitUids"]).len() as i64
     } else if goal.starts_with("thief_cap_") {
@@ -455,15 +526,42 @@ pub(super) fn battle_progress(
     } else {
         0
     };
-    advance_progress(&mut game["mainProgress"], progress);
     let sub_progress = match sub {
         "sandbox_1_subquest_02" | "sandbox_1_subquest_06" => captured,
         "sandbox_1_subquest_03" | "sandbox_1_subquest_07" => kills,
-        "sandbox_1_subquest_04" => i64::from(!list(&output["placedItems"]).is_empty()),
-        "sandbox_1_subquest_05" => i64::from(stage_explored),
+        "sandbox_1_subquest_04" => {
+            let mut count = 0;
+            for rune in strings(&ctx.save["buff"]["rune"]["node"][node]) {
+                if rune.starts_with("node_upgrade_") {
+                    let key = json!([node, rune]);
+                    if !list(&ctx.private["riftUpgrades"]).contains(&key) {
+                        append_once(&mut ctx.private["riftUpgrades"], key);
+                        count += 1;
+                    }
+                }
+            }
+            count
+        }
+        "sandbox_1_subquest_05" => {
+            let prior: BTreeSet<_> = strings(&ctx.private["riftLit"])
+                .map(str::to_owned)
+                .collect();
+            let current = lit_nodes(&ctx.save["rift"]);
+            let count = current.difference(&prior).count() as i64;
+            ctx.private["riftLit"] = json!(current);
+            count
+        }
         _ => 0,
     };
+    let game = &mut ctx.save["riftInfo"]["gameInfo"];
+    advance_progress(&mut game["mainProgress"], progress);
     advance_progress(&mut game["subProgress"], sub_progress);
+    if achieved(&game["mainProgress"]) {
+        game["pin"] = Value::Null;
+    }
+    if goal == "prey_hunt_1" {
+        generation::move_hunt_targets(ctx, node, &output["uniEnemyStatus"]);
+    }
 }
 
 fn achieved(progress: &Value) -> bool {
@@ -475,6 +573,7 @@ fn settle(ctx: &mut Context<'_>) -> Result<()> {
         return Ok(());
     }
     ensure!(flag(&ctx.save["status"]["isRift"]), "当前不在陌域探访");
+    ensure!(ctx.private["battle"].is_null(), "请先完成当前战斗");
     let info = &ctx.save["riftInfo"];
     let game = &info["gameInfo"];
     let success = !flag(&game["mainFail"]) && achieved(&game["mainProgress"]);
@@ -570,6 +669,21 @@ fn close(ctx: &mut Context<'_>) -> Result<()> {
     ctx.save["troop"]["usedChar"] = ctx.private["beforeRift"]["usedChar"]
         .as_array()
         .map_or_else(|| json!([]), |ids| json!(ids));
+    if ctx.private["beforeRift"]["extraDrink"].is_number() {
+        ctx.save["cook"]["extraDrink"] = ctx.private["beforeRift"]["extraDrink"].clone();
+    }
+    if ctx.private["beforeRift"]["nodeRunes"].is_object() {
+        ctx.save["buff"]["rune"]["node"] = ctx.private["beforeRift"]["nodeRunes"].clone();
+    }
+    for key in [
+        "riftObjective",
+        "riftLit",
+        "riftRare",
+        "riftUpgrades",
+        "riftFatigue",
+    ] {
+        ctx.private[key] = Value::Null;
+    }
     ctx.private["beforeRift"] = Value::Null;
     economy::refresh_building_runes(ctx);
     Ok(())

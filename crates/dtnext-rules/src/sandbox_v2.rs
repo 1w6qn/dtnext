@@ -267,6 +267,9 @@ pub fn apply(
         }
     }
     racing::refresh_unlock(&mut ctx);
+    if ctx.save != previous {
+        battle::refresh_raid_conditions(&mut ctx)?;
+    }
     let save_changed = ctx.save != previous;
     if save_changed {
         publish_delta(
