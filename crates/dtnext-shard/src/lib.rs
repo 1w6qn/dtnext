@@ -60,6 +60,7 @@ mod replay;
 mod request;
 mod resources;
 mod rlv2;
+mod sandbox_v2;
 mod router;
 mod rune;
 mod runtime;
@@ -578,6 +579,7 @@ impl ShardWorker {
         // 先确保状态已物化（恢复失败时不要写一条无法重放的 WAL 记录）。
         self.player_mut(uid).map_err(anyhow_to_shard)?;
         self.refresh_retro(uid, ts)?;
+        self.refresh_sandbox_v2(uid, ts)?;
         self.refresh_crisis_v2(uid, ts)?;
         self.refresh_wolumonde(uid, ts)?;
         self.refresh_act5d0(uid, ts)?;

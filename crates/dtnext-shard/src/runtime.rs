@@ -66,6 +66,9 @@ pub(super) fn run_shard(
             ShardRequest::Arkhub { uid, now, command, reply } => {
                 let _ = reply.send(worker.arkhub_command(&uid, now, command));
             }
+            ShardRequest::SandboxV2 { uid, now, action, args, reply } => {
+                let _ = reply.send(worker.sandbox_v2_command(&uid, now, action, &args));
+            }
             ShardRequest::Rlv2 {
                 uid,
                 now,

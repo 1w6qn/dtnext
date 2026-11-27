@@ -4,6 +4,7 @@
 //! 坏数据不会 panic（内容包由自家工具生成，但仍按不可信字节处理）。
 
 use crate::schema::{ClassDef, Kind, Schema, SchemaField};
+use serde_json::{Map, Value};
 
 #[derive(Clone, Copy)]
 pub struct Record<'a> {
@@ -121,6 +122,9 @@ impl<'a> Record<'a> {
             _ => return None,
         };
         let (len, start) = read_vec(self.buf, pos)?;
+        if start.checked_add(len.checked_mul(4)?)? > self.buf.len() {
+            return None;
+        }
         let mut rows: Vec<Vec<i64>> = Vec::with_capacity(len);
         for row in 0..len {
             let elem = start.checked_add(row.checked_mul(4)?)?;
@@ -138,6 +142,9 @@ impl<'a> Record<'a> {
             }
             let field_pos = table.checked_add(entry)?;
             let (inner_len, inner_start) = read_vec(self.buf, field_pos)?;
+            if inner_start.checked_add(inner_len.checked_mul(width as usize)?)? > self.buf.len() {
+                return None;
+            }
             let mut values: Vec<i64> = Vec::with_capacity(inner_len);
             for index in 0..inner_len {
                 let off = inner_start.checked_add(index.checked_mul(width as usize)?)?;
@@ -158,6 +165,100 @@ impl<'a> Record<'a> {
             _ => return None,
         };
         List::new(self.buf, pos, field.kind, class, self.schema)
+    }
+
+    /// Materialize a nested content record once for rules that traverse many
+    /// dictionaries. Dictionary keys keep their original spelling.
+    pub fn json(&self) -> Option<Value> {
+        self.json_within(0, &mut 1_000_000)
+    }
+
+    fn json_within(&self, depth: usize, remaining: &mut usize) -> Option<Value> {
+        if depth >= 40 || *remaining == 0 {
+            return None;
+        }
+        *remaining -= 1;
+        let entries = self.class.fields.iter().map(|field| {
+            let mut key = field.name.clone();
+            if let Some(first) = key.get_mut(..1) {
+                first.make_ascii_lowercase();
+            }
+            Some((key, self.field_json(field, depth + 1, remaining)?))
+        });
+        Some(Value::Object(entries.collect::<Option<Map<_, _>>>()?))
+    }
+
+    fn field_json(
+        &self,
+        field: &SchemaField,
+        depth: usize,
+        remaining: &mut usize,
+    ) -> Option<Value> {
+        let name = &field.name;
+        let dictionary = field.ty.starts_with("vec:dict__");
+        Some(match field.kind {
+            Kind::Str => self.str(name).map_or(Value::Null, Value::from),
+            Kind::Bool => Value::from(self.bool(name).unwrap_or_default()),
+            Kind::Int(_) => Value::from(self.i64(name).unwrap_or_default()),
+            Kind::F32 => Value::from(self.f32(name).unwrap_or_default()),
+            Kind::F64 => Value::from(
+                self.field_pos(name)
+                    .and_then(|(pos, _)| {
+                        Some(f64::from_le_bytes(
+                            self.buf.get(pos..pos.checked_add(8)?)?.try_into().ok()?,
+                        ))
+                    })
+                    .unwrap_or_default(),
+            ),
+            Kind::Table => match self.table(name) {
+                Some(table) => table.json_within(depth, remaining)?,
+                None => Value::Null,
+            },
+            Kind::Unknown if field.ty == "vec:list_int" => {
+                serde_json::to_value(self.int_lists(name).unwrap_or_default()).ok()?
+            }
+            Kind::Unknown => Value::Null,
+            _ => {
+                let list = self.list(name);
+                let count = list.map_or(0, |list| list.len());
+                *remaining = remaining.checked_sub(count)?;
+                if dictionary {
+                    let mut map = Map::new();
+                    if let Some(list) = list {
+                        for index in 0..count {
+                            let entry = list.table(index)?;
+                            let key = if let Some(key) = entry.str("Key") {
+                                key.to_owned()
+                            } else {
+                                entry.i64("Key").unwrap_or_default().to_string()
+                            };
+                            let value = entry.class.field("Value")?;
+                            map.insert(key, entry.field_json(value, depth + 1, remaining)?);
+                        }
+                    }
+                    Value::Object(map)
+                } else {
+                    let mut rows = Vec::with_capacity(count);
+                    if let Some(list) = list {
+                        for index in 0..count {
+                            let value = match field.kind {
+                                Kind::VecTable => {
+                                    list.table(index)?.json_within(depth, remaining)?
+                                }
+                                Kind::VecStr => Value::from(list.str(index)?),
+                                Kind::VecBool => Value::from(list.bool(index)?),
+                                Kind::VecInt(_) => Value::from(list.i64(index)?),
+                                Kind::VecF32 => Value::from(list.f32(index)?),
+                                Kind::VecF64 => Value::from(list.f64(index)?),
+                                _ => return None,
+                            };
+                            rows.push(value);
+                        }
+                    }
+                    Value::Array(rows)
+                }
+            }
+        })
     }
 }
 
@@ -273,7 +374,9 @@ impl<'a> List<'a> {
             return None;
         }
         let pos = self.elem_pos(i)?;
-        Some(f64::from_le_bytes(self.buf.get(pos..pos + 8)?.try_into().ok()?))
+        Some(f64::from_le_bytes(
+            self.buf.get(pos..pos + 8)?.try_into().ok()?,
+        ))
     }
 
     pub fn table(&self, i: usize) -> Option<Record<'a>> {

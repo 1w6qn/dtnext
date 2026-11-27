@@ -146,6 +146,34 @@ impl TemplateShopTables {
         self.shops.len()
     }
 
+    pub(crate) fn sandbox_points_room(&self, state: &mut PlayerState, shop_id: &str, now: i64) -> Option<i64> {
+        let shop = self.shops.get(shop_id)?;
+        let ceiling = shop["allPriceDict"].as_array()?.iter()
+            .filter_map(|row| Some((row["startTime"].as_i64()?, row["maxPrice"].as_i64()?)))
+            .filter(|(start, _)| *start <= now)
+            .max_by_key(|(start, _)| *start)
+            .map_or(0, |(_, price)| price);
+        let entry = state.get(&[ROOT, shop_id]).unwrap_or_else(|| json!({}));
+        let entry = entry.as_object()?;
+        let mut spent = 0i64;
+        for group in shop["shopGroup"].as_object()?.values() {
+            for (id, good) in group["shopGood"].as_object().into_iter().flatten() {
+                let price = good["price"].as_i64().unwrap_or(0).max(0);
+                spent = spent.saturating_add(price.saturating_mul(bought_count(entry, id).max(0)));
+            }
+            for (id, tiers) in group["progressGoods"].as_object().into_iter().flatten() {
+                let (order, consumed) = progress_state(entry, id);
+                for tier in tiers.as_array().into_iter().flatten() {
+                    if tier["order"].as_i64().is_some_and(|value| value < order || (value == order && consumed == 1)) {
+                        spent = spent.saturating_add(tier["price"].as_i64().unwrap_or(0).max(0));
+                    }
+                }
+            }
+        }
+        Some(ceiling.saturating_sub(spent)
+            .saturating_sub(entry.get("coin").and_then(Value::as_i64).unwrap_or(0).max(0)).max(0))
+    }
+
     /// 商品列表只读；价格计划直接保留来源值，不能从商品售价重算。
     pub fn get_good_list(&self, shop_id: &str, now: i64) -> Result<GoodListOutcome, RuleError> {
         let data = self

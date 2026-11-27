@@ -125,6 +125,8 @@ mod multiplay_verify2_routes;
 
 #[path = "rlv2_routes.rs"]
 mod rlv2_routes;
+#[path = "sandbox_v2_routes.rs"]
+mod sandbox_v2_routes;
 
 /// 启动 HTTP 服务：接受连接并为每个连接起一个 task。
 pub async fn serve(
@@ -607,6 +609,52 @@ async fn handle_inner(
         | Handler::AutoChessVerify1RoundBattleStart
         | Handler::AutoChessVerify1RoundBattleFinish => {
             autochess_verify1_routes::dispatch(handler, &state, &uid, &body, clock).await
+        }
+        Handler::SandboxV2ChangeTopic
+        | Handler::SandboxV2PinTopic
+        | Handler::SandboxV2Alchemy
+        | Handler::SandboxV2BaseUpgrade
+        | Handler::SandboxV2BattleFinish
+        | Handler::SandboxV2BattleStart
+        | Handler::SandboxV2Build
+        | Handler::SandboxV2Cook
+        | Handler::SandboxV2CreateGame
+        | Handler::SandboxV2DiscardAp
+        | Handler::SandboxV2EatFood
+        | Handler::SandboxV2EnterChallenge
+        | Handler::SandboxV2EventChoice
+        | Handler::SandboxV2ExitChallenge
+        | Handler::SandboxV2Extract
+        | Handler::SandboxV2GetChallengeReward
+        | Handler::SandboxV2GuideLoad
+        | Handler::SandboxV2HomeBuildSave
+        | Handler::SandboxV2Load
+        | Handler::SandboxV2MonthBattleFinish
+        | Handler::SandboxV2MonthBattleStart
+        | Handler::SandboxV2NextDay
+        | Handler::SandboxV2RacingBattleFinish
+        | Handler::SandboxV2RacingBattleStart
+        | Handler::SandboxV2RacingLearnTalent
+        | Handler::SandboxV2RacingRegister
+        | Handler::SandboxV2RacingRelease
+        | Handler::SandboxV2RacingSaveMark
+        | Handler::SandboxV2RemoveSupply
+        | Handler::SandboxV2RiftClose
+        | Handler::SandboxV2RiftCreate
+        | Handler::SandboxV2RiftSetDifficulty
+        | Handler::SandboxV2RiftSetTeam
+        | Handler::SandboxV2RiftSettle
+        | Handler::SandboxV2SetSquad
+        | Handler::SandboxV2SetSupply
+        | Handler::SandboxV2SettleChallenge
+        | Handler::SandboxV2SettleDay
+        | Handler::SandboxV2SettleGame
+        | Handler::SandboxV2ShopBuy
+        | Handler::SandboxV2StartMission
+        | Handler::SandboxV2SwitchMode
+        | Handler::SandboxV2ToLoad
+        | Handler::SandboxV2UnlockTech => {
+            sandbox_v2_routes::dispatch(handler, &state, &uid, &body, clock, endpoint.status).await
         }
         Handler::ArkhubEnterHall
         | Handler::ArkhubSyncInfo

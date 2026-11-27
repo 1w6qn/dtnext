@@ -37,6 +37,7 @@ pwsh -NoProfile -File scripts/contract.ps1
 - 促融共竞的 `/activity/multiplayerV3/*` 处理赛季、组队匹配和结算，房间和战斗通过独立 TCP 会话通信。`multiplay_v3_listen` 控制监听地址，`multiplay_v3_host` 控制向客户端发布的主机名。缺省沿用 HTTP 监听 IP 并优先绑定 8544，主机名取 HTTP `Host`。好友邀请复用 `/invite/*`，房间状态通过社交排序投影。HTTP 字段取 PC 2.7.71 客户端声明，消息编解码核对 PC 2.7.91 客户端。[限时活动架构](../design.md#限时活动)
 - 2024 年罗德岛促融共竞使用 `/activity/multiplayerV2/*`。Android 2.2.61 定义 11 个端点，`queryMatch` 返回独立响应，其余端点携带玩家 delta。热度档位走通用里程碑端点。V2 复用同一个 TCP 监听，以房间与场景凭证区分协议版本。旧版 `612` 房间状态、`102` 战斗入场、`615/616` 交流及 `119/120` 标记按 2.2.61 原生编解码处理。活动需要同期客户端及资源。[限时活动架构](../design.md#限时活动)
 - 首期矢量突破使用国服 2.3.61 的 `/activity/vecBreak/{battleStart,battleFinish,setDefend}`。进攻与驻防共用战斗入口，开战以 `stageId` 识别活动，结算按开战凭证路由。里程碑使用通用活动领奖接口。[限时活动架构](../design.md#限时活动)
+- 沙洲遗闻使用 `/sandboxPerm/sandboxV2/*`，主题切换和置顶位于 `/sandboxPerm/*`。读档先调用 `toLoad` 进入选档态，再用 `load` 提交目标天数。主世界、战争浪潮和环廊竞赛分别使用对应的开战与结算路径。主题奖励的购买复用 `/templateShop/*`。 [沙洲遗闻架构](../design.md#生息演算沙洲遗闻)
 - 奇象巡展的 `enterHall` 和 `syncInfo` 返回独立 TCP 网关的地址。可用 `arkhub_listen` 指定监听地址，用 `arkhub_host` 指定客户端可达的主机名。默认沿用游戏 HTTP 的监听 IP，尝试绑定 30000–30049，主机名取 HTTP 的 `Host`。`savePixelArt` 单独接收 multipart，画像下载使用 GET。
 - TCP `CheckVersionReq` 的 Protobuf 字段 1 为 `pb_version`，字段 2 为 `data_version`。2.7.91 Windows 客户端的 `ArkhubVersionCheckSystem.OnInit` 和 `OnExecute` 仅在对应 xLua 补丁已加载时调用补丁。现有内容包和抓包尚无可用于默认配置的巡展版本值。会发送该请求的客户端需由服务端操作员通过 `DTNEXT_ARKHUB_PB_VERSION` 和 `DTNEXT_ARKHUB_DATA_VERSION` 提供已确认的两个值。检查收到两个逐字匹配的非空值时返回 100，其他情况返回 105。TCP 登录与入场独立处理。
 
