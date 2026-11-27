@@ -147,7 +147,7 @@ pub(super) fn finish(ctx: &mut Context<'_>, request: &Value) -> Result<Value> {
     ensure!(box_count <= box_max, "幸运掉落数量无效");
     let box_total = number(&ctx.private["boxDrop"])
         .saturating_add(box_count)
-        .min(box_max);
+        .min(box_max.saturating_mul(day));
     let new_bosses = number(&save["enemyDeathCountByLevel"]["2"])
         .saturating_sub(number(&current["save"]["enemyDeathCountByLevel"]["2"]))
         .max(0);

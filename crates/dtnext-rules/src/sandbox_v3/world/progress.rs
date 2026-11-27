@@ -1,5 +1,8 @@
 use super::*;
 
+#[path = "base_quests.rs"]
+mod base_quests;
+
 pub(super) fn unlock_map(ctx: &mut Context<'_>, node_id: &str, success: bool) -> Result<()> {
     let state = &mut ctx.save["map"]["node"][node_id]["state"];
     *state = json!(number(state).max(if success { 2 } else { 1 }));
@@ -58,12 +61,10 @@ pub(super) fn update_quests(save: &mut Value, data: &Value, private: &Value) -> 
         }
         let done = if node != home {
             number(&save["map"]["node"][node]["state"]) >= 2
+        } else if let Some(target) = quest_base_level(id) {
+            base >= target
         } else {
             match id {
-                "mainline1_4a" => base >= 4,
-                "mainline2_5" => base >= 6,
-                "mainline3_5" => base >= 8,
-                "mainline4_5" => base >= 10,
                 "mainline1_3a" => flag(&private["questDialogs"]["mainline1_3a"]),
                 "mainline1_avg" | "mainline1_6" => flag(&private["questDialogs"]["mainline1_6"]),
                 "mainline2_avg" | "mainline2_7" => flag(&private["questDialogs"]["mainline2_7"]),
@@ -96,31 +97,28 @@ pub(super) fn update_quests(save: &mut Value, data: &Value, private: &Value) -> 
             }
         }
     }
-    let mut pending: Vec<_> = old
-        .into_iter()
-        .filter(|entry| {
-            let id = entry["id"].as_str().unwrap_or_default();
-            data["questData"][id]["questRouteParam"].is_null()
-        })
-        .collect();
+    let mut pending = base_quests::update(save, data, old)?;
     for (line, (id, node)) in next {
         if node != home && save["map"]["node"][node].is_null() {
             continue;
         }
-        pending.push(json!({"id": id, "state": 0, "progress": [[0, 1]]}));
+        let level = quest_base_level(id);
+        let progress = level.map_or_else(
+            || json!([[0, 1]]),
+            |level| json!([[1, 1], [base.min(level), level]]),
+        );
+        pending.push(json!({"id": id, "state": 0, "progress": progress}));
         let npc_id = quest_npc(id);
         let npc = &data["npcData"][&npc_id];
         if !npc.is_object() {
             continue;
         }
         let inst_id = npc["sortId"].clone();
-        if node == home && number(&npc["npcType"]) == 1 {
-            add_unique(
-                &mut save["npc"]["base"]["trap"],
-                json!({
-                    "id": npc_id, "instId": inst_id, "enable": true,
-                }),
-            )?;
+        if node == home
+            && list(&save["npc"]["base"]["trap"])
+                .iter()
+                .any(|row| row["id"] == npc_id)
+        {
             continue;
         }
         let dialogs: Vec<_> = npc["dialogIds"]
@@ -141,10 +139,15 @@ pub(super) fn update_quests(save: &mut Value, data: &Value, private: &Value) -> 
         )?;
     }
     pending.sort_by_key(|entry| {
-        entry["id"]
+        let key = entry["id"]
             .as_str()
             .and_then(|id| data["questData"][id]["sortId"].as_i64())
-            .unwrap_or_default()
+            .unwrap_or_default();
+        (
+            data["questData"][entry["id"].as_str().unwrap_or_default()]["questRouteParam"]
+                .is_string(),
+            key,
+        )
     });
     save["quest"]["pending"] = json!(pending);
     for (id, track) in rows(&data["archiveMusicUnlockData"])? {
@@ -153,6 +156,16 @@ pub(super) fn update_quests(save: &mut Value, data: &Value, private: &Value) -> 
         }
     }
     Ok(())
+}
+
+fn quest_base_level(id: &str) -> Option<i64> {
+    match id {
+        "mainline1_4a" => Some(4),
+        "mainline2_5" => Some(6),
+        "mainline3_5" => Some(8),
+        "mainline4_5" => Some(10),
+        _ => None,
+    }
 }
 
 fn quest_dialog(id: &str) -> &str {
@@ -275,6 +288,15 @@ pub(in crate::sandbox_v3) fn record_battle_statistics(
     ctx: &mut Context<'_>,
     stats: &Value,
 ) -> Result<()> {
+    if let Some(kills) = stats["bossKill"].as_object() {
+        let played = list(&ctx.data["gameConst"]["neutralBossEnemyId"])
+            .iter()
+            .filter_map(Value::as_str)
+            .any(|id| kills.get(id).is_some_and(|count| number(count) > 0));
+        if played {
+            unlock_music(ctx, "music_sandbox_v3_5")?;
+        }
+    }
     let animals = number(&stats["musbeastKill"]).clamp(0, i32::MAX.into());
     let gained = &stats["gainItem"];
     let flax = format!("{}_flax", ctx.topic);
@@ -337,6 +359,7 @@ pub(in crate::sandbox_v3) fn refresh_progress(
     before: &Value,
     before_private: &Value,
 ) -> Result<()> {
+    refresh_music(ctx, action)?;
     if action == Action::HomeSave {
         let pending = list(&ctx.save["quest"]["pending"]);
         for entry in pending {
@@ -352,7 +375,7 @@ pub(in crate::sandbox_v3) fn refresh_progress(
     }
     if matches!(
         action,
-        Action::HomeSave | Action::HomeUpgrade | Action::SettleGame
+        Action::HomeEnter | Action::HomeSave | Action::HomeUpgrade | Action::SettleGame
     ) {
         open_map(&mut ctx.save, ctx.data)?;
         update_quests(&mut ctx.save, ctx.data, &ctx.private)?;
@@ -562,6 +585,42 @@ pub(in crate::sandbox_v3) fn refresh_progress(
     ] {
         let completed = count(&ctx.save["collect"]["complete"]["achievement"]);
         record_achievement(ctx, id, completed, target)?;
+    }
+    if ctx.save["collect"]["complete"]["achievement"]
+        != before["collect"]["complete"]["achievement"]
+    {
+        economy::refresh_shop_goods(ctx);
+    }
+    Ok(())
+}
+
+fn refresh_music(ctx: &mut Context<'_>, action: Action) -> Result<()> {
+    let track = match action {
+        Action::ChooseBand => "music_sandbox_v3_3",
+        Action::HomeEnter
+            if number(&ctx.save["base"]["level"])
+                >= number(&ctx.data["gameConst"]["basementMapUnlockLevel"]) =>
+        {
+            "music_sandbox_v3_4"
+        }
+        Action::BattleStart => {
+            let (_, stage) = super::super::stage(ctx)?;
+            match stage["levelBgm"].as_str() {
+                Some("sandbox_2_greenvalley") => "music_sandbox_v3_6",
+                Some("sandbox_2_vibrantswamp") => "music_sandbox_v3_7",
+                Some("sandbox_2_unexploitedmine") => "music_sandbox_v3_8",
+                Some("sandbox_2_abandonedplate") => "music_sandbox_v3_9",
+                _ => return Ok(()),
+            }
+        }
+        _ => return Ok(()),
+    };
+    unlock_music(ctx, track)
+}
+
+fn unlock_music(ctx: &mut Context<'_>, id: &str) -> Result<()> {
+    if ctx.data["archiveMusicUnlockData"][id].is_object() {
+        add_unique(&mut ctx.save["collect"]["complete"]["music"], json!(id))?;
     }
     Ok(())
 }

@@ -175,6 +175,7 @@ fn create(ctx: &mut Context<'_>, req: &Value) -> Result<()> {
         run_item(ctx, string(item, "itemId")?, number(&item["count"]))?;
     }
     effects::apply_tech(ctx)?;
+    effects::apply_base(ctx)?;
     recruit::apply_defend(ctx, node, explore.is_object())?;
     economy::init_shop(ctx)?;
     Ok(())
