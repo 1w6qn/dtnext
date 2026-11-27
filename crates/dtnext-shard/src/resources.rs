@@ -486,6 +486,7 @@ pub(super) struct ShardSettings {
     pub(super) max_players: usize,
     pub(super) snapshot_interval_ms: u64,
     pub(super) shop_free_cash: bool,
+    pub(super) purchase_restrictions: Arc<super::PurchaseRestrictions>,
     pub(super) specialization_time_zero: bool,
 }
 
@@ -498,6 +499,7 @@ impl From<ShardOptions> for ShardSettings {
             max_players: options.max_players_per_shard.max(1),
             snapshot_interval_ms: options.snapshot_interval_ms,
             shop_free_cash: options.shop_free_cash,
+            purchase_restrictions: options.purchase_restrictions,
             specialization_time_zero: options.specialization_time_zero,
         }
     }

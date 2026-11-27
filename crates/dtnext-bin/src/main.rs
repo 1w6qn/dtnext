@@ -198,6 +198,7 @@ async fn main() -> anyhow::Result<()> {
         snapshot_interval_ms: cfg.snapshot_interval_ms,
         specialization_time_zero: cfg.specialization_time_zero,
         shop_free_cash,
+        purchase_restrictions: std::sync::Arc::new(cfg.purchase_restrictions.clone()),
         pay_orders_path: Some(std::path::PathBuf::from(pay_orders_path)),
         crisis_v1_season,
         crisis_v2_season,

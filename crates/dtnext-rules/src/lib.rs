@@ -314,7 +314,7 @@ pub use pay::{
     confirm_order as pay_confirm_order, create_order as pay_create_order, gen_order_id,
     items_json as pay_items_json, load_orders as pay_load_orders,
     replay_confirm as pay_replay_confirm, save_orders as pay_save_orders,
-    unconfirmed_order_ids as pay_unconfirmed_order_ids, PayConfirmOutcome, PayCreateOutcome,
+    unconfirmed_order_ids as pay_unconfirmed_order_ids, PayConfirmOutcome,
     PayOrder, PayProduct, PayTables,
 };
 pub use performance_story::{performance_story_ids, start_story};

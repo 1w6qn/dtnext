@@ -129,14 +129,12 @@ impl ShardWorker {
     }
 
     /// 模块 #24：/pay/getUnconfirmedOrderIdList（只读；不记 WAL）。
-    pub(super) fn pay_get_unconfirmed_order_id_list(
-        &mut self,
-        uid: &str,
-        _now: i64,
-    ) -> ShardResult {
-        let uid_num = uid.parse::<i64>().unwrap_or(0);
+    pub(super) fn pay_get_unconfirmed_order_id_list(&mut self, uid: &str, now: i64) -> ShardResult {
+        let uid_num = canonical_pay_uid(uid).unwrap_or(0);
         let ids = match self.pay_orders_load() {
-            Ok(orders) => dtnext_rules::pay_unconfirmed_order_ids(&orders, uid_num),
+            Ok(orders) => {
+                dtnext_rules::pay_unconfirmed_order_ids(&orders, uid_num, now, self.shop_free_cash)
+            }
             Err(err) => {
                 tracing::warn!(error = ?err, "pay orders load failed");
                 Vec::new()
@@ -155,7 +153,6 @@ impl ShardWorker {
         ))
     }
 
-    /// 模块 #24：/pay/createOrder（只写订单行，不记 WAL）。
     pub(super) fn pay_create_order(
         &mut self,
         uid: &str,
@@ -163,68 +160,131 @@ impl ShardWorker {
         store_id: i64,
         good_id: &str,
     ) -> ShardResult {
-        let pay = self.resources.pay.clone();
-        let uid_num = uid.parse::<i64>().unwrap_or(0);
-        let default_pay = dtnext_rules::PayTables::default();
-        if self.store.is_none() {
-            // 没有状态库就没有 durable 订单行：不接单，避免"下单成功但永远无法确认"。
-            let part = self.tower_part(uid);
-            tracing::info!(
-                uid = uid_num,
-                store_id,
-                good_id,
-                "pay createOrder without state store; rejected"
-            );
-            return Self::tower_bytes(response::pay_create_order_body(
-                1,
-                b"\"\"",
-                b"\"\"",
-                0,
-                part.as_bytes(),
-            ));
+        if !self.shop_free_cash {
+            return Self::pay_create_response(1, "", "", "请使用配置的支付网关下单");
         }
+        if self.store.is_none() {
+            return Self::pay_create_response(1, "", "", "支付订单存储需要分片持久化");
+        }
+        self.require_purchase_allowed(uid, good_id, false)?;
+        let Some(uid_num) = canonical_pay_uid(uid) else {
+            return Self::pay_create_response(1, "", "", "支付仅支持规范数字 UID");
+        };
+        let (Some(pay), Some(shop)) = (self.resources.pay.clone(), self.resources.shop.clone())
+        else {
+            return Self::pay_create_response(1, "", "", "支付目录未加载");
+        };
         let mut orders = self.pay_orders_load()?;
-        let outcome = dtnext_rules::pay_create_order(
-            pay.as_deref().unwrap_or(&default_pay),
-            uid_num,
-            store_id,
-            good_id,
+        let Some((order, is_new)) =
+            dtnext_rules::pay_create_order(&pay, uid_num, store_id, good_id, now, &orders)
+        else {
+            return Self::pay_create_response(1, "", "", "商品不可售");
+        };
+        let package = self.resources.package.clone();
+        let mut candidate = self.player_mut(uid).map_err(anyhow_to_shard)?.player.fork();
+        let mut trial = [order.clone()];
+        let outcome = dtnext_rules::pay_confirm_order(
+            &mut candidate,
+            package.as_deref(),
             now,
-            &mut orders,
-        );
-        if outcome.accepted {
+            &pay,
+            &shop,
+            &mut trial,
+            uid_num,
+            &order.order_id,
+            true,
+        )?;
+        if outcome.result != 0 {
+            return Self::pay_create_response(1, "", "", "商品当前不可购买");
+        }
+        let extension = serde_json::json!({"mode":"developer","expiresAt":order.created_at.saturating_add(900)}).to_string();
+        if is_new {
+            orders.push(order.clone());
             self.pay_orders_save(&orders)?;
         }
-        let part = self.tower_part(uid);
-        let result = if outcome.accepted { 0 } else { 1 };
-        let order_id = if outcome.accepted {
-            serde_json::to_vec(&outcome.order_id).unwrap_or_default()
-        } else {
-            b"\"\"".to_vec()
+        Self::pay_create_response(0, &order.order_id, &extension, "")
+    }
+
+    fn pay_create_response(
+        result: i64,
+        order_id: &str,
+        extension: &str,
+        err_msg: &str,
+    ) -> ShardResult {
+        let encode = |value: &str| {
+            serde_json::to_vec(value).map_err(|err| ShardError::internal(err.to_string()))
         };
-        let extension = if outcome.accepted {
-            serde_json::to_vec(outcome.extension.as_deref().unwrap_or_default()).unwrap_or_default()
-        } else {
-            b"\"\"".to_vec()
-        };
-        tracing::info!(
-            uid = uid_num,
-            store_id,
-            good_id,
-            accepted = outcome.accepted,
-            "pay createOrder"
-        );
         Self::tower_bytes(response::pay_create_order_body(
             result,
-            &order_id,
-            &extension,
-            0,
-            part.as_bytes(),
+            &encode(order_id)?,
+            &encode(extension)?,
+            b"[]",
+            false,
+            &encode(err_msg)?,
         ))
     }
 
     /// 确认订单：订单状态与本次玩家发货一起立即落盘；旧 WAL 仍可恢复。
     pub(super) fn pay_confirm_order(&mut self, uid: &str, now: i64, order_id: &str) -> ShardResult {
+        let (outcome, part) = self.present_payment(uid, now, order_id)?;
+        Self::pay_confirm_response(
+            outcome.result,
+            &outcome.good_id,
+            &outcome.items,
+            &outcome.check_in_items,
+            &part,
+        )
+    }
+
+    fn present_payment(
+        &mut self,
+        uid: &str,
+        now: i64,
+        order_id: &str,
+    ) -> Result<(dtnext_rules::PayConfirmOutcome, String), ShardError> {
+        if order_id.is_empty()
+            || order_id.len() > 64
+            || !order_id.bytes().all(|byte| byte.is_ascii_alphanumeric())
+        {
+            return Err(RuleError::bad_request("订单号不合法").into());
+        }
+        let mut orders = self.pay_orders_load()?;
+        if let Some(order) = orders.iter_mut().find(|order| {
+            canonical_pay_uid(uid) == Some(order.uid)
+                && order.order_id == order_id
+                && order.delivered()
+        }) {
+            let good_id = order.good_id.clone();
+            let receipt = order.receipt.as_mut().filter(|receipt| !receipt.presented);
+            let outcome = receipt
+                .as_ref()
+                .map(|r| (r.items.clone(), r.check_in_items.clone()))
+                .unwrap_or_default();
+            if let Some(receipt) = receipt {
+                receipt.presented = true;
+                self.pay_orders_save(&orders)?;
+            }
+            self.player_mut(uid).map_err(anyhow_to_shard)?;
+            let part = self.tower_part(uid);
+            return Ok((
+                dtnext_rules::PayConfirmOutcome {
+                    result: 0,
+                    good_id,
+                    items: outcome.0,
+                    check_in_items: outcome.1,
+                },
+                part,
+            ));
+        }
+        if let Some(order) = orders
+            .iter()
+            .find(|order| canonical_pay_uid(uid) == Some(order.uid) && order.order_id == order_id)
+        {
+            // 新禁售不撤销已经确认的真实付款。
+            if order.developer {
+                self.require_purchase_allowed(uid, &order.good_id, false)?;
+            }
+        }
         self.pay_confirm_order_impl(uid, now, order_id, true)
     }
 
@@ -234,15 +294,12 @@ impl ShardWorker {
         now: i64,
         order_id: &str,
         emit_delta: bool,
-    ) -> ShardResult {
+    ) -> Result<(dtnext_rules::PayConfirmOutcome, String), ShardError> {
         let pay = self.resources.pay.clone();
         let shop = self.resources.shop.clone();
         let package = self.resources.package.clone();
-        // 私服免支付（fake）模式改为配置门控：默认 shop_free_cash=false 走 real 模式
-        // （只认已支付订单），配置开启时保留免支付便利；异常礼包仍由 buy_cash_good
-        // 的 fail-closed 校验拦截（CS_6 等不可售）。先复制出来，避免与 player_mut 借用冲突。
         let fake_mode = self.shop_free_cash;
-        let uid_num = uid.parse::<i64>().unwrap_or(0);
+        let uid_num = canonical_pay_uid(uid).unwrap_or(0);
         let default_pay = dtnext_rules::PayTables::default();
         let default_shop = dtnext_rules::ShopTables::default();
         let mut orders = self.pay_orders_load()?;
@@ -260,6 +317,14 @@ impl ShardWorker {
         )
         .map_err(ShardError::from)?;
         let part = if outcome.result == 0 {
+            if emit_delta {
+                orders
+                    .iter_mut()
+                    .find(|order| order.order_id == order_id)
+                    .and_then(|order| order.receipt.as_mut())
+                    .expect("receipt of committed order")
+                    .presented = true;
+            }
             let orders = serde_json::to_vec(&orders)
                 .map_err(|err| ShardError::internal(format!("encode pay orders row: {err}")))?;
             let mut staged = PlayerWorker::new(prepared, package);
@@ -287,27 +352,106 @@ impl ShardWorker {
         } else {
             "{}".to_string()
         };
-        let items: Vec<serde_json::Value> =
-            outcome.items.iter().map(|item| item.to_json()).collect();
+        Ok((outcome, part))
+    }
+
+    fn pay_confirm_response(
+        result: i64,
+        good_id: &str,
+        items: &[dtnext_rules::GrantedItem],
+        check_in_items: &[dtnext_rules::GrantedItem],
+        part: &str,
+    ) -> ShardResult {
         let receive_items = serde_json::to_vec(&serde_json::json!({
-            "items": items,
-            "checkInItems": outcome.check_in_items.iter().map(|item| item.to_json()).collect::<Vec<_>>(),
+            "items": items, "checkInItems": check_in_items,
         }))
-        .unwrap_or_default();
-        let good_id = serde_json::to_vec(&outcome.good_id).unwrap_or_default();
-        tracing::info!(
-            order_id,
-            result = outcome.result,
-            items = outcome.items.len(),
-            "pay confirmOrder"
-        );
+        .map_err(|err| ShardError::internal(err.to_string()))?;
+        let good_id =
+            serde_json::to_vec(good_id).map_err(|err| ShardError::internal(err.to_string()))?;
         Self::tower_bytes(response::pay_confirm_order_body(
-            outcome.result,
+            result,
             &good_id,
             &receive_items,
             part.as_bytes(),
         ))
     }
+
+    pub(super) fn shop_cash_purchase_result(&mut self, uid: &str) -> ShardResult {
+        let mut orders = self.pay_orders_load()?;
+        self.player_mut(uid).map_err(anyhow_to_shard)?;
+        let mut goods = Vec::new();
+        for order in orders
+            .iter_mut()
+            .filter(|order| canonical_pay_uid(uid) == Some(order.uid) && order.delivered())
+        {
+            if let Some(receipt) = order.receipt.as_mut().filter(|r| !r.presented) {
+                goods.push(serde_json::json!({
+                    "productId":order.good_id,"productName":order.product_name,
+                    "items":receipt.items,"checkInItems":receipt.check_in_items,
+                }));
+                receipt.presented = true;
+                if goods.len() == 50 {
+                    break;
+                }
+            }
+        }
+        if !goods.is_empty() {
+            self.pay_orders_save(&orders)?;
+        }
+        let part = self.tower_part(uid);
+        Self::tower_bytes(Self::depot_merged_body(
+            serde_json::json!({"receiveCashGoodResult":goods}),
+            &part,
+        )?)
+    }
+
+    /// 直购请求没有订单号，只能领取当前账号同 SKU 尚未展示的已付款收据。
+    /// 不选择月卡，避免在只支持 items 的直购响应中丢失补签奖励。
+    pub(super) fn shop_claim_paid_good(
+        &mut self,
+        uid: &str,
+        now: i64,
+        good_id: &str,
+        cash: bool,
+    ) -> ShardResult {
+        let prefix = if cash { "CS_" } else { "GP_" };
+        if !good_id.starts_with(prefix) {
+            return Err(RuleError::bad_request("商品与直购入口不匹配").into());
+        }
+        let monthly = dtnext_rules::shop::monthly_sub_good_id(self.resources.package.as_deref());
+        let order = self
+            .pay_orders_load()?
+            .into_iter()
+            .find(|order| {
+                canonical_pay_uid(uid) == Some(order.uid)
+                    && !order.developer
+                    && monthly.as_deref() != Some(order.good_id.as_str())
+                    && (if cash {
+                        dtnext_rules::shop_buy::strip_revision_suffix(&order.good_id)
+                            == dtnext_rules::shop_buy::strip_revision_suffix(good_id)
+                    } else {
+                        order.good_id == good_id
+                    })
+                    && (order.status == dtnext_rules::pay::STATUS_PAID
+                        || (order.delivered()
+                            && order.receipt.as_ref().is_some_and(|r| !r.presented)))
+            })
+            .ok_or_else(|| {
+                ShardError::from(RuleError::bad_request("此商品没有待领取的已付款订单"))
+            })?;
+        let (outcome, part) = self.present_payment(uid, now, &order.order_id)?;
+        if outcome.result != 0 {
+            return Err(RuleError::bad_request("已付款订单暂未发货，请稍后确认").into());
+        }
+        let items = Self::granted_items_json(&outcome.items)?;
+        Self::tower_bytes(response::shop_buy_cash_good_body(&items, part.as_bytes()))
+    }
+}
+
+fn canonical_pay_uid(uid: &str) -> Option<i64> {
+    uid.parse::<i64>()
+        .ok()
+        .filter(|number| *number > 0 && number.to_string() == uid)
 }
 
 impl ShardWorker {
@@ -353,6 +497,7 @@ impl ShardWorker {
                     }
                     index
                 } else {
+                    self.require_purchase_allowed(&uid, &good_id, false)?;
                     if orders.iter().any(|order| order.order_id == order_id) {
                         return Err(ShardError::internal("外部订单号冲突"));
                     }
@@ -420,6 +565,7 @@ impl ShardWorker {
                         created_at: checkout_now,
                         delivered_at: None,
                         external: Some(external),
+                        ..dtnext_rules::PayOrder::default()
                     };
                     // 预检使用同一发货规则，不能为已知无法发货的商品生成网关交易。
                     let player = &mut self.player_mut(&uid).map_err(anyhow_to_shard)?.player;
