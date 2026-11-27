@@ -397,8 +397,6 @@ struct ShardWorker {
     /// 种子是只读模板，所有「不在内存里的账号」名片内容（除 uid）都相同，
     /// 因此不必每次请求都重新解析 1.3MB 存档（实测把 65ms/次降到 ~0.1ms）。
     profile_baseline: Option<serde_json::Value>,
-    /// 非驻留玩家的留言板模板（种子存档的 messageLeave 数值字段；构建一次）。
-    board_baseline: Option<dtnext_rules::BoardContent>,
 }
 
 impl ShardWorker {
@@ -444,7 +442,6 @@ impl ShardWorker {
             shop_free_cash: settings.shop_free_cash,
             specialization_time_zero: settings.specialization_time_zero,
             profile_baseline: None,
-            board_baseline: None,
         };
         worker.import_legacy_mail(settings.mail_legacy_path.as_deref());
         worker.import_legacy_pay_orders(settings.pay_orders_path.as_deref());

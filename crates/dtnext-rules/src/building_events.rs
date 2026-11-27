@@ -59,6 +59,13 @@ fn receive_visit(
     let ts = event.get("ts").and_then(Value::as_i64)
         .filter(|ts| *ts > 0 && *ts <= now)
         .ok_or_else(|| RuleError::bad_request("访问时间无效"))?;
+    if let Some(card) = payload.get("boardCard") {
+        if crate::meeting_board::board_week(ts) < crate::meeting_board::board_week(now).saturating_sub(1) {
+            return Ok(());
+        }
+        crate::social_events::prune_board_receipts(state, now)?;
+        crate::meeting_board::record_board_visit(state, package, now, ts, visitor, card)?;
+    }
     crate::social_credit::refresh_daily(state, package, now)?;
     let previous = ext_get_i64(state, &["socialRelations", "visitors", visitor]).unwrap_or(0);
     ext_set(state, &["socialRelations", "visitors", visitor], json!(previous.max(ts)))?;

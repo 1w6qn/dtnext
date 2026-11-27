@@ -263,29 +263,16 @@ impl ShardWorker {
         player.set_push_flag_response(key, value)
     }
 
-    pub(super) fn message_board_snapshot(&mut self, uid: &str) -> ShardResult {
-        let board = match self.players.get_mut(uid) {
-            Some(player) => dtnext_rules::others_message_board_content(&mut player.player, 0),
-            None => {
-                if self.board_baseline.is_none() {
-                    let mut state = self.seed.load().map_err(anyhow_to_shard)?;
-                    self.board_baseline =
-                        Some(dtnext_rules::others_message_board_content(&mut state, 0));
-                }
-                self.board_baseline.unwrap_or_default()
-            }
-        };
-        let bytes = serde_json::to_vec(&serde_json::json!({
-            "weeklyVisit": board.weekly_visit,
-            "lastWeekVisit": board.last_week_visit,
-            "lastWeekSpReward": board.last_week_sp_reward,
-            "lastShowTs": board.last_show_ts,
-        }))
-        .map_err(|err| ShardError::internal(err.to_string()))?;
-        Ok(ShardReply {
-            bytes: Bytes::from(bytes),
-            gzip: false,
-        })
+    pub(super) fn message_board_snapshot(&mut self, uid: &str, now: i64) -> ShardResult {
+        if !self.players.contains_key(uid)
+            && !self.store.as_ref().map(|s|s.has_player(uid)).transpose().map_err(anyhow_to_shard)?.unwrap_or(false) {
+            return Err(RuleError::bad_request("玩家不存在").into());
+        }
+        let player = self.player_mut(uid).map_err(anyhow_to_shard)?;
+        let board = dtnext_rules::others_message_board_content(&mut player.player, now);
+        let visitors: Vec<_> = board.this_week.iter().map(|v| dtnext_rules::meeting_board::public_board_visitor(v, true)).collect();
+        let bytes = serde_json::to_vec(&visitors).map_err(|err| ShardError::internal(err.to_string()))?;
+        Ok(ShardReply { bytes: Bytes::from(bytes), gzip: false })
     }
 
     pub(super) fn visit_building(&mut self, uid: &str, now: i64, friend_id: &str) -> ShardResult {

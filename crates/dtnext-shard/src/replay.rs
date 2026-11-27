@@ -6102,10 +6102,10 @@ fn replay_clue(
             dtnext_rules::get_meetingroom_reward(state)?;
         }
         ClueOp::BoardContent => {
-            dtnext_rules::get_message_board_content(state, now)?;
+            dtnext_rules::get_message_board_content(state, package, now)?;
         }
         ClueOp::ConfirmBoardReward => {
-            dtnext_rules::confirm_message_board_reward(state, now)?;
+            dtnext_rules::confirm_message_board_reward(state, package, now)?;
         }
         ClueOp::StartInfoShare => {
             dtnext_rules::start_info_share(state, package, now)?;

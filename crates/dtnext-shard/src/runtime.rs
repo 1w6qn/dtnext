@@ -601,8 +601,8 @@ pub(super) fn run_shard(
                 let out = worker.set_push_flag(&uid, now, &key, value);
                 let _ = reply.send(out);
             }
-            ShardRequest::MessageBoardSnapshot { uid, reply } => {
-                let out = worker.message_board_snapshot(&uid);
+            ShardRequest::MessageBoardSnapshot { uid, now, reply } => {
+                let out = worker.message_board_snapshot(&uid, now);
                 let _ = reply.send(out);
             }
             ShardRequest::VisitBuilding {

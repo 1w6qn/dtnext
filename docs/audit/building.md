@@ -67,9 +67,9 @@
 | /building/visitBuilding | 参考 meeting.ts visit | meeting_board.rs:428-491、server.rs:1173 | WEAK | 写本玩家 lastVisitTs，不发生真实互访；仅返回 202+delta |
 | /building/startInfoShare | CommunicationDuration=86400 | meeting_board.rs:263-300 | OK | 推进 infoShare.ts，语义与参考一致 |
 | /building/confirmMessageBoardReward | MessageLeaveBoardConstData.VisitorBonus=30/Limit=300 | meeting_board.rs:223-262 | OK | 按上周访客发信用，封顶 300 |
-| /building/getMessageBoardContent | VisitorBonus=30、VisitorBonusLimit=300、WeeklyVisit | meeting_board.rs:184-201 | OK | 7 字段齐全，懒初始化并推进 lastShowTs，weeklyVisit 取 thisWeek |
-| /building/getOthersMessageBoardContent | 同上 | meeting_board.rs:202-222、server.rs:1019 | OK | 向目标 uid 取快照；访客明细列表恒空（字段是计数，影响小） |
-| /building/sendEmoji | MeetingMessageBoardEmoteTime=10 | server.rs:1074 | OK | 202+空 delta，表情无持久化（官方也不落存档，参考同） |
+| /building/getMessageBoardContent | 访客名片、周次与信用 | meeting_board.rs / history.rs | OK | 本周、上周实到访客，按国服周界限展示；读取时返回读取前的时间，并在 delta 推进阅读时间。 |
+| /building/getOthersMessageBoardContent | 原生只含本周名片和 delta | social.rs / server.rs | OK | 仅好友可读取；不透露表情、上周明细或信用；冷账号从持久化恢复，不改目标阅读时间。 |
+| /building/sendEmoji | MeetingMessageBoardEmoteTime | social_events.rs | OK | 202 返回 nextTs；表情投递到本周访客名片。配置目录时校验表情所属套组是否解锁。 |
 | /building/confirmPrivateDormIntimacy | favor_table.MaxFavor=25570 | crates/dtnext-rules/src/intimacy.rs:220-252 | OK | 把角色与 charGroup 信赖抬到上限，正确 |
 | /building/changeDiySolution | CustomData.Furnitures Comfort/IsOnly/EnableRoomType | crates/dtnext-rules/src/diy.rs:42-120 | WEAK | 写 diySolution+按 Comfort 求和（slot_36 不重算），不校验家具拥有/唯一/房型；第一百四十轮复核：内容包 2,918 条家具 `IsOnly=true` 0 条、`EnableRoomType` 全空（Quantity 是持有上限非摆放限制），参考实现也不校验 ⇒ 原 DEV 判据不成立，改记 WEAK |
 | /building/upgradeDiyLevel | 官方 DIY 等级语义（待证） | diy.rs:22-29 | WEAK | 简化：不扣资源不算等级，只刷 event.building 到下一个 04:00/16:00 边界；参考同简化 |
@@ -221,3 +221,9 @@
 - 会客室线索产出公式、贸易订单概率/周期、宿舍心情恢复、加工站心情消耗的精确官方数值，未逐一跑 prts.wiki 对照；本报告以内容包字段为准，参考实现交叉验证，标「待证」处需 wiki 或抓包补证。
 - 助战报告字段形状已由本轮官服抓包验证（`manufacture` **物品 id**→{count,time}、`trading` 4001→{count,order}、`favor`→[{charInstId,favorChange:[a,b]}]）；`time=95999` ≈26.7h 说明是多条产线累计秒数，精确口径与日归属见 DEV-9 残留。
 - 数值结论基于当前内容包 7b477e... 版本；换包后需重跑探针（tmp_building_probe.rs 已按纪律删除，可用 git 历史或重写）。
+
+### 会客室访客与表情（2026-11-27）
+
+[国服 2026 年 7 月公告](https://ak.hypergryph.com/news/9686)确认基建可使用已拥有的表情套组、留言板可展示表情。PC 2.7.71 原生模型确认好友读取只含 thisWeekVisitors 和 delta，表情响应新增 nextTs。访客与到访次数由可信跨分片访问事件产生，按国服周一 04:00 切周；名单上限、信用额和冷却取内容包，按访客每日首次到访累计周奖励，表情不产生额外信用。持久化中断可由 outbox 重试；同一秒同一对账号的访问重试不计两次。
+
+可在 dtnext.toml 的 [building_emoji_catalog] 配置「表情 ID = [允许的解锁物品 ID]」；空列表表示基础表情，未列入的表情拒绝。客户端资源中的完整表情目录不在当前服务端内容包，省略时只做合法 ID、好友、实际到访和冷却校验，不声称已校验套组归属。历史存档只有总计而无逐条访问记录的部分不伪造名片。
