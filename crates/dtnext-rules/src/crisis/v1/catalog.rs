@@ -8,6 +8,7 @@ pub(in crate::crisis) struct Rules {
     pub start_ts: i64,
     pub battle_end_ts: Option<i64>,
     pub reward_end_ts: Option<i64>,
+    pub permanent_shop_season_id: Option<String>,
     pub rotations: Vec<Rotation>,
     pub training: Vec<TrainingPeriod>,
     pub ranks: BTreeMap<i64, Rank>,
@@ -40,6 +41,7 @@ impl Default for Rules {
             start_ts: 0,
             battle_end_ts: None,
             reward_end_ts: None,
+            permanent_shop_season_id: None,
             rotations: Vec::new(),
             training: Vec::new(),
             ranks,
@@ -206,28 +208,49 @@ impl Rules {
             .get_mut("seasonInfo")
             .and_then(Value::as_array_mut)
             .context("缺少危机合约 V1 seasonInfo")?;
-        ensure!(seasons.len() == 1, "危机合约 V1 目录应包含一个赛季");
-        let season = &mut seasons[0];
-        ensure!(
-            !json_str(season, "seasonId").is_empty(),
-            "危机合约 V1 赛季 ID 为空"
-        );
-        if season["permStageGroup"].is_object() {
-            season["permStageGroup"] = json!([std::mem::take(&mut season["permStageGroup"])]);
-        }
-        if let Some(runes) = season["permStageGroup"]
-            .get_mut(0)
-            .and_then(|group| group.get_mut("runeList"))
-            .and_then(Value::as_array_mut)
-        {
-            for rune in runes {
-                if let Some(rule) = rules.rune_unlocks.get(json_str(rune, "runeId")) {
-                    rune["unlockPercent"] = json!(rule.completed);
+        ensure!(seasons.len() <= 1, "危机合约 V1 目录最多包含一个赛季");
+        if let Some(season) = seasons.first_mut() {
+            ensure!(
+                rules.permanent_shop_season_id.is_none(),
+                "危机合约 V1 有赛季时常设商店沿用赛季目录"
+            );
+            ensure!(
+                !json_str(season, "seasonId").is_empty(),
+                "危机合约 V1 赛季 ID 为空"
+            );
+            if season["permStageGroup"].is_object() {
+                season["permStageGroup"] = json!([std::mem::take(&mut season["permStageGroup"])]);
+            }
+            if let Some(runes) = season["permStageGroup"]
+                .get_mut(0)
+                .and_then(|group| group.get_mut("runeList"))
+                .and_then(Value::as_array_mut)
+            {
+                for rune in runes {
+                    if let Some(rule) = rules.rune_unlocks.get(json_str(rune, "runeId")) {
+                        rune["unlockPercent"] = json!(rule.completed);
+                    }
                 }
             }
+        } else {
+            ensure!(
+                data["trainingInfo"]["stages"]
+                    .as_object()
+                    .is_some_and(|stages| !stages.is_empty()),
+                "危机合约 V1 无赛季目录缺少训练关"
+            );
+            ensure!(
+                rules.start_ts == 0
+                    && rules.battle_end_ts.is_none()
+                    && rules.reward_end_ts.is_none(),
+                "危机合约 V1 无赛季目录不能设赛季时间"
+            );
         }
         let season = &data["seasonInfo"][0];
         rules.validate(data, season)?;
+        if let Some(document) = document.as_object_mut() {
+            document.remove("playerDataDelta");
+        }
         Ok(rules)
     }
 

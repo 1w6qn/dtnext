@@ -180,7 +180,13 @@ impl Catalog {
         let (seasons, season_id) = if v2 {
             (&self.v2, tables.v2_season_id())
         } else {
-            (&self.v1, tables.v1_season_id())
+            let season_id = tables.v1_season_id();
+            let season_id = if season_id.is_empty() {
+                tables.v1_rules.permanent_shop_season_id.clone()?
+            } else {
+                season_id
+            };
+            (&self.v1, season_id)
         };
         Some((seasons.get(&season_id)?, season_id))
     }
@@ -403,6 +409,10 @@ fn purchase_counts(shop: &Value) -> Result<BTreeMap<String, i64>, RuleError> {
     Ok(counts)
 }
 
+fn v1_season_shop_open(tables: &CrisisTables, now: i64) -> bool {
+    !tables.v1_season_id().is_empty() && tables.v1_rules.rewards_open(now)
+}
+
 /// 原生 getGoodList：空目录、缺内容包或该内容包不支持的商品不进入列表。
 /// 存在未映射历史正购买计数时隐藏有限商品，不伪造其剩余限购数量。
 pub fn list(
@@ -425,7 +435,7 @@ pub fn list(
         return Ok(result);
     };
     for (key, goods) in [("permanent", &season.permanent), ("season", &season.season)] {
-        if !v2 && key == "season" && !tables.v1_rules.rewards_open(now) {
+        if !v2 && key == "season" && !v1_season_shop_open(tables, now) {
             continue;
         }
         let list: Vec<_> = goods
@@ -511,7 +521,7 @@ pub fn buy(
         .find(|(good, _)| good.good_id == good_id)
         .ok_or_else(|| RuleError::bad_request("危机合约商品不属于当前赛季"))?;
     if !v2 && (perm.is_some_and(|flag| flag != i64::from(permanent))
-        || (!permanent && !tables.v1_rules.rewards_open(now)))
+        || (!permanent && !v1_season_shop_open(tables, now)))
     {
         return Err(RuleError::bad_request("危机合约商品分区不符或特设商店未开放"));
     }

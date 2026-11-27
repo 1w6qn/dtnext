@@ -11085,6 +11085,7 @@ pub mod request {
         pub rune: Vec<String>,
         pub stage_type: serde_json::Value,
         pub start_ts: Option<i64>,
+        pub seed: Option<String>,
     }
 
     impl CrisisV1BattleStartRequest {
@@ -11097,6 +11098,7 @@ pub mod request {
                 rune: body.required_string_list(&["rune"])?,
                 stage_type: body.json(&["stageType"])?,
                 start_ts: body.i64(&["startTs"])?,
+                seed: body.string(&["seed"])?,
             })
         }
     }
@@ -19745,12 +19747,11 @@ pub mod response {
     }
 
     /// /crisis/battleStart 的响应体（成功状态 200）。
-    pub fn crisis_battle_start_body(result: i64, battle_id: &[u8], sign: &[u8], sign_str: &[u8], delta: &[u8]) -> Vec<u8> {
+    pub fn crisis_battle_start_body(result: i64, battle_id: &[u8], sign: &[u8], delta: &[u8]) -> Vec<u8> {
         body(&[
             ("result", Part::I64(result)),
             ("battleId", Part::Json(battle_id)),
             ("sign", Part::Json(sign)),
-            ("signStr", Part::Json(sign_str)),
             ("playerDataDelta", Part::Delta(delta)),
         ])
     }

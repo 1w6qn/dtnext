@@ -99,7 +99,11 @@ EP14 的探索和档案协议按 PC 2.7.91 声明及 2024 年国服状态核对�
 
 `crisis_v1_season` 选择 `crisis_v1_path` 下的赛季 JSON。`serverRules.startTs`、`battleEndTs`、`rewardEndTs` 使用 Unix 秒，结束端点不含当秒。省略结束时间时按常开归档处理。日替在 `data.seasonInfo[0].tempStageGroup` 定义合约组，`serverRules.rotations` 各项以 `id` 引用 `runeGroupId` 并给出 `startTs`、`endTs`。训练可直接使用赛季目录的 `trainingInfo`，也可把已有原生训练目录放在同目录的 `training.json`。读取训练关、合约数据和展示条目，玩家进度从实际存档读取。`serverRules.training` 各项以 `stages`、`startTs`、`endTs` 指定开放安排，省略时先用作战期的 `trainStageGroup`，否则按北京时间 04:00 从目录有序轮换。训练档位和奖励可用 `serverRules.ranks` 配置。
 
-默认 `cc1` 包含黄铁常驻的 18 个积分档和 8 个挑战。任务键来自历史存档，具体组合按同期赛事编号与 PRTS 表映射。常驻高阶合约中的 `char_def_3` 使用实机记载的完成 22 条和 2 个协议，其他二、三级完成数采用本服归档值 6、10，可在 `serverRules.runeUnlocks` 调整。随仓目录的历史日替合约组和训练关数据仍有缺口，其余赛季的任务表由外置目录提供。 [黄铁配置](../data/crisis/cc1.json) · [黄铁同期挑战资料](https://prts.wiki/w/危机合约/黄铁行动/合约详情?oldid=92813)
+退役后的原生训练响应可直接作为独立目录。把已有响应放在 `crisis_v1_path` 下并用 `crisis_v1_season` 选择文件名，例如 `training`。当 `data.seasonInfo` 为空时，训练和地图确认沿用玩家已有状态。若需开放常设兑换，可用 `serverRules.permanentShopSeasonId` 选择库存来源，例如 `rune_season_12_1`。该模式只有常设库存，训练奖励不会产生赛季行动协议。加载时只保留目录数据，账号快照中的 `playerDataDelta` 被丢弃。
+
+随仓的 `cc1` 黄铁与 `cc12` 起源各含 18 个积分档及 8 个常驻挑战。两季的任务键均来自历史存档，起源的任务编号与组合按 PRTS 行序对应。起源沿用外置表的合约完成数门槛，第二周 10 条合约和后两项挑战在北京时间 2023 年 3 月 28 日 04:00 追加。黄铁的 `char_def_3` 使用实机记载的完成 22 条和 2 个协议，其他二、三级完成数采用本服归档值 6、10，可在 `serverRules.runeUnlocks` 调整。赛季日替需要同期合约组目录。 [黄铁配置](../data/crisis/cc1.json) · [起源配置](../data/crisis/cc12.json) · [起源行动官方公告](https://ak.hypergryph.com/news/2023033345.html) · [起源合约组合](https://prts.wiki/w/危机合约/起源行动/合约详情#挑战任务合约组合)
+
+旧客户端携带 `seed` 发起签名开战。此类请求需要匹配的战斗签名服务，目前在创建凭证前返回 503。无 `seed` 的服务端接口会回传战斗号，`sign` 为空。
 
 ### 限时活动
 

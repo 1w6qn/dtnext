@@ -3917,8 +3917,7 @@ impl ShardWorker {
             Self::tower_bytes(response::crisis_battle_start_body(
                 0,
                 &id,
-                br#""abcde""#,
-                br#""abcdefg""#,
+                br#""""#,
                 player.take_delta_part().as_bytes(),
             ))
         })
