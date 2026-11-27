@@ -26,9 +26,11 @@ use crate::RuleError;
 use crate::rlv2_pools::{PoolKind, RunPoolConfig};
 
 mod config;
+mod rogue5;
 pub mod rogue6;
 use config::FloorConfig;
 pub use config::{MapConfig, RunMapConfig};
+pub(crate) use rogue5::Rogue5FloorOptions;
 use rogue6::{ROGUE6_F1_FAR, ROGUE6_F1_NEAR, rogue6_types};
 pub use rogue6::{
     Rogue6Floor, Rogue6FloorOptions, Rogue6Route, generate_rogue6_floor, rogue6_portal_templates,
@@ -124,6 +126,7 @@ pub(crate) fn generate_zone(
     zone: i64,
     seed: u64,
     config: Option<&RunMapConfig>,
+    rogue5_options: Rogue5FloorOptions,
 ) -> Result<(Value, Option<Value>), RuleError> {
     if zone < 1 {
         return Err(RuleError::bad_request(format!("非法层号：{zone}")));
@@ -141,6 +144,14 @@ pub(crate) fn generate_zone(
     let default = FloorConfig::default();
     let override_rules = config.and_then(|config| config.floor(zone));
     let rules = override_rules.unwrap_or(&default);
+    if theme == "rogue_5" {
+        let seed = if zone == 1 {
+            seed
+        } else {
+            fnv1a(seed, &format!("map|zone|{theme}|{zone}"))
+        };
+        return Ok((rogue5::generate(&detail, zone, seed, rules, rogue5_options)?, None));
+    }
     let mist = theme == "rogue_3" && (zone == 1 || override_rules.is_some());
     if zone == 1 {
         let grid = match theme {
@@ -148,7 +159,6 @@ pub(crate) fn generate_zone(
             "rogue_2" => grid_rogue2(&detail, seed, rules),
             "rogue_3" => grid_rogue3(&detail, seed, rules),
             "rogue_4" => grid_rogue4(&detail, seed, rules),
-            "rogue_5" => grid_rogue5(&detail, seed, rules),
             other => return Err(RuleError::bad_request(format!("未知集成战略主题：{other}"))),
         };
         let truth = mist.then(|| grid.truth());
@@ -161,7 +171,6 @@ pub(crate) fn generate_zone(
         "rogue_2" => grid_rogue2_zone(&detail, zone, seed, rules),
         "rogue_3" => grid_rogue3_zone(&detail, zone, seed, rules),
         "rogue_4" => grid_rogue4_zone(&detail, zone, seed, rules),
-        "rogue_5" => grid_rogue5_zone(&detail, zone, seed, rules),
         other => return Err(RuleError::bad_request(format!("未知集成战略主题：{other}"))),
     };
     let truth = mist.then(|| grid.truth());
@@ -436,10 +445,11 @@ pub(crate) fn apply_stage_pool_config(
             PoolKind::StageNormal => "n",
             _ => continue,
         };
-        let pool = stage_pool(
-            detail,
-            &format!("ro{}_{prefix_kind}_{zone}_", theme_number(theme)),
-        );
+        let pool = if theme == "rogue_5" && matches!(zone, 6 | 7) {
+            rogue5::battle_pool(detail, zone, prefix_kind)
+        } else {
+            stage_pool(detail, &format!("ro{}_{prefix_kind}_{zone}_", theme_number(theme)))
+        };
         let Some(stage) = weighted_stage(&pool, config, kind, seed, index) else {
             node.as_object_mut().map(|object| object.remove("stage"));
             if let Some(map) = truth_nodes.as_deref_mut() {
@@ -1062,37 +1072,6 @@ fn grid_rogue4(detail: &Record<'_>, seed: u64, rules: &FloorConfig) -> Grid {
     grid
 }
 
-/// rogue_5：岁界园 F1 硬编码 2/3/3/1；x3 PORTAL 终点。
-fn grid_rogue5(detail: &Record<'_>, seed: u64, rules: &FloorConfig) -> Grid {
-    let mut grid = Grid::new(seed, "1", 1, 1, vec![2, 3, 3, 1], None);
-    let normal = stage_pool(detail, "ro5_n_1_");
-    grid.set_type(0, 0, BATTLE_NORMAL);
-    grid.set_type(0, 1, BATTLE_NORMAL);
-    grid.set_type(1, 0, BATTLE_NORMAL);
-    grid.set_type(1, 1, INCIDENT);
-    grid.set_type(1, 2, WISH);
-    for y in 0..3 {
-        grid.set_type(2, y, SHOP);
-    }
-    grid.set_type(3, 0, PORTAL);
-    // 参考实现：3 个 BATTLE_NORMAL 按列序依次取 ro5_n_1_1..3。
-    let mut stage_idx = 0usize;
-    for x in 0..2 {
-        for y in 0..grid.heights[x] {
-            if grid.types[x][y] != BATTLE_NORMAL {
-                continue;
-            }
-            if let Some(stage) = normal.get(stage_idx) {
-                grid.set_stage(x, y, stage.clone());
-            }
-            stage_idx += 1;
-        }
-    }
-    grid.build_edges(true, Vertical::None, rules);
-    grid.set_zone_end(3, 0);
-    grid
-}
-
 // ===========================================================================
 // 第 2..7 层（切片 180）
 //
@@ -1101,13 +1080,12 @@ fn grid_rogue5(detail: &Record<'_>, seed: u64, rules: &FloorConfig) -> Grid {
 //   （tmp/movescene/pairs.json，51 份全量 zones 快照：rogue_2 zone_2..5/7、rogue_3 zone_2..5）；
 // - rogue_1 层排布取参考实现 phantom-rules.ts:219-251（PRTS 转述），抓包只有 zone_1；
 // - rogue_4 取参考实现 sarkaz-layout.ts:69-177（PRTS「区域」表），无官方抓包；
-// - rogue_5 取参考实现 map.ts:246-384（PRTS F1..F1102 描述），无官方抓包；
 //
 // 与参考实现的已知偏差（见 tmp/s180/NOTES.md）：
 // - 节点 index 仍为 x*100+y；参考实现第 1 层之外的「同列不连续 y（分支间隔）」不模拟；
 // - 层尾 BOSS 不参与层内类型权重（参考实现给 BOSS 权重 10，但抓包 rogue_2 zone_2..5 共 11 份
 //   样本里没有层中 BOSS，故按抓包剔除）；
-// - rogue_2/rogue_3/rogue_4/rogue_5 的 edition/relic 改写（结局首领、zoneRefresh、unlock_node）
+// - rogue_2/rogue_3/rogue_4 的 edition/relic 改写（结局首领、zoneRefresh、unlock_node）
 //   不改写节点类型，留给 rlv2.rs 的后续切片；
 // - rogue_2 的 variation（大群的呼唤）与 rogue_1 的幻觉 variation 在 2..7 层恒为空数组
 //   （variation 判定依赖难度/分队，不在本切片的纯函数范围内）。
@@ -1583,146 +1561,3 @@ fn grid_rogue4_zone(detail: &Record<'_>, zone: i64, seed: u64, rules: &FloorConf
     }
     grid
 }
-
-// ---------------------------------------------------------------------------
-// rogue_5（岁的界园志异）：参考实现 map.ts:246-384 的硬编码层排布
-// ---------------------------------------------------------------------------
-
-/// rogue_5 第 2..8 层：逐层硬编码（F2 得偿所愿×2 层尾；F3 险路恶敌；F4 误入奇境×2；
-/// F5 命运所指+险路恶敌；F6/F7 ED 专属直线；F8 两节点）。全部逐列全连。
-fn grid_rogue5_zone(detail: &Record<'_>, zone: i64, seed: u64, rules: &FloorConfig) -> Grid {
-    let mut grid = match zone {
-        2 => {
-            let mut g = Grid::new(seed, "2", 2, 2, vec![2, 2, 2, 2], None);
-            g.set_type(0, 0, ROGUE5_STASHED);
-            g.set_type(0, 1, ROGUE5_STASHED);
-            g.set_type(1, 0, BATTLE_NORMAL);
-            g.set_type(1, 1, INCIDENT);
-            g.set_type(2, 0, BATTLE_NORMAL);
-            g.set_type(2, 1, REST);
-            g.set_type(3, 0, WISH);
-            g.set_type(3, 1, WISH);
-            g.set_zone_end(3, 0);
-            g.set_zone_end(3, 1);
-            g
-        }
-        3 => {
-            let mut g = Grid::new(seed, "3", 3, 3, vec![2, 2, 2, 2, 1], None);
-            g.set_type(0, 0, BATTLE_NORMAL);
-            g.set_type(0, 1, INCIDENT);
-            g.set_type(1, 0, BATTLE_NORMAL);
-            g.set_type(1, 1, INCIDENT);
-            g.set_type(2, 0, BATTLE_ELITE);
-            g.set_type(2, 1, BATTLE_NORMAL);
-            g.set_type(3, 0, INCIDENT);
-            g.set_type(3, 1, BATTLE_NORMAL);
-            g.set_type(4, 0, BATTLE_BOSS);
-            g.set_zone_end(4, 0);
-            g
-        }
-        4 => {
-            let mut g = Grid::new(seed, "4", 4, 4, vec![2, 2, 2, 2, 2], None);
-            g.set_type(0, 0, BATTLE_NORMAL);
-            g.set_type(0, 1, INCIDENT);
-            g.set_type(1, 0, BATTLE_NORMAL);
-            g.set_type(1, 1, BATTLE_NORMAL);
-            g.set_type(2, 0, INCIDENT);
-            g.set_type(2, 1, BATTLE_NORMAL);
-            g.set_type(3, 0, BATTLE_NORMAL);
-            g.set_type(3, 1, EXPEDITION);
-            g.set_type(4, 0, PORTAL);
-            g.set_type(4, 1, PORTAL);
-            g.set_zone_end(4, 0);
-            g.set_zone_end(4, 1);
-            g
-        }
-        5 => {
-            // 参考实现把「命运所指」放在 (4,1)、BOSS 放在 (5,1)；本引擎列内 y 连续，
-            // 故整体平移到 y=0（无抓包，形状等价、位置差 1 行，见 NOTES）。
-            let mut g = Grid::new(seed, "5", 5, 5, vec![2, 3, 3, 3, 1, 1], None);
-            g.set_type(0, 0, BATTLE_NORMAL);
-            g.set_type(0, 1, INCIDENT);
-            g.set_type(1, 0, BATTLE_NORMAL);
-            g.set_type(1, 1, INCIDENT);
-            g.set_type(1, 2, BATTLE_NORMAL);
-            g.set_type(2, 0, BATTLE_NORMAL);
-            g.set_type(2, 1, INCIDENT);
-            g.set_type(2, 2, REST);
-            g.set_type(3, 0, BATTLE_NORMAL);
-            g.set_type(3, 1, ROGUE5_STASHED);
-            g.set_type(3, 2, SACRIFICE);
-            g.set_type(4, 0, STORY);
-            g.set_type(5, 0, BATTLE_BOSS);
-            g.set_zone_end(5, 0);
-            g
-        }
-        6 => {
-            let mut g = Grid::new(seed, "6", 6, 6, vec![2, 1, 1, 1, 1], None);
-            g.set_type(0, 0, INCIDENT);
-            g.set_type(0, 1, SACRIFICE);
-            g.set_type(1, 0, INCIDENT);
-            g.set_type(2, 0, BATTLE_NORMAL);
-            g.set_type(3, 0, STORY);
-            g.set_type(4, 0, BATTLE_BOSS);
-            g.set_zone_end(4, 0);
-            g
-        }
-        7 => {
-            let mut g = Grid::new(seed, "7", 7, 7, vec![1, 1, 1, 1, 1, 1], None);
-            g.set_type(0, 0, ROGUE5_STASHED);
-            g.set_type(1, 0, BATTLE_NORMAL);
-            g.set_type(2, 0, PORTAL);
-            g.set_type(3, 0, BATTLE_SHOP);
-            g.set_type(4, 0, STORY);
-            g.set_type(5, 0, BATTLE_BOSS);
-            g.set_zone_end(5, 0);
-            g
-        }
-        _ => {
-            let mut g = Grid::new(seed, "8", 8, 8, vec![1, 1], None);
-            g.set_type(0, 0, STORY);
-            g.set_type(1, 0, BATTLE_BOSS);
-            g.set_zone_end(1, 0);
-            g
-        }
-    };
-    let normal = stage_pool(detail, &format!("ro5_n_{zone}_"));
-    let elite = stage_pool(detail, &format!("ro5_e_{zone}_"));
-    let mut rng = Rng::new(seed, "rogue_5|elite");
-    // 第五层默认为破岁阵祀；祠堂口改写为昔字如烟，不能直接以层号选关卡。
-    let boss = match zone {
-        3 => first_stage(detail, "ro5_b_1"),
-        5 => first_stage(detail, "ro5_b_4"),
-        _ => first_stage(detail, &format!("ro5_b_{zone}")),
-    };
-    let mut idx = 0usize;
-    for x in 0..grid.heights.len() {
-        for y in 0..grid.heights[x] {
-            match grid.types[x][y] {
-                BATTLE_NORMAL => {
-                    if !normal.is_empty() {
-                        let stage = normal[idx % normal.len()].clone();
-                        grid.set_stage(x, y, stage);
-                        idx += 1;
-                    }
-                }
-                BATTLE_ELITE => {
-                    if let Some(stage) = pick_stage(&mut rng, &elite) {
-                        grid.set_stage(x, y, stage);
-                    }
-                }
-                BATTLE_BOSS => {
-                    if let Some(stage) = &boss {
-                        grid.set_stage(x, y, stage.clone());
-                    }
-                }
-                _ => {}
-            }
-        }
-    }
-    grid.build_edges(true, Vertical::None, rules);
-    grid
-}
-
-/// rogue_5 的「指点迷津」节点类型（ROGUE5_NODE.STASHED_RECRUIT = 524288）。
-const ROGUE5_STASHED: i64 = 524_288;

@@ -143,7 +143,7 @@ pub(super) fn abort(state: &mut PlayerState) -> Result<(), RuleError> {
     Ok(())
 }
 
-fn practitioner_character(pkg: &Package, id: &str) -> Result<Value, RuleError> {
+pub(super) fn practitioner_character(pkg: &Package, id: &str) -> Result<Value, RuleError> {
     let mut character = mercenary::character(pkg, id, 1)
         .ok_or_else(|| RuleError::internal("实践者养成数据缺失"))?;
     character["type"] = json!("MONTHLY");
@@ -603,7 +603,7 @@ pub(super) fn finish_event(
     Ok(pushes)
 }
 
-fn initial_tickets_processed(pending: &[Value], current: &Value) -> bool {
+pub(super) fn initial_tickets_processed(pending: &[Value], current: &Value) -> bool {
     let Some(tickets) = pending
         .iter()
         .find_map(|event| event.pointer("/content/initRecruit/tickets"))

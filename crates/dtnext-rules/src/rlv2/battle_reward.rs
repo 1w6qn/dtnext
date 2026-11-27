@@ -8,6 +8,17 @@ pub(super) fn recruit_ticket_variant(
     ticket_id: &str,
     source: &str,
 ) -> String {
+    if theme == "rogue_5" {
+        for buff in super::jiyuan_copper::active_buffs(pkg, current) {
+            if buff.key == "change_reward" && buff.text("from").as_deref() == Some(ticket_id)
+                && buff.text("mask").is_none_or(|mask| mask.split(',').any(|part| part.trim() == source))
+            {
+                if let Some(id) = buff.text("to") {
+                    return id;
+                }
+            }
+        }
+    }
     let mut relics: Vec<_> = current["inventory"]["relic"]
         .as_object()
         .into_iter()
@@ -239,8 +250,11 @@ pub(super) fn grant_reward_item(
     match kind.as_str() {
         "GOLD" => {
             add_property_i64(player, "gold", count);
-            if theme == "rogue_6" && count < 0 {
+            if matches!(theme, "rogue_5" | "rogue_6") && count < 0 {
                 run_counter_add(state, &["goldSpent"], count.saturating_neg());
+            }
+            if theme == "rogue_5" && count > 0 {
+                run_counter_add(state, &["goldGained"], count);
             }
         }
         "HP" => {
@@ -326,7 +340,7 @@ pub(super) fn grant_reward_item(
                         }
                     }
                 }
-                if theme == "rogue_6" {
+                if matches!(theme, "rogue_5" | "rogue_6") {
                     run_counter_add(state, &["levelUps"], (level - before).max(0));
                 }
                 property.insert("level".into(), json!(level));
@@ -365,6 +379,14 @@ pub(super) fn grant_reward_item(
                 }
             } else {
                 gain_exploration_relic(state, pkg, current, theme, id, now)?;
+                if theme == "rogue_5" && count > 0 && relic_buffs(pkg, theme, id)
+                    .is_some_and(|buffs| buffs.iter().any(|buff| buff.key == "wrath_pacify"))
+                {
+                    super::jiyuan_copper::pacify(state, pkg, current)?;
+                }
+                if theme == "rogue_5" && count > 0 {
+                    super::jiyuan::on_story_relic(current, player, id);
+                }
             }
             if count > 0 {
                 let mut troop = current
@@ -384,6 +406,11 @@ pub(super) fn grant_reward_item(
         }
         "MAX_WEIGHT" if theme == "rogue_6" => {
             pushes.extend(scrap::adjust_limit(current, count)?);
+        }
+        "SPECIAL_ZONE_AP" if theme == "rogue_5" => {
+            if !super::portal::change_sky_ap(current, player, count)? {
+                consumable_add(current, id, count);
+            }
         }
         "SPECIAL_ZONE_AP" if theme == "rogue_6" => {
             let remaining = current
@@ -482,9 +509,21 @@ pub(super) fn grant_reward_item(
             count_exploration_item(state, theme, 1);
             run_counter_add(state, &["activeTools"], 1);
         }
+        "ACTIVE_TOOL" if theme == "rogue_5" && count > 0 => {
+            add_active_tool(current, id, now);
+            run_counter_add(state, &["activeTools"], 1);
+        }
         "EXPLORE_TOOL" if theme == "rogue_6" && count > 0 => {
             add_explore_tool(current, id, count, now);
             count_exploration_item(state, theme, count);
+        }
+        "COPPER" if theme == "rogue_5" && count > 0 => {
+            for _ in 0..count {
+                super::jiyuan_copper::offer_coin(state, pkg, current, player, id, now)?;
+            }
+        }
+        "WRATH" if theme == "rogue_5" && count > 0 => {
+            super::jiyuan_copper::gain_wrath(state, pkg, current, id)?;
         }
         "KEY_POINT" | "ACTIVE_TOOL" | "CUSTOM_TICKET" | "FRAGMENT" | "TOTEM_EFFECT" | "SCRAP"
         | "COPPER" | "COPPER_BUFF" | "COPPER_DRAW_NUM" | "DIVINATION_KIT" | "EXPLORE_TOOL"
@@ -684,6 +723,7 @@ pub fn choose_battle_reward(
     refresh_cursor_fog(state, &mut current)?;
     scrap::removal_delta(state, &current)?;
     state.set_value(&["rlv2", "current"], current)?;
+    super::jiyuan_progress::update_challenge(state, pkg)?;
     Ok((true, pushes))
 }
 
@@ -698,6 +738,7 @@ pub fn finish_battle_reward(
 ) -> Result<Vec<Value>, RuleError> {
     let mut candidate = state.fork();
     let pushes = finish_battle_reward_inner(&mut candidate, pkg, now)?;
+    super::jiyuan_progress::update_challenge(&mut candidate, pkg)?;
     *state = candidate;
     Ok(pushes)
 }
@@ -800,8 +841,13 @@ fn finish_battle_reward_inner(
             state.set_value(&["rlv2", "current", "module"], current["module"].clone())?;
         }
     }
-    if theme == "rogue_5" && current.get("module") != module_before.as_ref() {
-        state.set_value(&["rlv2", "current", "module"], current["module"].clone())?;
+    if theme == "rogue_5" {
+        if current.get("module") != module_before.as_ref() {
+            state.set_value(&["rlv2", "current", "module"], current["module"].clone())?;
+        }
+        if map_changed && current.get("inventory").is_some() {
+            state.set_value(&["rlv2", "current", "inventory"], current["inventory"].clone())?;
+        }
     }
     // 官方 1687/1701：清事件后按 visited ∪ [cursor_x, cursor_x+vision-1] 重算迷雾，
     // 可见的战斗节点补齐预分配关卡（第二场战斗可直接开）。

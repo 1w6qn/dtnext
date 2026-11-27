@@ -12,6 +12,12 @@ const BOARD: &str = "rogue_5_relic_final_2";
 const PAINT: &str = "rogue_5_relic_final_1";
 const BOX: &str = "rogue_5_relic_final_5";
 const SCROLL: &str = "rogue_5_relic_final_6";
+const INSTRUMENT: &str = "rogue_5_relic_final_7";
+const DOLL: &str = "rogue_5_relic_final_8";
+const UNFORGIVEN: &str = "rogue_5_relic_final_9";
+const UNCEASING: &str = "rogue_5_relic_final_10";
+const UNCEASING_FEATURES: &[&str] = &["rlv2", "run", "jiyuanUnceasing"];
+pub(super) const RECALL_STAGE: &str = "ro5_b_8";
 const GUIDED: i64 = 4;
 const NON_GUIDED: i64 = 5;
 const CAMP: i64 = 524_288;
@@ -25,7 +31,7 @@ pub(crate) fn record_ending(state: &mut PlayerState, brief: &Value) -> Result<()
     Ok(())
 }
 
-fn ended(state: &mut PlayerState, ending: &str) -> bool {
+pub(super) fn ended(state: &mut PlayerState, ending: &str) -> bool {
     if crate::ext::ext_get_i64(state, &["rlv2", "jiyuanEndings", ending]) == Some(1) {
         return true;
     }
@@ -63,6 +69,19 @@ fn stash_available(current: &Value) -> bool {
 
 pub(super) fn show_choice(state: &mut PlayerState, current: &Value, choice: &str) -> bool {
     match choice {
+        "choice_ro5_market_31" | "choice_ro5_market_32" => {
+            !has(current, INSTRUMENT) && ended(state, "any")
+        }
+        "choice_ro5_market_30" | "choice_ro5_market_37" => {
+            has(current, DOLL) && !has(current, UNFORGIVEN)
+        }
+        "choice_ro5_camp1_6" | "choice_ro5_camp2_6" | "choice_ro5_camp1_7"
+        | "choice_ro5_camp2_7" => has(current, DOLL) && !has(current, UNCEASING),
+        "choice_ro5_end4_5" => has(current, STELE),
+        "choice_ro5_end4_6" => has(current, SCROLL),
+        "choice_ro5_end4_7" => has(current, PAINT),
+        "choice_ro5_end4_8" | "choice_ro5_end4_10" => has(current, UNFORGIVEN) && has(current, UNCEASING),
+        _ if recall_choice(choice) => has(current, INSTRUMENT) && !has(current, DOLL),
         "choice_ro5_camp1_3" | "choice_ro5_camp2_3" => {
             crate::ext::ext_get_i64(state, &["rlv2", "run", "jiyuanBorrowed"]).is_none()
                 && current
@@ -90,6 +109,12 @@ pub(super) fn borrow_candle(state: &mut PlayerState) -> Result<(), RuleError> {
 
 pub(super) fn choice_condition(current: &Value, player: &Value, choice: &str) -> Option<bool> {
     Some(match choice {
+        "choice_ro5_market_32" => true,
+        "choice_ro5_end4_5" => has(current, STELE),
+        "choice_ro5_end4_6" => has(current, SCROLL),
+        "choice_ro5_end4_7" => has(current, PAINT),
+        "choice_ro5_end4_8" | "choice_ro5_end4_10" => has(current, UNFORGIVEN) && has(current, UNCEASING),
+        _ if recall_choice(choice) => has(current, INSTRUMENT) && !has(current, DOLL),
         "choice_ro5_end1_1" => has(current, STELE) && !has(current, SCROLL),
         "choice_ro5_end1_2" => !has(current, SCROLL),
         "choice_ro5_end1_3" => has(current, STELE) && has(current, SCROLL),
@@ -156,6 +181,15 @@ pub(super) fn scene_options(scene: &str) -> Option<Vec<String>> {
         "scene_ro5_end2_enter" => ("end2", &[1]),
         "scene_ro5_end2_1" => ("end2", &[2]),
         "scene_ro5_end3_enter" => ("end3", &[1]),
+        "scene_ro5_end4_enter" => ("end4", &[1, 2, 8]),
+        "scene_ro5_end4_1" => ("end4", &[4, 5, 6, 7, 10]),
+        "scene_ro5_end4_2" => ("end4", &[3]),
+        "scene_ro5_end4_3" => ("end4", &[9]),
+        "scene_ro5_market_enter" => ("market", &[1, 2, 3, 4, 5, 6, 7, 30, 31, 36, 39, 43]),
+        "scene_ro5_market_19" => ("market", &[32, 34]),
+        "scene_ro5_market_20" => ("market", &[33]),
+        "scene_ro5_market_23" => ("market", &[37, 38]),
+        "scene_ro5_market_24" => ("market", &[33]),
         "scene_ro5_bosslokk_enter" => ("bosslokk", &[1, 3, 4, 5]),
         "scene_ro5_bosslokk_1" => ("bosslokk", &[2]),
         "scene_ro5_bosslokk_2" | "scene_ro5_bosslokk_3" => {
@@ -167,6 +201,8 @@ pub(super) fn scene_options(scene: &str) -> Option<Vec<String>> {
         "scene_ro5_heaven3_1"
         | "scene_ro5_camp1_1"
         | "scene_ro5_camp2_1"
+        | "scene_ro5_camp1_3"
+        | "scene_ro5_camp2_3"
         | "scene_ro5_end1_1"
         | "scene_ro5_end1_2"
         | "scene_ro5_end3_1" => return Some(vec!["choice_leave".into()]),
@@ -176,24 +212,39 @@ pub(super) fn scene_options(scene: &str) -> Option<Vec<String>> {
         "scene_ro5_scout_4" => ("scout", &[6]),
         "scene_ro5_scout_1" | "scene_ro5_scout_2" | "scene_ro5_scout_3" | "scene_ro5_scout_5"
         | "scene_ro5_scout_6" => return Some(vec!["choice_leave".into()]),
-        "scene_ro5_camp1_enter" => ("camp1", &[1, 2, 3, 4, 5]),
-        "scene_ro5_camp2_enter" => ("camp2", &[1, 2, 3, 4, 5]),
+        "scene_ro5_camp1_enter" => ("camp1", &[1, 2, 3, 4, 5, 6]),
+        "scene_ro5_camp2_enter" => ("camp2", &[1, 2, 3, 4, 5, 6]),
+        "scene_ro5_camp1_2" => ("camp1", &[7, 8]),
+        "scene_ro5_camp2_2" => ("camp2", &[7, 8]),
         "scene_ro5_sala1_enter" => ("sala1", &[1, 3, 4]),
         "scene_ro5_sala2_enter" => ("sala2", &[1, 3, 4]),
         "scene_ro5_sala1_1" => ("sala1", &[2]),
         "scene_ro5_sala2_1" => ("sala2", &[2]),
         "scene_ro5_sala1_3" => ("sala1", &[5]),
         "scene_ro5_sala2_3" => ("sala2", &[5]),
-        "scene_ro5_portal1_enter" => ("portal1", &[1, 3]),
+        "scene_ro5_portal1_enter" => ("portal1", &[1, 3, 5]),
         "scene_ro5_portal1_1" => ("portal1", &[2]),
         "scene_ro5_portal1_2" => ("portal1", &[4]),
-        "scene_ro5_portal3_enter" => ("portal3", &[1, 2, 5]),
+        "scene_ro5_portal1_3" => ("portal1", &[6]),
+        "scene_ro5_portal2_enter" => ("portal2", &[1, 2, 5, 7]),
+        "scene_ro5_portal2_1" => ("portal2", &[3]),
+        "scene_ro5_portal2_2" => ("portal2", &[4]),
+        "scene_ro5_portal2_3" => ("portal2", &[6]),
+        "scene_ro5_portal2_4" => ("portal2", &[8]),
+        "scene_ro5_portal3_enter" => ("portal3", &[1, 2, 5, 7]),
         "scene_ro5_portal3_1" => ("portal3", &[3]),
         "scene_ro5_portal3_2" => ("portal3", &[4]),
         "scene_ro5_portal3_3" => ("portal3", &[6]),
-        "scene_ro5_portalboss_enter" => ("portalboss", &[1, 2]),
+        "scene_ro5_portal3_4" => ("portal3", &[8]),
+        "scene_ro5_portalcopper_enter" => ("portalcopper", &[1, 2, 5, 7]),
+        "scene_ro5_portalcopper_1" => ("portalcopper", &[3]),
+        "scene_ro5_portalcopper_2" => ("portalcopper", &[4]),
+        "scene_ro5_portalcopper_3" => ("portalcopper", &[6]),
+        "scene_ro5_portalcopper_4" => ("portalcopper", &[8]),
+        "scene_ro5_portalboss_enter" => ("portalboss", &[1, 2, 5]),
         "scene_ro5_portalboss_1" => ("portalboss", &[3]),
         "scene_ro5_portalboss_2" => ("portalboss", &[4]),
+        "scene_ro5_portalboss_3" => ("portalboss", &[6]),
         _ => return None,
     };
     Some(
@@ -212,12 +263,14 @@ pub(super) fn scene(
 ) -> Option<&'static str> {
     let key = zone.to_string();
     let sky = current.pointer(&format!("/module/sky/zones/{key}"));
-    let sky_kind = sky.and_then(|data| data["nodes"][node]["evtType"].as_str());
+    let sky_kind = super::portal::sky_node_kind(current, zone, node);
     match (zone, kind, sky_kind) {
         (5, EV_STORY, _) => Some("scene_ro5_end1_enter"),
         (6, EV_STORY, _) => Some("scene_ro5_end2_enter"),
         (7, EV_STORY, _) => Some("scene_ro5_end3_enter"),
+        (8, EV_STORY, _) => Some("scene_ro5_end4_enter"),
         (1, EV_PORTAL, _) => Some("scene_ro5_portal1_enter"),
+        (4, EV_PORTAL, _) if has(current, BOX) => Some("scene_ro5_portalcopper_enter"),
         (4, EV_PORTAL, _) => Some("scene_ro5_portal3_enter"),
         (7, EV_PORTAL, _) => Some("scene_ro5_portalboss_enter"),
         (3, DUEL, _) => Some("scene_ro5_sala1_enter"),
@@ -228,6 +281,7 @@ pub(super) fn scene(
         (_, EV_WISH, _) => Some("scene_ro5_chest_enter"),
         (_, _, Some("TRIAL_GATE"))
             if sky.and_then(|data| data["id"].as_str()) == Some("zone_sky_1")
+                && super::portal::is_sky_ending_gate(state, zone, node)
                 && !has(current, BOARD)
                 && ended(state, "ro5_ending_2") =>
         {
@@ -238,8 +292,6 @@ pub(super) fn scene(
         {
             Some("scene_ro5_heaven3_enter")
         }
-        // 未开放的剧情节点仍可离开，不能从普通场景池抽出剧情取物选项。
-        (_, _, Some("TRIAL_GATE" | "INCIDENT_BOSS_ONLY")) => Some("scene_ro5_bosslokk_3"),
         _ => None,
     }
 }
@@ -247,43 +299,46 @@ pub(super) fn scene(
 pub(super) fn next_floor(current: &Value, zone: i64) -> i64 {
     if zone == 5 && has(current, SCROLL) {
         7
+    } else if ((zone == 5 && !has(current, PAINT)) || matches!(zone, 6 | 7)) && has(current, DOLL) {
+        8
     } else {
         zone + 1
     }
 }
 
 pub(super) fn continues(current: &Value, zone: i64) -> bool {
-    zone == 5 && (has(current, PAINT) || has(current, SCROLL))
+    (zone == 5 && (has(current, PAINT) || has(current, SCROLL)))
+        || (matches!(zone, 5..=7) && has(current, DOLL))
 }
 
-pub(super) fn prepare_floor(state: &mut PlayerState, current: &Value, map: &mut Value, zone: i64) {
-    let scout_unlocked = learned(state, "rogue_5_outbuff_7");
-    let duel_unlocked = learned(state, "rogue_5_outbuff_8");
-    let Some(nodes) = map["zones"][zone.to_string()]["nodes"].as_object_mut() else {
-        return;
-    };
-    for node in nodes.values_mut() {
-        if zone == 5 && has(current, SCROLL) && node["zone_end"].as_bool() == Some(true) {
-            node["stage"] = json!("ro5_b_4_b");
-        }
-        if zone == 4
-            && node["type"].as_i64() == Some(EV_EXPEDITION)
-            && !scout_unlocked
-            && !has(current, BOX)
-        {
-            node["type"] = json!(EV_REST);
-        }
-        if duel_unlocked
-            && matches!(zone, 3 | 4)
-            && node["pos"]["x"].as_i64() == Some(1)
-            && node["pos"]["y"].as_i64() == Some(1)
-        {
-            node["type"] = json!(DUEL);
-            if let Some(map_node) = node.as_object_mut() {
-                map_node.remove("stage");
-            }
-        }
+pub(super) fn floor_options(state: &mut PlayerState) -> crate::rlv2_map::Rogue5FloorOptions {
+    let current = state.get(&["rlv2", "current"]).unwrap_or_default();
+    let long_box = has(&current, BOX);
+    crate::rlv2_map::Rogue5FloorOptions {
+        expanded: learned(state, "rogue_5_outbuff_50"),
+        long_box,
+        expedition: long_box || learned(state, "rogue_5_outbuff_7"),
+        duel: learned(state, "rogue_5_outbuff_8"),
     }
+}
+
+pub(super) fn prepare_floor(current: &Value, map: &mut Value, zone: i64) {
+    if zone == 5 && has(current, SCROLL) {
+        replace_boss(map, zone, "ro5_b_4_b");
+    }
+}
+
+pub(super) fn replace_boss(map: &mut Value, zone: i64, stage: &str) -> bool {
+    let Some(nodes) = map["zones"][zone.to_string()]["nodes"].as_object_mut() else {
+        return false;
+    };
+    let Some(node) = nodes.values_mut().find(|node| {
+        node["zone_end"].as_bool() == Some(true) && node["type"].as_i64() == Some(4)
+    }) else {
+        return false;
+    };
+    node["stage"] = json!(stage);
+    true
 }
 
 fn learned(state: &mut PlayerState, skill: &str) -> bool {
@@ -302,7 +357,92 @@ pub(super) fn choice_battle(choice: &str) -> bool {
             | "choice_ro5_sala2_2"
             | "choice_ro5_sala1_5"
             | "choice_ro5_sala2_5"
-    )
+    ) || recall_battle(choice)
+}
+
+fn recall_battle(choice: &str) -> bool {
+    matches!(choice, "choice_ro5_portal1_6" | "choice_ro5_portal2_8" | "choice_ro5_portal3_8"
+        | "choice_ro5_portal4_8" | "choice_ro5_portal5_8" | "choice_ro5_portalboss_6" | "choice_ro5_portalcopper_8")
+}
+
+fn recall_choice(choice: &str) -> bool {
+    recall_battle(choice) || matches!(choice, "choice_ro5_portal1_5" | "choice_ro5_portal2_7"
+        | "choice_ro5_portal3_7" | "choice_ro5_portal4_7" | "choice_ro5_portal5_7"
+        | "choice_ro5_portalboss_5" | "choice_ro5_portalcopper_7")
+}
+
+pub(super) fn ending_boss_choice(
+    pkg: &Package,
+    choice: &str,
+    feature: &str,
+) -> Result<Option<(i64, String)>, RuleError> {
+    let selected = match choice {
+        "choice_ro5_end1_1" => (5, "ro5_b_5".into()),
+        "choice_ro5_end1_3" => (5, "ro5_b_5_b".into()),
+        "choice_ro5_end4_2" => (8, "ro5_b_10".into()),
+        "choice_ro5_end4_4" | "choice_ro5_end4_5" | "choice_ro5_end4_6" | "choice_ro5_end4_7"
+        | "choice_ro5_end4_8" | "choice_ro5_end4_10" => {
+            let stage = relic_buffs(pkg, THEME, feature)
+                .into_iter()
+                .flatten()
+                .find(|buff| buff.key == "change_stage" && buff.text("from").as_deref() == Some("ro5_b_10"))
+                .and_then(|buff| buff.text("to"))
+                .ok_or_else(|| RuleError::internal("来去处支线缺少关卡替换规则"))?;
+            (8, stage)
+        }
+        _ => return Ok(None),
+    };
+    Ok(Some(selected))
+}
+
+pub(super) fn change_ending(player: &mut Value, ending: &str) {
+    if player["toEnding"].as_str() != Some(ending) {
+        player["toEnding"] = json!(ending);
+        player["chgEnding"] = json!(true);
+    }
+}
+
+pub(super) fn on_story_relic(current: &Value, player: &mut Value, id: &str) {
+    match id {
+        INSTRUMENT => {
+            player["property"]["gold"] = json!(0);
+            let max = player["property"]["population"]["max"].as_i64().unwrap_or(0);
+            player["property"]["population"]["cost"] = json!(max);
+        }
+        DOLL => change_ending(player, "ro5_ending_5"),
+        PAINT if !has(current, DOLL) => change_ending(player, "ro5_ending_3"),
+        SCROLL if !has(current, DOLL) => change_ending(player, "ro5_ending_4"),
+        _ => {}
+    }
+}
+
+pub(super) fn has_instrument(current: &Value) -> bool {
+    has(current, INSTRUMENT)
+}
+
+pub(super) fn ending_runes(
+    state: &mut PlayerState,
+    pkg: &Package,
+    current: &Value,
+    zone: i64,
+) -> Vec<RelicBuff> {
+    if !has(current, UNCEASING) || super::portal::is_sky_zone(current, zone) {
+        return Vec::new();
+    }
+    let features = crate::ext::ext_get(state, UNCEASING_FEATURES).unwrap_or(Value::Null);
+    features.as_array().into_iter().flatten().filter_map(Value::as_str)
+        .flat_map(|id| relic_buffs(pkg, THEME, id).unwrap_or_default())
+        .collect()
+}
+
+pub(super) fn story_choice_rewards(choice: &str) -> Option<Vec<(String, i64)>> {
+    Some(match choice {
+        "choice_ro5_camp1_6" | "choice_ro5_camp2_6" | "choice_ro5_market_30" => Vec::new(),
+        "choice_ro5_camp1_7" | "choice_ro5_camp2_7" => {
+            vec![(UNCEASING.into(), 1), ("rogue_5_divinationkit".into(), 9)]
+        }
+        _ => return None,
+    })
 }
 
 pub(super) fn choice_stage(
@@ -313,6 +453,7 @@ pub(super) fn choice_stage(
     event: &str,
 ) -> Result<Option<String>, RuleError> {
     match choice {
+        _ if recall_battle(choice) => Ok(Some(RECALL_STAGE.into())),
         "choice_ro5_camp1_5" | "choice_ro5_camp2_5" => Ok(Some("ro5_dv_5".into())),
         "choice_ro5_sala1_2" => Ok(Some("ro5_duel_1".into())),
         "choice_ro5_sala2_2" => Ok(Some("ro5_duel_2".into())),
@@ -355,7 +496,7 @@ pub(super) fn trial(stage: &str) -> bool {
 }
 
 pub(super) fn queued_stage(stage: &str) -> bool {
-    stage == "ro5_dv_5" || trial(stage) || duel(stage)
+    matches!(stage, "ro5_dv_5" | RECALL_STAGE) || trial(stage) || duel(stage)
 }
 
 pub(super) fn enemy_hp_info(state: &mut PlayerState) -> Value {
@@ -429,10 +570,14 @@ pub(super) fn battle_rewards(
     kills: i64,
     now: i64,
     battle: &str,
+    half_gold: bool,
 ) -> Vec<Value> {
     let reward = |index: usize, id: &str, count: i64| json!({"index": index, "done": 0, "items": [{"id": id, "count": count, "sub": 0}]});
     if stage == "ro5_dv_5" {
         return vec![reward(0, PAINT, 1)];
+    }
+    if stage == RECALL_STAGE {
+        return vec![reward(0, DOLL, 1)];
     }
     if trial(stage) || stage.starts_with("ro5_duel_") {
         return Vec::new();
@@ -441,6 +586,7 @@ pub(super) fn battle_rewards(
     // 内容包没有战斗源石锭掉落表；基础经济沿用参考实现的曲线，留存券仍走正常招募。
     let cap = (14 + kills.clamp(0, 40) / 10 * 5).min(30);
     let gold = 5 + rng_below(&mut rng, (cap - 4) as usize) as i64;
+    let gold = if half_gold { gold / 2 } else { gold };
     let mut rewards = vec![reward(0, "rogue_5_gold", gold)];
     let tickets: Vec<_> = item_pool(detail, THEME, "ticket")
         .into_iter()
@@ -468,10 +614,8 @@ pub(super) fn battle_rewards(
 }
 
 pub(super) fn is_sky_shop(current: &Value, zone: &str, node: &str) -> bool {
-    current
-        .pointer(&format!("/module/sky/zones/{zone}/nodes/{node}/evtType"))
-        .and_then(Value::as_str)
-        == Some("SHOP")
+    zone.parse().ok()
+        .and_then(|zone| super::portal::sky_node_kind(current, zone, node)) == Some("SHOP")
 }
 
 pub(super) fn sky_shop(
@@ -489,6 +633,26 @@ pub(super) fn sky_shop(
     let visited = ["rlv2", "run", "jiyuanShopVisited"];
     let first = crate::ext::ext_get_i64(state, &visited).is_none();
     crate::ext::ext_set_i64(state, &visited, 1)?;
+    let refreshes = if learned(state, "rogue_5_outbuff_29") { 3 } else { 0 };
+    let shop = sky_shop_stock(
+        state, pkg, current, detail, zone, node, now, first, refreshes, 1,
+    )?;
+    save_sky_shop(state, zone, node, &shop)?;
+    Ok(shop)
+}
+
+pub(super) fn sky_shop_stock(
+    state: &mut PlayerState,
+    pkg: &Package,
+    current: &Value,
+    detail: &Record<'_>,
+    zone: &str,
+    node: &str,
+    now: i64,
+    first: bool,
+    refreshes: i64,
+    refresh_cost: i64,
+) -> Result<Value, RuleError> {
     let mut shop = build_shop_content(
         detail,
         pkg,
@@ -499,7 +663,7 @@ pub(super) fn sky_shop(
         &[],
         now,
         next_event_index(state)?,
-        0,
+        refresh_cost - 1,
         None,
     );
     let mut goods = Vec::new();
@@ -524,15 +688,26 @@ pub(super) fn sky_shop(
     {
         goods.push(good("g_relic", item, 3));
     }
+    let mut rng = SeededRng::new(seed(now, THEME, &format!("sky-shop|{zone}|{node}|{refresh_cost}")));
+    let tickets: Vec<_> = item_pool(detail, THEME, "ticket").into_iter()
+        .filter(|id| id.strip_prefix("rogue_5_recruit_ticket_").is_some_and(|suffix| {
+            matches!(suffix, "pioneer" | "warrior" | "tank" | "sniper" | "medic" | "support" | "caster" | "special")
+        })).collect();
+    if !tickets.is_empty() {
+        goods.push(good("g_ticket", &tickets[rng_below(&mut rng, tickets.len())], 2));
+    }
+    if let Some((coin, _)) = super::jiyuan_copper::stock_coin(detail, now, &format!("sky-shop|{zone}|{node}|{refresh_cost}"), false) {
+        goods.push(good("g_copper", &coin, 3));
+    }
     goods.push(good("g_coupon", "rogue_5_divinationkit", 2));
     shop["goods"] = json!(goods);
     shop["canBattle"] = json!(false);
     shop["hasBoss"] = json!(false);
-    shop["showRefresh"] = json!(false);
-    shop["refreshCnt"] = json!(0);
+    shop["showRefresh"] = json!(refreshes > 0);
+    shop["refreshCnt"] = json!(refreshes);
+    shop["refreshCost"] = json!(refresh_cost);
     shop["bank"] =
         json!({"open": false, "canPut": false, "canWithdraw": false, "withdraw": 0, "cost": 0});
-    save_sky_shop(state, zone, node, &shop)?;
     Ok(shop)
 }
 
@@ -571,7 +746,7 @@ pub(super) fn expedition_choice(
         .and_then(Value::as_str)
         .ok_or_else(|| RuleError::bad_request("没有待处理的先行一步"))?
         .to_owned();
-    let guided = matches!(id.as_str(), "choice_ro5_scout_4" | "choice_ro5_scout_5");
+    let guided = matches!(id.as_str(), "choice_ro5_scout_4" | "choice_ro5_scout_5" | "choice_ro5_lokksp_3");
     if !matches!(
         id.as_str(),
         "choice_ro5_scout_1" | "choice_ro5_scout_3" | "choice_ro5_scout_4" | "choice_ro5_scout_5"
@@ -694,10 +869,10 @@ pub(super) fn final_roster(
 
 pub(super) fn filter_scene(state: &mut PlayerState, current: &Value, scene: &mut Value) {
     if let Some(rows) = scene["choices"].as_object_mut() {
-        rows.retain(|id, _| show_choice(state, current, id));
+        rows.retain(|id, _| show_choice(state, current, id) && super::portal::sky_trade_available(state, id));
     }
     if let Some(rows) = scene["choiceAdditional"].as_object_mut() {
-        rows.retain(|id, _| show_choice(state, current, id));
+        rows.retain(|id, _| show_choice(state, current, id) && super::portal::sky_trade_available(state, id));
     }
 }
 
@@ -735,14 +910,32 @@ pub(super) fn entry_ap(detail: &Record<'_>, feature: &str) -> Option<(String, i6
     None
 }
 
-pub(super) fn on_new_floor(state: &mut PlayerState, current: &mut Value) -> Result<(), RuleError> {
+pub(super) fn on_new_floor(
+    state: &mut PlayerState,
+    pkg: &Package,
+    current: &mut Value,
+    zone: i64,
+) -> Result<(), RuleError> {
+    if has(current, UNCEASING) {
+        let zone_id = format!("zone_{zone}");
+        let features = crate::ext::ext_get(state, UNCEASING_FEATURES).unwrap_or(Value::Null);
+        let mut features = features.as_array().cloned().unwrap_or_default();
+        for buff in relic_buffs(pkg, THEME, UNCEASING).unwrap_or_default() {
+            if buff.key == "zone_into_reward" && buff.text("zone").as_deref() == Some(zone_id.as_str()) {
+                if let Some(id) = buff.text("id").filter(|id| !features.iter().any(|v| v.as_str() == Some(id.as_str()))) {
+                    features.push(json!(id));
+                }
+            }
+        }
+        crate::ext::ext_set(state, UNCEASING_FEATURES, json!(features))?;
+    }
     let orders = current["troop"]["expeditionDetails"]
         .as_object()
         .cloned()
         .unwrap_or_default();
     let mut back = Vec::new();
     for (inst, ty) in orders {
-        if !matches!(ty.as_i64(), Some(0 | 2)) {
+        if !matches!(ty.as_i64(), Some(0 | 2)) && !(zone == 8 && ty.as_i64() == Some(NON_GUIDED)) {
             continue;
         }
         let Some(op) = current["troop"]["chars"].get_mut(&inst) else {
@@ -750,6 +943,7 @@ pub(super) fn on_new_floor(state: &mut PlayerState, current: &mut Value) -> Resu
         };
         let new_candle = ty.as_i64() == Some(2) && set_candle(op);
         if new_candle && current["game"]["mode"].as_str() == Some("NORMAL") {
+            run_counter_add(state, &["candledChars"], 1);
             if let Some(id) = current["troop"]["chars"][&inst]["charId"].as_str() {
                 super::training::candle_acquired(state, id)?;
             }
@@ -938,6 +1132,7 @@ pub(super) fn apply_battle_candles(
         }
         if set_candle(ch) {
             changed = true;
+            run_counter_add(state, &["candledChars"], 1);
             if normal {
                 if let Some(char_id) = ch["charId"].as_str() {
                     super::training::candle_acquired(state, char_id)?;
@@ -962,4 +1157,7 @@ pub(super) fn project_sky_shelf(current: &mut Value, zone: &str, node: &str, sho
     let data = &mut current["module"]["sky"]["zones"][zone]["nodes"][node];
     data["shopIsEmpty"] = json!(ids.is_empty());
     data["shopGoodIds"] = json!(ids);
+    data["shopRefreshShow"] = shop["showRefresh"].clone();
+    data["shopRefreshCnt"] = shop["refreshCnt"].clone();
+    data["shopRefreshCost"] = shop["refreshCost"].clone();
 }

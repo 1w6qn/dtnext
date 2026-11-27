@@ -214,8 +214,8 @@ state = "WAIT_MOVE";
 2.7.81 dump：
 
 - `:38131-38186 Module.Sky { Dictionary<int, SkyZoneInfo> zones; }`
-- `SkyZoneInfo { int id; int ap; Dictionary<int, SkyZoneNodeInfo> nodes; SkyZoneExPadInfo mapExPad; }`
-- `SkyZoneNodeInfo { SkyZoneNodeState state; RoguelikeSkyZoneNodeType type; string sceneSubType; List<...> battleProgress; bool shopIsEmpty; List<string> shopGoodIds; bool shopRefreshShow; int shopRefreshCnt; int shopRefreshCost }`
+- `SkyZoneInfo { string id; int ap; Dictionary<int, SkyZoneNodeInfo> nodes; SkyZoneExPadInfo mapExPad; }`
+- `SkyZoneNodeInfo { SkyZoneNodeState state; RoguelikeSkyZoneNodeType type; int sceneSubType; int[] battleProgress; bool shopIsEmpty; List<string> shopGoodIds; bool shopRefreshShow; int shopRefreshCnt; int shopRefreshCost }`
 - `SkyZoneNodeState LOCK=0 / UNLOCK=1 / FINISH=2 / CLOSE=3`
 
 【客户端】；参考实现 `sky.ts:1-27` 的注释确认「官方线格式只有 zones」，另把 `activeZone/returnZone/returnNode/secretOnceUsed/curNode/allRewardDone/enterCount/skyBattleWins` 作为服务端扩展键（客户端忽略未知字段）。【读码】【推断】

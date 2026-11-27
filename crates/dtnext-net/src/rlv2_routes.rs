@@ -8,6 +8,7 @@ use hyper::Response;
 
 use dtnext_contract::{Handler, request};
 use dtnext_core::Clock;
+use dtnext_rules::rlv2::CopperCommand;
 use dtnext_shard::{Rlv2Command, ShardRequest};
 
 use super::{bad_request, send_to_shard, shard_reply, social_routes};
@@ -73,6 +74,23 @@ pub(super) async fn dispatch(
         Handler::Rlv2ConfirmPredict => {
             parse!(RoguelikeConfirmPredictRequest);
             Rlv2Command::ConfirmPredict
+        }
+        Handler::Rlv2CopperRedraw => Rlv2Command::Copper(CopperCommand::Redraw {
+            freeze_indexes: parse!(RoguelikeRedrawCopperRequest).freeze_indexes.unwrap_or_default(),
+        }),
+        Handler::Rlv2CopperConfirmDraw => {
+            parse!(RoguelikeConfirmDrawCopperRequest);
+            Rlv2Command::Copper(CopperCommand::ConfirmDraw)
+        }
+        Handler::Rlv2CopperChange => Rlv2Command::Copper(CopperCommand::Change {
+            index: parse!(RoguelikeChangeCopperRequest).index.unwrap_or_default(),
+        }),
+        Handler::Rlv2CopperGild => {
+            let req = parse!(RoguelikeGildRequest);
+            Rlv2Command::Copper(CopperCommand::Gild {
+                choice: req.choice,
+                leave: req.leave.unwrap_or(false),
+            })
         }
         Handler::Rlv2ReadEndingChange => {
             parse!(RoguelikeReadEndingChangeRequest);

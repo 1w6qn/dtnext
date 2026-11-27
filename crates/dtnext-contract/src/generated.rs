@@ -1088,6 +1088,14 @@ pub enum Handler {
     Rlv2ConfirmTraderReturn,
     /// `rlv2-confirm-zone-reward`
     Rlv2ConfirmZoneReward,
+    /// `rlv2-copper-change`
+    Rlv2CopperChange,
+    /// `rlv2-copper-confirm-draw`
+    Rlv2CopperConfirmDraw,
+    /// `rlv2-copper-gild`
+    Rlv2CopperGild,
+    /// `rlv2-copper-redraw`
+    Rlv2CopperRedraw,
     /// `rlv2-create-game`
     Rlv2CreateGame,
     /// `rlv2-dice-choice`
@@ -1394,7 +1402,7 @@ pub struct Endpoint {
     pub client_types: bool,
 }
 
-pub const ENDPOINT_COUNT: usize = 709;
+pub const ENDPOINT_COUNT: usize = 713;
 
 pub static ENDPOINTS: &[Endpoint] = &[
     Endpoint { service: "/account/login", path: "/account/login", method: Method::Post, request: Some("LoginRequest"), response: "LoginResponse", envelope: EnvelopeKind::Plain, priority: 0, status: 200, implemented: true, source: "client-observed", handler: Some(Handler::Login), auth: false, client_surface: true, client_types: true },
@@ -1965,6 +1973,10 @@ pub static ENDPOINTS: &[Endpoint] = &[
     Endpoint { service: "/rlv2/confirmPredict", path: "/rlv2/confirmPredict", method: Method::Post, request: Some("RoguelikeConfirmPredictRequest"), response: "RoguelikeConfirmPredictResponse", envelope: EnvelopeKind::Delta, priority: 1, status: 200, implemented: true, source: "client-observed", handler: Some(Handler::Rlv2ConfirmPredict), auth: true, client_surface: false, client_types: false },
     Endpoint { service: "/rlv2/confirmTraderReturn", path: "/rlv2/confirmTraderReturn", method: Method::Post, request: None, response: "RoguelikeTraderReturnResponse", envelope: EnvelopeKind::Delta, priority: 1, status: 200, implemented: true, source: "client-observed", handler: Some(Handler::Rlv2ConfirmTraderReturn), auth: true, client_surface: false, client_types: false },
     Endpoint { service: "/rlv2/confirmZoneReward", path: "/rlv2/confirmZoneReward", method: Method::Post, request: Some("RoguelikeZoneRewardRequest"), response: "RoguelikeZoneRewardResponse", envelope: EnvelopeKind::Delta, priority: 1, status: 200, implemented: true, source: "client-observed", handler: Some(Handler::Rlv2ConfirmZoneReward), auth: true, client_surface: false, client_types: false },
+    Endpoint { service: "/rlv2/copper/change", path: "/rlv2/copper/change", method: Method::Post, request: Some("RoguelikeChangeCopperRequest"), response: "RoguelikeChangeCopperResponse", envelope: EnvelopeKind::Delta, priority: 1, status: 200, implemented: true, source: "client-decompiled", handler: Some(Handler::Rlv2CopperChange), auth: true, client_surface: false, client_types: false },
+    Endpoint { service: "/rlv2/copper/confirmDraw", path: "/rlv2/copper/confirmDraw", method: Method::Post, request: Some("RoguelikeConfirmDrawCopperRequest"), response: "RoguelikeConfirmDrawCopperResponse", envelope: EnvelopeKind::Delta, priority: 1, status: 200, implemented: true, source: "client-decompiled", handler: Some(Handler::Rlv2CopperConfirmDraw), auth: true, client_surface: false, client_types: false },
+    Endpoint { service: "/rlv2/copper/gild", path: "/rlv2/copper/gild", method: Method::Post, request: Some("RoguelikeGildRequest"), response: "RoguelikeGildResponse", envelope: EnvelopeKind::Delta, priority: 1, status: 200, implemented: true, source: "client-decompiled", handler: Some(Handler::Rlv2CopperGild), auth: true, client_surface: true, client_types: false },
+    Endpoint { service: "/rlv2/copper/redraw", path: "/rlv2/copper/redraw", method: Method::Post, request: Some("RoguelikeRedrawCopperRequest"), response: "RoguelikeRedrawCopperResponse", envelope: EnvelopeKind::Delta, priority: 1, status: 200, implemented: true, source: "client-decompiled", handler: Some(Handler::Rlv2CopperRedraw), auth: true, client_surface: false, client_types: false },
     Endpoint { service: "/rlv2/createGame", path: "/rlv2/createGame", method: Method::Post, request: Some("RoguelikeTopicCreateGameRequest"), response: "RoguelikeTopicCreateGameResponse", envelope: EnvelopeKind::Delta, priority: 1, status: 200, implemented: true, source: "client-observed", handler: Some(Handler::Rlv2CreateGame), auth: true, client_surface: false, client_types: false },
     Endpoint { service: "/rlv2/diceChoice", path: "/rlv2/diceChoice", method: Method::Post, request: Some("RoguelikeDiceChoiceRequest"), response: "RoguelikeDiceChoiceResponse", envelope: EnvelopeKind::Delta, priority: 1, status: 200, implemented: true, source: "client-observed", handler: Some(Handler::Rlv2DiceChoice), auth: true, client_surface: true, client_types: false },
     Endpoint { service: "/rlv2/expeditionChoice", path: "/rlv2/expeditionChoice", method: Method::Post, request: Some("RoguelikeExpeditionRequest"), response: "RoguelikeExpeditionResponse", envelope: EnvelopeKind::Delta, priority: 1, status: 200, implemented: true, source: "client-decompiled", handler: Some(Handler::Rlv2ExpeditionChoice), auth: true, client_surface: true, client_types: true },
@@ -2616,7 +2628,7 @@ pub mod surface {
         ServiceCode { code: "ROGUELIKE_CLOSE_TICKET", path: "/rlv2/closeRecruitTicket", kind: MatchKind::Exact, refs: 0, implemented: true },
         ServiceCode { code: "ROGUELIKE_TRADER_RETURN", path: "/rlv2/confirmTraderReturn", kind: MatchKind::Exact, refs: 0, implemented: true },
         ServiceCode { code: "ROGUELIKE_ZONE_REWARD", path: "/rlv2/confirmZoneReward", kind: MatchKind::Exact, refs: 0, implemented: true },
-        ServiceCode { code: "ROGUELIKE_GILD_CHOICE", path: "/rlv2/copper/gild", kind: MatchKind::Exact, refs: 0, implemented: false },
+        ServiceCode { code: "ROGUELIKE_GILD_CHOICE", path: "/rlv2/copper/gild", kind: MatchKind::Exact, refs: 0, implemented: true },
         ServiceCode { code: "ROGUELIKE_DICE_CHOICE", path: "/rlv2/diceChoice", kind: MatchKind::Exact, refs: 0, implemented: true },
         ServiceCode { code: "ROGUELIKE_EXPEDITION_CHOICE", path: "/rlv2/expeditionChoice", kind: MatchKind::Exact, refs: 0, implemented: true },
         ServiceCode { code: "ROGUELIKE_FINISH_REWARD", path: "/rlv2/finishBattleReward", kind: MatchKind::Exact, refs: 4, implemented: true },
@@ -13632,6 +13644,73 @@ pub mod request {
         }
     }
 
+    /// /rlv2/copper/change 的请求体（RoguelikeChangeCopperRequest；body mode optional-object）。
+    #[derive(Debug, Clone, Default, PartialEq)]
+    pub struct RoguelikeChangeCopperRequest {
+        pub index: Option<String>,
+    }
+
+    impl RoguelikeChangeCopperRequest {
+        pub const BODY_MODE: BodyMode = BodyMode::OptionalObject;
+
+        pub fn parse(bytes: &[u8]) -> Result<Self, BodyError> {
+            let body = Body::parse(bytes, Self::BODY_MODE)?;
+            Ok(Self {
+                index: body.string(&["index"])?,
+            })
+        }
+    }
+
+    /// /rlv2/copper/confirmDraw 的请求体（RoguelikeConfirmDrawCopperRequest；body mode optional-object）。
+    #[derive(Debug, Clone, Default, PartialEq)]
+    pub struct RoguelikeConfirmDrawCopperRequest {
+    }
+
+    impl RoguelikeConfirmDrawCopperRequest {
+        pub const BODY_MODE: BodyMode = BodyMode::OptionalObject;
+
+        pub fn parse(bytes: &[u8]) -> Result<Self, BodyError> {
+            let _body = Body::parse(bytes, Self::BODY_MODE)?;
+            Ok(Self::default())
+        }
+    }
+
+    /// /rlv2/copper/gild 的请求体（RoguelikeGildRequest；body mode optional-object）。
+    #[derive(Debug, Clone, Default, PartialEq)]
+    pub struct RoguelikeGildRequest {
+        pub choice: Option<String>,
+        pub leave: Option<bool>,
+    }
+
+    impl RoguelikeGildRequest {
+        pub const BODY_MODE: BodyMode = BodyMode::OptionalObject;
+
+        pub fn parse(bytes: &[u8]) -> Result<Self, BodyError> {
+            let body = Body::parse(bytes, Self::BODY_MODE)?;
+            Ok(Self {
+                choice: body.string(&["choice"])?,
+                leave: body.bool(&["leave"])?,
+            })
+        }
+    }
+
+    /// /rlv2/copper/redraw 的请求体（RoguelikeRedrawCopperRequest；body mode optional-object）。
+    #[derive(Debug, Clone, Default, PartialEq)]
+    pub struct RoguelikeRedrawCopperRequest {
+        pub freeze_indexes: Option<Vec<String>>,
+    }
+
+    impl RoguelikeRedrawCopperRequest {
+        pub const BODY_MODE: BodyMode = BodyMode::OptionalObject;
+
+        pub fn parse(bytes: &[u8]) -> Result<Self, BodyError> {
+            let body = Body::parse(bytes, Self::BODY_MODE)?;
+            Ok(Self {
+                freeze_indexes: body.string_list(&["freezeIndexes"])?,
+            })
+        }
+    }
+
     /// /rlv2/createGame 的请求体（RoguelikeTopicCreateGameRequest；body mode optional-object）。
     #[derive(Debug, Clone, Default, PartialEq)]
     pub struct RoguelikeTopicCreateGameRequest {
@@ -20802,6 +20881,38 @@ pub mod response {
         ])
     }
 
+    /// /rlv2/copper/change 的响应体（成功状态 200）。
+    pub fn rlv2_copper_change_body(delta: &[u8]) -> Vec<u8> {
+        body(&[
+            ("playerDataDelta", Part::Delta(delta)),
+        ])
+    }
+
+    /// /rlv2/copper/confirmDraw 的响应体（成功状态 200）。
+    pub fn rlv2_copper_confirm_draw_body(delta: &[u8]) -> Vec<u8> {
+        body(&[
+            ("playerDataDelta", Part::Delta(delta)),
+        ])
+    }
+
+    /// /rlv2/copper/gild 的响应体（成功状态 200）。
+    pub fn rlv2_copper_gild_body(delta: &[u8]) -> Vec<u8> {
+        body(&[
+            ("playerDataDelta", Part::Delta(delta)),
+        ])
+    }
+
+    /// /rlv2/copper/redraw 的响应体（成功状态 200）。
+    pub fn rlv2_copper_redraw_body(copper: &[u8], divine_event_id: &[u8], hit_reason: &[u8], exchange_info: &[u8], delta: &[u8]) -> Vec<u8> {
+        body(&[
+            ("copper", Part::Json(copper)),
+            ("divineEventId", Part::Json(divine_event_id)),
+            ("hitReason", Part::Json(hit_reason)),
+            ("exchangeInfo", Part::Json(exchange_info)),
+            ("playerDataDelta", Part::Delta(delta)),
+        ])
+    }
+
     /// /rlv2/createGame 的响应体（成功状态 200）。
     pub fn rlv2_create_game_body(push_message: &[u8], delta: &[u8]) -> Vec<u8> {
         body(&[
@@ -21690,5 +21801,5 @@ pub mod response {
     }
 
     /// 生成的响应体编码函数数量。
-    pub const RESPONSE_COUNT: usize = 600;
+    pub const RESPONSE_COUNT: usize = 604;
 }

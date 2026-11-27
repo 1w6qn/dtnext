@@ -747,6 +747,10 @@ async fn handle_inner(
             | Handler::Rlv2ChooseInitialRecruitSet
             | Handler::Rlv2GiveUpGame
             | Handler::Rlv2FinishEvent
+            | Handler::Rlv2CopperRedraw
+            | Handler::Rlv2CopperConfirmDraw
+            | Handler::Rlv2CopperChange
+            | Handler::Rlv2CopperGild
             | Handler::Rlv2ConfirmPredict
             | Handler::Rlv2ReadEndingChange
             | Handler::Rlv2SetPinned

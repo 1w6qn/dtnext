@@ -4,29 +4,29 @@ use super::*;
 use crate::grant::{grant_rewards_with_chars, RewardBundle};
 
 const THEME: &str = "rogue_6";
-const MISSION: &[&str] = &["rlv2", "outer", THEME, "mission"];
+const JIYUAN: &str = "rogue_5";
 const REFRESH_LIMIT: i64 = 4;
 
-fn detail(pkg: &Package) -> Option<Record<'_>> {
-    pkg.record(RLV2_TABLE, RLV2_DETAILS, THEME)
+fn detail<'a>(pkg: &'a Package, theme: &str) -> Option<Record<'a>> {
+    pkg.record(RLV2_TABLE, RLV2_DETAILS, theme)
 }
 
-fn stored_at(pkg: &Package) -> Option<i64> {
-    pkg.record(RLV2_TABLE, "Topics", THEME)?
+fn stored_at(pkg: &Package, theme: &str) -> Option<i64> {
+    pkg.record(RLV2_TABLE, "Topics", theme)?
         .i64("FullStoredTime")
         .filter(|&t| t > 0)
 }
 
-fn update_id<'a>(pkg: &'a Package, detail: &Record<'a>, now: i64) -> Option<&'a str> {
-    let start = pkg.record(RLV2_TABLE, "Topics", THEME)?.i64("StartTime")?;
-    if now < start || stored_at(pkg).is_some_and(|end| now >= end) {
+fn update_id<'a>(pkg: &'a Package, detail: &Record<'a>, theme: &str, now: i64) -> Option<&'a str> {
+    let start = pkg.record(RLV2_TABLE, "Topics", theme)?.i64("StartTime")?;
+    if now < start || stored_at(pkg, theme).is_some_and(|end| now >= end) {
         return None;
     }
     let updates = detail.list("Updates")?;
     (0..updates.len())
         .filter_map(|i| updates.table(i))
         .find(|row| {
-            row.i64("TopicUpdateTime").is_some_and(|start| now >= start)
+            row.i64("TopicUpdateTime").is_some_and(|update| now >= update.max(start))
                 && row.i64("TopicEndTime").is_some_and(|end| now < end)
         })?
         .str("UpdateId")
@@ -92,9 +92,10 @@ fn current_period(
     pkg: &Package,
     detail: &Record<'_>,
     now: i64,
+    theme: &str,
     mission: &Value,
 ) -> Result<Option<Value>, RuleError> {
-    let Some(update) = update_id(pkg, detail, now) else {
+    let Some(update) = update_id(pkg, detail, theme, now) else {
         return Ok(None);
     };
     if mission["updateId"].as_str() == Some(update)
@@ -104,7 +105,7 @@ fn current_period(
     {
         return Ok(Some(mission.clone()));
     }
-    let mut rng = SeededRng::new(seed(now, THEME, update));
+    let mut rng = SeededRng::new(seed(now, theme, update));
     initial_missions(detail, update, &mut rng).map(Some)
 }
 
@@ -113,14 +114,21 @@ pub(super) fn initialise_missions(
     pkg: &Package,
     now: i64,
 ) -> Result<(), RuleError> {
-    let Some(detail) = detail(pkg) else {
+    initialise_theme_missions(state, pkg, THEME, now)
+}
+
+pub(super) fn initialise_theme_missions(
+    state: &mut PlayerState, pkg: &Package, theme: &str, now: i64,
+) -> Result<(), RuleError> {
+    let Some(detail) = detail(pkg, theme) else {
         return Ok(());
     };
-    let mission = state.get(MISSION).unwrap_or(Value::Null);
-    let updated = current_period(pkg, &detail, now, &mission)?
+    let path = ["rlv2", "outer", theme, "mission"];
+    let mission = state.get(&path).unwrap_or(Value::Null);
+    let updated = current_period(pkg, &detail, now, theme, &mission)?
         .unwrap_or_else(|| json!({"updateId":"","refresh":0,"list":[]}));
     if updated != mission {
-        state.set_value(MISSION, updated)?;
+        state.set_value(&path, updated)?;
     }
     Ok(())
 }
@@ -132,18 +140,19 @@ pub fn refresh_month_mission(
     theme: &str,
     index: i64,
 ) -> Result<bool, RuleError> {
-    if theme != THEME || current_theme(state).is_some() {
+    if !matches!(theme, THEME | JIYUAN) || current_theme(state).is_some() {
         return Ok(false);
     }
-    let Some(detail) = detail(pkg) else {
+    let Some(detail) = detail(pkg, theme) else {
         return Ok(false);
     };
-    let original = state.get(MISSION).unwrap_or(Value::Null);
-    let Some(mut mission) = current_period(pkg, &detail, now, &original)? else {
+    let path = ["rlv2", "outer", theme, "mission"];
+    let original = state.get(&path).unwrap_or(Value::Null);
+    let Some(mut mission) = current_period(pkg, &detail, now, theme, &original)? else {
         return Ok(false);
     };
     if original != mission {
-        state.set_value(MISSION, mission)?;
+        state.set_value(&path, mission)?;
         return Ok(true);
     }
     let refresh = mission["refresh"].as_i64().unwrap_or(0);
@@ -166,13 +175,13 @@ pub fn refresh_month_mission(
         .iter()
         .filter_map(|row| row["mission"]["id"].as_str().map(str::to_owned))
         .collect();
-    let mut rng = SeededRng::new(seed(now, THEME, &format!("mission|{index}|{refresh}")));
+    let mut rng = SeededRng::new(seed(now, theme, &format!("mission|{index}|{refresh}")));
     let Some(slot) = draw_task(&detail, class, &excluded, &mut rng) else {
         return Ok(false);
     };
     rows[i] = slot;
     mission["refresh"] = json!(refresh + 1);
-    state.set_value(MISSION, mission)?;
+    state.set_value(&path, mission)?;
     Ok(true)
 }
 
@@ -193,6 +202,7 @@ fn task_progress(state: &mut PlayerState, row: &Record<'_>, won: bool) -> Option
     let counter = match row.str("Template")? {
         "KillCerternEnemy" => return Some(keyed(state, "enemyKills")),
         "PassBattleStage" => return Some(keyed(state, "wonStages")),
+        "PassNodeSkyType" => return Some(keyed(state, "visitedSkyNodeTypes")),
         "PassNodeType" => return Some(keyed(state, "visitedNodeTypes")),
         "PassEnding" => return Some(i64::from(won)),
         "PassFloor" => return Some(run_count(state, "passedZones") + i64::from(won)),
@@ -220,6 +230,8 @@ fn task_progress(state: &mut PlayerState, row: &Record<'_>, won: bool) -> Option
         "PerfectBattle" => "perfectBattle",
         "GrowSeed" => "seedsGrown",
         "SaveGold" => "bankPut",
+        "CopperDraw" => "copperDraws",
+        "CandleCharacter" => "candledChars",
         _ => return None,
     };
     Some(run_count(state, counter))
@@ -230,19 +242,20 @@ pub(crate) fn settle_missions(
     pkg: &Package,
     now: i64,
     start: i64,
+    theme: &str,
     outer: &mut Value,
     won: bool,
     available: i64,
 ) -> Result<i64, RuleError> {
-    let Some(detail) = detail(pkg) else {
+    let Some(detail) = detail(pkg, theme) else {
         return Ok(0);
     };
-    let Some(mut mission) = current_period(pkg, &detail, now, &outer["mission"])? else {
+    let Some(mut mission) = current_period(pkg, &detail, now, theme, &outer["mission"])? else {
         outer["mission"] = json!({"updateId":"","refresh":0,"list":[]});
         return Ok(0);
     };
     let mut earned = 0_i64;
-    if available > 0 && update_id(pkg, &detail, start) == mission["updateId"].as_str() {
+    if available > 0 && update_id(pkg, &detail, theme, start) == mission["updateId"].as_str() {
         let rows: std::collections::BTreeMap<_, _> = tasks(&detail)
             .filter_map(|row| Some((row.str("Id")?, row)))
             .collect();
@@ -284,12 +297,18 @@ pub(super) fn practitioner<'a>(
     id: &str,
     now: i64,
 ) -> Option<&'a str> {
-    let topic = pkg.record(RLV2_TABLE, "Topics", THEME)?;
+    monthly_character(pkg, detail, THEME, id, now)
+}
+
+pub(super) fn monthly_character<'a>(
+    pkg: &'a Package, detail: &Record<'a>, theme: &str, id: &str, now: i64,
+) -> Option<&'a str> {
+    let topic = pkg.record(RLV2_TABLE, "Topics", theme)?;
     if now < topic.i64("StartTime")? {
         return None;
     }
     let row = month_squad(detail, id)?;
-    if !stored_at(pkg).is_some_and(|end| now >= end)
+    if !stored_at(pkg, theme).is_some_and(|end| now >= end)
         && !(row.i64("StartTime").is_some_and(|start| now >= start)
             && row.i64("EndTime").is_some_and(|end| now < end))
     {
@@ -304,6 +323,10 @@ fn practitioner_task(char_id: &str) -> (&'static str, &str) {
         "char_4234_pedro" => ("skillTriggers", "skchr_pedro_2"),
         "char_4229_aphris" => ("skillTriggers", "skchr_aphris_3"),
         "char_4105_almond" => ("skillTriggers", "skchr_almond_2"),
+        "char_4121_zuole" => ("skillTriggers", "skchr_zuole_3"),
+        "char_2023_ling" => ("summonDeployments", "char_2023_ling"),
+        "char_2024_chyue" => ("skillTriggers", "skchr_chyue_3"),
+        "char_2026_yu" => ("skillTriggers", "skchr_yu_3"),
         _ => ("charDeployments", char_id),
     }
 }
@@ -313,21 +336,23 @@ pub(crate) fn settle_practitioner(
     pkg: &Package,
     now: i64,
     start: i64,
+    theme: &str,
     id: &str,
     outer: &mut Value,
     points: i64,
     cap: i64,
 ) -> Result<Option<Value>, RuleError> {
-    let Some(detail) = detail(pkg) else {
+    let Some(detail) = detail(pkg, theme) else {
         return Ok(None);
     };
     let Some(row) = month_squad(&detail, id) else {
         return Ok(None);
     };
-    let Some(char_id) = practitioner(pkg, &detail, id, start) else {
+    let Some(char_id) = monthly_character(pkg, &detail, theme, id, start) else {
         return Ok(None);
     };
     let (kind, target_id) = practitioner_task(char_id);
+    let target = if matches!(char_id, "char_2023_ling" | "char_2024_chyue") { 20 } else { 10 };
     let delta = crate::ext::ext_get_i64(state, &["rlv2", "run", kind, target_id]).unwrap_or(0);
     if !outer["monthTeam"].is_object() {
         outer["monthTeam"] = json!({"reward":{},"mission":{}});
@@ -338,8 +363,8 @@ pub(crate) fn settle_practitioner(
         .as_i64()
         .unwrap_or(0)
         .saturating_add(delta)
-        .min(10);
-    let complete = before || progress >= 10;
+        .min(target);
+    let complete = before || progress >= target;
     let mut items = Vec::new();
     let mut to = points;
     if !before && complete {
@@ -353,7 +378,7 @@ pub(crate) fn settle_practitioner(
             .map(|r| json!({"id":r.id,"count":r.count,"type":r.item_type}))
             .collect();
         team["reward"][id] = json!(1);
-        if update_id(pkg, &detail, now).is_some() && row.i64("EndTime").is_some_and(|end| now < end)
+        if update_id(pkg, &detail, theme, now).is_some() && row.i64("EndTime").is_some_and(|end| now < end)
         {
             to = points
                 .saturating_add(row.i64("TokenRewardNum").unwrap_or(0))
@@ -361,10 +386,11 @@ pub(crate) fn settle_practitioner(
                 .max(points);
         }
     }
-    team["mission"][id] = json!([progress]);
+    let process = if theme == JIYUAN { json!([progress, target]) } else { json!([progress]) };
+    team["mission"][id] = process.clone();
     Ok(Some(json!({
         "bp":{"cnt":to-points,"from":points,"to":to},"gp":0,"items":items,
-        "mission":{"before":before,"complete":complete,"process":[progress]},
+        "mission":{"before":before,"complete":complete,"process":process},
     })))
 }
 
