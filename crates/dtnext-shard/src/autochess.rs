@@ -165,10 +165,10 @@ impl ShardWorker {
         let mut settled = None;
         let result =
             self.commit_user_request_checked(uid, now, persist::OP_AUTOCHESS, |player, package| {
-                if legacy && matches!(action, "inviteRefresh" | "inviteReceive" | "inviteProcess" | "inviteSwitch") {
+                if matches!(action, "inviteRefresh" | "inviteReceive" | "inviteProcess" | "inviteSwitch") {
                     let activity = route_activity.ok_or_else(|| RuleError::bad_request("缺少卫戍协议活动 ID"))?;
                     let room = match (rooms.as_ref(), args["fromUid"].as_str()) {
-                        (Some(rooms), Some(sender)) => rooms.invite_room(sender, activity, now)?,
+                        (Some(rooms), Some(sender)) if args["canAccept"] != false => rooms.invite_room(sender, activity, now)?,
                         _ => None,
                     };
                     let result = autochess::invitation::execute(

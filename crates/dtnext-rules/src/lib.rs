@@ -241,7 +241,7 @@ pub use intimacy::{
     gain_intimacy, intimacy_gain, load_max_favor, AllIntimacyOutcome, AssistIntimacyOutcome,
     IntimacyOutcome, PrivateDormIntimacyOutcome, DEFAULT_MAX_FAVOR,
 };
-pub use invite::{process_invite, switch_invite_accept};
+pub use invite::switch_invite_accept;
 pub use item::{check_use_item, grant_ap, use_item, GrantedItem, UseItemOutcome, UseItemRequest};
 pub use labor::{buy_labor, BuyLaborOutcome, BuyLaborReject};
 pub use manufacture::{

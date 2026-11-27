@@ -1083,7 +1083,7 @@ pub const OP_CAMPAIGN_BATTLE_SWEEP: u16 = 121;
 /// 邀请：开关接受邀请（payload {inviteType, inviteId, operate}）。
 pub const OP_INVITE_SWITCH_ACCEPT: u16 = 125;
 /// 邀请：处理（删除）一条邀请（payload {inviteType, inviteId, fromUid, fromIdx}）。
-pub const OP_INVITE_PROCESS: u16 = 126;
+// op126 原为通用邀请桩，已停用，不重新分配。
 /// 陷阱队：设置领域队伍（payload {trapDomainId, trapSquad}）。
 pub const OP_TEMPLATE_TRAP_SET_SQUAD: u16 = 127;
 /// 演出剧情：开始（解锁；payload {storyId}）。
