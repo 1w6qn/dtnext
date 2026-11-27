@@ -133,6 +133,8 @@ mod multiplay_verify2_routes;
 mod rlv2_routes;
 #[path = "sandbox_v2_routes.rs"]
 mod sandbox_v2_routes;
+#[path = "sandbox_v3_routes.rs"]
+mod sandbox_v3_routes;
 
 /// 启动 HTTP 服务：接受连接并为每个连接起一个 task。
 pub async fn serve(
@@ -686,6 +688,34 @@ async fn handle_inner(
         | Handler::SandboxV2ToLoad
         | Handler::SandboxV2UnlockTech => {
             sandbox_v2_routes::dispatch(handler, &state, &uid, &body, clock, endpoint.status).await
+        }
+        Handler::SandboxV3BattleFinish
+        | Handler::SandboxV3BattleStart
+        | Handler::SandboxV3ChangeDefend
+        | Handler::SandboxV3ChooseBand
+        | Handler::SandboxV3CreateGame
+        | Handler::SandboxV3DailyRecruit
+        | Handler::SandboxV3EatFood
+        | Handler::SandboxV3EventChoice
+        | Handler::SandboxV3GetDailyRecruitList
+        | Handler::SandboxV3GiveUpGame
+        | Handler::SandboxV3HomeEnter
+        | Handler::SandboxV3HomeSave
+        | Handler::SandboxV3HomeShopBuy
+        | Handler::SandboxV3HomeShopSell
+        | Handler::SandboxV3HomeUpgrade
+        | Handler::SandboxV3InitRecruit
+        | Handler::SandboxV3NextDay
+        | Handler::SandboxV3ProductionHarvest
+        | Handler::SandboxV3ProductionRefresh
+        | Handler::SandboxV3SettleGame
+        | Handler::SandboxV3ShopBuy
+        | Handler::SandboxV3ShopBuyRecruit
+        | Handler::SandboxV3ShopRefresh
+        | Handler::SandboxV3ShopSell
+        | Handler::SandboxV3SwitchMode
+        | Handler::SandboxV3UnlockTech => {
+            sandbox_v3_routes::dispatch(handler, &state, &uid, &body, clock, endpoint.status).await
         }
         Handler::ArkhubEnterHall
         | Handler::ArkhubSyncInfo

@@ -356,6 +356,214 @@
    "note": "PC 2.7.91 SandboxV2Service.UNLOCK_TECH / SandboxV2ScienceUnlockRequest"
   },
   {
+   "code": "SANDBOX_V3_BATTLE_FINISH",
+   "path": "/sandboxPerm/sandboxV3/battleFinish",
+   "raw_path": "/sandboxPerm/sandboxV3/battleFinish",
+   "match": "exact",
+   "refs": 0,
+   "note": "PC SandboxV3Service.BATTLE_FINISH / SandboxV3BattleFinishRequest / SandboxV3BattleFinishResponse"
+  },
+  {
+   "code": "SANDBOX_V3_BATTLE_START",
+   "path": "/sandboxPerm/sandboxV3/battleStart",
+   "raw_path": "/sandboxPerm/sandboxV3/battleStart",
+   "match": "exact",
+   "refs": 0,
+   "note": "PC SandboxV3Service.BATTLE_START / SandboxV3BattleStartRequest / SandboxV3BattleStartResponse"
+  },
+  {
+   "code": "SANDBOX_V3_CHANGE_DEFEND",
+   "path": "/sandboxPerm/sandboxV3/changeDefend",
+   "raw_path": "/sandboxPerm/sandboxV3/changeDefend",
+   "match": "exact",
+   "refs": 0,
+   "note": "PC SandboxV3Service.CHANGE_DEFEND / SandboxV3ChangeDefendRequest / SandboxV3ChangeDefendResponse"
+  },
+  {
+   "code": "SANDBOX_V3_CHOOSE_BAND",
+   "path": "/sandboxPerm/sandboxV3/chooseBand",
+   "raw_path": "/sandboxPerm/sandboxV3/chooseBand",
+   "match": "exact",
+   "refs": 0,
+   "note": "PC SandboxV3Service.CHOOSE_BAND / SandboxV3ChooseBandRequest / SandboxV3ChooseBandResponse"
+  },
+  {
+   "code": "SANDBOX_V3_CREATE_GAME",
+   "path": "/sandboxPerm/sandboxV3/createGame",
+   "raw_path": "/sandboxPerm/sandboxV3/createGame",
+   "match": "exact",
+   "refs": 0,
+   "note": "PC SandboxV3Service.CREATE_GAME / SandboxV3CreateGameRequest / SandboxV3CreateGameResponse"
+  },
+  {
+   "code": "SANDBOX_V3_DAILY_RECRUIT",
+   "path": "/sandboxPerm/sandboxV3/dailyRecruit",
+   "raw_path": "/sandboxPerm/sandboxV3/dailyRecruit",
+   "match": "exact",
+   "refs": 0,
+   "note": "PC SandboxV3Service.DAILY_RECRUIT / SandboxV3DayPassRecruitRequest / SandboxV3DayPassRecruitResponse"
+  },
+  {
+   "code": "SANDBOX_V3_EAT_FOOD",
+   "path": "/sandboxPerm/sandboxV3/eatFood",
+   "raw_path": "/sandboxPerm/sandboxV3/eatFood",
+   "match": "exact",
+   "refs": 0,
+   "note": "PC SandboxV3Service.EAT_FOOD / SandboxV3EatFoodRequest / SandboxV3EatFoodResponse"
+  },
+  {
+   "code": "SANDBOX_V3_EVENT_CHOICE",
+   "path": "/sandboxPerm/sandboxV3/eventChoice",
+   "raw_path": "/sandboxPerm/sandboxV3/eventChoice",
+   "match": "exact",
+   "refs": 0,
+   "note": "PC SandboxV3Service.EVENT_CHOICE / SandboxV3EventChoiceRequest / SandboxV3EventChoiceResponse"
+  },
+  {
+   "code": "SANDBOX_V3_GET_DAY_PASS_RECRUIT_LIST",
+   "path": "/sandboxPerm/sandboxV3/getDailyRecruitList",
+   "raw_path": "/sandboxPerm/sandboxV3/getDailyRecruitList",
+   "match": "exact",
+   "refs": 0,
+   "note": "PC SandboxV3Service.GET_DAY_PASS_RECRUIT_LIST / SandboxV3GetDayPassRecruitListRequest / SandboxV3GetDayPassRecruitListResponse"
+  },
+  {
+   "code": "SANDBOX_V3_GIVE_UP_GAME",
+   "path": "/sandboxPerm/sandboxV3/giveUpGame",
+   "raw_path": "/sandboxPerm/sandboxV3/giveUpGame",
+   "match": "exact",
+   "refs": 0,
+   "note": "PC SandboxV3Service.GIVE_UP_GAME / SandboxV3GiveUpGameRequest / SandboxV3GiveUpGameResponse"
+  },
+  {
+   "code": "SANDBOX_V3_HOME_ENTER",
+   "path": "/sandboxPerm/sandboxV3/homeEnter",
+   "raw_path": "/sandboxPerm/sandboxV3/homeEnter",
+   "match": "exact",
+   "refs": 0,
+   "note": "PC SandboxV3Service.HOME_ENTER / SandboxV3EnterBaseRequest / SandboxV3EnterBaseResponse"
+  },
+  {
+   "code": "SANDBOX_V3_HOME_SAVE",
+   "path": "/sandboxPerm/sandboxV3/homeSave",
+   "raw_path": "/sandboxPerm/sandboxV3/homeSave",
+   "match": "exact",
+   "refs": 0,
+   "note": "PC SandboxV3Service.HOME_SAVE / SandboxV3BuildOut / SandboxV3BuildSaveResponse"
+  },
+  {
+   "code": "SANDBOX_V3_BASE_SHOP_BUY",
+   "path": "/sandboxPerm/sandboxV3/homeShopBuy",
+   "raw_path": "/sandboxPerm/sandboxV3/homeShopBuy",
+   "match": "exact",
+   "refs": 0,
+   "note": "PC SandboxV3Service.BASE_SHOP_BUY / SandboxV3BaseShopBuyRequest / SandboxV3BaseShopBuyResponse"
+  },
+  {
+   "code": "SANDBOX_V3_BASE_SHOP_SELL",
+   "path": "/sandboxPerm/sandboxV3/homeShopSell",
+   "raw_path": "/sandboxPerm/sandboxV3/homeShopSell",
+   "match": "exact",
+   "refs": 0,
+   "note": "PC SandboxV3Service.BASE_SHOP_SELL / SandboxV3BaseShopSellRequest / SandboxV3BaseShopSellResponse"
+  },
+  {
+   "code": "SANDBOX_V3_HOME_UPGRADE",
+   "path": "/sandboxPerm/sandboxV3/homeUpgrade",
+   "raw_path": "/sandboxPerm/sandboxV3/homeUpgrade",
+   "match": "exact",
+   "refs": 0,
+   "note": "PC SandboxV3Service.HOME_UPGRADE / SandboxV3HomeUpgradeRequest / SandboxV3HomeUpgradeResponse"
+  },
+  {
+   "code": "SANDBOX_V3_INIT_RECRUIT",
+   "path": "/sandboxPerm/sandboxV3/initRecruit",
+   "raw_path": "/sandboxPerm/sandboxV3/initRecruit",
+   "match": "exact",
+   "refs": 0,
+   "note": "PC SandboxV3Service.INIT_RECRUIT / SandboxV3InitRecruitRequest / SandboxV3InitRecruitResponse"
+  },
+  {
+   "code": "SANDBOX_V3_NEXT_DAY",
+   "path": "/sandboxPerm/sandboxV3/nextDay",
+   "raw_path": "/sandboxPerm/sandboxV3/nextDay",
+   "match": "exact",
+   "refs": 0,
+   "note": "PC SandboxV3Service.NEXT_DAY / SandboxV3NextDayRequest / SandboxV3NextDayResponse"
+  },
+  {
+   "code": "SANDBOX_V3_HARVEST",
+   "path": "/sandboxPerm/sandboxV3/productionHarvest",
+   "raw_path": "sandboxPerm/sandboxV3/productionHarvest",
+   "match": "exact",
+   "refs": 0,
+   "note": "PC SandboxV3Service.HARVEST / SandboxV3HarvestRequest / SandboxV3HarvestResponse"
+  },
+  {
+   "code": "SANDBOX_V3_REFRESH_HARVEST",
+   "path": "/sandboxPerm/sandboxV3/productionRefresh",
+   "raw_path": "sandboxPerm/sandboxV3/productionRefresh",
+   "match": "exact",
+   "refs": 0,
+   "note": "PC SandboxV3Service.REFRESH_HARVEST / SandboxV3RefreshHarvestRequest / SandboxV3RefreshHarvestResponse"
+  },
+  {
+   "code": "SANDBOX_V3_SETTLE_GAME",
+   "path": "/sandboxPerm/sandboxV3/settleGame",
+   "raw_path": "/sandboxPerm/sandboxV3/settleGame",
+   "match": "exact",
+   "refs": 0,
+   "note": "PC SandboxV3Service.SETTLE_GAME / SandboxV3SettleGameRequest / SandboxV3SettleGameResponse"
+  },
+  {
+   "code": "SANDBOX_V3_SHOP_BUY",
+   "path": "/sandboxPerm/sandboxV3/shopBuy",
+   "raw_path": "/sandboxPerm/sandboxV3/shopBuy",
+   "match": "exact",
+   "refs": 0,
+   "note": "PC SandboxV3Service.SHOP_BUY / SandboxV3ShopBuyRequest / SandboxV3ShopBuyResponse"
+  },
+  {
+   "code": "SANDBOX_V3_SHOP_BUY_RECRUIT",
+   "path": "/sandboxPerm/sandboxV3/shopBuyRecruit",
+   "raw_path": "/sandboxPerm/sandboxV3/shopBuyRecruit",
+   "match": "exact",
+   "refs": 0,
+   "note": "PC SandboxV3Service.SHOP_BUY_RECRUIT / SandboxV3ShopBuyRecruitRequest / SandboxV3ShopBuyRecruitResponse"
+  },
+  {
+   "code": "SANDBOX_V3_SHOP_REFRESH",
+   "path": "/sandboxPerm/sandboxV3/shopRefresh",
+   "raw_path": "/sandboxPerm/sandboxV3/shopRefresh",
+   "match": "exact",
+   "refs": 0,
+   "note": "PC SandboxV3Service.SHOP_REFRESH / SandboxV3ShopRefreshRequest / SandboxV3ShopRefreshResponse"
+  },
+  {
+   "code": "SANDBOX_V3_SHOP_SELL",
+   "path": "/sandboxPerm/sandboxV3/shopSell",
+   "raw_path": "/sandboxPerm/sandboxV3/shopSell",
+   "match": "exact",
+   "refs": 0,
+   "note": "PC SandboxV3Service.SHOP_SELL / SandboxV3ShopSellRequest / SandboxV3ShopSellResponse"
+  },
+  {
+   "code": "SANDBOX_V3_SWITCH_MODE",
+   "path": "/sandboxPerm/sandboxV3/switchMode",
+   "raw_path": "/sandboxPerm/sandboxV3/switchMode",
+   "match": "exact",
+   "refs": 0,
+   "note": "PC SandboxV3Service.SWITCH_MODE / SandboxV3SwitchModeRequest / SandboxV3SwitchModeResponse"
+  },
+  {
+   "code": "SANDBOX_V3_UNLOCK_TECH",
+   "path": "/sandboxPerm/sandboxV3/unlockTech",
+   "raw_path": "/sandboxPerm/sandboxV3/unlockTech",
+   "match": "exact",
+   "refs": 0,
+   "note": "PC SandboxV3Service.UNLOCK_TECH / SandboxV3UnlockTechRequest / SandboxV3UnlockTechResponse"
+  },
+  {
    "code": "CROSS_APP_SHARE_CONFIRM_SHARE_MISSION",
    "path": "/share/confirmShareMission",
    "raw_path": "/share/confirmShareMission",

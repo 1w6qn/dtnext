@@ -69,6 +69,9 @@ pub(super) fn run_shard(
             ShardRequest::SandboxV2 { uid, now, action, args, reply } => {
                 let _ = reply.send(worker.sandbox_v2_command(&uid, now, action, &args));
             }
+            ShardRequest::SandboxV3 { uid, now, action, args, reply } => {
+                let _ = reply.send(worker.sandbox_v3_command(&uid, now, action, &args));
+            }
             ShardRequest::Rlv2 {
                 uid,
                 now,

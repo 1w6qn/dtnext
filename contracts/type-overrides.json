@@ -1359,6 +1359,788 @@
       "evidence": "PC 2.7.91 SandboxV2Service.UNLOCK_TECH / SandboxV2ScienceUnlockRequest"
     },
     {
+      "path": "/sandboxPerm/sandboxV3/battleFinish",
+      "envelope": "delta",
+      "request": "SandboxV3BattleFinishRequest",
+      "response": "SandboxV3BattleFinishResponse",
+      "request_base": "CommonFinishBattleRequest",
+      "response_base": "CommonFinishBattleResponse",
+      "request_fields": [
+        {
+          "name": "topicId",
+          "ty": "string"
+        },
+        {
+          "name": "sandboxV3Data",
+          "ty": "SandboxV3BattleFinishData"
+        },
+        {
+          "name": "data",
+          "ty": "string"
+        },
+        {
+          "name": "battleData",
+          "ty": "BattleDataInRequest"
+        }
+      ],
+      "response_fields": [
+        {
+          "name": "result",
+          "ty": "int"
+        },
+        {
+          "name": "apFailReturn",
+          "ty": "int"
+        },
+        {
+          "name": "itemReturn",
+          "ty": "List<RewardModel>"
+        },
+        {
+          "name": "rewards",
+          "ty": "List<RewardModel>"
+        },
+        {
+          "name": "unusualRewards",
+          "ty": "List<RewardModel>"
+        },
+        {
+          "name": "overrideRewards",
+          "ty": "List<RewardModel>"
+        },
+        {
+          "name": "additionalRewards",
+          "ty": "List<RewardModel>"
+        },
+        {
+          "name": "diamondMaterialRewards",
+          "ty": "List<RewardModel>"
+        },
+        {
+          "name": "furnitureRewards",
+          "ty": "List<RewardModel>"
+        },
+        {
+          "name": "playerDataDelta",
+          "ty": "PlayerDataDelta"
+        }
+      ],
+      "evidence": "PC SandboxV3Service.BATTLE_FINISH / SandboxV3BattleFinishRequest / SandboxV3BattleFinishResponse"
+    },
+    {
+      "path": "/sandboxPerm/sandboxV3/battleStart",
+      "envelope": "delta",
+      "request": "SandboxV3BattleStartRequest",
+      "response": "SandboxV3BattleStartResponse",
+      "request_base": "Object",
+      "response_base": "CommonStartBattleResponse",
+      "request_fields": [
+        {
+          "name": "topicId",
+          "ty": "string"
+        }
+      ],
+      "response_fields": [
+        {
+          "name": "result",
+          "ty": "int"
+        },
+        {
+          "name": "battleId",
+          "ty": "string"
+        },
+        {
+          "name": "battleShopId",
+          "ty": "string"
+        },
+        {
+          "name": "playerDataDelta",
+          "ty": "PlayerDataDelta"
+        }
+      ],
+      "evidence": "PC SandboxV3Service.BATTLE_START / SandboxV3BattleStartRequest / SandboxV3BattleStartResponse"
+    },
+    {
+      "path": "/sandboxPerm/sandboxV3/changeDefend",
+      "envelope": "delta",
+      "request": "SandboxV3ChangeDefendRequest",
+      "response": "SandboxV3ChangeDefendResponse",
+      "request_base": "Object",
+      "response_base": "PlayerDeltaResponse",
+      "request_fields": [
+        {
+          "name": "topicId",
+          "ty": "string"
+        },
+        {
+          "name": "zoneId",
+          "ty": "string"
+        },
+        {
+          "name": "operate",
+          "ty": "int"
+        },
+        {
+          "name": "chars",
+          "ty": "List<int>"
+        }
+      ],
+      "response_fields": [
+        {
+          "name": "playerDataDelta",
+          "ty": "PlayerDataDelta"
+        }
+      ],
+      "evidence": "PC SandboxV3Service.CHANGE_DEFEND / SandboxV3ChangeDefendRequest / SandboxV3ChangeDefendResponse"
+    },
+    {
+      "path": "/sandboxPerm/sandboxV3/chooseBand",
+      "envelope": "delta",
+      "request": "SandboxV3ChooseBandRequest",
+      "response": "SandboxV3ChooseBandResponse",
+      "request_base": "Object",
+      "response_base": "PlayerDeltaResponse",
+      "request_fields": [
+        {
+          "name": "topicId",
+          "ty": "string"
+        },
+        {
+          "name": "bandId",
+          "ty": "string"
+        }
+      ],
+      "response_fields": [
+        {
+          "name": "playerDataDelta",
+          "ty": "PlayerDataDelta"
+        }
+      ],
+      "evidence": "PC SandboxV3Service.CHOOSE_BAND / SandboxV3ChooseBandRequest / SandboxV3ChooseBandResponse"
+    },
+    {
+      "path": "/sandboxPerm/sandboxV3/createGame",
+      "envelope": "delta",
+      "request": "SandboxV3CreateGameRequest",
+      "response": "SandboxV3CreateGameResponse",
+      "request_base": "Object",
+      "response_base": "PlayerDeltaResponse",
+      "request_fields": [
+        {
+          "name": "topicId",
+          "ty": "string"
+        },
+        {
+          "name": "nodeId",
+          "ty": "string"
+        },
+        {
+          "name": "difficultyId",
+          "ty": "string"
+        }
+      ],
+      "response_fields": [
+        {
+          "name": "playerDataDelta",
+          "ty": "PlayerDataDelta"
+        }
+      ],
+      "evidence": "PC SandboxV3Service.CREATE_GAME / SandboxV3CreateGameRequest / SandboxV3CreateGameResponse"
+    },
+    {
+      "path": "/sandboxPerm/sandboxV3/dailyRecruit",
+      "envelope": "delta",
+      "request": "SandboxV3DayPassRecruitRequest",
+      "response": "SandboxV3DayPassRecruitResponse",
+      "request_base": "Object",
+      "response_base": "PlayerDeltaResponse",
+      "request_fields": [
+        {
+          "name": "topicId",
+          "ty": "string"
+        },
+        {
+          "name": "ownChar",
+          "ty": "RequestSquadSlot"
+        },
+        {
+          "name": "thirdChar",
+          "ty": "SandboxV3DayPassRecruitThirdCharData"
+        }
+      ],
+      "response_fields": [
+        {
+          "name": "playerDataDelta",
+          "ty": "PlayerDataDelta"
+        }
+      ],
+      "evidence": "PC SandboxV3Service.DAILY_RECRUIT / SandboxV3DayPassRecruitRequest / SandboxV3DayPassRecruitResponse"
+    },
+    {
+      "path": "/sandboxPerm/sandboxV3/eatFood",
+      "envelope": "delta",
+      "request": "SandboxV3EatFoodRequest",
+      "response": "SandboxV3EatFoodResponse",
+      "request_base": "Object",
+      "response_base": "PlayerDeltaResponse",
+      "request_fields": [
+        {
+          "name": "topicId",
+          "ty": "string"
+        },
+        {
+          "name": "charInstId",
+          "ty": "int"
+        },
+        {
+          "name": "cookbook",
+          "ty": "string"
+        },
+        {
+          "name": "sub",
+          "ty": "List<string>"
+        }
+      ],
+      "response_fields": [
+        {
+          "name": "playerDataDelta",
+          "ty": "PlayerDataDelta"
+        }
+      ],
+      "evidence": "PC SandboxV3Service.EAT_FOOD / SandboxV3EatFoodRequest / SandboxV3EatFoodResponse"
+    },
+    {
+      "path": "/sandboxPerm/sandboxV3/eventChoice",
+      "envelope": "delta",
+      "request": "SandboxV3EventChoiceRequest",
+      "response": "SandboxV3EventChoiceResponse",
+      "request_base": "Object",
+      "response_base": "PlayerDeltaResponse",
+      "request_fields": [
+        {
+          "name": "topicId",
+          "ty": "string"
+        },
+        {
+          "name": "choiceId",
+          "ty": "string"
+        },
+        {
+          "name": "charList",
+          "ty": "List<int>"
+        }
+      ],
+      "response_fields": [
+        {
+          "name": "items",
+          "ty": "List<SandboxV3RspGainItem>"
+        },
+        {
+          "name": "finish",
+          "ty": "bool"
+        },
+        {
+          "name": "playerDataDelta",
+          "ty": "PlayerDataDelta"
+        }
+      ],
+      "evidence": "PC SandboxV3Service.EVENT_CHOICE / SandboxV3EventChoiceRequest / SandboxV3EventChoiceResponse"
+    },
+    {
+      "path": "/sandboxPerm/sandboxV3/getDailyRecruitList",
+      "envelope": "delta",
+      "request": "SandboxV3GetDayPassRecruitListRequest",
+      "response": "SandboxV3GetDayPassRecruitListResponse",
+      "request_base": "Object",
+      "response_base": "PlayerDeltaResponse",
+      "request_fields": [
+        {
+          "name": "topicId",
+          "ty": "string"
+        },
+        {
+          "name": "refresh",
+          "ty": "bool"
+        }
+      ],
+      "response_fields": [
+        {
+          "name": "subProfessionList",
+          "ty": "List<string>"
+        },
+        {
+          "name": "tempCharList",
+          "ty": "List<PlayerSandboxV3CurrentChar>"
+        },
+        {
+          "name": "rookieCharList",
+          "ty": "List<PlayerSandboxV3CurrentChar>"
+        },
+        {
+          "name": "playerDataDelta",
+          "ty": "PlayerDataDelta"
+        }
+      ],
+      "evidence": "PC SandboxV3Service.GET_DAY_PASS_RECRUIT_LIST / SandboxV3GetDayPassRecruitListRequest / SandboxV3GetDayPassRecruitListResponse"
+    },
+    {
+      "path": "/sandboxPerm/sandboxV3/giveUpGame",
+      "envelope": "delta",
+      "request": "SandboxV3GiveUpGameRequest",
+      "response": "SandboxV3GiveUpGameResponse",
+      "request_base": "Object",
+      "response_base": "PlayerDeltaResponse",
+      "request_fields": [
+        {
+          "name": "topicId",
+          "ty": "string"
+        }
+      ],
+      "response_fields": [
+        {
+          "name": "playerDataDelta",
+          "ty": "PlayerDataDelta"
+        }
+      ],
+      "evidence": "PC SandboxV3Service.GIVE_UP_GAME / SandboxV3GiveUpGameRequest / SandboxV3GiveUpGameResponse"
+    },
+    {
+      "path": "/sandboxPerm/sandboxV3/homeEnter",
+      "envelope": "delta",
+      "request": "SandboxV3EnterBaseRequest",
+      "response": "SandboxV3EnterBaseResponse",
+      "request_base": "Object",
+      "response_base": "PlayerDeltaResponse",
+      "request_fields": [
+        {
+          "name": "topicId",
+          "ty": "string"
+        }
+      ],
+      "response_fields": [
+        {
+          "name": "playerDataDelta",
+          "ty": "PlayerDataDelta"
+        }
+      ],
+      "evidence": "PC SandboxV3Service.HOME_ENTER / SandboxV3EnterBaseRequest / SandboxV3EnterBaseResponse"
+    },
+    {
+      "path": "/sandboxPerm/sandboxV3/homeSave",
+      "envelope": "delta",
+      "request": "SandboxV3BuildOut",
+      "response": "SandboxV3BuildSaveResponse",
+      "request_base": "Object",
+      "response_base": "PlayerDeltaResponse",
+      "request_fields": [
+        {
+          "name": "topicId",
+          "ty": "string"
+        },
+        {
+          "name": "operation",
+          "ty": "List<BuildOperation>"
+        },
+        {
+          "name": "catchedAnimals",
+          "ty": "List<AnimalInfo>"
+        },
+        {
+          "name": "derivedItem",
+          "ty": "Dictionary<string, int>"
+        },
+        {
+          "name": "placeScore",
+          "ty": "Dictionary<string, int>"
+        },
+        {
+          "name": "npcOutput",
+          "ty": "List<NPCOutput>"
+        }
+      ],
+      "response_fields": [
+        {
+          "name": "playerDataDelta",
+          "ty": "PlayerDataDelta"
+        }
+      ],
+      "evidence": "PC SandboxV3Service.HOME_SAVE / SandboxV3BuildOut / SandboxV3BuildSaveResponse"
+    },
+    {
+      "path": "/sandboxPerm/sandboxV3/homeShopBuy",
+      "envelope": "delta",
+      "request": "SandboxV3BaseShopBuyRequest",
+      "response": "SandboxV3BaseShopBuyResponse",
+      "request_base": "Object",
+      "response_base": "PlayerDeltaResponse",
+      "request_fields": [
+        {
+          "name": "topicId",
+          "ty": "string"
+        },
+        {
+          "name": "goodId",
+          "ty": "string"
+        },
+        {
+          "name": "count",
+          "ty": "int"
+        }
+      ],
+      "response_fields": [
+        {
+          "name": "items",
+          "ty": "List<SandboxV3RspGainItem>"
+        },
+        {
+          "name": "playerDataDelta",
+          "ty": "PlayerDataDelta"
+        }
+      ],
+      "evidence": "PC SandboxV3Service.BASE_SHOP_BUY / SandboxV3BaseShopBuyRequest / SandboxV3BaseShopBuyResponse"
+    },
+    {
+      "path": "/sandboxPerm/sandboxV3/homeShopSell",
+      "envelope": "delta",
+      "request": "SandboxV3BaseShopSellRequest",
+      "response": "SandboxV3BaseShopSellResponse",
+      "request_base": "Object",
+      "response_base": "PlayerDeltaResponse",
+      "request_fields": [
+        {
+          "name": "topicId",
+          "ty": "string"
+        },
+        {
+          "name": "itemId",
+          "ty": "string"
+        },
+        {
+          "name": "count",
+          "ty": "int"
+        }
+      ],
+      "response_fields": [
+        {
+          "name": "items",
+          "ty": "List<SandboxV3RspGainItem>"
+        },
+        {
+          "name": "playerDataDelta",
+          "ty": "PlayerDataDelta"
+        }
+      ],
+      "evidence": "PC SandboxV3Service.BASE_SHOP_SELL / SandboxV3BaseShopSellRequest / SandboxV3BaseShopSellResponse"
+    },
+    {
+      "path": "/sandboxPerm/sandboxV3/homeUpgrade",
+      "envelope": "delta",
+      "request": "SandboxV3HomeUpgradeRequest",
+      "response": "SandboxV3HomeUpgradeResponse",
+      "request_base": "Object",
+      "response_base": "PlayerDeltaResponse",
+      "request_fields": [
+        {
+          "name": "topicId",
+          "ty": "string"
+        }
+      ],
+      "response_fields": [
+        {
+          "name": "items",
+          "ty": "List<ItemGet>"
+        },
+        {
+          "name": "playerDataDelta",
+          "ty": "PlayerDataDelta"
+        }
+      ],
+      "evidence": "PC SandboxV3Service.HOME_UPGRADE / SandboxV3HomeUpgradeRequest / SandboxV3HomeUpgradeResponse"
+    },
+    {
+      "path": "/sandboxPerm/sandboxV3/initRecruit",
+      "envelope": "delta",
+      "request": "SandboxV3InitRecruitRequest",
+      "response": "SandboxV3InitRecruitResponse",
+      "request_base": "Object",
+      "response_base": "PlayerDeltaResponse",
+      "request_fields": [
+        {
+          "name": "topicId",
+          "ty": "string"
+        },
+        {
+          "name": "ownChars",
+          "ty": "List<RequestSquadSlot>"
+        },
+        {
+          "name": "assistFriend",
+          "ty": "SquadFriendData"
+        }
+      ],
+      "response_fields": [
+        {
+          "name": "playerDataDelta",
+          "ty": "PlayerDataDelta"
+        }
+      ],
+      "evidence": "PC SandboxV3Service.INIT_RECRUIT / SandboxV3InitRecruitRequest / SandboxV3InitRecruitResponse"
+    },
+    {
+      "path": "/sandboxPerm/sandboxV3/nextDay",
+      "envelope": "delta",
+      "request": "SandboxV3NextDayRequest",
+      "response": "SandboxV3NextDayResponse",
+      "request_base": "Object",
+      "response_base": "PlayerDeltaResponse",
+      "request_fields": [
+        {
+          "name": "topicId",
+          "ty": "string"
+        }
+      ],
+      "response_fields": [
+        {
+          "name": "playerDataDelta",
+          "ty": "PlayerDataDelta"
+        }
+      ],
+      "evidence": "PC SandboxV3Service.NEXT_DAY / SandboxV3NextDayRequest / SandboxV3NextDayResponse"
+    },
+    {
+      "path": "/sandboxPerm/sandboxV3/productionHarvest",
+      "envelope": "delta",
+      "request": "SandboxV3HarvestRequest",
+      "response": "SandboxV3HarvestResponse",
+      "request_base": "Object",
+      "response_base": "PlayerDeltaResponse",
+      "request_fields": [
+        {
+          "name": "topicId",
+          "ty": "string"
+        }
+      ],
+      "response_fields": [
+        {
+          "name": "playerDataDelta",
+          "ty": "PlayerDataDelta"
+        }
+      ],
+      "evidence": "PC SandboxV3Service.HARVEST / SandboxV3HarvestRequest / SandboxV3HarvestResponse"
+    },
+    {
+      "path": "/sandboxPerm/sandboxV3/productionRefresh",
+      "envelope": "delta",
+      "request": "SandboxV3RefreshHarvestRequest",
+      "response": "SandboxV3RefreshHarvestResponse",
+      "request_base": "Object",
+      "response_base": "PlayerDeltaResponse",
+      "request_fields": [
+        {
+          "name": "topicId",
+          "ty": "string"
+        }
+      ],
+      "response_fields": [
+        {
+          "name": "playerDataDelta",
+          "ty": "PlayerDataDelta"
+        }
+      ],
+      "evidence": "PC SandboxV3Service.REFRESH_HARVEST / SandboxV3RefreshHarvestRequest / SandboxV3RefreshHarvestResponse"
+    },
+    {
+      "path": "/sandboxPerm/sandboxV3/settleGame",
+      "envelope": "delta",
+      "request": "SandboxV3SettleGameRequest",
+      "response": "SandboxV3SettleGameResponse",
+      "request_base": "Object",
+      "response_base": "PlayerDeltaResponse",
+      "request_fields": [
+        {
+          "name": "topicId",
+          "ty": "string"
+        }
+      ],
+      "response_fields": [
+        {
+          "name": "score",
+          "ty": "SandboxV3SettleGameScore"
+        },
+        {
+          "name": "reward",
+          "ty": "SandboxV3SettleReward"
+        },
+        {
+          "name": "detail",
+          "ty": "SandboxV3SettleDetail"
+        },
+        {
+          "name": "playerDataDelta",
+          "ty": "PlayerDataDelta"
+        }
+      ],
+      "evidence": "PC SandboxV3Service.SETTLE_GAME / SandboxV3SettleGameRequest / SandboxV3SettleGameResponse"
+    },
+    {
+      "path": "/sandboxPerm/sandboxV3/shopBuy",
+      "envelope": "delta",
+      "request": "SandboxV3ShopBuyRequest",
+      "response": "SandboxV3ShopBuyResponse",
+      "request_base": "Object",
+      "response_base": "PlayerDeltaResponse",
+      "request_fields": [
+        {
+          "name": "topicId",
+          "ty": "string"
+        },
+        {
+          "name": "index",
+          "ty": "int"
+        },
+        {
+          "name": "count",
+          "ty": "int"
+        }
+      ],
+      "response_fields": [
+        {
+          "name": "items",
+          "ty": "List<SandboxV3RspGainItem>"
+        },
+        {
+          "name": "playerDataDelta",
+          "ty": "PlayerDataDelta"
+        }
+      ],
+      "evidence": "PC SandboxV3Service.SHOP_BUY / SandboxV3ShopBuyRequest / SandboxV3ShopBuyResponse"
+    },
+    {
+      "path": "/sandboxPerm/sandboxV3/shopBuyRecruit",
+      "envelope": "delta",
+      "request": "SandboxV3ShopBuyRecruitRequest",
+      "response": "SandboxV3ShopBuyRecruitResponse",
+      "request_base": "Object",
+      "response_base": "PlayerDeltaResponse",
+      "request_fields": [
+        {
+          "name": "topicId",
+          "ty": "string"
+        }
+      ],
+      "response_fields": [
+        {
+          "name": "playerDataDelta",
+          "ty": "PlayerDataDelta"
+        }
+      ],
+      "evidence": "PC SandboxV3Service.SHOP_BUY_RECRUIT / SandboxV3ShopBuyRecruitRequest / SandboxV3ShopBuyRecruitResponse"
+    },
+    {
+      "path": "/sandboxPerm/sandboxV3/shopRefresh",
+      "envelope": "delta",
+      "request": "SandboxV3ShopRefreshRequest",
+      "response": "SandboxV3ShopRefreshResponse",
+      "request_base": "Object",
+      "response_base": "PlayerDeltaResponse",
+      "request_fields": [
+        {
+          "name": "topicId",
+          "ty": "string"
+        }
+      ],
+      "response_fields": [
+        {
+          "name": "playerDataDelta",
+          "ty": "PlayerDataDelta"
+        }
+      ],
+      "evidence": "PC SandboxV3Service.SHOP_REFRESH / SandboxV3ShopRefreshRequest / SandboxV3ShopRefreshResponse"
+    },
+    {
+      "path": "/sandboxPerm/sandboxV3/shopSell",
+      "envelope": "delta",
+      "request": "SandboxV3ShopSellRequest",
+      "response": "SandboxV3ShopSellResponse",
+      "request_base": "Object",
+      "response_base": "PlayerDeltaResponse",
+      "request_fields": [
+        {
+          "name": "topicId",
+          "ty": "string"
+        },
+        {
+          "name": "itemId",
+          "ty": "string"
+        },
+        {
+          "name": "count",
+          "ty": "int"
+        }
+      ],
+      "response_fields": [
+        {
+          "name": "items",
+          "ty": "List<SandboxV3RspGainItem>"
+        },
+        {
+          "name": "playerDataDelta",
+          "ty": "PlayerDataDelta"
+        }
+      ],
+      "evidence": "PC SandboxV3Service.SHOP_SELL / SandboxV3ShopSellRequest / SandboxV3ShopSellResponse"
+    },
+    {
+      "path": "/sandboxPerm/sandboxV3/switchMode",
+      "envelope": "delta",
+      "request": "SandboxV3SwitchModeRequest",
+      "response": "SandboxV3SwitchModeResponse",
+      "request_base": "Object",
+      "response_base": "PlayerDeltaResponse",
+      "request_fields": [
+        {
+          "name": "topicId",
+          "ty": "string"
+        },
+        {
+          "name": "modeId",
+          "ty": "string"
+        }
+      ],
+      "response_fields": [
+        {
+          "name": "playerDataDelta",
+          "ty": "PlayerDataDelta"
+        }
+      ],
+      "evidence": "PC SandboxV3Service.SWITCH_MODE / SandboxV3SwitchModeRequest / SandboxV3SwitchModeResponse"
+    },
+    {
+      "path": "/sandboxPerm/sandboxV3/unlockTech",
+      "envelope": "delta",
+      "request": "SandboxV3UnlockTechRequest",
+      "response": "SandboxV3UnlockTechResponse",
+      "request_base": "Object",
+      "response_base": "PlayerDeltaResponse",
+      "request_fields": [
+        {
+          "name": "topicId",
+          "ty": "string"
+        },
+        {
+          "name": "techId",
+          "ty": "string"
+        }
+      ],
+      "response_fields": [
+        {
+          "name": "playerDataDelta",
+          "ty": "PlayerDataDelta"
+        }
+      ],
+      "evidence": "PC SandboxV3Service.UNLOCK_TECH / SandboxV3UnlockTechRequest / SandboxV3UnlockTechResponse"
+    },
+    {
       "path": "/share/confirmShareMission",
       "request": "ConfirmShareMissionRequest",
       "response": "ConfirmShareMissionResponse",
