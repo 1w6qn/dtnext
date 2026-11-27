@@ -2452,6 +2452,35 @@ async fn handle_inner(
             .await;
             Ok(shard_reply(out, endpoint.status))
         }
+        Handler::BindBirthday => {
+            let Ok(req) = dtnext_contract::request::BirthdaySettingRequest::parse(&body) else {
+                return Ok(bad_request());
+            };
+            let now = clock.server_time_seconds();
+            let out = send_to_shard(&state, &uid, |reply| ShardRequest::BindBirthday {
+                uid: uid.clone(),
+                now,
+                month: req.month,
+                day: req.day,
+                reply,
+            })
+            .await;
+            Ok(shard_reply(out, endpoint.status))
+        }
+        Handler::ConfirmShareMission => {
+            let Ok(req) = dtnext_contract::request::ConfirmShareMissionRequest::parse(&body) else {
+                return Ok(bad_request());
+            };
+            let now = clock.server_time_seconds();
+            let out = send_to_shard(&state, &uid, |reply| ShardRequest::ConfirmShareMission {
+                uid: uid.clone(),
+                now,
+                share_mission_id: req.share_mission_id,
+                reply,
+            })
+            .await;
+            Ok(shard_reply(out, endpoint.status))
+        }
         Handler::SetFriendPrivate => {
             let Ok(req) = dtnext_contract::request::SetFriendPrivateRequest::parse(&body) else {
                 return Ok(bad_request());

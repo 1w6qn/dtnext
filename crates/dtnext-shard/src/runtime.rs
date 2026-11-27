@@ -1050,6 +1050,12 @@ pub(super) fn run_shard(
                 let out = worker.set_background(&uid, now, &bg_id);
                 let _ = reply.send(out);
             }
+            ShardRequest::BindBirthday { uid, now, month, day, reply } => {
+                let _ = reply.send(worker.bind_birthday(&uid, now, month, day));
+            }
+            ShardRequest::ConfirmShareMission { uid, now, share_mission_id, reply } => {
+                let _ = reply.send(worker.confirm_share_mission(&uid, now, &share_mission_id));
+            }
             ShardRequest::SetFriendPrivate { uid, now, enabled, reply } => {
                 let _ = reply.send(worker.set_friend_private(&uid, now, enabled));
             }

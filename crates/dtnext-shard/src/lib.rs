@@ -2207,6 +2207,26 @@ impl ShardWorker {
     }
 
     /// 模块 #7：/setting/perf/setLowPower（先写 WAL，再写低电量开关）。
+    fn bind_birthday(&mut self, uid: &str, now: i64, month: i64, day: i64) -> ShardResult {
+        self.commit_user_request_checked(uid, now, persist::OP_BIND_BIRTHDAY, |player, _| {
+            dtnext_rules::birthday::bind_birthday(&mut player.player, month, day)?;
+            let part = player.take_delta_part();
+            Self::tower_bytes(response::bind_birthday_body(part.as_bytes()))
+        })
+    }
+
+    fn confirm_share_mission(&mut self, uid: &str, now: i64, share_mission_id: &str) -> ShardResult {
+        self.commit_user_request_checked(uid, now, persist::OP_CONFIRM_SHARE_MISSION, |player, package| {
+            let package = package.ok_or_else(|| ShardError::unavailable("分享任务数据未加载"))?;
+            let items = dtnext_rules::share::confirm_share_mission(
+                &mut player.player, package, now, share_mission_id,
+            )?;
+            let items = serde_json::to_vec(&items).map_err(|err| ShardError::internal(err.to_string()))?;
+            let part = player.take_delta_part();
+            Self::tower_bytes(response::confirm_share_mission_body(&items, part.as_bytes()))
+        })
+    }
+
     fn set_friend_private(&mut self, uid: &str, now: i64, enabled: bool) -> ShardResult {
         self.commit_user_request_checked(uid, now, persist::OP_SET_FRIEND_PRIVATE, |player, _| {
             dtnext_rules::social_profile::set_friend_private(&mut player.player, enabled)?;
