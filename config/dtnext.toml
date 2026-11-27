@@ -48,6 +48,11 @@ on_start = true
 # 缺网时保留已校验的旧发布；true 时更新失败则不启动。
 required = false
 
+# 奇象巡展画像人工审核；需独立随机令牌，省略时审核入口关闭。
+# arkhub_pixel_review_token_env = "DTNEXT_ARKHUB_PIXEL_REVIEW_TOKEN"
+# 反向代理终止 TLS 时可设置客户端可访问的下载源站。
+# arkhub_pixel_public_origin = "https://game.example.com"
+
 [log]
 filter = "info"
 

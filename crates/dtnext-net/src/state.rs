@@ -41,6 +41,8 @@ pub struct ServerState {
     pub(crate) external_pay: Option<crate::server::external_pay::Gateway>,
     survey_urls: std::collections::BTreeMap<String, url::Url>,
     arkhub: crate::arkhub::Gateway,
+    arkhub_pixel_review_token: Option<[u8; 32]>,
+    pub(crate) arkhub_pixel_public_origin: Option<url::Url>,
     autochess: Option<(u16, Option<String>)>,
     enemy_duel: crate::enemy_duel::Gateway,
     multiplay: crate::multiplay::Gateway,
@@ -69,6 +71,8 @@ impl ServerState {
             external_pay: None,
             survey_urls: Default::default(),
             arkhub: crate::arkhub::Gateway::default(),
+            arkhub_pixel_review_token: None,
+            arkhub_pixel_public_origin: None,
             autochess: None,
             enemy_duel: crate::enemy_duel::Gateway::default(),
             multiplay: crate::multiplay::Gateway::default(),
@@ -119,6 +123,41 @@ impl ServerState {
     pub fn with_arkhub(mut self, port: u16, host: Option<String>) -> Self {
         self.arkhub = crate::arkhub::Gateway::new(port, host);
         self
+    }
+
+    pub fn with_arkhub_pixel_review(mut self, env: Option<&str>, origin: Option<&str>) -> dtnext_core::Result<Self> {
+        use sha2::{Digest, Sha256};
+        if let Some(env) = env {
+            let token = std::env::var(env).ok().filter(|value| {
+                (32..=256).contains(&value.len()) &&
+                    value.bytes().all(|c| c.is_ascii_alphanumeric() || matches!(c, b'-' | b'_'))
+            }).ok_or_else(|| dtnext_core::Error::config("奇象巡展画像审核凭据无效"))?;
+            if token == self.secret {
+                return Err(dtnext_core::Error::config("画像审核凭据不得与游戏凭据相同"));
+            }
+            self.arkhub_pixel_review_token = Some(Sha256::digest(token).into());
+        }
+        if let Some(origin) = origin {
+            let parsed = url::Url::parse(origin).ok().filter(|url| {
+                matches!(url.scheme(), "http" | "https") && url.host().is_some()
+                    && url.username().is_empty() && url.password().is_none()
+                    && url.path() == "/" && url.query().is_none() && url.fragment().is_none()
+            }).ok_or_else(|| dtnext_core::Error::config("画像公开源站必须为 HTTP(S) origin"))?;
+            self.arkhub_pixel_public_origin = Some(parsed);
+        }
+        Ok(self)
+    }
+
+    pub(crate) fn arkhub_pixel_reviewer(&self, headers: &http::HeaderMap) -> bool {
+        use sha2::{Digest, Sha256};
+        use subtle::ConstantTimeEq;
+        let mut values = headers.get_all(http::header::AUTHORIZATION).iter();
+        let token = values.next().and_then(|value| value.to_str().ok())
+            .and_then(|value| value.strip_prefix("Bearer "));
+        token.zip(self.arkhub_pixel_review_token).is_some_and(|(token, expected)| {
+            let actual: [u8; 32] = Sha256::digest(token).into();
+            values.next().is_none() && actual.ct_eq(&expected).into()
+        })
     }
 
     pub(crate) fn arkhub(&self) -> &crate::arkhub::Gateway {

@@ -153,36 +153,7 @@ pub fn execute(
             write(state, &hub("squads"), json!(squads))?;
             json!({})
         }
-        "reviewPixelArt" => {
-            let items = args["items"]
-                .as_array()
-                .filter(|items| items.len() <= 100)
-                .ok_or_else(invalid)?;
-            let mut reviewed = state
-                .get(&hub("reviewedPixelArts"))
-                .and_then(|v| v.as_object().cloned())
-                .unwrap_or_default();
-            for item in items {
-                let uid = text(item, "uid", 64)?;
-                let id = item["pixel_art_id"]
-                    .as_u64()
-                    .filter(|n| *n > 0)
-                    .ok_or_else(invalid)?;
-                let status = item["status"]
-                    .as_i64()
-                    .and_then(|n| i32::try_from(n).ok())
-                    .ok_or_else(invalid)?;
-                if uid.is_empty() {
-                    return Err(invalid());
-                }
-                reviewed.insert(id.to_string(), json!({"uid": uid, "status": status}));
-            }
-            if reviewed.len() > 1000 {
-                return Err(invalid());
-            }
-            write(state, &hub("reviewedPixelArts"), Value::Object(reviewed))?;
-            json!({"code": 0, "message": ""})
-        }
+
         "report" => {
             let target = text(args, "uid", 64)?;
             let reasons = args["reasons"]
@@ -391,6 +362,7 @@ fn pixel_state(
                     return Err(RuleError::bad_request("画像发布次数已用完"));
                 }
                 image["published"] = json!(true);
+                image["reviewStatus"] = json!(1);
                 image["publishedAt"] = json!(now);
                 write(state, &album, image.clone())?;
                 write(
@@ -414,6 +386,8 @@ fn pixel_state(
         }
         "deletePixelArt" => {
             state.remove_value(&album).map_err(internal)?;
+            state.remove_value_with_delta(&["activity", "ARK_HUB", ACTIVITY_ID, "reviewedPixelArts", &id])
+                .map_err(internal)?;
             clear_pixel_selection(state, "setPixelArtDisplay", &id)?;
             clear_pixel_selection(state, "setPixelArtAlbumDisplay", &id)?;
             Ok(pixel_display(state))
@@ -457,8 +431,7 @@ fn pixel_state(
                 "collectors",
                 collector,
             ];
-            let published = ["dnExt", "arkhub", "album", id.as_str(), "published"];
-            if state.get(&published) != Some(json!(true)) {
+            if !state.get(&album).is_some_and(|row| pixel_public(&row)) {
                 return Err(invalid());
             }
             if state.get(&seen).is_none() {
@@ -480,7 +453,7 @@ fn pixel_state(
                     id == "0"
                         || state
                             .get(&album)
-                            .is_some_and(|row| row["published"] == true)
+                            .is_some_and(|row| pixel_public(&row))
                 }
                 "setPixelArtAlbumDisplay" => {
                     id == "0" || state.get(&album).is_some() || state.get(&collection).is_some()
@@ -494,6 +467,37 @@ fn pixel_state(
             Ok(pixel_display(state))
         }
     }
+}
+
+/// 客户端 PixelMapStatus：0 草稿、1 审核中、2 未通过、3 已通过。
+pub fn pixel_status(row: &Value) -> u64 {
+    row["reviewStatus"].as_u64().filter(|status| *status <= 3)
+        .unwrap_or(if row["published"] == true { 3 } else { 0 })
+}
+
+pub fn pixel_public(row: &Value) -> bool {
+    row["published"] == true && pixel_status(row) == 3
+}
+
+/// 更新作者存档中的画像与审核结果；分片须与二进制记录原子提交。
+pub fn review_pixel_art(
+    state: &mut PlayerState, uid: &str, id: u64, status: u64,
+) -> Result<Value, RuleError> {
+    if !matches!(status, 2 | 3) {
+        return Err(invalid());
+    }
+    let key = id.to_string();
+    let path = ["dnExt", "arkhub", "album", key.as_str()];
+    let mut row = state.get(&path).filter(|row| row["published"] == true).ok_or_else(invalid)?;
+    row["reviewStatus"] = json!(status);
+    write(state, &path, row.clone())?;
+    write(state, &["activity", "ARK_HUB", ACTIVITY_ID, "reviewedPixelArts", &key],
+        json!({"uid": uid, "status": status}))?;
+    if status == 2 {
+        clear_pixel_selection(state, "setPixelArtDisplay", &key)?;
+        clear_pixel_selection(state, "setPixelArtAlbumDisplay", &key)?;
+    }
+    Ok(row)
 }
 
 fn clear_pixel_selection(state: &mut PlayerState, action: &str, id: &str) -> Result<(), RuleError> {
@@ -519,7 +523,7 @@ fn pixel_display(state: &mut PlayerState) -> Value {
     let published = stored != 0
         && state
             .get(&["dnExt", "arkhub", "album", &stored.to_string()])
-            .is_some_and(|row| row["published"] == true);
+            .is_some_and(|row| pixel_public(&row));
     let display = if published { stored } else { 0 };
     json!({
         "displayPixelArtId": display,

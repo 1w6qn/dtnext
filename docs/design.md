@@ -49,7 +49,7 @@
 - redb 按 uid 和顶层分区保存基线，首次写全量，之后写持久化脏分区。分区和检查点持久化后才回收覆盖的 WAL。恢复时按分片检查点和玩家基线序号惰性重放日志尾部。`snapshot.bin` 和 `cold.log` 仅用于旧存档导入。见 [storage.rs](../crates/dtnext-shard/src/storage.rs) 和 [replay.rs](../crates/dtnext-shard/src/replay.rs)。
 - 常规 WAL 追加使用 `flush`，整档导入在回包前使用 `sync_all`。`append` 记录失败告警，`append_checked` 将错误交给调用者。写入失败后关闭写入器，等待恢复。见 [persist.rs](../crates/dtnext-shard/src/persist.rs) 和 [storage.rs](../crates/dtnext-shard/src/storage.rs)。
 - 邮件领取把玩家分区、恢复序号与邮箱行写入同一 redb 事务，成功后发布候选态。独立发放附件走 `OP_GRANT_MAIL_ITEMS`。支付确认通过 `OP_PAY_CONFIRM` 记录发货结果，恢复时同时更新玩家状态与订单行。见 [mail.rs](../crates/dtnext-shard/src/mail.rs) 和 [pay.rs](../crates/dtnext-shard/src/pay.rs)。
-- 奇象巡展画像和二进制记录由所属分片事务保存。跨分片生物交换先预留双方并校验候选态，再写 `arkhub-exchanges.redb` 的提交决定。双方各自提交分区与幂等标记，启动或后续请求可补做已决定的交换。两条路径都要求状态库可用。见 [arkhub.rs](../crates/dtnext-shard/src/arkhub.rs) 和 [交换提交](../crates/dtnext-shard/src/arkhub/exchange.rs)。
+- 奇象巡展画像和二进制记录由所属分片事务保存。跨分片生物交换先预留双方并校验候选态，再写 `arkhub-exchanges.redb` 的提交决定。双方各自提交分区与幂等标记，启动或后续请求可补做已决定的交换。两条路径都要求状态库可用。见 [arkhub.rs](../crates/dtnext-shard/src/arkhub.rs) 和 [交换提交](../crates/dtnext-shard/src/arkhub/exchange.rs)。 画像上传后属于草稿，申请发布后进入待审；审核通过才允许陌生人查看、公开展示和新增收藏。审核打回会撤销既有下载链接，作者可查看审核状态；历史无审核字段的已公开作品仍视为通过。参见[画像审核配置](#奇象巡展画像审核)。
 
 ## 9. 规则层
 
@@ -292,3 +292,10 @@ EP14 的探索和档案协议按 PC 2.7.91 声明及 2024 年国服状态核对�
 ### 模组任务
 
 任务将开战编队、职业形态和胜利战报与 `uniequip_table.MissionList` 匹配。进度归属自有干员，编成限制纳入助战。所需战报统计缺失时保留原值。结算上限取任务目标，进度写入 `equipment.missions` 与 WAL，首次达标发送 `equipmentMission`。见[规则](../crates/dtnext-rules/src/equipment_mission.rs)与[机制索引](kb/index.md#progression)。
+
+### 奇象巡展画像审核
+
+- 配置 arkhub_pixel_review_token_env 指向保存独立随机 Bearer 凭据的环境变量（至少 32 字符，只允许字母、数字、下划线、连字符）；默认关闭 /pixelArt/review。部署使用反向代理时可设置 arkhub_pixel_public_origin 为实际 HTTP(S) 源站。
+- 审核服务对 POST /pixelArt/review 发送 Authorization: Bearer 凭据和 JSON：{"items":[{"uid":"作者 UID","pixel_art_id":123,"status":3}]}。原生 PixelMapStatus 为 0 草稿、1 审核中、2 打回、3 通过；接口只接受审核结论 2 或 3。游戏账号无权调用，无自动内容审核。
+- 每批最多 100 个不同 ID，先校验全批归属和已提交状态；各画像与作者状态同一分片事务提交。跨分片不承诺批次事务，临时失败可重试，重复结论不会旋转链接或重复提示。
+- POST /activity/arkhub/getPixelArt 最多 100 个 uint64 ID，忽略无权访问或不存在的条目；作者可查看草稿及待审原图。可见的打回条目返回 isBanned=true 和空 URL；下载以当前状态核验，已经颁发的旧链接不会因重新审核而恢复。不回退到外部 CDN。

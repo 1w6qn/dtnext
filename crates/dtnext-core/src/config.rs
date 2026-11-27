@@ -11,6 +11,12 @@ pub struct Config {
     /// 客户端可达的 ArkHub 主机名。未指定时取游戏 HTTP 请求的 Host。
     #[serde(default)]
     pub arkhub_host: Option<String>,
+    /// 画像审核服务的独立 Bearer 凭据，通过环境变量注入；缺省不开放审核入口。
+    #[serde(default)]
+    pub arkhub_pixel_review_token_env: Option<String>,
+    /// 反代后的画像下载源站；不设置时回落到当前 HTTP 请求。
+    #[serde(default)]
+    pub arkhub_pixel_public_origin: Option<String>,
     #[serde(default)]
     pub autochess_listen: Option<String>,
     #[serde(default)]
@@ -225,6 +231,8 @@ impl Default for Config {
             listen: default_listen(),
             arkhub_listen: None,
             arkhub_host: None,
+            arkhub_pixel_review_token_env: None,
+            arkhub_pixel_public_origin: None,
             autochess_listen: None,
             autochess_host: None,
             autochess_season_path: None,
