@@ -2207,6 +2207,14 @@ impl ShardWorker {
     }
 
     /// 模块 #7：/setting/perf/setLowPower（先写 WAL，再写低电量开关）。
+    fn set_friend_private(&mut self, uid: &str, now: i64, enabled: bool) -> ShardResult {
+        self.commit_user_request_checked(uid, now, persist::OP_SET_FRIEND_PRIVATE, |player, _| {
+            dtnext_rules::social_profile::set_friend_private(&mut player.player, enabled)?;
+            let part = player.take_delta_part();
+            Self::tower_bytes(response::set_friend_private_body(part.as_bytes()))
+        })
+    }
+
     fn set_low_power(&mut self, uid: &str, now: i64, new_value: i64) -> ShardResult {
         self.player_mut(uid).map_err(anyhow_to_shard)?;
         let payload = serde_json::json!({ "newValue": new_value });

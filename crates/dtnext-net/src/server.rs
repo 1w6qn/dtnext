@@ -641,6 +641,7 @@ async fn handle_inner(
         | Handler::SetAssistCharList
         | Handler::SetCardShowMedal
         | Handler::BusinessCardEditNameCard
+        | Handler::GetNameCardWithStatus
         | Handler::BusinessCardGetOtherPlayerNameCard
         | Handler::QuestGetAssistList => {
             social_routes::dispatch(
@@ -2446,6 +2447,20 @@ async fn handle_inner(
                 uid: uid_for_shard,
                 now,
                 bg_id: req.bg_id,
+                reply,
+            })
+            .await;
+            Ok(shard_reply(out, endpoint.status))
+        }
+        Handler::SetFriendPrivate => {
+            let Ok(req) = dtnext_contract::request::SetFriendPrivateRequest::parse(&body) else {
+                return Ok(bad_request());
+            };
+            let now = clock.server_time_seconds();
+            let out = send_to_shard(&state, &uid, |reply| ShardRequest::SetFriendPrivate {
+                uid: uid.clone(),
+                now,
+                enabled: req.new_value != 0,
                 reply,
             })
             .await;

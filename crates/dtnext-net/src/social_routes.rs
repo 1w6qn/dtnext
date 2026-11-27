@@ -388,8 +388,20 @@ pub(super) async fn dispatch(
                 return Ok(social_bad_request("缺少好友 uid"));
             }
             let now = clock.server_time_seconds();
-            if let Err(response) = social_profiles(&state, std::slice::from_ref(&friend_id)).await {
-                return Ok(response);
+            if friend_id == uid {
+                return Ok(social_reject(&dtnext_social::SocialReject::SelfRequest));
+            }
+            let mut profiles = match social_profiles(&state, std::slice::from_ref(&friend_id)).await {
+                Ok(profiles) => profiles,
+                Err(response) => return Ok(response),
+            };
+            let Some(profile) = profiles.pop().and_then(|profile| {
+                serde_json::from_slice::<serde_json::Value>(&profile).ok()
+            }) else {
+                return Ok(service_unavailable());
+            };
+            if profile["friendPrivate"].as_bool() != Some(false) {
+                return Ok(social_bad_request("对方不接收好友申请"));
             }
             match state
                 .social()
@@ -930,6 +942,38 @@ pub(super) async fn dispatch(
             })
             .await;
             Ok(shard_reply(out, endpoint.status))
+        }
+
+        Handler::GetNameCardWithStatus => {
+            let Ok(req) = dtnext_contract::request::GetNameCardWithStatusRequest::parse(&body) else {
+                return Ok(bad_request());
+            };
+            if req.uid.is_empty() {
+                return Ok(social_bad_request("uid 不能为空"));
+            }
+            let profiles = match social_profiles_for(
+                &state,
+                &uid,
+                clock.server_time_seconds(),
+                std::slice::from_ref(&req.uid),
+                &[],
+            ).await {
+                Ok(profiles) => profiles,
+                Err(response) => return Ok(response),
+            };
+            let Some(name_card) = profiles.first() else {
+                return Ok(service_unavailable());
+            };
+            let friend_status = if req.uid == uid {
+                -1 // FriendStatus.NONE：自己没有好友关系。
+            } else {
+                state.social().read(|social| social.friend_status(&uid, &req.uid))
+            };
+            Ok(json_ok(dtnext_contract::response::get_name_card_with_status_body(
+                friend_status,
+                name_card,
+                dtnext_contract::encode::EMPTY_DELTA,
+            )))
         }
 
         Handler::BusinessCardGetOtherPlayerNameCard => {
