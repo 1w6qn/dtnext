@@ -752,6 +752,11 @@ pub(super) fn move_to_event(
     super::portal::visit_sky(state, &mut current, zone, &node_index, false)?;
     // 落点事件（BATTLE_SHOP / SCENE）。银行档位从 outer[theme].bank.reward 读。
     let event_index = next_event_index(state)?;
+    if theme == "rogue_5" {
+        super::jiyuan_copper::agent::grant_node_rewards(
+            state, pkg, &detail, &mut current, zone, &node_index, event_index, now,
+        )?;
+    }
     let phantom_before = (theme == "rogue_1")
         .then(|| (current["buff"].clone(), current["inventory"].clone()));
     if theme == "rogue_1" {

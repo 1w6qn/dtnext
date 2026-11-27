@@ -465,7 +465,7 @@ pub(in crate::rlv2) fn project_options(
     let candidates = if options.contains_key(flower) {
         [1, 2, 11]
     } else {
-        [8, 9, 12]
+        [9, 10, 12]
     };
     let active: Vec<_> = candidates
         .into_iter()
@@ -536,15 +536,8 @@ pub(in crate::rlv2) fn begin(
             return Err(RuleError::bad_request("钱盒里没有检定要求的币制"));
         }
     }
-    let inventory = &current["inventory"]["consumable"];
-    let count = 3
-        + inventory["rogue_5_draw_number"].as_i64().unwrap_or(0)
-        + inventory["rogue_5_copper_draw_num"].as_i64().unwrap_or(0);
-    let copper = pick_n(
-        random_seed,
-        &indexes,
-        (count.clamp(1, 6) as usize).min(indexes.len()),
-    );
+    let count = draw_count(&module, current)?.min(indexes.len());
+    let copper = pick_n(random_seed, &indexes, count);
     let counts = coin_counts(pkg, &coins, bag, &copper)?;
     let mut outcome = Outcome {
         scene: next_scene.into(),
@@ -600,30 +593,15 @@ pub(super) fn pending(state: &mut PlayerState, event: &Value) -> bool {
         .is_some_and(|index| crate::ext::ext_get(state, &[PATH, &[index]].concat()).is_some())
 }
 
-pub(in crate::rlv2) fn next_scene(
-    pkg: &Package,
-    current: &Value,
-    choice: &str,
-    now: i64,
-    event: &str,
-) -> Option<&'static str> {
+pub(in crate::rlv2) fn next_scene(choice: &str, now: i64, event: &str) -> Option<&'static str> {
     let draw = seed(now, THEME, &format!("divine-scene|{choice}|{event}"));
     let succeeds = rng_chance(&mut SeededRng::new(draw), 0.5);
     Some(match choice {
         "choice_ro5_spband_31" => "scene_ro5_spband_36",
         "choice_ro5_spband1_25" => "scene_ro5_spband1_31",
         "choice_ro5_spband_58" => "scene_ro5_spband_38",
-        "choice_ro5_chest_3" => {
-            let module = document(pkg, "Copper")?;
-            let coins = records(&module, "CopperData");
-            let bag = current["module"]["copper"]["bag"].as_object()?;
-            let counts = coin_counts(pkg, &coins, bag, bag.keys()).ok()?;
-            if counts.flower > 0 && (counts.hazard == 0 || succeeds) {
-                "scene_ro5_chest_2"
-            } else {
-                "scene_ro5_chest_3"
-            }
-        }
+        "choice_ro5_chest_3" if succeeds => "scene_ro5_chest_2",
+        "choice_ro5_chest_3" => "scene_ro5_chest_3",
         "choice_ro5_ent3_7" if succeeds => "scene_ro5_ent3_9",
         "choice_ro5_ent3_19" if succeeds => "scene_ro5_ent3_14",
         "choice_ro5_ent3_31" if succeeds => "scene_ro5_ent3_23",
@@ -830,17 +808,8 @@ pub(in crate::rlv2) fn followup(
     now: i64,
     event: &str,
 ) -> Result<bool, RuleError> {
-    if choice == "choice_ro5_lokk56_2" {
-        if !qualifies_for_yan_gate(pkg, current) {
-            return Err(RuleError::bad_request("需要招募至少四名炎国阵营干员"));
-        }
-        let wrath = match grade(current) {
-            12.. => "rogue_5_wrath_12_c",
-            6..=11 => "rogue_5_wrath_12_b",
-            _ => "rogue_5_wrath_12_a",
-        };
-        gain_wrath(state, pkg, current, wrath)?;
-        return Ok(true);
+    if choice == "choice_ro5_lokk56_2" && !qualifies_for_yan_gate(pkg, current) {
+        return Err(RuleError::bad_request("需要招募至少四名炎国阵营干员"));
     }
     let mut rng = SeededRng::new(seed(now, THEME, &format!("divine-reward|{choice}|{event}")));
     let relics = match choice {
@@ -859,6 +828,14 @@ pub(in crate::rlv2) fn followup(
         _ => 0,
     };
     if relics > 0 {
+        if matches!(choice, "choice_ro5_lokk56_4" | "choice_ro5_lokk56_12" | "choice_ro5_lokk56_13") {
+            let wrath = match grade(current) {
+                12.. => "rogue_5_wrath_12_c",
+                6..=11 => "rogue_5_wrath_12_b",
+                _ => "rogue_5_wrath_12_a",
+            };
+            gain_wrath(state, pkg, current, wrath)?;
+        }
         let pool = relic_pool(detail, current, false);
         for id in pick_n(rng.next_f64().to_bits(), &pool, relics.min(pool.len())) {
             grant(state, pkg, detail, current, player, &id, 1, now)?;
@@ -1064,7 +1041,7 @@ pub(in crate::rlv2) fn scene_options(scene: &str) -> Option<Vec<String>> {
         ("double4b", "4") => &[5],
         ("chest", "enter") => &[3],
         ("chest", "2") => &[1, 2, 4, 11],
-        ("chest", "3") => &[8, 9, 5, 12],
+        ("chest", "3") => &[9, 10, 5, 12],
         ("chest", "6") => &[6],
         ("heaven1", "4") => &[8, 9],
         ("heaven3", "enter") => &[1, 2, 4, 5],
@@ -1099,7 +1076,7 @@ pub(in crate::rlv2) fn scene_options(scene: &str) -> Option<Vec<String>> {
         ("lokk56", "enter") => &[1, 2, 3, 19],
         ("lokk16", "1") => &[2],
         ("lokk26" | "lokk36" | "lokk46", "1") => &[1],
-        ("lokk56", "1") => &[11],
+        ("lokk56", "1") => &[4],
         ("lokk16" | "lokk26" | "lokk36" | "lokk46", "10") => &[12],
         ("lokk56", "10") => &[20],
         ("lokk16" | "lokk26" | "lokk36" | "lokk46" | "lokk56", "3") => &[5, 6],

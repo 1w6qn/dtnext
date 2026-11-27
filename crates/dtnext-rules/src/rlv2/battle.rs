@@ -1230,7 +1230,7 @@ fn battle_finish_inner(
         };
         let rows = player_level_table(&detail);
         let mut property = player.get("property").cloned().unwrap_or_else(|| json!({}));
-        let mut earn = if !victory {
+        let mut earn = if !victory && !jiyuan_draw {
             json!({"damage":0,"hp":0,"shield":0,"exp":0,"populationMax":0,"squadCapacity":0,"maxHpUp":0})
         } else {
             let unlocked = (theme == "rogue_6")
@@ -1376,11 +1376,17 @@ fn battle_finish_inner(
                     let current = super::sarkaz::current(state)?;
                     super::sarkaz::battle_rewards(pkg, &current, now, snapshot["battleId"].as_str().unwrap_or_default(), node_type, outcome, true)
                 } else if jiyuan_draw {
-                    let mut rewards = super::jiyuan_combat::duel_rewards(
-                        &detail, &Value::Null, outcome.jiyuan.duel_group, false, now,
-                        snapshot["battleId"].as_str().unwrap_or_default(),
-                    );
-                    super::jiyuan_combat::tag_rewards(&mut rewards, (0, 0));
+                    let mut rewards = Vec::new();
+                    let copper_gift = if let Some(current) = state.get(&["rlv2", "current"]) {
+                        super::jiyuan_combat::append_gold(pkg, &current, rl05_base.map_or(0, |base| base.1), &mut rewards);
+                        super::jiyuan_copper::battle_drops(pkg, &current, &mut rewards)
+                    } else {
+                        None
+                    };
+                    rewards.extend(super::jiyuan_combat::duel_rewards(
+                        state, pkg, &detail, &snapshot, outcome.jiyuan.duel_group, false, now,
+                    )?);
+                    super::jiyuan_combat::tag_rewards(&mut rewards, (0, 0), copper_gift);
                     rewards
                 } else if !victory {
                     Vec::new()
@@ -1430,8 +1436,8 @@ fn battle_finish_inner(
                         snapshot["battleId"].as_str().unwrap_or_default(),
                     );
                     super::jiyuan_combat::append_gold(pkg, &current, rl05_base.map_or(0, |base| base.1), &mut rewards);
-                    super::jiyuan_copper::battle_drops(pkg, &current, &mut rewards);
-                    super::jiyuan_combat::tag_rewards(&mut rewards, rl05_loot);
+                    let copper_gift = super::jiyuan_copper::battle_drops(pkg, &current, &mut rewards);
+                    super::jiyuan_combat::tag_rewards(&mut rewards, rl05_loot, copper_gift);
                     rewards
                 } else if theme == super::sarkaz::THEME {
                     let current = super::sarkaz::current(state)?;
@@ -1445,9 +1451,8 @@ fn battle_finish_inner(
                         super::jiyuan_combat::append_gold(pkg, &current, rl05_base.map_or(0, |base| base.1), &mut rewards);
                         if jiyuan_duel {
                             rewards.extend(super::jiyuan_combat::duel_rewards(
-                                &detail, &current, outcome.jiyuan.duel_group, true, now,
-                                snapshot["battleId"].as_str().unwrap_or_default(),
-                            ));
+                                state, pkg, &detail, &snapshot, outcome.jiyuan.duel_group, true, now,
+                            )?);
                         }
                     }
                     let mut rewards = super::jiyuan::battle_rewards(
@@ -1457,7 +1462,8 @@ fn battle_finish_inner(
                         snapshot["battleId"].as_str().unwrap_or_default(),
                         rewards,
                     );
-                    if !jiyuan_duel && !candle_trial && !jiyuan_recall && stage != "ro5_dv_5" {
+                    let ordinary = !jiyuan_duel && !candle_trial && !jiyuan_recall && stage != "ro5_dv_5";
+                    if ordinary {
                         super::battle_reward::append_recruit_ticket_rewards(
                             state,
                             pkg,
@@ -1467,9 +1473,6 @@ fn battle_finish_inner(
                             snapshot["battleId"].as_str().unwrap_or_default(),
                             &mut rewards,
                         )?;
-                        if let Some(current) = state.get(&["rlv2", "current"]) {
-                            super::jiyuan_copper::battle_drops(pkg, &current, &mut rewards);
-                        }
                         let key = format!("battle-copper|{}", snapshot["battleId"]);
                         let mut rng = SeededRng::new(seed(now, &theme, &key));
                         let elite = node_type & 2 != 0;
@@ -1485,7 +1488,14 @@ fn battle_finish_inner(
                             }
                         }
                     }
-                    super::jiyuan_combat::tag_rewards(&mut rewards, rl05_loot);
+                    let copper_gift = if ordinary || jiyuan_duel {
+                        state.get(&["rlv2", "current"]).and_then(|current| {
+                            super::jiyuan_copper::battle_drops(pkg, &current, &mut rewards)
+                        })
+                    } else {
+                        None
+                    };
+                    super::jiyuan_combat::tag_rewards(&mut rewards, rl05_loot, copper_gift);
                     rewards
                 } else if theme == "rogue_1" {
                     super::phantom_battle::battle_rewards(

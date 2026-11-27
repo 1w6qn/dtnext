@@ -1483,7 +1483,7 @@ fn select_choice_inner(
         )? {
             return Ok(SelectChoiceOutcome::default());
         }
-        if let Some(next) = super::jiyuan_copper::divine_next_scene(pkg, &current, choice, now, &event_index) {
+        if let Some(next) = super::jiyuan_copper::divine_next_scene(choice, now, &event_index) {
             data.next_scene = next.to_owned();
         }
         let mut next_player = player.clone();

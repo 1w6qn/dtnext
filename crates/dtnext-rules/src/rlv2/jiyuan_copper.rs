@@ -341,6 +341,20 @@ fn redraw_cost(grade: i64, used: i64) -> i64 {
     1 + i64::from(grade >= 12)
 }
 
+fn draw_count(module: &Record<'_>, current: &Value) -> Result<usize, RuleError> {
+    let consts = module
+        .table("ModuleConsts")
+        .ok_or_else(|| RuleError::internal("通宝常量缺失"))?;
+    let inventory = &current["inventory"]["consumable"];
+    let count = 3
+        + inventory["rogue_5_draw_number"].as_i64().unwrap_or(0)
+        + inventory["rogue_5_copper_draw_num"].as_i64().unwrap_or(0);
+    Ok(count
+        .max(consts.i64("CopperDrawMinNum").unwrap_or(1))
+        .min(consts.i64("CopperDrawMaxNum").unwrap_or(6))
+        .max(0) as usize)
+}
+
 fn draw(
     pkg: &Package,
     module: &Record<'_>,
@@ -349,17 +363,7 @@ fn draw(
     frozen: &BTreeSet<&str>,
     random_seed: u64,
 ) -> Result<CopperDraw, RuleError> {
-    let consts = module
-        .table("ModuleConsts")
-        .ok_or_else(|| RuleError::internal("通宝常量缺失"))?;
-    let inventory = &current["inventory"]["consumable"];
-    let count = 3
-        + inventory["rogue_5_draw_number"].as_i64().unwrap_or(0)
-        + inventory["rogue_5_copper_draw_num"].as_i64().unwrap_or(0);
-    let count = count
-        .max(consts.i64("CopperDrawMinNum").unwrap_or(1))
-        .min(consts.i64("CopperDrawMaxNum").unwrap_or(6))
-        .max(0) as usize;
+    let count = draw_count(module, current)?;
     let bag = current["module"]["copper"]["bag"]
         .as_object_mut()
         .ok_or_else(|| RuleError::internal("通宝钱盒缺失"))?;
@@ -1247,7 +1251,12 @@ pub(super) fn active_buffs(pkg: &Package, current: &Value) -> Vec<RelicBuff> {
         .collect()
 }
 
-pub(super) fn battle_drops(pkg: &Package, current: &Value, rewards: &mut Vec<Value>) {
+pub(super) fn battle_drops(
+    pkg: &Package,
+    current: &Value,
+    rewards: &mut Vec<Value>,
+) -> Option<usize> {
+    let first = rewards.len();
     let mut drops = BTreeMap::<String, i64>::new();
     for buff in active_buffs(pkg, current) {
         if buff.key == "battle_extra_drop" {
@@ -1258,9 +1267,16 @@ pub(super) fn battle_drops(pkg: &Package, current: &Value, rewards: &mut Vec<Val
     }
     for (id, count) in drops {
         if count > 0 {
-            rewards.push(json!({"index": rewards.len(), "done": 0, "items": [{"id": id, "count": count, "sub": 0}]}));
+            rewards.push(json!({
+                "index": rewards.len(),
+                "done": 0,
+                "exDrop": true,
+                "exDropSrc": "COPPER_EXTRA",
+                "items": [{"id": id, "count": count, "sub": 0}],
+            }));
         }
     }
+    (first < rewards.len()).then_some(first)
 }
 
 pub(super) fn stock_coin(
@@ -1269,8 +1285,18 @@ pub(super) fn stock_coin(
     key: &str,
     normal_only: bool,
 ) -> Option<(String, i64)> {
+    stock_coin_options(detail, now, key, normal_only, 1).pop()
+}
+
+pub(super) fn stock_coin_options(
+    detail: &Record<'_>,
+    now: i64,
+    key: &str,
+    normal_only: bool,
+    count: usize,
+) -> Vec<(String, i64)> {
     let items = records(detail, "Items");
-    let eligible = items
+    let mut eligible = items
         .into_iter()
         .filter_map(|(id, row)| {
             if !id.starts_with("rogue_5_copper_")
@@ -1290,5 +1316,10 @@ pub(super) fn stock_coin(
         })
         .collect::<Vec<_>>();
     let mut rng = SeededRng::new(seed(now, THEME, key));
-    eligible.get(rng_below(&mut rng, eligible.len())).cloned()
+    (0..count.min(eligible.len()))
+        .map(|_| {
+            let index = rng_below(&mut rng, eligible.len());
+            eligible.swap_remove(index)
+        })
+        .collect()
 }
