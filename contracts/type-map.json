@@ -7,14 +7,14 @@
     "classes": 24518,
     "request_classes": 747,
     "response_classes": 686,
-    "paths": 674,
-    "both": 530,
+    "paths": 691,
+    "both": 548,
     "request_only": 3,
     "response_only": 2,
-    "unmatched": 139,
+    "unmatched": 138,
     "bind_pairs": 13,
     "bind_hits": 13,
-    "manual_overrides": 391
+    "manual_overrides": 410
   },
   "ground_truth": [
     {
@@ -6713,6 +6713,232 @@
       },
       "envelope": "delta",
       "evidence": "2.7.71 ActivityServiceCode.REWARD_MILESTONE、同名 DTO，以及 Act1ArcadeMilestoneGroupViewModel 的领取入口。"
+    },
+    {
+      "path": "/activity/roguelike/createGame",
+      "request": {
+        "class": "Act12D6CreateGameRequest",
+        "confidence": "manual-override",
+        "base": null,
+        "fields": [
+          {
+            "name": "activityId",
+            "ty": "string"
+          },
+          {
+            "name": "mode",
+            "ty": "string"
+          }
+        ]
+      },
+      "response": {
+        "class": "Act12D6CreateGameResponse",
+        "confidence": "manual-override",
+        "base": "PlayerDeltaResponse",
+        "fields": [
+          {
+            "name": "playerDataDelta",
+            "ty": "PlayerDataDelta"
+          },
+          {
+            "name": "pushMessage",
+            "ty": "List<PlayerPushMessage>"
+          }
+        ]
+      },
+      "envelope": "delta",
+      "evidence": "国服 PC 2.7.71 与 2021 国际服 4.0.02 的 Torappu.Activity.Act12D6.Act12D6Service 和 Act12D6CreateGameRequest/Response。"
+    },
+    {
+      "path": "/activity/roguelike/finishGame",
+      "request": {
+        "class": "Act12D6FinishGameRequest",
+        "confidence": "manual-override",
+        "base": null,
+        "fields": [
+          {
+            "name": "activityId",
+            "ty": "string"
+          }
+        ]
+      },
+      "response": {
+        "class": "Act12D6FinishGameResponse",
+        "confidence": "manual-override",
+        "base": "PlayerDeltaResponse",
+        "fields": [
+          {
+            "name": "buffToken",
+            "ty": "int"
+          },
+          {
+            "name": "milestoneToken",
+            "ty": "int"
+          },
+          {
+            "name": "unlockRelicBuffToken",
+            "ty": "int"
+          },
+          {
+            "name": "unlockRelicMilestoneToken",
+            "ty": "int"
+          },
+          {
+            "name": "playerDataDelta",
+            "ty": "PlayerDataDelta"
+          },
+          {
+            "name": "pushMessage",
+            "ty": "List<PlayerPushMessage>"
+          }
+        ]
+      },
+      "envelope": "delta",
+      "evidence": "国服 PC 2.7.71 与 2021 国际服 4.0.02 的 Torappu.Activity.Act12D6.Act12D6Service 和 Act12D6FinishGameRequest/Response。"
+    },
+    {
+      "path": "/activity/roguelike/giveUpGame",
+      "request": {
+        "class": "Act12D6GiveUpGameRequest",
+        "confidence": "manual-override",
+        "base": null,
+        "fields": [
+          {
+            "name": "activityId",
+            "ty": "string"
+          }
+        ]
+      },
+      "response": {
+        "class": "Act12D6GiveUpGameResponse",
+        "confidence": "manual-override",
+        "base": "PlayerDeltaResponse",
+        "fields": [
+          {
+            "name": "playerDataDelta",
+            "ty": "PlayerDataDelta"
+          },
+          {
+            "name": "pushMessage",
+            "ty": "List<PlayerPushMessage>"
+          }
+        ]
+      },
+      "envelope": "delta",
+      "evidence": "国服 PC 2.7.71 与 2021 国际服 4.0.02 的 Torappu.Activity.Act12D6.Act12D6Service 和 Act12D6GiveUpGameRequest/Response。"
+    },
+    {
+      "path": "/activity/roguelike/milestoneReward",
+      "request": {
+        "class": "Act12D6MileStoneRewardRequest",
+        "confidence": "manual-override",
+        "base": null,
+        "fields": [
+          {
+            "name": "activityId",
+            "ty": "string"
+          },
+          {
+            "name": "mid",
+            "ty": "string"
+          }
+        ]
+      },
+      "response": {
+        "class": "Act12D6MileStoneRewardResponse",
+        "confidence": "manual-override",
+        "base": "PlayerDeltaResponse",
+        "fields": [
+          {
+            "name": "items",
+            "ty": "List<ActivityItemModel>"
+          },
+          {
+            "name": "playerDataDelta",
+            "ty": "PlayerDataDelta"
+          },
+          {
+            "name": "pushMessage",
+            "ty": "List<PlayerPushMessage>"
+          }
+        ]
+      },
+      "envelope": "delta",
+      "evidence": "国服 PC 2.7.71 与 2021 国际服 4.0.02 的 Torappu.Activity.Act12D6.Act12D6Service 和 Act12D6MileStoneRewardRequest/Response。"
+    },
+    {
+      "path": "/activity/roguelike/milestoneRewardTryBest",
+      "request": {
+        "class": "Act12D6MileStoneRewardTryBestRequest",
+        "confidence": "manual-override",
+        "base": null,
+        "fields": [
+          {
+            "name": "activityId",
+            "ty": "string"
+          }
+        ]
+      },
+      "response": {
+        "class": "Act12D6MileStoneRewardTryBestResponse",
+        "confidence": "manual-override",
+        "base": "PlayerDeltaResponse",
+        "fields": [
+          {
+            "name": "items",
+            "ty": "List<ActivityItemModel>"
+          },
+          {
+            "name": "playerDataDelta",
+            "ty": "PlayerDataDelta"
+          },
+          {
+            "name": "pushMessage",
+            "ty": "List<PlayerPushMessage>"
+          }
+        ]
+      },
+      "envelope": "delta",
+      "evidence": "国服 PC 2.7.71 与 2021 国际服 4.0.02 的 Torappu.Activity.Act12D6.Act12D6Service 和 Act12D6MileStoneRewardTryBestRequest/Response。"
+    },
+    {
+      "path": "/activity/roguelike/upgradeOutBuff",
+      "request": {
+        "class": "Act12D6UpgradeOutBuffRequest",
+        "confidence": "manual-override",
+        "base": null,
+        "fields": [
+          {
+            "name": "activityId",
+            "ty": "string"
+          },
+          {
+            "name": "buffId",
+            "ty": "string"
+          }
+        ]
+      },
+      "response": {
+        "class": "Act12D6UpgradeOutBuffResponse",
+        "confidence": "manual-override",
+        "base": "PlayerDeltaResponse",
+        "fields": [
+          {
+            "name": "result",
+            "ty": "string"
+          },
+          {
+            "name": "playerDataDelta",
+            "ty": "PlayerDataDelta"
+          },
+          {
+            "name": "pushMessage",
+            "ty": "List<PlayerPushMessage>"
+          }
+        ]
+      },
+      "envelope": "delta",
+      "evidence": "国服 PC 2.7.71 与 2021 国际服 4.0.02 的 Torappu.Activity.Act12D6.Act12D6Service 和 Act12D6UpgradeOutBuffRequest/Response。"
     },
     {
       "path": "/activity/teamQuest/confirmMissionList",
@@ -14921,40 +15147,498 @@
       "envelope": "plain"
     },
     {
-      "path": "/roguelike/chooseInitialScene",
-      "request": null,
-      "response": null,
-      "envelope": "plain"
-    },
-    {
-      "path": "/roguelike/upgradeChar",
+      "path": "/roguelike/activeTicket",
       "request": {
-        "class": "UpgradeCharRequest",
-        "confidence": "domain-stripped",
+        "class": "RoguelikeActivateTicketRequest",
+        "confidence": "manual-override",
         "base": null,
         "fields": [
           {
-            "name": "id",
+            "name": "ticketIndex",
             "ty": "string"
-          },
-          {
-            "name": "count",
-            "ty": "int"
           }
         ]
       },
       "response": {
-        "class": "UpgradeCharResponse",
-        "confidence": "domain-stripped",
+        "class": "RoguelikeActivateTicketResponse",
+        "confidence": "manual-override",
         "base": "PlayerDeltaResponse",
         "fields": [
           {
             "name": "playerDataDelta",
             "ty": "PlayerDataDelta"
+          },
+          {
+            "name": "pushMessage",
+            "ty": "List<PlayerPushMessage>"
           }
         ]
       },
-      "envelope": "delta"
+      "envelope": "delta",
+      "evidence": "2021 国际服 4.0.02 的 Torappu.Network.ServiceCode.ROGUELIKE_ACTIVATE_TICKET（dump.cs:741397）及 RoguelikeActivateTicketRequest/Response（dump.cs:752426 起）。"
+    },
+    {
+      "path": "/roguelike/battleEnd",
+      "request": {
+        "class": "RoguelikeFinishBattleRequest",
+        "confidence": "manual-override",
+        "base": "CommonFinishBattleRequest",
+        "fields": [
+          {
+            "name": "data",
+            "ty": "string"
+          },
+          {
+            "name": "battleData",
+            "ty": "CommonFinishBattleRequest.BattleDataInRequest"
+          },
+          {
+            "name": "battleLog",
+            "ty": "string"
+          }
+        ]
+      },
+      "response": {
+        "class": "RoguelikeFinishBattleResponse",
+        "confidence": "manual-override",
+        "base": "CommonFinishBattleResponse",
+        "fields": [
+          {
+            "name": "result",
+            "ty": "int"
+          },
+          {
+            "name": "apFailReturn",
+            "ty": "int"
+          },
+          {
+            "name": "rewards",
+            "ty": "List<CommonFinishBattleResponse.RewardModel>"
+          },
+          {
+            "name": "unusualRewards",
+            "ty": "List<CommonFinishBattleResponse.RewardModel>"
+          },
+          {
+            "name": "additionalRewards",
+            "ty": "List<CommonFinishBattleResponse.RewardModel>"
+          },
+          {
+            "name": "diamondMaterialRewards",
+            "ty": "List<CommonFinishBattleResponse.RewardModel>"
+          },
+          {
+            "name": "furnitureRewards",
+            "ty": "List<CommonFinishBattleResponse.RewardModel>"
+          },
+          {
+            "name": "playerDataDelta",
+            "ty": "PlayerDataDelta"
+          },
+          {
+            "name": "pushMessage",
+            "ty": "List<PlayerPushMessage>"
+          }
+        ]
+      },
+      "envelope": "delta",
+      "evidence": "2021 国际服 4.0.02 的 Torappu.Network.ServiceCode.ROGUELIKE_BATTLE_FINISH（dump.cs:741401）及 RoguelikeFinishBattleRequest/Response（dump.cs:752535 起）。"
+    },
+    {
+      "path": "/roguelike/battleStart",
+      "request": {
+        "class": "RoguelikeStartBattleRequest",
+        "confidence": "manual-override",
+        "base": null,
+        "fields": [
+          {
+            "name": "to",
+            "ty": "RoguelikeNodePosition"
+          },
+          {
+            "name": "stageId",
+            "ty": "string"
+          },
+          {
+            "name": "squad",
+            "ty": "CommonStartBattleRequest.SquadModel"
+          }
+        ]
+      },
+      "response": {
+        "class": "RoguelikeStartBattleResponse",
+        "confidence": "manual-override",
+        "base": "CommonStartBattleResponse",
+        "fields": [
+          {
+            "name": "result",
+            "ty": "int"
+          },
+          {
+            "name": "battleId",
+            "ty": "string"
+          },
+          {
+            "name": "chestEnemy",
+            "ty": "int"
+          },
+          {
+            "name": "playerDataDelta",
+            "ty": "PlayerDataDelta"
+          },
+          {
+            "name": "pushMessage",
+            "ty": "List<PlayerPushMessage>"
+          }
+        ]
+      },
+      "envelope": "delta",
+      "evidence": "2021 国际服 4.0.02 的 Torappu.Network.ServiceCode.ROGUELIKE_BATTLE_START（dump.cs:741400）及 RoguelikeStartBattleRequest/Response（dump.cs:752497 起）。"
+    },
+    {
+      "path": "/roguelike/buyGood",
+      "request": {
+        "class": "RoguelikeBuyGoodsRequest",
+        "confidence": "manual-override",
+        "base": "Object",
+        "fields": [
+          {
+            "name": "select",
+            "ty": "List<string>"
+          }
+        ]
+      },
+      "response": {
+        "class": "RoguelikeBuyGoodsResponse",
+        "confidence": "manual-override",
+        "base": "PlayerDeltaResponse",
+        "fields": [
+          {
+            "name": "items",
+            "ty": "List<RoguelikeItemBundle>"
+          },
+          {
+            "name": "playerDataDelta",
+            "ty": "PlayerDataDelta"
+          },
+          {
+            "name": "pushMessage",
+            "ty": "List<PlayerPushMessage>"
+          }
+        ]
+      },
+      "envelope": "delta",
+      "evidence": "2021 国际服 4.0.02 的 Torappu.Network.ServiceCode.ROGUELIKE_BUY_GOODS（dump.cs:741394）及 RoguelikeBuyGoodsRequest/Response（dump.cs:752341 起）。"
+    },
+    {
+      "path": "/roguelike/chooseInitialRecruit",
+      "request": {
+        "class": "RoguelikeSelectInitialRecruitRequest",
+        "confidence": "manual-override",
+        "base": null,
+        "fields": [
+          {
+            "name": "select",
+            "ty": "string"
+          }
+        ]
+      },
+      "response": {
+        "class": "RoguelikeSelectInitialRecruitResponse",
+        "confidence": "manual-override",
+        "base": "PlayerDeltaResponse",
+        "fields": [
+          {
+            "name": "items",
+            "ty": "List<RoguelikeItemBundle>"
+          },
+          {
+            "name": "playerDataDelta",
+            "ty": "PlayerDataDelta"
+          },
+          {
+            "name": "pushMessage",
+            "ty": "List<PlayerPushMessage>"
+          }
+        ]
+      },
+      "envelope": "delta",
+      "evidence": "2021 国际服 4.0.02 的 Torappu.Network.ServiceCode.ROGUELIKE_SELECT_INITIAL_RECRUIT（dump.cs:741391）及 RoguelikeSelectInitialRecruitRequest/Response（dump.cs:752278 起）。"
+    },
+    {
+      "path": "/roguelike/chooseInitialRelic",
+      "request": {
+        "class": "RoguelikeSelectInitialRelicRequest",
+        "confidence": "manual-override",
+        "base": null,
+        "fields": [
+          {
+            "name": "select",
+            "ty": "string"
+          }
+        ]
+      },
+      "response": {
+        "class": "RoguelikeSelectInitialRelicResponse",
+        "confidence": "manual-override",
+        "base": "PlayerDeltaResponse",
+        "fields": [
+          {
+            "name": "items",
+            "ty": "List<RoguelikeItemBundle>"
+          },
+          {
+            "name": "playerDataDelta",
+            "ty": "PlayerDataDelta"
+          },
+          {
+            "name": "pushMessage",
+            "ty": "List<PlayerPushMessage>"
+          }
+        ]
+      },
+      "envelope": "delta",
+      "evidence": "2021 国际服 4.0.02 的 Torappu.Network.ServiceCode.ROGUELIKE_SELECT_INITIAL_RELIC（dump.cs:741389）及 RoguelikeSelectInitialRelicRequest/Response（dump.cs:752230 起）。"
+    },
+    {
+      "path": "/roguelike/chooseInitialScene",
+      "request": {
+        "class": "RoguelikeSelectInitialChoiceRequest",
+        "confidence": "manual-override",
+        "base": null,
+        "fields": [
+          {
+            "name": "choiceId",
+            "ty": "string"
+          }
+        ]
+      },
+      "response": {
+        "class": "RoguelikeSelectInitialChoiceResponse",
+        "confidence": "manual-override",
+        "base": "PlayerDeltaResponse",
+        "fields": [
+          {
+            "name": "items",
+            "ty": "List<RoguelikeItemBundle>"
+          },
+          {
+            "name": "playerDataDelta",
+            "ty": "PlayerDataDelta"
+          },
+          {
+            "name": "pushMessage",
+            "ty": "List<PlayerPushMessage>"
+          }
+        ]
+      },
+      "envelope": "delta",
+      "evidence": "2021 国际服 4.0.02 的 Torappu.Network.ServiceCode.ROGUELIKE_SELECT_INITIAL_CHOICE（dump.cs:741390）及 RoguelikeSelectInitialChoiceRequest/Response（dump.cs:752254 起）。"
+    },
+    {
+      "path": "/roguelike/finishNode",
+      "request": {
+        "class": "RoguelikeFinishNodeRequest",
+        "confidence": "manual-override",
+        "base": null,
+        "fields": []
+      },
+      "response": {
+        "class": "RoguelikeFinishNodeResponse",
+        "confidence": "manual-override",
+        "base": "PlayerDeltaResponse",
+        "fields": [
+          {
+            "name": "playerDataDelta",
+            "ty": "PlayerDataDelta"
+          },
+          {
+            "name": "pushMessage",
+            "ty": "List<PlayerPushMessage>"
+          }
+        ]
+      },
+      "envelope": "delta",
+      "evidence": "2021 国际服 4.0.02 的 Torappu.Network.ServiceCode.ROGUELIKE_FINISH_NODE（dump.cs:741393）及 RoguelikeFinishNodeRequest/Response（dump.cs:752323 起）。"
+    },
+    {
+      "path": "/roguelike/moveTo",
+      "request": {
+        "class": "RoguelikeMoveToRequest",
+        "confidence": "manual-override",
+        "base": null,
+        "fields": [
+          {
+            "name": "to",
+            "ty": "RoguelikeNodePosition"
+          }
+        ]
+      },
+      "response": {
+        "class": "RoguelikeMoveToResponse",
+        "confidence": "manual-override",
+        "base": "PlayerDeltaResponse",
+        "fields": [
+          {
+            "name": "playerDataDelta",
+            "ty": "PlayerDataDelta"
+          },
+          {
+            "name": "pushMessage",
+            "ty": "List<PlayerPushMessage>"
+          }
+        ]
+      },
+      "envelope": "delta",
+      "evidence": "2021 国际服 4.0.02 的 Torappu.Network.ServiceCode.ROGUELIKE_MOVE_TO（dump.cs:741392）及 RoguelikeMoveToRequest/Response（dump.cs:752302 起）。"
+    },
+    {
+      "path": "/roguelike/recruitChar",
+      "request": {
+        "class": "RoguelikeRecruitCharRequest",
+        "confidence": "manual-override",
+        "base": null,
+        "fields": [
+          {
+            "name": "ticketIndex",
+            "ty": "string"
+          },
+          {
+            "name": "instId",
+            "ty": "string"
+          }
+        ]
+      },
+      "response": {
+        "class": "RoguelikeRecruitCharResponse",
+        "confidence": "manual-override",
+        "base": "PlayerDeltaResponse",
+        "fields": [
+          {
+            "name": "chars",
+            "ty": "List<PlayerRoguelikeCharacter>"
+          },
+          {
+            "name": "playerDataDelta",
+            "ty": "PlayerDataDelta"
+          },
+          {
+            "name": "pushMessage",
+            "ty": "List<PlayerPushMessage>"
+          }
+        ]
+      },
+      "envelope": "delta",
+      "evidence": "2021 国际服 4.0.02 的 Torappu.Network.ServiceCode.ROGUELIKE_RECRUIT_CHAR（dump.cs:741398）及 RoguelikeRecruitCharRequest/Response（dump.cs:752447 起）。"
+    },
+    {
+      "path": "/roguelike/selectChoice",
+      "request": {
+        "class": "RoguelikeSelectChoiceRequest",
+        "confidence": "manual-override",
+        "base": null,
+        "fields": [
+          {
+            "name": "choice",
+            "ty": "string"
+          }
+        ]
+      },
+      "response": {
+        "class": "RoguelikeSelectChoiceResponse",
+        "confidence": "manual-override",
+        "base": "PlayerDeltaResponse",
+        "fields": [
+          {
+            "name": "items",
+            "ty": "List<RoguelikeItemBundle>"
+          },
+          {
+            "name": "playerDataDelta",
+            "ty": "PlayerDataDelta"
+          },
+          {
+            "name": "pushMessage",
+            "ty": "List<PlayerPushMessage>"
+          }
+        ]
+      },
+      "envelope": "delta",
+      "evidence": "2021 国际服 4.0.02 的 Torappu.Network.ServiceCode.ROGUELIKE_SELECT_CHOICE（dump.cs:741396）及 RoguelikeSelectChoiceRequest/Response（dump.cs:752402 起）。"
+    },
+    {
+      "path": "/roguelike/selectReward",
+      "request": {
+        "class": "RoguelikeSelectRewardRequest",
+        "confidence": "manual-override",
+        "base": null,
+        "fields": [
+          {
+            "name": "select",
+            "ty": "List<RoguelikeSelectRewardRequest.SelectParam>"
+          }
+        ]
+      },
+      "response": {
+        "class": "RoguelikeSelectRewardResponse",
+        "confidence": "manual-override",
+        "base": "PlayerDeltaResponse",
+        "fields": [
+          {
+            "name": "items",
+            "ty": "List<RoguelikeItemBundle>"
+          },
+          {
+            "name": "playerDataDelta",
+            "ty": "PlayerDataDelta"
+          },
+          {
+            "name": "pushMessage",
+            "ty": "List<PlayerPushMessage>"
+          }
+        ]
+      },
+      "envelope": "delta",
+      "evidence": "2021 国际服 4.0.02 的 Torappu.Network.ServiceCode.ROGUELIKE_SELECT_REWARD（dump.cs:741395）及 RoguelikeSelectRewardRequest/Response（dump.cs:752365 起）。"
+    },
+    {
+      "path": "/roguelike/upgradeChar",
+      "request": {
+        "class": "RoguelikeUpgradeCharRequest",
+        "confidence": "manual-override",
+        "base": "Object",
+        "fields": [
+          {
+            "name": "ticketIndex",
+            "ty": "string"
+          },
+          {
+            "name": "instId",
+            "ty": "string"
+          }
+        ]
+      },
+      "response": {
+        "class": "RoguelikeUpgradeCharResponse",
+        "confidence": "manual-override",
+        "base": "PlayerDeltaResponse",
+        "fields": [
+          {
+            "name": "chars",
+            "ty": "List<PlayerRoguelikeCharacter>"
+          },
+          {
+            "name": "playerDataDelta",
+            "ty": "PlayerDataDelta"
+          },
+          {
+            "name": "pushMessage",
+            "ty": "List<PlayerPushMessage>"
+          }
+        ]
+      },
+      "envelope": "delta",
+      "evidence": "2021 国际服 4.0.02 的 Torappu.Network.ServiceCode.ROGUELIKE_UPGRADE_CHAR（dump.cs:741399）及 RoguelikeUpgradeCharRequest/Response（dump.cs:752472 起）。"
     },
     {
       "path": "/rune/battleFinish",

@@ -31,6 +31,7 @@ pwsh -NoProfile -File scripts/contract.ps1
 - `lenient`、`nullable-object`、`optional-object`、`strict-object` 决定空体、null 与对象的处理；宽松模式也不是任意字节都接受。
 - 路由表生成后，`dtnext-net` 仍需匹配 handler 并向正确的处理层投递。
 - 客户端可能有动态活动路径和 multipart 请求。涉及这类端点时查看该客户端证据及当前网络处理，不能从 JSON 小请求类推。
+- 刻俄柏的灰蕈迷境使用 `/activity/roguelike/*` 的六个局外端点和 `/roguelike/*` 的十三个局内端点。局外 DTO 见 PC 2.7.71 的 `Torappu.Activity.Act12D6`，局内 DTO、节点和战报字段核对 EN 4.0.02 原生客户端。每次 `chooseInitialRecruit` 领取一张开局券。旧战斗入口为 `battleStart`、`battleEnd`，结算使用登录令牌加密的战报，局内奖励随地图节点下发。现行 PC 客户端的集成战略作战入口使用 `/rlv2/*`。[限时活动架构](../design.md#限时活动)
 - 争锋频道的 HTTP 匹配和组队返回独立 TCP 地址及玩家票据，队伍连接下发场景票据。用 `enemy_duel_listen` 指定 TCP 监听地址、用 `enemy_duel_host` 指定客户端可达的主机名。默认沿用 HTTP 监听 IP，优先端口 8543，端口占用时使用系统分配的可用端口。帧头由大端的负载长度与消息号各四字节组成。玩法与持久化见[限时活动架构](../design.md#限时活动)。
 - 罗德岛防御协议使用 `/activity/multiplayer/*` 和独立 TCP 网关，协议按国际服 4.0.02 ARM64 客户端声明及序列化代码核对。TCP 帧头包含四字节大端负载长度和四字节消息号，房间和场景分别校验玩家票据。`multiplay_listen` 可固定监听地址，缺省使用 HTTP 监听 IP 上的可用端口。`multiplay_host` 指定客户端可达的主机名，缺省取 HTTP `Host`。进入活动需要同期客户端及关卡资源。现行 PC 客户端仍能读取旧存档字段，活动入口已移除。[TCP 编解码](../../crates/dtnext-net/src/multiplay/wire.rs) · [限时活动架构](../design.md#限时活动)
 - `AUTOCHESS_VERIFY1` 使用 2.4.01 国服客户端的 `/activity/autoChess/*`。整局 `battleStart` 发放战斗 ID，回合战报沿用该 ID。关键目标和功勋兑换复用通用任务及里程碑接口。参见[首期卫戍协议](../research/stronghold-spec.md#2024-首期卫戍协议)。

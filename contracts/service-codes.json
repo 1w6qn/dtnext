@@ -1516,6 +1516,54 @@
    "note": "2.7.71 Torappu.Activity.Act42D0/Act42D0Service.cs:23。"
   },
   {
+   "code": "ACT12D6_CREATE_GAME",
+   "path": "/activity/roguelike/createGame",
+   "raw_path": "/activity/roguelike/createGame",
+   "match": "exact",
+   "refs": 0,
+   "note": "国服 PC 2.7.71 与 2021 国际服 4.0.02 的 Torappu.Activity.Act12D6.Act12D6Service.CREATE_GAME。"
+  },
+  {
+   "code": "ACT12D6_GIVE_UP_GAME",
+   "path": "/activity/roguelike/giveUpGame",
+   "raw_path": "/activity/roguelike/giveUpGame",
+   "match": "exact",
+   "refs": 0,
+   "note": "国服 PC 2.7.71 与 2021 国际服 4.0.02 的 Torappu.Activity.Act12D6.Act12D6Service.GIVE_UP_GAME。"
+  },
+  {
+   "code": "ACT12D6_FINISH_GAME",
+   "path": "/activity/roguelike/finishGame",
+   "raw_path": "/activity/roguelike/finishGame",
+   "match": "exact",
+   "refs": 0,
+   "note": "国服 PC 2.7.71 与 2021 国际服 4.0.02 的 Torappu.Activity.Act12D6.Act12D6Service.FINISH_GAME。"
+  },
+  {
+   "code": "ACT12D6_UPGRADE_OUT_BUFF",
+   "path": "/activity/roguelike/upgradeOutBuff",
+   "raw_path": "/activity/roguelike/upgradeOutBuff",
+   "match": "exact",
+   "refs": 0,
+   "note": "国服 PC 2.7.71 与 2021 国际服 4.0.02 的 Torappu.Activity.Act12D6.Act12D6Service.UPGRADE_OUT_BUFF。"
+  },
+  {
+   "code": "ACT12D6_MILESTONE_REWARD",
+   "path": "/activity/roguelike/milestoneReward",
+   "raw_path": "/activity/roguelike/milestoneReward",
+   "match": "exact",
+   "refs": 0,
+   "note": "国服 PC 2.7.71 与 2021 国际服 4.0.02 的 Torappu.Activity.Act12D6.Act12D6Service.MILESTONE_REWARD。"
+  },
+  {
+   "code": "ACT12D6_MILESTONE_REWARD_TRY_BEST",
+   "path": "/activity/roguelike/milestoneRewardTryBest",
+   "raw_path": "/activity/roguelike/milestoneRewardTryBest",
+   "match": "exact",
+   "refs": 0,
+   "note": "国服 PC 2.7.71 与 2021 国际服 4.0.02 的 Torappu.Activity.Act12D6.Act12D6Service.MILESTONE_REWARD_TRY_BEST。"
+  },
+  {
    "code": "BOSS_RUSH_BATTLE_START",
    "path": "/activity/bossRush/battleStart",
    "raw_path": "/activity/bossRush/battleStart",
@@ -4267,18 +4315,108 @@
    "refs": 0
   },
   {
+   "code": "ROGUELIKE_SELECT_INITIAL_RELIC",
+   "path": "/roguelike/chooseInitialRelic",
+   "raw_path": "roguelike/chooseInitialRelic",
+   "match": "exact",
+   "refs": 0,
+   "note": "2021 国际服 4.0.02 Torappu.Network.ServiceCode.ROGUELIKE_SELECT_INITIAL_RELIC（dump.cs:741389）。"
+  },
+  {
    "code": "ROGUELIKE_SELECT_INITIAL_CHOICE",
    "path": "/roguelike/chooseInitialScene",
    "raw_path": "roguelike/chooseInitialScene",
-   "match": "missing",
-   "refs": 0
+   "match": "exact",
+   "refs": 0,
+   "note": "2021 国际服 4.0.02 Torappu.Network.ServiceCode.ROGUELIKE_SELECT_INITIAL_CHOICE（dump.cs:741390）。"
+  },
+  {
+   "code": "ROGUELIKE_SELECT_INITIAL_RECRUIT",
+   "path": "/roguelike/chooseInitialRecruit",
+   "raw_path": "roguelike/chooseInitialRecruit",
+   "match": "exact",
+   "refs": 0,
+   "note": "2021 国际服 4.0.02 Torappu.Network.ServiceCode.ROGUELIKE_SELECT_INITIAL_RECRUIT（dump.cs:741391）。"
+  },
+  {
+   "code": "ROGUELIKE_MOVE_TO",
+   "path": "/roguelike/moveTo",
+   "raw_path": "roguelike/moveTo",
+   "match": "exact",
+   "refs": 0,
+   "note": "2021 国际服 4.0.02 Torappu.Network.ServiceCode.ROGUELIKE_MOVE_TO（dump.cs:741392）。"
+  },
+  {
+   "code": "ROGUELIKE_FINISH_NODE",
+   "path": "/roguelike/finishNode",
+   "raw_path": "roguelike/finishNode",
+   "match": "exact",
+   "refs": 0,
+   "note": "2021 国际服 4.0.02 Torappu.Network.ServiceCode.ROGUELIKE_FINISH_NODE（dump.cs:741393）。"
+  },
+  {
+   "code": "ROGUELIKE_BUY_GOODS",
+   "path": "/roguelike/buyGood",
+   "raw_path": "roguelike/buyGood",
+   "match": "exact",
+   "refs": 0,
+   "note": "2021 国际服 4.0.02 Torappu.Network.ServiceCode.ROGUELIKE_BUY_GOODS（dump.cs:741394）。"
+  },
+  {
+   "code": "ROGUELIKE_SELECT_REWARD",
+   "path": "/roguelike/selectReward",
+   "raw_path": "roguelike/selectReward",
+   "match": "exact",
+   "refs": 0,
+   "note": "2021 国际服 4.0.02 Torappu.Network.ServiceCode.ROGUELIKE_SELECT_REWARD（dump.cs:741395）。"
+  },
+  {
+   "code": "ROGUELIKE_SELECT_CHOICE",
+   "path": "/roguelike/selectChoice",
+   "raw_path": "roguelike/selectChoice",
+   "match": "exact",
+   "refs": 0,
+   "note": "2021 国际服 4.0.02 Torappu.Network.ServiceCode.ROGUELIKE_SELECT_CHOICE（dump.cs:741396）。"
+  },
+  {
+   "code": "ROGUELIKE_ACTIVATE_TICKET",
+   "path": "/roguelike/activeTicket",
+   "raw_path": "roguelike/activeTicket",
+   "match": "exact",
+   "refs": 0,
+   "note": "2021 国际服 4.0.02 Torappu.Network.ServiceCode.ROGUELIKE_ACTIVATE_TICKET（dump.cs:741397）。"
+  },
+  {
+   "code": "ROGUELIKE_RECRUIT_CHAR",
+   "path": "/roguelike/recruitChar",
+   "raw_path": "roguelike/recruitChar",
+   "match": "exact",
+   "refs": 0,
+   "note": "2021 国际服 4.0.02 Torappu.Network.ServiceCode.ROGUELIKE_RECRUIT_CHAR（dump.cs:741398）。"
   },
   {
    "code": "ROGUELIKE_UPGRADE_CHAR",
    "path": "/roguelike/upgradeChar",
    "raw_path": "roguelike/upgradeChar",
-   "match": "segment",
-   "refs": 0
+   "match": "exact",
+   "refs": 0,
+   "note": "2021 国际服 4.0.02 Torappu.Network.ServiceCode.ROGUELIKE_UPGRADE_CHAR（dump.cs:741399）。"
+  },
+  {
+   "code": "ROGUELIKE_BATTLE_START",
+   "path": "/roguelike/battleStart",
+   "raw_path": "roguelike/battleStart",
+   "match": "exact",
+   "refs": 0,
+   "note": "2021 国际服 4.0.02 Torappu.Network.ServiceCode.ROGUELIKE_BATTLE_START（dump.cs:741400）。"
+  },
+  {
+   "code": "ROGUELIKE_BATTLE_FINISH",
+   "path": "/roguelike/battleEnd",
+   "raw_path": "roguelike/battleEnd",
+   "match": "exact",
+   "refs": 0,
+   "note": "2021 国际服 4.0.02 Torappu.Network.ServiceCode.ROGUELIKE_BATTLE_FINISH（dump.cs:741401）。"
   },
   {
    "code": "RUNE_BATTLE_FINISH",

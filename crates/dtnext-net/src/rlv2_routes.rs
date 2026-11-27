@@ -133,10 +133,10 @@ pub(super) async fn dispatch(
             choice: parse!(RoguelikeSelectChoiceRequest).choice,
         },
         Handler::Rlv2ActiveRecruitTicket => Rlv2Command::ActiveRecruitTicket {
-            id: parse!(RoguelikeActivateTicketRequest).id,
+            id: parse!(Rlv2ActivateTicketRequest).id,
         },
         Handler::Rlv2RecruitChar => {
-            let req = parse!(RoguelikeRecruitCharRequest);
+            let req = parse!(Rlv2RecruitCharRequest);
             Rlv2Command::RecruitChar {
                 ticket_index: req.ticket_index,
                 option_id: req.option_id,
@@ -320,14 +320,14 @@ pub(super) async fn dispatch(
             Rlv2Command::GridZoneReadStepZero
         }
         Handler::Rlv2BattleFinish => {
-            let req = parse!(RoguelikeFinishBattleRequest);
+            let req = parse!(Rlv2FinishBattleRequest);
             Rlv2Command::BattleFinish {
                 data: req.data,
                 sky_snapshot: req.rlv2_data["battleSnapshot"].as_str().map(str::to_owned),
             }
         }
         Handler::Rlv2ChooseBattleReward => {
-            let req = parse!(RoguelikeSelectRewardRequest);
+            let req = parse!(Rlv2SelectRewardRequest);
             Rlv2Command::ChooseBattleReward {
                 index: req.index,
                 sub: req.sub,
