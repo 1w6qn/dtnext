@@ -17,6 +17,7 @@ use serde_json::Value;
 
 const MAX_JSON: u64 = 64 * 1024 * 1024;
 const MAX_BUNDLE: u64 = 256 * 1024 * 1024;
+const GACHA_DETAIL_KEY: &str = "gacha/gacha_detail_table.json";
 
 #[derive(Deserialize)]
 #[serde(default, deny_unknown_fields)]
@@ -33,6 +34,7 @@ struct Config {
     /// 可选已存在的包（excel=false 时也可发布该包并为卡池同步提供表）。
     package: Option<PathBuf>,
     official_session: Option<PathBuf>,
+    preserve_gacha_history: Option<bool>,
     json: Vec<JsonSource>,
     directory: Vec<DirectorySource>,
 }
@@ -53,6 +55,7 @@ impl Default for Config {
             retries: 2,
             package: None,
             official_session: None,
+            preserve_gacha_history: None,
             json: Vec::new(),
             directory: Vec::new(),
         }
@@ -66,6 +69,8 @@ struct JsonSource {
     /// HTTPS URL 或相对配置文件的本地快照路径。URL 失败时不悄悄回退旧数据。
     source: String,
     sha256: Option<String>,
+    #[serde(default)]
+    merge_missing: bool,
 }
 
 #[derive(Deserialize)]
@@ -81,6 +86,40 @@ fn relative(base: &Path, path: &Path) -> PathBuf {
     } else {
         base.join(path)
     }
+}
+
+fn merge_gacha_details(
+    configs: &mut BTreeMap<String, Value>,
+    mut incoming: Value,
+    overwrite: bool,
+) -> Result<()> {
+    use std::collections::btree_map::Entry;
+    match configs.entry(GACHA_DETAIL_KEY.to_owned()) {
+        Entry::Vacant(entry) => {
+            entry.insert(incoming);
+        }
+        Entry::Occupied(mut entry) => {
+            let old = entry
+                .get_mut()
+                .get_mut("details")
+                .and_then(Value::as_object_mut)
+                .context("gacha baseline details must be an object")?;
+            let new = incoming
+                .as_object_mut()
+                .and_then(|obj| obj.remove("details"))
+                .and_then(|value| match value {
+                    Value::Object(details) => Some(details),
+                    _ => None,
+                })
+                .context("incoming gacha details must be an object")?;
+            for (pool, detail) in new {
+                if overwrite || !old.contains_key(&pool) {
+                    old.insert(pool, detail);
+                }
+            }
+        }
+    }
+    Ok(())
 }
 
 pub fn run(path: &Path, watch: Option<u64>) -> Result<()> {
@@ -319,6 +358,18 @@ fn update_once(path: &Path) -> Result<()> {
             bail!("empty resource source directory: {}", dir.display());
         }
     }
+    // 已结束的池不再出现在官服同步结果里；以此前校验发布继承它们。
+    let preserve_gacha_history = cfg.preserve_gacha_history.unwrap_or_else(|| {
+        cfg.official_session.is_some() || cfg.json.iter().any(|source| source.merge_missing)
+    });
+    if preserve_gacha_history && root.join("current.json").try_exists()? {
+        let previous =
+            resources::load_current(&root).context("verify previous resources for gacha history")?;
+        if let Some(bytes) = previous.configs.get(GACHA_DETAIL_KEY) {
+            merge_gacha_details(&mut configs, serde_json::from_slice(bytes)?, true)?;
+        }
+    }
+
     if let Some(session) = &cfg.official_session {
         let package = manifest
             .package
@@ -326,18 +377,11 @@ fn update_once(path: &Path) -> Result<()> {
             .map(|p| dtnext_data::Package::open(stage.join(p)))
             .transpose()?;
         for (key, value) in official::fetch(&client, &relative(base, session), package.as_ref())? {
-            if key == "gacha/gacha_detail_table.json" {
-                if let Some(previous) = configs.get_mut(&key) {
-                    if let (Some(old), Some(new)) = (
-                        previous.get_mut("details").and_then(Value::as_object_mut),
-                        value["details"].as_object(),
-                    ) {
-                        old.extend(new.clone());
-                        continue;
-                    }
-                }
+            if key == GACHA_DETAIL_KEY {
+                merge_gacha_details(&mut configs, value, true)?;
+            } else {
+                configs.insert(key, value);
             }
-            configs.insert(key, value);
         }
     }
     let mut keys = BTreeSet::new();
@@ -345,6 +389,9 @@ fn update_once(path: &Path) -> Result<()> {
         resources::validate_key(&source.key)?;
         if !keys.insert(&source.key) {
             bail!("duplicate JSON source: {}", source.key);
+        }
+        if source.merge_missing && (source.key != GACHA_DETAIL_KEY || source.sha256.is_none()) {
+            bail!("merge_missing requires the gacha detail key and a pinned sha256");
         }
         let bytes = if source.source.starts_with("https://") || source.source.starts_with("http://")
         {
@@ -361,11 +408,14 @@ fn update_once(path: &Path) -> Result<()> {
                 bail!("JSON source hash mismatch: {}", source.key);
             }
         }
-        configs.insert(
-            source.key.clone(),
-            serde_json::from_slice::<Value>(&bytes)
-                .with_context(|| format!("invalid JSON source: {}", source.key))?,
-        );
+        let value: Value = serde_json::from_slice(&bytes)
+            .with_context(|| format!("invalid JSON source: {}", source.key))?;
+        if source.merge_missing {
+            resources::validate_config(GACHA_DETAIL_KEY, &value)?;
+            merge_gacha_details(&mut configs, value, false)?;
+        } else {
+            configs.insert(source.key.clone(), value);
+        }
     }
     for (key, mut value) in configs {
         resources::validate_key(&key)?;
