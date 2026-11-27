@@ -114,17 +114,24 @@ pub(super) fn on_node_leave(
         return Ok(Vec::new());
     }
     crate::ext::ext_set(state, LAST_DEPARTURE, departure)?;
+    let terminal = current["map"]["zones"][zone.to_string()]["id"] == super::sarkaz_rescue::TERMINAL_ZONE;
     if current_id(current).is_some() {
         let remaining = current["module"]["disaster"]["disperseStep"]
             .as_i64()
             .unwrap_or(0);
         if remaining <= 1 {
-            return clear(state, pkg, current);
+            let mut pushes = clear(state, pkg, current)?;
+            if terminal {
+                pushes.extend(enter_king(state, pkg, current, now, zone)?);
+            }
+            return Ok(pushes);
         }
         current["module"]["disaster"]["disperseStep"] = json!(remaining - 1);
         return Ok(Vec::new());
     }
-    if roll_natural {
+    if terminal {
+        enter_king(state, pkg, current, now, zone)
+    } else if roll_natural {
         roll(state, pkg, current, now, zone, node_index, None)
     } else {
         Ok(Vec::new())
@@ -142,6 +149,19 @@ pub(super) fn enter_paradox(
         return Ok(Vec::new());
     }
     roll(state, pkg, current, now, zone, "entry", Some(PARADOX))
+}
+
+pub(super) fn enter_king(
+    state: &mut PlayerState,
+    pkg: &Package,
+    current: &mut Value,
+    now: i64,
+    zone: i64,
+) -> Result<Vec<Value>, RuleError> {
+    if current_id(current).is_some() {
+        return Ok(Vec::new());
+    }
+    roll(state, pkg, current, now, zone, "entry", Some("rogue_4_disaster_2"))
 }
 
 pub(super) fn start_prosperity(

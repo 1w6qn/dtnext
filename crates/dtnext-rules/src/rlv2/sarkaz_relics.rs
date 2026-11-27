@@ -5,6 +5,35 @@ const THEME: &str = super::sarkaz::THEME;
 const GOLD: &str = "rogue_4_gold";
 const EXP: &str = "rogue_4_exp";
 const BATTLE_MASK: i64 = 1 | 2 | 4 | 262_144 | 134_217_728;
+// 萨卡兹档案未列出成员。这里按黑流树海档案 2026-10-25 的观测名单，
+// 仅保留国服 2.7.91 物品表中名称和叙述均可唯一对应的藏品，等权抽取。
+const SMALL_GIFT_CANDIDATES: &[&str] = &[
+    "rogue_4_relic_legacy_30",
+    "rogue_4_relic_legacy_56",
+    "rogue_4_relic_legacy_62",
+    "rogue_4_relic_legacy_66",
+    "rogue_4_relic_legacy_68",
+    "rogue_4_relic_legacy_71",
+    "rogue_4_relic_legacy_74",
+    "rogue_4_relic_legacy_80",
+    "rogue_4_relic_legacy_83",
+    "rogue_4_relic_legacy_86",
+    "rogue_4_relic_legacy_89",
+    "rogue_4_relic_legacy_90",
+    "rogue_4_relic_legacy_91",
+    "rogue_4_relic_legacy_92",
+    "rogue_4_relic_legacy_102",
+    "rogue_4_relic_legacy_106",
+    "rogue_4_relic_legacy_109",
+    "rogue_4_relic_legacy_113",
+    "rogue_4_relic_legacy_117",
+    "rogue_4_relic_legacy_125",
+    "rogue_4_relic_legacy_131",
+    "rogue_4_relic_legacy_137",
+    "rogue_4_relic_legacy_143",
+    "rogue_4_relic_legacy_147",
+    "rogue_4_relic_legacy_179",
+];
 
 fn effects(pkg: &Package, current: &Value, key: &str) -> Vec<(String, RelicBuff)> {
     let mut slots: Vec<_> = current["inventory"]["relic"]
@@ -165,7 +194,7 @@ pub(super) fn project_layers(
         current["inventory"]["relic"][&slot]["layer"] = json!(layer);
     }
     for (slot, _) in effects(pkg, current, "layer_portal_change_layer") {
-        current["inventory"]["relic"][&slot]["layer"] = json!(i64::from(hidden));
+        current["inventory"]["relic"][&slot]["layer"] = json!(if hidden { 0 } else { -1 });
     }
 }
 
@@ -209,8 +238,18 @@ fn grant_configured(
             }
             return Ok(Vec::new());
         }
-        // 诡谲断章的魂灵之谜由隐区入口发放；小玩意池在现有内容包里没有成员表。
-        "pool_portal_relic" | "pool_small_gift" => return Ok(Vec::new()),
+        "pool_small_gift" => {
+            let mut candidates = sarkaz::relic_candidates(pkg, current, 2..=3)?;
+            candidates.retain(|id| SMALL_GIFT_CANDIDATES.contains(id));
+            (0..(count.max(0) as usize).min(candidates.len()))
+                .map(|_| {
+                    let index = rng_below(rng, candidates.len());
+                    json!({"id":candidates.swap_remove(index),"count":1})
+                })
+                .collect()
+        }
+        // 诡谲断章的魂灵之谜由隐区入口发放。
+        "pool_portal_relic" => return Ok(Vec::new()),
         _ => vec![json!({"id":id,"count":count})],
     };
     let mut pushes = Vec::new();

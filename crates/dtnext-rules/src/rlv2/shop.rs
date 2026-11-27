@@ -832,7 +832,9 @@ fn buy_shop_good(
             return Ok(false);
         };
         price
-    } else if theme == super::sarkaz::THEME && price_id == "rogue_4_gold" {
+    } else if theme == super::sarkaz::THEME && price_id == "rogue_4_gold"
+        && good["_retainDiscount"].as_f64() != Some(0.0)
+    {
         good["origCost"].as_i64().map_or_else(
             || good["priceCount"].as_i64().unwrap_or(0),
             |base| sarkaz_price(pkg, detail, current, &item_id, base, half),
@@ -876,7 +878,9 @@ fn buy_shop_good(
         pushes.extend(grant_reward_item(state, pkg, theme, detail, player, current, &item, now)?);
     }
     if theme == super::sarkaz::THEME {
-        for good in goods.iter_mut().filter(|good| good["priceId"] == "rogue_4_gold") {
+        for good in goods.iter_mut().filter(|good| {
+            good["priceId"] == "rogue_4_gold" && good["_retainDiscount"].as_f64() != Some(0.0)
+        }) {
             if let (Some(id), Some(base)) = (good["itemId"].as_str(), good["origCost"].as_i64()) {
                 let price = sarkaz_price(pkg, detail, current, id, base, half);
                 good["priceCount"] = json!(price);

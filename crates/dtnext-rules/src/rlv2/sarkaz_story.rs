@@ -63,6 +63,24 @@ pub(super) fn scene(
         "scene_ro4_nportal6_enter",
     ];
     let kind = node["type"].as_i64()?;
+    let zone_id = current["map"]["zones"][zone.to_string()]["id"].as_str();
+    match zone_id {
+        Some(super::sarkaz_rescue::TERMINAL_ZONE) => {
+            return match node["pos"]["x"].as_i64()? {
+                0 => Some("scene_ro4_egg1_enter"),
+                1 => Some("scene_ro4_egg2_enter"),
+                2 => Some("scene_ro4_egg3_enter"),
+                3 => Some("scene_ro4_end3_enter"),
+                _ => None,
+            };
+        }
+        Some(id) if id.starts_with("zone_portal_revival_")
+            && node["zone_end"].as_bool() == Some(true) =>
+        {
+            return Some("scene_ro4_spring_enter");
+        }
+        _ => {}
+    }
     if kind == DUEL {
         return match node["stage"].as_str() {
             Some("ro4_duel_2") => Some("scene_ro4_sala2_enter"),
@@ -124,7 +142,9 @@ pub(super) fn scene_options(scene_id: &str) -> Option<Vec<String>> {
     let stem = scene_id.strip_prefix("scene_ro4_")?;
     let (family, part) = stem.rsplit_once('_')?;
     let options: &[i64] = match (family, part) {
-        ("fin1" | "fin3" | "end2", "enter") => &[1, 2],
+        ("fin1" | "fin3" | "end2" | "spring", "enter") => &[1, 2],
+        ("egg1" | "egg2" | "egg3" | "end3", "enter") => &[1],
+        ("spring", "1") => &[],
         ("scout", "enter") => &[1, 2],
         ("scout", "1" | "2") => &[],
         ("normal8", "enter") => &[1, 2, 4],
@@ -273,7 +293,7 @@ pub(super) fn handles_reward(choice: &str) -> bool {
     key_trade(choice).is_some()
         || matches!(
             choice,
-            "choice_ro4_fin1_1" | "choice_ro4_sacrifice1_9" | "choice_ro4_sacrifice1_12"
+            "choice_ro4_fin1_1" | "choice_ro4_sacrifice1_9" | "choice_ro4_sacrifice1_12" | "choice_ro4_spring_1"
         )
 }
 
@@ -313,6 +333,9 @@ pub(super) fn apply_choice(
         set_destination(player, "ro4_ending_5");
     }
     match choice {
+        "choice_ro4_spring_1" => {
+            player["property"]["hp"]["current"] = player["property"]["hp"]["max"].clone();
+        }
         "choice_ro4_normal8_3" if player["cursor"]["zone"].as_i64() != Some(4) => {
             return Err(RuleError::bad_request("变幻之城只可从或然歧域进入"));
         }
