@@ -637,6 +637,24 @@ pub(super) fn battle_runes(pkg: &Package, current: &Value, zone: i64) -> Vec<Val
         }
         Some("variation_2") => {
             runes.push(battle_rune("char_attribute_mul", &[("atk", -0.4)], None));
+            // CheckDistance 的半径包含边界。取相邻的较小 f32，使恰好两格走增伤分支。
+            let mut rune = battle_rune(
+                "global_buff_normal",
+                &[
+                    ("range_radius", f64::from(2.0_f32.next_down())),
+                    ("damage_resistance", -1.0),
+                    ("physical", 1.0),
+                    ("magical", 1.0),
+                    ("pure", 1.0),
+                    ("element", 1.0),
+                ],
+                Some("damage_scale[type]"),
+            );
+            rune["blackboard"]
+                .as_array_mut()
+                .expect("战斗符文黑板应为数组")
+                .push(json!({"key":"selector.side","value":0,"valueStr":"enemy"}));
+            runes.push(rune);
         }
         Some("variation_3") => {
             runes.push(battle_rune(
@@ -651,7 +669,8 @@ pub(super) fn battle_runes(pkg: &Package, current: &Value, zone: i64) -> Vec<Val
             ));
         }
         Some("variation_4") => {
-            runes.push(battle_rune("char_skill_cost_mul", &[("scale", 0.7)], None))
+            runes.push(battle_rune("char_skill_cost_mul", &[("scale", 0.7)], None));
+            runes.push(battle_rune("char_ability_new", &[], Some("AutoSkillTrigger")));
         }
         Some("variation_5") => {
             runes.push(battle_rune(
@@ -661,7 +680,11 @@ pub(super) fn battle_runes(pkg: &Package, current: &Value, zone: i64) -> Vec<Val
             ));
             runes.push(battle_rune(
                 "enemy_attribute_add",
-                &[("def", 800.0), ("magic_resistance", 30.0)],
+                &[
+                    ("def", 800.0),
+                    ("magic_resistance", 30.0),
+                    ("mass_level", 1.0),
+                ],
                 None,
             ));
         }
