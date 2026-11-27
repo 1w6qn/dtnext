@@ -374,6 +374,9 @@ pub(super) fn start_battle_at_node(
             battle["chestCnt"] = json!(super::sarkaz_relics::box_count(&boxes));
         }
         battle["boxInfo"] = boxes;
+        battle["isFailProtect"] = json!(super::sarkaz_rescue::protection(
+            pkg, &detail, &current, zone, &map["zones"][&zone_key]["nodes"][&node_index], &stage_id,
+        ).is_some());
         super::sarkaz_refresh::project(state, pkg, &current, &mut map["zones"][&zone_key]);
         for section in ["inventory", "troop"] {
             if state.get(&["rlv2", "current", section]).as_ref() != current.get(section) {
@@ -520,6 +523,10 @@ fn start_queued_battle_inner(
                     || (theme == "rogue_5"
                         && super::jiyuan::queued_stage(node["stage"].as_str().unwrap_or_default()))
                     || node["type"].as_i64() == Some(32)
+                    || (theme == super::sarkaz::THEME && (
+                        matches!(node["type"].as_i64(), Some(EV_BATTLE_SHOP | EV_SHOP))
+                        || node["stage"] == super::sarkaz_rescue::TERMINAL_STAGE
+                    ))
                     || (matches!(theme.as_str(), "rogue_4" | "rogue_6")
                         && node["type"].as_i64() == Some(262_144)))
         })
@@ -596,6 +603,10 @@ fn start_queued_battle_inner(
                 battle.insert("chestCnt".into(), json!(super::sarkaz_relics::box_count(&boxes)));
             }
             battle.insert("boxInfo".into(), boxes);
+            let protect = super::sarkaz_rescue::protection(
+                pkg, &detail, &current, zone, &map["zones"][&zone_key]["nodes"][&node_index], &stage,
+            ).is_some();
+            battle.insert("isFailProtect".into(), json!(protect));
         }
         battle.insert("unKeepBuff".into(), json!(runes));
     }
@@ -875,7 +886,13 @@ fn battle_finish_inner(
         }
         _ => None,
     };
-    let final_battle = if matches!(theme.as_str(), "rogue_1" | super::sarkaz::THEME | "rogue_6") {
+    let terminal_sarkaz = theme == super::sarkaz::THEME
+        && stage == super::sarkaz_rescue::TERMINAL_STAGE
+        && state.get(&["rlv2", "current", "map", "zones", &zone.to_string(), "id"])
+            .is_some_and(|zone| zone == super::sarkaz_rescue::TERMINAL_ZONE);
+    let final_battle = if terminal_sarkaz {
+        true
+    } else if matches!(theme.as_str(), "rogue_1" | super::sarkaz::THEME | "rogue_6") {
         ending.is_some()
     } else if theme == "rogue_5" {
         zone_end && ending.is_some()
@@ -940,6 +957,10 @@ fn battle_finish_inner(
         add_property_i64(&mut player, "shield", -battle_damage.0);
         add_hp(&mut player, "current", -battle_damage.1);
         victory &= hp > battle_damage.1;
+    }
+    if terminal_sarkaz {
+        victory = false;
+        super::sarkaz_rescue::mark_terminal_defeat(state)?;
     }
     if theme == "rogue_5" && !candle_trial && !jiyuan_duel && !sky_battle
         && !outcome.give_up && !outcome.interrupt
@@ -1198,6 +1219,16 @@ fn battle_finish_inner(
         }
     }
     let mut recovered = 0;
+    if theme == super::sarkaz::THEME && !victory && !final_battle
+        && !outcome.give_up && !outcome.interrupt
+    {
+        if let (Some(node), Some(detail)) = (node.as_ref(), pkg.record(RLV2_TABLE, RLV2_DETAILS, &theme)) {
+            let current = super::sarkaz::current(state)?;
+            if let Some(protection) = super::sarkaz_rescue::protection(pkg, &detail, &current, zone, node, stage) {
+                recovered = protection.consume(state, &mut player, zone, &node_index)?;
+            }
+        }
+    }
     let fail_protect = ["rlv2", "run", "battleFailProtected"];
     if theme == "rogue_6"
         && !victory

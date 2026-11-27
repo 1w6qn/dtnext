@@ -235,9 +235,9 @@ pub fn confirm_zone_reward(state: &mut PlayerState, item_type: &str) -> Result<b
     if item_type.is_empty() {
         return Err(RuleError::bad_request("区域奖励类型不能为空"));
     }
-    if current_theme(state).is_none() {
+    let Some(theme) = current_theme(state) else {
         return Err(RuleError::bad_request("当前没有进行中的集成战略对局"));
-    }
+    };
     let Some(player) = state.get(&["rlv2", "current", "player"]) else {
         return Err(RuleError::bad_request("当前没有进行中的集成战略对局"));
     };
@@ -249,11 +249,14 @@ pub fn confirm_zone_reward(state: &mut PlayerState, item_type: &str) -> Result<b
         return Err(RuleError::bad_request("当前没有进行中的集成战略对局"));
     }
 
+    let reward_path = ["rlv2", "current", "player", "zoneReward", item_type];
+    if theme == super::sarkaz::THEME {
+        return state.remove_value_with_delta(&reward_path).map_err(Into::into);
+    }
     let mut changed = false;
     if player.get("state").and_then(Value::as_str) != Some("WAIT_MOVE") {
         changed |= state.set_value(&["rlv2", "current", "player", "state"], json!("WAIT_MOVE"))?;
     }
-    let reward_path = ["rlv2", "current", "player", "zoneReward", item_type];
     if state.contains(&reward_path) {
         changed |= state.remove_value_with_delta(&reward_path)?;
     }

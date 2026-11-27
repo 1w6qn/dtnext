@@ -1034,6 +1034,13 @@ fn advance_after_exit(
     };
     if theme == super::sarkaz::THEME {
         if let Some((_, index, zone, ..)) = cursor_node_with_index(current) {
+            if let Some(pushes) = super::sarkaz_rescue::enter_after_node(
+                state, pkg, detail, current, player, zone, &index, now,
+            )? {
+                unchanged.pushes = pushes;
+                unchanged.map_changed = true;
+                return Ok(unchanged);
+            }
             unchanged.pushes = super::sarkaz_era::on_node_leave(state, pkg, current, now, zone, &index, true)?;
         }
     }
@@ -1965,7 +1972,7 @@ fn select_choice_inner(
                         state, pkg, &mut current, now, zone, &index, target != "zone_portal_travel_1",
                     )?);
                 }
-                let (reward, pushes) = super::portal::enter_hidden(
+                push_messages.extend(super::portal::enter_hidden(
                     state,
                     pkg,
                     &detail,
@@ -1974,11 +1981,7 @@ fn select_choice_inner(
                     target,
                     choice,
                     now,
-                )?;
-                if let Some(reward) = reward {
-                    items.push(reward);
-                }
-                push_messages.extend(pushes);
+                )?);
                 map_changed = true;
             } else if sky_entry {
                 super::portal::enter_sky(state, pkg, &detail, &mut current, &mut player, choice, now)?;
@@ -2144,6 +2147,7 @@ fn select_choice_inner(
             next_state = "PENDING";
         }
         _ => {
+            let terminal_battle = theme == super::sarkaz::THEME && choice == "choice_ro4_end3_1";
             let duel_stage = if theme == super::sarkaz::THEME {
                 super::sarkaz_story::duel_stage(choice)
             } else if theme == "rogue_6" && data.func_icon == "duel" {
@@ -2161,7 +2165,20 @@ fn select_choice_inner(
             } else {
                 None
             };
-            if (data.func_icon == "battle" || duel_stage.is_some() || jiyuan_stage.is_some()) && data.next_scene.is_empty() {
+            if (data.func_icon == "battle" || duel_stage.is_some() || jiyuan_stage.is_some() || terminal_battle)
+                && data.next_scene.is_empty()
+            {
+                if terminal_battle {
+                    let (zone, node, ..) = cursor_node_with_index(&current)
+                        .filter(|(zone, _, _, _, _, _)| current["map"]["zones"][zone]["id"] == super::sarkaz_rescue::TERMINAL_ZONE)
+                        .ok_or_else(|| RuleError::bad_request("当前不在败北断章"))?;
+                    let stage = super::sarkaz_rescue::TERMINAL_STAGE;
+                    if !stage_exists(&detail, stage) {
+                        return Err(RuleError::internal("败北断章关卡不在内容包中"));
+                    }
+                    current["map"]["zones"][&zone]["nodes"][&node]["stage"] = json!(stage);
+                    map_changed = true;
+                }
                 if let Some(stage) = jiyuan_stage.as_deref() {
                     if !stage_exists(&detail, stage) {
                         return Err(RuleError::internal("界园遭遇战关卡不在内容包中"));
@@ -2349,7 +2366,10 @@ fn select_choice_inner(
                 super::sarkaz_story::filter_options(state, &current, scene);
             }
         }
-        if pending.is_empty() && events.is_empty() && next_state == "WAIT_MOVE" && !map_changed {
+        let explicit_leave = matches!(data.ty, CHOICE_LEAVE | CHOICE_ZONE_END) && data.func_icon != "battle";
+        if pending.is_empty() && events.is_empty() && next_state == "WAIT_MOVE"
+            && !map_changed && !explicit_leave
+        {
             let advance = advance_after_node_leave(
                 state, pkg, now, &theme, &detail, &mut current, &mut player, &event_index,
             )?;

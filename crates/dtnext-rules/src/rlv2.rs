@@ -55,6 +55,7 @@ mod sarkaz_era;
 pub(crate) mod sarkaz_progress;
 mod sarkaz_refresh;
 mod sarkaz_relics;
+pub(crate) mod sarkaz_rescue;
 pub(crate) mod sarkaz_story;
 mod sarkaz_upgrade;
 mod sarkaz_weights;

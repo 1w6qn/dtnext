@@ -304,6 +304,7 @@ pub(crate) fn generate_rogue4_hidden_zone(
         &[&[BATTLE, BATTLE], &[WISH], &[ELITE]],
         &[&[BATTLE], &[WISH], &[ELITE]],
         &[&[ELITE, ELITE], &[STORY, STORY], &[BOSS]],
+        &[&[INCIDENT], &[INCIDENT], &[INCIDENT], &[STORY]],
     ];
     let layout = *layouts.get(layout_index)?;
     let heights = layout.iter().map(|column| column.len()).collect::<Vec<_>>();
