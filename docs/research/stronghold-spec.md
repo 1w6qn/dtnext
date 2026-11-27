@@ -83,7 +83,9 @@ Android 国服 2.4.01 元数据确认 `/activity/autoChess/*` 的 21 条 HTTP �
 
 #### 联合结算称号
 
-盟约上下半期的 `playerTitleDataDict` 只登记六项称号的 ID、图标和名称。PC 2.7.71 和 2.7.81 的 `AutoChessSeasonSettleGameInfo.AutoChessSeasonPlayerCard` 均通过服务端响应的 `gameSettleData.teamInfo[].card.title` 取得单个字符串。鹰角成就页的脚本直接显示返回的称号计数及六维数值，消费、晋级、击败、联防和领袖伤害是单独的展示数据。现有一手资料未披露历史授予阈值、领先幅度、胜负限制或冲突优先级。同期玩家与参考实现对不朽盟约、坚若磐石、精英云集的解释有分歧。 [鹰角成就页](https://ak-webview.hypergryph.com/autoChess/act1autochess) · [页面脚本](https://web.hycdn.cn/arknights/webview/act1autochess.4c2bd7.js) · [同期玩家讨论](https://www.douyin.com/video/7573981054753035238) · [参考实现规则](https://github.com/sganggs/Stronghold-Protocol/blob/master/docs/PLAYING.md#9-结算称号)
+盟约上下半期的 `playerTitleDataDict` 只登记六项称号的 ID、图标和名称。PC 2.7.71 和 2.7.81 的 `AutoChessSeasonSettleGameInfo.AutoChessSeasonPlayerCard` 均通过服务端响应的 `gameSettleData.teamInfo[].card.title` 取得单个字符串。鹰角成就页的脚本直接显示返回的称号计数及六维数值，消费、晋级、击败、联防和领袖伤害是单独的展示数据。现有一手资料未披露历史授予阈值、领先幅度、胜负限制或冲突优先级。同期玩家与参考实现对不朽盟约、坚若磐石、精英云集的解释有分歧。 [鹰角成就页](https://ak-webview.hypergryph.com/autoChess/act1autochess) · [页面脚本](https://web.hycdn.cn/arknights/webview/act1autochess.4c2bd7.js) · [同期玩家讨论](https://www.douyin.com/video/7573981054753035238)
+
+上游 Stronghold-Protocol 在 `55f528e` 的调研 §10.5 将六项指标和称号分配列为推断。其中一名玩家 176 局共获 151 次称号，汇总给出局均约 0.86 次，单局数量上限和并列顺序仍缺逐局对照。其运行时先按单项名次排序，同名次再比较与该项第一名的相对差距，之后才按称号顺序和座次裁决。坚若磐石的生成配置按剩余生命排序，运行时配置覆盖为按实际损失升序。 [上游称号调研](https://github.com/sganggs/Stronghold-Protocol/blob/55f528e9fc4872388360ee85e13eca8594856204/docs/research/06-multiplayer-ux.md#L502-L518) · [上游结算代码](https://github.com/sganggs/Stronghold-Protocol/blob/55f528e9fc4872388360ee85e13eca8594856204/server/match/results.js#L28-L63) · [坚若磐石配置覆盖](https://github.com/sganggs/Stronghold-Protocol/blob/55f528e9fc4872388360ee85e13eca8594856204/data/tuning.json#L4-L9)
 
 以下为本服判定。联合战局结束后，只有通过至少一回合且因通关或阵亡结束、具有完整计数的席位参与。每种称号各评一人，每席最多一个。先比较各席在该项的名次，同分同名次。冲突按称号 ID、座次依次判定，尚未发出的称号可顺延到下一位候选。领袖伤害仅计同组已确认归属的实际扣血，按帧去重。正常回合和联防结束后的目标生命损失计入坚若磐石，领袖战的共享生命扣减归于全队。旧房间缺少历史计数时不补发。提前结算回执沿用当时的团队状态，最终结算的团队卡片统一展示称号。
 
