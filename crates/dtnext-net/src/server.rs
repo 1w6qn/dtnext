@@ -3567,12 +3567,18 @@ async fn handle_inner(
             let Some(req) = dtnext_contract::request::InviteRequest::parse(&body).ok() else {
                 return Ok(bad_request());
             };
+            let (Some(id), Some(target)) = (req.invite_id.as_deref(), req.to_uid.as_deref()) else {
+                return Ok(bad_request());
+            };
+            if !valid_invite_id(id)
+                || !matches!(req.invite_type.as_deref(), Some("ACTIVITY" | "0"))
+                || !crate::state::valid_dev_uid(target) || target == uid
+            {
+                return Ok(bad_request());
+            }
             if let Some(activity) = autochess_routes::invite_activity(
                 req.invite_type.as_deref(), req.invite_id.as_deref(),
             ) {
-                let Some(target) = req.to_uid.as_deref().filter(|target| *target != uid && !target.is_empty()) else {
-                    return Ok(bad_request());
-                };
                 if !state.social().read(|social| social.has_friend(&uid, target)) {
                     return Ok(json_ok(dtnext_contract::response::invite_send_body(
                         3, dtnext_contract::encode::EMPTY_DELTA,
@@ -3620,7 +3626,7 @@ async fn handle_inner(
                 .await);
             }
             Ok(json_ok(dtnext_contract::response::invite_send_body(
-                0,
+                3,
                 dtnext_contract::encode::EMPTY_DELTA,
             )))
         }
@@ -3629,12 +3635,25 @@ async fn handle_inner(
             else {
                 return Ok(bad_request());
             };
+            let (Some(id), Some(from), Some(index), Some(operate)) = (
+                req.invite_id.as_deref(), req.from_uid.as_deref(), req.from_idx, req.operate,
+            ) else {
+                return Ok(bad_request());
+            };
+            if !valid_invite_id(id)
+                || !matches!(req.invite_type.as_deref(), Some("ACTIVITY" | "0"))
+                || !crate::state::valid_dev_uid(from) || from == uid
+                || !(0..=i64::from(i32::MAX)).contains(&index) || !matches!(operate, 0 | 1)
+            {
+                return Ok(bad_request());
+            }
+            let friends = operate == 0 || state.social().read(|social| social.has_friend(&uid, from));
             if let Some(activity) = autochess_routes::invite_activity(
                 req.invite_type.as_deref(), req.invite_id.as_deref(),
             ) {
                 return Ok(autochess_routes::invite(&state, &uid, activity,
                     clock.server_time_seconds(), "inviteProcess", serde_json::json!({
-                        "fromUid":req.from_uid, "fromIdx":req.from_idx, "operate":req.operate,
+                        "fromUid":from, "fromIdx":index, "operate":operate, "canAccept":friends,
                     })).await);
             }
             if let Some(activity_id) = team_quest_routes::invite_activity(
@@ -3657,6 +3676,7 @@ async fn handle_inner(
                             from_uid,
                             from_idx,
                             operate,
+                            can_accept: friends,
                         },
                         endpoint.status,
                     )
@@ -3680,19 +3700,9 @@ async fn handle_inner(
                 )
                 .await);
             }
-            let now = clock.server_time_seconds();
-            let uid_for_shard = uid.clone();
-            let out = send_to_shard(&state, &uid, |reply| ShardRequest::InviteProcess {
-                uid: uid_for_shard,
-                now,
-                invite_type: req.invite_type.unwrap_or_default(),
-                invite_id: req.invite_id.unwrap_or_default(),
-                from_uid: req.from_uid.unwrap_or_default(),
-                from_idx: req.from_idx.unwrap_or(-1),
-                reply,
-            })
-            .await;
-            Ok(shard_reply(out, endpoint.status))
+            Ok(json_ok(dtnext_contract::response::invite_process_body(
+                2, dtnext_contract::encode::EMPTY_DELTA,
+            )))
         }
         Handler::InviteSwitchAccept => {
             let Some(req) = dtnext_contract::request::InvitedSettingRequest::parse(&body).ok()
@@ -3739,12 +3749,18 @@ async fn handle_inner(
                 )
                 .await);
             }
+            let invite_type = if crate::arkhub::is_hall_invite(req.invite_type.as_deref(), req.invite_id.as_deref()) {
+                if !matches!(req.operate, Some(0 | 1)) { return Ok(bad_request()); }
+                "ACTIVITY".to_owned()
+            } else {
+                req.invite_type.unwrap_or_default()
+            };
             let now = clock.server_time_seconds();
             let uid_for_shard = uid.clone();
             let out = send_to_shard(&state, &uid, |reply| ShardRequest::InviteSwitchAccept {
                 uid: uid_for_shard,
                 now,
-                invite_type: req.invite_type.unwrap_or_default(),
+                invite_type,
                 invite_id: req.invite_id.unwrap_or_default(),
                 operate: req.operate.unwrap_or(0),
                 reply,
@@ -5947,6 +5963,11 @@ pub(crate) fn bad_request() -> Response<Full<Bytes>> {
 /// 校验请求凭据并返回玩家 uid。
 fn authenticate(req: &Request<Incoming>, state: &ServerState) -> Option<String> {
     state.authenticate(auth_uid(req).as_deref(), auth_secret(req).as_deref())
+}
+
+fn valid_invite_id(id: &str) -> bool {
+    !id.is_empty() && id.len() <= 128
+        && id.bytes().all(|byte| byte.is_ascii_alphanumeric() || matches!(byte, b'_' | b'-' | b'.'))
 }
 
 fn auth_uid(req: &Request<Incoming>) -> Option<String> {

@@ -17,7 +17,10 @@ pub fn execute(
     let path = ["invite", "ACTIVITY", activity];
     let mut entry = state.get(&path).unwrap_or_else(|| json!({"closeAccept":false}));
     let mut inbox = entry["inviteList"].as_array().cloned().unwrap_or_default();
-    let ttl = data.shared["constData"]["matchTimeMax"].as_i64().unwrap_or(120);
+    let ttl = data.shared["constData"]["invitationValidityPeriod"].as_i64()
+        .filter(|ttl| *ttl > 0)
+        .or_else(|| data.shared["constData"]["matchTimeMax"].as_i64().filter(|ttl| *ttl > 0))
+        .unwrap_or(120);
     inbox.retain(|row| active && row["ts"].as_i64().is_some_and(|ts| ts.saturating_add(ttl) > now));
     let mut result = 0;
     match action {
@@ -42,7 +45,7 @@ pub fn execute(
                 .ok_or_else(|| RuleError::internal("卫戍协议邀请序号超限"))?;
             inbox.retain(|row| row["uid"] != from);
             if inbox.len() >= 50 {
-                inbox.remove(0);
+                return Ok(2);
             }
             inbox.push(json!({"uid":from, "idx":index, "ts":now, "msg":[room]}));
             state.set_value(&counter, json!(index))?;

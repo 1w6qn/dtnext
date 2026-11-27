@@ -18,7 +18,7 @@ pub enum TeamQuestCommand {
     Leave { operate: i64 },
     RefreshInvites,
     SendInvite { to_uid: String, is_friend: bool },
-    ProcessInvite { from_uid: String, from_idx: i64, operate: i64 },
+    ProcessInvite { from_uid: String, from_idx: i64, operate: i64, can_accept: bool },
     SwitchInvite { operate: i64 },
 }
 
@@ -1909,16 +1909,6 @@ pub enum ShardRequest {
         operate: i64,
         reply: oneshot::Sender<ShardResult>,
     },
-    /// 模块 #15：/invite/processInvite（WAL op=126）。
-    InviteProcess {
-        uid: String,
-        now: i64,
-        invite_type: String,
-        invite_id: String,
-        from_uid: String,
-        from_idx: i64,
-        reply: oneshot::Sender<ShardResult>,
-    },
     /// 模块 #15：/mailCollection/getList（只读，取内容包邮件收藏 id 列表）。
     MailCollectionSnapshot {
         uid: String,
@@ -2818,7 +2808,6 @@ impl ShardRequest {
             | Self::ActivityOpenServerCheckInReward { uid, now, .. }
             | Self::ActivityCheckin { uid, now, .. }
             | Self::InviteSwitchAccept { uid, now, .. }
-            | Self::InviteProcess { uid, now, .. }
             | Self::TemplateTrapSetSquad { uid, now, .. }
             | Self::PerformanceStoryStart { uid, now, .. }
             | Self::AprilFoolCommand { uid, now, .. }
