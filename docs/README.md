@@ -11,6 +11,7 @@
 | 改管理 API 或控制台 | [管理面约束](gui-design.md) | `crates/dtnext-manage`、`crates/dtnext-bin/src/manage_backend.rs` |
 | 查游戏业务依据和缺口 | [审计导航](audit/README.md) | [PRTS Wiki](https://prts.wiki/)、对应域的报告及 [research/](research/) 专题 |
 | 查机制、公式或活动规则 | [PRTS 机制知识库](kb/index.md) | [同步与检索](kb/README.md) |
+| 查集成战略与卫戍协议的社群实测 | [路标档案馆调研](research/lubiao-wiki.md) | 藏品池、地图构造与出怪预览 |
 | 用户要求审计或客户端联调 | [按需审计流程](audit/workflow.md) | 对应工具与既有证据 |
 | 启动本机私服、选择存档 | [客户端接入](client-service-2026-11-16.md) | [官服／私服切换](client-server-switching.md) |
 | 更新和发布游戏资源 | [资源更新](resource-updates.md) | `tools/data-package`、`dtnext-data::resources` |
