@@ -3,6 +3,96 @@
   "note": "M0 种子契约：字段名/类型以客户端反编译类为目标；先手写少量端点验证生成器管线，后续由 C# 契约抽取器替换。",
   "endpoints": [
     {
+      "service": "setting/friendPrivate",
+      "path": "/setting/friendPrivate",
+      "method": "POST",
+      "request": "SetFriendPrivateRequest",
+      "response": "SetFriendPrivateResponse",
+      "envelope": "delta",
+      "priority": 1,
+      "status": 200,
+      "state": "implemented",
+      "source": "client-observed",
+      "type_source": "client",
+      "handler": "set-friend-private",
+      "auth": true,
+      "body": {
+        "mode": "optional-object",
+        "fields": [
+          {
+            "name": "new_value",
+            "wire": [
+              "newValue"
+            ],
+            "ty": "i64",
+            "required": true,
+            "source": "client",
+            "check": {
+              "min": 0,
+              "max": 1
+            }
+          }
+        ]
+      },
+      "response_layout": {
+        "fields": [
+          {
+            "name": "playerDataDelta",
+            "kind": "delta"
+          }
+        ]
+      }
+    },
+    {
+      "service": "social/getNameCardWithStatus",
+      "path": "/social/getNameCardWithStatus",
+      "method": "POST",
+      "request": "GetNameCardWithStatusRequest",
+      "response": "GetNameCardWithStatusResponse",
+      "envelope": "delta",
+      "priority": 1,
+      "status": 200,
+      "state": "implemented",
+      "source": "client-observed",
+      "type_source": "client",
+      "handler": "get-name-card-with-status",
+      "auth": true,
+      "body": {
+        "mode": "optional-object",
+        "fields": [
+          {
+            "name": "uid",
+            "wire": [
+              "uid"
+            ],
+            "ty": "string",
+            "required": true,
+            "source": "client"
+          }
+        ]
+      },
+      "response_layout": {
+        "fields": [
+          {
+            "name": "friend_status",
+            "wire": "friendStatus",
+            "kind": "i64",
+            "source": "compat"
+          },
+          {
+            "name": "name_card",
+            "wire": "nameCard",
+            "kind": "json",
+            "source": "client"
+          },
+          {
+            "name": "playerDataDelta",
+            "kind": "delta"
+          }
+        ]
+      }
+    },
+    {
       "service": "act25side/battleFinish",
       "path": "/act25side/battleFinish",
       "method": "POST",

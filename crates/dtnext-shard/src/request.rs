@@ -1082,6 +1082,12 @@ pub enum ShardRequest {
         bg_id: String,
         reply: oneshot::Sender<ShardResult>,
     },
+    SetFriendPrivate {
+        uid: String,
+        now: i64,
+        enabled: bool,
+        reply: oneshot::Sender<ShardResult>,
+    },
     /// 模块 #7：/setting/perf/setLowPower（WAL op=82）。
     SetLowPower {
         uid: String,
@@ -2671,6 +2677,7 @@ impl ShardRequest {
             | Self::UpgradeEquipment { uid, now, .. }
             | Self::SetHomeTheme { uid, now, .. }
             | Self::SetBackground { uid, now, .. }
+            | Self::SetFriendPrivate { uid, now, .. }
             | Self::SetLowPower { uid, now, .. }
             | Self::NpcAudioChangeLan { uid, now, .. }
             | Self::CharRotationSetCurrent { uid, now, .. }

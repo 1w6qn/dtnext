@@ -158,6 +158,16 @@ pub fn social_profile_for(
     profile
 }
 
+pub fn set_friend_private(state: &mut PlayerState, enabled: bool) -> Result<bool, crate::RuleError> {
+    Ok(state.set_value(&["setting", "friendPrivate"], json!(enabled))?)
+}
+
+fn profile_bool(state: &mut PlayerState, path: &[&str]) -> bool {
+    state.get(path)
+        .and_then(|value| value.as_bool().or_else(|| value.as_i64().map(|v| v != 0)))
+        .unwrap_or(false)
+}
+
 /// 拼公共好友名片（uid 为被查询的账号 id，而不是存档里的 status.uid）。
 ///
 /// 此兼容入口没有观察者，关系字段保持协议默认值；带观察者的社交端点用
@@ -179,9 +189,13 @@ pub fn social_profile(state: &mut PlayerState, uid: &str) -> Value {
     let resume = text(state, &["status", "resume"]);
     let server_name = text(state, &["status", "serverName"]);
     let avatar = state.get(&["status", "avatar"]).unwrap_or(Value::Null);
-    let birthday = state
-        .get(&["status", "birthday"])
-        .unwrap_or_else(|| json!({ "month": 0, "day": 0 }));
+    let birthday = if profile_bool(state, &["nameCardStyle", "misc", "showBirthday"]) {
+        state.get(&["status", "birthday"])
+    } else {
+        None
+    }
+    .unwrap_or_else(|| json!({ "month": 0, "day": 0 }));
+    let friend_private = profile_bool(state, &["setting", "friendPrivate"]);
     let last_online = int(state, &["status", "lastOnlineTs"]);
     let char_cnt = int(state, &["troop", "curCharInstId"]).max(1) - 1;
     let furn_cnt = state
@@ -229,6 +243,7 @@ pub fn social_profile(state: &mut PlayerState, uid: &str) -> Value {
         "activity": {},
         "recentVisited": false,
         "skin": { "selected": skin_selected, "state": {}, "tmpl": skin_templates },
+        "friendPrivate": friend_private,
         "birthday": birthday,
         "medalBoard": medal_board,
         "nameCardStyle": name_card,

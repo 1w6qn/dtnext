@@ -1560,3 +1560,6 @@ pub const OP_TOWER: u16 = 359;
 pub const OP_CAMPAIGN_RETURN_TRAINING: u16 = 360;
 /// 萨卡兹的无终奇语局内操作，由 OP_USER_COMMIT_V2 记录变更分区。
 pub const OP_RLV2_SARKAZ: u16 = 362;
+
+/// 好友隐私设置，随 OP_USER_COMMIT_V2 记录变更分区。
+pub const OP_SET_FRIEND_PRIVATE: u16 = 371;

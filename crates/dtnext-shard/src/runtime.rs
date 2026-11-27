@@ -1050,6 +1050,9 @@ pub(super) fn run_shard(
                 let out = worker.set_background(&uid, now, &bg_id);
                 let _ = reply.send(out);
             }
+            ShardRequest::SetFriendPrivate { uid, now, enabled, reply } => {
+                let _ = reply.send(worker.set_friend_private(&uid, now, enabled));
+            }
             ShardRequest::SetLowPower {
                 uid,
                 now,

@@ -7,14 +7,14 @@
     "classes": 24518,
     "request_classes": 747,
     "response_classes": 686,
-    "paths": 561,
-    "both": 451,
+    "paths": 602,
+    "both": 457,
     "request_only": 3,
     "response_only": 2,
-    "unmatched": 105,
+    "unmatched": 140,
     "bind_pairs": 13,
     "bind_hits": 13,
-    "manual_overrides": 316
+    "manual_overrides": 318
   },
   "ground_truth": [
     {
@@ -3436,6 +3436,300 @@
       },
       "envelope": "delta",
       "evidence": "2.7.71 Torappu.Activity.Act1Arcade.ArcadeBattleStartConfig.serviceCode 与同族 DTO。"
+    },
+    {
+      "path": "/activity/autoChess/battleFinish",
+      "request": null,
+      "response": null,
+      "envelope": "plain"
+    },
+    {
+      "path": "/activity/autoChess/battleStart",
+      "request": null,
+      "response": null,
+      "envelope": "plain"
+    },
+    {
+      "path": "/activity/autoChess/buy",
+      "request": null,
+      "response": null,
+      "envelope": "plain"
+    },
+    {
+      "path": "/activity/autoChess/chooseBand",
+      "request": null,
+      "response": null,
+      "envelope": "plain"
+    },
+    {
+      "path": "/activity/autoChess/chooseTalent",
+      "request": null,
+      "response": null,
+      "envelope": "plain"
+    },
+    {
+      "path": "/activity/autoChess/freezeStore",
+      "request": null,
+      "response": null,
+      "envelope": "plain"
+    },
+    {
+      "path": "/activity/autoChess/getFriendCharAssistList",
+      "request": null,
+      "response": null,
+      "envelope": "plain"
+    },
+    {
+      "path": "/activity/autoChess/refreshStore",
+      "request": null,
+      "response": null,
+      "envelope": "plain"
+    },
+    {
+      "path": "/activity/autoChess/removeChessPoolChar",
+      "request": {
+        "class": "AutoChessRemoveChessPoolCharRequest",
+        "confidence": "domain-stripped",
+        "base": null,
+        "fields": []
+      },
+      "response": {
+        "class": "AutoChessRemoveChessPoolCharResponse",
+        "confidence": "domain-stripped",
+        "base": "PlayerDeltaResponse",
+        "fields": [
+          {
+            "name": "playerDataDelta",
+            "ty": "PlayerDataDelta"
+          }
+        ]
+      },
+      "envelope": "delta"
+    },
+    {
+      "path": "/activity/autoChess/roundBattleFinish",
+      "request": null,
+      "response": null,
+      "envelope": "plain"
+    },
+    {
+      "path": "/activity/autoChess/roundBattleStart",
+      "request": null,
+      "response": null,
+      "envelope": "plain"
+    },
+    {
+      "path": "/activity/autoChess/sale",
+      "request": null,
+      "response": null,
+      "envelope": "plain"
+    },
+    {
+      "path": "/activity/autoChess/setChessPoolAssist",
+      "request": null,
+      "response": null,
+      "envelope": "plain"
+    },
+    {
+      "path": "/activity/autoChess/setChessPoolDeploy",
+      "request": {
+        "class": "AutoChessSetChessPoolDeployRequest",
+        "confidence": "domain-stripped",
+        "base": null,
+        "fields": []
+      },
+      "response": {
+        "class": "AutoChessSetChessPoolDeployResponse",
+        "confidence": "domain-stripped",
+        "base": "PlayerDeltaResponse",
+        "fields": [
+          {
+            "name": "playerDataDelta",
+            "ty": "PlayerDataDelta"
+          }
+        ]
+      },
+      "envelope": "delta"
+    },
+    {
+      "path": "/activity/autoChess/setChessPoolDiyChar",
+      "request": {
+        "class": "AutoChessSetChessPoolDiyCharRequest",
+        "confidence": "domain-stripped",
+        "base": null,
+        "fields": []
+      },
+      "response": {
+        "class": "AutoChessSetChessPoolDiyCharResponse",
+        "confidence": "domain-stripped",
+        "base": "PlayerDeltaResponse",
+        "fields": [
+          {
+            "name": "playerDataDelta",
+            "ty": "PlayerDataDelta"
+          }
+        ]
+      },
+      "envelope": "delta"
+    },
+    {
+      "path": "/activity/autoChess/settleGame",
+      "request": {
+        "class": "AutoChessSettleGameRequest",
+        "confidence": "domain-stripped",
+        "base": null,
+        "fields": []
+      },
+      "response": {
+        "class": "AutoChessSettleGameResponse",
+        "confidence": "domain-stripped",
+        "base": "PlayerDeltaResponse",
+        "fields": [
+          {
+            "name": "playerDataDelta",
+            "ty": "PlayerDataDelta"
+          }
+        ]
+      },
+      "envelope": "delta"
+    },
+    {
+      "path": "/activity/autoChess/startGame",
+      "request": null,
+      "response": null,
+      "envelope": "plain"
+    },
+    {
+      "path": "/activity/autoChess/syncChessPool",
+      "request": null,
+      "response": null,
+      "envelope": "plain"
+    },
+    {
+      "path": "/activity/autoChess/updateStore",
+      "request": null,
+      "response": null,
+      "envelope": "plain"
+    },
+    {
+      "path": "/activity/autoChess/useSpell",
+      "request": null,
+      "response": null,
+      "envelope": "plain"
+    },
+    {
+      "path": "/activity/autoChess/wearEquipment",
+      "request": null,
+      "response": null,
+      "envelope": "plain"
+    },
+    {
+      "path": "/activity/autochessSeason/createTeam",
+      "request": null,
+      "response": null,
+      "envelope": "plain"
+    },
+    {
+      "path": "/activity/autochessSeason/finishGuideBattle",
+      "request": null,
+      "response": null,
+      "envelope": "plain"
+    },
+    {
+      "path": "/activity/autochessSeason/getFriendCharAssistList",
+      "request": null,
+      "response": null,
+      "envelope": "plain"
+    },
+    {
+      "path": "/activity/autochessSeason/joinTeam",
+      "request": null,
+      "response": null,
+      "envelope": "plain"
+    },
+    {
+      "path": "/activity/autochessSeason/multiBattleFinish",
+      "request": null,
+      "response": null,
+      "envelope": "plain"
+    },
+    {
+      "path": "/activity/autochessSeason/multiBattleStart",
+      "request": null,
+      "response": null,
+      "envelope": "plain"
+    },
+    {
+      "path": "/activity/autochessSeason/queryMatch",
+      "request": null,
+      "response": null,
+      "envelope": "plain"
+    },
+    {
+      "path": "/activity/autochessSeason/quitSingleGame",
+      "request": null,
+      "response": null,
+      "envelope": "plain"
+    },
+    {
+      "path": "/activity/autochessSeason/removeChessPoolChar",
+      "request": null,
+      "response": null,
+      "envelope": "plain"
+    },
+    {
+      "path": "/activity/autochessSeason/report",
+      "request": null,
+      "response": null,
+      "envelope": "plain"
+    },
+    {
+      "path": "/activity/autochessSeason/setChessPoolAssist",
+      "request": null,
+      "response": null,
+      "envelope": "plain"
+    },
+    {
+      "path": "/activity/autochessSeason/setChessPoolDeploy",
+      "request": null,
+      "response": null,
+      "envelope": "plain"
+    },
+    {
+      "path": "/activity/autochessSeason/setChessPoolDiyChar",
+      "request": null,
+      "response": null,
+      "envelope": "plain"
+    },
+    {
+      "path": "/activity/autochessSeason/settleGame",
+      "request": null,
+      "response": null,
+      "envelope": "plain"
+    },
+    {
+      "path": "/activity/autochessSeason/settleLike",
+      "request": null,
+      "response": null,
+      "envelope": "plain"
+    },
+    {
+      "path": "/activity/autochessSeason/startGuideBattle",
+      "request": null,
+      "response": null,
+      "envelope": "plain"
+    },
+    {
+      "path": "/activity/autochessSeason/startMatch",
+      "request": null,
+      "response": null,
+      "envelope": "plain"
+    },
+    {
+      "path": "/activity/autochessSeason/syncInfo",
+      "request": null,
+      "response": null,
+      "envelope": "plain"
     },
     {
       "path": "/activity/bossRush/battleFinish",
@@ -14712,6 +15006,33 @@
       "evidence": "2.7.71 Torappu/RuneStartBattleRequest.cs 与 RuneStartBattleResponse.cs；2.7.91 PC 原生元数据交叉核验。Rune 的词序为 StartBattle/FinishBattle，不能按路径 battleStart/battleFinish 后缀匹配 HandBookAddonStage。start 请求继承 CommonStartBattleRequest，另有 rune:List<string>、isPractice:bool；finish 请求继承 CommonFinishBattleRequest，另有 battleLog:string；finish 响应继承 CommonFinishBattleResponse，另有 score/from/to:int。"
     },
     {
+      "path": "/setting/friendPrivate",
+      "request": {
+        "class": "SetFriendPrivateRequest",
+        "confidence": "manual-override",
+        "base": "Object",
+        "fields": [
+          {
+            "name": "newValue",
+            "ty": "int"
+          }
+        ]
+      },
+      "response": {
+        "class": "SetFriendPrivateResponse",
+        "confidence": "manual-override",
+        "base": "PlayerDeltaResponse",
+        "fields": [
+          {
+            "name": "playerDataDelta",
+            "ty": "PlayerDataDelta"
+          }
+        ]
+      },
+      "envelope": "delta",
+      "evidence": "PC dump SetFriendPrivateRequest/Response, PlayerSetting.friendPrivate."
+    },
+    {
       "path": "/setting/perf/setLowPower",
       "request": {
         "class": "SetLowPowerRequest",
@@ -16099,6 +16420,41 @@
       },
       "envelope": "delta",
       "evidence": "PC 2.7.91 dump.cs:128302-128323：GetFriendRequestListRequest.idList:List<string>，实际响应名 GetFriendRequestResponse:PlayerDeltaResponse（少 List），requestList:List<FriendData>/resultIdList:List<string>。2.7.71 Torappu.UI.Friend/FriendListStateBean.cs:368 的 ApplyRequestListData 接收该响应类；旧启发式因异名未命中。基类字段见 PC dump.cs:124571-124577。"
+    },
+    {
+      "path": "/social/getNameCardWithStatus",
+      "request": {
+        "class": "GetNameCardWithStatusRequest",
+        "confidence": "manual-override",
+        "base": "Object",
+        "fields": [
+          {
+            "name": "uid",
+            "ty": "string"
+          }
+        ]
+      },
+      "response": {
+        "class": "GetNameCardWithStatusResponse",
+        "confidence": "manual-override",
+        "base": "PlayerDeltaResponse",
+        "fields": [
+          {
+            "name": "friendStatus",
+            "ty": "FriendStatus"
+          },
+          {
+            "name": "nameCard",
+            "ty": "FriendDataWithNameCard"
+          },
+          {
+            "name": "playerDataDelta",
+            "ty": "PlayerDataDelta"
+          }
+        ]
+      },
+      "envelope": "delta",
+      "evidence": "PC dump GetNameCardWithStatusRequest/Response, FriendStatus 与扫码回调。"
     },
     {
       "path": "/social/getSortListInfo",

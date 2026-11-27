@@ -3,6 +3,47 @@
   "note": "启发式（路径分词 vs 类名）匹配不到的路径，由人工核对反编译客户端后补上。每条必须带 evidence。",
   "overrides": [
     {
+      "path": "/setting/friendPrivate",
+      "request": "SetFriendPrivateRequest",
+      "response": "SetFriendPrivateResponse",
+      "request_base": "Object",
+      "response_base": "PlayerDeltaResponse",
+      "envelope": "delta",
+      "request_fields": [
+        {
+          "name": "newValue",
+          "ty": "int"
+        }
+      ],
+      "response_fields": [{"name":"playerDataDelta","ty":"PlayerDataDelta"}],
+      "evidence": "PC dump SetFriendPrivateRequest/Response, PlayerSetting.friendPrivate."
+    },
+    {
+      "path": "/social/getNameCardWithStatus",
+      "request": "GetNameCardWithStatusRequest",
+      "response": "GetNameCardWithStatusResponse",
+      "request_base": "Object",
+      "response_base": "PlayerDeltaResponse",
+      "envelope": "delta",
+      "request_fields": [
+        {
+          "name": "uid",
+          "ty": "string"
+        }
+      ],
+      "response_fields": [
+        {
+          "name": "friendStatus",
+          "ty": "FriendStatus"
+        },
+        {
+          "name": "nameCard",
+          "ty": "FriendDataWithNameCard"
+        }, {"name":"playerDataDelta","ty":"PlayerDataDelta"}
+      ],
+      "evidence": "PC dump GetNameCardWithStatusRequest/Response, FriendStatus 与扫码回调。"
+    },
+    {
       "path": "/activity/vecBreak/setDefend",
       "envelope": "delta",
       "request": "VecBreakSetDefendRequest",
