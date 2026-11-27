@@ -194,6 +194,7 @@ const EV_BATTLE_SHOP: i64 = 4_096;
 const EV_PORTAL: i64 = 8_192;
 const EV_STORY: i64 = 32_768;
 const EV_STORY_HIDDEN: i64 = 65_536;
+const EV_EVACUATE: i64 = 16_777_216;
 
 /// 内容包 Choices 的一行（选场景子集/预 roll 奖励用）。
 #[derive(Clone)]
@@ -592,6 +593,12 @@ fn scene_pool(detail: &Record<'_>, theme: &str, node_type: i64) -> Vec<String> {
         if !key.ends_with("_enter") {
             continue;
         }
+        if theme == "rogue_6"
+            && node_type != EV_EVACUATE
+            && key.starts_with("scene_ro6_evacuate")
+        {
+            continue;
+        }
         if theme == sarkaz::THEME && key == "scene_ro4_normal8_enter" {
             continue;
         }
@@ -632,7 +639,7 @@ fn scene_pool(detail: &Record<'_>, theme: &str, node_type: i64) -> Vec<String> {
         EV_PORTAL => Some("portal"),
         262_144 if theme == "rogue_6" => Some("sala"),
         8_388_608 if theme == "rogue_6" => Some("final"),
-        16_777_216 if theme == "rogue_6" => Some("evacuate"),
+        EV_EVACUATE if theme == "rogue_6" => Some("evacuate"),
         EV_EXPEDITION => Some("expedition"),
         EV_STORY | EV_STORY_HIDDEN => Some("story"),
         _ => None,
