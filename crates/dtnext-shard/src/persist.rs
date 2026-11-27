@@ -1555,3 +1555,5 @@ pub const OP_DEFAULT_ACTIVITY: u16 = 370;
 pub const OP_AUTOCHESS_VERIFY1: u16 = 358;
 /// 保全派驻的对局、候选、战斗凭证与奖励随 OP_USER_COMMIT_V2 保存。
 pub const OP_TOWER: u16 = 359;
+/// 回流剿灭训练窗口与客户端投影，随 OP_USER_COMMIT_V2 恢复已提交分区。
+pub const OP_CAMPAIGN_RETURN_TRAINING: u16 = 360;
