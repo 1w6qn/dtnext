@@ -75,9 +75,12 @@ pub struct Config {
     /// 可选资源发布更新；不配置时维持原内容包与配置库启动行为。
     #[serde(default)]
     pub resource_update: Option<ResourceUpdateConfig>,
-    /// 每分片常驻玩家上限；超出按 LRU 淘汰（淘汰状态先写 cold.log，可恢复）
+    /// 每分片驻留玩家上限，超出时淘汰最久未访问的玩家。
     #[serde(default = "default_max_players_per_shard")]
     pub max_players_per_shard: usize,
+    /// 每分片保留解析槽树与同步响应缓存的玩家数，0 表示不限制。
+    #[serde(default)]
+    pub max_hot_players_per_shard: usize,
     /// 自动快照间隔（毫秒）；0 = 禁用自动快照（关停时仍会写最终快照）
     #[serde(default = "default_snapshot_interval_ms")]
     pub snapshot_interval_ms: u64,
@@ -267,6 +270,7 @@ impl Default for Config {
             rlv2_pool_path: None,
             resource_update: None,
             max_players_per_shard: default_max_players_per_shard(),
+            max_hot_players_per_shard: 0,
             snapshot_interval_ms: default_snapshot_interval_ms(),
             specialization_time_zero: false,
             social_path: None,

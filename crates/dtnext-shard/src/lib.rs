@@ -102,7 +102,7 @@ pub use save_import::{SaveImport, SaveImportError, SaveImportMode};
 use storage::ShardStore;
 
 use std::collections::hash_map::DefaultHasher;
-use std::collections::{BTreeSet, HashMap};
+use std::collections::{BTreeSet, HashMap, HashSet};
 use std::hash::{Hash, Hasher};
 use std::path::PathBuf;
 use std::sync::mpsc::{sync_channel, Receiver, SyncSender, TryRecvError};
@@ -262,6 +262,8 @@ pub struct ShardOptions {
     pub mail_legacy_path: Option<PathBuf>,
     /// 每分片常驻玩家上限。
     pub max_players_per_shard: usize,
+    /// 每分片保留解析槽树与同步响应缓存的玩家数，0 表示不限制。
+    pub max_hot_players_per_shard: usize,
     /// 自动快照间隔（毫秒）；0 = 禁用自动快照。
     pub snapshot_interval_ms: u64,
     /// 训练室专精是否即时完成（false = 官方按时长训练；true 仅用于本地验证）。
@@ -288,6 +290,7 @@ impl Default for ShardOptions {
             rune_archive_day: None,
             mail_legacy_path: None,
             max_players_per_shard: DEFAULT_MAX_PLAYERS_PER_SHARD,
+            max_hot_players_per_shard: 0,
             snapshot_interval_ms: DEFAULT_SNAPSHOT_INTERVAL_MS,
             specialization_time_zero: false,
         }
@@ -390,6 +393,8 @@ struct ShardWorker {
     purchase_restrictions: Arc<PurchaseRestrictions>,
     max_players: usize,
     players: HashMap<String, PlayerWorker>,
+    max_hot_players: usize,
+    hot_players: HashSet<String>,
     /// 单调递增的访问序号，用于 LRU 淘汰。
     access_seq: u64,
     /// 无持久化的分片用这个计数器给合成随机种子提供"序号"（有 WAL 时用记录序号）。
@@ -442,6 +447,8 @@ impl ShardWorker {
             resources,
             max_players: settings.max_players,
             players: HashMap::new(),
+            max_hot_players: settings.max_hot_players,
+            hot_players: HashSet::new(),
             access_seq: 0,
             synthesis_seq: 0,
             store,
@@ -7281,12 +7288,12 @@ impl ShardWorker {
 
     /// 取玩家；不存在则从状态库或种子物化，并重放尾部 WAL。
     fn player_mut(&mut self, uid: &str) -> Result<&mut PlayerWorker> {
-        self.access_seq += 1;
-        let seq = self.access_seq;
-        if !self.players.contains_key(uid) {
-            if self.players.len() >= self.max_players {
-                self.evict_lru()?;
-            }
+        let needs_load = !self.players.contains_key(uid);
+        if needs_load && self.players.len() >= self.max_players {
+            self.evict_lru()?;
+        }
+        let promote = self.make_hot_player_room(uid);
+        if needs_load {
             let mut state = match self.store.as_mut() {
                 Some(store) => store
                     .materialize(
@@ -7320,12 +7327,48 @@ impl ShardWorker {
                 PlayerWorker::new(state, self.resources.package.clone()),
             );
         }
+        Ok(self.touch_player(uid, promote))
+    }
+
+    /// 社交查询也可能解析槽树。只触碰已经驻留的账号，保持查询的加载边界。
+    fn touch_resident_player(&mut self, uid: &str) {
+        if self.max_hot_players != 0 && self.players.contains_key(uid) {
+            let promote = self.make_hot_player_room(uid);
+            self.touch_player(uid, promote);
+        }
+    }
+
+    fn make_hot_player_room(&mut self, uid: &str) -> bool {
+        if self.max_hot_players == 0 || self.hot_players.contains(uid) {
+            return false;
+        }
+        if self.hot_players.len() >= self.max_hot_players {
+            let victim = self
+                .hot_players
+                .iter()
+                .min_by_key(|uid| self.players[uid.as_str()].last_used)
+                .cloned()
+                .expect("hot player limit requires a victim");
+            self.hot_players.remove(&victim);
+            self.players
+                .get_mut(&victim)
+                .expect("hot player must be resident")
+                .compact_memory();
+        }
+        true
+    }
+
+    fn touch_player(&mut self, uid: &str, promote: bool) -> &mut PlayerWorker {
+        if promote {
+            self.hot_players.insert(uid.to_owned());
+        }
+        self.access_seq += 1;
         let player = self
             .players
             .get_mut(uid)
             .expect("player entry was just ensured");
-        player.last_used = seq;
-        Ok(player)
+        player.last_used = self.access_seq;
+        player
     }
 }
 

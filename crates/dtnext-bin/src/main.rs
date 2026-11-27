@@ -54,6 +54,7 @@ async fn main() -> anyhow::Result<()> {
         shards = cfg.shards,
         auth_mode = %cfg.auth_mode,
         max_players_per_shard = cfg.max_players_per_shard,
+        max_hot_players_per_shard = cfg.max_hot_players_per_shard,
         snapshot_interval_ms = cfg.snapshot_interval_ms,
         frozen_time = ?frozen,
         "dtnext starting"
@@ -195,6 +196,7 @@ async fn main() -> anyhow::Result<()> {
         rlv2_map_path: cfg.rlv2_map_path.map(std::path::PathBuf::from),
         rlv2_pool_path: cfg.rlv2_pool_path.map(std::path::PathBuf::from),
         max_players_per_shard: cfg.max_players_per_shard.max(1),
+        max_hot_players_per_shard: cfg.max_hot_players_per_shard,
         snapshot_interval_ms: cfg.snapshot_interval_ms,
         specialization_time_zero: cfg.specialization_time_zero,
         shop_free_cash,
