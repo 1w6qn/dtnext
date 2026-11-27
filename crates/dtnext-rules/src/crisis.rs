@@ -1,11 +1,4 @@
-//! 危机合约 V1/V2：实时规则与历史 WAL 解释。
-//!
-//! 场景数据从启动期外置目录加载；客户端 DTO、内容包与有来源的场景数据是依据，
-//! 第三方服务只作线索。实时入口校验选约和加密战报，凭证保存在隐藏分区 dnExt。
-//! 商店采用固定修订 PRTS 归档数值和本服商品 id；V1 奖励缺少 wire 映射时仍拒绝消费资格。
-//! V2 领奖先在候选态完整发货，再提交领取状态；新 WAL 保存结果收据。
-//! 父模块中仍被旧命令 WAL 调用的宽松函数仅保留用于历史解释，不能重新接回网络。
-//! getSnapshot 尚缺已核实的非空快照键语义，保留客户端可解析的空字典。
+//! 危机合约的两个协议代际。场景目录在启动期加载，战斗凭证留在 dnExt。
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::Path;
@@ -44,14 +37,18 @@ pub mod shop;
 pub use battle::v2_battle_start_live;
 pub use rewards::v2_confirm_missions;
 
-/// 旧 START 没有可绑定战报的独立战斗号。危机开局没有资源扣费，允许在成功新开局的
-/// 候选态中作废这类凭证及已切出当前目录的凭证；不能覆盖当前赛季的新版本有效凭证。
+/// 切换目录时释放无法结算的凭证。V1 的私有凭证还会随登录会话及战斗有效期失效。
 fn discard_obsolete_pending(
     state: &mut PlayerState,
     tables: &CrisisTables,
+    now: i64,
 ) -> Result<(), RuleError> {
+    if ext_get(state, &["crisis", "v1Pending"])
+        .is_some_and(|p| !v1::pending_current(state, tables, now, p))
+    {
+        ext_remove(state, &["crisis", "v1Pending"])?;
+    }
     for (key, kind, version, current) in [
-        ("v1Pending", PENDING_V1, "version", tables.v1_season_id()),
         (
             "v2Pending",
             PENDING_V2,
@@ -79,6 +76,8 @@ pub struct CrisisTables {
     pub v2: Option<Value>,
     pub v1_season: String,
     pub v2_season: String,
+    v1_rules: v1::Rules,
+    v1_level_three_cost: Option<i64>,
     /// PRTS fixed-revision historical catalog; values are not official goodIds.
     pub shop: shop::Catalog,
 }
@@ -101,8 +100,25 @@ impl CrisisTables {
         v1_season: &str,
         v2_season: &str,
     ) -> Self {
+        let mut v1 = read_season(v1_src, v1_season);
+        let v1_rules = match v1.as_mut().map(|data| {
+            if let Some(bytes) = v1_src.blob("training.json") {
+                let training = serde_json::from_slice(&bytes)?;
+                v1::Rules::attach_training(data, &training)?;
+            }
+            v1::Rules::load(data)
+        }).transpose() {
+            Ok(rules) => rules.unwrap_or_default(),
+            Err(error) => {
+                tracing::error!(%error, season = v1_season, "invalid crisis V1 catalog");
+                v1 = None;
+                v1::Rules::default()
+            }
+        };
         Self {
-            v1: read_season(v1_src, v1_season),
+            v1,
+            v1_rules,
+            v1_level_three_cost: None,
             v2: read_season(v2_src, v2_season),
             v1_season: v1_season.to_string(),
             v2_season: v2_season.to_string(),
@@ -111,6 +127,14 @@ impl CrisisTables {
                 shop::Catalog::default()
             }),
         }
+    }
+
+    pub fn with_package(mut self, package: Option<&Package>) -> Self {
+        self.v1_level_three_cost = package
+            .and_then(|package| package.root_record("crisis_table", "clz_Torappu_CrisisClientData"))
+            .and_then(|record| record.i64("UnlockCoinLv3"))
+            .filter(|cost| (0..=i64::from(i32::MAX)).contains(cost));
+        self
     }
 
     pub fn v1_data(&self) -> Option<&Value> {
@@ -311,352 +335,24 @@ pub struct CrisisBattleStart {
 }
 
 /// /crisis/battleFinish 结果（updateInfo.point 的前后值）。
-#[derive(Debug, Clone, Default)]
+#[derive(Debug, Clone, Default, serde::Serialize, serde::Deserialize)]
 pub struct CrisisV1Finish {
     pub score: i64,
     pub before: i64,
     pub after: i64,
-    /// 实时已验证的完美通关判定；新 WAL 保存此值，重放不再次解密战报。
     pub cleared: bool,
+    pub ts: i64,
+    pub completeness_before: i64,
+    pub completeness_after: i64,
+    pub unlocked: Vec<String>,
 }
 
-/// 只记购买记录 / 领奖时间戳的端点返回（items 恒空，V1 参考实现不发物品）。
+/// 商店交易与 V2 历史端点共用的结果。
 #[derive(Debug, Clone, Default)]
 pub struct CrisisEmptyOutcome {
     pub items: Vec<GrantedItem>,
     /// 本次是否真的改了存档（领取类端点用；购买类恒真，不参与判定）。
     pub changed: bool,
-}
-
-/// 获取危机合约信息：刷新 lst/nst/training.nst 并返回静态赛季数据。
-///
-/// 与参考实现的差异：不改共享静态对象，每次克隆 data；temporary 由客户端按本地逻辑生成
-/// （参考实现会在响应的 playerDataDelta 里重写 temporary，但 DN 的 delta 来自存档脏路径，
-/// 故不伪造该字段）。
-pub fn v1_get_info(state: &mut PlayerState, tables: &CrisisTables, now: i64) -> CrisisV1Info {
-    let mut root = read_crisis(state);
-    let next_day = now.saturating_add(ONE_DAY_SECONDS);
-    root["lst"] = json!(now);
-    root["nst"] = json!(next_day);
-    {
-        let training = ensure_obj_child(&mut root, "training");
-        if !training.is_object() {
-            *training = json!({});
-        }
-        let map = training.as_object_mut().expect("training");
-        map.entry("currentStage").or_insert_with(|| json!([]));
-        map.entry("stage").or_insert_with(|| json!({}));
-        map.insert("nst".to_string(), json!(next_day));
-    }
-    // 刷新 current 赛季（参考实现不写，但客户端首登缺该字段；同值不标脏）。
-    let season_id = tables.v1_season_id();
-    if !season_id.is_empty() {
-        root["current"] = json!(season_id);
-    }
-    let changed = store_crisis(state, &root).unwrap_or(false);
-    let data = tables.v1_data().cloned().unwrap_or_else(|| json!({}));
-    CrisisV1Info {
-        ts: now,
-        data,
-        changed,
-    }
-}
-
-/// 历史 WAL 专用：保留旧版不校验选约、允许覆盖凭证的解释。
-/// 实时请求必须调用 `v1_battle_start_live`；旧 START op 仍有重放调用，迁完日志前不能删除。
-pub fn v1_battle_start(
-    state: &mut PlayerState,
-    tables: &CrisisTables,
-    now: i64,
-    stage_id: &str,
-    runes: &[String],
-    used_assist: bool,
-) -> CrisisBattleStart {
-    let mut total = 0i64;
-    if let Some(stage) = tables
-        .v1_data()
-        .and_then(|data| data.get("stageRune"))
-        .and_then(|stage_rune| stage_rune.get(stage_id))
-    {
-        for rune in runes {
-            if let Some(points) = stage
-                .get(rune)
-                .and_then(|entry| entry.get("points"))
-                .and_then(Value::as_i64)
-            {
-                total = total.saturating_add(points);
-            }
-        }
-    }
-    let _ = ext_set(
-        state,
-        &["crisis", "v1Pending"],
-        json!({
-            "kind": PENDING_V1,
-            "stageId": stage_id,
-            "rune": runes,
-            "totalRisks": total,
-            "usedAssist": used_assist,
-            "ts": now,
-        }),
-    );
-    CrisisBattleStart { total_risks: total }
-}
-
-/// 历史 WAL 专用：保留旧版无战报结算（包含缺凭证 no-op）的解释。
-/// 实时请求必须调用 `v1_battle_finish_live`；新 FINISH 用 `v1_battle_finish_replay` 分流。
-pub fn v1_battle_finish(
-    state: &mut PlayerState,
-    tables: &CrisisTables,
-    _now: i64,
-) -> CrisisV1Finish {
-    let mut root = read_crisis(state);
-    let pending = ext_get(state, &["crisis", "v1Pending"])
-        .filter(|value| json_str(value, "kind") == PENDING_V1);
-    let used_assist = pending
-        .as_ref()
-        .and_then(|value| value.get("usedAssist"))
-        .and_then(Value::as_bool)
-        .unwrap_or(false);
-    let score = pending
-        .as_ref()
-        .and_then(|value| value.get("totalRisks"))
-        .and_then(Value::as_i64)
-        .unwrap_or(0);
-    if pending.is_some() {
-        let _ = ext_remove(state, &["crisis", "v1Pending"]);
-    }
-    let season_id = tables.v1_season_id();
-    let season = if season_id.is_empty() {
-        json_str(&root, "current").to_string()
-    } else {
-        season_id
-    };
-    // 勋章 CrisisUseAssist：本场确认使用助战（参考实现在 battleFinish 派发该事件）。
-    if pending.is_some() && used_assist && !season.is_empty() {
-        crate::medal_progress::record_crisis_assist(state, "CrisisUseAssist", &season);
-    }
-    let mut before = -1i64;
-    let after = if !season.is_empty() {
-        let season_value = ensure_v1_season(&mut root, &season);
-        before = json_i64(&season_value["permanent"], "point");
-        if pending.is_some() && score > 0 {
-            if score > before {
-                season_value["permanent"]["point"] = json!(score);
-                let top = json_i64(&season_value["permanent"]["challenge"], "topPoint");
-                if score > top {
-                    season_value["permanent"]["challenge"]["topPoint"] = json!(score);
-                }
-            }
-            json_i64(&season_value["permanent"], "point")
-        } else if pending.is_none() && before >= 0 {
-            // 凭证缺失（进程重启/跨分片）：按存档既有 point 回包，不臆造 0。
-            before
-        } else {
-            score
-        }
-    } else {
-        score
-    };
-    let _ = store_crisis(state, &root);
-    CrisisV1Finish {
-        score,
-        before,
-        after,
-        cleared: pending.is_some(),
-    }
-}
-
-/// 历史 WAL 专用：恢复旧版只记购买计数的结果；实时调用 `shop::buy`。
-pub fn v1_buy_goods(
-    state: &mut PlayerState,
-    good_id: &str,
-    count: i64,
-) -> Result<CrisisEmptyOutcome, RuleError> {
-    if count <= 0 {
-        return Err(RuleError::bad_request("购买数量必须为正整数"));
-    }
-    if good_id.trim().is_empty() {
-        return Err(RuleError::bad_request("商品 id 不能为空"));
-    }
-    let mut root = read_crisis(state);
-    let shop = ensure_obj_child(&mut root, "shop");
-    record_purchase(shop, good_id, count);
-    let _ = store_crisis(state, &root);
-    Ok(CrisisEmptyOutcome::default())
-}
-
-fn ensure_v1_task<'a>(season_value: &'a mut Value, task_id: &str) -> &'a mut Value {
-    // 任务表挂在 season.permanent.challenge.taskList 下（不是 season.challenge）。
-    let permanent = ensure_obj_child(season_value, "permanent");
-    let challenge = ensure_obj_child(permanent, "challenge");
-    let task_list = ensure_obj_child(challenge, "taskList");
-    let task = ensure_obj_child(task_list, task_id);
-    if !task.is_object() {
-        *task = json!({});
-    }
-    let map = task.as_object_mut().expect("task");
-    map.entry("fts").or_insert_with(|| json!(-1));
-    map.entry("rts").or_insert_with(|| json!(-1));
-    task
-}
-
-/// 历史 WAL 专用：恢复旧版只写 rts 的结果；实时调用 `v1_challenge_reward_task_live`。
-pub fn v1_challenge_reward_task(
-    state: &mut PlayerState,
-    tables: &CrisisTables,
-    now: i64,
-    season_id: &str,
-    task_id: &str,
-) -> Result<CrisisEmptyOutcome, RuleError> {
-    let season = if season_id.is_empty() {
-        tables.v1_season_id()
-    } else {
-        season_id.to_string()
-    };
-    if season.is_empty() || task_id.is_empty() {
-        return Err(RuleError::bad_request("赛季或任务 id 不能为空"));
-    }
-    let mut root = read_crisis(state);
-    {
-        let season_value = ensure_v1_season(&mut root, &season);
-        let task = ensure_v1_task(season_value, task_id);
-        let fts = json_i64(task, "fts");
-        let rts = json_i64(task, "rts");
-        if fts >= 0 && rts == -1 {
-            task["rts"] = json!(now);
-        }
-    }
-    let _ = store_crisis(state, &root);
-    Ok(CrisisEmptyOutcome::default())
-}
-
-/// 历史 WAL 专用：恢复旧版只写 pointList 的结果；实时调用 `v1_challenge_reward_point_live`。
-pub fn v1_challenge_reward_point(
-    state: &mut PlayerState,
-    tables: &CrisisTables,
-    now: i64,
-    season_id: &str,
-    point_id: &str,
-) -> Result<CrisisEmptyOutcome, RuleError> {
-    let season = if season_id.is_empty() {
-        tables.v1_season_id()
-    } else {
-        season_id.to_string()
-    };
-    if season.is_empty() || point_id.is_empty() {
-        return Err(RuleError::bad_request("赛季或积分档 id 不能为空"));
-    }
-    let mut root = read_crisis(state);
-    {
-        let season_value = ensure_v1_season(&mut root, &season);
-        let permanent = ensure_obj_child(season_value, "permanent");
-        let challenge = ensure_obj_child(permanent, "challenge");
-        let point_list = ensure_obj_child(challenge, "pointList");
-        let current = json_i64(point_list, point_id);
-        if !point_list
-            .as_object()
-            .map(|map| map.contains_key(point_id))
-            .unwrap_or(false)
-        {
-            point_list[point_id] = json!(now);
-        } else if current == -1 {
-            point_list[point_id] = json!(now);
-        }
-    }
-    let _ = store_crisis(state, &root);
-    Ok(CrisisEmptyOutcome::default())
-}
-
-/// 历史 WAL 专用：恢复旧版只写领奖时间戳的结果；实时调用 `v1_challenge_reward_all_live`。
-pub fn v1_challenge_reward_all(
-    state: &mut PlayerState,
-    tables: &CrisisTables,
-    now: i64,
-    season_id: &str,
-) -> Result<CrisisEmptyOutcome, RuleError> {
-    let season = if season_id.is_empty() {
-        tables.v1_season_id()
-    } else {
-        season_id.to_string()
-    };
-    if season.is_empty() {
-        return Err(RuleError::bad_request("赛季 id 不能为空"));
-    }
-    let mut root = read_crisis(state);
-    {
-        let season_value = ensure_v1_season(&mut root, &season);
-        let permanent = ensure_obj_child(season_value, "permanent");
-        let challenge = ensure_obj_child(permanent, "challenge");
-        let point_list = ensure_obj_child(challenge, "pointList");
-        if let Some(map) = point_list.as_object_mut() {
-            for (_, value) in map.iter_mut() {
-                if value.as_i64() == Some(-1) {
-                    *value = json!(now);
-                }
-            }
-        }
-    }
-    let _ = store_crisis(state, &root);
-    Ok(CrisisEmptyOutcome::default())
-}
-
-/// /crisis/getAllItems：返回存档 shop 与 box（只读）。
-pub fn v1_get_all_items(state: &mut PlayerState) -> Value {
-    let root = state.get(&["crisis"]).unwrap_or_else(|| json!({}));
-    json!({
-        "shop": root.get("shop").cloned().unwrap_or_else(|| json!({})),
-        "box": root.get("box").cloned().unwrap_or_else(|| json!([])),
-    })
-}
-
-/// 历史 WAL 专用：恢复旧版直接创建 map 记录的结果；实时调用 `v1_unlock_map_rank_live`。
-pub fn v1_unlock_map_rank(
-    state: &mut PlayerState,
-    map_id: &str,
-) -> Result<CrisisEmptyOutcome, RuleError> {
-    if map_id.trim().is_empty() {
-        return Err(RuleError::bad_request("地图 id 不能为空"));
-    }
-    let mut root = read_crisis(state);
-    {
-        let maps = ensure_obj_child(&mut root, "map");
-        let entry = ensure_obj_child(maps, map_id);
-        if !entry.is_object() {
-            *entry = json!({});
-        }
-        let map = entry.as_object_mut().expect("map entry");
-        map.entry("rank").or_insert_with(|| json!(0));
-        map.insert("confirmed".to_string(), json!(1));
-    }
-    let _ = store_crisis(state, &root);
-    Ok(CrisisEmptyOutcome::default())
-}
-
-/// 历史 WAL 专用：恢复旧版直接写 rune=3 的结果；实时调用 `v1_unlock_rune_live`。
-pub fn v1_unlock_rune(
-    state: &mut PlayerState,
-    tables: &CrisisTables,
-    season_id: &str,
-    rune_id: &str,
-) -> Result<CrisisEmptyOutcome, RuleError> {
-    let season = if season_id.is_empty() {
-        tables.v1_season_id()
-    } else {
-        season_id.to_string()
-    };
-    if season.is_empty() || rune_id.is_empty() {
-        return Err(RuleError::bad_request("赛季或符文 id 不能为空"));
-    }
-    let mut root = read_crisis(state);
-    {
-        let season_value = ensure_v1_season(&mut root, &season);
-        let permanent = ensure_obj_child(season_value, "permanent");
-        let rune = ensure_obj_child(permanent, "rune");
-        rune[rune_id] = json!(3);
-    }
-    let _ = store_crisis(state, &root);
-    Ok(CrisisEmptyOutcome::default())
 }
 
 // ==================== V2 存档分区 ====================

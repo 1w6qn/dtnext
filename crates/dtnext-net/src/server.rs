@@ -16,6 +16,8 @@ use dtnext_shard::{Act5D1Action, ClueOp, ShardRequest, ShardResult, TeamQuestCom
 
 use crate::state::ServerState;
 
+const CRISIS_V1_PERMANENT_STAGE_TYPE: i64 = 1;
+
 #[path = "act12side_routes.rs"]
 mod act12side_routes;
 
@@ -3740,6 +3742,9 @@ async fn handle_inner(
             else {
                 return Ok(bad_request());
             };
+            let Ok(stage_type) = crisis_v1_stage_type(&req.stage_type) else {
+                return Ok(bad_request());
+            };
             let now = clock.server_time_seconds();
             let uid_for_shard = uid.clone();
             let used_assist = battle_assist_used(&body);
@@ -3749,6 +3754,8 @@ async fn handle_inner(
                 stage_id: req.stage_id,
                 rune: req.rune,
                 used_assist,
+                stage_type,
+                start_ts: req.start_ts,
                 reply,
             })
             .await;
@@ -3777,15 +3784,19 @@ async fn handle_inner(
             else {
                 return Ok(bad_request());
             };
+            let Ok(stage_type) = crisis_v1_stage_type(&req.stage_type) else {
+                return Ok(bad_request());
+            };
             let now = clock.server_time_seconds();
             let uid_for_shard = uid.clone();
             let out = send_to_shard(&state, &uid, |reply| ShardRequest::CrisisChallengeReward {
                 uid: uid_for_shard,
                 now,
-                season_id: req.season_id,
+                season_id: req.season_id.unwrap_or_default(),
                 task_id: Some(req.task_id),
                 point_id: None,
                 claim_all: false,
+                stage_type: stage_type.unwrap_or(CRISIS_V1_PERMANENT_STAGE_TYPE),
                 reply,
             })
             .await;
@@ -3797,15 +3808,27 @@ async fn handle_inner(
             else {
                 return Ok(bad_request());
             };
+            let Ok(legacy_point) = req.point_id.as_deref().map(str::parse::<i64>).transpose() else {
+                return Ok(bad_request());
+            };
+            let point = match (req.point, legacy_point) {
+                (Some(point), Some(legacy)) if point != legacy => return Ok(bad_request()),
+                (Some(point), _) | (None, Some(point)) => point,
+                (None, None) => return Ok(bad_request()),
+            };
+            let Ok(stage_type) = crisis_v1_stage_type(&req.stage_type) else {
+                return Ok(bad_request());
+            };
             let now = clock.server_time_seconds();
             let uid_for_shard = uid.clone();
             let out = send_to_shard(&state, &uid, |reply| ShardRequest::CrisisChallengeReward {
                 uid: uid_for_shard,
                 now,
-                season_id: req.season_id,
+                season_id: req.season_id.unwrap_or_default(),
                 task_id: None,
-                point_id: Some(req.point_id),
+                point_id: Some(point),
                 claim_all: false,
+                stage_type: stage_type.unwrap_or(CRISIS_V1_PERMANENT_STAGE_TYPE),
                 reply,
             })
             .await;
@@ -3817,15 +3840,19 @@ async fn handle_inner(
             else {
                 return Ok(bad_request());
             };
+            let Ok(stage_type) = crisis_v1_stage_type(&req.stage_type) else {
+                return Ok(bad_request());
+            };
             let now = clock.server_time_seconds();
             let uid_for_shard = uid.clone();
             let out = send_to_shard(&state, &uid, |reply| ShardRequest::CrisisChallengeReward {
                 uid: uid_for_shard,
                 now,
-                season_id: req.season_id,
+                season_id: req.season_id.unwrap_or_default(),
                 task_id: None,
                 point_id: None,
                 claim_all: true,
+                stage_type: stage_type.unwrap_or(CRISIS_V1_PERMANENT_STAGE_TYPE),
                 reply,
             })
             .await;
@@ -3893,6 +3920,7 @@ async fn handle_inner(
                 uid: uid_for_shard,
                 now,
                 map_id: req.map_id,
+                level: req.level,
                 reply,
             })
             .await;
@@ -3903,13 +3931,23 @@ async fn handle_inner(
             else {
                 return Ok(bad_request());
             };
+            let rune_ids = match req.rune_id {
+                serde_json::Value::String(id) => vec![id],
+                value => {
+                    let Ok(ids) = serde_json::from_value::<Vec<String>>(value) else {
+                        return Ok(bad_request());
+                    };
+                    ids
+                }
+            };
             let now = clock.server_time_seconds();
             let uid_for_shard = uid.clone();
             let out = send_to_shard(&state, &uid, |reply| ShardRequest::CrisisUnlockRune {
                 uid: uid_for_shard,
                 now,
                 season_id: req.season_id,
-                rune_id: req.rune_id,
+                stage_id: req.stage_id,
+                rune_ids,
                 reply,
             })
             .await;
@@ -6068,11 +6106,18 @@ fn start_battle_assist(friend: &serde_json::Value) -> Option<String> {
         .or_else(|| friend.get("charInstId")?.as_i64().map(|id| id.to_string()))
 }
 
-/// 危机合约战斗请求里的「是否使用助战」（`assistFriend` 非 null / 非空串）。
-///
-/// 客户端 `CrisisV1/V2BattleStartRequest` 继承 `CrisisStartBattleBaseRequest`（含 `squad` /
-/// `assistFriend`），但契约只声明了 `stageId` / `rune`（V2 为 `mapId` / `runeSlots`）——
-/// 与 V2 battleFinish 的 raw body 提取同法，从原始 JSON 只读取该继承字段，不改契约形状。
+fn crisis_v1_stage_type(value: &serde_json::Value) -> Result<Option<i64>, ()> {
+    let kind = match value.as_str() {
+        Some("TEMPORARY" | "0") => Some(0),
+        Some("PERMANENT" | "1") => Some(1),
+        Some("TRAINING" | "2") => Some(2),
+        _ if value.is_null() => return Ok(None),
+        _ => value.as_i64().filter(|kind| (0..=2).contains(kind)),
+    };
+    kind.map(Some).ok_or(())
+}
+
+/// 从原始请求读取客户端开战 DTO 的继承字段，兼容旧客户端的非空字符串形态。
 fn battle_assist_used(body: &[u8]) -> bool {
     let Ok(raw) = serde_json::from_slice::<serde_json::Value>(body) else {
         return false;

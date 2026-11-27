@@ -93,6 +93,14 @@
 
 EP14 的探索和档案协议按 PC 2.7.91 声明及 2024 年国服状态核对。危机阈值、结局前置和任务奖励读取内容包。普通事件的属性需求、收益和概率在首节点有存档样本，缺少样本的选项按阶段拟合，路线图按本地种子生成。[五周年公告](https://ak.hypergryph.com/news/2024041632.html) · [EG-6 前置](https://prts.wiki/w/EG-6_慈悲遗愿)
 
+### 经典危机合约
+
+`/crisis` 按旧客户端的关卡类型处理常驻、日替和训练。常驻保存最高风险、合约解锁与完成位，以及任务和积分档的领取时间。日替进度跟随 `runeGroupId` 切换，日替和训练共用地图开放等级，逐级确认后可选择对应等级的合约。支援合约将本场风险记为零，允许使用支援的任务仍可完成。赛季协议的可用余额和累计所得分别记入 `coin`、`tCoin`。领奖期结束后按累计数生成待领取补给，`getAllItems` 发放补给并消费待领记录。分片在候选状态验证战报、计算进度、扣费和发奖，使用检查式 WAL 提交实际结果。开战凭证及最近结算回执存于 `dnExt.crisis`。 [V1 规则](../crates/dtnext-rules/src/crisis/v1.rs) · [黄铁行动官方公告](https://ak.hypergryph.com/news/2020062365.html) · [经典赛季资料](https://prts.wiki/w/危机合约/存档：经典赛季?oldid=430591)
+
+`crisis_v1_season` 选择 `crisis_v1_path` 下的赛季 JSON。`serverRules.startTs`、`battleEndTs`、`rewardEndTs` 使用 Unix 秒，结束端点不含当秒。省略结束时间时按常开归档处理。日替在 `data.seasonInfo[0].tempStageGroup` 定义合约组，`serverRules.rotations` 各项以 `id` 引用 `runeGroupId` 并给出 `startTs`、`endTs`。训练可直接使用赛季目录的 `trainingInfo`，也可把已有原生训练目录放在同目录的 `training.json`。读取训练关、合约数据和展示条目，玩家进度从实际存档读取。`serverRules.training` 各项以 `stages`、`startTs`、`endTs` 指定开放安排，省略时先用作战期的 `trainStageGroup`，否则按北京时间 04:00 从目录有序轮换。训练档位和奖励可用 `serverRules.ranks` 配置。
+
+默认 `cc1` 包含黄铁常驻的 18 个积分档和 8 个挑战。任务键来自历史存档，具体组合按同期赛事编号与 PRTS 表映射。常驻高阶合约中的 `char_def_3` 使用实机记载的完成 22 条和 2 个协议，其他二、三级完成数采用本服归档值 6、10，可在 `serverRules.runeUnlocks` 调整。随仓目录的历史日替合约组和训练关数据仍有缺口，其余赛季的任务表由外置目录提供。 [黄铁配置](../data/crisis/cc1.json) · [黄铁同期挑战资料](https://prts.wiki/w/危机合约/黄铁行动/合约详情?oldid=92813)
+
 ### 限时活动
 
 活动玩法和领奖分别遵守 `activity_table` 的开放期、奖励期。登录与签到由分片按北京时间 04:00 推进。活动进度、奖励与领取标记随玩家分区一同提交，全服计数和玩家状态落同一分片事务后再汇总。业务覆盖见[审计导航](audit/README.md)，活动勋章见[模板实现](research/activity-medal-implementation.md)。

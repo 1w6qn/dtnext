@@ -1,138 +1,387 @@
-//! V1 实时校验入口。旧实现留在父模块中，仅用于解释历史 WAL。
-//!
-//! `data/crisis` 的场景目录可证明地图、选约、互斥组和风险分；其中的 playerDataDelta
-//! 是参考账号快照，不能作为新玩家的解锁、货币或最高分种子。原始场景文件 cc0..cc12 没有商品、
-//! 任务/积分奖励或可证的行动协议消耗定义；商店另由 shop 模块的 PRTS 目录恢复。
-//! 未建立原生键映射的领奖与解锁入口仍拒绝，不能吞奖或免费解锁。
-
 use super::*;
+use serde::{Deserialize, Serialize};
+
+mod catalog;
+mod rewards;
+
+pub(super) use catalog::Rules;
+pub use rewards::{v1_claim_live, v1_get_all_items_live, v1_unlock_map_rank_live, V1Claim};
+
+const UNLOCK: i64 = 1;
+const COMPLETE: i64 = 2;
+const MAX_CLIENT: i64 = i32::MAX as i64;
+
+#[derive(Clone, Copy, Debug, Deserialize, PartialEq, Eq, Serialize)]
+pub enum StageKind {
+    Temporary = 0,
+    Permanent = 1,
+    Training = 2,
+}
+
+impl TryFrom<i64> for StageKind {
+    type Error = RuleError;
+
+    fn try_from(value: i64) -> Result<Self, Self::Error> {
+        match value {
+            0 => Ok(Self::Temporary),
+            1 => Ok(Self::Permanent),
+            2 => Ok(Self::Training),
+            _ => Err(RuleError::bad_request("危机合约 V1 关卡类型非法")),
+        }
+    }
+}
 
 fn season_data(tables: &CrisisTables) -> Result<(&Value, &Value, &str), RuleError> {
     let data = tables
         .v1_data()
-        .filter(|value| value.is_object())
-        .ok_or_else(|| RuleError::bad_request("危机合约V1赛季数据缺失"))?;
-    let season = data
-        .get("seasonInfo")
-        .and_then(Value::as_array)
-        .and_then(|seasons| seasons.first())
-        .filter(|value| value.is_object())
-        .ok_or_else(|| RuleError::bad_request("危机合约V1当前赛季不存在"))?;
-    let season_id = season
-        .get("seasonId")
-        .and_then(Value::as_str)
-        .filter(|value| !value.trim().is_empty())
-        .ok_or_else(|| RuleError::bad_request("危机合约V1赛季标识缺失"))?;
-    Ok((data, season, season_id))
+        .ok_or_else(|| RuleError::bad_request("危机合约 V1 赛季目录缺失"))?;
+    let season = &data["seasonInfo"][0];
+    Ok((data, season, json_str(season, "seasonId")))
 }
 
-fn requested_season<'a>(tables: &'a CrisisTables, season_id: &str) -> Result<&'a str, RuleError> {
-    let (_, _, current) = season_data(tables)?;
-    if season_id != current {
-        return Err(RuleError::bad_request("危机合约V1赛季不属于当前目录"));
+fn check_season(requested: &str, current: &str) -> Result<(), RuleError> {
+    if !requested.is_empty() && requested != current {
+        return Err(RuleError::bad_request("危机合约 V1 赛季不属于当前目录"));
     }
-    Ok(current)
+    Ok(())
 }
 
-/// 当前外置目录只恢复了常驻图。不能把未知/轮换/训练图记到常驻 point 下。
-fn stage_data<'a>(
-    tables: &'a CrisisTables,
-    stage_id: &str,
-) -> Result<(&'a Value, &'a Value, &'a str), RuleError> {
-    let (data, season, season_id) = season_data(tables)?;
-    let stage = season
-        .get("stages")
-        .and_then(|stages| stages.get(stage_id))
-        .filter(|stage| json_str(stage, "stageId") == stage_id)
-        .ok_or_else(|| RuleError::bad_request("危机合约V1关卡不属于当前赛季"))?;
-    if stage_id.trim().is_empty() || json_str(stage, "type") != "PERMANENT" {
-        return Err(RuleError::bad_request("危机合约V1只恢复了常驻地图结算"));
+pub(super) fn check_entry(state: &mut PlayerState) -> Result<(), RuleError> {
+    if state
+        .get_i64(&["dungeon", "stages", "main_02-10", "state"])
+        .unwrap_or(0)
+        < 2
+    {
+        return Err(RuleError::bad_request("危机合约 V1 需要先通关主线 2-10"));
     }
-    let group = season
-        .get("permStageGroup")
-        .and_then(Value::as_array)
-        .and_then(|groups| {
-            groups
-                .iter()
-                .find(|group| json_str(group, "stageId") == stage_id)
+    Ok(())
+}
+
+fn point_at(value: &Value) -> i64 {
+    value["point"].as_i64().unwrap_or(-1)
+}
+
+fn challenge_state() -> Value {
+    json!({"point":-1,"challenge":{"taskList":{},"topPoint":-1,"pointList":{}}})
+}
+
+fn sync_challenges(record: &mut Value, group: &Value, now: i64) {
+    let challenge = ensure_obj_child(record, "challenge");
+    if !challenge["topPoint"].is_number() {
+        challenge["topPoint"] = json!(-1);
+    }
+    let points = ensure_obj_child(challenge, "pointList")
+        .as_object_mut()
+        .expect("pointList");
+    for (id, _) in catalog::point_entries(group) {
+        points.entry(id.to_string()).or_insert(json!(-1));
+    }
+    let tasks = ensure_obj_child(challenge, "taskList")
+        .as_object_mut()
+        .expect("taskList");
+    for task in catalog::tasks(group).filter(|task| json_i64(task, "unlockTime") <= now) {
+        tasks
+            .entry(json_str(task, "challengeId").to_string())
+            .or_insert_with(|| json!({"fts":-1,"rts":-1}));
+    }
+}
+
+fn unlock_rule(tables: &CrisisTables, rune: &Value) -> Option<(usize, i64, i64)> {
+    let id = json_str(rune, "runeId");
+    if let Some(policy) = tables.v1_rules.rune_unlocks.get(id) {
+        return Some((policy.completed, policy.cost, policy.start_ts));
+    }
+    let data = tables.v1_data()?;
+    let group = catalog::permanent(&data["seasonInfo"][0])?;
+    let risk = json_i64(&data["stageRune"][json_str(group, "stageId")][id], "points");
+    let completed = usize::try_from(rune["unlockPercent"].as_i64()?).ok()?;
+    let cost = if risk == 3 {
+        tables.v1_level_three_cost?
+    } else {
+        0
+    };
+    Some((completed, cost, 0))
+}
+
+fn available_at(tables: &CrisisTables, rune: &Value, now: i64) -> bool {
+    unlock_rule(tables, rune).is_none_or(|(_, _, start)| now >= start)
+}
+
+fn rune_mask(value: &Value) -> i64 {
+    value
+        .as_i64()
+        .filter(|mask| (0..=3).contains(mask))
+        .unwrap_or(0)
+}
+
+fn completeness(tables: &CrisisTables, group: &Value, runes: &Value, now: i64) -> i64 {
+    catalog::groups(group, "runeList")
+        .filter(|rune| {
+            available_at(tables, rune, now)
+                && rune_mask(&runes[json_str(rune, "runeId")]) & COMPLETE != 0
         })
-        .ok_or_else(|| RuleError::bad_request("危机合约V1关卡合约目录缺失"))?;
-    Ok((data, group, season_id))
+        .count() as i64
 }
 
-fn selection(
+fn refresh_unlocks(
+    tables: &CrisisTables,
+    permanent: &mut Value,
+    group: &Value,
+    now: i64,
+) -> Vec<String> {
+    let runes = ensure_obj_child(permanent, "rune")
+        .as_object_mut()
+        .expect("rune");
+    let completed = catalog::groups(group, "runeList")
+        .filter(|rune| {
+            available_at(tables, rune, now)
+                && runes
+                    .get(json_str(rune, "runeId"))
+                    .is_some_and(|value| rune_mask(value) & COMPLETE != 0)
+        })
+        .count();
+    let mut unlocked = Vec::new();
+    for rune in catalog::groups(group, "runeList") {
+        let id = json_str(rune, "runeId");
+        if !available_at(tables, rune, now) {
+            continue;
+        }
+        let value = runes.entry(id.to_string()).or_insert(json!(0));
+        let mask = rune_mask(value);
+        if mask & UNLOCK == 0
+            && unlock_rule(tables, rune)
+                .is_some_and(|(need, cost, _)| cost == 0 && completed >= need)
+        {
+            *value = json!(mask | UNLOCK);
+            unlocked.push(id.to_string());
+        }
+    }
+    unlocked
+}
+
+fn next_sync(tables: &CrisisTables, now: i64) -> i64 {
+    let rules = &tables.v1_rules;
+    let next_day = crate::reset::latest_game_day_start(now).saturating_add(ONE_DAY_SECONDS);
+    [
+        rules.start_ts,
+        rules.battle_end_ts.unwrap_or(0),
+        rules.reward_end_ts.unwrap_or(0),
+    ]
+    .into_iter()
+    .chain(rules.rotations.iter().flat_map(|r| [r.start_ts, r.end_ts]))
+    .chain(rules.training.iter().flat_map(|r| [r.start_ts, r.end_ts]))
+    .chain(rules.rune_unlocks.values().map(|r| r.start_ts))
+    .filter(|ts| *ts > now)
+    .min()
+    .unwrap_or(next_day)
+    .min(next_day)
+}
+
+fn active_rotation(tables: &CrisisTables, now: i64) -> Option<&catalog::Rotation> {
+    tables.v1_rules.rotation_at(now).or_else(|| {
+        let battle_end = tables.v1_rules.battle_end_ts?;
+        if now >= battle_end && tables.v1_rules.rewards_open(now) {
+            return tables
+                .v1_rules
+                .rotations
+                .last()
+                .filter(|r| r.end_ts == battle_end);
+        }
+        None
+    })
+}
+
+fn refresh_root(
+    root: &mut Value,
+    tables: &CrisisTables,
+    data: &Value,
+    season: &Value,
+    season_id: &str,
+    now: i64,
+) {
+    let next = catalog::permanent(season)
+        .into_iter()
+        .flat_map(catalog::tasks)
+        .map(|task| json_i64(task, "unlockTime"))
+        .filter(|ts| *ts > now)
+        .fold(next_sync(tables, now), i64::min);
+    let season_open = tables.v1_rules.rewards_open(now);
+    root["current"] = json!(if season_open { season_id } else { "" });
+    if root["nst"].as_i64() != Some(next) || !root["lst"].is_number() {
+        root["lst"] = json!(now);
+        root["nst"] = json!(next);
+    }
+    let training = ensure_obj_child(root, "training");
+    training["nst"] = json!(next);
+    let training_stages = tables.v1_rules.training_at(data, season, now);
+    let training_maps: Vec<_> = training_stages
+        .iter()
+        .map(|stage| json_str(&data["trainingInfo"]["stages"][stage], "mapId"))
+        .collect();
+    training["currentStage"] = json!(training_stages);
+    let saved_stages = ensure_obj_child(training, "stage")
+        .as_object_mut()
+        .expect("training stage");
+    for stage in training_stages {
+        saved_stages
+            .entry(stage.to_string())
+            .or_insert_with(|| json!({"point":-1}));
+    }
+    for map_id in training_maps.into_iter().chain(
+        active_rotation(tables, now)
+            .and_then(|r| catalog::rotation_group(season, &r.id))
+            .map(|group| json_str(&season["stages"][json_str(group, "stageId")], "mapId")),
+    ) {
+        ensure_obj_child(root, "map")
+            .as_object_mut()
+            .expect("map")
+            .entry(map_id.to_string())
+            .or_insert_with(|| json!({"rank":0,"confirmed":0}));
+    }
+    let season_state = ensure_v1_season(root, season_id);
+    if let Some(group) = catalog::permanent(season).filter(|_| season_open) {
+        let permanent = &mut season_state["permanent"];
+        permanent["nst"] = json!(next);
+        sync_challenges(permanent, group, now);
+        refresh_unlocks(tables, permanent, group, now);
+    }
+    if let Some(rotation) = active_rotation(tables, now) {
+        if let Some(group) = catalog::rotation_group(season, &rotation.id) {
+            let record = &mut season_state["temporary"];
+            if record["schedule"].as_str() != Some(&rotation.id) {
+                *record = challenge_state();
+                record["schedule"] = json!(rotation.id);
+            }
+            record["nst"] = json!(rotation.end_ts);
+            sync_challenges(record, group, now);
+        }
+    }
+}
+
+pub fn v1_get_info(
+    state: &mut PlayerState,
+    package: Option<&Package>,
+    tables: &CrisisTables,
+    now: i64,
+) -> Result<CrisisV1Info, RuleError> {
+    let (data, season, season_id) = season_data(tables)?;
+    check_entry(state)?;
+    let mut root = read_crisis(state);
+    refresh_root(&mut root, tables, data, season, season_id, now);
+    root["lst"] = json!(now);
+    rewards::queue_season_boxes(package, tables, &mut root, now)?;
+    let changed = store_crisis(state, &root)?;
+    let mut projection = data.clone();
+    if let Some(runes) = projection["seasonInfo"][0]["permStageGroup"]
+        .get_mut(0)
+        .and_then(|group| group.get_mut("runeList"))
+        .and_then(Value::as_array_mut)
+    {
+        runes.retain(|rune| available_at(tables, rune, now));
+    }
+    Ok(CrisisV1Info {
+        ts: now,
+        data: projection,
+        changed,
+    })
+}
+
+struct Selection<'a> {
+    stage: &'a Value,
+    group: Option<&'a Value>,
+    runes: BTreeSet<&'a str>,
+    rotation: Option<&'a str>,
+}
+
+fn selection<'a>(
+    tables: &'a CrisisTables,
+    data: &'a Value,
+    season: &'a Value,
+    now: i64,
+    stage_id: &str,
+    kind: StageKind,
+) -> Result<Selection<'a>, RuleError> {
+    let stage = catalog::stage(data, season, stage_id, kind)
+        .ok_or_else(|| RuleError::bad_request("危机合约 V1 关卡与类型不匹配"))?;
+    if kind != StageKind::Training && !tables.v1_rules.battle_open(now) {
+        return Err(RuleError::bad_request("危机合约 V1 作战期未开放"));
+    }
+    let (group, rotation) = match kind {
+        StageKind::Permanent => (catalog::permanent(season), None),
+        StageKind::Temporary => {
+            let r = tables
+                .v1_rules
+                .rotation_at(now)
+                .ok_or_else(|| RuleError::bad_request("危机合约 V1 没有开放的轮换关"))?;
+            (catalog::rotation_group(season, &r.id), Some(r.id.as_str()))
+        }
+        StageKind::Training => {
+            if !tables
+                .v1_rules
+                .training_at(data, season, now)
+                .contains(&stage_id)
+            {
+                return Err(RuleError::bad_request("危机合约 V1 训练关当前未开放"));
+            }
+            let runes = catalog::groups(&data["trainingInfo"]["runeInfo"], stage_id)
+                .filter_map(Value::as_str)
+                .collect();
+            return Ok(Selection {
+                stage,
+                group: None,
+                runes,
+                rotation: None,
+            });
+        }
+    };
+    let group = group
+        .filter(|group| group["stageId"].as_str() == Some(stage_id))
+        .ok_or_else(|| RuleError::bad_request("危机合约 V1 关卡当前未开放"))?;
+    Ok(Selection {
+        stage,
+        group: Some(group),
+        runes: catalog::group_runes(group).collect(),
+        rotation,
+    })
+}
+
+#[derive(Deserialize, Serialize)]
+#[serde(rename_all = "camelCase")]
+struct Pending {
+    version: u8,
+    kind: String,
+    battle_id: String,
+    season_id: String,
+    stage_id: String,
+    stage_kind: StageKind,
+    rotation: Option<String>,
+    rune: Vec<String>,
+    total_risks: i64,
+    used_benefit: bool,
+    used_assist: bool,
+    login_time: i64,
+    ts: i64,
+}
+
+pub(super) fn pending_current(
     state: &mut PlayerState,
     tables: &CrisisTables,
-    stage_id: &str,
-    runes: &[String],
-    check_unlock: bool,
-) -> Result<(String, i64), RuleError> {
-    let (data, group, season_id) = stage_data(tables, stage_id)?;
-    let definitions = data
-        .get("stageRune")
-        .and_then(|stages| stages.get(stage_id))
-        .and_then(Value::as_object)
-        .ok_or_else(|| RuleError::bad_request("危机合约V1关卡符文定义缺失"))?;
-    let allowed = group
-        .get("runeList")
-        .and_then(Value::as_array)
-        .ok_or_else(|| RuleError::bad_request("危机合约V1关卡符文列表缺失"))?;
-    let saved = if check_unlock {
-        state.get(&["crisis", "season", season_id, "permanent", "rune"])
-    } else {
-        None
+    now: i64,
+    value: Value,
+) -> bool {
+    let Ok(pending) = serde_json::from_value::<Pending>(value) else {
+        return false;
     };
-    let mut ids = BTreeSet::new();
-    let mut mutex = BTreeSet::new();
-    let mut total = 0i64;
-    for rune_id in runes {
-        if rune_id.trim().is_empty() || !ids.insert(rune_id.as_str()) {
-            return Err(RuleError::bad_request("危机合约V1符文重复或标识为空"));
-        }
-        let entry = definitions
-            .get(rune_id)
-            .filter(|entry| json_str(entry, "id") == rune_id)
-            .ok_or_else(|| RuleError::bad_request("危机合约V1符文不属于当前关卡"))?;
-        let rule = allowed
-            .iter()
-            .find(|rule| json_str(rule, "runeId") == rune_id)
-            .ok_or_else(|| RuleError::bad_request("危机合约V1符文不在当前关卡列表"))?;
-        let points = entry
-            .get("points")
-            .and_then(Value::as_i64)
-            .filter(|points| *points >= 0)
-            .ok_or_else(|| RuleError::bad_request("危机合约V1符文风险定义非法"))?;
-        match entry.get("mutexGroupKey") {
-            Some(Value::String(group)) if !group.is_empty() => {
-                if !mutex.insert(group.as_str()) {
-                    return Err(RuleError::bad_request("危机合约V1选择了互斥符文"));
-                }
-            }
-            None | Some(Value::Null) | Some(Value::String(_)) => {}
-            _ => return Err(RuleError::bad_request("危机合约V1符文互斥定义非法")),
-        }
-        if check_unlock {
-            let unlock = rule
-                .get("unlockPercent")
-                .and_then(Value::as_i64)
-                .filter(|unlock| *unlock >= 0)
-                .ok_or_else(|| RuleError::bad_request("危机合约V1符文解锁定义缺失"))?;
-            let status = saved.as_ref().and_then(|saved| saved.get(rune_id));
-            // 0 门槛符文可以不建存档条目；其余必须有真实已解锁记录。绝不照抄参考账号快照。
-            if status.is_some_and(|status| status.as_i64() != Some(3))
-                || (unlock > 0 && status.is_none())
-            {
-                return Err(RuleError::bad_request("危机合约V1符文尚未解锁"));
-            }
-        }
-        total = total
-            .checked_add(points)
-            .ok_or_else(|| RuleError::bad_request("危机合约V1总风险溢出"))?;
-    }
-    Ok((season_id.to_string(), total))
+    pending.version == 2
+        && pending.kind == PENDING_V1
+        && pending.season_id == tables.v1_season_id()
+        && pending.login_time == crate::tower::login_time_of(state)
+        && pending.ts.saturating_add(ONE_DAY_SECONDS) > now
+        && (pending.stage_kind != StageKind::Temporary
+            || active_rotation(tables, now)
+                .is_some_and(|r| Some(r.id.as_str()) == pending.rotation.as_deref()))
 }
 
-/// 校验当前赛季/关卡、符文归属、重复、互斥与已知解锁记录后，建立独立战斗凭证。
 pub fn v1_battle_start_live(
     state: &mut PlayerState,
     tables: &CrisisTables,
@@ -141,273 +390,311 @@ pub fn v1_battle_start_live(
     runes: &[String],
     used_assist: bool,
     battle_id: &str,
+    stage_type: Option<i64>,
+    start_ts: Option<i64>,
 ) -> Result<CrisisBattleStart, RuleError> {
-    let mut draft = state.fork();
-    discard_obsolete_pending(&mut draft, tables)?;
-    let out = start(
-        &mut draft,
-        tables,
-        now,
-        stage_id,
-        runes,
-        used_assist,
-        battle_id,
-    )?;
-    *state = draft;
-    Ok(out)
-}
-
-fn start(
-    state: &mut PlayerState,
-    tables: &CrisisTables,
-    now: i64,
-    stage_id: &str,
-    runes: &[String],
-    used_assist: bool,
-    battle_id: &str,
-) -> Result<CrisisBattleStart, RuleError> {
-    if battle_id.trim().is_empty() {
-        return Err(RuleError::internal("危机合约V1未分配战斗标识"));
+    let (data, season, season_id) = season_data(tables)?;
+    check_entry(state)?;
+    if start_ts.is_some_and(|ts| ts < 0) {
+        return Err(RuleError::bad_request("危机合约 V1 开战时间非法"));
     }
-    if ["v1Pending", "v2Pending"]
-        .iter()
-        .any(|key| ext_get(state, &["crisis", key]).is_some_and(|pending| !pending.is_null()))
+    let kind = stage_type
+        .map(StageKind::try_from)
+        .transpose()?
+        .unwrap_or(StageKind::Permanent);
+    let selection = selection(tables, data, season, now, stage_id, kind)?;
+    let login_time = crate::tower::login_time_of(state);
+    discard_obsolete_pending(state, tables, now)?;
+    if ext_get(state, &["crisis", "v2Pending"]).is_some_and(|p| !p.is_null())
+        || ext_get(state, &["crisis", "v1Pending"]).is_some_and(|p| !p.is_null())
     {
         return Err(RuleError::bad_request("已有未结束的危机合约战斗"));
     }
-    let (season_id, total_risks) = selection(state, tables, stage_id, runes, true)?;
-    let login_time = crate::tower::login_time_of(state);
+    let mut root = read_crisis(state);
+    refresh_root(&mut root, tables, data, season, season_id, now);
+    let mut selected = BTreeSet::new();
+    let mut mutex = BTreeSet::new();
+    let mut score = 0i64;
+    let mut used_benefit = false;
+    for id in runes {
+        if !selection.runes.contains(id.as_str()) || !selected.insert(id.as_str()) {
+            return Err(RuleError::bad_request(
+                "危机合约 V1 合约重复或不属于当前关卡",
+            ));
+        }
+        let definition = &data["stageRune"][stage_id][id];
+        let key = json_str(definition, "mutexGroupKey");
+        if !key.is_empty() && !mutex.insert(key) {
+            return Err(RuleError::bad_request("危机合约 V1 选择了互斥合约"));
+        }
+        let points = json_i64(definition, "points");
+        match kind {
+            StageKind::Permanent => {
+                let rune = selection
+                    .group
+                    .into_iter()
+                    .flat_map(|g| catalog::groups(g, "runeList"))
+                    .find(|rune| rune["runeId"].as_str() == Some(id));
+                if !rune.is_some_and(|rune| available_at(tables, rune, now))
+                    || rune_mask(&root["season"][season_id]["permanent"]["rune"][id]) & UNLOCK == 0
+                {
+                    return Err(RuleError::bad_request("危机合约 V1 合约尚未解锁"));
+                }
+            }
+            _ => {
+                let map_id = json_str(selection.stage, "mapId");
+                let confirmed = json_i64(&root["map"][map_id], "confirmed").clamp(0, 3);
+                if points > confirmed {
+                    return Err(RuleError::bad_request(
+                        "危机合约 V1 合约超过当前地图开放等级",
+                    ));
+                }
+            }
+        }
+        used_benefit |= points == 0;
+        score += points;
+        if score > MAX_CLIENT {
+            return Err(RuleError::bad_request("危机合约 V1 总风险溢出"));
+        }
+    }
+    if used_benefit {
+        score = 0;
+    }
+    let pending = Pending {
+        version: 2,
+        kind: PENDING_V1.to_string(),
+        battle_id: battle_id.to_string(),
+        season_id: season_id.to_string(),
+        stage_id: stage_id.to_string(),
+        stage_kind: kind,
+        rotation: selection.rotation.map(str::to_string),
+        rune: runes.to_vec(),
+        total_risks: score,
+        used_benefit,
+        used_assist,
+        login_time,
+        ts: now,
+    };
+    store_crisis(state, &root)?;
     ext_set(
         state,
         &["crisis", "v1Pending"],
-        json!({
-            "version": 1,
-            "kind": PENDING_V1,
-            "battleId": battle_id,
-            "seasonId": season_id,
-            "stageId": stage_id,
-            "rune": runes,
-            "totalRisks": total_risks,
-            "usedAssist": used_assist,
-            "loginTime": login_time,
-            "ts": now,
-        }),
+        serde_json::to_value(pending).map_err(|e| RuleError::internal(e.to_string()))?,
     )?;
-    Ok(CrisisBattleStart { total_risks })
+    Ok(CrisisBattleStart { total_risks: score })
 }
 
-fn checked_pending(state: &mut PlayerState, tables: &CrisisTables) -> Result<Value, RuleError> {
-    let pending = ext_get(state, &["crisis", "v1Pending"])
-        .filter(|pending| {
-            json_str(pending, "kind") == PENDING_V1
-                && pending.get("version").and_then(Value::as_i64) == Some(1)
-                && !json_str(pending, "battleId").is_empty()
-        })
-        .ok_or_else(|| RuleError::bad_request("危机合约V1没有可结算的战斗凭证"))?;
-    let runes: Vec<String> = serde_json::from_value(
-        pending
-            .get("rune")
-            .cloned()
-            .ok_or_else(|| RuleError::bad_request("危机合约V1凭证缺少符文列表"))?,
-    )
-    .map_err(|_| RuleError::bad_request("危机合约V1凭证符文列表非法"))?;
-    let (season_id, score) =
-        selection(state, tables, json_str(&pending, "stageId"), &runes, false)?;
-    if json_str(&pending, "seasonId") != season_id
-        || pending.get("totalRisks").and_then(Value::as_i64) != Some(score)
-        || pending.get("usedAssist").and_then(Value::as_bool).is_none()
-        || pending.get("loginTime").and_then(Value::as_i64).is_none()
-        || pending.get("ts").and_then(Value::as_i64).is_none()
-    {
-        return Err(RuleError::bad_request("危机合约V1凭证与当前赛季不匹配"));
+fn record_clear(record: &mut Value, group: &Value, pending: &Pending, now: i64) {
+    record["point"] = json!(point_at(record).max(pending.total_risks));
+    let challenge = &mut record["challenge"];
+    challenge["topPoint"] = json!(json_i64(challenge, "topPoint").max(pending.total_risks));
+    for task in catalog::tasks(group) {
+        let id = json_str(task, "challengeId");
+        if json_i64(task, "unlockTime") <= pending.ts
+            && (!pending.used_benefit || task["ableToUseBenefit"].as_bool() == Some(true))
+            && catalog::groups(task, "runes").all(|id| {
+                pending
+                    .rune
+                    .iter()
+                    .any(|selected| id.as_str() == Some(selected))
+            })
+            && challenge["taskList"][id]["fts"].as_i64() == Some(-1)
+        {
+            challenge["taskList"][id]["fts"] = json!(now);
+        }
     }
-    Ok(pending)
 }
 
-/// 必须有对应开局凭证和同 battleId 的合法加密战报，坏请求保留凭证供重试。
 pub fn v1_battle_finish_live(
     state: &mut PlayerState,
     tables: &CrisisTables,
     now: i64,
-    battle_data: Option<&str>,
+    battle_data: &str,
 ) -> Result<CrisisV1Finish, RuleError> {
-    let pending = checked_pending(state, tables)?;
-    let data = battle_data
-        .filter(|data| !data.trim().is_empty())
-        .ok_or_else(|| RuleError::bad_request("危机合约V1战斗数据缺失"))?;
-    let report = crate::tower::decrypt_battle_data(data, json_i64(&pending, "loginTime"))
-        .map_err(|_| RuleError::bad_request("危机合约V1战斗数据解密失败"))?;
-    if report.get("battleId").and_then(Value::as_str)
-        != pending.get("battleId").and_then(Value::as_str)
-    {
-        return Err(RuleError::bad_request("危机合约V1战斗标识不匹配"));
+    let previous = ext_get(state, &["crisis", "v1Finished"]);
+    if let Some(receipt) = previous.as_ref() {
+        let login_time = json_i64(receipt, "loginTime");
+        if crate::tower::decrypt_battle_data(battle_data, login_time).is_ok_and(|report| {
+            report["battleId"].as_str() == receipt["battleId"].as_str()
+                && receipt["battleId"].is_string()
+                && report["completeState"].as_i64() == receipt["rank"].as_i64()
+        }) {
+            return serde_json::from_value(receipt["out"].clone())
+                .map_err(|_| RuleError::internal("危机合约 V1 结算回执损坏"));
+        }
     }
-    // 2.7.71 与真实 PC dump 的 PlayerBattleRank 均为 FAIL=1/PASS=2/COMPLETE=3。
-    // 不采用与真实 DLL 冲突的另一份提取资料中的 0/1/2 值。
-    let rank = report
-        .get("completeState")
-        .and_then(Value::as_i64)
+    let pending: Pending = ext_get(state, &["crisis", "v1Pending"])
+        .and_then(|value| serde_json::from_value(value).ok())
+        .filter(|pending: &Pending| pending.version == 2 && pending.kind == PENDING_V1)
+        .ok_or_else(|| RuleError::bad_request("危机合约 V1 没有可结算的战斗凭证"))?;
+    let report = crate::tower::decrypt_battle_data(battle_data, pending.login_time)
+        .map_err(|_| RuleError::bad_request("危机合约 V1 战斗数据解密失败"))?;
+    if report["battleId"].as_str() != Some(&pending.battle_id) {
+        return Err(RuleError::bad_request("危机合约 V1 战斗标识不匹配"));
+    }
+    let rank = report["completeState"]
+        .as_i64()
         .filter(|rank| (1..=3).contains(rank))
-        .ok_or_else(|| RuleError::bad_request("危机合约V1战斗完成状态非法"))?;
-    settle(state, tables, now, rank == 3)
-}
-
-fn settle(
-    state: &mut PlayerState,
-    tables: &CrisisTables,
-    _now: i64,
-    cleared: bool,
-) -> Result<CrisisV1Finish, RuleError> {
-    let pending = checked_pending(state, tables)?;
-    let season_id = json_str(&pending, "seasonId");
-    let before = state
-        .get(&["crisis", "season", season_id, "permanent", "point"])
-        .and_then(|point| point.as_i64())
-        .unwrap_or(-1);
-    let score = if cleared {
-        json_i64(&pending, "totalRisks")
-    } else {
-        0
+        .ok_or_else(|| RuleError::bad_request("危机合约 V1 战斗完成状态非法"))?;
+    let (data, season, season_id) = season_data(tables)?;
+    if pending.season_id != season_id {
+        return Err(RuleError::bad_request("危机合约 V1 战斗凭证的赛季已切换"));
+    }
+    let selection = selection(
+        tables,
+        data,
+        season,
+        pending.ts,
+        &pending.stage_id,
+        pending.stage_kind,
+    )?;
+    if selection.rotation != pending.rotation.as_deref() {
+        return Err(RuleError::bad_request("危机合约 V1 战斗凭证的轮换已变更"));
+    }
+    let cleared = rank == 3;
+    let mut root = read_crisis(state);
+    let mut out = CrisisV1Finish {
+        ts: now,
+        cleared,
+        score: if cleared { pending.total_risks } else { 0 },
+        ..Default::default()
     };
-    let after = if cleared { before.max(score) } else { before };
-    if cleared {
-        let mut root = read_crisis(state);
-        let season = ensure_v1_season(&mut root, season_id);
-        season["permanent"]["point"] = json!(after);
-        let challenge = &mut season["permanent"]["challenge"];
-        challenge["topPoint"] = json!(json_i64(challenge, "topPoint").max(score));
-        store_crisis(state, &root)?;
-        if pending.get("usedAssist").and_then(Value::as_bool) == Some(true) {
+    let season_state = ensure_v1_season(&mut root, season_id);
+    match pending.stage_kind {
+        StageKind::Permanent => {
+            let group = selection.group.expect("permanent group");
+            let permanent = &mut season_state["permanent"];
+            out.before = point_at(permanent);
+            out.completeness_before = completeness(tables, group, &permanent["rune"], now);
+            if cleared {
+                record_clear(permanent, group, &pending, now);
+                if !pending.used_benefit {
+                    for id in &pending.rune {
+                        permanent["rune"][id] =
+                            json!(rune_mask(&permanent["rune"][id]) | UNLOCK | COMPLETE);
+                    }
+                }
+                out.unlocked = refresh_unlocks(tables, permanent, group, now);
+            }
+            out.after = point_at(permanent);
+            out.completeness_after = completeness(tables, group, &permanent["rune"], now);
+        }
+        StageKind::Temporary => {
+            let current = &mut season_state["temporary"];
+            if current["schedule"].as_str() != pending.rotation.as_deref() {
+                return Err(RuleError::bad_request("危机合约 V1 开战轮换已刷新"));
+            }
+            out.before = point_at(current);
+            if cleared {
+                record_clear(
+                    current,
+                    selection.group.expect("temporary group"),
+                    &pending,
+                    now,
+                );
+            }
+            out.after = point_at(current);
+        }
+        StageKind::Training => {
+            let stages = ensure_obj_child(&mut root["training"], "stage");
+            let record = ensure_obj_child(stages, &pending.stage_id);
+            out.before = point_at(record);
+            if cleared {
+                record["point"] = json!(out.before.max(out.score));
+            }
+            out.after = point_at(record);
+        }
+    }
+    if cleared && pending.stage_kind != StageKind::Permanent {
+        rewards::update_map_rank(
+            &mut root,
+            tables,
+            json_str(selection.stage, "mapId"),
+            out.score,
+        );
+    }
+    if cleared && pending.stage_kind != StageKind::Training {
+        let path = [
+            "crisis",
+            "v1Progress",
+            season_id,
+            "scores",
+            &pending.stage_id,
+        ];
+        if ext_get(state, &path)
+            .and_then(|value| value.as_i64())
+            .is_none_or(|score| score < out.score)
+        {
+            ext_set(state, &path, json!(out.score))?;
+        }
+        let social = &mut root["season"][season_id]["sInfo"];
+        social["maxPnt"] = json!(json_i64(social, "maxPnt").max(out.score));
+        if pending.used_assist {
+            social["assistCnt"] = json!(json_i64(social, "assistCnt")
+                .saturating_add(1)
+                .min(MAX_CLIENT));
             crate::medal_progress::record_crisis_assist(state, "CrisisUseAssist", season_id);
         }
     }
+    store_crisis(state, &root)?;
     ext_remove(state, &["crisis", "v1Pending"])?;
-    Ok(CrisisV1Finish {
-        score,
-        before,
-        after,
-        cleared,
-    })
+    // 只保留重试比对所需的字段，战报正文不会写入 WAL。
+    ext_set(
+        state,
+        &["crisis", "v1Finished"],
+        json!({"battleId":pending.battle_id,"loginTime":pending.login_time,"rank":rank,"out":out}),
+    )?;
+    Ok(out)
 }
 
-/// 缺少任务奖励定义时不能只写领取时间戳吞掉应发奖励。
-pub fn v1_challenge_reward_task_live(
-    _state: &mut PlayerState,
-    tables: &CrisisTables,
-    _now: i64,
-    season_id: &str,
-    task_id: &str,
-) -> Result<CrisisEmptyOutcome, RuleError> {
-    requested_season(tables, season_id)?;
-    if task_id.trim().is_empty() {
-        return Err(RuleError::bad_request("危机合约V1任务标识不能为空"));
-    }
-    Err(RuleError::bad_request(
-        "危机合约V1任务奖励定义缺失，无法领取",
-    ))
-}
-
-pub fn v1_challenge_reward_point_live(
-    _state: &mut PlayerState,
-    tables: &CrisisTables,
-    _now: i64,
-    season_id: &str,
-    point_id: &str,
-) -> Result<CrisisEmptyOutcome, RuleError> {
-    requested_season(tables, season_id)?;
-    if point_id.parse::<u32>().is_err() {
-        return Err(RuleError::bad_request("危机合约V1积分档标识非法"));
-    }
-    Err(RuleError::bad_request(
-        "危机合约V1积分奖励定义缺失，无法领取",
-    ))
-}
-
-pub fn v1_challenge_reward_all_live(
-    _state: &mut PlayerState,
-    tables: &CrisisTables,
-    _now: i64,
-    season_id: &str,
-) -> Result<CrisisEmptyOutcome, RuleError> {
-    requested_season(tables, season_id)?;
-    Err(RuleError::bad_request(
-        "危机合约V1积分奖励定义缺失，无法领取",
-    ))
-}
-
-/// 仅确认目录中已知且玩家确有的 map 记录，不凭请求创建地图或修改 rank。
-pub fn v1_unlock_map_rank_live(
-    state: &mut PlayerState,
-    tables: &CrisisTables,
-    map_id: &str,
-) -> Result<CrisisEmptyOutcome, RuleError> {
-    let (_, season, _) = season_data(tables)?;
-    let known = season
-        .get("stages")
-        .and_then(Value::as_object)
-        .is_some_and(|stages| {
-            stages
-                .values()
-                .any(|stage| json_str(stage, "mapId") == map_id)
-        });
-    if map_id.trim().is_empty() || !known {
-        return Err(RuleError::bad_request("危机合约V1地图不属于当前赛季"));
-    }
-    let entry = state
-        .get(&["crisis", "map", map_id])
-        .filter(|entry| {
-            entry
-                .get("rank")
-                .and_then(Value::as_i64)
-                .is_some_and(|rank| rank >= 0)
-        })
-        .ok_or_else(|| RuleError::bad_request("危机合约V1玩家地图记录不存在"))?;
-    match entry.get("confirmed").and_then(Value::as_i64) {
-        Some(1) => Ok(CrisisEmptyOutcome::default()),
-        Some(0) => {
-            let changed = state.set_value(&["crisis", "map", map_id, "confirmed"], json!(1))?;
-            Ok(CrisisEmptyOutcome {
-                changed,
-                ..CrisisEmptyOutcome::default()
-            })
-        }
-        _ => Err(RuleError::bad_request("危机合约V1地图确认状态非法")),
-    }
-}
-
-/// 已解锁符文的重复确认幂等；尚未恢复行动协议的可证解锁条件/消耗，不能免费置 3。
 pub fn v1_unlock_rune_live(
     state: &mut PlayerState,
     tables: &CrisisTables,
-    season_id: &str,
-    rune_id: &str,
-) -> Result<CrisisEmptyOutcome, RuleError> {
-    requested_season(tables, season_id)?;
-    let (_, season, _) = season_data(tables)?;
-    let stage_id = season
-        .get("permStageGroup")
-        .and_then(Value::as_array)
-        .and_then(|groups| {
-            groups.iter().find(|group| {
-                group
-                    .get("runeList")
-                    .and_then(Value::as_array)
-                    .is_some_and(|runes| {
-                        runes.iter().any(|rune| json_str(rune, "runeId") == rune_id)
-                    })
-            })
-        })
-        .map(|group| json_str(group, "stageId"))
-        .ok_or_else(|| RuleError::bad_request("危机合约V1符文不属于当前赛季"))?;
-    selection(state, tables, stage_id, &[rune_id.to_string()], false)?;
-    if state
-        .get(&["crisis", "season", season_id, "permanent", "rune", rune_id])
-        .and_then(|rune| rune.as_i64())
-        == Some(3)
-    {
-        return Ok(CrisisEmptyOutcome::default());
+    now: i64,
+    requested: &str,
+    stage_id: Option<&str>,
+    rune_ids: &[String],
+) -> Result<(), RuleError> {
+    let (data, season, season_id) = season_data(tables)?;
+    check_entry(state)?;
+    check_season(requested, season_id)?;
+    if !tables.v1_rules.battle_open(now) || rune_ids.is_empty() {
+        return Err(RuleError::bad_request(
+            "危机合约 V1 合约解锁未开放或列表为空",
+        ));
     }
-    Err(RuleError::bad_request(
-        "危机合约V1符文解锁条件与消耗定义缺失，无法解锁",
-    ))
+    let group = catalog::permanent(season)
+        .filter(|g| stage_id.is_none_or(|id| g["stageId"].as_str() == Some(id)))
+        .ok_or_else(|| RuleError::bad_request("危机合约 V1 常驻关卡非法"))?;
+    let mut root = read_crisis(state);
+    refresh_root(&mut root, tables, data, season, season_id, now);
+    let season_state = &mut root["season"][season_id];
+    let permanent = &mut season_state["permanent"];
+    let completed = completeness(tables, group, &permanent["rune"], now) as usize;
+    let mut unique = BTreeSet::new();
+    let mut cost = 0;
+    for id in rune_ids {
+        if !unique.insert(id) {
+            return Err(RuleError::bad_request("危机合约 V1 解锁列表包含重复合约"));
+        }
+        let rune = catalog::groups(group, "runeList")
+            .find(|rune| rune["runeId"].as_str() == Some(id))
+            .filter(|rune| available_at(tables, rune, now))
+            .ok_or_else(|| RuleError::bad_request("危机合约 V1 合约不在当前开放列表"))?;
+        let mask = rune_mask(&permanent["rune"][id]);
+        if mask & UNLOCK == 0 {
+            let (_, price, _) = unlock_rule(tables, rune)
+                .filter(|(need, _, _)| completed >= *need)
+                .ok_or_else(|| RuleError::bad_request("危机合约 V1 合约未达到解锁条件"))?;
+            cost += price;
+            permanent["rune"][id] = json!(mask | UNLOCK);
+        }
+    }
+    let balance = json_i64(season_state, "coin");
+    if balance < cost {
+        return Err(RuleError::bad_request("危机合约 V1 行动协议不足"));
+    }
+    season_state["coin"] = json!(balance - cost);
+    store_crisis(state, &root)?;
+    Ok(())
 }

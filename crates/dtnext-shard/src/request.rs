@@ -2203,6 +2203,8 @@ pub enum ShardRequest {
         stage_id: String,
         rune: Vec<String>,
         used_assist: bool,
+        stage_type: Option<i64>,
+        start_ts: Option<i64>,
         reply: oneshot::Sender<ShardResult>,
     },
     /// 模块 #20：/crisis/battleFinish（WAL op=166）。
@@ -2218,8 +2220,9 @@ pub enum ShardRequest {
         now: i64,
         season_id: String,
         task_id: Option<String>,
-        point_id: Option<String>,
+        point_id: Option<i64>,
         claim_all: bool,
+        stage_type: i64,
         reply: oneshot::Sender<ShardResult>,
     },
     /// 模块 #20：/crisis/getGoodList（WAL op=170）。
@@ -2248,6 +2251,7 @@ pub enum ShardRequest {
         uid: String,
         now: i64,
         map_id: String,
+        level: Option<i64>,
         reply: oneshot::Sender<ShardResult>,
     },
     /// 模块 #20：/crisis/unlockRune（WAL op=174）。
@@ -2255,7 +2259,8 @@ pub enum ShardRequest {
         uid: String,
         now: i64,
         season_id: String,
-        rune_id: String,
+        stage_id: Option<String>,
+        rune_ids: Vec<String>,
         reply: oneshot::Sender<ShardResult>,
     },
     /// 模块 #20：/crisisV2/getInfo（WAL op=175；仅 dirty 记）。

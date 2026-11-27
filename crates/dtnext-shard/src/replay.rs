@@ -1299,99 +1299,7 @@ impl<'a> Context<'a> {
                 }
             }
 
-            OP_CRISIS_GET_INFO => {
-                if let Some(tables) = crisis {
-                    let _ = dtnext_rules::v1_get_info(state, tables, record.ts);
-                }
-            }
-            OP_CRISIS_BATTLE_START => {
-                let Some(payload) = record_payload(record) else {
-                    return;
-                };
-                let Some(tables) = crisis else {
-                    return;
-                };
-                let stage_id = payload
-                    .get("stageId")
-                    .and_then(serde_json::Value::as_str)
-                    .unwrap_or_default();
-                let rune: Vec<String> = payload
-                    .get("rune")
-                    .and_then(serde_json::Value::as_array)
-                    .map(|list| {
-                        list.iter()
-                            .filter_map(serde_json::Value::as_str)
-                            .map(str::to_string)
-                            .collect()
-                    })
-                    .unwrap_or_default();
-                let used_assist = payload
-                    .get("usedAssist")
-                    .and_then(serde_json::Value::as_bool)
-                    .unwrap_or(false);
-                let _ = dtnext_rules::v1_battle_start(
-                    state,
-                    tables,
-                    record.ts,
-                    stage_id,
-                    &rune,
-                    used_assist,
-                );
-            }
-            OP_CRISIS_BATTLE_FINISH => {
-                if let Some(tables) = crisis {
-                    let season_id = tables.v1_season_id();
-                    let before = crisis_assist_count(state, "CrisisUseAssist", &season_id);
-                    let _ = dtnext_rules::v1_battle_finish(state, tables, record.ts);
-                    if let Err(err) = settle_crisis_assist_event(
-                        state,
-                        package.map(|p| p.as_ref()),
-                        record.ts,
-                        "CrisisUseAssist",
-                        &season_id,
-                        before,
-                    ) {
-                        tracing::warn!(error = %err, "replay crisis assist medals failed");
-                    }
-                }
-            }
-            OP_CRISIS_CHALLENGE_REWARD_TASK
-            | OP_CRISIS_CHALLENGE_REWARD_POINT
-            | OP_CRISIS_CHALLENGE_REWARD_ALL => {
-                let Some(payload) = record_payload(record) else {
-                    return;
-                };
-                let Some(tables) = crisis else {
-                    return;
-                };
-                let season_id = payload
-                    .get("seasonId")
-                    .and_then(serde_json::Value::as_str)
-                    .unwrap_or_default();
-                let task_id = payload
-                    .get("taskId")
-                    .and_then(serde_json::Value::as_str)
-                    .unwrap_or_default();
-                let point_id = payload
-                    .get("pointId")
-                    .and_then(serde_json::Value::as_str)
-                    .unwrap_or_default();
-                let result = match record.op {
-                    OP_CRISIS_CHALLENGE_REWARD_ALL => {
-                        dtnext_rules::v1_challenge_reward_all(state, tables, record.ts, season_id)
-                    }
-                    OP_CRISIS_CHALLENGE_REWARD_POINT => dtnext_rules::v1_challenge_reward_point(
-                        state, tables, record.ts, season_id, point_id,
-                    ),
-                    _ => dtnext_rules::v1_challenge_reward_task(
-                        state, tables, record.ts, season_id, task_id,
-                    ),
-                };
-                if let Err(err) = result {
-                    tracing::warn!(error = %err, "replay crisis challenge reward failed");
-                }
-            }
-            OP_CRISIS_BUY_GOODS | OP_CRISIS_V2_BUY_GOOD => {
+            OP_CRISIS_V2_BUY_GOOD => {
                 let Some(payload) = record_payload(record) else {
                     return;
                 };
@@ -1403,44 +1311,9 @@ impl<'a> Context<'a> {
                     .get("count")
                     .and_then(serde_json::Value::as_i64)
                     .unwrap_or(0);
-                let result = if record.op == OP_CRISIS_BUY_GOODS {
-                    dtnext_rules::v1_buy_goods(state, good_id, count)
-                } else {
-                    dtnext_rules::v2_buy_good(state, good_id, count)
-                };
+                let result = dtnext_rules::v2_buy_good(state, good_id, count);
                 if let Err(err) = result {
                     tracing::warn!(error = %err, "replay crisis buy failed");
-                }
-            }
-            OP_CRISIS_UNLOCK_MAP_RANK => {
-                let Some(payload) = record_payload(record) else {
-                    return;
-                };
-                let map_id = payload
-                    .get("mapId")
-                    .and_then(serde_json::Value::as_str)
-                    .unwrap_or_default();
-                if let Err(err) = dtnext_rules::v1_unlock_map_rank(state, map_id) {
-                    tracing::warn!(error = %err, "replay crisis unlockMapRank failed");
-                }
-            }
-            OP_CRISIS_UNLOCK_RUNE => {
-                let Some(payload) = record_payload(record) else {
-                    return;
-                };
-                let Some(tables) = crisis else {
-                    return;
-                };
-                let season_id = payload
-                    .get("seasonId")
-                    .and_then(serde_json::Value::as_str)
-                    .unwrap_or_default();
-                let rune_id = payload
-                    .get("runeId")
-                    .and_then(serde_json::Value::as_str)
-                    .unwrap_or_default();
-                if let Err(err) = dtnext_rules::v1_unlock_rune(state, tables, season_id, rune_id) {
-                    tracing::warn!(error = %err, "replay crisis unlockRune failed");
                 }
             }
             OP_CRISIS_V2_GET_INFO => {

@@ -412,6 +412,9 @@ pub fn list(
     now: i64,
     v2: bool,
 ) -> Result<Value, RuleError> {
+    if !v2 {
+        super::v1::check_entry(state)?;
+    }
     let shop = read_shop(state, v2)?;
     let unmapped_purchases = tables
         .shop
@@ -422,6 +425,9 @@ pub fn list(
         return Ok(result);
     };
     for (key, goods) in [("permanent", &season.permanent), ("season", &season.season)] {
+        if !v2 && key == "season" && !tables.v1_rules.rewards_open(now) {
+            continue;
+        }
         let list: Vec<_> = goods
             .iter()
             .enumerate()
@@ -486,6 +492,9 @@ pub fn buy(
     count: i64,
     perm: Option<i64>,
 ) -> Result<CrisisEmptyOutcome, RuleError> {
+    if !v2 {
+        super::v1::check_entry(state)?;
+    }
     if !valid_text(good_id) || count <= 0 || count > CLIENT_MAX {
         return Err(RuleError::bad_request("危机合约商品 id 或购买数量无效"));
     }
@@ -501,11 +510,13 @@ pub fn buy(
         .chain(season.season.iter().map(|good| (good, false)))
         .find(|(good, _)| good.good_id == good_id)
         .ok_or_else(|| RuleError::bad_request("危机合约商品不属于当前赛季"))?;
-    // 客户端 DTO 确认 perm 为 int，但 SendBuy 的反编译体缺失，尚无官服
-    // 请求样本确认 0/1 映射。这里只校验 hint 的取值，不猜测或依赖其选商品。
-    // 分区、价格、限购全部由全局唯一的 goodId 与当前赛季目录确定。
-    if perm.is_some_and(|perm| perm != 0 && perm != 1) {
-        return Err(RuleError::bad_request("危机合约商品商店分区提示无效"));
+    if !v2 && (perm.is_some_and(|flag| flag != i64::from(permanent))
+        || (!permanent && !tables.v1_rules.rewards_open(now)))
+    {
+        return Err(RuleError::bad_request("危机合约商品分区不符或特设商店未开放"));
+    }
+    if v2 && perm.is_some_and(|flag| flag != 0 && flag != 1) {
+        return Err(RuleError::bad_request("危机合约商品商店分区无效"));
     }
     if !good.open(now) || !good.supported(package) {
         return Err(RuleError::bad_request(
