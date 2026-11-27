@@ -58,7 +58,7 @@ pub use monthly::refresh_month_mission;
 pub(crate) mod phantom_opening;
 mod portal;
 mod recruit;
-pub(crate) use recruit::repair_recruit_skills;
+pub(crate) use recruit::{repair_pending_reward_tickets, repair_recruit_skills};
 mod recruit_effects;
 mod run;
 mod sami_chaos;

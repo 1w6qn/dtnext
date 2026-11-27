@@ -405,7 +405,7 @@ pub(super) fn grant_effect(
             .is_some_and(|kind| matches!(kind.as_str(), "RECRUIT_TICKET" | "UPGRADE_TICKET"));
         if repeat_ticket {
             for _ in 0..count.min(20) {
-                gain_recruit_ticket(state, player, current, id, now)?;
+                gain_recruit_ticket(state, pkg, player, current, id, now)?;
             }
         } else {
             pushes.extend(grant_reward_item(

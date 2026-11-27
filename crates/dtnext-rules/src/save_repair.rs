@@ -272,6 +272,9 @@ pub fn prepare(
     if let Some(package) = package {
         if let Some(current) = repaired.pointer_mut("/rlv2/current") {
             crate::rlv2::repair_recruit_skills(package, current);
+            if let Some(ext) = crate::rlv2::repair_pending_reward_tickets(state, package, current)? {
+                repaired["dnExt"] = ext;
+            }
         }
     }
     for path in [
