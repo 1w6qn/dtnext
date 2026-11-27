@@ -40,6 +40,7 @@ pub struct ServerState {
     capture: Arc<Capture>,
     pub(crate) external_pay: Option<crate::server::external_pay::Gateway>,
     survey_urls: std::collections::BTreeMap<String, url::Url>,
+    pub(crate) building_emoji_catalog: std::collections::BTreeMap<String, Vec<String>>,
     arkhub: crate::arkhub::Gateway,
     autochess: Option<(u16, Option<String>)>,
     enemy_duel: crate::enemy_duel::Gateway,
@@ -68,6 +69,7 @@ impl ServerState {
             capture,
             external_pay: None,
             survey_urls: Default::default(),
+            building_emoji_catalog: Default::default(),
             arkhub: crate::arkhub::Gateway::default(),
             autochess: None,
             enemy_duel: crate::enemy_duel::Gateway::default(),
@@ -89,6 +91,19 @@ impl ServerState {
             self.external_pay = Some(crate::server::external_pay::Gateway::new(cfg)
                 .map_err(|_| dtnext_core::Error::config("外部支付配置无效：请核对商户、证书、环境变量及核价表"))?);
         }
+        Ok(self)
+    }
+
+    pub fn with_building_emoji_catalog(
+        mut self,
+        catalog: &std::collections::BTreeMap<String, Vec<String>>,
+    ) -> dtnext_core::Result<Self> {
+        let valid = |id: &str| !id.is_empty() && id.len() <= 96
+            && id.bytes().all(|c| c.is_ascii_alphanumeric() || matches!(c, b'_' | b'-'));
+        if catalog.iter().any(|(emoji, items)| !valid(emoji) || items.iter().any(|item| !valid(item))) {
+            return Err(dtnext_core::Error::config("基建表情目录含无效 ID"));
+        }
+        self.building_emoji_catalog = catalog.clone();
         Ok(self)
     }
 

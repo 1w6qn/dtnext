@@ -295,6 +295,32 @@ pub(super) async fn dispatch(
             ))
         }
 
+        Handler::SendEmoji => {
+            let Ok(req) = dtnext_contract::request::BuildingSendEmojiRequest::parse(&body) else {
+                return Ok(bad_request());
+            };
+            if req.friend_id.is_empty() || req.friend_id == uid
+                || !state.social().read(|graph| graph.has_friend(&uid, &req.friend_id)) {
+                return Ok(bad_request());
+            }
+            let now = clock.server_time_seconds();
+            let themes = state.building_emoji_catalog.get(&req.emoji);
+            if !state.building_emoji_catalog.is_empty() && themes.is_none() {
+                return Ok(bad_request());
+            }
+            let value = match social_command(&state,&uid,now,"boardEmoji",
+                serde_json::json!({"target":req.friend_id,"emoji":req.emoji,"unlockItems":themes}),true).await {
+                Ok(value) => value, Err(reply) => return Ok(reply),
+            };
+            if social_drain(&state,&uid,now).await.is_err() {
+                tracing::warn!(uid, "board emoji delivery deferred");
+            }
+            let next = value["data"]["nextTs"].as_i64().unwrap_or(now);
+            Ok(json_status(StatusCode::ACCEPTED,dtnext_contract::response::send_emoji_body(
+                next, &social_command_delta(&value),
+            )))
+        }
+
         Handler::GetFriendList => {
             let Some(req) = dtnext_contract::request::GetFriendListRequest::parse(&body).ok()
             else {
@@ -971,7 +997,9 @@ pub(super) async fn social_drain(
 ) -> Result<(), Response<Full<Bytes>>> {
     let source = social_read(state, uid, now).await?;
     if let Some(events) = source.get("outbox").and_then(serde_json::Value::as_object) {
-        for (id, event) in events.iter().take(32) {
+        let mut ordered: Vec<_> = events.iter().collect();
+        ordered.sort_by_key(|(id,event)| (event["ts"].as_i64().unwrap_or(0), event["kind"] == "boardEmoji", id.as_str()));
+        for (id, event) in ordered.into_iter().take(32) {
             let target = event
                 .get("target")
                 .and_then(serde_json::Value::as_str)
