@@ -1683,6 +1683,13 @@ pub enum ShardRequest {
         command: Act42D0Command,
         reply: oneshot::Sender<ShardResult>,
     },
+    Act12D6 {
+        uid: String,
+        now: i64,
+        activity_id: String,
+        command: Act12D6Command,
+        reply: oneshot::Sender<ShardResult>,
+    },
     ActDp {
         uid: String,
         now: i64,
@@ -2787,6 +2794,7 @@ impl ShardRequest {
             | Self::TeamQuest { uid, now, .. }
             | Self::BossRush { uid, now, .. }
             | Self::Act42D0 { uid, now, .. }
+            | Self::Act12D6 { uid, now, .. }
             | Self::ActDp { uid, now, .. }
             | Self::Halfidle { uid, now, .. }
             | Self::Football { uid, now, .. }

@@ -79,6 +79,9 @@ mod arcade_routes;
 #[path = "act_dp_routes.rs"]
 mod act_dp_routes;
 
+#[path = "act12d6_routes.rs"]
+mod act12d6_routes;
+
 #[path = "act42d0_routes.rs"]
 mod act42d0_routes;
 
@@ -4662,6 +4665,27 @@ async fn handle_inner(
         }
         Handler::ActDpBattleStart | Handler::ActDpBattleFinish => {
             act_dp_routes::dispatch(handler, &state, &uid, &body, clock, endpoint.status).await
+        }
+        Handler::Act12d6CreateGame
+        | Handler::Act12d6GiveUpGame
+        | Handler::Act12d6FinishGame
+        | Handler::Act12d6UpgradeOutBuff
+        | Handler::Act12d6MilestoneReward
+        | Handler::Act12d6MilestoneRewardTryBest
+        | Handler::Act12d6ChooseInitialRelic
+        | Handler::Act12d6ChooseInitialScene
+        | Handler::Act12d6ChooseInitialRecruit
+        | Handler::Act12d6MoveTo
+        | Handler::Act12d6FinishNode
+        | Handler::Act12d6BuyGoods
+        | Handler::Act12d6SelectReward
+        | Handler::Act12d6SelectChoice
+        | Handler::Act12d6ActivateTicket
+        | Handler::Act12d6RecruitChar
+        | Handler::Act12d6UpgradeChar
+        | Handler::Act12d6BattleStart
+        | Handler::Act12d6BattleEnd => {
+            act12d6_routes::dispatch(handler, &state, &uid, &body, clock, endpoint.status).await
         }
         Handler::Act42d0BattleStart
         | Handler::Act42d0BattleFinish

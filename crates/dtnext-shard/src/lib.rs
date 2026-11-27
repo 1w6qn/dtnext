@@ -17,6 +17,7 @@ mod vec_break;
 mod act36side;
 mod act38side;
 mod act42d0;
+mod act12d6;
 mod act3d0;
 mod act5d0;
 mod act42side;
@@ -92,6 +93,7 @@ pub use request::{
     ArcadeCommand, ArkOdcCommand, BossRushCommand, ClueOp, FootballCommand, InterlockCommand, MailGrantItem,
     MainlineBpClaim, Rlv2Command, Rlv2SarkazCommand, ShardRequest, StoryCollectionLegacyCommand,
 };
+pub use dtnext_rules::act12d6::Command as Act12D6Command;
 pub use router::{
     ControlError, ControlHandle, ControlPlayer, ControlPlayerMeta, ControlReply, ControlRequest,
     ControlResult, ControlRouter, ControlStats, ShardHandle, ShardRouter,
@@ -622,6 +624,7 @@ impl ShardWorker {
         self.refresh_boss_rush(uid, ts)?;
         self.refresh_act_dp(uid, ts)?;
         self.refresh_act42d0(uid, ts)?;
+        self.refresh_act12d6(uid, ts)?;
         self.refresh_multiplay(uid, ts)?;
         self.refresh_multiplay_v3(uid, ts)?;
         self.refresh_multiplay_verify2(uid, ts)?;
@@ -732,6 +735,7 @@ impl ShardWorker {
         self.refresh_boss_rush(uid, ts)?;
         self.refresh_act_dp(uid, ts)?;
         self.refresh_act42d0(uid, ts)?;
+        self.refresh_act12d6(uid, ts)?;
         self.refresh_multiplay(uid, ts)?;
         self.refresh_multiplay_v3(uid, ts)?;
         self.refresh_multiplay_verify2(uid, ts)?;
@@ -5367,6 +5371,13 @@ impl ShardWorker {
                     dtnext_rules::act42d0::refresh(&mut prepared, package, now)?;
                     if prepared.version() != version {
                         entry_operation = Some(persist::OP_ACT42D0);
+                    }
+                }
+                if matches!(stage, Some("main_03-08" | "act12d0_01")) {
+                    let version = prepared.version();
+                    dtnext_rules::act12d6::refresh(&mut prepared, package, now)?;
+                    if prepared.version() != version {
+                        entry_operation = Some(persist::OP_ACT12D6);
                     }
                 }
                 if stage == Some(dtnext_rules::team_quest::MAIN_ENTRY) {
