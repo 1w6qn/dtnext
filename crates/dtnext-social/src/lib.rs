@@ -14,8 +14,6 @@ use std::collections::BTreeMap;
 
 /// 星标好友数量上限（官方 gamedata_const.maxStarFriendNum 实测 5）。
 pub const MAX_STAR_FRIENDS: usize = 5;
-/// 好友数量上限（官方 gamedata_const.baseMaxFriendNum 实测 115）。
-pub const BASE_MAX_FRIENDS: usize = 115;
 /// 每日可添加（发起申请）的不同账号数上限（官方 gamedata_const.friendAddUidLimit 实测 100）。
 pub const FRIEND_ADD_UID_LIMIT: usize = 100;
 /// 对同一账号重复申请好友的冷却秒数（官方 gamedata_const.requestSameFriendCd 实测 14400）。
@@ -277,7 +275,7 @@ impl SocialState {
     /// 处理收到的申请：action=0 拒绝，action=1 双向成为好友。
     ///
     /// 只允许处理收件箱中真实存在的申请；所有校验通过后才修改双方关系与申请。
-    /// 任一方好友数量达到 baseMaxFriendNum 时拒绝接受（申请保留，删好友后可再接受）；
+    /// 任一方好友数量达到其好友位上限时拒绝接受（申请保留，删好友后可再接受）；
     /// 返回处理后的好友数量，供调用方内部使用；原生响应字段为 result。
     pub fn process_request(
         &mut self,
@@ -285,6 +283,7 @@ impl SocialState {
         friend_uid: &str,
         action: i64,
         now: i64,
+        limits: Option<(usize, usize)>,
     ) -> Result<usize, SocialReject> {
         if !matches!(action, 0 | 1) {
             return Err(SocialReject::InvalidAction);
@@ -295,12 +294,14 @@ impl SocialState {
         if !self.has_request(uid, friend_uid) {
             return Err(SocialReject::RequestNotFound);
         }
-        if action == 1
-            && ((!self.has_friend(uid, friend_uid) && self.friend_count(uid) >= BASE_MAX_FRIENDS)
+        if action == 1 {
+            let (uid_limit, friend_limit) = limits.ok_or(SocialReject::FriendLimit)?;
+            if (!self.has_friend(uid, friend_uid) && self.friend_count(uid) >= uid_limit)
                 || (!self.has_friend(friend_uid, uid)
-                    && self.friend_count(friend_uid) >= BASE_MAX_FRIENDS))
-        {
-            return Err(SocialReject::FriendLimit);
+                    && self.friend_count(friend_uid) >= friend_limit)
+            {
+                return Err(SocialReject::FriendLimit);
+            }
         }
         let player = self.player_mut(uid);
         player.requests.retain(|request| request.from != friend_uid);

@@ -718,6 +718,10 @@ pub enum ShardRequest {
         sort_keys: Vec<String>,
         reply: oneshot::Sender<ShardResult>,
     },
+    SocialFriendLimit {
+        uid: String,
+        reply: oneshot::Sender<ShardResult>,
+    },
     /// 社交：写 pushFlags 的某个键（好友申请红点；WAL op=44）。
     ///
     /// 响应 bytes 是 delta 的**内层片段**（"modified":...,"deleted":...），
@@ -2843,6 +2847,7 @@ impl ShardRequest {
             | Self::SocialRead { .. }
             | Self::SocialCommand { .. }
             | Self::SocialProfile { .. }
+            | Self::SocialFriendLimit { .. }
             | Self::MessageBoardSnapshot { .. }
             | Self::LockChar { .. }
             | Self::SellChar { .. }
