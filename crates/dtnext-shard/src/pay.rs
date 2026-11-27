@@ -1,7 +1,6 @@
 //! 支付订单：旧文件导入、持久化订单行与玩家支付端点。
 
 use super::*;
-use crate::persist::OP_PAY_CONFIRM;
 
 pub(super) const PAY_ORDERS_KEY: &str = "pay:orders";
 const PAY_IMPORTED_KEY: &str = "pay:imported";
@@ -170,9 +169,7 @@ impl ShardWorker {
             &mut orders,
         );
         if outcome.accepted {
-            if let Err(err) = self.pay_orders_save(&orders) {
-                tracing::warn!(error = ?err, "pay orders save failed");
-            }
+            self.pay_orders_save(&orders)?;
         }
         let part = self.tower_part(uid);
         let result = if outcome.accepted { 0 } else { 1 };
@@ -202,7 +199,7 @@ impl ShardWorker {
         ))
     }
 
-    /// 模块 #24：/pay/confirmOrder（发货成功才记 WAL op=191 并更新订单行）。
+    /// 确认订单：订单状态与本次玩家发货一起立即落盘；旧 WAL 仍可恢复。
     pub(super) fn pay_confirm_order(&mut self, uid: &str, now: i64, order_id: &str) -> ShardResult {
         let pay = self.resources.pay.clone();
         let shop = self.resources.shop.clone();
@@ -215,48 +212,39 @@ impl ShardWorker {
         let default_pay = dtnext_rules::PayTables::default();
         let default_shop = dtnext_rules::ShopTables::default();
         let mut orders = self.pay_orders_load()?;
-        let existing = orders
-            .iter()
-            .find(|order| order.order_id == order_id)
-            .cloned();
-        let (outcome, part) = {
-            let player = self.player_mut(uid).map_err(anyhow_to_shard)?;
-            let outcome = dtnext_rules::pay_confirm_order(
-                &mut player.player,
-                package.as_deref(),
-                now,
-                pay.as_deref().unwrap_or(&default_pay),
-                shop.as_deref().unwrap_or(&default_shop),
-                &mut orders,
-                uid_num,
-                order_id,
-                fake_mode,
-            )
-            .map_err(ShardError::from)?;
-            let part = player.take_delta_part();
-            (outcome, part)
+        let mut prepared = self.player_mut(uid).map_err(anyhow_to_shard)?.player.fork();
+        let outcome = dtnext_rules::pay_confirm_order(
+            &mut prepared,
+            package.as_deref(),
+            now,
+            pay.as_deref().unwrap_or(&default_pay),
+            shop.as_deref().unwrap_or(&default_shop),
+            &mut orders,
+            uid_num,
+            order_id,
+            fake_mode,
+        )
+        .map_err(ShardError::from)?;
+        let part = if outcome.result == 0 {
+            let orders = serde_json::to_vec(&orders)
+                .map_err(|err| ShardError::internal(format!("encode pay orders row: {err}")))?;
+            let mut staged = PlayerWorker::new(prepared, package);
+            let part = staged.take_delta_part();
+            self.store
+                .as_mut()
+                .ok_or_else(|| ShardError::unavailable("支付订单存储需要分片持久化"))?
+                .save_player_and_aux_durable(uid, &mut staged.player, (PAY_ORDERS_KEY.to_string(), orders))
+                .map_err(anyhow_to_shard)?;
+            self.players.get_mut(uid).expect("prepared order player").publish_state(staged.player);
+            part
+        } else {
+            self.tower_part(uid)
         };
-        if outcome.result == 0 {
-            if let Some(order) = existing.as_ref() {
-                let payload = serde_json::to_vec(&serde_json::json!({
-                    "orderId": order.order_id,
-                    "goodId": order.good_id,
-                    "storeId": order.store_id,
-                    "amount": order.amount,
-                    "productName": order.product_name,
-                }))
-                .unwrap_or_default();
-                self.log_record(now, uid, OP_PAY_CONFIRM, &payload);
-                if let Err(err) = self.pay_orders_save(&orders) {
-                    tracing::warn!(error = ?err, "pay orders save failed");
-                }
-            }
-        }
         let items: Vec<serde_json::Value> =
             outcome.items.iter().map(|item| item.to_json()).collect();
         let receive_items = serde_json::to_vec(&serde_json::json!({
             "items": items,
-            "checkInItems": [],
+            "checkInItems": outcome.check_in_items.iter().map(|item| item.to_json()).collect::<Vec<_>>(),
         }))
         .unwrap_or_default();
         let good_id = serde_json::to_vec(&outcome.good_id).unwrap_or_default();

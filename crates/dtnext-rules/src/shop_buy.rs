@@ -335,7 +335,7 @@ fn find_gp_pack(gp: &Value, good_id: &str) -> Option<(Value, String)> {
 }
 
 /// GP 礼包 `items` → 奖励定义（类型缺失时按 item_table 反查）。
-fn gp_pack_rewards(package: Option<&Package>, pack: &Value) -> Vec<RewardBundle> {
+pub(crate) fn gp_pack_rewards(package: Option<&Package>, pack: &Value) -> Vec<RewardBundle> {
     let Some(items) = pack.get("items").and_then(Value::as_array) else {
         return Vec::new();
     };

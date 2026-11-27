@@ -69,7 +69,7 @@ fn set_int(map: &mut Map<String, Value>, key: &str, value: i64) {
 }
 
 /// 月卡订阅奖励；状态有效期和内容档位有效期必须同时覆盖 now。
-fn subscription_rewards(
+pub(crate) fn subscription_rewards(
     state: &mut PlayerState,
     package: &Package,
     now: i64,
