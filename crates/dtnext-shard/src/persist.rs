@@ -1569,6 +1569,8 @@ pub const OP_CONFIRM_SHARE_MISSION: u16 = 373;
 
 /// 沙洲遗闻的演算进度、存档和战斗凭证，随 OP_USER_COMMIT_V2 保存。
 pub const OP_SANDBOX_V2: u16 = 374;
+/// 重启锚点的演算、战斗凭证和发奖分区随 OP_USER_COMMIT_V2 保存。
+pub const OP_SANDBOX_V3: u16 = 375;
 /// 水月与深蓝之树地区委托。
 pub const OP_RLV2_NODE_MISSION: u16 = 368;
 /// /rlv2/useTotem（载荷 {totemIndex,nodeIndex}）。

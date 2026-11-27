@@ -61,7 +61,7 @@ mod replay;
 mod request;
 mod resources;
 mod rlv2;
-mod sandbox_v2;
+mod sandbox;
 pub use dtnext_rules::rlv2::NodeMissionAction;
 mod router;
 mod rune;
@@ -582,6 +582,7 @@ impl ShardWorker {
         self.player_mut(uid).map_err(anyhow_to_shard)?;
         self.refresh_retro(uid, ts)?;
         self.refresh_sandbox_v2(uid, ts)?;
+        self.refresh_sandbox_v3(uid, ts)?;
         self.refresh_crisis_v2(uid, ts)?;
         self.refresh_wolumonde(uid, ts)?;
         self.refresh_act5d0(uid, ts)?;

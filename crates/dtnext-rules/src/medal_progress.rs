@@ -1938,7 +1938,6 @@ fn sandbox_v2_topic(state: &mut PlayerState, theme: &str) -> Option<Value> {
 }
 
 /// 生息演算 V3（重启锚点）主题分区：`sandboxPerm.template.SANDBOX_V3.<主题>`。
-/// 本仓未实现 sbv 玩法路由，该分区只可能来自导入档；缺失时返回 None（不建勋章条目）。
 fn sandbox_v3_topic(state: &mut PlayerState, theme: &str) -> Option<Value> {
     state.get(&["sandboxPerm", "template", "SANDBOX_V3", theme])
 }
@@ -1950,7 +1949,6 @@ fn sandbox_v3_topic(state: &mut PlayerState, theme: &str) -> Option<Value> {
 /// - 否则读 `pending.achievement[achieve] = [cur, max]` 的 `cur`；无条目/`cur<=0` 返回 `None`
 ///   （不让半程为 0 的勋章占条目）。
 ///
-/// 只读、不写档、不产生 WAL：本仓尚未实现 sbv 玩法路由，V3 分区只可能来自导入档。
 fn sandbox_v3_achievement(
     state: &mut PlayerState,
     theme: &str,
@@ -2588,12 +2586,6 @@ fn evaluate_progress(
             Some((i64::from(complete_done || pending_done), 1))
         }
         "Sbv3BattleTaskCount" => {
-            // param = [主题, 任务数]；getMethod「累计完成 20 个任务」。
-            // 只读桥接：本仓没有 sbv 玩法路由，进度只能来自导入档的成就字段 ——
-            // `collect.pending.achievement["achieve_3_26"]=[cur,max]` / `collect.complete.achievement` 含该 id。
-            // V3 内容表 `achievementData.achieve_3_26.desc` 是「累计完成 50 个关卡内任务」；
-            // 勋章阈值 20 < 成就阈值 50，所以桥接只能给「完整进度下界」，自建进度仍需任务领奖事件（未实现）。
-            // 注意成就 id 必须按 V3 内容表解释：V2 同名 achieve_3_26 是「参加 7 次庆典比赛」，不可复用。
             let theme = param.first().map(String::as_str).unwrap_or("");
             let target = param_num(param, 1, 0);
             if theme.is_empty() || target <= 0 {
@@ -2602,11 +2594,23 @@ fn evaluate_progress(
             let progress = sandbox_v3_achievement(state, theme, "achieve_3_26", 50)?;
             Some((progress, target))
         }
+        "Sbv3DungeonKillEnemyType" => {
+            let theme = param.first()?.as_str();
+            let min_level = param_num(param, 1, 0);
+            let target = param_num(param, 3, 0);
+            if param.get(2)?.as_str() != "BOSS" || target <= 0 {
+                return None;
+            }
+            let progress = state.get(&["dnExt", "sandboxV3", theme, "dungeonBossKills"])?;
+            let count = progress.as_object()?.iter()
+                .filter(|(key, _)| key.parse::<i64>().is_ok_and(|level| level >= min_level))
+                .map(|(_, value)| value.as_i64().unwrap_or(0))
+                .fold(0i64, i64::saturating_add);
+            Some((count, target))
+        }
         "Sbv3ElectricScore" => {
             // param = [主题, 产能]；getMethod「能源产能达到 3000」。
-            // 存档里没有「基地能源产能」静态字段（current.game.power 是单局能量），
-            // 只能桥接 V3 成就 `achieve_2_3`（V3 内容表：能源产能达到 4000）；勋章阈值 3000 < 4000。
-            // 同 id 在 V2 内容是「部署 8 个种植箱集群」，不能跨版本解释。
+            // 产能进度保存在主题成就，完成阈值为 4000。
             let theme = param.first().map(String::as_str).unwrap_or("");
             let target = param_num(param, 1, 0);
             if theme.is_empty() || target <= 0 {
@@ -2650,10 +2654,7 @@ fn evaluate_progress(
         "Sbv3DeployBuilding" => {
             // param = [主题, 建筑类型, 数量]；getMethod「累计部署 3 个装饰建筑」。
             // base.building 的键是已摆放建筑的 itemId（值是该建筑的坐标/朝向列表）；
-            // 官方类型来自内容表 baseTrapData[].trapType（DECORATION=5，客户端
-            // SandboxV3BaseTrapType.DECORATION）。本仓数据层暂无内容包嵌套字典读取器，
-            // 故按内容表现有命名约定「装饰建筑 itemId 以 <主题>_building_base_decoration
-            // 开头」判定；未知类型一律不处理（fail-closed，避免误判）。
+            // 当前主题的装饰建筑 itemId 以 <主题>_building_base_decoration 开头。
             let theme = param.first().map(String::as_str).unwrap_or("");
             let kind = param.get(1).map(String::as_str).unwrap_or("");
             let target = param_num(param, 2, 0);
@@ -2668,9 +2669,9 @@ fn evaluate_progress(
                 .and_then(Value::as_object)
                 .map(|building| {
                     let mut hits = 0i64;
-                    for id in building.keys() {
+                    for (id, entries) in building {
                         if id.starts_with(&prefix) {
-                            hits += 1;
+                            hits += entries.as_array().map_or(0, |entries| entries.len() as i64);
                         }
                     }
                     hits
@@ -2680,7 +2681,7 @@ fn evaluate_progress(
         }
         "Sbv3PassDungeon" => {
             // param = [主题, 次数, 难度下限]；getMethod「累计建设 N 次待开发区」。进度 =
-            // dungeon.difficulty.difficulty_<n> 中 state>=2（已通关）且 n >= 难度下限的个数。
+            // 导入档保留难度通关下界，新局按实际完成次数累计。
             let theme = param.first().map(String::as_str).unwrap_or("");
             let target = param_num(param, 1, 0);
             if theme.is_empty() || target <= 0 {
@@ -2710,6 +2711,13 @@ fn evaluate_progress(
                         cleared += 1;
                     }
                 }
+            }
+            if let Some(counts) = state.get(&["dnExt", "sandboxV3", theme, "dungeonClears"]) {
+                let count = counts.as_object().into_iter().flatten()
+                    .filter(|(key, _)| key.parse::<i64>().is_ok_and(|level| level >= min_level))
+                    .map(|(_, value)| value.as_i64().unwrap_or(0))
+                    .fold(0i64, i64::saturating_add);
+                cleared = cleared.max(count);
             }
             Some((cleared, target))
         }
