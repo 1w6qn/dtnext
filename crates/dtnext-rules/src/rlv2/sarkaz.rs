@@ -92,6 +92,37 @@ pub(super) fn update_weight(current: &mut Value) {
     current["module"]["fragment"]["totalWeight"] = json!(total_weight(current));
 }
 
+fn weight_changes(pkg: &Package, current: &Value) -> [i64; 4] {
+    let mut changes = [0, 0, 0, super::sarkaz_era::idea_weight_add(current)];
+    for buff in buffs(pkg, current).filter(|buff| buff.key == "change_fragment_type_weight") {
+        let kind = match buff.text("type").as_deref() {
+            Some("INSPIRATION") => INSPIRATION,
+            Some("WISH") => WISH,
+            Some("IDEA") => IDEA_TYPE,
+            _ => continue,
+        };
+        changes[kind as usize] += buff.num("change").unwrap_or(0.0) as i64;
+    }
+    changes
+}
+
+fn effective_weight(row: &Record<'_>, changes: &[i64; 4]) -> i64 {
+    let kind = row.i64("Type").unwrap_or(0) as usize;
+    (row.i64("Weight").unwrap_or(0) + changes.get(kind).copied().unwrap_or(0)).max(0)
+}
+
+pub(super) fn refresh_fragment_weights(pkg: &Package, current: &mut Value) {
+    let changes = weight_changes(pkg, current);
+    if let Some(slots) = current.pointer_mut(SLOT).and_then(Value::as_object_mut) {
+        for slot in slots.values_mut().filter(|slot| slot["used"].as_bool() != Some(true)) {
+            if let Some(row) = slot["id"].as_str().and_then(|id| definition(pkg, id)) {
+                slot["weight"] = json!(effective_weight(&row, &changes));
+            }
+        }
+    }
+    update_weight(current);
+}
+
 pub(super) fn add_fragment(
     state: &mut PlayerState,
     pkg: &Package,
@@ -100,6 +131,7 @@ pub(super) fn add_fragment(
     now: i64,
 ) -> Result<(), RuleError> {
     let row = definition(pkg, id).ok_or_else(|| RuleError::bad_request("未知思绪"))?;
+    let weight = effective_weight(&row, &weight_changes(pkg, current));
     let slots = current
         .pointer_mut(SLOT)
         .and_then(Value::as_object_mut)
@@ -107,7 +139,7 @@ pub(super) fn add_fragment(
     let index = next_slot_index(slots.keys(), "f_", 1);
     slots.insert(index.clone(), json!({
         "index": index, "id": id, "used": false, "ts": now,
-        "weight": row.i64("Weight").unwrap_or(0), "value": row.i64("Value").unwrap_or(0), "ei": -1,
+        "weight": weight, "value": row.i64("Value").unwrap_or(0), "ei": -1,
     }));
     update_weight(current);
     if current["game"]["mode"].as_str() == Some("NORMAL") {
@@ -192,7 +224,7 @@ pub(super) fn buff_amount(pkg: &Package, current: &Value, key: &str, entry: &str
         .sum()
 }
 
-fn buffs<'a>(pkg: &'a Package, current: &'a Value) -> impl Iterator<Item = RelicBuff> + 'a {
+pub(super) fn buffs<'a>(pkg: &'a Package, current: &'a Value) -> impl Iterator<Item = RelicBuff> + 'a {
     current["inventory"]["relic"]
         .as_object()
         .into_iter()
@@ -236,10 +268,10 @@ pub fn use_inspiration(
     limit_bonus(&mut current, limit);
     if shield != 0 {
         add_property_i64(&mut current["player"], "shield", shield);
-        state.set_value(&["rlv2", "current", "player"], current["player"].take())?;
     }
     run_counter_add(state, &["sarkaz", "inspiration"], 1);
-    state.set_value(FRAGMENT, current["module"]["fragment"].take())?;
+    super::sarkaz_relics::inspiration_used(pkg, &mut current);
+    write_current(state, current)?;
     Ok(Vec::new())
 }
 
@@ -483,33 +515,62 @@ pub(super) fn resolve_exchange(
     };
     if let Some(instance) = consumed {
         state.remove_value_with_delta(&["rlv2","current","inventory","relic",instance])?;
+        current["inventory"]["relic"]
+            .as_object_mut()
+            .expect("validated relic")
+            .remove(instance);
+        let detail = pkg.record(RLV2_TABLE, RLV2_DETAILS, THEME)
+            .ok_or_else(|| RuleError::internal("缺少萨卡兹主题数据"))?;
+        let mut player = current["player"].take();
+        super::sarkaz_relics::trade_rewards(
+            state, pkg, &detail, &mut current, &mut player, false, now,
+        )?;
+        super::sarkaz_relics::project_layers(pkg, &detail, &mut current, &player);
+        current["player"] = player;
+        refresh_fragment_weights(pkg, &mut current);
+        update_troop_weights(pkg, &mut current);
+        super::sarkaz_refresh::refresh_projection(state, pkg, &mut current);
     }
     crate::ext::ext_remove(state, EXCHANGE)?;
     current["player"]["pending"][0] = next;
-    state.set_value(&["rlv2","current","player"], current["player"].take())?;
+    write_current(state, current)?;
     Ok(Vec::new())
 }
 
-fn reward_candidates(
+pub(super) fn reward_candidates(
     pkg: &Package,
     current: &Value,
     tier: i64,
     count: usize,
     rng: &mut SeededRng,
 ) -> Result<Vec<Value>, RuleError> {
+    let mut candidates = relic_candidates(pkg, current, tier..=tier)?;
+    let mut items = Vec::new();
+    for _ in 0..count.min(candidates.len()) {
+        let index = super::sarkaz_challenge::choose_relic(pkg, current, &candidates, rng);
+        items.push(json!({"id": candidates.remove(index), "count": 1}));
+    }
+    Ok(items)
+}
+
+pub(super) fn relic_candidates<'a>(
+    pkg: &'a Package,
+    current: &Value,
+    rarities: std::ops::RangeInclusive<i64>,
+) -> Result<Vec<&'a str>, RuleError> {
     let detail = pkg
         .record(RLV2_TABLE, RLV2_DETAILS, THEME)
         .ok_or_else(|| RuleError::bad_request("缺少萨卡兹主题数据"))?;
     let rows = detail
         .list("Items")
         .ok_or_else(|| RuleError::bad_request("缺少主题物品表"))?;
-    let mut candidates: Vec<_> = (0..rows.len())
+    Ok((0..rows.len())
         .filter_map(|index| {
             let row = rows.table(index)?;
             let id = row.str("Key")?;
             let item = row.table("Value")?;
             (item.i64("Type") == Some(9)
-                && item.i64("Rarity") == Some(tier)
+                && item.i64("Rarity").is_some_and(|rarity| rarities.contains(&rarity))
                 && !id.starts_with("rogue_4_relic_final_")
                 && !id.starts_with("rogue_4_relic_encounter_")
                 && !selected_items(current, id, "relic")
@@ -527,13 +588,7 @@ fn reward_candidates(
                 })
             .then_some(id)
         })
-        .collect();
-    let mut items = Vec::new();
-    for _ in 0..count.min(candidates.len()) {
-        let index = super::sarkaz_challenge::choose_relic(pkg, current, &candidates, rng);
-        items.push(json!({"id": candidates.remove(index), "count": 1}));
-    }
-    Ok(items)
+        .collect())
 }
 
 fn alchemy_items(
@@ -541,7 +596,7 @@ fn alchemy_items(
     current: &Value,
     slots: &[Value; 2],
     rng: &mut SeededRng,
-) -> Result<(Vec<Value>, bool), RuleError> {
+) -> Result<(Vec<Value>, bool, bool), RuleError> {
     let table = table(pkg).ok_or_else(|| RuleError::bad_request("缺少思绪数据"))?;
     let ids = slots
         .each_ref()
@@ -558,6 +613,7 @@ fn alchemy_items(
                     vec![
                         json!({"id":row.str("RewardId").unwrap_or_default(),"count":row.i64("RewardCount").unwrap_or(1)}),
                     ],
+                    false,
                     false,
                 ));
             }
@@ -600,6 +656,12 @@ fn alchemy_items(
         .and_then(|id| dict_entry(recipes, id))
         .unwrap_or(row);
     let rarity = recipe.i64("PoolRarity").unwrap_or(0).clamp(2, 4);
+    let stabilized = super::sarkaz_upgrade::unlocked(current, "ALCHEMY", "node_update_13");
+    let era_fail = super::sarkaz_era::philosophy(current).map_or(0, |phase| [5, 10, 15][phase]);
+    let failure = if stabilized { 2 } else { 5 } + era_fail;
+    if rng_below(rng, 100) < failure {
+        return Ok((vec![json!({"id":"rogue_4_fragment_D_15","count":1})], false, true));
+    }
     let roll = rng_below(rng, 10000) as f32 / 10000.0;
     let relic = recipe.f32("RelicProp").unwrap_or(0.0);
     let shield = recipe.f32("ShieldProp").unwrap_or(0.0);
@@ -607,10 +669,35 @@ fn alchemy_items(
         let boosted = super::sarkaz_upgrade::unlocked(current, "ALCHEMY", "node_update_11");
         let improved = super::sarkaz_upgrade::unlocked(current, "ALCHEMY", "node_update_15");
         let ssr = boosted && rng_below(rng, 100) < if improved { 25 } else { 10 };
-        let count = if types == [WISH, WISH] || ssr { 2 } else { 1 };
-        let items = reward_candidates(pkg, current, if ssr { 4 } else { rarity }, count, rng)?;
+        let wishes = recipe.list("FragmentTypeList")
+            .is_some_and(|kinds| kinds.i64(0) == Some(WISH) && kinds.i64(1) == Some(WISH));
+        let count = if wishes || ssr { 2 } else { 1 };
+        let mut items = Vec::new();
+        for _ in 0..count {
+            let requested = if rarity == 4 && !ssr {
+                super::sarkaz_weights::alchemy_rare_tier(rng)
+            } else if ssr {
+                4
+            } else {
+                rarity
+            };
+            let mut candidates = relic_candidates(pkg, current, requested..=requested)?;
+            let not_offered = |id: &&str| !items.iter().any(|item: &Value| item["id"] == *id);
+            candidates.retain(not_offered);
+            if candidates.is_empty() && rarity == 4 && !ssr {
+                candidates = relic_candidates(pkg, current, 3..=4)?;
+                candidates.retain(not_offered);
+            }
+            if candidates.is_empty() {
+                break;
+            }
+            let index = super::sarkaz_weights::alchemy_relic_index(
+                pkg, current, &candidates, rarity, ssr, rng,
+            );
+            items.push(json!({"id":candidates.remove(index),"count":1}));
+        }
         if !items.is_empty() {
-            return Ok((items, ssr));
+            return Ok((items, ssr, false));
         }
     }
     let id = if roll < relic + shield && roll >= relic {
@@ -623,7 +710,7 @@ fn alchemy_items(
     } else {
         rank
     };
-    Ok((vec![json!({"id":id,"count":count})], false))
+    Ok((vec![json!({"id":id,"count":count})], false, false))
 }
 
 pub fn alchemy(
@@ -638,6 +725,7 @@ pub fn alchemy(
         return Err(RuleError::bad_request("当前没有去伪存真事件"));
     }
     if leave {
+        crate::ext::ext_remove(state, &["rlv2", "run", "sarkaz", "philosophyBlocked"])?;
         let detail = pkg
             .record(RLV2_TABLE, RLV2_DETAILS, THEME)
             .ok_or_else(|| RuleError::bad_request("缺少萨卡兹主题数据"))?;
@@ -666,6 +754,11 @@ pub fn alchemy(
         write_current(state, current)?;
         return Ok(advance.pushes);
     }
+    if crate::ext::ext_get(state, &["rlv2", "run", "sarkaz", "philosophyBlocked"])
+        .is_some_and(|index| index == current["player"]["pending"][0]["index"])
+    {
+        return Err(RuleError::bad_request("迷失于哲学年代，无法在此处解读"));
+    }
     let [first, second] = indices else {
         return Err(RuleError::bad_request("解读需要两缕思绪"));
     };
@@ -679,7 +772,7 @@ pub fn alchemy(
         THEME,
         &format!("alchemy|{event}|{first}|{second}"),
     ));
-    let (items, ssr) = alchemy_items(pkg, &current, &slots, &mut rng)?;
+    let (items, ssr, failed) = alchemy_items(pkg, &current, &slots, &mut rng)?;
     consume(&mut current, first);
     consume(&mut current, second);
     let extra = buff_amount(pkg, &current, "alchemy_extra_reward", "count");
@@ -693,7 +786,7 @@ pub fn alchemy(
         0,
         json!({
             "index": format!("e_{event}"), "type": "ALCHEMY_REWARD",
-            "content": {"alchemyReward": {"items":items, "isSSR":ssr, "isFail":false}},
+            "content": {"alchemyReward": {"items":items, "isSSR":ssr, "isFail":failed}},
         }),
     );
     write_current(state, current)?;
@@ -852,25 +945,10 @@ pub(super) fn on_floor(
     floor: i64,
     now: i64,
 ) -> Result<(), RuleError> {
-    let mut rng = SeededRng::new(seed(now, THEME, &format!("floor|{floor}")));
-    let zone = format!("zone_{floor}");
-    let rewards: Vec<_> = buffs(pkg, current)
-        .filter(|buff| {
-            buff.key == "zone_into_reward"
-                && buff.text("zone").as_deref() == Some(&zone)
-                && buff.num("trader_return").unwrap_or_default() == 0.0
-        })
-        .filter_map(|buff| Some((buff.text("id")?, buff.num("count")? as i64)))
-        .collect();
     let detail = pkg
         .record(RLV2_TABLE, RLV2_DETAILS, THEME)
         .ok_or_else(|| RuleError::internal("缺少萨卡兹主题数据"))?;
-    for (id, count) in rewards {
-        grant_configured_reward(
-            state, pkg, &detail, current, player, &id, count, now, &mut rng,
-        )?;
-    }
-    Ok(())
+    super::sarkaz_relics::floor_rewards(state, pkg, &detail, current, player, floor, now)
 }
 
 pub(super) fn on_node(
@@ -882,77 +960,12 @@ pub(super) fn on_node(
     now: i64,
     event: i64,
 ) -> Result<(), RuleError> {
-    let mut rng = SeededRng::new(seed(now, THEME, &format!("node|{event}")));
-    let node = pkg
-        .enum_name("enum__Torappu_RoguelikeEventType", node_type)
-        .unwrap_or_default();
-    let rewards: Vec<_> = buffs(pkg, current)
-        .filter(|buff| {
-            buff.key == "node_into_reward"
-                && buff
-                    .text("node")
-                    .is_some_and(|ty| ty == node || ty == "NOBAT" && node_type & 7 == 0)
-        })
-        .filter_map(|buff| Some((buff.text("id")?, buff.num("count")? as i64)))
-        .collect();
     let mut player = current["player"].take();
-    for (id, count) in rewards {
-        grant_configured_reward(
-            state,
-            pkg,
-            detail,
-            current,
-            &mut player,
-            &id,
-            count,
-            now,
-            &mut rng,
-        )?;
-    }
+    super::sarkaz_relics::node_rewards(
+        state, pkg, detail, current, &mut player, node_type, now, event,
+    )?;
     super::sarkaz_challenge::after_node(state, pkg, current, &mut player, node_type, now)?;
     current["player"] = player;
-    Ok(())
-}
-
-fn grant_configured_reward(
-    state: &mut PlayerState,
-    pkg: &Package,
-    detail: &Record<'_>,
-    current: &mut Value,
-    player: &mut Value,
-    id: &str,
-    count: i64,
-    now: i64,
-    rng: &mut SeededRng,
-) -> Result<(), RuleError> {
-    if id.starts_with("pool_sacrifice_") {
-        let rarity = if id.ends_with("_r") { 3 } else { 2 };
-        for item in reward_candidates(pkg, current, rarity, count.max(0) as usize, rng)? {
-            grant_reward_item(state, pkg, THEME, detail, player, current, &item, now)?;
-        }
-    } else if id.starts_with("pool_fragment_") {
-        let kind = if id.ends_with("_3") {
-            INSPIRATION
-        } else {
-            IDEA_TYPE
-        };
-        for _ in 0..count.max(0) {
-            if let Some(id) = random_fragment(pkg, Some(kind), rng) {
-                add_fragment(state, pkg, current, &id, now)?;
-            }
-        }
-    } else {
-        grant_reward_item(
-            state,
-            pkg,
-            THEME,
-            detail,
-            player,
-            current,
-            &json!({"id":id,"count":count}),
-            now,
-        )?;
-    }
     Ok(())
 }
 
@@ -998,38 +1011,39 @@ pub(super) fn battle_rewards(
     } else if !duel {
         grant("rogue_4_gold", if elite { 3 } else { 1 });
     }
-    let bonus = i64::from(
-        outcome.perfect() && buff_amount(pkg, current, "perfect_extra_reward", "count") > 0,
-    );
-    for _ in 0..if draw {
-        2
-    } else if duel {
-        3
-    } else if elite {
-        3 + bonus
-    } else {
-        2 + bonus
-    } {
-        let kind = if rng_below(&mut rng, 2) == 0 {
-            INSPIRATION
-        } else {
-            WISH
-        };
-        if let Some(fragment) =
-            super::sarkaz_challenge::fragment_drop(current, pkg, Some(kind), &mut rng)
-        {
+    let drops = super::sarkaz_weights::battle_drops(node_type, draw, &mut rng);
+    for _ in 0..drops.fragment_count {
+        if let Some(fragment) = super::sarkaz_weights::battle_fragment(pkg, current, &mut rng) {
             grant(&fragment, 1);
         }
     }
-    if !draw && (elite || outcome.perfect()) {
+    if drops.idea {
         grant(IDEA, 1);
     }
-    if elite {
-        if let Ok(items) = reward_candidates(pkg, current, 3, 1, &mut rng) {
-            if let Some(id) = items.first().and_then(|item| item["id"].as_str()) {
-                grant(id, 1);
+    let mut tiers = drops.relic_tiers;
+    if !draw && tiers.is_empty()
+        && buffs(pkg, current).any(|buff| buff.key == "drop_extra_pool"
+            && buff.text("id").as_deref() == Some("idealism"))
+        && rng_below(&mut rng, 4) == 0
+    {
+        tiers.push(2);
+    }
+    let mut items = Vec::new();
+    for tier in tiers {
+        if let Ok(mut eligible) = relic_candidates(pkg, current, tier..=tier) {
+            eligible.retain(|id| !items.iter().any(|item: &Value| item["id"] == *id));
+            if !eligible.is_empty() {
+                let index = super::sarkaz_weights::battle_relic_index(pkg, current, &eligible, &mut rng);
+                items.push(json!({"id":eligible[index],"count":1,"sub":items.len()}));
             }
         }
     }
-    rewards
+    if !items.is_empty() {
+        rewards.push(json!({"index":rewards.len(),"done":0,"items":items}));
+    }
+    if draw {
+        rewards
+    } else {
+        super::sarkaz_relics::battle_drops(pkg, current, battle_id, outcome, rewards, now)
+    }
 }

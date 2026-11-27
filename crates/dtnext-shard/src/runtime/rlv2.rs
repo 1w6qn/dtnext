@@ -34,6 +34,10 @@ pub(super) fn dispatch(
         Rlv2Command::GiveUpGame => worker.rlv2_give_up_game(uid, now),
         Rlv2Command::FinishEvent => worker.rlv2_finish_event(uid, now),
         Rlv2Command::ConfirmPredict => worker.rlv2_confirm_predict(uid, now),
+        Rlv2Command::UseTotem {
+            totem_index,
+            node_index,
+        } => worker.rlv2_use_totem(uid, now, &totem_index, &node_index),
         Rlv2Command::MoveAndBattleStart {
             to,
             stage_id,
@@ -101,6 +105,7 @@ pub(super) fn dispatch(
         Rlv2Command::ConfirmTraderReturn => worker.rlv2_confirm_trader_return(uid, now),
         Rlv2Command::ShopBattleStart => worker.rlv2_shop_battle_start(uid, now),
         Rlv2Command::ReadEndingChange => worker.rlv2_read_ending_change(uid, now),
+        Rlv2Command::NodeMission(action) => worker.rlv2_node_mission(uid, now, action),
         Rlv2Command::SetPinned { id } => worker.rlv2_set_pinned(uid, now, id.as_deref()),
         Rlv2Command::ChooseInitialExploreTool { select } => {
             worker.rlv2_choose_initial_explore_tool(uid, now, &select)

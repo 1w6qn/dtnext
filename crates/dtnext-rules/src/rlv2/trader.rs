@@ -91,7 +91,7 @@ pub fn bank_put(state: &mut PlayerState, pkg: &Package, now: i64) -> Result<bool
         .and_then(Value::as_str)
         .unwrap_or_default();
     if mode == "MONTH_TEAM"
-        || (theme == "rogue_1" && mode == "CHALLENGE")
+        || (matches!(theme.as_str(), "rogue_1" | "rogue_2") && mode == "CHALLENGE")
         || (theme == super::sarkaz::THEME && mode != "NORMAL")
     {
         return Ok(false);
@@ -178,7 +178,7 @@ pub fn bank_put(state: &mut PlayerState, pkg: &Package, now: i64) -> Result<bool
             let threshold =
                 bank_reward_field_i64(&row, "UnlockGoldCnt", "unlockGoldCnt").unwrap_or(i64::MAX);
             let reward_type = bank_reward_type(pkg, &row);
-            let relic_unlock = theme == "rogue_6" && reward_type == "UNLOCK_ITEM";
+            let relic_unlock = matches!(theme.as_str(), "rogue_2" | "rogue_6") && reward_type == "UNLOCK_ITEM";
             let progress = if relic_unlock || phantom { record } else { total_put };
             if reward_id.is_empty() || progress < threshold || rewards.contains_key(&reward_id) {
                 continue;
@@ -220,6 +220,9 @@ pub fn bank_put(state: &mut PlayerState, pkg: &Package, now: i64) -> Result<bool
     if let Some(property) = player.get_mut("property").and_then(Value::as_object_mut) {
         property.insert("gold".into(), json!(gold - 1));
     }
+    if theme == "rogue_2" {
+        super::caerula_commission::gold_spent(&mut player, 1);
+    }
     if let Some(status) = player.get_mut("status").and_then(Value::as_object_mut) {
         let put = status.get("bankPut").and_then(Value::as_i64).unwrap_or(0);
         status.insert("bankPut".into(), json!(put + 1));
@@ -249,6 +252,12 @@ pub fn bank_put(state: &mut PlayerState, pkg: &Package, now: i64) -> Result<bool
     state.set_value(&["rlv2", "outer", theme.as_str(), "bank"], bank)?;
     if theme == "rogue_6" {
         super::blackstream_relic_archive::sync(state, pkg, now)?;
+    }
+    if theme == "rogue_2" {
+        let path = &["rlv2", "outer", theme.as_str()];
+        let mut outer = state.get(path).unwrap_or_default();
+        super::caerula_archive::project(state, &detail, &mut outer, now);
+        state.set_value(path, outer)?;
     }
     if current.get("inventory") != inventory_before.as_ref() {
         if let Some(inventory) = current.get("inventory").cloned() {
@@ -307,7 +316,7 @@ pub fn bank_withdraw(
         .unwrap_or_default();
     let sarkaz = theme == super::sarkaz::THEME;
     if mode == "MONTH_TEAM"
-        || (theme == "rogue_1" && mode == "CHALLENGE")
+        || (matches!(theme.as_str(), "rogue_1" | "rogue_2") && mode == "CHALLENGE")
         || (sarkaz && mode != "NORMAL")
     {
         return Ok(false);
@@ -441,6 +450,7 @@ pub fn bank_withdraw(
         return Ok(false);
     }
     let inventory_before = current.get("inventory").cloned();
+    let mission_before = (theme == "rogue_2").then(|| super::caerula_commission::resource(&player, &current)).flatten();
     if !exchange_key_cost.is_empty() {
         if let Some(consumable) = current
             .get_mut("inventory")
@@ -456,6 +466,9 @@ pub fn bank_withdraw(
     }
     bank["show"] = json!(true);
     bank["current"] = json!(current_bank - total_spent);
+    if theme == "rogue_2" {
+        super::caerula_commission::resources(&mut player, &current, mission_before);
+    }
     if let Some(property) = player.get_mut("property").and_then(Value::as_object_mut) {
         let gold = property.get("gold").and_then(Value::as_i64).unwrap_or(0);
         property.insert("gold".into(), json!(gold.saturating_add(taken)));

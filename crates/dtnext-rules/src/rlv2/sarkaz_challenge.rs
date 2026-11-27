@@ -561,33 +561,6 @@ pub(super) fn alchemy_shield_multiplier(current: &Value) -> i64 {
     }
 }
 
-pub(super) fn reward_bonus(pkg: &Package, current: &Value, item: &str) -> Vec<i64> {
-    if id(current).is_none() {
-        return Vec::new();
-    }
-    current["inventory"]["relic"]
-        .as_object()
-        .into_iter()
-        .flat_map(|rows| rows.values())
-        .filter(|row| row["used"].as_bool() != Some(true))
-        .filter_map(|row| row["id"].as_str())
-        .filter_map(|id| relic_buffs(pkg, THEME, id))
-        .flatten()
-        .filter(|buff| {
-            buff.key == "up_reward"
-                && buff.text("id").as_deref() == Some(item)
-                && buff
-                    .text("mask")
-                    .is_none_or(|mask| mask.split(',').any(|source| source.trim() == "battle"))
-        })
-        .filter_map(|buff| {
-            buff.num("up")
-                .filter(|value| *value > -1.0)
-                .map(|value| (value * 100.0).round() as i64)
-        })
-        .collect()
-}
-
 pub(super) fn choose_relic(
     pkg: &Package,
     current: &Value,

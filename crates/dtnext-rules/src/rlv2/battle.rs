@@ -27,6 +27,13 @@ pub struct BattleOutcome {
     pub phantom: super::phantom_battle::PhantomBattleFacts,
     pub sky_snapshot: Option<super::portal::sky_battle::SkyBattleSnapshot>,
     pub sky_counts: Option<[i32; 2]>,
+    pub sarkaz: super::sarkaz_relics::BattleFacts,
+    pub caerula_knight_lost: bool,
+    pub caerula_healing: i64,
+    pub caerula_drifter_escapes: i64,
+    pub caerula_endbook_facts: u8,
+    pub caerula_relic_kills: i64,
+    pub sami_box_gold: i64,
 }
 
 impl BattleOutcome {
@@ -34,7 +41,7 @@ impl BattleOutcome {
         self.complete_state == 3
     }
 
-    fn victory(&self) -> bool {
+    pub(super) fn victory(&self) -> bool {
         self.complete_state >= 2
     }
 }
@@ -72,13 +79,17 @@ pub fn move_and_battle_start(
 ) -> Result<String, RuleError> {
     match current_theme(state).as_deref() {
         Some("rogue_6") => return Err(RuleError::bad_request("黑流树海必须使用网格移动开战")),
+        Some("rogue_2") => super::caerula_events::validate_squad(state, squad)?,
         Some("rogue_5") => super::jiyuan::validate_squad(state, squad)?,
         _ => {}
     }
     let mut candidate = state.fork();
     let id = start_battle_at_node(&mut candidate, pkg, now, to)?;
+    super::caerula_modes::record_squad(&mut candidate, squad)?;
+    super::caerula_progress::record_squad(&mut candidate, squad)?;
     super::collection::record_battle_squad(&mut candidate, pkg, now, squad)?;
     super::jiyuan_progress::update_challenge(&mut candidate, pkg)?;
+    super::caerula_commission::record_lineup(&mut candidate, pkg, squad)?;
     *state = candidate;
     Ok(id)
 }
@@ -196,7 +207,16 @@ pub(super) fn start_battle_at_node(
     } else {
         zone
     };
-    let stage_id = match public_stage.or(truth_stage) {
+    let mut current = state
+        .get(&["rlv2", "current"])
+        .ok_or_else(|| RuleError::bad_request("当前没有进行中的集成战略对局"))?;
+    let story_stage = if theme == "rogue_2" && node_type == 4 && (5..=6).contains(&zone) {
+        Some(super::caerula_story::boss_stage(&current, zone)
+            .ok_or_else(|| RuleError::bad_request("尚未解锁该层结局关卡"))?.to_owned())
+    } else {
+        None
+    };
+    let stage_id = match story_stage.or(public_stage).or(truth_stage) {
         Some(stage) => stage,
         None => {
             let ty = if node_type & 0b111 != 0 {
@@ -220,9 +240,6 @@ pub(super) fn start_battle_at_node(
         }
     };
     // 邻接校验与锁路扣费（1703：key 边扣 vision，不扣 consumable）。
-    let mut current = state
-        .get(&["rlv2", "current"])
-        .ok_or_else(|| RuleError::bad_request("当前没有进行中的集成战略对局"))?;
     let from = player
         .get("cursor")
         .and_then(|cursor| cursor.get("position"))
@@ -252,9 +269,6 @@ pub(super) fn start_battle_at_node(
     if theme == super::sarkaz::THEME {
         super::sarkaz::move_cost(&mut current);
         player["property"] = current["player"]["property"].clone();
-        if !from.is_null() {
-            super::sarkaz_story::advance_disaster(pkg, &mut current, now, zone, &node_index);
-        }
         if key_spend.is_some() {
             run_counter_add(state, &["sarkaz", "openRoad"], 1);
         }
@@ -268,6 +282,8 @@ pub(super) fn start_battle_at_node(
                 }
             }
             RouteKeySpend::Consumable => {
+                let cost = detail.table("GameConst").and_then(|row| row.i64("UnlockRouteItemCount")).unwrap_or(1).max(1);
+                super::caerula_modes::progress(pkg, &current, &mut player, "ITEM_COST", "KEY_POINT", cost);
                 if let Some(inventory) = current.get("inventory").cloned() {
                     state.set_value(&["rlv2", "current", "inventory"], inventory)?;
                 }
@@ -299,6 +315,12 @@ pub(super) fn start_battle_at_node(
     } else {
         battle_id_for(now, &theme, zone, x, y)
     };
+    if theme == super::sarkaz::THEME {
+        super::sarkaz_relics::node_rewards(
+            state, pkg, &detail, &mut current, &mut player, node_type, now, event_index,
+        )?;
+        super::sarkaz_challenge::after_node(state, pkg, &mut current, &mut player, node_type, now)?;
+    }
     let sanity = state
         .get(&["rlv2", "current", "module", "san", "sanity"])
         .and_then(|value| value.as_i64())
@@ -328,8 +350,32 @@ pub(super) fn start_battle_at_node(
     }
     if theme == super::sarkaz::THEME {
         runes.extend(super::sarkaz::development_runes(state, pkg));
-        runes.extend(super::sarkaz_story::disaster_runes(&current));
+        runes.extend(super::sarkaz_era::battle_runes(&current));
         runes.extend(super::sarkaz_challenge::battle_runes(&current, zone));
+    }
+    if let Some(name) = pkg.enum_name("enum__Torappu_RoguelikeEventType", node_type) {
+        super::caerula_modes::progress(pkg, &current, &mut player, "NODE_ENTER", name, 1);
+    }
+    let (dice_roll, boxes) = if theme == "rogue_2" {
+        super::caerula_commission::enter(&mut player, node_type, key_edge);
+        super::caerula_commission::runes(&player, &mut runes);
+        super::caerula_combat::variation_runes(&current, zone, &mut runes);
+        super::caerula_combat::start_values(pkg, &detail, &current, &mut player, &stage_id, zone, now, event_index)
+    } else { (json!([1]), json!({})) };
+    if matches!(theme.as_str(), "rogue_3")
+        && current["map"]["zones"][&zone_key]["type"].as_str() != Some("SP")
+    {
+        super::monthly::visit_node(state, pkg, node_type);
+    }
+    let mut sami_temp_chars = Vec::new();
+    if theme == "rogue_3" {
+        player["property"] = current["player"]["property"].clone();
+        runes.extend(super::sami_chaos::battle_runes(pkg, &current, zone));
+        runes.extend(super::sami_progress::battle_runes(state, pkg, &current));
+        if let Some(node) = super::sami_chaos::battle_node(state, &map, &zone_key, &node_index) {
+            runes.extend(super::sami_totem::battle_runes(pkg, &current, &node));
+            sami_temp_chars = super::sami_totem::battle_temp_chars(pkg, &current, &node, now);
+        }
     }
     player["pending"] = json!([{
         "index": format!("e_{event_index}"),
@@ -338,9 +384,9 @@ pub(super) fn start_battle_at_node(
             "state": 1,
             "chestCnt": 0,
             "goldTrapCnt": 0,
-            "diceRoll": [1],
-            "boxInfo": {},
-            "tmpChar": [],
+            "diceRoll": dice_roll,
+            "boxInfo": boxes,
+            "tmpChar": sami_temp_chars,
             "sanity": sanity,
             "unKeepBuff": runes,
         } }
@@ -364,10 +410,21 @@ pub(super) fn start_battle_at_node(
         state.set_value(&["rlv2", "current", "buff", "capsule"], current["buff"]["capsule"].take())?;
     }
     if theme == super::sarkaz::THEME {
-        let boxes = super::sarkaz_challenge::battle_boxes(&current, pkg, &stage_id, seed(now, &theme, &battle_id));
+        let boxes = super::sarkaz_relics::battle_boxes(pkg, &detail, &current, &stage_id, seed(now, &theme, &battle_id));
         let battle = &mut player["pending"][0]["content"]["battle"];
-        battle["chestCnt"] = json!(boxes.as_object().into_iter().flat_map(|items| items.values()).filter_map(Value::as_i64).sum::<i64>());
+        if super::sarkaz_challenge::id(&current) == Some(12) {
+            battle["chestCnt"] = json!(super::sarkaz_relics::box_count(&boxes));
+        }
         battle["boxInfo"] = boxes;
+        battle["isFailProtect"] = json!(super::sarkaz_rescue::protection(
+            pkg, &detail, &current, zone, &map["zones"][&zone_key]["nodes"][&node_index], &stage_id,
+        ).is_some());
+        super::sarkaz_refresh::project(state, pkg, &current, &mut map["zones"][&zone_key]);
+        for section in ["inventory", "troop"] {
+            if state.get(&["rlv2", "current", section]).as_ref() != current.get(section) {
+                state.set_value(&["rlv2", "current", section], current[section].clone())?;
+            }
+        }
     }
     state.set_value(&["rlv2", "current", "player"], player)?;
     state.set_value(&["rlv2", "current", "map"], map)?;
@@ -401,10 +458,15 @@ pub fn start_queued_battle(
     squad: &Value,
 ) -> Result<String, RuleError> {
     let mut candidate = state.fork();
-    if current_theme(&mut candidate).as_deref() == Some("rogue_5") {
-        super::jiyuan::validate_squad(&mut candidate, squad)?;
+    match current_theme(&mut candidate).as_deref() {
+        Some("rogue_2") => super::caerula_events::validate_squad(&mut candidate, squad)?,
+        Some("rogue_5") => super::jiyuan::validate_squad(&mut candidate, squad)?,
+        _ => {}
     }
     let id = start_queued_battle_inner(&mut candidate, pkg, now, stage_id, squad)?;
+    super::caerula_commission::record_lineup(&mut candidate, pkg, squad)?;
+    super::caerula_modes::record_squad(&mut candidate, squad)?;
+    super::caerula_progress::record_squad(&mut candidate, squad)?;
     super::collection::record_battle_squad(&mut candidate, pkg, now, squad)?;
     *state = candidate;
     Ok(id)
@@ -505,9 +567,18 @@ fn start_queued_battle_inner(
                     .and_then(Value::as_i64)
                     == Some(y)
                 && (story_battle
+                    || (theme == super::sami_story::THEME
+                        && node["stage"].as_str().is_some_and(|stage| {
+                            matches!(stage, "ro3_ev_8" | "ro3_ev_9")
+                                || node["type"].as_i64() == Some(EV_SACRIFICE) && stage.starts_with("ro3_e_")
+                        }))
                     || (theme == "rogue_5"
                         && super::jiyuan::queued_stage(node["stage"].as_str().unwrap_or_default()))
                     || node["type"].as_i64() == Some(32)
+                    || (theme == super::sarkaz::THEME && (
+                        matches!(node["type"].as_i64(), Some(EV_BATTLE_SHOP | EV_SHOP))
+                        || node["stage"] == super::sarkaz_rescue::TERMINAL_STAGE
+                    ))
                     || (matches!(theme.as_str(), "rogue_4" | "rogue_6")
                         && node["type"].as_i64() == Some(262_144)))
         })
@@ -563,6 +634,21 @@ fn start_queued_battle_inner(
         .and_then(Value::as_object_mut)
         .ok_or_else(|| RuleError::bad_request("战斗事件数据无效"))?;
     battle.insert("state".to_string(), json!(1));
+    if theme == "rogue_2" {
+        let mut current = state.get(&["rlv2", "current"]).ok_or_else(|| RuleError::internal("对局状态缺失"))?;
+        if super::caerula_combat::update_battle_layers(pkg, &mut current, None) {
+            state.set_value(&["rlv2", "current", "inventory", "relic"], current["inventory"]["relic"].clone())?;
+        }
+        let detail = pkg.record(RLV2_TABLE, RLV2_DETAILS, &theme).ok_or_else(|| RuleError::internal("水月主题配置缺失"))?;
+        let (dice, boxes) = super::caerula_combat::start_values(pkg, &detail, &current, &mut player, &stage, zone, now, 0);
+        let mut runes = super::training_effects::battle_runes(state, pkg, &theme, zone);
+        super::caerula_commission::runes(&player, &mut runes);
+        super::caerula_combat::variation_runes(&current, zone, &mut runes);
+        battle.insert("diceRoll".into(), dice);
+        battle.insert("boxInfo".into(), boxes);
+        battle.insert("sanity".into(), json!(super::caerula_combat::light(&current)));
+        battle.insert("unKeepBuff".into(), json!(runes));
+    }
     if theme == "rogue_5" {
         battle.insert("enemyHpInfo".into(), super::jiyuan::enemy_hp_info(state));
         let mut runes = super::training_effects::battle_runes(state, pkg, &theme, zone);
@@ -577,12 +663,17 @@ fn start_queued_battle_inner(
     if theme == super::sarkaz::THEME {
         let mut runes = super::sarkaz::development_runes(state, pkg);
         if let Some(current) = state.get(&["rlv2", "current"]) {
-            runes.extend(super::sarkaz_story::disaster_runes(&current));
+            runes.extend(super::sarkaz_era::battle_runes(&current));
             runes.extend(super::sarkaz_challenge::battle_runes(&current, zone));
-            let boxes = super::sarkaz_challenge::battle_boxes(&current, pkg, &stage, seed(now, &theme, &battle_id));
-            let count = boxes.as_object().into_iter().flat_map(|items| items.values()).filter_map(Value::as_i64).sum::<i64>();
-            battle.insert("chestCnt".into(), json!(count));
+            let boxes = super::sarkaz_relics::battle_boxes(pkg, &detail, &current, &stage, seed(now, &theme, &battle_id));
+            if super::sarkaz_challenge::id(&current) == Some(12) {
+                battle.insert("chestCnt".into(), json!(super::sarkaz_relics::box_count(&boxes)));
+            }
             battle.insert("boxInfo".into(), boxes);
+            let protect = super::sarkaz_rescue::protection(
+                pkg, &detail, &current, zone, &map["zones"][&zone_key]["nodes"][&node_index], &stage,
+            ).is_some();
+            battle.insert("isFailProtect".into(), json!(protect));
         }
         battle.insert("unKeepBuff".into(), json!(runes));
     }
@@ -608,6 +699,23 @@ fn start_queued_battle_inner(
         ),
     ] {
         battle.entry(key.to_string()).or_insert(value);
+    }
+    if theme == "rogue_3" {
+        let current = state
+            .get(&["rlv2", "current"])
+            .ok_or_else(|| RuleError::internal("对局状态缺失"))?;
+        let mut runes = super::sami_chaos::battle_runes(pkg, &current, zone);
+        runes.extend(super::sami_progress::battle_runes(state, pkg, &current));
+        if let Some(node) = super::sami_chaos::battle_node(state, &map, &zone_key, &node_index) {
+            runes.extend(super::sami_totem::battle_runes(pkg, &current, &node));
+            let chars = super::sami_totem::battle_temp_chars(pkg, &current, &node, now);
+            if !chars.is_empty() {
+                battle.insert("tmpChar".into(), Value::Array(chars));
+            }
+        }
+        if let Some(existing) = battle.get_mut("unKeepBuff").and_then(Value::as_array_mut) {
+            existing.extend(runes);
+        }
     }
     player["pending"] = Value::Array(pending);
     if theme == "rogue_1" {
@@ -755,9 +863,42 @@ pub fn battle_finish_with_data(
         } else {
             Default::default()
         },
+        sarkaz: if current_theme(state).as_deref() == Some(super::sarkaz::THEME) {
+            super::sarkaz_relics::battle_facts(&report)
+        } else {
+            Default::default()
+        },
+        caerula_knight_lost: super::caerula_story::knight_lost(&report),
+        caerula_healing: report.pointer("/battleData/stats/totalHeal")
+            .and_then(Value::as_f64).map_or(0, |heal| (heal.max(0.0) * 1000.0).round() as i64),
+        caerula_drifter_escapes: super::caerula_archive::drifter_escapes(&report),
+        caerula_endbook_facts: super::caerula_story::endbook_battle_facts(&report),
+        caerula_relic_kills: logged_counter(&report, super::caerula_combat::BATTLE_KILL_COUNTER),
+        sami_box_gold: super::sami_chaos::box_gold(pkg, &report),
     };
     let finish = battle_finish(state, pkg, now, &outcome)?;
     Ok((outcome, finish))
+}
+
+pub(super) fn logged_counter(report: &Value, suffix: &str) -> i64 {
+    let info = &report["battleData"]["stats"]["extraBattleInfo"];
+    let values = info
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter_map(|entry| Some((entry["Key"].as_str()?, &entry["Value"])));
+    let keyed = info
+        .as_object()
+        .into_iter()
+        .flatten()
+        .map(|(key, value)| (key.as_str(), value));
+    values
+        .chain(keyed)
+        .filter(|(key, _)| key.rsplit(',').next() == Some(suffix))
+        .filter_map(|(_, value)| value.as_i64())
+        .max()
+        .unwrap_or(0)
+        .clamp(0, 999)
 }
 
 /// 结算一场集成战略战斗（已拿到权威结果，WAL 重放直接走这里）。
@@ -848,6 +989,15 @@ fn battle_finish_inner(
             .get(&["rlv2", "current"])
             .and_then(|current| super::sarkaz_story::stage_ending(&current, zone, stage))
             .map(str::to_owned),
+        "rogue_2" => state
+            .get(&["rlv2", "current"])
+            .and_then(|current| super::caerula_story::stage_ending(&current, zone, stage))
+            .map(str::to_owned),
+        super::sami_story::THEME => {
+            let current = state.get(&["rlv2", "current"])
+                .ok_or_else(|| RuleError::internal("萨米对局状态缺失"))?;
+            super::sami_story::stage_ending(stage, zone, &current).map(str::to_owned)
+        }
         "rogue_5" => super::training::jiyuan_ending(pkg, stage),
         "rogue_6" => {
             let current = state
@@ -857,7 +1007,16 @@ fn battle_finish_inner(
         }
         _ => None,
     };
-    let final_battle = if matches!(theme.as_str(), "rogue_1" | super::sarkaz::THEME | "rogue_6") {
+    let terminal_sarkaz = theme == super::sarkaz::THEME
+        && stage == super::sarkaz_rescue::TERMINAL_STAGE
+        && state.get(&["rlv2", "current", "map", "zones", &zone.to_string(), "id"])
+            .is_some_and(|zone| zone == super::sarkaz_rescue::TERMINAL_ZONE);
+    let final_battle = if terminal_sarkaz {
+        true
+    } else if theme == super::sami_story::THEME {
+        ending.is_some() && state.get(&["rlv2", "current"])
+            .is_none_or(|current| super::sami_story::next_floor(&current, zone).is_none())
+    } else if matches!(theme.as_str(), "rogue_1" | "rogue_2" | super::sarkaz::THEME | "rogue_6") {
         ending.is_some()
     } else if theme == "rogue_5" {
         zone_end && ending.is_some()
@@ -910,10 +1069,39 @@ fn battle_finish_inner(
             && !outcome.interrupt
     } else {
         outcome.victory()
-            && (!matches!(theme.as_str(), "rogue_1" | super::sarkaz::THEME | "rogue_5" | "rogue_6")
+            && (!matches!(theme.as_str(), "rogue_1" | "rogue_2" | "rogue_3" | super::sarkaz::THEME | "rogue_5" | "rogue_6")
                 || (!outcome.give_up && !outcome.interrupt))
     };
     let mut battle_damage = (0_i64, 0_i64);
+    let mut caerula_battle = super::caerula_combat::PostBattle::default();
+    if theme == "rogue_2" {
+        let mut current = state.get(&["rlv2", "current"]).ok_or_else(|| RuleError::internal("对局状态缺失"))?;
+        let resources_before = super::caerula_commission::resource(&player, &current);
+        caerula_battle = super::caerula_combat::finish(
+            state, pkg, &mut current, &mut player, zone, outcome,
+            !final_battle && !zone_end && node_type & 4 == 0,
+        )?;
+        battle_damage = caerula_battle.damage;
+        super::caerula_archive::lose_hp(state, caerula_battle.hp_cost);
+        if caerula_battle.protected || player["property"]["hp"]["current"].as_i64() == Some(0) {
+            victory = false;
+        }
+        for (kind, count) in [("GOLD", caerula_battle.gold), ("POPULATION", caerula_battle.hope)] {
+            if count > 0 {
+                super::caerula_modes::progress(pkg, &current, &mut player, "ITEM_GET", kind, count);
+            }
+        }
+        super::caerula_archive::battle(state, pkg, &snapshot, outcome, stage, victory, battle_damage.1)?;
+        super::caerula_commission::resources(&mut player, &current, resources_before);
+        super::caerula_commission::battle_dice(&mut player, &pending[position], outcome);
+        super::caerula_commission::battle(pkg, &mut player, &snapshot, outcome, victory);
+        if victory && snapshot["caerulaHighmore"].as_bool() == Some(true) {
+            run_counter_add(state, &["highmoreWins"], 1);
+        }
+        if victory {
+            run_counter_add(state, &["wonStages", stage], 1);
+        }
+    }
     if theme == super::sarkaz::THEME && !sarkaz_duel && !outcome.give_up && !outcome.interrupt {
         let shield = player["property"]["shield"].as_i64().unwrap_or(0).max(0);
         let hp = player["property"]["hp"]["current"].as_i64().unwrap_or(0).max(0);
@@ -922,6 +1110,10 @@ fn battle_finish_inner(
         add_property_i64(&mut player, "shield", -battle_damage.0);
         add_hp(&mut player, "current", -battle_damage.1);
         victory &= hp > battle_damage.1;
+    }
+    if terminal_sarkaz {
+        victory = false;
+        super::sarkaz_rescue::mark_terminal_defeat(state)?;
     }
     if theme == "rogue_5" && !candle_trial && !jiyuan_duel && !sky_battle
         && !outcome.give_up && !outcome.interrupt
@@ -947,6 +1139,7 @@ fn battle_finish_inner(
     } else {
         Default::default()
     };
+    let mut sami_perfect = outcome.perfect();
     // 局内运行计数（阶段 2）：GAME_SETTLE 摘要的 cntBattle*/cntKillEnemy/cntPerfectBattle
     // 不能由 trace 推导（官方与到达数有偏差），在战斗结束时累加到 dnExt.rlv2.run.*。
     let battle_slot = if hunt && !hunt_boss {
@@ -963,10 +1156,50 @@ fn battle_finish_inner(
     if let Some(slot) = battle_slot.filter(|_| theme != "rogue_6") {
         run_counter_add(state, &["battles", slot], 1);
     }
-    run_counter_add(state, &["perfectBattle"], i64::from(outcome.perfect()));
+    if theme != "rogue_3" {
+        run_counter_add(state, &["perfectBattle"], i64::from(outcome.perfect()));
+    }
     run_counter_add(state, &["killEnemy"], outcome.kill_cnt);
     let event_index = next_event_index(state)?;
     let mut push_messages = Vec::new();
+    if theme == "rogue_3" && !outcome.give_up && !outcome.interrupt {
+        let mut current = state
+            .get(&["rlv2", "current"])
+            .ok_or_else(|| RuleError::internal("对局状态缺失"))?;
+        if let Some(left) = outcome.blackstream_hp_left {
+            let hp = player["property"]["hp"]["current"].as_i64().unwrap_or(0).max(0);
+            let shield = player["property"]["shield"].as_i64().unwrap_or(0).max(0);
+            let portal_leak = if super::sami_story::portal_variation(&current, &zone.to_string()) == Some("variation_6") {
+                outcome.leaked_enemies
+            } else {
+                0
+            };
+            let loss = hp.saturating_add(shield).saturating_sub(left).max(0)
+                .saturating_add(portal_leak).min(hp.saturating_add(shield));
+            battle_damage = (loss.min(shield), loss.saturating_sub(shield));
+            add_property_i64(&mut player, "shield", -battle_damage.0);
+            add_hp(&mut player, "current", -battle_damage.1);
+            sami_perfect = battle_damage.1 == 0;
+            victory &= hp > battle_damage.1;
+        }
+        sami_perfect &= victory;
+        super::sami_chaos::battle_result(&mut current, pkg, sami_perfect);
+        super::sami_chaos::record_changes(state, pkg, &current, now)?;
+        state.set_value(&["rlv2", "current", "module"], current["module"].take())?;
+        super::sami_modes::record_battle(state, &snapshot, outcome, victory, sami_perfect);
+        if !victory && !zone_end && !final_battle
+            && super::sami_modes::retreat(state, pkg, &current, &mut player, node_type, battle_event.as_deref())?
+        {
+            return Ok(BattleFinishOutcome { victory: false, final_battle: false, push_messages });
+        }
+        if victory {
+            run_counter_add(state, &["wonStages", stage], 1);
+            if sami_perfect {
+                run_counter_add(state, &["perfectBattle"], 1);
+                super::sami_progress::perfect_battle(state, pkg, &current["game"], &mut player);
+            }
+        }
+    }
     if theme == "rogue_6" {
         if let Some(mut current) = state.get(&["rlv2", "current"]) {
             if !duel && !outcome.give_up && !outcome.interrupt && outcome.blackstream_dog_exits > 0
@@ -1070,6 +1303,9 @@ fn battle_finish_inner(
         if theme == "rogue_4" {
             run_counter_add(state, &["sarkaz", "enemyEscape"], outcome.leaked_enemies);
         }
+    }
+    if theme == "rogue_2" && !outcome.give_up && !outcome.interrupt {
+        push_messages.extend(super::caerula_story::after_battle(state, pkg, &mut player, zone, outcome, now)?);
     }
     if theme == "rogue_6" && !outcome.give_up && !outcome.interrupt {
         push_messages.extend(super::blackstream_story::after_battle(
@@ -1180,6 +1416,16 @@ fn battle_finish_inner(
         }
     }
     let mut recovered = 0;
+    if theme == super::sarkaz::THEME && !victory && !final_battle
+        && !outcome.give_up && !outcome.interrupt
+    {
+        if let (Some(node), Some(detail)) = (node.as_ref(), pkg.record(RLV2_TABLE, RLV2_DETAILS, &theme)) {
+            let current = super::sarkaz::current(state)?;
+            if let Some(protection) = super::sarkaz_rescue::protection(pkg, &detail, &current, zone, node, stage) {
+                recovered = protection.consume(state, &mut player, zone, &node_index)?;
+            }
+        }
+    }
     let fail_protect = ["rlv2", "run", "battleFailProtected"];
     if theme == "rogue_6"
         && !victory
@@ -1224,11 +1470,19 @@ fn battle_finish_inner(
         || jiyuan_duel
         || sarkaz_duel
         || recovered > 0
+        || caerula_battle.protected
     {
         let Some(detail) = pkg.record(RLV2_TABLE, RLV2_DETAILS, &theme) else {
             return Err(RuleError::bad_request(format!("未知集成战略主题：{theme}")));
         };
-        let rows = player_level_table(&detail);
+        let rows = if theme == "rogue_3" {
+            state.get(&["rlv2", "current"])
+                .as_ref()
+                .and_then(|current| super::sami_modes::level_table(&detail, current))
+                .unwrap_or_else(|| player_level_table(&detail))
+        } else {
+            player_level_table(&detail)
+        };
         let mut property = player.get("property").cloned().unwrap_or_else(|| json!({}));
         let mut earn = if !victory && !jiyuan_draw {
             json!({"damage":0,"hp":0,"shield":0,"exp":0,"populationMax":0,"squadCapacity":0,"maxHpUp":0})
@@ -1249,7 +1503,19 @@ fn battle_finish_inner(
             }
             if theme == super::sarkaz::THEME {
                 let current = super::sarkaz::current(state)?;
-                exp_bonus.extend(super::sarkaz_challenge::reward_bonus(pkg, &current, "rogue_4_exp"));
+                exp_bonus.extend(super::sarkaz_relics::battle_exp_bonus(pkg, &current));
+            }
+            if theme == "rogue_2" {
+                if let Some(current) = state.get(&["rlv2", "current"]) {
+                    super::caerula_combat::adjust_exp(&current, zone, &mut exp_bonus);
+                    let unlocked = super::caerula_progress::run_development(state);
+                    let progression = super::caerula_progress::display(pkg, unlocked.as_ref(), "display_exp");
+                    let band_bonus = super::caerula_difficulty::band_buffs(pkg, &current)
+                        .filter(|buff| buff.key == "up_reward" && buff.text("id").as_deref() == Some("rogue_2_exp"))
+                        .filter_map(|buff| buff.num("up")).map(|value| (value * 100.0).round() as i64)
+                        .sum::<i64>();
+                    exp_bonus.push(progression + band_bonus);
+                }
             }
             if theme == "rogue_6" {
                 if let Some(current) = state.get(&["rlv2", "current"]) {
@@ -1261,10 +1527,22 @@ fn battle_finish_inner(
                 }
             }
             let before = property["level"].as_i64().unwrap_or(1);
+            let sami_exp = if theme == "rogue_3" {
+                let current = state
+                    .get(&["rlv2", "current"])
+                    .ok_or_else(|| RuleError::internal("对局状态缺失"))?;
+                let exp = super::sami_modes::battle_exp(state, pkg, &current, node_type, outcome)
+                    .unwrap_or_else(|| super::sami_chaos::battle_exp(&current, zone, node_type, stage));
+                let exp = super::sami_progress::battle_exp(state, pkg, &current, exp);
+                run_counter_add(state, &["samiExp"], exp);
+                Some(exp)
+            } else {
+                None
+            };
             let earn = apply_battle_exp(
                 &mut property,
                 &rows,
-                outcome.perfect(),
+                if theme == "rogue_3" { sami_perfect } else { outcome.perfect() },
                 &exp_bonus,
                 if theme == "rogue_1" {
                     super::phantom_battle::base_rewards(stage, zone, node_type, outcome.perfect())
@@ -1278,9 +1556,17 @@ fn battle_finish_inner(
                     };
                     Some(super::jiyuan_combat::apply_bonus(base, &bonus))
                 } else {
-                    rl06_base.map(|(exp, _)| exp)
+                    sami_exp.or(rl06_base.map(|(exp, _)| exp))
                 },
             );
+            if theme == "rogue_2" {
+                run_counter_add(state, &["expEarned"], earn["exp"].as_i64().unwrap_or(0));
+                run_counter_add(state, &["hopeGained"], earn["populationMax"].as_i64().unwrap_or(0));
+                super::caerula_archive::record_capacity(state, &property)?;
+                if let Some(current) = state.get(&["rlv2", "current"]) {
+                    super::caerula_modes::progress(pkg, &current, &mut player, "ITEM_GET", "POPULATION", earn["populationMax"].as_i64().unwrap_or(0));
+                }
+            }
             if theme == "rogue_1" {
                 run_counter_add(state, &["hopeGained"], earn["populationMax"].as_i64().unwrap_or(0));
                 run_counter_add(state, &["phantomExp"], earn["exp"].as_i64().unwrap_or(0));
@@ -1318,6 +1604,16 @@ fn battle_finish_inner(
         if phantom.hp_reward > 0 {
             earn["hp"] = json!(earn["hp"].as_i64().unwrap_or(0) + phantom.hp_reward);
         }
+        if caerula_battle.hp != 0 {
+            earn["hp"] = json!(earn["hp"].as_i64().unwrap_or(0) + caerula_battle.hp);
+        }
+        if caerula_battle.hope != 0 {
+            earn["populationMax"] = json!(earn["populationMax"].as_i64().unwrap_or(0) + caerula_battle.hope);
+        }
+        if theme == "rogue_2" && victory && battle_damage.1 == 0 {
+            let hp = property["hp"]["current"].as_i64().unwrap_or(0) - caerula_battle.hp;
+            super::caerula_progress::perfect_battle_shield(state, &mut property, &mut earn, hp);
+        }
         if theme == "rogue_6"
             && (victory || duel || recovered > 0)
             && !outcome.give_up
@@ -1340,15 +1636,38 @@ fn battle_finish_inner(
                 );
             }
         }
-        if theme == super::sarkaz::THEME {
+        let sarkaz_rewards = if theme == super::sarkaz::THEME {
             let mut current = super::sarkaz::current(state)?;
             let level = player["property"]["level"].as_i64().unwrap_or(before_level);
+            let battle_id = snapshot["battleId"].as_str().unwrap_or_default();
+            let rewards = if victory || sarkaz_draw {
+                super::sarkaz::battle_rewards(pkg, &current, now, battle_id, node_type, outcome, sarkaz_draw)
+            } else {
+                Vec::new()
+            };
+            super::sarkaz_relics::battle_finished(
+                state, pkg, &detail, &mut current, &mut player, stage, node_type,
+                victory, outcome, before_level, level, now,
+            )?;
             super::sarkaz::finish_battle(pkg, &mut current, before_level, level);
-            if victory && super::sarkaz_story::battle_story(state, pkg, &mut current, stage, outcome, now)? {
-                state.set_value(&["rlv2", "current", "inventory"], current["inventory"].take())?;
+            if victory {
+                super::sarkaz_era::extend(&mut current, outcome.sarkaz.maze_exits);
+                if outcome.enemy_kills.get("enemy_2091_skzgds").copied().unwrap_or(0) > 0 {
+                    push_messages.extend(super::sarkaz_era::start_prosperity(state, pkg, &mut current, now)?);
+                }
+                push_messages.extend(super::sarkaz_story::battle_story(
+                    state, pkg, &mut current, &detail, &mut player, stage, outcome, now,
+                )?);
             }
-            state.set_value(&["rlv2", "current", "module"], current["module"].take())?;
-        }
+            for section in ["inventory", "module", "troop", "buff", "map"] {
+                if !current[section].is_null() {
+                    state.set_value(&["rlv2", "current", section], current[section].take())?;
+                }
+            }
+            rewards
+        } else {
+            Vec::new()
+        };
         if theme == "rogue_6" {
             if let Some(current) = state.get(&["rlv2", "current"]) {
                 super::blackstream_relics::triggers::level_rewards(
@@ -1373,8 +1692,7 @@ fn battle_finish_inner(
             "content": { "battleReward": {
                 "earn": earn,
                 "rewards": if sarkaz_draw {
-                    let current = super::sarkaz::current(state)?;
-                    super::sarkaz::battle_rewards(pkg, &current, now, snapshot["battleId"].as_str().unwrap_or_default(), node_type, outcome, true)
+                    sarkaz_rewards
                 } else if jiyuan_draw {
                     let mut rewards = Vec::new();
                     let copper_gift = if let Some(current) = state.get(&["rlv2", "current"]) {
@@ -1426,6 +1744,9 @@ fn battle_finish_inner(
                         }
                     }
                     rewards
+                } else if theme == "rogue_2" {
+                    let current = state.get(&["rlv2", "current"]).ok_or_else(|| RuleError::internal("对局状态缺失"))?;
+                    super::caerula_combat::rewards(state, pkg, &detail, &current, &snapshot, node_type, zone, now, outcome)?
                 } else if sky_battle {
                     let current = state.get(&["rlv2", "current"])
                         .ok_or_else(|| RuleError::internal("岁兽残识对局缺失"))?;
@@ -1440,9 +1761,8 @@ fn battle_finish_inner(
                     super::jiyuan_combat::tag_rewards(&mut rewards, rl05_loot, copper_gift);
                     rewards
                 } else if theme == super::sarkaz::THEME {
-                    let current = super::sarkaz::current(state)?;
                     let battle_id = snapshot["battleId"].as_str().unwrap_or_default();
-                    let mut rewards = super::sarkaz::battle_rewards(pkg, &current, now, battle_id, node_type, outcome, false);
+                    let mut rewards = sarkaz_rewards;
                     super::battle_reward::append_recruit_ticket_rewards(state, pkg, &detail, &theme, now, battle_id, &mut rewards)?;
                     rewards
                 } else if theme == "rogue_5" {
@@ -1503,7 +1823,42 @@ fn battle_finish_inner(
                     )?
                 } else {
                     let mut rewards = Vec::new();
-                    if !duel && !candle_trial {
+                    if theme == super::sami_story::THEME && stage == "ro3_ev_8" {
+                        rewards.push(json!({"index":0,"done":0,"items":[{"id":super::sami_story::FLUID,"count":1,"sub":0}]}));
+                    }
+                    let mut ordinary_rewards = true;
+                    if theme == "rogue_3" {
+                        let current = state.get(&["rlv2", "current"]).ok_or_else(|| RuleError::internal("对局状态缺失"))?;
+                        let battle_id = snapshot["battleId"].as_str().unwrap_or_default();
+                        let levels = player["property"]["level"].as_i64().unwrap_or(before_level) - before_level;
+                        super::sami_modes::level_rewards(&detail, &current, battle_id, now, levels, &mut rewards);
+                        for items in super::sami_chaos::battle_rewards(
+                            state, pkg, &detail, &current, node_type, zone, battle_id, now,
+                        ) {
+                            rewards.push(json!({"index":rewards.len(),"done":0,"items":items}));
+                        }
+                        let node = super::sami_chaos::battle_node(state, &current["map"], &zone.to_string(), &node_index);
+                        if let Some(node) = node {
+                            for item in rewards.iter_mut().filter_map(|group| group["items"].as_array_mut()).flatten() {
+                                let count = super::sami_totem::scale_node_reward(
+                                    pkg, &node, item["id"].as_str().unwrap_or_default(), item["count"].as_i64().unwrap_or(0),
+                                );
+                                item["count"] = json!(count);
+                            }
+                            for item in super::sami_totem::node_effect_rewards(pkg, &node, now) {
+                                rewards.push(json!({"index":rewards.len(),"done":0,"items":[item]}));
+                            }
+                        }
+                        ordinary_rewards = current["game"]["mode"].as_str() != Some("CHALLENGE");
+                        if ordinary_rewards && outcome.sami_box_gold > 0 {
+                            let index = rewards.len().min(1);
+                            rewards.insert(index, json!({"index":index,"done":0,"items":[{"id":"rogue_3_gold","count":outcome.sami_box_gold,"sub":0}],"exDrop":1}));
+                            for (index, reward) in rewards.iter_mut().enumerate().skip(index + 1) {
+                                reward["index"] = json!(index);
+                            }
+                        }
+                    }
+                    if ordinary_rewards && !duel && !candle_trial {
                         super::battle_reward::append_recruit_ticket_rewards(
                             state,
                             pkg,
@@ -1522,7 +1877,7 @@ fn battle_finish_inner(
         })
     } else {
         let success = if victory { 1 } else { 0 };
-        if battle_damage != (0, 0) || phantom.hp_reward > 0 {
+        if theme == "rogue_2" || battle_damage != (0, 0) || phantom.hp_reward > 0 {
             state.set_value(
                 &["rlv2", "current", "player", "property"],
                 player["property"].clone(),
@@ -1532,6 +1887,18 @@ fn battle_finish_inner(
             if let Some(ending) = ending {
                 player["toEnding"] = json!(ending);
                 state.set_value(&["rlv2", "current", "player", "toEnding"], json!(ending))?;
+                if theme == "rogue_2" {
+                    super::caerula_story::record_endbook_battle(state, stage, &ending, outcome.caerula_endbook_facts)?;
+                }
+            }
+            if theme == "rogue_2" {
+                if let Some(current) = state.get(&["rlv2", "current"]) {
+                    let ending = player["toEnding"].as_str().unwrap_or_default().to_owned();
+                    super::caerula_modes::finish_investigation(pkg, &current, &mut player, &snapshot, &ending);
+                    if !player["innerMission"].is_null() {
+                        state.set_value(&["rlv2", "current", "player", "innerMission"], player["innerMission"].clone())?;
+                    }
+                }
             }
         }
         let summary = crate::rlv2_settle::build_summary(state, pkg, now, success)?;

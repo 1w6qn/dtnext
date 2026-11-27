@@ -478,26 +478,7 @@ pub(in crate::rlv2) fn level_rewards(
 }
 
 pub(in crate::rlv2) fn artifact_kills(report: &Value) -> i64 {
-    let info = &report["battleData"]["stats"]["extraBattleInfo"];
-    let values = info
-        .as_array()
-        .into_iter()
-        .flatten()
-        .filter_map(|entry| Some((entry["Key"].as_str()?, &entry["Value"])));
-    let keyed = info
-        .as_object()
-        .into_iter()
-        .flatten()
-        .map(|(key, value)| (key.as_str(), value));
-    values
-        .chain(keyed)
-        .filter(|(key, _)| {
-            *key == "rogue6Relic60KillCnt" || key.rsplit(',').next() == Some("rogue6Relic60KillCnt")
-        })
-        .filter_map(|(_, value)| value.as_i64())
-        .max()
-        .unwrap_or(0)
-        .clamp(0, 999)
+    crate::rlv2::battle::logged_counter(report, "rogue6Relic60KillCnt")
 }
 
 pub(in crate::rlv2) fn battle_drops(
