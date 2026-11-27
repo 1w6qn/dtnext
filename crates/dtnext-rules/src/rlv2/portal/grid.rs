@@ -1009,8 +1009,11 @@ fn plan_vehicle(
         ));
         candidates[random_index(&mut rng, candidates.len())].clone()
     } else {
-        let [id] = requested else {
-            return Err(RuleError::bad_request("加工品移动只能选择一个落点"));
+        // 原生载具路线可能以当前节点开头；起点不作为额外落点。
+        let id = match requested {
+            [id] => id,
+            [start, id] if start == origin => id,
+            _ => return Err(RuleError::bad_request("加工品移动只能选择一个落点")),
         };
         if !available(id, &map_nodes[id]) {
             return Err(RuleError::bad_request("目标不在加工品的可移动范围内"));
