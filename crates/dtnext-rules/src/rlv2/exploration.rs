@@ -737,6 +737,7 @@ pub(super) fn move_to_event(
             previous
         } else {
             let mut shop = build_shop_content(
+                state,
                 &detail,
                 pkg,
                 &current,
@@ -860,6 +861,9 @@ pub(super) fn move_to_event(
         player["state"] = json!("PENDING");
         player["cursor"] = json!({ "zone": zone, "position": to });
         player["trace"] = Value::Array(trace);
+        if theme == "rogue_2" {
+            super::caerula_archive::node(state, node_type, &event["content"]["scene"])?;
+        }
         player["pending"] = json!([event]);
         if theme == "rogue_2" {
             super::caerula_commission::enter(player, node_type, key_edge);

@@ -302,6 +302,12 @@ pub fn unlock_buff(
     state.set_value(&path, buff)?;
     if theme == "rogue_2" {
         super::caerula_progress::sync_upgraded_bands(state, &unlocked)?;
+        if let Some(detail) = pkg.record(RLV2_TABLE, super::RLV2_DETAILS, theme) {
+            let path = &["rlv2", "outer", theme];
+            let mut outer = state.get(path).unwrap_or_default();
+            super::caerula_archive::project(state, &detail, &mut outer, now);
+            state.set_value(path, outer)?;
+        }
     }
     if theme != THEME {
         return Ok(true);

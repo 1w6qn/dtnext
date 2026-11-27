@@ -47,12 +47,25 @@ pub(super) fn enter_floor(
     let mut module = current["module"].take();
     grant_floor_dice(pkg, current, &mut module);
     current["module"] = module;
+    let detail = pkg.record(RLV2_TABLE, RLV2_DETAILS, THEME);
+    let mut mutation = false;
+    if held_buffs(pkg, current).any(|buff| buff.key == "zone_into_mutation") {
+        if let Some(detail) = detail.as_ref() {
+            super::dice::grant_immediate_mutation(detail, current, now, &format!("relic-mutation|{zone}"));
+            mutation = true;
+        }
+    }
+    if mutation {
+        state.set_value(&["rlv2", "current", "troop"], current["troop"].clone())?;
+        super::caerula_progress::note_symbols(state, current)?;
+    }
     if zone != 3 || grade(current) < 2 {
         return Ok(Vec::new());
     }
-    // 纯诅咒池是通用遭诅古物，剧情诅咒有独立的事件入口。
-    let candidates: Vec<_> = [1, 2, 3, 5, 6]
-        .into_iter()
+    let expansion = detail.as_ref().and_then(|detail| scrap::row(detail, "Enrolls", "rogue_2_enroll_2"))
+        .and_then(|row| row.i64("EnrollTime")).is_some_and(|start| now >= start);
+    let candidates: Vec<_> = (1..=6)
+        .filter(|&n| n != 4 || expansion)
         .map(|n| format!("rogue_2_relic_curse_{n}"))
         .filter(|id| !has_relic(current, id))
         .collect();
@@ -63,8 +76,8 @@ pub(super) fn enter_floor(
     let relic = &candidates[(rng.next_f64() * candidates.len() as f64) as usize];
     gain_exploration_relic(state, pkg, current, THEME, relic, now)?;
     if relic == "rogue_2_relic_curse_3" {
-        if let Some(detail) = pkg.record(RLV2_TABLE, RLV2_DETAILS, THEME) {
-            super::dice::grant_immediate_mutation(&detail, current, now, relic);
+        if let Some(detail) = detail.as_ref() {
+            super::dice::grant_immediate_mutation(detail, current, now, relic);
             state.set_value(&["rlv2", "current", "troop"], current["troop"].clone())?;
             super::caerula_progress::note_symbols(state, current)?;
         }
@@ -200,6 +213,15 @@ pub(super) fn battle_runes(state: &mut PlayerState, pkg: &Package, zone: i64) ->
         ] {
             runes.push(global(key, attr, 1.20, Some("ELITE|BOSS")));
         }
+    }
+    if grade >= 18 {
+        // PC 客户端模板在敌人登场时生效，自行筛选精英和领袖，并按目标计时。
+        runes.push(json!({"key":"global_buff_normal","blackboard":[
+            {"key":"key","valueStr":"rogue_2_enroll_3_difficulty_18"},
+            number("duration", 20.0),
+            number("atk", 0.30),
+            number("damage_resistance", 0.50),
+        ]}));
     }
     if grade > 0 {
         let attack = if grade >= 16 { 20 } else { grade };

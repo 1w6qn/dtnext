@@ -234,6 +234,7 @@ pub(super) fn check_entry(
 ) -> Result<(), RuleError> {
     let mut outer = state.get(OUTER).unwrap_or_else(|| json!({}));
     sync_collect(&mut outer, detail, now);
+    super::caerula_archive::project(state, detail, &mut outer, now);
     if mode == "NORMAL"
         && outer["collect"]["modeGrade"][mode][grade.to_string()]["state"].as_i64() != Some(2)
     {
@@ -265,32 +266,15 @@ pub(crate) fn sample_efficiency(pkg: &Package, outer: &Value) -> i64 {
     100 + display(pkg, outer.pointer("/buff/unlocked"), "display_grow_point")
 }
 
-pub(super) fn battle_recovery(
+pub(super) fn perfect_battle_shield(
     state: &mut PlayerState,
-    pkg: &Package,
-    current: &Value,
     property: &mut Value,
     earn: &mut Value,
-    perfect: bool,
+    hp: i64,
 ) {
     let unlocked = run_development(state);
-    let hp = property["hp"]["current"].as_i64().unwrap_or(0);
-    let max_hp = property["hp"]["max"].as_i64().unwrap_or(hp);
-    let recovery = super::caerula_difficulty::band_buffs(pkg, current)
-        .filter(|buff| {
-            buff.key == "battle_extra_reward" && buff.text("id").as_deref() == Some("rogue_2_hp")
-        })
-        .filter_map(|buff| buff.num("count"))
-        .map(|n| n as i64)
-        .sum::<i64>()
-        .min(max_hp.saturating_sub(hp).max(0));
-    if recovery > 0 {
-        increment(&mut property["hp"]["current"], recovery);
-        increment(&mut earn["hp"], recovery);
-    }
-    if perfect
-        && ((hp > 10 && buff_unlocked(unlocked.as_ref(), "rogue_2_outbuff_25"))
-            || (hp > 8 && buff_unlocked(unlocked.as_ref(), "rogue_2_outbuff_27")))
+    if (hp > 10 && buff_unlocked(unlocked.as_ref(), "rogue_2_outbuff_25"))
+        || (hp > 8 && buff_unlocked(unlocked.as_ref(), "rogue_2_outbuff_27"))
     {
         increment(&mut property["shield"], 1);
         increment(&mut earn["shield"], 1);
@@ -304,10 +288,12 @@ pub(super) fn record_squad(state: &mut PlayerState, squad: &Value) -> Result<(),
     else {
         return Ok(());
     };
-    if super::jiyuan::squad_members(squad)
-        .iter()
-        .any(|id| current["troop"]["chars"][id]["charId"].as_str() == Some("char_4066_highmo"))
-    {
+    let ids = super::jiyuan::squad_members(squad);
+    let chars: Vec<_> = ids.iter()
+        .filter_map(|id| current["troop"]["chars"][id]["charId"].as_str())
+        .collect();
+    crate::ext::ext_set(state, &["rlv2", "battle", "caerulaArchiveSquad"], json!(chars))?;
+    if chars.contains(&"char_4066_highmo") {
         crate::ext::ext_set(state, &["rlv2", "battle", "caerulaHighmore"], json!(true))?;
     }
     Ok(())
@@ -385,6 +371,7 @@ pub(crate) fn settle(
             );
         }
         settle_bands(state, pkg, outer, current, brief, success)?;
+        super::caerula_archive::settle(state, pkg, &detail, current, brief, success, now)?;
         new_collectibles = settle_archive(state, &detail, outer, current);
     }
     if matches!(mode, "NORMAL" | "MONTH_TEAM") {
@@ -410,6 +397,7 @@ pub(crate) fn settle(
     let commissions = crate::ext::ext_get_i64(state, &["rlv2", "run", "nodeMissions"]).unwrap_or(0);
     add_progress(state, "nodeMissions", commissions)?;
     sync_collect(outer, &detail, now);
+    super::caerula_archive::project(state, &detail, outer, now);
     Ok(new_collectibles)
 }
 

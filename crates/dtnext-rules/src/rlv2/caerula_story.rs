@@ -143,6 +143,10 @@ fn eligible_clear(state: &mut PlayerState, ending: &str) -> bool {
     let Some(record) = state.get(&["rlv2", "outer", THEME, "record"]) else {
         return false;
     };
+    record_has_clear(&record, ending)
+}
+
+pub(super) fn record_has_clear(record: &Value, ending: &str) -> bool {
     record["endingCnt"]["NORMAL"][ending]
         .as_i64()
         .is_some_and(|count| count > 0)
@@ -305,51 +309,12 @@ fn preview_ending(current: &Value, player: &mut Value) -> Option<Value> {
     Some(json!({"path":"rlv2ChangeEnding","payload":{}}))
 }
 
-pub(super) fn relic_effects(
-    pkg: &Package,
-    detail: &Record<'_>,
-    player: &mut Value,
-    current: &mut Value,
-    id: &str,
-    now: i64,
-) -> Vec<Value> {
-    let mut pushes = Vec::new();
-    if !quest_relic(id) {
-        return pushes;
-    }
-    for buff in relic_buffs(pkg, THEME, id).into_iter().flatten() {
-        match buff.key.as_str() {
-            "immediate_reward" => {
-                let count = buff.num("count").unwrap_or(0.0) as i64;
-                match buff.text("id").as_deref() {
-                    Some("rogue_2_gold") => add_property_i64(player, "gold", count),
-                    Some("rogue_2_key") => consumable_add(current, "rogue_2_key", count),
-                    _ => {}
-                }
-            }
-            "immediate_cost" if buff.text("id").as_deref() == Some("rogue_2_san") => {
-                super::caerula_combat::add_light(
-                    current,
-                    -(buff.num("count").unwrap_or(0.0) as i64),
-                );
-            }
-            "immediate_mutation" => dice::grant_immediate_mutation(detail, current, now, id),
-            "immediate_virtue" => {
-                dice::grant_immediate_virtues(
-                    detail,
-                    current,
-                    now,
-                    id,
-                    buff.num("count").unwrap_or(0.0) as usize,
-                );
-            }
-            _ => {}
-        }
-    }
+pub(super) fn relic_ending_preview(current: &Value, player: &mut Value, id: &str) -> Vec<Value> {
     if matches!(id, KNIGHT | KNIGHT_LOST | HEART) || RESOLVE.contains(&id) {
-        pushes.extend(preview_ending(current, player));
+        preview_ending(current, player).into_iter().collect()
+    } else {
+        Vec::new()
     }
-    pushes
 }
 
 pub(super) fn knight_lost(report: &Value) -> bool {
@@ -376,23 +341,6 @@ pub(super) fn after_battle(
     let Some(mut current) = state.get(&["rlv2", "current"]) else {
         return Ok(Vec::new());
     };
-    let mut change = 0;
-    for (id, key) in [(RESEARCH, "battle_extra_reward"), (TREE, "gain_on_perfect")] {
-        if !blackstream::has_relic(&current, id) || (id == TREE && outcome.complete_state != 3) {
-            continue;
-        }
-        for buff in relic_buffs(pkg, THEME, id).into_iter().flatten() {
-            if buff.key == key && buff.text("id").as_deref() == Some("rogue_2_san") {
-                change += buff.num("count").unwrap_or(0.0) as i64;
-            }
-        }
-    }
-    if change != 0 {
-        let before = super::caerula_commission::resource(player, &current);
-        super::caerula_combat::add_light(&mut current, change);
-        super::caerula_commission::resources(player, &current, before);
-        state.set_value(&["rlv2", "current", "module"], current["module"].clone())?;
-    }
     if !(3..=4).contains(&zone) || !outcome.caerula_knight_lost || !knight_active(&current) {
         return Ok(Vec::new());
     }
@@ -404,7 +352,97 @@ pub(super) fn after_battle(
     Ok(preview_ending(&current, player).into_iter().collect())
 }
 
+const RUBBLE_LEFT: u8 = 1;
+const NO_CONFLICT_DEPARTURE: u8 = 2;
+const NO_EXIT: u8 = 4;
+const NO_LEVITATION_BREAK: u8 = 8;
+const ENDBOOK_BATTLE: &[&str] = &["rlv2", "run", "endingArchive"];
+
+fn simple_event(info: &Value, key: &str) -> Option<bool> {
+    if let Some(entries) = info.as_object() {
+        return entries.get(key).map_or(Some(false), |count| {
+            count
+                .as_i64()
+                .filter(|count| *count >= 0)
+                .map(|count| count > 0)
+        });
+    }
+    let mut found = false;
+    for entry in info.as_array()?.iter().filter(|entry| entry["Key"] == key) {
+        let count = entry["Value"].as_i64().filter(|count| *count >= 0)?;
+        found |= count > 0;
+    }
+    Some(found)
+}
+
+pub(super) fn endbook_battle_facts(report: &Value) -> u8 {
+    let stats = &report["battleData"]["stats"];
+    let mut facts = 0;
+    // 2.7.91 buff_template_holder: enemy_sygirl_fly 在仍存活且未重生时记录 fell，
+    // enemy_syskad_log_extra 在「斗争之面容」监听干员退场并记录 withdraw。
+    let extra = &stats["extraBattleInfo"];
+    if simple_event(extra, "SIMPLE,enemy_2037_sygirl,fell") == Some(false) {
+        facts |= NO_LEVITATION_BREAK;
+    }
+    if simple_event(extra, "SIMPLE,enemy_2039_syskad,withdraw") == Some(false) {
+        facts |= NO_CONFLICT_DEPARTURE;
+    }
+    if let Some(chars) = stats["charStats"].as_array() {
+        let mut rubble_destroyed = 0_i64;
+        for row in chars {
+            let Some(id) = row["Key"]["charId"].as_str() else {
+                continue;
+            };
+            let count = row["Value"].as_i64().unwrap_or(0).max(0);
+            let kind = &row["Key"]["counterType"];
+            let died = kind == "DEAD" || kind == 1;
+            if died && id == "trap_027_stone" {
+                rubble_destroyed = rubble_destroyed.saturating_add(count);
+            }
+        }
+        // ro2_b_5 的 Predefines 固定部署三块 trap_027_stone。
+        if rubble_destroyed < 3 {
+            facts |= RUBBLE_LEFT;
+        }
+    }
+    if let Some(enemies) = stats["enemyStats"].as_array() {
+        let mut unit_arrived = false;
+        for row in enemies {
+            if row["Value"].as_i64().unwrap_or(0) <= 0 {
+                continue;
+            }
+            let kind = &row["Key"]["counterType"];
+            unit_arrived |=
+                kind == "REACH_EXIT" || kind == "DEADLIKE_REACH_EXIT" || kind == 2 || kind == 4;
+        }
+        if !unit_arrived {
+            facts |= NO_EXIT;
+        }
+    }
+    facts
+}
+
+pub(super) fn record_endbook_battle(
+    state: &mut PlayerState,
+    stage: &str,
+    ending: &str,
+    facts: u8,
+) -> Result<(), RuleError> {
+    let required = match (stage, ending) {
+        ("ro2_b_4", "ro2_ending_1") => NO_LEVITATION_BREAK,
+        ("ro2_b_5", "ro2_ending_2") => RUBBLE_LEFT,
+        ("ro2_b_6", "ro2_ending_3") => NO_CONFLICT_DEPARTURE,
+        ("ro2_b_7", "ro2_ending_4") => NO_EXIT,
+        _ => return Ok(()),
+    };
+    if facts & required != 0 {
+        crate::ext::ext_set(state, ENDBOOK_BATTLE, json!(ending))?;
+    }
+    Ok(())
+}
+
 pub(crate) fn record_clear(
+    state: &mut PlayerState,
     detail: &Record<'_>,
     outer: &mut Value,
     brief: &Value,
@@ -456,29 +494,44 @@ pub(crate) fn record_clear(
         .flatten()
         .filter_map(|(_, counts)| counts[ending].as_i64())
         .fold(0_i64, i64::saturating_add);
+    let battle_condition = crate::ext::ext_get(state, ENDBOOK_BATTLE)
+        .is_some_and(|value| value.as_str() == Some(ending));
     if let Some(items) = book.list("ClientEndbookItemDatas") {
         for item in (0..items.len()).filter_map(|i| items.table(i)) {
-            let enrolled = item
-                .str("EnrollId")
-                .filter(|id| !id.is_empty())
+            let Some(id) = item.str("EndBookId") else {
+                continue;
+            };
+            let enroll = detail
+                .table("ArchiveUnlockCond")
+                .and_then(|config| scrap::row(&config, "Enroll", id))
+                .and_then(|entry| entry.str("EnrollId").map(str::to_owned));
+            let enrolled = enroll
+                .as_deref()
+                .or_else(|| item.str("EnrollId"))
+                .filter(|enroll| !enroll.is_empty())
                 .is_none_or(|id| {
                     scrap::row(detail, "Enrolls", id)
                         .and_then(|row| row.i64("EnrollTime"))
                         .is_some_and(|start| now >= start)
                 });
-            if item.i64("SortId") != Some(2) || !enrolled {
+            if !enrolled {
                 continue;
             }
-            if let Some(id) = item.str("EndBookId") {
-                let row = &mut outer["collect"]["endBook"][id];
-                if row["state"].as_i64() != Some(2) {
-                    *row = if clears >= 3 {
-                        json!({"state": 1, "progress": null})
-                    } else {
-                        json!({"state": 0, "progress": [clears]})
-                    };
-                }
+            if outer["collect"]["endBook"][id]["state"]
+                .as_i64()
+                .unwrap_or(0)
+                >= 1
+            {
+                continue;
             }
+            let entry = match item.i64("SortId") {
+                Some(1) => json!({"state": 1, "progress": null}),
+                Some(2) if clears >= 3 => json!({"state": 1, "progress": null}),
+                Some(2) => json!({"state": 0, "progress": [clears]}),
+                Some(3) if battle_condition => json!({"state": 1, "progress": null}),
+                _ => continue,
+            };
+            outer["collect"]["endBook"][id] = entry;
         }
     }
     Ok(())

@@ -270,6 +270,10 @@ impl ShardWorker {
                     "blackstreamArtifactKills": report.blackstream_artifact_kills,
                     "blackstreamHpLeft": report.blackstream_hp_left,
                     "caerulaKnightLost": report.caerula_knight_lost,
+                    "caerulaHealing": report.caerula_healing,
+                    "caerulaDrifterEscapes": report.caerula_drifter_escapes,
+                    "caerulaEndbookFacts": report.caerula_endbook_facts,
+                    "caerulaRelicKills": report.caerula_relic_kills,
                 })).map_err(|error| ShardError::internal(error.to_string()))?;
                 tracing::info!(
                     complete_state = report.complete_state, victory = finish.victory,

@@ -138,7 +138,7 @@ pub fn bank_put(state: &mut PlayerState, pkg: &Package, now: i64) -> Result<bool
             let threshold =
                 bank_reward_field_i64(&row, "UnlockGoldCnt", "unlockGoldCnt").unwrap_or(i64::MAX);
             let reward_type = bank_reward_type(pkg, &row);
-            let relic_unlock = theme == "rogue_6" && reward_type == "UNLOCK_ITEM";
+            let relic_unlock = matches!(theme.as_str(), "rogue_2" | "rogue_6") && reward_type == "UNLOCK_ITEM";
             let progress = if relic_unlock { record } else { total_put };
             if reward_id.is_empty() || progress < threshold || rewards.contains_key(&reward_id) {
                 continue;
@@ -191,6 +191,12 @@ pub fn bank_put(state: &mut PlayerState, pkg: &Package, now: i64) -> Result<bool
     state.set_value(&["rlv2", "outer", theme.as_str(), "bank"], bank)?;
     if theme == "rogue_6" {
         super::blackstream_relic_archive::sync(state, pkg, now)?;
+    }
+    if theme == "rogue_2" {
+        let path = &["rlv2", "outer", theme.as_str()];
+        let mut outer = state.get(path).unwrap_or_default();
+        super::caerula_archive::project(state, &detail, &mut outer, now);
+        state.set_value(path, outer)?;
     }
     if current.get("inventory") != inventory_before.as_ref() {
         if let Some(inventory) = current.get("inventory").cloned() {

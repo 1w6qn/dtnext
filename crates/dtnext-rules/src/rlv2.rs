@@ -34,6 +34,7 @@ pub(crate) mod caerula_progress;
 pub(crate) mod caerula_story;
 mod choice;
 mod caerula_commission;
+mod caerula_archive;
 mod caerula_combat;
 mod caerula_events;
 pub use caerula_commission::{node_mission, NodeMissionAction};
@@ -173,6 +174,7 @@ struct ChoiceRow {
     ty: i64,
     next_scene: String,
     func_icon: String,
+    item_id: String,
     locked: String,
     description: String,
 }
@@ -193,8 +195,8 @@ fn detail_choices(detail: &Record<'_>) -> Vec<ChoiceRow> {
         let Some(value) = entry.table("Value") else {
             continue;
         };
-        let func_icon = value
-            .table("DisplayData")
+        let display = value.table("DisplayData");
+        let func_icon = display.as_ref()
             .and_then(|display| display.str("FuncIconId"))
             .unwrap_or_default()
             .to_string();
@@ -203,6 +205,7 @@ fn detail_choices(detail: &Record<'_>) -> Vec<ChoiceRow> {
             ty: value.i64("Type").unwrap_or(0),
             next_scene: value.str("NextSceneId").unwrap_or_default().to_string(),
             func_icon,
+            item_id: display.as_ref().and_then(|row| row.str("ItemId")).unwrap_or_default().to_owned(),
             locked: value.str("LockedCoverDesc").unwrap_or_default().to_string(),
             description: value.str("Description").unwrap_or_default().to_string(),
         });
@@ -815,8 +818,11 @@ fn roll_choice_rewards(
     event_index: i64,
     pool_config: Option<&RunPoolConfig>,
 ) -> Vec<Value> {
-    if stem.contains("task") {
+    if stem.contains("task") || (theme == "rogue_2" && !choice.item_id.is_empty()) {
         return Vec::new();
+    }
+    if let Some(id) = caerula_events::encounter_relic(&choice.id, now, &event_index.to_string()) {
+        return vec![json!({"id":id,"type":"ITEM","count":1})];
     }
     let kind = match choice.func_icon.as_str() {
         "relic" => "relic",
@@ -838,6 +844,8 @@ fn roll_choice_rewards(
             pool.extend(blackstream_relics::fallback(current));
         }
         pool
+    } else if theme == "rogue_2" {
+        caerula_archive::pool(state, detail, current, kind)
     } else {
         item_pool(detail, theme, kind)
     };
@@ -2000,12 +2008,16 @@ fn gain_exploration_relic(
 ) -> Result<(), RuleError> {
     if !id.is_empty() {
         add_inventory_relic(current, id, now);
+        if theme == "rogue_2" && matches!(id, caerula_combat::SURVIVOR_CONTRACT | caerula_combat::BATTLE_KILL_RELIC) {
+            caerula_combat::update_battle_layers(pkg, current, None);
+        }
         if pkg.record(RLV2_TABLE, RLV2_DETAILS, theme).is_some_and(|detail| {
             roguelike_item_type(pkg, &detail, id).as_deref() == Some("RELIC")
         }) {
             collection::gain_item(state, pkg, now, "RELIC")?;
             if theme == "rogue_2" {
                 caerula_progress::note_collectible(state, id)?;
+                caerula_archive::gain_relic(state);
             }
         }
         count_exploration_item(state, theme, 1);
