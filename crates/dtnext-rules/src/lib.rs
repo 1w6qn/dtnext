@@ -379,7 +379,7 @@ pub use story_review::{
 pub use sync_refresh::{refresh_sync, SyncRefresh};
 pub use template_trap::{set_trap_squad, TrapSquadOutcome};
 pub use tower::{
-    battle_finish, battle_finish_replay, battle_start, choose_sub_god_card, create_game, init_card,
+    battle_finish, battle_start, choose_sub_god_card, create_game, init_card,
     init_game, init_god_card, layer_reward, login_time_of, recruit,
     refresh_period as tower_refresh_period, season_mission_award, settle_game, sweep_game,
     tower_seed, BattleFinishOutcome, SweepReward, TallyDrop, TowerSettleOutcome, TowerSlot,

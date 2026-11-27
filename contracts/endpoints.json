@@ -12989,7 +12989,7 @@
             "wire": [
               "groupId"
             ],
-            "ty": "string",
+            "ty": "string-or-null",
             "required": false,
             "source": "client"
           },
@@ -12998,8 +12998,8 @@
             "wire": [
               "charId"
             ],
-            "ty": "string",
-            "required": true,
+            "ty": "string-or-null",
+            "required": false,
             "source": "client"
           },
           {

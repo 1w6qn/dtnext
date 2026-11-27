@@ -2340,9 +2340,10 @@ pub(super) fn run_shard(
                 now,
                 slots,
                 assist,
+                resolved_assists,
                 reply,
             } => {
-                let out = worker.tower_init_card(&uid, now, &slots, &assist);
+                let out = worker.tower_init_card(&uid, now, &slots, &assist, &resolved_assists);
                 let _ = reply.send(out);
             }
             ShardRequest::TowerBattleStart {
@@ -2366,11 +2367,12 @@ pub(super) fn run_shard(
             ShardRequest::TowerRecruit {
                 uid,
                 now,
+                group_id,
                 char_id,
                 give_up,
                 reply,
             } => {
-                let out = worker.tower_recruit(&uid, now, &char_id, give_up);
+                let out = worker.tower_recruit(&uid, now, &group_id, &char_id, give_up);
                 let _ = reply.send(out);
             }
             ShardRequest::TowerChooseSubGodCard {

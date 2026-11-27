@@ -31,7 +31,6 @@ fn is_stationed_instance(state: &mut PlayerState, target: i64) -> bool {
 mod building_legacy;
 mod pay;
 mod rlv2;
-mod tower;
 
 struct WolumondeBattleProgress {
     missions: Vec<(String, i64, i64)>,
@@ -4956,9 +4955,6 @@ impl<'a> Context<'a> {
                         "replay processInvite failed; skipping"
                     );
                 }
-            }
-            OP_TOWER_CREATE_GAME..=OP_TOWER_SWEEP_GAME => {
-                tower::apply(package, state, record);
             }
             OP_TEMPLATE_TRAP_SET_SQUAD => {
                 let Some(payload) = record_payload(record) else {

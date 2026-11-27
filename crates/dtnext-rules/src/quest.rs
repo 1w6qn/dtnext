@@ -115,34 +115,34 @@ pub fn parse_slots(slots: &Value) -> Result<Vec<Option<SquadSlot>>, RuleError> {
             out.push(None);
             continue;
         }
-        let Some(char_inst_id) = item.get("charInstId").and_then(Value::as_i64) else {
-            return Err(RuleError::bad_request("编队槽位缺少 charInstId"));
-        };
-        if i32::try_from(char_inst_id).is_err() {
-            return Err(RuleError::bad_request("charInstId 超出客户端整数范围"));
-        }
-        let skill_index = slot_skill_index(item)?;
-        let current_equip = slot_string(item, "currentEquip")?;
-        let current_tmpl = slot_string(item, "currentTmpl")?;
-        let tmpl = slot_templates(item)?;
-        if let Some(id) = &current_tmpl {
-            if tmpl
-                .as_ref()
-                .and_then(|templates| templates.get(id))
-                .is_none()
-            {
-                return Err(RuleError::bad_request("currentTmpl 缺少对应 tmpl 配置"));
-            }
-        }
-        out.push(Some(SquadSlot {
-            char_inst_id,
-            skill_index,
-            current_equip,
-            current_tmpl,
-            tmpl,
-        }));
+        out.push(Some(parse_squad_slot(item)?));
     }
     Ok(out)
+}
+
+pub fn parse_squad_slot(item: &Value) -> Result<SquadSlot, RuleError> {
+    let Some(char_inst_id) = item.get("charInstId").and_then(Value::as_i64) else {
+        return Err(RuleError::bad_request("编队槽位缺少 charInstId"));
+    };
+    if i32::try_from(char_inst_id).is_err() {
+        return Err(RuleError::bad_request("charInstId 超出客户端整数范围"));
+    }
+    let skill_index = slot_skill_index(item)?;
+    let current_equip = slot_string(item, "currentEquip")?;
+    let current_tmpl = slot_string(item, "currentTmpl")?;
+    let tmpl = slot_templates(item)?;
+    if let Some(id) = &current_tmpl {
+        if tmpl.as_ref().and_then(|templates| templates.get(id)).is_none() {
+            return Err(RuleError::bad_request("currentTmpl 缺少对应 tmpl 配置"));
+        }
+    }
+    Ok(SquadSlot {
+        char_inst_id,
+        skill_index,
+        current_equip,
+        current_tmpl,
+        tmpl,
+    })
 }
 
 pub(crate) fn slot_json(slot: &SquadSlot) -> Value {
