@@ -94,15 +94,12 @@ pub(super) fn build_shop_content(
         &format!("shop|{zone}|{event_index}|{refresh_generation}"),
     ));
     let mut specs: Vec<(String, i64)> = Vec::new();
-    take_shop_item(
-        detail,
-        theme,
-        "ticket",
-        4,
-        &mut rng,
-        &mut specs,
-        pool_config,
-    );
+    if theme_no == 1 && zone == 1 {
+        let ticket = ["pioneer", "caster", "medic"][rng_below(&mut rng, 3)];
+        specs.push((format!("rogue_1_recruit_ticket_{ticket}"), 4));
+    } else {
+        take_shop_item(detail, theme, "ticket", 4, &mut rng, &mut specs, pool_config);
+    }
     if theme_no != 6 {
         take_shop_item(detail, theme, "relic", 8, &mut rng, &mut specs, pool_config);
     }
@@ -122,7 +119,14 @@ pub(super) fn build_shop_content(
             pool_config,
         );
     }
-    if theme_no != 6 && has("bank_reward_4") {
+    if theme_no == 1 {
+        for reward in ["bank_reward_1", "bank_reward_5"] {
+            if has(reward) {
+                take_shop_item(detail, theme, "relic", 8, &mut rng, &mut specs, pool_config);
+            }
+        }
+    }
+    if !matches!(theme_no, 1 | 6) && has("bank_reward_4") {
         take_shop_item(
             detail,
             theme,
@@ -134,7 +138,7 @@ pub(super) fn build_shop_content(
         );
         take_shop_item(detail, theme, "totem", 8, &mut rng, &mut specs, pool_config);
     }
-    if theme_no != 6 && has("bank_reward_2") {
+    if !matches!(theme_no, 1 | 6) && has("bank_reward_2") {
         take_shop_item(
             detail,
             theme,
@@ -145,7 +149,7 @@ pub(super) fn build_shop_content(
             pool_config,
         );
     }
-    if theme_no != 6 {
+    if !matches!(theme_no, 1 | 6) {
         for reward in ["bank_reward_3", "bank_reward_5"] {
             if has(reward) {
                 take_shop_item(detail, theme, "relic", 8, &mut rng, &mut specs, pool_config);
@@ -262,10 +266,10 @@ pub(super) fn build_shop_content(
     } else {
         Vec::new()
     };
-    let open = has("bank_reward_1") || has("bank_reward_2") || has("bank_reward_3");
+    let open = theme_no != 1 && (has("bank_reward_1") || has("bank_reward_2") || has("bank_reward_3"));
     let can_withdraw = open && has("bank_reward_1");
-    let can_battle = has("bank_reward_2");
-    let refresh_cnt = if has("bank_reward_5") { 1 } else { 0 };
+    let can_battle = theme_no != 1 && has("bank_reward_2");
+    let refresh_cnt = if theme_no != 1 && has("bank_reward_5") { 1 } else { 0 };
     let withdraw_method = if theme_no == 2 { "exchange" } else { "fee_add" };
     let refresh_method = if theme_no == 2 { "dice" } else { "direct" };
     let mut bank = json!({
@@ -735,7 +739,7 @@ fn pay_shop_price(
             return false;
         }
         property.insert("gold".into(), json!(gold - price_count));
-        if matches!(theme, "rogue_5" | "rogue_6") {
+        if matches!(theme, "rogue_1" | "rogue_5" | "rogue_6") {
             run_counter_add(state, &["goldSpent"], price_count);
         }
         return true;
@@ -845,7 +849,7 @@ fn buy_shop_good(
     } else if is_ticket {
         let index = add_recruit_ticket_entry(current, &item_id, now);
         ticket_indexes.push(index);
-    } else if kind == "ACTIVE_TOOL" {
+    } else if kind == "ACTIVE_TOOL" && theme != "rogue_1" {
         add_active_tool(current, &item_id, now);
         if theme == "rogue_6" {
             count_exploration_item(state, theme, 1);
@@ -1139,6 +1143,7 @@ fn apply_shop_action(
     let employ = rl06_node_type == super::mercenary::NODE;
 
     let inventory_before = current.get("inventory").cloned();
+    let buff_before = current.get("buff").cloned();
     let module_before = current.get("module").cloned();
     let map_before = current.get("map").cloned();
     let mut bought = 0;
@@ -1165,6 +1170,11 @@ fn apply_shop_action(
         };
         if purchased {
             bought += 1;
+            if theme == "rogue_1" {
+                super::phantom_battle::shop_purchase(
+                    state, pkg, &detail, &mut current, &mut player, &mut shop, &event_index, now,
+                )?;
+            }
         }
     }
     let can_recycle = theme != "rogue_6" || rl06_can_recycle(state, rl06_node_type);
@@ -1194,7 +1204,7 @@ fn apply_shop_action(
     // 先完成商品附带的招募，再从商店推进地图。
     let leave = leave
         && !player["pending"].as_array().is_some_and(|pending| pending_has_copper(pending))
-        && !(theme == "rogue_6"
+        && !(matches!(theme.as_str(), "rogue_1" | "rogue_6")
             && (!ticket_indexes.is_empty()
                 || player["pending"]
                     .as_array()
@@ -1235,6 +1245,9 @@ fn apply_shop_action(
         replace_shop_content(event, shop);
     }
     if leave {
+        if theme == "rogue_1" {
+            super::phantom_battle::leave_shop(state, &mut current, &event_index)?;
+        }
         pending.retain(|event| {
             event.get("index").and_then(Value::as_str) != Some(event_index.as_str())
         });
@@ -1280,6 +1293,9 @@ fn apply_shop_action(
             player["state"] = json!("PENDING");
         }
         map_changed |= super::blackstream::after_action(state, pkg, now, &mut current, &mut player)?;
+    }
+    if current.get("buff") != buff_before.as_ref() {
+        state.set_value(&["rlv2", "current", "buff"], current["buff"].clone())?;
     }
     current["player"] = player.clone();
     scrap::removal_delta(state, &current)?;

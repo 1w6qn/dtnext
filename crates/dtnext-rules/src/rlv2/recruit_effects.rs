@@ -11,7 +11,7 @@ use crate::workshop_synth::SeededRng;
 use super::{relic_buffs, rng_chance, RelicBuff};
 
 const RARITY_ENUM: &str = "enum__Torappu_RarityRank";
-const PROFESSION_ENUM: &str = "enum__Torappu_ProfessionCategory";
+const PROFESSION_ENUM: &str = "enum__Torappu_ProfessionID";
 
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub(super) struct CandidateEffects {
@@ -47,7 +47,8 @@ pub(super) fn candidate_effects(
     let rarity_name = rarity.and_then(|value| pkg.enum_name(RARITY_ENUM, value));
     let profession = operator
         .i64("Profession")
-        .and_then(|value| pkg.enum_name(PROFESSION_ENUM, value));
+        .filter(|mask| mask.count_ones() == 1)
+        .and_then(|mask| pkg.enum_name(PROFESSION_ENUM, i64::from(mask.trailing_zeros())));
     let sub_profession = operator.str("SubProfessionId");
     let Some(relics) = current
         .pointer("/inventory/relic")
@@ -60,6 +61,14 @@ pub(super) fn candidate_effects(
     slots.sort_by(|left, right| left.0.cmp(right.0));
 
     let mut result = CandidateEffects::default();
+    if theme == "rogue_1"
+        && rarity.is_some_and(|rarity| rarity >= 3)
+        && current["player"]["cursor"]["zone"].as_i64().is_some_and(|floor| {
+            super::phantom_battle::zone_has(current, &floor.to_string(), "variation_4")
+        })
+    {
+        result.cost_delta = if upgrading { -1 } else { 1 };
+    }
     let mut once_slots = BTreeSet::new();
     let mut rng = SeededRng::new(deterministic_seed);
 

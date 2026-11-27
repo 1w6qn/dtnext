@@ -23,6 +23,7 @@ pub enum Kind {
     VecTable,
     VecStr,
     VecF32,
+    VecF64,
     VecBool,
     /// 整数数组，参数为元素字节宽度。
     VecInt(u8),
@@ -169,6 +170,7 @@ pub fn parse_kind(ty: &str) -> (Kind, Option<String>) {
             Kind::Str => (Kind::VecStr, None),
             Kind::Bool => (Kind::VecBool, None),
             Kind::F32 => (Kind::VecF32, None),
+            Kind::F64 => (Kind::VecF64, None),
             Kind::Int(w) => (Kind::VecInt(w), None),
             Kind::Table => (Kind::VecTable, class),
             _ => (Kind::Unknown, None),

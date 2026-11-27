@@ -162,6 +162,12 @@ fn game_settle_inner(
         .get(&["rlv2", "outer", &theme])
         .unwrap_or_else(|| Value::Object(Map::new()));
     let mut outer = ensure_outer_sections(outer_before);
+    if theme == "rogue_1" {
+        crate::rlv2::phantom_endings::settle(
+            state, pkg, &current, &mut outer, &brief, &record, success == 1,
+        )?;
+        crate::rlv2::phantom_opening::sync_modes(pkg, &mut outer, now);
+    }
     if theme == "rogue_6" {
         crate::rlv2::blackstream_progress::settle(state, pkg, &mut outer, &current, &brief, success == 1, now)?;
     }
@@ -202,7 +208,7 @@ fn game_settle_inner(
     };
     if let Some(bp) = score.get_mut("bp").and_then(Value::as_object_mut) {
         bp.insert("to".into(), json!(bp_to));
-        if matches!(theme.as_str(), "rogue_5" | "rogue_6") {
+        if matches!(theme.as_str(), "rogue_1" | "rogue_5" | "rogue_6") {
             bp.insert("cnt".into(), json!(bp_to - bp_from));
         }
     }
@@ -212,6 +218,28 @@ fn game_settle_inner(
         buff_score_before.saturating_add(score_i64).min(buff_score_cap(&theme))
     };
     score["accumulation"] = json!([buff_score_before, buff_score_after]);
+
+    if theme == "rogue_1" && bp_to > bp_from {
+        let ratio = pkg.root_record(RLV2_TABLE, "clz_Torappu_RoguelikeTopicTable")
+            .and_then(|root| root.table("Constant")?.f32("OuterBuffTokenRatio"))
+            .map(|ratio| ratio as i64)
+            .filter(|ratio| *ratio > 0)
+            .unwrap_or(10);
+        let path = ["rlv2", "progress", &theme, "candleRemainder"];
+        let remainder = crate::ext::ext_get_i64(state, &path).unwrap_or(bp_from % ratio);
+        let candles = remainder.saturating_add(bp_to - bp_from);
+        let available = crate::rlv2::development::remaining_growth_cost(
+            pkg, &theme, outer.pointer("/buff/unlocked"), now,
+        )
+        .saturating_sub(point_owned_before)
+        .max(0);
+        let earned = (candles / ratio).min(available);
+        let after = point_owned_before.saturating_add(earned);
+        crate::ext::ext_set_i64(state, &path, candles % ratio)?;
+        outer["buff"]["pointOwned"] = json!(after);
+        score["gp"] = json!(earned);
+        score["gpChange"] = json!([point_owned_before, after]);
+    }
 
     if matches!(theme.as_str(), "rogue_5" | "rogue_6") && mode == "NORMAL" {
         let growth_left =
@@ -257,6 +285,19 @@ fn game_settle_inner(
     let mut final_points = bp_to;
     let mut mission_samples = 0;
     let mut month_team = None;
+    let mut phantom_challenge = None;
+    if theme == "rogue_1" {
+        let predefined = crate::rlv2::phantom_opening::settle_predefined(
+            state, pkg, &current, &mut outer, now,
+        )?;
+        if mode == "MONTH_TEAM" {
+            month_team = predefined;
+            final_points = month_team.as_ref().and_then(|team| team.pointer("/bp/to"))
+                .and_then(Value::as_i64).unwrap_or(bp_from);
+        } else if mode == "CHALLENGE" {
+            phantom_challenge = predefined;
+        }
+    }
     let mut jiyuan_challenge = None;
     if matches!(theme.as_str(), "rogue_5" | "rogue_6") {
         let start = current.pointer("/game/start").and_then(Value::as_i64).unwrap_or(now);
@@ -309,13 +350,15 @@ fn game_settle_inner(
     let mut game = Map::new();
     game.insert("brief".into(), brief.clone());
     game.insert("record".into(), record.clone());
-    if ordinary_rewards && (theme != "rogue_6" || mode != "MONTH_TEAM") {
+    if ordinary_rewards && (!matches!(theme.as_str(), "rogue_1" | "rogue_6") || mode != "MONTH_TEAM") {
         game.insert("score".into(), score);
     }
     if let Some(month_team) = month_team {
         game.insert("monthTeam".into(), month_team);
     }
-    if let Some(challenge) = jiyuan_challenge {
+    if let Some(challenge) = phantom_challenge {
+        game.insert("challenge".into(), challenge);
+    } else if let Some(challenge) = jiyuan_challenge {
         game.insert("challenge".into(), challenge);
     } else if mode == "CHALLENGE" {
         game.insert(
@@ -391,6 +434,14 @@ fn build_score(
             crate::ext::ext_get_i64(state, &["rlv2", "run", key]).unwrap_or(0)
         };
         (steps.saturating_add(get(state, "emptySteps")), get(state, "items"), get(state, "recruits"))
+    } else if theme == "rogue_1" {
+        let collected = ["capsuleList", "activeToolList"].into_iter()
+            .filter_map(|field| record[field].as_array())
+            .map(|items| items.len() as i64)
+            .sum::<i64>();
+        let relics = crate::ext::ext_get_i64(state, &["rlv2", "run", "items"])
+            .unwrap_or_else(|| progress_items(state, current));
+        (steps, relics.saturating_add(collected), progress_recruits(state, current))
     } else {
         (steps, progress_items(state, current), progress_recruits(state, current))
     };
@@ -415,7 +466,14 @@ fn build_score(
     let bp_from = outer_get_i64(outer, "bp", "point");
     let buff_score_before = outer_get_i64(outer, "buff", "score");
     let point_owned = outer_get_i64(outer, "buff", "pointOwned");
-    let (efficiency, bp_cnt) = if theme == "rogue_5" {
+    let (efficiency, bp_cnt) = if theme == "rogue_1" {
+        let percent = crate::rlv2::development::phantom_efficiency(pkg, outer.pointer("/buff/unlocked"));
+        (percent as f64 / 100.0, if matches!(mode, "NORMAL" | "EASY" | "HARD") {
+            score.saturating_mul(percent) / 100
+        } else {
+            0
+        })
+    } else if theme == "rogue_5" {
         let percent = 100 + crate::rlv2::development::jiyuan_value(pkg, outer.pointer("/buff/unlocked"), "display_grow_point");
         (percent as f64 / 100.0, if mode == "NORMAL" { score.saturating_mul(percent) / 100 } else { 0 })
     } else if theme == "rogue_6" {
@@ -923,7 +981,7 @@ pub fn build_summary(
             _ => {}
         }
         if let Some(char_id) = item.get("charId").and_then(Value::as_str) {
-            if let Some(profession) = char_profession(pkg, char_id) {
+            if let Some(profession) = char_profession(pkg, char_id, theme == "rogue_1") {
                 let next = cnt_recruit_profession
                     .get(&profession)
                     .and_then(Value::as_i64)
@@ -988,7 +1046,7 @@ pub fn build_summary(
         .unwrap_or(now);
     let cursor_zone = cursor.get("zone").and_then(Value::as_i64).unwrap_or(1);
     let ended_zone = battle_zone.unwrap_or(cursor_zone);
-    let end_zone_id = (theme == "rogue_6")
+    let end_zone_id = matches!(theme.as_str(), "rogue_1" | "rogue_6")
         .then(|| current["map"]["zones"][ended_zone.to_string()]["id"].as_str())
         .flatten().map(str::to_owned).unwrap_or_else(|| format!("zone_{ended_zone}"));
 
@@ -1078,7 +1136,10 @@ pub fn build_summary(
         .filter(Value::is_array)
         .unwrap_or_else(|| json!([]));
     record.insert("capsuleList".into(), capsules);
-    record.insert("activeToolList".into(), json!([]));
+    let active_tools = crate::ext::ext_get(state, &["rlv2", "run", "activeToolsList"])
+        .filter(Value::is_array)
+        .unwrap_or_else(|| json!([]));
+    record.insert("activeToolList".into(), active_tools);
     if theme == "rogue_1" || theme == "rogue_3" {
         record.insert("exploreToolList".into(), json!(explore_tools));
     }
@@ -1350,11 +1411,16 @@ fn value_text(value: &Value) -> String {
 }
 
 /// 干员职业枚举名（record.cntRecruitProfession 的键）。
-fn char_profession(pkg: &Package, char_id: &str) -> Option<String> {
+fn char_profession(pkg: &Package, char_id: &str, mask: bool) -> Option<String> {
     let value = pkg
         .record(CHARACTER_TABLE, CHARACTERS_CONTAINER, char_id)?
         .i64("Profession")?;
-    pkg.enum_name(PROFESSION_ENUM, value).map(str::to_string)
+    if mask {
+        let bits = u64::try_from(value).ok()?.trailing_zeros();
+        pkg.enum_name("enum__Torappu_ProfessionID", i64::from(bits)).map(str::to_string)
+    } else {
+        pkg.enum_name(PROFESSION_ENUM, value).map(str::to_string)
+    }
 }
 
 /// brief.innerMission / innerMissionProcess：局内委托对象 `{tmpl, progress}` 变换为

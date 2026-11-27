@@ -432,7 +432,7 @@ fn apply_choice_cost(
             amount
         };
         debit_property(player, "gold", cost)?;
-        if matches!(theme, "rogue_5" | "rogue_6") {
+        if matches!(theme, "rogue_1" | "rogue_5" | "rogue_6") {
             run_counter_add(state, &["goldSpent"], cost);
         }
         return Ok(());
@@ -459,13 +459,27 @@ fn apply_choice_cost(
         } else {
             amount
         };
-        debit_hp(player, cost, choice.description.contains("至少保留"))?;
+        debit_hp(player, cost, theme == "rogue_1" || choice.description.contains("至少保留"))?;
         if theme == "rogue_5" {
             run_counter_add(state, &["hpSpent"], cost);
         }
         return Ok(());
     }
     if choice.description.contains("希望") {
+        if theme == "rogue_1" {
+            let maximum = player["property"]["population"]["max"].as_i64().unwrap_or(0);
+            let spent = player["property"]["population"]["cost"].as_i64().unwrap_or(0);
+            if amount < 0 || maximum.saturating_sub(spent) < amount {
+                return Err(RuleError::bad_request("希望不足"));
+            }
+            if choice.description.contains("及等量上限") {
+                player["property"]["population"]["max"] = json!(maximum - amount);
+            } else {
+                player["property"]["population"]["cost"] = json!(spent.saturating_add(amount));
+            }
+            run_counter_add(state, &["hopeSpent"], amount);
+            return Ok(());
+        }
         return debit_population(player, amount, choice.description.contains("及等量上限"));
     }
     if choice.description.contains("掷骰次数") {
@@ -1090,7 +1104,15 @@ fn advance_after_exit(
     }
     let recalled = theme == "rogue_6" && (1000..1004).contains(&zone)
         && super::blackstream::take_recall(state, current)?;
-    let next_zone = if theme == "rogue_6" && (1000..1006).contains(&zone) {
+    let returning_to_castle = theme == "rogue_1"
+        && current["map"]["zones"][&zone_key]["id"].as_str()
+            .is_some_and(|id| id.starts_with("portal_zone_"));
+    let next_zone = if returning_to_castle {
+        zone
+    } else if theme == "rogue_1" && (zone >= 6
+        || (zone == 5 && !super::phantom_endings::continues(current))) {
+        return Ok(unchanged);
+    } else if theme == "rogue_6" && (1000..1006).contains(&zone) {
         zone - 998 - i64::from(recalled)
     } else if theme == "rogue_5" {
         super::jiyuan::next_floor(current, zone)
@@ -1146,7 +1168,11 @@ fn advance_after_exit(
         player["state"] = json!("WAIT_MOVE");
         return Ok(LeaveAdvance {map_changed:true,pushes,..unchanged});
     }
-    let (mut generated, truth) = generate_run_zone(state, pkg, theme, next_zone, map_seed)?;
+    let (mut generated, truth) = if returning_to_castle {
+        super::exploration::return_to_castle_floor(state, pkg, zone, map_seed)?
+    } else {
+        generate_run_zone(state, pkg, theme, next_zone, map_seed)?
+    };
     if theme == "rogue_5" {
         super::jiyuan::prepare_floor(current, &mut generated, next_zone);
         super::jiyuan::on_new_floor(state, pkg, current, next_zone)?;
@@ -1155,10 +1181,36 @@ fn advance_after_exit(
         super::jiyuan_progress::record_month_floor(state, pkg, current, next_zone)?;
     }
     let mut map = current.get("map").cloned().unwrap_or_else(|| json!({"zones":{}}));
+    if returning_to_castle {
+        if let Some(nodes) = map["zones"][&zone_key]["nodes"].as_object() {
+            let replacement = &generated["zones"][&zone_key]["nodes"];
+            for (index, node) in nodes {
+                let path = ["rlv2", "current", "map", "zones", &zone_key, "nodes", index];
+                if replacement.get(index).is_none() {
+                    state.remove_value_with_delta(&path)?;
+                } else if let Some(fields) = node.as_object() {
+                    for field in fields.keys().filter(|field| replacement[index].get(*field).is_none()) {
+                        state.remove_value_with_delta(&[
+                            "rlv2", "current", "map", "zones", &zone_key, "nodes", index, field,
+                        ])?;
+                    }
+                }
+            }
+        }
+        crate::ext::ext_remove(state, &["rlv2", "truth", &zone_key])?;
+    }
     merge_generated_zones(&mut map, &generated);
     current["map"] = map;
     player["cursor"] = json!({ "zone": next_zone, "position": null });
-    if zone > 0 {
+    if theme == "rogue_1" && !returning_to_castle {
+        super::phantom_battle::cross_zone(state, player)?;
+    }
+    if theme == "rogue_1" && !returning_to_castle
+        && current["buff"].get("capsule").is_some_and(|capsule| !capsule.is_null()) {
+        current["buff"]["capsule"] = Value::Null;
+        state.set_value(&["rlv2", "current", "buff", "capsule"], Value::Null)?;
+    }
+    if zone > 0 && !returning_to_castle {
         super::collection::pass_zone(state, pkg, now)?;
     }
     if theme == "rogue_5" {
@@ -1240,7 +1292,9 @@ fn advance_after_exit(
     if let Some(truth) = truth {
         crate::ext::ext_set(state, &["rlv2", "truth", &next_zone.to_string()], truth)?;
     }
-    super::training::pass_zone(state, current, zone)?;
+    if !returning_to_castle {
+        super::training::pass_zone(state, current, zone)?;
+    }
     player["state"] = json!(next_state);
     Ok(LeaveAdvance {
         map_changed: true,
@@ -1297,6 +1351,11 @@ fn select_choice_inner(
             state, pkg, &detail, current, choice, now, pool_config.as_ref(),
         );
     }
+    if theme == "rogue_1" && current["player"]["state"].as_str() == Some("INIT") {
+        return super::phantom_opening::choose_support(
+            state, pkg, &detail, current, choice, now, pool_config.as_ref(),
+        );
+    }
     let Some(player) = current.get("player").cloned() else {
         return Err(RuleError::bad_request("当前没有进行中的集成战略对局"));
     };
@@ -1345,8 +1404,6 @@ fn select_choice_inner(
         .and_then(Value::as_str)
         .unwrap_or_default()
         .to_string();
-    let is_incident = event_type == "SCENE"
-        && incident_scene_event_index(&current, &player).as_deref() == Some(event_index.as_str());
     // 普通场景把 scene 放在 content.scene；开局支援事件是 content.initSupport.scene。
     let scene = match event_type.as_str() {
         "GAME_INIT_SUPPORT" => event
@@ -1360,6 +1417,12 @@ fn select_choice_inner(
     let Some(scene) = scene else {
         return Err(RuleError::bad_request("当前场景事件内容缺失"));
     };
+    let phantom_route = theme == "rogue_1"
+        && scene["id"].as_str().is_some_and(super::phantom_endings::route_scene);
+    let is_incident = event_type == "SCENE"
+        && (phantom_route
+            || (theme == "rogue_1" && cursor_node(&current).is_some_and(|(_, node)| node["type"].as_i64() == Some(32)))
+            || incident_scene_event_index(&current, &player).as_deref() == Some(event_index.as_str()));
     let Some(choices) = scene.get("choices").and_then(Value::as_object) else {
         return Err(RuleError::bad_request("当前场景没有可选选项"));
     };
@@ -1518,6 +1581,13 @@ fn select_choice_inner(
         .and_then(Value::as_array)
         .cloned()
         .unwrap_or_default();
+    let phantom_node = if theme == "rogue_1" {
+        cursor_node(&current).and_then(|(_, node)| node["type"].as_i64()).unwrap_or(0)
+    } else {
+        0
+    };
+    let carnival = (phantom_node == 128 && super::phantom_battle::drama_id(&current) == 26)
+        .then(|| player["property"].clone());
     if is_wish {
         dice_rewards = std::mem::take(&mut additional_rewards);
     } else {
@@ -1525,7 +1595,7 @@ fn select_choice_inner(
             let remaining = player["property"]["hp"]["max"].as_i64().unwrap_or(1);
             player["property"]["hp"]["max"] = json!(remaining.saturating_sub(5).max(1));
             clamp_hp_current(&mut player);
-        } else if is_incident
+        } else if is_incident || phantom_node == 128
             || is_portal
             || (theme == "rogue_5" && matches!(choice, "choice_ro5_bosslokk_4" | "choice_ro5_heaven3_1"))
             || (theme == "rogue_6" && (data.description.contains("零件箱容量")
@@ -1533,9 +1603,12 @@ fn select_choice_inner(
         {
             if grid_payment {
                 scrap::consume_by_kind(pkg, &mut current, scrap::Kind::Move, 1, now, None)?;
-            } else if !grid_entry {
+            } else if !grid_entry && !(phantom_node == 128 && super::phantom_battle::drama_id(&current) == 13) {
                 apply_choice_cost(state, pkg, &theme, &mut current, &mut player, &data, now)?;
             }
+        }
+        if let Some(before) = carnival {
+            super::phantom_battle::carnival_refund(&mut player, &before, now, &event_index);
         }
         let previewed_rewards = !additional_rewards.is_empty();
         let mut deterministic_items = if let Some(rewards) = super::jiyuan::story_choice_rewards(choice) {
@@ -1599,6 +1672,11 @@ fn select_choice_inner(
                     }
                 }
             }
+        }
+        if theme == "rogue_1" {
+            super::phantom_battle::scene_rewards(
+                &detail, &mut current, phantom_node, &mut deterministic_items, &mut additional_rewards, now, &event_index,
+            );
         }
         let mut granted_ids = Vec::new();
         if !deterministic_items.is_empty() {
@@ -1679,6 +1757,9 @@ fn select_choice_inner(
                 &mut items,
             )?);
         }
+    }
+    if phantom_route {
+        super::phantom_endings::update_route(&current, &mut player);
     }
     let mut map_changed = false;
     if theme == "rogue_5" {
@@ -2009,7 +2090,19 @@ fn select_choice_inner(
                         map_changed = true;
                     }
                 }
-                if is_incident && !super::jiyuan::choice_battle(choice) {
+                if let Some(stage) = (theme == "rogue_1")
+                    .then(|| super::phantom_endings::event_battle(choice, now, &event_index))
+                    .flatten()
+                {
+                    let (zone, node, ..) = cursor_node_with_index(&current)
+                        .filter(|(_, _, _, _, _, node)| node["type"].as_i64() == Some(32))
+                        .ok_or_else(|| RuleError::bad_request("当前不在傀影事件节点"))?;
+                    if !stage_exists(&detail, stage) {
+                        return Err(RuleError::internal("傀影事件关卡不在内容包中"));
+                    }
+                    current["map"]["zones"][&zone]["nodes"][&node]["stage"] = json!(stage);
+                    map_changed = true;
+                } else if is_incident && !super::jiyuan::choice_battle(choice) {
                     if let (Some(stage), Some((zone_key, node_index, _, _, _, _))) = (
                         incident_battle_stage(&detail, &theme, choice, &data.description),
                         cursor_node_with_index(&current),
@@ -2186,7 +2279,9 @@ fn select_choice_inner(
             }
         }
     }
-    if theme == "rogue_5" && next_state == "WAIT_MOVE" && !pending.is_empty() {
+    if matches!(theme.as_str(), "rogue_1" | "rogue_5")
+        && next_state == "WAIT_MOVE" && !pending.is_empty()
+    {
         next_state = "PENDING";
     }
     player["state"] = json!(next_state);

@@ -457,7 +457,7 @@ fn field_value(
                 Some(Value::Array(values))
             }
         }
-        Kind::VecStr | Kind::VecBool | Kind::VecInt(_) | Kind::VecF32 => {
+        Kind::VecStr | Kind::VecBool | Kind::VecInt(_) | Kind::VecF32 | Kind::VecF64 => {
             let Some(list) = record.list(name) else {
                 return (!record.has(name)).then_some(Value::Null);
             };
@@ -467,6 +467,7 @@ fn field_value(
                     Kind::VecBool => list.bool(index).map(Value::from),
                     Kind::VecInt(_) => list.i64(index).map(Value::from),
                     Kind::VecF32 => list.f32(index).map(Value::from),
+                    Kind::VecF64 => list.f64(index).map(Value::from),
                     _ => None,
                 })
                 .collect::<Option<Vec<_>>>()?;

@@ -12,6 +12,42 @@ fn bank_reward_field_i64(row: &Record<'_>, pascal: &str, camel: &str) -> Option<
 }
 
 const RLV2_BANK_REWARD_TYPE_ENUM: &str = "enum__Torappu_RoguelikeTopicBankRewardType";
+const PHANTOM_BANK_BROKEN: &[&str] = &["rlv2", "run", "bankBroken"];
+
+pub(super) fn open_phantom_bank(
+    state: &mut PlayerState,
+    current: &Value,
+    detail: &Record<'_>,
+    shop: &mut Value,
+    now: i64,
+    event_index: i64,
+) -> Result<(), RuleError> {
+    if current["game"]["mode"].as_str() != Some("NORMAL")
+        && current["game"]["mode"].as_str() != Some("HARD")
+        && current["game"]["mode"].as_str() != Some("EASY")
+    {
+        return Ok(());
+    }
+    let mut bank = state
+        .get(&["rlv2", "outer", "rogue_1", "bank"])
+        .filter(Value::is_object)
+        .unwrap_or_else(|| json!({"show": false, "current": 0, "record": 0, "reward": {}, "totalPut": 0}));
+    let mut rng = SeededRng::new(seed(now, "rogue_1", &format!("bank-open|{event_index}")));
+    let already_open = bank["show"].as_bool() == Some(true);
+    if !already_open && !rng_chance(&mut rng, 0.30) {
+        return Ok(());
+    }
+    if !already_open {
+        bank["show"] = json!(true);
+        state.set_value(&["rlv2", "outer", "rogue_1", "bank"], bank.clone())?;
+    }
+    let max = detail.table("GameConst").and_then(|row| row.i64("BankMaxGold")).unwrap_or(999);
+    shop["bank"]["open"] = json!(true);
+    shop["bank"]["canPut"] = json!(crate::ext::ext_get_i64(state, PHANTOM_BANK_BROKEN) != Some(1)
+        && bank["current"].as_i64().unwrap_or(0) < max);
+    shop["bank"]["canWithdraw"] = json!(bank["reward"]["bank_reward_3"].as_i64() == Some(1));
+    Ok(())
+}
 
 fn bank_reward_type(pkg: &Package, row: &Record<'_>) -> String {
     if let Some(value) = bank_reward_field_str(row, "RewardType", "rewardType") {
@@ -54,7 +90,7 @@ pub fn bank_put(state: &mut PlayerState, pkg: &Package, now: i64) -> Result<bool
         .and_then(|game| game.get("mode"))
         .and_then(Value::as_str)
         .unwrap_or_default();
-    if mode == "MONTH_TEAM" {
+    if mode == "MONTH_TEAM" || (theme == "rogue_1" && mode == "CHALLENGE") {
         return Ok(false);
     }
     let Some(mut player) = current.get("player").cloned() else {
@@ -104,7 +140,7 @@ pub fn bank_put(state: &mut PlayerState, pkg: &Package, now: i64) -> Result<bool
         .unwrap_or_else(|| json!({ "show": false, "current": 0, "record": 0, "reward": {} }));
     let bank_max = detail
         .table("GameConst")
-        .and_then(|consts| consts.i64("bankMaxGold"))
+        .and_then(|consts| consts.i64("BankMaxGold"))
         .filter(|value| *value > 0)
         .unwrap_or(999);
     let deposited = bank.get("current").and_then(Value::as_i64).unwrap_or(0);
@@ -129,8 +165,9 @@ pub fn bank_put(state: &mut PlayerState, pkg: &Package, now: i64) -> Result<bool
         .unwrap_or_default();
 
     let inventory_before = current.get("inventory").cloned();
-    let mut can_withdraw = rewards.contains_key("bank_reward_1");
-    let mut can_battle = rewards.contains_key("bank_reward_2");
+    let phantom = theme == "rogue_1";
+    let mut can_withdraw = rewards.contains_key(if phantom { "bank_reward_3" } else { "bank_reward_1" });
+    let mut can_battle = !phantom && rewards.contains_key("bank_reward_2");
     if let Some(rows) = detail.list("BankRewards") {
         for i in 0..rows.len() {
             let Some(row) = rows.table(i) else { continue };
@@ -139,7 +176,7 @@ pub fn bank_put(state: &mut PlayerState, pkg: &Package, now: i64) -> Result<bool
                 bank_reward_field_i64(&row, "UnlockGoldCnt", "unlockGoldCnt").unwrap_or(i64::MAX);
             let reward_type = bank_reward_type(pkg, &row);
             let relic_unlock = theme == "rogue_6" && reward_type == "UNLOCK_ITEM";
-            let progress = if relic_unlock { record } else { total_put };
+            let progress = if relic_unlock || phantom { record } else { total_put };
             if reward_id.is_empty() || progress < threshold || rewards.contains_key(&reward_id) {
                 continue;
             }
@@ -147,6 +184,19 @@ pub fn bank_put(state: &mut PlayerState, pkg: &Package, now: i64) -> Result<bool
             match reward_type.as_str() {
                 "UNLOCK_WITHDRAW" => can_withdraw = true,
                 "UNLOCK_SHOP_BATTLE" => can_battle = true,
+                "UNLOCK_ITEM" if phantom => {
+                    let relic = match reward_id.as_str() {
+                        "bank_reward_2" => Some("rogue_1_relic_r13"),
+                        "bank_reward_4" => Some("rogue_1_relic_q28"),
+                        _ => None,
+                    };
+                    if let Some(relic) = relic {
+                        let path = ["rlv2", "outer", &theme, "collect", "relic", relic];
+                        if state.get_i64(&[path[0], path[1], path[2], path[3], path[4], path[5], "state"]).unwrap_or(0) < 1 {
+                            state.set_value(&path, json!({"state": 1, "progress": null}))?;
+                        }
+                    }
+                }
                 "UNLOCK_ITEM" if !relic_unlock => {
                     let desc = bank_reward_field_str(&row, "Desc", "desc").unwrap_or_default();
                     let name = desc
@@ -172,7 +222,15 @@ pub fn bank_put(state: &mut PlayerState, pkg: &Package, now: i64) -> Result<bool
         status.insert("bankPut".into(), json!(put + 1));
     }
     if let Some(bank_view) = shop.get_mut("bank").and_then(Value::as_object_mut) {
-        bank_view.insert("canPut".into(), json!(next_current < bank_max));
+        let mut broken = false;
+        if phantom {
+            let mut rng = SeededRng::new(seed(now, &theme, &format!("bank-put|{event_index}|{total_put}")));
+            broken = rng_chance(&mut rng, 0.05);
+            if broken {
+                crate::ext::ext_set_i64(state, PHANTOM_BANK_BROKEN, 1)?;
+            }
+        }
+        bank_view.insert("canPut".into(), json!(next_current < bank_max && !broken));
         bank_view.insert("canWithdraw".into(), json!(can_withdraw));
     }
     shop["canBattle"] = json!(can_battle);
@@ -234,7 +292,7 @@ pub fn bank_withdraw(
         .and_then(|game| game.get("mode"))
         .and_then(Value::as_str)
         .unwrap_or_default();
-    if mode == "MONTH_TEAM" {
+    if mode == "MONTH_TEAM" || (theme == "rogue_1" && mode == "CHALLENGE") {
         return Ok(false);
     }
     let Some(mut player) = current.get("player").cloned() else {

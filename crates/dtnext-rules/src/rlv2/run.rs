@@ -44,7 +44,7 @@ fn create_game_inner(
     let requested_mode = normalize_mode_name(args.mode.as_str())
         .ok_or_else(|| RuleError::bad_request(format!("未知集成战略模式：{}", args.mode)))?;
     let mut mode = requested_mode;
-    if !matches!(theme, "rogue_5" | "rogue_6") && mode == "CHALLENGE"
+    if !matches!(theme, "rogue_1" | "rogue_5" | "rogue_6") && mode == "CHALLENGE"
         && find_init_row(
             &detail,
             mode,
@@ -66,6 +66,9 @@ fn create_game_inner(
             args.mode, args.mode_grade
         )));
     };
+    if theme == "rogue_1" {
+        super::phantom_opening::check_entry(state, pkg, &detail, args, mode, now)?;
+    }
     let practitioner = if theme == "rogue_6" {
         super::blackstream_opening::check_entry(state, pkg, &detail, args, mode, now)?
     } else if theme == "rogue_5" {
@@ -73,7 +76,9 @@ fn create_game_inner(
     } else {
         None
     };
-    let previous = (theme != "rogue_6").then(|| state.get(&["rlv2", "current", "player", "property"])).flatten();
+    let previous = (!matches!(theme, "rogue_1" | "rogue_6"))
+        .then(|| state.get(&["rlv2", "current", "player", "property"]))
+        .flatten();
     ensure_outer_theme(state, pkg, theme, &detail, &init)?;
     if theme == "rogue_6" && mode == "NORMAL" {
         super::monthly::initialise_missions(state, pkg, now)?;
@@ -100,7 +105,11 @@ fn create_game_inner(
     game.insert("modeGrade".into(), json!(args.mode_grade));
     game.insert(
         "equivalentGrade".into(),
-        json!(equivalent_grade(&detail, mode, args.mode_grade)),
+        json!(if theme == "rogue_1" && matches!(mode, "MONTH_TEAM" | "CHALLENGE") {
+            2
+        } else {
+            equivalent_grade(&detail, mode, args.mode_grade)
+        }),
     );
     if let Some(activity) = args.activity_id.as_deref().filter(|a| !a.is_empty()) {
         game.insert("activity".into(), json!(activity));
@@ -111,6 +120,8 @@ fn create_game_inner(
     let mut game = Value::Object(game);
     let pending = if theme == "rogue_6" {
         super::blackstream_opening::prepare(state, pkg, &detail, &init, &mut game, pool_config, practitioner)?
+    } else if theme == "rogue_1" {
+        super::phantom_opening::prepare(state, pkg, &detail, &init, &mut game, now, pool_config)?
     } else {
         let (pending, outer) = legacy_opening_pending(
             state, pkg, theme, mode, &detail, &init, now, pool_config, practitioner.as_ref(),
@@ -134,11 +145,24 @@ fn create_game_inner(
     });
 
     let unlocked = state.get(&["rlv2", "outer", theme, "buff", "unlocked"]);
+    if theme == "rogue_1" && mode == "CHALLENGE" {
+        if let Some(mission) = super::phantom_opening::opening_mission(&detail, args.predefined_id.as_deref().unwrap_or_default()) {
+            player["innerMission"] = mission;
+        }
+    }
     if theme == "rogue_6" {
         player["property"]["hpShowState"] = json!("NORMAL");
         super::development::apply_initial(pkg, unlocked.as_ref(), &mut player);
     } else {
         player["hpShowState"] = json!("NORMAL");
+        if theme == "rogue_1" {
+            if player["property"]["hp"]["max"] == 0 {
+                player["property"]["hp"]["max"] = player["property"]["hp"]["current"].clone();
+            }
+            if matches!(mode, "NORMAL" | "EASY") {
+                super::development::apply_phantom_initial(pkg, unlocked.as_ref(), &mut player);
+            }
+        }
     }
     if theme == "rogue_5" {
         super::development::apply_jiyuan_initial(pkg, unlocked.as_ref(), &mut player);
@@ -384,6 +408,9 @@ pub fn choose_initial_relic(
     else {
         return Ok(());
     };
+    if theme == "rogue_1" && event_index != 0 {
+        return Err(RuleError::bad_request("请先完成当前古堡开局步骤"));
+    }
     let Some(relic) = pending[event_index]
         .get("content")
         .and_then(|c| c.get("initRelic"))
@@ -459,6 +486,11 @@ pub fn choose_initial_relic(
                     if let Some(obj) = property.as_object_mut() {
                         obj.insert("maxLevel".into(), json!(cur + up));
                     }
+                }
+                "item_cover_set"
+                    if theme == "rogue_1" && buff.text("id").as_deref() == Some("rogue_1_hp") => {
+                    let hp = buff.num("count").unwrap_or(1.0) as i64;
+                    property["hp"] = json!({"current":hp,"max":hp});
                 }
                 "immediate_reward" => {
                     let (Some(id), Some(amount)) = (buff.text("id"), buff.num("count")) else {
@@ -549,7 +581,7 @@ pub fn choose_initial_explore_tool(
     Ok(true)
 }
 
-/// 准备阶段取消黑流树海对局，正式探索放弃时生成 GAME_SETTLE。
+/// 准备阶段可直接取消，正式探索放弃时生成 GAME_SETTLE。
 pub fn give_up_game(
     state: &mut PlayerState,
     pkg: &Package,
@@ -558,10 +590,15 @@ pub fn give_up_game(
     let Some(theme) = current_theme(state) else {
         return Ok(GiveUpOutcome::NoRun);
     };
-    if theme == "rogue_6"
+    if matches!(theme.as_str(), "rogue_1" | "rogue_6")
         && state.get(&["rlv2", "current", "player", "state"]).as_ref().and_then(Value::as_str) == Some("INIT")
     {
-        super::blackstream_opening::abort(state)?;
+        if matches!(theme.as_str(), "rogue_1") {
+            crate::ext::ext_remove(state, &["rlv2", "run"])?;
+            crate::rlv2_settle::clear_current(state)?;
+        } else {
+            super::blackstream_opening::abort(state)?;
+        }
         return Ok(GiveUpOutcome::Cleared);
     }
     let summary = crate::rlv2_settle::build_summary(state, pkg, now, 0)?;

@@ -247,10 +247,14 @@ pub(super) fn grant_reward_item(
     let count = item.get("count").and_then(Value::as_i64).unwrap_or(1);
     let actual = item.get("_actual_id").and_then(Value::as_str);
     let kind = roguelike_item_type(pkg, detail, id).unwrap_or_else(|| "NONE".to_string());
+    let phantom_exploring = theme == "rogue_1" && player["state"] != "INIT";
     match kind.as_str() {
         "GOLD" => {
             add_property_i64(player, "gold", count);
-            if matches!(theme, "rogue_5" | "rogue_6") && count < 0 {
+            if phantom_exploring && count > 0 {
+                run_counter_add(state, &["goldGained"], count);
+            }
+            if (matches!(theme, "rogue_5" | "rogue_6") || phantom_exploring) && count < 0 {
                 run_counter_add(state, &["goldSpent"], count.saturating_neg());
             }
             if theme == "rogue_5" && count > 0 {
@@ -259,14 +263,16 @@ pub(super) fn grant_reward_item(
         }
         "HP" => {
             add_hp(player, "current", count);
-            clamp_hp_current(player);
+            if theme != "rogue_1" || player["property"]["hp"]["max"].as_i64().unwrap_or(0) > 0 {
+                clamp_hp_current(player);
+            }
         }
         "HPMAX" => {
             add_hp(player, "current", count);
             add_hp(player, "max", count);
         }
         "POPULATION" => {
-            if theme == "rogue_6" && count > 0 {
+            if (theme == "rogue_6" || phantom_exploring) && count > 0 {
                 run_counter_add(state, &["hopeGained"], count);
             }
             let key = if count >= 0 { "max" } else { "cost" };
@@ -305,7 +311,7 @@ pub(super) fn grant_reward_item(
                     exp -= row.exp;
                     level += 1;
                     if row.population_up != 0 {
-                        if theme == "rogue_6" {
+                        if theme == "rogue_6" || phantom_exploring {
                             run_counter_add(state, &["hopeGained"], row.population_up);
                         }
                         if let Some(pop) = property
@@ -386,6 +392,27 @@ pub(super) fn grant_reward_item(
                 }
                 if theme == "rogue_5" && count > 0 {
                     super::jiyuan::on_story_relic(current, player, id);
+                }
+                if theme == "rogue_1" && count > 0 {
+                    if phantom_exploring {
+                        run_counter_add(state, &["gainedRelics"], 1);
+                    }
+                    for buff in relic_buffs(pkg, theme, id).into_iter().flatten() {
+                        if buff.key != "immediate_reward" {
+                            continue;
+                        }
+                        let (Some(resource), Some(amount)) = (buff.text("id"), buff.num("count")) else { continue };
+                        match roguelike_item_type(pkg, detail, &resource).as_deref() {
+                            Some("HP") => apply_resource_gain(&mut player["property"], &resource, amount as i64),
+                            Some("GOLD" | "POPULATION" | "SQUAD_CAPACITY" | "EXP") => {
+                                pushes.extend(grant_reward_item(
+                                    state, pkg, theme, detail, player, current,
+                                    &json!({"id":resource,"count":amount as i64}), now,
+                                )?);
+                            }
+                            _ => {}
+                        }
+                    }
                 }
             }
             if count > 0 {
@@ -503,6 +530,15 @@ pub(super) fn grant_reward_item(
                 super::add_shop_fragment(current, theme, id, now);
             }
         }
+        "ACTIVE_TOOL" if theme == "rogue_1" && count > 0 => {
+            add_active_tool(current, id, now);
+            super::phantom_battle::record_collection(state, "activeTool", "activeToolsList", id)?;
+            run_counter_add(state, &["activeTools"], 1);
+        }
+        "ACTIVE_TOOL" if theme == "rogue_5" && count > 0 => {
+            add_active_tool(current, id, now);
+            run_counter_add(state, &["activeTools"], 1);
+        }
         "ACTIVE_TOOL" if theme == "rogue_6" && count > 0 => {
             add_active_tool(current, id, now);
             super::blackstream_relic_archive::mark_attained(state, pkg, current, id, now)?;
@@ -544,10 +580,14 @@ pub(super) fn grant_reward_item(
         "CAPSULE" => {
             if !id.is_empty() {
                 if let Some(buff) = current.get_mut("buff").and_then(Value::as_object_mut) {
-                    buff.insert(
-                        "capsule".into(),
-                        json!({ "id": id, "ts": now, "active": false }),
-                    );
+                    let mut capsule = json!({ "id": id, "ts": now, "active": false });
+                    if theme == "rogue_1" && count > 0 {
+                        let id = actual.unwrap_or(id);
+                        let number = super::phantom_battle::record_collection(state, "capsule", "capsules", id)?;
+                        capsule["id"] = json!(id);
+                        capsule["ei"] = json!(number);
+                    }
+                    buff.insert("capsule".into(), capsule);
                     if count > 0 {
                         super::collection::gain_item(state, pkg, now, "CAPSULE")?;
                     }
@@ -562,6 +602,9 @@ pub(super) fn grant_reward_item(
         }
         "NONE" | "BAND" | "GROW_POINT" | "RL_BP" | "RL_GP" => {}
         _ => consumable_add(current, id, count),
+    }
+    if phantom_exploring {
+        super::phantom_opening::refresh_mission(state, pkg, player);
     }
     Ok(pushes)
 }
@@ -634,13 +677,22 @@ pub fn choose_battle_reward(
         return Ok((false, Vec::new()));
     };
     // QA19 M1：sub 必须精确命中组内 item；不允许回退 items.first()（参考实现 reward.ts:21-22 不匹配即 no-op）。
-    let Some(item) = items
+    let Some(mut item) = items
         .iter()
         .find(|item| item.get("sub").and_then(Value::as_i64) == Some(sub))
         .cloned()
     else {
         return Ok((false, Vec::new()));
     };
+    if theme == "rogue_1" && item["_actual_id"].as_str() == Some("1234") {
+        let group = index.to_string();
+        let path = ["rlv2", "run", "dramaRewards", &group];
+        let actual = crate::ext::ext_get(state, &path)
+            .filter(Value::is_string)
+            .ok_or_else(|| RuleError::bad_request("当前剧目奖励已失效"))?;
+        item["_actual_id"] = actual;
+        crate::ext::ext_remove(state, &path)?;
+    }
     if let Some(group) = pending[pos]
         .get_mut("content")
         .and_then(|c| c.get_mut("battleReward"))
@@ -661,6 +713,9 @@ pub fn choose_battle_reward(
         &item,
         now,
     )?;
+    if theme == "rogue_1" {
+        super::phantom_endings::update_route(&current, &mut player);
+    }
     // 漂流秘匣：选到 LOCKED_TREASURE 立刻开一次 g9 骰子（抓包 302/324：sub=1 的
     // rogue_2_treasure → count-1 且 pending[0]=DICE group9）；次数不足则不掷。
     let treasure = roguelike_item_type(
@@ -787,6 +842,9 @@ fn finish_battle_reward_inner(
         .unwrap_or_default()
         .to_string();
     pending.remove(pos);
+    if theme == "rogue_1" {
+        crate::ext::ext_remove(state, &["rlv2", "run", "dramaRewards"])?;
+    }
     let still_pending = !pending.is_empty();
     player["pending"] = Value::Array(pending);
     player["state"] = json!(if still_pending {

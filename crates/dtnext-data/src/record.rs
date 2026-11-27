@@ -154,7 +154,7 @@ impl<'a> Record<'a> {
                 let class_name = field.class.as_deref()?;
                 Some(self.schema.class(class_name)?)
             }
-            Kind::VecStr | Kind::VecF32 | Kind::VecBool | Kind::VecInt(_) => None,
+            Kind::VecStr | Kind::VecF32 | Kind::VecF64 | Kind::VecBool | Kind::VecInt(_) => None,
             _ => return None,
         };
         List::new(self.buf, pos, field.kind, class, self.schema)
@@ -268,6 +268,14 @@ impl<'a> List<'a> {
         self.buf.get(self.elem_pos(i)?).map(|b| *b != 0)
     }
 
+    pub fn f64(&self, i: usize) -> Option<f64> {
+        if self.kind != Kind::VecF64 {
+            return None;
+        }
+        let pos = self.elem_pos(i)?;
+        Some(f64::from_le_bytes(self.buf.get(pos..pos + 8)?.try_into().ok()?))
+    }
+
     pub fn table(&self, i: usize) -> Option<Record<'a>> {
         if self.kind != Kind::VecTable {
             return None;
@@ -283,6 +291,7 @@ fn elem_stride(kind: Kind) -> Option<usize> {
         Kind::VecStr | Kind::VecTable => 4,
         Kind::VecBool => 1,
         Kind::VecF32 => 4,
+        Kind::VecF64 => 8,
         Kind::VecInt(width) => width as usize,
         _ => return None,
     })

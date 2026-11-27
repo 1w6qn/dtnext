@@ -18,6 +18,9 @@ pub fn finish_event(state: &mut PlayerState, pkg: &Package, now: i64) -> Result<
     if theme == "rogue_6" {
         return super::blackstream_opening::finish_event(state, pkg, now);
     }
+    if theme == "rogue_1" && super::phantom_opening::finish_initial_event(state, pkg, now)? {
+        return Ok(Vec::new());
+    }
     let Some(mut player) = state.get(&["rlv2", "current", "player"]) else {
         return Err(RuleError::bad_request("当前没有进行中的集成战略对局"));
     };
@@ -74,7 +77,9 @@ pub fn finish_event(state: &mut PlayerState, pkg: &Package, now: i64) -> Result<
             &["rlv2", "truth", "1"],
             truth.clone().unwrap_or(Value::Null),
         )?;
-        reveal_entry_layer(state, "1", &mut map, vision_value(&module))?;
+        if theme != "rogue_1" {
+            reveal_entry_layer(state, "1", &mut map, vision_value(&module))?;
+        }
     }
     let (next_state, next_pending, next_seq) = if theme == "rogue_3" {
         (
@@ -93,6 +98,10 @@ pub fn finish_event(state: &mut PlayerState, pkg: &Package, now: i64) -> Result<
     player["cursor"] = json!({"zone":1,"position":null});
     player["trace"] = json!([]);
     player["pending"] = Value::Array(next_pending);
+    if theme == "rogue_1" {
+        crate::ext::ext_set_i64(state, &["rlv2", "run", "exploring"], 1)?;
+        crate::ext::ext_set_i64(state, &["rlv2", "run", "items"], 0)?;
+    }
     state.set_value(&["rlv2", "current", "player"], player)?;
     state.set_value(&["rlv2", "current", "map"], map)?;
     state.set_value(&["rlv2", "current", "module"], module)?;
@@ -697,6 +706,11 @@ pub(super) fn move_to_event(
     super::portal::visit_sky(state, &mut current, zone, &node_index, false)?;
     // 落点事件（BATTLE_SHOP / SCENE）。银行档位从 outer[theme].bank.reward 读。
     let event_index = next_event_index(state)?;
+    let phantom_before = (theme == "rogue_1")
+        .then(|| (current["buff"].clone(), current["inventory"].clone()));
+    if theme == "rogue_1" {
+        super::phantom_battle::node_enter(state, pkg, &detail, &mut current, zone, node_type, now, event_index)?;
+    }
     let reward_keys = state
         .get(&["rlv2", "outer", &theme, "bank", "reward"])
         .and_then(|value| {
@@ -752,6 +766,10 @@ pub(super) fn move_to_event(
                 0,
                 pool_config.as_ref(),
             );
+            if theme == "rogue_1" {
+                super::trader::open_phantom_bank(state, &current, &detail, &mut shop, now, event_index)?;
+                super::phantom_battle::enter_shop(state, pkg, &mut current, &detail, &mut shop, now, event_index)?;
+            }
             if theme == "rogue_6" {
                 let lost = super::shop::configure_rl06_shop(
                     state,
@@ -797,6 +815,10 @@ pub(super) fn move_to_event(
                 .or_else(|| super::blackstream_story::stage_scene(state, &current, &target, node_type))
         } else if theme == "rogue_5" {
             super::jiyuan::scene(state, &current, zone, &node_index, node_type)
+        } else if theme == "rogue_1" {
+            super::phantom_endings::scene(
+                state, &current, zone, node_type, &node_index, pool_config.as_ref(),
+            )?
         } else { None };
         let duel_scene = if theme == "rogue_6" && node_type == 262_144 {
             match target["stage"].as_str() {
@@ -911,10 +933,14 @@ pub(super) fn move_to_event(
     }
     // 官方 delta 只带被改动的 current 分区（player/map，锁路时再加 inventory），
     // 逐个路径写回；整块写 current 会让 delta 带出全部 8 个分区。
-    let player = current
+    let mut player = current
         .get("player")
         .cloned()
         .ok_or_else(|| RuleError::bad_request("当前没有进行中的集成战略对局"))?;
+    if theme == "rogue_1" {
+        super::monthly::visit_node(state, pkg, node_type);
+        super::phantom_opening::refresh_mission(state, pkg, &mut player);
+    }
     state.set_value(&["rlv2", "current", "player"], player)?;
     let map = current
         .get("map")
@@ -946,6 +972,14 @@ pub(super) fn move_to_event(
         }
         super::training::nonbattle_node(state, &current, zone, &node_index, node_type)?;
         super::jiyuan_progress::update_challenge(state, pkg)?;
+    }
+    if let Some((buff, inventory)) = phantom_before {
+        if current["buff"] != buff {
+            state.set_value(&["rlv2", "current", "buff"], current["buff"].clone())?;
+        }
+        if current["inventory"] != inventory {
+            state.set_value(&["rlv2", "current", "inventory"], current["inventory"].clone())?;
+        }
     }
     Ok(())
 }
@@ -1038,6 +1072,26 @@ pub(super) fn generate_run_zone(
     zone: i64,
     seed: u64,
 ) -> Result<(Value, Option<Value>), RuleError> {
+    generate_run_zone_inner(state, pkg, theme, zone, seed, false)
+}
+
+pub(super) fn return_to_castle_floor(
+    state: &mut PlayerState,
+    pkg: &Package,
+    zone: i64,
+    seed: u64,
+) -> Result<(Value, Option<Value>), RuleError> {
+    generate_run_zone_inner(state, pkg, "rogue_1", zone, seed, true)
+}
+
+fn generate_run_zone_inner(
+    state: &mut PlayerState,
+    pkg: &Package,
+    theme: &str,
+    zone: i64,
+    seed: u64,
+    returning: bool,
+) -> Result<(Value, Option<Value>), RuleError> {
     let config = crate::ext::ext_get(state, &["rlv2", "run", "mapConfigV1"])
         .as_ref()
         .map(|snapshot| crate::rlv2_map::RunMapConfig::from_snapshot(theme, snapshot))
@@ -1051,8 +1105,24 @@ pub(super) fn generate_run_zone(
     } else {
         Default::default()
     };
-    let (mut generated, mut truth) =
-        crate::rlv2_map::generate_zone(pkg, theme, zone, seed, config.as_ref(), rogue5_options)?;
+    let castle = if theme == "rogue_1" {
+        Some(state.get(&["rlv2", "current"])
+            .ok_or_else(|| RuleError::internal("古堡对局状态缺失"))?)
+    } else {
+        None
+    };
+    let (mut generated, mut truth) = if let Some(current) = castle.as_ref() {
+        let detail = pkg.record(RLV2_TABLE, RLV2_DETAILS, theme)
+            .ok_or_else(|| RuleError::internal("古堡内容包缺失"))?;
+        let grade = current.pointer("/game/equivalentGrade").and_then(Value::as_i64).unwrap_or(0);
+        let predefined = current.pointer("/game/predefined").and_then(Value::as_str);
+        let generated = crate::rlv2_map::generate_castle_zone(
+            &detail, zone, seed, config.as_ref(), grade, predefined, returning,
+        )?;
+        (generated, None)
+    } else {
+        crate::rlv2_map::generate_zone(pkg, theme, zone, seed, config.as_ref(), rogue5_options)?
+    };
     if let Some(pool_config) = pool_config.as_ref() {
         if let Some(detail) = pkg.record(RLV2_TABLE, RLV2_DETAILS, theme) {
             crate::rlv2_map::apply_stage_pool_config(
@@ -1065,6 +1135,10 @@ pub(super) fn generate_run_zone(
                 pool_config,
             );
         }
+    }
+    if let Some(current) = castle.as_ref() {
+        super::phantom_endings::set_floor_boss(current, &mut generated, zone);
+        truth = crate::rlv2_map::mask_castle_zone(&mut generated, zone);
     }
     Ok((generated, truth))
 }
@@ -1213,6 +1287,16 @@ pub(super) fn recompute_fog(
     let Some(truth) = truth_zone(state, zone_key) else {
         return Ok(false);
     };
+    if current_theme(state).as_deref() == Some("rogue_1") {
+        let Some(zone) = map.get_mut("zones").and_then(|zones| zones.get_mut(zone_key)) else {
+            return Ok(false);
+        };
+        let position = zone["nodes"].as_object().into_iter().flat_map(Map::values)
+            .filter(|node| node.get("fts").is_some())
+            .max_by_key(|node| (node["fts"].as_i64().unwrap_or(0), node_pos_x(node)))
+            .and_then(|node| node.get("pos")).cloned();
+        return Ok(crate::rlv2_map::refresh_castle_fog(zone, &truth, position.as_ref()));
+    }
     let truth_nodes = truth
         .get("nodes")
         .and_then(Value::as_object)

@@ -15,7 +15,7 @@
 //! - rogue_4/5/6 缺少足量官服地图快照；rogue_6 使用已溯源的构造表。
 //! - rogue_3 迷雾统一按「起点列之外全部未探明」处理（抓包 res_1061 的 x1 已揭示取决于 module.vision，
 //!   本切片不实现 vision 推进）。
-//! - rogue_1 的幻觉 variation 不生成；rogue_2 variation 局按抓包补
+//! - rogue_2 variation 局按抓包补
 //!   1 条跨列 key 边（0→(1,y)），variation 取抓包出现的两个 id。
 //! - 跨列 dy 允许大于 1（抓包规则），不是参考实现的「y-1/y/y+1」。
 
@@ -25,9 +25,11 @@ use serde_json::{Map, Value, json};
 use crate::RuleError;
 use crate::rlv2_pools::{PoolKind, RunPoolConfig};
 
+mod castle;
 mod config;
 mod rogue5;
 pub mod rogue6;
+pub(crate) use castle::{generate_castle_zone, mask_castle_zone, refresh_castle_fog};
 use config::FloorConfig;
 pub use config::{MapConfig, RunMapConfig};
 pub(crate) use rogue5::Rogue5FloorOptions;
@@ -155,7 +157,6 @@ pub(crate) fn generate_zone(
     let mist = theme == "rogue_3" && (zone == 1 || override_rules.is_some());
     if zone == 1 {
         let grid = match theme {
-            "rogue_1" => grid_rogue1(&detail, seed, rules),
             "rogue_2" => grid_rogue2(&detail, seed, rules),
             "rogue_3" => grid_rogue3(&detail, seed, rules),
             "rogue_4" => grid_rogue4(&detail, seed, rules),
@@ -167,7 +168,6 @@ pub(crate) fn generate_zone(
     // 第 >=2 层：先按 (theme, zone) 派生层内种子，生成器内部所有键控 RNG 都以此 seed 为根。
     let seed = fnv1a(seed, &format!("map|zone|{theme}|{zone}"));
     let grid = match theme {
-        "rogue_1" => grid_rogue1_zone(&detail, zone, seed, rules),
         "rogue_2" => grid_rogue2_zone(&detail, zone, seed, rules),
         "rogue_3" => grid_rogue3_zone(&detail, zone, seed, rules),
         "rogue_4" => grid_rogue4_zone(&detail, zone, seed, rules),
@@ -435,8 +435,10 @@ pub(crate) fn apply_stage_pool_config(
         } else {
             continue;
         };
-        // RL05/06 首领来自剧情线路，不能被通用池换成另一结局。
-        if (matches!(theme, "rogue_5" | "rogue_6") && kind == PoolKind::StageBoss) || !config.has_pool(kind) {
+        // 剧情线路指定的首领不能被通用池换成另一结局。
+        let story_boss = matches!(theme, "rogue_5" | "rogue_6")
+            || (theme == "rogue_1" && zone >= 5);
+        if (story_boss && kind == PoolKind::StageBoss) || !config.has_pool(kind) {
             continue;
         }
         let prefix_kind = match kind {
@@ -445,7 +447,9 @@ pub(crate) fn apply_stage_pool_config(
             PoolKind::StageNormal => "n",
             _ => continue,
         };
-        let pool = if theme == "rogue_5" && matches!(zone, 6 | 7) {
+        let pool = if theme == "rogue_1" && kind == PoolKind::StageBoss {
+            castle::midgame_boss_pool(detail)
+        } else if theme == "rogue_5" && matches!(zone, 6 | 7) {
             rogue5::battle_pool(detail, zone, prefix_kind)
         } else {
             stage_pool(detail, &format!("ro{}_{prefix_kind}_{zone}_", theme_number(theme)))
@@ -827,12 +831,7 @@ fn pick_uniform(rng: &mut Rng, types: &[i64], rules: &FloorConfig) -> i64 {
 
 fn column_weights(theme: &str, zone: i64) -> &'static [(i64, i64)] {
     match (theme, zone) {
-        ("rogue_1", 1) => &[
-            (BATTLE_NORMAL, 60),
-            (BATTLE_ELITE, 15),
-            (INCIDENT, 20),
-            (TREASURE, 20),
-        ],
+        ("rogue_1", 1..=5) => castle::node_weights(zone),
         ("rogue_2", 1) => &[
             (BATTLE_NORMAL, 60),
             (BATTLE_ELITE, 15),
@@ -845,16 +844,6 @@ fn column_weights(theme: &str, zone: i64) -> &'static [(i64, i64)] {
             (BATTLE_ELITE, 15),
             (INCIDENT, 20),
             (ENTERTAINMENT, 10),
-        ],
-        ("rogue_1", 2..=5) => &[
-            (BATTLE_NORMAL, 60),
-            (BATTLE_ELITE, 15),
-            (INCIDENT, 20),
-            (TREASURE, 20),
-            (REST, 20),
-            (SHOP, 10),
-            (ENTERTAINMENT, 10),
-            (UNKNOWN, 10),
         ],
         ("rogue_2", 2..) => &[
             (BATTLE_NORMAL, 60),
@@ -883,30 +872,6 @@ fn column_weights(theme: &str, zone: i64) -> &'static [(i64, i64)] {
         ],
         _ => &[],
     }
-}
-
-/// rogue_1：6 列 13 节点；x0 起点战斗，x5 SHOP 终点。
-fn grid_rogue1(detail: &Record<'_>, seed: u64, rules: &FloorConfig) -> Grid {
-    let mut grid = Grid::new(seed, "1", 1, 1, vec![1, 3, 1, 4, 3, 1], None);
-    // 抓包 res_2087 唯一样本：variation 恒 ["variation_1"]（幻觉层）。
-    grid.variation = vec![String::from("variation_1")];
-    let normal = stage_pool(detail, "ro1_n_1_");
-    let mut rng = Rng::new(seed, "map|normal_stage|rogue_1|1|0|0");
-    grid.set_type(0, 0, BATTLE_NORMAL);
-    if let Some(stage) = pick_stage(&mut rng, &normal) {
-        grid.set_stage(0, 0, stage);
-    }
-    for x in 1..=4 {
-        for y in 0..grid.heights[x] {
-            let mut rng = Rng::new(seed, &format!("map|node_type|rogue_1|1|{x}|{y}"));
-            let ty = pick_weighted(&mut rng, column_weights("rogue_1", 1), rules);
-            grid.set_type(x, y, ty);
-        }
-    }
-    grid.set_type(5, 0, SHOP);
-    grid.set_zone_end(5, 0);
-    grid.build_edges(false, Vertical::None, rules);
-    grid
 }
 
 /// rogue_2：5 列 7/9 节点；x0 起点战斗，x4 BATTLE_SHOP 终点；variation 局多 1 条跨列 key 边。
@@ -1078,7 +1043,6 @@ fn grid_rogue4(detail: &Record<'_>, seed: u64, rules: &FloorConfig) -> Grid {
 // 证据与置信度：
 // - rogue_2/rogue_3 的列数、每列节点数、层尾类型与节点类型集合有官方抓包
 //   （tmp/movescene/pairs.json，51 份全量 zones 快照：rogue_2 zone_2..5/7、rogue_3 zone_2..5）；
-// - rogue_1 层排布取参考实现 phantom-rules.ts:219-251（PRTS 转述），抓包只有 zone_1；
 // - rogue_4 取参考实现 sarkaz-layout.ts:69-177（PRTS「区域」表），无官方抓包；
 //
 // 与参考实现的已知偏差（见 tmp/s180/NOTES.md）：
@@ -1087,8 +1051,7 @@ fn grid_rogue4(detail: &Record<'_>, seed: u64, rules: &FloorConfig) -> Grid {
 //   样本里没有层中 BOSS，故按抓包剔除）；
 // - rogue_2/rogue_3/rogue_4 的 edition/relic 改写（结局首领、zoneRefresh、unlock_node）
 //   不改写节点类型，留给 rlv2.rs 的后续切片；
-// - rogue_2 的 variation（大群的呼唤）与 rogue_1 的幻觉 variation 在 2..7 层恒为空数组
-//   （variation 判定依赖难度/分队，不在本切片的纯函数范围内）。
+// - rogue_2 的 variation（大群的呼唤）在 2..7 层恒为空数组。
 // ===========================================================================
 
 /// 主题序号字符串："rogue_2" -> "2"。
@@ -1214,45 +1177,6 @@ fn fill_tail(grid: &mut Grid, detail: &Record<'_>, theme: &str, zone: i64, tail:
             }
         }
     }
-}
-
-/// rogue_1 第 2..5 层：参考实现 phantom-rules.ts:219-237（Ⅱ/Ⅳ 层尾=古堡馈赠 64，Ⅲ/Ⅴ 层尾=险路恶敌）。
-fn grid_rogue1_zone(detail: &Record<'_>, zone: i64, seed: u64, rules: &FloorConfig) -> Grid {
-    // 第Ⅵ层（渴欲大厅）：参考实现 rogue1Zone6Nodes（phantom-rules.ts:244-251）固定直线
-    // 诡意行商 → 安全的角落 → 1 战斗 → 险路恶敌。
-    if zone == 6 {
-        let mut grid = Grid::new(seed, "6", 6, 6, vec![1, 1, 1, 1], None);
-        let normal = stage_pool(detail, "ro1_n_6_");
-        let boss = first_stage(detail, "ro1_b_6");
-        grid.set_type(0, 0, SHOP);
-        grid.set_type(1, 0, REST);
-        grid.set_type(2, 0, BATTLE_NORMAL);
-        if let Some(stage) = normal.first() {
-            grid.set_stage(2, 0, stage.clone());
-        }
-        grid.set_type(3, 0, BATTLE_BOSS);
-        if let Some(stage) = boss {
-            grid.set_stage(3, 0, stage);
-        }
-        grid.set_zone_end(3, 0);
-        grid.build_edges(false, Vertical::None, rules);
-        return grid;
-    }
-    let (columns, max_branch, tail_type) = match zone {
-        2 => (4, 3, TREASURE),
-        3 => (6, 3, BATTLE_BOSS),
-        4 => (6, 3, TREASURE),
-        5 => (7, 3, BATTLE_BOSS),
-        _ => (4, 3, TREASURE),
-    };
-    let tail = [tail_type];
-    let mut heights = zone_heights(seed, "rogue_1", zone, columns - 1, max_branch, rules);
-    heights.push(tail.len());
-    let mut grid = Grid::new(seed, &zone.to_string(), zone, zone, heights, None);
-    fill_mid_columns(&mut grid, detail, "rogue_1", zone, seed, rules);
-    fill_tail(&mut grid, detail, "rogue_1", zone, &tail);
-    grid.build_edges(false, Vertical::ChanceFrom(1, 0.3), rules);
-    grid
 }
 
 /// rogue_2 第 2..7 层：node-scenes.ts:178-226 排布 + 抓包层尾
