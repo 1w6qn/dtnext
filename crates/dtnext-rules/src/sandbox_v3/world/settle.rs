@@ -119,6 +119,20 @@ pub(super) fn apply(ctx: &mut Context<'_>) -> Result<Value> {
             )?;
         }
     }
+    if explore {
+        let decoration = format!("{}_building_base_decoration_5", ctx.topic);
+        let box_cap = number(&ctx.data["gameConst"]["luckyRewardMax"])
+            .max(0)
+            .saturating_mul(number(&stage["maxDay"]).max(0));
+        let lucky = number(&ctx.private["boxDrop"]).clamp(0, box_cap);
+        grant(
+            ctx,
+            &decoration,
+            lucky,
+            &mut reward.extra,
+            &mut reward.shop_coin_max,
+        )?;
+    }
     progress::unlock_map(ctx, &node, success)?;
     if explore && success {
         progress::pass_difficulty(ctx)?;
@@ -227,6 +241,12 @@ fn grant(
             let max = number(&ctx.data["gameConst"]["baseCoinMax"]);
             add_count(&mut ctx.save["inventory"]["coin"], id, amount, max)?
         }
+        "BASEBUILDING" => add_count(
+            &mut ctx.save["inventory"]["trap"],
+            id,
+            amount,
+            i32::MAX.into(),
+        )?,
         _ => 0,
     };
     if count > 0 {

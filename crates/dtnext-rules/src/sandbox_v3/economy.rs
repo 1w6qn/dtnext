@@ -3,14 +3,11 @@ use std::collections::{BTreeMap, BTreeSet};
 use anyhow::{bail, ensure, Context as _, Result};
 use serde_json::{json, Value};
 
-use super::{Action, Context, INIT_GAP, NORM_GAP};
+use super::{base_layout, list, Action, Context, INIT_GAP, NORM_GAP};
 
 pub(super) fn apply(ctx: &mut Context<'_>, action: Action, request: &Value) -> Result<Value> {
     match action {
-        Action::HomeEnter => {
-            sync_base(ctx)?;
-            Ok(json!({}))
-        }
+        Action::HomeEnter => Ok(json!({})),
         Action::HomeSave => home_save(ctx, request),
         Action::HomeUpgrade => home_upgrade(ctx),
         Action::HomeShopBuy => home_buy(ctx, request),
@@ -274,17 +271,25 @@ fn level_row<'a>(ctx: &Context<'a>, level: i64) -> Option<&'a Value> {
     rows(&ctx.data["basementUpdateDatas"]).find(|row| number(&row["baseLevel"]) == level)
 }
 
-fn base_progress(save: &Value, level: &Value) -> Result<Vec<[i64; 2]>> {
+fn base_progress(data: &Value, save: &Value, level: &Value) -> Result<Vec<[i64; 2]>> {
     rows(&level["conditions"])
         .map(|cond| {
             let param = &cond["param"];
             match name(cond, "limitCond")? {
                 "BaseHasTrap" => {
                     let building = param[1].as_str().context("基地升级条件缺少建筑")?;
-                    Ok([
-                        rows(&save["base"]["building"][building]).count() as i64,
-                        number(&param[0]),
-                    ])
+                    let family = trap_config(data, building).and_then(|row| row["trapId"].as_str());
+                    let owned = entries(&save["base"]["building"])
+                        .filter(|(id, _)| {
+                            *id == building
+                                || family.is_some_and(|family| {
+                                    trap_config(data, id).and_then(|row| row["trapId"].as_str())
+                                        == Some(family)
+                                })
+                        })
+                        .map(|(_, placements)| rows(placements).count() as i64)
+                        .sum();
+                    Ok([owned, number(&param[0])])
                 }
                 "BaseRating" => Ok([number(&save["base"]["score"]), number(&param[0])]),
                 "FinishNode" => {
@@ -298,9 +303,10 @@ fn base_progress(save: &Value, level: &Value) -> Result<Vec<[i64; 2]>> {
 }
 
 fn home_upgrade(ctx: &mut Context<'_>) -> Result<Value> {
+    sync_base(ctx)?;
     let next = number(&ctx.save["base"]["level"]) + 1;
     let row = level_row(ctx, next).context("基地已达到最高等级")?.clone();
-    let progress = base_progress(&ctx.save, &row)?;
+    let progress = base_progress(ctx.data, &ctx.save, &row)?;
     ensure!(
         progress.iter().all(|[current, goal]| current >= goal),
         "基地升级条件未达成"
@@ -333,7 +339,6 @@ fn home_upgrade(ctx: &mut Context<'_>) -> Result<Value> {
     if let Some(wonder) = row["wonderId"].as_str().filter(|id| !id.is_empty()) {
         insert_unique(&mut ctx.save["base"]["wonder"], wonder)?;
     }
-    sync_base(ctx)?;
     let mut items = Vec::new();
     for (id, ty, count) in grants {
         crate::item::grant(ctx.player, ctx.now, id, ty, count)?;
@@ -402,6 +407,13 @@ fn build_op(ctx: &mut Context<'_>, operation: &Value) -> Result<()> {
             let dir = operation["dir"].as_i64().context("缺少建筑朝向")?;
             ensure!((0..=3).contains(&dir), "建筑朝向无效");
             ensure!(existing.is_none(), "该坐标已有建筑");
+            base_layout::validate_placement(
+                ctx.data,
+                &ctx.save["base"],
+                item,
+                position(pos)?,
+                dir,
+            )?;
             let trap = trap_config(ctx.data, item).context("未知的基地建筑")?;
             let trap_id = name(trap, "trapId")?;
             let limits = &ctx.data["baseTrapDeployMap"][trap_id];
@@ -460,6 +472,7 @@ fn build_op(ctx: &mut Context<'_>, operation: &Value) -> Result<()> {
         }
         Some(4) => {
             let cleaner = name(&ctx.data["gameConst"], "baseCleanerItemId")?;
+            base_layout::validate_clean(ctx.data, &ctx.save["base"], position(pos)?)?;
             let debris = ctx.save["base"]["debris"]
                 .as_array_mut()
                 .context("基地清理记录无效")?;
@@ -486,7 +499,7 @@ fn update_animals(ctx: &mut Context<'_>, request: &Value) -> Result<()> {
     ensure!(animals.len() <= 4096, "兽栏数量超出范围");
     let mut positions = BTreeSet::new();
     let known: BTreeMap<_, _> = entries(&ctx.data["buildAnimalData"])
-        .filter_map(|(id, row)| Some((row["enemyId"].as_str()?, id)))
+        .filter_map(|(id, row)| Some((row["enemyId"].as_str()?, (id, on(&row["isLegend"])))))
         .collect();
     let mut totals = BTreeMap::<&str, i64>::new();
     for animal in animals {
@@ -494,24 +507,20 @@ fn update_animals(ctx: &mut Context<'_>, request: &Value) -> Result<()> {
         ensure!(positions.insert(pos), "同一地块的兽栏重复");
         let (building, _) = find_building(&ctx.save["base"]["building"], &animal["pos"])
             .context("该地块没有兽栏")?;
+        let enemy = animal["enemy"].as_object().context("无效的兽栏动物")?;
+        let trap_id = trap_config(ctx.data, &building).and_then(|trap| trap["trapId"].as_str());
+        let large = trap_id == Some("trap_603_xb2ofnc2");
         ensure!(
-            trap_config(ctx.data, &building).is_some_and(|trap| {
-                matches!(
-                    trap["trapId"].as_str(),
-                    Some("trap_602_xb2ofnc" | "trap_603_xb2ofnc2")
-                )
-            }) || animal["enemy"]
-                .as_object()
-                .is_some_and(|enemy| enemy.is_empty()),
+            enemy.is_empty() || large || trap_id == Some("trap_602_xb2ofnc"),
             "该地块没有兽栏"
         );
-        let enemy = animal["enemy"].as_object().context("无效的兽栏动物")?;
         for (id, count) in enemy {
-            let item = *known.get(id.as_str()).context("未知的基地动物")?;
+            let (item, legend) = *known.get(id.as_str()).context("未知的基地动物")?;
             let count = count
                 .as_i64()
                 .filter(|count| (0..=64).contains(count))
                 .context("无效的基地动物数量")?;
+            ensure!(count == 0 || !legend || large, "大型野生动物需要大型兽栏");
             *totals.entry(item).or_default() += count;
         }
     }
@@ -560,7 +569,6 @@ fn home_save(ctx: &mut Context<'_>, request: &Value) -> Result<Value> {
         );
         ctx.private["homeNpc"][id] = output.clone();
     }
-    sync_base(ctx)?;
     Ok(json!({}))
 }
 
@@ -569,38 +577,32 @@ struct Placement<'a> {
     dir: i64,
     trap: &'a Value,
     transfer: &'a Value,
+    footprint: Vec<[i64; 2]>,
 }
 
 fn placements<'a>(save: &Value, data: &'a Value) -> Vec<Placement<'a>> {
     entries(&save["base"]["building"])
+        .filter(|(id, _)| !base_layout::is_derived(data, id))
         .filter_map(|(id, buildings)| Some((id, buildings, trap_config(data, id)?)))
         .flat_map(|(id, buildings, trap)| {
             rows(buildings).filter_map(move |building| {
+                let pos = position(&building["pos"]).ok()?;
+                let dir = number(&building["dir"]);
                 Some(Placement {
-                    pos: position(&building["pos"]).ok()?,
-                    dir: number(&building["dir"]),
+                    pos,
+                    dir,
                     trap,
                     transfer: &data["electricTransferData"][id],
+                    footprint: base_layout::footprint(data, id, pos, dir)
+                        .into_iter()
+                        .collect(),
                 })
             })
         })
         .collect()
 }
 
-fn build_type(value: &Value) -> i64 {
-    match value.as_str() {
-        Some("ROAD") => 1,
-        Some("CANAL") => 2,
-        Some("RAILWAY") => 3,
-        Some("PRODUCTION") => 4,
-        Some("HOUSE") => 5,
-        Some("POWER") => 6,
-        Some("BEAUTY") => 7,
-        _ => number(value),
-    }
-}
-
-fn base_score(ctx: &Context<'_>, buildings: &[Placement<'_>]) -> i64 {
+fn base_score(ctx: &Context<'_>, buildings: &[Placement<'_>], layout: &base_layout::Layout) -> i64 {
     let score = &ctx.data["buildScoreData"];
     let base = &ctx.save["base"];
     let mut total = buildings
@@ -619,58 +621,53 @@ fn base_score(ctx: &Context<'_>, buildings: &[Placement<'_>]) -> i64 {
         .sum::<i64>();
     total +=
         rows(&base["debris"]).count() as i64 * number(&score["trap_594_xb2ostn"]["buildScore"]);
-    let positions: BTreeMap<_, _> = buildings.iter().map(|item| (item.pos, item)).collect();
-    let rules = &ctx.data["buildRuleData"];
-    for [x, y] in positions.keys().copied() {
-        let first = build_type(&positions[&[x, y]].trap["buildType"]);
-        for pos in [[x + 1, y], [x, y + 1]] {
-            let Some(other) = positions.get(&pos) else {
-                continue;
-            };
-            let second = build_type(&other.trap["buildType"]);
-            if let Some(rule) = rows(rules).find(|rule| {
-                let primary = build_type(&rule["buildType1"]);
-                let related = |id| rows(&rule["buildType2"]).any(|ty| build_type(ty) == id);
-                (primary == first && related(second)) || (primary == second && related(first))
-            }) {
-                total += number(&rule["extraBuildScore"]);
-            }
-        }
-    }
-    total
+    total += entries(&ctx.data["buildAnimalData"])
+        .filter_map(|(id, row)| {
+            let enemy = row["enemyId"].as_str()?;
+            let usage = ctx.items[id]["itemUsage"].as_str()?;
+            let (_, amount) = usage.split_once("为基地提供")?;
+            let (amount, _) = amount.split_once("建造评分")?;
+            let bonus: i64 = amount.parse().ok()?;
+            let kept: i64 = rows(&base["animal"])
+                .map(|pen| number(&pen["enemy"][enemy]).max(0))
+                .sum();
+            Some(bonus * kept)
+        })
+        .sum::<i64>();
+    total + layout.derived_score() + layout.placement_score()
 }
 
-fn in_range(from: &Placement<'_>, target: [i64; 2]) -> bool {
-    let range = &from.transfer["attackRangeData"]["grids"];
-    if range.is_null() {
-        return (from.pos[0] - target[0]).abs() + (from.pos[1] - target[1]).abs() == 1;
-    }
-    rows(range).any(|grid| {
-        let col = number(&grid["col"]);
+fn in_range(from: &Placement<'_>, to: &Placement<'_>) -> bool {
+    let range = &from.transfer["attackRangeData"];
+    let rotation = (from.dir - number(&range["direction"])).rem_euclid(4);
+    rows(&range["grids"]).any(|grid| {
         let row = number(&grid["row"]);
-        let [dx, dy] = match from.dir {
-            0 => [-row, col],
-            2 => [row, -col],
-            3 => [-col, -row],
-            _ => [col, row],
+        let col = number(&grid["col"]);
+        let [row, col] = match rotation {
+            1 => [col, -row],
+            2 => [-row, -col],
+            3 => [-col, row],
+            _ => [row, col],
         };
-        [from.pos[0] + dx, from.pos[1] + dy] == target
+        to.footprint
+            .contains(&[from.pos[0] + row, from.pos[1] + col])
     })
 }
 
 fn production(ctx: &Context<'_>, buildings: &[Placement<'_>]) -> (i64, Value) {
     let constants = &ctx.data["gameConst"];
-    let Some(core) = buildings
+    let cores: Vec<_> = buildings
         .iter()
-        .find(|item| number(&item.transfer["calType"]) == 1)
-    else {
+        .filter(|item| number(&item.transfer["calType"]) == 1)
+        .collect();
+    if cores.is_empty() {
         let mut rate = json!({});
         if let Some(id) = constants["collectionBaseGoldId"].as_str() {
             let interval = number(&constants["collectionMinTime"]).max(1);
             rate[id] = json!(number(&constants["collectionBaseGoldCount"]) * 3600 / interval);
         }
         return (0, rate);
-    };
+    }
     let supplies: Vec<_> = buildings
         .iter()
         .filter(|item| number(&item.transfer["calType"]) == 2)
@@ -679,29 +676,39 @@ fn production(ctx: &Context<'_>, buildings: &[Placement<'_>]) -> (i64, Value) {
         .iter()
         .filter(|item| number(&item.transfer["calType"]) == 4)
         .collect();
-    let mut power = decimal(&core.transfer["skillParam"]);
-    for producer in buildings
-        .iter()
-        .filter(|item| number(&item.transfer["calType"]) == 3)
-    {
-        if !rows(&producer.transfer["supplyType"]).all(|needed| {
-            supplies.iter().any(|supply| {
-                rows(&supply.transfer["supplyType"]).any(|item| item == needed)
-                    && in_range(producer, supply.pos)
+    let additions = buildings.iter().filter(|item| {
+        let needed = list(&item.transfer["supplyType"]);
+        number(&item.transfer["calType"]) == 3
+            && !needed.is_empty()
+            && needed.iter().all(|kind| {
+                supplies.iter().any(|supply| {
+                    list(&supply.transfer["supplyType"]).contains(kind) && in_range(item, supply)
+                })
             })
-        }) {
-            continue;
+    });
+    let power = cores
+        .iter()
+        .copied()
+        .chain(additions)
+        .map(|source| {
+            let factor = amplifiers
+                .iter()
+                .filter(|amplifier| in_range(amplifier, source))
+                .map(|amplifier| decimal(&amplifier.transfer["skillParam"]))
+                .fold(1.0, f64::max);
+            (decimal(&source.transfer["skillParam"]) * factor).floor() as i64
+        })
+        .sum::<i64>()
+        .clamp(0, number(&constants["electricPowerMax"]).max(0));
+    let mut conversion = BTreeMap::<&str, i64>::new();
+    for core in cores {
+        for (id, rate) in entries(&core.transfer["powerOutput"]) {
+            *conversion.entry(id).or_default() += (decimal(rate) * 10_000.0).round() as i64;
         }
-        let factor = amplifiers
-            .iter()
-            .filter(|amplifier| in_range(amplifier, producer.pos))
-            .map(|amplifier| decimal(&amplifier.transfer["skillParam"]))
-            .fold(1.0, f64::max);
-        power += factor * decimal(&producer.transfer["skillParam"]);
     }
-    let power = (power as i64).min(number(&constants["electricPowerMax"]));
-    let rates: BTreeMap<_, _> = entries(&core.transfer["powerOutput"])
-        .map(|(id, value)| (id, (power as f64 * decimal(value) + 0.0001).floor() as i64))
+    let rates: BTreeMap<_, _> = conversion
+        .into_iter()
+        .map(|(id, rate)| (id, power * rate / 10_000))
         .filter(|(_, rate)| *rate > 0)
         .collect();
     (power, json!(rates))
@@ -710,7 +717,8 @@ fn production(ctx: &Context<'_>, buildings: &[Placement<'_>]) -> (i64, Value) {
 pub(super) fn sync_base(ctx: &mut Context<'_>) -> Result<()> {
     let level = number(&ctx.save["base"]["level"]);
     let buildings = placements(&ctx.save, ctx.data);
-    let score = base_score(ctx, &buildings);
+    let layout = base_layout::calculate(ctx.data, &ctx.save["base"]);
+    let score = base_score(ctx, &buildings, &layout);
     let (power, rate) = production(ctx, &buildings);
     ctx.save["base"]["score"] = json!(score);
     ctx.private["electricPower"] = json!(power);
@@ -724,15 +732,11 @@ pub(super) fn sync_base(ctx: &mut Context<'_>) -> Result<()> {
         state["rate"] = rate;
     }
     let next = level_row(ctx, level + 1)
-        .map(|row| base_progress(&ctx.save, row))
+        .map(|row| base_progress(ctx.data, &ctx.save, row))
         .transpose()?
         .unwrap_or_default();
     ctx.save["base"]["cond"] = json!(next);
-    for (id, _) in entries(&ctx.data["baseShopGoodData"]) {
-        if good_available(ctx, id) && ctx.save["base"]["shop"]["good"][id].is_null() {
-            ctx.save["base"]["shop"]["good"][id] = json!({"count":0});
-        }
-    }
+    refresh_shop_goods(ctx);
     if !on(&ctx.private["energyCoreGranted"]) {
         if let Some((id, _)) = entries(&ctx.data["electricTransferData"]).find(|(_, row)| {
             number(&row["calType"]) == 1
@@ -757,6 +761,14 @@ pub(super) fn sync_base(ctx: &mut Context<'_>) -> Result<()> {
         }
     }
     Ok(())
+}
+
+pub(super) fn refresh_shop_goods(ctx: &mut Context<'_>) {
+    for (id, _) in entries(&ctx.data["baseShopGoodData"]) {
+        if good_available(ctx, id) && ctx.save["base"]["shop"]["good"][id].is_null() {
+            ctx.save["base"]["shop"]["good"][id] = json!({"count":0});
+        }
+    }
 }
 
 fn cap_base_coin(ctx: &mut Context<'_>, id: &str) {

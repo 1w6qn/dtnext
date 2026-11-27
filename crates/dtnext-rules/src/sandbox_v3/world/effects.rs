@@ -25,6 +25,42 @@ fn rune(ctx: &mut Context<'_>, name: &str) -> Result<()> {
     Ok(())
 }
 
+pub(super) fn apply_base(ctx: &mut Context<'_>) -> Result<()> {
+    let count = |kind: &str, id: i64| {
+        let key = format!("{}_building_base_{kind}_{id}", ctx.topic);
+        list(&ctx.save["base"]["building"][key]).len() as i64
+    };
+    let mut supplies = [0; 5];
+    for (index, amount) in supplies.iter_mut().enumerate() {
+        let id = 5 + 2 * index as i64;
+        *amount = count("settlement", id) + count("settlement", id + 1);
+    }
+    let pens = count("agriculture", 6) + count("agriculture", 5) / 9;
+    let rice = count("agriculture", 1) + count("agriculture", 2);
+    let flax = count("agriculture", 3) + count("agriculture", 4);
+    for (name, count) in [
+        ("tactical_1", supplies[0]),
+        ("tactical_3", supplies[1]),
+        ("tactical_12", supplies[2]),
+        ("building_infrastructure_3", supplies[3]),
+        ("tactical_7", supplies[4]),
+        ("tactical_11", pens),
+    ] {
+        if count > 0 {
+            grant_initial(ctx, name, count.min(2))?;
+        }
+    }
+    for (rune, count) in [("sandbox_v3_base_fmr", rice), ("sandbox_v3_base_fmf", flax)] {
+        if count > 0 && ctx.data["runeDatas"][rune].is_object() {
+            let runes = ctx.save["current"]["effect"]["rune"]
+                .as_array_mut()
+                .context("缺少开局符文清单")?;
+            runes.extend((0..count.min(5)).map(|_| json!(rune)));
+        }
+    }
+    Ok(())
+}
+
 pub(super) fn apply_tech(ctx: &mut Context<'_>) -> Result<()> {
     for (tech, effect) in [
         (1, "talent_3_lv1"),

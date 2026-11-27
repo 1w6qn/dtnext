@@ -486,8 +486,7 @@ pub(super) fn apply_defend(ctx: &mut Context<'_>, node: &Value, explore: bool) -
     for (zone, record) in zones {
         let defend = &record["defend"];
         let captain = number(&defend["main"]);
-        if captain > 0 {
-            let char = owned(ctx, captain)?;
+        if let Ok(char) = owned(ctx, captain) {
             let id = string(&char, "charId")?.to_owned();
             if explore || zone == zone_id {
                 captains.insert(id);
@@ -496,7 +495,9 @@ pub(super) fn apply_defend(ctx: &mut Context<'_>, node: &Value, explore: bool) -
             }
         }
         for member in list(&defend["sub"]) {
-            let char = owned(ctx, number(member))?;
+            let Ok(char) = owned(ctx, number(member)) else {
+                continue;
+            };
             let id = string(&char, "charId")?;
             unavailable.insert(id.to_owned());
             if zone == zone_id {
@@ -551,7 +552,9 @@ pub(super) fn total_defend_grade(ctx: &mut Context<'_>) -> Result<i64> {
         .collect();
     let mut grade = 0;
     for id in members {
-        let char = owned(ctx, id)?;
+        let Ok(char) = owned(ctx, id) else {
+            continue;
+        };
         grade += defend_grade(ctx, string(&char, "charId")?, &char);
     }
     Ok(grade)
