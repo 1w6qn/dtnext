@@ -754,6 +754,9 @@ async fn handle_inner(
             | Handler::Rlv2CopperGild
             | Handler::Rlv2ConfirmPredict
             | Handler::Rlv2ReadEndingChange
+            | Handler::Rlv2NodeMissionConfirm
+            | Handler::Rlv2NodeMissionGiveUp
+            | Handler::Rlv2NodeMissionCloseTip
             | Handler::Rlv2SetPinned
             | Handler::Rlv2MoveAndBattleStart
             | Handler::Rlv2MoveTo

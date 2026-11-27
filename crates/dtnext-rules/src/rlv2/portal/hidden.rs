@@ -225,7 +225,8 @@ pub(in crate::rlv2) fn leave(
     else {
         return Ok(false);
     };
-    if !map_id.starts_with("zone_portal_")
+    let caerula_hideout = map_id == "zone_7" && current_theme(state).as_deref() == Some("rogue_2");
+    if (!map_id.starts_with("zone_portal_") && !caerula_hideout)
         || matches!(map_id.as_str(), "zone_portal_travel_1" | super::super::sarkaz_rescue::TERMINAL_ZONE)
     {
         return Ok(false);
@@ -238,4 +239,24 @@ pub(in crate::rlv2) fn leave(
         json!({"zone":origin.get("returnZone"),"position":origin.get("returnPosition")});
     crate::ext::ext_remove(state, &["rlv2", "portal", "hidden", &zone.to_string()])?;
     Ok(true)
+}
+
+pub(in crate::rlv2) fn enter_caerula(
+    state: &mut PlayerState,
+    detail: &Record<'_>,
+    current: &mut Value,
+    player: &mut Value,
+    seed: u64,
+) -> Result<(), RuleError> {
+    let source = player["cursor"]["zone"].as_i64().filter(|zone| (1..=6).contains(zone))
+        .ok_or_else(|| RuleError::bad_request("当前无法进入绀碧摇篮"))?;
+    let position = player["cursor"]["position"].as_object()
+        .ok_or_else(|| RuleError::bad_request("当前来源位置无效"))?;
+    let origin = json!({"returnZone": source, "returnPosition": position});
+    let map = crate::rlv2_map::generate_rogue2_hidden_zone(detail, seed)
+        .ok_or_else(|| RuleError::internal("绀碧摇篮关卡缺失"))?;
+    current["map"]["zones"]["7"] = map["zones"]["7"].clone();
+    crate::ext::ext_set(state, &["rlv2", "portal", "hidden", "7"], origin)?;
+    player["cursor"] = json!({"zone": 7, "position": null});
+    Ok(())
 }

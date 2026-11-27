@@ -317,6 +317,11 @@ impl ShardWorker {
                     "blackstreamHpLeft": report.blackstream_hp_left,
                     "phantom": report.phantom,
                     "sarkaz": report.sarkaz,
+                    "caerulaKnightLost": report.caerula_knight_lost,
+                    "caerulaHealing": report.caerula_healing,
+                    "caerulaDrifterEscapes": report.caerula_drifter_escapes,
+                    "caerulaEndbookFacts": report.caerula_endbook_facts,
+                    "caerulaRelicKills": report.caerula_relic_kills,
                 })).map_err(|error| ShardError::internal(error.to_string()))?;
                 tracing::info!(
                     complete_state = report.complete_state, victory = finish.victory,
@@ -714,7 +719,7 @@ impl ShardWorker {
                 let outcome = dtnext_rules::rlv2_settle::game_settle(&mut staged.player, package, now)
                     .map_err(ShardError::from)?;
                 let mut outer = dtnext_rules::rlv2_settle::build_settle_outer(
-                    &outer_before, &outcome.outer, outcome.mission_samples,
+                    &outer_before, &outcome.outer, outcome.mission_samples, outcome.relic_samples,
                 );
                 if !outcome.sp_operator_info.is_empty() {
                     outer["spOperatorInfo"] = serde_json::Value::Array(outcome.sp_operator_info);
@@ -946,6 +951,29 @@ impl ShardWorker {
             bytes: Bytes::from(response::rlv2_shop_battle_start_body(part.as_bytes())),
             gzip: false,
         })
+    }
+
+    pub(super) fn rlv2_node_mission(
+        &mut self,
+        uid: &str,
+        now: i64,
+        action: crate::NodeMissionAction,
+    ) -> ShardResult {
+        self.commit_prepared_request_checked(
+            uid,
+            now,
+            crate::persist::OP_RLV2_NODE_MISSION,
+            serde_json::json!({"action":action}),
+            |worker, package| {
+                let package = package.ok_or_else(|| ShardError::internal("内容包未加载"))?;
+                dtnext_rules::rlv2::node_mission(&mut worker.player, package, now, action)?;
+                let part = worker.take_delta_part();
+                Ok(ShardReply {
+                    bytes: Bytes::from(response::rlv2_node_mission_confirm_body(part.as_bytes())),
+                    gzip: false,
+                })
+            },
+        )
     }
 
     /// /rlv2/readEndingChange：确认结局变化提示。

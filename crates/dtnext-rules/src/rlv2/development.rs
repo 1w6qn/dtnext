@@ -42,6 +42,8 @@ fn theme_developments<'a>(pkg: &'a Package, theme: &str) -> Option<List<'a>> {
         "rogue_1" => pkg.root_record(RLV2_TABLE, "clz_Torappu_RoguelikeTopicTable")?
             .table("CustomizeData")?.table("Rl01")?.list("Developments"),
         super::sarkaz::THEME => sarkaz_development(pkg)?.list("Developments"),
+        "rogue_2" => pkg.root_record(RLV2_TABLE, "clz_Torappu_RoguelikeTopicTable")?
+            .table("CustomizeData")?.table("Rl02")?.list("Developments"),
         "rogue_5" => pkg.root_record(RLV2_TABLE, "clz_Torappu_RoguelikeTopicTable")?
             .table("CustomizeData")?.table("Rl05")?.table("CommonDevelopment")?.list("Developments"),
         THEME => developments(pkg),
@@ -347,7 +349,7 @@ pub fn unlock_buff(
     buff_id: &str,
     now: i64,
 ) -> Result<bool, RuleError> {
-    if !matches!(theme, "rogue_1" | super::sarkaz::THEME | "rogue_5" | THEME) || current_theme(state).is_some() {
+    if !matches!(theme, "rogue_1" | "rogue_2" | super::sarkaz::THEME | "rogue_5" | THEME) || current_theme(state).is_some() {
         return Ok(false);
     }
     let Some(list) = theme_developments(pkg, theme) else {
@@ -393,6 +395,15 @@ pub fn unlock_buff(
     buff["pointCost"] = json!(total_cost);
     buff["unlocked"] = unlocked.clone();
     state.set_value(&path, buff)?;
+    if theme == "rogue_2" {
+        super::caerula_progress::sync_upgraded_bands(state, &unlocked)?;
+        if let Some(detail) = pkg.record(RLV2_TABLE, super::RLV2_DETAILS, theme) {
+            let path = &["rlv2", "outer", theme];
+            let mut outer = state.get(path).unwrap_or_default();
+            super::caerula_archive::project(state, &detail, &mut outer, now);
+            state.set_value(path, outer)?;
+        }
+    }
     if theme != THEME {
         return Ok(true);
     }

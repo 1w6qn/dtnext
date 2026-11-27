@@ -96,6 +96,18 @@ pub(super) async fn dispatch(
             parse!(RoguelikeReadEndingChangeRequest);
             Rlv2Command::ReadEndingChange
         }
+        Handler::Rlv2NodeMissionConfirm => {
+            parse!(RoguelikeConfirmNodeMissionRequest);
+            Rlv2Command::NodeMission(dtnext_shard::NodeMissionAction::Confirm)
+        }
+        Handler::Rlv2NodeMissionGiveUp => {
+            parse!(RoguelikeGiveUpNodeMissionRequest);
+            Rlv2Command::NodeMission(dtnext_shard::NodeMissionAction::GiveUp)
+        }
+        Handler::Rlv2NodeMissionCloseTip => {
+            parse!(RoguelikeReadMissionTipRequest);
+            Rlv2Command::NodeMission(dtnext_shard::NodeMissionAction::CloseTip)
+        }
         Handler::Rlv2SetPinned => Rlv2Command::SetPinned {
             id: parse!(RoguelikePinTopicRequest).id,
         },
