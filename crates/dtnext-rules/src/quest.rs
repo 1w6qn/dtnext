@@ -909,6 +909,32 @@ pub mod legacy {
 // ---------------------------------------------------------------------------
 
 /// 干员职业名（CharacterData.Profession → PIONEER / WARRIOR ...）。
+pub fn squad_operator_ids(
+    state: &mut PlayerState,
+    squad_id: Option<&str>,
+) -> Result<Vec<String>, RuleError> {
+    let Some(id) = squad_id.filter(|id| !id.is_empty() && *id != "-1") else {
+        return Ok(Vec::new());
+    };
+    let id = id.parse::<u32>().map_err(|_| RuleError::bad_request("编队编号无效"))?;
+    // 模式编队可能由客户端提供额外过滤；本接口只排除普通编队中已知的干员。
+    let id = id.to_string();
+    let Some(Value::Array(slots)) = state.get(&["troop", "squads", &id, "slots"]) else {
+        return Ok(Vec::new());
+    };
+    let mut excluded = Vec::new();
+    for slot in slots {
+        let Some(instance) = slot.get("charInstId").and_then(Value::as_i64) else {
+            continue;
+        };
+        let instance = instance.to_string();
+        if let Some(Value::String(id)) = state.get(&["troop", "chars", &instance, "charId"]) {
+            excluded.push(id);
+        }
+    }
+    Ok(excluded)
+}
+
 pub fn char_profession(package: &Package, char_id: &str) -> Option<String> {
     let record = package.record("character_table", "Characters", char_id)?;
     let raw = record.i64("Profession")?;

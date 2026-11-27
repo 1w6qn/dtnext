@@ -555,40 +555,27 @@ impl ShardWorker {
         profession: &str,
         assist_list: &[serde_json::Value],
     ) -> ShardResult {
-        let package = self
-            .resources
-            .package
-            .clone()
-            .ok_or_else(|| ShardError::internal("内容包未加载，无法处理集成战略请求"))?;
-        let outcome = {
-            let player = self.player_mut(uid).map_err(anyhow_to_shard)?;
-            dtnext_rules::rlv2::get_ticket_assist_list(
-                &mut player.player,
-                &package,
-                ticket_index,
-                profession,
-                assist_list,
-            )
-            .map_err(ShardError::from)?
-        };
-        if outcome.changed {
-            let payload = serde_json::json!({
-                "ticketIndex": ticket_index,
-                "profession": profession,
-                "assistList": outcome.assist_list,
-            });
-            let payload = serde_json::to_vec(&payload).unwrap_or_default();
-            self.log_record(now, uid, OP_RLV2_GET_TICKET_ASSIST_LIST, &payload);
-        }
-        let player = self
-            .players
-            .get_mut(uid)
-            .expect("player entry was just ensured");
-        let part = player.take_delta_part();
-        Ok(ShardReply {
-            bytes: Bytes::from(response::rlv2_get_ticket_assist_list_body(part.as_bytes())),
-            gzip: false,
-        })
+        self.commit_user_request_checked(
+            uid,
+            now,
+            OP_RLV2_GET_TICKET_ASSIST_LIST,
+            |player, package| {
+                let package = package
+                    .ok_or_else(|| ShardError::unavailable("内容包未加载，无法处理集成战略请求"))?;
+                dtnext_rules::rlv2::get_ticket_assist_list(
+                    &mut player.player,
+                    package,
+                    ticket_index,
+                    profession,
+                    assist_list,
+                )?;
+                let part = player.take_delta_part();
+                Ok(ShardReply {
+                    bytes: Bytes::from(response::rlv2_get_ticket_assist_list_body(part.as_bytes())),
+                    gzip: false,
+                })
+            },
+        )
     }
 
     pub(super) fn rlv2_recruit_assist_char(

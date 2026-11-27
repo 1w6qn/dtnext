@@ -14381,9 +14381,38 @@
     },
     {
       "path": "/rlv2/getTicketAssistList",
-      "request": null,
-      "response": null,
-      "envelope": "plain"
+      "request": {
+        "class": "RoguelikeGetTicketAssistListRequest",
+        "confidence": "manual-override",
+        "base": null,
+        "fields": [
+          {
+            "name": "ticketIndex",
+            "ty": "string"
+          },
+          {
+            "name": "profession",
+            "ty": "string"
+          }
+        ]
+      },
+      "response": {
+        "class": "RoguelikeGetTicketAssistListResponse",
+        "confidence": "manual-override",
+        "base": "PlayerDeltaResponse",
+        "fields": [
+          {
+            "name": "playerDataDelta",
+            "ty": "PlayerDataDelta"
+          },
+          {
+            "name": "pushMessage",
+            "ty": "List<PlayerPushMessage>"
+          }
+        ]
+      },
+      "envelope": "delta",
+      "evidence": "2.7.71 Torappu/RoguelikeGetTicketAssistListRequest.cs、RoguelikeGetTicketAssistListResponse.cs 与 RoguelikeFriendAssistSearchModel：响应仅继承 PlayerDeltaResponse，两类列表从招募券状态读取。"
     },
     {
       "path": "/rlv2/loseFragment",

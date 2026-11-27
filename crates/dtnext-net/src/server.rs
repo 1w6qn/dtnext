@@ -107,6 +107,9 @@ mod arkodc_routes;
 #[path = "social_routes.rs"]
 mod social_routes;
 
+#[path = "assist_routes.rs"]
+pub(crate) mod assist_routes;
+
 #[path = "shop_routes.rs"]
 mod shop_routes;
 

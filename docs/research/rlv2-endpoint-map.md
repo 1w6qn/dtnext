@@ -7,6 +7,8 @@
 - **状态增补（2026-11-23）**：rogue_3/4/5/6 Portal 基础流程已实现；`specialZone/leave` 与四条 `/rlv2/gridZone/*` 进入契约、WAL 和重放。本文计数和结论先行均是 2026-11-13 的历史快照，不代表当前源码覆盖率。
 - 结论先行：客户端 2.7.71 共 63 条 rlv2 路由，线上 2.7.91 再拆出 2 条，合计 65 条；本仓写作时仅实现 12 条。**后续进展（第一百八十四/一百八十五/一百八十六切片）**：招募链 3 条与 `/rlv2/diceChoice`（LEAVE/REROLL）已实现（**16 条 implemented、49 条未实现，契约 326 endpoints/322 covered**），`gameSettle` 规则核心已交付但端点未接网；商店族（shopAction/buyGoods/leaveShop/refreshShop）仍未实现。Lead 的 e2e 探针实测：新局第二场战斗后的 wish 场景 `selectChoice` 会立刻压入 `[DICE, SCENE]`；diceChoice 落地后该卡点已通（LEAVE 消费 DICE、SCENE 保留），**下一卡点是商店族与 gameSettle 接线**。详见 §3。
 
+- **助战列表增补（2026-11-27）**：两个原生类型及 RoguelikeFriendAssistSearchModel 确认列表经招募券职业字典 assistList／starFriendAssistList 下发；归档 14 个官服响应均只含 delta，普通列表均为 9 项，允许同一提供者的不同助战槽。精二候选默认按精一满级投影并重置专精，在此不把普通关卡不降练度规则套到集成战略。只有可用的初始券可查询，按职业及对局状态筛选，招募只消费查询冻结的选择。推荐使用本服真实提供者，官服推荐排序、历史 powerScore 公式无可靠判据。新写入使用通用分区 WAL；部署替换旧版本前，须用旧版本先完成含旧 284 帧的分片检查点。
+
 ## 0 计数对账
 
 | 口径 | 数量 | 说明 |
