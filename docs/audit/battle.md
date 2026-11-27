@@ -33,7 +33,7 @@
 |---|---|---|---|---|
 | /quest/battleStart | stage_table.Stages/StageStartConds/ApProtectZoneInfo | NET:4248；RULES/battle.rs | OK | 解锁条件按枚举口径校验（第九十二切片）；开局条件 `stageStartConds`（requireChars/evolvePhase + `IsNotPass`）、`apProtectZoneInfo` 时段、`notifyPowerScoreNotEnoughIfFailed` 已实现（第一百零七切片）；未知关卡直接 result=1（参考容错回 0，有意更严） |
 | /quest/battleFinish | 契约 14 字段；battle.ts:820-1055 | NET:4266；RULES/battle.rs | OK | 第一百五十三切片：四类掉落按 DisplayDetailRewards 结算（dt2/3/4 + FURN）并写 WAL 重放；alert/pryResult 恒空（无抓包证据，结构完整）；unlockStages 锚点式已实现（第九十二切片）；其余核心正确 |
-| /quest/getAssistList | 契约 assistList | NET:2511-2630 | WEAK | powerScore 硬编码 200；自己作为候选 isFriend=true；上限 6 条 |
+| /quest/getAssistList | 普通、星标列表及刷新时刻 | NET assist_routes.rs | OK（本地） | 排除本人及同编队干员，按职业及实际助战槽筛选，读取内容包的展示上限；保留非好友原练度，不回填非原生的固定战力。刷新冷却数值为本服策略，见下文。 |
 | /quest/unlockStageFog | 契约仅 delta；`StageFogInfo` | [多索雷斯假日](../design.md#限时活动) | OK | 多索雷斯 DH-S 校验相片道具和前置关卡，解锁写入 `dungeon.stages`。其他关卡沿用空 delta。 |
 | /quest/unlockHideStage | stage_table 存在性 | RULES/quest.rs | OK | 写 dungeon.hideStages[id].unlock=1 |
 | /quest/finishStoryStage | 契约 rewards/unlockStages | RULES/quest.rs | WEAK | 仍不校验剧情关身份；unlockStages 已实现（第九十二切片） |
@@ -200,6 +200,10 @@
 
 ### MISSING-3 football 小游戏结算
 证据：SHARD:9001-9024 固定 0 分；探针 activity_table.Activity 无 TypeActFootballData（只有 TypeActArcadeData: act1museum/act1arcade、TypeActVecBreakV2Data: act3break/act2break/act1break）。修法：先确认足球活动数据表名（可能为 TypeActFootballData 的变体或活动外置 JSON），再从 battleData 读 selfScore/enemyScore，按 milestone 表发奖励并写 activity 存档；无数据时保持空壳但返回 result=0 并注释。
+
+### 普通助战列表
+
+国服[助战改造前瞻](https://www.taptap.cn/moment/131051055327741825)确认每职业最多展示 9 人，手动刷新和使用助战通关均更新列表，连续刷新递增，停止 10 分钟后重置。[2025 年 12 月优化](https://ak.hypergryph.com/news/9605)确认普通借用不再按好友关系或己方最高练度降等级、专精和模组。实现使用真实服务器账号作为推荐来源，优先星标、再普通好友、再推荐；刷新冷却阶梯未见官服具体数值，本服取 3／6／12／24／48／60 秒。刷新会话缓存不落盘，通关刷新依据随结算写入的隐藏标记。系统推荐不伪造角色或账号。
 
 ### MISSING-4 var 助战结算
 契约 assistList 已实现；战斗内助战（assistFriend）不消耗/不发助战奖励。参考实现有 `_accumulateAssistReward`（battle.ts:1653）。修法：battleStart 存 assistFriend，finish 时按活动/每日上限计入社交点。
