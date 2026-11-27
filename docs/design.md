@@ -75,6 +75,8 @@
 
 好友邀请排序只投影明确请求的活动及公开的 `inBattle/battleExpire`。旧版卫戍协议·盟约读所属活动的联合房间日志，奇象巡展读网关正在进行的对战；申请人和昵称搜索不展示这些新字段，不返回房间 ID 或票据。
 
+普通主线、支线与资源关的三星结算可用 `stage_drop_patterns_path` 指向 [企鹅物流国服逐局模式快照](https://penguin-stats.cn/PenguinStats/api/v2/result/pattern?server=CN&showAllPatterns=true)（数据来源：Penguin Statistics，CC BY-NC 4.0）。按开战时间选择样本窗，以每个模式的出现次数抽取整套材料数量，不把 API 未覆盖的概率重新摊到已上报的掉落。样本不足、过期、未覆盖或与当前内容包不匹配的部分仍走旧估算；非三星、活动特装掉落及首通规则不变。发放结果写入 WAL，重放不读取快照。资源文件不随仓库分发。
+
 好友确认申请时分别读取双方的 `gamedata_const.BaseMaxFriendNum` 与当前会客室相位的 `building_data.MeetingData.Phases[].FriendSlotInc`；任一方满员会保留申请。未建会客室只用基础上限。见[国服扩容公告](https://ak.hypergryph.com/news/8571)。
 
 部署可在 TOML 的 `[survey_urls]` 下按问卷 ID 配置 HTTPS URL。未配置的 ID 仍拒绝；客户端直接打开配置的地址，服务端不附带 UID、令牌等玩家数据。未复原官服问卷服务。

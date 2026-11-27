@@ -190,6 +190,7 @@ async fn main() -> anyhow::Result<()> {
         autochess_hidden_boss: cfg.autochess_hidden_boss.clone(),
         autochess_season_path: cfg.autochess_season_path.as_ref().map(std::path::PathBuf::from),
         package,
+        stage_drop_patterns_path: cfg.stage_drop_patterns_path.map(std::path::PathBuf::from),
         config: Some(config_store.clone()),
         rlv2_map_path: cfg.rlv2_map_path.map(std::path::PathBuf::from),
         rlv2_pool_path: cfg.rlv2_pool_path.map(std::path::PathBuf::from),

@@ -10,6 +10,9 @@ major_version = "446"
 # 初代危机合约归档：第 1..14 日作战，第 15..21 日仅商店；默认关闭，需要 log_dir。
 # rune_archive_day = 1
 
+# 可选国服普通关逐局掉落快照；不在请求路径联网。
+# stage_drop_patterns_path = "data/stage-drops-cn.json"
+
 # 集成战略地图配置；相对进程工作目录，缺省用内置地图。
 # rlv2_map_path = "config/rlv2-map.example.json"
 # 集成战略随机池权重；相对进程工作目录，缺省所有候选等权。

@@ -55,6 +55,9 @@ pub struct Config {
     /// 内容包目录（pkg/<content_hash>/）；缺省时 useItem 等模块不可用
     #[serde(default)]
     pub package: Option<String>,
+    /// 可选国服逐局掉落模式快照，缺省时使用旧估算。
+    #[serde(default)]
+    pub stage_drop_patterns_path: Option<String>,
     /// 集成战略地图配置（JSON）；相对进程工作目录，缺省用内置地图。
     #[serde(default)]
     pub rlv2_map_path: Option<String>,
@@ -237,6 +240,7 @@ impl Default for Config {
             major_version: default_major_version(),
             log_dir: None,
             package: None,
+            stage_drop_patterns_path: None,
             rlv2_map_path: None,
             rlv2_pool_path: None,
             resource_update: None,
