@@ -9,6 +9,7 @@ pub mod capture;
 pub mod enemy_duel;
 mod gallery;
 pub mod multiplay;
+mod multiplay_client_logs;
 pub mod multiplay_v3;
 mod multipart;
 pub mod server;

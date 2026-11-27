@@ -28,6 +28,8 @@ pub struct Config {
     pub multiplay_listen: Option<String>,
     /// 客户端可达的主机名。缺省取游戏 HTTP 请求的 Host。
     pub multiplay_host: Option<String>,
+    #[serde(default)]
+    pub multiplay_policy: MultiplayPolicy,
     /// TCP 网关监听地址。缺省沿用 HTTP 的监听 IP 并优先使用 8544。
     pub multiplay_v3_listen: Option<String>,
     /// 返回给客户端的网关主机名。缺省取当前 HTTP 请求的 Host。
@@ -232,6 +234,7 @@ impl Default for Config {
             enemy_duel_host: None,
             multiplay_listen: None,
             multiplay_host: None,
+            multiplay_policy: MultiplayPolicy::default(),
             multiplay_v3_listen: None,
             multiplay_v3_host: None,
             autochess_hidden_boss: None,
@@ -342,4 +345,22 @@ pub struct AlipayConfig {
     pub alipay_public_key_file: String,
     #[serde(default)]
     pub sandbox: bool,
+}
+
+/// 2021 罗德岛防御协议的服务端运营开关。
+#[derive(Debug, Clone, Default, Deserialize)]
+#[serde(default, deny_unknown_fields)]
+pub struct MultiplayPolicy {
+    pub close: bool,
+    pub match_close: bool,
+    /// 按账号配置停用组队的截止时间（Unix 秒）。
+    pub forbidden_until: std::collections::BTreeMap<String, i64>,
+    /// 非空时在该专用目录保存最近的客户端诊断包。
+    pub client_log_dir: Option<std::path::PathBuf>,
+}
+
+impl MultiplayPolicy {
+    pub fn forbidden_for(&self, uid: &str, now: i64) -> i64 {
+        self.forbidden_until.get(uid).copied().filter(|until| *until > now).unwrap_or(0)
+    }
 }

@@ -44,18 +44,9 @@ pub fn execute(
     action: Action,
     args: &Value,
 ) -> Result<Value, RuleError> {
-    if args["activityId"] != ID {
-        return Err(RuleError::bad_request("未知多维合作活动"));
-    }
+    require_activity(args)?;
     let opened = catalog().battle_open(now) && catalog().entry_unlocked(state);
-    let frozen = ext_get_i64(state, &[EXT, "frozen"]).unwrap_or(0);
     match action {
-        Action::GetForbiddenStatus => {
-            return Ok(
-                json!({"frozen":frozen, "forbidden":0, "multiplayerClose":!opened,
-                "multiplayerMatchClose":!opened, "multiplayerUploadLogClose":true}),
-            );
-        }
         Action::BattleFinish => {
             if ext_get(state, ACTIVE).is_some() {
                 return Ok(json!({"result":1, "partnerUid":null}));
@@ -101,27 +92,55 @@ pub fn execute(
     }
     match action {
         Action::CreateTeam | Action::JoinTeam | Action::StartMatch => {
-            if action == Action::StartMatch && frozen > now {
+            if action == Action::StartMatch && matching_frozen_until(state, now) > 0 {
                 return Ok(json!({"result":1}));
             }
             Ok(squad::admission(state, uid))
         }
         Action::QueryMatch | Action::GetFriendTeamList => Ok(json!({"result":0})),
-        Action::UploadClientLog => {
-            let scene = field(args, "sceneId")?;
-            if ![ACTIVE, RECENT]
-                .into_iter()
-                .any(|key| ext_get(state, key).is_some_and(|stored| stored["sceneId"] == scene))
-            {
-                return Err(RuleError::bad_request("未知多维合作战斗"));
-            }
-            Ok(json!({}))
-        }
         Action::CopySquad | Action::SquadFormation | Action::SetSquadName => {
             squad::edit(state, action, args)
         }
         _ => unreachable!("handled before entry check"),
     }
+}
+
+/// 客户端的 frozen 是绝对时间戳，已过期时回零。
+pub fn forbidden_status(
+    state: &mut PlayerState, now: i64, has_content: bool, args: &Value,
+) -> Result<Value, RuleError> {
+    require_activity(args)?;
+    let opened = has_content && catalog().battle_open(now) && catalog().entry_unlocked(state);
+    let frozen = matching_frozen_until(state, now);
+    Ok(json!({"frozen": frozen, "multiplayerClose": !opened}))
+}
+
+fn require_activity(args: &Value) -> Result<(), RuleError> {
+    if args["activityId"] != ID {
+        return Err(RuleError::bad_request("未知多维合作活动"));
+    }
+    Ok(())
+}
+
+fn matching_frozen_until(state: &mut PlayerState, now: i64) -> i64 {
+    ext_get_i64(state, &[EXT, "frozen"]).filter(|until| *until > now).unwrap_or(0)
+}
+
+/// 客户端可能在活动结束或进程重启后补传；只认本账号持久化的当前/最近一场。
+pub fn validate_client_log(state: &mut PlayerState, now: i64, args: &Value) -> Result<Value, RuleError> {
+    require_activity(args)?;
+    let scene = field(args, "sceneId")?;
+    let known = [ACTIVE, RECENT].into_iter().any(|key| {
+        ext_get(state, key).is_some_and(|stored| {
+            stored["sceneId"] == scene && stored["startedAt"].as_i64().is_some_and(|start| {
+                catalog().battle_open(start) && (0..=86_400).contains(&now.saturating_sub(start))
+            })
+        })
+    });
+    if !known {
+        return Err(RuleError::bad_request("未知或已过期的多维合作战斗"));
+    }
+    Ok(json!({}))
 }
 
 fn field<'a>(args: &'a Value, name: &str) -> Result<&'a str, RuleError> {
