@@ -94,17 +94,18 @@ pub(super) fn build_shop_content(
         &format!("shop|{zone}|{event_index}|{refresh_generation}"),
     ));
     let mut specs: Vec<(String, i64)> = Vec::new();
+    let sarkaz = theme == super::sarkaz::THEME;
     if theme_no == 1 && zone == 1 {
         let ticket = ["pioneer", "caster", "medic"][rng_below(&mut rng, 3)];
         specs.push((format!("rogue_1_recruit_ticket_{ticket}"), 4));
     } else {
         take_shop_item(detail, theme, "ticket", 4, &mut rng, &mut specs, pool_config);
     }
-    if theme_no != 6 {
+    if theme_no != 6 && !sarkaz {
         take_shop_item(detail, theme, "relic", 8, &mut rng, &mut specs, pool_config);
     }
     take_shop_item(detail, theme, "tool", 8, &mut rng, &mut specs, pool_config);
-    if theme_no != 6 {
+    if theme_no != 6 && !sarkaz {
         take_shop_item(detail, theme, "relic", 8, &mut rng, &mut specs, pool_config);
         take_shop_item(detail, theme, "relic", 12, &mut rng, &mut specs, pool_config);
     }
@@ -156,26 +157,8 @@ pub(super) fn build_shop_content(
             }
         }
     }
-    let sarkaz = theme == super::sarkaz::THEME;
     if sarkaz {
-        // 2025-01-20 的进店与刷新响应均有一个思绪货位，售价以已观测的商品为准。
-        let observed_prices = [
-            ("rogue_4_fragment_D_07", 6),
-            ("rogue_4_fragment_D_19", 2),
-            ("rogue_4_fragment_F_02", 6),
-            ("rogue_4_fragment_F_04", 6),
-            ("rogue_4_fragment_F_08", 4),
-            ("rogue_4_fragment_F_27", 2),
-            ("rogue_4_fragment_F_29", 6),
-            (super::sarkaz::IDEA, 4),
-        ];
-        let fragments = item_pool(detail, theme, "fragment");
-        let offers: Vec<_> = observed_prices
-            .into_iter()
-            .filter(|(id, _)| fragments.iter().any(|fragment| fragment.as_str() == *id))
-            .collect();
-        if !offers.is_empty() {
-            let (id, price) = offers[rng_below(&mut rng, offers.len())];
+        if let Some((id, price)) = super::sarkaz_weights::shop_fragment(pkg, &mut rng) {
             specs.push((id.to_owned(), price));
         }
     }
@@ -190,7 +173,21 @@ pub(super) fn build_shop_content(
     };
     while specs.len() < target_goods {
         let count = specs.len();
-        take_shop_item(detail, theme, "relic", 8, &mut rng, &mut specs, pool_config);
+        if sarkaz {
+            let rarity = super::sarkaz_weights::shop_relic_tier(&mut rng);
+            for tier in [rarity, 2, 3, 4] {
+                let candidates = super::sarkaz::relic_candidates(pkg, current, tier..=tier).unwrap_or_default();
+                let available: Vec<_> = candidates.into_iter()
+                    .filter(|id| specs.iter().all(|(selected, _)| selected != id))
+                    .collect();
+                if !available.is_empty() {
+                    specs.push((available[rng_below(&mut rng, available.len())].into(), tier * 4));
+                    break;
+                }
+            }
+        } else {
+            take_shop_item(detail, theme, "relic", 8, &mut rng, &mut specs, pool_config);
+        }
         if specs.len() == count {
             break;
         }
@@ -230,8 +227,12 @@ pub(super) fn build_shop_content(
             } else {
                 1.0
             };
-            let price = ((base as f64) * ratio).ceil() as i64;
-            let display = if theme_no == 2 { ratio != 1.0 } else { half };
+            let price = if sarkaz {
+                sarkaz_price(pkg, detail, current, &item_id, base, half)
+            } else {
+                (base as f64 * ratio).ceil() as i64
+            };
+            let display = if sarkaz { price != base } else if theme_no == 2 { ratio != 1.0 } else { half };
             // _retainDiscount 的口径（抓包）：
             // - r2：写 rd 本身；
             // - r3/r4：无论全价/半价都写 1，折扣由 displayPriceChg 表达（§7.2#3）；
@@ -794,6 +795,7 @@ fn buy_shop_good(
     ticket_indexes: &mut Vec<String>,
     pushes: &mut Vec<Value>,
 ) -> Result<bool, RuleError> {
+    let half = shop["id"] == "zone_6_shop";
     let Some(goods) = shop.get_mut("goods").and_then(Value::as_array_mut) else {
         return Ok(false);
     };
@@ -830,11 +832,21 @@ fn buy_shop_good(
             return Ok(false);
         };
         price
+    } else if theme == super::sarkaz::THEME && price_id == "rogue_4_gold"
+        && good["_retainDiscount"].as_f64() != Some(0.0)
+    {
+        good["origCost"].as_i64().map_or_else(
+            || good["priceCount"].as_i64().unwrap_or(0),
+            |base| sarkaz_price(pkg, detail, current, &item_id, base, half),
+        )
     } else {
         good.get("priceCount").and_then(Value::as_i64).unwrap_or(0)
     };
     if !pay_shop_price(state, player, current, detail, theme, &price_id, price_count) {
         return Ok(false);
+    }
+    if theme == super::sarkaz::THEME {
+        super::sarkaz_relics::trade_rewards(state, pkg, detail, current, player, true, now)?;
     }
     if let Some(good) = goods.get_mut(position).and_then(Value::as_object_mut) {
         good.insert("count".into(), json!(count - 1));
@@ -865,7 +877,26 @@ fn buy_shop_good(
         let item = json!({ "id": item_id, "type": "ITEM", "count": 1 });
         pushes.extend(grant_reward_item(state, pkg, theme, detail, player, current, &item, now)?);
     }
+    if theme == super::sarkaz::THEME {
+        for good in goods.iter_mut().filter(|good| {
+            good["priceId"] == "rogue_4_gold" && good["_retainDiscount"].as_f64() != Some(0.0)
+        }) {
+            if let (Some(id), Some(base)) = (good["itemId"].as_str(), good["origCost"].as_i64()) {
+                let price = sarkaz_price(pkg, detail, current, id, base, half);
+                good["priceCount"] = json!(price);
+                good["displayPriceChg"] = json!(price != base);
+            }
+        }
+    }
     Ok(true)
+}
+
+fn sarkaz_price(
+    pkg: &Package, detail: &Record<'_>, current: &Value, id: &str, base: i64, half: bool,
+) -> i64 {
+    let ratio = if half { 0.5 } else { 1.0 };
+    (base as f64 * ratio * super::sarkaz_era::shop_multiplier(current)
+        * super::sarkaz_relics::shop_multiplier(pkg, detail, current, id)).ceil() as i64
 }
 
 fn hire_shop_good(
@@ -1177,6 +1208,7 @@ fn apply_shop_action(
     let inventory_before = current.get("inventory").cloned();
     let buff_before = current.get("buff").cloned();
     let module_before = current.get("module").cloned();
+    let troop_before = current.get("troop").cloned();
     let map_before = current.get("map").cloned();
     let mut bought = 0;
     let mut sold = 0;
@@ -1338,6 +1370,9 @@ fn apply_shop_action(
         state.set_value(&["rlv2", "current", "buff"], current["buff"].clone())?;
     }
     current["player"] = player.clone();
+    if theme == super::sarkaz::THEME && current.get("troop") != troop_before.as_ref() {
+        state.set_value(&["rlv2", "current", "troop"], current["troop"].clone())?;
+    }
     scrap::removal_delta(state, &current)?;
     // 招募激活会重新读取 current；先保存同一笔交易里的零件箱与节点变更，避免被旧快照覆盖。
     if !ticket_indexes.is_empty() {

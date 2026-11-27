@@ -1112,7 +1112,12 @@ pub fn build_summary(
     if matches!(theme.as_str(), "rogue_4" | "rogue_6") {
         let seed = crate::ext::ext_get(state, &["rlv2","run","seed"]).unwrap_or_else(|| json!(""));
         brief.insert("seed".into(), seed);
-        brief.insert("failEnding".into(), json!(""));
+        let fail_ending = if theme == "rogue_4" && success == 0 {
+            crate::rlv2::sarkaz_rescue::fail_ending(state)
+        } else {
+            ""
+        };
+        brief.insert("failEnding".into(), json!(fail_ending));
     }
     brief.insert("endProperty".into(), Value::Object(end_property));
     brief.insert("innerMission".into(), json!(inner_mission));
