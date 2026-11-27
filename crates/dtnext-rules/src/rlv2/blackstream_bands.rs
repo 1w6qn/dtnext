@@ -164,16 +164,10 @@ impl RecruitEffects {
         if source["charId"] != candidate["charId"] || !self.directs(pkg, candidate) {
             return;
         }
-        for field in ["evolvePhase", "level", "exp"] {
-            if let Some(value) = source.get(field) {
-                candidate[field] = value.clone();
-            }
-        }
+        super::recruit::project_direct_upgrade(source, candidate);
         if candidate["type"].as_str() != Some(TICKET_DIRECT) {
             candidate["type"] = json!(BAND_DIRECT);
         }
-        candidate["upgradeLimited"] = json!(false);
-        candidate["upgradePhase"] = json!(1);
     }
 
     /// 允许先打开多张券，但后结算的候选不能沿用已被其他券消耗的分队直升。

@@ -197,6 +197,7 @@ TOP 遗留（按优先级）：
 - **三端点**：`activeRecruitTicket`（票 state0→1、生成候选 list、前插 `RECRUIT{ticket:id}`，`GAME_INIT_RECRUIT` 长期保留不消费）、`recruitChar`（消费该票 pending、写 `ticket state=2/list=[]/result`、把候选人写入 `troop.chars` 并扣希望）、`closeRecruitTicket`（state→3、list=[]、result 保留）。
 - **职业位掩码坑（探针抓到）**：券的 `ProfessionList` 是 `ProfessionID` 枚举序号（WARRIOR=0/SNIPER=1/TANK=2/MEDIC=3/SUPPORT=4/CASTER=5…），而 `character_table.Characters[].Profession` 是 `ProfessionCategory` 位掩码（`1<<ProfessionID`，术师=32）。第一版直接相等比较导致坦克票拿到 42 个狙击、术师票 0 个候选；改为 `profession_mask()` 按位匹配后坦克/术师/狙击票分别 32/43/42 个候选（`rlv2.rs:3455`）。
 - **候选形状以抓包为准**（res1049/res1051）：保留 `skills/equip/currentEquip`（不照参考实现精简 `skills:[]`）；E2 干员首次招募降为 E1 满级（`level=gamedata_const.MaxLevel[rarity][1]`、`exp=0`）。
+- **局内技能**：国服 PC 2.7.91 从常规干员技能字段及已选升变的 `tmpl` 读取技能。降阶后按内容包条件更新技能解锁，选择已解锁的默认技能、清零专精并卸下超过当前阶段或等级的模组。进阶恢复常驻养成。既有对局的干员与已生成候选在存档加载时修复并写入 WAL。[PRTS 招募规则](https://prts.wiki/w/集成战略?oldid=448680)
 - **希望成本**：`player.property.population.cost += 候选 population`，population 曲线 `[0,0,0,2,3,6]`（rogue_5/6 `[0,0,0,0,2,6]`，0-based 稀有度，参考实现 `recruit.ts:221-233`）；超出 max-cost → 400「希望不足」。
 - **troop 编号**：`troop.chars` 的 key 是 `"1"/"2"/"3"` 字符串、`instId` 是数字 1/2/3（抓包），而 response `chars[0].instId` 保留选项号字符串——两者不能混用。
 - **WAL**：op=226/227/228 只在 changed=true 记录；active 重放用 `record.ts` 作 now 复算候选；recruit payload `{ticketIndex,optionId}`、close payload `{id}`，全部重放幂等。
