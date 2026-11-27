@@ -271,7 +271,9 @@ pub fn v1_unlock_map_rank_live(
     let rewards = rule
         .rewards
         .iter()
-        .filter(|reward| reward.id != PROTOCOL.0 || tables.v1_rules.battle_open(now))
+        .filter(|reward| {
+            reward.id != PROTOCOL.0 || (!season_id.is_empty() && tables.v1_rules.battle_open(now))
+        })
         .cloned();
     grant(
         state, package, &mut root, season_id, now, rewards, &mut items,

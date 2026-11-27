@@ -14632,6 +14632,15 @@
             "ty": "i64",
             "required": false,
             "source": "client"
+          },
+          {
+            "name": "seed",
+            "wire": [
+              "seed"
+            ],
+            "ty": "string",
+            "required": false,
+            "source": "client"
           }
         ]
       },
@@ -14650,11 +14659,6 @@
           },
           {
             "name": "sign",
-            "kind": "json"
-          },
-          {
-            "name": "sign_str",
-            "wire": "signStr",
             "kind": "json"
           },
           {

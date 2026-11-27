@@ -101,13 +101,19 @@ impl CrisisTables {
         v2_season: &str,
     ) -> Self {
         let mut v1 = read_season(v1_src, v1_season);
-        let v1_rules = match v1.as_mut().map(|data| {
-            if let Some(bytes) = v1_src.blob("training.json") {
-                let training = serde_json::from_slice(&bytes)?;
-                v1::Rules::attach_training(data, &training)?;
-            }
-            v1::Rules::load(data)
-        }).transpose() {
+        let v1_rules = match v1
+            .as_mut()
+            .map(|data| {
+                if data["data"]["seasonInfo"].get(0).is_some() {
+                    if let Some(bytes) = v1_src.blob("training.json") {
+                        let training = serde_json::from_slice(&bytes)?;
+                        v1::Rules::attach_training(data, &training)?;
+                    }
+                }
+                v1::Rules::load(data)
+            })
+            .transpose()
+        {
             Ok(rules) => rules.unwrap_or_default(),
             Err(error) => {
                 tracing::error!(%error, season = v1_season, "invalid crisis V1 catalog");

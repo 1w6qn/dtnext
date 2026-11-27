@@ -40,6 +40,9 @@ fn season_data(tables: &CrisisTables) -> Result<(&Value, &Value, &str), RuleErro
 }
 
 fn check_season(requested: &str, current: &str) -> Result<(), RuleError> {
+    if current.is_empty() {
+        return Err(RuleError::bad_request("危机合约 V1 当前仅开放训练场"));
+    }
     if !requested.is_empty() && requested != current {
         return Err(RuleError::bad_request("危机合约 V1 赛季不属于当前目录"));
     }
@@ -205,7 +208,7 @@ fn refresh_root(
         .map(|task| json_i64(task, "unlockTime"))
         .filter(|ts| *ts > now)
         .fold(next_sync(tables, now), i64::min);
-    let season_open = tables.v1_rules.rewards_open(now);
+    let season_open = !season_id.is_empty() && tables.v1_rules.rewards_open(now);
     root["current"] = json!(if season_open { season_id } else { "" });
     if root["nst"].as_i64() != Some(next) || !root["lst"].is_number() {
         root["lst"] = json!(now);
@@ -237,6 +240,9 @@ fn refresh_root(
             .expect("map")
             .entry(map_id.to_string())
             .or_insert_with(|| json!({"rank":0,"confirmed":0}));
+    }
+    if season_id.is_empty() {
+        return;
     }
     let season_state = ensure_v1_season(root, season_id);
     if let Some(group) = catalog::permanent(season).filter(|_| season_open) {
@@ -272,8 +278,10 @@ pub fn v1_get_info(
     rewards::queue_season_boxes(package, tables, &mut root, now)?;
     let changed = store_crisis(state, &root)?;
     let mut projection = data.clone();
-    if let Some(runes) = projection["seasonInfo"][0]["permStageGroup"]
+    if let Some(runes) = projection["seasonInfo"]
         .get_mut(0)
+        .and_then(|season| season.get_mut("permStageGroup"))
+        .and_then(|groups| groups.get_mut(0))
         .and_then(|group| group.get_mut("runeList"))
         .and_then(Value::as_array_mut)
     {
@@ -559,9 +567,9 @@ pub fn v1_battle_finish_live(
         score: if cleared { pending.total_risks } else { 0 },
         ..Default::default()
     };
-    let season_state = ensure_v1_season(&mut root, season_id);
     match pending.stage_kind {
         StageKind::Permanent => {
+            let season_state = ensure_v1_season(&mut root, season_id);
             let group = selection.group.expect("permanent group");
             let permanent = &mut season_state["permanent"];
             out.before = point_at(permanent);
@@ -580,6 +588,7 @@ pub fn v1_battle_finish_live(
             out.completeness_after = completeness(tables, group, &permanent["rune"], now);
         }
         StageKind::Temporary => {
+            let season_state = ensure_v1_season(&mut root, season_id);
             let current = &mut season_state["temporary"];
             if current["schedule"].as_str() != pending.rotation.as_deref() {
                 return Err(RuleError::bad_request("危机合约 V1 开战轮换已刷新"));

@@ -3745,6 +3745,10 @@ async fn handle_inner(
             let Ok(stage_type) = crisis_v1_stage_type(&req.stage_type) else {
                 return Ok(bad_request());
             };
+            // 带 seed 的原生开战先在客户端验签。没有签名服务时不可创建无法结算的凭证。
+            if req.seed.is_some() {
+                return Ok(service_unavailable());
+            }
             let now = clock.server_time_seconds();
             let uid_for_shard = uid.clone();
             let used_assist = battle_assist_used(&body);
