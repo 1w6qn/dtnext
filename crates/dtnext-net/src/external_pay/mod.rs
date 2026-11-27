@@ -366,6 +366,111 @@ async fn settle(
     .await
 }
 
+async fn create_checkout(
+    state: &ServerState,
+    gateway: &Gateway,
+    game_now: i64,
+    uid: &str,
+    req: Create,
+) -> Result<serde_json::Value, Reply> {
+    let uid_shard = state.handle_for(uid).id;
+    if !tokenized(&req.request_id, 64) || !tokenized(&req.good_id, 100) || uid_shard > 0xffff {
+        return Err(bad_request());
+    }
+    let (Some(merchant), Some(cents)) =
+        (gateway.get(&req.channel), gateway.prices.get(&req.store_id))
+    else {
+        return Err(bad_request());
+    };
+    let checkout_now = now();
+    let order = match shard(
+        state,
+        uid_shard,
+        game_now,
+        ExternalPayCommand::Create {
+            uid: uid.to_string(),
+            store_id: req.store_id,
+            good_id: req.good_id,
+            cents: *cents,
+            order_id: format!("{uid_shard:04x}{}", random_hex::<14>()),
+            checkout_now,
+            external: ExternalPayOrder {
+                channel: req.channel,
+                merchant: merchant.account.clone(),
+                request_id: req.request_id,
+                expires_at: checkout_now + CHECKOUT_SECONDS,
+                transaction_id: None,
+            },
+        },
+    )
+    .await
+    {
+        Ok(order) => order,
+        Err(response) => return Err(response),
+    };
+    let mut out = public(&order);
+    if out["status"] == "created" {
+        let charge = Charge {
+            id: order.order_id.clone(),
+            cents: order.amount,
+            subject: order.product_name,
+            notify_url: gateway
+                .notify_base
+                .join(&format!("pay/external/notify/{}", merchant.channel()))
+                .expect("fixed notification path")
+                .to_string(),
+            expires_at: order.external.expect("external order").expires_at,
+        };
+        match merchant.create(&charge).await {
+            Ok((name, value)) => out[name] = json!(value),
+            Err(_) => {
+                // 订单已持久化。客户端复用 requestId 重试或按 orderId 对账，不另起订单。
+                return Err(super::json_status(
+                    StatusCode::BAD_GATEWAY,
+                    serde_json::to_vec(&json!({
+                        "orderId": charge.id, "error": "payment_gateway_unavailable",
+                    }))
+                    .expect("JSON response"),
+                ));
+            }
+        }
+    }
+    Ok(out)
+}
+
+/// 可信前端在客户端 DTO 外显式提供网关与幂等键；Bearer 权限不变。
+pub(super) async fn create_native(
+    state: &ServerState,
+    game_now: i64,
+    uid: &str,
+    headers: &HeaderMap,
+    store_id: i64,
+    good_id: String,
+    channel: String,
+    request_id: String,
+) -> Reply {
+    let Some(gateway) = &state.external_pay else {
+        return service_unavailable();
+    };
+    if !gateway.authorized(headers) {
+        return unauthorized();
+    }
+    let output = match create_checkout(state, gateway, game_now, uid, Create {
+        store_id, good_id, channel, request_id,
+    }).await {
+        Ok(output) => output,
+        Err(reply) => return reply,
+    };
+    let order_id = output["orderId"].as_str().expect("checkout order id");
+    let extension = serde_json::to_vec(&output.to_string()).expect("checkout extension");
+    let id = serde_json::to_vec(order_id).expect("checkout id");
+    let result = i64::from(output["status"] == "expired");
+    json_ok(dtnext_contract::response::pay_create_order_body(
+        result, &id, &extension, b"[]", false,
+        if result == 0 { b"\"\"" } else { "\"支付订单已过期\"".as_bytes() },
+    ))
+}
+
 pub(super) async fn authenticated(
     state: &ServerState,
     game_now: i64,
@@ -385,68 +490,10 @@ pub(super) async fn authenticated(
         let Ok(req) = serde_json::from_slice::<Create>(body) else {
             return bad_request();
         };
-        if !tokenized(&req.request_id, 64) || !tokenized(&req.good_id, 100) || uid_shard > 0xffff {
-            return bad_request();
-        }
-        let (Some(merchant), Some(cents)) =
-            (gateway.get(&req.channel), gateway.prices.get(&req.store_id))
-        else {
-            return bad_request();
+        return match create_checkout(state, gateway, game_now, uid, req).await {
+            Ok(out) => json_ok(serde_json::to_vec(&out).expect("JSON response")),
+            Err(response) => response,
         };
-        let checkout_now = now();
-        let order = match shard(
-            state,
-            uid_shard,
-            game_now,
-            ExternalPayCommand::Create {
-                uid: uid.to_string(),
-                store_id: req.store_id,
-                good_id: req.good_id,
-                cents: *cents,
-                order_id: format!("{uid_shard:04x}{}", random_hex::<14>()),
-                checkout_now,
-                external: ExternalPayOrder {
-                    channel: req.channel,
-                    merchant: merchant.account.clone(),
-                    request_id: req.request_id,
-                    expires_at: checkout_now + CHECKOUT_SECONDS,
-                    transaction_id: None,
-                },
-            },
-        )
-        .await
-        {
-            Ok(order) => order,
-            Err(response) => return response,
-        };
-        let mut out = public(&order);
-        if out["status"] == "created" {
-            let charge = Charge {
-                id: order.order_id.clone(),
-                cents: order.amount,
-                subject: order.product_name,
-                notify_url: gateway
-                    .notify_base
-                    .join(&format!("pay/external/notify/{}", merchant.channel()))
-                    .expect("fixed notification path")
-                    .to_string(),
-                expires_at: order.external.expect("external order").expires_at,
-            };
-            match merchant.create(&charge).await {
-                Ok((name, value)) => out[name] = json!(value),
-                Err(_) => {
-                    // 订单已持久化。客户端复用 requestId 重试或按 orderId 对账，不另起订单。
-                    return super::json_status(
-                        StatusCode::BAD_GATEWAY,
-                        serde_json::to_vec(&json!({
-                            "orderId": charge.id, "error": "payment_gateway_unavailable",
-                        }))
-                        .expect("JSON response"),
-                    );
-                }
-            }
-        }
-        return json_ok(serde_json::to_vec(&out).expect("JSON response"));
     }
     let Ok(req) = serde_json::from_slice::<Status>(body) else {
         return bad_request();

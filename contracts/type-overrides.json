@@ -3,6 +3,83 @@
   "note": "启发式（路径分词 vs 类名）匹配不到的路径，由人工核对反编译客户端后补上。每条必须带 evidence。",
   "overrides": [
     {
+      "path": "/shop/getCashGoodPurchaseResult",
+      "envelope": "delta",
+      "request": "ShopCashGoodPurchaseRequest",
+      "response": "ShopCashGoodPurchaseResponse",
+      "request_base": "Object",
+      "response_base": "PlayerDeltaResponse",
+      "request_fields": [],
+      "response_fields": [
+        {
+          "name": "playerDataDelta",
+          "ty": "PlayerDataDelta"
+        },
+        {
+          "name": "receiveCashGoodResult",
+          "ty": "List<ShopCashGoodPurchaseResponse.Good>"
+        }
+      ],
+      "evidence": "PC 2.7.91 ServiceCode.SHOP_GET_CASH_PURCHASE_RESULT and matching ShopCashGoodPurchase DTO; exact route binding not captured."
+    },
+    {
+      "path": "/shop/checkForbidden",
+      "envelope": "plain",
+      "request": "PlayerSyncParam",
+      "response": "PlayerCheckForbiddenResult",
+      "request_base": "Object",
+      "response_base": "PlayerSyncResult",
+      "request_fields": [],
+      "response_fields": [
+        {
+          "name": "gacha",
+          "ty": "List<string>"
+        },
+        {
+          "name": "shop",
+          "ty": "List<string>"
+        }
+      ],
+      "evidence": "PC 2.7.91 UISyncDataUtil.CheckForbiddenSyncItem binds PlayerSyncParam and PlayerCheckForbiddenResult."
+    },
+    {
+      "path": "/pay/confirmOrder",
+      "envelope": "delta",
+      "request": "PayConfirmOrderRequest",
+      "response": "PayConfirmOrderResponse",
+      "request_base": "Object",
+      "response_base": "PlayerDeltaResponse",
+      "request_fields": [
+        {
+          "name": "orderId",
+          "ty": "string"
+        },
+        {
+          "name": "enterTs",
+          "ty": "long"
+        }
+      ],
+      "response_fields": [
+        {
+          "name": "playerDataDelta",
+          "ty": "PlayerDataDelta"
+        },
+        {
+          "name": "result",
+          "ty": "int"
+        },
+        {
+          "name": "goodId",
+          "ty": "string"
+        },
+        {
+          "name": "receiveItems",
+          "ty": "PayConfirmOrderResponse.Good"
+        }
+      ],
+      "evidence": "PC 2.7.91 PayConfirmOrderResponse / nested Good / ShopBuyItemHandler reads receiveItems."
+    },
+    {
       "path": "/sandboxPerm/changeTopic",
       "envelope": "delta",
       "request": "SandboxPermChangeTopicRequest",

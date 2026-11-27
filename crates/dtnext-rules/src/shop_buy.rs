@@ -7,11 +7,11 @@
 //! - 先校验后写：数量必须正整数，限购/余额/未知商品/已拥有一律业务拒绝；
 //!   分片将拒绝转成原生可识别错误，不依赖 result 或空 delta，不提交玩家变更；
 //! - `buyFurniGroup` 全成或全败；进度商品（HS/CLASSIC `progressGoodId`）一次只买 1 档；
-//! - `buyCashGood` / `buyGPGood` 是外部支付通道（CASH 商品），私服无支付回调，默认拒绝；
-//!   仅当配置 `shop_free_cash_purchase = true`（`ShardOptions.shop_free_cash`）时才免费发货；
+//! - 真实付款与待展示收据由分片支付账本处理；规则层处理实际发货。
+//!   静态目录显式零价且有限购的 GP 可以直接领。
 //! - `buyGachaSkinGood` 只出售明确配置了范围、权重和限购的盲盒；
 //! - 切片 161（task-93）：GP 礼包先过目录（内容包 `ShopGPDataDict`）+ 组/商品时间窗 + 等级校验
-//!   （与列表端点共用 `ShopTables::gp_pack_sellable`）；月卡只下发不售卖（订阅账本未实现）。
+//!   （与列表端点共用 `ShopTables::gp_pack_sellable`）；月卡由已付款订单的独立发货规则处理。
 //! - 兑换券按指定有效实例扣除；限时奖励缺来源期限时明确拒绝；无版本旧 WAL 单独保留 legacy。
 //!
 //! 商品数据源是 `data/shop/*.json` 静态售卖表（与只读列表端点同一份）。限定商店（LMTGS）
@@ -341,14 +341,15 @@ pub(crate) fn gp_pack_rewards(package: Option<&Package>, pack: &Value) -> Vec<Re
     };
     let mut out = Vec::with_capacity(items.len());
     for item in items {
-        let Some(id) = field_str(item, "id") else {
-            continue;
+        let Some(id) = field_str(item, "id").filter(|id| !id.is_empty()) else {
+            return Vec::new();
         };
         let count = field_i64(item, "count").unwrap_or(0);
         let ty = field_str(item, "type")
             .map(str::to_string)
             .or_else(|| item_type_of(package, id))
             .unwrap_or_default();
+        if count <= 0 || ty.is_empty() { return Vec::new(); }
         out.push(RewardBundle::new(id, count, ty));
     }
     out
@@ -977,9 +978,8 @@ pub fn buy_cash_good(
             .iter()
             .find(|good| field_str(good, "goodId") == Some(good_id))
             .or_else(|| {
-                let prefix = format!("{good_id}_");
                 list.iter().find(|good| {
-                    field_str(good, "goodId").is_some_and(|id| id.starts_with(&prefix))
+                    field_str(good, "goodId").is_some_and(|id| strip_revision_suffix(id) == good_id)
                 })
             });
         let Some(good) = good else {
@@ -995,7 +995,7 @@ pub fn buy_cash_good(
             return Ok(BuyOutcome::rejected());
         };
         let canonical = strip_revision_suffix(raw_id);
-        let first_purchase = !purchased_contains(state, "CASH", &canonical);
+        let first_purchase = !purchased_contains(state, "CASH", canonical);
         let diamonds = field_i64(good, "diamondNum").unwrap_or(0);
         let plus = field_i64(good, "plusNum").unwrap_or(0);
         let double_count = field_i64(good, "doubleCount").unwrap_or(0);
@@ -1010,7 +1010,7 @@ pub fn buy_cash_good(
         if amount <= 0 {
             return Ok(BuyOutcome::rejected());
         }
-        record_purchase(state, "CASH", &canonical, 1)?;
+        record_purchase(state, "CASH", canonical, 1)?;
         let items = grant_rewards(
             state,
             package,
@@ -1022,15 +1022,15 @@ pub fn buy_cash_good(
 }
 
 /// 去掉 `_r<版本>` 后缀（现金商品记账键用产品规范 id）。
-fn strip_revision_suffix(good_id: &str) -> String {
+pub fn strip_revision_suffix(good_id: &str) -> &str {
     let Some(pos) = good_id.rfind("_r") else {
-        return good_id.to_string();
+        return good_id;
     };
     let tail = &good_id[pos + 2..];
     if !tail.is_empty() && tail.chars().all(|ch| ch.is_ascii_digit()) {
-        return good_id[..pos].to_string();
+        return &good_id[..pos];
     }
-    good_id.to_string()
+    good_id
 }
 
 /// 存档里某商店是否已购过某 goodId。
@@ -1396,25 +1396,32 @@ pub fn buy_gacha_skin_good(
 
 /// 礼包商店（GP）：外部支付通道未接入，`free_cash` 为 false 时一律拒绝；
 /// 月卡（monthlySub）仅供列表展示，不提供购买入口。
+pub fn gp_good_is_free(tables: &ShopTables, good_id: &str) -> bool {
+    find_gp_pack(tables.table(ShopListKind::Gp), good_id)
+        .is_some_and(|(pack, sub)| sub != "monthlySub" && is_free_gp(&pack))
+}
+
+fn is_free_gp(pack: &Value) -> bool {
+    pack.get("price").and_then(Value::as_i64) == Some(0)
+        && field_i64(pack, "availCount").is_some_and(|count| count > 0)
+}
+
 pub fn buy_gp_good(
     state: &mut PlayerState,
     package: Option<&Package>,
     now: i64,
     tables: &ShopTables,
     good_id: &str,
-    free_cash: bool,
+    paid_or_developer: bool,
 ) -> Result<BuyOutcome, RuleError> {
     atomic_purchase(state, |state| {
         crate::shop::refresh_gp_shop(state, tables, now)?;
-        if !free_cash {
-            return Ok(BuyOutcome::rejected());
-        }
         let gp = tables.table(ShopListKind::Gp);
         let Some((pack, sub)) = find_gp_pack(gp, good_id) else {
             return Ok(BuyOutcome::rejected());
         };
         // 月卡（monthlySub）只随列表下发展示，官方出售走充值通道，不提供购买入口。
-        if sub == "monthlySub" {
+        if sub == "monthlySub" || (!paid_or_developer && !is_free_gp(&pack)) {
             return Ok(BuyOutcome::rejected());
         }
         if !tables.gp_pack_sellable(package, state, now, good_id, &pack, &sub) {
