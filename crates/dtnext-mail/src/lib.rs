@@ -148,6 +148,30 @@ fn de_mail_route<'de, D: serde::Deserializer<'de>>(de: D) -> Result<String, D::E
     })
 }
 
+/// 配置给指定收藏邮件的附加展示数据，对应原生 MailArchiveItemData。
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct MailArchiveItem {
+    pub id: String,
+    #[serde(rename = "type")]
+    pub kind: i64,
+    pub sort_id: i64,
+    pub display_receive_ts: i64,
+    pub year: i64,
+    pub date_delta: i64,
+    pub sender_id: String,
+    pub title: String,
+    pub content: String,
+    #[serde(default)]
+    pub reward_list: Vec<MailReward>,
+}
+
+impl MailArchiveItem {
+    pub fn matches(&self, collection_id: &str) -> bool {
+        !collection_id.is_empty() && self.id == collection_id && (0..=2).contains(&self.kind)
+    }
+}
+
 /// 一封邮件。uid 为收件人；receive_at == -1 表示未领取（客户端同口径）。
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -185,6 +209,8 @@ pub struct MailItem {
     pub style: MailStyle,
     #[serde(default)]
     pub collection_id: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub archive_extra: Option<MailArchiveItem>,
 }
 
 fn unreceived() -> i64 {
@@ -258,6 +284,9 @@ impl MailItem {
             state: 0,
             style: template.style.clone(),
             collection_id: template.collection_id.clone(),
+            archive_extra: template.archive_extra.as_ref()
+                .filter(|entry| entry.matches(&template.collection_id))
+                .cloned(),
         }
     }
 }
@@ -331,6 +360,8 @@ pub struct MailTemplate {
     pub items: Vec<MailReward>,
     #[serde(default)]
     pub collection_id: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub archive_extra: Option<MailArchiveItem>,
 }
 
 /// 种子文件形状：{"mails": [MailTemplate, ...]}。

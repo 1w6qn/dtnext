@@ -37,6 +37,7 @@ pub struct ServerState {
     router: ShardRouter,
     social: SocialStore,
     capture: Arc<Capture>,
+    survey_urls: std::collections::BTreeMap<String, url::Url>,
     arkhub: crate::arkhub::Gateway,
     autochess: Option<(u16, Option<String>)>,
     enemy_duel: crate::enemy_duel::Gateway,
@@ -62,12 +63,37 @@ impl ServerState {
             router,
             social,
             capture,
+            survey_urls: Default::default(),
             arkhub: crate::arkhub::Gateway::default(),
             autochess: None,
             enemy_duel: crate::enemy_duel::Gateway::default(),
             multiplay: crate::multiplay::Gateway::default(),
             multiplay_v3: crate::multiplay_v3::Gateway::default(),
         }
+    }
+
+    pub fn with_survey_urls(
+        mut self,
+        urls: &std::collections::BTreeMap<String, String>,
+    ) -> dtnext_core::Result<Self> {
+        for (id, raw) in urls {
+            let url = url::Url::parse(raw)
+                .ok()
+                .filter(|url| {
+                    url.scheme() == "https"
+                        && url.has_host()
+                        && url.username().is_empty()
+                        && url.password().is_none()
+                })
+                .filter(|_| !id.is_empty() && id.trim() == id)
+                .ok_or_else(|| dtnext_core::Error::config(format!("无效问卷配置：{id}")))?;
+            self.survey_urls.insert(id.clone(), url);
+        }
+        Ok(self)
+    }
+
+    pub(crate) fn survey_url(&self, id: &str) -> Option<&str> {
+        self.survey_urls.get(id).map(url::Url::as_str)
     }
 
     pub fn with_arkhub(mut self, port: u16, host: Option<String>) -> Self {
