@@ -6062,6 +6062,20 @@
       "evidence": "2.7.71 Torappu/RoguelikeExpedReturnRequest.cs 与 RoguelikeExpedReturnResponse.cs；2.7.81 类型一致。"
     },
     {
+      "path": "/rlv2/getTicketAssistList",
+      "request": "RoguelikeGetTicketAssistListRequest",
+      "response": "RoguelikeGetTicketAssistListResponse",
+      "request_fields": [
+        { "name": "ticketIndex", "ty": "string" },
+        { "name": "profession", "ty": "string" }
+      ],
+      "response_fields": [
+        { "name": "playerDataDelta", "ty": "PlayerDataDelta" },
+        { "name": "pushMessage", "ty": "List<PlayerPushMessage>" }
+      ],
+      "evidence": "2.7.71 Torappu/RoguelikeGetTicketAssistListRequest.cs、RoguelikeGetTicketAssistListResponse.cs 与 RoguelikeFriendAssistSearchModel：响应仅继承 PlayerDeltaResponse，两类列表从招募券状态读取。"
+    },
+    {
       "path": "/rlv2/normal/unlockBuff",
       "request": "RoguelikeTopicUnlockBuffRequest",
       "response": "RoguelikeTopicUnlockBuffResponse",

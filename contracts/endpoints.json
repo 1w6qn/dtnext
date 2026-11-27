@@ -24573,7 +24573,7 @@
       "status": 200,
       "state": "implemented",
       "source": "client-observed",
-      "type_source": "internal",
+      "type_source": "client",
       "body": {
         "mode": "optional-object",
         "fields": [

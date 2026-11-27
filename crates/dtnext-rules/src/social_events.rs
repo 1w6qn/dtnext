@@ -138,6 +138,7 @@ pub fn apply(
         "assist" => {
             let event = text(args, "event")?;
             crate::social_credit::record_assist_use(state, package, now, event)?;
+            ext_set(state, &["socialAssistLastBattle"], json!(event))?;
             if let Some(target) = args
                 .get("target")
                 .and_then(Value::as_str)

@@ -46,7 +46,7 @@ pub enum Rlv2Command {
     },
     /// /rlv2/closeRecruitTicket（WAL op=228；payload {id}）。
     CloseRecruitTicket { id: String },
-    /// /rlv2/getTicketAssistList（WAL op=284；payload 含已筛选的社交候选快照）。
+    /// /rlv2/getTicketAssistList（WAL 分区提交操作 284；冻结查询结果）。
     GetTicketAssistList {
         ticket_index: String,
         profession: String,

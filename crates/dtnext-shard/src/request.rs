@@ -1268,6 +1268,11 @@ pub enum ShardRequest {
         stage_ids: Vec<String>,
         reply: oneshot::Sender<ShardResult>,
     },
+    QuestAssistContext {
+        uid: String,
+        squad_id: Option<String>,
+        reply: oneshot::Sender<ShardResult>,
+    },
     /// 模块 #8：/quest/getAssistList 的职业查询（只读；按 charId 回职业名）。
     QuestCharProfessions {
         char_ids: Vec<String>,
@@ -2884,6 +2889,7 @@ impl ShardRequest {
             | Self::MessageBoardSnapshot { .. }
             | Self::LockChar { .. }
             | Self::SellChar { .. }
+            | Self::QuestAssistContext { .. }
             | Self::QuestCharProfessions { .. }
             | Self::MedalSetCustomData { .. }
             | Self::QuestGetBattleReplay { .. }
