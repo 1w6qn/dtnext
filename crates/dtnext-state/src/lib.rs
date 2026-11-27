@@ -31,8 +31,6 @@ enum Raw {
     Shared(Arc<Vec<u8>>, Range<usize>),
     /// 自有字节（导入时规范化出来的分区）。
     Owned(Arc<Vec<u8>>),
-    /// fork 时冻结的槽树；只在访问该分区时执行原来的编码/解析转换。
-    Snapshot(Arc<Obj>, usize),
 }
 
 impl Raw {
@@ -40,7 +38,6 @@ impl Raw {
         match self {
             Raw::Shared(_, range) => range.len(),
             Raw::Owned(bytes) => bytes.len(),
-            Raw::Snapshot(_, size_hint) => *size_hint,
         }
     }
 
@@ -48,7 +45,6 @@ impl Raw {
         match self {
             Raw::Shared(buffer, range) => out.extend_from_slice(&buffer[range.clone()]),
             Raw::Owned(bytes) => out.extend_from_slice(bytes),
-            Raw::Snapshot(tree, _) => tree.encode(out),
         }
     }
 
@@ -56,11 +52,16 @@ impl Raw {
         match self {
             Raw::Shared(buffer, range) => Obj::parse_object(&buffer[range.clone()]),
             Raw::Owned(bytes) => Obj::parse_object(bytes),
-            Raw::Snapshot(tree, size_hint) => {
-                let mut bytes = Vec::with_capacity(*size_hint);
-                tree.encode(&mut bytes);
-                Obj::parse_object(&bytes)
+        }
+    }
+
+    fn shares_bytes(&self, other: &Self) -> bool {
+        match (self, other) {
+            (Raw::Shared(left, left_range), Raw::Shared(right, right_range)) => {
+                Arc::ptr_eq(left, right) && left_range == right_range
             }
+            (Raw::Owned(left), Raw::Owned(right)) => Arc::ptr_eq(left, right),
+            _ => false,
         }
     }
 }
@@ -74,7 +75,7 @@ struct Partition {
     key: String,
     /// 带引号、已转义的 JSON 键（避免每次拼接重新转义）。
     key_json: Vec<u8>,
-    /// 未修改时的 JSON 字节或不可变快照；解析成槽树后丢弃。
+    /// 惰性解析前使用的 JSON 字节。
     raw: Option<Raw>,
     /// 类型化槽树（被修改或深读取过）。
     tree: Option<Arc<Obj>>,
@@ -225,7 +226,7 @@ impl PlayerState {
 
     /// 准备一次可回滚的业务操作；保留版本、delta 和持久化脏位，写入互不影响。
     /// 调用方必须先完成校验/持久化，再用准备好的状态替换原状态。
-    /// 分区内容共享不可变快照，编码/解析推迟到副本实际访问该分区时。
+    /// 已解析的分区直接共享槽树，未解析的分区共享原始字节。
     pub fn fork(&self) -> Self {
         Self {
             parts: self
@@ -234,11 +235,8 @@ impl PlayerState {
                 .map(|part| Partition {
                     key: part.key.clone(),
                     key_json: part.key_json.clone(),
-                    raw: match &part.tree {
-                        Some(tree) => Some(Raw::Snapshot(Arc::clone(tree), part.size_hint)),
-                        None => part.raw.clone(),
-                    },
-                    tree: None,
+                    raw: part.raw.clone(),
+                    tree: part.tree.clone(),
                     size_hint: part.size_hint,
                     dirty: part.dirty,
                     whole: part.whole,
@@ -250,6 +248,19 @@ impl PlayerState {
             version: self.version,
             full: None,
             deleted: self.deleted.clone(),
+        }
+    }
+
+    /// 两个状态是否仍共享此分区的同一份内容，可在比较候选状态时跳过该分区。
+    pub fn shares_partition(&self, other: &Self, key: &str) -> bool {
+        let (Some(&left), Some(&right)) = (self.index.get(key), other.index.get(key)) else {
+            return false;
+        };
+        let (left, right) = (&self.parts[left], &other.parts[right]);
+        match (&left.tree, &right.tree, &left.raw, &right.raw) {
+            (Some(left), Some(right), _, _) => Arc::ptr_eq(left, right),
+            (_, _, Some(left), Some(right)) => left.shares_bytes(right),
+            _ => false,
         }
     }
 
@@ -487,11 +498,18 @@ impl PlayerState {
         if rest.is_empty() {
             return Ok(false);
         }
-        let removed = self.parts[idx].tree_mut()?.remove_at(rest);
+        let part = &mut self.parts[idx];
+        if part
+            .tree
+            .as_ref()
+            .is_some_and(|tree| Arc::strong_count(tree) > 1 && !tree.contains_at(rest))
+        {
+            return Ok(false);
+        }
+        let removed = part.tree_mut()?.remove_at(rest);
         if !removed {
             return Ok(false);
         }
-        let part = &mut self.parts[idx];
         part.persist_dirty = true;
         if record_delta && part.key != EXT_PARTITION {
             let full: Vec<String> = path.iter().map(|segment| (*segment).to_string()).collect();
@@ -829,7 +847,14 @@ impl PlayerState {
                 true
             }
         } else {
-            self.parts[idx].tree_mut()?.set_at(rest, next)?
+            let part = &mut self.parts[idx];
+            let unchanged = part
+                .tree
+                .as_ref()
+                .filter(|tree| Arc::strong_count(tree) > 1)
+                .and_then(|tree| tree.get_at(rest))
+                .is_some_and(|old| old.matches_write(&next));
+            !unchanged && part.tree_mut()?.set_at(rest, next)?
         };
         if changed {
             self.mark_dirty(idx, rest);

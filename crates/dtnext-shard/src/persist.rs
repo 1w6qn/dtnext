@@ -27,9 +27,8 @@ use serde_json::{Map, Value};
 
 /// 返回候选状态中相对当前状态真正变化的持久化分区。
 ///
-/// `persist_dirty_partitions` 只说明候选状态曾写过某分区；这里再和当前状态比较，
-/// 避免把“写后恢复原值”的分支误写入 WAL。读取分区只会触发惰性解析，不消费
-/// 客户端 delta 或持久化脏位，WAL 编码和提交时机仍由调用方决定。
+/// 持久化脏位可能来自更早的操作。跳过仍与当前状态共享内容的分区，
+/// 对其余分区比较实际值，避免把写后恢复原值的操作写入 WAL。
 pub(super) fn changed_partitions(
     current: &mut PlayerState,
     staged: &mut PlayerState,
@@ -54,6 +53,9 @@ where
     let mut changed = Map::new();
     for key in keys {
         let key = key.as_ref();
+        if current.shares_partition(staged, key) {
+            continue;
+        }
         let value = staged.get(&[key]);
         if value != current.get(&[key]) {
             if let Some(value) = value {
