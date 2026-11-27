@@ -1,13 +1,15 @@
 use dtnext_data::Package;
 use dtnext_state::PlayerState;
-use serde_json::{json, Value};
+use serde_json::{Value, json};
 
-use super::{invalid, write, ACTIVITY_ID};
+use super::{ACTIVITY_ID, invalid, write};
 use crate::RuleError;
 
 const PATH: &[&str] = &["invite", "ACTIVITY", ACTIVITY_ID];
 const GRANTS: &[&str] = &["dnExt", "arkhub", "acceptedInvitations"];
 const MAX_INVITATIONS: usize = 50;
+const INDEX: &[&str] = &["dnExt", "arkhub", "hallInvitationIndex"];
+const SEND_AT: &[&str] = &["dnExt", "arkhub", "hallInvitationSendAt"];
 
 pub(super) fn execute(
     state: &mut PlayerState,
@@ -53,27 +55,49 @@ pub(super) fn execute(
     match action {
         "refreshHallInvites" => {}
         "receiveHallInvite" => {
-            if entry["closeAccept"] == true
-                || list.iter().any(|row| {
-                    row["uid"] == from
-                        && row["ts"]
-                            .as_i64()
-                            .is_some_and(|ts| ts > now.saturating_sub(cooldown))
-                })
-            {
+            if entry["closeAccept"] == true {
+                return Ok(json!({"result": 3}));
+            }
+            let mut sent = state
+                .get(SEND_AT)
+                .and_then(|value| value.as_object().cloned())
+                .unwrap_or_default();
+            sent.retain(|_, ts| {
+                ts.as_i64()
+                    .is_some_and(|ts| ts.saturating_add(cooldown) > now)
+            });
+            if sent.contains_key(from) {
                 return Ok(json!({"result": 1}));
+            }
+            if sent.len() >= 256 {
+                return Ok(json!({"result": 2}));
             }
             let room = args["roomId"]
                 .as_u64()
                 .and_then(|id| u32::try_from(id).ok())
                 .filter(|&id| id > 0)
                 .ok_or_else(invalid)?;
-            let idx = i64::from(room & i32::MAX as u32);
+            // 不复用同一大厅的 idx，避免上一封邀请的重试消费新邀请。
+            let previous = list
+                .iter()
+                .filter_map(|row| row["idx"].as_i64())
+                .max()
+                .unwrap_or(0);
+            let idx = state
+                .get_i64(INDEX)
+                .unwrap_or(0)
+                .max(previous)
+                .checked_add(1)
+                .filter(|idx| *idx <= i64::from(i32::MAX))
+                .ok_or_else(|| RuleError::internal("集成大厅邀请序号超限"))?;
             list.retain(|row| row["uid"] != from);
             if list.len() >= MAX_INVITATIONS {
-                list.remove(0);
+                return Ok(json!({"result": 2}));
             }
             list.push(json!({"uid": from, "idx": idx, "ts": now, "msg": [room.to_string()]}));
+            sent.insert(from.to_owned(), json!(now));
+            write(state, INDEX, json!(idx))?;
+            write(state, SEND_AT, Value::Object(sent))?;
         }
         "processHallInvite" => {
             let idx = args["index"].as_i64().ok_or_else(invalid)?;
@@ -84,19 +108,24 @@ pub(super) fn execute(
                 let row = list.remove(index);
                 if args["accept"] == true {
                     let room = row["msg"][0].as_str().ok_or_else(invalid)?;
-                    if grants.len() >= MAX_INVITATIONS && !grants.contains_key(room) {
-                        if let Some(first) = grants
-                            .iter()
-                            .min_by_key(|(_, grant)| grant["expires"].as_i64())
-                            .map(|(key, _)| key.clone())
-                        {
-                            grants.remove(&first);
+                    let live_room = args["roomId"].as_u64();
+                    if live_room != room.parse::<u64>().ok() || live_room.is_none() {
+                        result["result"] = json!(2);
+                    } else {
+                        if grants.len() >= MAX_INVITATIONS && !grants.contains_key(room) {
+                            if let Some(first) = grants
+                                .iter()
+                                .min_by_key(|(_, grant)| grant["expires"].as_i64())
+                                .map(|(key, _)| key.clone())
+                            {
+                                grants.remove(&first);
+                            }
                         }
-                    }
-                    grants.insert(
+                        grants.insert(
                         room.to_owned(),
                         json!({"uid": from, "expires": row["ts"].as_i64().unwrap_or(now).saturating_add(ttl)}),
                     );
+                    }
                 }
             } else {
                 result["result"] = json!(2);

@@ -52,7 +52,7 @@ pub(super) fn execute(
                 .ok_or_else(|| RuleError::internal("促融共竞邀请序号超限"))?;
             inbox.retain(|row| row["uid"] != from);
             if inbox.len() >= INBOX_LIMIT {
-                inbox.remove(0);
+                return Ok(json!({"result":2}));
             }
             inbox.push(json!({"uid":from,"idx":index,"ts":now,"msg":[room]}));
             ext_set_i64(state, &[EXT, id, "inviteIndex"], index)?;

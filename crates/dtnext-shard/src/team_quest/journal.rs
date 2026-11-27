@@ -316,10 +316,15 @@ impl Journal {
                     from_uid,
                     from_idx,
                     operate,
+                    can_accept,
                 } => {
-                    if matches!(operate, 0 | 1) && inbox.remove(from_uid, *from_idx) {
+                    if let Some(invitation) = inbox.take(from_uid, *from_idx) {
                         tx.set("invite", uid, &inbox)?;
-                        0
+                        let valid = *operate == 0 || (*can_accept && team.members.len() == 1
+                            && tx.team(&invitation.code, now)?.is_some_and(|other| {
+                                other.has_member(from_uid) && other.members.len() < content.capacity
+                            }));
+                        if valid { 0 } else { 2 }
                     } else {
                         2
                     }

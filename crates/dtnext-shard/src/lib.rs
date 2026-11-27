@@ -153,7 +153,7 @@ use persist::{
     OP_GACHA_ADVANCED, OP_GACHA_CHOOSE_POOL_UP, OP_GACHA_FREE_CHAR,
     OP_GACHA_TEN_ADVANCED, OP_GAIN_ALL_INTIMACY, OP_GAIN_ASSIST_INTIMACY, OP_GAIN_INTIMACY,
     OP_GET_COW_LEVEL_REWARD, OP_GET_MAINLINE_CACHE, OP_GET_MAINLINE_RECORD_REWARDS,
-    OP_GRANT_MAIL_ITEMS, OP_INVITE_PROCESS, OP_INVITE_SWITCH_ACCEPT, OP_LONG_TERM_CHECK_IN_REWARD,
+    OP_GRANT_MAIL_ITEMS, OP_INVITE_SWITCH_ACCEPT, OP_LONG_TERM_CHECK_IN_REWARD,
     OP_MAINLINE_CLUE, OP_MEDAL_BATTLE_ACHIEVE, OP_MEDAL_REWARD, OP_MEDAL_SET_CUSTOM,
     OP_NPC_AUDIO_CHANGE_LAN, OP_PERFORMANCE_STORY_START,
     OP_PIN_SPECIAL_OPERATOR, OP_QUEST_BATTLE_FINISH, OP_QUEST_BATTLE_START, OP_QUEST_SAVE_REPLAY,
@@ -3127,54 +3127,6 @@ impl ShardWorker {
         let part = player.take_delta_part();
         Ok(ShardReply {
             bytes: Bytes::from(response::invite_switch_accept_body(0, part.as_bytes())),
-            gzip: false,
-        })
-    }
-
-    /// 模块 #15：/invite/processInvite（WAL op=126）。
-    fn invite_process(
-        &mut self,
-        uid: &str,
-        now: i64,
-        invite_type: &str,
-        invite_id: &str,
-        from_uid: &str,
-        from_idx: i64,
-    ) -> ShardResult {
-        let removed = {
-            let player = self.player_mut(uid).map_err(anyhow_to_shard)?;
-            dtnext_rules::process_invite(
-                &mut player.player,
-                invite_type,
-                invite_id,
-                from_uid,
-                from_idx,
-            )
-            .map_err(ShardError::from)?
-        };
-        let payload = serde_json::to_vec(&serde_json::json!({
-            "inviteType": invite_type,
-            "inviteId": invite_id,
-            "fromUid": from_uid,
-            "fromIdx": from_idx,
-        }))
-        .unwrap_or_default();
-        self.log_record(now, uid, OP_INVITE_PROCESS, &payload);
-        tracing::info!(
-            invite_type,
-            invite_id,
-            from_uid,
-            from_idx,
-            removed,
-            "processInvite"
-        );
-        let player = self
-            .players
-            .get_mut(uid)
-            .expect("player entry was just ensured");
-        let part = player.take_delta_part();
-        Ok(ShardReply {
-            bytes: Bytes::from(response::invite_process_body(0, part.as_bytes())),
             gzip: false,
         })
     }

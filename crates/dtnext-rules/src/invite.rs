@@ -1,16 +1,4 @@
-//! 邀请（/invite/* 4 个端点）。
-//!
-//! 语义对齐参考实现 D:/develop/DoctorateTs/app/game/modules/multiplayer/multiplayer-actions.ts：
-//! 存档 invite 分区是 {inviteType: {inviteId: {closeAccept, newInvite, inviteList}}}，
-//! inviteList 元素为客户端 PlayerInviteInfo {uid, idx, ts, msg[]}。
-//!
-//! - switchInviteAccept：写 invite[type][id].closeAccept = (operate == 0)，operate 非 0 表示接受；
-//! - processInvite：从 invite[type][id].inviteList 里删掉 (uid == fromUid && idx == fromIdx) 的那条，
-//!   缺失/定位键不全时幂等空操作；
-//! - refreshInviteList / sendInvite 无状态可写：客户端 refresh 的响应类型是 PlayerEmptyDeltaResponse
-//!   （只回增量），sendInvite 回 result:0 + 增量，两者都不臆造存档字段。
-//!
-//! invite 分区含数组，状态层会把整体写入落成 Raw 叶子，故一律整体读改写。
+//! 通用存档设置回放；实际活动邀请由各组队服务处理。
 
 use dtnext_state::PlayerState;
 use serde_json::{Map, Value};
@@ -57,41 +45,4 @@ pub fn switch_invite_accept(
     entry.insert("closeAccept".to_string(), Value::Bool(close));
     write_partition(state, &map)?;
     Ok(changed)
-}
-
-/// /invite/processInvite：从收件箱里移除被处理的那条邀请。
-pub fn process_invite(
-    state: &mut PlayerState,
-    invite_type: &str,
-    invite_id: &str,
-    from_uid: &str,
-    from_idx: i64,
-) -> Result<bool, RuleError> {
-    if invite_type.is_empty() || invite_id.is_empty() || from_uid.is_empty() || from_idx < 0 {
-        return Ok(false);
-    }
-    let mut map = read_partition(state);
-    let Some(by_type) = map.get_mut(invite_type).and_then(Value::as_object_mut) else {
-        return Ok(false);
-    };
-    let Some(entry) = by_type.get_mut(invite_id).and_then(Value::as_object_mut) else {
-        return Ok(false);
-    };
-    let Some(list) = entry.get_mut("inviteList").and_then(Value::as_array_mut) else {
-        return Ok(false);
-    };
-    let before = list.len();
-    list.retain(|slot| {
-        let Some(item) = slot.as_object() else {
-            return true;
-        };
-        let uid = item.get("uid").and_then(Value::as_str).unwrap_or("");
-        let idx = item.get("idx").and_then(Value::as_i64).unwrap_or(-1);
-        !(uid == from_uid && idx == from_idx)
-    });
-    if list.len() == before {
-        return Ok(false);
-    }
-    write_partition(state, &map)?;
-    Ok(true)
 }
