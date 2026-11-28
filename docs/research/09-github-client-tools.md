@@ -122,8 +122,8 @@
 
 ## 六、源码位置
 
-- 战斗训练账本：`tools/il2cpp-bridge/lua/plugins/trainer_combat.lua`
-- 训练调度：`tools/il2cpp-bridge/lua/plugins/battle_training.lua`
+- 战斗训练账本：`tools/il2cpp-bridge/lua/builtin/battle/lua/trainer_combat.lua`
+- 训练调度：`tools/il2cpp-bridge/lua/builtin/battle/lua/battle_training.lua`
 - 公招读取：`tools/il2cpp-bridge/lua/recruit_source.lua`
 - 公招执行与日常/账户/局内命令：`tools/il2cpp-bridge/lua/automation.lua`
 - 黑流树海构造模板：`tools/il2cpp-bridge/lua/blackstream_data.lua`

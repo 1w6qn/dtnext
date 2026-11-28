@@ -107,7 +107,7 @@
 
 ### 客户端自动导航修复
 
-`tools/il2cpp-bridge/lua/maa_navigation.lua` 修复两处原生模型兼容：
+`tools/il2cpp-bridge/lua/builtin/maa/lua/maa_navigation.lua` 修复两处原生模型兼容：
 
 - `CharacterDB` 为实例 `SimpleKVTable`，数据在受保护字典中；增加 private access，读取 `CharacterDB.instance.data`，不再按不存在的静态 `data.characters` 读取。
 - 常驻激活的 `StageBuyApView` GameObject 不等于理智恢复弹窗已打开；增加 private access，以 `m_isOpen` 判定，无法判断时仍保守阻止。

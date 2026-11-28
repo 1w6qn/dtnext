@@ -714,6 +714,16 @@ DLL 和注入脚本分发出去。
 
 本机插件命令返回「已排队」仅表示已交给主线程。运行结果见 `lua-status` 或 `events --plugin lua`，列表见现有结构化 `plugin_list`。本地脚本和远程公告都跟随当前 Lua 状态，不写进本地插件目录。
 
+### 内置 Lua 源码布局
+
+`lua/builtin/<id>/main.lua` 是一个内置插件的入口；同一插件的辅助模块放在
+`lua/builtin/<id>/lua/`。“战斗辅助”的功能子模块和训练适配器由 `battle`
+统一启停，MAA 的任务适配器也不单独注册。宿主共用脚本仍放在 `lua/`。
+
+`src/windows/lua_sources.rs` 是 Windows 与 Android 共用的编译期加载清单；
+入口和模块显式标记，依赖按清单顺序加载，`plugins` 只把入口登记为内置 Lua 插件。
+这些源码随桥库发布，不走下面的本地目录包加载器，也不需要为每个内置插件复制一份 `plugin.json`。
+
 ### 本地 Lua 包 v1
 
 ```text

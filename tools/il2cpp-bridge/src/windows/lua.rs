@@ -1229,127 +1229,8 @@ struct HookSlot {
 static HOOK_SLOTS: Mutex<[Option<HookSlot>; LUA_HOOK_SLOTS]> =
     Mutex::new([const { None }; LUA_HOOK_SLOTS]);
 
-/// 编译进桥 DLL 的 Lua 插件脚本：`(名字, 源码)`。Lua 就绪后按顺序排队执行。
-const LUA_PLUGINS: &[(&str, &str)] = &[
-    ("battle-runtime", include_str!("../../lua/battle.lua")),
-    (
-        "stronghold-source",
-        include_str!("../../lua/stronghold_source.lua"),
-    ),
-    (
-        "stronghold-predictor",
-        include_str!("../../lua/stronghold_predictor.lua"),
-    ),
-    (
-        "stronghold-dashboard",
-        include_str!("../../lua/stronghold_dashboard.lua"),
-    ),
-    (
-        "battle-rng-runtime",
-        include_str!("../../lua/battle_rng.lua"),
-    ),
-    ("maa-schema", include_str!("../../lua/maa_schema.lua")),
-    ("maa-runner", include_str!("../../lua/maa_runner.lua")),
-    ("maa-native", include_str!("../../lua/maa_native.lua")),
-    (
-        "maa-navigation",
-        include_str!("../../lua/maa_navigation.lua"),
-    ),
-    ("maa-campaign", include_str!("../../lua/maa_campaign.lua")),
-    ("battle-ui", include_str!("../../lua/battle_ui.lua")),
-    ("trainer-runtime", include_str!("../../lua/trainer.lua")),
-    (
-        "recruit-calculator",
-        include_str!("../../lua/recruit_calculator.lua"),
-    ),
-    (
-        "recruit-source",
-        include_str!("../../lua/recruit_source.lua"),
-    ),
-    (
-        "blackstream-data",
-        include_str!("../../lua/blackstream_data.lua"),
-    ),
-    ("manager", include_str!("../../lua/manager.lua")),
-    ("plugin-lifecycle", include_str!("../../lua/plugin_lifecycle.lua")),
-    (
-        "local-service",
-        include_str!("../../lua/plugins/local_service.lua"),
-    ),
-    ("official-save", include_str!("../../lua/official_save.lua")),
-    ("server-switch", include_str!("../../lua/server_switch.lua")),
-    ("overlay", include_str!("../../lua/overlay.lua")),
-    ("unity-log", include_str!("../../lua/plugins/unity_log.lua")),
-    ("enemy-hp", include_str!("../../lua/plugins/enemy_hp.lua")),
-    (
-        "friend-login-time",
-        include_str!("../../lua/plugins/friend_login_time.lua"),
-    ),
-    (
-        "frame-rate",
-        include_str!("../../lua/plugins/frame_rate.lua"),
-    ),
-    (
-        "battle-tools",
-        include_str!("../../lua/plugins/battle_tools.lua"),
-    ),
-    (
-        "enemy-inspector",
-        include_str!("../../lua/plugins/enemy_inspector.lua"),
-    ),
-    (
-        "battle-truth",
-        include_str!("../../lua/plugins/battle_truth.lua"),
-    ),
-    (
-        "postprocess",
-        include_str!("../../lua/plugins/postprocess.lua"),
-    ),
-    (
-        "trainer-deploy",
-        include_str!("../../lua/plugins/trainer_deploy.lua"),
-    ),
-    (
-        "trainer-combat",
-        include_str!("../../lua/plugins/trainer_combat.lua"),
-    ),
-    (
-        "trainer-formation",
-        include_str!("../../lua/plugins/trainer_formation.lua"),
-    ),
-    (
-        "battle-training",
-        include_str!("../../lua/plugins/battle_training.lua"),
-    ),
-    (
-        "battle-rng",
-        include_str!("../../lua/plugins/battle_rng.lua"),
-    ),
-    (
-        "battle-camera",
-        include_str!("../../lua/plugins/battle_camera.lua"),
-    ),
-    ("battle", include_str!("../../lua/plugins/battle.lua")),
-    (
-        "network-monitor",
-        include_str!("../../lua/plugins/network_monitor.lua"),
-    ),
-    ("maa-fight", include_str!("../../lua/maa_fight.lua")),
-    ("maa-copilot", include_str!("../../lua/maa_copilot.lua")),
-    ("maa-recruit-view", include_str!("../../lua/maa_recruit_view.lua")),
-    ("maa-recruit-batch", include_str!("../../lua/maa_recruit_batch.lua")),
-    ("maa-mall", include_str!("../../lua/maa_mall.lua")),
-    ("maa-medicine", include_str!("../../lua/maa_medicine.lua")),
-    ("maa-credit", include_str!("../../lua/maa_credit.lua")),
-    ("maa-infrast", include_str!("../../lua/maa_infrast.lua")),
-    ("maa-progress", include_str!("../../lua/maa_progress.lua")),
-    ("maa", include_str!("../../lua/plugins/maa.lua")),
-    ("automation", include_str!("../../lua/automation.lua")),
-    (
-        "stronghold-helper",
-        include_str!("../../lua/plugins/stronghold_helper.lua"),
-    ),
-];
+#[path = "lua_sources.rs"]
+mod lua_sources;
 
 unsafe fn arg_str(ffi: &LuaFfi, state: LuaState, index: c_int) -> Option<String> {
     let mut len = 0usize;
@@ -2217,26 +2098,26 @@ fn ensure_plugins(state: LuaState) {
             }
         }
     }
-    for (name, source) in LUA_PLUGINS {
+    for &lua_sources::Source { name, code, is_entry } in lua_sources::LUA_SOURCES {
         if !RUNNING.load(Ordering::SeqCst) {
             return;
         }
-        if *name == "overlay" && std::env::var("DTNEXT_OVERLAY").is_ok_and(|value| value == "0") {
+        if name == "overlay" && std::env::var("DTNEXT_OVERLAY").is_ok_and(|value| value == "0") {
             continue;
         }
         let marker = format!("DTNEXT_PLUGIN_GENERATION_{name}");
         if state_generation(state, &marker).unwrap_or(0) == generation {
             continue;
         }
-        match exec_on_state(state, source, &format!("lua-plugin:{name}")) {
+        match exec_on_state(state, code, &format!("lua-bootstrap:{name}")) {
             Ok(_) => {
                 let _ = mark_state(state, &marker, generation);
-                if !name.starts_with("maa-") {
+                if is_entry {
                     crate::plugin::register_lua(name);
                     emit("status", format!("Lua 插件已加载：{name}"));
                 }
             }
-            Err(err) => emit("error", format!("加载 Lua 插件 {name} 失败：{err:#}")),
+            Err(err) => emit("error", format!("加载 Lua 源码 {name} 失败：{err:#}")),
         }
     }
 }

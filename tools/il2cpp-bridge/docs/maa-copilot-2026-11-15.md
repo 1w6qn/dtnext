@@ -208,12 +208,12 @@ MAA 坐标 `[x,y]` 固定映射为原生 `row = height - 1 - y, col = x`，不�
 代码分层：
 
 - `src/plugin/copilot_import.rs`：分享码、官方链接、本地文件的后台导入。
-- `lua/maa_schema.lua`：数据规范化、资源上限与能力检查。
-- `lua/maa_runner.lua`：条件、延时、单步调度、技能策略和生命周期。
-- `lua/maa_native.lua`：普通战斗快照、编队绑定、坐标、原生 PlayerOp 队列与状态确认。
-- `lua/maa_navigation.lua`：原生选关路由、编队模型、正常保存开战、原生结算入口与只读资源预检。
-- `lua/maa_campaign.lua`：有限次数、每轮身份、结果关联、阶段票据、暂停停止和失败清理。
-- `lua/plugins/battle_copilot.lua`：两种显式开始方式、暂停、停止、导入任务与连续作战生命周期。
+- `lua/builtin/maa/lua/maa_schema.lua`：数据规范化、资源上限与能力检查。
+- `lua/builtin/maa/lua/maa_runner.lua`：条件、延时、单步调度、技能策略和生命周期。
+- `lua/builtin/maa/lua/maa_native.lua`：普通战斗快照、编队绑定、坐标、原生 PlayerOp 队列与状态确认。
+- `lua/builtin/maa/lua/maa_navigation.lua`：原生选关路由、编队模型、正常保存开战、原生结算入口与只读资源预检。
+- `lua/builtin/maa/lua/maa_campaign.lua`：有限次数、每轮身份、结果关联、阶段票据、暂停停止和失败清理。
+- `lua/builtin/maa/lua/builtin/maa/lua/maa_copilot.lua`：两种显式开始方式、暂停、停止、导入任务与连续作战生命周期；`lua/builtin/maa/main.lua` 统一注册 MAA。
 - `lua/overlay.lua`、`lua/manager.lua`：MAA 集成的管理配置界面。
 
 ## 验证
