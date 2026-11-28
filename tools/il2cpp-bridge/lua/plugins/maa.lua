@@ -59,7 +59,7 @@ function M:view()
   result.infrast=I.view(self.infrast)
   return result
 end
-function M:fightAction(action,times,stage,difficulty)
+function M:fightAction(action,times,stage,difficulty,dropTargets)
   if not self.enabled then return nil,'请先启用 MAA 集成' end
   if action=='status' then return F.view(self.fight) end
   if action=='stop' then
@@ -71,7 +71,7 @@ function M:fightAction(action,times,stage,difficulty)
     if self.fight and self.fight.status=='running' then return nil,'已有原生代理任务正在运行' end
     local cp=C:view()
     if cp.status=='running' or cp.status=='paused' then return nil,'请先停止当前作业' end
-    local ok,result=pcall(F.start,times or self.options.fightTimes or 1,stage,difficulty)
+    local ok,result=pcall(F.start,times or self.options.fightTimes or 1,stage,difficulty,dropTargets)
     if not ok then return nil,tostring(result) end
     self.fight=result
     return F.view(self.fight)

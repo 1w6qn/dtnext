@@ -15,7 +15,7 @@ F8 →「日常」→「MAA 集成」。原「公招辅助计算」与「战斗�
 - **仓库／干员（Depot／OperBox）**：从玩家数据模型读取，面板可复制 JSON；API 支持 `offset`、`limit` 分页。不是 OCR，也没有对接第三方库存网站。
 
 对照 [MAA v6.23.1 原生任务类型](https://github.com/MaaAssistantArknights/MaaAssistantArknights/blob/v6.23.1/src/MaaCore/Assistant.cpp)：
-上述工作流不是全量兼容。Fight 尚无掉落目标、补理智／原生多倍连战策略及战报；
+上述工作流不是全量兼容。Fight 尚无补理智／原生多倍连战策略或战报上传；
 Recruit 仍不自动确认刷新或加急，不自动跳过收取演出；Award 无全部活动奖励扫描；
 Depot／OperBox 不保证上游 GUI 或第三方 JSON 格式一致；
 Copilot 仍遵循下文支持范围。
@@ -28,6 +28,7 @@ SSSCopilot、ParadoxCopilot、OperProgress、SwitchTheme、SingleStep、Custom�
 
 - F8 → 日常 → MAA 集成：在可选关的非战斗页面，复制一个关卡代码或关卡 ID，点「按剪贴板关卡代码自动选关并开刷」。普通／突袭共用代码时默认普通；别名不唯一时改用精确 ID。
 - API：`maa_task` 用 `{"task":"Fight","action":"start","stage":"1-7","times":3}`，可附 `stageDifficulty=1`（普通）或 `2`（突袭）。`status` 和 `stop` 无需附带关卡参数。
+- 在 `start` 传 `drops`（物品 ID → 数量，最多 16 项）可刷到任一目标提前停止，例如 `{"task":"Fight","action":"start","stage":"1-7","times":20,"drops":{"30012":10}}`。任一项达标即停止，与 [MAA v6.23.2 的停止条件](https://github.com/MaaAssistantArknights/MaaAssistantArknights/blob/v6.23.2/src/MaaCore/Task/Fight/StageDropsTaskPlugin.cpp#L507) 一致。场次仍受 `times` 限制；未传 `times` 时用面板次数。只计本次任务得到的普通结算掉落，不计仓库既有库存、首通、返还或额外奖励。达到目标或无法核实掉落时，正常结算当前场后停止；`status` 可看累计、上一场掉落和读数失败次数。
 - 自动选关会使用原生预览按钮开启已保存的代理，并把原生连战设为 1 次，由 MAA 管理重复次数。选择「当前关卡」或省略 `stage` 保留旧用法，须事先开启代理并设成单场。没有代理、不能打开目标、关卡或难度不符、理智不足时停止；不生成录像、不购买或补充理智、不改编队。
 
 ## 基建（Infrast）
