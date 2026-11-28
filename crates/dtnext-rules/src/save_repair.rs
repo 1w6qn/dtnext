@@ -283,6 +283,15 @@ pub fn prepare(
             }
         }
     }
+    let duel_snapshot = original.pointer("/dnExt/rlv2/battle");
+    if repaired
+        .pointer_mut("/rlv2/current")
+        .is_some_and(|current| crate::rlv2::repair_duel_node(current, duel_snapshot))
+    {
+        if let Some(rlv2) = repaired.pointer_mut("/dnExt/rlv2").and_then(Value::as_object_mut) {
+            rlv2.remove("battle");
+        }
+    }
     for path in [
         "/roguelike/current/initialRewards/relic/items",
         "/roguelike/current/initialRewards/recruit/items",

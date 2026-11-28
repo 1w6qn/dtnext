@@ -368,6 +368,71 @@ pub(in crate::rlv2) fn resolve_scene_node(current: &mut Value) {
     }
 }
 
+pub(in crate::rlv2) fn finish_duel_node(
+    state: &mut PlayerState,
+    zone: i64,
+    node: &str,
+) -> Result<(), RuleError> {
+    let Some(zone_id) = state
+        .get(&["rlv2", "current", "map", "zones", &zone.to_string(), "id"])
+        .and_then(|id| id.as_str().map(str::to_owned))
+    else {
+        return Ok(());
+    };
+    let path = [
+        "rlv2", "current", "module", "gridZone", "zones", &zone_id, "nodes", node, "state",
+    ];
+    if state.get(&path).and_then(|value| value.as_i64()) == Some(GRID_NOT_REACHED) {
+        state.set_value(&path, json!(GRID_FINISHED))?;
+    }
+    Ok(())
+}
+
+/// 恢复旧版提前结算的狭路相逢。已启动的普通模式战斗须重新编队进场。
+pub(crate) fn repair_duel_node(current: &mut Value, snapshot: Option<&Value>) -> bool {
+    if current["game"]["theme"] != "rogue_6"
+        || current["player"]["state"] != "PENDING"
+        || current["player"]["pending"][0]["type"] != "BATTLE"
+    {
+        return false;
+    }
+    let Some((zone_key, node, zone, _, _, map_node)) = super::super::cursor_node_with_index(current)
+    else {
+        return false;
+    };
+    if map_node["type"].as_i64() != Some(DUEL)
+        || !matches!(map_node["stage"].as_str(), Some("ro6_duel_1" | "ro6_duel_2"))
+        || map_node.get("fts").is_none()
+    {
+        return false;
+    }
+    let Some(zone_id) = current["map"]["zones"][zone_key]["id"].as_str() else {
+        return false;
+    };
+    let pointer = format!("/module/gridZone/zones/{zone_id}/nodes/{node}/state");
+    if current.pointer(&pointer).and_then(Value::as_i64) != Some(GRID_FINISHED) {
+        return false;
+    }
+    let pending = &current["player"]["pending"][0]["content"]["battle"];
+    let restart = match (pending["state"].as_i64(), snapshot) {
+        (Some(0), None) => false,
+        (Some(1), Some(snapshot))
+            if snapshot["stage"] == map_node["stage"]
+                && snapshot["zone"].as_i64() == Some(zone)
+                && snapshot["node"].as_str() == Some(node.as_str())
+                && snapshot["position"] == map_node["pos"] =>
+        {
+            true
+        }
+        _ => return false,
+    };
+    *current.pointer_mut(&pointer).expect("resolved grid node state") = json!(GRID_NOT_REACHED);
+    if restart {
+        current["player"]["pending"][0]["content"]["battle"] = json!({"state": 0});
+    }
+    restart
+}
+
 fn deferred_story(node: &Value, grid: &Value) -> bool {
     node["type"].as_i64() == Some(32_768) && grid["state"].as_i64() == Some(1)
 }
