@@ -28,7 +28,7 @@ M.catalog = {
       option('captureHgsdk','采集 HGSDK／Qt HTTP','bool'),
       option('capacity','保留记录数','int',{min=20,max=500,step=20,unit=' 条'}),
       option('bodyLimitKb','正文／TCP 前缀上限','int',{min=1,max=64,step=1,unit=' KiB'})}},
-  {id='maa',name='MAA 集成',description='原生客户端接口：领取、公招、仓库与干员数据、战斗作业。开启插件不会自动开始任务。',settings={
+  {id='maa',name='MAA 集成',description='原生客户端接口：领取、公招、信用商店、仓库与干员数据、战斗作业。开启插件不会自动开始任务。',settings={
     option('copilotEnabled','启用 MAA 作业模块','bool'),
     option('maaIntervalMs','作业观察间隔','int',{min=25,max=250,step=25,unit=' ms'}),
     option('maaWaitTimeoutSeconds','单步等待上限（0 不限）','int',{min=0,max=3600,step=30,unit=' 秒'}),
@@ -51,6 +51,8 @@ M.catalog = {
     option('maaRecruitBatchStart','公招列表：开始招募（消耗许可）','action'),
     option('maaRecruitBatchStop','停止公招队列','action'),
     option('maaRecruitCopy','复制逐槽公招结果 JSON','action'),
+    option('maaMallCopy','复制信用商店商品 JSON','action'),
+    option('maaMallStop','停止信用采购队列','action'),
     option('maaCopyDepot','复制仓库物品 JSON','action'),
     option('maaCopyOperBox','复制干员列表 JSON','action'),
   }},
@@ -146,7 +148,7 @@ end
 local maaActions={maaImport=true,maaImportText=true,maaFile=true,maaStart=true,maaAutoStart=true,
   maaPause=true,maaResume=true,maaStop=true,maaClear=true,maaFightStart=true,maaFightStop=true,
   maaAwardDaily=true,maaAwardWeekly=true,maaAwardMail=true,maaAwardCheckIn=true,
-  maaRecruitPreview=true,maaRecruitBatchPreview=true,maaRecruitBatchStart=true,maaRecruitBatchStop=true,maaRecruitCopy=true,maaCopyDepot=true,maaCopyOperBox=true}
+  maaRecruitPreview=true,maaRecruitBatchPreview=true,maaRecruitBatchStart=true,maaRecruitBatchStop=true,maaRecruitCopy=true,maaMallCopy=true,maaMallStop=true,maaCopyDepot=true,maaCopyOperBox=true}
 function M:IsBattleChild(id)
   for _,child in ipairs(self.battleChildren) do if child==id then return true end end
   return false
