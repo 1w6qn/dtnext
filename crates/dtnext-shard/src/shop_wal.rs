@@ -1,7 +1,7 @@
 //! 商店 WAL 的结果收据：重放已发生的状态变化，不再查询当时的商品表。
 //!
 //! 因而商品退市、内容包更新或业务时间推进后，仍能恢复原来的扣费、发奖和
-//! 商店计数（包括隐藏分区 `dnExt`）。无版本的历史日志由调用方保留原重放分支。
+//! 商店计数（包括隐藏分区 `dnExt`）。
 
 use anyhow::{bail, ensure, Context, Result};
 use dtnext_state::PlayerState;

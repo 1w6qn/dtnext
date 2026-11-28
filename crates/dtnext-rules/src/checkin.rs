@@ -5,8 +5,6 @@
 //! 团队收集门槛使用 favor_table 换算后的信赖百分比，与 PC 客户端
 //! HandBookV2MissionTrackPoint._RefreshFavorSumMap 的 FavorData.Percent 累加口径一致。
 
-/// 旧 WAL 使用原规则重放，避免升级后用新规则重新解释已提交的签到与团队奖励。
-pub mod legacy;
 
 use dtnext_data::{Package, Record};
 use dtnext_state::PlayerState;

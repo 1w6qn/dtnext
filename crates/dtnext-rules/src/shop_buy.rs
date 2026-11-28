@@ -12,13 +12,12 @@
 //! - `buyGachaSkinGood` 只出售明确配置了范围、权重和限购的盲盒；
 //! - 切片 161（task-93）：GP 礼包先过目录（内容包 `ShopGPDataDict`）+ 组/商品时间窗 + 等级校验
 //!   （与列表端点共用 `ShopTables::gp_pack_sellable`）；月卡由已付款订单的独立发货规则处理。
-//! - 兑换券按指定有效实例扣除；限时奖励缺来源期限时明确拒绝；无版本旧 WAL 单独保留 legacy。
+//! - 兑换券按指定有效实例扣除；限时奖励缺来源期限时明确拒绝。
 //!
 //! 商品数据源是 `data/shop/*.json` 静态售卖表（与只读列表端点同一份）。限定商店（LMTGS）
 //! 例外：商品按当期 LIMITED 池运行时生成（`limited_shop`），购买与列表共用同一份清单。
 
 #[allow(dead_code)]
-pub mod legacy;
 
 use dtnext_data::Package;
 use dtnext_state::PlayerState;

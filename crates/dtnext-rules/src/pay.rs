@@ -6,7 +6,7 @@
 //! - 分片保存订单，状态机为 created -> paid -> delivered；客户端不能写付款状态。
 //! - CS_ 发放现金包（含首充双倍），GP_ 发放组合包。常规月卡按内容包 ID 单独识别，
 //!   只接受已付款且金额匹配的订单，不走开发免支付模式。
-//! - 新发货由分片原子落盘。旧 WAL 仍按原发货路径重放，不为旧记录补造订阅。
+//! - 新发货由分片原子落盘。
 
 use std::path::Path;
 use std::sync::atomic::{AtomicU64, Ordering};
@@ -396,43 +396,6 @@ pub fn confirm_order(
         presented: false,
     });
     Ok(outcome)
-}
-
-/// WAL 重放：按记录重新执行一次发货（不查订单状态/支付模式/商品表），并把订单标记 delivered。
-pub fn replay_confirm(
-    state: &mut PlayerState,
-    package: Option<&Package>,
-    now: i64,
-    shop_tables: &ShopTables,
-    orders: &mut Vec<PayOrder>,
-    order_id: &str,
-    good_id: &str,
-    store_id: i64,
-    amount: i64,
-    product_name: &str,
-) -> Result<PayConfirmOutcome, RuleError> {
-    let Some(items) = deliver(state, package, now, shop_tables, good_id)? else {
-        return Ok(PayConfirmOutcome::reject(good_id));
-    };
-    match orders.iter_mut().find(|order| order.order_id == order_id) {
-        Some(order) => {
-            order.status = STATUS_DELIVERED.to_string();
-            order.delivered_at = Some(now);
-        }
-        None => orders.push(PayOrder {
-            order_id: order_id.to_string(),
-            uid: 0,
-            store_id,
-            good_id: good_id.to_string(),
-            amount,
-            product_name: product_name.to_string(),
-            status: STATUS_DELIVERED.to_string(),
-            created_at: now,
-            delivered_at: Some(now),
-            ..PayOrder::default()
-        }),
-    }
-    Ok(PayConfirmOutcome::ok(good_id, items))
 }
 
 fn deliver_subscription(

@@ -7,7 +7,6 @@
 //! - 公开入口成功后才提交隔离状态，失败不留下扣物品或部分发奖。
 
 /// 旧版本 WAL 的物品规则，保留当时的扣减与发放行为。
-pub mod legacy;
 
 use std::collections::HashMap;
 

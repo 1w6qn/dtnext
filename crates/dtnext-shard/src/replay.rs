@@ -13,7 +13,6 @@ use dtnext_rules::{
     BuildingConstants, ClueConstants, FurnitureIndex, ManufactFormula, TradingConstants,
     WorkshopFormula,
 };
-use dtnext_store::Store as PlayerDb;
 
 fn is_stationed_instance(state: &mut PlayerState, target: i64) -> bool {
     state
@@ -28,7 +27,6 @@ fn is_stationed_instance(state: &mut PlayerState, target: i64) -> bool {
         })
 }
 
-mod pay;
 mod rlv2;
 
 struct WolumondeBattleProgress {
@@ -421,7 +419,6 @@ pub(super) struct Context<'a> {
     pub(super) trading: &'a TradingConstants,
     pub(super) clue: &'a ClueConstants,
     pub(super) furniture: &'a FurnitureIndex,
-    pub(super) shop: Option<&'a dtnext_rules::ShopTables>,
     pub(super) gacha: Option<&'a dtnext_rules::GachaTables>,
 }
 
@@ -439,7 +436,6 @@ impl<'a> Context<'a> {
             trading: &resources.trading,
             clue: &resources.clue,
             furniture: resources.furniture.as_ref(),
-            shop: resources.shop.as_deref(),
             gacha: resources.gacha.as_deref(),
         }
     }
@@ -504,7 +500,7 @@ impl<'a> Context<'a> {
     }
 
     /// 解释单条 WAL 记录；错误策略由对应操作分支保持原有语义。
-    pub(super) fn apply(&self, db: &PlayerDb, state: &mut PlayerState, record: &Record) {
+    pub(super) fn apply(&self, state: &mut PlayerState, record: &Record) {
         let Self {
             package,
             voucher,
@@ -517,7 +513,6 @@ impl<'a> Context<'a> {
             trading,
             clue,
             furniture,
-            shop,
             gacha,
         } = *self;
         let skill_scope = record_payload(record).filter(|payload| {
@@ -649,20 +644,13 @@ impl<'a> Context<'a> {
             }
             return;
         }
-        if (OP_SHOP_BUY_LOW_GOOD..=OP_SHOP_USE_VOUCHER_SKIN).contains(&record.op)
-            || matches!(
-                record.op,
-                OP_SHOP_REFRESH_MONTHLY | OP_SHOP_REFRESH_GP | OP_TEMPLATE_SHOP_BUY
-            )
-        {
-            if let Some(payload) =
-                record_payload(record).filter(|payload| payload.get("shopVersion").is_some())
-            {
+        if is_shop_receipt(record.op) {
+            if let Some(payload) = record_payload(record) {
                 if let Err(error) = shop_wal::replay(state, &payload) {
                     tracing::error!(seq=record.seq, %error, "shop receipt replay failed; state unchanged");
                 }
-                return;
             }
+            return;
         }
         if matches!(
             record.op,
@@ -962,334 +950,6 @@ impl<'a> Context<'a> {
                     }
                 }
             }
-            OP_SHOP_REFRESH_MONTHLY => {
-                // 列表端点触发的凭证区月度轮转：重放按同一 dnExt.shop.lsResetMonth 基线与
-                // 记录时戳重算，幂等（同月重复重放不改状态）。
-                if let Err(err) = dtnext_rules::refresh_monthly_shop(state, record.ts) {
-                    tracing::warn!(
-                        seq = record.seq,
-                        uid = %record.uid,
-                        error = %err,
-                        "replay refresh monthly shop failed"
-                    );
-                }
-                // 切片 164：同一记录可携带 LS 期次轮转（payload.ls=true）。
-                let ls_rotated = record_payload(record)
-                    .and_then(|payload| payload.get("ls").and_then(serde_json::Value::as_bool))
-                    .unwrap_or(false);
-                if ls_rotated {
-                    if let Some(shop) = shop {
-                        if let Err(err) = dtnext_rules::refresh_ls_shop(state, shop, record.ts) {
-                            tracing::warn!(
-                                seq = record.seq,
-                                uid = %record.uid,
-                                error = %err,
-                                "replay refresh ls shop failed"
-                            );
-                        }
-                    }
-                }
-            }
-            OP_SHOP_REFRESH_GP => {
-                // 列表端点触发的 GP 周/月组轮转：重放按同一官方载荷（内容包外置
-                // GPGoodList.json）与记录时戳重算，幂等（组 id 未变时不写状态）。
-                if let Some(shop) = shop {
-                    if let Err(err) = dtnext_rules::refresh_gp_shop(state, shop, record.ts) {
-                        tracing::warn!(
-                            seq = record.seq,
-                            uid = %record.uid,
-                            error = %err,
-                            "replay refresh gp shop failed"
-                        );
-                    }
-                }
-            }
-            OP_SHOP_BUY_LOW_GOOD
-            | OP_SHOP_BUY_HIGH_GOOD
-            | OP_SHOP_BUY_CLASSIC_GOOD
-            | OP_SHOP_BUY_EXTRA_GOOD
-            | OP_SHOP_BUY_LMTGS_GOOD
-            | OP_SHOP_BUY_EPGS_GOOD
-            | OP_SHOP_BUY_REP_GOOD
-            | OP_SHOP_BUY_SOCIAL_GOOD => {
-                let Some(payload) = record_payload(record) else {
-                    return;
-                };
-                let Some(shop) = shop else {
-                    return;
-                };
-                let kind = payload
-                    .get("kind")
-                    .and_then(serde_json::Value::as_str)
-                    .unwrap_or_default();
-                let Some(kind) = dtnext_rules::ShopListKind::from_wire(kind) else {
-                    return;
-                };
-                let good_id = payload
-                    .get("goodId")
-                    .and_then(serde_json::Value::as_str)
-                    .unwrap_or_default();
-                let count = payload
-                    .get("count")
-                    .and_then(serde_json::Value::as_i64)
-                    .unwrap_or(0);
-                if let Err(err) = dtnext_rules::shop_buy::legacy::buy_store_good(
-                    state,
-                    package.map(|value| &**value),
-                    record.ts,
-                    shop,
-                    gacha,
-                    kind,
-                    good_id,
-                    count,
-                ) {
-                    tracing::warn!(
-                        seq = record.seq,
-                        uid = %record.uid,
-                        error = %err,
-                        "replay shop buy good failed; skipping"
-                    );
-                }
-            }
-            OP_SHOP_BUY_CASH_GOOD => {
-                let Some(payload) = record_payload(record) else {
-                    return;
-                };
-                let Some(shop) = shop else {
-                    return;
-                };
-                let good_id = payload
-                    .get("goodId")
-                    .and_then(serde_json::Value::as_str)
-                    .unwrap_or_default();
-                // 已落 WAL 的现金购买说明当时放行过，重放按放行走（否则重启后与客户端不一致）。
-                if let Err(err) = dtnext_rules::shop_buy::legacy::buy_cash_good(
-                    state,
-                    package.map(|value| &**value),
-                    record.ts,
-                    shop,
-                    good_id,
-                    true,
-                ) {
-                    tracing::warn!(
-                        seq = record.seq,
-                        uid = %record.uid,
-                        error = %err,
-                        "replay shop buyCashGood failed; skipping"
-                    );
-                }
-            }
-            OP_SHOP_BUY_FURNI_GOOD => {
-                let Some(payload) = record_payload(record) else {
-                    return;
-                };
-                let Some(shop) = shop else {
-                    return;
-                };
-                let good_id = payload
-                    .get("goodId")
-                    .and_then(serde_json::Value::as_str)
-                    .unwrap_or_default();
-                let buy_count = payload
-                    .get("buyCount")
-                    .and_then(serde_json::Value::as_i64)
-                    .unwrap_or(0);
-                let cost_type = payload.get("costType").and_then(serde_json::Value::as_str);
-                if let Err(err) = dtnext_rules::shop_buy::legacy::buy_furni_good(
-                    state,
-                    package.map(|value| &**value),
-                    record.ts,
-                    shop,
-                    good_id,
-                    buy_count,
-                    cost_type,
-                ) {
-                    tracing::warn!(
-                        seq = record.seq,
-                        uid = %record.uid,
-                        error = %err,
-                        "replay shop buyFurniGood failed; skipping"
-                    );
-                }
-            }
-            OP_SHOP_BUY_FURNI_GROUP => {
-                let Some(payload) = record_payload(record) else {
-                    return;
-                };
-                let Some(shop) = shop else {
-                    return;
-                };
-                let goods = payload
-                    .get("goods")
-                    .cloned()
-                    .unwrap_or(serde_json::Value::Null);
-                if let Err(err) = dtnext_rules::shop_buy::legacy::buy_furni_group(
-                    state,
-                    package.map(|value| &**value),
-                    record.ts,
-                    shop,
-                    &goods,
-                ) {
-                    tracing::warn!(
-                        seq = record.seq,
-                        uid = %record.uid,
-                        error = %err,
-                        "replay shop buyFurniGroup failed; skipping"
-                    );
-                }
-            }
-            OP_SHOP_BUY_SKIN_GOOD => {
-                let Some(payload) = record_payload(record) else {
-                    return;
-                };
-                let Some(shop) = shop else {
-                    return;
-                };
-                let good_id = payload
-                    .get("goodId")
-                    .and_then(serde_json::Value::as_str)
-                    .unwrap_or_default();
-                if let Err(err) = dtnext_rules::shop_buy::legacy::buy_skin_good(
-                    state,
-                    package.map(|value| &**value),
-                    record.ts,
-                    shop,
-                    good_id,
-                ) {
-                    tracing::warn!(
-                        seq = record.seq,
-                        uid = %record.uid,
-                        error = %err,
-                        "replay shop buySkinGood failed; skipping"
-                    );
-                }
-            }
-            OP_SHOP_BUY_GP_GOOD => {
-                let Some(payload) = record_payload(record) else {
-                    return;
-                };
-                let Some(shop) = shop else {
-                    return;
-                };
-                let good_id = payload
-                    .get("goodId")
-                    .and_then(serde_json::Value::as_str)
-                    .unwrap_or_default();
-                // 同 buyCashGood：记录存在即代表当时放行。
-                if let Err(err) = dtnext_rules::shop_buy::legacy::buy_gp_good(
-                    state,
-                    package.map(|value| &**value),
-                    record.ts,
-                    shop,
-                    good_id,
-                    true,
-                ) {
-                    tracing::warn!(
-                        seq = record.seq,
-                        uid = %record.uid,
-                        error = %err,
-                        "replay shop buyGPGood failed; skipping"
-                    );
-                }
-            }
-            OP_SHOP_BUY_GP_GOOD_WITH_TICKET => {
-                let Some(payload) = record_payload(record) else {
-                    return;
-                };
-                let Some(shop) = shop else {
-                    return;
-                };
-                let good_id = payload
-                    .get("goodId")
-                    .and_then(serde_json::Value::as_str)
-                    .unwrap_or_default();
-                let ticket_id = payload
-                    .get("ticketId")
-                    .and_then(serde_json::Value::as_str)
-                    .unwrap_or_default();
-                if let Err(err) = dtnext_rules::shop_buy::legacy::buy_gp_good_with_ticket(
-                    state,
-                    package.map(|value| &**value),
-                    record.ts,
-                    shop,
-                    good_id,
-                    ticket_id,
-                ) {
-                    tracing::warn!(
-                        seq = record.seq,
-                        uid = %record.uid,
-                        error = %err,
-                        "replay shop buyGPGoodWithTicket failed; skipping"
-                    );
-                }
-            }
-            OP_SHOP_BUY_GACHA_SKIN_GOOD => {
-                // 新盲盒只写商店回执；旧版端点没有成功记录。
-            }
-            OP_SHOP_DECOMPOSE_POTENTIAL | OP_SHOP_DECOMPOSE_CLASSIC_POTENTIAL => {
-                let Some(payload) = record_payload(record) else {
-                    return;
-                };
-                let Some(package) = package else {
-                    return;
-                };
-                let classic = record.op == OP_SHOP_DECOMPOSE_CLASSIC_POTENTIAL;
-                let ids: Vec<String> = payload
-                    .get("charInstIds")
-                    .and_then(serde_json::Value::as_array)
-                    .map(|list| {
-                        list.iter()
-                            .filter_map(serde_json::Value::as_str)
-                            .map(str::to_string)
-                            .collect()
-                    })
-                    .unwrap_or_default();
-                if let Err(err) = dtnext_rules::shop_buy::legacy::decompose_potential_item(
-                    state,
-                    package.as_ref(),
-                    record.ts,
-                    classic,
-                    &ids,
-                ) {
-                    tracing::warn!(
-                        seq = record.seq,
-                        uid = %record.uid,
-                        error = %err,
-                        "replay shop decomposePotentialItem failed; skipping"
-                    );
-                }
-            }
-            OP_SHOP_USE_VOUCHER_SKIN => {
-                let Some(payload) = record_payload(record) else {
-                    return;
-                };
-                let Some(shop) = shop else {
-                    return;
-                };
-                let good_id = payload
-                    .get("goodId")
-                    .and_then(serde_json::Value::as_str)
-                    .unwrap_or_default();
-                let skin_id = payload.get("skinId").and_then(serde_json::Value::as_str);
-                let item_id = payload.get("itemId").and_then(serde_json::Value::as_str);
-                if let Err(err) = dtnext_rules::shop_buy::legacy::use_voucher_skin(
-                    state,
-                    package.map(|value| &**value),
-                    record.ts,
-                    shop,
-                    good_id,
-                    skin_id,
-                    item_id,
-                ) {
-                    tracing::warn!(
-                        seq = record.seq,
-                        uid = %record.uid,
-                        error = %err,
-                        "replay shop useVoucherSkin failed; skipping"
-                    );
-                }
-            }
-
             OP_CRISIS_GET_GOOD_LIST | OP_CRISIS_GET_ALL_ITEMS => {}
             OP_RECAL_RUNE_BATTLE_START => {
                 let Some(payload) = record_payload(record) else {
@@ -1404,91 +1064,6 @@ impl<'a> Context<'a> {
                     tracing::warn!(error = %err, "replay recalRune gainSeasonReward failed");
                 }
             }
-            OP_TEMPLATE_SHOP_GET => {
-                let Some(payload) = record_payload(record) else {
-                    return;
-                };
-                let shop_id = payload
-                    .get("shopId")
-                    .and_then(serde_json::Value::as_str)
-                    .unwrap_or_default();
-                let coin = payload
-                    .get("coin")
-                    .and_then(serde_json::Value::as_i64)
-                    .unwrap_or(0);
-                if let Err(err) =
-                    dtnext_rules::TemplateShopTables::get_good_list_replay(state, shop_id, coin)
-                {
-                    tracing::warn!(error = %err, "replay templateShop top-up failed");
-                }
-            }
-            OP_TEMPLATE_SHOP_BUY => {
-                let Some(payload) = record_payload(record) else {
-                    return;
-                };
-                let shop_id = payload
-                    .get("shopId")
-                    .and_then(serde_json::Value::as_str)
-                    .unwrap_or_default();
-                let good_id = payload
-                    .get("goodId")
-                    .and_then(serde_json::Value::as_str)
-                    .unwrap_or_default();
-                let count = payload
-                    .get("count")
-                    .and_then(serde_json::Value::as_i64)
-                    .unwrap_or(0);
-                let price = payload
-                    .get("price")
-                    .and_then(serde_json::Value::as_i64)
-                    .unwrap_or(0);
-                let progress: Option<(String, i64, i64)> = payload
-                    .get("progress")
-                    .and_then(serde_json::Value::as_array)
-                    .and_then(|list| {
-                        let id = list.first()?.as_str()?.to_string();
-                        let order = list.get(1)?.as_i64()?;
-                        let extra = list.get(2)?.as_i64()?;
-                        Some((id, order, extra))
-                    });
-                let items: Vec<dtnext_rules::RewardBundle> = payload
-                    .get("items")
-                    .and_then(serde_json::Value::as_array)
-                    .map(|list| {
-                        list.iter()
-                            .filter_map(|entry| {
-                                let id = entry.get("id").and_then(serde_json::Value::as_str)?;
-                                let count = entry
-                                    .get("count")
-                                    .and_then(serde_json::Value::as_i64)
-                                    .unwrap_or(0);
-                                let ty = entry
-                                    .get("type")
-                                    .and_then(serde_json::Value::as_str)
-                                    .unwrap_or("MATERIAL");
-                                Some(dtnext_rules::RewardBundle::new(id, count, ty))
-                            })
-                            .collect()
-                    })
-                    .unwrap_or_default();
-                let progress_ref = progress
-                    .as_ref()
-                    .map(|(id, order, extra)| (id.as_str(), *order, *extra));
-                if let Err(err) = dtnext_rules::TemplateShopTables::buy_good_replay(
-                    state,
-                    package.map(|value| &**value),
-                    record.ts,
-                    shop_id,
-                    good_id,
-                    count,
-                    price,
-                    progress_ref,
-                    &items,
-                ) {
-                    tracing::warn!(error = %err, "replay templateShop buyGood failed");
-                }
-            }
-            OP_PAY_CONFIRM => self.apply_pay_confirm(db, state, record),
             OP_TRAINING_GROUND_BATTLE_START => {
                 let Some(payload) = record_payload(record) else {
                     return;
@@ -1546,7 +1121,6 @@ impl<'a> Context<'a> {
             }
             OP_CAMPAIGN_V2_BATTLE_START
             | OP_QUEST_BATTLE_START
-            | OP_RUNE_BATTLE_START
             | OP_CHAR_BUILD_ADDON_START => {
                 let Some(payload) = record_payload(record) else {
                     return;
@@ -1711,7 +1285,6 @@ impl<'a> Context<'a> {
             }
             OP_CAMPAIGN_V2_BATTLE_FINISH
             | OP_QUEST_BATTLE_FINISH
-            | OP_RUNE_BATTLE_FINISH
             | OP_CHAR_BUILD_ADDON_FINISH => {
                 let Some(payload) = record_payload(record) else {
                     return;
@@ -2055,55 +1628,6 @@ impl<'a> Context<'a> {
                         error = %err,
                         "replay quest saveBattleReplay failed; skipping"
                     );
-                }
-            }
-            OP_USE_ITEM => {
-                let payload = match serde_json::from_slice::<serde_json::Value>(&record.payload) {
-                    Ok(payload) => payload,
-                    Err(err) => {
-                        tracing::warn!(
-                            seq = record.seq,
-                            uid = %record.uid,
-                            error = %err,
-                            "replay useItem payload is not json; skipping"
-                        );
-                        return;
-                    }
-                };
-                let item_id = payload
-                    .get("itemId")
-                    .and_then(|value| value.as_str())
-                    .unwrap_or_default()
-                    .to_string();
-                let inst_id = payload
-                    .get("instId")
-                    .and_then(|value| value.as_str())
-                    .map(str::to_string);
-                let count = payload
-                    .get("count")
-                    .and_then(|value| value.as_i64())
-                    .unwrap_or(0);
-                let Some(package) = package else {
-                    tracing::warn!(
-                        seq = record.seq,
-                        uid = %record.uid,
-                        "replay useItem skipped: content package not loaded"
-                    );
-                    return;
-                };
-                let request = dtnext_rules::item::legacy::UseItemRequest {
-                    item_id,
-                    inst_id,
-                    count,
-                };
-                match dtnext_rules::item::legacy::use_item(package, state, record.ts, &request) {
-                    Ok(_) => {}
-                    Err(err) => tracing::warn!(
-                        seq = record.seq,
-                        uid = %record.uid,
-                        error = %err,
-                        "replay useItem failed; skipping (original request did not apply)"
-                    ),
                 }
             }
             persist::OP_BUILDING_ELAPSED_RECYCLE => {
@@ -4646,28 +4170,6 @@ impl<'a> Context<'a> {
                     );
                 }
             }
-            OP_TEAM_COLLECTION_REWARD => {
-                let Some(payload) = record_payload(record) else {
-                    return;
-                };
-                let reward_id = payload
-                    .get("rewardId")
-                    .and_then(serde_json::Value::as_str)
-                    .unwrap_or_default();
-                let Some(package) = package.map(|value| &**value) else {
-                    return;
-                };
-                if let Err(err) = dtnext_rules::checkin::legacy::team_collection_reward(
-                    state, package, record.ts, reward_id,
-                ) {
-                    tracing::warn!(
-                        seq = record.seq,
-                        uid = %record.uid,
-                        error = %err,
-                        "replay receiveTeamCollectionReward failed; skipping (original request did not apply)"
-                    );
-                }
-            }
             OP_STORY_REVIEW_MARK_ACCE_KNOWN => {
                 if let Err(err) = dtnext_rules::mark_story_acce_known(state) {
                     tracing::warn!(
@@ -4970,16 +4472,7 @@ impl<'a> Context<'a> {
                     .get("charId")
                     .and_then(serde_json::Value::as_str)
                     .unwrap_or_default();
-                let apply = if payload
-                    .get("depotVersion")
-                    .and_then(serde_json::Value::as_i64)
-                    == Some(2)
-                {
-                    dtnext_rules::voucher_gacha
-                } else {
-                    dtnext_rules::depot::legacy::voucher_gacha
-                };
-                if let Err(err) = apply(
+                if let Err(err) = dtnext_rules::voucher_gacha(
                     state,
                     package.map(|value| &**value),
                     voucher,
@@ -5017,19 +4510,9 @@ impl<'a> Context<'a> {
                     count: 1,
                     ty: "CHAR".to_string(),
                 };
-                let applied = if payload
-                    .get("depotVersion")
-                    .and_then(serde_json::Value::as_i64)
-                    == Some(2)
-                {
-                    dtnext_rules::depot::replay_char_voucher(
-                        state, package, record.ts, item_id, inst_id, &picked,
-                    )
-                } else {
-                    dtnext_rules::depot::legacy::apply_char_voucher(
-                        state, package, record.ts, item_id, inst_id, &picked,
-                    )
-                };
+                let applied = dtnext_rules::depot::replay_char_voucher(
+                    state, package, record.ts, item_id, inst_id, &picked,
+                );
                 if let Err(err) = applied {
                     tracing::warn!(
                         seq = record.seq,
@@ -5051,46 +4534,26 @@ impl<'a> Context<'a> {
                     .and_then(serde_json::Value::as_str)
                     .unwrap_or_default();
                 let inst_id = payload.get("instId").and_then(serde_json::Value::as_str);
-                let current = payload
-                    .get("depotVersion")
-                    .and_then(serde_json::Value::as_i64)
-                    == Some(2);
                 let picks: Option<Vec<dtnext_rules::VoucherItem>> = payload
                     .get("picks")
                     .and_then(serde_json::Value::as_array)
                     .and_then(|list| {
                         list.iter()
                             .map(|raw| {
-                                if current {
-                                    Some(dtnext_rules::VoucherItem {
-                                        id: raw.get("id")?.as_str()?.to_string(),
-                                        count: raw.get("count")?.as_i64()?,
-                                        ty: raw.get("type")?.as_str()?.to_string(),
-                                    })
-                                } else {
-                                    Some(dtnext_rules::VoucherItem {
-                                        id: raw.as_str()?.to_string(),
-                                        count: 1,
-                                        ty: String::new(),
-                                    })
-                                }
+                                Some(dtnext_rules::VoucherItem {
+                                    id: raw.get("id")?.as_str()?.to_string(),
+                                    count: raw.get("count")?.as_i64()?,
+                                    ty: raw.get("type")?.as_str()?.to_string(),
+                                })
                             })
                             .collect()
                     });
                 let Some(picks) = picks else {
                     return;
                 };
-                let applied = if current {
-                    dtnext_rules::depot::replay_material_voucher(
-                        state, package, record.ts, item_id, inst_id, &picks,
-                    )
-                    .map(|_| ())
-                } else {
-                    dtnext_rules::depot::legacy::apply_material_voucher(
-                        state, package, record.ts, item_id, inst_id, &picks,
-                    )
-                    .map(|_| ())
-                };
+                let applied = dtnext_rules::depot::replay_material_voucher(
+                    state, package, record.ts, item_id, inst_id, &picks,
+                );
                 if let Err(err) = applied {
                     tracing::warn!(
                         seq = record.seq,
@@ -5142,16 +4605,7 @@ impl<'a> Context<'a> {
                     .get("choices")
                     .cloned()
                     .unwrap_or(serde_json::Value::Null);
-                let apply = if payload
-                    .get("depotVersion")
-                    .and_then(serde_json::Value::as_i64)
-                    == Some(2)
-                {
-                    dtnext_rules::use_option_voucher
-                } else {
-                    dtnext_rules::depot::legacy::use_option_voucher
-                };
-                if let Err(err) = apply(
+                if let Err(err) = dtnext_rules::use_option_voucher(
                     state,
                     package.map(|value| &**value),
                     voucher,
@@ -5340,191 +4794,6 @@ impl<'a> Context<'a> {
                         error = %err,
                         "replay receiveSocialPoint failed; skipping (original request did not apply)"
                     );
-                }
-            }
-            OP_CHANGE_SECRETARY => {
-                let payload = serde_json::from_slice::<serde_json::Value>(&record.payload)
-                    .unwrap_or(serde_json::Value::Null);
-                let char_inst_id = payload
-                    .get("charInstId")
-                    .and_then(serde_json::Value::as_i64)
-                    .unwrap_or_default();
-                let skin_id = payload
-                    .get("skinId")
-                    .and_then(serde_json::Value::as_str)
-                    .unwrap_or_default();
-                if let Err(err) = dtnext_rules::user_profile::legacy::change_secretary(
-                    state,
-                    char_inst_id,
-                    skin_id,
-                ) {
-                    tracing::warn!(
-                        seq = record.seq,
-                        uid = %record.uid,
-                        error = %err,
-                        "replay changeSecretary failed; skipping (original request did not apply)"
-                    );
-                }
-            }
-            OP_CHANGE_AVATAR => {
-                let payload = serde_json::from_slice::<serde_json::Value>(&record.payload)
-                    .unwrap_or(serde_json::Value::Null);
-                let avatar_type = payload
-                    .get("type")
-                    .and_then(serde_json::Value::as_str)
-                    .unwrap_or_default();
-                let avatar_id = payload
-                    .get("id")
-                    .and_then(serde_json::Value::as_str)
-                    .unwrap_or_default();
-                if let Err(err) = dtnext_rules::user_profile::legacy::change_avatar(
-                    state,
-                    package.map(|value| &**value),
-                    avatar_type,
-                    avatar_id,
-                ) {
-                    tracing::warn!(
-                        seq = record.seq,
-                        uid = %record.uid,
-                        error = %err,
-                        "replay changeAvatar failed; skipping (original request did not apply)"
-                    );
-                }
-            }
-            OP_CHANGE_RESUME => {
-                let payload = serde_json::from_slice::<serde_json::Value>(&record.payload)
-                    .unwrap_or(serde_json::Value::Null);
-                let resume = payload
-                    .get("resume")
-                    .and_then(serde_json::Value::as_str)
-                    .unwrap_or_default();
-                if let Err(err) = dtnext_rules::user_profile::legacy::change_resume(state, resume) {
-                    tracing::warn!(
-                        seq = record.seq,
-                        uid = %record.uid,
-                        error = %err,
-                        "replay changeResume failed; skipping (original request did not apply)"
-                    );
-                }
-            }
-            OP_BIND_NICK_NAME => {
-                let payload = serde_json::from_slice::<serde_json::Value>(&record.payload)
-                    .unwrap_or(serde_json::Value::Null);
-                let nick_name = payload
-                    .get("nickName")
-                    .and_then(serde_json::Value::as_str)
-                    .unwrap_or_default();
-                if let Err(err) =
-                    dtnext_rules::user_profile::legacy::bind_nick_name(state, nick_name)
-                {
-                    tracing::warn!(
-                        seq = record.seq,
-                        uid = %record.uid,
-                        error = %err,
-                        "replay bindNickName failed; skipping (original request did not apply)"
-                    );
-                }
-            }
-            OP_USE_RENAME_CARD => {
-                let payload = serde_json::from_slice::<serde_json::Value>(&record.payload)
-                    .unwrap_or(serde_json::Value::Null);
-                let item_id = payload
-                    .get("itemId")
-                    .and_then(serde_json::Value::as_str)
-                    .unwrap_or_default();
-                let inst_id = payload
-                    .get("instId")
-                    .and_then(serde_json::Value::as_str)
-                    .unwrap_or_default();
-                let nick_name = payload
-                    .get("nickName")
-                    .and_then(serde_json::Value::as_str)
-                    .unwrap_or_default();
-                match package {
-                    Some(package) => {
-                        if let Err(err) = dtnext_rules::user_profile::legacy::use_rename_card(
-                            package,
-                            state,
-                            record.ts,
-                            item_id,
-                            Some(inst_id),
-                            nick_name,
-                        ) {
-                            tracing::warn!(
-                                seq = record.seq,
-                                uid = %record.uid,
-                                error = %err,
-                                "replay useRenameCard failed; skipping (original request did not apply)"
-                            );
-                        }
-                    }
-                    None => tracing::warn!(
-                        seq = record.seq,
-                        "replay useRenameCard needs the content package; skipping"
-                    ),
-                }
-            }
-            OP_BUY_AP => {
-                if let Err(err) = dtnext_rules::user_profile::legacy::buy_ap(
-                    package.map(|value| &**value),
-                    state,
-                    record.ts,
-                ) {
-                    tracing::warn!(
-                        seq = record.seq,
-                        uid = %record.uid,
-                        error = %err,
-                        "replay buyAp failed; skipping (original request did not apply)"
-                    );
-                }
-            }
-            OP_EXCHANGE_DIAMOND_SHARD => {
-                let payload = serde_json::from_slice::<serde_json::Value>(&record.payload)
-                    .unwrap_or(serde_json::Value::Null);
-                let count = payload
-                    .get("count")
-                    .and_then(serde_json::Value::as_i64)
-                    .unwrap_or_default();
-                if let Err(err) = dtnext_rules::user_profile::legacy::exchange_diamond_shard(
-                    package.map(|value| &**value),
-                    state,
-                    count,
-                ) {
-                    tracing::warn!(
-                        seq = record.seq,
-                        uid = %record.uid,
-                        error = %err,
-                        "replay exchangeDiamondShard failed; skipping (original request did not apply)"
-                    );
-                }
-            }
-            OP_USE_ITEMS => {
-                let payload = serde_json::from_slice::<serde_json::Value>(&record.payload)
-                    .unwrap_or(serde_json::Value::Null);
-                let items = payload
-                    .get("items")
-                    .cloned()
-                    .unwrap_or(serde_json::Value::Null);
-                match (
-                    dtnext_rules::user_profile::legacy::parse_use_item_commands(&items),
-                    package,
-                ) {
-                    (Some(commands), Some(package)) => {
-                        if let Err(err) = dtnext_rules::user_profile::legacy::use_items(
-                            package, state, record.ts, &commands,
-                        ) {
-                            tracing::warn!(
-                                seq = record.seq,
-                                uid = %record.uid,
-                                error = %err,
-                                "replay useItems failed; skipping (original request did not apply)"
-                            );
-                        }
-                    }
-                    _ => tracing::warn!(
-                        seq = record.seq,
-                        "replay useItems payload is unusable; skipping"
-                    ),
                 }
             }
             OP_EDIT_PRESET_QUEUE => {
@@ -6006,6 +5275,50 @@ fn replay_timed_building(
 }
 
 /// 反解 WAL payload 为 JSON（非法时记日志并返回 None，调用方跳过这条记录）。
+fn is_shop_receipt(op: u16) -> bool {
+    (OP_SHOP_BUY_LOW_GOOD..=OP_SHOP_USE_VOUCHER_SKIN).contains(&op)
+        || matches!(op, OP_SHOP_REFRESH_MONTHLY | OP_SHOP_REFRESH_GP | OP_TEMPLATE_SHOP_BUY)
+}
+
+/// 只检查分片检查点和玩家基线之后仍需重放的记录。
+pub(super) fn validate_pending_format(record: &Record) -> anyhow::Result<()> {
+    let op = record.op;
+    let format = if matches!(
+        op,
+        3 | 280 | OP_PAY_CONFIRM | OP_RUNE_BATTLE_START | OP_RUNE_BATTLE_FINISH | OP_TEMPLATE_SHOP_GET
+            | OP_USE_ITEM | OP_USE_ITEMS | OP_TEAM_COLLECTION_REWARD | OP_CHANGE_SECRETARY
+            | OP_CHANGE_AVATAR | OP_CHANGE_RESUME | OP_BIND_NICK_NAME | OP_USE_RENAME_CARD
+            | OP_BUY_AP | OP_EXCHANGE_DIAMOND_SHARD
+    ) {
+        Some("retired operation")
+    } else if is_shop_receipt(op) {
+        Some("shopVersion")
+    } else if matches!(op, OP_DEPOT_VOUCHER_GACHA | OP_DEPOT_USE_CHAR_VOUCHER
+        | OP_DEPOT_USE_MATERIAL_VOUCHER | OP_DEPOT_USE_OPTION_VOUCHER)
+    {
+        Some("depotVersion")
+    } else {
+        None
+    };
+    let Some(format) = format else { return Ok(()); };
+    if format != "retired operation"
+        && serde_json::from_slice::<serde_json::Value>(&record.payload)
+            .ok()
+            .and_then(|payload| payload.get(format).and_then(serde_json::Value::as_u64))
+            == Some(2)
+    {
+        return Ok(());
+    }
+    tracing::error!(
+        uid = %record.uid, op, seq = record.seq, format,
+        "retired WAL blocked recovery; replay and checkpoint with the previous server"
+    );
+    anyhow::bail!(
+        "unsupported WAL format {format} for op {op} at seq {}; replay and checkpoint with the previous server",
+        record.seq
+    );
+}
+
 fn record_payload(record: &Record) -> Option<serde_json::Value> {
     match serde_json::from_slice::<serde_json::Value>(&record.payload) {
         Ok(payload) => Some(payload),
