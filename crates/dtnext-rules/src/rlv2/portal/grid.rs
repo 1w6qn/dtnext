@@ -411,9 +411,7 @@ pub(crate) fn repair_duel_node(current: &mut Value, snapshot: Option<&Value>) ->
         return false;
     };
     let pointer = format!("/module/gridZone/zones/{zone_id}/nodes/{node}/state");
-    if current.pointer(&pointer).and_then(Value::as_i64) != Some(GRID_FINISHED) {
-        return false;
-    }
+    let finished = current.pointer(&pointer).and_then(Value::as_i64) == Some(GRID_FINISHED);
     let pending = &current["player"]["pending"][0];
     let restart = match (
         pending["type"].as_str(),
@@ -424,11 +422,17 @@ pub(crate) fn repair_duel_node(current: &mut Value, snapshot: Option<&Value>) ->
             if pending["content"]["scene"]["id"].as_str()
                 .is_some_and(|scene| continuations.contains(&scene)) =>
         {
+            if pending["content"]["scene"]["id"] == continuations[1] {
+                let scene = &mut current["player"]["pending"][0]["content"]["scene"];
+                scene["choices"] = json!({"choice_leave": 1});
+                scene["choiceAdditional"] = json!({"choice_leave": {"rewards": []}});
+            }
             false
         }
-        (Some("BATTLE"), Some(0), None) => false,
+        (Some("BATTLE"), Some(0), None) if finished => false,
         (Some("BATTLE"), Some(1), Some(snapshot))
-            if snapshot["stage"] == map_node["stage"]
+            if finished
+                && snapshot["stage"] == map_node["stage"]
                 && snapshot["zone"].as_i64() == Some(zone)
                 && snapshot["node"].as_str() == Some(node.as_str())
                 && snapshot["position"] == map_node["pos"] =>
@@ -437,7 +441,9 @@ pub(crate) fn repair_duel_node(current: &mut Value, snapshot: Option<&Value>) ->
         }
         _ => return false,
     };
-    *current.pointer_mut(&pointer).expect("resolved grid node state") = json!(GRID_NOT_REACHED);
+    if finished {
+        *current.pointer_mut(&pointer).expect("resolved grid node state") = json!(GRID_NOT_REACHED);
+    }
     if restart {
         current["player"]["pending"][0]["content"]["battle"] = json!({"state": 0});
     }
