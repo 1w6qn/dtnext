@@ -9,7 +9,7 @@ const CHOICE_TELEPORT: i64 = 7;
 const CHOICE_EXPEDITION: i64 = 8;
 const CHOICE_WISH: i64 = 9;
 const CHOICE_WISH_ALL: i64 = 12;
-const CHOICE_USE_STASHED_TICKET: i64 = 14;
+pub(super) const CHOICE_USE_STASHED_TICKET: i64 = 14;
 const CHOICE_EXPEDITION_ALL: i64 = 15;
 const CHOICE_EXPEDITION_RETURN_ALL: i64 = 16;
 const CHOICE_JUMP_PROB: i64 = 22;
@@ -771,6 +771,29 @@ pub(super) fn pinned_scene_content(
     scene_id: &str,
 ) -> Value {
     chain_scene_content(detail, current, player, "", scene_id)
+}
+
+pub(crate) fn repair_empty_stashed_ticket_choices(pkg: &Package, current: &mut Value) {
+    if current["game"]["theme"] != "rogue_6" || recruit::stashed_ticket_count(current) != 0 {
+        return;
+    }
+    let Some(pending) = current.pointer_mut("/player/pending").and_then(Value::as_array_mut) else {
+        return;
+    };
+    let Some(detail) = pkg.record(RLV2_TABLE, RLV2_DETAILS, "rogue_6") else {
+        return;
+    };
+    for choices in pending.iter_mut().filter_map(|event| {
+        event.pointer_mut("/content/scene/choices").and_then(Value::as_object_mut)
+    }) {
+        for (id, enabled) in choices.iter_mut() {
+            if *enabled != 0
+                && find_choice(&detail, id).is_some_and(|choice| choice.ty == CHOICE_USE_STASHED_TICKET)
+            {
+                *enabled = json!(0);
+            }
+        }
+    }
 }
 
 /// 生成一条 SCENE pending 事件（index 用新分配的 e_N）。
@@ -1994,8 +2017,7 @@ fn select_choice_inner(
                     return Err(RuleError::bad_request("尚未解锁安全角落的留存券招募"));
                 }
             }
-            let count = current.pointer("/inventory/stashRecruit")
-                .and_then(Value::as_array).map_or(0, Vec::len);
+            let count = recruit::stashed_ticket_count(&current);
             if count == 0 {
                 return Err(RuleError::bad_request("没有可用的留存招募券"));
             }

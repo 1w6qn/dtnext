@@ -369,6 +369,7 @@
 - 请求类：`RoguelikeStashedTicketUseRequest { string id; }`；响应 delta。
 - 参考实现：`recruit-flow.ts:110-167`。
 - 当前实现：`id` 可为旧票实例键或存票变体 id；在 `inventory.stashRecruit` 找到并消费一张，校验变体存在对应普通票定义后创建新票、生成并冻结候选、插入 RECRUIT pending。候选的时间种子使用 WAL `record.ts`，重放不重抽。玩家命令由所属分片串行处理。
+- 黑流树海按 2.7.91 的 `USE_STASHED_TICKET` 选项类型判定库存。险路尽头的「召集同伴」在无留存券时保留为禁用选项，读档时也校正已经打开的场景。有券时先选择该选项打开留存券列表，再提交取券请求。
 - 数据表：同 2.9；只 rogue_5/6 非空。
 - WAL op=287；真实取票端点仍缺少配对抓包，按参考实现和内容包标为 WEAK。
 
