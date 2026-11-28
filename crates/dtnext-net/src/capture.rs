@@ -333,6 +333,20 @@ impl Capture {
     pub fn ingest(&self, items: Vec<IngestItem>) -> usize {
         let mut accepted = 0usize;
         for item in items {
+            // Importers can report a relative request target or an absolute URL.
+            // Exclude these routes completely so query, note, and malformed bodies
+            // cannot leak credentials or identity data into the management ring.
+            let uri = item.path.parse::<http::Uri>();
+            let path = uri.as_ref().map_or_else(
+                |_| item.path.split('?').next().unwrap_or(""),
+                http::Uri::path,
+            );
+            let path = path.trim_end_matches('/');
+            if crate::server::is_account_capture_path(path)
+                || path.strip_prefix("/auth").is_some_and(crate::server::is_account_capture_path)
+            {
+                continue;
+            }
             let req = item
                 .req_body
                 .as_deref()
