@@ -28,6 +28,8 @@ pub const COMMANDS: &[&str] = &[
     "maa_state",
     "maa_import",
     "maa_action",
+    "maa_capabilities",
+    "maa_task",
     "rng_state",
     "rng_action",
     "recruit_state",

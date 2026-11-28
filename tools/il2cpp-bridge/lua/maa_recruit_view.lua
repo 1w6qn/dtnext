@@ -1,6 +1,6 @@
 -- Read-only recruitment advice, confined to the native cost panel's free area.
 local B=DTNEXT_BATTLE
-local M={name='recruit-helper',enabled=false,intervalMs=500,options={fontSize=18,maxRows=3,showCandidates=true}}
+local M={enabled=false,intervalMs=500,options={fontSize=18,maxRows=3,showCandidates=true}}
 local function get(o,k,d) return B.get(o,k,d) end
 local function alive(o) return o~=nil and B.alive(o) end
 local function colorKey(color)
@@ -214,4 +214,5 @@ function M:update()
   self.error=result.available and nil or result.reason
   if self.text.text~=value then self.text.text=value end
 end
-return B.register(M)
+DTNEXT_MAA_RECRUIT_VIEW=M
+return M

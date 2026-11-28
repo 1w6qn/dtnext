@@ -1,9 +1,33 @@
-# MAA 作业导入、自动选关编队与连续作战
+# MAA 原生集成与作业
+
+
+## 现行入口与流程
+
+F8 →「日常」→「MAA 集成」。原「公招辅助计算」与「战斗辅助 → MAA 作业」并入同一个插件，
+配置会读取旧选项，已停用的旧作业不会因为迁移而自动启用。启用 MAA 本身不会领取、开战、补充理智或提交公招。
+现有 `maa_state`、`maa_import`、`maa_action` 操作保留；新增 `maa_capabilities` 和 `maa_task`。
+
+- **原生代理（Fight）**：在目标关卡预览启用已保存的代理，把游戏连战设为 1 次。回到 MAA 设置选 1～99 次并显式点开始。插件按关卡与难度固定本次范围，从原生预览、编队、战斗到结算；收到正常胜利结算才计数。停止不撤销已经提交的战斗。理智不足、失败、换关或弹出恢复理智时停止，不使用药剂或源石。
+- **作业（Copilot）**：同一页面右上的「MAA 作业」进入原作业导入和执行界面。不能与原生代理同时运行。
+- **奖励（Award）**：支持日常、周常、主线、邮件和签到的单次原生操作。邮件、签到需先打开对应页面；提交不代表到账。
+- **公招（Recruit）**：沿用游戏内嵌标签计算。结构化入口默认预览；显式提交只处理当前公招配置槽。发现特殊标签或没有达到最低星级的组合时保留槽位，不消耗许可证。
+- **信用商店（Mall）**：API 可读取已打开的信用商店，或以指定商品 ID 和价格上限操作已打开的信用商品详情，仅使用信用、一次一个。不会自动访问好友、选择优先商品或领取信用。
+- **仓库／干员（Depot／OperBox）**：从玩家数据模型读取，面板可复制 JSON；API 支持 `offset`、`limit` 分页。不是 OCR，也没有对接第三方库存网站。
+
+对照 [MAA v6.23.1 原生任务类型](https://github.com/MaaAssistantArknights/MaaAssistantArknights/blob/v6.23.1/src/MaaCore/Assistant.cpp)：
+上述工作流不是全量兼容。Fight 尚无自动选任意关、掉落目标、补理智／连战策略及战报；
+Recruit 无多槽队列、刷新、加急或领取；Award 无全部活动奖励扫描；
+Depot／OperBox 不保证上游 GUI 或第三方 JSON 格式一致；
+Copilot 仍遵循下文支持范围。
+未实现 StartUp、CloseDown、Infrast、Roguelike、Reclamation、StrongholdProtocol、
+SSSCopilot、ParadoxCopilot、OperProgress、SwitchTheme、SingleStep、Custom、VideoRecognition。
+没有接入 OCR、ADB 或坐标点击作为回退。
+
 
 ## 使用
 
 1. 正常退出并重新打开游戏，加载包含 MAA 导入接口的新版桥 DLL。
-2. 按 F8，选择「战斗辅助」，开启战斗辅助，右上切到「MAA 作业」。点击「启用作业模块」。
+2. 按 F8，选择「日常 → MAA 集成」，右上切到「MAA 作业」。点击「启用作业模块」。
 3. 复制数字分享码、`maa://12345`、官方单份作业链接或完整 JSON，点击「导入分享码 / JSON」。
    也可复制本地 `.json` 文件的完整路径，点击「按剪贴板路径导入」。
    需要粘贴后修改时，点击摘要行的「粘贴 / 编辑作业代码」，在原生多行输入框中粘贴或编辑，核对后点「导入代码」。
@@ -123,7 +147,7 @@ MAA 坐标 `[x,y]` 固定映射为原生 `row = height - 1 - y, col = x`，不�
 - `lua/maa_navigation.lua`：原生选关路由、编队模型、正常保存开战、原生结算入口与只读资源预检。
 - `lua/maa_campaign.lua`：有限次数、每轮身份、结果关联、阶段票据、暂停停止和失败清理。
 - `lua/plugins/battle_copilot.lua`：两种显式开始方式、暂停、停止、导入任务与连续作战生命周期。
-- `lua/overlay.lua`、`lua/manager.lua`：现有战斗辅助中的管理配置界面。
+- `lua/overlay.lua`、`lua/manager.lua`：MAA 集成的管理配置界面。
 
 ## 验证
 

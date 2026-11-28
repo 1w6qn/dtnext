@@ -1,4 +1,4 @@
--- MAA battle-copilot data only. No code loading, I/O, network or game calls.
+-- MAA Copilot data only. No code loading, I/O, network or game calls.
 -- Format evidence: MaaAssistantArknights CopilotConfig.cpp and copilot-schema.
 local S={}
 local MAX=2147483647
