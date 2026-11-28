@@ -875,6 +875,18 @@ fn agent_instance(
         .find(|inst| valid_agent_instance(state, item_id, inst, now))
 }
 
+/// 读取自然恢复后的理智，不修改存档。
+fn effective_ap(state: &mut PlayerState, now: i64) -> i64 {
+    let mut cur = state.get_i64(&["status", "ap"]).unwrap_or(0);
+    let max = state.get_i64(&["status", "maxAp"]).unwrap_or(0);
+    let last = state.get_i64(&["status", "lastApAddTime"]).unwrap_or(now);
+    if max > 0 && cur < max {
+        let natural = (now - last).div_euclid(360).max(0);
+        cur = cur.saturating_add(natural).min(max);
+    }
+    cur
+}
+
 /// 代理指挥只接受当前常驻/轮换委托及合格的 sweepMaxKills 纪录；收益与返还读官方阶梯。
 pub fn battle_sweep(
     state: &mut PlayerState,
@@ -917,7 +929,7 @@ pub fn battle_sweep(
         return Ok(reject_sweep(before));
     };
     let ap_cost = stage.i64("ApCost").unwrap_or(0).max(0);
-    if legacy::effective_ap(state, now) < ap_cost {
+    if effective_ap(state, now) < ap_cost {
         return Ok(reject_sweep(before));
     }
     let gains = gain_ladders(package, stage_id, kind)?;
@@ -1013,18 +1025,13 @@ pub mod legacy {
     use dtnext_state::PlayerState;
     use serde_json::{json, Map, Value};
 
-    use crate::grant::{grant_rewards, RewardBundle};
+    use crate::grant::RewardBundle;
     use crate::{GrantedItem, RuleError};
 
     const CAMPAIGN_TABLE: &str = "campaign_table";
     const CAMPAIGNS_CONTAINER: &str = "Campaigns";
     const MISSIONS_CONTAINER: &str = "CampaignMissions";
-    const STAGE_TABLE: &str = "stage_table";
-    const STAGES_CONTAINER: &str = "Stages";
     const ITEM_TYPE_ENUM: &str = "enum__Torappu_ItemType";
-    const AGENT_ITEM_TYPE: &str = "EXTERMINATION_AGENT";
-    const DIAMOND_SHD_ID: &str = "4003";
-    const DIAMOND_SHD_TYPE: &str = "DIAMOND_SHD";
     /// 每周上限缺省值（官服存档 campaignTotalFee=1800）。
     const DEFAULT_TOTAL_FEE: i64 = 1800;
     /// 周刷新边界：官方每周一 04:00（UTC+8）→ 平移 4h 后按 UTC ISO 周比较。
@@ -1198,29 +1205,6 @@ pub mod legacy {
         changed
     }
 
-    /// 只读周预算：跨周时本周已累计视为 0（不写档）。
-    fn budget_read(root: &Value, now: i64) -> (i64, i64, i64) {
-        let total = total_fee(root);
-        let last = root
-            .get("lastRefreshTs")
-            .and_then(Value::as_i64)
-            .unwrap_or(0);
-        let before = if is_stale_week(last, now) {
-            0
-        } else {
-            current_fee(root)
-        };
-        (before, total, (total - before).max(0))
-    }
-
-    fn instance_max_kills(root: &Value, stage_id: &str) -> i64 {
-        root.get("instances")
-            .and_then(|value| value.get(stage_id))
-            .and_then(|value| value.get("maxKills"))
-            .and_then(Value::as_i64)
-            .unwrap_or(0)
-    }
-
     /// 历史最高单次歼灭数（跨全部委托）。
     fn overall_max_kills(root: &Value) -> i64 {
         root.get("instances")
@@ -1337,276 +1321,4 @@ pub mod legacy {
         pub all_claimed: bool,
     }
 
-    /// /campaignV2/getBreakReward：按档位领取突破奖励。
-    pub fn break_reward(
-        state: &mut PlayerState,
-        package: &Package,
-        now: i64,
-        stage_id: &str,
-        index_list: &[i64],
-    ) -> Result<BreakRewardOutcome, RuleError> {
-        let ladders = ladders(package, stage_id)?;
-        let mut root = root_value(state);
-        let mut changed = ensure_week(&mut root, now);
-        let max_kills;
-        let status: Vec<i64>;
-        {
-            let instances = objects(&mut root, "instances");
-            instances
-                .entry(stage_id.to_string())
-                .or_insert_with(|| json!({ "maxKills": 0, "rewardStatus": [] }));
-            let inst = instances
-                .get_mut(stage_id)
-                .and_then(Value::as_object_mut)
-                .expect("ensured campaign instance");
-            if inst.get("maxKills").and_then(Value::as_i64).is_none() {
-                inst.insert("maxKills".to_string(), json!(0));
-            }
-            max_kills = inst.get("maxKills").and_then(Value::as_i64).unwrap_or(0);
-            if !inst
-                .get("rewardStatus")
-                .map(Value::is_array)
-                .unwrap_or(false)
-            {
-                inst.insert("rewardStatus".to_string(), json!([]));
-            }
-            let list = inst
-                .get_mut("rewardStatus")
-                .and_then(Value::as_array_mut)
-                .expect("ensured rewardStatus");
-            while list.len() < ladders.len() {
-                list.push(json!(0));
-            }
-            status = list
-                .iter()
-                .map(|value| value.as_i64().unwrap_or(0))
-                .collect();
-        }
-        let wanted: Vec<usize> = if index_list.is_empty() {
-            (0..ladders.len())
-                .filter(|index| max_kills >= ladders[*index].kill_cnt)
-                .collect()
-        } else {
-            index_list
-                .iter()
-                .map(|index| *index as usize)
-                .filter(|index| *index < ladders.len())
-                .collect()
-        };
-        let mut rewards: Vec<RewardBundle> = Vec::new();
-        let mut fee_gain = 0i64;
-        let mut claimed = vec![false; ladders.len()];
-        for index in wanted {
-            if status[index] != 0 || max_kills < ladders[index].kill_cnt {
-                continue;
-            }
-            claimed[index] = true;
-            fee_gain += ladders[index].fee_add;
-            rewards.extend(ladders[index].rewards.iter().cloned());
-            changed = true;
-        }
-        {
-            let instances = objects(&mut root, "instances");
-            let inst = instances
-                .get_mut(stage_id)
-                .and_then(Value::as_object_mut)
-                .expect("ensured campaign instance");
-            let list = inst
-                .get_mut("rewardStatus")
-                .and_then(Value::as_array_mut)
-                .expect("ensured rewardStatus");
-            for (index, flag) in claimed.iter().enumerate() {
-                if *flag {
-                    list[index] = json!(1);
-                }
-            }
-        }
-        let fee_add = add_fee(&mut root, fee_gain);
-        let all_claimed = !ladders.is_empty()
-            && root
-                .get("instances")
-                .and_then(|value| value.get(stage_id))
-                .and_then(|value| value.get("rewardStatus"))
-                .and_then(Value::as_array)
-                .map(|list| list.iter().all(|value| value.as_i64() == Some(1)))
-                .unwrap_or(false);
-        if changed {
-            write_root(state, &root)?;
-        }
-        let items = grant_rewards(state, Some(package), now, &rewards)?;
-        if fee_add > 0 {
-            let fee = [RewardBundle::new(DIAMOND_SHD_ID, fee_add, DIAMOND_SHD_TYPE)];
-            grant_rewards(state, Some(package), now, &fee)?;
-        }
-        // 任务事件：领取全部突破奖励（参考实现 campaign-sweep.ts 在 allClaimed 时 emit CompleteBreakReward）。
-        if all_claimed {
-            crate::mission::on_complete_break_reward(state, package)?;
-        }
-        Ok(BreakRewardOutcome {
-            fee_add,
-            items,
-            all_claimed,
-        })
-    }
-
-    /// /campaignV2/getExMissionReward：领取委托任务奖励，返回计入本周进度的合成玉。
-    pub fn ex_mission_reward(
-        state: &mut PlayerState,
-        package: &Package,
-        now: i64,
-        mission_id: &str,
-    ) -> Result<i64, RuleError> {
-        let Some((_, fee)) = mission_cfg(package, mission_id) else {
-            return Ok(0);
-        };
-        let mut root = root_value(state);
-        let mut changed = ensure_week(&mut root, now);
-        changed |= refresh_missions(&mut root, package);
-        let status = root
-            .get("missions")
-            .and_then(|value| value.get(mission_id))
-            .and_then(Value::as_i64)
-            .unwrap_or(0);
-        if status != 1 {
-            if changed {
-                write_root(state, &root)?;
-            }
-            return Ok(0);
-        }
-        {
-            let missions = objects(&mut root, "missions");
-            missions.insert(mission_id.to_string(), json!(2));
-        }
-        let fee_add = add_fee(&mut root, fee);
-        write_root(state, &root)?;
-        if fee_add > 0 {
-            let fee = [RewardBundle::new(DIAMOND_SHD_ID, fee_add, DIAMOND_SHD_TYPE)];
-            grant_rewards(state, Some(package), now, &fee)?;
-        }
-        Ok(fee_add)
-    }
-
-    /// battleSweep 的结果（响应里本模块负责的字段）。
-    #[derive(Debug, Clone, Default)]
-    pub struct SweepOutcome {
-        pub result: i64,
-        pub current_fee_before: i64,
-        pub current_fee_after: i64,
-        pub diamond_rewards: Vec<GrantedItem>,
-    }
-
-    impl SweepOutcome {
-        fn reject(before: i64) -> Self {
-            Self {
-                result: 1,
-                current_fee_before: before,
-                current_fee_after: before,
-                diamond_rewards: Vec::new(),
-            }
-        }
-    }
-
-    /// 自然恢复后的理智（不写档）。
-    pub(super) fn effective_ap(state: &mut PlayerState, now: i64) -> i64 {
-        let mut cur = state.get_i64(&["status", "ap"]).unwrap_or(0);
-        let max = state.get_i64(&["status", "maxAp"]).unwrap_or(0);
-        let last = state.get_i64(&["status", "lastApAddTime"]).unwrap_or(now);
-        if max > 0 && cur < max {
-            let natural = (now - last).div_euclid(360).max(0);
-            cur = cur.saturating_add(natural).min(max);
-        }
-        cur
-    }
-
-    /// 选中的代理指挥卡实例（请求 instId 优先，否则取第一个仍有存量的实例）。
-    fn agent_instance(
-        state: &mut PlayerState,
-        item_id: &str,
-        inst_id: Option<i64>,
-    ) -> Option<String> {
-        if let Some(inst) = inst_id {
-            let key = inst.to_string();
-            let count = state
-                .get_i64(&["consumable", item_id, key.as_str(), "count"])
-                .unwrap_or(0);
-            if count > 0 {
-                return Some(key);
-            }
-            return None;
-        }
-        let keys = state.object_keys(&["consumable", item_id])?;
-        for key in keys {
-            let count = state
-                .get_i64(&["consumable", item_id, key.as_str(), "count"])
-                .unwrap_or(0);
-            if count > 0 {
-                return Some(key);
-            }
-        }
-        None
-    }
-
-    /// /campaignV2/battleSweep：消耗代理指挥卡与理智，按历史最高歼灭数结算合成玉。
-    pub fn battle_sweep(
-        state: &mut PlayerState,
-        package: &Package,
-        now: i64,
-        stage_id: &str,
-        item_id: &str,
-        inst_id: Option<i64>,
-    ) -> Result<SweepOutcome, RuleError> {
-        let root = root_value(state);
-        let (before, _total, _remaining) = budget_read(&root, now);
-        let max_kills = instance_max_kills(&root, stage_id);
-        let stage = package.record(STAGE_TABLE, STAGES_CONTAINER, stage_id);
-        if stage.is_none() || max_kills <= 0 {
-            return Ok(SweepOutcome::reject(before));
-        }
-        let stage = stage.expect("checked Some");
-        if item_id.is_empty() {
-            return Ok(SweepOutcome::reject(before));
-        }
-        if crate::item::item_type_name(package, item_id).as_deref() != Some(AGENT_ITEM_TYPE) {
-            return Ok(SweepOutcome::reject(before));
-        }
-        let Some(inst) = agent_instance(state, item_id, inst_id) else {
-            return Ok(SweepOutcome::reject(before));
-        };
-        let ap_cost = stage.i64("ApCost").unwrap_or(0).max(0);
-        if ap_cost > 0 && effective_ap(state, now) < ap_cost {
-            return Ok(SweepOutcome::reject(before));
-        }
-        // 前提全部满足后才开始写档：先扣卡，再扣理智。
-        let owned = state
-            .get_i64(&["consumable", item_id, inst.as_str(), "count"])
-            .unwrap_or(0);
-        state.set_i64(
-            &["consumable", item_id, inst.as_str(), "count"],
-            owned.saturating_sub(1),
-        )?;
-        if ap_cost > 0 {
-            crate::item::grant_ap(state, now, -ap_cost)?;
-        }
-        let mut root = root_value(state);
-        ensure_week(&mut root, now);
-        let current = current_fee(&root);
-        let gained = max_kills.min((total_fee(&root) - current).max(0));
-        let after = current + gained;
-        root.as_object_mut()
-            .expect("root object")
-            .insert("campaignCurrentFee".to_string(), json!(after));
-        write_root(state, &root)?;
-        let diamond_rewards = if gained > 0 {
-            let rewards = [RewardBundle::new(DIAMOND_SHD_ID, gained, DIAMOND_SHD_TYPE)];
-            grant_rewards(state, Some(package), now, &rewards)?
-        } else {
-            Vec::new()
-        };
-        Ok(SweepOutcome {
-            result: 0,
-            current_fee_before: current,
-            current_fee_after: after,
-            diamond_rewards,
-        })
-    }
 }

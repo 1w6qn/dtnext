@@ -47,7 +47,7 @@
 
 - 配置 `log_dir` 后，各分片在自身目录保存 WAL 和 `state.redb`。默认不配置日志目录，存储打开失败也可能降级为无持久化。以启动日志确认实际模式。
 - redb 按 uid 和顶层分区保存基线，首次写全量，之后写持久化脏分区。分区和检查点持久化后才回收覆盖的 WAL。恢复时按分片检查点和玩家基线序号惰性重放日志尾部。`snapshot.bin` 和 `cold.log` 仅用于旧存档导入。见 [storage.rs](../crates/dtnext-shard/src/storage.rs) 和 [replay.rs](../crates/dtnext-shard/src/replay.rs)。
-- 升级前先备份数据，用旧版重放并确认各分片检查点。新版拒绝仍待执行的退役操作或旧载荷，不删除这些记录，也不以新规则重算。已被分片检查点或玩家基线覆盖的帧不会阻塞。退役判定集中在 [replay.rs](../crates/dtnext-shard/src/replay.rs)：包括旧基建时钟、旧符文开战与结算、旧支付发货、旧资料及物品／团队兑奖日志，以及无新版标记的商店和凭证记录。
+- 升级前先备份数据，用旧版重放并确认各分片检查点。新版拒绝仍待执行的退役操作或旧载荷，不删除这些记录，也不以新规则重算。已被分片检查点或玩家基线覆盖的帧不会阻塞。退役判定集中在 [replay.rs](../crates/dtnext-shard/src/replay.rs)：包括旧基建时钟、旧符文开战与结算、旧支付发货、旧资料及物品／团队兑奖日志，以及无新版标记的商店、凭证、任务编队、剧情回顾、别传、剿灭领奖和资源锁记录。旧助战、名片勋章和信用领取操作号同样已退役。
 - 常规 WAL 追加使用 `flush`，整档导入在回包前使用 `sync_all`。`append` 记录失败告警，`append_checked` 将错误交给调用者。写入失败后关闭写入器，等待恢复。见 [persist.rs](../crates/dtnext-shard/src/persist.rs) 和 [storage.rs](../crates/dtnext-shard/src/storage.rs)。
 - 邮件领取把玩家分区、恢复序号与邮箱行写入同一 redb 事务，成功后发布候选态。独立发放附件走 `OP_GRANT_MAIL_ITEMS`。支付确认通过 `OP_PAY_CONFIRM` 记录发货结果，恢复时同时更新玩家状态与订单行。见 [mail.rs](../crates/dtnext-shard/src/mail.rs) 和 [pay.rs](../crates/dtnext-shard/src/pay.rs)。
 - 奇象巡展画像和二进制记录由所属分片事务保存。跨分片生物交换先预留双方并校验候选态，再写 `arkhub-exchanges.redb` 的提交决定。双方各自提交分区与幂等标记，启动或后续请求可补做已决定的交换。两条路径都要求状态库可用。见 [arkhub.rs](../crates/dtnext-shard/src/arkhub.rs) 和 [交换提交](../crates/dtnext-shard/src/arkhub/exchange.rs)。 画像上传后属于草稿，申请发布后进入待审；审核通过才允许陌生人查看、公开展示和新增收藏。审核打回会撤销既有下载链接，作者可查看审核状态；历史无审核字段的已公开作品仍视为通过。参见[画像审核配置](#奇象巡展画像审核)。

@@ -890,35 +890,3 @@ pub fn finish_story(
     state.set_value(&["status", "flags"], flags)?;
     Ok(items)
 }
-
-/// 剧情推进旧日志的重放入口。
-pub mod legacy {
-    use super::{json, Map, Package, PlayerState, RuleError, Value, STORIES_CONTAINER, STORY_TABLE};
-
-    pub fn finish_story(
-        state: &mut PlayerState,
-        package: Option<&Package>,
-        story_id: &str,
-    ) -> Result<bool, RuleError> {
-        let Some(package) = package else {
-            return Err(RuleError::internal("内容包未加载，无法校验剧情"));
-        };
-        if package
-            .record(STORY_TABLE, STORIES_CONTAINER, story_id)
-            .is_none()
-        {
-            return Err(RuleError::bad_request(format!("未知剧情：{story_id}")));
-        }
-        let mut flags = state
-            .get(&["status", "flags"])
-            .unwrap_or_else(|| Value::Object(Map::new()));
-        let Some(map) = flags.as_object_mut() else {
-            return Ok(false);
-        };
-        if map.get(story_id).and_then(Value::as_i64).unwrap_or(0) == 1 {
-            return Ok(false);
-        }
-        map.insert(story_id.to_string(), json!(1));
-        Ok(state.set_value(&["status", "flags"], flags)?)
-    }
-}
