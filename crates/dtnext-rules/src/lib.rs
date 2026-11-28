@@ -149,8 +149,8 @@ pub mod workshop;
 pub mod workshop_synth;
 
 pub use accrue::{
-    accrue_char_ap, accrue_passive, accrue_training, accrue_warmup, load_building_constants,
-    BuildingConstants, PassiveAccrual, TrainingAccrual, DEFAULT_BASIC_FAVOR_PER_DAY,
+    accrue_char_ap, accrue_training, accrue_warmup, load_building_constants,
+    BuildingConstants, TrainingAccrual, DEFAULT_BASIC_FAVOR_PER_DAY,
     DEFAULT_LABOR_RECOVER_TIME, MAX_CHAR_AP,
 };
 pub use battle::{
