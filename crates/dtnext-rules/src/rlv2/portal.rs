@@ -98,6 +98,7 @@ fn leave_special_zone_inner(state: &mut PlayerState, pkg: &Package, now: i64) ->
 }
 
 pub(super) use grid::{initialize_zone_dynamics, settle_resident_victory, is_wandering_resident};
+pub(crate) use grid::reveal_walkable_from_cursor;
 
 pub(super) use grid::{is_portal as in_grid_portal, leave_if_exhausted as grid_leave_if_exhausted};
 pub(super) use grid::portal_family_available;

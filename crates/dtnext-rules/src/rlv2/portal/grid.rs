@@ -41,6 +41,7 @@ const RESIDENT: i64 = 134_217_728;
 const GLADE: i64 = 268_435_456;
 
 const GRID_NOT_REACHED: i64 = 0;
+const GRID_RECURSIVE: i64 = 1;
 const GRID_FINISHED: i64 = 2;
 
 #[derive(Clone, Copy)]
@@ -623,6 +624,7 @@ pub(in crate::rlv2) fn enter(
         .ok_or_else(|| RuleError::bad_request("当前玩家位置无效"))?;
     cursor.insert("zone".into(), json!(zone_key));
     cursor.insert("position".into(), json!({ "x": start_x, "y": start_y }));
+    reveal_walkable_from_cursor(state, &mut current_candidate, &player_candidate["cursor"]);
 
     crate::rlv2::blackstream::discover_domain(state, "buff", &variation)?;
     crate::ext::ext_set(state, PORTAL_PATH, portal)?;
@@ -721,6 +723,7 @@ pub(in crate::rlv2) fn leave(
         "position".into(),
         json!({ "x": return_node / 100, "y": return_node % 100 }),
     );
+    reveal_walkable_from_cursor(state, &mut current_candidate, &player_candidate["cursor"]);
     let has_pending = player_candidate
         .get("pending")
         .and_then(Value::as_array)
@@ -1225,6 +1228,12 @@ fn has_node_index(id: &str, map_node: &Value) -> bool {
         .is_some_and(|index| index.to_string() == id)
 }
 
+fn walk_through(map_node: &Value, grid_node: &Value) -> bool {
+    grid_node.pointer("/content/savage").is_none_or(Value::is_null)
+        && (matches!(grid_node["state"].as_i64(), Some(GRID_RECURSIVE | GRID_FINISHED))
+            || matches!(node_kind(map_node, grid_node), Some(GLADE | TUNNEL)))
+}
+
 fn validate_walk(
     origin: &str,
     route: &[String],
@@ -1251,10 +1260,7 @@ fn validate_walk(
             if occupied.contains_key(id) {
                 return Err(RuleError::bad_request("不能越过流窜居民占领的节点"));
             }
-            if grid_node.get("state").and_then(Value::as_i64) != Some(2)
-                && !matches!(node_kind(&map_nodes[id], grid_node), Some(GLADE | TUNNEL))
-                && !deferred_story(&map_nodes[id], grid_node)
-            {
+            if !walk_through(&map_nodes[id], grid_node) {
                 return Err(RuleError::bad_request("网格路线经过尚未解锁的节点"));
             }
         }
@@ -1265,6 +1271,85 @@ fn validate_walk(
 
 fn same_position(left: &Value, right: &Value) -> bool {
     left.get("x") == right.get("x") && left.get("y") == right.get("y")
+}
+
+fn reveal_walkable(
+    state: &mut PlayerState,
+    map: &mut Value,
+    module: &Value,
+    zone: &str,
+    origin: &str,
+    weather: &crate::rlv2::blackstream_effects::Weather,
+) -> Vec<String> {
+    let Some(area) = map.get_mut("zones").and_then(|zones| zones.get_mut(zone)) else {
+        return Vec::new();
+    };
+    let Some(grid) = area["id"]
+        .as_str()
+        .and_then(|id| module["gridZone"]["zones"][id]["nodes"].as_object())
+    else {
+        return Vec::new();
+    };
+    let Some(nodes) = area.get_mut("nodes").and_then(Value::as_object_mut) else {
+        return Vec::new();
+    };
+    let occupied = dynamics::bandits(state, zone);
+    let mut seen = BTreeSet::from([origin.to_owned()]);
+    let mut remaining = VecDeque::from([origin.to_owned()]);
+    let mut revealed = Vec::new();
+    // 未完成节点本身可观测，是否能继续搜索取决于徒步通行状态。
+    while let Some(from) = remaining.pop_front() {
+        let Some(node) = nodes.get(&from) else { continue };
+        for target in dynamics::neighbours(node) {
+            if !seen.insert(target.clone()) {
+                continue;
+            }
+            let Some((map_node, cell)) = nodes.get(&target).zip(grid.get(&target)) else { continue };
+            if cell["show"] == false {
+                continue;
+            }
+            if matches!(map_node["visibility"].as_i64(), Some(1 | 2))
+                && !weather.blocks_natural_reveal(&target)
+            {
+                revealed.push(target.clone());
+            }
+            if !occupied.contains_key(&target) && walk_through(map_node, cell) {
+                remaining.push_back(target);
+            }
+        }
+    }
+    for id in &revealed {
+        nodes[id]["visibility"] = json!(0);
+    }
+    revealed
+}
+
+pub(crate) fn reveal_walkable_from_cursor(
+    state: &mut PlayerState,
+    current: &mut Value,
+    cursor: &Value,
+) -> Vec<String> {
+    let Some(zone) = cursor["zone"].as_i64() else {
+        return Vec::new();
+    };
+    let Some(origin) = node_index(&cursor["position"]) else {
+        return Vec::new();
+    };
+    if current["game"]["theme"] != "rogue_6" || !current["map"].is_object() {
+        return Vec::new();
+    }
+    let weather = crate::rlv2::blackstream::active_weather(current, zone);
+    let mut map = current["map"].take();
+    let revealed = reveal_walkable(
+        state,
+        &mut map,
+        &current["module"],
+        &zone.to_string(),
+        &origin.to_string(),
+        &weather,
+    );
+    current["map"] = map;
+    revealed
 }
 
 struct TemporaryEdge {
@@ -1434,8 +1519,11 @@ fn finish_grid_route(
         if kind == RAIN_VIEW && grid_node["state"].as_i64() != Some(2) {
             rain_ap = true;
         }
-        let next_state = if (id == last || id == landing) && is_revisitable(kind) && kind != GLADE {
-            1
+        let next_state = if is_revisitable(kind)
+            && kind != GLADE
+            && (id == last || id == landing || grid_node["state"] == GRID_RECURSIVE)
+        {
+            GRID_RECURSIVE
         } else if id == last && opens_scene {
             // PC 2.7.91 的 CheckPending 按重载后的节点类型开页，FINISHED 会把事件节点视为林间空地。
             GRID_NOT_REACHED
@@ -1499,6 +1587,7 @@ fn finish_grid_route(
             refresh_blind_spot(state, &detail, plan, &mut map, &mut current["module"], now, &mut changed)?;
         }
     }
+    changed.extend(reveal_walkable(state, &mut map, &current["module"], map_key, landing, &weather));
     if plan.vehicle.is_some() {
         let nodes = map["zones"][map_key]["nodes"]
             .as_object_mut()
