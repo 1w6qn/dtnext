@@ -1,8 +1,8 @@
 # PC 客户端路由实测（2026-11-28 至 29）
 
-客户端为 Windows 2.7.91，资源版本为 `26-11-13-06-34-18-84612175`，内容包为 `690cf02040c4e55c69f8e2d685cd838704074584d1dc94b48aa7594b85575ea3`。服务二进制 SHA256 为 `d0289aedb4d0b35deea4ded20cf77c8ece5113a5ba962afd23f6c789567597e4`。构建自 `7fb51805` 所在工作树，包含开始前已有的服务端改动。玩家操作使用本地隔离存档。
+客户端为 Windows 2.7.91，资源版本为 `26-11-13-06-34-18-84612175`，内容包为 `690cf02040c4e55c69f8e2d685cd838704074584d1dc94b48aa7594b85575ea3`。前几批使用的服务二进制 SHA256 为 `d0289aedb4d0b35deea4ded20cf77c8ece5113a5ba962afd23f6c789567597e4`，构建自 `7fb51805` 所在工作树，包含开始前已有的服务端改动。干员养成与编队批使用现有构建 `253f2ee4fde4a0e6c1ae1b29b62d7fa7df7ef532f103d1047d985192acbceec8`。玩家操作使用本地隔离存档。
 
-累计从 PC 客户端触发 27 个域的 79 条契约路由，其中 12 个域的本轮用例已全部通过。契约登记 820 条 `implemented` 路由。剿灭入口另有客户端行为记录。
+累计从 PC 客户端触发 29 个域的 100 条契约路由，其中 13 个域的本轮用例已全部通过。契约登记 820 条 `implemented` 路由。剿灭入口另有客户端行为记录。
 
 ## 启动与大厅
 
@@ -36,7 +36,7 @@
 
 ## 普通作战
 
-`/quest` 累计覆盖 6/16，已观察到 `squadFormation`、`battleStart`、`battleFinish`、`getAssistList`、`getBattleReplay`、`saveBattleReplay`。
+`/quest` 累计覆盖 7/16，已观察到 `squadFormation`、`changeSquadName`、`battleStart`、`battleFinish`、`getAssistList`、`getBattleReplay`、`saveBattleReplay`。
 
 - 在 1-7 编队点助战，`getAssistList` 返回 200。客户端显示「挚友优先」和「更新列表」，隔离存档的列表无干员，返回后可继续编队。
 - 1-7 演习的 `squadFormation`、`battleStart` 均为 200，演习券 30→29、理智保持 853。等待超过两分钟仍在编队，随后发现终端改版引导。继续引导后，同一个战斗 ID 进入 `level_main_01-07`，演习券没有再次扣除。未部署时在第 1854 帧自然失败。点失败页继续触发 `battleFinish` 200，原生输出为 `FAIL`、`isServiceSucceed=true`，退出结算后回到终端，战斗输入清空。
@@ -77,6 +77,25 @@
 - PC 原生调用 `changeSecretary`，用隔离存档已拥有的煌及皮肤 `char_017_huang@as#1`。回调和解码成功，原生 `status` 中的助理由浊心斯卡蒂切换为煌。该路由的主页入口待证。
 - PC 原生调用 `getNameCardWithStatus` 查隔离账号自己的名片，返回 `friendStatus=-1`，读到同一昵称、头像、简介和自定义蚀刻章。生日展示关闭时，名片返回 `0/0`，个人状态保持登记的日期。业务 DTO 使用游戏的网络解码配置验证。用同一个 `CaseId` 再取结果时，只观察到一条业务请求。
 
+## 干员养成
+
+`/char` 本轮完成 1/1。芬的星标按钮触发 `changeMarkStar` 200，原生状态由 `NONE` 变为 `STARED`，冷重登后保留。
+
+`/charBuild` 已从本批 PC 触发 19/24。下列请求均为 200。
+
+- 芬在潜能页选普通信物，确认缺少中坚信物的提示后发出 `boostPotential`，潜能 0→1、信物 1→0。用等级页自动选择素材，将目标设为 40 并确认升级。`upgradeChar` 使 39→40，扣基础作战记录 ×2、初级作战记录 ×1 和龙门币 992。`evolveChar` 扣龙门币 10,000，芬到精一 1 级，显示晋升动画。退出动画后重开详情，`upgradeSkill` 使公共技能 1→2，扣技巧概要·卷1 ×1。冷重登后各项结果保留。
+- 能天使的「能天使的杰作」升至二级，`upgradeEquipment` 扣模组数据块 ×4、数据增补条 ×60、材料 `30145` ×3 和龙门币 100,000。返回模组列表装配，`setEquipment` 将原生选择从基础证章切到 `uniequip_002_angel`。技能页的原生选项回调使 `setDefaultSkill` 将默认技能从过载模式切为扫射模式。服装页点击「穿戴」触发 `changeCharSkin`，原生装扮由「野地秘行」切为基础 `char_103_angel#1`。本次点选「午夜邮差」后未等预览绑定切换，穿戴读回为基础装扮。
+- 斯卡蒂第一档异格任务通过 `getSpCharMissionReward` 发给龙门币 50,000、中级作战记录 ×50 和技巧概要·卷1 ×10，领奖后该档领取按钮消失。米格鲁的《小队的盾牌》点「点击解锁干员密录」，`addonStory/unlock` 写入解锁时间，确认提示后显示已解锁故事卡片。
+- 从斯卡蒂档案的「个人关卡」进《纯粹的强大》，选跃浪击并点「开始模拟」。`addonStage/battleStart` 进入 `level_memory_skadi_1`。暂停后打开菜单并点「放弃行动」，失败页点击继续，`addonStage/battleFinish` 返回 200。原生结果为 `FAIL`、`isServiceSucceed=true`，首通及其它奖励均为 0。理智始终 853，关卡仍可开始模拟，首次完成时间仍为 `-1`。返回大厅后原生 `BattleInOut` 仍持有本场输入和输出，再次开战时的表现待证。
+- PC 原生 `setCharVoiceLan` 将能天使和芬切到日语，`batchSetCharVoiceLan` 将二者恢复至普通话。原生 `changeCharTemplate` 将阿米娅从医疗切回初始职业，`changeSkinSpState` 写入 `char_1012_skadi2#2` 动态开关。`upgradeCharLevelMaxUseItem` 使德克萨斯 79→80，实例 531 的五星满级券 1→0。五条请求的原生 DTO 均解码成功。
+- 旧兼容 `lockChar` 和 `sellChar` 通过 PC 原生请求观察到 `proceed`，芬、龙门币均未发生变化。`sellChar` 的 DTO 解码成功。`lockChar` 当前无已确认的具体响应类，抽象 `PlayerDeltaResponse` 的观察解码失败，未见 Unity 错误。
+
+`evolveCharUseItem`、`upgradeSpecializedSkillUseItem`、`unlockEquipment`、`upgradeSpecialization`、`completeUpgradeSpecialization` 待本系列复验。隔离种子的相应培养券余额为 0。待领取工位关联的伊内丝对应技能已专三，模组也没有现成可解锁的候选。
+
+## 编队
+
+从大厅打开编队并切到第四组。输入「路由编队」并确认，`/quest/changeSquadName` 返回 200，原生组名与界面一致。在「快捷编队」同时选嵯峨和风笛，确认后切到第一组，触发 `/quest/squadFormation` 200。原生第四组由 5 人增到 7 人，原先成员和顺序均保留，返回大厅后仍可读回。
+
 ## 集成战略
 
 从终端待办进入「萨卡兹的无终奇语」，选择普通难度并开始一局，`/rlv2/createGame` 返回 200。客户端显示「选择分队」，原生对局状态为 `INIT`，有 4 项待办、0 件藏品。
@@ -99,6 +118,7 @@
 - 剧情、蚀刻章和个人资料的续测进程累计有 5 条错误及对应堆栈。生日夹具保存了 `status.birthday={month:0,day:0}`，三次返回主页时 `BirthdayUtil.GetCurrYearBirthdaySyncTs` 报 `ArgumentOutOfRangeException`，见事件 134、201、224。绑定合法日期后，返回主页的 `syncStatus` 正常返回 200，未再出现日期异常。
 - 初次蚀刻章摆放通过编辑器模型设在 `[0,0]`。保存页仍提示成功，但名片和蚀刻章入口延迟报 `[MedalDIYGroup] invalid DIY detected`，见事件 193、195。该坐标未通过客户端框格校验。改用 `[8,10]` 后，两处展示均正常。两类异常在 `Player.log` 中均有对应记录。该进程的网络与 Unity 采集均无丢弃。
 - 名片查询的初次解码失败来自原生观察工具。该工具改用游戏网络的日期转换配置，并恢复 `nameCard` 已知列表字段在 Lua 回调中丢失的空数组形状。独立读取服务原始响应后，用相同的游戏解码配置验证成功。正文较长时可只读回调、解码与请求事实。
+- 干员养成首个进程在芬的技能操作后，通过 `UIPageController.ClosePage` 快速退回列表并打开德克萨斯，触发一次 `NullReferenceException`。堆栈是 `StateEnginePage.get_stateEngine → StateEnginePage.OnStop → UIPageController._AddTop`，见 Unity 事件 134、135 和轮转后的 `Player-prev.log` 第 95 行。转场标志一直为 true，点返回未解除。关闭该客户端并保留同一隔离服务，重新唤醒后已完成的养成和星标保留。第二个进程用原生返回或主页菜单导航，编队、模组、密录及悖论等批次未再出错，累计 Unity 错误为 0，网络与错误事件无丢弃。
 
 ## 其余路由的证据边界
 
