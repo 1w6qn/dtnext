@@ -392,7 +392,6 @@ pub(in crate::rlv2) fn finish_duel_node(
 pub(crate) fn repair_duel_node(current: &mut Value, snapshot: Option<&Value>) -> bool {
     if current["game"]["theme"] != "rogue_6"
         || current["player"]["state"] != "PENDING"
-        || current["player"]["pending"][0]["type"] != "BATTLE"
     {
         return false;
     }
@@ -400,12 +399,14 @@ pub(crate) fn repair_duel_node(current: &mut Value, snapshot: Option<&Value>) ->
     else {
         return false;
     };
-    if map_node["type"].as_i64() != Some(DUEL)
-        || !matches!(map_node["stage"].as_str(), Some("ro6_duel_1" | "ro6_duel_2"))
-        || map_node.get("fts").is_none()
-    {
+    if map_node["type"].as_i64() != Some(DUEL) || map_node.get("fts").is_none() {
         return false;
     }
+    let continuations = match map_node["stage"].as_str() {
+        Some("ro6_duel_1") => ["scene_ro6_sala1_1", "scene_ro6_sala1_2"],
+        Some("ro6_duel_2") => ["scene_ro6_sala2_1", "scene_ro6_sala2_2"],
+        _ => return false,
+    };
     let Some(zone_id) = current["map"]["zones"][zone_key]["id"].as_str() else {
         return false;
     };
@@ -413,10 +414,20 @@ pub(crate) fn repair_duel_node(current: &mut Value, snapshot: Option<&Value>) ->
     if current.pointer(&pointer).and_then(Value::as_i64) != Some(GRID_FINISHED) {
         return false;
     }
-    let pending = &current["player"]["pending"][0]["content"]["battle"];
-    let restart = match (pending["state"].as_i64(), snapshot) {
-        (Some(0), None) => false,
-        (Some(1), Some(snapshot))
+    let pending = &current["player"]["pending"][0];
+    let restart = match (
+        pending["type"].as_str(),
+        pending["content"]["battle"]["state"].as_i64(),
+        snapshot,
+    ) {
+        (Some("SCENE"), _, None)
+            if pending["content"]["scene"]["id"].as_str()
+                .is_some_and(|scene| continuations.contains(&scene)) =>
+        {
+            false
+        }
+        (Some("BATTLE"), Some(0), None) => false,
+        (Some("BATTLE"), Some(1), Some(snapshot))
             if snapshot["stage"] == map_node["stage"]
                 && snapshot["zone"].as_i64() == Some(zone)
                 && snapshot["node"].as_str() == Some(node.as_str())
