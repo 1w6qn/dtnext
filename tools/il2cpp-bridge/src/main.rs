@@ -221,12 +221,14 @@ enum Command {
     TraceUnhookAll,
     /// 列出已加载的插件（内置 + 动态）。
     Plugins,
-    /// 在 Lua 主线程重载内置插件，或安装显式指定的本地 Lua 源文件。
+    /// 在 Lua 主线程重载内置插件，或安装显式指定的本机 Lua 包目录。
     PluginReload {
         id: String,
         #[arg(long)]
-        file: Option<std::path::PathBuf>,
+        package: Option<std::path::PathBuf>,
     },
+    /// 离线校验本机 Lua 包格式和文件，不连接游戏、不执行 Lua。
+    PluginCheck { package: std::path::PathBuf },
     /// 卸载经 plugin-reload 加入的本地 Lua 插件。
     PluginUnload { id: String },
     /// 显式同步经固定公钥验证的服务器声明式插件。
@@ -403,8 +405,12 @@ fn main() -> Result<()> {
     if let Command::Host { dll, via_dll } = &cli.command {
         return host_command(&cli.pipe, dll, via_dll.as_deref());
     }
-    use il2cpp_bridge::plugin::catalog;
+    use il2cpp_bridge::plugin::{catalog, lua_package::Bundle};
     match &cli.command {
+        Command::PluginCheck { package } => {
+            println!("{}", serde_json::to_string_pretty(&Bundle::load(package)?.info()?)?);
+            return Ok(());
+        }
         Command::PluginKeygen { private_key, public_key } => return catalog::keygen(private_key, public_key),
         Command::PluginSign { input, private_key, output } => return catalog::sign(input, private_key, output),
         _ => {}
@@ -591,12 +597,12 @@ fn main() -> Result<()> {
         Command::TraceHooks => "trace_hooks",
         Command::TraceUnhookAll => "trace_unhook_all",
         Command::Plugins => "plugins",
-        Command::PluginReload { id, file } => {
+        Command::PluginReload { id, package } => {
             request["name"] = json!(id);
-            if let Some(path) = file {
-                let data = dtnext_core::plugin_catalog::read_limited(std::fs::File::open(path)?,64 * 1024)
-                    .map_err(anyhow::Error::msg)?;
-                request["code"] = json!(String::from_utf8(data)?);
+            if let Some(path) = package {
+                let bundle = Bundle::load(path)?;
+                bundle.check_id(id)?;
+                request["args"] = json!([bundle]);
             }
             "plugin_reload"
         }
@@ -610,7 +616,7 @@ fn main() -> Result<()> {
             request["code"] = json!(payload);
             "plugin_sync"
         }
-        Command::PluginKeygen { .. } | Command::PluginSign { .. } => unreachable!("offline plugin CLI"),
+        Command::PluginCheck { .. } | Command::PluginKeygen { .. } | Command::PluginSign { .. } => unreachable!("offline plugin CLI"),
         Command::Network { action } => {
             let (name, payload) = match action {
                 NetworkCommand::Start => ("start", json!({})),

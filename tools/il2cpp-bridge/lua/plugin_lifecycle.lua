@@ -1,4 +1,4 @@
--- Only local, explicitly selected Lua files are executable. Server entries are inert notices.
+-- Only explicitly selected, trusted local Lua packages are executable.
 local M=assert(DTNEXT_MANAGER)
 M.localPlugins={}
 M.serverCatalog=nil
@@ -45,13 +45,41 @@ function M:ReloadBuiltin(id)
   return true
 end
 
-function M:ReloadLocal(id, source)
-  if not local_id(id) or type(source)~='string' or #source>65536 then return false,'invalid local plugin' end
-  -- Per-generation globals prevent accidental pollution. Trusted local code may
-  -- still use the existing game SDK and owns cleanup of effects it created.
+function M:ReloadLocalPackage(id, version, digest, source, modules)
+  if not local_id(id) or type(version)~='string' or not version:match('^%d+%.%d+%.%d+$')
+    or type(digest)~='string' or #digest~=64 or not digest:match('^[a-f0-9]+$')
+    or type(source)~='string' or #source>65536 or type(modules)~='table' then
+    return false,'invalid local package'
+  end
+  -- A generation owns its globals, module cache and lifecycle. This is not a
+  -- security sandbox: explicitly trusted packages can still use the game SDK.
   local env=setmetatable({}, {__index=_G})
   env._G=env
-  local factory,err=load(source,'=dtnext:'..id,'t',env)
+  local compiled,loaded,busy={},{},{}
+  env.require=function(name)
+    if type(name)~='string' or not compiled[name] then error('undeclared local Lua module: '..tostring(name),2) end
+    if busy[name] then error('cyclic local Lua module: '..name,2) end
+    if loaded[name]~=nil then return loaded[name] end
+    busy[name]=true
+    local ok,value=pcall(compiled[name])
+    busy[name]=nil
+    if not ok then error(value,2) end
+    if value==nil then error('local Lua module must return a value: '..name,2) end
+    loaded[name]=value
+    return value
+  end
+  local count,bytes=0,#source
+  for name,code in pairs(modules) do
+    count=count+1
+    if count>16 or type(name)~='string' or #name>32 or not name:match('^[a-z][a-z0-9_]*$')
+      or type(code)~='string' then return false,'invalid local module' end
+    bytes=bytes+#code
+    if bytes>65536 then return false,'local package exceeds source limit' end
+    local chunk,err=load(code,'=dtnext:'..id..'/lua/'..name..'.lua','t',env)
+    if not chunk then return false,err end
+    compiled[name]=chunk
+  end
+  local factory,err=load(source,'=dtnext:'..id..'/main.lua','t',env)
   if not factory then return false,err end
   local ok,new=pcall(factory)
   if not ok then return false,tostring(new) end
@@ -89,7 +117,7 @@ function M:ReloadLocal(id, source)
     changed(self)
     return false,startError
   end
-  self.localPlugins[id]={instance=new,nextRun=0}
+  self.localPlugins[id]={instance=new,version=version,sha256=digest,nextRun=0}
   changed(self)
   return true
 end
@@ -149,7 +177,7 @@ function M:Snapshot()
   result.serverNotices=self:ServerNotices()
   result.localPlugins={}
   for id,p in pairs(self.localPlugins) do
-    result.localPlugins[#result.localPlugins+1]={id=id,error=p.error}
+    result.localPlugins[#result.localPlugins+1]={id=id,format=1,version=p.version,sha256=p.sha256,error=p.error}
   end
   table.sort(result.localPlugins,function(a,b) return a.id<b.id end)
   return result

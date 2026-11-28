@@ -348,7 +348,17 @@ impl<H: Host> Bridge<H> {
             }
             "plugin_unload" | "plugin_reload" => {
                 let id=request.name.as_deref().context("missing plugin id")?;
-                local_call(id,request.code.as_deref(),request.op=="plugin_unload")?
+                if request.code.is_some() { bail!("local reload requires a Lua package, not raw source"); }
+                match (request.op.as_str(), request.args.as_slice()) {
+                    ("plugin_reload", [bundle]) => {
+                        let bundle: crate::plugin::lua_package::Bundle =
+                            serde_json::from_value(bundle.clone()).context("invalid local Lua package bundle")?;
+                        bundle.reload_call(id)?
+                    }
+                    ("plugin_reload", []) => local_call(id, false)?,
+                    ("plugin_unload", []) => local_call(id, true)?,
+                    _ => bail!("invalid Lua plugin lifecycle arguments"),
+                }
             }
             _ => unreachable!("only plugin request modes"),
         };

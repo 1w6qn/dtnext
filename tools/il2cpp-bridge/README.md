@@ -708,11 +708,40 @@ DLL 和注入脚本分发出去。
 每种插件按自己的权限和生命周期处理，不共用可执行文件加载入口：
 
 - **内置 Lua**：`il2cpp-bridge plugin-reload frame-rate` 在下一次可用 Lua 主线程 Tick 停用并重新按已保存设置启用；不会重新读取桥 DLL 内的源码。战斗子插件由“战斗辅助”统一重启。涉及连接状态的 `local-service` 不支持热重启。
-- **本地 Lua 源码**：`il2cpp-bridge plugin-reload local-clock --file .\clock.lua` 显式读取一个本机文件。模块返回含 `start(self)`、`stop(self)` 的表，可选 `update(self)` 和 `intervalMs`。顶层只构造模块，`start` 安装、`stop` 清理全部副作用。新版本先编译和检查，再停止旧版本；若新版本启动失败且能清理，再尝试恢复旧版。再次提交同 ID 更新，`plugin-unload local-clock` 清理卸载。局部模块不改写内置插件设置，也不会自动执行目录中新出现的文件。只加载自己信任的本地源码。
+- **本地 Lua 包**：使用下文 v1 目录包。只接收显式指定的本机目录，不扫描、不自动激活、不通过服务端公告加载。
 - **原生 DLL/SO**：仍由本地插件目录启动加载。ABI v1 允许原生插件自行持有回调/线程，不能安全保证热卸载；替换必须退出客户端。
 - **服务端插件**：可下发签名的声明式公告。客户端用桥内置渲染器，无远程 Lua、DLL/SO、命令、链接、文件路径或游戏调用。默认关闭，不主动联网或启用。已验证公告的第一条显示在插件面板首页，完整内容在结构化 `plugin_list` 快照的 `serverNotices`。更新无需重启服务或客户端；客户端需显式再次同步。
 
 本机插件命令返回「已排队」仅表示已交给主线程。运行结果见 `lua-status` 或 `events --plugin lua`，列表见现有结构化 `plugin_list`。本地脚本和远程公告都跟随当前 Lua 状态，不写进本地插件目录。
+
+### 本地 Lua 包 v1
+
+```text
+local-clock/
+  plugin.json
+  main.lua
+  lua/
+    clock.lua
+```
+
+`plugin.json`（UTF-8 JSON）：
+
+```json
+{"format":1,"id":"local-clock","version":"1.0.0","modules":["clock"]}
+```
+
+- `id` 必须以 `local-` 开头，最多 48 字节，只用小写字母、数字、短横线；重载命令中的 ID 必须一致。`version` 为无前导零的三段整数。
+- `main.lua` 是唯一入口。返回包含 `start(self)`、`stop(self)` 的表，可选 `update(self)` 和 `intervalMs`。顶层只构造对象，运行效果由 `start` 创建、`stop` 完整清理。
+- 私有模块在 `modules` 显式声明（无模块填 `[]`，不需要 `lua/`）。每个模块是 `lua/<name>.lua`，名称最多 32 字节、以小写字母开头，余下可用小写字母、数字、下划线；保留名不可用。入口及模块可用 `require("clock")`，只解析已声明模块、按本次加载缓存，不跟随全局搜索路径；模块须返回非 nil。最多 16 个模块，全部源码加起来不超过 64 KiB。只接受普通文件、UTF-8 文本，不跟随包内链接，不支持压缩包。
+- 初次安装和热更新都先编译全部源文件、检查入口，然后才停止旧版。新版启动失败时先清理新版，清理成功后尝试恢复旧版。版本和内容 SHA-256 在结构化 `plugin_list` 中可见。只运行信任的源码；包独立环境防止意外共享变量，不是权限沙箱。
+
+```powershell
+il2cpp-bridge plugin-check .\local-clock
+il2cpp-bridge plugin-reload local-clock --package .\local-clock
+il2cpp-bridge plugin-unload local-clock
+```
+
+`plugin-check` 离线验证清单、文件和大小，输出元数据与内容摘要，不编译或执行 Lua。旧单文件插件迁移时把原文件作为 `main.lua` 放入目录，添加上述清单并设置 `"modules":[]`；不再使用 `--file`。
 
 ### 发布服务端声明式插件
 

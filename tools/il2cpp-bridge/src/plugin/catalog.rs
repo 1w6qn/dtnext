@@ -1,4 +1,4 @@
-use anyhow::{bail, ensure, Context, Result};
+use anyhow::{ensure, Context, Result};
 use dtnext_core::plugin_catalog as catalog;
 use std::io::Write;
 use std::path::Path;
@@ -101,33 +101,17 @@ pub fn catalog_call(body: &[u8], pin: [u8; 32]) -> Result<String> {
         quote(&verified.publisher), verified.catalog.generation, verified.catalog.expires_at, quote(&verified.digest), rows))
 }
 
-pub fn local_call(id: &str, source: Option<&str>, remove: bool) -> Result<String> {
+pub fn local_call(id: &str, remove: bool) -> Result<String> {
     ensure!(catalog::valid_id(id), "invalid plugin id");
-    if remove || source.is_some() {
-        ensure!(
-            id.starts_with("local-"),
-            "local source plugins must use the local- prefix"
-        );
-    }
+    ensure!(!remove || (id.starts_with("local-") && id.len()>6), "only local package plugins can be unloaded");
     let id = quote(id);
-    let call = match (source, remove) {
-        (None, true) => format!("m:UnloadLocal({id})"),
-        (None, false) => format!("m:ReloadBuiltin({id})"),
-        (Some(source), false) => {
-            ensure!(
-                source.len() <= 64 * 1024,
-                "local plugin file exceeds 64 KiB"
-            );
-            format!("m:ReloadLocal({id},{})", quote(source))
-        }
-        (Some(_), true) => bail!("unload never takes source"),
-    };
+    let call = if remove { format!("m:UnloadLocal({id})") } else { format!("m:ReloadBuiltin({id})") };
     Ok(format!("local m=assert(DTNEXT_MANAGER); local ok,err={call}; assert(ok,err); return 'plugin action completed'"))
 }
 
 /// Each byte has a fixed width decimal Lua escape. Even a crafted quote,
 /// backslash or UTF-8 sequence cannot escape the literal. No remote eval.
-fn quote(input: &str) -> String {
+pub(crate) fn quote(input: &str) -> String {
     use std::fmt::Write;
     let mut out = String::from("\"");
     for byte in input.bytes() {
