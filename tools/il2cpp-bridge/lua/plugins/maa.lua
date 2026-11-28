@@ -59,8 +59,9 @@ function M:view()
   result.infrast=I.view(self.infrast)
   return result
 end
-function M:fightAction(action,times)
+function M:fightAction(action,times,stage,difficulty)
   if not self.enabled then return nil,'请先启用 MAA 集成' end
+  if action=='status' then return F.view(self.fight) end
   if action=='stop' then
     F.stop(self.fight); return F.view(self.fight)
   elseif action=='start' then
@@ -70,7 +71,7 @@ function M:fightAction(action,times)
     if self.fight and self.fight.status=='running' then return nil,'已有原生代理任务正在运行' end
     local cp=C:view()
     if cp.status=='running' or cp.status=='paused' then return nil,'请先停止当前作业' end
-    local ok,result=pcall(F.start,times or self.options.fightTimes or 1)
+    local ok,result=pcall(F.start,times or self.options.fightTimes or 1,stage,difficulty)
     if not ok then return nil,tostring(result) end
     self.fight=result
     return F.view(self.fight)
@@ -184,10 +185,16 @@ local function runTask(p)
 end
 function M:action(key,payload)
   if not self.enabled then return nil,'请先启用 MAA 集成' end
-  if key=='maaFightStart' or key=='maaFightStop' then
-    local result,err=self:fightAction(key=='maaFightStart' and 'start' or 'stop')
+  if key=='maaFightStart' or key=='maaFightSelect' or key=='maaFightStop' then
+    local stage
+    if key=='maaFightSelect' then
+      local clipboard=CS.UnityEngine.GUIUtility.systemCopyBuffer
+      stage=type(clipboard)=='string' and clipboard:match('^%s*(.-)%s*$') or nil
+      if not stage or #stage>128 or not stage:match('^[%w_%-]+$') then return nil,'请先复制一个关卡代码或关卡 ID' end
+    end
+    local result,err=self:fightAction(key=='maaFightStop' and 'stop' or 'start',nil,stage)
     if not result then return nil,err end
-    return key=='maaFightStart' and ('原生代理已排程：'..result.stageId..' × '..result.total)
+    return key~='maaFightStop' and ('原生代理已排程：'..result.stageId..' × '..result.total)
       or (result.message or '未运行原生代理')
   end
   local infrastKinds={maaInfrastProducts='products',maaInfrastOrders='orders',maaInfrastTrust='trust'}

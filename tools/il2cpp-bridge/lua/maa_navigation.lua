@@ -62,6 +62,7 @@ local function active(o,state)
 end
 local function prepareTypes()
   local U=CS.Torappu.UI
+  B.privateAccess(U.State)
   for _,class in ipairs({CS.Torappu.CharacterDB,U.Stage.StageBuyApView,U.Stage.StagePreviewState,U.Stage.StageStateBean,U.Stage.StagePage,
     U.Squad.SquadHomeState,U.Squad.SquadHomeStateBean,U.Squad.SquadGroupViewModel,
     U.Squad.SquadViewModel,U.Squad.SquadItemStruct,U.UISquadEditCharModel,U.CharacterCardViewModel,

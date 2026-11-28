@@ -865,7 +865,7 @@ local maaTaskKinds={'Fight','Award','Recruit','Mall','Depot','OperBox','Infrast'
 handlers.maa_capabilities=function(p)
   fields(p,{})
   return {tasks=array(maaTaskKinds),copilot=true,
-    scope={Fight='current_stage_native_proxy',Award='individual_native_claims',Recruit='native_slot_queue_and_current_slot',Mall='native_priority_queue_claim_and_friend_visits',Depot='native_inventory',OperBox='native_roster',Infrast='native_todo_and_current_factory'}}
+    scope={Fight='native_proxy_with_stage_routing',Award='individual_native_claims',Recruit='native_slot_queue_and_current_slot',Mall='native_priority_queue_claim_and_friend_visits',Depot='native_inventory',OperBox='native_roster',Infrast='native_todo_and_current_factory'}}
 end
 local function nativeRows(dict,callback)
   if not dict then fail('native collection is not available') end
@@ -927,11 +927,15 @@ handlers.maa_task=function(p)
   if not plugin('maa','action').enabled then fail('MAA integration is disabled') end
   local task=p.task
   if task=='Fight' then
-    fields(p,{task=true,action=true,times=true})
-    if p.action=='stop' and p.times~=nil then fail('times is only valid when starting Fight') end
-    integer(p.times,1,99,'times')
+    if p.action=='start' then fields(p,{task=true,action=true,times=true,stage=true,stageDifficulty=true})
+    else fields(p,{task=true,action=true}) end
+    local times=integer(p.times,1,99,'times')
+    local stage=stringValue(p.stage,'stage',128,true)
+    if stage=='' then fail('stage cannot be empty') end
+    local difficulty=integer(p.stageDifficulty,1,2,'stageDifficulty')
+    if difficulty and not stage then fail('stageDifficulty requires stage') end
     local item=plugin('maa','fightAction')
-    local result,err=safeCall('native Fight',item.fightAction,item,p.action,p.times)
+    local result,err=safeCall('native Fight',item.fightAction,item,p.action,times,stage,difficulty)
     if not result then fail(err or 'native Fight rejected') end
     return result
   elseif task=='Depot' or task=='OperBox' then
