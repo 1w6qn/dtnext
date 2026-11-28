@@ -132,6 +132,14 @@ function A:resolveStage(plan)
   selected.zoneId=get(stage,'zoneId'); selected.stageName=get(stage,'code') or selected.stageId; selected.apCost=ap
   return selected
 end
+function A:batchBounds()
+  local data=staticData(CS.Torappu.GameDataConstsDB)
+  if get(data,'multipleActionOpen')~=true then return 1,1 end
+  local lo=integer(get(data,'defaultMinMultipleBattleTimes'),1,10)
+  local hi=integer(get(data,'defaultMaxMultipleBattleTimes'),1,10)
+  if not lo or not hi or hi<lo then fail('无法核实原生连战次数范围') end
+  return math.max(lo,2),hi
+end
 local function checkRequirements(card,oper)
   if oper.role then
     local expected=get(CS.Torappu.ProfessionCategory,oper.role)
@@ -294,7 +302,8 @@ function A:_snapshot()
       or number(get(info,'difficulty'))~=number(get(input,'difficulty'))) then return {clock=now,screen='blocked',message='原生结算难度／评级与战斗输入不一致'} end
     local result=ready and same(rank,outputRank) and (same(rank,rankType.FAIL) and 'defeat' or ((same(rank,rankType.PASS) or same(rank,rankType.COMPLETE)) and 'victory' or nil)) or nil
     return {clock=now,screen='result',result=result,resultPending=not ready,resultToken=ready and response or nil,resultState=finish,battleId=battleId,resultBattleId=battleId,
-      stageId=get(stageInfo,'stageId'),difficulty=number(get(input,'difficulty')),owner=finish,view=view,message=result and '等待正常结算返回' or '等待可核实结算结果'}
+      stageId=get(stageInfo,'stageId'),difficulty=number(get(input,'difficulty')),owner=finish,view=view,
+      batchResult=ready and {isMultiple=get(info,'isMultipleBattle'),rounds=number(get(info,'curMultipleTimes'))} or nil,message=result and '等待正常结算返回' or '等待可核实结算结果'}
   end
   local c,ui=B.context()
   if c and get(c,'isPlaying')==true then return {clock=now,screen='battle',battleToken=c,battleId=battleId,
