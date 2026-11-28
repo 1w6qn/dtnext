@@ -225,8 +225,7 @@ pub use furniture::{
     FurnitureIndex, FurnitureInfo,
 };
 pub use gacha::{
-    advanced_gacha, choose_pool_up, claim_free_char, pool_detail, pool_rule_type, rule_container,
-    ten_advanced_gacha, GachaTables, PoolInfo, GACHA_DETAIL_FILE, GACHA_TABLE,
+    choose_pool_up, pool_detail, pool_rule_type, rule_container, GachaTables, PoolInfo, GACHA_DETAIL_FILE, GACHA_TABLE,
 };
 pub use grant::{grant_reward, grant_rewards, merge_item, merge_items, RewardBundle};
 pub use home::{
