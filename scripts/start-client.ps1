@@ -19,6 +19,7 @@ param(
     [switch]$EnableSaveImport,
     [string]$SeedSave,
     [string]$Package,
+    [string]$VoucherPath,
     [string]$BuildTargetDir,
     [string]$ServerExe,
     [string]$BridgeDll,
@@ -69,7 +70,7 @@ function Write-Atomic([string]$Path, [string]$Text) {
 
 Assert-GameClosed
 if ($Mode -eq 'Official' -or $ConfigureOnly) {
-    $privateOnly = @('ManagePort', 'EnableSaveImport', 'SeedSave', 'Package', 'BuildTargetDir', 'ServerExe',
+    $privateOnly = @('ManagePort', 'EnableSaveImport', 'SeedSave', 'Package', 'VoucherPath', 'BuildTargetDir', 'ServerExe',
         'BridgeDll', 'BridgeExe', 'SkipBuild', 'StartupTimeoutSeconds')
     if ($Mode -eq 'Official') { $privateOnly += 'Port' }
     foreach ($key in $privateOnly) {
