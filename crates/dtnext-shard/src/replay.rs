@@ -463,27 +463,17 @@ impl<'a> Context<'a> {
             }
             return;
         }
-        if (OP_CRISIS_GET_INFO..=OP_CRISIS_V2_CONFIRM_MISSIONS).contains(&record.op) {
-            if let Some(payload) =
-                record_payload(record).filter(|p| p.get("crisisVersion").is_some())
-            {
-                let result = if payload
-                    .get("crisisVersion")
-                    .and_then(serde_json::Value::as_i64)
-                    == Some(1)
-                {
-                    payload
-                        .get("receipt")
-                        .ok_or_else(|| anyhow::anyhow!("missing crisis receipt"))
-                        .and_then(|receipt| shop_wal::replay(state, receipt))
-                } else {
-                    Err(anyhow::anyhow!("unsupported crisis receipt version"))
-                };
+        if is_crisis_receipt(record.op) {
+            if let Some(payload) = record_payload(record) {
+                let result = payload
+                    .get("receipt")
+                    .ok_or_else(|| anyhow::anyhow!("missing crisis receipt"))
+                    .and_then(|receipt| shop_wal::replay(state, receipt));
                 if let Err(error) = result {
                     tracing::error!(seq=record.seq, %error, "replay crisis receipt failed; state unchanged");
                 }
-                return;
             }
+            return;
         }
         if record.op == persist::OP_GALLERY_COMMIT {
             if let Some(payload) = record_payload(record) {
@@ -533,90 +523,76 @@ impl<'a> Context<'a> {
             }
             return;
         }
-        if matches!(
-            record.op,
-            OP_CONFIRM_MISSION
-                | OP_CONFIRM_MISSION_LIST
-                | OP_AUTO_CONFIRM_MISSIONS
-                | OP_CONFIRM_MISSION_GROUP
-                | OP_CONFIRM_MULTI_GROUP_MISSION_LIST
-                | OP_EXCHANGE_MISSION_REWARDS
-                | OP_MEDAL_REWARD
-                | OP_MEDAL_SET_CUSTOM
-        ) {
-            if let Some(payload) = record_payload(record).filter(|payload| {
-                payload
-                    .get("missionMedalVersion")
-                    .and_then(serde_json::Value::as_i64)
-                    == Some(2)
-            }) {
-                let mut staged = PlayerWorker::new(state.fork(), package.cloned());
-                let package = package.map(Arc::as_ref);
-                let text = |key: &str| {
-                    payload
-                        .get(key)
-                        .and_then(serde_json::Value::as_str)
-                        .unwrap_or_default()
-                };
-                let ids = |key: &str| {
-                    payload
-                        .get(key)
-                        .and_then(serde_json::Value::as_array)
-                        .map(|values| {
-                            values
-                                .iter()
-                                .filter_map(serde_json::Value::as_str)
-                                .map(str::to_string)
-                                .collect::<Vec<_>>()
-                        })
-                        .unwrap_or_default()
-                };
-                let result = match record.op {
-                    OP_CONFIRM_MISSION => {
-                        staged.confirm_mission_response(record.ts, text("missionId"), package)
-                    }
-                    OP_CONFIRM_MISSION_LIST => {
-                        staged.confirm_mission_list_response(record.ts, &ids("missionIds"), package)
-                    }
-                    OP_AUTO_CONFIRM_MISSIONS => {
-                        staged.auto_confirm_missions_response(record.ts, text("type"), package)
-                    }
-                    OP_CONFIRM_MISSION_GROUP => staged.confirm_mission_group_response(
-                        record.ts,
-                        text("missionGroupId"),
-                        package,
-                    ),
-                    OP_CONFIRM_MULTI_GROUP_MISSION_LIST => staged
-                        .confirm_multi_group_mission_list_response(
-                            record.ts,
-                            &ids("missionIds"),
-                            &ids("missionGroupIds"),
-                            package,
-                        ),
-                    OP_EXCHANGE_MISSION_REWARDS => staged.exchange_mission_rewards_response(
-                        record.ts,
-                        text("targetRewardsId"),
-                        package,
-                    ),
-                    OP_MEDAL_REWARD => staged.medal_reward_response(
-                        record.ts,
-                        text("medalId"),
-                        text("group"),
-                        package,
-                    ),
-                    OP_MEDAL_SET_CUSTOM => staged.medal_set_custom_data_response(
-                        payload.get("index").and_then(serde_json::Value::as_str),
-                        payload.get("data").unwrap_or(&serde_json::Value::Null),
-                    ),
-                    _ => unreachable!(),
-                };
-                match result {
-                    Ok(_) => *state = staged.player,
-                    Err(error) => tracing::warn!(seq = record.seq, uid = %record.uid, ?error,
-                    "replay mission/medal v2 failed; state unchanged"),
-                }
+        if is_mission_medal_commit(record.op) {
+            let Some(payload) = record_payload(record) else {
                 return;
+            };
+            let mut staged = PlayerWorker::new(state.fork(), package.cloned());
+            let package = package.map(Arc::as_ref);
+            let text = |key: &str| {
+                payload
+                    .get(key)
+                    .and_then(serde_json::Value::as_str)
+                    .unwrap_or_default()
+            };
+            let ids = |key: &str| {
+                payload
+                    .get(key)
+                    .and_then(serde_json::Value::as_array)
+                    .map(|values| {
+                        values
+                            .iter()
+                            .filter_map(serde_json::Value::as_str)
+                            .map(str::to_string)
+                            .collect::<Vec<_>>()
+                    })
+                    .unwrap_or_default()
+            };
+            let result = match record.op {
+                OP_CONFIRM_MISSION => {
+                    staged.confirm_mission_response(record.ts, text("missionId"), package)
+                }
+                OP_CONFIRM_MISSION_LIST => {
+                    staged.confirm_mission_list_response(record.ts, &ids("missionIds"), package)
+                }
+                OP_AUTO_CONFIRM_MISSIONS => {
+                    staged.auto_confirm_missions_response(record.ts, text("type"), package)
+                }
+                OP_CONFIRM_MISSION_GROUP => staged.confirm_mission_group_response(
+                    record.ts,
+                    text("missionGroupId"),
+                    package,
+                ),
+                OP_CONFIRM_MULTI_GROUP_MISSION_LIST => staged
+                    .confirm_multi_group_mission_list_response(
+                        record.ts,
+                        &ids("missionIds"),
+                        &ids("missionGroupIds"),
+                        package,
+                    ),
+                OP_EXCHANGE_MISSION_REWARDS => staged.exchange_mission_rewards_response(
+                    record.ts,
+                    text("targetRewardsId"),
+                    package,
+                ),
+                OP_MEDAL_REWARD => staged.medal_reward_response(
+                    record.ts,
+                    text("medalId"),
+                    text("group"),
+                    package,
+                ),
+                OP_MEDAL_SET_CUSTOM => staged.medal_set_custom_data_response(
+                    payload.get("index").and_then(serde_json::Value::as_str),
+                    payload.get("data").unwrap_or(&serde_json::Value::Null),
+                ),
+                _ => unreachable!(),
+            };
+            match result {
+                Ok(_) => *state = staged.player,
+                Err(error) => tracing::warn!(seq = record.seq, uid = %record.uid, ?error,
+                "replay mission/medal v2 failed; state unchanged"),
             }
+            return;
         }
         if record.op == persist::OP_GACHA_FRESH_ORIGIN {
             let mut prepared = state.fork();
@@ -817,7 +793,6 @@ impl<'a> Context<'a> {
                     }
                 }
             }
-            OP_CRISIS_GET_GOOD_LIST | OP_CRISIS_GET_ALL_ITEMS => {}
             OP_RECAL_RUNE_BATTLE_START => {
                 let Some(payload) = record_payload(record) else {
                     return;
@@ -2397,141 +2372,6 @@ impl<'a> Context<'a> {
                     );
                 }
             }
-            OP_CONFIRM_MISSION => {
-                let Some(payload) = record_payload(record) else {
-                    return;
-                };
-                let Some(mission_id) = payload.get("missionId").and_then(serde_json::Value::as_str)
-                else {
-                    tracing::warn!(seq = record.seq, uid = %record.uid, "replay confirmMission has no missionId; skipping");
-                    return;
-                };
-                let Some(package) = package else {
-                    return;
-                };
-                if let Err(err) =
-                    dtnext_rules::confirm_mission(state, &**package, record.ts, mission_id)
-                {
-                    tracing::warn!(seq = record.seq, uid = %record.uid, error = %err, "replay confirmMission failed; skipping");
-                }
-            }
-            OP_CONFIRM_MISSION_LIST => {
-                let Some(payload) = record_payload(record) else {
-                    return;
-                };
-                let Some(raw_ids) = payload
-                    .get("missionIds")
-                    .and_then(serde_json::Value::as_array)
-                else {
-                    tracing::warn!(seq = record.seq, uid = %record.uid, "replay confirmMissionList has no missionIds; skipping");
-                    return;
-                };
-                let ids: Vec<String> = raw_ids
-                    .iter()
-                    .filter_map(|value| value.as_str().map(str::to_string))
-                    .collect();
-                let Some(package) = package else {
-                    return;
-                };
-                if let Err(err) =
-                    dtnext_rules::confirm_mission_list(state, &**package, record.ts, &ids)
-                {
-                    tracing::warn!(seq = record.seq, uid = %record.uid, error = %err, "replay confirmMissionList failed; skipping");
-                }
-            }
-            OP_AUTO_CONFIRM_MISSIONS => {
-                let Some(payload) = record_payload(record) else {
-                    return;
-                };
-                let Some(mission_type) = payload.get("type").and_then(serde_json::Value::as_str)
-                else {
-                    tracing::warn!(seq = record.seq, uid = %record.uid, "replay autoConfirmMissions has no type; skipping");
-                    return;
-                };
-                let Some(package) = package else {
-                    return;
-                };
-                if let Err(err) =
-                    dtnext_rules::auto_confirm_missions(state, &**package, record.ts, mission_type)
-                {
-                    tracing::warn!(seq = record.seq, uid = %record.uid, error = %err, "replay autoConfirmMissions failed; skipping");
-                }
-            }
-            OP_CONFIRM_MISSION_GROUP => {
-                let Some(payload) = record_payload(record) else {
-                    return;
-                };
-                let Some(group_id) = payload
-                    .get("missionGroupId")
-                    .and_then(serde_json::Value::as_str)
-                else {
-                    tracing::warn!(seq = record.seq, uid = %record.uid, "replay confirmMissionGroup has no missionGroupId; skipping");
-                    return;
-                };
-                let Some(package) = package else {
-                    return;
-                };
-                if let Err(err) =
-                    dtnext_rules::confirm_mission_group(state, &**package, record.ts, group_id)
-                {
-                    tracing::warn!(seq = record.seq, uid = %record.uid, error = %err, "replay confirmMissionGroup failed; skipping");
-                }
-            }
-            OP_CONFIRM_MULTI_GROUP_MISSION_LIST => {
-                let Some(payload) = record_payload(record) else {
-                    return;
-                };
-                // 新 payload 同时含 missionIds / missionGroupIds；旧 WAL 只有 missionGroupIds。
-                let string_list = |key: &str| -> Vec<String> {
-                    payload
-                        .get(key)
-                        .and_then(serde_json::Value::as_array)
-                        .map(|raw| {
-                            raw.iter()
-                                .filter_map(|value| value.as_str().map(str::to_string))
-                                .collect()
-                        })
-                        .unwrap_or_default()
-                };
-                let mission_ids = string_list("missionIds");
-                let group_ids = string_list("missionGroupIds");
-                if mission_ids.is_empty() && group_ids.is_empty() {
-                    tracing::warn!(seq = record.seq, uid = %record.uid, "replay confirmMultiGroupMissionList has no ids; skipping");
-                    return;
-                }
-                let Some(package) = package else {
-                    return;
-                };
-                if let Err(err) = dtnext_rules::confirm_multi_group_missions(
-                    state,
-                    &**package,
-                    record.ts,
-                    &mission_ids,
-                    &group_ids,
-                ) {
-                    tracing::warn!(seq = record.seq, uid = %record.uid, error = %err, "replay confirmMultiGroupMissionList failed; skipping");
-                }
-            }
-            OP_EXCHANGE_MISSION_REWARDS => {
-                let Some(payload) = record_payload(record) else {
-                    return;
-                };
-                let Some(reward_id) = payload
-                    .get("targetRewardsId")
-                    .and_then(serde_json::Value::as_str)
-                else {
-                    tracing::warn!(seq = record.seq, uid = %record.uid, "replay exchangeMissionRewards has no targetRewardsId; skipping");
-                    return;
-                };
-                let Some(package) = package else {
-                    return;
-                };
-                if let Err(err) =
-                    dtnext_rules::exchange_mission_rewards(state, &**package, record.ts, reward_id)
-                {
-                    tracing::warn!(seq = record.seq, uid = %record.uid, error = %err, "replay exchangeMissionRewards failed; skipping");
-                }
-            }
             OP_SET_DEFAULT_SKILL => {
                 let Some(payload) = record_payload(record) else {
                     return;
@@ -3143,50 +2983,6 @@ impl<'a> Context<'a> {
                         uid = %record.uid,
                         error = %err,
                         "replay reslock failed; skipping (original request did not apply)"
-                    );
-                }
-            }
-            OP_MEDAL_REWARD => {
-                let Some(payload) = record_payload(record) else {
-                    return;
-                };
-                let medal_id = payload
-                    .get("medalId")
-                    .and_then(serde_json::Value::as_str)
-                    .unwrap_or_default();
-                let group = payload
-                    .get("group")
-                    .and_then(serde_json::Value::as_str)
-                    .unwrap_or_default();
-                let Some(package) = package.map(|value| &**value) else {
-                    return;
-                };
-                if let Err(err) =
-                    dtnext_rules::reward_medal(state, package, record.ts, medal_id, group)
-                {
-                    tracing::warn!(
-                        seq = record.seq,
-                        uid = %record.uid,
-                        error = %err,
-                        "replay rewardMedal failed; skipping (original request did not apply)"
-                    );
-                }
-            }
-            OP_MEDAL_SET_CUSTOM => {
-                let Some(payload) = record_payload(record) else {
-                    return;
-                };
-                let index = payload.get("index").and_then(serde_json::Value::as_str);
-                let data = payload
-                    .get("data")
-                    .cloned()
-                    .unwrap_or(serde_json::Value::Null);
-                if let Err(err) = dtnext_rules::set_custom_data(state, index, &data) {
-                    tracing::warn!(
-                        seq = record.seq,
-                        uid = %record.uid,
-                        error = %err,
-                        "replay setMedalCustomData failed; skipping (original request did not apply)"
                     );
                 }
             }
@@ -4188,80 +3984,89 @@ fn is_story_review_commit(op: u16) -> bool {
                 | OP_FINISH_STORY)
 }
 
+fn is_crisis_receipt(op: u16) -> bool {
+    (OP_CRISIS_GET_INFO..=OP_CRISIS_V2_CONFIRM_MISSIONS).contains(&op) && !matches!(op, 170 | 178)
+}
+
+fn is_mission_medal_commit(op: u16) -> bool {
+    matches!(
+        op,
+        OP_CONFIRM_MISSION
+            | OP_CONFIRM_MISSION_LIST
+            | OP_AUTO_CONFIRM_MISSIONS
+            | OP_CONFIRM_MISSION_GROUP
+            | OP_CONFIRM_MULTI_GROUP_MISSION_LIST
+            | OP_EXCHANGE_MISSION_REWARDS
+            | OP_MEDAL_REWARD
+            | OP_MEDAL_SET_CUSTOM
+    )
+}
+
 fn is_shop_receipt(op: u16) -> bool {
     (OP_SHOP_BUY_LOW_GOOD..=OP_SHOP_USE_VOUCHER_SKIN).contains(&op)
         || matches!(op, OP_SHOP_REFRESH_MONTHLY | OP_SHOP_REFRESH_GP | OP_TEMPLATE_SHOP_BUY)
 }
 
+#[derive(Clone, Copy, Debug)]
+enum PendingFormat {
+    Retired,
+    JsonVersion(&'static str, u64),
+}
+
+fn pending_format(op: u16) -> Option<PendingFormat> {
+    use PendingFormat::{JsonVersion, Retired};
+
+    Some(match op {
+        3 | 170 | 280 | OP_PAY_CONFIRM | OP_RUNE_BATTLE_START | OP_RUNE_BATTLE_FINISH
+        | OP_TEMPLATE_SHOP_GET | OP_USE_ITEM | OP_USE_ITEMS | OP_TEAM_COLLECTION_REWARD
+        | OP_CHANGE_SECRETARY | OP_CHANGE_AVATAR | OP_CHANGE_RESUME | OP_BIND_NICK_NAME
+        | OP_USE_RENAME_CARD | OP_BUY_AP | OP_EXCHANGE_DIAMOND_SHARD
+        | OP_SET_ASSIST_CHAR_LIST | OP_SET_CARD_SHOW_MEDAL | OP_RECEIVE_SOCIAL_POINT => Retired,
+        OP_GACHA_CHOOSE_POOL_UP => JsonVersion("gachaVersion", 2),
+        OP_GACHA_FREE_CHAR => JsonVersion("gachaVersion", 4),
+        OP_GACHA_ADVANCED | OP_GACHA_TEN_ADVANCED | OP_RECRUIT_SYNC | OP_RECRUIT_CANCEL
+        | OP_RECRUIT_BUY_SLOT | OP_RECRUIT_NORMAL | OP_RECRUIT_BOOST | OP_RECRUIT_FINISH
+        | OP_RECRUIT_REFRESH_TAGS => JsonVersion("gachaVersion", 3),
+        OP_CHANGE_DIY_SOLUTION | OP_UPGRADE_ROOM => JsonVersion("version", 3),
+        OP_SET_PRIVATE_DORM_OWNER | OP_WORKSHOP_DECOMPOSITION => JsonVersion("version", 2),
+        OP_RESLOCK => JsonVersion("reslockVersion", 2),
+        OP_RETRO_UNLOCK_BLOCK | OP_RETRO_TRAIL_REWARD => JsonVersion("retroVersion", 2),
+        OP_CAMPAIGN_BREAK_REWARD | OP_CAMPAIGN_EX_MISSION_REWARD | OP_CAMPAIGN_BATTLE_SWEEP => {
+            JsonVersion("campaignVersion", 2)
+        }
+        OP_DEPOT_VOUCHER_GACHA | OP_DEPOT_USE_CHAR_VOUCHER | OP_DEPOT_USE_MATERIAL_VOUCHER
+        | OP_DEPOT_USE_OPTION_VOUCHER => JsonVersion("depotVersion", 2),
+        _ if is_timed_building(op) => JsonVersion("version", 3),
+        _ if is_quest_commit(op) => JsonVersion("questVersion", 2),
+        _ if is_story_review_commit(op) => JsonVersion("storyReviewVersion", 2),
+        _ if is_shop_receipt(op) => JsonVersion("shopVersion", 2),
+        _ if is_crisis_receipt(op) => JsonVersion("crisisVersion", 1),
+        _ if is_mission_medal_commit(op) => JsonVersion("missionMedalVersion", 2),
+        _ => return None,
+    })
+}
+
 /// 只检查分片检查点和玩家基线之后仍需重放的记录。
 pub(super) fn validate_pending_format(record: &Record) -> anyhow::Result<()> {
     let op = record.op;
-    let gacha_version = match op {
-        OP_GACHA_CHOOSE_POOL_UP => Some(2),
-        OP_GACHA_FREE_CHAR => Some(4),
-        OP_GACHA_ADVANCED | OP_GACHA_TEN_ADVANCED | OP_RECRUIT_SYNC | OP_RECRUIT_CANCEL
-        | OP_RECRUIT_BUY_SLOT | OP_RECRUIT_NORMAL | OP_RECRUIT_BOOST | OP_RECRUIT_FINISH
-        | OP_RECRUIT_REFRESH_TAGS => Some(3),
-        _ => None,
-    };
-    let building_version = if is_timed_building(op)
-        || matches!(op, OP_CHANGE_DIY_SOLUTION | OP_UPGRADE_ROOM)
-    {
-        Some(3)
-    } else if matches!(op, OP_SET_PRIVATE_DORM_OWNER | OP_WORKSHOP_DECOMPOSITION) {
-        Some(2)
-    } else {
-        None
-    };
-    let format = if building_version.is_some() {
-        Some("version")
-    } else if gacha_version.is_some() {
-        Some("gachaVersion")
-    } else if matches!(
-        op,
-        3 | 280 | OP_PAY_CONFIRM | OP_RUNE_BATTLE_START | OP_RUNE_BATTLE_FINISH | OP_TEMPLATE_SHOP_GET
-            | OP_USE_ITEM | OP_USE_ITEMS | OP_TEAM_COLLECTION_REWARD | OP_CHANGE_SECRETARY
-            | OP_CHANGE_AVATAR | OP_CHANGE_RESUME | OP_BIND_NICK_NAME | OP_USE_RENAME_CARD
-            | OP_BUY_AP | OP_EXCHANGE_DIAMOND_SHARD
-            | OP_SET_ASSIST_CHAR_LIST | OP_SET_CARD_SHOW_MEDAL | OP_RECEIVE_SOCIAL_POINT
-    ) {
-        Some("retired operation")
-    } else if is_quest_commit(op) {
-        Some("questVersion")
-    } else if is_story_review_commit(op) {
-        Some("storyReviewVersion")
-    } else if op == OP_RESLOCK {
-        Some("reslockVersion")
-    } else if matches!(op, OP_RETRO_UNLOCK_BLOCK | OP_RETRO_TRAIL_REWARD) {
-        Some("retroVersion")
-    } else if matches!(op, OP_CAMPAIGN_BREAK_REWARD | OP_CAMPAIGN_EX_MISSION_REWARD
-        | OP_CAMPAIGN_BATTLE_SWEEP)
-    {
-        Some("campaignVersion")
-    } else if is_shop_receipt(op) {
-        Some("shopVersion")
-    } else if matches!(op, OP_DEPOT_VOUCHER_GACHA | OP_DEPOT_USE_CHAR_VOUCHER
-        | OP_DEPOT_USE_MATERIAL_VOUCHER | OP_DEPOT_USE_OPTION_VOUCHER)
-    {
-        Some("depotVersion")
-    } else {
-        None
-    };
-    let Some(format) = format else { return Ok(()); };
-    if format != "retired operation"
-        && serde_json::from_slice::<serde_json::Value>(&record.payload)
-            .ok()
-            .and_then(|payload| payload.get(format).and_then(serde_json::Value::as_u64))
-            == Some(gacha_version.or(building_version).unwrap_or(2))
-    {
+    let Some(format) = pending_format(op) else {
         return Ok(());
+    };
+    if let PendingFormat::JsonVersion(field, version) = format {
+        if serde_json::from_slice::<serde_json::Value>(&record.payload)
+            .ok()
+            .and_then(|payload| payload.get(field).and_then(serde_json::Value::as_u64))
+            == Some(version)
+        {
+            return Ok(());
+        }
     }
     tracing::error!(
-        uid = %record.uid, op, seq = record.seq, format,
+        uid = %record.uid, op, seq = record.seq, ?format,
         "retired WAL blocked recovery; replay and checkpoint with the previous server"
     );
     anyhow::bail!(
-        "unsupported WAL format {format} for op {op} at seq {}; replay and checkpoint with the previous server",
+        "unsupported WAL format for op {op} at seq {}; replay and checkpoint with the previous server",
         record.seq
     );
 }

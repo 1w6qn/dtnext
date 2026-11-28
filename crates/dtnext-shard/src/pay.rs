@@ -224,7 +224,7 @@ impl ShardWorker {
         ))
     }
 
-    /// 确认订单：订单状态与本次玩家发货一起立即落盘；旧 WAL 仍可恢复。
+    /// 确认订单：订单状态与本次玩家发货在同一个存储事务中落盘。
     pub(super) fn pay_confirm_order(&mut self, uid: &str, now: i64, order_id: &str) -> ShardResult {
         let (outcome, part) = self.present_payment(uid, now, order_id)?;
         Self::pay_confirm_response(

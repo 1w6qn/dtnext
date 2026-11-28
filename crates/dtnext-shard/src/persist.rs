@@ -151,13 +151,13 @@ pub const OP_SET_PUSH_FLAG: u16 = 44;
 /// 模块 #2：/building/visitBuilding（payload = {friendId}，ts=请求 now；访客信用每日计次）。
 pub const OP_VISIT_BUILDING: u16 = 45;
 
-/// 社交：/social/setAssistCharList（payload = {assistCharList}；重放=同一套干员存在性校验后整段覆盖）。
+/// 退役：旧助战名单日志，编号保留。
 pub const OP_SET_ASSIST_CHAR_LIST: u16 = 46;
 
-/// 社交：/social/setCardShowMedal（payload = {type,customIndex,templateGroup}；重放=按内容包重新展开模板组）。
+/// 退役：旧名片勋章日志，编号保留。
 pub const OP_SET_CARD_SHOW_MEDAL: u16 = 47;
 
-/// 社交：/social/receiveSocialPoint（payload 空，ts=请求 now；重放=再次领取，canReceive=0 时幂等）。
+/// 退役：旧信用领取日志，编号保留。
 pub const OP_RECEIVE_SOCIAL_POINT: u16 = 48;
 pub const OP_CHANGE_SECRETARY: u16 = 49;
 pub const OP_CHANGE_AVATAR: u16 = 50;
@@ -1296,8 +1296,7 @@ pub const OP_CRISIS_CHALLENGE_REWARD_TASK: u16 = 167;
 pub const OP_CRISIS_CHALLENGE_REWARD_POINT: u16 = 168;
 /// crisis/challengeRewardAll
 pub const OP_CRISIS_CHALLENGE_REWARD_ALL: u16 = 169;
-/// crisis/getGoodList
-pub const OP_CRISIS_GET_GOOD_LIST: u16 = 170;
+// 170：旧危机合约读列表记录，已退役，不再分配。
 /// crisis/buyGoods
 pub const OP_CRISIS_BUY_GOODS: u16 = 171;
 /// crisis/getAllItems
@@ -1335,11 +1334,11 @@ pub const OP_RECAL_RUNE_BATTLE_START: u16 = 186;
 pub const OP_RECAL_RUNE_BATTLE_FINISH: u16 = 187;
 /// /recalRune/gainSeasonReward（赛季奖励；payload {seasonId,senior,items}）。
 pub const OP_RECAL_RUNE_SEASON_REWARD: u16 = 188;
-/// 历史 /templateShop/getGoodList 补币日志；当前读请求不再记录，保留旧 WAL 恢复。
+/// 退役：旧模板商店读列表补币记录，编号保留。
 pub const OP_TEMPLATE_SHOP_GET: u16 = 189;
-/// /templateShop/buyGood；新记录使用 shopVersion:2 结果收据，无版本记录沿用旧重放。
+/// 模板商店购买只重放 shopVersion:2 的结果收据。
 pub const OP_TEMPLATE_SHOP_BUY: u16 = 190;
-/// 模块 #24：/pay/confirmOrder（发货成功时记；payload {orderId,goodId,storeId,amount,productName}）。
+/// 退役：旧支付发货日志。现行确认将订单与玩家分区原子落盘。
 pub const OP_PAY_CONFIRM: u16 = 191;
 /// 模块 #25：/trainingGround/battleStart（payload {stageId,battleId}）。
 pub const OP_TRAINING_GROUND_BATTLE_START: u16 = 192;
@@ -1355,10 +1354,9 @@ pub const OP_QUEST_BATTLE_START: u16 = 196;
 pub const OP_QUEST_BATTLE_FINISH: u16 = 197;
 /// /quest/saveBattleReplay（payload {stageId,battleReplay}）。
 pub const OP_QUEST_SAVE_REPLAY: u16 = 198;
-/// 旧 /rune 开战日志：仅供历史 WAL 重放；不可复用编号。
-/// 旧普通战斗旁路已移除；所有含 op200/201 的存档与 WAL 迁移后方可移除重放支持。
+/// 退役：旧符文开战日志，编号保留。
 pub const OP_RUNE_BATTLE_START: u16 = 200;
-/// 旧 /rune 结算日志：仅供历史 WAL 重放；移除条件同 op200。
+/// 退役：旧符文结算日志，编号保留。
 pub const OP_RUNE_BATTLE_FINISH: u16 = 201;
 
 /// /charBuild/addonStage/battleStart（标准 start payload；悖论模拟 mem_ 关卡）。
