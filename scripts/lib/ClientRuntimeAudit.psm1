@@ -108,6 +108,57 @@ function Invoke-ClientAuditAutomation {
     }
 }
 
+function Enter-ClientAuditHome {
+    <#
+    .SYNOPSIS
+    等待本地 PC 客户端的「开始唤醒」，点一次并等待 home 场景同步。
+    #>
+    [CmdletBinding()]
+    param(
+        [Parameter(Mandatory)][string]$BridgeExe,
+        [Parameter(Mandatory)][string]$Origin,
+        [ValidateRange(5, 180)][int]$TimeoutSeconds = 45
+    )
+
+    $expectedOrigin = $Origin.TrimEnd('/')
+    $selector = @{ root = 'UIRoot/panel_root'; path = 'UIRoot/panel_root/panel_finish'; limit = 2; max_nodes = 1400 }
+    $watch = [Diagnostics.Stopwatch]::StartNew()
+    $scene = ''
+    $wakeToken = $null
+    do {
+        Start-Sleep -Milliseconds 250
+        $probe = try {
+            Invoke-ClientAuditAutomation -BridgeExe $BridgeExe -Command game_state -TimeoutSeconds 2
+        } catch { $null }
+        if (-not $probe -or $probe['state'] -ne 'completed' -or $probe['result'] -isnot [System.Collections.IDictionary]) { continue }
+        $state = $probe['result']
+        if ($state['scene'] -is [System.Collections.IDictionary]) { $scene = [string]$state['scene']['name'] }
+        $service = $state['localService']
+        if ($service -isnot [System.Collections.IDictionary] -or -not $service['endpoint']) { continue }
+        if ([string]$service['endpoint'] -ne $expectedOrigin) {
+            throw '客户端连接的服务地址与本轮启动地址不符。'
+        }
+        if ($scene -eq 'home' -and $service['synced'] -eq $true) {
+            return [pscustomobject]@{ scene = $scene; synced = $true; wakeClicked = $null -ne $wakeToken; clientToken = $wakeToken }
+        }
+        if ($wakeToken -or $service['ready'] -ne $true -or $scene -notin @('hot_update', 'login')) { continue }
+
+        $lookup = try {
+            Invoke-ClientAuditAutomation -BridgeExe $BridgeExe -Command ui_find -Params $selector -TimeoutSeconds 3
+        } catch { $null }
+        if (-not $lookup -or $lookup['state'] -ne 'completed' -or $lookup['result']['count'] -ne 1) { continue }
+        $button = $lookup['result']['matches'][0]
+        if ($button['activeInHierarchy'] -ne $true -or $button['interactable'] -ne $true) { continue }
+
+        $wakeToken = 'audit-wake-' + [guid]::NewGuid().ToString('N')
+        $click = Invoke-ClientAuditAutomation -BridgeExe $BridgeExe -Command ui_click -Params $selector -ClientToken $wakeToken -TimeoutSeconds 5
+        if ($click['state'] -ne 'completed' -or $click['result']['clicked'] -ne $true) {
+            throw ('「开始唤醒」未确认，状态 {0}，clientToken {1}。' -f $click['state'], $wakeToken)
+        }
+    } while ($watch.Elapsed.TotalSeconds -lt $TimeoutSeconds)
+    throw ('等待大厅同步超时，最近场景 {0}，唤醒任务 {1}。' -f $scene, $wakeToken)
+}
+
 function Get-ClientAuditBatch {
     <#
     .SYNOPSIS
@@ -449,4 +500,4 @@ exit $exitCode
     }
 }
 
-Export-ModuleMember -Function Invoke-ClientBridge, Invoke-ClientAuditAutomation, Get-ClientAuditBatch, Invoke-ClientAuditLua, Stop-ClientAuditServer
+Export-ModuleMember -Function Invoke-ClientBridge, Invoke-ClientAuditAutomation, Enter-ClientAuditHome, Get-ClientAuditBatch, Invoke-ClientAuditLua, Stop-ClientAuditServer
