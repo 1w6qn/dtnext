@@ -1421,7 +1421,8 @@ fn cap_skill_profile(
     }
 }
 
-pub(crate) fn repair_recruit_skills(pkg: &Package, current: &mut Value) {
+pub(crate) fn repair_recruit_skills(state: &mut PlayerState, pkg: &Package, current: &mut Value) {
+    super::training_effects::repair_emergency_machinist(state, pkg, current);
     if let Some(chars) = current.pointer_mut("/troop/chars").and_then(Value::as_object_mut) {
         for operator in chars.values_mut() {
             project_capped_skills(pkg, operator);
