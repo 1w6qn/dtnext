@@ -106,7 +106,7 @@ end
 
 local function manager() return DTNEXT_MANAGER end
 local CATEGORY_IDS={home={'home','player','battle','maa','network-monitor','stronghold-helper','local-service'},
-  daily={'maa','local-service'},combat={'battle','stronghold-helper','blackstream','runjournal'},
+  daily={'maa','local-service'},combat={'battle','combat-stats','stronghold-helper','blackstream','runjournal'},
   tools={'network-monitor','friend-login-time','unity-log','postprocess','frame-rate','local-panels'},system={'ui','hotkeys','logs'}}
 local CATEGORY_OF={}
 for category,ids in pairs(CATEGORY_IDS) do
@@ -342,6 +342,7 @@ local context={automation=automation,compact=compact,fmtNumber=fmtNumber,logRows
 DTNEXT_UI_OVERVIEW(M,U,context,pages)
 DTNEXT_UI_NETWORK(M,U,context,pages)
 DTNEXT_UI_BATTLE(M,U,context,pages)
+DTNEXT_UI_COMBAT_STATS(M,U,context,pages)
 DTNEXT_UI_MAA(M,U,context,pages)
 DTNEXT_UI_STRONGHOLD(M,U,context,pages)
 DTNEXT_UI_LOCAL(M,U,context,pages)

@@ -70,6 +70,7 @@ pub(super) const LUA_SOURCES: &[Source] = &[
         "lua/builtin/network-monitor/lua/ui_network.lua"
     ),
     chunk!("ui-battle", "lua/builtin/battle/lua/ui_rng.lua"),
+    chunk!("ui-combat-stats", "lua/builtin/battle/lua/ui_combat_stats.lua"),
     chunk!("ui-maa", "lua/builtin/maa/lua/ui_maa.lua"),
     chunk!(
         "ui-stronghold",
@@ -86,7 +87,9 @@ pub(super) const LUA_SOURCES: &[Source] = &[
         "enemy-inspector",
         "lua/builtin/battle/lua/enemy_inspector.lua"
     ),
+    chunk!("combat-feed", "lua/builtin/battle/lua/combat_feed.lua"),
     chunk!("battle-truth", "lua/builtin/battle/lua/battle_truth.lua"),
+    chunk!("battle-stats", "lua/builtin/battle/lua/battle_stats.lua"),
     plugin!("postprocess"),
     chunk!(
         "trainer-deploy",

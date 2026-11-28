@@ -1,6 +1,6 @@
 -- Read-only observations. Value structs are copied at native interception time;
 -- observedTick is sampled when the bounded main-thread callback is drained.
-local B=DTNEXT_BATTLE
+local B,F=DTNEXT_BATTLE,DTNEXT_COMBAT_FEED
 local M={name='battle-truth',enabled=false,options={},hooks={},pending={},seq=0,lost=0,intervalMs=500}
 local function id(data) return B.get(data,'charId',B.get(data,'prefabKey',B.get(data,'key',B.get(data,'id')))) end
 local function ref(entity,side)
@@ -80,11 +80,11 @@ function M:install()
       if not ok then self.lost=self.lost+1; self.error=tostring(err) end
     end)
   end
-  hook('BattleController','StartGame',0,function(c,_,_,_,at) self:start(c,false,at) end)
-  hook('BattleController','OnDestroy',0,function(c,_,_,_,at)
+  F.on(self,'start',function(c,_,_,_,at) self:start(c,false,at) end)
+  F.on(self,'finish',function(c,_,_,_,at)
     if self.session and c==self.controller then self.endedAt=B.clock(); self:write({type='battle_end'},at) end
   end)
-  hook('BattleLogger','LogModifier',1,function(logger,m,_,_,at)
+  F.on(self,'modifier',function(logger,m,_,_,at)
     if not m then return end
     self:event(logger,B.get(m,'isHeal',false) and 'heal' or 'damage',{src=ref(B.get(m,'source')),dst=ref(B.get(m,'target')),
       damageType=tostring(B.get(m,'damageType','')),elementType=tostring(B.get(m,'elementType','')),
@@ -128,6 +128,7 @@ function M:enable()
 end
 function M:disable()
   self.enabled=false
+  F.off(self)
   for _,code in ipairs(self.hooks) do dtnext.trace_unhook(code) end
   self.hooks={}; self:close('disabled'); self.pending={}
 end
