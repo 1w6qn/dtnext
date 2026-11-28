@@ -3,6 +3,8 @@
 param(
     [ValidateRange(1024, 65535)][int]$Port = 8443,
     [ValidateRange(1024, 65535)][int]$ManagePort = 8444,
+    [ValidateSet('single', 'dev')][string]$AuthMode = 'single',
+    [switch]$ServiceOnly,
     [switch]$EnableSaveImport,
     [string]$GameDir,
     [string]$SeedSave = 'D:/develop/DoctorateTs/data/user/databases/1.json',
@@ -19,6 +21,7 @@ param(
     [long]$FrozenTime
 )
 $ErrorActionPreference = 'Stop'
+$AuthMode = $AuthMode.ToLowerInvariant()
 $repo = Split-Path -Parent $PSScriptRoot
 $loader = Join-Path $repo 'tools/il2cpp-bridge/loader'
 if ($Port -eq $ManagePort) { throw '游戏端口与管理端口必须不同。' }
@@ -168,7 +171,7 @@ $configText = @"
 # This profile uses isolated local test state and the $clockDescription.
 listen = "127.0.0.1:$Port"
 shards = 1
-auth_mode = "single"
+auth_mode = "$AuthMode"
 server_uid = "1"
 dev_secret = "1"
 major_version = "446"$clockConfig
@@ -201,6 +204,7 @@ $releaseConfig
 $state = [ordered]@{
     startedAt = (Get-Date).ToString('o')
     status = 'prepared'
+    authMode = $AuthMode
     gameUrl = "http://127.0.0.1:$Port"
     manageUrl = "http://127.0.0.1:$ManagePort"
     configPath = $configPath
@@ -266,6 +270,13 @@ try {
         if (-not $ready) { Start-Sleep -Milliseconds 300 }
     } until ($ready -or [DateTime]::UtcNow -ge $deadline)
     if (-not $ready) { throw '服务或管理面未通过就绪检查，未启动游戏。' }
+    if ($ServiceOnly) {
+        $state.status = 'service-ready'
+        Save-State
+        Write-Output ('已启动隔离服务：' + $state.gameUrl)
+        Write-Output ('状态与日志：' + $statePath)
+        return
+    }
     Assert-GameClosed
     Assert-NoDeferredUpdate
     & (Join-Path $loader 'update-bridge.ps1') -GameDir $GameDir -BridgeDll $bridge.path -StatePath $InstallStatePath
