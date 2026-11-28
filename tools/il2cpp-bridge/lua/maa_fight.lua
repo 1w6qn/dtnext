@@ -1,5 +1,5 @@
 -- Run saved auto-deploy on the current or explicitly routed stage.
--- The optional recovery pause opens native UI only. No automatic resource spend.
+-- Sanity recovery is off unless the task explicitly opts into a recovery policy.
 local B=DTNEXT_BATTLE
 local F={}
 local function fail(message) error(message,0) end
@@ -19,7 +19,7 @@ local function preparePreview(c,j)
   local p=get(get(CS.Torappu.PlayerData,'instance'),'data')
   local ap=B.number(get(get(p,'status'),'ap'))
   if not ap then fail('无法核实当前理智') end
-  if ap<cost and not j.pauseForSanity then fail('理智不足，未使用药剂或源石') end
+  if ap<cost and not (j.pauseForSanity or j.medicine) then fail('理智不足，未使用药剂或源石') end
   return cfg,ap,cost
 end
 local function checkPreview(c,j)
@@ -47,10 +47,16 @@ local function preview(j)
   j.autoSent=false; j.repeatSent=false
   phase(j,j.selection and 'configure' or 'preview',20)
 end
-function F.start(times,stage,difficulty,dropTargets,pauseForSanity)
+function F.start(times,stage,difficulty,dropTargets,pauseForSanity,medicine)
   if type(times)~='number' or times~=math.floor(times) or times<1 or times>99 then fail('原生代理次数必须为 1～99') end
   local j={status='running',completed=0,total=times,nav=DTNEXT_MAA_NAVIGATION.new(),
     pauseForSanity=pauseForSanity==true,sanityPrompts=0,dropTargets=dropTargets,dropCounts={},dropKinds=0,dropReadFailures=0,seen={}}
+  if medicine then
+    j.medicine=medicine
+    j.medicineAccount=DTNEXT_MAA_MALL.session()
+    j.medicineUsed=0
+    DTNEXT_MAA_MEDICINE.checkOutstanding(j.medicineAccount)
+  end
   local c=snapshot(j)
   if stage then
     if c.screen~='menu' and c.screen~='stage' then fail('请从可选关的非战斗页面开始') end
@@ -132,11 +138,46 @@ local function recordDrops(j)
 end
 local function step(j)
   if B.clock()>=j.deadline then
-    if j.phase=='sanity' then j.stopReason='sanity_timeout'; fail('等待手动补理智超时；没有重开弹窗') end
+    if j.phase=='sanity' then
+      j.stopReason='sanity_timeout'
+      fail(j.medicine and '未能确认药剂扣除和理智入账；不会重发' or '等待手动补理智超时；没有重开弹窗')
+    end
     fail('等待原生战斗状态超时；未重发操作')
   end
+  if j.medicine and DTNEXT_MAA_MALL.session()~=j.medicineAccount then fail('自动用药任务期间切换了游戏账号') end
   local c=snapshot(j)
   if j.phase=='sanity' then
+    if j.medicine then
+      if j.medicineReceipt and not j.medicineConfirmed and DTNEXT_MAA_MEDICINE.receipt(j.medicineReceipt) then
+        j.medicineConfirmed=true
+        j.medicineUsed=j.medicineUsed+1
+      end
+      if c.screen=='blocked' then
+        if DTNEXT_MAA_MALL.blocked() then return end
+        if j.medicineConfirmed or j.medicineNoSpend then
+          if c.sanityView~=j.medicineView then fail('原生理智窗口已被替换；停止续刷') end
+          if not j.medicineDismissed then
+            j.medicineDismissed=true
+            c.sanityView:Dismiss()
+          end
+        elseif not j.medicineReceipt then
+          j.medicineView=c.sanityView
+          j.medicineReceipt=DTNEXT_MAA_MEDICINE.submit(c.sanityView,j.sanityPage,j.sanityCost,j.medicine,j.medicineAccount)
+          j.medicineNoSpend=j.medicineReceipt==nil
+          j.deadline=B.clock()+25
+        end
+        return
+      end
+      if c.screen~='stage' or not sameContext(j,c) or c.owner~=j.sanityOwner then fail('用药期间离开了原关卡预览；已停止') end
+      local ap,cost=checkPreview(c,j)
+      if not DTNEXT_MAA_MALL.blocked() and (j.medicineConfirmed or j.medicineNoSpend) then
+        if ap<cost then fail('理智仍不足；不会重发') end
+        j.message=nil
+        j.sanityOwner=nil;j.sanityPage=nil;j.medicineView=nil
+        phase(j,'preview',20)
+      end
+      return
+    end
     if c.screen=='blocked' then
       j.sanityOpened=true; j.sanityClosedAt=nil
       return
@@ -186,8 +227,11 @@ local function step(j)
     if c.screen=='squad' and j.sent then phase(j,'squad',20); return end
     if c.screen~='stage' and j.sent then return end -- Native transition animation.
     local ap,cost=checkPreview(c,j)
-    if j.sent or ((j.selection or j.pauseForSanity) and DTNEXT_MAA_MALL.blocked()) then return end
+    if j.sent or ((j.selection or j.pauseForSanity or j.medicine) and DTNEXT_MAA_MALL.blocked()) then return end
     if ap<cost then
+      if j.medicine and j.medicineUsed>=j.medicine.maxUses then
+        j.stopReason='medicine_limit'; fail('已达到本次药剂用量上限；未继续开战')
+      end
       local U=CS.Torappu.UI
       local open=get(U.Stage.StageBuyApView,'InitRender')
       local page=c.owner:GetPage()
@@ -195,9 +239,11 @@ local function step(j)
         fail('无法核实当前关卡的原生补理智界面')
       end
       j.sanityBefore=ap; j.sanityOwner=c.owner; j.sanityOpened=false; j.sanityClosedAt=nil
+      j.sanityPage=page;j.sanityCost=cost
+      j.medicineReceipt=nil;j.medicineConfirmed=false;j.medicineDismissed=false;j.medicineNoSpend=false
       j.sanityPrompts=j.sanityPrompts+1
-      j.message='理智不足，请在原生窗口手动处理；不会自动消耗资源'
-      phase(j,'sanity',120)
+      j.message=j.medicine and '理智不足，核对已授权的游戏内药剂' or '理智不足，请在原生窗口手动处理；不会自动消耗资源'
+      phase(j,'sanity',j.medicine and 25 or 120)
       j.nav.nextProbe=0
       open(page,cost) -- Display only; never invoke either native spend handler.
       return
@@ -214,7 +260,7 @@ local function step(j)
     local auto=CS.Torappu.UI.Squad.SquadMode.AUTO_BATTLE
     if auto==nil or kind==nil or B.enum(auto)==nil or B.enum(auto)~=B.enum(kind) then fail('编队页面未进入原生代理指挥模式') end
     if get(c.bean,'allowStartBattle')~=true or get(c.bean,'isSquadValid')~=true then return end
-    if not j.sent and (not (j.selection or j.pauseForSanity) or not DTNEXT_MAA_MALL.blocked()) then
+    if not j.sent and (not (j.selection or j.pauseForSanity or j.medicine) or not DTNEXT_MAA_MALL.blocked()) then
       local player=get(get(CS.Torappu.PlayerData,'instance'),'data')
       local ap=B.number(get(get(player,'status'),'ap'))
       if not ap or ap<j.cost then fail('编队阶段理智不足；未提交开战') end
@@ -278,7 +324,7 @@ function F.view(j)
   end
   return j and {status=j.status,phase=j.phase,total=j.total,completed=j.completed,
     message=j.message,stageId=j.stageId,difficulty=j.difficulty,automaticSelection=j.selection~=nil,
-    stopReason=j.stopReason,pauseForSanity=j.pauseForSanity,sanityPrompts=j.sanityPrompts,drops=lines(j.dropCounts),lastDrops=j.lastDrops,dropReadFailures=j.dropReadFailures,
+    stopReason=j.stopReason,pauseForSanity=j.pauseForSanity,sanityPrompts=j.sanityPrompts,medicineUsed=j.medicineUsed,medicineLimit=j.medicine and j.medicine.maxUses,drops=lines(j.dropCounts),lastDrops=j.lastDrops,dropReadFailures=j.dropReadFailures,
     lastDropError=j.lastDropError,dropTargets=targets} or {status='idle'}
 end
 DTNEXT_MAA_FIGHT=F
