@@ -1,0 +1,172 @@
+//! 加工产出、家具分解和 DIY 投影。
+
+use super::PlayerWorker;
+use crate::{anyhow_to_shard, business_error, ShardError, ShardReply, ShardResult};
+use bytes::Bytes;
+use dtnext_contract::{errors, response};
+use dtnext_data::Package;
+use dtnext_rules::FurnitureIndex;
+
+impl PlayerWorker {
+    /// 模块 #2：/building/workshopSynthesis —— 合成，响应 {results, playerDataDelta}。
+    ///
+    /// `results` 在无实际合成时为 `null`（与参考实现一致），成功时为 `{type:3,id,count}`
+    /// （`3` = `ItemType.MATERIAL`，`count` 是合成次数而不是产物总数）。
+    pub(crate) fn workshop_synthesis_reply(&mut self, applied: Option<(&str, i64)>) -> ShardReply {
+        tracing::info!(
+            item = applied.map(|(item_id, _)| item_id),
+            applied = applied.map(|(_, count)| count),
+            "workshopSynthesis applied"
+        );
+        let results = match applied {
+            Some((item_id, applied)) if applied > 0 => {
+                let bundle = serde_json::json!({
+                    "type": 3,
+                    "id": item_id,
+                    "count": applied,
+                });
+                serde_json::to_vec(&bundle).unwrap_or_else(|_| b"null".to_vec())
+            }
+            _ => b"null".to_vec(),
+        };
+        let part = self.take_delta_part();
+        ShardReply {
+            bytes: Bytes::from(response::workshop_synthesis_body(&results, part.as_bytes())),
+            gzip: false,
+        }
+    }
+
+    /// 模块 #2：/building/upgradeDiyLevel（刷 event.building，不扣费）。
+    pub(crate) fn upgrade_diy_level_response(&mut self, now: i64) -> ShardResult {
+        let outcome =
+            dtnext_rules::upgrade_diy_level(&mut self.player, now).map_err(anyhow_to_shard)?;
+        tracing::info!(
+            changed = outcome.changed,
+            event_building = outcome.event_building,
+            "upgradeDiyLevel"
+        );
+        let part = self.take_delta_part();
+        Ok(ShardReply {
+            bytes: Bytes::from(response::upgrade_diy_level_body(part.as_bytes())),
+            gzip: false,
+        })
+    }
+
+    /// 模块 #2：/building/workshopDecomposition。
+    pub(crate) fn workshop_decomposition_response(
+        &mut self,
+        furni_id: &str,
+        times: i64,
+        furniture: &FurnitureIndex,
+    ) -> ShardResult {
+        let outcome =
+            dtnext_rules::decompose_furniture(&mut self.player, furniture, furni_id, times)
+                .map_err(anyhow_to_shard)?;
+        tracing::info!(
+            furni = furni_id,
+            times,
+            applied = outcome.applied,
+            product = %outcome.product_id,
+            count = outcome.product_count,
+            "workshopDecomposition"
+        );
+        let part = self.take_delta_part();
+        Ok(ShardReply {
+            bytes: Bytes::from(response::workshop_decomposition_body(part.as_bytes())),
+            gzip: false,
+        })
+    }
+
+    /// 模块 #2：/building/saveDiyPresetSolution。
+    pub(crate) fn save_diy_preset_solution_response(
+        &mut self,
+        name: Option<&str>,
+        solution_id: Option<i64>,
+        solution: &serde_json::Value,
+        furniture: &FurnitureIndex,
+    ) -> ShardResult {
+        let outcome = dtnext_rules::save_diy_preset_solution(
+            &mut self.player,
+            furniture,
+            name,
+            solution_id,
+            solution,
+        )
+        .map_err(anyhow_to_shard)?;
+        tracing::info!(
+            key = outcome.key,
+            applied = outcome.applied,
+            unknown = outcome.unknown_furniture.len(),
+            invalid = outcome.invalid,
+            "saveDiyPresetSolution"
+        );
+        let part = self.take_delta_part();
+        Ok(ShardReply {
+            bytes: Bytes::from(response::save_diy_preset_solution_body(part.as_bytes())),
+            gzip: false,
+        })
+    }
+
+    /// 模块 #2：/building/changeDiySolution。
+    pub(crate) fn change_diy_solution_response(
+        &mut self,
+        now: i64,
+        room_slot_id: &str,
+        solution: &serde_json::Value,
+        furniture: &FurnitureIndex,
+    ) -> ShardResult {
+        let outcome = dtnext_rules::diy::change_diy_solution_at(
+            &mut self.player,
+            furniture,
+            room_slot_id,
+            solution,
+            self.package.as_deref(),
+            now,
+        )
+        .map_err(anyhow_to_shard)?;
+        tracing::info!(
+            slot = outcome.slot_id,
+            applied = outcome.applied,
+            comfort = outcome.comfort,
+            "changeDiySolution"
+        );
+        let part = self.take_delta_part();
+        Ok(ShardReply {
+            bytes: Bytes::from(response::change_diy_solution_body(part.as_bytes())),
+            gzip: false,
+        })
+    }
+
+    /// 模块 #2：/building/changeBGM —— 未知音乐按参考实现回 400（BGM_UNKNOWN，body 来自契约）。
+    pub(crate) fn change_bgm_response(
+        &mut self,
+        music_id: &str,
+        package: Option<&Package>,
+    ) -> ShardResult {
+        let outcome = dtnext_rules::change_bgm(&mut self.player, package, music_id)
+            .map_err(ShardError::from)?;
+        if let Some(reject) = outcome.reject {
+            tracing::warn!(music = music_id, reject = ?reject, "changeBGM rejected");
+            return Err(business_error(errors::BGM_UNKNOWN));
+        }
+        tracing::info!(
+            music = music_id,
+            changed = outcome.changed,
+            "changeBGM applied"
+        );
+        let part = self.take_delta_part();
+        Ok(ShardReply {
+            bytes: Bytes::from(response::change_bgm_body(part.as_bytes())),
+            gzip: false,
+        })
+    }
+
+    /// 模块 #2：/building/getThumbnailUrl（无缩略图 → 空数组）。
+    pub(crate) fn get_thumbnail_url_response(&mut self) -> ShardResult {
+        let part = self.take_delta_part();
+        Ok(ShardReply {
+            bytes: Bytes::from(response::get_thumbnail_url_body(b"[]", part.as_bytes())),
+            gzip: false,
+        })
+    }
+}
