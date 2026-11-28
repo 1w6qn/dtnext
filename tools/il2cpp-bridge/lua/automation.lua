@@ -861,11 +861,11 @@ handlers.run_state=function(p)
   return result
 end
 -- Bounded native reads and explicit one-shot MAA tasks; no screenshot/OCR.
-local maaTaskKinds={'Fight','Award','Recruit','Mall','Depot','OperBox','Infrast'}
+local maaTaskKinds={'Fight','Award','Recruit','Mall','Depot','OperBox','OperProgress','Infrast'}
 handlers.maa_capabilities=function(p)
   fields(p,{})
   return {tasks=array(maaTaskKinds),copilot=true,
-    scope={Fight='native_proxy_with_stage_routing',Award='individual_native_claims',Recruit='native_slot_queue_and_current_slot',Mall='native_priority_queue_claim_and_friend_visits',Depot='native_inventory',OperBox='native_roster',Infrast='native_todo_and_current_factory'}}
+    scope={Fight='native_proxy_with_stage_routing',Award='individual_native_claims',Recruit='native_slot_queue_and_current_slot',Mall='native_priority_queue_claim_and_friend_visits',Depot='native_inventory',OperBox='native_roster',OperProgress='read_only_native_active_form_progress',Infrast='native_todo_and_current_factory'}}
 end
 local function nativeRows(dict,callback)
   if not dict then fail('native collection is not available') end
@@ -898,15 +898,73 @@ local function depot(p,root)
     recruitLicense=tonumber(get(status,'recruitLicense')),instantFinishTicket=tonumber(get(status,'instantFinishTicket'))}
   return result
 end
-local function operBox(p,root)
-  local rows={}
+-- PlayerCharacter resolves the active Amiya form; progression shared by forms
+-- comes from the owning instance, not from the static character table.
+local function activeProgress(char)
+  local tmpl=get(char,'currentTmpl')
+  if type(tmpl)~='string' or tmpl=='' then tmpl=nil end
+  local result={activeFormId=tmpl or get(char,'charId'),unavailable=array()}
+  local function read(field,fn)
+    local ok,value=pcall(fn)
+    if ok then result[field]=value
+    else result.unavailable[#result.unavailable+1]=field end
+  end
+  read('skills',function()
+    local skills=char:GetCurSkills()
+    local size=tonumber(get(skills,'Length'))
+    if not size or size<0 or size>16 or size%1~=0 then fail('invalid native skill array') end
+    local rows=array()
+    for index=0,size-1 do
+      local entry=get(skills,index)
+      local id=get(entry,'skillId')
+      local unlocked=get(entry,'unlock')
+      local mastery=tonumber(get(entry,'specializeLevel'))
+      if type(id)~='string' or id=='' or type(unlocked)~='boolean' or not mastery or mastery<0 then
+        fail('unrecognized native skill entry')
+      end
+      rows[#rows+1]={index=index,id=id,unlocked=unlocked,mastery=mastery}
+    end
+    return rows
+  end)
+  read('modules',function()
+    local equips=char:GetEquips(tmpl)
+    local size=tonumber(get(equips,'Count'))
+    if not size or size<0 or size>64 or size%1~=0 then fail('invalid native module collection') end
+    local rows,seen=array(),{}
+    nativeRows(equips,function(id,entry)
+      local locked,hidden=get(entry,'locked'),get(entry,'hide')
+      local level=tonumber(get(entry,'level'))
+      if type(id)~='string' or id=='' or seen[id] or type(locked)~='boolean'
+        or type(hidden)~='boolean' or not level or level<0 then
+        fail('unrecognized native module entry')
+      end
+      seen[id]=true
+      rows[#rows+1]={id=id,locked=locked,hidden=hidden,level=level}
+    end)
+    table.sort(rows,function(a,b) return a.id<b.id end)
+    return rows
+  end)
+  read('selectedModuleId',function()
+    local id=char:GetEquipId(tmpl)
+    -- An empty native selection is different from a getter we could not read.
+    if id==nil then return '' end
+    if type(id)~='string' then fail('unrecognized native module selection') end
+    return id
+  end)
+  return result
+end
+local function operBox(p,root,progress)
+  local rows,models={},{}
   nativeRows(get(get(root,'troop'),'chars'),function(key,char)
     local id=get(char,'charId')
     local instId=tonumber(get(char,'instId')) or tonumber(key)
     if type(id)~='string' or not instId then fail('unrecognized native operator entry') end
-    rows[#rows+1]={id=id,instanceId=instId,level=tonumber(get(char,'level')),
+    if p.operatorId and p.operatorId~=id and p.operatorId~=get(char,'currentTmpl') then return end
+    local row={id=id,instanceId=instId,level=tonumber(get(char,'level')),
       elite=enumNumber(get(char,'evolvePhase')),potentialRank=tonumber(get(char,'potentialRank')),
       favorPoints=tonumber(get(char,'favorPoint')),mainSkillLevel=tonumber(get(char,'mainSkillLvl'))}
+    rows[#rows+1]=row
+    if progress then models[row]=char end
   end)
   table.sort(rows,function(a,b)
     if a.id~=b.id then return a.id<b.id end
@@ -914,11 +972,12 @@ local function operBox(p,root)
   end)
   local result=pageRows(rows,p)
   local ok,db=pcall(function() return CS.Torappu.CharacterDB.instance.data end)
-  if ok and db then
-    for _,row in ipairs(result.rows) do
+  for _,row in ipairs(result.rows) do
+    if ok and db then
       local char=get(db,row.id)
       row.name=get(char,'name'); row.rarity=enumNumber(get(char,'rarity'))
     end
+    if progress then row.progress=activeProgress(models[row]) end
   end
   return result
 end
@@ -980,10 +1039,16 @@ handlers.maa_task=function(p)
     local result,err=safeCall('native Fight',item.fightAction,item,p.action,times,stage,difficulty,target,pause,medicine,batch)
     if not result then fail(err or 'native Fight rejected') end
     return result
-  elseif task=='Depot' or task=='OperBox' then
-    fields(p,{task=true,offset=true,limit=true})
+  elseif task=='Depot' or task=='OperBox' or task=='OperProgress' then
+    local progress=task=='OperProgress'
+    if progress then
+      fields(p,{task=true,action=true,operatorId=true,offset=true,limit=true})
+      if p.action~=nil and p.action~='inspect' then fail('OperProgress supports inspect only') end
+      if p.operatorId~=nil then stringValue(p.operatorId,'operatorId',128) end
+    else fields(p,{task=true,offset=true,limit=true}) end
     local root,reason=playerRoot(); if not root then fail(reason) end
-    return (task=='Depot' and depot or operBox)(p,root)
+    if task=='Depot' then return depot(p,root) end
+    return operBox(p,root,progress)
   elseif task=='Infrast' then
     local action,opts=p.action,{}
     if action=='collect' then

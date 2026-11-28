@@ -65,6 +65,7 @@ M.catalog = {
     option('maaInfrastStop','停止基建任务','action'),
     option('maaCopyDepot','复制仓库物品 JSON','action'),
     option('maaCopyOperBox','复制干员列表 JSON','action'),
+    option('maaCopyOperProgress','复制干员养成 JSON','action'),
   }},
   {id='stronghold-helper',name='卫戍协议辅助',description='查看回合、经济和当前交战估算。在本地服务会话中，还可预览当前和后续回合的出怪清单。',settings={
     option('autoRefresh','打开看板时自动刷新','bool'),
@@ -158,7 +159,7 @@ end
 local maaActions={maaImport=true,maaImportText=true,maaFile=true,maaStart=true,maaAutoStart=true,
   maaPause=true,maaResume=true,maaStop=true,maaClear=true,maaFightStart=true,maaFightSelect=true,maaFightPauseForSanity=true,maaFightStop=true,maaFightCopyReport=true,
   maaAwardDaily=true,maaAwardWeekly=true,maaAwardMail=true,maaAwardCheckIn=true,
-  maaRecruitPreview=true,maaRecruitBatchPreview=true,maaRecruitBatchStart=true,maaRecruitBatchStop=true,maaRecruitCopy=true,maaMallCopy=true,maaMallStop=true,maaCreditClaim=true,maaCreditVisit=true,maaCreditStop=true,maaInfrastProducts=true,maaInfrastOrders=true,maaInfrastTrust=true,maaInfrastStop=true,maaCopyDepot=true,maaCopyOperBox=true}
+  maaRecruitPreview=true,maaRecruitBatchPreview=true,maaRecruitBatchStart=true,maaRecruitBatchStop=true,maaRecruitCopy=true,maaMallCopy=true,maaMallStop=true,maaCreditClaim=true,maaCreditVisit=true,maaCreditStop=true,maaInfrastProducts=true,maaInfrastOrders=true,maaInfrastTrust=true,maaInfrastStop=true,maaCopyDepot=true,maaCopyOperBox=true,maaCopyOperProgress=true}
 function M:IsBattleChild(id)
   for _,child in ipairs(self.battleChildren) do if child==id then return true end end
   return false

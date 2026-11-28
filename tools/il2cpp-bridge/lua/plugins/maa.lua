@@ -158,12 +158,12 @@ end
 local taskActions={
   maaAwardDaily={task='Award',kind='daily'}, maaAwardWeekly={task='Award',kind='weekly'},
   maaAwardMail={task='Award',kind='mail'}, maaAwardCheckIn={task='Award',kind='checkin'},
-  maaRecruitPreview={task='Recruit',dryRun=true}, maaCopyDepot={task='Depot'}, maaCopyOperBox={task='OperBox'},
+  maaRecruitPreview={task='Recruit',dryRun=true}, maaCopyDepot={task='Depot'}, maaCopyOperBox={task='OperBox'}, maaCopyOperProgress={task='OperProgress'},
 }
 local function runTask(p)
   local auto=DTNEXT_AUTOMATION
   if not auto then return nil,'等待原生任务接口加载' end
-  if p.task=='Depot' or p.task=='OperBox' then
+  if p.task=='Depot' or p.task=='OperBox' or p.task=='OperProgress' then
     local offset=0
     local result={source='native_player_model',rows=B.array()}
     repeat
@@ -172,8 +172,11 @@ local function runTask(p)
       result.currencies=page.currencies
       offset=page.nextOffset
     until not offset
-    CS.UnityEngine.GUIUtility.systemCopyBuffer=B.json(result)
-    return string.format('已复制 %d 条%s数据',#result.rows,p.task=='Depot' and '仓库' or '干员')
+    local json=B.json(result)
+    if #json>1048576 then return nil,'数据太大，请用 API 分页导出' end
+    CS.UnityEngine.GUIUtility.systemCopyBuffer=json
+    local label=p.task=='Depot' and '仓库' or (p.task=='OperProgress' and '干员养成' or '干员')
+    return string.format('已复制 %d 条%s数据',#result.rows,label)
   end
   local result=auto.dispatch('maa_task',p)
   if p.task=='Recruit' then

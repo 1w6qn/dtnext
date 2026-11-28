@@ -20,9 +20,18 @@ Recruit 仍不自动确认刷新或加急，不自动跳过收取演出；Award 
 Depot／OperBox 不保证上游 GUI 或第三方 JSON 格式一致；
 Copilot 仍遵循下文支持范围。
 Infrast 尚无智能排班、自动切房或换配方。未实现 StartUp、CloseDown、Roguelike、Reclamation、StrongholdProtocol、
-SSSCopilot、ParadoxCopilot、OperProgress、SwitchTheme、SingleStep、Custom、VideoRecognition。
+SSSCopilot、ParadoxCopilot、SwitchTheme、SingleStep、Custom、VideoRecognition。
 没有接入 OCR、ADB 或坐标点击作为回退。
 
+
+## 干员养成（OperProgress，只读）
+
+F8 → 日常 → MAA 集成 →「复制干员养成 JSON」，或调用 `maa_task`：
+`{"task":"OperProgress","action":"inspect","operatorId":"char_002_amiya"}`。
+省略 `operatorId` 列出已拥有干员，接受基础 ID 或当前形态 ID 的精确匹配。
+`offset` 为零基，`limit` 为 1～256，按 `nextOffset` 翻页。
+
+精英阶段、等级、潜能、信赖点和通用技能等级来自干员实例；`progress` 是当前形态的技能解锁、专精等级、模组状态和选用模组。不会切换形态。客户端字段读取失败时，相关部分列入 `progress.unavailable`，不当成空列表或零级。此入口不执行上游的自动升级、精英化或材料合成。
 
 ## 原生代理（Fight）
 
