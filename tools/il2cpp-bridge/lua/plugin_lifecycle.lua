@@ -84,8 +84,8 @@ function M:ReloadLocalPackage(id, version, digest, source, modules)
   local ok,new=pcall(factory)
   if not ok then return false,tostring(new) end
   if type(new)~='table' or type(new.start)~='function' or type(new.stop)~='function'
-    or (new.update~=nil and type(new.update)~='function') then
-    return false,'local plugin must return a table with start and stop functions'
+    or (new.update~=nil and type(new.update)~='function') or (new.panel~=nil and type(new.panel)~='function') then
+    return false,'local plugin must return start/stop functions and optional update/panel functions'
   end
   local previous=self.localPlugins[id]
   if not previous then
@@ -130,6 +130,40 @@ function M:UnloadLocal(id)
   self.localPlugins[id]=nil
   changed(self)
   return true
+end
+
+function M:LocalPanelEntries()
+  local entries={}
+  for id,p in pairs(self.localPlugins) do
+    if type(p.instance.panel)=='function' then entries[#entries+1]={id=id,version=p.version} end
+  end
+  table.sort(entries,function(a,b) return a.id<b.id end)
+  return entries
+end
+
+local function panelText(s,limit)
+  return type(s)=='string' and #s<=limit and utf8.len(s) and not s:find('%c')
+end
+
+function M:LocalPanel(id)
+  local p=self.localPlugins[id]
+  if not p or type(p.instance.panel)~='function' then return nil end
+  local function fallback(reason) return {title=p.version,lines={reason}} end
+  if p.error then return fallback('插件已停止刷新，请检查 Lua 日志。') end
+  local ok,panel=pcall(p.instance.panel,p.instance)
+  if not ok then return fallback('插件面板读取失败。') end
+  if type(panel)~='table' then return fallback('插件面板数据不符合规范。') end
+  local title,raw=rawget(panel,'title'),rawget(panel,'lines')
+  if not panelText(title,96) or title=='' or type(raw)~='table' or rawlen(raw)>10 then
+    return fallback('插件面板数据不符合规范。')
+  end
+  local lines={}
+  for i=1,rawlen(raw) do
+    local line=rawget(raw,i)
+    if not panelText(line,240) then return fallback('插件面板数据不符合规范。') end
+    lines[i]=line
+  end
+  return {title=title,lines=lines}
 end
 
 function M:InstallServerCatalog(publisher, generation, expires, digest, rows)
