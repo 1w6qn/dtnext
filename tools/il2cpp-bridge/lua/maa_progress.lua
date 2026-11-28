@@ -3,7 +3,7 @@ local B=DTNEXT_BATTLE
 local S=DTNEXT_MAA_MALL
 local M={}
 local get=B.get
-local last,submitOnce
+local last,submitOnce,plan
 local function fail(s) error(s,0) end
 local function int(value,min,max)
   local n=tonumber(value)
@@ -199,6 +199,18 @@ submitOnce=function(job,state,method,root)
   end
   local submit=get(state,method)
   if type(submit)~='function' then fail('无法调用原生养成确认按钮') end
+  if plan and plan.state=='running' then
+    if not plan.arming or plan.uid~=job.uid then fail('请用 plan_next 推进当前养成计划') end
+    local gold=job.goldCost or 0
+    if gold>plan.gold then fail('本步超过计划剩余龙门币额度') end
+    for _,item in ipairs(job.cost) do
+      if item.count>(plan.caps[item.itemId] or 0) then fail('本步超过计划剩余材料额度') end
+    end
+    -- Reserve at dispatch, even if the native call throws or never confirms.
+    plan.gold=plan.gold-gold
+    for _,item in ipairs(job.cost) do plan.caps[item.itemId]=plan.caps[item.itemId]-item.count end
+    plan.waiting=job
+  end
   -- Record before crossing the native boundary: an exception need not mean no write.
   job.deadline=B.clock()+20
   last=job
@@ -309,5 +321,97 @@ function M.selectLevel(opts)
   end)
   if not ok then fail('未能核实原生配卡结果；未提交升级，请检查当前升级页') end
   return view
+end
+local function planView(uid,root)
+  if not plan or plan.uid~=uid then return {status='idle'} end
+  local receipt=plan.receipt
+  if plan.waiting and last==plan.waiting then
+    receipt=status(uid,root)
+    plan.receipt=receipt
+    if plan.state=='running' then
+      if receipt.status=='confirmed' then
+        plan.index=plan.index+1
+        plan.waiting=nil
+        plan.message=nil
+        if plan.index>#plan.steps then plan.state='completed' end
+      elseif receipt.status~='pending' then
+        plan.state='stopped'
+        plan.message='原生结果未确认或状态已变化，计划已停止'
+      end
+    end
+  end
+  local caps={}
+  for id,left in pairs(plan.caps) do caps[id]=left end
+  local state=plan.state
+  if state=='running' then state=plan.waiting and 'pending' or 'ready' end
+  local next=state=='ready' and plan.steps[plan.index] or nil
+  local step
+  if next then
+    step={action=next.action,targetLevel=next.targetLevel,expectedElite=next.expectedElite,
+      targetElite=next.targetElite,skillRank=next.skillRank}
+  end
+  return {status=state,operatorId=plan.operatorId,instanceId=plan.instanceId,totalSteps=#plan.steps,
+    completedSteps=plan.index-1,nextStep=step,receipt=receipt,remainingGold=plan.gold,
+    remainingMaterialCaps=caps,message=plan.message}
+end
+function M.startPlan(opts)
+  local uid,root=session()
+  if plan and plan.state=='running' then
+    planView(uid,root)
+    if plan.state=='running' then fail('已有养成计划，请先完成或停止它') end
+  end
+  if last then
+    local phase=status(uid,root).status
+    if phase~='confirmed' and phase~='changed' then fail('上次养成结果仍未核实') end
+  end
+  local char=owned(root,opts.instanceId,opts.operatorId)
+  local elite=progress(char,true)
+  local level=int(get(char,'level'),1,100)
+  local rank=int(get(char,'mainSkillLvl'),1,7)
+  for i,s in ipairs(opts.steps) do
+    if s.action=='evolve' then
+      if s.targetElite~=elite+1 then fail('第 '..i..' 步必须晋升到下一精英阶段') end
+      elite=s.targetElite
+      level=1
+    elseif s.action=='level_up' then
+      if s.expectedElite~=elite or not level or s.targetLevel<=level then
+        fail('第 '..i..' 步的阶段或目标等级与计划顺序不符')
+      end
+      level=s.targetLevel
+    elseif s.action=='upgrade_skill' then
+      if not rank or s.skillRank~=rank+1 then fail('第 '..i..' 步必须只升一级通用技能') end
+      rank=s.skillRank
+    end
+  end
+  plan={uid=uid,operatorId=opts.operatorId,instanceId=opts.instanceId,steps=opts.steps,index=1,state='running',
+    gold=opts.maxGold,caps=opts.materialCaps}
+  return planView(uid,root)
+end
+function M.planAction(action)
+  local uid,root=session()
+  local view=planView(uid,root)
+  if action=='plan_status' or view.status=='idle' then return view end
+  if action=='plan_stop' and plan.state=='running' then
+    plan.state='stopped'
+    plan.message='计划已停止；已发出的原生操作不会撤销'
+    return planView(uid,root)
+  end
+  if action~='plan_next' or view.status~='ready' then return view end
+  local step=plan.steps[plan.index]
+  local opts={operatorId=plan.operatorId,instanceId=plan.instanceId,skillRank=step.skillRank,targetElite=step.targetElite,
+    targetLevel=step.targetLevel,expectedElite=step.expectedElite,maxGold=plan.gold,materialCaps=plan.caps,preview=false}
+  plan.message=nil
+  plan.arming=true
+  local ok,err=pcall(function()
+    if step.action=='level_up' then
+      local selected=M.selectLevel({operatorId=opts.operatorId,instanceId=opts.instanceId,
+        targetLevel=opts.targetLevel,expectedElite=opts.expectedElite,preview=true})
+      if not selected.requirementsMet then fail('当前作战记录选择不满足原生升级条件') end
+      M.levelUp(opts)
+    else M.upgrade(opts) end
+  end)
+  plan.arming=false
+  if not ok and not plan.waiting then plan.message=tostring(err):sub(1,480) end
+  return planView(session())
 end
 DTNEXT_MAA_PROGRESS=M
