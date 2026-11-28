@@ -33,6 +33,7 @@ pub(crate) mod caerula_modes;
 pub(crate) mod caerula_progress;
 pub(crate) mod caerula_story;
 mod choice;
+pub(crate) use choice::repair_empty_stashed_ticket_choices;
 mod caerula_commission;
 mod caerula_archive;
 mod caerula_combat;
@@ -249,6 +250,9 @@ fn scene_choice_available(
     detail: &Record<'_>,
     choice: &ChoiceRow,
 ) -> bool {
+    if current["game"]["theme"] == "rogue_6" && choice.ty == choice::CHOICE_USE_STASHED_TICKET {
+        return recruit::stashed_ticket_count(current) > 0;
+    }
     if let Some(enabled) = jiyuan_copper::relic_exchange::choice_available(detail, current, &choice.id) {
         return enabled;
     }
@@ -886,10 +890,7 @@ fn build_scene_content(
         && node_type == EV_REST
         && buff_unlocked(unlocked.as_ref(), "rogue_6_outbuff_59")
     {
-        let has_ticket = current
-            .pointer("/inventory/stashRecruit")
-            .and_then(Value::as_array)
-            .is_some_and(|tickets| !tickets.is_empty());
+        let has_ticket = recruit::stashed_ticket_count(current) > 0;
         choices.insert("choice_ro6_rest_7".into(), json!(i64::from(has_ticket)));
         additional.insert("choice_ro6_rest_7".into(), json!({"rewards":[]}));
     }

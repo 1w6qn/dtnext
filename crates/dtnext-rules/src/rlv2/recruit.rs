@@ -1748,6 +1748,13 @@ fn add_recruit_population(player: &mut Value, cost: i64) -> Result<(), RuleError
     Ok(())
 }
 
+pub(super) fn stashed_ticket_count(current: &Value) -> usize {
+    current
+        .pointer("/inventory/stashRecruit")
+        .and_then(Value::as_array)
+        .map_or(0, Vec::len)
+}
+
 /// 将未使用的非初始招募券收纳到后续对局可用的存票区。
 pub fn stash_recruit_ticket(
     state: &mut PlayerState,
