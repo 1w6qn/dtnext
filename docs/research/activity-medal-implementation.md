@@ -6,7 +6,7 @@
 >
 > 范围：只读调研，不改 `crates/` 与 `docs/audit/`。唯一交付：本文件 + `tmp/slice-medal-activity/NOTES.md`。
 >
-> 数据源：内容包 `data/pkg/7b477ef3…`（`medal_table.MedalList`、`activity_table.BasicInfo`）；真实官服存档 `D:/develop/DoctorateTs/data/user/databases/1.json`；参考实现 `D:/develop/DoctorateTs/app/game/modules/medal/handlers/`；本仓 `crates/dtnext-rules/src/medal_progress.rs`；战报样本 `D:/develop/DoctorateTs/data/battledata.json`。
+> 数据源：内容包 `data/pkg/7b477ef3…`（`medal_table.MedalList`、`activity_table.BasicInfo`）；真实官服存档 `D:/develop/DoctorateTs/data/user/databases/1.json`；参考实现 `D:/develop/DoctorateTs/app/game/modules/medal/handlers/`；本仓 `crates/dtnext-rules/src/progression/medal_progress.rs`；战报样本 `D:/develop/DoctorateTs/data/battledata.json`。
 >
 > **实施状态（第一百三十五切片，2026-11-11）**：P2 的 3 个只读存档模板已落地（`ActivityFinishCharCardTask` 2 枚、`GainCarAccessories` 2 枚、`ActVecBreakV2PassStageBeforeTime` 2 枚，见 `docs/audit/mission.md` 细节 17）；口径为「官服 val 是事件时点冻结值，回算只保证达成正确」。P2 剩余 `ActivityHoldTaichi`、`ActVecBreakV2PassStageWithBuff` 调研中。
 > **获得事件（官服存档，2026-11-12）**：官服档持满 48 个标志物、34 件自走车装备，勋章进度为 `[[1,48]]`、`[[0,20]]`、`[[0,30]]`，均未达成。多索雷斯假日现按活动窗口内实际新增的标志物结算 `CharmUnlock`。理想城在首开和复刻领取窗口按新装备获取推进 `GainCarAccessories`，别传补齐配件不会推进勋章。[存档证据](official-save-medal-recalc.md) · [多索雷斯假日实现](../design.md#限时活动)
@@ -248,7 +248,7 @@
 
 ## 6. `rlv2` / `sbv`（单列：39 模板 / 89 枚 / 53 枚已达成）
 
-**单列原因**：这批勋章读取集成战略（`Rlv2*`）与生息演算（`Sbv2*`/`Sbv3*`）的玩法状态，不属于 §3 的活动族。本次调研未逐端点核对写入路径；不能据此断定未实现。具体路由见[端点契约](../../contracts/endpoints.json)，勋章回算见[规则实现](../../crates/dtnext-rules/src/medal_progress.rs)。
+**单列原因**：这批勋章读取集成战略（`Rlv2*`）与生息演算（`Sbv2*`/`Sbv3*`）的玩法状态，不属于 §3 的活动族。本次调研未逐端点核对写入路径；不能据此断定未实现。具体路由见[端点契约](../../contracts/endpoints.json)，勋章回算见[规则实现](../../crates/dtnext-rules/src/progression/medal_progress.rs)。
 
 **数据落点（[统计]）**：真实档 `save.rlv2` 约 129 KB，含 `outer`（按主题的静态记录，如 `bank.current/record=430`、`bp.point=55000`、`ending` 收集）、`current`（当前局状态）、`pinned`（当前锁定主题，真实档为 `rogue_4`）。参考实现 `roguelike.ts`（19 个 handler）与 `sandbox.ts`（23 个）可作语义线索，但同样依赖其自身玩法写盘。
 

@@ -3,7 +3,7 @@
 > 2026-11-16 已完成新一轮修复及真实客户端复核，见[联合报告](setting-survey-story-2026-11-16.md)。新增时间／阈值校验、原生类型映射、准备态提交及新旧 WAL 兼容；下文保留历史切片证据和判定，当前行为以联合报告为准。首次回顾 UI 播种可达性仍保留为边界。
 
 > 范围：本批核对 5 条路由：`/storyreview/markStoryAcceKnown`、`/storyreview/readStory`、`/storyreview/unlockStoryByCoin`、`/storyreview/rewardGroup`、`/storyreview/trailReward`。
-> 方法：契约 `contracts/endpoints.json` + 客户端 2.7.71 反编译类（wire 权威）+ 内容包实测（数据权威）+ 真实官服迁移档 `data/user/databases/1.json` + 参考实现 `app/game/modules/storyreview/storyreview-manager.ts` 五源比对；行为证据来自切片128 实现（`crates/dtnext-rules/src/story_review.rs`、`crates/dtnext-shard/src/lib.rs`）与 `tmp/slice-storyreview/probe.mjs` 的 22 条断言。
+> 方法：契约 `contracts/endpoints.json` + 客户端 2.7.71 反编译类（wire 权威）+ 内容包实测（数据权威）+ 真实官服迁移档 `data/user/databases/1.json` + 参考实现 `app/game/modules/storyreview/storyreview-manager.ts` 五源比对；行为证据来自切片128 实现（`crates/dtnext-rules/src/progression/story_review.rs`、`crates/dtnext-shard/src/lib.rs`）与 `tmp/slice-storyreview/probe.mjs` 的 22 条断言。
 > 判据优先级：**内容包数据 > prts.wiki（官方公告）> 参考实现（只作线索，可能简化或写错）**。
 > 档位：OK=语义与权威依据一致；WEAK=方向对但缺校验/字段/边界；DEV=偏离权威依据；BUG=会造成可见错误结果（多发/少发/永久不可用）；MISSING=整块语义或数据源缺失。
 > 说明：本文是只读审计，不改 `crates/`；切片128 的改动已由独立探针验证，详见「切片128 验证边界」。
@@ -46,7 +46,7 @@ TOP 遗留（按优先级）：
 - **wire【读码】**：请求类无字段（`Torappu/MarkStoryAcceKnownRequest.cs:6`）；响应类 `MarkStoryAcceKnownResponce : PlayerDeltaResponse`（`MarkStoryAcceKnownResponce.cs:6`）。
 - **契约【读码】**：`contracts/endpoints.json:6501-6527`：envelope=delta、auth=true、body=optional-object 空、response_layout 仅 playerDataDelta。
 - **实现【读码】**：handler `crates/dtnext-net/src/server.rs:2909-2923` → shard 变体 `crates/dtnext-shard/src/lib.rs:1101`、分发 `:3369`、规则 `:6121-6127`（先 `log_record` 再处理）。
-- **规则【读码】**：`crates/dtnext-rules/src/story_review.rs:230-251` 写 `storyreview.tags.knownStoryAcceleration=1`；已是 1 时幂等返回不变。
+- **规则【读码】**：`crates/dtnext-rules/src/progression/story_review.rs:230-251` 写 `storyreview.tags.knownStoryAcceleration=1`；已是 1 时幂等返回不变。
 - **判据【读码】**：客户端确实消费该 tag——`AVGUtils.CheckMarkStoryAcceKnown()` 从 `PlayerData.storyreview.tags` 取 `knownStoryAcceleration`（`Torappu.AVG/AVGUtils.cs:681-685`），`AVGController.cs:2932` 以 `!CheckMarkStoryAcceKnown() && !CanQuickPlay` 决定是否跳过/快速播放；真实档 tags 恰为 `{knownStoryAcceleration:1}`，形状一致。
 - **不确定性**：2.7.71 C# 只找到消费点，未找到发送 `MarkStoryAcceKnownRequest` 的调用方（可能由 hotfix/外部流程触发）；本次没有发真实请求的探针，只做了静态对齐。
 
@@ -145,7 +145,7 @@ TOP 遗留（按优先级）：
 
 ### 切片128 验证边界
 
-- 实现：storyreview 5 端点接入 shard + WAL 102-106；规则集中在 `crates/dtnext-rules/src/story_review.rs`。
+- 实现：storyreview 5 端点接入 shard + WAL 102-106；规则集中在 `crates/dtnext-rules/src/progression/story_review.rs`。
 - `tmp/slice-storyreview/probe.mjs` **22/22 PASS**：A 真实档首同步 storyreview 逐字节不变、二次同步稳定；B readStory 播种/幂等/未知 storyId/USE_ITEM 门控/已有条目/CharStoryUnlock 负例。
 - 探针 C：unlockStoryByCoin 补组/重复 unlockTs=0/不重复扣/勋章 0/6→1/6/STAGE_CLEAR 反例拒绝；探针 D：readStory×2 + SIGKILL 后 WAL 重放（rc=2、不双写、uts 不变）。
 - **边界**：探针未覆盖 markStoryAcceKnown、rewardGroup、trailReward 的真实请求（wire 对齐来自静态读码）；未做真机 UI 验证。

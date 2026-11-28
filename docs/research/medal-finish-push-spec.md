@@ -125,7 +125,7 @@
 
 说明：
 - battleFinish 端点中只有 5 个在 shard 里调用了 `log_battle_medals`（`lib.rs:8572/8740/8906/9309/9697`），这 5 个能直接拿到 `outcome.medals`；其余 7 个的规则内核没有返回勋章达成列表，事件推之前要先让规则侧产出。
-- 80 枚空 Template 集齐章的完成事件 = "最后一张前置章首次达成"的那个端点；若该端点在事件内不结算集齐章，则仍要等下一次 syncData（现有 `dnExt.medal.pendingFinished` + refresh 第二轮机制，`crates/dtnext-rules/src/medal_progress.rs:80/:1644/:1758`）。
+- 80 枚空 Template 集齐章的完成事件 = "最后一张前置章首次达成"的那个端点；若该端点在事件内不结算集齐章，则仍要等下一次 syncData（现有 `dnExt.medal.pendingFinished` + refresh 第二轮机制，`crates/dtnext-rules/src/progression/medal_progress.rs:80/:1644/:1758`）。
 - mission（54 枚）、PlayerLevel（3 枚）、JoinGameDays（8 枚）等完成点分散或只在登录回算，建议保留 syncData 补推。
 
 ## 4. 官方/参考实现口径对照（证据分级）
@@ -245,7 +245,7 @@
 | 契约先例 | `contracts/endpoints.json:6264-6282,6835-6854`；`generated.rs:8533,7975`；生成器 `tools/contract-gen/src/main.rs:1739-1797` |
 | 本仓现有推送 | `crates/dtnext-shard/src/lib.rs:16937-16944`（syncData）、`:18330-18363`（rewardMedal）、`:18593-18627`（addonStory） |
 | WAL 重放不推 | `crates/dtnext-shard/src/lib.rs:11442-11452` |
-| 战斗达成列表 | `crates/dtnext-rules/src/battle.rs:1536-1549`；`crates/dtnext-shard/src/lib.rs:4564-4584`（op210） |
+| 战斗达成列表 | `crates/dtnext-rules/src/combat/battle.rs:1536-1549`；`crates/dtnext-shard/src/lib.rs:4564-4584`（op210） |
 | 官方 Lua 口径 | `D:/develop/dts-perf-base-r2/lua/server/rules/medal.lua:139-178`；`account.lua:49-75`；`lua/server/init.lua:400-491` |
 | Express 口径 | `D:/develop/DoctorateTs/app/game/modules/medal/medal.ts:102-222`；`app/game/kernel/player-data-manager.ts:147-260`；`app/game/modules/character/routes.ts:288-300` |
 | 既有审计 | `docs/audit/mission.md:195`；`docs/audit/summary.md:415-421`；`docs/design.md:1653-1659`；`docs/research/activity-medal-spec.md:16,157,176,183-184,228` |
@@ -264,11 +264,11 @@
 
 ### 11.2 涉及文件与改动点（按写作用域）
 
-1. `crates/dtnext-rules/src/medal_progress.rs`
+1. `crates/dtnext-rules/src/progression/medal_progress.rs`
    - 新增事件内定向结算函数（建议 `pub fn settle_event_counter_medals(state: &mut PlayerState, pkg: &Package, now: i64, template: &str) -> Vec<String>`），只处理指定模板族：读基线 + 计数器，对 `fts <= 0 && progress >= target` 的章写 `fts = now` 并返回 id；不跑整轮 `refresh_medals`、不改其它 37 模板族判定、不动 `reward_medal`。
    - 复用/注意的现有函数：`record_recruit` :762-765（`bump_counter(state, "RecruitCount", 1)`）；`counter_key` :538-590（RecruitCount 键即模板名）；`counter_value` :647-652 读 `dnExt.medal.counters.<key>`；`bump_counter` :654-660；`counter_progress` :798-815（`base + counter`）；`additive_baselines` :592-613（取存档同模板 `val[0][0]` 最大值）；`freeze_baselines` :620-645（首次把基线写进 `dnExt.medal.baseline.<key>`）。
    - 关键顺序：**先 freeze/读取基线再比较**，否则以 0 起算永远不达标；基线已存在时不得重新从存档推导（注释明确会重复累计）。
-2. `crates/dtnext-rules/src/recruit.rs`
+2. `crates/dtnext-rules/src/economy/recruit.rs`
    - `finish_normal_gacha` :635-683：在 `:679` grant_char、`:681` `record_recruit` 之后调用上面的结算；返回值增加 `finished_medals: Vec<String>`（或等价字段）。失败/无达成返回空。
 3. `crates/dtnext-shard/src/lib.rs`（下一轮改前先确认另一线已提交，禁止并发写；只动 `recruit_finish` 调用点）
    - `recruit_finish` :6318-6378：组装 push 字节（空为 `b"[]"`），把调用改为 `finish_normal_gacha_body(0, &char_get, &push, part.as_bytes())`（当前调用 :6371-6375）。
@@ -315,6 +315,6 @@
 
 ### 11.6 验收与交接
 
-- 改动文件清单：`contracts/endpoints.json`、`crates/dtnext-contract/src/generated.rs`（重新生成）、`crates/dtnext-rules/src/medal_progress.rs`、`crates/dtnext-rules/src/recruit.rs`、`crates/dtnext-shard/src/lib.rs`（仅 `recruit_finish` 调用点，等另一线提交后）、`tmp/slice-medal-push/probe.mjs`、`tmp/slice-medal-push/NOTES.md`。
+- 改动文件清单：`contracts/endpoints.json`、`crates/dtnext-contract/src/generated.rs`（重新生成）、`crates/dtnext-rules/src/progression/medal_progress.rs`、`crates/dtnext-rules/src/economy/recruit.rs`、`crates/dtnext-shard/src/lib.rs`（仅 `recruit_finish` 调用点，等另一线提交后）、`tmp/slice-medal-push/probe.mjs`、`tmp/slice-medal-push/NOTES.md`。
 - 真机验证：完成后用客户端观察招募达标瞬间 toast，并抓 `/gacha/finishNormalGacha` 响应；无真机则按既有惯例标「未验证」。
 - 风险回顾：官服真实推送范围/时机无抓包；push 丢失不重放（与既有实现一致）；Phase 2 若确认 battleFinish 也推，可复用同一结算函数。

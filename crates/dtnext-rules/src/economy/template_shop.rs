@@ -129,7 +129,7 @@ impl TemplateShopTables {
             .entry(crate::act55side::SHOP)
             .or_insert_with(act55side::catalog);
         let historical: Map<String, Value> =
-            serde_json::from_str(include_str!("../../../data/act9d0/shops.json"))
+            serde_json::from_str(include_str!("../../../../data/act9d0/shops.json"))
                 .expect("内置别传商店货单");
         for (shop_id, entry) in historical {
             let normalized = normalize_shop(&shop_id, &entry);

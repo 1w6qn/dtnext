@@ -130,7 +130,7 @@ TOP 10 需要修的问题（按严重度）：
 ## 细节（DEV/BUG/MISSING 的复现与修法）
 
 ### 总根源 S1：商店族以"参考夹具"代替内容包（DEV 面）
-- 证据：\`crates/dtnext-rules/src/shop.rs:1-11\` 明说列表响应=静态表 \`data/shop/*.json\`；用 \`grep shop_client_table crates/\` 只命中注释，
+- 证据：\`crates/dtnext-rules/src/economy/shop.rs:1-11\` 明说列表响应=静态表 \`data/shop/*.json\`；用 \`grep shop_client_table crates/\` 只命中注释，
   **代码 0 引用**。而内容包 \`shop_client_table\`（1.3MB，14 根）有：\`RecommendList\` 1195、\`ShopGPDataDict\` 880、\`ShopUnlockDict\` 880、
   \`LimitedShopSchedule\` 27（\`GachaPoolId/LMTGSId/StartTime/EndTime\`）、\`TabDisplayData\` 183、\`ChooseShopRelations\` 9。
 - 影响：礼包目录、礼包解锁条件、限定商店时间窗、推荐位全部靠夹具；夹具还停留在 2021~2023 年数据（见 D1/D2/D3、M2）。
@@ -227,7 +227,7 @@ TOP 10 需要修的问题（按严重度）：
 - 修法：读 ShopGPDataDict+ShopUnlockDict 建立礼包目录（含解锁/限购/时间窗），月卡（monthlySub）单独建模（有效期/每日领取），
   自选礼包用 ChooseShopRelations + chooseOptionToGoodDict；价格仍来自 AllProductList/活动配置。
 
-- **【第一百零四切片已修】**：新增 `crates/dtnext-rules/src/limited_shop.rs`——当期池取 `GachaTables::current_limited_pool`（窗口内优先、空档回退最近已开放），
+- **【第一百零四切片已修】**：新增 `crates/dtnext-rules/src/economy/limited_shop.rs`——当期池取 `GachaTables::current_limited_pool`（窗口内优先、空档回退最近已开放），
   商品 = 本池 UP 六星 300 契约 + UP 五星 75 契约 + 历史限定六星最多 4 个各 300 契约；`goodId=<poolId>_<序号>`、`availCount=-1`；
   静态 `LMTGSGoodList.json` 只保留当期池前缀、与自动生成按 goodId 去重（自动在前）；列表与购买共用 `limited_list`，购买按 `price.id` 扣对应池契约。
   验证：冻结 1762500000（LIMITED_67 窗口）38 项断言（25 + WAL 4 + 空档回退 LIMITED_64 9）；延迟 0.83/1.88ms、0.87/3.05ms。

@@ -34,8 +34,8 @@
 ### 已修复
 
 1. **满贸易队列触发同步风暴。** 满队列不再安排立即到期事件；只把严格未来的时间纳入下一事件。制造站未变化的有效倒计时也参与候选，避免漏调度。位置：`crates/dtnext-shard/src/building.rs`。
-2. **制造收获清掉部分生产进度。** 同配方仍有剩余计划时只清已收产物，不清 `processPoint`。位置：`crates/dtnext-rules/src/manufacture.rs`。
-3. **贸易进度语义错误及离线积压免费补单。** 原生 `TradingGainOrderSnapshot.GetRemainTime()` 使用 `processPoint / speed`，这里是剩余工作量；制造站则是累计进度。贸易生产改为递减剩余量，到零生成订单；满仓停止推进并消费时间基线，丢弃填满之后的多余离线产能。兼容修复旧档非法超大进度，保留已有库存；待生产订单与成品沿用正确 ID，下一单另分配不冲突 ID。位置：`crates/dtnext-rules/src/trading.rs`。
+2. **制造收获清掉部分生产进度。** 同配方仍有剩余计划时只清已收产物，不清 `processPoint`。位置：`crates/dtnext-rules/src/base/manufacture.rs`。
+3. **贸易进度语义错误及离线积压免费补单。** 原生 `TradingGainOrderSnapshot.GetRemainTime()` 使用 `processPoint / speed`，这里是剩余工作量；制造站则是累计进度。贸易生产改为递减剩余量，到零生成订单；满仓停止推进并消费时间基线，丢弃填满之后的多余离线产能。兼容修复旧档非法超大进度，保留已有库存；待生产订单与成品沿用正确 ID，下一单另分配不冲突 ID。位置：`crates/dtnext-rules/src/base/trading.rs`。
 4. **无人机工作量和贸易加速错误。** 每架按原生界面的 180 点基础工作量推进，不再乘干员效率。贸易加速只推进目标待生产订单，最多扣完成当前单所需架数；成品留库存，不提前扣赤金或发龙门币。实时处理和 WAL 重放移除“加速即交付”的错误副手报告；交付、批量交付、删单及加速后刷新贸易时间线。位置：上述两个规则文件、`crates/dtnext-shard/src/lib.rs`。
 
 ### 真实复测
@@ -66,7 +66,7 @@
 
 ### 强化扣费修复
 
-旧实现仅跨级才收取整级费用，未跨级新增经验可以免费获得。`crates/dtnext-rules/src/char_growth.rs` 现按本次新增经验在各等级的单价分段累计，最后统一取整，不重复收取已有经验的费用。补齐经验卡数量聚合溢出检查；空输入、非经验卡、非正数量和已满级请求不消耗材料或推进强化任务。
+旧实现仅跨级才收取整级费用，未跨级新增经验可以免费获得。`crates/dtnext-rules/src/account/char_growth.rs` 现按本次新增经验在各等级的单价分段累计，最后统一取整，不重复收取已有经验的费用。补齐经验卡数量聚合溢出检查；空输入、非经验卡、非正数量和已满级请求不消耗材料或推进强化任务。
 
 棘刺实例 `167`（`char_293_thorns`）真实复测：
 
@@ -122,7 +122,7 @@
 {"killCnt":41,"battleData":{"stats":{"killedEnemiesCnt":41,"checkKilledCnt":1}}}
 ```
 
-旧 `report_fields` 把 `checkKilledCnt` 校验标志当作数量，导致任务只增加 1。`crates/dtnext-rules/src/battle.rs` 现优先读取 `killCnt`，兼容回退 `battleData.stats.killedEnemiesCnt`，不再以校验标志计数。
+旧 `report_fields` 把 `checkKilledCnt` 校验标志当作数量，导致任务只增加 1。`crates/dtnext-rules/src/combat/battle.rs` 现优先读取 `killCnt`，兼容回退 `battleData.stats.killedEnemiesCnt`，不再以校验标志计数。
 
 第二场普通 `1-7` 真实复测：
 

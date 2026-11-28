@@ -3,94 +3,17 @@
 //! 规则层只依赖 (内容包, 玩家状态)，不碰网络/日志/时间：时间由调用方传入，
 //! 便于回放与确定性测试。领域目录组织实现，crate 根保留对外导出的模块与规则入口。
 
-pub mod accrue;
-pub mod birthday;
-pub mod battle;
 pub mod blob_source;
-pub mod building_skills;
-pub mod business_card;
-pub mod cg_gallery;
 mod calendar;
-pub mod campaign;
-pub mod char_grant;
-pub mod char_growth;
-pub mod char_ops;
-pub mod char_rotation;
-pub mod checkin;
-pub mod clue;
-pub mod construction;
-pub mod credit_shop;
-pub mod depot;
-pub mod diy;
-pub mod equip;
-pub mod equipment_mission;
-pub mod fifth_anniv;
-mod fifth_anniv_archive;
-mod fifth_anniv_explore;
 pub mod ext;
-pub mod formula_unlock;
-pub mod furniture;
-pub mod gacha;
-pub mod grant;
-pub mod gallery;
-pub mod home;
-pub mod housing;
-pub mod intimacy;
-pub mod item;
-pub mod labor;
-pub mod limited_shop;
-pub mod mainline_clue;
-pub mod manufacture;
-pub mod medal;
-pub mod medal_progress;
-pub mod meeting_board;
-pub mod mainline_bp;
-pub mod mainss;
-pub mod mission;
-pub mod mood;
-pub mod pay;
-pub mod performance_story;
-pub mod preset;
-pub mod quest;
 mod random;
-pub mod recruit;
-pub mod recycle;
 pub mod reset;
-pub mod reslock;
-pub mod resource_points;
-pub mod retro;
-pub mod retro_refresh;
-pub mod retro_pass;
 pub mod rlv2;
 pub mod rlv2_map;
 pub mod rlv2_pools;
 pub mod rlv2_settle;
-pub mod room;
-pub mod room_speed;
 pub mod save_repair;
-pub mod settings;
-pub mod shop;
-pub mod shop_buy;
-mod shop_items;
-pub mod six_star;
-pub mod social_ops;
-pub mod share;
-pub mod social_profile;
-pub mod social_credit;
-pub mod social_events;
-pub mod building_events;
-pub mod social_sort;
-pub mod sp_char;
-pub mod special_operator;
-pub mod specialization;
-pub mod story_collection;
-pub mod story_review;
 pub mod sync_refresh;
-pub mod template_shop;
-pub mod trading;
-pub mod user_profile;
-pub mod workshop;
-pub mod workshop_synth;
 
 mod activities;
 pub use activities::{
@@ -115,6 +38,45 @@ pub use multiplayer::{
     arkhub, autochess, autochess_verify1, enemy_duel, football,
     interlock, invite, multiplay, multiplay_v3, multiplay_verify2,
     team_quest, vec_break,
+};
+
+mod account;
+pub use account::{
+    birthday, business_card, char_grant, char_growth, char_ops,
+    char_rotation, checkin, equip, home, settings,
+    share, social_credit, social_events, social_ops, social_profile,
+    social_sort, user_profile,
+};
+
+mod base;
+pub use base::{
+    accrue, building_events, building_skills, clue, construction,
+    diy, formula_unlock, furniture, housing, intimacy,
+    labor, manufacture, meeting_board, mood, preset,
+    recycle, resource_points, room, room_speed, specialization,
+    trading, workshop, workshop_synth,
+};
+
+mod combat;
+pub use combat::{
+    battle, campaign, fifth_anniv, mainline_clue, mainss,
+    quest, six_star,
+};
+use combat::{fifth_anniv_archive, fifth_anniv_explore};
+
+mod economy;
+pub use economy::{
+    credit_shop, depot, gacha, grant, item,
+    limited_shop, pay, recruit, reslock, shop,
+    shop_buy, template_shop,
+};
+use economy::{shop_items};
+
+mod progression;
+pub use progression::{
+    cg_gallery, equipment_mission, gallery, mainline_bp, medal,
+    medal_progress, mission, performance_story, retro, retro_pass,
+    retro_refresh, sp_char, special_operator, story_collection, story_review,
 };
 
 pub use accrue::{

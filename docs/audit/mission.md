@@ -25,18 +25,18 @@
 ### mission（6）
 | 路由 | 权威依据 | 我们的实现（文件:行） | 判定 | 说明与建议 |
 | --- | --- | --- | --- | --- |
-| /mission/confirmMission | 内容包 mission_table.Missions + ActivityTable.MissionData + SpecialOperatorTable.NodeUnlockMissionData；参考 logic.ts:562-675 | crates/dtnext-rules/src/mission.rs:1922-1968（兜底）,1969-2065（主路径） | OK | 主路径 progress 全满 + state!=3 才发；新增两类兜底（细节 1）。 |
-| /mission/confirmMissionList | 参考 mission-batch.ts collectConfirmedMissionItems | crates/dtnext-rules/src/mission.rs:2082-2096 | OK | 逐条 try/catch 语义：单条失败只 warn，不中断整批（第一百零八切片修）。 |
-| /mission/confirmMultiGroupMissionList | 官服抓包 R-1786877191677-0085（客户端传 missionIds）；参考 mission-batch.ts:46-58 | crates/dtnext-rules/src/mission.rs:2162-2185；crates/dtnext-net/src/server.rs:5217-5235；crates/dtnext-shard/src/lib.rs:5428-5445,17380 | OK | 原实现只读 missionGroupIds → 客户端传 missionIds 时 load_group 全 miss（**BUG，已修**）；现请求体拆 mission_ids/mission_group_ids 双字段（细节 2）。 |
-| /mission/confirmMissionGroup | 内容包 mission_table.MissionGroups；参考 logic.ts:799-825 | crates/dtnext-rules/src/mission.rs:2118-2160 | OK | 已领（missionGroups[id]!=0）直接返回；组内任务须全部 state>=3。 |
-| /mission/autoConfirmMissions | 参考 logic.ts:832-847 | crates/dtnext-rules/src/mission.rs:2098-2116 | OK | 按 type 遍历存档任务逐个 confirm；含新增的两类兜底（活动任务按 type 桶遍历）。 |
-| /mission/exchangeMissionRewards | 内容包 PeriodicalRewards/WeeklyRewards；参考 logic.ts:854-882 | crates/dtnext-rules/src/mission.rs:2187+ | OK | 已领/点数不足直接返回；扣点、标记、发奖励。请求字段 targetRewardsId 与契约一致。 |
+| /mission/confirmMission | 内容包 mission_table.Missions + ActivityTable.MissionData + SpecialOperatorTable.NodeUnlockMissionData；参考 logic.ts:562-675 | crates/dtnext-rules/src/progression/mission.rs:1922-1968（兜底）,1969-2065（主路径） | OK | 主路径 progress 全满 + state!=3 才发；新增两类兜底（细节 1）。 |
+| /mission/confirmMissionList | 参考 mission-batch.ts collectConfirmedMissionItems | crates/dtnext-rules/src/progression/mission.rs:2082-2096 | OK | 逐条 try/catch 语义：单条失败只 warn，不中断整批（第一百零八切片修）。 |
+| /mission/confirmMultiGroupMissionList | 官服抓包 R-1786877191677-0085（客户端传 missionIds）；参考 mission-batch.ts:46-58 | crates/dtnext-rules/src/progression/mission.rs:2162-2185；crates/dtnext-net/src/server.rs:5217-5235；crates/dtnext-shard/src/lib.rs:5428-5445,17380 | OK | 原实现只读 missionGroupIds → 客户端传 missionIds 时 load_group 全 miss（**BUG，已修**）；现请求体拆 mission_ids/mission_group_ids 双字段（细节 2）。 |
+| /mission/confirmMissionGroup | 内容包 mission_table.MissionGroups；参考 logic.ts:799-825 | crates/dtnext-rules/src/progression/mission.rs:2118-2160 | OK | 已领（missionGroups[id]!=0）直接返回；组内任务须全部 state>=3。 |
+| /mission/autoConfirmMissions | 参考 logic.ts:832-847 | crates/dtnext-rules/src/progression/mission.rs:2098-2116 | OK | 按 type 遍历存档任务逐个 confirm；含新增的两类兜底（活动任务按 type 桶遍历）。 |
+| /mission/exchangeMissionRewards | 内容包 PeriodicalRewards/WeeklyRewards；参考 logic.ts:854-882 | crates/dtnext-rules/src/progression/mission.rs:2187+ | OK | 已领/点数不足直接返回；扣点、标记、发奖励。请求字段 targetRewardsId 与契约一致。 |
 
 ### medal（2）
 | 路由 | 权威依据 | 我们的实现（文件:行） | 判定 | 说明与建议 |
 | --- | --- | --- | --- | --- |
-| /medal/rewardMedal | 内容包 medal_table.MedalList；参考 medal.ts:102-149 | crates/dtnext-rules/src/medal.rs:67-117；crates/dtnext-shard/src/lib.rs:18035-18068 | OK | 未完成/未知勋章/未知组/RTS 已领一律空发；领取生效后推 medalFinish（**推送缺失已修**，细节 3）。 |
-| /medal/setCustomData | 参考 medal.ts:89-92；存档 PlayerMedalCustom 形状 | crates/dtnext-rules/src/medal.rs:158-186 | OK | 写 custom.currentIndex + customs[index]；index 校验 1..999、布局按 normalizeMedalCustomLayout 归一化，非法输入不回写坏形状。 |
+| /medal/rewardMedal | 内容包 medal_table.MedalList；参考 medal.ts:102-149 | crates/dtnext-rules/src/progression/medal.rs:67-117；crates/dtnext-shard/src/lib.rs:18035-18068 | OK | 未完成/未知勋章/未知组/RTS 已领一律空发；领取生效后推 medalFinish（**推送缺失已修**，细节 3）。 |
+| /medal/setCustomData | 参考 medal.ts:89-92；存档 PlayerMedalCustom 形状 | crates/dtnext-rules/src/progression/medal.rs:158-186 | OK | 写 custom.currentIndex + customs[index]；index 校验 1..999、布局按 normalizeMedalCustomLayout 归一化，非法输入不回写坏形状。 |
 
 ### 0) ACTIVITY 任务桶：领取语义与后续（第一百二十九切片调研，未改代码）
 
@@ -218,7 +218,7 @@
 - 动机：`docs/research/activity-medal-implementation.md` 把 118 个未支持模板分成「可回算 6 / 需事件 12 / 无数据源 46」，本切片落「需事件」里不需要新路由、且战报已有统计源的那一批：10 模板 18 枚。
 - 数据：`medal_table.medalList[].unlockParam` 实测——单场 Flag 族 4 模板 8 枚（`ActivityPassStageWithSimpleTokenCountMore` 2、`ActVecBreakV2LevelSimpleEventAtLeast` 4、`ActVecBreakV2PassStageWithEnemyKilled` 1、`ActVecBreakV2PassStageWithSkillUsed` 1），累计族 6 模板 10 枚（`ActivityKilledTotal` 3、`ActivityBattleHeal` 1、`ActivityCutTree` 1、`ActivityConfinementTotal` 1、`Act25SideSimpleEventAtLeast` 1、`ActVecBreakV2SimpleEventAtLeast` 3）。
 - 语义：Flag 族 `param[0]` 是活动 id（不是门槛），`battle_template_done` 头部按模板分流到 `activity_flag_done`；累计族 `counter_key=模板|活动[|统计键]`，`cumulative_battle_delta` 增 `pkg/now` 两参并以 `activity_cumulative_gate` 门控（关卡属于该活动 + 活动窗口覆盖 now + `completeState>=2`）。活动归属先按 `stage_activity_id` 前缀、回退 `stage_table.Stages[zoneId]` → `activity_table.ZoneToActivity`。`ActivityKilledTotal` 只数 `HP_ZERO`（参考实现 `DoctoratePy/server/mission.py:877` 同口径）；`ActivityBattleHeal` 读 `battleData.stats.totalHeal`（`BattleMedalStats` 增 `total_heal`）。
-- 实现：`crates/dtnext-rules/src/medal_progress.rs`（10 模板常量 + `activity_flag_done`/`stage_belongs_to_activity`/`activity_cumulative_gate` + 6 条 `cumulative_target`/`counter_key`/`cumulative_battle_delta`/`evaluate_progress` 分支）、`crates/dtnext-rules/src/battle.rs`（`battle_stats_payload` 三元组）。无 WAL、无契约改动。
+- 实现：`crates/dtnext-rules/src/progression/medal_progress.rs`（10 模板常量 + `activity_flag_done`/`stage_belongs_to_activity`/`activity_cumulative_gate` + 6 条 `cumulative_target`/`counter_key`/`cumulative_battle_delta`/`evaluate_progress` 分支）、`crates/dtnext-rules/src/combat/battle.rs`（`battle_stats_payload` 三元组）。无 WAL、无契约改动。
 - 验证：`tmp/s134/probe.mjs` **63 断言全绿**——A act35side/frozen 1756500000、B act3break/1791500000、C act1break/1748000000、D act48side/1768000000（含非活动关反例、20 杀不建半程、50 杀补 `[[50,50]]`、治疗 500000 补 `[[500000,500000]]`）、E 窗口外不创建、F 真实档旧半程条目逐字节不变；kill -9 WAL 重放稳定、各 case stderr 空。PERF syncData p50 20.13 / p95 25.30ms。
 - 未验证（WEAK）：`ActivityCutTree`、`ActivityConfinementTotal`、`Act25SideSimpleEventAtLeast` 的活动关卡已从现内容包 `stage_table` 移除，无法开战，只做静态核对（与已测 `ActivityKilledTotal` 共用 `battle_info_stat` 分支）；`ActVecBreakV2SimpleEventAtLeast` 的 `param[1]`（1/3）含义未明已忽略；Flag 族不做活动窗口门控（与既有单场族一致）。
 - 引擎模板 61 → **71**，覆盖 1429 → **1447** 枚（86.2%）；审计判定计数不变（medal/mission 面仍 8/0/0/0/0）。
@@ -228,7 +228,7 @@
 - 动机：第一百三十二/一百三十四切片落完「可回算 5 枚」与「需事件 P1 18 枚」后，[activity-medal-implementation.md](../research/activity-medal-implementation.md) 的 P2 还剩三个只读存档的模板；本轮按「官服 val 是事件时点冻结值、回算只保证达成正确」的口径落地。
 - 数据：`medal_activity_21side_10/105`（`ActivityFinishCharCardTask`，参数 `[7]`/`[10]`，真实档 val `[[7,7]]`/`[[10,10]]`）、`medal_activity_20side_05/055`（`GainCarAccessories`，参数 `[34 件自走车装备清单, 20/30]`，val `[[20,20]]`/`[[30,30]]`）、`medal_activity_act1break_055/act2break_055`（`ActVecBreakV2PassStageBeforeTime`，参数 `[活动, 3, 12 关清单, deadline]`，真实档无条目）。
 - 语义：`ActivityFinishCharCardTask` 进度 = `siracusaMap.card` 中「所有 taskRing.state==3」的角色数（真实档 10；用 `task.state==2` 口径只得 7，与第二枚官服 val 矛盾）；`GainCarAccessories` 进度 = 清单与 `car.accessories` 求交（真实档 34）；`ActVecBreakV2PassStageBeforeTime` 进度 = 清单内 `dungeon.stages[state] >= 门槛` 的关数，**目标 = 清单关数**（数据无目标位），`now > deadline` 时返回 None（过期不可达，且不改小已有 val）。
-- 实现：`crates/dtnext-rules/src/medal_progress.rs::evaluate_progress` 三个分支（约 100 行），复用「进度只增不减 / 不夹目标 / 半程不建条目 / `fts>0` 冻结」框架；无事件、无 WAL、无契约改动。
+- 实现：`crates/dtnext-rules/src/progression/medal_progress.rs::evaluate_progress` 三个分支（约 100 行），复用「进度只增不减 / 不夹目标 / 半程不建条目 / `fts>0` 冻结」框架；无事件、无 WAL、无契约改动。
 - 验证：`tmp/s135/probe.mjs` **50 断言全绿**——A 真实档 6 枚零差异 + 勋章总数不变；B 自走车 18 件半程不建 → 21 件 `[[21,20]]` → 34 件两枚一次点亮；C 卡片 7 人 `[[7,7]]`、10 人 `[[10,10]]`、缺分区不 panic；D 核心突破 5/12 不建、12/12 截止前 `[[12,12]]`、截止后不建；E kill -9 保持；G 已有半程条目更新且未达标不补 fts；H 截止边界。PERF syncData p50 39.18 / p95 66.11ms。
 - 未验证（WEAK）：两族官服 val 为事件时点冻结值，新档回算会写入当前总数（超过目标），达成状态一致但 val 形状不同；`ActVecBreakV2PassStageBeforeTime` 的 deadline 不可验真（存档无首通时间戳），截止后一律不点亮属保守口径。
 - 引擎模板 71 → **74**、覆盖 1447 → **1453 枚（86.5%）**；审计判定计数不变。
@@ -259,7 +259,7 @@
 - 范围：`CharSkillCount` 7 枚（`medal_growth_skill_01..07`，参数 `[目标, 7]`，目标 1/25/60/75/100/200/300）、`CharEvolvePhase` 2 枚（`medal_rogue_5_12`=char_4195_radian、`medal_rogue_6_12`=char_4230_mcnist，参数 `[charId, "2"]`）、`GainSixStarGroupPoint` 6 枚（`medal_stage_sixstarpoint_01/015/02/025/03/035`，参数 `[main_15/16/17, 7 或 15]`）。
 - 语义：`CharSkillCount` 数 `troop.chars[*].mainSkillLvl>=param[1]` 的干员数；`CharEvolvePhase` 按 **charId**（不是 instId）找任一 `evolvePhase>=param[1]`，进度 1/1；`GainSixStarGroupPoint` 读 `dungeon.sixStar.groups.<group>.point`（客户端 `PlayerSixStar.groups → PlayerSixStarMilestone.point`），分区/群缺失不建条目。
 - 官服对拍锚点：真实档 `troop.chars` 317 人、`mainSkillLvl>=7` 恰 **134**，与官服 `medal_growth_skill_06` 的 `val=[[134,200]]` 精确吻合 ⇒ 官服写「达成时的进度值」且**不夹目标**，与引擎既有框架一致。
-- 实现：`crates/dtnext-rules/src/medal_progress.rs::evaluate_progress` 三个分支，复用「半程不建条目 / 进度只增不减 / `fts>0` 冻结」；无事件、无 WAL、无契约改动。
+- 实现：`crates/dtnext-rules/src/progression/medal_progress.rs::evaluate_progress` 三个分支，复用「半程不建条目 / 进度只增不减 / `fts>0` 冻结」；无事件、无 WAL、无契约改动。
 - 验证：`tmp/s144/probe.mjs` **54 断言全绿**——真实档 1190 枚零差异（5 枚已达成逐字节不变、`skill_06` 保持 `[[134,200]]`）；删条目重建 5 枚点亮 `[[134,1..100]]`、134<200/300 不建；全员 7 级 317 人一次点亮 06/07 且 kill -9 重启不变；进化 E1 不亮、E2 点亮 `[[1,1]]`；`sixStar` point=7/15 分别点亮对应两枚；无奖励组不推 `medalFinish`。PERF syncData p50 22ms / p95 36ms。
 - 未验证：`GainSixStarGroupPoint` 只读 `point`，不校验 `rewards/state`（官方是否要求领奖未证实）；官方 `val` 是事件时点冻结值，回算会写当前总数（达成状态一致、数值可能超目标）。
 
@@ -269,7 +269,7 @@
 - 数据源：`rlv2.outer.<theme>`——`record.stageCnt`（关卡→通关次数）、`record.endingCnt.<mode>.<endingId>`、`collect.relic.<relicId>.state`、`monthTeam.reward`、`bp.point`（源流堆栈累计点数）。本仓尚无 rlv2 玩法端点写这些分区，本切片属「引擎侧先就绪 + 导入档回算」。
 - 语义：`Rlv2PassNode` 进度 = `stageCnt` 各值合计（重复通关累计；官服 `val` 211/226/201/215 是达成时冻结值，当前合计只更大）；`Rlv2EndingCollect` = NORMAL + MONTH_TEAM 两模式结局 id 去重并集（GetMethod「常规行动或实践者列表/月度小队下」，EASY/CHALLENGE/HARD 不计）；`Rlv2CollectRelic` = `collect.relic` 里 `state==2` 件数；`Rlv2GetTeamReward` = `monthTeam.reward` 键数；`Rlv2BpLevel` = 按 `roguelike_topic_table.Details.<theme>.Milestones[].{Level,TokenNum}` 取 tokenNum ≤ `bp.point` 的最高 Level。
 - 官服对拍锚点：rogue_1..4 的 `bp.reward` 键数 155/170/155/140 与按 `bp.point` 55000/61000/55000/49000 换算出的等级逐枚相等 ⇒ `point` 是累计点数、阈值换算口径正确；20 枚已达成章 `fts>0` 全部冻结、rogue_5/6 八枚在存档无数据。
-- 实现：`crates/dtnext-rules/src/medal_progress.rs`——`Rlv2Theme` 快照 + `load_rlv2`（一次读 `rlv2.outer` 全部主题）+ `rlv2_bp_level` + `evaluate_progress` 五分支；复用「半程不建条目 / 进度只增不减 / `fts>0` 冻结」；无事件、无 WAL、无契约改动。
+- 实现：`crates/dtnext-rules/src/progression/medal_progress.rs`——`Rlv2Theme` 快照 + `load_rlv2`（一次读 `rlv2.outer` 全部主题）+ `rlv2_bp_level` + `evaluate_progress` 五分支；复用「半程不建条目 / 进度只增不减 / `fts>0` 冻结」；无事件、无 WAL、无契约改动。
 - 验证：`tmp/s144/probe.mjs` **99 断言全绿**——真实档勋章分区逐字节不变（`JoinGameDays` 随冻结时钟推进，单列断言）、20 枚已达成逐字节一致、rogue_5/6 不建条目、二次同步稳定；零进度整分区不变；半程/恰好达标逐项分界（199/200 节点、NORMAL+MONTH_TEAM 2/3 结局且 EASY/CHALLENGE 不计、state==1 不计 99/100 收藏品、2/3 委托、18600→64 级 / 19000→65 级）；既有条目半程只改 val 不点亮、到目标点亮；kill -9 重启保持；无奖励组不推 `medalFinish`。PERF syncData p50 18-21ms / p95 21-26ms（三次 fresh 复跑）。
 - 未验证：BP 等级不校验 `MaxBpLevel`/赛季上限；`stageCnt` 合计口径未与官服事件流逐笔对拍（只有冻结 val 的兼容性证据）；本仓 rlv2 端点写入分区后需真机回归「进度推进 → 勋章点亮」链路。
 
@@ -279,7 +279,7 @@
 - 数据源：`sandboxPerm.template.SANDBOX_V2.<主题>`（主题 `sandbox_1`）。真实档 `D:/develop/DoctorateTs/data/user/databases/1.json` 的该分区为空（Sbv2 12 枚里 9 枚是已达成冻结值）；字段级 oracle 来自参考存档 `D:/develop/ref/LocalArknights/user.json`（127 个节点、baseLv=8、bossKill 17、cook.book 53、tech.unlock 54、quest.complete 含 `mainline3c`、build.animal 满仓、riftInfo.difficultyLvMax 为 `{"hunt_dungeon_1":7,"random_dungeon_1":7}`）与 `D:/develop/ref/OpenBachelorS/data/sandbox_tmpl.json:6592`。
 - 语义：`Sbv2UpgradeBase` 进度 = `base.baseLv`；`Sbv2FinishQuest` 判 `quest.complete` 精确含参数（实证元素即 `mainline3c`，不做过宽前缀）；`Sbv2UnlockCook` = `cook.book` 键数；`Sbv2PlaceBuilding` 扫 `main.stage.node[*].building[].key` 是否命中参数建筑 id；`Sbv2PassRiftLevel` 解析参数 `difficulty_3` 的等级 3，判任一地图的 `difficultyLvMax` 值 >= 3；`Sbv2CatchAnimal` = `build.animal` 里参数清单动物 id 的只数和（清单为空时统计全部）；`Sbv2UnlockTech` = `tech.unlock` 长度；`Sbv2SurviveDays` = 各主题 `main.game.day` 的最大值（`challenge` 模式只统计 `status.isChallenge==true` 的局，无匹配主题返回 None）；`Sbv2KillBoss` = `base.bossKill` 长度。
 - 跳过：`Sbv2BattleFinishWithChar` 1 枚（参数 `[sandbox_1, char_4023_rfalcn, 10]`，存档无按干员战斗计数）；`Sbv2PassRiftCount` 1 枚（`riftInfo` 只有 teamLv/fixFinish/reserveTimes/difficultyLvMax，没有探索次数；`difficultyLvMax` 只有 hunt/random 两张图、键数最大 2，参考实现按值求和会把一次高难度通关当成多次探索，按「无数据源」跳过）。
-- 实现：`crates/dtnext-rules/src/medal_progress.rs`——`sandbox_v2_topic`（按主题取分区）/`sandbox_v2_topics`（取全部主题，缺失回 `{}`）两个读取器 + `evaluate_progress` 九分支；复用「半程不建条目 / 进度只增不减 / `fts>0` 冻结」；无事件、无 WAL、无契约改动。
+- 实现：`crates/dtnext-rules/src/progression/medal_progress.rs`——`sandbox_v2_topic`（按主题取分区）/`sandbox_v2_topics`（取全部主题，缺失回 `{}`）两个读取器 + `evaluate_progress` 九分支；复用「半程不建条目 / 进度只增不减 / `fts>0` 冻结」；无事件、无 WAL、无契约改动。
 - 验证：临时 Rust example 探针（`crates/dtnext-rules/examples/tmp_s145_probe.rs`，跑完已删）**61 断言全绿**——真实档 26 枚沙盒章逐条零差异、勋章总数 1190、全场变更 id 仅 `medal_player_joingame_06`；九个模板的半程/达标正反例、`build.animal` 不夹目标且节点 `enemy_*` 不计、无分区不 panic、二次同步稳定、既有半程条目只改 val 不点亮；syncData release first 28.9ms / steady 14.1ms（debug 构建 284/183ms）。
 - 未验证：`Sbv2SurviveDays` 是否应读 `summary.<topic>.day` / `inChallenge`（现取 `main.game.day` 与 `status.isChallenge`，参考存档两者一致）；`Sbv2CatchAnimal` 取已捕获库存与参考实现读节点口径不同（参数命名空间决定了前者）；`Sbv2PlaceBuilding` 只认 `node.building`，不认 `build.book` 的图纸存量。
 - **语义修正（第一百四十八切片，见「细节 25」）**：本节 4 处口径随后被官方真实抓包 `1002.json`、官方客户端类与内容表推翻——`Sbv2SurviveDays` 应读 `challenge.best.day`、`Sbv2PassRiftLevel` 只认 `random_dungeon_*`、`Sbv2CatchAnimal` 应合并兽栏 `node.animal`、`Sbv2FinishQuest` 应精确匹配；`sandbox_v2_topics` 已删除。
@@ -291,7 +291,7 @@
 - 语义：`Sbv3BaseUpgrade` = `base.level`（缺失回退 `summary.baseLv`）；`Sbv3QuestFinish` 按 questLine 语义判主线完成（参数是任务 id 如 `mainline4_7`，`quest.complete` 存 line id `mainline4`；任务 id 去掉末段数字得 line，line 命中即计，另兼容 `quest.pending` 中同 id 且 `state>=1`）；`Sbv3GainCookbook` = `inventory.cookbook` 键数；`Sbv3ClearDebris` = `base.debris` 条数；`Sbv3PassDungeon` = `dungeon.difficulty.difficulty_<n>` 中 `state>=2` 且 `n >= param[2]` 的关卡数；`Sbv3TechUnlock` = `tech.unlock` 长度；`Sbv3DeployBuilding` = `base.building` 里装饰建筑个数（参数 `[主题,"DECORATION",目标]`，`kind!=DECORATION` 返回 None）。
 - 装饰建筑识别：内容表 `sandbox_perm_table.json` 的 `baseTrapData[].trapType==5 (DECORATION)` 是权威口径，但该表只备份 `BasicInfo(2)`/`ItemData(632)` 两个索引、`questData`/`baseTrapData` 在嵌套字典里，本仓数据层 `Record` 无嵌套字典读取器 ⇒ 暂按 itemId 前缀 `<主题>_building_base_decoration` 判定（现内容包 20 个 DECORATION item 全部命中该前缀），代码注释已标注。
 - 跳过：`Sbv3BattleTaskCount` 2_05、`Sbv3ElectricScore` 2_07、`Sbv3DungeonKillEnemyType` 2_12/2_125（共 3 模板 4 枚）——存档只有当前局 `current.save` 字段（`battleTaskCount`/`electricScore`/`killEnemyType`），没有终身静态计数，只能事件驱动，按「不做」记录。
-- 实现：`crates/dtnext-rules/src/medal_progress.rs`——`sandbox_v3_topic` 读取器 + `evaluate_progress` 七分支；复用「半程不建条目 / 进度只增不减 / `fts>0` 冻结」；无事件、无 WAL、无契约改动。
+- 实现：`crates/dtnext-rules/src/progression/medal_progress.rs`——`sandbox_v3_topic` 读取器 + `evaluate_progress` 七分支；复用「半程不建条目 / 进度只增不减 / `fts>0` 冻结」；无事件、无 WAL、无契约改动。
 - 验证：临时 Rust example 探针（`crates/dtnext-rules/examples/tmp_s147_probe.rs`，跑完已删）**54 断言全绿**（与「细节 25」共用）；真实档 1190 枚零差异、不造 Sbv3 条目；参考档删条目重算 12/21/43/6/57 保持 `fts=-1`（未达标）、line id 与 pending 完成态点亮、2/3 装饰建筑分界、缺分区不 panic；release syncData first 35.9ms / steady 15.9ms。
 
 ### 25) 沙盒勋章语义修正（第一百四十八切片，QA9 对拍）
@@ -335,7 +335,7 @@
 - 官服观察：36 次成功样本 `avgChangedLeaves=0`、`maxChangedLeaves=0`、`distinctChangedPaths=0` ⇒ 同一会话内 syncData 用户对象完全不变；`avgBytes=971,918`（首末均 971,869B JSON）、`avgMs=279.7`。产物 `tmp/off/8c3d577f-774f-4116-9d21-75e2281b122c/observe/{summary.json,samples.json,first-syncData.json,last-syncData.json}`。
 - 官服跨会话证据（两次抓档）：2026-11-11 17:52 档 `lastRefreshTs=1794344437`、`lastOnlineTs=pushFlags.status=1794419570`；2026-11-12 08:43 登录档 `lastRefreshTs=1794430811`、`lastOnlineTs=pushFlags.status=1794444213` ⇒ ① `lastOnlineTs == pushFlags.status == 本次登录时刻`；② `lastRefreshTs` 只在「跨天后首次登录」推进（11-11 05:00 → 11-12 05:00 区间内），不是每次同步、也不是每次登录都写。
 - 参考实现对照：`D:/develop/ref/DoctoratePy/server/account.py:142-143`（accountSyncData）与 `:194-195`（accountSyncStatus）每个请求都写 `lastOnlineTs=time()`、`lastRefreshTs=userTimestamp()`；`LocalArknights account.java:259/358` 在登录处写 `lastOnlineTs`。本仓第一百一十四切片照参考实现「每次刷新同事务写两个时间戳」，此次按官服证据改判。
-- 修法（`crates/dtnext-rules/src/mission.rs::reset_periodic`）：`lastRefreshTs` 只在 `day_due`（跨天/首见）写；`lastOnlineTs` 与 `pushFlags.status` 只在 `new_session = lastOnlineTs<=0 || now-lastOnlineTs>=60`（新常量 `SESSION_GAP_SECONDS`）时写。`crates/dtnext-shard/src/lib.rs` 的 live `sync_data_response` 删掉每请求 `set_push_flags_status(ts)`；`OP_SYNC_DATA` 重放删掉无条件 `set_push_flags_status(record.ts)`，改为依赖重放里的 `refresh_missions` 走同一判定（live/重放确定性一致）。`crates/dtnext-state/src/lib.rs` 删除已无调用方的 `set_push_flags_status`。
+- 修法（`crates/dtnext-rules/src/progression/mission.rs::reset_periodic`）：`lastRefreshTs` 只在 `day_due`（跨天/首见）写；`lastOnlineTs` 与 `pushFlags.status` 只在 `new_session = lastOnlineTs<=0 || now-lastOnlineTs>=60`（新常量 `SESSION_GAP_SECONDS`）时写。`crates/dtnext-shard/src/lib.rs` 的 live `sync_data_response` 删掉每请求 `set_push_flags_status(ts)`；`OP_SYNC_DATA` 重放删掉无条件 `set_push_flags_status(record.ts)`，改为依赖重放里的 `refresh_missions` 走同一判定（live/重放确定性一致）。`crates/dtnext-state/src/lib.rs` 删除已无调用方的 `set_push_flags_status`。
 - 阈值依据：官服 10s 间隔连续 36 次不变、隔夜登录必变 ⇒ 新会话周期落在 10s~15h；参考实现注释提到 60s 刷新节流，取 60s（当日断言 59s 不写、60/61s 写）。服务端没有登录事件（`/account/login` 不触碰玩家状态），只能用间隔近似。
 - 验证：`tmp/s157probe/probe.mjs` **38 断言全绿** —— A 真实档同会话连续 5 次用户对象与除顶层 `ts` 外响应体逐字节相同（`playerDataDelta` 恒空）、`lastOnlineTs==pushFlags.status`、第六次仍相同；B seed `lastOnlineTs=now-10` 不推进；C 同会话(5s)+跨天锚只推进 `lastRefreshTs`、DAILY 桶重建；C2 `now-61` 视为新会话、`pushFlags` 跟随、不跨天不动锚；D kill -9 重启后三字段与崩溃前一致、用户对象逐字节相同；E1 官服档冻结导入（`frozen_time=1794419578`，与 `lastOnlineTs` 差 8s）三字段一律不写、除 `medal` 外逐路径一致；E2 真实时钟视为新会话推进三字段、`building/troop/inventory/gacha/rlv2` 零意外差异、二次同步幂等。
 - 回归：`tmp/s152/probe.mjs` 官服档首同步 total diff **4→1**（仅 `medal_player_joingame` 进度差）、dirty 分区 **3→1**；`tmp/s152/verify.mjs` 40/40、`verify-tower.mjs` 18/18。

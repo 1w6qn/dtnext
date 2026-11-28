@@ -129,7 +129,7 @@ V3 存档唯一样本（E5，`defaultSyncData_1.json` 内 `sandboxPerm.template.
 
 ### 3.1 Sbv2（沙洲遗闻，12 枚）
 
-| 勋章 | 模板 / 参数 | 权威数据源（E1/E3/E6） | 判定公式 | 置信度 | 本仓现状（`crates/dtnext-rules/src/medal_progress.rs`） |
+| 勋章 | 模板 / 参数 | 权威数据源（E1/E3/E6） | 判定公式 | 置信度 | 本仓现状（`crates/dtnext-rules/src/progression/medal_progress.rs`） |
 | --- | --- | --- | --- | --- | --- |
 | medal_sandbox_1_02 | `Sbv2UpgradeBase` `[sandbox_1,2]` | `PlayerSandboxV2.cs:84 base.baseLv`；真档 baseLv=6 | `base.baseLv >= 2` | 强 | 已实现 :1690-1704，正确 |
 | medal_sandbox_1_03 | `Sbv2FinishQuest` `[sandbox_1,mainline3c]` | `quest.complete`（:1371）；真档精确含 `mainline3c` | `quest.complete` 中存在 **等于** `mainline3c` 的元素 | 强 | 已实现 :1705-1724，但允许 `cond_*` 前缀 → 应收紧为精确 |
@@ -237,7 +237,7 @@ V3 存档唯一样本（E5，`defaultSyncData_1.json` 内 `sandboxPerm.template.
 
 ## 5. 与本仓现有实现的差异清单（重要）
 
-本仓已实现：Sbv2 9 个模板（`crates/dtnext-rules/src/medal_progress.rs:1690-1897`）、Sbv3 6 个模板（:1898-2015）。按本报告需修正/补齐：
+本仓已实现：Sbv2 9 个模板（`crates/dtnext-rules/src/progression/medal_progress.rs:1690-1897`）、Sbv3 6 个模板（:1898-2015）。按本报告需修正/补齐：
 
 | # | 位置 | 现状 | 应改为 | 证据 |
 | --- | --- | --- | --- | --- |

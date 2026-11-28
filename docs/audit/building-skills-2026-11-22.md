@@ -4,7 +4,7 @@
 
 ## 结论
 
-目标“基建按时间差推进”主链路已落地，入口为 `crates/dtnext-rules/src/accrue/elapsed.rs`，按业务时间分段处理心情、暖机、制造、贸易、训练、线索、招募、回收站和跨设施边界。当前内容包的 778 条 `building_data.Buffs` 记录归并为 240 个去档位技能组，覆盖 10 类设施。
+目标“基建按时间差推进”主链路已落地，入口为 `crates/dtnext-rules/src/base/accrue/elapsed.rs`，按业务时间分段处理心情、暖机、制造、贸易、训练、线索、招募、回收站和跨设施边界。当前内容包的 778 条 `building_data.Buffs` 记录归并为 240 个去档位技能组，覆盖 10 类设施。
 
 严格静态口径下，本报告把主效果已接入且没有已知结构性缺口的组标为 **A**，把主效果已接入但有字段、概率、作用域或官服证据边界的组标为 **B**，把目前只能依赖启发式或没有可靠参数校准的组标为 **C**。A 不是“已证明所有客户端字段与官服逐字节一致”。
 
@@ -44,13 +44,13 @@
 
 ## 关键代码证据
 
-- 时间差分段：`crates/dtnext-rules/src/accrue/elapsed.rs`；下一技能/暖机/订单/线索/招募边界会被选为推进边界。
-- 心情与中枢投影：`crates/dtnext-rules/src/mood.rs`；宿舍目标、全局恢复、心情消耗、控制中枢全局系数在此汇总。
-- 房间速率与跨设施条件：`crates/dtnext-rules/src/room_speed.rs`；制造、贸易、发电、人力、训练及中枢回灌均从这里进入房间 `buff`。
-- 会客室搜集与倾向：`crates/dtnext-rules/src/clue.rs`、`crates/dtnext-rules/src/clue/tendency.rs`；速度条件与倾向概率是两条不同证据链。
-- 加工站结算：`crates/dtnext-rules/src/workshop_synth.rs`；房间展示投影：`crates/dtnext-rules/src/workshop.rs`。
-- 资源点产出与跨设施消费池：`crates/dtnext-rules/src/resource_points.rs`；转换关系由有类型的 `ResourceConversion` 表示并按依赖顺序投影。
-- 回收站：`crates/dtnext-rules/src/recycle.rs`；使用内容包池和稳定抽样，但仍有 `TargetTags` 与额外池边界未校准。
+- 时间差分段：`crates/dtnext-rules/src/base/accrue/elapsed.rs`；下一技能/暖机/订单/线索/招募边界会被选为推进边界。
+- 心情与中枢投影：`crates/dtnext-rules/src/base/mood.rs`；宿舍目标、全局恢复、心情消耗、控制中枢全局系数在此汇总。
+- 房间速率与跨设施条件：`crates/dtnext-rules/src/base/room_speed.rs`；制造、贸易、发电、人力、训练及中枢回灌均从这里进入房间 `buff`。
+- 会客室搜集与倾向：`crates/dtnext-rules/src/base/clue.rs`、`crates/dtnext-rules/src/base/clue/tendency.rs`；速度条件与倾向概率是两条不同证据链。
+- 加工站结算：`crates/dtnext-rules/src/base/workshop_synth.rs`；房间展示投影：`crates/dtnext-rules/src/base/workshop.rs`。
+- 资源点产出与跨设施消费池：`crates/dtnext-rules/src/base/resource_points.rs`；转换关系由有类型的 `ResourceConversion` 表示并按依赖顺序投影。
+- 回收站：`crates/dtnext-rules/src/base/recycle.rs`；使用内容包池和稳定抽样，但仍有 `TargetTags` 与额外池边界未校准。
 
 ## 仍未闭合的范围
 

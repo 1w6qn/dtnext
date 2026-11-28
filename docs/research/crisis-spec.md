@@ -351,7 +351,7 @@ V2 静态数据：loadCrisisV2Season() 从 data/crisisV2/<season>.json 读 {info
 
 > 本节记录 DN 侧已落地的危机相关勋章回算；§11 的各项「未确认」仍然有效，凡未真机验证的按【推断】标注。
 
-1. **勋章模板覆盖**（`crates/dtnext-rules/src/medal_progress.rs`）：危机合约族 5 个模板、共 81 枚已可回算——
+1. **勋章模板覆盖**（`crates/dtnext-rules/src/progression/medal_progress.rs`）：危机合约族 5 个模板、共 81 枚已可回算——
    `CrisisV2NodeSome` 25 / `CrisisTaskSome` 24 / `CrisisV2DimScoreTotal` 15 / `CrisisUnlockPermRuneSome` 12 / `CrisisV2DimScoreSome` 5（§11 第 11 条的一半答案：DN 确实有对应模板，本轮补上）。
 2. **读的存档字段**（全部由已实现的 crisis/crisisV2 端点写出，不读外置活动配置）：
    `crisisV2.seasons.<season>.permanent.{state,scoreSingle,scoreTotal,rune,exRunes,runePack,challenge,reward}`、`.temporary.<mapId>.{scoreTotal,rune,challenge}`；

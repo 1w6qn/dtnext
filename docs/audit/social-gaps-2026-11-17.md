@@ -17,7 +17,7 @@
 | 搜索／排序 | 支持不带 `#编号` 的完整昵称精确查询，带编号时继续精确过滤。只公开内容包确认的 `TEAM_QUEST` 活动 `inTeam`／`leaveTs`，未知路径和私有字段不输出 |
 | 红点修复 | 以社交关系库中实际待处理申请修复玩家红点；关系库已提交而红点延迟时不把成功申请／处理伪报为失败，下次同步继续修复 |
 
-规则分别位于 `dtnext-rules/src/social_credit.rs`、`social_events.rs`、`social_sort.rs`，资料投影位于 `social_profile.rs`。规则显式接收内容包、状态和业务时间，不读取系统时钟或做 IO。计数、队列、回执、关系辅助字段均在隐藏分区 `dnExt`，不进入客户端全量／delta。
+规则分别位于 `dtnext-rules/src/account/social_credit.rs`、`social_events.rs`、`social_sort.rs`，资料投影位于 `social_profile.rs`。规则显式接收内容包、状态和业务时间，不读取系统时钟或做 IO。计数、队列、回执、关系辅助字段均在隐藏分区 `dnExt`，不进入客户端全量／delta。
 
 ## 数值依据及实施口径
 

@@ -15,7 +15,7 @@
 
 另实测 `nc_undertides_1` 的 `skin.state[id].unlock=false`，仍可通过 flag=2 装备。复现后立即恢复原皮肤。
 
-规则现于 `crates/dtnext-rules/src/business_card.rs` 实现：
+规则现于 `crates/dtnext-rules/src/account/business_card.rs` 实现：
 
 | 位 | 字段与规则 |
 | --- | --- |
@@ -39,7 +39,7 @@
 - 顶层 `skin.tmpl` 与 `nameCardStyle.skin.tmpl` 使用同一映射，支持原生缩略名片和完整名片两类读取；透传 `secretarySkinSp`。
 - 原生 `SharedCharData.favorPoint` 为 int，旧投影直接传出基建累计的小数。使用游戏真实 `PlayerDataRequestHandler.SERIALIZE_SETTINGS` 解码时，实测在 `assistCharList[2].favorPoint=25707.541666668614` 抛解析异常。现在仅在响应投影向下取整并限制到非负 int 范围，保留存档中的累计精度。
 
-实现涉及 `crates/dtnext-net/src/server.rs`、`crates/dtnext-shard/src/lib.rs` 和 `crates/dtnext-rules/src/social_profile.rs`。
+实现涉及 `crates/dtnext-net/src/server.rs`、`crates/dtnext-shard/src/lib.rs` 和 `crates/dtnext-rules/src/account/social_profile.rs`。
 
 ## 验证
 

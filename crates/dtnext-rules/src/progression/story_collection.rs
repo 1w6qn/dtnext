@@ -268,7 +268,7 @@ pub fn refresh(state: &mut PlayerState, package: &Package, now: i64) -> Result<(
     Ok(())
 }
 
-pub(super) fn seed_stages(
+pub(crate) fn seed_stages(
     state: &mut PlayerState,
     package: &Package,
     id: &str,

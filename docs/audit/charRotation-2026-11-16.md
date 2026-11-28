@@ -54,7 +54,7 @@
 
 校验先操作本地克隆，全部通过后再写入；组合 flag 中后续字段失败不会先改掉名称或其他字段。
 
-规则位置：`crates/dtnext-rules/src/char_rotation.rs`。HTTP、分片和 WAL 接线位于 `crates/dtnext-net/src/server.rs`、`crates/dtnext-shard/src/lib.rs`。响应契约已更新并重新生成 `crates/dtnext-contract/src/generated.rs`。
+规则位置：`crates/dtnext-rules/src/account/char_rotation.rs`。HTTP、分片和 WAL 接线位于 `crates/dtnext-net/src/server.rs`、`crates/dtnext-shard/src/lib.rs`。响应契约已更新并重新生成 `crates/dtnext-contract/src/generated.rs`。
 
 WAL 新记录保存原始 flag；旧记录缺少 flag 时，按旧规则实际消费的非空字段推导位标志，不把旧版曾忽略的 profileSp 单独推断成一次新修改。
 

@@ -16,7 +16,7 @@
 - Sbv3「重启锚点」：10 模板 / 11 枚（`Sbv3DungeonKillEnemyType` 有 2 枚；该文档第 35 行把 Sbv3 写成 10 枚是笔误）；
 - 沙中之火：2 模板 / 3 枚。
 
-**当前代码已实现 16 模板 / 17 枚**（Sbv2 9 模板/10 枚 + Sbv3 7 模板/7 枚），**剩余 7 模板 / 9 枚**。`docs/research/medal-batch3-feasibility.md:35` 的「本仓完全没有 sandboxPerm 解析」已经部分过期：当前已有**只读解析器**（`crates/dtnext-rules/src/medal_progress.rs:1450-1461`），但**没有契约/net/shard 的 sandboxPerm 写路由**，也没有进度写档件；真实官服档的该分区为空。
+**当前代码已实现 16 模板 / 17 枚**（Sbv2 9 模板/10 枚 + Sbv3 7 模板/7 枚），**剩余 7 模板 / 9 枚**。`docs/research/medal-batch3-feasibility.md:35` 的「本仓完全没有 sandboxPerm 解析」已经部分过期：当前已有**只读解析器**（`crates/dtnext-rules/src/progression/medal_progress.rs:1450-1461`），但**没有契约/net/shard 的 sandboxPerm 写路由**，也没有进度写档件；真实官服档的该分区为空。
 
 剩余 7 模板的三分类：
 
@@ -57,7 +57,7 @@
 | E6 | 内容表 | `D:/develop/DoctorateTs/data/excel/medal_table.json`（medalList 1679 条）、`sandbox_perm_table.json`、`sandbox_table.json`、`activity_table.json` |
 | E7 | 参考实现勋章 handler（仅线索） | `D:/develop/DoctorateTs/app/game/modules/medal/handlers/sandbox.ts`（23 个 handler） |
 | E8 | 本仓现有语义调研 | `docs/research/sandbox-v2v3-medal-semantics.md`（290 行，含逐模板字段与行号） |
-| E9 | 本仓当前实现 | `crates/dtnext-rules/src/medal_progress.rs` |
+| E9 | 本仓当前实现 | `crates/dtnext-rules/src/progression/medal_progress.rs` |
 
 ### 1.2 当前代码边界
 
@@ -200,11 +200,11 @@
 
 | 审计项 | 结论 | 当前证据 |
 |---|---|---|
-| battle.md BUG-1（saveBattleReplay 置 hasBattleReplay） | **已修** | `crates/dtnext-rules/src/battle.rs:1837-1846` live 路径、`:1857-1863` WAL 重放路径都调用同一 `:1865-1875 write_replay`；`write_replay` 在关卡条目存在时写 `dungeon.stages[stageId].hasBattleReplay=1`（`:1872-1874`）；审计 `docs/audit/battle.md:142-144` 也标记已修 |
+| battle.md BUG-1（saveBattleReplay 置 hasBattleReplay） | **已修** | `crates/dtnext-rules/src/combat/battle.rs:1837-1846` live 路径、`:1857-1863` WAL 重放路径都调用同一 `:1865-1875 write_replay`；`write_replay` 在关卡条目存在时写 `dungeon.stages[stageId].hasBattleReplay=1`（`:1872-1874`）；审计 `docs/audit/battle.md:142-144` 也标记已修 |
 | battle.md DEV-2（掉落体系缺失） | **仍存在** | `battle.rs:32-34` 模块注释自述「未实现概率掉落 → rewards/additionalRewards/unusualRewards/furnitureRewards 恒空」；`battle.rs:99-100` 只列首通 DropType 1/8；`crates/dtnext-shard/src/lib.rs:8636-8662`（campaignV2）把四个奖励数组传 `b"[]"`（`:8656-8659`），同类标准 battleFinish 组包（`:8824-8827`、`:8990-8993`、`:9387-9391`、`:9793-9796`）相同；无 `dropReward`/家具掉落实现 |
 | battle.md DEV-3（2 星首通无奖励） | **部分（核心未修）** | `battle.rs:1525` 仍为 `first_clear = state_before != COMPLETE_STATE && victory_state == COMPLETE_STATE`，2 星（state=2）首次通关不置 first_clear；`battle.rs:1536-1539` 的 `completeTimes` 已覆盖 `complete_state==2 || 3`，即审计建议中的「计数覆盖 2/3」已实现，但首通奖励条件未改。内容包无「星数→首通」字段，官服 2 星是否算首通仍未证实（审计原文 :157-159） |
-| building.md DEV-8（changeDiySolution 不校验家具拥有/限制） | **仍存在** | `crates/dtnext-rules/src/diy.rs:49-115 change_diy_solution` 只检查 solution 是对象/房间槽存在，直接写 `diySolution` 并按家具 Excel 重算 comfort；没有玩家家具库、数量 `Quantity`、`IsOnly`、`EnableRoomType` 校验。`crates/dtnext-rules/src/furniture.rs:45-60` 的 `FurnitureInfo` 只有 comfort/product/theme/byproduct，`:163-210 load_furniture_index` 也未读这些限制字段；`crates/dtnext-shard/src/lib.rs:5246-5266` 先写 WAL 再调 rules，`:19577-19602` 无额外校验。附：`save_diy_preset_solution`（`diy.rs:135-175`）只校验家具 id 存在于家具表，不是拥有/数量校验，且不是本审计端点 |
-| economy.md B2（templateShop/getGoodList 补币写档） | **已修** | `crates/dtnext-rules/src/template_shop.rs:82-125 get_good_list` 只读：注释 `:84-86` 明确「不发也不补足」；return `changed:false`（`:119-124`）；`write_coin` 只在购买路径（`:472`、`:507`、`:540`）使用。审计 `docs/audit/economy.md:248-253` 记录 commit `56a6612` 已去掉补币，回归真实档 tshop 逐字节不变；本次未重跑探针，仅代码级复核 |
+| building.md DEV-8（changeDiySolution 不校验家具拥有/限制） | **仍存在** | `crates/dtnext-rules/src/base/diy.rs:49-115 change_diy_solution` 只检查 solution 是对象/房间槽存在，直接写 `diySolution` 并按家具 Excel 重算 comfort；没有玩家家具库、数量 `Quantity`、`IsOnly`、`EnableRoomType` 校验。`crates/dtnext-rules/src/base/furniture.rs:45-60` 的 `FurnitureInfo` 只有 comfort/product/theme/byproduct，`:163-210 load_furniture_index` 也未读这些限制字段；`crates/dtnext-shard/src/lib.rs:5246-5266` 先写 WAL 再调 rules，`:19577-19602` 无额外校验。附：`save_diy_preset_solution`（`diy.rs:135-175`）只校验家具 id 存在于家具表，不是拥有/数量校验，且不是本审计端点 |
+| economy.md B2（templateShop/getGoodList 补币写档） | **已修** | `crates/dtnext-rules/src/economy/template_shop.rs:82-125 get_good_list` 只读：注释 `:84-86` 明确「不发也不补足」；return `changed:false`（`:119-124`）；`write_coin` 只在购买路径（`:472`、`:507`、`:540`）使用。审计 `docs/audit/economy.md:248-253` 记录 commit `56a6612` 已去掉补币，回归真实档 tshop 逐字节不变；本次未重跑探针，仅代码级复核 |
 
 ### 5.1 审计文档状态建议
 

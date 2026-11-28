@@ -4,7 +4,7 @@
 
 本轮仅修正已实现的 `/charBuild/unlockEquipment`、`/charBuild/upgradeEquipment`、`/charBuild/setEquipment` 共用的目标解析与归属校验，不新增端点，不迁移已有装备状态，不改响应字段，也不扩展省略 `templateId` 时的当前职业回退语义。
 
-规则实现位于 `crates/dtnext-rules/src/equip.rs`。形态通关条件复用 `char_ops::template_unlocked`；该函数的 `pub(crate)` 可见性调整由同轮主代理负责。战斗中的模组任务形态隔离由主代理另行处理，不属于本文的验证范围。
+规则实现位于 `crates/dtnext-rules/src/account/equip.rs`。形态通关条件复用 `char_ops::template_unlocked`；该函数的 `pub(crate)` 可见性调整由同轮主代理负责。战斗中的模组任务形态隔离由主代理另行处理，不属于本文的验证范围。
 
 ## 证据与语义
 

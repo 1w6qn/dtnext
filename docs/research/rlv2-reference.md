@@ -235,8 +235,8 @@
 ### 5.3 本仓对应能力（落地时复用，勿重造）
 
 - 内容包读取：crates/dtnext-data/src/lib.rs:179 Package::record(table,field,key)/:195 record_list；表清单含 roguelike_topic_table（tools/data-package/src/main.rs:146）；字段名按内容包 PascalCase（Details/Milestones/TokenNum/Level，medal_progress.rs:404-428 已有用例）。
-- 战斗结算内核：crates/dtnext-rules/src/battle.rs:205/:279 complete_state 解析、:1427-1439 战报字段提取；各类 battleFinish 在 crates/dtnext-shard/src/lib.rs:3681/3706/3720/3770/3774/3778/4064/4269 等已有分发范式，rlv2 可按同构接入（战报 data 解密与 CommonFinishBattleRequest 见 docs/audit/battle.md:230-234）。
-- 勋章回算已读 rlv2.outer：crates/dtnext-rules/src/medal_progress.rs:223-232 rlv2_theme、:404-428 rlv2_bp_level；rlv2 落地后这些勋章可自然点亮。
+- 战斗结算内核：crates/dtnext-rules/src/combat/battle.rs:205/:279 complete_state 解析、:1427-1439 战报字段提取；各类 battleFinish 在 crates/dtnext-shard/src/lib.rs:3681/3706/3720/3770/3774/3778/4064/4269 等已有分发范式，rlv2 可按同构接入（战报 data 解密与 CommonFinishBattleRequest 见 docs/audit/battle.md:230-234）。
+- 勋章回算已读 rlv2.outer：crates/dtnext-rules/src/progression/medal_progress.rs:223-232 rlv2_theme、:404-428 rlv2_bp_level；rlv2 落地后这些勋章可自然点亮。
 - 契约现状：37 条 rlv2 ServiceCode 均 implemented:false（generated.rs:1258-1294），TypeMapping 只有路径+Plain envelope、无 request/response schema（generated.rs:1644-1680）；落地需按 TS schema 或抓包补契约。
 
 ## 6. 缺陷/风险清单（按严重度）
@@ -343,5 +343,5 @@ B16 战斗失败不结算（中）：非 win 直接清 pending 回 WAIT_MOVE（:
 - 参考实现：server/rlv2.py（区间见 §3 表）；单文件存档路径 constants.py:19-22；外置数据 paths constants.py:29-32、46。
 - 参考数据：data/rlv2/event_choices.json、data/user/rlv2.json、data/user/rlv2Settings.json、data/user/rlv2UserSettings.json、config/rlv2Config.json、server/data/rlv2_data.py。
 - 官服协议/抓包整理（第二参考）：D:/develop/DoctorateTs/app/game/modules/roguelike/rlv2.schema.ts:25-363（请求字段）、rlv2.routes.ts:198-923（路由+handler）、response.ts:22-46/72-171（响应节过滤）、:108-132（ro6 zone 映射）；模块文件清单见该目录（battle/map/event/shop/settle 等 70+ 文件）。
-- 本仓：crates/dtnext-data/src/lib.rs:179/195；crates/dtnext-rules/src/medal_progress.rs:223-232/404-428；crates/dtnext-rules/src/battle.rs:205/279/1427-1439；crates/dtnext-shard/src/lib.rs:3681-4269；crates/dtnext-contract/src/generated.rs:1258-1294/1644-1680。
+- 本仓：crates/dtnext-data/src/lib.rs:179/195；crates/dtnext-rules/src/progression/medal_progress.rs:223-232/404-428；crates/dtnext-rules/src/combat/battle.rs:205/279/1427-1439；crates/dtnext-shard/src/lib.rs:3681-4269；crates/dtnext-contract/src/generated.rs:1258-1294/1644-1680。
 - 相关文档：docs/audit/battle.md:230-234（战报 data 解密）；docs/design.md:1666（rlv2.outer 勋章依赖说明）；docs/DEVELOP.md:72（event_choices 格式）。
