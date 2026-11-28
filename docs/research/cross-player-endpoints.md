@@ -102,7 +102,7 @@
 
 ### 3.2 本仓现状
 
-- 规则：`crates/dtnext-rules/src/clue.rs:787-841` `send_clue`/`send_clue_inner`：从**自己** ownStock 移除线索，`clue["uid"]=friend_id`、`ts=now+expiry`，push 进**自己**的 receiveStock，再 `+transfer_bonus` 社交点、推进 SendClue 任务。`:844-870` send_clue_auto 取 ownStock 第一条、friend_id 用线索自身 uid。
+- 规则：`crates/dtnext-rules/src/base/clue.rs:787-841` `send_clue`/`send_clue_inner`：从**自己** ownStock 移除线索，`clue["uid"]=friend_id`、`ts=now+expiry`，push 进**自己**的 receiveStock，再 `+transfer_bonus` 社交点、推进 SendClue 任务。`:844-870` send_clue_auto 取 ownStock 第一条、friend_id 用线索自身 uid。
 - 接收：`:882-927` receive_clue_to_stock 把 receiveStock 的线索移到 ownStock，按当日次数发 receiveTimeBonus；这部分是"收到别人的线索"的本侧逻辑。
 - 常量：`clue.rs:54-95` / `:98-130` 从内容包 `clue_data` 读 InventoryLimit/OutputBasicBonus/TransferBonus/RecycleBonus/ExpiredDays/ClueTypes，缺省 transfer 20。
 - net：`crates/dtnext-net/src/server.rs:469-506` SendClue/SendClueAuto，请求字段来自 `BuildingMeetingClueAutoSendClueRequest`（clueId/clue_id 兼容 + friendId）。
@@ -134,7 +134,7 @@
 
 ### 4.2 本仓现状
 
-- `/building/visitBuilding`：net 只在"对方是真实好友"时转发 shard（`crates/dtnext-net/src/server.rs:1173-1203`），shard `crates/dtnext-shard/src/lib.rs:5441-5450` 记 WAL OP_VISIT_BUILDING=45 后调 `dtnext_rules::visit_building`（`crates/dtnext-rules/src/meeting_board.rs:436-511`）。规则只给**访问方**加 visitorBonus 信用、限制每日 10 次/同一好友每日 1 次（dnExt.meetingBoard.visitCredit*），**完全没有写被访问方的访客记录**。契约 `contracts/endpoints.json` 的 visitBuilding 响应 `response_layout` 只有 `playerDataDelta`（`crates/dtnext-contract/src/generated.rs:7831-7835` 也只有 delta），客户端类里的 snapshot/visitorList/rewards/notice 都没有返回。
+- `/building/visitBuilding`：net 只在"对方是真实好友"时转发 shard（`crates/dtnext-net/src/server.rs:1173-1203`），shard `crates/dtnext-shard/src/lib.rs:5441-5450` 记 WAL OP_VISIT_BUILDING=45 后调 `dtnext_rules::visit_building`（`crates/dtnext-rules/src/base/meeting_board.rs:436-511`）。规则只给**访问方**加 visitorBonus 信用、限制每日 10 次/同一好友每日 1 次（dnExt.meetingBoard.visitCredit*），**完全没有写被访问方的访客记录**。契约 `contracts/endpoints.json` 的 visitBuilding 响应 `response_layout` 只有 `playerDataDelta`（`crates/dtnext-contract/src/generated.rs:7831-7835` 也只有 delta），客户端类里的 snapshot/visitorList/rewards/notice 都没有返回。
 - `getRecentVisitors`：net `server.rs:1157-1172` 取 `social_friend_profiles`，用 `recent_visitor_entry`（`server.rs:5719-5729`）把好友名片转成访客，`ts = profile.registerTs`（注册时间），与官方"真实访问时间"不符。
 - `getInfoShareVisitorsNum`：`server.rs:1143-1155` 直接返回 `social_friend_ids(uid).len()`——好友数冒充访客数。
 - `getInfoShareReward`：`server.rs:1102-1141` 用好友名片列表当 `validList`，shard/rules 的 `get_info_share_reward`（meeting_board.rs:346-420）按 `friend_count × per_visit` 加 `socialReward.search`；好友越多，白拿信用越多，且列表里的 ts 是注册时间。

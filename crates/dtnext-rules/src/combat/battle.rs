@@ -1041,7 +1041,7 @@ fn stage_start_cond(package: &Package, stage_id: &str) -> Option<StageStartCond>
 /// 编队槽位 → (charId, evolvePhase, level)；槽位为空或 charInstId 不在 troop.chars 时跳过。
 ///
 /// 客户端 wire 是 squad: {slots: [{charInstId, ...} | null]}（battleStart 请求体）。
-pub(super) fn squad_char_stats(state: &mut PlayerState, squad: &Value) -> Vec<(String, i64, i64)> {
+pub(crate) fn squad_char_stats(state: &mut PlayerState, squad: &Value) -> Vec<(String, i64, i64)> {
     let Some(slots) = squad.get("slots").and_then(Value::as_array) else {
         return Vec::new();
     };

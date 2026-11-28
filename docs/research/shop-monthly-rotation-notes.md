@@ -64,7 +64,7 @@
 - s152 首同步的正确行为：**syncData 按存档原样返回，不做月度轮转**（当前 refresh_monthly_shop 首见无月键只记基线，
   已经做到；run.log 最新一跑 shop 已 0 diff）。[实测]
 - 列表端点应承担官方语义：/shop/getLowGoodList 时按当前时间生成当期 N、更新 curShopId/curGroupId/info（与 s152 目标不冲突，因为首同步只走 syncData）。
-  当前 crates/dtnext-rules/src/shop.rs:211-220 的 Low 分支直接 clone 静态表并写 shopEndTime=0, groupsInfo=[], type=0，
+  当前 crates/dtnext-rules/src/economy/shop.rs:211-220 的 Low 分支直接 clone 静态表并写 shopEndTime=0, groupsInfo=[], type=0，
   与官方响应形状不符，也没有当期化。[读码]
 
 ## 三、B 的证据细节
@@ -142,5 +142,5 @@
 - 新号模板：D:/develop/ref/LocalArknights/LocalArknights_rootlocation/data/defaultSyncData.json（+ defaultSyncData_old.json）
 - 参考实现：D:/develop/ref/opendoctoratepy-ex-public/data/shop/shop.json、data/user/user.json；
   D:/develop/ref/DoctoratePy/server/shop.py:216-320（low）、:411-627（high）；D:/develop/DoctorateTs/app/game/modules/shop/logic/low-high.ts:15-90
-- 本仓：crates/dtnext-rules/src/shop_buy.rs:431-498（refresh_monthly_shop）、crates/dtnext-rules/src/shop.rs:201-220（Low 列表形状）、
+- 本仓：crates/dtnext-rules/src/economy/shop_buy.rs:431-498（refresh_monthly_shop）、crates/dtnext-rules/src/economy/shop.rs:201-220（Low 列表形状）、
   crates/dtnext-shard/src/lib.rs:4619、11463（轮转调用点）、docs/design.md:1683-1687

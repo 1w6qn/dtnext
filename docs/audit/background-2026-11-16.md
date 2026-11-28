@@ -11,7 +11,7 @@
 - `contracts/endpoints.json`：该域只有上述路由，`auth=true`，没有注册 GET / PUT。
 - `crates/dtnext-contract/src/generated.rs`：请求解析与响应编码由契约生成。
 - `crates/dtnext-net/src/server.rs`：鉴权、解析请求后发送 `ShardRequest::SetBackground`。
-- `crates/dtnext-rules/src/home.rs`：内容包白名单与玩家解锁校验，唯一业务写入是 `background.selected`。
+- `crates/dtnext-rules/src/account/home.rs`：内容包白名单与玩家解锁校验，唯一业务写入是 `background.selected`。
 - `crates/dtnext-shard/src/lib.rs`：实时与 WAL 操作码 `81` 的重放共用同一规则。
 - PC 原生 `PlayerHomeUnlockStatus.unlockTime` 对应 JSON `unlock`；`HomeBackgroundItemModel.isUnlocked` 根据玩家背景记录生成。实机绑定模型提供已解锁／未解锁对照。
 

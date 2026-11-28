@@ -27,7 +27,7 @@ TOP10 修复优先级（路径 + 一句修法）：
 1. 活动邀请已按实际房间与收件箱实现。参见 [协议说明](../data/03-protocol.md)。
 2. ~~`/social/getFriendAndRequestSendList`（DEV）~~ **已修（第一百一十二切片）**：响应改为 `{friendsList:[{uid,friendAlias}],requestSendIdList:[uid]}`，envelope 改 plain、请求体清空；客户端 `GetFriendAndRequestSendListResponse` 不继承 `PlayerDeltaResponse`。
 3. ~~`/mailCollection/getList`（DEV）~~ **已修（2026-11-16）**：保留正确 wire 键 `collections`/`extra`；改为当前玩家的隐藏收藏账本加已读／已领邮件历史，删除及重启后保留，成功读领时原子写入并推送。官方精确触发时机未证实，见[报告](mailCollection-2026-11-16.md)。
-4. `/user/checkIn` 月卡订阅奖励恒空（DEV）：`crates/dtnext-rules/src/checkin.rs:140` 的 `entry.list("Value")` 改为 `entry.list("Items")`（内容包 `MonthlySubItem` 条目类 `clz_Torappu_MonthlyDailyBonusGroup` 只有 `Items` 无 `Value`）。
+4. `/user/checkIn` 月卡订阅奖励恒空（DEV）：`crates/dtnext-rules/src/account/checkin.rs:140` 的 `entry.list("Value")` 改为 `entry.list("Items")`（内容包 `MonthlySubItem` 条目类 `clz_Torappu_MonthlyDailyBonusGroup` 只有 `Items` 无 `Value`）。
 5. `/user/useRenameCard`（DEV）：返回真实 `evaluate_nick_name` 结果，非 0 时不消耗改名卡（现不管昵称如何都返回 0）。
 6. ~~`/social/getFriendList`（WEAK）~~ **已修（第一百一十二切片）**：`friendAlias` 按请求 `idList` 顺序逐项取、与 `friends` 同序同长；`FriendData` 仍缺 infoShareVisited/clueSendToMe/clueReceiveFromMe/secretarySkinSp/team 等字段（WEAK 保留）。
 7. ~~`/user/buyAp`（WEAK）~~ **已修（第一百一十三切片）**：PRTS 理智页核实为最多恢复至 999 点、若溢出则无法使用，且无每日次数限制 → 改由 `BuyApTimeNoLimitFlag`/`ApBuyThreshold` 数据驱动。
@@ -123,7 +123,7 @@ TOP10 修复优先级（路径 + 一句修法）：
 - `crates/dtnext-social/src/lib.rs`：好友关系/申请/冷却/星标/别名/徽章状态均在 `SocialState.players`；第一百一十五切片补 `BASE_MAX_FRIENDS=115`（接受时双方校验）、`FRIEND_ADD_UID_LIMIT=100`（按 `request_log` 当日 04:00 日界计不同目标）、星标上限参数化；`friend_status` 仍未区分"对方已申请我"（只有 2=好友/1=我已申请/0=其它）。
 - `crates/dtnext-mail/src/lib.rs`：首次访问按配置生成种子邮件，无种子时为空；元信息包含已领／过期邮件，普通领取跳过已领与过期。2026-11-16 已修三类 ID 分流、问卷独立投影、未读空信保护与原子提交；客户端兼容和当前实现边界已验证，未将未实测的官方规则宣称为一致，见[报告](mail-2026-11-16.md)。
 - `crates/dtnext-shard/src/lib.rs`：`sync_data_response:16300` 全量 user+空 delta+缓存；`check_in_response:17714`/`team_collection_reward_response:17738`/`finish_story_response:17841` 均 items+delta；`invite_switch_accept:6374`/`invite_process:6409` 回 result0+delta；`receive_social_point_response:18952` reward 固定 `[]`。
-- `crates/dtnext-rules/src/item.rs`：use_item/useItems 先算产出再扣（配置缺失 fail-closed）、礼包/AP_SUPPLY/consumable/inventory 分派、`grant_ap` 补自然恢复后可超上限；batch 先全量 check 再执行。AP_SUPPLY 只把理智折算写进 delta（`AP_GAMEPLAY`），不再把它塞进响应 `items` —— 参考 `inventory.resolveUseItemRewards` 的 items 只含礼包产出。
+- `crates/dtnext-rules/src/economy/item.rs`：use_item/useItems 先算产出再扣（配置缺失 fail-closed）、礼包/AP_SUPPLY/consumable/inventory 分派、`grant_ap` 补自然恢复后可超上限；batch 先全量 check 再执行。AP_SUPPLY 只把理智折算写进 delta（`AP_GAMEPLAY`），不再把它塞进响应 `items` —— 参考 `inventory.resolveUseItemRewards` 的 items 只含礼包产出。
 
 
 ## 族内补充证据（写文档时逐条核对过）

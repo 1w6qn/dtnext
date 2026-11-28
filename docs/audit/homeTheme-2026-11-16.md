@@ -6,7 +6,7 @@
 
 旧规则只检查主题是否存在于 `display_meta_table.HomeBackgroundData.ThemeList`，不检查玩家解锁。修复前对条件未满足、没有 `unlock` 的 `tm_sui_1` 请求得到 HTTP 200，且 `homeTheme.selected` 被写为该主题；复现后立即恢复原主题。
 
-现在同时要求主题存在、`homeTheme.themes[themeId].unlock > 0`，否则 HTTP 400、状态不变。修改位于 `crates/dtnext-rules/src/home.rs::set_home_theme`，HTTP、分片和 WAL 沿用既有链路。
+现在同时要求主题存在、`homeTheme.themes[themeId].unlock > 0`，否则 HTTP 400、状态不变。修改位于 `crates/dtnext-rules/src/account/home.rs::set_home_theme`，HTTP、分片和 WAL 沿用既有链路。
 
 ## 验证
 

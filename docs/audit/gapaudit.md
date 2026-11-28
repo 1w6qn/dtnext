@@ -24,28 +24,28 @@
 
 - 契约：`ChangeMarkStarRequest{set}`（wire 别名 `chrIdDict`）→ `ChangeMarkStarResponse`，delta；本切片把 `set` 的 `required` 由 false 改为 true（handler 缺失即 400，与契约一致）。
 - 客户端：`Torappu/ChangeStarMarkCharRequest.cs`（`chrIdDict` + `[JsonProperty("set")]`）、`ChangeStarMarkCharResponse : PlayerDeltaResponse`；type-map 原为 null/plain，本切片用 overrides 补齐（类名词序 change**MarkStar** vs Change**StarMark**Char，启发式不命中）。
-- 实现：`crates/dtnext-net/src/server.rs:2023` 解析并拒绝非对象 `set`；`crates/dtnext-rules/src/char_ops.rs:613` 按 charId 找实例写 `troop.chars.<instId>.starMark`；WAL `OP_CHANGE_MARK_STAR=71`（`shard/lib.rs:5862`，重放 `:15664`）。
+- 实现：`crates/dtnext-net/src/server.rs:2023` 解析并拒绝非对象 `set`；`crates/dtnext-rules/src/account/char_ops.rs:613` 按 charId 找实例写 `troop.chars.<instId>.starMark`；WAL `OP_CHANGE_MARK_STAR=71`（`shard/lib.rs:5862`，重放 `:15664`）。
 - 证据：官方抓包成功响应仅 `playerDataDelta.modified.troop.chars.<instId>.starMark`；真实档 `char_002_amiya` 无 `starMark` 字段，置 1 后 delta/持久化正确。
 - 历史探针：23 项全 PASS（置 1/置 0/`chrIdDict` 别名/非对象与坏 JSON 400/未知 charId 空 delta 不动档/字符串值静默忽略/SIGKILL 后保持且可再置 0/无 ERROR）。2026-11-16 已将字符串静默忽略改为整个请求拒绝，并限制整数 0/1；本轮只做正常停服／冷启动与实际 WAL 重放，未重复该历史 SIGKILL 实验，见[报告](char-2026-11-16.md)。
 
 ## 2. `/retro/unlockRetroBlock` — WEAK
 
 - 契约：`RetroUnlockRetroBlockRequest{retroId,blockId}` → `RetroUnlockRetroBlockResponse{result}` + delta；type-map 本就正确。
-- 实现：`crates/dtnext-rules/src/retro.rs:34` 读 `RetroUnlockCost`（缺表回 1）；`:43 unlock_retro_block` 对「未知 block / 已 open / coin<cost」回 false，否则扣 coin 并写 `locked=0/open=1`；`shard/lib.rs:11046` 先规则后 WAL `OP_RETRO_UNLOCK_BLOCK=117`（重放 `:16644`）；响应 `result = if unlocked {0} else {1}`。
+- 实现：`crates/dtnext-rules/src/progression/retro.rs:34` 读 `RetroUnlockCost`（缺表回 1）；`:43 unlock_retro_block` 对「未知 block / 已 open / coin<cost」回 false，否则扣 coin 并写 `locked=0/open=1`；`shard/lib.rs:11046` 先规则后 WAL `OP_RETRO_UNLOCK_BLOCK=117`（重放 `:16644`）；响应 `result = if unlocked {0} else {1}`。
 - 差异：官方抓包成功响应只有 `playerDataDelta`，没有 `result`；CS 类有 `int result` 但省略时为默认 0 ⇒ 多回 `result:0` 属 wire 冗余、客户端默认值一致，记 WEAK。
 - 探针：23 项全 PASS（coin 2→1→0、delta 仅 retro、lock 位翻转、SIGKILL 不双扣、coin=0/重复/未知块 result=1 无 delta、缺 retroId 400、空 retroId 200 result=1、无 ERROR）。
 
 ## 3. `/retro/getRetroTrailReward` — OK（M1 修后）
 
 - 契约：`RetroTrailRewardRequest{retroId,rewardId}` → `RetroTrailRewardResponse{items,playerDataDelta}`；type-map 原为 null/plain，本切片用 overrides 补齐（路由 `getRetroTrailReward` vs 类 `RetroTrailReward*` 词序不同）。
-- 实现：`crates/dtnext-rules/src/retro.rs:132` 按 `retro_table.RetroTrailList[retroId]` 找 `TrailRewardId`/`StarCount`/`StageList`，逐关 `stage.state` clamp 0..3 求和；已领（`retro.trail[retroId][rewardId] != 0`）回空；领取成功才写 flag；WAL `OP_RETRO_TRAIL_REWARD=118`（重放 `:16664`）。
+- 实现：`crates/dtnext-rules/src/progression/retro.rs:132` 按 `retro_table.RetroTrailList[retroId]` 找 `TrailRewardId`/`StarCount`/`StageList`，逐关 `stage.state` clamp 0..3 求和；已领（`retro.trail[retroId][rewardId] != 0`）回空；领取成功才写 flag；WAL `OP_RETRO_TRAIL_REWARD=118`（重放 `:16664`）。
 - 真实档：a001 15 关全 3 星=45 星；1_1..1_5 门槛 10/18/24/30/39，奖励类型 CHAR / VOUCHER_FULL_POTENTIAL / UNI_COLLECTION / FURN / PLAYER_AVATAR。
 - **M1（本切片修复）**：`grant_reward` 只有 FURN/CHAR/… 分支，`UNI_COLLECTION` / `PLAYER_AVATAR` 落到 `inventory_add` ⇒ 1_3 的 `uni_set_pizza` 未展开（16 件家具没到账、inventory 仍被写脏）、1_5 的头像没写 `avatar.avatar_icon`。修法见「4. 奖励类型分派修复」。
 - 探针：修复前 29 项中 5 项确认缺陷；修复后 92 项全绿（见「验证」）。
 
 ## 4. 奖励类型分派修复（M1）
 
-`crates/dtnext-rules/src/grant.rs` 新增两条与参考实现 `inventory.ts:646-676` 同口径的分支：
+`crates/dtnext-rules/src/economy/grant.rs` 新增两条与参考实现 `inventory.ts:646-676` 同口径的分支：
 
 - `PLAYER_AVATAR`：写 `avatar.avatar_icon[id] = { ts: now, src: "other" }`。
 - `UNI_COLLECTION`：读 `item_table.UniCollectionInfo[id].UniqueItem`（打包后实测 55 条收藏包；`uni_set_pizza` 16 条、`Type=15(FURN)`、份数 1..5），按 `ItemType` 枚举名逐条递归 `grant_reward`，份数乘收藏包数量（上限 9999）；缺配置 fail-closed + `warn`。`grant_rewards` 在响应 items 里同样按内容物展开（参考实现 `items:get` 收到的是 uniqueItem 列表）；`retro_trail_reward` 改走 `grant_rewards` 以拿到展开后的 items。
@@ -55,7 +55,7 @@
 ## 5. `/retro/getRetroPassReward` — WEAK
 
 - 契约：`RetroGetPassRewardRequest{retroId,activityId}` → `RetroGetPassRewardResponse{items,playerDataDelta}`；type-map 本切片补齐。
-- 实现：`crates/dtnext-rules/src/retro.rs:173` 恒 `Ok(vec![])`；net `server.rs:5453` 校验请求后直接回空 items + 空 delta。
+- 实现：`crates/dtnext-rules/src/progression/retro.rs:173` 恒 `Ok(vec![])`；net `server.rs:5453` 校验请求后直接回空 items + 空 delta。
 - 数据源核查：2.7.71 CS 无 `retroData`；内容包 `ActivityTable/ActivityDetailTable` 无 `RetroData` 字段；参考实现 `retro-manager.ts:169-210` 读 `ActivityTable.activity[].retroData.rewards` 但当前内容包没有该数据 ⇒ 无数据源，空实现且无副作用，记 WEAK；未来内容包出现 retroData 需补真实读取。
 - 探针：10 项全 PASS（响应键恰 `[items,playerDataDelta]`、items=[]、delta 空、state/WAL 不变、未知 id 200 空、缺字段 400、坏 JSON 400）。
 

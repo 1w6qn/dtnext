@@ -18,7 +18,7 @@
    （R-1786877177293-0081，见 `app/game/modules/activities/arkhub/logic.ts:158-185`）。【文档】
    → 合理解释是**按活动懒播种、按活动事件推进**；具体首次播种时机未一手验证【未验证】。
 4. **本仓库现状是"盲发兜底"**：`confirm_data_only_mission` 只按 `ActivityTable.MissionData` 找奖励，
-   不校验 `ACTIVITY` 桶里是否有该任务、进度是否已满（`crates/dtnext-rules/src/mission.rs:2154-2197`；
+   不校验 `ACTIVITY` 桶里是否有该任务、进度是否已满（`crates/dtnext-rules/src/progression/mission.rs:2154-2197`；
    审计 `docs/audit/mission.md:122-130` 已列为风险：客户端传任意未完成任务 id 也会发奖）。【读码】
 5. **建议分两期**：
    - Phase 1（不依赖任何活动系统，0.5–1 天）：不播种；把活动任务领取收紧为
@@ -86,7 +86,7 @@
   组列表，再把其中 state==2 的 id 发给 `/activity/confirmActivityMission`
   （`Torappu.Activity.Act3D5/Act3D5Entry.cs:404-458`，请求构造 `:440-443`）。
 - 参考实现记录的另一条路径：客户端 `/mission/confirmMultiGroupMissionList` 传 `missionIds`
-  也会触发活动任务领取（`docs/design-spec.md:2137`、`crates/dtnext-rules/src/mission.rs:2385-2416` 的注释与抓包记录 R-1786877191677-0085）。
+  也会触发活动任务领取（`docs/design-spec.md:2137`、`crates/dtnext-rules/src/progression/mission.rs:2385-2416` 的注释与抓包记录 R-1786877191677-0085）。
 - 参考实现 TS 对响应字段的修正记录：`items` 是客户端"获得奖励"提示读取的字段
   （`app/game/modules/activities/milestone/contract.ts:81-92`）；请求 schema 兼容
   `missionIds/missionIdList`、`groupId/missionGroupId`、可选 `activityId`
@@ -205,7 +205,7 @@
 4. 可领取态 = `state:2` + `progress[0].value >= target`；领取后 `state:3`。
 5. 领取必须有校验：有 entry 且进度满；无 entry 不允许发奖（Phase 1 即可落地）。
 
-### 5.2 数据源 helper（加在 `crates/dtnext-rules/src/mission.rs`）
+### 5.2 数据源 helper（加在 `crates/dtnext-rules/src/progression/mission.rs`）
 
 读法先例：`crates/dtnext-rules/src/multiplayer/vec_break.rs:59-100`（`root_record` + `record(ACTIVITY_TABLE,"BasicInfo",id)`）、
 `mission.rs:37-39`（常量）、`mission.rs:2085-2099`（MissionData 遍历）。
@@ -257,7 +257,7 @@ fn seed_activity_missions(state, pkg, act_id, now) -> usize {
   `ArkhubCreatureCollection/Captured/Exchange/PassDexBattle/PublishPixelArt/CollectPixelArt` → param[2]
   （与 `unlockActivity.ts:159-177` 的 `arkhubMissionTarget` 对齐，字段语义需按 param 实测）。
 - `ArkodcRewardGroupAtLeast` → param[3]。
-- 理想城专属任务由[圆形广场规则](../../crates/dtnext-rules/src/mission/act20side.rs)处理，完成记录按期保存，领取沿用活动任务接口。其他未接入的活动模板返回 None。
+- 理想城专属任务由[圆形广场规则](../../crates/dtnext-rules/src/progression/mission/act20side.rs)处理，完成记录按期保存，领取沿用活动任务接口。其他未接入的活动模板返回 None。
 
 > 当前 `activity_table` 的 `MissionGroup.Rewards` 在样本（act1arkhub/act53side/act55side）里均为
 > 空数组；组奖励若出现，走 `/activity/confirmActivityMissionGroup`（§5.5），别写进 mission.missionGroups。
@@ -390,7 +390,7 @@ fn confirm_data_only_mission(...) {
   - `D:/develop/DoctorateTs/data/excel/activity_table.json`（basicInfo 327 / missionGroup 130 / missionData 3701）
   - `D:/develop/DoctorateTs/data/user/databases/1.json`（ACTIVITY 0 条；lastOnlineTs=1786248546）
 - 本仓库
-  - `crates/dtnext-rules/src/mission.rs:36-48,78-94,161-195,396-452,619-676,714-802,1729-1765,2085-2197,2329-2416`
+  - `crates/dtnext-rules/src/progression/mission.rs:36-48,78-94,161-195,396-452,619-676,714-802,1729-1765,2085-2197,2329-2416`
   - `crates/dtnext-rules/src/multiplayer/vec_break.rs:39-100,191-195`
   - `crates/dtnext-shard/src/lib.rs:4557-4592`（syncData 调 refresh_missions）
   - `docs/audit/mission.md:21,36-44,75,122-130`

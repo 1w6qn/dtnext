@@ -17,7 +17,7 @@
 ### 1.1 口径与数字
 
 - 内容包 `medal_table.medalList`：**1679 枚**勋章；**174 个非空 Template** + **80 枚空 Template**（集齐章，已支持）。
-- 「引擎已支持」判据：模板名以字符串常量出现在 `crates/dtnext-rules/src/medal_progress.rs`（slice138 时点，模板常量 + match 分支）。
+- 「引擎已支持」判据：模板名以字符串常量出现在 `crates/dtnext-rules/src/progression/medal_progress.rs`（slice138 时点，模板常量 + match 分支）。
 - 据此复算：**已支持 77 模板；未支持 97 模板 / 208 枚 / 真实档已达成 90 枚**（达成 = `medal.medals[id].fts > 0`）。
 - 逐模板数据见 `tmp/mb3/medals.tsv`（RAW：id/template/params/preLen/rewardLen）、`tmp/mb3/unsupported.json`（n/ach/paramVariants/samples）、`tmp/mb3/meta.json`（getMethod）。
 
@@ -47,7 +47,7 @@
 
 ### 1.5 设计前提（为什么新增静态回算对真实档安全）
 
-- `refresh_medals` 对 `fts > 0` 的勋章直接 `continue`（`crates/dtnext-rules/src/medal_progress.rs:2106-2109`），**已达成勋章 val 冻结**（官服真实值如 66/30 不会被回算覆盖）。
+- `refresh_medals` 对 `fts > 0` 的勋章直接 `continue`（`crates/dtnext-rules/src/progression/medal_progress.rs:2106-2109`），**已达成勋章 val 冻结**（官服真实值如 66/30 不会被回算覆盖）。
 - 存档无条目且回算 `progress < target` 时跳过、不建条目（`medal_progress.rs:2148-2152`），因此 `rogue_5/6` 的空数据不会凭空造出进度条目。
 - 等价地：静态回算分支只可能「点亮真实档本应点亮但缺条目」的章，已达成章零差异。
 
@@ -189,8 +189,8 @@
 | CharEvolvePhase | 2/0 | `[charId, 精英化阶段]` | `troop.chars[].charId` + `evolvePhase` | 存在该 charId 且 evolvePhase >= param[1] ⇒ 1，target 1 |
 | GainSixStarGroupPoint | 6/0 | `[main_15/16/17, 积分]` | `dungeon.sixStar.groups[<章节>].point`（参考 dungeon.ts:5-9/116-146；映射见 `StageTable.sixStarMilestoneInfo`，键恰为 main_15/16/17） | progress = 组 point，target = param[1] |
 
-- **收益**：3 个模板从「未支持」转「支持」；真实档 5 枚已达成（`medal_growth_skill_01..05`，冻结零风险），`medal_growth_skill_06` 现有 val `[[134,200]]` 可直接对拍；`CharSkillCount` 的获得路径已存在——`upgradeSkill` 会写 `troop.chars[].mainSkillLvl`（`crates/dtnext-rules/src/char_ops.rs:265,290`），下一次 syncData 即回算推进。`CharEvolvePhase` 的获得路径同样已存在（`evolveChar` / `evolveCharUseItem` 写 `evolvePhase`）。
-- **成本 S**：`crates/dtnext-rules/src/medal_progress.rs:1353` 的 `evaluate_progress` 新增 3 个分支，约 45–70 行；`GainSixStarGroupPoint` 需新增一个惰性 `dungeon.sixStar` 快照（或逐条读取，量极小）。**不改 net / shard / 契约，无新落盘件**。注意 `CharEvolvePhase` 的 `param[0]` 是干员 id 而不是目标数量——参考实现曾按 `parseInt(param[0])` 取目标导致 NaN 永不可得（`D:/develop/DoctorateTs/app/game/modules/medal/handlers/growth.ts:401-426` 的修复注释）。
+- **收益**：3 个模板从「未支持」转「支持」；真实档 5 枚已达成（`medal_growth_skill_01..05`，冻结零风险），`medal_growth_skill_06` 现有 val `[[134,200]]` 可直接对拍；`CharSkillCount` 的获得路径已存在——`upgradeSkill` 会写 `troop.chars[].mainSkillLvl`（`crates/dtnext-rules/src/account/char_ops.rs:265,290`），下一次 syncData 即回算推进。`CharEvolvePhase` 的获得路径同样已存在（`evolveChar` / `evolveCharUseItem` 写 `evolvePhase`）。
+- **成本 S**：`crates/dtnext-rules/src/progression/medal_progress.rs:1353` 的 `evaluate_progress` 新增 3 个分支，约 45–70 行；`GainSixStarGroupPoint` 需新增一个惰性 `dungeon.sixStar` 快照（或逐条读取，量极小）。**不改 net / shard / 契约，无新落盘件**。注意 `CharEvolvePhase` 的 `param[0]` 是干员 id 而不是目标数量——参考实现曾按 `parseInt(param[0])` 取目标导致 NaN 永不可得（`D:/develop/DoctorateTs/app/game/modules/medal/handlers/growth.ts:401-426` 的修复注释）。
 - **probe 断言点**（真实档 + 构造副本）：
   1. 真实档 `syncData` 一次：`medal.medals` 全 1679 枚逐条 `{val,fts,rts}` 与基线**零差异**；`medal_growth_skill_06` 保持 `[[134,200]]`、`fts=-1`（134 为回算对拍值）；`medal_growth_skill_07` 不新建条目（134 < 300）。
   2. 构造副本 A：把全部 317 名干员 `mainSkillLvl` 改为 7 ⇒ sync 后 `medal_growth_skill_06` 变 `[[317,200]]` 且 `fts=frozen`；`medal_growth_skill_07` 新建 `[[317,300]]` 且点亮；已达成 5 枚 fts 不变。
@@ -284,6 +284,6 @@
    - `meta.json`：97 模板的 getMethod 列表；
    - `dump_out.txt`：dump 原始输出。
    临时 dump example `crates/dtnext-data/examples/tmp_medal_dump_mb3.rs` 已在交付前删除（任务要求）；重建时按上述字段路径即可。
-3. 支持判定：`grep -n '"<模板名>"' crates/dtnext-rules/src/medal_progress.rs`，命中即视为已支持（再核对是否在 `evaluate`/`evaluate_progress` 分支内）。
+3. 支持判定：`grep -n '"<模板名>"' crates/dtnext-rules/src/progression/medal_progress.rs`，命中即视为已支持（再核对是否在 `evaluate`/`evaluate_progress` 分支内）。
 4. 档位复核：按本报告 §1.2 分档逐条读数据来源；A 类公式均可用真实档/构造副本复算（见 §3 断言点）。
 5. 活动/沙盒/桩端点依赖复核：`crates/dtnext-contract/src/generated.rs`（契约 implemented 位）+ `crates/dtnext-shard/src/lib.rs`（桩实现）+ `D:/develop/DoctorateTs/app/game/modules/activities/`（参考实现路由/存档模型）。

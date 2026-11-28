@@ -18,7 +18,7 @@
 - `meta.json`：`accountId=8c3d577f-774f-4116-9d21-75e2281b122c`，`uid=230847132`，`at=2026-11-12T03:33:07.871Z`（本地 `2026-11-12 11:33:07 +08`），客户端 `2.7.91`，资源 `26-11-06`。
 - 响应文件：[highGoodList.json](D:/develop/DoctorateNext/tmp/off2/8c3d577f-774f-4116-9d21-75e2281b122c/highGoodList.json)、`classicGoodList.json`、`lowGoodList.json`、`epgsGoodList.json`、`repGoodList.json`、`socialGoodList.json`、`gpGoodList.json`、`assistReport.json`、`recentVisitors.json`、`infoShareNum.json`。
 - 内容包：`D:/develop/DoctorateNext/data/pkg/7b477ef37290279afe6453925b661b3fb9f882d5934cb8e0e3d204ed2627d793/`（`schema.json` + `tables/*.fbo` + `index/*.idx`）。本文的容器计数来自 `manifest.json` 索引；`ShopRelateInfoList` 和 GP 目录覆盖来自直接解析 FBO。
-- 本仓夹具：`D:/develop/DoctorateNext/data/shop/*.json`；本仓逻辑：`D:/develop/DoctorateNext/crates/dtnext-rules/src/shop.rs`、`credit_shop.rs`。
+- 本仓夹具：`D:/develop/DoctorateNext/data/shop/*.json`；本仓逻辑：`D:/develop/DoctorateNext/crates/dtnext-rules/src/economy/shop.rs`、`credit_shop.rs`。
 - 证据分级：**【A】** 官服抓包/官服存档/内容包直接解析；**【B】** 客户端 2.7.71 反编译类或参考实现；**【C】** 推断或未验证。
 
 ## 2. 共同响应骨架
@@ -192,7 +192,7 @@
 
 ## 6. 与本仓 `data/shop/*.json` 的逐端点对比
 
-本仓夹具加载自 `crates/dtnext-rules/src/shop.rs:110-190`（12 份静态售卖表），`list_body` 在 `:209-311`。夹具是旧抓包快照，不是内容包生成物。
+本仓夹具加载自 `crates/dtnext-rules/src/economy/shop.rs:110-190`（12 份静态售卖表），`list_body` 在 `:209-311`。夹具是旧抓包快照，不是内容包生成物。
 
 | 端点 | 抓包本次 | 本仓夹具 | goodId 交集 | 关键差异 |
 |---|---|---|---|---|
@@ -336,8 +336,8 @@ for offset in [0i64, -86_400, -172_800, -345_600] {
 
 ## 10. 附：关键文件/行号索引
 
-- 本仓商店读逻辑：`crates/dtnext-rules/src/shop.rs:209-311`（`list_body`）、`:229-249`（High/Classic retain）、`:219-228`（Low 默认值）、`:272-284`（EPGS/REP）、`:313-437`（GP）、`:591-597`（窗口过滤）。
-- 信用商店：`crates/dtnext-rules/src/credit_shop.rs:433-485`（`social_good_list`）、`:342-431`（随机物资/折扣）、`:152-155`（`SOCIAL<YYYYMMDD>`）。
+- 本仓商店读逻辑：`crates/dtnext-rules/src/economy/shop.rs:209-311`（`list_body`）、`:229-249`（High/Classic retain）、`:219-228`（Low 默认值）、`:272-284`（EPGS/REP）、`:313-437`（GP）、`:591-597`（窗口过滤）。
+- 信用商店：`crates/dtnext-rules/src/economy/credit_shop.rs:433-485`（`social_good_list`）、`:342-431`（随机物资/折扣）、`:152-155`（`SOCIAL<YYYYMMDD>`）。
 - 助战报告：`crates/dtnext-shard/src/lib.rs:19440-19451`（4 个空报告）；契约布局：`contracts/endpoints.json` 的 `building/getAssistReport`（`reports` + `playerDataDelta`）。
 - 内容包：`data/pkg/7b477.../schema.json`（`clz_Torappu_ShopClientData` 14 字段、`clz_Torappu_ItemData.ShopRelateInfoList`）、`manifest.json`（索引计数）、`tables/shop_client_table.fbo`、`tables/item_table.fbo`。
 - 抓包元数据：`tmp/off2/8c3d577f-774f-4116-9d21-75e2281b122c/meta.json`（probes 的 5 条 400 证据 + 10 条成功响应字节数）。

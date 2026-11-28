@@ -271,7 +271,7 @@ BUG=会造成可见错误结果（多发/少发/永久不可用）；MISSING=整
   内容包 `shop_client_table.LimitedShopSchedule`（27 条池→`LMTGSId`/`StartTime`/`EndTime`）0 引用 → 当期池契约买不到东西。
 - 语义：限定商店只展示当期 LIMITED 池商品，商品代币 = 当期池寻访数据契约；内容包只给「池 → 契约」映射，商品清单需按卡池详情生成。
   当期池取窗口覆盖 now 的一期、空档回退最近已开放一期；本池 UP 六星各 300 契约、UP 五星各 75 契约、历史限定六星最多 4 个各 300 契约。
-- 实现：新增 `crates/dtnext-rules/src/limited_shop.rs`；`GachaTables` 加 `limited_pools`/`current_limited_pool`；
+- 实现：新增 `crates/dtnext-rules/src/economy/limited_shop.rs`；`GachaTables` 加 `limited_pools`/`current_limited_pool`；
   `/shop/getLMTGSGoodList` 与 `buyLMTGSGood` 共用同一份清单（列表与购买同源），静态表只保留当期池前缀并按 goodId 去重。
 - 验证：真实存档 + 冻结 1762500000（`LIMITED_67` 窗口内）38 项断言全绿（A25 + WAL 重放 4 `pending_records=8`、stderr 0 + 空档回退 `LIMITED_64` 9）；
   getLMTGSGoodList p50 0.83 / p95 1.88ms、buyLMTGSGood 0.87 / 3.05ms。
@@ -314,7 +314,7 @@ BUG=会造成可见错误结果（多发/少发/永久不可用）；MISSING=整
 - 语义：开局条件要求编队干员 charId 匹配且 `evolvePhase>=need`，`IsNotPass` 只在未通关时校验；保护期 zone 覆盖 now 则不扣理智
   （`isApProtect=1`/`inApProtectPeriod=true`，`apFailReturn` 仍回 21、实退 0）；战力提示按「精英1/精英2 LV.n」与编队 `evolvePhase/level` 比较，
   只置 `notifyPowerScoreNotEnoughIfFailed` 不拒绝。
-- 实现：`crates/dtnext-rules/src/battle.rs` 新增 `STAGE_START_CONDS_CONTAINER`/`AP_PROTECT_ZONE_CONTAINER`、`StandardBattleStage.danger_level` 与
+- 实现：`crates/dtnext-rules/src/combat/battle.rs` 新增 `STAGE_START_CONDS_CONTAINER`/`AP_PROTECT_ZONE_CONTAINER`、`StandardBattleStage.danger_level` 与
   `stage_start_cond`/`squad_char_stats`/`ap_protect_period`/`danger_level_number`/`power_score_not_enough`；`battle_start` 被拒零副作用；shard 侧三字段已透传。
 - 审计 battle MISSING-2 改判 OK：CS `UnlockStageFogResponse` 只继承 `PlayerDeltaResponse` 无字段、`PlayerDungeon` 无迷雾字段
   （`D:/develop/DoctorateTs/docs/cs-annotations/types/Torappu-协议与数据-字段类型契约.md:15775-15778`），迷雾由客户端本地维护，参考实现同为 no-op，空 delta 即正确。
@@ -357,7 +357,7 @@ BUG=会造成可见错误结果（多发/少发/永久不可用）；MISSING=整
 
 - 审计面：mission 6 + medal 2 的判定**不变**（仍 **145/82/24/10/14 = 275**，未覆盖 35）；本切片补的是勋章引擎的**模板覆盖**，属实现缺口而非路由判定变更。
   详见 [mission.md](mission.md) 细节 5。
-- 现状：`crates/dtnext-rules/src/medal_progress.rs` 原覆盖 23 个 `template`；内容包 1679 枚勋章共 175 个标签，未覆盖里最大的一族是危机合约——
+- 现状：`crates/dtnext-rules/src/progression/medal_progress.rs` 原覆盖 23 个 `template`；内容包 1679 枚勋章共 175 个标签，未覆盖里最大的一族是危机合约——
   `CrisisV2NodeSome` 25 / `CrisisTaskSome` 24 / `CrisisV2DimScoreTotal` 15 / `CrisisUnlockPermRuneSome` 12 / `CrisisV2DimScoreSome` 5（81 枚进度恒 0）。
 - 口径（参考 DoctorateTs `medal/handlers/crisis.ts`、`crisis/crisis-v2.ts`、`crisis/crisis-v2-score.ts`、`crisis/crisis-v1-claims.ts:136-160`，官服存档对拍校准）：
   节点族达成 = 存档 `state ≥ 1`（主测试地 `permanent.{challenge,runePack,reward.<id>.state}`、轮换图 `temporary.<map>.challenge`，主测试地 mapId 由 `pack_*`/`reward_*` 节点反推）；
@@ -770,7 +770,7 @@ BUG=会造成可见错误结果（多发/少发/永久不可用）；MISSING=整
 ## 四之七十五、第一百五十五切片（加工站资源点生产端与 &bd 倍率族）
 
 - 性质：审计切片，修 building DEV-5；判定 `/building/workshopSynthesis` DEV→OK；building 计数 50/11/4/0/2 → **51/11/3/0/2**，合计 177/94/16/8/13 → **179/94/14/8/13**（与第一百五十三切片合并后口径）。
-- 修法（`crates/dtnext-rules/src/resource_points.rs` +295/−27、`workshop_synth.rs` +19/−7）：补齐办公室「每个招募位（额外位 = 办公室等级）」与控制中枢「每个 `<$cc.g.sui>` 岁干员进驻在宿舍/活动室以外设施 → `bd_b1+5`，最多 5 名」两族生产端；重写消费句式识别（富文本步长 / 纯数字 / 「每拥有」/关键词包裹），修掉 6 条把消费或阈值误判为产出的技能（`manu_prod_bd[000]`、`manu_prod_spd&limit&bd`、`trade_ord_spd&limit&bd`、`meet_spd_bd[001]`、`manu_prod_spd_bd[100]`、frost 阈值段），补齐 `，同时` 分句；新增通用 `resource_point_scaled_percent` 供加工站与概率副产物复用。
+- 修法（`crates/dtnext-rules/src/base/resource_points.rs` +295/−27、`workshop_synth.rs` +19/−7）：补齐办公室「每个招募位（额外位 = 办公室等级）」与控制中枢「每个 `<$cc.g.sui>` 岁干员进驻在宿舍/活动室以外设施 → `bd_b1+5`，最多 5 名」两族生产端；重写消费句式识别（富文本步长 / 纯数字 / 「每拥有」/关键词包裹），修掉 6 条把消费或阈值误判为产出的技能（`manu_prod_bd[000]`、`manu_prod_spd&limit&bd`、`trade_ord_spd&limit&bd`、`meet_spd_bd[001]`、`manu_prod_spd_bd[100]`、frost 阈值段），补齐 `，同时` 分句；新增通用 `resource_point_scaled_percent` 供加工站与概率副产物复用。
 - `&bd` 倍率族：内容包 778 条 buff 中 19 条含 `&bd`，**全部不是 WORKSHOP 配方技能**（WORKSHOP 109 条内 0 实例）⇒ 按「数据无实例不发明」跳过；加工站唯一资源点消费是 frost，静态探针实测倍率 1.5/1.55/1.6/1.65/1.7 五档。
 - 任务事件：分片层实时（`lib.rs:10884/10892`）与 WAL 重放（`:20184/20192`）本就接线，本切片只补探针证据（`guide_31=1`、`sub_30=300`，事件不夹 target）。
 - 验证：`tmp/s155/probe.mjs` **90 PASS / 0 FAIL**（静态语义 43 + 服务端 A/B/C）——真实档首同步 building/inventory 逐字节零差异且不产生 `dnExt`；HIRE Lv3/Lv1 投影 `bd_a1_a1`=30/10 且 unassign 归 0；霜华+战车+4 名 ussg 跑 `times=300` → `guide_31=1`/`sub_30=300`、gold −240000、ap −108000000、副产物 47/300（rate 0.157）；kill -9 重启 building/inventory/mission 全一致不双发；PERF sync p50 23ms/p95 26ms、assign p95≤10ms、单次合成 p95 3ms。
@@ -817,7 +817,7 @@ BUG=会造成可见错误结果（多发/少发/永久不可用）；MISSING=整
 
 - 性质：审计切片，修 economy DEV `/gacha/tenAdvancedGacha`（固定扣 `TKT_GACHA_10`、不识别限定券）；判定 DEV→OK。
 - 数据：`gacha_table.LimitTenGachaItem` 26 条（只有 `ItemId`/`EndTime`），26/26 券唯一映射一个 LIMITED 池且券 `EndTime` 与池 `EndTime` 逐值相等（`LIMITED_TKT_GACHA_10_6701`↔`LIMITED_67_0_1`↔1763150399）；`LIMITED_16_0_1` 无券回退；9 个 LINKAGE 池 `LMTGSID` 为空。官方客户端 `RecruitSlideState.cs:957-981` 十连一律 `useTkt=CombineTenTicket(9)+itemList`。
-- 修法（仅 `crates/dtnext-rules/src/gacha.rs` +129/−6）：`GachaTables.limit_ten` 读表；`limited_ten_ticket` 按池 `LMTGSID` 去 `LMTGS_COIN_` 后缀匹配券 + `now<=EndTime`；`useTkt=2` 优先限定券、无则回退普通券；`useTkt=9/4` 的 itemList 逐项白名单（只放行抽卡货币；限定券须表内+未过期+匹配当前池），整单价值校验 ≥10 抽；live 与 WAL 重放共用同一函数。
+- 修法（仅 `crates/dtnext-rules/src/economy/gacha.rs` +129/−6）：`GachaTables.limit_ten` 读表；`limited_ten_ticket` 按池 `LMTGSID` 去 `LMTGS_COIN_` 后缀匹配券 + `now<=EndTime`；`useTkt=2` 优先限定券、无则回退普通券；`useTkt=9/4` 的 itemList 逐项白名单（只放行抽卡货币；限定券须表内+未过期+匹配当前池），整单价值校验 ≥10 抽；live 与 WAL 重放共用同一函数。
 - 验证：`tmp/s160/probe.mjs` **79 PASS / 0 FAIL**（10 case：真实档零差异、限定券优先/回退、跨池/过期/非货币/少付 400、`now==EndTime` 边界、普通池、WAL kill -9 不翻倍不丢）；Lead 独立复跑 79/0；build 0 warning、契约不变。
 - 未验证：无券时 `useTkt=2` 扣普通券的官服口径未知；同窗口多限池可能 400（当前包单限池）；LINKAGE 券不做时间窗。
 
@@ -925,7 +925,7 @@ BUG=会造成可见错误结果（多发/少发/永久不可用）；MISSING=整
 
 - 范围：`/char/changeMarkStar` 与 `/retro/{unlockRetroBlock,getRetroTrailReward,getRetroPassReward}`（对账时发现 summary 旧口径只报 rlv2 4 条未覆盖，实际还漏了这 4 条）。新增审计文档 `gapaudit.md`。
 - 判定：**2 OK / 2 WEAK / 0 DEV / 0 BUG / 0 MISSING**（retro 3 = 1 OK / 2 WEAK，char 1 = 1 OK）。OK = changeMarkStar（wire/delta/持久化/WAL 与官方抓包一致）、getRetroTrailReward（门槛/幂等/重放正确，M1 修复后奖励落点正确）；WEAK = unlockRetroBlock（成功响应多 `result:0`，客户端默认值无害）、getRetroPassReward（当前内容包无 `retroData` 数据源，恒空且无副作用）。审计面 312 → **316 行 = 201 OK / 101 WEAK / 1 DEV / 0 BUG / 13 MISSING**，implemented 314 条全部覆盖。
-- 必须修 M1（已修）：`crates/dtnext-rules/src/grant.rs` 的 `grant_reward` 缺 `UNI_COLLECTION` / `PLAYER_AVATAR` 分支，二者落到 `inventory_add` —— 回溯轨迹 1_3 的 `uni_set_pizza` 未展开 16 件家具、1_5 的头像未写 `avatar.avatar_icon`，且 inventory 被写脏。修法按参考实现 `inventory.ts:646-676`：PLAYER_AVATAR 写 `{ts,src:"other"}`；UNI_COLLECTION 读 `item_table.UniCollectionInfo[id].UniqueItem`（实测 55 条、`uni_set_pizza` 16 条 `FURN`）逐条递归发放并在响应 items 展开；`retro_trail_reward` 改走 `grant_rewards`。影响任务/邮件/活动等所有奖励管线。
+- 必须修 M1（已修）：`crates/dtnext-rules/src/economy/grant.rs` 的 `grant_reward` 缺 `UNI_COLLECTION` / `PLAYER_AVATAR` 分支，二者落到 `inventory_add` —— 回溯轨迹 1_3 的 `uni_set_pizza` 未展开 16 件家具、1_5 的头像未写 `avatar.avatar_icon`，且 inventory 被写脏。修法按参考实现 `inventory.ts:646-676`：PLAYER_AVATAR 写 `{ts,src:"other"}`；UNI_COLLECTION 读 `item_table.UniCollectionInfo[id].UniqueItem`（实测 55 条、`uni_set_pizza` 16 条 `FURN`）逐条递归发放并在响应 items 展开；`retro_trail_reward` 改走 `grant_rewards`。影响任务/邮件/活动等所有奖励管线。
 - 契约元数据：overrides 30 → 34 条（补 changeMarkStar / retro 两条 / storyreview trailReward，修掉 storyreview.md R5 的后缀误配）；`/char/changeMarkStar` 的 `set` required false → true；重生成 type-map（348 paths / 195 both / 144 unmatched / 34 overrides）与 generated.rs。
 - 关联缺口：**retro 初始化 seeding 缺失**（fresh 无 `user.retro`；内容包 `InitRetroCoin=2`/`RetroCoinPerWeek=3` 指明初值），建议另立 MISSING 切片。
 - 验证：`tmp/gapaudit/probe.mjs` 92/0（修前 87 PASS + 5 缺陷确认）；回归 s176 51/0、s174 54/0、s175 19/0；build all-targets 与 release 0 warning；type-map/contract -Check up to date。

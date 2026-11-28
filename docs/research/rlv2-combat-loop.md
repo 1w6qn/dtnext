@@ -360,7 +360,7 @@ NONE=-1、GAME_INIT_MODE_RELIC=0、GAME_INIT_TEAM=1、GAME_INIT_RELIC=2、GAME_I
 
 - crates/dtnext-rules/src/rlv2.rs：create_game:85、choose_initial_relic:288、choose_initial_recruit_set:415、give_up_game:520、finish_event:550、confirm_predict:622、pending_event:1517、current_theme:1526；无 move/battle/choose/finish 逻辑。
 - crates/dtnext-rules/src/rlv2_map.rs：generate_zone:95（仅 zone==1）；grid_rogue2:389、grid_rogue3:441；节点字段 index/pos/next/type/stage?/visibility?/zone_end?，不写 fts。四路由需要补「按 to 移动/取节点 stage/写 fts」与「finish 后展开节点」。
-- crates/dtnext-rules/src/battle.rs：battle_start:1188、battle_start_checked:1202、battle_start_replay:1352、report_fields:1421、battle_finish:1463、battle_finish_replay:1819。battle_finish 依赖 ext_get ["battle",PENDING_BATTLE]、stage_table/dungeon、ap/演习/掉落，不能直接用于 rlv2；:1487 的解密调用与 :1490 的 battleId 校验可借鉴。
+- crates/dtnext-rules/src/combat/battle.rs：battle_start:1188、battle_start_checked:1202、battle_start_replay:1352、report_fields:1421、battle_finish:1463、battle_finish_replay:1819。battle_finish 依赖 ext_get ["battle",PENDING_BATTLE]、stage_table/dungeon、ap/演习/掉落，不能直接用于 rlv2；:1487 的解密调用与 :1490 的 battleId 校验可借鉴。
 - crates/dtnext-rules/src/game_modes/tower.rs：login_time_of:1317、decrypt_battle_data:1322（pub(crate)；需要时可提 pub 或复制）。复用它可避免重复实现 AES key/IV 逻辑。
 - 状态存储：rlv2 current 在 player 对象内（与开局链一致）；战斗快照可放 dnExt（[rlv2,battle] 等），随 WAL/快照持久；battleId/开战 ts 必须与 WAL 重放一致，不能在重放时重新取 now。
 
