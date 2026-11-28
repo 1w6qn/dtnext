@@ -19,8 +19,6 @@
 //! - 离解复合缺外置货单时按公开活动货单补齐；三期主线活动商店按来源期限发小样。
 //! - 先在隔离状态完成校验、精确计价和严格发奖；缺少定义或期限的奖励拒绝整单。
 //!   分片编码响应并成功追加 shopVersion:2 结果收据后提交，恢复不重算奖励或勋章。
-//! - get_good_list_replay/buy_good_replay 只保留历史无版本 op189/190 的恢复语义；
-//!   完成旧 WAL 迁移、确认不再需要恢复后方可移除。
 
 mod act13side;
 mod act19side;
@@ -46,7 +44,7 @@ use serde_json::{json, Map, Value};
 use crate::act27side::event as volcano_event;
 use crate::act42side::economy as act42side_economy;
 use crate::blob_source::{BlobSource, DirSource};
-use crate::grant::{grant_rewards, RewardBundle};
+use crate::grant::RewardBundle;
 use crate::RuleError;
 
 mod casimir;
@@ -61,7 +59,6 @@ const FILE_TEMPLATE_SHOP: &str = "templateShop.json";
 /// 存档分区。
 pub const ROOT: &str = "tshop";
 /// 历史 WAL 的枢纽店币镜像；新请求通过内容包活动映射。
-const ARKHUB_SHOP_ID: &str = "shop_act1arkhub";
 const ACT11D0_SHOP_ID: &str = "shop_act11d0";
 const ACT5SRE_SHOP_ID: &str = "shop_act5sre";
 const ACT12_ORIGINAL_SHOP_ID: &str = "shop_act12side";
@@ -331,36 +328,6 @@ fn normalize_shop(shop_id: &str, raw: &Value) -> Value {
         Value::Object(keyed(raw.get("accumulativePrizeGoods"), "prizeId")),
     );
     Value::Object(shop)
-}
-
-/// 活动币镜像路径：枢纽店 → ARK_HUB.act1arkhub.coin；act53side → TYPE_ACT53SIDE.act53side.actCoin。
-fn activity_coin_path(shop_id: &str) -> Option<[&'static str; 4]> {
-    match shop_id {
-        ARKHUB_SHOP_ID => Some(["activity", "ARK_HUB", "act1arkhub", "coin"]),
-        crate::arkodc::SHOP_ID => Some(crate::arkodc::COIN_PATH),
-        _ => None,
-    }
-}
-
-/// 写商店币：tshop 与（存在的）活动币镜像同值。
-fn write_coin(state: &mut PlayerState, root: &mut Value, shop_id: &str, value: i64) {
-    {
-        let entry = shop_entry(root, shop_id);
-        entry.insert("coin".to_string(), json!(value));
-    }
-    if let Some(path) = activity_coin_path(shop_id) {
-        if state.get(&[path[0], path[1], path[2]]).is_some() {
-            let _ = state.set_i64(&path, value);
-        }
-    }
-}
-
-/// 读取 tshop 分区（缺失时补空对象）。
-fn tshop_root(state: &mut PlayerState) -> Value {
-    match state.get(&[ROOT]) {
-        Some(value) if value.is_object() => value,
-        _ => Value::Object(Map::new()),
-    }
 }
 
 /// 取/建 tshop.{shopId} 条目并补齐 coin/info/progressInfo 形状。
@@ -1004,72 +971,6 @@ impl TemplateShopTables {
         Ok(Some((converted, tokens)))
     }
 
-    /// 仅供历史 op189 重放；新列表请求不写档。旧日志迁移完毕前保留其补币语义。
-    pub fn get_good_list_replay(
-        state: &mut PlayerState,
-        shop_id: &str,
-        coin: i64,
-    ) -> Result<bool, RuleError> {
-        let mut root = tshop_root(state);
-        let changed = {
-            let entry = shop_entry(&mut root, shop_id);
-            let current = entry.get("coin").and_then(Value::as_i64).unwrap_or(0);
-            if current >= coin {
-                false
-            } else {
-                entry.insert("coin".to_string(), json!(coin));
-                true
-            }
-        };
-        if changed {
-            write_coin(state, &mut root, shop_id, coin);
-            state.set_value(&[ROOT], root)?;
-        }
-        Ok(changed)
-    }
-
-    /// 仅供无 shopVersion 的历史 op190；新日志重放结果收据，不再重新发奖。
-    #[allow(clippy::too_many_arguments)]
-    pub fn buy_good_replay(
-        state: &mut PlayerState,
-        package: Option<&Package>,
-        now: i64,
-        shop_id: &str,
-        good_id: &str,
-        count: i64,
-        price: i64,
-        progress: Option<(&str, i64, i64)>,
-        items: &[RewardBundle],
-    ) -> Result<bool, RuleError> {
-        let mut root = tshop_root(state);
-        let coin = {
-            let entry = shop_entry(&mut root, shop_id);
-            let current = entry.get("coin").and_then(Value::as_i64).unwrap_or(0);
-            let coin = current.saturating_sub(price);
-            entry.insert("coin".to_string(), json!(coin));
-            let bought = bought_count(entry, good_id).saturating_add(count);
-            record_bought(entry, good_id, bought);
-            if let Some((progress_id, order, extra)) = progress {
-                store_progress(entry, progress_id, order, extra);
-            }
-            coin
-        };
-        // 活动币镜像（存在时）与 tshop 币同值落档。
-        write_coin(state, &mut root, shop_id, coin);
-        state.set_value(&[ROOT], root)?;
-        if !items.is_empty() {
-            grant_rewards(state, package, now, items)?;
-        }
-        // 勋章 ActivityCoinCost：重放路径同口径累计（与实时 buy_good 对齐，否则 WAL 对拍不一致）。
-        crate::medal_progress::record_activity_coin(state, shop_id, price);
-        if price > 0 {
-            if let Some(package) = package {
-                // 与实时共用判定；恢复期间不发送完成推送。
-                crate::medal_progress::settle_activity_coin_medals(state, package, now, shop_id)?;
-            }
-        }
-        Ok(true)
-    }
 }
 
 /// 在全部 shopGroup 中定位商品与其所在分组（返回 分组 id、分组、商品）。

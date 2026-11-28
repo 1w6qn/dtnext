@@ -206,7 +206,7 @@ pub use crisis::{
 };
 pub use depot::{
     apply_char_voucher, apply_material_voucher, char_info_json, detail_json, full_potential_count,
-    material_info_json, material_pool, plan_char_voucher, plan_material_voucher,
+    material_info_json, material_pool, plan_char_voucher,
     use_full_potential, use_option_voucher, voucher_gacha, voucher_info, voucher_seed, VoucherInfo,
     VoucherItem, VoucherRng, VoucherTable,
 };
@@ -315,7 +315,7 @@ pub use open_server::{
 pub use pay::{
     confirm_order as pay_confirm_order, create_order as pay_create_order, gen_order_id,
     items_json as pay_items_json, load_orders as pay_load_orders,
-    replay_confirm as pay_replay_confirm, save_orders as pay_save_orders,
+    save_orders as pay_save_orders,
     unconfirmed_order_ids as pay_unconfirmed_order_ids, PayConfirmOutcome,
     PayOrder, PayProduct, PayTables,
 };

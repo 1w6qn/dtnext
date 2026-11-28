@@ -1,7 +1,7 @@
 //! /user 个人资料与经济规则（changeSecretary / changeAvatar / changeResume / bindNickName /
 //! useRenameCard / buyAp / exchangeDiamondShard / useItems）。
 //!
-//! PC 契约、内容包与玩家拥有记录共同校验，历史行为仅用于 legacy WAL 重放：
+//! PC 契约、内容包与玩家拥有记录共同校验：
 //! - changeSecretary：实例不存在时 no-op；存在时复用轮换预设的皮肤归属与解锁校验；
 //! - changeAvatar：校验原生类型、内容表分组，非助理头像必须已在 avatar.avatar_icon 中解锁；
 //! - changeResume：请求层保证字符串后写 status.resume；官方内容审查能力不在本地模拟；
@@ -24,7 +24,6 @@ use serde_json::{json, Value};
 use crate::item::{grant_ap, GrantedItem, UseItemRequest};
 use crate::RuleError;
 
-pub mod legacy;
 
 /// 昵称可用（evaluateNickName 的结果码 0）。
 pub const NICKNAME_ACCEPTED: i64 = 0;

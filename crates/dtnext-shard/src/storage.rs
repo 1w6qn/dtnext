@@ -349,21 +349,8 @@ impl ShardStore {
             .map(|records| persist::load_pending(uid, records, base_seq))
             .transpose()?
             .unwrap_or_default();
-        // 已落库的旧帧已由分片检查点和玩家基线过滤；不能跳过仍待执行的旧帧。
-        if let Some(record) = records.iter().find(|record| matches!(record.op, 3 | 280)) {
-            tracing::error!(
-                shard = self.shard_id,
-                op = record.op,
-                seq = record.seq,
-                uid,
-                "retired building WAL blocked recovery; replay and checkpoint with the previous server"
-            );
-            anyhow::bail!(
-                "retired building WAL op {} at seq {} for uid {}; replay and checkpoint with the previous server before upgrading",
-                record.op,
-                record.seq,
-                uid
-            );
+        for record in &records {
+            replay::validate_pending_format(record)?;
         }
         // 旧存档把服务端扩展键（战斗凭证/回放/抽卡保底/每日刷新标记）塞在业务分区里：
         // 物化时一次性搬进服务端专用分区 `dnExt`（幂等），再重放 WAL。
@@ -391,7 +378,7 @@ impl ShardStore {
                     })?;
                 continue;
             }
-            context.apply(&self.db, &mut state, &record);
+            context.apply(&mut state, &record);
         }
         let repair = dtnext_rules::save_repair::prepare(&mut state, package.map(Arc::as_ref), uid)?;
         if !repair.is_empty() {

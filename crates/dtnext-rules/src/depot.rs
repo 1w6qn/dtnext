@@ -1,5 +1,5 @@
 //! /depot/* 凭证规则：官方关系/物品类型优先，辅助配置补充缺失的池。
-//! 使用入口在副本上扣证、发货，全部成功才提交；旧 WAL 使用 legacy 保留既有经济结果。
+//! 使用入口在副本上扣证、发货，全部成功才提交。
 //! 随机池必须显式配置权重，不把自选白名单解释成等概率随机池。
 
 use std::collections::{BTreeMap, HashMap};
@@ -14,7 +14,6 @@ use crate::grant::{grant_rewards_with_chars, GrantOutcome, RewardBundle};
 use crate::item::{deduct, is_consumable_type, item_type_name, status_field, GrantedItem};
 use crate::RuleError;
 
-pub mod legacy;
 
 /// 物品表/容器。
 pub const ITEM_TABLE: &str = "item_table";
@@ -856,19 +855,6 @@ pub fn prepare_material_voucher(
     rng: &mut VoucherRng,
 ) -> Result<Option<Vec<VoucherItem>>, RuleError> {
     prepare_material_voucher_with_table(state, package, None, now, id, inst, count, rng)
-}
-
-/// 无库存/业务时间/显式概率的旧计划入口不再用于新请求；旧 WAL 应调用 legacy。
-pub fn plan_material_voucher(
-    package: Option<&Package>,
-    _id: &str,
-    _count: i64,
-    _rng: &mut VoucherRng,
-) -> Result<Option<Vec<VoucherItem>>, RuleError> {
-    if package.is_none() {
-        return Err(RuleError::internal("内容包缺失，无法读取凭证配置"));
-    }
-    Ok(None)
 }
 
 pub fn apply_material_voucher_with_table(
