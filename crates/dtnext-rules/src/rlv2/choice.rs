@@ -1481,6 +1481,11 @@ fn select_choice_inner(
     if matches!(theme.as_str(), "rogue_2" | "rogue_3" | "rogue_5" | "rogue_6") && pending[..pos].iter().any(|event| event["type"].as_str() == Some("EXPEDITION")) {
         return Err(RuleError::bad_request("请先处理先行一步"));
     }
+    if theme == "rogue_6" && pending[..pos].iter().any(|event| {
+        event["type"].as_str() == Some("SACRIFICE") && super::blackstream_relic_exchange::is_relic(event)
+    }) {
+        return Err(RuleError::bad_request("请先处理当前收藏品交换"));
+    }
     if theme == "rogue_5" && pending[..pos].iter().any(|event| {
         matches!(event["type"].as_str(), Some("DRAW_COPPER" | "CHANGE_COPPER" | "GILD_COPPER" | "SACRIFICE"))
     }) {
@@ -1971,6 +1976,7 @@ fn select_choice_inner(
     }
     let mut next_state = "WAIT_MOVE";
     let mut events: Vec<Value> = Vec::new();
+    let mut relic_exchange = None;
     let choice_dice_group = group_for_choice(pkg, &theme, choice);
     match data.ty {
         CHOICE_USE_STASHED_TICKET if matches!(theme.as_str(), "rogue_5" | "rogue_6") => {
@@ -2038,7 +2044,7 @@ fn select_choice_inner(
             next_state = "PENDING";
         }
         6 if theme == "rogue_6" && data.func_icon == "sacrifice" => {
-            events.push(super::blackstream_relic_exchange::enqueue(
+            relic_exchange = Some(super::blackstream_relic_exchange::enqueue(
                 state, &detail, &current, &event, choice,
             )?);
             next_state = "PENDING";
@@ -2480,7 +2486,13 @@ fn select_choice_inner(
         .and_then(Value::as_array)
         .cloned()
         .unwrap_or_default();
-    if let Some(pos) = pending
+    if let Some(exchange) = relic_exchange {
+        if pending.first().and_then(|event| event["index"].as_str()) != Some(event_index.as_str()) {
+            return Err(RuleError::bad_request("请先处理当前事件"));
+        }
+        // PC 2.7.91 保留场景时才会处理队首的交换待办。
+        pending.insert(0, exchange);
+    } else if let Some(pos) = pending
         .iter()
         .position(|event| event.get("index").and_then(Value::as_str) == Some(event_index.as_str()))
     {
