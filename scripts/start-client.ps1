@@ -25,7 +25,8 @@ param(
     [string]$BridgeDll,
     [string]$BridgeExe,
     [switch]$SkipBuild,
-    [ValidateRange(5, 180)][int]$StartupTimeoutSeconds = 45
+    [ValidateRange(5, 180)][int]$StartupTimeoutSeconds = 45,
+    [long]$FrozenTime
 )
 $ErrorActionPreference = 'Stop'
 $repo = Split-Path -Parent $PSScriptRoot
@@ -71,7 +72,7 @@ function Write-Atomic([string]$Path, [string]$Text) {
 Assert-GameClosed
 if ($Mode -eq 'Official' -or $ConfigureOnly) {
     $privateOnly = @('ManagePort', 'EnableSaveImport', 'SeedSave', 'Package', 'VoucherPath', 'BuildTargetDir', 'ServerExe',
-        'BridgeDll', 'BridgeExe', 'SkipBuild', 'StartupTimeoutSeconds')
+        'BridgeDll', 'BridgeExe', 'SkipBuild', 'StartupTimeoutSeconds', 'FrozenTime')
     if ($Mode -eq 'Official') { $privateOnly += 'Port' }
     foreach ($key in $privateOnly) {
         if ($PSBoundParameters.ContainsKey($key)) {

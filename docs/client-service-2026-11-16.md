@@ -36,6 +36,7 @@ pwsh -NoProfile -File scripts/start-client.ps1 -Mode Official
 | `VoucherPath` | 凭证配置源文件，在新配置库首次导入。调试自定义凭证时可与显式 `Package` 一起使用，当前资源发布会覆盖发布中同名的配置 |
 | `WorkDir` | 隔离目录，默认 `run/client-service`；切换到另一份存档时使用新目录 |
 | `Port`、`ManagePort` | 不同的可用本机端口 |
+| `FrozenTime` | 固定隔离服务的时间，传 Unix 秒。核对历史开放窗口时同时指定新的 `WorkDir` 和对应种子。 |
 | `EnableSaveImport` | 开启[官服存档导入](data/02-player-state.md#官服存档导入)，目标 UID 为 `1`。未传 `SeedSave` 时使用内置初始存档 |
 | `GameDir`、`InstallStatePath` | 匹配的游戏目录与桥安装状态 |
 | `BuildTargetDir` | 构建输出，默认 `target/client-service-build` |

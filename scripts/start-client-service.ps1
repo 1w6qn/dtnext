@@ -15,7 +15,8 @@ param(
     [string]$BridgeDll,
     [string]$BridgeExe,
     [switch]$SkipBuild,
-    [ValidateRange(5, 180)][int]$StartupTimeoutSeconds = 45
+    [ValidateRange(5, 180)][int]$StartupTimeoutSeconds = 45,
+    [long]$FrozenTime
 )
 $ErrorActionPreference = 'Stop'
 $repo = Split-Path -Parent $PSScriptRoot
@@ -157,14 +158,20 @@ $previous = if (Test-Path -LiteralPath $statePath) {
     Get-Content -LiteralPath $statePath -Raw | ConvertFrom-Json -AsHashtable
 } else { @{} }
 $configPath = Join-Path $WorkDir 'dtnext.client.toml'
+$clockDescription = 'real wall clock'
+$clockConfig = ''
+if ($PSBoundParameters.ContainsKey('FrozenTime')) {
+    $clockDescription = 'frozen server clock'
+    $clockConfig = "`nfrozen_time = " + $FrozenTime.ToString([Globalization.CultureInfo]::InvariantCulture)
+}
 $configText = @"
-# This profile uses isolated local test state and the real wall clock.
+# This profile uses isolated local test state and the $clockDescription.
 listen = "127.0.0.1:$Port"
 shards = 1
 auth_mode = "single"
 server_uid = "1"
 dev_secret = "1"
-major_version = "446"
+major_version = "446"$clockConfig
 $seedConfig
 $packageConfig
 log_dir = "state/logs"
