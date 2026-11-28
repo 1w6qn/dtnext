@@ -137,37 +137,6 @@ fn replay_gacha_record(
     let Some(package) = package else {
         return;
     };
-    let version = payload
-        .get("gachaVersion")
-        .and_then(serde_json::Value::as_i64)
-        .unwrap_or(1);
-    if !(matches!(version, 1..=3) || version == 4 && record.op == OP_GACHA_FREE_CHAR) {
-        tracing::warn!(
-            seq = record.seq,
-            version,
-            "unsupported gacha WAL version; state unchanged"
-        );
-        return;
-    }
-    let is_recruit = matches!(
-        record.op,
-        OP_RECRUIT_SYNC
-            | OP_RECRUIT_CANCEL
-            | OP_RECRUIT_BUY_SLOT
-            | OP_RECRUIT_NORMAL
-            | OP_RECRUIT_BOOST
-            | OP_RECRUIT_FINISH
-            | OP_RECRUIT_REFRESH_TAGS
-    );
-    if is_recruit && version != 3 {
-        tracing::warn!(
-            seq = record.seq,
-            version,
-            "unsupported public recruitment WAL version; state unchanged"
-        );
-        return;
-    }
-    let v2 = version >= 2;
     let slot = payload
         .get("slotId")
         .and_then(serde_json::Value::as_i64)
@@ -268,38 +237,11 @@ fn replay_gacha_record(
             .map(|_| ())
         }
         OP_GACHA_ADVANCED => {
-            if version == 3 {
-                let pity = payload.get("pity").cloned().and_then(|value| {
-                    serde_json::from_value::<dtnext_rules::gacha::GachaPityRecord>(value).ok()
-                });
-                match pity {
-                    Some(pity) => dtnext_rules::gacha::advanced_gacha_v3(
-                        &mut prepared,
-                        package,
-                        gacha,
-                        record.ts,
-                        pool,
-                        payload
-                            .get("useTkt")
-                            .and_then(serde_json::Value::as_i64)
-                            .unwrap_or_default(),
-                        payload.get("itemId").and_then(serde_json::Value::as_str),
-                        Some(&strings("charIds")),
-                        Some(&pity),
-                        0,
-                    )
-                    .map(|_| ()),
-                    None => Err(dtnext_rules::RuleError::bad_request(
-                        "v3 寻访日志缺少保底来源记录",
-                    )),
-                }
-            } else {
-                let apply = if v2 {
-                    dtnext_rules::advanced_gacha
-                } else {
-                    dtnext_rules::gacha::advanced_gacha_legacy
-                };
-                apply(
+            let pity = payload.get("pity").cloned().and_then(|value| {
+                serde_json::from_value::<dtnext_rules::gacha::GachaPityRecord>(value).ok()
+            });
+            match pity {
+                Some(pity) => dtnext_rules::gacha::advanced_gacha_v3(
                     &mut prepared,
                     package,
                     gacha,
@@ -311,45 +253,21 @@ fn replay_gacha_record(
                         .unwrap_or_default(),
                     payload.get("itemId").and_then(serde_json::Value::as_str),
                     Some(&strings("charIds")),
+                    Some(&pity),
+                    0,
                 )
-                .map(|_| ())
+                .map(|_| ()),
+                None => Err(dtnext_rules::RuleError::bad_request(
+                    "v3 寻访日志缺少保底来源记录",
+                )),
             }
         }
         OP_GACHA_TEN_ADVANCED => {
-            if version == 3 {
-                let pity = payload.get("pity").cloned().and_then(|value| {
-                    serde_json::from_value::<dtnext_rules::gacha::GachaPityRecord>(value).ok()
-                });
-                match pity {
-                    Some(pity) => dtnext_rules::gacha::ten_advanced_gacha_v3(
-                        &mut prepared,
-                        package,
-                        gacha,
-                        record.ts,
-                        pool,
-                        payload
-                            .get("useTkt")
-                            .and_then(serde_json::Value::as_i64)
-                            .unwrap_or_default(),
-                        &gacha_item_pairs(
-                            payload.get("itemList").unwrap_or(&serde_json::Value::Null),
-                        ),
-                        Some(&strings("charIds")),
-                        Some(&pity),
-                        0,
-                    )
-                    .map(|_| ()),
-                    None => Err(dtnext_rules::RuleError::bad_request(
-                        "v3 寻访日志缺少保底来源记录",
-                    )),
-                }
-            } else {
-                let apply = if v2 {
-                    dtnext_rules::ten_advanced_gacha
-                } else {
-                    dtnext_rules::gacha::ten_advanced_gacha_legacy
-                };
-                apply(
+            let pity = payload.get("pity").cloned().and_then(|value| {
+                serde_json::from_value::<dtnext_rules::gacha::GachaPityRecord>(value).ok()
+            });
+            match pity {
+                Some(pity) => dtnext_rules::gacha::ten_advanced_gacha_v3(
                     &mut prepared,
                     package,
                     gacha,
@@ -359,19 +277,21 @@ fn replay_gacha_record(
                         .get("useTkt")
                         .and_then(serde_json::Value::as_i64)
                         .unwrap_or_default(),
-                    &gacha_item_pairs(payload.get("itemList").unwrap_or(&serde_json::Value::Null)),
+                    &gacha_item_pairs(
+                        payload.get("itemList").unwrap_or(&serde_json::Value::Null),
+                    ),
                     Some(&strings("charIds")),
+                    Some(&pity),
+                    0,
                 )
-                .map(|_| ())
+                .map(|_| ()),
+                None => Err(dtnext_rules::RuleError::bad_request(
+                    "v3 寻访日志缺少保底来源记录",
+                )),
             }
         }
         OP_GACHA_CHOOSE_POOL_UP => {
-            let apply = if v2 {
-                dtnext_rules::choose_pool_up
-            } else {
-                dtnext_rules::gacha::choose_pool_up_legacy
-            };
-            apply(
+            dtnext_rules::choose_pool_up(
                 gacha,
                 package,
                 &mut prepared,
@@ -383,20 +303,17 @@ fn replay_gacha_record(
             .map(|_| ())
         }
         OP_GACHA_FREE_CHAR => {
-            let apply = match version {
-                4 => dtnext_rules::gacha::claim_free_char_v4,
-                3 => dtnext_rules::gacha::claim_free_char_v3,
-                2 => dtnext_rules::claim_free_char,
-                _ => dtnext_rules::gacha::claim_free_char_legacy,
-            };
-            apply(&mut prepared, package, gacha, record.ts, pool).map(|_| ())
+            dtnext_rules::gacha::claim_free_char_v4(
+                &mut prepared, package, gacha, record.ts, pool,
+            )
+            .map(|_| ())
         }
         _ => unreachable!(),
     };
     match result {
         Ok(()) => *state = prepared,
         Err(error) => {
-            tracing::warn!(seq = record.seq, uid = %record.uid, op = record.op, v2, %error, "replay gacha failed; state unchanged")
+            tracing::warn!(seq = record.seq, uid = %record.uid, op = record.op, %error, "replay gacha failed; state unchanged")
         }
     }
 }
@@ -4974,7 +4891,17 @@ fn is_shop_receipt(op: u16) -> bool {
 /// 只检查分片检查点和玩家基线之后仍需重放的记录。
 pub(super) fn validate_pending_format(record: &Record) -> anyhow::Result<()> {
     let op = record.op;
-    let format = if matches!(
+    let gacha_version = match op {
+        OP_GACHA_CHOOSE_POOL_UP => Some(2),
+        OP_GACHA_FREE_CHAR => Some(4),
+        OP_GACHA_ADVANCED | OP_GACHA_TEN_ADVANCED | OP_RECRUIT_SYNC | OP_RECRUIT_CANCEL
+        | OP_RECRUIT_BUY_SLOT | OP_RECRUIT_NORMAL | OP_RECRUIT_BOOST | OP_RECRUIT_FINISH
+        | OP_RECRUIT_REFRESH_TAGS => Some(3),
+        _ => None,
+    };
+    let format = if gacha_version.is_some() {
+        Some("gachaVersion")
+    } else if matches!(
         op,
         3 | 280 | OP_PAY_CONFIRM | OP_RUNE_BATTLE_START | OP_RUNE_BATTLE_FINISH | OP_TEMPLATE_SHOP_GET
             | OP_USE_ITEM | OP_USE_ITEMS | OP_TEAM_COLLECTION_REWARD | OP_CHANGE_SECRETARY
@@ -5009,7 +4936,7 @@ pub(super) fn validate_pending_format(record: &Record) -> anyhow::Result<()> {
         && serde_json::from_slice::<serde_json::Value>(&record.payload)
             .ok()
             .and_then(|payload| payload.get(format).and_then(serde_json::Value::as_u64))
-            == Some(2)
+            == Some(gacha_version.unwrap_or(2))
     {
         return Ok(());
     }
