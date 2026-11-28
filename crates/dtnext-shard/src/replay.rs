@@ -444,12 +444,12 @@ impl<'a> Context<'a> {
         {
             return;
         }
-        if is_timed_building(record.op) {
+        if building::timed::is_timed_building(record.op) {
             let Some(payload) = record_payload(record) else {
                 return;
             };
-            if let Err(error) = replay_timed_building(
-                record, &payload, state, package.cloned(), trading, formulas,
+            if let Err(error) = building::timed::replay(
+                record.op, &payload, record.ts, state, package.cloned(), trading, formulas,
             ) {
                 tracing::warn!(seq = record.seq, uid = %record.uid, ?error, "replay timed building action failed");
             }
@@ -3851,119 +3851,6 @@ fn replay_recycle_record(
     Ok(())
 }
 
-fn replay_timed_building(
-    record: &Record,
-    payload: &serde_json::Value,
-    state: &mut PlayerState,
-    package: Option<Arc<Package>>,
-    trading: &TradingConstants,
-    formulas: &HashMap<String, ManufactFormula>,
-) -> Result<(), ShardError> {
-    let slots = |field: &str| {
-        payload[field]
-            .as_array()
-            .into_iter()
-            .flatten()
-            .filter_map(|item| item.as_str().map(str::to_owned))
-            .collect::<Vec<_>>()
-    };
-    let required_slot = || {
-        payload["slotId"]
-            .as_str()
-            .ok_or_else(|| ShardError::from(RuleError::bad_request("缺少 slotId")))
-    };
-    let order_id = payload["orderId"].as_i64();
-    let input_capacity = package
-        .as_deref()
-        .map(dtnext_rules::manufact_input_capacity)
-        .unwrap_or(dtnext_rules::MANUFACT_INPUT_CAPACITY);
-    let reduce_time_unit = package
-        .as_deref()
-        .map(dtnext_rules::manufact_reduce_time_unit)
-        .unwrap_or(dtnext_rules::DEFAULT_MANUFACT_REDUCE_TIME_UNIT);
-    let mut player = PlayerWorker::new(state.fork(), package);
-    match record.op {
-        OP_SETTLE_SALE => player.settle_sale_response(record.ts, &slots("roomSlotIdList"), trading),
-        OP_DELIVERY_ORDER => {
-            player.delivery_order_response(record.ts, required_slot()?, order_id, trading)
-        }
-        OP_DELIVERY_BATCH_ORDER => {
-            player.delivery_batch_order_response(record.ts, &slots("slotList"), trading)
-        }
-        OP_ACCELERATE_ORDER => player.accelerate_order_response(
-            record.ts,
-            required_slot()?,
-            order_id,
-            payload["cost"].as_i64(),
-            trading,
-        ),
-        OP_CHANGE_STRATEGY => player.change_strategy_response(
-            record.ts,
-            required_slot()?,
-            payload["strategy"]
-                .as_str()
-                .ok_or_else(|| ShardError::from(RuleError::bad_request("缺少 strategy")))?,
-        ),
-        OP_CHANGE_SALE_SOLUTION => player.change_sale_solution_response(
-            record.ts,
-            required_slot()?,
-            payload["targetFormulaId"].as_str(),
-            payload["solutionCount"].as_i64(),
-            trading,
-        ),
-        OP_DELETE_ORDER => player.delete_order_response(
-            record.ts,
-            required_slot()?,
-            order_id.ok_or_else(|| ShardError::from(RuleError::bad_request("缺少 orderId")))?,
-            trading,
-        ),
-        OP_SETTLE_MANUFACTURE => player
-            .settle_manufacture_response(
-                record.ts,
-                &slots("roomSlotIdList"),
-                payload["supplement"].as_i64().unwrap_or(0),
-                input_capacity,
-                formulas,
-            )
-            .map_err(ShardError::from),
-        OP_CHANGE_MANUFACTURE_SOLUTION => player
-            .change_manufacture_solution_response(
-                formulas,
-                payload["roomSlotId"].as_str().unwrap_or_default(),
-                payload["targetFormulaId"].as_str().unwrap_or_default(),
-                payload["solutionCount"].as_i64().unwrap_or(0),
-                input_capacity,
-                record.ts,
-            )
-            .map_err(ShardError::from),
-        OP_ACCELERATE_SOLUTION => player.accelerate_solution_response(
-            record.ts,
-            required_slot()?,
-            payload["cost"].as_i64(),
-            formulas,
-            reduce_time_unit,
-        ),
-        _ => unreachable!("not a timed building operation"),
-    }?;
-    *state = player.player;
-    Ok(())
-}
-
-/// 反解 WAL payload 为 JSON（非法时记日志并返回 None，调用方跳过这条记录）。
-fn is_timed_building(op: u16) -> bool {
-    matches!(op,
-        OP_SETTLE_SALE
-            | OP_DELIVERY_ORDER
-            | OP_DELIVERY_BATCH_ORDER
-            | OP_ACCELERATE_ORDER
-            | OP_CHANGE_STRATEGY
-            | OP_CHANGE_SALE_SOLUTION
-            | OP_DELETE_ORDER
-            | OP_SETTLE_MANUFACTURE
-            | OP_CHANGE_MANUFACTURE_SOLUTION
-            | OP_ACCELERATE_SOLUTION)
-}
-
 fn is_quest_commit(op: u16) -> bool {
     matches!(op, OP_SQUAD_FORMATION
                 | OP_CHANGE_SQUAD_NAME
@@ -4036,7 +3923,7 @@ fn pending_format(op: u16) -> Option<PendingFormat> {
         }
         OP_DEPOT_VOUCHER_GACHA | OP_DEPOT_USE_CHAR_VOUCHER | OP_DEPOT_USE_MATERIAL_VOUCHER
         | OP_DEPOT_USE_OPTION_VOUCHER => JsonVersion("depotVersion", 2),
-        _ if is_timed_building(op) => JsonVersion("version", 3),
+        _ if building::timed::is_timed_building(op) => JsonVersion("version", 3),
         _ if is_quest_commit(op) => JsonVersion("questVersion", 2),
         _ if is_story_review_commit(op) => JsonVersion("storyReviewVersion", 2),
         _ if is_shop_receipt(op) => JsonVersion("shopVersion", 2),

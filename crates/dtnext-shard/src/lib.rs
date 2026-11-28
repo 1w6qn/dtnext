@@ -126,14 +126,14 @@ use tokio::sync::oneshot;
 static TRAINING_BATTLE_SEQ: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(1);
 
 use persist::{
-    OP_ACCELERATE_ORDER, OP_ACCELERATE_SOLUTION, OP_ACTIVITY_CHECKIN, OP_ADDON_STORY_UNLOCK, OP_AUTO_CONFIRM_MISSIONS,
+    OP_ACTIVITY_CHECKIN, OP_ADDON_STORY_UNLOCK, OP_AUTO_CONFIRM_MISSIONS,
     OP_BATCH_SET_CHAR_VOICE_LAN, OP_BIND_NICK_NAME, OP_BOOST_POTENTIAL, OP_BUY_AP,
     OP_CAMPAIGN_BATTLE_SWEEP, OP_CAMPAIGN_BREAK_REWARD, OP_CAMPAIGN_EX_MISSION_REWARD,
     OP_CAMPAIGN_V2_BATTLE_FINISH, OP_CAMPAIGN_V2_BATTLE_START, OP_CG_COLLECTION,
     OP_CHANGE_AVATAR, OP_CHANGE_CHAR_SKIN,
     OP_CHANGE_CHAR_TEMPLATE, OP_CHANGE_DIY_SOLUTION, OP_CHANGE_MARK_STAR, OP_CHANGE_PRESET_NAME,
-    OP_CHANGE_RESUME, OP_CHANGE_SALE_SOLUTION, OP_CHANGE_SECRETARY, OP_CHANGE_SKIN_SP_STATE,
-    OP_CHANGE_SQUAD_NAME, OP_CHANGE_STRATEGY, OP_CHAR_BUILD_ADDON_FINISH,
+    OP_CHANGE_RESUME, OP_CHANGE_SECRETARY, OP_CHANGE_SKIN_SP_STATE,
+    OP_CHANGE_SQUAD_NAME, OP_CHAR_BUILD_ADDON_FINISH,
     OP_CHAR_BUILD_ADDON_START, OP_CHAR_ROTATION_CREATE_PRESET, OP_CHAR_ROTATION_DELETE_PRESET,
     OP_CHAR_ROTATION_SET_CURRENT, OP_CHAR_ROTATION_UPDATE_PRESET, OP_CHECK_IN, OP_CLUE,
     OP_COMPLETE_UPGRADE_SPECIALIZATION, OP_CONFIRM_MISSION, OP_CONFIRM_MISSION_GROUP,
@@ -144,7 +144,6 @@ use persist::{
     OP_CRISIS_GET_INFO, OP_CRISIS_UNLOCK_MAP_RANK, OP_CRISIS_UNLOCK_RUNE,
     OP_CRISIS_V2_BATTLE_FINISH, OP_CRISIS_V2_BATTLE_START, OP_CRISIS_V2_BUY_GOOD,
     OP_CRISIS_V2_CONFIRM_MISSIONS, OP_CRISIS_V2_GET_GOOD_LIST, OP_CRISIS_V2_GET_INFO,
-    OP_DELETE_ORDER, OP_DELIVERY_BATCH_ORDER, OP_DELIVERY_ORDER,
     OP_DEPOT_USE_CHAR_VOUCHER, OP_DEPOT_USE_FULL_POTENTIAL, OP_DEPOT_USE_MATERIAL_VOUCHER,
     OP_DEPOT_USE_OPTION_VOUCHER, OP_DEPOT_VOUCHER_GACHA, OP_EDIT_LOCK_QUEUE, OP_EDIT_NAME_CARD,
     OP_EDIT_SIX_STAR_TAG, OP_EQUIP_MISSION_PROGRESS, OP_EVOLVE_CHAR, OP_EVOLVE_CHAR_USE_ITEM,
@@ -172,7 +171,7 @@ use persist::{
     OP_RLV2_REFRESH_SHOP, OP_RLV2_REROLL_NODE, OP_RLV2_SELECT_CHOICE, OP_RLV2_SET_PINNED,
     OP_RLV2_SHOP_ACTION, OP_RLV2_SHOP_BATTLE_START, OP_RLV2_SPECIAL_ZONE_LEAVE,
     OP_RLV2_STASH_RECRUIT_TICKET, OP_RLV2_USE_STASHED_TICKET, OP_RUNE_BATTLE_FINISH,
-    OP_RUNE_BATTLE_START, OP_SAVE_DIY_PRESET_SOLUTION, OP_SETTLE_SALE, OP_SET_ASSIST_CHAR_LIST,
+    OP_RUNE_BATTLE_START, OP_SAVE_DIY_PRESET_SOLUTION, OP_SET_ASSIST_CHAR_LIST,
     OP_SET_BACKGROUND, OP_SET_CARD_SHOW_MEDAL, OP_SET_CHAR_VOICE_LAN, OP_SET_DEFAULT_SKILL,
     OP_SET_EQUIPMENT, OP_SET_HOME_THEME, OP_SET_LOW_POWER, OP_SET_PUSH_FLAG, OP_SHOP_BUY_CASH_GOOD,
     OP_SHOP_BUY_CLASSIC_GOOD, OP_SHOP_BUY_EPGS_GOOD, OP_SHOP_BUY_EXTRA_GOOD,
@@ -191,9 +190,9 @@ use persist::{
 };
 use persist::{
     OP_ADD_PRESET_QUEUE, OP_ASSIGN_CHAR, OP_BATCH_CHANGE_WORK_CHAR, OP_BATCH_REST_CHAR,
-    OP_BUILD_ROOM, OP_BUY_LABOR, OP_CHANGE_BGM, OP_CHANGE_MANUFACTURE_SOLUTION, OP_CLEAN_ROOM_SLOT,
+    OP_BUILD_ROOM, OP_BUY_LABOR, OP_CHANGE_BGM, OP_CLEAN_ROOM_SLOT,
     OP_COMPLETE_UPGRADE_ROOM, OP_DEGRADE_ROOM, OP_DELETE_PRESET_QUEUE, OP_EDIT_PRESET_QUEUE,
-    OP_SETTLE_MANUFACTURE, OP_SET_BUILDING_ASSIST, OP_SET_PRIVATE_DORM_OWNER, OP_SYNC_DATA,
+    OP_SET_BUILDING_ASSIST, OP_SET_PRIVATE_DORM_OWNER, OP_SYNC_DATA,
     OP_TEMPLATE_SHOP_BUY, OP_TEMPLATE_SHOP_GET, OP_TRAINING_GROUND_BATTLE_FINISH,
     OP_TRAINING_GROUND_BATTLE_START, OP_UPGRADE_ROOM, OP_USE_ITEM, OP_USE_ONE_PRESET_QUEUE,
     OP_WORKSHOP_SYNTHESIS,
@@ -945,22 +944,7 @@ impl ShardWorker {
         room_slot_ids: &[String],
         supplement: i64,
     ) -> ShardResult {
-        let payload = serde_json::json!({
-            "roomSlotIdList": room_slot_ids,
-            "supplement": supplement,
-        });
-        let resources = self.resources.clone();
-        self.commit_timed_building_request(uid, now, OP_SETTLE_MANUFACTURE, payload, |player| {
-            player
-                .settle_manufacture_response(
-                    now,
-                    room_slot_ids,
-                    supplement,
-                    resources.manufact_input_capacity,
-                    &resources.manufact_formulas,
-                )
-                .map_err(ShardError::from)
-        })
+        self.commit_timed_action(uid, now, building::timed::TimedAction::SettleManufacture { room_slot_ids: room_slot_ids.into(), supplement })
     }
 
     /// 模块 #2：/building/assignChar（先写 WAL，再改房间槽位，响应带 delta）。
@@ -1140,30 +1124,7 @@ impl ShardWorker {
         target_formula_id: &str,
         solution_count: i64,
     ) -> ShardResult {
-        let payload = serde_json::json!({
-            "roomSlotId": room_slot_id,
-            "targetFormulaId": target_formula_id,
-            "solutionCount": solution_count,
-        });
-        let resources = self.resources.clone();
-        self.commit_timed_building_request(
-            uid,
-            now,
-            OP_CHANGE_MANUFACTURE_SOLUTION,
-            payload,
-            |player| {
-                player
-                    .change_manufacture_solution_response(
-                        &resources.manufact_formulas,
-                        room_slot_id,
-                        target_formula_id,
-                        solution_count,
-                        resources.manufact_input_capacity,
-                        now,
-                    )
-                    .map_err(ShardError::from)
-            },
-        )
+        self.commit_timed_action(uid, now, building::timed::TimedAction::ChangeManufactureSolution { room_slot_id, target_formula_id, solution_count })
     }
 
     /// 模块 #2：/building/buildRoom（建造房间并扣除成本）。
@@ -1327,14 +1288,7 @@ impl ShardWorker {
 
     /// 模块 #2：/building/settleSale（结算每个房间的全部贸易订单）。
     fn settle_sale(&mut self, uid: &str, now: i64, room_slot_ids: &[String]) -> ShardResult {
-        let trading = self.resources.trading;
-        self.commit_timed_building_request(
-            uid,
-            now,
-            OP_SETTLE_SALE,
-            serde_json::json!({ "roomSlotIdList": room_slot_ids }),
-            |player| player.settle_sale_response(now, room_slot_ids, &trading),
-        )
+        self.commit_timed_action(uid, now, building::timed::TimedAction::SettleSale { room_slot_ids: room_slot_ids.into() })
     }
 
     /// 模块 #2：/building/deliveryOrder（交付单笔贸易订单）。
@@ -1345,26 +1299,12 @@ impl ShardWorker {
         slot_id: &str,
         order_id: Option<i64>,
     ) -> ShardResult {
-        let trading = self.resources.trading;
-        self.commit_timed_building_request(
-            uid,
-            now,
-            OP_DELIVERY_ORDER,
-            serde_json::json!({ "slotId": slot_id, "orderId": order_id }),
-            |player| player.delivery_order_response(now, slot_id, order_id, &trading),
-        )
+        self.commit_timed_action(uid, now, building::timed::TimedAction::DeliveryOrder { slot_id, order_id })
     }
 
     /// 模块 #2：/building/deliveryBatchOrder（批量交付贸易订单）。
     fn delivery_batch_order(&mut self, uid: &str, now: i64, slot_list: &[String]) -> ShardResult {
-        let trading = self.resources.trading;
-        self.commit_timed_building_request(
-            uid,
-            now,
-            OP_DELIVERY_BATCH_ORDER,
-            serde_json::json!({ "slotList": slot_list }),
-            |player| player.delivery_batch_order_response(now, slot_list, &trading),
-        )
+        self.commit_timed_action(uid, now, building::timed::TimedAction::DeliveryBatchOrder { slot_list: slot_list.into() })
     }
 
     /// 模块 #2：/building/accelerateOrder（用无人机推进订单生产）。
@@ -1376,14 +1316,7 @@ impl ShardWorker {
         order_id: Option<i64>,
         cost: Option<i64>,
     ) -> ShardResult {
-        let trading = self.resources.trading;
-        self.commit_timed_building_request(
-            uid,
-            now,
-            OP_ACCELERATE_ORDER,
-            serde_json::json!({ "slotId": slot_id, "orderId": order_id, "cost": cost }),
-            |player| player.accelerate_order_response(now, slot_id, order_id, cost, &trading),
-        )
+        self.commit_timed_action(uid, now, building::timed::TimedAction::AccelerateOrder { slot_id, order_id, cost })
     }
 
     /// 会客室请求先结算时间，再处理库存及线索板变化。
@@ -1496,10 +1429,7 @@ impl ShardWorker {
         slot_id: &str,
         strategy: &str,
     ) -> ShardResult {
-        let payload = serde_json::json!({ "slotId": slot_id, "strategy": strategy });
-        self.commit_timed_building_request(uid, now, OP_CHANGE_STRATEGY, payload, |player| {
-            player.change_strategy_response(now, slot_id, strategy)
-        })
+        self.commit_timed_action(uid, now, building::timed::TimedAction::ChangeStrategy { slot_id, strategy })
     }
 
     /// 模块 #2：/building/changeSaleSolution（订单类型 + 库存上限，O_DIAMOND 有站级门控）。
@@ -1511,24 +1441,12 @@ impl ShardWorker {
         strategy: Option<&str>,
         stock_limit: Option<i64>,
     ) -> ShardResult {
-        let payload = serde_json::json!({
-            "slotId": slot_id,
-            "targetFormulaId": strategy,
-            "solutionCount": stock_limit,
-        });
-        let trading = self.resources.trading;
-        self.commit_timed_building_request(uid, now, OP_CHANGE_SALE_SOLUTION, payload, |player| {
-            player.change_sale_solution_response(now, slot_id, strategy, stock_limit, &trading)
-        })
+        self.commit_timed_action(uid, now, building::timed::TimedAction::ChangeSaleSolution { slot_id, strategy, stock_limit })
     }
 
     /// 模块 #2：/building/deleteOrder（按 instId 从订单队列删除）。
     fn delete_order(&mut self, uid: &str, now: i64, slot_id: &str, order_id: i64) -> ShardResult {
-        let payload = serde_json::json!({ "slotId": slot_id, "orderId": order_id });
-        let trading = self.resources.trading;
-        self.commit_timed_building_request(uid, now, OP_DELETE_ORDER, payload, |player| {
-            player.delete_order_response(now, slot_id, order_id, &trading)
-        })
+        self.commit_timed_action(uid, now, building::timed::TimedAction::DeleteOrder { slot_id, order_id })
     }
 
     /// 模块 #2：/building/workshopDecomposition（家具分解 → 产物入库存）。
@@ -1644,22 +1562,7 @@ impl ShardWorker {
         slot_id: &str,
         cost: Option<i64>,
     ) -> ShardResult {
-        let payload = serde_json::json!({ "slotId": slot_id, "cost": cost });
-        let resources = self.resources.clone();
-        let reduce_time_unit = resources
-            .package
-            .as_deref()
-            .map(dtnext_rules::manufact_reduce_time_unit)
-            .unwrap_or(dtnext_rules::DEFAULT_MANUFACT_REDUCE_TIME_UNIT);
-        self.commit_timed_building_request(uid, now, OP_ACCELERATE_SOLUTION, payload, |player| {
-            player.accelerate_solution_response(
-                now,
-                slot_id,
-                cost,
-                &resources.manufact_formulas,
-                reduce_time_unit,
-            )
-        })
+        self.commit_timed_action(uid, now, building::timed::TimedAction::AccelerateSolution { slot_id, cost })
     }
 
     /// 模块 #2：/building/upgradeSpecialization（开始或即时完成专精训练）。
