@@ -1332,7 +1332,7 @@ fn build_assist_recruit_candidate(
     Some(candidate)
 }
 
-fn project_capped_skills(pkg: &Package, candidate: &mut Value) {
+pub(super) fn project_capped_skills(pkg: &Package, candidate: &mut Value) {
     let Some(phase) = candidate["evolvePhase"].as_i64().filter(|phase| *phase < 2) else {
         return;
     };
