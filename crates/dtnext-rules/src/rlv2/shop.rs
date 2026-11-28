@@ -523,13 +523,19 @@ fn rl06_loot_good(good: &Value) -> bool {
     good["_retainDiscount"].as_f64() == Some(0.0) && good["priceCount"].as_i64() == Some(0)
 }
 
-fn rl06_gold_ask(pkg: &Package, detail: &Record<'_>, current: &Value, good: &Value) -> Option<i64> {
-    let base = good["origCost"].as_i64().filter(|cost| *cost >= 0)?;
-    if rl06_loot_good(good) {
-        return Some(0); // 商店战清零的货架；开打至领奖结束仍由 pending 门禁保护。
-    }
+fn rl06_gold_quote(pkg: &Package, detail: &Record<'_>, current: &Value, good: &Value) -> Option<(i64, i64)> {
     let id = good["itemId"].as_str()?;
-    Some(relics::shop_price(pkg, detail, current, id, base))
+    let base = if id.starts_with("rogue_6_scrap_") {
+        rl06_scrap_buy_price(id)?
+    } else {
+        good["origCost"].as_i64().filter(|cost| *cost >= 0)?
+    };
+    let price = if rl06_loot_good(good) {
+        0 // 商店战清零的货架；开打至领奖结束仍由 pending 门禁保护。
+    } else {
+        relics::shop_price(pkg, detail, current, id, base)
+    };
+    Some((base, price))
 }
 
 pub(super) fn sync_rl06_merchant_shelf(
@@ -542,18 +548,46 @@ pub(super) fn sync_rl06_merchant_shelf(
     let Some(goods) = shop["goods"].as_array_mut() else {
         return;
     };
-    for good in goods {
-        if good["count"].as_i64().unwrap_or(0) <= 0
-            || good["priceId"].as_str() != Some(&gold)
-            || rl06_loot_good(good)
-        {
-            continue;
+    goods.retain_mut(|good| {
+        if good["count"].as_i64().unwrap_or(0) <= 0 || good["priceId"].as_str() != Some(&gold) {
+            return true;
         }
-        if let Some(price) = rl06_gold_ask(pkg, detail, current, good) {
-            good["displayPriceChg"] = json!(good["origCost"].as_i64() != Some(price));
+        let Some((base, price)) = rl06_gold_quote(pkg, detail, current, good) else {
+            return !good["itemId"].as_str().is_some_and(|id| id.starts_with("rogue_6_scrap_"));
+        };
+        if !rl06_loot_good(good) {
+            good["origCost"] = json!(base);
             good["priceCount"] = json!(price);
+            good["displayPriceChg"] = json!(base != price);
         }
+        true
+    });
+}
+
+pub(crate) fn repair_rl06_shop_prices(pkg: &Package, current: &mut Value) {
+    if current["game"]["theme"] != "rogue_6" {
+        return;
     }
+    let Some((zone, node, _, _, _, map_node)) = cursor_node_with_index(current) else {
+        return;
+    };
+    if !map_node["type"].as_i64().is_some_and(is_rl06_merchant) {
+        return;
+    }
+    let Some((position, mut shop)) = current.pointer("/player/pending").and_then(Value::as_array)
+        .and_then(|pending| {
+            let position = find_shop_event(pending)?;
+            Some((position, shop_content(&pending[position])?))
+        })
+    else {
+        return;
+    };
+    let Some(detail) = pkg.record(RLV2_TABLE, RLV2_DETAILS, "rogue_6") else {
+        return;
+    };
+    sync_rl06_merchant_shelf(pkg, &detail, current, &mut shop);
+    project_rl06_shelf(current, &zone, &node, &shop);
+    replace_shop_content(&mut current["player"]["pending"][position], shop);
 }
 
 /// 补齐黑流树海的主题货架。秘境行商只交易零件；普通行商保留常规商品。
@@ -671,6 +705,20 @@ fn trim_storeroom_shelf(shop: &mut Value, lost: usize) {
     }
 }
 
+/// 2.7.91 的 SellPrice 是基础估价。行商售价与可售范围取自对应版本的引擎配件目录。
+fn rl06_scrap_buy_price(id: &str) -> Option<i64> {
+    match id.strip_prefix("rogue_6_scrap_")? {
+        "M_01" | "M_02" | "M_15" => Some(2),
+        "G_01" | "G_02" | "G_03" | "G_15" | "M_03" | "M_05" | "M_06" | "M_07" | "M_13"
+        | "P_01" | "P_02" | "P_03" | "P_07" | "P_08" => Some(4),
+        "G_05" | "G_13" | "G_14" | "G_19" | "M_04" => Some(6),
+        "G_04" | "G_17" | "M_08" | "M_09" | "P_04" | "P_05" | "P_06" | "P_09" => Some(8),
+        "G_06" | "G_07" | "M_10" | "M_14" => Some(12),
+        "M_16" => Some(16),
+        _ => None,
+    }
+}
+
 fn append_scrap_goods(
     goods: &mut Vec<Value>,
     data: &Record<'_>,
@@ -686,21 +734,12 @@ fn append_scrap_goods(
         .filter_map(|i| {
             let row = rows.table(i)?;
             let id = row.str("Key")?;
-            let sell_price = row.table("Value")?.i64("SellPrice")?.max(0);
-            Some((id, sell_price))
+            Some((id, rl06_scrap_buy_price(id)?))
         })
         .collect();
     for _ in 0..count.min(candidates.len()) {
         let index = rng_below(rng, candidates.len());
-        let (item_id, sell_price) = candidates.swap_remove(index);
-        // 内容包只有 SellPrice，没有货架零售价。保留买卖价差；多生苔藓的取得效果
-        // 还会直接赠送三件零件，不能只按自身的基础估价定价。
-        let markup = if item_id == "rogue_6_scrap_G_07" {
-            15
-        } else {
-            5
-        };
-        let price = sell_price.saturating_add(markup);
+        let (item_id, price) = candidates.swap_remove(index);
         goods.push(json!({
             "index": goods.len().to_string(),
             "itemId": item_id,
@@ -954,7 +993,7 @@ fn buy_shop_good(
         if price_id != shop_gold_id(detail, theme) {
             return Ok(false);
         }
-        let Some(price) = rl06_gold_ask(pkg, detail, current, good) else {
+        let Some((_, price)) = rl06_gold_quote(pkg, detail, current, good) else {
             return Ok(false);
         };
         price
