@@ -20,7 +20,7 @@ F8 →「日常」→「MAA 集成」。公招提示和作业统一由 `maa` 管
 Recruit 仍不自动确认刷新或加急，不自动跳过收取演出；Award 无全部活动奖励扫描；
 Depot／OperBox 不保证上游 GUI 或第三方 JSON 格式一致；
 Copilot 仍遵循下文支持范围。
-Infrast 尚无智能排班、自动切房或换配方。未实现 StartUp、Roguelike、Reclamation、StrongholdProtocol、
+Infrast 已有原生分房换班，但尚未对齐 MAA 的效率优化与跨设施技能组合，不会自动换配方。未实现 StartUp、Roguelike、Reclamation、StrongholdProtocol、
 SSSCopilot、ParadoxCopilot、SingleStep、Custom、VideoRecognition。
 没有接入 OCR、ADB 或坐标点击作为回退。
 
@@ -62,6 +62,17 @@ F8 → 日常 → MAA 集成 →「复制干员养成 JSON」，或调用 `maa_t
 - `refill`：先收取产物，打开指定已配置但空闲的制造站。传 `roomSlotId`、现有 `recipeId` 和 `targetCount`（1～99）；默认只预览，显式 `dryRun=false` 才调用原生编辑与提交。不会换配方、加速或调整干员；如果原生需要确认，仍由玩家处理。
 - `presets`：指定 `roomSlotId` 查看制造站或贸易站的既有排班预设。`use_preset` 指定同一房间和零基 `presetIndex`，默认预览，显式 `dryRun=false` 才应用。不新建或改写预设，不从其他房间抽调干员。以该房间的新派驻逐位匹配为成功依据。
 - `status`、`stop` 查看和停止。已提交不撤销，队列不会重发。收取以待办数量下降为观察依据，补货以站点恢复生产为观察依据。
+
+### 原生换班
+
+打开自己的基建后可在 F8 的 MAA 设置中预览、执行、查看或停止换班。也可调用 `maa_task`：
+
+- `{"task":"Infrast","action":"shift_plan","mode":0,"threshold":0.3}`：按原生心情保留合格在岗干员，优先从空闲干员和已计划换出者补位，最后用宿舍接收需要休息的干员。不会为填工作位挖走未参与排班的房间。可用 `facility` 限定设施。
+- `mode:10000` 接受 [MAA 自定义排班](https://docs.maa.plus/zh-cn/protocol/base-scheduling-schema.html) 的 `schedule` 对象和可选的从 0 起 `plan_index`，支持设施数组、指定干员、候补、编组、补位、排序和跳过；省略设施时回落按心情换班，显式空数组或未配置的剩余房间保持原样。房间索引按原生布局枚举，时段不自动触发。`product` 核对当前配方或贸易类型，不一致则拒绝，不换产物。通过名称、角色 ID 或明确的干员实例 ID 选人。F8 从剪贴板读取排班 JSON 时预览第一班。
+- `mode:20000` 按原生制造站、贸易站预设队列轮换：从下一套可用预设起查找，跳过缺员、心情不足及跨到未调整房间的组合。
+- `shift_apply` 需带最近预览返回的 `planId`；每次只提交一个房间，核对目标房间及受影响来源房间后再处理下一房间。账号、布局、心情、预设或驻员不一致时停止，不会重发或回滚。用 `shift_status` 查看结果、`shift_stop` 取消后续步骤。
+
+支持制造、贸易、发电、中枢、会客、办公室、回收、宿舍和加工的进驻；不执行训练室、副手、配方、无人机、菲亚梅塔或跨设施技能收益优化。超出支持范围的自定义操作明确拒绝，不静默按其它策略执行。
 
 ## 信用商店 API
 

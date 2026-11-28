@@ -861,11 +861,11 @@ handlers.run_state=function(p)
   return result
 end
 -- Bounded native reads and explicit one-shot MAA tasks; no screenshot/OCR.
-local maaTaskKinds={'Fight','Award','Recruit','Mall','Depot','OperBox','OperProgress','Infrast'}
+local maaTaskKinds={'Fight','Award','Recruit','Mall','Depot','OperBox','OperProgress','Infrast','SwitchTheme','CloseDown'}
 handlers.maa_capabilities=function(p)
   fields(p,{})
   return {tasks=array(maaTaskKinds),copilot=true,
-    scope={Fight='native_proxy_with_stage_routing',Award='individual_native_claims',Recruit='native_slot_queue_and_current_slot',Mall='native_priority_queue_claim_and_friend_visits',Depot='native_inventory',OperBox='native_roster',OperProgress='native_active_form_inspect_bounded_upgrades_and_record_selection',Infrast='native_todo_and_current_factory'}}
+    scope={Fight='native_proxy_with_stage_routing',Award='individual_native_claims',Recruit='native_slot_queue_and_current_slot',Mall='native_priority_queue_claim_and_friend_visits',Depot='native_inventory',OperBox='native_roster',OperProgress='native_active_form_inspect_bounded_upgrades_and_record_selection',Infrast='native_todo_factory_and_receipt_gated_shift',SwitchTheme='native_home_theme',CloseDown='native_graceful_exit'}}
 end
 local function nativeRows(dict,callback)
   if not dict then fail('native collection is not available') end
@@ -999,6 +999,26 @@ handlers.maa_task=function(p)
   if not plugin('maa','action').enabled then fail('MAA integration is disabled') end
   local task=p.task
   local maa=plugin('maa','action')
+  local shift=task=='Infrast' and type(p.action)=='string' and p.action:sub(1,6)=='shift_'
+  if maa:shiftBusy() and not shift then fail('正在进行基建换班') end
+  if shift then
+    local opts={}
+    if p.action=='shift_plan' then
+      fields(p,{task=true,action=true,mode=true,threshold=true,facility=true,schedule=true,plan_index=true})
+      opts.mode=integer(p.mode,0,20000,'mode',0)
+      if opts.mode~=0 and opts.mode~=10000 and opts.mode~=20000 then fail('unsupported shift mode') end
+      if (opts.mode==10000) ~= (p.schedule~=nil) then fail('schedule is required only for custom shifts') end
+      if p.plan_index~=nil and opts.mode~=10000 then fail('plan_index requires a custom shift') end
+      opts.schedule=p.schedule;opts.facility=p.facility;opts.threshold=p.threshold
+      opts.plan_index=integer(p.plan_index,0,63,'plan_index')
+    elseif p.action=='shift_apply' then
+      fields(p,{task=true,action=true,planId=true})
+      opts.planId=stringValue(p.planId,'planId',32)
+    else fields(p,{task=true,action=true}) end
+    local result,err=safeCall('native base shift',maa.shiftAction,maa,p.action,opts)
+    if not result then fail(err or 'native shift failed') end
+    return result
+  end
   if task=='CloseDown' then
     local action=p.action or 'start'
     if action=='start' then fields(p,{task=true,action=true,client_type=true,enable=true,confirm=true})
