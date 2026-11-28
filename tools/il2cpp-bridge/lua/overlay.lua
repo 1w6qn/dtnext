@@ -1434,7 +1434,12 @@ function M:Refresh(force)
     local job=maa and maa:fightView()
     local recruit=maa and maa:recruitStatus()
     local mall=maa and maa:mallStatus()
-    if mall and mall.status~='idle' and (not job or job.status~='running') and (not recruit or recruit.status~='running') then
+    local infrast=maa and maa:infrastStatus()
+    if infrast and infrast.status~='idle' and ((not mall or mall.status~='running')
+      and (not job or job.status~='running') and (not recruit or recruit.status~='running')) then
+      local names={running='运行中',completed='已完成',error='已停止',stopped='已停止'}
+      text(M.detailStatus,'基建 '..(names[infrast.status] or infrast.status)..'  ·  '..compact(infrast.message or infrast.kind or infrast.slotId or '',80))
+    elseif mall and mall.status~='idle' and (not job or job.status~='running') and (not recruit or recruit.status~='running') then
       local names={running='运行中',completed='已完成',error='已停止',stopped='已停止'}
       text(M.detailStatus,string.format('%s %s  ·  %d/%d  %s',mall.mode=='visit' and '好友访问' or (mall.mode=='claim' and '信用领取' or '信用采购'),names[mall.status] or mall.status,
         mall.processed or 0,mall.total or 0,compact(mall.message or '',80)))

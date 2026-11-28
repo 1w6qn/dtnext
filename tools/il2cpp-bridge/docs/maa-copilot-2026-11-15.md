@@ -19,10 +19,19 @@ F8 →「日常」→「MAA 集成」。原「公招辅助计算」与「战斗�
 Recruit 仍不自动确认刷新或加急，不自动跳过收取演出；Award 无全部活动奖励扫描；
 Depot／OperBox 不保证上游 GUI 或第三方 JSON 格式一致；
 Copilot 仍遵循下文支持范围。
-未实现 StartUp、CloseDown、Infrast、Roguelike、Reclamation、StrongholdProtocol、
+Infrast 尚无智能排班、自动切房或换配方。未实现 StartUp、CloseDown、Roguelike、Reclamation、StrongholdProtocol、
 SSSCopilot、ParadoxCopilot、OperProgress、SwitchTheme、SingleStep、Custom、VideoRecognition。
 没有接入 OCR、ADB 或坐标点击作为回退。
 
+
+## 基建（Infrast）
+
+只在自己的基建生效。打开原生待办，再从 F8 的 MAA 集成收制造产物、交付贸易订单或收信赖；每次只处理选定类别。需要指定制造补货时用 `maa_task`、`task=Infrast`：
+
+- `inspect`：读取当前可见待办及制造站。只能从已打开的原生面板取到对应数据。
+- `collect`：`kind=products`（产物）、`orders`（订单）、`trust`（信赖）三选一，按原生待办一次处理。
+- `refill`：先收取产物，打开指定已配置但空闲的制造站。传 `roomSlotId`、现有 `recipeId` 和 `targetCount`（1～99）；默认只预览，显式 `dryRun=false` 才调用原生编辑与提交。不会换配方、加速或调整干员；如果原生需要确认，仍由玩家处理。
+- `status`、`stop` 查看和停止。已提交不撤销，队列不会重发。收取以待办数量下降为观察依据，补货以站点恢复生产为观察依据。
 
 ## 信用商店 API
 
