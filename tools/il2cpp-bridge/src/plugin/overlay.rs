@@ -240,8 +240,9 @@ pub fn battle_input() -> serde_json::Value {
     }
     value["left"] = InputState::pressed(VK_LBUTTON).into();
     let p = InputState::pressed;
-    let clean = ![0x11, 0x12, 0x5b, 0x5c].into_iter().any(p); // Ctrl/Alt/Win
-    let fast = p(0x10);
+    // Shift with Num Lock on turns keypad digits into navigation keys on Windows.
+    let clean = ![0x10, 0x12, 0x5b, 0x5c].into_iter().any(p); // Shift/Alt/Win
+    let fast = p(0x11); // Ctrl preserves keypad virtual keys.
     if clean {
         value["camera"] = serde_json::json!({
             "toggle": !fast && p(0x79), "reset": !fast && p(0x24),
