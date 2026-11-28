@@ -999,6 +999,18 @@ handlers.maa_task=function(p)
   if not plugin('maa','action').enabled then fail('MAA integration is disabled') end
   local task=p.task
   local maa=plugin('maa','action')
+  if task=='CloseDown' then
+    local action=p.action or 'start'
+    if action=='start' then fields(p,{task=true,action=true,client_type=true,enable=true,confirm=true})
+    else fields(p,{task=true,action=true}) end
+    local client=stringValue(p.client_type,'client_type',32,true)
+    local enabled=bool(p.enable,'enable',true)
+    local confirm=bool(p.confirm,'confirm',false)
+    local result,err=safeCall('native CloseDown',maa.closeAction,maa,action,client,enabled,confirm)
+    if not result then fail(err or 'native CloseDown rejected') end
+    return result
+  end
+  if maa:closeBusy() then fail('已有游戏关停排程') end
   if task=='SwitchTheme' then
     local action=p.action or 'start'
     if action=='start' then fields(p,{task=true,action=true,themes=true})
