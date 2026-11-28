@@ -1,5 +1,5 @@
 -- Run saved auto-deploy on the current or explicitly routed stage.
--- No replay synthesis, stamina recovery, squad editing or victory injection.
+-- The optional recovery pause opens native UI only. No automatic resource spend.
 local B=DTNEXT_BATTLE
 local F={}
 local function fail(message) error(message,0) end
@@ -18,18 +18,22 @@ local function preparePreview(c,j)
   if type(cost)~='number' or cost<=0 then fail('当前关卡不是已支持的理智关卡') end
   local p=get(get(CS.Torappu.PlayerData,'instance'),'data')
   local ap=B.number(get(get(p,'status'),'ap'))
-  if not ap or ap<cost then fail('理智不足，未使用药剂或源石') end
-  return cfg
+  if not ap then fail('无法核实当前理智') end
+  if ap<cost and not j.pauseForSanity then fail('理智不足，未使用药剂或源石') end
+  return cfg,ap,cost
 end
 local function checkPreview(c,j)
-  local cfg=preparePreview(c,j)
+  local cfg,ap,cost=preparePreview(c,j)
   if get(cfg,'isAutoBattle')~=true then fail('请先在关卡预览中启用已有的原生代理指挥') end
   if get(cfg,'isMultipleBattleTwiceAndMore')~=false then fail('请先把游戏内连战设为 1 次，由 MAA 管理重复次数') end
+  return ap,cost
 end
 local function snapshot(job)
   local ctx,err=job.nav:snapshot()
   if not ctx then fail(err or '原生关卡状态不可读') end
-  if ctx.screen=='blocked' then fail(ctx.message or '原生页面阻止了自动作战') end
+  if ctx.screen=='blocked' and not (job.phase=='sanity' and ctx.blockKind=='sanity' and ctx.apConfirmedOpen==true) then
+    fail(ctx.message or '原生页面阻止了自动作战')
+  end
   return ctx
 end
 local function phase(job,name,timeout)
@@ -43,10 +47,10 @@ local function preview(j)
   j.autoSent=false; j.repeatSent=false
   phase(j,j.selection and 'configure' or 'preview',20)
 end
-function F.start(times,stage,difficulty,dropTargets)
+function F.start(times,stage,difficulty,dropTargets,pauseForSanity)
   if type(times)~='number' or times~=math.floor(times) or times<1 or times>99 then fail('原生代理次数必须为 1～99') end
   local j={status='running',completed=0,total=times,nav=DTNEXT_MAA_NAVIGATION.new(),
-    dropTargets=dropTargets,dropCounts={},dropKinds=0,dropReadFailures=0,seen={}}
+    pauseForSanity=pauseForSanity==true,sanityPrompts=0,dropTargets=dropTargets,dropCounts={},dropKinds=0,dropReadFailures=0,seen={}}
   local c=snapshot(j)
   if stage then
     if c.screen~='menu' and c.screen~='stage' then fail('请从可选关的非战斗页面开始') end
@@ -127,9 +131,30 @@ local function recordDrops(j)
   return counts~=nil
 end
 local function step(j)
-  if B.clock()>=j.deadline then fail('等待原生战斗状态超时；未重发操作') end
+  if B.clock()>=j.deadline then
+    if j.phase=='sanity' then j.stopReason='sanity_timeout'; fail('等待手动补理智超时；没有重开弹窗') end
+    fail('等待原生战斗状态超时；未重发操作')
+  end
   local c=snapshot(j)
-  if j.phase=='navigate' then
+  if j.phase=='sanity' then
+    if c.screen=='blocked' then
+      j.sanityOpened=true; j.sanityClosedAt=nil
+      return
+    end
+    if c.screen~='stage' or not sameContext(j,c) or c.owner~=j.sanityOwner then fail('补理智期间离开了原关卡预览；已停止') end
+    local ap,cost=checkPreview(c,j)
+    if DTNEXT_MAA_MALL.blocked() then return end
+    if ap>=cost and ap>j.sanityBefore then
+      j.sanityOwner=nil; j.message=nil
+      phase(j,'preview',20)
+    elseif j.sanityOpened then
+      j.sanityClosedAt=j.sanityClosedAt or B.clock()
+      if B.clock()-j.sanityClosedAt>=4 then
+        j.stopReason='sanity_not_restored'
+        fail('理智恢复界面已关闭，理智仍不足；已停止')
+      end
+    end
+  elseif j.phase=='navigate' then
     if c.screen=='squad' or c.screen=='battle' or c.screen=='result' then fail('选关期间检测到外部编队或开战') end
     if DTNEXT_MAA_MALL.blocked() then return end
     local status,reason=j.nav:perform('navigate',j.selection,c,j.routeTicket)
@@ -160,8 +185,24 @@ local function step(j)
   elseif j.phase=='preview' then
     if c.screen=='squad' and j.sent then phase(j,'squad',20); return end
     if c.screen~='stage' and j.sent then return end -- Native transition animation.
-    checkPreview(c,j)
-    if not j.sent and (not j.selection or not DTNEXT_MAA_MALL.blocked()) then j.sent=true; c.owner:OnStartBattleClick() end
+    local ap,cost=checkPreview(c,j)
+    if j.sent or ((j.selection or j.pauseForSanity) and DTNEXT_MAA_MALL.blocked()) then return end
+    if ap<cost then
+      local U=CS.Torappu.UI
+      local open=get(U.Stage.StageBuyApView,'InitRender')
+      local page=c.owner:GetPage()
+      if type(open)~='function' or not page or page~=get(U.UIPageController,'activePage') then
+        fail('无法核实当前关卡的原生补理智界面')
+      end
+      j.sanityBefore=ap; j.sanityOwner=c.owner; j.sanityOpened=false; j.sanityClosedAt=nil
+      j.sanityPrompts=j.sanityPrompts+1
+      j.message='理智不足，请在原生窗口手动处理；不会自动消耗资源'
+      phase(j,'sanity',120)
+      j.nav.nextProbe=0
+      open(page,cost) -- Display only; never invoke either native spend handler.
+      return
+    end
+    j.cost=cost; j.sent=true; c.owner:OnStartBattleClick()
   elseif j.phase=='squad' then
     if c.screen=='battle' or c.screen=='result' then
       if not j.sent then fail('检测到外部开战') end
@@ -173,7 +214,12 @@ local function step(j)
     local auto=CS.Torappu.UI.Squad.SquadMode.AUTO_BATTLE
     if auto==nil or kind==nil or B.enum(auto)==nil or B.enum(auto)~=B.enum(kind) then fail('编队页面未进入原生代理指挥模式') end
     if get(c.bean,'allowStartBattle')~=true or get(c.bean,'isSquadValid')~=true then return end
-    if not j.sent and (not j.selection or not DTNEXT_MAA_MALL.blocked()) then j.sent=true; c.owner:EventOnStartBattleClick() end
+    if not j.sent and (not (j.selection or j.pauseForSanity) or not DTNEXT_MAA_MALL.blocked()) then
+      local player=get(get(CS.Torappu.PlayerData,'instance'),'data')
+      local ap=B.number(get(get(player,'status'),'ap'))
+      if not ap or ap<j.cost then fail('编队阶段理智不足；未提交开战') end
+      j.sent=true; c.owner:EventOnStartBattleClick()
+    end
   elseif j.phase=='battle' then
     if c.screen=='battle' then verifyReplay(j,c); return end
     if c.screen~='result' then return end
@@ -232,7 +278,7 @@ function F.view(j)
   end
   return j and {status=j.status,phase=j.phase,total=j.total,completed=j.completed,
     message=j.message,stageId=j.stageId,difficulty=j.difficulty,automaticSelection=j.selection~=nil,
-    stopReason=j.stopReason,drops=lines(j.dropCounts),lastDrops=j.lastDrops,dropReadFailures=j.dropReadFailures,
+    stopReason=j.stopReason,pauseForSanity=j.pauseForSanity,sanityPrompts=j.sanityPrompts,drops=lines(j.dropCounts),lastDrops=j.lastDrops,dropReadFailures=j.dropReadFailures,
     lastDropError=j.lastDropError,dropTargets=targets} or {status='idle'}
 end
 DTNEXT_MAA_FIGHT=F

@@ -927,7 +927,7 @@ handlers.maa_task=function(p)
   if not plugin('maa','action').enabled then fail('MAA integration is disabled') end
   local task=p.task
   if task=='Fight' then
-    if p.action=='start' then fields(p,{task=true,action=true,times=true,stage=true,stageDifficulty=true,drops=true})
+    if p.action=='start' then fields(p,{task=true,action=true,times=true,stage=true,stageDifficulty=true,drops=true,pauseForSanity=true})
     else fields(p,{task=true,action=true}) end
     local times=integer(p.times,1,99,'times')
     local stage=stringValue(p.stage,'stage',128,true)
@@ -948,7 +948,7 @@ handlers.maa_task=function(p)
       if size==0 then fail('drops must contain at least one target') end
     end
     local item=plugin('maa','fightAction')
-    local result,err=safeCall('native Fight',item.fightAction,item,p.action,times,stage,difficulty,target)
+    local result,err=safeCall('native Fight',item.fightAction,item,p.action,times,stage,difficulty,target,bool(p.pauseForSanity,'pauseForSanity',false))
     if not result then fail(err or 'native Fight rejected') end
     return result
   elseif task=='Depot' or task=='OperBox' then
