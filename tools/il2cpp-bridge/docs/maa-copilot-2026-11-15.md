@@ -15,7 +15,7 @@ F8 →「日常」→「MAA 集成」。原「公招辅助计算」与「战斗�
 - **仓库／干员（Depot／OperBox）**：从玩家数据模型读取，面板可复制 JSON；API 支持 `offset`、`limit` 分页。不是 OCR，也没有对接第三方库存网站。
 
 对照 [MAA v6.23.1 原生任务类型](https://github.com/MaaAssistantArknights/MaaAssistantArknights/blob/v6.23.1/src/MaaCore/Assistant.cpp)：
-上述工作流不是全量兼容。Fight 不支持源石恢复，尚无原生多倍连战策略或战报上传；
+上述工作流不是全量兼容。Fight 不支持源石恢复或战报上传；
 Recruit 仍不自动确认刷新或加急，不自动跳过收取演出；Award 无全部活动奖励扫描；
 Depot／OperBox 不保证上游 GUI 或第三方 JSON 格式一致；
 Copilot 仍遵循下文支持范围。
@@ -31,7 +31,8 @@ SSSCopilot、ParadoxCopilot、OperProgress、SwitchTheme、SingleStep、Custom�
 - 在 `start` 传 `drops`（物品 ID → 数量，最多 16 项）可刷到任一目标提前停止，例如 `{"task":"Fight","action":"start","stage":"1-7","times":20,"drops":{"30012":10}}`。任一项达标即停止，与 [MAA v6.23.2 的停止条件](https://github.com/MaaAssistantArknights/MaaAssistantArknights/blob/v6.23.2/src/MaaCore/Task/Fight/StageDropsTaskPlugin.cpp#L507) 一致。场次仍受 `times` 限制；未传 `times` 时用面板次数。只计本次任务得到的普通结算掉落，不计仓库既有库存、首通、返还或额外奖励。达到目标或无法核实掉落时，正常结算当前场后停止；`status` 可看累计、上一场掉落和读数失败次数。
 - 在 F8 选「当前关卡开刷（理智不足时等待手动恢复）」，或 API 启动时传 `pauseForSanity=true`：理智不足时只打开游戏自己的补给界面，等待你手动处理。原关卡关闭弹窗、理智确实增加且足够后才继续，已完成场次和掉落目标不会重置。取消、超时或换关会停止；不会自动点击药剂或源石，也不会重开同一个未处理的弹窗。
 - API 可改用 `"medicine":{"itemIds":["<药剂物品 ID>"],"maxUses":2}`。不与 `pauseForSanity` 同用。只从本次打开的补给界面使用白名单内、未到期的 `AP_SUPPLY` 游戏道具；每次最多一份，必须够下一场，优先用即将过期的药剂。上限是本次任务的药剂总份数（1～20），不改变刷关场次和掉落进度。只有该实例库存减少一份且理智实际增加后才续刷；未确认不会重发，不会用源石。
-- 自动选关会使用原生预览按钮开启已保存的代理，并把原生连战设为 1 次，由 MAA 管理重复次数。选择「当前关卡」或省略 `stage` 保留旧用法，须事先开启代理并设成单场。没有代理、不能打开目标、关卡或难度不符、理智不足时停止；不生成录像、不购买理智、不改编队。
+- API 可选 `batchSize=2…6` 启用原生多场代理。每批不超过尚未完成的场次、原生次数范围和当前理智可承担的场数；不足以连战时按单场处理。只记原生胜利结算确认的场次，部分完成会记录已确认场次并停止。未启用时仍为单场；为保证逐场停刷，`drops` 不可与 `batchSize>1` 同用。
+- 自动选关会使用原生预览按钮开启已保存的代理，并设置本批原生连战次数（默认 1），总次数由 MAA 管理。选择「当前关卡」或省略 `stage` 保留旧用法，须事先开启代理并设成单场。没有代理、不能打开目标、关卡或难度不符、理智不足时停止；不生成录像、不购买理智、不改编队。
 
 ## 基建（Infrast）
 

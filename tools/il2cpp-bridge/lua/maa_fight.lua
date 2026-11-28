@@ -22,10 +22,16 @@ local function preparePreview(c,j)
   if ap<cost and not (j.pauseForSanity or j.medicine) then fail('理智不足，未使用药剂或源石') end
   return cfg,ap,cost
 end
+local function configuredRounds(cfg)
+  local multi=get(cfg,'isMultipleBattleTwiceAndMore')
+  if multi==false then return 1 end
+  local n=tonumber(get(cfg,'multipleBattleTimes'))
+  if multi==true and n and n>=2 and n<=10 and n==math.floor(n) then return n end
+end
 local function checkPreview(c,j)
   local cfg,ap,cost=preparePreview(c,j)
   if get(cfg,'isAutoBattle')~=true then fail('请先在关卡预览中启用已有的原生代理指挥') end
-  if get(cfg,'isMultipleBattleTwiceAndMore')~=false then fail('请先把游戏内连战设为 1 次，由 MAA 管理重复次数') end
+  if configuredRounds(cfg)~=(j.batch or 1) then fail('原生连战次数与本批计划不符') end
   return ap,cost
 end
 local function snapshot(job)
@@ -44,13 +50,13 @@ local function navigate(j)
   phase(j,'navigate',45)
 end
 local function preview(j)
-  j.autoSent=false; j.repeatSent=false
-  phase(j,j.selection and 'configure' or 'preview',20)
+  j.autoSent=false; j.repeatSent=false; j.batch=nil
+  phase(j,(j.selection or j.batchSize>1) and 'configure' or 'preview',20)
 end
-function F.start(times,stage,difficulty,dropTargets,pauseForSanity,medicine)
+function F.start(times,stage,difficulty,dropTargets,pauseForSanity,medicine,batchSize)
   if type(times)~='number' or times~=math.floor(times) or times<1 or times>99 then fail('原生代理次数必须为 1～99') end
   local j={status='running',completed=0,total=times,nav=DTNEXT_MAA_NAVIGATION.new(),
-    pauseForSanity=pauseForSanity==true,sanityPrompts=0,dropTargets=dropTargets,dropCounts={},dropKinds=0,dropReadFailures=0,seen={}}
+    batchSize=batchSize or 1,pauseForSanity=pauseForSanity==true,sanityPrompts=0,dropTargets=dropTargets,dropCounts={},dropKinds=0,dropReadFailures=0,seen={}}
   if medicine then
     j.medicine=medicine
     j.medicineAccount=DTNEXT_MAA_MALL.session()
@@ -68,7 +74,8 @@ function F.start(times,stage,difficulty,dropTargets,pauseForSanity,medicine)
   else
     if c.screen~='stage' or type(c.stageId)~='string' or not c.difficulty then fail('请先打开目标关卡的预览页') end
     j.stageId,j.difficulty=c.stageId,c.difficulty
-    checkPreview(c,j); preview(j)
+    if j.batchSize==1 then checkPreview(c,j) else preparePreview(c,j) end
+    preview(j)
   end
   return j
 end
@@ -79,8 +86,12 @@ local function verifyReplay(j,c)
   if not sameContext(j,c) then fail('观察到其他关卡的战斗／结算') end
   local input=get(get(CS.Torappu.Battle.BattleInOut,'instance'),'input')
   local multi=get(input,'isMultipleBattle')
-  if not input or get(input,'isAutoBattle')~=true or (multi~=false and not (multi==true and get(input,'multipleBattleTimes')==1)) then
-    fail('当前战斗不是单场原生代理')
+  local expected=j.batch or 1
+  local n=tonumber(get(input,'multipleBattleTimes'))
+  if not input or get(input,'isAutoBattle')~=true
+    or (expected==1 and not (multi==false or (multi==true and n==1)))
+    or (expected>1 and (multi~=true or n~=expected)) then
+    fail('当前战斗不是已提交的原生代理批次')
   end
   if type(c.battleId)~='string' or c.battleId=='' or j.seen[c.battleId] then fail('无法确认新的原生战斗 ID') end
   if j.battleId and j.battleId~=c.battleId then fail('战斗 ID 已变化') end
@@ -136,6 +147,33 @@ local function recordDrops(j)
   j.pendingDrops=nil; j.pendingDropError=nil
   return counts~=nil
 end
+local function batchCost(c,n)
+  local cost=tonumber(CS.Torappu.StageDataUtil.GetStageApCost(c.model,n))
+  if not cost or cost<=0 or cost~=math.floor(cost) then fail('无法核实原生连战理智消耗') end
+  return cost
+end
+local function chooseBatch(j,c,cfg,ap)
+  if j.batchSize==1 or get(cfg,'canMultipleBattle')~=true then return 1 end
+  local min,max=j.nav:batchBounds()
+  for n=math.min(j.batchSize,j.total-j.completed,max),min,-1 do
+    if batchCost(c,n)<=ap then return n end
+  end
+  return 1
+end
+local function settledRounds(j,c)
+  local expected=j.batch or 1
+  if expected==1 then
+    local result=c.batchResult
+    if result and result.isMultiple==true and result.rounds~=1 then fail('单场任务却收到非单场原生回执') end
+    return 1
+  end
+  local result=c.batchResult
+  local n=result and result.rounds
+  if not result or result.isMultiple~=true or type(n)~='number' or n<1 or n>expected or n~=math.floor(n) then
+    fail('原生连战结算场次不可核实；不会按计划值计数')
+  end
+  return n
+end
 local function step(j)
   if B.clock()>=j.deadline then
     if j.phase=='sanity' then
@@ -174,7 +212,7 @@ local function step(j)
         if ap<cost then fail('理智仍不足；不会重发') end
         j.message=nil
         j.sanityOwner=nil;j.sanityPage=nil;j.medicineView=nil
-        phase(j,'preview',20)
+        if j.batchSize>1 then preview(j) else phase(j,'preview',20) end
       end
       return
     end
@@ -187,7 +225,7 @@ local function step(j)
     if DTNEXT_MAA_MALL.blocked() then return end
     if ap>=cost and ap>j.sanityBefore then
       j.sanityOwner=nil; j.message=nil
-      phase(j,'preview',20)
+      if j.batchSize>1 then preview(j) else phase(j,'preview',20) end
     elseif j.sanityOpened then
       j.sanityClosedAt=j.sanityClosedAt or B.clock()
       if B.clock()-j.sanityClosedAt>=4 then
@@ -206,22 +244,22 @@ local function step(j)
     end
   elseif j.phase=='configure' then
     if DTNEXT_MAA_MALL.blocked() then return end
-    local cfg=preparePreview(c,j)
-    local auto,multi=get(cfg,'isAutoBattle'),get(cfg,'isMultipleBattleTwiceAndMore')
+    local cfg,ap=preparePreview(c,j)
+    local auto=get(cfg,'isAutoBattle')
     if auto==false and not j.autoSent then
       j.autoSent=true
       c.owner:OnAutoBattleSwitchClick()
     elseif auto~=true then
       -- The native settings update asynchronously on some client builds.
       if not j.autoSent or auto~=false then fail('无法核实原生代理开关') end
-    elseif multi==true and not j.repeatSent then
-      if get(cfg,'canMultipleBattle')~=true then fail('无法将原生连战设为 1 次') end
-      j.repeatSent=true
-      c.owner:_OnSelectedMultipleBattleTimes(1)
-    elseif multi==false then
-      phase(j,'preview',20)
-    elseif not j.repeatSent or multi~=true then
-      fail('无法核实原生连战次数')
+    else
+      j.batch=j.batch or chooseBatch(j,c,cfg,ap)
+      local configured=configuredRounds(cfg)
+      if configured==j.batch then phase(j,'preview',20)
+      elseif configured and not j.repeatSent and get(cfg,'canMultipleBattle')==true then
+        j.repeatSent=true
+        c.owner:_OnSelectedMultipleBattleTimes(j.batch)
+      elseif not configured or not j.repeatSent then fail('无法设置本批原生连战次数') end
     end
   elseif j.phase=='preview' then
     if c.screen=='squad' and j.sent then phase(j,'squad',20); return end
@@ -248,11 +286,15 @@ local function step(j)
       open(page,cost) -- Display only; never invoke either native spend handler.
       return
     end
+    if (j.batch or 1)>1 then
+      cost=batchCost(c,j.batch)
+      if ap<cost then fail('理智已变化，无法安全提交原生连战') end
+    end
     j.cost=cost; j.sent=true; c.owner:OnStartBattleClick()
   elseif j.phase=='squad' then
     if c.screen=='battle' or c.screen=='result' then
       if not j.sent then fail('检测到外部开战') end
-      verifyReplay(j,c); phase(j,'battle',1800); return
+      verifyReplay(j,c); phase(j,'battle',1800*(j.batch or 1)); return
     end
     if c.screen~='squad' then return end
     if not sameContext(j,c) then fail('原生编队页面的关卡不匹配') end
@@ -272,17 +314,26 @@ local function step(j)
     verifyReplay(j,c)
     if c.resultPending then return end
     if c.result~='victory' then fail('原生代理未获胜，已停止') end
+    j.pendingRounds=settledRounds(j,c)
     j.pendingDrops,j.pendingDropError=nativeDrops(c.resultToken)
     j.ticket={resultToken=c.resultToken}
     phase(j,'settle',30)
   elseif j.phase=='settle' then
-    if c.screen=='result' then verifyReplay(j,c)
+    if c.screen=='result' then
+      verifyReplay(j,c)
+      if c.result~='victory' or settledRounds(j,c)~=j.pendingRounds then fail('原生结算结果已变化') end
     elseif (c.screen=='stage' or c.screen=='menu') and not j.ticket.homeSent then fail('结算界面在确认前消失') end
     local status,reason=j.nav:perform('settle',{},c,j.ticket)
     if status=='error' then fail(reason) end
     if status=='done' then
-      j.completed=j.completed+1; j.seen[j.battleId]=true; j.battleId=nil
+      local confirmed=j.pendingRounds
+      j.pendingRounds=nil
+      j.completed=j.completed+confirmed; j.seen[j.battleId]=true; j.battleId=nil
+      j.lastBatchRounds=confirmed
       local read=recordDrops(j)
+      if confirmed<(j.batch or 1) then
+        j.stopReason='partial_batch'; fail('原生连战只确认了部分场次；未继续开战')
+      end
       if j.dropTargets then
         if not read then
           j.stopReason='drops_unverified'
@@ -305,7 +356,7 @@ local function step(j)
     if c.screen=='stage' then
       if j.selection and not sameContext(j,c) then navigate(j)
       else
-        if not j.selection then checkPreview(c,j) end
+        if not j.selection and j.batchSize==1 then checkPreview(c,j) end
         preview(j)
       end
     elseif c.screen=='menu' and j.selection then navigate(j) end
@@ -323,7 +374,7 @@ function F.view(j)
     row.reached=row.obtained>=row.count
   end
   return j and {status=j.status,phase=j.phase,total=j.total,completed=j.completed,
-    message=j.message,stageId=j.stageId,difficulty=j.difficulty,automaticSelection=j.selection~=nil,
+    message=j.message,stageId=j.stageId,difficulty=j.difficulty,automaticSelection=j.selection~=nil,batchSize=j.batchSize,currentBatch=j.batch,lastBatchRounds=j.lastBatchRounds,
     stopReason=j.stopReason,pauseForSanity=j.pauseForSanity,sanityPrompts=j.sanityPrompts,medicineUsed=j.medicineUsed,medicineLimit=j.medicine and j.medicine.maxUses,drops=lines(j.dropCounts),lastDrops=j.lastDrops,dropReadFailures=j.dropReadFailures,
     lastDropError=j.lastDropError,dropTargets=targets} or {status='idle'}
 end

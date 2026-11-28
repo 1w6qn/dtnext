@@ -927,7 +927,7 @@ handlers.maa_task=function(p)
   if not plugin('maa','action').enabled then fail('MAA integration is disabled') end
   local task=p.task
   if task=='Fight' then
-    if p.action=='start' then fields(p,{task=true,action=true,times=true,stage=true,stageDifficulty=true,drops=true,pauseForSanity=true,medicine=true})
+    if p.action=='start' then fields(p,{task=true,action=true,times=true,stage=true,stageDifficulty=true,drops=true,pauseForSanity=true,medicine=true,batchSize=true})
     else fields(p,{task=true,action=true}) end
     local times=integer(p.times,1,99,'times')
     local stage=stringValue(p.stage,'stage',128,true)
@@ -967,8 +967,10 @@ handlers.maa_task=function(p)
       if not cap then fail('medicine requires maxUses') end
       medicine={allowed=allowed,maxUses=cap}
     end
+    local batch=integer(p.batchSize,1,6,'batchSize',1)
+    if batch>1 and target then fail('drop targets require batchSize=1 for per-run stopping') end
     local item=plugin('maa','fightAction')
-    local result,err=safeCall('native Fight',item.fightAction,item,p.action,times,stage,difficulty,target,pause,medicine)
+    local result,err=safeCall('native Fight',item.fightAction,item,p.action,times,stage,difficulty,target,pause,medicine,batch)
     if not result then fail(err or 'native Fight rejected') end
     return result
   elseif task=='Depot' or task=='OperBox' then
