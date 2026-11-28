@@ -126,9 +126,4 @@ target/debug/il2cpp-bridge.exe mcp --list-tools
 pwsh -NoProfile -File tools/il2cpp-bridge/loader/update-bridge.ps1
 ```
 
-本轮开始时整个桥目录尚未跟踪，已有大量未提交的基础实现。
-为保留这些内容的原有 Git 状态，本轮提交只纳入新模块、本说明及
-`patches/stronghold-helper-integration.patch`，没有把整套既有桥当作本轮新增提交。
-接入修改已经应用于当前工作区；补丁记录的是相对于本轮开始时桥文件的最小差异，
-包含注册、配置合并、看板、自动化目录及 README 导航。
-只有还原到该接入前基线时才需要 `git apply` 此补丁，当前工作区请勿重复应用。
+接入已合并；现行入口为 [卫戍协议辅助插件](../lua/builtin/stronghold-helper/main.lua)，辅助模块与入口同目录。

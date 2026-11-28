@@ -30,7 +30,7 @@
 
 | 功能 | 主要来源 | 本轮之前 | 本轮处理 |
 | --- | --- | --- | --- |
-| 作战/抄作业 | MAA、AAH、ArkLights | `battle-copilot` 已有 | 不重复 |
+| 作战/抄作业 | MAA、AAH、ArkLights | `maa` 已有 | 不重复 |
 | 战斗数值训练 | ASA、OpenBachelorC | 费用/部署/冷却/SP/弹药/射程/对空/群体/清场已有 | 新增自动技能、无敌、攻击力倍率、攻速倍率 |
 | 公开招募计算 | MAA、AAH | `recruit_calculate` 已有 | 不重复 |
 | 公开招募执行 | MAA、AAH、ArkLights | 仅显示建议 | 新增 `recruit_auto`，默认 dry-run |

@@ -113,14 +113,6 @@ pwsh -NoProfile -File scripts/start-client.ps1 -Mode Official -ConfigureOnly
 `final-to-private.json`、`final-private-after.json`、`final-route-guard.json`、
 `ui-and-invalid.json`、`to-private.json` 与 `restored.json`。
 
-## 当前工作区的接入补丁
+## 现行源码
 
-本轮开始时桥基础文件及旧接入说明尚未跟踪；沿用已有桥功能的交付方式，
-本轮只提交新模块、文档及 `tools/il2cpp-bridge/patches/server-switch-integration.patch`，
-不将整套已有桥纳入本轮提交。接入修改已应用在当前工作区：新模块加载注册、
-原接管插件的路由归属／hook 撤销检查、按钮文案和旧说明更新。
-补丁是相对本轮起始文件的最小差异，当前工作区不要重复应用；反向检查可核对是否已接入：
-
-```powershell
-git -c core.autocrlf=false apply --reverse --check -- tools/il2cpp-bridge/patches/server-switch-integration.patch
-```
+接入已合并。切换模块与本地服务插件同目录，参见 [本地服务插件](../tools/il2cpp-bridge/lua/builtin/local-service/main.lua) 和 [切换模块](../tools/il2cpp-bridge/lua/builtin/local-service/lua/server_switch.lua)。

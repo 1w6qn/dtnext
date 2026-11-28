@@ -196,25 +196,6 @@ fn merge(input: Value) -> Result<Value> {
         bail!("不支持的配置版本");
     }
     let mut out = defaults();
-    // Fold the old registrations into one plugin. Explicit new settings win.
-    for (legacy, enabled_key, keys) in [
-        ("battle-copilot", "copilotEnabled", &["maaIntervalMs", "maaWaitTimeoutSeconds", "maaAutoSquad", "maaSquadIndex", "maaRunCount"][..]),
-        ("recruit-helper", "recruitOverlay", &["fontSize", "maxRows", "showCandidates"][..]),
-    ] {
-        let Some(old) = input["plugins"][legacy].as_object() else {
-            continue;
-        };
-        if let Some(enabled) = old.get("enabled").and_then(Value::as_bool) {
-            let globally_disabled = legacy == "battle-copilot"
-                && input["plugins"]["battle"]["enabled"] == false;
-            out["plugins"]["maa"][enabled_key] = (!globally_disabled && enabled).into();
-        }
-        for &key in keys {
-            if let Some(value) = old.get(key).filter(|value| valid("maa", key, value)) {
-                out["plugins"]["maa"][key] = value.clone();
-            }
-        }
-    }
     for id in [
         "local-service",
         "stronghold-helper",
