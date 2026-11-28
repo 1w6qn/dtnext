@@ -1,13 +1,14 @@
 //! Explicit repository commands. Installing a blob never starts Lua or contacts the game.
 use super::{
     catalog::fetch_bytes,
-    lua_package::{Bundle, metadata},
+    lua_package::{metadata, Bundle},
 };
-use anyhow::{Context, Result, ensure};
+use anyhow::{ensure, Context, Result};
 use clap::{Args, Subcommand};
 use dtnext_core::{plugin_catalog as sign, plugin_repository as repo};
 use serde::{Deserialize, Serialize};
 use std::{
+    collections::{BTreeMap, BTreeSet},
     fs::{self, File, OpenOptions},
     io::Write,
     path::{Path, PathBuf},
@@ -142,6 +143,83 @@ fn lock(store: &Path) -> Result<RemoveOnDrop> {
     Ok(RemoveOnDrop(path))
 }
 
+struct DependencyNode {
+    version: String,
+    requires: repo::Dependencies,
+}
+
+impl From<&Bundle> for DependencyNode {
+    fn from(bundle: &Bundle) -> Self {
+        Self {
+            version: bundle.version().into(),
+            requires: bundle.dependencies().clone(),
+        }
+    }
+}
+
+fn store_graph(store: &Path) -> Result<BTreeMap<String, DependencyNode>> {
+    let mut graph = BTreeMap::new();
+    for entry in fs::read_dir(store)? {
+        let entry = entry?;
+        let name = entry.file_name();
+        let Some(id) = name
+            .to_str()
+            .and_then(|name| name.strip_suffix(".json"))
+            .filter(|id| repo::local_id(id))
+        else {
+            continue;
+        };
+        ensure!(
+            graph.len() < 128,
+            "plugin store exceeds 128 installed packages"
+        );
+        let state = installed(store, id)
+            .with_context(|| format!("check installed dependencies for {id}"))?;
+        graph.insert(id.into(), DependencyNode::from(&state.bundle));
+    }
+    Ok(graph)
+}
+
+fn validate_graph(graph: &BTreeMap<String, DependencyNode>) -> Result<()> {
+    fn visit<'a>(
+        id: &'a str,
+        graph: &'a BTreeMap<String, DependencyNode>,
+        visiting: &mut BTreeSet<&'a str>,
+        complete: &mut BTreeSet<&'a str>,
+    ) -> Result<()> {
+        if complete.contains(id) {
+            return Ok(());
+        }
+        ensure!(
+            visiting.insert(id),
+            "cyclic installed plugin dependency at {id}"
+        );
+        for (name, version) in &graph[id].requires {
+            let node = graph
+                .get(name)
+                .with_context(|| format!("{id} requires installed {name} {version}"))?;
+            ensure!(
+                node.version == *version,
+                "{id} requires {name} {version}, found {}",
+                node.version
+            );
+            visit(name, graph, visiting, complete)?;
+        }
+        visiting.remove(id);
+        complete.insert(id);
+        Ok(())
+    }
+    ensure!(
+        graph.len() <= 128,
+        "plugin store exceeds 128 installed packages"
+    );
+    let (mut visiting, mut complete) = (BTreeSet::new(), BTreeSet::new());
+    for id in graph.keys() {
+        visit(id, graph, &mut visiting, &mut complete)?;
+    }
+    Ok(())
+}
+
 fn save(args: Download, update: bool) -> Result<()> {
     ensure!(repo::local_id(&args.id), "invalid local plugin id");
     if let Some(v) = &args.version {
@@ -165,7 +243,9 @@ fn save(args: Download, update: bool) -> Result<()> {
     bundle.validate()?;
     bundle.check_id(&r.id)?;
     ensure!(
-        bundle.version() == r.version && bundle.digest()? == r.sha256,
+        bundle.version() == r.version
+            && bundle.dependencies() == &r.dependencies
+            && bundle.digest()? == r.sha256,
         "artifact is not the declared canonical bundle"
     );
     if !update {
@@ -200,6 +280,9 @@ fn save(args: Download, update: bool) -> Result<()> {
             Err(e) => return Err(e.into()),
         }
     }
+    let mut graph = store_graph(&args.store)?;
+    graph.insert(args.id.clone(), DependencyNode::from(&bundle));
+    validate_graph(&graph)?;
     let state = Installed {
         publisher: index.publisher,
         generation: index.index.generation,
@@ -230,6 +313,7 @@ pub fn run(command: Command) -> Result<()> {
                 version: bundle.version().into(),
                 sha256: sign::sha256(&data),
                 bytes: data.len(),
+                dependencies: bundle.dependencies().clone(),
             })
         }
         Command::Sign {
@@ -252,7 +336,11 @@ pub fn run(command: Command) -> Result<()> {
         Command::Uninstall { id, store } => {
             let path = record_path(&store, &id)?;
             let _lock = lock(&store)?;
-            installed(&store, &id)?;
+            let graph = store_graph(&store)?;
+            ensure!(graph.contains_key(&id), "plugin is not installed: {id}");
+            if let Some((dependant, _)) = graph.iter().find(|(_, n)| n.requires.contains_key(&id)) {
+                anyhow::bail!("cannot uninstall {id}: required by {dependant}");
+            }
             fs::remove_file(path)?;
             json_output(
                 serde_json::json!({"id":id,"uninstalled":true,"runningInstanceUnchanged":true}),

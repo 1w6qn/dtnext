@@ -772,6 +772,8 @@ local-clock/
 - `id` 必须以 `local-` 开头，最多 48 字节，只用小写字母、数字、短横线；重载命令中的 ID 必须一致。`version` 为无前导零的三段整数。
 - `main.lua` 是唯一入口。返回包含 `start(self)`、`stop(self)` 的表，可选 `update(self)` 和 `intervalMs`。顶层只构造对象，运行效果由 `start` 创建、`stop` 完整清理。
 - 私有模块在 `modules` 显式声明（无模块填 `[]`，不需要 `lua/`）。每个模块是 `lua/<name>.lua`，名称最多 32 字节、以小写字母开头，余下可用小写字母、数字、下划线；保留名不可用。入口及模块可用 `require("clock")`，只解析已声明模块、按本次加载缓存，不跟随全局搜索路径；模块须返回非 nil。最多 16 个模块，全部源码加起来不超过 64 KiB。只接受普通文件、UTF-8 文本，不跟随包内链接，不支持压缩包。
+- 可选 `dependencies` 是本地插件 ID → 精确版本的对象，例如 `"dependencies":{"local-clock":"1.0.0"}`。最多 8 项，不能依赖自身。先安装并显式加载所需版本，再加载依赖它的插件；不会自动下载或启动依赖。未声明该字段的包照常使用。
+- 插件可在返回表中提供 `exports` 表；依赖方使用 `dependency("local-clock")` 读取它。`require()` 仍只解析本包模块。已加载插件依赖某包时，宿主拒绝重载或卸载该包；整体结束时先停依赖方。
 - 初次安装和热更新都先编译全部源文件、检查入口，然后才停止旧版。新版启动失败时先清理新版，清理成功后尝试恢复旧版。版本和内容 SHA-256 在结构化 `plugin_list` 中可见。只运行信任的源码；包独立环境防止意外共享变量，不是权限沙箱。
 
 ```powershell
@@ -794,7 +796,7 @@ il2cpp-bridge plugin-unload local-clock
   `DoctorateNext/lua-plugin-repository/v1`、一个 NUL 字节和载荷原始 UTF-8 字节，
   与公告签名域不同。客户端只信任本地指定的 32 字节 Ed25519 公钥。
 - `GET /dtnext/plugins/repo/v1/objects/<sha256>` 仅下载当前有效索引列出的制品。
-  版本记录包含 `id`、`version`、`sha256`、`bytes`；
+  版本记录包含 `id`、`version`、`sha256`、`bytes` 和可选 `dependencies`；依赖必须与包清单一致。
   制品是 Lua v1 包的固定 JSON 表示，不包含归档路径。服务端与客户端均校验长度和 SHA-256。
   两个端点支持 HEAD，不接受上传（405）；未列出的摘要返回 404，签名失效或文件不可用返回 503。
   客户端只用 HTTPS 或数字回环 HTTP，不跟随重定向。
@@ -820,6 +822,8 @@ il2cpp-bridge plugin-reload local-clock --installed .\plugin-store
 il2cpp-bridge plugin-unload local-clock
 il2cpp-bridge plugin-repo uninstall local-clock --store .\plugin-store
 ```
+
+安装和更新会检查本机仓库的依赖图，拒绝缺失依赖、版本不符和循环；卸载拒绝删除仍被依赖的包。先安装依赖，再安装上层；升级精确锁定的依赖前，先移除它的依赖方，再按依赖顺序重新安装兼容版本。此流程不变更游戏里已运行的实例。
 
 安装和更新默认选索引中数值最高的版本；可传 `--version` 精确指定。
 更新只接受同一发布者、更高的版本，拒绝比本地记录早的索引以及同代不同内容。
