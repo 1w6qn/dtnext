@@ -266,6 +266,7 @@ fn recruit_free(
             .remove(key);
     }
     project_char(state, theme, id, &mut character);
+    super::recruit::project_capped_skills(pkg, &mut character);
     chars.insert(inst.to_string(), character);
     Ok(())
 }
