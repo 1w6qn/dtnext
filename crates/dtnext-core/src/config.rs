@@ -161,8 +161,10 @@ pub struct Config {
 #[derive(Debug, Clone, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct PluginDeliveryConfig {
+    #[serde(default)]
     pub catalog: String,
     pub public_key: String,
+    pub repository: Option<String>,
 }
 
 /// Independent of the server's gameplay package and app authentication.

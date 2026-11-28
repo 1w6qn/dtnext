@@ -11,10 +11,10 @@ use std::path::Path;
 
 pub const ENDPOINT: &str = "/dtnext/plugins/v1/catalog";
 pub const ENVELOPE_LIMIT: usize = 64 * 1024;
-const PAYLOAD_LIMIT: usize = 32 * 1024;
+pub(crate) const PAYLOAD_LIMIT: usize = 32 * 1024;
 const DOMAIN: &[u8] = b"DoctorateNext/client-plugin-catalog/v1\0";
 
-type Result<T> = std::result::Result<T, Box<dyn std::error::Error + Send + Sync>>;
+pub(crate) type Result<T> = std::result::Result<T, Box<dyn std::error::Error + Send + Sync>>;
 
 #[derive(Debug, Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]
@@ -56,7 +56,7 @@ pub struct Verified {
     pub publisher: String,
 }
 
-fn require(valid: bool, error: &'static str) -> Result<()> {
+pub(crate) fn require(valid: bool, error: &'static str) -> Result<()> {
     if valid {
         Ok(())
     } else {
@@ -137,30 +137,35 @@ pub fn raw_public_key(path: &Path) -> Result<[u8; 32]> {
     })
 }
 
-fn message(payload: &[u8]) -> Vec<u8> {
-    [DOMAIN, payload].concat()
+pub fn sha256(bytes: &[u8]) -> String {
+    format!("{:x}", Sha256::digest(bytes))
 }
 
-pub fn verify(bytes: &[u8], public_key: &[u8; 32], at: u64) -> Result<Verified> {
+pub(crate) fn open(domain: &[u8], bytes: &[u8], public_key: &[u8; 32]) -> Result<Vec<u8>> {
     require(bytes.len() <= ENVELOPE_LIMIT, "oversized catalog envelope")?;
     let envelope: Envelope = serde_json::from_slice(bytes)?;
     let payload = STANDARD.decode(envelope.payload)?;
     require(payload.len() <= PAYLOAD_LIMIT, "oversized catalog payload")?;
     let signature = STANDARD.decode(envelope.signature)?;
     UnparsedPublicKey::new(&ED25519, public_key)
-        .verify(&message(&payload), &signature)
+        .verify(&[domain, &payload].concat(), &signature)
         .map_err(|_| {
             io::Error::new(
                 io::ErrorKind::InvalidData,
                 "catalog signature does not match the pinned key",
             )
         })?;
+    Ok(payload)
+}
+
+pub fn verify(bytes: &[u8], public_key: &[u8; 32], at: u64) -> Result<Verified> {
+    let payload = open(DOMAIN, bytes, public_key)?;
     let catalog = serde_json::from_slice(&payload)?;
     validate(&catalog, at)?;
     Ok(Verified {
         catalog,
-        digest: format!("{:x}", Sha256::digest(&payload)),
-        publisher: format!("{:x}", Sha256::digest(public_key)),
+        digest: sha256(&payload),
+        publisher: sha256(public_key),
     })
 }
 
@@ -192,8 +197,12 @@ pub fn sign(payload_json: &[u8], pkcs8: &[u8], at: u64) -> Result<Vec<u8>> {
     )?;
     let catalog: Catalog = serde_json::from_slice(payload_json)?;
     validate(&catalog, at)?;
-    let payload = serde_json::to_vec(&catalog)?;
-    let signature = key_pair(pkcs8)?.sign(&message(&payload));
+    seal(DOMAIN, &serde_json::to_vec(&catalog)?, pkcs8)
+}
+
+pub(crate) fn seal(domain: &[u8], payload: &[u8], pkcs8: &[u8]) -> Result<Vec<u8>> {
+    require(payload.len() <= PAYLOAD_LIMIT, "oversized signed payload")?;
+    let signature = key_pair(pkcs8)?.sign(&[domain, payload].concat());
     let bytes = serde_json::to_vec(&Envelope {
         payload: STANDARD.encode(payload),
         signature: STANDARD.encode(signature.as_ref()),
