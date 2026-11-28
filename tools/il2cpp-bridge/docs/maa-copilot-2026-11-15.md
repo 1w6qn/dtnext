@@ -38,6 +38,7 @@ F8 → 日常 → MAA 集成 →「复制干员养成 JSON」，或调用 `maa_t
 - 精英化：先打开目标干员的原生精英化确认页。用 `{"task":"OperProgress","action":"evolve","operatorId":"char_002_amiya","instanceId":1,"targetElite":1}` 预览下一阶的龙门币、其他材料和满级条件。确认执行时传 `dryRun=false`、`maxGold` 及覆盖每项非龙门币材料的 `materialCaps`；无非龙门币材料时可省略。只允许精零→精一或精一→精二，不用直升券。和技能升级共用 `status`，客户端读到目标阶段才报已确认；结果未确认时本次插件会话不重发。
 - 作战记录升级：在干员升级页选好作战记录，回到卡片模式。用 `{"task":"OperProgress","action":"level_up","operatorId":"char_002_amiya","instanceId":1,"expectedElite":0,"targetLevel":30}` 预览。精英阶段及预览等级必须完全匹配；执行时传 `dryRun=false`、`maxGold` 和覆盖所有已选作战记录的 `materialCaps`。不使用升级券。共用 `status`，只在同精英阶段读到目标等级才报确认。
 - 自动配卡：升级页卡片模式且选择为空时，调用 `select_level`，参数与上面的示例相同，仅替换 `action`。插件让游戏按目标等级配卡并回到卡片模式，回读成功后返回作战记录、库存和龙门币预览。不扣资源；可保留已精确匹配的选择，不覆盖其他手选记录。若界面未得到精确结果，先检查游戏当前选择；实际升级仍需另发带上限的 `level_up`。
+- 有序养成计划：`plan_start` 接受同一干员的基础 ID、实例 ID、总 `maxGold`、总 `materialCaps` 和 1～12 个有序 `steps`。例如 `"steps":[{"action":"level_up","expectedElite":0,"targetLevel":50},{"action":"evolve","targetElite":1},{"action":"upgrade_skill","skillRank":4}]`。起草计划不提交操作；每次打开对应原生面板，再显式调用 `plan_next`，最多提交一步。等级步复用原生配卡；精英化与通用技能仍各升一阶／一级。每笔提交先从总额度预留实际用量，读到目标状态才推进；结果无法核实时停止，不重发、不自动退回预留。用 `plan_status` 看下一步和剩余额度，`plan_stop` 停止计划；已发出的请求不会撤销。计划只保存于当前会话，不自动翻页或跨会话续跑。
 - 原生字段依据为 PC 客户端 `CharacterInfoSkillAllLevelUpState`／`CharacterInfoSelectSkillBean`、`CharacterInfoEvolveState`／`CharacterInfoEvolveStateBean`、`CharacterLvlupHomeState`／`CharacterLvlupHomeStateBean` 和[本地协议审计](../../../docs/audit/charBuild-2026-11-16.md)。通用技能和专精的区别可见 [PRTS 技能培养说明](https://prts.wiki/w/Tip)，材料与前置使用客户端当前需求，不引用 Wiki 数值。
 
 ## 原生代理（Fight）

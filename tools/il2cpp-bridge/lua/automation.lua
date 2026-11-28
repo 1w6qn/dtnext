@@ -981,6 +981,19 @@ local function operBox(p,root,progress)
   end
   return result
 end
+local function maaMaterialCaps(value)
+  if value==nil then return nil end
+  if type(value)~='table' then fail('materialCaps must map material IDs to quantities') end
+  local caps,size={},0
+  for id,quantity in pairs(value) do
+    stringValue(id,'material ID',128)
+    size=size+1
+    if size>16 then fail('materialCaps supports at most 16 IDs') end
+    caps[id]=integer(quantity,1,999999,'material cap')
+  end
+  if size==0 then fail('materialCaps cannot be empty') end
+  return caps
+end
 handlers.maa_task=function(p)
   if type(p)~='table' then fail('parameters must be an object') end
   if not plugin('maa','action').enabled then fail('MAA integration is disabled') end
@@ -1039,6 +1052,45 @@ handlers.maa_task=function(p)
     local result,err=safeCall('native Fight',item.fightAction,item,p.action,times,stage,difficulty,target,pause,medicine,batch)
     if not result then fail(err or 'native Fight rejected') end
     return result
+  elseif task=='OperProgress' and p.action=='plan_start' then
+    fields(p,{task=true,action=true,operatorId=true,instanceId=true,steps=true,maxGold=true,materialCaps=true})
+    local id=stringValue(p.operatorId,'operatorId',128)
+    local inst=integer(p.instanceId,1,2147483647,'instanceId')
+    local gold=integer(p.maxGold,0,999999,'maxGold')
+    local raw=p.steps
+    if not inst or gold==nil or type(raw)~='table' or #raw<1 or #raw>12 then
+      fail('plan_start requires instanceId, maxGold and 1–12 ordered steps')
+    end
+    for k in pairs(raw) do
+      if type(k)~='number' or k%1~=0 or k<1 or k>#raw then fail('steps must be an array') end
+    end
+    local steps={}
+    for i=1,#raw do
+      local s=raw[i]
+      if type(s)~='table' then fail('each step must be an object') end
+      if s.action=='evolve' then
+        fields(s,{action=true,targetElite=true})
+        local n=integer(s.targetElite,1,2,'targetElite')
+        if not n then fail('evolve step requires targetElite') end
+        steps[i]={action=s.action,targetElite=n}
+      elseif s.action=='level_up' then
+        fields(s,{action=true,targetLevel=true,expectedElite=true})
+        local n=integer(s.targetLevel,2,100,'targetLevel')
+        local elite=integer(s.expectedElite,0,2,'expectedElite')
+        if not n or elite==nil then fail('level_up step requires targetLevel and expectedElite') end
+        steps[i]={action=s.action,targetLevel=n,expectedElite=elite}
+      elseif s.action=='upgrade_skill' then
+        fields(s,{action=true,skillRank=true})
+        local n=integer(s.skillRank,2,7,'skillRank')
+        if not n then fail('upgrade_skill step requires skillRank') end
+        steps[i]={action=s.action,skillRank=n}
+      else fail('unknown plan step action') end
+    end
+    return DTNEXT_MAA_PROGRESS.startPlan({operatorId=id,instanceId=inst,steps=steps,maxGold=gold,
+      materialCaps=maaMaterialCaps(p.materialCaps) or {}})
+  elseif task=='OperProgress' and (p.action=='plan_next' or p.action=='plan_status' or p.action=='plan_stop') then
+    fields(p,{task=true,action=true})
+    return DTNEXT_MAA_PROGRESS.planAction(p.action)
   elseif task=='OperProgress' and p.action=='status' then
     fields(p,{task=true,action=true})
     return DTNEXT_MAA_PROGRESS.status()
@@ -1071,19 +1123,7 @@ handlers.maa_task=function(p)
     if not inst or not (rank or elite or targetLevel) then fail(p.action..' requires instanceId and exact target') end
     local preview=bool(p.dryRun,'dryRun',true)
     if (evolve or levelUp) and not preview and maxGold==nil then fail(p.action..' requires maxGold with dryRun=false') end
-    local caps
-    if p.materialCaps~=nil then
-      if type(p.materialCaps)~='table' then fail('materialCaps must map material IDs to quantities') end
-      caps={}
-      local size=0
-      for id,value in pairs(p.materialCaps) do
-        stringValue(id,'material ID',128)
-        size=size+1
-        if size>16 then fail('materialCaps supports at most 16 IDs') end
-        caps[id]=integer(value,1,999999,'material cap')
-      end
-      if size==0 then fail('materialCaps cannot be empty') end
-    end
+    local caps=maaMaterialCaps(p.materialCaps)
     if not evolve and not preview and not caps then fail(p.action..' requires materialCaps with dryRun=false') end
     if levelUp then
       return DTNEXT_MAA_PROGRESS.levelUp({operatorId=operatorId,instanceId=inst,targetLevel=targetLevel,
@@ -1095,7 +1135,7 @@ handlers.maa_task=function(p)
     local progress=task=='OperProgress'
     if progress then
       fields(p,{task=true,action=true,operatorId=true,offset=true,limit=true})
-      if p.action~=nil and p.action~='inspect' then fail('OperProgress supports inspect, upgrade_skill, evolve, level_up, select_level or status') end
+      if p.action~=nil and p.action~='inspect' then fail('unsupported OperProgress action') end
       if p.operatorId~=nil then stringValue(p.operatorId,'operatorId',128) end
     else fields(p,{task=true,offset=true,limit=true}) end
     local root,reason=playerRoot(); if not root then fail(reason) end
