@@ -7,6 +7,7 @@ param(
     [string]$GameDir,
     [string]$SeedSave = 'D:/develop/DoctorateTs/data/user/databases/1.json',
     [string]$Package,
+    [string]$VoucherPath,
     [string]$WorkDir,
     [string]$InstallStatePath,
     [string]$BuildTargetDir,
@@ -99,6 +100,11 @@ if (-not $install.originalSha256 -or
 }
 if ($EnableSaveImport -and -not $PSBoundParameters.ContainsKey('SeedSave')) { $SeedSave = $null }
 $seedConfig = if ($SeedSave) { 'seed_save = ' + (Toml-String (Resolve-Path -LiteralPath $SeedSave).Path) }
+$voucherSource = if ($VoucherPath) {
+    $file = (Resolve-Path -LiteralPath $VoucherPath).Path
+    if (-not (Test-Path -LiteralPath $file -PathType Leaf)) { throw 'VoucherPath 必须指向凭证配置文件。' }
+    $file
+} else { Join-Path $repo 'data/depot/voucher.json' }
 $resourceRoot = Join-Path $repo 'data/resources'
 $useResourceRelease = -not $Package -and (Test-Path -LiteralPath (Join-Path $resourceRoot 'current.json') -PathType Leaf)
 if (-not $Package -and -not $useResourceRelease) {
@@ -169,7 +175,7 @@ mail_path = "state/mails.json"
 max_players_per_shard = 16
 snapshot_interval_ms = 30000
 shop_path = $(Toml-String (Join-Path $repo 'data/shop'))
-voucher_path = $(Toml-String (Join-Path $repo 'data/depot/voucher.json'))
+voucher_path = $(Toml-String $voucherSource)
 crisis_v1_path = $(Toml-String (Join-Path $repo 'data/crisis'))
 crisis_v2_path = $(Toml-String (Join-Path $repo 'data/crisisV2'))
 gacha_detail_path = $(Toml-String (Join-Path $repo 'data/gacha/gacha_detail_table.json'))

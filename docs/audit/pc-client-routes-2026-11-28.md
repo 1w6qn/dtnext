@@ -2,7 +2,7 @@
 
 客户端为 Windows 2.7.91，资源版本为 `26-11-13-06-34-18-84612175`，内容包为 `690cf02040c4e55c69f8e2d685cd838704074584d1dc94b48aa7594b85575ea3`。服务二进制 SHA256 为 `d0289aedb4d0b35deea4ded20cf77c8ece5113a5ba962afd23f6c789567597e4`。构建自 `7fb51805` 所在工作树，包含开始前已有的服务端改动。玩家操作使用本地隔离存档。
 
-累计从 PC 客户端触发 25 个域的 57 条契约路由，其中 12 个域的本轮用例已全部通过。契约登记 820 条 `implemented` 路由。剿灭入口另有客户端行为记录。
+累计从 PC 客户端触发 25 个域的 65 条契约路由，其中 12 个域的本轮用例已全部通过。契约登记 820 条 `implemented` 路由。剿灭入口另有客户端行为记录。
 
 ## 启动与大厅
 
@@ -27,7 +27,7 @@
 | `/building` | 公开招募入口触发 `sync`，返回 200。原生基建场景加载后，在待办一键收获触发 `settleManufacture`，原有 3 项的待办消失。一键交付触发 `deliveryBatchOrder`，待办 7→3，龙门币增加 49,000。一键收取干员信赖触发 `gainAllIntimacy`，返回 202，原有 7 项的待办消失。 | 部分 |
 | `/mission` | 日常任务页显示四项待领取，点击全部领取触发 `autoConfirmMissions`，返回 200，客户端显示获得 500 龙门币。 | 部分 |
 | `/reslock` | 从仓库打开保险库，初始列表为空。原生 `lockInventory`、`unlockInventory` 存取一个信物，仓库／保险库数量为 `1/0 → 0/1 → 1/0`，两次 DTO 均可解析。续测从消耗品页选中「罗德岛物资补给VII」，用两个数量确认页各存取 2 个，`lockConsumable`、`unlockConsumable` 均为 200，数量为 `5/0 → 3/2 → 5/0`，实例时效保持 `-1`。重开保险库提示「暂无已收入保险库物品」。 | 本轮完成 4/4 |
-| `/depot` | 「罗德岛物资补给VII」详情经 `getMaterialVoucherDetail` 加载，显示可开启及存入保险库。确认开启 1 个触发 `useMaterialVoucher`，返回 200，库存 5→4，原生「获得物资」页显示酮凝集 ×1。另一张庆典补给的详情见错误日志。 | 2/8，详情有异常 |
+| `/depot` | 材料补给、材料自选、干员自选、随机干员和干员满潜均有 PC 操作证据，详见[仓库凭证](#仓库凭证)和[客户端错误日志](#客户端错误日志)。 | 已覆盖 8/8，有异常 |
 | `/story` | 从首页打开终端，沿高亮操作完成曲谱改版引导。`finishStory` 返回 200，服务日志记录 `obt/guide/stage/chapter3in1`，PC 原生 `status.flags` 读回 `true`，引导退出。 | 本轮完成 1/1 |
 | `/tower` | 荒废灯塔开始保全作战触发 `createGame`，选择战地援护无人机触发 `initGodCard`，进入战术装备界面。确认离开触发 `settleGame`，回到可再次开局的入口。三条均 200。 | 部分 |
 | `/sandboxPerm` | 从终端进生息演算，进入主题触发 `changeTopic` 并打开重启锚点。进入和返回关卡地图后，置顶再取消，`pinTopic` 两次 200，按钮文案读回「已添加终端 → 添加到终端」。 | 部分 |
@@ -36,11 +36,22 @@
 
 ## 普通作战
 
-`/quest` 累计覆盖 4/16，已观察到 `squadFormation`、`battleStart`、`battleFinish`、`getAssistList`。主动放弃和演习失败均已结算，正常通关、重连后的续战和其他路由待测。
+`/quest` 累计覆盖 6/16，已观察到 `squadFormation`、`battleStart`、`battleFinish`、`getAssistList`、`getBattleReplay`、`saveBattleReplay`。
 
 - 在 1-7 编队点助战，`getAssistList` 返回 200。客户端显示「挚友优先」和「更新列表」，隔离存档的列表无干员，返回后可继续编队。
 - 1-7 演习的 `squadFormation`、`battleStart` 均为 200，演习券 30→29、理智保持 853。等待超过两分钟仍在编队，随后发现终端改版引导。继续引导后，同一个战斗 ID 进入 `level_main_01-07`，演习券没有再次扣除。未部署时在第 1854 帧自然失败。点失败页继续触发 `battleFinish` 200，原生输出为 `FAIL`、`isServiceSucceed=true`，退出结算后回到终端，战斗输入清空。
 - 普通 1-7 在引导退出后开战，理智 853→847，演习券保持 29。打开「放弃行动」先点「返回」，战斗恢复，未发出结算请求。再次打开放弃并确认，进入失败画面。点继续触发 `battleFinish` 200，原生输出为 `FAIL`、`isServiceSucceed=true`、`isGiveUp=false`，理智按界面提示全部返还至 853。服务确认两次失败结算均为 `applied=true`、`result=0`、`complete_state=1`。本次普通流程的新增 Unity 错误为 0。
+- 续测使用 1-7 的 PC 作业，依序部署桃金娘、煌、塞雷娅、能天使，随后等待自然结束。普通行动两次报 `COMPLETE: 3`，`battleFinish` 均为 200。通关次数 4209→4210→4211，结算页显示常规掉落和额外物资。第二场在三星结算页确认保存代理阵容，`saveBattleReplay` 返回 200。
+- 开启代理时，若隔离种子已有录像标志而服务上缺少录像，`getBattleReplay` 返回 200，PC 提示「相关的战斗记录已经失效，无法代理指挥」，理智保持 841，未开战。保存后冷启动再开代理，`getBattleReplay` 返回 200，进入锁定阵容的编队并开战，原生 `isAutoBattle=true`。代理自然完成并报 `COMPLETE: 3`，`battleFinish` 返回 200，通关次数 4211→4212，理智 835→829。结算后正常返回终端。
+- 正常退出一场正在运行的普通 1-7，保留同一个本地服务。冷启动并唤醒后，登录和同步返回 200，客户端回到大厅，战斗输入为空，理智保持已扣费后的 841。未观察到继续原战斗的入口。契约中的 `battleContinue` 来自 2024 年连续代理记录，职责是结束当前场并开下一场，2.7.91 客户端服务码表未登记这条 HTTP 路由。
+
+## 仓库凭证
+
+- 「罗德岛物资补给VII」详情经 `getMaterialVoucherDetail` 加载。确认开启 1 个触发 `useMaterialVoucher`，返回 200，库存 5→4，获酮凝集 ×1。
+- 打开高级材料提货券的选择界面触发 `getVoucherDetail`。选中固源岩组并确认两步，`useOptionVoucher` 返回 200，券 8→7、固源岩组 7→8。
+- 高级干员调用凭证-新人的 `getVoucherDetail` 返回 200，界面列出 6 人。选择煌并确认，`voucherGacha` 返回 200，客户端揭晓煌，券 1→0、煌的信物 0→1。
+- 用同一内容包和独立凭证文件配置单人测试池。打开「α类新人寻访凭证」触发 `getCharGachaVoucherDetail`，点击「使用」触发 `useCharGachaVoucher`，两次均为 200。客户端揭晓煌，券 1→0、煌的信物 1→2。合成夹具的 `gachaObjList` 为空，点击详情后的说明区域为空。
+- 在格拉尼的潜能页确认使用私人信件，`useFullPotentialItem` 返回 200，信件 1→0、原生潜能 4→5，界面显示「干员 格拉尼 潜能已达到最高等级」。
 
 ## 集成战略
 
@@ -59,6 +70,7 @@
 - 从终端待办进入剿灭时，Unity 和 `Player.log` 均记录 `view not found fot stage [camp_r_34]`。主要堆栈为 `CampaignWorldView.GetStageView → CampaignPage.CameraFocusStage → CampaignPage._EventOnWorldViewInited`。这一入口未触发 `/campaignV2` 业务路由。当前包的轮换期选中米诺斯的 `camp_r_34`，发布清单包含地图预览和战斗资源。手动快速切换到龙门外环可打开作战预览，自动聚焦的阶段视图仍待定位。
 - 从首页打开终端后，在引导完成前直接跳到关卡预览，继续引导时两次复现 `[Tutorial] Can not find target which is tagged "tutorial": [mix_story_layout] during script [obt/guide/stage/chapter3in1]`，随后各报一次 `NullReferenceException`。堆栈在 `AVGTutorialPanel._SetButtonTarget` 和 `AVGController.DoExecuteCommands`，Unity 事件 187、189、262、264 与当时的 `Player.log` 一致。重新打开终端并留在对应页面，能按高亮进入曲谱及乐章收录并完成引导，Unity 错误为 0。
 - 点「2026感谢庆典物资补给」触发 `/depot/getMaterialVoucherDetail` 200，独立读回确认响应为 `{"info":null}`。PC 弹出「与神经网络断开连接，请重新登录」，确认后重新登录，Unity 错误为 0。当前运行配置和内置池均缺该物品的详情。同一客户端的原生请求仍可把该实例存入、取出各 2 个，DTO 可解析，数量和时效均按预期回读。改用有详情池的「罗德岛物资补给VII」后，存入、取出和开启的界面流程都成功。
+- 随机干员券用完返回旧详情后，「使用」仍可点击。再次点击触发 `useCharGachaVoucher` 200，库存保持 0、煌的信物保持 2，未再次揭晓，也未显示明确的库存提示。仓库凭证和普通通关续测的 Unity 错误均为 0。
 - 首批网络事件无丢弃，后段桥事件缓存滚动。对应进程的 `Player.log` 另核到剿灭入口一条、测试发件人三条。仓库对照进程的 Unity 采集器累计为 0。
 
 ## 其余路由的证据边界
@@ -67,6 +79,6 @@
 
 ## 收尾
 
-首批三个及续测两个隔离服务均正常退出，所属 PC 客户端已退出。游戏插件配置按启动前备份逐字节恢复，测试端口已释放，隔离存档、启动副本和临时日志已清理。实测依据保存在本记录，客户端日志按应用原有方式轮转。
+各批的隔离服务和所属 PC 客户端已正常退出。通关与凭证批在同一隔离服务内使用三次客户端启动，进程退出码均为 0。游戏插件配置按启动前备份逐字节恢复，测试端口已释放，隔离存档、凭证夹具、启动副本和临时日志已清理。各批未截图，客户端日志按应用原有方式轮转。
 
 迭代流程见 [PC 玩家操作](workflow.md#pc-玩家操作)。
