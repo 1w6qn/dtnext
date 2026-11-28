@@ -11,7 +11,7 @@ F8 →「日常」→「MAA 集成」。原「公招辅助计算」与「战斗�
 - **作业（Copilot）**：同一页面右上的「MAA 作业」进入原作业导入和执行界面。不能与原生代理同时运行。
 - **奖励（Award）**：支持日常、周常、主线、邮件和签到的单次原生操作。邮件、签到需先打开对应页面；提交不代表到账。
 - **公招（Recruit）**：在原生公招槽列表打开 MAA，选择「预览空闲槽」逐槽查看，或显式选择「开始招募」使用普通许可证。默认九小时、标签保留时至少四星；遇到特殊标签或不达星级的槽会跳过。队列只处理开始时确认空闲的槽，原生槽进入招募中才记作已提交。可复制逐槽结果；「停止公招队列」不会撤销已提交操作。
-- **信用商店（Mall）**：从打开的信用商店读取货架，按指定优先级、单价上限与预算购买，每个商品一次一份，只使用信用。尚不自动访问好友或领取信用。
+- **信用商店（Mall）**：从打开的信用商店读取货架，按指定优先级、单价上限与预算购买，每个商品一次一份，只使用信用。也可从自己的会客室领取昨日信用，从好友页按游戏的「下一位」连续访问。
 - **仓库／干员（Depot／OperBox）**：从玩家数据模型读取，面板可复制 JSON；API 支持 `offset`、`limit` 分页。不是 OCR，也没有对接第三方库存网站。
 
 对照 [MAA v6.23.1 原生任务类型](https://github.com/MaaAssistantArknights/MaaAssistantArknights/blob/v6.23.1/src/MaaCore/Assistant.cpp)：
@@ -32,6 +32,9 @@ SSSCopilot、ParadoxCopilot、OperProgress、SwitchTheme、SingleStep、Custom�
 - `buy` 在已打开的商品详情按 `goodId`、`maxUnitPrice` 购买一份。
 - `batch_start` 接受按优先级排列的 `priorities`（每项 `goodId`、`maxUnitPrice`，最多 16 项且不重复）、`maxSpend`（必填）及 `reserve`（可选，保留信用）。默认 `dryRun=true` 只返回计划；显式传 `false` 后才开始采购。
 - `status` 查看采购与跳过记录；`batch_stop` 或 F8 停止后续操作。已提交的购买不会撤销。
+- `claim`：先打开自己基建的会客室信用结算界面。调用原生领取，观察昨日领取标志和余额变化。
+- `friends`：在好友列表查看原生好友 ID 与今日访问标志。`visit_start` 从同一页面开始，支持指定 `friendId`，默认从首位尚未访问的好友开始；`maxVisits` 为 1～10（默认 10）。后续严格跟随原生「下一位」，遇到已访问或没有下一位即停止。本流程不赠送线索、不触发表情，不保证每次访问都有信用。
+- `credit_status` 查看领取结果、确认访问与观察到的点数。`credit_stop` 或 F8 停止后续步骤。自动流程不会自行从主界面打开会客室、好友或商店，也不会在访问结束后自动回到商店。
 
 例如：`{"task":"Mall","action":"batch_start","priorities":[{"goodId":"<货架商品 ID>","maxUnitPrice":100}],"maxSpend":100,"reserve":20}`。
 

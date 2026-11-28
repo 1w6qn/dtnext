@@ -1436,7 +1436,7 @@ function M:Refresh(force)
     local mall=maa and maa:mallStatus()
     if mall and mall.status~='idle' and (not job or job.status~='running') and (not recruit or recruit.status~='running') then
       local names={running='运行中',completed='已完成',error='已停止',stopped='已停止'}
-      text(M.detailStatus,string.format('信用采购 %s  ·  %d/%d  %s',names[mall.status] or mall.status,
+      text(M.detailStatus,string.format('%s %s  ·  %d/%d  %s',mall.mode=='visit' and '好友访问' or (mall.mode=='claim' and '信用领取' or '信用采购'),names[mall.status] or mall.status,
         mall.processed or 0,mall.total or 0,compact(mall.message or '',80)))
     elseif recruit and recruit.status~='idle' and (not job or job.status~='running') then
       local names={running='运行中',completed='已完成',error='已停止',stopped='已停止'}
