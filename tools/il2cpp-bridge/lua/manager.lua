@@ -56,6 +56,10 @@ M.catalog = {
     option('maaCreditClaim','领取昨日信用（打开会客室）','action'),
     option('maaCreditVisit','访问好友基建（打开好友列表，最多 10 人）','action'),
     option('maaCreditStop','停止信用领取或好友访问','action'),
+    option('maaInfrastProducts','基建待办：收取制造产物','action'),
+    option('maaInfrastOrders','基建待办：交付贸易订单','action'),
+    option('maaInfrastTrust','基建待办：收取信赖','action'),
+    option('maaInfrastStop','停止基建任务','action'),
     option('maaCopyDepot','复制仓库物品 JSON','action'),
     option('maaCopyOperBox','复制干员列表 JSON','action'),
   }},
@@ -151,7 +155,7 @@ end
 local maaActions={maaImport=true,maaImportText=true,maaFile=true,maaStart=true,maaAutoStart=true,
   maaPause=true,maaResume=true,maaStop=true,maaClear=true,maaFightStart=true,maaFightStop=true,
   maaAwardDaily=true,maaAwardWeekly=true,maaAwardMail=true,maaAwardCheckIn=true,
-  maaRecruitPreview=true,maaRecruitBatchPreview=true,maaRecruitBatchStart=true,maaRecruitBatchStop=true,maaRecruitCopy=true,maaMallCopy=true,maaMallStop=true,maaCreditClaim=true,maaCreditVisit=true,maaCreditStop=true,maaCopyDepot=true,maaCopyOperBox=true}
+  maaRecruitPreview=true,maaRecruitBatchPreview=true,maaRecruitBatchStart=true,maaRecruitBatchStop=true,maaRecruitCopy=true,maaMallCopy=true,maaMallStop=true,maaCreditClaim=true,maaCreditVisit=true,maaCreditStop=true,maaInfrastProducts=true,maaInfrastOrders=true,maaInfrastTrust=true,maaInfrastStop=true,maaCopyDepot=true,maaCopyOperBox=true}
 function M:IsBattleChild(id)
   for _,child in ipairs(self.battleChildren) do if child==id then return true end end
   return false

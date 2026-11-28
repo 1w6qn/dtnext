@@ -861,11 +861,11 @@ handlers.run_state=function(p)
   return result
 end
 -- Bounded native reads and explicit one-shot MAA tasks; no screenshot/OCR.
-local maaTaskKinds={'Fight','Award','Recruit','Mall','Depot','OperBox'}
+local maaTaskKinds={'Fight','Award','Recruit','Mall','Depot','OperBox','Infrast'}
 handlers.maa_capabilities=function(p)
   fields(p,{})
   return {tasks=array(maaTaskKinds),copilot=true,
-    scope={Fight='current_stage_native_proxy',Award='individual_native_claims',Recruit='native_slot_queue_and_current_slot',Mall='native_priority_queue_claim_and_friend_visits',Depot='native_inventory',OperBox='native_roster'}}
+    scope={Fight='current_stage_native_proxy',Award='individual_native_claims',Recruit='native_slot_queue_and_current_slot',Mall='native_priority_queue_claim_and_friend_visits',Depot='native_inventory',OperBox='native_roster',Infrast='native_todo_and_current_factory'}}
 end
 local function nativeRows(dict,callback)
   if not dict then fail('native collection is not available') end
@@ -938,6 +938,26 @@ handlers.maa_task=function(p)
     fields(p,{task=true,offset=true,limit=true})
     local root,reason=playerRoot(); if not root then fail(reason) end
     return (task=='Depot' and depot or operBox)(p,root)
+  elseif task=='Infrast' then
+    local action,opts=p.action,{}
+    if action=='collect' then
+      fields(p,{task=true,action=true,kind=true})
+      if p.kind~='products' and p.kind~='orders' and p.kind~='trust' then fail('Infrast collect needs products, orders or trust') end
+      opts.kind=p.kind
+    elseif action=='refill' then
+      fields(p,{task=true,action=true,roomSlotId=true,recipeId=true,targetCount=true,dryRun=true})
+      opts.slotId=stringValue(p.roomSlotId,'roomSlotId',128)
+      opts.recipeId=stringValue(p.recipeId,'recipeId',128)
+      opts.targetCount=integer(p.targetCount,1,99,'targetCount')
+      if not opts.targetCount then fail('Infrast refill requires targetCount') end
+      opts.dryRun=bool(p.dryRun,'dryRun',true)
+    elseif action=='inspect' or action=='status' or action=='stop' then
+      fields(p,{task=true,action=true})
+    else fail('unknown Infrast action') end
+    local item=plugin('maa','infrastAction')
+    local result,reason=item:infrastAction(action,opts)
+    if not result then fail(reason or 'native Infrast rejected') end
+    return result
   elseif task=='Mall' then
     local opts={}
     if p.action=='batch_start' then
