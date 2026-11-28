@@ -93,12 +93,19 @@ pub(super) fn after_action(
     }
     super::portal::complete_domain_node(state, current, player)?;
     let cache = super::blackstream_relics::triggers::finish_cache(state, pkg, current, player, now, pushes)?;
+    let revealed = super::portal::reveal_walkable_from_cursor(state, current, &player["cursor"]);
+    let map_changed = cache || !revealed.is_empty();
+    if !revealed.is_empty() {
+        let zone = player["cursor"]["zone"].as_i64().unwrap_or_default();
+        super::blackstream_bands::on_zone_revealed(state, pkg, current, player, zone, &current["map"])?;
+        pushes.push(json!({"path":"rlv2NodeChange","payload":{"nodeList":revealed}}));
+    }
     if current
             .pointer("/module/gridZone/stepRemain")
             .and_then(Value::as_i64)
             != Some(0)
     {
-        return Ok(cache);
+        return Ok(map_changed);
     }
     let mut zone = player
         .pointer("/cursor/zone")
@@ -122,7 +129,7 @@ pub(super) fn after_action(
         || hunt_waiting(state)
         || crate::ext::ext_get_i64(state, HUNT_CLEARED) == Some(zone)
     {
-        return Ok(returned || cache);
+        return Ok(returned || map_changed);
     }
     let detail = pkg
         .record(RLV2_TABLE, RLV2_DETAILS, THEME)
@@ -520,6 +527,8 @@ pub(super) fn enter_floor(
     module["gridZone"]["needConfirmStepZero"] = json!(false);
     merge_generated_zones(&mut current["map"], &layout.map);
     super::portal::initialize_zone_dynamics(state, pkg, &detail, current, zone, start, now, recalled)?;
+    let cursor = json!({"zone":zone,"position":{"x":start.0,"y":start.1}});
+    super::portal::reveal_walkable_from_cursor(state, current, &cursor);
     if floor == 6 && route == Rogue6Route::Reconcile {
         if let Some(nodes) = current["map"]["zones"][&key]["nodes"].as_object() {
             let story = nodes
@@ -536,7 +545,7 @@ pub(super) fn enter_floor(
         }
     }
     difficulty::count_region_entry(state, floor, recalled)?;
-    Ok(json!({"zone":zone,"position":{"x":start.0,"y":start.1}}))
+    Ok(cursor)
 }
 
 pub(super) fn take_recall(state: &mut PlayerState, current: &mut Value) -> Result<bool, RuleError> {

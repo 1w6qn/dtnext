@@ -58,6 +58,7 @@ mod phantom_battle;
 pub use monthly::refresh_month_mission;
 pub(crate) mod phantom_opening;
 mod portal;
+pub(crate) use portal::reveal_walkable_from_cursor;
 mod recruit;
 pub(crate) use recruit::{repair_pending_reward_tickets, repair_recruit_skills};
 mod recruit_effects;

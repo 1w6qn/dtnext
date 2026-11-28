@@ -271,6 +271,10 @@ pub fn prepare(
     normalize(&mut repaired, schema);
     if let Some(package) = package {
         if let Some(current) = repaired.pointer_mut("/rlv2/current") {
+            if current["game"]["theme"] == "rogue_6" && current["player"]["state"] == "WAIT_MOVE" {
+                let cursor = current["player"]["cursor"].clone();
+                crate::rlv2::reveal_walkable_from_cursor(state, current, &cursor);
+            }
             crate::rlv2::repair_recruit_skills(state, package, current);
             crate::rlv2::repair_empty_stashed_ticket_choices(package, current);
             crate::rlv2::repair_rl06_shop_prices(package, current);
