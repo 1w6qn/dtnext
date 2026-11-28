@@ -11,6 +11,7 @@
 //! 本切片**不**结算产物（客户端调用结算端点时才入包）。
 
 mod activation;
+pub(super) mod timed;
 
 use std::collections::HashMap;
 

@@ -58,7 +58,7 @@
 
 ### 基建
 
-分片协调时钟、内容包、WAL 和下次事件时间，实时同步与版本化 WAL 重放共用 `tick_elapsed`。版本开关由[激活表](../crates/dtnext-shard/src/building/activation.rs)统一声明；先读全部启用条件，再按原顺序在时间推进前后执行，最后按需重算技能投影。规则按业务秒分段，首次接管导入档沿用房间基线，之后先以旧速率结算到变化边界，再重新计算技能。`dnExt.building.elapsedThrough` 防止重复或逆序结算。独立基建同步有状态变更时追加带版本的 `OP_BUILDING_ELAPSED_RECYCLE`，再发布候选态。见[分片时钟](../crates/dtnext-shard/src/building.rs)、[时间推进](../crates/dtnext-rules/src/accrue/elapsed.rs)。退役的基建 WAL op 3/280 不再重放或重新分配；若玩家仍有未落库的旧帧，加载会报错而不是跳过。升级前用旧版完成重放并确认各分片检查点；已落库的旧帧不受影响。
+分片协调时钟、内容包、WAL 和下次事件时间，实时同步与版本化 WAL 重放共用 `tick_elapsed`。版本开关由[激活表](../crates/dtnext-shard/src/building/activation.rs)统一声明；先读全部启用条件，再按原顺序在时间推进前后执行，最后按需重算技能投影。规则按业务秒分段，首次接管导入档沿用房间基线，之后先以旧速率结算到变化边界，再重新计算技能。`dnExt.building.elapsedThrough` 防止重复或逆序结算。制造与贸易的 10 条计时指令统一声明操作号、旧有 v3 字段和执行入口；实时提交与重放共用[计时命令](../crates/dtnext-shard/src/building/timed.rs)。独立基建同步有状态变更时追加带版本的 `OP_BUILDING_ELAPSED_RECYCLE`，再发布候选态。见[分片时钟](../crates/dtnext-shard/src/building.rs)、[时间推进](../crates/dtnext-rules/src/accrue/elapsed.rs)。退役的基建 WAL op 3/280 不再重放或重新分配；若玩家仍有未落库的旧帧，加载会报错而不是跳过。升级前用旧版完成重放并确认各分片检查点；已落库的旧帧不受影响。
 
 `building_skills.rs` 负责技能解析、档位与作用域，效果在各设施规则中计算。资源点先汇总原始产出，再按无环依赖派生新点数并保留来源。信赖气泡模式启用后，进驻气泡每日 04:00 生成，副手和活动室气泡每日 04:00、16:00 生成。版本差异、字段投影和概率的证据边界见[基建技能审计](audit/building-skills-2026-11-22.md)和[版本定义](../crates/dtnext-shard/src/persist.rs)。源码见[技能解析](../crates/dtnext-rules/src/building_skills.rs)与[资源点](../crates/dtnext-rules/src/resource_points.rs)。
 
