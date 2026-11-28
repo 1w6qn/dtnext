@@ -6,6 +6,7 @@ use crate::char_ops::{CHARACTER_TABLE, CHARS_CONTAINER};
 const PATH: &[&str] = &["rlv2", "run", "specialMastery"];
 const RADIAN: &str = "char_4195_radian";
 const MCNIST: &str = "char_4230_mcnist";
+const EMERGENCY_MASTERY: &str = "master_mcnist_6";
 
 fn operator(theme: &str) -> Option<&'static str> {
     match theme {
@@ -211,6 +212,38 @@ pub(super) fn after_recruit(
     Ok(())
 }
 
+fn project_emergency_machinist(pkg: &Package, source: &Value, character: &mut Value) {
+    let Some(template) = super::mercenary::character(pkg, MCNIST, 0) else {
+        return;
+    };
+    if source["evolvePhase"] == template["evolvePhase"] {
+        super::recruit::project_direct_upgrade(source, character);
+    } else {
+        super::recruit::project_direct_upgrade(&template, character);
+        character["currentEquip"] = Value::Null;
+    }
+    character["level"] = template["level"].clone();
+    character["exp"] = json!(0);
+}
+
+pub(super) fn repair_emergency_machinist(state: &mut PlayerState, pkg: &Package, current: &mut Value) {
+    if current["game"]["theme"] != "rogue_6" {
+        return;
+    }
+    let Some(chars) = current.pointer_mut("/troop/chars").and_then(Value::as_object_mut) else {
+        return;
+    };
+    if let Some(character) = chars.values_mut().find(|character| {
+        character["charId"] == MCNIST
+            && character["type"] == super::mercenary::STATE
+            && character["master"][EMERGENCY_MASTERY].as_i64() == Some(1)
+            && character["evolvePhase"].as_i64().is_some_and(|phase| phase < 2)
+    }) {
+        let snapshot = frozen(state, "rogue_6");
+        project_emergency_machinist(pkg, &snapshot["character"], character);
+    }
+}
+
 fn recruit_free(
     state: &mut PlayerState,
     pkg: &Package,
@@ -227,7 +260,8 @@ fn recruit_free(
     }
     let inst = super::recruit::next_troop_inst(state, chars)?;
     let mut character = if operator(theme) == Some(id) {
-        let source = frozen(state, theme)["character"].clone();
+        let snapshot = frozen(state, theme);
+        let source = &snapshot["character"];
         if !source.is_object() {
             return Ok(());
         }
@@ -242,7 +276,11 @@ fn recruit_free(
             .record(CHARACTER_TABLE, CHARS_CONTAINER, id)
             .and_then(|row| row.i64("Rarity"))
             .unwrap_or(5);
-        super::recruit::build_recruit_candidate(&source, 0, rarity, 0, &max_levels)
+        let mut character = super::recruit::build_recruit_candidate(source, 0, rarity, 0, &max_levels);
+        if temporary_aid {
+            project_emergency_machinist(pkg, source, &mut character);
+        }
+        character
     } else {
         let Some(mut character) = super::mercenary::character(pkg, id, inst) else {
             return Ok(());
@@ -255,9 +293,6 @@ fn recruit_free(
     } else {
         "FREE"
     });
-    if temporary_aid {
-        character["upgradeLimited"] = json!(false);
-    }
     character["instId"] = json!(inst);
     for key in ["population", "isUpgrade", "isCure", "troopInstId"] {
         character
@@ -297,7 +332,7 @@ pub(super) fn first_floor(
     pkg: &Package,
     current: &mut Value,
 ) -> Result<(), RuleError> {
-    if frozen(state, "rogue_6")["levels"]["master_mcnist_6"].as_i64() == Some(1) {
+    if frozen(state, "rogue_6")["levels"][EMERGENCY_MASTERY].as_i64() == Some(1) {
         recruit_free(state, pkg, "rogue_6", &mut current["troop"], MCNIST, true)?;
     }
     Ok(())
