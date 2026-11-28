@@ -28,6 +28,9 @@ struct Args {
     /// 校验已保存的资源分发配置并打印生效版本，不启动服务或更新内容包。
     #[arg(long)]
     check_asset_distribution: bool,
+    /// 检查资源配置时只输出 JSON 冲突报告，便于另存或脚本读取。
+    #[arg(long, requires = "check_asset_distribution")]
+    asset_conflicts: bool,
     /// 读取并使用一个单独保存的资源分发 TOML，覆盖服务配置里的分发区段。
     #[arg(long)]
     asset_profile: Option<std::path::PathBuf>,
@@ -59,7 +62,9 @@ async fn main() -> anyhow::Result<()> {
         )
     })?;
 
-    init_tracing(&cfg.log.filter);
+    if !args.asset_conflicts {
+        init_tracing(&cfg.log.filter);
+    }
     let release_config = cfg.resource_update.as_ref().cloned().map(|mut config| {
         if args.check_asset_distribution {
             config.on_start = false;
@@ -76,12 +81,16 @@ async fn main() -> anyhow::Result<()> {
         )));
         let distribution = dtnext_net::assets::Distribution::load(asset_config, published)
             .context("load asset_distribution profile")?;
-        tracing::info!(version = %distribution.active, patched = distribution.patched, "asset distribution ready");
+        tracing::info!(version = %distribution.active, patched = distribution.patched, decisions = distribution.conflict_count(), "asset distribution ready");
         Ok::<_, anyhow::Error>(Arc::new(distribution))
     }).transpose()?;
     if args.check_asset_distribution {
         let result = assets.as_ref().context("no asset_distribution configured")?;
-        println!("resVersion={} patched={}", result.active, result.patched);
+        if args.asset_conflicts {
+            println!("{}", result.conflict_report()?);
+        } else {
+            println!("resVersion={} patched={}", result.active, result.patched);
+        }
         return Ok(());
     }
     let plugin_delivery = cfg.plugin_delivery.as_ref()
