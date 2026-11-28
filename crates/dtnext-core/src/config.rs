@@ -78,6 +78,9 @@ pub struct Config {
     /// Optional official resource distribution and a persisted version-selection profile.
     #[serde(default)]
     pub asset_distribution: Option<AssetDistributionConfig>,
+    /// Signed declarative client plug-in catalogue; disabled by default.
+    #[serde(default)]
+    pub plugin_delivery: Option<PluginDeliveryConfig>,
     /// 每分片驻留玩家上限，超出时淘汰最久未访问的玩家。
     #[serde(default = "default_max_players_per_shard")]
     pub max_players_per_shard: usize,
@@ -152,6 +155,14 @@ pub struct Config {
     /// 管理面配置（管理 API + Web 控制台）；缺省不监听，安全默认。
     #[serde(default)]
     pub manage: ManageConfig,
+}
+
+/// Public read-only endpoint for a pre-signed declarative catalog.
+#[derive(Debug, Clone, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct PluginDeliveryConfig {
+    pub catalog: String,
+    pub public_key: String,
 }
 
 /// Independent of the server's gameplay package and app authentication.
@@ -348,6 +359,7 @@ impl Default for Config {
             rlv2_pool_path: None,
             resource_update: None,
             asset_distribution: None,
+            plugin_delivery: None,
             max_players_per_shard: default_max_players_per_shard(),
             max_hot_players_per_shard: 0,
             snapshot_interval_ms: default_snapshot_interval_ms(),

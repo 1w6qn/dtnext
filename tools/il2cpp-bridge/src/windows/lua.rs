@@ -1271,6 +1271,7 @@ const LUA_PLUGINS: &[(&str, &str)] = &[
         include_str!("../../lua/blackstream_data.lua"),
     ),
     ("manager", include_str!("../../lua/manager.lua")),
+    ("plugin-lifecycle", include_str!("../../lua/plugin_lifecycle.lua")),
     (
         "local-service",
         include_str!("../../lua/plugins/local_service.lua"),

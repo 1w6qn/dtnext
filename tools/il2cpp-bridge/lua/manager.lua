@@ -1,4 +1,6 @@
 -- Plugin catalog, validated persistent settings and interval scheduler.
+local previous=DTNEXT_MANAGER
+if previous and previous.StopLocalPlugins then previous:StopLocalPlugins() end
 local M = { revision = 1, nextRun = {}, applied = {}, errors = {}, costs = {}, framePlugins={},frameFault={} }
 local function clock()
   if CS and CS.UnityEngine and CS.UnityEngine.Time then return CS.UnityEngine.Time.realtimeSinceStartup end

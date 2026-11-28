@@ -221,6 +221,37 @@ enum Command {
     TraceUnhookAll,
     /// 列出已加载的插件（内置 + 动态）。
     Plugins,
+    /// 在 Lua 主线程重载内置插件，或安装显式指定的本地 Lua 源文件。
+    PluginReload {
+        id: String,
+        #[arg(long)]
+        file: Option<std::path::PathBuf>,
+    },
+    /// 卸载经 plugin-reload 加入的本地 Lua 插件。
+    PluginUnload { id: String },
+    /// 显式同步经固定公钥验证的服务器声明式插件。
+    PluginSync {
+        #[arg(long)]
+        server: String,
+        #[arg(long)]
+        public_key: std::path::PathBuf,
+    },
+    /// 生成签名专用的私钥和供双方配置的公钥。
+    PluginKeygen {
+        #[arg(long)]
+        private_key: std::path::PathBuf,
+        #[arg(long)]
+        public_key: std::path::PathBuf,
+    },
+    /// 离线签署声明式插件 JSON。输出路径必须尚不存在。
+    PluginSign {
+        #[arg(long)]
+        input: std::path::PathBuf,
+        #[arg(long)]
+        private_key: std::path::PathBuf,
+        #[arg(long)]
+        output: std::path::PathBuf,
+    },
     /// 客户端网络监控、请求详情与 HAR / JSON 导出。
     Network {
         #[command(subcommand)]
@@ -371,6 +402,12 @@ fn main() -> Result<()> {
     }
     if let Command::Host { dll, via_dll } = &cli.command {
         return host_command(&cli.pipe, dll, via_dll.as_deref());
+    }
+    use il2cpp_bridge::plugin::catalog;
+    match &cli.command {
+        Command::PluginKeygen { private_key, public_key } => return catalog::keygen(private_key, public_key),
+        Command::PluginSign { input, private_key, output } => return catalog::sign(input, private_key, output),
+        _ => {}
     }
     let mut request = json!({ "id": 1u64 });
     let op = match &cli.command {
@@ -554,6 +591,26 @@ fn main() -> Result<()> {
         Command::TraceHooks => "trace_hooks",
         Command::TraceUnhookAll => "trace_unhook_all",
         Command::Plugins => "plugins",
+        Command::PluginReload { id, file } => {
+            request["name"] = json!(id);
+            if let Some(path) = file {
+                let data = dtnext_core::plugin_catalog::read_limited(std::fs::File::open(path)?,64 * 1024)
+                    .map_err(anyhow::Error::msg)?;
+                request["code"] = json!(String::from_utf8(data)?);
+            }
+            "plugin_reload"
+        }
+        Command::PluginUnload { id } => {
+            request["name"] = json!(id);
+            "plugin_unload"
+        }
+        Command::PluginSync { server, public_key } => {
+            let (payload, pin) = catalog::fetch(server, public_key)?;
+            request["args"] = json!([pin]);
+            request["code"] = json!(payload);
+            "plugin_sync"
+        }
+        Command::PluginKeygen { .. } | Command::PluginSign { .. } => unreachable!("offline plugin CLI"),
         Command::Network { action } => {
             let (name, payload) = match action {
                 NetworkCommand::Start => ("start", json!({})),

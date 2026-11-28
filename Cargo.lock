@@ -521,8 +521,11 @@ dependencies = [
 name = "dtnext-core"
 version = "0.1.0"
 dependencies = [
+ "base64 0.22.1",
+ "ring",
  "serde",
  "serde_json",
+ "sha2",
  "thiserror 1.0.69",
  "toml",
 ]
@@ -1067,7 +1070,9 @@ version = "0.1.0"
 dependencies = [
  "anyhow",
  "clap",
+ "dtnext-core",
  "jni",
+ "reqwest",
  "serde",
  "serde_json",
  "sha2",

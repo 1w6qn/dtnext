@@ -62,6 +62,7 @@ impl<H: Host> Bridge<H> {
                     "read_object", "plugins", "events", "enemy_hp", "enemy_hp_uninstall",
                     "lua_eval", "lua_status", "lua_uninstall", "trace_hooks", "trace_unhook_all",
                     "overlay", "overlay_toggle", "overlay_clear", "network", "automation",
+                    "plugin_reload", "plugin_unload", "plugin_sync",
                 ]
             })),
             "info" => {
@@ -79,6 +80,7 @@ impl<H: Host> Bridge<H> {
             }
             "find_class" => self.find_class(request),
             "plugins" => self.plugins(),
+            "plugin_reload" | "plugin_unload" | "plugin_sync" => self.plugin_lifecycle(request),
             "events" => self.events(request),
             "fields" => self.fields(request),
             "find_field" => self.find_field(request),
@@ -334,6 +336,33 @@ impl<H: Host> Bridge<H> {
 
     fn class_arg(&self, request: &Request) -> Result<u64> {
         request.class.context("缺少 class 指针")
+    }
+
+    fn plugin_lifecycle(&self, request: &Request) -> Result<serde_json::Value> {
+        use crate::plugin::catalog::{catalog_call,local_call};
+        let code = match request.op.as_str() {
+            "plugin_sync" => {
+                if request.args.len()!=1 { bail!("plugin_sync requires the locally pinned key"); }
+                let pin: [u8;32] = serde_json::from_value(request.args[0].clone())?;
+                catalog_call(request.code.as_deref().context("missing catalog envelope")?.as_bytes(),pin)?
+            }
+            "plugin_unload" | "plugin_reload" => {
+                let id=request.name.as_deref().context("missing plugin id")?;
+                local_call(id,request.code.as_deref(),request.op=="plugin_unload")?
+            }
+            _ => unreachable!("only plugin request modes"),
+        };
+        #[cfg(any(windows,target_os="android"))]
+        {
+            crate::runtime::lua::install(true)?;
+            let pending=crate::runtime::lua::enqueue_user(code,request.op.clone())?;
+            Ok(json!({"queued":true,"pending":pending}))
+        }
+        #[cfg(not(any(windows,target_os="android")))]
+        {
+            let _=code;
+            bail!("plugin activation requires the Windows or Android game runtime")
+        }
     }
 
     /// 列出已加载插件（内置 + 动态）。

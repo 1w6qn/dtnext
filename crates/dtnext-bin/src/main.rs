@@ -84,6 +84,9 @@ async fn main() -> anyhow::Result<()> {
         println!("resVersion={} patched={}", result.active, result.patched);
         return Ok(());
     }
+    let plugin_delivery = cfg.plugin_delivery.as_ref()
+        .map(dtnext_net::plugin_delivery::PluginDelivery::load)
+        .transpose()?.map(Arc::new);
     tracing::info!(
         listen = %listen,
         shards = cfg.shards,
@@ -458,7 +461,7 @@ async fn main() -> anyhow::Result<()> {
     tracing::info!("dtnext ready");
 
     tokio::select! {
-        res = dtnext_net::server::serve(listener, clock, state.clone(), assets) => {
+        res = dtnext_net::server::serve(listener, clock, state.clone(), assets, plugin_delivery) => {
             res.context("http server failed")?;
         }
         _ = tokio::signal::ctrl_c() => {
