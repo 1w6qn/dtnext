@@ -3,7 +3,7 @@ local B=DTNEXT_BATTLE
 local S=DTNEXT_MAA_MALL
 local M={}
 local get=B.get
-local last
+local last,submitOnce
 local function fail(s) error(s,0) end
 local function int(value,min,max)
   local n=tonumber(value)
@@ -38,9 +38,10 @@ local function progress(char,evolve)
   if value==nil then fail('无法核实当前养成进度') end
   return value
 end
-local function panel(evolve)
+local function panel(name)
   local U=CS.Torappu.UI
-  local kind=evolve and U.CharacterInfo.CharacterInfoEvolveState or U.CharacterInfo.CharacterInfoSkillAllLevelUpState
+  local kind=U.CharacterInfo[name]
+  if not kind then fail('客户端缺少对应原生养成窗口') end
   if get(U.UIPageController,'isTransiting')~=false or S.blocked() then fail('请先关闭其他弹窗并等待界面稳定') end
   B.privateAccess(U.State)
   B.privateAccess(kind)
@@ -69,8 +70,12 @@ local function stock(root,id)
 end
 local function result(job,phase,observed)
   local view={status=phase,operatorId=job.operatorId,instanceId=job.instanceId,cost=job.cost,
-    action=job.evolve and 'evolve' or 'upgrade_skill'}
-  if job.evolve then
+    action=job.levelUp and 'level_up' or (job.evolve and 'evolve' or 'upgrade_skill')}
+  if job.levelUp then
+    view.fromLevel,view.targetLevel,view.observedLevel=job.before,job.target,observed
+    view.expectedElite=job.expectedElite
+    view.goldCost,view.goldAvailable=job.goldCost,job.goldAvailable
+  elseif job.evolve then
     view.fromElite,view.targetElite,view.observedElite=job.before,job.target,observed
     view.goldCost,view.goldAvailable=job.goldCost,job.goldAvailable
   else
@@ -81,9 +86,18 @@ end
 local function status(uid,root)
   local job=last
   if not job or job.uid~=uid then return {status='idle'} end
-  local ok,value=pcall(function() return progress(owned(root,job.instanceId,job.operatorId),job.evolve) end)
+  local ok,value,elite=pcall(function()
+    local char=owned(root,job.instanceId,job.operatorId)
+    if job.levelUp then
+      local level=int(get(char,'level'),1,100)
+      if not level then fail('无法核实干员等级') end
+      return level,progress(char,true)
+    end
+    return progress(char,job.evolve)
+  end)
   local phase='pending'
-  if ok and value==job.target then phase='confirmed'
+  if ok and job.levelUp and elite~=job.expectedElite then phase='changed'
+  elseif ok and value==job.target then phase='confirmed'
   elseif ok and value>job.target then phase='changed'
   elseif job.dispatchFailed or B.clock()>=job.deadline then phase='unconfirmed' end
   return result(job,phase,ok and value or nil)
@@ -98,7 +112,7 @@ function M.upgrade(opts)
   local before=progress(char,evolve)
   local target=opts.targetElite or opts.skillRank
   if target~=before+1 then fail('养成目标必须比当前进度高一级／一阶') end
-  local state,bean=panel(evolve)
+  local state,bean=panel(evolve and 'CharacterInfoEvolveState' or 'CharacterInfoSkillAllLevelUpState')
   local instField=evolve and 'chrInstId' or 'charInstId'
   local shownTarget
   if evolve then
@@ -176,16 +190,73 @@ function M.upgrade(opts)
   if not canApply then fail('养成前置条件未满足或库存不足，未提交') end
   if not withinCaps then fail('养成材料不在指定上限内，未提交') end
   if evolve and not withinGold then fail('龙门币消耗超出指定上限，未提交') end
+  return submitOnce(job,state,'OnUpgradeConfirmClick',root)
+end
+submitOnce=function(job,state,method,root)
   if last then
-    local phase=status(uid,root).status
+    local phase=status(job.uid,root).status
     if phase~='confirmed' and phase~='changed' then fail('上次养成结果未确认，不会再次提交') end
   end
-  local submit=get(state,'OnUpgradeConfirmClick')
+  local submit=get(state,method)
   if type(submit)~='function' then fail('无法调用原生养成确认按钮') end
   -- Record before crossing the native boundary: an exception need not mean no write.
   job.deadline=B.clock()+20
   last=job
   last.dispatchFailed=not pcall(submit,state)
   return status(session())
+end
+function M.levelUp(opts)
+  local uid,root=session()
+  local char=owned(root,opts.instanceId,opts.operatorId)
+  local before=int(get(char,'level'),1,100)
+  if not before or before>=opts.targetLevel or progress(char,true)~=opts.expectedElite then
+    fail('目标等级必须高于当前等级，且精英阶段必须一致')
+  end
+  local state,bean=panel('CharacterLvlupHomeState')
+  if int(get(bean,'charInstId'),1,2147483647)~=opts.instanceId then fail('当前升级页不是指定干员实例') end
+  local prop=get(bean,'lvlupViewProperty')
+  local model=prop and prop:GetValueNotNull()
+  if get(model,'isScrollMode')~=false or get(model,'isCounting')~=false then
+    fail('请先在游戏里确认选好的作战记录，退出滚轮选择')
+  end
+  if int(get(model,'currentLevel'),1,100)~=before or int(get(model,'targetLevel'),1,100)~=opts.targetLevel
+    or B.enum(get(model,'evolvePhase'))~=opts.expectedElite then fail('原生预览与当前等级、目标等级或精英阶段不符') end
+  local selected=bean:AchieveAllSelectedItems()
+  local n=int(get(selected,'Count'),1,16)
+  local cardType=B.enum(get(CS.Torappu.ItemType,'CARD_EXP'))
+  local goldCost=int(get(get(model,'itemCollectionViewModel'),'requireGoldCount'),0,999999)
+  local goldAvailable=int(get(get(root,'status'),'gold'),0,9007199254740991)
+  if not n or cardType==nil or goldCost==nil or goldAvailable==nil then fail('无法核实作战记录选择或龙门币消耗') end
+  local canApply=goldAvailable>=goldCost
+  local goldOK,expOK=bean:IsRequiredGoldValid(),bean:IsSelectedExpValid()
+  if type(goldOK)~='boolean' or type(expOK)~='boolean' then fail('无法核实原生升级条件') end
+  canApply=canApply and goldOK and expOK
+  local cost,seen,withinCaps=B.array(),{},opts.materialCaps~=nil
+  for i=0,n-1 do
+    local item=get(get(selected,i),'itemViewModel')
+    local id=get(item,'itemId')
+    local count=int(get(item,'selectedCount'),1,999999)
+    if type(id)~='string' or id=='' or seen[id] or not count or B.enum(get(item,'type'))~=cardType then
+      fail('原生选择含未知或非作战记录物品')
+    end
+    seen[id]=true
+    local available=stock(root,id)
+    local cap=opts.materialCaps and opts.materialCaps[id]
+    canApply=canApply and available>=count
+    withinCaps=withinCaps and cap~=nil and count<=cap
+    cost[#cost+1]={itemId=id,count=count,available=available}
+  end
+  table.sort(cost,function(a,b) return a.itemId<b.itemId end)
+  local job={uid=uid,levelUp=true,operatorId=opts.operatorId,instanceId=opts.instanceId,expectedElite=opts.expectedElite,
+    before=before,target=opts.targetLevel,cost=cost,goldCost=goldCost,goldAvailable=goldAvailable}
+  local withinGold=opts.maxGold~=nil and goldCost<=opts.maxGold
+  if opts.preview then
+    local view=result(job,'preview')
+    view.requirementsMet,view.withinMaterialCaps,view.withinGoldCap=canApply,withinCaps,withinGold
+    return view
+  end
+  if not canApply then fail('当前龙门币、作战记录或原生升级条件不足，未提交') end
+  if not withinCaps or not withinGold then fail('作战记录或龙门币消耗超出指定上限，未提交') end
+  return submitOnce(job,state,'EventOnUpgradeBtnClick',root)
 end
 DTNEXT_MAA_PROGRESS=M
