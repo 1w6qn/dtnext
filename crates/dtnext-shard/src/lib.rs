@@ -115,7 +115,6 @@ use bytes::Bytes;
 use dtnext_contract::encode::EMPTY_DELTA;
 use dtnext_contract::{errors, response};
 use dtnext_data::Package;
-use dtnext_rules::trading::{delivery_mission_items, DeliverySelection};
 use dtnext_rules::RuleError;
 
 /// 分片请求里对外暴露的规则枚举（net 层构造请求时无需再依赖 dtnext-rules）。

@@ -3,10 +3,6 @@
 //! 该模块只解释已持久化记录；实时请求的提交策略仍由分片工作线程负责。
 
 use super::*;
-use crate::building_report::{
-    advance_delivery_missions, assist_report_add_manufacture, assist_report_add_trading,
-    assist_report_gold,
-};
 use crate::persist::{Record, OP_PAY_CONFIRM};
 use crate::resources::ShardResources;
 use dtnext_rules::{
@@ -448,35 +444,16 @@ impl<'a> Context<'a> {
         {
             return;
         }
-        if matches!(
-            record.op,
-            OP_SETTLE_SALE
-                | OP_DELIVERY_ORDER
-                | OP_DELIVERY_BATCH_ORDER
-                | OP_ACCELERATE_ORDER
-                | OP_CHANGE_STRATEGY
-                | OP_CHANGE_SALE_SOLUTION
-                | OP_DELETE_ORDER
-                | OP_SETTLE_MANUFACTURE
-                | OP_CHANGE_MANUFACTURE_SOLUTION
-                | OP_ACCELERATE_SOLUTION
-        ) {
+        if is_timed_building(record.op) {
             let Some(payload) = record_payload(record) else {
                 return;
             };
-            if payload["version"].as_i64() == Some(3) {
-                if let Err(error) = replay_timed_building(
-                    record,
-                    &payload,
-                    state,
-                    package.cloned(),
-                    trading,
-                    formulas,
-                ) {
-                    tracing::warn!(seq = record.seq, uid = %record.uid, ?error, "replay timed building action failed");
-                }
-                return;
+            if let Err(error) = replay_timed_building(
+                record, &payload, state, package.cloned(), trading, formulas,
+            ) {
+                tracing::warn!(seq = record.seq, uid = %record.uid, ?error, "replay timed building action failed");
             }
+            return;
         }
         if record.op == persist::OP_APRIL_FOOL_COMMIT {
             if let Some(payload) = record_payload(record) {
@@ -1536,89 +1513,6 @@ impl<'a> Context<'a> {
                     tracing::warn!(seq = record.seq, uid = %record.uid, %error, "replay recycle room failed; skipping");
                 }
             }
-            OP_SETTLE_MANUFACTURE => {
-                let payload = match serde_json::from_slice::<serde_json::Value>(&record.payload) {
-                    Ok(payload) => payload,
-                    Err(err) => {
-                        tracing::warn!(
-                            seq = record.seq,
-                            uid = %record.uid,
-                            error = %err,
-                            "replay settleManufacture payload is not json; skipping"
-                        );
-                        return;
-                    }
-                };
-                let room_slot_ids: Vec<String> = payload
-                    .get("roomSlotIdList")
-                    .and_then(|value| value.as_array())
-                    .map(|list| {
-                        list.iter()
-                            .filter_map(|item| item.as_str().map(str::to_string))
-                            .collect()
-                    })
-                    .unwrap_or_default();
-                let supplement = payload
-                    .get("supplement")
-                    .and_then(|value| value.as_i64())
-                    .unwrap_or(0);
-                let input_capacity = package
-                    .as_deref()
-                    .map(|pkg| dtnext_rules::manufact_input_capacity(pkg.as_ref()))
-                    .unwrap_or(dtnext_rules::MANUFACT_INPUT_CAPACITY);
-                match dtnext_rules::settle_manufacture(
-                    state,
-                    package.map(|pkg| pkg.as_ref()),
-                    formulas,
-                    &room_slot_ids,
-                    supplement,
-                    input_capacity,
-                    record.ts,
-                ) {
-                    Ok(outcome) => {
-                        if let Some(pkg) = package.map(|value| &**value) {
-                            if let Err(err) = dtnext_rules::mission_on_manufacture_settle(
-                                state,
-                                pkg,
-                                record.ts,
-                                &outcome.gained,
-                                outcome.produced_total,
-                            ) {
-                                tracing::warn!(
-                                    seq = record.seq,
-                                    uid = %record.uid,
-                                    error = %err,
-                                    "replay mission manufacture progress failed"
-                                );
-                            }
-                            if outcome.produced_total > 0 {
-                                if let Err(err) =
-                                    dtnext_rules::medal_progress::settle_event_counter_medals(
-                                        state,
-                                        pkg,
-                                        record.ts,
-                                        "BuildingManufactureProductTimes",
-                                    )
-                                {
-                                    tracing::warn!(error = %err, "replay manufacture medals failed");
-                                }
-                            }
-                        }
-                        // 副手报告日聚合：重放与实时路径同函数同 ts，桶取值幂等不双计。
-                        for (item_id, count, seconds) in &outcome.assist {
-                            assist_report_add_manufacture(
-                                state, record.ts, item_id, *count, *seconds,
-                            );
-                        }
-                    }
-                    Err(err) => tracing::warn!(
-                        seq = record.seq,
-                        uid = %record.uid,
-                        error = %err,
-                        "replay settleManufacture failed; skipping (original request did not apply)"
-                    ),
-                }
-            }
             OP_WORKSHOP_SYNTHESIS => {
                 let Some(package) = package else {
                     tracing::warn!(
@@ -2061,16 +1955,7 @@ impl<'a> Context<'a> {
                     );
                     return;
                 }
-                let result =
-                    if payload.get("version").and_then(serde_json::Value::as_i64) == Some(2) {
-                        dtnext_rules::set_private_dorm_owner(state, slot_id, char_inst_id)
-                    } else {
-                        dtnext_rules::housing::set_private_dorm_owner_legacy(
-                            state,
-                            slot_id,
-                            char_inst_id,
-                        )
-                    };
+                let result = dtnext_rules::set_private_dorm_owner(state, slot_id, char_inst_id);
                 match result {
                     Ok(_) => {}
                     Err(err) => tracing::warn!(
@@ -2119,386 +2004,6 @@ impl<'a> Context<'a> {
                         error = %err,
                         "replay cleanRoomSlot failed; skipping (original request did not apply)"
                     ),
-                }
-            }
-            OP_SETTLE_SALE => {
-                let payload = match serde_json::from_slice::<serde_json::Value>(&record.payload) {
-                    Ok(payload) => payload,
-                    Err(err) => {
-                        tracing::warn!(
-                            seq = record.seq,
-                            uid = %record.uid,
-                            error = %err,
-                            "replay settleSale payload is not json; skipping"
-                        );
-                        return;
-                    }
-                };
-                let legacy = payload.get("version").and_then(serde_json::Value::as_i64) != Some(2);
-                let settle = if legacy {
-                    dtnext_rules::trading::settle_sale_legacy
-                } else {
-                    dtnext_rules::trading::settle_sale
-                };
-                let mission_snapshot = if legacy {
-                    dtnext_rules::trading::delivery_mission_items_legacy
-                } else {
-                    delivery_mission_items
-                };
-                let room_slot_ids: Vec<String> = payload
-                    .get("roomSlotIdList")
-                    .and_then(|value| value.as_array())
-                    .map(|list| {
-                        list.iter()
-                            .filter_map(|item| item.as_str().map(str::to_string))
-                            .collect()
-                    })
-                    .unwrap_or_default();
-                // 与实时路径同序：先在记录时刻推进订单时间模型，再结算。
-                if let Err(err) = dtnext_rules::accrue_trading_with_package(
-                    state,
-                    trading,
-                    package.map(|value| &**value),
-                    record.ts,
-                ) {
-                    tracing::warn!(
-                        seq = record.seq,
-                        uid = %record.uid,
-                        error = %err,
-                        "replay settleSale accrue failed"
-                    );
-                }
-                let mission_items = mission_snapshot(state, &room_slot_ids, DeliverySelection::All);
-                match settle(
-                    state,
-                    package.map(|pkg| pkg.as_ref()),
-                    trading,
-                    &room_slot_ids,
-                    record.ts,
-                ) {
-                    Ok(outcome) => {
-                        if !legacy && outcome.settled_orders > 0 {
-                            if let Err(err) = dtnext_rules::recompute_char_scales_at(
-                                state,
-                                package.map(|value| &**value),
-                                record.ts,
-                            ) {
-                                tracing::warn!(seq=record.seq, uid=%record.uid, error=%err, "replay trade speed refresh failed");
-                            }
-                        }
-                        if let Err(err) = advance_delivery_missions(
-                            state,
-                            package.map(|value| &**value),
-                            record.ts,
-                            &mission_items,
-                        ) {
-                            tracing::warn!(seq = record.seq, uid = %record.uid, error = %err, "replay mission settle sale progress failed");
-                        }
-                        // 副手报告日聚合：与实时路径一致（完成订单数 + 龙门币）。
-                        assist_report_add_trading(
-                            state,
-                            record.ts,
-                            assist_report_gold(&outcome.gains),
-                            outcome.settled_orders as i64,
-                        );
-                    }
-                    Err(err) => tracing::warn!(
-                        seq = record.seq,
-                        uid = %record.uid,
-                        error = %err,
-                        "replay settleSale failed; skipping (original request did not apply)"
-                    ),
-                }
-                if let Err(err) = dtnext_rules::refresh_trading_timeline(
-                    state,
-                    trading,
-                    &room_slot_ids,
-                    record.ts,
-                ) {
-                    tracing::warn!(seq = record.seq, uid = %record.uid, error = %err, "replay settleSale timeline refresh failed");
-                }
-            }
-            OP_DELIVERY_ORDER => {
-                let payload = match serde_json::from_slice::<serde_json::Value>(&record.payload) {
-                    Ok(payload) => payload,
-                    Err(err) => {
-                        tracing::warn!(
-                            seq = record.seq,
-                            uid = %record.uid,
-                            error = %err,
-                            "replay deliveryOrder payload is not json; skipping"
-                        );
-                        return;
-                    }
-                };
-                let legacy = payload.get("version").and_then(serde_json::Value::as_i64) != Some(2);
-                let settle = if legacy {
-                    dtnext_rules::trading::delivery_order_legacy
-                } else {
-                    dtnext_rules::trading::delivery_order
-                };
-                let mission_snapshot = if legacy {
-                    dtnext_rules::trading::delivery_mission_items_legacy
-                } else {
-                    delivery_mission_items
-                };
-                let Some(slot_id) = payload.get("slotId").and_then(|value| value.as_str()) else {
-                    tracing::warn!(
-                        seq = record.seq,
-                        uid = %record.uid,
-                        "replay deliveryOrder has no slotId; skipping"
-                    );
-                    return;
-                };
-                let order_id = payload.get("orderId").and_then(serde_json::Value::as_i64);
-                if let Err(err) = dtnext_rules::accrue_trading_with_package(
-                    state,
-                    trading,
-                    package.map(|value| &**value),
-                    record.ts,
-                ) {
-                    tracing::warn!(
-                        seq = record.seq,
-                        uid = %record.uid,
-                        error = %err,
-                        "replay deliveryOrder accrue failed"
-                    );
-                }
-                let selection = order_id
-                    .map(DeliverySelection::Order)
-                    .unwrap_or(DeliverySelection::First);
-                let mission_items = mission_snapshot(state, &[slot_id.to_string()], selection);
-                match settle(
-                    state,
-                    package.map(|pkg| pkg.as_ref()),
-                    record.ts,
-                    slot_id,
-                    order_id,
-                ) {
-                    Ok(outcome) => {
-                        if outcome.delivered {
-                            if !legacy {
-                                if let Err(err) = dtnext_rules::recompute_char_scales_at(
-                                    state,
-                                    package.map(|value| &**value),
-                                    record.ts,
-                                ) {
-                                    tracing::warn!(seq=record.seq, uid=%record.uid, error=%err, "replay trade speed refresh failed");
-                                }
-                            }
-                            // 副手报告日聚合：完成 1 单 + 龙门币收益。
-                            assist_report_add_trading(
-                                state,
-                                record.ts,
-                                assist_report_gold(&outcome.gains),
-                                1,
-                            );
-                            if let Err(err) = advance_delivery_missions(
-                                state,
-                                package.map(|value| &**value),
-                                record.ts,
-                                &mission_items,
-                            ) {
-                                tracing::warn!(
-                                    seq = record.seq,
-                                    uid = %record.uid,
-                                    error = %err,
-                                    "replay mission delivery progress failed"
-                                );
-                            }
-                        }
-                    }
-                    Err(err) => tracing::warn!(
-                        seq = record.seq,
-                        uid = %record.uid,
-                        error = %err,
-                        "replay deliveryOrder failed; skipping (original request did not apply)"
-                    ),
-                }
-                if let Err(err) = dtnext_rules::refresh_trading_timeline(
-                    state,
-                    trading,
-                    &[slot_id.to_string()],
-                    record.ts,
-                ) {
-                    tracing::warn!(seq = record.seq, uid = %record.uid, error = %err, "replay deliveryOrder timeline refresh failed");
-                }
-            }
-            OP_DELIVERY_BATCH_ORDER => {
-                let payload = match serde_json::from_slice::<serde_json::Value>(&record.payload) {
-                    Ok(payload) => payload,
-                    Err(err) => {
-                        tracing::warn!(
-                            seq = record.seq,
-                            uid = %record.uid,
-                            error = %err,
-                            "replay deliveryBatchOrder payload is not json; skipping"
-                        );
-                        return;
-                    }
-                };
-                let legacy = payload.get("version").and_then(serde_json::Value::as_i64) != Some(2);
-                let settle = if legacy {
-                    dtnext_rules::trading::delivery_batch_legacy
-                } else {
-                    dtnext_rules::trading::delivery_batch
-                };
-                let mission_snapshot = if legacy {
-                    dtnext_rules::trading::delivery_mission_items_legacy
-                } else {
-                    delivery_mission_items
-                };
-                let slot_list: Vec<String> = payload
-                    .get("slotList")
-                    .and_then(|value| value.as_array())
-                    .map(|list| {
-                        list.iter()
-                            .filter_map(|item| item.as_str().map(str::to_string))
-                            .collect()
-                    })
-                    .unwrap_or_default();
-                if let Err(err) = dtnext_rules::accrue_trading_with_package(
-                    state,
-                    trading,
-                    package.map(|value| &**value),
-                    record.ts,
-                ) {
-                    tracing::warn!(
-                        seq = record.seq,
-                        uid = %record.uid,
-                        error = %err,
-                        "replay deliveryBatchOrder accrue failed"
-                    );
-                }
-                // 规则会清空库存，完成订单数必须在调用前统计（与实时路径同序）。
-                let mission_items = mission_snapshot(state, &slot_list, DeliverySelection::All);
-                let orders = mission_items.len() as i64;
-                match settle(
-                    state,
-                    package.map(|pkg| pkg.as_ref()),
-                    record.ts,
-                    &slot_list,
-                ) {
-                    Ok(delivered) => {
-                        if !legacy && orders > 0 {
-                            if let Err(err) = dtnext_rules::recompute_char_scales_at(
-                                state,
-                                package.map(|value| &**value),
-                                record.ts,
-                            ) {
-                                tracing::warn!(seq=record.seq, uid=%record.uid, error=%err, "replay trade speed refresh failed");
-                            }
-                        }
-                        if let Err(err) = advance_delivery_missions(
-                            state,
-                            package.map(|value| &**value),
-                            record.ts,
-                            &mission_items,
-                        ) {
-                            tracing::warn!(
-                                seq = record.seq,
-                                uid = %record.uid,
-                                error = %err,
-                                "replay mission delivery batch progress failed"
-                            );
-                        }
-                        // 副手报告日聚合：批量交付完成订单数 + 龙门币收益。
-                        if orders > 0 {
-                            let gold: i64 = delivered
-                                .values()
-                                .flatten()
-                                .map(|bundle| {
-                                    if bundle.id == "4001" || bundle.ty == "GOLD" {
-                                        bundle.count.max(0)
-                                    } else {
-                                        0
-                                    }
-                                })
-                                .sum();
-                            assist_report_add_trading(state, record.ts, gold, orders);
-                        }
-                    }
-                    Err(err) => tracing::warn!(
-                        seq = record.seq,
-                        uid = %record.uid,
-                        error = %err,
-                        "replay deliveryBatchOrder failed; skipping (original request did not apply)"
-                    ),
-                }
-                if let Err(err) =
-                    dtnext_rules::refresh_trading_timeline(state, trading, &slot_list, record.ts)
-                {
-                    tracing::warn!(seq = record.seq, uid = %record.uid, error = %err, "replay deliveryBatchOrder timeline refresh failed");
-                }
-            }
-            OP_ACCELERATE_ORDER => {
-                let payload = match serde_json::from_slice::<serde_json::Value>(&record.payload) {
-                    Ok(payload) => payload,
-                    Err(err) => {
-                        tracing::warn!(
-                            seq = record.seq,
-                            uid = %record.uid,
-                            error = %err,
-                            "replay accelerateOrder payload is not json; skipping"
-                        );
-                        return;
-                    }
-                };
-                let Some(slot_id) = payload.get("slotId").and_then(|value| value.as_str()) else {
-                    tracing::warn!(
-                        seq = record.seq,
-                        uid = %record.uid,
-                        "replay accelerateOrder has no slotId; skipping"
-                    );
-                    return;
-                };
-                let Some(order_id) = payload.get("orderId").and_then(serde_json::Value::as_i64)
-                else {
-                    tracing::warn!(
-                        seq = record.seq,
-                        uid = %record.uid,
-                        "replay accelerateOrder has no orderId; skipping"
-                    );
-                    return;
-                };
-                let cost = payload.get("cost").and_then(serde_json::Value::as_i64);
-                if let Err(err) = dtnext_rules::accrue_trading_with_package(
-                    state,
-                    trading,
-                    package.map(|value| &**value),
-                    record.ts,
-                ) {
-                    tracing::warn!(
-                        seq = record.seq,
-                        uid = %record.uid,
-                        error = %err,
-                        "replay accelerateOrder accrue failed"
-                    );
-                }
-                match dtnext_rules::accelerate_order(
-                    state,
-                    trading,
-                    slot_id,
-                    order_id,
-                    cost,
-                    record.ts,
-                    package.map(|value| &**value),
-                ) {
-                    Ok(_) => {}
-                    Err(err) => tracing::warn!(
-                        seq = record.seq,
-                        uid = %record.uid,
-                        error = %err,
-                        "replay accelerateOrder failed; skipping (original request did not apply)"
-                    ),
-                }
-                if let Err(err) = dtnext_rules::refresh_trading_timeline(
-                    state,
-                    trading,
-                    &[slot_id.to_string()],
-                    record.ts,
-                ) {
-                    tracing::warn!(seq = record.seq, uid = %record.uid, error = %err, "replay accelerateOrder timeline refresh failed");
                 }
             }
             OP_CLUE => {
@@ -2723,102 +2228,6 @@ impl<'a> Context<'a> {
                     );
                 }
             }
-            OP_CHANGE_STRATEGY => {
-                let Some(payload) = record_payload(record) else {
-                    return;
-                };
-                let slot_id = payload.get("slotId").and_then(serde_json::Value::as_str);
-                let strategy = payload.get("strategy").and_then(serde_json::Value::as_str);
-                let (Some(slot_id), Some(strategy)) = (slot_id, strategy) else {
-                    tracing::warn!(
-                        seq = record.seq,
-                        uid = %record.uid,
-                        "replay changeStrategy payload incomplete; skipping"
-                    );
-                    return;
-                };
-                if let Err(err) = dtnext_rules::change_strategy(state, slot_id, strategy) {
-                    tracing::warn!(
-                        seq = record.seq,
-                        uid = %record.uid,
-                        error = %err,
-                        "replay changeStrategy failed; skipping (original request did not apply)"
-                    );
-                }
-            }
-            OP_CHANGE_SALE_SOLUTION => {
-                let Some(payload) = record_payload(record) else {
-                    return;
-                };
-                let Some(slot_id) = payload.get("slotId").and_then(serde_json::Value::as_str)
-                else {
-                    tracing::warn!(
-                        seq = record.seq,
-                        uid = %record.uid,
-                        "replay changeSaleSolution has no slotId; skipping"
-                    );
-                    return;
-                };
-                let strategy = payload
-                    .get("targetFormulaId")
-                    .and_then(serde_json::Value::as_str);
-                let stock_limit = payload
-                    .get("solutionCount")
-                    .and_then(serde_json::Value::as_i64);
-                if let Err(err) = dtnext_rules::change_sale_solution(
-                    state,
-                    trading,
-                    slot_id,
-                    strategy,
-                    stock_limit,
-                ) {
-                    tracing::warn!(
-                        seq = record.seq,
-                        uid = %record.uid,
-                        error = %err,
-                        "replay changeSaleSolution failed; skipping (original request did not apply)"
-                    );
-                }
-            }
-            OP_DELETE_ORDER => {
-                let Some(payload) = record_payload(record) else {
-                    return;
-                };
-                let slot_id = payload.get("slotId").and_then(serde_json::Value::as_str);
-                let order_id = payload.get("orderId").and_then(serde_json::Value::as_i64);
-                let (Some(slot_id), Some(order_id)) = (slot_id, order_id) else {
-                    tracing::warn!(
-                        seq = record.seq,
-                        uid = %record.uid,
-                        "replay deleteOrder payload incomplete; skipping"
-                    );
-                    return;
-                };
-                if let Err(err) = dtnext_rules::accrue_trading_with_package(
-                    state,
-                    trading,
-                    package.map(|value| &**value),
-                    record.ts,
-                ) {
-                    tracing::warn!(seq = record.seq, uid = %record.uid, error = %err, "replay deleteOrder accrue failed");
-                }
-                if let Err(err) = dtnext_rules::delete_order(state, slot_id, order_id) {
-                    tracing::warn!(
-                        seq = record.seq,
-                        uid = %record.uid,
-                        error = %err,
-                        "replay deleteOrder failed; skipping (original request did not apply)"
-                    );
-                }
-                if let Err(err) = dtnext_rules::refresh_trading_timeline(
-                    state,
-                    trading,
-                    &[slot_id.to_string()],
-                    record.ts,
-                ) {
-                    tracing::warn!(seq = record.seq, uid = %record.uid, error = %err, "replay deleteOrder timeline refresh failed");
-                }
-            }
             OP_WORKSHOP_DECOMPOSITION => {
                 let Some(payload) = record_payload(record) else {
                     return;
@@ -2833,13 +2242,9 @@ impl<'a> Context<'a> {
                     );
                     return;
                 };
-                let decompose =
-                    if payload.get("version").and_then(serde_json::Value::as_i64) == Some(2) {
-                        dtnext_rules::furniture::decompose_furniture
-                    } else {
-                        dtnext_rules::furniture::decompose_furniture_legacy
-                    };
-                if let Err(err) = decompose(state, furniture, furni_id, times) {
+                if let Err(err) = dtnext_rules::furniture::decompose_furniture(
+                    state, furniture, furni_id, times,
+                ) {
                     tracing::warn!(
                         seq = record.seq,
                         uid = %record.uid,
@@ -2902,30 +2307,10 @@ impl<'a> Context<'a> {
                     .get("solution")
                     .cloned()
                     .unwrap_or(serde_json::Value::Null);
-                let version = payload.get("version").and_then(serde_json::Value::as_i64);
-                let result = if version == Some(3) {
-                    dtnext_rules::diy::change_diy_solution_at(
-                        state,
-                        furniture,
-                        room_slot_id,
-                        &solution,
-                        package.map(|value| &**value),
-                        record.ts,
-                    )
-                } else {
-                    let change = if version == Some(2) {
-                        dtnext_rules::diy::change_diy_solution
-                    } else {
-                        dtnext_rules::diy::change_diy_solution_legacy
-                    };
-                    change(
-                        state,
-                        furniture,
-                        room_slot_id,
-                        &solution,
-                        package.map(|value| &**value),
-                    )
-                };
+                let result = dtnext_rules::diy::change_diy_solution_at(
+                    state, furniture, room_slot_id, &solution,
+                    package.map(|value| &**value), record.ts,
+                );
                 if let Err(err) = result {
                     tracing::warn!(
                         seq = record.seq,
@@ -2948,34 +2333,6 @@ impl<'a> Context<'a> {
                         uid = %record.uid,
                         error = %err,
                         "replay editLockQueue failed; skipping"
-                    );
-                }
-            }
-            OP_ACCELERATE_SOLUTION => {
-                let Some(payload) = record_payload(record) else {
-                    return;
-                };
-                let slot_id = payload
-                    .get("slotId")
-                    .and_then(serde_json::Value::as_str)
-                    .unwrap_or_default();
-                let cost = payload.get("cost").and_then(serde_json::Value::as_i64);
-                let reduce_time_unit = package
-                    .map(|pkg| dtnext_rules::manufact_reduce_time_unit(pkg))
-                    .unwrap_or(dtnext_rules::DEFAULT_MANUFACT_REDUCE_TIME_UNIT);
-                if let Err(err) = dtnext_rules::accelerate_solution(
-                    state,
-                    formulas,
-                    slot_id,
-                    cost,
-                    reduce_time_unit,
-                    record.ts,
-                ) {
-                    tracing::warn!(
-                        seq = record.seq,
-                        uid = %record.uid,
-                        error = %err,
-                        "replay accelerateSolution failed; skipping"
                     );
                 }
             }
@@ -4425,61 +3782,6 @@ impl<'a> Context<'a> {
                     ),
                 }
             }
-            OP_CHANGE_MANUFACTURE_SOLUTION => {
-                let payload = match serde_json::from_slice::<serde_json::Value>(&record.payload) {
-                    Ok(payload) => payload,
-                    Err(err) => {
-                        tracing::warn!(
-                            seq = record.seq,
-                            uid = %record.uid,
-                            error = %err,
-                            "replay changeManufactureSolution payload is not json; skipping"
-                        );
-                        return;
-                    }
-                };
-                let room_slot_id = payload
-                    .get("roomSlotId")
-                    .and_then(|value| value.as_str())
-                    .unwrap_or_default();
-                let target_formula_id = payload
-                    .get("targetFormulaId")
-                    .and_then(|value| value.as_str())
-                    .unwrap_or_default();
-                let solution_count = payload
-                    .get("solutionCount")
-                    .and_then(|value| value.as_i64())
-                    .unwrap_or(0);
-                if room_slot_id.is_empty() || target_formula_id.is_empty() {
-                    tracing::warn!(
-                        seq = record.seq,
-                        uid = %record.uid,
-                        "replay changeManufactureSolution skipped: missing roomSlotId/targetFormulaId"
-                    );
-                    return;
-                }
-                let input_capacity = package
-                    .as_deref()
-                    .map(|pkg| dtnext_rules::manufact_input_capacity(pkg.as_ref()))
-                    .unwrap_or(dtnext_rules::MANUFACT_INPUT_CAPACITY);
-                match dtnext_rules::change_manufacture_solution(
-                    state,
-                    formulas,
-                    room_slot_id,
-                    target_formula_id,
-                    solution_count,
-                    input_capacity,
-                    record.ts,
-                ) {
-                    Ok(_) => {}
-                    Err(err) => tracing::warn!(
-                        seq = record.seq,
-                        uid = %record.uid,
-                        error = %err,
-                        "replay changeManufactureSolution failed; skipping (original request did not apply)"
-                    ),
-                }
-            }
             OP_BUILD_ROOM => {
                 let payload = match serde_json::from_slice::<serde_json::Value>(&record.payload) {
                     Ok(payload) => payload,
@@ -4564,27 +3866,16 @@ impl<'a> Context<'a> {
                     );
                     return;
                 }
-                let version = payload.get("version").and_then(serde_json::Value::as_i64);
-                let package = package.map(|pkg| pkg.as_ref());
-                let upgrade = if matches!(version, Some(2 | 3)) {
-                    dtnext_rules::construction::upgrade_room
-                } else {
-                    dtnext_rules::construction::upgrade_room_legacy
-                };
-                let change = |state: &mut PlayerState| {
-                    upgrade(state, package, record.ts, room_slot_id, target_level)
-                };
-                let result = if version == Some(3) {
-                    dtnext_rules::construction::apply_timed_change(
-                        state,
-                        package,
-                        record.ts,
-                        change,
-                        |outcome| outcome.upgraded,
-                    )
-                } else {
-                    change(state)
-                };
+                let package = package.map(Arc::as_ref);
+                let result = dtnext_rules::construction::apply_timed_change(
+                    state,
+                    package,
+                    record.ts,
+                    |state| dtnext_rules::construction::upgrade_room(
+                        state, package, record.ts, room_slot_id, target_level,
+                    ),
+                    |outcome| outcome.upgraded,
+                );
                 match result {
                     Ok(_) => {}
                     Err(err) => tracing::warn!(
@@ -4863,6 +4154,20 @@ fn replay_timed_building(
 }
 
 /// 反解 WAL payload 为 JSON（非法时记日志并返回 None，调用方跳过这条记录）。
+fn is_timed_building(op: u16) -> bool {
+    matches!(op,
+        OP_SETTLE_SALE
+            | OP_DELIVERY_ORDER
+            | OP_DELIVERY_BATCH_ORDER
+            | OP_ACCELERATE_ORDER
+            | OP_CHANGE_STRATEGY
+            | OP_CHANGE_SALE_SOLUTION
+            | OP_DELETE_ORDER
+            | OP_SETTLE_MANUFACTURE
+            | OP_CHANGE_MANUFACTURE_SOLUTION
+            | OP_ACCELERATE_SOLUTION)
+}
+
 fn is_quest_commit(op: u16) -> bool {
     matches!(op, OP_SQUAD_FORMATION
                 | OP_CHANGE_SQUAD_NAME
@@ -4899,7 +4204,18 @@ pub(super) fn validate_pending_format(record: &Record) -> anyhow::Result<()> {
         | OP_RECRUIT_REFRESH_TAGS => Some(3),
         _ => None,
     };
-    let format = if gacha_version.is_some() {
+    let building_version = if is_timed_building(op)
+        || matches!(op, OP_CHANGE_DIY_SOLUTION | OP_UPGRADE_ROOM)
+    {
+        Some(3)
+    } else if matches!(op, OP_SET_PRIVATE_DORM_OWNER | OP_WORKSHOP_DECOMPOSITION) {
+        Some(2)
+    } else {
+        None
+    };
+    let format = if building_version.is_some() {
+        Some("version")
+    } else if gacha_version.is_some() {
         Some("gachaVersion")
     } else if matches!(
         op,
@@ -4936,7 +4252,7 @@ pub(super) fn validate_pending_format(record: &Record) -> anyhow::Result<()> {
         && serde_json::from_slice::<serde_json::Value>(&record.payload)
             .ok()
             .and_then(|payload| payload.get(format).and_then(serde_json::Value::as_u64))
-            == Some(gacha_version.unwrap_or(2))
+            == Some(gacha_version.or(building_version).unwrap_or(2))
     {
         return Ok(());
     }

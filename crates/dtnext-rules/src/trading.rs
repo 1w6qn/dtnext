@@ -260,35 +260,10 @@ pub enum DeliverySelection {
     First,
     Order(i64),
 }
-
-/// 只读快照本次实际会交付的库存订单：每单返回一个 delivery 物品 id。
-///
-/// `All` 与 settleSale/deliveryBatchOrder 一致；`First`/`Order` 与 deliveryOrder 一致。
-/// 重复房间只处理一次；仅统计余额足够、实际会交付的订单。
-/// 调用方应在时间结算后、交付前取快照，并且仅在交付成功后推进任务。
 pub fn delivery_mission_items(
     state: &mut PlayerState,
     slot_ids: &[String],
     selection: DeliverySelection,
-) -> Vec<String> {
-    delivery_mission_items_inner(state, slot_ids, selection, true)
-}
-
-/// 只供无 version=2 的历史 WAL 重放；旧日志允许透支，必须保留原任务计数。
-/// 所有历史日志均检查点化并不再保留旧段后，随旧 op 兼容入口一起移除。
-pub fn delivery_mission_items_legacy(
-    state: &mut PlayerState,
-    slot_ids: &[String],
-    selection: DeliverySelection,
-) -> Vec<String> {
-    delivery_mission_items_inner(state, slot_ids, selection, false)
-}
-
-fn delivery_mission_items_inner(
-    state: &mut PlayerState,
-    slot_ids: &[String],
-    selection: DeliverySelection,
-    strict: bool,
 ) -> Vec<String> {
     fn item_id(order: &Value) -> String {
         order
@@ -325,7 +300,7 @@ fn delivery_mission_items_inner(
                 .collect(),
         };
         for order in orders {
-            if !strict || matches!(settle_one(&mut prepared, order, true, None), Ok(Some(_))) {
+            if matches!(settle_one(&mut prepared, order, None), Ok(Some(_))) {
                 items.push(item_id(order));
             }
         }
@@ -545,10 +520,9 @@ fn can_settle_order(state: &mut PlayerState, order: &Value) -> bool {
 fn settle_one(
     state: &mut PlayerState,
     order: &Value,
-    strict: bool,
     event: Option<(&Package, i64)>,
 ) -> Result<Option<Vec<Bundle>>, RuleError> {
-    if strict && !can_settle_order(state, order) {
+    if !can_settle_order(state, order) {
         return Ok(None);
     }
     let mut gains = Vec::new();
@@ -1506,37 +1480,12 @@ fn accrue_trading_slot_objects(
     }
     Ok(())
 }
-
-/// 贸易站结算：交付列表中可负担的库存订单，其余留存（对应 settleSale）。
 pub fn settle_sale(
     state: &mut PlayerState,
     package: Option<&Package>,
     constants: &TradingConstants,
     slot_ids: &[String],
     now: i64,
-) -> Result<SettleSaleOutcome, RuleError> {
-    settle_sale_inner(state, package, constants, slot_ids, now, true)
-}
-
-/// 只供无 version=2 的历史 WAL 重放；旧日志的资源透支行为必须原样恢复。
-/// 所有旧日志检查点化且旧段不再保留后移除，正常请求不可调用。
-pub fn settle_sale_legacy(
-    state: &mut PlayerState,
-    package: Option<&Package>,
-    constants: &TradingConstants,
-    slot_ids: &[String],
-    now: i64,
-) -> Result<SettleSaleOutcome, RuleError> {
-    settle_sale_inner(state, package, constants, slot_ids, now, false)
-}
-
-fn settle_sale_inner(
-    state: &mut PlayerState,
-    package: Option<&Package>,
-    constants: &TradingConstants,
-    slot_ids: &[String],
-    now: i64,
-    strict: bool,
 ) -> Result<SettleSaleOutcome, RuleError> {
     let _ = constants;
     let mut out = SettleSaleOutcome::default();
@@ -1557,7 +1506,7 @@ fn settle_sale_inner(
         let orders = stock.clone();
         let mut remaining = Vec::new();
         for order in &orders {
-            if let Some(gains) = settle_one(state, order, strict, package.map(|pkg| (pkg, now)))? {
+            if let Some(gains) = settle_one(state, order, package.map(|pkg| (pkg, now)))? {
                 out.gains.extend(gains);
                 out.settled_orders += 1;
             } else {
@@ -1580,25 +1529,12 @@ pub fn delivery_order(
     slot_id: &str,
     order_id: Option<i64>,
 ) -> Result<DeliveryOutcome, RuleError> {
-    delivery_order_inner(state, slot_id, order_id, true, package.map(|pkg| (pkg, now)))
+    delivery_order_inner(state, slot_id, order_id, package.map(|pkg| (pkg, now)))
 }
-
-/// 只供无 version=2 的历史 WAL 重放，移除条件同 settle_sale_legacy。
-pub fn delivery_order_legacy(
-    state: &mut PlayerState,
-    package: Option<&Package>,
-    now: i64,
-    slot_id: &str,
-    order_id: Option<i64>,
-) -> Result<DeliveryOutcome, RuleError> {
-    delivery_order_inner(state, slot_id, order_id, false, package.map(|pkg| (pkg, now)))
-}
-
 fn delivery_order_inner(
     state: &mut PlayerState,
     slot_id: &str,
     order_id: Option<i64>,
-    strict: bool,
     event: Option<(&Package, i64)>,
 ) -> Result<DeliveryOutcome, RuleError> {
     let Some(room) = state.get(&["building", "rooms", "TRADING", slot_id]) else {
@@ -1617,7 +1553,7 @@ fn delivery_order_inner(
     let Some(index) = index else {
         return Ok(DeliveryOutcome::default());
     };
-    let Some(gains) = settle_one(state, &stock[index], strict, event)? else {
+    let Some(gains) = settle_one(state, &stock[index], event)? else {
         return Ok(DeliveryOutcome::default());
     };
     let mut rest = stock.clone();
@@ -1636,23 +1572,11 @@ pub fn delivery_batch(
     now: i64,
     slot_ids: &[String],
 ) -> Result<std::collections::BTreeMap<String, Vec<Bundle>>, RuleError> {
-    delivery_batch_inner(state, slot_ids, true, package.map(|pkg| (pkg, now)))
+    delivery_batch_inner(state, slot_ids, package.map(|pkg| (pkg, now)))
 }
-
-/// 只供无 version=2 的历史 WAL 重放，移除条件同 settle_sale_legacy。
-pub fn delivery_batch_legacy(
-    state: &mut PlayerState,
-    package: Option<&Package>,
-    now: i64,
-    slot_ids: &[String],
-) -> Result<std::collections::BTreeMap<String, Vec<Bundle>>, RuleError> {
-    delivery_batch_inner(state, slot_ids, false, package.map(|pkg| (pkg, now)))
-}
-
 fn delivery_batch_inner(
     state: &mut PlayerState,
     slot_ids: &[String],
-    strict: bool,
     event: Option<(&Package, i64)>,
 ) -> Result<std::collections::BTreeMap<String, Vec<Bundle>>, RuleError> {
     let mut delivered = std::collections::BTreeMap::new();
@@ -1673,7 +1597,7 @@ fn delivery_batch_inner(
         let mut gains = Vec::new();
         let mut remaining = Vec::new();
         for order in &orders {
-            if let Some(order_gains) = settle_one(state, order, strict, event)? {
+            if let Some(order_gains) = settle_one(state, order, event)? {
                 gains.extend(order_gains);
             } else {
                 remaining.push(order.clone());
