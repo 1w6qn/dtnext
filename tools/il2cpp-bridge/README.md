@@ -714,6 +714,22 @@ DLL 和注入脚本分发出去。
 
 本机插件命令返回「已排队」仅表示已交给主线程。运行结果见 `lua-status` 或 `events --plugin lua`，列表见现有结构化 `plugin_list`。本地脚本和远程公告都跟随当前 Lua 状态，不写进本地插件目录。
 
+### 插件配置规范
+
+内置配置文件继续使用 `dtnext-plugins.json` v1：`version`、`plugins`、`ui`、`hotkeys`。
+Rust 配置规范统一生成默认值、校验类型／范围／步进，并提供 F8 的控件规则；
+Lua 只定义提示文字、显示顺序、单位和一次性动作。动作不写进配置。
+快捷键仍由同一个校验器规范化，并检查冲突及不可禁用的总入口。
+
+```powershell
+il2cpp-bridge plugin-config
+il2cpp-bridge plugin-config --defaults
+il2cpp-bridge plugin-config --check .\dtnext-plugins.json
+```
+
+校验命令与桥加载配置使用同一套规则，只输出规范化的 JSON，不连接游戏或覆盖文件。
+已有 v1 字段无需改名；只在明确修改设置时保存。未纳入规范的本地 Lua 包仍自行管理其配置与状态。
+
 ### F8 界面规范
 
 F8 宿主管理画布、触屏和鼠标输入、导航、设置及刷新。页面通过 `lua/ui/pages.lua`

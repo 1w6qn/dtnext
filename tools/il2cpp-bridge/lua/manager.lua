@@ -6,156 +6,179 @@ local function clock()
   if CS and CS.UnityEngine and CS.UnityEngine.Time then return CS.UnityEngine.Time.realtimeSinceStartup end
   return os.clock()
 end
-local function option(key, label, kind, extra)
-  local value = extra or {}; value.key, value.label, value.type = key, label, kind; return value
+local function option(key,label,extra)
+  local value=extra or {}; value.key,value.label=key,label; return value
 end
+local function action(key,label) return option(key,label,{type='action'}) end
 M.catalog = {
   { id = 'friend-login-time', name = '好友登录时间', description = '在好友卡片上显示最近登录的日期和精确时间，沿用游戏原生布局。',
-    settings = { option('showSeconds', '显示秒数', 'bool'),
-      option('dateFormat', '日期格式', 'enum', {options={{label='年-月-日',value='yyyy-MM-dd'},{label='月-日',value='MM-dd'}}}),
-      option('scanIntervalMs', '发现新卡片', 'int', {min=500,max=10000,step=500,unit=' ms'}) } },
+    settings = { option('showSeconds', '显示秒数'),
+      option('dateFormat', '日期格式', {labels={['yyyy-MM-dd']='年-月-日',['MM-dd']='月-日'}}),
+      option('scanIntervalMs', '发现新卡片', {unit=' ms'}) } },
   { id = 'unity-log', name = '游戏日志', description = '收集 Unity 日志。默认只接收警告和错误，完整日志仅建议临时排查时启用。',
-    settings = { option('level','收集级别','enum',{options={{label='仅错误',value='error'},{label='警告与错误',value='warning'},{label='全部日志',value='info'}}}) } },
+    settings = { option('level','收集级别',{labels={['error']='仅错误',['warning']='警告与错误',['info']='全部日志'}}) } },
   {id='frame-rate',name='帧率设置',description='设置 PC 客户端目标帧率。垂直同步可能限制实际帧率；停用时恢复插件接管前的值。',
-    settings={option('targetFps','目标帧率','int',{min=30,max=360,step=30,unit=' FPS'}),option('disableVSync','关闭垂直同步','bool')}},
+    settings={option('targetFps','目标帧率',{unit=' FPS'}),option('disableVSync','关闭垂直同步')}},
   {id='battle',name='战斗辅助',description='统一管理血量、战斗控制、训练、随机序列与数据采集。常规战斗快捷键在“快捷键设置”调整；顶部原生控制栏可打开设置。',settings={}},
   {id='postprocess',name='Bloom 后处理',description='调整当前场景的 HGMobileBloom。停用后恢复插件接管前的参数；无后处理场景不做处理。',
-    settings={option('intensity','泛光强度','int',{min=1,max=10,step=1}),option('thresholdTenths','阈值 × 10','int',{min=1,max=20,step=1})}},
+    settings={option('intensity','泛光强度'),option('thresholdTenths','阈值 × 10')}},
   {id='network-monitor',name='网络监控与抓包',description='观察 HTTP、HGSDK 原生 Qt 请求与客户端 TCP 消息。HTTP 正文脱敏；TCP 原始正文须单独开启。HGSDK 仅限当前进程，Qt 响应取完成时未读缓冲区。',
-    settings={option('captureBodies','采集 HTTP 正文（脱敏）','bool'),
-      option('captureTcp','采集 TCP 消息','bool'),
-      option('captureTcpPayloads','采集 TCP 原始正文（不脱敏）','bool'),
-      option('captureHgsdk','采集 HGSDK／Qt HTTP','bool'),
-      option('capacity','保留记录数','int',{min=20,max=500,step=20,unit=' 条'}),
-      option('bodyLimitKb','正文／TCP 前缀上限','int',{min=1,max=64,step=1,unit=' KiB'})}},
+    settings={option('captureBodies','采集 HTTP 正文（脱敏）'),
+      option('captureTcp','采集 TCP 消息'),
+      option('captureTcpPayloads','采集 TCP 原始正文（不脱敏）'),
+      option('captureHgsdk','采集 HGSDK／Qt HTTP'),
+      option('capacity','保留记录数',{unit=' 条'}),
+      option('bodyLimitKb','正文／TCP 前缀上限',{unit=' KiB'})}},
   {id='maa',name='MAA 集成',description='原生客户端接口：领取、公招、信用商店、仓库与干员数据、战斗作业。开启插件不会自动开始任务。',settings={
-    option('copilotEnabled','启用 MAA 作业模块','bool'),
-    option('maaIntervalMs','作业观察间隔','int',{min=25,max=250,step=25,unit=' ms'}),
-    option('maaWaitTimeoutSeconds','单步等待上限（0 不限）','int',{min=0,max=3600,step=30,unit=' 秒'}),
-    option('maaAutoSquad','自动开刷时按作业编队','bool'),
-    option('maaSquadIndex','自动编队改写的队伍','int',{min=1,max=4,step=1,unit=' 队'}),
-    option('maaRunCount','自动开刷次数','int',{min=1,max=999,step=1,unit=' 次'}),
-    option('recruitOverlay','原生公招界面显示计算结果','bool'),
-    option('fontSize','公招嵌入文字字号','int',{min=12,max=22,step=2,unit=' px'}),
-    option('maxRows','公招最多推荐组合','int',{min=1,max=4,step=1,unit=' 组'}),
-    option('showCandidates','公招显示候选干员','bool'),
-    option('fightTimes','原生代理重复次数','int',{min=1,max=99,step=1,unit=' 次'}),
-    option('maaFightStart','开始原生代理（当前关卡）','action'),
-    option('maaFightSelect','按剪贴板关卡代码自动选关并开刷','action'),
-    option('maaFightPauseForSanity','当前关卡开刷（理智不足时等待手动恢复）','action'),
-    option('maaFightStop','停止原生代理（不打断当前战斗）','action'),
-    option('maaFightCopyReport','复制本次原生代理战报 JSON','action'),
-    option('maaAwardDaily','领取日常任务奖励','action'),
-    option('maaAwardWeekly','领取周常任务奖励','action'),
-    option('maaAwardMail','领取邮件（需打开邮件）','action'),
-    option('maaAwardCheckIn','签到（需打开签到）','action'),
-    option('maaRecruitPreview','预览当前公招配置','action'),
-    option('maaRecruitBatchPreview','公招列表：预览空闲槽','action'),
-    option('maaRecruitBatchStart','公招列表：开始招募（消耗许可）','action'),
-    option('maaRecruitBatchStop','停止公招队列','action'),
-    option('maaRecruitCopy','复制逐槽公招结果 JSON','action'),
-    option('maaMallCopy','复制信用商店商品 JSON','action'),
-    option('maaMallStop','停止信用采购队列','action'),
-    option('maaCreditClaim','领取昨日信用（打开会客室）','action'),
-    option('maaCreditVisit','访问好友基建（打开好友列表，最多 10 人）','action'),
-    option('maaCreditStop','停止信用领取或好友访问','action'),
-    option('maaInfrastProducts','基建待办：收取制造产物','action'),
-    option('maaInfrastOrders','基建待办：交付贸易订单','action'),
-    option('maaInfrastTrust','基建待办：收取信赖','action'),
-    option('maaInfrastStop','停止基建任务','action'),
-    option('maaCopyDepot','复制仓库物品 JSON','action'),
-    option('maaCopyOperBox','复制干员列表 JSON','action'),
-    option('maaCopyOperProgress','复制干员养成 JSON','action'),
+    option('copilotEnabled','启用 MAA 作业模块'),
+    option('maaIntervalMs','作业观察间隔',{unit=' ms'}),
+    option('maaWaitTimeoutSeconds','单步等待上限（0 不限）',{unit=' 秒'}),
+    option('maaAutoSquad','自动开刷时按作业编队'),
+    option('maaSquadIndex','自动编队改写的队伍',{unit=' 队'}),
+    option('maaRunCount','自动开刷次数',{unit=' 次'}),
+    option('recruitOverlay','原生公招界面显示计算结果'),
+    option('fontSize','公招嵌入文字字号',{unit=' px'}),
+    option('maxRows','公招最多推荐组合',{unit=' 组'}),
+    option('showCandidates','公招显示候选干员'),
+    option('fightTimes','原生代理重复次数',{unit=' 次'}),
+    action('maaFightStart','开始原生代理（当前关卡）'),
+    action('maaFightSelect','按剪贴板关卡代码自动选关并开刷'),
+    action('maaFightPauseForSanity','当前关卡开刷（理智不足时等待手动恢复）'),
+    action('maaFightStop','停止原生代理（不打断当前战斗）'),
+    action('maaFightCopyReport','复制本次原生代理战报 JSON'),
+    action('maaAwardDaily','领取日常任务奖励'),
+    action('maaAwardWeekly','领取周常任务奖励'),
+    action('maaAwardMail','领取邮件（需打开邮件）'),
+    action('maaAwardCheckIn','签到（需打开签到）'),
+    action('maaRecruitPreview','预览当前公招配置'),
+    action('maaRecruitBatchPreview','公招列表：预览空闲槽'),
+    action('maaRecruitBatchStart','公招列表：开始招募（消耗许可）'),
+    action('maaRecruitBatchStop','停止公招队列'),
+    action('maaRecruitCopy','复制逐槽公招结果 JSON'),
+    action('maaMallCopy','复制信用商店商品 JSON'),
+    action('maaMallStop','停止信用采购队列'),
+    action('maaCreditClaim','领取昨日信用（打开会客室）'),
+    action('maaCreditVisit','访问好友基建（打开好友列表，最多 10 人）'),
+    action('maaCreditStop','停止信用领取或好友访问'),
+    action('maaInfrastProducts','基建待办：收取制造产物'),
+    action('maaInfrastOrders','基建待办：交付贸易订单'),
+    action('maaInfrastTrust','基建待办：收取信赖'),
+    action('maaInfrastStop','停止基建任务'),
+    action('maaCopyDepot','复制仓库物品 JSON'),
+    action('maaCopyOperBox','复制干员列表 JSON'),
+    action('maaCopyOperProgress','复制干员养成 JSON'),
   }},
   {id='stronghold-helper',name='卫戍协议辅助',description='查看回合、经济和当前交战估算。在本地服务会话中，还可预览当前和后续回合的出怪清单。',settings={
-    option('autoRefresh','打开看板时自动刷新','bool'),
-    option('refreshMs','快照刷新间隔','int',{min=500,max=5000,step=500,unit=' ms'}),
-    option('horizonSeconds','简化交战时间上限','int',{min=30,max=300,step=30,unit=' 秒'}),
-    option('predict','刷新卫戍看板（一次）','action'),option('copy','复制卫戍看板数据','action')}},
-  {id='local-service',name='本地游戏服务',description='将游戏登录和业务请求接到本机 DoctorateNext，使用本地测试身份。资源更新保持原通道。开始登录后切换服务需正常退出客户端。',settings={option('port','本机服务端口','int',{min=1024,max=65535,step=1})}},
+    option('autoRefresh','打开看板时自动刷新'),
+    option('refreshMs','快照刷新间隔',{unit=' ms'}),
+    option('horizonSeconds','简化交战时间上限',{unit=' 秒'}),
+    action('predict','刷新卫戍看板（一次）'),action('copy','复制卫戍看板数据')}},
+  {id='local-service',name='本地游戏服务',description='将游戏登录和业务请求接到本机 DoctorateNext，使用本地测试身份。资源更新保持原通道。开始登录后切换服务需正常退出客户端。',settings={option('port','本机服务端口')}},
 }
-M.uiSettings = { option('openHome','打开面板时显示首页','bool'),
-  option('refreshIntervalMs','界面刷新间隔','int',{min=100,max=1000,step=50,unit=' ms'}),
-  option('scalePercent','界面缩放','int',{min=80,max=140,step=10,unit='%'}),
-  option('opacityPercent','面板不透明度','int',{min=20,max=100,step=5,unit='%'}),
-  option('logLimit','保留日志数量','int',{min=20,max=200,step=20,unit=' 条'}) }
+M.uiSettings = { option('openHome','打开面板时显示首页'),
+  option('refreshIntervalMs','界面刷新间隔',{unit=' ms'}),
+  option('scalePercent','界面缩放',{unit='%'}),
+  option('opacityPercent','面板不透明度',{unit='%'}),
+  option('logLimit','保留日志数量',{unit=' 条'}) }
 M.hotkeySettings={
-  option('overlayToggle','显示／收起插件面板','hotkey',{default='F8',required=true}),
-  option('battleNormal','恢复常规战斗模式','hotkey',{default='C'}),
-  option('battleSingle','选择单帧推进模式','hotkey',{default='1'}),
-  option('battleDouble','选择双帧推进模式','hotkey',{default='2'}),
-  option('battleHold','选择按住推进模式','hotkey',{default='F'}),
-  option('battleRelease','选择松开推进模式','hotkey',{default='R'}),
-  option('battleStep','推进／暂停战斗操作','hotkey',{default='X'}),
-  option('battleSpeed3','切换三倍速','hotkey',{default='3'}),
-  option('battleSpeed16','切换十六倍速','hotkey',{default='4'}),
-  option('enemyInspect','查看敌人（按住＋左键）','hotkey',{default='Z'})
+  option('overlayToggle','显示／收起插件面板'),
+  option('battleNormal','恢复常规战斗模式'),
+  option('battleSingle','选择单帧推进模式'),
+  option('battleDouble','选择双帧推进模式'),
+  option('battleHold','选择按住推进模式'),
+  option('battleRelease','选择松开推进模式'),
+  option('battleStep','推进／暂停战斗操作'),
+  option('battleSpeed3','切换三倍速'),
+  option('battleSpeed16','切换十六倍速'),
+  option('enemyInspect','查看敌人（按住＋左键）')
 }
 local hotkeyDefaults={}
-for _,setting in ipairs(M.hotkeySettings) do hotkeyDefaults[setting.key]=setting.default end
-M.config, M.message = dtnext.config_get()
+local rules
+M.config, M.message, rules = dtnext.config_get()
+assert(type(rules)=='table' and rules.version==M.config.version,'配置规范与桥版本不一致')
 M.message = M.message or '配置自动保存到 dtnext-plugins.json'
 M.battleChildren={'enemy-hp','battle-tools','enemy-inspector','battle-truth','battle-training','battle-rng','battle-camera'}
 M.battleMap={}
-local function combat(key,label,kind,source,sourceKey,extra)
-  local setting=option(key,label,kind,extra); setting.source=source; setting.sourceKey=sourceKey
+local function combat(key,label,source,sourceKey,extra)
+  local setting=option(key,label,extra); setting.source=source; setting.sourceKey=sourceKey
   M.battleMap[key]=setting; return setting
 end
 for _,def in ipairs(M.catalog) do if def.id=='battle' then def.settings={
-  combat('hpEnabled','显示敌方血量','bool','enemy-hp','enabled'),
-  combat('fontSize','血量字号','int','enemy-hp','fontSize',{min=12,max=28,step=2,unit=' px'}),
-  combat('scanIntervalMs','发现新血条','int','enemy-hp','scanIntervalMs',{min=500,max=10000,step=500,unit=' ms'}),
-  combat('controlsEnabled','战斗快捷键','bool','battle-tools','enabled'),
-  combat('showTime','嵌入式计时与控制栏','bool','battle-tools','showTime'),
-  combat('allow3x','允许三倍速快捷键','bool','battle-tools','allow3x'),
-  combat('allow16x','允许十六倍速快捷键','bool','battle-tools','allow16x'),
-  combat('cameraEnabled','自由相机（F10 切换；Home 复位）','bool','battle-camera','enabled'),
-  combat('cameraSpeedPercent','自由相机灵敏度','int','battle-camera','cameraSpeedPercent',{min=25,max=300,step=25,unit='%'}),
-  combat('inspectorEnabled','快捷键＋左键查看敌人','bool','enemy-inspector','enabled'),
-  combat('showRoute','预览移动路线','bool','enemy-inspector','showRoute'),
-  combat('highlight','青色标记选中敌人','bool','enemy-inspector','highlight'),
-  combat('refreshMs','敌人信息刷新','int','enemy-inspector','refreshMs',{min=50,max=500,step=50,unit=' ms'}),
-  combat('recordingEnabled','采集战斗 JSONL','bool','battle-truth','enabled'),
-  combat('snapshots','采集单位快照','bool','battle-truth','snapshots'),
-  combat('tickInterval','快照间隔','int','battle-truth','tickInterval',{min=10,max=300,step=10,unit=' tick'}),
-  combat('maxUnits','快照单位上限','int','battle-truth','maxUnits',{min=64,max=1024,step=64,unit=' 个'}),
-  combat('trainingEnabled','启用战斗训练功能','bool','battle-training','enabled'),
-  combat('zeroCost','零费用','bool','battle-training','zeroCost'),
-  combat('zeroDeployCount','零部署数占用','bool','battle-training','zeroDeployCount'),
-  combat('deployAnywhere','随处部署','bool','battle-training','deployAnywhere'),
-  combat('zeroCooldown','零再部署冷却','bool','battle-training','zeroCooldown'),
-  combat('infiniteCost','无限费用','bool','battle-training','infiniteCost'),
-  combat('noSp','无需 SP','bool','battle-training','noSp'),
-  combat('autoSkill','自动释放技能','bool','battle-training','autoSkill'),
-  combat('godMode','干员无敌（训练）','bool','battle-training','godMode'),
-  combat('atkPercent','干员攻击力','int','battle-training','atkPercent',{min=100,max=1000,step=50,unit='%'}),
-  combat('attackSpeedPercent','干员攻击速度','int','battle-training','attackSpeedPercent',{min=100,max=1000,step=50,unit='%'}),
-  combat('retreatAll','全部撤退（执行一次）','action','battle-training','retreatAll'),
-  combat('healAll','全体治疗（执行一次）','action','battle-training','healAll'),
-  combat('infiniteAmmo','无限弹药','bool','battle-training','infiniteAmmo'),
-  combat('devourEnemies','吞噬敌人（持续清场）','bool','battle-training','devourEnemies'),
-  combat('globalRange','全局射程','bool','battle-training','globalRange'),
-  combat('airTargeting','对空','bool','battle-training','airTargeting'),
-  combat('trueAoe','真群体','bool','battle-training','trueAoe'),
-  combat('unlockCards','无禁用卡','bool','battle-training','unlockCards'),
-  combat('cloneSupport','克隆辅助（重复部署）','bool','battle-training','cloneSupport'),
-  combat('allowDuplicates','允许重复干员（含编队）','bool','battle-training','allowDuplicates'),
-  combat('formationSourceSlot','编队复制来源槽','int','battle-training','formationSourceSlot',{min=1,max=12,step=1,unit=' 号槽'}),
-  combat('formationCopy','复制指定槽干员到空位','action','battle-training','formationCopy'),
-  combat('rngEnabled','启用随机序列查看','bool','battle-rng','enabled'),
-  combat('rngStream','随机数流','enum','battle-rng','rngStream',{options={{label='重要流',value='important'},{label='次要流',value='trivial'}}}),
-  combat('rngMode','序列预测调用方式','enum','battle-rng','rngMode',{options={{label='原始 NextDouble',value='double'},{label='原生 Value',value='value'},{label='原生 Dice 概率判定',value='dice'},{label='整数区间 [下限,上限)',value='range'}}}),
-  combat('rngCount','连续预测调用次数','int','battle-rng','rngCount',{min=1,max=12,step=1,unit=' 次'}),
-  combat('rngProbabilityPercent','Dice 概率','int','battle-rng','rngProbabilityPercent',{min=0,max=100,step=1,unit='%'}),
-  combat('rngRangeMin','整数区间下限','int','battle-rng','rngRangeMin',{min=-2147483648,max=2147483647,step=1}),
-  combat('rngRangeMax','整数区间上限（不含）','int','battle-rng','rngRangeMax',{min=-2147483648,max=2147483647,step=1}),
-  combat('rngAdvanceCount','一次推进原始抽样数','int','battle-rng','rngAdvanceCount',{min=1,max=10000,step=1,unit=' 次'}),
-  combat('rngAllowEdit','允许修改随机状态（仍需暂停）','bool','battle-rng','rngAllowEdit'),
+  combat('hpEnabled','显示敌方血量','enemy-hp','enabled'),
+  combat('fontSize','血量字号','enemy-hp','fontSize',{unit=' px'}),
+  combat('scanIntervalMs','发现新血条','enemy-hp','scanIntervalMs',{unit=' ms'}),
+  combat('controlsEnabled','战斗快捷键','battle-tools','enabled'),
+  combat('showTime','嵌入式计时与控制栏','battle-tools','showTime'),
+  combat('allow3x','允许三倍速快捷键','battle-tools','allow3x'),
+  combat('allow16x','允许十六倍速快捷键','battle-tools','allow16x'),
+  combat('cameraEnabled','自由相机（F10 切换；Home 复位）','battle-camera','enabled'),
+  combat('cameraSpeedPercent','自由相机灵敏度','battle-camera','cameraSpeedPercent',{unit='%'}),
+  combat('inspectorEnabled','快捷键＋左键查看敌人','enemy-inspector','enabled'),
+  combat('showRoute','预览移动路线','enemy-inspector','showRoute'),
+  combat('highlight','青色标记选中敌人','enemy-inspector','highlight'),
+  combat('refreshMs','敌人信息刷新','enemy-inspector','refreshMs',{unit=' ms'}),
+  combat('recordingEnabled','采集战斗 JSONL','battle-truth','enabled'),
+  combat('snapshots','采集单位快照','battle-truth','snapshots'),
+  combat('tickInterval','快照间隔','battle-truth','tickInterval',{unit=' tick'}),
+  combat('maxUnits','快照单位上限','battle-truth','maxUnits',{unit=' 个'}),
+  combat('trainingEnabled','启用战斗训练功能','battle-training','enabled'),
+  combat('zeroCost','零费用','battle-training','zeroCost'),
+  combat('zeroDeployCount','零部署数占用','battle-training','zeroDeployCount'),
+  combat('deployAnywhere','随处部署','battle-training','deployAnywhere'),
+  combat('zeroCooldown','零再部署冷却','battle-training','zeroCooldown'),
+  combat('infiniteCost','无限费用','battle-training','infiniteCost'),
+  combat('noSp','无需 SP','battle-training','noSp'),
+  combat('autoSkill','自动释放技能','battle-training','autoSkill'),
+  combat('godMode','干员无敌（训练）','battle-training','godMode'),
+  combat('atkPercent','干员攻击力','battle-training','atkPercent',{unit='%'}),
+  combat('attackSpeedPercent','干员攻击速度','battle-training','attackSpeedPercent',{unit='%'}),
+  combat('retreatAll','全部撤退（执行一次）','battle-training','retreatAll',{type='action'}),
+  combat('healAll','全体治疗（执行一次）','battle-training','healAll',{type='action'}),
+  combat('infiniteAmmo','无限弹药','battle-training','infiniteAmmo'),
+  combat('devourEnemies','吞噬敌人（持续清场）','battle-training','devourEnemies'),
+  combat('globalRange','全局射程','battle-training','globalRange'),
+  combat('airTargeting','对空','battle-training','airTargeting'),
+  combat('trueAoe','真群体','battle-training','trueAoe'),
+  combat('unlockCards','无禁用卡','battle-training','unlockCards'),
+  combat('cloneSupport','克隆辅助（重复部署）','battle-training','cloneSupport'),
+  combat('allowDuplicates','允许重复干员（含编队）','battle-training','allowDuplicates'),
+  combat('formationSourceSlot','编队复制来源槽','battle-training','formationSourceSlot',{unit=' 号槽'}),
+  combat('formationCopy','复制指定槽干员到空位','battle-training','formationCopy',{type='action'}),
+  combat('rngEnabled','启用随机序列查看','battle-rng','enabled'),
+  combat('rngStream','随机数流','battle-rng','rngStream',{labels={['important']='重要流',['trivial']='次要流'}}),
+  combat('rngMode','序列预测调用方式','battle-rng','rngMode',{labels={['double']='原始 NextDouble',['value']='原生 Value',['dice']='原生 Dice 概率判定',['range']='整数区间 [下限,上限)'}}),
+  combat('rngCount','连续预测调用次数','battle-rng','rngCount',{unit=' 次'}),
+  combat('rngProbabilityPercent','Dice 概率','battle-rng','rngProbabilityPercent',{unit='%'}),
+  combat('rngRangeMin','整数区间下限','battle-rng','rngRangeMin'),
+  combat('rngRangeMax','整数区间上限（不含）','battle-rng','rngRangeMax'),
+  combat('rngAdvanceCount','一次推进原始抽样数','battle-rng','rngAdvanceCount',{unit=' 次'}),
+  combat('rngAllowEdit','允许修改随机状态（仍需暂停）','battle-rng','rngAllowEdit'),
 } end end
 -- Actions are transient and live in the sequence subview, never in saved settings.
 for _,key in ipairs({'rngCheckpoint','rngRestore','rngAdvance','rngReseed','rngCopy','rngPaste'}) do
-  combat(key,key,'action','battle-rng',key)
+  combat(key,key,'battle-rng',key,{type='action'})
 end
+local function bindSettings(id, settings)
+  for _,row in ipairs(settings) do
+    if row.type~='action' then
+      local group=row.source or id
+      local byKey=(group=='ui' or group=='hotkeys') and rules[group] or rules.plugins[group]
+      local rule=assert(byKey and byKey[row.sourceKey or row.key], '缺少配置规范：'..group..'.'..row.key)
+      row.type,row.default,row.required=rule.type,rule.default,rule.required
+      row.min,row.max,row.step=rule.min,rule.max,rule.step
+      if rule.type=='enum' then
+        row.options={}
+        for i,value in ipairs(rule.values) do
+          row.options[i]={label=(row.labels or {})[value] or value,value=value}
+        end
+        row.labels=nil
+      end
+    end
+  end
+end
+for _,def in ipairs(M.catalog) do bindSettings(def.id,def.settings) end
+bindSettings('ui',M.uiSettings); bindSettings('hotkeys',M.hotkeySettings)
+for _,row in ipairs(M.hotkeySettings) do hotkeyDefaults[row.key]=row.default end
 local maaActions={maaImport=true,maaImportText=true,maaFile=true,maaStart=true,maaAutoStart=true,
   maaPause=true,maaResume=true,maaStop=true,maaClear=true,maaFightStart=true,maaFightSelect=true,maaFightPauseForSanity=true,maaFightStop=true,maaFightCopyReport=true,
   maaAwardDaily=true,maaAwardWeekly=true,maaAwardMail=true,maaAwardCheckIn=true,
