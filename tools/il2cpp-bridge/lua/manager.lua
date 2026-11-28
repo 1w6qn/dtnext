@@ -46,7 +46,11 @@ M.catalog = {
     option('maaAwardWeekly','领取周常任务奖励','action'),
     option('maaAwardMail','领取邮件（需打开邮件）','action'),
     option('maaAwardCheckIn','签到（需打开签到）','action'),
-    option('maaRecruitPreview','预览公招（需打开公招配置）','action'),
+    option('maaRecruitPreview','预览当前公招配置','action'),
+    option('maaRecruitBatchPreview','公招列表：预览空闲槽','action'),
+    option('maaRecruitBatchStart','公招列表：开始招募（消耗许可）','action'),
+    option('maaRecruitBatchStop','停止公招队列','action'),
+    option('maaRecruitCopy','复制逐槽公招结果 JSON','action'),
     option('maaCopyDepot','复制仓库物品 JSON','action'),
     option('maaCopyOperBox','复制干员列表 JSON','action'),
   }},
@@ -142,7 +146,7 @@ end
 local maaActions={maaImport=true,maaImportText=true,maaFile=true,maaStart=true,maaAutoStart=true,
   maaPause=true,maaResume=true,maaStop=true,maaClear=true,maaFightStart=true,maaFightStop=true,
   maaAwardDaily=true,maaAwardWeekly=true,maaAwardMail=true,maaAwardCheckIn=true,
-  maaRecruitPreview=true,maaCopyDepot=true,maaCopyOperBox=true}
+  maaRecruitPreview=true,maaRecruitBatchPreview=true,maaRecruitBatchStart=true,maaRecruitBatchStop=true,maaRecruitCopy=true,maaCopyDepot=true,maaCopyOperBox=true}
 function M:IsBattleChild(id)
   for _,child in ipairs(self.battleChildren) do if child==id then return true end end
   return false
