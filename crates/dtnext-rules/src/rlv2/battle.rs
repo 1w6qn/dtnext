@@ -1936,6 +1936,9 @@ fn battle_finish_inner(
         .ok_or_else(|| RuleError::internal("战斗结算时待办事件缺失"))?;
     pending[position] = event;
     player["state"] = json!("PENDING");
+    if duel {
+        super::portal::finish_duel_node(state, zone, &node_index)?;
+    }
     if sky_battle {
         super::portal::sky_battle::settle(
             state, zone, &node_index, stage, outcome.sky_snapshot.as_ref(), outcome.sky_counts, victory,

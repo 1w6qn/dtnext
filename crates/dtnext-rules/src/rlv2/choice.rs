@@ -1732,7 +1732,20 @@ fn select_choice_inner(
     let inventory_before = current.get("inventory").cloned();
     let map_before = current.get("map").cloned();
     let module_before = current.get("module").cloned();
-    if theme == "rogue_6" && event_type == "SCENE" {
+    let blackstream_duel_stage = if theme == "rogue_6"
+        && data.func_icon == "duel"
+        && data.next_scene.is_empty()
+    {
+        match choice {
+            "choice_ro6_sala1_3" => Some("ro6_duel_1"),
+            "choice_ro6_sala2_3" => Some("ro6_duel_2"),
+            _ => None,
+        }
+    } else {
+        None
+    };
+    // 已完成的格子会被客户端视为林间空地，原地开战时必须仍能识别狭路相逢。
+    if theme == "rogue_6" && event_type == "SCENE" && blackstream_duel_stage.is_none() {
         super::portal::resolve_scene_node(&mut current);
     }
     let troop_before = current.get("troop").cloned();
@@ -2306,14 +2319,8 @@ fn select_choice_inner(
             let terminal_battle = theme == super::sarkaz::THEME && choice == "choice_ro4_end3_1";
             let duel_stage = if theme == super::sarkaz::THEME {
                 super::sarkaz_story::duel_stage(choice)
-            } else if theme == "rogue_6" && data.func_icon == "duel" {
-                match choice {
-                    "choice_ro6_sala1_3" => Some("ro6_duel_1"),
-                    "choice_ro6_sala2_3" => Some("ro6_duel_2"),
-                    _ => None,
-                }
             } else {
-                None
+                blackstream_duel_stage
             };
             let jiyuan_stage = if theme == "rogue_5" {
                 super::jiyuan_copper::divine_battle_stage(choice, now, &event_index)
