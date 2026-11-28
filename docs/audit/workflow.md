@@ -16,7 +16,7 @@
 | 工作 | 共用模块与入口 |
 | --- | --- |
 | 本地 HTTP、游戏／管理认证 | `scripts/lib/ClientAudit.psm1`：`New-ClientAuditSession`、`Invoke-ClientAuditRequest`、`Close-ClientAuditSession` |
-| 桥、Lua、批次网络与错误、所属服务停服 | `scripts/lib/ClientRuntimeAudit.psm1`：`Invoke-ClientBridge`、`Invoke-ClientAuditLua`、`Get-ClientAuditBatch`、`Stop-ClientAuditServer` |
+| 桥、原生 UI、Lua、批次网络与错误、所属服务停服 | `scripts/lib/ClientRuntimeAudit.psm1` 的 `Invoke-ClientBridge`、`Invoke-ClientAuditAutomation`、`Invoke-ClientAuditLua`、`Get-ClientAuditBatch`、`Stop-ClientAuditServer` |
 | 原生业务回调 | `scripts/lib/ClientNativeAudit.psm1`：`New-ClientNativeAudit`、`Invoke-ClientNativeAuditRequest`、`Close-ClientNativeAudit` |
 
 同一批请求放在同一 PowerShell 进程中，保留连接和登录会话；Game 与 Admin 凭据分离。结果按契约解释，不以 HTTP 200 代替业务结果。
@@ -37,6 +37,10 @@ try {
 
 保持网络监控和 Unity 错误采集开启。同一玩家流程用一组点击与状态断言覆盖。每次页面切换或写操作先等到预期界面或模型状态，再执行依赖步骤。批末读取本机游戏请求与新增 Unity 错误，必要时按时间窗口核对 `Player.log`。游标与客户端进程一起使用，换进程时重取基线。
 
+用 `Invoke-ClientAuditAutomation` 提交 `ui_find`、`ui_click`、`ui_texts` 等结构化命令，直接读取桥的终态结果。响应不确定时按异常给出的 `clientToken` 查询原任务。若已找不到任务，先读回界面、模型和网络游标。
+
+保存或领奖后，返回会重新读取结果的页面并纳入同一批次。停服前复查本进程的累计 Unity 错误，将晚于保存响应出现的异常和堆栈补到报告。
+
 普通作战先从主页打开终端，检查活动画布上的引导及弹窗。按高亮控件完成当前引导后再进入关卡预览，确认按钮无遮挡后才用 `ui_click` 调用原生事件。开战和结算共用一个批次游标，按同一个 `BattleInOut` 战斗 ID 核对转场、帧号、`battleFinish` 和原生结果。已有战斗 ID 时先检查覆盖层，失败页继续按钮可用后点一次，再读回结算与返回终端。
 
 通关后先检查结算页上的代理指挥保存弹层，点「确认」后再退出结算。同一进程可使用刚保存的录像缓存，冷启动后沿代理指挥入口可观察服务端 `getBattleReplay`。各进程分别取日志和网络游标。
@@ -55,7 +59,7 @@ $result = Get-ClientAuditBatch -BridgeExe $launch.bridgeExe -Origin $launch.game
 
 ## 续跑与共享环境
 
-- 请求可能已扣费、发奖或生效时，先读回对应状态，不整批重发。原生调用沿用已有 CaseId 读回结果，避免重发；结束时还原 callback。
+- 请求可能已扣费、发奖或生效时，先读回对应状态，不整批重发。原生调用沿用已有 CaseId 读回结果，避免重发；结束时还原 callback。原生观察器用客户端的网络配置解码 DTO，只需要原生回调与解码结果时用 `-FactsOnly`。
 - 原生回调在可操作的主页／同步就绪状态使用；优先结构化状态，视觉问题才截图。
 - 仅操作本轮确认归属的进程与端口；共享环境有占用时改用隔离端口。运行前核对路径、配置和所属状态，结束后恢复本轮改过的连接。
 - 中断续跑只记录必要的请求标识、当前状态及证据位置；凭据留在内存，输出前脱敏。

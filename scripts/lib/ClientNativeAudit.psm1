@@ -61,6 +61,7 @@ function Invoke-ClientNativeAuditRequest {
     同一 CaseId 永不再次 SendRequest；重复调用只读回原请求，参数差异会标记 requestMismatch。
     超时或观察失败时返回不确定事实并禁止重发；公共 delta 已由原生应用。
     返回的业务响应会遮盖常见凭据字段；本工具不打印请求体、认证值或原始异常内容。
+    FactsOnly 只返回回调与解码状态等事实，适合完整响应可能被桥的事件长度截断时使用。
     #>
     [CmdletBinding()]
     param(
@@ -69,7 +70,8 @@ function Invoke-ClientNativeAuditRequest {
         [Parameter(Mandatory)][ValidatePattern('^/[A-Za-z0-9_-]+(?:/[A-Za-z0-9_-]+)*$')][string]$Path,
         [Parameter(Mandatory)][object]$Body,
         [Parameter(Mandatory)][ValidatePattern('^(?:Torappu\.)?(?:[A-Za-z_][A-Za-z0-9_]*\.)*[A-Za-z_][A-Za-z0-9_]*$')][string]$ResponseType,
-        [ValidateRange(1,300)][int]$TimeoutSeconds=20
+        [ValidateRange(1,300)][int]$TimeoutSeconds=20,
+        [switch]$FactsOnly
     )
     $session = Get-ClientNativeAuditSession -BridgeExe $BridgeExe
     $bodyJson = ConvertTo-Json -InputObject $Body -Compress -Depth 100 -ErrorAction Stop
@@ -79,14 +81,16 @@ function Invoke-ClientNativeAuditRequest {
     $ownerLiteral = ConvertTo-ClientNativeAuditLuaString $session.Owner
     $guard = 'local a=rawget(_G,"DTNEXT_NATIVE_AUDIT"); if not a or a.owner~=' + $ownerLiteral +
         ' then return DTNEXT_BATTLE.json({caseId=' + $caseLiteral + ',status="observer_unavailable",terminal=true,resendAllowed=false}) end; '
-    $pollCode = $guard + 'return DTNEXT_BATTLE.json(a.poll(' + $caseLiteral + '))'
+    $encodeFacts = '; return DTNEXT_BATTLE.json(result)'
+    if ($FactsOnly) { $encodeFacts = '; result.response=nil' + $encodeFacts }
+    $pollCode = $guard + 'local result=a.poll(' + $caseLiteral + ')' + $encodeFacts
     $first = -not $session.Cases.ContainsKey($CaseId)
     if ($first) {
         # Mark before crossing the bridge: a failed observation never authorizes another send.
         $session.Cases.Add($CaseId, [pscustomobject]@{Path=$Path; ResponseType=$ResponseType; BodyHash=$bodyHash})
-        $code = $guard + 'return DTNEXT_BATTLE.json(a.submit(' + $caseLiteral + ',' +
+        $code = $guard + 'local result=a.submit(' + $caseLiteral + ',' +
             (ConvertTo-ClientNativeAuditLuaString $Path) + ',' + (ConvertTo-ClientNativeAuditLuaString $bodyJson) + ',' +
-            (ConvertTo-ClientNativeAuditLuaString $ResponseType) + ',' + (ConvertTo-ClientNativeAuditLuaString $bodyHash) + '))'
+            (ConvertTo-ClientNativeAuditLuaString $ResponseType) + ',' + (ConvertTo-ClientNativeAuditLuaString $bodyHash) + ')' + $encodeFacts
     } else { $code = $pollCode }
     $watch = [Diagnostics.Stopwatch]::StartNew()
     $result = $null
