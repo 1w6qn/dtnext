@@ -57,7 +57,7 @@ async fn main() -> anyhow::Result<()> {
     let frozen = args.frozen_time.or(cfg.frozen_time);
     let auth_mode = dtnext_net::AuthMode::parse(&cfg.auth_mode).with_context(|| {
         format!(
-            "auth_mode {:?} is not implemented (M1 supports \"single\" and \"dev\")",
+            "auth_mode {:?} is not implemented (supports \"single\", \"dev\", or \"managed\")",
             cfg.auth_mode
         )
     })?;
@@ -110,6 +110,10 @@ async fn main() -> anyhow::Result<()> {
     let listener = TcpListener::bind(&listen)
         .await
         .with_context(|| format!("bind {listen}"))?;
+    if auth_mode == dtnext_net::AuthMode::Managed {
+        anyhow::ensure!(listener.local_addr()?.ip().is_loopback(), "managed accounts require a loopback HTTP listener behind a TLS reverse proxy");
+        anyhow::ensure!(cfg.log_dir.is_some(), "managed accounts require durable player shards (log_dir)");
+    }
     let seed_save = args.seed_save.clone().or_else(|| cfg.seed_save.clone());
     let seed = match &seed_save {
         Some(path) => {
@@ -347,7 +351,8 @@ async fn main() -> anyhow::Result<()> {
         router,
         social,
         capture,
-    ).with_arkhub(arkhub_port, cfg.arkhub_host.clone())
+    ).with_user_accounts(cfg.user_accounts.as_ref())?
+        .with_arkhub(arkhub_port, cfg.arkhub_host.clone())
         .with_arkhub_pixel_review(cfg.arkhub_pixel_review_token_env.as_deref(), cfg.arkhub_pixel_public_origin.as_deref())?
         .with_autochess(autochess_port, cfg.autochess_host.clone())
         .with_enemy_duel(enemy_duel_port, cfg.enemy_duel_host.clone())

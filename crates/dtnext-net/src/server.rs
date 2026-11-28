@@ -320,7 +320,10 @@ async fn handle_inner(
     let arkhub = path.starts_with("/activity/arkhub/") || handler == Handler::ArkhubReviewPixelArt;
     let pixel_reviewer = handler == Handler::ArkhubReviewPixelArt && state.arkhub_pixel_reviewer(req.headers());
     let multiplay_log = handler == Handler::MultiplayUploadClientLog;
-    let limit = if payment_request {
+    let sdk_sensitive = is_user_sdk_handler(handler) || handler == Handler::Login;
+    let limit = if sdk_sensitive {
+        Some(8 * 1024)
+    } else if payment_request {
         Some(external_pay::BODY_LIMIT)
     } else if arkhub {
         Some(crate::arkhub::BODY_LIMIT)
@@ -337,7 +340,7 @@ async fn handle_inner(
         }
     } else { read_body(req).await };
     // SDK 请求和客户端诊断日志可能携带个人资料，抓包仅保留请求体字节数。
-    if payment_request || is_user_sdk_handler(handler) || handler == Handler::ArkhubSavePixelArt || multiplay_log {
+    if payment_request || sdk_sensitive || handler == Handler::ArkhubSavePixelArt || multiplay_log {
         draft.omit_request_body(body.len());
     } else {
         draft.set_request_body(&body);
@@ -981,7 +984,7 @@ async fn handle_inner(
             &body,
             &state,
             clock.server_time_seconds(),
-        )),
+        ).await),
         Handler::SyncData => {
             let ts = clock.server_time_seconds();
             social_routes::social_reconcile(&state, &uid, ts).await;
@@ -6054,21 +6057,25 @@ fn user_sdk_request(
     let body = dtnext_contract::Body::parse(bytes, dtnext_contract::BodyMode::StrictObject)?;
     let fields: &[&'static str] = match handler {
         Handler::UserAuth | Handler::UserUpdateAgreement | Handler::UserChangePhoneCheck => &["token"],
-        Handler::UserLogin => &["account", "password", "deviceId", "platform", "captcha"],
+        Handler::UserLogin => &["account", "password", "deviceId", "captcha"],
         Handler::UserAuthenticateIdentity => &["token", "name", "idCardNum", "captcha"],
         Handler::UserCheckIdCard => &["token", "idCardNum"],
         Handler::UserSendSmsCode => &["account", "captcha"],
-        Handler::UserLoginBySmsCode => &["account", "smsCode", "deviceId", "platform", "captcha"],
+        Handler::UserLoginBySmsCode => &["account", "smsCode", "deviceId", "captcha"],
         Handler::UserChangePassword => &["token", "newPassword", "phoneCode"],
         Handler::UserChangePhone => &["token", "phoneCode", "newPhone", "newPhoneCode"],
         Handler::UserRegister => &[
-            "account", "password", "smsCode", "deviceId", "platform", "captcha",
+            "account", "password", "smsCode", "deviceId", "captcha",
         ],
         Handler::UserGuestLogin => &["deviceId", "captcha"],
         _ => return Err(dtnext_contract::BodyError::Malformed),
     };
     for &field in fields {
         body.string(&[field])?;
+    }
+    // HGSDK PlatformKey may be serialized as an enum name or integral value.
+    if matches!(handler, Handler::UserLogin | Handler::UserLoginBySmsCode | Handler::UserRegister) {
+        body.string(&["platform"]).map(|_| ()).or_else(|_| body.i64(&["platform"]).map(|_| ()))?;
     }
     if handler == Handler::UserSendSmsCode {
         body.i64(&["type"])?;
@@ -6078,7 +6085,7 @@ fn user_sdk_request(
 
 /// 只提供配置账号的本地会话。没有账号库或外部服务，不能声称任何官方操作成功。
 /// `/account/login` 的 single/dev 游戏接入语义不在这里改动。
-fn user_sdk_response(
+async fn user_sdk_response(
     handler: Handler,
     bytes: &[u8],
     state: &ServerState,
@@ -6087,6 +6094,15 @@ fn user_sdk_response(
     let Ok(body) = user_sdk_request(handler, bytes) else {
         return bad_request();
     };
+    if state.auth_mode() == crate::AuthMode::Managed {
+        let Some(accounts) = &state.accounts else { return service_unavailable(); };
+        let result = match accounts.dispatch(handler, body).await {
+            Ok(value) => value,
+            Err(_) if handler == Handler::UserAuth => return unauthorized(),
+            Err(_) => crate::user_accounts::failure(handler),
+        };
+        return json_ok(result.to_string().into_bytes());
+    }
     match handler {
         Handler::UserAuth => {
             let Ok(Some(token)) = body.string(&["token"]) else {

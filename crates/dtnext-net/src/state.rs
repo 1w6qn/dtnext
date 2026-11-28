@@ -17,6 +17,8 @@ pub enum AuthMode {
     /// 本地压测/多玩家开发模式：token 即 uid，secret 统一为 dev_secret。
     /// 只允许本机开发使用；M1 的 real 模式（token 验签）尚未实现。
     Dev,
+    /// 持久化本地账号与短期会话。
+    Managed,
 }
 
 impl AuthMode {
@@ -24,6 +26,7 @@ impl AuthMode {
         match raw {
             "single" => Some(AuthMode::Single),
             "dev" => Some(AuthMode::Dev),
+            "managed" => Some(AuthMode::Managed),
             _ => None,
         }
     }
@@ -34,6 +37,7 @@ pub struct ServerState {
     pub secret: String,
     pub major_version: String,
     auth_mode: AuthMode,
+    pub(crate) accounts: Option<Arc<crate::user_accounts::Accounts>>,
     router: ShardRouter,
     social: SocialStore,
     pub(crate) assist_refresh: crate::server::assist_routes::AssistRefresh,
@@ -67,6 +71,7 @@ impl ServerState {
             secret,
             major_version,
             auth_mode,
+            accounts: None,
             router,
             social,
             assist_refresh: Default::default(),
@@ -84,6 +89,18 @@ impl ServerState {
             multiplay_client_logs: None,
             multiplay_v3: crate::multiplay_v3::Gateway::default(),
         }
+    }
+
+    pub fn with_user_accounts(
+        mut self,
+        cfg: Option<&dtnext_core::config::UserAccountsConfig>,
+    ) -> anyhow::Result<Self> {
+        anyhow::ensure!(
+            (self.auth_mode == AuthMode::Managed) == cfg.is_some(),
+            "auth_mode=managed and [user_accounts] must be configured together"
+        );
+        self.accounts = cfg.map(crate::user_accounts::Accounts::open).transpose()?;
+        Ok(self)
     }
 
     pub fn with_external_pay(
@@ -245,6 +262,7 @@ impl ServerState {
         match self.auth_mode {
             AuthMode::Single => uid == self.uid,
             AuthMode::Dev => valid_dev_uid(uid),
+            AuthMode::Managed => self.accounts.as_ref().is_some_and(|a| a.has_account(uid)),
         }
     }
 
@@ -264,6 +282,17 @@ impl ServerState {
     pub fn login_body(&self, token: &str) -> Vec<u8> {
         let token = token.trim();
         let uid = match self.auth_mode {
+            AuthMode::Managed => {
+                if let Some(uid) = self.accounts.as_ref().and_then(|a| a.game_uid(token)) {
+                    return serde_json::json!({
+                        "result": 0, "uid": uid, "secret": token, "serviceLicenseVersion": 0,
+                        "majorVersion": self.major_version
+                    }).to_string().into_bytes();
+                }
+                return dtnext_contract::results::body_bytes(
+                    dtnext_contract::results::LOGIN_INVALID_TOKEN,
+                ).to_vec();
+            }
             AuthMode::Single => self.uid.as_str(),
             AuthMode::Dev => {
                 if !valid_dev_uid(token) {
@@ -284,10 +313,15 @@ impl ServerState {
 
     /// 校验请求凭据；成功返回该请求对应的玩家 uid。
     pub fn authenticate(&self, uid: Option<&str>, secret: Option<&str>) -> Option<String> {
+        if self.auth_mode == AuthMode::Managed {
+            let actual = self.accounts.as_ref()?.game_uid(secret?)?;
+            return (uid? == actual).then_some(actual);
+        }
         if !matches!(secret, Some(value) if value == self.secret) {
             return None;
         }
         match self.auth_mode {
+            AuthMode::Managed => None,
             AuthMode::Single => match uid {
                 Some(value) if value == self.uid => Some(self.uid.clone()),
                 _ => None,
@@ -303,6 +337,7 @@ impl ServerState {
     /// （token 非法时退回固定账号，这些端点在客户端登录链早期、不能把流程卡住）。
     pub fn sdk_uid(&self, token: &str) -> String {
         match self.auth_mode {
+            AuthMode::Managed => self.accounts.as_ref().and_then(|a| a.game_uid(token)).unwrap_or_default(),
             AuthMode::Single => self.uid.clone(),
             AuthMode::Dev => {
                 let token = token.trim();
