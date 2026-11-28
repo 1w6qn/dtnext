@@ -79,6 +79,7 @@ mod sarkaz_weights;
 mod sarkaz_wish;
 pub(crate) mod scrap;
 mod shop;
+pub(crate) use shop::repair_rl06_shop_prices;
 mod trader;
 pub(crate) mod training;
 mod training_effects;
