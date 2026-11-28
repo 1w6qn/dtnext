@@ -43,7 +43,17 @@ function Write-Atomic([string]$Path, [string]$Text) {
     try {
         [IO.File]::WriteAllText($temp, $Text, [Text.UTF8Encoding]::new($false))
         if (Test-Path -LiteralPath $Path) {
-            [IO.File]::Replace($temp, $Path, [System.Management.Automation.Language.NullString]::Value)
+            for ($attempt = 0; ; $attempt++) {
+                try {
+                    [IO.File]::Replace($temp, $Path, [System.Management.Automation.Language.NullString]::Value)
+                    break
+                } catch [IO.IOException] {
+                    # These Windows errors leave both file names intact for another attempt.
+                    $hresult = $_.Exception.GetBaseException().HResult
+                    if (-not $IsWindows -or $attempt -ge 5 -or $hresult -notin @(0x80070020, 0x80070497)) { throw }
+                    Start-Sleep -Milliseconds 100
+                }
+            }
         } else {
             [IO.File]::Move($temp, $Path)
         }
