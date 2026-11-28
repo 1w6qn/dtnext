@@ -26761,7 +26761,8 @@
           {
             "name": "playerDataDelta",
             "kind": "delta"
-          }
+          },
+          {"name":"push_message","wire":"pushMessage","kind":"optional-json","source":"compat"}
         ]
       }
     },
@@ -26889,7 +26890,8 @@
       "response_layout": {
         "fields": [
           {"name": "chars", "kind": "json"},
-          {"name": "playerDataDelta", "kind": "delta"}
+          {"name": "playerDataDelta", "kind": "delta"},
+          {"name":"push_message","wire":"pushMessage","kind":"optional-json","source":"compat"}
         ]
       }
     },
@@ -27004,7 +27006,7 @@
       "body": {"mode":"strict-object","fields":[{"name":"choice","wire":["choice"],"ty":"string"},{"name":"leave","wire":["leave"],"ty":"bool"}]},
       "handler": "rlv2-expedition-choice",
       "auth": true,
-      "response_layout": {"fields":[{"name":"result","kind":"i64","source":"compat"},{"name":"playerDataDelta","kind":"delta"}]}
+      "response_layout": {"fields":[{"name":"result","kind":"i64","source":"compat"},{"name":"playerDataDelta","kind":"delta"},{"name":"push_message","wire":"pushMessage","kind":"optional-json","source":"compat"}]}
     },
     {
       "service": "rlv2/game/confirmExpeditonReturn",
@@ -30329,7 +30331,8 @@
       "auth": true,
       "response_layout": {
         "fields": [
-          { "name": "playerDataDelta", "kind": "delta" }
+          { "name": "playerDataDelta", "kind": "delta" },
+          {"name":"push_message","wire":"pushMessage","kind":"optional-json","source":"compat"}
         ]
       }
     },
@@ -30351,7 +30354,8 @@
       "auth": true,
       "response_layout": {
         "fields": [
-          { "name": "playerDataDelta", "kind": "delta" }
+          { "name": "playerDataDelta", "kind": "delta" },
+          {"name":"push_message","wire":"pushMessage","kind":"optional-json","source":"compat"}
         ]
       }
     },

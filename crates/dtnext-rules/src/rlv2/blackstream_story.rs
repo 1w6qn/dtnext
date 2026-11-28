@@ -292,6 +292,7 @@ pub(super) fn prepare_clues(
     nodes: &mut Map<String, Value>,
     floor: i64,
     map_seed: u64,
+    pushes: &mut Vec<Value>,
 ) {
     let mut rng = SeededRng::new(map_seed ^ 0x616d_6f72_7068);
     let choose = |rng: &mut SeededRng, nodes: &Map<String, Value>, kind| {
@@ -314,7 +315,9 @@ pub(super) fn prepare_clues(
         && crate::ext::ext_get_i64(state, INFORMANT).is_none()
     {
         if let Some(id) = choose(&mut rng, nodes, INCIDENT) {
-            super::blackstream::attach(&mut nodes[&id], "rogue_6_bubble_02");
+            let marker = "rogue_6_bubble_02";
+            super::blackstream::attach(&mut nodes[&id], marker);
+            pushes.push(super::blackstream::buoy_appeared(marker));
         }
     }
     if (3..=5).contains(&floor) && has_relic(current, BEACON) {
@@ -337,6 +340,7 @@ pub(super) fn prepare_clues(
                 if let Some(id) = choose(&mut rng, nodes, kind) {
                     let node = &mut nodes[&id];
                     super::blackstream::attach(node, marker);
+                    pushes.push(super::blackstream::buoy_appeared(marker));
                     if let Some(stage) = stage {
                         node["stage"] = json!(stage);
                     }
@@ -554,8 +558,7 @@ pub(super) fn resolve(
                 current["module"]["gridZone"]["zones"][&zone_id]["nodes"][&node]["state"] =
                     json!(1);
                 if choice == "choice_ro6_end2_2" {
-                    out.pushes
-                        .extend(super::blackstream::mark_fate(state, current)?);
+                    super::blackstream::mark_fate(state, current, &mut out.pushes)?;
                     out.map_changed = true;
                 }
             }
@@ -566,7 +569,7 @@ pub(super) fn resolve(
                 out.pushes.extend(super::blackstream_relics::gain(state, pkg, detail, current, player, reward, now)?);
             }
             "choice_ro6_sacrifice2_20" => {
-                scrap::consume_by_kind(pkg, current, scrap::Kind::Goods, 2, now, Some(choice))?;
+                out.pushes.extend(scrap::consume_by_kind(pkg, current, scrap::Kind::Goods, 2, now, Some(choice))?);
                 scrap::removal_delta(state, current)?;
             }
             "choice_ro6_sacrifice2_21" | "choice_ro6_end5_3" => {
@@ -604,10 +607,8 @@ pub(super) fn resolve(
             "choice_ro6_end1_1" => {
                 add_property_i64(player, "gold", -50);
                 run_counter_add(state, &["goldSpent"], 50);
-                if let Some(push) = super::blackstream::mark_fate(state, current)? {
-                    out.pushes.push(push);
-                    out.map_changed = true;
-                }
+                out.map_changed |=
+                    super::blackstream::mark_fate(state, current, &mut out.pushes)?;
             }
             "choice_ro6_end1_2" => {
                 reward_relic(

@@ -1505,7 +1505,7 @@ fn apply_shop_action(
         if player.get("pending").and_then(Value::as_array).is_some_and(|pending| !pending.is_empty()) {
             player["state"] = json!("PENDING");
         }
-        map_changed |= super::blackstream::after_action(state, pkg, now, &mut current, &mut player)?;
+        map_changed |= super::blackstream::after_action(state, pkg, now, &mut current, &mut player, &mut pushes)?;
     }
     if current.get("buff") != buff_before.as_ref() {
         state.set_value(&["rlv2", "current", "buff"], current["buff"].clone())?;

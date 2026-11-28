@@ -1012,6 +1012,7 @@ pub(super) fn reward_stashed_recruit_on_floor(
 pub struct RecruitOutcome {
     /// recruitChar 成功时返回的 chars（官方是完整养成结构的单元素数组）。
     pub chars: Vec<Value>,
+    pub pushes: Vec<Value>,
     /// 是否真的写了状态；false 时 shard 不写 WAL。
     pub changed: bool,
 }
@@ -1513,7 +1514,7 @@ fn recruit_assist_char_inner(
         } else {
             RecruitOutcome {
                 chars: vec![result],
-                changed: false,
+                ..Default::default()
             }
         });
     }
@@ -1667,7 +1668,8 @@ fn recruit_assist_char_inner(
         }
         super::caerula_archive::record_roster(state, pkg, &current["troop"]["chars"])?;
     }
-    super::training_effects::after_recruit(state, pkg, &mut current, &mut player, &result, now)?;
+    let mut pushes = Vec::new();
+    super::training_effects::after_recruit(state, pkg, &mut current, &mut player, &result, now, &mut pushes)?;
     if current["module"] != module_before {
         state.set_value(&["rlv2", "current", "module"], current["module"].clone())?;
     }
@@ -1709,6 +1711,7 @@ fn recruit_assist_char_inner(
     )?;
     Ok(RecruitOutcome {
         chars: vec![result],
+        pushes,
         changed: true,
     })
 }
@@ -1978,10 +1981,7 @@ fn use_stashed_ticket_inner(
 
 impl RecruitOutcome {
     fn empty() -> Self {
-        Self {
-            chars: Vec::new(),
-            changed: false,
-        }
+        Self::default()
     }
 }
 
@@ -2888,7 +2888,7 @@ fn recruit_char_inner(
         }
         return Ok(RecruitOutcome {
             chars: vec![result],
-            changed: false,
+            ..Default::default()
         });
     }
     if ticket_state != 1 {
@@ -3091,6 +3091,7 @@ fn recruit_char_inner(
         }
         super::caerula_archive::record_roster(state, pkg, &current["troop"]["chars"])?;
     }
+    let mut pushes = Vec::new();
     if !custom_only {
         super::training_effects::after_recruit(
             state,
@@ -3099,6 +3100,7 @@ fn recruit_char_inner(
             &mut player,
             &result,
             now,
+            &mut pushes,
         )?;
     }
     if current["game"]["theme"] == "rogue_1" {
@@ -3160,6 +3162,7 @@ fn recruit_char_inner(
     }
     Ok(RecruitOutcome {
         chars: vec![result],
+        pushes,
         changed: true,
     })
 }

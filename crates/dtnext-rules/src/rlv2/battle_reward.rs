@@ -1050,7 +1050,7 @@ fn finish_battle_reward_inner(
 
     if theme == "rogue_6" {
         map_changed |=
-            super::blackstream::after_action(state, pkg, now, &mut current, &mut player)?;
+            super::blackstream::after_action(state, pkg, now, &mut current, &mut player, &mut pushes)?;
     }
     current["player"] = player.clone();
     state.set_value(&["rlv2", "current", "player"], player)?;

@@ -246,11 +246,11 @@ pub(super) fn adjust_limit(current: &mut Value, delta: i64) -> Result<Vec<Value>
         return Ok(Vec::new());
     }
     scrap["limit"] = json!(after);
-    Ok(vec![if after < before {
-        push("rlv2WeightWorse", json!({}))
-    } else {
-        push("rlv2LevelUpMaxWeight", json!({"count":after-before}))
-    }])
+    // Fragment weight toasts belong to RL04; RL06 reads the capacity from delta.
+    Ok((after < before && overloaded(current))
+        .then(|| push("rlv2ScrapLimit", json!({})))
+        .into_iter()
+        .collect())
 }
 
 pub(super) fn overloaded(current: &Value) -> bool {
@@ -752,7 +752,7 @@ pub(super) fn consume_by_kind(
     count: usize,
     now: i64,
     salt: Option<&str>,
-) -> Result<(), RuleError> {
+) -> Result<Option<Value>, RuleError> {
     let mut ids = inventory(current)
         .into_iter()
         .flat_map(|rows| rows.iter())
@@ -780,10 +780,11 @@ pub(super) fn consume_by_kind(
             ids.swap(i, j);
         }
     }
+    let mut active_removed = false;
     for (_, inst) in ids.into_iter().take(count) {
-        remove(current, &inst)?;
+        active_removed |= remove(current, &inst)?.1;
     }
-    Ok(())
+    Ok(active_removed.then(vehicle_change))
 }
 
 pub(super) fn apply_leak_penalty(current: &Value, player: &mut Value, leaked: i64) -> (i64, i64) {
@@ -1384,6 +1385,7 @@ pub fn scrap_sacrifice_choice(
         .to_string();
     let exchanges = ["rlv2", "run", "scrapExchangeRemaining", event_id.as_str()];
     if leave {
+        let mut pushes = Vec::new();
         crate::ext::ext_remove(state, &exchanges)?;
         pending.remove(index);
         player["state"] = json!(if pending.is_empty() {
@@ -1392,12 +1394,12 @@ pub fn scrap_sacrifice_choice(
             "PENDING"
         });
         player["pending"] = Value::Array(pending);
-        if super::blackstream::after_action(state, pkg, now, &mut current, &mut player)? {
+        if super::blackstream::after_action(state, pkg, now, &mut current, &mut player, &mut pushes)? {
             state.set_value(&["rlv2", "current", "module"], current["module"].take())?;
             state.set_value(&["rlv2", "current", "map"], current["map"].take())?;
         }
         state.set_value(&["rlv2", "current", "player"], player)?;
-        return Ok(Vec::new());
+        return Ok(pushes);
     }
     let inst = choice
         .filter(|id| !id.is_empty())
@@ -1456,7 +1458,7 @@ pub fn scrap_sacrifice_choice(
             "PENDING"
         });
         player["pending"] = Value::Array(pending);
-        if super::blackstream::after_action(state, pkg, now, &mut current, &mut player)? {
+        if super::blackstream::after_action(state, pkg, now, &mut current, &mut player, &mut pushes)? {
             state.set_value(&["rlv2", "current", "module"], current["module"].take())?;
             state.set_value(&["rlv2", "current", "map"], current["map"].take())?;
         }

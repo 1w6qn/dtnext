@@ -858,6 +858,7 @@ struct VehicleMove {
     destination: String,
     cost: i64,
     change_kind: Option<i64>,
+    random: bool,
 }
 
 fn node_index(position: &Value) -> Option<i64> {
@@ -1016,7 +1017,8 @@ fn plan_vehicle(
             }),
         }
     };
-    let destination = if definition.bool("IsRandomMove") == Some(true) {
+    let random = definition.bool("IsRandomMove") == Some(true);
+    let destination = if random {
         let mut candidates = map_nodes
             .iter()
             .filter(|(id, node)| available(id, node))
@@ -1048,6 +1050,7 @@ fn plan_vehicle(
         inst_id: inst_id.to_owned(),
         destination,
         cost,
+        random,
         change_kind: definition
             .i64("NodeChangeTargetType")
             .filter(|kind| *kind != 0),
@@ -1590,9 +1593,12 @@ fn finish_grid_route(
     );
     bands::project_geology(state, pkg, &mut current);
     bands::on_zone_revealed(state, pkg, &current, &mut player, zone, &current["map"])?;
+    if plan.vehicle.as_ref().is_some_and(|vehicle| vehicle.random) {
+        pushes.push(json!({"path":"rlv2VehicleRandMove","payload":{}}));
+    }
     pushes.push(json!({"path":"rlv2NodeArrive","payload":{"nodeType":plan.kind}}));
     pushes.push(json!({"path":"rlv2NodeChange","payload":{"nodeList":changed}}));
-    crate::rlv2::blackstream::after_action(state, pkg, now, &mut current, &mut player)?;
+    crate::rlv2::blackstream::after_action(state, pkg, now, &mut current, &mut player, &mut pushes)?;
     scrap::removal_delta(state, &current)?;
     state.set_value(&["rlv2", "current", "map"], current["map"].take())?;
     state.set_value(&["rlv2", "current", "module"], current["module"].take())?;
@@ -1765,7 +1771,7 @@ pub(crate) fn empty_step(
     state: &mut PlayerState,
     pkg: &Package,
     now: i64,
-) -> Result<(), RuleError> {
+) -> Result<Vec<Value>, RuleError> {
     let mut current = state
         .get(&["rlv2", "current"])
         .ok_or_else(|| RuleError::bad_request("当前没有进行中的集成战略对局"))?;
@@ -1793,21 +1799,22 @@ pub(crate) fn empty_step(
     let mut candidate = state.fork();
     super::super::run_counter_add(&mut candidate, &["emptySteps"], 1);
     crate::rlv2::training::spent(&mut candidate, &current, "moveAp", 1)?;
-    if crate::rlv2::blackstream::after_action(&mut candidate, pkg, now, &mut current, &mut player)?
+    let mut pushes = Vec::new();
+    if crate::rlv2::blackstream::after_action(&mut candidate, pkg, now, &mut current, &mut player, &mut pushes)?
     {
         candidate.set_value(&["rlv2", "current", "map"], current["map"].take())?;
         candidate.set_value(&["rlv2", "current", "player"], player)?;
     }
     candidate.set_value(&["rlv2", "current", "module"], current["module"].take())?;
     *state = candidate;
-    Ok(())
+    Ok(pushes)
 }
 
 pub(crate) fn read_step_zero(
     state: &mut PlayerState,
     pkg: &Package,
     now: i64,
-) -> Result<(), RuleError> {
+) -> Result<Vec<Value>, RuleError> {
     let mut current = state
         .get(&["rlv2", "current"])
         .ok_or_else(|| RuleError::bad_request("当前没有进行中的集成战略对局"))?;
@@ -1823,7 +1830,7 @@ pub(crate) fn read_step_zero(
         .and_then(Value::as_bool)
         != Some(true)
     {
-        return Ok(());
+        return Ok(Vec::new());
     }
     let mut player = player;
     let mut candidate = state.fork();
@@ -1833,12 +1840,13 @@ pub(crate) fn read_step_zero(
     } else {
         "WAIT_MOVE"
     });
-    if crate::rlv2::blackstream::after_action(&mut candidate, pkg, now, &mut current, &mut player)?
+    let mut pushes = Vec::new();
+    if crate::rlv2::blackstream::after_action(&mut candidate, pkg, now, &mut current, &mut player, &mut pushes)?
     {
         candidate.set_value(&["rlv2", "current", "map"], current["map"].take())?;
     }
     candidate.set_value(&["rlv2", "current", "module"], current["module"].take())?;
     candidate.set_value(&["rlv2", "current", "player"], player)?;
     *state = candidate;
-    Ok(())
+    Ok(pushes)
 }
