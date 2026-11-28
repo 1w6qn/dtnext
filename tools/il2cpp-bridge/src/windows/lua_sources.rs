@@ -62,6 +62,20 @@ pub(super) const LUA_SOURCES: &[Source] = &[
         "server-switch",
         "lua/builtin/local-service/lua/server_switch.lua"
     ),
+    chunk!("ui-widgets", "lua/ui/widgets.lua"),
+    chunk!("ui-pages", "lua/ui/pages.lua"),
+    chunk!("ui-overview", "lua/ui/overview.lua"),
+    chunk!(
+        "ui-network",
+        "lua/builtin/network-monitor/lua/ui_network.lua"
+    ),
+    chunk!("ui-battle", "lua/builtin/battle/lua/ui_rng.lua"),
+    chunk!("ui-maa", "lua/builtin/maa/lua/ui_maa.lua"),
+    chunk!(
+        "ui-stronghold",
+        "lua/builtin/stronghold-helper/lua/ui_stronghold.lua"
+    ),
+    chunk!("ui-local", "lua/ui/local_panels.lua"),
     chunk!("overlay", "lua/overlay.lua"),
     plugin!("unity-log"),
     chunk!("enemy-hp", "lua/builtin/battle/lua/enemy_hp.lua"),
