@@ -61,6 +61,53 @@ function Invoke-ClientBridge {
     }
 }
 
+function Invoke-ClientAuditAutomation {
+    <#
+    .SYNOPSIS
+    提交现有桥的结构化 UI 操作并按同一 clientToken 读回结果。
+    .DESCRIPTION
+    返回桥的终态及结果，包括操作拒绝和超时。若传输失败，可按异常中的
+    clientToken 查询原任务。函数只提交一次，轮询期间只发送 status。
+    #>
+    [CmdletBinding()]
+    param(
+        [Parameter(Mandatory)][string]$BridgeExe,
+        [Parameter(Mandatory)][ValidateNotNullOrEmpty()][string]$Command,
+        [System.Collections.IDictionary]$Params = @{},
+        [ValidateRange(1, 60)][int]$TimeoutSeconds = 10,
+        [ValidatePattern('^[A-Za-z0-9._:-]{1,128}$')][string]$ClientToken
+    )
+
+    if (-not $ClientToken) { $ClientToken = 'audit-' + [guid]::NewGuid().ToString('N') }
+    $submit = @{
+        op = 'automation'
+        name = 'submit'
+        args = @(@{
+            command = $Command
+            params = $Params
+            timeoutMs = $TimeoutSeconds * 1000
+            clientToken = $ClientToken
+        })
+    }
+    $status = @{ op = 'automation'; name = 'status'; args = @(@{ clientToken = $ClientToken }) }
+    $watch = [Diagnostics.Stopwatch]::StartNew()
+    try {
+        $reply = Invoke-ClientBridge -BridgeExe $BridgeExe -Request $submit
+        while ($reply -is [System.Collections.IDictionary] -and $reply['state'] -in @('pending', 'running')) {
+            if ($watch.Elapsed.TotalSeconds -ge $TimeoutSeconds + 2) { throw '等待状态超时' }
+            Start-Sleep -Milliseconds 100
+            $reply = Invoke-ClientBridge -BridgeExe $BridgeExe -Request $status
+        }
+        if ($reply -isnot [System.Collections.IDictionary] -or
+            $reply['state'] -notin @('completed', 'error', 'cancelled', 'timed_out')) {
+            throw '桥未返回自动化终态'
+        }
+        return ,$reply
+    } catch {
+        throw ('自动化任务的终态未能确认。按 clientToken {0} 查询原任务。' -f $ClientToken)
+    }
+}
+
 function Get-ClientAuditBatch {
     <#
     .SYNOPSIS
@@ -402,4 +449,4 @@ exit $exitCode
     }
 }
 
-Export-ModuleMember -Function Invoke-ClientBridge, Get-ClientAuditBatch, Invoke-ClientAuditLua, Stop-ClientAuditServer
+Export-ModuleMember -Function Invoke-ClientBridge, Invoke-ClientAuditAutomation, Get-ClientAuditBatch, Invoke-ClientAuditLua, Stop-ClientAuditServer

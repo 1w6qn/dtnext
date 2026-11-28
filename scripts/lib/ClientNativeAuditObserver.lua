@@ -40,6 +40,7 @@ return function(owner)
   }
   local callbacks = {}
   local arrayFields = {items=true, pushMessage=true, stories=true, trailRewards=true}
+  local nameCardArrayFields = {'assistCharList', 'board', 'clueReceiveFromMe', 'magazineBoard'}
   local credentialFields = {
     secret=true, token=true, accesstoken=true, refreshtoken=true,
     password=true, authorization=true, credential=true, credentials=true,
@@ -116,10 +117,20 @@ return function(owner)
     local stage = 'copy'
     local ok = pcall(function()
       local copy = plain(body)
+      -- PopulateLuaTable loses the distinction between empty objects and arrays.
+      if type(copy.nameCard) == 'table' then
+        for _, name in ipairs(nameCardArrayFields) do
+          local value = copy.nameCard[name]
+          if type(value) == 'table' and next(value) == nil then
+            setmetatable(value, {__jsonArray=true})
+          end
+        end
+      end
       stage = 'serialize'
       local encoded = json(copy)
       stage = 'deserialize'
-      CS.Newtonsoft.Json.JsonConvert.DeserializeObject(encoded, entry.nativeResponseType)
+      local settings = CS.Torappu.Network.Networker.instance.serializeSetting
+      CS.Newtonsoft.Json.JsonConvert.DeserializeObject(encoded, entry.nativeResponseType, settings)
       entry.parsed = true
       stage = 'public_copy'
       entry.response = plain(copy, nil, nil, nil, nil, true)
