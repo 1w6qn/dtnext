@@ -3,6 +3,8 @@
 > **测试策略（2026-11-05 起）：本项目不写自动化测试；本文历史章节里的测试文件路径、通过计数与 smoke 记录
 > 均为当时的历史材料，已随测试全量移除，只作归档参考。**
 
+> 基建专用 examples 已移除，下文的基准名称和测量结果仅作历史记录。
+
 日期：2026-11-04（M1 三门槛达成后的第一个 M2 端点）
 关联：docs/design.md:508（building/sync 命中缓存 ≤300µs）、docs/data/03-protocol.md:82
 
@@ -624,7 +626,7 @@ building+chars 惰性解析），随后的 syncData 2-27 ms；identity 响应 11
 与参考实现的偏离：参考 `_workBaseScale` 用 -55 再叠加头数减免（3 人 → -45），
 官方存档实际是 -55，只有「基础 -65 + 减免 +10」能同时解释 -55/-80/-30/-13，故按实测口径实现。
 
-### 成本（release，真实存档，`cargo run --release -p dtnext-rules --example mood_bench`）
+### 成本（历史 `mood_bench`，release、真实存档）
 
 | 阶段 | 优化前 | 优化后 |
 | --- | --- | --- |
@@ -1083,7 +1085,7 @@ debug 二进制、真实存档、`frozen_time=1760000000`、单连接 HttpClient
 
 ### 成本
 
-`cargo run --release -p dtnext-rules --example mood_bench`（真实存档）：
+历史 `mood_bench`（release、真实存档）：
 
 | 版本 | 首次 | 稳态 |
 | --- | --- | --- |
