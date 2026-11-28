@@ -99,7 +99,7 @@ minimal 要求 manifest 中有真实音频禁用证据，并再次读取该字�
 ON_ATTACK_FINISHED_EVENT 以及部分挂点仍可能参与战斗；不能安全替换成时长0的空动画器。
 
 直接对 PlayAudioAtPos / InitSkeletonAnimation 做 hotfix 的实验在初始化失败，
-没有合入；生产模板没有这些空回调。源文件为 lua/worker_presentation.lua。
+没有合入；生产模板没有这些空回调。源文件为 lua/worker/presentation.lua。
 checkin API 的 presentationProfile 与 CLI 的 --presentation-profile 均显式透传和核对。
 
 ## 磁盘与运行时

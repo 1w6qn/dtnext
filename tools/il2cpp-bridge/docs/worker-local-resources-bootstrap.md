@@ -152,7 +152,7 @@ node、不改任何 Lua／表内容，不调整 Unity version 或 target。每 n
 ## 已验证：DB 与官方战斗 Lua 配置边界
 
 完整正式 stage：`tmp/unity-worker-global-user-20261115-11-standard-bundles`。
-正式脚本：`lua/worker_database_probe.lua`。
+正式脚本：`lua/worker/database_probe.lua`。
 证据：`tmp/worker-global-user-probe-42-formal-db-lua/result.json`。
 
 - 官方 `DBLoader.LoadTablesSync(true,false)` 返回 true；61 个配置表中实际 60 个 inited。

@@ -105,7 +105,7 @@
   `type` 是位标志（普通/精英/首领战斗、商店、休整、事件、许愿、终点、起点等），
   “识别”因此是读结构字段而非识别像素。
 - 黑流树海（`rogue_6`）的 53 个官方构造模板来自 `DoctorateTs` 的内容包快照
-  （`BLACKSTREAM_CONSTRUCTIONS`），离线转换为 `lua/blackstream_data.lua` 的节点/边签名索引；
+  （`BLACKSTREAM_CONSTRUCTIONS`），离线转换为 `lua/runtime/automation/blackstream_data.lua` 的节点/边签名索引；
   `blackstream_map` 用“排序占用格 + 排序无向边”精确匹配，未命中时按同节点集做边集合
   Jaccard 近似（阈值 0.75）。
 - `run_state` 与 F8 采样只读客户端快照，不发送请求、不推进状态；历史保存在桥进程内存，
@@ -124,10 +124,10 @@
 
 - 战斗训练账本：`tools/il2cpp-bridge/lua/builtin/battle/lua/trainer_combat.lua`
 - 训练调度：`tools/il2cpp-bridge/lua/builtin/battle/lua/battle_training.lua`
-- 公招读取：`tools/il2cpp-bridge/lua/recruit_source.lua`
-- 公招执行与日常/账户/局内命令：`tools/il2cpp-bridge/lua/automation.lua`
-- 黑流树海构造模板：`tools/il2cpp-bridge/lua/blackstream_data.lua`
-- F8 面板与局内采样：`tools/il2cpp-bridge/lua/overlay.lua`
+- 公招读取：`tools/il2cpp-bridge/lua/runtime/recruit/source.lua`
+- 公招执行与日常/账户/局内命令：`tools/il2cpp-bridge/lua/runtime/automation/main.lua`
+- 黑流树海构造模板：`tools/il2cpp-bridge/lua/runtime/automation/blackstream_data.lua`
+- F8 面板与局内采样：`tools/il2cpp-bridge/lua/ui/overlay.lua`
 - 配置校验：`tools/il2cpp-bridge/src/plugin/config.rs`
 - MCP 工具：`tools/il2cpp-bridge/src/mcp/catalog.rs`
 

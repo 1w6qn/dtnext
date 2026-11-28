@@ -44,7 +44,7 @@ def lua_string(value):
 
 
 def make_script(destination):
-    probe = Path(__file__).parent.parent / "lua/worker_resource_probe.lua"
+    probe = Path(__file__).parent.parent / "lua/worker/resource_probe.lua"
     source = probe.read_text("utf8")
     marker = "return 'local-resource-probe-v1'"
     if source.count(marker) != 1:

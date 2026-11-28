@@ -1,6 +1,6 @@
 //! 内置插件 `overlay`：游戏内叠加层（日志/状态 HUD）的 **Rust 侧驱动器**。
 //!
-//! 叠加层本体是纯 Lua（`lua/overlay.lua`）：由 [`crate::runtime::lua`] 把脚本送进
+//! 叠加层本体是纯 Lua（`lua/ui/overlay.lua`）：由 [`crate::runtime::lua`] 把脚本送进
 //! 游戏真实的 xLua 状态，在游戏主线程用 `CS.UnityEngine.*` 建一块独立的
 //! `ScreenSpaceOverlay` 画布。共享 Lua 运行时由插件宿主独立启动，本插件负责：
 //!

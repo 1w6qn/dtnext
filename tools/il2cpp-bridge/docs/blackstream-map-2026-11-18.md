@@ -16,7 +16,7 @@
 
 ## 构造识别
 
-`tools/il2cpp-bridge/lua/blackstream_data.lua` 是从
+`tools/il2cpp-bridge/lua/runtime/automation/blackstream_data.lua` 是从
 `DoctorateTs/app/game/modules/roguelike/data/blackstream-data.ts` 的
 `BLACKSTREAM_CONSTRUCTIONS` 生成的紧凑快照（来源：路标档案馆 lubiao.wiki，53 个模板）：
 
