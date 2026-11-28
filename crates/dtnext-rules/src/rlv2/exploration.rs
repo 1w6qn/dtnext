@@ -50,11 +50,11 @@ pub fn finish_event(state: &mut PlayerState, pkg: &Package, now: i64) -> Result<
             }
         }
     }
-    if theme == super::sarkaz::THEME {
-        let current = super::sarkaz::current(state)?;
+    if theme == super::sarkaz_mechanics::THEME {
+        let current = super::sarkaz_mechanics::current(state)?;
         match pending.first().and_then(|event| event["type"].as_str()) {
             Some("GAME_INIT_TEAM") => {
-                super::sarkaz::finish_narrator(state, pkg, current)?;
+                super::sarkaz_mechanics::finish_narrator(state, pkg, current)?;
                 return Ok(Vec::new());
             }
             Some("GAME_INIT_MODE_RELIC") => {
@@ -102,12 +102,12 @@ pub fn finish_event(state: &mut PlayerState, pkg: &Package, now: i64) -> Result<
     let mut module = state
         .get(&["rlv2", "current", "module"])
         .unwrap_or_else(|| json!({}));
-    if theme == super::sarkaz::THEME {
-        let mut current = super::sarkaz::current(state)?;
+    if theme == super::sarkaz_mechanics::THEME {
+        let mut current = super::sarkaz_mechanics::current(state)?;
         super::sarkaz_story::configure_floor(state, &current, 1, &mut map);
         super::sarkaz_challenge::configure_floor(pkg, &current, 1, &mut map["zones"]["1"], map_seed);
         super::sarkaz_refresh::project(state, pkg, &current, &mut map["zones"]["1"]);
-        super::sarkaz::on_floor(state, pkg, &mut current, &mut player, 1, now)?;
+        super::sarkaz_mechanics::on_floor(state, pkg, &mut current, &mut player, 1, now)?;
         module = current["module"].take();
         state.set_value(&["rlv2", "current", "inventory"], current["inventory"].take())?;
     } else if theme == "rogue_2" {
@@ -280,7 +280,7 @@ pub fn confirm_zone_reward(state: &mut PlayerState, item_type: &str) -> Result<b
     }
 
     let reward_path = ["rlv2", "current", "player", "zoneReward", item_type];
-    if theme == super::sarkaz::THEME {
+    if theme == super::sarkaz_mechanics::THEME {
         return state.remove_value_with_delta(&reward_path).map_err(Into::into);
     }
     let mut changed = false;
@@ -382,7 +382,7 @@ pub fn reroll_node(
         .unwrap_or(0)
         .max(0);
     let base = i64::from(super::sarkaz_challenge::id(&current) != Some(5));
-    let max_count = base + super::sarkaz::buff_amount(pkg, &current, "add_node_refresh_count", "count");
+    let max_count = base + super::sarkaz_mechanics::buff_amount(pkg, &current, "add_node_refresh_count", "count");
     if used_count >= max_count {
         return Ok(false);
     }
@@ -499,13 +499,13 @@ pub fn reroll_node(
         let have = state.get_i64(&path).unwrap_or(0);
         state.set_i64(&path, (have - consumable_debit).max(0))?;
     }
-    let mut current = super::sarkaz::current(state)?;
+    let mut current = super::sarkaz_mechanics::current(state)?;
     if shop.is_some() {
         super::sarkaz_refresh::mark_shop_used(state, zone_id)?;
         super::sarkaz_refresh::refresh_projection(state, pkg, &mut current);
         state.set_value(&["rlv2", "current", "map"], current["map"].take())?;
     }
-    state.set_i64(&["rlv2", "current", "module", "fragment", "totalWeight"], super::sarkaz::total_weight(&current))?;
+    state.set_i64(&["rlv2", "current", "module", "fragment", "totalWeight"], super::sarkaz_mechanics::total_weight(&current))?;
     Ok(true)
 }
 
@@ -534,7 +534,7 @@ pub fn move_to(
 ) -> Result<(), RuleError> {
     match current_theme(state).as_deref() {
         Some("rogue_6") => Err(RuleError::bad_request("黑流树海必须使用网格移动")),
-        Some("rogue_2" | "rogue_5" | super::sarkaz::THEME) => {
+        Some("rogue_2" | "rogue_5" | super::sarkaz_mechanics::THEME) => {
             let mut candidate = state.fork();
             move_to_event(&mut candidate, pkg, now, to)?;
             *state = candidate;
@@ -662,8 +662,8 @@ pub(super) fn move_to_event(
     let sky_zone = super::portal::is_sky_zone(&current, zone);
     let key_edge = !sky_zone && check_reachable(nodes, reach_from, x, y, entry_x)?;
     let module_before_move = current.get("module").cloned();
-    if theme == super::sarkaz::THEME {
-        super::sarkaz::check_move(&current)?;
+    if theme == super::sarkaz_mechanics::THEME {
+        super::sarkaz_mechanics::check_move(&current)?;
         if current["troop"]["hasExpeditionReturn"].as_bool() == Some(true) {
             return Err(RuleError::bad_request("请先确认派遣干员归队"));
         }
@@ -674,8 +674,8 @@ pub(super) fn move_to_event(
     } else {
         None
     };
-    if theme == super::sarkaz::THEME {
-        super::sarkaz::move_cost(&mut current);
+    if theme == super::sarkaz_mechanics::THEME {
+        super::sarkaz_mechanics::move_cost(&mut current);
         if key_spend.is_some() {
             run_counter_add(state, &["sarkaz", "openRoad"], 1);
         }
@@ -694,8 +694,8 @@ pub(super) fn move_to_event(
     if theme == "rogue_1" {
         super::phantom_battle::node_enter(state, pkg, &detail, &mut current, zone, node_type, now, event_index)?;
     }
-    if theme == super::sarkaz::THEME {
-        super::sarkaz::on_node(state, pkg, &detail, &mut current, node_type, now, event_index)?;
+    if theme == super::sarkaz_mechanics::THEME {
+        super::sarkaz_mechanics::on_node(state, pkg, &detail, &mut current, node_type, now, event_index)?;
     }
     let reward_keys = state
         .get(&["rlv2", "outer", &theme, "bank", "reward"])
@@ -705,12 +705,12 @@ pub(super) fn move_to_event(
                 .map(|rewards| rewards.keys().cloned().collect::<Vec<_>>())
         })
         .unwrap_or_default();
-    let sky_shop = theme == "rogue_5" && super::jiyuan::is_sky_shop(&current, &zone_key, &node_index);
+    let sky_shop = theme == "rogue_5" && super::jiyuan_mechanics::is_sky_shop(&current, &zone_key, &node_index);
     let employ = theme == "rogue_6" && node_type == super::mercenary::NODE;
     let sami_shelter = theme == super::sami_story::THEME
         && super::sami_story::portal_variation(&current, &zone_key) == Some("variation_shelter");
-    let event = if theme == super::sarkaz::THEME && node_type == super::sarkaz::EV_ALCHEMY {
-        let mut event = super::sarkaz::open_alchemy(&current, event_index);
+    let event = if theme == super::sarkaz_mechanics::THEME && node_type == super::sarkaz_mechanics::EV_ALCHEMY {
+        let mut event = super::sarkaz_mechanics::open_alchemy(&current, event_index);
         event["content"]["alchemy"]["isEnd"] = json!(target["zone_end"].as_bool().unwrap_or(false));
         if super::sarkaz_era::alchemy_blocked(&current, now, event_index) {
             event["content"]["alchemy"]["canAlchemy"] = json!(false);
@@ -733,7 +733,7 @@ pub(super) fn move_to_event(
             None
         };
         let shop = if sky_shop {
-            let shop = super::jiyuan::sky_shop(
+            let shop = super::jiyuan_mechanics::sky_shop(
                 state,
                 pkg,
                 &current,
@@ -742,7 +742,7 @@ pub(super) fn move_to_event(
                 &node_index,
                 now,
             )?;
-            super::jiyuan::project_sky_shelf(&mut current, &zone_key, &node_index, &shop);
+            super::jiyuan_mechanics::project_sky_shelf(&mut current, &zone_key, &node_index, &shop);
             shop
         } else if employ {
             super::shop::build_employ_shop(
@@ -823,12 +823,12 @@ pub(super) fn move_to_event(
             .then(|| super::sami_story::scene(state, &detail, &current, &zone_key, &node_index, &target, node_type, now))
             .flatten();
         let fate_scene = if theme == "rogue_6" {
-            super::blackstream::fifth_floor_scene(state, zone, &node_index)
+            super::blackstream_mechanics::fifth_floor_scene(state, zone, &node_index)
                 .or_else(|| super::blackstream_story::stage_scene(state, &current, &target, node_type))
-        } else if theme == super::sarkaz::THEME {
+        } else if theme == super::sarkaz_mechanics::THEME {
             super::sarkaz_story::scene(state, &current, &target, zone, &node_index, now)
         } else if theme == "rogue_5" {
-            super::jiyuan::scene(state, &current, zone, &node_index, node_type)
+            super::jiyuan_mechanics::scene(state, &current, zone, &node_index, node_type)
         } else if theme == "rogue_1" {
             super::phantom_endings::scene(
                 state, &current, zone, node_type, &node_index, pool_config.as_ref(),
@@ -871,7 +871,7 @@ pub(super) fn move_to_event(
             current["player"]["cursor"] = json!({"zone":zone,"position":to});
             super::blackstream_story::filter_options(state, &detail, &current, &mut scene, now);
         }
-        if theme == super::sarkaz::THEME {
+        if theme == super::sarkaz_mechanics::THEME {
             super::sarkaz_story::filter_options(state, &current, &mut scene);
             if node_type == EV_WISH {
                 super::sarkaz_wish::configure(
@@ -883,7 +883,7 @@ pub(super) fn move_to_event(
             }
         }
         if theme == "rogue_5" {
-            super::jiyuan::filter_scene(state, &current, &mut scene);
+            super::jiyuan_mechanics::filter_scene(state, &current, &mut scene);
             current["player"]["cursor"] = json!({"zone":zone,"position":to});
             super::jiyuan_copper::agent::add_entry(pkg, &current, &mut scene);
             super::jiyuan_copper::divine_project_options(
@@ -1039,7 +1039,7 @@ pub(super) fn move_to_event(
         }
     }
     super::sarkaz_challenge::update(state, pkg)?;
-    if theme == super::sarkaz::THEME {
+    if theme == super::sarkaz_mechanics::THEME {
         for section in ["inventory", "troop"] {
             if state.get(&["rlv2", "current", section]).as_ref() != current.get(section) {
                 state.set_value(&["rlv2", "current", section], current[section].clone())?;
@@ -1181,7 +1181,7 @@ fn generate_run_zone_inner(
         .map(|snapshot| RunPoolConfig::from_snapshot(theme, snapshot))
         .transpose()?;
     let rogue5_options = if theme == "rogue_5" {
-        super::jiyuan::floor_options(state)
+        super::jiyuan_mechanics::floor_options(state)
     } else {
         Default::default()
     };
@@ -1528,8 +1528,8 @@ pub(super) fn spend_route_key(
         super::sami_chaos::change_vision(current, pkg, -count);
         return Ok(Some(RouteKeySpend::Vision));
     }
-    if theme == super::sarkaz::THEME && item_id == super::sarkaz::IDEA {
-        super::sarkaz::consume_item(current, &item_id, count)?;
+    if theme == super::sarkaz_mechanics::THEME && item_id == super::sarkaz_mechanics::IDEA {
+        super::sarkaz_mechanics::consume_item(current, &item_id, count)?;
         return Ok(Some(RouteKeySpend::Vision));
     }
     let have = current

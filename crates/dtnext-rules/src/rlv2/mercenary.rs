@@ -74,7 +74,7 @@ pub(super) fn goods(
             selection.push((pool.swap_remove(index), group < 2));
         }
     }
-    let companion = super::blackstream::has_relic(current, "rogue_6_relic_cargo_10");
+    let companion = super::blackstream_mechanics::has_relic(current, "rogue_6_relic_cargo_10");
     let discount = |id| {
         relic_buffs(pkg, THEME, id)
             .unwrap_or_default()
@@ -111,7 +111,7 @@ pub(super) fn goods(
 }
 
 pub(super) fn refresh_cost(pkg: &Package, current: &Value, base: i64) -> i64 {
-    let delta = if super::blackstream::has_relic(current, "rogue_6_band_23") {
+    let delta = if super::blackstream_mechanics::has_relic(current, "rogue_6_band_23") {
         relic_buffs(pkg, THEME, "rogue_6_band_23")
             .unwrap_or_default()
             .into_iter()

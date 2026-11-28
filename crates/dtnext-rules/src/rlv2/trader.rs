@@ -92,7 +92,7 @@ pub fn bank_put(state: &mut PlayerState, pkg: &Package, now: i64) -> Result<bool
         .unwrap_or_default();
     if mode == "MONTH_TEAM"
         || (matches!(theme.as_str(), "rogue_1" | "rogue_2") && mode == "CHALLENGE")
-        || (theme == super::sarkaz::THEME && mode != "NORMAL")
+        || (theme == super::sarkaz_mechanics::THEME && mode != "NORMAL")
     {
         return Ok(false);
     }
@@ -314,7 +314,7 @@ pub fn bank_withdraw(
         .and_then(|game| game.get("mode"))
         .and_then(Value::as_str)
         .unwrap_or_default();
-    let sarkaz = theme == super::sarkaz::THEME;
+    let sarkaz = theme == super::sarkaz_mechanics::THEME;
     if mode == "MONTH_TEAM"
         || (matches!(theme.as_str(), "rogue_1" | "rogue_2") && mode == "CHALLENGE")
         || (sarkaz && mode != "NORMAL")

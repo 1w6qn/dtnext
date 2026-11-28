@@ -65,7 +65,7 @@ pub(super) fn scene_choices(detail: &Record<'_>, scene_id: &str) -> Vec<String> 
         }
     }
 
-    if let Some(options) = super::jiyuan::scene_options(scene_id) {
+    if let Some(options) = super::jiyuan_mechanics::scene_options(scene_id) {
         return options;
     }
     if let Some(options) = super::portal::sky_scene_options(scene_id) {

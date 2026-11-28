@@ -9,77 +9,80 @@ use crate::rlv2_pools::{PoolKind, RunPoolConfig};
 use crate::workshop_synth::{SeededRng, WorkshopRng};
 use crate::RuleError;
 
+pub(crate) mod blackstream;
+use blackstream::{
+    bands as blackstream_bands,
+    battle as blackstream_battle,
+    difficulty as blackstream_difficulty,
+    effects as blackstream_effects,
+    expedition as blackstream_expedition,
+    mechanics as blackstream_mechanics,
+    opening as blackstream_opening,
+    progress as blackstream_progress,
+    relic_archive as blackstream_relic_archive,
+    relic_exchange as blackstream_relic_exchange,
+    relics as blackstream_relics,
+    scrap,
+    story as blackstream_story,
+};
+pub(crate) mod caerula;
+use caerula::{
+    archive as caerula_archive,
+    combat as caerula_combat,
+    commission as caerula_commission,
+    difficulty as caerula_difficulty,
+    events as caerula_events,
+    modes as caerula_modes,
+    progress as caerula_progress,
+    story as caerula_story,
+};
+pub(crate) mod jiyuan;
+use jiyuan::{combat as jiyuan_combat, copper as jiyuan_copper, mechanics as jiyuan_mechanics, progress as jiyuan_progress};
+pub(crate) mod phantom;
+use phantom::{battle as phantom_battle, endings as phantom_endings, opening as phantom_opening};
+pub(crate) mod sami;
+use sami::{chaos as sami_chaos, exchange as sami_exchange, modes as sami_modes, progress as sami_progress, story as sami_story, totem as sami_totem};
+pub(crate) mod sarkaz;
+use sarkaz::{
+    challenge as sarkaz_challenge,
+    era as sarkaz_era,
+    mechanics as sarkaz_mechanics,
+    progress as sarkaz_progress,
+    refresh as sarkaz_refresh,
+    relics as sarkaz_relics,
+    rescue as sarkaz_rescue,
+    story as sarkaz_story,
+    upgrade as sarkaz_upgrade,
+    weights as sarkaz_weights,
+    wish as sarkaz_wish,
+};
+
 mod battle;
 mod battle_pass;
 pub(crate) use battle_pass::sample_cap;
 pub use battle_pass::{claim_samples, purchase_levels};
 mod battle_reward;
 pub(crate) mod collection;
-mod blackstream;
-mod blackstream_bands;
-mod blackstream_battle;
-mod blackstream_difficulty;
-mod blackstream_effects;
-mod blackstream_expedition;
-pub(crate) mod blackstream_opening;
 pub use blackstream_expedition::{confirm_expedition_return, expedition_choice};
-pub(crate) mod blackstream_progress;
-pub(crate) mod blackstream_relic_archive;
-mod blackstream_relic_exchange;
-mod blackstream_relics;
-pub(crate) mod blackstream_story;
-mod caerula_difficulty;
-pub(crate) mod caerula_modes;
-pub(crate) mod caerula_progress;
-pub(crate) mod caerula_story;
 mod choice;
 pub(crate) use choice::repair_empty_stashed_ticket_choices;
-mod caerula_commission;
-mod caerula_archive;
-mod caerula_combat;
-mod caerula_events;
 pub use caerula_commission::{node_mission, NodeMissionAction};
 pub(crate) mod common;
 pub(crate) mod development;
 mod dice;
 mod encounter;
-pub(crate) mod sami_story;
-mod sami_exchange;
 mod exploration;
-pub(crate) mod jiyuan;
-mod jiyuan_combat;
-mod jiyuan_copper;
 pub use jiyuan_copper::{copper_command, CopperCommand};
-pub(crate) mod jiyuan_progress;
-pub(crate) mod phantom_endings;
 mod mercenary;
 pub(crate) mod monthly;
-mod phantom_battle;
 pub use monthly::refresh_month_mission;
-pub(crate) mod phantom_opening;
 mod portal;
 pub(crate) use portal::{repair_duel_node, reveal_walkable_from_cursor};
 mod recruit;
 pub(crate) use recruit::{repair_pending_reward_tickets, repair_recruit_skills};
 mod recruit_effects;
 mod run;
-mod sami_chaos;
-pub(crate) mod sami_modes;
-pub(crate) mod sami_progress;
-mod sami_totem;
 pub use sami_totem::{use_totem, UseTotemOutcome};
-mod sarkaz;
-mod sarkaz_challenge;
-mod sarkaz_era;
-pub(crate) mod sarkaz_progress;
-mod sarkaz_refresh;
-mod sarkaz_relics;
-pub(crate) mod sarkaz_rescue;
-pub(crate) mod sarkaz_story;
-mod sarkaz_upgrade;
-mod sarkaz_weights;
-mod sarkaz_wish;
-pub(crate) mod scrap;
 mod shop;
 pub(crate) use shop::repair_rl06_shop_prices;
 mod trader;
@@ -125,7 +128,7 @@ use recruit::{add_recruit_ticket_entry, gain_recruit_ticket};
 pub use run::{
     choose_initial_explore_tool, choose_initial_relic, create_game, give_up_game, set_pinned,
 };
-pub use sarkaz::{alchemy, alchemy_reward, lose_fragment, set_troop_carry, use_inspiration};
+pub use sarkaz::mechanics::{alchemy, alchemy_reward, lose_fragment, set_troop_carry, use_inspiration};
 pub use sarkaz_upgrade::upgrade_node;
 pub use scrap::{
     scrap_change_vehicle, scrap_discard, scrap_identify, scrap_sacrifice_choice,
@@ -275,7 +278,7 @@ fn scene_choice_available(
     if let Some(available) = sami_exchange::choice_condition(current, &choice.id) {
         return available;
     }
-    if let Some(available) = jiyuan::choice_condition(current, player, &choice.id) {
+    if let Some(available) = jiyuan_mechanics::choice_condition(current, player, &choice.id) {
         return available;
     }
     if blackstream_story::handles(&choice.id)
@@ -298,7 +301,7 @@ fn scene_choice_available(
                 >= 3;
         }
         "choice_ro6_normal5_3" => {
-            return blackstream::has_relic(current, blackstream_relics::SOURCE_KEY);
+            return blackstream_mechanics::has_relic(current, blackstream_relics::SOURCE_KEY);
         }
         _ => {}
     }
@@ -605,7 +608,7 @@ fn scene_pool(detail: &Record<'_>, theme: &str, node_type: i64) -> Vec<String> {
         {
             continue;
         }
-        if theme == sarkaz::THEME && key == "scene_ro4_normal8_enter" {
+        if theme == sarkaz_mechanics::THEME && key == "scene_ro4_normal8_enter" {
             continue;
         }
         if theme == "rogue_1" {
@@ -856,7 +859,7 @@ fn build_scene_content(
     for choice in &selected {
         if theme == "rogue_5"
             && (!training_effects::choice_available(state, &choice.id)
-                || !jiyuan::show_choice(state, current, &choice.id))
+                || !jiyuan_mechanics::show_choice(state, current, &choice.id))
         {
             continue;
         }

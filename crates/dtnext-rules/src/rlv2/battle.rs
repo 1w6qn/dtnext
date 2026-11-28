@@ -19,7 +19,7 @@ pub struct BattleOutcome {
     pub skill_triggers: std::collections::BTreeMap<String, i64>,
     pub enemy_kills: std::collections::BTreeMap<String, i64>,
     pub radian_kill_event: i64,
-    pub jiyuan: super::jiyuan::JiyuanBattleFacts,
+    pub jiyuan: super::jiyuan_mechanics::JiyuanBattleFacts,
     pub blackstream_dog_exits: i64,
     pub blackstream_ending_facts: i64,
     pub blackstream_artifact_kills: i64,
@@ -80,7 +80,7 @@ pub fn move_and_battle_start(
     match current_theme(state).as_deref() {
         Some("rogue_6") => return Err(RuleError::bad_request("黑流树海必须使用网格移动开战")),
         Some("rogue_2") => super::caerula_events::validate_squad(state, squad)?,
-        Some("rogue_5") => super::jiyuan::validate_squad(state, squad)?,
+        Some("rogue_5") => super::jiyuan_mechanics::validate_squad(state, squad)?,
         _ => {}
     }
     let mut candidate = state.fork();
@@ -254,8 +254,8 @@ pub(super) fn start_battle_at_node(
     let entry_x = nodes_ref.values().filter_map(node_pos_x).min().unwrap_or(0);
     let sky_zone = super::portal::is_sky_zone(&current, zone);
     let key_edge = !sky_zone && check_reachable(nodes_ref, &from, x, y, entry_x)?;
-    if theme == super::sarkaz::THEME {
-        super::sarkaz::check_move(&current)?;
+    if theme == super::sarkaz_mechanics::THEME {
+        super::sarkaz_mechanics::check_move(&current)?;
         if current["troop"]["hasExpeditionReturn"].as_bool() == Some(true) {
             return Err(RuleError::bad_request("请先确认派遣干员归队"));
         }
@@ -266,8 +266,8 @@ pub(super) fn start_battle_at_node(
         None
     };
     let module_before_sky_move = current.get("module").cloned();
-    if theme == super::sarkaz::THEME {
-        super::sarkaz::move_cost(&mut current);
+    if theme == super::sarkaz_mechanics::THEME {
+        super::sarkaz_mechanics::move_cost(&mut current);
         player["property"] = current["player"]["property"].clone();
         if key_spend.is_some() {
             run_counter_add(state, &["sarkaz", "openRoad"], 1);
@@ -315,7 +315,7 @@ pub(super) fn start_battle_at_node(
     } else {
         battle_id_for(now, &theme, zone, x, y)
     };
-    if theme == super::sarkaz::THEME {
+    if theme == super::sarkaz_mechanics::THEME {
         super::sarkaz_relics::node_rewards(
             state, pkg, &detail, &mut current, &mut player, node_type, now, event_index,
         )?;
@@ -348,8 +348,8 @@ pub(super) fn start_battle_at_node(
     if theme == "rogue_1" {
         runes.extend(super::development::phantom_battle_runes(state, pkg));
     }
-    if theme == super::sarkaz::THEME {
-        runes.extend(super::sarkaz::development_runes(state, pkg));
+    if theme == super::sarkaz_mechanics::THEME {
+        runes.extend(super::sarkaz_mechanics::development_runes(state, pkg));
         runes.extend(super::sarkaz_era::battle_runes(&current));
         runes.extend(super::sarkaz_challenge::battle_runes(&current, zone));
     }
@@ -396,7 +396,7 @@ pub(super) fn start_battle_at_node(
         if sky_battle {
             super::portal::sky_battle::prepare(state, &zone_key, &node_index, &stage_id, now, battle)?;
         } else {
-            battle["enemyHpInfo"] = super::jiyuan::enemy_hp_info(state);
+            battle["enemyHpInfo"] = super::jiyuan_mechanics::enemy_hp_info(state);
         }
     }
     if theme == "rogue_1" {
@@ -409,7 +409,7 @@ pub(super) fn start_battle_at_node(
         player["pending"][0]["content"]["battle"] = battle;
         state.set_value(&["rlv2", "current", "buff", "capsule"], current["buff"]["capsule"].take())?;
     }
-    if theme == super::sarkaz::THEME {
+    if theme == super::sarkaz_mechanics::THEME {
         let boxes = super::sarkaz_relics::battle_boxes(pkg, &detail, &current, &stage_id, seed(now, &theme, &battle_id));
         let battle = &mut player["pending"][0]["content"]["battle"];
         if super::sarkaz_challenge::id(&current) == Some(12) {
@@ -460,7 +460,7 @@ pub fn start_queued_battle(
     let mut candidate = state.fork();
     match current_theme(&mut candidate).as_deref() {
         Some("rogue_2") => super::caerula_events::validate_squad(&mut candidate, squad)?,
-        Some("rogue_5") => super::jiyuan::validate_squad(&mut candidate, squad)?,
+        Some("rogue_5") => super::jiyuan_mechanics::validate_squad(&mut candidate, squad)?,
         _ => {}
     }
     let id = start_queued_battle_inner(&mut candidate, pkg, now, stage_id, squad)?;
@@ -482,8 +482,8 @@ fn start_queued_battle_inner(
     let Some(theme) = current_theme(state) else {
         return Err(RuleError::bad_request("当前没有进行中的集成战略对局"));
     };
-    if theme == "rogue_6" && super::blackstream::hunt_waiting(state) {
-        let battle_id = super::blackstream::start_hunt(state, now, stage_id, None)?;
+    if theme == "rogue_6" && super::blackstream_mechanics::hunt_waiting(state) {
+        let battle_id = super::blackstream_mechanics::start_hunt(state, now, stage_id, None)?;
         super::mercenary::record_squad(state, squad)?;
         super::blackstream_battle::prepare(state, pkg, squad)?;
         return Ok(battle_id);
@@ -573,9 +573,9 @@ fn start_queued_battle_inner(
                                 || node["type"].as_i64() == Some(EV_SACRIFICE) && stage.starts_with("ro3_e_")
                         }))
                     || (theme == "rogue_5"
-                        && super::jiyuan::queued_stage(node["stage"].as_str().unwrap_or_default()))
+                        && super::jiyuan_mechanics::queued_stage(node["stage"].as_str().unwrap_or_default()))
                     || node["type"].as_i64() == Some(32)
-                    || (theme == super::sarkaz::THEME && (
+                    || (theme == super::sarkaz_mechanics::THEME && (
                         matches!(node["type"].as_i64(), Some(EV_BATTLE_SHOP | EV_SHOP))
                         || node["stage"] == super::sarkaz_rescue::TERMINAL_STAGE
                     ))
@@ -650,7 +650,7 @@ fn start_queued_battle_inner(
         battle.insert("unKeepBuff".into(), json!(runes));
     }
     if theme == "rogue_5" {
-        battle.insert("enemyHpInfo".into(), super::jiyuan::enemy_hp_info(state));
+        battle.insert("enemyHpInfo".into(), super::jiyuan_mechanics::enemy_hp_info(state));
         let mut runes = super::training_effects::battle_runes(state, pkg, &theme, zone);
         if let Some(mut current) = state.get(&["rlv2", "current"]) {
             runes.extend(super::jiyuan_combat::battle_runes(pkg, &current, &stage, zone));
@@ -660,8 +660,8 @@ fn start_queued_battle_inner(
         }
         battle.insert("unKeepBuff".into(), json!(runes));
     }
-    if theme == super::sarkaz::THEME {
-        let mut runes = super::sarkaz::development_runes(state, pkg);
+    if theme == super::sarkaz_mechanics::THEME {
+        let mut runes = super::sarkaz_mechanics::development_runes(state, pkg);
         if let Some(current) = state.get(&["rlv2", "current"]) {
             runes.extend(super::sarkaz_era::battle_runes(&current));
             runes.extend(super::sarkaz_challenge::battle_runes(&current, zone));
@@ -678,9 +678,9 @@ fn start_queued_battle_inner(
         battle.insert("unKeepBuff".into(), json!(runes));
     }
     if (theme == "rogue_6" && stage.starts_with("ro6_duel_"))
-        || (theme == super::sarkaz::THEME
+        || (theme == super::sarkaz_mechanics::THEME
             && map["zones"][&zone_key]["nodes"][&node_index]["type"].as_i64() == Some(262_144))
-        || (theme == "rogue_5" && (super::jiyuan::trial(&stage) || super::jiyuan::duel(&stage)))
+        || (theme == "rogue_5" && (super::jiyuan_mechanics::trial(&stage) || super::jiyuan_mechanics::duel(&stage)))
     {
         battle.insert("isFailProtect".into(), json!(true));
     }
@@ -744,11 +744,11 @@ fn start_queued_battle_inner(
             "huntMark": hunt_mark,
         }),
     )?;
-    if theme == "rogue_5" && (super::jiyuan::trial(&stage) || super::jiyuan::duel(&stage)) {
+    if theme == "rogue_5" && (super::jiyuan_mechanics::trial(&stage) || super::jiyuan_mechanics::duel(&stage)) {
         crate::ext::ext_set(
             state,
             &["rlv2", "battle", "candleSquad"],
-            json!(super::jiyuan::squad_members(squad)),
+            json!(super::jiyuan_mechanics::squad_members(squad)),
         )?;
     }
     if story_battle {
@@ -850,7 +850,7 @@ pub fn battle_finish_with_data(
         skill_triggers: counts(&report, "skillTrigStats", "skillId", None),
         enemy_kills: counts(&report, "enemyStats", "enemyId", Some("HP_ZERO")),
         radian_kill_event: super::training::stage_event_count(&report),
-        jiyuan: super::jiyuan::battle_report(&report),
+        jiyuan: super::jiyuan_mechanics::battle_report(&report),
         blackstream_dog_exits: super::blackstream_difficulty::dog_exit_count(&report),
         blackstream_ending_facts: super::blackstream_story::battle_facts(pkg, &report),
         blackstream_artifact_kills: super::blackstream_relics::triggers::artifact_kills(&report),
@@ -863,7 +863,7 @@ pub fn battle_finish_with_data(
         } else {
             Default::default()
         },
-        sarkaz: if current_theme(state).as_deref() == Some(super::sarkaz::THEME) {
+        sarkaz: if current_theme(state).as_deref() == Some(super::sarkaz_mechanics::THEME) {
             super::sarkaz_relics::battle_facts(&report)
         } else {
             Default::default()
@@ -985,7 +985,7 @@ fn battle_finish_inner(
             .get(&["rlv2", "current"])
             .and_then(|current| super::phantom_endings::stage_ending(&current, zone, stage))
             .map(str::to_owned),
-        super::sarkaz::THEME => state
+        super::sarkaz_mechanics::THEME => state
             .get(&["rlv2", "current"])
             .and_then(|current| super::sarkaz_story::stage_ending(&current, zone, stage))
             .map(str::to_owned),
@@ -1007,7 +1007,7 @@ fn battle_finish_inner(
         }
         _ => None,
     };
-    let terminal_sarkaz = theme == super::sarkaz::THEME
+    let terminal_sarkaz = theme == super::sarkaz_mechanics::THEME
         && stage == super::sarkaz_rescue::TERMINAL_STAGE
         && state.get(&["rlv2", "current", "map", "zones", &zone.to_string(), "id"])
             .is_some_and(|zone| zone == super::sarkaz_rescue::TERMINAL_ZONE);
@@ -1016,12 +1016,12 @@ fn battle_finish_inner(
     } else if theme == super::sami_story::THEME {
         ending.is_some() && state.get(&["rlv2", "current"])
             .is_none_or(|current| super::sami_story::next_floor(&current, zone).is_none())
-    } else if matches!(theme.as_str(), "rogue_1" | "rogue_2" | super::sarkaz::THEME | "rogue_6") {
+    } else if matches!(theme.as_str(), "rogue_1" | "rogue_2" | super::sarkaz_mechanics::THEME | "rogue_6") {
         ending.is_some()
     } else if theme == "rogue_5" {
         zone_end && ending.is_some()
             && state.get(&["rlv2", "current"])
-                .is_none_or(|current| !super::jiyuan::continues(&current, zone))
+                .is_none_or(|current| !super::jiyuan_mechanics::continues(&current, zone))
     } else {
         zone_end || node_type & 4 != 0
     };
@@ -1045,15 +1045,15 @@ fn battle_finish_inner(
     } else {
         None
         };
-    let candle_trial = theme == "rogue_5" && super::jiyuan::trial(stage);
+    let candle_trial = theme == "rogue_5" && super::jiyuan_mechanics::trial(stage);
     let sky_battle = theme == "rogue_5" && stage.starts_with("ro5_sv_");
-    let sarkaz_duel = theme == super::sarkaz::THEME && node_type == 262_144;
+    let sarkaz_duel = theme == super::sarkaz_mechanics::THEME && node_type == 262_144;
     let sarkaz_draw = sarkaz_duel && outcome.jiyuan.duel_result == 2
         && !outcome.give_up && !outcome.interrupt;
-    let jiyuan_duel = theme == "rogue_5" && super::jiyuan::duel(stage);
+    let jiyuan_duel = theme == "rogue_5" && super::jiyuan_mechanics::duel(stage);
     let jiyuan_draw = jiyuan_duel && outcome.jiyuan.duel_result == 2
         && !outcome.give_up && !outcome.interrupt;
-    let jiyuan_recall = theme == "rogue_5" && stage == super::jiyuan::RECALL_STAGE;
+    let jiyuan_recall = theme == "rogue_5" && stage == super::jiyuan_mechanics::RECALL_STAGE;
     let rl05_base = (theme == "rogue_5")
         .then(|| super::jiyuan_combat::base_rewards(stage, zone, node_type))
         .flatten();
@@ -1069,7 +1069,7 @@ fn battle_finish_inner(
             && !outcome.interrupt
     } else {
         outcome.victory()
-            && (!matches!(theme.as_str(), "rogue_1" | "rogue_2" | "rogue_3" | super::sarkaz::THEME | "rogue_5" | "rogue_6")
+            && (!matches!(theme.as_str(), "rogue_1" | "rogue_2" | "rogue_3" | super::sarkaz_mechanics::THEME | "rogue_5" | "rogue_6")
                 || (!outcome.give_up && !outcome.interrupt))
     };
     let mut battle_damage = (0_i64, 0_i64);
@@ -1102,7 +1102,7 @@ fn battle_finish_inner(
             run_counter_add(state, &["wonStages", stage], 1);
         }
     }
-    if theme == super::sarkaz::THEME && !sarkaz_duel && !outcome.give_up && !outcome.interrupt {
+    if theme == super::sarkaz_mechanics::THEME && !sarkaz_duel && !outcome.give_up && !outcome.interrupt {
         let shield = player["property"]["shield"].as_i64().unwrap_or(0).max(0);
         let hp = player["property"]["hp"]["current"].as_i64().unwrap_or(0).max(0);
         let leaks = outcome.leaked_enemies.max(0);
@@ -1275,7 +1275,7 @@ fn battle_finish_inner(
             super::blackstream_battle::lock_deployed(state, pkg, &snapshot, &deployed)?;
         }
     }
-    if theme == "rogue_6" || (matches!(theme.as_str(), super::sarkaz::THEME | "rogue_5") && !outcome.give_up && !outcome.interrupt) {
+    if theme == "rogue_6" || (matches!(theme.as_str(), super::sarkaz_mechanics::THEME | "rogue_5") && !outcome.give_up && !outcome.interrupt) {
         if theme == "rogue_5" {
             run_counter_add(state, &["enemyEscapes"], outcome.leaked_enemies);
         }
@@ -1340,7 +1340,7 @@ fn battle_finish_inner(
     }
     if theme == "rogue_5" && !outcome.give_up && !outcome.interrupt {
         if let Some(detail) = pkg.record(RLV2_TABLE, RLV2_DETAILS, &theme) {
-            super::jiyuan::settle_stele(
+            super::jiyuan_mechanics::settle_stele(
                 state,
                 pkg,
                 &detail,
@@ -1358,7 +1358,7 @@ fn battle_finish_inner(
         } else {
             &[]
         };
-        let gained = super::jiyuan::apply_battle_candles(state, &snapshot, candle_chars)?;
+        let gained = super::jiyuan_mechanics::apply_battle_candles(state, &snapshot, candle_chars)?;
         if theme == "rogue_5" {
             super::jiyuan_combat::advance_battle_layers(state, pkg, sky_battle, gained)?;
         }
@@ -1389,7 +1389,7 @@ fn battle_finish_inner(
         }
     }
     if hunt {
-        push_messages.extend(super::blackstream::finish_hunt(
+        push_messages.extend(super::blackstream_mechanics::finish_hunt(
             state,
             pkg,
             &mut player,
@@ -1405,7 +1405,7 @@ fn battle_finish_inner(
             &node_index,
         )?);
         if !wandering {
-            push_messages.extend(super::blackstream::clear_weather(
+            push_messages.extend(super::blackstream_mechanics::clear_weather(
                 state,
                 pkg,
                 &mut player,
@@ -1416,11 +1416,11 @@ fn battle_finish_inner(
         }
     }
     let mut recovered = 0;
-    if theme == super::sarkaz::THEME && !victory && !final_battle
+    if theme == super::sarkaz_mechanics::THEME && !victory && !final_battle
         && !outcome.give_up && !outcome.interrupt
     {
         if let (Some(node), Some(detail)) = (node.as_ref(), pkg.record(RLV2_TABLE, RLV2_DETAILS, &theme)) {
-            let current = super::sarkaz::current(state)?;
+            let current = super::sarkaz_mechanics::current(state)?;
             if let Some(protection) = super::sarkaz_rescue::protection(pkg, &detail, &current, zone, node, stage) {
                 recovered = protection.consume(state, &mut player, zone, &node_index)?;
             }
@@ -1501,8 +1501,8 @@ fn battle_finish_inner(
                     exp_bonus.push(100);
                 }
             }
-            if theme == super::sarkaz::THEME {
-                let current = super::sarkaz::current(state)?;
+            if theme == super::sarkaz_mechanics::THEME {
+                let current = super::sarkaz_mechanics::current(state)?;
                 exp_bonus.extend(super::sarkaz_relics::battle_exp_bonus(pkg, &current));
             }
             if theme == "rogue_2" {
@@ -1636,12 +1636,12 @@ fn battle_finish_inner(
                 );
             }
         }
-        let sarkaz_rewards = if theme == super::sarkaz::THEME {
-            let mut current = super::sarkaz::current(state)?;
+        let sarkaz_rewards = if theme == super::sarkaz_mechanics::THEME {
+            let mut current = super::sarkaz_mechanics::current(state)?;
             let level = player["property"]["level"].as_i64().unwrap_or(before_level);
             let battle_id = snapshot["battleId"].as_str().unwrap_or_default();
             let rewards = if victory || sarkaz_draw {
-                super::sarkaz::battle_rewards(pkg, &current, now, battle_id, node_type, outcome, sarkaz_draw)
+                super::sarkaz_mechanics::battle_rewards(pkg, &current, now, battle_id, node_type, outcome, sarkaz_draw)
             } else {
                 Vec::new()
             };
@@ -1649,7 +1649,7 @@ fn battle_finish_inner(
                 state, pkg, &detail, &mut current, &mut player, stage, node_type,
                 victory, outcome, before_level, level, now,
             )?;
-            super::sarkaz::finish_battle(pkg, &mut current, before_level, level);
+            super::sarkaz_mechanics::finish_battle(pkg, &mut current, before_level, level);
             if victory {
                 super::sarkaz_era::extend(&mut current, outcome.sarkaz.maze_exits);
                 if outcome.enemy_kills.get("enemy_2091_skzgds").copied().unwrap_or(0) > 0 {
@@ -1709,7 +1709,7 @@ fn battle_finish_inner(
                 } else if !victory {
                     Vec::new()
                 } else if hunt && !hunt_boss {
-                    let mut rewards = super::blackstream::hunt_reward(&detail, now, stage);
+                    let mut rewards = super::blackstream_mechanics::hunt_reward(&detail, now, stage);
                     if gold > 0 {
                         rewards.push(json!({"index":rewards.len(),"done":0,"items":[{"id":"rogue_6_gold","count":gold,"sub":0}]}));
                     }
@@ -1723,7 +1723,7 @@ fn battle_finish_inner(
                     if let Some(current) = state.get(&["rlv2", "current"]) {
                         let hunt_mark = super::blackstream_relics::HUNT_MARK;
                         if snapshot["huntMark"].as_bool() == Some(true)
-                            && !super::blackstream::has_relic(&current, hunt_mark)
+                            && !super::blackstream_mechanics::has_relic(&current, hunt_mark)
                         {
                             rewards.push(json!({"index":rewards.len(),"done":0,"items":[{"id":hunt_mark,"count":1,"sub":0}]}));
                         }
@@ -1760,7 +1760,7 @@ fn battle_finish_inner(
                     let copper_gift = super::jiyuan_copper::battle_drops(pkg, &current, &mut rewards);
                     super::jiyuan_combat::tag_rewards(&mut rewards, rl05_loot, copper_gift);
                     rewards
-                } else if theme == super::sarkaz::THEME {
+                } else if theme == super::sarkaz_mechanics::THEME {
                     let battle_id = snapshot["battleId"].as_str().unwrap_or_default();
                     let mut rewards = sarkaz_rewards;
                     super::battle_reward::append_recruit_ticket_rewards(state, pkg, &detail, &theme, now, battle_id, &mut rewards)?;
@@ -1775,7 +1775,7 @@ fn battle_finish_inner(
                             )?);
                         }
                     }
-                    let mut rewards = super::jiyuan::battle_rewards(
+                    let mut rewards = super::jiyuan_mechanics::battle_rewards(
                         &detail,
                         stage,
                         now,
