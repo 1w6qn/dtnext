@@ -1744,8 +1744,10 @@ fn select_choice_inner(
     } else {
         None
     };
-    // 已完成的格子会被客户端视为林间空地，原地开战时必须仍能识别狭路相逢。
-    if theme == "rogue_6" && event_type == "SCENE" && blackstream_duel_stage.is_none() {
+    let grid_scene = theme == "rogue_6" && event_type == "SCENE";
+    let duel_scene = grid_scene
+        && cursor_node(&current).is_some_and(|(_, node)| node["type"] == 262_144);
+    if grid_scene && !duel_scene {
         super::portal::resolve_scene_node(&mut current);
     }
     let troop_before = current.get("troop").cloned();
@@ -2577,6 +2579,12 @@ fn select_choice_inner(
             push_messages.extend(advance.pushes);
             events = advance.events;
         }
+    }
+    // 客户端按当前格子的类型打开后续对话及擂台；结束事件时才可将其视为林间空地。
+    if duel_scene
+        && !events.iter().any(|event| matches!(event["type"].as_str(), Some("SCENE" | "BATTLE")))
+    {
+        super::portal::resolve_scene_node(&mut current);
     }
     pending.extend(events);
     if theme == "rogue_5" && pending.is_empty() && next_state == "WAIT_MOVE" {
