@@ -79,10 +79,7 @@ pub const COLD_MAGIC: &[u8; 4] = b"DTC1";
 pub const OP_SYNC_DATA: u16 = 1;
 /// WAL 操作码：useItem（payload = {itemId,instId,count}，ts=请求 now）。
 pub const OP_USE_ITEM: u16 = 2;
-/// 历史 WAL 操作码：旧 building/sync 时间线 tick（payload 为空，ts=请求 ts）。
-///
-/// 仅供历史 WAL 重放；实时请求不得再追加此操作码。
-pub const OP_BUILDING_SYNC: u16 = 3;
+// 3：旧基建同步，已退役，不再分配。
 /// WAL 操作码：building/settleManufacture（payload = {roomSlotIdList,supplement}，ts=请求 now）。
 pub const OP_SETTLE_MANUFACTURE: u16 = 4;
 /// WAL 操作码：building/assignChar（payload = {roomSlotId,charInstIdList}，ts=请求 now）。
@@ -1488,11 +1485,7 @@ pub const OP_MAINLINE_CLUE: u16 = 278;
 pub const OP_PIN_SPECIAL_OPERATOR: u16 = 279;
 /// 特勤节点。本次写入的分区随 OP_USER_COMMIT_V2 提交。
 pub const OP_UNLOCK_SPECIAL_OPERATOR_NODE: u16 = 303;
-/// 历史 WAL 操作码：基建按技能边界分段推进，业务时间取记录 ts。
-///
-/// 仅供迁移窗口内的历史重放；实时请求统一追加带版本的
-/// `OP_BUILDING_ELAPSED_RECYCLE`。
-pub const OP_BUILDING_ELAPSED: u16 = 280;
+// 280：旧基建时间推进，已退役，不再分配。
 /// 当前基建时钟的版本化 WAL 操作码；实时请求和新版历史重放共用。
 pub const OP_BUILDING_ELAPSED_RECYCLE: u16 = 281;
 /// op 281 的空载荷只启用回收站；版本 1 同时启用会客室保底。

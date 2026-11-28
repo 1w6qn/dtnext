@@ -28,7 +28,6 @@ fn is_stationed_instance(state: &mut PlayerState, target: i64) -> bool {
         })
 }
 
-mod building_legacy;
 mod pay;
 mod rlv2;
 
@@ -449,7 +448,6 @@ impl<'a> Context<'a> {
         &self,
         state: &mut PlayerState,
         record: &Record,
-        enable_recycle: bool,
         version: u8,
     ) {
         let mut prepared = state.fork();
@@ -463,7 +461,6 @@ impl<'a> Context<'a> {
                 package: self.package.map(Arc::as_ref),
             },
             record.ts,
-            enable_recycle,
             version,
         ) {
             Ok(true) => *state = prepared,
@@ -493,7 +490,6 @@ impl<'a> Context<'a> {
                 package: self.package.map(Arc::as_ref),
             },
             record.ts,
-            true,
             persist::BUILDING_ELAPSED_CONTROL_STATIC_SKILL_SCOPE,
         ) {
             Ok(_) => {
@@ -2110,14 +2106,12 @@ impl<'a> Context<'a> {
                     ),
                 }
             }
-            persist::OP_BUILDING_SYNC => building_legacy::replay_sync(self, state, record),
-            persist::OP_BUILDING_ELAPSED => building_legacy::replay_elapsed(self, state, record),
             persist::OP_BUILDING_ELAPSED_RECYCLE => {
                 let version = match record.payload.as_slice() {
                     [version] => *version,
                     _ => 0,
                 };
-                self.replay_building_elapsed(state, record, true, version);
+                self.replay_building_elapsed(state, record, version);
             }
             persist::OP_SETTLE_RECYCLE_ROOM | persist::OP_BOOST_RECYCLE_ROOM => {
                 let result = match package {

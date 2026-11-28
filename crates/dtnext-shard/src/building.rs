@@ -100,7 +100,6 @@ pub(super) fn tick_elapsed(
     player: &mut PlayerState,
     resources: BuildingTickResources<'_>,
     ts: i64,
-    enable_recycle: bool,
     version: u8,
 ) -> Result<bool> {
     let BuildingTickResources {
@@ -115,7 +114,7 @@ pub(super) fn tick_elapsed(
     }
     let clock = dtnext_rules::accrue::building_clock(player);
     let activate_recycle =
-        enable_recycle && package.is_some() && !dtnext_rules::recycle::enabled(player);
+        package.is_some() && !dtnext_rules::recycle::enabled(player);
     let activate_clue = version >= crate::persist::BUILDING_ELAPSED_CLUE_GUARANTEE
         && package.is_some()
         && !dtnext_rules::clue::guarantee_enabled(player);
@@ -479,23 +478,21 @@ pub(super) fn tick_elapsed(
     }
     let favor_after = crate::building_report::assist_report_favor_snapshot(player);
     crate::building_report::assist_report_record_favor(player, ts, &favor_before, &favor_after);
-    refresh_events(player, formulas, trading, ts, true, package)?;
+    refresh_events(player, formulas, trading, ts, package)?;
     Ok(true)
 }
 
-pub(super) fn refresh_events(
+fn refresh_events(
     player: &mut PlayerState,
     formulas: &HashMap<String, ManufactFormula>,
     trading: &TradingConstants,
     ts: i64,
-    elapsed: bool,
     package: Option<&Package>,
-) -> Result<bool> {
-    let mut changed = false;
+) -> Result<()> {
     // 只遍历键，再按标量叶子逐个读房间字段：不克隆 building.rooms（真实存档 32 KB，
     // 每次 tick 克隆一次约占 0.3-0.5 ms）。
     let Some(room_types) = player.object_keys(&["building", "rooms"]) else {
-        return Ok(changed);
+        return Ok(());
     };
     let mut updates: Vec<(Vec<String>, i64)> = Vec::new();
     let mut future_cwts: Vec<i64> = Vec::new();
@@ -504,7 +501,7 @@ pub(super) fn refresh_events(
             continue;
         };
         for slot_id in slot_keys {
-            if rtype == "RECYCLE" && elapsed && dtnext_rules::recycle::enabled(player) {
+            if rtype == "RECYCLE" && dtnext_rules::recycle::enabled(player) {
                 if let Some(next) = player
                     .get_i64(&["building", "rooms", "RECYCLE", &slot_id, "completeWorkTime"])
                     .filter(|next| *next > ts)
@@ -514,9 +511,8 @@ pub(super) fn refresh_events(
                 continue;
             }
             if rtype == "MANUFACTURE" {
-                if let Some((next, did_change)) = tick_manufacture(player, formulas, &slot_id, ts)?
+                if let Some((next, _)) = tick_manufacture(player, formulas, &slot_id, ts)?
                 {
-                    changed |= did_change;
                     if player.get_i64(&slot_field(&slot_id, "completeWorkTime")) != Some(next) {
                         updates.push((cwt_path(&rtype, &slot_id), next));
                     }
@@ -544,7 +540,7 @@ pub(super) fn refresh_events(
                 let timeline_exists = player
                     .get_i64(&["building", "rooms", "TRADING", &slot_id, "next", "maxPoint"])
                     .is_some_and(|max| max > 0);
-                if elapsed && timeline_exists {
+                if timeline_exists {
                     let speed = 1.0
                         + player
                             .get_f64(&["building", "rooms", "TRADING", &slot_id, "buff", "speed"])
@@ -599,9 +595,7 @@ pub(super) fn refresh_events(
 
     for (path, value) in &updates {
         let path_refs: Vec<&str> = path.iter().map(String::as_str).collect();
-        if player.set_i64(&path_refs, *value)? {
-            changed = true;
-        }
+        player.set_i64(&path_refs, *value)?;
     }
 
     // event.building = min(下一个 04:00/16:00 边界, 最小未来 completeWorkTime)
@@ -609,27 +603,24 @@ pub(super) fn refresh_events(
     let boundary = next_daily_boundary(ts);
     let earliest = future_cwts.iter().copied().min().unwrap_or(boundary);
     let mut target = boundary.min(earliest);
-    if elapsed {
-        if let Some(next) = dtnext_rules::accrue::next_skill_boundary(player, ts, package) {
-            target = target.min(next);
-        }
-        if dtnext_rules::clue::elapsed_idle_enabled(player) {
-            if let Some(package) = package {
-                let constants = dtnext_rules::clue::load_clue_constants(package);
-                if let Some(next) =
-                    dtnext_rules::clue::next_clue_completion(player, package, &constants, ts)?
-                {
-                    target = target.min(next);
-                }
+    if let Some(next) = dtnext_rules::accrue::next_skill_boundary(player, ts, package) {
+        target = target.min(next);
+    }
+    if dtnext_rules::clue::elapsed_idle_enabled(player) {
+        if let Some(package) = package {
+            let constants = dtnext_rules::clue::load_clue_constants(package);
+            if let Some(next) =
+                dtnext_rules::clue::next_clue_completion(player, package, &constants, ts)?
+            {
+                target = target.min(next);
             }
         }
     }
     if player.get_i64(&["event", "building"]) != Some(target) {
         player.set_i64(&["event", "building"], target)?;
-        changed = true;
     }
 
-    Ok(changed)
+    Ok(())
 }
 
 /// 制造站：累计生产并重算倒计时。

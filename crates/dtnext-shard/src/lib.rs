@@ -880,7 +880,6 @@ impl ShardWorker {
                 package: resources.package.as_deref(),
             },
             ts,
-            true,
             persist::BUILDING_ELAPSED_WORKSHOP_FORMULA_WIRE,
         )
         .map_err(anyhow_to_shard)?;

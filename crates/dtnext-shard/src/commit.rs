@@ -21,7 +21,6 @@ fn initialize_current_building_skill_scope(
             package: resources.package.as_deref(),
         },
         now,
-        true,
         persist::BUILDING_ELAPSED_CONTROL_STATIC_SKILL_SCOPE,
     )
     .map(|_| ())
