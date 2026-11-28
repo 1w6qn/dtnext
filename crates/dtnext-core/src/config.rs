@@ -51,6 +51,8 @@ pub struct Config {
     #[serde(default = "default_auth_mode")]
     pub auth_mode: String,
     #[serde(default)]
+    pub user_accounts: Option<UserAccountsConfig>,
+    #[serde(default)]
     pub seed_save: Option<String>,
     #[serde(default = "default_server_uid")]
     pub server_uid: String,
@@ -356,6 +358,7 @@ impl Default for Config {
             shards: default_shards(),
             frozen_time: None,
             auth_mode: default_auth_mode(),
+            user_accounts: None,
             seed_save: None,
             server_uid: default_server_uid(),
             dev_secret: default_dev_secret(),
@@ -410,6 +413,19 @@ fn default_listen() -> String {
 fn default_shards() -> usize {
     0
 }
+#[derive(Debug, Clone, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct UserAccountsConfig {
+    pub store_path: String,
+    pub pepper_env: String,
+    pub gateway_url: String,
+    pub gateway_token_env: String,
+    pub agreement_version: u64,
+    #[serde(default = "managed_identity_required")]
+    pub require_identity: bool,
+}
+fn managed_identity_required() -> bool { true }
+
 fn default_auth_mode() -> String {
     "single".to_string()
 }
