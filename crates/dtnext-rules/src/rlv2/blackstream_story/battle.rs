@@ -119,11 +119,6 @@ pub(in crate::rlv2) fn after_battle(
     let mut pushes = Vec::new();
     if deaths == 0 && facts & FIRST_DEATH != 0 {
         crate::ext::ext_set_i64(state, EXPLORER, 1)?;
-        if let Some(event) = constants.str("ShadvrDieEventId") {
-            pushes.extend(event_units(&constants, "ShadvrFirstDieTrapIds").into_iter().map(|unit| {
-                json!({"path":"rlv2BattleEventSimple","payload":{"eventId":event,"unitId":unit}})
-            }));
-        }
     } else if deaths == 1 && has_relic(&current, OMEN) && facts & (FIRST_DEATH | SECOND_DEATH) != 0
     {
         crate::ext::ext_set_i64(state, EXPLORER, 2)?;

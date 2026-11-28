@@ -776,7 +776,7 @@ pub(super) fn apply(context: &Context<'_>, state: &mut PlayerState, record: &Rec
             let leave = payload.get("leave").and_then(serde_json::Value::as_bool).unwrap_or(false);
             let mut candidate = state.fork();
             match dtnext_rules::rlv2::expedition_choice(&mut candidate, package, record.ts, choice, leave) {
-                Ok(()) => *state = candidate,
+                Ok(_) => *state = candidate,
                 Err(err) => tracing::warn!(seq=record.seq, uid=%record.uid, error=%err, "replay rlv2 expeditionChoice failed"),
             }
         }

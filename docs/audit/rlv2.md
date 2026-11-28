@@ -382,3 +382,13 @@ TOP 遗留（按优先级）：
 - **助战招募**：`recruitAssistChar` 只从票内已冻结名单中取 `recruit` 投影，校验初始招募阶段、票资格、职业、UID、干员与希望后，按内容包信赖上限置满信赖并消费对应希望；随后移除 RECRUIT、追加 troop 干员并累加 `dnExt.rlv2.run.assistRecruits`。WAL op=285 记录四个请求字段；response102 抓包的 `chars` 与 `playerDataDelta` 均已实现，`troopInstId` 保持候选值，troop 内 `instId` 使用局内序号。
 - **存票闭环**：op=286 按 `StashableTickets` 与 `GameConst.recruitStashMaxNum` 存入变体 id，关闭原票并移除对应 pending；op=287 接受原票索引或存票 id，消费一张并创建/激活新票，候选用 `record.ts` 重放。规则位于 `crates/dtnext-rules/src/rlv2/recruit.rs`，协议分发在 `crates/dtnext-net/src/rlv2_routes.rs`，分片写入与恢复在 `crates/dtnext-shard/src/rlv2.rs` / `src/replay/rlv2.rs`。
 - **剩余 WEAK**：`powerScore` 暂沿用现有社交助战路由的占位值；stash/use 没有配对抓包；真实客户端流程未回归。本轮通过 rules/shard/net 编译与 `contract.ps1 -Check`，不以编译结果替代行为验证。PRTS 证据采用集成战略通用规则页 r448680（2026-11-08），具体主题仍以内容包为准。
+
+
+## RL06 黑流树海局内推送
+
+以客户端 2.7.71 的 `UIPushMsgPath`、RL06 提示处理器及现有内容包 2.7.91 为依据，机制参考 [PRTS r450683](https://prts.wiki/w/沉沦者的黑流树海?oldid=450683)。以下是服务端触发点，未对照同版本官服完整抓包：
+
+- `rlv2VehicleRandMove { }`：内容表 `IsRandomMove` 载具成功抵达后随网格移动响应发送；走路、普通载具、未完成移动不发送。实际落点依旧由 delta 表达。
+- `rlv2GotNodeBuoy { id }`：新布置的特殊气泡随进层或剧情揭示响应发送，`id` 是气泡资源 ID，不是地图索引。剧情原地揭示同时发送 `rlv2NodeChange { nodeList }`；已有相同附件不重发。
+- 零件损毁／切回步行、再生／随机获得、超载提示等随触发它们的跨层、招募、场景或缓存领取响应发送。容量本身走 delta，不发 RL04 的负荷提示。网格空步、零步确认和派遣仅在有推送时带可选 `pushMessage`。先行一步的零件奖励继续在归队面板展示，超载仍有独立提示。
+- 探险者死亡保留原剧情状态，不发送客户端未注册的 `rlv2BattleEventSimple`；客户端的 `rlv2BattleEventSimpleEvilTemple` 属于 RL05，不能代用。WAL 不新增事件或格式，重放不对客户端投递历史弹窗。

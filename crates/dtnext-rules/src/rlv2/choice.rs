@@ -319,6 +319,7 @@ fn apply_choice_cost(
     player: &mut Value,
     choice: &ChoiceData,
     now: i64,
+    pushes: &mut Vec<Value>,
 ) -> Result<(), RuleError> {
     let Some(loss) = tagged_loss(&choice.description).or_else(|| {
         (theme == "rogue_2" && choice.description.contains("消耗所有源石锭")).then(|| "所有".to_owned())
@@ -360,28 +361,30 @@ fn apply_choice_cost(
             return debit_module(current, &["gridZone", "stepRemain"], amount.max(1));
         }
         if choice.description.contains("零件箱容量") && loss.starts_with('-') {
-            scrap::adjust_limit(current, loss.parse::<i64>().unwrap_or(-1))?;
+            pushes.extend(scrap::adjust_limit(current, loss.parse::<i64>().unwrap_or(-1))?);
             return Ok(());
         }
         if choice.description.contains("加工品") && choice.description.contains("消耗随机") {
-            return scrap::consume_by_kind(
+            pushes.extend(scrap::consume_by_kind(
                 pkg,
                 current,
                 scrap::Kind::Move,
                 amount.max(1) as usize,
                 now,
                 Some(&choice.description),
-            );
+            )?);
+            return Ok(());
         }
         if choice.description.contains("自然物") && choice.description.contains("消耗随机") {
-            return scrap::consume_by_kind(
+            pushes.extend(scrap::consume_by_kind(
                 pkg,
                 current,
                 scrap::Kind::Goods,
                 amount.max(1) as usize,
                 now,
                 Some(&choice.description),
-            );
+            )?);
+            return Ok(());
         }
     }
     if theme == "rogue_5" {
@@ -1196,14 +1199,13 @@ fn advance_after_exit(
             0
         };
         super::blackstream_difficulty::apply_floor_toll(pkg, current, player);
-        scrap::on_new_floor(state, pkg, current, now)?;
-        super::blackstream_relics::triggers::finish_cache(state, pkg, current, player, now)?;
-        let mut pushes = Vec::new();
+        let mut pushes = scrap::on_new_floor(state, pkg, current, now)?;
+        super::blackstream_relics::triggers::finish_cache(state, pkg, current, player, now, &mut pushes)?;
         if !recalled {
             super::blackstream_relic_archive::record_floor_clear(state, pkg, current, zone);
             pushes.extend(super::blackstream_expedition::on_new_floor(state, pkg, current, player, now)?);
         }
-        player["cursor"] = super::blackstream::enter_floor(state, pkg, current, next_zone, now, map_seed, extra, recalled, chased)?;
+        player["cursor"] = super::blackstream::enter_floor(state, pkg, current, next_zone, now, map_seed, extra, recalled, chased, &mut pushes)?;
         let entered = player["cursor"]["zone"].as_i64().unwrap_or(0);
         let id = current["map"]["zones"][entered.to_string()]["id"].as_str().unwrap_or_default();
         let id = if recalled && id == "zone_4" { "zone_4_1" } else { id }.to_owned();
@@ -1574,10 +1576,11 @@ fn select_choice_inner(
             state, pkg, &detail, &current, scene, choice, &data.next_scene, now,
         )? {
             let mut current = current;
-            apply_choice_cost(state, pkg, &theme, &mut current, &mut next_player, &data, now)?;
+            let mut push_messages = Vec::new();
+            apply_choice_cost(state, pkg, &theme, &mut current, &mut next_player, &data, now, &mut push_messages)?;
             next_player["pending"][pos] = draw;
             state.set_value(&["rlv2", "current", "player"], next_player)?;
-            return Ok(SelectChoiceOutcome::default());
+            return Ok(SelectChoiceOutcome { push_messages, ..Default::default() });
         }
         let kind = pkg.enum_name("enum__Torappu_RoguelikeGameChoiceType", data.ty);
         if matches!(kind, Some("GILD_COPPER" | "GILD_COPPER_ALL")) {
@@ -1618,7 +1621,7 @@ fn select_choice_inner(
         pending.splice(pos..pos, change.events);
         player["state"] = json!(if pending.is_empty() { "WAIT_MOVE" } else { "PENDING" });
         player["pending"] = json!(pending);
-        let after = super::blackstream::after_action(state, pkg, now, &mut current, &mut player)?;
+        let after = super::blackstream::after_action(state, pkg, now, &mut current, &mut player, &mut change.pushes)?;
         state.set_value(&["rlv2", "current", "player"], player)?;
         state.set_value(&["rlv2", "current", "inventory"], current["inventory"].take())?;
         state.set_value(&["rlv2", "current", "module"], current["module"].take())?;
@@ -1761,11 +1764,13 @@ fn select_choice_inner(
                 || matches!(choice, "choice_ro6_final1_8" | "choice_ro6_final1_10"))))
         {
             if grid_payment {
-                scrap::consume_by_kind(pkg, &mut current, scrap::Kind::Move, 1, now, None)?;
+                push_messages.extend(scrap::consume_by_kind(
+                    pkg, &mut current, scrap::Kind::Move, 1, now, None,
+                )?);
             } else if !grid_entry
                 && !super::caerula_story::choice_cost(&mut current, &mut player, choice)
                 && !super::sarkaz_story::uses_idea(choice) && !(phantom_node == 128 && super::phantom_battle::drama_id(&current) == 13) {
-                apply_choice_cost(state, pkg, &theme, &mut current, &mut player, &data, now)?;
+                apply_choice_cost(state, pkg, &theme, &mut current, &mut player, &data, now, &mut push_messages)?;
             }
             if theme == "rogue_2" {
                 let before = current["player"]["property"]["hp"]["current"].as_i64().unwrap_or(0);
@@ -2583,7 +2588,7 @@ fn select_choice_inner(
     player["state"] = json!(next_state);
     player["pending"] = Value::Array(pending);
     if theme == "rogue_6" {
-        map_changed |= super::blackstream::after_action(state, pkg, now, &mut current, &mut player)?;
+        map_changed |= super::blackstream::after_action(state, pkg, now, &mut current, &mut player, &mut push_messages)?;
     }
     if theme == super::sarkaz::THEME {
         map_changed |= current.get("map") != map_before.as_ref();

@@ -23400,10 +23400,11 @@ pub mod response {
     }
 
     /// /rlv2/expeditionChoice 的响应体（成功状态 200）。
-    pub fn rlv2_expedition_choice_body(result: i64, delta: &[u8]) -> Vec<u8> {
+    pub fn rlv2_expedition_choice_body(result: i64, delta: &[u8], push_message: Option<&[u8]>) -> Vec<u8> {
         body(&[
             ("result", Part::I64(result)),
             ("playerDataDelta", Part::Delta(delta)),
+            ("pushMessage", Part::OptionalJson(push_message)),
         ])
     }
 
@@ -23455,9 +23456,10 @@ pub mod response {
     }
 
     /// /rlv2/gridZone/emptyStep 的响应体（成功状态 200）。
-    pub fn rlv2_grid_zone_empty_step_body(delta: &[u8]) -> Vec<u8> {
+    pub fn rlv2_grid_zone_empty_step_body(delta: &[u8], push_message: Option<&[u8]>) -> Vec<u8> {
         body(&[
             ("playerDataDelta", Part::Delta(delta)),
+            ("pushMessage", Part::OptionalJson(push_message)),
         ])
     }
 
@@ -23484,9 +23486,10 @@ pub mod response {
     }
 
     /// /rlv2/gridZone/readStepZero 的响应体（成功状态 200）。
-    pub fn rlv2_grid_zone_read_step_zero_body(delta: &[u8]) -> Vec<u8> {
+    pub fn rlv2_grid_zone_read_step_zero_body(delta: &[u8], push_message: Option<&[u8]>) -> Vec<u8> {
         body(&[
             ("playerDataDelta", Part::Delta(delta)),
+            ("pushMessage", Part::OptionalJson(push_message)),
         ])
     }
 
@@ -23563,18 +23566,20 @@ pub mod response {
     }
 
     /// /rlv2/recruitAssistChar 的响应体（成功状态 200）。
-    pub fn rlv2_recruit_assist_char_body(chars: &[u8], delta: &[u8]) -> Vec<u8> {
+    pub fn rlv2_recruit_assist_char_body(chars: &[u8], delta: &[u8], push_message: Option<&[u8]>) -> Vec<u8> {
         body(&[
             ("chars", Part::Json(chars)),
             ("playerDataDelta", Part::Delta(delta)),
+            ("pushMessage", Part::OptionalJson(push_message)),
         ])
     }
 
     /// /rlv2/recruitChar 的响应体（成功状态 200）。
-    pub fn rlv2_recruit_char_body(chars: &[u8], delta: &[u8]) -> Vec<u8> {
+    pub fn rlv2_recruit_char_body(chars: &[u8], delta: &[u8], push_message: Option<&[u8]>) -> Vec<u8> {
         body(&[
             ("chars", Part::Json(chars)),
             ("playerDataDelta", Part::Delta(delta)),
+            ("pushMessage", Part::OptionalJson(push_message)),
         ])
     }
 

@@ -643,8 +643,9 @@ fn enter_first_floor(
     let unlocked = development::run_unlocked(state);
     let extra_ap = i64::from(buff_unlocked(unlocked.as_ref(), "rogue_6_outbuff_37"))
         + i64::from(current["game"]["mode"].as_str() == Some("MONTH_TEAM"));
+    let mut pushes = Vec::new();
     let cursor = blackstream::enter_floor(
-        state, pkg, current, 1, now, map_seed, extra_ap, false, false,
+        state, pkg, current, 1, now, map_seed, extra_ap, false, false, &mut pushes,
     )?;
     let zone = cursor["zone"].as_i64().ok_or_else(out_of_order)?;
     player["state"] = json!("WAIT_MOVE");
@@ -652,8 +653,9 @@ fn enter_first_floor(
     player["trace"] = json!([cursor]);
     player["cursor"] = cursor;
     training_effects::first_floor(state, pkg, current)?;
-    let mut pushes =
-        blackstream_relics::triggers::enter_floor(state, pkg, current, &mut player, "zone_1", now)?;
+    pushes.extend(
+        blackstream_relics::triggers::enter_floor(state, pkg, current, &mut player, "zone_1", now)?,
+    );
     blackstream_bands::on_enter_floor(state, pkg, current, &mut player, zone, false, now)?;
     pushes.extend(scrap::grant_floor_scrap(state, pkg, current, zone, now)?);
     crate::ext::ext_remove(state, OPENING_LEGACY)?;

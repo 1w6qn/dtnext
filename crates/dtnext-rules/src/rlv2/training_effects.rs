@@ -150,6 +150,7 @@ pub(super) fn after_recruit(
     player: &mut Value,
     result: &Value,
     now: i64,
+    pushes: &mut Vec<Value>,
 ) -> Result<(), RuleError> {
     let Some(theme) = current["game"]["theme"].as_str().map(str::to_owned) else {
         return Ok(());
@@ -199,10 +200,10 @@ pub(super) fn after_recruit(
                 continue;
             }
             if item == "rogue_6_max_weight" {
-                scrap::adjust_limit(current, count)?;
+                pushes.extend(scrap::adjust_limit(current, count)?);
             } else if scrap::kind(pkg, &item).is_some() {
                 for _ in 0..count {
-                    scrap::gain(state, pkg, current, &item, now)?;
+                    pushes.extend(scrap::gain(state, pkg, current, &item, now)?);
                 }
             }
         }

@@ -14,29 +14,29 @@ pub fn expedition_choice(
     now: i64,
     choice: Option<&str>,
     leave: bool,
-) -> Result<(), RuleError> {
+) -> Result<Vec<Value>, RuleError> {
     let mut current = state
         .get(&["rlv2", "current"])
         .ok_or_else(|| RuleError::bad_request("当前没有进行中的探索"))?;
     if current["game"]["theme"].as_str() == Some("rogue_2") {
-        return super::caerula_events::dispatch(state, pkg, current, choice, leave);
+        return super::caerula_events::dispatch(state, pkg, current, choice, leave).map(|()| Vec::new());
     }
     if current.pointer("/game/theme").and_then(Value::as_str) == Some(super::sami_story::THEME) {
         let detail = pkg.record(RLV2_TABLE, RLV2_DETAILS, super::sami_story::THEME)
             .ok_or_else(|| RuleError::internal("萨米主题缺失"))?;
-        return super::sami_story::expedition_choice(state, &detail, current, choice, leave);
+        return super::sami_story::expedition_choice(state, &detail, current, choice, leave).map(|()| Vec::new());
     }
     if current.pointer("/game/theme").and_then(Value::as_str) == Some("rogue_5") {
         let mut candidate = state.fork();
         super::jiyuan::expedition_choice(&mut candidate, pkg, current, choice, leave)?;
         *state = candidate;
-        return Ok(());
+        return Ok(Vec::new());
     }
     if current.pointer("/game/theme").and_then(Value::as_str) == Some(SARKAZ) {
         let mut candidate = state.fork();
         sarkaz_dispatch(&mut candidate, pkg, &mut current, choice, leave)?;
         *state = candidate;
-        return Ok(());
+        return Ok(Vec::new());
     }
     if current.pointer("/game/theme").and_then(Value::as_str) != Some(THEME) {
         return Err(RuleError::bad_request("当前主题尚不支持先行一步"));
@@ -102,12 +102,13 @@ pub fn expedition_choice(
     } else {
         "PENDING"
     });
-    if super::blackstream::after_action(state, pkg, now, &mut current, &mut player)? {
+    let mut pushes = Vec::new();
+    if super::blackstream::after_action(state, pkg, now, &mut current, &mut player, &mut pushes)? {
         state.set_value(&["rlv2", "current", "map"], current["map"].take())?;
         state.set_value(&["rlv2", "current", "module"], current["module"].take())?;
     }
     state.set_value(&["rlv2", "current", "player"], player)?;
-    Ok(())
+    Ok(pushes)
 }
 
 fn sarkaz_dispatch(
@@ -259,7 +260,8 @@ pub(super) fn on_new_floor(
             now,
             &format!("scout|{inst}"),
         ) {
-            scrap::gain(state, pkg, current, &id, now)?;
+            pushes.extend(scrap::gain(state, pkg, current, &id, now)?.into_iter()
+                .filter(|push| push["path"] == "rlv2ScrapLimit"));
             rewards.push(json!({"id":id,"count":1,"instId":""}));
         }
     }

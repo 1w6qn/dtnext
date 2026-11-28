@@ -99,6 +99,7 @@ pub(in crate::rlv2) fn prepare_nodes(
     zone_id: &str,
     nodes: &mut Map<String, Value>,
     seed: u64,
+    pushes: &mut Vec<Value>,
 ) {
     for effect in buffs(pkg, current, "map_gen_delta") {
         let reveal_all = effect
@@ -132,6 +133,7 @@ pub(in crate::rlv2) fn prepare_nodes(
             .collect();
         if let Some(node) = pick_n(seed, &candidates, 1).pop() {
             super::super::blackstream::attach(&mut nodes[&node], CACHE);
+            pushes.push(super::super::blackstream::buoy_appeared(CACHE));
         }
     }
 }
@@ -284,6 +286,7 @@ pub(in crate::rlv2) fn finish_cache(
     current: &mut Value,
     player: &mut Value,
     now: i64,
+    pushes: &mut Vec<Value>,
 ) -> Result<bool, RuleError> {
     let zone = player["cursor"]["zone"].as_i64().unwrap_or(0).to_string();
     let position = &player["cursor"]["position"];
@@ -310,12 +313,13 @@ pub(in crate::rlv2) fn finish_cache(
     else {
         return Ok(false);
     };
-    let _ = scrap::gain(state, pkg, current, &reward, now)?;
+    pushes.extend(scrap::gain(state, pkg, current, &reward, now)?);
     crate::ext::ext_set_i64(state, &path, 1)?;
     let tags = current["map"]["zones"][&zone]["nodes"][&id]["attach"]
         .as_array_mut()
         .expect("validated attachment list");
     tags.retain(|tag| tag.as_str() != Some(CACHE));
+    pushes.push(json!({"path":"rlv2NodeChange","payload":{"nodeList":[id]}}));
     scrap::save(state, current)?;
     Ok(true)
 }

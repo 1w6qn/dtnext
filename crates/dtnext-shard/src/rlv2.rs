@@ -549,9 +549,10 @@ impl ShardWorker {
                 )?;
                 tracing::info!(ticket_index, option_id, changed = outcome.changed, "rlv2 recruitChar");
                 let chars = serde_json::to_vec(&outcome.chars).unwrap_or_else(|_| b"[]".to_vec());
+                let pushes = rlv2_optional_push_bytes(&outcome.pushes);
                 let part = player.take_delta_part();
                 Ok((outcome.changed, ShardReply {
-                    bytes: Bytes::from(response::rlv2_recruit_char_body(&chars, part.as_bytes())),
+                    bytes: Bytes::from(response::rlv2_recruit_char_body(&chars, part.as_bytes(), pushes.as_deref())),
                     gzip: false,
                 }))
             },
@@ -638,9 +639,10 @@ impl ShardWorker {
                     &mut player.player, package, now, ticket_index, profession, assist_uid, assist_char_id,
                 )?;
                 let chars = serde_json::to_vec(&outcome.chars).unwrap_or_else(|_| b"[]".to_vec());
+                let pushes = rlv2_optional_push_bytes(&outcome.pushes);
                 let part = player.take_delta_part();
                 Ok((outcome.changed, ShardReply {
-                    bytes: Bytes::from(response::rlv2_recruit_assist_char_body(&chars, part.as_bytes())),
+                    bytes: Bytes::from(response::rlv2_recruit_assist_char_body(&chars, part.as_bytes(), pushes.as_deref())),
                     gzip: false,
                 }))
             },
@@ -1080,9 +1082,10 @@ impl ShardWorker {
         self.commit_prepared_request(uid, now, crate::persist::OP_RLV2_EXPEDITION_CHOICE,
             serde_json::json!({"choice":choice,"leave":leave}), |player, package| {
                 let package = package.ok_or_else(|| ShardError::internal("内容包未加载，无法处理先行一步"))?;
-                dtnext_rules::rlv2::expedition_choice(&mut player.player, package, now, choice, leave).map_err(ShardError::from)?;
+                let pushes = dtnext_rules::rlv2::expedition_choice(&mut player.player, package, now, choice, leave).map_err(ShardError::from)?;
+                let pushes = rlv2_optional_push_bytes(&pushes);
                 let part = player.take_delta_part();
-                Ok(ShardReply{bytes:Bytes::from(response::rlv2_expedition_choice_body(1, part.as_bytes())),gzip:false})
+                Ok(ShardReply{bytes:Bytes::from(response::rlv2_expedition_choice_body(1, part.as_bytes(), pushes.as_deref())),gzip:false})
         })
     }
 
@@ -1449,11 +1452,12 @@ impl ShardWorker {
             serde_json::json!({}),
             |player, package| {
                 let package = package.ok_or_else(|| ShardError::internal("内容包未加载，无法处理网格行动"))?;
-                dtnext_rules::rlv2::grid_empty_step(&mut player.player, package, now)
+                let pushes = dtnext_rules::rlv2::grid_empty_step(&mut player.player, package, now)
                     .map_err(ShardError::from)?;
+                let pushes = rlv2_optional_push_bytes(&pushes);
                 let part = player.take_delta_part();
                 Ok(ShardReply {
-                    bytes: Bytes::from(response::rlv2_grid_zone_empty_step_body(part.as_bytes())),
+                    bytes: Bytes::from(response::rlv2_grid_zone_empty_step_body(part.as_bytes(), pushes.as_deref())),
                     gzip: false,
                 })
             },
@@ -1472,18 +1476,23 @@ impl ShardWorker {
             serde_json::json!({}),
             |player, package| {
                 let package = package.ok_or_else(|| ShardError::internal("内容包未加载，无法确认网格行动"))?;
-                dtnext_rules::rlv2::grid_read_step_zero(&mut player.player, package, now)
+                let pushes = dtnext_rules::rlv2::grid_read_step_zero(&mut player.player, package, now)
                     .map_err(ShardError::from)?;
+                let pushes = rlv2_optional_push_bytes(&pushes);
                 let part = player.take_delta_part();
                 Ok(ShardReply {
                     bytes: Bytes::from(response::rlv2_grid_zone_read_step_zero_body(
-                        part.as_bytes(),
+                        part.as_bytes(), pushes.as_deref(),
                     )),
                     gzip: false,
                 })
             },
         )
     }
+}
+
+fn rlv2_optional_push_bytes(pushes: &[serde_json::Value]) -> Option<Vec<u8>> {
+    (!pushes.is_empty()).then(|| rlv2_push_bytes(pushes))
 }
 
 fn rlv2_push_bytes(pushes: &[serde_json::Value]) -> Vec<u8> {

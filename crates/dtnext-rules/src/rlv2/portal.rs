@@ -149,11 +149,11 @@ pub fn grid_move_and_battle_start(
     grid::move_and_battle_start(state, pkg, now, route, stage_id, squad, battle_id)
 }
 
-pub fn grid_empty_step(state: &mut PlayerState, pkg: &Package, now: i64) -> Result<(), RuleError> {
+pub fn grid_empty_step(state: &mut PlayerState, pkg: &Package, now: i64) -> Result<Vec<Value>, RuleError> {
     grid::empty_step(state, pkg, now)
 }
 
-pub fn grid_read_step_zero(state: &mut PlayerState, pkg: &Package, now: i64) -> Result<(), RuleError> {
+pub fn grid_read_step_zero(state: &mut PlayerState, pkg: &Package, now: i64) -> Result<Vec<Value>, RuleError> {
     grid::read_step_zero(state, pkg, now)
 }
 

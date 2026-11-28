@@ -80,6 +80,7 @@ pub(super) fn after_action(
     now: i64,
     current: &mut Value,
     player: &mut Value,
+    pushes: &mut Vec<Value>,
 ) -> Result<bool, RuleError> {
     if current.pointer("/game/theme").and_then(Value::as_str) != Some(THEME)
         || player.get("state").and_then(Value::as_str) != Some("WAIT_MOVE")
@@ -91,7 +92,7 @@ pub(super) fn after_action(
         return Ok(false);
     }
     super::portal::complete_domain_node(state, current, player)?;
-    let cache = super::blackstream_relics::triggers::finish_cache(state, pkg, current, player, now)?;
+    let cache = super::blackstream_relics::triggers::finish_cache(state, pkg, current, player, now, pushes)?;
     if current
             .pointer("/module/gridZone/stepRemain")
             .and_then(Value::as_i64)
@@ -383,6 +384,7 @@ pub(super) fn enter_floor(
     extra_ap: i64,
     recalled: bool,
     from_hunt: bool,
+    pushes: &mut Vec<Value>,
 ) -> Result<Value, RuleError> {
     let difficulty = DifficultyEffects::for_run(pkg, current);
     let route = route(current);
@@ -429,7 +431,7 @@ pub(super) fn enter_floor(
     if let Some(id) = layout.island_story.as_deref() {
         crate::ext::ext_set(state, &["rlv2", "portal", "pinnedScenes", &key, id], json!(FateScene::RedButton.id()))?;
     }
-    story::prepare_clues(state, current, nodes, floor, map_seed);
+    story::prepare_clues(state, current, nodes, floor, map_seed, pushes);
     if let Some((x, y)) = layout.fate_box {
         if let Some(fate) = effects::assign_fifth_floor_fate(nodes, &(100 * x + y).to_string(), layout.island_story.as_deref()) {
             if let Some((node, buoy)) = fate.marker(
@@ -438,6 +440,7 @@ pub(super) fn enter_floor(
                 false,
             ) {
                 attach(&mut nodes[node], buoy);
+                pushes.push(buoy_appeared(buoy));
             }
             crate::ext::ext_set(state, effects::FATE_PRIVATE_PATH, json!(fate))?;
         }
@@ -486,7 +489,7 @@ pub(super) fn enter_floor(
     let zone_id = if recalled && floor == 4 { "zone_4_1".to_owned() }
         else if floor == 6 && route == Rogue6Route::Replicate { "zone_7".to_owned() }
         else { format!("zone_{floor}") };
-    super::blackstream_relics::triggers::prepare_nodes(pkg, current, &zone_id, nodes, map_seed);
+    super::blackstream_relics::triggers::prepare_nodes(pkg, current, &zone_id, nodes, map_seed, pushes);
     if recalled {
         for branch in ["relicCache", "relicShopNodes"] {
             crate::ext::ext_remove(state, &["rlv2", "run", branch, &key])?;
@@ -640,26 +643,31 @@ pub(super) fn fifth_floor_scene(
     Some(fate(state)?.scene(node)?.id())
 }
 
+pub(super) fn buoy_appeared(id: &str) -> Value {
+    json!({"path":"rlv2GotNodeBuoy","payload":{"id":id}})
+}
+
 pub(super) fn mark_fate(
     state: &mut PlayerState,
     current: &mut Value,
-) -> Result<Option<Value>, RuleError> {
+    pushes: &mut Vec<Value>,
+) -> Result<bool, RuleError> {
     let Some(fate) = fate(state) else {
-        return Ok(None);
+        return Ok(false);
     };
     let Some((id, buoy)) = fate.marker(false, true) else {
-        return Ok(None);
+        return Ok(false);
     };
     let node = current
         .pointer_mut(&format!("/map/zones/1004/nodes/{id}"))
         .ok_or_else(|| RuleError::internal("目标命运节点缺失"))?;
     if node["attach"].as_array().is_some_and(|tags| tags.iter().any(|tag| tag.as_str() == Some(buoy))) {
-        return Ok(None);
+        return Ok(false);
     }
     attach(node, buoy);
-    Ok(Some(
-        json!({"path":"rlv2NodeChange","payload":{"nodeList":[id]}}),
-    ))
+    pushes.push(json!({"path":"rlv2NodeChange","payload":{"nodeList":[id]}}));
+    pushes.push(buoy_appeared(buoy));
+    Ok(true)
 }
 
 pub(super) fn active_weather(current: &Value, zone: i64) -> Weather {
