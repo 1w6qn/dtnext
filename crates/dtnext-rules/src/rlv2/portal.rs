@@ -124,7 +124,7 @@ pub fn grid_move_and_battle_start(
     squad: &Value,
     battle_id: &str,
 ) -> Result<Vec<Value>, RuleError> {
-    let hunt = super::blackstream::hunt_waiting(state);
+    let hunt = super::blackstream_mechanics::hunt_waiting(state);
     let queued = state.get(&["rlv2", "current", "player", "pending"])
         .and_then(|pending| pending.pointer("/0/content/battle/state").and_then(Value::as_i64))
         == Some(0);
@@ -136,7 +136,7 @@ pub fn grid_move_and_battle_start(
         if !same_node { return Err(RuleError::bad_request("待战斗事件不能移动至其它节点")); }
         let mut candidate = state.fork();
         if hunt {
-            super::blackstream::start_hunt(&mut candidate, now, stage_id, Some(battle_id))?;
+            super::blackstream_mechanics::start_hunt(&mut candidate, now, stage_id, Some(battle_id))?;
             super::mercenary::record_squad(&mut candidate, squad)?;
             super::blackstream_battle::prepare(&mut candidate, pkg, squad)?;
         } else {

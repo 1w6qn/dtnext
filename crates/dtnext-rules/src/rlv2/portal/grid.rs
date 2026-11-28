@@ -708,7 +708,7 @@ pub(in crate::rlv2) fn enter(
     cursor.insert("position".into(), json!({ "x": start_x, "y": start_y }));
     reveal_walkable_from_cursor(state, &mut current_candidate, &player_candidate["cursor"]);
 
-    crate::rlv2::blackstream::discover_domain(state, "buff", &variation)?;
+    crate::rlv2::blackstream_mechanics::discover_domain(state, "buff", &variation)?;
     crate::ext::ext_set(state, PORTAL_PATH, portal)?;
     *current = current_candidate;
     *player = player_candidate;
@@ -1244,7 +1244,7 @@ fn prepare_route(
         .or_else(|| node_kind(map_node, grid_node))
         .ok_or_else(|| RuleError::bad_request("目标网格节点类型无效"))?;
     if vehicle.as_ref().is_some_and(|move_| move_.change_kind.is_some())
-        && crate::rlv2::blackstream::active_weather(current, zone).is_eye(last)
+        && crate::rlv2::blackstream_mechanics::active_weather(current, zone).is_eye(last)
     {
         return Err(RuleError::bad_request("不能改写实托邦的理想源节点"));
     }
@@ -1420,7 +1420,7 @@ pub(crate) fn reveal_walkable_from_cursor(
     if current["game"]["theme"] != "rogue_6" || !current["map"].is_object() {
         return Vec::new();
     }
-    let weather = crate::rlv2::blackstream::active_weather(current, zone);
+    let weather = crate::rlv2::blackstream_mechanics::active_weather(current, zone);
     let mut map = current["map"].take();
     let revealed = reveal_walkable(
         state,
@@ -1499,7 +1499,7 @@ fn finish_grid_route(
     let module_key = &plan.module_key;
     let zone = plan.zone;
     let ordinary_zone = (1000..=1005).contains(&zone);
-    let mut weather = crate::rlv2::blackstream::active_weather(&current, zone);
+    let mut weather = crate::rlv2::blackstream_mechanics::active_weather(&current, zone);
     let last = plan.destination_id();
     let landing = plan.tunnel_exit.as_deref().unwrap_or(last);
     let radius = dynamics::view_radius(state, pkg, &current) + 1;
@@ -1725,7 +1725,7 @@ fn finish_grid_route(
             .map(|vehicle| vehicle.inst_id.as_str()),
     )?;
     if ordinary_zone {
-        crate::rlv2::blackstream::weather_move(
+        crate::rlv2::blackstream_mechanics::weather_move(
             pkg,
             &mut current,
             &mut player,
@@ -1769,7 +1769,7 @@ fn finish_grid_route(
     }
     pushes.push(json!({"path":"rlv2NodeArrive","payload":{"nodeType":plan.kind}}));
     pushes.push(json!({"path":"rlv2NodeChange","payload":{"nodeList":changed}}));
-    crate::rlv2::blackstream::after_action(state, pkg, now, &mut current, &mut player, &mut pushes)?;
+    crate::rlv2::blackstream_mechanics::after_action(state, pkg, now, &mut current, &mut player, &mut pushes)?;
     scrap::removal_delta(state, &current)?;
     state.set_value(&["rlv2", "current", "map"], current["map"].take())?;
     state.set_value(&["rlv2", "current", "module"], current["module"].take())?;
@@ -2053,7 +2053,7 @@ pub(crate) fn empty_step(
     super::super::run_counter_add(&mut candidate, &["emptySteps"], 1);
     crate::rlv2::training::spent(&mut candidate, &current, "moveAp", 1)?;
     let mut pushes = Vec::new();
-    if crate::rlv2::blackstream::after_action(&mut candidate, pkg, now, &mut current, &mut player, &mut pushes)?
+    if crate::rlv2::blackstream_mechanics::after_action(&mut candidate, pkg, now, &mut current, &mut player, &mut pushes)?
     {
         candidate.set_value(&["rlv2", "current", "map"], current["map"].take())?;
         candidate.set_value(&["rlv2", "current", "player"], player)?;
@@ -2094,7 +2094,7 @@ pub(crate) fn read_step_zero(
         "WAIT_MOVE"
     });
     let mut pushes = Vec::new();
-    if crate::rlv2::blackstream::after_action(&mut candidate, pkg, now, &mut current, &mut player, &mut pushes)?
+    if crate::rlv2::blackstream_mechanics::after_action(&mut candidate, pkg, now, &mut current, &mut player, &mut pushes)?
     {
         candidate.set_value(&["rlv2", "current", "map"], current["map"].take())?;
     }

@@ -108,7 +108,7 @@ pub(super) fn record_battle_squad(
     {
         return Ok(());
     }
-    let ids = super::jiyuan::squad_members(squad);
+    let ids = super::jiyuan_mechanics::squad_members(squad);
     let Some(troop) = state.get(&["rlv2", "current", "troop", "chars"]) else {
         return Ok(());
     };

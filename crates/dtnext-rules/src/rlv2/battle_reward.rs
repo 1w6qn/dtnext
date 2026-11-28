@@ -94,8 +94,8 @@ pub(super) fn append_recruit_ticket_rewards(
         return Ok(());
     };
     let mut pool = super::recruit::battle_recruit_ticket_pool(detail, theme);
-    if theme == super::sarkaz::THEME {
-        let current = super::sarkaz::current(state)?;
+    if theme == super::sarkaz_mechanics::THEME {
+        let current = super::sarkaz_mechanics::current(state)?;
         super::sarkaz_challenge::filter_tickets(&current, &mut pool);
     }
     if pool.is_empty() {
@@ -308,7 +308,7 @@ pub(super) fn grant_reward_item(
             if phantom_exploring && count > 0 {
                 run_counter_add(state, &["goldGained"], count);
             }
-            if theme == super::sarkaz::THEME && count > 0 {
+            if theme == super::sarkaz_mechanics::THEME && count > 0 {
                 run_counter_add(state, &["sarkaz", "goldGained"], count);
             }
             if theme == "rogue_2" && count > 0
@@ -474,7 +474,7 @@ pub(super) fn grant_reward_item(
                 }
             } else {
                 gain_exploration_relic(state, pkg, current, theme, id, now)?;
-                if theme == super::sarkaz::THEME && count > 0 {
+                if theme == super::sarkaz_mechanics::THEME && count > 0 {
                     pushes.extend(super::sarkaz_relics::on_gain(
                         state, pkg, detail, current, player, id, now,
                     )?);
@@ -485,7 +485,7 @@ pub(super) fn grant_reward_item(
                     super::jiyuan_copper::pacify(state, pkg, current)?;
                 }
                 if theme == "rogue_5" && count > 0 {
-                    super::jiyuan::on_story_relic(current, player, id);
+                    super::jiyuan_mechanics::on_story_relic(current, player, id);
                 }
                 if theme == "rogue_1" && count > 0 {
                     if phantom_exploring {
@@ -567,7 +567,7 @@ pub(super) fn grant_reward_item(
                     }
                 }
             }
-            if count > 0 && theme != super::sarkaz::THEME {
+            if count > 0 && theme != super::sarkaz_mechanics::THEME {
                 let mut troop = current
                     .get("troop")
                     .cloned()
@@ -662,9 +662,9 @@ pub(super) fn grant_reward_item(
                 gain_sami_totem(state, pkg, current, id, now)?;
             }
         }
-        "FRAGMENT" if theme == super::sarkaz::THEME => {
+        "FRAGMENT" if theme == super::sarkaz_mechanics::THEME => {
             for _ in 0..count.max(0) {
-                super::sarkaz::add_fragment(state, pkg, current, id, now)?;
+                super::sarkaz_mechanics::add_fragment(state, pkg, current, id, now)?;
             }
         }
         "ACTIVE_TOOL" if theme == "rogue_1" && count > 0 => {
@@ -676,10 +676,10 @@ pub(super) fn grant_reward_item(
             add_active_tool(current, id, now);
             run_counter_add(state, &["activeTools"], 1);
         }
-        "MAX_WEIGHT" if theme == super::sarkaz::THEME => {
-            super::sarkaz::limit_bonus(current, count);
+        "MAX_WEIGHT" if theme == super::sarkaz_mechanics::THEME => {
+            super::sarkaz_mechanics::limit_bonus(current, count);
         }
-        "ABSTRACT_DISASTER" if theme == super::sarkaz::THEME => {
+        "ABSTRACT_DISASTER" if theme == super::sarkaz_mechanics::THEME => {
             pushes.extend(super::sarkaz_era::clear(state, pkg, current)?);
         }
         "ACTIVE_TOOL" if theme == "rogue_2" && count > 0 => {
@@ -1050,7 +1050,7 @@ fn finish_battle_reward_inner(
 
     if theme == "rogue_6" {
         map_changed |=
-            super::blackstream::after_action(state, pkg, now, &mut current, &mut player, &mut pushes)?;
+            super::blackstream_mechanics::after_action(state, pkg, now, &mut current, &mut player, &mut pushes)?;
     }
     current["player"] = player.clone();
     state.set_value(&["rlv2", "current", "player"], player)?;
@@ -1069,7 +1069,7 @@ fn finish_battle_reward_inner(
             state.set_value(&["rlv2", "current", "inventory"], current["inventory"].clone())?;
         }
     }
-    if theme == super::sarkaz::THEME {
+    if theme == super::sarkaz_mechanics::THEME {
         for (section, before) in [
             ("module", module_before.as_ref()),
             ("inventory", inventory_before.as_ref()),

@@ -123,7 +123,7 @@ fn pick_recruit_tickets(
     pool_config: Option<&RunPoolConfig>,
 ) -> Vec<String> {
     let _ = pkg;
-    if theme == super::sarkaz::THEME {
+    if theme == super::sarkaz_mechanics::THEME {
         if let Some(tickets) = super::sarkaz_challenge::initial_tickets(select) {
             return tickets.into_iter().map(str::to_owned).collect();
         }
@@ -1697,7 +1697,7 @@ fn recruit_assist_char_inner(
         current["inventory"].clone(),
     )?;
     state.set_value(&["rlv2", "current", "troop"], current["troop"].clone())?;
-    super::sarkaz::refresh_troop(state, pkg)?;
+    super::sarkaz_mechanics::refresh_troop(state, pkg)?;
     scrap::on_recruit(state)?;
     super::training::recruit(state, &current, &result, candle)?;
     super::collection::recruit(state, pkg, now, assist_char_id)?;
@@ -2453,8 +2453,8 @@ fn activate_recruit_ticket_in_current(
         ensure_recruit_pending(state, &mut current["player"], id)?;
         return Ok(true);
     }
-    if theme == "rogue_5" && ticket_id == super::jiyuan::BORROW_TICKET {
-        let choices = super::jiyuan::candle_candidates(&current);
+    if theme == "rogue_5" && ticket_id == super::jiyuan_mechanics::BORROW_TICKET {
+        let choices = super::jiyuan_mechanics::candle_candidates(&current);
         ticket["state"] = json!(1);
         ticket["list"] = json!(choices);
         ticket["result"] = Value::Null;
@@ -2920,7 +2920,7 @@ fn recruit_char_inner(
         return Ok(RecruitOutcome::empty());
     };
     let candle_only = current["game"]["theme"].as_str() == Some("rogue_5")
-        && ticket["id"].as_str() == Some(super::jiyuan::BORROW_TICKET);
+        && ticket["id"].as_str() == Some(super::jiyuan_mechanics::BORROW_TICKET);
     let cure_only = current["game"]["theme"].as_str() == Some("rogue_2")
         && ticket["id"].as_str() == Some("rogue_2_custom_ticket_purify");
     let custom_only = candle_only || cure_only;
@@ -2948,13 +2948,13 @@ fn recruit_char_inner(
             .to_owned();
         let Some(ch) = current["troop"]["chars"]
             .get(&inst)
-            .filter(|ch| ch["charId"] == result["charId"] && !super::jiyuan::candled(ch))
+            .filter(|ch| ch["charId"] == result["charId"] && !super::jiyuan_mechanics::candled(ch))
         else {
             return Ok(RecruitOutcome::empty());
         };
         result = ch.clone();
-        super::jiyuan::set_candle(&mut result);
-        super::jiyuan::borrow_candle(state)?;
+        super::jiyuan_mechanics::set_candle(&mut result);
+        super::jiyuan_mechanics::borrow_candle(state)?;
         run_counter_add(state, &["candledChars"], 1);
         Some(inst)
     } else if upgrade {
@@ -3146,7 +3146,7 @@ fn recruit_char_inner(
     state.set_value(&["rlv2", "current", "player"], player)?;
     state.set_value(&["rlv2", "current", "inventory"], inventory)?;
     state.set_value(&["rlv2", "current", "troop"], troop)?;
-    super::sarkaz::refresh_troop(state, pkg)?;
+    super::sarkaz_mechanics::refresh_troop(state, pkg)?;
     finish_ticket_recruit_effects(state, ticket_index, Some(option_id), true)?;
     if !custom_only && !upgrade {
         scrap::on_recruit(state)?;
@@ -3216,7 +3216,7 @@ fn close_recruit_ticket_inner(state: &mut PlayerState, id: &str) -> Result<bool,
     recruit.insert(id.to_string(), ticket);
     finish_ticket_recruit_effects(state, id, None, false)?;
     inventory["recruit"] = Value::Object(recruit);
-    let borrowed = inventory["recruit"][id]["id"].as_str() == Some(super::jiyuan::BORROW_TICKET);
+    let borrowed = inventory["recruit"][id]["id"].as_str() == Some(super::jiyuan_mechanics::BORROW_TICKET);
     state.set_value(&["rlv2", "current", "inventory"], inventory)?;
     if strict_initial
         || (stashed && matches!(theme, Some("rogue_5" | "rogue_6")))

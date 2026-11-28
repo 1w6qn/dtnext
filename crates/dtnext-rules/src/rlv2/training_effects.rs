@@ -385,7 +385,7 @@ pub(super) fn battle_runes(
     }
     if theme == "rogue_5" {
         runes.extend(super::development::jiyuan_battle_runes(state, pkg));
-        runes.extend(super::jiyuan::ending_runes(state, pkg, &current, zone).into_iter().map(rune));
+        runes.extend(super::jiyuan_mechanics::ending_runes(state, pkg, &current, zone).into_iter().map(rune));
     }
     if theme != "rogue_5" || !super::mercenary::in_troop(&current, RADIAN, false) {
         return runes;

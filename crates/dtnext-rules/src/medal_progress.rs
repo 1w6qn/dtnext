@@ -409,18 +409,18 @@ fn load_rlv2(state: &mut PlayerState) -> HashMap<String, Rlv2Theme> {
             }
         }
         if theme == "rogue_4" {
-            if let Some(grade) = crate::rlv2::sarkaz_progress::best_normal_grade(&entry) {
+            if let Some(grade) = crate::rlv2::sarkaz::progress::best_normal_grade(&entry) {
                 row.ending_grade.insert("NORMAL".into(), grade);
             }
         }
         if theme == "rogue_2" {
-            if let Some(grade) = crate::rlv2::caerula_progress::best_normal_grade(&entry) {
+            if let Some(grade) = crate::rlv2::caerula::progress::best_normal_grade(&entry) {
                 row.ending_grade.insert("NORMAL".into(), grade);
             }
         }
         if theme == "rogue_6" {
             for mode in ["NORMAL", "MONTH_TEAM"] {
-                let endings = crate::rlv2::blackstream_progress::ending_clears(state, &entry, mode);
+                let endings = crate::rlv2::blackstream::progress::ending_clears(state, &entry, mode);
                 if let Some(grade) = endings.values().map(|ending| ending.grade).max() {
                     row.ending_grade.insert(mode.into(), grade);
                 }
@@ -2208,7 +2208,7 @@ fn evaluate_progress(
                 row.stage_sum.max(counter_progress(ctx, state, template, param, target)
                     .and_then(progress_pair).map(|(value, _)| value).unwrap_or(0))
             } else if theme == "rogue_2" {
-                row.stage_sum.max(crate::rlv2::caerula_progress::progress(state, "passedNodes"))
+                row.stage_sum.max(crate::rlv2::caerula::progress::progress(state, "passedNodes"))
             } else {
                 row.stage_sum
             };
@@ -2243,12 +2243,12 @@ fn evaluate_progress(
                 "Rlv2Recruit" => ("recruits", param_num(param, 1, 0)),
                 _ => ("highmoreWins", param_num(param, 3, 0)),
             };
-            (target > 0).then(|| (crate::rlv2::caerula_progress::progress(state, key), target))
+            (target > 0).then(|| (crate::rlv2::caerula::progress::progress(state, key), target))
         }
         "Rlv2UnlockBand" if param.first().is_some_and(|theme| theme == "rogue_2") => {
             let band = state.get(&["rlv2", "outer", "rogue_2", "collect", "band"])?;
             let count = band.as_object()?.iter().filter(|(id, row)| {
-                crate::rlv2::caerula_progress::conditionally_unlocked_band(id)
+                crate::rlv2::caerula::progress::conditionally_unlocked_band(id)
                     && row["state"].as_i64() == Some(1)
             }).count();
             Some((count as i64, param_num(param, 1, 0)))
@@ -3571,11 +3571,11 @@ pub(crate) fn settle_rl04_medals(
     let fixed_chars = record["troopChars"].as_array().into_iter().flatten()
         .filter(|character| character["type"].as_str() == Some("MONTHLY")).count() as i64;
     let counters = [
-        ("PermUpgrade", crate::rlv2::sarkaz_progress::run_count(state, "permUpgrade")),
-        ("UseAlchemy", crate::rlv2::sarkaz_progress::run_count(state, "alchemy")),
+        ("PermUpgrade", crate::rlv2::sarkaz::progress::run_count(state, "permUpgrade")),
+        ("UseAlchemy", crate::rlv2::sarkaz::progress::run_count(state, "alchemy")),
         ("Rlv2Recruit", count("cntRecruitChar").saturating_sub(fixed_chars)),
-        ("Rlv2PassZone", crate::rlv2::sarkaz_progress::run_count(state, "passedZone3")),
-        ("Rlv2FinishBattleWithSpecChar", crate::rlv2::sarkaz_progress::run_count(state, "tinmanWins")),
+        ("Rlv2PassZone", crate::rlv2::sarkaz::progress::run_count(state, "passedZone3")),
+        ("Rlv2FinishBattleWithSpecChar", crate::rlv2::sarkaz::progress::run_count(state, "tinmanWins")),
         ("Rlv2PassNode", passed_nodes),
     ];
     for (template, delta) in counters {

@@ -41,7 +41,7 @@ fn theme_developments<'a>(pkg: &'a Package, theme: &str) -> Option<List<'a>> {
     match theme {
         "rogue_1" => pkg.root_record(RLV2_TABLE, "clz_Torappu_RoguelikeTopicTable")?
             .table("CustomizeData")?.table("Rl01")?.list("Developments"),
-        super::sarkaz::THEME => sarkaz_development(pkg)?.list("Developments"),
+        super::sarkaz_mechanics::THEME => sarkaz_development(pkg)?.list("Developments"),
         "rogue_2" => pkg.root_record(RLV2_TABLE, "clz_Torappu_RoguelikeTopicTable")?
             .table("CustomizeData")?.table("Rl02")?.list("Developments"),
         "rogue_3" => sami(pkg)?.list("Developments"),
@@ -58,7 +58,7 @@ pub(super) fn sarkaz_development(pkg: &Package) -> Option<Record<'_>> {
 }
 
 pub(super) fn sarkaz_battle_runes(pkg: &Package, unlocked: Option<&Value>) -> Vec<Value> {
-    development_runes(|key| theme_display_values(pkg, super::sarkaz::THEME, unlocked, key).sum())
+    development_runes(|key| theme_display_values(pkg, super::sarkaz_mechanics::THEME, unlocked, key).sum())
 }
 
 pub(super) fn sami(pkg: &Package) -> Option<Record<'_>> {
@@ -356,7 +356,7 @@ pub fn unlock_buff(
     buff_id: &str,
     now: i64,
 ) -> Result<bool, RuleError> {
-    if !matches!(theme, "rogue_1" | "rogue_2" | "rogue_3" | super::sarkaz::THEME | "rogue_5" | THEME) || current_theme(state).is_some() {
+    if !matches!(theme, "rogue_1" | "rogue_2" | "rogue_3" | super::sarkaz_mechanics::THEME | "rogue_5" | THEME) || current_theme(state).is_some() {
         return Ok(false);
     }
     let Some(list) = theme_developments(pkg, theme) else {
