@@ -1432,7 +1432,12 @@ function M:Refresh(force)
   if M.selected=='maa' and not maaRecords then
     local maa=(DTNEXT_PLUGINS or {}).maa
     local job=maa and maa:fightView()
-    if job and job.status~='idle' then
+    local recruit=maa and maa:recruitStatus()
+    if recruit and recruit.status~='idle' and (not job or job.status~='running') then
+      local names={running='运行中',completed='已完成',error='已停止',stopped='已停止'}
+      text(M.detailStatus,string.format('公招 %s  ·  %d/%d  %s',names[recruit.status] or recruit.status,
+        recruit.processed or 0,recruit.total or 0,compact(recruit.message or '',80)))
+    elseif job and job.status~='idle' then
       local names={running='运行中',completed='已完成',error='已停止',stopped='已停止'}
       text(M.detailStatus,string.format('原生代理 %s  ·  %d/%d  %s',names[job.status] or job.status,
         job.completed or 0,job.total or 0,compact(job.message or job.stageId or '',80)))

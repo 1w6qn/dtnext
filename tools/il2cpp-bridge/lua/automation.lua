@@ -279,7 +279,7 @@ local function recruitToggle(context,view)
   end
   fail('the client has no native recruitment tag toggle entry')
 end
-local function recruitRequest(context)
+local function recruitRequest(context,expectedSeconds)
   local bean=context.bean
   if not bean or type(get(bean,'ParseNormalGachaRequest'))~='function' then return nil end
   local ok,request=pcall(function() return bean:ParseNormalGachaRequest() end)
@@ -291,15 +291,29 @@ local function recruitRequest(context)
     local value=tonumber(get(list,index))
     if value~=nil then tags[#tags+1]=value end
   end
-  return {slotId=get(request,'slotId'),durationSeconds=(tonumber(get(request,'duration')) or 0)/1000,
+  local raw=tonumber(get(request,'duration'))
+  -- The native config uses milliseconds; the server contract uses seconds.
+  local seconds=raw==expectedSeconds and raw or (raw and raw/1000)
+  return {slotId=get(request,'slotId'),durationSeconds=seconds,
     tagIds=array(tags),specialTagId=get(request,'specialTagId')}
 end
-handlers.recruit_auto=function(p)
+local function recruitAuto(p,expected)
   fields(p,{dryRun=true,durationSeconds=true,minRarity=true})
   local dryRun=bool(p.dryRun,'dryRun',true)
   local duration=integer(p.durationSeconds,3600,32400,'durationSeconds',32400)
   local minRarity=integer(p.minRarity,3,6,'minRarity',4)
-  local context=recruitRefresh()
+  local function current()
+    local c=recruitRefresh()
+    if expected and (c.owner~=expected.owner or c.bean~=expected.bean or c.slotId~=expected.slotId
+      or #c.tagIds~=#expected.tagIds) then fail('recruitment slot changed before submission') end
+    if expected then
+      for i,id in ipairs(expected.tagIds) do
+        if c.tagIds[i]~=id then fail('recruitment tags changed before submission') end
+      end
+    end
+    return c
+  end
+  local context=current()
   if context.unsupportedReason then fail(context.unsupportedReason) end
   local source=DTNEXT_RECRUIT_SOURCE; local calculator=DTNEXT_RECRUIT_CALCULATOR
   if not source or type(source.load)~='function' or not calculator or type(calculator.calculate)~='function' then
@@ -348,7 +362,7 @@ handlers.recruit_auto=function(p)
     local bean=context.bean
     if type(get(bean,'ModifyTime'))~='function' then fail('the client has no native recruitment duration entry') end
     safeCall('adjust recruitment duration',bean.ModifyTime,bean,(duration-context.durationSeconds)*1000)
-    context=recruitRefresh()
+    context=current()
     if context.durationSeconds~=duration then
       fail('recruitment duration was not accepted: current '..tostring(context.durationSeconds)..' seconds')
     end
@@ -357,31 +371,47 @@ handlers.recruit_auto=function(p)
   for _,view in ipairs(context.tagViews or {}) do
     if view.selected and not target[tostring(view.tagId)] then recruitToggle(context,view) end
   end
-  context=recruitRefresh()
+  context=current()
   for _,view in ipairs(context.tagViews or {}) do
     if not view.selected and target[tostring(view.tagId)] then recruitToggle(context,view) end
   end
-  context=recruitRefresh()
+  context=current()
   local actual=recruitSelected(context); local actualSet=recruitTagSet(actual)
   if #actual~=#targetIds then fail('recruitment tag count did not match; nothing was submitted') end
   for _,id in ipairs(targetIds) do
     if not actualSet[tostring(id)] then fail('recruitment tag selection did not apply; nothing was submitted') end
   end
   local bean=context.bean
-  if type(get(bean,'CheckResourceToBuild'))=='function' then
-    local ok,reason=pcall(function() return bean:CheckResourceToBuild() end)
-    if not ok then fail('cannot verify recruitment resources: '..tostring(reason)) end
-    if type(reason)=='string' and reason~='' then fail('recruitment resources are insufficient: '..reason) end
+  local check=get(bean,'CheckResourceToBuild')
+  if type(check)~='function' then fail('the client has no native recruitment resource check') end
+  local reason=safeCall('verify recruitment resources',check,bean)
+  if type(reason)~='string' then fail('native recruitment resource check returned an unexpected value') end
+  if reason~='' then fail('recruitment resources are insufficient: '..reason) end
+  output.request=recruitRequest(context,duration)
+  local request=output.request
+  local specialTag=request and tonumber(request.specialTagId)
+  if not request or request.slotId~=context.slotId or request.durationSeconds~=duration
+    or (specialTag~=0 and specialTag~=-1) or #request.tagIds~=#targetIds then
+    fail('native recruitment request does not match the plan; nothing was submitted')
   end
-  output.request=recruitRequest(context)
+  local requestTags=recruitTagSet(request.tagIds)
+  for _,id in ipairs(targetIds) do
+    if not requestTags[tostring(id)] then fail('native recruitment request has unexpected tags') end
+  end
   local confirm=get(context.owner,'EventOnConfirmClick')
   if type(confirm)~='function' then fail('the client has no native recruitment start entry') end
   safeCall('start recruitment',context.owner.EventOnConfirmClick,context.owner)
   output.started=true
   output.confirmed=get(bean,'isConfirmed')==true
-  output.note='The native start entry was invoked; verify the slot with recruit_state.'
+  output.note='The native start entry was invoked; verify the slot state.'
   return output
 end
+handlers.recruit_auto=function(p)
+  local hub=(DTNEXT_PLUGINS or {}).maa
+  if p.dryRun==false and hub and hub:recruitBusy() then fail('a native recruitment queue is running') end
+  return recruitAuto(p)
+end
+function A.recruitPlan(p,expected) return recruitAuto(p,expected) end
 local storyPrevious,storyOwner=nil,nil
 local function storyController()
   local ok,value=pcall(function() return CS.Torappu.AVG.AVGController.instanceOrNull end)
@@ -835,7 +865,7 @@ local maaTaskKinds={'Fight','Award','Recruit','Mall','Depot','OperBox'}
 handlers.maa_capabilities=function(p)
   fields(p,{})
   return {tasks=array(maaTaskKinds),copilot=true,
-    scope={Fight='current_stage_native_proxy',Award='individual_native_claims',Recruit='current_slot',Mall='open_credit_shop_only',Depot='native_inventory',OperBox='native_roster'}}
+    scope={Fight='current_stage_native_proxy',Award='individual_native_claims',Recruit='native_slot_queue_and_current_slot',Mall='open_credit_shop_only',Depot='native_inventory',OperBox='native_roster'}}
 end
 local function nativeRows(dict,callback)
   if not dict then fail('native collection is not available') end
@@ -976,8 +1006,28 @@ handlers.maa_task=function(p)
     end
     fail('Award requires kind daily, weekly, main, mail or checkin')
   elseif task=='Recruit' then
-    fields(p,{task=true,dryRun=true,durationSeconds=true,minRarity=true})
-    return handlers.recruit_auto({dryRun=p.dryRun,durationSeconds=p.durationSeconds,minRarity=p.minRarity})
+    local opts={dryRun=p.dryRun,durationSeconds=p.durationSeconds,minRarity=p.minRarity}
+    if p.action==nil then
+      fields(p,{task=true,dryRun=true,durationSeconds=true,minRarity=true})
+      return handlers.recruit_auto(opts)
+    end
+    if p.action=='batch_start' then
+      fields(p,{task=true,action=true,dryRun=true,durationSeconds=true,minRarity=true,maxSlots=true})
+      opts.dryRun=bool(p.dryRun,'dryRun',true)
+      opts.durationSeconds=integer(p.durationSeconds,3600,32400,'durationSeconds',32400)
+      opts.minRarity=integer(p.minRarity,3,6,'minRarity',4)
+      opts.maxSlots=integer(p.maxSlots,1,16,'maxSlots',16)
+    elseif p.action=='collect' or p.action=='expedite' then
+      fields(p,{task=true,action=true,slotId=true})
+      opts.slotId=integer(p.slotId,0,15,'slotId')
+      if opts.slotId==nil then fail('slotId is required') end
+    elseif p.action=='slots' or p.action=='status' or p.action=='batch_stop' or p.action=='refresh' then
+      fields(p,{task=true,action=true})
+    else fail('unknown Recruit action') end
+    local item=plugin('maa','recruitAction')
+    local result,reason=item:recruitAction(p.action,opts)
+    if not result then fail(reason or 'native Recruit rejected') end
+    return result
   end
   fail('unsupported native MAA task: '..tostring(task))
 end

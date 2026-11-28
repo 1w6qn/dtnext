@@ -213,7 +213,7 @@ local function component(owner,kind)
 end
 local function prepare()
   local R=CS.Torappu.UI.Recruit
-  for _,t in ipairs({R.RecruitBuildConfigState,R.RecruitBuildConfigStateBean,R.BuildConfigTimeViewModel,
+  for _,t in ipairs({CS.Torappu.UI.State,R.RecruitBuildConfigState,R.RecruitBuildConfigStateBean,R.BuildConfigTimeViewModel,
     R.BuildConfigTagGroupViewModel,R.BuildConfigTagViewModel,R.RecruitBuildConfigCostView}) do B.privateAccess(t) end
   return R
 end

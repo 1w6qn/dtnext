@@ -10,19 +10,32 @@ F8 →「日常」→「MAA 集成」。原「公招辅助计算」与「战斗�
 - **原生代理（Fight）**：在目标关卡预览启用已保存的代理，把游戏连战设为 1 次。回到 MAA 设置选 1～99 次并显式点开始。插件按关卡与难度固定本次范围，从原生预览、编队、战斗到结算；收到正常胜利结算才计数。停止不撤销已经提交的战斗。理智不足、失败、换关或弹出恢复理智时停止，不使用药剂或源石。
 - **作业（Copilot）**：同一页面右上的「MAA 作业」进入原作业导入和执行界面。不能与原生代理同时运行。
 - **奖励（Award）**：支持日常、周常、主线、邮件和签到的单次原生操作。邮件、签到需先打开对应页面；提交不代表到账。
-- **公招（Recruit）**：沿用游戏内嵌标签计算。结构化入口默认预览；显式提交只处理当前公招配置槽。发现特殊标签或没有达到最低星级的组合时保留槽位，不消耗许可证。
+- **公招（Recruit）**：在原生公招槽列表打开 MAA，选择「预览空闲槽」逐槽查看，或显式选择「开始招募」使用普通许可证。默认九小时、标签保留时至少四星；遇到特殊标签或不达星级的槽会跳过。队列只处理开始时确认空闲的槽，原生槽进入招募中才记作已提交。可复制逐槽结果；「停止公招队列」不会撤销已提交操作。
 - **信用商店（Mall）**：API 可读取已打开的信用商店，或以指定商品 ID 和价格上限操作已打开的信用商品详情，仅使用信用、一次一个。不会自动访问好友、选择优先商品或领取信用。
 - **仓库／干员（Depot／OperBox）**：从玩家数据模型读取，面板可复制 JSON；API 支持 `offset`、`limit` 分页。不是 OCR，也没有对接第三方库存网站。
 
 对照 [MAA v6.23.1 原生任务类型](https://github.com/MaaAssistantArknights/MaaAssistantArknights/blob/v6.23.1/src/MaaCore/Assistant.cpp)：
 上述工作流不是全量兼容。Fight 尚无自动选任意关、掉落目标、补理智／连战策略及战报；
-Recruit 无多槽队列、刷新、加急或领取；Award 无全部活动奖励扫描；
+Recruit 仍不自动确认刷新或加急，不自动跳过收取演出；Award 无全部活动奖励扫描；
 Depot／OperBox 不保证上游 GUI 或第三方 JSON 格式一致；
 Copilot 仍遵循下文支持范围。
 未实现 StartUp、CloseDown、Infrast、Roguelike、Reclamation、StrongholdProtocol、
 SSSCopilot、ParadoxCopilot、OperProgress、SwitchTheme、SingleStep、Custom、VideoRecognition。
 没有接入 OCR、ADB 或坐标点击作为回退。
 
+
+## 公招 API
+
+以 `maa_task`、`task=Recruit` 调用：
+
+- 无 `action`：在打开的配置页计算当前槽；默认 `dryRun=true`。设为 `false` 才调用原生提交。
+- `slots`：读取打开的公招槽列表，返回原生零基 `slotId` 与状态。
+- `batch_start`：从槽列表排队，默认仅预览。可传 `maxSlots`、`durationSeconds`、`minRarity`；显式 `dryRun=false` 会消耗普通公招资源。`status` 查看逐槽结果，`batch_stop` 停止后续步骤。
+- `collect`：显式传入可领取的 `slotId`，调用原生领取入口。结果演出由玩家处理。
+- `expedite`：显式传入招募中的 `slotId`，仅打开原生加急流程。券消耗由玩家在游戏确认；队列只报告该槽是否变为可领取，不推断是否消耗了券。
+- `refresh`：在当前普通公招配置打开原生刷新弹窗，游戏内仍需确认；保留含特殊标签的槽。不支持自动重复刷新。
+
+公招队列与 MAA 作战任务互斥。队列遇到视图、槽或预期状态不匹配时停止，超时不会重发写请求。
 
 ## 使用
 

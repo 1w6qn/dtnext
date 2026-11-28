@@ -1,7 +1,7 @@
 -- Native MAA integration. The old modules are subcomponents, not plugins.
 local B=DTNEXT_BATTLE
 local M={name='maa',enabled=false,intervalMs=200,options={}}
-local C,R,F=DTNEXT_MAA_COPILOT,DTNEXT_MAA_RECRUIT_VIEW,DTNEXT_MAA_FIGHT
+local C,R,F,Q=DTNEXT_MAA_COPILOT,DTNEXT_MAA_RECRUIT_VIEW,DTNEXT_MAA_FIGHT,DTNEXT_MAA_RECRUIT_BATCH
 function M:configure(options)
   self.options=options
   self.error=nil
@@ -18,13 +18,17 @@ function M:enable() self.enabled=true; self:configure(self.options) end
 function M:disable()
   self.enabled=false
   F.stop(self.fight)
+  Q.stop(self.recruit)
   -- Release both subcomponents even if the first reports a cleanup failure.
   local a,e=pcall(C.disable,C); local b,f=pcall(R.disable,R)
   if not a or not b then error(tostring(not a and e or f),0) end
 end
 function M:update()
   F.tick(self.fight)
-  local copilotOK,copilotErr=pcall(C.update,C)
+  local recruitWasBusy=Q.pending(self.recruit)
+  if recruitWasBusy then Q.tick(self.recruit,DTNEXT_AUTOMATION.recruitPlan) end
+  local copilotOK,copilotErr=true,nil
+  if not recruitWasBusy then copilotOK,copilotErr=pcall(C.update,C) end
   local recruitOK,recruitErr=true,nil
   if R.enabled and B.clock()>=(self.nextRecruit or 0) then
     self.nextRecruit=B.clock()+(R.intervalMs or 500)/1000
@@ -32,13 +36,15 @@ function M:update()
   end
   if not copilotOK then self.error=tostring(copilotErr)
   elseif not recruitOK then self.error=tostring(recruitErr)
-  else self.error=(self.fight and self.fight.status=='error' and self.fight.message) or C.error end
+  else self.error=(self.recruit and self.recruit.status=='error' and self.recruit.message)
+    or (self.fight and self.fight.status=='error' and self.fight.message) or C.error end
 end
 function M:wantsFrame() return self.enabled and C:wantsFrame() end
 function M:frame() C:frame() end
 function M:view()
   local result=C:view()
   result.fight=F.view(self.fight)
+  result.recruit=Q.view(self.recruit)
   return result
 end
 function M:fightAction(action,times)
@@ -46,6 +52,7 @@ function M:fightAction(action,times)
   if action=='stop' then
     F.stop(self.fight); return F.view(self.fight)
   elseif action=='start' then
+    if self:recruitBusy() then return nil,'请先停止公招队列' end
     if self.fight and self.fight.status=='running' then return nil,'已有原生代理任务正在运行' end
     local cp=C:view()
     if cp.status=='running' or cp.status=='paused' then return nil,'请先停止当前作业' end
@@ -58,6 +65,25 @@ function M:fightAction(action,times)
 end
 function M:recruitView() return R end
 function M:fightView() return F.view(self.fight) end
+function M:recruitBusy() return Q.pending(self.recruit) end
+function M:recruitStatus() return Q.view(self.recruit) end
+function M:recruitAction(action,opts)
+  if not self.enabled then return nil,'请先启用 MAA 集成' end
+  if action=='slots' then return {rows=Q.list()} end
+  if action=='status' then return Q.view(self.recruit) end
+  if action=='batch_stop' then Q.stop(self.recruit); return Q.view(self.recruit) end
+  if self:recruitBusy() then return nil,'已有公招任务正在运行' end
+  local cp=C:view()
+  if cp.status=='running' or cp.status=='paused' or (self.fight and self.fight.status=='running') then
+    return nil,'请先停止作战任务'
+  end
+  if action=='refresh' then
+    Q.refresh(DTNEXT_AUTOMATION.recruitPlan)
+    return {requested=true,message='请在游戏里确认或取消刷新；尚未提交'}
+  end
+  self.recruit=Q.start(action,opts)
+  return Q.view(self.recruit)
+end
 local taskActions={
   maaAwardDaily={task='Award',kind='daily'}, maaAwardWeekly={task='Award',kind='weekly'},
   maaAwardMail={task='Award',kind='mail'}, maaAwardCheckIn={task='Award',kind='checkin'},
@@ -95,8 +121,22 @@ function M:action(key,payload)
     return key=='maaFightStart' and ('原生代理已排程：'..result.stageId..' × '..result.total)
       or (result.message or '未运行原生代理')
   end
-  if (key=='maaStart' or key=='maaAutoStart') and self.fight and self.fight.status=='running' then
-    return nil,'请先停止原生代理任务'
+  if key=='maaRecruitCopy' then
+    local result=Q.view(self.recruit)
+    if result.status=='idle' then return nil,'还没有公招队列结果' end
+    CS.UnityEngine.GUIUtility.systemCopyBuffer=B.json(result)
+    return '已复制公招结果（'..result.processed..'/'..result.total..'）'
+  end
+  if key=='maaRecruitBatchPreview' or key=='maaRecruitBatchStart' or key=='maaRecruitBatchStop' then
+    local stop=key=='maaRecruitBatchStop'
+    local result,err=self:recruitAction(stop and 'batch_stop' or 'batch_start',
+      {dryRun=key=='maaRecruitBatchPreview',maxSlots=16})
+    if not result then return nil,err end
+    return stop and (result.message or '未运行公招队列') or ('公招已排程：'..result.total..' 个空闲槽')
+  end
+  if key=='maaStart' or key=='maaAutoStart' then
+    if self:recruitBusy() then return nil,'请先停止公招队列' end
+    if self.fight and self.fight.status=='running' then return nil,'请先停止原生代理任务' end
   end
   local task=taskActions[key]
   if task then return runTask(task) end
