@@ -41,6 +41,11 @@ return function(owner)
   local callbacks = {}
   local arrayFields = {items=true, pushMessage=true, stories=true, trailRewards=true}
   local nameCardArrayFields = {'assistCharList', 'board', 'clueReceiveFromMe', 'magazineBoard'}
+  local friendResponseFields = {
+    ['/social/getFriendList'] = {cards='friends', arrays={'friendAlias', 'resultIdList'}},
+    ['/social/getFriendRequestList'] = {cards='requestList', arrays={'resultIdList'}},
+    ['/social/searchPlayer'] = {cards='players', arrays={'friendStatusList', 'resultIdList'}},
+  }
   local credentialFields = {
     secret=true, token=true, accesstoken=true, refreshtoken=true,
     password=true, authorization=true, credential=true, credentials=true,
@@ -75,6 +80,15 @@ return function(owner)
     end
     seen[value] = nil
     return copy
+  end
+  local function restoreEmptyArray(value)
+    if type(value) == 'table' and next(value) == nil then
+      setmetatable(value, {__jsonArray=true})
+    end
+  end
+  local function restoreNameCardArrays(card)
+    if type(card) ~= 'table' then return end
+    for _, name in ipairs(nameCardArrayFields) do restoreEmptyArray(card[name]) end
   end
   local function current()
     return audit.active and same(audit.field:GetValue(audit.sender), audit.installedCallback)
@@ -118,13 +132,15 @@ return function(owner)
     local ok = pcall(function()
       local copy = plain(body)
       -- PopulateLuaTable loses the distinction between empty objects and arrays.
-      if type(copy.nameCard) == 'table' then
-        for _, name in ipairs(nameCardArrayFields) do
-          local value = copy.nameCard[name]
-          if type(value) == 'table' and next(value) == nil then
-            setmetatable(value, {__jsonArray=true})
-          end
+      restoreNameCardArrays(copy.nameCard)
+      local fields = friendResponseFields[entry.path]
+      if fields then
+        local cards = copy[fields.cards]
+        if type(cards) == 'table' then
+          restoreEmptyArray(cards)
+          for _, card in ipairs(cards) do restoreNameCardArrays(card) end
         end
+        for _, name in ipairs(fields.arrays) do restoreEmptyArray(copy[name]) end
       end
       stage = 'serialize'
       local encoded = json(copy)
