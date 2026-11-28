@@ -172,6 +172,7 @@ pub struct AssetDistributionConfig {
     pub platform: AssetPlatform,
     pub region: AssetRegion,
     pub mode: AssetMode,
+    pub conflict_policy: AssetConflictPolicy,
     pub history_root: String,
     pub current_version: Option<String>,
     pub historical_version: Option<String>,
@@ -187,6 +188,7 @@ impl Default for AssetDistributionConfig {
             platform: AssetPlatform::Windows,
             region: AssetRegion::Cn,
             mode: AssetMode::Current,
+            conflict_policy: AssetConflictPolicy::Auto,
             history_root: "data/resource-cache/resource-history".into(),
             current_version: None,
             historical_version: None,
@@ -220,6 +222,10 @@ impl AssetRegion {
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize)]
 #[serde(rename_all = "lowercase")]
 pub enum AssetMode { Current, Historical, Patch }
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum AssetConflictPolicy { Auto, Strict }
 
 #[derive(Debug, Clone, Default, Deserialize)]
 #[serde(deny_unknown_fields)]
