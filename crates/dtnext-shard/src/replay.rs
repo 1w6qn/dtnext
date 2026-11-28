@@ -599,36 +599,23 @@ impl<'a> Context<'a> {
             }
             return;
         }
-        if matches!(
-            record.op,
-            OP_SQUAD_FORMATION
-                | OP_CHANGE_SQUAD_NAME
-                | OP_UNLOCK_HIDE_STAGE
-                | OP_FINISH_STORY_STAGE
-                | OP_GET_MAINLINE_CACHE
-                | OP_GET_COW_LEVEL_REWARD
-                | OP_GET_MAINLINE_RECORD_REWARDS
-                | OP_QUEST_SAVE_REPLAY
-        ) {
-            if let Some(payload) = record_payload(record)
-                .filter(|p| p.get("questVersion").and_then(serde_json::Value::as_i64) == Some(2))
-            {
-                let Some(parts) = payload
-                    .get("partitions")
-                    .and_then(serde_json::Value::as_object)
-                else {
-                    return;
-                };
-                let mut prepared = state.fork();
-                for (key, value) in parts {
-                    if let Err(error) = prepared.set_value(&[key], value.clone()) {
-                        tracing::error!(seq = record.seq, op = record.op, %error, "replay quest result failed");
-                        return;
-                    }
-                }
-                *state = prepared;
+        if is_quest_commit(record.op) {
+            let Some(payload) = record_payload(record) else { return; };
+            let Some(parts) = payload
+                .get("partitions")
+                .and_then(serde_json::Value::as_object)
+            else {
                 return;
+            };
+            let mut prepared = state.fork();
+            for (key, value) in parts {
+                if let Err(error) = prepared.set_value(&[key], value.clone()) {
+                    tracing::error!(seq = record.seq, op = record.op, %error, "replay quest result failed");
+                    return;
+                }
             }
+            *state = prepared;
+            return;
         }
         if record.op == persist::OP_UNLOCK_STAGE_FOG {
             if let Err(error) = stage_fog::replay(state, &record.payload) {
@@ -775,84 +762,70 @@ impl<'a> Context<'a> {
             replay_gacha_record(package, gacha, state, record);
             return;
         }
-        if matches!(
-            record.op,
-            OP_STORY_REVIEW_MARK_ACCE_KNOWN
-                | OP_STORY_REVIEW_READ
-                | OP_STORY_REVIEW_UNLOCK_BY_COIN
-                | OP_STORY_REVIEW_REWARD_GROUP
-                | OP_STORY_REVIEW_TRAIL_REWARD
-                | OP_FINISH_STORY
-        ) {
-            if let Some(payload) = record_payload(record).filter(|payload| {
-                payload
-                    .get("storyReviewVersion")
-                    .and_then(serde_json::Value::as_i64)
-                    == Some(2)
-            }) {
-                let mut prepared = state.fork();
-                let package = package.map(|package| package.as_ref());
-                let story_id = payload
-                    .get("storyId")
-                    .and_then(serde_json::Value::as_str)
-                    .unwrap_or_default();
-                let group_id = payload
-                    .get("groupId")
-                    .and_then(serde_json::Value::as_str)
-                    .unwrap_or_default();
-                let result = match record.op {
-                    OP_STORY_REVIEW_MARK_ACCE_KNOWN => {
-                        dtnext_rules::mark_story_acce_known(&mut prepared).map(|_| ())
-                    }
-                    OP_STORY_REVIEW_READ => {
-                        dtnext_rules::read_story(&mut prepared, package, record.ts, story_id)
-                            .map(|_| ())
-                    }
-                    OP_STORY_REVIEW_UNLOCK_BY_COIN => dtnext_rules::unlock_story_by_coin(
+        if is_story_review_commit(record.op) {
+            let Some(payload) = record_payload(record) else { return; };
+            let mut prepared = state.fork();
+            let package = package.map(|package| package.as_ref());
+            let story_id = payload
+                .get("storyId")
+                .and_then(serde_json::Value::as_str)
+                .unwrap_or_default();
+            let group_id = payload
+                .get("groupId")
+                .and_then(serde_json::Value::as_str)
+                .unwrap_or_default();
+            let result = match record.op {
+                OP_STORY_REVIEW_MARK_ACCE_KNOWN => {
+                    dtnext_rules::mark_story_acce_known(&mut prepared).map(|_| ())
+                }
+                OP_STORY_REVIEW_READ => {
+                    dtnext_rules::read_story(&mut prepared, package, record.ts, story_id)
+                        .map(|_| ())
+                }
+                OP_STORY_REVIEW_UNLOCK_BY_COIN => dtnext_rules::unlock_story_by_coin(
+                    &mut prepared,
+                    package,
+                    record.ts,
+                    story_id,
+                )
+                .map(|_| ()),
+                OP_STORY_REVIEW_REWARD_GROUP => {
+                    dtnext_rules::reward_group(&mut prepared, package, record.ts, group_id)
+                        .map(|_| ())
+                }
+                OP_STORY_REVIEW_TRAIL_REWARD => {
+                    let ids = payload
+                        .get("rewardIdList")
+                        .and_then(serde_json::Value::as_array)
+                        .map(|ids| {
+                            ids.iter()
+                                .filter_map(serde_json::Value::as_str)
+                                .map(str::to_string)
+                                .collect::<Vec<_>>()
+                        })
+                        .unwrap_or_default();
+                    dtnext_rules::trail_reward(
                         &mut prepared,
                         package,
                         record.ts,
-                        story_id,
+                        group_id,
+                        &ids,
                     )
-                    .map(|_| ()),
-                    OP_STORY_REVIEW_REWARD_GROUP => {
-                        dtnext_rules::reward_group(&mut prepared, package, record.ts, group_id)
-                            .map(|_| ())
-                    }
-                    OP_STORY_REVIEW_TRAIL_REWARD => {
-                        let ids = payload
-                            .get("rewardIdList")
-                            .and_then(serde_json::Value::as_array)
-                            .map(|ids| {
-                                ids.iter()
-                                    .filter_map(serde_json::Value::as_str)
-                                    .map(str::to_string)
-                                    .collect::<Vec<_>>()
-                            })
-                            .unwrap_or_default();
-                        dtnext_rules::trail_reward(
-                            &mut prepared,
-                            package,
-                            record.ts,
-                            group_id,
-                            &ids,
-                        )
-                        .map(|_| ())
-                    }
-                    OP_FINISH_STORY => {
-                        dtnext_rules::finish_story(&mut prepared, package, record.ts, story_id)
-                            .map(|_| ())
-                    }
-                    _ => unreachable!(),
-                };
-                match result {
-                    Ok(()) => *state = prepared,
-                    Err(error) => {
-                        tracing::warn!(seq = record.seq, uid = %record.uid, %error, "replay story v2 failed; state unchanged")
-                    }
+                    .map(|_| ())
                 }
-                return;
+                OP_FINISH_STORY => {
+                    dtnext_rules::finish_story(&mut prepared, package, record.ts, story_id)
+                        .map(|_| ())
+                }
+                _ => unreachable!(),
+            };
+            match result {
+                Ok(()) => *state = prepared,
+                Err(error) => {
+                    tracing::warn!(seq = record.seq, uid = %record.uid, %error, "replay story v2 failed; state unchanged")
+                }
             }
+            return;
         }
         if rlv2::is_op(record.op) {
             rlv2::apply(self, state, record);
@@ -3856,192 +3829,6 @@ impl<'a> Context<'a> {
                     *state = prepared;
                 }
             }
-            OP_SQUAD_FORMATION => {
-                let Some(payload) = record_payload(record) else {
-                    return;
-                };
-                let Some(squad_id) = payload.get("squadId").and_then(serde_json::Value::as_i64)
-                else {
-                    tracing::warn!(
-                        seq = record.seq,
-                        uid = %record.uid,
-                        "replay squadFormation has no squadId; skipping"
-                    );
-                    return;
-                };
-                let slots = payload
-                    .get("slots")
-                    .cloned()
-                    .unwrap_or(serde_json::Value::Null);
-                if let Err(err) = dtnext_rules::quest::legacy::squad_formation(
-                    state,
-                    package.map(|value| &**value),
-                    squad_id,
-                    &slots,
-                ) {
-                    tracing::warn!(
-                        seq = record.seq,
-                        uid = %record.uid,
-                        error = %err,
-                        "replay squadFormation failed; skipping (original request did not apply)"
-                    );
-                }
-            }
-            OP_CHANGE_SQUAD_NAME => {
-                let Some(payload) = record_payload(record) else {
-                    return;
-                };
-                let Some(squad_id) = payload.get("squadId").and_then(serde_json::Value::as_i64)
-                else {
-                    tracing::warn!(
-                        seq = record.seq,
-                        uid = %record.uid,
-                        "replay changeSquadName has no squadId; skipping"
-                    );
-                    return;
-                };
-                let name = payload
-                    .get("name")
-                    .and_then(serde_json::Value::as_str)
-                    .unwrap_or_default();
-                if let Err(err) = dtnext_rules::quest::legacy::change_squad_name(
-                    state,
-                    package.map(|value| &**value),
-                    squad_id,
-                    name,
-                ) {
-                    tracing::warn!(
-                        seq = record.seq,
-                        uid = %record.uid,
-                        error = %err,
-                        "replay changeSquadName failed; skipping (original request did not apply)"
-                    );
-                }
-            }
-            OP_UNLOCK_HIDE_STAGE => {
-                let Some(payload) = record_payload(record) else {
-                    return;
-                };
-                let Some(stage_id) = payload.get("stageId").and_then(serde_json::Value::as_str)
-                else {
-                    tracing::warn!(
-                        seq = record.seq,
-                        uid = %record.uid,
-                        "replay unlockHideStage has no stageId; skipping"
-                    );
-                    return;
-                };
-                if let Err(err) = dtnext_rules::quest::legacy::unlock_hide_stage(
-                    state,
-                    package.map(|value| &**value),
-                    stage_id,
-                ) {
-                    tracing::warn!(
-                        seq = record.seq,
-                        uid = %record.uid,
-                        error = %err,
-                        "replay unlockHideStage failed; skipping (original request did not apply)"
-                    );
-                }
-            }
-            OP_FINISH_STORY_STAGE => {
-                let Some(payload) = record_payload(record) else {
-                    return;
-                };
-                let Some(stage_id) = payload.get("stageId").and_then(serde_json::Value::as_str)
-                else {
-                    tracing::warn!(
-                        seq = record.seq,
-                        uid = %record.uid,
-                        "replay finishStoryStage has no stageId; skipping"
-                    );
-                    return;
-                };
-                if let Err(err) = dtnext_rules::finish_story_stage(
-                    state,
-                    package.map(|value| &**value),
-                    record.ts,
-                    stage_id,
-                ) {
-                    tracing::warn!(
-                        seq = record.seq,
-                        uid = %record.uid,
-                        error = %err,
-                        "replay finishStoryStage failed; skipping (original request did not apply)"
-                    );
-                }
-            }
-            OP_GET_MAINLINE_CACHE => {
-                if let Err(err) = dtnext_rules::quest::legacy::mainline_cache(
-                    state,
-                    package.map(|value| &**value),
-                    record.ts,
-                ) {
-                    tracing::warn!(
-                        seq = record.seq,
-                        uid = %record.uid,
-                        error = %err,
-                        "replay getMainlineCache failed; skipping (original request did not apply)"
-                    );
-                }
-            }
-            OP_GET_COW_LEVEL_REWARD => {
-                let Some(payload) = record_payload(record) else {
-                    return;
-                };
-                let Some(stage_id) = payload.get("stageId").and_then(serde_json::Value::as_str)
-                else {
-                    tracing::warn!(
-                        seq = record.seq,
-                        uid = %record.uid,
-                        "replay getCowLevelReward has no stageId; skipping"
-                    );
-                    return;
-                };
-                if let Err(err) = dtnext_rules::cow_level_reward(
-                    state,
-                    package.map(|value| &**value),
-                    record.ts,
-                    stage_id,
-                ) {
-                    tracing::warn!(
-                        seq = record.seq,
-                        uid = %record.uid,
-                        error = %err,
-                        "replay getCowLevelReward failed; skipping (original request did not apply)"
-                    );
-                }
-            }
-            OP_GET_MAINLINE_RECORD_REWARDS => {
-                let Some(payload) = record_payload(record) else {
-                    return;
-                };
-                let stage_ids: Vec<String> = payload
-                    .get("stageIds")
-                    .and_then(serde_json::Value::as_array)
-                    .map(|items| {
-                        items
-                            .iter()
-                            .filter_map(serde_json::Value::as_str)
-                            .map(str::to_string)
-                            .collect()
-                    })
-                    .unwrap_or_default();
-                if let Err(err) = dtnext_rules::mainline_record_rewards(
-                    state,
-                    package.map(|value| &**value),
-                    record.ts,
-                    &stage_ids,
-                ) {
-                    tracing::warn!(
-                        seq = record.seq,
-                        uid = %record.uid,
-                        error = %err,
-                        "replay getMainlineRecordRewards failed; skipping (original request did not apply)"
-                    );
-                }
-            }
-
             OP_RESLOCK => {
                 let Some(payload) = record_payload(record) else {
                     return;
@@ -4062,35 +3849,20 @@ impl<'a> Context<'a> {
                     .get("count")
                     .and_then(serde_json::Value::as_i64)
                     .unwrap_or(0);
-                let result = if payload
-                    .get("reslockVersion")
-                    .and_then(serde_json::Value::as_i64)
-                    == Some(2)
-                {
-                    let mut prepared = state.fork();
-                    dtnext_rules::apply_reslock(
-                        &mut prepared,
-                        package.map(|value| &**value),
-                        kind,
-                        item_id,
-                        inst_id,
-                        count,
-                        record.ts,
-                    )
-                    .map(|moved| {
-                        *state = prepared;
-                        moved
-                    })
-                } else {
-                    dtnext_rules::reslock::legacy::apply_reslock(
-                        state,
-                        package.map(|value| &**value),
-                        kind,
-                        item_id,
-                        inst_id,
-                        count,
-                    )
-                };
+                let mut prepared = state.fork();
+                let result = dtnext_rules::apply_reslock(
+                    &mut prepared,
+                    package.map(|value| &**value),
+                    kind,
+                    item_id,
+                    inst_id,
+                    count,
+                    record.ts,
+                )
+                .map(|moved| {
+                    *state = prepared;
+                    moved
+                });
                 if let Err(err) = result {
                     tracing::warn!(
                         seq = record.seq,
@@ -4170,37 +3942,6 @@ impl<'a> Context<'a> {
                     );
                 }
             }
-            OP_STORY_REVIEW_MARK_ACCE_KNOWN => {
-                if let Err(err) = dtnext_rules::mark_story_acce_known(state) {
-                    tracing::warn!(
-                        seq = record.seq,
-                        uid = %record.uid,
-                        error = %err,
-                        "replay markStoryAcceKnown failed; skipping (original request did not apply)"
-                    );
-                }
-            }
-            OP_FINISH_STORY => {
-                let Some(payload) = record_payload(record) else {
-                    return;
-                };
-                let story_id = payload
-                    .get("storyId")
-                    .and_then(serde_json::Value::as_str)
-                    .unwrap_or_default();
-                if let Err(err) = dtnext_rules::story_review::legacy::finish_story(
-                    state,
-                    package.map(|value| &**value),
-                    story_id,
-                ) {
-                    tracing::warn!(
-                        seq = record.seq,
-                        uid = %record.uid,
-                        error = %err,
-                        "replay finishStory failed; skipping (original request did not apply)"
-                    );
-                }
-            }
             OP_RETRO_UNLOCK_BLOCK => {
                 let Some(payload) = record_payload(record) else {
                     return;
@@ -4212,20 +3953,11 @@ impl<'a> Context<'a> {
                     .get("retroId")
                     .and_then(serde_json::Value::as_str)
                     .unwrap_or_default();
-                let result = if payload
-                    .get("retroVersion")
-                    .and_then(serde_json::Value::as_i64)
-                    == Some(2)
-                {
-                    let mut prepared = state.fork();
-                    dtnext_rules::unlock_retro_block(&mut prepared, package, record.ts, retro_id)
-                        .map(|_| {
-                            *state = prepared;
-                        })
-                } else {
-                    dtnext_rules::retro::legacy::unlock_retro_block(state, package, retro_id)
-                        .map(|_| ())
-                };
+                let mut prepared = state.fork();
+                let result = dtnext_rules::unlock_retro_block(&mut prepared, package, record.ts, retro_id)
+                    .map(|_| {
+                        *state = prepared;
+                    });
                 if let Err(err) = result {
                     tracing::warn!(
                         seq = record.seq,
@@ -4250,28 +3982,18 @@ impl<'a> Context<'a> {
                     .get("rewardId")
                     .and_then(serde_json::Value::as_str)
                     .unwrap_or_default();
-                let result = if payload
-                    .get("retroVersion")
-                    .and_then(serde_json::Value::as_i64)
-                    == Some(2)
-                {
-                    let mut prepared = state.fork();
-                    dtnext_rules::retro_trail_reward(
-                        &mut prepared,
-                        package,
-                        record.ts,
-                        retro_id,
-                        reward_id,
-                    )
-                    .map(|items| {
-                        *state = prepared;
-                        items
-                    })
-                } else {
-                    dtnext_rules::retro::legacy::retro_trail_reward(
-                        state, package, record.ts, retro_id, reward_id,
-                    )
-                };
+                let mut prepared = state.fork();
+                let result = dtnext_rules::retro_trail_reward(
+                    &mut prepared,
+                    package,
+                    record.ts,
+                    retro_id,
+                    reward_id,
+                )
+                .map(|items| {
+                    *state = prepared;
+                    items
+                });
                 if let Err(err) = result {
                     tracing::warn!(
                         seq = record.seq,
@@ -4297,23 +4019,8 @@ impl<'a> Context<'a> {
                     .and_then(serde_json::Value::as_array)
                     .map(|list| list.iter().filter_map(serde_json::Value::as_i64).collect())
                     .unwrap_or_default();
-                let result = if payload
-                    .get("campaignVersion")
-                    .and_then(serde_json::Value::as_i64)
-                    == Some(2)
-                {
-                    dtnext_rules::break_reward(state, &**package, record.ts, stage_id, &index_list)
-                        .map(|_| ())
-                } else {
-                    dtnext_rules::campaign::legacy::break_reward(
-                        state,
-                        &**package,
-                        record.ts,
-                        stage_id,
-                        &index_list,
-                    )
-                    .map(|_| ())
-                };
+                let result = dtnext_rules::break_reward(state, &**package, record.ts, stage_id, &index_list)
+                    .map(|_| ());
                 if let Err(err) = result {
                     tracing::warn!(
                         seq = record.seq,
@@ -4334,17 +4041,7 @@ impl<'a> Context<'a> {
                     .get("missionId")
                     .and_then(serde_json::Value::as_str)
                     .unwrap_or_default();
-                let result = if payload
-                    .get("campaignVersion")
-                    .and_then(serde_json::Value::as_i64)
-                    == Some(2)
-                {
-                    dtnext_rules::ex_mission_reward(state, &**package, record.ts, mission_id)
-                } else {
-                    dtnext_rules::campaign::legacy::ex_mission_reward(
-                        state, &**package, record.ts, mission_id,
-                    )
-                };
+                let result = dtnext_rules::ex_mission_reward(state, &**package, record.ts, mission_id);
                 if let Err(err) = result {
                     tracing::warn!(
                         seq = record.seq,
@@ -4370,21 +4067,10 @@ impl<'a> Context<'a> {
                     .and_then(serde_json::Value::as_str)
                     .unwrap_or_default();
                 let inst_id = payload.get("instId").and_then(serde_json::Value::as_i64);
-                let result = if payload
-                    .get("campaignVersion")
-                    .and_then(serde_json::Value::as_i64)
-                    == Some(2)
-                {
-                    dtnext_rules::battle_sweep(
-                        state, &**package, record.ts, stage_id, item_id, inst_id,
-                    )
-                    .map(|_| ())
-                } else {
-                    dtnext_rules::campaign::legacy::battle_sweep(
-                        state, &**package, record.ts, stage_id, item_id, inst_id,
-                    )
-                    .map(|_| ())
-                };
+                let result = dtnext_rules::battle_sweep(
+                    state, &**package, record.ts, stage_id, item_id, inst_id,
+                )
+                .map(|_| ());
                 if let Err(err) = result {
                     tracing::warn!(
                         seq = record.seq,
@@ -4722,7 +4408,7 @@ impl<'a> Context<'a> {
                     );
                 }
             }
-            OP_SET_ASSIST_CHAR_LIST | persist::OP_SET_ASSIST_CHAR_LIST_V2 => {
+            persist::OP_SET_ASSIST_CHAR_LIST_V2 => {
                 let Some(payload) = record_payload(record) else {
                     return;
                 };
@@ -4731,12 +4417,7 @@ impl<'a> Context<'a> {
                     .and_then(serde_json::Value::as_array)
                     .cloned()
                     .unwrap_or_default();
-                let apply = if record.op == OP_SET_ASSIST_CHAR_LIST {
-                    dtnext_rules::social_ops::legacy::set_assist_char_list
-                } else {
-                    dtnext_rules::set_assist_char_list
-                };
-                if let Err(err) = apply(state, package.map(|value| &**value), &entries) {
+                if let Err(err) = dtnext_rules::set_assist_char_list(state, package.map(|value| &**value), &entries) {
                     tracing::warn!(
                         seq = record.seq,
                         uid = %record.uid,
@@ -4745,7 +4426,7 @@ impl<'a> Context<'a> {
                     );
                 }
             }
-            OP_SET_CARD_SHOW_MEDAL | persist::OP_SET_CARD_SHOW_MEDAL_V2 => {
+            persist::OP_SET_CARD_SHOW_MEDAL_V2 => {
                 let Some(payload) = record_payload(record) else {
                     return;
                 };
@@ -4761,12 +4442,7 @@ impl<'a> Context<'a> {
                     .get("templateGroup")
                     .and_then(serde_json::Value::as_str)
                     .unwrap_or_default();
-                let apply = if record.op == OP_SET_CARD_SHOW_MEDAL {
-                    dtnext_rules::social_ops::legacy::set_card_show_medal
-                } else {
-                    dtnext_rules::set_card_show_medal
-                };
-                if let Err(err) = apply(
+                if let Err(err) = dtnext_rules::set_card_show_medal(
                     state,
                     package.map(|value| &**value),
                     board_type,
@@ -4781,13 +4457,8 @@ impl<'a> Context<'a> {
                     );
                 }
             }
-            OP_RECEIVE_SOCIAL_POINT | persist::OP_RECEIVE_SOCIAL_POINT_V2 => {
-                let apply = if record.op == OP_RECEIVE_SOCIAL_POINT {
-                    dtnext_rules::social_ops::legacy::receive_social_point
-                } else {
-                    dtnext_rules::receive_social_point
-                };
-                if let Err(err) = apply(state, package.map(|value| &**value)) {
+            persist::OP_RECEIVE_SOCIAL_POINT_V2 => {
+                if let Err(err) = dtnext_rules::receive_social_point(state, package.map(|value| &**value)) {
                     tracing::warn!(
                         seq = record.seq,
                         uid = %record.uid,
@@ -5275,6 +4946,26 @@ fn replay_timed_building(
 }
 
 /// 反解 WAL payload 为 JSON（非法时记日志并返回 None，调用方跳过这条记录）。
+fn is_quest_commit(op: u16) -> bool {
+    matches!(op, OP_SQUAD_FORMATION
+                | OP_CHANGE_SQUAD_NAME
+                | OP_UNLOCK_HIDE_STAGE
+                | OP_FINISH_STORY_STAGE
+                | OP_GET_MAINLINE_CACHE
+                | OP_GET_COW_LEVEL_REWARD
+                | OP_GET_MAINLINE_RECORD_REWARDS
+                | OP_QUEST_SAVE_REPLAY)
+}
+
+fn is_story_review_commit(op: u16) -> bool {
+    matches!(op, OP_STORY_REVIEW_MARK_ACCE_KNOWN
+                | OP_STORY_REVIEW_READ
+                | OP_STORY_REVIEW_UNLOCK_BY_COIN
+                | OP_STORY_REVIEW_REWARD_GROUP
+                | OP_STORY_REVIEW_TRAIL_REWARD
+                | OP_FINISH_STORY)
+}
+
 fn is_shop_receipt(op: u16) -> bool {
     (OP_SHOP_BUY_LOW_GOOD..=OP_SHOP_USE_VOUCHER_SKIN).contains(&op)
         || matches!(op, OP_SHOP_REFRESH_MONTHLY | OP_SHOP_REFRESH_GP | OP_TEMPLATE_SHOP_BUY)
@@ -5289,8 +4980,21 @@ pub(super) fn validate_pending_format(record: &Record) -> anyhow::Result<()> {
             | OP_USE_ITEM | OP_USE_ITEMS | OP_TEAM_COLLECTION_REWARD | OP_CHANGE_SECRETARY
             | OP_CHANGE_AVATAR | OP_CHANGE_RESUME | OP_BIND_NICK_NAME | OP_USE_RENAME_CARD
             | OP_BUY_AP | OP_EXCHANGE_DIAMOND_SHARD
+            | OP_SET_ASSIST_CHAR_LIST | OP_SET_CARD_SHOW_MEDAL | OP_RECEIVE_SOCIAL_POINT
     ) {
         Some("retired operation")
+    } else if is_quest_commit(op) {
+        Some("questVersion")
+    } else if is_story_review_commit(op) {
+        Some("storyReviewVersion")
+    } else if op == OP_RESLOCK {
+        Some("reslockVersion")
+    } else if matches!(op, OP_RETRO_UNLOCK_BLOCK | OP_RETRO_TRAIL_REWARD) {
+        Some("retroVersion")
+    } else if matches!(op, OP_CAMPAIGN_BREAK_REWARD | OP_CAMPAIGN_EX_MISSION_REWARD
+        | OP_CAMPAIGN_BATTLE_SWEEP)
+    {
+        Some("campaignVersion")
     } else if is_shop_receipt(op) {
         Some("shopVersion")
     } else if matches!(op, OP_DEPOT_VOUCHER_GACHA | OP_DEPOT_USE_CHAR_VOUCHER
