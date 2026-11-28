@@ -710,7 +710,7 @@ DLL 和注入脚本分发出去。
 - **内置 Lua**：`il2cpp-bridge plugin-reload frame-rate` 在下一次可用 Lua 主线程 Tick 停用并重新按已保存设置启用；不会重新读取桥 DLL 内的源码。战斗子插件由“战斗辅助”统一重启。涉及连接状态的 `local-service` 不支持热重启。
 - **本地 Lua 包**：使用下文 v1 目录包。只接收显式指定的本机目录，不扫描、不自动激活、不通过服务端公告加载。
 - **原生 DLL/SO**：仍由本地插件目录启动加载。ABI v1 允许原生插件自行持有回调/线程，不能安全保证热卸载；替换必须退出客户端。
-- **服务端插件**：可下发签名的声明式公告。客户端用桥内置渲染器，无远程 Lua、DLL/SO、命令、链接、文件路径或游戏调用。默认关闭，不主动联网或启用。已验证公告的第一条显示在插件面板首页，完整内容在结构化 `plugin_list` 快照的 `serverNotices`。更新无需重启服务或客户端；客户端需显式再次同步。
+- **服务端公告（`plugin-sync`）**：可下发签名的声明式公告。客户端用桥内置渲染器，无远程 Lua、DLL/SO、命令、链接、文件路径或游戏调用。默认关闭，不主动联网或启用。已验证公告的第一条显示在插件面板首页，完整内容在结构化 `plugin_list` 快照的 `serverNotices`。更新无需重启服务或客户端；客户端需显式再次同步。
 
 本机插件命令返回「已排队」仅表示已交给主线程。运行结果见 `lua-status` 或 `events --plugin lua`，列表见现有结构化 `plugin_list`。本地脚本和远程公告都跟随当前 Lua 状态，不写进本地插件目录。
 
@@ -752,6 +752,51 @@ il2cpp-bridge plugin-unload local-clock
 ```
 
 `plugin-check` 离线验证清单、文件和大小，输出元数据与内容摘要，不编译或执行 Lua。旧单文件插件迁移时把原文件作为 `main.lua` 放入目录，添加上述清单并设置 `"modules":[]`；不再使用 `--file`。
+
+### Lua 插件仓库协议 v1
+
+仓库和 `plugin-sync` 的公告通道相互独立。仓库是只读 HTTP 发布面，
+文件由操作者离线生成和部署；游戏不轮询仓库，也不会自动执行安装或更新过的 Lua。
+
+- `GET /dtnext/plugins/repo/v1/index` 返回 Ed25519 签名信封，载荷为
+  `{"format":1,"generation":1,"expires_at":<Unix 秒>,"releases":[...]}`。
+  索引每次更新必须增加 `generation`，有效期不超过七天。空列表可撤下全部发布。
+  信封字段 `payload` 与 `signature` 均为标准 Base64；签名覆盖 ASCII
+  `DoctorateNext/lua-plugin-repository/v1`、一个 NUL 字节和载荷原始 UTF-8 字节，
+  与公告签名域不同。客户端只信任本地指定的 32 字节 Ed25519 公钥。
+- `GET /dtnext/plugins/repo/v1/objects/<sha256>` 仅下载当前有效索引列出的制品。
+  版本记录包含 `id`、`version`、`sha256`、`bytes`；
+  制品是 Lua v1 包的固定 JSON 表示，不包含归档路径。服务端与客户端均校验长度和 SHA-256。
+  两个端点支持 HEAD，不接受上传（405）；未列出的摘要返回 404，签名失效或文件不可用返回 503。
+  客户端只用 HTTPS 或数字回环 HTTP，不跟随重定向。
+- 发布：先用 `plugin-repo pack <目录> --output <临时文件>` 生成制品和版本记录，
+  把记录放进索引的 `releases`，制品部署为 `objects/<sha256>.json`。
+  使用 `plugin-repo sign <索引草稿> --private-key <私钥> --output <新签名文件>`，
+  最后把签名文件原子替换到仓库根的 `index.json`。私钥不放到服务器；
+  用已有 `plugin-keygen` 离线生成，可信渠道分发公钥。
+
+```toml
+[plugin_delivery]
+public_key = "config/plugin-repo.pub"
+repository = "data/plugin-repo"
+# catalog = "data/plugin-notices.json"  # 只有同时使用声明式公告才需要
+```
+
+```powershell
+il2cpp-bridge plugin-repo list --server https://dtnext.example --public-key .\repo.pub
+il2cpp-bridge plugin-repo install local-clock --server https://dtnext.example --public-key .\repo.pub --store .\plugin-store
+il2cpp-bridge plugin-repo update local-clock --server https://dtnext.example --public-key .\repo.pub --store .\plugin-store
+il2cpp-bridge plugin-repo installed local-clock --store .\plugin-store
+il2cpp-bridge plugin-reload local-clock --installed .\plugin-store
+il2cpp-bridge plugin-unload local-clock
+il2cpp-bridge plugin-repo uninstall local-clock --store .\plugin-store
+```
+
+安装和更新默认选索引中数值最高的版本；可传 `--version` 精确指定。
+更新只接受同一发布者、更高的版本，拒绝比本地记录早的索引以及同代不同内容。
+上限只记录在当前已安装包，卸载后不保留；索引下架不会自动删除本机文件。
+安装和更新只写指定仓库，不改变正在运行的实例，卸载文件也不会停止游戏内的实例。
+已安装记录是可检查的本机 JSON；签名验证发布者和完整性，不保证代码可信，审阅后再显式加载。
 
 ### 发布服务端声明式插件
 

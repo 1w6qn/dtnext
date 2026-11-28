@@ -41,6 +41,13 @@ pub fn sign(input: &Path, secret: &Path, output: &Path) -> Result<()> {
 
 pub fn fetch(server: &str, public: &Path) -> Result<(String, [u8; 32])> {
     let pin = catalog::raw_public_key(public).map_err(anyhow::Error::msg)?;
+    let body = fetch_bytes(server, catalog::ENDPOINT, catalog::ENVELOPE_LIMIT)?;
+    catalog::verify(&body, &pin, catalog::now().map_err(anyhow::Error::msg)?)
+        .map_err(anyhow::Error::msg)?;
+    Ok((String::from_utf8(body)?, pin))
+}
+
+pub(crate) fn fetch_bytes(server: &str, path: &str, limit: usize) -> Result<Vec<u8>> {
     let mut base = reqwest::Url::parse(server).context("invalid plugin server address")?;
     let loopback = base
         .host_str()
@@ -63,7 +70,7 @@ pub fn fetch(server: &str, public: &Path) -> Result<(String, [u8; 32])> {
             && base.password().is_none(),
         "expected bare plugin server origin"
     );
-    base.set_path(catalog::ENDPOINT);
+    base.set_path(path);
     let result = reqwest::blocking::Client::builder()
         .redirect(reqwest::redirect::Policy::none())
         .no_proxy()
@@ -76,11 +83,7 @@ pub fn fetch(server: &str, public: &Path) -> Result<(String, [u8; 32])> {
         "plugin server returned {}",
         result.status()
     );
-    let body =
-        catalog::read_limited(result, catalog::ENVELOPE_LIMIT).map_err(anyhow::Error::msg)?;
-    catalog::verify(&body, &pin, catalog::now().map_err(anyhow::Error::msg)?)
-        .map_err(anyhow::Error::msg)?;
-    Ok((String::from_utf8(body)?, pin))
+    catalog::read_limited(result, limit).map_err(anyhow::Error::msg)
 }
 
 pub fn catalog_call(body: &[u8], pin: [u8; 32]) -> Result<String> {

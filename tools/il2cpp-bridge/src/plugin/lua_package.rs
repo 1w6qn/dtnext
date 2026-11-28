@@ -42,18 +42,6 @@ fn module_name(name: &str) -> bool {
             && bytes[3].is_ascii_digit())
 }
 
-fn version(s: &str) -> bool {
-    let parts: Vec<_> = s.split('.').collect();
-    s.len() <= 32
-        && parts.len() == 3
-        && parts.iter().all(|p| {
-            !p.is_empty()
-                && p.bytes().all(|b| b.is_ascii_digit())
-                && (p.len() == 1 || !p.starts_with('0'))
-                && p.parse::<u32>().is_ok()
-        })
-}
-
 impl Manifest {
     fn validate(&self) -> Result<()> {
         ensure!(
@@ -61,13 +49,11 @@ impl Manifest {
             "unsupported Lua package format (expected 1)"
         );
         ensure!(
-            self.id.len() > 6
-                && self.id.starts_with("local-")
-                && dtnext_core::plugin_catalog::valid_id(&self.id),
+            dtnext_core::plugin_repository::local_id(&self.id),
             "invalid local Lua package id"
         );
         ensure!(
-            version(&self.version),
+            dtnext_core::plugin_repository::version(&self.version).is_some(),
             "version must be canonical MAJOR.MINOR.PATCH"
         );
         ensure!(
@@ -83,7 +69,7 @@ impl Manifest {
     }
 }
 
-fn metadata(path: &Path, want_dir: bool) -> Result<()> {
+pub(crate) fn metadata(path: &Path, want_dir: bool) -> Result<()> {
     let meta =
         fs::symlink_metadata(path).with_context(|| format!("cannot access {}", path.display()))?;
     let valid = if want_dir {
@@ -150,7 +136,7 @@ impl Bundle {
         Ok(bundle)
     }
 
-    fn validate(&self) -> Result<()> {
+    pub(crate) fn validate(&self) -> Result<()> {
         self.manifest.validate()?;
         ensure!(
             self.modules.len() == self.manifest.modules.len()
@@ -184,7 +170,11 @@ impl Bundle {
         self.main.len() + self.modules.values().map(String::len).sum::<usize>()
     }
 
-    fn digest(&self) -> Result<String> {
+    pub(crate) fn version(&self) -> &str { &self.manifest.version }
+
+    pub(crate) fn id(&self) -> &str { &self.manifest.id }
+
+    pub(crate) fn digest(&self) -> Result<String> {
         Ok(format!("{:x}", Sha256::digest(serde_json::to_vec(self)?)))
     }
 

@@ -226,11 +226,19 @@ enum Command {
         id: String,
         #[arg(long)]
         package: Option<std::path::PathBuf>,
+        /// 从指定本机仓库读取已安装包，显式加载到游戏。
+        #[arg(long, conflicts_with = "package")]
+        installed: Option<std::path::PathBuf>,
     },
     /// 离线校验本机 Lua 包格式和文件，不连接游戏、不执行 Lua。
     PluginCheck { package: std::path::PathBuf },
     /// 卸载经 plugin-reload 加入的本地 Lua 插件。
     PluginUnload { id: String },
+    /// 发布、查询或管理本机已安装的仓库插件（不连接游戏）。
+    PluginRepo {
+        #[command(subcommand)]
+        action: il2cpp_bridge::plugin::repository::Command,
+    },
     /// 显式同步经固定公钥验证的服务器声明式插件。
     PluginSync {
         #[arg(long)]
@@ -392,6 +400,9 @@ fn parse_ptr(text: &str) -> Result<u64, String> {
 
 fn main() -> Result<()> {
     let cli = Cli::parse();
+    if let Command::PluginRepo { action } = cli.command {
+        return il2cpp_bridge::plugin::repository::run(action);
+    }
     if let Command::Mcp { list_tools } = &cli.command {
         if *list_tools {
             println!(
@@ -597,11 +608,14 @@ fn main() -> Result<()> {
         Command::TraceHooks => "trace_hooks",
         Command::TraceUnhookAll => "trace_unhook_all",
         Command::Plugins => "plugins",
-        Command::PluginReload { id, package } => {
+        Command::PluginReload { id, package, installed } => {
             request["name"] = json!(id);
             if let Some(path) = package {
                 let bundle = Bundle::load(path)?;
                 bundle.check_id(id)?;
+                request["args"] = json!([bundle]);
+            } else if let Some(store) = installed {
+                let bundle = il2cpp_bridge::plugin::repository::installed_bundle(store,id)?;
                 request["args"] = json!([bundle]);
             }
             "plugin_reload"
@@ -616,7 +630,7 @@ fn main() -> Result<()> {
             request["code"] = json!(payload);
             "plugin_sync"
         }
-        Command::PluginCheck { .. } | Command::PluginKeygen { .. } | Command::PluginSign { .. } => unreachable!("offline plugin CLI"),
+        Command::PluginRepo { .. } | Command::PluginCheck { .. } | Command::PluginKeygen { .. } | Command::PluginSign { .. } => unreachable!("offline plugin CLI"),
         Command::Network { action } => {
             let (name, payload) = match action {
                 NetworkCommand::Start => ("start", json!({})),

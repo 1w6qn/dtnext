@@ -39,6 +39,7 @@ pub mod automation;
 pub mod config;
 pub mod catalog;
 pub mod lua_package;
+pub mod repository;
 pub mod copilot_import;
 pub mod hotkeys;
 pub mod loader;
