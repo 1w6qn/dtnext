@@ -23286,7 +23286,7 @@
       "body": {
         "mode": "optional-object",
         "fields": [
-          { "name": "to", "wire": ["to"], "ty": "json", "required": true },
+          { "name": "to", "wire": ["to"], "ty": "json", "required": false },
           { "name": "stage_id", "wire": ["stageId"], "ty": "string", "required": false },
           { "name": "squad", "wire": ["squad"], "ty": "json", "required": false }
         ]
@@ -26494,7 +26494,7 @@
               "to"
             ],
             "ty": "json",
-            "required": true,
+            "required": false,
             "source": "client"
           },
           {

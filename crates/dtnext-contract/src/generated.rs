@@ -14658,7 +14658,7 @@ pub mod request {
         pub fn parse(bytes: &[u8]) -> Result<Self, BodyError> {
             let body = Body::parse(bytes, Self::BODY_MODE)?;
             Ok(Self {
-                to: body.required_json(&["to"])?,
+                to: body.json(&["to"])?,
                 stage_id: body.string(&["stageId"])?,
                 squad: body.json(&["squad"])?,
             })
