@@ -267,6 +267,8 @@ r3 刷新是否消耗其他资源：抓包未观测到扣 gold；`bank.cost=1` �
 
 诡意行商和秘境行商的零件按 [PRTS 引擎配件目录](https://prts.wiki/w/沉沦者的黑流树海/引擎配件目录) 的逐件购价生成，ID 和类型以国服 2.7.91 内容包为准。折扣从购价计算，结账与货架共用报价。已开货架在读档时校正，重访使用同一报价，未售出的禁售零件从货架移除。`SellPrice` 提供零件的初始估价，回收按实例当前估价计算。
 
+PC 2.7.91 离店后在原格再次点击行商，会发送仅含当前格的 `/rlv2/gridZone/moveTo`。原地重进消耗 1 点行动力，并打开之前的货架，沿用库存和剩余刷新次数。依据 [PRTS 黑流树海 r450683](https://prts.wiki/index.php?oldid=450683) 的探索规则和同格请求实测。
+
 ### RL06 应急助力
 
 依据：PRTS [黑流树海 r450683](../kb/index.md#玩法与活动)（2026-11-16）的「应急助力」「应急雇佣」；2.7.91 内容包的 `CHARACTER`、`PredefinedChars`、`rogue_6_outbuff_60` 与藏品效果；2.7.71/2.7.81 的 `ShopContent`、`RL06EmployShopConfirmBtnView`、`RoguelikeCharState`，以及 2.7.91 的网格开战编队结构。
