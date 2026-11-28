@@ -11,7 +11,7 @@
 | crisisV2 商店商品目录/价格/限购 | **内容包无源；不能直接数据化**。若要做，只能引入参考仓库的 B 级数据夹具，或维持空壳/只记录。 | 内容包 63 表无 shop_table，schema 无任何 CrisisV2 商店商品类，全包二进制无 good_cs_/progressGoodList；官服档只有购买计数台账，没有 item/price/availCount。 | A/B |
 | getGoodList 三块列表 | **可直接做**，但数据必须另找 B 级夹具；字段形状已由通用客户端响应类 + 参考实现确认。 | `CrisisCommonGetShopDataResponse` 的 permanent/season/progressGoodList；参考 shop.json 有完整条目。 | A/B |
 | buyGood 扣费/发奖/限购 | **需补落盘**：补 shop.coin/info/progressInfo 变更、items 发放、请求 `perm` 字段、商品/价格/限购数据。当前只累加购买计数。 | 官服档 shop 台账；客户端 `CrisisBuyShopRequest` 有 goodId/count/perm；`CrisisBuyShopResponse` 有 items。 | A |
-| battleFinish 通关判定 | **已做，可直接用**：以 `data`（AES 战报）的 completeState>=3 为唯一判据，缺/坏 data 400 且不消费 pending；不是旧审计所说的忽略战报。 | `crates/dtnext-rules/src/crisis.rs:963-1007`；客户端 `CommonFinishBattleRequest.data`。 | A |
+| battleFinish 通关判定 | **已做，可直接用**：以 `data`（AES 战报）的 completeState>=3 为唯一判据，缺/坏 data 400 且不消费 pending；不是旧审计所说的忽略战报。 | `crates/dtnext-rules/src/game_modes/crisis.rs:963-1007`；客户端 `CommonFinishBattleRequest.data`。 | A |
 | battleLog 作为通关/剩余生命/击杀数据源 | **可解析，但只能作旁证**：base64+zip 的 Journal 能出 WIN/LOSE、remainingLifePoint、killed/missedEnemiesCnt、stageId；没有 completeState/星级，不能替代 data。 | 客户端 `BattleLogger.cs`；LocalArknights rlv2.java 的实测解析实现。 | A/B |
 | battleLog 作为 runeCount/commentNew 数据源 | **不能作为权威数据源**：Journal 有 runeList/击杀/生命，但没有赛季解锁数、没有 comment 条件所需的部署/职业/事件统计；runeCount 需赛季存档 + 语义确认，comment 需静态 `commentDataMap` + 战斗统计（更可能来自 `battleData.stats`）。当前代码 commentNew/Old 恒空。 | 客户端类 + `data/crisisV2/cc1.json` 的 commentDataMap + 当前实现。 | A/C |
 | 官服档字段形状 vs 本仓 | **有明确缺口**：写错 `currentSeason`（wire 是 `current`）；`shop.info/progressInfo` 未返回；`newRecordTs/nst` 初值 0 vs 官服 -1；契约缺 `data/battleData/perm`。 | 官服档 syncData.json / 1.json + contracts/endpoints.json。 | A |
@@ -108,7 +108,7 @@
 
 ### 3.3 本仓 HEAD 的真实实现（A，纠正旧判据）
 
-代码位置：`crates/dtnext-rules/src/crisis.rs`。
+代码位置：`crates/dtnext-rules/src/game_modes/crisis.rs`。
 
 - `:941-942`：`CRISIS_V2_COMPLETE_RANK = 3`（只有 3 星/完整通关才计分）。
 - `:944-961` `v2_report_rank`：把 `data` 按 AES-128-CBC 解密（key=md5(`pM6Umv*^hVQuB6t&` + 登录时间戳)，hex 末 32 位为 IV），取 `completeState`；优先用 battleStart 快照的 loginTime，回退当前 pushFlags.status。
@@ -182,7 +182,7 @@
 ## 7. 关键文件索引
 
 - 内容包：`D:/develop/DoctorateNext/data/pkg/7b477ef37290279afe6453925b661b3fb9f882d5934cb8e0e3d204ed2627d793/manifest.json`、`schema.json`、`crisis_v2_table`。
-- 本仓实现：`crates/dtnext-rules/src/crisis.rs`（`:612-624` 根节点、`:881-899` getInfo、`:941-1007` battleFinish、`:1023-1204` settle、`:1213-1237` 商店）；`crates/dtnext-shard/src/lib.rs:7776-7970`；`crates/dtnext-net/src/server.rs:3984-4017`。
+- 本仓实现：`crates/dtnext-rules/src/game_modes/crisis.rs`（`:612-624` 根节点、`:881-899` getInfo、`:941-1007` battleFinish、`:1023-1204` settle、`:1213-1237` 商店）；`crates/dtnext-shard/src/lib.rs:7776-7970`；`crates/dtnext-net/src/server.rs:3984-4017`。
 - 契约：`contracts/endpoints.json:10902-10926`（battleFinish）、`:11033-11071`（getGoodList）、`:11122-11171`（buyGood）。
 - 客户端：`D:/develop/DoctorateTs/reference/arknights-2.7.71-csharp/Assembly-CSharp/Torappu/` 下的 `CrisisCommonGetShopDataResponse.cs`、`CrisisBuyShopRequest.cs`、`CrisisBuyShopResponse.cs`、`CrisisV2*ShopInfo.cs`、`CrisisV2BattleFinish*.cs`、`CommonFinishBattleRequest.cs`；`Torappu.Battle/BattleLogger.cs`。
 - 官服档：`D:/develop/DoctorateNext/tmp/off/8c3d577f-774f-4116-9d21-75e2281b122c/syncData.json`、`D:/develop/DoctorateTs/data/user/databases/1.json`。

@@ -67,7 +67,7 @@
 ### 2.2 本仓现状
 
 - net 桩：`crates/dtnext-net/src/server.rs:3077-3087` refreshInviteList 直接回 `invite_refresh_list_body(EMPTY_DELTA)`；`:3088-3096` sendInvite 回 `invite_send_body(0, EMPTY_DELTA)`（不投递、不写目标）；`:3097-3115` processInvite 解析后转发 shard；`:3116-3134` switchInviteAccept 转发 shard。
-- 规则：`crates/dtnext-rules/src/invite.rs:42-60` `switch_invite_accept`（operate==0 → closeAccept），`:62-97` `process_invite`（从自己的 invite[type][id].inviteList 删 `(uid==fromUid && idx==fromIdx)`）；无 sendInvite 规则函数（invite.rs 模块注释 :10-11 明确 refresh/send 无状态可写）。
+- 规则：`crates/dtnext-rules/src/multiplayer/invite.rs:42-60` `switch_invite_accept`（operate==0 → closeAccept），`:62-97` `process_invite`（从自己的 invite[type][id].inviteList 删 `(uid==fromUid && idx==fromIdx)`）；无 sendInvite 规则函数（invite.rs 模块注释 :10-11 明确 refresh/send 无状态可写）。
 - shard：`crates/dtnext-shard/src/lib.rs:6510-6543` invite_switch_accept（写后 log OP_INVITE_SWITCH_ACCEPT=125），`:6545-6581` invite_process（写后 log OP_INVITE_PROCESS=126）；WAL 常量 `crates/dtnext-shard/src/persist.rs:1032-1034`；重放 `lib.rs:15940` / `:15967`。
 - 契约：`contracts/endpoints.json:7722` refreshInviteList、`:7769` processInvite、`:7842` sendInvite（response result+delta）、`:7902` switchInviteAccept；请求结构 `crates/dtnext-contract/src/generated.rs:4665-4740`。
 - 审计：`docs/audit/session.md:82-86`（#47 mailCollection DEV、#48 processInvite MISSING、#49 refreshInviteList WEAK、#50 sendInvite MISSING、#51 switchInviteAccept WEAK）；`session.md:21` 建议 sendInvite 写目标 inviteList 并推双方 delta。

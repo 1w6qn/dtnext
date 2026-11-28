@@ -19,7 +19,7 @@
 
 ## 规则变更
 
-实现范围限定为 `crates/dtnext-rules/src/training_ground.rs`：
+实现范围限定为 `crates/dtnext-rules/src/game_modes/training_ground.rs`：
 
 - 加载 `Consts.UnlockStageId`；缺失前置通关、未知训练关、空战斗号均拒绝开战，不覆盖已有凭证。
 - 开战凭证继续位于隐藏 `dnExt.trainingGround.pending`，增加 `loginTime` 快照，避免后续登录时间变化破坏在途战报解密。

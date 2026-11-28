@@ -1,49 +1,11 @@
 //! 业务规则（纯函数 + 显式状态读写，不做 IO）。
 //!
 //! 规则层只依赖 (内容包, 玩家状态)，不碰网络/日志/时间：时间由调用方传入，
-//! 便于回放与确定性测试。M0 只接 useItem；后续模块按同一形状叠加。
+//! 便于回放与确定性测试。领域目录组织实现，crate 根保留对外导出的模块与规则入口。
 
 pub mod accrue;
-pub mod act11d0;
-pub mod act12side;
-pub mod act24side;
-pub mod act25side;
-pub mod act13d5;
-pub mod act13side;
-pub mod act17side;
-pub mod act19side;
-pub mod act20side;
-pub mod act21side;
-pub mod act27side;
-pub mod act29side;
-pub mod act32side;
-pub mod act3d0;
-pub mod act5d0;
-pub mod act9d0;
-pub mod default_activity;
-pub mod act35side;
-pub mod act36side;
-pub mod act38side;
-pub mod act42d0;
-pub mod act12d6;
-pub mod act42side;
-pub mod act44side;
-pub mod act45side;
-pub mod act46side;
-pub mod act54side;
-pub mod act55side;
-pub mod act_dp;
-pub mod interlock;
-pub mod activity_checkin;
-pub mod april_fool;
-pub mod arcade;
-pub mod arkhub;
-pub mod arkodc;
-pub mod autochess;
-pub mod autochess_verify1;
 pub mod birthday;
 pub mod battle;
-pub mod boss_rush;
 pub mod blob_source;
 pub mod building_skills;
 pub mod business_card;
@@ -58,21 +20,14 @@ pub mod checkin;
 pub mod clue;
 pub mod construction;
 pub mod credit_shop;
-pub mod crisis;
 pub mod depot;
 pub mod diy;
 pub mod equip;
 pub mod equipment_mission;
-pub mod enemy_duel;
-pub mod multiplay;
-pub mod multiplay_v3;
-pub mod multiplay_verify2;
 pub mod fifth_anniv;
 mod fifth_anniv_archive;
 mod fifth_anniv_explore;
 pub mod ext;
-pub mod football;
-pub mod halfidle;
 pub mod formula_unlock;
 pub mod furniture;
 pub mod gacha;
@@ -81,7 +36,6 @@ pub mod gallery;
 pub mod home;
 pub mod housing;
 pub mod intimacy;
-pub mod invite;
 pub mod item;
 pub mod labor;
 pub mod limited_shop;
@@ -94,13 +48,11 @@ pub mod mainline_bp;
 pub mod mainss;
 pub mod mission;
 pub mod mood;
-pub mod open_server;
 pub mod pay;
 pub mod performance_story;
 pub mod preset;
 pub mod quest;
 mod random;
-pub mod recal_rune;
 pub mod recruit;
 pub mod recycle;
 pub mod reset;
@@ -113,9 +65,6 @@ pub mod rlv2;
 pub mod rlv2_map;
 pub mod rlv2_pools;
 pub mod rlv2_settle;
-pub mod sandbox_v2;
-pub mod sandbox_v3;
-pub mod rune;
 pub mod room;
 pub mod room_speed;
 pub mod save_repair;
@@ -137,16 +86,36 @@ pub mod specialization;
 pub mod story_collection;
 pub mod story_review;
 pub mod sync_refresh;
-pub mod team_quest;
 pub mod template_shop;
-pub mod template_trap;
-pub mod tower;
 pub mod trading;
-pub mod training_ground;
 pub mod user_profile;
-pub mod vec_break;
 pub mod workshop;
 pub mod workshop_synth;
+
+mod activities;
+pub use activities::{
+    act11d0, act12d6, act12side, act13d5, act13side,
+    act17side, act19side, act20side, act21side, act24side,
+    act25side, act27side, act29side, act32side, act35side,
+    act36side, act38side, act3d0, act42d0, act42side,
+    act44side, act45side, act46side, act54side, act55side,
+    act5d0, act9d0, act_dp, activity_checkin, april_fool,
+    arcade, arkodc, default_activity, halfidle, open_server,
+    template_trap,
+};
+
+mod game_modes;
+pub use game_modes::{
+    boss_rush, crisis, recal_rune, rune, sandbox_v2,
+    sandbox_v3, tower, training_ground,
+};
+
+mod multiplayer;
+pub use multiplayer::{
+    arkhub, autochess, autochess_verify1, enemy_duel, football,
+    interlock, invite, multiplay, multiplay_v3, multiplay_verify2,
+    team_quest, vec_break,
+};
 
 pub use accrue::{
     accrue_char_ap, accrue_training, accrue_warmup, load_building_constants,

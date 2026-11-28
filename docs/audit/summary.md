@@ -299,7 +299,7 @@ BUG=会造成可见错误结果（多发/少发/永久不可用）；MISSING=整
   换期重置 `items`，`cur` 4→1 回绕才清 `outer.towers[*].reward[]`（`best/hardBest` 保留）。层报酬取 `levels[layerId].DropInfo.DisplayDropInfo`，
   逐层累加进 `current.reward`，`battleFinish` 回 `drop[{itemId,before,after,max}]`（层内累计值）与 `reward` 区间、`isNewRecord=(coord+1)>best/hardBest`；
   `settleGame` 按本期剩余额度把 tally 入库（首通奖另发、不共用额度），`sweepGame` 逐层累加同一份 drops 后按额度入库。
-- 实现：`crates/dtnext-rules/src/tower.rs` 新增 `period_start/period_end/cycles_since`（Hinnant 日期换算）、`ensure_period`、`level_drops`/`accumulate_level_drops`、
+- 实现：`crates/dtnext-rules/src/game_modes/tower.rs` 新增 `period_start/period_end/cycles_since`（Hinnant 日期换算）、`ensure_period`、`level_drops`/`accumulate_level_drops`、
   `settle_tally`/`sweep_tally`（后者纯计算，避免与调用方双发）、`TallyDrop`；`claim_layer_rewards` 去掉 60/24 库存封顶；新增 `refresh_period` 挂 `syncData` 与 WAL 重放；
   `contracts/endpoints.json` 的 `tower/battleFinish` 响应布局补 `reward/offer/show`；WAL payload 的 `trap` 改存 `[[id,alias],...]`（原先存对象、重放解析恒空）。
 - 验证：真实存档 + 冻结 1760000000（season_9 第 2 期，`termTs=1760558399/items 60/24/cur 2`）125 项断言全绿（A 111 六层 drop 累计 20/10 + settle 429/202 + 三次 sweep；
@@ -682,7 +682,7 @@ BUG=会造成可见错误结果（多发/少发/永久不可用）；MISSING=整
 - 结论：V1 兑奖「只写时间戳不发奖」与 V1/V2 商店「恒空」都是**数据源缺失**，不是实现偷懒——内容包 63 张表无危机商品表、整包 323 个文件扫描 `good_rs_`/`good_cs_` **0 命中**、`data/crisis*` 无 `price`/`availCount`/`itemSupplyTime`；唯一危机商品目录来自无授权抓包仓库（`ref/opendoctoratepy-ex-public/data/shop/shop.json`），按取证口径不采用。
 - 证据探针：`tmp/s146/probe.mjs` **119 断言全绿**（D 组 25 内容包取证 / A 组 20 真实档首同步零差异 + 列表恒空只读 / B 组 40 三个兑奖 `items` 恒空、`buy` 只记购买、非法 body 400、kill -9 不双记 / C 组 34 V2 `confirmMissions` 发奖、幂等、未知任务 fail-closed、kill -9 不双发）；syncData p50 24.4ms / p95 28.4ms。
 - 附带发现（BUG-1，已由第一百四十九切片修复）：`crisisV2 confirmMissions` 的币 bundle 被重复 push 进 `grant` 管线，响应币数翻倍（600 vs 实到 300）且 inventory 多出 300 假币。
-- `crates/dtnext-rules/src/crisis.rs` 本轮零改动；判定计数不变（battle 38/26/4/1/7）。
+- `crates/dtnext-rules/src/game_modes/crisis.rs` 本轮零改动；判定计数不变（battle 38/26/4/1/7）。
 
 ## 四之六十六、第一百四十七切片（生息演算 Sbv3 静态勋章 6 模板 6 枚）
 
@@ -704,7 +704,7 @@ BUG=会造成可见错误结果（多发/少发/永久不可用）；MISSING=整
 
 - 审计面：battle 面 `/crisisV2/confirmMissions`（第一百四十六切片取证发现 BUG-1，判定仍为 OK）。
 - 根因：币 bundle 先 `coin += count`，又被 `others.push(bundle)` 送进 `grant_rewards`；`grant_rewards` 对未知物品类型走默认 `state.inventory_add`（`grant.rs:109-111`）⇒ 同一份币写两次。响应把合成币条目与发放结果按 id+type 合并成 600，而 `shop.coin` 只 +300、`inventory` 多 300 个假币。
-- 修法：`crates/dtnext-rules/src/crisis.rs::v2_confirm_missions`（+7/−2）——`CRISIS_V2_COIN_TYPE` bundle 只累加 `coin`、不进 `others`；响应组装保持单条聚合币（多笔币合成一条 600）；`store_crisis_v2` 改 `claimed` 门控（无节点迁移不写回、不产生 delta）。`shard/lib.rs`、WAL 格式、契约均未改。
+- 修法：`crates/dtnext-rules/src/game_modes/crisis.rs::v2_confirm_missions`（+7/−2）——`CRISIS_V2_COIN_TYPE` bundle 只累加 `coin`、不进 `others`；响应组装保持单条聚合币（多笔币合成一条 600）；`store_crisis_v2` 改 `claimed` 门控（无节点迁移不写回、不产生 delta）。`shard/lib.rs`、WAL 格式、契约均未改。
 - 验证：`tmp/s149/probe.mjs` **106 断言全绿**（F 30 / N 11 / M 23 / O 28 / K 14；Lead 独立 fresh 复跑 106/0）——单币响应 300 且 `shop.coin` +300、`inventory` 无假币、响应 == 状态增量、状态差异恰 5 路径、二次调用幂等；两笔 300 聚合单条 600；真实档空调用 `rewards=[]`/delta 空/逐字节零差异；`getInfo`/`getSnapshot`/`getGoodList`/`buyGood` 回归；kill -9 WAL 重放不双发；PERF syncData p50 31.8ms / p95 33.2ms。
 - 判定计数不变（battle 38/26/4/1/7）；教训：同一份奖励「记档」与「发放」必须二选一，两个通道都写就是双发；「无变化」的写回也要门控，否则 `ensure_*` 的缺省键会伪造 delta。
 ## 四之六十九、第一百五十切片（商店凭证区月度轮转：LS/HS/CLASSIC/ES）
@@ -825,7 +825,7 @@ BUG=会造成可见错误结果（多发/少发/永久不可用）；MISSING=整
 
 - 性质：非审计切片（无路由判定变化），修 `/crisisV2/getInfo`/`buyGood` 落档字段形状；来源是 task-94 调研（`docs/research/crisis-v2-shop-and-finish.md`）。
 - 官服形状（`tmp/off/8c3d577f-…/syncData.json`）：`crisisV2` 顶层恰好 `current`/`seasons`/`shop`/`newRecordTs`/`nst` 五键；`newRecordTs=-1`、`nst=-1`、`current=""`、`shop={coin:1000,info:[23 条 count],progressInfo:{4 条}}`。
-- 修法（`crates/dtnext-rules/src/crisis.rs`）：`ensure_crisis_v2_root` 只保证 `current`，旧档 `currentSeason` 在 `current` 为空时继承后删除（一次性迁移）；`v2_get_info` 改写 `current`；`newRecordTs`/`nst` 初值 0→-1。
+- 修法（`crates/dtnext-rules/src/game_modes/crisis.rs`）：`ensure_crisis_v2_root` 只保证 `current`，旧档 `currentSeason` 在 `current` 为空时继承后删除（一次性迁移）；`v2_get_info` 改写 `current`；`newRecordTs`/`nst` 初值 0→-1。
 - 验证：`tmp/s163/probe.mjs` **48 PASS / 0 FAIL**（5 case：全新档键集恰五个 wire 键 + `current` 为 `crisis_v2_season_x_y` + 初值 -1 + 二次幂等；旧档迁移后键集正确；官服档导入 `shop.info` 23 条/`coin=1000`/`progressInfo` 4 条原样保留；`buyGood` 计数落档 + kill -9 重放不翻倍 + 初值仍 -1；WAL 重放保留迁移结果）；Lead 独立复跑 48/0。
 - 未做：`getGoodList` 仍空壳、`buyGood` 仍不扣币不发奖（价格/内容物属 live-ops 或 B 级第三方夹具，需单独裁决）；`runeCount`/`commentNew` 需官服抓包；契约仍缺 `data`/`battleData` 字段声明（服务端已从原始 body 只读提取，不改契约形状）。
 ## 四之八十二、审计计数对账（2026-11 第二轮，机械复核）

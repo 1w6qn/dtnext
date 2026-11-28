@@ -1,0 +1,135 @@
+use std::collections::BTreeMap;
+use std::sync::OnceLock;
+
+use dtnext_state::PlayerState;
+use serde::{Deserialize, Serialize};
+
+pub const ID: &str = "act17d1";
+pub(crate) const FAMILY: &str = "MULTIPLAY";
+
+#[derive(Clone, Copy, Debug, Deserialize, Eq, PartialEq, Serialize)]
+#[serde(rename_all = "UPPERCASE")]
+pub enum Floor {
+    Upper,
+    Lower,
+}
+
+#[derive(Clone, Copy, Debug, Deserialize, Eq, PartialEq, Serialize)]
+#[serde(rename_all = "UPPERCASE")]
+pub(crate) enum Difficulty {
+    Easy,
+    Normal,
+    Hard,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub(crate) struct Stage {
+    pub(crate) id: String,
+    pub(crate) group_id: String,
+    pub(crate) difficulty: Difficulty,
+    pub(crate) unlock_stages: Vec<String>,
+}
+
+#[derive(Clone, Debug, Default, Deserialize, Serialize)]
+pub struct BattleCounters {
+    pub events: BTreeMap<String, BTreeMap<String, i64>>,
+    #[serde(default)]
+    pub recorded_events: BTreeMap<String, BTreeMap<String, i64>>,
+    #[serde(default)]
+    pub skill_triggers: BTreeMap<String, i64>,
+}
+
+impl BattleCounters {
+    pub(crate) fn count(&self, units: &str, event: &str) -> i64 {
+        let recorded: Vec<_> = units
+            .split('^')
+            .filter_map(|unit| self.recorded_events.get(unit)?.get(event))
+            .collect();
+        if !recorded.is_empty() {
+            return recorded.into_iter().copied().fold(0, i64::saturating_add);
+        }
+        if !matches!(event, "born" | "killed") {
+            return self
+                .skill_triggers
+                .iter()
+                .filter(|(skill, _)| {
+                    *skill == event
+                        || skill
+                            .strip_prefix(event)
+                            .is_some_and(|suffix| suffix.starts_with('_'))
+                })
+                .map(|(_, count)| (*count).max(0))
+                .fold(0, i64::saturating_add);
+        }
+        units
+            .split('^')
+            .filter_map(|unit| self.events.get(unit)?.get(event))
+            .map(|count| (*count).max(0))
+            .fold(0, i64::saturating_add)
+    }
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub(crate) struct KillScope {
+    group: Option<String>,
+    stage: Option<String>,
+    floor: Option<Floor>,
+    requires_win: bool,
+}
+
+impl KillScope {
+    pub(crate) fn matches(&self, stage: &Stage, floor: Floor, won: bool) -> bool {
+        (won || !self.requires_win)
+            && self
+                .group
+                .as_ref()
+                .is_none_or(|group| group == &stage.group_id)
+            && self.stage.as_ref().is_none_or(|id| id == &stage.id)
+            && self.floor.is_none_or(|required| required == floor)
+    }
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub(crate) struct Catalog {
+    battle_start: i64,
+    end: i64,
+    reward_end: i64,
+    entry_stages: Vec<String>,
+    pub(crate) linked_activity: String,
+    pub(crate) stages: Vec<Stage>,
+    pub(crate) kill_scopes: BTreeMap<String, KillScope>,
+}
+
+impl Catalog {
+    pub(crate) fn stage(&self, id: &str) -> Option<&Stage> {
+        self.stages.iter().find(|stage| stage.id == id)
+    }
+
+    pub(crate) fn battle_open(&self, now: i64) -> bool {
+        (self.battle_start..=self.end).contains(&now)
+    }
+
+    pub(crate) fn rewards_open(&self, now: i64) -> bool {
+        (self.battle_start..=self.reward_end).contains(&now)
+    }
+
+    pub(crate) fn entry_unlocked(&self, state: &mut PlayerState) -> bool {
+        self.entry_stages.iter().all(|stage| {
+            state
+                .get_i64(&["dungeon", "stages", stage, "state"])
+                .unwrap_or(0)
+                >= 2
+        })
+    }
+}
+
+pub(crate) fn catalog() -> &'static Catalog {
+    static CATALOG: OnceLock<Catalog> = OnceLock::new();
+    CATALOG.get_or_init(|| {
+        serde_json::from_str(include_str!("../../../../../data/multiplay/act17d1.json"))
+            .expect("invalid act17d1 catalog")
+    })
+}

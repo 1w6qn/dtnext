@@ -1,0 +1,704 @@
+//! 别传共用活动外壳。关卡进度跨期继承，活动任务、钱包和活动进度按期保存。
+
+use std::collections::BTreeMap;
+use std::sync::OnceLock;
+
+use dtnext_data::{Package, Record};
+use dtnext_state::PlayerState;
+use serde_json::{json, Value};
+
+use crate::battle::{self, StandardBattleStage, COMPLETE_STATE};
+use crate::{RewardBundle, RuleError};
+
+pub(crate) const TYPE: &str = "TYPE_ACT9D0";
+const TABLE: &str = "activity_table";
+const CLASS: &str = "clz_Torappu_ActivityTable";
+const MAIN_ENTRY: &str = "main_01-10";
+const FIRST_CLEAR: &str = include_str!("../../../../data/act9d0/first-clear.json");
+const NORMAL_COIN: &str = include_str!("../../../../data/act9d0/normal-coin.json");
+const FAVORS: &str = include_str!("../../../../data/act9d0/favor.json");
+
+pub(crate) fn dictionary<'a>(
+    record: Record<'a>,
+    field: &str,
+) -> impl Iterator<Item = (&'a str, Record<'a>)> {
+    record.list(field).into_iter().flat_map(|rows| {
+        (0..rows.len()).filter_map(move |index| {
+            let row = rows.table(index)?;
+            Some((row.str("Key")?, row.table("Value")?))
+        })
+    })
+}
+
+fn editions(package: &Package) -> impl Iterator<Item = (&str, Record<'_>)> {
+    package
+        .root_record(TABLE, CLASS)
+        .and_then(|root| root.table("Activity"))
+        .into_iter()
+        .flat_map(|activity| dictionary(activity, "TypeAct9d0Data"))
+}
+
+pub(crate) fn detail<'a>(package: &'a Package, id: &str) -> Option<Record<'a>> {
+    editions(package).find_map(|(key, record)| (key == id).then_some(record))
+}
+
+pub(crate) fn edition_for_shop<'a>(package: &'a Package, shop: &str, now: i64) -> Option<&'a str> {
+    active_ids(package, now, true).find(|id| {
+        !custom_edition(id)
+            && basic(package, id).is_some_and(|row| row.str("TemplateShopId") == Some(shop))
+    })
+}
+
+pub fn is_activity(package: &Package, id: &str) -> bool {
+    basic(package, id).is_some() && detail(package, id).is_some()
+}
+
+fn basic<'a>(package: &'a Package, id: &str) -> Option<Record<'a>> {
+    let basic = package.record(TABLE, "BasicInfo", id)?;
+    (package.enum_name("enum__Torappu_ActivityType", basic.i64("Type")?)? == TYPE).then_some(basic)
+}
+
+pub(crate) fn token<'a>(package: &'a Package, id: &str) -> Option<&'a str> {
+    detail(package, id)?.str("TokenItemId")
+}
+
+pub(crate) fn custom_edition(id: &str) -> bool {
+    crate::act13d5::is_edition(id)
+        || matches!(
+            id,
+            crate::act11d0::ORIGINAL
+                | crate::act11d0::RERUN
+                | crate::act19side::ORIGINAL
+                | crate::act19side::RERUN
+                | crate::act32side::ID
+        )
+}
+
+fn within(row: Record<'_>, start_field: &str, end_field: &str, now: i64) -> bool {
+    matches!(
+        (row.i64(start_field), row.i64(end_field)),
+        (Some(start), Some(end)) if start > 0 && (start..=end).contains(&now)
+    )
+}
+
+fn news_config(detail: Record<'_>) -> BTreeMap<&str, &str> {
+    dictionary(detail, "NewsServerInfoList")
+        .chain(dictionary(detail, "NewsInfoList"))
+        .map(|(id, row)| (id, row.str("PreposedStage").unwrap_or_default()))
+        .collect()
+}
+
+pub(crate) fn refresh_news(
+    state: &mut PlayerState,
+    id: &str,
+    detail: Record<'_>,
+) -> Result<(), RuleError> {
+    let path = ["activity", TYPE, id, "news"];
+    let mut saved = state
+        .get(&path)
+        .and_then(|value| value.as_object().cloned())
+        .unwrap_or_default();
+    for (news, stage) in news_config(detail) {
+        if stage.is_empty() || cleared(state, stage) {
+            saved.entry(news).or_insert(json!(0));
+        }
+    }
+    state.set_value(&path, Value::Object(saved))?;
+    Ok(())
+}
+
+pub fn read_news(
+    state: &mut PlayerState,
+    package: &Package,
+    now: i64,
+    id: &str,
+    ids: &[String],
+) -> Result<(), RuleError> {
+    if !rewarding(package, id, now) || !entered(state, package, id) {
+        return Err(RuleError::bad_request("活动尚未开放"));
+    }
+    let detail = detail(package, id).ok_or_else(|| RuleError::bad_request("未知活动"))?;
+    let news = news_config(detail);
+    if ids.is_empty() || ids.len() > news.len() {
+        return Err(RuleError::bad_request("新闻列表无效"));
+    }
+    for news_id in ids {
+        let Some(&stage) = news.get(news_id.as_str()) else {
+            return Err(RuleError::bad_request("未知新闻"));
+        };
+        if !stage.is_empty() && !cleared(state, stage) {
+            return Err(RuleError::bad_request("新闻尚未解锁"));
+        }
+    }
+    if crate::act13d5::is_edition(id) {
+        crate::act13d5::refresh(state, package, now)?;
+    } else {
+        refresh_edition(state, package, now, id, detail)?;
+    }
+    let path = ["activity", TYPE, id, "news"];
+    let mut saved = state
+        .get(&path)
+        .and_then(|value| value.as_object().cloned())
+        .unwrap_or_default();
+    for news_id in ids {
+        if saved
+            .get(news_id)
+            .and_then(Value::as_i64)
+            .unwrap_or_default()
+            <= 0
+        {
+            saved.insert(news_id.clone(), json!(now));
+        }
+    }
+    state.set_value(&path, Value::Object(saved))?;
+    if crate::act13d5::is_edition(id) {
+        crate::medal_progress::settle_casimir_progress_medals(state, package, now)?;
+    }
+    Ok(())
+}
+
+pub(crate) fn read_count(state: &mut PlayerState, package: &Package, id: &str) -> Option<i64> {
+    let news = news_config(detail(package, id)?);
+    let Value::Object(saved) = state.get(&["activity", TYPE, id, "news"])? else {
+        return None;
+    };
+    Some(
+        news.keys()
+            .filter(|&&id| saved.get(id).and_then(Value::as_i64).unwrap_or(0) > 0)
+            .count() as i64,
+    )
+}
+
+pub(crate) fn playing(package: &Package, id: &str, now: i64) -> bool {
+    basic(package, id).is_some_and(|row| within(row, "StartTime", "EndTime", now))
+}
+
+pub(crate) fn rewarding(package: &Package, id: &str, now: i64) -> bool {
+    basic(package, id).is_some_and(|row| within(row, "StartTime", "RewardEndTime", now))
+}
+
+pub(crate) fn active_ids(
+    package: &Package,
+    now: i64,
+    reward_period: bool,
+) -> impl Iterator<Item = &str> {
+    editions(package).map(|(id, _)| id).filter(move |id| {
+        if reward_period {
+            rewarding(package, id, now)
+        } else {
+            playing(package, id, now)
+        }
+    })
+}
+
+pub(crate) fn entered(state: &mut PlayerState, _package: &Package, _id: &str) -> bool {
+    cleared(state, MAIN_ENTRY)
+}
+
+fn cleared(state: &mut PlayerState, stage_id: &str) -> bool {
+    state
+        .get_i64(&["dungeon", "stages", stage_id, "state"])
+        .unwrap_or_default()
+        >= 2
+}
+
+fn token_family(record: Record<'_>) -> Option<&str> {
+    Some(record.str("TokenItemId")?.split_once("_token_")?.0)
+}
+
+fn native_zone<'a>(package: &'a Package, stage: &str) -> Option<(&'a str, &'a str, Record<'a>)> {
+    let zone = package
+        .record("stage_table", "Stages", stage)?
+        .str("ZoneId")?;
+    let (id, suffix) = zone.split_once('_')?;
+    basic(package, id)?;
+    let config = detail(package, id)?;
+    dictionary(config, "ZoneDescList")
+        .any(|(key, _)| key == zone)
+        .then_some((id, suffix, config))
+}
+
+pub(crate) fn edition_for_stage<'a>(
+    package: &'a Package,
+    stage: &str,
+    now: i64,
+) -> Option<&'a str> {
+    let (native, suffix, config) = native_zone(package, stage)?;
+    let family = token_family(config)?;
+    editions(package)
+        .filter(|(id, row)| token_family(*row) == Some(family) && playing(package, id, now))
+        .filter(|(id, detail)| {
+            let zone = format!("{id}_{suffix}");
+            dictionary(*detail, "ZoneDescList").any(|(key, _)| key == zone)
+                && package
+                    .record("zone_table", "ZoneValidInfo", &zone)
+                    .is_some_and(|row| within(row, "StartTs", "EndTs", now))
+                && (*id != native
+                    || package
+                        .record("stage_table", "StageValidInfo", stage)
+                        .is_none_or(|row| within(row, "StartTs", "EndTs", now)))
+        })
+        .max_by_key(|(id, _)| basic(package, id).and_then(|row| row.i64("StartTime")))
+        .map(|(id, _)| id)
+}
+
+fn linked_retro<'a>(package: &'a Package, stage: &str) -> Option<&'a str> {
+    let zone = package
+        .record("retro_table", "StageList", stage)?
+        .str("ZoneId")?;
+    let root = package.root_record("retro_table", "clz_Torappu_RetroStageTable")?;
+    let rows = root.list("ZoneToRetro")?;
+    (0..rows.len())
+        .filter_map(|i| rows.table(i))
+        .find_map(|row| {
+            if row.str("Key") == Some(zone) {
+                row.str("Value")
+            } else {
+                None
+            }
+        })
+}
+
+/// 记录修复跨活动期沿用关卡 ID，所有权由回溯区表确定。
+pub(crate) fn retro_id<'a>(package: &'a Package, stage: &str, now: i64) -> Option<&'a str> {
+    if !uses_shared_stages(package, stage) {
+        return None;
+    }
+    let id = linked_retro(package, stage)?;
+    let retro = package.record("retro_table", "RetroActList", id)?;
+    retro
+        .i64("StartTime")
+        .filter(|&start| start > 0 && now >= start)?;
+    Some(id)
+}
+
+pub(crate) fn record_participation(
+    state: &mut PlayerState,
+    package: &Package,
+    stage: &str,
+    now: i64,
+) -> Result<(), RuleError> {
+    if edition_for_stage(package, stage, now).is_some()
+        || crate::default_activity::stage_open(package, stage, now) == Some(true)
+    {
+        if let Some(retro_id) = linked_retro(package, stage) {
+            state.set_value(
+                &["dnExt", "act9d0", "participated", retro_id],
+                Value::Bool(true),
+            )?;
+        }
+    }
+    Ok(())
+}
+
+pub(crate) fn seed_retro_stages(
+    state: &mut PlayerState,
+    package: &Package,
+    retro_id: &str,
+    now: i64,
+) -> Result<(), RuleError> {
+    if !package
+        .record("retro_table", "RetroActList", retro_id)
+        .and_then(|row| row.list("LinkedActId"))
+        .is_some_and(|ids| {
+            (0..ids.len())
+                .filter_map(|i| ids.str(i))
+                .any(|id| !custom_edition(id) && is_activity(package, id))
+        })
+    {
+        return Ok(());
+    }
+    for stage in package.keys("retro_table", "StageList").unwrap_or_default() {
+        if !state.contains(&["dungeon", "stages", &stage])
+            && retro_stage(package, &stage, now)
+            && linked_retro(package, &stage) == Some(retro_id)
+        {
+            seed_stage(state, package, &stage, now)?;
+        }
+    }
+    Ok(())
+}
+
+pub(crate) fn retro_stage(package: &Package, stage: &str, now: i64) -> bool {
+    if crate::default_activity::stage_open(package, stage, now).is_some() {
+        return false;
+    }
+    let Some(family) = native_zone(package, stage).and_then(|(_, _, row)| token_family(row)) else {
+        return false;
+    };
+    !editions(package)
+        .any(|(id, row)| token_family(row) == Some(family) && playing(package, id, now))
+        && retro_id(package, stage, now).is_some()
+}
+
+pub fn stage_belongs(package: &Package, stage: &str) -> bool {
+    native_zone(package, stage).is_some()
+}
+
+pub(crate) fn uses_shared_stages(package: &Package, stage: &str) -> bool {
+    native_zone(package, stage).is_some_and(|(id, _, _)| !custom_edition(id))
+}
+
+pub fn entry_clear(package: &Package, stage: &str, now: i64) -> bool {
+    stage == MAIN_ENTRY && active_ids(package, now, true).next().is_some()
+}
+
+pub(crate) fn limited_zone(package: &Package, stage: &str, now: i64) -> Option<String> {
+    let (_, suffix, _) = native_zone(package, stage)?;
+    let id = edition_for_stage(package, stage, now).filter(|id| !custom_edition(id))?;
+    Some(format!("{id}_{suffix}"))
+}
+
+pub(crate) fn stage_open(package: &Package, stage: &str, now: i64) -> Option<bool> {
+    let (native, _, _) = native_zone(package, stage)?;
+    if custom_edition(native) {
+        return None;
+    }
+    Some(edition_for_stage(package, stage, now).is_some() || retro_stage(package, stage, now))
+}
+
+pub(crate) fn player_stage_open(
+    state: &mut PlayerState,
+    package: &Package,
+    stage: &str,
+    now: i64,
+) -> bool {
+    if let Some(open) = crate::default_activity::stage_open(package, stage, now) {
+        return open && crate::default_activity::entered(state);
+    }
+    let Some((native, _, _)) = native_zone(package, stage) else {
+        return true;
+    };
+    if custom_edition(native) {
+        return true;
+    }
+    if let Some(id) = edition_for_stage(package, stage, now) {
+        return entered(state, package, id);
+    }
+    retro_stage(package, stage, now)
+        && retro_id(package, stage, now)
+            .is_some_and(|id| crate::retro::flag(state, &["retro", "block", id, "open"]))
+}
+
+fn favor_chars<'a>(id: &str, detail: Record<'a>, now: i64) -> Vec<&'a str> {
+    static HISTORICAL: OnceLock<BTreeMap<String, Vec<String>>> = OnceLock::new();
+    if detail
+        .list("FavorUpList")
+        .is_none_or(|entries| entries.is_empty())
+    {
+        return HISTORICAL
+            .get_or_init(|| serde_json::from_str(FAVORS).expect("内置别传信赖名单"))
+            .get(id)
+            .into_iter()
+            .flatten()
+            .map(String::as_str)
+            .collect();
+    }
+    dictionary(detail, "FavorUpList")
+        .filter_map(|(id, row)| {
+            let start = row.i64("DisplayStartTime").unwrap_or(0);
+            let end = row.i64("DisplayEndTime").unwrap_or(0);
+            (now >= start && (end <= 0 || now <= end)).then(|| row.str("CharId").unwrap_or(id))
+        })
+        .collect()
+}
+
+pub(crate) fn battle_favor<'a>(package: &'a Package, stage: &str, now: i64) -> Vec<&'a str> {
+    edition_for_stage(package, stage, now)
+        .filter(|id| !custom_edition(id))
+        .and_then(|id| Some(favor_chars(id, detail(package, id)?, now)))
+        .unwrap_or_default()
+}
+
+fn write_wallet(
+    state: &mut PlayerState,
+    id: &str,
+    shop: &str,
+    token: &str,
+    delta: i64,
+    visible: bool,
+) -> Result<(), RuleError> {
+    let wallet = ["tshop", shop, "coin"];
+    let coin = ["activity", TYPE, id, "coin"];
+    let legacy = ["activity", TYPE, id, "actCoin"];
+    let inventory = ["inventory", token];
+    let previous = state
+        .get_i64(&wallet)
+        .or_else(|| state.get_i64(&coin))
+        .or_else(|| state.get_i64(&legacy))
+        .unwrap_or_default();
+    let loose = state.get_i64(&inventory).unwrap_or_default();
+    let balance = previous
+        .checked_add(loose)
+        .and_then(|held| held.checked_add(delta))
+        .filter(|&balance| {
+            previous >= 0 && loose >= 0 && (0..=i64::from(i32::MAX)).contains(&balance)
+        })
+        .ok_or_else(|| RuleError::internal("活动代币余额无效"))?;
+    if state.contains(&["tshop", shop]) {
+        state.set_i64(&wallet, balance)?;
+    } else {
+        state.set_value(
+            &["tshop", shop],
+            json!({"coin": balance, "info": [], "progressInfo": {}}),
+        )?;
+    }
+    if visible || state.contains(&coin) {
+        state.set_i64(&coin, balance)?;
+        state.remove_value_with_delta(&legacy)?;
+    }
+    if loose > 0 {
+        state.remove_value_with_delta(&inventory)?;
+    }
+    Ok(())
+}
+
+pub(crate) fn grant_currency(
+    state: &mut PlayerState,
+    package: &Package,
+    now: i64,
+    reward: &RewardBundle,
+) -> Result<bool, RuleError> {
+    let Some((id, _)) = editions(package).find(|(id, row)| {
+        !custom_edition(id) && row.str("TokenItemId") == Some(reward.id.as_str())
+    }) else {
+        return Ok(false);
+    };
+    let Some(shop) = basic(package, id).and_then(|row| row.str("TemplateShopId")) else {
+        return Ok(false);
+    };
+    write_wallet(
+        state,
+        id,
+        shop,
+        &reward.id,
+        reward.count,
+        rewarding(package, id, now),
+    )?;
+    Ok(true)
+}
+
+fn refresh_edition(
+    state: &mut PlayerState,
+    package: &Package,
+    now: i64,
+    id: &str,
+    detail: Record<'_>,
+) -> Result<(), RuleError> {
+    if let Some((shop, token)) = basic(package, id)
+        .and_then(|row| row.str("TemplateShopId"))
+        .zip(detail.str("TokenItemId"))
+    {
+        write_wallet(state, id, shop, token, 0, true)?;
+    }
+    let favors: Vec<_> = if playing(package, id, now) {
+        favor_chars(id, detail, now)
+    } else {
+        Vec::new()
+    };
+    state.set_value(&["activity", TYPE, id, "favorList"], json!(favors))?;
+    refresh_news(state, id, detail)?;
+    let campaign = ["activity", TYPE, id, "campaignCnt"];
+    if !state.contains(&campaign) {
+        state.set_i64(&campaign, 0)?;
+    }
+    Ok(())
+}
+
+pub fn needs_refresh(state: &mut PlayerState, package: &Package, now: i64) -> bool {
+    if entered(state, package, "") && active_ids(package, now, true).next().is_some() {
+        return true;
+    }
+    state
+        .object_keys(&["activity", TYPE])
+        .is_some_and(|entries| {
+            entries
+                .iter()
+                .any(|id| is_activity(package, id) && !rewarding(package, id, now))
+        })
+}
+
+pub fn refresh(state: &mut PlayerState, package: &Package, now: i64) -> Result<(), RuleError> {
+    let opened = entered(state, package, "");
+    for (id, detail) in editions(package) {
+        let visible = ["activity", TYPE, id];
+        let history = ["dnExt", "act9d0", "history", id];
+        if !rewarding(package, id, now) {
+            if let Some(value) = state.get(&visible) {
+                state.set_value(&history, value)?;
+                state.remove_value_with_delta(&visible)?;
+            }
+        } else if opened {
+            if !state.contains(&visible) {
+                if let Some(value) = state.get(&history) {
+                    state.set_value(&visible, value)?;
+                    state.remove_value(&history)?;
+                }
+            }
+            if !custom_edition(id) || matches!(id, crate::act11d0::ORIGINAL | crate::act11d0::RERUN)
+            {
+                refresh_edition(state, package, now, id, detail)?;
+            }
+        }
+    }
+    if opened {
+        seed_stages(state, package, now)?;
+        crate::mission::refresh_act9d0_missions(state, package, now)?;
+        crate::retro_pass::refresh_permissions(state, package, now)?;
+    }
+    Ok(())
+}
+
+fn seed_stages(state: &mut PlayerState, package: &Package, now: i64) -> Result<(), RuleError> {
+    let families: Vec<_> = active_ids(package, now, false)
+        .filter(|id| !custom_edition(id) || crate::act13d5::is_edition(id))
+        .filter_map(|id| token_family(detail(package, id)?))
+        .collect();
+    if families.is_empty() {
+        return Ok(());
+    }
+    for id in package.keys("stage_table", "Stages").unwrap_or_default() {
+        let path = ["dungeon", "stages", id.as_str()];
+        if state.contains(&path)
+            || !native_zone(package, &id)
+                .and_then(|(_, _, detail)| token_family(detail))
+                .is_some_and(|family| families.contains(&family))
+        {
+            continue;
+        }
+        seed_stage(state, package, &id, now)?;
+    }
+    Ok(())
+}
+
+fn seed_stage(
+    state: &mut PlayerState,
+    package: &Package,
+    id: &str,
+    now: i64,
+) -> Result<(), RuleError> {
+    if let Some((stage, _)) = battle::resolve_player_stage_at(state, package, id, now) {
+        if battle::stage_conditions_satisfied(state, &stage.unlock_conditions) {
+            battle::write_stage_entry(state, id, &battle::default_stage_state(id))?;
+        }
+    }
+    Ok(())
+}
+
+pub(crate) fn on_clear(
+    state: &mut PlayerState,
+    package: &Package,
+    now: i64,
+    stage: &str,
+) -> Result<(), RuleError> {
+    if entry_clear(package, stage, now) {
+        refresh(state, package, now)?;
+    } else if let Some(id) = edition_for_stage(package, stage, now).filter(|id| !custom_edition(id))
+    {
+        if let Some(config) = detail(package, id).filter(|row| !news_config(*row).is_empty()) {
+            refresh_news(state, id, config)?;
+        }
+    }
+    Ok(())
+}
+
+pub(crate) fn record_campaign(
+    state: &mut PlayerState,
+    package: &Package,
+    started_at: i64,
+    now: i64,
+    stage: &str,
+    kills: i64,
+) -> Result<(), RuleError> {
+    let Some(id) = edition_for_stage(package, stage, started_at).filter(|id| !custom_edition(id))
+    else {
+        return Ok(());
+    };
+    let Some(config) = detail(package, id).and_then(|row| row.table("ConstData")) else {
+        return Ok(());
+    };
+    if config.str("CampaignStageId") == Some(stage)
+        && config
+            .i64("CampaignEnemyCnt")
+            .is_some_and(|max| (1..=max).contains(&kills))
+    {
+        let path: &[&str] =
+            if rewarding(package, id, now) || state.contains(&["activity", TYPE, id]) {
+                &["activity", TYPE, id, "campaignCnt"]
+            } else {
+                &["dnExt", "act9d0", "history", id, "campaignCnt"]
+            };
+        if kills > state.get_i64(path).unwrap_or_default() {
+            state.set_i64(path, kills)?;
+        }
+    }
+    Ok(())
+}
+
+pub(crate) fn adjust_drops(
+    package: &Package,
+    now: i64,
+    stage: &StandardBattleStage,
+    rank: i64,
+    first: &mut Vec<RewardBundle>,
+    normal: &mut Vec<RewardBundle>,
+) {
+    let Some((native, _, config)) = native_zone(package, &stage.stage_id) else {
+        return;
+    };
+    if custom_edition(native) {
+        return;
+    }
+    let Some(native_coin) = config.str("TokenItemId") else {
+        return;
+    };
+    let normal_coin = stage
+        .drop_entries
+        .iter()
+        .any(|item| item.item_id == native_coin);
+    first.retain(|item| item.id != native_coin);
+    normal.retain(|item| item.id != native_coin);
+    let Some(id) = edition_for_stage(package, &stage.stage_id, now) else {
+        return;
+    };
+    let Some(coin) = token(package, id) else {
+        return;
+    };
+    if let Some(count) = first_coin_count(id, &stage.stage_id) {
+        first.push(RewardBundle::new(coin, count, "ACTIVITY_ITEM"));
+    }
+    static NORMAL_COUNTS: OnceLock<StageCoins> = OnceLock::new();
+    let count = coin_count(
+        NORMAL_COUNTS.get_or_init(|| serde_json::from_str(NORMAL_COIN).expect("内置别传常规代币")),
+        id,
+        &stage.stage_id,
+    )
+    .unwrap_or(stage.ap_cost);
+    let count = if rank == COMPLETE_STATE {
+        count
+    } else {
+        count / 2
+    };
+    if normal_coin && count > 0 {
+        normal.push(RewardBundle::new(coin, count, "ACTIVITY_ITEM"));
+    }
+}
+
+type StageCoins = BTreeMap<String, BTreeMap<String, i64>>;
+
+fn coin_count(counts: &StageCoins, id: &str, stage: &str) -> Option<i64> {
+    counts
+        .get(id)?
+        .get(stage)
+        .copied()
+        .filter(|count| *count > 0)
+}
+
+pub(crate) fn first_coin_count(id: &str, stage: &str) -> Option<i64> {
+    static COUNTS: OnceLock<StageCoins> = OnceLock::new();
+    coin_count(
+        COUNTS.get_or_init(|| serde_json::from_str(FIRST_CLEAR).expect("内置别传首通代币")),
+        id,
+        stage,
+    )
+}

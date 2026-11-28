@@ -1,0 +1,504 @@
+//! 次生预案的活动窗口、投影和奖励。战报与产线时钟属于服务端扩展状态。
+
+pub(crate) mod missions;
+mod outpost;
+mod production;
+mod roster;
+mod tech;
+
+use std::collections::BTreeMap;
+
+use dtnext_data::{List, Package, Record};
+use dtnext_state::PlayerState;
+use serde::{Deserialize, Serialize};
+use serde_json::{json, Value};
+
+use crate::grant::{grant_rewards_with_chars, RewardBundle};
+use crate::RuleError;
+use roster::{Recruit, Troop};
+
+pub const MAIN_ENTRY: &str = "main_01-10";
+pub(crate) const ID: &str = "act1vhalfidle";
+const TYPE: &str = "HALFIDLE_VERIFY1";
+const TABLE: &str = "activity_table";
+const SAVE: [&str; 3] = ["activity", TYPE, ID];
+const EXT: &str = "halfidle";
+
+pub fn is_activity(id: &str) -> bool {
+    id == ID
+}
+
+pub(crate) fn stage_belongs(stage: &str) -> bool {
+    stage.starts_with("act1halfidle_")
+}
+
+pub(crate) fn rows(list: Option<List<'_>>) -> impl Iterator<Item = Record<'_>> {
+    list.into_iter()
+        .flat_map(|list| (0..list.len()).filter_map(move |index| list.table(index)))
+}
+
+pub(crate) fn entries(list: Option<List<'_>>) -> impl Iterator<Item = (&str, Record<'_>)> {
+    rows(list).filter_map(|row| Some((row.str("Key")?, row.table("Value")?)))
+}
+
+fn strings(list: Option<List<'_>>) -> impl Iterator<Item = &str> {
+    list.into_iter()
+        .flat_map(|list| (0..list.len()).filter_map(move |index| list.str(index)))
+}
+
+struct Content<'a> {
+    detail: Record<'a>,
+    constants: Record<'a>,
+    items: Record<'a>,
+    start: i64,
+    end: i64,
+    reward_end: i64,
+}
+
+impl<'a> Content<'a> {
+    fn load(package: &'a Package) -> Option<Self> {
+        let basic = package.record(TABLE, "BasicInfo", ID)?;
+        if package.enum_name("enum__Torappu_ActivityType", basic.i64("Type")?) != Some(TYPE) {
+            return None;
+        }
+        let root = package.root_record(TABLE, "clz_Torappu_ActivityTable")?;
+        let detail = entries(root.table("Activity")?.list("TypeAct1VHalfIdleData"))
+            .find_map(|(id, row)| (id == ID).then_some(row))?;
+        Some(Self {
+            detail,
+            constants: detail.table("ConstData")?,
+            items: root.table("HalfIdleData")?,
+            start: basic.i64("StartTime")?,
+            end: basic.i64("EndTime")?,
+            reward_end: basic.i64("RewardEndTime")?,
+        })
+    }
+
+    fn stage(&self, id: &str) -> Option<Record<'a>> {
+        entries(self.detail.list("StageProductionData"))
+            .find_map(|(key, row)| (key == id).then_some(row))
+    }
+
+    fn milestone_id(&self) -> Result<&'a str, RuleError> {
+        self.constants
+            .str("MilestoneId")
+            .ok_or_else(|| RuleError::internal("次生预案缺少建设促进计划点数配置"))
+    }
+
+    fn item_key(&self, id: &str) -> Option<&'a str> {
+        let short = id.strip_prefix("act1vhalfidle_").unwrap_or(id);
+        entries(self.items.list("ItemData"))
+            .filter(|(_, row)| row.str("ActId") == Some(ID))
+            .find_map(|(key, _)| (key == id || key == short).then_some(key))
+    }
+
+    fn playing(&self, now: i64) -> bool {
+        (self.start..=self.end).contains(&now)
+    }
+
+    fn rewarding(&self, now: i64) -> bool {
+        (self.start..=self.reward_end).contains(&now)
+    }
+}
+
+pub(crate) fn rewarding(package: &Package, now: i64) -> bool {
+    Content::load(package).is_some_and(|content| content.rewarding(now))
+}
+
+#[derive(Default, Deserialize, Serialize)]
+#[serde(default, rename_all = "camelCase")]
+struct Progress {
+    coin: i64,
+    global_ban: bool,
+    troop: Troop,
+    stage: BTreeMap<String, Stage>,
+    settle_info: Option<Settlement>,
+    production: production::Production,
+    recruit: Recruit,
+    milestone: Milestone,
+    inventory: BTreeMap<String, i64>,
+    tech: tech::Tech,
+}
+
+#[derive(Default, Deserialize, Serialize)]
+#[serde(default, rename_all = "camelCase")]
+struct Stage {
+    rate: Option<BTreeMap<String, i64>>,
+    boss_state: i64,
+}
+
+#[derive(Deserialize, Serialize)]
+#[serde(rename_all = "camelCase")]
+struct Settlement {
+    rate: BTreeMap<String, i64>,
+    boss_state: i64,
+    stage_id: String,
+    progress: i64,
+}
+
+#[derive(Default, Deserialize, Serialize)]
+#[serde(default)]
+struct Milestone {
+    point: i64,
+    got: Vec<String>,
+}
+
+#[derive(Clone, Copy, Debug)]
+pub enum Upgrade {
+    Level,
+    Skill,
+    Evolve,
+}
+
+#[derive(Debug)]
+pub enum Action {
+    Start {
+        stage: String,
+        slots: Value,
+        traps: Vec<String>,
+    },
+    Finish {
+        data: String,
+        stats: Value,
+        settlement: Value,
+    },
+    RefreshProduct,
+    Harvest,
+    ReplaceRate {
+        stage: String,
+        replace: bool,
+    },
+    UnlockTech(String),
+    RecruitNormal {
+        pool: String,
+        count: i64,
+    },
+    RecruitDirect {
+        pool: String,
+        character: String,
+    },
+    Upgrade {
+        character: String,
+        target: i64,
+        kind: Upgrade,
+    },
+    SetAssist {
+        index: i64,
+        friend: Value,
+    },
+}
+
+pub struct Outcome {
+    pub body: Value,
+    pub push: Vec<Value>,
+}
+
+pub struct Claim {
+    pub milestones: Vec<String>,
+    pub items: Vec<Value>,
+    pub push: Vec<Value>,
+}
+
+fn entered(state: &mut PlayerState) -> bool {
+    state
+        .get_i64(&["dungeon", "stages", MAIN_ENTRY, "state"])
+        .unwrap_or(0)
+        >= 2
+}
+
+fn load(state: &mut PlayerState) -> Result<Progress, RuleError> {
+    state
+        .get(&SAVE)
+        .filter(|value| !value.is_null())
+        .map(serde_json::from_value)
+        .transpose()
+        .map(|progress| progress.unwrap_or_default())
+        .map_err(json_error)
+}
+
+fn save(state: &mut PlayerState, progress: &Progress) -> Result<(), RuleError> {
+    // 客户端对字典合并 delta，显式删除已撤下的未任命助战实例。
+    for key in state
+        .object_keys(&["activity", TYPE, ID, "troop", "char"])
+        .unwrap_or_default()
+    {
+        if !progress.troop.chars.contains_key(&key) {
+            state.remove_value_with_delta(&["activity", TYPE, ID, "troop", "char", &key])?;
+        }
+    }
+    state.set_value(&SAVE, encode(progress)?)?;
+    Ok(())
+}
+
+fn initialize(
+    state: &mut PlayerState,
+    package: &Package,
+    content: &Content<'_>,
+    progress: &mut Progress,
+) -> Result<(), RuleError> {
+    if progress.production.refresh_ts <= 0 {
+        progress.production.refresh_ts = content.start;
+        progress.production.harvest_ts = content.start;
+    }
+    for stage in strings(content.detail.list("StageIds")) {
+        progress.stage.entry(stage.to_owned()).or_default();
+    }
+    tech::initialize(progress, content);
+    roster::init(progress, content, state, package)
+}
+
+pub fn refresh(
+    state: &mut PlayerState,
+    package: &Package,
+    now: i64,
+) -> Result<Vec<String>, RuleError> {
+    let Some(content) = Content::load(package).filter(|content| content.rewarding(now)) else {
+        return Ok(Vec::new());
+    };
+    if !entered(state) {
+        return Ok(Vec::new());
+    }
+    let mut progress = load(state)?;
+    initialize(state, package, &content, &mut progress)?;
+    production::accrue(state, &content, &mut progress.production, now)?;
+    save(state, &progress)?;
+    missions::sync(state, package, now)?;
+    outpost::unlock_stages(state, package, &content, now)
+}
+
+pub fn apply(
+    state: &mut PlayerState,
+    package: &Package,
+    now: i64,
+    activity_id: &str,
+    action: &Action,
+    seed: u64,
+    battle_id: &str,
+) -> Result<Outcome, RuleError> {
+    let content = Content::load(package)
+        .filter(|content| is_activity(activity_id) && content.rewarding(now) && entered(state))
+        .ok_or_else(|| RuleError::bad_request("次生预案未开放"))?;
+    let mut progress = load(state)?;
+    initialize(state, package, &content, &mut progress)?;
+    if progress.global_ban {
+        return Err(RuleError::bad_request("次生预案玩法已受限"));
+    }
+    if !content.playing(now) && matches!(action, Action::Start { .. }) {
+        return Err(RuleError::bad_request("支点建设已结束"));
+    }
+    // 新产线从本次操作时刻生效，旧产线先完成其已运行时间的结算。
+    if matches!(
+        action,
+        Action::Finish { .. }
+            | Action::RefreshProduct
+            | Action::Harvest
+            | Action::ReplaceRate { .. }
+    ) {
+        production::accrue(state, &content, &mut progress.production, now)?;
+    }
+    let mut gained = BTreeMap::new();
+    let body = match action {
+        Action::Start {
+            stage,
+            slots,
+            traps,
+        } => outpost::start(
+            state, package, &content, &progress, now, stage, slots, traps, battle_id,
+        )?,
+        Action::Finish {
+            data,
+            stats,
+            settlement,
+        } => outpost::finish(
+            state,
+            package,
+            &content,
+            &mut progress,
+            now,
+            data,
+            stats,
+            settlement,
+            &mut gained,
+        )?,
+        Action::RefreshProduct => json!({}),
+        Action::Harvest => {
+            gained = production::harvest(&mut progress.production, now);
+            let points = credit(&mut progress, &content, &gained)?;
+            json!({"milestoneAdd": points, "items": item_list(&gained)})
+        }
+        Action::ReplaceRate { stage, replace } => {
+            let settlement = progress
+                .settle_info
+                .take()
+                .filter(|settlement| &settlement.stage_id == stage)
+                .ok_or_else(|| RuleError::bad_request("支点没有待确认的产线"))?;
+            if *replace {
+                progress.stage.entry(stage.clone()).or_default().rate = Some(settlement.rate);
+                production::sync_rate(&content, &mut progress);
+            }
+            json!({})
+        }
+        Action::UnlockTech(node) => {
+            let (response, items) = tech::unlock(&mut progress, &content, node)?;
+            gained = items;
+            response
+        }
+        Action::RecruitNormal { pool, count } => {
+            roster::recruit_normal(&mut progress, &content, state, package, pool, *count, seed)?
+        }
+        Action::RecruitDirect { pool, character } => {
+            roster::recruit_direct(&mut progress, &content, state, package, pool, character)?
+        }
+        Action::Upgrade {
+            character,
+            target,
+            kind,
+        } => {
+            let response = roster::upgrade(
+                &mut progress,
+                &content,
+                state,
+                package,
+                character,
+                *target,
+                *kind,
+            )?;
+            if matches!(kind, Upgrade::Evolve) {
+                missions::evolve(state, character, *target)?;
+                if let Some((id, count)) = response["item"]["itemId"]
+                    .as_str()
+                    .and_then(|id| {
+                        Some((content.item_key(id)?, response["item"]["count"].as_i64()?))
+                    })
+                    .filter(|(_, count)| *count > 0)
+                {
+                    gained.insert(id.to_owned(), count);
+                }
+            }
+            response
+        }
+        Action::SetAssist { index, friend } => {
+            roster::set_assist(&mut progress, &content, state, package, *index, friend)?
+        }
+    };
+    save(state, &progress)?;
+    missions::gain_items(state, &gained)?;
+    let push = missions::sync(state, package, now)?;
+    Ok(Outcome { body, push })
+}
+
+fn credit(
+    progress: &mut Progress,
+    content: &Content<'_>,
+    gained: &BTreeMap<String, i64>,
+) -> Result<i64, RuleError> {
+    let point_id = content.milestone_id()?;
+    let points = gained.get(point_id).copied().unwrap_or(0);
+    progress.milestone.point = progress
+        .milestone
+        .point
+        .saturating_add(points)
+        .min(i32::MAX.into());
+    for (id, count) in gained.iter().filter(|(id, _)| id.as_str() != point_id) {
+        let item = progress.inventory.entry(id.clone()).or_default();
+        *item = item.saturating_add(*count).min(i32::MAX.into());
+    }
+    Ok(points)
+}
+
+fn full_item_id(id: &str) -> String {
+    if id.starts_with("act1vhalfidle_") {
+        id.to_owned()
+    } else {
+        format!("act1vhalfidle_{id}")
+    }
+}
+
+fn item_list(items: &BTreeMap<String, i64>) -> Vec<Value> {
+    items
+        .iter()
+        .filter(|(_, count)| **count > 0)
+        .map(|(id, count)| json!({"itemId": full_item_id(id), "count": count}))
+        .collect()
+}
+
+pub(crate) fn grant_activity_item(
+    state: &mut PlayerState,
+    package: &Package,
+    now: i64,
+    reward: &RewardBundle,
+) -> Result<bool, RuleError> {
+    if !reward.id.starts_with("act1vhalfidle_") {
+        return Ok(false);
+    }
+    let Some(content) = Content::load(package) else {
+        return Ok(false);
+    };
+    let Some(key) = content.item_key(&reward.id) else {
+        return Ok(false);
+    };
+    let mut progress = load(state)?;
+    let gained = BTreeMap::from([(key.to_owned(), reward.count)]);
+    credit(&mut progress, &content, &gained)?;
+    save(state, &progress)?;
+    if content.rewarding(now) {
+        missions::gain_items(state, &gained)?;
+    }
+    Ok(true)
+}
+
+pub fn claim(
+    state: &mut PlayerState,
+    package: &Package,
+    now: i64,
+    milestone: Option<&str>,
+) -> Result<Claim, RuleError> {
+    let content = Content::load(package)
+        .filter(|content| content.rewarding(now) && entered(state))
+        .ok_or_else(|| RuleError::bad_request("建设促进计划未开放"))?;
+    let mut progress = load(state)?;
+    initialize(state, package, &content, &mut progress)?;
+    let mut milestones = Vec::new();
+    let mut rewards = Vec::new();
+    for row in rows(content.detail.list("MilestoneList")) {
+        let Some(id) = row.str("MilestoneId") else {
+            continue;
+        };
+        if milestone.is_some_and(|target| target != id)
+            || progress.milestone.got.iter().any(|got| got == id)
+            || row.i64("AvailTime").is_none_or(|available| available > now)
+            || row
+                .i64("TokenNum")
+                .is_none_or(|target| target > progress.milestone.point)
+        {
+            continue;
+        }
+        let bundle = row
+            .table("Reward")
+            .map(|reward| RewardBundle::from_record(package, reward))
+            .filter(|reward| !reward.id.is_empty() && reward.count > 0)
+            .ok_or_else(|| RuleError::internal("建设促进计划奖励配置无效"))?;
+        progress.milestone.got.push(id.to_owned());
+        milestones.push(id.to_owned());
+        rewards.push(bundle);
+    }
+    if milestone.is_some() && rewards.is_empty() {
+        return Err(RuleError::bad_request("建设促进计划奖励无法领取"));
+    }
+    save(state, &progress)?;
+    let items = grant_rewards_with_chars(state, package, now, &rewards)?.reward_items;
+    let push = missions::sync(state, package, now)?;
+    Ok(Claim {
+        milestones,
+        items,
+        push,
+    })
+}
+
+fn encode<T: Serialize>(value: &T) -> Result<Value, RuleError> {
+    serde_json::to_value(value).map_err(json_error)
+}
+
+fn json_error(error: serde_json::Error) -> RuleError {
+    RuleError::internal(error.to_string())
+}
