@@ -4,6 +4,7 @@ use super::super::battle_reward::grant_reward_item;
 use super::super::*;
 
 const THEME: &str = "rogue_6";
+const OUTER: &[&str] = &["rlv2", "outer", THEME];
 const OUTER_RECORD: &[&str] = &["rlv2", "outer", THEME, "record"];
 const LAST_SUPPORT: &[&str] = &["rlv2", "progress", THEME, "lastNormalSupport"];
 const STANDARD_GROUP: &[&str] = &["rlv2", "progress", THEME, "standardRecruitGroupUsed"];
@@ -40,6 +41,36 @@ fn played_normal(state: &mut PlayerState) -> bool {
             > 0
 }
 
+fn practitioner_grade(outer: &Value) -> Option<i64> {
+    let collect = &outer["collect"];
+    if collect["modeGrade"].is_null() {
+        // 客户端将旧 mode 字典里的解锁值视为已使用。
+        return collect["mode"]["MONTH_TEAM"]["state"]
+            .as_i64()
+            .filter(|state| *state > 0)
+            .map(|_| 2);
+    }
+    collect["modeGrade"]["MONTH_TEAM"]["0"]["state"]
+        .as_i64()
+        .filter(|state| *state > 0)
+}
+
+pub(super) fn practitioner_unlocked(state: &mut PlayerState, outer: &Value) -> bool {
+    practitioner_grade(outer).is_some()
+        || outer["record"]["stageCnt"]
+            .as_object()
+            .is_some_and(|stages| stages.values().any(|count| count.as_i64().unwrap_or(0) > 0))
+        || played_normal(state)
+}
+
+pub(super) fn unlock_practitioner(outer: &mut Value) {
+    let status = practitioner_grade(outer).unwrap_or(1);
+    let grade = &mut outer["collect"]["modeGrade"]["MONTH_TEAM"]["0"];
+    if grade["state"].as_i64() != Some(status) {
+        *grade = json!({"state": status});
+    }
+}
+
 pub(in crate::rlv2) fn random_group_unlocked(state: &mut PlayerState) -> bool {
     crate::ext::ext_get_i64(state, STANDARD_GROUP).map_or_else(|| played_normal(state), |n| n == 1)
 }
@@ -68,6 +99,7 @@ pub(crate) fn settle_normal_opening(
         crate::ext::ext_set_i64(state, STANDARD_GROUP, i64::from(used))?;
     }
     crate::ext::ext_set_i64(state, PLAYED_NORMAL, 1)?;
+    unlock_practitioner(outer);
     let support = current.pointer("/map/zones/1002").is_some();
     crate::ext::ext_set_i64(state, LAST_SUPPORT, i64::from(support))?;
 
@@ -120,7 +152,8 @@ pub(in crate::rlv2) fn check_entry(
             Ok(None)
         }
         "MONTH_TEAM" if args.mode_grade == 0 => {
-            if !played_normal(state) {
+            let outer = state.get(OUTER).unwrap_or(Value::Null);
+            if !practitioner_unlocked(state, &outer) {
                 return Err(RuleError::bad_request("请先完成一次常规行动"));
             }
             let id = args.predefined_id.as_deref().unwrap_or_default();
