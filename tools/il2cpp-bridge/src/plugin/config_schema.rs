@@ -164,6 +164,7 @@ pub(super) const GROUPS: &[(&str, &[Field])] = &[
             i!("cameraSpeedPercent", 100, 25, 300, 25),
         ],
     ),
+    ("battle-stats", &[b!("enabled", false)]),
     (
         "battle-truth",
         &[

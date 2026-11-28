@@ -125,6 +125,7 @@ enum Job {
         binding: u64,
         generation: u64,
         captured_ms: u64,
+        battle_time: Option<f64>,
         args: [CapturedArg; 4],
     },
 }
@@ -1005,6 +1006,7 @@ fn drain(state: LuaState) {
                 binding,
                 generation,
                 captured_ms,
+                battle_time,
                 args,
             } => {
                 if owner != state as usize
@@ -1013,7 +1015,7 @@ fn drain(state: LuaState) {
                 {
                     continue;
                 }
-                exec_callback(state, slot, &args, captured_ms)
+                exec_callback(state, slot, &args, captured_ms, battle_time)
             }
         };
         match result {
@@ -1136,6 +1138,7 @@ fn exec_callback(
     slot: usize,
     args: &[CapturedArg; 4],
     captured_ms: u64,
+    battle_time: Option<f64>,
 ) -> Result<Vec<String>> {
     let ffi = resolve_ffi()?;
     let managed = HOOK_SLOTS.lock().unwrap_or_else(|p| p.into_inner())[slot]
@@ -1170,7 +1173,13 @@ fn exec_callback(
             }
         }
         (ffi.pushinteger)(state, captured_ms as i64);
-        let result = (ffi.pcall)(state, 5, 0, 0, 0, std::ptr::null_mut());
+        let nargs = if let Some(time) = battle_time {
+            (ffi.pushnumber)(state, time);
+            6
+        } else {
+            5
+        };
+        let result = (ffi.pcall)(state, nargs, 0, 0, 0, std::ptr::null_mut());
         if result != 0 {
             return Err(anyhow!(
                 "Lua hook 回调失败：{}",
@@ -1219,6 +1228,7 @@ const LUA_HOOK_SLOTS: usize = 32;
 struct HookSlot {
     filter_log: bool,
     filter_battle: bool,
+    battle_clock: Option<usize>,
     // Published native dispatchers keep this slot's signature for process life.
     // This prevents a late retired callback from interpreting a new target's arguments.
     code: usize,
@@ -1328,7 +1338,7 @@ fn dispatch_slot(slot: usize, a: usize, b: usize, c: usize, d: usize) {
     }
     let owner = ACTIVE_STATE.load(Ordering::SeqCst);
     let generation = GENERATION.load(Ordering::SeqCst);
-    let (kinds, binding, filter_log, filter_battle) = {
+    let (kinds, binding, filter_log, filter_battle, battle_clock) = {
         let slots = HOOK_SLOTS
             .lock()
             .unwrap_or_else(|poison| poison.into_inner());
@@ -1338,7 +1348,7 @@ fn dispatch_slot(slot: usize, a: usize, b: usize, c: usize, d: usize) {
         let Some(binding) = meta.bindings.get(&owner) else {
             return;
         };
-        (meta.kinds, *binding, meta.filter_log, meta.filter_battle)
+        (meta.kinds, *binding, meta.filter_log, meta.filter_battle, meta.battle_clock)
     };
     if filter_log && !crate::plugin::config::accepts_log(c) {
         return;
@@ -1362,6 +1372,14 @@ fn dispatch_slot(slot: usize, a: usize, b: usize, c: usize, d: usize) {
             return;
         }
     }
+    let battle_time = battle_clock.and_then(|field| {
+        let api = api()?;
+        let mut raw: i64 = 0;
+        unsafe { (api.field_static_get_value)(field as Ptr, (&mut raw as *mut i64).cast()) };
+        // Torappu.FP is one signed Q32.32 value.
+        let time = raw as f64 / 4_294_967_296.0;
+        (0.0..86_400.0).contains(&time).then_some(time)
+    });
     let [Some(a), Some(b), Some(c), Some(d)] = [
         capture_arg(kinds[0], a),
         capture_arg(kinds[1], b),
@@ -1385,6 +1403,7 @@ fn dispatch_slot(slot: usize, a: usize, b: usize, c: usize, d: usize) {
         binding,
         generation,
         captured_ms: crate::plugin::recording::now_ms(),
+        battle_time,
         args: [a, b, c, d],
     });
 }
@@ -1630,12 +1649,31 @@ fn main_state(state: LuaState) -> Result<LuaState> {
     Ok(main)
 }
 
+fn combat_clock_field() -> Option<usize> {
+    let api = api()?;
+    let controller = find_class("Torappu.Battle", "BattleController").ok()?;
+    let field = find_field(controller, "s_fixedPlayTime").ok()??;
+    let fp = find_class("Torappu", "FP").ok()?;
+    unsafe {
+        let ty = (api.field_get_type)(field);
+        if ty.is_null()
+            || (api.field_get_flags)(field) & super::FIELD_STATIC == 0
+            || (api.class_from_type)(ty) != fp
+            || (api.class_value_size)(fp, std::ptr::null_mut()) != 8
+        {
+            return None;
+        }
+    }
+    Some(field as usize)
+}
+
 fn register_hook(
     state: LuaState,
     class: Ptr,
     method: &str,
     argc: c_int,
     call_original: bool,
+    battle_clock: Option<usize>,
 ) -> Result<(usize, u64)> {
     let _control = CONTROL.lock().unwrap_or_else(|poison| poison.into_inner());
     if !RUNNING.load(Ordering::SeqCst) {
@@ -1672,6 +1710,7 @@ fn register_hook(
     let meta = slots[slot].get_or_insert_with(|| HookSlot {
         filter_log: method == "CallLogCallback" && argc == 4,
         filter_battle: method == "_PostWithProperNetworkUtil" && argc == 7,
+        battle_clock,
         code,
         kinds,
         bindings: HashMap::new(),
@@ -1706,7 +1745,14 @@ unsafe extern "C" fn api_trace_hook(state: LuaState) -> c_int {
         (ffi.pushnil)(state);
         return 1;
     };
-    match register_hook(state, class, &method, argc, call_original) {
+    let combat_event = namespace == "Torappu.Battle"
+        && matches!(
+            (class_name.as_str(), method.as_str(), argc),
+            ("BattleLogger", "LogModifier", 1)
+                | ("BattleController", "StartGame" | "OnDestroy", 0)
+        );
+    let battle_clock = (cfg!(windows) && combat_event).then(combat_clock_field).flatten();
+    match register_hook(state, class, &method, argc, call_original, battle_clock) {
         Ok((slot, code)) => {
             let owner = main_state(state).unwrap_or(state) as usize;
             let mut slots = HOOK_SLOTS.lock().unwrap_or_else(|p| p.into_inner());

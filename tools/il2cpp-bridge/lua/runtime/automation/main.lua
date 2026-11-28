@@ -209,6 +209,12 @@ handlers.maa_action=function(p)
   return managedAction(actions[p.action],nil,'maa')
 end
 handlers.stronghold_state=function(p) fields(p,{}); local item=plugin('stronghold-helper','view'); return safeCall('stronghold state',item.view,item) end
+handlers.battle_stats=function(p)
+  fields(p,{order=true,offset=true,limit=true})
+  if p.order~=nil and p.order~='damage' and p.order~='healing' then fail('unknown combat stats order') end
+  local item=plugin('battle-stats','view')
+  return item:view(p.order,integer(p.offset,0,256,'offset',0),integer(p.limit,1,64,'limit',32))
+end
 handlers.rng_state=function(p) fields(p,{}); local item=plugin('battle-rng','view'); return safeCall('RNG state',item.view,item) end
 handlers.rng_action=function(p)
   fields(p,{action=true}); local actions={checkpoint='rngCheckpoint',restore='rngRestore',advance='rngAdvance',copy='rngCopy',paste='rngPaste',reseed='rngReseed'}
