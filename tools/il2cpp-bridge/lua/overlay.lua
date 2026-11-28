@@ -1449,8 +1449,10 @@ function M:Refresh(force)
         recruit.processed or 0,recruit.total or 0,compact(recruit.message or '',80)))
     elseif job and job.status~='idle' then
       local names={running='运行中',completed='已完成',error='已停止',stopped='已停止'}
+      local target=job.dropTargets and job.dropTargets[1]
       text(M.detailStatus,string.format('原生代理 %s  ·  %d/%d  %s',names[job.status] or job.status,
-        job.completed or 0,job.total or 0,compact(job.message or job.stageId or '',80)))
+        job.completed or 0,job.total or 0,compact((target and ('掉落目标 '..(#job.dropTargets==1 and (target.obtained..'/'..target.count) or (#job.dropTargets..' 项'))..'  ') or '')
+          ..(job.message or job.stageId or ''),80)))
     end
   end
   local state=plugin and (plugin.error and 'red' or (plugin.enabled and 'blue' or 'dim')) or 'yellow'

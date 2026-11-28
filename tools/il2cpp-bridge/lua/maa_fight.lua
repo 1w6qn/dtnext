@@ -43,9 +43,10 @@ local function preview(j)
   j.autoSent=false; j.repeatSent=false
   phase(j,j.selection and 'configure' or 'preview',20)
 end
-function F.start(times,stage,difficulty)
+function F.start(times,stage,difficulty,dropTargets)
   if type(times)~='number' or times~=math.floor(times) or times<1 or times>99 then fail('原生代理次数必须为 1～99') end
-  local j={status='running',completed=0,total=times,nav=DTNEXT_MAA_NAVIGATION.new()}
+  local j={status='running',completed=0,total=times,nav=DTNEXT_MAA_NAVIGATION.new(),
+    dropTargets=dropTargets,dropCounts={},dropKinds=0,dropReadFailures=0,seen={}}
   local c=snapshot(j)
   if stage then
     if c.screen~='menu' and c.screen~='stage' then fail('请从可选关的非战斗页面开始') end
@@ -71,9 +72,59 @@ local function verifyReplay(j,c)
   if not input or get(input,'isAutoBattle')~=true or (multi~=false and not (multi==true and get(input,'multipleBattleTimes')==1)) then
     fail('当前战斗不是单场原生代理')
   end
-  if type(c.battleId)~='string' or c.battleId=='' or c.battleId==j.lastBattleId then fail('无法确认新的原生战斗 ID') end
+  if type(c.battleId)~='string' or c.battleId=='' or j.seen[c.battleId] then fail('无法确认新的原生战斗 ID') end
   if j.battleId and j.battleId~=c.battleId then fail('战斗 ID 已变化') end
   j.battleId=c.battleId
+end
+local function listLength(list)
+  local n=tonumber(get(list,'Count') or get(list,'Length'))
+  return n and n>=0 and n<=128 and n==math.floor(n) and n or nil
+end
+local function nativeDrops(response)
+  local alternative=get(response,'overrideRewards')
+  if alternative~=nil and listLength(alternative)~=0 then
+    return nil,'原生结算含替代奖励，无法核实普通掉落'
+  end
+  local rewards=get(response,'rewards')
+  local n=listLength(rewards)
+  if not n then return nil,'普通掉落列表缺失或超限' end
+  local counts={}
+  for i=0,n-1 do
+    local row=get(rewards,i)
+    local id=get(row,'id')
+    local qty=tonumber(get(row,'count'))
+    if type(id)~='string' or id=='' or #id>128 or not qty or qty<0 or qty>2147483647 or qty~=math.floor(qty) then
+      return nil,'普通掉落条目不可核实'
+    end
+    if qty>0 then counts[id]=(counts[id] or 0)+qty end
+  end
+  return counts
+end
+local function lines(counts)
+  local result=B.array()
+  for id,qty in pairs(counts or {}) do result[#result+1]={itemId=id,count=qty} end
+  table.sort(result,function(a,b) return a.itemId<b.itemId end)
+  return result
+end
+local function recordDrops(j)
+  local counts=j.pendingDrops
+  local new=0
+  for id in pairs(counts or {}) do if not j.dropCounts[id] then new=new+1 end end
+  if counts and j.dropKinds+new>256 then
+    counts=nil; j.pendingDropError='普通掉落累计种类超过上限'
+  end
+  if not counts then
+    j.lastDrops=nil
+    j.dropReadFailures=j.dropReadFailures+1
+    j.lastDropError=j.pendingDropError
+  else
+    for id,qty in pairs(counts) do j.dropCounts[id]=(j.dropCounts[id] or 0)+qty end
+    j.dropKinds=j.dropKinds+new
+    j.lastDrops=lines(counts)
+    j.lastDropError=nil
+  end
+  j.pendingDrops=nil; j.pendingDropError=nil
+  return counts~=nil
 end
 local function step(j)
   if B.clock()>=j.deadline then fail('等待原生战斗状态超时；未重发操作') end
@@ -129,15 +180,33 @@ local function step(j)
     verifyReplay(j,c)
     if c.resultPending then return end
     if c.result~='victory' then fail('原生代理未获胜，已停止') end
-    j.ticket={}; phase(j,'settle',30)
+    j.pendingDrops,j.pendingDropError=nativeDrops(c.resultToken)
+    j.ticket={resultToken=c.resultToken}
+    phase(j,'settle',30)
   elseif j.phase=='settle' then
     if c.screen=='result' then verifyReplay(j,c)
     elseif (c.screen=='stage' or c.screen=='menu') and not j.ticket.homeSent then fail('结算界面在确认前消失') end
     local status,reason=j.nav:perform('settle',{},c,j.ticket)
     if status=='error' then fail(reason) end
     if status=='done' then
-      j.completed=j.completed+1; j.lastBattleId=j.battleId; j.battleId=nil
-      if j.completed>=j.total then j.status='completed'; j.message='原生代理全部完成'; return end
+      j.completed=j.completed+1; j.seen[j.battleId]=true; j.battleId=nil
+      local read=recordDrops(j)
+      if j.dropTargets then
+        if not read then
+          j.stopReason='drops_unverified'
+          fail((j.lastDropError or '普通掉落不可核实')..'；已停止，未开启下一场')
+        end
+        for id,target in pairs(j.dropTargets) do
+          if (j.dropCounts[id] or 0)>=target then
+            j.status='completed'; j.stopReason='target_reached'; j.message='已达到至少一项掉落目标'; return
+          end
+        end
+      end
+      if j.completed>=j.total then
+        j.status='completed'; j.stopReason='limit_reached'
+        j.message=j.dropTargets and '已达到场次上限，未达到掉落目标' or '原生代理全部完成'
+        return
+      end
       phase(j,'return',20)
     end
   elseif j.phase=='return' then
@@ -156,8 +225,15 @@ function F.tick(j)
   if not ok then j.status='error'; j.message=tostring(err) end
 end
 function F.view(j)
+  local targets=j and j.dropTargets and lines(j.dropTargets)
+  for _,row in ipairs(targets or {}) do
+    row.obtained=j.dropCounts[row.itemId] or 0
+    row.reached=row.obtained>=row.count
+  end
   return j and {status=j.status,phase=j.phase,total=j.total,completed=j.completed,
-    message=j.message,stageId=j.stageId,difficulty=j.difficulty,automaticSelection=j.selection~=nil} or {status='idle'}
+    message=j.message,stageId=j.stageId,difficulty=j.difficulty,automaticSelection=j.selection~=nil,
+    stopReason=j.stopReason,drops=lines(j.dropCounts),lastDrops=j.lastDrops,dropReadFailures=j.dropReadFailures,
+    lastDropError=j.lastDropError,dropTargets=targets} or {status='idle'}
 end
 DTNEXT_MAA_FIGHT=F
 return F

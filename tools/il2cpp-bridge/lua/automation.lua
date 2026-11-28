@@ -927,15 +927,28 @@ handlers.maa_task=function(p)
   if not plugin('maa','action').enabled then fail('MAA integration is disabled') end
   local task=p.task
   if task=='Fight' then
-    if p.action=='start' then fields(p,{task=true,action=true,times=true,stage=true,stageDifficulty=true})
+    if p.action=='start' then fields(p,{task=true,action=true,times=true,stage=true,stageDifficulty=true,drops=true})
     else fields(p,{task=true,action=true}) end
     local times=integer(p.times,1,99,'times')
     local stage=stringValue(p.stage,'stage',128,true)
     if stage=='' then fail('stage cannot be empty') end
     local difficulty=integer(p.stageDifficulty,1,2,'stageDifficulty')
     if difficulty and not stage then fail('stageDifficulty requires stage') end
+    local target
+    if p.drops~=nil then
+      if type(p.drops)~='table' then fail('drops must map item IDs to quantities') end
+      local size=0
+      target={}
+      for id,value in pairs(p.drops) do
+        stringValue(id,'drop item ID',128)
+        size=size+1
+        if size>16 then fail('drops supports at most 16 item IDs') end
+        target[id]=integer(value,1,999999,'drop quantity')
+      end
+      if size==0 then fail('drops must contain at least one target') end
+    end
     local item=plugin('maa','fightAction')
-    local result,err=safeCall('native Fight',item.fightAction,item,p.action,times,stage,difficulty)
+    local result,err=safeCall('native Fight',item.fightAction,item,p.action,times,stage,difficulty,target)
     if not result then fail(err or 'native Fight rejected') end
     return result
   elseif task=='Depot' or task=='OperBox' then
