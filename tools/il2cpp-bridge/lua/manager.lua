@@ -18,7 +18,7 @@ M.catalog = {
     settings = { option('level','收集级别','enum',{options={{label='仅错误',value='error'},{label='警告与错误',value='warning'},{label='全部日志',value='info'}}}) } },
   {id='frame-rate',name='帧率设置',description='设置 PC 客户端目标帧率。垂直同步可能限制实际帧率；停用时恢复插件接管前的值。',
     settings={option('targetFps','目标帧率','int',{min=30,max=360,step=30,unit=' FPS'}),option('disableVSync','关闭垂直同步','bool')}},
-  {id='battle',name='战斗辅助',description='统一管理血量、战斗控制、训练、随机序列、MAA 作业与数据采集。所有按键在“快捷键设置”统一调整；顶部原生控制栏可打开设置。',settings={}},
+  {id='battle',name='战斗辅助',description='统一管理血量、战斗控制、训练、随机序列、MAA 作业与数据采集。常规战斗快捷键在“快捷键设置”调整；顶部原生控制栏可打开设置。',settings={}},
   {id='postprocess',name='Bloom 后处理',description='调整当前场景的 HGMobileBloom。停用后恢复插件接管前的参数；无后处理场景不做处理。',
     settings={option('intensity','泛光强度','int',{min=1,max=10,step=1}),option('thresholdTenths','阈值 × 10','int',{min=1,max=20,step=1})}},
   {id='network-monitor',name='网络监控与抓包',description='观察 HTTP、HGSDK 原生 Qt 请求与客户端 TCP 消息。HTTP 正文脱敏；TCP 原始正文须单独开启。HGSDK 仅限当前进程，Qt 响应取完成时未读缓冲区。',
@@ -60,7 +60,7 @@ local hotkeyDefaults={}
 for _,setting in ipairs(M.hotkeySettings) do hotkeyDefaults[setting.key]=setting.default end
 M.config, M.message = dtnext.config_get()
 M.message = M.message or '配置自动保存到 dtnext-plugins.json'
-M.battleChildren={'enemy-hp','battle-tools','enemy-inspector','battle-truth','battle-training','battle-rng','battle-copilot'}
+M.battleChildren={'enemy-hp','battle-tools','enemy-inspector','battle-truth','battle-training','battle-rng','battle-copilot','battle-camera'}
 M.battleMap={}
 local function combat(key,label,kind,source,sourceKey,extra)
   local setting=option(key,label,kind,extra); setting.source=source; setting.sourceKey=sourceKey
@@ -74,6 +74,8 @@ for _,def in ipairs(M.catalog) do if def.id=='battle' then def.settings={
   combat('showTime','嵌入式计时与控制栏','bool','battle-tools','showTime'),
   combat('allow3x','允许三倍速快捷键','bool','battle-tools','allow3x'),
   combat('allow16x','允许十六倍速快捷键','bool','battle-tools','allow16x'),
+  combat('cameraEnabled','自由相机（F10 切换；Home 复位）','bool','battle-camera','enabled'),
+  combat('cameraSpeedPercent','自由相机灵敏度','int','battle-camera','cameraSpeedPercent',{min=25,max=300,step=25,unit='%'}),
   combat('inspectorEnabled','快捷键＋左键查看敌人','bool','enemy-inspector','enabled'),
   combat('showRoute','预览移动路线','bool','enemy-inspector','showRoute'),
   combat('highlight','青色标记选中敌人','bool','enemy-inspector','highlight'),

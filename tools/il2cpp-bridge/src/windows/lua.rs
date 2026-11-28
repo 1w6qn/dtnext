@@ -1329,6 +1329,10 @@ const LUA_PLUGINS: &[(&str, &str)] = &[
         "battle-copilot",
         include_str!("../../lua/plugins/battle_copilot.lua"),
     ),
+    (
+        "battle-camera",
+        include_str!("../../lua/plugins/battle_camera.lua"),
+    ),
     ("battle", include_str!("../../lua/plugins/battle.lua")),
     (
         "network-monitor",

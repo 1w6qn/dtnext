@@ -1,8 +1,8 @@
 -- One lifecycle and catalog entry; legacy sections retain their saved options.
 local B=DTNEXT_BATTLE
 local M={name='battle',enabled=false,intervalMs=100,nextRun={},frameChildren={}}
-local ids={'enemy-hp','battle-tools','enemy-inspector','battle-truth','battle-training','battle-rng','battle-copilot'}
-local flags={'hpEnabled','controlsEnabled','inspectorEnabled','recordingEnabled','trainingEnabled','rngEnabled','maaEnabled'}
+local ids={'enemy-hp','battle-tools','enemy-inspector','battle-truth','battle-training','battle-rng','battle-copilot','battle-camera'}
+local flags={'hpEnabled','controlsEnabled','inspectorEnabled','recordingEnabled','trainingEnabled','rngEnabled','maaEnabled','cameraEnabled'}
 function M:refreshFrames()
   self.frameChildren={}; self.needsInput=false
   for _,id in ipairs(ids) do
