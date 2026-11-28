@@ -927,7 +927,7 @@ handlers.maa_task=function(p)
   if not plugin('maa','action').enabled then fail('MAA integration is disabled') end
   local task=p.task
   if task=='Fight' then
-    if p.action=='start' then fields(p,{task=true,action=true,times=true,stage=true,stageDifficulty=true,drops=true,pauseForSanity=true})
+    if p.action=='start' then fields(p,{task=true,action=true,times=true,stage=true,stageDifficulty=true,drops=true,pauseForSanity=true,medicine=true})
     else fields(p,{task=true,action=true}) end
     local times=integer(p.times,1,99,'times')
     local stage=stringValue(p.stage,'stage',128,true)
@@ -947,8 +947,28 @@ handlers.maa_task=function(p)
       end
       if size==0 then fail('drops must contain at least one target') end
     end
+    local pause=bool(p.pauseForSanity,'pauseForSanity',false)
+    local medicine
+    if p.medicine~=nil then
+      if pause then fail('choose either medicine or pauseForSanity') end
+      fields(p.medicine,{itemIds=true,maxUses=true})
+      local ids=p.medicine.itemIds
+      if type(ids)~='table' or #ids<1 or #ids>16 then fail('medicine.itemIds requires 1–16 item IDs') end
+      local allowed={}
+      for key in pairs(ids) do
+        if type(key)~='number' or key%1~=0 or key<1 or key>#ids then fail('medicine.itemIds must be an array') end
+      end
+      for i=1,#ids do
+        local id=stringValue(ids[i],'medicine item ID',128)
+        if allowed[id] then fail('medicine item IDs must be unique') end
+        allowed[id]=true
+      end
+      local cap=integer(p.medicine.maxUses,1,20,'medicine.maxUses')
+      if not cap then fail('medicine requires maxUses') end
+      medicine={allowed=allowed,maxUses=cap}
+    end
     local item=plugin('maa','fightAction')
-    local result,err=safeCall('native Fight',item.fightAction,item,p.action,times,stage,difficulty,target,bool(p.pauseForSanity,'pauseForSanity',false))
+    local result,err=safeCall('native Fight',item.fightAction,item,p.action,times,stage,difficulty,target,pause,medicine)
     if not result then fail(err or 'native Fight rejected') end
     return result
   elseif task=='Depot' or task=='OperBox' then
