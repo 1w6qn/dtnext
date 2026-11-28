@@ -689,3 +689,55 @@ DLL 和注入脚本分发出去。
   F8 每 10 秒记录变动并在战斗内查看（历史仅内存）
 - [x] F8 面板 UX 重构：首页速办、五类导航、状态点、公招两步确认
 - [ ] 接进管理控制台（把 `read_field`/`invoke` 变成 admin 端点）
+
+## 插件生命周期与服务端下发
+
+每种插件按自己的权限和生命周期处理，不共用可执行文件加载入口：
+
+- **内置 Lua**：`il2cpp-bridge plugin-reload frame-rate` 在下一次可用 Lua 主线程 Tick 停用并重新按已保存设置启用；不会重新读取桥 DLL 内的源码。战斗子插件由“战斗辅助”统一重启。涉及连接状态的 `local-service` 不支持热重启。
+- **本地 Lua 源码**：`il2cpp-bridge plugin-reload local-clock --file .\clock.lua` 显式读取一个本机文件。模块返回含 `start(self)`、`stop(self)` 的表，可选 `update(self)` 和 `intervalMs`。顶层只构造模块，`start` 安装、`stop` 清理全部副作用。新版本先编译和检查，再停止旧版本；若新版本启动失败且能清理，再尝试恢复旧版。再次提交同 ID 更新，`plugin-unload local-clock` 清理卸载。局部模块不改写内置插件设置，也不会自动执行目录中新出现的文件。只加载自己信任的本地源码。
+- **原生 DLL/SO**：仍由本地插件目录启动加载。ABI v1 允许原生插件自行持有回调/线程，不能安全保证热卸载；替换必须退出客户端。
+- **服务端插件**：可下发签名的声明式公告。客户端用桥内置渲染器，无远程 Lua、DLL/SO、命令、链接、文件路径或游戏调用。默认关闭，不主动联网或启用。已验证公告的第一条显示在插件面板首页，完整内容在结构化 `plugin_list` 快照的 `serverNotices`。更新无需重启服务或客户端；客户端需显式再次同步。
+
+本机插件命令返回「已排队」仅表示已交给主线程。运行结果见 `lua-status` 或 `events --plugin lua`，列表见现有结构化 `plugin_list`。本地脚本和远程公告都跟随当前 Lua 状态，不写进本地插件目录。
+
+### 发布服务端声明式插件
+
+1. 在操作者私有目录生成 Ed25519 密钥；只给服务器和客户端分发 **32 字节公钥**，从可信渠道另行交付并核对。绝不能提交或下发私钥。
+
+   ```powershell
+   il2cpp-bridge plugin-keygen --private-key private/catalog.pk8 --public-key config/catalog.pub
+   ```
+
+2. 写公告 JSON，`generation` 每次递增，`expires_at` 为未来七天内的 Unix 秒。空的 `plugins` 数组表示下架全部公告。
+
+   ```json
+   {
+     "format": 1, "generation": 1, "expires_at": 0,
+     "plugins": [
+       {"kind": "notice", "id": "maintenance", "title": "维护通知", "lines": ["今晚 22:00 例行维护。"]}
+     ]
+   }
+   ```
+
+   将示例的 `0` 换成实际过期时间，离线签名到新文件。启用服务器时用 `[plugin_delivery]` 配置公钥和签名文件：
+
+   ```powershell
+   il2cpp-bridge plugin-sign --input notice.json --private-key private/catalog.pk8 --output data/resource-cache/plugins.signed.next.json
+   ```
+
+   ```toml
+   [plugin_delivery]
+   catalog = "data/resource-cache/plugins.signed.json"
+   public_key = "config/catalog.pub"
+   ```
+
+   首次启动前将已签名文件放到 `catalog`，更新时先生成新文件，再在同一目录用原子替换发布。签名无效、过期或文件缺失的更新不下发；端点为 `GET /dtnext/plugins/v1/catalog`。
+
+3. 在客户端显式同步，生产地址用 HTTPS，只允许数字回环地址用明文 HTTP：
+
+   ```powershell
+   il2cpp-bridge plugin-sync --server http://127.0.0.1:8443 --public-key config/catalog.pub
+   ```
+
+   已安装的公告会在过期后隐藏。客户端拒绝旧代次、同代次不同内容及同会话的发布者替换；变更信任公钥须重启客户端并显式用新公钥同步。客户端不跟随重定向，不向资源服发送任何游戏登录凭据。

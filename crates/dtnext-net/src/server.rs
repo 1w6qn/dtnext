@@ -145,6 +145,7 @@ pub async fn serve(
     clock: Clock,
     state: Arc<ServerState>,
     assets: Option<Arc<crate::assets::Distribution>>,
+    plugins: Option<Arc<crate::plugin_delivery::PluginDelivery>>,
 ) -> std::io::Result<()> {
     loop {
         let (stream, peer) = listener.accept().await?;
@@ -152,11 +153,18 @@ pub async fn serve(
         let clock = clock;
         let state = Arc::clone(&state);
         let assets = assets.clone();
+        let plugins = plugins.clone();
         tokio::spawn(async move {
             let service = service_fn(move |req| {
                 let state = Arc::clone(&state);
                 let assets = assets.clone();
+                let plugins = plugins.clone();
                 async move {
+                    if let Some(plugins) = plugins {
+                        if let Some(response) = crate::plugin_delivery::PluginDelivery::route(plugins, &req).await {
+                            return Ok(response);
+                        }
+                    }
                     if let Some(assets) = assets {
                         if let Some(response) = assets.route(&req).await {
                             return Ok(response);

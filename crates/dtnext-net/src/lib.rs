@@ -14,6 +14,7 @@ mod multiplay_client_logs;
 pub mod multiplay_v3;
 mod multipart;
 pub mod server;
+pub mod plugin_delivery;
 pub mod social;
 pub mod state;
 

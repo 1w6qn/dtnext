@@ -649,6 +649,10 @@ function M:RefreshHome()
     '提示  '..compact(recruit and recruit.reason or '打开邮箱/公招界面后可直接速办',60),
   }
   text(M.homeLeft,table.concat(left,string.char(10)))
+  local notice=snapshot and snapshot.serverNotices and snapshot.serverNotices[1]
+  if notice then
+    right[#right]='服务插件  '..compact(notice.title..' · '..(notice.lines[1] or ''),64)
+  end
   text(M.homeRight,table.concat(right,string.char(10)))
   local rightColor=errors>0 and 'red' or (actionable and 'yellow' or 'text')
   if M.homeRightColor~=rightColor then M.homeRight.color=tint(rightColor); M.homeRightColor=rightColor end

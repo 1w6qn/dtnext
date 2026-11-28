@@ -5,6 +5,7 @@
 pub mod clock;
 pub mod config;
 pub mod error;
+pub mod plugin_catalog;
 pub mod respond;
 
 pub use clock::Clock;
