@@ -865,7 +865,7 @@ local maaTaskKinds={'Fight','Award','Recruit','Mall','Depot','OperBox','OperProg
 handlers.maa_capabilities=function(p)
   fields(p,{})
   return {tasks=array(maaTaskKinds),copilot=true,
-    scope={Fight='native_proxy_with_stage_routing',Award='individual_native_claims',Recruit='native_slot_queue_and_current_slot',Mall='native_priority_queue_claim_and_friend_visits',Depot='native_inventory',OperBox='native_roster',OperProgress='native_active_form_inspect_and_bounded_common_skill_upgrade',Infrast='native_todo_and_current_factory'}}
+    scope={Fight='native_proxy_with_stage_routing',Award='individual_native_claims',Recruit='native_slot_queue_and_current_slot',Mall='native_priority_queue_claim_and_friend_visits',Depot='native_inventory',OperBox='native_roster',OperProgress='native_active_form_inspect_and_bounded_skill_or_elite_upgrade',Infrast='native_todo_and_current_factory'}}
 end
 local function nativeRows(dict,callback)
   if not dict then fail('native collection is not available') end
@@ -1042,13 +1042,21 @@ handlers.maa_task=function(p)
   elseif task=='OperProgress' and p.action=='status' then
     fields(p,{task=true,action=true})
     return DTNEXT_MAA_PROGRESS.status()
-  elseif task=='OperProgress' and p.action=='upgrade_skill' then
-    fields(p,{task=true,action=true,operatorId=true,instanceId=true,skillRank=true,dryRun=true,materialCaps=true})
+  elseif task=='OperProgress' and (p.action=='upgrade_skill' or p.action=='evolve') then
+    local evolve=p.action=='evolve'
+    local allowed={task=true,action=true,operatorId=true,instanceId=true,dryRun=true,materialCaps=true}
+    if evolve then allowed.targetElite=true; allowed.maxGold=true else allowed.skillRank=true end
+    fields(p,allowed)
     local operatorId=stringValue(p.operatorId,'operatorId',128)
     local inst=integer(p.instanceId,1,2147483647,'instanceId')
-    local rank=integer(p.skillRank,2,7,'skillRank')
-    if not inst or not rank then fail('upgrade_skill requires instanceId and skillRank') end
+    local rank,elite,maxGold
+    if evolve then
+      elite=integer(p.targetElite,1,2,'targetElite')
+      maxGold=integer(p.maxGold,0,999999,'maxGold')
+    else rank=integer(p.skillRank,2,7,'skillRank') end
+    if not inst or not (rank or elite) then fail(p.action..' requires instanceId and exact target') end
     local preview=bool(p.dryRun,'dryRun',true)
+    if evolve and not preview and maxGold==nil then fail('evolve requires maxGold with dryRun=false') end
     local caps
     if p.materialCaps~=nil then
       if type(p.materialCaps)~='table' then fail('materialCaps must map material IDs to quantities') end
@@ -1062,13 +1070,14 @@ handlers.maa_task=function(p)
       end
       if size==0 then fail('materialCaps cannot be empty') end
     end
-    if not preview and not caps then fail('upgrade_skill requires materialCaps with dryRun=false') end
-    return DTNEXT_MAA_PROGRESS.upgrade({operatorId=operatorId,instanceId=inst,skillRank=rank,preview=preview,materialCaps=caps})
+    if not evolve and not preview and not caps then fail('upgrade_skill requires materialCaps with dryRun=false') end
+    return DTNEXT_MAA_PROGRESS.upgrade({operatorId=operatorId,instanceId=inst,skillRank=rank,targetElite=elite,
+      maxGold=maxGold,preview=preview,materialCaps=caps})
   elseif task=='Depot' or task=='OperBox' or task=='OperProgress' then
     local progress=task=='OperProgress'
     if progress then
       fields(p,{task=true,action=true,operatorId=true,offset=true,limit=true})
-      if p.action~=nil and p.action~='inspect' then fail('OperProgress supports inspect, upgrade_skill or status') end
+      if p.action~=nil and p.action~='inspect' then fail('OperProgress supports inspect, upgrade_skill, evolve or status') end
       if p.operatorId~=nil then stringValue(p.operatorId,'operatorId',128) end
     else fields(p,{task=true,offset=true,limit=true}) end
     local root,reason=playerRoot(); if not root then fail(reason) end

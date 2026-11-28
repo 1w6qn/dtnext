@@ -34,8 +34,9 @@ F8 → 日常 → MAA 集成 →「复制干员养成 JSON」，或调用 `maa_t
 精英阶段、等级、潜能、信赖点和通用技能等级来自干员实例；`progress` 是当前形态的技能解锁、专精等级、模组状态和选用模组。不会切换形态。客户端字段读取失败时，相关部分列入 `progress.unavailable`，不当成空列表或零级。查询不会修改玩家数据。
 
 - 通用技能升级：先在游戏中打开该干员的通用技能升级确认窗口。API 示例：`{"task":"OperProgress","action":"upgrade_skill","operatorId":"char_002_amiya","instanceId":1,"skillRank":3}`。以查询返回的基础 ID 和实例 ID 替换示例值，`skillRank` 必须是当前等级加一。默认只预览原生需求和实时库存。
-- 确认执行时传 `dryRun=false`，以及覆盖每项材料的 `materialCaps`（物品 ID → 可用数量上限，按预览填写）。插件只调用一次原生确认，不切换干员、不买材料；用 `{"task":"OperProgress","action":"status"}` 检查实际技能等级。结果未确认时不会再提交；关闭面板不等于撤销。不会自动精英化、升级干员等级、训练专精或合成材料。
-- 原生字段依据为 PC 客户端 `CharacterInfoSkillAllLevelUpState`／`CharacterInfoSelectSkillBean` 和[本地协议审计](../../../docs/audit/charBuild-2026-11-16.md)。通用技能和专精的区别可见 [PRTS 技能培养说明](https://prts.wiki/w/Tip)，材料与前置使用客户端当前需求，不引用 Wiki 数值。
+- 确认执行时传 `dryRun=false`，以及覆盖每项材料的 `materialCaps`（物品 ID → 可用数量上限，按预览填写）。插件只调用一次原生确认，不切换干员、不买材料；用 `{"task":"OperProgress","action":"status"}` 检查实际技能等级。结果未确认时不会再提交；关闭面板不等于撤销。不会自动升级干员等级、训练专精或合成材料。
+- 精英化：先打开目标干员的原生精英化确认页。用 `{"task":"OperProgress","action":"evolve","operatorId":"char_002_amiya","instanceId":1,"targetElite":1}` 预览下一阶的龙门币、其他材料和满级条件。确认执行时传 `dryRun=false`、`maxGold` 及覆盖每项非龙门币材料的 `materialCaps`；无非龙门币材料时可省略。只允许精零→精一或精一→精二，不用直升券。和技能升级共用 `status`，客户端读到目标阶段才报已确认；结果未确认时本次插件会话不重发。
+- 原生字段依据为 PC 客户端 `CharacterInfoSkillAllLevelUpState`／`CharacterInfoSelectSkillBean`、`CharacterInfoEvolveState`／`CharacterInfoEvolveStateBean` 和[本地协议审计](../../../docs/audit/charBuild-2026-11-16.md)。通用技能和专精的区别可见 [PRTS 技能培养说明](https://prts.wiki/w/Tip)，材料与前置使用客户端当前需求，不引用 Wiki 数值。
 
 ## 原生代理（Fight）
 
