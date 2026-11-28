@@ -16,7 +16,7 @@
 | 工作 | 共用模块与入口 |
 | --- | --- |
 | 本地 HTTP、游戏／管理认证 | `scripts/lib/ClientAudit.psm1`：`New-ClientAuditSession`、`Invoke-ClientAuditRequest`、`Close-ClientAuditSession` |
-| 桥、Lua、所属服务停服 | `scripts/lib/ClientRuntimeAudit.psm1`：`Invoke-ClientBridge`、`Invoke-ClientAuditLua`、`Stop-ClientAuditServer` |
+| 桥、Lua、批次网络与错误、所属服务停服 | `scripts/lib/ClientRuntimeAudit.psm1`：`Invoke-ClientBridge`、`Invoke-ClientAuditLua`、`Get-ClientAuditBatch`、`Stop-ClientAuditServer` |
 | 原生业务回调 | `scripts/lib/ClientNativeAudit.psm1`：`New-ClientNativeAudit`、`Invoke-ClientNativeAuditRequest`、`Close-ClientNativeAudit` |
 
 同一批请求放在同一 PowerShell 进程中，保留连接和登录会话；Game 与 Admin 凭据分离。结果按契约解释，不以 HTTP 200 代替业务结果。
@@ -30,6 +30,20 @@ try {
     Close-ClientAuditSession -SessionId $session
 }
 ```
+
+## PC 玩家操作
+
+客户端启动后用 `ui_texts` 或 `ui_find_text` 读启动页。PC 2.7.91 的「开始唤醒」可用 `ui_find` 确认 `UIRoot/panel_root/panel_finish` 已激活且可交互，再用 `ui_click` 点击。等 `game_state` 的场景为 `home` 且 `localService.synced=true`。
+
+保持网络监控和 Unity 错误采集开启。同一玩家流程用一组点击与状态断言覆盖。每次页面切换或写操作先等到预期界面或模型状态，再执行依赖步骤。批末读取本机游戏请求与新增 Unity 错误，必要时按时间窗口核对 `Player.log`。游标与客户端进程一起使用，换进程时重取基线。
+
+```powershell
+$baseline = Get-ClientAuditBatch -BridgeExe $launch.bridgeExe -Origin $launch.gameUrl
+# 执行本批玩家操作并读回客户端状态。
+$result = Get-ClientAuditBatch -BridgeExe $launch.bridgeExe -Origin $launch.gameUrl -Cursor $baseline.cursor
+```
+
+每个域列实际触发的路由、界面或模型结果和错误。游标有丢弃、结果可能截断或错误采集未开启时，注明日志证据的范围。入口只读到已有模型、预期拒绝和已验证写入分别记录。用统一批次结果代替截图，确有视觉问题时再采图。
 
 ## 续跑与共享环境
 
