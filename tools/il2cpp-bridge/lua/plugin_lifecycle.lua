@@ -4,11 +4,26 @@ M.localPlugins={}
 M.serverCatalog=nil
 M.serverPublisher=nil
 
+local function dependant(self,id)
+  local found
+  for name,p in pairs(self.localPlugins) do
+    if p.dependencies and p.dependencies[id] and (not found or name<found) then found=name end
+  end
+  return found
+end
+
 function M:StopLocalPlugins()
-  for id,old in pairs(self.localPlugins) do
+  while next(self.localPlugins) do
+    local leaf
+    for id in pairs(self.localPlugins) do
+      if not dependant(self,id) and (not leaf or id<leaf) then leaf=id end
+    end
+    -- The normal load path cannot create a cycle. Do not loop if trusted code altered the registry.
+    leaf=leaf or next(self.localPlugins)
+    local old=self.localPlugins[leaf]
     local ok,err=pcall(old.instance.stop,old.instance)
-    if not ok and dtnext.emit then dtnext.emit(id,'error',tostring(err)) end
-    self.localPlugins[id]=nil
+    if not ok and dtnext.emit then dtnext.emit(leaf,'error',tostring(err)) end
+    self.localPlugins[leaf]=nil
   end
 end
 
@@ -45,16 +60,37 @@ function M:ReloadBuiltin(id)
   return true
 end
 
-function M:ReloadLocalPackage(id, version, digest, source, modules)
+function M:ReloadLocalPackage(id, version, digest, source, modules, dependencies)
   if not local_id(id) or type(version)~='string' or not version:match('^%d+%.%d+%.%d+$')
     or type(digest)~='string' or #digest~=64 or not digest:match('^[a-f0-9]+$')
     or type(source)~='string' or #source>65536 or type(modules)~='table' then
     return false,'invalid local package'
   end
+  local usedBy=dependant(self,id)
+  if usedBy then return false,'local package '..id..' is in use by '..usedBy..'; unload the dependant first' end
+  if dependencies==nil then dependencies={} end
+  if type(dependencies)~='table' then return false,'invalid local package dependencies' end
+  local required,providers,count={},{},0
+  for name,want in pairs(dependencies) do
+    count=count+1
+    if count>8 or not local_id(name) or name==id or type(want)~='string' or #want>32
+      or not want:match('^%d+%.%d+%.%d+$') then return false,'invalid local package dependency' end
+    local p=self.localPlugins[name]
+    if not p or p.version~=want or p.error then
+      return false,id..' requires active '..name..' '..want
+    end
+    required[name],providers[name]=want,p
+  end
   -- A generation owns its globals, module cache and lifecycle. This is not a
   -- security sandbox: explicitly trusted packages can still use the game SDK.
   local env=setmetatable({}, {__index=_G})
   env._G=env
+  env.dependency=function(name)
+    local p=providers[name]
+    if not p then error('undeclared local package dependency: '..tostring(name),2) end
+    if self.localPlugins[name]~=p or p.error then error('local package dependency is unavailable: '..name,2) end
+    return p.exports
+  end
   local compiled,loaded,busy={},{},{}
   env.require=function(name)
     if type(name)~='string' or not compiled[name] then error('undeclared local Lua module: '..tostring(name),2) end
@@ -84,7 +120,8 @@ function M:ReloadLocalPackage(id, version, digest, source, modules)
   local ok,new=pcall(factory)
   if not ok then return false,tostring(new) end
   if type(new)~='table' or type(new.start)~='function' or type(new.stop)~='function'
-    or (new.update~=nil and type(new.update)~='function') or (new.panel~=nil and type(new.panel)~='function') then
+    or (new.update~=nil and type(new.update)~='function') or (new.panel~=nil and type(new.panel)~='function')
+    or (new.exports~=nil and type(new.exports)~='table') then
     return false,'local plugin must return start/stop functions and optional update/panel functions'
   end
   local previous=self.localPlugins[id]
@@ -117,7 +154,8 @@ function M:ReloadLocalPackage(id, version, digest, source, modules)
     changed(self)
     return false,startError
   end
-  self.localPlugins[id]={instance=new,version=version,sha256=digest,nextRun=0}
+  self.localPlugins[id]={instance=new,version=version,sha256=digest,nextRun=0,
+    dependencies=required,exports=new.exports or {}}
   changed(self)
   return true
 end
@@ -125,6 +163,8 @@ end
 function M:UnloadLocal(id)
   local old=self.localPlugins[id]
   if not old then return false,'local plugin is not loaded' end
+  local usedBy=dependant(self,id)
+  if usedBy then return false,'local package '..id..' is in use by '..usedBy end
   local ok,err=run(old.instance,'stop')
   if not ok then return false,err end
   self.localPlugins[id]=nil
@@ -211,7 +251,10 @@ function M:Snapshot()
   result.serverNotices=self:ServerNotices()
   result.localPlugins={}
   for id,p in pairs(self.localPlugins) do
-    result.localPlugins[#result.localPlugins+1]={id=id,format=1,version=p.version,sha256=p.sha256,error=p.error}
+    local dependencies={}
+    for name,version in pairs(p.dependencies) do dependencies[name]=version end
+    result.localPlugins[#result.localPlugins+1]={id=id,format=1,version=p.version,sha256=p.sha256,
+      dependencies=dependencies,error=p.error}
   end
   table.sort(result.localPlugins,function(a,b) return a.id<b.id end)
   return result

@@ -1,7 +1,7 @@
 //! Signed metadata for the explicitly managed Lua plugin repository.
-use crate::plugin_catalog::{self as signing, Result, require};
+use crate::plugin_catalog::{self as signing, require, Result};
 use serde::{Deserialize, Serialize};
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 
 pub const INDEX: &str = "/dtnext/plugins/repo/v1/index";
 pub const OBJECTS: &str = "/dtnext/plugins/repo/v1/objects/";
@@ -17,6 +17,8 @@ pub struct Index {
     pub releases: Vec<Release>,
 }
 
+pub type Dependencies = BTreeMap<String, String>;
+
 #[derive(Debug, Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]
 pub struct Release {
@@ -24,6 +26,8 @@ pub struct Release {
     pub version: String,
     pub sha256: String,
     pub bytes: usize,
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub dependencies: Dependencies,
 }
 
 pub fn local_id(id: &str) -> bool {
@@ -47,6 +51,17 @@ pub fn version(s: &str) -> Option<[u32; 3]> {
         *n = p.parse().ok()?;
     }
     parts.next().is_none().then_some(result)
+}
+
+pub fn validate_dependencies(id: &str, deps: &Dependencies) -> Result<()> {
+    require(deps.len() <= 8, "too many Lua package dependencies")?;
+    for (name, required) in deps {
+        require(
+            local_id(name) && name != id && version(required).is_some(),
+            "invalid or self-referential Lua package dependency",
+        )?;
+    }
+    Ok(())
 }
 
 pub fn valid_hash(s: &str) -> bool {
@@ -76,6 +91,7 @@ fn validate(index: &Index, at: u64) -> Result<()> {
     let mut versions = BTreeSet::new();
     let mut objects = BTreeSet::new();
     for r in &index.releases {
+        validate_dependencies(&r.id, &r.dependencies)?;
         require(
             local_id(&r.id)
                 && version(&r.version).is_some()

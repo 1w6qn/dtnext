@@ -1,5 +1,5 @@
 //! Explicit, trusted local Lua directory packages. Never used by server plugin sync.
-use anyhow::{Context, Result, ensure};
+use anyhow::{ensure, Context, Result};
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 use std::{
@@ -19,6 +19,8 @@ struct Manifest {
     id: String,
     version: String,
     modules: Vec<String>,
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    dependencies: dtnext_core::plugin_repository::Dependencies,
 }
 
 #[derive(Debug, Deserialize, Serialize)]
@@ -60,6 +62,8 @@ impl Manifest {
             self.modules.len() <= MODULE_LIMIT,
             "too many Lua modules (max 16)"
         );
+        dtnext_core::plugin_repository::validate_dependencies(&self.id, &self.dependencies)
+            .map_err(anyhow::Error::msg)?;
         let mut seen = BTreeSet::new();
         for name in &self.modules {
             ensure!(module_name(name), "invalid Lua module name: {name:?}");
@@ -170,9 +174,17 @@ impl Bundle {
         self.main.len() + self.modules.values().map(String::len).sum::<usize>()
     }
 
-    pub(crate) fn version(&self) -> &str { &self.manifest.version }
+    pub(crate) fn version(&self) -> &str {
+        &self.manifest.version
+    }
 
-    pub(crate) fn id(&self) -> &str { &self.manifest.id }
+    pub(crate) fn id(&self) -> &str {
+        &self.manifest.id
+    }
+
+    pub(crate) fn dependencies(&self) -> &dtnext_core::plugin_repository::Dependencies {
+        &self.manifest.dependencies
+    }
 
     pub(crate) fn digest(&self) -> Result<String> {
         Ok(format!("{:x}", Sha256::digest(serde_json::to_vec(self)?)))
@@ -181,7 +193,7 @@ impl Bundle {
     pub fn info(&self) -> Result<serde_json::Value> {
         Ok(serde_json::json!({
             "format": self.manifest.format, "id": self.manifest.id, "version": self.manifest.version,
-            "modules": self.manifest.modules, "sourceBytes": self.bytes(), "sha256": self.digest()?
+            "modules": self.manifest.modules, "dependencies":self.manifest.dependencies, "sourceBytes": self.bytes(), "sha256": self.digest()?
         }))
     }
 
@@ -195,13 +207,20 @@ impl Bundle {
             write!(modules, "[{}]={},", quote(name), quote(code))?;
         }
         modules.push('}');
+        let mut dependencies = String::from("{");
+        for (name, version) in self.dependencies() {
+            use std::fmt::Write;
+            write!(dependencies, "[{}]={},", quote(name), quote(version))?;
+        }
+        dependencies.push('}');
         Ok(format!(
-            "local m=assert(DTNEXT_MANAGER); local ok,err=m:ReloadLocalPackage({},{},{},{},{}); assert(ok,err); return 'plugin action completed'",
+            "local m=assert(DTNEXT_MANAGER); local ok,err=m:ReloadLocalPackage({},{},{},{},{},{}); assert(ok,err); return 'plugin action completed'",
             quote(id),
             quote(&self.manifest.version),
             quote(&self.digest()?),
             quote(&self.main),
-            modules
+            modules,
+            dependencies
         ))
     }
 }
