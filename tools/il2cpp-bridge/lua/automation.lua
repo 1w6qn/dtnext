@@ -865,7 +865,7 @@ local maaTaskKinds={'Fight','Award','Recruit','Mall','Depot','OperBox','OperProg
 handlers.maa_capabilities=function(p)
   fields(p,{})
   return {tasks=array(maaTaskKinds),copilot=true,
-    scope={Fight='native_proxy_with_stage_routing',Award='individual_native_claims',Recruit='native_slot_queue_and_current_slot',Mall='native_priority_queue_claim_and_friend_visits',Depot='native_inventory',OperBox='native_roster',OperProgress='read_only_native_active_form_progress',Infrast='native_todo_and_current_factory'}}
+    scope={Fight='native_proxy_with_stage_routing',Award='individual_native_claims',Recruit='native_slot_queue_and_current_slot',Mall='native_priority_queue_claim_and_friend_visits',Depot='native_inventory',OperBox='native_roster',OperProgress='native_active_form_inspect_and_bounded_common_skill_upgrade',Infrast='native_todo_and_current_factory'}}
 end
 local function nativeRows(dict,callback)
   if not dict then fail('native collection is not available') end
@@ -1039,11 +1039,36 @@ handlers.maa_task=function(p)
     local result,err=safeCall('native Fight',item.fightAction,item,p.action,times,stage,difficulty,target,pause,medicine,batch)
     if not result then fail(err or 'native Fight rejected') end
     return result
+  elseif task=='OperProgress' and p.action=='status' then
+    fields(p,{task=true,action=true})
+    return DTNEXT_MAA_PROGRESS.status()
+  elseif task=='OperProgress' and p.action=='upgrade_skill' then
+    fields(p,{task=true,action=true,operatorId=true,instanceId=true,skillRank=true,dryRun=true,materialCaps=true})
+    local operatorId=stringValue(p.operatorId,'operatorId',128)
+    local inst=integer(p.instanceId,1,2147483647,'instanceId')
+    local rank=integer(p.skillRank,2,7,'skillRank')
+    if not inst or not rank then fail('upgrade_skill requires instanceId and skillRank') end
+    local preview=bool(p.dryRun,'dryRun',true)
+    local caps
+    if p.materialCaps~=nil then
+      if type(p.materialCaps)~='table' then fail('materialCaps must map material IDs to quantities') end
+      caps={}
+      local size=0
+      for id,value in pairs(p.materialCaps) do
+        stringValue(id,'material ID',128)
+        size=size+1
+        if size>16 then fail('materialCaps supports at most 16 IDs') end
+        caps[id]=integer(value,1,999999,'material cap')
+      end
+      if size==0 then fail('materialCaps cannot be empty') end
+    end
+    if not preview and not caps then fail('upgrade_skill requires materialCaps with dryRun=false') end
+    return DTNEXT_MAA_PROGRESS.upgrade({operatorId=operatorId,instanceId=inst,skillRank=rank,preview=preview,materialCaps=caps})
   elseif task=='Depot' or task=='OperBox' or task=='OperProgress' then
     local progress=task=='OperProgress'
     if progress then
       fields(p,{task=true,action=true,operatorId=true,offset=true,limit=true})
-      if p.action~=nil and p.action~='inspect' then fail('OperProgress supports inspect only') end
+      if p.action~=nil and p.action~='inspect' then fail('OperProgress supports inspect, upgrade_skill or status') end
       if p.operatorId~=nil then stringValue(p.operatorId,'operatorId',128) end
     else fields(p,{task=true,offset=true,limit=true}) end
     local root,reason=playerRoot(); if not root then fail(reason) end

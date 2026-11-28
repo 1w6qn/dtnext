@@ -1342,6 +1342,7 @@ const LUA_PLUGINS: &[(&str, &str)] = &[
     ("maa-medicine", include_str!("../../lua/maa_medicine.lua")),
     ("maa-credit", include_str!("../../lua/maa_credit.lua")),
     ("maa-infrast", include_str!("../../lua/maa_infrast.lua")),
+    ("maa-progress", include_str!("../../lua/maa_progress.lua")),
     ("maa", include_str!("../../lua/plugins/maa.lua")),
     ("automation", include_str!("../../lua/automation.lua")),
     (

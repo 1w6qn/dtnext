@@ -24,14 +24,18 @@ SSSCopilot、ParadoxCopilot、SwitchTheme、SingleStep、Custom、VideoRecogniti
 没有接入 OCR、ADB 或坐标点击作为回退。
 
 
-## 干员养成（OperProgress，只读）
+## 干员养成（OperProgress）
 
 F8 → 日常 → MAA 集成 →「复制干员养成 JSON」，或调用 `maa_task`：
 `{"task":"OperProgress","action":"inspect","operatorId":"char_002_amiya"}`。
 省略 `operatorId` 列出已拥有干员，接受基础 ID 或当前形态 ID 的精确匹配。
 `offset` 为零基，`limit` 为 1～256，按 `nextOffset` 翻页。
 
-精英阶段、等级、潜能、信赖点和通用技能等级来自干员实例；`progress` 是当前形态的技能解锁、专精等级、模组状态和选用模组。不会切换形态。客户端字段读取失败时，相关部分列入 `progress.unavailable`，不当成空列表或零级。此入口不执行上游的自动升级、精英化或材料合成。
+精英阶段、等级、潜能、信赖点和通用技能等级来自干员实例；`progress` 是当前形态的技能解锁、专精等级、模组状态和选用模组。不会切换形态。客户端字段读取失败时，相关部分列入 `progress.unavailable`，不当成空列表或零级。查询不会修改玩家数据。
+
+- 通用技能升级：先在游戏中打开该干员的通用技能升级确认窗口。API 示例：`{"task":"OperProgress","action":"upgrade_skill","operatorId":"char_002_amiya","instanceId":1,"skillRank":3}`。以查询返回的基础 ID 和实例 ID 替换示例值，`skillRank` 必须是当前等级加一。默认只预览原生需求和实时库存。
+- 确认执行时传 `dryRun=false`，以及覆盖每项材料的 `materialCaps`（物品 ID → 可用数量上限，按预览填写）。插件只调用一次原生确认，不切换干员、不买材料；用 `{"task":"OperProgress","action":"status"}` 检查实际技能等级。结果未确认时不会再提交；关闭面板不等于撤销。不会自动精英化、升级干员等级、训练专精或合成材料。
+- 原生字段依据为 PC 客户端 `CharacterInfoSkillAllLevelUpState`／`CharacterInfoSelectSkillBean` 和[本地协议审计](../../../docs/audit/charBuild-2026-11-16.md)。通用技能和专精的区别可见 [PRTS 技能培养说明](https://prts.wiki/w/Tip)，材料与前置使用客户端当前需求，不引用 Wiki 数值。
 
 ## 原生代理（Fight）
 
