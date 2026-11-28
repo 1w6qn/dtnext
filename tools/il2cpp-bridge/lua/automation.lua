@@ -865,7 +865,7 @@ local maaTaskKinds={'Fight','Award','Recruit','Mall','Depot','OperBox'}
 handlers.maa_capabilities=function(p)
   fields(p,{})
   return {tasks=array(maaTaskKinds),copilot=true,
-    scope={Fight='current_stage_native_proxy',Award='individual_native_claims',Recruit='native_slot_queue_and_current_slot',Mall='open_credit_shop_only',Depot='native_inventory',OperBox='native_roster'}}
+    scope={Fight='current_stage_native_proxy',Award='individual_native_claims',Recruit='native_slot_queue_and_current_slot',Mall='native_credit_shop_priority_queue',Depot='native_inventory',OperBox='native_roster'}}
 end
 local function nativeRows(dict,callback)
   if not dict then fail('native collection is not available') end
@@ -922,59 +922,6 @@ local function operBox(p,root)
   end
   return result
 end
-local function socialShopList(p)
-  fields(p,{task=true,action=true})
-  local S=CS.Torappu.UI.Shop
-  local state=activeState(S.ShopSocialState)
-  if not state or get(state,'isResumed')~=true then fail('请先打开游戏信用商店') end
-  local bean=state:GetCacheBean()
-  local list=get(bean,'shopCreditList')
-  local n=tonumber(get(list,'Count'))
-  if not n or n<0 or n>128 then fail('无法核实信用商店商品列表') end
-  local rows=array()
-  for index=0,n-1 do
-    local row=get(list,index); local goods=get(row,'socialViewModel'); local item=get(goods,'item')
-    local goodId=get(goods,'goodId')
-    if type(goodId)~='string' then fail('信用商品数据尚未加载完整') end
-    rows[#rows+1]={goodId=goodId,name=get(goods,'displayName'),itemId=get(item,'id'),itemCount=tonumber(get(item,'count')),
-      price=tonumber(get(goods,'price')),remaining=tonumber(get(goods,'availCount')),discount=tonumber(get(goods,'discount'))}
-  end
-  return {rows=rows,canClaimCredit=get(bean,'ableToGet')==true}
-end
-local mallLastAttempt
-local function socialShopBuy(p)
-  fields(p,{task=true,action=true,goodId=true,maxUnitPrice=true})
-  local id=stringValue(p.goodId,'goodId',128)
-  local maxPrice=integer(p.maxUnitPrice,0,999999,'maxUnitPrice')
-  if maxPrice==nil then fail('buy requires maxUnitPrice') end
-  local T=CS.Torappu
-  local S=T.UI.Shop
-  local base=S.ShopDetailCommonView
-  DTNEXT_BATTLE.privateAccess(base); DTNEXT_BATTLE.privateAccess(S.ShopDetailComplexView)
-  local view=activeState(base)
-  if not view or get(view,'isActiveAndEnabled')~=true then fail('请先打开目标信用商品的详情') end
-  local model=get(view,'m_cacheViewModel')
-  local typeValue,shopValue=enumNumber(T.ShopDetailPriceType.SOCIAL),enumNumber(T.ShopType.SOCAILSHOP)
-  if not typeValue or not shopValue or not model or get(model,'goodId')~=id
-    or enumNumber(get(model,'priceType'))~=typeValue or enumNumber(get(model,'shopType'))~=shopValue then
-    fail('当前详情不是所指定的信用商品；未购买')
-  end
-  local class=view:GetType().Name
-  if class=='ShopDetailComplexView' then
-    if tonumber(get(view,'m_shopBuyCount'))~=1 then fail('请先把游戏详情中的购买数量调为 1') end
-  elseif class~='ShopDetailCommonView' then fail('不支持这个信用商品详情类型') end
-  local price=tonumber(get(model,'price'))
-  local remaining=tonumber(get(model,'ableToBuyCount'))
-  local root=playerRoot(); local points=tonumber(get(get(root,'status'),'socialPoint'))
-  if not price or price<0 or price>maxPrice or not remaining or remaining<1 or not points or points<price then
-    fail('商品可购数量、价格上限或信用余额校验失败；未购买')
-  end
-  if mallLastAttempt and mallLastAttempt.model==model and mallLastAttempt.points==points
-      and mallLastAttempt.remaining==remaining then fail('此详情已提交过，等待状态变化后再试') end
-  mallLastAttempt={model=model,points=points,remaining=remaining}
-  safeCall('native credit-only buy',view.OnClick,view)
-  return {accepted=true,goodId=id,price=price,quantity=1,note='The native buy action was invoked; verify the shop result in-game.'}
-end
 handlers.maa_task=function(p)
   if type(p)~='table' then fail('parameters must be an object') end
   if not plugin('maa','action').enabled then fail('MAA integration is disabled') end
@@ -992,9 +939,41 @@ handlers.maa_task=function(p)
     local root,reason=playerRoot(); if not root then fail(reason) end
     return (task=='Depot' and depot or operBox)(p,root)
   elseif task=='Mall' then
-    if p.action=='list' then return socialShopList(p) end
-    if p.action=='buy' then return socialShopBuy(p) end
-    fail('Mall requires action list or buy')
+    local opts={}
+    if p.action=='batch_start' then
+      fields(p,{task=true,action=true,priorities=true,maxSpend=true,reserve=true,dryRun=true})
+      local priorities=p.priorities
+      if type(priorities)~='table' or #priorities<1 or #priorities>16 then fail('priorities requires 1–16 entries') end
+      local seen={}
+      for k in pairs(priorities) do
+        if type(k)~='number' or k<1 or k>#priorities or k~=math.floor(k) then fail('priorities must be a dense array') end
+      end
+      opts.priorities={}
+      for i=1,#priorities do
+        local rule=priorities[i]
+        fields(rule,{goodId=true,maxUnitPrice=true})
+        local id=stringValue(rule.goodId,'goodId',128)
+        local price=integer(rule.maxUnitPrice,0,999999,'maxUnitPrice')
+        if not price or seen[id] then fail('each priority needs an exact, unique goodId and price ceiling') end
+        seen[id]=true
+        opts.priorities[i]={goodId=id,maxUnitPrice=price}
+      end
+      opts.maxSpend=integer(p.maxSpend,0,999999,'maxSpend')
+      if not opts.maxSpend then fail('Mall batch requires maxSpend') end
+      opts.reserve=integer(p.reserve,0,999999,'reserve',0)
+      opts.dryRun=bool(p.dryRun,'dryRun',true)
+    elseif p.action=='buy' then
+      fields(p,{task=true,action=true,goodId=true,maxUnitPrice=true})
+      opts.goodId=stringValue(p.goodId,'goodId',128)
+      opts.maxUnitPrice=integer(p.maxUnitPrice,0,999999,'maxUnitPrice')
+      if not opts.maxUnitPrice then fail('buy requires maxUnitPrice') end
+    elseif p.action=='list' or p.action=='status' or p.action=='batch_stop' then
+      fields(p,{task=true,action=true})
+    else fail('unknown Mall action') end
+    local item=plugin('maa','mallAction')
+    local result,reason=item:mallAction(p.action,opts)
+    if not result then fail(reason or 'native Mall rejected') end
+    return result
   elseif task=='Award' then
     fields(p,{task=true,kind=true})
     if p.kind=='daily' or p.kind=='weekly' or p.kind=='main' then return handlers.mission_claim({kind=p.kind})

@@ -11,7 +11,7 @@ F8 →「日常」→「MAA 集成」。原「公招辅助计算」与「战斗�
 - **作业（Copilot）**：同一页面右上的「MAA 作业」进入原作业导入和执行界面。不能与原生代理同时运行。
 - **奖励（Award）**：支持日常、周常、主线、邮件和签到的单次原生操作。邮件、签到需先打开对应页面；提交不代表到账。
 - **公招（Recruit）**：在原生公招槽列表打开 MAA，选择「预览空闲槽」逐槽查看，或显式选择「开始招募」使用普通许可证。默认九小时、标签保留时至少四星；遇到特殊标签或不达星级的槽会跳过。队列只处理开始时确认空闲的槽，原生槽进入招募中才记作已提交。可复制逐槽结果；「停止公招队列」不会撤销已提交操作。
-- **信用商店（Mall）**：API 可读取已打开的信用商店，或以指定商品 ID 和价格上限操作已打开的信用商品详情，仅使用信用、一次一个。不会自动访问好友、选择优先商品或领取信用。
+- **信用商店（Mall）**：从打开的信用商店读取货架，按指定优先级、单价上限与预算购买，每个商品一次一份，只使用信用。尚不自动访问好友或领取信用。
 - **仓库／干员（Depot／OperBox）**：从玩家数据模型读取，面板可复制 JSON；API 支持 `offset`、`limit` 分页。不是 OCR，也没有对接第三方库存网站。
 
 对照 [MAA v6.23.1 原生任务类型](https://github.com/MaaAssistantArknights/MaaAssistantArknights/blob/v6.23.1/src/MaaCore/Assistant.cpp)：
@@ -23,6 +23,19 @@ Copilot 仍遵循下文支持范围。
 SSSCopilot、ParadoxCopilot、OperProgress、SwitchTheme、SingleStep、Custom、VideoRecognition。
 没有接入 OCR、ADB 或坐标点击作为回退。
 
+
+## 信用商店 API
+
+在游戏中打开信用商店，调用 `maa_task`、`task=Mall`：
+
+- `list` 读取商品、余额和货架刷新时间。F8 的 MAA 设置也可复制这份数据。
+- `buy` 在已打开的商品详情按 `goodId`、`maxUnitPrice` 购买一份。
+- `batch_start` 接受按优先级排列的 `priorities`（每项 `goodId`、`maxUnitPrice`，最多 16 项且不重复）、`maxSpend`（必填）及 `reserve`（可选，保留信用）。默认 `dryRun=true` 只返回计划；显式传 `false` 后才开始采购。
+- `status` 查看采购与跳过记录；`batch_stop` 或 F8 停止后续操作。已提交的购买不会撤销。
+
+例如：`{"task":"Mall","action":"batch_start","priorities":[{"goodId":"<货架商品 ID>","maxUnitPrice":100}],"maxSpend":100,"reserve":20}`。
+
+逐项用游戏自己的详情与购买入口，核实商品、库存、价格和余额；只在观察到对应扣款与库存减少后才处理下一件。如果游戏显示奖励，需手动收起。结果不明时停止、不重发。
 
 ## 公招 API
 

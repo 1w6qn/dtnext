@@ -1433,7 +1433,12 @@ function M:Refresh(force)
     local maa=(DTNEXT_PLUGINS or {}).maa
     local job=maa and maa:fightView()
     local recruit=maa and maa:recruitStatus()
-    if recruit and recruit.status~='idle' and (not job or job.status~='running') then
+    local mall=maa and maa:mallStatus()
+    if mall and mall.status~='idle' and (not job or job.status~='running') and (not recruit or recruit.status~='running') then
+      local names={running='运行中',completed='已完成',error='已停止',stopped='已停止'}
+      text(M.detailStatus,string.format('信用采购 %s  ·  %d/%d  %s',names[mall.status] or mall.status,
+        mall.processed or 0,mall.total or 0,compact(mall.message or '',80)))
+    elseif recruit and recruit.status~='idle' and (not job or job.status~='running') then
       local names={running='运行中',completed='已完成',error='已停止',stopped='已停止'}
       text(M.detailStatus,string.format('公招 %s  ·  %d/%d  %s',names[recruit.status] or recruit.status,
         recruit.processed or 0,recruit.total or 0,compact(recruit.message or '',80)))
