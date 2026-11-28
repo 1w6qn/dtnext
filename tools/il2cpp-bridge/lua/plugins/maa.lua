@@ -80,6 +80,7 @@ function M:fightAction(action,times,stage,difficulty,dropTargets,pauseForSanity,
 end
 function M:recruitView() return R end
 function M:fightView() return F.view(self.fight) end
+function M:fightReport(offset,limit) return F.report(self.fight,offset,limit) end
 function M:recruitBusy() return Q.pending(self.recruit) end
 function M:recruitStatus() return Q.view(self.recruit) end
 function M:creditBusy() return S.pending(self.mall) or V.pending(self.credit) end
@@ -185,6 +186,14 @@ local function runTask(p)
 end
 function M:action(key,payload)
   if not self.enabled then return nil,'请先启用 MAA 集成' end
+  if key=='maaFightCopyReport' then
+    local report=self:fightReport(0,99)
+    if not report then return nil,'没有可导出的刷关任务' end
+    local json=B.json(report)
+    if #json>1048576 then return nil,'战报太大，请用 API 分页导出' end
+    CS.UnityEngine.GUIUtility.systemCopyBuffer=json
+    return '已复制 '..report.totalBatches..' 批刷关战报'
+  end
   if key=='maaFightStart' or key=='maaFightSelect' or key=='maaFightPauseForSanity' or key=='maaFightStop' then
     local stage
     if key=='maaFightSelect' then
