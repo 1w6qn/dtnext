@@ -259,7 +259,7 @@ impl<H: Host> Bridge<H> {
                 "enabled": status.enabled,
                 "fed": status.fed,
                 "pulses": status.pulses,
-                "script": "lua/overlay.lua",
+                "script": "lua/ui/overlay.lua",
                 "error": status.error,
             }))
         }

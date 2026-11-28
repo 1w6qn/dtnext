@@ -747,7 +747,9 @@ F8 宿主管理画布、触屏和鼠标输入、导航、设置及刷新。页�
 
 `lua/builtin/<id>/main.lua` 是一个内置插件的入口；同一插件的辅助模块放在
 `lua/builtin/<id>/lua/`。“战斗辅助”的功能子模块和训练适配器由 `battle`
-统一启停，MAA 的任务适配器也不单独注册。宿主共用脚本仍放在 `lua/`。
+统一启停，MAA 的任务适配器也不单独注册。宿主共享实现放在 `lua/runtime/`，
+界面外壳放在 `lua/ui/overlay.lua`，离线 Worker 脚本放在 `lua/worker/`。
+`lua/` 根目录不直接执行 Lua；内置插件从各自的 `main.lua` 启动。
 
 `src/windows/lua_sources.rs` 是 Windows 与 Android 共用的编译期加载清单；
 入口和模块显式标记，依赖按清单顺序加载，`plugins` 只把入口登记为内置 Lua 插件。

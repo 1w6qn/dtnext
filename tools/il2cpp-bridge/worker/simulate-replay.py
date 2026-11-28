@@ -212,14 +212,14 @@ def make_script(bindings, destination, max_ticks, batch_ticks, db_profile="full"
     prefix += f"\nlocal workerMaxTicks={max_ticks}\nlocal workerBatchTicks={batch_ticks}\n"
     prefix += "local workerDbProfile=" + lua_string(db_profile) + "\n"
     prefix += "local workerOmitDbTypes={" + ",".join(lua_string(name) for name in omitted_db_types) + "}\n"
-    rng_source = (Path(__file__).parent.parent / "lua/battle_rng.lua").read_text(encoding="utf8")
+    rng_source = (Path(__file__).parent.parent / "lua/runtime/battle/rng.lua").read_text(encoding="utf8")
     prefix += "local workerRng=(function()\n" + rng_source + "\nend)()\n"
-    presentation_source = (Path(__file__).parent.parent / "lua/worker_presentation.lua").read_text(encoding="utf8")
+    presentation_source = (Path(__file__).parent.parent / "lua/worker/presentation.lua").read_text(encoding="utf8")
     prefix += "local workerPresentationProfile=" + lua_string(presentation_profile) + "\n"
     prefix += "local workerPresentation=(function()\n" + presentation_source + "\nend)()\n"
     if "sceneKey" in bindings:
         prefix += "local workerSceneKey=" + lua_string(bindings["sceneKey"]) + chr(10)
-    template = Path(__file__).parent.parent / "lua/worker_replay.lua"
+    template = Path(__file__).parent.parent / "lua/worker/replay.lua"
     script = prefix + template.read_text(encoding="utf8")
     _need(len(script.encode("utf8")) <= MAX_SCRIPT_BYTES, "Generated native task exceeds the 1 MiB script limit")
     return script

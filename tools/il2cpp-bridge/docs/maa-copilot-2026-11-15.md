@@ -215,7 +215,7 @@ MAA 坐标 `[x,y]` 固定映射为原生 `row = height - 1 - y, col = x`，不�
 - `lua/builtin/maa/lua/maa_navigation.lua`：原生选关路由、编队模型、正常保存开战、原生结算入口与只读资源预检。
 - `lua/builtin/maa/lua/maa_campaign.lua`：有限次数、每轮身份、结果关联、阶段票据、暂停停止和失败清理。
 - `lua/builtin/maa/lua/builtin/maa/lua/maa_copilot.lua`：两种显式开始方式、暂停、停止、导入任务与连续作战生命周期；`lua/builtin/maa/main.lua` 统一注册 MAA。
-- `lua/overlay.lua`、`lua/manager.lua`：MAA 集成的管理配置界面。
+- `lua/ui/overlay.lua`、`lua/runtime/plugins/manager.lua`：MAA 集成的管理配置界面。
 
 ## 验证
 

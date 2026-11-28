@@ -448,7 +448,7 @@ fn on_main_thread() -> Result<bool> {
             env as Ptr,
             &format!(
                 "__DTNEXT_WORKER_RUNTIME = (function()\n{}\nend)()",
-                include_str!("../../lua/worker_runtime.lua")
+                include_str!("../../lua/worker/runtime.lua")
             ),
             "worker-runtime",
         )?;
@@ -681,7 +681,7 @@ pub fn run(
             );
             std::fs::read_to_string(path)?
         }
-        None => include_str!("../../lua/worker_probe.lua").into(),
+        None => include_str!("../../lua/worker/probe.lua").into(),
     };
     let report = if report.is_absolute() {
         report.to_path_buf()

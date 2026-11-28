@@ -27,7 +27,7 @@ macro_rules! plugin {
 }
 
 pub(super) const LUA_SOURCES: &[Source] = &[
-    chunk!("battle-runtime", "lua/battle.lua"),
+    chunk!("battle-runtime", "lua/runtime/battle/core.lua"),
     chunk!(
         "stronghold-source",
         "lua/builtin/stronghold-helper/lua/stronghold_source.lua"
@@ -40,19 +40,19 @@ pub(super) const LUA_SOURCES: &[Source] = &[
         "stronghold-dashboard",
         "lua/builtin/stronghold-helper/lua/stronghold_dashboard.lua"
     ),
-    chunk!("battle-rng-runtime", "lua/battle_rng.lua"),
+    chunk!("battle-rng-runtime", "lua/runtime/battle/rng.lua"),
     chunk!("maa-schema", "lua/builtin/maa/lua/maa_schema.lua"),
     chunk!("maa-runner", "lua/builtin/maa/lua/maa_runner.lua"),
     chunk!("maa-native", "lua/builtin/maa/lua/maa_native.lua"),
     chunk!("maa-navigation", "lua/builtin/maa/lua/maa_navigation.lua"),
     chunk!("maa-campaign", "lua/builtin/maa/lua/maa_campaign.lua"),
-    chunk!("battle-ui", "lua/battle_ui.lua"),
+    chunk!("battle-ui", "lua/runtime/battle/ui.lua"),
     chunk!("trainer-runtime", "lua/builtin/battle/lua/trainer.lua"),
-    chunk!("recruit-calculator", "lua/recruit_calculator.lua"),
-    chunk!("recruit-source", "lua/recruit_source.lua"),
-    chunk!("blackstream-data", "lua/blackstream_data.lua"),
-    chunk!("manager", "lua/manager.lua"),
-    chunk!("plugin-lifecycle", "lua/plugin_lifecycle.lua"),
+    chunk!("recruit-calculator", "lua/runtime/recruit/calculator.lua"),
+    chunk!("recruit-source", "lua/runtime/recruit/source.lua"),
+    chunk!("blackstream-data", "lua/runtime/automation/blackstream_data.lua"),
+    chunk!("manager", "lua/runtime/plugins/manager.lua"),
+    chunk!("plugin-lifecycle", "lua/runtime/plugins/lifecycle.lua"),
     plugin!("local-service"),
     chunk!(
         "official-save",
@@ -76,7 +76,7 @@ pub(super) const LUA_SOURCES: &[Source] = &[
         "lua/builtin/stronghold-helper/lua/ui_stronghold.lua"
     ),
     chunk!("ui-local", "lua/ui/local_panels.lua"),
-    chunk!("overlay", "lua/overlay.lua"),
+    chunk!("overlay", "lua/ui/overlay.lua"),
     plugin!("unity-log"),
     chunk!("enemy-hp", "lua/builtin/battle/lua/enemy_hp.lua"),
     plugin!("friend-login-time"),
@@ -124,6 +124,6 @@ pub(super) const LUA_SOURCES: &[Source] = &[
     chunk!("maa-infrast", "lua/builtin/maa/lua/maa_infrast.lua"),
     chunk!("maa-progress", "lua/builtin/maa/lua/maa_progress.lua"),
     plugin!("maa"),
-    chunk!("automation", "lua/automation.lua"),
+    chunk!("automation", "lua/runtime/automation/main.lua"),
     plugin!("stronghold-helper"),
 ];

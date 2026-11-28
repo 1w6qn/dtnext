@@ -133,7 +133,7 @@ codec4/5（LZ4 token/offset 字节变种）。只重编码压缩层为标准 LZ4
 不冒充 MD5 校验；完整 32 位 MD5 才按 MD5 验证。此路径需 requirements.txt 中的 lz4。
 
 ~~~powershell
-python tools/il2cpp-bridge/worker/run-probe.py --stage tmp/my-worker-with-gamedata --output tmp/my-db-probe --script tools/il2cpp-bridge/lua/worker_database_probe.lua --owned-process-exit --timeout 30
+python tools/il2cpp-bridge/worker/run-probe.py --stage tmp/my-worker-with-gamedata --output tmp/my-db-probe --script tools/il2cpp-bridge/lua/worker/database_probe.lua --owned-process-exit --timeout 30
 ~~~
 
 正式报告 `tmp/worker-global-user-probe-42-formal-db-lua/result.json` 实测为 60 张表就绪、
