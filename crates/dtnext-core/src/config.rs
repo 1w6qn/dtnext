@@ -75,6 +75,9 @@ pub struct Config {
     /// 可选资源发布更新；不配置时维持原内容包与配置库启动行为。
     #[serde(default)]
     pub resource_update: Option<ResourceUpdateConfig>,
+    /// Optional official resource distribution and a persisted version-selection profile.
+    #[serde(default)]
+    pub asset_distribution: Option<AssetDistributionConfig>,
     /// 每分片驻留玩家上限，超出时淘汰最久未访问的玩家。
     #[serde(default = "default_max_players_per_shard")]
     pub max_players_per_shard: usize,
@@ -150,6 +153,81 @@ pub struct Config {
     #[serde(default)]
     pub manage: ManageConfig,
 }
+
+/// Independent of the server's gameplay package and app authentication.
+#[derive(Debug, Clone, Deserialize)]
+#[serde(deny_unknown_fields, default)]
+pub struct AssetDistributionConfig {
+    pub platform: AssetPlatform,
+    pub region: AssetRegion,
+    pub mode: AssetMode,
+    pub history_root: String,
+    pub current_version: Option<String>,
+    pub historical_version: Option<String>,
+    pub snapshots: std::collections::BTreeMap<String, AssetSnapshot>,
+    pub patches: Vec<AssetPatch>,
+    /// Optional pre-signed HTTP bootstrap document. It is served byte-for-byte.
+    pub network_config: Option<String>,
+}
+
+impl Default for AssetDistributionConfig {
+    fn default() -> Self {
+        Self {
+            platform: AssetPlatform::Windows,
+            region: AssetRegion::Cn,
+            mode: AssetMode::Current,
+            history_root: "data/resource-cache/resource-history".into(),
+            current_version: None,
+            historical_version: None,
+            snapshots: Default::default(),
+            patches: Vec::new(),
+            network_config: None,
+        }
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum AssetPlatform { Windows, Android, Ios }
+
+impl AssetPlatform {
+    pub fn as_str(self) -> &'static str {
+        match self { Self::Windows => "Windows", Self::Android => "Android", Self::Ios => "IOS" }
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum AssetRegion { Cn, En, Jp, Kr, Tc }
+
+impl AssetRegion {
+    pub fn as_str(self) -> &'static str {
+        match self { Self::Cn => "CN", Self::En => "EN", Self::Jp => "JP", Self::Kr => "KR", Self::Tc => "TC" }
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum AssetMode { Current, Historical, Patch }
+
+#[derive(Debug, Clone, Default, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct AssetSnapshot {
+    pub manifest: Option<String>,
+    pub asset_dir: Option<String>,
+    pub client_version: Option<String>,
+}
+
+#[derive(Debug, Clone, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct AssetPatch {
+    pub version: String,
+    /// 空列表按当前分发清单自动挑选可安全映射的同名差异。
+    #[serde(default)]
+    pub bundles: Vec<String>,
+}
+
+
 
 /// 启动前资源更新。相对路径均按进程工作目录解析。
 #[derive(Debug, Clone, Deserialize)]
@@ -269,6 +347,7 @@ impl Default for Config {
             rlv2_map_path: None,
             rlv2_pool_path: None,
             resource_update: None,
+            asset_distribution: None,
             max_players_per_shard: default_max_players_per_shard(),
             max_hot_players_per_shard: 0,
             snapshot_interval_ms: default_snapshot_interval_ms(),

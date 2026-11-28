@@ -25,12 +25,18 @@ struct Args {
     /// 内容包目录（pkg/<content_hash>/），缺省读配置
     #[arg(long)]
     package: Option<String>,
+    /// 校验已保存的资源分发配置并打印生效版本，不启动服务或更新内容包。
+    #[arg(long)]
+    check_asset_distribution: bool,
+    /// 读取并使用一个单独保存的资源分发 TOML，覆盖服务配置里的分发区段。
+    #[arg(long)]
+    asset_profile: Option<std::path::PathBuf>,
 }
 
 #[tokio::main]
 async fn main() -> anyhow::Result<()> {
     let args = Args::parse();
-    let cfg = match &args.config {
+    let mut cfg = match &args.config {
         Some(path) => {
             let text = std::fs::read_to_string(path)
                 .with_context(|| format!("read config file: {path}"))?;
@@ -38,6 +44,12 @@ async fn main() -> anyhow::Result<()> {
         }
         None => Config::default(),
     };
+    if let Some(path) = &args.asset_profile {
+        let text = std::fs::read_to_string(path)
+            .with_context(|| format!("read asset profile: {}", path.display()))?;
+        cfg.asset_distribution = Some(toml::from_str(&text)
+            .with_context(|| format!("parse asset profile: {}", path.display()))?);
+    }
     let listen = args.listen.clone().unwrap_or_else(|| cfg.listen.clone());
     let frozen = args.frozen_time.or(cfg.frozen_time);
     let auth_mode = dtnext_net::AuthMode::parse(&cfg.auth_mode).with_context(|| {
@@ -48,7 +60,30 @@ async fn main() -> anyhow::Result<()> {
     })?;
 
     init_tracing(&cfg.log.filter);
-    let resource_release = resources::prepare(cfg.resource_update.as_ref()).await?;
+    let release_config = cfg.resource_update.as_ref().cloned().map(|mut config| {
+        if args.check_asset_distribution {
+            config.on_start = false;
+        }
+        config
+    });
+    let resource_release = resources::prepare(release_config.as_ref()).await?;
+    let assets = cfg.asset_distribution.as_ref().map(|asset_config| {
+        let manifest_path = resource_release.as_ref().map(|r| r.root.join("hot_update_list.json"));
+        let published = resource_release.as_ref().and_then(|r| Some((
+            r.manifest.res_version.as_deref()?,
+            r.manifest.client_version.as_deref()?,
+            manifest_path.as_deref()?,
+        )));
+        let distribution = dtnext_net::assets::Distribution::load(asset_config, published)
+            .context("load asset_distribution profile")?;
+        tracing::info!(version = %distribution.active, patched = distribution.patched, "asset distribution ready");
+        Ok::<_, anyhow::Error>(Arc::new(distribution))
+    }).transpose()?;
+    if args.check_asset_distribution {
+        let result = assets.as_ref().context("no asset_distribution configured")?;
+        println!("resVersion={} patched={}", result.active, result.patched);
+        return Ok(());
+    }
     tracing::info!(
         listen = %listen,
         shards = cfg.shards,
@@ -423,7 +458,7 @@ async fn main() -> anyhow::Result<()> {
     tracing::info!("dtnext ready");
 
     tokio::select! {
-        res = dtnext_net::server::serve(listener, clock, state.clone()) => {
+        res = dtnext_net::server::serve(listener, clock, state.clone(), assets) => {
             res.context("http server failed")?;
         }
         _ = tokio::signal::ctrl_c() => {
