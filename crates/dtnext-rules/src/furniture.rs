@@ -4,7 +4,6 @@
 //! 每条含 `comfort`（舒适度）、`processedProductId` / `processedProductCount`（加工站分解主产物）
 //! 与 `processedByProductPercentage` / `processedByProductGroup`（分解副产物：整数百分比 + 加权池）。
 //! 索引在分片启动时建一次；正常分解拒绝未知家具，已摆放的 inUse 数量不可分解。
-//! 旧 WAL 入口保留未知家具回退产物和按总 count 扣除的历史行为。
 //!
 //! 副产物随机性：WAL 只记 `{furniId, times}`，随机源由 `(dnExt.building.decomposeSeq 计数器,
 //! furniId, times)` 哈希成固定种子（复用 [`crate::workshop_synth::SeededRng`]）。计数器随
@@ -274,34 +273,11 @@ pub struct DecompositionOutcome {
     /// 本次分解入账的副产物 `(itemId, 数量)`（同 id 已合并；无副产物时为空）。
     pub byproduct: Vec<(String, i64)>,
 }
-
-/// `/building/workshopDecomposition`：扣家具、按 Excel 产物入库存（先校验后扣，失败不落状态）。
 pub fn decompose_furniture(
     state: &mut PlayerState,
     index: &FurnitureIndex,
     furni_id: &str,
     times: i64,
-) -> Result<DecompositionOutcome> {
-    decompose_furniture_inner(state, index, furni_id, times, true)
-}
-
-/// 只供无 version=2 的历史 WAL 重放：保留已摆放家具可扣及未知家具默认产物行为。
-/// 历史日志全部检查点化且旧段不再保留后移除，正常请求不可调用。
-pub fn decompose_furniture_legacy(
-    state: &mut PlayerState,
-    index: &FurnitureIndex,
-    furni_id: &str,
-    times: i64,
-) -> Result<DecompositionOutcome> {
-    decompose_furniture_inner(state, index, furni_id, times, false)
-}
-
-fn decompose_furniture_inner(
-    state: &mut PlayerState,
-    index: &FurnitureIndex,
-    furni_id: &str,
-    times: i64,
-    strict: bool,
 ) -> Result<DecompositionOutcome> {
     let mut out = DecompositionOutcome {
         applied: false,
@@ -317,7 +293,7 @@ fn decompose_furniture_inner(
         out.reject = Some(DecomposeReject::InvalidTimes);
         return Ok(out);
     }
-    if strict && !index.contains(furni_id) {
+    if !index.contains(furni_id) {
         out.reject = Some(DecomposeReject::UnknownFurniture);
         return Ok(out);
     }
@@ -329,16 +305,12 @@ fn decompose_furniture_inner(
         .get("count")
         .and_then(serde_json::Value::as_i64)
         .unwrap_or(0);
-    let available = if strict {
-        let in_use = entry
-            .get("inUse")
-            .and_then(serde_json::Value::as_i64)
-            .unwrap_or(0)
-            .max(0);
-        owned.saturating_sub(in_use)
-    } else {
-        owned
-    };
+    let in_use = entry
+        .get("inUse")
+        .and_then(serde_json::Value::as_i64)
+        .unwrap_or(0)
+        .max(0);
+    let available = owned.saturating_sub(in_use);
     if available < times {
         out.reject = Some(DecomposeReject::NotEnough);
         return Ok(out);

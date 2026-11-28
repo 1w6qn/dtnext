@@ -672,43 +672,12 @@ pub struct UpgradeOutcome {
     /// 请求后的实际等级（被拒绝时为当前等级）。
     pub level: i64,
 }
-
-/// 升级房间等级（对齐参考实现 upgradeRoom）。
-///
-/// 正常请求必须显式指定当前等级 +1，且不能超过 roomMaxLevel；不钳制非法目标。
-/// 通过后扣成本、
-/// slot.level=目标等级、slot.state=1（升级中，complete_upgrade_room_targeted 置 2）、
-/// 维护 building.maxLevelReached。参考实现**不**改写 completeConstructTime，
-/// 因此紧接着的 completeUpgradeRoom 会立即把它置为已完成（保持 bug 兼容）。
 pub fn upgrade_room(
     state: &mut PlayerState,
     package: Option<&Package>,
     now: i64,
     room_slot_id: &str,
     target_level: i64,
-) -> Result<UpgradeOutcome, RuleError> {
-    upgrade_room_inner(state, package, now, room_slot_id, target_level, true)
-}
-
-/// 只供无 version=2 的历史 WAL 重放：旧日志钳制目标等级，且允许跨级仅扣目标相位成本。
-/// 历史日志全部检查点化且旧段不再保留后移除，正常请求不可调用。
-pub fn upgrade_room_legacy(
-    state: &mut PlayerState,
-    package: Option<&Package>,
-    now: i64,
-    room_slot_id: &str,
-    target_level: i64,
-) -> Result<UpgradeOutcome, RuleError> {
-    upgrade_room_inner(state, package, now, room_slot_id, target_level, false)
-}
-
-fn upgrade_room_inner(
-    state: &mut PlayerState,
-    package: Option<&Package>,
-    now: i64,
-    room_slot_id: &str,
-    target_level: i64,
-    strict: bool,
 ) -> Result<UpgradeOutcome, RuleError> {
     let slots = slots(state);
     let Some(slot) = slots.get(room_slot_id).and_then(Value::as_object) else {
@@ -749,7 +718,7 @@ fn upgrade_room_inner(
     };
     let max_level = room_max_level(package, &room_id).max(1);
     let expected = current_level.saturating_add(1);
-    if strict && (target_level != expected || target_level > max_level) {
+    if target_level != expected || target_level > max_level {
         return Ok(UpgradeOutcome {
             upgraded: false,
             reject: Some(UpgradeReject::InvalidTarget {
@@ -759,11 +728,7 @@ fn upgrade_room_inner(
             level: current_level,
         });
     }
-    let target = if strict {
-        target_level
-    } else {
-        target_level.max(1).min(max_level)
-    };
+    let target = target_level;
     if target <= current_level {
         return Ok(UpgradeOutcome {
             upgraded: false,

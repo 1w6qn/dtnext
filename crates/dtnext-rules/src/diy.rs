@@ -81,7 +81,7 @@ pub fn change_diy_solution(
             .max(in_use.saturating_sub(previous.get(id).copied().unwrap_or(0)));
         if *count > owned.saturating_sub(elsewhere).max(0) { return Ok(rejected()); }
     }
-    let out = change_diy_solution_legacy(state, furniture, room_slot_id, solution, package)?;
+    let out = apply_diy_solution(state, furniture, room_slot_id, solution, package)?;
     if out.applied {
         for id in previous.keys().chain(wanted.keys()).collect::<std::collections::BTreeSet<_>>() {
             let in_use = others.get(id).copied().unwrap_or(0) + wanted.get(id).copied().unwrap_or(0);
@@ -142,9 +142,7 @@ fn solution_counts(solution: &serde_json::Value) -> Option<std::collections::BTr
     }
     Some(counts)
 }
-
-/// 无 version=2 的旧 WAL 专用；全部旧日志检查点化后可移除。
-pub fn change_diy_solution_legacy(
+fn apply_diy_solution(
     state: &mut PlayerState,
     furniture: &FurnitureIndex,
     room_slot_id: &str,
