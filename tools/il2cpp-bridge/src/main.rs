@@ -230,6 +230,13 @@ enum Command {
         #[arg(long, conflicts_with = "package")]
         installed: Option<std::path::PathBuf>,
     },
+    /// 输出内置配置规范，或离线校验并输出规范化后的配置（不改原文件）。
+    PluginConfig {
+        #[arg(long, conflicts_with = "check")]
+        defaults: bool,
+        #[arg(long)]
+        check: Option<std::path::PathBuf>,
+    },
     /// 离线校验本机 Lua 包格式和文件，不连接游戏、不执行 Lua。
     PluginCheck { package: std::path::PathBuf },
     /// 卸载经 plugin-reload 加入的本地 Lua 插件。
@@ -418,6 +425,15 @@ fn main() -> Result<()> {
     }
     use il2cpp_bridge::plugin::{catalog, lua_package::Bundle};
     match &cli.command {
+        Command::PluginConfig { defaults, check } => {
+            let value = match check {
+                Some(path) => il2cpp_bridge::plugin::config::check_file(path)?,
+                None if *defaults => il2cpp_bridge::plugin::config::defaults(),
+                None => il2cpp_bridge::plugin::config::describe_schema(),
+            };
+            println!("{}",serde_json::to_string_pretty(&value)?);
+            return Ok(());
+        }
         Command::PluginCheck { package } => {
             println!("{}", serde_json::to_string_pretty(&Bundle::load(package)?.info()?)?);
             return Ok(());
@@ -630,7 +646,7 @@ fn main() -> Result<()> {
             request["code"] = json!(payload);
             "plugin_sync"
         }
-        Command::PluginRepo { .. } | Command::PluginCheck { .. } | Command::PluginKeygen { .. } | Command::PluginSign { .. } => unreachable!("offline plugin CLI"),
+        Command::PluginRepo { .. } | Command::PluginConfig { .. } | Command::PluginCheck { .. } | Command::PluginKeygen { .. } | Command::PluginSign { .. } => unreachable!("offline plugin CLI"),
         Command::Network { action } => {
             let (name, payload) = match action {
                 NetworkCommand::Start => ("start", json!({})),

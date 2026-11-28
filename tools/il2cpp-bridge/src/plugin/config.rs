@@ -1,4 +1,5 @@
 //! Cached plugin settings; disk writes occur only on explicit edits.
+use super::config_schema::{self as schema, FORMAT, GROUPS};
 use anyhow::{bail, Context, Result};
 use serde_json::{json, Value};
 use std::path::{Path, PathBuf};
@@ -6,116 +7,41 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Mutex, OnceLock};
 static STORE: OnceLock<Mutex<Store>> = OnceLock::new();
 static LOG_MASK: AtomicUsize = AtomicUsize::new(31);
+fn assemble(render: impl Fn(&schema::Field) -> Value, hotkeys: Value) -> Value {
+    let mut out = json!({"version":FORMAT,"plugins":{},"ui":{},"hotkeys":hotkeys});
+    for &(id, fields) in GROUPS {
+        let values = Value::Object(fields.iter().map(|f| (f.key.into(), render(f))).collect());
+        if id == "ui" {
+            out["ui"] = values;
+        } else {
+            out["plugins"][id] = values;
+        }
+    }
+    out
+}
+
 pub fn defaults() -> Value {
-    json!({"version":1,"plugins":{
-        "unity-log":{"enabled":true,"level":"warning"},
-        "local-service":{"enabled":false,"port":8443},
-        "stronghold-helper":{"enabled":false,"autoRefresh":true,"refreshMs":1000,"horizonSeconds":120},
-        "enemy-hp":{"enabled":true,"fontSize":16,"scanIntervalMs":2000},
-        "friend-login-time":{"enabled":true,"showSeconds":true,"dateFormat":"yyyy-MM-dd","scanIntervalMs":2000},
-        "frame-rate":{"enabled":false,"targetFps":120,"disableVSync":false},
-        "battle":{"enabled":true},
-        "battle-tools":{"enabled":false,"showTime":true,"allow3x":false,"allow16x":false},
-        "enemy-inspector":{"enabled":false,"showRoute":true,"highlight":true,"refreshMs":100},
-        "battle-camera":{"enabled":false,"cameraSpeedPercent":100},
-        "battle-truth":{"enabled":false,"snapshots":false,"tickInterval":30,"maxUnits":256},
-        "battle-rng":{"enabled":false,"rngStream":"important","rngMode":"double","rngCount":8,
-            "rngProbabilityPercent":50,"rngRangeMin":0,"rngRangeMax":100,"rngAdvanceCount":1,"rngAllowEdit":false},
-        "maa":{"enabled":true,"copilotEnabled":false,"recruitOverlay":true,"fightTimes":1,"maaIntervalMs":50,
-            "maaWaitTimeoutSeconds":300,"maaAutoSquad":true,"maaSquadIndex":4,"maaRunCount":1,
-            "fontSize":18,"maxRows":3,"showCandidates":true},
-        "battle-training":{"enabled":false,"zeroCost":false,"zeroDeployCount":false,"deployAnywhere":false,
-            "zeroCooldown":false,"infiniteCost":false,"noSp":false,"infiniteAmmo":false,"devourEnemies":false,
-            "globalRange":false,"airTargeting":false,"trueAoe":false,"unlockCards":false,
-            "cloneSupport":false,"allowDuplicates":false,"formationSourceSlot":1,
-            "autoSkill":false,"godMode":false,"atkPercent":100,"attackSpeedPercent":100},
-        "postprocess":{"enabled":false,"intensity":5,"thresholdTenths":6},
-        "network-monitor":{"enabled":false,"captureBodies":false,"captureTcp":true,"captureHgsdk":true,
-            "captureTcpPayloads":false,"capacity":200,"bodyLimitKb":16}
-    },"ui":{"refreshIntervalMs":250,"scalePercent":100,"opacityPercent":100,"logLimit":100,"openHome":true},
-      "hotkeys":super::hotkeys::defaults()})
+    assemble(schema::Field::default, super::hotkeys::defaults())
 }
-fn valid(id: &str, key: &str, value: &Value) -> bool {
+
+pub fn describe_schema() -> Value {
+    let hotkeys=Value::Object(super::hotkeys::DEFINITIONS.iter().map(|&(key,default,_)|(
+        key.into(),json!({"type":"hotkey","default":default,"required":super::hotkeys::required(key)})
+    )).collect());
+    assemble(schema::Field::describe, hotkeys)
+}
+
+fn normalize(id: &str, key: &str, value: &Value) -> Result<Value> {
     if id == "hotkeys" {
-        return super::hotkeys::normalize(key, value).is_ok();
+        return super::hotkeys::normalize(key, value);
     }
-    let number = |min, max, step| {
-        value
-            .as_i64()
-            .is_some_and(|n| n >= min && n <= max && (n - min) % step == 0)
-    };
-    match (id, key) {
-        (
-            "unity-log" | "enemy-hp" | "friend-login-time" | "frame-rate" | "battle"
-            | "battle-tools" | "enemy-inspector" | "battle-truth" | "postprocess"
-            | "network-monitor" | "battle-training" | "battle-rng"
-            | "maa" | "battle-camera" | "local-service" | "stronghold-helper",
-            "enabled",
-        ) => value.is_boolean(),
-        ("local-service", "port") => number(1024, 65535, 1),
-        ("stronghold-helper", "autoRefresh") => value.is_boolean(),
-        ("stronghold-helper", "refreshMs") => number(500, 5000, 500),
-        ("stronghold-helper", "horizonSeconds") => number(30, 300, 30),
-        ("frame-rate", "targetFps") => number(30, 360, 30),
-        ("frame-rate", "disableVSync")
-        | ("battle-rng", "rngAllowEdit")
-        | ("maa", "maaAutoSquad" | "copilotEnabled" | "recruitOverlay" | "showCandidates")
-        | ("battle-tools", "showTime" | "allow3x" | "allow16x")
-        | ("enemy-inspector", "showRoute" | "highlight")
-        | ("battle-truth", "snapshots")
-        | (
-            "network-monitor",
-            "captureBodies" | "captureTcp" | "captureTcpPayloads" | "captureHgsdk",
-        ) => value.is_boolean(),
-        (
-            "battle-training",
-            "zeroCost" | "zeroDeployCount" | "deployAnywhere" | "zeroCooldown" | "infiniteCost"
-            | "noSp" | "infiniteAmmo" | "devourEnemies" | "globalRange" | "airTargeting"
-            | "trueAoe" | "unlockCards" | "cloneSupport" | "allowDuplicates" | "autoSkill"
-            | "godMode",
-        ) => value.is_boolean(),
-        ("battle-training", "atkPercent" | "attackSpeedPercent") => number(100, 1000, 50),
-        ("network-monitor", "capacity") => number(20, 500, 20),
-        ("battle-rng", "rngStream") => matches!(value.as_str(), Some("important" | "trivial")),
-        ("battle-rng", "rngMode") => {
-            matches!(value.as_str(), Some("double" | "value" | "dice" | "range"))
-        }
-        ("battle-rng", "rngCount") => number(1, 12, 1),
-        ("battle-rng", "rngProbabilityPercent") => number(0, 100, 1),
-        ("battle-rng", "rngRangeMin" | "rngRangeMax") => {
-            number(i32::MIN as i64, i32::MAX as i64, 1)
-        }
-        ("battle-rng", "rngAdvanceCount") => number(1, 10000, 1),
-        ("maa", "maaIntervalMs") => number(25, 250, 25),
-        ("maa", "maaWaitTimeoutSeconds") => number(0, 3600, 30),
-        ("maa", "maaSquadIndex") => number(1, 4, 1),
-        ("maa", "fightTimes") => number(1, 99, 1),
-        ("maa", "maaRunCount") => number(1, 999, 1),
-        ("battle-training", "formationSourceSlot") => number(1, 12, 1),
-        ("network-monitor", "bodyLimitKb") => number(1, 64, 1),
-        ("maa", "fontSize") => number(12, 22, 2),
-        ("maa", "maxRows") => number(1, 4, 1),
-        ("enemy-inspector", "refreshMs") => number(50, 500, 50),
-        ("battle-camera", "cameraSpeedPercent") => number(25, 300, 25),
-        ("battle-truth", "tickInterval") => number(10, 300, 10),
-        ("battle-truth", "maxUnits") => number(64, 1024, 64),
-        ("postprocess", "intensity") => number(1, 10, 1),
-        ("postprocess", "thresholdTenths") => number(1, 20, 1),
-        ("unity-log", "level") => matches!(value.as_str(), Some("error" | "warning" | "info")),
-        ("enemy-hp", "fontSize") => number(12, 28, 2),
-        ("enemy-hp" | "friend-login-time", "scanIntervalMs") => number(500, 10000, 500),
-        ("friend-login-time", "showSeconds") => value.is_boolean(),
-        ("friend-login-time", "dateFormat") => {
-            matches!(value.as_str(), Some("yyyy-MM-dd" | "MM-dd"))
-        }
-        ("ui", "refreshIntervalMs") => number(100, 1000, 50),
-        ("ui", "scalePercent") => number(80, 140, 10),
-        ("ui", "opacityPercent") => number(20, 100, 5),
-        ("ui", "logLimit") => number(20, 200, 20),
-        ("ui", "openHome") => value.is_boolean(),
-        _ => false,
+    if schema::field(id, key).is_some_and(|f| f.accepts(value)) {
+        Ok(value.clone())
+    } else {
+        bail!("无效配置：{id}.{key}")
     }
 }
+
 fn section<'a>(data: &'a mut Value, id: &str) -> Option<&'a mut Value> {
     if id == "ui" || id == "hotkeys" {
         data.get_mut(id)
@@ -157,14 +83,7 @@ impl Store {
         Ok(self.data.clone())
     }
     fn set(&mut self, id: &str, key: &str, value: Value) -> Result<Value> {
-        let value = if id == "hotkeys" {
-            super::hotkeys::normalize(key, &value)?
-        } else {
-            value
-        };
-        if !valid(id, key, &value) {
-            bail!("无效配置：{id}.{key}");
-        }
+        let value = normalize(id, key, &value)?;
         let mut candidate = self.data.clone();
         section(&mut candidate, id).context("未知插件")?[key] = value;
         super::hotkeys::validate(&candidate["hotkeys"])?;
@@ -191,31 +110,19 @@ impl Store {
         self.commit(candidate)
     }
 }
+pub fn check_file(path: &Path) -> Result<Value> {
+    let file = std::fs::File::open(path)?;
+    let raw =
+        dtnext_core::plugin_catalog::read_limited(file, 1024 * 1024).map_err(anyhow::Error::msg)?;
+    merge(serde_json::from_slice(&raw).context("配置不是有效 JSON")?)
+}
+
 fn merge(input: Value) -> Result<Value> {
-    if input["version"] != 1 {
+    if input["version"] != FORMAT {
         bail!("不支持的配置版本");
     }
     let mut out = defaults();
-    for id in [
-        "local-service",
-        "stronghold-helper",
-        "unity-log",
-        "enemy-hp",
-        "friend-login-time",
-        "frame-rate",
-        "battle",
-        "battle-tools",
-        "enemy-inspector",
-        "battle-truth",
-        "battle-training",
-        "battle-rng",
-        "maa",
-        "battle-camera",
-        "postprocess",
-        "network-monitor",
-        "ui",
-        "hotkeys",
-    ] {
+    for id in GROUPS.iter().map(|(id, _)| *id).chain(["hotkeys"]) {
         let source = if id == "ui" || id == "hotkeys" {
             &input[id]
         } else {
@@ -225,14 +132,7 @@ fn merge(input: Value) -> Result<Value> {
             continue;
         }
         for (key, value) in source.as_object().context("配置分组必须是对象")? {
-            if !valid(id, key, value) {
-                bail!("无效配置：{id}.{key}");
-            }
-            section(&mut out, id).unwrap()[key] = if id == "hotkeys" {
-                super::hotkeys::normalize(key, value)?
-            } else {
-                value.clone()
-            };
+            section(&mut out, id).unwrap()[key] = normalize(id, key, value)?;
         }
     }
     super::hotkeys::validate(&out["hotkeys"])?;

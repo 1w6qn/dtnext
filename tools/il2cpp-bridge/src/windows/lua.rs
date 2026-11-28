@@ -1788,7 +1788,8 @@ unsafe extern "C" fn api_config_get(state: LuaState) -> c_int {
     } else {
         (ffi.pushnil)(state);
     }
-    2
+    push_json(&ffi, state, &crate::plugin::config::describe_schema());
+    3
 }
 unsafe extern "C" fn api_config_set(state: LuaState) -> c_int {
     let Ok(ffi) = resolve_ffi() else { return 0 };

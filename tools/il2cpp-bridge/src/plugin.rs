@@ -37,6 +37,7 @@ use crate::plugin::overlay::OverlayPlugin;
 
 pub mod automation;
 pub mod config;
+mod config_schema;
 pub mod catalog;
 pub mod lua_package;
 pub mod repository;

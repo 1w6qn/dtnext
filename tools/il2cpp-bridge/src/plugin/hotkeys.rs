@@ -126,12 +126,14 @@ pub fn parse(value: &str) -> Result<Binding> {
     }
     Ok(binding)
 }
+pub(super) fn required(key: &str) -> bool { key == "overlayToggle" }
+
 pub fn normalize(key: &str, value: &Value) -> Result<Value> {
     if !DEFINITIONS.iter().any(|def| def.0 == key) {
         bail!("未知快捷键动作：{key}");
     }
     let binding = parse(value.as_str().context("快捷键必须为字符串")?)?;
-    if key == "overlayToggle" && binding.code == 0 {
+    if required(key) && binding.code == 0 {
         bail!("管理器入口快捷键不能禁用");
     }
     Ok(binding.label().into())
