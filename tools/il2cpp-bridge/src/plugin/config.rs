@@ -21,8 +21,9 @@ pub fn defaults() -> Value {
         "battle-truth":{"enabled":false,"snapshots":false,"tickInterval":30,"maxUnits":256},
         "battle-rng":{"enabled":false,"rngStream":"important","rngMode":"double","rngCount":8,
             "rngProbabilityPercent":50,"rngRangeMin":0,"rngRangeMax":100,"rngAdvanceCount":1,"rngAllowEdit":false},
-        "battle-copilot":{"enabled":false,"maaIntervalMs":50,"maaWaitTimeoutSeconds":300,
-            "maaAutoSquad":true,"maaSquadIndex":4,"maaRunCount":1},
+        "maa":{"enabled":true,"copilotEnabled":false,"recruitOverlay":true,"fightTimes":1,"maaIntervalMs":50,
+            "maaWaitTimeoutSeconds":300,"maaAutoSquad":true,"maaSquadIndex":4,"maaRunCount":1,
+            "fontSize":18,"maxRows":3,"showCandidates":true},
         "battle-training":{"enabled":false,"zeroCost":false,"zeroDeployCount":false,"deployAnywhere":false,
             "zeroCooldown":false,"infiniteCost":false,"noSp":false,"infiniteAmmo":false,"devourEnemies":false,
             "globalRange":false,"airTargeting":false,"trueAoe":false,"unlockCards":false,
@@ -30,8 +31,7 @@ pub fn defaults() -> Value {
             "autoSkill":false,"godMode":false,"atkPercent":100,"attackSpeedPercent":100},
         "postprocess":{"enabled":false,"intensity":5,"thresholdTenths":6},
         "network-monitor":{"enabled":false,"captureBodies":false,"captureTcp":true,"captureHgsdk":true,
-            "captureTcpPayloads":false,"capacity":200,"bodyLimitKb":16},
-        "recruit-helper":{"enabled":true,"fontSize":18,"maxRows":3,"showCandidates":true}
+            "captureTcpPayloads":false,"capacity":200,"bodyLimitKb":16}
     },"ui":{"refreshIntervalMs":250,"scalePercent":100,"opacityPercent":100,"logLimit":100,"openHome":true},
       "hotkeys":super::hotkeys::defaults()})
 }
@@ -48,8 +48,8 @@ fn valid(id: &str, key: &str, value: &Value) -> bool {
         (
             "unity-log" | "enemy-hp" | "friend-login-time" | "frame-rate" | "battle"
             | "battle-tools" | "enemy-inspector" | "battle-truth" | "postprocess"
-            | "network-monitor" | "battle-training" | "recruit-helper" | "battle-rng"
-            | "battle-copilot" | "battle-camera" | "local-service" | "stronghold-helper",
+            | "network-monitor" | "battle-training" | "battle-rng"
+            | "maa" | "battle-camera" | "local-service" | "stronghold-helper",
             "enabled",
         ) => value.is_boolean(),
         ("local-service", "port") => number(1024, 65535, 1),
@@ -59,11 +59,10 @@ fn valid(id: &str, key: &str, value: &Value) -> bool {
         ("frame-rate", "targetFps") => number(30, 360, 30),
         ("frame-rate", "disableVSync")
         | ("battle-rng", "rngAllowEdit")
-        | ("battle-copilot", "maaAutoSquad")
+        | ("maa", "maaAutoSquad" | "copilotEnabled" | "recruitOverlay" | "showCandidates")
         | ("battle-tools", "showTime" | "allow3x" | "allow16x")
         | ("enemy-inspector", "showRoute" | "highlight")
         | ("battle-truth", "snapshots")
-        | ("recruit-helper", "showCandidates")
         | (
             "network-monitor",
             "captureBodies" | "captureTcp" | "captureTcpPayloads" | "captureHgsdk",
@@ -87,14 +86,15 @@ fn valid(id: &str, key: &str, value: &Value) -> bool {
             number(i32::MIN as i64, i32::MAX as i64, 1)
         }
         ("battle-rng", "rngAdvanceCount") => number(1, 10000, 1),
-        ("battle-copilot", "maaIntervalMs") => number(25, 250, 25),
-        ("battle-copilot", "maaWaitTimeoutSeconds") => number(0, 3600, 30),
-        ("battle-copilot", "maaSquadIndex") => number(1, 4, 1),
-        ("battle-copilot", "maaRunCount") => number(1, 999, 1),
+        ("maa", "maaIntervalMs") => number(25, 250, 25),
+        ("maa", "maaWaitTimeoutSeconds") => number(0, 3600, 30),
+        ("maa", "maaSquadIndex") => number(1, 4, 1),
+        ("maa", "fightTimes") => number(1, 99, 1),
+        ("maa", "maaRunCount") => number(1, 999, 1),
         ("battle-training", "formationSourceSlot") => number(1, 12, 1),
         ("network-monitor", "bodyLimitKb") => number(1, 64, 1),
-        ("recruit-helper", "fontSize") => number(12, 22, 2),
-        ("recruit-helper", "maxRows") => number(1, 4, 1),
+        ("maa", "fontSize") => number(12, 22, 2),
+        ("maa", "maxRows") => number(1, 4, 1),
         ("enemy-inspector", "refreshMs") => number(50, 500, 50),
         ("battle-camera", "cameraSpeedPercent") => number(25, 300, 25),
         ("battle-truth", "tickInterval") => number(10, 300, 10),
@@ -182,7 +182,6 @@ impl Store {
                 "battle-truth",
                 "battle-training",
                 "battle-rng",
-                "battle-copilot",
                 "battle-camera",
             ] {
                 *section(&mut candidate, child).unwrap() =
@@ -197,6 +196,25 @@ fn merge(input: Value) -> Result<Value> {
         bail!("不支持的配置版本");
     }
     let mut out = defaults();
+    // Fold the old registrations into one plugin. Explicit new settings win.
+    for (legacy, enabled_key, keys) in [
+        ("battle-copilot", "copilotEnabled", &["maaIntervalMs", "maaWaitTimeoutSeconds", "maaAutoSquad", "maaSquadIndex", "maaRunCount"][..]),
+        ("recruit-helper", "recruitOverlay", &["fontSize", "maxRows", "showCandidates"][..]),
+    ] {
+        let Some(old) = input["plugins"][legacy].as_object() else {
+            continue;
+        };
+        if let Some(enabled) = old.get("enabled").and_then(Value::as_bool) {
+            let globally_disabled = legacy == "battle-copilot"
+                && input["plugins"]["battle"]["enabled"] == false;
+            out["plugins"]["maa"][enabled_key] = (!globally_disabled && enabled).into();
+        }
+        for &key in keys {
+            if let Some(value) = old.get(key).filter(|value| valid("maa", key, value)) {
+                out["plugins"]["maa"][key] = value.clone();
+            }
+        }
+    }
     for id in [
         "local-service",
         "stronghold-helper",
@@ -210,11 +228,10 @@ fn merge(input: Value) -> Result<Value> {
         "battle-truth",
         "battle-training",
         "battle-rng",
-        "battle-copilot",
+        "maa",
         "battle-camera",
         "postprocess",
         "network-monitor",
-        "recruit-helper",
         "ui",
         "hotkeys",
     ] {

@@ -18,7 +18,7 @@ M.catalog = {
     settings = { option('level','收集级别','enum',{options={{label='仅错误',value='error'},{label='警告与错误',value='warning'},{label='全部日志',value='info'}}}) } },
   {id='frame-rate',name='帧率设置',description='设置 PC 客户端目标帧率。垂直同步可能限制实际帧率；停用时恢复插件接管前的值。',
     settings={option('targetFps','目标帧率','int',{min=30,max=360,step=30,unit=' FPS'}),option('disableVSync','关闭垂直同步','bool')}},
-  {id='battle',name='战斗辅助',description='统一管理血量、战斗控制、训练、随机序列、MAA 作业与数据采集。常规战斗快捷键在“快捷键设置”调整；顶部原生控制栏可打开设置。',settings={}},
+  {id='battle',name='战斗辅助',description='统一管理血量、战斗控制、训练、随机序列与数据采集。常规战斗快捷键在“快捷键设置”调整；顶部原生控制栏可打开设置。',settings={}},
   {id='postprocess',name='Bloom 后处理',description='调整当前场景的 HGMobileBloom。停用后恢复插件接管前的参数；无后处理场景不做处理。',
     settings={option('intensity','泛光强度','int',{min=1,max=10,step=1}),option('thresholdTenths','阈值 × 10','int',{min=1,max=20,step=1})}},
   {id='network-monitor',name='网络监控与抓包',description='观察 HTTP、HGSDK 原生 Qt 请求与客户端 TCP 消息。HTTP 正文脱敏；TCP 原始正文须单独开启。HGSDK 仅限当前进程，Qt 响应取完成时未读缓冲区。',
@@ -28,10 +28,28 @@ M.catalog = {
       option('captureHgsdk','采集 HGSDK／Qt HTTP','bool'),
       option('capacity','保留记录数','int',{min=20,max=500,step=20,unit=' 条'}),
       option('bodyLimitKb','正文／TCP 前缀上限','int',{min=1,max=64,step=1,unit=' KiB'})}},
-  {id='recruit-helper',name='公招辅助计算',description='读取当前公招标签与时长，按客户端招募池计算最多三标签组合。结果仅在标签不脱落时成立；在原生招募预算区域显示，不自动选词或开始招募。',
-    settings={option('fontSize','嵌入文字字号','int',{min=12,max=22,step=2,unit=' px'}),
-      option('maxRows','最多推荐组合','int',{min=1,max=4,step=1,unit=' 组'}),
-      option('showCandidates','显示候选干员','bool')}},
+  {id='maa',name='MAA 集成',description='原生客户端接口：领取、公招、仓库与干员数据、战斗作业。开启插件不会自动开始任务。',settings={
+    option('copilotEnabled','启用 MAA 作业模块','bool'),
+    option('maaIntervalMs','作业观察间隔','int',{min=25,max=250,step=25,unit=' ms'}),
+    option('maaWaitTimeoutSeconds','单步等待上限（0 不限）','int',{min=0,max=3600,step=30,unit=' 秒'}),
+    option('maaAutoSquad','自动开刷时按作业编队','bool'),
+    option('maaSquadIndex','自动编队改写的队伍','int',{min=1,max=4,step=1,unit=' 队'}),
+    option('maaRunCount','自动开刷次数','int',{min=1,max=999,step=1,unit=' 次'}),
+    option('recruitOverlay','原生公招界面显示计算结果','bool'),
+    option('fontSize','公招嵌入文字字号','int',{min=12,max=22,step=2,unit=' px'}),
+    option('maxRows','公招最多推荐组合','int',{min=1,max=4,step=1,unit=' 组'}),
+    option('showCandidates','公招显示候选干员','bool'),
+    option('fightTimes','原生代理重复次数','int',{min=1,max=99,step=1,unit=' 次'}),
+    option('maaFightStart','开始原生代理（当前关卡）','action'),
+    option('maaFightStop','停止原生代理（不打断当前战斗）','action'),
+    option('maaAwardDaily','领取日常任务奖励','action'),
+    option('maaAwardWeekly','领取周常任务奖励','action'),
+    option('maaAwardMail','领取邮件（需打开邮件）','action'),
+    option('maaAwardCheckIn','签到（需打开签到）','action'),
+    option('maaRecruitPreview','预览公招（需打开公招配置）','action'),
+    option('maaCopyDepot','复制仓库物品 JSON','action'),
+    option('maaCopyOperBox','复制干员列表 JSON','action'),
+  }},
   {id='stronghold-helper',name='卫戍协议辅助',description='查看回合、经济和当前交战估算。在本地服务会话中，还可预览当前和后续回合的出怪清单。',settings={
     option('autoRefresh','打开看板时自动刷新','bool'),
     option('refreshMs','快照刷新间隔','int',{min=500,max=5000,step=500,unit=' ms'}),
@@ -60,7 +78,7 @@ local hotkeyDefaults={}
 for _,setting in ipairs(M.hotkeySettings) do hotkeyDefaults[setting.key]=setting.default end
 M.config, M.message = dtnext.config_get()
 M.message = M.message or '配置自动保存到 dtnext-plugins.json'
-M.battleChildren={'enemy-hp','battle-tools','enemy-inspector','battle-truth','battle-training','battle-rng','battle-copilot','battle-camera'}
+M.battleChildren={'enemy-hp','battle-tools','enemy-inspector','battle-truth','battle-training','battle-rng','battle-camera'}
 M.battleMap={}
 local function combat(key,label,kind,source,sourceKey,extra)
   local setting=option(key,label,kind,extra); setting.source=source; setting.sourceKey=sourceKey
@@ -116,20 +134,15 @@ for _,def in ipairs(M.catalog) do if def.id=='battle' then def.settings={
   combat('rngRangeMax','整数区间上限（不含）','int','battle-rng','rngRangeMax',{min=-2147483648,max=2147483647,step=1}),
   combat('rngAdvanceCount','一次推进原始抽样数','int','battle-rng','rngAdvanceCount',{min=1,max=10000,step=1,unit=' 次'}),
   combat('rngAllowEdit','允许修改随机状态（仍需暂停）','bool','battle-rng','rngAllowEdit'),
-  combat('maaEnabled','启用 MAA 作业模块','bool','battle-copilot','enabled'),
-  combat('maaIntervalMs','作业观察间隔','int','battle-copilot','maaIntervalMs',{min=25,max=250,step=25,unit=' ms'}),
-  combat('maaWaitTimeoutSeconds','单步等待上限（0 不限）','int','battle-copilot','maaWaitTimeoutSeconds',{min=0,max=3600,step=30,unit=' 秒'}),
-  combat('maaAutoSquad','自动开刷时按作业编队','bool','battle-copilot','maaAutoSquad'),
-  combat('maaSquadIndex','自动编队改写的队伍','int','battle-copilot','maaSquadIndex',{min=1,max=4,step=1,unit=' 队'}),
-  combat('maaRunCount','自动开刷次数','int','battle-copilot','maaRunCount',{min=1,max=999,step=1,unit=' 次'})
 } end end
 -- Actions are transient and live in the sequence subview, never in saved settings.
 for _,key in ipairs({'rngCheckpoint','rngRestore','rngAdvance','rngReseed','rngCopy','rngPaste'}) do
   combat(key,key,'action','battle-rng',key)
 end
-for _,key in ipairs({'maaImport','maaImportText','maaFile','maaStart','maaAutoStart','maaPause','maaResume','maaStop','maaClear'}) do
-  combat(key,key,'action','battle-copilot',key)
-end
+local maaActions={maaImport=true,maaImportText=true,maaFile=true,maaStart=true,maaAutoStart=true,
+  maaPause=true,maaResume=true,maaStop=true,maaClear=true,maaFightStart=true,maaFightStop=true,
+  maaAwardDaily=true,maaAwardWeekly=true,maaAwardMail=true,maaAwardCheckIn=true,
+  maaRecruitPreview=true,maaCopyDepot=true,maaCopyOperBox=true}
 function M:IsBattleChild(id)
   for _,child in ipairs(self.battleChildren) do if child==id then return true end end
   return false
@@ -189,6 +202,17 @@ function M:SetOption(id,key,value)
 end
 function M:SetEnabled(id,value) return self:SetOption(id,'enabled',value) end
 function M:Action(id,key,payload)
+  if id=='maa' then
+    if not maaActions[key] then return false,'未知 MAA 操作' end
+    local item=(DTNEXT_PLUGINS or {}).maa
+    if not item or not item.enabled then return false,'请先启用 MAA 集成' end
+    local ok,result,err=pcall(item.action,item,key,payload)
+    local success=ok and result~=nil and result~=false
+    self.message=tostring(success and result or (err or result or '操作失败'))
+    self.revision=self.revision+1
+    self:RefreshFrames()
+    return success,self.message
+  end
   local setting=id=='battle' and self.battleMap[key]
   if id=='stronghold-helper' then
     for _,def in ipairs(self.catalog) do if def.id==id then
@@ -207,11 +231,11 @@ function M:Action(id,key,payload)
     return success,self.message
   end
   local cfg=self:Get('battle')
-  local enableKeys={['battle-rng']='rngEnabled',['battle-training']='trainingEnabled',['battle-copilot']='maaEnabled'}
+  local enableKeys={['battle-rng']='rngEnabled',['battle-training']='trainingEnabled'}
   local enabled=cfg[enableKeys[setting.source] or '']
   if not cfg.enabled or not enabled or not plugin or not plugin.enabled then
     self.message=setting.source=='battle-rng' and '请先启用战斗辅助与随机序列查看'
-      or (setting.source=='battle-copilot' and '请先启用战斗辅助与 MAA 作业模块' or '请先启用战斗辅助与战斗训练功能')
+      or '请先启用战斗辅助与战斗训练功能'
     self.revision=self.revision+1; return false,self.message
   end
   local ok,count,err=pcall(plugin.action,plugin,setting.sourceKey,payload)

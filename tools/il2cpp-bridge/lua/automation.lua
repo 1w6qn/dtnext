@@ -130,7 +130,7 @@ handlers.plugin_reset=function(p)
 end
 handlers.plugin_action=function(p)
   fields(p,{id=true,key=true,payload=true}); stringValue(p.id,'id',128); stringValue(p.key,'key',128)
-  if p.id~='battle' and p.id~='stronghold-helper' then fail('unsupported plugin action catalog') end
+  if p.id~='battle' and p.id~='stronghold-helper' and p.id~='maa' then fail('unsupported plugin action catalog') end
   return managedAction(p.key,p.payload,p.id)
 end
 handlers.hotkey_list=function(p)
@@ -197,16 +197,16 @@ handlers.battle_action=function(p)
   safeCall('battle action',item.action,item,p.action)
   return {accepted=true,action=p.action,state=handlers.battle_state({})}
 end
-handlers.maa_state=function(p) fields(p,{}); local item=plugin('battle-copilot','view'); return safeCall('MAA state',item.view,item) end
+handlers.maa_state=function(p) fields(p,{}); local item=plugin('maa','view'); return safeCall('MAA state',item.view,item) end
 handlers.maa_import=function(p)
   fields(p,{text=true}); stringValue(p.text,'text',512*1024)
   if p.text:match('^%s*$') then fail('job code is empty') end
-  return managedAction('maaImportText',p.text)
+  return managedAction('maaImportText',p.text,'maa')
 end
 handlers.maa_action=function(p)
   fields(p,{action=true}); local actions={start='maaStart',auto_start='maaAutoStart',pause='maaPause',resume='maaResume',stop='maaStop',clear='maaClear'}
   if not actions[p.action] then fail('unknown MAA action') end
-  return managedAction(actions[p.action])
+  return managedAction(actions[p.action],nil,'maa')
 end
 handlers.stronghold_state=function(p) fields(p,{}); local item=plugin('stronghold-helper','view'); return safeCall('stronghold state',item.view,item) end
 handlers.rng_state=function(p) fields(p,{}); local item=plugin('battle-rng','view'); return safeCall('RNG state',item.view,item) end
@@ -223,7 +223,8 @@ end
 handlers.recruit_state=function(p)
   fields(p,{summary=true})
   local summary=bool(p.summary,'summary',false)
-  local context,reason=recruitContext(); local item=(DTNEXT_PLUGINS or {})['recruit-helper']
+  local context,reason=recruitContext(); local hub=(DTNEXT_PLUGINS or {}).maa
+  local item=hub and hub:recruitView()
   local output={available=context~=nil,reason=reason,enabled=item and item.enabled==true or false,
     tagIds=context and array(context.tagIds),selectedTagIds=context and array(context.selectedTagIds),
     durationSeconds=context and context.durationSeconds,slotId=context and context.slotId,
@@ -340,6 +341,8 @@ handlers.recruit_auto=function(p)
     offeredSpecialTagIds=array(offeredSpecial),
     condition=calculation.condition,poolCount=calculation.poolCount}
   if dryRun then return output end
+  if #offeredSpecial>0 then fail('special recruitment tag present; slot left untouched') end
+  if not plan then fail('no tag combination meets the requested minimum rarity; slot left untouched') end
   if not context.owner or not context.bean then fail('recruitment screen model is not ready') end
   if duration~=context.durationSeconds then
     local bean=context.bean
@@ -826,6 +829,157 @@ handlers.run_state=function(p)
   if template then lines[#lines+1]='构造 '..template.id..(template.approximate and '（近似）' or '') end
   result.text=table.concat(lines,string.char(10))
   return result
+end
+-- Bounded native reads and explicit one-shot MAA tasks; no screenshot/OCR.
+local maaTaskKinds={'Fight','Award','Recruit','Mall','Depot','OperBox'}
+handlers.maa_capabilities=function(p)
+  fields(p,{})
+  return {tasks=array(maaTaskKinds),copilot=true,
+    scope={Fight='current_stage_native_proxy',Award='individual_native_claims',Recruit='current_slot',Mall='open_credit_shop_only',Depot='native_inventory',OperBox='native_roster'}}
+end
+local function nativeRows(dict,callback)
+  if not dict then fail('native collection is not available') end
+  local expected=tonumber(get(dict,'Count')) or (type(dict)=='table' and get(dict,'count'))
+  if expected and expected>4096 then fail('native collection exceeds 4096 rows') end
+  local seen=0
+  dictPairs(dict,4097,function(k,v) seen=seen+1; callback(k,v) end)
+  if seen>4096 or (expected and seen~=expected) then fail('native collection changed or could not be fully read') end
+end
+local function pageRows(rows,p)
+  local offset=integer(p.offset,0,4096,'offset',0)
+  local limit=integer(p.limit,1,256,'limit',100)
+  local page=array()
+  for i=offset+1,math.min(#rows,offset+limit) do page[#page+1]=rows[i] end
+  return {source='native_player_model',total=#rows,offset=offset,
+    nextOffset=offset+#page<#rows and offset+#page or nil,rows=page}
+end
+local function depot(p,root)
+  local rows={}
+  nativeRows(get(root,'inventory'),function(id,count)
+    local n=tonumber(count)
+    if n and n>0 then rows[#rows+1]={id=tostring(id),count=n} end
+  end)
+  table.sort(rows,function(a,b) return a.id<b.id end)
+  local result=pageRows(rows,p)
+  for _,item in ipairs(result.rows) do item.name=itemName(item.id) end
+  local status=get(root,'status')
+  result.currencies={gold=tonumber(get(status,'gold')),diamondShard=tonumber(get(status,'diamondShard')),
+    diamond=tonumber(get(status,'diamond')),socialPoint=tonumber(get(status,'socialPoint')),
+    recruitLicense=tonumber(get(status,'recruitLicense')),instantFinishTicket=tonumber(get(status,'instantFinishTicket'))}
+  return result
+end
+local function operBox(p,root)
+  local rows={}
+  nativeRows(get(get(root,'troop'),'chars'),function(key,char)
+    local id=get(char,'charId')
+    local instId=tonumber(get(char,'instId')) or tonumber(key)
+    if type(id)~='string' or not instId then fail('unrecognized native operator entry') end
+    rows[#rows+1]={id=id,instanceId=instId,level=tonumber(get(char,'level')),
+      elite=enumNumber(get(char,'evolvePhase')),potentialRank=tonumber(get(char,'potentialRank')),
+      favorPoints=tonumber(get(char,'favorPoint')),mainSkillLevel=tonumber(get(char,'mainSkillLvl'))}
+  end)
+  table.sort(rows,function(a,b)
+    if a.id~=b.id then return a.id<b.id end
+    return a.instanceId<b.instanceId
+  end)
+  local result=pageRows(rows,p)
+  local ok,db=pcall(function() return CS.Torappu.CharacterDB.instance.data end)
+  if ok and db then
+    for _,row in ipairs(result.rows) do
+      local char=get(db,row.id)
+      row.name=get(char,'name'); row.rarity=enumNumber(get(char,'rarity'))
+    end
+  end
+  return result
+end
+local function socialShopList(p)
+  fields(p,{task=true,action=true})
+  local S=CS.Torappu.UI.Shop
+  local state=activeState(S.ShopSocialState)
+  if not state or get(state,'isResumed')~=true then fail('请先打开游戏信用商店') end
+  local bean=state:GetCacheBean()
+  local list=get(bean,'shopCreditList')
+  local n=tonumber(get(list,'Count'))
+  if not n or n<0 or n>128 then fail('无法核实信用商店商品列表') end
+  local rows=array()
+  for index=0,n-1 do
+    local row=get(list,index); local goods=get(row,'socialViewModel'); local item=get(goods,'item')
+    local goodId=get(goods,'goodId')
+    if type(goodId)~='string' then fail('信用商品数据尚未加载完整') end
+    rows[#rows+1]={goodId=goodId,name=get(goods,'displayName'),itemId=get(item,'id'),itemCount=tonumber(get(item,'count')),
+      price=tonumber(get(goods,'price')),remaining=tonumber(get(goods,'availCount')),discount=tonumber(get(goods,'discount'))}
+  end
+  return {rows=rows,canClaimCredit=get(bean,'ableToGet')==true}
+end
+local mallLastAttempt
+local function socialShopBuy(p)
+  fields(p,{task=true,action=true,goodId=true,maxUnitPrice=true})
+  local id=stringValue(p.goodId,'goodId',128)
+  local maxPrice=integer(p.maxUnitPrice,0,999999,'maxUnitPrice')
+  if maxPrice==nil then fail('buy requires maxUnitPrice') end
+  local T=CS.Torappu
+  local S=T.UI.Shop
+  local base=S.ShopDetailCommonView
+  DTNEXT_BATTLE.privateAccess(base); DTNEXT_BATTLE.privateAccess(S.ShopDetailComplexView)
+  local view=activeState(base)
+  if not view or get(view,'isActiveAndEnabled')~=true then fail('请先打开目标信用商品的详情') end
+  local model=get(view,'m_cacheViewModel')
+  local typeValue,shopValue=enumNumber(T.ShopDetailPriceType.SOCIAL),enumNumber(T.ShopType.SOCAILSHOP)
+  if not typeValue or not shopValue or not model or get(model,'goodId')~=id
+    or enumNumber(get(model,'priceType'))~=typeValue or enumNumber(get(model,'shopType'))~=shopValue then
+    fail('当前详情不是所指定的信用商品；未购买')
+  end
+  local class=view:GetType().Name
+  if class=='ShopDetailComplexView' then
+    if tonumber(get(view,'m_shopBuyCount'))~=1 then fail('请先把游戏详情中的购买数量调为 1') end
+  elseif class~='ShopDetailCommonView' then fail('不支持这个信用商品详情类型') end
+  local price=tonumber(get(model,'price'))
+  local remaining=tonumber(get(model,'ableToBuyCount'))
+  local root=playerRoot(); local points=tonumber(get(get(root,'status'),'socialPoint'))
+  if not price or price<0 or price>maxPrice or not remaining or remaining<1 or not points or points<price then
+    fail('商品可购数量、价格上限或信用余额校验失败；未购买')
+  end
+  if mallLastAttempt and mallLastAttempt.model==model and mallLastAttempt.points==points
+      and mallLastAttempt.remaining==remaining then fail('此详情已提交过，等待状态变化后再试') end
+  mallLastAttempt={model=model,points=points,remaining=remaining}
+  safeCall('native credit-only buy',view.OnClick,view)
+  return {accepted=true,goodId=id,price=price,quantity=1,note='The native buy action was invoked; verify the shop result in-game.'}
+end
+handlers.maa_task=function(p)
+  if type(p)~='table' then fail('parameters must be an object') end
+  if not plugin('maa','action').enabled then fail('MAA integration is disabled') end
+  local task=p.task
+  if task=='Fight' then
+    fields(p,{task=true,action=true,times=true})
+    if p.action=='stop' and p.times~=nil then fail('times is only valid when starting Fight') end
+    integer(p.times,1,99,'times')
+    local item=plugin('maa','fightAction')
+    local result,err=safeCall('native Fight',item.fightAction,item,p.action,p.times)
+    if not result then fail(err or 'native Fight rejected') end
+    return result
+  elseif task=='Depot' or task=='OperBox' then
+    fields(p,{task=true,offset=true,limit=true})
+    local root,reason=playerRoot(); if not root then fail(reason) end
+    return (task=='Depot' and depot or operBox)(p,root)
+  elseif task=='Mall' then
+    if p.action=='list' then return socialShopList(p) end
+    if p.action=='buy' then return socialShopBuy(p) end
+    fail('Mall requires action list or buy')
+  elseif task=='Award' then
+    fields(p,{task=true,kind=true})
+    if p.kind=='daily' or p.kind=='weekly' or p.kind=='main' then return handlers.mission_claim({kind=p.kind})
+    elseif p.kind=='mail' then return handlers.mail_action({action='receive_all'})
+    elseif p.kind=='checkin' then
+      local root,reason=playerRoot(); if not root then fail(reason) end
+      if get(get(root,'checkIn'),'canCheckIn')~=true then return {accepted=false,reason='check-in is not currently available'} end
+      return handlers.checkin_claim({})
+    end
+    fail('Award requires kind daily, weekly, main, mail or checkin')
+  elseif task=='Recruit' then
+    fields(p,{task=true,dryRun=true,durationSeconds=true,minRarity=true})
+    return handlers.recruit_auto({dryRun=p.dryRun,durationSeconds=p.durationSeconds,minRarity=p.minRarity})
+  end
+  fail('unsupported native MAA task: '..tostring(task))
 end
 handlers.player_state=function(p)
   fields(p,{limit=true})

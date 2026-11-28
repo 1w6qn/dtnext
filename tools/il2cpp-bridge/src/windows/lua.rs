@@ -1326,10 +1326,6 @@ const LUA_PLUGINS: &[(&str, &str)] = &[
         include_str!("../../lua/plugins/battle_rng.lua"),
     ),
     (
-        "battle-copilot",
-        include_str!("../../lua/plugins/battle_copilot.lua"),
-    ),
-    (
         "battle-camera",
         include_str!("../../lua/plugins/battle_camera.lua"),
     ),
@@ -1338,10 +1334,10 @@ const LUA_PLUGINS: &[(&str, &str)] = &[
         "network-monitor",
         include_str!("../../lua/plugins/network_monitor.lua"),
     ),
-    (
-        "recruit-helper",
-        include_str!("../../lua/plugins/recruit_helper.lua"),
-    ),
+    ("maa-fight", include_str!("../../lua/maa_fight.lua")),
+    ("maa-copilot", include_str!("../../lua/maa_copilot.lua")),
+    ("maa-recruit-view", include_str!("../../lua/maa_recruit_view.lua")),
+    ("maa", include_str!("../../lua/plugins/maa.lua")),
     ("automation", include_str!("../../lua/automation.lua")),
     (
         "stronghold-helper",
@@ -2229,8 +2225,10 @@ fn ensure_plugins(state: LuaState) {
         match exec_on_state(state, source, &format!("lua-plugin:{name}")) {
             Ok(_) => {
                 let _ = mark_state(state, &marker, generation);
-                crate::plugin::register_lua(name);
-                emit("status", format!("Lua 插件已加载：{name}"));
+                if !name.starts_with("maa-") {
+                    crate::plugin::register_lua(name);
+                    emit("status", format!("Lua 插件已加载：{name}"));
+                }
             }
             Err(err) => emit("error", format!("加载 Lua 插件 {name} 失败：{err:#}")),
         }

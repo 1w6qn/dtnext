@@ -225,8 +225,8 @@ local function button(name,x,y,w,h,caption,callback,opts)
   M.controls[#M.controls+1]=result; return result
 end
 local function manager() return DTNEXT_MANAGER end
-local CATEGORY_IDS={home={'home','player','battle','recruit-helper','network-monitor','stronghold-helper','local-service'},
-  daily={'recruit-helper','local-service'},combat={'battle','stronghold-helper','blackstream','runjournal'},
+local CATEGORY_IDS={home={'home','player','battle','maa','network-monitor','stronghold-helper','local-service'},
+  daily={'maa','local-service'},combat={'battle','stronghold-helper','blackstream','runjournal'},
   tools={'network-monitor','friend-login-time','unity-log','postprocess','frame-rate'},system={'ui','hotkeys','logs'}}
 local CATEGORY_OF={}
 for category,ids in pairs(CATEGORY_IDS) do
@@ -1009,9 +1009,9 @@ local function maaAllowed(key,cache)
   return true
 end
 function M:RefreshMaa()
-  if not M.visible or M.selected~='battle' or not M.maaView or clock()<M.nextMaa then return end
+  if not M.visible or M.selected~='maa' or not M.maaView or clock()<M.nextMaa then return end
   M.nextMaa=clock()+1
-  local plugin=(DTNEXT_PLUGINS or {})['battle-copilot']
+  local plugin=(DTNEXT_PLUGINS or {}).maa
   if not plugin or type(plugin.view)~='function' then M.maaCache=nil; M.maaFeedback=nil; M.maaError='等待 MAA 作业插件加载'; return end
   local ok,result,err=pcall(plugin.view,plugin)
   if not ok or type(result)~='table' then
@@ -1024,7 +1024,7 @@ function M:RefreshMaa()
   M.maaCache=result; M.maaError=nil
 end
 function M:MaaAction(key)
-  if not M.visible or M.selected~='battle' or not M.maaView then return end
+  if not M.visible or M.selected~='maa' or not M.maaView then return end
   local cache=M.maaCache or {}
   local allowed,reason=maaAllowed(key,cache)
   if not allowed then M.maaFeedback=reason
@@ -1035,14 +1035,14 @@ function M:MaaAction(key)
     else
       local ok,result,err
       if key=='module' then
-        local read,cfg=pcall(function() return mgr:Get('battle') end)
+        local read,cfg=pcall(function() return mgr:Get('maa') end)
         if not read then M.maaFeedback=tostring(cfg)
-        elseif type(cfg)~='table' then M.maaFeedback='无法读取战斗辅助配置'
-        else ok,result,err=pcall(mgr.SetOption,mgr,'battle','maaEnabled',cfg.maaEnabled~=true) end
+        elseif type(cfg)~='table' then M.maaFeedback='无法读取 MAA 配置'
+        else ok,result,err=pcall(mgr.SetOption,mgr,'maa','copilotEnabled',cfg.copilotEnabled~=true) end
       else
         local action=key=='pause' and (cache.status=='paused' and 'maaResume' or 'maaPause') or key
         if type(mgr.Action)~='function' then M.maaFeedback='等待作业操作加载'
-        else ok,result,err=pcall(mgr.Action,mgr,'battle',action) end
+        else ok,result,err=pcall(mgr.Action,mgr,'maa',action) end
       end
       if ok~=nil then
         if not ok then M.maaFeedback=tostring(result)
@@ -1054,8 +1054,8 @@ function M:MaaAction(key)
   M.nextMaa=0; M.dirty=true; M.nextRefresh=0
 end
 function M:PaintMaa(show,cfg)
-  active(M.maaToggle.go,M.selected=='battle')
-  text(M.maaToggle.label,show and '战斗设置' or 'MAA 作业')
+  active(M.maaToggle.go,M.selected=='maa')
+  text(M.maaToggle.label,show and '任务与设置' or 'MAA 作业')
   for _,target in ipairs({M.maaSummaryText,M.maaTitleText,M.maaLeftText,M.maaRightText,M.maaNotesText}) do active(target.gameObject,show) end
   active(M.maaDetailBox.gameObject,show)
   local cache=M.maaCache or {}
@@ -1067,7 +1067,7 @@ function M:PaintMaa(show,cfg)
     restyle(b,allowed and ((b.action=='maaStart' or b.action=='maaAutoStart') and 'primary' or 'normal') or 'off')
     if b.action=='module' then
       local configured=cache.enabled==true
-      if type(cfg and cfg.maaEnabled)=='boolean' then configured=cfg.maaEnabled end
+      if type(cfg and cfg.copilotEnabled)=='boolean' then configured=cfg.copilotEnabled end
       text(b.label,configured and '停用作业模块' or '启用作业模块')
     elseif b.action=='pause' then text(b.label,cache.status=='paused' and '继续执行' or '暂停执行') end
   end
@@ -1132,7 +1132,7 @@ function M:SubmitMaaCode()
   end
   local mgr=manager()
   if not mgr or not mgr.Action then text(M.editor.feedback,'等待作业管理器加载'); return end
-  local ok,result,err=pcall(mgr.Action,mgr,'battle','maaImportText',value)
+  local ok,result,err=pcall(mgr.Action,mgr,'maa','maaImportText',value)
   if not ok or not result then text(M.editor.feedback,tostring(not ok and result or err or mgr.message or '导入失败')); return end
   self:CloseMaaImport(); M.maaFeedback=err or mgr.message or '正在导入作业代码'
   M.nextMaa=0; M.nextRefresh=0; M.dirty=true
@@ -1377,7 +1377,7 @@ function M:Refresh(force)
   local logPage,uiPage,keyPage=M.selected=='logs',M.selected=='ui',M.selected=='hotkeys'; local plugin
   local networkRecords=M.selected=='network-monitor' and M.networkMode~='settings'
   local rngRecords=M.selected=='battle' and M.rngView
-  local maaRecords=M.selected=='battle' and M.maaView
+  local maaRecords=M.selected=='maa' and M.maaView
   local strongholdPage=M.selected=='stronghold-helper'
   local strongholdRecords=strongholdPage and not M.strongholdSettings
   for _,p in ipairs(snapshot and snapshot.plugins or {}) do if p.id==M.selected then plugin=p end end
@@ -1429,6 +1429,15 @@ function M:Refresh(force)
   for _,go in ipairs({M.detailStatus.gameObject,M.statusBox.gameObject,M.statusMark.gameObject}) do active(go,not logPage and not homePage and not accountPage and not blackstreamPage and not runPage) end
   if not networkRecords and not rngRecords and not maaRecords and not keyPage and not homePage and not accountPage and not blackstreamPage and not runPage then text(M.detailStatus,plugin and (plugin.status..string.format('  ·  最近扫描 %.2f ms',plugin.costMs)) or (uiPage and '设置即时生效' or '')) end
   if keyPage then text(M.detailStatus,M.hotkeyFeedback or '统一设置插件现有快捷键；战斗功能仍需分别启用') end
+  if M.selected=='maa' and not maaRecords then
+    local maa=(DTNEXT_PLUGINS or {}).maa
+    local job=maa and maa:fightView()
+    if job and job.status~='idle' then
+      local names={running='运行中',completed='已完成',error='已停止',stopped='已停止'}
+      text(M.detailStatus,string.format('原生代理 %s  ·  %d/%d  %s',names[job.status] or job.status,
+        job.completed or 0,job.total or 0,compact(job.message or job.stageId or '',80)))
+    end
+  end
   local state=plugin and (plugin.error and 'red' or (plugin.enabled and 'blue' or 'dim')) or 'yellow'
   if M.paintedStatus~=state then M.statusMark.color=tint(state); M.paintedStatus=state end
   if plugin then

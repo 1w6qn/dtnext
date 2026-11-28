@@ -1,10 +1,8 @@
 -- Imports/enabling never start gameplay. Current-battle Start and automatic
 -- campaign Start are separate explicit actions; campaign limits are frozen.
 local B,S,E,N=DTNEXT_BATTLE,DTNEXT_MAA_SCHEMA,DTNEXT_MAA_RUNNER,DTNEXT_MAA_NATIVE
-local M={name='battle-copilot',enabled=false,intervalMs=200,options={},status='empty',nextFrame=0}
+local M={enabled=false,intervalMs=200,options={},status='empty',nextFrame=0}
 local function frames()
-  local battle=(DTNEXT_PLUGINS or {}).battle
-  if battle and battle.refreshFrames then battle:refreshFrames() end
   if DTNEXT_MANAGER then DTNEXT_MANAGER:RefreshFrames() end
 end
 local function io(action,payload)
@@ -240,4 +238,5 @@ function M:view()
     and not pending(self)
   return result
 end
-return B.register(M)
+DTNEXT_MAA_COPILOT=M
+return M
