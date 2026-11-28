@@ -881,6 +881,9 @@ fn incident_battle_stage(
         .or_else(|| choice_id.strip_prefix("choice_"))?;
     let family = family.strip_prefix("bat")?;
     let node_number = family.split('_').next()?.parse::<usize>().ok()?;
+    if theme == "rogue_6" && !(1..=5).contains(&node_number) {
+        return None;
+    }
     let normal = format!("ro{theme_number}_t_{node_number}");
     let elite = format!("ro{theme_number}_e_t_{node_number}");
     let difficult = description.contains("艰难") || description.contains("极其");
@@ -2352,22 +2355,18 @@ fn select_choice_inner(
                     }
                     current["map"]["zones"][&zone]["nodes"][&node]["stage"] = json!(stage);
                     map_changed = true;
-                } else if is_incident && !super::jiyuan::choice_battle(choice) && jiyuan_stage.is_none()
+                } else if (is_incident || theme == "rogue_6")
+                    && !super::jiyuan::choice_battle(choice)
+                    && jiyuan_stage.is_none()
                 {
-                    if let (Some(stage), Some((zone_key, node_index, _, _, _, _))) = (
+                    // 黑流树海的场景使用 e_N 编号，是否位于不期而遇节点由游标确定。
+                    if let (Some(stage), Some((zone, node, ..))) = (
                         incident_battle_stage(&detail, &theme, choice, &data.description),
-                        cursor_node_with_index(&current),
+                        cursor_node_with_index(&current)
+                            .filter(|(_, _, _, _, _, node)| is_incident || node["type"].as_i64() == Some(32)),
                     ) {
-                        if let Some(node) = current
-                            .get_mut("map")
-                            .and_then(|map| map.get_mut("zones"))
-                            .and_then(|zones| zones.get_mut(&zone_key))
-                            .and_then(|zone| zone.get_mut("nodes"))
-                            .and_then(|nodes| nodes.get_mut(&node_index))
-                        {
-                            node["stage"] = json!(stage);
-                            map_changed = true;
-                        }
+                        current["map"]["zones"][&zone]["nodes"][&node]["stage"] = json!(stage);
+                        map_changed = true;
                     }
                 }
                 let seq = next_event_index(state)?;

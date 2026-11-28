@@ -51,7 +51,7 @@
 | 路由 | 请求类 | 响应类（额外顶层） | 抓包 req/res/裸 | 本仓 | 触发的 pending / UI 动作 | 阻塞主循环 |
 | --- | --- | --- | --- | --- | --- | --- |
 | /rlv2/moveTo | RoguelikeMoveToRequest{to} | RoguelikeMoveToResponse（delta） | 51/51/1 | 已实现（WEAK） | 产生 SCENE / BATTLE_SHOP（SHOP 未观测）；落战斗节点不可用此接口 | 是 |
-| /rlv2/moveAndBattleStart | RoguelikeStartBattleRequest{to,stageId,squad}（客户端无 Response 类，用 DefaultStartBattleResponse；契约内部名 RoguelikeStartBattleResponse） | delta + 顶层 battleId | 56/56/1 | 已实现 | 移动并产生 BATTLE | 是 |
+| /rlv2/moveAndBattleStart | RoguelikeStartBattleRequest{to?,stageId,squad}（客户端无 Response 类，用 DefaultStartBattleResponse；契约内部名 RoguelikeStartBattleResponse） | delta + 顶层 battleId | 56/56/1 | 已实现 | 移动并产生 BATTLE；目的地为空时在原地启动队首战斗 | 是 |
 | /rlv2/battleFinish | RoguelikeFinishBattleRequest{data,battleLog,battleData} | RoguelikeFinishBattleResponse（: CommonFinishBattleResponse） | 56/56/1 | 已实现（WEAK） | 普通胜利产生 BATTLE_REWARD；boss/失败产生 GAME_SETTLE | 是 |
 | /rlv2/finishBattleReward | 空体（契约内部名 RoguelikeFinishRewardRequest/Response；客户端无专类，死类 RoguelikeFinishNode* 无调用点） | delta | 51/51/1 | 已实现（WEAK） | 清 BATTLE_REWARD 回 WAIT_MOVE；2/51 样本清完转 DICE/PREDICT | 是（层末例外未实现） |
 | /rlv2/gridZone/moveTo | RoguelikeStepMoveToRequest{route[]} | RoguelikeStepMoveToResponse（delta、pushMessage） | 0/0/0 | 已实现（步行与载具） | RL06 主题的移动路径（替代 /rlv2/moveTo） | 条件（仅 rogue_6） |
