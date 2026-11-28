@@ -86,6 +86,7 @@ function M:infrastStatus() return I.view(self.infrast) end
 function M:infrastAction(action,opts)
   if not self.enabled then return nil,'请先启用 MAA 集成' end
   if action=='inspect' then return I.inspect() end
+  if action=='presets' then return I.presets(opts.slotId) end
   if action=='status' then return I.view(self.infrast) end
   if action=='stop' then I.stop(self.infrast); return I.view(self.infrast) end
   if I.pending(self.infrast) or self:creditBusy() or self:recruitBusy() or (self.fight and self.fight.status=='running') then
