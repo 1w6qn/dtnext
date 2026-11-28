@@ -1,7 +1,7 @@
 -- Native MAA integration. The old modules are subcomponents, not plugins.
 local B=DTNEXT_BATTLE
 local M={name='maa',enabled=false,intervalMs=200,options={}}
-local T,D=DTNEXT_MAA_THEME,DTNEXT_MAA_CLOSE
+local T,D,H=DTNEXT_MAA_THEME,DTNEXT_MAA_CLOSE,DTNEXT_MAA_SHIFT
 local C,R,F,Q,S,V,I=DTNEXT_MAA_COPILOT,DTNEXT_MAA_RECRUIT_VIEW,DTNEXT_MAA_FIGHT,DTNEXT_MAA_RECRUIT_BATCH,DTNEXT_MAA_MALL,DTNEXT_MAA_CREDIT,DTNEXT_MAA_INFRAST
 function M:configure(options)
   self.options=options
@@ -23,6 +23,7 @@ function M:disable()
   S.stop(self.mall)
   V.stop(self.credit)
   I.stop(self.infrast)
+  if H then H.stop(self.shift) end
   if T then T.stop(self.theme) end
   if D then D.stop(self.close) end
   self.closeArm=nil
@@ -33,6 +34,8 @@ end
 function M:update()
   if D then D.tick(self.close) end
   if self:closeBusy() then return end
+  if H then H.tick(self.shift) end
+  if self:shiftBusy() then return end
   F.tick(self.fight)
   S.tick(self.mall)
   V.tick(self.credit)
@@ -64,6 +67,7 @@ function M:view()
   result.mall=S.view(self.mall)
   result.credit=V.view(self.credit)
   result.infrast=I.view(self.infrast)
+  if H then result.shift=H.view(self.shift) end
   if T then result.theme=T.view(self.theme) end
   if D then result.close=D.view(self.close) end
   return result
@@ -105,7 +109,7 @@ function M:closeAction(action,client,enabled,confirm)
   if action~='start' then return nil,'未知关停操作' end
   if enabled and client and client~='' then
     local cp=C:view()
-    if self:themeBusy() or I.pending(self.infrast) or self:creditBusy() or self:recruitBusy()
+    if self:shiftBusy() or (self.shift and self.shift.sent) or self:themeBusy() or I.pending(self.infrast) or self:creditBusy() or self:recruitBusy()
       or (self.mall and self.mall.inFlight)
       or (self.fight and self.fight.status=='running') or cp.busy or cp.status=='running' or cp.status=='paused' then
       return nil,'请先结束当前 MAA 任务并核对回执'
@@ -132,6 +136,23 @@ function M:themeAction(action,names)
   self.theme=T.start(names==nil and self.options.themeCandidates or names)
   return T.view(self.theme)
 end
+function M:shiftBusy() return H and H.pending(self.shift) end
+function M:shiftAction(action,opts)
+  if not H or not self.enabled then return nil,'请先启用 MAA 集成' end
+  if action=='shift_status' then return H.view(self.shift,true) end
+  if action=='shift_stop' then H.stop(self.shift); return H.view(self.shift) end
+  local cp=C:view()
+  if self:closeBusy() or self:themeBusy() or self:shiftBusy() or I.pending(self.infrast)
+    or (self.infrast and self.infrast.sent and self.infrast.status~='completed')
+    or self:creditBusy() or self:recruitBusy() or (self.fight and self.fight.status=='running')
+    or cp.busy or cp.status=='running' or cp.status=='paused' then
+    return nil,'请先结束其它 MAA 任务并核对基建回执'
+  end
+  if action=='shift_plan' then self.shift=H.plan(self.shift,opts)
+  elseif action=='shift_apply' then H.apply(self.shift,opts.planId)
+  else return nil,'未知换班操作' end
+  return H.view(self.shift,true)
+end
 function M:infrastStatus() return I.view(self.infrast) end
 function M:infrastAction(action,opts)
   if not self.enabled then return nil,'请先启用 MAA 集成' end
@@ -144,6 +165,7 @@ function M:infrastAction(action,opts)
   end
   local cp=C:view()
   if cp.status=='running' or cp.status=='paused' then return nil,'请先停止当前作业' end
+  if self.shift and self.shift.sent then return nil,'请先核对上一次基建换班回执' end
   local job,result=I.start(action,opts,self.infrast)
   if result then return result end
   self.infrast=job
@@ -258,6 +280,25 @@ function M:action(key,payload)
     return result.message or (key=='maaCloseStop' and '已取消确认；没有关停排程' or '当前没有关停排程')
   end
   if self:closeBusy() then return nil,'已有游戏关停排程' end
+  if key=='maaShiftPlan' or key=='maaShiftImport' or key=='maaShiftApply' or key=='maaShiftStatus' or key=='maaShiftStop' then
+    local p={task='Infrast',action='shift_plan'}
+    if key=='maaShiftImport' then
+      local text=CS.UnityEngine.GUIUtility.systemCopyBuffer
+      if type(text)~='string' or #text==0 or #text>65536 then return nil,'剪贴板需要不超过 64 KiB 的 MAA 排班 JSON' end
+      local schedule,err=dtnext.json_decode(text)
+      if type(schedule)~='table' then return nil,tostring(err or '无效排班 JSON') end
+      p.mode=10000;p.schedule=schedule
+    elseif key=='maaShiftApply' then p.action='shift_apply';p.planId=self.shift and self.shift.planId
+    elseif key=='maaShiftStatus' then p.action='shift_status'
+    elseif key=='maaShiftStop' then p.action='shift_stop' end
+    local result=DTNEXT_AUTOMATION.dispatch('maa_task',p)
+    if p.action=='shift_plan' then
+      CS.UnityEngine.GUIUtility.systemCopyBuffer=B.json(result)
+      return '换班预览已复制：'..result.total..' 次房间进驻；尚未提交'
+    end
+    return result.message or string.format('换班：%s（%d/%d）',result.status,result.completed or 0,result.total or 0)
+  end
+  if self:shiftBusy() then return nil,'正在进行基建换班' end
   if key=='maaThemeSave' then
     local names=T.candidates(CS.UnityEngine.GUIUtility.systemCopyBuffer)
     local ok,err=DTNEXT_MANAGER:SetOption('maa','themeCandidates',table.concat(names,'\n'))

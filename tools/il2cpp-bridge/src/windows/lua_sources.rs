@@ -121,6 +121,8 @@ pub(super) const LUA_SOURCES: &[Source] = &[
     chunk!("maa-mall", "lua/builtin/maa/lua/maa_mall.lua"),
     chunk!("maa-medicine", "lua/builtin/maa/lua/maa_medicine.lua"),
     chunk!("maa-credit", "lua/builtin/maa/lua/maa_credit.lua"),
+    chunk!("maa-shift-plan", "lua/builtin/maa/lua/maa_shift_plan.lua"),
+    chunk!("maa-shift", "lua/builtin/maa/lua/maa_shift.lua"),
     chunk!("maa-infrast", "lua/builtin/maa/lua/maa_infrast.lua"),
     chunk!("maa-progress", "lua/builtin/maa/lua/maa_progress.lua"),
     chunk!("maa-theme", "lua/builtin/maa/lua/maa_theme.lua"),
