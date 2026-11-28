@@ -205,7 +205,7 @@ submitOnce=function(job,state,method,root)
   last.dispatchFailed=not pcall(submit,state)
   return status(session())
 end
-function M.levelUp(opts)
+local function levelContext(opts)
   local uid,root=session()
   local char=owned(root,opts.instanceId,opts.operatorId)
   local before=int(get(char,'level'),1,100)
@@ -216,11 +216,17 @@ function M.levelUp(opts)
   if int(get(bean,'charInstId'),1,2147483647)~=opts.instanceId then fail('当前升级页不是指定干员实例') end
   local prop=get(bean,'lvlupViewProperty')
   local model=prop and prop:GetValueNotNull()
+  if int(get(model,'currentLevel'),1,100)~=before or B.enum(get(model,'evolvePhase'))~=opts.expectedElite then
+    fail('原生预览与当前等级或精英阶段不符')
+  end
+  return uid,root,before,state,bean,prop,model
+end
+function M.levelUp(opts)
+  local uid,root,before,state,bean,_,model=levelContext(opts)
   if get(model,'isScrollMode')~=false or get(model,'isCounting')~=false then
     fail('请先在游戏里确认选好的作战记录，退出滚轮选择')
   end
-  if int(get(model,'currentLevel'),1,100)~=before or int(get(model,'targetLevel'),1,100)~=opts.targetLevel
-    or B.enum(get(model,'evolvePhase'))~=opts.expectedElite then fail('原生预览与当前等级、目标等级或精英阶段不符') end
+  if int(get(model,'targetLevel'),1,100)~=opts.targetLevel then fail('原生预览与指定目标等级不符') end
   local selected=bean:AchieveAllSelectedItems()
   local n=int(get(selected,'Count'),1,16)
   local cardType=B.enum(get(CS.Torappu.ItemType,'CARD_EXP'))
@@ -258,5 +264,50 @@ function M.levelUp(opts)
   if not canApply then fail('当前龙门币、作战记录或原生升级条件不足，未提交') end
   if not withinCaps or not withinGold then fail('作战记录或龙门币消耗超出指定上限，未提交') end
   return submitOnce(job,state,'EventOnUpgradeBtnClick',root)
+end
+function M.selectLevel(opts)
+  local _,_,_,state,bean,prop,model=levelContext(opts)
+  if get(model,'isScrollMode')~=false or get(model,'isCounting')~=false then
+    fail('请先退出滚轮选择并等待原生算量结束')
+  end
+  local count=int(get(bean:AchieveAllSelectedItems(),'Count'),0,16)
+  if count==nil then fail('无法核实已有的作战记录选择') end
+  local function preview()
+    local view=M.levelUp(opts)
+    view.action='select_level'
+    view.status='selected'
+    return view
+  end
+  if count>0 then
+    if int(get(model,'targetLevel'),1,100)~=opts.targetLevel then
+      fail('当前已有其他作战记录选择，请手动清空后重试')
+    end
+    return preview()
+  end
+  local wheel=get(get(model,'wheelViewModel'),'items')
+  local n=int(get(wheel,'Count'),1,128)
+  if not n then fail('无法读取原生可选等级') end
+  local matches=0
+  for i=0,n-1 do
+    local row=get(wheel,i)
+    if int(get(row,'number'),1,100)==opts.targetLevel and get(row,'isAttainable')==true then matches=matches+1 end
+  end
+  if matches~=1 then fail('目标不在原生可达等级中') end
+  if type(get(bean,'SwitchToScrollMode'))~='function' or type(get(model,'TryModifyScrollToLevel'))~='function'
+    or type(get(state,'EventOnScrollConfirmBtnClick'))~='function' then fail('客户端缺少原生配卡入口') end
+  -- Scroll confirmation only keeps the card selection; EventOnUpgradeBtnClick is separate.
+  local ok,view=pcall(function()
+    bean:SwitchToScrollMode(false)
+    local current=prop:GetValueNotNull()
+    if get(current,'isScrollMode')~=true or get(current,'isCounting')~=false then fail('未进入原生滚轮') end
+    current:TryModifyScrollToLevel(opts.targetLevel)
+    current=prop:GetValueNotNull()
+    if get(current,'isCounting')~=false or int(get(current,'targetLevel'),1,100)~=opts.targetLevel
+      or get(current,'isScrollMode')~=true then fail('原生算量未得到精确目标') end
+    state:EventOnScrollConfirmBtnClick()
+    return preview()
+  end)
+  if not ok then fail('未能核实原生配卡结果；未提交升级，请检查当前升级页') end
+  return view
 end
 DTNEXT_MAA_PROGRESS=M

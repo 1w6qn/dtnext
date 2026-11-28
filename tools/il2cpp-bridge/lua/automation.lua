@@ -865,7 +865,7 @@ local maaTaskKinds={'Fight','Award','Recruit','Mall','Depot','OperBox','OperProg
 handlers.maa_capabilities=function(p)
   fields(p,{})
   return {tasks=array(maaTaskKinds),copilot=true,
-    scope={Fight='native_proxy_with_stage_routing',Award='individual_native_claims',Recruit='native_slot_queue_and_current_slot',Mall='native_priority_queue_claim_and_friend_visits',Depot='native_inventory',OperBox='native_roster',OperProgress='native_active_form_inspect_and_bounded_operator_upgrades',Infrast='native_todo_and_current_factory'}}
+    scope={Fight='native_proxy_with_stage_routing',Award='individual_native_claims',Recruit='native_slot_queue_and_current_slot',Mall='native_priority_queue_claim_and_friend_visits',Depot='native_inventory',OperBox='native_roster',OperProgress='native_active_form_inspect_bounded_upgrades_and_record_selection',Infrast='native_todo_and_current_factory'}}
 end
 local function nativeRows(dict,callback)
   if not dict then fail('native collection is not available') end
@@ -1042,6 +1042,14 @@ handlers.maa_task=function(p)
   elseif task=='OperProgress' and p.action=='status' then
     fields(p,{task=true,action=true})
     return DTNEXT_MAA_PROGRESS.status()
+  elseif task=='OperProgress' and p.action=='select_level' then
+    fields(p,{task=true,action=true,operatorId=true,instanceId=true,targetLevel=true,expectedElite=true})
+    local operatorId=stringValue(p.operatorId,'operatorId',128)
+    local inst=integer(p.instanceId,1,2147483647,'instanceId')
+    local target=integer(p.targetLevel,2,100,'targetLevel')
+    local elite=integer(p.expectedElite,0,2,'expectedElite')
+    if not inst or not target or elite==nil then fail('select_level requires instanceId, targetLevel and expectedElite') end
+    return DTNEXT_MAA_PROGRESS.selectLevel({operatorId=operatorId,instanceId=inst,targetLevel=target,expectedElite=elite,preview=true})
   elseif task=='OperProgress' and (p.action=='upgrade_skill' or p.action=='evolve' or p.action=='level_up') then
     local evolve,levelUp=p.action=='evolve',p.action=='level_up'
     local allowed={task=true,action=true,operatorId=true,instanceId=true,dryRun=true,materialCaps=true}
@@ -1087,7 +1095,7 @@ handlers.maa_task=function(p)
     local progress=task=='OperProgress'
     if progress then
       fields(p,{task=true,action=true,operatorId=true,offset=true,limit=true})
-      if p.action~=nil and p.action~='inspect' then fail('OperProgress supports inspect, upgrade_skill, evolve, level_up or status') end
+      if p.action~=nil and p.action~='inspect' then fail('OperProgress supports inspect, upgrade_skill, evolve, level_up, select_level or status') end
       if p.operatorId~=nil then stringValue(p.operatorId,'operatorId',128) end
     else fields(p,{task=true,offset=true,limit=true}) end
     local root,reason=playerRoot(); if not root then fail(reason) end
