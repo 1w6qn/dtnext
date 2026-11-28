@@ -83,6 +83,7 @@ pub(super) fn scene_choices(detail: &Record<'_>, scene_id: &str) -> Vec<String> 
         "scene_ro6_sala2_enter" => ("ro6_sala2", &[1, 2]),
         "scene_ro6_sala1_1" => ("ro6_sala1", &[3]),
         "scene_ro6_sala2_1" => ("ro6_sala2", &[3]),
+        "scene_ro6_sala1_2" | "scene_ro6_sala2_2" => return vec!["choice_leave".into()],
         "scene_ro6_normal2_enter" => ("ro6_normal2", &[1, 2, 6]),
         "scene_ro6_normal5_enter" => ("ro6_normal5", &[1, 2, 3, 4, 5]),
         "scene_ro6_task1_enter" => ("ro6_task1", &[1, 2]),
