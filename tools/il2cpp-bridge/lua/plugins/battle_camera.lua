@@ -106,7 +106,7 @@ function M:step(s,input)
 end
 function M:run(input)
   local c,rig,cam,layer=self:target()
-  local usable=c and input.focused and not (DTNEXT_OVERLAY and DTNEXT_OVERLAY.visible)
+  local usable=c and input.focused and input.camera and not (DTNEXT_OVERLAY and DTNEXT_OVERLAY.visible)
     and not (DTNEXT_PLAYER_OVERLAY and DTNEXT_PLAYER_OVERLAY.visible)
   local keys=input.camera or {}
   local s=self.session
