@@ -142,7 +142,7 @@ TOP 遗留（按优先级）：
 
 ### 8) battleFinish：AES 战报是唯一判定源（WEAK）
 
-- 解密复用 `crates/dtnext-rules/src/tower.rs:1317` `login_time_of` 与 `:1322` `decrypt_battle_data`（AES-128-CBC/Pkcs7，key=`md5("pM6Umv*^hVQuB6t&"+loginTime)`，data hex 末 16B 为 IV）；report 顶层取 `completeState/killCnt/interrupt/giveUp`。`battleLog` 是 base64+ZIP Journal，**不参与判定**。
+- 解密复用 `crates/dtnext-rules/src/game_modes/tower.rs:1317` `login_time_of` 与 `:1322` `decrypt_battle_data`（AES-128-CBC/Pkcs7，key=`md5("pM6Umv*^hVQuB6t&"+loginTime)`，data hex 末 16B 为 IV）；report 顶层取 `completeState/killCnt/interrupt/giveUp`。`battleLog` 是 base64+ZIP Journal，**不参与判定**。
 - 胜（`completeState>=2`）且非终战：`apply_battle_exp` 即时入账——`earn.exp` = `PlayerLevelTable[level+1].Exp`（缺省 10）加上三星 +3；升级循环（`level<maxLevel && exp>=row.Exp`）逐级扣阈值，累加 `property.population.max`/`capacity`/`hp.max+hp.current`；三星 `conPerfectBattle+1`。`earn.populationMax/squadCapacity/maxHpUp` 是本次升级的总增量。
 - **终战判定 `zone_end || node.type&4`**：zone1 唯一的 `BATTLE_SHOP` 终点带 `zone_end`，boss 节点靠类型位；终战无论胜负都压 `GAME_SETTLE{success:victory?1:0,result:{brief:{},record:{}},detailStr:{},popReport:{}}`。
 - 合法性：必须 `state=="PENDING"` 且 `pending` 里有 `BATTLE` 且 `dnExt["rlv2","battle"]` 存在；否则 400「当前没有进行中的集成战略战斗」。战报解密失败/字段缺失 → 400「战斗数据无效」。注意实现先解密再判状态，所以无局请求也需要合法加密数据才能测到状态错误文案（探针坑）。

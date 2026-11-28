@@ -347,6 +347,6 @@ store rewards in BATTLE_REWARD pending; persist seed/counter
 - 官方抓包：D:/develop/DoctorateTs/reference/tmp 下有三套命名：早期 rlv2_battleFinishrequest<n>.json / rlv2_battleFinishresponse<n>.json，晚期 rlv2_battleFinish_req_<n>.json / rlv2_battleFinish_res_<n>.json，另有单文件 rlv2_battleFinish.json；请求与响应按序号配对（responseN 对应 requestN+1）。rlv2_chooseBattleReward_* 共 186 份；rlv2_moveAndBattleStart_* 提供 BATTLE content。
 - 参考实现：D:/develop/DoctorateTs/app/game/modules/roguelike/battle.ts:664-1230；battle-drop-extras.ts:20-390；battle-box-gold.ts:34-119；reward.ts:11-43。
 - 内容包：D:/develop/DoctorateTs/data/excel/roguelike_topic_table.json（details rogue_1..6 的 gameConst/items/relics/recruitTickets/stages/copper/scrap）。
-- 本仓：crates/dtnext-rules/src/rlv2.rs:665/684/705/850/883/937/988；crates/dtnext-rules/src/tower.rs:1317/1322（login_time_of/decrypt_battle_data）。
+- 本仓：crates/dtnext-rules/src/rlv2.rs:665/684/705/850/883/937/988；crates/dtnext-rules/src/game_modes/tower.rs:1317/1322（login_time_of/decrypt_battle_data）。
 - 统计口径：56 份 battleFinish 响应、51 份 BATTLE_REWARD、183 组/224 项、choose 186 份等数字，均由临时 Node 脚本遍历上述抓包 JSON 后汇总（脚本在取证后删除，未留产品代码）。
 - 说明：本文只读调研，未改产品代码/契约/其它 docs，未 git commit；除本文件外无新增文件。

@@ -100,7 +100,7 @@
 
 ## 3. 本仓现状定位（HEAD 与工作区）
 
-HEAD=9c422a8（docs: audit slice 151）。工作区当前有**他人未提交**改动（调研期间仍在变化，以 git status/diff 为准）：`crates/dtnext-rules/src/tower.rs`、credit_shop.rs、shop_buy.rs、dtnext-shard/src/lib.rs。本调研未改任何代码。
+HEAD=9c422a8（docs: audit slice 151）。工作区当前有**他人未提交**改动（调研期间仍在变化，以 git status/diff 为准）：`crates/dtnext-rules/src/game_modes/tower.rs`、credit_shop.rs、shop_buy.rs、dtnext-shard/src/lib.rs。本调研未改任何代码。
 
 ### 3.1 HEAD 9c422a8 的旧行为（= 切片152 4 条差异根因）
 

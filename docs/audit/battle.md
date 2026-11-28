@@ -263,7 +263,7 @@
 ## 第一百四十六切片取证：危机 V1 兑奖 / V1·V2 商店维持 MISSING + V2 confirmMissions 发币缺陷
 ## 第一百五十八切片取证：crisisV1 四端点判定保持 MISSING，根因改为「live-ops 数据源不存在」
 
-- 对象：`/crisis/buyGoods`、`/crisis/challengeRewardTask`、`/crisis/challengeRewardPoint`、`/crisis/challengeRewardAll`（`crates/dtnext-rules/src/crisis.rs:412-539`）。现状只记购买计数 / 写 `rts` / `pointList` / 时间戳，响应 `items` 恒空、不扣币不发奖。
+- 对象：`/crisis/buyGoods`、`/crisis/challengeRewardTask`、`/crisis/challengeRewardPoint`、`/crisis/challengeRewardAll`（`crates/dtnext-rules/src/game_modes/crisis.rs:412-539`）。现状只记购买计数 / 写 `rts` / `pointList` / 时间戳，响应 `items` 恒空、不扣币不发奖。
 - 内容包取证：2.7.71 `crisis_table` 只有 `seasonInfo`（13 季区间）与 `mapRankInfo`（rank 奖励为 `CRISIS_SHOP_COIN` 20/30/50，与三兑奖端点无关）；`activity.typeAct5d1Data={}`；`shop_client_table` 无 crisis 商品；全表 0 命中 `good_rs_` / `shopGoods` / `coinItemId` / `stagePointLevelInfo` / `stageChallengeInfo` / `normalTask` / `dailyTask`。
 - 官方客户端历史版本取证：2020-07（Client 1.1.50）、2022-05（Client 1.8.01）、2023-04-01（数据即 CC#12 赛季内）、2023-05（Client 2.0.01）四个版本的 `activity.TYPE_ACT5D1` 全 0 条、上述 7 个 token 全 0 命中。
 - 抓包与官服档：4 份真实 `/crisis/getInfo` 的 `data` 只有 `seasonInfo/trainingInfo/runeInfoList/stageRune` 且 `seasonInfo=[]`，无奖励字段；官服档（`tmp/off/8c3d577f-…/syncData.json`）`crisis.shop` 26 条全 `count0`、四季 `taskList`/`pointList` 全 -1、`current=""` 无在季、`activity.TYPE_ACT5D1={}`。

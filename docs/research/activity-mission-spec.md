@@ -207,7 +207,7 @@
 
 ### 5.2 数据源 helper（加在 `crates/dtnext-rules/src/mission.rs`）
 
-读法先例：`crates/dtnext-rules/src/vec_break.rs:59-100`（`root_record` + `record(ACTIVITY_TABLE,"BasicInfo",id)`）、
+读法先例：`crates/dtnext-rules/src/multiplayer/vec_break.rs:59-100`（`root_record` + `record(ACTIVITY_TABLE,"BasicInfo",id)`）、
 `mission.rs:37-39`（常量）、`mission.rs:2085-2099`（MissionData 遍历）。
 
 ```rust
@@ -391,7 +391,7 @@ fn confirm_data_only_mission(...) {
   - `D:/develop/DoctorateTs/data/user/databases/1.json`（ACTIVITY 0 条；lastOnlineTs=1786248546）
 - 本仓库
   - `crates/dtnext-rules/src/mission.rs:36-48,78-94,161-195,396-452,619-676,714-802,1729-1765,2085-2197,2329-2416`
-  - `crates/dtnext-rules/src/vec_break.rs:39-100,191-195`
+  - `crates/dtnext-rules/src/multiplayer/vec_break.rs:39-100,191-195`
   - `crates/dtnext-shard/src/lib.rs:4557-4592`（syncData 调 refresh_missions）
   - `docs/audit/mission.md:21,36-44,75,122-130`
 - 参考实现/文档
