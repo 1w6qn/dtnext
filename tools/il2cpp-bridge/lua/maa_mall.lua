@@ -24,11 +24,16 @@ local function find(kind,check)
   end
   return result
 end
-local function balances()
-  local root=get(get(CS.Torappu.PlayerData,'instance'),'data')
+function M.session()
+  local T=CS.Torappu
+  local network=T.Network.Networker
+  B.privateAccess(network)
+  local account=get(get(network,'instance'),'uid')
+  local root=get(get(T.PlayerData,'instance'),'data')
   local points=count(get(get(root,'status'),'socialPoint'),2147483647)
-  if not root or points==nil then fail('无法核实信用余额') end
-  return root,points
+  if type(account)~='string' or account=='' or points==nil then fail('无法核实游戏账号或信用余额') end
+  -- NotifyDataChanged can replace the entire PlayerDataModel on a successful purchase.
+  return account,points,root
 end
 local function board()
   local U=CS.Torappu.UI
@@ -36,12 +41,12 @@ local function board()
   B.privateAccess(U.State); B.privateAccess(S.ShopSocialState)
   local state=find(S.ShopSocialState,function(o) return get(o,'isResumed')==true end)
   if not state then return nil end
-  local root,points=balances()
+  local account,points=M.session()
   local bean=state:GetCacheBean()
   local list=get(bean,'shopCreditList')
   local n=count(get(list,'Count'),128)
   if not n then fail('无法核实信用商店商品列表') end
-  local ctx={owner=state,root=root,points=points,cycle=count(get(bean,'refreshTime'),9007199254740991),
+  local ctx={owner=state,account=account,points=points,cycle=count(get(bean,'refreshTime'),9007199254740991),
     rows=B.array(),index={},canClaimCredit=get(bean,'ableToGet')==true}
   for i=0,n-1 do
     local native=get(list,i)
@@ -66,7 +71,7 @@ local function detail()
   B.privateAccess(S.ShopDetailCommonView); B.privateAccess(S.ShopDetailComplexView)
   return find(S.ShopDetailCommonView,function(o) return get(o,'isActiveAndEnabled')==true end)
 end
-local function blocked()
+function M.blocked()
   local U=CS.Torappu.UI
   return find(U.CommonDialog,function(o) return get(o,'isShowing')~=false end)~=nil
     or find(U.UIGainItemFloatPanel)~=nil
@@ -87,22 +92,22 @@ local function submit(view,id,maxPrice,expected,beforeDispatch)
   elseif kind~='ShopDetailCommonView' then fail('不支持这个信用商品详情类型') end
   local price=count(get(model,'price'),999999)
   local left=count(get(model,'ableToBuyCount'),2147483647)
-  local root,points=balances()
+  local account,points=M.session()
   if not price or price>maxPrice or not left or left<1 or points<price then
     fail('商品数量、价格上限或信用余额校验失败；未购买')
   end
   if expected then
     local row=expected.row
     local item=get(model,'soldItem')
-    if root~=expected.root or points~=expected.points or price~=row.price or left~=row.remaining
+    if account~=expected.account or points~=expected.points or price~=row.price or left~=row.remaining
       or get(item,'id')~=row.itemId or tonumber(get(item,'count'))~=row.itemCount then
       fail('信用商品、库存或余额在打开详情后变化；未购买')
     end
   end
-  if lastAttempt and lastAttempt.root==root and lastAttempt.id==id
+  if lastAttempt and lastAttempt.account==account and lastAttempt.id==id
     and lastAttempt.points==points and lastAttempt.left==left then fail('此商品已提交过，等待原生状态变化') end
   if beforeDispatch then beforeDispatch() end
-  lastAttempt={root=root,id=id,points=points,left=left}
+  lastAttempt={account=account,id=id,points=points,left=left}
   view:OnClick()
   return {accepted=true,goodId=id,price=price,quantity=1,note='已调用原生购买入口；提交不代表到账'}
 end
@@ -135,19 +140,19 @@ local function decide(c,rule,available)
   return entry
 end
 function M.start(opts,prior)
-  if detail() or blocked() then fail('请先关闭游戏弹窗，回到信用商店列表') end
+  if detail() or M.blocked() then fail('请先关闭游戏弹窗，回到信用商店列表') end
   local c=board()
   if not c or not c.cycle or c.cycle==0 then fail('请先打开信用商店并等待本期货架加载完毕') end
   if not opts.dryRun and prior and prior.inFlight then
     local x=prior.inFlight
     local live=c.index[x.row.goodId]
-    if c.root==prior.root and c.cycle==prior.cycle and
+    if c.account==prior.account and c.cycle==prior.cycle and
       (c.points~=x.points-x.row.price or not ((live and live.row.remaining==x.row.remaining-1)
         or (not live and x.row.remaining==1))) then
       fail('上次购买结果仍未确认；请在游戏中核对，当前会话不会重发')
     end
   end
-  local j={status='running',owner=c.owner,root=c.root,cycle=c.cycle,rules=opts.priorities,
+  local j={status='running',owner=c.owner,account=c.account,cycle=c.cycle,rules=opts.priorities,
     results=B.array(),total=#opts.priorities,spent=0,budget=opts.maxSpend,reserve=opts.reserve}
   if opts.dryRun then
     local projected=0
@@ -163,7 +168,7 @@ function M.start(opts,prior)
   return j
 end
 local function check(c,j)
-  if c.owner~=j.owner or c.root~=j.root or c.cycle~=j.cycle then fail('信用商店、账号或货架周期已变化；停止采购') end
+  if c.owner~=j.owner or c.account~=j.account or c.cycle~=j.cycle then fail('信用商店、账号或货架周期已变化；停止采购') end
 end
 local function finishRow(j,result)
   j.results[#j.results+1]=result
@@ -174,8 +179,8 @@ local function finishRow(j,result)
 end
 local function step(j)
   if B.clock()>=j.deadline then fail('等待原生商店或购买回执超时；未重发操作') end
-  if not visible(j.owner) or balances()~=j.root then fail('已离开原生信用商店或切换账号') end
-  if blocked() then return end
+  if not visible(j.owner) or M.session()~=j.account then fail('已离开原生信用商店或切换账号') end
+  if M.blocked() then return end
   local rule=j.rules[#j.results+1]
   local view=detail()
   if j.phase=='detail' then
@@ -207,7 +212,7 @@ local function step(j)
   end
   local entry,reason=decide(c,rule,math.min(j.budget-j.spent,c.points-j.reserve))
   if not entry then finishRow(j,{goodId=rule.goodId,outcome='skipped',reason=reason}); return end
-  j.selected={row=entry.row,points=c.points,root=c.root}
+  j.selected={row=entry.row,points=c.points,account=c.account}
   phase(j,'detail',15)
   CS.Torappu.UI.Shop.ShopDetailDataCache.ApplyDetailItem(entry.native)
 end

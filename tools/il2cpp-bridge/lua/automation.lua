@@ -865,7 +865,7 @@ local maaTaskKinds={'Fight','Award','Recruit','Mall','Depot','OperBox'}
 handlers.maa_capabilities=function(p)
   fields(p,{})
   return {tasks=array(maaTaskKinds),copilot=true,
-    scope={Fight='current_stage_native_proxy',Award='individual_native_claims',Recruit='native_slot_queue_and_current_slot',Mall='native_credit_shop_priority_queue',Depot='native_inventory',OperBox='native_roster'}}
+    scope={Fight='current_stage_native_proxy',Award='individual_native_claims',Recruit='native_slot_queue_and_current_slot',Mall='native_priority_queue_claim_and_friend_visits',Depot='native_inventory',OperBox='native_roster'}}
 end
 local function nativeRows(dict,callback)
   if not dict then fail('native collection is not available') end
@@ -967,7 +967,12 @@ handlers.maa_task=function(p)
       opts.goodId=stringValue(p.goodId,'goodId',128)
       opts.maxUnitPrice=integer(p.maxUnitPrice,0,999999,'maxUnitPrice')
       if not opts.maxUnitPrice then fail('buy requires maxUnitPrice') end
-    elseif p.action=='list' or p.action=='status' or p.action=='batch_stop' then
+    elseif p.action=='visit_start' then
+      fields(p,{task=true,action=true,friendId=true,maxVisits=true})
+      opts.friendId=stringValue(p.friendId,'friendId',128,true)
+      opts.maxVisits=integer(p.maxVisits,1,10,'maxVisits',10)
+    elseif p.action=='list' or p.action=='status' or p.action=='batch_stop' or p.action=='claim'
+      or p.action=='friends' or p.action=='credit_status' or p.action=='credit_stop' then
       fields(p,{task=true,action=true})
     else fail('unknown Mall action') end
     local item=plugin('maa','mallAction')

@@ -1,7 +1,7 @@
 -- Native MAA integration. The old modules are subcomponents, not plugins.
 local B=DTNEXT_BATTLE
 local M={name='maa',enabled=false,intervalMs=200,options={}}
-local C,R,F,Q,S=DTNEXT_MAA_COPILOT,DTNEXT_MAA_RECRUIT_VIEW,DTNEXT_MAA_FIGHT,DTNEXT_MAA_RECRUIT_BATCH,DTNEXT_MAA_MALL
+local C,R,F,Q,S,V=DTNEXT_MAA_COPILOT,DTNEXT_MAA_RECRUIT_VIEW,DTNEXT_MAA_FIGHT,DTNEXT_MAA_RECRUIT_BATCH,DTNEXT_MAA_MALL,DTNEXT_MAA_CREDIT
 function M:configure(options)
   self.options=options
   self.error=nil
@@ -20,6 +20,7 @@ function M:disable()
   F.stop(self.fight)
   Q.stop(self.recruit)
   S.stop(self.mall)
+  V.stop(self.credit)
   -- Release both subcomponents even if the first reports a cleanup failure.
   local a,e=pcall(C.disable,C); local b,f=pcall(R.disable,R)
   if not a or not b then error(tostring(not a and e or f),0) end
@@ -27,6 +28,7 @@ end
 function M:update()
   F.tick(self.fight)
   S.tick(self.mall)
+  V.tick(self.credit)
   local recruitWasBusy=Q.pending(self.recruit)
   if recruitWasBusy then Q.tick(self.recruit,DTNEXT_AUTOMATION.recruitPlan) end
   local copilotOK,copilotErr=true,nil
@@ -38,7 +40,8 @@ function M:update()
   end
   if not copilotOK then self.error=tostring(copilotErr)
   elseif not recruitOK then self.error=tostring(recruitErr)
-  else self.error=(self.mall and self.mall.status=='error' and self.mall.message)
+  else self.error=(self.credit and self.credit.status=='error' and self.credit.message)
+    or (self.mall and self.mall.status=='error' and self.mall.message)
     or (self.recruit and self.recruit.status=='error' and self.recruit.message)
     or (self.fight and self.fight.status=='error' and self.fight.message) or C.error end
 end
@@ -49,6 +52,7 @@ function M:view()
   result.fight=F.view(self.fight)
   result.recruit=Q.view(self.recruit)
   result.mall=S.view(self.mall)
+  result.credit=V.view(self.credit)
   return result
 end
 function M:fightAction(action,times)
@@ -56,7 +60,7 @@ function M:fightAction(action,times)
   if action=='stop' then
     F.stop(self.fight); return F.view(self.fight)
   elseif action=='start' then
-    if S.pending(self.mall) then return nil,'请先停止信用采购' end
+    if self:creditBusy() then return nil,'请先停止信用商店任务' end
     if self:recruitBusy() then return nil,'请先停止公招队列' end
     if self.fight and self.fight.status=='running' then return nil,'已有原生代理任务正在运行' end
     local cp=C:view()
@@ -72,17 +76,30 @@ function M:recruitView() return R end
 function M:fightView() return F.view(self.fight) end
 function M:recruitBusy() return Q.pending(self.recruit) end
 function M:recruitStatus() return Q.view(self.recruit) end
-function M:mallStatus() return S.view(self.mall) end
+function M:creditBusy() return S.pending(self.mall) or V.pending(self.credit) end
+function M:mallStatus()
+  if V.pending(self.credit) or (self.credit and not S.pending(self.mall)) then return V.view(self.credit) end
+  return S.view(self.mall)
+end
 function M:mallAction(action,opts)
   if not self.enabled then return nil,'请先启用 MAA 集成' end
   if action=='list' then return S.list() end
   if action=='status' then return S.view(self.mall) end
   if action=='batch_stop' then S.stop(self.mall); return S.view(self.mall) end
-  if S.pending(self.mall) or self:recruitBusy() or (self.fight and self.fight.status=='running') then
+  if action=='friends' then return V.friends() end
+  if action=='credit_status' then return V.view(self.credit) end
+  if action=='credit_stop' then V.stop(self.credit); return V.view(self.credit) end
+  if self:creditBusy() or self:recruitBusy() or (self.fight and self.fight.status=='running') then
     return nil,'请先停止当前 MAA 队列'
   end
   local cp=C:view()
   if cp.status=='running' or cp.status=='paused' then return nil,'请先停止当前作业' end
+  if action=='claim' or action=='visit_start' then
+    local job,result=V.start(action=='claim' and 'claim' or 'visit',opts,self.credit)
+    if result then return result end
+    self.credit=job
+    return V.view(job)
+  end
   if action=='buy' then
     if self.mall and self.mall.inFlight then return nil,'请回到信用商店列表核对上次采购，再使用批量入口' end
     return S.buy(opts)
@@ -100,7 +117,7 @@ function M:recruitAction(action,opts)
   if action=='slots' then return {rows=Q.list()} end
   if action=='status' then return Q.view(self.recruit) end
   if action=='batch_stop' then Q.stop(self.recruit); return Q.view(self.recruit) end
-  if S.pending(self.mall) then return nil,'请先停止信用采购' end
+  if self:creditBusy() then return nil,'请先停止信用商店任务' end
   if self:recruitBusy() then return nil,'已有公招任务正在运行' end
   local cp=C:view()
   if cp.status=='running' or cp.status=='paused' or (self.fight and self.fight.status=='running') then
@@ -150,7 +167,13 @@ function M:action(key,payload)
     return key=='maaFightStart' and ('原生代理已排程：'..result.stageId..' × '..result.total)
       or (result.message or '未运行原生代理')
   end
-  if key=='maaMallStop' then
+  if key=='maaCreditStop' then
+    V.stop(self.credit); return self.credit and self.credit.message or '没有信用领取或好友访问任务'
+  elseif key=='maaCreditClaim' or key=='maaCreditVisit' then
+    local result,err=self:mallAction(key=='maaCreditClaim' and 'claim' or 'visit_start',{maxVisits=10})
+    if not result then return nil,err end
+    return result.reason or (key=='maaCreditClaim' and '已排程昨日信用领取' or '已排程好友访问（最多 10 人）')
+  elseif key=='maaMallStop' then
     S.stop(self.mall)
     return (self.mall and self.mall.message) or '未运行信用采购'
   elseif key=='maaMallCopy' then
@@ -172,7 +195,7 @@ function M:action(key,payload)
     return stop and (result.message or '未运行公招队列') or ('公招已排程：'..result.total..' 个空闲槽')
   end
   if key=='maaStart' or key=='maaAutoStart' then
-    if S.pending(self.mall) then return nil,'请先停止信用采购' end
+    if self:creditBusy() then return nil,'请先停止信用商店任务' end
     if self:recruitBusy() then return nil,'请先停止公招队列' end
     if self.fight and self.fight.status=='running' then return nil,'请先停止原生代理任务' end
   end
