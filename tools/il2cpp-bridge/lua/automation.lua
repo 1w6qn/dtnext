@@ -951,6 +951,15 @@ handlers.maa_task=function(p)
       opts.targetCount=integer(p.targetCount,1,99,'targetCount')
       if not opts.targetCount then fail('Infrast refill requires targetCount') end
       opts.dryRun=bool(p.dryRun,'dryRun',true)
+    elseif action=='presets' then
+      fields(p,{task=true,action=true,roomSlotId=true})
+      opts.slotId=stringValue(p.roomSlotId,'roomSlotId',128)
+    elseif action=='use_preset' then
+      fields(p,{task=true,action=true,roomSlotId=true,presetIndex=true,dryRun=true})
+      opts.slotId=stringValue(p.roomSlotId,'roomSlotId',128)
+      opts.presetIndex=integer(p.presetIndex,0,31,'presetIndex')
+      if opts.presetIndex==nil then fail('Infrast use_preset requires presetIndex') end
+      opts.dryRun=bool(p.dryRun,'dryRun',true)
     elseif action=='inspect' or action=='status' or action=='stop' then
       fields(p,{task=true,action=true})
     else fail('unknown Infrast action') end
