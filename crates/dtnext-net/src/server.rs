@@ -192,7 +192,8 @@ async fn handle(
     clock: Clock,
     state: Arc<ServerState>,
 ) -> Result<Response<Full<Bytes>>, Infallible> {
-    if req.uri().path().starts_with("/pay/external/")
+    if is_account_capture_path(req.uri().path())
+        || req.uri().path().starts_with("/pay/external/")
         || req.uri().path() == "/pay/createOrder"
         || matches!(req.uri().path(), "/pixelArt/review" | "/activity/arkhub/getPixelArt" | "/activity/arkhub/pixel")
     {
@@ -6025,6 +6026,13 @@ pub(crate) fn service_unavailable() -> Response<Full<Bytes>> {
 }
 
 /// `/user` 的 SDK 兼容域；与带 secret header 的玩家业务端点分开处理。
+pub(crate) fn is_account_capture_path(path: &str) -> bool {
+    dtnext_contract::find_endpoint(dtnext_contract::Method::Post, path)
+        .is_some_and(|endpoint| {
+            endpoint.handler.is_some_and(|handler| handler == Handler::Login || is_user_sdk_handler(handler))
+        })
+}
+
 fn is_user_sdk_handler(handler: Handler) -> bool {
     matches!(
         handler,
