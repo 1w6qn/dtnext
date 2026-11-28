@@ -1,0 +1,115 @@
+//! Compile-time Lua source inventory, in bootstrap dependency order.
+//! Used by both Windows and Android. Runtime and child modules are not plugins.
+pub(super) struct Source {
+    pub name: &'static str,
+    pub code: &'static str,
+    pub is_entry: bool,
+}
+
+macro_rules! chunk {
+    ($name:literal, $path:literal) => {
+        Source {
+            name: $name,
+            code: include_str!(concat!("../../", $path)),
+            is_entry: false,
+        }
+    };
+}
+
+macro_rules! plugin {
+    ($id:literal) => {
+        Source {
+            name: $id,
+            code: include_str!(concat!("../../lua/builtin/", $id, "/main.lua")),
+            is_entry: true,
+        }
+    };
+}
+
+pub(super) const LUA_SOURCES: &[Source] = &[
+    chunk!("battle-runtime", "lua/battle.lua"),
+    chunk!(
+        "stronghold-source",
+        "lua/builtin/stronghold-helper/lua/stronghold_source.lua"
+    ),
+    chunk!(
+        "stronghold-predictor",
+        "lua/builtin/stronghold-helper/lua/stronghold_predictor.lua"
+    ),
+    chunk!(
+        "stronghold-dashboard",
+        "lua/builtin/stronghold-helper/lua/stronghold_dashboard.lua"
+    ),
+    chunk!("battle-rng-runtime", "lua/battle_rng.lua"),
+    chunk!("maa-schema", "lua/builtin/maa/lua/maa_schema.lua"),
+    chunk!("maa-runner", "lua/builtin/maa/lua/maa_runner.lua"),
+    chunk!("maa-native", "lua/builtin/maa/lua/maa_native.lua"),
+    chunk!("maa-navigation", "lua/builtin/maa/lua/maa_navigation.lua"),
+    chunk!("maa-campaign", "lua/builtin/maa/lua/maa_campaign.lua"),
+    chunk!("battle-ui", "lua/battle_ui.lua"),
+    chunk!("trainer-runtime", "lua/builtin/battle/lua/trainer.lua"),
+    chunk!("recruit-calculator", "lua/recruit_calculator.lua"),
+    chunk!("recruit-source", "lua/recruit_source.lua"),
+    chunk!("blackstream-data", "lua/blackstream_data.lua"),
+    chunk!("manager", "lua/manager.lua"),
+    chunk!("plugin-lifecycle", "lua/plugin_lifecycle.lua"),
+    plugin!("local-service"),
+    chunk!(
+        "official-save",
+        "lua/builtin/local-service/lua/official_save.lua"
+    ),
+    chunk!(
+        "server-switch",
+        "lua/builtin/local-service/lua/server_switch.lua"
+    ),
+    chunk!("overlay", "lua/overlay.lua"),
+    plugin!("unity-log"),
+    chunk!("enemy-hp", "lua/builtin/battle/lua/enemy_hp.lua"),
+    plugin!("friend-login-time"),
+    plugin!("frame-rate"),
+    chunk!("battle-tools", "lua/builtin/battle/lua/battle_tools.lua"),
+    chunk!(
+        "enemy-inspector",
+        "lua/builtin/battle/lua/enemy_inspector.lua"
+    ),
+    chunk!("battle-truth", "lua/builtin/battle/lua/battle_truth.lua"),
+    plugin!("postprocess"),
+    chunk!(
+        "trainer-deploy",
+        "lua/builtin/battle/lua/trainer_deploy.lua"
+    ),
+    chunk!(
+        "trainer-combat",
+        "lua/builtin/battle/lua/trainer_combat.lua"
+    ),
+    chunk!(
+        "trainer-formation",
+        "lua/builtin/battle/lua/trainer_formation.lua"
+    ),
+    chunk!(
+        "battle-training",
+        "lua/builtin/battle/lua/battle_training.lua"
+    ),
+    chunk!("battle-rng", "lua/builtin/battle/lua/battle_rng.lua"),
+    chunk!("battle-camera", "lua/builtin/battle/lua/battle_camera.lua"),
+    plugin!("battle"),
+    plugin!("network-monitor"),
+    chunk!("maa-fight", "lua/builtin/maa/lua/maa_fight.lua"),
+    chunk!("maa-copilot", "lua/builtin/maa/lua/maa_copilot.lua"),
+    chunk!(
+        "maa-recruit-view",
+        "lua/builtin/maa/lua/maa_recruit_view.lua"
+    ),
+    chunk!(
+        "maa-recruit-batch",
+        "lua/builtin/maa/lua/maa_recruit_batch.lua"
+    ),
+    chunk!("maa-mall", "lua/builtin/maa/lua/maa_mall.lua"),
+    chunk!("maa-medicine", "lua/builtin/maa/lua/maa_medicine.lua"),
+    chunk!("maa-credit", "lua/builtin/maa/lua/maa_credit.lua"),
+    chunk!("maa-infrast", "lua/builtin/maa/lua/maa_infrast.lua"),
+    chunk!("maa-progress", "lua/builtin/maa/lua/maa_progress.lua"),
+    plugin!("maa"),
+    chunk!("automation", "lua/automation.lua"),
+    plugin!("stronghold-helper"),
+];

@@ -85,7 +85,7 @@ LegacyRandom 默认基类构造器。原生测试同时检查系统全局／线�
 相关代码：
 
 - `lua/battle_rng.lua`：状态校验、原生副本、预览和替换／失败恢复。
-- `lua/plugins/battle_rng.lua`：选流、战斗身份、暂停门控、会话、剪贴板与检查点。
+- `lua/builtin/battle/lua/battle_rng.lua`：选流、战斗身份、暂停门控、会话、剪贴板与检查点。
 - `lua/manager.lua`、`src/plugin/config.rs`：战斗子插件和持久化的界面参数。
 - `lua/overlay.lua`：现有战斗辅助管理器中的按需子页。
 
