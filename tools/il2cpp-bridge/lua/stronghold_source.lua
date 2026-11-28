@@ -72,9 +72,64 @@ function S.context()
   local phase=staticExisting(CS.Torappu.Battle.AutoChess.AutoChessGameStatus)
   return {controller=controller,center=center,phase=phase}
 end
-function S.capture()
-  local context,reason=S.context()
-  if not context then return {available=false,reason=reason} end
+
+function S.localSession()
+  local service=(DTNEXT_PLUGINS or {})['local-service']
+  return service and service.enabled and service.ready and service.synced and service.endpoint
+    and get(get(service.owner,'networkConfig'),'gameServerUrl')==service.endpoint
+end
+
+function S.enemyWaves(context)
+  if not S.localSession() then return {available=false,reason='出怪预览仅在本地服务会话开放'} end
+  local center=context.center
+  local round=optionalNumber(center,'currentRound')
+  if not round or round<1 or round%1~=0 then return {available=false,reason='等待卫戍回合初始化'} end
+  local manager=staticExisting(CS.Torappu.Battle.AutoChess.AutoChessGameManager)
+  local levels=get(manager,'levelEnemyManager')
+  local plan=get(levels,'allRoundEnemyData')
+  if get(manager,'dataCenter')~=center or not plan then
+    return {available=false,reason='等待本局敌波清单'}
+  end
+
+  local rounds,seen=B.array(),{}
+  local handbook=get(get(CS.Torappu.EnemyHandBookDB,'data'),'enemyData')
+  local iterator=plan:GetEnumerator()
+  local ok,err=pcall(function()
+    local roundCount,actionCount=0,0
+    while iterator:MoveNext() do
+      roundCount=roundCount+1
+      local pair=iterator.Current
+      local index=number(get(pair,'Key'),'敌波回合')
+      if roundCount>64 or index%1~=0 or index<1 or seen[index] then fail('敌波回合清单无效') end
+      seen[index]=true
+      if index>=round then
+        local wave={round=index,total=0,actions=B.array()}
+        each(get(pair,'Value'),1024,function(row)
+          local enemyKey=get(row,'enemyKey')
+          local count=number(get(row,'count'),'敌人数')
+          local enemyType=number(get(row,'enemyType'),'敌人类型')
+          local actionIndex=number(get(row,'actionIndex'),'出怪动作编号')
+          actionCount=actionCount+1
+          if type(enemyKey)~='string' or enemyKey=='' or #enemyKey>128 or enemyKey:find('[%c]')
+            or count%1~=0 or count<1 or wave.total+count>1024 or actionCount>1024
+            or enemyType%1~=0 or enemyType<0 or actionIndex%1~=0 or actionIndex<0
+            or optionalNumber(row,'round')~=index then fail('敌波条目缺失或超出范围') end
+          wave.total=wave.total+count
+          wave.actions[#wave.actions+1]={enemyKey=enemyKey,count=count,enemyType=enemyType,
+            actionIndex=actionIndex,name=text(get(get(handbook,enemyKey),'name'))}
+        end)
+        if #wave.actions>0 then rounds[#rounds+1]=wave end
+      end
+    end
+  end)
+  pcall(function() iterator:Dispose() end)
+  if not ok then error(err,0) end
+  if #rounds==0 then return {available=false,reason='当前及后续回合暂无敌波条目'} end
+  table.sort(rounds,function(a,b) return a.round<b.round end)
+  return {available=true,source='client-round-enemy-plan',currentRound=round,rounds=rounds}
+end
+
+function S.capture(context)
   local c,center=context.controller,context.center
   local result={available=true,schema='dtnext-stronghold-snapshot/v1',readOnly=true,
     capturedAt=B.clock(),activityId=text(get(center,'actId')),modeId=text(get(center,'modeId')),
@@ -102,7 +157,7 @@ function S.capture()
   local viewIndex=optionalNumber(center,'playerViewIndex')
   result.playerViewIndex=viewIndex
   if ownIndex==nil or viewIndex~=ownIndex then result.forecastBlocked='当前不是自己的棋盘视角' end
-  if result.forecastBlocked then return result,context end
+  if result.forecastBlocked then return result end
   local side=get(c,'playerSide')
   local ally=B.enum(get(CS.Torappu.Battle.SideType,'ALLY'))
   local enemy=B.enum(get(CS.Torappu.Battle.SideType,'ENEMY'))
@@ -141,7 +196,7 @@ function S.capture()
   result.unknownAttackCount=unknownAttack
   if unknownAttack>0 then result.warnings[#result.warnings+1]='部分伤害类型尚未核实，分别按未知攻击全物理／全法术估算；其中可能含治疗单位' end
   result.warnings[#result.warnings+1]='只覆盖当前已生成单位；未生成波次、技能、羁绊触发、位移、射程、阻挡与漏怪均未模拟'
-  return result,context
+  return result
 end
 DTNEXT_STRONGHOLD_SOURCE=S
 return S

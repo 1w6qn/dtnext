@@ -30,11 +30,11 @@ M.catalog = {
     settings={option('fontSize','嵌入文字字号','int',{min=12,max=22,step=2,unit=' px'}),
       option('maxRows','最多推荐组合','int',{min=1,max=4,step=1,unit=' 组'}),
       option('showCandidates','显示候选干员','bool')}},
-  {id='stronghold-helper',name='卫戍协议辅助',description='只读查看当前回合、经济和战场。交战预测使用简化普攻模型与多种假设，不是原生模拟或校准胜率；不覆盖未出怪、技能、位移与漏怪。',settings={
+  {id='stronghold-helper',name='卫戍协议辅助',description='查看回合、经济和当前交战估算。在本地服务会话中，还可预览当前和后续回合的出怪清单。',settings={
     option('autoRefresh','打开看板时自动刷新','bool'),
     option('refreshMs','快照刷新间隔','int',{min=500,max=5000,step=500,unit=' ms'}),
     option('horizonSeconds','简化交战时间上限','int',{min=30,max=300,step=30,unit=' 秒'}),
-    option('predict','刷新交战估算（一次）','action'),option('copy','复制快照与估算','action')}},
+    option('predict','刷新卫戍看板（一次）','action'),option('copy','复制卫戍看板数据','action')}},
   {id='local-service',name='本地游戏服务',description='将游戏登录和业务请求接到本机 DoctorateNext，使用本地测试身份。资源更新保持原通道。开始登录后切换服务需正常退出客户端。',settings={option('port','本机服务端口','int',{min=1024,max=65535,step=1})}},
 }
 M.uiSettings = { option('openHome','打开面板时显示首页','bool'),

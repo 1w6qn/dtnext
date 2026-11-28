@@ -10,7 +10,7 @@ local function label(value,limit)
     local b=value:byte(at); local size=b<128 and 1 or (b<224 and 2 or (b<240 and 3 or 4))
     out[#out+1]=value:sub(at,at+size-1); at=at+size
   end
-  return table.concat(out)..'…'
+  return table.concat(out)..(at<=#value and '…' or '')
 end
 local sides={ally='我方',enemy='敌方',uncertain='假设敏感',timeout='超时未分胜负',mutual='同归于尽'}
 function D.format(view)
@@ -55,6 +55,49 @@ function D.format(view)
   local status='只读快照 '..num(view.ageSeconds,'%.1f')..' 秒前  ·  '..(snapshot.playing and '交战中' or '非交战阶段')
   if view.stale then status=status..'  ·  快照已过期，请刷新' end
   return table.concat(left,'\n'),table.concat(right,'\n'),status
+end
+
+function D.formatWaves(view,selectedRound)
+  local waves=view and view.waves
+  if not waves or not waves.available or view.stale then
+    local reason=view and view.stale and '清单已过期，请刷新。'
+      or (waves and waves.reason) or (view and view.reason) or '等待本局敌波清单'
+    return '出怪预览\n'..reason,'本地卫戍协议\n进入棋盘后读取本局已生成的敌波清单。',reason
+  end
+  local rounds=waves.rounds
+  local index=1
+  while index<#rounds and rounds[index].round<(selectedRound or waves.currentRound) do index=index+1 end
+  local wave=rounds[index]
+  local left={'本局出怪预览  ·  当前回合 '..num(waves.currentRound)}
+  local start=math.max(1,math.min(index-4,#rounds-8))
+  for i=start,math.min(start+8,#rounds) do
+    local row=rounds[i]
+    left[#left+1]=(i==index and '▶  ' or '     ')..'第 '..num(row.round)..' 回合   '..num(row.total)..' 个敌人'
+  end
+
+  local totals,groups={},{}
+  for _,action in ipairs(wave.actions) do
+    local group=totals[action.enemyKey]
+    if not group then
+      group={key=action.enemyKey,name=action.name,count=0}
+      totals[action.enemyKey]=group; groups[#groups+1]=group
+    end
+    group.count=group.count+action.count
+  end
+  table.sort(groups,function(a,b)
+    if a.count~=b.count then return a.count>b.count end
+    return a.key<b.key
+  end)
+  local right={'第 '..num(wave.round)..' 回合  ·  '..num(wave.total)..' 个敌人'}
+  for i=1,math.min(#groups,7) do
+    local group=groups[i]
+    right[#right+1]=label(group.name or group.key,27)..'  ×'..num(group.count)
+  end
+  if #groups>7 then right[#right+1]='剩余 '..(#groups-7)..' 类可从复制的数据查看。' end
+  right[#right+1]='清单会随局内事件更新。'
+  return table.concat(left,'\n'),table.concat(right,'\n'),
+    '本局已生成清单  ·  '..num(view.ageSeconds,'%.1f')..' 秒前',
+    rounds[index-1] and rounds[index-1].round,rounds[index+1] and rounds[index+1].round
 end
 DTNEXT_STRONGHOLD_DASHBOARD=D
 return D

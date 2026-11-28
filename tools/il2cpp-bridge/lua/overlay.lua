@@ -360,10 +360,25 @@ function M:Build()
     M.strongholdRight=label('StrongholdForecast',X+CW/2+4,258,CW/2-16,254,14,'text')
     M.strongholdLeft.supportRichText=false; M.strongholdRight.supportRichText=false
     M.strongholdButtons={}
-    for i,spec in ipairs({{'predict','刷新交战估算'},{'copy','复制快照与估算'},{'settings','插件设置'}}) do
+    local strongholdWidth=CW/4
+    for i,spec in ipairs({{'predict','刷新看板'},{'copy','复制看板数据'},{'waves','出怪预览'},{'settings','插件设置'}}) do
       local key=spec[1]
-      M.strongholdButtons[i]=button('Stronghold-'..key,X+(i-1)*240,532,232,38,spec[2],function()
+      M.strongholdButtons[key]=button('Stronghold-'..key,X+(i-1)*strongholdWidth,532,strongholdWidth-8,38,spec[2],function()
         if key=='settings' then M.strongholdSettings=not M.strongholdSettings; M.optionPage=0
+        elseif key=='waves' then M.strongholdWaves=true; M.strongholdWaveRound=nil
+        elseif manager() then manager():Action('stronghold-helper',key) end
+        M.dirty=true; M.nextRefresh=0
+      end,{size=15})
+    end
+    M.strongholdWaveButtons={}
+    local waveWidth=CW/5
+    for i,spec in ipairs({{'back','返回交战估算'},{'previous','上一回合'},{'next','下一回合'},
+      {'predict','刷新清单'},{'copy','复制看板数据'}}) do
+      local key=spec[1]
+      M.strongholdWaveButtons[key]=button('Stronghold-Waves-'..key,X+(i-1)*waveWidth,532,waveWidth-8,38,spec[2],function()
+        if key=='back' then M.strongholdWaves=false
+        elseif key=='previous' then M.strongholdWaveRound=M.strongholdPreviousRound
+        elseif key=='next' then M.strongholdWaveRound=M.strongholdNextRound
         elseif manager() then manager():Action('stronghold-helper',key) end
         M.dirty=true; M.nextRefresh=0
       end,{size=15})
@@ -1467,14 +1482,29 @@ function M:Refresh(force)
   if runPage then M:RefreshRunJournal() end
   active(M.strongholdBox.gameObject,strongholdRecords)
   active(M.strongholdLeft.gameObject,strongholdRecords); active(M.strongholdRight.gameObject,strongholdRecords)
-  for i,b in ipairs(M.strongholdButtons) do active(b.go,strongholdRecords or (strongholdPage and i==3)) end
-  text(M.strongholdButtons[3].label,M.strongholdSettings and '返回辅助看板' or '插件设置')
+  local strongholdWaves=strongholdRecords and M.strongholdWaves==true
+  for key,b in pairs(M.strongholdButtons) do
+    active(b.go,(strongholdRecords and not strongholdWaves) or (strongholdPage and key=='settings' and M.strongholdSettings==true))
+  end
+  text(M.strongholdButtons.settings.label,M.strongholdSettings and '返回辅助看板' or '插件设置')
   if strongholdRecords then
     local helper=(DTNEXT_PLUGINS or {})['stronghold-helper']
     local ok,view=pcall(function() return helper and helper:view() end)
-    local left,right,status=DTNEXT_STRONGHOLD_DASHBOARD.format(ok and view or {reason=tostring(view)})
+    if not ok then view={reason=tostring(view)} end
+    local left,right,status
+    if strongholdWaves then
+      if not (view and view.waves and view.waves.available) then M.strongholdWaveRound=nil end
+      left,right,status,M.strongholdPreviousRound,M.strongholdNextRound=
+        DTNEXT_STRONGHOLD_DASHBOARD.formatWaves(view,M.strongholdWaveRound)
+    else
+      left,right,status=DTNEXT_STRONGHOLD_DASHBOARD.format(view)
+    end
     text(M.strongholdLeft,left); text(M.strongholdRight,right)
     text(M.detailStatus,status)
+  end
+  for key,b in pairs(M.strongholdWaveButtons) do
+    active(b.go,strongholdWaves and (key~='previous' or M.strongholdPreviousRound~=nil)
+      and (key~='next' or M.strongholdNextRound~=nil))
   end
   for _,b in ipairs({M.clearButton,M.olderButton,M.newerButton}) do active(b.go,logPage) end
   active(M.logBox.gameObject,logPage)
