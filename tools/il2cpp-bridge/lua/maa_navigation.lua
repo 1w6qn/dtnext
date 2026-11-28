@@ -269,7 +269,7 @@ function A:_snapshot()
   if blocked then
     local opened=get(blocked,'m_isOpen')
     if opened~=false then
-      return {clock=now,screen='blocked',message=opened==true
+      return {clock=now,screen='blocked',blockKind='sanity',apConfirmedOpen=opened==true,message=opened==true
         and '出现理智恢复界面；自动流程已停止，不使用药剂或源石'
         or '无法核实理智恢复界面是否关闭；自动流程已停止'}
     end

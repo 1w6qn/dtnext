@@ -42,6 +42,7 @@ M.catalog = {
     option('fightTimes','原生代理重复次数','int',{min=1,max=99,step=1,unit=' 次'}),
     option('maaFightStart','开始原生代理（当前关卡）','action'),
     option('maaFightSelect','按剪贴板关卡代码自动选关并开刷','action'),
+    option('maaFightPauseForSanity','当前关卡开刷（理智不足时等待手动恢复）','action'),
     option('maaFightStop','停止原生代理（不打断当前战斗）','action'),
     option('maaAwardDaily','领取日常任务奖励','action'),
     option('maaAwardWeekly','领取周常任务奖励','action'),
@@ -154,7 +155,7 @@ for _,key in ipairs({'rngCheckpoint','rngRestore','rngAdvance','rngReseed','rngC
   combat(key,key,'action','battle-rng',key)
 end
 local maaActions={maaImport=true,maaImportText=true,maaFile=true,maaStart=true,maaAutoStart=true,
-  maaPause=true,maaResume=true,maaStop=true,maaClear=true,maaFightStart=true,maaFightSelect=true,maaFightStop=true,
+  maaPause=true,maaResume=true,maaStop=true,maaClear=true,maaFightStart=true,maaFightSelect=true,maaFightPauseForSanity=true,maaFightStop=true,
   maaAwardDaily=true,maaAwardWeekly=true,maaAwardMail=true,maaAwardCheckIn=true,
   maaRecruitPreview=true,maaRecruitBatchPreview=true,maaRecruitBatchStart=true,maaRecruitBatchStop=true,maaRecruitCopy=true,maaMallCopy=true,maaMallStop=true,maaCreditClaim=true,maaCreditVisit=true,maaCreditStop=true,maaInfrastProducts=true,maaInfrastOrders=true,maaInfrastTrust=true,maaInfrastStop=true,maaCopyDepot=true,maaCopyOperBox=true}
 function M:IsBattleChild(id)
