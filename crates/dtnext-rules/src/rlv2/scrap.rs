@@ -974,10 +974,10 @@ pub(super) fn movement_effects(
         for item in items.values_mut() {
             let delta = match item.get("id").and_then(Value::as_str) {
                 Some("rogue_6_scrap_G_03") => reveals,
-                Some("rogue_6_scrap_G_05") => rng_below(&mut rng, 15) as i64 - 6,
-                Some("rogue_6_scrap_G_10") => -2,
+                Some("rogue_6_scrap_G_05") if distance > 0 => rng_below(&mut rng, 15) as i64 - 6,
+                Some("rogue_6_scrap_G_10") if distance > 0 => -2,
                 Some("rogue_6_scrap_G_14")
-                    if player
+                    if distance > 0 && player
                         .pointer("/property/gold")
                         .and_then(Value::as_i64)
                         .unwrap_or(0)

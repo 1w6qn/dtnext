@@ -1742,7 +1742,89 @@ pub(crate) fn move_to(
     now: i64,
     route: &Value,
 ) -> Result<Vec<Value>, RuleError> {
+    if let Some(pushes) = reopen_current_merchant(state, pkg, now, route)? {
+        return Ok(pushes);
+    }
     execute_route(state, pkg, now, route, Terminal::Move)
+}
+
+fn reopen_current_merchant(
+    state: &mut PlayerState,
+    pkg: &Package,
+    now: i64,
+    route: &Value,
+) -> Result<Option<Vec<Value>>, RuleError> {
+    use super::super::{blackstream_relics::triggers, monthly, shop, training};
+
+    let Some([target]) = route.as_array().map(Vec::as_slice) else {
+        return Ok(None);
+    };
+    let Some(mut current) = state.get(&["rlv2", "current"]) else {
+        return Ok(None);
+    };
+    let mut player = current["player"].clone();
+    if current["game"]["theme"] != "rogue_6"
+        || player["state"] != "WAIT_MOVE"
+        || has_pending(&player)
+    {
+        return Ok(None);
+    }
+    let Some((zone, node, _, _, _, map_node)) = super::super::cursor_node_with_index(&current) else {
+        return Ok(None);
+    };
+    let Some(kind) = map_node["type"].as_i64().filter(|&kind| shop::is_rl06_merchant(kind)) else {
+        return Ok(None);
+    };
+    if target.as_str() != Some(&node) || dynamics::bandits(state, &zone).contains_key(&node) {
+        return Ok(None);
+    }
+    let Some(mut shelf) = crate::ext::ext_get(state, &["rlv2", "run", "scrapShops", &zone, &node])
+    else {
+        return Ok(None);
+    };
+    if scrap::overloaded(&current) {
+        return Err(RuleError::bad_request("零件箱超载，无法移动"));
+    }
+    let remaining = current["module"]["gridZone"]["stepRemain"]
+        .as_i64()
+        .filter(|&remain| remain > 0)
+        .ok_or_else(|| RuleError::bad_request("网格行动力不足"))?;
+    let detail = pkg
+        .record(super::super::RLV2_TABLE, super::super::RLV2_DETAILS, "rogue_6")
+        .ok_or_else(|| RuleError::internal("黑流树海主题缺失"))?;
+
+    let mut candidate = state.fork();
+    let event = super::super::next_event_index(&mut candidate)?;
+    training::spent(&mut candidate, &current, "moveAp", 1)?;
+    monthly::visit_node(&mut candidate, pkg, kind);
+    current["module"]["gridZone"]["stepRemain"] = json!(remaining - 1);
+    // 原地进店需消耗行动力，并触发到店效果。零距离不计移动或载具使用。
+    let mut pushes = scrap::movement_effects(
+        &mut candidate, pkg, &mut current, &mut player, now, kind, 0, 0, None,
+    )?;
+    pushes.extend(triggers::shop_visit(
+        &mut candidate, pkg, &mut current, &mut player, &zone, &node, kind, now,
+    )?);
+    triggers::dynamic_layers(&mut candidate, pkg, &mut current);
+    shop::sync_rl06_merchant_shelf(pkg, &detail, &current, &mut shelf);
+    shop::sync_rl06_scrap_recycle(&mut shelf, &current, &detail);
+    shop::project_rl06_shelf(&mut current, &zone, &node, &shelf);
+    let mut pending = player["pending"].as_array().cloned().unwrap_or_default();
+    pending.push(json!({
+        "index": format!("e_{event}"),
+        "type": "BATTLE_SHOP",
+        "content": {"battleShop": shelf},
+    }));
+    player["pending"] = Value::Array(pending);
+    player["state"] = json!("PENDING");
+    candidate.set_value(&["rlv2", "current", "module"], current["module"].take())?;
+    candidate.set_value(&["rlv2", "current", "player"], player)?;
+    if let Some(inventory) = current.get_mut("inventory") {
+        candidate.set_value(&["rlv2", "current", "inventory"], inventory.take())?;
+    }
+    pushes.push(json!({"path": "rlv2NodeArrive", "payload": {"nodeType": kind}}));
+    *state = candidate;
+    Ok(Some(pushes))
 }
 
 pub(crate) fn move_and_battle_start(
