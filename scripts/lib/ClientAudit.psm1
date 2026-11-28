@@ -49,7 +49,7 @@ function Send-AuditHttpRequest {
             $request.Content = [System.Net.Http.StringContent]::new($BodyText, [Text.Encoding]::UTF8, 'application/json')
         }
         if ($Auth -eq 'Game') {
-            $request.Headers.Add('uid', '1')
+            $request.Headers.Add('uid', $Session.Uid)
             $request.Headers.Add('secret', $Session.GameSecret)
         } elseif ($Auth -eq 'Admin') {
             $request.Headers.Authorization = [System.Net.Http.Headers.AuthenticationHeaderValue]::new('Bearer', $Session.AdminToken)
@@ -77,13 +77,14 @@ function Update-AuditGameLogin {
     $Session.GameSecret = $null
     $Session.LoginCount++
     $uri = Resolve-AuditRequestUri $Session.GameUri '/account/login'
-    $result = Send-AuditHttpRequest $Session $uri 'POST' '{"uid":"1","token":"1"}' ''
+    $body = ConvertTo-Json -InputObject @{ uid = $Session.Uid; token = $Session.Uid } -Compress
+    $result = Send-AuditHttpRequest $Session $uri 'POST' $body ''
     if ($result.Status -ne 200 -or $null -eq $result.Json -or
         $result.Json -isnot [System.Collections.IDictionary] -or
-        $result.Json['result'] -ne 0 -or [string]$result.Json['uid'] -cne '1' -or
+        $result.Json['result'] -ne 0 -or [string]$result.Json['uid'] -cne $Session.Uid -or
         [string]::IsNullOrWhiteSpace([string]$result.Json['secret']) -or
         [string]$result.Json['secret'] -match '[\x00-\x20\x7f]') {
-        throw "本机 UID 1 登录未返回有效会话（HTTP $($result.Status)）；未回显认证响应。"
+        throw "本机 UID $($Session.Uid) 登录未返回对应会话（HTTP $($result.Status)）。"
     }
     $Session.GameSecret = [string]$result.Json['secret']
 }
@@ -94,10 +95,14 @@ function New-ClientAuditSession {
     从现有 launch.state.json 建立本机审计会话，仅返回不含凭据的随机 ID。
     .DESCRIPTION
     创建时不请求服务；Game/Admin 首次需要认证时才读取或获取对应凭据。
+    Uid 默认为 1，联调 dev 服务时可按测试账号建立各自的会话。
     一个 PowerShell 进程内复用；结束一轮后务必调用 Close-ClientAuditSession。
     #>
     [CmdletBinding()]
-    param([Parameter(Mandatory)][string]$LaunchPath)
+    param(
+        [Parameter(Mandatory)][string]$LaunchPath,
+        [ValidatePattern('\A[A-Za-z0-9][A-Za-z0-9_.-]{0,63}\z')][string]$Uid = '1'
+    )
     try {
         $fullPath = $ExecutionContext.SessionState.Path.GetUnresolvedProviderPathFromPSPath($LaunchPath)
         $launch = [IO.File]::ReadAllText($fullPath) | ConvertFrom-Json -AsHashtable -ErrorAction Stop
@@ -116,7 +121,7 @@ function New-ClientAuditSession {
     $client.Timeout = [TimeSpan]::FromSeconds(10)
     $id = [guid]::NewGuid().ToString('N')
     $script:ClientAuditSessions[$id] = @{
-        Client = $client; GameUri = $gameUri; AdminUri = $adminUri
+        Client = $client; GameUri = $gameUri; AdminUri = $adminUri; Uid = $Uid
         AdminTokenPath = [IO.Path]::Combine($workDir, 'state', 'admin-token')
         GameSecret = $null; AdminToken = $null
         RequestCount = 0; LoginCount = 0; ElapsedMs = 0.0

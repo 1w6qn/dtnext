@@ -36,13 +36,17 @@ pwsh -NoProfile -File scripts/start-client.ps1 -Mode Official
 | `VoucherPath` | 凭证配置源文件，在新配置库首次导入。调试自定义凭证时可与显式 `Package` 一起使用，当前资源发布会覆盖发布中同名的配置 |
 | `WorkDir` | 隔离目录，默认 `run/client-service`；切换到另一份存档时使用新目录 |
 | `Port`、`ManagePort` | 不同的可用本机端口 |
+| `AuthMode` | 默认 `single`。用 `dev` 为同一隔离服务准备多个测试账号 |
+| `ServiceOnly` | 只启动隔离服务的游戏 API 和管理面，用于准备场景夹具 |
 | `FrozenTime` | 固定隔离服务的时间，传 Unix 秒。核对历史开放窗口时同时指定新的 `WorkDir` 和对应种子。 |
-| `EnableSaveImport` | 开启[官服存档导入](data/02-player-state.md#官服存档导入)，目标 UID 为 `1`。未传 `SeedSave` 时使用内置初始存档 |
+| `EnableSaveImport` | 开启管理面的[存档导入](data/02-player-state.md#官服存档导入)。未传 `SeedSave` 时使用内置初始存档 |
 | `GameDir`、`InstallStatePath` | 匹配的游戏目录与桥安装状态 |
 | `BuildTargetDir` | 构建输出，默认 `target/client-service-build` |
 | `SkipBuild`、`ServerExe`、`BridgeDll`、`BridgeExe` | 复用指定产物 |
 
 其余参数以 `scripts/start-client.ps1` 与 `scripts/start-client-service.ps1` 的 `param` 为准。
+
+准备好友互操作时，可先在独立 `WorkDir` 用 `-AuthMode dev -ServiceOnly` 启动服务，调用 `New-ClientAuditSession -Uid` 为每个测试账号建立本机会话。夹具就绪后用 `Stop-ClientAuditServer` 正常停服。沿用目录、种子和时钟参数，以默认 `single` 启动 PC，主账号即为 UID `1`。需要数字发件人 UID 的线索投递可以复用这套流程。
 
 ## 存档、日志和接入状态
 
