@@ -74,7 +74,7 @@ pub(super) fn enqueue(
     }
     let seq = next_event_index(state)?;
     let index = format!("e_{seq}");
-    // 「上一步」恢复原场景，包括已投影的三结局选项；未确认时不把原场景留在可选队列里。
+    // 「上一步」恢复原场景，包括已投影的三结局选项。
     ext_set(
         state,
         EXCHANGE,
@@ -89,7 +89,7 @@ pub(super) fn enqueue(
     Ok(json!({
         "index": index,
         "type": "SACRIFICE",
-        "content": {"sacrifice": {"type": 0, "priceId": "", "cost": 0}},
+        "content": {"sacrifice": {"type": 0, "priceId": "", "cost": 0, "_choiceId": choice}},
     }))
 }
 
@@ -191,6 +191,11 @@ pub(super) fn resolve(
         state.remove_value_with_delta(&["rlv2", "current", "inventory", "relic", instance])?;
     }
     ext_remove(state, EXCHANGE)?;
+    if pending.get(pending_index + 1).is_some_and(|scene| {
+        scene["type"].as_str() == Some("SCENE") && scene["index"] == context["origin"]["index"]
+    }) {
+        pending.remove(pending_index + 1);
+    }
     pending[pending_index] = next;
     state.set_value(&["rlv2", "current", "player"], player)?;
     Ok(Vec::new())
