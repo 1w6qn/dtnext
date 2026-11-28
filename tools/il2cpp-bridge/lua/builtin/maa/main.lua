@@ -1,6 +1,7 @@
 -- Native MAA integration. The old modules are subcomponents, not plugins.
 local B=DTNEXT_BATTLE
 local M={name='maa',enabled=false,intervalMs=200,options={}}
+local T=DTNEXT_MAA_THEME
 local C,R,F,Q,S,V,I=DTNEXT_MAA_COPILOT,DTNEXT_MAA_RECRUIT_VIEW,DTNEXT_MAA_FIGHT,DTNEXT_MAA_RECRUIT_BATCH,DTNEXT_MAA_MALL,DTNEXT_MAA_CREDIT,DTNEXT_MAA_INFRAST
 function M:configure(options)
   self.options=options
@@ -22,6 +23,7 @@ function M:disable()
   S.stop(self.mall)
   V.stop(self.credit)
   I.stop(self.infrast)
+  if T then T.stop(self.theme) end
   -- Release both subcomponents even if the first reports a cleanup failure.
   local a,e=pcall(C.disable,C); local b,f=pcall(R.disable,R)
   if not a or not b then error(tostring(not a and e or f),0) end
@@ -31,6 +33,7 @@ function M:update()
   S.tick(self.mall)
   V.tick(self.credit)
   I.tick(self.infrast)
+  if T then T.tick(self.theme) end
   local recruitWasBusy=Q.pending(self.recruit)
   if recruitWasBusy then Q.tick(self.recruit,DTNEXT_AUTOMATION.recruitPlan) end
   local copilotOK,copilotErr=true,nil
@@ -57,6 +60,7 @@ function M:view()
   result.mall=S.view(self.mall)
   result.credit=V.view(self.credit)
   result.infrast=I.view(self.infrast)
+  if T then result.theme=T.view(self.theme) end
   return result
 end
 function M:fightAction(action,times,stage,difficulty,dropTargets,pauseForSanity,medicine,batchSize)
@@ -84,6 +88,21 @@ function M:fightReport(offset,limit) return F.report(self.fight,offset,limit) en
 function M:recruitBusy() return Q.pending(self.recruit) end
 function M:recruitStatus() return Q.view(self.recruit) end
 function M:creditBusy() return S.pending(self.mall) or V.pending(self.credit) end
+function M:themeBusy() return T and T.pending(self.theme) end
+function M:themeAction(action,names)
+  if not self.enabled then return nil,'请先启用 MAA 集成' end
+  if action=='status' then return T.view(self.theme) end
+  if action=='stop' then T.stop(self.theme); return T.view(self.theme) end
+  if action=='list' then return T.list() end
+  if action~='start' then return nil,'未知主题任务操作' end
+  local cp=C:view()
+  if self:themeBusy() or I.pending(self.infrast) or self:recruitBusy() or self:creditBusy()
+    or (self.fight and self.fight.status=='running') or cp.busy or cp.status=='running' or cp.status=='paused' then
+    return nil,'请先停止当前 MAA 任务'
+  end
+  self.theme=T.start(names==nil and self.options.themeCandidates or names)
+  return T.view(self.theme)
+end
 function M:infrastStatus() return I.view(self.infrast) end
 function M:infrastAction(action,opts)
   if not self.enabled then return nil,'请先启用 MAA 集成' end
@@ -189,6 +208,22 @@ local function runTask(p)
 end
 function M:action(key,payload)
   if not self.enabled then return nil,'请先启用 MAA 集成' end
+  if key=='maaThemeSave' then
+    local names=T.candidates(CS.UnityEngine.GUIUtility.systemCopyBuffer)
+    local ok,err=DTNEXT_MANAGER:SetOption('maa','themeCandidates',table.concat(names,'\n'))
+    if not ok then return nil,err end
+    return '已保存 '..#names..' 个主题候选'
+  elseif key=='maaThemeCopy' then
+    local result=T.list()
+    CS.UnityEngine.GUIUtility.systemCopyBuffer=B.json(result)
+    return '已复制 '..#result.themes..' 个原生主题'
+  elseif key=='maaThemeStart' or key=='maaThemeStatus' or key=='maaThemeStop' then
+    local action=({maaThemeStart='start',maaThemeStatus='status',maaThemeStop='stop'})[key]
+    local result,err=self:themeAction(action)
+    if not result then return nil,err end
+    return result.message or (result.requested and ('目标：'..result.requested..' / '..tostring(result.phase))) or '当前没有主题任务'
+  end
+  if self:themeBusy() then return nil,'请先停止主页主题任务' end
   if key=='maaFightCopyReport' then
     local report=self:fightReport(0,99)
     if not report then return nil,'没有可导出的刷关任务' end

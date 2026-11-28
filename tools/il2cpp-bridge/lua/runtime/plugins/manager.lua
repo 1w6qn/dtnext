@@ -64,6 +64,11 @@ M.catalog = {
     action('maaInfrastOrders','基建待办：交付贸易订单'),
     action('maaInfrastTrust','基建待办：收取信赖'),
     action('maaInfrastStop','停止基建任务'),
+    action('maaThemeSave','从剪贴板保存主题候选（每行一个，空白清除）'),
+    action('maaThemeCopy','复制已打开的原生主题列表 JSON'),
+    action('maaThemeStart','执行主页主题切换'),
+    action('maaThemeStatus','查看主题切换结果'),
+    action('maaThemeStop','停止主题切换后续操作'),
     action('maaCopyDepot','复制仓库物品 JSON'),
     action('maaCopyOperBox','复制干员列表 JSON'),
     action('maaCopyOperProgress','复制干员养成 JSON'),
@@ -182,6 +187,7 @@ for _,row in ipairs(M.hotkeySettings) do hotkeyDefaults[row.key]=row.default end
 local maaActions={maaImport=true,maaImportText=true,maaFile=true,maaStart=true,maaAutoStart=true,
   maaPause=true,maaResume=true,maaStop=true,maaClear=true,maaFightStart=true,maaFightSelect=true,maaFightPauseForSanity=true,maaFightStop=true,maaFightCopyReport=true,
   maaAwardDaily=true,maaAwardWeekly=true,maaAwardMail=true,maaAwardCheckIn=true,
+  maaThemeSave=true,maaThemeCopy=true,maaThemeStart=true,maaThemeStatus=true,maaThemeStop=true,
   maaRecruitPreview=true,maaRecruitBatchPreview=true,maaRecruitBatchStart=true,maaRecruitBatchStop=true,maaRecruitCopy=true,maaMallCopy=true,maaMallStop=true,maaCreditClaim=true,maaCreditVisit=true,maaCreditStop=true,maaInfrastProducts=true,maaInfrastOrders=true,maaInfrastTrust=true,maaInfrastStop=true,maaCopyDepot=true,maaCopyOperBox=true,maaCopyOperProgress=true}
 function M:IsBattleChild(id)
   for _,child in ipairs(self.battleChildren) do if child==id then return true end end

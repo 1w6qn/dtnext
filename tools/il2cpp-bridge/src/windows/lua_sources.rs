@@ -123,6 +123,7 @@ pub(super) const LUA_SOURCES: &[Source] = &[
     chunk!("maa-credit", "lua/builtin/maa/lua/maa_credit.lua"),
     chunk!("maa-infrast", "lua/builtin/maa/lua/maa_infrast.lua"),
     chunk!("maa-progress", "lua/builtin/maa/lua/maa_progress.lua"),
+    chunk!("maa-theme", "lua/builtin/maa/lua/maa_theme.lua"),
     plugin!("maa"),
     chunk!("automation", "lua/runtime/automation/main.lua"),
     plugin!("stronghold-helper"),
