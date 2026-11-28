@@ -526,8 +526,7 @@ pub(crate) fn record_clear(
             }
             let entry = match item.i64("SortId") {
                 Some(1) => json!({"state": 1, "progress": null}),
-                Some(2) if clears >= 3 => json!({"state": 1, "progress": null}),
-                Some(2) => json!({"state": 0, "progress": [clears]}),
+                Some(2) => endbook::repeated_ending_progress(clears),
                 Some(3) if battle_condition => json!({"state": 1, "progress": null}),
                 _ => continue,
             };

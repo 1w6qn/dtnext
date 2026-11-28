@@ -241,15 +241,8 @@ pub(crate) fn sync(state: &mut PlayerState, pkg: &Package, now: i64) -> Result<(
         return Ok(());
     };
     let before = outer["collect"].clone();
-    if !outer["collect"]["modeGrade"]["MONTH_TEAM"]["0"].is_object()
-        && (outer["record"]["stageCnt"]
-            .as_object()
-            .is_some_and(|stages| !stages.is_empty())
-            || outer["buff"]["score"]
-                .as_i64()
-                .is_some_and(|score| score > 0))
-    {
-        outer["collect"]["modeGrade"]["MONTH_TEAM"]["0"] = json!({"state":1});
+    if super::opening::practitioner_unlocked(state, &outer) {
+        super::opening::unlock_practitioner(&mut outer);
     }
     if training_effects::account_band(state, pkg, THEME, "rogue_6_band_3").is_some()
         && !unlocked_band(&outer, "rogue_6_band_22")
@@ -448,11 +441,7 @@ fn project_ending_archive(
         if let Some(id) = item.str("EndBookId") {
             let row = &mut outer["collect"]["endBook"][id];
             if row["state"].as_i64() != Some(2) {
-                *row = if count >= 3 {
-                    json!({"state":1,"progress":null})
-                } else {
-                    json!({"state":0,"progress":[count]})
-                };
+                *row = endbook::repeated_ending_progress(count);
             }
         }
     }

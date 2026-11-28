@@ -145,6 +145,8 @@ pub(crate) mod common;
 pub(crate) mod development;
 mod dice;
 mod encounter;
+mod endbook;
+pub(crate) use endbook::repair_ending_progress;
 mod exploration;
 pub use jiyuan_copper::{copper_command, CopperCommand};
 mod mercenary;

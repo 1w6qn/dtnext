@@ -339,7 +339,10 @@ pub fn prepare(
         .and_then(|rlv2| rlv2.get_mut("outer"))
         .and_then(Value::as_object_mut)
     {
-        for theme in themes.values_mut() {
+        for (theme_id, theme) in themes {
+            if let Some(package) = package {
+                crate::rlv2::repair_ending_progress(package, theme_id, theme);
+            }
             if let Some(grades) = theme
                 .pointer_mut("/challenge/grade")
                 .and_then(Value::as_object_mut)
