@@ -20,7 +20,7 @@ F8 →「日常」→「MAA 集成」。公招提示和作业统一由 `maa` 管
 Recruit 仍不自动确认刷新或加急，不自动跳过收取演出；Award 无全部活动奖励扫描；
 Depot／OperBox 不保证上游 GUI 或第三方 JSON 格式一致；
 Copilot 仍遵循下文支持范围。
-Infrast 尚无智能排班、自动切房或换配方。未实现 StartUp、CloseDown、Roguelike、Reclamation、StrongholdProtocol、
+Infrast 尚无智能排班、自动切房或换配方。未实现 StartUp、Roguelike、Reclamation、StrongholdProtocol、
 SSSCopilot、ParadoxCopilot、SingleStep、Custom、VideoRecognition。
 没有接入 OCR、ADB 或坐标点击作为回退。
 
@@ -183,6 +183,12 @@ MAA 坐标 `[x,y]` 固定映射为原生 `row = height - 1 - y, col = x`，不�
 默认每 50 ms 使用现有战斗帧驱动检查一次，可设置为 25–250 ms；菜单流程每 200 ms 调度，界面查找有缓存。
 只对作业候选干员建立临时卡片模型，不每帧遍历全部干员；没有额外安装游戏 Update hook。
 作业子页仅可见时每秒刷新文本，隐藏后停止界面刷新。
+
+## 游戏关停（CloseDown）
+
+复用 [MAA 关停任务的客户端类型](https://docs.maa.plus/zh-tw/protocol/#closedown)：`enable:false` 或未指定 `client_type` 时跳过。通过 `maa_task` 调用 `{"task":"CloseDown","client_type":"Official","confirm":true}` 显式排程，省略 `confirm` 只预检。F8 的 MAA 设置中，先点「准备退出游戏」，10 秒内点「确认退出游戏」；也可查看状态或取消尚未提交的退出。
+
+仅在已连接的匹配客户端处于稳定主页、无弹窗且没有 MAA 任务运行时接受操作。Windows 识别国服官方 PC 客户端；Android 按当前应用包名识别，绝不查找或关闭其他进程。排程后等待约 2 秒并重查上下文，然后只调用一次 Unity 原生退出，不关闭模拟器、不结束进程、不自动重试。API 可用 `action:"status"` 或 `action:"stop"`；`requested` 表示已尝试提交，进程是否退出由外部调用方确认。
 
 ## 主页主题（SwitchTheme）
 

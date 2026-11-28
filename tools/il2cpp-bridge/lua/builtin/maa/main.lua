@@ -1,7 +1,7 @@
 -- Native MAA integration. The old modules are subcomponents, not plugins.
 local B=DTNEXT_BATTLE
 local M={name='maa',enabled=false,intervalMs=200,options={}}
-local T=DTNEXT_MAA_THEME
+local T,D=DTNEXT_MAA_THEME,DTNEXT_MAA_CLOSE
 local C,R,F,Q,S,V,I=DTNEXT_MAA_COPILOT,DTNEXT_MAA_RECRUIT_VIEW,DTNEXT_MAA_FIGHT,DTNEXT_MAA_RECRUIT_BATCH,DTNEXT_MAA_MALL,DTNEXT_MAA_CREDIT,DTNEXT_MAA_INFRAST
 function M:configure(options)
   self.options=options
@@ -24,11 +24,15 @@ function M:disable()
   V.stop(self.credit)
   I.stop(self.infrast)
   if T then T.stop(self.theme) end
+  if D then D.stop(self.close) end
+  self.closeArm=nil
   -- Release both subcomponents even if the first reports a cleanup failure.
   local a,e=pcall(C.disable,C); local b,f=pcall(R.disable,R)
   if not a or not b then error(tostring(not a and e or f),0) end
 end
 function M:update()
+  if D then D.tick(self.close) end
+  if self:closeBusy() then return end
   F.tick(self.fight)
   S.tick(self.mall)
   V.tick(self.credit)
@@ -61,6 +65,7 @@ function M:view()
   result.credit=V.view(self.credit)
   result.infrast=I.view(self.infrast)
   if T then result.theme=T.view(self.theme) end
+  if D then result.close=D.view(self.close) end
   return result
 end
 function M:fightAction(action,times,stage,difficulty,dropTargets,pauseForSanity,medicine,batchSize)
@@ -88,6 +93,30 @@ function M:fightReport(offset,limit) return F.report(self.fight,offset,limit) en
 function M:recruitBusy() return Q.pending(self.recruit) end
 function M:recruitStatus() return Q.view(self.recruit) end
 function M:creditBusy() return S.pending(self.mall) or V.pending(self.credit) end
+function M:closeBusy()
+  return self.close and (self.close.status=='queued' or self.close.status=='requested')
+end
+function M:closeAction(action,client,enabled,confirm)
+  if not self.enabled then return nil,'请先启用 MAA 集成' end
+  if action=='status' then return D.view(self.close) end
+  if action=='stop' then
+    self.closeArm=nil; D.stop(self.close); return D.view(self.close)
+  end
+  if action~='start' then return nil,'未知关停操作' end
+  if enabled and client and client~='' then
+    local cp=C:view()
+    if self:themeBusy() or I.pending(self.infrast) or self:creditBusy() or self:recruitBusy()
+      or (self.mall and self.mall.inFlight)
+      or (self.fight and self.fight.status=='running') or cp.busy or cp.status=='running' or cp.status=='paused' then
+      return nil,'请先结束当前 MAA 任务并核对回执'
+    end
+    local progress=DTNEXT_MAA_PROGRESS
+    if progress and progress.status().status=='pending' then return nil,'请等待干员养成回执' end
+  end
+  local job=D.start(self.close,client,enabled,confirm)
+  if job.status=='queued' then self.close=job; self.closeArm=nil end
+  return D.view(job)
+end
 function M:themeBusy() return T and T.pending(self.theme) end
 function M:themeAction(action,names)
   if not self.enabled then return nil,'请先启用 MAA 集成' end
@@ -208,6 +237,27 @@ local function runTask(p)
 end
 function M:action(key,payload)
   if not self.enabled then return nil,'请先启用 MAA 集成' end
+  if key=='maaClosePrepare' or key=='maaCloseConfirm' or key=='maaCloseStop' or key=='maaCloseStatus' then
+    local result,err
+    if key=='maaClosePrepare' then
+      self.closeArm=nil
+      local client=D.client()
+      result,err=self:closeAction('start',client,true,false)
+      if result then
+        self.closeArm={client=client,expires=B.clock()+10}
+        return '请在 10 秒内点击「确认退出游戏」'
+      end
+    elseif key=='maaCloseConfirm' then
+      local arm=self.closeArm; self.closeArm=nil
+      if not arm or B.clock()>=arm.expires then return nil,'请先点击「准备退出游戏」' end
+      result,err=self:closeAction('start',arm.client,true,true)
+    else
+      result,err=self:closeAction(key=='maaCloseStop' and 'stop' or 'status')
+    end
+    if not result then return nil,err end
+    return result.message or (key=='maaCloseStop' and '已取消确认；没有关停排程' or '当前没有关停排程')
+  end
+  if self:closeBusy() then return nil,'已有游戏关停排程' end
   if key=='maaThemeSave' then
     local names=T.candidates(CS.UnityEngine.GUIUtility.systemCopyBuffer)
     local ok,err=DTNEXT_MANAGER:SetOption('maa','themeCandidates',table.concat(names,'\n'))
