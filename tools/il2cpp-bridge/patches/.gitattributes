@@ -1,2 +1,0 @@
-# Preserve exact line endings and legitimate blank context markers.
-*.patch -text -whitespace
