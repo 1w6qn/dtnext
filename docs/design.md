@@ -8,6 +8,22 @@
 - 玩家状态由所属分片独占。网络层负责协议和投递，规则层负责业务变更，分片协调状态发布与持久化。
 - 实时执行与 WAL 重放遵守同一业务语义。规则显式接收状态、内容包和业务时间，随机种子或结果可从 WAL 恢复。
 
+### 客户端设计取舍
+
+客户端的类型定义和调用点能说明它需要哪些输入、如何读取回包，但不能反推出官服的存储方式、随机权重或事务语义。以下以仓库现有的国服 2.7.91 专题核对为主，类型名用于在本地客户端参考树定位；不把反编译的类结构当作服务端实现模板。
+
+| 客户端设计与证据 | DoctorateNext 现状与取舍 |
+| --- | --- |
+| **活动公共生命周期 + 类型专属规则。** `ActivityTable.BasicData` 有 `startTime`、`endTime` 和 `rewardEndTime`；`ActivityDetailTable` 按活动类型提供独立数据。 | **优先补齐。** 现有 [常规活动](../crates/dtnext-rules/src/activities/default_activity.rs)已区分游玩和领奖，但各模块仍各自读时间字段（如 `act11d0`、`act38side`）。先提取只读的活动时间窗和关卡归属查询，让内容包字段的解析共用；具体入口决定校验哪段时间、是否有分期和例外。不要统一不同活动的解锁、发奖或存档。 |
+| **权威状态与一次性表现分开。** `PlayerInitResponse` 接收全量；`PlayerDeltaResponse` 分开承载 `modified/deleted` 和 `pushMessage`；`UIPushMessageHandler` 按路径分发通知。 | **已采用，值得收口。** [状态接口](data/02-player-state.md)计算 delta，`dnExt` 留在服务端。黑流树海的 [节点揭示](../crates/dtnext-rules/src/rlv2/blackstream/mechanics.rs)和[载具移动](../crates/dtnext-rules/src/rlv2/portal/grid.rs)仍分别拼接推送 JSON。可先把跨调用点复用的节点提示收口到少量类型化构造器，保持原路径、载荷、顺序与判定条件。重登只靠状态也能还原地图；不要把通知当存档或 WAL 的业务输入。 |
+| **共用流程 + 局部扩展。** 界园选择场景中，客户端的 `RoguelikeChoiceState._SelectChoice` 提交选项 ID，回包后从 `pending.scene` 读取后续；`RoguelikeModuleType` 表示主题模块，例如黑流树海的 `GRID_ZONE`、`WEATHER`、`SCRAP`。见[界园核对](research/rlv2-meta-flow.md#rl05-界园志异)。 | **沿用现有分层，不再加框架。** [规则门面](../crates/dtnext-rules/src/rlv2.rs)复用开局、移动、场景与结算；主题模块只管差异。以后新主题先找需要扩展的阶段；确有多处重复时，再提取窄接口。协议继续接受选项 ID，分岔、可用性判断和随机结果由服务端决定。客户端的战斗插件、UI 状态机不搬进规则层。 |
+| **时间快照 + 本地显示。** `PlayerBuildingManufacture` 给出 `lastUpdateTime`、`processPoint`、`saveTime` 等字段，`ManufactInfoViewModel` 另有面向目标时间的快照计算。 | **已采用。** [服务端时间推进](../crates/dtnext-rules/src/base/accrue/elapsed.rs)负责跨边界结算，客户端只需要基线和进度显示。换人、变速、停工等先结算到该边界，再切换条件；不照搬 UI 计时或以客户端进度发货，也不为显示逐秒写盘。 |
+| **内容版本与运行状态分离。** 客户端资源按 `resVersion` 取得清单和资源，活动表用稳定标识关联内容。 | **已采用。** [资源发布](resource-updates.md)区分客户端资源版本、发布 ID 和内容包 hash。以后对会跨重启恢复、且新包可能改变结果的长局命令，先确认可恢复的输入是原内容、必要快照还是已确定的结果，再选择最小持久化范围；不要因为客户端更新了资源就用新规则重算旧局，也不为所有模式一律保存整包。 |
+
+集成战略还应保持**确认已读、消费行动、结算发奖**的语义边界：`readEndingChange` 不替代 `gameSettle`，`nodeMission/closeTip` 不替代 `nodeMission/confirm`。后者开启独立领奖场景，而非关闭提示时直接发奖。若后续整理 [`selectChoice`](../crates/dtnext-rules/src/rlv2/choice.rs)，只把前置阻塞条件及其优先级提取到该流程的共用入口；当前从待处理列表定位场景，再按主题判断前方的招募券、远征、收藏品交换或通宝事件，不能改成一律只看队首，也不改存档字符串和事件索引。证据见[地区委托](research/rlv2-meta-flow.md)和[结局提示核对](research/rlv2-recruit-dice-shop.md)。
+
+建议实施顺序：先选两个结构相近的活动试用共用时间窗，验证开场、玩法关闭、领奖关闭及例外不变；再用黑流树海收口节点通知，核对回包和重登看到的地图一致。其余三项保留现有做法，等新增主题或跨版本恢复出现明确需求再改。验收重点是客户端可见行为和重放结果不变，而不是抽象覆盖了多少模块。
+
 ## 2. 分层架构
 
 | 职责 | 入口 |
