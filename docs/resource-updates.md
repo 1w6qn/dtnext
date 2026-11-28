@@ -147,3 +147,37 @@ data/resources/releases/<sha256>/
 实现时由 `dtnext-bin` 提供运行中资源视图和更新器调用入口，`dtnext-manage` 负责查询、更新任务状态和页面。内容读取沿用 `dtnext-data` 的包与索引接口，下载、缓存和原子发布继续由 `data-package` 负责。
 
 首版完成的判断依据是同一实例上的一次版本切换。管理员能在发布 A 中定位表记录、商品和卡池，触发更新到 B 后仍能查到 A 的生效数据，并看到 B 待重启。按现有方式重启并加载 B 后，页面应显示 B 的版本和相应内容。若更新失败，页面应给出失败原因以及仍在生效的发布 ID。
+
+## 客户端资源分发与历史配置
+
+资源分发默认关闭，不改变游戏 API 的路由、内容包或玩家状态。启用后，一个进程发布一个平台和地区的资源视图：
+
+- `GET/HEAD /assetbundle/official/{platform}/version`（也支持 `/config/prod/official/{platform}/version`）返回选定的客户端与资源版本。
+- `GET/HEAD /assetbundle/official/{platform}/assets/{resVersion}/hot_update_list.json` 返回该版本清单，同目录的 `.dat` 可按清单下载。支持整件下载、`HEAD` 和单段 `Range`；本地不匹配文件报错，不会从另一版本找同名文件。没有本地副本时从固定官方 CDN 请求对应平台和来源版本。历史清单存在不代表 CDN 仍留有全部 `.dat`。
+- 要让客户端使用本服务，客户端已信任的接入配置必须将资源 `hu` 和版本 `hv` 指向此入口。可选 `network_config` 指向已有的签名文件，服务原样提供给 `/config/prod/official/network_config`，不生成签名，也不替客户端修改信任。TLS 按现有接入/反代部署；现有 PC 本机接入脚本不重定向资源。旧版本若需要旧客户端或旧后端契约，必须另行匹配，不能靠热更降级可执行文件。
+
+将配置保存在主配置的 `[asset_distribution]`，或单独存为 TOML 并通过 `--asset-profile <路径>` 加载。后者覆盖主配置中的分发区段。通过 `--check-asset-distribution` 离线校验清单和补丁、显示将生效的版本；切换文件后重启服务生效。所有路径相对于进程工作目录。保持同一进程为同一地区和平台，Windows 仅支持国服。
+
+```toml
+mode = "patch"
+platform = "android"
+region = "cn"
+current_version = "26-11-13-06-37-23-89286612"
+
+[[patches]]
+version = "26-10-29-15-36-11-33649006"
+bundles = ["pkgrps/btl_pfb_fx_enemy_19.ab"]
+
+[[patches]]
+version = "26-11-06-12-56-09-07186384"
+bundles = ["pkgrps/btl_pfb_fx_enemy_19.ab", "pkgrps/btl_pfb_fx_enemy_20.ab"]
+
+[snapshots."26-11-13-06-37-23-89286612"]
+client_version = "2.7.91"
+```
+
+在该配置里，`history_root` 默认为 `data/resource-cache/resource-history`，清单默认取 `<根目录>/<Android|IOS|Windows>/<CN|EN|JP|KR|TC>/<版本>/hot_update_list.json`。每个 `[snapshots."<版本>"]` 也可指定 `manifest` 和可选 `asset_dir`（应为该版本原始 `.dat` 的只读目录；同名副本需与官方清单相符）。`client_version` 对选定版本必填；当前国服 Windows 若使用已校验的 `[resource_update]` 发布，其 `current_version`、清单和客户端版本可以从发布推导。
+
+- **当前版**：`mode = "current"`，填写 `current_version` 和对应快照，不填 `patches`。
+- **历史版**：`mode = "historical"`，填写 `historical_version` 和对应快照，不填 `patches`。原始清单不改写。
+- **多版补丁**：`mode = "patch"`，保留当前版入口及资源索引，按 `[[patches]]` 顺序替换列出的同名独立 bundle，后列覆盖先列。不填某层的 bundles 时，自动选取该层相对当前版有差异的兼容同名项；没有可用差异则拒绝启用。变更后的清单公布稳定的派生版本，每个替换项跟随自己的历史来源；同一客户端仍可取得配置中声明的原始版本 URL。只接受相同清单格式、当前索引已可寻址、且双方都未打进大包的相容条目。不会合并或重签 `.idx`，也不会自动移植旧活动、业务数据、新名字或大包里的条目。混合版本即使能分发，也不等于通过游戏内资源依赖验证。

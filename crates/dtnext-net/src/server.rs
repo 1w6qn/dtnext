@@ -144,16 +144,28 @@ pub async fn serve(
     listener: TcpListener,
     clock: Clock,
     state: Arc<ServerState>,
+    assets: Option<Arc<crate::assets::Distribution>>,
 ) -> std::io::Result<()> {
     loop {
         let (stream, peer) = listener.accept().await?;
         let io = TokioIo::new(stream);
         let clock = clock;
         let state = Arc::clone(&state);
+        let assets = assets.clone();
         tokio::spawn(async move {
             let service = service_fn(move |req| {
                 let state = Arc::clone(&state);
-                async move { handle(req, clock, state).await }
+                let assets = assets.clone();
+                async move {
+                    if let Some(assets) = assets {
+                        if let Some(response) = assets.route(&req).await {
+                            return Ok(response);
+                        }
+                    }
+                    handle(req, clock, state).await.map(|response| {
+                        response.map(|body| body.map_err(|never| match never {}).boxed_unsync())
+                    })
+                }
             });
             if let Err(err) = hyper::server::conn::http1::Builder::new()
                 .keep_alive(true)

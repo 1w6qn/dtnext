@@ -505,6 +505,7 @@ dependencies = [
  "dtnext-state",
  "dtnext-store",
  "tokio",
+ "toml",
  "tracing",
  "tracing-subscriber",
 ]
@@ -569,6 +570,7 @@ dependencies = [
 name = "dtnext-net"
 version = "0.1.0"
 dependencies = [
+ "anyhow",
  "base64 0.22.1",
  "bytes",
  "dtnext-contract",
@@ -578,6 +580,7 @@ dependencies = [
  "dtnext-social",
  "dtnext-store",
  "flate2",
+ "futures-util",
  "http",
  "http-body-util",
  "hyper",

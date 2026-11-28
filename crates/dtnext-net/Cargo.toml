@@ -11,7 +11,9 @@ http = { workspace = true }
 hyper = { workspace = true }
 hyper-util = { workspace = true }
 http-body-util = { workspace = true }
-tokio = { workspace = true, features = ["io-util"] }
+tokio = { workspace = true, features = ["io-util", "fs"] }
+futures-util = { version = "0.3", default-features = false }
+anyhow = { workspace = true }
 rand = { workspace = true }
 tracing = { workspace = true }
 dtnext-core = { path = "../dtnext-core" }

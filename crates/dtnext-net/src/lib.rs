@@ -4,6 +4,7 @@
 //! 每请求投递到 uid 所属分片，重响应在分片线程完成。
 
 pub mod arkhub;
+pub mod assets;
 pub mod autochess;
 pub mod capture;
 pub mod enemy_duel;
