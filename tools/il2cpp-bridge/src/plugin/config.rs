@@ -17,6 +17,7 @@ pub fn defaults() -> Value {
         "battle":{"enabled":true},
         "battle-tools":{"enabled":false,"showTime":true,"allow3x":false,"allow16x":false},
         "enemy-inspector":{"enabled":false,"showRoute":true,"highlight":true,"refreshMs":100},
+        "battle-camera":{"enabled":false,"cameraSpeedPercent":100},
         "battle-truth":{"enabled":false,"snapshots":false,"tickInterval":30,"maxUnits":256},
         "battle-rng":{"enabled":false,"rngStream":"important","rngMode":"double","rngCount":8,
             "rngProbabilityPercent":50,"rngRangeMin":0,"rngRangeMax":100,"rngAdvanceCount":1,"rngAllowEdit":false},
@@ -48,7 +49,7 @@ fn valid(id: &str, key: &str, value: &Value) -> bool {
             "unity-log" | "enemy-hp" | "friend-login-time" | "frame-rate" | "battle"
             | "battle-tools" | "enemy-inspector" | "battle-truth" | "postprocess"
             | "network-monitor" | "battle-training" | "recruit-helper" | "battle-rng"
-            | "battle-copilot" | "local-service" | "stronghold-helper",
+            | "battle-copilot" | "battle-camera" | "local-service" | "stronghold-helper",
             "enabled",
         ) => value.is_boolean(),
         ("local-service", "port") => number(1024, 65535, 1),
@@ -95,6 +96,7 @@ fn valid(id: &str, key: &str, value: &Value) -> bool {
         ("recruit-helper", "fontSize") => number(12, 22, 2),
         ("recruit-helper", "maxRows") => number(1, 4, 1),
         ("enemy-inspector", "refreshMs") => number(50, 500, 50),
+        ("battle-camera", "cameraSpeedPercent") => number(25, 300, 25),
         ("battle-truth", "tickInterval") => number(10, 300, 10),
         ("battle-truth", "maxUnits") => number(64, 1024, 64),
         ("postprocess", "intensity") => number(1, 10, 1),
@@ -181,6 +183,7 @@ impl Store {
                 "battle-training",
                 "battle-rng",
                 "battle-copilot",
+                "battle-camera",
             ] {
                 *section(&mut candidate, child).unwrap() =
                     section(&mut defaults(), child).unwrap().clone();
@@ -208,6 +211,7 @@ fn merge(input: Value) -> Result<Value> {
         "battle-training",
         "battle-rng",
         "battle-copilot",
+        "battle-camera",
         "postprocess",
         "network-monitor",
         "recruit-helper",

@@ -239,6 +239,20 @@ pub fn battle_input() -> serde_json::Value {
         }
     }
     value["left"] = InputState::pressed(VK_LBUTTON).into();
+    let p = InputState::pressed;
+    let clean = ![0x11, 0x12, 0x5b, 0x5c].into_iter().any(p); // Ctrl/Alt/Win
+    let fast = p(0x10);
+    if clean {
+        value["camera"] = serde_json::json!({
+            "toggle": !fast && p(0x79), "reset": !fast && p(0x24),
+            "movement": true, "fast": fast,
+            "forward": p(0x68), "back": p(0x62), "left": p(0x64), "right": p(0x66),
+            "up": p(0x69), "down": p(0x63),
+            "pitchUp": p(0x26), "pitchDown": p(0x28), "yawLeft": p(0x25), "yawRight": p(0x27),
+            "rollLeft": p(0x67), "rollRight": p(0x61),
+            "zoomIn": p(0x6b), "zoomOut": p(0x6d),
+        });
+    }
     value
 }
 
