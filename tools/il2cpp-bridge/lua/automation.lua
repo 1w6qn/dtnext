@@ -927,6 +927,13 @@ handlers.maa_task=function(p)
   if not plugin('maa','action').enabled then fail('MAA integration is disabled') end
   local task=p.task
   if task=='Fight' then
+    if p.action=='report' then
+      fields(p,{task=true,action=true,offset=true,limit=true})
+      local item=plugin('maa','fightReport')
+      local result=item:fightReport(integer(p.offset,0,99,'offset',0),integer(p.limit,1,5,'limit',5))
+      if not result then fail('没有可导出的刷关任务') end
+      return result
+    end
     if p.action=='start' then fields(p,{task=true,action=true,times=true,stage=true,stageDifficulty=true,drops=true,pauseForSanity=true,medicine=true,batchSize=true})
     else fields(p,{task=true,action=true}) end
     local times=integer(p.times,1,99,'times')

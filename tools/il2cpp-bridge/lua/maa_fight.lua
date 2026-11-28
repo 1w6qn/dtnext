@@ -56,7 +56,7 @@ end
 function F.start(times,stage,difficulty,dropTargets,pauseForSanity,medicine,batchSize)
   if type(times)~='number' or times~=math.floor(times) or times<1 or times>99 then fail('原生代理次数必须为 1～99') end
   local j={status='running',completed=0,total=times,nav=DTNEXT_MAA_NAVIGATION.new(),
-    batchSize=batchSize or 1,pauseForSanity=pauseForSanity==true,sanityPrompts=0,dropTargets=dropTargets,dropCounts={},dropKinds=0,dropReadFailures=0,seen={}}
+    batchSize=batchSize or 1,pauseForSanity=pauseForSanity==true,sanityPrompts=0,dropTargets=dropTargets,dropCounts={},dropKinds=0,dropReadFailures=0,seen={},settlements=B.array()}
   if medicine then
     j.medicine=medicine
     j.medicineAccount=DTNEXT_MAA_MALL.session()
@@ -313,7 +313,13 @@ local function step(j)
     if c.screen~='result' then return end
     verifyReplay(j,c)
     if c.resultPending then return end
-    if c.result~='victory' then fail('原生代理未获胜，已停止') end
+    if c.result~='victory' then
+      if c.result=='defeat' then
+        j.settlements[#j.settlements+1]={index=#j.settlements+1,result='defeat',plannedRounds=j.batch or 1,
+          confirmedRounds=0,completedAfter=j.completed,returnedFromSettlement=false}
+      end
+      fail('原生代理未获胜，已停止')
+    end
     j.pendingRounds=settledRounds(j,c)
     j.pendingDrops,j.pendingDropError=nativeDrops(c.resultToken)
     j.ticket={resultToken=c.resultToken}
@@ -331,6 +337,9 @@ local function step(j)
       j.completed=j.completed+confirmed; j.seen[j.battleId]=true; j.battleId=nil
       j.lastBatchRounds=confirmed
       local read=recordDrops(j)
+      j.settlements[#j.settlements+1]={index=#j.settlements+1,result='victory',plannedRounds=j.batch or 1,
+        confirmedRounds=confirmed,completedAfter=j.completed,returnedFromSettlement=true,
+        dropsVerified=read,drops=j.lastDrops,dropError=j.lastDropError}
       if confirmed<(j.batch or 1) then
         j.stopReason='partial_batch'; fail('原生连战只确认了部分场次；未继续开战')
       end
@@ -377,6 +386,17 @@ function F.view(j)
     message=j.message,stageId=j.stageId,difficulty=j.difficulty,automaticSelection=j.selection~=nil,batchSize=j.batchSize,currentBatch=j.batch,lastBatchRounds=j.lastBatchRounds,
     stopReason=j.stopReason,pauseForSanity=j.pauseForSanity,sanityPrompts=j.sanityPrompts,medicineUsed=j.medicineUsed,medicineLimit=j.medicine and j.medicine.maxUses,drops=lines(j.dropCounts),lastDrops=j.lastDrops,dropReadFailures=j.dropReadFailures,
     lastDropError=j.lastDropError,dropTargets=targets} or {status='idle'}
+end
+function F.report(j,offset,limit)
+  local rows=B.array()
+  if not j then return nil end
+  local n=#j.settlements
+  local last=math.min(n,offset+limit)
+  for i=offset+1,last do rows[#rows+1]=j.settlements[i] end
+  local job=F.view(j)
+  job.lastDrops=nil; job.message=nil -- Native exceptions may contain internal request details.
+  return {version=1,source='native_fight',job=job,rows=rows,totalBatches=n,offset=offset,
+    nextOffset=last<n and last or nil}
 end
 DTNEXT_MAA_FIGHT=F
 return F
