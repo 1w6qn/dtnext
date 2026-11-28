@@ -21,7 +21,7 @@ Recruit 仍不自动确认刷新或加急，不自动跳过收取演出；Award 
 Depot／OperBox 不保证上游 GUI 或第三方 JSON 格式一致；
 Copilot 仍遵循下文支持范围。
 Infrast 尚无智能排班、自动切房或换配方。未实现 StartUp、CloseDown、Roguelike、Reclamation、StrongholdProtocol、
-SSSCopilot、ParadoxCopilot、SwitchTheme、SingleStep、Custom、VideoRecognition。
+SSSCopilot、ParadoxCopilot、SingleStep、Custom、VideoRecognition。
 没有接入 OCR、ADB 或坐标点击作为回退。
 
 
@@ -183,6 +183,14 @@ MAA 坐标 `[x,y]` 固定映射为原生 `row = height - 1 - y, col = x`，不�
 默认每 50 ms 使用现有战斗帧驱动检查一次，可设置为 25–250 ms；菜单流程每 200 ms 调度，界面查找有缓存。
 只对作业候选干员建立临时卡片模型，不每帧遍历全部干员；没有额外安装游戏 Update hook。
 作业子页仅可见时每秒刷新文本，隐藏后停止界面刷新。
+
+## 主页主题（SwitchTheme）
+
+与 [MAA 原任务](https://docs.maa.plus/en-us/manual/introduction/switch-theme.html) 一样，可设一个或多个候选名：每次随机选一个，没设则跳过。这里只用游戏的原生主题模型和编辑面板，不用 OCR 或截图。支持精确的名称或 ID，重名时要求用 ID，不会解锁、购买或误选其他主题。
+
+F8 的 MAA 设置中可从剪贴板保存候选（每行一个），然后执行、查看结果或停止。已打开游戏的主题面板时可复制原生目录。API `maa_task` 使用 `task:"SwitchTheme"`，`action` 为 `start`、`list`、`status`、`stop`；`start` 可用 `themes:["主题名","tm_rhodes_day"]` 临时覆盖保存的配置。
+
+任务从主页或支持的普通游戏页面进入当前助理预设的主题面板，确认一次，等待已保存的主题 ID 更新，再经原生界面返回主页。没有候选、目标已应用、未解锁、正在其他 MAA 任务、预览页、超时和中途取消均分别处理。停止只阻止后续动作，不能撤回已交给游戏的提交。不从登录、战斗或未知编辑页强制切换，也不在别的任务失败后擅自切回默认主题。
 
 ## 明确限制
 

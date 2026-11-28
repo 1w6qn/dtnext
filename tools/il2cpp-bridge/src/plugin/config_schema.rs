@@ -5,6 +5,9 @@ pub(super) const FORMAT: u64 = 1;
 
 enum Rule {
     Bool(bool),
+    Text {
+        max_bytes: usize,
+    },
     Int {
         default: i64,
         min: i64,
@@ -26,6 +29,7 @@ impl Field {
     pub fn default(&self) -> Value {
         match self.rule {
             Rule::Bool(value) => value.into(),
+            Rule::Text { .. } => "".into(),
             Rule::Int { default, .. } => default.into(),
             Rule::Choice { default, .. } => default.into(),
         }
@@ -34,6 +38,11 @@ impl Field {
     pub fn accepts(&self, value: &Value) -> bool {
         match self.rule {
             Rule::Bool(_) => value.is_boolean(),
+            Rule::Text { max_bytes } => value.as_str().is_some_and(|s| {
+                s.len() <= max_bytes
+                    && s.chars()
+                        .all(|c| !c.is_control() || matches!(c, '\n' | '\r'))
+            }),
             Rule::Int { min, max, step, .. } => value
                 .as_i64()
                 .is_some_and(|n| (min..=max).contains(&n) && (n - min) % step == 0),
@@ -45,6 +54,9 @@ impl Field {
         let default = self.default();
         match self.rule {
             Rule::Bool(_) => json!({"type":"bool","default":default}),
+            Rule::Text { max_bytes } => {
+                json!({"type":"text","default":default,"maxBytes":max_bytes})
+            }
             Rule::Int { min, max, step, .. } => {
                 json!({"type":"int","default":default,"min":min,"max":max,"step":step})
             }
@@ -182,6 +194,10 @@ pub(super) const GROUPS: &[(&str, &[Field])] = &[
             b!("copilotEnabled", false),
             b!("recruitOverlay", true),
             i!("fightTimes", 1, 1, 99, 1),
+            Field {
+                key: "themeCandidates",
+                rule: Rule::Text { max_bytes: 2048 },
+            },
             i!("maaIntervalMs", 50, 25, 250, 25),
             i!("maaWaitTimeoutSeconds", 300, 0, 3600, 30),
             b!("maaAutoSquad", true),

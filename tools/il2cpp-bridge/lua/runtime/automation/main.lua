@@ -998,6 +998,16 @@ handlers.maa_task=function(p)
   if type(p)~='table' then fail('parameters must be an object') end
   if not plugin('maa','action').enabled then fail('MAA integration is disabled') end
   local task=p.task
+  local maa=plugin('maa','action')
+  if task=='SwitchTheme' then
+    local action=p.action or 'start'
+    if action=='start' then fields(p,{task=true,action=true,themes=true})
+    else fields(p,{task=true,action=true}) end
+    local result,err=safeCall('native SwitchTheme',maa.themeAction,maa,action,p.themes)
+    if not result then fail(err or 'native SwitchTheme rejected') end
+    return result
+  end
+  if maa:themeBusy() then fail('请先停止主页主题任务') end
   if task=='Fight' then
     if p.action=='report' then
       fields(p,{task=true,action=true,offset=true,limit=true})
