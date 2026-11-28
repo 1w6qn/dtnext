@@ -402,8 +402,7 @@ cargo run -q -p il2cpp-bridge -- lua-uninstall
    回调里 `rcx` 就是 `LuaEnv`，读出 `lua_State*`；
 3. 队列里的源码在主线程用 `luaL_loadbufferx` + `lua_pcallk` 执行（`xlua.dll` 导出）——
    `lua_State` 同时只允许一个线程碰，所以绝不从管道线程直接调；
-4. 结果（栈顶返回值字符串化）与错误（`lua_tolstring` 的错误串）进插件事件环，
-   Lua 错误通过事件报告；`lua-uninstall` 停止投递并撤销该运行时拥有的全部原生回调。
+4. Lua 结果与错误进入插件事件环。`lua-uninstall` 先在游戏主线程停用插件、关闭叠加层，再停止投递并撤销该运行时拥有的原生回调。清理失败或超时会返回错误并保留主线程调度。已经开始本地登录时，需正常退出客户端以结束该会话。
 
 初始化标记保存在各 LuaEnv 内；新状态或显式重装会重新注册 API/插件，协程注册归一到
 同一 Lua 主状态。共享运行时不依赖叠加层，`DTNEXT_OVERLAY=0` 不会加载画布脚本。
@@ -475,7 +474,7 @@ ObjectTranslatorPool.Find 获取当前 Lua 状态的 translator，并使用精�
 | `enemy_hp_uninstall` | — | 卸载敌方血量 hook、恢复入口字节，返回 `{restored,patched,failed}` |
 | `lua_eval` | `code`,`chunk?`,`now?`,`object?` | 队列执行 Lua（`now=true` 时在调用线程立即执行，仅独立宿主调试）；返回 `{mode,pending}` 或 `{mode,results}` |
 | `lua_status` | — | `{installed,hookCode,luaEnv,luaState,executed,ticks,failed,pending,dropped,lastError}`；installed 核对实际原生回调 |
-| `lua_uninstall` | — | 停止投递、撤销 Lua 拥有的 Tick/插件 hook 并清空队列，保留其他 hook，返回 `{restored}` |
+| `lua_uninstall` | — | 主线程停用插件并关闭叠加层，随后清空队列并撤销 Lua 所属的原生 hook，返回 `{restored}` |
 | `trace_hooks` | — | 列出当前所有 trace hook：`{count, hooks:[{code,label,trampoline,originalBytes,callOriginal}]}`（unity-log / enemy-hp / lua / capture-this 可同时存在） |
 | `trace_unhook_all` | — | 摘掉全部 trace hook、恢复所有入口字节，返回 `{restored}` |
 | `overlay` | — | 叠加层状态：`{enabled,fed,pulses,script,error}`（独立宿主/`DTNEXT_OVERLAY=0` 时 `enabled=false`） |

@@ -55,11 +55,19 @@ local function built()
   return alive(M.font) and alive(M.displayFont) and alive(M.numberFont)
 end
 
-local function discard(root)
-  if M.CancelHotkey then pcall(M.CancelHotkey,M) end
-  if M.CloseMaaImport then pcall(M.CloseMaaImport,M) end
-  M.editor=nil
+local function discard(root,checked)
+  local function cleanup(action,...)
+    if checked then action(...) else pcall(action,...) end
+  end
+  if M.CancelHotkey then cleanup(M.CancelHotkey,M) end
+  if M.CloseMaaImport then cleanup(M.CloseMaaImport,M) end
   root = root or M.root
+  if alive(root) then
+    -- Destroy 延迟到帧末，先隐藏并停止根画布接收点击。
+    cleanup(function() root:SetActive(false) end)
+    cleanup(function() CS.UnityEngine.Object.Destroy(root) end)
+  end
+  M.editor=nil
   for _, key in ipairs(UI_FIELDS) do M[key] = nil end
   pages:clear()
   M.categoryButtons={}
@@ -67,11 +75,11 @@ local function discard(root)
   M.drag = nil
   M.launcher=nil; M.launcherRect=nil; M.touchFinger=nil; M.touchGesture=nil; M.touchWait=true; M.touchBounds=nil; M.touchScale=nil
   M.alpha = 0
-  if root ~= nil then
-    -- Destroy 延迟到帧末，先隐藏，避免同一帧重建时叠两份。
-    pcall(function() root:SetActive(false) end)
-    pcall(function() CS.UnityEngine.Object.Destroy(root) end)
-  end
+end
+
+function M:Destroy()
+  discard(nil,true)
+  M.visible=false
 end
 
 -- 中文正文优先用游戏主 UI 字体（Noto Sans Hans）；英文标题与数字借用游戏自己的

@@ -12,7 +12,14 @@ local function dependant(self,id)
   return found
 end
 
-function M:StopLocalPlugins()
+local function run(plugin, method)
+  local ok, result, reason=pcall(plugin[method],plugin)
+  if not ok then return false,tostring(result) end
+  if result==false then return false,tostring(reason or method..' refused') end
+  return true
+end
+
+function M:StopLocalPlugins(strict)
   while next(self.localPlugins) do
     local leaf
     for id in pairs(self.localPlugins) do
@@ -21,10 +28,44 @@ function M:StopLocalPlugins()
     -- The normal load path cannot create a cycle. Do not loop if trusted code altered the registry.
     leaf=leaf or next(self.localPlugins)
     local old=self.localPlugins[leaf]
-    local ok,err=pcall(old.instance.stop,old.instance)
-    if not ok and dtnext.emit then dtnext.emit(leaf,'error',tostring(err)) end
+    local ok,err=run(old.instance,'stop')
+    if not ok then
+      if strict then return false,leaf..': '..err end
+      if dtnext.emit then dtnext.emit(leaf,'error',err) end
+    end
     self.localPlugins[leaf]=nil
+    self.revision=self.revision+1
   end
+  return true
+end
+
+function M:Shutdown()
+  local plugins=DTNEXT_PLUGINS or {}
+  local failures=self.shutdownFailures or {}
+  self.shutdownFailures=failures
+  local function disable(id)
+    local plugin=plugins[id]
+    if not plugin or not (plugin.enabled or plugin.installed or failures[id]) then return true end
+    local ok,err=run(plugin,'disable')
+    failures[id]=not ok or nil
+    if not ok then return false,id..': '..err end
+    return true
+  end
+  -- A local session cannot safely switch its routes after login starts.
+  local ok,err=disable('local-service')
+  if not ok then return false,err end
+  ok,err=self:StopLocalPlugins(true)
+  if not ok then return false,err end
+  local errors={}
+  for _,def in ipairs(self.catalog) do
+    if def.id~='local-service' then
+      ok,err=disable(def.id)
+      if not ok then errors[#errors+1]=err end
+    end
+  end
+  self:RefreshFrames()
+  if #errors>0 then return false,table.concat(errors,'; ') end
+  return true
 end
 
 local function base_id(id)
@@ -34,12 +75,6 @@ local function local_id(id)
   if not base_id(id) or not id:match('^local%-') or #id<=6 then return false end
   for _,def in ipairs(M.catalog) do if def.id==id then return false end end
   return not (DTNEXT_PLUGINS or {})[id] and not M:Get(id)
-end
-local function run(plugin, method)
-  local ok, result, reason=pcall(plugin[method],plugin)
-  if not ok then return false,tostring(result) end
-  if result==false then return false,tostring(reason or method..' refused') end
-  return true
 end
 local function changed(self)
   self.revision=self.revision+1

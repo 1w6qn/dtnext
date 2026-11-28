@@ -24,7 +24,7 @@
 use std::collections::{HashMap, VecDeque};
 use std::ffi::{c_char, c_int, c_void, CStr, CString};
 use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering};
-use std::sync::{Arc, Mutex, OnceLock};
+use std::sync::{Arc, Condvar, Mutex, OnceLock};
 use std::time::{Duration, Instant};
 
 use anyhow::{anyhow, bail, Context, Result};
@@ -104,14 +104,17 @@ static LAST_ERROR: Mutex<Option<String>> = Mutex::new(None);
 static QUEUE: Mutex<VecDeque<Job>> = Mutex::new(VecDeque::new());
 static LAST_PLUGIN_UPDATE: Mutex<Option<Instant>> = Mutex::new(None);
 static CONTROL: Mutex<()> = Mutex::new(());
+static UNINSTALLING: Mutex<()> = Mutex::new(());
 static RUNNING: AtomicBool = AtomicBool::new(false);
 static GENERATION: AtomicU64 = AtomicU64::new(1);
 static ACTIVE_STATE: AtomicUsize = AtomicUsize::new(0);
+static LUA_STARTED: AtomicBool = AtomicBool::new(false);
 static BINDING_ID: AtomicU64 = AtomicU64::new(1);
 static DROPPED: AtomicU64 = AtomicU64::new(0);
 static EVERY_FRAME: AtomicBool = AtomicBool::new(false);
 
 enum Job {
+    Shutdown(Arc<ShutdownRequest>),
     Automation {
         id: u64,
     },
@@ -128,6 +131,21 @@ enum Job {
         battle_time: Option<f64>,
         args: [CapturedArg; 4],
     },
+}
+
+#[derive(Default)]
+struct ShutdownRequest {
+    progress: Mutex<ShutdownProgress>,
+    ready: Condvar,
+}
+
+#[derive(Default)]
+enum ShutdownProgress {
+    #[default]
+    Queued,
+    Started,
+    Finished(Result<()>),
+    Cancelled,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -562,6 +580,9 @@ fn set_last_error(text: Option<String>) {
 /// `Tick` 入口地址。
 pub fn install(call_original: bool) -> Result<Option<u64>> {
     let _control = CONTROL.lock().unwrap_or_else(|poison| poison.into_inner());
+    if UNINSTALLING.try_lock().is_err() {
+        bail!("Lua 运行时正在卸载");
+    }
     let existing = HOOK_CODE.load(Ordering::SeqCst) as u64;
     if existing != 0 && super::trace_hook_matches(existing, tick_callback) {
         RUNNING.store(true, Ordering::SeqCst);
@@ -706,8 +727,28 @@ pub fn eval_now(env: Ptr, code: &str, chunk: &str) -> Result<Vec<String>> {
     exec_on_state(state, code, chunk)
 }
 
-/// 卸载 hook 并清空队列（不关 Lua 状态、不影响游戏）。
+/// 在游戏主线程清理 Lua 插件，随后撤销原生 hook。
 pub fn uninstall() -> Result<bool> {
+    let _uninstalling = UNINSTALLING
+        .try_lock()
+        .map_err(|_| anyhow!("Lua 运行时正在卸载"))?;
+    let shutdown = {
+        let _control = CONTROL.lock().unwrap_or_else(|poison| poison.into_inner());
+        if RUNNING.load(Ordering::SeqCst) && !stop_before_lua_start() {
+            let request = Arc::new(ShutdownRequest::default());
+            QUEUE
+                .lock()
+                .unwrap_or_else(|poison| poison.into_inner())
+                .push_front(Job::Shutdown(Arc::clone(&request)));
+            Some(request)
+        } else {
+            None
+        }
+    };
+    // 插件的 disable 会调用需要 CONTROL 的原生 API。
+    if let Some(request) = shutdown {
+        wait_for_shutdown(&request)?;
+    }
     let _control = CONTROL.lock().unwrap_or_else(|poison| poison.into_inner());
     let code = HOOK_CODE.load(Ordering::SeqCst) as u64;
     let frame = FRAME_CODE.load(Ordering::SeqCst) as u64;
@@ -724,7 +765,7 @@ pub fn uninstall() -> Result<bool> {
         .collect();
     invalidate_runtime();
     let mut restored = false;
-    let mut failure = None;
+    let mut failures = Vec::new();
     for target in owned
         .into_iter()
         .chain((code != 0 && super::trace_hook_matches(code, tick_callback)).then_some(code))
@@ -732,13 +773,107 @@ pub fn uninstall() -> Result<bool> {
     {
         match unhook_trace_hook(target) {
             Ok(value) => restored |= value,
-            Err(err) => failure = Some(err),
+            Err(err) => {
+                // Keep the addresses of driver hooks whose restoration can be retried.
+                if target == code {
+                    HOOK_CODE.store(code as usize, Ordering::SeqCst);
+                }
+                if target == frame {
+                    FRAME_CODE.store(frame as usize, Ordering::SeqCst);
+                }
+                failures.push(format!("{target:#x}：{err:#}"));
+            }
         }
     }
-    if let Some(err) = failure {
-        return Err(err);
+    if !failures.is_empty() {
+        bail!("Lua 调度已停止，以下原生 hook 未撤销：{}", failures.join("；"));
     }
     Ok(restored)
+}
+
+fn stop_before_lua_start() -> bool {
+    if IN_CALLBACK.swap(true, Ordering::SeqCst) {
+        return false;
+    }
+    // A disposed LuaEnv can leave Unity objects behind. Only skip cleanup if
+    // this generation has never entered a Lua state.
+    let can_stop = !LUA_STARTED.load(Ordering::SeqCst);
+    if can_stop {
+        RUNNING.store(false, Ordering::SeqCst);
+    }
+    IN_CALLBACK.store(false, Ordering::SeqCst);
+    can_stop
+}
+
+fn wait_for_shutdown(request: &Arc<ShutdownRequest>) -> Result<()> {
+    let progress = request.progress.lock().unwrap_or_else(|p| p.into_inner());
+    let (mut progress, _) = request
+        .ready
+        .wait_timeout_while(progress, Duration::from_secs(3), |value| {
+            matches!(value, ShutdownProgress::Queued | ShutdownProgress::Started)
+        })
+        .unwrap_or_else(|p| p.into_inner());
+    let result = std::mem::replace(&mut *progress, ShutdownProgress::Cancelled);
+    drop(progress);
+    match result {
+        ShutdownProgress::Finished(result) => {
+            result.context("Lua 主线程清理失败，原生 hook 仍在运行")
+        }
+        ShutdownProgress::Started => {
+            bail!("Lua 主线程清理超时，清理可能仍在进行，原生 hook 仍在运行");
+        }
+        ShutdownProgress::Queued | ShutdownProgress::Cancelled => {
+            QUEUE
+                .lock()
+                .unwrap_or_else(|p| p.into_inner())
+                .retain(|job| !matches!(job, Job::Shutdown(queued) if Arc::ptr_eq(queued, request)));
+            bail!("未等到有效 LuaEnv 执行主线程清理，原生 hook 仍在运行");
+        }
+    }
+}
+
+fn shutdown_on_main_thread(state: LuaState, request: &ShutdownRequest) -> bool {
+    {
+        let mut progress = request.progress.lock().unwrap_or_else(|p| p.into_inner());
+        if !matches!(*progress, ShutdownProgress::Queued) {
+            return false;
+        }
+        *progress = ShutdownProgress::Started;
+    }
+    let result = if ACTIVE_STATE.load(Ordering::SeqCst) != state as usize {
+        Err(anyhow!("当前帧的 LuaEnv 已更换，请重试"))
+    } else {
+        cleanup_lua(state)
+    };
+    let mut progress = request.progress.lock().unwrap_or_else(|p| p.into_inner());
+    if matches!(*progress, ShutdownProgress::Started) {
+        if result.is_ok() {
+            RUNNING.store(false, Ordering::SeqCst);
+        }
+        *progress = ShutdownProgress::Finished(result);
+        request.ready.notify_one();
+    }
+    true
+}
+
+fn cleanup_lua(state: LuaState) -> Result<()> {
+    exec_on_state(
+        state,
+        r#"
+            if DTNEXT_MANAGER then
+                local ok, err = DTNEXT_MANAGER:Shutdown()
+                if not ok then error(err, 0) end
+            elseif next(DTNEXT_PLUGINS or {}) then
+                error('插件管理器不可用', 0)
+            end
+            if DTNEXT_OVERLAY then
+                DTNEXT_OVERLAY:Destroy()
+                DTNEXT_OVERLAY = nil
+            end
+        "#,
+        "shutdown",
+    )
+    .map(|_| ())
 }
 
 fn invalidate_runtime() {
@@ -758,6 +893,7 @@ fn invalidate_runtime() {
     *LAST_FRAME.lock().unwrap_or_else(|p| p.into_inner()) = None;
     ENV.store(0, Ordering::SeqCst);
     ACTIVE_STATE.store(0, Ordering::SeqCst);
+    LUA_STARTED.store(false, Ordering::SeqCst);
     for slot in HOOK_SLOTS
         .lock()
         .unwrap_or_else(|poison| poison.into_inner())
@@ -805,11 +941,15 @@ unsafe extern "C" fn tick_callback(a: usize, _b: usize, _c: usize, _d: usize) {
     if env.is_null() || !RUNNING.load(Ordering::SeqCst) {
         return;
     }
-    ENV.store(a, Ordering::Relaxed);
-    TICKS.fetch_add(1, Ordering::Relaxed);
     if IN_CALLBACK.swap(true, Ordering::SeqCst) {
         return;
     }
+    if !RUNNING.load(Ordering::SeqCst) {
+        IN_CALLBACK.store(false, Ordering::SeqCst);
+        return;
+    }
+    ENV.store(a, Ordering::Relaxed);
+    TICKS.fetch_add(1, Ordering::Relaxed);
     LUA_THREAD.store(current_thread_id(), Ordering::SeqCst);
     if FRAME_CODE.load(Ordering::SeqCst) != 0 {
         let mut root = ENV_ROOT.lock().unwrap_or_else(|p| p.into_inner());
@@ -829,6 +969,7 @@ unsafe extern "C" fn tick_callback(a: usize, _b: usize, _c: usize, _d: usize) {
     if offset != 0 {
         let state = state_of(env, offset);
         if !state.is_null() {
+            LUA_STARTED.store(true, Ordering::SeqCst);
             let previous = ACTIVE_STATE.swap(state as usize, Ordering::SeqCst);
             if previous != state as usize {
                 crate::plugin::hotkeys::release_ui();
@@ -836,7 +977,7 @@ unsafe extern "C" fn tick_callback(a: usize, _b: usize, _c: usize, _d: usize) {
             }
             ensure_plugins(state);
             drain(state);
-            if FRAME_CODE.load(Ordering::SeqCst) == 0 {
+            if RUNNING.load(Ordering::SeqCst) && FRAME_CODE.load(Ordering::SeqCst) == 0 {
                 let _ = call_global(state, "DTNEXT_FRAME");
             }
         } else {
@@ -870,6 +1011,10 @@ unsafe extern "C" fn frame_callback(_: usize, _: usize, _: usize, _: usize) {
     if IN_CALLBACK.swap(true, Ordering::SeqCst) {
         return;
     }
+    if !RUNNING.load(Ordering::SeqCst) {
+        IN_CALLBACK.store(false, Ordering::SeqCst);
+        return;
+    }
     let root = ENV_ROOT.lock().unwrap_or_else(|p| p.into_inner()).clone();
     let state = root.as_ref().map(|r| {
         state_of(
@@ -885,9 +1030,11 @@ unsafe extern "C" fn frame_callback(_: usize, _: usize, _: usize, _: usize) {
         }
         if slow_frame {
             drain(state);
-            crate::plugin::overlay::record_pulse();
-            if let Err(e) = call_global(state, "DTNEXT_FRAME") {
-                set_last_error(Some(format!("UI 帧回调失败：{e:#}")));
+            if RUNNING.load(Ordering::SeqCst) {
+                crate::plugin::overlay::record_pulse();
+                if let Err(e) = call_global(state, "DTNEXT_FRAME") {
+                    set_last_error(Some(format!("UI 帧回调失败：{e:#}")));
+                }
             }
         }
     } else {
@@ -986,6 +1133,12 @@ fn drain(state: LuaState) {
         };
         handled += 1;
         let result = match job {
+            Job::Shutdown(request) => {
+                if shutdown_on_main_thread(state, &request) {
+                    return;
+                }
+                continue;
+            }
             Job::Automation { id } => {
                 let Some(work) = crate::plugin::automation::take(
                     id,
