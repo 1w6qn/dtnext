@@ -68,4 +68,19 @@
 2. **再测规程层数与战后继承**：无层数与可叠层同时激活，分别跑普通、联防、最终攻势和隐秘回合；检查选层目标、永久/临时层、结算回执和重连，再用旧盟约同样用例确认不可跨期套规则。
 3. **最后测同盟终极投影与结算**：R10–R14 锁定地图、难度及领袖，逐轮比对波次与攻速；分开验证隐藏触发条件、认证和奖杯。网页复刻可以做差分参考，实际原生战报仍是修正依据。
 
+## 本地原生参考：`2845086683/Stronghold-Protocol main`
+
+用户指定的 `D:/develop/DoctorateTs/reference/Stronghold-Protocol/src/server` 是另一套实现：本地 `main` 为 `3a0907a6a77be06d3c2edc29ac7f50b436b7881c`，原生服代码首次导入于 `07b65a5`。它是面向国服 Windows 原生客户端的 Python 活动服务，配套插件以私有 HTTP 适配原生状态与回调，活动 ID 为 `act2autochess`（「盟约」下半）。**不是前文 `sganggs` 的 master/dev JS 浏览器服，也不是规程 V3_1 的官方实现。** 它的原生字段值得参考；私服自订策略、数值以及旧期玩法不能直接推广到规程。以下对照 Next `c4ed6811`，仅静态阅读。
+
+| 优先级 | 本地原生参考 | Next 当前实际差异 |
+| --- | --- | --- |
+| 高：断线与 Unity 场景丢失 | `multiplayer_reconnect.py:48–87` 区分普通网络重连与带 `fromRejoin` 的原生结束握手；`multiplayer_reconstruction.py:14–68` 保存战前检查点，按私服规则处理未提交的场地：保留休整、回滚本轮未确认战斗收益、以等待视图推进，不声称重放原生战斗现场；已提交的场地不重复结算。 | [TCP](../../crates/dtnext-net/src/autochess/transport.rs#L705-L746) 个人结束帧未向规则层转交 `fromRejoin`，联防转交但 [规则层](../../crates/dtnext-rules/src/multiplayer/autochess/cooperative.rs#L1419-L1443) 对重连帧只返回视图。Next 有 [阶段超时](../../crates/dtnext-rules/src/multiplayer/autochess/cooperative.rs#L609-L637)，不是完全没有恢复；差的是连接/Unity 重载分流和未提交场地的恢复语义。 |
+| 高：联防击杀归属和赏金 | `multiplayer_help_rewards.py:15–77` 保留敌人来源席与最后一击席两套身份：漏怪扣来源席生命，已确认的本体击杀给击杀席赏金，召唤物不复用本体资格；普通道具赏金下轮发，策略金币在当前结算发，仅记一次。 | [Next 联防](../../crates/dtnext-rules/src/multiplayer/autochess/cooperative.rs#L1081-L1105) 已有击杀者归属，用于称号统计；[击杀明细](../../crates/dtnext-rules/src/multiplayer/autochess/cooperative.rs#L1872-L1933) 被汇总成按席计数，联防结束没有把合格击杀接到击杀席赏金发放。本地参考区分来源与收款人的做法可用作需求参照，具体赏金类型和时点需按赛季确认。 |
+| 中：有限棋池 | `finite_pool.py:40–120` 按玩家当前持有量折算基础棋子库存（金色干员三份、升级道具两份），已展示商品不预占，普通购买再查库存；干员抽取按可用副本数加权，道具只受库存门槛。注释明确常量有上游参考及私服规则，不是官方概率证明。 | [Next 对局商店](../../crates/dtnext-rules/src/multiplayer/autochess/economy.rs#L702-L799) 从候选向量抽样，购买校验相位、格位、价格等，不按此参考的有限副本账本重查余量。不要把本地参考的库存数直接填进规程或混称为所有席位共用牌库。 |
+| 中：道具触发跨席送棋 | `item_effects.py:307` 与 `multiplayer_item_gifts.py:22–123` 将成功装备产生的送棋意图绑定房间、对局、发送席、道具实例；按羁绊选收件人，下轮提交；收件方满手则延后，自选棋只在实际配置匹配的格子映射，避免换成不同干员。 | [Next 联合准备](../../crates/dtnext-rules/src/multiplayer/autochess/cooperative.rs#L1464-L1474) 把 `useEquip` 交给当前席自己的经济状态；这条路径没有房间送棋队列或跨席交付。如果要补，先核对哪期哪些实际道具产生意图，再验证重试、满手和席位退出。 |
+| 设计边界：幂等与结算 | `storage.py:30–47` 对单人局按 `(run, request_id)` 保存请求指纹与原回执；`multiplayer_completion.py:29–80` 单独记多人终局指纹；`multiplayer_native_settlement.py:8–32` 绑定房间、对局序号、席位的 run，终局后只读投影，返回空玩家差量。 | Next 已有玩家分片持久化与房间终局收据，[分片消费终局](../../crates/dtnext-shard/src/autochess.rs#L406-L469) 还须承担玩家奖励写入。建议验证重试重放、乱序、跨局旧终局，而不是照搬私有 HTTP 的请求 ID、SQLite 方案或空 delta。 |
+
+**先核两组原生用例**：①同一联合局分别短断网与杀掉 Unity 后重入，覆盖个人战/联防、未报/已报、重复重入，并记录重连前后相位、生命和收益；②A 放出的赏金本体由 B 在联防击杀，同场带同编号的召唤物与重复回执，分别核 A 的扣血、B 的金币及生效轮次。用旧盟约同版本比对；若要改规程，再单独取规程原生证据。本轮没有运行参考服、修改玩法或接入桥接协议。
+
+
 上游代码为 GPL-3.0-or-later，游戏素材不在该代码许可内。这里只记录观察和验证建议，不搬实现、素材或整套数据。上游 [NOTICE](https://github.com/sganggs/Stronghold-Protocol/blob/4c623070f76b0c892d612e19263a0b30e01ff03d/NOTICE.md)。
