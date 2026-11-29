@@ -116,7 +116,13 @@ function A:resolveStage(plan)
     end
   end
   if plan.exactStage then
-    if stages and stages:ContainsKey(plan.stage_name) then collect(plan.stage_name,stages[plan.stage_name]) end
+    local lookup=get(stages,'TryGetValue')
+    if type(lookup)=='function' then
+      local found,row=lookup(stages,plan.stage_name)
+      if found then collect(plan.stage_name,row) end
+    elseif stages and stages:ContainsKey(plan.stage_name) then
+      collect(plan.stage_name,stages[plan.stage_name])
+    end
   else dict(stages,20000,collect) end
   if #exact>0 then rows=exact end
   if #rows>1 and (not plan.difficulty or plan.difficulty==0 or plan.difficulty==3) then
