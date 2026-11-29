@@ -499,6 +499,8 @@ pub(super) fn find_class(namespace: &str, name: &str) -> Result<Ptr> {
     }
     #[cfg(target_os = "android")]
     super::attach_current_thread(&api, domain)?;
+    #[cfg(windows)]
+    let _registration = super::scope_current_thread(&api, domain)?;
     let mut count = 0usize;
     let assemblies = unsafe { (api.domain_get_assemblies)(domain, &mut count) };
     if !assemblies.is_null() {
@@ -589,6 +591,8 @@ pub fn install(call_original: bool) -> Result<Option<u64>> {
         return Ok(Some(existing));
     }
     invalidate_runtime();
+    #[cfg(windows)]
+    let _registration = super::scope_api(&api().context("IL2CPP API 尚未就绪")?)?;
     let offset = ensure_layout()?;
     let _ = offset;
     let env_class = find_class(ENV_NAMESPACE, ENV_CLASS)?;
@@ -719,6 +723,8 @@ pub fn eval_now(env: Ptr, code: &str, chunk: &str) -> Result<Vec<String>> {
     if env.is_null() {
         bail!("lua-eval --now 需要 --object <LuaEnv 对象指针>");
     }
+    #[cfg(windows)]
+    let _registration = super::scope_api(&api().context("IL2CPP API 尚未就绪")?)?;
     let offset = ensure_layout()?;
     let state = state_of(env, offset);
     if state.is_null() {

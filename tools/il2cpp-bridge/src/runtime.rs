@@ -27,7 +27,7 @@ use crate::ops::{decode_scalar, hex_encode};
 #[path = "arm64_hook.rs"]
 pub(crate) mod arm64_hook;
 
-#[cfg(any(test, target_os = "android"))]
+#[cfg(any(test, windows, target_os = "android"))]
 #[path = "owned_thread.rs"]
 mod owned_thread;
 
@@ -121,9 +121,7 @@ type FnStringLength = unsafe extern "C" fn(Ptr) -> i32;
 #[cfg(target_os = "android")]
 type FnTypeGetType = unsafe extern "C" fn(Ptr) -> i32;
 type FnThreadAttach = unsafe extern "C" fn(Ptr) -> Ptr;
-#[cfg(target_os = "android")]
 type FnThreadCurrent = unsafe extern "C" fn() -> Ptr;
-#[cfg(target_os = "android")]
 type FnThreadDetach = unsafe extern "C" fn(Ptr);
 type FnFree = unsafe extern "C" fn(Ptr);
 
@@ -172,9 +170,7 @@ struct Api {
     #[cfg(target_os = "android")]
     type_get_type: FnTypeGetType,
     thread_attach: FnThreadAttach,
-    #[cfg(target_os = "android")]
     thread_current: FnThreadCurrent,
-    #[cfg(target_os = "android")]
     thread_detach: FnThreadDetach,
     free: Option<FnFree>,
 }
@@ -216,6 +212,18 @@ static API: OnceLock<Api> = OnceLock::new();
 #[cfg(target_os = "android")]
 fn attach_current_thread(api: &Api, domain: Ptr) -> Result<()> {
     owned_thread::attach(domain, api.thread_current, api.thread_attach, api.thread_detach)
+}
+
+// A native pipe thread can live for the whole process. Do not leave it
+// registered while waiting for I/O: Unity joins IL2CPP threads on shutdown.
+#[cfg(windows)]
+fn scope_current_thread(api: &Api, domain: Ptr) -> Result<owned_thread::Scope> {
+    owned_thread::scope(domain, api.thread_current, api.thread_attach, api.thread_detach)
+}
+
+#[cfg(windows)]
+fn scope_api(api: &Api) -> Result<owned_thread::Scope> {
+    scope_current_thread(api, unsafe { (api.domain_get)() })
 }
 
 /// 一个已发布的 trace hook：入口地址、跳板/桩内存、被覆盖的原始字节、回调标签。
@@ -560,12 +568,10 @@ impl RuntimeHost {
                 count!();
                 api_fn!(module, "il2cpp_thread_attach", FnThreadAttach)
             },
-            #[cfg(target_os = "android")]
             thread_current: {
                 count!();
                 api_fn!(module, "il2cpp_thread_current", FnThreadCurrent)
             },
-            #[cfg(target_os = "android")]
             thread_detach: {
                 count!();
                 api_fn!(module, "il2cpp_thread_detach", FnThreadDetach)
@@ -744,13 +750,16 @@ impl RuntimeHost {
         // so an instance-wide OnceLock cannot stand in for a thread attachment.
         #[cfg(target_os = "android")]
         attach_current_thread(&self.api, domain)?;
-        #[cfg(windows)]
-        self.attached.get_or_init(|| unsafe {
-            (self.api.thread_attach)(domain);
-        });
         #[cfg(target_os = "android")]
         self.attached.get_or_init(|| ());
         Ok(domain)
+    }
+
+    #[cfg(windows)]
+    fn attach_scope(&self) -> Result<owned_thread::Scope> {
+        let registration = scope_api(&self.api)?;
+        self.attached.get_or_init(|| ());
+        Ok(registration)
     }
 
     /// 往代码页写字节（见 [`patch_code`]）。
@@ -1124,12 +1133,16 @@ impl Host for RuntimeHost {
     }
 
     fn find_class(&self, image: Option<&str>, namespace: &str, name: &str) -> Result<Option<u64>> {
+        #[cfg(windows)]
+        let _registration = self.attach_scope()?;
         Ok(self.class_iterate(namespace, name, image).map(|p| p as u64))
     }
 
     fn list_fields(&self, class: u64) -> Result<Vec<FieldInfo>> {
         #[cfg(target_os = "android")]
         self.domain()?;
+        #[cfg(windows)]
+        let _registration = self.attach_scope()?;
         let class = class as Ptr;
         let mut out = Vec::new();
         let mut iter: Ptr = std::ptr::null_mut();
@@ -1146,6 +1159,8 @@ impl Host for RuntimeHost {
     fn find_field(&self, class: u64, name: &str) -> Result<Option<(u64, FieldInfo)>> {
         #[cfg(target_os = "android")]
         self.domain()?;
+        #[cfg(windows)]
+        let _registration = self.attach_scope()?;
         let class = class as Ptr;
         let Some(field) = self.field_pointer(class, name)? else {
             return Ok(None);
@@ -1161,6 +1176,8 @@ impl Host for RuntimeHost {
     ) -> Result<Option<FieldValue>> {
         #[cfg(target_os = "android")]
         self.domain()?;
+        #[cfg(windows)]
+        let _registration = self.attach_scope()?;
         let class = class as Ptr;
         let Some(field) = self.field_pointer(class, field)? else {
             return Ok(None);
@@ -1200,6 +1217,8 @@ impl Host for RuntimeHost {
     ) -> Result<Option<usize>> {
         #[cfg(target_os = "android")]
         self.domain()?;
+        #[cfg(windows)]
+        let _registration = self.attach_scope()?;
         let class = class as Ptr;
         let Some(field) = self.field_pointer(class, field)? else {
             return Ok(None);
@@ -1215,6 +1234,8 @@ impl Host for RuntimeHost {
     fn find_method(&self, class: u64, name: &str, argc: i32) -> Result<Option<MethodInfo>> {
         #[cfg(target_os = "android")]
         self.domain()?;
+        #[cfg(windows)]
+        let _registration = self.attach_scope()?;
         let method = unsafe {
             (self.api.class_get_method_from_name)(class as Ptr, cstr(name)?.as_ptr(), argc)
         };
@@ -1244,6 +1265,8 @@ impl Host for RuntimeHost {
     ) -> Result<Option<InvokeResult>> {
         #[cfg(target_os = "android")]
         self.domain()?;
+        #[cfg(windows)]
+        let _registration = self.attach_scope()?;
         let method_ptr = unsafe {
             (self.api.class_get_method_from_name)(class as Ptr, cstr(method)?.as_ptr(), argc)
         };
@@ -1351,6 +1374,7 @@ impl Host for RuntimeHost {
         text: &str,
         call_original: bool,
     ) -> Result<Option<u64>> {
+        let _registration = self.attach_scope()?;
         if call_original && argc != 0 {
             bail!(
                 "call_original 跳板目前只支持 0 参数方法（{method} 需要 {argc} 个参数）；\
@@ -1478,6 +1502,7 @@ impl Host for RuntimeHost {
 
     #[cfg(windows)]
     fn unhook_method(&self, class: u64, method: &str, argc: i32) -> Result<bool> {
+        let _registration = self.attach_scope()?;
         let method_ptr = unsafe {
             (self.api.class_get_method_from_name)(class as Ptr, cstr(method)?.as_ptr(), argc)
         };
@@ -1526,12 +1551,16 @@ impl Host for RuntimeHost {
     fn read_string(&self, object: u64) -> Result<String> {
         #[cfg(target_os = "android")]
         self.domain()?;
+        #[cfg(windows)]
+        let _registration = self.attach_scope()?;
         self.read_il2cpp_string(object as Ptr)
     }
 
     fn new_object(&self, class: u64) -> Result<u64> {
         #[cfg(target_os = "android")]
         self.domain()?;
+        #[cfg(windows)]
+        let _registration = self.attach_scope()?;
         // 类初始化（cctor）由 il2cpp_object_new 自己负责。
         let object = unsafe { (self.api.object_new)(class as Ptr) };
         if object.is_null() {
@@ -1543,6 +1572,8 @@ impl Host for RuntimeHost {
     fn new_string(&self, text: &str) -> Result<u64> {
         #[cfg(target_os = "android")]
         self.domain()?;
+        #[cfg(windows)]
+        let _registration = self.attach_scope()?;
         let c = cstr(text)?;
         let object = unsafe { (self.api.string_new)(c.as_ptr()) };
         if object.is_null() {
@@ -1784,6 +1815,8 @@ pub fn install_static4_trace_hook(
     label: &'static str,
 ) -> Result<Option<u64>> {
     let api = api().context("RuntimeHost 尚未 attach（没有可用的 il2cpp API 表）")?;
+    #[cfg(windows)]
+    let _registration = scope_api(&api)?;
     let method_ptr =
         unsafe { (api.class_get_method_from_name)(class, cstr(method)?.as_ptr(), argc) };
     if method_ptr.is_null() {
@@ -2287,6 +2320,7 @@ pub fn clear_captured() {
 pub fn hook_unity_log_callback(call_original: bool) -> Result<Option<u64>> {
     let api = api().context("RuntimeHost 尚未 attach（没有可用的 il2cpp API 表）")?;
     let domain = unsafe { (api.domain_get)() };
+    let _registration = scope_current_thread(&api, domain)?;
     if domain.is_null() {
         bail!("il2cpp_domain_get() 返回空（IL2CPP 还没初始化）");
     }
