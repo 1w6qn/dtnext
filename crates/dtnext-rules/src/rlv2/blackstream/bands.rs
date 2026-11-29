@@ -113,7 +113,8 @@ fn applies_to_char(pkg: &Package, buff: &RelicBuff, char: &Record<'_>) -> bool {
 impl RecruitEffects {
     /// 返回有符号增量；与难度、培训等希望修正汇总后再下限钳位。
     pub(in crate::rlv2) fn hope_delta(
-        &self, pkg: &Package, char_id: &str, alternative_professions: &[HopeProfession<'_>], upgrading: bool,
+        &self, pkg: &Package, char_id: &str, alternative_professions: &[HopeProfession<'_>],
+        best_profession_only: bool, upgrading: bool,
     ) -> i64 {
         if self.buffs.is_empty() {
             return 0;
@@ -121,7 +122,7 @@ impl RecruitEffects {
         let Some(char) = pkg.record(CHARACTER_TABLE, CHARS_CONTAINER, char_id) else {
             return 0;
         };
-        self.buffs
+        let deltas = self.buffs
             .iter()
             .filter(|buff| {
                 matches!(
@@ -142,7 +143,15 @@ impl RecruitEffects {
                         })))
             })
             .filter_map(|buff| buff.num("delta").map(|delta| delta as i64))
-            .sum()
+            ;
+        if best_profession_only {
+            let (sum, best) = deltas.fold((0_i64, 0_i64), |(sum, best), delta| {
+                if delta < 0 { (sum, best.min(delta)) } else { (sum.saturating_add(delta), best) }
+            });
+            sum.saturating_add(best)
+        } else {
+            deltas.sum()
+        }
     }
 
     fn directs(&self, pkg: &Package, candidate: &Value) -> bool {
