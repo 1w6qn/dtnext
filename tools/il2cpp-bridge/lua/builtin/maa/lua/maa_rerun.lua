@@ -28,8 +28,10 @@ end
 local function page()
   local P=CS.Torappu.UI.UIPageController
   local p=get(P,'activePage')
-  if get(P,'isTransiting')==false and B.alive(p) and get(p,'isReady')==true
-    and p:IsStateTransiting()==false then return p end
+  if get(P,'isTransiting')~=false or not B.alive(p) or get(p,'isReady')~=true then return end
+  -- Home exposes IsStateTransiting; the activity page inherits StateEnginePage.
+  local busy=get(p,'IsStateTransiting') or get(p,'IsStateEngineTransiting')
+  if type(busy)=='function' and busy(p)==false then return p end
 end
 local function controller(p)
   local A=CS.Torappu.UI.ActivityStage.ActivityStageController
@@ -237,34 +239,80 @@ local function setupNative()
   for _,class in ipairs({U.State,M.TemplateMissionState,M.TemplateMissionCommonViewController,
     CS.Torappu.Activity.Act9D0.Act9D0StageEntry,CS.Torappu.Activity.Act9D0.Act9D0MissionState}) do B.privateAccess(class) end
 end
+local function candidate(T,db,basic,id,t)
+  if get(basic,'isReplicate')~=true or not sameEnum(get(basic,'type'),T.ActivityType.TYPE_ACT9D0) then return end
+  local first,last,reward=int(get(basic,'startTime')),int(get(basic,'endTime')),int(get(basic,'rewardEndTime'))
+  if not first or not last or not reward or first>last or last>reward or t<first or t>=reward then return end
+  local group=db:GetMissionGroupData(id)
+  local ids=get(group,'missionIds')
+  if not ids then return end
+  local row={activityId=id,name=str(get(basic,'name')) or id,playEnd=last,rewardEnd=reward,missions={}}
+  if list(ids,512,function(mid)
+    local m=db:GetActMission(mid)
+    if get(m,'id')~=mid or get(m,'missionGroup')~=id then fail('活动任务元数据不一致：'..id) end
+    row.missions[#row.missions+1]={id=mid,ends=int(get(m,'countEndTs')),stages=missionStages(m)}
+  end)==0 then return end
+  return row
+end
+local function bestCandidate(T,tableData,db,data,t)
+  local basics=get(tableData,'basicInfo')
+  if not basics then fail('活动目录尚未就绪') end
+  local it=basics:GetEnumerator()
+  local ok,best=pcall(function()
+    local picked,seen=nil,0
+    while it:MoveNext() do
+      seen=seen+1
+      if seen>4096 then fail('活动目录超限，未自动导航') end
+      local pair=it.Current
+      local id=str(pair.Key)
+      local row=id and candidate(T,db,pair.Value,id,t)
+      if row then
+        local plan=readPlan(row,data,t)
+        local ready=next(plan.ready)~=nil
+        -- Do not route to a finished, or an unclaimable reward-only edition.
+        if plan.remaining>0 and (t<row.playEnd or ready) then
+          row.priority=ready and 2 or (next(plan.pending) and 1 or 0)
+          if not picked or row.priority>picked.priority
+            or (row.priority==picked.priority and (row.rewardEnd<picked.rewardEnd
+              or (row.rewardEnd==picked.rewardEnd and row.activityId<picked.activityId))) then picked=row end
+        end
+      end
+    end
+    return picked
+  end)
+  pcall(function() it:Dispose() end)
+  if not ok then error(best,0) end
+  return best
+end
 function R.start()
   setupNative()
   local T=CS.Torappu
   local p=page()
-  local a=p and controller(p)
+  if not p or S.blocked() then fail('请在大厅或复刻活动页面启动，并先关闭弹窗') end
+  local a=controller(p)
   local id=str(get(a,'activityId'))
-  if not id or S.blocked() then fail('请先进入本期复刻活动首页并关闭弹窗') end
   local tableData=N.staticData(T.ActivityDB)
-  local basic=item(get(tableData,'basicInfo'),id)
-  local t=now()
-  if get(basic,'isReplicate')~=true or not sameEnum(get(basic,'type'),T.ActivityType.TYPE_ACT9D0) then
-    fail('当前不是支持的别传复刻活动')
-  end
-  local first,last,reward=int(get(basic,'startTime')),int(get(basic,'endTime')),int(get(basic,'rewardEndTime'))
-  if not first or not last or not reward or t<first or t>=reward then fail('复刻活动不在任务领取期') end
-  local uid=session()
   local db=get(T.ActivityDB,'instance')
-  local group=db and db:GetMissionGroupData(id)
-  local enums=get(group,'missionIds')
-  local j={activityId=id,uid=uid,name=get(basic,'name',id),playEnd=last,rewardEnd=reward,nav=N.new(),
-    stageData=get(N.staticData(T.StageDB),'stages'),zoneOwners=get(tableData,'zoneToActivity'),
-    editions=get(get(tableData,'activity'),'typeAct9d0Data'),missions={},claimed=0,battles=0,
-    status='running',phase='plan',deadline=B.clock()+20}
-  if list(enums,512,function(mid)
-    local m=db:GetActMission(mid)
-    if get(m,'id')~=mid or get(m,'missionGroup')~=id then fail('活动任务元数据不一致') end
-    j.missions[#j.missions+1]={id=mid,ends=int(get(m,'countEndTs')),stages=missionStages(m)}
-  end)==0 then fail('本期没有可识别的活动任务') end
+  if not tableData or not db then fail('活动目录尚未就绪') end
+  local t=now()
+  local uid,data=session()
+  local j=id and candidate(T,db,item(get(tableData,'basicInfo'),id),id,t)
+  if not j then
+    local home=get(T.UI.UIPageController,'activePageName')=='home'
+    if not home or p:IsInitialState()~=true or T.UI.UIRouteUtil.IsRouteToStageSupported()~=true then
+      fail('请返回大厅，再启动自动检测复刻活动')
+    end
+    j=bestCandidate(T,tableData,db,data,t)
+    if not j then fail('没有开放且仍可作战或领奖的别传复刻活动') end
+    j.entryFrom=p
+  end
+  j.uid,j.nav=uid,N.new()
+  j.stageData=get(N.staticData(T.StageDB),'stages')
+  j.zoneOwners=get(tableData,'zoneToActivity')
+  j.editions=get(get(tableData,'activity'),'typeAct9d0Data')
+  j.claimed,j.battles=0,0
+  j.status,j.phase,j.deadline='running',j.entryFrom and 'entry' or 'plan',B.clock()+30
+  if j.entryFrom then j.message='已检测到复刻活动，等待进入活动首页' end
   return j
 end
 function R.pending(j) return j and j.status=='running' or false end
@@ -305,7 +353,7 @@ local function step(j)
   if t>=j.rewardEnd then fail('活动任务领取期已结束') end
   if B.clock()>=j.deadline then
     fail(({receipt='未确认活动奖励入账，不会重试',progress='原生结算后没有确认任务进度，不会继续消耗理智',
-      open='未能打开本期任务面板',route='未能回到本期活动首页'})[j.phase] or '等待安全的游戏界面超时')
+      open='未能打开本期任务面板',route='未能回到本期活动首页',entry='未能进入选中的复刻活动，不会重复导航'})[j.phase] or '等待安全的游戏界面超时')
   end
   local plan=readPlan(j,data,t)
   j.remaining=plan.remaining
@@ -320,6 +368,23 @@ local function step(j)
   end
   local p=page()
   if not p then return end
+  if j.phase=='entry' then
+    if S.blocked() then return end
+    local a=controller(p)
+    if a and get(a,'activityId')==j.activityId and visible(get(a,'entry')) then
+      j.entryFrom=nil; j.message=nil
+      nextPhase(j,'plan',20)
+    elseif not j.entrySent then
+      local route=CS.Torappu.UI.UIRouteUtil
+      if p~=j.entryFrom or get(CS.Torappu.UI.UIPageController,'activePageName')~='home' or p:IsInitialState()~=true then
+        fail('启动后已离开大厅，取消活动导航')
+      end
+      if route.IsRouteToStageSupported()~=true then return end
+      j.entrySent=true
+      route.RouteToStageActivity(j.activityId)
+    end
+    return
+  end
   if j.phase=='receipt' then
     if p~=j.claimPage then fail('领取回执期间已离开原活动页面') end
     for id in pairs(j.claimedIds) do if plan.values[id]~=false then return end end
