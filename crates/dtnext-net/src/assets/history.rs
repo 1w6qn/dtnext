@@ -210,6 +210,15 @@ fn activity_present(name: &str, activity: &str) -> bool {
 // Git dates can lag a publish; the dated CDN key supplies the build-time bound.
 // Even within that bound, only a manifest naming the requested event is usable.
 pub async fn load(selection: Selection<'_>) -> Result<Distribution> {
+    select(selection, true).await
+}
+
+/// 验证并缓存缺失清单，但不打开对象缓存或创建服务实例。
+pub async fn check(selection: Selection<'_>) -> Result<serde_json::Value> {
+    select(selection, false).await?.preparation_report()
+}
+
+async fn select(selection: Selection<'_>, serve: bool) -> Result<Distribution> {
     let platform_root = selection.root.join(selection.platform.as_str());
     let versions = entries(&selection, &platform_root)?;
     let cdn = index::cdn_host(AssetRegion::Cn);
@@ -281,6 +290,7 @@ pub async fn load(selection: Selection<'_>) -> Result<Distribution> {
             raw.clone(),
             &dir,
             client,
+            serve,
         )?;
         if !local {
             index::publish_manifest(&path, &raw).await?;

@@ -501,6 +501,7 @@ dependencies = [
  "dtnext-data",
  "dtnext-manage",
  "dtnext-net",
+ "dtnext-rules",
  "dtnext-shard",
  "dtnext-state",
  "dtnext-store",

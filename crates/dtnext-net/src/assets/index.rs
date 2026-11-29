@@ -674,7 +674,7 @@ pub(super) fn asset_url(cdn: &str, platform: &str, version: &str, file: &str) ->
 
 pub(super) fn indexed_history(
     platform: AssetPlatform, version: &str, client_version: &str,
-    raw: Vec<u8>, dir: &Path, client: reqwest::Client,
+    raw: Vec<u8>, dir: &Path, client: reqwest::Client, serve: bool,
 ) -> Result<Distribution> {
     validate_version(version)?;
     let snapshot = decode_snapshot(version, raw, &AssetSnapshot::default())?;
@@ -690,7 +690,7 @@ pub(super) fn indexed_history(
         active: version.into(),
         patched: 0,
         decisions: Vec::new(),
-        history_cache: Some(super::cache::Cache::new(dir.join("objects"))?),
+        history_cache: serve.then(|| super::cache::Cache::new(dir.join("objects"))).transpose()?,
     })
 }
 

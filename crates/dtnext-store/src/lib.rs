@@ -359,6 +359,17 @@ impl Store {
         Ok(table.get(key)?.map(|guard| guard.value().to_vec()))
     }
 
+    /// 只读检查离线配置库；不创建新库或触发恢复。
+    pub fn read_config_file(path: &Path, key: &str) -> Result<Option<Vec<u8>>> {
+        let db = redb::ReadOnlyDatabase::open(path)?;
+        let txn = db.begin_read()?;
+        match txn.open_table(CONFIG) {
+            Ok(table) => Ok(table.get(key)?.map(|guard| guard.value().to_vec())),
+            Err(redb::TableError::TableDoesNotExist(_)) => Ok(None),
+            Err(error) => Err(error.into()),
+        }
+    }
+
     /// 配置行写入并立即 fsync（配置文件没有别的副本，必须 durable）。
     pub fn config_set(&self, key: &str, value: &[u8]) -> Result<()> {
         let mut txn = self.db.begin_write()?;

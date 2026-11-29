@@ -8,6 +8,7 @@ use dtnext_store::Store;
 
 pub(crate) const DEFAULT_LISTEN: &str = "127.0.0.1:18444";
 const CLOCK_KEY: &str = "history/frozen_time";
+const SEED_KEY: &str = "history/roster_seed";
 const TABLE: &str = "activity_table";
 const ROWS: &str = "BasicInfo";
 
@@ -54,7 +55,7 @@ impl<'a> Activity<'a> {
 }
 
 /// 只读取选中内容包。列表代表有时间表，不表示每个活动的玩法都已实现。
-pub(crate) fn list(package: &Package, today: i64) -> Result<()> {
+pub(crate) fn list(package: &Package, today: i64, json: bool) -> Result<()> {
     let keys = package
         .keys(TABLE, ROWS)
         .context("内容包缺少 activity_table.BasicInfo 索引")?;
@@ -64,6 +65,14 @@ pub(crate) fn list(package: &Package, today: i64) -> Result<()> {
         .filter(|row| row.end < today)
         .collect();
     rows.sort_unstable_by(|a, b| b.start.cmp(&a.start).then_with(|| a.id.cmp(b.id)));
+    if json {
+        let activities: Vec<_> = rows.iter().map(|row| serde_json::json!({
+            "id": row.id, "name": row.name, "kind": row.kind,
+            "start": row.start, "end": row.end, "rewardEnd": row.reward_end,
+        })).collect();
+        println!("{}", serde_json::json!({"contentHash": package.content_hash, "activities": activities}));
+        return Ok(());
+    }
     println!("activity_id\tstart_unix\tend_unix\treward_end_unix\ttype\tname");
     for row in rows {
         let name = row.name.replace(['\t', '\r', '\n'], " ");
@@ -122,14 +131,7 @@ impl<'a> History<'a> {
         })
     }
 
-    pub(crate) fn configure(
-        &self,
-        cfg: &mut Config,
-        package: &Package,
-        root: &Path,
-        slot: &str,
-        address: SocketAddr,
-    ) -> Result<PathBuf> {
+    fn slot_dir(&self, package: &Package, root: &Path, slot: &str) -> Result<PathBuf> {
         fn identifier(text: &str) -> bool {
             !text.is_empty()
                 && text.len() <= 96
@@ -146,10 +148,15 @@ impl<'a> History<'a> {
                 && package.content_hash.bytes().all(|c| c.is_ascii_hexdigit()),
             "内容包缺少有效的内容哈希，无法隔离漫游存档"
         );
-        let dir = root
-            .join(&package.content_hash)
+        Ok(root.join(&package.content_hash)
             .join(format!("act-{}", self.activity.id))
-            .join(format!("slot-{slot}"));
+            .join(format!("slot-{slot}")))
+    }
+
+    pub(crate) fn configure(
+        &self, cfg: &mut Config, package: &Package, root: &Path, slot: &str, address: SocketAddr,
+    ) -> Result<PathBuf> {
+        let dir = self.slot_dir(package, root, slot)?;
         std::fs::create_dir_all(&dir).with_context(|| format!("创建漫游目录 {}", dir.display()))?;
         let dir = std::fs::canonicalize(dir)?;
         let under = |name| dir.join(name).to_string_lossy().into_owned();
@@ -180,11 +187,20 @@ impl<'a> History<'a> {
     }
 
     pub(crate) fn time(&self, store: &Store) -> Result<i64> {
-        let saved = store
-            .config_get(CLOCK_KEY)?
-            .map(|bytes| -> Result<i64> { Ok(std::str::from_utf8(&bytes)?.parse()?) })
-            .transpose()
-            .context("漫游存档的时钟记录无效")?;
+        self.resolve_clock(store.config_get(CLOCK_KEY)?).map(|(time, _)| time)
+    }
+
+    pub(crate) fn inspect(&self, package: &Package, root: &Path, slot: &str) -> Result<(i64, Option<i64>)> {
+        let clock = self.slot_dir(package, root, slot)?.join("config.redb");
+        let saved = if clock.try_exists()? {
+            Store::read_config_file(&clock, CLOCK_KEY).context("读取漫游时钟（检查该槽是否已在运行）")?
+        } else { None };
+        self.resolve_clock(saved)
+    }
+
+    fn resolve_clock(&self, saved: Option<Vec<u8>>) -> Result<(i64, Option<i64>)> {
+        let saved = saved.map(|bytes| -> Result<i64> { Ok(std::str::from_utf8(&bytes)?.parse()?) })
+            .transpose().context("漫游存档的时钟记录无效")?;
         let time = self.requested.or(saved).unwrap_or(self.activity.start);
         self.activity.validate_time(time, self.today)?;
         if let Some(saved) = saved {
@@ -194,8 +210,32 @@ impl<'a> History<'a> {
                 );
             }
         }
-        Ok(time)
+        Ok((time, saved))
     }
+}
+
+pub(crate) fn has_saved_clock(store: &Store) -> Result<bool> {
+    Ok(store.config_get(CLOCK_KEY)?.is_some())
+}
+
+pub(crate) fn roster_seed(store: &Store, path: Option<&Path>, package: &Package, time: i64)
+    -> Result<Option<dtnext_shard::PlayerSeed>>
+{
+    if let Some(bytes) = store.config_get(SEED_KEY)? {
+        ensure!(path.is_none(), "已有漫游初始阵容，不能重新覆盖");
+        return Ok(Some(dtnext_shard::PlayerSeed::Json(bytes.into())));
+    }
+    let Some(path) = path else { return Ok(None); };
+    ensure!(!has_saved_clock(store)?, "不能给已有漫游存档重设初始阵容");
+    ensure!(std::fs::metadata(path)?.len() <= 256 * 1024, "漫游阵容文件过大");
+    let ids: std::collections::BTreeSet<String> = serde_json::from_slice(&std::fs::read(path)?)?;
+    let mut player = dtnext_state::PlayerState::default_minimal();
+    let imported = dtnext_rules::seed_history_roster(&mut player, package, time, ids.iter().map(String::as_str))
+        .map_err(|error| anyhow::anyhow!("准备历史阵容：{error:?}"))?;
+    tracing::info!(imported, missing = ids.len() - imported, "history roster prepared");
+    let bytes = player.to_bytes();
+    store.config_set(SEED_KEY, &bytes)?;
+    Ok(Some(dtnext_shard::PlayerSeed::Json(bytes.into())))
 }
 
 pub(crate) fn save_clock(store: &Store, time: i64) -> Result<()> {

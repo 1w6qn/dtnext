@@ -9,6 +9,39 @@ mod manage_backend;
 mod manage_catalog;
 mod resources;
 
+fn history_selection<'a>(args: &'a Args, history: &'a activity_history::History<'_>, time: i64)
+    -> Option<dtnext_net::assets::history::Selection<'a>>
+{
+    use dtnext_core::config::AssetPlatform;
+    let platform = match args.history_assets.as_deref()? {
+        "windows" => AssetPlatform::Windows,
+        "android" => AssetPlatform::Android,
+        "ios" => AssetPlatform::Ios,
+        _ => unreachable!("validated history platform"),
+    };
+    let (activity, start, through) = history.asset_window(time);
+    Some(dtnext_net::assets::history::Selection {
+        root: args.history_asset_root.as_deref().unwrap_or(std::path::Path::new(
+            "data/resource-cache/resource-history"
+        )),
+        platform, activity, start, through,
+        exact: args.history_resource_version.as_deref(),
+    })
+}
+
+async fn history_parent_closed(enabled: bool) {
+    if !enabled {
+        return std::future::pending().await;
+    }
+    let (tx, rx) = tokio::sync::oneshot::channel();
+    std::thread::spawn(move || {
+        let mut line = String::new();
+        let _ = std::io::stdin().read_line(&mut line);
+        let _ = tx.send(());
+    });
+    let _ = rx.await;
+}
+
 #[derive(Debug, Parser)]
 #[command(name = "dtnext", version, about = "DoctorateNext game server (M1)")]
 struct Args {
@@ -30,6 +63,9 @@ struct Args {
     /// 列出指定内容包中的历史活动时间表，不启动服务。
     #[arg(long, requires = "package", conflicts_with_all = ["history_activity", "config", "listen", "seed_save", "frozen_time", "asset_profile", "check_asset_distribution"])]
     history_list: bool,
+    /// 将历史活动目录输出为 JSON，供本机启动器读取。
+    #[arg(long, requires = "history_list")]
+    history_list_json: bool,
     /// 使用指定历史活动期次启动一个独立本机服务器（需要 --package）。
     #[arg(long, requires = "package", conflicts_with_all = ["config", "check_asset_distribution"])]
     history_activity: Option<String>,
@@ -58,6 +94,15 @@ struct Args {
     /// 在归档中指定确切的历史 CDN 版本，不允许晚于所选期次。
     #[arg(long, requires = "history_assets")]
     history_resource_version: Option<String>,
+    /// 检查漫游期次、存档时钟和清单，不启动服务。
+    #[arg(long, requires_all = ["history_activity", "history_assets"], conflicts_with_all = ["listen", "seed_save", "history_roster", "history_parent_stdin"])]
+    history_check: bool,
+    /// 给新漫游槽提供只包含拥有干员 ID 的 JSON 数组。
+    #[arg(long, requires = "history_activity", conflicts_with = "seed_save")]
+    history_roster: Option<std::path::PathBuf>,
+    /// 启动器持有 stdin；关闭管道时正常停服。
+    #[arg(long, requires = "history_activity")]
+    history_parent_stdin: bool,
     /// 准备并检查候选资源发布，输出 JSON；不切 current、不启动服务。
     #[arg(long, requires = "config", conflicts_with_all = ["resource_release", "history_list", "history_activity", "check_asset_distribution", "listen", "seed_save", "frozen_time"])]
     prepare_resources: bool,
@@ -97,12 +142,26 @@ async fn main() -> anyhow::Result<()> {
     };
     let today = Clock::new(None).server_time_seconds();
     if args.history_list {
-        return activity_history::list(history_package.as_deref().expect("history package"), today);
+        return activity_history::list(history_package.as_deref().expect("history package"), today, args.history_list_json);
     }
     let history = args.history_activity.as_ref().zip(history_package.as_deref())
         .map(|(activity, package)| activity_history::History::open(
             package, activity, today, args.history_at, args.history_day, args.history_rewards,
         )).transpose()?;
+    let history_root = args.history_root.as_deref().unwrap_or(std::path::Path::new("run/activity-history"));
+    let history_slot = args.history_slot.as_deref().unwrap_or("default");
+    if args.history_check {
+        let history = history.as_ref().context("history activity required")?;
+        let package = history_package.as_deref().context("history package required")?;
+        let (time, saved) = history.inspect(package, history_root, history_slot)?;
+        let selection = history_selection(&args, history, time).context("history asset platform required")?;
+        let assets = dtnext_net::assets::history::check(selection).await?;
+        println!("{}", serde_json::json!({
+            "activity": args.history_activity, "slot": history_slot, "time": time,
+            "savedTime": saved, "contentHash": package.content_hash, "assets": assets,
+        }));
+        return Ok(());
+    }
     let history_dir = if let (Some(history), Some(package)) = (&history, &history_package) {
         let address: std::net::SocketAddr = args.listen.as_deref()
             .unwrap_or(activity_history::DEFAULT_LISTEN)
@@ -111,8 +170,8 @@ async fn main() -> anyhow::Result<()> {
         Some(history.configure(
             &mut cfg,
             package,
-            args.history_root.as_deref().unwrap_or(std::path::Path::new("run/activity-history")),
-            args.history_slot.as_deref().unwrap_or("default"),
+            history_root,
+            history_slot,
             address,
         )?)
     } else {
@@ -190,7 +249,7 @@ async fn main() -> anyhow::Result<()> {
         anyhow::ensure!(cfg.log_dir.is_some(), "managed accounts require durable player shards (log_dir)");
     }
     let seed_save = args.seed_save.clone().or_else(|| cfg.seed_save.clone());
-    let seed = match &seed_save {
+    let mut seed = match &seed_save {
         Some(path) => {
             let bytes = std::fs::read(path).with_context(|| format!("read seed save: {path}"))?;
             // 启动即校验，避免每个玩家首次登录才暴露坏存档。
@@ -252,29 +311,15 @@ async fn main() -> anyhow::Result<()> {
             let future = player.get_i64(&["status", "lastRefreshTs"]).is_some_and(|ts| ts > time);
             anyhow::ensure!(!future, "种子存档晚于所选历史时间；请用当期存档或省略 --seed-save");
         }
-        if let Some(platform) = args.history_assets.as_deref() {
-            use dtnext_core::config::AssetPlatform;
-            let platform = match platform {
-                "windows" => AssetPlatform::Windows,
-                "android" => AssetPlatform::Android,
-                "ios" => AssetPlatform::Ios,
-                _ => unreachable!("validated history platform"),
-            };
-            let (activity, start, through) = history.asset_window(time);
-            let distribution = dtnext_net::assets::history::load(
-                dtnext_net::assets::history::Selection {
-                    root: args.history_asset_root.as_deref().unwrap_or(std::path::Path::new(
-                        "data/resource-cache/resource-history"
-                    )),
-                    platform,
-                    activity,
-                    start,
-                    through,
-                    exact: args.history_resource_version.as_deref(),
-                },
-            ).await?;
+        if let Some(selection) = history_selection(&args, history, time) {
+            let activity = selection.activity;
+            let distribution = dtnext_net::assets::history::load(selection).await?;
             tracing::info!(%activity, version = %distribution.active, "historical assets ready");
             assets = Some(Arc::new(distribution));
+        }
+        let package = history_package.as_deref().context("history package required")?;
+        if let Some(roster_seed) = activity_history::roster_seed(&config_store, args.history_roster.as_deref(), package, time)? {
+            seed = roster_seed;
         }
         frozen = Some(time);
     }
@@ -616,6 +661,9 @@ async fn main() -> anyhow::Result<()> {
         }
         _ = tokio::signal::ctrl_c() => {
             tracing::info!("shutdown signal received");
+        }
+        _ = history_parent_closed(args.history_parent_stdin) => {
+            tracing::info!("history launcher closed its input pipe");
         }
     }
     // 优雅关停：所有分片写最终快照并关闭 WAL（kill -9 时则依赖周期快照 + WAL 重放）。

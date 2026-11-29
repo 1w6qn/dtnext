@@ -9,9 +9,10 @@ ConfigureOnly 仅保存所选模式，不构建、不启动服务或游戏。
 #>
 [CmdletBinding()]
 param(
-    [Parameter(Position = 0)][ValidateSet('Official', 'Private')][string]$Mode = 'Private',
+    [Parameter(Position = 0)][ValidateSet('Official', 'Private', 'History')][string]$Mode = 'Private',
     [switch]$ConfigureOnly,
     [switch]$HistoryResources,
+    [switch]$PassThru,
     [string]$GameDir,
     [string]$InstallStatePath,
     [string]$WorkDir,
@@ -72,8 +73,22 @@ function Write-Atomic([string]$Path, [string]$Text) {
     }
 }
 
-if ($HistoryResources -and ($Mode -ne 'Private' -or -not $ConfigureOnly)) {
-    throw '先启动带历史资源的漫游服务，再用 -Mode Private -ConfigureOnly -HistoryResources 设置客户端。'
+if ($Mode -eq 'History') {
+    $forward = @{}
+    foreach ($key in $PSBoundParameters.Keys) {
+        if ($key -notin @('Mode', 'GameDir', 'InstallStatePath', 'Package', 'ServerExe', 'StartupTimeoutSeconds')) {
+            throw "历史活动入口不接受参数 $key；请在窗口中选择期次和存档。"
+        }
+        if ($key -ne 'Mode') { $forward[$key] = $PSBoundParameters[$key] }
+    }
+    & (Join-Path $PSScriptRoot 'start-history.ps1') @forward
+    return
+}
+if ($HistoryResources -and $Mode -ne 'Private') {
+    throw '历史资源只可用于本机私服。'
+}
+if ($PassThru -and (-not $HistoryResources -or $ConfigureOnly)) {
+    throw 'PassThru 仅用于通过漫游启动器实际启动客户端。'
 }
 Assert-GameClosed
 if ($Mode -eq 'Official' -or $ConfigureOnly) {
@@ -101,7 +116,7 @@ if ($env:DTNEXT_PLUGIN_CONFIG -and [IO.Path]::GetFullPath($env:DTNEXT_PLUGIN_CON
     throw 'DTNEXT_PLUGIN_CONFIG 指向其它配置文件，请先清除该环境变量后切换。'
 }
 
-if ($Mode -eq 'Private' -and -not $ConfigureOnly) {
+if ($Mode -eq 'Private' -and -not $ConfigureOnly -and -not $HistoryResources) {
     $forward = @{}
     foreach ($key in $PSBoundParameters.Keys) {
         if ($key -notin @('Mode', 'ConfigureOnly', 'HistoryResources')) { $forward[$key] = $PSBoundParameters[$key] }
@@ -113,7 +128,7 @@ if ($Mode -eq 'Private' -and -not $ConfigureOnly) {
 Assert-NoDeferredUpdate
 if ($HistoryResources) {
     try {
-        $assetVersion = Invoke-RestMethod -Uri "http://127.0.0.1:${Port}/config/prod/official/Windows/version" -TimeoutSec 5
+        $assetVersion = Invoke-RestMethod -Uri "http://127.0.0.1:${Port}/config/prod/official/Windows/version" -TimeoutSec 5 -MaximumRedirection 0 -NoProxy
         if ($assetVersion.clientVersion -notmatch '^\d+(\.\d+)+$' -or
             $assetVersion.resVersion -notmatch '^[A-Za-z0-9_-]{1,80}$') { throw '版本响应无效' }
     } catch {
@@ -131,8 +146,14 @@ foreach ($file in @(
         throw ('客户端 DLL 与桥安装记录不匹配：' + $file.name)
     }
 }
-if (-not (Test-Path -LiteralPath (Join-Path $GameDir 'il2cpp_bridge.dll') -PathType Leaf)) {
+$bridgePath = Join-Path $GameDir 'il2cpp_bridge.dll'
+if (-not (Test-Path -LiteralPath $bridgePath -PathType Leaf)) {
     throw '缺少已安装的 il2cpp_bridge.dll。'
+}
+if ($HistoryResources -and (-not $install.bridgeSha256 -or (Hash $bridgePath) -ne $install.bridgeSha256 -or
+    (Get-Item -LiteralPath $bridgePath).Length -gt 64MB -or
+    -not [Text.Encoding]::Latin1.GetString([IO.File]::ReadAllBytes($bridgePath)).Contains('historyResources'))) {
+    throw '已安装的桥与记录不符，或不支持历史资源；未改客户端配置。'
 }
 if (-not $WorkDir) { $WorkDir = Join-Path $repo 'run/client-service' }
 $WorkDir = [IO.Path]::GetFullPath($WorkDir)
@@ -209,7 +230,14 @@ try {
 }
 $state.updatedAt = (Get-Date).ToString('o')
 $statePath = Join-Path $WorkDir 'switch.state.json'
-Write-Atomic $statePath ($state | ConvertTo-Json -Depth 8)
+try { Write-Atomic $statePath ($state | ConvertTo-Json -Depth 8) }
+catch {
+    if (-not $PassThru) { throw }
+    Write-Warning "客户端已启动，但未写入切换状态：$($_.Exception.Message)"
+}
+if ($PassThru) {
+    return [pscustomobject]@{ Game = $game; Switch = $state; ConfigExisted = $configExisted }
+}
 $label = if ($enabled) { '私服（本机 DoctorateNext）' } else { '官服（原生登录与服务地址）' }
 Write-Output ('已选择' + $label + $(if ($ConfigureOnly) { '；未启动游戏。' } else { '；客户端已启动。' }))
 Write-Output ('切换状态：' + $statePath)
