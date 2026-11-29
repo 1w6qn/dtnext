@@ -26,7 +26,7 @@ function DTNEXT_UI_MAA(M,U,C,pages)
     return true
   end
   function M:RefreshMaa()
-    if not M.visible or M.selected~='maa' or not M.maaView or clock()<M.nextMaa then return end
+    if not M.visible or M.selected~='maa' or clock()<M.nextMaa then return end
     M.nextMaa=clock()+1
     local plugin=(DTNEXT_PLUGINS or {}).maa
     if not plugin or type(plugin.view)~='function' then M.maaCache=nil; M.maaFeedback=nil; M.maaError='等待 MAA 作业插件加载'; return end
@@ -41,7 +41,7 @@ function DTNEXT_UI_MAA(M,U,C,pages)
     M.maaCache=result; M.maaError=nil
   end
   function M:MaaAction(key)
-    if not M.visible or M.selected~='maa' or not M.maaView then return end
+    if not M.visible or M.selected~='maa' or M.maaSection~='copilot' then return end
     local cache=M.maaCache or {}
     local allowed,reason=maaAllowed(key,cache)
     if not allowed then M.maaFeedback=reason
@@ -71,8 +71,6 @@ function DTNEXT_UI_MAA(M,U,C,pages)
     M.nextMaa=0; M.dirty=true; M.nextRefresh=0
   end
   function M:PaintMaa(show,cfg)
-    active(M.maaToggle.go,M.selected=='maa')
-    text(M.maaToggle.label,show and '任务与设置' or 'MAA 作业')
     for _,target in ipairs({M.maaSummaryText,M.maaTitleText,M.maaLeftText,M.maaRightText,M.maaNotesText}) do active(target.gameObject,show) end
     active(M.maaDetailBox.gameObject,show)
     local cache=M.maaCache or {}
@@ -104,7 +102,7 @@ function DTNEXT_UI_MAA(M,U,C,pages)
     end
     text(M.detailStatus,(names[cache.status] or '等待作业插件')..progress..(phase~='' and '  ·  '..phase or ''))
     text(M.maaSummaryText,compact(M.maaFeedback or M.maaError or cache.error or cache.message or
-      (cache.loaded and '可执行当前战斗，或按设置自动选关、编队并连续开刷' or '将分享码 / JSON 或文件路径复制到剪贴板后导入'),150))
+      (cache.loaded and '可执行当前战斗，或按设置自动选关与编队' or '粘贴分享码、JSON，或到关卡预览页在线找作业'),150))
     local title=cache.loaded and ((cache.title and cache.title~='' and cache.title or 'MAA 作业')..'  ·  关卡 '..tostring(cache.stageName or '—')) or '尚未导入 MAA 作业'
     text(M.maaTitleText,compact(title,100))
     local left,right={},{}
@@ -208,42 +206,96 @@ function DTNEXT_UI_MAA(M,U,C,pages)
     end
     M.importOpen=true; active(M.editor.root,true); M.drag=nil
   end
-  local function reset() M.maaView=false; M.maaCache=nil; M.maaError=nil; M.maaFeedback=nil; M.nextMaa=0 end
-  reset()
-  local function paintJobStatus()
-    local maa=(DTNEXT_PLUGINS or {}).maa
-    local job=maa and maa:fightView()
-    local recruit=maa and maa:recruitStatus()
-    local mall=maa and maa:mallStatus()
-    local infrast=maa and maa:infrastStatus()
-    if infrast and infrast.status~='idle' and ((not mall or mall.status~='running')
-      and (not job or job.status~='running') and (not recruit or recruit.status~='running')) then
-      local names={running='运行中',completed='已完成',error='已停止',stopped='已停止'}
-      text(M.detailStatus,'基建 '..(names[infrast.status] or infrast.status)..'  ·  '..compact(infrast.message or infrast.kind or infrast.slotId or '',80))
-    elseif mall and mall.status~='idle' and (not job or job.status~='running') and (not recruit or recruit.status~='running') then
-      local names={running='运行中',completed='已完成',error='已停止',stopped='已停止'}
-      text(M.detailStatus,string.format('%s %s  ·  %d/%d  %s',mall.mode=='visit' and '好友访问' or (mall.mode=='claim' and '信用领取' or '信用采购'),names[mall.status] or mall.status,
-        mall.processed or 0,mall.total or 0,compact(mall.message or '',80)))
-    elseif recruit and recruit.status~='idle' and (not job or job.status~='running') then
-      local names={running='运行中',completed='已完成',error='已停止',stopped='已停止'}
-      text(M.detailStatus,string.format('公招 %s  ·  %d/%d  %s',names[recruit.status] or recruit.status,
-        recruit.processed or 0,recruit.total or 0,compact(recruit.message or '',80)))
-    elseif job and job.status~='idle' then
-      local names={running='运行中',completed='已完成',error='已停止',stopped='已停止'}
-      local target=job.dropTargets and job.dropTargets[1]
-      text(M.detailStatus,string.format('原生代理 %s  ·  %d/%d  %s',names[job.status] or job.status,
-        job.completed or 0,job.total or 0,compact((target and ('掉落目标 '..(#job.dropTargets==1 and (target.obtained..'/'..target.count) or (#job.dropTargets..' 项'))..'  ') or '')
-          ..(job.message or job.stageId or ''),80)))
+  local tabs={
+    {id='battle',label='战斗',prefixes={'maaFight','maaRerun','maaParadox'},
+      help='原生代理、复刻活动和悖论模拟。点击开始才会出战；默认不恢复理智。'},
+    {id='copilot',label='作业',prefixes={},
+      help='导入作业，或在关卡预览页找作业并开打。只用自有干员，不自动补理智。'},
+    {id='daily',label='日常',prefixes={'maaAward','maaRecruit','maaCredit','maaMall'},
+      help='任务奖励、公招和信用。涉及许可的操作先预览，再明确开始。'},
+    {id='base',label='基建',prefixes={'maaInfrast','maaShift'},
+      help='收取产物、订单与信赖；先预览排班，再应用。'},
+    {id='tools',label='工具',prefixes={'maaTheme','maaClose','maaCopy'},
+      help='主页主题、数据导出与安全退出。退出仍需再次确认。'},
+    {id='settings',label='设置',prefixes={},
+      help='作业观察、自动编队、原生代理次数和公招显示设置。'},
+  }
+  local byId={}
+  for _,tab in ipairs(tabs) do byId[tab.id]=tab end
+  local function current() return byId[M.maaSection] or tabs[1] end
+  local function settingsFor(settings)
+    local tab=current()
+    local rows={}
+    for _,row in ipairs(settings) do
+      if row.type~='action' and tab.id=='settings' then rows[#rows+1]=row
+      elseif row.type=='action' then
+        for _,prefix in ipairs(tab.prefixes) do
+          if row.key:sub(1,#prefix)==prefix then rows[#rows+1]=row; break end
+        end
+      end
     end
+    return rows
+  end
+  local function reset()
+    M.maaSection='battle'; M.maaCache=nil; M.maaError=nil; M.maaFeedback=nil; M.nextMaa=0
+  end
+  reset()
+  local jobRows={
+    {'rerun','复刻','battle'},{'paradox','悖论','battle'},{'fight','原生代理','battle'},
+    {'recruit','公招','daily'},{'mall','信用商店','daily'},{'credit','信用','daily'},
+    {'shift','基建换班','base'},{'infrast','基建','base'},
+    {'theme','主题','tools'},{'close','退出','tools'},
+  }
+  local jobStatus={running='运行中',paused='已暂停',loading='处理中',queued='待执行',
+    completed='已完成',partial='部分完成',error='异常',stopped='已停止',defeat='未获胜'}
+  local function summary(row,job)
+    local done=job.completed or job.processed
+    local counter=type(done)=='number' and type(job.total)=='number' and (' '..done..'/'..job.total) or ''
+    if row[1]=='rerun' then
+      counter=string.format('  %d 场 · 领 %d 项',job.battles or 0,job.claimed or 0)
+      if type(job.remaining)=='number' then counter=counter..' · 剩 '..job.remaining..' 项' end
+    elseif row[1]=='paradox' and type(job.skipped)=='table' and #job.skipped>0 then counter=counter..' · 跳过 '..#job.skipped end
+    local detail=compact(job.message or job.stageId or job.phase or '',76):gsub('<','‹'):gsub('>','›')
+    return row[2]..' '..(jobStatus[job.status] or job.status)..counter..(detail~='' and '  ·  '..detail or '')
+  end
+  local function paintTaskStatus()
+    local cache=M.maaCache
+    if not cache then text(M.detailStatus,M.maaError or '等待读取 MAA 状态'); return end
+    if cache.searching or cache.status=='running' or cache.status=='paused' then
+      text(M.detailStatus,summary({'copilot','战斗作业'},cache));return
+    end
+    local fallback
+    for _,row in ipairs(jobRows) do
+      local job=cache[row[1]]
+      if job and type(job.status)=='string' and job.status~='idle' then
+        if job.status=='running' or job.status=='paused' or job.status=='queued' then text(M.detailStatus,summary(row,job));return end
+        if not fallback and row[3]==M.maaSection then fallback=summary(row,job) end
+      end
+    end
+    text(M.detailStatus,fallback or '当前没有运行中的 MAA 任务')
   end
   pages:register('maa',{
-    reset=reset,plainFooter=true,modeDescription='点击自动选关开刷后，按设置改写指定队伍并连续执行，不补理智。支持子弹时间、移动镜头；关卡不符停止。导入不会自行开战。',
-    fields={'maaSummaryText','maaTitleText','maaLeftText','maaRightText','maaNotesText','maaDetailBox'}, buttons={'maaButtons'},
-    active=function() return M.maaView end,
+    reset=reset,plainFooter=true,descriptionFor=function() return current().help end,
+    settingsFor=settingsFor,optionCaption=function() return current().label end,
+    allowReset=function() return M.maaSection=='settings' end,
+    fields={'maaSummaryText','maaTitleText','maaLeftText','maaRightText','maaNotesText','maaDetailBox','maaCodeButton'},
+    buttons={'maaButtons','maaTabs'},
+    active=function() return M.maaSection=='copilot' end,
     build=function(X,CW,W,A)
-      M.maaToggle=button('MaaMode',W-516,112,152,40,'MAA 作业',function()
-        M.maaView=not M.maaView; M.rngView=false; M.nextMaa=0; M.maaFeedback=nil; M.dirty=true; M.nextRefresh=0
-      end,{size=16})
+      M.maaTabs={}
+      local start=X+156
+      local separation=6
+      local width=(W-190-start-(#tabs-1)*separation)/#tabs
+      for index,tab in ipairs(tabs) do
+        local b=button('MaaTab'..tab.id,start+(index-1)*(width+separation),112,width,40,tab.label,function()
+          if M.selected~='maa' or M.maaSection==tab.id then return end
+          if M.importOpen then M:CloseMaaImport() end
+          M.maaSection=tab.id
+          M.optionPage=0; M.nextMaa=0; M.maaFeedback=nil; M.feedback=nil; M.dirty=true; M.nextRefresh=0
+        end,{size=14,pad=3})
+        b.section=tab.id
+        M.maaTabs[#M.maaTabs+1]=b
+      end
       M.maaSummaryText=label('MaaSummary',X,250,CW-208,26,13,'muted',A.MiddleLeft)
       M.maaCodeButton=button('MaaCodeEditor',X+CW-198,248,198,30,'粘贴 / 编辑作业代码',function() M:MaaAction('maaCode') end,{size=13})
       M.maaDetailBox=box('MaaDetailBox',X,282,CW,180,'terminal')
@@ -271,9 +323,13 @@ function DTNEXT_UI_MAA(M,U,C,pages)
       maaButton('maaStop','停止',X+574,532,138)
     end,
     paint=function(show,cfg,selected)
-      if show then M:RefreshMaa() end
+      for _,b in ipairs(M.maaTabs) do
+        active(b.go,selected)
+        if selected then restyle(b,b.section==M.maaSection and 'primary' or 'normal') end
+      end
+      if selected then M:RefreshMaa() end
       M:PaintMaa(show,cfg)
-      if selected and not show then paintJobStatus() end
+      if selected and not show then paintTaskStatus() end
     end,
   })
 end

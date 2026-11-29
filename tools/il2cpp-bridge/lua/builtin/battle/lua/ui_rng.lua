@@ -79,7 +79,7 @@ function DTNEXT_UI_BATTLE(M,U,C,pages)
     active=function() return M.rngView end,
     build=function(X,CW,W,A)
       M.rngToggle=button('RngMode',W-352,112,160,40,'随机序列',function()
-        M.rngView=not M.rngView; M.maaView=false; M.nextRng=0; M.rngFeedback=nil; M.dirty=true; M.nextRefresh=0
+        M.rngView=not M.rngView; M.nextRng=0; M.rngFeedback=nil; M.dirty=true; M.nextRefresh=0
       end,{size=16})
       M.rngSummaryText=label('RngSummary',X,250,CW,26,13,'muted',A.MiddleLeft)
       M.rngDetailBox=box('RngDetailBox',X,282,CW,180,'terminal')

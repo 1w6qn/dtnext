@@ -435,6 +435,7 @@ function M:Refresh(force)
   text(M.sectionText,page and page.section or 'MODULE  ·  插件')
   text(M.detailTitle,page and (page.title or page.name) or (plugin and plugin.name or '插件管理'))
   local description=page and page.description
+  if page and page.descriptionFor then description=page.descriptionFor() or description end
   if custom and page.modeDescription then description=page.modeDescription end
   local feedback=not homePage and M.feedback or nil
   if feedback and clock()>(M.feedbackUntil or 0) then feedback=nil end
@@ -454,11 +455,13 @@ function M:Refresh(force)
     restyle(M.enableButton,plugin.enabled and 'normal' or 'primary')
   end
   local settings=windowPage and WINDOW.settings or keyPage and (mgr and mgr.hotkeySettings or {}) or (uiPage and (mgr and mgr.uiSettings or {}) or (plugin and plugin.settings or {}))
+  if page and page.settingsFor then settings=page.settingsFor(settings) end
   local cfg=keyPage and (snapshot and snapshot.hotkeys or {}) or (uiPage and (snapshot and snapshot.ui or {}) or (plugin and plugin.config or {}))
   M.optionPages=math.max(1,math.ceil(#settings/OPTION_ROWS)); M.optionPage=math.min(M.optionPage,M.optionPages-1)
   local paged=not fullPage and not custom and M.optionPages>1
   active(M.optionPageText.gameObject,paged); active(M.prevOption.go,paged); active(M.nextOption.go,paged)
-  text(M.optionPageText,string.format('SETTINGS  %02d / %02d',M.optionPage+1,M.optionPages))
+  local optionCaption=page and page.optionCaption and page.optionCaption() or 'SETTINGS'
+  text(M.optionPageText,string.format('%s  %02d / %02d',optionCaption,M.optionPage+1,M.optionPages))
   for i,row in ipairs(M.rows) do
     local at=M.optionPage*OPTION_ROWS+i
     local setting=not fullPage and not custom and settings[at] or nil; row.setting=setting
@@ -480,7 +483,8 @@ function M:Refresh(force)
       text(row.value.label,value)
     end
   end
-  active(M.resetButton.go,not fullPage and not custom and (plugin~=nil or uiPage or keyPage))
+  active(M.resetButton.go,not fullPage and not custom and (plugin~=nil or uiPage or keyPage)
+    and (not page or not page.allowReset or page.allowReset()))
   pages:paint(M.selected,cfg)
   if snapshot then
     M:ApplyOpacity(snapshot.ui)
