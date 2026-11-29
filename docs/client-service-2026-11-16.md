@@ -65,7 +65,29 @@ cargo run --offline -p dtnext-bin -- --package $pkg --history-activity act29sre
 
 PC 客户端已安装桥时，关闭游戏后运行 `pwsh -NoProfile -File scripts/start-client.ps1 -Mode Private -ConfigureOnly -Port 18444`，然后手动启动匹配该期的客户端。漫游服务默认监听 `127.0.0.1:18444`；选择其他端口时，`--listen` 和上述 `-Port` 保持一致。退出客户端后可用相同命令把 `-Port` 改回普通私服端口，或按上文恢复官服。
 
-时间表来自所选内容包，不是玩法完成度清单。已移除的旧玩法仍需规则实现及对应客户端和资源；漫游不会自动下载或拼接旧资源。如已有单独的资源分发配置，可用 `--asset-profile <文件.toml>` 加载。
+时间表来自所选内容包，不是玩法完成度清单。已移除的旧玩法仍需规则实现及对应客户端和资源。手动分发仍可用 `--asset-profile <文件.toml>`，不能与自动匹配同时启用。
+
+### 自动补齐活动资源
+
+加 `--history-assets windows` 启用 Windows 热更；也可按归档与客户端分别选 `android` 或 `ios`：
+
+```powershell
+cargo run --offline -p dtnext-bin -- --package $pkg --history-activity act55side --history-assets windows
+pwsh -NoProfile -File scripts/start-client.ps1 -Mode Private -ConfigureOnly -Port 18444 -HistoryResources
+```
+
+服务器使用 `data/resource-cache/resource-history/<Platform>/index.csv`。可用 `--history-asset-root` 指定另一份归档。自动选择只考虑同平台国服、原活动开场前七天到所选时间（领奖期不越过原作战截止）的已验证清单，且清单必须包含该活动的资源标识。已有原版只需归档一次；可通过 `--history-resource-version` 精确指定已登记版本，但不能越过所选时点。没有合适版本时明确失败，不混用其他平台、不拼接其他活动、不伪造资源。
+
+清单本地缺失或损坏时尝试从该版本的原 CDN 恢复，按归档记录验证 SHA-256。客户端实际请求的资源优先从同版缓存读取；小于等于 64 MiB 的缺档下载完成并核对大小后才写入共享档位 `<Platform>/CN/<resVersion>/objects`；更大的包走原 CDN 流式传输，不预拉整包。源站已撤档不会回退到别的版本。普通私服和不带 `--history-assets` 的漫游保持原行为。
+
+要增加 Windows 或 iOS 期次，使用对应平台成对保存的原始 `version.json` 与 `hot_update_list.json` 登记：
+
+```powershell
+python tools/resource-history/register_cdn_snapshot.py --root data/resource-cache/resource-history --platform Windows --version-file "<version.json>" --manifest "<hot_update_list.json>"
+```
+
+PC 使用更新后的桥，版本和资源地址才会跟随 `-HistoryResources` 指定的本机服务。需要匹配原客户端版本；服务器不会安装或降级客户端程序，也不会绕过其校验。改回普通私服时，重新运行不带 `-HistoryResources` 的配置命令。
+
 
 ## 存档、日志和接入状态
 

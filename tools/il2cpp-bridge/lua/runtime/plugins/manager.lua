@@ -87,7 +87,7 @@ M.catalog = {
     option('refreshMs','快照刷新间隔',{unit=' ms'}),
     option('horizonSeconds','简化交战时间上限',{unit=' 秒'}),
     action('predict','刷新卫戍看板（一次）'),action('copy','复制卫戍看板数据')}},
-  {id='local-service',name='本地游戏服务',description='将游戏登录和业务请求接到本机 DoctorateNext，使用本地测试身份。资源更新保持原通道。开始登录后切换服务需正常退出客户端。',settings={option('port','本机服务端口')}},
+  {id='local-service',name='本地游戏服务',description='将游戏登录和业务请求接到本机 DoctorateNext，使用本地测试身份。资源更新默认保持原通道。历史资源模式只适用于已启动的本机漫游服务；修改后请正常退出再启动客户端。',settings={option('port','本机服务端口'),option('historyResources','使用本机历史资源')}},
 }
 M.uiSettings = { option('openHome','打开面板时显示首页'),
   option('refreshIntervalMs','界面刷新间隔',{unit=' ms'}),

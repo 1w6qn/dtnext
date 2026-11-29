@@ -1,4 +1,6 @@
 //! Client bootstrap and immutable CDN objects; binaries never enter the game JSON path.
+mod cache;
+pub mod history;
 mod index;
 
 use bytes::Bytes;
@@ -134,6 +136,17 @@ impl Distribution {
                 }
             }
         }
+        if let Some(cache) = &self.history_cache {
+            match cache.get(self, &name, object, head).await {
+                Ok(Some(path)) => return Some(serve_local(path, object.bytes, req.headers(), head).await),
+                Ok(None) => {}
+                Err(cache::FetchError::Missing) => return Some(error(StatusCode::NOT_FOUND)),
+                Err(cache::FetchError::Other(err)) => {
+                    tracing::warn!(error=%err, asset=%name, "historical asset fill failed");
+                    return Some(error(StatusCode::BAD_GATEWAY));
+                }
+            }
+        }
         Some(self.serve_remote(&name, object, req.headers(), head).await)
     }
 
@@ -144,16 +157,7 @@ impl Distribution {
         headers: &HeaderMap,
         head: bool,
     ) -> Response<AssetBody> {
-        let mut url = reqwest::Url::parse(&format!(
-            "https://{}/assetbundle/official/{}/assets/",
-            self.cdn, self.platform
-        ))
-        .expect("fixed asset origin");
-        url.path_segments_mut()
-            .expect("HTTP base")
-            .pop_if_empty()
-            .push(&object.upstream)
-            .push(name);
+        let url = index::asset_url(self.cdn, self.platform, &object.upstream, name);
         let method = if head { Method::HEAD } else { Method::GET };
         let mut request = self
             .client

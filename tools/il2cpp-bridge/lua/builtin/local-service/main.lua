@@ -1,6 +1,6 @@
 -- Opt-in loopback game service. Native trace replacements defer void login
 -- methods to the existing main-thread queue; no xLua hotfix delegates or SDK
--- credentials are persisted. Resource/bootstrap routes remain unchanged.
+-- credentials are persisted. Asset routes are opt-in; other bootstrap routes remain unchanged.
 local B=DTNEXT_BATTLE
 local M={name='local-service',enabled=false,installed=false,options={port=8443},hooks={},intervalMs=500,phase='disabled'}
 local configFields={'gameServerUrl','sdkServerUrl','u8ServerUrl','hotUpdateUrl','htUdtVerUrl',
@@ -48,15 +48,26 @@ function M:route()
   if not self.applied or self.baseSignature~=baseSignature then
     -- OverrideNetworkOptions selects a whole struct, not a per-field merge.
     -- Preserve the complete lower-priority route and refresh when bootstrap
-    -- replaces it, so CDN/version/license/SDK routes never become localhost.
+    -- replaces it; only the explicitly selected gameplay/asset URLs are overridden.
     local config=N.Networker.Configuration()
     for _,key in ipairs(configFields) do local value=B.get(base,key); if value~=nil then config[key]=value end end
     config.gameServerUrl=self.endpoint
+    if self.options.historyResources then
+      config.hotUpdateUrl=self.endpoint..'/assetbundle/official'
+      config.htUdtVerUrl=self.endpoint..'/config/prod/official/{0}/version'
+    end
     net:OverrideNetworkOptions(config,N.NetworkConfigPriority.HIGHEST)
     self.applied=true; self.baseSignature=baseSignature; self.appliedSignature=signature(config)
   end
   if B.get(B.get(net,'networkConfig'),'gameServerUrl')~=self.endpoint then
     error('原生网络配置没有接受本地服务地址',0)
+  end
+  if self.options.historyResources then
+    local active=B.get(net,'networkConfig')
+    if B.get(active,'hotUpdateUrl')~=self.endpoint..'/assetbundle/official'
+      or B.get(active,'htUdtVerUrl')~=self.endpoint..'/config/prod/official/{0}/version' then
+      error('原生网络配置没有接受本机历史资源地址',0)
+    end
   end
   self.ready=true
   if not self.loginStarted then self.phase='ready' end
@@ -76,8 +87,9 @@ end
 function M:configure(options)
   local port=options.port or 8443
   if type(port)~='number' or port~=math.floor(port) or port<1024 or port>65535 then error('本地服务端口必须为 1024–65535 的整数',0) end
-  if self.loginStarted and (port~=self.options.port or options.enabled==false) then error('本地会话已开始；连接设置将在正常退出客户端后生效',0) end
-  if self.enabled and port~=self.options.port then self:disable() end
+  local resourcesChanged=(options.historyResources==true)~=(self.options.historyResources==true)
+  if self.loginStarted and (port~=self.options.port or resourcesChanged or options.enabled==false) then error('本地会话已开始；连接设置将在正常退出客户端后生效',0) end
+  if self.enabled and (port~=self.options.port or resourcesChanged) then self:disable() end
   self.options=options; self.endpoint='http://127.0.0.1:'..port
 end
 -- 纯本地登录没有官方 SDK uid，原生 HandleMessage 的通知队列会拒绝入队。
@@ -236,7 +248,7 @@ end
 function M:state()
   return {enabled=self.enabled,installed=self.installed,ready=self.ready==true,phase=self.phase,
     endpoint=self.endpoint or 'http://127.0.0.1:8443',synced=self.synced==true,
-    localIdentity=true,localLicense=self.localLicense==true,resourceRoutesChanged=false,error=self.error,
+    localIdentity=true,localLicense=self.localLicense==true,resourceRoutesChanged=self.applied==true and self.options.historyResources==true,error=self.error,
     storyMedalToastError=self.storyMedalToastError}
 end
 return B.register(M)

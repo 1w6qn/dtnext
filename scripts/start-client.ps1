@@ -11,6 +11,7 @@ ConfigureOnly 仅保存所选模式，不构建、不启动服务或游戏。
 param(
     [Parameter(Position = 0)][ValidateSet('Official', 'Private')][string]$Mode = 'Private',
     [switch]$ConfigureOnly,
+    [switch]$HistoryResources,
     [string]$GameDir,
     [string]$InstallStatePath,
     [string]$WorkDir,
@@ -71,6 +72,9 @@ function Write-Atomic([string]$Path, [string]$Text) {
     }
 }
 
+if ($HistoryResources -and ($Mode -ne 'Private' -or -not $ConfigureOnly)) {
+    throw '先启动带历史资源的漫游服务，再用 -Mode Private -ConfigureOnly -HistoryResources 设置客户端。'
+}
 Assert-GameClosed
 if ($Mode -eq 'Official' -or $ConfigureOnly) {
     $privateOnly = @('ManagePort', 'AuthMode', 'ServiceOnly', 'EnableSaveImport', 'SeedSave', 'Package', 'VoucherPath', 'BuildTargetDir', 'ServerExe',
@@ -100,13 +104,22 @@ if ($env:DTNEXT_PLUGIN_CONFIG -and [IO.Path]::GetFullPath($env:DTNEXT_PLUGIN_CON
 if ($Mode -eq 'Private' -and -not $ConfigureOnly) {
     $forward = @{}
     foreach ($key in $PSBoundParameters.Keys) {
-        if ($key -notin @('Mode', 'ConfigureOnly')) { $forward[$key] = $PSBoundParameters[$key] }
+        if ($key -notin @('Mode', 'ConfigureOnly', 'HistoryResources')) { $forward[$key] = $PSBoundParameters[$key] }
     }
     & (Join-Path $PSScriptRoot 'start-client-service.ps1') @forward
     return
 }
 
 Assert-NoDeferredUpdate
+if ($HistoryResources) {
+    try {
+        $assetVersion = Invoke-RestMethod -Uri "http://127.0.0.1:${Port}/config/prod/official/Windows/version" -TimeoutSec 5
+        if ($assetVersion.clientVersion -notmatch '^\d+(\.\d+)+$' -or
+            $assetVersion.resVersion -notmatch '^[A-Za-z0-9_-]{1,80}$') { throw '版本响应无效' }
+    } catch {
+        throw "本机 $Port 没有可用的 Windows 资源版本；未改客户端配置。"
+    }
+}
 # A switched profile still loads the installed bridge. Verify the proxy pair
 # before editing configuration or launching, just as the private entry does.
 foreach ($file in @(
@@ -141,7 +154,8 @@ if ($config.plugins.Contains('local-service') -and $local -isnot [System.Collect
 $enabled = $Mode -eq 'Private'
 $changed = if ($enabled) {
     -not $local -or $local.enabled -isnot [bool] -or -not $local.enabled -or
-        ($local.port -isnot [int] -and $local.port -isnot [long]) -or $local.port -ne $Port
+        ($local.port -isnot [int] -and $local.port -isnot [long]) -or $local.port -ne $Port -or
+        ($local.historyResources -eq $true) -ne [bool]$HistoryResources
 } else {
     $null -ne $local -and $local.Contains('enabled') -and
         ($local.enabled -isnot [bool] -or $local.enabled)
@@ -149,7 +163,7 @@ $changed = if ($enabled) {
 if ($changed) {
     if ($null -eq $local) { $local = @{}; $config.plugins['local-service'] = $local }
     $local.enabled = $enabled
-    if ($enabled) { $local.port = $Port }
+    if ($enabled) { $local.port = $Port; $local.historyResources = [bool]$HistoryResources }
 }
 $state = [ordered]@{
     mode = $Mode; status = 'prepared'; gameExe = $gameExe; pluginConfigPath = $pluginPath

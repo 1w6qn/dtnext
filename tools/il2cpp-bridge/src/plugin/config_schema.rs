@@ -102,7 +102,7 @@ pub(super) const GROUPS: &[(&str, &[Field])] = &[
     ),
     (
         "local-service",
-        &[b!("enabled", false), i!("port", 8443, 1024, 65535, 1)],
+        &[b!("enabled", false), i!("port", 8443, 1024, 65535, 1), b!("historyResources", false)],
     ),
     (
         "stronghold-helper",

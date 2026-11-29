@@ -1,0 +1,293 @@
+//! Historical roams consume the archived CDN index, not Git file paths.
+use super::{index, Distribution};
+use anyhow::{bail, ensure, Context, Result};
+use dtnext_core::config::{AssetPlatform, AssetRegion};
+use sha2::{Digest, Sha256};
+use std::{path::Path, time::Duration};
+
+const LOOKBACK: i64 = 7 * 86_400;
+
+pub struct Selection<'a> {
+    pub root: &'a Path,
+    pub platform: AssetPlatform,
+    pub activity: &'a str,
+    pub start: i64,
+    pub through: i64,
+    pub exact: Option<&'a str>,
+}
+
+struct Entry {
+    version: String,
+    client: String,
+    manifest_version: String,
+    bytes: u64,
+    hash: String,
+    timestamp: i64,
+}
+
+fn csv(line: &str) -> Option<Vec<String>> {
+    let mut columns = Vec::new();
+    let mut current = String::new();
+    let mut quoted = false;
+    let mut chars = line.chars().peekable();
+    while let Some(ch) = chars.next() {
+        match ch {
+            '"' if quoted && chars.peek() == Some(&'"') => {
+                chars.next();
+                current.push('"');
+            }
+            '"' => quoted = !quoted,
+            ',' if !quoted => columns.push(std::mem::take(&mut current)),
+            _ => current.push(ch),
+        }
+    }
+    if quoted {
+        return None;
+    }
+    columns.push(current);
+    Some(columns)
+}
+
+fn leap(year: i64) -> bool {
+    year % 4 == 0 && (year % 100 != 0 || year % 400 == 0)
+}
+
+fn build_time(version: &str) -> Option<i64> {
+    let fields: Vec<_> = version.split(['-', '_']).collect();
+    if fields.len() != 7
+        || fields[..6]
+            .iter()
+            .any(|n| n.len() != 2 || !n.bytes().all(|c| c.is_ascii_digit()))
+        || !(6..=8).contains(&fields[6].len())
+        || !fields[6].bytes().all(|b| b.is_ascii_hexdigit())
+    {
+        return None;
+    }
+    let nums: Vec<i64> = fields[..6]
+        .iter()
+        .map(|p| p.parse().ok())
+        .collect::<Option<_>>()?;
+    let (year, month, day, hour, minute, second) =
+        (2000 + nums[0], nums[1], nums[2], nums[3], nums[4], nums[5]);
+    if !(1..=12).contains(&month)
+        || !(0..24).contains(&hour)
+        || !(0..60).contains(&minute)
+        || !(0..60).contains(&second)
+    {
+        return None;
+    }
+    let month_days = [
+        31,
+        if leap(year) { 29 } else { 28 },
+        31,
+        30,
+        31,
+        30,
+        31,
+        31,
+        30,
+        31,
+        30,
+        31,
+    ];
+    let index = (month - 1) as usize;
+    if !(1..=month_days[index]).contains(&day) {
+        return None;
+    }
+    let days: i64 = (1970..year).map(|y| if leap(y) { 366 } else { 365 }).sum();
+    Some(
+        (days + month_days[..index].iter().sum::<i64>() + day - 1) * 86_400
+            + (hour - 8) * 3600
+            + minute * 60
+            + second,
+    )
+}
+
+fn entries(selection: &Selection<'_>, platform_root: &Path) -> Result<Vec<Entry>> {
+    let file = platform_root.join("index.csv");
+    let bytes = index::read_small(&file).with_context(|| {
+        format!(
+            "缺少 {} 历史资源索引；请放入本平台的 CDN 归档 index.csv，不能使用其他平台代替",
+            selection.platform.as_str()
+        )
+    })?;
+    let text = std::str::from_utf8(&bytes)?.trim_start_matches('\u{feff}');
+    let mut rows = text.lines();
+    let header = rows
+        .next()
+        .and_then(csv)
+        .context("invalid history CSV header")?;
+    let locate = |name: &str| {
+        header
+            .iter()
+            .position(|x| x == name)
+            .with_context(|| format!("missing history CSV column {name}"))
+    };
+    let (region, platform, version, clients, manifest, bytes, sha) = (
+        locate("region")?,
+        locate("platform")?,
+        locate("version")?,
+        locate("client_versions")?,
+        locate("manifest_version")?,
+        locate("bytes")?,
+        locate("sha256")?,
+    );
+    let mut out = Vec::new();
+    for line in rows {
+        let Some(values) = csv(line) else { continue };
+        let get = |i| values.get(i).map(String::as_str).unwrap_or_default();
+        if get(region) != "CN" || get(platform) != selection.platform.as_str() {
+            continue;
+        }
+        let key = get(version);
+        let Some(timestamp) = build_time(key) else {
+            continue;
+        };
+        if timestamp > selection.through
+            || selection.exact.map_or(
+                timestamp < selection.start.saturating_sub(LOOKBACK),
+                |exact| key != exact,
+            )
+        {
+            continue;
+        }
+        let client = get(clients);
+        let hash = get(sha);
+        let id = get(manifest);
+        let size: u64 = get(bytes).parse().unwrap_or_default();
+        if !(1..=index::MANIFEST_LIMIT).contains(&size)
+            || id.is_empty()
+            || id.len() > 80
+            || !id
+                .bytes()
+                .all(|b| b.is_ascii_alphanumeric() || b == b'-' || b == b'_')
+            || !index::valid_client_version(client)
+            || hash.len() != 64
+            || !hash.bytes().all(|b| b.is_ascii_hexdigit())
+        {
+            continue;
+        }
+        out.push(Entry {
+            version: key.into(),
+            client: client.into(),
+            manifest_version: id.into(),
+            bytes: size,
+            hash: hash.into(),
+            timestamp,
+        });
+    }
+    out.sort_by(|a, b| {
+        b.timestamp
+            .cmp(&a.timestamp)
+            .then_with(|| a.version.cmp(&b.version))
+    });
+    Ok(out)
+}
+
+impl Entry {
+    fn verify(&self, raw: &[u8]) -> Result<()> {
+        ensure!(
+            raw.len() as u64 == self.bytes,
+            "size differs from archived manifest"
+        );
+        ensure!(
+            format!("{:x}", Sha256::digest(raw)).eq_ignore_ascii_case(&self.hash),
+            "SHA-256 differs from archived manifest"
+        );
+        Ok(())
+    }
+}
+
+fn activity_present(name: &str, activity: &str) -> bool {
+    name.match_indices(activity).any(|(pos, _)| {
+        let bytes = name.as_bytes();
+        let end = pos + activity.len();
+        (pos == 0 || !bytes[pos - 1].is_ascii_alphanumeric())
+            && (end == bytes.len() || !bytes[end].is_ascii_alphanumeric())
+    })
+}
+
+// Git dates can lag a publish; the dated CDN key supplies the build-time bound.
+// Even within that bound, only a manifest naming the requested event is usable.
+pub async fn load(selection: Selection<'_>) -> Result<Distribution> {
+    let platform_root = selection.root.join(selection.platform.as_str());
+    let versions = entries(&selection, &platform_root)?;
+    let cdn = index::cdn_host(AssetRegion::Cn);
+    let client = index::cdn_client()?;
+    let mut mismatches = Vec::new();
+    for entry in versions {
+        let dir = platform_root.join("CN").join(&entry.version);
+        let path = dir.join("hot_update_list.json");
+        let local = matches!(index::read_small(&path), Ok(ref raw) if entry.verify(raw).is_ok());
+        let raw = if local {
+            let raw = index::read_small(&path)?;
+            entry.verify(&raw)?;
+            raw
+        } else {
+            let root = index::asset_url(
+                cdn,
+                selection.platform.as_str(),
+                &entry.version,
+                "hot_update_list.json",
+            );
+            let result = async {
+                let mut response = client
+                    .get(root)
+                    .header(http::header::ACCEPT_ENCODING, "identity")
+                    .timeout(Duration::from_secs(35))
+                    .send()
+                    .await?
+                    .error_for_status()?;
+                let mut raw = Vec::new();
+                while let Some(chunk) = response.chunk().await? {
+                    ensure!(
+                        raw.len() as u64 + chunk.len() as u64 <= entry.bytes,
+                        "manifest oversized"
+                    );
+                    raw.extend_from_slice(&chunk);
+                }
+                entry.verify(&raw)?;
+                Ok::<_, anyhow::Error>(raw)
+            }
+            .await;
+            match result {
+                Ok(raw) => raw,
+                Err(error) => {
+                    mismatches.push(format!("{}: {error}", entry.version));
+                    continue;
+                }
+            }
+        };
+        let json: serde_json::Value = serde_json::from_slice(&raw)?;
+        ensure!(
+            json["manifestVersion"].as_str() == Some(entry.manifest_version.as_str()),
+            "{}: manifestVersion differs from the archive",
+            entry.version
+        );
+        if !json["abInfos"].as_array().is_some_and(|rows| {
+            rows.iter().any(|asset| {
+                asset["name"]
+                    .as_str()
+                    .is_some_and(|name| activity_present(name, selection.activity))
+            })
+        }) {
+            mismatches.push(format!("{}: 清单中没有活动资源标识", entry.version));
+            continue;
+        }
+        let distribution = index::indexed_history(
+            selection.platform,
+            &entry.version,
+            &entry.client,
+            raw.clone(),
+            &dir,
+            client,
+        )?;
+        if !local {
+            index::publish_manifest(&path, &raw).await?;
+        }
+        return Ok(distribution);
+    }
+    bail!("{} / CN 没有可验证的 {} 历史资源清单（{}）。未回退其他版本；请补充本平台归档或明确指定已索引版本。",
+        selection.platform.as_str(), selection.activity,
+        if mismatches.is_empty() { "活动日期附近无匹配索引".into() } else { mismatches.join("; ") })
+}
