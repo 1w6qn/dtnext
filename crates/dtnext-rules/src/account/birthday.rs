@@ -5,7 +5,7 @@ use serde_json::json;
 
 use crate::RuleError;
 
-fn valid_birthday(month: i64, day: i64) -> bool {
+pub(crate) fn valid_birthday(month: i64, day: i64) -> bool {
     // 原生日期选择器使用样本闰年，2 月 29 日是合法生日。
     let days = match month {
         2 => 29,

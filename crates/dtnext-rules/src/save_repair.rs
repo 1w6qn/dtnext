@@ -197,6 +197,61 @@ fn repair_records(root: &mut Map<String, Value>) {
     }
 }
 
+fn repair_birthday(status: &mut Map<String, Value>) {
+    let Some(birthday) = status.get("birthday").filter(|value| !value.is_null()) else {
+        return;
+    };
+    let month = birthday["month"].as_i64();
+    let day = birthday["day"].as_i64();
+    if !month.zip(day).is_some_and(|(month, day)| crate::birthday::valid_birthday(month, day)) {
+        // A null birthday is unbound; a non-null invalid date makes the PC home screen throw.
+        status.insert("birthday".into(), Value::Null);
+    }
+}
+
+fn repair_completed_training(root: &mut Map<String, Value>) {
+    let Some(rooms) = root["building"].pointer("/rooms/TRAINING").and_then(Value::as_object) else {
+        return;
+    };
+    let candidates: Vec<_> = rooms.iter().filter_map(|(slot, room)| {
+        let trainee = &room["trainee"];
+        if trainee["state"].as_i64() != Some(2) {
+            return None;
+        }
+        let inst = trainee["charInstId"].as_i64().filter(|id| *id > 0)?.to_string();
+        let skill = usize::try_from(trainee["targetSkill"].as_i64()?).ok()?;
+        let character = root["troop"]["chars"][&inst].as_object()?;
+        let (_, template, profile) = crate::char_ops::active_profile(character)?;
+        let level = profile.get("skills")?.get(skill)?.get("specializeLevel")?.as_i64()?;
+        (level == 3).then(|| (slot.clone(), inst, template, skill))
+    }).collect();
+    for (slot, inst, template, skill_index) in candidates {
+        let Some(troop) = root.get_mut("troop") else { continue };
+        let character = &mut troop["chars"][&inst];
+        let profile = match template {
+            Some(template) => &mut character["tmpl"][&template],
+            None => character,
+        };
+        let skill = &mut profile["skills"][skill_index];
+        skill["state"] = json!(0);
+        skill["completeUpgradeTime"] = json!(-1);
+
+        let room = &mut root.get_mut("building").unwrap()["rooms"]["TRAINING"][&slot];
+        room["trainee"]["state"] = json!(3);
+        room["trainee"]["targetSkill"] = json!(-1);
+        if let Some(trainer) = room.get_mut("trainer").and_then(Value::as_object_mut) {
+            trainer.insert("state".into(), json!(3));
+        }
+        if let Some(building) = root.get_mut("dnExt").and_then(|ext| ext.get_mut("building")) {
+            for key in ["trainingMaxPoint", "trainingWisdomPlan"] {
+                if let Some(entries) = building.get_mut(key).and_then(Value::as_object_mut) {
+                    entries.remove(&slot);
+                }
+            }
+        }
+    }
+}
+
 fn repair_profile(profile: &mut Value) {
     normalize(
         profile,
@@ -307,10 +362,9 @@ pub fn prepare(
         .as_object_mut()
         .context("player state must be an object")?;
     // UID 属于账号与分片，不能相信导入模板或损坏字段中的 UID。
-    root.get_mut("status")
-        .and_then(Value::as_object_mut)
-        .unwrap()
-        .insert("uid".into(), json!(uid));
+    let status = root.get_mut("status").and_then(Value::as_object_mut).unwrap();
+    status.insert("uid".into(), json!(uid));
+    repair_birthday(status);
     if let Some(values) = root.get_mut("inventory").and_then(Value::as_object_mut) {
         for count in values.values_mut() {
             normalize(count, &json!(0));
@@ -354,6 +408,7 @@ pub fn prepare(
     }
     repair_records(root);
     references::repair(root, package);
+    repair_completed_training(root);
     let mut originals = Map::new();
     changes(Some(&original), &repaired, "", &mut originals);
     if originals.is_empty() {
