@@ -16228,7 +16228,7 @@ pub mod request {
     pub struct SandboxV3CreateGameRequest {
         pub topic_id: String,
         pub node_id: String,
-        pub difficulty_id: String,
+        pub difficulty_id: Option<String>,
     }
 
     impl SandboxV3CreateGameRequest {
@@ -16239,7 +16239,7 @@ pub mod request {
             Ok(Self {
                 topic_id: body.required_string(&["topicId"])?,
                 node_id: body.required_string(&["nodeId"])?,
-                difficulty_id: body.required_string(&["difficultyId"])?,
+                difficulty_id: body.nullable_string(&["difficultyId"])?,
             })
         }
     }
