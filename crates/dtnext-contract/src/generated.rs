@@ -21572,8 +21572,9 @@ pub mod response {
     }
 
     /// /building/degradeRoom 的响应体（成功状态 200）。
-    pub fn degrade_room_body(delta: &[u8]) -> Vec<u8> {
+    pub fn degrade_room_body(payback: &[u8], delta: &[u8]) -> Vec<u8> {
         body(&[
+            ("payback", Part::Json(payback)),
             ("playerDataDelta", Part::Delta(delta)),
         ])
     }

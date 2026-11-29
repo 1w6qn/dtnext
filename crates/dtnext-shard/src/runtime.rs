@@ -264,9 +264,10 @@ pub(super) fn run_shard(
                 uid,
                 now,
                 room_slot_id,
+                target_level,
                 reply,
             } => {
-                let out = worker.degrade_room(&uid, now, &room_slot_id);
+                let out = worker.degrade_room(&uid, now, &room_slot_id, target_level);
                 let _ = reply.send(out);
             }
             ShardRequest::ChangeBgm {

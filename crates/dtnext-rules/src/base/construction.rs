@@ -1,30 +1,4 @@
-//! 房间建造与生命周期切片：/building/buildRoom（建造房间 = 占一个槽位、扣成本、起建造计时）
-//! 与 /building/upgradeRoom、/building/completeUpgradeRoom、/building/degradeRoom（升级/完成/降级）。
-//!
-//! 参考实现 D:/develop/DoctorateTs/app/game/modules/building/logic/construction.ts:138-174
-//! （buildRoom）与 :176-194（_canAfford）、:245-272（_roomUnlockSatisfied）、
-//! :310-317（_powerBalance）、:402-417（_applyBuildCost）：
-//!
-//! 1. 未知槽位 → 不写状态（no-op）；
-//! 2. 房间类型未知（building_data.Rooms 无该 roomId）→ no-op；
-//! 3. 房间数量已达 `building_data.Rooms[roomId].MaxCount`（官方上限：控制中枢 1、制造站 5、
-//!    贸易站 5、发电站 3、宿舍 4、私室 8、其余 1）→ no-op；
-//! 4. 解锁条件不满足（phase.UnlockCondId -> roomUnlockConds[condId].Number[*]）→ no-op；
-//! 5. 成本不足（items：GOLD 比 status.gold，其余比 inventory；labor 比劳动力）→ no-op；
-//! 6. 电力不足（当前余额 - 原房间耗电 + 新房间耗电 < 0）→ no-op；
-//! 7. 通过后扣成本、slot.state=1（建造中；completeUpgradeRoom 完成后才置 2）、
-//!    slot.roomId/slot.level=1、记录 building.maxLevelReached（曾达等级）、
-//!    slot.completeConstructTime = now + max(1, buildCost.time)，并确保
-//!    building.rooms[roomId][roomSlotId] 存在（客户端按房间类型查房间对象）。
-//!
-//! 本切片的**偏离**（记录在案）：
-//! - 参考实现在末尾 emit HasRoom 任务事件；本项目没有任务系统，只把房间数记进日志；
-//! - 旧房间类型在 building.rooms[oldRoomId] 下的条目不清除（参考实现同样不清除，
-//!   保持 bug 兼容）；building.chars[].roomSlotId 也不维护（同参考）；
-//! - 不校验 CanLevelDown（那是降级端点的事）。
-//! - 建造/升级/降级后把制造站基础容量投影到 `building.rooms.MANUFACTURE.<slot>.capacity`
-//!   （`building_data.ManufactData.Phases[level-1].OutputCapacity` = 24/36/54）：这是客户端
-//!   显示仓库容量的官方字段，参考实现每个 tick 也会回写；这里只在等级变化时写一次。
+//! 基建蓝图槽位、狭义施工状态机、供电与建材结算。
 
 use dtnext_data::Package;
 use dtnext_state::PlayerState;
@@ -168,6 +142,8 @@ pub fn room_phase(package: &Package, room_id: &str, level: i64) -> Option<RoomPh
 /// 建造被拒绝的原因（业务拒绝：HTTP 200 + 空 delta，不写状态）。
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum BuildReject {
+    SlotNotEmpty,
+    InvalidBlueprint,
     /// 房间槽位不存在（客户端持有过期布局）。
     UnknownRoomSlot,
     /// 房间类型未知（内容包无该 roomId，或没有内容包）。
@@ -200,12 +176,22 @@ pub struct BuildRoomOutcome {
 /// 建造房间（对齐参考实现 buildRoom）。
 ///
 /// package 为 None（没有内容包）时按「未知房间」拒绝——没有相位数据就无法扣成本。
-pub fn build_room(
+pub fn build_room(state: &mut PlayerState, package: Option<&Package>, room_slot_id: &str, room_id: &str, now: i64) -> Result<BuildRoomOutcome, RuleError> {
+    build_room_inner(state, package, room_slot_id, room_id, now, true)
+}
+
+#[doc(hidden)]
+pub fn replay_pre_lifecycle_build_room(state: &mut PlayerState, package: Option<&Package>, room_slot_id: &str, room_id: &str, now: i64) -> Result<BuildRoomOutcome, RuleError> {
+    build_room_inner(state, package, room_slot_id, room_id, now, false)
+}
+
+fn build_room_inner(
     state: &mut PlayerState,
     package: Option<&Package>,
     room_slot_id: &str,
     room_id: &str,
     now: i64,
+    strict: bool,
 ) -> Result<BuildRoomOutcome, RuleError> {
     let slots = slots(state);
     let Some(slot) = slots.get(room_slot_id).and_then(Value::as_object) else {
@@ -241,6 +227,21 @@ pub fn build_room(
         });
     };
 
+    if strict {
+        if slot["state"].as_i64() != Some(0)
+            || (!old_room_id.is_empty() && old_room_id != "NONE")
+        {
+            return Ok(BuildRoomOutcome {
+                built: false, reject: Some(BuildReject::SlotNotEmpty), room_count: room_count_before,
+            });
+        }
+        if !blueprint_allows(state, package, room_slot_id, room_id) {
+            return Ok(BuildRoomOutcome {
+                built: false, reject: Some(BuildReject::InvalidBlueprint), room_count: room_count_before,
+            });
+        }
+    }
+
     // 房间数量上限（官方按 roomId 计数，含建造中的槽位；目标槽位原地重建同类型不重复计）。
     if let Some(max) = room_max_count(package, room_id) {
         let existing = count_room_id(&slots, room_id, Some(room_slot_id));
@@ -260,7 +261,7 @@ pub fn build_room(
         }
     }
 
-    if !unlock_satisfied(&slots, package, &phase.unlock_cond_id) {
+    if !unlock_satisfied(&slots, package, &phase.unlock_cond_id, strict.then(|| count_room_id(&slots, room_id, Some(room_slot_id)) + 1)) {
         tracing::warn!(
             slot = room_slot_id,
             room = room_id,
@@ -336,7 +337,21 @@ pub fn build_room(
         ],
         timer,
     )?;
-    touch_max_level(state, room_id, 1)?;
+    if !strict {
+        touch_max_level(state, room_id, 1)?;
+    }
+    if strict {
+        // 不把导入档中遗留的旧设施队列当成本次新建的设施状态。
+        let room = ["building", "rooms", room_id, room_slot_id];
+        if let Some(fields) = state.object_keys(&room) {
+            for field in fields {
+                if field != "state" {
+                    state.remove_value_with_delta(&["building", "rooms", room_id, room_slot_id, &field])?;
+                }
+            }
+            state.set_i64(&["building", "rooms", room_id, room_slot_id, "state"], 1)?;
+        }
+    }
     ensure_room_object(state, room_id, room_slot_id)?;
     write_manufacture_capacity(state, package, room_id, room_slot_id, 1)?;
 
@@ -355,6 +370,23 @@ pub fn build_room(
     })
 }
 
+
+fn blueprint_allows(state: &mut PlayerState, package: &Package, slot_id: &str, room_id: &str) -> bool {
+    let layout_id = state.get_str(&["building", "layout"]).unwrap_or_else(|| "v0".into());
+    let Some(layout) = package.record(BUILDING_TABLE, "Layouts", &layout_id)
+        .and_then(|layout| layout.list("Slots")) else { return false; };
+    let Some(slot) = (0..layout.len()).filter_map(|i| layout.table(i)?.table("Value"))
+        .find(|slot| slot.str("Id") == Some(slot_id)) else { return false; };
+    let Some(room) = package.record(BUILDING_TABLE, ROOMS_CONTAINER, room_id) else { return false; };
+    let (Some(slot_size), Some(room_size)) = (slot.table("Size"), room.table("Size"))
+        else { return false; };
+    matches!(slot.i64("Category"), Some(1 | 2 | 4 | 64))
+        && slot.i64("Category") == room.i64("Category")
+        && ["Row", "Col"].into_iter().all(|axis| {
+            matches!((slot_size.i64(axis), room_size.i64(axis)), (Some(available), Some(required))
+                if required > 0 && required <= available)
+        })
+}
 
 #[derive(Debug)]
 pub enum CleanRoomReject {
@@ -644,7 +676,17 @@ fn power_balance(slots: &serde_json::Map<String, Value>, package: &Package) -> i
 }
 
 /// 达到某等级的指定类型房间数（ty 是 RoomType 位标志，可与 room_type_flag 相与）。
-fn count_of_type(slots: &serde_json::Map<String, Value>, ty: i64, need_level: i64) -> i64 {
+/// 升级中的线值是目标而不是已达等级；一级施工还没有可用设施。
+pub(crate) fn completed_slot_level(slot_state: i64, level: i64) -> i64 {
+    match slot_state {
+        2 => level,
+        1 => level.saturating_sub(1),
+        _ => 0,
+    }
+    .max(0)
+}
+
+fn count_of_type(slots: &serde_json::Map<String, Value>, ty: i64, need_level: i64, strict: bool) -> i64 {
     let mut count = 0;
     for slot in slots.values() {
         let Some(room_id) = slot.get("roomId").and_then(Value::as_str) else {
@@ -659,7 +701,13 @@ fn count_of_type(slots: &serde_json::Map<String, Value>, ty: i64, need_level: i6
         if flag & ty == 0 {
             continue;
         }
-        let level = slot.get("level").and_then(Value::as_i64).unwrap_or(1);
+        let mut level = slot.get("level").and_then(Value::as_i64).unwrap_or(1);
+        if strict {
+            level = completed_slot_level(slot["state"].as_i64().unwrap_or_default(), level);
+            if level < 1 {
+                continue;
+            }
+        }
         if level >= need_level {
             count += 1;
         }
@@ -669,13 +717,14 @@ fn count_of_type(slots: &serde_json::Map<String, Value>, ty: i64, need_level: i6
 
 /// 解锁条件判定：roomUnlockConds[condId].Number[*] = { Type(位标志), Level, Count }。
 ///
-/// 每项独立判定：类型命中（room_type_flag & Type != 0）且等级 >= Level 的房间数 >= Count。
+/// Number 按该房型的设施数查找对应门槛；旧 WAL 保留原先对所有档位取交集的判定。
 /// Type 是 RoomType 位标志而非枚举序号（CONTROL#2 实测 11902 = 多类组合）；FUNCTIONAL=3710
 /// 天然排除中枢/电梯/走廊/私室/回收间，因此不再单独特判。
 fn unlock_satisfied(
     slots: &serde_json::Map<String, Value>,
     package: &Package,
     cond_id: &str,
+    room_count: Option<i64>,
 ) -> bool {
     if cond_id.is_empty() {
         return true;
@@ -690,6 +739,9 @@ fn unlock_satisfied(
         let Some(entry) = numbers.table(index) else {
             continue;
         };
+        if room_count.is_some_and(|count| entry.i64("Key") != Some(count)) {
+            continue;
+        }
         let Some(item) = entry.table("Value") else {
             continue;
         };
@@ -699,11 +751,14 @@ fn unlock_satisfied(
         // Type 是 RoomType 位标志（官方数据里会出现多类组合，如 CONTROL#2 的 11902）：
         // 语义是"达到 need_level 的、类型命中的房间数 >= need_count"。
         // FUNCTIONAL(3710) 天然排除中枢/电梯/走廊/私室/回收间，无需特判。
-        if count_of_type(slots, ty, need_level) < need_count {
+        if count_of_type(slots, ty, need_level, room_count.is_some()) < need_count {
             return false;
         }
+        if room_count.is_some() {
+            return true;
+        }
     }
-    true
+    room_count.is_none()
 }
 
 /// 成本足额校验（物品/金币/劳动力）。返回 Some(reject) 表示不足。
@@ -865,6 +920,7 @@ pub fn room_can_level_down(package: &Package, room_id: &str) -> bool {
 /// 升级被拒绝的原因（业务拒绝：HTTP 200 + 空 delta，不写状态）。
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum UpgradeReject {
+    NotBuilt,
     /// 房间槽位不存在。
     UnknownRoomSlot,
     /// 槽位还没有房间（roomId 为空）。
@@ -896,12 +952,22 @@ pub struct UpgradeOutcome {
     /// 请求后的实际等级（被拒绝时为当前等级）。
     pub level: i64,
 }
-pub fn upgrade_room(
+pub fn upgrade_room(state: &mut PlayerState, package: Option<&Package>, now: i64, room_slot_id: &str, target_level: i64) -> Result<UpgradeOutcome, RuleError> {
+    upgrade_room_inner(state, package, now, room_slot_id, target_level, true)
+}
+
+#[doc(hidden)]
+pub fn replay_pre_lifecycle_upgrade_room(state: &mut PlayerState, package: Option<&Package>, now: i64, room_slot_id: &str, target_level: i64) -> Result<UpgradeOutcome, RuleError> {
+    upgrade_room_inner(state, package, now, room_slot_id, target_level, false)
+}
+
+fn upgrade_room_inner(
     state: &mut PlayerState,
     package: Option<&Package>,
     now: i64,
     room_slot_id: &str,
     target_level: i64,
+    strict: bool,
 ) -> Result<UpgradeOutcome, RuleError> {
     let slots = slots(state);
     let Some(slot) = slots.get(room_slot_id).and_then(Value::as_object) else {
@@ -922,6 +988,11 @@ pub fn upgrade_room(
         .and_then(Value::as_i64)
         .unwrap_or(1)
         .max(1);
+    if strict && slot["state"].as_i64() != Some(2) {
+        return Ok(UpgradeOutcome {
+            upgraded: false, reject: Some(UpgradeReject::NotBuilt), level: current_level,
+        });
+    }
     if room_id.is_empty() {
         tracing::warn!(slot = room_slot_id, "upgradeRoom: slot has no room");
         return Ok(UpgradeOutcome {
@@ -970,7 +1041,7 @@ pub fn upgrade_room(
             level: current_level,
         });
     };
-    if !unlock_satisfied(&slots, package, &phase.unlock_cond_id) {
+    if !unlock_satisfied(&slots, package, &phase.unlock_cond_id, strict.then(|| count_room_id(&slots, &room_id, None))) {
         tracing::warn!(
             slot = room_slot_id,
             room = room_id,
@@ -1025,7 +1096,14 @@ pub fn upgrade_room(
     apply_cost(state, package, now, &phase.build_cost)?;
     state.set_i64(&["building", "roomSlots", room_slot_id, "level"], target)?;
     state.set_i64(&["building", "roomSlots", room_slot_id, "state"], 1)?;
-    touch_max_level(state, &room_id, target)?;
+    if strict {
+        state.set_i64(
+            &["building", "roomSlots", room_slot_id, "completeConstructTime"],
+            now.saturating_add(phase.build_cost.time.max(1)),
+        )?;
+    } else {
+        touch_max_level(state, &room_id, target)?;
+    }
     tracing::info!(
         slot = room_slot_id,
         room = room_id,
@@ -1137,6 +1215,7 @@ pub fn complete_upgrade_room_targeted(
     }
 
     state.set_i64(&["building", "roomSlots", room_slot_id, "state"], 2)?;
+    touch_max_level(state, room_id, level)?;
     if let Some(package) = package {
         write_manufacture_capacity(state, package, room_id, room_slot_id, level)?;
     }
@@ -1185,6 +1264,34 @@ pub struct DegradeOutcome {
 ///
 /// 简化实现：不返还建造材料（参考实现同样不返还，客户端响应的 payback 恒缺省）；
 /// 降级后 state=2（已完成）。
+pub fn degrade_room_with_refund(
+    state: &mut PlayerState, package: Option<&Package>, now: i64,
+    room_slot_id: &str, expected_level: Option<i64>,
+) -> Result<(bool, Vec<crate::GrantedItem>), RuleError> {
+    let Some(package) = package else { return Ok((false, Vec::new())); };
+    let slots = slots(state);
+    let Some(slot) = slots.get(room_slot_id) else { return Ok((false, Vec::new())); };
+    // 2.7.91 的 targetLevel 实际携带当前等级，用它拒绝过期或重复的降级请求。
+    let Some(level) = slot["level"].as_i64().filter(|level| Some(*level) == expected_level && *level > 1)
+        else { return Ok((false, Vec::new())); };
+    if slot["state"].as_i64() != Some(2) {
+        return Ok((false, Vec::new()));
+    }
+    let Some(room_id) = slot["roomId"].as_str() else { return Ok((false, Vec::new())); };
+    let Some(phase) = room_phase(package, room_id, level) else { return Ok((false, Vec::new())); };
+    let outcome = degrade_room(state, Some(package), room_slot_id)?;
+    if !outcome.degraded {
+        return Ok((false, Vec::new()));
+    }
+    touch_max_level(state, room_id, level)?;
+    let rewards: Vec<_> = phase.build_cost.items.into_iter().filter(|item| item.count > 0)
+        .map(|item| crate::grant::RewardBundle::new(
+            &item.id, item.count, crate::grant::item_type_name(package, item.ty),
+        ))
+        .collect();
+    Ok((true, crate::grant::grant_rewards(state, Some(package), now, &rewards)?))
+}
+
 pub fn degrade_room(
     state: &mut PlayerState,
     package: Option<&Package>,

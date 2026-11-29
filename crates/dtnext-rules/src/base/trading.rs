@@ -1184,6 +1184,9 @@ pub fn accrue_trading_with_package(
     let uid = state.get_i64(&status_path("uid")).unwrap_or(0);
     for slot_id in slots {
         let slot = slot_id.as_str();
+        if state.get_str(&["building", "roomSlots", slot, "roomId"]).as_deref() != Some("TRADING") {
+            continue;
+        }
         if state.get_i64(&["building", "rooms", "TRADING", slot, "state"]) != Some(1) {
             continue;
         }

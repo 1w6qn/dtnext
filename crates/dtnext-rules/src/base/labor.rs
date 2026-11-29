@@ -111,7 +111,7 @@ pub fn buy_labor(
     buy_count: Option<i64>,
     cost_ap: Option<i64>,
 ) -> Result<BuyLaborOutcome, RuleError> {
-    buy_labor_inner(state, package, buy_count, cost_ap, false)
+    buy_labor_inner(state, package, buy_count, cost_ap, false, None)
 }
 
 pub fn buy_labor_at(
@@ -125,7 +125,19 @@ pub fn buy_labor_at(
         state,
         package,
         now,
-        |candidate| buy_labor_inner(candidate, package, buy_count, cost_ap, true),
+        |candidate| buy_labor_inner(candidate, package, buy_count, cost_ap, true, Some(now)),
+        |outcome| outcome.applied,
+    )
+}
+
+#[doc(hidden)]
+pub fn replay_pre_ap_clock_buy_labor_at(
+    state: &mut PlayerState, package: Option<&Package>, now: i64,
+    buy_count: Option<i64>, cost_ap: Option<i64>,
+) -> Result<BuyLaborOutcome, RuleError> {
+    crate::construction::apply_timed_change(
+        state, package, now,
+        |candidate| buy_labor_inner(candidate, package, buy_count, cost_ap, true, None),
         |outcome| outcome.applied,
     )
 }
@@ -136,6 +148,7 @@ fn buy_labor_inner(
     buy_count: Option<i64>,
     cost_ap: Option<i64>,
     strict_capacity: bool,
+    ap_clock: Option<i64>,
 ) -> Result<BuyLaborOutcome, RuleError> {
     let constants = load_constants(package);
     let Some(value) = state.get(&["building", "status", "labor"]) else {
@@ -178,15 +191,24 @@ fn buy_labor_inner(
     }
     if with_ap {
         let ap_cost = (count - 1) / constants.ratio + 1;
-        let ap = state.get_i64(&["status", "ap"]).unwrap_or(0);
-        if ap < ap_cost {
+        let paid = if let Some(now) = ap_clock {
+            crate::item::debit_ap(state, now, ap_cost)?
+        } else {
+            let ap = state.get_i64(&["status", "ap"]).unwrap_or(0);
+            if ap >= ap_cost {
+                state.set_i64(&["status", "ap"], ap - ap_cost)?;
+                true
+            } else {
+                false
+            }
+        };
+        if !paid {
             return Ok(BuyLaborOutcome {
                 reject: Some(BuyLaborReject::NotEnoughResource),
                 labor_value: current,
                 ..BuyLaborOutcome::default()
             });
         }
-        state.set_i64(&["status", "ap"], ap - ap_cost)?;
         let next = current.saturating_add(count).min(max_value);
         if next != current {
             state.set_i64(&["building", "status", "labor", "value"], next)?;

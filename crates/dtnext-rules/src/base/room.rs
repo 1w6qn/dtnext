@@ -52,10 +52,52 @@ pub fn room_capacity(package: &Package, room_id: &str, level: i64) -> Option<i64
 pub enum AssignReject {
     /// 房间槽位不存在（客户端持有过期布局）。
     UnknownRoomSlot,
+    InvalidRoom,
+    InvalidInstance { inst_id: i64 },
+    DuplicateInstance { inst_id: i64 },
     /// 进驻人数超过房间等级上限。
     OverCapacity { assigned: i64, capacity: i64 },
     /// 干员已有在训或待领取的计划，不能移出该训练位。
     TrainingLocked { inst_id: i64 },
+}
+
+fn validate_assignment(
+    state: &mut PlayerState, package: Option<&Package>, slot: &Value, ids: &[i64],
+) -> Option<AssignReject> {
+    let room_type = slot["roomId"].as_str().unwrap_or_default();
+    let level = slot["level"].as_i64().unwrap_or(0);
+    let assigned = ids.iter().filter(|id| **id > 0).count() as i64;
+    let mut seen = HashSet::new();
+    for &inst_id in ids {
+        if inst_id == -1 {
+            continue;
+        }
+        let key = inst_id.to_string();
+        if inst_id <= 0 || !state.contains(&["troop", "chars", &key])
+            || !state.contains(&["building", "chars", &key])
+        {
+            return Some(AssignReject::InvalidInstance { inst_id });
+        }
+        if !seen.insert(inst_id) {
+            return Some(AssignReject::DuplicateInstance { inst_id });
+        }
+    }
+    if assigned == 0 {
+        return None;
+    }
+    if slot["state"].as_i64() != Some(2) || level < 1 || matches!(room_type, "" | "NONE") {
+        return Some(AssignReject::InvalidRoom);
+    }
+    if let Some(package) = package {
+        let Some(capacity) = room_capacity(package, room_type, level) else {
+            // FlatBuffers omit a zero MaxStationedNum; special passages have no seats.
+            return Some(AssignReject::InvalidRoom);
+        };
+        if assigned > capacity {
+            return Some(AssignReject::OverCapacity { assigned, capacity });
+        }
+    }
+    None
 }
 
 /// 一次派驻的结果。
@@ -71,19 +113,29 @@ pub struct AssignOutcome {
 ///
 /// `now` 用于先把旧速度的生产区间结算到请求时刻，禁止换班后追溯套用新速度。
 /// package 为 None（没有内容包）时跳过上限校验且只能结算训练，其余语义不变。
-pub fn assign_char(
+pub fn assign_char(state: &mut PlayerState, package: Option<&Package>, now: i64, room_slot_id: &str, char_inst_ids: &[i64]) -> Result<AssignOutcome, RuleError> {
+    assign_char_inner(state, package, now, room_slot_id, char_inst_ids, true)
+}
+
+#[doc(hidden)]
+pub fn replay_pre_station_validation_assign_char(state: &mut PlayerState, package: Option<&Package>, now: i64, room_slot_id: &str, char_inst_ids: &[i64]) -> Result<AssignOutcome, RuleError> {
+    assign_char_inner(state, package, now, room_slot_id, char_inst_ids, false)
+}
+
+fn assign_char_inner(
     state: &mut PlayerState,
     package: Option<&Package>,
     now: i64,
     room_slot_id: &str,
     char_inst_ids: &[i64],
+    strict: bool,
 ) -> Result<AssignOutcome, RuleError> {
     // 快照当前房间槽位（48 项，值很小）；后续写操作走单路径 delta。
     let slots = state
         .get(&["building", "roomSlots"])
         .and_then(|value| value.as_object().cloned())
         .unwrap_or_default();
-    let Some(target) = slots.get(room_slot_id).and_then(Value::as_object) else {
+    let Some(target) = slots.get(room_slot_id).filter(|value| value.is_object()) else {
         tracing::warn!(slot = room_slot_id, "assignChar: unknown room slot");
         return Ok(AssignOutcome {
             changed: false,
@@ -97,9 +149,14 @@ pub fn assign_char(
         .to_string();
     let level = target.get("level").and_then(Value::as_i64).unwrap_or(1);
 
-    // 进驻上限（官方按房间等级配置；无内容包时跳过）。
+    if strict {
+        if let Some(reject) = validate_assignment(state, package, target, char_inst_ids) {
+            return Ok(AssignOutcome { changed: false, reject: Some(reject) });
+        }
+    }
+    // 历史 WAL 使用原容量语义。现行规则已在上方校验。（官方按房间等级配置；无内容包时跳过）。
     let assigned = char_inst_ids.iter().filter(|id| **id > 0).count() as i64;
-    if let Some(package) = package {
+    if let Some(package) = package.filter(|_| !strict) {
         if let Some(capacity) = room_capacity(package, &room_id, level) {
             if capacity > 0 && assigned > capacity {
                 tracing::warn!(
@@ -486,15 +543,25 @@ pub struct BatchOutcome {
 }
 
 /// 批量换班：显式列表 / 单房间自动 / 空体全局自动。
-pub fn batch_change_work_char(
+pub fn batch_change_work_char(state: &mut PlayerState, package: Option<&Package>, now: i64, room_slot_id: Option<&str>, char_inst_ids: Option<&[i64]>) -> Result<BatchOutcome, RuleError> {
+    batch_change_work_char_inner(state, package, now, room_slot_id, char_inst_ids, true)
+}
+
+#[doc(hidden)]
+pub fn replay_pre_station_validation_batch_change_work_char(state: &mut PlayerState, package: Option<&Package>, now: i64, room_slot_id: Option<&str>, char_inst_ids: Option<&[i64]>) -> Result<BatchOutcome, RuleError> {
+    batch_change_work_char_inner(state, package, now, room_slot_id, char_inst_ids, false)
+}
+
+fn batch_change_work_char_inner(
     state: &mut PlayerState,
     package: Option<&Package>,
     now: i64,
     room_slot_id: Option<&str>,
     char_inst_ids: Option<&[i64]>,
+    strict: bool,
 ) -> Result<BatchOutcome, RuleError> {
     let apply = |state: &mut PlayerState| {
-        apply_batch_change_work_char(state, package, now, room_slot_id, char_inst_ids)
+        apply_batch_change_work_char(state, package, now, room_slot_id, char_inst_ids, strict)
     };
     if room_slot_id.is_none() || char_inst_ids.is_none() {
         with_current_preset_mood(state, package, now, apply)
@@ -509,6 +576,7 @@ fn apply_batch_change_work_char(
     now: i64,
     room_slot_id: Option<&str>,
     char_inst_ids: Option<&[i64]>,
+    strict: bool,
 ) -> Result<(BatchOutcome, bool), RuleError> {
     let slots = room_slots(state);
     let mut targets: Vec<(String, Vec<i64>)> = Vec::new();
@@ -519,7 +587,7 @@ fn apply_batch_change_work_char(
             keys.sort();
             let training = training_inst_ids(state);
             for sid in keys {
-                if let Some(group) = pick_highest_ap_preset(state, &sid, &training) {
+                if let Some(group) = pick_highest_ap_preset(state, &sid, &training, package, strict) {
                     targets.push((sid, group));
                 }
             }
@@ -533,7 +601,7 @@ fn apply_batch_change_work_char(
         }
         (Some(sid), None) => {
             let training = training_inst_ids(state);
-            match pick_highest_ap_preset(state, sid, &training) {
+            match pick_highest_ap_preset(state, sid, &training, package, strict) {
                 Some(group) => targets.push((sid.to_string(), group)),
                 None => {
                     tracing::debug!(slot = sid, "batchChangeWorkChar: room has no preset queue")
@@ -542,6 +610,17 @@ fn apply_batch_change_work_char(
         }
     }
 
+    if strict {
+        targets.retain(|(sid, group)| {
+            slots.get(sid).is_some_and(|slot| {
+                validate_assignment(state, package, slot, group).is_none()
+                    && tracked_training_conflict(state, sid, group).is_none()
+            })
+        });
+        if targets.is_empty() {
+            return Ok((BatchOutcome { auto: room_slot_id.is_none(), ..BatchOutcome::default() }, false));
+        }
+    }
     if !targets.is_empty() {
         // 先按旧速度结算，再批量改排班。
         crate::accrue::accrue_building_outputs_to(state, package, now)?;
@@ -686,6 +765,8 @@ fn pick_highest_ap_preset(
     state: &mut PlayerState,
     room_slot_id: &str,
     training: &HashSet<i64>,
+    package: Option<&Package>,
+    strict: bool,
 ) -> Option<Vec<i64>> {
     let room_id = state
         .get(&["building", "roomSlots", room_slot_id, "roomId"])
@@ -705,6 +786,15 @@ fn pick_highest_ap_preset(
         let Some(values) = group.as_array() else {
             continue;
         };
+        if strict {
+            let Some(ids) = values.iter().map(Value::as_i64).collect::<Option<Vec<_>>>() else {
+                continue;
+            };
+            let slot = state.get(&["building", "roomSlots", room_slot_id])?;
+            if validate_assignment(state, package, &slot, &ids).is_some() {
+                continue;
+            }
+        }
         let members: Vec<i64> = values
             .iter()
             .filter_map(serde_json::Value::as_i64)
@@ -951,15 +1041,25 @@ pub struct UsePresetOutcome {
 ///
 /// 无效索引、损坏队列、未知/重复干员或训练位冲突均在结算前拒绝，不产生状态变化。
 /// 容量与派驻副作用复用 assign_char；显式选择不按心情高低替换成其它队列。
-pub fn use_one_preset_queue_at(
+pub fn use_one_preset_queue_at(state: &mut PlayerState, package: Option<&Package>, now: i64, room_slot_id: &str, index: Option<i64>) -> Result<UsePresetOutcome, RuleError> {
+    use_one_preset_queue_at_inner(state, package, now, room_slot_id, index, true)
+}
+
+#[doc(hidden)]
+pub fn replay_pre_station_validation_use_one_preset_queue_at(state: &mut PlayerState, package: Option<&Package>, now: i64, room_slot_id: &str, index: Option<i64>) -> Result<UsePresetOutcome, RuleError> {
+    use_one_preset_queue_at_inner(state, package, now, room_slot_id, index, false)
+}
+
+fn use_one_preset_queue_at_inner(
     state: &mut PlayerState,
     package: Option<&Package>,
     now: i64,
     room_slot_id: &str,
     index: Option<i64>,
+    strict: bool,
 ) -> Result<UsePresetOutcome, RuleError> {
     let Some(index) = index else {
-        return use_one_preset_queue(state, package, now, room_slot_id);
+        return use_one_preset_queue_inner(state, package, now, room_slot_id, strict);
     };
     let Ok(index) = usize::try_from(index) else {
         return Ok(UsePresetOutcome::default());
@@ -990,7 +1090,7 @@ pub fn use_one_preset_queue_at(
             return Ok(UsePresetOutcome::default());
         }
     }
-    let outcome = assign_char(state, package, now, room_slot_id, &group)?;
+    let outcome = assign_char_inner(state, package, now, room_slot_id, &group, strict)?;
     if outcome.reject.is_some() {
         return Ok(UsePresetOutcome::default());
     }
@@ -1007,8 +1107,14 @@ pub fn use_one_preset_queue(
     now: i64,
     room_slot_id: &str,
 ) -> Result<UsePresetOutcome, RuleError> {
+    use_one_preset_queue_inner(state, package, now, room_slot_id, true)
+}
+
+fn use_one_preset_queue_inner(
+    state: &mut PlayerState, package: Option<&Package>, now: i64, room_slot_id: &str, strict: bool,
+) -> Result<UsePresetOutcome, RuleError> {
     with_current_preset_mood(state, package, now, |state| {
-        let outcome = apply_auto_preset_queue(state, package, now, room_slot_id)?;
+        let outcome = apply_auto_preset_queue(state, package, now, room_slot_id, strict)?;
         let applied = outcome.applied;
         Ok((outcome, applied))
     })
@@ -1019,9 +1125,10 @@ fn apply_auto_preset_queue(
     package: Option<&Package>,
     now: i64,
     room_slot_id: &str,
+    strict: bool,
 ) -> Result<UsePresetOutcome, RuleError> {
     let training = training_inst_ids(state);
-    let Some(group) = pick_highest_ap_preset(state, room_slot_id, &training) else {
+    let Some(group) = pick_highest_ap_preset(state, room_slot_id, &training, package, strict) else {
         tracing::info!(
             slot = room_slot_id,
             "useOnePresetQueue: no applicable preset group; no-op"
