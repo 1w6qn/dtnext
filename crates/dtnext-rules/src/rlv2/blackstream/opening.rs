@@ -14,6 +14,29 @@ const RECRUIT_GROUP: &[&str] = &["rlv2", "run", "initialRecruitGroup"];
 const OPENING_LEGACY: &[&str] = &["rlv2", "run", "openingLegacy"];
 const PRACTITIONER: &[&str] = &["rlv2", "run", "practitioner"];
 const RANDOM_GROUP: &str = "recruit_group_random";
+const FAILURE_RECORDING: &str = "rogue_6_relic_fight_29";
+const FAILURE_RECORDING_REVISION: &[&str] = &["rlv2", "failureRecordingRevision"];
+
+fn can_recover_failure_support(record: &Value) -> bool {
+    // 显式空数组表示下一次开局已消耗资格，含在 4 档及以上开局。
+    if !record["legacy"].is_null() {
+        return false;
+    }
+    record["history"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter(|run| run["mode"].as_str() == Some("NORMAL"))
+        .filter_map(|run| {
+            let ended = run["endTs"].as_i64().filter(|ts| *ts > 0)?;
+            Some((ended, run))
+        })
+        .max_by_key(|(ended, _)| *ended)
+        .is_some_and(|(_, run)| {
+            run["result"].as_i64() == Some(0)
+                && run["modeGrade"].as_i64().is_some_and(|grade| (0..=3).contains(&grade))
+        })
+}
 
 pub(in crate::rlv2) fn run_seed(state: &mut PlayerState, current: &Value) -> u64 {
     crate::ext::ext_get(state, RUN_SEED)
@@ -283,6 +306,11 @@ pub(in crate::rlv2) fn prepare(
             .flatten()
             .filter_map(|value| value.as_str().map(str::to_owned))
             .collect();
+        if crate::ext::ext_get_i64(state, FAILURE_RECORDING_REVISION) == Some(1)
+            && can_recover_failure_support(&record)
+        {
+            legacy.push(blackstream_progress::FAILURE_SUPPORT.to_owned());
+        }
         if !legacy.is_empty() {
             crate::ext::ext_set(state, OPENING_LEGACY, json!(legacy))?;
         }
@@ -596,7 +624,8 @@ pub(in crate::rlv2) fn finish_event(
             Vec::new()
         }
         "GAME_INIT_MODE_RELIC" | "GAME_INIT_GIFT" => {
-            let items = if kind == "GAME_INIT_MODE_RELIC" {
+            let mode_relic = kind == "GAME_INIT_MODE_RELIC";
+            let items = if mode_relic {
                 head["content"]["initModeRelic"]["items"]
                     .as_array()
                     .ok_or_else(out_of_order)?
@@ -618,6 +647,17 @@ pub(in crate::rlv2) fn finish_event(
                 .remove(0);
             let mut pushes = Vec::new();
             for item in &items {
+                let failure_recording = mode_relic
+                    && item["id"].as_str() == Some(FAILURE_RECORDING);
+                if failure_recording {
+                    if let Some(relics) = current["inventory"]["relic"].as_object_mut() {
+                        // 不能让旧存档的空槽占住唯一藏品名额。
+                        relics.retain(|_, relic| {
+                            relic["id"].as_str() != Some(FAILURE_RECORDING)
+                                || relic["count"].as_i64().is_some_and(|count| count > 0)
+                        });
+                    }
+                }
                 pushes.extend(grant_reward_item(
                     &mut candidate,
                     pkg,
@@ -628,6 +668,15 @@ pub(in crate::rlv2) fn finish_event(
                     item,
                     now,
                 )?);
+                if failure_recording
+                    && !blackstream_relics::instances(&current).any(|(_, relic)| {
+                        relic["id"].as_str() == Some(FAILURE_RECORDING)
+                            && relic["count"].as_i64().is_some_and(|count| count > 0)
+                    })
+                {
+                    // 没有实际写入时保留此步骤，不能把展示当成已发放。
+                    return Err(RuleError::internal("特勤任务影像未能写入本局藏品栏"));
+                }
             }
             save(&mut candidate, &mut current, player, false)?;
             pushes

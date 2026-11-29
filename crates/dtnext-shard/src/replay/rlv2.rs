@@ -94,7 +94,15 @@ pub(super) fn apply(context: &Context<'_>, state: &mut PlayerState, record: &Rec
                     .map(str::to_string),
             };
             // 无快照的旧记录始终按内置规则重放，不读取当前启动配置。
+            let mut candidate = state.fork();
             let replay = (|| {
+                if payload["failureRecordingRevision"].as_i64() == Some(1) {
+                    dtnext_rules::ext::ext_set_i64(
+                        &mut candidate,
+                        &["rlv2", "failureRecordingRevision"],
+                        1,
+                    )?;
+                }
                 let config = payload
                     .get("mapConfigV1")
                     .map(|snapshot| {
@@ -111,7 +119,7 @@ pub(super) fn apply(context: &Context<'_>, state: &mut PlayerState, record: &Rec
                     })
                     .transpose()?;
                 dtnext_rules::rlv2::create_game(
-                    state,
+                    &mut candidate,
                     package,
                     record.ts,
                     &args,
@@ -126,6 +134,8 @@ pub(super) fn apply(context: &Context<'_>, state: &mut PlayerState, record: &Rec
                     error = %err,
                     "replay rlv2 createGame failed"
                 );
+            } else {
+                *state = candidate;
             }
         }
         OP_RLV2_CHOOSE_INITIAL_RELIC => {
