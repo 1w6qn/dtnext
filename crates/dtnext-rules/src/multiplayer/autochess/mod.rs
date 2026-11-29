@@ -6,6 +6,8 @@ mod economy;
 mod effects;
 pub mod hidden_boss;
 pub mod invitation;
+#[cfg(feature = "stronghold-lab")]
+pub mod preparation_lab;
 mod legacy;
 mod special_preparation;
 pub mod simulation;

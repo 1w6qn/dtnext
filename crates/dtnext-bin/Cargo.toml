@@ -3,10 +3,19 @@ name = "dtnext-bin"
 version.workspace = true
 edition.workspace = true
 license.workspace = true
+default-run = "dtnext"
 
 [[bin]]
 name = "dtnext"
 path = "src/main.rs"
+
+[[bin]]
+name = "dtnext-stronghold-env"
+path = "src/bin/dtnext-stronghold-env.rs"
+required-features = ["stronghold-lab"]
+
+[features]
+stronghold-lab = ["dtnext-rules/stronghold-lab"]
 
 [dependencies]
 anyhow = { workspace = true }
