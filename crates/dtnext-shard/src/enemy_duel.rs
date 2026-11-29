@@ -84,5 +84,7 @@ fn reply_with_delta(player: &mut PlayerWorker, mut result: Value) -> Result<Vec<
     let delta = serde_json::from_str(&format!("{{{}}}", player.take_delta_part()))
         .map_err(|error| ShardError::internal(error.to_string()))?;
     fields.insert("playerDataDelta".into(), delta);
+    let push = dtnext_rules::system_push::take_activity(&mut player.player, |path| path == "enemyDuelUnlockMode")?;
+    super::activity_push::merge(&mut result, push)?;
     encode(&result)
 }

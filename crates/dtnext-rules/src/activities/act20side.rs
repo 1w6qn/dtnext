@@ -240,6 +240,22 @@ fn require_retro_workshop(
     fill_retro_parts(state, package)
 }
 
+pub(crate) fn notify_workshop_unlock(
+    state: &mut PlayerState,
+    package: &Package,
+    stage: &str,
+    now: i64,
+) -> Result<(), RuleError> {
+    let gate = content::car_constants(package).and_then(|row| row.str("CarItemUnlockStageId"));
+    if gate == Some(stage) && workshop_unlocked(state, package)
+        && (active_id(package, now).is_some()
+            || content::retro_open(package, now) && retro_unlocked(state))
+    {
+        crate::system_push::enqueue(state, "unlockCarFactory", json!({}))?;
+    }
+    Ok(())
+}
+
 pub(crate) fn refresh_workshop(
     state: &mut PlayerState,
     package: &Package,

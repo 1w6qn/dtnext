@@ -296,6 +296,8 @@ pub fn apply(
     ) {
         production::accrue(state, &content, &mut progress.production, now)?;
     }
+    let previous_troop = progress.troop.clone();
+    let previous_inventory = progress.inventory.clone();
     let mut gained = BTreeMap::new();
     let body = match action {
         Action::Start {
@@ -381,6 +383,16 @@ pub fn apply(
             roster::set_assist(&mut progress, &content, state, package, *index, friend)?
         }
     };
+    for (inst, operator) in &progress.troop.chars {
+        if !operator.is_assist && !previous_troop.chars.contains_key(inst) {
+            crate::system_push::enqueue(state, "act1halfidleGetChar",
+                json!({"actId":ID,"charInstId":inst,"charId":operator.char_id}))?;
+        }
+    }
+    for trap in progress.troop.trap.iter().filter(|trap| !previous_troop.trap.contains(trap)) {
+        crate::system_push::enqueue(state, "act1halfidleGetTrap", json!({"actId":ID,"trapId":trap}))?;
+    }
+    notify_items(state, &previous_inventory, &gained)?;
     save(state, &progress)?;
     missions::gain_items(state, &gained)?;
     let push = missions::sync(state, package, now)?;
@@ -422,6 +434,25 @@ fn item_list(items: &BTreeMap<String, i64>) -> Vec<Value> {
         .collect()
 }
 
+fn notify_items(
+    state: &mut PlayerState,
+    inventory: &BTreeMap<String, i64>,
+    gained: &BTreeMap<String, i64>,
+) -> Result<(), RuleError> {
+    for (id, count) in gained {
+        if *count <= 0 || inventory.get(id).copied().unwrap_or_default() > 0 {
+            continue;
+        }
+        let seen = ["halfidle", "noticedItem", id];
+        if crate::ext::ext_get(state, &seen).is_none() {
+            crate::ext::ext_set(state, &seen, json!(true))?;
+            crate::system_push::enqueue(state, "act1halfidleGetItem",
+                json!({"actId":ID,"itemId":full_item_id(id)}))?;
+        }
+    }
+    Ok(())
+}
+
 pub(crate) fn grant_activity_item(
     state: &mut PlayerState,
     package: &Package,
@@ -439,6 +470,7 @@ pub(crate) fn grant_activity_item(
     };
     let mut progress = load(state)?;
     let gained = BTreeMap::from([(key.to_owned(), reward.count)]);
+    notify_items(state, &progress.inventory, &gained)?;
     credit(&mut progress, &content, &gained)?;
     save(state, &progress)?;
     if content.rewarding(now) {

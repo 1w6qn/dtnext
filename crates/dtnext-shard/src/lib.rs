@@ -10,6 +10,7 @@ mod act17side;
 mod act20side;
 mod act20side_social;
 mod act21side;
+mod activity_push;
 mod act27side;
 mod act29side;
 mod act35side;
@@ -2503,6 +2504,7 @@ impl ShardWorker {
             } else {
                 response::mainline_clue_unlock_body(part.as_bytes())
             };
+            let body = activity_push::attach(&mut player.player, body, |path| path.starts_with("mainlineClue"))?;
             Ok(ShardReply {
                 bytes: Bytes::from(body),
                 gzip: false,
@@ -5396,6 +5398,18 @@ impl ShardWorker {
                 pending.as_ref().is_some_and(|row| row.get("multipleTimes").is_some()),
             )
         };
+        let activity_notices = if outcome.applied && !continuing {
+            dtnext_rules::system_push::take_activity(&mut prepared, |path| {
+                path.starts_with("act1halfidle")
+                    || path.starts_with("siracusaMap")
+                    || path.starts_with("mainlineClue")
+                    || matches!(path, "exploreUnlock" | "exploreUnlockNewStage"
+                        | "act24sideUnlockHuntInfoBook" | "act29sideUnlockToken"
+                        | "unlockCarFactory")
+            })?
+        } else {
+            Vec::new()
+        };
         let stage_id = outcome.stage_id.as_deref();
         let activity_operation = if was_continuous || was_multiple {
             Some(OP_QUEST_BATTLE_FINISH)
@@ -5490,6 +5504,8 @@ impl ShardWorker {
             Some(persist::OP_MAINLINE_BP)
         } else if outcome.main_buff {
             Some(persist::OP_MAIN_BUFF)
+        } else if !activity_notices.is_empty() {
+            Some(OP_QUEST_BATTLE_FINISH)
         } else {
             None
         };
@@ -5608,7 +5624,8 @@ impl ShardWorker {
         let push_message = act38side::with_unlock_push(push_message, &outcome.firework_unlocks)?;
         let push_message =
             act44side::with_unlock_push(push_message, outcome.informant_unlock.as_deref())?;
-        let mut activity_push = std::mem::take(&mut outcome.tarot.push);
+        let mut activity_push = activity_notices;
+        activity_push.extend(std::mem::take(&mut outcome.tarot.push));
         activity_push.extend(std::mem::take(&mut outcome.lone_trail_push));
         activity_push.extend(std::mem::take(&mut outcome.gunsmith_push));
         activity_push.extend(std::mem::take(&mut outcome.act45side_push));

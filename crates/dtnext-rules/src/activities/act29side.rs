@@ -216,6 +216,9 @@ fn refresh_board(
         state.set_value(&["activity", TYPE, id, "dailyNPC"], json!({"slot": slots}))?;
         let earned = day - previous.unwrap_or(day - 1).max(day_key(activity.start) - 1);
         add_token(state, id, earned)?;
+        if earned > 0 {
+            crate::system_push::enqueue(state, "act29sideUnlockToken", json!({"actId":id}))?;
+        }
     }
     ext_set_i64(state, &[EXT, id, "day"], day)?;
     Ok(())

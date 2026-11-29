@@ -270,6 +270,7 @@ fn refresh_explore(
     let mut changed = false;
     if chapter_ready && passed(state, "easy_14-04") && !explore.outer.is_open {
         explore.outer.is_open = true;
+        crate::system_push::enqueue(state, "exploreUnlock", json!({}))?;
         changed = true;
     }
     for (id, row) in &content.missions {
@@ -834,6 +835,9 @@ fn next_stage(
         .get(stage_id)
         .ok_or_else(|| RuleError::internal("隐秘战线阶段不存在"))?;
     game.state.block_stage_id = None;
+    if game.state.stage_id != stage_id {
+        crate::system_push::enqueue(player, "exploreUnlockNewStage", json!({"stageId":stage_id}))?;
+    }
     game.state.stage_id = stage_id.to_owned();
     game.state.next_stage_id = stage.str("NextStageId").map(str::to_owned);
     game.state.targets = targets(content, game.state.next_stage_id.as_deref(), Some(id));

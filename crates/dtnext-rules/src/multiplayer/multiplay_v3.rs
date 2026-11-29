@@ -134,7 +134,9 @@ pub fn execute(
     season::check_entry(state)?;
     season::ensure(state, &season)?;
     season::refresh_daily(state, &season, now)?;
-    match action {
+    let before = unlock_status(state, &season, now);
+    let coin = buff_coin(state, &season);
+    let result = match action {
         Action::GetInfo => {
             crate::mission::refresh_multiplay_v3_missions(state, package, now, activity_id)?;
             Ok(json!({}))
@@ -166,7 +168,9 @@ pub fn execute(
         | Action::InviteReceive
         | Action::InviteProcess
         | Action::InviteSwitch => invitation::execute(state, &season, now, action, args),
-    }
+    }?;
+    notify_unlocks(state, &season, now, Some(before), coin)?;
+    Ok(result)
 }
 
 fn string<'a>(args: &'a Value, name: &str) -> Result<&'a str, RuleError> {
@@ -213,6 +217,68 @@ fn mode_unlocked(state: &mut PlayerState, season: &Season, mode: &str, now: i64)
         || data["MatchUnlockModeId"]
             .as_str()
             .is_some_and(|previous| mode_stars(state, season, previous) >= required)
+}
+
+fn mentor_open(state: &mut PlayerState, season: &Season) -> bool {
+    let cond = &season.data["MatchPosDataDict"]["COACH"]["UnlockCond"];
+    cond.is_object() && season.data["MapDataDict"]
+        .as_object().into_iter().flatten()
+        .filter(|(stage, row)| {
+            let mode = row["ModeId"].as_str().unwrap_or_default();
+            season.data["MapTypeDataDict"][mode]["Difficulty"] == cond["Diff"]
+                && stage_value(state, &season.id, stage, "star") >= number(cond, "RequireMapStar")
+        })
+        .count() as i64 >= number(cond, "CompleteMapCount")
+}
+
+fn reverse_open(state: &mut PlayerState, season: &Season) -> bool {
+    let cond = &season.data["ConstData"]["InverseUnlockCond"];
+    cond.is_object() && season.data["MapTypeDataDict"]
+        .as_object().into_iter().flatten()
+        .filter(|(_, mode)| mode["Difficulty"] == cond["Diff"])
+        .map(|(id, _)| mode_stars(state, season, id))
+        .sum::<i64>() >= number(cond, "RequireStarCnt")
+}
+
+fn buff_coin(state: &mut PlayerState, season: &Season) -> i64 {
+    state.get_i64(&["activity", FAMILY, &season.id, "troop", "buff", "coin"])
+        .unwrap_or(0)
+}
+
+fn unlock_status(state: &mut PlayerState, season: &Season, now: i64) -> Value {
+    let modes: Vec<_> = season.data["MapTypeDataDict"].as_object().into_iter().flatten()
+        .filter(|(id, row)| row["Difficulty"] != "TRAINING" && mode_unlocked(state, season, id, now))
+        .map(|(id, _)| id)
+        .collect();
+    json!({"mentor":mentor_open(state, season),"reverse":reverse_open(state, season),"modeList":modes})
+}
+
+fn notify_unlocks(
+    state: &mut PlayerState, season: &Season, now: i64, before: Option<Value>, coin: i64,
+) -> Result<(), RuleError> {
+    let path = [EXT, &season.id, "observedUnlocks"];
+    let current = unlock_status(state, season, now);
+    let cached = crate::ext::ext_get(state, &path);
+    let active = (season.start..=season.end).contains(&now);
+    if active {
+        if let Some(old) = cached.as_ref().or(before.as_ref()) {
+            let modes: Vec<_> = current["modeList"].as_array().into_iter().flatten()
+                .filter(|id| !old["modeList"].as_array().is_some_and(|values| values.contains(id)))
+                .collect();
+            let mentor = current["mentor"] == true && old["mentor"] != true;
+            let reverse = current["reverse"] == true && old["reverse"] != true;
+            let buff_coin = buff_coin(state, season) > coin;
+            if mentor || reverse || buff_coin || !modes.is_empty() {
+                crate::system_push::enqueue(state, "multiplayerV3NewUnlock",
+                    json!({"activityId":season.id,"mentor":mentor,"reverse":reverse,
+                        "buffCoin":buff_coin,"modeList":modes}))?;
+            }
+        }
+        if cached.as_ref() != Some(&current) {
+            crate::ext::ext_set(state, &path, current)?;
+        }
+    }
+    Ok(())
 }
 
 fn admission(
@@ -301,15 +367,7 @@ fn admission(
     if stages.is_empty() {
         return Err(RuleError::bad_request("请为可参赛项目配置足够的干员"));
     }
-    let cond = &constants["InverseUnlockCond"];
-    let reverse_stars: i64 = season.data["MapTypeDataDict"]
-        .as_object()
-        .into_iter()
-        .flatten()
-        .filter(|(_, mode)| mode["Difficulty"] == cond["Diff"])
-        .map(|(id, _)| mode_stars(state, season, id))
-        .sum();
-    let reverse_unlocked = reverse_stars >= number(cond, "RequireStarCnt");
+    let reverse_unlocked = reverse_open(state, season);
     if action == Action::StartMatch {
         let option = &args["option"];
         let selected = list(option, "modeList")?;
@@ -325,21 +383,8 @@ fn admission(
         if !(0..=2).contains(&mentor) || !(0..=1).contains(&reverse) {
             return Err(RuleError::bad_request("无效的匹配身份或互选设置"));
         }
-        if mentor == 1 {
-            let cond = &season.data["MatchPosDataDict"]["COACH"]["UnlockCond"];
-            let count = season.data["MapDataDict"]
-                .as_object()
-                .into_iter()
-                .flatten()
-                .filter(|(stage, row)| {
-                    let mode = row["ModeId"].as_str().unwrap_or_default();
-                    season.data["MapTypeDataDict"][mode]["Difficulty"] == cond["Diff"]
-                        && stage_value(state, id, stage, "star") >= number(cond, "RequireMapStar")
-                })
-                .count() as i64;
-            if !cond.is_object() || count < number(cond, "CompleteMapCount") {
-                return Err(RuleError::bad_request("教练身份尚未解锁"));
-            }
+        if mentor == 1 && !mentor_open(state, season) {
+            return Err(RuleError::bad_request("教练身份尚未解锁"));
         }
         if reverse == 1 && !reverse_unlocked && !(id == "act2multi" && mentor == 2) {
             return Err(RuleError::bad_request("互选模式尚未解锁"));

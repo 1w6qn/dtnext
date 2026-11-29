@@ -166,7 +166,15 @@ pub fn refresh_version(
     let modes = object(current, "mode")?;
     let rows = season.get("modeDataDict").and_then(Value::as_object)
         .ok_or_else(|| RuleError::internal("missing AutoChess modes"))?;
+    let previous = modes.clone();
     refresh_modes(modes, package, rows, now, period)?;
+    for (id, mode) in modes.iter() {
+        let was_available = previous.get(id).is_some_and(|m| m["open"] == true && m["unlock"] == true);
+        if !was_available && mode["open"] == true && mode["unlock"] == true {
+            crate::system_push::enqueue(state, "autoChessSeasonUnlockMode",
+                json!({"actId":activity_id,"modeId":id}))?;
+        }
+    }
     state.set_value(&["autochessPerm"], root)?;
     super::shop::sync_permanent_balance(state, data, now)?;
     chess_pool::sync(state, package, data, activity_id, version_id)

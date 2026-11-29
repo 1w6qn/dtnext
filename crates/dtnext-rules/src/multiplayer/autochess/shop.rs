@@ -555,6 +555,8 @@ fn grant_rewards(
                     &[ROOT, "skins", &reward.id],
                     json!({"unlockTs": now, "voiceLan": 0}),
                 )?;
+                crate::system_push::enqueue(state, "unlockAutoChessSkin",
+                    json!({"skinId":reward.id}))?;
             }
             items.push(json!({"id": reward.id, "type": reward.item_type, "count": 1}));
         } else if reward.item_type == "EMOTICON_SET" {

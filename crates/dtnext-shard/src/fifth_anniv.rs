@@ -36,6 +36,8 @@ impl ShardWorker {
             let fields = fifth_anniv::handle(&mut player.player, package, now, path, body, seed)?;
             let delta = player.take_delta_part();
             let bytes = encode(path, &fields, delta.as_bytes())?;
+            let bytes = super::activity_push::attach(&mut player.player, bytes,
+                |path| matches!(path, "exploreUnlock" | "exploreUnlockNewStage"))?;
             Ok(ShardReply {
                 bytes: Bytes::from(bytes),
                 gzip: false,

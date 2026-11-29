@@ -137,6 +137,15 @@ fn area_prerequisite(state: &mut PlayerState, data: &Content<'_>, task: &Task<'_
         })
 }
 
+fn unlock_area(state: &mut PlayerState, area: &str) -> Result<(), RuleError> {
+    let path = [MAP, "area", area];
+    if state.get_i64(&path).unwrap_or(0) == 0 {
+        state.set_i64(&path, 1)?;
+        crate::system_push::enqueue(state, "siracusaMapAreaUnlock", json!({"areaId":area}))?;
+    }
+    Ok(())
+}
+
 fn sync_card(
     state: &mut PlayerState,
     data: &Content<'_>,
@@ -159,6 +168,8 @@ fn sync_card(
             return Ok(());
         }
         state.set_i64(&card_path, 1)?;
+        crate::system_push::enqueue(state, "siracusaMapCardState",
+            json!({"cardId":card_id,"state":1}))?;
         ensure(state, &[MAP, "card", card_id, "item"], json!({}))?;
     }
     let mut previous_claimed = true;
@@ -213,15 +224,17 @@ fn sync_card(
             }
             if open {
                 if let Some(&area_id) = data.points.get(task.point) {
-                    state.set_i64(&[MAP, "area", area_id], 1)?;
+                    unlock_area(state, area_id)?;
                 }
             }
             earlier_done &= status == DONE;
         }
         previous_claimed = false;
     }
-    if previous_claimed {
+    if previous_claimed && status != CLAIMED {
         state.set_i64(&card_path, CLAIMED)?;
+        crate::system_push::enqueue(state, "siracusaMapCardState",
+            json!({"cardId":card_id,"state":CLAIMED}))?;
     }
     Ok(())
 }
@@ -277,7 +290,7 @@ fn sync_map(
     for (&id, area) in &data.areas {
         if area.unlock == Unlock::Stage && area.stage.is_none_or(|stage| stage_clear(state, stage))
         {
-            state.set_i64(&[MAP, "area", id], 1)?;
+            unlock_area(state, id)?;
         }
     }
     // 人物事项可能解锁另一张卡。先更新已开放人物的事项，第二轮再投影由完成状态解锁的新人物。
@@ -382,6 +395,8 @@ pub fn execute(
                 }
                 if status == 1 {
                     state.set_i64(&path, 2)?;
+                    crate::system_push::enqueue(state, "siracusaMapCardState",
+                        json!({"cardId":card_id,"state":2}))?;
                 }
                 state.set_value(&[MAP, "select"], json!(card_id))?;
             }

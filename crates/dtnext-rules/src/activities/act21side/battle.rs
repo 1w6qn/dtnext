@@ -151,6 +151,7 @@ pub(crate) fn complete_escort(
         && super::ring_status(state, card, task.ring) == DOING
     {
         state.set_i64(&task_path(card, task.ring, task_id, "state"), DONE)?;
+        crate::system_push::enqueue(state, "siracusaMapBattleTask", json!({"taskId":task_id}))?;
         state.set_value(
             &task_path(card, task.ring, task_id, "progress"),
             json!({"value": 1, "target": 1}),

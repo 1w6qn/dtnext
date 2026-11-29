@@ -77,7 +77,9 @@ impl ShardWorker {
                     )
                 }
             };
-            Self::tower_bytes(bytes)
+            Self::tower_bytes(super::activity_push::attach(
+                &mut player.player, bytes, |path| path == "act29sideUnlockToken",
+            )?)
         })
     }
 }

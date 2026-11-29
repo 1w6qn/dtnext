@@ -207,6 +207,10 @@ fn refresh_modes(state: &mut PlayerState, season: &Value, activity: &str) -> Res
             });
         let path = state_path(activity, &["mode", id, "unlock"]);
         state.set_value(&path, json!(unlocked))?;
+        if unlocked && current["unlock"] != true && prerequisite.is_some() {
+            crate::system_push::enqueue(state, "autoChessSeasonUnlockMode",
+                json!({"actId":activity,"modeId":id}))?;
+        }
         defaults(
             state,
             &state_path(activity, &["mode", id, "completeCnt"]),

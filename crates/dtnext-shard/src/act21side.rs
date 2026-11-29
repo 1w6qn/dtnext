@@ -45,7 +45,8 @@ impl ShardWorker {
                     .map_err(|error| ShardError::internal(error.to_string()))?;
                 response::siracusa_map_task_ring_gain_reward_body(&items, delta.as_bytes())
             };
-            Self::tower_bytes(bytes)
+            Self::tower_bytes(super::activity_push::attach(&mut player.player, bytes,
+                |path| path.starts_with("siracusaMap"))?)
         })
     }
 }

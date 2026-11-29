@@ -50,6 +50,27 @@ pub(crate) fn enqueue(
     Ok(())
 }
 
+/// Take only the activity notifications carried by the current response.
+pub fn take_activity(
+    state: &mut PlayerState,
+    matches: impl Fn(&str) -> bool,
+) -> Result<Vec<Value>, RuleError> {
+    let Some(queue) = ext::ext_get(state, PENDING).and_then(|mut v| v.as_array_mut().map(std::mem::take)) else {
+        return Ok(Vec::new());
+    };
+    let (push, remaining): (Vec<_>, Vec<_>) = queue.into_iter().partition(|entry| {
+        entry["path"].as_str().is_some_and(&matches)
+    });
+    if !push.is_empty() {
+        if remaining.is_empty() {
+            ext::ext_remove(state, PENDING)?;
+        } else {
+            ext::ext_set(state, PENDING, json!(remaining))?;
+        }
+    }
+    Ok(push)
+}
+
 fn message(path: &str, payload: Value) -> Value {
     json!({"path":path,"payload":payload})
 }
