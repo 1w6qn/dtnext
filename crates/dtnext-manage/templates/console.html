@@ -6,6 +6,7 @@
   <title>DoctorateNext · 管理控制台</title>
   <link rel="stylesheet" href="/console/static/console.css">
   <script src="/console/static/modules.js" defer></script>
+  <script src="/console/static/player-backup.js" defer></script>
   <script src="/console/static/player-mail.js" defer></script>
   <script src="/console/static/console.js" defer></script>
 </head>
@@ -184,6 +185,20 @@
               </div>
             </aside>
           </div>
+          <section class="panel module-panel" id="playerBackups" aria-labelledby="backupTitle" hidden>
+            <div class="panel-head"><h2 id="backupTitle">存档备份</h2><button type="button" id="backupRefresh">刷新</button></div>
+            <p class="muted module-hint">仅备份玩家存档，不包含邮箱、社交和支付记录。恢复前请让玩家退出客户端。</p>
+            <form class="module-switch actions" id="backupForm" hidden>
+              <label for="backupLabel">备份备注</label>
+              <input id="backupLabel" type="text" maxlength="60" placeholder="可选">
+              <button class="primary" type="submit" id="backupCreate">创建备份</button>
+            </form>
+            <p id="backupStatus" class="muted module-hint" role="status"></p>
+            <div class="table-scroll">
+              <table aria-label="玩家备份"><thead><tr><th>备注</th><th>创建时间</th><th>大小</th><th>操作</th></tr></thead><tbody id="backupRows"></tbody></table>
+            </div>
+          </section>
+
             <section class="panel module-panel" id="operatorMail" aria-labelledby="operatorMailTitle" hidden>
               <div class="panel-head"><h2 id="operatorMailTitle">玩家邮件</h2><button type="button" id="mailRefresh">刷新</button></div>
               <p id="mailStatus" class="muted module-hint" role="status"></p>

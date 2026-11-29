@@ -52,6 +52,13 @@ pub enum ControlRequest {
         key: String,
         reply: tokio::sync::oneshot::Sender<ControlResult>,
     },
+    OperatorBackup {
+        uid: String,
+        now: i64,
+        operation: dtnext_core::ops_backup::BackupOperation,
+        request_id: String,
+        reply: oneshot::Sender<dtnext_core::ops_backup::BackupResult>,
+    },
     OperatorMail {
         uid: String,
         now: i64,

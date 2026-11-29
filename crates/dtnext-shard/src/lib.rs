@@ -57,6 +57,7 @@ mod building_report;
 mod commit;
 mod gallery;
 mod mail;
+mod operator_backup;
 mod pay;
 pub use pay::ExternalPayCommand;
 mod replay;
@@ -7098,6 +7099,11 @@ impl ShardWorker {
             }
             ControlRequest::ReadPartition { uid, key, reply } => {
                 let _ = reply.send(self.control_read_partition(&uid, &key));
+            }
+            ControlRequest::OperatorBackup { uid, now, operation, request_id, reply } => {
+                if !reply.is_closed() {
+                    let _ = reply.send(self.control_operator_backup(&uid, now, operation, &request_id));
+                }
             }
             ControlRequest::OperatorMail { uid, now, operation, request_id, reply } => {
                 if !reply.is_closed() {

@@ -176,11 +176,11 @@ input::file-selector-button {
 .module-switch button[aria-pressed="true"] { background: var(--selected); color: var(--accent); }
 .partition-group { flex-basis: 100%; margin-top: 5px; }
 .mail-rows { padding-inline: 16px; }
-.mail-rows details { border-top: 1px solid var(--border); padding: 10px 0; }
+.mail-rows details { border-top: 1px solid var(--line); padding: 10px 0; }
 .mail-rows details p, .confirm p { white-space: pre-wrap; overflow-wrap: anywhere; }
 .mail-compose { margin: 0 16px 16px; }
 .mail-compose form { display: grid; gap: 8px; margin-top: 12px; max-width: 42rem; }
-.mail-compose textarea { color: inherit; background: var(--surface); border: 1px solid var(--border); padding: 8px; font: inherit; border-radius: 6px; }
+.mail-compose textarea { color: inherit; background: var(--surface); border: 1px solid var(--control-line); padding: 8px; font: inherit; border-radius: 6px; }
 .module-hint { margin: 8px 16px; overflow-wrap: anywhere; }
 .module-fields { margin: 14px 16px; display: grid; grid-template-columns: minmax(7rem, 1fr) 2fr; gap: 8px 16px; }
 .module-fields dt { color: var(--muted); }

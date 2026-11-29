@@ -14,6 +14,7 @@ use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
 use bytes::Bytes;
+use dtnext_core::ops_backup::{BackupAction, BackupError, BackupOperation};
 use dtnext_core::ops_mail::{MailDraft, MailError, MailOperation};
 use http_body_util::{BodyExt, Full};
 use hyper::body::Incoming;
@@ -272,6 +273,19 @@ async fn route<B: Backend>(
             }
             _ => Err(ApiError::not_found("接口不存在")),
         },
+        [a, uid, backups] if a == "players" && backups == "backups" => {
+            let operation = if is_read {
+                require_read(state, &headers)?;
+                BackupOperation::List
+            } else {
+                only_post(&method)?;
+                require_write(state, &headers)?;
+                let action: BackupAction = serde_json::from_slice(&body)
+                    .map_err(|_| ApiError::invalid_param("备份操作请求无效"))?;
+                BackupOperation::Write(action)
+            };
+            operator_backup(state, uid, operation, rid).await
+        }
         [a, b, c, d] => match (a.as_str(), b.as_str(), c.as_str()) {
             ("players", uid, "mails") if d == "inbox" => {
                 only_get(&method)?;
@@ -306,6 +320,19 @@ async fn route<B: Backend>(
 // ---------------------------------------------------------------------------
 // 端点
 // ---------------------------------------------------------------------------
+
+async fn operator_backup<B: Backend>(
+    state: &State<B>, uid: &str, operation: BackupOperation, rid: &str,
+) -> Result<Response<Full<Bytes>>, ApiError> {
+    let result = state.ctx.backend.operator_backup(uid, state.ctx.clock.server_time_seconds(), operation, rid).await
+        .map_err(|err| match err {
+            BackupError::Invalid(message) => ApiError::invalid_param(message),
+            BackupError::Missing(message) => ApiError::not_found(message),
+            BackupError::Conflict(message) => ApiError::new(StatusCode::CONFLICT, "ADMIN_BACKUP_CONFLICT", message),
+            BackupError::Storage => ApiError::new(StatusCode::SERVICE_UNAVAILABLE, "ADMIN_BACKUP_UNAVAILABLE", "存档备份暂不可用；请刷新列表和存档状态"),
+        })?;
+    Ok(json_ok(rid, result))
+}
 
 #[derive(serde::Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -1041,6 +1068,10 @@ fn console<B: Backend>(
         ),
         "/console/static/modules.js" => (
             include_str!("../static/modules.js"),
+            "text/javascript; charset=utf-8",
+        ),
+        "/console/static/player-backup.js" => (
+            include_str!("../static/player-backup.js"),
             "text/javascript; charset=utf-8",
         ),
         "/console/static/player-mail.js" => (

@@ -201,6 +201,32 @@ impl Backend for RouterBackend {
         read_partition(handle, uid, key).await
     }
 
+    async fn operator_backup(
+        &self,
+        uid: &str,
+        now: i64,
+        operation: dtnext_core::ops_backup::BackupOperation,
+        request_id: &str,
+    ) -> dtnext_core::ops_backup::BackupResult {
+        use dtnext_core::ops_backup::BackupError;
+        let (tx, rx) = tokio::sync::oneshot::channel();
+        send(
+            self.controls.handle_for(uid),
+            ControlRequest::OperatorBackup {
+                uid: uid.to_owned(),
+                now,
+                operation,
+                request_id: request_id.to_owned(),
+                reply: tx,
+            },
+        )
+        .map_err(|_| BackupError::Storage)?;
+        tokio::time::timeout(CONTROL_TIMEOUT, rx)
+            .await
+            .map_err(|_| BackupError::Storage)?
+            .map_err(|_| BackupError::Storage)?
+    }
+
     async fn operator_mail(
         &self,
         uid: &str,

@@ -197,6 +197,25 @@ impl ShardStore {
         Ok(())
     }
 
+    pub(super) fn backup_remove(&self, index: (String, Vec<u8>), snapshot: String) -> Result<()> {
+        self.db.aux_apply_durable(&[index], &[snapshot])
+    }
+
+    pub(super) fn restore_operator_backup(
+        &mut self,
+        uid: &str,
+        candidate: &mut PlayerState,
+        aux: &[(String, Vec<u8>)],
+    ) -> Result<()> {
+        let removed = self.removed_partitions(uid, candidate)?;
+        let parts = candidate.take_full_partitions();
+        // 基线、被移除分区和救援快照一起提交。旧 WAL 不再覆盖本次恢复。
+        self.db.save_player_and_aux_durable(uid, self.next_seq, &parts, &removed, aux)?;
+        self.dirty.remove(uid);
+        self.full_save.remove(uid);
+        Ok(())
+    }
+
     fn save_evicted(&mut self, uid: &str, state: &PlayerState) -> Result<()> {
         // 提交失败时保留驻留状态以及它的脏位。
         let mut pending = state.fork();
