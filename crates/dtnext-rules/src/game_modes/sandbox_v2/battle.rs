@@ -397,7 +397,11 @@ fn finish(ctx: &mut Context<'_>, req: &Value, monthly: bool) -> Result<Value> {
     if ctx.private["lastBattle"]["id"] == id
         && flag(&ctx.private["lastBattle"]["monthly"]) == monthly
     {
-        return Ok(ctx.private["lastBattle"]["response"].clone());
+        let mut response = ctx.private["lastBattle"]["response"].clone();
+        if let Some(body) = response.as_object_mut() {
+            body.remove("pushMessage");
+        }
+        return Ok(response);
     }
     ensure!(pending["id"] == id, "沙洲遗闻战报不属于当前战斗");
     let month = pending["month"].as_str().unwrap_or_default();
@@ -416,8 +420,12 @@ fn finish(ctx: &mut Context<'_>, req: &Value, monthly: bool) -> Result<Value> {
         settlement::finish_world(ctx, &pending, output, won, kills)?
     };
     ctx.private["battle"] = Value::Null;
+    let mut retry = response.clone();
+    if let Some(body) = retry.as_object_mut() {
+        body.remove("pushMessage");
+    }
     ctx.private["lastBattle"] =
-        json!({"id": id, "loginTime": login_time, "monthly": monthly, "response": response});
+        json!({"id": id, "loginTime": login_time, "monthly": monthly, "response": retry});
     Ok(response)
 }
 
@@ -442,17 +450,23 @@ fn finish_month(
         })
         .unwrap_or(kills);
     let first = won && !strings(&ctx.save["month"]["rushPass"]).any(|id| id == month);
+    let mut rewards = Vec::new();
     if first {
         let mut rows = list(&entry["rewardItemList"]).to_vec();
         if (num(&entry["startTime"])..=num(&entry["endTime"])).contains(&ctx.now) {
             rows.push(ctx.data["basicConst"]["monthlyCoin"].clone());
         }
-        grant_global(ctx, &rows)?;
+        rewards = grant_global(ctx, &rows)?;
         append_once(&mut ctx.save["month"]["rushPass"], json!(month));
     }
-    Ok(
-        json!({"success": won, "firstPass": first, "enemyRushCount": [if won { total } else { killed.clamp(0, total) }, total]}),
-    )
+    let mut body =
+        json!({"success": won, "firstPass": first, "enemyRushCount": [if won { total } else { killed.clamp(0, total) }, total]});
+    if !rewards.is_empty() {
+        body["pushMessage"] = json!([{
+            "path":"sandboxV2MonthReward","payload":{"topicId":ctx.topic,"rewards":rewards},
+        }]);
+    }
+    Ok(body)
 }
 
 fn grant_global(ctx: &mut Context<'_>, rows: &[Value]) -> Result<Vec<Value>> {
@@ -464,16 +478,16 @@ fn grant_global(ctx: &mut Context<'_>, rows: &[Value]) -> Result<Vec<Value>> {
             .as_i64()
             .filter(|&count| count > 0)
             .context("奖励数量无效")?;
+        let item_type = item["type"]
+            .as_str()
+            .map(str::to_owned)
+            .unwrap_or_else(|| grant::item_type_name(ctx.package, num(&item["type"])));
         if ctx.basic["priceItemId"] == id {
             let credited = ctx.credit_prosperity(count)?;
             if credited > 0 {
-                result.push(json!({"id": id, "type": item["type"], "count": credited}));
+                result.push(json!({"id": id, "type": item_type, "count": credited}));
             }
         } else {
-            let item_type = item["type"]
-                .as_str()
-                .map(str::to_owned)
-                .unwrap_or_else(|| grant::item_type_name(ctx.package, num(&item["type"])));
             bundles.push(RewardBundle::new(id, count, item_type));
         }
     }

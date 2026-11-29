@@ -987,9 +987,11 @@ fn shop_buy(ctx: &mut Context<'_>, request: &Value) -> Result<Value> {
     let price = multiply(number(&slot["nowPrice"]), count)?;
     let total = multiply(number(&good["count"]), count)?;
     ensure!(total > 0, "售货部商品配置无效");
-    let mut item = name(good, "itemId")?;
+    let source_item = name(good, "itemId")?;
+    let mut item = source_item;
     let mut kind = item_type(ctx, item).context("未知的售货部物品")?;
-    if matches!(kind, 20 | 21) {
+    let random_item = matches!(kind, 20 | 21);
+    if random_item {
         ensure!(total == 1, "随机物资每次只能购买一份");
         let pool = name(&ctx.data["randomItemData"][item], "poolId")?;
         let pool = &ctx.data["itemRandomPoolData"][pool];
@@ -1025,7 +1027,14 @@ fn shop_buy(ctx: &mut Context<'_>, request: &Value) -> Result<Value> {
     if stock >= 0 {
         ctx.save["current"]["shop"]["slots"][index]["stock"] = json!(stock - count);
     }
-    Ok(json!({"items":[{"id":item,"count":total}]}))
+    let mut response = json!({"items":[{"id":item,"count":total}]});
+    if random_item {
+        response["pushMessage"] = json!([{
+            "path":"sandboxV3RandItemHit",
+            "payload":{"topicId":ctx.topic,"itemId":source_item,"gainItem":{"id":item,"count":total}},
+        }]);
+    }
+    Ok(response)
 }
 
 fn buy_recruit(ctx: &mut Context<'_>) -> Result<Value> {

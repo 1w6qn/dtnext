@@ -244,7 +244,7 @@ pub fn apply(
         anyhow::ensure!(ctx.private["racing"]["battle"].is_null(), "已有待结算比赛");
     }
     racing::refresh_unlock(&mut ctx);
-    let response = match action {
+    let mut response = match action {
         ChangeTopic | PinTopic => unreachable!("handled above"),
         CreateGame | ToLoad | Load | DiscardAp | NextDay | SettleDay | SettleGame | GuideLoad
         | SwitchMode | EventChoice | StartMission => world::apply(&mut ctx, action, request),
@@ -271,6 +271,13 @@ pub fn apply(
         battle::refresh_raid_conditions(&mut ctx)?;
     }
     let save_changed = ctx.save != previous;
+    if save_changed && !matches!(action, Load | ToLoad) {
+        let notices = super::sandbox_push::v2(
+            topic, ctx.data, &previous, &ctx.save,
+            matches!(action, CreateGame | GuideLoad), action == RiftClose,
+        );
+        super::sandbox_push::merge(&mut response, notices);
+    }
     if save_changed {
         publish_delta(
             ctx.player,
