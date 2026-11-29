@@ -229,6 +229,10 @@ async fn route<B: Backend>(
             _ => Err(ApiError::not_found("接口不存在")),
         },
         [a, b] => match (a.as_str(), b.as_str()) {
+            ("catalog", module) => {
+                only_get(&method)?;
+                catalog(state, &headers, module, &query, rid)
+            }
             ("shards", id) => {
                 only_get(&method)?;
                 shard_detail(state, &headers, id, rid).await
@@ -487,6 +491,43 @@ async fn partition<B: Backend>(
         }
     };
     Ok(json_ok(rid, data))
+}
+
+fn catalog<B: Backend>(
+    state: &State<B>,
+    headers: &HeaderMap,
+    module: &str,
+    query: &str,
+    rid: &str,
+) -> Result<Response<Full<Bytes>>, ApiError> {
+    require_read(state, headers)?;
+    let rows = state.ctx.catalog.entries(module)
+        .ok_or_else(|| ApiError::not_found("内容分类不存在"))?;
+    let raw = query_param(query, "q").unwrap_or_default();
+    if raw.chars().count() > 100 {
+        return Err(ApiError::invalid_param("搜索词最多 100 字"));
+    }
+    let parse = |name, default| -> Result<usize, ApiError> {
+        query_param(query, name).map_or(Ok(default), |value| {
+            value.parse::<usize>()
+                .map_err(|_| ApiError::invalid_param("limit 和 offset 必须是非负整数"))
+        })
+    };
+    let limit = parse("limit", 40)?.clamp(1, 100);
+    let offset = parse("offset", 0)?;
+    let needle = raw.trim().to_lowercase();
+    let matching = rows.iter().filter(|entry| {
+        needle.is_empty()
+            || [&entry.id, &entry.name, &entry.kind].iter()
+                .any(|value| value.to_lowercase().contains(&needle))
+    });
+    let total = matching.clone().count();
+    let entries: Vec<_> = matching.skip(offset).take(limit).collect();
+    Ok(json_ok(rid, json!({
+        "contentHash": state.ctx.catalog.content_hash,
+        "serverTime": state.ctx.clock.server_time_seconds(),
+        "total": total, "offset": offset, "limit": limit, "entries": entries,
+    })))
 }
 
 async fn metrics<B: Backend>(
@@ -955,6 +996,10 @@ fn console<B: Backend>(
         "/console/static/console.css" => (
             include_str!("../static/console.css"),
             "text/css; charset=utf-8",
+        ),
+        "/console/static/modules.js" => (
+            include_str!("../static/modules.js"),
+            "text/javascript; charset=utf-8",
         ),
         "/console/static/console.js" => (
             include_str!("../static/console.js"),

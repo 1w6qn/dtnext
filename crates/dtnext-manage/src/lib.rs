@@ -6,6 +6,7 @@
 
 pub mod auth;
 pub mod backend;
+mod catalog;
 pub mod http;
 pub mod session;
 pub mod token;
@@ -15,6 +16,7 @@ pub use backend::{
     CaptureStats, PlayerListEntry, PlayerMeta, SaveImport, SaveImportError, SaveImportMode,
     ShardStat,
 };
+pub use catalog::{Catalog, CatalogEntry};
 pub use session::{Role, Sessions};
 pub use token::TokenFile;
 
@@ -30,6 +32,8 @@ pub struct ManageContext<B: Backend> {
     pub readonly: bool,
     pub version: String,
     pub console: bool,
+    pub catalog: Catalog,
+    pub clock: dtnext_core::Clock,
 }
 
 impl<B: Backend> ManageContext<B> {
@@ -50,6 +54,8 @@ impl<B: Backend> ManageContext<B> {
             readonly,
             version,
             console,
+            catalog: Catalog::default(),
+            clock: dtnext_core::Clock::new(None),
         }
     }
 

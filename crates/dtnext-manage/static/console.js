@@ -138,6 +138,7 @@ async function logout() {
 }
 
 function resetWorkspace() {
+  resetModules();
   state.page = null;
   closePlayer();
   closeCapture();
@@ -181,6 +182,8 @@ function showPage(focus = false) {
   setText("currentPage", active.textContent);
   document.title = active.textContent + " · DoctorateNext";
   clearInterval(capture.timer);
+  if (page === "catalog") loadCatalog();
+  if (page === "system") loadSystem();
   if (page === "capture") {
     if (!capture.loaded || !capture.paused) refreshCapture(!capture.loaded);
     capture.timer = setInterval(() => {
@@ -376,16 +379,23 @@ async function openPlayer(uid, focus = true) {
   }
 }
 
+const partitionGroups = [
+  ["账号与社交", ["status", "social", "nameCard", "avatar", "setting", "birthday"]],
+  ["干员与物资", ["troop", "inventory", "consumable", "gacha", "skin", "shop"]],
+  ["基建", ["building", "diyPreset"]],
+  ["关卡与进度", ["dungeon", "story", "mission", "medal", "activity", "rlv2", "sandbox", "campaign", "tower"]],
+  ["邮件与通知", ["mail", "mailbox", "pushFlags"]],
+];
+const groupByPartition = new Map(partitionGroups.flatMap(([label, keys]) => keys.map((key) => [key, label])));
+
 function renderPartitions(partitions) {
-  const entries = partitions.map((key) => {
-    const li = document.createElement("li");
-    const button = document.createElement("button");
-    button.type = "button";
-    button.textContent = key;
-    button.dataset.key = key;
-    button.setAttribute("aria-pressed", "false");
-    li.append(button);
-    return li;
+  const entries = [...partitionGroups.map(([name]) => name), "其他分区"].flatMap((name) => {
+    const keys = partitions.filter((key) => (groupByPartition.get(key) || "其他分区") === name);
+    if (!keys.length) return [];
+    const heading = document.createElement("li");
+    heading.className = "partition-group muted";
+    heading.textContent = name;
+    return [heading, ...keys.map(partitionButton)];
   });
   if (!entries.length) {
     const li = document.createElement("li");
@@ -394,6 +404,17 @@ function renderPartitions(partitions) {
     entries.push(li);
   }
   $("partitionList").replaceChildren(...entries);
+}
+
+function partitionButton(key) {
+  const li = document.createElement("li");
+  const button = document.createElement("button");
+  button.type = "button";
+  button.textContent = key;
+  button.dataset.key = key;
+  button.setAttribute("aria-pressed", "false");
+  li.append(button);
+  return li;
 }
 
 async function loadPartition(button) {
@@ -709,4 +730,5 @@ async function boot() {
     showLogin(error.auth ? "" : error.message);
   }
 }
+bindModules();
 boot();
