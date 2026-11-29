@@ -320,6 +320,9 @@ pub(crate) fn grant_restore_reward(
         .and_then(|inst| crate::char_ops::potential_ranks(state, package, inst));
     let items = if ranks.is_some_and(|(current, maximum)| current >= maximum) {
         // 获得时已满潜的私人信件立即启封，信物和原有仓库余额保持原样。
+        crate::system_push::enqueue(state, "itemDestroyed", serde_json::json!({
+            "itemId":reward.id,"count":reward.count,"reason":"FULL_POTENTIAL",
+        }))?;
         vec![GrantedItem {
             id: reward.id,
             count: reward.count,

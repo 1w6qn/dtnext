@@ -592,6 +592,27 @@ pub(crate) fn template_unlocked(
     true
 }
 
+pub(crate) fn eligible_template_notices(state: &mut PlayerState, package: &Package) -> Vec<(i64, String, String, bool)> {
+    let Some(chars) = package.keys(CHAR_PATCH_TABLE, PATCH_INFOS_CONTAINER) else { return Vec::new() };
+    let Some(raw) = state.get(&["troop","chars"]) else { return Vec::new() };
+    let mut result = Vec::new();
+    for char_id in chars {
+        let Some((inst,char)) = raw.as_object().into_iter().flatten().find_map(|(key, value)| {
+            (value["charId"].as_str() == Some(char_id.as_str()))
+                .then(|| Some((key.parse::<i64>().ok()?.max(0), value))).flatten()
+        }).filter(|(inst,_)| *inst > 0) else { continue };
+        let Some(templates) = package.record(CHAR_PATCH_TABLE, PATCH_INFOS_CONTAINER, &char_id)
+            .and_then(|row| row.list("TmplIds")) else { continue };
+        for id in (0..templates.len()).filter_map(|i| templates.str(i)).filter(|&id| id != char_id) {
+            if template_unlocked(state, package, id) {
+                let changed = char.get("currentTmpl").and_then(Value::as_str) == Some(id);
+                result.push((inst,char_id.clone(),id.to_owned(),changed));
+            }
+        }
+    }
+    result
+}
+
 /// /charBuild/changeCharTemplate：切换异格模板（空串/自身 charId = 切回基础形态）。
 /// 目标模板需先满足 `char_patch_table.UnlockConds`（如阿米娅近卫/医疗形态的对应主线通关）。
 pub fn change_char_template(

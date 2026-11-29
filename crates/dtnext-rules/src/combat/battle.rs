@@ -3055,6 +3055,7 @@ fn battle_finish_checked(
             crate::act35side::refresh(state, package, now, Some((&stage.stage_id, kills)))?;
     }
     if complete_state >= 2 {
+        crate::quest::record_zone_mission(state, package, &stage.stage_id, victory_state, &report["battleData"]["stats"])?;
         crate::act13d5::on_stage_clear(state, package, now, &stage.stage_id)?;
         crate::act9d0::on_clear(state, package, now, &stage.stage_id)?;
         if brawl_battle {

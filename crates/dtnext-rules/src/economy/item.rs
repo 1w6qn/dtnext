@@ -361,6 +361,33 @@ pub fn grant_ap(state: &mut PlayerState, now: i64, qty: i64) -> Result<i64, Rule
     Ok(next)
 }
 
+/// 客户端仓库说明：有期限的药剂到期后自动使用，兑换理智不超过上限。
+pub(crate) fn auto_use_expired_ap(state: &mut PlayerState, package: &Package, now: i64) -> Result<bool, RuleError> {
+    let Some(limit) = package.root_record("gamedata_const", "clz_Torappu_GameDataConsts")
+        .and_then(|row| row.i64("ApBuyThreshold")).filter(|&limit| limit > 0) else { return Ok(false) };
+    let mut used = false;
+    let mut amount = 0i64;
+    for id in state.object_keys(&["consumable"]).unwrap_or_default() {
+        let Some(ap) = package.record("item_table", "ApSupplies", &id)
+            .filter(|row| row.bool("HasTs") == Some(true))
+            .and_then(|row| row.i64("Ap")).filter(|&ap| ap > 0) else { continue };
+        for inst in state.object_keys(&["consumable", &id]).unwrap_or_default() {
+            let path = ["consumable", &id, &inst];
+            let expires = state.get_i64(&[path[0], path[1], path[2], "ts"]).unwrap_or(0);
+            let count = state.get_i64(&[path[0], path[1], path[2], "count"]).unwrap_or(0);
+            if count > 0 && expires > 0 && expires < now {
+                state.remove_value_with_delta(&path)?;
+                amount = amount.saturating_add(ap.saturating_mul(count));
+                used = true;
+            }
+        }
+    }
+    let room = limit.saturating_sub(current_ap(state, now)).max(0);
+    let gain = amount.min(room);
+    if gain > 0 { grant_ap(state, now, gain)?; }
+    Ok(used)
+}
+
 /// 只读计算自然恢复后的理智，购买/补给须按此值做同口径上限校验。
 pub(crate) fn current_ap(state: &mut PlayerState, now: i64) -> i64 {
     let mut cur = state.get_i64(&["status", "ap"]).unwrap_or(0);

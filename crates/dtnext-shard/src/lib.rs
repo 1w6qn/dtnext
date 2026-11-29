@@ -85,7 +85,7 @@ pub use dtnext_rules::act17side::{Action as Act17SideCommand, TechBranch as Act1
 pub use dtnext_rules::social_profile::SocialProfileContext;
 pub use request::{Act5D1Action, TeamQuestCommand};
 pub use request::parse_recycle_cost_items;
-pub use resources::import_switch_releases;
+pub use resources::{import_switch_releases, import_system_marquee};
 pub use request::{
     Act12SideCommand, Act24SideCommand, Act29SideCommand, Act35SideCommand, Act38SideCommand,
     FireworkWorkshopCommand,
@@ -664,7 +664,8 @@ impl ShardWorker {
         let newspaper_push = self.refresh_act55side(uid, ts)?;
         let building_push = self.refresh_building_push(uid, ts)?;
         let tower_push = self.refresh_tower_push(uid, ts)?;
-        let sync_push = merge_account_push([newspaper_push, building_push, tower_push])?;
+        let system_push = self.refresh_system_push(uid, ts)?;
+        let sync_push = merge_account_push([newspaper_push, system_push, building_push, tower_push])?;
         self.log_record(ts, uid, OP_SYNC_DATA, &[]);
         let package = self.resources.package.clone();
         // 本轮 refresh_medals 首次点亮的勋章：只在本次响应里推一次。
@@ -851,11 +852,27 @@ impl ShardWorker {
         Ok(())
     }
 
+    fn refresh_system_push(&mut self, uid: &str, ts: i64) -> Result<Option<Bytes>, ShardError> {
+        let resources = self.resources.clone();
+        let reply = self.commit_user_request_checked(uid, ts, persist::OP_SYSTEM_PUSH_REFRESH, |player, package| {
+            let messages = dtnext_rules::system_push::refresh(
+                &mut player.player, package, resources.crisis.as_deref(), resources.shop.as_deref(),
+                resources.system_marquee.as_ref(), ts,
+            )?;
+            Self::tower_bytes(if messages.is_empty() { Vec::new() } else {
+                serde_json::to_vec(&messages).map_err(|err| ShardError::internal(err.to_string()))?
+            })
+        })?;
+        Ok((!reply.bytes.is_empty()).then_some(reply.bytes))
+    }
+
     fn sync_push_message(&mut self, uid: &str, ts: i64) -> ShardResult {
+        self.refresh_crisis_v2(uid, ts)?;
         let newspaper_push = self.refresh_act55side(uid, ts)?;
         let building_push = self.refresh_building_push(uid, ts)?;
         let tower_push = self.refresh_tower_push(uid, ts)?;
-        let sync_push = merge_account_push([newspaper_push, building_push, tower_push])?;
+        let system_push = self.refresh_system_push(uid, ts)?;
+        let sync_push = merge_account_push([newspaper_push, system_push, building_push, tower_push])?;
         self.player_mut(uid).map_err(anyhow_to_shard)?;
         let player = self
             .players

@@ -300,6 +300,23 @@ fn unlocked(state: &mut PlayerState) -> bool {
         >= 2
 }
 
+pub fn v2_extra_rune_unlocks(state: &mut PlayerState, tables: &CrisisTables) -> Vec<(String,String,String,Vec<String>)> {
+    let Some(info) = tables.v2_info() else { return Vec::new() };
+    let season = json_str(info,"seasonId");
+    let Some(permanent) = main_map(info) else { return Vec::new() };
+    if state.get_str(&["crisisV2","current"]).as_deref() != Some(season) { return Vec::new() }
+    let actual = state.get(&["crisisV2","seasons",season,"permanent","exRunes"]).unwrap_or_default();
+    let mut groups = std::collections::BTreeMap::<&str,Vec<String>>::new();
+    for (slot,row) in info["mapDetailDataMap"][permanent]["dailyRuneUnlcokDataMap"]
+        .as_object().into_iter().flatten() {
+        let temporary = json_str(row,"mapAttachOn");
+        if !temporary.is_empty() && json_i64(&actual,slot) >= RUNE_UNLOCKED {
+            groups.entry(temporary).or_default().push(slot.clone());
+        }
+    }
+    groups.into_iter().map(|(t,slots)| (season.to_owned(),permanent.to_owned(),t.to_owned(),slots)).collect()
+}
+
 pub fn v2_check_entry(state: &mut PlayerState) -> Result<(), RuleError> {
     if !unlocked(state) {
         return Err(RuleError::bad_request("危机合约 V2 需要先通关主线 2-10"));

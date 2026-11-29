@@ -74,3 +74,21 @@ HTTP 4xx/5xx 错误与 HTTP 200 的业务失败分别维护；不能仅用 HTTP 
 定位清单和对应规则／网络／分片分支，修改协议输入后重新生成。业务写操作还需处理状态提交与 WAL 重放；契约生成成功只说明声明可生成，不代表规则已实现。
 
 只改本轮涉及的字段和分支。已有报告可从[审计导航](../audit/README.md)定位，运行检查遵循 [AGENTS.md](../../AGENTS.md)。
+
+## 大厅、基建、成长与系统的 PushMessage（PC 2.7.91）
+
+这组 27 类消息不是奖励源；客户端状态和奖励仍由各业务提交。账号同步和推送轮询复用状态观察及待发事件，首次安装只给旧的解锁状态建基准。业务新产生的待发事件与状态一起持久化，发送时原子取出，重试或重启不会补发已消费的事件。
+
+| 类型 | 触发方式 |
+| --- | --- |
+| `newBackground`、`newHomeTheme`、`emoticonThemeGain`、`newCharmGet`、`galleryGainItem` | 已拥有列表实际新增背景、主题、表情主题、挂件、特辑封面或收藏贴。 |
+| `unlockCharTemplate`、`specialStageUnlock` | 已持有干员的新职业形态满足内容表条件；EP16/EP17 支线剧情首次满足开放条件。 |
+| `crisisV2UnlockExRune`、`unlockNewLowShopGroup` | 危机合约 V2 常驻图新增已解锁额外槽，按其来源临时图分组；资质凭证实际消费达到新档位，不把换月当作解锁。 |
+| `additionalMissionComplate`、`hideStageMission` | EP12 区域记录识别对应三星关卡的暗探到达事件；绿野幻梦的已实现隐藏使命按真实战报首次完成的索引发送。 |
+| `extendMonthlySub`、`itemDestroyed` | 已生效月卡续期的发货提交；回溯奖励中满潜干员的私人信件确实不入库时发送。普通信物消费不发销毁提示。 |
+| `apSupplyAutoUse` | 内容包中标为有时限的药剂实际到期并从库存移除，理智最多补到内容包上限。 |
+| `flushAlerts` | 配置了有效的新系统跑马灯才发送，`data` 是内层 JSON 字符串。 |
+
+基建 6 项见[基建推送](../audit/building.md#基建-pushmessagepc-2791)，保全派驻 2 项见[解锁推送](../research/tower-spec.md#解锁推送pc-2791)。`equipmentMission`、`medalFinish`、`recruitOnlyChangeTag`、`unlockMailCollection` 保留原业务响应。
+
+跑马灯在服务启动时从可选的 `data/system/marquee.json` 导入配置库。文件以 UTF-8 JSON 指定 `content`、`loop`、`majorVersion`，可选 `start` 和 `end` 为 Unix 秒。没有配置时不下发；已导入的配置可用 `end` 或 `loop:0` 停用。消息字段取自 PC 2.7.91 注册表和 DTO。客户端实际弹窗、跑马灯表现及隐藏任务状态码未逐项实机验证。
