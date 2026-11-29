@@ -329,6 +329,7 @@ impl PlayerWorker {
             assist = outcome.assist,
             "gainAllIntimacy"
         );
+        let push = crate::building::assist_favor_push(outcome.full_favor_assists);
         let part = self.take_delta_part();
         Ok(ShardReply {
             bytes: Bytes::from(response::gain_all_intimacy_body(
@@ -336,6 +337,7 @@ impl PlayerWorker {
                 outcome.assist,
                 outcome.private_related,
                 part.as_bytes(),
+                push.as_deref(),
             )),
             gzip: false,
         })
@@ -363,9 +365,10 @@ impl PlayerWorker {
             assist = outcome.assist,
             "gainAssistIntimacy"
         );
+        let push = crate::building::assist_favor_push(outcome.reached_cap.then_some(char_inst_id));
         let part = self.take_delta_part();
         Ok(ShardReply {
-            bytes: Bytes::from(response::gain_assist_intimacy_body(part.as_bytes())),
+            bytes: Bytes::from(response::gain_assist_intimacy_body(part.as_bytes(), push.as_deref())),
             gzip: false,
         })
     }

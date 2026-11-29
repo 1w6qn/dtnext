@@ -33,9 +33,7 @@ impl PlayerWorker {
         })
     }
 
-    /// 模块 #2：/building/batchChangeWorkChar —— 批量换班，响应 {playerDataDelta}。
-    ///
-    /// 参考实现返回 202（Accepted）；状态变化同样走 delta，pushMessage 的 num 只记日志。
+    /// 批量换班，按本次实际变化人数提示。
     pub(crate) fn batch_change_work_char_response(
         &mut self,
         now: i64,
@@ -56,9 +54,10 @@ impl PlayerWorker {
             slots = ?outcome.changed_slots,
             "batchChangeWorkChar applied"
         );
+        let push = crate::building::batch_push("buildingBatchChangeWorkChar", outcome.changed_count);
         let part = self.take_delta_part();
         Ok(ShardReply {
-            bytes: Bytes::from(response::batch_change_work_char_body(part.as_bytes())),
+            bytes: Bytes::from(response::batch_change_work_char_body(part.as_bytes(), push.as_deref())),
             gzip: false,
         })
     }
@@ -77,9 +76,10 @@ impl PlayerWorker {
             changed = outcome.changed,
             "batchRestChar applied"
         );
+        let push = crate::building::batch_push("buildingBatchRestChar", outcome.removed + outcome.filled);
         let part = self.take_delta_part();
         Ok(ShardReply {
-            bytes: Bytes::from(response::batch_rest_char_body(part.as_bytes())),
+            bytes: Bytes::from(response::batch_rest_char_body(part.as_bytes(), push.as_deref())),
             gzip: false,
         })
     }

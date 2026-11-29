@@ -100,20 +100,23 @@ pub struct IntimacyOutcome {
     pub favor: f64,
     /// 本次增加的整数点数（新入口封顶后的不足 1 点部分不计，实际写入保留小数）。
     pub gain: i64,
+    assist_reached_cap: bool,
 }
 
 /// 一次「全部信赖」领取的结果（按消费气泡数计数，含 add=0 或已达上限者）。
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct AllIntimacyOutcome {
     pub normal: i64,
     pub assist: i64,
     pub private_related: i64,
+    pub full_favor_assists: Vec<i64>,
 }
 
 /// 一次「助战信赖」写入的结果。
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub struct AssistIntimacyOutcome {
     pub assist: i64,
+    pub reached_cap: bool,
 }
 
 /// 一次「确认私人宿舍信赖」的结果。
@@ -165,6 +168,7 @@ pub fn add_favor(
         char_id: Some(char_id),
         favor: next,
         gain,
+        assist_reached_cap: false,
     }))
 }
 
@@ -183,6 +187,7 @@ pub fn gain_intimacy(
             char_id: None,
             favor: 0.0,
             gain,
+            assist_reached_cap: false,
         }),
     }
 }
@@ -335,8 +340,10 @@ pub fn consume_assist_intimacy_for(
     max_favor: i64,
 ) -> Result<AssistIntimacyOutcome> {
     let mut out = AssistIntimacyOutcome::default();
-    if consume_bubble(state, char_inst_id, "assist", max_favor)?.applied {
+    let result = consume_bubble(state, char_inst_id, "assist", max_favor)?;
+    if result.applied {
         out.assist = 1;
+        out.reached_cap = result.assist_reached_cap;
     }
     Ok(out)
 }
@@ -366,8 +373,12 @@ pub fn consume_all_intimacy(
         if consume_bubble(state, inst_id, "normal", max_favor)?.applied {
             out.normal += 1;
         }
-        if consume_bubble(state, inst_id, "assist", max_favor)?.applied {
+        let assist = consume_bubble(state, inst_id, "assist", max_favor)?;
+        if assist.applied {
             out.assist += 1;
+            if assist.assist_reached_cap {
+                out.full_favor_assists.push(inst_id);
+            }
         }
         if consume_private_dorm_intimacy(state, inst_id, max_favor)?.applied {
             out.private_related += 1;
@@ -743,6 +754,10 @@ fn consume_bubble(
         char_id: Some(char_id),
         favor: next,
         gain: (next - base) as i64,
+        assist_reached_cap: kind == "assist" && base < max_favor as f64
+            && next >= max_favor as f64
+            && state.get(&["building", "assist"]).and_then(|v| v.as_array()
+                .map(|ids| ids.iter().any(|id| id.as_i64() == Some(char_inst_id)))).unwrap_or(false),
     })
 }
 
