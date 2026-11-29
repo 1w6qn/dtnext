@@ -10,6 +10,19 @@ use crate::persist::{
 };
 
 impl ShardWorker {
+    pub(super) fn enable_rlv2_hope_pricing(&mut self, uid: &str, now: i64) -> Result<(), ShardError> {
+        let state = &mut self.player_mut(uid).map_err(anyhow_to_shard)?.player;
+        if dtnext_rules::ext::ext_get_i64(state, &["rlv2", "hopePricingRevision"]).unwrap_or(0) >= 2 {
+            return Ok(());
+        }
+        // 记录实际规则迁移的时序；较早 WAL 仍生成原价候选。
+        self.commit_user_request_checked(uid, now, OP_RLV2_ACTIVE_RECRUIT_TICKET, |player, _| {
+            dtnext_rules::rlv2::enable_hope_discounts_v2(&mut player.player)?;
+            Ok(ShardReply { bytes: Bytes::new(), gzip: false })
+        })?;
+        Ok(())
+    }
+
     pub(super) fn rlv2_copper(
         &mut self,
         uid: &str,

@@ -9,6 +9,7 @@ pub(super) fn dispatch(
     now: i64,
     command: Rlv2Command,
 ) -> ShardResult {
+    worker.enable_rlv2_hope_pricing(uid, now)?;
     match command {
         Rlv2Command::CreateGame {
             theme,

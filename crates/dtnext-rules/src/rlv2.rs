@@ -160,6 +160,11 @@ pub(crate) use portal::{repair_duel_node, reveal_walkable_from_cursor};
 mod recruit;
 pub(crate) use recruit::{repair_pending_reward_tickets, repair_recruit_skills};
 mod recruit_effects;
+/// 由分片在实时请求前持久化；重放旧日志不会提前启用新定价。
+pub fn enable_hope_discounts_v2(state: &mut PlayerState) -> Result<(), RuleError> {
+    recruit_effects::enable_hope_discounts_v2(state)
+}
+
 mod run;
 pub use sami_totem::{use_totem, UseTotemOutcome};
 mod shop;
