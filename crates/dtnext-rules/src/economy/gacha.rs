@@ -370,6 +370,7 @@ pub struct GachaTables {
     selections: HashMap<String, Vec<SelectionRank>>,
     details: Map<String, Value>,
     fallback: Option<Value>,
+    all_operators: Option<Value>,
 }
 
 impl fmt::Debug for GachaTables {
@@ -633,6 +634,7 @@ impl GachaTables {
             selections,
             details,
             fallback,
+            all_operators: all_operator_detail(package),
         }
     }
 
@@ -704,6 +706,20 @@ impl GachaTables {
         self.details.get(pool_id).or(self.fallback.as_ref())
     }
 
+    /// 普通池缺详情时使用明确标识的私服候选；专属规则仍要求本池数据。
+    fn effective_detail(&self, pool_id: &str) -> Option<&Value> {
+        self.details.get(pool_id).or_else(|| {
+            let pool = self.pools.get(pool_id)?;
+            if matches!(pool.rule_type.as_str(), "NORMAL" | "CLASSIC")
+                && !self.selections.contains_key(pool_id)
+            {
+                self.all_operators.as_ref()
+            } else {
+                None
+            }
+        })
+    }
+
     /// 考虑玩家自选 UP 后某稀有度的候选列表（getPoolDetail 与抽卡共用）。
     pub fn up_list(
         &self,
@@ -726,6 +742,56 @@ impl GachaTables {
         }
         list
     }
+}
+
+/// 按内容包构造私服兜底池。仅使用可获得的干员，包含限定、联动及低星。
+fn all_operator_detail(package: &Package) -> Option<Value> {
+    let mut ranks: [Vec<String>; 6] = Default::default();
+    let mut ids = package.keys(CHARACTER_TABLE, CHARS_CONTAINER)?;
+    ids.sort_unstable();
+    ids.dedup();
+    for id in ids {
+        if !id.starts_with("char_") {
+            continue;
+        }
+        let Some(record) = package.record(CHARACTER_TABLE, CHARS_CONTAINER, &id) else {
+            continue;
+        };
+        if record.bool("IsNotObtainable") == Some(true) {
+            continue;
+        }
+        let Some(rank) = ranks.get_mut(record.i64("Rarity").unwrap_or(0) as usize) else {
+            continue;
+        };
+        rank.push(id);
+    }
+    // 首次十抽与六星保底必须有可抽的对应稀有度。
+    if ranks[FIVE_STAR as usize].is_empty() || ranks[SIX_STAR as usize].is_empty() {
+        return None;
+    }
+    // 私服概率（1★ 至 6★）；同星级等概率，不沿用任何别的卡池的 UP。
+    let weights = [1.0, 2.0, 37.0, 50.0, 8.0, 2.0];
+    let total: f64 = ranks.iter().zip(weights)
+        .filter(|(ids, _)| !ids.is_empty())
+        .map(|(_, weight)| weight)
+        .sum();
+    let rows: Vec<_> = ranks.into_iter().zip(weights).enumerate().rev()
+        .filter(|(_, (ids, _))| !ids.is_empty())
+        .map(|(rank, (ids, weight))| json!({
+            "rarityRank": rank, "charIdList": ids, "totalPercent": weight / total,
+        }))
+        .collect();
+    Some(json!({
+        "gachaObjGroups": null,
+        "availCharInfo": {"perAvailList": rows},
+        "upCharInfo": {"perCharList": []},
+        "limitedChar": null,
+        "weightUpCharInfoList": null,
+        "gachaObjList": [
+            {"gachaObject": "TEXT", "type": 0, "imageType": 0, "param": "全角色兜底池（私服）"},
+            {"gachaObject": "TEXT", "type": 4, "imageType": 0, "param": "本期详情缺失，按下方的私服概率抽取，同星级等概率，无 UP。"},
+        ],
+    }))
 }
 
 /// 详情是否含可用稀有度列表。
@@ -1582,8 +1648,7 @@ pub fn pool_has_rate_up(
     let tables = tables.ok_or_else(|| RuleError::internal("寻访静态表未加载"))?;
     let scope = gacha_pity_scope(tables, pool_id)?;
     let detail = tables
-        .details
-        .get(pool_id)
+        .effective_detail(pool_id)
         .ok_or_else(|| RuleError::internal(format!("卡池 {pool_id} 没有可用详情")))?;
     let known =
         read_pity_record_v3(state, scope, pool_id)?.and_then(|record| record.non_hit_before);
@@ -1628,7 +1693,7 @@ fn choose_char(
         return Ok(char_id.to_string());
     }
     let detail = tables
-        .detail(&pool.pool_id)
+        .effective_detail(&pool.pool_id)
         .ok_or_else(|| RuleError::internal("卡池详情数据未加载"))?;
     if let Some(up) = selected_up(tables, state, pool) {
         if let Some(selection) = tables
@@ -2134,7 +2199,7 @@ fn deduct_costs_v3(
     Ok(())
 }
 
-/// 新请求不借用其它池的概率表，也不接受未开放/已结束的池。旧 WAL 走 legacy 入口。
+/// 新请求不借用其它卡池的详情；普通池可使用私服兜底，仍须满足开放期及原池资格。
 fn validate_draw(
     tables: &GachaTables,
     state: &mut PlayerState,
@@ -2144,7 +2209,7 @@ fn validate_draw(
     if pool.rule_type != "NEWBEE" && (now < pool.open_time || now >= pool.end_time) {
         return Err(RuleError::bad_request("卡池未开放或已结束"));
     }
-    if !tables.details.contains_key(&pool.pool_id) {
+    if tables.effective_detail(&pool.pool_id).is_none() {
         return Err(RuleError::bad_request("该卡池详情尚未配置，无法寻访"));
     }
     if matches!(
@@ -2319,8 +2384,7 @@ fn pull_one_v3(
         .checked_add(1)
         .ok_or_else(|| RuleError::internal("寻访累计次数溢出"))?;
     let detail = tables
-        .details
-        .get(pool_id)
+        .effective_detail(pool_id)
         .ok_or_else(|| RuleError::internal(format!("卡池 {pool_id} 没有可用详情")))?;
     let (rank, char_id) = match recorded {
         Some(char_id) => {
@@ -2580,8 +2644,7 @@ pub fn pool_detail(
         .cloned()
         .ok_or_else(|| RuleError::bad_request(format!("卡池不存在：{pool_id}")))?;
     let detail = tables
-        .details
-        .get(pool_id)
+        .effective_detail(pool_id)
         .ok_or_else(|| RuleError::internal(format!("卡池 {pool_id} 没有可用详情")))?;
     let mut out = detail.clone();
     ensure_pool_rule_detail(&pool, &mut out);
