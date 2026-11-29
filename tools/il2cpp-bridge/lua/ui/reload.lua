@@ -16,6 +16,7 @@ local function reloadOverlay(sources)
     assert(type(replacement)=='table' and replacement.root, 'Invalid overlay replacement')
     replacement.lines = {}; for i,line in ipairs(old.lines or {}) do replacement.lines[i]=line end
     replacement.fed = old.fed or 0
+    replacement.windowSession = old.windowSession or {}
     replacement.runLog = {}; for i,row in ipairs(old.runLog or {}) do replacement.runLog[i]=row end
     replacement.categorySelection = {}
     for category,page in pairs(old.categorySelection or {}) do

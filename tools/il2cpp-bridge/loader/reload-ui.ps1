@@ -16,7 +16,7 @@ $names = @(
     'ui/widgets.lua', 'ui/pages.lua', 'ui/overview.lua',
     'builtin/network-monitor/lua/ui_network.lua', 'builtin/battle/lua/ui_rng.lua',
     'builtin/battle/lua/ui_combat_stats.lua', 'builtin/maa/lua/ui_maa.lua',
-    'builtin/stronghold-helper/lua/ui_stronghold.lua', 'ui/local_panels.lua', 'ui/overlay.lua'
+    'builtin/stronghold-helper/lua/ui_stronghold.lua', 'ui/local_panels.lua', 'ui/window.lua', 'ui/overlay.lua'
 )
 function ConvertTo-LuaBlock([string]$Value) {
     $eq = ''
