@@ -258,11 +258,18 @@ pub(super) async fn dispatch(
                 return Ok(json_status(
                     StatusCode::ACCEPTED,
                     dtnext_contract::response::visit_building_body(
-                        dtnext_contract::encode::EMPTY_DELTA,
+                        b"null", b"[]", b"[]", 0, dtnext_contract::encode::EMPTY_DELTA,
                     ),
                 ));
             }
             let now = clock.server_time_seconds();
+            let snapshot = match send_to_shard(&state, &req.friend_id, |reply| ShardRequest::BuildingVisitSnapshot {
+                uid: req.friend_id.clone(),
+                reply,
+            }).await {
+                Some(Ok(reply)) => reply.bytes,
+                err => return Ok(shard_reply(err, endpoint.status)),
+            };
             let profiles = match social_profiles(&state, std::slice::from_ref(&req.friend_id)).await
             {
                 Ok(v) => v,
@@ -289,9 +296,18 @@ pub(super) async fn dispatch(
             if social_drain(&state, &uid, now).await.is_err() {
                 tracing::warn!(uid, "visit receipt delivery deferred");
             }
+            let awarded = value["data"]["awarded"].as_i64().unwrap_or(0);
+            let rewards = if awarded > 0 {
+                serde_json::to_vec(&serde_json::json!([{"id":"SOCIAL_PT","type":"SOCIAL_PT","count":awarded}]))
+                    .unwrap_or_else(|_| b"[]".to_vec())
+            } else {
+                b"[]".to_vec()
+            };
             Ok(json_status(
                 StatusCode::from_u16(endpoint.status).unwrap_or(StatusCode::OK),
-                dtnext_contract::response::visit_building_body(&social_command_delta(&value)),
+                dtnext_contract::response::visit_building_body(
+                    &snapshot, b"[]", &rewards, 0, &social_command_delta(&value),
+                ),
             ))
         }
 

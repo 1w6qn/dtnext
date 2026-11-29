@@ -250,6 +250,69 @@ pub fn social_profile(state: &mut PlayerState, uid: &str) -> Value {
     })
 }
 
+/// 好友到访场景只需要建筑外观和驻员，不下发产线、库存、线索或其他玩家的访客记录。
+pub fn building_visit_snapshot(state: &mut PlayerState, uid: &str) -> Value {
+    fn fields(value: &Value, keys: &[&str]) -> Value {
+        Value::Object(keys.iter().filter_map(|key| {
+            Some((key.to_string(), value.get(*key)?.clone()))
+        }).collect())
+    }
+    fn rows(value: Option<Value>, keys: &[&str]) -> Value {
+        Value::Object(value.and_then(|value| value.as_object().cloned()).unwrap_or_default()
+            .into_iter().filter(|(_, row)| row.is_object())
+            .map(|(id, row)| (id, fields(&row, keys))).collect())
+    }
+    let status = state.get(&["status"]).unwrap_or(Value::Null);
+    let name_card_skin = text(state, &["nameCardStyle", "skin", "selected"]);
+    let name_card_tmpl = state.get_i64(&["nameCardStyle", "skin", "tmpl", &name_card_skin]).unwrap_or(0);
+    let slots = rows(state.get(&["building", "roomSlots"]),
+        &["level", "state", "roomId", "charInstIds", "completeConstructTime"]);
+    let chars = rows(state.get(&["building", "chars"]),
+        &["charId", "roomSlotId", "index", "skinIdInVisit"]);
+    let mut rooms = Map::new();
+    for kind in ["DORMITORY", "PRIVATE"] {
+        let mut group = rows(state.get(&["building", "rooms", kind]),
+            &["comfort", "diySolution"]);
+        for (id, room) in group.as_object_mut().expect("room map") {
+            if let Some(solution) = room.get_mut("diySolution").filter(|s| s.is_object()) {
+                let mut visual = fields(solution, &["wallPaper", "floor"]);
+                for key in ["carpet", "other"] {
+                    let items = solution[key].as_array().into_iter().flatten().filter_map(|item| {
+                        let id = item["id"].as_str()?;
+                        let pos = item["coordinate"].as_object()?;
+                        Some(json!({"id": id, "coordinate": {
+                            "x": pos.get("x")?.as_f64()?, "y": pos.get("y")?.as_f64()?,
+                        }}))
+                    }).collect::<Vec<_>>();
+                    visual[key] = json!(items);
+                }
+                *solution = visual;
+            }
+            if kind == "PRIVATE" {
+                if let Some(owners) = state.get(&["building", "rooms", kind, id, "owners"]).filter(Value::is_array) {
+                    room["owners"] = owners;
+                }
+            }
+        }
+        rooms.insert(kind.to_string(), group);
+    }
+    json!({
+        "owner": {
+            "uid": uid, "nickName": status["nickName"].as_str().unwrap_or_default(),
+            "nickNumber": number_text(state, &["status", "nickNumber"]),
+            "level": status["level"].as_i64().unwrap_or(1),
+            "avatar": status["avatar"].as_object().map(|_| fields(&status["avatar"], &["type", "id"])),
+            "secretary": status["secretary"].as_str().unwrap_or_default(),
+            "secretarySkinId": status["secretarySkinId"].as_str().unwrap_or_default(),
+            "secretarySkinSp": profile_bool(state, &["status", "secretarySkinSp"]),
+            "nameCardSkinId": name_card_skin,
+            "nameCardSkinTmpl": name_card_tmpl,
+        },
+        "chars": chars, "roomSlots": slots, "rooms": rooms,
+        "music": {"selected": state.get_str(&["building", "music", "selected"]).unwrap_or_default()},
+    })
+}
+
 /// 账号 id 兼容客户端线索对象的 int uid 与已有存档中的 string uid。
 fn account_id(value: &Value) -> Option<String> {
     match value {

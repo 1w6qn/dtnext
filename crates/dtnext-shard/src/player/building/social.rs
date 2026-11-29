@@ -25,7 +25,7 @@ impl PlayerWorker {
         );
         let part = self.take_delta_part();
         Ok(ShardReply {
-            bytes: Bytes::from(response::visit_building_body(part.as_bytes())),
+            bytes: Bytes::from(response::visit_building_body(b"null", b"[]", b"[]", 0, part.as_bytes())),
             gzip: false,
         })
     }

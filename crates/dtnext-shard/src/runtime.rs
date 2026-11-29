@@ -557,6 +557,22 @@ pub(super) fn run_shard(
                 let out = worker.social_player_ids();
                 let _ = reply.send(out);
             }
+            ShardRequest::BuildingVisitSnapshot { uid, reply } => {
+                let out = (|| -> crate::ShardResult {
+                    if !worker.players.contains_key(&uid) {
+                        let known = worker.store.as_ref().map(|s| s.has_player(&uid))
+                            .transpose().map_err(crate::anyhow_to_shard)?.unwrap_or(false);
+                        if !known {
+                            return Err(dtnext_rules::RuleError::bad_request("玩家不存在").into());
+                        }
+                    }
+                    let player = worker.player_mut(&uid).map_err(crate::anyhow_to_shard)?;
+                    let snapshot = dtnext_rules::social_profile::building_visit_snapshot(&mut player.player, &uid);
+                    let bytes = serde_json::to_vec(&snapshot).map_err(|e| crate::ShardError::internal(e.to_string()))?;
+                    Ok(crate::ShardReply { bytes: bytes::Bytes::from(bytes), gzip: false })
+                })();
+                let _ = reply.send(out);
+            }
             ShardRequest::SocialRead { uid, now, reply } => {
                 let out = worker.social_read(&uid, now);
                 let _ = reply.send(out);

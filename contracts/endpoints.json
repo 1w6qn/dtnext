@@ -8498,6 +8498,26 @@
       "response_layout": {
         "fields": [
           {
+            "name": "snapshot",
+            "wire": "snapshot",
+            "kind": "json"
+          },
+          {
+            "name": "visitor_list",
+            "wire": "visitorList",
+            "kind": "json"
+          },
+          {
+            "name": "rewards",
+            "wire": "rewards",
+            "kind": "json"
+          },
+          {
+            "name": "notice",
+            "wire": "notice",
+            "kind": "i64"
+          },
+          {
             "name": "playerDataDelta",
             "kind": "delta"
           }

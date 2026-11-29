@@ -21887,8 +21887,12 @@ pub mod response {
     }
 
     /// /building/visitBuilding 的响应体（成功状态 202）。
-    pub fn visit_building_body(delta: &[u8]) -> Vec<u8> {
+    pub fn visit_building_body(snapshot: &[u8], visitor_list: &[u8], rewards: &[u8], notice: i64, delta: &[u8]) -> Vec<u8> {
         body(&[
+            ("snapshot", Part::Json(snapshot)),
+            ("visitorList", Part::Json(visitor_list)),
+            ("rewards", Part::Json(rewards)),
+            ("notice", Part::I64(notice)),
             ("playerDataDelta", Part::Delta(delta)),
         ])
     }

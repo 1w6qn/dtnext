@@ -694,6 +694,10 @@ pub enum ShardRequest {
     },
     /// 社交：列出驻留、WAL 与状态库中真实存在的账号，不物化新玩家。
     SocialPlayerIds { reply: oneshot::Sender<ShardResult> },
+    BuildingVisitSnapshot {
+        uid: String,
+        reply: oneshot::Sender<ShardResult>,
+    },
     SocialRead {
         uid: String,
         now: i64,
@@ -2893,6 +2897,7 @@ impl ShardRequest {
             | Self::GetThumbnailUrl { .. }
             | Self::SocialPlayerIds { .. }
             | Self::ExternalPay { .. }
+            | Self::BuildingVisitSnapshot { .. }
             | Self::SocialRead { .. }
             | Self::SocialCommand { .. }
             | Self::SocialProfile { .. }
