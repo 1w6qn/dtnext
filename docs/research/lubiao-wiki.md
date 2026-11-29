@@ -1,6 +1,6 @@
 # 路标档案馆调研
 
-核对日期为 2026-11-27。以站点页面、公开前端和档案 JSON，以及发起者发布的实测为依据。
+核对日期为 2026-11-29。以站点页面、可匿名读取的档案 JSON，以及发起者发布的实测为依据。
 
 ## 定位与功能
 
@@ -12,6 +12,34 @@
 | 节点与机制速查 | 可查战斗收益及事件选项。黑流树海另有地图构造与频次、节点距起点的步数分布、实托邦、小八界、浪花、希望的沃土和节点标记等专题。 [节点](https://www.lubiao.wiki/nodes/rogue_6) · [机制](https://www.lubiao.wiki/mechanisms/rogue_6) |
 | 藏品池 | 按主题、节点与来源查池成员及频次。黑流树海可切换本体和内容拓展一，另可按观测频次换算相对权重。 [藏品池](https://www.lubiao.wiki/pools/rogue_6) · [频率显示逻辑](https://www.lubiao.wiki/_nuxt/Bu2Zp0Bq.js) |
 | 工具 | 黑流树海地图规划支持截图识别、地图编辑和节点预测。还提供界园树洞模拟、通宝计算器、先锋回费曲线及卫戍协议出怪预览。后者覆盖「规程 · 序列 I」及「盟约」上下半，按难度、回合、类型、模板查敌人及数量。 [工具目录](https://www.lubiao.wiki/tools) · [黑流路线规划](https://www.lubiao.wiki/tools/blackstream-route) · [卫戍出怪预览](https://www.lubiao.wiki/tools/garrison-spawn-preview) |
+
+## 可采数据与取数入口
+
+| 数据 | 可整理的字段 | 取得方式与边界 |
+| --- | --- | --- |
+| 主题目录与物品档案 | 主题 ID；物品名称、类型、分类、稀有度、效果、变体及效果值；部分条目的解锁条件、语义效果、主题配置与 Buff 参数 | 六个主题都可[从站点目录浏览](https://www.lubiao.wiki/)；仅[黑流](https://www.lubiao.wiki/data/archives/blackstream.json)和[萨卡兹](https://www.lubiao.wiki/data/archives/sarkaz.json)两份静态 JSON 已核实。效果参数不代表服务端已完整执行。 |
+| 藏品池与物品来源 | 池 ID、名称、成员、稀有度、来源和适用节点；有数据时可查局数、发放次数、命中数及频次 | 优先取公开档案 JSON 中的 `pools`；[在线藏品池](https://www.lubiao.wiki/pools/rogue_6)可按版本、节点、来源查阅。区分池列出、实际观测和缺失数据。 |
+| 战斗关卡与结算 | 版本、关卡 ID、普通／紧急等类别、关卡图、收益种类与数量 | [黑流节点目录](https://www.lubiao.wiki/nodes/rogue_6) → [战斗收益目录](https://www.lubiao.wiki/nodes/battles/rogue_6) → [关卡明细](https://www.lubiao.wiki/nodes/battle/rogue_6/ro6_n_3_3)。同名普通和紧急关用各自的 ID；不以名称合并。 |
+| 非战斗节点与事件 | 节点类型、事件与选项、分支及可见收益；部分专题有出现频次 | 从[节点目录](https://www.lubiao.wiki/nodes/rogue_6)进入各类节点或从[机制速查](https://www.lubiao.wiki/mechanisms/rogue_6)交叉核对。只记录实际展示的字段，不把未列分支当作不存在。 |
+| 地图构造与楼层机制 | 地图构型及观测频次、节点距起点步数、关卡资源、节点标记；实托邦、小八界、浪花、希望的沃土等机制 | [黑流地图构造](https://www.lubiao.wiki/mechanisms/map-constructions/rogue_6) · [机制与关卡资源表](https://www.lubiao.wiki/mechanisms/rogue_6) · [路线规划](https://www.lubiao.wiki/tools/blackstream-route)。工具内预测是推算结果，不是新的独立样本；用户截图及投稿原始记录未核实为公开数据。 |
+| 卫戍协议出怪 | 剧本、上下半场、难度、回合、波次/模板、怪组种类、路线、数量、HP/ATK、Boss 与隐秘核心；部分组合有加成与装备明细 | [出怪预览](https://www.lubiao.wiki/tools/garrison-spawn-preview)。站点列「规程 · 序列 I」及「盟约」上下半；展示数值依选择条件计算，引用须同时记下模式、难度、回合和模板，不能跨版本照搬。 |
+| 其他模拟器 | 界园树洞模拟、通宝计算、先锋回费曲线 | [工具目录](https://www.lubiao.wiki/tools)，只核对页面能力；未核实有独立下载包。 |
+| 统计范围、方法及变更 | 数据集汇总、采集方法、版本边界、变更日志及授权信息 | [统计入口](https://www.lubiao.wiki/statistics) · [数据投稿](https://www.lubiao.wiki/submit) · [更新日志](https://www.lubiao.wiki/about#site-changelog) · [使用授权](https://www.lubiao.wiki/request)。已发布汇总不是全量逐局数据。 |
+
+页面入口是供浏览的网页。抽查的页面 URL 通过 HTTP 返回前端应用壳，未确认稳定的结构化接口；`/sitemap.xml` 虽返回 HTTP 200，但本次返回的是 HTML，不是可枚举的 XML 站点地图。除明确核实的档案 JSON 外，上表均按页面查阅口径记录。
+
+### 两份公开 JSON 的字段对照
+
+| 分区 | 可用字段及处理建议 |
+| --- | --- |
+| `archive` | `slug`、`topic`、`topicId`。先按主题及版本区分来源，不靠中文名称跨主题关联。 |
+| `classifier` | `items[]` 中有 `id`、`itemId`、`dataType`、`name`、`baseName`、`rawEffect`、`category` 等，按条目可有 `variant`、`rarity`、`effectNumber`、`displayValue`、`topicItem`、`topicBuffs` 或 `semanticEffect`。保留原始效果文本与站方解析的区别；站内 `id` 不是服务端物品 ID，`itemId` 也应和对应版本内容包比对。黑流带 `versionedCollectibles.dlc1`。 |
+| `prts` | `source`、`syncedAt`、`topics`。这些是同步进档案的二次数据；核实解锁条件等细节时可回查原始 PRTS 来源与游戏内容表。 |
+| `pools` | `pools[]` 含池 ID、名称、`collectibles`、排序与类别；部分附 `officialCode`、`usageChannels`、`sourceReferences`、`observedDistribution`。黑流有 `defaultVersionId` 和 `dataVersions.dlc1`，萨卡兹本次响应没有版本分层。没有观测字段的池仍可列为待核候选。 |
+
+本次两个端点均匿名返回 HTTP 200、`application/json`、`schemaVersion: 2`。黑流有 **451 条分类记录／70 个本体池定义**，萨卡兹有 **644 条分类记录／8 个池定义**。分类记录含变体、参数行等，不是去重后的藏品数；池定义数也不是有统计样本的池数。
+
+如需制作可复核的证据表，建议按 `主题 / 版本 / 游戏 ID / 场景或来源 / 取值 / 证据类型 / 样本口径 / 更新时间 / 来源链接` 整理。将游戏配置、站方整理、玩家观测、工具推算分别标记；缺值留空，不填零。优先使用对此主题、版本和场景有直接覆盖的记录。
 
 ## 公开数据与统计口径
 
