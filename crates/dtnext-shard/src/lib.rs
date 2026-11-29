@@ -87,6 +87,8 @@ pub use dtnext_rules::social_profile::SocialProfileContext;
 pub use request::{Act5D1Action, TeamQuestCommand};
 pub use request::parse_recycle_cost_items;
 pub use resources::{import_switch_releases, import_system_marquee};
+mod server_notice;
+pub use server_notice::import_server_notice;
 pub use request::{
     Act12SideCommand, Act24SideCommand, Act29SideCommand, Act35SideCommand, Act38SideCommand,
     FireworkWorkshopCommand,
@@ -666,7 +668,9 @@ impl ShardWorker {
         let building_push = self.refresh_building_push(uid, ts)?;
         let tower_push = self.refresh_tower_push(uid, ts)?;
         let system_push = self.refresh_system_push(uid, ts)?;
-        let sync_push = merge_account_push([newspaper_push, system_push, building_push, tower_push])?;
+        let should_send_notice = self.players.get(uid).is_some_and(|player| !player.sent_server_notice);
+        let notice = should_send_notice.then(|| self.resources.server_notice.clone());
+        let sync_push = merge_account_push([notice, newspaper_push, system_push, building_push, tower_push])?;
         self.log_record(ts, uid, OP_SYNC_DATA, &[]);
         let package = self.resources.package.clone();
         // 本轮 refresh_medals 首次点亮的勋章：只在本次响应里推一次。
@@ -695,12 +699,11 @@ impl ShardWorker {
                 }
             }
         }
-        Ok(player.sync_data_response(
-            ts,
-            accept_gzip,
-            &finished_medals,
-            sync_push.as_deref(),
-        ))
+        let reply = player.sync_data_response(ts, accept_gzip, &finished_medals, sync_push.as_deref());
+        if should_send_notice {
+            player.sent_server_notice = true;
+        }
+        Ok(reply)
     }
 
     fn sync_status(&mut self, uid: &str, ts: i64) -> ShardResult {

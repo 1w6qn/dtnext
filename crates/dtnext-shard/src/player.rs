@@ -24,6 +24,8 @@ pub(super) struct PlayerWorker {
     building_cache: Option<BodyCache>,
     /// 最近一次访问序号（LRU）。
     pub(super) last_used: u64,
+    /// Informational notice is sent at most once per resident player, not persisted in the save.
+    pub(super) sent_server_notice: bool,
 }
 
 /// 全量 syncData 响应字节缓存：同 (ts, version) 直接复用，避免重复拼接与 gzip。
@@ -62,6 +64,7 @@ impl PlayerWorker {
             cache: None,
             building_cache: None,
             last_used: 0,
+            sent_server_notice: false,
         }
     }
 
