@@ -50,10 +50,12 @@ local function phase(job,name,timeout)
 end
 local function navigate(j)
   j.routeTicket={}
+  j.endingAt=nil; j.failurePages=nil
   phase(j,'navigate',45)
 end
 local function preview(j)
   j.autoSent=false; j.repeatSent=false; j.batch=nil
+  j.endingAt=nil; j.failurePages=nil
   phase(j,(j.selection or j.batchSize>1) and 'configure' or 'preview',20)
 end
 function F.start(times,stage,difficulty,dropTargets,pauseForSanity,medicine,batchSize,preparedStage)
@@ -297,7 +299,7 @@ local function step(j)
     end
     j.cost=cost; j.sent=true; c.owner:OnStartBattleClick()
   elseif j.phase=='squad' then
-    if c.screen=='battle' or c.screen=='result' then
+    if c.screen=='battle' or c.screen=='result' or c.screen=='failure_prompt' or c.screen=='battle_ending' then
       if not j.sent then fail('检测到外部开战') end
       verifyReplay(j,c); phase(j,'battle',1800*(j.batch or 1)); return
     end
@@ -315,20 +317,46 @@ local function step(j)
     end
   elseif j.phase=='battle' then
     if c.screen=='battle' then verifyReplay(j,c); return end
-    if c.screen~='result' then return end
+    if c.screen=='failure_prompt' or c.screen=='battle_ending' then
+      verifyReplay(j,c)
+      j.endingAt=j.endingAt or B.clock()
+      if B.clock()-j.endingAt>=30 then fail('战斗已结束，但未收到原生结算；没有重开') end
+      if c.failurePage then
+        j.failurePages=j.failurePages or {}
+        local id=c.failurePage:GetInstanceID()
+        if not j.failurePages[id] then
+          j.failurePages[id]=true
+          c.failurePanel:OnPanelClicked() -- one native acknowledgement per distinct page.
+        end
+      end
+      return
+    end
+    if c.screen~='result' then
+      if j.endingAt and B.clock()-j.endingAt>=30 then fail('未收到原生结算；没有重开') end
+      return
+    end
     verifyReplay(j,c)
     if c.resultPending then return end
     if c.result~='victory' then
-      if c.result=='defeat' then
-        j.settlements[#j.settlements+1]={index=#j.settlements+1,result='defeat',plannedRounds=j.batch or 1,
-          confirmedRounds=0,completedAfter=j.completed,returnedFromSettlement=false}
-      end
-      fail('原生代理未获胜，已停止')
+      if c.result~='defeat' then fail('原生代理结算无法核实；没有重开') end
+      j.ticket={resultToken=c.resultToken}; phase(j,'defeat_return',30); return
     end
     j.pendingRounds=settledRounds(j,c)
     j.pendingDrops,j.pendingDropError=nativeDrops(c.resultToken)
     j.ticket={resultToken=c.resultToken}
     phase(j,'settle',30)
+  elseif j.phase=='defeat_return' then
+    if c.screen=='result' then
+      verifyReplay(j,c)
+      if c.result~='defeat' then fail('原生失败结算已变化；没有重开') end
+    elseif (c.screen=='stage' or c.screen=='menu') and not j.ticket.homeSent then fail('失败结算在确认前消失') end
+    local status,reason=j.nav:perform('settle',{},c,j.ticket)
+    if status=='error' then fail(reason) end
+    if status=='done' then
+      j.settlements[#j.settlements+1]={index=#j.settlements+1,result='defeat',plannedRounds=j.batch or 1,
+        confirmedRounds=0,completedAfter=j.completed,returnedFromSettlement=true}
+      j.status='defeat'; j.stopReason='defeat'; j.message='原生代理未获胜，已退出失败结算；未重打'
+    end
   elseif j.phase=='settle' then
     if c.screen=='result' then
       verifyReplay(j,c)

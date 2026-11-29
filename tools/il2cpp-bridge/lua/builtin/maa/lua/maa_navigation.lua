@@ -317,6 +317,20 @@ function A:_snapshot()
       batchResult=ready and {isMultiple=get(info,'isMultipleBattle'),rounds=number(get(info,'curMultipleTimes'))} or nil,message=result and '等待正常结算返回' or '等待可核实结算结果'}
   end
   local c,ui=B.context()
+  if c and ui and get(c,'isFinished')==true and get(c,'isPlaying')==false
+    and type(battleId)=='string' and battleId~='' then
+    local F=CS.Torappu.Battle.UI
+    B.privateAccess(F.UIBattleFailedState); B.privateAccess(F.UIBattleFailedPanel)
+    local node=self:find('battleFailed',F.UIBattleFailedState,false,probe)
+    local panel=get(node,'_failedPanel')
+    local page=get(panel,'m_currentPage')
+    local button=get(panel,'_raycastBtn')
+    local ready=get(node,'isActiveNode')==true and active(panel,false) and active(page,false)
+      and active(button,false) and get(button,'interactable')==true and get(panel,'m_isPageSwitching')==false
+      and (same(page,get(panel,'_defaultPage')) or same(page,get(panel,'_apProtectPage')))
+    return {clock=now,screen=ready and 'failure_prompt' or 'battle_ending',battleId=battleId,stageId=get(stageInfo,'stageId'),
+      difficulty=number(get(input,'difficulty')),failurePanel=ready and panel or nil,failurePage=ready and page or nil}
+  end
   if c and get(c,'isPlaying')==true then return {clock=now,screen='battle',battleToken=c,battleId=battleId,
     stageId=get(stageInfo,'stageId'),difficulty=number(get(input,'difficulty')),finished=get(c,'isFinished'),controller=c,ui=ui} end
   local squad=self:find('squad',U.Squad.SquadHomeState,true,probe)
