@@ -306,6 +306,10 @@ async fn main() -> anyhow::Result<()> {
         &config_store,
         std::path::Path::new("data/system/marquee.json"),
     )?);
+    imported += usize::from(dtnext_shard::import_server_notice(
+        &config_store,
+        std::path::Path::new("data/system/server-notice.json"),
+    )?);
     if let Some(seed_file) = cfg.mail_seed_file.as_deref() {
         imported += usize::from(
             config_store.config_import_file(std::path::Path::new(seed_file), "mail/seed.json")?,
