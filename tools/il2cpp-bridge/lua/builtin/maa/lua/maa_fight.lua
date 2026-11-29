@@ -9,6 +9,8 @@ local function sameContext(j,c)
 end
 local function preparePreview(c,j)
   if c.screen~='stage' or not sameContext(j,c) then fail('关卡已切换，停止原生代理') end
+  local activity=j.selection and j.selection.activityId
+  if activity and not DTNEXT_MAA_NAVIGATION.inActivity(activity) then fail('当前关卡预览不属于本期复刻，停止开战') end
   local cfg=get(c.bean,'previewConfigProperty')
   cfg=cfg and cfg:GetValueNotNull()
   if not cfg or get(cfg,'canAutoBattle')~=true then fail('该关卡没有可用的原生代理指挥') end
@@ -53,7 +55,7 @@ local function preview(j)
   j.autoSent=false; j.repeatSent=false; j.batch=nil
   phase(j,(j.selection or j.batchSize>1) and 'configure' or 'preview',20)
 end
-function F.start(times,stage,difficulty,dropTargets,pauseForSanity,medicine,batchSize)
+function F.start(times,stage,difficulty,dropTargets,pauseForSanity,medicine,batchSize,preparedStage)
   if type(times)~='number' or times~=math.floor(times) or times<1 or times>99 then fail('原生代理次数必须为 1～99') end
   local j={status='running',completed=0,total=times,nav=DTNEXT_MAA_NAVIGATION.new(),
     batchSize=batchSize or 1,pauseForSanity=pauseForSanity==true,sanityPrompts=0,dropTargets=dropTargets,dropCounts={},dropKinds=0,dropReadFailures=0,seen={},settlements=B.array()}
@@ -66,7 +68,9 @@ function F.start(times,stage,difficulty,dropTargets,pauseForSanity,medicine,batc
   local c=snapshot(j)
   if stage then
     if c.screen~='menu' and c.screen~='stage' then fail('请从可选关的非战斗页面开始') end
-    local picked=j.nav:resolveStage({stage_name=stage,difficulty=difficulty})
+    -- A trusted activity runner may supply the native rerun zone for a shared stage.
+    local picked=preparedStage or j.nav:resolveStage({stage_name=stage,difficulty=difficulty})
+    if preparedStage and (picked.stageId~=stage or picked.difficulty~=difficulty) then fail('复刻关卡身份不符') end
     if not picked.apCost or picked.apCost<=0 then fail('仅支持消耗理智的普通作战关卡') end
     j.selection=picked
     j.stageId,j.difficulty=picked.stageId,picked.difficulty

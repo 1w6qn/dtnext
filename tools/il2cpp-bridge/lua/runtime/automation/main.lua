@@ -867,11 +867,11 @@ handlers.run_state=function(p)
   return result
 end
 -- Bounded native reads and explicit one-shot MAA tasks; no screenshot/OCR.
-local maaTaskKinds={'Fight','Award','Recruit','Mall','Depot','OperBox','OperProgress','Infrast','SwitchTheme','CloseDown'}
+local maaTaskKinds={'Fight','RerunMissions','Award','Recruit','Mall','Depot','OperBox','OperProgress','Infrast','SwitchTheme','CloseDown'}
 handlers.maa_capabilities=function(p)
   fields(p,{})
   return {tasks=array(maaTaskKinds),copilot=true,
-    scope={Fight='native_proxy_with_stage_routing',Award='individual_native_claims',Recruit='native_slot_queue_and_current_slot',Mall='native_priority_queue_claim_and_friend_visits',Depot='native_inventory',OperBox='native_roster',OperProgress='native_active_form_inspect_bounded_upgrades_and_record_selection',Infrast='native_todo_factory_and_receipt_gated_shift',SwitchTheme='native_home_theme',CloseDown='native_graceful_exit'}}
+    scope={Fight='native_proxy_with_stage_routing',RerunMissions='native_rerun_replay_and_verified_claims',Award='individual_native_claims',Recruit='native_slot_queue_and_current_slot',Mall='native_priority_queue_claim_and_friend_visits',Depot='native_inventory',OperBox='native_roster',OperProgress='native_active_form_inspect_bounded_upgrades_and_record_selection',Infrast='native_todo_factory_and_receipt_gated_shift',SwitchTheme='native_home_theme',CloseDown='native_graceful_exit'}}
 end
 local function nativeRows(dict,callback)
   if not dict then fail('native collection is not available') end
@@ -1005,6 +1005,13 @@ handlers.maa_task=function(p)
   if not plugin('maa','action').enabled then fail('MAA integration is disabled') end
   local task=p.task
   local maa=plugin('maa','action')
+  if task=='RerunMissions' then
+    fields(p,{task=true,action=true})
+    local result,err=safeCall('native rerun missions',maa.rerunAction,maa,p.action or 'start')
+    if not result then fail(err or 'native rerun missions rejected') end
+    return result
+  end
+  if maa.rerunBusy and maa:rerunBusy() then fail('正在自动完成复刻活动任务') end
   local shift=task=='Infrast' and type(p.action)=='string' and p.action:sub(1,6)=='shift_'
   if maa:shiftBusy() and not shift then fail('正在进行基建换班') end
   if shift then
