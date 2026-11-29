@@ -3,7 +3,7 @@
 //! 记录「客户端 → 私服」在游戏端口上的**解密后** HTTP 请求/响应：方法、路径、状态码、
 //! 耗时、uid、UA，以及有限长度的 body。设计约束：
 //!
-//! - 只保留最近 [`DEFAULT_CAPACITY`] 条，单条 body 上限 [`DEFAULT_BODY_LIMIT`] 字节；
+//! - 保留条数与单条正文上限由服务端 [capture] 配置；
 //!   超限的 body 只记录长度，不截断复制（避免把 1.3MB 的 syncData 每次复制一遍）。
 //! - JSON body 会对 `secret` / `token` / `password` / `phone` 等字段脱敏，urlencoded 同理。
 //! - 不落盘、不上报网络，进程退出即丢：这是调试工具，不是审计日志（审计见管理面设计 §5）。
@@ -14,11 +14,6 @@
 use std::collections::VecDeque;
 use std::sync::{Arc, Mutex};
 use std::time::{SystemTime, UNIX_EPOCH};
-
-/// 默认保留的请求条数。
-pub const DEFAULT_CAPACITY: usize = 200;
-/// 默认单条 body 上限（字节）。
-pub const DEFAULT_BODY_LIMIT: usize = 16 * 1024;
 
 /// 单次列表查询最多返回的条数（管理面兜底，防止一次拖走整环）。
 pub const MAX_LIST_LIMIT: usize = 200;
@@ -215,6 +210,7 @@ struct Inner {
 pub struct Capture {
     inner: Mutex<Inner>,
     body_limit: usize,
+    enabled: bool,
 }
 
 impl Capture {
@@ -222,13 +218,18 @@ impl Capture {
     pub fn new(capacity: usize, body_limit: usize) -> Arc<Self> {
         Arc::new(Self {
             inner: Mutex::new(Inner {
-                capacity: capacity.max(1),
+                capacity,
                 next_seq: 1,
                 dropped: 0,
                 records: VecDeque::new(),
             }),
-            body_limit: body_limit.max(1024),
+            body_limit,
+            enabled: capacity != 0,
         })
+    }
+
+    pub fn enabled(&self) -> bool {
+        self.enabled
     }
 
     pub fn body_limit(&self) -> usize {
@@ -257,6 +258,9 @@ impl Capture {
         uid: Option<String>,
         user_agent: Option<String>,
     ) -> CaptureDraft {
+        if !self.enabled {
+            return CaptureDraft::disabled();
+        }
         let mut inner = self.lock();
         let seq = inner.next_seq;
         inner.next_seq = inner.next_seq.saturating_add(1);
@@ -285,6 +289,9 @@ impl Capture {
         body: Option<&[u8]>,
         duration_ms: u64,
     ) {
+        if !self.enabled {
+            return;
+        }
         let view = match body {
             Some(bytes) => view_body(bytes, self.body_limit),
             None => BodyView {
@@ -332,6 +339,9 @@ impl Capture {
     /// body 仍走与本地抓包相同的处理（超限只记长度、gzip 有界解压、敏感字段脱敏）；
     /// 序号与时间由本函数分配（`at_ms` 可由上报方给出时钟，缺省用本机时间）。
     pub fn ingest(&self, items: Vec<IngestItem>) -> usize {
+        if !self.enabled {
+            return 0;
+        }
         let mut accepted = 0usize;
         for item in items {
             // Importers can report a relative request target or an absolute URL.

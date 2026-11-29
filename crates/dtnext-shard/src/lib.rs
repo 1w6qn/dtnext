@@ -235,6 +235,8 @@ type PurchaseRestrictions = std::collections::BTreeMap<String, dtnext_core::conf
 pub struct ShardOptions {
     /// 命令日志/快照根目录；None 表示不做持久化（进程内易失）。
     pub log_dir: Option<PathBuf>,
+    pub cache_mib: Option<usize>,
+    pub require_storage_on_start: bool,
     pub autochess_hidden_boss: Option<serde_json::Value>,
     pub autochess_season_path: Option<PathBuf>,
     /// 共享只读内容包（mmap + schema，Arc 计数）。
@@ -277,6 +279,8 @@ impl Default for ShardOptions {
     fn default() -> Self {
         Self {
             log_dir: None,
+            cache_mib: None,
+            require_storage_on_start: false,
             autochess_hidden_boss: None,
             autochess_season_path: None,
             package: None,
@@ -420,19 +424,19 @@ impl ShardWorker {
         seed: PlayerSeed,
         resources: Arc<resources::ShardResources>,
         settings: resources::ShardSettings,
+        opened: Option<ShardStore>,
     ) -> Self {
-        let mut store = None;
-        if let Some(log_dir) = settings.log_dir.as_deref() {
-            let cache_mib = if settings.max_hot_players == 0 { 32 } else { 8 };
-            match ShardStore::open(log_dir, shard_id, cache_mib * 1024 * 1024) {
-                Ok(opened) => store = Some(opened),
-                Err(err) => tracing::warn!(
-                    shard = shard_id,
-                    error = %err,
-                    "open shard persistence failed; running without durability"
-                ),
+        let store = opened.or_else(|| {
+            let log_dir = settings.log_dir.as_deref()?;
+            match ShardStore::open(log_dir, shard_id, settings.cache_mib * 1024 * 1024) {
+                Ok(store) => Some(store),
+                Err(err) => {
+                    tracing::warn!(shard = shard_id, error = %err,
+                        "open shard persistence failed; running without durability");
+                    None
+                }
             }
-        }
+        });
         if let Some(store) = store.as_ref() {
             if let Err(error) = resources.checkin_totals.load(shard_id, store) {
                 tracing::error!(shard_id, %error, "load check-in activity counters failed");

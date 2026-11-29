@@ -201,7 +201,20 @@ impl ShardRouter {
         // 启动前验证种子可加载，避免运行期才暴露坏存档。
         seed.load().context("validate player seed")?;
         let resources = Arc::new(ShardResources::load(&options, shards)?);
+        let require_storage = options.require_storage_on_start;
         let settings = ShardSettings::from(options);
+        anyhow::ensure!((1..=1024).contains(&settings.cache_mib), "invalid shard cache size");
+        // 在建立分片线程前打开所有必需的库；失败时不让部分分片进入易失模式。
+        let mut stores = if require_storage {
+            let root = settings.log_dir.as_deref().context("durable shards need log_dir")?;
+            (0..shards)
+                .map(|id| ShardStore::open(root, id, settings.cache_mib * 1024 * 1024)
+                    .with_context(|| format!("open required shard storage {id}")))
+                .collect::<Result<Vec<_>>>()?
+                .into_iter()
+        } else {
+            Vec::new().into_iter()
+        };
         let mut handles = Vec::with_capacity(shards);
         let mut controls = Vec::with_capacity(shards);
         let mut joins = Vec::with_capacity(shards);
@@ -213,9 +226,10 @@ impl ShardRouter {
             let seed = seed.clone();
             let resources = Arc::clone(&resources);
             let settings = settings.clone();
+            let opened = stores.next();
             let join = std::thread::Builder::new()
                 .name(format!("shard-{id}"))
-                .spawn(move || run_shard(id, shards, seed, rx, ctx_rx, resources, settings))
+                .spawn(move || run_shard(id, shards, seed, rx, ctx_rx, resources, settings, opened))
                 .with_context(|| format!("spawn shard {id}"))?;
             handles.push(ShardHandle { id, tx });
             controls.push(ControlHandle { id, tx: ctx_tx });

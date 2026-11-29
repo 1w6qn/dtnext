@@ -41,12 +41,15 @@
 | 奇象巡展 | `arkhub_pixel_review_token_env` 为审核凭据的环境变量名称，不设则不开放审核；`arkhub_pixel_public_origin` 可指定反代后的画像下载源。 |
 | 联机运营 | `[multiplay_policy]` 的 `close` 和 `match_close` 默认 false；`forbidden_until` 以 UID 映射停用截止 Unix 秒；`client_log_dir` 不设则不保留客户端诊断包。 |
 
-公告、跑马灯是运营数据，不是主配置键。默认读 `data/system/server-notice.json` 与 `data/system/marquee.json`；公告结构见 [JSON 样例](../config/server-notice.example.json)。
+公告、跑马灯与开关签到是运营数据，主配置只指定来源文件。它们在启动时导入配置库；源不存在会沿用库里的内容，不等于停用。公告的固定项目声明仍会追加。
 
 ### 可选小节
 
 | 小节 | 用途 |
 | --- | --- |
+| `[storage]` | `config_cache_mib` 默认 8；`shard_cache_mib` 每分片独立，省略时热缓存不限为 32 MiB，否则 8 MiB；显式值均为 1–1024 MiB。 `require_shard_storage_on_start` 默认 false；开启必须有 `log_dir`，启动时任一玩家分片 redb 或恢复日志打开失败即拒绝提供游戏服务。这不改变写入期间的 WAL 策略。 |
+| `[capture]` | `capacity` 默认 200、最大 4096。设 0 同时停用服务端采集及导入入环。 `max_body_bytes` 默认 16384、最大 262144；0 只保留元数据，元数据仍可能包含路径、查询串与 UID。条数乘正文上限不可超过 64 MiB（按每个方向计算，不是进程总内存上限）。不影响敏感路径排除。 |
+| `[system_content]` | `notice_path` → `data/system/server-notice.json`；`marquee_path` → `data/system/marquee.json`；`switch_releases_path` → `data/activity/switch-releases.json`。公告结构见 [JSON 样例](../config/server-notice.example.json)，开关签到结构见[玩法说明](design.md)。 |
 | `[manage]` | `listen` 不设即不监听。 `readonly` 默认 true；`token_file` 默认 `run/admin-token`；`session_ttl_sec` 默认 3600（运行时最少 60 秒）；`allowed_origins` 是逗号分隔的额外 Origin，空仍检查同源与 Host。 `enable_console`、`health_public` 默认 true，后者仅控制健康端点是否匿名；`max_body_bytes` 默认 65536。 `lua_console_write` 默认 false，授权条件见 [Lua 控制台](gui-design.md#游戏内-lua-控制台)。 |
 | `[resource_update]` | 更新器、缓存与不可变发布的接线，详见 [配置与回退](resource-updates.md)。 |
 | `[asset_distribution]` | 给客户端分发当前、历史或补丁资源；默认关闭。分发与业务内容包独立，详见 [平台和 profile](resource-updates.md#客户端资源分发与历史配置)。 |

@@ -220,6 +220,9 @@ async fn handle(
         response.headers_mut().insert(hyper::header::REFERRER_POLICY, hyper::header::HeaderValue::from_static("no-referrer"));
         return Ok(response);
     }
+    if !state.capture().enabled() {
+        return handle_inner(req, clock, state, &mut crate::capture::CaptureDraft::disabled()).await;
+    }
     let started = std::time::Instant::now();
     let method = req.method().clone();
     let path = req.uri().path().to_owned();
