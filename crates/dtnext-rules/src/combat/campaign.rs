@@ -282,7 +282,10 @@ struct ReturnTrainingWindow {
 }
 
 /// 原生今天开关和剩余天数来自可信玩家存档。没有回归权益时，不凭离线时间推导。
-fn return_training_window(state: &mut PlayerState, now: i64) -> Option<ReturnTrainingWindow> {
+fn return_training_window(state: &mut PlayerState, package: &Package, now: i64) -> Option<ReturnTrainingWindow> {
+    if let Some(open) = crate::backflow::campaign_open(state, package, now) {
+        return open.then(|| ReturnTrainingWindow { start: now, end: crate::backflow::today_end(now) });
+    }
     if state.get(&["backflow", "open"]).and_then(|v| v.as_bool()) != Some(true) {
         return None;
     }
@@ -320,7 +323,7 @@ fn refresh_return_training(
     now: i64,
     window: Option<ReturnTrainingWindow>,
 ) -> Result<bool, RuleError> {
-    let Some(window) = window else {
+    let Some(window) = window.filter(|_| !crate::backflow::owns_period(state)) else {
         return Ok(false);
     };
     let mut changed = crate::ext::ext_set(
@@ -342,8 +345,12 @@ fn refresh_return_training(
 }
 
 /// 只有存在回流权益的账号才在高频状态同步中检查此窗口；到期那次也要下发关闭。
-pub fn needs_return_training_refresh(state: &mut PlayerState, now: i64) -> bool {
-    return_training_window(state, now).is_some()
+pub fn needs_return_training_refresh(state: &mut PlayerState, package: &Package, now: i64) -> bool {
+    return_training_window(state, package, now).is_some()
+}
+
+pub(crate) fn training_publicly_open(package: &Package, now: i64) -> bool {
+    campaign_root(package).and_then(|data| active_period(data, "CampaignTrainingAllOpenTimes", now)).is_some()
 }
 
 /// 刷新临时根对象；调用方通过全部校验后再整体提交，拒绝请求不得顺手跨周写档。
@@ -427,7 +434,7 @@ fn refresh_root(
 pub fn refresh(state: &mut PlayerState, package: &Package, now: i64) -> Result<bool, RuleError> {
     let mut root = root_value(state);
     let before = root.clone();
-    let return_window = return_training_window(state, now);
+    let return_window = return_training_window(state, package, now);
     refresh_root(&mut root, package, now, return_window)?;
     refresh_missions(&mut root, package, now);
     let seeded = seed_unlocked_campaigns(state, package, now, &root)?;
@@ -492,7 +499,7 @@ fn commit_root(
     root: Value,
 ) -> Result<(), RuleError> {
     seed_unlocked_campaigns(state, package, now, &root)?;
-    let return_window = return_training_window(state, now);
+    let return_window = return_training_window(state, package, now);
     refresh_return_training(state, now, return_window)?;
     state.set_value(&["campaignsV2"], root)?;
     Ok(())
@@ -587,7 +594,7 @@ pub fn validate_campaign_stage(
     stage_id: &str,
 ) -> Result<CampaignStageKind, RuleError> {
     let mut root = root_value(state);
-    refresh_root(&mut root, package, now, return_training_window(state, now))?;
+    refresh_root(&mut root, package, now, return_training_window(state, package, now))?;
     let kind = stage_kind(&root, package, now, stage_id)?;
     check_campaign_unlock(state, package, kind, stage_id)?;
     Ok(kind)
@@ -662,7 +669,7 @@ pub fn accrue_campaign_result(
     let kills = kills.clamp(0, campaign_max_kills(package, stage_id)?);
     let gain = campaign_gain(package, stage_id, kind, kills)?;
     let mut root = root_value(state);
-    refresh_root(&mut root, package, now, return_training_window(state, now))?;
+    refresh_root(&mut root, package, now, return_training_window(state, package, now))?;
     let instances = object_mut(&mut root, "instances");
     let instance = instances
         .entry(stage_id.to_string())
@@ -689,6 +696,7 @@ pub fn accrue_campaign_result(
     }
     let fee = add_fee(&mut root, package, gain.diamond_shd);
     commit_root(state, package, now, root)?;
+    crate::backflow::advance(state, package, now, crate::backflow::Progress::Annihilation, fee)?;
     Ok(fee)
 }
 
@@ -733,7 +741,7 @@ pub fn break_reward(
 ) -> Result<BreakRewardOutcome, RuleError> {
     let ladders = legacy::ladders(package, stage_id)?;
     let mut root = root_value(state);
-    refresh_root(&mut root, package, now, return_training_window(state, now))?;
+    refresh_root(&mut root, package, now, return_training_window(state, package, now))?;
     let max_kills = instance_max_kills(&root, stage_id);
     let instances = object_mut(&mut root, "instances");
     let instance = instances
@@ -800,7 +808,7 @@ pub fn ex_mission_reward(
         return Ok(0);
     };
     let mut root = root_value(state);
-    refresh_root(&mut root, package, now, return_training_window(state, now))?;
+    refresh_root(&mut root, package, now, return_training_window(state, package, now))?;
     refresh_missions(&mut root, package, now);
     let status = root
         .get("missions")
@@ -897,7 +905,7 @@ pub fn battle_sweep(
     inst_id: Option<i64>,
 ) -> Result<SweepOutcome, RuleError> {
     let mut root = root_value(state);
-    refresh_root(&mut root, package, now, return_training_window(state, now))?;
+    refresh_root(&mut root, package, now, return_training_window(state, package, now))?;
     let (before, _, remaining) = budget(&root, package, now);
     let Ok(kind) = stage_kind(&root, package, now, stage_id) else {
         return Ok(reject_sweep(before));
@@ -973,6 +981,8 @@ pub fn battle_sweep(
     ensure_week(&mut root, package, now);
     add_fee(&mut root, package, gained);
     commit_root(state, package, now, root)?;
+    crate::backflow::advance(state, package, now, crate::backflow::Progress::Annihilation, gained)?;
+    crate::backflow::advance(state, package, now, crate::backflow::Progress::Ap, ap_cost - ap_return)?;
     let diamond_rewards = grant_rewards(
         state,
         Some(package),

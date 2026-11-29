@@ -295,6 +295,7 @@ fn replay_gacha_record(
                 payload
                     .get("chooseChar")
                     .unwrap_or(&serde_json::Value::Null),
+                record.ts,
             )
             .map(|_| ())
         }

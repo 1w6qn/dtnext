@@ -2139,6 +2139,9 @@ pub(super) fn run_shard(
                 let out = worker.chain_login_final_rewards(&uid, now);
                 let _ = reply.send(out);
             }
+            ShardRequest::BackflowClaim { uid, now, kind, id, index, reply } => {
+                let _ = reply.send(worker.backflow_claim(&uid, now, &kind, id.as_deref(), index));
+            }
             ShardRequest::ActivityOpenServerCheckInReward {
                 uid,
                 now,

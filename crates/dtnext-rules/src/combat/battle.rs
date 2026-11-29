@@ -2952,6 +2952,7 @@ fn battle_finish_checked(
         if refund > 0 && !continuous && multiple.is_none() {
             grant_ap(state, now, refund)?;
         }
+        crate::backflow::advance(state, package, now, crate::backflow::Progress::Ap, ap_charged.saturating_sub(refund))?;
         crate::mission::on_collection_battle(state, package, now, &crate::mission::CollectionBattle {
             stage_id: &stage.stage_id,
             started_at,
@@ -3581,6 +3582,7 @@ fn battle_finish_checked(
     }
     // 任务进度：关卡通关 / 助战 / 代理 / 接管 / 剿灭 / 击杀事件
     // （语义对齐参考实现 mission/templates/stage.ts 的分支口径）。
+    crate::backflow::advance(state, package, now, crate::backflow::Progress::Ap, total_won_ap.saturating_sub(outcome.ap_fail_return))?;
     crate::mission::on_collection_battle(state, package, now, &crate::mission::CollectionBattle {
         stage_id: &stage.stage_id,
         started_at,
@@ -4018,6 +4020,8 @@ pub fn battle_finish_replay(
     }
     if replay.campaign && (replay.campaign_kind.is_some() || replay.complete_state >= 2) {
         if let Some(package) = package {
+            let ap = pending.get("apCharged").and_then(Value::as_i64).unwrap_or(0);
+            crate::backflow::advance(state, package, now, crate::backflow::Progress::Ap, ap.saturating_sub(replay.ap_fail_return))?;
             let gained = if let Some(kind) = replay.campaign_kind.and_then(crate::campaign::CampaignStageKind::from_i64) {
                 crate::campaign::accrue_campaign_result(
                     state, package, now, replay.stage_id, kind, replay.kills,

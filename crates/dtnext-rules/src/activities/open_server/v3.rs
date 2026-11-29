@@ -147,7 +147,7 @@ fn refresh_milestone(state: &mut PlayerState, data: Record<'_>) -> Result<(), Ru
     Ok(())
 }
 
-fn force_open_periods(package: &Package, zone: Option<&str>) -> Vec<(i64, i64)> {
+pub(crate) fn force_open_periods(package: &Package, zone: Option<&str>) -> Vec<(i64, i64)> {
     let zones = zone.map(|zone| vec![zone.to_string()]).unwrap_or_else(|| {
         package
             .keys("zone_table", "WeeklyAdditionInfo")
@@ -174,7 +174,7 @@ fn force_open_periods(package: &Package, zone: Option<&str>) -> Vec<(i64, i64)> 
         .collect()
 }
 
-fn force_open_at(periods: &[(i64, i64)], now: i64) -> bool {
+pub(crate) fn force_open_at(periods: &[(i64, i64)], now: i64) -> bool {
     periods
         .iter()
         .any(|&(start, end)| start <= now && now <= end)
@@ -269,6 +269,9 @@ pub(crate) fn resource_zone_available(
         && full_open_remaining(state, package, day, &force_open_periods(package, None))
             .is_some_and(|remain| remain > 0)
     {
+        return true;
+    }
+    if crate::backflow::resource_open(state, package, now) {
         return true;
     }
     ["openServer", "playerReturn"].iter().any(|system| {

@@ -24,7 +24,7 @@ pub use activities::{
     act36side, act38side, act3d0, act42d0, act42side,
     act44side, act45side, act46side, act54side, act55side,
     act5d0, act9d0, act_dp, activity_checkin, april_fool,
-    arcade, arkodc, default_activity, halfidle, open_server,
+    arcade, arkodc, backflow, default_activity, halfidle, open_server,
     template_trap,
 };
 

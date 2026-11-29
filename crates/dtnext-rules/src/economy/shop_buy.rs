@@ -319,6 +319,7 @@ fn find_gp_pack(gp: &Value, good_id: &str) -> Option<(Value, String)> {
         ("level", "levelGP"),
         ("oneTime", "oneTimeGP"),
         ("choose", "chooseGroup"),
+        ("backflow", "condtionTriggerGroup"),
     ] {
         let Some(list) = gp.get(key).and_then(Value::as_array) else {
             continue;
@@ -1426,6 +1427,25 @@ pub fn buy_gp_good(
         if !tables.gp_pack_sellable(package, state, now, good_id, &pack, &sub) {
             return Ok(BuyOutcome::rejected());
         }
+        if sub == "backflow" {
+            let Some(package) = package else { return Ok(BuyOutcome::rejected()); };
+            let Some(offer) = crate::backflow::pack_offer(state, package, now, good_id) else {
+                return Ok(BuyOutcome::rejected());
+            };
+            let mut items = match offer {
+                crate::backflow::PackOffer::Progress { .. } => Vec::new(),
+                crate::backflow::PackOffer::Once { .. } => {
+                    let rewards = gp_pack_rewards(Some(package), &pack);
+                    if rewards.is_empty() { return Ok(BuyOutcome::rejected()); }
+                    crate::grant::grant_activity_rewards(state, package, now, "backflow", &rewards, None)?
+                }
+            };
+            let Some(reward) = crate::backflow::mark_pack_purchased(state, package, now, good_id)? else {
+                return Ok(BuyOutcome::rejected());
+            };
+            crate::grant::merge_items(&mut items, reward.items);
+            return Ok(BuyOutcome::accepted(items));
+        }
         let avail = field_i64(&pack, "availCount").unwrap_or(0);
         if avail > 0 && gp_purchase_count(state, &sub, good_id) + 1 > avail {
             return Ok(BuyOutcome::rejected());
@@ -1462,7 +1482,7 @@ pub fn buy_gp_good_with_ticket(
             return Ok(BuyOutcome::rejected());
         };
         // 月卡（monthlySub）只随列表下发展示，官方出售走充值通道，不提供购买入口。
-        if sub == "monthlySub" {
+        if matches!(sub.as_str(), "monthlySub" | "backflow") {
             return Ok(BuyOutcome::rejected());
         }
         if !tables.gp_pack_sellable(Some(package), state, now, good_id, &pack, &sub) {
