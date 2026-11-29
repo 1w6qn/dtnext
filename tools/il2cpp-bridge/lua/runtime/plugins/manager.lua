@@ -24,6 +24,7 @@ M.catalog = {
     settings={option('intensity','泛光强度'),option('thresholdTenths','阈值 × 10')}},
   {id='network-monitor',name='网络监控与抓包',description='观察 HTTP、HGSDK 原生 Qt 请求与客户端 TCP 消息。HTTP 正文脱敏；TCP 原始正文须单独开启。HGSDK 仅限当前进程，Qt 响应取完成时未读缓冲区。',
     settings={option('captureBodies','采集 HTTP 正文（脱敏）'),
+      option('fullHttpBodies','完整 HTTP 正文（单侧最多 4 MiB，脱敏）'),
       option('captureTcp','采集 TCP 消息'),
       option('captureTcpPayloads','采集 TCP 原始正文（不脱敏）'),
       option('captureHgsdk','采集 HGSDK／Qt HTTP'),

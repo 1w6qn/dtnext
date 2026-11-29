@@ -49,7 +49,7 @@ function M:syncTcp()
 end
 function M:hgsdkCommand(action)
   if type(dtnext.hgsdk_capture)~='function' then return nil,'需要更新桥 DLL 后使用 HGSDK 抓包' end
-  local ok,result,err=pcall(dtnext.hgsdk_capture,action,B.json({captureBodies=self.options.captureBodies==true,bodyLimitKb=self.options.bodyLimitKb or 16}))
+  local ok,result,err=pcall(dtnext.hgsdk_capture,action,B.json({captureBodies=self:wantsHttpBody(),bodyLimitKb=self:httpBodyLimitKb()}))
   if not ok then return nil,tostring(result) end
   return result,err
 end
@@ -112,12 +112,18 @@ function M:command(action,payload)
   end
   return result,err
 end
+function M:wantsHttpBody()
+  return self.options.captureBodies==true or self.options.fullHttpBodies==true
+end
+function M:httpBodyLimitKb()
+  return self.options.fullHttpBodies==true and 4096 or self.options.bodyLimitKb or 16
+end
 function M:body(record,bytes)
   local length=B.number(B.get(bytes,'Length')) or 0
   record.bodyBytesKnown=bytes~=nil
   record.bodyBytes=length
-  if not self.options.captureBodies or length==0 then return end
-  if length>(self.options.bodyLimitKb or 16)*1024 then record.bodyTruncated=true; return end
+  if not self:wantsHttpBody() or length==0 then return end
+  if length>self:httpBodyLimitKb()*1024 then record.bodyTruncated=true; return end
   local ok,text=pcall(function() return CS.System.Text.Encoding.UTF8:GetString(bytes) end)
   if ok and type(text)=='string' then record.body=text else record.bodyTruncated=true end
 end
@@ -135,7 +141,7 @@ function M:request(request,kind,at)
     headers=dictionary(B.get(request,'Headers')); bytes=B.get(request,'RawData')
   else
     url=B.get(request,'url'); method=B.get(request,'method','GET')
-    if self.options.captureBodies then
+    if self:wantsHttpBody() then
       local upload=B.get(request,'uploadHandler'); bytes=B.get(upload,'data')
     end
     -- Unity has no public enumeration of outgoing request headers.
@@ -179,8 +185,8 @@ function M:finish(request,at)
     local handler=B.get(request,'downloadHandler'); local length=B.number(B.get(request,'downloadedBytes')) or 0
     record.bodyBytes=length
     record.bodyBytesKnown=true
-    if self.options.captureBodies then
-      if length>(self.options.bodyLimitKb or 16)*1024 then record.bodyTruncated=true
+    if self:wantsHttpBody() then
+      if length>self:httpBodyLimitKb()*1024 then record.bodyTruncated=true
       else self:body(record,B.get(handler,'data')); record.bodyBytes=math.max(length,record.bodyBytes or 0); record.bodyBytesKnown=true end
     end
     if B.get(request,'error') then record.error='transport_error' end
@@ -234,7 +240,7 @@ function M:configure(options)
   end
 end
 function M:startStore()
-  return self:write('start',{captureBodies=self.options.captureBodies==true,capacity=self.options.capacity or 200,
+  return self:write('start',{captureBodies=self.options.captureBodies==true,fullHttpBodies=self.options.fullHttpBodies==true,capacity=self.options.capacity or 200,
     captureTcp=self.options.captureTcp~=false,captureTcpPayloads=self.options.captureTcpPayloads==true,
     bodyLimitKb=self.options.bodyLimitKb or 16,adapters=B.array(self.adapters)})
 end

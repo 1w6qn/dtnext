@@ -323,11 +323,20 @@ enum NetworkCommand {
     },
     Detail {
         seq: u64,
+        /// 正文预览上限，完整正文请使用 export。
+        #[arg(long, default_value_t = 65536, value_parser = clap::value_parser!(u64).range(..=65536))]
+        preview_bytes: u64,
     },
     Clear,
     Export {
         #[arg(long, default_value = "har", value_parser = ["har", "json"])]
         format: String,
+        /// 输出所在机器上的绝对目录，文件名由程序生成。
+        #[arg(long, conflicts_with = "output")]
+        directory: Option<String>,
+        /// 输出所在机器上的绝对文件路径；不覆盖已有文件。
+        #[arg(long, value_name = "PATH")]
+        output: Option<String>,
     },
 }
 
@@ -657,9 +666,11 @@ fn main() -> Result<()> {
                     since,
                     filter,
                 } => ("list", json!({"limit":limit,"since":since,"filter":filter})),
-                NetworkCommand::Detail { seq } => ("detail", json!({"seq":seq})),
+                NetworkCommand::Detail { seq, preview_bytes } => ("detail", json!({"seq":seq,"previewBytes":preview_bytes})),
                 NetworkCommand::Clear => ("clear", json!({})),
-                NetworkCommand::Export { format } => ("export", json!({"format":format})),
+                NetworkCommand::Export { format, directory, output } => (
+                    "export", json!({"format":format,"directory":directory,"path":output})
+                ),
             };
             request["name"] = json!(name);
             request["args"] = json!([payload]);

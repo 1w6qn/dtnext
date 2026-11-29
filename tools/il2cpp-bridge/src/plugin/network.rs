@@ -12,6 +12,8 @@ const REDACTED: &str = "<REDACTED>";
 const TIMEOUT_MS: u64 = 60_000;
 const MAX_URL: usize = 8 * 1024;
 const MAX_HEADER_BYTES: usize = 32 * 1024;
+pub(crate) const FULL_HTTP_LIMIT: usize = 4 * 1024 * 1024;
+const MAX_RETAINED_PAYLOAD_BYTES: usize = 32 * 1024 * 1024;
 static STORE: OnceLock<Arc<Mutex<Store>>> = OnceLock::new();
 
 #[derive(Clone, Default, Serialize)]
@@ -74,6 +76,7 @@ struct Store {
     enabled: bool,
     capacity: usize,
     capture_bodies: bool,
+    full_http_bodies: bool,
     capture_tcp: bool,
     capture_tcp_payloads: bool,
     body_limit_kb: usize,
@@ -97,6 +100,7 @@ impl Default for Store {
             enabled: false,
             capacity: 200,
             capture_bodies: false,
+            full_http_bodies: false,
             capture_tcp: true,
             capture_tcp_payloads: false,
             body_limit_kb: 16,
@@ -120,7 +124,9 @@ impl Store {
     fn status(&self) -> Value {
         json!({
             "enabled":self.enabled,"capacity":self.capacity,
-            "captureBodies":self.capture_bodies,"bodyLimitKb":self.body_limit_kb,
+            "captureBodies":self.capture_bodies || self.full_http_bodies,
+            "fullHttpBodies":self.full_http_bodies,"bodyLimitKb":self.body_limit_kb,
+            "httpBodyLimitKb":self.http_body_limit()/1024,
             "captureTcp":self.capture_tcp,"captureTcpPayloads":self.capture_tcp_payloads,
             "adapters":self.adapters,
             "coverage":"Client HTTP and instrumented TCP application/stream observations; not link-layer PCAP. Unity responses are polled.",
@@ -155,9 +161,14 @@ impl Store {
             }
         }
     }
+    fn http_body_limit(&self) -> usize {
+        if self.full_http_bodies { FULL_HTTP_LIMIT } else { self.body_limit_kb * 1024 }
+    }
     fn trim(&mut self) {
-        while self.entries.len() > self.capacity {
-            self.entries.pop_front();
+        let mut bytes: usize = self.entries.iter().map(payload_bytes).sum();
+        while self.entries.len() > self.capacity || bytes > MAX_RETAINED_PAYLOAD_BYTES {
+            let Some(entry) = self.entries.pop_front() else { break };
+            bytes -= payload_bytes(&entry);
             self.dropped += 1;
         }
     }
@@ -167,12 +178,14 @@ impl Store {
                 let capacity = integer_option(p, "capacity", self.capacity, 20, 500)?;
                 let body_limit = integer_option(p, "bodyLimitKb", self.body_limit_kb, 1, 64)?;
                 let capture = boolean_option(p, "captureBodies", self.capture_bodies)?;
+                let full = boolean_option(p, "fullHttpBodies", self.full_http_bodies)?;
                 let capture_tcp = boolean_option(p, "captureTcp", self.capture_tcp)?;
                 let capture_tcp_payloads =
                     boolean_option(p, "captureTcpPayloads", self.capture_tcp_payloads)?;
                 self.capacity = capacity;
                 self.body_limit_kb = body_limit;
                 self.capture_bodies = capture;
+                self.full_http_bodies = full;
                 self.capture_tcp = capture_tcp;
                 self.capture_tcp_payloads = capture_tcp_payloads;
                 self.adapters = p["adapters"]
@@ -226,7 +239,7 @@ impl Store {
                     bail!("invalid HTTP method");
                 }
                 let at = p["atMs"].as_u64().unwrap_or(now);
-                let request = message(p, self.capture_bodies, self.body_limit_kb * 1024);
+                let request = message(p, self.capture_bodies || self.full_http_bodies, self.http_body_limit());
                 self.seq = self.seq.saturating_add(1);
                 let seq = self.seq;
                 self.entries.push_back(Entry {
@@ -338,13 +351,15 @@ impl Store {
                 let failed = error.is_some() || status.map_or(true, |s| s >= 400);
                 let at = p["atMs"].as_u64().unwrap_or(now);
                 self.entries[index].response =
-                    message(p, self.capture_bodies, self.body_limit_kb * 1024);
+                    message(p, self.capture_bodies || self.full_http_bodies, self.http_body_limit());
                 self.entries[index].status = status;
                 if p["timing"] == "observed-poll" {
                     self.entries[index].timing = "observed-poll".into();
                 }
                 self.finish(index, if failed { "error" } else { "complete" }, error, at);
-                Ok(json!({"accepted":true,"seq":self.entries[index].seq,"updatedSeq":self.seq}))
+                let seq = self.entries[index].seq;
+                self.trim();
+                Ok(json!({"accepted":true,"seq":seq,"updatedSeq":self.seq}))
             }
             "list" => {
                 self.expire(now);
@@ -370,6 +385,21 @@ impl Store {
                     .iter()
                     .find(|e| e.seq == seq)
                     .context("observation was not retained")?;
+                if let Some(max) = p.get("previewBytes") {
+                    let max = max.as_u64().filter(|n| *n <= 65536)
+                        .context("previewBytes must be 0..65536")? as usize;
+                    let mut out = summary(e);
+                    for (key, msg) in [("request", &e.request), ("response", &e.response)] {
+                        out[key]["headers"] = json!(msg.headers);
+                        out[key]["bodyScope"] = json!(msg.body_scope);
+                        out[key]["body"] = json!(msg.body.as_deref().map(|s| preview(s, max)));
+                        out[key]["bodyPreviewTruncated"] = json!(msg.body.as_ref().is_some_and(|s| s.len() > max));
+                    }
+                    if let Some(tcp) = &e.tcp {
+                        out["tcp"]["payloadHex"] = json!(tcp.payload_hex.as_deref().map(|s| preview(s, max - max % 2)));
+                    }
+                    return Ok(out);
+                }
                 Ok(serde_json::to_value(e)?)
             }
             "clear" => {
@@ -388,6 +418,16 @@ impl Store {
             _ => bail!("unknown network action: {action}"),
         }
     }
+}
+fn preview(value: &str, max: usize) -> &str {
+    let mut end = value.len().min(max);
+    while !value.is_char_boundary(end) { end -= 1; }
+    &value[..end]
+}
+fn payload_bytes(e: &Entry) -> usize {
+    e.request.body.as_ref().map_or(0, String::len)
+        + e.response.body.as_ref().map_or(0, String::len)
+        + e.tcp.as_ref().and_then(|t| t.payload_hex.as_ref()).map_or(0, String::len)
 }
 fn summary(e: &Entry) -> Value {
     let mut value = json!({
@@ -825,54 +865,97 @@ fn export_document(entries: &[Entry], format: &str) -> Value {
             "entries":entries})
     }
 }
-fn export_to(shared: &Arc<Mutex<Store>>, format: &str, directory: PathBuf) -> Result<Value> {
+fn local_export_path(raw: &str) -> Result<PathBuf> {
+    use std::path::Component;
+    if raw.is_empty() || raw.len() > 4096 || raw.chars().any(char::is_control) {
+        bail!("export path must be a nonempty local absolute path");
+    }
+    let path = PathBuf::from(raw);
+    if !path.is_absolute() || path.components().any(|c| c == Component::ParentDir) {
+        bail!("export path must be absolute and cannot contain '..'");
+    }
+    #[cfg(windows)]
+    {
+        use std::path::Prefix;
+        if !matches!(path.components().next(), Some(Component::Prefix(p)) if matches!(p.kind(), Prefix::Disk(_))) {
+            bail!("export path must be on a local drive");
+        }
+        for component in path.components() {
+            if let Component::Normal(name) = component {
+                let name = name.to_string_lossy();
+                let stem = name.split('.').next().unwrap_or("").trim_end().to_ascii_uppercase();
+                let reserved = matches!(stem.as_str(), "CON" | "PRN" | "AUX" | "NUL" | "CONIN$" | "CONOUT$")
+                    || (["COM", "LPT"].iter().any(|prefix| stem.starts_with(prefix))
+                        && stem.get(3..).is_some_and(|suffix| matches!(suffix, "1"|"2"|"3"|"4"|"5"|"6"|"7"|"8"|"9"|"¹"|"²"|"³")));
+                if reserved || name.ends_with([' ', '.']) || name.contains([':', '<', '>', '"', '|', '?', '*']) {
+                    bail!("export path contains an invalid Windows filename");
+                }
+            }
+        }
+    }
+    Ok(path)
+}
+
+fn configured_export_path(payload: &Value, format: &str) -> Result<(PathBuf, Option<PathBuf>)> {
+    let parse = |key| match payload.get(key) {
+        None | Some(Value::Null) => Ok(None),
+        Some(value) => local_export_path(value.as_str().context("export path must be text")?).map(Some),
+    };
+    let directory_path = parse("directory")?;
+    let file = parse("path")?;
+    if let Some(file) = file {
+        if directory_path.is_some() { bail!("choose an export directory or file, not both"); }
+        if !file.extension().and_then(|ext| ext.to_str()).is_some_and(|ext| ext.eq_ignore_ascii_case(format)) {
+            bail!("export file extension must match the selected format");
+        }
+        let parent = file.parent().context("export file requires a parent directory")?.to_path_buf();
+        return Ok((parent, Some(file)));
+    }
+    Ok((directory_path.unwrap_or_else(directory), None))
+}
+
+fn write_export(target: &std::path::Path, directory: &std::path::Path, entries: &[Entry], format: &str) -> Result<()> {
+    std::fs::create_dir_all(directory)?;
+    // If open fails (notably AlreadyExists), never delete the existing file.
+    let file = std::fs::OpenOptions::new().write(true).create_new(true).open(target)?;
+    let result = (|| -> Result<()> {
+        let mut writer = BufWriter::new(file);
+        serde_json::to_writer_pretty(&mut writer, &export_document(entries, format))?;
+        writer.flush()?;
+        writer.get_ref().sync_all()?;
+        Ok(())
+    })();
+    if result.is_err() { let _ = std::fs::remove_file(target); }
+    result
+}
+
+fn export_to(shared: &Arc<Mutex<Store>>, format: &str, payload: &Value) -> Result<Value> {
     if !matches!(format, "har" | "json") {
         bail!("export format must be har or json");
     }
+    let (directory, target) = configured_export_path(payload, format)?;
     let mut s = shared.lock().unwrap_or_else(|p| p.into_inner());
     if s.export.busy {
         bail!("network export is already running");
     }
     s.expire(super::recording::now_ms());
     let snapshot: Vec<_> = s.entries.iter().cloned().collect();
-    let name = format!(
+    let target = target.unwrap_or_else(|| directory.join(format!(
         "network-{}-{}-{}.{}",
-        std::process::id(),
-        super::recording::now_ms(),
-        s.seq,
-        format
-    );
-    let target = directory.join(name);
-    s.export = Export {
-        busy: true,
-        path: None,
-        error: None,
-    };
+        std::process::id(), super::recording::now_ms(), s.seq, format
+    )));
+    s.export = Export { busy: true, path: None, error: None };
     let state = shared.clone();
     let format = format.to_owned();
     let spawned = std::thread::Builder::new()
         .name("dtnext-network-export".into())
         .spawn(move || {
-            let result = (|| -> Result<()> {
-                std::fs::create_dir_all(&directory)?;
-                let file = std::fs::OpenOptions::new()
-                    .write(true)
-                    .create_new(true)
-                    .open(&target)?;
-                let mut writer = BufWriter::new(file);
-                serde_json::to_writer_pretty(&mut writer, &export_document(&snapshot, &format))?;
-                writer.flush()?;
-                writer.get_ref().sync_all()?;
-                Ok(())
-            })();
+            let result = write_export(&target, &directory, &snapshot, &format);
             let mut s = state.lock().unwrap_or_else(|p| p.into_inner());
             s.export.busy = false;
             match result {
                 Ok(()) => s.export.path = Some(target.display().to_string()),
-                Err(e) => {
-                    s.export.error = Some(format!("network export failed: {e:#}"));
-                    let _ = std::fs::remove_file(target);
-                }
+                Err(e) => s.export.error = Some(format!("network export failed: {e:#}")),
             }
         });
     if let Err(e) = spawned {
@@ -889,8 +972,12 @@ pub fn dispatch(action: &str, payload: Value) -> Result<Value> {
         return export_to(
             shared,
             payload["format"].as_str().unwrap_or("har"),
-            directory(),
+            &payload,
         );
+    }
+    if action == "validate-export-directory" {
+        let path = local_export_path(payload["directory"].as_str().context("directory is required")?)?;
+        return Ok(json!({"directory":path.display().to_string()}));
     }
     shared.lock().unwrap_or_else(|p| p.into_inner()).action(
         action,
