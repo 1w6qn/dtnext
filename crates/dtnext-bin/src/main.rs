@@ -47,6 +47,16 @@ struct Args {
     /// 漫游存档根目录（默认 run/activity-history）。
     #[arg(long, requires = "history_activity")]
     history_root: Option<std::path::PathBuf>,
+    /// 为历史漫游按期次自动匹配客户端资源，并按需从原 CDN 补齐缺档。
+    #[arg(long, requires = "history_activity", conflicts_with = "asset_profile",
+        value_parser = ["windows", "android", "ios"])]
+    history_assets: Option<String>,
+    /// 历史 CDN 归档目录（按平台组织，含 index.csv）。
+    #[arg(long, requires = "history_assets")]
+    history_asset_root: Option<std::path::PathBuf>,
+    /// 在归档中指定确切的历史 CDN 版本，不允许晚于所选期次。
+    #[arg(long, requires = "history_assets")]
+    history_resource_version: Option<String>,
     /// 校验已保存的资源分发配置并打印生效版本，不启动服务或更新内容包。
     #[arg(long)]
     check_asset_distribution: bool,
@@ -123,7 +133,7 @@ async fn main() -> anyhow::Result<()> {
         config
     });
     let resource_release = resources::prepare(release_config.as_ref()).await?;
-    let assets = cfg.asset_distribution.as_ref().map(|asset_config| {
+    let mut assets = cfg.asset_distribution.as_ref().map(|asset_config| {
         let manifest_path = resource_release.as_ref().map(|r| r.root.join("hot_update_list.json"));
         let published = resource_release.as_ref().and_then(|r| Some((
             r.manifest.res_version.as_deref()?,
@@ -227,6 +237,30 @@ async fn main() -> anyhow::Result<()> {
             let mut player = dtnext_state::PlayerState::from_save_json(bytes)?;
             let future = player.get_i64(&["status", "lastRefreshTs"]).is_some_and(|ts| ts > time);
             anyhow::ensure!(!future, "种子存档晚于所选历史时间；请用当期存档或省略 --seed-save");
+        }
+        if let Some(platform) = args.history_assets.as_deref() {
+            use dtnext_core::config::AssetPlatform;
+            let platform = match platform {
+                "windows" => AssetPlatform::Windows,
+                "android" => AssetPlatform::Android,
+                "ios" => AssetPlatform::Ios,
+                _ => unreachable!("validated history platform"),
+            };
+            let (activity, start, through) = history.asset_window(time);
+            let distribution = dtnext_net::assets::history::load(
+                dtnext_net::assets::history::Selection {
+                    root: args.history_asset_root.as_deref().unwrap_or(std::path::Path::new(
+                        "data/resource-cache/resource-history"
+                    )),
+                    platform,
+                    activity,
+                    start,
+                    through,
+                    exact: args.history_resource_version.as_deref(),
+                },
+            ).await?;
+            tracing::info!(%activity, version = %distribution.active, "historical assets ready");
+            assets = Some(Arc::new(distribution));
         }
         frozen = Some(time);
     }

@@ -313,6 +313,7 @@ try {
     }
     $pluginConfig.plugins['local-service'].enabled = $true
     $pluginConfig.plugins['local-service'].port = $Port
+    $pluginConfig.plugins['local-service'].historyResources = $false
     $pluginConfig.plugins['network-monitor'].enabled = $true
     $pluginConfig.plugins['network-monitor'].captureBodies = $false
     Assert-GameClosed

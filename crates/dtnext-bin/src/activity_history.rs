@@ -174,6 +174,11 @@ impl<'a> History<'a> {
         Ok(dir)
     }
 
+    /// In the reward-only phase retain the last playable content, not a new event.
+    pub(crate) fn asset_window(&self, time: i64) -> (&str, i64, i64) {
+        (self.activity.id, self.activity.start, time.min(self.activity.end))
+    }
+
     pub(crate) fn time(&self, store: &Store) -> Result<i64> {
         let saved = store
             .config_get(CLOCK_KEY)?

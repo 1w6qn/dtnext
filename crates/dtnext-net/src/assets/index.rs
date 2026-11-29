@@ -15,7 +15,7 @@ use std::{
     sync::Arc,
 };
 
-const MANIFEST_LIMIT: u64 = 32 * 1024 * 1024;
+pub(super) const MANIFEST_LIMIT: u64 = 32 * 1024 * 1024;
 
 pub struct Distribution {
     pub(super) platform: &'static str,
@@ -26,6 +26,7 @@ pub struct Distribution {
     pub(super) cdn: &'static str,
     pub active: String,
     pub patched: usize,
+    pub(super) history_cache: Option<super::cache::Cache>,
     decisions: Vec<PatchDecision>,
 }
 
@@ -47,7 +48,7 @@ struct Snapshot {
     by_name: BTreeMap<String, usize>,
 }
 
-fn read_small(path: &Path) -> Result<Vec<u8>> {
+pub(super) fn read_small(path: &Path) -> Result<Vec<u8>> {
     let mut output = Vec::new();
     fs::File::open(path)
         .with_context(|| format!("open {}", path.display()))?
@@ -146,11 +147,12 @@ fn snapshot(
             .into_owned()
     });
     let bytes = read_small(Path::new(&file))?;
-    let json: Value = serde_json::from_slice(&bytes).with_context(|| format!("parse {file}"))?;
-    ensure!(
-        json["versionId"].as_str() == Some(version),
-        "versionId does not match {version}: {file}"
-    );
+    decode_snapshot(version, bytes, spec).with_context(|| format!("parse {file}"))
+}
+
+fn decode_snapshot(version: &str, bytes: Vec<u8>, spec: &AssetSnapshot) -> Result<Snapshot> {
+    let json: Value = serde_json::from_slice(&bytes)?;
+    ensure!(json["versionId"].as_str() == Some(version), "manifest versionId differs from {version}");
     let upstream: Arc<str> = Arc::from(version);
     let local: Option<Arc<Path>> = spec
         .asset_dir
@@ -539,15 +541,8 @@ impl Distribution {
             ensure!(v != selected, "patch source is the selected base version");
             versions.entry(v.clone()).or_default();
         }
-        let client_version = versions[selected]
-            .client_version
-            .as_deref()
-            .filter(|s| {
-                !s.is_empty()
-                    && s.len() <= 64
-                    && s.split('.')
-                        .all(|p| !p.is_empty() && p.bytes().all(|b| b.is_ascii_digit()))
-            })
+        let client_version = versions[selected].client_version.as_deref()
+            .filter(|s| valid_client_version(s))
             .context("selected snapshot requires a numeric dotted client_version")?;
 
         let index: BTreeMap<_, _> = versions
@@ -605,18 +600,8 @@ impl Distribution {
             cfg.platform != AssetPlatform::Windows || cfg.region == AssetRegion::Cn,
             "Windows distribution is supported only for CN"
         );
-        let cdn = match cfg.region {
-            AssetRegion::Cn => "ak.hycdn.cn",
-            AssetRegion::En => "ark-us-static-online.yo-star.com",
-            AssetRegion::Jp => "ark-jp-static-online.yo-star.com",
-            AssetRegion::Kr => "ark-kr-static-online-1300509597.yo-star.com",
-            AssetRegion::Tc => "ak-tw.hg-cdn.com",
-        };
-        let client = reqwest::Client::builder()
-            .redirect(reqwest::redirect::Policy::none())
-            .connect_timeout(std::time::Duration::from_secs(10))
-            .read_timeout(std::time::Duration::from_secs(30))
-            .build()?;
+        let cdn = cdn_host(cfg.region);
+        let client = cdn_client()?;
         Ok(Self {
             platform: cfg.platform.as_str(),
             releases,
@@ -627,6 +612,7 @@ impl Distribution {
             active,
             patched,
             decisions,
+            history_cache: None,
         })
     }
 
@@ -641,4 +627,67 @@ impl Distribution {
             "decisions": self.decisions,
         }))?)
     }
+}
+
+
+pub(super) fn valid_client_version(s: &str) -> bool {
+    !s.is_empty() && s.len() <= 64
+        && s.split('.').all(|part| !part.is_empty() && part.bytes().all(|b| b.is_ascii_digit()))
+}
+
+pub(super) fn cdn_host(region: AssetRegion) -> &'static str {
+    match region {
+        AssetRegion::Cn => "ak.hycdn.cn",
+        AssetRegion::En => "ark-us-static-online.yo-star.com",
+        AssetRegion::Jp => "ark-jp-static-online.yo-star.com",
+        AssetRegion::Kr => "ark-kr-static-online-1300509597.yo-star.com",
+        AssetRegion::Tc => "ak-tw.hg-cdn.com",
+    }
+}
+
+pub(super) fn cdn_client() -> Result<reqwest::Client> {
+    Ok(reqwest::Client::builder()
+        .redirect(reqwest::redirect::Policy::none())
+        .connect_timeout(std::time::Duration::from_secs(10))
+        .read_timeout(std::time::Duration::from_secs(30))
+        .build()?)
+}
+
+pub(super) fn asset_url(cdn: &str, platform: &str, version: &str, file: &str) -> reqwest::Url {
+    let mut url = reqwest::Url::parse(&format!("https://{cdn}/assetbundle/official/{platform}/assets/"))
+        .expect("fixed asset origin");
+    url.path_segments_mut().expect("HTTP base").pop_if_empty().push(version).push(file);
+    url
+}
+
+pub(super) fn indexed_history(
+    platform: AssetPlatform, version: &str, client_version: &str,
+    raw: Vec<u8>, dir: &Path, client: reqwest::Client,
+) -> Result<Distribution> {
+    validate_version(version)?;
+    let snapshot = decode_snapshot(version, raw, &AssetSnapshot::default())?;
+    Ok(Distribution {
+        platform: platform.as_str(),
+        releases: BTreeMap::from([(version.to_owned(), snapshot.original)]),
+        version: Bytes::from(serde_json::to_vec(&json!({
+            "clientVersion":client_version,"resVersion":version
+        }))?),
+        network_config: None,
+        client,
+        cdn: cdn_host(AssetRegion::Cn),
+        active: version.into(),
+        patched: 0,
+        decisions: Vec::new(),
+        history_cache: Some(super::cache::Cache::new(dir.join("objects"))?),
+    })
+}
+
+pub(super) async fn publish_manifest(path: &Path, bytes: &[u8]) -> Result<()> {
+    use tokio::io::AsyncWriteExt;
+    let (mut file, pending) = super::cache::Pending::new(path).await?;
+    file.write_all(bytes).await?;
+    file.sync_all().await?;
+    drop(file);
+    pending.publish(path).await?;
+    Ok(())
 }
