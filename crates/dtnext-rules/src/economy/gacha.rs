@@ -446,7 +446,9 @@ impl GachaTables {
                             } else {
                                 3
                             };
-                            let percent = if rule_type == "FESCLASSIC" {
+                            let percent = if rule_type == "BACKFLOW" {
+                                Some(if rank == SIX_STAR { 1.0 } else { 0.6 })
+                            } else if rule_type == "FESCLASSIC" {
                                 meta.get("pickUpPerCharPercent")
                                     .and_then(|map| map.get(&tier))
                                     .and_then(Value::as_f64)
@@ -1073,8 +1075,9 @@ pub struct GachaV3Outcome {
 /// 只提取官方明确的跨池延续句。相同规则枚举可能同时包含标准和限定池，不能按枚举猜组。
 /// 缺文案、独立池或文案歧义都保留 pool 作用域，不把它们混入已证共享组。
 pub fn gacha_pity_scope(tables: &GachaTables, pool_id: &str) -> Result<String, RuleError> {
-    if tables.pool(pool_id).is_none() {
-        return Err(RuleError::bad_request(format!("卡池不存在：{pool_id}")));
+    let pool = tables.pool(pool_id).ok_or_else(|| RuleError::bad_request(format!("卡池不存在：{pool_id}")))?;
+    if pool.rule_type == "BACKFLOW" {
+        return Ok(format!("pool:{pool_id}"));
     }
     fn collect(value: &Value, scopes: &mut (bool, bool)) {
         match value {
@@ -1132,6 +1135,17 @@ fn validate_pity_record(record: &GachaPityRecord, pool_id: &str) -> Result<(), R
         return Err(RuleError::internal("v3 寻访保底来源记录无效"));
     }
     Ok(())
+}
+
+pub(crate) fn reset_return_pity(state: &mut PlayerState, pool_id: &str, now: i64) -> Result<(), RuleError> {
+    state.remove_value_with_delta(&["gacha","backflow",pool_id])?;
+    state.remove_value_with_delta(&["gacha","normal",pool_id])?;
+    crate::ext::ext_remove(state, &["gacha","normal",pool_id])?;
+    let fresh_origin = fresh_origin_v3(state)?;
+    store_pity_record(state, &GachaPityRecord {
+        scope: format!("pool:{pool_id}"), non_hit_before: Some(0),
+        source: "wal".into(), source_ts: now, fresh_origin,
+    })
 }
 
 fn store_pity_record(state: &mut PlayerState, record: &GachaPityRecord) -> Result<(), RuleError> {
@@ -2206,6 +2220,9 @@ fn validate_draw(
     pool: &PoolInfo,
     now: i64,
 ) -> Result<(), RuleError> {
+    if pool.rule_type == "BACKFLOW" && !crate::backflow::gacha_available(state, &pool.pool_id, now) {
+        return Err(RuleError::bad_request("回归寻访未开放或已结束"));
+    }
     if pool.rule_type != "NEWBEE" && (now < pool.open_time || now >= pool.end_time) {
         return Err(RuleError::bad_request("卡池未开放或已结束"));
     }
@@ -2651,6 +2668,21 @@ pub fn pool_detail(
     let object = out
         .as_object_mut()
         .ok_or_else(|| RuleError::internal("卡池详情格式异常"))?;
+    if pool.rule_type == "BACKFLOW" {
+        if let Some(rows) = object.get_mut("availCharInfo")
+            .and_then(|info| info.get_mut("perAvailList"))
+            .and_then(Value::as_array_mut)
+        {
+            let up = selected_up(tables, state, &pool);
+            let six = up.as_ref().map(|up| up_for_rank(up, SIX_STAR)).unwrap_or_else(|| {
+                tables.selections.get(pool_id).into_iter().flatten()
+                    .find(|entry| entry.rank == SIX_STAR).map(|entry| entry.candidates.clone()).unwrap_or_default()
+            });
+            for row in rows.iter_mut().filter(|row| row["rarityRank"].as_i64() == Some(SIX_STAR)) {
+                row["charIdList"] = json!(six);
+            }
+        }
+    }
     if !object.contains_key("gachaObjGroups") {
         object.insert("gachaObjGroups".to_string(), Value::Null);
     }
@@ -2734,11 +2766,15 @@ pub fn choose_pool_up(
     state: &mut PlayerState,
     pool_id: &str,
     choose_char: &Value,
+    now: i64,
 ) -> Result<bool, RuleError> {
     let tables = tables.ok_or_else(|| RuleError::internal("寻访静态表未加载"))?;
     let Some(pool) = tables.pool(pool_id) else {
         return Ok(false);
     };
+    if pool.rule_type == "BACKFLOW" && !crate::backflow::gacha_available(state, pool_id, now) {
+        return Ok(false);
+    }
     let Some(ranks) = tables.selections.get(pool_id) else {
         return Ok(false);
     };

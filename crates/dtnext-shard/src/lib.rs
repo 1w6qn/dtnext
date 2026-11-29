@@ -600,6 +600,7 @@ impl ShardWorker {
     fn sync_data(&mut self, uid: &str, ts: i64, accept_gzip: bool) -> ShardResult {
         // 先确保状态已物化（恢复失败时不要写一条无法重放的 WAL 记录）。
         self.player_mut(uid).map_err(anyhow_to_shard)?;
+        self.refresh_backflow(uid, ts, true)?;
         self.refresh_retro(uid, ts)?;
         self.refresh_sandbox_v2(uid, ts)?;
         self.refresh_sandbox_v3(uid, ts)?;
@@ -713,6 +714,7 @@ impl ShardWorker {
     }
 
     fn sync_status(&mut self, uid: &str, ts: i64) -> ShardResult {
+        self.refresh_backflow(uid, ts, false)?;
         self.refresh_campaign_return_training(uid, ts)?;
         self.refresh_autochess_verify1(uid, ts)?;
         self.refresh_crisis_v2(uid, ts)?;
@@ -787,12 +789,41 @@ impl ShardWorker {
         Ok(player.sync_status_reply(ts, newspaper_push.as_deref()))
     }
 
+    fn refresh_backflow(&mut self, uid: &str, now: i64, login: bool) -> Result<(), ShardError> {
+        if self.resources.package.is_none() { return Ok(()); }
+        let player = self.player_mut(uid).map_err(anyhow_to_shard)?;
+        if !login && !dtnext_rules::backflow::needs_status_refresh(&mut player.player, now) {
+            return Ok(());
+        }
+        self.commit_user_request_checked(uid, now, persist::OP_BACKFLOW, |worker, package| {
+            let Some(package) = package else { return Self::tower_bytes(Vec::new()); };
+            let before = worker.player.version();
+            dtnext_rules::backflow::refresh_online(&mut worker.player, package, now, login)?;
+            if before != worker.player.version() && dtnext_rules::backflow::projects_campaign(&mut worker.player) {
+                dtnext_rules::campaign::refresh(&mut worker.player, package, now)?;
+            }
+            Self::tower_bytes(Vec::new())
+        })?;
+        Ok(())
+    }
+
+    fn backflow_claim(&mut self, uid: &str, now: i64, kind: &str, id: Option<&str>, index: Option<i64>) -> ShardResult {
+        self.commit_user_request_checked(uid, now, persist::OP_BACKFLOW, |worker, package| {
+            let package = package.ok_or_else(|| ShardError::internal("内容包未加载"))?;
+            let out = dtnext_rules::backflow::claim(&mut worker.player, package, now, kind, id, index)?;
+            let result = i64::from(out.reward_items.is_empty());
+            let reward = serde_json::to_vec(&out.reward_items).map_err(|err| ShardError::internal(err.to_string()))?;
+            let delta = worker.take_delta_part();
+            Self::tower_bytes(response::backflow_claim_body(result, &reward, delta.as_bytes()))
+        })
+    }
+
     fn refresh_campaign_return_training(&mut self, uid: &str, now: i64) -> Result<(), ShardError> {
         let Some(package) = self.resources.package.clone() else {
             return Ok(());
         };
         let player = self.player_mut(uid).map_err(anyhow_to_shard)?;
-        if dtnext_rules::campaign::needs_return_training_refresh(&mut player.player, now) {
+        if dtnext_rules::campaign::needs_return_training_refresh(&mut player.player, &package, now) {
             self.commit_user_request_checked(
                 uid,
                 now,
@@ -4396,6 +4427,7 @@ impl ShardWorker {
                     &mut player.player,
                     pool_id,
                     choose_char,
+                    now,
                 )
                 .map_err(ShardError::from)?
             };

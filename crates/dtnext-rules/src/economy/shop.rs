@@ -12,8 +12,7 @@
 //! - `getGoodPurchaseState` 的 store 由请求 goodIdMap 的桶名决定（未知桶忽略），result 扁平 {goodId:1|-1}；
 //! - 切片 161（task-93）：GP 礼包商店的展示数据来自官方响应载荷 `data/shop/GPGoodList.json`
 //!   （取证见 `tmp/s161/NOTES.md`），并用内容包 `shop_client_table.ShopGPDataDict` 做目录校验、
-//!   按组/商品时间窗与等级过滤；`chooseGroup`/`condtionTriggerGroup`（官方拼写）/`conditionChooseGroup`
-//!   在官方响应与历史抓包里恒为空，不是缺陷。
+//!   按组/商品时间窗和等级过滤；`condtionTriggerGroup` 沿用客户端拼写，回归资格另按玩家权益校验。
 
 use std::path::Path;
 
@@ -479,7 +478,7 @@ impl ShopTables {
     ///
     /// 不下发：目录外 goodId（月卡 goodId 由内容包根字段 `ShopMonthlySubGoodId` 单独放行）、
     /// 已过期组/商品、未达 `playerLevel` 的等级包。周期组对象始终补齐（客户端
-    /// `PeriodicityGroup` 不能为 null）；自选/条件组官方恒空。
+    /// `PeriodicityGroup` 不能为 null）；回归条件组只展示真实可售的配置。
     pub fn gp_list(&self, package: Option<&Package>, state: &mut PlayerState, now: i64) -> Value {
         let mut out = self.gp.clone();
         if !out.is_object() {
@@ -546,7 +545,18 @@ impl ShopTables {
             set_field(&mut out, key, Value::Array(retained));
         }
         set_field(&mut out, "chooseGroup", json!([]));
-        set_field(&mut out, "condtionTriggerGroup", json!([]));
+        let conditional = out["condtionTriggerGroup"].as_array().into_iter().flatten()
+            .filter_map(|row| {
+                let id = row["goodId"].as_str()?;
+                if !self.gp_pack_sellable(package,state,now,id,row,"backflow") { return None; }
+                let offer = crate::backflow::pack_offer(state,package?,now,id)?;
+                let mut row = row.clone();
+                row["endDateTime"] = json!(match offer {
+                    crate::backflow::PackOffer::Once { end, .. } | crate::backflow::PackOffer::Progress { end } => end,
+                });
+                Some(row)
+            }).collect::<Vec<_>>();
+        set_field(&mut out, "condtionTriggerGroup", json!(conditional));
         set_field(&mut out, "conditionChooseGroup", json!([]));
         out
     }
@@ -587,6 +597,12 @@ impl ShopTables {
             // 月卡按内容包商品 ID 展示；已付款订单才可从支付确认入口发货。
             // 只下发不售卖（见 tmp/s161/NOTES.md §3）。
             "monthlySub" => monthly_sub_good_id(package).is_some_and(|known| known == good_id),
+            "backflow" => package.and_then(|pkg| crate::backflow::pack_offer(state,pkg,now,good_id))
+                .is_some_and(|offer| match offer {
+                    crate::backflow::PackOffer::Once { bought, .. } =>
+                        value_i64(&pack["availCount"]).is_some_and(|max| max > bought),
+                    crate::backflow::PackOffer::Progress { .. } => true,
+                }),
             "level" => {
                 let player_level = state.get_i64(&["status", "level"]).unwrap_or(0);
                 let required = pack.get("playerLevel").and_then(value_i64).unwrap_or(0);

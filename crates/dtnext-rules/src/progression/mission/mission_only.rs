@@ -158,6 +158,7 @@ pub fn record_gold(
     gold: i64,
 ) -> Result<(), RuleError> {
     if gold > 0 {
+        crate::backflow::advance(state, pkg, now, crate::backflow::Progress::Gold, gold)?;
         record(
             state,
             pkg,

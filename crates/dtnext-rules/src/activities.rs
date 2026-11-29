@@ -31,6 +31,7 @@ pub mod act_dp;
 pub mod activity_checkin;
 pub mod april_fool;
 pub mod arcade;
+pub mod backflow;
 pub mod arkodc;
 pub mod default_activity;
 pub mod halfidle;

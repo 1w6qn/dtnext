@@ -1559,6 +1559,9 @@ fn delivery_order_inner(
     let Some(gains) = settle_one(state, &stock[index], event)? else {
         return Ok(DeliveryOutcome::default());
     };
+    if let Some((package, now)) = event {
+        crate::backflow::advance(state, package, now, crate::backflow::Progress::Trade, 1)?;
+    }
     let mut rest = stock.clone();
     rest.remove(index);
     state.set_value(&tr_path(slot_id, "stock"), Value::Array(rest))?;
@@ -1607,6 +1610,10 @@ fn delivery_batch_inner(
             }
         }
         if remaining.len() < orders.len() {
+            if let Some((package, now)) = event {
+                crate::backflow::advance(state, package, now, crate::backflow::Progress::Trade,
+                    (orders.len() - remaining.len()) as i64)?;
+            }
             state.set_value(&tr_path(slot_id, "stock"), Value::Array(remaining))?;
         }
         delivered.insert(slot_id.clone(), gains);

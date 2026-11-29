@@ -31,6 +31,7 @@ pwsh -NoProfile -File scripts/contract.ps1
 - `lenient`、`nullable-object`、`optional-object`、`strict-object` 决定空体、null 与对象的处理；宽松模式也不是任意字节都接受。
 - 路由表生成后，`dtnext-net` 仍需匹配 handler 并向正确的处理层投递。
 - 客户端可能有动态活动路径和 multipart 请求。涉及这类端点时查看该客户端证据及当前网络处理，不能从 JSON 小请求类推。
+- 常驻回归的 `backflow.currentV2`、回归档位和私服领奖入口见[回归系统](../research/backflow.md)。
 - 刻俄柏的灰蕈迷境使用 `/activity/roguelike/*` 的六个局外端点和 `/roguelike/*` 的十三个局内端点。局外 DTO 见 PC 2.7.71 的 `Torappu.Activity.Act12D6`，局内 DTO、节点和战报字段核对 EN 4.0.02 原生客户端。每次 `chooseInitialRecruit` 领取一张开局券。旧战斗入口为 `battleStart`、`battleEnd`，结算使用登录令牌加密的战报，局内奖励随地图节点下发。现行 PC 客户端的集成战略作战入口使用 `/rlv2/*`。[限时活动架构](../design.md#限时活动)
 - 争锋频道的 HTTP 匹配和组队返回独立 TCP 地址及玩家票据，队伍连接下发场景票据。用 `enemy_duel_listen` 指定 TCP 监听地址、用 `enemy_duel_host` 指定客户端可达的主机名。默认沿用 HTTP 监听 IP，优先端口 8543，端口占用时使用系统分配的可用端口。帧头由大端的负载长度与消息号各四字节组成。玩法与持久化见[限时活动架构](../design.md#限时活动)。
 - 通用活动邀请（/invite/sendInvite、/invite/processInvite）支持卫戍协议两期历史赛季与[常驻规程序列](https://ak.hypergryph.com/news/0787)、促融共竞、共竞目标和集成大厅。inviteType 接受 ACTIVITY 或枚举 0；发送仅面向好友，使用服务端房间或小队，目标账号后续 refreshInviteList 或全量同步读取自己的 inviteList。sendInvite 的 result：0 已入箱、1 重复/冷却、2 已满或目标不可加入、3 活动/房间不可用或拒收；未知活动不返回伪成功。processInvite 的 operate：0 拒绝、1 接受；仅按当前账号、活动、来源 UID 与序号定位。处理后重新投影收件箱，失效或已处理返回 2；客户端随后按对应活动的入房接口实际加入，不会仅因接受就在其他设备更改队伍。活动服务的原有限时和容量仍生效。早期通用占位操作 op126 已退役；仍有旧 op126 待回放的实例应先用旧构建落盘快照。

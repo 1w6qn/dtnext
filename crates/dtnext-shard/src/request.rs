@@ -1896,6 +1896,14 @@ pub enum ShardRequest {
         now: i64,
         reply: oneshot::Sender<ShardResult>,
     },
+    BackflowClaim {
+        uid: String,
+        now: i64,
+        kind: String,
+        id: Option<String>,
+        index: Option<i64>,
+        reply: oneshot::Sender<ShardResult>,
+    },
     /// 模块 #15：/activity/getOpenServerCheckInReward（WAL op=124）。
     ActivityOpenServerCheckInReward {
         uid: String,
@@ -2817,6 +2825,7 @@ impl ShardRequest {
             | Self::Act46Side { uid, now, .. }
             | Self::ActivityChainLogInReward { uid, now, .. }
             | Self::ActivityChainLogInFinalRewards { uid, now, .. }
+            | Self::BackflowClaim { uid, now, .. }
             | Self::ActivityOpenServerCheckInReward { uid, now, .. }
             | Self::ActivityCheckin { uid, now, .. }
             | Self::InviteSwitchAccept { uid, now, .. }
