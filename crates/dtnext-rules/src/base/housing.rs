@@ -1,4 +1,4 @@
-//! 住宿管理切片：/building/setPrivateDormOwner（私人宿舍归属）+ /building/cleanRoomSlot（清空房间槽位）。
+//! 私人宿舍归属（/building/setPrivateDormOwner）。
 //!
 //! setPrivateDormOwner（参考实现 app/game/modules/building/logic/chars.ts 的 setPrivateDormOwner）：
 //! - 客户端 CS 字段是 `charInsId`（大 S），历史私服读 `charInstId` 导致 `owners:[null]` 破坏存档；
@@ -12,21 +12,11 @@
 //!   客户端未选择干员时发送 -1（BuildingPrivateSelectIndexState.OverrideSelectConfirmed），
 //!   该哨兵清空 owners，其它非正数与未知干员均拒绝。
 //!
-//! cleanRoomSlot（参考实现同文件的 cleanRoomSlot）：
-//! - `building.roomSlots[roomSlotId].charInstIds` 全置 -1，其它字段不动；
-//! - `roomSlotId` 不存在 → 不写状态、返回 UnknownRoomSlot（参考实现静默 no-op）。
-//!
-//! 与参考实现的偏离（都记在这里而不是埋在代码里）：
-//! - 清空槽位后立即调用 `recompute_char_scales` 重算心情档位。参考实现不重算（等客户端下一次
-//!   sync），但本项目的 `changeScale` 是服务端权威字段，且 assignChar/batchRestChar 同样在
-//!   写入口重算，这里保持一致。
-//! - 不维护 `building.chars[].roomSlotId`（参考实现同样不维护，保持 bug 兼容，见 room.rs 文档）。
-//! - 同值写入不算 changed（不产生 delta），参考实现无条件赋值。
+//! 与参考实现的偏离：
 //! - ③ 只保留 `[slotId]`，同时删掉新 owner 在其它私人宿舍的 `privateRooms` 残留。参考实现把
 //!   slotId 挪到末尾、保留其它槽位（`filter(≠slotId) + [slotId]`），会在「房间 owners 已清空」
 //!   后仍让干员挂着旧宿舍，与它自己注释里的「一干员一私人宿舍」不一致；这里按该不变量收敛。
 
-use dtnext_data::Package;
 use dtnext_state::PlayerState;
 use serde_json::Value;
 
@@ -57,24 +47,6 @@ pub struct SetDormOwnerOutcome {
     pub changed: bool,
     /// 业务拒绝原因；Some 时 changed 必为 false。
     pub reject: Option<DormReject>,
-}
-
-/// cleanRoomSlot 的业务拒绝。
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum CleanRoomReject {
-    /// 房间槽位不存在（客户端持有过期布局）。
-    UnknownRoomSlot,
-    /// 槽位没有 charInstIds 字段（存档损坏）；参考实现会抛异常，这里 no-op。
-    MissingCharInstIds,
-}
-
-/// 一次清空房间槽位的结果。
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
-pub struct CleanRoomOutcome {
-    /// 是否真的改了状态（同值写入为 false，不产生 delta）。
-    pub changed: bool,
-    /// 业务拒绝原因；Some 时 changed 必为 false。
-    pub reject: Option<CleanRoomReject>,
 }
 
 /// 读字符串数组（缺失/类型不符时返回空数组）。
@@ -255,50 +227,6 @@ pub fn set_private_dorm_owner(
     }
 
     Ok(SetDormOwnerOutcome {
-        changed,
-        reject: None,
-    })
-}
-
-/// /building/cleanRoomSlot：清空房间槽位的干员列表（全部置 -1）。
-pub fn clean_room_slot(
-    state: &mut PlayerState,
-    package: Option<&Package>,
-    now: i64,
-    room_slot_id: &str,
-) -> Result<CleanRoomOutcome, RuleError> {
-    let Some(slot) = state.get(&["building", "roomSlots", room_slot_id]) else {
-        tracing::warn!(slot = room_slot_id, "cleanRoomSlot: unknown room slot");
-        return Ok(CleanRoomOutcome {
-            changed: false,
-            reject: Some(CleanRoomReject::UnknownRoomSlot),
-        });
-    };
-    let Some(ids) = slot.get("charInstIds").and_then(Value::as_array).cloned() else {
-        tracing::warn!(
-            slot = room_slot_id,
-            "cleanRoomSlot: slot has no charInstIds"
-        );
-        return Ok(CleanRoomOutcome {
-            changed: false,
-            reject: Some(CleanRoomReject::MissingCharInstIds),
-        });
-    };
-    let cleaned = vec![EMPTY_CHAR_INST; ids.len()];
-    let would_change = ids.iter().any(|id| id.as_i64() != Some(EMPTY_CHAR_INST));
-    if would_change {
-        // 清岗会改变生产/训练速度；先按旧速度推进到请求时刻。
-        crate::accrue::accrue_building_outputs_to(state, package, now)?;
-    }
-    let changed = state.set_value(
-        &["building", "roomSlots", room_slot_id, "charInstIds"],
-        int_values(&cleaned),
-    )?;
-    if changed {
-        // 与 assignChar/batchRestChar 一致：写入口立即重算心情档位。
-        crate::accrue::refresh_staffing(state, package, now)?;
-    }
-    Ok(CleanRoomOutcome {
         changed,
         reject: None,
     })

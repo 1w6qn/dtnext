@@ -165,7 +165,7 @@ pub use home::{
     set_low_power, theme_known, NpcAudioOutcome, VOICE_LANGS,
 };
 pub use housing::{
-    clean_room_slot, set_private_dorm_owner, CleanRoomOutcome, CleanRoomReject, DormReject,
+    set_private_dorm_owner, DormReject,
     SetDormOwnerOutcome,
 };
 pub use intimacy::{

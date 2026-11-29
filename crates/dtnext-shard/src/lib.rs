@@ -191,7 +191,7 @@ use persist::{
 };
 use persist::{
     OP_ADD_PRESET_QUEUE, OP_ASSIGN_CHAR, OP_BATCH_CHANGE_WORK_CHAR, OP_BATCH_REST_CHAR,
-    OP_BUILD_ROOM, OP_BUY_LABOR, OP_CHANGE_BGM, OP_CLEAN_ROOM_SLOT,
+    OP_BUILD_ROOM, OP_BUY_LABOR, OP_CHANGE_BGM, OP_CLEAR_CONSTRUCTION_SLOT,
     OP_COMPLETE_UPGRADE_ROOM, OP_DEGRADE_ROOM, OP_DELETE_PRESET_QUEUE, OP_EDIT_PRESET_QUEUE,
     OP_SET_BUILDING_ASSIST, OP_SET_PRIVATE_DORM_OWNER, OP_SYNC_DATA,
     OP_TEMPLATE_SHOP_BUY, OP_TEMPLATE_SHOP_GET, OP_TRAINING_GROUND_BATTLE_FINISH,
@@ -1290,19 +1290,14 @@ impl ShardWorker {
         player.set_private_dorm_owner_response(slot_id, char_inst_id)
     }
 
-    /// 模块 #2：/building/cleanRoomSlot（先写 WAL，再清空槽位并重算心情档位）。
     fn clean_room_slot(&mut self, uid: &str, now: i64, room_slot_id: &str) -> ShardResult {
-        // 先物化（恢复失败时不要写一条无法重放的 WAL 记录）。
-        self.player_mut(uid).map_err(anyhow_to_shard)?;
-        let payload = serde_json::json!({ "roomSlotId": room_slot_id });
-        let payload = serde_json::to_vec(&payload).unwrap_or_default();
-        self.log_record(now, uid, OP_CLEAN_ROOM_SLOT, &payload);
-        let package = self.resources.package.clone();
-        let player = self
-            .players
-            .get_mut(uid)
-            .expect("player entry was just ensured");
-        player.clean_room_slot_response(now, room_slot_id, package.as_deref())
+        self.commit_prepared_request_checked(
+            uid,
+            now,
+            OP_CLEAR_CONSTRUCTION_SLOT,
+            serde_json::json!({ "roomSlotId": room_slot_id }),
+            |player, package| player.clean_room_slot_response(now, room_slot_id, package),
+        )
     }
 
     /// 模块 #2：/building/settleSale（结算每个房间的全部贸易订单）。
