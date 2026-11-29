@@ -51,7 +51,10 @@ function P:built()
   for _,id in ipairs(self.order) do
     local page=self.byId[id]
     for _,key in ipairs(page.fields or {}) do
-      if not self.alive(self.state[key]) then return false end
+      local widget=self.state[key]
+      -- Buttons are Lua wrappers; Unity liveness applies to their GameObject.
+      if type(widget)=='table' and widget.go then widget=widget.go end
+      if not self.alive(widget) then return false end
     end
     for _,key in ipairs(page.buttons or {}) do
       local buttons=self.state[key]
