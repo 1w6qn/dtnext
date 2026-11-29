@@ -81,6 +81,7 @@ local function discard(root,checked)
 end
 
 function M:Destroy()
+  if M.ClearServerConsoleProbe then M:ClearServerConsoleProbe() end
   discard(nil,true)
   M.visible=false
 end
@@ -117,7 +118,7 @@ end
 
 local function manager() return DTNEXT_MANAGER end
 local CATEGORY_IDS={home={'home','player'},
-  daily={'maa','local-service'},combat={'battle','combat-stats','stronghold-helper','blackstream','runjournal'},
+  daily={'maa','local-service','server-console'},combat={'battle','combat-stats','stronghold-helper','blackstream','runjournal'},
   tools={'network-monitor','friend-login-time','unity-log','postprocess','frame-rate','local-panels'},system={'ui','window','hotkeys','logs'}}
 local CATEGORIES={
   {'home','总览','OVERVIEW'},{'daily','日常','OPERATIONS'},{'combat','战斗','COMBAT'},
@@ -377,6 +378,7 @@ DTNEXT_UI_COMBAT_STATS(M,U,context,pages)
 DTNEXT_UI_MAA(M,U,context,pages)
 DTNEXT_UI_STRONGHOLD(M,U,context,pages)
 DTNEXT_UI_LOCAL(M,U,context,pages)
+DTNEXT_UI_SERVER_CONSOLE(M,U,context,pages)
 pages:register('ui',{name='界面设置',watermark='SYSTEM',section='INTERFACE  ·  界面',
   description='交互与文本刷新分开调度。隐藏面板会停止界面渲染，插件按各自间隔运行。'})
 if WINDOW then pages:register('window',{name='游戏窗口',watermark='WINDOW',section='DISPLAY  ·  窗口大小',
@@ -393,6 +395,11 @@ function M:Refresh(force)
   local mgr=manager(); local snapshot=mgr and mgr:Snapshot()
   local entries=entriesFor(M.category)
   if #entries==0 then entries=entriesFor('home'); M.category='home'; M.selected='home' end
+  if M.selected=='server-console' then
+    local found=false
+    for _,entry in ipairs(entries) do if entry.id==M.selected then found=true; break end end
+    if not found then M.selected=entries[1].id; M.optionPage=0 end
+  end
   local page=pages:get(M.selected)
   local homePage,uiPage,keyPage=M.selected=='home',M.selected=='ui',M.selected=='hotkeys'
   local windowPage=M.selected=='window' and WINDOW
@@ -526,7 +533,10 @@ function M:Recent(n)
 end
 function M:CancelPointer(down) M.drag=nil; M.pointerDown=down~=false end
 function M:SetVisible(value)
-  if not value then M:CancelHotkey(); M:CloseMaaImport(); M.pendingRecruit=nil end
+  if not value then
+    M:CancelHotkey(); M:CloseMaaImport(); M.pendingRecruit=nil
+    if M.ClearServerConsoleProbe then M:ClearServerConsoleProbe() end
+  end
   local opening=value and not M.visible
   M.visible=value; M.drag=nil; M.dirty=true; M.nextRefresh=0; M.nextNetwork=0; M.nextRng=0; M.nextMaa=0; M.nextHome=0; M.nextBlackstream=0
   if opening then

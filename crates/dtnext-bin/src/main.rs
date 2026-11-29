@@ -592,7 +592,7 @@ async fn main() -> anyhow::Result<()> {
     tracing::info!("dtnext ready");
 
     tokio::select! {
-        res = dtnext_net::server::serve(listener, clock, state.clone(), assets, plugin_delivery) => {
+        res = dtnext_net::server::serve(listener, clock, state.clone(), assets, plugin_delivery, cfg.client_lua_console) => {
             res.context("http server failed")?;
         }
         _ = tokio::signal::ctrl_c() => {

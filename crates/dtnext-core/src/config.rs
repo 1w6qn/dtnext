@@ -157,6 +157,9 @@ pub struct Config {
     /// 管理面配置（管理 API + Web 控制台）；缺省不监听，安全默认。
     #[serde(default)]
     pub manage: ManageConfig,
+    /// 允许已连接本机私服的游戏客户端加载内置 Lua 诊断台。
+    #[serde(default)]
+    pub client_lua_console: bool,
 }
 
 /// Public read-only endpoint for a pre-signed declarative catalog.
@@ -396,6 +399,7 @@ impl Default for Config {
             purchase_restrictions: Default::default(),
             log: LogConfig::default(),
             manage: ManageConfig::default(),
+            client_lua_console: false,
         }
     }
 }

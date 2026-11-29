@@ -5,6 +5,8 @@ shards = 0            # 0 = 使用进程可用的逻辑 CPU 数
 auth_mode = "single"
 server_uid = "1"
 dev_secret = "1"
+# 允许本机已连接客户端显示 F8 Lua 诊断台（不影响 WebUI）。
+client_lua_console = true
 major_version = "446"
 
 # 初代危机合约归档：第 1..14 日作战，第 15..21 日仅商店；默认关闭，需要 log_dir。
