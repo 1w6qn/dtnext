@@ -27,6 +27,7 @@ impl ShardWorker {
             payload,
             |player, package| {
                 let package = package.ok_or_else(|| ShardError::internal("内容包未加载，无法处理通宝"))?;
+                let snapshot = dtnext_rules::rlv2::PushSnapshot::capture(&mut player.player);
                 let draw = dtnext_rules::rlv2::copper_command(&mut player.player, package, now, &command)?;
                 let part = player.take_delta_part();
                 let delta = part.as_bytes();
@@ -36,13 +37,13 @@ impl ShardWorker {
                         let divine = serde_json::to_vec(&draw.divine_event_id).map_err(|err| ShardError::internal(err.to_string()))?;
                         let reasons = serde_json::to_vec(&draw.hit_reason).map_err(|err| ShardError::internal(err.to_string()))?;
                         let exchange = serde_json::to_vec(&draw.exchange_info).map_err(|err| ShardError::internal(err.to_string()))?;
-                        response::rlv2_copper_redraw_body(&copper, &divine, &reasons, &exchange, delta)
+                        response::rlv2_copper_redraw_body(None, &copper, &divine, &reasons, &exchange, delta)
                     }
-                    CopperCommand::ConfirmDraw => response::rlv2_copper_confirm_draw_body(delta),
-                    CopperCommand::Change { .. } => response::rlv2_copper_change_body(delta),
-                    CopperCommand::Gild { .. } => response::rlv2_copper_gild_body(delta),
+                    CopperCommand::ConfirmDraw => response::rlv2_copper_confirm_draw_body(None, delta),
+                    CopperCommand::Change { .. } => response::rlv2_copper_change_body(None, delta),
+                    CopperCommand::Gild { .. } => response::rlv2_copper_gild_body(None, delta),
                 };
-                Ok(ShardReply { bytes: Bytes::from(bytes), gzip: false })
+                attach_transition_pushes(ShardReply { bytes: Bytes::from(bytes), gzip: false }, snapshot, &mut player.player, package)
             },
         )
     }
@@ -133,7 +134,7 @@ impl ShardWorker {
                 let changed = player.player.version() != before;
                 let part = player.take_delta_part();
                 Ok((changed, ShardReply {
-                    bytes: Bytes::from(response::rlv2_choose_initial_relic_body(part.as_bytes())),
+                    bytes: Bytes::from(response::rlv2_choose_initial_relic_body(None, part.as_bytes())),
                     gzip: false,
                 }))
             },
@@ -232,7 +233,7 @@ impl ShardWorker {
                 let part = player.take_delta_part();
                 let battle_id_bytes = serde_json::to_vec(&battle_id).unwrap_or_default();
                 Ok((true, ShardReply {
-                    bytes: Bytes::from(response::rlv2_move_and_battle_start_body(
+                    bytes: Bytes::from(response::rlv2_move_and_battle_start_body(None,
                         &battle_id_bytes, part.as_bytes(),
                     )),
                     gzip: false,
@@ -273,7 +274,7 @@ impl ShardWorker {
                 let battle_id_bytes =
                     serde_json::to_vec(&battle_id).unwrap_or_else(|_| b"\"\"".to_vec());
                 Ok(ShardReply {
-                    bytes: Bytes::from(response::rlv2_move_and_battle_start_body(
+                    bytes: Bytes::from(response::rlv2_move_and_battle_start_body(None,
                         &battle_id_bytes,
                         part.as_bytes(),
                     )),
@@ -296,6 +297,7 @@ impl ShardWorker {
             |player, package| {
                 let package = package
                     .ok_or_else(|| ShardError::internal("内容包未加载，无法处理集成战略请求"))?;
+                let snapshot = dtnext_rules::rlv2::PushSnapshot::capture(&mut player.player);
                 let (report, finish) = dtnext_rules::rlv2::battle_finish_with_data(
                     &mut player.player, package, now, data, sky_snapshot,
                 )?;
@@ -330,12 +332,13 @@ impl ShardWorker {
                     final_battle = finish.final_battle, "rlv2 battleFinish"
                 );
                 let part = player.take_delta_part();
-                Ok((payload, ShardReply {
+                let reply = ShardReply {
                     bytes: Bytes::from(response::rlv2_battle_finish_body(
                         &rlv2_push_bytes(&finish.push_messages), part.as_bytes(),
                     )),
                     gzip: false,
-                }))
+                };
+                Ok((payload, attach_transition_pushes(reply, snapshot, &mut player.player, package)?))
             },
             |worker, _, (payload, reply)| {
                 if let Some(store) = worker.store.as_mut() {
@@ -400,28 +403,19 @@ impl ShardWorker {
         now: i64,
         to: &serde_json::Value,
     ) -> ShardResult {
-        let package = self
-            .resources
-            .package
-            .clone()
-            .ok_or_else(|| ShardError::internal("内容包未加载，无法处理集成战略请求"))?;
-        {
-            let player = self.player_mut(uid).map_err(anyhow_to_shard)?;
-            dtnext_rules::rlv2::move_to(&mut player.player, &package, now, to)
-                .map_err(ShardError::from)?;
-        }
-        let payload = serde_json::to_vec(&serde_json::json!({ "to": to })).unwrap_or_default();
-        self.log_record(now, uid, OP_RLV2_MOVE_TO, &payload);
-        tracing::info!(?to, "rlv2 moveTo");
-        let player = self
-            .players
-            .get_mut(uid)
-            .expect("player entry was just ensured");
-        let part = player.take_delta_part();
-        Ok(ShardReply {
-            bytes: Bytes::from(response::rlv2_move_to_body(part.as_bytes())),
-            gzip: false,
-        })
+        self.commit_rlv2_progression_request(
+            uid, now, OP_RLV2_MOVE_TO, serde_json::json!({"to": to}),
+            |player, package| {
+                let version = player.player.version();
+                dtnext_rules::rlv2::move_to(&mut player.player, package, now, to)?;
+                let changed = player.player.version() != version;
+                let part = player.take_delta_part();
+                Ok((changed, ShardReply {
+                    bytes: Bytes::from(response::rlv2_move_to_body(None, part.as_bytes())),
+                    gzip: false,
+                }))
+            },
+        )
     }
 
     /// 模块 #182：/rlv2/selectChoice（场景选项结算；官方响应顶层 items + playerDataDelta）。
@@ -721,7 +715,7 @@ impl ShardWorker {
                 tracing::info!(choice, changed, "rlv2 diceChoice");
                 let part = player.take_delta_part();
                 Ok((changed, ShardReply {
-                    bytes: Bytes::from(response::rlv2_dice_choice_body(part.as_bytes())),
+                    bytes: Bytes::from(response::rlv2_dice_choice_body(None, part.as_bytes())),
                     gzip: false,
                 }))
             },
@@ -748,13 +742,18 @@ impl ShardWorker {
                 }
                 let game_bytes = serde_json::to_vec(&outcome.game).unwrap_or_default();
                 let outer_bytes = serde_json::to_vec(&outer).unwrap_or_default();
+                let push = dtnext_rules::rlv2::newly_unlocked_challenge(
+                    &outcome.theme, &outer_before, &outcome.outer,
+                ).map(|event| rlv2_push_bytes(&[event]));
                 let forced: [&[&str]; 2] = [
                     &["rlv2", "current"],
                     &["rlv2", "outer", outcome.theme.as_str()],
                 ];
                 let part = staged.take_delta_part_with_forced(&forced);
                 Ok((true, ShardReply {
-                    bytes: Bytes::from(response::rlv2_game_settle_body(&game_bytes, &outer_bytes, part.as_bytes())),
+                    bytes: Bytes::from(response::rlv2_game_settle_body(
+                        &game_bytes, &outer_bytes, part.as_bytes(), push.as_deref(),
+                    )),
                     gzip: false,
                 }))
             },
@@ -790,29 +789,17 @@ impl ShardWorker {
 
     /// 商店刷新：direct 立即换货；r2 dice 模式先生成 DICE，待 LEAVE 换货。
     pub(super) fn rlv2_refresh_shop(&mut self, uid: &str, now: i64) -> ShardResult {
-        let package = self
-            .resources
-            .package
-            .clone()
-            .ok_or_else(|| ShardError::internal("内容包未加载，无法处理集成战略请求"))?;
-        let changed = {
-            let player = self.player_mut(uid).map_err(anyhow_to_shard)?;
-            dtnext_rules::rlv2::refresh_shop(&mut player.player, &package, now)
-                .map_err(ShardError::from)?
-        };
-        if changed {
-            self.log_record(now, uid, OP_RLV2_REFRESH_SHOP, &[]);
-        }
-        tracing::info!(changed, "rlv2 refreshShop");
-        let player = self
-            .players
-            .get_mut(uid)
-            .expect("player entry was just ensured");
-        let part = player.take_delta_part();
-        Ok(ShardReply {
-            bytes: Bytes::from(response::rlv2_refresh_shop_body(part.as_bytes())),
-            gzip: false,
-        })
+        self.commit_rlv2_progression_request(
+            uid, now, OP_RLV2_REFRESH_SHOP, serde_json::json!({}),
+            |player, package| {
+                let changed = dtnext_rules::rlv2::refresh_shop(&mut player.player, package, now)?;
+                let part = player.take_delta_part();
+                Ok((changed, ShardReply {
+                    bytes: Bytes::from(response::rlv2_refresh_shop_body(None, part.as_bytes())),
+                    gzip: false,
+                }))
+            },
+        )
     }
 
     /// /rlv2/bankPut：投入 1 源石锭并结算 BankRewards。
@@ -909,7 +896,7 @@ impl ShardWorker {
             player.take_delta_part()
         };
         Ok(ShardReply {
-            bytes: Bytes::from(response::rlv2_confirm_zone_reward_body(part.as_bytes())),
+            bytes: Bytes::from(response::rlv2_confirm_zone_reward_body(None, part.as_bytes())),
             gzip: false,
         })
     }
@@ -1071,7 +1058,7 @@ impl ShardWorker {
             .expect("player entry was just ensured");
         let part = player.take_delta_part();
         Ok(ShardReply {
-            bytes: Bytes::from(response::rlv2_choose_initial_explore_tool_body(
+            bytes: Bytes::from(response::rlv2_choose_initial_explore_tool_body(None,
                 part.as_bytes(),
             )),
             gzip: false,
@@ -1082,10 +1069,11 @@ impl ShardWorker {
         self.commit_prepared_request(uid, now, crate::persist::OP_RLV2_EXPEDITION_CHOICE,
             serde_json::json!({"choice":choice,"leave":leave}), |player, package| {
                 let package = package.ok_or_else(|| ShardError::internal("内容包未加载，无法处理先行一步"))?;
+                let snapshot = dtnext_rules::rlv2::PushSnapshot::capture(&mut player.player);
                 let pushes = dtnext_rules::rlv2::expedition_choice(&mut player.player, package, now, choice, leave).map_err(ShardError::from)?;
                 let pushes = rlv2_optional_push_bytes(&pushes);
                 let part = player.take_delta_part();
-                Ok(ShardReply{bytes:Bytes::from(response::rlv2_expedition_choice_body(1, part.as_bytes(), pushes.as_deref())),gzip:false})
+                attach_transition_pushes(ShardReply{bytes:Bytes::from(response::rlv2_expedition_choice_body(1, part.as_bytes(), pushes.as_deref())),gzip:false}, snapshot, &mut player.player, package)
         })
     }
 
@@ -1093,9 +1081,10 @@ impl ShardWorker {
         self.commit_prepared_request(uid, now, crate::persist::OP_RLV2_CONFIRM_EXPEDITION_RETURN,
             serde_json::json!({}), |player, package| {
                 let package = package.ok_or_else(|| ShardError::unavailable("内容包未加载"))?;
+                let snapshot = dtnext_rules::rlv2::PushSnapshot::capture(&mut player.player);
                 dtnext_rules::rlv2::confirm_expedition_return(&mut player.player, package, now).map_err(ShardError::from)?;
                 let part = player.take_delta_part();
-                Ok(ShardReply{bytes:Bytes::from(response::rlv2_confirm_expedition_return_body(part.as_bytes())),gzip:false})
+                attach_transition_pushes(ShardReply{bytes:Bytes::from(response::rlv2_confirm_expedition_return_body(None, part.as_bytes())),gzip:false}, snapshot, &mut player.player, package)
         })
     }
 
@@ -1110,6 +1099,7 @@ impl ShardWorker {
         self.commit_user_request_checked(uid, now, OP_RLV2_SARKAZ, |staged, package| {
             let package = package.ok_or_else(|| ShardError::unavailable("内容包未加载"))?;
             let state = &mut staged.player;
+            let snapshot = dtnext_rules::rlv2::PushSnapshot::capture(state);
             let (result, encode): (_, fn(Option<&[u8]>, &[u8]) -> Vec<u8>) = match command {
                 Rlv2SarkazCommand::LoseFragment { fragment_index } => (
                     rlv2::lose_fragment(state, package, now, &fragment_index),
@@ -1142,10 +1132,10 @@ impl ShardWorker {
             let pushes = result.map_err(ShardError::from)?;
             let pushes = (!pushes.is_empty()).then(|| rlv2_push_bytes(&pushes));
             let delta = staged.take_delta_part();
-            Ok(ShardReply {
+            attach_transition_pushes(ShardReply {
                 bytes: Bytes::from(encode(pushes.as_deref(), delta.as_bytes())),
                 gzip: false,
-            })
+            }, snapshot, &mut staged.player, package)
         })
     }
 
@@ -1353,13 +1343,14 @@ impl ShardWorker {
             serde_json::json!({}),
             |player, package| {
                 let package = package.ok_or_else(|| ShardError::internal("内容包未加载，无法离开特殊区域"))?;
+                let snapshot = dtnext_rules::rlv2::PushSnapshot::capture(&mut player.player);
                 dtnext_rules::rlv2::leave_special_zone(&mut player.player, package, now)
                     .map_err(ShardError::from)?;
                 let part = player.take_delta_part();
-                Ok(ShardReply {
-                    bytes: Bytes::from(response::rlv2_special_zone_leave_body(part.as_bytes())),
+                attach_transition_pushes(ShardReply {
+                    bytes: Bytes::from(response::rlv2_special_zone_leave_body(None, part.as_bytes())),
                     gzip: false,
-                })
+                }, snapshot, &mut player.player, package)
             },
         )
     }
@@ -1489,6 +1480,41 @@ impl ShardWorker {
             },
         )
     }
+}
+
+pub(super) fn captures_transition(op: u16) -> bool {
+    matches!(op,
+        OP_RLV2_CHOOSE_INITIAL_RELIC | OP_RLV2_CHOOSE_INITIAL_EXPLORE_TOOL |
+        OP_RLV2_FINISH_EVENT | OP_RLV2_MOVE_AND_BATTLE_START | OP_RLV2_MOVE_TO |
+        OP_RLV2_CHOOSE_BATTLE_REWARD | OP_RLV2_FINISH_BATTLE_REWARD | OP_RLV2_SELECT_CHOICE |
+        OP_RLV2_RECRUIT_CHAR | OP_RLV2_RECRUIT_ASSIST_CHAR | OP_RLV2_DICE_CHOICE |
+        OP_RLV2_SHOP_ACTION | OP_RLV2_REFRESH_SHOP | OP_RLV2_CONFIRM_ZONE_REWARD
+    )
+}
+
+/// 把补充推送并入同一个成功响应，状态与日志均不依赖此表现层消息。
+pub(super) fn attach_transition_pushes(
+    mut reply: ShardReply,
+    snapshot: Option<dtnext_rules::rlv2::PushSnapshot>,
+    state: &mut dtnext_state::PlayerState,
+    package: &Package,
+) -> ShardResult {
+    let Some(snapshot) = snapshot else { return Ok(reply) };
+    let additions = snapshot.after(state, package);
+    if additions.is_empty() { return Ok(reply) }
+    let mut body: serde_json::Value = serde_json::from_slice(&reply.bytes)
+        .map_err(|e| ShardError::internal(e.to_string()))?;
+    let target = body.get_mut("pushMessage").and_then(serde_json::Value::as_array_mut);
+    if let Some(existing) = target {
+        for event in additions {
+            if !existing.contains(&event) { existing.push(event); }
+        }
+    } else {
+        body["pushMessage"] = serde_json::Value::Array(additions);
+    }
+    reply.bytes = Bytes::from(serde_json::to_vec(&body)
+        .map_err(|e| ShardError::internal(e.to_string()))?);
+    Ok(reply)
 }
 
 fn rlv2_optional_push_bytes(pushes: &[serde_json::Value]) -> Option<Vec<u8>> {

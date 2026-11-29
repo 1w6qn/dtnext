@@ -1774,7 +1774,7 @@ fn select_choice_inner(
     let carnival = (phantom_node == 128 && super::phantom_battle::drama_id(&current) == 26)
         .then(|| player["property"].clone());
     let divine_applied = theme == "rogue_5" && super::jiyuan_copper::divine_followup(
-        state, pkg, &detail, &mut current, &mut player, choice, now, &event_index,
+        state, pkg, &detail, &mut current, &mut player, choice, now, &event_index, &mut push_messages,
     )?;
     if divine_applied {
         additional_rewards.clear();

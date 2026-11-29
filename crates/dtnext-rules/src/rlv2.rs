@@ -9,6 +9,9 @@ use crate::rlv2_pools::{PoolKind, RunPoolConfig};
 use crate::workshop_synth::{SeededRng, WorkshopRng};
 use crate::RuleError;
 
+mod push;
+pub use push::{PushSnapshot, newly_unlocked_challenge};
+
 pub(crate) mod blackstream;
 use blackstream::{
     bands as blackstream_bands,

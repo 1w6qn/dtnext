@@ -169,7 +169,7 @@ pub(super) fn reroll_coins(
     pool: &str,
     rng: &mut SeededRng,
     now: i64,
-) -> Result<(), RuleError> {
+) -> Result<Vec<String>, RuleError> {
     let module = document(pkg, "Copper").ok_or_else(|| RuleError::internal("通宝内容缺失"))?;
     let coins = records(&module, "CopperData");
     let bag = current["module"]["copper"]["bag"]
@@ -189,12 +189,12 @@ pub(super) fn reroll_coins(
         gained.push(id);
     }
     current["player"] = player.take();
-    for id in gained {
+    for id in &gained {
         coin_gained(state, pkg, &coins, current, id, now)?;
     }
     *player = current["player"].take();
     crate::rlv2::jiyuan_combat::update_copper_owned(pkg, current);
-    Ok(())
+    Ok(gained.into_iter().map(str::to_owned).collect())
 }
 
 pub(in crate::rlv2) fn jump(

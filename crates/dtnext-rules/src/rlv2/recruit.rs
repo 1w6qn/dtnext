@@ -1586,6 +1586,7 @@ fn recruit_assist_char_inner(
         .cloned()
         .unwrap_or_default();
     let troop_index = next_troop_inst(state, &troop_chars)?;
+    let mut pushes = Vec::new();
     if current["game"]["theme"].as_str() == Some("rogue_6") {
         current["inventory"] = inventory;
         let upgrade = result["isUpgrade"].as_bool() == Some(true);
@@ -1595,6 +1596,8 @@ fn recruit_assist_char_inner(
             ticket["id"].as_str().unwrap_or_default(),
             upgrade,
             &mut result,
+            &troop_index.to_string(),
+            &mut pushes,
         );
         inventory = current["inventory"].take();
     }
@@ -1669,7 +1672,6 @@ fn recruit_assist_char_inner(
         }
         super::caerula_archive::record_roster(state, pkg, &current["troop"]["chars"])?;
     }
-    let mut pushes = Vec::new();
     super::training_effects::after_recruit(state, pkg, &mut current, &mut player, &result, now, &mut pushes)?;
     if current["module"] != module_before {
         state.set_value(&["rlv2", "current", "module"], current["module"].clone())?;
@@ -3030,6 +3032,7 @@ fn recruit_char_inner(
         Some(inst) => inst,
         None => next_troop_inst(state, &troop_chars)?.to_string(),
     };
+    let mut pushes = Vec::new();
     if current["game"]["theme"].as_str() == Some("rogue_6") {
         current["inventory"] = inventory;
         super::blackstream_relics::bind_recruit(
@@ -3038,6 +3041,8 @@ fn recruit_char_inner(
             ticket["id"].as_str().unwrap_or_default(),
             upgrade,
             &mut result,
+            &troop_no,
+            &mut pushes,
         );
         inventory = current["inventory"].take();
     }
@@ -3099,7 +3104,6 @@ fn recruit_char_inner(
         }
         super::caerula_archive::record_roster(state, pkg, &current["troop"]["chars"])?;
     }
-    let mut pushes = Vec::new();
     if !custom_only {
         super::training_effects::after_recruit(
             state,

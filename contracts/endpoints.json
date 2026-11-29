@@ -26054,6 +26054,12 @@
       "auth": true,
       "response_layout": {
         "fields": [
+          {
+            "name": "push_message",
+            "wire": "pushMessage",
+            "kind": "optional-json",
+            "source": "compat"
+          },
           { "name": "copper", "kind": "json" },
           { "name": "divine_event_id", "wire": "divineEventId", "kind": "json" },
           { "name": "hit_reason", "wire": "hitReason", "kind": "json" },
@@ -26078,7 +26084,13 @@
       "body": { "mode": "optional-object", "fields": [] },
       "handler": "rlv2-copper-confirm-draw",
       "auth": true,
-      "response_layout": { "fields": [{ "name": "playerDataDelta", "kind": "delta" }] }
+      "response_layout": { "fields": [
+          {
+            "name": "push_message",
+            "wire": "pushMessage",
+            "kind": "optional-json",
+            "source": "compat"
+          },{ "name": "playerDataDelta", "kind": "delta" }] }
     },
     {
       "service": "rlv2/copper/change",
@@ -26101,7 +26113,13 @@
       },
       "handler": "rlv2-copper-change",
       "auth": true,
-      "response_layout": { "fields": [{ "name": "playerDataDelta", "kind": "delta" }] }
+      "response_layout": { "fields": [
+          {
+            "name": "push_message",
+            "wire": "pushMessage",
+            "kind": "optional-json",
+            "source": "compat"
+          },{ "name": "playerDataDelta", "kind": "delta" }] }
     },
     {
       "service": "rlv2/copper/gild",
@@ -26124,7 +26142,13 @@
       },
       "handler": "rlv2-copper-gild",
       "auth": true,
-      "response_layout": { "fields": [{ "name": "playerDataDelta", "kind": "delta" }] }
+      "response_layout": { "fields": [
+          {
+            "name": "push_message",
+            "wire": "pushMessage",
+            "kind": "optional-json",
+            "source": "compat"
+          },{ "name": "playerDataDelta", "kind": "delta" }] }
     },
     {
       "service": "rlv2/confirmPredict",
@@ -26305,6 +26329,12 @@
       "response_layout": {
         "fields": [
           {
+            "name": "push_message",
+            "wire": "pushMessage",
+            "kind": "optional-json",
+            "source": "compat"
+          },
+          {
             "name": "playerDataDelta",
             "kind": "delta"
           }
@@ -26341,6 +26371,12 @@
       "auth": true,
       "response_layout": {
         "fields": [
+          {
+            "name": "push_message",
+            "wire": "pushMessage",
+            "kind": "optional-json",
+            "source": "compat"
+          },
           {
             "name": "playerDataDelta",
             "kind": "delta"
@@ -26542,6 +26578,12 @@
       "response_layout": {
         "fields": [
           {
+            "name": "push_message",
+            "wire": "pushMessage",
+            "kind": "optional-json",
+            "source": "compat"
+          },
+          {
             "name": "battle_id",
             "wire": "battleId",
             "kind": "json",
@@ -26584,6 +26626,12 @@
       "auth": true,
       "response_layout": {
         "fields": [
+          {
+            "name": "push_message",
+            "wire": "pushMessage",
+            "kind": "optional-json",
+            "source": "compat"
+          },
           {
             "name": "playerDataDelta",
             "kind": "delta"
@@ -27006,6 +27054,12 @@
       "response_layout": {
         "fields": [
           {
+            "name": "push_message",
+            "wire": "pushMessage",
+            "kind": "optional-json",
+            "source": "compat"
+          },
+          {
             "name": "playerDataDelta",
             "kind": "delta"
           }
@@ -27042,7 +27096,7 @@
       "body": {"mode":"optional-object","fields":[]},
       "handler": "rlv2-confirm-expedition-return",
       "auth": true,
-      "response_layout": {"fields":[{"name":"playerDataDelta","kind":"delta"}]}
+      "response_layout": {"fields":[{"name":"push_message","wire":"pushMessage","kind":"optional-json","source":"compat"},{"name":"playerDataDelta","kind":"delta"}]}
     },
     {
       "service": "rlv2/normal/refreshMission",
@@ -27224,6 +27278,12 @@
           {
             "name": "playerDataDelta",
             "kind": "delta"
+          },
+          {
+            "name": "push_message",
+            "wire": "pushMessage",
+            "kind": "optional-json",
+            "source": "compat"
           }
         ]
       },
@@ -27373,6 +27433,12 @@
       "auth": true,
       "response_layout": {
         "fields": [
+          {
+            "name": "push_message",
+            "wire": "pushMessage",
+            "kind": "optional-json",
+            "source": "compat"
+          },
           {
             "name": "playerDataDelta",
             "kind": "delta"
@@ -27525,6 +27591,12 @@
       "auth": true,
       "response_layout": {
         "fields": [
+          {
+            "name": "push_message",
+            "wire": "pushMessage",
+            "kind": "optional-json",
+            "source": "compat"
+          },
           {
             "name": "playerDataDelta",
             "kind": "delta"
@@ -30174,6 +30246,12 @@
       "auth": true,
       "response_layout": {
         "fields": [
+          {
+            "name": "push_message",
+            "wire": "pushMessage",
+            "kind": "optional-json",
+            "source": "compat"
+          },
           { "name": "playerDataDelta", "kind": "delta" }
         ]
       }

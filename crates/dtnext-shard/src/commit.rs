@@ -360,7 +360,13 @@ impl ShardWorker {
             |staged, package| {
                 let package = package
                     .ok_or_else(|| ShardError::internal("内容包未加载，无法处理集成战略请求"))?;
-                action(staged, package)
+                let snapshot = crate::rlv2::captures_transition(op)
+                    .then(|| dtnext_rules::rlv2::PushSnapshot::capture(&mut staged.player)).flatten();
+                let (changed, reply) = action(staged, package)?;
+                let reply = if changed {
+                    crate::rlv2::attach_transition_pushes(reply, snapshot, &mut staged.player, package)?
+                } else { reply };
+                Ok((changed, reply))
             },
             |worker, _, (changed, reply)| {
                 if changed {

@@ -391,4 +391,20 @@ TOP 遗留（按优先级）：
 - `rlv2VehicleRandMove { }`：内容表 `IsRandomMove` 载具成功抵达后随网格移动响应发送；走路、普通载具、未完成移动不发送。实际落点依旧由 delta 表达。
 - `rlv2GotNodeBuoy { id }`：新布置的特殊气泡随进层或剧情揭示响应发送，`id` 是气泡资源 ID，不是地图索引。剧情原地揭示同时发送 `rlv2NodeChange { nodeList }`；已有相同附件不重发。
 - 零件损毁／切回步行、再生／随机获得、超载提示等随触发它们的跨层、招募、场景或缓存领取响应发送。容量本身走 delta，不发 RL04 的负荷提示。网格空步、零步确认和派遣仅在有推送时带可选 `pushMessage`。先行一步的零件奖励继续在归队面板展示，超载仍有独立提示。
-- 探险者死亡保留原剧情状态，不发送客户端未注册的 `rlv2BattleEventSimple`；客户端的 `rlv2BattleEventSimpleEvilTemple` 属于 RL05，不能代用。WAL 不新增事件或格式，重放不对客户端投递历史弹窗。
+- 探险者死亡保留原剧情状态，不将探险者死亡冒充 `rlv2BattleEventSimple` 或 RL05 的 `rlv2BattleEventSimpleEvilTemple`；PC 2.7.91 已注册这两种消息，但尚未核实对应战斗事件。WAL 不新增事件或格式，重放不对客户端投递历史弹窗。
+
+
+## PC 2.7.91 集成战略 PushMessage 补充
+
+| 成功请求内发生的状态变化 | 响应推送 |
+| --- | --- |
+| 萨卡兹新增思绪片段；背包上限实际增加 | `rlv2GotRandFragment {fragmentList:[{id,instId,weight,value}]}`；`rlv2LevelUpMaxWeight {count}` |
+| 干员获得或失去增益；队伍获得增益；临时雇佣干员入队 | `rlv2GotCharBuff {charList,buffId}`、`rlv2LoseCharBuff {charList}`、`rlv2GotSquadBuff {idList}`、`rlv2MercenaryJoin {charIdList}` |
+| 干员因旅行、秉烛或导引等专用派遣离开队伍；当前商店实际换货 | `rlv2Travel {charList,type}`；`rlv2ShopRefresh {}`，水月骰子刷新须等骰子结算成功换货 |
+| 界园离开岁兽残识；增加怒意或转为同组平息形态；代理人随机替换通宝 | `rlv2LeaveSkyZone {}`、`rlv2GotWrath {id}`、`rlv2PacifyWrath {cost,gain}`、`rlv2GotRandCopper {id}` |
+| 界园投钱结果产生额外弹出、兑换或同一吉凶等级 | `rlv2DrawCopperExtra`、`rlv2DrawCopperExchange`、`rlv2DrawCopperAllLuckyLevel`，均为 `{count}` |
+| 黑流树海收藏品实际为某干员新增标记（即刻或招募时）；结算后新增可进入的挑战 | `rlv2RelicAssignCharBuff {relicId,instIds}`；`rlv2UnlockChallenge {topicId,unlockChallengesList}` |
+
+- 片段、上限、干员增益移除的字段采用实况或客户端 DTO；其他新增触发点来自现有结算规则和对应 DTO，尚未在 PC 客户端逐项实机验证。
+- 推送和触发它的状态 delta 同响应返回，失败、无变化、WAL 重放不补发，也不写入存档。挑战已解锁到已完成不等于再次解锁。
+- 注册表共 **38** 个集成战略路径，服务端目前 **34** 个有发送代码。剩余 `rlv2BattleEventSimple`、`rlv2BattleEventSimpleEvilTemple` 缺少已核实的战斗事件输入；`rlv2FinishRelicMission` 依赖界园残识的 `node_finish_all_reward` 结算；`rlv2ItemRandMultiply` 依赖界园藏品 `rogue_5_relic_res_2` 的 `item_rand_multiply` 资源结算。后两条游戏机制尚未接线，不发不带真实效果的提示。旧常量 `rlv2TraderReturn` 不在 PC 2.7.91 注册表内。
