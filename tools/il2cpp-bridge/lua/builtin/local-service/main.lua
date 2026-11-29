@@ -80,6 +80,61 @@ function M:configure(options)
   if self.enabled and port~=self.options.port then self:disable() end
   self.options=options; self.endpoint='http://127.0.0.1:'..port
 end
+-- 纯本地登录没有官方 SDK uid，原生 HandleMessage 的通知队列会拒绝入队。
+-- 保留原处理器，仅在同一已同步的本机档上借用原生绘制组件；不改 SDK 身份或发奖状态。
+local medalScenes={home=true,building=true,battle_finish=true}
+local function needsLocalMedalToast(self)
+  if not self.enabled or not self.synced or not self.localLicense then return false end
+  local sdkUid=CS.U8.SDK.U8SDKInterface.Instance.uid
+  return sdkUid==nil or sdkUid==''
+end
+function M:receiveStoryMedalToasts(messages)
+  if not needsLocalMedalToast(self) then return end
+  if B.get(B.get(self.owner,'networkConfig'),'gameServerUrl')~=self.endpoint then return end
+  for i=0, B.get(messages,'Count',0)-1 do
+    local ids=B.get(messages[i],'idList')
+    for j=0, B.get(ids,'Count',0)-1 do
+      local id=ids[j]
+      if type(id)=='string' and id:sub(1,12)=='medal_story_' and not self.storyMedalsShown[id] then
+        self.storyMedalsPending[id]=self.storyMedalsPending[id] or B.clock()+45
+      end
+    end
+  end
+end
+function M:drawStoryMedalToasts()
+  if not self.storyMedalsPending or not next(self.storyMedalsPending) then return end
+  if not needsLocalMedalToast(self) or not self.ready or
+    B.get(B.get(self.owner,'networkConfig'),'gameServerUrl')~=self.endpoint then
+    self.storyMedalsPending={}; return
+  end
+  local now=B.clock()
+  local ids={}
+  for id,deadline in pairs(self.storyMedalsPending) do
+    if now>=deadline then self.storyMedalsPending[id]=nil else ids[#ids+1]=id end
+  end
+  local T=CS.Torappu
+  if #ids==0 or not medalScenes[T.GameFlowController.currentScene] or
+    T.GameFlowController.isTransiting or T.UI.UIPageController.isTransiting then return end
+  table.sort(ids)
+  local list=CS.System.Collections.Generic.List(T.MedalPerData)()
+  local shown={}
+  for _,id in ipairs(ids) do
+    local def=T.MedalDB.instance:GetMedalDataById(id)
+    if not def or def.template~='CharStoryUnlock' then self.storyMedalsPending[id]=nil
+    elseif T.UI.MedalUtil.CheckIfMedalAchieved(id) then list:Add(def); shown[#shown+1]=id end
+  end
+  if list.Count==0 then return end
+  T.UI.UINotification.MedalToast(list,0,5)
+  for _,id in ipairs(shown) do self.storyMedalsPending[id]=nil; self.storyMedalsShown[id]=true end
+end
+function M:installStoryMedalHook()
+  self.storyMedalsPending={}; self.storyMedalsShown={}
+  local code,err=dtnext.trace_hook('Torappu.UI','MedalToastTrigger','HandleMessage',1,true,function(messages)
+    local ok,failure=pcall(self.receiveStoryMedalToasts,self,messages)
+    if not ok then self.storyMedalToastError=tostring(failure) end
+  end,true)
+  if code then self.hooks[#self.hooks+1]=code else self.storyMedalToastError=err end
+end
 function M:enable()
   if self.enabled then return end
   self.enabled=true; self.error=nil; self.phase='preparing'
@@ -126,6 +181,8 @@ function M:enable()
       self.localLicense=true
     end,'LoginNativeLicense')
     self:route()
+    local toastOk,toastError=pcall(self.installStoryMedalHook,self)
+    if not toastOk then self.storyMedalToastError=tostring(toastError) end
   end)
   if not ok then
     self.enabled=false; self.error=tostring(err); self.phase='error'
@@ -137,6 +194,8 @@ end
 function M:update()
   if not self.enabled then return end
   self:guard(self.route)
+  local ok,err=pcall(self.drawStoryMedalToasts,self)
+  if not ok then self.storyMedalsPending={}; self.storyMedalToastError=tostring(err) end
 end
 function M:checkRouteOwnership()
   if not self.applied then return true end
@@ -153,6 +212,7 @@ function M:disable()
   if self.loginStarted then error('本地会话已开始；请正常退出客户端后切换服务，避免混用登录态',0) end
   self:checkRouteOwnership()
   self.enabled=false; self.ready=false
+  self.storyMedalsPending=nil; self.storyMedalsShown=nil; self.storyMedalToastError=nil
   local errors={}
   for i=#self.hooks,1,-1 do
     local ok,result,err=pcall(dtnext.trace_unhook,self.hooks[i])
@@ -176,6 +236,7 @@ end
 function M:state()
   return {enabled=self.enabled,installed=self.installed,ready=self.ready==true,phase=self.phase,
     endpoint=self.endpoint or 'http://127.0.0.1:8443',synced=self.synced==true,
-    localIdentity=true,localLicense=self.localLicense==true,resourceRoutesChanged=false,error=self.error}
+    localIdentity=true,localLicense=self.localLicense==true,resourceRoutesChanged=false,error=self.error,
+    storyMedalToastError=self.storyMedalToastError}
 end
 return B.register(M)

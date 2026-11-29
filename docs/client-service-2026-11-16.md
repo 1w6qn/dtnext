@@ -59,6 +59,8 @@ pwsh -NoProfile -File scripts/start-client.ps1 -Mode Official
 
 服务就绪、游戏进程已启动和客户端已完成登录是不同状态。仅在排查接入时查看 `game_state.localService` 的 phase、synced、endpoint、error 以及服务日志，不把完整进大厅检查设为每次启动的附加步骤。
 
+密录首次授章仍由服务端发送 `medalFinish`。无官服 SDK 身份的本机登录无法把此提示放进原生队列；本机接入插件仅在当前存档确认章已获得后，用原生组件显示密录章提示。切回官服不启用该补偿，不改 SDK 身份或授章记录。
+
 管理凭据从本次生成配置定位，勿将 token 或完整认证抓包写入公开记录。切回官服保留其它插件配置，必要时从 `backups/` 找回原配置。
 
 旧接入实验、实机结论与证据位置见[历史快照](archive/common-docs-2026-11-17/client-service-2026-11-16.md)。
