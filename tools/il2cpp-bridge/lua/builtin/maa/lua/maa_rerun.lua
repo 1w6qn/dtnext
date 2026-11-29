@@ -142,7 +142,7 @@ local function battlePlan(j,plan,data)
         if candidates[id]==nil then
           unique=unique+1
           if unique>256 then fail('复刻任务候选关卡超过安全上限') end
-          local selection=resolve(j,id,saved)
+          local selection=not (j.failedStages and j.failedStages[id]) and resolve(j,id,saved)
           candidates[id]=selection and {selection=selection,ids={},specific=0} or false
         end
         local c=candidates[id]
@@ -357,6 +357,13 @@ local function step(j)
     end
     F.tick(f)
     if f.status=='running' then return end
+    if f.status=='defeat' then
+      j.failedStages=j.failedStages or {}
+      j.failedStages[f.stageId]=true
+      j.defeats=(j.defeats or 0)+1
+      j.message='已跳过未获胜关卡 '..f.stageId..'，继续核对其他任务与可领奖励'
+      j.fight=nil; j.previous=nil; nextPhase(j,'plan',20); return
+    end
     if f.status~='completed' then fail(f.message or '复刻活动原生代理失败') end
     j.battles=j.battles+1
     nextPhase(j,'progress',8)
@@ -471,6 +478,7 @@ local function step(j)
   j.message=t>=j.playEnd and '活动关卡已关闭；剩余任务无法推进'
     or j.battles>=99 and '达到单次 99 场上限，未开启下一场'
     or cost and '现有理智不足或无法核实；未使用药剂或源石'
+    or (j.defeats and '已跳过未获胜关卡；剩余任务需要手动完成或重新录制代理')
     or '剩余任务没有可用原生代理，或需要解锁、手动首通或特殊玩法'
 end
 function R.tick(j)
@@ -481,7 +489,7 @@ function R.tick(j)
 end
 function R.view(j)
   return j and {status=j.status,phase=j.phase,activityId=j.activityId,name=j.name,
-    remaining=j.remaining,claimed=j.claimed,battles=j.battles,message=j.message,
+    remaining=j.remaining,claimed=j.claimed,battles=j.battles,defeats=j.defeats,message=j.message,
     stageId=j.fight and j.fight.stageId} or {status='idle'}
 end
 DTNEXT_MAA_RERUN=R
