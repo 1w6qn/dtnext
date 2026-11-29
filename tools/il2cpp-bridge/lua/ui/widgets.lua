@@ -77,7 +77,10 @@ local function bind(M)
     value=tostring(value or '')
     if target.text~=value then target.text=value; M.textWrites=M.textWrites+1 end
   end
-  local function active(target,value) if target.activeSelf~=value then target:SetActive(value) end end
+  local function active(target,value)
+    local show=not not value
+    if target.activeSelf~=show then target:SetActive(show) end
+  end
   -- 罗德岛终端配色：近黑底、白字、黄色强调，蓝色为主操作，红色仅用于异常。
   local PALETTE={bg={.071,.071,.071,.97},header={.035,.035,.035,1},sidebar={.094,.094,.094,1},
     surface={.11,.11,.11,1},terminal={.043,.043,.043,1},control={.165,.165,.165,1},tab={.137,.137,.137,1},

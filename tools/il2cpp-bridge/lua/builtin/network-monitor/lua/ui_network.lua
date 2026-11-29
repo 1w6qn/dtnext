@@ -59,7 +59,6 @@ function DTNEXT_UI_NETWORK(M,U,C,pages)
     active(M.networkToggle.go,M.selected=='network-monitor')
     text(M.networkToggle.label,records and '网络设置' or '查看记录')
     active(M.networkSummaryText.gameObject,records)
-    active(M.networkDetailText.gameObject,records and M.networkDetailSeq~=nil)
     for _,b in ipairs({M.networkClear,M.networkHar,M.networkJson,M.networkBack}) do active(b.go,records) end
     local showPath=records and M.networkDetailSeq==nil
     active(M.networkPath.gameObject,showPath)
@@ -67,6 +66,10 @@ function DTNEXT_UI_NETWORK(M,U,C,pages)
     local path=exportDirectory()
     text(M.networkPath,compact(M.networkPathError or ('导出目录：'..(path~='' and path or '默认')),110))
     local cache=M.networkCache or {}; local entries=cache.entries or {}
+    -- Empty state and selected detail share the same panel. Resolve visibility once.
+    local showDetail=records and (M.networkDetailSeq~=nil or #entries==0)
+    active(M.networkDetailText.gameObject,showDetail)
+    active(M.networkDetailBox.gameObject,showDetail)
     local export=cache.export or {}
     local tcpCapture=cache.tcpCapture or {}; local warnings=tcpCapture.warnings or {}
     local partial=cache.installErrors and #cache.installErrors>0 and ('部分采集不可用：'..table.concat(cache.installErrors,'; ')) or nil
@@ -108,7 +111,6 @@ function DTNEXT_UI_NETWORK(M,U,C,pages)
       end
       text(M.detailStatus,status)
       if not M.networkDetailSeq and #entries==0 then
-        active(M.networkDetailText.gameObject,true)
         text(M.networkDetailText,cache.enabled and '等待客户端的 HTTP 请求或 TCP 消息…'
           or '启用网络插件后开始监控。默认只记录元数据；HTTP 正文与不脱敏的 TCP 原始正文分别按需开启。')
       elseif M.networkDetailSeq then
@@ -153,7 +155,6 @@ function DTNEXT_UI_NETWORK(M,U,C,pages)
         else text(M.networkDetailText,'该记录暂不可用，请返回列表。') end
       end
     end
-    active(M.networkDetailBox.gameObject,M.networkDetailText.gameObject.activeSelf)
   end
   local function reset() M.networkMode='records'; M.networkDetailSeq=nil; M.networkDetail=nil; M.nextNetwork=0 end
   reset()
