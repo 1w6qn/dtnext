@@ -4069,6 +4069,9 @@ pub fn save_battle_replay(
     battle_id: &str,
     replay: &str,
 ) -> Result<Option<String>, RuleError> {
+    if replay.trim().is_empty() {
+        return Err(RuleError::bad_request("无法保存空战斗录像"));
+    }
     let Some(stage_id) = replay_stage_for_battle(state, battle_id) else {
         return Ok(None);
     };

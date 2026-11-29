@@ -197,6 +197,37 @@ fn repair_records(root: &mut Map<String, Value>) {
     }
 }
 
+fn repair_replay_flags(root: &mut Map<String, Value>) {
+    let hidden = root
+        .get("dnExt")
+        .and_then(|ext| ext.pointer("/battle/replays"))
+        .and_then(Value::as_object);
+    let Some(dungeon) = root.get("dungeon").and_then(Value::as_object) else {
+        return;
+    };
+    let Some(stages) = dungeon.get("stages").and_then(Value::as_object) else {
+        return;
+    };
+    let has_replay = |map: Option<&Map<String, Value>>, id: &str| {
+        map.and_then(|map| map.get(id))
+            .and_then(Value::as_str)
+            .is_some_and(|replay| !replay.trim().is_empty())
+    };
+    let dangling: Vec<_> = stages
+        .iter()
+        .filter(|(id, stage)| {
+            stage["hasBattleReplay"].as_i64() == Some(1)
+                && !has_replay(hidden, id)
+        })
+        .map(|(id, _)| id.clone())
+        .collect();
+    if let Some(dungeon) = root.get_mut("dungeon") {
+        for id in dangling {
+            dungeon["stages"][id]["hasBattleReplay"] = json!(0);
+        }
+    }
+}
+
 fn repair_birthday(status: &mut Map<String, Value>) {
     let Some(birthday) = status.get("birthday").filter(|value| !value.is_null()) else {
         return;
@@ -409,6 +440,7 @@ pub fn prepare(
     repair_records(root);
     references::repair(root, package);
     repair_completed_training(root);
+    repair_replay_flags(root);
     let mut originals = Map::new();
     changes(Some(&original), &repaired, "", &mut originals);
     if originals.is_empty() {
