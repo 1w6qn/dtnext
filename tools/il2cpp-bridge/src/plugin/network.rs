@@ -227,6 +227,9 @@ impl Store {
                     bail!("duplicate retained request id");
                 }
                 let raw_url = p["url"].as_str().context("request url is required")?;
+                if dtnext_core::ops_gold::is_credential_path(raw_url) {
+                    return Ok(json!({"accepted":false,"reason":"sensitive_route"}));
+                }
                 let url = if raw_url.len() > MAX_URL {
                     "[omitted: URL exceeds limit]".into()
                 } else {

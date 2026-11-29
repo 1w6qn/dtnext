@@ -366,7 +366,7 @@ async fn issue_gold_grant<B: Backend>(
     }
     grants.insert(token.clone(), GoldGrant {uid: uid.to_owned(), expires: now + GOLD_GRANT_TTL, prepared: None});
     tracing::info!(uid, request_id=rid, "issued scoped console gold grant");
-    Ok(json_ok(rid, json!({"code": format!("{game_port}.{manage_port}.{token}"), "expiresIn": 300})))
+    Ok(json_ok(rid, json!({"grantToken": format!("{game_port}.{manage_port}.{token}"), "expiresIn": 300})))
 }
 
 async fn use_gold_grant<B: Backend>(

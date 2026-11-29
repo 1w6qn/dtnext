@@ -208,7 +208,8 @@ async fn handle(
     clock: Clock,
     state: Arc<ServerState>,
 ) -> Result<Response<Full<Bytes>>, Infallible> {
-    if is_account_capture_path(req.uri().path())
+    if dtnext_core::ops_gold::is_credential_path(req.uri().path())
+        || is_account_capture_path(req.uri().path())
         || req.uri().path().starts_with("/pay/external/")
         || req.uri().path() == "/pay/createOrder"
         || matches!(req.uri().path(), "/pixelArt/review" | "/activity/arkhub/getPixelArt" | "/activity/arkhub/pixel")
