@@ -7099,6 +7099,11 @@ impl ShardWorker {
             ControlRequest::ReadPartition { uid, key, reply } => {
                 let _ = reply.send(self.control_read_partition(&uid, &key));
             }
+            ControlRequest::OperatorMail { uid, now, operation, request_id, reply } => {
+                if !reply.is_closed() {
+                    let _ = reply.send(self.control_operator_mail(&uid, now, operation, &request_id));
+                }
+            }
             ControlRequest::ImportSave { uid, body, mode, reply } => {
                 if !reply.is_closed() {
                     let _ = reply.send(self.control_import_save(&uid, &body, mode));
@@ -7139,6 +7144,9 @@ impl ShardWorker {
     /// 快照/WAL 加载与重放）；Phase 2 若要做全量巡检，应换成不改 LRU 的只读枚举。
     fn control_player_meta(&mut self, uid: &str) -> ControlResult {
         validate_control_token(uid, "uid")?;
+        if !self.known_player(uid).map_err(|err| ControlError::new(err.to_string()))? {
+            return Ok(ControlReply::PlayerMeta(None));
+        }
         let player = self
             .player_mut(uid)
             .map_err(|err| ControlError::new(format!("load player {uid}: {err:#}")))?;
@@ -7155,6 +7163,9 @@ impl ShardWorker {
     fn control_read_partition(&mut self, uid: &str, key: &str) -> ControlResult {
         validate_control_token(uid, "uid")?;
         validate_control_token(key, "partition key")?;
+        if !self.known_player(uid).map_err(|err| ControlError::new(err.to_string()))? {
+            return Ok(ControlReply::Partition(None));
+        }
         let player = self
             .player_mut(uid)
             .map_err(|err| ControlError::new(format!("load player {uid}: {err:#}")))?;
@@ -7167,6 +7178,16 @@ impl ShardWorker {
             return Err(ControlError::new("partition too large"));
         }
         Ok(ControlReply::Partition(Some(out)))
+    }
+
+    fn known_player(&self, uid: &str) -> Result<bool> {
+        if self.players.contains_key(uid) {
+            return Ok(true);
+        }
+        match self.store.as_ref() {
+            Some(store) => store.has_player(uid),
+            None => Ok(false),
+        }
     }
 
     /// 取玩家；不存在则从状态库或种子物化，并重放尾部 WAL。

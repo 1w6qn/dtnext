@@ -6,6 +6,7 @@
   <title>DoctorateNext · 管理控制台</title>
   <link rel="stylesheet" href="/console/static/console.css">
   <script src="/console/static/modules.js" defer></script>
+  <script src="/console/static/player-mail.js" defer></script>
   <script src="/console/static/console.js" defer></script>
 </head>
 <body>
@@ -183,6 +184,31 @@
               </div>
             </aside>
           </div>
+            <section class="panel module-panel" id="operatorMail" aria-labelledby="operatorMailTitle" hidden>
+              <div class="panel-head"><h2 id="operatorMailTitle">玩家邮件</h2><button type="button" id="mailRefresh">刷新</button></div>
+              <p id="mailStatus" class="muted module-hint" role="status"></p>
+              <div id="mailRows" class="mail-rows"></div>
+              <div class="module-switch actions">
+                <button type="button" id="mailPrev" disabled>上一页</button>
+                <button type="button" id="mailNext" disabled>下一页</button>
+              </div>
+              <details id="mailCompose" class="mail-compose" hidden>
+                <summary>撰写定向邮件／补发道具</summary>
+                <form id="mailForm">
+                  <label for="mailSubject">标题</label><input id="mailSubject" required maxlength="80">
+                  <label for="mailContent">正文</label><textarea id="mailContent" rows="4" maxlength="2000"></textarea>
+                  <label for="mailDays">有效天数</label><input type="number" id="mailDays" min="1" max="90" value="30" required>
+                  <label for="mailItems">附件（可选）</label>
+                  <textarea id="mailItems" rows="3" maxlength="1200" placeholder="每行 物品ID 数量，例如 4001 1000"></textarea>
+                  <p class="muted">附件按内容包校验，玩家领取后才入账。物品 ID 可在「游戏内容」查询。</p>
+                  <button class="primary" type="submit" id="mailPreview">预览邮件</button>
+                </form>
+                <div id="mailRetry" hidden>
+                  <p class="muted">上次发送未收到回执，重试会沿用同一发送编号，不会重复发放。</p>
+                  <button type="button" id="mailRetryBtn">重试同一封邮件</button>
+                </div>
+              </details>
+            </section>
         </section>
 
         <section class="page" id="capture" aria-labelledby="captureTitle" hidden>

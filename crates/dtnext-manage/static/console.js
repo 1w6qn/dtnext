@@ -10,6 +10,7 @@ const state = {
   playerRequest: 0,
   partitionRequest: 0,
   uid: null,
+  readonly: null,
 };
 const capture = {
   paused: false,
@@ -46,6 +47,7 @@ async function request(path, options = {}) {
   signal.throwIfAborted();
   if (response.ok && payload?.ok) return payload.data;
   const error = new Error(payload?.error?.msg || "请求失败（HTTP " + response.status + "）");
+  error.code = payload?.error?.code;
   error.auth = response.status === 401 || payload?.error?.code === "ADMIN_FORBIDDEN_CSRF";
   throw error;
 }
@@ -233,6 +235,8 @@ function renderOverview(overview) {
   $("cardStore").className = overview.storeDegraded ? "warn" : "ok";
   setText("uptime", formatUptime(overview.uptimeSec));
   setText("readonlyText", overview.readonly ? "只读" : "可写");
+  state.readonly = overview.readonly;
+  syncMailCompose();
   $("saveImportForm").hidden = overview.readonly;
   $("saveImportReadonly").hidden = !overview.readonly;
   setText("shardCount", "共 " + numberFormat.format(overview.shardCount) + " 个分片");
@@ -354,6 +358,7 @@ function closePlayer(focus = false) {
   state.partitionRequest += 1;
   state.uid = null;
   $("detailPanel").hidden = true;
+  closeOperatorMail();
   if (focus) (previous || $("qInput")).focus();
 }
 
@@ -372,6 +377,7 @@ async function openPlayer(uid, focus = true) {
     setText("partitionMeta", "");
     setText("partitionView", "选择分区以查看内容");
     renderPartitions(player.partitions || []);
+    openOperatorMail(player.uid);
     selectRow("playerRows", "uid", player.uid);
     if (focus && state.page === "players") $("playerDetailTitle").focus();
   } catch (error) {
@@ -731,4 +737,5 @@ async function boot() {
   }
 }
 bindModules();
+bindOperatorMail();
 boot();

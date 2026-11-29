@@ -1,5 +1,7 @@
 //! 邮箱 aux 存储、领取事务与收集记录。
 
+mod operator;
+
 use super::*;
 use std::collections::{BTreeMap, HashSet};
 use dtnext_mail::{MailItem, MailState};
