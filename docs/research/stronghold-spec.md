@@ -1,5 +1,7 @@
 # 卫戍协议·规程调研与实施计划
 
+第三方浏览器复刻的 `master`／`dev` 差异与 Next 原生实现对照，见 [Stronghold-Protocol 对照](stronghold-protocol-comparison.md)。
+
 ## 2024 首期卫戍协议
 
 `act1vautochess` 属于 `AUTOCHESS_VERIFY1`，2024 年 11 月 15 日 16:00 开始模拟，11 月 29 日 03:59 结束作战，12 月 2 日 03:59 截止领奖，时间均为 UTC+8。入口要求通关主线 1-10。包内 `BasicInfo` 提供活动时间，历史机制配置取开服快照。首期内容包含入门、原型和核心协议，双势力先后进攻，结算累计伤害和击败的势力数。 [官方开放公告](https://ak.hypergryph.com/news/7306) · [PRTS 2024 活动](https://prts.wiki/w/卫戍协议/2024)
