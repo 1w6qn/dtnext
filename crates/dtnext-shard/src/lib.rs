@@ -663,7 +663,8 @@ impl ShardWorker {
         })?;
         let newspaper_push = self.refresh_act55side(uid, ts)?;
         let building_push = self.refresh_building_push(uid, ts)?;
-        let sync_push = building::merge_sync_push(newspaper_push, building_push)?;
+        let tower_push = self.refresh_tower_push(uid, ts)?;
+        let sync_push = merge_account_push([newspaper_push, building_push, tower_push])?;
         self.log_record(ts, uid, OP_SYNC_DATA, &[]);
         let package = self.resources.package.clone();
         // 本轮 refresh_medals 首次点亮的勋章：只在本次响应里推一次。
@@ -690,11 +691,6 @@ impl ShardWorker {
                 Err(err) => {
                     tracing::warn!(uid, error = %err, "refresh missions and medals on syncData failed")
                 }
-            }
-            if let Err(err) =
-                dtnext_rules::tower_refresh_period(&mut player.player, Some(package), ts)
-            {
-                tracing::warn!(uid, error = %err, "refresh tower reward period on syncData failed");
             }
         }
         Ok(player.sync_data_response(
@@ -858,7 +854,8 @@ impl ShardWorker {
     fn sync_push_message(&mut self, uid: &str, ts: i64) -> ShardResult {
         let newspaper_push = self.refresh_act55side(uid, ts)?;
         let building_push = self.refresh_building_push(uid, ts)?;
-        let sync_push = building::merge_sync_push(newspaper_push, building_push)?;
+        let tower_push = self.refresh_tower_push(uid, ts)?;
+        let sync_push = merge_account_push([newspaper_push, building_push, tower_push])?;
         self.player_mut(uid).map_err(anyhow_to_shard)?;
         let player = self
             .players
@@ -7285,6 +7282,19 @@ fn gacha_item_pairs(value: &serde_json::Value) -> Vec<(String, i64)> {
         _ => {}
     }
     out
+}
+
+fn merge_account_push<const N: usize>(groups: [Option<Bytes>; N]) -> Result<Option<Bytes>, ShardError> {
+    let mut groups = groups.into_iter().flatten();
+    let Some(first) = groups.next() else { return Ok(None) };
+    let Some(second) = groups.next() else { return Ok(Some(first)) };
+    let mut events = Vec::new();
+    for group in [first, second].into_iter().chain(groups) {
+        events.extend(serde_json::from_slice::<Vec<serde_json::Value>>(&group)
+            .map_err(|err| ShardError::internal(err.to_string()))?);
+    }
+    let bytes = serde_json::to_vec(&events).map_err(|err| ShardError::internal(err.to_string()))?;
+    Ok(Some(bytes.into()))
 }
 
 /// 手拼 `{...}` 的普通 delta 响应；`applied=false` 时前置 `"result":1`。

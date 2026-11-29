@@ -12,7 +12,7 @@ impl ShardWorker {
         tower: &str,
         is_hard: bool,
     ) -> ShardResult {
-        self.commit_user_request_checked(uid, now, OP_TOWER, |player, package| {
+        self.commit_tower_request(uid, now, |player, package| {
             let applied =
                 dtnext_rules::create_game(&mut player.player, package, tower, is_hard, now)
                     .map_err(ShardError::from)?;
@@ -28,7 +28,7 @@ impl ShardWorker {
         now: i64,
         god_card_id: &str,
     ) -> ShardResult {
-        self.commit_user_request_checked(uid, now, OP_TOWER, |player, package| {
+        self.commit_tower_request(uid, now, |player, package| {
             dtnext_rules::init_god_card(&mut player.player, package, god_card_id, now)
                 .map_err(ShardError::from)?;
             let part = player.take_delta_part();
@@ -44,7 +44,7 @@ impl ShardWorker {
         strategy: &str,
         tactical: &Value,
     ) -> ShardResult {
-        self.commit_user_request_checked(uid, now, OP_TOWER, |player, package| {
+        self.commit_tower_request(uid, now, |player, package| {
             dtnext_rules::init_game(&mut player.player, package, strategy, tactical, now)
                 .map_err(ShardError::from)?;
             let part = player.take_delta_part();
@@ -62,7 +62,7 @@ impl ShardWorker {
         resolved_assists: &[Value],
     ) -> ShardResult {
         let slots = tower_slots(slots)?;
-        self.commit_user_request_checked(uid, now, OP_TOWER, |player, package| {
+        self.commit_tower_request(uid, now, |player, package| {
             let applied = dtnext_rules::init_card(
                 &mut player.player,
                 package,
@@ -91,7 +91,7 @@ impl ShardWorker {
     ) -> ShardResult {
         let seed = self.tower_seed_for(uid, now, "battleStart");
         let battle_id = training_battle_id(now, &format!("{uid}:tower:{seed}"));
-        self.commit_user_request_checked(uid, now, OP_TOWER, |player, package| {
+        self.commit_tower_request(uid, now, |player, package| {
             dtnext_rules::battle_start(&mut player.player, package, stage_id, &battle_id, now)
                 .map_err(ShardError::from)?;
             let part = player.take_delta_part();
@@ -106,13 +106,14 @@ impl ShardWorker {
                 false,
                 false,
                 part.as_bytes(),
+                None,
             ))
         })
     }
 
     pub(super) fn tower_battle_finish(&mut self, uid: &str, now: i64, data: &str) -> ShardResult {
         let seed = self.tower_seed_for(uid, now, "battleFinish");
-        self.commit_user_request_checked(uid, now, OP_TOWER, |player, package| {
+        self.commit_tower_request(uid, now, |player, package| {
             let login_time = dtnext_rules::login_time_of(&mut player.player);
             let outcome = dtnext_rules::battle_finish(
                 &mut player.player,
@@ -155,6 +156,7 @@ impl ShardWorker {
                 b"[]",
                 b"\"\"",
                 part.as_bytes(),
+                None,
             ))
         })
     }
@@ -168,7 +170,7 @@ impl ShardWorker {
         give_up: bool,
     ) -> ShardResult {
         let seed = self.tower_seed_for(uid, now, "recruit");
-        self.commit_user_request_checked(uid, now, OP_TOWER, |player, package| {
+        self.commit_tower_request(uid, now, |player, package| {
             dtnext_rules::recruit(
                 &mut player.player,
                 package,
@@ -191,7 +193,7 @@ impl ShardWorker {
         now: i64,
         sub_god_card_id: &str,
     ) -> ShardResult {
-        self.commit_user_request_checked(uid, now, OP_TOWER, |player, package| {
+        self.commit_tower_request(uid, now, |player, package| {
             dtnext_rules::choose_sub_god_card(&mut player.player, package, sub_god_card_id, now)
                 .map_err(ShardError::from)?;
             let part = player.take_delta_part();
@@ -201,7 +203,7 @@ impl ShardWorker {
     }
 
     pub(super) fn tower_settle_game(&mut self, uid: &str, now: i64) -> ShardResult {
-        self.commit_user_request_checked(uid, now, OP_TOWER, |player, package| {
+        self.commit_tower_request(uid, now, |player, package| {
             let outcome = dtnext_rules::settle_game(&mut player.player, package, now)
                 .map_err(ShardError::from)?;
             let part = player.take_delta_part();
@@ -210,7 +212,7 @@ impl ShardWorker {
                 granted = outcome.granted.len(),
                 "towerSettleGame"
             );
-            Self::tower_bytes(response::tower_settle_game_body(now, part.as_bytes()))
+            Self::tower_bytes(response::tower_settle_game_body(now, part.as_bytes(), None))
         })
     }
 
@@ -221,7 +223,7 @@ impl ShardWorker {
         tower: Option<&str>,
         layers: &Value,
     ) -> ShardResult {
-        self.commit_user_request_checked(uid, now, OP_TOWER, |player, package| {
+        self.commit_tower_request(uid, now, |player, package| {
             let items =
                 dtnext_rules::layer_reward(&mut player.player, package, tower, Some(layers), now)
                     .map_err(ShardError::from)?;
@@ -232,7 +234,7 @@ impl ShardWorker {
                 "towerLayerReward"
             );
             let js = Self::granted_items_json(&items)?;
-            Self::tower_bytes(response::tower_layer_reward_body(&js, part.as_bytes()))
+            Self::tower_bytes(response::tower_layer_reward_body(&js, part.as_bytes(), None))
         })
     }
 
@@ -242,7 +244,7 @@ impl ShardWorker {
         now: i64,
         mission_ids: &[String],
     ) -> ShardResult {
-        self.commit_user_request_checked(uid, now, OP_TOWER, |player, package| {
+        self.commit_tower_request(uid, now, |player, package| {
             let wanted = (!mission_ids.is_empty()).then_some(mission_ids);
             let items =
                 dtnext_rules::season_mission_award(&mut player.player, package, wanted, now)
@@ -257,6 +259,7 @@ impl ShardWorker {
             Self::tower_bytes(response::tower_season_missons_award_body(
                 &js,
                 part.as_bytes(),
+                None,
             ))
         })
     }
@@ -270,7 +273,7 @@ impl ShardWorker {
         item_id: Option<&str>,
         inst_ids: &[i64],
     ) -> ShardResult {
-        self.commit_user_request_checked(uid, now, OP_TOWER, |player, package| {
+        self.commit_tower_request(uid, now, |player, package| {
             let outcome = dtnext_rules::sweep_game(
                 &mut player.player,
                 package,
@@ -297,9 +300,49 @@ impl ShardWorker {
                 outcome.is_hard,
                 outcome.best,
                 part.as_bytes(),
+                None,
             ))
         })
     }
+    fn commit_tower_request(
+        &mut self,
+        uid: &str,
+        now: i64,
+        action: impl FnOnce(&mut PlayerWorker, Option<&Package>) -> ShardResult,
+    ) -> ShardResult {
+        self.commit_user_request_checked(uid, now, OP_TOWER, |player, package| {
+            let before = dtnext_rules::tower::UnlockSnapshot::capture(&mut player.player);
+            let mut reply = action(player, package)?;
+            let messages = before.after(&mut player.player);
+            if !messages.is_empty() {
+                let mut body: Value = serde_json::from_slice(&reply.bytes)
+                    .map_err(|err| ShardError::internal(err.to_string()))?;
+                body["pushMessage"] = Value::Array(messages);
+                reply.bytes = serde_json::to_vec(&body)
+                    .map_err(|err| ShardError::internal(err.to_string()))?
+                    .into();
+            }
+            Ok(reply)
+        })
+    }
+
+    pub(super) fn refresh_tower_push(
+        &mut self, uid: &str, now: i64,
+    ) -> Result<Option<Bytes>, ShardError> {
+        if self.resources.package.is_none() {
+            return Ok(None);
+        }
+        let reply = self.commit_user_request_checked(uid, now, OP_TOWER, |player, package| {
+            let before = dtnext_rules::tower::UnlockSnapshot::capture(&mut player.player);
+            dtnext_rules::tower_refresh_period(&mut player.player, package, now)?;
+            let messages = before.after(&mut player.player);
+            Self::tower_bytes(if messages.is_empty() { Vec::new() } else {
+                serde_json::to_vec(&messages).map_err(|err| ShardError::internal(err.to_string()))?
+            })
+        })?;
+        Ok((!reply.bytes.is_empty()).then_some(reply.bytes))
+    }
+
     fn tower_seed_for(&mut self, uid: &str, now: i64, tag: &str) -> u64 {
         let seq = match self.store.as_ref() {
             Some(store) => store.next_seq(),
