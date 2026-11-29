@@ -20,7 +20,12 @@ local function list(value,limit,fn)
   return n
 end
 local function item(dict,id)
-  if dict and dict:ContainsKey(id) then return dict[id] end
+  if not dict then return end
+  local lookup=get(dict,'TryGetValue')
+  if type(lookup)=='function' then
+    local found,value=lookup(dict,id)
+    if found then return value end
+  elseif dict:ContainsKey(id) then return dict[id] end
 end
 local function visible(o)
   return B.alive(o) and get(get(o,'gameObject'),'activeInHierarchy')==true
@@ -28,7 +33,8 @@ end
 local function page()
   local P=CS.Torappu.UI.UIPageController
   local p=get(P,'activePage')
-  if get(P,'isTransiting')~=false or not B.alive(p) or get(p,'isReady')~=true then return end
+  -- StagePage.isReady can remain false even with a live, idle activity controller.
+  if get(P,'isTransiting')~=false or not B.alive(p) or get(p,'isClosed')~=false then return end
   -- Home exposes IsStateTransiting; the activity page inherits StateEnginePage.
   local busy=get(p,'IsStateTransiting') or get(p,'IsStateEngineTransiting')
   if type(busy)=='function' and busy(p)==false then return p end
@@ -102,7 +108,7 @@ end
 local function family(data)
   return (str(get(data,'tokenItemId')) or ''):match('^(.+)_token_')
 end
-local function resolve(j,id)
+local function resolve(j,id,saved)
   local T=CS.Torappu
   local raw=item(j.stageData,id)
   if not raw or not sameEnum(get(raw,'stageType'),T.StageType.ACTIVITY) then return end
@@ -118,8 +124,9 @@ local function resolve(j,id)
   if not sameEnum(T.StageDataUtil.GetStagePlayerState(id),T.PlayerStageState.COMPLETE) then return end
   local ok,sel=pcall(j.nav.resolveStage,j.nav,{stage_name=id,exactStage=true})
   if not ok or not sel.apCost or sel.apCost<1 then return end
-  local model=T.StageDataUtil.LoadStageViewModel(sel.stage,nil,nil)
-  if get(model,'canAutoBattle')~=true then return end
+  -- PlayerStage is authoritative for whether a replay has been saved.
+  -- Fight also rechecks the live preview before toggling or spending sanity.
+  if get(item(saved,id),'hasBattleReplay')~=true then return end
   sel.zoneId=zone
   sel.activityId=j.activityId
   return sel
@@ -127,6 +134,7 @@ end
 local function battlePlan(j,plan,data)
   local candidates,unique={},0
   local ap=int(get(get(data,'status'),'ap'))
+  local saved=get(get(data,'dungeon'),'stages')
   local cheapest
   for _,m in ipairs(j.missions) do
     if plan.pending[m.id] then
@@ -134,11 +142,14 @@ local function battlePlan(j,plan,data)
         if candidates[id]==nil then
           unique=unique+1
           if unique>256 then fail('复刻任务候选关卡超过安全上限') end
-          local selection=resolve(j,id)
-          candidates[id]=selection and {selection=selection,ids={}} or false
+          local selection=resolve(j,id,saved)
+          candidates[id]=selection and {selection=selection,ids={},specific=0} or false
         end
         local c=candidates[id]
-        if c then c.ids[m.id]=true end
+        if c and not c.ids[m.id] then
+          c.ids[m.id]=true
+          if m.specific then c.specific=c.specific+1 end
+        end
       end
     end
   end
@@ -151,9 +162,10 @@ local function battlePlan(j,plan,data)
         local score=0
         for _ in pairs(c.ids) do score=score+1 end
         c.score=score
-        if not best or score*best.selection.apCost>best.score*cost
-          or (score*best.selection.apCost==best.score*cost and (cost<best.selection.apCost
-            or (cost==best.selection.apCost and id<best.selection.stageId))) then best=c end
+        if not best or c.specific>best.specific
+          or (c.specific==best.specific and (score*best.selection.apCost>best.score*cost
+            or (score*best.selection.apCost==best.score*cost and (cost<best.selection.apCost
+              or (cost==best.selection.apCost and id<best.selection.stageId))))) then best=c end
       end
     end
   end
@@ -239,8 +251,8 @@ local function setupNative()
   for _,class in ipairs({U.State,M.TemplateMissionState,M.TemplateMissionCommonViewController,
     CS.Torappu.Activity.Act9D0.Act9D0StageEntry,CS.Torappu.Activity.Act9D0.Act9D0MissionState}) do B.privateAccess(class) end
 end
-local function candidate(T,db,basic,id,t)
-  if get(basic,'isReplicate')~=true or not sameEnum(get(basic,'type'),T.ActivityType.TYPE_ACT9D0) then return end
+local function candidate(db,basic,id,t)
+  if get(basic,'isReplicate')~=true then return end
   local first,last,reward=int(get(basic,'startTime')),int(get(basic,'endTime')),int(get(basic,'rewardEndTime'))
   if not first or not last or not reward or first>last or last>reward or t<first or t>=reward then return end
   local group=db:GetMissionGroupData(id)
@@ -250,11 +262,11 @@ local function candidate(T,db,basic,id,t)
   if list(ids,512,function(mid)
     local m=db:GetActMission(mid)
     if get(m,'id')~=mid or get(m,'missionGroup')~=id then fail('活动任务元数据不一致：'..id) end
-    row.missions[#row.missions+1]={id=mid,ends=int(get(m,'countEndTs')),stages=missionStages(m)}
+    row.missions[#row.missions+1]={id=mid,ends=int(get(m,'countEndTs')),stages=missionStages(m),specific=get(m,'template')=='CompleteAnyStage' or (get(m,'template')=='CompleteStageAct' and get(get(m,'param'),0)=='1')}
   end)==0 then return end
   return row
 end
-local function bestCandidate(T,tableData,db,data,t)
+local function bestCandidate(tableData,db,data,t)
   local basics=get(tableData,'basicInfo')
   if not basics then fail('活动目录尚未就绪') end
   local it=basics:GetEnumerator()
@@ -265,7 +277,7 @@ local function bestCandidate(T,tableData,db,data,t)
       if seen>4096 then fail('活动目录超限，未自动导航') end
       local pair=it.Current
       local id=str(pair.Key)
-      local row=id and candidate(T,db,pair.Value,id,t)
+      local row=id and candidate(db,pair.Value,id,t)
       if row then
         local plan=readPlan(row,data,t)
         local ready=next(plan.ready)~=nil
@@ -296,13 +308,13 @@ function R.start()
   if not tableData or not db then fail('活动目录尚未就绪') end
   local t=now()
   local uid,data=session()
-  local j=id and candidate(T,db,item(get(tableData,'basicInfo'),id),id,t)
+  local j=id and candidate(db,item(get(tableData,'basicInfo'),id),id,t)
   if not j then
     local home=get(T.UI.UIPageController,'activePageName')=='home'
     if not home or p:IsInitialState()~=true or T.UI.UIRouteUtil.IsRouteToStageSupported()~=true then
       fail('请返回大厅，再启动自动检测复刻活动')
     end
-    j=bestCandidate(T,tableData,db,data,t)
+    j=bestCandidate(tableData,db,data,t)
     if not j then fail('没有开放且仍可作战或领奖的别传复刻活动') end
     j.entryFrom=p
   end

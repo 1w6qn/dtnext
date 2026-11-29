@@ -15,7 +15,8 @@ local function preparePreview(c,j)
   cfg=cfg and cfg:GetValueNotNull()
   if not cfg or get(cfg,'canAutoBattle')~=true then fail('该关卡没有可用的原生代理指挥') end
   local supply=get(c.model,'etCost')
-  if supply~=0 then fail('当前只支持没有门票消耗的理智关卡') end
+  local ticket=get(c.model,'etItemId')
+  if (supply~=0 and supply~=-1) or (ticket~=nil and ticket~='') then fail('当前只支持没有门票消耗的理智关卡') end
   local cost=CS.Torappu.StageDataUtil.GetStageApCost(c.model,1)
   if type(cost)~='number' or cost<=0 then fail('当前关卡不是已支持的理智关卡') end
   local p=get(get(CS.Torappu.PlayerData,'instance'),'data')
@@ -267,9 +268,9 @@ local function step(j)
     end
   elseif j.phase=='preview' then
     if c.screen=='squad' and j.sent then phase(j,'squad',20); return end
-    if c.screen~='stage' and j.sent then return end -- Native transition animation.
+    if j.sent then return end -- Native transition; the old preview may coexist with the next page.
     local ap,cost=checkPreview(c,j)
-    if j.sent or ((j.selection or j.pauseForSanity or j.medicine) and DTNEXT_MAA_MALL.blocked()) then return end
+    if (j.selection or j.pauseForSanity or j.medicine) and DTNEXT_MAA_MALL.blocked() then return end
     if ap<cost then
       if j.medicine and j.medicineUsed>=j.medicine.maxUses then
         j.stopReason='medicine_limit'; fail('已达到本次药剂用量上限；未继续开战')
