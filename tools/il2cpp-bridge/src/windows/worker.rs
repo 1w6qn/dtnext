@@ -549,13 +549,7 @@ unsafe extern "C" fn vm_entered(_: usize, _: usize, _: usize, _: usize) {
 fn install_pump() -> Result<()> {
     let host = WinHost::attach()?;
     let api = api().context("IL2CPP API")?;
-    let domain = unsafe { (api.domain_get)() };
-    if domain.is_null() {
-        bail!("domain not ready");
-    }
-    unsafe {
-        (api.thread_attach)(domain);
-    }
+    let _registration = super::scope_api(&api)?;
     let class = host
         .find_class(None, "UnityEngine", "UnitySynchronizationContext")?
         .context("UnitySynchronizationContext")?;
