@@ -9,8 +9,8 @@
 | 商店 | 生成/窗口来源 | 列表窗口策略 | 购买与刷新规律 |
 | --- | --- | --- | --- |
 | `LS` 资质凭证 | `LowGoodList.json` 期次快照；整店截止字段 `shopEndTime` | `shop_end`，期次结束后不再下发商品 | 按期次 ID 轮转并清 `info`；周期锚点为 UTC+8 每月 1 日 04:00。商品和价格不会仅凭月份公式推导。 |
-| `HS` 高级凭证 | `HighGoodList.json` 商品级 `goodStartTime/goodEndTime` | `pass_through`，窗口字段随列表透传，客户端可处理未来条目 | 购买按商品窗口校验；月度只重置指定月商品/阶梯状态，不清常驻皮肤或历史记录。干员合同随标准池变化，当前没有自动生成器。 |
-| `CLASSIC` 通用凭证 | `ClassicGoodList.json` 商品级窗口及 `progressGoodList` | `pass_through` | 月度刷新限定进度项；常驻皮肤购买记录保留。商品轮换仍由配置快照提供。 |
+| `HS` 高级凭证 | `HighGoodList.json` 商品级 `goodStartTime/goodEndTime` | `pass_through`，生成列表时剔除已结束条目，保留未开始商品及窗口字段 | 购买按商品窗口校验；月度只重置指定月商品/阶梯状态，不清常驻皮肤或历史记录。干员合同随标准池变化，当前没有自动生成器。 |
+| `CLASSIC` 通用凭证 | `ClassicGoodList.json` 商品级窗口及 `progressGoodList` | `pass_through`，同高级凭证列表剔除已结束商品 | 月度刷新限定进度项；常驻皮肤购买记录保留。商品轮换仍由配置快照提供。 |
 | `ES` 采购凭证 | `ExtraGoodList.json` 商品级 `goodEndTime` | `active_good_list` | 列表与购买均尊重原始商品窗口；月度仅清特定模组数据块记录。其他信物批次无可信固定周期表。 |
 | `LMTGS` 限定商店 | 当前 LIMITED 卡池详情 + `LimitedShopSchedule` 兑换截止；外置表只合并当期池条目 | `pass_through`，专用生成器已完成窗口筛选 | 卡池结束不等于商店关闭；以独立兑换截止为准。商品和契约跟随当期池。 |
 | `EPGS` 活动寻访参数 | `EPGSGoodList.json` 快照；`startTime` 是上架锚点，本载荷无结束时间 | `pass_through` | 无限库存；无可证的固定重置周期。不能从 `startTime` 推算截止日。 |

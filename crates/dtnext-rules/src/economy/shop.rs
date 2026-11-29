@@ -323,10 +323,10 @@ impl ShopTables {
                     self.classic.clone()
                 };
                 ensure_array(&mut out, "goodList");
-                // 切片 164：官方 getHighGoodList/getClassicGoodList 会把无期限、当前有效、
-                // 未来窗口的商品**一起下发**（54 = 34 无期限 + 17 当前 + 3 未来），客户端
-                // 自行按 goodStartTime/goodEndTime 过滤；服务端不做 fail-closed 裁剪。
-                // 购买侧仍按窗口拒绝（见 shop_buy::buy_store_good）。
+                // Keep upcoming goods visible, but never send stale countdowns to the PC client.
+                if let Some(goods) = out.get_mut("goodList").and_then(Value::as_array_mut) {
+                    goods.retain(|good| !good_window_ended(good, now));
+                }
                 if !out
                     .as_object()
                     .is_some_and(|map| map.get("progressGoodList").is_some_and(Value::is_object))
@@ -775,19 +775,17 @@ pub(crate) fn good_window_open(good: &Value, now: i64) -> bool {
             return false;
         }
     }
-    let end = good
-        .get("goodEndTime")
+    !good_window_ended(good, now)
+}
+
+fn good_window_ended(good: &Value, now: i64) -> bool {
+    good.get("goodEndTime")
         .and_then(value_i64)
         .or_else(|| good.get("endTime").and_then(value_i64))
         .or_else(|| good.get("endDateTime").and_then(value_i64))
         .or_else(|| good.get("saleEnd").and_then(value_i64))
-        .or_else(|| good.get("end").and_then(value_i64));
-    if let Some(end) = end {
-        if end > 0 && now > end {
-            return false;
-        }
-    }
-    true
+        .or_else(|| good.get("end").and_then(value_i64))
+        .is_some_and(|end| end > 0 && now > end)
 }
 
 /// 列表投影：过滤掉窗口未开始/已结束的商品（`goodList` 不存在的形状原样返回）。
