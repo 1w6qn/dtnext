@@ -37,6 +37,16 @@ enum Cmd {
         #[arg(long, value_parser = clap::value_parser!(u64).range(60..))]
         watch: Option<u64>,
     },
+    /// 生成并校验独立候选，不改 current.json；stdout 为 JSON。
+    Prepare {
+        #[arg(long, default_value = "config/resources.toml")]
+        config: PathBuf,
+        /// 指定目标资源版本，若发现上游已变则停止。
+        #[arg(long)]
+        expect_res_version: Option<String>,
+        #[arg(long, hide = true)]
+        expect_root: Option<PathBuf>,
+    },
     /// 列出每个 .dat 里解出的 TextAsset（名称/大小/类型猜测）
     List {
         #[arg(long)]
@@ -89,6 +99,11 @@ fn main() -> Result<()> {
     let args = Args::parse();
     match args.cmd {
         Cmd::Update { config, watch } => update::run(&config, watch),
+        Cmd::Prepare {
+            config,
+            expect_res_version,
+            expect_root,
+        } => update::prepare(&config, expect_res_version.as_deref(), expect_root.as_deref()),
         Cmd::List {
             input,
             limit_bundles,
@@ -519,7 +534,7 @@ fn build(input: &Path, hot_update: &Path, output: &Path) -> Result<()> {
         .filter(|t| !manifest.tables.iter().any(|x| x.name == **t))
         .copied()
         .collect();
-    println!(
+    eprintln!(
         "built: tables={}/{} bundles_scanned={} skipped_not_in_hot_update={} content_hash={}",
         manifest.table_count,
         TABLE_NAMES.len(),
@@ -528,7 +543,7 @@ fn build(input: &Path, hot_update: &Path, output: &Path) -> Result<()> {
         content_hash
     );
     if !missing.is_empty() {
-        println!("missing: {}", missing.join(", "));
+        eprintln!("missing: {}", missing.join(", "));
     }
     Ok(())
 }
@@ -859,7 +874,7 @@ fn index_package(package: &Path, schemas_dir: &Path) -> Result<()> {
         );
     }
     fs::write(&manifest_path, serde_json::to_vec_pretty(&json)?)?;
-    println!(
+    eprintln!(
         "indexed: tables={} containers={} entries={} skipped={} schema_classes={} schema_enums={}",
         tables_indexed, containers_total, entries_total, skipped, classes, enums
     );
@@ -967,7 +982,7 @@ fn verify(package: &Path) -> Result<()> {
     }
 
     let missing = expected.saturating_sub(tables.len());
-    println!(
+    eprintln!(
         "verify: tables_ok={} tables_bad={} tables_present={} expected={} missing={} indexes_ok={}",
         ok,
         bad,

@@ -124,7 +124,7 @@ fn merge_gacha_details(
 
 pub fn run(path: &Path, watch: Option<u64>) -> Result<()> {
     loop {
-        let result = update_once(path);
+        let result = update_once(path, Mode::Publish);
         match (result, watch) {
             (Err(err), None) => return Err(err),
             (Err(err), Some(_)) => eprintln!("resource update failed; current unchanged: {err:#}"),
@@ -137,7 +137,30 @@ pub fn run(path: &Path, watch: Option<u64>) -> Result<()> {
     }
 }
 
-fn update_once(path: &Path) -> Result<()> {
+pub fn prepare(path: &Path, expected_res: Option<&str>, expected_root: Option<&Path>) -> Result<()> {
+    update_once(path, Mode::Prepare { expected_res, expected_root })
+}
+
+#[derive(Clone, Copy)]
+enum Mode<'a> {
+    Publish,
+    Prepare {
+        expected_res: Option<&'a str>,
+        expected_root: Option<&'a Path>,
+    },
+}
+
+fn release_summary(release: &resources::Release) -> Value {
+    serde_json::json!({
+        "release": release.id,
+        "clientVersion": release.manifest.client_version,
+        "resVersion": release.manifest.res_version,
+        "contentHash": release.manifest.package.as_deref().and_then(|path| path.strip_prefix("pkg/")),
+        "configCount": release.manifest.config_keys.len(),
+    })
+}
+
+fn update_once(path: &Path, mode: Mode<'_>) -> Result<()> {
     let path = path
         .canonicalize()
         .context("locate resource update config")?;
@@ -146,9 +169,24 @@ fn update_once(path: &Path) -> Result<()> {
     if cfg.timeout_sec == 0 || cfg.retries > 5 {
         bail!("timeout_sec must be positive; retries must be <= 5");
     }
+    let preparing = matches!(mode, Mode::Prepare { .. });
+    if preparing {
+        if !cfg.excel || cfg.client_version.as_deref().is_none_or(str::is_empty) {
+            bail!("prepare requires Excel and an explicit client_version matching the verified schemas");
+        }
+        if cfg.official_session.is_some() {
+            bail!("prepare does not consume an official session; use a preparation config with trusted JSON snapshots");
+        }
+    }
     let root = relative(base, &cfg.root);
     let cache = relative(base, &cfg.cache);
     fs::create_dir_all(&root)?;
+    if let Mode::Prepare { expected_root: Some(expected), .. } = mode {
+        let expected = expected.canonicalize().context("resource_update.root must match the updater's root")?;
+        if root.canonicalize()? != expected {
+            bail!("resource_update.root does not match the updater's root");
+        }
+    }
     fs::create_dir_all(&cache)?;
     // 系统文件锁随进程退出释放；不能仅靠 lock 文件存在判定，避免崩溃后永久阻塞。
     let lock = OpenOptions::new()
@@ -168,6 +206,11 @@ fn update_once(path: &Path) -> Result<()> {
     cache_lock
         .try_lock_exclusive()
         .context("resource cache is in use")?;
+    let baseline = if preparing {
+        current_if_present(&root).context("verify resource baseline")?
+    } else {
+        None
+    };
     let client = Client::builder()
         .redirect(reqwest::redirect::Policy::none())
         .user_agent("BestHTTP")
@@ -199,9 +242,10 @@ fn update_once(path: &Path) -> Result<()> {
         }
         let version: Value =
             serde_json::from_slice(&get(&client, &cfg.version_url, MAX_JSON, cfg.retries)?)?;
+        let observed = version["clientVersion"].as_str();
         if let Some(expected) = &cfg.client_version {
-            if version["clientVersion"].as_str() != Some(expected) {
-                bail!("client version differs from configured schema compatibility; update schemas/config together");
+            if observed != Some(expected) {
+                bail!("upstream clientVersion {observed:?} differs from configured {expected:?}; verify schemas and client compatibility before changing the pin");
             }
         }
         let res = version["resVersion"]
@@ -213,6 +257,11 @@ fn update_once(path: &Path) -> Result<()> {
                 .all(|b| b.is_ascii_alphanumeric() || b == b'-' || b == b'_')
         {
             bail!("invalid resVersion");
+        }
+        if let Mode::Prepare { expected_res: Some(expected), .. } = mode {
+            if res != expected {
+                bail!("upstream resVersion {res:?} differs from requested {expected:?}");
+            }
         }
         let assets = cfg.assets_url.replace("{resVersion}", res);
         let hot_bytes = get(
@@ -234,7 +283,14 @@ fn update_once(path: &Path) -> Result<()> {
         }))?;
         let hot_path = stage.join("hot_update_list.json");
         fs::write(&hot_path, &hot_bytes)?;
-        let reused = reuse_excel(&root, &stage, &inputs, &mut manifest)?;
+        let previous;
+        let source = if preparing {
+            baseline.as_ref()
+        } else {
+            previous = current_if_present(&root).context("verify previous resources before reuse")?;
+            previous.as_ref()
+        };
+        let reused = reuse_excel(source, &stage, &inputs, &mut manifest)?;
         if !reused {
             let bundles = hot["abInfos"]
                 .as_array()
@@ -304,12 +360,12 @@ fn update_once(path: &Path) -> Result<()> {
                 "pkg/{}",
                 package.file_name().unwrap().to_string_lossy()
             ));
-            println!(
+            eprintln!(
                 "excel: downloaded={count} cached={} res_version={res}",
                 names.len() - count
             );
         } else {
-            println!("excel: unchanged res_version={res}; reused verified package");
+            eprintln!("excel: unchanged res_version={res}; reused verified package");
         }
         manifest.res_version = Some(res.into());
         manifest.client_version = version["clientVersion"].as_str().map(str::to_owned);
@@ -362,10 +418,15 @@ fn update_once(path: &Path) -> Result<()> {
     let preserve_gacha_history = cfg.preserve_gacha_history.unwrap_or_else(|| {
         cfg.official_session.is_some() || cfg.json.iter().any(|source| source.merge_missing)
     });
-    if preserve_gacha_history && root.join("current.json").try_exists()? {
-        let previous =
-            resources::load_current(&root).context("verify previous resources for gacha history")?;
-        if let Some(bytes) = previous.configs.get(GACHA_DETAIL_KEY) {
+    if preserve_gacha_history {
+        let loaded;
+        let previous = if preparing {
+            baseline.as_ref()
+        } else {
+            loaded = current_if_present(&root).context("verify previous resources for gacha history")?;
+            loaded.as_ref()
+        };
+        if let Some(bytes) = previous.and_then(|release| release.configs.get(GACHA_DETAIL_KEY)) {
             merge_gacha_details(&mut configs, serde_json::from_slice(bytes)?, true)?;
         }
     }
@@ -439,13 +500,32 @@ fn update_once(path: &Path) -> Result<()> {
     let releases = root.join("releases");
     fs::create_dir_all(&releases)?;
     let dest = releases.join(&id);
-    if dest.exists() {
-        resources::load_release(&root, &id).context("existing immutable release is corrupt")?;
+    let release = if dest.exists() {
+        let release = resources::load_release(&root, &id)
+            .context("existing immutable release is corrupt")?;
         fs::remove_dir_all(&stage)?;
+        release
     } else {
+        // 先验证 staging，再将其移入不可变发布库；失败不能留下占用 release ID 的目录。
+        let release = resources::verify_release_dir(stage.clone(), &id)?;
         fs::rename(&stage, &dest)?;
+        release
+    };
+    if preparing {
+        let old = baseline.as_ref();
+        let client_changed = old.and_then(|old| old.manifest.client_version.as_ref())
+            .map(|old| Some(old) != release.manifest.client_version.as_ref());
+        let resource_changed = old.and_then(|old| old.manifest.res_version.as_ref())
+            .map(|old| Some(old) != release.manifest.res_version.as_ref());
+        println!("{}", serde_json::to_string(&serde_json::json!({
+            "baseline": old.map(release_summary),
+            "candidate": release_summary(&release),
+            "clientVersionChanged": client_changed,
+            "resVersionChanged": resource_changed,
+            "releaseChanged": old.is_none_or(|old| old.id != id),
+        }))?);
+        return Ok(());
     }
-    resources::load_release(&root, &id)?;
     write_atomic(
         &root.join("current.json"),
         &serde_json::to_vec_pretty(&Current {
@@ -564,12 +644,23 @@ fn check_complete_package(package: &Path) -> Result<()> {
     Ok(())
 }
 
-fn reuse_excel(root: &Path, stage: &Path, inputs: &[u8], manifest: &mut Manifest) -> Result<bool> {
-    if !root.join("current.json").exists() {
-        return Ok(false);
+fn current_if_present(root: &Path) -> Result<Option<resources::Release>> {
+    match fs::symlink_metadata(root.join("current.json")) {
+        Ok(_) => resources::load_current(root).map(Some),
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(None),
+        Err(error) => Err(error).context("inspect resource current pointer"),
     }
-    let previous =
-        resources::load_current(root).context("verify previous resources before reuse")?;
+}
+
+fn reuse_excel(
+    previous: Option<&resources::Release>,
+    stage: &Path,
+    inputs: &[u8],
+    manifest: &mut Manifest,
+) -> Result<bool> {
+    let Some(previous) = previous else {
+        return Ok(false);
+    };
     if previous.manifest.files.contains_key("excel-input.json")
         && fs::read(previous.root.join("excel-input.json"))? == inputs
     {

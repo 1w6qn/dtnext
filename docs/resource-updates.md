@@ -18,16 +18,16 @@
 
 ### 已实现
 
-- **仅资源版本变化**：在启用资源更新时，更新器按平台读取版本和对应清单，下载、校验并生成新的不可变发布；直到全部通过才替换 `current.json`。外部定时更新只准备候选，运行中的分片和分发器不会读盘切换。若发布仅变更辅助 JSON，发布 ID 可以变化而 Excel 内容包 hash 不变。
+- **仅资源版本变化**：在启用资源更新时，更新器按平台读取版本和对应清单，下载、校验并生成新的不可变发布；直到全部通过才替换 `current.json`。旧定时更新会更新磁盘指针，运行中的分片和分发器不会读盘切换。若发布仅变更辅助 JSON，发布 ID 可以变化而 Excel 内容包 hash 不变。
 - **客户端程序版本变化**：更新器配置固定了 `client_version` 时，上游版本不同就拒绝生成新发布，先核对 schema、协议契约和本地桥接，再显式调整固定值。游戏 API 本身没有按来访客户端的 `clientVersion`／`resVersion` 执行全局版本门禁；旧版或新版能登录并不能证明可用。已存在但校验失败的发布会阻止启动，更新器失败且 `required = false` 时只回退到更新前已校验发布；没有发布时使用原配置。显式 `--package` 与发布包冲突时启动拒绝混用。
 - **私服与官服资源路由**：PC 私服接入默认只改游戏业务地址，版本查询和资源下载仍走原通道；须显式开启历史资源路由且服务端存在有效分发配置，客户端才读私服版本接口。启用分发时，版本接口返回选定的一对 `clientVersion`／`resVersion`；已登记的旧版本可按旧 URL 获取。未登记版本或文件不从其它版本找同名对象。历史／补丁分发独立于业务内容包，选了旧清单不会自动加载旧规则或打开旧活动。
 - **玩家状态**：更新器不会改玩家存档、发奖或扣资源。新进程仍从原存档和恢复日志恢复；其中的活动会话、关卡进度和旧配置可能依赖原内容，不能把「旧存档还能打开」视为完整回归。
 
 ### 建议的切换顺序
 
-1. **只有 `resVersion` 变**：生成候选发布，核对客户端版本、平台、地区、清单、内容包和配置快照；若由私服分发，先跑 `--check-asset-distribution`。至少核对版本响应、清单和一个实际 bundle，再在隔离实例用同版本客户端走登录、`syncData` 和受影响玩法。
-2. **`clientVersion` 变（不论资源是否同时变）**：先固定旧组合，明确新版本支持范围。验证新客户端的路由/字段、FlatBuffers schema 和桥接构建；升级覆盖客户端文件后，单独确认所用代理和 DLL。客户端、服务端、内容包不兼容时应明确拒绝或留在旧组合，不能伪报版本。现状尚未自动提供这道会话门禁。
-3. **上线与回退**：先备份生产状态并排空正在进行的会话，再以已验证的组合重启；让客户端重新走版本检查与登录，确认实际服务值而非只看磁盘指针。若回退，成套固定原客户端支持范围、原内容发布和原分发 profile，关掉启动自动更新再重启。旧发布重放是否兼容新写入的存档／WAL 要单独验证，不能以回退资源代替回退业务状态。
+1. **准备**：统一运行 `dtnext --config <配置> --prepare-resources`（见下）。仅变更资源时，直接生成和检查候选。发现 `clientVersion` 变化则按旧 pin 拒绝；先核对新客户端的协议字段、FlatBuffers schema 和 PC 桥，再更新准备配置里的版本 pin 和 schema 后重跑。不要用改登录的 `majorVersion` 或伪报客户端版本代替兼容验证。
+2. **验收**：用候选 ID 和同一分发 profile 启动隔离实例（独立端口、配置库和存档目录）。核对版本接口、清单和实际 bundle，用匹配客户端走登录、`syncData` 和受影响玩法；客户端二进制变化后要再确认所用代理和 DLL。准备命令不会取消真实客户端验收，也不会为会话启用版本门禁。
+3. **上线与回退**：备份生产状态、排空进行中的会话，再用验收过的 ID 和分发 profile 重启。确认服务实际提供的版本，让客户端重新走版本检查和登录。需要回退时，用旧发布 ID 和原分发 profile 重启；应确认准备报告的旧 ID 是实际线上基线，不是此前更新器留在磁盘上的另一个版本。旧版本重放新存档／WAL 要另行验证，资源回退不能代替业务状态回退。
 
 ## 准备与启动
 
@@ -42,12 +42,23 @@ cargo build -p data-package -p dtnext-bin
 New-Item -ItemType Directory -Force data/schemas | Out-Null
 Copy-Item ../DoctorateTs/scripts/vendor/fbs-schemas/*.json data/schemas/
 
-# 检查 config/resources.toml 中的源路径与客户端版本，然后更新一次。
-./target/debug/data-package.exe update --config config/resources.toml
+# 准备候选并保留机器可读报告；两个 exe 默认放在同一目录。
+$plan = ./target/debug/dtnext.exe --config config/dtnext.toml --prepare-resources |
+    ConvertFrom-Json
+if ($LASTEXITCODE -ne 0) { throw "资源准备失败，不能使用候选启动" }
+New-Item -ItemType Directory -Force run | Out-Null
+$plan | ConvertTo-Json -Depth 20 | Set-Content -Encoding utf8 run/resource-plan.json
 
-# 样例服务配置已启用启动检查；两个 exe 应放在同一目录。
-./target/debug/dtnext.exe --config config/dtnext.toml
+# 等隔离验收通过后，运维可用同一 ID 明确选版，不触碰全局 current。
+# 两份服务配置下的 resource_update.root 应指向同一个资源库。
+./target/debug/dtnext.exe --config config/dtnext.toml --resource-release $plan.candidate.release
 ```
+
+准备命令从 `[resource_update].config` 一次获取目标版本、构建并完整校验 Excel/辅助 JSON，写入 `releases/<id>`，但**不会写 `current.json`、开监听、访问玩家存档或配置库**。已经知道目标时可加 `--expect-res-version <版本>`，避免准备过程中上游切版；没有此参数时以本次读到的版本对为准。缺少固定的 `client_version`、版本不匹配、资源校验失败、根目录不一致或分发配置不可加载时返回非零。准备不消费带序号的官服会话；有这类配置时，另用可信 JSON 快照的准备配置；若还要继承已发布卡池详情，在准备配置显式设置 `preserve_gacha_history = true`。
+
+报告有磁盘基线与候选 ID、客户端版本、资源版本、内容 hash、辅助配置键数量和变化标志；还会用**启动时的同一加载器**校验可选 `--asset-profile` 或内嵌分发配置。Windows/国服当前模式必须与候选的两个版本及清单摘要一致；历史、补丁模式可有意不同，其实际版本、摘要和冲突报告单列；其它平台的版本不与 Windows 内容发布直接比较。此步骤不下载分发器的全部游戏资源、不验证 profile 在准备后未被修改，也不代表实际客户端已验收。没有分发配置时，报告该项为 `null`。
+
+`--resource-release <ID>` 从同一资源库直接读取并完整验证候选或旧发布，不读取或替换 `current.json`，也不运行启动更新器。沿用该参数运行 `--check-asset-distribution` 可以对固定发布再次做离线验证。只需生成候选、无需按服务配置检查分发时，可直接调用 `data-package prepare --config ...`。原 `data-package update` 仍会更新磁盘指针，只在确实要走指针式发布时使用。
 
 运行配置中的 `[resource_update]`：
 
@@ -142,7 +153,7 @@ official_session = "../run/official-resource-session.json"
 ./target/debug/data-package.exe update --config config/resources.toml --watch 3600
 ```
 
-定时模式只准备下一发布，运行中的服务重启后生效。通过同一个输出根目录／缓存目录的系统文件锁避免并发更新；进程退出自动释放锁。公开资源 GET 有限重试，下载先写临时文件，失败不会替换已发布资源。
+这个旧的定时模式会更新磁盘 `current.json`，运行中的服务不会即时切换，未固定发布 ID 的服务重启时才会使用新指针。需要只准备、不改指针时，使用上面的统一准备入口。通过同一个输出根目录／缓存目录的系统文件锁避免并发更新；进程退出自动释放锁。公开资源 GET 有限重试，下载先写临时文件，失败不会替换已发布资源。
 
 目录结构：
 

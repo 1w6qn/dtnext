@@ -58,6 +58,15 @@ struct Args {
     /// 在归档中指定确切的历史 CDN 版本，不允许晚于所选期次。
     #[arg(long, requires = "history_assets")]
     history_resource_version: Option<String>,
+    /// 准备并检查候选资源发布，输出 JSON；不切 current、不启动服务。
+    #[arg(long, requires = "config", conflicts_with_all = ["resource_release", "history_list", "history_activity", "check_asset_distribution", "listen", "seed_save", "frozen_time"])]
+    prepare_resources: bool,
+    /// 准备时锁定 resVersion，拒绝意外的上游换版。
+    #[arg(long, requires = "prepare_resources")]
+    expect_res_version: Option<String>,
+    /// 按不可变发布 ID 启动或检查，忽略 current.json，且不运行启动更新器。
+    #[arg(long, requires = "config", conflicts_with_all = ["history_list", "history_activity"])]
+    resource_release: Option<String>,
     /// 校验已保存的资源分发配置并打印生效版本，不启动服务或更新内容包。
     #[arg(long)]
     check_asset_distribution: bool,
@@ -124,6 +133,16 @@ async fn main() -> anyhow::Result<()> {
         )
     })?;
 
+    if args.prepare_resources {
+        let resource_config = cfg.resource_update.as_ref().context("no resource_update configured")?;
+        return resources::prepare_candidate(
+            resource_config,
+            args.expect_res_version.as_deref(),
+            args.package.as_deref(),
+            cfg.package.as_deref(),
+            cfg.asset_distribution.as_ref(),
+        ).await;
+    }
     if !args.asset_conflicts {
         init_tracing(&cfg.log.filter);
     }
@@ -133,19 +152,13 @@ async fn main() -> anyhow::Result<()> {
         }
         config
     });
-    let resource_release = resources::prepare(release_config.as_ref()).await?;
+    let resource_release = resources::prepare(release_config.as_ref(), args.resource_release.as_deref()).await?;
     let mut assets = cfg.asset_distribution.as_ref().map(|asset_config| {
-        let manifest_path = resource_release.as_ref().map(|r| r.root.join("hot_update_list.json"));
-        let published = resource_release.as_ref().and_then(|r| Some((
-            r.manifest.res_version.as_deref()?,
-            r.manifest.client_version.as_deref()?,
-            manifest_path.as_deref()?,
-        )));
-        let distribution = dtnext_net::assets::Distribution::load(asset_config, published)
-            .context("load asset_distribution profile")?;
-        tracing::info!(version = %distribution.active, patched = distribution.patched, decisions = distribution.conflict_count(), "asset distribution ready");
-        Ok::<_, anyhow::Error>(Arc::new(distribution))
+        resources::distribution(asset_config, resource_release.as_ref()).map(Arc::new)
     }).transpose()?;
+    if let Some(distribution) = &assets {
+        tracing::info!(version = %distribution.active, patched = distribution.patched, decisions = distribution.conflict_count(), "asset distribution ready");
+    }
     if args.check_asset_distribution {
         let result = assets.as_ref().context("no asset_distribution configured")?;
         if args.asset_conflicts {

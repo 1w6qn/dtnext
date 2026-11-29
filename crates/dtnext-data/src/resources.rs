@@ -409,7 +409,10 @@ pub fn load_release(root: &Path, id: &str) -> Result<Release> {
     {
         bail!("invalid resource release id");
     }
-    let root = root.join("releases").join(id);
+    verify_release_dir(root.join("releases").join(id), id)
+}
+
+pub fn verify_release_dir(root: PathBuf, id: &str) -> Result<Release> {
     let bytes = fs::read(root.join("release.json"))?;
     if sha256(&bytes) != id {
         bail!("resource release manifest hash mismatch");

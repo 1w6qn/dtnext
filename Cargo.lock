@@ -504,6 +504,7 @@ dependencies = [
  "dtnext-shard",
  "dtnext-state",
  "dtnext-store",
+ "serde_json",
  "tokio",
  "toml",
  "tracing",
