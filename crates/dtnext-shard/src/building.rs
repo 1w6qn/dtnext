@@ -401,22 +401,6 @@ pub(super) fn assist_favor_push(ids: impl IntoIterator<Item = i64>) -> Option<Ve
     (!messages.is_empty()).then(|| serde_json::Value::Array(messages).to_string().into_bytes())
 }
 
-pub(super) fn merge_sync_push(
-    first: Option<bytes::Bytes>,
-    second: Option<bytes::Bytes>,
-) -> Result<Option<bytes::Bytes>, super::ShardError> {
-    let (first, second) = match (first, second) {
-        (Some(first), Some(second)) => (first, second),
-        (None, push) | (push, None) => return Ok(push),
-    };
-    let parse = |bytes: &[u8]| serde_json::from_slice::<Vec<serde_json::Value>>(bytes)
-        .map_err(|e| super::ShardError::internal(e.to_string()));
-    let mut messages = parse(&first)?;
-    messages.extend(parse(&second)?);
-    let bytes = serde_json::to_vec(&messages).map_err(|e| super::ShardError::internal(e.to_string()))?;
-    Ok(Some(bytes.into()))
-}
-
 impl super::ShardWorker {
     pub(super) fn refresh_building_push(
         &mut self, uid: &str, ts: i64,

@@ -816,6 +816,37 @@ fn ensure_tower_value(mut root: Value) -> Value {
     root
 }
 
+/// Capture only the client-visible unlock flags, not the active run or its rewards.
+pub struct UnlockSnapshot(Value);
+
+impl UnlockSnapshot {
+    pub fn capture(state: &mut PlayerState) -> Self {
+        Self(state.get(&["tower", "outer", "towers"]).unwrap_or_default())
+    }
+
+    pub fn after(self, state: &mut PlayerState) -> Vec<Value> {
+        let Self(after) = Self::capture(state);
+        let Some(towers) = after.as_object() else { return Vec::new() };
+        let mut ids: Vec<_> = towers.keys().collect();
+        ids.sort_unstable();
+        let mut messages = Vec::new();
+        for id in ids {
+            let before = &self.0[id];
+            let after = &towers[id];
+            let gained = |field| !at_bool(before, field) && at_bool(after, field);
+            if gained("unlockHard") {
+                messages.push(json!({"path":"towerHardUnlock","payload":{"towerId":id}}));
+            }
+            for (field, hard) in [("canSweep", false), ("canSweepHard", true)] {
+                if gained(field) {
+                    messages.push(json!({"path":"towerSweepUnlock","payload":{"towerId":id,"isHard":hard}}));
+                }
+            }
+        }
+        messages
+    }
+}
+
 fn read_tower(state: &mut PlayerState) -> Value {
     let root = state.get(&["tower"]).unwrap_or_else(|| json!({}));
     ensure_tower_value(root)

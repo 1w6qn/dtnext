@@ -24943,7 +24943,7 @@ pub mod response {
     }
 
     /// /tower/battleFinish 的响应体（成功状态 200）。
-    pub fn tower_battle_finish_body(drop: &[u8], is_new_record: bool, trap: &[u8], reward: &[u8], offer: &[u8], show: &[u8], delta: &[u8]) -> Vec<u8> {
+    pub fn tower_battle_finish_body(drop: &[u8], is_new_record: bool, trap: &[u8], reward: &[u8], offer: &[u8], show: &[u8], delta: &[u8], push_message: Option<&[u8]>) -> Vec<u8> {
         body(&[
             ("drop", Part::Json(drop)),
             ("isNewRecord", Part::Bool(is_new_record)),
@@ -24952,11 +24952,12 @@ pub mod response {
             ("offer", Part::Json(offer)),
             ("show", Part::Json(show)),
             ("playerDataDelta", Part::Delta(delta)),
+            ("pushMessage", Part::OptionalJson(push_message)),
         ])
     }
 
     /// /tower/battleStart 的响应体（成功状态 200）。
-    pub fn tower_battle_start_body(result: i64, battle_id: &[u8], ap_fail_return: i64, is_ap_protect: i64, in_ap_protect_period: bool, notify_power_score_not_enough_if_failed: bool, delta: &[u8]) -> Vec<u8> {
+    pub fn tower_battle_start_body(result: i64, battle_id: &[u8], ap_fail_return: i64, is_ap_protect: i64, in_ap_protect_period: bool, notify_power_score_not_enough_if_failed: bool, delta: &[u8], push_message: Option<&[u8]>) -> Vec<u8> {
         body(&[
             ("result", Part::I64(result)),
             ("battleId", Part::Json(battle_id)),
@@ -24965,35 +24966,39 @@ pub mod response {
             ("inApProtectPeriod", Part::Bool(in_ap_protect_period)),
             ("notifyPowerScoreNotEnoughIfFailed", Part::Bool(notify_power_score_not_enough_if_failed)),
             ("playerDataDelta", Part::Delta(delta)),
+            ("pushMessage", Part::OptionalJson(push_message)),
         ])
     }
 
     /// /tower/layerReward 的响应体（成功状态 200）。
-    pub fn tower_layer_reward_body(items: &[u8], delta: &[u8]) -> Vec<u8> {
+    pub fn tower_layer_reward_body(items: &[u8], delta: &[u8], push_message: Option<&[u8]>) -> Vec<u8> {
         body(&[
             ("items", Part::Json(items)),
             ("playerDataDelta", Part::Delta(delta)),
+            ("pushMessage", Part::OptionalJson(push_message)),
         ])
     }
 
     /// /tower/seasonMissonsAward 的响应体（成功状态 200）。
-    pub fn tower_season_missons_award_body(items: &[u8], delta: &[u8]) -> Vec<u8> {
+    pub fn tower_season_missons_award_body(items: &[u8], delta: &[u8], push_message: Option<&[u8]>) -> Vec<u8> {
         body(&[
             ("items", Part::Json(items)),
             ("playerDataDelta", Part::Delta(delta)),
+            ("pushMessage", Part::OptionalJson(push_message)),
         ])
     }
 
     /// /tower/settleGame 的响应体（成功状态 200）。
-    pub fn tower_settle_game_body(ts: i64, delta: &[u8]) -> Vec<u8> {
+    pub fn tower_settle_game_body(ts: i64, delta: &[u8], push_message: Option<&[u8]>) -> Vec<u8> {
         body(&[
             ("ts", Part::I64(ts)),
             ("playerDataDelta", Part::Delta(delta)),
+            ("pushMessage", Part::OptionalJson(push_message)),
         ])
     }
 
     /// /tower/sweepGame 的响应体（成功状态 200）。
-    pub fn tower_sweep_game_body(reward: &[u8], ts: i64, tower: &[u8], is_hard: bool, best: i64, delta: &[u8]) -> Vec<u8> {
+    pub fn tower_sweep_game_body(reward: &[u8], ts: i64, tower: &[u8], is_hard: bool, best: i64, delta: &[u8], push_message: Option<&[u8]>) -> Vec<u8> {
         body(&[
             ("reward", Part::Json(reward)),
             ("ts", Part::I64(ts)),
@@ -25001,6 +25006,7 @@ pub mod response {
             ("isHard", Part::Bool(is_hard)),
             ("best", Part::I64(best)),
             ("playerDataDelta", Part::Delta(delta)),
+            ("pushMessage", Part::OptionalJson(push_message)),
         ])
     }
 

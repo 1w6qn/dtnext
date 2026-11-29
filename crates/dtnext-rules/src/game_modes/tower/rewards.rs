@@ -43,18 +43,18 @@ pub(super) fn ensure_period(
         let initialize_cycle = ext_get(state, &["tower", CYCLE_RECORDS]).is_none();
         if changing_season || initialize_cycle {
             reset_cycle_records(state, root, info, changing_season)?;
-            let detail = detail_const(package);
-            for id in &info.towers {
-                let Some(record) = root["outer"]["towers"].get_mut(id) else {
-                    continue;
-                };
-                let historical = uses_historical_records(package, info, id, now);
-                for hard in [false, true] {
-                    let (_, _, flag) = mode_fields(hard);
-                    let best = sweep_best(state, id, hard, historical);
-                    record[flag] =
-                        json!(now >= detail.sweep_start && best >= sweep_open(&detail, hard));
-                }
+        }
+        let detail = detail_const(package);
+        for id in &info.towers {
+            let Some(record) = root["outer"]["towers"].get_mut(id) else {
+                continue;
+            };
+            let historical = uses_historical_records(package, info, id, now);
+            for hard in [false, true] {
+                let (_, _, flag) = mode_fields(hard);
+                let best = sweep_best(state, id, hard, historical)
+                    .min(tower_levels(package, id, hard).len() as i64);
+                record[flag] = json!(now >= detail.sweep_start && best >= sweep_open(&detail, hard));
             }
         }
     }
@@ -252,7 +252,8 @@ fn update_records(
     }
     let detail = detail_const(package);
     let historical = uses_historical_records(package, season, tower, now);
-    let best = sweep_best(state, tower, hard, historical);
+    let best = sweep_best(state, tower, hard, historical)
+        .min(tower_levels(package, tower, hard).len() as i64);
     record[sweep_field] = json!(now >= detail.sweep_start && best >= sweep_open(&detail, hard));
     Ok(())
 }

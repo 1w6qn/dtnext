@@ -17532,7 +17532,8 @@
           { "name": "is_ap_protect", "wire": "isApProtect", "kind": "i64" },
           { "name": "in_ap_protect_period", "wire": "inApProtectPeriod", "kind": "bool" },
           { "name": "notify_power_score_not_enough_if_failed", "wire": "notifyPowerScoreNotEnoughIfFailed", "kind": "bool" },
-          { "name": "playerDataDelta", "kind": "delta" }
+          { "name": "playerDataDelta", "kind": "delta" },
+          { "name": "push_message", "wire": "pushMessage", "kind": "optional-json", "source": "compat" }
         ]
       }
     },
@@ -17599,6 +17600,12 @@
           {
             "name": "playerDataDelta",
             "kind": "delta"
+          },
+          {
+            "name": "push_message",
+            "wire": "pushMessage",
+            "kind": "optional-json",
+            "source": "compat"
           }
         ]
       }
@@ -17707,6 +17714,12 @@
           {
             "name": "playerDataDelta",
             "kind": "delta"
+          },
+          {
+            "name": "push_message",
+            "wire": "pushMessage",
+            "kind": "optional-json",
+            "source": "compat"
           }
         ]
       }
@@ -17758,6 +17771,12 @@
           {
             "name": "playerDataDelta",
             "kind": "delta"
+          },
+          {
+            "name": "push_message",
+            "wire": "pushMessage",
+            "kind": "optional-json",
+            "source": "compat"
           }
         ]
       }
@@ -17800,6 +17819,12 @@
           {
             "name": "playerDataDelta",
             "kind": "delta"
+          },
+          {
+            "name": "push_message",
+            "wire": "pushMessage",
+            "kind": "optional-json",
+            "source": "compat"
           }
         ]
       }
@@ -17889,6 +17914,12 @@
           {
             "name": "playerDataDelta",
             "kind": "delta"
+          },
+          {
+            "name": "push_message",
+            "wire": "pushMessage",
+            "kind": "optional-json",
+            "source": "compat"
           }
         ]
       }
