@@ -429,7 +429,7 @@ pub fn create_preset(
 
 /// 当前预设不能删除；未知预设保持幂等空操作。
 pub fn delete_preset(state: &mut PlayerState, preset_id: &str) -> Result<bool, RuleError> {
-    let mut rotation = rotation_value(state)?;
+    let rotation = rotation_value(state)?;
     let exists = rotation
         .get("preset")
         .and_then(Value::as_object)
@@ -440,10 +440,7 @@ pub fn delete_preset(state: &mut PlayerState, preset_id: &str) -> Result<bool, R
     if rotation.get("current").and_then(Value::as_str) == Some(preset_id) {
         return Err(RuleError::bad_request("不能删除正在使用的界面配置"));
     }
-    if let Some(presets) = rotation.get_mut("preset").and_then(Value::as_object_mut) {
-        presets.remove(preset_id);
-    }
-    Ok(state.set_value(&["charRotation"], rotation)?)
+    Ok(state.remove_value_with_delta(&["charRotation", "preset", preset_id])?)
 }
 
 /// 按原生位标志编辑；未选中的字段组即使有默认值也不会被读取或写入。

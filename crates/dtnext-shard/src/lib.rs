@@ -1492,24 +1492,17 @@ impl ShardWorker {
         &mut self,
         uid: &str,
         now: i64,
-        name: Option<&str>,
-        solution_id: Option<i64>,
-        solution: &serde_json::Value,
+        payload: &serde_json::Value,
     ) -> ShardResult {
         self.player_mut(uid).map_err(anyhow_to_shard)?;
-        let payload = serde_json::json!({
-            "name": name,
-            "solutionId": solution_id,
-            "solution": solution,
-        });
-        let payload = serde_json::to_vec(&payload).unwrap_or_default();
-        self.log_record(now, uid, OP_SAVE_DIY_PRESET_SOLUTION, &payload);
+        let bytes = serde_json::to_vec(payload).unwrap_or_default();
+        self.log_record(now, uid, OP_SAVE_DIY_PRESET_SOLUTION, &bytes);
         let furniture = self.resources.furniture.clone();
         let player = self
             .players
             .get_mut(uid)
             .expect("player entry was just ensured");
-        player.save_diy_preset_solution_response(name, solution_id, solution, &furniture)
+        player.save_diy_preset_solution_response(payload, &furniture)
     }
 
     /// /building/changeDiySolution：普通宿舍氛围变化时先结算旧基建时钟。

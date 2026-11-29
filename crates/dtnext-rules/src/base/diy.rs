@@ -208,7 +208,7 @@ fn apply_diy_solution(
 #[derive(Debug, Clone, PartialEq, Default)]
 pub struct SavePresetOutcome {
     pub applied: bool,
-    /// 写入 building.diyPresetSolutions 的 key（CS name 优先，缺省 solutionId）。
+    /// 写入 building.diyPresetSolutions 的数字槽位键。
     pub key: String,
     /// 方案里命中不到家具表的家具 id（fail-closed：非空时整次写入被拒）。
     pub unknown_furniture: Vec<String>,
@@ -216,29 +216,20 @@ pub struct SavePresetOutcome {
     pub invalid: bool,
 }
 
-/// 保存自定义预设方案到 building.diyPresetSolutions[key]。
-///
-/// 对齐 DoctorateTs app/game/modules/building/logic/misc.ts:saveDiyPresetSolution：
-/// - key 取 CS name，缺省回落 solutionId 的十进制字符串，二者都缺 → no-op；
-/// - fail-closed：方案内家具 id 必须命中 building_data 家具表（空串/null 表示未设置，放行）；
-/// - 只保留写入契约字段：wallPaper / floor（string|null）、carpet / other（{id, coordinate:{x,y}} 列表）。
+/// 客户端按服务端槽位 ID 读取 PlayerBuildingDIYPreset；名称只是可编辑的显示字段。
 pub fn save_diy_preset_solution(
     state: &mut PlayerState,
     furniture: &FurnitureIndex,
-    name: Option<&str>,
-    solution_id: Option<i64>,
-    solution: &serde_json::Value,
+    payload: &serde_json::Value,
 ) -> Result<SavePresetOutcome> {
     let mut out = SavePresetOutcome::default();
-    let key = match name.filter(|value| !value.is_empty()) {
-        Some(value) => value.to_string(),
-        None => match solution_id {
-            Some(value) => value.to_string(),
-            None => return Ok(out),
-        },
+    let Some(id) = payload["solutionId"].as_i64().filter(|id| *id >= 0) else {
+        out.invalid = true;
+        return Ok(out);
     };
+    let key = id.to_string();
     out.key = key.clone();
-    let Some(raw) = solution.as_object() else {
+    let Some(raw) = payload["solution"].as_object() else {
         out.invalid = true;
         return Ok(out);
     };
@@ -313,7 +304,12 @@ pub fn save_diy_preset_solution(
     }
     state.set_value(
         &["building", "diyPresetSolutions", &key],
-        serde_json::Value::Object(clean),
+        serde_json::json!({
+            "name": payload["name"].as_str().unwrap_or_default(),
+            "roomType": payload["roomType"].as_str().unwrap_or_default(),
+            "thumbnail": payload["thumbnail"].as_str().unwrap_or_default(),
+            "solution": clean,
+        }),
     )?;
     out.applied = true;
     Ok(out)

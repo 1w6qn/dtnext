@@ -489,18 +489,10 @@ pub(super) fn run_shard(
             ShardRequest::SaveDiyPresetSolution {
                 uid,
                 now,
-                name,
-                solution_id,
-                solution,
+                payload,
                 reply,
             } => {
-                let out = worker.save_diy_preset_solution(
-                    &uid,
-                    now,
-                    name.as_deref(),
-                    solution_id,
-                    &solution,
-                );
+                let out = worker.save_diy_preset_solution(&uid, now, &payload);
                 let _ = reply.send(out);
             }
             ShardRequest::ChangeDiySolution {

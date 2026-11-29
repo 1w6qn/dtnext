@@ -1712,9 +1712,13 @@ async fn handle_inner(
             let out = send_to_shard(&state, &uid, |reply| ShardRequest::SaveDiyPresetSolution {
                 uid: uid_for_shard,
                 now,
-                name: req.name,
-                solution_id: req.solution_id,
-                solution: req.solution,
+                payload: serde_json::json!({
+                    "name": req.name,
+                    "solutionId": req.solution_id,
+                    "roomType": req.room_type,
+                    "thumbnail": req.thumbnail,
+                    "solution": req.solution,
+                }),
                 reply,
             })
             .await;

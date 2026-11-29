@@ -581,12 +581,8 @@ pub struct ChangeSolutionOutcome {
     pub settled: i64,
 }
 
-/// 更换制造站配方（对应 DoctorateTs logic/manufacture.ts:242-276 changeManufactureSolution）。
-///
-/// 语义：未知房间 → no-op；目标配方不在配方表、或未满足解锁条件（`RequireRooms` 房间既达等级/数量、
-/// `RequireStages` 通关星数）→ no-op（不结算已产出、不切换）；否则先把当前方案推进到 ts 并结算已产出
-/// （物品进包/扣材料/金币），再把房间切到目标配方从头累计：state=1、formulaId=target、
-/// completeWorkTime=-1、remainSolutionCnt=min(内容包上限, max(0, solutionCount))、outputSolutionCnt=0、processPoint=0。
+/// 切换前推进并结算已产出的批次。PC 在取消排产时发送空配方和零份量；
+/// 这个组合停止生产，不应走未知配方的拒绝分支。
 pub fn change_manufacture_solution(
     state: &mut PlayerState,
     formulas: &HashMap<String, ManufactFormula>,
@@ -601,15 +597,18 @@ pub fn change_manufacture_solution(
         return Ok(out);
     }
     out.found = true;
-    let Some(target) = formulas.get(target_formula_id) else {
-        return Ok(out);
-    };
-    if !crate::formula_unlock::requirements_satisfied(
-        state,
-        &target.require_rooms,
-        &target.require_stages,
-    ) {
-        return Ok(out);
+    let cancel = target_formula_id.is_empty() && solution_count == 0;
+    if !cancel {
+        let Some(target) = formulas.get(target_formula_id) else {
+            return Ok(out);
+        };
+        if !crate::formula_unlock::requirements_satisfied(
+            state,
+            &target.require_rooms,
+            &target.require_stages,
+        ) {
+            return Ok(out);
+        }
     }
     // 先推进并结算当前方案：与参考实现 _accrueManufacture + _settleManufactureInternal 一致。
     accrue_manufacture(state, formulas, room_slot_id, ts)?;
@@ -619,8 +618,7 @@ pub fn change_manufacture_solution(
     out.settled = harvested;
     let mut settled = SettleOutcome::default();
     settle_room_internal(state, formulas, room_slot_id, harvested, &mut settled)?;
-    // 切到目标配方：产出从 0 开始累计，排产份数按请求的 solutionCount（内容包上限）。
-    set_field(state, room_slot_id, "state", 1)?;
+    set_field(state, room_slot_id, "state", i64::from(!cancel))?;
     state.set_value(
         &path(room_slot_id, "formulaId"),
         serde_json::Value::from(target_formula_id),

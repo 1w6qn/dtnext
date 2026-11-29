@@ -648,9 +648,7 @@ pub enum ShardRequest {
     SaveDiyPresetSolution {
         uid: String,
         now: i64,
-        name: Option<String>,
-        solution_id: Option<i64>,
-        solution: serde_json::Value,
+        payload: serde_json::Value,
         reply: oneshot::Sender<ShardResult>,
     },
     /// 模块 #2：/building/changeDiySolution（WAL op=39）。

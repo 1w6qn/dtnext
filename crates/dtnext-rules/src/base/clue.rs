@@ -184,9 +184,19 @@ fn commit_room(
     for field in ROOM_FIELDS {
         let before = old.get(field).cloned().unwrap_or(Value::Null);
         let after = new.get(field).cloned().unwrap_or(Value::Null);
-        if before != after {
-            store_room(state, slot_id, field, after)?;
+        if before == after {
+            continue;
         }
+        if field == "board" {
+            if let Some(entries) = before.as_object() {
+                for key in entries.keys().filter(|key| after.get(key.as_str()).is_none()) {
+                    state.remove_value_with_delta(&[
+                        "building", "rooms", "MEETING", slot_id, "board", key,
+                    ])?;
+                }
+            }
+        }
+        store_room(state, slot_id, field, after)?;
     }
     Ok(())
 }
