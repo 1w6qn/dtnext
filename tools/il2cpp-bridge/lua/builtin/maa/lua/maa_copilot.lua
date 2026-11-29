@@ -11,6 +11,11 @@ local function io(action,payload)
   if not ok then return nil,tostring(value) end
   return value,err
 end
+local function loginData()
+  local T=CS.Torappu
+  B.privateAccess(T.Network.Networker)
+  return B.get(B.get(T.Network.Networker,'instance'),'uid'),B.get(B.get(T.PlayerData,'instance'),'data')
+end
 local function active(self)
   if self.campaign and (self.campaign.status=='running' or self.campaign.status=='paused') then return true end
   return self.engine and (self.engine.status=='running' or self.engine.status=='paused')
@@ -46,7 +51,7 @@ function M:disable()
   self.enabled=false
   if self.campaign then self.campaign:stop(self.lastNavigationContext,'MAA 作业模块已停用；不会启动下一场')
   elseif self.engine then self.engine:stop(self.lastContext,'MAA 作业模块已停用；不回滚已执行操作') end
-  if self.importing then io('clear'); self.importing=false; self.importId=nil end
+  if self.importing or self.search then io('clear'); self.importing=false; self.importId=nil; self.search=nil end
   self.error=cleanupError(self)
   self.installed=pending(self) or false
   if self.error then error(self.error,0) end
@@ -81,6 +86,84 @@ function M:import(kind,provided)
   end
   return self:accept(result)
 end
+function M:startSearch()
+  if active(self) or pending(self) or self.importing or self.search then return nil,'请先结束当前作业操作' end
+  if not DTNEXT_MAA_NAVIGATION or not DTNEXT_MAA_CAMPAIGN then return nil,'自动作战模块尚未加载' end
+  if self.options.maaAutoSquad==false then return nil,'自动找作业需要先允许 MAA 自动编队' end
+  self.navigation=self.navigation or DTNEXT_MAA_NAVIGATION.new()
+  local ctx,err=self:navigationContext()
+  if not ctx or (ctx.screen~='stage' and ctx.screen~='squad') or type(ctx.stageId)~='string'
+      or (ctx.difficulty~=1 and ctx.difficulty~=2) then
+    return nil,err or '请先打开目标关卡的准备或编队界面，并选择难度'
+  end
+  local uid,data=loginData()
+  if type(uid)~='string' or uid=='' or data==nil then return nil,'未能核实当前登录账号' end
+  local selection=self.navigation:resolveStage({stage_name=ctx.stageId,difficulty=ctx.difficulty,exactStage=true})
+  if (B.number(B.get(B.get(data,'status'),'ap')) or -1)<selection.apCost then
+    return nil,'理智不足；不会自动使用药剂或源石'
+  end
+  local options={}; for key,value in pairs(self.options) do options[key]=value end
+  local result,requestError=io('search',{stage=ctx.stageId})
+  if not result then return nil,requestError end
+  self.search={id=result.id,phase='list',uid=uid,stage=ctx.stageId,difficulty=ctx.difficulty,options=options,cursor=0,
+    expires=B.clock()+180,code=selection.stageName,level=B.get(selection.stage,'levelId')}
+  self.campaign=nil; self.engine=nil; self.status='searching'; self.message='正在检索 PRTS Plus 作业…'; self.error=nil
+  return self.message
+end
+function M:finishSearch(status,message)
+  io('clear'); self.search=nil; self.status=status; self.message=message
+  self.error=status=='error' and message or nil
+end
+local function stageAlias(value)
+  return type(value)=='string' and value:lower():gsub(string.char(92),'/'):gsub('^.-/level_',''):gsub('^level_','') or nil
+end
+function M:pollSearch()
+  local job=self.search
+  if B.clock()>=job.expires then self:finishSearch('error','检索作业超时；未开战'); return end
+  local ctx=self:navigationContext()
+  local uid=loginData()
+  if uid~=job.uid or not ctx or (ctx.screen~='stage' and ctx.screen~='squad')
+    or ctx.stageId~=job.stage or ctx.difficulty~=job.difficulty then
+    self:finishSearch('stopped','登录账号、关卡或难度已改变；没有开战'); return
+  end
+  local result,err=io('status')
+  if not result or result.id~=job.id then self:finishSearch('error',err or '作业检索已被取消或替换'); return end
+  if result.status=='loading' then return end
+  if job.phase=='list' then
+    if result.status~='ready' then self:finishSearch('error',result.error or '作业站检索失败'); return end
+    job.ids=result.content and result.content.ids or {}
+  elseif result.status=='ready' then
+    local plan,why=S.compile(result.content,N.supported)
+    local named=plan and (plan.stage_name==job.stage or plan.stage_name==job.code
+      or (job.level and stageAlias(plan.stage_name)==stageAlias(job.level)))
+    local difficultyOK=plan and (plan.difficulty==3 or plan.difficulty==job.difficulty
+      or (plan.difficulty==0 and job.difficulty==1))
+    if named and difficultyOK and #plan.actions>0 then
+      plan.stage_name=job.stage; plan.difficulty=job.difficulty; plan.exactStage=true
+      local campaign=DTNEXT_MAA_CAMPAIGN.new(plan,self.navigation,self.adapter,job.options)
+      local started,startError=campaign:start(ctx)
+      if started then
+        self.plan=plan; self.source='MAA 作业 '..job.candidate
+        self:finishSearch('ready',''); self.campaign=campaign; self:syncCampaign()
+        self.message='已选中 maa://'..job.candidate..'，开始自动作战'; self.nextFrame=0; frames()
+        return
+      end
+      job.last=startError
+    else job.last=why or '关卡、难度或动作不匹配' end
+  else job.last=result.error or '作业下载失败' end
+  job.cursor=job.cursor+1
+  local id=job.ids[job.cursor]
+  if type(id)~='number' or job.cursor>24 then
+    self:finishSearch('error',job.cursor==1 and '作业站没有返回可用公开作业；未开战'
+      or string.format('已检查 %d 份作业，没有找到可执行的自有干员方案；未开战%s',
+        job.cursor-1,job.last and ('。最近一份：'..tostring(job.last)) or ''))
+    return
+  end
+  local request,requestError=io('load',{kind='text',input=tostring(id)})
+  if not request then self:finishSearch('error',requestError or '无法请求作业详情'); return end
+  job.id=request.id; job.phase='candidate'; job.candidate=id
+  self.message=string.format('正在核对第 %d / %d 份作业 · maa://%d',job.cursor,math.min(#job.ids,24),id)
+end
 function M:update()
   if self.campaign and self.campaign.cleanupPending then
     self.campaign:cleanup(self.lastNavigationContext); self:syncCampaign()
@@ -89,6 +172,11 @@ function M:update()
     self.installed=self.engine.cleanupPending
   end
   if not self.enabled then return end
+  if self.search then
+    local ok,err=pcall(self.pollSearch,self)
+    if not ok then self:finishSearch('error','无法继续核对作业：'..tostring(err)) end
+    return
+  end
   if self.importing then
     local result,err=io('status')
     if not result then self:accept({status='error',error=err})
@@ -139,7 +227,13 @@ function M:frame()
 end
 function M:performAction(key,payload)
   if not self.enabled then return nil,'请先启用 MAA 作业模块' end
-  if key=='maaImport' then return self:import('text')
+  if self.search then
+    if key~='maaStop' then return nil,'正在自动找作业，请等待或停止' end
+    self:finishSearch('stopped','已停止自动找作业；没有开战')
+    return self.message
+  end
+  if key=='maaSearchStart' then return self:startSearch()
+  elseif key=='maaImport' then return self:import('text')
   elseif key=='maaImportText' then
     if type(payload)~='string' then return nil,'作业代码必须是文本' end
     return self:import('text',payload)
@@ -215,7 +309,7 @@ function M:action(key,payload)
 end
 function M:view()
   local engine,plan,campaign=self.engine,self.plan,self.campaign
-  local result={enabled=self.enabled,loaded=plan~=nil,busy=self.importing==true,
+  local result={enabled=self.enabled,loaded=plan~=nil,busy=self.importing==true or self.search~=nil,searching=self.search~=nil,source=self.source,
     status=campaign and campaign.status or engine and engine.status or self.status,title=plan and plan.doc.title or '',
     stageName=plan and plan.stage_name,total=plan and #plan.actions or 0,index=engine and engine.index or 1,
     phase=campaign and campaign.phase or engine and engine.phase,message=campaign and campaign.message or engine and engine.message or self.message,
@@ -234,7 +328,7 @@ function M:view()
         index,a.type,a.name or '',where,a.direction and (' '..a.direction) or '')
     end
   end
-  result.canStart=self.enabled and plan~=nil and #plan.actions>0 and not self.importing and not active(self)
+  result.canStart=self.enabled and plan~=nil and #plan.actions>0 and not self.importing and not self.search and not active(self)
     and not pending(self)
   return result
 end
