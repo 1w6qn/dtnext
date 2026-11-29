@@ -8,6 +8,13 @@
 
 服务端入口：[轮次和经济](../../crates/dtnext-rules/src/multiplayer/autochess/effects.rs) · [指令入口](../../crates/dtnext-rules/src/multiplayer/autochess/effect_skill.rs) · [商品与消耗品](../../crates/dtnext-rules/src/multiplayer/autochess/effect_shop.rs) · [开局、宝藏与敌波](../../crates/dtnext-rules/src/multiplayer/autochess/simulation.rs) · [联合](../../crates/dtnext-rules/src/multiplayer/autochess/cooperative.rs) · [棋盘与商店](../../crates/dtnext-rules/src/multiplayer/autochess/economy.rs) · [驻守和盟约](../../crates/dtnext-rules/src/multiplayer/autochess/garrison.rs) · [机变](../../crates/dtnext-rules/src/multiplayer/autochess/special_preparation.rs) · [原生下行](../../crates/dtnext-net/src/autochess/projection.rs)。
 
+## 修复进展：第一批消耗道具
+
+本节更新的是实现现状，后面的 177 项表保留 `d270ae0d` 审计基线。已接入 5 类、8 个常规／进阶实例：紧急调度券（免费获取并移走普通商店棋子）、简易通讯机（第一盟约招募）、见钱眼开玩偶（只在下次休整增加资金）、拟态物质（第三份同名或随机同阶）、进阶博士投影（即时晋升）。招募候选不足、整备区无空间或晋升不合法时，整个操作撤回，道具、资金、商店与随机状态不变。
+
+仍待接入的特殊效果（如基础博士投影的延迟晋升、信标、推荐信及投机骰子）不再落进普通装备挂接；专用路径未就绪时拒绝，保留原道具。变形同构体是持有型装备，不在本次拦截范围内，额外盟约仍缺服务端处理。旧「盟约」不使用本次新增分派。这里的招募抽样用现有合法棋池，不声明已匹配官服掉率。
+
+
 ## 结论
 
 按上述审计口径，**策略**：5 客户端战斗、24 服务端有逻辑、9 服务端＋客户端、10 部分、13 未接；**道具实例**：73 客户端战斗、8 服务端有逻辑、20 未接、15 部分。一个家族的普通与进阶可能不同（如博士投影），因此不能用家族替代实例计算。
