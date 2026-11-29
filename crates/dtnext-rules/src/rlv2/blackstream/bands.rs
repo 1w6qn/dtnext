@@ -11,6 +11,7 @@ use dtnext_state::PlayerState;
 use serde_json::{Map, Value, json};
 
 use super::super::blackstream_mechanics::has_relic;
+use super::super::recruit_effects::HopeProfession;
 use super::super::{
     RLV2_DETAILS, RLV2_TABLE, RelicBuff, add_property_i64, item_pool, pick_n, relic_buffs,
     rng_below, rng_chance, seed,
@@ -111,7 +112,9 @@ fn applies_to_char(pkg: &Package, buff: &RelicBuff, char: &Record<'_>) -> bool {
 
 impl RecruitEffects {
     /// 返回有符号增量；与难度、培训等希望修正汇总后再下限钳位。
-    pub(in crate::rlv2) fn hope_delta(&self, pkg: &Package, char_id: &str, upgrading: bool) -> i64 {
+    pub(in crate::rlv2) fn hope_delta(
+        &self, pkg: &Package, char_id: &str, alternative_professions: &[HopeProfession<'_>], upgrading: bool,
+    ) -> i64 {
         if self.buffs.is_empty() {
             return 0;
         }
@@ -125,7 +128,18 @@ impl RecruitEffects {
                     (upgrading, buff.key.as_str()),
                     (false, "recruit_cost" | "recruit_cost_sub_profession")
                         | (true, "upgrade_cost" | "upgrade_cost_sub_profession")
-                ) && applies_to_char(pkg, buff, &char)
+                ) && (applies_to_char(pkg, buff, &char)
+                    || (buff.num("delta").is_some_and(|delta| delta < 0.)
+                        && char.i64("Rarity").and_then(|v| pkg.enum_name("enum__Torappu_RarityRank", v))
+                            .is_some_and(|rarity| text_contains(buff, "rarity", rarity))
+                        && alternative_professions.iter().any(|form| {
+                            if buff_text(buff, "sub_profession").is_some() {
+                                form.sub_profession.as_deref()
+                                    .is_some_and(|id| text_contains(buff, "sub_profession", id))
+                            } else {
+                                form.profession.is_some_and(|id| text_contains(buff, "profession", id))
+                            }
+                        })))
             })
             .filter_map(|buff| buff.num("delta").map(|delta| delta as i64))
             .sum()

@@ -9,6 +9,7 @@ pub(in crate::rlv2) const IDEA_TYPE: i64 = 3;
 
 const SLOT: &str = "/module/fragment/fragments";
 const FRAGMENT: &[&str] = &["rlv2", "current", "module", "fragment"];
+const TINMAN: &str = "char_4151_tinman";
 
 pub(in crate::rlv2) fn table(pkg: &Package) -> Option<Record<'_>> {
     pkg.record(RLV2_TABLE, RLV2_MODULES, THEME)?
@@ -275,11 +276,32 @@ pub fn use_inspiration(
     Ok(Vec::new())
 }
 
+/// 「在路上」只改首次招募希望；按本次招募来源的培养阶段选取天赋档位。
+pub(in crate::rlv2) fn tinman_recruit_hope_delta(theme: &str, source: &Value) -> i64 {
+    if theme != THEME || source["charId"].as_str() != Some(TINMAN) {
+        return 0;
+    }
+    match source["evolvePhase"].as_i64().unwrap_or(0) {
+        1 | 2 => -2,
+        _ => -1,
+    }
+}
+
+fn tinman_carry_bonus(phase: i64, potential_rank: i64) -> i64 {
+    // 潜能三只增强已解锁的负荷临界点增量，精零没有这一条。
+    match phase {
+        1 => 3 + i64::from(potential_rank >= 2),
+        2 => 9 + i64::from(potential_rank >= 2),
+        _ => 0,
+    }
+}
+
 pub(in crate::rlv2) fn update_troop_weights(pkg: &Package, current: &mut Value) {
     let weight_buffs: Vec<_> = buffs(pkg, current)
         .filter(|buff| buff.key == "char_weight_rarity")
         .collect();
     let mut weights = Map::new();
+    let tinman_talent = current["game"]["theme"].as_str() == Some(THEME);
     if let Some(chars) = current["troop"]["chars"].as_object() {
         for (index, char) in chars {
             let Some(id) = char["charId"].as_str() else {
@@ -296,13 +318,8 @@ pub(in crate::rlv2) fn update_troop_weights(pkg: &Package, current: &mut Value) 
             } else {
                 [2, 2, 2, 2, 3, 4][tier]
             };
-            if id == "char_4151_tinman" {
-                weight += match phase {
-                    1 => 3,
-                    2 => 9,
-                    _ => 0,
-                };
-                weight += i64::from(char["potentialRank"].as_i64().unwrap_or(0) >= 2);
+            if tinman_talent && id == TINMAN {
+                weight += tinman_carry_bonus(phase, char["potentialRank"].as_i64().unwrap_or(0));
             }
             weight += weight_buffs
                 .iter()

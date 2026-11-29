@@ -1216,13 +1216,21 @@ pub fn get_ticket_assist_list(
                 continue;
             };
             if let Some(rarity) = rarity {
-                let base = recruit_population_for(&theme, rarity);
+                let new_pricing = super::recruit_effects::hope_discounts_v2(state);
+                let alternative_professions = if new_pricing {
+                    super::recruit_effects::alternative_hope_professions(pkg, char_id, source, None)
+                } else {
+                    Vec::new()
+                };
+                let base = recruit_population_for(&theme, rarity)
+                    + if new_pricing { super::sarkaz_mechanics::tinman_recruit_hope_delta(&theme, source) } else { 0 };
                 let base = base + difficulty_hope_delta(pkg, &current, rarity, initial);
                 let effects = candidate_effects(
                     state,
                     pkg,
                     &current,
                     char_id,
+                    &alternative_professions,
                     false,
                     0,
                     ticket_index,
@@ -1241,7 +1249,7 @@ pub fn get_ticket_assist_list(
                     pkg,
                     &theme,
                     char_id,
-                    base + band_effects.hope_delta(pkg, char_id, false) + effects.cost_delta,
+                    base + band_effects.hope_delta(pkg, char_id, &alternative_professions, false) + effects.cost_delta,
                     false,
                 );
                 recruit["population"] = json!(cost.max(0));
@@ -2055,6 +2063,7 @@ fn candidate_effects(
     pkg: &Package,
     current: &Value,
     char_id: &str,
+    alternative_professions: &[super::recruit_effects::HopeProfession<'_>],
     upgrading: bool,
     now: i64,
     ticket_index: &str,
@@ -2076,6 +2085,7 @@ fn candidate_effects(
         pkg,
         current,
         char_id,
+        alternative_professions,
         upgrading,
         recruit_zone_id(current).as_deref(),
         seed(
@@ -2594,6 +2604,12 @@ fn activate_recruit_ticket_in_current(
             if !list_contains_i64(&rarities, rarity) {
                 continue;
             }
+            let new_pricing = super::recruit_effects::hope_discounts_v2(state);
+            let alternative_professions = if new_pricing {
+                super::recruit_effects::alternative_hope_professions(pkg, char_id, &source, Some(state))
+            } else {
+                Vec::new()
+            };
             if let Some((inst, existing)) =
                 current["troop"]["chars"].as_object().and_then(|chars| {
                     chars.iter().find(|(_, ch)| {
@@ -2621,13 +2637,14 @@ fn activate_recruit_ticket_in_current(
                         pkg,
                         &current,
                         char_id,
+                        &alternative_professions,
                         true,
                         now,
                         id,
                         &format!("upgrade:{char_id}"),
                     );
                     let base =
-                        base + effects.hope_delta(pkg, char_id, true) + recruit_effects.cost_delta
+                        base + effects.hope_delta(pkg, char_id, &alternative_professions, true) + recruit_effects.cost_delta
                             + super::sarkaz_challenge::upgrade_hope(&current, true);
                     let cost =
                         super::training_effects::hope_cost(state, pkg, &theme, char_id, base, true);
@@ -2670,6 +2687,7 @@ fn activate_recruit_ticket_in_current(
                 pkg,
                 &current,
                 char_id,
+                &alternative_professions,
                 false,
                 now,
                 id,
@@ -2682,7 +2700,9 @@ fn activate_recruit_ticket_in_current(
                 );
             }
             let base = recruit_population_for(&theme, rarity)
-                + effects.hope_delta(pkg, char_id, false)
+                + if new_pricing { super::sarkaz_mechanics::tinman_recruit_hope_delta(&theme, &source) } else { 0 };
+            let base = base
+                + effects.hope_delta(pkg, char_id, &alternative_professions, false)
                 + recruit_effects.cost_delta
                 + difficulty_hope_delta(pkg, &current, rarity, initial);
             let population =

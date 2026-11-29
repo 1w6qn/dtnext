@@ -7,7 +7,7 @@ use dtnext_state::PlayerState;
 use serde_json::{Value, json};
 
 use crate::RuleError;
-use crate::char_ops::{CHARACTER_TABLE, CHARS_CONTAINER};
+use crate::char_ops::{CHARACTER_TABLE, CHARS_CONTAINER, CHAR_PATCH_TABLE, PATCH_INFOS_CONTAINER};
 use crate::ext::{ext_get, ext_set};
 use crate::workshop_synth::SeededRng;
 
@@ -17,11 +17,64 @@ const RARITY_ENUM: &str = "enum__Torappu_RarityRank";
 const PROFESSION_ENUM: &str = "enum__Torappu_ProfessionID";
 const TACTICAL_UPGRADES: &[&str] = &["rlv2", "run", "caerulaTacticalUpgrades"];
 
+const HOPE_REVISION: &[&str] = &["rlv2", "hopePricingRevision"];
+
+pub(super) fn hope_discounts_v2(state: &mut PlayerState) -> bool {
+    crate::ext::ext_get_i64(state, HOPE_REVISION).unwrap_or(0) >= 2
+}
+
+pub(crate) fn enable_hope_discounts_v2(state: &mut PlayerState) -> Result<(), RuleError> {
+    crate::ext::ext_set_i64(state, HOPE_REVISION, 2).map(|_| ())
+}
+
 fn profession<'a>(pkg: &'a Package, operator: &Record<'_>) -> Option<&'a str> {
     operator
         .i64("Profession")
         .filter(|mask| mask.count_ones() == 1)
         .and_then(|mask| pkg.enum_name(PROFESSION_ENUM, i64::from(mask.trailing_zeros())))
+}
+
+/// 职业与分支必须来自同一形态，不能把不同形态的两个条件拼在一起。
+pub(super) struct HopeProfession<'a> {
+    pub profession: Option<&'a str>,
+    pub sub_profession: Option<String>,
+}
+
+pub(super) fn alternative_hope_professions<'a>(
+    pkg: &'a Package,
+    char_id: &str,
+    source: &Value,
+    owner: Option<&mut PlayerState>,
+) -> Vec<HopeProfession<'a>> {
+    if char_id != "char_002_amiya" {
+        return Vec::new();
+    }
+    let Some(templates) = pkg.record(CHAR_PATCH_TABLE, PATCH_INFOS_CONTAINER, char_id)
+        .and_then(|patch| patch.list("TmplIds")) else { return Vec::new(); };
+    let mut owner = owner;
+    (0..templates.len())
+        .filter_map(|i| templates.str(i))
+        .filter(|id| *id != char_id)
+        .filter(|id| {
+            source["currentTmpl"].as_str() == Some(*id)
+                || source["tmpl"][*id].is_object()
+                || owner.as_deref_mut().is_some_and(|state| crate::char_ops::template_unlocked(state, pkg, id))
+        })
+        .filter_map(|id| {
+            let row = pkg.record(CHAR_PATCH_TABLE, "PatchChars", id)?;
+            Some(HopeProfession {
+                profession: profession(pkg, &row),
+                sub_profession: row.str("SubProfessionId").map(str::to_owned),
+            })
+        })
+        .collect()
+}
+
+fn hope_discount(buff: &RelicBuff) -> bool {
+    matches!(buff.key.as_str(),
+        "recruit_cost" | "upgrade_cost" | "recruit_cost_sub_profession" | "upgrade_cost_sub_profession"
+        | "recruit_cost_zone" | "upgrade_cost_zone" | "recruit_cost_once")
+        && buff.num("delta").is_some_and(|delta| delta < 0.)
 }
 
 fn caerula_tactical_band(id: &str) -> bool {
@@ -148,6 +201,7 @@ pub(super) fn candidate_effects(
     pkg: &Package,
     current: &Value,
     char_id: &str,
+    alternative_professions: &[HopeProfession<'_>],
     upgrading: bool,
     zone_id: Option<&str>,
     deterministic_seed: u64,
@@ -202,7 +256,12 @@ pub(super) fn candidate_effects(
         };
 
         for buff in &buffs {
-            if !matches_operator(buff, rarity, rarity_name, profession, sub_profession) {
+            let base_matches = matches_operator(buff, rarity, rarity_name, profession, sub_profession);
+            if !base_matches
+                && !(hope_discount(buff) && alternative_professions.iter().any(|form| {
+                    matches_operator(buff, rarity, rarity_name, form.profession, form.sub_profession.as_deref())
+                }))
+            {
                 continue;
             }
 
