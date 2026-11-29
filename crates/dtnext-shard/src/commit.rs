@@ -352,9 +352,15 @@ impl ShardWorker {
         uid: &str,
         now: i64,
         op: u16,
-        payload: serde_json::Value,
+        mut payload: serde_json::Value,
         action: impl FnOnce(&mut PlayerWorker, &Package) -> Result<(bool, ShardReply), ShardError>,
     ) -> ShardResult {
+        // The new opening recovery rule is activated at the same point in live and replay.
+        let failure_recording_revision = op == persist::OP_RLV2_CREATE_GAME
+            && payload["theme"].as_str() == Some("rogue_6");
+        if failure_recording_revision {
+            payload["failureRecordingRevision"] = serde_json::json!(1);
+        }
         self.commit_staged_request(
             uid,
             |staged, package| {
@@ -362,6 +368,13 @@ impl ShardWorker {
                     .ok_or_else(|| ShardError::internal("内容包未加载，无法处理集成战略请求"))?;
                 let snapshot = crate::rlv2::captures_transition(op)
                     .then(|| dtnext_rules::rlv2::PushSnapshot::capture(&mut staged.player)).flatten();
+                if failure_recording_revision {
+                    dtnext_rules::ext::ext_set_i64(
+                        &mut staged.player,
+                        &["rlv2", "failureRecordingRevision"],
+                        1,
+                    )?;
+                }
                 let (changed, reply) = action(staged, package)?;
                 let reply = if changed {
                     crate::rlv2::attach_transition_pushes(reply, snapshot, &mut staged.player, package)?
