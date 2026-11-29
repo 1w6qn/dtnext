@@ -237,6 +237,7 @@ function renderOverview(overview) {
   setText("readonlyText", overview.readonly ? "只读" : "可写");
   state.readonly = overview.readonly;
   syncMailCompose();
+  syncBackupControls();
   $("saveImportForm").hidden = overview.readonly;
   $("saveImportReadonly").hidden = !overview.readonly;
   setText("shardCount", "共 " + numberFormat.format(overview.shardCount) + " 个分片");
@@ -359,6 +360,7 @@ function closePlayer(focus = false) {
   state.uid = null;
   $("detailPanel").hidden = true;
   closeOperatorMail();
+  closeBackups();
   if (focus) (previous || $("qInput")).focus();
 }
 
@@ -377,6 +379,7 @@ async function openPlayer(uid, focus = true) {
     setText("partitionMeta", "");
     setText("partitionView", "选择分区以查看内容");
     renderPartitions(player.partitions || []);
+    openBackups(player.uid);
     openOperatorMail(player.uid);
     selectRow("playerRows", "uid", player.uid);
     if (focus && state.page === "players") $("playerDetailTitle").focus();
@@ -738,4 +741,5 @@ async function boot() {
 }
 bindModules();
 bindOperatorMail();
+bindBackups();
 boot();
