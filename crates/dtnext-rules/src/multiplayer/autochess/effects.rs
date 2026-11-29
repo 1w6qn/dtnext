@@ -484,6 +484,13 @@ fn bond_effect<'a>(season: &'a Value, band_id: &str, bond_id: &str) -> &'a str {
         .unwrap_or(original)
 }
 
+pub(super) fn is_round_projection(season: &Value, chess_id: &str) -> bool {
+    let Some(effect) = season["trapChessDataDict"][chess_id]["effectId"].as_str() else {
+        return false;
+    };
+    buffs(season, effect).any(|row| row.key == "equip_round_start_upgrade_char")
+}
+
 fn band_effect<'a>(season: &'a Value, band_id: &str) -> &'a str {
     season["bandDataListDict"][band_id]["effectId"]
         .as_str()

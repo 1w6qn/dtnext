@@ -3,7 +3,7 @@ use std::collections::{BTreeMap, BTreeSet, VecDeque};
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value};
 
-use super::AutoChessData;
+use super::{effects::is_round_projection, AutoChessData};
 use crate::RuleError;
 
 const CHAR: u8 = 0;
@@ -114,6 +114,8 @@ pub struct Economy {
     bond_refreshes: VecDeque<BondRefresh>,
     pub goods: BTreeMap<i32, ShopGood>,
     pub special_goods: BTreeMap<i32, ShopGood>,
+    #[serde(default, skip_serializing_if = "VecDeque::is_empty")]
+    pending_promotion_shops: VecDeque<BTreeMap<i32, ShopGood>>,
     pub characters: BTreeMap<i32, Character>,
     pub equipment: BTreeMap<i32, Equipment>,
     pub positions: BTreeMap<i32, Position>,
@@ -138,6 +140,7 @@ impl Economy {
             bond_refreshes: VecDeque::new(),
             goods: BTreeMap::new(),
             special_goods: BTreeMap::new(),
+            pending_promotion_shops: VecDeque::new(),
             characters: BTreeMap::new(),
             equipment: BTreeMap::new(),
             positions: BTreeMap::new(),
@@ -179,6 +182,9 @@ impl Economy {
             (next.upgrade_price - 1).max(0)
         };
         next.restock(&shop, false, &[])?;
+        if !data.is_legacy() {
+            next.resolve_round_projections(&shop)?;
+        }
         next.fill_bench();
         next.refresh_bonds(&shop)?;
         *self = next;
@@ -189,6 +195,7 @@ impl Economy {
         self.coin = 0;
         self.goods.retain(|_, good| good.is_frozen);
         self.special_goods.clear();
+        self.pending_promotion_shops.clear();
     }
 
     pub fn use_solo_boss_board(&mut self) {
@@ -263,7 +270,7 @@ impl Economy {
                 next.shop_level = level;
                 next.upgrade_price = price;
             }
-            "useEquip" => next.use_equip(season, args)?,
+            "useEquip" => next.use_equip(data, season, args)?,
             "destroyChess" => {
                 next.destroy(argument(args, "instId")?, argument(args, "chessType")?)?
             }
@@ -359,14 +366,53 @@ impl Economy {
         )
         .ok_or_else(|| RuleError::bad_request("卫戍协议干员无法晋升"))?;
         let mut next = self.clone();
-        next.change_character_identity(&shop, inst_id, upgrade)?;
-        next.open_promotion_shop(&shop)?;
+        next.promote_unit(&shop, inst_id, upgrade)?;
         next.fill_bench();
         next.refresh_bonds(&shop)?;
-        if let Some(counters) = &mut next.title_counters {
+        *self = next;
+        Ok(())
+    }
+
+    fn promote_unit(
+        &mut self,
+        shop: &Shop<'_>,
+        inst_id: i32,
+        upgrade: &str,
+    ) -> Result<(), RuleError> {
+        self.change_character_identity(shop, inst_id, upgrade)?;
+        self.open_promotion_shop(shop)?;
+        if let Some(counters) = &mut self.title_counters {
             counters.character_promotions = counters.character_promotions.saturating_add(1);
         }
-        *self = next;
+        Ok(())
+    }
+
+    fn resolve_round_projections(&mut self, shop: &Shop<'_>) -> Result<(), RuleError> {
+        let projections: Vec<_> = self
+            .equipment
+            .values()
+            .filter(|item| is_round_projection(shop.season, &item.chess_id))
+            .map(|item| item.inst_id)
+            .collect();
+        // Find the current bearer for each item: promotion changes the character instance ID.
+        for item in projections {
+            let Some(unit) = self
+                .characters
+                .values()
+                .find(|unit| unit.equip_inst_ids.contains(&item))
+            else {
+                continue;
+            };
+            let inst_id = unit.inst_id;
+            let upgrade = text_opt(
+                &shop.season["charChessDataDict"][&unit.chess_id],
+                "upgradeChessId",
+            );
+            self.remove_equipment(item);
+            if let Some(upgrade) = upgrade {
+                self.promote_unit(shop, inst_id, upgrade)?;
+            }
+        }
         Ok(())
     }
 
@@ -787,7 +833,7 @@ impl Economy {
         .ok_or_else(|| RuleError::bad_request("卫戍协议商店商品已不存在"))?;
         self.spend(good.price)?;
         if special {
-            self.special_goods.clear();
+            self.special_goods = self.pending_promotion_shops.pop_front().unwrap_or_default();
         }
         match good.chess_type {
             CHAR => self.buy_character(shop, &good),
@@ -844,6 +890,7 @@ impl Economy {
     fn open_promotion_shop(&mut self, shop: &Shop<'_>) -> Result<(), RuleError> {
         let tier = (self.shop_level + 1).min(shop.max_level);
         let mut choices = shop.characters(tier, true)?;
+        let mut offers = BTreeMap::new();
         for slot in 0..3 {
             let Some(index) = self.sample(choices.len()) else {
                 break;
@@ -851,7 +898,14 @@ impl Economy {
             let mut choice = choices.remove(index);
             choice.slot_id = slot;
             choice.price = 0;
-            self.special_goods.insert(slot, choice);
+            offers.insert(slot, choice);
+        }
+        if !shop.data.is_legacy() && !self.special_goods.is_empty() {
+            if !offers.is_empty() {
+                self.pending_promotion_shops.push_back(offers);
+            }
+        } else {
+            self.special_goods.extend(offers);
         }
         Ok(())
     }
@@ -994,7 +1048,12 @@ impl Economy {
         Ok(())
     }
 
-    fn use_equip(&mut self, season: &Value, args: &Value) -> Result<(), RuleError> {
+    fn use_equip(
+        &mut self,
+        data: &AutoChessData,
+        season: &Value,
+        args: &Value,
+    ) -> Result<(), RuleError> {
         let char_id = argument(args, "charChessInstId")?;
         let equip_id = argument(args, "equipChessInstId")?;
         if !self.equipment.contains_key(&equip_id)
@@ -1009,8 +1068,14 @@ impl Economy {
             .characters
             .get_mut(&char_id)
             .ok_or_else(|| RuleError::bad_request("卫戍协议干员实例不存在"))?;
-        let capacity =
-            number(&season["charChessDataDict"][&unit.chess_id], "equipSlotNum")? as usize;
+        let row = &season["charChessDataDict"][&unit.chess_id];
+        if !data.is_legacy()
+            && is_round_projection(season, &self.equipment[&equip_id].chess_id)
+            && text_opt(row, "upgradeChessId").is_none()
+        {
+            return Err(RuleError::bad_request("卫戍协议博士投影的目标无法晋升"));
+        }
+        let capacity = number(row, "equipSlotNum")? as usize;
         if flag(args, "isChangeEquip")? {
             let replaced = argument(args, "unloadInstId")?;
             let index = unit

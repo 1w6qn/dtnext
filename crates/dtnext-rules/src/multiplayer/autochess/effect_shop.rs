@@ -412,7 +412,6 @@ impl EffectState {
                 row.key,
                 "equip_destory_gain_coin"
                     | "equip_destory_skill_pool"
-                    | "equip_round_start_upgrade_char"
                     | "equip_tier_recr_gift"
                     | "equip_use_deploy"
                     | "equip_use_main_bond"
