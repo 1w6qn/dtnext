@@ -56,6 +56,7 @@ local function staticData(class)
     kind=kind.BaseType
   end
 end
+N.staticData=staticData
 local function active(o,state)
   return B.alive(o) and get(get(o,'gameObject'),'activeInHierarchy')==true
     and (not state or get(o,'isResumed')==true)
@@ -102,7 +103,8 @@ local function levelMatch(a,b)
 end
 function A:resolveStage(plan)
   local rows={}; local exact={}
-  dict(get(staticData(CS.Torappu.StageDB),'stages'),20000,function(key,stage)
+  local stages=get(staticData(CS.Torappu.StageDB),'stages')
+  local function collect(key,stage)
     local id=text(get(stage,'stageId')) or text(key)
     if id then
       local matches=id==plan.stage_name or get(stage,'code')==plan.stage_name or get(stage,'name')==plan.stage_name or levelMatch(get(stage,'levelId'),plan.stage_name)
@@ -112,7 +114,10 @@ function A:resolveStage(plan)
         rows[#rows+1]=row; if id==plan.stage_name then exact[#exact+1]=row end
       end
     end
-  end)
+  end
+  if plan.exactStage then
+    if stages and stages:ContainsKey(plan.stage_name) then collect(plan.stage_name,stages[plan.stage_name]) end
+  else dict(stages,20000,collect) end
   if #exact>0 then rows=exact end
   if #rows>1 and (not plan.difficulty or plan.difficulty==0 or plan.difficulty==3) then
     local normal={}; for _,row in ipairs(rows) do if row.difficulty==1 then normal[#normal+1]=row end end
@@ -415,14 +420,21 @@ function A:applyFormation(selection,ctx,ticket)
   ticket.applied=true
   return 'pending','已写入原生编队，等待回读；正常开战时提交保存'
 end
+function N.inActivity(id)
+  local A=CS.Torappu.UI.ActivityStage.ActivityStageController
+  local a=A.FindInstanceInPage()
+  return B.alive(a) and get(a,'activityId')==id
+    and get(a,'page')==get(CS.Torappu.UI.UIPageController,'activePage')
+end
 function A:_perform(kind,selection,ctx,ticket)
   if ctx.screen=='blocked' then return 'error',ctx.message or '原生界面要求人工处理' end
   if kind=='navigate' then
-    if (ctx.screen=='stage' or ctx.screen=='squad') and ctx.stageId==selection.stageId then
+    local sameEdition=not selection.activityId or N.inActivity(selection.activityId)
+    if sameEdition and (ctx.screen=='stage' or ctx.screen=='squad') and ctx.stageId==selection.stageId then
       if ctx.difficulty~=selection.difficulty then return 'error','目标关卡难度无法核实' end
       return 'done'
     end
-    if ctx.screen=='stage' and ((selection.difficulty==2 and get(ctx.model,'hardStageId')==selection.stageId)
+    if sameEdition and ctx.screen=='stage' and ((selection.difficulty==2 and get(ctx.model,'hardStageId')==selection.stageId)
       or (selection.difficulty==1 and get(get(ctx.bean,'selectedNormalStageModel'),'id')==selection.stageId)) then
       if ticket.difficultySent then return 'pending','等待普通／突袭切换确认' end
       ticket.difficultySent=true

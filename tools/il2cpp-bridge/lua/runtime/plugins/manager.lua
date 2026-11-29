@@ -47,6 +47,9 @@ M.catalog = {
     action('maaFightPauseForSanity','当前关卡开刷（理智不足时等待手动恢复）'),
     action('maaFightStop','停止原生代理（不打断当前战斗）'),
     action('maaFightCopyReport','复制本次原生代理战报 JSON'),
+    action('maaRerunStart','自动完成当前复刻任务（消耗现有理智）'),
+    action('maaRerunStatus','查看复刻活动任务进度'),
+    action('maaRerunStop','停止复刻活动任务'),
     action('maaAwardDaily','领取日常任务奖励'),
     action('maaAwardWeekly','领取周常任务奖励'),
     action('maaAwardMail','领取邮件（需打开邮件）'),
@@ -199,6 +202,7 @@ local maaActions={maaImport=true,maaImportText=true,maaFile=true,maaStart=true,m
   maaPause=true,maaResume=true,maaStop=true,maaClear=true,maaFightStart=true,maaFightSelect=true,maaFightPauseForSanity=true,maaFightStop=true,maaFightCopyReport=true,
   maaAwardDaily=true,maaAwardWeekly=true,maaAwardMail=true,maaAwardCheckIn=true,
   maaShiftPlan=true,maaShiftImport=true,maaShiftApply=true,maaShiftStatus=true,maaShiftStop=true,
+  maaRerunStart=true,maaRerunStatus=true,maaRerunStop=true,
   maaClosePrepare=true,maaCloseConfirm=true,maaCloseStop=true,maaCloseStatus=true,
   maaThemeSave=true,maaThemeCopy=true,maaThemeStart=true,maaThemeStatus=true,maaThemeStop=true,
   maaRecruitPreview=true,maaRecruitBatchPreview=true,maaRecruitBatchStart=true,maaRecruitBatchStop=true,maaRecruitCopy=true,maaMallCopy=true,maaMallStop=true,maaCreditClaim=true,maaCreditVisit=true,maaCreditStop=true,maaInfrastProducts=true,maaInfrastOrders=true,maaInfrastTrust=true,maaInfrastStop=true,maaCopyDepot=true,maaCopyOperBox=true,maaCopyOperProgress=true}

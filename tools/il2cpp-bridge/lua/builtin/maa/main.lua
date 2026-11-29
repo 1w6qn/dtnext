@@ -1,7 +1,7 @@
 -- Native MAA integration. The old modules are subcomponents, not plugins.
 local B=DTNEXT_BATTLE
 local M={name='maa',enabled=false,intervalMs=200,options={}}
-local T,D,H=DTNEXT_MAA_THEME,DTNEXT_MAA_CLOSE,DTNEXT_MAA_SHIFT
+local T,D,H,E=DTNEXT_MAA_THEME,DTNEXT_MAA_CLOSE,DTNEXT_MAA_SHIFT,DTNEXT_MAA_RERUN
 local C,R,F,Q,S,V,I=DTNEXT_MAA_COPILOT,DTNEXT_MAA_RECRUIT_VIEW,DTNEXT_MAA_FIGHT,DTNEXT_MAA_RECRUIT_BATCH,DTNEXT_MAA_MALL,DTNEXT_MAA_CREDIT,DTNEXT_MAA_INFRAST
 function M:configure(options)
   self.options=options
@@ -19,6 +19,7 @@ function M:enable() self.enabled=true; self:configure(self.options) end
 function M:disable()
   self.enabled=false
   F.stop(self.fight)
+  if E then E.stop(self.rerun) end
   Q.stop(self.recruit)
   S.stop(self.mall)
   V.stop(self.credit)
@@ -32,6 +33,7 @@ function M:disable()
   if not a or not b then error(tostring(not a and e or f),0) end
 end
 function M:update()
+  if self:rerunBusy() then E.tick(self.rerun); return end
   if D then D.tick(self.close) end
   if self:closeBusy() then return end
   if H then H.tick(self.shift) end
@@ -58,8 +60,8 @@ function M:update()
     or (self.recruit and self.recruit.status=='error' and self.recruit.message)
     or (self.fight and self.fight.status=='error' and self.fight.message) or C.error end
 end
-function M:wantsFrame() return self.enabled and C:wantsFrame() end
-function M:frame() C:frame() end
+function M:wantsFrame() return self.enabled and not self:rerunBusy() and C:wantsFrame() end
+function M:frame() if not self:rerunBusy() then C:frame() end end
 function M:view()
   local result=C:view()
   result.fight=F.view(self.fight)
@@ -70,7 +72,30 @@ function M:view()
   if H then result.shift=H.view(self.shift) end
   if T then result.theme=T.view(self.theme) end
   if D then result.close=D.view(self.close) end
+  if E then result.rerun=E.view(self.rerun) end
   return result
+end
+function M:rerunBusy() return E and E.pending(self.rerun) or false end
+function M:rerunAction(action)
+  if not self.enabled or not E then return nil,'复刻任务模块不可用' end
+  if action=='status' then return E.view(self.rerun) end
+  if action=='stop' then E.stop(self.rerun); return E.view(self.rerun) end
+  if action~='start' then return nil,'未知复刻活动任务操作' end
+  local cp=C:view()
+  if self:rerunBusy() or self:closeBusy() or self:themeBusy() or self:shiftBusy()
+    or (self.shift and self.shift.sent) or I.pending(self.infrast)
+    or self:creditBusy() or (self.mall and self.mall.inFlight) or self:recruitBusy()
+    or (self.fight and self.fight.status=='running') or cp.busy or cp.status=='running' or cp.status=='paused'
+    or (DTNEXT_MAA_PROGRESS and DTNEXT_MAA_PROGRESS.status().status=='pending') then
+    return nil,'请先结束当前 MAA 任务并核对回执'
+  end
+  local ok,result=pcall(function()
+    if E.outstanding(self.rerun) then error('上一次复刻任务领奖尚无回执；不会再次提交，请返回活动重新核对',0) end
+    return E.start()
+  end)
+  if not ok then return nil,tostring(result) end
+  self.rerun=result
+  return E.view(result)
 end
 function M:fightAction(action,times,stage,difficulty,dropTargets,pauseForSanity,medicine,batchSize)
   if not self.enabled then return nil,'请先启用 MAA 集成' end
@@ -259,6 +284,17 @@ local function runTask(p)
 end
 function M:action(key,payload)
   if not self.enabled then return nil,'请先启用 MAA 集成' end
+  if key=='maaRerunStart' or key=='maaRerunStop' or key=='maaRerunStatus' then
+    local action=({maaRerunStart='start',maaRerunStop='stop',maaRerunStatus='status'})[key]
+    local result,err=self:rerunAction(action)
+    if not result then return nil,err end
+    if action=='start' then return '已开始处理复刻活动：'..result.name end
+    if action=='stop' then return result.message or '没有运行中的复刻任务' end
+    return string.format('%s：已刷 %d 场，已领 %d 项，剩余 %s。%s',
+      result.name or '复刻活动',result.battles or 0,result.claimed or 0,
+      tostring(result.remaining or '—'),result.message or (result.phase or '未启动'))
+  end
+  if self:rerunBusy() then return nil,'请先停止复刻活动任务' end
   if key=='maaClosePrepare' or key=='maaCloseConfirm' or key=='maaCloseStop' or key=='maaCloseStatus' then
     local result,err
     if key=='maaClosePrepare' then

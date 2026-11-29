@@ -195,6 +195,16 @@ MAA 坐标 `[x,y]` 固定映射为原生 `row = height - 1 - y, col = x`，不�
 只对作业候选干员建立临时卡片模型，不每帧遍历全部干员；没有额外安装游戏 Update hook。
 作业子页仅可见时每秒刷新文本，隐藏后停止界面刷新。
 
+## 复刻活动任务（RerunMissions）
+
+进入已开放的别传复刻活动，从 F8 → 日常 → MAA 集成启动、查看进度或停止。API 使用
+`maa_task`，参数为 `{"task":"RerunMissions","action":"start"}`（也可用 `status` / `stop`）。
+
+读本期存档和任务模板，选择已解锁、有原生代理记录的关卡，支持指定关评价、累计通关及击杀任务。
+每确认一场结算，重新检查任务进度；原生进度不变就停。最多刷 99 场，只用现有理智，不嗑药、不碎石。
+已达标任务从原生面板领取，以玩家数据回执为准。兑换期只领奖；需手动首通、剧情或特殊玩法的任务会保留，
+不会在服务端直接改成已完成。停止后不再启动下一场或发起新领取，不强退当前战斗。
+
 ## 游戏关停（CloseDown）
 
 复用 [MAA 关停任务的客户端类型](https://docs.maa.plus/zh-tw/protocol/#closedown)：`enable:false` 或未指定 `client_type` 时跳过。通过 `maa_task` 调用 `{"task":"CloseDown","client_type":"Official","confirm":true}` 显式排程，省略 `confirm` 只预检。F8 的 MAA 设置中，先点「准备退出游戏」，10 秒内点「确认退出游戏」；也可查看状态或取消尚未提交的退出。
