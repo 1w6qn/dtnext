@@ -65,7 +65,7 @@ local function cameraOffset(camera)
   return vector(get(camera,'cameraOffset'),'原生镜头偏移')
 end
 local function near(a,b) return math.abs(a-b)<0.002 end
-function N.new() return setmetatable({locks={}},A) end
+function N.new(paradox) return setmetatable({locks={},paradox=paradox},A) end
 local function levelKey(value)
   return type(value)=='string' and value:gsub('\\','/'):gsub('^%s+',''):gsub('%s+$',''):lower() or nil
 end
@@ -137,21 +137,30 @@ function A:stage(levelId,controller)
   self.stageLevel,self.stageInfo=levelId,info
   return info
 end
-local function modeSafe(c)
+local function modeSafe(c,paradox)
   if get(c,'isAutoReplayOn')~=false then fail('不支持自动回放，或无法核实回放状态') end
   if get(c,'isMultiActivePlayers')~=false then fail('仅支持已核实的单人战斗') end
   local mode=get(c,'gameMode')
   -- Inspect the existing instance. Importing GameModeFactory recursively
   -- initializes unrelated nested AutoChess classes on this client.
   if typeName(mode)~='Torappu.Battle.GameMode.GameModeFactory+DefaultGameMode'
-    or number(get(mode,'gameModeType'))~=0 or get(mode,'isOnline')~=false
-    or get(mode,'isInCommonGameStage')~=true then fail('当前不是已适配的普通单人战斗模式') end
+    or number(get(mode,'gameModeType'))~=0 or get(mode,'isOnline')~=false then fail('当前不是已适配的普通单人战斗模式') end
+  if paradox then
+    local io=get(CS.Torappu.Battle.BattleInOut,'instance')
+    local input=get(io,'input');local stage=get(input,'stageInfo')
+    if get(io,'hasInput')~=true or get(input,'isAutoBattle')~=false
+      or get(stage,'stageId')~=paradox.stageId or levelKey(get(c,'levelId'))~=levelKey(paradox.level)
+      or levelKey(get(stage,'levelId'))~=levelKey(paradox.level)
+      or not text(get(input,'battleId')) then fail('悖论战斗与已核实的原生关卡不匹配') end
+    return {aliases={paradox.stageId,paradox.level},ambiguous=false,battleId=get(input,'battleId')}
+  end
+  if get(mode,'isInCommonGameStage')~=true then fail('当前不是已适配的普通单人战斗模式') end
 end
 function A:_snapshot()
   local c,ui=B.context()
   if not c or not ui then return nil,'等待普通战斗场景' end
   if c~=self.lastController then self.stageLevel,self.stageInfo,self.lastController=nil,nil,c end
-  prepare(); modeSafe(c)
+  prepare(); local paradoxInfo=modeSafe(c,self.paradox)
   local side=get(c,'playerSide')
   if side==nil then fail('无法读取本玩家阵营') end
   local playing,finished,paused=get(c,'isPlaying'),get(c,'isFinished'),get(ui,'isPaused')
@@ -161,7 +170,7 @@ function A:_snapshot()
   if not width or not height then fail('无法读取地图尺寸') end
   local levelId=text(get(c,'levelId'))
   if not levelId then fail('无法读取当前关卡 levelId') end
-  local info=self:stage(levelId,c)
+  local info=paradoxInfo or self:stage(levelId,c)
   local time,frame=B.time(c)
   local now=B.clock()
   if self.clockController~=c then self.activeClock=0
