@@ -406,7 +406,16 @@ impl ShardWorker {
                 }
                 Ok((reply, migrated))
             },
-            |worker, _, (reply, migrated)| {
+            |worker, staged, (reply, migrated)| {
+                if matches!(op, persist::OP_ASSIGN_CHAR | persist::OP_BATCH_CHANGE_WORK_CHAR | persist::OP_USE_ONE_PRESET_QUEUE) {
+                    let player = worker.players.get_mut(uid).expect("player was prepared");
+                    let partitions = persist::changed_partitions(&mut player.player, staged);
+                    if !partitions.is_empty() {
+                        let payload = serde_json::json!({"operation": op, "partitions": partitions});
+                        worker.append_optional_checked_json(uid, now, persist::OP_USER_COMMIT_V2, &payload)?;
+                    }
+                    return Ok(reply);
+                }
                 if migrated {
                     payload["buildingSkillScopeVersion"] = serde_json::json!(1);
                     if let Some(inst) = scope_inst {
@@ -467,8 +476,15 @@ impl ShardWorker {
                 let reply = action(staged)?;
                 Ok((reply, staged.player.version() != version))
             },
-            |worker, _, (reply, changed)| {
-                if changed {
+            |worker, staged, (reply, changed)| {
+                if changed && op == persist::OP_BUY_LABOR {
+                    let player = worker.players.get_mut(uid).expect("player was prepared");
+                    let partitions = persist::changed_partitions(&mut player.player, staged);
+                    if !partitions.is_empty() {
+                        let payload = serde_json::json!({"operation": op, "partitions": partitions});
+                        worker.append_optional_checked_json(uid, now, persist::OP_USER_COMMIT_V2, &payload)?;
+                    }
+                } else if changed {
                     worker.append_optional_checked_json(uid, now, op, &payload)?;
                 }
                 Ok(reply)

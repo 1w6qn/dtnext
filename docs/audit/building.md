@@ -5,6 +5,8 @@
 范围：当时的 63 条 /building/* 路由，加跨模块的 /homeTheme/change、/background/setBackground、/npcAudio/changeLan、/setting/perf/setLowPower，共 67 条。
 判据优先级：内容包 data/pkg/7b477e.../ 第一权威 > prts.wiki > 参考实现（只作线索）。探针：crates/dtnext-data/examples/tmp_building_probe.rs（跑完已删除），读取 building_data / clue_data / favor_table / display_meta_table 根记录与房间 bean。
 
+2026-11-29 修复：制造和贸易推进不再读取与槽位房型不符的遗留生产记录；指派、批量换班和预设共用容量、归属及重复实例校验；无人机兑换使用与战斗相同的理智恢复和消费计时。建造、升级、完工、降级及相关排班/兑换的现行写入在发布前检查 WAL，不用新规则重算新记录的退款或扣费。
+
 ## 摘要
 
 - 结论：**OK 56 / WEAK 9 / DEV 0 / BUG 0 / MISSING 2**（67 条全覆盖；版本 40 把 `/building/gainIntimacy`、`/building/gainAllIntimacy` 从逐秒累积改为消费信赖气泡 ⇒ 两行 WEAK→OK；第一百六十七切片把 `/building/getAssistReport` 的自身基建日聚合落地（制造数量/生产秒、贸易龙门币/订单数、副手信赖 4 天桶，官服受控实验定「日内冻结、04:00 结算」）⇒ WEAK→OK；第一百六十五切片把 `/building/getAssistReport` 的时间桶对齐官服（本地 04:00 日界 + 连续 0/-1/-2/-3 天）⇒ DEV→WEAK（结构已与官服一致）；第一百五十四/一百五十五轮复核把 `/building/buildRoom`（MaxCount/capacity 早已实现）与 `/building/changeManufactureSolution`（`RequireRooms`/`RequireStages` 已校验）两行由 DEV 改判 OK ⇒ OK 51→53、DEV 3→1；第一百四十一切片把 DEV-7 已修的 `/building/getDailyClue` 行由 DEV 改判 OK；第一百四十二切片复核把 DEV-4 加速单位、DEV-6 分解副产物两行由 DEV 改判 OK——前者是陈旧判定，后者本轮实现且官方数据为空；第一百五十三轮把 DEV-8 `changeDiySolution` 改判 WEAK（内容包 `IsOnly` 全 0、`EnableRoomType` 全空 ⇒ 原判据不成立，参考实现也不校验）；第一百五十五切片修 DEV-5 `workshopSynthesis` 资源点生产端并改判 OK）。
@@ -20,10 +22,10 @@
 
 | 路由 | 权威依据 | 我们的实现（文件:行） | 判定 | 说明与建议 |
 | --- | --- | --- | --- | --- |
-| /building/buildRoom | building_data.Rooms[].MaxCount/Phases[].BuildCost/Electricity/UnlockCondId | crates/dtnext-rules/src/base/construction.rs:176-290,223-240,351-376,549-582 | OK | 第一百五十四切片复核（旧判定陈旧）：`a16748d` 起 MaxCount 校验与 `Phases.OutputCapacity` 投影均已在位（MANUFACTURE 5/容量 24-36-54 实测），超限空 delta；`BuildCost.Time` 整包为空 → +1s 瞬时完成属数据缺失（见风险） |
-| /building/upgradeRoom | Rooms[].Phases[].BuildCost/Electricity、CanLevelDown | construction.rs:561-704 | OK | 等级钳制/扣费/电力校验正确；沿用参考 bug：不更新 completeConstructTime，由 completeUpgradeRoom 立即完成 |
-| /building/completeUpgradeRoom | 参考 construction.ts:360-366 | construction.rs:706-766 | OK | 扫 state==1 且到期置 2，刷 event.building，与参考一致 |
-| /building/degradeRoom | Rooms[].CanLevelDown、相位电力 | construction.rs:768-862 | OK | 校验 CanLevelDown、最低级、降级后电力余额，语义正确 |
+| /building/buildRoom | Layouts.Slots、Rooms 与 RoomUnlockConds | crates/dtnext-rules/src/base/construction.rs | OK | 只在已清理的空舱建造，校验用途、尺寸、房型数量和供电；按同类设施数量选择解锁档位。 |
+| /building/upgradeRoom | Rooms[].Phases、客户端逐级升级 | crates/dtnext-rules/src/base/construction.rs | OK | 只升级已完成设施，写入本次完工时刻；用已完成等级判定后续资格。 |
+| /building/completeUpgradeRoom | 客户端定向完工契约 | crates/dtnext-rules/src/base/construction.rs | OK | 只完成指定且已到期的施工，更新制造容量、曾达等级；检查持久化写入后发布结果。 |
+| /building/degradeRoom | Rooms[].CanLevelDown/BuildCost；PC 2.7.91 降级界面 | crates/dtnext-rules/src/base/construction.rs | OK | 核对请求携带的降级前等级，单级降级返还原相位的物品材料（不退无人机），同次响应包含 payback；重复旧请求不重复退款。 |
 | /building/cleanRoomSlot | 当前内容包 Layouts（Slots/CleanCosts/Storeys）及 [PC 2.7.91 观察](pc-client-routes-2026-11-28.md) | crates/dtnext-rules/src/base/construction.rs | OK | 清理蓝图中未开辟的槽位，按同类已清理数匹配建材档位；扣费后创建空舱或通道，同时增加无人机数量和上限，不更改进驻干员。 |
 | /building/changeBGM | building_data.MusicData.MusicDatas | crates/dtnext-rules/src/account/settings.rs:4-8 | OK | 校验 music_id 存在，写 building.music.selected/inUse |
 | /building/changeManufactureSolution | building_data.ManufactFormulas[].RequireRooms/RequireStages/CostPoint | crates/dtnext-rules/src/base/manufacture.rs:66-114,483-534、formula_unlock.rs | OK | 解锁校验已实现：`formula_unlock::requirements_satisfied` 校验 `RequireRooms`（房型位标志 + 曾达等级 + 房间数）与 `RequireStages`（通关星数），不满足 no-op 不结算；`Weight` 字段无端点消费（旧判定「解锁校验未用」已陈旧） |

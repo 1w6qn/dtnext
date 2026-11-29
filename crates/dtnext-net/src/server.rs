@@ -1151,6 +1151,7 @@ async fn handle_inner(
                 uid: uid_for_shard,
                 now,
                 room_slot_id: req.room_slot_id,
+                target_level: req.target_level,
                 reply,
             })
             .await;

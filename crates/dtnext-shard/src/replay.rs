@@ -1589,7 +1589,7 @@ impl<'a> Context<'a> {
                     .and_then(|value| value.as_array())
                     .map(|list| list.iter().filter_map(|item| item.as_i64()).collect())
                     .unwrap_or_default();
-                match dtnext_rules::assign_char(
+                match dtnext_rules::room::replay_pre_station_validation_assign_char(
                     state,
                     package.map(|pkg| pkg.as_ref()),
                     record.ts,
@@ -1630,7 +1630,7 @@ impl<'a> Context<'a> {
                             .filter_map(|item| item.as_i64())
                             .collect::<Vec<i64>>()
                     });
-                match dtnext_rules::batch_change_work_char(
+                match dtnext_rules::room::replay_pre_station_validation_batch_change_work_char(
                     state,
                     package.map(|pkg| pkg.as_ref()),
                     record.ts,
@@ -1704,7 +1704,7 @@ impl<'a> Context<'a> {
                     return;
                 };
                 // 旧 WAL 缺 index 时保留历史自动推荐行为。
-                match dtnext_rules::room::use_one_preset_queue_at(
+                match dtnext_rules::room::replay_pre_station_validation_use_one_preset_queue_at(
                     state,
                     package.map(|pkg| pkg.as_ref()),
                     record.ts,
@@ -1888,7 +1888,7 @@ impl<'a> Context<'a> {
                 let cost_ap = payload.get("costAp").and_then(serde_json::Value::as_i64);
                 let package = package.map(|value| value.as_ref());
                 let result = if payload["version"].as_i64() == Some(3) {
-                    dtnext_rules::labor::buy_labor_at(state, package, record.ts, buy_count, cost_ap)
+                    dtnext_rules::labor::replay_pre_ap_clock_buy_labor_at(state, package, record.ts, buy_count, cost_ap)
                 } else {
                     dtnext_rules::buy_labor(state, package, buy_count, cost_ap)
                 };
@@ -3573,7 +3573,7 @@ impl<'a> Context<'a> {
                 }
                 let package = package.map(|pkg| pkg.as_ref());
                 let change = |state: &mut PlayerState| {
-                    dtnext_rules::build_room(state, package, room_slot_id, room_id, record.ts)
+                    dtnext_rules::construction::replay_pre_lifecycle_build_room(state, package, room_slot_id, room_id, record.ts)
                 };
                 let result =
                     if payload.get("version").and_then(serde_json::Value::as_i64) == Some(2) {

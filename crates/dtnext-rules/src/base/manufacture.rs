@@ -241,6 +241,9 @@ pub fn accrue_manufacture_with(
     slot_id: &str,
     ts: i64,
 ) -> Result<ManufactureAccrual, RuleError> {
+    if state.get_str(&["building", "roomSlots", slot_id, "roomId"]).as_deref() != Some("MANUFACTURE") {
+        return Ok(ManufactureAccrual::default());
+    }
     if state.get_i64(&path(slot_id, "state")).unwrap_or(0) != 1 {
         return Ok(ManufactureAccrual::default());
     }

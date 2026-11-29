@@ -5821,6 +5821,10 @@
       "response_layout": {
         "fields": [
           {
+            "name": "payback",
+            "kind": "json"
+          },
+          {
             "name": "playerDataDelta",
             "kind": "delta"
           }

@@ -93,17 +93,20 @@ pub fn room_unlock_snapshot(state: &mut PlayerState) -> RoomUnlockSnapshot {
             let Some(flag) = room_type_flag(&room_id) else {
                 continue;
             };
+            let raw_level = state.get_i64(&["building", "roomSlots", &slot_id, "level"]).unwrap_or_default();
+            let status = state.get_i64(&["building", "roomSlots", &slot_id, "state"]).unwrap_or_default();
+            let level = crate::construction::completed_slot_level(status, raw_level);
+            if level == 0 {
+                continue;
+            }
             *snapshot.counts.entry(flag).or_insert(0) += 1;
-            let level = state
-                .get_i64(&["building", "roomSlots", &slot_id, "level"])
-                .unwrap_or(0);
             let best = snapshot.max_levels.entry(flag).or_insert(0);
             if level > *best {
                 *best = level;
             }
         }
     }
-    // 服务端扩展字段：建造/升级时写入的「曾达最高等级」（降级不回退）。
+    // 服务端扩展字段：施工完工时记录的「曾达最高等级」（降级不回退）。
     for room_id in ext_object_keys(state, &["building", "maxLevelReached"]) {
         let Some(flag) = room_type_flag(&room_id) else {
             continue;

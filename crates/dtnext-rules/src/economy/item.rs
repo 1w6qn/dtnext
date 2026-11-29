@@ -400,6 +400,28 @@ pub(crate) fn current_ap(state: &mut PlayerState, now: i64) -> i64 {
     cur
 }
 
+/// 延续自然恢复的余秒，满理智后再消费时从本次消费重新开始计算。
+pub(crate) fn debit_ap(state: &mut PlayerState, now: i64, amount: i64) -> Result<bool, RuleError> {
+    let balance = current_ap(state, now);
+    if amount < 0 || balance < amount {
+        return Ok(false);
+    }
+    let previous = state.get_i64(&["status", "ap"]).unwrap_or(0);
+    let max = state.get_i64(&["status", "maxAp"]).unwrap_or(0);
+    let clock = ["status", "lastApAddTime"];
+    if amount > 0 && max > 0 && balance >= max {
+        state.set_i64(&clock, now)?;
+    } else if balance > previous {
+        let last = state.get_i64(&clock).unwrap_or(now);
+        let recovered = balance.saturating_sub(previous);
+        state.set_i64(&clock, last.saturating_add(recovered.saturating_mul(360)))?;
+    }
+    if amount > 0 || balance != previous {
+        state.set_i64(&["status", "ap"], balance - amount)?;
+    }
+    Ok(true)
+}
+
 /// 发放物品：按类型落到 status / consumable / inventory；AP_GAMEPLAY 累加理智。
 pub(crate) fn grant(
     state: &mut PlayerState,

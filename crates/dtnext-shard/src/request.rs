@@ -464,6 +464,7 @@ pub enum ShardRequest {
         now: i64,
         room_slot_id: String,
         reply: oneshot::Sender<ShardResult>,
+        target_level: Option<i64>,
     },
     /// 模块 #2：切换基建背景音乐（只写 building.music；WAL op=17）。
     ChangeBgm {

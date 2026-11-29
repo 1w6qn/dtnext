@@ -1154,15 +1154,8 @@ impl ShardWorker {
         room_slot_id: &str,
         room_id: &str,
     ) -> ShardResult {
-        let payload = serde_json::json!({
-            "version": 2,
-            "roomSlotId": room_slot_id,
-            "roomId": room_id,
-        });
-        self.commit_prepared_request_checked(uid, now, OP_BUILD_ROOM, payload, |player, package| {
-            player
-                .build_room_response(now, room_slot_id, room_id, package)
-                .map_err(ShardError::from)
+        self.commit_user_request_checked(uid, now, OP_BUILD_ROOM, |player, package| {
+            player.build_room_response(now, room_slot_id, room_id, package).map_err(ShardError::from)
         })
     }
 
@@ -1174,15 +1167,8 @@ impl ShardWorker {
         room_slot_id: &str,
         target_level: i64,
     ) -> ShardResult {
-        let payload = serde_json::json!({
-            "version": 3,
-            "roomSlotId": room_slot_id,
-            "targetLevel": target_level,
-        });
-        self.commit_prepared_request_checked(uid, now, OP_UPGRADE_ROOM, payload, |player, package| {
-            player
-                .upgrade_room_response(now, room_slot_id, target_level, package)
-                .map_err(ShardError::from)
+        self.commit_user_request_checked(uid, now, OP_UPGRADE_ROOM, |player, package| {
+            player.upgrade_room_response(now, room_slot_id, target_level, package).map_err(ShardError::from)
         })
     }
 
@@ -1194,36 +1180,16 @@ impl ShardWorker {
         room_slot_id: &str,
         target_level: i64,
     ) -> ShardResult {
-        self.player_mut(uid).map_err(anyhow_to_shard)?;
-        let payload = serde_json::to_vec(
-            &serde_json::json!({"version":3,"roomSlotId":room_slot_id,"targetLevel":target_level}),
-        )
-        .unwrap_or_default();
-        self.log_record(now, uid, OP_COMPLETE_UPGRADE_ROOM, &payload);
-        let package = self.resources.package.clone();
-        let player = self
-            .players
-            .get_mut(uid)
-            .expect("player entry was just ensured");
-        player
-            .complete_upgrade_room_response(now, room_slot_id, target_level, package.as_deref())
-            .map_err(ShardError::from)
+        self.commit_user_request_checked(uid, now, OP_COMPLETE_UPGRADE_ROOM, |player, package| {
+            player.complete_upgrade_room_response(now, room_slot_id, target_level, package).map_err(ShardError::from)
+        })
     }
 
     /// 模块 #2：/building/degradeRoom（先写 WAL，再降级，响应带 delta）。
-    fn degrade_room(&mut self, uid: &str, now: i64, room_slot_id: &str) -> ShardResult {
-        self.player_mut(uid).map_err(anyhow_to_shard)?;
-        let payload = serde_json::json!({ "version": 2, "roomSlotId": room_slot_id });
-        let payload = serde_json::to_vec(&payload).unwrap_or_default();
-        self.log_record(now, uid, OP_DEGRADE_ROOM, &payload);
-        let package = self.resources.package.as_deref();
-        let player = self
-            .players
-            .get_mut(uid)
-            .expect("player entry was just ensured");
-        player
-            .degrade_room_response(now, room_slot_id, package)
-            .map_err(ShardError::from)
+    fn degrade_room(&mut self, uid: &str, now: i64, room_slot_id: &str, target_level: Option<i64>) -> ShardResult {
+        self.commit_user_request_checked(uid, now, OP_DEGRADE_ROOM, |player, package| {
+            player.degrade_room_response(now, room_slot_id, target_level, package)
+        })
     }
 
     /// 模块 #2：/building/changeBGM（先写 WAL，再校验音乐表并写 selected/inUse；未知音乐 → 400）。
@@ -1263,8 +1229,7 @@ impl ShardWorker {
         buy_count: Option<i64>,
         cost_ap: Option<i64>,
     ) -> ShardResult {
-        let payload = serde_json::json!({ "buyCount": buy_count, "costAp": cost_ap });
-        self.commit_timed_building_request(uid, now, OP_BUY_LABOR, payload, |player| {
+        self.commit_timed_building_request(uid, now, OP_BUY_LABOR, serde_json::json!({}), |player| {
             player.buy_labor_response(now, buy_count, cost_ap)
         })
     }

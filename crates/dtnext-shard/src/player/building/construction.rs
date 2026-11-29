@@ -135,28 +135,24 @@ impl PlayerWorker {
         })
     }
 
-    /// 模块 #2：/building/degradeRoom → 降级房间，响应 {playerDataDelta}。
     pub(crate) fn degrade_room_response(
         &mut self,
         now: i64,
         room_slot_id: &str,
+        target_level: Option<i64>,
         package: Option<&Package>,
-    ) -> std::result::Result<ShardReply, RuleError> {
-        let outcome = dtnext_rules::construction::apply_timed_change(
+    ) -> ShardResult {
+        let (_, payback) = dtnext_rules::construction::apply_timed_change(
             &mut self.player, package, now,
-            |state| dtnext_rules::degrade_room(state, package, room_slot_id),
-            |outcome| outcome.degraded,
+            |state| dtnext_rules::construction::degrade_room_with_refund(
+                state, package, now, room_slot_id, target_level,
+            ),
+            |outcome| outcome.0,
         )?;
-        if let Some(reject) = outcome.reject.as_ref() {
-            tracing::warn!(
-                slot = room_slot_id,
-                reject = ?reject,
-                "degradeRoom rejected; returning empty delta"
-            );
-        }
+        let payback = Self::granted_items_json(&payback)?;
         let part = self.take_delta_part();
         Ok(ShardReply {
-            bytes: Bytes::from(response::degrade_room_body(part.as_bytes())),
+            bytes: Bytes::from(response::degrade_room_body(&payback, part.as_bytes())),
             gzip: false,
         })
     }
