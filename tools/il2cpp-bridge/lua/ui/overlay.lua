@@ -9,12 +9,12 @@ if old and old.root then
 end
 local TOUCH=DTNEXT_PLATFORM=='android'
 local NAV_ROWS,OPTION_ROWS,LOG_ROWS,NETWORK_ROWS=7,5,15,5
-local M={VERSION='3.1',maxLines=100,lines={},dirty=true,visible=false,alpha=0,optionPage=0,
+local M={VERSION='3.2',maxLines=100,lines={},dirty=true,visible=false,alpha=0,optionPage=0,
   panelWidth=1000,panelHeight=620,panelX=24,panelY=-160,fed=0,tick=0,textWrites=0,
   selected='home',logOffset=0,navPage=0,nextProbe=0,nextRefresh=0,nextStatus=0,
   touchEnabled=TOUCH,
   category='home',feedback=nil,feedbackKind='status',feedbackUntil=0,nextHome=0,storyQuick=false,
-  homeButtons={},categoryButtons={},accountButtons={},blackstreamButtons={},runButtons={},pendingRecruit=nil,recruitPreview=nil,
+  homeButtons={},categoryButtons={},categorySelection={},accountButtons={},blackstreamButtons={},runButtons={},pendingRecruit=nil,recruitPreview=nil,
   nextAccount=0,nextBlackstream=0,runLog={},runCurrent=nil,runFingerprint=nil,runReason=nil,nextRunRecord=0,runText=''}
 local function hotkeyAPI(action,payload)
   if TOUCH then
@@ -39,7 +39,7 @@ local clock,text,active,tint,restyle,box,label,button=U.clock,U.text,U.active,U.
 
 local UI_FIELDS = { "root", "canvas", "scaler", "panel", "panelRect", "group",
   "titleRect", "titleText", "hintText", "hintRect", "bodyText", "footerText", "footerRect",
-  "statusBox", "statusMark" }
+  "statusBox", "statusMark", "sidebarCaption" }
 
 local function built()
   for _, key in ipairs(UI_FIELDS) do
@@ -113,14 +113,18 @@ local function resolve_fonts()
 end
 
 local function manager() return DTNEXT_MANAGER end
-local CATEGORY_IDS={home={'home','player','battle','maa','network-monitor','stronghold-helper','local-service'},
+local CATEGORY_IDS={home={'home','player'},
   daily={'maa','local-service'},combat={'battle','combat-stats','stronghold-helper','blackstream','runjournal'},
   tools={'network-monitor','friend-login-time','unity-log','postprocess','frame-rate','local-panels'},system={'ui','hotkeys','logs'}}
-local CATEGORY_OF={}
+local CATEGORIES={
+  {'home','总览','OVERVIEW'},{'daily','日常','OPERATIONS'},{'combat','战斗','COMBAT'},
+  {'tools','工具','TOOLS'},{'system','设置','SYSTEM'},
+}
+local CATEGORY_OF,CATEGORY_LABEL={},{}
+for _,spec in ipairs(CATEGORIES) do CATEGORY_LABEL[spec[1]]=spec[3] end
 for category,ids in pairs(CATEGORY_IDS) do
-  if category~='home' then for _,id in ipairs(ids) do CATEGORY_OF[id]=category end end
+  for _,id in ipairs(ids) do CATEGORY_OF[id]=category end
 end
-CATEGORY_OF.home='home'; CATEGORY_OF.player='home'
 local function catalogEntries()
   local mgr=manager(); local entries={}
   for _,def in ipairs(mgr and mgr.catalog or {{id='friend-login-time',name='好友登录时间'},
@@ -184,36 +188,39 @@ function M:Build()
     local bg=box('Background',0,0,W,H,'bg'); bg.raycastTarget=true
     -- 顶栏：黄色竖条 + 中文标题 + Novecento 英文副标题 + 警示斜纹。
     box('Header',0,0,W,72,'header'); box('HeaderMark',0,0,6,72,'yellow')
-    local _,titleRect=box('DragArea',0,0,W-140,72,'clear'); M.titleRect=titleRect
+    local _,titleRect=box('DragArea',0,0,W-548,72,'clear'); M.titleRect=titleRect
     M.titleText=label('Title',26,8,400,36,26,'white',A.MiddleLeft)
     text(M.titleText,'DTNEXT 终端')
-    text(label('Subtitle',27,44,560,18,12,'muted',A.MiddleLeft,M.displayFont),'DOCTORATE NEXT  ·  CLIENT TOOLKIT  ·  V'..M.VERSION)
-    text(label('Stripes',W-280,18,130,36,24,'yellow',A.MiddleRight,M.displayFont),'//////')
+    text(label('Subtitle',27,44,410,18,12,'muted',A.MiddleLeft,M.displayFont),'DOCTORATE NEXT  ·  CLIENT TOOLKIT  ·  V'..M.VERSION)
+    text(label('Stripes',W-205,7,58,19,15,'yellow',A.MiddleRight,M.displayFont),'//////')
     local hide=button('Hide',W-136,18,112,36,TOUCH and '收起' or '收起  F8',function() M:Toggle() end); M.hintText,M.hintRect=hide.label,hide.rect
     M.hintText.resizeTextForBestFit=true; M.hintText.resizeTextMinSize=9; M.hintText.resizeTextMaxSize=16
     box('HeaderRule',0,72,W,1,'line'); box('HeaderAccent',0,71,240,2,'yellow')
-    -- 左侧模块栏：选中项反白，左缘黄标。
-    box('Sidebar',0,73,240,H-109,'sidebar'); box('SidebarRule',240,73,1,H-109,'line')
-    text(label('SidebarCaption',20,82,200,18,12,'muted',A.MiddleLeft,M.displayFont),'MODULES')
+    -- 主分类在顶栏；左侧只展示当前分类的入口和状态。
     M.categoryButtons={}
-    local categories={{'home','首页'},{'daily','日常'},{'combat','战斗'},{'tools','工具'},{'system','设置'}}
-    for i,spec in ipairs(categories) do
+    for i,spec in ipairs(CATEGORIES) do
       local category=spec[1]
-      local b=button('Category'..i,12+(i-1)*44,100,40,28,spec[2],function() M:SetCategory(category) end,{size=12,pad=0})
+      local b=button('Category'..i,W-542+(i-1)*79,29,73,32,spec[2],
+        function() M:SetCategory(category) end,{size=15,pad=0,style='tab'})
       b.category=category; M.categoryButtons[i]=b
     end
+    box('Sidebar',0,73,240,H-109,'sidebar'); box('SidebarRule',240,73,1,H-109,'line')
+    M.sidebarCaption=label('SidebarCaption',20,84,200,25,12,'muted',A.MiddleLeft,M.displayFont)
+    box('SidebarCaptionRule',12,111,216,1,'line')
     for i=1,NAV_ROWS do
-      local nav=button('Nav'..i,12,138+(i-1)*50,216,44,'',function() if M.nav[i].id then M:Select(M.nav[i].id) end end,
-        {style='tab',align=A.MiddleLeft,pad=54,size=16})
-      nav.index=make_text('Nav'..i..'Index',nav.go.transform,0,1,16,0,34,44,14,tint('dim'),A.MiddleLeft,M.numberFont)
+      local nav=button('Nav'..i,12,120+(i-1)*51,216,44,'',
+        function() if M.nav[i].id then M:Select(M.nav[i].id) end end,
+        {style='tab',align=A.MiddleLeft,pad=48,size=16})
+      nav.label.resizeTextForBestFit=true; nav.label.resizeTextMinSize=11; nav.label.resizeTextMaxSize=16
+      nav.index=make_text('Nav'..i..'Index',nav.go.transform,0,1,14,0,28,44,14,tint('dim'),A.MiddleLeft,M.numberFont)
       nav.marker=make_image('Nav'..i..'Marker',nav.go.transform,0,1,0,0,4,44,tint('yellow'))
-      nav.dot=make_image('Nav'..i..'Dot',nav.go.transform,0,1,204,18,8,8,tint('dim'))
+      nav.dot=make_image('Nav'..i..'Dot',nav.go.transform,0,1,201,18,8,8,tint('dim'))
       active(nav.marker.gameObject,false); M.nav[i]=nav
     end
     M.prevNav=button('PreviousPlugins',12,492,104,30,'‹  上一页',function() M.navPage=math.max(0,M.navPage-1); M.dirty=true; M.nextRefresh=0 end,{size=14})
     M.nextNav=button('NextPlugins',124,492,104,30,'下一页  ›',function() M.navPage=math.min((M.navPages or 1)-1,M.navPage+1); M.dirty=true; M.nextRefresh=0 end,{size=14})
     M.navPageText=label('PluginPage',20,528,200,18,12,'dim',A.MiddleLeft,M.displayFont)
-    text(label('SidebarNote',20,550,210,20,11,'dim',A.MiddleLeft),'配置即时生效并自动保存')
+    text(label('SidebarNote',20,550,210,20,11,'dim',A.MiddleLeft),'蓝点：已启用   红点：异常')
     -- 详情区：大号英文水印、黄色分区标题、状态条。
     local X,CW=264,W-288
     M.watermark=label('Watermark',X,76,CW,84,72,'watermark',A.MiddleRight,M.displayFont)
@@ -258,6 +265,11 @@ end
 function M:Select(id)
   M:CancelHotkey(); M:CloseMaaImport()
   M.category=categoryOf(id)
+  M.categorySelection[M.category]=id
+  M.navPage=0
+  for i,entry in ipairs(entriesFor(M.category)) do
+    if entry.id==id then M.navPage=math.floor((i-1)/NAV_ROWS); break end
+  end
   M.selected=id; M.logOffset=0; M.optionPage=0; M.dirty=true; M.nextRefresh=0; M.nextHome=0; M.nextBlackstream=0; M.nextRunRecord=0
   M.pendingRecruit=nil
   pages:resetSelection()
@@ -278,13 +290,15 @@ local function fmtNumber(value)
   return (negative and '-' or '')..reversed
 end
 function M:SetCategory(category)
-  if category~='home' and not CATEGORY_IDS[category] then return end
+  if not CATEGORY_IDS[category] then return end
   if category=='home' then M:Select('home'); return end
-  M.category=category; M.navPage=0; M.dirty=true; M.nextRefresh=0; M.nextHome=0
-  if categoryOf(M.selected)~=category then
-    local entries=entriesFor(category)
-    if #entries>0 then M:Select(entries[1].id) end
+  if M.category==category then return end
+  local entries=entriesFor(category)
+  local recent=M.categorySelection[category]
+  for _,entry in ipairs(entries) do
+    if entry.id==recent then M:Select(recent); return end
   end
+  if entries[1] then M:Select(entries[1].id) end
 end
 function M:Notify(message,kind)
   M.feedback=tostring(message or ''):gsub('<','‹'):gsub('>','›'); M.feedbackKind=kind or 'status'
@@ -400,7 +414,11 @@ function M:Refresh(force)
     if b.selected~=selected then restyle(b,selected and 'tabOn' or 'tab'); b.selected=selected end
   end
   active(M.prevNav.go,M.navPages>1); active(M.nextNav.go,M.navPages>1)
-  text(M.navPageText,string.format('PAGE  %02d / %02d',M.navPage+1,M.navPages))
+  restyle(M.prevNav,M.navPage>0 and 'normal' or 'off')
+  restyle(M.nextNav,M.navPage+1<M.navPages and 'normal' or 'off')
+  text(M.sidebarCaption,'MODULES  /  '..(CATEGORY_LABEL[M.category] or 'SYSTEM'))
+  text(M.navPageText,M.navPages>1 and string.format('PAGE  %02d / %02d',M.navPage+1,M.navPages)
+    or string.format('%02d  MODULES',#entries))
   text(M.watermark,page and page.watermark or 'PLUGIN')
   text(M.sectionText,page and page.section or 'MODULE  ·  插件')
   text(M.detailTitle,page and (page.title or page.name) or (plugin and plugin.name or '插件管理'))

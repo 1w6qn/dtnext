@@ -75,7 +75,7 @@ function DTNEXT_UI_OVERVIEW(M,U,C,pages)
     text(M.homeTip,'任务/邮件/公招/剧情/签到都通过游戏原生入口执行；邮件需先打开邮箱，公招需打开招募配置，签到需打开签到界面。')
     local feedback=M.feedback
     if not feedback or now>(M.feedbackUntil or 0) then feedback=nil end
-    text(M.homeFeedback,feedback or '今日速办 · 常用操作与运行状态')
+    text(M.homeFeedback,feedback or '操作反馈  ·  等待指令')
     local feedbackColor=feedback and (M.feedbackKind=='error' and 'red' or M.feedbackKind=='warn' and 'yellow' or 'blue') or 'muted'
     if M.homeFeedbackColor~=feedbackColor then M.homeFeedback.color=tint(feedbackColor); M.homeFeedbackColor=feedbackColor end
     local available=recruit and recruit.available==true
@@ -348,38 +348,59 @@ function DTNEXT_UI_OVERVIEW(M,U,C,pages)
     end,
   })
   pages:register('home',{name='总览首页',title='今日速办',full=true,
-    watermark='HOME',section='DASHBOARD  ·  今日',description='常用操作与运行状态；任务、邮件、公招和剧情都走游戏原生入口。',
-    fields={'homeBox','homeFeedback','homeLeft','homeRight','homeTip'}, buttons={'homeButtons'},
+    watermark='HOME',section='DASHBOARD  ·  今日',description='先查看本机运行状态和待办，再执行日常操作或转到常用模块。',
+    fields={'homeBox','homeSummaryBox','homeStatusTitle','homeSummaryTitle','homeDailyTitle',
+      'homeShortcutsTitle','homeFeedbackBox','homeFeedback','homeLeft','homeRight','homeTip'},
+    buttons={'homeButtons'},
     build=function(X,CW,W,A)
-      -- 首页：先给结论与速办入口，再让用户进入具体模块。
-      M.homeBox=U.terminal('HomeBox',X,208,CW,190)
-      M.homeFeedback=label('HomeFeedback',X+16,214,CW-32,34,13,'muted',A.MiddleLeft)
-      M.homeFeedback.verticalOverflow=CS.UnityEngine.VerticalWrapMode.Truncate
-      M.homeLeft=label('HomeStatus',X+16,252,(CW-48)/2,136,13,'text',A.UpperLeft)
-      M.homeRight=label('HomeSummary',X+CW/2+8,252,(CW-48)/2,136,13,'text',A.UpperLeft)
+      local gap=12
+      local half=(CW-gap)/2
+      local right=X+half+gap
+      M.homeBox=U.terminal('HomeBox',X,208,half,166)
+      M.homeSummaryBox=U.terminal('HomeSummaryBox',right,208,half,166)
+      M.homeStatusTitle=label('HomeStatusTitle',X+14,216,half-28,22,14,'yellow',A.MiddleLeft)
+      M.homeSummaryTitle=label('HomeSummaryTitle',right+14,216,half-28,22,14,'yellow',A.MiddleLeft)
+      text(M.homeStatusTitle,'运行状态'); text(M.homeSummaryTitle,'提醒与概况')
+      M.homeLeft=label('HomeStatus',X+14,244,half-28,120,13,'text',A.UpperLeft)
+      M.homeRight=label('HomeSummary',right+14,244,half-28,120,13,'text',A.UpperLeft)
       for _,target in ipairs({M.homeLeft,M.homeRight}) do
         target.supportRichText=false; target.verticalOverflow=CS.UnityEngine.VerticalWrapMode.Truncate
       end
+      local dailyW=math.floor((CW-gap)*.62)
+      local shortcutsX=X+dailyW+gap
+      M.homeDailyTitle=label('HomeDailyTitle',X,385,dailyW,22,14,'yellow',A.MiddleLeft)
+      M.homeShortcutsTitle=label('HomeShortcutsTitle',shortcutsX,385,CW-dailyW-gap,22,14,'yellow',A.MiddleLeft)
+      text(M.homeDailyTitle,'日常操作'); text(M.homeShortcutsTitle,'常用入口')
+      M.homeFeedbackBox=box('HomeFeedbackBox',X,522,CW,30,'surface')
+      make_image('HomeFeedbackMark',M.homeFeedbackBox.gameObject.transform,0,1,0,0,3,30,tint('edge'))
+      M.homeFeedback=label('HomeFeedback',X+14,522,CW-28,30,13,'muted',A.MiddleLeft)
+      M.homeFeedback.verticalOverflow=CS.UnityEngine.VerticalWrapMode.Truncate
       M.homeTip=label('HomeTip',X,556,CW,22,12,'dim',A.MiddleLeft)
       M.homeButtons={}
-      local homeSpecs={
-        {'领取任务奖励','missionAll','normal'},{'领取全部邮件','mail','normal'},
-        {'公招预演','recruitPreview','primary'},{'执行公招','recruitApply','warn'},
-        {'剧情快速播放','story','normal'},{'战斗辅助','openBattle','normal'},
-        {'网络记录','openNetwork','normal'},{'每日签到','checkin','normal'},
-        {'局内记录','openRun','normal'},{'账户总览','openAccount','normal'},
-      }
-      for i,spec in ipairs(homeSpecs) do
-        local col=(i-1)%4; local row=math.floor((i-1)/4); local action=spec[2]
-        local b=button('HomeAction'..i,X+col*181,410+row*48,169,38,spec[1],
-          function() M:RunHome(action) end,{size=14,style=spec[3]})
-        b.action=action; M.homeButtons[i]=b
+      local function actions(specs,x,w,columns,gap)
+        local bw=math.floor((w-(columns-1)*gap)/columns)
+        for i,spec in ipairs(specs) do
+          local col=(i-1)%columns; local row=math.floor((i-1)/columns); local action=spec[2]
+          local b=button('HomeAction'..action,x+col*(bw+gap),415+row*49,bw,39,spec[1],
+            function() M:RunHome(action) end,{size=14,style=spec[3]})
+          b.action=action; M.homeButtons[#M.homeButtons+1]=b
+        end
       end
+      actions({
+        {'领取任务奖励','missionAll','normal'},{'领取全部邮件','mail','normal'},{'每日签到','checkin','normal'},
+        {'公招预演','recruitPreview','primary'},{'执行公招','recruitApply','normal'},{'剧情快速播放','story','normal'},
+      },X,dailyW,3,8)
+      actions({
+        {'账户总览','openAccount','normal'},{'局内记录','openRun','normal'},
+        {'战斗辅助','openBattle','normal'},{'网络记录','openNetwork','normal'},
+      },shortcutsX,CW-dailyW-gap,2,8)
     end,
     paint=function(show)
       for _,b in ipairs(M.homeButtons) do active(b.go,show) end
-      for _,target in ipairs({M.homeBox.gameObject,M.homeFeedback.gameObject,M.homeLeft.gameObject,
-        M.homeRight.gameObject,M.homeTip.gameObject}) do active(target,show) end
+      for _,widget in ipairs({M.homeBox,M.homeSummaryBox,M.homeStatusTitle,M.homeSummaryTitle,
+        M.homeDailyTitle,M.homeShortcutsTitle,M.homeFeedbackBox,M.homeFeedback,M.homeLeft,M.homeRight,M.homeTip}) do
+        active(widget.gameObject,show)
+      end
       if show then M:RefreshHome() end
     end,
   })
