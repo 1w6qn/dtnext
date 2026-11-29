@@ -92,3 +92,13 @@ HTTP 4xx/5xx 错误与 HTTP 200 的业务失败分别维护；不能仅用 HTTP 
 基建 6 项见[基建推送](../audit/building.md#基建-pushmessagepc-2791)，保全派驻 2 项见[解锁推送](../research/tower-spec.md#解锁推送pc-2791)。`equipmentMission`、`medalFinish`、`recruitOnlyChangeTag`、`unlockMailCollection` 保留原业务响应。
 
 跑马灯在服务启动时从可选的 `data/system/marquee.json` 导入配置库。文件以 UTF-8 JSON 指定 `content`、`loop`、`majorVersion`，可选 `start` 和 `end` 为 Unix 秒。没有配置时不下发；已导入的配置可用 `end` 或 `loop:0` 停用。消息字段取自 PC 2.7.91 注册表和 DTO。客户端实际弹窗、跑马灯表现及隐藏任务状态码未逐项实机验证。
+
+
+### 生息演算 PushMessage（PC 2.7.91）
+
+| 玩法 | 消息及触发点（名称省略对应的 `sandboxV2` / `sandboxV3` 前缀） |
+| --- | --- |
+| V2 沙洲遗闻（14 项） | `Achievement` 达成成就；`BuildRecipe`、`CookRecipe` 新增配方；`MonthReward` 首胜并实际发放战争浪潮奖励；`QuestFinish`、`QuestLineStart`、`QuestLineFinish` 单项任务完成及任务线进度；`RiftMainStart`、`RiftMainFinish`、`RiftMainFail`、`RiftSubFinish` 险境目标进度；`Track` 记录 1–11 类玩法变化；`UnlockChallengeMode` 首次满足挑战解锁条件；`ZoneUnlock` 解锁区域。 |
+| V3 重启锚点（9 项） | `Achievement` 达成成就；`HomeShopGoodUnlock` 新增基地商店商品；`QuestFinish`、`QuestLineStart`、`QuestLineFinish` 单项任务完成及任务线进度；`RandItemHit` 购买随机商品并获得实际抽取物；`Track` 记录档案剧情、音乐、任务开始和难度解锁；`UnlockBand` 新增便携作战装备解锁；`ZoneUnlock` 解锁区域。 |
+
+消息与同一次操作的状态更新一同返回，不作为奖励来源。仅加载已有存档、V2 回溯或重放已保存的战斗结算时不补发历史消息。路径和字段按客户端注册表和 DTO；V2 的 `QuestLineStart`、`Track`、`ZoneUnlock` 另有官服响应样本，其余项目未逐项在 PC 客户端验证显示效果。

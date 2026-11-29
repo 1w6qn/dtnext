@@ -323,8 +323,9 @@ pub fn apply(
         },
         private: previous_private.clone(),
     };
+    let initial = previous.is_null().then(|| ctx.save.clone());
     use Action::*;
-    let response = match action {
+    let mut response = match action {
         CreateGame | GiveUpGame | SettleGame | ChooseBand | EventChoice | SwitchMode
         | UnlockTech | ChangeDefend | NextDay => world::apply(&mut ctx, action, request),
         InitRecruit | GetDailyRecruitList | DailyRecruit => {
@@ -337,10 +338,14 @@ pub fn apply(
             economy::apply(&mut ctx, action, request)
         }
     }?;
-    world::refresh_progress(&mut ctx, action, &previous, &previous_private)?;
+    let completed_quests = world::refresh_progress(&mut ctx, action, &previous, &previous_private)?;
     if map_music_available(ctx.data, number(&ctx.save["base"]["level"])) {
         archive_map_music(&mut ctx.save["collect"]["complete"]["music"])?;
     }
+    let notices = super::sandbox_push::v3(
+        topic, ctx.data, initial.as_ref().unwrap_or(&previous), &ctx.save, &completed_quests,
+    );
+    super::sandbox_push::merge(&mut response, notices);
     if ctx.save != previous {
         ctx.player
             .set_value(&[PARTITION, "summary", TEMPLATE, topic], summary(&ctx.save))?;

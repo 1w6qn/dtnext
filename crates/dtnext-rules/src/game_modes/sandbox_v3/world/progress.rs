@@ -29,7 +29,7 @@ fn open_map(save: &mut Value, data: &Value) -> Result<()> {
     Ok(())
 }
 
-pub(super) fn update_quests(save: &mut Value, data: &Value, private: &Value) -> Result<()> {
+pub(super) fn update_quests(save: &mut Value, data: &Value, private: &Value) -> Result<Vec<String>> {
     let mut quests: Vec<_> = rows(&data["questData"])?.values().collect();
     quests.sort_by_key(|row| number(&row["sortId"]));
     let home = string(&data["gameConst"], "basementNodeId")?;
@@ -37,6 +37,7 @@ pub(super) fn update_quests(save: &mut Value, data: &Value, private: &Value) -> 
     let mut next = BTreeMap::new();
     let mut completed = BTreeMap::new();
     let old = list(&save["quest"]["pending"]).to_vec();
+    let mut finished = Vec::new();
     if let Some(nodes) = save["npc"]["normal"].as_object_mut() {
         let managed: std::collections::BTreeSet<_> = quests
             .iter()
@@ -75,6 +76,9 @@ pub(super) fn update_quests(save: &mut Value, data: &Value, private: &Value) -> 
             }
         };
         completed.insert(line, done);
+        if done && old.iter().any(|row| row["id"] == id && number(&row["state"]) == 0) {
+            finished.push(id.to_owned());
+        }
         if !done {
             next.insert(line, (id, node));
         }
@@ -155,7 +159,7 @@ pub(super) fn update_quests(save: &mut Value, data: &Value, private: &Value) -> 
             add_unique(&mut save["collect"]["complete"]["music"], json!(id))?;
         }
     }
-    Ok(())
+    Ok(finished)
 }
 
 fn quest_base_level(id: &str) -> Option<i64> {
@@ -358,8 +362,9 @@ pub(in crate::game_modes::sandbox_v3) fn refresh_progress(
     action: Action,
     before: &Value,
     before_private: &Value,
-) -> Result<()> {
+) -> Result<Vec<String>> {
     refresh_music(ctx, action)?;
+    let mut completed_quests = Vec::new();
     if action == Action::HomeSave {
         let pending = list(&ctx.save["quest"]["pending"]);
         for entry in pending {
@@ -378,9 +383,9 @@ pub(in crate::game_modes::sandbox_v3) fn refresh_progress(
         Action::HomeEnter | Action::HomeSave | Action::HomeUpgrade | Action::SettleGame
     ) {
         open_map(&mut ctx.save, ctx.data)?;
-        update_quests(&mut ctx.save, ctx.data, &ctx.private)?;
+        completed_quests.extend(update_quests(&mut ctx.save, ctx.data, &ctx.private)?);
         open_map(&mut ctx.save, ctx.data)?;
-        update_quests(&mut ctx.save, ctx.data, &ctx.private)?;
+        completed_quests.extend(update_quests(&mut ctx.save, ctx.data, &ctx.private)?);
         unlock_difficulty(ctx)?;
         economy::sync_base(ctx)?;
     }
@@ -591,7 +596,7 @@ pub(in crate::game_modes::sandbox_v3) fn refresh_progress(
     {
         economy::refresh_shop_goods(ctx);
     }
-    Ok(())
+    Ok(completed_quests)
 }
 
 fn refresh_music(ctx: &mut Context<'_>, action: Action) -> Result<()> {
