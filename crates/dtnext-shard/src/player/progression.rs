@@ -17,19 +17,22 @@ fn single_item_json(
 }
 
 impl PlayerWorker {
-    /// 模块 #2：会客室/线索 11 个端点（响应形状由契约生成；200 端点带 box/rewards 字段）。
-    /// /mission/confirmMission：C# ConfirmMissionResponse 只声明增量信封。
+    /// /mission/confirmMission：原生单领响应仅有增量；周期档位另由客户端发起兑换。
     pub(crate) fn confirm_mission_response(
         &mut self,
         now: i64,
         mission_id: &str,
         package: Option<&Package>,
+        replay_period_exchange: bool,
     ) -> ShardResult {
         let package =
             package.ok_or_else(|| ShardError::internal("内容包未加载，无法领取任务奖励"))?;
-        let outcome =
+        let outcome = if replay_period_exchange {
             dtnext_rules::mission::confirm_mission_v2(&mut self.player, package, now, mission_id)
-                .map_err(ShardError::from)?;
+        } else {
+            dtnext_rules::mission::confirm_single_mission(&mut self.player, package, now, mission_id)
+        }
+        .map_err(ShardError::from)?;
         tracing::info!(
             mission = %mission_id,
             items = outcome.items.len(),

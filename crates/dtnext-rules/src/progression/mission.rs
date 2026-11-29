@@ -4291,7 +4291,7 @@ fn confirm_one(
     mission_id: &str,
     out: &mut MissionOutcome,
 ) -> Result<(), RuleError> {
-    confirm_one_version(state, pkg, now, mission_id, out, false)
+    confirm_one_version(state, pkg, now, mission_id, out, false, true)
 }
 
 fn confirm_one_version(
@@ -4301,6 +4301,7 @@ fn confirm_one_version(
     mission_id: &str,
     out: &mut MissionOutcome,
     v2: bool,
+    exchange_period_rewards: bool,
 ) -> Result<(), RuleError> {
     if mission_id.starts_with("newguide_") {
         return guide_v3::confirm(state, pkg, now, mission_id, out);
@@ -4400,10 +4401,12 @@ fn confirm_one_version(
             state.set_i64(&["mission", "missionRewards", point_field], points)?;
             // 逐层达成：按表里「当前组」的 SortIndex 顺序消耗点数，点数不足即停止。
             // 不能只遍历存档里已有的键：新周期第一次领奖时存档还没有当前组的档位。
-            let tiers = if group.is_empty() {
-                Vec::new()
-            } else {
+            // 原生单领响应不携带物品；保留档位供其独立的兑换入口展示。
+            // 批量确认有 items 回执，可在同一次事务中兑换。
+            let tiers = if exchange_period_rewards && !group.is_empty() {
                 period_rewards_for_group(pkg, is_weekly, &group, now)
+            } else {
+                Vec::new()
             };
             for (_, reward_def) in tiers {
                 let already = state
@@ -4487,7 +4490,19 @@ pub fn confirm_mission_v2(
     mission_id: &str,
 ) -> Result<MissionOutcome, RuleError> {
     let mut out = MissionOutcome::default();
-    confirm_one_version(state, pkg, now, mission_id, &mut out, true)?;
+    confirm_one_version(state, pkg, now, mission_id, &mut out, true, true)?;
+    Ok(out)
+}
+
+/// 单领周期任务只增加点数；实际档位奖励由 exchangeMissionRewards 兑换。
+pub fn confirm_single_mission(
+    state: &mut PlayerState,
+    pkg: &Package,
+    now: i64,
+    mission_id: &str,
+) -> Result<MissionOutcome, RuleError> {
+    let mut out = MissionOutcome::default();
+    confirm_one_version(state, pkg, now, mission_id, &mut out, true, false)?;
     Ok(out)
 }
 
@@ -4523,7 +4538,7 @@ pub fn confirm_mission_list_atomic(
     for mission_id in mission_ids {
         let mut prepared = state.fork();
         let mut item_out = MissionOutcome::default();
-        match confirm_one_version(&mut prepared, pkg, now, mission_id, &mut item_out, true) {
+        match confirm_one_version(&mut prepared, pkg, now, mission_id, &mut item_out, true, true) {
             Ok(()) => {
                 if item_out.changed {
                     *state = prepared;
@@ -4581,7 +4596,7 @@ fn auto_confirm_missions_version(
         ids.sort_unstable();
     }
     for mission_id in ids {
-        confirm_one_version(state, pkg, now, &mission_id, &mut out, v2)?;
+        confirm_one_version(state, pkg, now, &mission_id, &mut out, v2, true)?;
     }
     Ok(out)
 }

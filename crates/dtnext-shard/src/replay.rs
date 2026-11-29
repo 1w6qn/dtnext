@@ -550,7 +550,7 @@ impl<'a> Context<'a> {
             };
             let result = match record.op {
                 OP_CONFIRM_MISSION => {
-                    staged.confirm_mission_response(record.ts, text("missionId"), package)
+                    staged.confirm_mission_response(record.ts, text("missionId"), package, true)
                 }
                 OP_CONFIRM_MISSION_LIST => {
                     staged.confirm_mission_list_response(record.ts, &ids("missionIds"), package)
