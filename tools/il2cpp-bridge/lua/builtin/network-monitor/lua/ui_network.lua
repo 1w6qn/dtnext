@@ -36,7 +36,7 @@ function DTNEXT_UI_NETWORK(M,U,C,pages)
   function M:NetworkAction(action,payload)
     if action=='export' then
       local path=exportDirectory()
-      if path~='' then payload.directory=path end
+      if path~='' and (M.networkCache or {}).httpBodyLimitKb~=nil then payload.directory=path end
     end
     local result,err=M:NetworkCommand(action,payload)
     M.networkError=not result and tostring(err or '网络操作失败') or nil
@@ -60,12 +60,13 @@ function DTNEXT_UI_NETWORK(M,U,C,pages)
     text(M.networkToggle.label,records and '网络设置' or '查看记录')
     active(M.networkSummaryText.gameObject,records)
     for _,b in ipairs({M.networkClear,M.networkHar,M.networkJson,M.networkBack}) do active(b.go,records) end
-    local showPath=records and M.networkDetailSeq==nil
+    local cache=M.networkCache or {}; local entries=cache.entries or {}
+    -- UI-only reloads may run on old bridge DLLs that cannot use custom paths.
+    local showPath=records and M.networkDetailSeq==nil and cache.httpBodyLimitKb~=nil
     active(M.networkPath.gameObject,showPath)
     active(M.networkPastePath.go,showPath); active(M.networkDefaultPath.go,showPath)
     local path=exportDirectory()
     text(M.networkPath,compact(M.networkPathError or ('导出目录：'..(path~='' and path or '默认')),110))
-    local cache=M.networkCache or {}; local entries=cache.entries or {}
     -- Empty state and selected detail share the same panel. Resolve visibility once.
     local showDetail=records and (M.networkDetailSeq~=nil or #entries==0)
     active(M.networkDetailText.gameObject,showDetail)
