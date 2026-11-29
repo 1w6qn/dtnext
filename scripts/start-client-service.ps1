@@ -184,6 +184,7 @@ shards = 1
 auth_mode = "$AuthMode"
 server_uid = "1"
 dev_secret = "1"
+client_lua_console = true
 major_version = "446"$clockConfig
 $seedConfig
 $packageConfig

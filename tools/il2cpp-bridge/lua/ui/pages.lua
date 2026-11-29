@@ -28,7 +28,7 @@ function P:navigation()
   local entries={}
   for _,id in ipairs(self.order) do
     local page=self.byId[id]
-    if page.name then entries[#entries+1]={id=id,name=page.name} end
+    if page.name and (not page.available or page.available()) then entries[#entries+1]={id=id,name=page.name} end
   end
   return entries
 end

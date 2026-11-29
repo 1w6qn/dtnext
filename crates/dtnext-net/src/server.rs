@@ -146,7 +146,9 @@ pub async fn serve(
     state: Arc<ServerState>,
     assets: Option<Arc<crate::assets::Distribution>>,
     plugins: Option<Arc<crate::plugin_delivery::PluginDelivery>>,
+    client_lua_console: bool,
 ) -> std::io::Result<()> {
+    let local_game = listener.local_addr()?.ip() == std::net::Ipv4Addr::LOCALHOST;
     loop {
         let (stream, peer) = listener.accept().await?;
         let io = TokioIo::new(stream);
@@ -160,6 +162,20 @@ pub async fn serve(
                 let assets = assets.clone();
                 let plugins = plugins.clone();
                 async move {
+                    if req.uri().path() == "/dtnext/client-lua-console/v1" {
+                        let allowed = local_game
+                            && client_lua_console
+                            && peer.ip().is_loopback()
+                            && req.method() == http::Method::HEAD;
+                        let builder = Response::builder().header(http::header::CACHE_CONTROL, "no-store");
+                        let builder = if allowed {
+                            builder.status(204).header("X-DTNext-Lua-Console", "1")
+                        } else {
+                            builder.status(404)
+                        };
+                        let body = Full::new(Bytes::new()).map_err(|never| match never {}).boxed_unsync();
+                        return Ok(builder.body(body).expect("client console capability response"));
+                    }
                     if let Some(plugins) = plugins {
                         if let Some(response) = crate::plugin_delivery::PluginDelivery::route(plugins, &req).await {
                             return Ok(response);
