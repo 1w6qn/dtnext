@@ -1,8 +1,8 @@
 # PC 客户端路由实测（2026-11-28 至 29）
 
-客户端为 Windows 2.7.91，资源版本为 `26-11-13-06-34-18-84612175`，内容包为 `690cf02040c4e55c69f8e2d685cd838704074584d1dc94b48aa7594b85575ea3`。前几批使用的服务二进制 SHA256 为 `d0289aedb4d0b35deea4ded20cf77c8ece5113a5ba962afd23f6c789567597e4`，构建自 `7fb51805` 所在工作树，包含开始前已有的服务端改动。干员养成、编队、招募、采购、基建、任务、账号、好友、名片、主线和保全派驻续测使用现有构建 `253f2ee4fde4a0e6c1ae1b29b62d7fa7df7ef532f103d1047d985192acbceec8`。玩家操作使用本地隔离存档。
+客户端为 Windows 2.7.91，资源版本为 `26-11-13-06-34-18-84612175`，内容包为 `690cf02040c4e55c69f8e2d685cd838704074584d1dc94b48aa7594b85575ea3`。前几批使用的服务二进制 SHA256 为 `d0289aedb4d0b35deea4ded20cf77c8ece5113a5ba962afd23f6c789567597e4`，构建自 `7fb51805` 所在工作树，包含开始前已有的服务端改动。干员养成、编队、招募、采购、基建、任务、账号、好友、名片、主线、保全派驻和剿灭续测使用现有构建 `253f2ee4fde4a0e6c1ae1b29b62d7fa7df7ef532f103d1047d985192acbceec8`。玩家操作使用本地隔离存档。
 
-累计从 PC 客户端触发 30 个域的 245 条契约路由，其中 19 个域已完成本轮场景核对。契约登记 820 条 `implemented` 路由。剿灭入口另有客户端行为记录。
+累计从 PC 客户端触发 31 个域的 250 条契约路由，其中 20 个域已完成本轮场景核对。契约登记 820 条 `implemented` 路由。
 
 ## 启动与大厅
 
@@ -30,6 +30,7 @@
 | `/reslock` | 从仓库打开保险库，初始列表为空。原生 `lockInventory`、`unlockInventory` 存取一个信物，仓库／保险库数量为 `1/0 → 0/1 → 1/0`，两次 DTO 均可解析。续测从消耗品页选中「罗德岛物资补给VII」，用两个数量确认页各存取 2 个，`lockConsumable`、`unlockConsumable` 均为 200，数量为 `5/0 → 3/2 → 5/0`，实例时效保持 `-1`。重开保险库提示「暂无已收入保险库物品」。 | 本轮完成 4/4 |
 | `/depot` | 材料补给、材料自选、干员自选、随机干员和干员满潜均有 PC 操作证据，详见[仓库凭证](#仓库凭证)和[客户端错误日志](#客户端错误日志)。 | 已覆盖 8/8，有异常 |
 | `/story` | 从首页打开终端，沿高亮操作完成曲谱改版引导。`finishStory` 返回 200，服务日志记录 `obt/guide/stage/chapter3in1`，PC 原生 `status.flags` 读回 `true`，引导退出。 | 本轮完成 1/1 |
+| `/campaignV2` | 核对单档及一键突破领奖、当期委托领奖、常规与封顶全权委托，以及龙门外环实际开战和撤退。详见[剿灭作战](#剿灭作战)。 | 已覆盖 5/5，有异常 |
 | `/tower` | 核对开局、战术装备、编队、开战、失败与胜利结算、两轮增调、配件甄选、结束委托、领奖和全权委托。详见[保全派驻](#保全派驻)。 | 已覆盖 12/12，有异常 |
 | `/sandboxPerm` | 从终端进生息演算，进入主题触发 `changeTopic` 并打开重启锚点。进入和返回关卡地图后，置顶再取消，`pinTopic` 两次 200，按钮文案读回「已添加终端 → 添加到终端」。 | 部分 |
 | `/mail` | 空邮箱显示「没有新邮件」。有效发件人夹具中，`getMetaInfoList`、`listMailBox` 显示三封。详情内单封领取触发 `receiveMail`，龙门币增加 3。一键领取触发 `receiveAllMail`，再增加 12。点击「删除已读邮件」触发 `removeAllReceivedMail`，邮箱回到空列表，余额不变。五条路由均为 200。 | 本轮完成 5/5 |
@@ -268,6 +269,18 @@
 
 战术装备失败响应为 `BAD_REQUEST`，拒绝 `PIONEER="tatical_pioneer_01"`。内容包的先锋装备职业是位值 `512`，战术装备规则通过合并枚举查职业，当前合并表的 `PIONEER` 值为 `10`。空字段对照返回的默认装备同样有错位，`MEDIC` 被写为 `tatical_tank_01`，`PIONEER` 和 `TANK` 留空。 [战术装备规则](../../crates/dtnext-rules/src/game_modes/tower.rs#L299)
 
+## 剿灭作战
+
+在 Unix 秒 `1795905639` 启动隔离档，点击「开始唤醒」并完成同步。从终端的每周合成玉待办打开米诺斯灰石剧场 `camp_r_34`，再从分区的关卡跳转列表选择龙门外环 `camp_02`。夹具预置龙门外环 400 歼灭和对应无助战纪录、当期首项委托可领取、两张常态事务代理卡及周报酬 `1370/1375`。 [全权委托机制](https://prts.wiki/w/%E5%B8%B8%E6%80%81%E4%BA%8B%E5%8A%A1%E4%BB%A3%E7%90%86%E5%8D%A1)
+
+| 玩家操作 | PC 和服务端读回 |
+| --- | --- |
+| 单领后批量领取突破 | 在龙门外环的作战进度中先领 100 歼灭档，`getBreakReward` 200，首档写入已领取，龙门币增加 5000、初级作战记录增加 5，周上限 1375→1425。关闭到账弹层后点「一键领取」，同路由 200，领取剩余七档。关闭作战进度弹层后，PC 显示「阶段8/8」和周报酬 `1370/1775`。 |
+| 领取当期委托 | 点「每周报酬」打开委托列表，领取 200 歼灭项。`getExMissionReward` 200，`exterminateActivity_1` 由 `1` 变为 `2`，PC 显示 `1370/1800`，合成玉余额保持 1570。 |
+| 常规全权委托 | 启用全权委托后确认使用一张卡，预览显示按 400 歼灭纪录计算、预计合成玉 330。`battleSweep` 200，代理卡 2→1，理智 853→828，合成玉 1570→1900，龙门币增加 250，结算页周进度升至 1700。 |
+| 封顶全权委托 | 再次进确认页，预览显示预计合成玉 100 并标记较低收益档。`battleSweep` 200，代理卡 1→0，理智 828→813，合成玉 1900→2000，龙门币增加 150，PC 显示 `1800/1800`。 |
+| 手动作战与撤退 | 返回预览后关闭普通代理指挥，确认编队并开战。`battleStart` 200，实机加载 `level_camp_02`，理智 813→788。部署煌、艾雅法拉、桃金娘和能天使，2 倍速下击溃 8 名敌人后选「放弃行动」。`battleFinish` 200，返还全部 25 理智，本周进度保持 1800，完成次数 0→1。「作战简报」显示 8，关闭简报和结算后回到龙门外环预览。 |
+
 ## 客户端错误日志
 
 - 邮箱夹具初次使用自定义发件人 `本地审计`。虽然 `/mail/listMailBox` 返回 200，Unity 仍为三封邮件各报一次 `[LoadMailSenderInfo] Mail sender not found for id [本地审计]`。堆栈位于 `DataConvertUtil.LoadMailSenderInfo → MailItemViewModel.LoadViewModel`，见 Unity 事件 213、215、217，`Player.log` 中有相同记录。
@@ -293,6 +306,8 @@
 - 名片与主线续测在操作期间各有 0 条 Unity 错误和堆栈。名片进程退出后的 `Player.log` 未命中异常检索。主线进程的 `Player.log` 第 168–171 行在 `DOTweenComponent.OnDestroy` 汇总 3 次 `missing target or field`，仅记录类别和次数。
 - 任务和账号批两轮进程的 Unity 错误均为 0，`Player.log` 未命中异常检索，网络和 Unity 采集无丢弃。无效账号令牌的 401 记录在网络事件中。
 - 保全派驻两轮进程的 Unity 错误和堆栈均为 0，退出后的 `Player.log` 均未命中异常检索，网络和 Unity 采集无丢弃。战术装备两次界面确认的 HTTP 400 对应首轮请求事件 47、49，原生请求对照事件 51 也返回 400。
+- 剿灭续测从终端进入、两次全权委托返回和手动结算返回时，各有一条 `view not found fot stage [camp_r_33]`。Unity 事件为 48、77、92、157，对应该进程 `Player.log` 第 95、136、177、275 行，仍由 `CampaignPage._EventOnWorldViewInited → CameraFocusStage → CampaignWorldView.GetStageView` 触发。灰石剧场和龙门外环的预览均可正常打开。
+- 同轮手动撤退进入结算后，Unity 事件 133 和 `Player.log` 第 240 行均为 `Failed to load the old BattleLog of camp_02 but it should be there.`，来自 `CampaignSaveBattleLogViewController.OpenCampaignSaveBattleLogPanel → BattleFinishSceneManager._DealWithAutoBattle` 所在调用链。隔离种子继承了 `hasBattleReplay=1`，客户端在本轮未能加载对应旧录像。作战简报、理智返还和返回预览均完成。剿灭进程累计 5 条 Unity 错误和 5 条堆栈，网络和 Unity 采集无丢弃。
 
 ## 其余路由的证据边界
 
