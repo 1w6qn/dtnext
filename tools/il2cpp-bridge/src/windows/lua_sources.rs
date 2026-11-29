@@ -77,6 +77,7 @@ pub(super) const LUA_SOURCES: &[Source] = &[
         "lua/builtin/stronghold-helper/lua/ui_stronghold.lua"
     ),
     chunk!("ui-local", "lua/ui/local_panels.lua"),
+    chunk!("ui-window", "lua/ui/window.lua"),
     chunk!("overlay", "lua/ui/overlay.lua"),
     plugin!("unity-log"),
     chunk!("enemy-hp", "lua/builtin/battle/lua/enemy_hp.lua"),
