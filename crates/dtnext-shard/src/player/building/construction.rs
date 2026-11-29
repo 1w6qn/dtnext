@@ -60,24 +60,22 @@ impl PlayerWorker {
         })
     }
 
-    /// 模块 #2：/building/cleanRoomSlot —— 未知槽位时返回空 delta（200）。
     pub(crate) fn clean_room_slot_response(
         &mut self,
         now: i64,
         room_slot_id: &str,
         package: Option<&Package>,
     ) -> ShardResult {
-        let outcome = dtnext_rules::clean_room_slot(&mut self.player, package, now, room_slot_id)
-            .map_err(ShardError::from)?;
+        let outcome = dtnext_rules::construction::clean_room_slot(&mut self.player, package, now, room_slot_id)?;
         tracing::info!(
             slot = room_slot_id,
-            changed = outcome.changed,
-            reject = ?outcome.reject,
+            cleaned = outcome.is_none(),
+            reject = ?outcome,
             "cleanRoomSlot"
         );
         let part = self.take_delta_part();
         Ok(ShardReply {
-            bytes: Bytes::from(response::clean_room_slot_body(part.as_bytes())),
+            bytes: Bytes::from(response::clean_room_slot_body(i64::from(outcome.is_some()), part.as_bytes())),
             gzip: false,
         })
     }

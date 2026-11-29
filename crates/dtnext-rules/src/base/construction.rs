@@ -340,7 +340,7 @@ pub fn build_room(
     ensure_room_object(state, room_id, room_slot_id)?;
     write_manufacture_capacity(state, package, room_id, room_slot_id, 1)?;
 
-    let room_count = room_count_before + i64::from(old_room_id.is_empty());
+    let room_count = room_count_before + i64::from(old_room_id.is_empty() || old_room_id == "NONE");
     tracing::info!(
         slot = room_slot_id,
         room = room_id,
@@ -355,7 +355,231 @@ pub fn build_room(
     })
 }
 
-/// 当前 roomSlots（48 项，值很小；快照后逐个单路径写入）。
+
+#[derive(Debug)]
+pub enum CleanRoomReject {
+    MissingLayoutData,
+    UnknownRoomSlot,
+    AlreadyClean,
+    FloorLocked,
+    Unreachable,
+    CannotAfford(BuildReject),
+}
+
+#[derive(Clone, Copy)]
+struct SlotBounds {
+    row: i64,
+    col: i64,
+    height: i64,
+    width: i64,
+    elevator: bool,
+}
+
+impl SlotBounds {
+    fn for_slot(slot: &dtnext_data::Record<'_>) -> Option<Self> {
+        let offset = slot.table("Offset")?;
+        let size = slot.table("Size")?;
+        Some(Self {
+            row: offset.i64("Row").unwrap_or(0),
+            col: offset.i64("Col").unwrap_or(0),
+            height: size.i64("Row")?,
+            width: size.i64("Col")?,
+            elevator: matches!(slot.i64("Category"), Some(8 | 128)),
+        })
+    }
+
+    fn touches(self, other: Self) -> bool {
+        let row_end = self.row + self.height;
+        let other_row_end = other.row + other.height;
+        let col_end = self.col + self.width;
+        let other_col_end = other.col + other.width;
+        (self.row < other_row_end
+            && other.row < row_end
+            && (col_end == other.col || other_col_end == self.col))
+            || (self.elevator
+                && other.elevator
+                && self.col == other.col
+                && (row_end == other.row || other_row_end == self.row))
+    }
+}
+
+fn clean_room_plan(
+    state: &mut PlayerState,
+    package: &Package,
+    room_slot_id: &str,
+    existing: &serde_json::Map<String, Value>,
+) -> Result<(BuildCost, i64, Option<&'static str>), CleanRoomReject> {
+    use CleanRoomReject::*;
+    let root = package
+        .root_record(BUILDING_TABLE, "clz_Torappu_BuildingData")
+        .ok_or(MissingLayoutData)?;
+    let layout_id = state
+        .get_str(&["building", "layout"])
+        .unwrap_or_else(|| "v0".into());
+    let layout = package
+        .record(BUILDING_TABLE, "Layouts", &layout_id)
+        .ok_or(MissingLayoutData)?;
+    let slots = layout.list("Slots").ok_or(MissingLayoutData)?;
+    let entries = || (0..slots.len()).filter_map(|i| slots.table(i)?.table("Value"));
+    let target = entries()
+        .find(|slot| slot.str("Id") == Some(room_slot_id))
+        .ok_or(UnknownRoomSlot)?;
+    if existing.contains_key(room_slot_id) {
+        return Err(AlreadyClean);
+    }
+    let storey_id = target.str("StoreyId").ok_or(MissingLayoutData)?;
+    let storeys = layout.list("Storeys").ok_or(MissingLayoutData)?;
+    let storey = (0..storeys.len())
+        .filter_map(|i| storeys.table(i)?.table("Value"))
+        .find(|storey| storey.str("Id") == Some(storey_id))
+        .ok_or(MissingLayoutData)?;
+    let control_id = root.str("ControlSlotId").ok_or(MissingLayoutData)?;
+    let level = existing.get(control_id).map_or(0, |slot| {
+        let level = slot["level"].as_i64().unwrap_or(0);
+        match slot["state"].as_i64() {
+            Some(2) => level,
+            Some(1) => (level - 1).max(0),
+            _ => 0,
+        }
+    });
+    if level < storey.i64("UnlockControlLevel").ok_or(MissingLayoutData)? {
+        return Err(FloorLocked);
+    }
+
+    let bounds = SlotBounds::for_slot(&target).ok_or(MissingLayoutData)?;
+    let cost_id = target.str("CleanCostId").ok_or(MissingLayoutData)?;
+    let mut count = 0;
+    let mut connected = Vec::new();
+    let mut unvisited = Vec::new();
+    for slot in entries() {
+        let Some(id) = slot.str("Id").filter(|id| existing.contains_key(*id)) else {
+            continue;
+        };
+        if slot.str("CleanCostId") == Some(cost_id) {
+            count += 1;
+        }
+        if let Some(adjacent) = SlotBounds::for_slot(&slot) {
+            if id == control_id {
+                connected.push(adjacent);
+            } else {
+                unvisited.push(adjacent);
+            }
+        }
+    }
+    // 客户端从中枢出发，只沿已清理的槽位判断连通性。
+    let mut i = 0;
+    while let Some(&current) = connected.get(i) {
+        if bounds.touches(current) {
+            break;
+        }
+        unvisited.retain(|other| {
+            if current.touches(*other) {
+                connected.push(*other);
+                false
+            } else {
+                true
+            }
+        });
+        i += 1;
+    }
+    if i == connected.len() {
+        return Err(Unreachable);
+    }
+
+    let costs = layout.list("CleanCosts").ok_or(MissingLayoutData)?;
+    let cost = (0..costs.len())
+        .filter_map(|i| costs.table(i)?.table("Value"))
+        .find(|cost| cost.str("Id") == Some(cost_id))
+        .ok_or(MissingLayoutData)?;
+    let tiers = cost.list("Number").ok_or(MissingLayoutData)?;
+    let tier = (0..tiers.len())
+        .filter_map(|i| tiers.table(i))
+        .find(|tier| tier.i64("Key").unwrap_or(0) == count)
+        .and_then(|tier| tier.table("Value"))
+        .ok_or(MissingLayoutData)?;
+    let mut items = Vec::new();
+    if let Some(list) = tier.list("Items") {
+        for i in 0..list.len() {
+            let item = list.table(i).ok_or(MissingLayoutData)?;
+            items.push(BuildCostItem {
+                id: item.str("Id").ok_or(MissingLayoutData)?.into(),
+                ty: item.i64("Type").ok_or(MissingLayoutData)?,
+                count: item.i64("Count").ok_or(MissingLayoutData)?,
+            });
+        }
+    }
+    let built_passage = match target.i64("Category") {
+        Some(8 | 128) => Some(ELEVATOR_ROOM),
+        Some(16 | 256) => Some(CORRIDOR_ROOM),
+        _ => None,
+    };
+    Ok((
+        BuildCost {
+            items,
+            time: 0,
+            labor: target.i64("CostLabor").unwrap_or(0),
+        },
+        target.i64("ProvideLabor").unwrap_or(0).max(0),
+        built_passage,
+    ))
+}
+
+/// 清理未开辟的建造槽位。普通舱室清理后为空舱，通道在清理后即可使用。
+pub fn clean_room_slot(
+    state: &mut PlayerState,
+    package: Option<&Package>,
+    now: i64,
+    room_slot_id: &str,
+) -> Result<Option<CleanRoomReject>, RuleError> {
+    let Some(package) = package else {
+        return Ok(Some(CleanRoomReject::MissingLayoutData));
+    };
+    let existing = slots(state);
+    let (cost, provided, passage) = match clean_room_plan(state, package, room_slot_id, &existing) {
+        Ok(plan) => plan,
+        Err(reject) => return Ok(Some(reject)),
+    };
+    let mut staged = state.fork();
+    crate::accrue::accrue_building_outputs_to(&mut staged, Some(package), now)?;
+    if let Some(reject) = can_afford(&mut staged, &cost) {
+        return Ok(Some(CleanRoomReject::CannotAfford(reject)));
+    }
+    apply_cost(&mut staged, package, now, &cost)?;
+
+    let slot = ["building", "roomSlots", room_slot_id];
+    staged.set_i64(
+        &[slot[0], slot[1], slot[2], "state"],
+        if passage.is_some() { 2 } else { 0 },
+    )?;
+    staged.set_value(
+        &[slot[0], slot[1], slot[2], "roomId"],
+        Value::from(passage.unwrap_or("NONE")),
+    )?;
+    staged.set_i64(
+        &[slot[0], slot[1], slot[2], "level"],
+        i64::from(passage.is_some()),
+    )?;
+    staged.set_value(
+        &[slot[0], slot[1], slot[2], "charInstIds"],
+        Value::Array(Vec::new()),
+    )?;
+    staged.set_i64(&[slot[0], slot[1], slot[2], "completeConstructTime"], -1)?;
+    if let Some(room_id) = passage {
+        let path = ["building", "rooms", room_id, room_slot_id];
+        if staged.get(&path).is_none() {
+            staged.set_value(&path, Value::Object(serde_json::Map::new()))?;
+        }
+    }
+
+    for field in ["value", "maxValue"] {
+        let path = ["building", "status", "labor", field];
+        let previous = staged.get_i64(&path).unwrap_or(0);
+        staged.set_i64(&path, previous.saturating_add(provided))?;
+    }
+    *state = staged;
+    Ok(None)
+}
+
 fn slots(state: &mut PlayerState) -> serde_json::Map<String, Value> {
     state
         .get(&["building", "roomSlots"])
@@ -369,7 +593,7 @@ fn occupied_count(slots: &serde_json::Map<String, Value>) -> i64 {
         .filter(|slot| {
             slot.get("roomId")
                 .and_then(Value::as_str)
-                .is_some_and(|room_id| !room_id.is_empty())
+                .is_some_and(|room_id| !room_id.is_empty() && room_id != "NONE")
         })
         .count() as i64
 }

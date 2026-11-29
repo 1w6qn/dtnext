@@ -21535,8 +21535,9 @@ pub mod response {
     }
 
     /// /building/cleanRoomSlot 的响应体（成功状态 200）。
-    pub fn clean_room_slot_body(delta: &[u8]) -> Vec<u8> {
+    pub fn clean_room_slot_body(result: i64, delta: &[u8]) -> Vec<u8> {
         body(&[
+            ("result", Part::I64(result)),
             ("playerDataDelta", Part::Delta(delta)),
         ])
     }

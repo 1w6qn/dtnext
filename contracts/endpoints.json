@@ -6067,6 +6067,10 @@
       "response_layout": {
         "fields": [
           {
+            "name": "result",
+            "kind": "i64"
+          },
+          {
             "name": "playerDataDelta",
             "kind": "delta"
           }

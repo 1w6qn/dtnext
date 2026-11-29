@@ -24,7 +24,7 @@
 | /building/upgradeRoom | Rooms[].Phases[].BuildCost/Electricity、CanLevelDown | construction.rs:561-704 | OK | 等级钳制/扣费/电力校验正确；沿用参考 bug：不更新 completeConstructTime，由 completeUpgradeRoom 立即完成 |
 | /building/completeUpgradeRoom | 参考 construction.ts:360-366 | construction.rs:706-766 | OK | 扫 state==1 且到期置 2，刷 event.building，与参考一致 |
 | /building/degradeRoom | Rooms[].CanLevelDown、相位电力 | construction.rs:768-862 | OK | 校验 CanLevelDown、最低级、降级后电力余额，语义正确 |
-| /building/cleanRoomSlot | 参考 housing 语义 | crates/dtnext-rules/src/base/housing.rs:14-26 | OK | 槽位 charInstIds 全置 -1；偏离：清槽后立即重算心情（参考等 sync），影响小 |
+| /building/cleanRoomSlot | 当前内容包 Layouts（Slots/CleanCosts/Storeys）及 [PC 2.7.91 观察](pc-client-routes-2026-11-28.md) | crates/dtnext-rules/src/base/construction.rs | OK | 清理蓝图中未开辟的槽位，按同类已清理数匹配建材档位；扣费后创建空舱或通道，同时增加无人机数量和上限，不更改进驻干员。 |
 | /building/changeBGM | building_data.MusicData.MusicDatas | crates/dtnext-rules/src/account/settings.rs:4-8 | OK | 校验 music_id 存在，写 building.music.selected/inUse |
 | /building/changeManufactureSolution | building_data.ManufactFormulas[].RequireRooms/RequireStages/CostPoint | crates/dtnext-rules/src/base/manufacture.rs:66-114,483-534、formula_unlock.rs | OK | 解锁校验已实现：`formula_unlock::requirements_satisfied` 校验 `RequireRooms`（房型位标志 + 曾达等级 + 房间数）与 `RequireStages`（通关星数），不满足 no-op 不结算；`Weight` 字段无端点消费（旧判定「解锁校验未用」已陈旧） |
 | /building/settleManufacture | ManufactInputCapacity、CostPoint、FormulaId | manufacture.rs:223-330 | OK | 内容包 `ManufactInputCapacity`（当前 99）已进入实时/WAL 重放；无 room.capacity 写回（归入 buildRoom） |
@@ -191,7 +191,6 @@
 - /building/getClueFriendList、/building/getInfoShareVisitorsNum、/building/getRecentVisitors、/building/visitBuilding：无社交图，全部用好友 profiles/好友数伪造访客与好友列表。
 - /building/upgradeDiyLevel：不扣资源不算等级，只刷事件边界；参考同简化，官方是否服务端算等级待证。
 - 基建信赖：版本 40 起 live 路径按 04:00/16:00 生成气泡并在领取时消费；旧 WAL 的固定 +12 与 `private_related=0` 属历史重放口径，不再代表新请求。
-- /building/cleanRoomSlot：清槽后立即重算心情，参考等客户端 sync；影响极小。
 - 招募位联动已覆盖（第二百切片）：额外招募位数 = 办公室等级；宿舍 `dorm_hireToRecAll`、办公室 `hire_spd_cost&extra` / `hire_spd&clue`、会客室 `meet_spd&clue` 与办公室全局线索速度均按该计数计算。真实档基线仍零写入。
 - 中枢全局生产系数已回灌（第二百零一切片）：制造/贸易/训练加入对应房间 `buff.speed`，会客加入 `meeting.speedUp`，训练叶子随房间 speed 刷新；此前中枢字段存在但实际产出不消费，属计算链路缺口，端点判定不变。
 - 中枢资源点系数已对齐（第二百零二切片）：`control_mp_bd&trade` / `control_prod_bd_spd` 按实时资源池步进；贵金属制造专用加成只作用于 `M_GOLD`；`control_prod_tra_spd` 外势/实地二选一；办公室/会客中枢速度同步进入房间效率。

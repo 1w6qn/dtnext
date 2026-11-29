@@ -121,8 +121,9 @@ pub const OP_BUY_LABOR: u16 = 20;
 /// 模块 #2：/building/setPrivateDormOwner（payload = {slotId,charInstId?}，ts=请求 now）。
 pub const OP_SET_PRIVATE_DORM_OWNER: u16 = 21;
 
-/// 模块 #2：/building/cleanRoomSlot（payload = {roomSlotId}，ts=请求 now）。
-pub const OP_CLEAN_ROOM_SLOT: u16 = 22;
+/// 清理未开辟的建造区域（payload = {roomSlotId}）。
+/// 不复用旧编号 22，旧空操作不能在重放时扣费。
+pub const OP_CLEAR_CONSTRUCTION_SLOT: u16 = 379;
 
 /// 模块 #2：/building/changePresetName（payload = {slotId,name?}，ts=请求 now）。
 pub const OP_CHANGE_PRESET_NAME: u16 = 37;

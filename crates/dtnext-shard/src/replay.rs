@@ -1941,43 +1941,21 @@ impl<'a> Context<'a> {
                     ),
                 }
             }
-            OP_CLEAN_ROOM_SLOT => {
-                let payload = match serde_json::from_slice::<serde_json::Value>(&record.payload) {
-                    Ok(payload) => payload,
-                    Err(err) => {
-                        tracing::warn!(
-                            seq = record.seq,
-                            uid = %record.uid,
-                            error = %err,
-                            "replay cleanRoomSlot payload is not json; skipping"
-                        );
-                        return;
-                    }
-                };
-                let room_slot_id = payload
-                    .get("roomSlotId")
-                    .and_then(|value| value.as_str())
-                    .unwrap_or_default();
-                if room_slot_id.is_empty() {
-                    tracing::warn!(
-                        seq = record.seq,
-                        uid = %record.uid,
-                        "replay cleanRoomSlot skipped: missing roomSlotId"
-                    );
+            OP_CLEAR_CONSTRUCTION_SLOT => {
+                let payload = serde_json::from_slice::<serde_json::Value>(&record.payload);
+                let slot = payload.as_ref().ok()
+                    .and_then(|value| value.get("roomSlotId"))
+                    .and_then(serde_json::Value::as_str);
+                let Some(slot) = slot else {
+                    tracing::warn!(seq = record.seq, uid = %record.uid, "missing cleanRoomSlot payload");
                     return;
-                }
-                match dtnext_rules::clean_room_slot(
-                    state,
-                    package.map(|pkg| pkg.as_ref()),
-                    record.ts,
-                    room_slot_id,
+                };
+                match dtnext_rules::construction::clean_room_slot(
+                    state, package.map(|pkg| pkg.as_ref()), record.ts, slot,
                 ) {
-                    Ok(_) => {}
-                    Err(err) => tracing::warn!(
-                        seq = record.seq,
-                        uid = %record.uid,
-                        error = %err,
-                        "replay cleanRoomSlot failed; skipping (original request did not apply)"
+                    Ok(None) => {}
+                    outcome => tracing::warn!(
+                        seq = record.seq, uid = %record.uid, ?outcome, "replay cleanRoomSlot did not apply"
                     ),
                 }
             }
