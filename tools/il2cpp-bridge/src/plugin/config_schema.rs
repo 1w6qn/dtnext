@@ -247,6 +247,8 @@ pub(super) const GROUPS: &[(&str, &[Field])] = &[
         &[
             b!("enabled", false),
             b!("captureBodies", false),
+            b!("fullHttpBodies", false),
+            Field { key: "exportDir", rule: Rule::Text { max_bytes: 4096 } },
             b!("captureTcp", true),
             b!("captureHgsdk", true),
             b!("captureTcpPayloads", false),

@@ -8,7 +8,36 @@ function DTNEXT_UI_NETWORK(M,U,C,pages)
     if not ok then return nil,tostring(result) end
     return result,err
   end
+  local function exportDirectory()
+    local mgr=DTNEXT_MANAGER
+    local cfg=mgr and mgr:Get('network-monitor')
+    return cfg and cfg.exportDir or ''
+  end
+  function M:SetNetworkExportDirectory(fromClipboard)
+    local path=''
+    if fromClipboard then
+      local ok,value=pcall(function() return CS.UnityEngine.GUIUtility.systemCopyBuffer end)
+      if ok and type(value)=='string' then
+        path=value:match('^%s*(.-)%s*$'):gsub('^"(.*)"$','%1')
+      end
+      local result,err=M:NetworkCommand('validate-export-directory',{directory=path})
+      if not result then
+        M.networkPathError=tostring(err or '请先复制本机的绝对目录路径')
+        M.dirty=true; M.nextRefresh=0; return
+      end
+      path=result.directory
+    end
+    local mgr=DTNEXT_MANAGER
+    local ok,err
+    if mgr then ok,err=mgr:SetOption('network-monitor','exportDir',path) end
+    M.networkPathError=not ok and tostring(err or '无法保存导出目录') or nil
+    M.dirty=true; M.nextRefresh=0
+  end
   function M:NetworkAction(action,payload)
+    if action=='export' then
+      local path=exportDirectory()
+      if path~='' then payload.directory=path end
+    end
     local result,err=M:NetworkCommand(action,payload)
     M.networkError=not result and tostring(err or '网络操作失败') or nil
     if action=='clear' and result then M.networkDetailSeq=nil; M.networkDetail=nil end
@@ -21,7 +50,7 @@ function DTNEXT_UI_NETWORK(M,U,C,pages)
     if not result then M.networkError=tostring(err or '无法读取网络记录'); return end
     M.networkCache=result; M.networkError=nil
     if M.networkDetailSeq then
-      local detail,detailError=M:NetworkCommand('detail',{seq=M.networkDetailSeq})
+      local detail,detailError=M:NetworkCommand('detail',{seq=M.networkDetailSeq,previewBytes=512})
       M.networkDetail=detail
       if not detail then M.networkError=tostring(detailError or '该记录已被淘汰，请返回列表') end
     end
@@ -32,6 +61,11 @@ function DTNEXT_UI_NETWORK(M,U,C,pages)
     active(M.networkSummaryText.gameObject,records)
     active(M.networkDetailText.gameObject,records and M.networkDetailSeq~=nil)
     for _,b in ipairs({M.networkClear,M.networkHar,M.networkJson,M.networkBack}) do active(b.go,records) end
+    local showPath=records and M.networkDetailSeq==nil
+    active(M.networkPath.gameObject,showPath)
+    active(M.networkPastePath.go,showPath); active(M.networkDefaultPath.go,showPath)
+    local path=exportDirectory()
+    text(M.networkPath,compact(M.networkPathError or ('导出目录：'..(path~='' and path or '默认')),110))
     local cache=M.networkCache or {}; local entries=cache.entries or {}
     local export=cache.export or {}
     local tcpCapture=cache.tcpCapture or {}; local warnings=tcpCapture.warnings or {}
@@ -113,7 +147,7 @@ function DTNEXT_UI_NETWORK(M,U,C,pages)
               compact((e.method or 'POST')..'  '..(e.url or ''),120),
               string.format('状态 %s  ·  %s ms  ·  %s',tostring(e.status or '—'),tostring(e.durationMs or '—'),
                 e.error=='response_unavailable' and '响应已释放' or (e.timing=='observed-poll' and 'Unity 轮询' or (e.state or ''))),
-              '请求  '..body(request),'响应  '..body(response),'完整请求与响应可从 CLI 详情或导出文件查看。'
+              '请求  '..body(request),'响应  '..body(response),'完整的脱敏正文可在导出文件查看。'
             },newline))
           end
         else text(M.networkDetailText,'该记录暂不可用，请返回列表。') end
@@ -146,6 +180,15 @@ function DTNEXT_UI_NETWORK(M,U,C,pages)
       make_image('NetworkDetailMark',M.networkDetailBox.gameObject.transform,0,1,0,0,CW,2,tint('blue'))
       M.networkDetailText=label('NetworkDetail',X+16,290,CW-32,226,13,'text')
       M.networkDetailText.supportRichText=false; M.networkDetailText.verticalOverflow=CS.UnityEngine.VerticalWrapMode.Truncate
+      M.networkPath=label('NetworkExportPath',X,498,CW-270,28,13,'muted',A.MiddleLeft)
+      M.networkPath.supportRichText=false
+      M.networkPath.verticalOverflow=CS.UnityEngine.VerticalWrapMode.Truncate
+      M.networkPastePath=button('NetworkPasteExportPath',X+CW-262,498,148,28,'粘贴导出目录',function()
+        M:SetNetworkExportDirectory(true)
+      end,{size=13})
+      M.networkDefaultPath=button('NetworkResetExportPath',X+CW-108,498,108,28,'默认目录',function()
+        M:SetNetworkExportDirectory(false)
+      end,{size=13})
       M.networkClear=button('ClearNetwork',X,532,168,38,'清空记录',function() M:NetworkAction('clear') end,{size=15})
       M.networkHar=button('ExportHar',X+180,532,168,38,'HAR（仅 HTTP）',function() M:NetworkAction('export',{format='har'}) end,{size=15})
       M.networkJson=button('ExportNetworkJson',X+360,532,168,38,'JSON（含 TCP）',function() M:NetworkAction('export',{format='json'}) end,{size=15})

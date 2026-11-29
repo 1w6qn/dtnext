@@ -12,7 +12,7 @@ const CREATE: &str = "?createRequest@QNetworkAccessManager@@MEAAPEAVQNetworkRepl
 const FINISHED: &str = "?finished@QNetworkReply@@QEAAXXZ";
 const MAX_PENDING: usize = 256;
 const MAX_QUEUE: usize = 512;
-const MAX_BYTES: usize = 4 * 1024 * 1024;
+const MAX_BYTES: usize = 2 * crate::plugin::network::FULL_HTTP_LIMIT + 64 * 1024;
 static ENABLED: AtomicBool = AtomicBool::new(false);
 static BODIES: AtomicBool = AtomicBool::new(false);
 static LIMIT: AtomicUsize = AtomicUsize::new(16 * 1024);
@@ -288,8 +288,8 @@ pub fn start(payload: Value) -> Result<Value> {
     let limit = match payload.get("bodyLimitKb") {
         Some(v) => v
             .as_u64()
-            .filter(|n| (1..=64).contains(n))
-            .context("bodyLimitKb must be 1..64")?,
+            .filter(|n| (1..=64).contains(n) || *n == (crate::plugin::network::FULL_HTTP_LIMIT / 1024) as u64)
+            .context("bodyLimitKb must be 1..64 or 4096")?,
         None => 16,
     };
     BODIES.store(bodies, Ordering::Relaxed);

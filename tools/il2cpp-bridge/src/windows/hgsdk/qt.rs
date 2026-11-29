@@ -305,9 +305,15 @@ impl Api {
         reply: Ptr,
         limit: usize,
     ) -> Result<(usize, Option<Vec<u8>>)> {
-        let mut bytes = vec![0; limit + 1];
+        // Peek never advances the reply. Probe a short buffer first so small
+        // responses do not allocate one full-mode-sized buffer each.
+        let mut bytes = vec![0; (limit + 1).min(64 * 1024 + 1)];
         let peek: unsafe extern "C" fn(Ptr, *mut u8, i64) -> i64 = std::mem::transmute(self.peek);
-        let n = peek(reply, bytes.as_mut_ptr(), bytes.len() as i64);
+        let mut n = peek(reply, bytes.as_mut_ptr(), bytes.len() as i64);
+        if n == bytes.len() as i64 && bytes.len() <= limit {
+            bytes.resize(limit + 1, 0);
+            n = peek(reply, bytes.as_mut_ptr(), bytes.len() as i64);
+        }
         if n < 0 {
             bail!("Qt response peek failed");
         }
@@ -316,6 +322,7 @@ impl Api {
             return Ok((n, None));
         }
         bytes.truncate(n);
+        bytes.shrink_to_fit();
         Ok((n, Some(bytes)))
     }
     pub unsafe fn status(&self, reply: Ptr) -> (Option<i32>, i32) {

@@ -22,6 +22,12 @@ JSON / form 正文按结构脱敏；未知格式不保存正文。认证头、Co
 Location / Referer 等 URL 型头中的凭证在入库前脱敏，界面、详情与导出共用这份数据。
 导出不能恢复被省略或脱敏的内容。
 
+### 完整 HTTP 正文与自选保存位置
+
+「网络设置」的「完整 HTTP 正文」默认关闭。主动开启后，对 BestHTTP、UnityWebRequest 和进程内 HGSDK/Qt 已能读到的 HTTP 正文，单侧上限提高至 **4 MiB**；普通模式仍默认 16 KiB。正文仍仅保存已识别且脱敏的 JSON/form，不保存未知格式、未提供的流式正文或凭证原文。超限仍整段省略；HTTP/TCP 正文合计最多保留 32 MiB，达到时淘汰最早的记录。Qt 只观察完成时仍可读取的缓冲区；这不是线速 PCAP，也不会重组 TCP 连接。TCP 二进制前缀的单独开关和上限不变。
+
+将本机绝对目录复制到剪贴板，在记录列表点「粘贴导出目录」，随后点 HAR 或 JSON；「默认目录」恢复原行为。CLI 可用 `--directory` 指定目录，或用 `--output` 指定完整文件名（二选一，扩展名须与格式一致）。导出异步，已存在的文件不会被覆盖。界面和 CLI 详情使用受限预览；导出包含本次实际保留的全部正文。导出物仍可能包含玩家数据，请谨慎分享。
+
 ## CLI 与管道
 
 在仓库根目录的 PowerShell：
@@ -31,8 +37,8 @@ Location / Referer 等 URL 型头中的凭证在入库前脱敏，界面、详�
 & ./target/debug/il2cpp-bridge.exe network status
 & ./target/debug/il2cpp-bridge.exe network list --limit 30 --filter battle
 & ./target/debug/il2cpp-bridge.exe network detail 1
-& ./target/debug/il2cpp-bridge.exe network export --format har
-& ./target/debug/il2cpp-bridge.exe network export --format json
+& ./target/debug/il2cpp-bridge.exe network export --format har --directory "D:\调试\抓包"
+& ./target/debug/il2cpp-bridge.exe network export --format json --output "D:\调试\syncData.json"
 & ./target/debug/il2cpp-bridge.exe network stop
 & ./target/debug/il2cpp-bridge.exe network clear
 ~~~
