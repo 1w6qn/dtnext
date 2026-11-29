@@ -296,8 +296,19 @@ fn level_sort(package: Option<&Package>, level_id: &str) -> i64 {
         .unwrap_or(0)
 }
 
-fn tactical_profession<'a>(package: &'a Package, buff: Record<'_>) -> Option<&'a str> {
-    package.enum_name(PROFESSION_ENUM, buff.i64("Profession")?)
+fn tactical_profession(buff: Record<'_>) -> Option<&'static str> {
+    // Tactical buffs use the client's bit flags, not the merged content enum's ordinals.
+    match buff.i64("Profession")? {
+        0x001 => Some("WARRIOR"),
+        0x002 => Some("SNIPER"),
+        0x004 => Some("TANK"),
+        0x008 => Some("MEDIC"),
+        0x010 => Some("SUPPORT"),
+        0x020 => Some("CASTER"),
+        0x040 => Some("SPECIAL"),
+        0x200 => Some("PIONEER"),
+        _ => None,
+    }
 }
 
 fn char_profession(package: Option<&Package>, char_id: &str) -> Option<String> {
@@ -1051,9 +1062,7 @@ pub fn init_game(
     let mut normalized = empty_tactical();
     for id in pkg.keys(TOWER_TABLE, TACTICAL_BUFFS).into_iter().flatten() {
         if let Some(buff) = pkg.record(TOWER_TABLE, TACTICAL_BUFFS, &id) {
-            if let Some(key) =
-                tactical_profession(pkg, buff).filter(|key| TACTICAL_KEYS.contains(key))
-            {
+            if let Some(key) = tactical_profession(buff) {
                 if buff.bool("IsDefaultActive") == Some(true) {
                     normalized[key] = json!(id);
                 }
@@ -1070,7 +1079,7 @@ pub fn init_game(
             .and_then(|id| pkg.record(TOWER_TABLE, TACTICAL_BUFFS, id));
         if !TACTICAL_KEYS.contains(&key.as_str())
             || !buff.is_some_and(|buff| {
-                tactical_profession(pkg, buff) == Some(key.as_str())
+                tactical_profession(buff) == Some(key.as_str())
                     && (can_use_b || buff.bool("IsDefaultActive") == Some(true))
             })
         {

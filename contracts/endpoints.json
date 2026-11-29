@@ -3157,8 +3157,8 @@
             "wire": [
               "difficultyId"
             ],
-            "ty": "string",
-            "required": true,
+            "ty": "string-or-null",
+            "required": false,
             "source": "client"
           }
         ]
