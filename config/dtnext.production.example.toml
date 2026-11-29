@@ -1,0 +1,40 @@
+# DoctorateNext 自管账号生产样例。不要直接部署此文件。
+# 复制为 dtnext.production.local.toml，按 docs/production.md 核对路径、网关和发布 ID。
+# 路径以服务工作目录为基准；由非特权账号运行，工作目录固定。
+listen = "127.0.0.1:8443"           # 只经可信 TLS 反代暴露游戏 HTTP
+auth_mode = "managed"
+log_dir = "run/production/shards"
+config_path = "run/production/config.redb"
+social_path = "run/production/social.redb"
+mail_path = "run/production/import/mails.json"   # 仅旧存档迁移，平时无需创建
+pay_orders_path = "run/production/import/orders.json"
+client_lua_console = false
+shop_free_cash_purchase = false
+
+# 默认回环分配联机端口；若部署联机，使用专项验证后的 TCP/主机名配置。
+# 未配置管理监听；支付、插件仓库和客户端资源分发也默认不启用。
+
+[user_accounts]
+store_path = "run/production/accounts.redb"
+pepper_env = "DTNEXT_ACCOUNT_PEPPER"
+gateway_url = "https://account-gateway.example.invalid/internal/"
+gateway_token_env = "DTNEXT_ACCOUNT_GATEWAY_TOKEN"
+agreement_version = 1
+require_identity = true
+
+[resource_update]
+config = "config/resources.toml"
+root = "data/resources"
+on_start = false                 # 启动不下载；使用发布前准备和验证
+required = true                  # 缺少有效资源发布则拒绝启动
+
+[log]
+filter = "info"
+
+# 按需启用，只绑定回环。需要异机管理时走可信的受控通道。
+# [manage]
+# listen = "127.0.0.1:8444"
+# token_file = "run/production/admin-token"
+# readonly = true
+# health_public = false
+# lua_console_write = false

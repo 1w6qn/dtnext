@@ -5,6 +5,7 @@
 | 配置 | 谁读取 | 相对路径基准 |
 | --- | --- | --- |
 | [dtnext.toml](../config/dtnext.toml) | `dtnext --config`；省略参数使用程序内置默认，不自动读取样例 | 服务进程工作目录 |
+| [dtnext.production.example.toml](../config/dtnext.production.example.toml) | 自管账号生产模板；先复制到个人配置并完成[部署检查](production.md) | 服务进程工作目录 |
 | [resources.toml](../config/resources.toml) | `data-package update / prepare`，也由主配置的 `[resource_update].config` 指定 | 更新器 TOML 所在目录 |
 | [asset-profile.example.toml](../config/asset-profile.example.toml) | `dtnext --asset-profile`；覆盖整段 `[asset_distribution]`，不是新主配置 | 服务进程工作目录 |
 | [external-pay.example.toml](../config/external-pay.example.toml) | 配置片段，按需合并进主配置；不单独加载 | 服务进程工作目录 |
