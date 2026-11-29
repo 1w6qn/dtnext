@@ -204,7 +204,7 @@ handlers.maa_import=function(p)
   return managedAction('maaImportText',p.text,'maa')
 end
 handlers.maa_action=function(p)
-  fields(p,{action=true}); local actions={start='maaStart',auto_start='maaAutoStart',pause='maaPause',resume='maaResume',stop='maaStop',clear='maaClear'}
+  fields(p,{action=true}); local actions={start='maaStart',auto_start='maaAutoStart',search_start='maaSearchStart',pause='maaPause',resume='maaResume',stop='maaStop',clear='maaClear'}
   if not actions[p.action] then fail('unknown MAA action') end
   return managedAction(actions[p.action],nil,'maa')
 end

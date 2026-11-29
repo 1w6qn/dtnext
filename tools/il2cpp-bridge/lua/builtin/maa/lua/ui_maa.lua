@@ -10,6 +10,8 @@ function DTNEXT_UI_MAA(M,U,C,pages)
       if executing then return false,'请先停止执行，再导入或清除作业' end
       if cache.busy then return false,'作业模块正忙，请稍后重试' end
       if key=='maaClear' and not cache.loaded then return false,'尚未导入作业' end
+    elseif key=='maaSearchStart' then
+      if executing or cache.busy then return false,'请先结束当前作业操作' end
     elseif key=='maaStart' or key=='maaAutoStart' then
       if executing then return false,'已有作业在执行，请先停止' end
       if cache.busy then return false,'作业模块正忙，暂不能开始' end
@@ -19,7 +21,7 @@ function DTNEXT_UI_MAA(M,U,C,pages)
     elseif key=='pause' then
       if not executing then return false,'当前没有正在执行或暂停的作业' end
     elseif key=='maaStop' then
-      if not executing then return false,'当前没有正在执行的作业' end
+      if not executing and not cache.searching then return false,'当前没有正在执行的作业' end
     else return false,'未知作业操作' end
     return true
   end
@@ -79,7 +81,7 @@ function DTNEXT_UI_MAA(M,U,C,pages)
     for _,b in ipairs(M.maaButtons) do
       active(b.go,show)
       local allowed=maaAllowed(b.action,cache)
-      restyle(b,allowed and ((b.action=='maaStart' or b.action=='maaAutoStart') and 'primary' or 'normal') or 'off')
+      restyle(b,allowed and ((b.action=='maaStart' or b.action=='maaAutoStart' or b.action=='maaSearchStart') and 'primary' or 'normal') or 'off')
       if b.action=='module' then
         local configured=cache.enabled==true
         if type(cfg and cfg.copilotEnabled)=='boolean' then configured=cfg.copilotEnabled end
@@ -87,7 +89,7 @@ function DTNEXT_UI_MAA(M,U,C,pages)
       elseif b.action=='pause' then text(b.label,cache.status=='paused' and '继续执行' or '暂停执行') end
     end
     if not show then return end
-    local names={empty='尚未导入',ready='就绪',running='执行中',paused='已暂停',completed='已完成',stopped='已停止',error='执行异常'}
+    local names={searching='在线找作业',empty='尚未导入',ready='就绪',running='执行中',paused='已暂停',completed='已完成',stopped='已停止',error='执行异常'}
     local index=math.max(0,math.floor(tonumber(cache.index) or 0))
     local total=math.max(0,math.floor(tonumber(cache.total) or 0))
     local phases={navigate='选关',formation='编队',start='开战',battle='战斗',await_result='等待结算',settle='结算',loading='加载'}
@@ -116,6 +118,7 @@ function DTNEXT_UI_MAA(M,U,C,pages)
     local requirements=type(cache.requirements)=='table' and cache.requirements or {}
     local warnings=type(cache.warnings)=='table' and cache.warnings or {}
     local logs=type(cache.logs)=='table' and cache.logs or {}
+    if cache.source and cache.source:match('^MAA 作业 %d+$') then notes[#notes+1]='来源：maa://'..cache.source:match('%d+$') end
     if #requirements>0 then notes[#notes+1]=compact('编队：'..tostring(requirements[1])..(#requirements>1 and ('；另 '..(#requirements-1)..' 项') or ''),96) end
     if #warnings>0 then notes[#notes+1]=compact('提示：'..tostring(warnings[1]),96) end
     if #logs>0 then notes[#notes+1]=compact('最近：'..tostring(logs[#logs]),96) end
@@ -261,10 +264,11 @@ function DTNEXT_UI_MAA(M,U,C,pages)
       maaButton('maaImport','导入分享码 / JSON',X+161,475,207)
       maaButton('maaFile','按剪贴板路径导入',X+380,475,195)
       maaButton('maaClear','清除作业',X+587,475,125)
-      maaButton('maaStart','执行当前战斗',X,532,169)
-      maaButton('maaAutoStart','自动选关开刷',X+181,532,169)
-      maaButton('pause','暂停执行',X+362,532,169)
-      maaButton('maaStop','停止',X+543,532,169)
+      maaButton('maaStart','执行当前战斗',X,532,128)
+      maaButton('maaAutoStart','自动选关开刷',X+138,532,128)
+      maaButton('maaSearchStart','找作业并开打',X+276,532,150)
+      maaButton('pause','暂停执行',X+436,532,128)
+      maaButton('maaStop','停止',X+574,532,138)
     end,
     paint=function(show,cfg,selected)
       if show then M:RefreshMaa() end

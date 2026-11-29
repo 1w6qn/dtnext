@@ -104,11 +104,11 @@ function M:fightAction(action,times,stage,difficulty,dropTargets,pauseForSanity,
     F.stop(self.fight); return F.view(self.fight)
   elseif action=='start' then
     if I.pending(self.infrast) then return nil,'请先停止基建任务' end
-    if self:creditBusy() then return nil,'请先停止信用商店任务' end
+    if self:creditBusy() or (self.mall and self.mall.inFlight) then return nil,'请先停止信用商店任务并等待回执' end
     if self:recruitBusy() then return nil,'请先停止公招队列' end
     if self.fight and self.fight.status=='running' then return nil,'已有原生代理任务正在运行' end
     local cp=C:view()
-    if cp.status=='running' or cp.status=='paused' then return nil,'请先停止当前作业' end
+    if cp.searching or cp.status=='running' or cp.status=='paused' then return nil,'请先停止当前作业' end
     local ok,result=pcall(F.start,times or self.options.fightTimes or 1,stage,difficulty,dropTargets,pauseForSanity,medicine,batchSize)
     if not ok then return nil,tostring(result) end
     self.fight=result
@@ -189,7 +189,7 @@ function M:infrastAction(action,opts)
     return nil,'请先停止当前 MAA 队列'
   end
   local cp=C:view()
-  if cp.status=='running' or cp.status=='paused' then return nil,'请先停止当前作业' end
+  if cp.searching or cp.status=='running' or cp.status=='paused' then return nil,'请先停止当前作业' end
   if self.shift and self.shift.sent then return nil,'请先核对上一次基建换班回执' end
   local job,result=I.start(action,opts,self.infrast)
   if result then return result end
@@ -212,7 +212,7 @@ function M:mallAction(action,opts)
     return nil,'请先停止当前 MAA 队列'
   end
   local cp=C:view()
-  if cp.status=='running' or cp.status=='paused' then return nil,'请先停止当前作业' end
+  if cp.searching or cp.status=='running' or cp.status=='paused' then return nil,'请先停止当前作业' end
   if action=='claim' or action=='visit_start' then
     local job,result=V.start(action=='claim' and 'claim' or 'visit',opts,self.credit)
     if result then return result end
@@ -240,7 +240,7 @@ function M:recruitAction(action,opts)
   if self:creditBusy() then return nil,'请先停止信用商店任务' end
   if self:recruitBusy() then return nil,'已有公招任务正在运行' end
   local cp=C:view()
-  if cp.status=='running' or cp.status=='paused' or (self.fight and self.fight.status=='running') then
+  if cp.searching or cp.status=='running' or cp.status=='paused' or (self.fight and self.fight.status=='running') then
     return nil,'请先停止作战任务'
   end
   if action=='refresh' then
@@ -295,6 +295,11 @@ function M:action(key,payload)
       tostring(result.remaining or '—'),result.message or (result.phase or '未启动'))
   end
   if self:rerunBusy() then return nil,'请先停止复刻活动任务' end
+  if C.search and key~='maaStop' then return nil,'请先停止自动找作业' end
+  if key=='maaSearchStart' and (self:closeBusy() or self:themeBusy() or self:shiftBusy()
+    or (self.shift and self.shift.sent) or (DTNEXT_MAA_PROGRESS and DTNEXT_MAA_PROGRESS.status().status=='pending')) then
+    return nil,'请先结束当前 MAA 任务并核对回执'
+  end
   if key=='maaClosePrepare' or key=='maaCloseConfirm' or key=='maaCloseStop' or key=='maaCloseStatus' then
     local result,err
     if key=='maaClosePrepare' then
@@ -404,9 +409,9 @@ function M:action(key,payload)
     if not result then return nil,err end
     return stop and (result.message or '未运行公招队列') or ('公招已排程：'..result.total..' 个空闲槽')
   end
-  if key=='maaStart' or key=='maaAutoStart' then
+  if key=='maaStart' or key=='maaAutoStart' or key=='maaSearchStart' then
     if I.pending(self.infrast) then return nil,'请先停止基建任务' end
-    if self:creditBusy() then return nil,'请先停止信用商店任务' end
+    if self:creditBusy() or (self.mall and self.mall.inFlight) then return nil,'请先停止信用商店任务并等待回执' end
     if self:recruitBusy() then return nil,'请先停止公招队列' end
     if self.fight and self.fight.status=='running' then return nil,'请先停止原生代理任务' end
   end

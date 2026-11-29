@@ -198,7 +198,7 @@ end
 for _,def in ipairs(M.catalog) do bindSettings(def.id,def.settings) end
 bindSettings('ui',M.uiSettings); bindSettings('hotkeys',M.hotkeySettings)
 for _,row in ipairs(M.hotkeySettings) do hotkeyDefaults[row.key]=row.default end
-local maaActions={maaImport=true,maaImportText=true,maaFile=true,maaStart=true,maaAutoStart=true,
+local maaActions={maaImport=true,maaImportText=true,maaFile=true,maaStart=true,maaAutoStart=true,maaSearchStart=true,
   maaPause=true,maaResume=true,maaStop=true,maaClear=true,maaFightStart=true,maaFightSelect=true,maaFightPauseForSanity=true,maaFightStop=true,maaFightCopyReport=true,
   maaAwardDaily=true,maaAwardWeekly=true,maaAwardMail=true,maaAwardCheckIn=true,
   maaShiftPlan=true,maaShiftImport=true,maaShiftApply=true,maaShiftStatus=true,maaShiftStop=true,

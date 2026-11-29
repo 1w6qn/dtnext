@@ -19,6 +19,7 @@ enum Input {
     Json(String),
     File(PathBuf),
     Remote(u32),
+    Search(String),
 }
 impl Input {
     fn source(&self) -> String {
@@ -29,6 +30,7 @@ impl Input {
                 path.file_name().unwrap_or_default().to_string_lossy()
             ),
             Self::Remote(id) => format!("MAA 作业 {id}"),
+            Self::Search(stage) => format!("PRTS Plus：{stage}"),
         }
     }
 }
@@ -67,6 +69,22 @@ pub fn dispatch(action: &str, payload: Value) -> Result<Value> {
             let text = payload["input"].as_str().context("缺少导入内容")?;
             let input = classify(kind, text)?;
             begin(global(), input, load)
+        }
+        "search" => {
+            let fields = payload.as_object().context("检索参数必须为对象")?;
+            if fields.len() != 1 {
+                bail!("仅允许指定关卡 ID");
+            }
+            let stage = payload["stage"].as_str().context("缺少关卡 ID")?;
+            if stage.is_empty()
+                || stage.len() > 96
+                || !stage
+                    .bytes()
+                    .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'_' | b'-'))
+            {
+                bail!("关卡 ID 无效");
+            }
+            begin(global(), Input::Search(stage.to_owned()), load)
         }
         "status" => Ok(global()
             .lock()
@@ -362,6 +380,7 @@ fn load(input: Input) -> Result<Value> {
     let (bytes, remote) = match input {
         Input::Json(text) => (text.into_bytes(), false),
         Input::Remote(id) => (download(id)?, true),
+        Input::Search(stage) => return search(&stage),
         Input::File(path) => {
             let canonical = path.canonicalize().context("无法定位本地 JSON 文件")?;
             let canonical_text = canonical.to_string_lossy();
@@ -427,6 +446,48 @@ fn decode(bytes: &[u8], remote: bool) -> Result<Value> {
         bail!("不是标准战斗作业：需要 stage_name 和 actions；不支持保全派驻作业集");
     }
     Ok(value)
+}
+
+#[cfg(not(windows))]
+fn search(_stage: &str) -> Result<Value> {
+    bail!("在线作业检索仅在 Windows 客户端可用");
+}
+
+#[cfg(windows)]
+fn search(stage: &str) -> Result<Value> {
+    const LIMIT: usize = 32;
+    let bytes = windows_http::get(
+        API_HOST,
+        &format!(
+            "/copilot/query?page=1&limit={LIMIT}&desc=true&orderBy=views&levelKeyword={stage}"
+        ),
+    )?;
+    let value = parse_json(&bytes)?;
+    if value["status_code"] != 200 {
+        bail!("PRTS Plus 作业检索未成功");
+    }
+    let rows = value["data"]["data"]
+        .as_array()
+        .context("作业站检索结果格式已变化")?;
+    let mut seen = std::collections::HashSet::new();
+    let mut ids = Vec::new();
+    for row in rows.iter().take(LIMIT) {
+        if row["available"].as_bool() != Some(true)
+            || row["status"].as_str() != Some("PUBLIC")
+            || row["type"].as_str() != Some("PRTS")
+        {
+            continue;
+        }
+        if let Some(id) = row["id"]
+            .as_u64()
+            .filter(|id| *id > 0 && *id <= i32::MAX as u64)
+        {
+            if seen.insert(id) {
+                ids.push(id);
+            }
+        }
+    }
+    Ok(json!({"ids":ids}))
 }
 
 #[cfg(not(windows))]
