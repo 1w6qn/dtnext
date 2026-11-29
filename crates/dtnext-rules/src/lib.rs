@@ -102,7 +102,7 @@ pub use business_card::{edit_name_card, NameCardKind};
 pub use campaign::{
     battle_sweep, break_reward, ex_mission_reward, BreakRewardOutcome, SweepOutcome,
 };
-pub use char_grant::{grant_char, CharGetOutcome, CharPotent};
+pub use char_grant::{grant_char, seed_history_roster, CharGetOutcome, CharPotent};
 pub use char_growth::{
     evolve_char, evolve_char_use_item, upgrade_char, upgrade_char_level_max_use_item,
     upgrade_specialized_skill_use_item, GrowthOutcome,

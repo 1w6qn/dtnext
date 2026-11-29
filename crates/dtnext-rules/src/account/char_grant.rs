@@ -166,6 +166,27 @@ fn resolve_inst_id(
     Ok(dex_inst)
 }
 
+/// 用当前内容包的初始数值复刻拥有名单，不继承养成也不执行干员获取奖励。
+pub fn seed_history_roster<'a>(
+    state: &mut PlayerState,
+    package: &Package,
+    now: i64,
+    ids: impl Iterator<Item = &'a str>,
+) -> Result<usize, RuleError> {
+    let mut inst = 1;
+    for id in ids {
+        if package.record(CHARACTER_TABLE, CHARS_CONTAINER, id).is_none() {
+            continue;
+        }
+        create_char(state, package, now, inst, id)?;
+        state.set_i64(&["dexNav", "character", id, "charInstId"], inst)?;
+        state.set_i64(&["dexNav", "character", id, "count"], 1)?;
+        inst += 1;
+    }
+    state.set_i64(&["troop", "curCharInstId"], inst)?;
+    Ok((inst - 1) as usize)
+}
+
 /// 获取干员（from = "NORMAL" / "CLASSIC"）。
 pub fn grant_char(
     state: &mut PlayerState,
