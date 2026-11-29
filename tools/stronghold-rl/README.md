@@ -1,5 +1,7 @@
 # 本机 Stronghold RL 基线与《规程》适配检查
 
+DoctorateNext 自研的休整期训练入口另见 [stronghold-lab](../stronghold-lab/README.md)；两套环境、训练器和权重互不依赖。
+
 本工具固定下载 Stronghold-RL、它要求的游戏提交和 act3 活动数据，建立可追溯的本机运行目录。
 目前可执行的训练基线是 act2autochess《盟约》；act3autochess《规程》已实现版本化源数据目录、
 干员战斗体属性编译及隔离载入步进检查，尚未实现完整环境。train 明确拒绝 act3，避免把旧版训练误标成规程。
