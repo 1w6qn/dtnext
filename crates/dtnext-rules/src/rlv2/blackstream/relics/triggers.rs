@@ -309,7 +309,7 @@ pub(in crate::rlv2) fn finish_cache(
         return Ok(false);
     }
     let Some(reward) =
-        scrap::draw_scrap_pool(pkg, "pool_scrap_7", now, &format!("cache|{zone}|{id}"))
+        scrap::draw_scrap_pool(state, pkg, "pool_scrap_7", now, &format!("cache|{zone}|{id}"))
     else {
         return Ok(false);
     };

@@ -1715,7 +1715,13 @@ fn battle_finish_inner(
                     }
                     rewards
                 } else if theme == "rogue_6" {
-                    let mut rewards = scrap::battle_rewards(state, pkg, &detail, now, &snapshot);
+                    let scrap_source = match (stage.starts_with("ro6_n_"), hunt, zone, node_type) {
+                        (true, false, _, 1) => Some("node_battle_normal_scrap"),
+                        (true, false, _, 2) => Some("node_battle_elite_scrap"),
+                        (_, false, 1002, 4) => Some("node_battle_boss_scrap"),
+                        _ => None,
+                    }.filter(|_| !stage.contains("_dlc"));
+                    let mut rewards = scrap::battle_rewards(state, pkg, &detail, now, &snapshot, scrap_source);
                     let battle_id = snapshot["battleId"].as_str().unwrap_or_default();
                     super::blackstream_bands::ordinary_battle_rewards(
                         &detail, stage, gold, now, battle_id, &mut rewards,

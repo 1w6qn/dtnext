@@ -470,19 +470,15 @@ pub(in crate::rlv2) fn choose_support(
         "choice_ro6_startbuff_2" => Some(("rogue_6_gold".into(), 8)),
         "choice_ro6_startbuff_3" => Some(("rogue_6_max_weight".into(), 2)),
         "choice_ro6_startbuff_5" => {
-            scrap::draw_scrap_pool(pkg, "pool_scrap_3", draw_seed, choice).map(|id| (id, 1))
+            scrap::draw_scrap_pool(state, pkg, "pool_scrap_3", draw_seed, choice).map(|id| (id, 1))
         }
         "choice_ro6_startbuff_1" | "choice_ro6_startbuff_4" | "choice_ro6_startbuff_6" => {
             let selected = if let Some(config) = pool_config {
                 let pool = blackstream_relics::pool(state, detail, &current, choice);
-                pick_pool_n(
-                    seed(draw_seed, THEME, choice),
-                    &pool,
-                    1,
-                    Some(config),
-                    PoolKind::ItemRelic,
-                )
-                .pop()
+                let mut rng = SeededRng::new(seed(draw_seed, THEME, choice));
+                blackstream_relics::pool_indices(state, &mut rng, &pool, detail, choice, 1, Some(config))
+                    .first()
+                    .map(|&index| pool[index].clone())
             } else {
                 blackstream_relics::draw(state, detail, &current, choice, draw_seed, choice, 1)
                     .pop()

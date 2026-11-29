@@ -9,5 +9,6 @@ pub(crate) mod progress;
 pub(crate) mod relic_archive;
 pub(super) mod relic_exchange;
 pub(super) mod relics;
+pub(super) mod reward_pools;
 pub(crate) mod scrap;
 pub(crate) mod story;

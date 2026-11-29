@@ -230,6 +230,14 @@ const RLV2_TABLE: &str = "roguelike_topic_table";
 const RLV2_DETAILS: &str = "Details";
 const RLV2_MODULES: &str = "Modules";
 
+/// 黑流奖励算法在建局时钉住，避免重放旧 WAL 时重新抽出不同奖励。
+#[derive(Clone, Copy, PartialEq, Eq, serde::Deserialize, serde::Serialize)]
+#[serde(rename_all = "camelCase")]
+pub enum BlackstreamPoolRevision {
+    Legacy,
+    RarityV1,
+}
+
 /// createGame 请求（契约 RoguelikeTopicCreateGameRequest）。
 pub struct CreateGameArgs {
     pub theme: String,
@@ -237,6 +245,7 @@ pub struct CreateGameArgs {
     pub mode_grade: i64,
     pub predefined_id: Option<String>,
     pub activity_id: Option<String>,
+    pub blackstream_pool_revision: BlackstreamPoolRevision,
 }
 
 /// 放弃请求是否改变了对局。

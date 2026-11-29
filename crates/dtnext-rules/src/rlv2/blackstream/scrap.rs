@@ -163,7 +163,45 @@ pub(in crate::rlv2) fn random_id(
     ids.get(rng_below(&mut rng, ids.len())).cloned()
 }
 
-pub(in crate::rlv2) fn draw_scrap_pool(pkg: &Package, pool: &str, now: i64, salt: &str) -> Option<String> {
+fn weighted_candidates(
+    pkg: &Package,
+    detail: &Record<'_>,
+    code: &str,
+) -> Vec<(String, usize)> {
+    use super::reward_pools;
+    let Some(pool) = reward_pools::scrap(code) else { return Vec::new() };
+    pool.members.iter().filter_map(|suffix| {
+        let id = format!("rogue_6_scrap_{suffix}");
+        let group = match kind(pkg, &id)? {
+            Kind::Move if move_definition(pkg, &id).is_some() => 0,
+            Kind::Move => return None,
+            Kind::Goods => 1,
+            Kind::Passive => 2,
+        };
+        let item = row(detail, "Items", &id)?;
+        let weight = reward_pools::rarity_weight(&pool.weights[group], item.i64("Rarity").unwrap_or(0));
+        Some((id, weight))
+    }).collect()
+}
+
+pub(in crate::rlv2) fn draw_scrap_pool(
+    state: &mut PlayerState,
+    pkg: &Package,
+    pool: &str,
+    now: i64,
+    salt: &str,
+) -> Option<String> {
+    if !super::reward_pools::uses_rarity(state) {
+        return draw_legacy_scrap_pool(pkg, pool, now, salt);
+    }
+    let detail = pkg.record(RLV2_TABLE, RLV2_DETAILS, THEME)?;
+    let (items, weights): (Vec<_>, Vec<_>) = weighted_candidates(pkg, &detail, pool).into_iter().unzip();
+    let mut rng = SeededRng::new(seed(now, THEME, salt));
+    let slot = super::reward_pools::index(&mut rng, &weights)?;
+    items.into_iter().nth(slot)
+}
+
+fn draw_legacy_scrap_pool(pkg: &Package, pool: &str, now: i64, salt: &str) -> Option<String> {
     // 路标档案馆 2026-08-17 观测池；百分比转换为整数权重，成员仍需存在于当前内容包。
     const MOVE: &[u64] = &[2164, 2345, 2221, 467, 896, 439, 582, 296, 210, 315, 57, 10];
     const REGION: &[u64] = &[1260, 1164, 1326, 229, 372, 315, 496, 219, 372, 515, 48, 57];
@@ -925,7 +963,7 @@ pub(in crate::rlv2) fn grant_floor_scrap(
         if buff.text("id").as_deref() != Some("pool_scrap_6") {
             continue;
         }
-        if let Some(id) = draw_scrap_pool(pkg, "pool_scrap_6", now, &format!("floor-scrap|{floor}"))
+        if let Some(id) = draw_scrap_pool(state, pkg, "pool_scrap_6", now, &format!("floor-scrap|{floor}"))
         {
             pushes.extend(gain(state, pkg, current, &id, now)?);
         }
@@ -1054,7 +1092,7 @@ pub(in crate::rlv2) fn movement_effects(
                 let reward = if kind(pkg, &pool_id).is_some() {
                     Some(pool_id.clone())
                 } else if pool_id.starts_with("pool_scrap_") {
-                    draw_scrap_pool(pkg, &pool_id, now, &format!("broken|{inst}|{n}|{pool_id}"))
+                    draw_scrap_pool(state, pkg, &pool_id, now, &format!("broken|{inst}|{n}|{pool_id}"))
                 } else {
                     None
                 };
@@ -1100,7 +1138,7 @@ pub(in crate::rlv2) fn movement_effects(
         }
     }
     if node_kind == EV_REST && first_instance(current, "rogue_6_scrap_P_09").is_some() {
-        if let Some(id) = draw_scrap_pool(pkg, "pool_scrap_3", now, &format!("passive-rest|{inst}"))
+        if let Some(id) = draw_scrap_pool(state, pkg, "pool_scrap_3", now, &format!("passive-rest|{inst}"))
         {
             pushes.extend(gain(state, pkg, current, &id, now)?);
         }
@@ -1210,7 +1248,7 @@ pub(in crate::rlv2) fn apply_band(
             for i in 0..count {
                 let next = if reward.starts_with("pool_scrap_") {
                     let salt = format!("band|{id}|{reward}|{i}");
-                    draw_scrap_pool(pkg, &reward, now, &salt).or_else(|| {
+                    draw_scrap_pool(state, pkg, &reward, now, &salt).or_else(|| {
                         let detail = pkg.record(RLV2_TABLE, RLV2_DETAILS, THEME)?;
                         let pool = candidates(pkg, |kind| kind == Kind::Move)
                             .into_iter()
@@ -1294,8 +1332,8 @@ pub(in crate::rlv2) fn battle_rewards(
     detail: &Record<'_>,
     now: i64,
     battle: &Value,
+    source: Option<&str>,
 ) -> Vec<Value> {
-    let pool = candidates(pkg, |_| true);
     let mut rng = SeededRng::new(seed(
         now,
         THEME,
@@ -1308,22 +1346,30 @@ pub(in crate::rlv2) fn battle_rewards(
         ),
     ));
     let mut rewards = Vec::new();
-    if !pool.is_empty() {
+    {
+        use super::reward_pools;
         let extra = state
             .get(&["rlv2", "outer", THEME, "buff", "unlocked"])
             .as_ref()
             .is_some_and(|unlocked| buff_unlocked(Some(unlocked), "rogue_6_outbuff_36"));
-        let picks = pick_n(
-            seed(now, THEME, &format!("battle-scrap|{}", battle)),
-            &pool,
-            if extra { 3 } else { 2 },
-        );
+        let count = if extra { 3 } else { 2 };
+        let seed = seed(now, THEME, &format!("battle-scrap|{}", battle));
+        let calibrated = source.filter(|_| reward_pools::uses_rarity(state)).map(|code| weighted_candidates(pkg, detail, code)).unwrap_or_default();
+        let picks = if calibrated.is_empty() {
+            pick_n(seed, &candidates(pkg, |_| true), count)
+        } else {
+            let (items, weights): (Vec<_>, Vec<_>) = calibrated.into_iter().unzip();
+            reward_pools::picks(&mut SeededRng::new(seed), weights, count)
+                .into_iter().map(|index| items[index].clone()).collect()
+        };
         let items: Vec<_> = picks
             .into_iter()
             .enumerate()
             .map(|(i, id)| json!({"id":id,"count":1,"sub":i}))
             .collect();
-        rewards.push(json!({"index":0,"done":0,"items":items}));
+        if !items.is_empty() {
+            rewards.push(json!({"index":0,"done":0,"items":items}));
+        }
     }
     let extra = battle
         .get("scrapExtraRelics")

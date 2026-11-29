@@ -1,5 +1,7 @@
 //! 黑流树海收藏品：随机池、入手效果与服务端消费的常驻效果。
+use super::reward_pools;
 use super::super::*;
+use crate::rlv2_pools::PoolKind;
 use std::collections::{BTreeMap, BTreeSet};
 use std::sync::OnceLock;
 
@@ -115,6 +117,19 @@ fn candidates(
     let Some(rows) = definitions.get(code) else {
         return available.into_iter().map(|id| (id, 1)).collect();
     };
+    if reward_pools::uses_rarity(state) {
+        let weights = reward_pools::relic(code).unwrap_or(&[1; 3]);
+        let ids: BTreeSet<_> = rows.iter().filter_map(|(suffix, _)| {
+            let id = format!("rogue_6_{suffix}");
+            let id = base_id(&id);
+            available.binary_search_by(|candidate| candidate.as_str().cmp(id))
+                .ok().map(|index| available[index].as_str())
+        }).collect();
+        return ids.into_iter().map(|id| {
+            let weight = reward_pools::rarity_weight(weights, rarity(detail, id));
+            (id.to_owned(), weight)
+        }).collect();
+    }
     rows.iter()
         .filter_map(|(suffix, weight)| {
             let id = format!("rogue_6_{suffix}");
@@ -124,6 +139,31 @@ fn candidates(
                 .then_some((id, *weight))
         })
         .collect()
+}
+
+pub(in crate::rlv2) fn pool_indices(
+    state: &mut PlayerState,
+    rng: &mut SeededRng,
+    ids: &[String],
+    detail: &Record<'_>,
+    code: &str,
+    count: usize,
+    config: Option<&RunPoolConfig>,
+) -> Vec<usize> {
+    let fallback = || [1; 3];
+    if !reward_pools::uses_rarity(state)
+        || reward_pools::relic(code).is_none()
+        || config.is_some_and(|cfg| ids.iter().any(|id| cfg.weight(PoolKind::ItemRelic, id).is_some()))
+    {
+        return pool_pick_indices(rng, ids, count, config, PoolKind::ItemRelic);
+    }
+    let weights = reward_pools::relic(code).copied().unwrap_or_else(fallback);
+    let weights = ids.iter()
+        .map(|id| reward_pools::rarity_weight(&weights, rarity(detail, id)))
+        .collect();
+    let mut picks = reward_pools::picks(rng, weights, count);
+    picks.sort_unstable();
+    picks
 }
 
 pub(in crate::rlv2) fn draw(
@@ -400,7 +440,7 @@ pub(in crate::rlv2) fn grant_effect(
                         .pop()
                         .or_else(|| fallback(current))
                 }
-                _ => scrap::draw_scrap_pool(pkg, id, now, &draw),
+                _ => scrap::draw_scrap_pool(state, pkg, id, now, &draw),
             };
             if let Some(reward) = reward {
                 pushes.extend(grant_reward_item(
