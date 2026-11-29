@@ -124,7 +124,9 @@ pub fn apply(
         }
         "visit" => {
             let target = text(args, "target")?;
-            crate::meeting_board::visit_building(state, Some(package), now, target)?;
+            let before = state.get_i64(&["status", "socialPoint"]).unwrap_or(0);
+            let visit = crate::meeting_board::visit_building(state, Some(package), now, target)?;
+            let awarded = visit.social_point.saturating_sub(before).max(0);
             ext_set(
                 state,
                 &["socialRelations", "lastVisits", target],
@@ -141,7 +143,7 @@ pub fn apply(
                 now,
                 json!({"uid":uid,"share":share,"boardCard": card}),
             )?;
-            Ok(json!({"id":event}))
+            Ok(json!({"id":event,"awarded":awarded}))
         }
         "boardEmoji" => {
             let target = text(args, "target")?;
