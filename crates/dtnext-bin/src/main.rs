@@ -48,7 +48,7 @@ struct Args {
     /// 配置文件路径（TOML）；缺省使用内置默认值
     #[arg(long, short = 'c')]
     config: Option<String>,
-    /// 只校验主配置字段、类型及账号模式，不启动、不访问数据文件或环境凭据。
+    /// 离线校验主配置字段及静态约束，不启动、不访问数据文件或环境凭据。
     #[arg(long, requires = "config", conflicts_with_all = ["listen", "frozen_time", "seed_save", "package", "prepare_resources", "resource_release", "asset_profile", "check_asset_distribution"])]
     check_config: bool,
     /// 覆盖监听地址（如 127.0.0.1:8443）
@@ -316,7 +316,10 @@ async fn main() -> anyhow::Result<()> {
         .clone()
         .unwrap_or_else(|| "data/config.redb".to_string());
     let config_store = Arc::new(
-        dtnext_store::Store::open(std::path::Path::new(&config_path), 8 * 1024 * 1024)
+        dtnext_store::Store::open(
+            std::path::Path::new(&config_path),
+            cfg.storage.config_cache_mib * 1024 * 1024,
+        )
             .with_context(|| format!("open config store: {config_path}"))?,
     );
     if let Some(history) = &history {
@@ -361,7 +364,7 @@ async fn main() -> anyhow::Result<()> {
     let mut imported = 0usize;
     imported += usize::from(dtnext_shard::import_switch_releases(
         &config_store,
-        std::path::Path::new("data/activity/switch-releases.json"),
+        &cfg.system_content.switch_releases_path,
     )?);
     imported += config_store.config_import_dir(std::path::Path::new(&shop_dir), "shop/")?;
     imported +=
@@ -378,11 +381,11 @@ async fn main() -> anyhow::Result<()> {
     )?);
     imported += usize::from(dtnext_shard::import_system_marquee(
         &config_store,
-        std::path::Path::new("data/system/marquee.json"),
+        &cfg.system_content.marquee_path,
     )?);
     imported += usize::from(dtnext_shard::import_server_notice(
         &config_store,
-        std::path::Path::new("data/system/server-notice.json"),
+        &cfg.system_content.notice_path,
     )?);
     if let Some(seed_file) = cfg.mail_seed_file.as_deref() {
         imported += usize::from(
@@ -427,6 +430,8 @@ async fn main() -> anyhow::Result<()> {
         max_players_per_shard: cfg.max_players_per_shard.max(1),
         max_hot_players_per_shard: cfg.max_hot_players_per_shard,
         snapshot_interval_ms: cfg.snapshot_interval_ms,
+        cache_mib: cfg.storage.shard_cache_mib,
+        require_storage_on_start: cfg.storage.require_shard_storage_on_start,
         specialization_time_zero: cfg.specialization_time_zero,
         shop_free_cash,
         purchase_restrictions: std::sync::Arc::new(cfg.purchase_restrictions.clone()),
@@ -468,8 +473,8 @@ async fn main() -> anyhow::Result<()> {
     tracing::info!(path = %social_path, "social state ready");
     // 服务端 HTTP 抓包环：管理控制台「抓包」页的数据源；有界、不落盘（dtnext-net::capture）。
     let capture = dtnext_net::capture::Capture::new(
-        dtnext_net::capture::DEFAULT_CAPACITY,
-        dtnext_net::capture::DEFAULT_BODY_LIMIT,
+        cfg.capture.capacity,
+        cfg.capture.max_body_bytes,
     );
     let backend = manage_backend::RouterBackend::new(&router, capture.clone());
     let arkhub_listener = match dtnext_net::arkhub::bind(listener.local_addr()?.ip(), cfg.arkhub_listen.as_deref()).await {

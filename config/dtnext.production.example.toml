@@ -28,6 +28,13 @@ root = "data/resources"
 on_start = false                 # 启动不下载；使用发布前准备和验证
 required = true                  # 缺少有效资源发布则拒绝启动
 
+[storage]
+require_shard_storage_on_start = true  # 任一玩家分片库或恢复日志打不开即停止启动
+# shard_cache_mib = 32                # 按分片数和内存预算调节；不改变持久化策略
+
+[capture]
+capacity = 0                          # 生产默认不在内存收集或导入抓包
+
 [log]
 filter = "info"
 

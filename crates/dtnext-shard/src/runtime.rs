@@ -14,11 +14,12 @@ pub(super) fn run_shard(
     ctx_rx: Receiver<ControlRequest>,
     resources: Arc<ShardResources>,
     settings: ShardSettings,
+    opened: Option<ShardStore>,
 ) {
     // 空闲分片也要按间隔落快照：`recv` 只在有请求时返回，若一直静默就不会触发
     // maybe_snapshot，进程被 kill -9 时状态库还停留在旧快照。用带超时的 recv 轮询。
     let poll_interval = Duration::from_millis((settings.snapshot_interval_ms / 2).clamp(50, 1_000));
-    let mut worker = ShardWorker::new(id, seed, resources, settings);
+    let mut worker = ShardWorker::new(id, seed, resources, settings, opened);
     worker.recover_arkhub_exchanges(id, shards);
     let mut requested_shutdown = false;
     loop {

@@ -103,11 +103,62 @@ pub struct Config {
     /// 服务端配置库（redb）路径；缺省 `data/config.redb`。启动时把 data/ 下的非内容包配置
     /// （商店/危机/凭证/寻访详情/邮件种子）一次性导入，之后以库为准。
     pub config_path: Option<String>,
+    pub storage: StorageConfig,
+    pub capture: CaptureConfig,
+    pub system_content: SystemContentConfig,
     pub log: LogConfig,
     /// 管理面配置（管理 API + Web 控制台）；缺省不监听，安全默认。
     pub manage: ManageConfig,
     /// 允许已连接本机私服的游戏客户端加载内置 Lua 诊断台。
     pub client_lua_console: bool,
+}
+
+/// redb 缓存与分片启动要求；运行中的 WAL 与快照策略独立。
+#[derive(Debug, Clone, Deserialize)]
+#[serde(default, deny_unknown_fields)]
+pub struct StorageConfig {
+    pub config_cache_mib: usize,
+    pub shard_cache_mib: Option<usize>,
+    pub require_shard_storage_on_start: bool,
+}
+
+impl Default for StorageConfig {
+    fn default() -> Self {
+        Self { config_cache_mib: 8, shard_cache_mib: None, require_shard_storage_on_start: false }
+    }
+}
+
+#[derive(Debug, Clone, Deserialize)]
+#[serde(default, deny_unknown_fields)]
+pub struct CaptureConfig {
+    /// 0 = 停用本服抓包与外部记录入环。
+    pub capacity: usize,
+    /// 0 = 仅元数据，不保留请求/响应正文。
+    pub max_body_bytes: usize,
+}
+
+impl Default for CaptureConfig {
+    fn default() -> Self {
+        Self { capacity: 200, max_body_bytes: 16 * 1024 }
+    }
+}
+
+#[derive(Debug, Clone, Deserialize)]
+#[serde(default, deny_unknown_fields)]
+pub struct SystemContentConfig {
+    pub notice_path: std::path::PathBuf,
+    pub marquee_path: std::path::PathBuf,
+    pub switch_releases_path: std::path::PathBuf,
+}
+
+impl Default for SystemContentConfig {
+    fn default() -> Self {
+        Self {
+            notice_path: "data/system/server-notice.json".into(),
+            marquee_path: "data/system/marquee.json".into(),
+            switch_releases_path: "data/activity/switch-releases.json".into(),
+        }
+    }
 }
 
 /// Public read-only endpoint for a pre-signed declarative catalog.
@@ -346,6 +397,9 @@ impl Default for Config {
             external_pay: None,
             building_emoji_catalog: Default::default(),
             config_path: None,
+            storage: StorageConfig::default(),
+            capture: CaptureConfig::default(),
+            system_content: SystemContentConfig::default(),
             shop_free_cash_purchase: false,
             purchase_restrictions: Default::default(),
             log: LogConfig::default(),
@@ -366,7 +420,27 @@ impl Config {
 
     /// 从 TOML 文本解析，缺省字段用默认值。
     pub fn from_toml(text: &str) -> crate::Result<Self> {
-        toml::from_str(text).map_err(|e| crate::Error::config(e.to_string()))
+        let config: Self = toml::from_str(text).map_err(|e| crate::Error::config(e.to_string()))?;
+        if !(1..=1024).contains(&config.storage.config_cache_mib)
+            || config.storage.shard_cache_mib.is_some_and(|v| !(1..=1024).contains(&v))
+        {
+            return Err(crate::Error::config("[storage] cache sizes must be 1..=1024 MiB"));
+        }
+        if config.storage.require_shard_storage_on_start && config.log_dir.as_deref().is_none_or(str::is_empty) {
+            return Err(crate::Error::config("[storage].require_shard_storage_on_start requires log_dir"));
+        }
+        if config.capture.capacity > 4096 || config.capture.max_body_bytes > 256 * 1024
+            || config.capture.capacity.saturating_mul(config.capture.max_body_bytes) > 64 * 1024 * 1024
+        {
+            return Err(crate::Error::config("[capture] limits exceeded: 4096 records, 256 KiB/body and 64 MiB retained per direction"));
+        }
+        if config.system_content.notice_path.as_os_str().is_empty()
+            || config.system_content.marquee_path.as_os_str().is_empty()
+            || config.system_content.switch_releases_path.as_os_str().is_empty()
+        {
+            return Err(crate::Error::config("[system_content] paths must not be empty"));
+        }
+        Ok(config)
     }
 }
 

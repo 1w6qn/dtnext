@@ -37,6 +37,21 @@ root = "data/resources"
 on_start = true              # 需要固定发布时用 --resource-release 或关掉启动更新
 required = false              # 更新失败可继续用更新前已验证的发布；已损坏指针仍报错
 
+# 可选模块。省略各段时沿用代码默认值。
+# [storage]
+# config_cache_mib = 8
+# shard_cache_mib = 8            # 每分片；省略则按热缓存策略自动取 8 或 32 MiB
+# require_shard_storage_on_start = false
+#
+# [capture]
+# capacity = 200                 # 0 停用；开发默认 200
+# max_body_bytes = 16384          # 0 只保留元数据
+#
+# [system_content]
+# notice_path = "data/system/server-notice.json"
+# marquee_path = "data/system/marquee.json"
+# switch_releases_path = "data/activity/switch-releases.json"
+
 [log]
 filter = "info"
 
