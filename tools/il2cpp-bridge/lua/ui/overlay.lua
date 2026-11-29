@@ -424,17 +424,16 @@ function M:Refresh(force)
   text(M.detailTitle,page and (page.title or page.name) or (plugin and plugin.name or '插件管理'))
   local description=page and page.description
   if custom and page.modeDescription then description=page.modeDescription end
-  text(M.detailDescription,description or (plugin and plugin.description or '等待插件管理器加载…'))
-  local feedback=M.feedback
+  local feedback=not homePage and M.feedback or nil
   if feedback and clock()>(M.feedbackUntil or 0) then feedback=nil end
-  if feedback and not homePage then text(M.detailDescription,feedback) end
+  text(M.detailDescription,feedback or description or (plugin and plugin.description or '等待插件管理器加载…'))
   local descriptionColor=feedback and (M.feedbackKind=='error' and 'red' or M.feedbackKind=='warn' and 'yellow' or 'blue') or 'muted'
   if M.descriptionColor~=descriptionColor then M.detailDescription.color=tint(descriptionColor); M.descriptionColor=descriptionColor end
   text(M.hintText,TOUCH and '收起' or ('收起  '..bindingLabel('overlayToggle')))
   active(M.enableButton.go,plugin~=nil and not fullPage)
   for _,go in ipairs({M.detailStatus.gameObject,M.statusBox.gameObject,M.statusMark.gameObject}) do active(go,not fullPage) end
-  if not custom and not keyPage and not fullPage then text(M.detailStatus,plugin and (plugin.status..string.format('  ·  最近扫描 %.2f ms',plugin.costMs)) or (uiPage and '设置即时生效' or '')) end
-  if keyPage then text(M.detailStatus,M.hotkeyFeedback or '统一设置插件现有快捷键；战斗功能仍需分别启用') end
+  if keyPage then text(M.detailStatus,M.hotkeyFeedback or '统一设置插件现有快捷键；战斗功能仍需分别启用')
+  elseif not custom and not fullPage then text(M.detailStatus,plugin and plugin.status or (uiPage and '设置即时生效' or '')) end
   local state=plugin and (plugin.error and 'red' or (plugin.enabled and 'blue' or 'dim')) or 'yellow'
   if M.paintedStatus~=state then M.statusMark.color=tint(state); M.paintedStatus=state end
   if plugin then
@@ -551,8 +550,11 @@ function M:SyncScene()
   if c~=M.lastBattle then if c then M:SetVisible(false) end; M.lastBattle=c end
   if TOUCH then
     -- Mobile has no PC software cursor: keep the owned ScreenSpaceOverlay canvas.
-    M.canvas.renderMode=CS.UnityEngine.RenderMode.ScreenSpaceOverlay
-    M.canvas.worldCamera=nil; M.canvas.sortingLayerID=0; M.canvas.sortingOrder=30000
+    local overlay=CS.UnityEngine.RenderMode.ScreenSpaceOverlay
+    if M.canvas.renderMode~=overlay then M.canvas.renderMode=overlay end
+    if alive(M.canvas.worldCamera) then M.canvas.worldCamera=nil end
+    if M.canvas.sortingLayerID~=0 then M.canvas.sortingLayerID=0 end
+    if M.canvas.sortingOrder~=30000 then M.canvas.sortingOrder=30000 end
     M.boundCanvas=nil; M.boundCamera=nil; M.boundOrder=nil; M.boundLayer=nil
     return
   end
