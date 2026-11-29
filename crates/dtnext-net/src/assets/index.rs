@@ -620,6 +620,18 @@ impl Distribution {
         self.decisions.len()
     }
 
+    pub fn preparation_report(&self) -> Result<Value> {
+        let versions: Value = serde_json::from_slice(&self.version)?;
+        let manifest = &self.releases.get(&self.active).context("active asset manifest missing")?.bytes;
+        Ok(json!({
+            "clientVersion": versions["clientVersion"],
+            "resVersion": self.active,
+            "manifestSha256": format!("{:x}", Sha256::digest(manifest)),
+            "patched": self.patched,
+            "decisions": self.decisions,
+        }))
+    }
+
     pub fn conflict_report(&self) -> Result<String> {
         Ok(serde_json::to_string_pretty(&json!({
             "resVersion": self.active,
