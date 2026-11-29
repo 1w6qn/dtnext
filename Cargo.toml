@@ -73,3 +73,9 @@ lto = "thin"
 codegen-units = 1
 panic = "abort"
 opt-level = 3
+
+# 生产服务和更新器使用；保留 release 的跨 crate 优化，剥离交付产物符号。
+[profile.production]
+inherits = "release"
+strip = "symbols"
+incremental = false
