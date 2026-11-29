@@ -14,6 +14,7 @@ use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
 use bytes::Bytes;
+use dtnext_core::ops_mail::{MailDraft, MailError, MailOperation};
 use http_body_util::{BodyExt, Full};
 use hyper::body::Incoming;
 use hyper::header::{HeaderMap, HeaderValue, CONTENT_TYPE, SET_COOKIE};
@@ -272,6 +273,26 @@ async fn route<B: Backend>(
             _ => Err(ApiError::not_found("接口不存在")),
         },
         [a, b, c, d] => match (a.as_str(), b.as_str(), c.as_str()) {
+            ("players", uid, "mails") if d == "inbox" => {
+                only_get(&method)?;
+                require_read(state, &headers)?;
+                let offset = query_param(&query, "offset").map_or(Ok(0), |value| {
+                    value.parse::<usize>().map_err(|_| ApiError::invalid_param("offset 必须是非负整数"))
+                })?;
+                operator_mail(state, uid, MailOperation::List { offset }, rid).await
+            }
+            ("players", uid, "mails") if d == "preview" || d == "send" => {
+                only_post(&method)?;
+                require_write(state, &headers)?;
+                let request: OperatorMailBody = serde_json::from_slice(&body)
+                    .map_err(|_| ApiError::invalid_param("邮件请求 JSON 无效"))?;
+                let operation = match (d.as_str(), request.key, request.digest) {
+                    ("preview", None, None) => MailOperation::Preview(request.draft),
+                    ("send", Some(key), Some(digest)) => MailOperation::Send { draft: request.draft, key, digest },
+                    _ => return Err(ApiError::invalid_param("发送需要预览摘要与幂等键")),
+                };
+                operator_mail(state, uid, operation, rid).await
+            }
             ("players", uid, "partitions") => {
                 only_get(&method)?;
                 partition(state, &headers, uid, d, rid).await
@@ -285,6 +306,27 @@ async fn route<B: Backend>(
 // ---------------------------------------------------------------------------
 // 端点
 // ---------------------------------------------------------------------------
+
+#[derive(serde::Deserialize)]
+#[serde(deny_unknown_fields)]
+struct OperatorMailBody {
+    draft: MailDraft,
+    key: Option<String>,
+    digest: Option<String>,
+}
+
+async fn operator_mail<B: Backend>(
+    state: &State<B>, uid: &str, operation: MailOperation, rid: &str,
+) -> Result<Response<Full<Bytes>>, ApiError> {
+    let result = state.ctx.backend.operator_mail(uid, state.ctx.clock.server_time_seconds(), operation, rid).await
+        .map_err(|err| match err {
+            MailError::Invalid(message) => ApiError::invalid_param(message),
+            MailError::MissingPlayer => ApiError::not_found("目标玩家不存在"),
+            MailError::Conflict(message) => ApiError::new(StatusCode::CONFLICT, "ADMIN_MAIL_CONFLICT", message),
+            MailError::Unavailable => ApiError::new(StatusCode::SERVICE_UNAVAILABLE, "ADMIN_MAIL_UNAVAILABLE", "邮箱暂不可用；发送失败时请用同一预览重试"),
+        })?;
+    Ok(json_ok(rid, result))
+}
 
 async fn import_save<B: Backend>(
     state: &State<B>,
@@ -999,6 +1041,10 @@ fn console<B: Backend>(
         ),
         "/console/static/modules.js" => (
             include_str!("../static/modules.js"),
+            "text/javascript; charset=utf-8",
+        ),
+        "/console/static/player-mail.js" => (
+            include_str!("../static/player-mail.js"),
             "text/javascript; charset=utf-8",
         ),
         "/console/static/console.js" => (

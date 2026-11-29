@@ -112,6 +112,10 @@ impl ShardStore {
         self.db.aux_set_durable(key, value)
     }
 
+    pub(super) fn aux_apply_durable(&self, upserts: &[(String, Vec<u8>)]) -> Result<()> {
+        self.db.aux_apply_durable(upserts, &[])
+    }
+
     pub(super) fn append(&mut self, ts: i64, uid: &str, op: u16, payload: &[u8]) {
         if let Err(err) = self.append_checked(ts, uid, op, payload) {
             tracing::warn!(

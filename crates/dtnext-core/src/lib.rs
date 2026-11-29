@@ -3,6 +3,7 @@
 //! M0 只包含 server_time 所需的最小能力；后续由 contract 生成器替换 respond 模块。
 
 pub mod clock;
+pub mod ops_mail;
 pub mod config;
 pub mod error;
 pub mod plugin_catalog;
