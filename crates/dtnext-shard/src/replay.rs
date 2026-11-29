@@ -2247,21 +2247,7 @@ impl<'a> Context<'a> {
                 let Some(payload) = record_payload(record) else {
                     return;
                 };
-                let name = payload.get("name").and_then(serde_json::Value::as_str);
-                let solution_id = payload
-                    .get("solutionId")
-                    .and_then(serde_json::Value::as_i64);
-                let solution = payload
-                    .get("solution")
-                    .cloned()
-                    .unwrap_or(serde_json::Value::Null);
-                if let Err(err) = dtnext_rules::save_diy_preset_solution(
-                    state,
-                    furniture,
-                    name,
-                    solution_id,
-                    &solution,
-                ) {
+                if let Err(err) = dtnext_rules::save_diy_preset_solution(state, furniture, &payload) {
                     tracing::warn!(
                         seq = record.seq,
                         uid = %record.uid,

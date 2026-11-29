@@ -876,9 +876,8 @@ pub fn complete_upgrade_room(
 
 /// 完成客户端指定房间及目标等级的建造/升级。
 ///
-/// 客户端 BuildingUpgradeCompleteRoomRequest 显式携带 roomSlotId 与 targetLevel。
-/// build_room/upgrade_room 已在付费时把 slot.level 写为目标等级，因此这里直接与存档
-/// level 比较，不能再加一。只完成该槽位已到期的施工；拒绝时不改任何状态或事件时间。
+/// PC 2.7.91 的完工按钮可将已写入的施工等级再加一后传回。等级以已付费的
+/// 槽位存档为准；请求值只用于核对该施工，不得改变等级或提前完工。
 pub fn complete_upgrade_room_targeted(
     state: &mut PlayerState,
     package: Option<&Package>,
@@ -900,8 +899,10 @@ pub fn complete_upgrade_room_targeted(
     else {
         return Ok(unchanged);
     };
-    if target_level < 1
-        || slot.get("level").and_then(Value::as_i64) != Some(target_level)
+    let Some(level) = slot.get("level").and_then(Value::as_i64).filter(|n| *n > 0) else {
+        return Ok(unchanged);
+    };
+    if (target_level != level && Some(target_level) != level.checked_add(1))
         || slot.get("state").and_then(Value::as_i64) != Some(1)
         || !slot
             .get("completeConstructTime")
@@ -913,7 +914,7 @@ pub fn complete_upgrade_room_targeted(
 
     state.set_i64(&["building", "roomSlots", room_slot_id, "state"], 2)?;
     if let Some(package) = package {
-        write_manufacture_capacity(state, package, room_id, room_slot_id, target_level)?;
+        write_manufacture_capacity(state, package, room_id, room_slot_id, level)?;
     }
     let event_building = crate::reset::next_daily_boundary(now);
     state.set_i64(&["event", "building"], event_building)?;

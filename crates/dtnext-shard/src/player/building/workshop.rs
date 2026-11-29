@@ -80,19 +80,11 @@ impl PlayerWorker {
     /// 模块 #2：/building/saveDiyPresetSolution。
     pub(crate) fn save_diy_preset_solution_response(
         &mut self,
-        name: Option<&str>,
-        solution_id: Option<i64>,
-        solution: &serde_json::Value,
+        payload: &serde_json::Value,
         furniture: &FurnitureIndex,
     ) -> ShardResult {
-        let outcome = dtnext_rules::save_diy_preset_solution(
-            &mut self.player,
-            furniture,
-            name,
-            solution_id,
-            solution,
-        )
-        .map_err(anyhow_to_shard)?;
+        let outcome = dtnext_rules::save_diy_preset_solution(&mut self.player, furniture, payload)
+            .map_err(anyhow_to_shard)?;
         tracing::info!(
             key = outcome.key,
             applied = outcome.applied,

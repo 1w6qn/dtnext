@@ -21,7 +21,7 @@ pub struct PresetNameOutcome {
     pub name: String,
 }
 
-/// 写入预设队列名称（slotId 缺失 → no-op；名称缺省为空串，与参考实现一致）。
+/// 数字槽位属于家具装扮预设，其余槽位沿用私服排班扩展。
 pub fn change_preset_name(
     state: &mut PlayerState,
     slot_id: Option<&str>,
@@ -32,6 +32,18 @@ pub fn change_preset_name(
         return Ok(out);
     };
     let name = name.unwrap_or_default().to_string();
+    if slot_id.parse::<u64>().is_ok() {
+        let path = ["building", "diyPresetSolutions", slot_id];
+        let has_preset = state.get(&path).is_some_and(|value| value["solution"].is_object());
+        if !has_preset {
+            return Ok(out);
+        }
+        state.set_value(&["building", "diyPresetSolutions", slot_id, "name"], json!(name))?;
+        out.applied = true;
+        out.slot_id = slot_id.to_string();
+        out.name = name;
+        return Ok(out);
+    }
     let mut queues = preset_queues(state);
     let mut entry = slot_entry(&queues, slot_id);
     entry.insert("name".to_string(), Value::String(name.clone()));
