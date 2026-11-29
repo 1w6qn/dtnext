@@ -530,6 +530,7 @@ async fn send_update(
         }
     }
     if ticket.team || current["phase"] != previous["phase"] || current["round"] != previous["round"]
+        || current["sceneLost"] != previous["sceneLost"]
     {
         send(writer, ticket.project(current, false)?).await
     } else if ticket.cooperative {
@@ -703,6 +704,7 @@ fn battle_command(request: BattleRequest<'_>) -> (&'static str, Value, Reply) {
         ),
         BattleRequest::SelfBattleFinish {
             round,
+            from_rejoin,
             escaped_instance_ids,
             escaped_token_instance_ids,
             killed,
@@ -718,7 +720,7 @@ fn battle_command(request: BattleRequest<'_>) -> (&'static str, Value, Reply) {
                 .collect();
             (
                 "selfBattleFinish",
-                json!({"round":round, "escaped":escaped_instance_ids,
+                json!({"round":round, "fromRejoin":from_rejoin, "escaped":escaped_instance_ids,
                 "escapedTokens":escaped_token_instance_ids,"killed":kills,"characters":characters}),
                 Reply::Phase,
             )

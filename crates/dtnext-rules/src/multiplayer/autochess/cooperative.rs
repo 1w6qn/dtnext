@@ -61,6 +61,10 @@ struct Seat {
     run: Run,
     ready: bool,
     report: Option<RoundReport>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    reconnect_checkpoint: Option<ReconnectCheckpoint>,
+    #[serde(default)]
+    waiting_after_self_report: bool,
     settled: bool,
     trophy: i64,
     passed_strategy: bool,
@@ -88,11 +92,19 @@ struct RegulationTitleHistory {
     selected_bounties: BTreeSet<i32>,
 }
 
+#[derive(Serialize, Deserialize)]
+struct ReconnectCheckpoint {
+    economy: Economy,
+    effects: EffectState,
+}
+
 #[derive(Serialize, Deserialize, Default)]
 #[serde(rename_all = "camelCase")]
 struct RoundReport {
     escaped: Vec<i32>,
     characters: Vec<Value>,
+    #[serde(default)]
+    scene_lost: bool,
 }
 
 #[derive(Serialize, Deserialize)]
@@ -101,6 +113,8 @@ struct HelpRound {
     defenders: Vec<usize>,
     enemies: Vec<HelpEnemy>,
     reports: BTreeMap<usize, Vec<i32>>,
+    #[serde(default, skip_serializing_if = "BTreeSet::is_empty")]
+    scene_lost: BTreeSet<usize>,
     #[serde(default)]
     kill_totals: BTreeMap<usize, BTreeMap<usize, u64>>,
 }
@@ -131,6 +145,8 @@ impl Seat {
             ready,
             trophy,
             report: None,
+            reconnect_checkpoint: None,
+            waiting_after_self_report: false,
             settled: false,
             passed_strategy: false,
             earns_rewards: true,
@@ -793,6 +809,8 @@ impl Room {
             }
             seat.ready = false;
             seat.report = None;
+            seat.reconnect_checkpoint = None;
+            seat.waiting_after_self_report = false;
         }
         self.help = None;
         self.special_queue = None;
@@ -925,6 +943,7 @@ impl Room {
         let mut boss_reduce = 0;
         let groups = self.groups();
         self.boss = None;
+        let reconstruct = data.is_legacy() && self.activity() == "act2autochess";
         for (index, seat) in self.seats.iter_mut().enumerate() {
             if !seat.alive() {
                 continue;
@@ -941,6 +960,12 @@ impl Room {
                 }
             }
             let round = &seat.run.rounds[&seat.run.round];
+            if reconstruct && round.boss_id.is_empty() {
+                seat.reconnect_checkpoint = Some(ReconnectCheckpoint {
+                    economy: seat.run.economy.clone(),
+                    effects: seat.run.effects.clone(),
+                });
+            }
             if !round.boss_id.is_empty() {
                 boss_hp = int(
                     &season["bossInfoDict"][&round.boss_id]["bloodDataDict"],
@@ -1013,8 +1038,9 @@ impl Room {
             if !seat.alive() {
                 continue;
             }
+            seat.reconnect_checkpoint = None;
             match seat.report.as_ref() {
-                Some(report) if report.escaped.is_empty() => defenders.push(index),
+                Some(report) if report.escaped.is_empty() && !report.scene_lost => defenders.push(index),
                 Some(report) => {
                     let escaped: BTreeSet<_> = report.escaped.iter().copied().collect();
                     enemies.extend(
@@ -1071,11 +1097,68 @@ impl Room {
             defenders,
             enemies,
             reports: BTreeMap::new(),
+            scene_lost: BTreeSet::new(),
             kill_totals: BTreeMap::new(),
         });
         self.phase = RoomPhase::HelpBattle;
         self.deadline = now.saturating_add(match_time(data));
         Ok(())
+    }
+
+    // fromRejoin 是新 Unity 场景的恢复握手，不是战报，也不是 TCP 短线重连。
+    fn recover_scene(
+        &mut self,
+        index: usize,
+        data: &AutoChessData,
+        now: i64,
+        action: &str,
+        args: &Value,
+    ) -> Result<bool, RuleError> {
+        let seat = &mut self.seats[index];
+        let round = int(args, "round");
+        if !seat.alive() || round < i64::from(seat.run.round) {
+            return Ok(false);
+        }
+        if round != i64::from(seat.run.round) {
+            return Err(RuleError::bad_request("盟约重连回合不匹配"));
+        }
+        match (action, self.phase) {
+            ("selfBattleFinish", RoomPhase::Battle) if self.boss.is_none() => {
+                if let Some(report) = &seat.report {
+                    if report.scene_lost || seat.waiting_after_self_report {
+                        return Ok(false);
+                    }
+                    seat.waiting_after_self_report = true;
+                    return Ok(true);
+                }
+                if let Some(checkpoint) = seat.reconnect_checkpoint.take() {
+                    seat.run.economy = checkpoint.economy;
+                    seat.run.effects = checkpoint.effects;
+                }
+                seat.report = Some(RoundReport {
+                    escaped: spawn_ids(&seat.run, index)
+                        .filter(|(_, _, enemy)| !enemy.is_treasure())
+                        .map(|(_, id, _)| id)
+                        .collect(),
+                    characters: Vec::new(),
+                    scene_lost: true,
+                });
+                if self.seats.iter().filter(|seat| seat.alive()).all(|seat| seat.report.is_some()) {
+                    self.end_self_battle(data, now)?;
+                }
+            }
+            ("helpBattleFinish", RoomPhase::HelpBattle) => {
+                let help = self.help.as_mut().expect("help phase has state");
+                if !help.defenders.contains(&index) || !help.scene_lost.insert(index) {
+                    return Ok(false);
+                }
+                if help.complete() {
+                    self.end_help(data, now)?;
+                }
+            }
+            _ => return Ok(false),
+        }
+        Ok(true)
     }
 
     fn end_help(&mut self, data: &AutoChessData, now: i64) -> Result<(), RuleError> {
@@ -1222,6 +1305,15 @@ impl Room {
         }
         let season = self.template().season(data)?;
         let owner = self.owner_uid == uid;
+        if !team && data.is_legacy() && self.activity() == "act2autochess"
+            && args["fromRejoin"] == true
+            && matches!(action, "selfBattleFinish" | "helpBattleFinish")
+        {
+            if self.recover_scene(index, data, now, action, args)? {
+                self.changed();
+            }
+            return Ok(self.view_observing(index, team, data, observation(args)));
+        }
         match (team, action, self.phase) {
             (_, "connect" | "tick", _) => {
                 return Ok(self.view_observing(index, team, data, observation(args)))
@@ -1406,9 +1498,11 @@ impl Room {
                     &mut seat.run.economy,
                     &args["characters"],
                 )?;
+                seat.reconnect_checkpoint = None;
                 seat.report = Some(RoundReport {
                     escaped,
                     characters,
+                    scene_lost: false,
                 });
                 if self
                     .seats
@@ -1424,6 +1518,7 @@ impl Room {
                 if !self.seats[index].alive()
                     || !help.defenders.contains(&index)
                     || help.reports.contains_key(&index)
+                    || help.scene_lost.contains(&index)
                     || args["fromRejoin"] == true
                 {
                     return Ok(self.view_observing(index, team, data, observation(args)));
@@ -1437,7 +1532,7 @@ impl Room {
                     help.kill_totals.insert(index, kills);
                 }
                 help.reports.insert(index, escaped);
-                if help.reports.len() == help.defenders.len() {
+                if help.complete() {
                     self.end_help(data, now)?;
                 }
             }
@@ -1781,6 +1876,16 @@ impl Room {
             view["scene"] = json!({});
         }
         view["phase"] = phase;
+        let own_scene_lost = !team && match self.phase {
+            RoomPhase::Battle if self.boss.is_none() => seat.waiting_after_self_report
+                || seat.report.as_ref().is_some_and(|r| r.scene_lost),
+            RoomPhase::HelpBattle => seat.report.as_ref().is_some_and(|r| r.scene_lost)
+                || self.help.as_ref().is_some_and(|help| help.scene_lost.contains(&index)),
+            _ => false,
+        };
+        if own_scene_lost {
+            view["sceneLost"] = json!(true);
+        }
         view["deadline"] = json!(self.deadline);
         view["round"] = json!(view_round);
         view["current"] = json!(own.rounds.get(&view_round));
@@ -1818,7 +1923,7 @@ impl Room {
                 player["reported"] = json!(seat.report.is_some());
                 player["helpReported"] = json!(self.help.as_ref().is_some_and(|help| self
                     .index(&seat.run.uid)
-                    .is_ok_and(|index| help.reports.contains_key(&index))));
+                    .is_ok_and(|index| help.reports.contains_key(&index) || help.scene_lost.contains(&index))));
                 player["trophy"] = json!(seat.trophy);
                 player["passedStrategy"] = json!(seat.passed_strategy);
                 player
@@ -1847,6 +1952,12 @@ impl Room {
 }
 
 impl HelpRound {
+    fn complete(&self) -> bool {
+        self.defenders.iter().all(|index| {
+            self.reports.contains_key(index) || self.scene_lost.contains(index)
+        })
+    }
+
     fn reported_enemy(&self, value: &Value) -> Option<&HelpEnemy> {
         self.enemies.iter().find(|enemy| {
             value["instanceId"].as_i64() == Some(i64::from(enemy.instance_id))

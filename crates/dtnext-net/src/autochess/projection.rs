@@ -178,6 +178,9 @@ fn frame(message_id: u32, body: Vec<u8>) -> Frame {
 }
 
 fn scene_phase(view: &Value) -> io::Result<ScenePhase> {
+    if view["sceneLost"] == true {
+        return Ok(ScenePhase::BattleWaiting);
+    }
     match string(view, "phase") {
         "loading" => Ok(ScenePhase::Loading),
         "specialPreparation" => Ok(ScenePhase::SpecialPreparation),
@@ -205,6 +208,7 @@ fn runtime_player(view: &Value, index: u8, phase: ScenePhase) -> RuntimePlayer {
         }
         ScenePhase::HelpBattle if view["helpReported"] == true => PlayerState::BattleComplete,
         ScenePhase::HelpBattle => PlayerState::BattleNotComplete,
+        ScenePhase::BattleWaiting if view["helpReported"] == true => PlayerState::BattleComplete,
         _ if finished || view["reported"] == true => PlayerState::BattleComplete,
         _ => PlayerState::BattleNotComplete,
     };

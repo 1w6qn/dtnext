@@ -81,6 +81,14 @@ Android 国服 2.4.01 元数据确认 `/activity/autoChess/*` 的 21 条 HTTP �
 
 历史内容使用带 `activity.AUTOCHESS_SEASON` 的同版本内容包，或配置 `autochess_season_path` 指向同版本解码后的 `activity_table.json`。单独配置活动表时，仍从服务端内容包读取角色、任务、勋章和物品。可通过 `frozen_time` 进入历史开放或领奖窗口，客户端需具备相应期次的资源。上下半期的共享回合及盟约配置不同，应各自使用对应快照。 [上半期活动表](https://github.com/Kengxxiao/ArknightsGameData/blob/23c99d5dac1fb9aa7c98d1215101321695497c5f/zh_CN/gamedata/excel/activity_table.json) · [下半期活动表](https://github.com/Kengxxiao/ArknightsGameData/blob/86da4cfa3a4b958c3615fccf5afbc10b5c7f1bfb/zh_CN/gamedata/excel/activity_table.json)
 
+### 盟约下半联合战斗的场景恢复
+
+`act2autochess` 的联合个人战和联防区分普通 TCP 重接与 `fromRejoin` 场景重建握手。普通重接只读当前阶段。个人战中，未提交战报的一方重建场景时，服务端保留休整结束时的棋盘、资金和效果，回滚该场未确认的战斗效果，以已下发的非宝箱敌人作为未击杀对象转入现有联防/结算；不会采信握手里的击杀和生存数据，也不重造 Unity 时间线。已接受的真实报告不回滚、不重复入账。旧房间快照没有战前检查点时，不推算回滚值。
+
+联防的场景重建不算真实战报。其余防守席的报告仍可决定结果；没有有效报告时，按原超时路径让剩余敌人漏过，不虚构联防击杀。重建席看到原生 `BattleWaiting`，其他席维持实际战斗状态；到下一轮自动退出等待。该恢复策略参考本地原生适配服，但不代表官服内部实现，不用于盟约上半、单人、Boss 或规程。
+
+
+
 个人模拟和联合房间沿用分片提交与房间日志，旧客户端结束模拟后从同步摘要辨别续局和待结算。机变以历史表标记回合，独立展示三项、联合使用六项轮选。隐秘核心门槛采用 PRTS 对应期次所载玩家数据，认证整数截断和部分局内候选抽样采用本地口径。 [上半期玩法](https://prts.wiki/w/卫戍协议：盟约) · [下半期玩法](https://prts.wiki/w/卫戍协议：盟约_下半)
 
 隔离服务使用合成战报跑通上半期标准独立模拟 14 回合和下半期标准独立模拟 9 回合，并核对好友邀请入队、里程碑领取、重启后房间续连和结算回执重试。旧版实机联合整局及部分效果仍待核验。
