@@ -1031,6 +1031,36 @@ fn profession_id(profession: &str) -> Option<i64> {
     }
 }
 
+const AMIYA: &str = "char_002_amiya";
+
+/// 多职业券优先保留当前形态；单职业券选择与券一致的已解锁形态。
+fn amiya_ticket_form<'a>(
+    source: &Value,
+    base_matches: bool,
+    forms: &'a [super::recruit_effects::HopeProfession<'a>],
+    matches: impl Fn(i64) -> bool,
+) -> Option<&'a str> {
+    let current = source["currentTmpl"].as_str().unwrap_or(AMIYA);
+    forms.iter().find(|form| form.template_id == current && matches(form.mask))
+        .map(|form| form.template_id)
+        .or_else(|| base_matches.then_some(AMIYA))
+        .or_else(|| forms.iter().find(|form| matches(form.mask)).map(|form| form.template_id))
+}
+
+fn project_amiya_ticket_form(pkg: &Package, source: &Value, form: &str) -> Option<Value> {
+    let mut source = source.as_object()?.clone();
+    let mut templates = source.get("tmpl").and_then(Value::as_object).cloned().unwrap_or_default();
+    for id in [AMIYA, form] {
+        if !templates.get(id).is_some_and(Value::is_object) {
+            let template = crate::char_ops::initial_template_profile(pkg, &source, AMIYA, id)?;
+            templates.insert(id.to_owned(), Value::Object(template));
+        }
+    }
+    source.insert("tmpl".into(), Value::Object(templates));
+    source.insert("currentTmpl".into(), json!(form));
+    Some(Value::Object(source))
+}
+
 fn ticket_allows_profession(info: &Record<'_>, profession: &str) -> bool {
     let Some(id) = profession_id(profession) else {
         return false;
@@ -1175,6 +1205,7 @@ pub fn get_ticket_assist_list(
     let mut used = BTreeSet::new();
     let mut next_index = 0;
     let mut once_slots_by_option = BTreeMap::new();
+    let revision = super::recruit_effects::hope_pricing_revision(state);
     for orig in profiles {
         let Some(uid) = orig.get("uid").and_then(Value::as_str) else {
             continue;
@@ -1197,11 +1228,32 @@ pub fn get_ticket_assist_list(
             if used.contains(char_id) {
                 continue;
             }
-            if super::mercenary::in_troop(&current, char_id, false)
-                || crate::quest::char_profession(pkg, char_id).as_deref() != Some(profession)
-            {
+            if super::mercenary::in_troop(&current, char_id, false) {
                 continue;
             }
+            let base_matches = crate::quest::char_profession(pkg, char_id).as_deref() == Some(profession);
+            let alternative_professions = if revision >= 2 {
+                super::recruit_effects::alternative_hope_professions(pkg, char_id, source, None)
+            } else {
+                Vec::new()
+            };
+            let projected;
+            let source = if revision >= 3 && char_id == AMIYA {
+                let Some(mask) = profession_id(profession).map(|id| 1_i64 << id) else { continue; };
+                let Some(form) = amiya_ticket_form(source, base_matches, &alternative_professions, |value| value & mask != 0)
+                    else { continue; };
+                if source["currentTmpl"].as_str().unwrap_or(AMIYA) == form {
+                    source
+                } else {
+                    let Some(adjusted) = project_amiya_ticket_form(pkg, source, form) else { continue; };
+                    projected = adjusted;
+                    &projected
+                }
+            } else if base_matches {
+                source
+            } else {
+                continue;
+            };
             let rarity = pkg
                 .record(CHARACTER_TABLE, CHARS_CONTAINER, char_id)
                 .and_then(|row| row.i64("Rarity"));
@@ -1216,12 +1268,8 @@ pub fn get_ticket_assist_list(
                 continue;
             };
             if let Some(rarity) = rarity {
-                let new_pricing = super::recruit_effects::hope_discounts_v2(state);
-                let alternative_professions = if new_pricing {
-                    super::recruit_effects::alternative_hope_professions(pkg, char_id, source, None)
-                } else {
-                    Vec::new()
-                };
+                let new_pricing = revision >= 2;
+                let best_profession_only = revision >= 3 && char_id == AMIYA;
                 let base = recruit_population_for(&theme, rarity)
                     + if new_pricing { super::sarkaz_mechanics::tinman_recruit_hope_delta(&theme, source) } else { 0 };
                 let base = base + difficulty_hope_delta(pkg, &current, rarity, initial);
@@ -1231,6 +1279,7 @@ pub fn get_ticket_assist_list(
                     &current,
                     char_id,
                     &alternative_professions,
+                    best_profession_only,
                     false,
                     0,
                     ticket_index,
@@ -1249,7 +1298,7 @@ pub fn get_ticket_assist_list(
                     pkg,
                     &theme,
                     char_id,
-                    base + band_effects.hope_delta(pkg, char_id, &alternative_professions, false) + effects.cost_delta,
+                    base + band_effects.hope_delta(pkg, char_id, &alternative_professions, best_profession_only, false) + effects.cost_delta,
                     false,
                 );
                 recruit["population"] = json!(cost.max(0));
@@ -2064,6 +2113,7 @@ fn candidate_effects(
     current: &Value,
     char_id: &str,
     alternative_professions: &[super::recruit_effects::HopeProfession<'_>],
+    best_profession_only: bool,
     upgrading: bool,
     now: i64,
     ticket_index: &str,
@@ -2086,6 +2136,7 @@ fn candidate_effects(
         current,
         char_id,
         alternative_professions,
+        best_profession_only,
         upgrading,
         recruit_zone_id(current).as_deref(),
         seed(
@@ -2586,6 +2637,7 @@ fn activate_recruit_ticket_in_current(
             .map(|(key, value)| (key.parse::<i64>().unwrap_or(i64::MAX), key, value))
             .collect();
         entries.sort_by(|left, right| left.0.cmp(&right.0).then(left.1.cmp(&right.1)));
+        let revision = super::recruit_effects::hope_pricing_revision(state);
         for (_, _, source) in entries {
             let Some(char_id) = source.get("charId").and_then(Value::as_str) else {
                 continue;
@@ -2598,18 +2650,32 @@ fn activate_recruit_ticket_in_current(
             };
             let profession = data.i64("Profession").unwrap_or(-1);
             let rarity = data.i64("Rarity").unwrap_or(-1);
-            if (profession & professions) == 0 {
-                continue;
-            }
             if !list_contains_i64(&rarities, rarity) {
                 continue;
             }
-            let new_pricing = super::recruit_effects::hope_discounts_v2(state);
+            let new_pricing = revision >= 2;
+            let best_profession_only = revision >= 3 && char_id == AMIYA;
             let alternative_professions = if new_pricing {
                 super::recruit_effects::alternative_hope_professions(pkg, char_id, &source, Some(state))
             } else {
                 Vec::new()
             };
+            let base_matches = (profession & professions) != 0;
+            let source = if revision >= 3 && char_id == AMIYA {
+                let Some(form) = amiya_ticket_form(&source, base_matches, &alternative_professions, |value| value & professions != 0)
+                    else { continue; };
+                if source["currentTmpl"].as_str().unwrap_or(AMIYA) == form {
+                    source
+                } else {
+                    let Some(adjusted) = project_amiya_ticket_form(pkg, &source, form) else { continue; };
+                    adjusted
+                }
+            } else if base_matches {
+                source
+            } else {
+                continue;
+            };
+            let Some(char_id) = source["charId"].as_str() else { continue; };
             if let Some((inst, existing)) =
                 current["troop"]["chars"].as_object().and_then(|chars| {
                     chars.iter().find(|(_, ch)| {
@@ -2638,13 +2704,14 @@ fn activate_recruit_ticket_in_current(
                         &current,
                         char_id,
                         &alternative_professions,
+                        best_profession_only,
                         true,
                         now,
                         id,
                         &format!("upgrade:{char_id}"),
                     );
                     let base =
-                        base + effects.hope_delta(pkg, char_id, &alternative_professions, true) + recruit_effects.cost_delta
+                        base + effects.hope_delta(pkg, char_id, &alternative_professions, best_profession_only, true) + recruit_effects.cost_delta
                             + super::sarkaz_challenge::upgrade_hope(&current, true);
                     let cost =
                         super::training_effects::hope_cost(state, pkg, &theme, char_id, base, true);
@@ -2688,6 +2755,7 @@ fn activate_recruit_ticket_in_current(
                 &current,
                 char_id,
                 &alternative_professions,
+                best_profession_only,
                 false,
                 now,
                 id,
@@ -2702,7 +2770,7 @@ fn activate_recruit_ticket_in_current(
             let base = recruit_population_for(&theme, rarity)
                 + if new_pricing { super::sarkaz_mechanics::tinman_recruit_hope_delta(&theme, &source) } else { 0 };
             let base = base
-                + effects.hope_delta(pkg, char_id, &alternative_professions, false)
+                + effects.hope_delta(pkg, char_id, &alternative_professions, best_profession_only, false)
                 + recruit_effects.cost_delta
                 + difficulty_hope_delta(pkg, &current, rarity, initial);
             let population =

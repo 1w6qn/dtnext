@@ -172,10 +172,20 @@ fn built_in_skin_entries<'a>(
 }
 
 fn patch_default_skin(package: &Package, base: &str, template: &str) -> Option<String> {
-    let entries = built_in_skin_entries(package, "BuildinPatchMap", base)?;
-    (0..entries.len()).find_map(|index| {
-        let entry = entries.table(index)?;
-        (entry.str("Key") == Some(template)).then(|| entry.str("Value").map(str::to_string))?
+    if let Some(skin) = built_in_skin_entries(package, "BuildinPatchMap", base).and_then(|entries| {
+        (0..entries.len()).find_map(|index| {
+            let entry = entries.table(index)?;
+            (entry.str("Key") == Some(template)).then(|| entry.str("Value").map(str::to_string))?
+        })
+    }) {
+        return Some(skin);
+    }
+
+    // 部分内容包不带内置皮肤映射，退回到实际皮肤表中的同模板立绘。
+    ["#2", "#1"].into_iter().find_map(|suffix| {
+        let id = format!("{template}{suffix}");
+        let skin = package.record(SKIN_TABLE, SKINS_CONTAINER, &id)?;
+        (skin.str("CharId") == Some(base) && skin.str("TmplId") == Some(template)).then_some(id)
     })
 }
 
@@ -204,7 +214,7 @@ fn built_in_skin_allowed(
 
 /// 只在首次解锁职业且缺少节点时初始化。技能和皮肤来自目标职业内容定义，
 /// 不把另一职业的技能、专精或模组复制到新节点。
-fn initial_template_profile(
+pub(crate) fn initial_template_profile(
     package: &Package,
     char: &Map<String, Value>,
     base: &str,

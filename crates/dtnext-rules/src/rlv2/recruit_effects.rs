@@ -19,12 +19,12 @@ const TACTICAL_UPGRADES: &[&str] = &["rlv2", "run", "caerulaTacticalUpgrades"];
 
 const HOPE_REVISION: &[&str] = &["rlv2", "hopePricingRevision"];
 
-pub(super) fn hope_discounts_v2(state: &mut PlayerState) -> bool {
-    crate::ext::ext_get_i64(state, HOPE_REVISION).unwrap_or(0) >= 2
+pub(super) fn hope_pricing_revision(state: &mut PlayerState) -> i64 {
+    crate::ext::ext_get_i64(state, HOPE_REVISION).unwrap_or(0)
 }
 
-pub(crate) fn enable_hope_discounts_v2(state: &mut PlayerState) -> Result<(), RuleError> {
-    crate::ext::ext_set_i64(state, HOPE_REVISION, 2).map(|_| ())
+pub(crate) fn enable_hope_pricing(state: &mut PlayerState) -> Result<(), RuleError> {
+    crate::ext::ext_set_i64(state, HOPE_REVISION, 3).map(|_| ())
 }
 
 fn profession<'a>(pkg: &'a Package, operator: &Record<'_>) -> Option<&'a str> {
@@ -36,6 +36,8 @@ fn profession<'a>(pkg: &'a Package, operator: &Record<'_>) -> Option<&'a str> {
 
 /// 职业与分支必须来自同一形态，不能把不同形态的两个条件拼在一起。
 pub(super) struct HopeProfession<'a> {
+    pub template_id: &'a str,
+    pub mask: i64,
     pub profession: Option<&'a str>,
     pub sub_profession: Option<String>,
 }
@@ -63,6 +65,8 @@ pub(super) fn alternative_hope_professions<'a>(
         .filter_map(|id| {
             let row = pkg.record(CHAR_PATCH_TABLE, "PatchChars", id)?;
             Some(HopeProfession {
+                template_id: id,
+                mask: row.i64("Profession").unwrap_or_default(),
                 profession: profession(pkg, &row),
                 sub_profession: row.str("SubProfessionId").map(str::to_owned),
             })
@@ -202,6 +206,7 @@ pub(super) fn candidate_effects(
     current: &Value,
     char_id: &str,
     alternative_professions: &[HopeProfession<'_>],
+    best_profession_only: bool,
     upgrading: bool,
     zone_id: Option<&str>,
     deterministic_seed: u64,
@@ -239,6 +244,7 @@ pub(super) fn candidate_effects(
         result.cost_delta = if upgrading { -1 } else { 1 };
     }
     let mut once_slots = BTreeSet::new();
+    let mut strongest_profession: Option<(i64, Option<String>)> = None;
     let mut rng = SeededRng::new(deterministic_seed);
 
     for (slot_id, instance) in slots {
@@ -262,6 +268,29 @@ pub(super) fn candidate_effects(
                     matches_operator(buff, rarity, rarity_name, form.profession, form.sub_profession.as_deref())
                 }))
             {
+                continue;
+            }
+
+            if best_profession_only && hope_discount(buff)
+                && (buff.text("profession").is_some() || buff.text("sub_profession").is_some())
+            {
+                let applicable = match (upgrading, buff.key.as_str()) {
+                    (false, "recruit_cost" | "recruit_cost_sub_profession")
+                    | (true, "upgrade_cost" | "upgrade_cost_sub_profession") => true,
+                    (false, "recruit_cost_zone") | (true, "upgrade_cost_zone") => zone_matches(buff, zone_id),
+                    (false, "recruit_cost_once") => !excluded_once_slots.iter().any(|slot| slot == slot_id),
+                    _ => false,
+                };
+                if applicable {
+                    let delta = buff.num("delta").unwrap_or_default() as i64;
+                    let single_use = (buff.key == "recruit_cost_once").then(|| slot_id.clone());
+                    // 同价优先使用常驻减免，不浪费一次性藏品。
+                    if strongest_profession.as_ref().is_none_or(|(best, prior)| {
+                        delta < *best || (delta == *best && prior.is_some() && single_use.is_none())
+                    }) {
+                        strongest_profession = Some((delta, single_use));
+                    }
+                }
                 continue;
             }
 
@@ -321,6 +350,10 @@ pub(super) fn candidate_effects(
         }
     }
 
+    if let Some((delta, single_use)) = strongest_profession {
+        result.cost_delta = result.cost_delta.saturating_add(delta);
+        once_slots.extend(single_use);
+    }
     result.recruit_cost_once_slots = once_slots.into_iter().collect();
     result
 }
