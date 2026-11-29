@@ -47,7 +47,7 @@ M.catalog = {
     action('maaFightPauseForSanity','当前关卡开刷（理智不足时等待手动恢复）'),
     action('maaFightStop','停止原生代理（不打断当前战斗）'),
     action('maaFightCopyReport','复制本次原生代理战报 JSON'),
-    action('maaRerunStart','自动完成当前复刻任务（消耗现有理智）'),
+    action('maaRerunStart','自动检测并完成复刻任务（消耗现有理智）'),
     action('maaRerunStatus','查看复刻活动任务进度'),
     action('maaRerunStop','停止复刻活动任务'),
     action('maaAwardDaily','领取日常任务奖励'),
