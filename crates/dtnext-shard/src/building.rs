@@ -389,3 +389,55 @@ fn refreshed_cwt(player: &mut PlayerState, rtype: &str, slot_id: &str, ts: i64) 
         _ => ts.saturating_add(FALLBACK_REFRESH_SECONDS),
     }
 }
+
+pub(super) fn batch_push(path: &str, num: usize) -> Option<Vec<u8>> {
+    (num > 0).then(|| serde_json::json!([{"path":path,"payload":{"num":num}}]).to_string().into_bytes())
+}
+
+pub(super) fn assist_favor_push(ids: impl IntoIterator<Item = i64>) -> Option<Vec<u8>> {
+    let messages: Vec<_> = ids.into_iter().map(|id| serde_json::json!({
+        "path":"buildingAssistFullFavor","payload":{"charInstId":id},
+    })).collect();
+    (!messages.is_empty()).then(|| serde_json::Value::Array(messages).to_string().into_bytes())
+}
+
+pub(super) fn merge_sync_push(
+    first: Option<bytes::Bytes>,
+    second: Option<bytes::Bytes>,
+) -> Result<Option<bytes::Bytes>, super::ShardError> {
+    let (first, second) = match (first, second) {
+        (Some(first), Some(second)) => (first, second),
+        (None, push) | (push, None) => return Ok(push),
+    };
+    let parse = |bytes: &[u8]| serde_json::from_slice::<Vec<serde_json::Value>>(bytes)
+        .map_err(|e| super::ShardError::internal(e.to_string()));
+    let mut messages = parse(&first)?;
+    messages.extend(parse(&second)?);
+    let bytes = serde_json::to_vec(&messages).map_err(|e| super::ShardError::internal(e.to_string()))?;
+    Ok(Some(bytes.into()))
+}
+
+impl super::ShardWorker {
+    pub(super) fn refresh_building_push(
+        &mut self, uid: &str, ts: i64,
+    ) -> Result<Option<bytes::Bytes>, super::ShardError> {
+        if self.resources.package.is_none() {
+            return Ok(None);
+        }
+        let resources = self.resources.clone();
+        let reply = self.commit_user_request_checked(uid, ts, super::persist::OP_BUILDING_PUSH_REFRESH,
+            |player, package| {
+                let messages = match package {
+                    Some(package) => dtnext_rules::building_push::refresh(
+                        &mut player.player, package, ts, &resources.workshop_formulas,
+                    )?,
+                    None => Vec::new(),
+                };
+                Self::tower_bytes(if messages.is_empty() { Vec::new() } else {
+                    serde_json::to_vec(&messages).map_err(|e| super::ShardError::internal(e.to_string()))?
+                })
+            },
+        )?;
+        Ok((!reply.bytes.is_empty()).then_some(reply.bytes))
+    }
+}

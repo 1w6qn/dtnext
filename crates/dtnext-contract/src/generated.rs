@@ -21455,16 +21455,18 @@ pub mod response {
     }
 
     /// /building/batchChangeWorkChar 的响应体（成功状态 202）。
-    pub fn batch_change_work_char_body(delta: &[u8]) -> Vec<u8> {
+    pub fn batch_change_work_char_body(delta: &[u8], push_message: Option<&[u8]>) -> Vec<u8> {
         body(&[
             ("playerDataDelta", Part::Delta(delta)),
+            ("pushMessage", Part::OptionalJson(push_message)),
         ])
     }
 
     /// /building/batchRestChar 的响应体（成功状态 200）。
-    pub fn batch_rest_char_body(delta: &[u8]) -> Vec<u8> {
+    pub fn batch_rest_char_body(delta: &[u8], push_message: Option<&[u8]>) -> Vec<u8> {
         body(&[
             ("playerDataDelta", Part::Delta(delta)),
+            ("pushMessage", Part::OptionalJson(push_message)),
         ])
     }
 
@@ -21633,19 +21635,21 @@ pub mod response {
     }
 
     /// /building/gainAllIntimacy 的响应体（成功状态 202）。
-    pub fn gain_all_intimacy_body(normal: i64, assist: i64, private_related: i64, delta: &[u8]) -> Vec<u8> {
+    pub fn gain_all_intimacy_body(normal: i64, assist: i64, private_related: i64, delta: &[u8], push_message: Option<&[u8]>) -> Vec<u8> {
         body(&[
             ("normal", Part::I64(normal)),
             ("assist", Part::I64(assist)),
             ("privateRelated", Part::I64(private_related)),
             ("playerDataDelta", Part::Delta(delta)),
+            ("pushMessage", Part::OptionalJson(push_message)),
         ])
     }
 
     /// /building/gainAssistIntimacy 的响应体（成功状态 202）。
-    pub fn gain_assist_intimacy_body(delta: &[u8]) -> Vec<u8> {
+    pub fn gain_assist_intimacy_body(delta: &[u8], push_message: Option<&[u8]>) -> Vec<u8> {
         body(&[
             ("playerDataDelta", Part::Delta(delta)),
+            ("pushMessage", Part::OptionalJson(push_message)),
         ])
     }
 

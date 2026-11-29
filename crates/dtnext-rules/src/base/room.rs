@@ -348,7 +348,6 @@ fn sync_training_room(
 //
 // 与参考实现的差异（记录在案）：
 // - 参考实现用 draft.building.roomSlots 的对象插入顺序遍历；这里按键名排序，保证回放确定性；
-// - 参考实现会 pushMessage("buildingBatchChangeWorkChar", {num})（num=变化干员数）供 syncPushMessage 拉取；
 //   本项目 pushMessage 队列尚未实现，num 只写进 tracing 日志；
 // - 参考实现在换班后调用 _recomputeCharScales 重算心情档位；本切片未实现（依赖 buff 系统）；
 // - 显式请求未知槽位：参考实现会因访问 undefined.charInstIds 抛错（500），这里按 no-op 空 delta 处理；
@@ -757,7 +756,6 @@ fn pick_highest_ap_preset(
 //   （同长按槽位名升序，保证回放确定性），先填 <= 0 的空床；床位被「满心情干员」占用时，若该宿舍未锁定
 //   （building.presetQueues[slot].locked != true）则让位（腾床），锁定宿舍只填空床、不赶人；
 // - 参考实现末尾调用 _recomputeCharScales 重算心情档位（依赖 buff 系统，本切片未实现，见模块文档）；
-// - pushMessage("buildingBatchRestChar", {num})（num = 实际休息人数）只写 tracing 日志（push 队列未实现）。
 
 /// 一次批量休息的结果。
 #[derive(Debug, Clone, Default, PartialEq, Eq)]

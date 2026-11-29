@@ -5550,6 +5550,12 @@
           {
             "name": "playerDataDelta",
             "kind": "delta"
+          },
+          {
+            "name": "push_message",
+            "wire": "pushMessage",
+            "kind": "optional-json",
+            "source": "compat"
           }
         ]
       }
@@ -5588,6 +5594,12 @@
           {
             "name": "playerDataDelta",
             "kind": "delta"
+          },
+          {
+            "name": "push_message",
+            "wire": "pushMessage",
+            "kind": "optional-json",
+            "source": "compat"
           }
         ]
       }
@@ -6949,6 +6961,12 @@
           {
             "name": "playerDataDelta",
             "kind": "delta"
+          },
+          {
+            "name": "push_message",
+            "wire": "pushMessage",
+            "kind": "optional-json",
+            "source": "compat"
           }
         ]
       }
@@ -6985,6 +7003,12 @@
           {
             "name": "playerDataDelta",
             "kind": "delta"
+          },
+          {
+            "name": "push_message",
+            "wire": "pushMessage",
+            "kind": "optional-json",
+            "source": "compat"
           }
         ]
       }

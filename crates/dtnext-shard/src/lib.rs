@@ -662,6 +662,8 @@ impl ShardWorker {
             Ok(ShardReply { bytes: Bytes::new(), gzip: false })
         })?;
         let newspaper_push = self.refresh_act55side(uid, ts)?;
+        let building_push = self.refresh_building_push(uid, ts)?;
+        let sync_push = building::merge_sync_push(newspaper_push, building_push)?;
         self.log_record(ts, uid, OP_SYNC_DATA, &[]);
         let package = self.resources.package.clone();
         // 本轮 refresh_medals 首次点亮的勋章：只在本次响应里推一次。
@@ -699,7 +701,7 @@ impl ShardWorker {
             ts,
             accept_gzip,
             &finished_medals,
-            newspaper_push.as_deref(),
+            sync_push.as_deref(),
         ))
     }
 
@@ -855,12 +857,14 @@ impl ShardWorker {
 
     fn sync_push_message(&mut self, uid: &str, ts: i64) -> ShardResult {
         let newspaper_push = self.refresh_act55side(uid, ts)?;
+        let building_push = self.refresh_building_push(uid, ts)?;
+        let sync_push = building::merge_sync_push(newspaper_push, building_push)?;
         self.player_mut(uid).map_err(anyhow_to_shard)?;
         let player = self
             .players
             .get_mut(uid)
             .expect("player entry was just ensured");
-        Ok(player.sync_push_message_reply(ts, newspaper_push.as_deref()))
+        Ok(player.sync_push_message_reply(ts, sync_push.as_deref()))
     }
 
     /// 模块 #2：/building/sync（时间线 tick + 完整 building + 独立缓存）。
@@ -1343,31 +1347,22 @@ impl ShardWorker {
 
     /// 模块 #2：/building/gainAllIntimacy（在岗 + 助战各加一次）。
     fn gain_all_intimacy(&mut self, uid: &str, now: i64) -> ShardResult {
-        self.player_mut(uid).map_err(anyhow_to_shard)?;
-        let payload = serde_json::to_vec(
-            &serde_json::json!({"version":2,"maxFavor":self.resources.max_favor}),
+        let max_favor = self.resources.max_favor;
+        self.commit_prepared_request_checked(
+            uid, now, OP_GAIN_ALL_INTIMACY,
+            serde_json::json!({"version":2,"maxFavor":max_favor}),
+            |player, _| player.gain_all_intimacy_response(now, max_favor),
         )
-        .unwrap_or_default();
-        self.log_record(now, uid, OP_GAIN_ALL_INTIMACY, &payload);
-        let basic = self.resources.max_favor;
-        let player = self
-            .players
-            .get_mut(uid)
-            .expect("player entry was just ensured");
-        player.gain_all_intimacy_response(now, basic)
     }
 
     /// 模块 #2：/building/gainAssistIntimacy（只领取指定干员的 assist 气泡）。
     fn gain_assist_intimacy(&mut self, uid: &str, now: i64, char_inst_id: i64) -> ShardResult {
-        self.player_mut(uid).map_err(anyhow_to_shard)?;
-        let payload = serde_json::to_vec(&serde_json::json!({"version":3,"maxFavor":self.resources.max_favor,"charInstId":char_inst_id})).unwrap_or_default();
-        self.log_record(now, uid, OP_GAIN_ASSIST_INTIMACY, &payload);
-        let basic = self.resources.max_favor;
-        let player = self
-            .players
-            .get_mut(uid)
-            .expect("player entry was just ensured");
-        player.gain_assist_intimacy_response(now, basic, char_inst_id)
+        let max_favor = self.resources.max_favor;
+        self.commit_prepared_request_checked(
+            uid, now, OP_GAIN_ASSIST_INTIMACY,
+            serde_json::json!({"version":3,"maxFavor":max_favor,"charInstId":char_inst_id}),
+            |player, _| player.gain_assist_intimacy_response(now, max_favor, char_inst_id),
+        )
     }
 
     /// 模块 #2：/building/confirmPrivateDormIntimacy（直接抬到信赖上限）。
