@@ -393,20 +393,43 @@ impl EffectState {
         let item_effect = context.season["trapChessDataDict"][&item.chess_id]["effectId"]
             .as_str()
             .unwrap_or("");
+        let regulation = !context.data.is_legacy();
         let Some(effect) = buffs(context.season, item_effect).find(|row| {
             matches!(
                 row.key,
-                "equip_destory_gain_random_coin"
-                    | "gain_coin_when_round_start"
-                    | "use_equip_bond_layer"
+                "equip_destory_gain_random_coin" | "gain_coin_when_round_start" | "use_equip_bond_layer"
+            ) || regulation && matches!(
+                row.key,
+                "use_equip_next_gold"
+                    | "use_equip_take_shop"
+                    | "equip_destory_first_bond_char"
+                    | "use_equip_reward_same_tier"
+                    | "use_equip_upgrade_char"
             )
         }) else {
+            // 这些道具需要专用逻辑；不能当普通装备挂接或替换掉原装备。
+            if regulation && buffs(context.season, item_effect).any(|row| matches!(
+                row.key,
+                "equip_destory_gain_coin"
+                    | "equip_destory_skill_pool"
+                    | "equip_round_start_upgrade_char"
+                    | "equip_tier_recr_gift"
+                    | "equip_use_deploy"
+                    | "equip_use_main_bond"
+                    | "prep_end_act_bond"
+                    | "use_equip_spe_goods_equip"
+                    | "use_equip_spe_goods_first_bond"
+            )) {
+                return Err(RuleError::bad_request("此卫戍协议道具的专用效果暂不可用"));
+            }
             return Ok(false);
         };
         let unit = argument(args, "charChessInstId")
             .and_then(|id| economy.characters.get(&id))
             .ok_or_else(|| RuleError::bad_request("卫戍协议干员实例不存在"))?;
-        let target_bonds = &context.season["charChessDataDict"][&unit.chess_id]["bondIds"];
+        let target_inst = unit.inst_id;
+        let target_chess = unit.chess_id.clone();
+        let target_bonds = &context.season["charChessDataDict"][&target_chess]["bondIds"];
 
         // Consumables are destroyed instead of occupying or replacing an equipment slot.
         economy.apply(
@@ -432,6 +455,59 @@ impl EffectState {
                 self.next_round_income_bonus =
                     add_coin(self.next_round_income_bonus, effect.number("count")?)?;
             }
+            "use_equip_next_gold" => self.credit_next_round(effect.number("count")?)?,
+            "use_equip_take_shop" => {
+                let mut slots: Vec<_> = economy.goods.iter()
+                    .filter_map(|(&slot, good)| (good.chess_type == 0).then_some(slot))
+                    .collect();
+                let count = consumable_count(&effect)?;
+                if slots.len() < count {
+                    return Err(RuleError::bad_request("卫戍协议调度中心的干员不足"));
+                }
+                for _ in 0..count {
+                    let pick = economy.sample(slots.len()).expect("validated shop count");
+                    let slot = slots.swap_remove(pick);
+                    let good = economy.goods.remove(&slot).expect("sampled existing shop slot");
+                    economy.grant_character(context.data, context.season, context.mode_id, context.squad, &good.chess_id)?;
+                }
+            }
+            "equip_destory_first_bond_char" | "use_equip_reward_same_tier" => {
+                let normal = context.season["chessNormalIdLookupDict"][&target_chess]
+                    .as_str().unwrap_or(&target_chess);
+                let same_tier = effect.key == "use_equip_reward_same_tier";
+                let owned = economy.characters.values().filter(|u| u.chess_id == normal).count();
+                let choices = if same_tier && owned >= 2 {
+                    vec![normal.to_owned()]
+                } else {
+                    let first_bond = target_bonds[0].as_str();
+                    let tier = if same_tier { character_tier(context.season, normal)? } else { 6 };
+                    let mut candidates = character_candidates(
+                        context.data, context.season, context.mode_id, context.squad, tier,
+                    )?;
+                    if same_tier {
+                        candidates.retain(|good| character_tier(context.season, &good.chess_id).ok() == Some(tier));
+                    } else {
+                        let bond = first_bond.ok_or_else(|| RuleError::bad_request("卫戍协议目标干员没有第一盟约"))?;
+                        candidates.retain(|good| has_bond(context.season, &good.chess_id, bond));
+                    }
+                    let count = if same_tier { 1 } else { consumable_count(&effect)? };
+                    if candidates.len() < count {
+                        return Err(RuleError::bad_request("卫戍协议道具的可用招募候选不足"));
+                    }
+                    let mut choices = Vec::with_capacity(count);
+                    for _ in 0..count {
+                        let pick = economy.sample(candidates.len()).expect("validated candidate count");
+                        choices.push(candidates.swap_remove(pick).chess_id);
+                    }
+                    choices
+                };
+                for chess_id in choices {
+                    economy.grant_character(context.data, context.season, context.mode_id, context.squad, &chess_id)?;
+                }
+            }
+            "use_equip_upgrade_char" => {
+                economy.promote_character(context.data, context.season, context.mode_id, context.squad, target_inst)?;
+            }
             "use_equip_bond_layer" => {
                 let ids = enabled_bonds(
                     context.season,
@@ -448,6 +524,13 @@ impl EffectState {
         }
         Ok(true)
     }
+}
+
+fn consumable_count(effect: &super::Buff<'_>) -> Result<usize, RuleError> {
+    usize::try_from(effect.number("count")?)
+        .ok()
+        .filter(|count| (1..=16).contains(count))
+        .ok_or_else(|| effect.invalid_parameter("count"))
 }
 
 pub(super) fn character_prices<'a>(
