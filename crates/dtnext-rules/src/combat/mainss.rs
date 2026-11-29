@@ -199,6 +199,11 @@ pub(crate) fn player_stage_open(
             || special_story_requirements(state, package, stage, now))
 }
 
+pub(crate) fn accessible_special_stories(state: &mut PlayerState, package: &Package, now: i64) -> Vec<String> {
+    CHAPTERS.iter().flat_map(|chapter| chapter.special_stories.iter().copied())
+        .filter(|stage| player_stage_open(state, package, stage, now)).map(str::to_owned).collect()
+}
+
 pub(crate) fn is_special_story(package: &Package, stage: &str) -> bool {
     stage.starts_with("spst_")
         && chapter_for_stage(package, stage)

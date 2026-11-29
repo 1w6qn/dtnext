@@ -676,6 +676,38 @@ pub fn cow_level_reward(
 // 主线记录奖励与主线缓存
 // ---------------------------------------------------------------------------
 
+/// EP12 区域记录附加条件来自 ZoneMetaData.ZoneRecordMissionData：
+/// 磨难关三星且确认身份的暗探到达目标点。普通敌方漏怪不算该自定义事件。
+pub(crate) fn record_zone_mission(
+    state: &mut PlayerState, package: &Package, stage_id: &str, rank: i64, stats: &Value,
+) -> Result<(), RuleError> {
+    let expected = match stage_id {
+        "tough_12-06" => "main12_1",
+        "tough_12-11" => "main12_2",
+        "tough_12-18" => "main12_3",
+        _ => return Ok(()),
+    };
+    if rank != crate::battle::COMPLETE_STATE
+        || crate::mission::activity_battle_event_count(&stats["extraBattleInfo"], &Value::Null,
+            "enemy_1313_wdfmr_2", "reachExit") < 1
+        || !package.root_record(ZONE_TABLE, ZONE_ROOT_CLASS)
+            .and_then(|root| root.table("ZoneMetaData"))
+            .and_then(|meta| meta.list("ZoneRecordMissionData"))
+            .is_some_and(|rows| (0..rows.len()).filter_map(|i| rows.table(i)).any(|row| {
+                row.str("Key") == Some(stage_id) && row.table("Value")
+                    .is_some_and(|def| def.str("MissionId") == Some(expected))
+            }))
+    {
+        return Ok(());
+    }
+    let path = ["mainline", "additionalMission", stage_id];
+    if !state.get(&path).is_some_and(|v| v["state"].as_i64() == Some(1)) {
+        state.set_value(&path, json!({"state":1,"process":{"value":1,"target":1}}))?;
+        crate::system_push::enqueue(state, "additionalMissionComplate", json!({"stageId":stage_id}))?;
+    }
+    Ok(())
+}
+
 /// 客户端对普通档位检查关卡通关，对带 ZoneRecordMissionData 的档位额外检查任务完成。
 fn mainline_record_available(state: &mut PlayerState, package: &Package, stage_id: &str) -> bool {
     if state

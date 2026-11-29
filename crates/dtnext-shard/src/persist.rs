@@ -1717,6 +1717,8 @@ pub const OP_SANDBOX_V3: u16 = 375;
 pub const OP_ACT12D6: u16 = 376;
 /// 基建解锁和抽池通知观察点，使用 OP_USER_COMMIT_V2 分区提交。
 pub const OP_BUILDING_PUSH_REFRESH: u16 = 377;
+/// 通用解锁观察点，使用 OP_USER_COMMIT_V2 分区提交。
+pub const OP_SYSTEM_PUSH_REFRESH: u16 = 378;
 /// 水月与深蓝之树地区委托。
 pub const OP_RLV2_NODE_MISSION: u16 = 368;
 /// /rlv2/useTotem（载荷 {totemIndex,nodeIndex}）。

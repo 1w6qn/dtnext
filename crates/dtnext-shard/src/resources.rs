@@ -43,6 +43,23 @@ pub fn import_switch_releases(store: &dtnext_store::Store, path: &Path) -> anyho
     Ok(true)
 }
 
+/// 跑马灯文件存在时覆盖旧配置；缺失不影响现有库配置。
+pub fn import_system_marquee(store: &dtnext_store::Store, path: &std::path::Path) -> anyhow::Result<bool> {
+    let bytes = match std::fs::read(path) {
+        Ok(bytes) => bytes,
+        Err(err) if err.kind() == std::io::ErrorKind::NotFound => return Ok(false),
+        Err(err) => return Err(err).context("读取系统跑马灯"),
+    };
+    let _: dtnext_rules::system_push::Marquee = serde_json::from_slice(&bytes)
+        .context("解析系统跑马灯")?;
+    let key = "system/marquee.json";
+    if store.config_get(key)?.as_deref() == Some(bytes.as_slice()) {
+        return Ok(false);
+    }
+    store.config_set(key, &bytes)?;
+    Ok(true)
+}
+
 /// 同一次启动共享规则数据和奇象交换提交记录。玩家状态仍由各分片独占。
 pub(super) struct ShardResources {
     pub(super) package: Option<Arc<Package>>,
@@ -64,6 +81,7 @@ pub(super) struct ShardResources {
     pub(super) shop: Option<Arc<dtnext_rules::ShopTables>>,
     pub(super) template_shop: Option<Arc<dtnext_rules::TemplateShopTables>>,
     pub(super) crisis: Option<Arc<dtnext_rules::CrisisTables>>,
+    pub(super) system_marquee: Option<dtnext_rules::system_push::Marquee>,
     pub(super) rune_archive: Arc<dtnext_rules::rune::Tables>,
     pub(super) gacha: Option<Arc<dtnext_rules::GachaTables>>,
     pub(super) pay: Option<Arc<dtnext_rules::PayTables>>,
@@ -147,6 +165,10 @@ impl ShardResources {
                 }
             })
             .unwrap_or_default();
+        let system_marquee = load_blobs("system/")
+            .blob("marquee.json")
+            .map(|bytes| serde_json::from_slice(&bytes).context("解析 system/marquee.json"))
+            .transpose()?;
         let shop_source = load_blobs("shop/");
         let depot_source = load_blobs("depot/");
         // 凭证表只读，一次性加载后各分片共享（缺失/非法 -> 干员凭证池禁用，其余凭证照常）。
@@ -467,6 +489,7 @@ impl ShardResources {
             shop,
             template_shop,
             crisis,
+            system_marquee,
             rune_archive,
             gacha,
             pay,

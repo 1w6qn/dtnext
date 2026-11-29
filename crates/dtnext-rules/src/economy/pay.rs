@@ -476,6 +476,9 @@ fn deliver_subscription(
     } else {
         Vec::new()
     };
+    if active {
+        crate::system_push::enqueue(&mut prepared, "extendMonthlySub", json!({}))?;
+    }
     *state = prepared;
     Ok(Some(PayConfirmOutcome {
         check_in_items,

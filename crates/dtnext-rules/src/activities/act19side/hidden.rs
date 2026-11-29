@@ -83,8 +83,13 @@ fn update_missions(
             *mission = json!({"target": 1, "value": 0});
         }
         if completed_slot == Some(index) {
-            mission["value"] =
-                json!(stat_number(mission.get("value")).max(stat_number(mission.get("target"))));
+            let target = stat_number(mission.get("target"));
+            if stat_number(mission.get("value")) < target {
+                mission["value"] = json!(target);
+                crate::system_push::enqueue(state, "hideStageMission", json!({
+                    "stageId":hidden_id,"missionIdx":index,"state":4,
+                }))?;
+            }
         }
     }
     hidden.insert("missions".to_owned(), Value::Array(missions));

@@ -910,6 +910,16 @@ pub fn refresh_gp_shop(
     Ok(changed)
 }
 
+pub(crate) fn active_unlocked_low_groups(state: &mut PlayerState, tables: &ShopTables, now: i64) -> Vec<String> {
+    let low = &tables.low;
+    let end = low.get("shopEndTime").and_then(value_i64).unwrap_or(-1);
+    if end > 0 && now > end { return Vec::new() }
+    let Some(group) = state.get_str(&["shop","LS","curGroupId"]) else { return Vec::new() };
+    let Some(groups) = low.get("groups").and_then(Value::as_array) else { return Vec::new() };
+    let Some(end) = groups.iter().position(|id| id.as_str() == Some(group.as_str())) else { return Vec::new() };
+    groups.iter().take(end + 1).skip(1).filter_map(Value::as_str).map(str::to_owned).collect()
+}
+
 /// 资质凭证区（LS）期次轮转（切片 164）：官服 getLowGoodList 的 playerDataDelta 实证——
 /// 服务端按当前期次改写 `shop.LS={curShopId,curGroupId,info:[],lggCostTotal:0}`。
 ///

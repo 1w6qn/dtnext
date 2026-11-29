@@ -207,6 +207,10 @@ async fn main() -> anyhow::Result<()> {
         std::path::Path::new(&gacha_detail_file),
         "gacha/gacha_detail_table.json",
     )?);
+    imported += usize::from(dtnext_shard::import_system_marquee(
+        &config_store,
+        std::path::Path::new("data/system/marquee.json"),
+    )?);
     if let Some(seed_file) = cfg.mail_seed_file.as_deref() {
         imported += usize::from(
             config_store.config_import_file(std::path::Path::new(seed_file), "mail/seed.json")?,
