@@ -1,0 +1,198 @@
+use std::net::SocketAddr;
+use std::path::{Path, PathBuf};
+
+use anyhow::{bail, ensure, Context, Result};
+use dtnext_core::Config;
+use dtnext_data::{Package, Record};
+use dtnext_store::Store;
+
+pub(crate) const DEFAULT_LISTEN: &str = "127.0.0.1:18444";
+const CLOCK_KEY: &str = "history/frozen_time";
+const TABLE: &str = "activity_table";
+const ROWS: &str = "BasicInfo";
+
+pub(crate) struct Activity<'a> {
+    id: &'a str,
+    name: &'a str,
+    kind: &'a str,
+    start: i64,
+    end: i64,
+    reward_end: i64,
+}
+
+impl<'a> Activity<'a> {
+    fn from_row(package: &'a Package, row: Record<'a>) -> Option<Self> {
+        let start = row.i64("StartTime")?;
+        let end = row.i64("EndTime")?;
+        if start <= 0 || end < start {
+            return None;
+        }
+        Some(Self {
+            id: row.str("Id")?,
+            name: row.str("Name").unwrap_or_default(),
+            kind: row
+                .i64("Type")
+                .and_then(|kind| package.enum_name("enum__Torappu_ActivityType", kind))
+                .unwrap_or_default(),
+            start,
+            end,
+            reward_end: row.i64("RewardEndTime").unwrap_or(end).max(end),
+        })
+    }
+
+    fn validate_time(&self, time: i64, today: i64) -> Result<i64> {
+        ensure!(
+            (self.start..=self.reward_end.min(today)).contains(&time),
+            "活动 {} 的所选时间 {} 不在原作战／领奖窗口 [{}..={}] 内，或晚于当前时间",
+            self.id,
+            time,
+            self.start,
+            self.reward_end.min(today)
+        );
+        Ok(time)
+    }
+}
+
+/// 只读取选中内容包。列表代表有时间表，不表示每个活动的玩法都已实现。
+pub(crate) fn list(package: &Package, today: i64) -> Result<()> {
+    let keys = package
+        .keys(TABLE, ROWS)
+        .context("内容包缺少 activity_table.BasicInfo 索引")?;
+    let mut rows: Vec<_> = keys
+        .iter()
+        .filter_map(|id| Activity::from_row(package, package.record(TABLE, ROWS, id)?))
+        .filter(|row| row.end < today)
+        .collect();
+    rows.sort_unstable_by(|a, b| b.start.cmp(&a.start).then_with(|| a.id.cmp(b.id)));
+    println!("activity_id\tstart_unix\tend_unix\treward_end_unix\ttype\tname");
+    for row in rows {
+        let name = row.name.replace(['\t', '\r', '\n'], " ");
+        println!(
+            "{}\t{}\t{}\t{}\t{}\t{}",
+            row.id, row.start, row.end, row.reward_end, row.kind, name
+        );
+    }
+    Ok(())
+}
+
+pub(crate) struct History<'a> {
+    activity: Activity<'a>,
+    today: i64,
+    requested: Option<i64>,
+}
+
+impl<'a> History<'a> {
+    pub(crate) fn open(
+        package: &'a Package,
+        id: &str,
+        today: i64,
+        at: Option<i64>,
+        day: Option<u32>,
+        rewards: bool,
+    ) -> Result<Self> {
+        let row = package
+            .record(TABLE, ROWS, id)
+            .with_context(|| format!("当前内容包没有活动 {id}；请选择包含该期的内容包"))?;
+        let activity = Activity::from_row(package, row).context("活动缺少有效期次")?;
+        ensure!(
+            activity.id == id && activity.end < today,
+            "{id} 不是已结束的历史活动"
+        );
+        let requested = if rewards {
+            ensure!(activity.reward_end > activity.end, "{id} 没有单独的领奖期");
+            Some(activity.end + 1)
+        } else if let Some(day) = day {
+            let advance = i64::from(day.checked_sub(1).context("漫游日必须从 1 开始")?);
+            let time = activity
+                .start
+                .checked_add(advance * 86_400)
+                .context("漫游日期溢出")?;
+            ensure!(time <= activity.end, "活动 {id} 作战期没有第 {day} 日");
+            Some(time)
+        } else {
+            at
+        };
+        if let Some(time) = requested {
+            activity.validate_time(time, today)?;
+        }
+        Ok(Self {
+            activity,
+            today,
+            requested,
+        })
+    }
+
+    pub(crate) fn configure(
+        &self,
+        cfg: &mut Config,
+        package: &Package,
+        root: &Path,
+        slot: &str,
+        address: SocketAddr,
+    ) -> Result<PathBuf> {
+        fn identifier(text: &str) -> bool {
+            !text.is_empty()
+                && text.len() <= 96
+                && text
+                    .bytes()
+                    .all(|ch| ch.is_ascii_alphanumeric() || ch == b'_' || ch == b'-')
+        }
+        ensure!(
+            identifier(self.activity.id) && identifier(slot),
+            "活动或存档槽名无效"
+        );
+        ensure!(
+            package.content_hash.len() == 64
+                && package.content_hash.bytes().all(|c| c.is_ascii_hexdigit()),
+            "内容包缺少有效的内容哈希，无法隔离漫游存档"
+        );
+        let dir = root
+            .join(&package.content_hash)
+            .join(format!("act-{}", self.activity.id))
+            .join(format!("slot-{slot}"));
+        std::fs::create_dir_all(&dir).with_context(|| format!("创建漫游目录 {}", dir.display()))?;
+        let dir = std::fs::canonicalize(dir)?;
+        let under = |name| dir.join(name).to_string_lossy().into_owned();
+        cfg.listen = address.to_string();
+        cfg.shards = 1;
+        cfg.log_dir = Some(under("players"));
+        cfg.config_path = Some(under("config.redb"));
+        cfg.social_path = Some(under("social.redb"));
+        // 缺席时视为无旧数据；绝不从常规服务的可变文件导入。
+        cfg.mail_path = Some(under("mails.json"));
+        cfg.pay_orders_path = Some(under("orders.json"));
+        let ephemeral = SocketAddr::new(address.ip(), 0).to_string();
+        for tcp in [
+            &mut cfg.arkhub_listen,
+            &mut cfg.autochess_listen,
+            &mut cfg.enemy_duel_listen,
+            &mut cfg.multiplay_listen,
+            &mut cfg.multiplay_v3_listen,
+        ] {
+            *tcp = Some(ephemeral.clone());
+        }
+        Ok(dir)
+    }
+
+    pub(crate) fn time(&self, store: &Store) -> Result<i64> {
+        let saved = store
+            .config_get(CLOCK_KEY)?
+            .map(|bytes| -> Result<i64> { Ok(std::str::from_utf8(&bytes)?.parse()?) })
+            .transpose()
+            .context("漫游存档的时钟记录无效")?;
+        let time = self.requested.or(saved).unwrap_or(self.activity.start);
+        self.activity.validate_time(time, self.today)?;
+        if let Some(saved) = saved {
+            if time < saved {
+                bail!(
+                    "本槽时间已推进到 {saved}，不能回到 {time}；请用 --history-slot 创建另一份存档"
+                );
+            }
+        }
+        Ok(time)
+    }
+}
+
+pub(crate) fn save_clock(store: &Store, time: i64) -> Result<()> {
+    store.config_set(CLOCK_KEY, time.to_string().as_bytes())
+}

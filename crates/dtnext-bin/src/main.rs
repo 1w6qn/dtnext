@@ -4,6 +4,7 @@ use dtnext_core::{Clock, Config};
 use std::sync::Arc;
 use tokio::net::TcpListener;
 
+mod activity_history;
 mod manage_backend;
 mod resources;
 
@@ -17,7 +18,7 @@ struct Args {
     #[arg(long)]
     listen: Option<String>,
     /// 冻结业务时钟（Unix 秒），用于对比/回放
-    #[arg(long)]
+    #[arg(long, conflicts_with = "history_activity")]
     frozen_time: Option<i64>,
     /// 导入的旧存档 JSON（user 全量对象）作为每个玩家的初始状态模板
     #[arg(long)]
@@ -25,6 +26,27 @@ struct Args {
     /// 内容包目录（pkg/<content_hash>/），缺省读配置
     #[arg(long)]
     package: Option<String>,
+    /// 列出指定内容包中的历史活动时间表，不启动服务。
+    #[arg(long, requires = "package", conflicts_with_all = ["history_activity", "config", "listen", "seed_save", "frozen_time", "asset_profile", "check_asset_distribution"])]
+    history_list: bool,
+    /// 使用指定历史活动期次启动一个独立本机服务器（需要 --package）。
+    #[arg(long, requires = "package", conflicts_with_all = ["config", "check_asset_distribution"])]
+    history_activity: Option<String>,
+    /// 选定原期次的具体 Unix 秒。省略日期时继续同槽上次的时间。
+    #[arg(long, requires = "history_activity", conflicts_with_all = ["history_day", "history_rewards"])]
+    history_at: Option<i64>,
+    /// 从活动开始时刻起的第 N 个 24 小时区间，1 为首日。
+    #[arg(long, requires = "history_activity", conflicts_with = "history_rewards")]
+    history_day: Option<u32>,
+    /// 进入作战关闭后、仍可以领奖的时段。
+    #[arg(long, requires = "history_activity")]
+    history_rewards: bool,
+    /// 命名漫游存档槽；用新槽可回到更早日期。
+    #[arg(long, requires = "history_activity")]
+    history_slot: Option<String>,
+    /// 漫游存档根目录（默认 run/activity-history）。
+    #[arg(long, requires = "history_activity")]
+    history_root: Option<std::path::PathBuf>,
     /// 校验已保存的资源分发配置并打印生效版本，不启动服务或更新内容包。
     #[arg(long)]
     check_asset_distribution: bool,
@@ -47,6 +69,35 @@ async fn main() -> anyhow::Result<()> {
         }
         None => Config::default(),
     };
+    let history_package = if args.history_list || args.history_activity.is_some() {
+        let dir = args.package.as_deref().context("历史活动需要 --package")?;
+        Some(Arc::new(dtnext_data::Package::open(dir).with_context(|| format!("open package: {dir}"))?))
+    } else {
+        None
+    };
+    let today = Clock::new(None).server_time_seconds();
+    if args.history_list {
+        return activity_history::list(history_package.as_deref().expect("history package"), today);
+    }
+    let history = args.history_activity.as_ref().zip(history_package.as_deref())
+        .map(|(activity, package)| activity_history::History::open(
+            package, activity, today, args.history_at, args.history_day, args.history_rewards,
+        )).transpose()?;
+    let history_dir = if let (Some(history), Some(package)) = (&history, &history_package) {
+        let address: std::net::SocketAddr = args.listen.as_deref()
+            .unwrap_or(activity_history::DEFAULT_LISTEN)
+            .parse().context("漫游需要数字回环监听地址")?;
+        anyhow::ensure!(address.ip().is_loopback(), "历史活动漫游只允许监听本机回环");
+        Some(history.configure(
+            &mut cfg,
+            package,
+            args.history_root.as_deref().unwrap_or(std::path::Path::new("run/activity-history")),
+            args.history_slot.as_deref().unwrap_or("default"),
+            address,
+        )?)
+    } else {
+        None
+    };
     if let Some(path) = &args.asset_profile {
         let text = std::fs::read_to_string(path)
             .with_context(|| format!("read asset profile: {}", path.display()))?;
@@ -54,7 +105,7 @@ async fn main() -> anyhow::Result<()> {
             .with_context(|| format!("parse asset profile: {}", path.display()))?);
     }
     let listen = args.listen.clone().unwrap_or_else(|| cfg.listen.clone());
-    let frozen = args.frozen_time.or(cfg.frozen_time);
+    let mut frozen = args.frozen_time.or(cfg.frozen_time);
     let auth_mode = dtnext_net::AuthMode::parse(&cfg.auth_mode).with_context(|| {
         format!(
             "auth_mode {:?} is not implemented (supports \"single\", \"dev\", or \"managed\")",
@@ -143,8 +194,9 @@ async fn main() -> anyhow::Result<()> {
         cfg.package.as_deref(),
         resource_release.as_ref(),
     )?;
-    let package = match &package_dir {
-        Some(dir) => {
+    let package = match (&package_dir, history_package.clone()) {
+        (_, Some(package)) => Some(package),
+        (Some(dir), None) => {
             let pkg = dtnext_data::Package::open(dir)
                 .with_context(|| format!("open package: {}", dir.display()))?;
             let (classes, enums) = pkg.schema_stats();
@@ -157,7 +209,7 @@ async fn main() -> anyhow::Result<()> {
             );
             Some(Arc::new(pkg))
         }
-        None => None,
+        (None, None) => None,
     };
     // 配置库：data/ 下的非内容包配置（商店/危机/凭证/寻访详情/邮件种子）首次启动一次性
     // 导入 redb，之后以库为准；外置 JSON 仅作为迁移来源保留。
@@ -169,6 +221,15 @@ async fn main() -> anyhow::Result<()> {
         dtnext_store::Store::open(std::path::Path::new(&config_path), 8 * 1024 * 1024)
             .with_context(|| format!("open config store: {config_path}"))?,
     );
+    if let Some(history) = &history {
+        let time = history.time(&config_store)?;
+        if let dtnext_shard::PlayerSeed::Json(bytes) = &seed {
+            let mut player = dtnext_state::PlayerState::from_save_json(bytes)?;
+            let future = player.get_i64(&["status", "lastRefreshTs"]).is_some_and(|ts| ts > time);
+            anyhow::ensure!(!future, "种子存档晚于所选历史时间；请用当期存档或省略 --seed-save");
+        }
+        frozen = Some(time);
+    }
     let shop_dir = cfg
         .shop_path
         .clone()
@@ -283,9 +344,11 @@ async fn main() -> anyhow::Result<()> {
         .with_context(|| format!("open social state: {social_path}"))?;
     // 旧 data/social.json 首次启动一次性导入控制面库；之后以库为准。
     // 旧 JSON 损坏/不可读时拒绝启动（与旧实现「文件损坏 fail-fast」一致），不静默丢社交关系。
-    let imported = social
-        .import_legacy("data/social.json")
-        .context("import legacy social state: data/social.json")?;
+    let imported = if history.is_none() {
+        social.import_legacy("data/social.json").context("import legacy social state: data/social.json")?
+    } else {
+        false
+    };
     if imported {
         tracing::info!(path = %social_path, "legacy social json imported into state db");
     }
@@ -367,6 +430,12 @@ async fn main() -> anyhow::Result<()> {
         .with_survey_urls(&cfg.survey_urls)?
         .with_building_emoji_catalog(&cfg.building_emoji_catalog)?
         .with_external_pay(cfg.external_pay.as_ref(), cfg.log_dir.is_some(), cfg.shop_free_cash_purchase)?);
+    if let Some(dir) = history_dir {
+        let time = frozen.expect("validated history clock");
+        activity_history::save_clock(&config_store, time)?;
+        tracing::info!(activity = ?args.history_activity, frozen_time = time, work_dir = %dir.display(),
+            address = %listener.local_addr()?, "history roam ready");
+    }
     let clock = Clock::new(frozen);
     let arkhub_task = arkhub_listener.map(|listener| {
         let state = Arc::clone(&state);

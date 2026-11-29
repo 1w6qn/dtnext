@@ -48,6 +48,25 @@ pwsh -NoProfile -File scripts/start-client.ps1 -Mode Official
 
 准备好友互操作时，可先在独立 `WorkDir` 用 `-AuthMode dev -ServiceOnly` 启动服务，调用 `New-ClientAuditSession -Uid` 为每个测试账号建立本机会话。夹具就绪后用 `Stop-ClientAuditServer` 正常停服。沿用目录、种子和时钟参数，以默认 `single` 启动 PC，主账号即为 UID `1`。需要数字发件人 UID 的线索投递可以复用这套流程。
 
+
+## 漫游历史活动
+
+漫游使用独立的本机服务和历史时钟，不修改普通私服的时钟、账号存档、社交库或支付配置。先在仓库根目录运行 `. ./scripts/env.ps1`，并准备所选期次的内容包：
+
+```powershell
+$pkg = 'data/pkg/<content_hash>'
+cargo run --offline -p dtnext-bin -- --package $pkg --history-list
+cargo run --offline -p dtnext-bin -- --package $pkg --history-activity act29sre
+```
+
+列表按活动开始时间从新到旧排列，可查活动 ID、原作战窗口和领奖截止 Unix 秒。选中活动后默认从首日开场启动；省略日期再次启动时沿用该槽上次的历史时间。停服后可以加 `--history-day 2` 前进到第 2 个 24 小时区间，`--history-at <Unix秒>` 选择原时段内的精确时间，或加 `--history-rewards` 进入作战关停后的领奖期（没有单独领奖期的活动会拒绝）。时钟在每次启动期间固定，日常刷新和活动前置仍使用原规则。
+
+同一内容包、活动 ID 和存档槽共用 `run/activity-history/<content_hash>/act-<activity_id>/slot-<slot>` 下的独立进度。默认槽只允许向前推进；想从更早节点重玩，加 `--history-slot <新名称>`，不会覆盖原槽。可加 `--seed-save <旧存档.json>` 新建同一期的种子档，种子刷新时间不得晚于所选时刻。不同包之间不自动迁移存档。
+
+PC 客户端已安装桥时，关闭游戏后运行 `pwsh -NoProfile -File scripts/start-client.ps1 -Mode Private -ConfigureOnly -Port 18444`，然后手动启动匹配该期的客户端。漫游服务默认监听 `127.0.0.1:18444`；选择其他端口时，`--listen` 和上述 `-Port` 保持一致。退出客户端后可用相同命令把 `-Port` 改回普通私服端口，或按上文恢复官服。
+
+时间表来自所选内容包，不是玩法完成度清单。已移除的旧玩法仍需规则实现及对应客户端和资源；漫游不会自动下载或拼接旧资源。如已有单独的资源分发配置，可用 `--asset-profile <文件.toml>` 加载。
+
 ## 存档、日志和接入状态
 
 - `run/client-service/dtnext.client.toml`：生成的服务配置。
