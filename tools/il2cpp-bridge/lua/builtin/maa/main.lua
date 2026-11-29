@@ -1,7 +1,7 @@
 -- Native MAA integration. The old modules are subcomponents, not plugins.
 local B=DTNEXT_BATTLE
 local M={name='maa',enabled=false,intervalMs=200,options={}}
-local T,D,H,E=DTNEXT_MAA_THEME,DTNEXT_MAA_CLOSE,DTNEXT_MAA_SHIFT,DTNEXT_MAA_RERUN
+local T,D,H,E,P=DTNEXT_MAA_THEME,DTNEXT_MAA_CLOSE,DTNEXT_MAA_SHIFT,DTNEXT_MAA_RERUN,DTNEXT_MAA_PARADOX
 local C,R,F,Q,S,V,I=DTNEXT_MAA_COPILOT,DTNEXT_MAA_RECRUIT_VIEW,DTNEXT_MAA_FIGHT,DTNEXT_MAA_RECRUIT_BATCH,DTNEXT_MAA_MALL,DTNEXT_MAA_CREDIT,DTNEXT_MAA_INFRAST
 function M:configure(options)
   self.options=options
@@ -19,6 +19,7 @@ function M:enable() self.enabled=true; self:configure(self.options) end
 function M:disable()
   self.enabled=false
   F.stop(self.fight)
+  if P then P.stop(self.paradox) end
   if E then E.stop(self.rerun) end
   Q.stop(self.recruit)
   S.stop(self.mall)
@@ -34,6 +35,11 @@ function M:disable()
 end
 function M:update()
   if self:rerunBusy() then E.tick(self.rerun); return end
+  if self:paradoxBusy() then
+    P.tick(self.paradox)
+    if not self:paradoxBusy() and DTNEXT_MANAGER then DTNEXT_MANAGER:RefreshFrames() end
+    return
+  end
   if D then D.tick(self.close) end
   if self:closeBusy() then return end
   if H then H.tick(self.shift) end
@@ -60,8 +66,11 @@ function M:update()
     or (self.recruit and self.recruit.status=='error' and self.recruit.message)
     or (self.fight and self.fight.status=='error' and self.fight.message) or C.error end
 end
-function M:wantsFrame() return self.enabled and not self:rerunBusy() and C:wantsFrame() end
-function M:frame() if not self:rerunBusy() then C:frame() end end
+function M:wantsFrame() return self.enabled and not self:rerunBusy() and (self:paradoxBusy() or C:wantsFrame()) end
+function M:frame()
+  if self:paradoxBusy() then P.frame(self.paradox)
+  elseif not self:rerunBusy() then C:frame() end
+end
 function M:view()
   local result=C:view()
   result.fight=F.view(self.fight)
@@ -73,7 +82,33 @@ function M:view()
   if T then result.theme=T.view(self.theme) end
   if D then result.close=D.view(self.close) end
   if E then result.rerun=E.view(self.rerun) end
+  if P then result.paradox=P.view(self.paradox) end
   return result
+end
+function M:paradoxBusy() return P and P.pending(self.paradox) or false end
+function M:paradoxAction(action)
+  if not self.enabled or not P then return nil,'悖论模拟模块不可用' end
+  if action=='status' then return P.view(self.paradox) end
+  if action=='stop' then
+    P.stop(self.paradox)
+    if DTNEXT_MANAGER then DTNEXT_MANAGER:RefreshFrames() end
+    return P.view(self.paradox)
+  end
+  if action~='start' and action~='inspect' then return nil,'未知悖论操作' end
+  if action=='start' then
+    local cp=C:view()
+    if self:paradoxBusy() or self:rerunBusy() or self:closeBusy() or self:shiftBusy() or self:themeBusy()
+      or (self.shift and self.shift.sent) or I.pending(self.infrast) or self:creditBusy()
+      or (self.mall and self.mall.inFlight) or self:recruitBusy() or F.view(self.fight).status=='running'
+      or cp.busy or cp.status=='running' or cp.status=='paused'
+      or (DTNEXT_MAA_PROGRESS and DTNEXT_MAA_PROGRESS.status().status=='pending') then return nil,'请先结束当前 MAA 任务' end
+  end
+  local ok,job=pcall(P.start,action=='inspect')
+  if not ok then return nil,tostring(job) end
+  if action=='inspect' then return job end
+  self.paradox=job
+  if DTNEXT_MANAGER then DTNEXT_MANAGER:RefreshFrames() end
+  return P.view(job)
 end
 function M:rerunBusy() return E and E.pending(self.rerun) or false end
 function M:rerunAction(action)
@@ -82,7 +117,7 @@ function M:rerunAction(action)
   if action=='stop' then E.stop(self.rerun); return E.view(self.rerun) end
   if action~='start' then return nil,'未知复刻活动任务操作' end
   local cp=C:view()
-  if self:rerunBusy() or self:closeBusy() or self:themeBusy() or self:shiftBusy()
+  if self:paradoxBusy() or self:rerunBusy() or self:closeBusy() or self:themeBusy() or self:shiftBusy()
     or (self.shift and self.shift.sent) or I.pending(self.infrast)
     or self:creditBusy() or (self.mall and self.mall.inFlight) or self:recruitBusy()
     or (self.fight and self.fight.status=='running') or cp.busy or cp.status=='running' or cp.status=='paused'
@@ -284,6 +319,14 @@ local function runTask(p)
 end
 function M:action(key,payload)
   if not self.enabled then return nil,'请先启用 MAA 集成' end
+  if key=='maaParadoxStart' or key=='maaParadoxStop' or key=='maaParadoxStatus' or key=='maaParadoxInspect' then
+    local action=({maaParadoxStart='start',maaParadoxStop='stop',maaParadoxStatus='status',maaParadoxInspect='inspect'})[key]
+    local result,err=self:paradoxAction(action)
+    if not result then return nil,err end
+    if action=='inspect' then return '已解锁、未通关的悖论模拟：'..result.total..' 关' end
+    return string.format('悖论模拟 %s (%d/%d)：%s',result.status,result.completed or 0,result.total or 0,result.message or '')
+  end
+  if self:paradoxBusy() then return nil,'请先停止悖论模拟队列' end
   if key=='maaRerunStart' or key=='maaRerunStop' or key=='maaRerunStatus' then
     local action=({maaRerunStart='start',maaRerunStop='stop',maaRerunStatus='status'})[key]
     local result,err=self:rerunAction(action)

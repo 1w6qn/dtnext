@@ -132,6 +132,7 @@ pub(super) const LUA_SOURCES: &[Source] = &[
     chunk!("maa-theme", "lua/builtin/maa/lua/maa_theme.lua"),
     chunk!("maa-close", "lua/builtin/maa/lua/maa_close.lua"),
     chunk!("maa-rerun", "lua/builtin/maa/lua/maa_rerun.lua"),
+    chunk!("maa-paradox", "lua/builtin/maa/lua/maa_paradox.lua"),
     plugin!("maa"),
     chunk!("automation", "lua/runtime/automation/main.lua"),
     plugin!("stronghold-helper"),
