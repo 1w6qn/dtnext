@@ -160,15 +160,26 @@ fn release_summary(release: &resources::Release) -> Value {
     })
 }
 
+fn load_config(path: &Path) -> Result<Config> {
+    let cfg: Config = toml::from_str(&fs::read_to_string(path)?)?;
+    if cfg.timeout_sec == 0 || cfg.retries > 5 {
+        bail!("timeout_sec must be positive; retries must be <= 5");
+    }
+    Ok(cfg)
+}
+
+pub fn check_config(path: &Path) -> Result<()> {
+    load_config(path).context("校验资源更新器配置")?;
+    println!("资源更新器配置校验通过（未下载或写入）");
+    Ok(())
+}
+
 fn update_once(path: &Path, mode: Mode<'_>) -> Result<()> {
     let path = path
         .canonicalize()
         .context("locate resource update config")?;
     let base = path.parent().context("resource config parent")?;
-    let cfg: Config = toml::from_str(&fs::read_to_string(&path)?)?;
-    if cfg.timeout_sec == 0 || cfg.retries > 5 {
-        bail!("timeout_sec must be positive; retries must be <= 5");
-    }
+    let cfg = load_config(&path)?;
     let preparing = matches!(mode, Mode::Prepare { .. });
     if preparing {
         if !cfg.excel || cfg.client_version.as_deref().is_none_or(str::is_empty) {

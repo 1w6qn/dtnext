@@ -48,6 +48,9 @@ struct Args {
     /// 配置文件路径（TOML）；缺省使用内置默认值
     #[arg(long, short = 'c')]
     config: Option<String>,
+    /// 只校验主配置字段、类型及账号模式，不启动、不访问数据文件或环境凭据。
+    #[arg(long, requires = "config", conflicts_with_all = ["listen", "frozen_time", "seed_save", "package", "prepare_resources", "resource_release", "asset_profile", "check_asset_distribution"])]
+    check_config: bool,
     /// 覆盖监听地址（如 127.0.0.1:8443）
     #[arg(long)]
     listen: Option<String>,
@@ -123,6 +126,16 @@ struct Args {
     asset_profile: Option<std::path::PathBuf>,
 }
 
+fn validate_auth(cfg: &Config) -> anyhow::Result<dtnext_net::AuthMode> {
+    let mode = dtnext_net::AuthMode::parse(&cfg.auth_mode)
+        .context("auth_mode 必须为 single、dev 或 managed")?;
+    if mode == dtnext_net::AuthMode::Managed {
+        anyhow::ensure!(cfg.user_accounts.is_some(), "managed 模式需要 [user_accounts]");
+        anyhow::ensure!(cfg.log_dir.is_some(), "managed 模式需要 log_dir");
+    }
+    Ok(mode)
+}
+
 #[tokio::main]
 async fn main() -> anyhow::Result<()> {
     let args = Args::parse();
@@ -134,6 +147,14 @@ async fn main() -> anyhow::Result<()> {
         }
         None => Config::default(),
     };
+    for warning in cfg.warnings() {
+        eprintln!("配置提示：{warning}");
+    }
+    if args.check_config {
+        validate_auth(&cfg)?;
+        println!("配置校验通过（未加载运行数据或启动服务）");
+        return Ok(());
+    }
     let history_package = if args.history_list || args.history_activity.is_some() {
         let dir = args.package.as_deref().context("历史活动需要 --package")?;
         Some(Arc::new(dtnext_data::Package::open(dir).with_context(|| format!("open package: {dir}"))?))
@@ -185,12 +206,7 @@ async fn main() -> anyhow::Result<()> {
     }
     let listen = args.listen.clone().unwrap_or_else(|| cfg.listen.clone());
     let mut frozen = args.frozen_time.or(cfg.frozen_time);
-    let auth_mode = dtnext_net::AuthMode::parse(&cfg.auth_mode).with_context(|| {
-        format!(
-            "auth_mode {:?} is not implemented (supports \"single\", \"dev\", or \"managed\")",
-            cfg.auth_mode
-        )
-    })?;
+    let auth_mode = validate_auth(&cfg)?;
 
     if args.prepare_resources {
         let resource_config = cfg.resource_update.as_ref().context("no resource_update configured")?;
@@ -246,7 +262,6 @@ async fn main() -> anyhow::Result<()> {
         .with_context(|| format!("bind {listen}"))?;
     if auth_mode == dtnext_net::AuthMode::Managed {
         anyhow::ensure!(listener.local_addr()?.ip().is_loopback(), "managed accounts require a loopback HTTP listener behind a TLS reverse proxy");
-        anyhow::ensure!(cfg.log_dir.is_some(), "managed accounts require durable player shards (log_dir)");
     }
     let seed_save = args.seed_save.clone().or_else(|| cfg.seed_save.clone());
     let mut seed = match &seed_save {

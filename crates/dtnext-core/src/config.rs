@@ -1,164 +1,112 @@
 use serde::Deserialize;
 
-/// 服务端配置。M0 最小集；后续扩展 shard/limits/durability 字段。
+/// 服务端配置；由 Default 单独定义缺省值。
 #[derive(Debug, Clone, Deserialize)]
+#[serde(default, deny_unknown_fields)]
 pub struct Config {
-    #[serde(default = "default_listen")]
     pub listen: String,
     /// ArkHub TCP 监听地址。未指定时使用游戏 HTTP 监听 IP 和端口 30000 起的可用端口。
-    #[serde(default)]
     pub arkhub_listen: Option<String>,
     /// 客户端可达的 ArkHub 主机名。未指定时取游戏 HTTP 请求的 Host。
-    #[serde(default)]
     pub arkhub_host: Option<String>,
     /// 画像审核服务的独立 Bearer 凭据，通过环境变量注入；缺省不开放审核入口。
-    #[serde(default)]
     pub arkhub_pixel_review_token_env: Option<String>,
     /// 反代后的画像下载源站；不设置时回落到当前 HTTP 请求。
-    #[serde(default)]
     pub arkhub_pixel_public_origin: Option<String>,
-    #[serde(default)]
     pub autochess_listen: Option<String>,
-    #[serde(default)]
     pub autochess_host: Option<String>,
     /// 历史卫戍协议使用的同版本 activity_table JSON。
-    #[serde(default)]
     pub autochess_season_path: Option<String>,
     /// 争锋频道 TCP 监听地址。默认使用游戏 HTTP 监听 IP 和 8543 端口。
-    #[serde(default)]
     pub enemy_duel_listen: Option<String>,
     /// 争锋频道 TCP 服务对外主机名。默认使用游戏 HTTP 请求的 Host。
-    #[serde(default)]
     pub enemy_duel_host: Option<String>,
     /// 罗德岛防御协议 TCP 监听地址。默认沿用 HTTP 监听 IP，使用一个可用端口。
     pub multiplay_listen: Option<String>,
     /// 客户端可达的主机名。缺省取游戏 HTTP 请求的 Host。
     pub multiplay_host: Option<String>,
-    #[serde(default)]
     pub multiplay_policy: MultiplayPolicy,
     /// TCP 网关监听地址。缺省沿用 HTTP 的监听 IP 并优先使用 8544。
     pub multiplay_v3_listen: Option<String>,
     /// 返回给客户端的网关主机名。缺省取当前 HTTP 请求的 Host。
     pub multiplay_v3_host: Option<String>,
-    #[serde(default)]
     pub autochess_hidden_boss: Option<serde_json::Value>,
-    #[serde(default)]
+    /// 旧启动配置兼容字段；新配置请使用 [manage].listen。
     pub admin_listen: Option<String>,
-    #[serde(default = "default_shards")]
     pub shards: usize,
-    #[serde(default)]
     pub frozen_time: Option<i64>,
-    #[serde(default = "default_auth_mode")]
     pub auth_mode: String,
-    #[serde(default)]
     pub user_accounts: Option<UserAccountsConfig>,
-    #[serde(default)]
     pub seed_save: Option<String>,
-    #[serde(default = "default_server_uid")]
     pub server_uid: String,
-    #[serde(default = "default_dev_secret")]
     pub dev_secret: String,
-    #[serde(default = "default_major_version")]
     pub major_version: String,
-    #[serde(default)]
     pub log_dir: Option<String>,
     /// 内容包目录（pkg/<content_hash>/）；缺省时 useItem 等模块不可用
-    #[serde(default)]
     pub package: Option<String>,
     /// 可选国服逐局掉落模式快照，缺省时使用旧估算。
-    #[serde(default)]
     pub stage_drop_patterns_path: Option<String>,
     /// 集成战略地图配置（JSON）；相对进程工作目录，缺省用内置地图。
-    #[serde(default)]
     pub rlv2_map_path: Option<String>,
     /// 集成战略候选池权重配置（JSON）；相对进程工作目录，缺省所有候选等权。
-    #[serde(default)]
     pub rlv2_pool_path: Option<String>,
     /// 可选资源发布更新；不配置时维持原内容包与配置库启动行为。
-    #[serde(default)]
     pub resource_update: Option<ResourceUpdateConfig>,
     /// Optional official resource distribution and a persisted version-selection profile.
-    #[serde(default)]
     pub asset_distribution: Option<AssetDistributionConfig>,
     /// Signed declarative client plug-in catalogue; disabled by default.
-    #[serde(default)]
     pub plugin_delivery: Option<PluginDeliveryConfig>,
     /// 每分片驻留玩家上限，超出时淘汰最久未访问的玩家。
-    #[serde(default = "default_max_players_per_shard")]
     pub max_players_per_shard: usize,
     /// 每分片保留解析槽树与同步响应缓存的玩家数，0 表示不限制。
-    #[serde(default)]
     pub max_hot_players_per_shard: usize,
     /// 自动快照间隔（毫秒）；0 = 禁用自动快照（关停时仍会写最终快照）
-    #[serde(default = "default_snapshot_interval_ms")]
     pub snapshot_interval_ms: u64,
     /// 训练室专精是否即时完成（false = 官方按时长训练；true 仅用于本地验证）
-    #[serde(default)]
     pub specialization_time_zero: bool,
     /// 社交关系（好友/申请/星标）状态库路径（redb）；缺省 `data/social.redb`
-    #[serde(default)]
     pub social_path: Option<String>,
     /// 旧邮件库文件路径（`data/mails.json`）：启动时一次性导入分片状态库 aux，之后不再读写
-    #[serde(default)]
     pub mail_path: Option<String>,
     /// 邮件种子模板文件（JSON：{\"mails\":[MailTemplate,...]} 或裸数组）；缺省不发种子邮件
-    #[serde(default)]
     pub mail_seed_file: Option<String>,
     /// 本地运营配置的问卷 ID 到 HTTPS 链接；缺省不开放问卷。
-    #[serde(default)]
     pub survey_urls: std::collections::BTreeMap<String, String>,
     /// 仓库凭证表（干员兑换券池）；缺省 `data/depot/voucher.json`，文件缺失时干员凭证不可用
-    #[serde(default)]
     pub voucher_path: Option<String>,
     /// 商店静态售卖表目录（`data/shop/*.json`）；缺省 `data/shop`，目录缺失时列表退化空
-    #[serde(default)]
     pub shop_path: Option<String>,
     /// 是否允许无支付凭证的现金商品/组合包直接发货（默认 false；仅本地验证用）
-    #[serde(default)]
     pub shop_free_cash_purchase: bool,
     /// 按 UID 或 "*" 配置暂停销售的商品 ID 和寻访池 ID。
-    #[serde(default)]
     pub purchase_restrictions: std::collections::BTreeMap<String, PurchaseRestrictions>,
     /// 危机合约 V1 静态地图目录（`data/crisis/*.json`）；缺省 `data/crisis`
-    #[serde(default)]
     pub crisis_v1_path: Option<String>,
     /// 危机合约 V2 静态地图目录（`data/crisisV2/*.json`）；缺省 `data/crisisV2`
-    #[serde(default)]
     pub crisis_v2_path: Option<String>,
     /// 危机合约 V1 赛季文件名（缺省 cc1）
-    #[serde(default)]
     pub crisis_v1_season: Option<String>,
     /// 危机合约 V2 赛季文件名（缺省 cc1）
-    #[serde(default)]
     pub crisis_v2_season: Option<String>,
     /// 危机合约 V2 归档赛季重开的 Unix 秒；缺省沿用原始赛期。
     pub crisis_v2_start_ts: Option<i64>,
     /// 初代危机合约归档日。第 1～14 日作战与商店开放，第 15～21 日仅开放商店。
-    #[serde(default)]
     pub rune_archive_day: Option<u8>,
     /// 寻访卡池详情表（`data/gacha/gacha_detail_table.json`）；缺省同路径
-    #[serde(default)]
     pub gacha_detail_path: Option<String>,
     /// 支付订单持久化文件（`data/pay/orders.json`）；缺省同路径。首次启动一次性导入分片状态库。
-    #[serde(default)]
     pub pay_orders_path: Option<String>,
     /// 外部收款默认关闭；凭据从专用文件和环境变量加载。
-    #[serde(default)]
     pub external_pay: Option<ExternalPayConfig>,
     /// 基建客户端表情 ID 映射到解锁物品；空列表代表基础表情。
-    #[serde(default)]
     pub building_emoji_catalog: std::collections::BTreeMap<String, Vec<String>>,
     /// 服务端配置库（redb）路径；缺省 `data/config.redb`。启动时把 data/ 下的非内容包配置
     /// （商店/危机/凭证/寻访详情/邮件种子）一次性导入，之后以库为准。
-    #[serde(default)]
     pub config_path: Option<String>,
-    #[serde(default)]
     pub log: LogConfig,
     /// 管理面配置（管理 API + Web 控制台）；缺省不监听，安全默认。
-    #[serde(default)]
     pub manage: ManageConfig,
     /// 允许已连接本机私服的游戏客户端加载内置 Lua 诊断台。
-    #[serde(default)]
     pub client_lua_console: bool,
 }
 
@@ -255,7 +203,7 @@ pub struct AssetPatch {
 
 /// 启动前资源更新。相对路径均按进程工作目录解析。
 #[derive(Debug, Clone, Deserialize)]
-#[serde(default)]
+#[serde(default, deny_unknown_fields)]
 pub struct ResourceUpdateConfig {
     /// 传给 `data-package update --config` 的更新器配置路径。
     pub config: String,
@@ -282,8 +230,8 @@ impl Default for ResourceUpdateConfig {
 }
 
 #[derive(Debug, Clone, Deserialize)]
+#[serde(default, deny_unknown_fields)]
 pub struct LogConfig {
-    #[serde(default = "default_log_filter")]
     pub filter: String,
 }
 
@@ -295,9 +243,9 @@ impl Default for LogConfig {
     }
 }
 
-/// 管理面配置。缺省 = 不监听（listen=None）、只读、token 文件相对配置目录。
+/// 管理面默认不监听且只读。路径相对于进程工作目录。
 #[derive(Debug, Clone, Deserialize)]
-#[serde(default)]
+#[serde(default, deny_unknown_fields)]
 pub struct ManageConfig {
     /// 管理面监听地址；None = 不启用管理面。
     pub listen: Option<String>,
@@ -315,9 +263,9 @@ pub struct ManageConfig {
     pub lua_console_write: bool,
     /// 请求体上限（字节）。
     pub max_body_bytes: usize,
-    /// 审计文件路径；None = 不写审计（Phase 1）。
+    /// 兼容旧配置；管理端未读取此字段。
     pub audit_path: Option<String>,
-    /// 控制面库（redb）路径；None = run/control.redb（Phase 2 启用）。
+    /// 兼容旧配置；管理端未读取此字段。
     pub control_db: Option<String>,
     /// 健康端点是否公开（无需 token）。
     pub health_public: bool,
@@ -408,6 +356,14 @@ impl Default for Config {
 }
 
 impl Config {
+    pub fn warnings(&self) -> impl Iterator<Item = &'static str> {
+        [
+            self.admin_listen.as_ref().map(|_| "admin_listen 已弃用，优先于 [manage].listen；请迁移到后者"),
+            self.manage.audit_path.as_ref().map(|_| "[manage].audit_path 未生效，请移除"),
+            self.manage.control_db.as_ref().map(|_| "[manage].control_db 未生效，请移除"),
+        ].into_iter().flatten()
+    }
+
     /// 从 TOML 文本解析，缺省字段用默认值。
     pub fn from_toml(text: &str) -> crate::Result<Self> {
         toml::from_str(text).map_err(|e| crate::Error::config(e.to_string()))

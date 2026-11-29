@@ -206,7 +206,6 @@ filter = "info"
 listen = "127.0.0.1:$ManagePort"
 readonly = $((-not $EnableSaveImport).ToString().ToLowerInvariant())
 token_file = "state/admin-token"
-control_db = "state/control.redb"
 health_public = true
 enable_console = true
 max_body_bytes = 65536

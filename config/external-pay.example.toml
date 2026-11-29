@@ -1,8 +1,7 @@
-# 将需要的配置段合并到现用 dtnext.toml。不要直接部署示例值。
-# auth_mode = "single"
-# server_uid = "1"
-# log_dir = "logs"
-# shop_free_cash_purchase = false
+# 功能片段，不要直接把示例值部署到实例。参见 docs/external-pay.md。
+# 将 [external_pay] 和选用渠道复制到个人配置末尾；删掉未使用的渠道表。
+# 商户凭据只通过私钥文件和环境变量传入，不写入或提交到 TOML。
+# 现有主配置需要使用本机单账号、持久化存档，且 shop_free_cash_purchase = false。
 
 [external_pay]
 notify_base_url = "https://pay.example.com"

@@ -37,6 +37,11 @@ enum Cmd {
         #[arg(long, value_parser = clap::value_parser!(u64).range(60..))]
         watch: Option<u64>,
     },
+    /// 只校验资源更新器配置，不下载、不读凭据、不写资源库。
+    CheckConfig {
+        #[arg(long, default_value = "config/resources.toml")]
+        config: PathBuf,
+    },
     /// 生成并校验独立候选，不改 current.json；stdout 为 JSON。
     Prepare {
         #[arg(long, default_value = "config/resources.toml")]
@@ -99,6 +104,7 @@ fn main() -> Result<()> {
     let args = Args::parse();
     match args.cmd {
         Cmd::Update { config, watch } => update::run(&config, watch),
+        Cmd::CheckConfig { config } => update::check_config(&config),
         Cmd::Prepare {
             config,
             expect_res_version,
