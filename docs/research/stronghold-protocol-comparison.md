@@ -30,9 +30,41 @@
 | 队友速查与观战数据范围 | dev 新增 `g.peek / m.peek`：只在当前相位订阅、只给原席位、只推队友 ID/精英状态；战斗旁观视图不含他人资金。[dev 速查](https://github.com/sganggs/Stronghold-Protocol/blob/4c623070f76b0c892d612e19263a0b30e01ff03d/server/match/match/peek.js) · [旁观 spec](https://github.com/sganggs/Stronghold-Protocol/blob/4c623070f76b0c892d612e19263a0b30e01ff03d/server/match/match/clientCombat.js#L95-L109) | Next 原生客户端视图用二进制协议按席投影，不新增浏览器专有消息。可借鉴订阅范围及最小字段，先确认原生客户端是否已声明对应命令与字段。 |
 | 呈现与提取 | dev 增加画布商店、队友名片、炮台/弹道/落点、分段场景、主题文档与时装提取等；多数是让浏览器渲染接近原版。 [dev 变更日志](https://github.com/sganggs/Stronghold-Protocol/blob/4c623070f76b0c892d612e19263a0b30e01ff03d/CHANGELOG.md) | 原生客户端已有自己的模型、UI 和热更。只有经核对的原生字段、资源定位和战斗规则才有迁移价值；不复用上游的画布、主题素材或端点。 |
 
+## 深入复核：可区分的输入与输出
+
+以下是源码、绑定版本的生成数据和边界演算，不是本轮官服实测。Next 路径均以本文基线为准；建议用干净的新局、同一序列/难度、无策略加成或固定加成的样本重放。
+
+### 1. 休整资金与驻守刷新
+
+- **基础资金，序列 I**：Next `simulation::begin_round` 在策略/待结算资金前固定 `min(3+r, 12)`，与 master 一致。dev 的普通规程改为 `min(3+r, 11)`、极速 `mode_single_funny` 改为 `min(5+r, 11)`，旧盟约配置不变。无其它加成的极速 R1／R6／R9，Next 与 master 是 **4／9／12**，dev 是 **6／11／11**，九轮累计 72 对 84。普通规程从 R9 起 Next 每轮多 1；R1–R14 合计多 6。dev 上游测试指向其国服录像记录，仍应以同版原生休整资金确认。[Next 开场](../../crates/dtnext-rules/src/multiplayer/autochess/simulation.rs#L733) · [master 配置](https://github.com/sganggs/Stronghold-Protocol/blob/55f528e9fc4872388360ee85e13eca8594856204/data/versions/act3autochess-v3_1/config.json) · [dev 回归](https://github.com/sganggs/Stronghold-Protocol/blob/4c623070f76b0c892d612e19263a0b30e01ff03d/test/match/economy.test.js#L39-L53)
+- **刷新队列**：Next 的 `Economy::restock` 把驻守队列消耗绑在 `manual`；`begin_round` 和 `refresh_for_skill` 都传 false。master 的 `PlayerEconomy::rollShop` 原本无跳过选项；dev 为指挥刷新加上 `skipBondRefresh`，继续允许手动和回合开场消费。当冻结格已经满足驻守保底、仅剩部分空格或候选为空时，不能只看余额，应同时记录充能、有效刷出格子、刷新序号和特殊状态，区分消耗和展示。[Next 商店](../../crates/dtnext-rules/src/multiplayer/autochess/economy.rs#L716) · [dev 商店](https://github.com/sganggs/Stronghold-Protocol/blob/4c623070f76b0c892d612e19263a0b30e01ff03d/server/match/player/economy.js#L95-L134)
+
+### 2. `noStack`、联防与领袖叠层
+
+- **已核实的规程标志**：本机固定原始活动表快照中，V3_1 赛季层 `bondInfoDict` 的 `noStack=true` 是 `emptyShip`、`maniShip`、`soloShip`、`suntShip`。Next 拒绝对它们写新战中层，部分准备增层也跳过；但 `refresh_bonds` 直接保留已有永久/临时余额，`active_bond_layers` 只看是否激活后求和，不再检查标志。dev 则还会净化旧余额、读取按零、保留激活身份。复核用例：人为保留旧的无层数余额 5、激活一个正常盟约 3 层，检查重算、最高层目标和总层数。不能据此断言历史盟约一定受影响：还须按期核对实际包字段和行为。[Next 重算](../../crates/dtnext-rules/src/multiplayer/autochess/economy.rs#L599) · [Next 汇总](../../crates/dtnext-rules/src/multiplayer/autochess/effects.rs#L365) · [dev 录像及清理路径](https://github.com/sganggs/Stronghold-Protocol/blob/4c623070f76b0c892d612e19263a0b30e01ff03d/docs/research/no-hidden-bond-layers-20261125.md)
+- **联防候选与迎敌侧是两步**：Next 候选按部署数、场上存活数、原席号选前两席，再按原生左右约定反转投影顺序；没有激活盟约或层数作为并列条件。master/dev 上游先按部署数、是否激活盟约、存活数、席号选人，然后在入选席中按部署数、是否激活、盟约层数、存活数、席号决定谁在迎敌侧；dev 对规程的排序排除无层数余额。可区分例：两名候选都部署 5，A 无激活且存活 5，B 已激活且存活 4；Next 优先 A，上游优先 B。再让两人都激活但层数相反，验证是否仅改变迎敌侧。Next 已带原生 HP/SP/再部署比例及实例号重编，不能说它没有联防状态继承。[Next 候选](../../crates/dtnext-rules/src/multiplayer/autochess/cooperative.rs#L1010-L1078) · [Next 继承投影](../../crates/dtnext-net/src/autochess/projection.rs#L615-L642) · [dev 候选与承接](https://github.com/sganggs/Stronghold-Protocol/blob/4c623070f76b0c892d612e19263a0b30e01ff03d/server/match/unite.js#L92-L154)
+- **有普通回执不等于领袖也接收**：Next 的 TCP `addBondLayers` 已接入，普通局按来源干员实例、序号和汇报后值验证，完全相同的重试不重复入账；但个人和联合规则入口都要求 `boss.is_none()`，联合还要求 `RoomPhase::Battle` 且该席尚未提交普通报告。因此这条入口在最终攻势/隐秘核心被相位拦截，联防独立阶段也不能直接复用。master 0.4.0 的领袖战屏蔽战中增层；dev 在规程战斗和 Boss 终局保留永久增量，临时层另存并在休整转换，不让旧盟约套新规则。应先抓原生最终攻势／隐秘核心的客户端帧检查它走同一命令还是别的来源，避免只删相位守卫。[Next 个人](../../crates/dtnext-rules/src/multiplayer/autochess/simulation.rs#L1180) · [Next 联合](../../crates/dtnext-rules/src/multiplayer/autochess/cooperative.rs#L1344) · [dev Boss 回执](https://github.com/sganggs/Stronghold-Protocol/blob/4c623070f76b0c892d612e19263a0b30e01ff03d/server/match/match/bossRounds.js#L561-L621) · [dev 上限和相位用例](https://github.com/sganggs/Stronghold-Protocol/blob/4c623070f76b0c892d612e19263a0b30e01ff03d/test/match/boss-layer-gains.test.js)
+- **临时余额的观察时点**：Next 已有 `finish_battle → convert_temporary_bonds`，并在下一次 `Economy::begin_round` 清临时池。dev 普通/联防保留临时池用于 SETTLE 显示和接战，在下一休整的 `onPrepStart` 解析再清除。测试应分别看自己普通战结束、联防接战投影、结算画面、下一休整四个快照；即使最终余额一样，转换时点也可能影响领袖门槛、动画和叠层触发。[Next 转换](../../crates/dtnext-rules/src/multiplayer/autochess/effects.rs#L266) · [dev 休整](https://github.com/sganggs/Stronghold-Protocol/blob/4c623070f76b0c892d612e19263a0b30e01ff03d/server/match/match/prep.js#L29-L49)
+
+### 3. 终局边界、敌人倍率与结算
+
+**隐藏门槛（默认）**：上游 master/dev 的 V3_1 默认配置相同，且确实使用严格大于：个人 ≥351 层、联合 ≥1201 层，两者剩余生命 ≥2，并要求原难度/隐藏回合有效。Next 规程默认个人与联合均 ≥1200 层、≥1 HP，可被运营配置覆盖；旧盟约另用该期阈值。例：单人 400 层、HP2 上游通过/Next 默认不通过；联合 1200 层、HP2 或 1201 层、HP1 则相反。还存在**冻结时点**差异：dev 在最终攻势开战前冻结 `hiddenLayerSum`，结束再判断；Next 则在领袖结束读层数，个人在战后转换之后读，联合在逐席转换之前读。建议用跨边界的末战叠层、只剩 1 HP、恰等阈值三组分别打点。不把上游阈值视为 V3_1 官服已证实。[Next 阈值](../../crates/dtnext-rules/src/multiplayer/autochess/hidden_boss.rs#L13-L57) · [Next 联合终局](../../crates/dtnext-rules/src/multiplayer/autochess/cooperative.rs#L1540) · [dev 快照](https://github.com/sganggs/Stronghold-Protocol/blob/4c623070f76b0c892d612e19263a0b30e01ff03d/server/match/match/prep.js#L205-L220) · [dev 判断](https://github.com/sganggs/Stronghold-Protocol/blob/4c623070f76b0c892d612e19263a0b30e01ff03d/server/match/finalAssault.js#L142-L151)
+
+**同盟终极对照卡**：以下为上游生成配置 `modes.mode_multi_abyss.enemyScale`，保留三位小数；攻速为 dev 该层显式累加值，空白的 master 字段不等于官方实战无任何攻速效果。dev 这些轮的移速仍为 1.30×。Next 需要在原生敌波/黑板和同对局实际战斗结果核同一单位，不应从这两份网页配置推定服务端缺失整张倍率表。[master 生成配置](https://github.com/sganggs/Stronghold-Protocol/blob/55f528e9fc4872388360ee85e13eca8594856204/data/versions/act3autochess-v3_1/config.json) · [dev 生成配置](https://github.com/sganggs/Stronghold-Protocol/blob/4c623070f76b0c892d612e19263a0b30e01ff03d/data/versions/act3autochess-v3_1/config.json)
+
+| 轮 | 生命 master → dev | 攻击 master → dev | dev 攻速 |
+| --- | ---: | ---: | ---: |
+| R10 | 5.467 → 6.308 | 1.685 → 1.772 | +15 |
+| R11 | 6.560 → 7.569 | 1.870 → 1.949 | +25 |
+| R12 | 8.528 → 9.840 | 1.870 → 1.949 | +25 |
+| R13 | 8.502 → 10.234 | 2.076 → 1.949 | +30 |
+| R14 | 7.848 → 12.281 | 2.305 → 2.144 | +30 |
+
+**基础分与奖杯是两套账**：官方活动快照共享 `roundScoreDataList` R10/R12/R14 为 **170/230/300**，上游两分支序列 I 数据与之相同；Next 认证结算自身的 `round_score` 为 **100/140/200**，再加普通领袖击倒分 50、按倍率向下取整并受序列上限裁剪。这里是查到**不同数据源/计算**，不是已经证实官服认证应直接用共享回合分。奖杯两边多数分段一致；12–13 回合在 Next 固定 3，上游两分支的联合 `FUNNY` 只有 2，其他联合档 3。第一批官服结算样本应分开记录基础分呈现、认证到账与奖杯，含 R12 趣味难度及有/无领袖击倒、隐秘失败。[固定官方表快照](https://github.com/Kengxxiao/ArknightsGameData/blob/6f63c14e27b847ef74b53b00fe51fc322b3cd7ff/zh_CN/gamedata/excel/activity_table.json) · [Next 结算](../../crates/dtnext-rules/src/multiplayer/autochess/settlement.rs#L241-L270)
+
 ## 下一轮复核顺序
 
-1. **先测可区分的经营行为**：三种指挥刷新各测一次，记录驻守队列、刷新序号、特殊行标志及下回合首刷；对照原生 2.7.92、严格锁定序列。
+1. **先测可区分的经营行为**：抓极速 R1/R6/R9 与普通 R9 的无加成资金，再测三种指挥刷新和回合首刷的驻守队列、刷新序号、特殊行标志；对照原生 2.7.92、严格锁定序列。
 2. **再测规程层数与战后继承**：无层数与可叠层同时激活，分别跑普通、联防、最终攻势和隐秘回合；检查选层目标、永久/临时层、结算回执和重连，再用旧盟约同样用例确认不可跨期套规则。
 3. **最后测同盟终极投影与结算**：R10–R14 锁定地图、难度及领袖，逐轮比对波次与攻速；分开验证隐藏触发条件、认证和奖杯。网页复刻可以做差分参考，实际原生战报仍是修正依据。
 
