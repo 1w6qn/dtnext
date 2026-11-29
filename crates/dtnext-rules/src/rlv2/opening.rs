@@ -255,6 +255,23 @@ pub(super) fn ensure_outer_theme(
     Ok(())
 }
 
+/// 只解析本次待选快照中的选项；优先按编号匹配，分队 ID 必须唯一。
+pub(super) fn resolve_initial_relic<'a>(
+    event: &'a Value,
+    select: &str,
+) -> Option<(&'a str, &'a Value)> {
+    if select.is_empty() {
+        return None;
+    }
+    let items = event["content"]["initRelic"]["items"].as_object()?;
+    if let Some((key, item)) = items.get_key_value(select) {
+        return Some((key.as_str(), item));
+    }
+    let mut matches = items.iter().filter(|(_, item)| item["id"].as_str() == Some(select));
+    let (key, item) = matches.next()?;
+    matches.next().is_none().then_some((key.as_str(), item))
+}
+
 /// GAME_INIT_RELIC 的候选 items（键 "0".."n"，值 {id,count:1}）。
 ///
 /// 官方行为（抓包 + 参考实现）：collect.band 未初始化时全给；已初始化时只给已解锁

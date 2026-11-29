@@ -512,7 +512,10 @@ pub(in crate::rlv2) fn choose_band(
     if index != 0 {
         return Err(out_of_order());
     }
-    let Some(id) = pending[index]["content"]["initRelic"]["items"][select]["id"].as_str() else {
+    let Some(id) = crate::rlv2::opening::resolve_initial_relic(&pending[index], select)
+        .and_then(|(_, relic)| relic["id"].as_str())
+        .filter(|id| !id.is_empty())
+    else {
         return Ok(());
     };
     let id = id.to_owned();

@@ -488,12 +488,7 @@ pub fn choose_initial_relic(
     if matches!(theme.as_str(), "rogue_2" | "rogue_3") && event_index != 0 {
         return Ok(());
     }
-    let Some(relic) = pending[event_index]
-        .get("content")
-        .and_then(|c| c.get("initRelic"))
-        .and_then(|c| c.get("items"))
-        .and_then(|items| items.get(select))
-    else {
+    let Some((key, relic)) = super::opening::resolve_initial_relic(&pending[event_index], select) else {
         return Ok(());
     };
     let relic_id = relic
@@ -506,7 +501,7 @@ pub fn choose_initial_relic(
     }
     let count = relic.get("count").and_then(Value::as_i64).unwrap_or(1);
     // 岁影回音（rogue_5_band_23）实际授予 ^bandId_\d+$ 组合变体之一；内容包里有变体才替换。
-    let granted_id = pick_band_grant(pkg, &theme, &relic_id, now, select, pool_config.as_ref());
+    let granted_id = pick_band_grant(pkg, &theme, &relic_id, now, key, pool_config.as_ref());
 
     let mut inventory = state
         .get(&["rlv2", "current", "inventory"])
