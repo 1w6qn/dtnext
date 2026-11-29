@@ -113,7 +113,8 @@ impl ShardWorker {
                 Action::ReplaceRate { .. } => response::halfidle_replace_rate_body(push, delta),
                 Action::SetAssist { .. } => response::halfidle_set_assist_char_body(delta),
             };
-            Self::tower_bytes(bytes)
+            Self::tower_bytes(super::activity_push::attach(&mut player.player, bytes,
+                |path| path.starts_with("act1halfidle"))?)
         })
     }
 
@@ -139,7 +140,8 @@ impl ShardWorker {
                     delta.as_bytes(),
                 )
             };
-            Self::tower_bytes(bytes)
+            Self::tower_bytes(super::activity_push::attach(&mut player.player, bytes,
+                |path| path.starts_with("act1halfidle"))?)
         })
     }
 }

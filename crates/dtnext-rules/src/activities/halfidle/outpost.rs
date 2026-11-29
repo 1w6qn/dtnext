@@ -59,6 +59,10 @@ pub(super) fn unlock_stages(
             unlocked.push(id.to_owned());
         }
     }
+    if !unlocked.is_empty() {
+        crate::system_push::enqueue(state, "act1halfidleUnlockStage",
+            json!({"actId":super::ID,"stageList":unlocked}))?;
+    }
     Ok(unlocked)
 }
 

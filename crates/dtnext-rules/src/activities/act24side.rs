@@ -403,7 +403,12 @@ pub(crate) fn grant_activity_item(
         let package = package.ok_or_else(|| RuleError::internal("狩猎活动内容包缺失"))?;
         let activity = content::load(package, COLLAB_SEQUEL)?;
         if let Some((&enemy, _)) = activity.hunt_entries.iter().find(|(_, item)| **item == reward.id) {
-            state.set_i64(&["activity", TYPE, COLLAB_SEQUEL, "hunt", "infoBook", enemy], 1)?;
+            let path = ["activity", TYPE, COLLAB_SEQUEL, "hunt", "infoBook", enemy];
+            if state.get_i64(&path).unwrap_or(0) == 0 {
+                state.set_i64(&path, 1)?;
+                crate::system_push::enqueue(state, "act24sideUnlockHuntInfoBook",
+                    json!({"activityId":COLLAB_SEQUEL}))?;
+            }
             return Ok(true);
         }
         if activity.stage_unlock_items.values().any(|&item| item == reward.id) {

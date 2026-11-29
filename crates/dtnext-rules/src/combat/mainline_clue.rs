@@ -87,6 +87,7 @@ pub fn refresh(state: &mut PlayerState, package: &Package) -> Result<(), RuleErr
         } else {
             state.set_value(TERMINAL_UNLOCK, Value::Bool(true))?;
         }
+        crate::system_push::enqueue(state, "mainlineClueUnlock", json!({}))?;
     }
 
     let pending: Vec<_> = clues(data)
@@ -229,6 +230,20 @@ pub fn unlock_mainline_clue(
     match clue_state(state, package, clue_id)? {
         CLUE_LOCK => {
             state.set_i64(&["mainline", "clue", "state", clue_id], CLUE_UNLOCK)?;
+            if let Some(data) = config(package) {
+                let group = clues(data)
+                    .find(|clue| clue.str("ClueId") == Some(clue_id))
+                    .and_then(|clue| clue.str("ClueGroupId"))
+                    .filter(|group| !group.is_empty());
+                if let Some(group) = group.filter(|group| clues(data)
+                        .filter(|clue| clue.str("ClueGroupId") == Some(*group))
+                        .filter_map(|clue| clue.str("ClueId"))
+                        .all(|id| state.get_i64(&["mainline", "clue", "state", id]) == Some(CLUE_UNLOCK)))
+                {
+                    crate::system_push::enqueue(state, "mainlineClueGroupComplete",
+                        json!({"clueGroupId":group}))?;
+                }
+            }
             Ok(())
         }
         CLUE_UNLOCK => Ok(()),

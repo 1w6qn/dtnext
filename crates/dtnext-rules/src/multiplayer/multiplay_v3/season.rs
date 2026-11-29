@@ -30,6 +30,8 @@ pub(super) fn refresh(
         let season = content::load(package, id)?;
         ensure(state, &season)?;
         refresh_daily(state, &season, now)?;
+        let coin = super::buff_coin(state, &season);
+        super::notify_unlocks(state, &season, now, None, coin)?;
     }
     Ok(())
 }

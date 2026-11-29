@@ -3116,6 +3116,9 @@ fn battle_finish_checked(
     if stage.stage_id == "act20side_tr01" && complete_state >= 2 {
         act20side::refresh_workshop(state, package, now)?;
     }
+    if state_before < 2 && complete_state >= 2 && !campaign_entry {
+        act20side::notify_workshop_unlock(state, package, &stage.stage_id, now)?;
+    }
     if outcome.complete_times_delta > 0 && !campaign_entry {
         crate::mission::advance_act55side_missions(state, package, started_at, &stage.stage_id)?;
         outcome.tarot = crate::act54side::battle_clear(

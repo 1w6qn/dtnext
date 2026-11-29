@@ -102,3 +102,21 @@ HTTP 4xx/5xx 错误与 HTTP 200 的业务失败分别维护；不能仅用 HTTP 
 | V3 重启锚点（9 项） | `Achievement` 达成成就；`HomeShopGoodUnlock` 新增基地商店商品；`QuestFinish`、`QuestLineStart`、`QuestLineFinish` 单项任务完成及任务线进度；`RandItemHit` 购买随机商品并获得实际抽取物；`Track` 记录档案剧情、音乐、任务开始和难度解锁；`UnlockBand` 新增便携作战装备解锁；`ZoneUnlock` 解锁区域。 |
 
 消息与同一次操作的状态更新一同返回，不作为奖励来源。仅加载已有存档、V2 回溯或重放已保存的战斗结算时不补发历史消息。路径和字段按客户端注册表和 DTO；V2 的 `QuestLineStart`、`Track`、`ZoneUnlock` 另有官服响应样本，其余项目未逐项在 PC 客户端验证显示效果。
+
+
+### 活动、周年与联机 PushMessage（PC 2.7.91）
+
+客户端登记 52 项，服务端沿用原有 31 项发送点，本批补齐 21 项。载荷字段按本机 PC 客户端元数据核对；主播 U 的三条 Lua 消息是无字段对象，因为[客户端处理器](https://github.com/Kengxxiao/ArknightsGameData/blob/7e560050b03c34661db1d322d008733072352b2a/zh_CN/gamedata/%5Buc%5Dlua/feature/operation/actfun/act4fun/Act4funPushMessageHandler.lua#L6)只读取消息条数。
+
+| 消息 | 触发时机 |
+| --- | --- |
+| `act1halfidleGetChar`、`act1halfidleGetItem`、`act1halfidleGetTrap`、`act1halfidleUnlockStage` | 次生预案新增自有干员实例、首次取得活动道具、新解锁装置，或关卡满足开放条件并实际进入存档。助战、已有装置和仅加载旧记录不触发。 |
+| `act24sideUnlockHuntInfoBook`、`act29sideUnlockToken`、`unlockCarFactory` | 猎人笔记实发调查线索并解锁详细条目；循心觅迹按日实际新增查访凭证；理想城首次通关内容表指定的工坊关卡。 |
+| `act4funPassTrainingStage`、`act4funGoodEndingForTheFirstTime`、`act4funCameraLvUpdate` | 主播 U 首次完成教学、首次达成内容表标记的好结局、有效完播后相机等级确实提升。重复结算仍可返回相同结果但不带新提示。 |
+| `exploreUnlock`、`exploreUnlockNewStage` | 五周年隐秘战线入口首次开放；探索确认推进时实际进入新阶段。 |
+| `mainlineClueUnlock`、`mainlineClueGroupComplete` | 七周年共享终端首次开放；在终端解锁线索后对应组全部集齐。 |
+| `siracusaMapAreaUnlock`、`siracusaMapBattleTask`、`siracusaMapCardState` | 叙拉古新区域开放、护卫目标实际完成，或者人物卡解锁／开始／完成。 |
+| `enemyDuelUnlockMode`、`autoChessSeasonUnlockMode`、`unlockAutoChessSkin` | 争锋频道由有效战斗结算开启后续模式；卫戍协议按赛季的实际模式开放条件发送，终端主题首次入库时发送解锁消息。 |
+| `multiplayerV3NewUnlock` | 多维合作 V3 结算或刷新后新开启教练、互选、竞赛项目，或结算实际增加风格钥匙；同一动作合并为一条。 |
+
+直接响应优先交付与当前玩法相关的消息；登录刷新或无法携带响应的事件走账号推送轮询。已消费的消息不会在重试或 WAL 重放时再次发出。接口测试和内容包探针不等同于 PC 客户端逐项实机验证。

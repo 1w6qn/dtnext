@@ -312,13 +312,21 @@ pub(super) fn battle_finish(
     }
     // liveTimes / posts 属于直播完成计数，拍照战斗结束并不推进任务。
     // 主播 U 客户端将 PASS 和 COMPLETE 都视为完成拍摄教学。
+    let training = stage_id == study && complete_state >= 2
+        && state.get_i64(&[USER[0], USER[1], "stages", stage_id, "state"]).unwrap_or(0) < 2;
     let complete_state = if stage_id == study && complete_state == 2 {
         3
     } else {
         complete_state
     };
     Ok((
-        json!({"liveId": live_id, "materials": materials}),
+        if training {
+            json!({"liveId":live_id,"materials":materials,"pushMessage":[{
+                "path":"act4funPassTrainingStage","payload":{}
+            }]})
+        } else {
+            json!({"liveId":live_id,"materials":materials})
+        },
         complete_state,
     ))
 }
@@ -519,9 +527,13 @@ fn live_settle(state: &mut PlayerState, pkg: &Package, args: &Value) -> Result<V
         }
         None => return Err(RuleError::bad_request("直播未达到结束条件")),
     };
-    if dict(data, "EndingDict", &ending).is_none() {
-        return Err(RuleError::internal("未知直播结局"));
-    }
+    let ending_data = dict(data, "EndingDict", &ending)
+        .ok_or_else(|| RuleError::internal("未知直播结局"))?;
+    let first_good = ending_data.bool("IsGoodEnding") == Some(true)
+        && !entries(data, "EndingDict").into_iter().any(|(id, entry)| {
+            entry.bool("IsGoodEnding") == Some(true)
+                && state.get_i64(&[USER[0], USER[1], "liveEndings", &id]).unwrap_or(0) > 0
+        });
     let posts = state
         .get_i64(&[USER[0], USER[1], "posts"])
         .unwrap_or(0)
@@ -555,9 +567,23 @@ fn live_settle(state: &mut PlayerState, pkg: &Package, args: &Value) -> Result<V
         &LAST_SETTLED,
         json!({"liveId": live_id, "process": process, "ending": ending}),
     )?;
+    let camera = [USER[0], USER[1], "cameraLv"];
+    let previous_level = state.get_i64(&camera).unwrap_or(0);
     refresh_camera(state, data)?;
     refresh_missions(state, data)?;
-    Ok(json!({"ending": ending}))
+    let mut push = Vec::new();
+    let level = state.get_i64(&camera).unwrap_or(0);
+    if level > previous_level {
+        push.push(json!({"path":"act4funCameraLvUpdate","payload":{}}));
+    }
+    if first_good {
+        push.push(json!({"path":"act4funGoodEndingForTheFirstTime","payload":{}}));
+    }
+    Ok(if push.is_empty() {
+        json!({"ending":ending})
+    } else {
+        json!({"ending":ending,"pushMessage":push})
+    })
 }
 
 fn recv_mission(state: &mut PlayerState, pkg: &Package, now: i64) -> Result<Value, RuleError> {

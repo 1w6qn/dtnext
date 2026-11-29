@@ -160,8 +160,11 @@ impl ShardWorker {
                     b"[]".to_vec()
                 };
                 let delta = player.take_delta_part();
+                let bytes = encode(&items, delta.as_bytes());
+                let bytes = super::activity_push::attach(&mut player.player, bytes,
+                    |path| matches!(path, "act24sideUnlockHuntInfoBook" | "act1halfidleGetItem"))?;
                 Ok(ShardReply {
-                    bytes: Bytes::from(encode(&items, delta.as_bytes())),
+                    bytes: Bytes::from(bytes),
                     gzip: false,
                 })
             },

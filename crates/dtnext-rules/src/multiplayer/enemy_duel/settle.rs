@@ -467,10 +467,12 @@ pub(super) fn apply(
             .modes()
             .filter(|(_, row)| row.str("PreposedMode") == Some(mode.mode_id.as_str()))
         {
-            state.set_value(
-                &["activity", TYPE, activity.id, "modeInfo", id, "isUnlock"],
-                json!(true),
-            )?;
+            let path = ["activity", TYPE, activity.id, "modeInfo", id, "isUnlock"];
+            if !state.get(&path).as_ref().is_some_and(super::wire_bool) {
+                state.set_value(&path, json!(true))?;
+                crate::system_push::enqueue(state, "enemyDuelUnlockMode",
+                    json!({"actId":activity.id,"modeId":id}))?;
+            }
         }
     }
     if ranked {
