@@ -1,21 +1,25 @@
-# 路径相对于本文件；启动器 root 则相对于服务端工作目录。
-root = "../data/resources"
+# data-package 资源更新器配置。说明见 docs/resource-updates.md。
+# 相对路径以本文件所在目录为基准（与 dtnext.toml 的工作目录规则不同）。
+
+# 本地输出与缓存
+root = "../data/resources"          # 与服务端 [resource_update].root 指向同一目录
 cache = "../data/resource-cache"
-# FBS schema JSON 目录（61 表）；先按 docs/resource-updates.md 准备。
-schemas = "../data/schemas"
-excel = true
-timeout_sec = 120
-retries = 2
+schemas = "../data/schemas"          # 使用和目标客户端匹配的 FlatBuffers schema
+excel = true                        # false 时只处理配置 JSON 或指定的本地内容包
+# package = "../data/pkg/<content_hash>"  # 仅在 excel=false 时用作已有内容包
+
+# 国服 Windows 版本来源
 version_url = "https://ak-conf.hypergryph.com/config/prod/official/Windows/version"
 assets_url = "https://ak.hycdn.cn/assetbundle/official/Windows/assets/{resVersion}"
-# 客户端大版本漂移时停止发布，先更新并核对 schema。
-client_version = "2.7.91"
+client_version = "2.7.91"           # 版本漂移先停，确认协议/schema 后再改
+timeout_sec = 120
+retries = 2                         # 0..5；仅公开下载重试
 
-# 可选：专用的现成官服会话；文件含凭据，应放入忽略目录，不能和客户端共享。
+# 辅助 JSON 的覆盖顺序：目录 < 专用官服会话 < 显式 JSON。
+# 准备候选模式不会消费官服会话；如需沿用已发布卡池详情，显式启用保留。
 # official_session = "../run/official-resource-session.json"
+# preserve_gacha_history = true
 
-# 辅助资源默认跟踪本机源文件（迁移/抓包快照），源内容变化会生成新发布并导入已有库。
-# 同一 key 优先级：directory < 官服会话同步 < json 显式源。
 [[directory]]
 prefix = "shop"
 source = "../data/shop"
@@ -36,8 +40,8 @@ source = "../data/crisis"
 prefix = "crisisV2"
 source = "../data/crisisV2"
 
-# 可信静态源也可逐文件配置。地址只支持 HTTP(S)，可选 SHA-256 固定快照。
 # [[json]]
 # key = "shop/HighGoodList.json"
-# source = "https://your-resource-host/HighGoodList.json"
-# sha256 = "<64位SHA-256>"
+# source = "../run/resource-snapshots/HighGoodList.json"  # 或受信任的 HTTP(S) 地址
+# sha256 = "<64 位 SHA-256>"
+# merge_missing = false  # 仅固定 SHA-256 的 gacha/gacha_detail_table.json 可设 true

@@ -1,0 +1,62 @@
+# DoctorateNext 配置入口
+
+从仓库根目录启动。日常可直接使用 [本机开发样例](../config/dtnext.toml)；长期自用请复制为 `config/dtnext.local.toml` 后编辑。该文件会被 Git 忽略，实际启动时要显式传入 `--config`。密钥、管理 token 和真实账号凭据请通过专用文件或环境变量提供，不写进样例。
+
+| 配置 | 谁读取 | 相对路径基准 |
+| --- | --- | --- |
+| [dtnext.toml](../config/dtnext.toml) | `dtnext --config`；省略参数使用程序内置默认，不自动读取样例 | 服务进程工作目录 |
+| [resources.toml](../config/resources.toml) | `data-package update / prepare`，也由主配置的 `[resource_update].config` 指定 | 更新器 TOML 所在目录 |
+| [asset-profile.example.toml](../config/asset-profile.example.toml) | `dtnext --asset-profile`；覆盖整段 `[asset_distribution]`，不是新主配置 | 服务进程工作目录 |
+| [external-pay.example.toml](../config/external-pay.example.toml) | 配置片段，按需合并进主配置；不单独加载 | 服务进程工作目录 |
+| PC 启动器生成的 `dtnext.client.toml` | `scripts/start-client-service.ps1` 生成并加载；从脚本参数调整，不手改生成物 | 启动器所选工作目录 |
+| 客户端的 `dtnext-plugins.json` | IL2CPP 桥；和服务端 TOML 独立 | 见[客户端接入](client-service-2026-11-16.md)与[桥文档](../tools/il2cpp-bridge/README.md) |
+
+主配置的顶层键须位于第一个 TOML 表之前。小节是可选的，通常删掉整个选用小节就会恢复默认；功能片段不能用重复的表头覆盖。主配置、日志、管理和资源更新小节会拒绝未知字段。修改配置后需要用对应配置重启，且不会改变独立历史档的时间。
+
+## 在启动前检查
+
+```powershell
+./target/debug/dtnext.exe --config config/dtnext.toml --check-config
+./target/debug/data-package.exe check-config --config config/resources.toml
+```
+
+这两条命令只读取指定 TOML，检查字段、类型和本地可判断的约束，不创建存档、不占用端口、不读凭据、不访问上游。要校验版本组合或分发清单，用[资源准备工作流](resource-updates.md)的 `--prepare-resources` 或 `--check-asset-distribution`；是否能连接外部依赖和完成客户端登录仍需运行验证。
+
+## 主配置字段
+
+以下列的是代码缺省行为，不一定等于开发样例的显式设置。可选字段省略即不启用或使用所列回退。
+
+| 分类 | 字段与行为 |
+| --- | --- |
+| 监听与身份 | `listen` 默认 `127.0.0.1:8443`。 `auth_mode` 默认 `single`；`single` 使用 `server_uid`（默认 `1`），`dev` 以登录 token 作为 UID，两者都是本机开发模式。`dev_secret` 默认 `1`，不是管理 token。发布给真实用户请另看 [managed 模式](data/user-accounts.md)，仅绑定回环并用可信 TLS 反代。 |
+| 协议与诊断 | `major_version` 默认 `446`，仅为登录响应字段。`client_lua_console` 默认 false；仅 IPv4 回环实例可提供客户端诊断。 `[log].filter` 默认 `info`。 |
+| 玩家与仓库 | `log_dir` 未设则不持久化玩家分片；`seed_save` 仅用于新玩家。 `config_path` 默认 `data/config.redb`；`social_path` 默认 `data/social.redb`。 `mail_path` 和 `pay_orders_path` 是一次性旧数据迁移源，默认 `data/mails.json` 和 `data/pay/orders.json`；`mail_seed_file` 可选邮件种子。 |
+| 分片与时钟 | `shards` 默认 0，自动取可用并行度；`max_players_per_shard` 默认 512，运行时最少 1；`max_hot_players_per_shard` 默认 0，不限热缓存；`snapshot_interval_ms` 默认 60000，0 仅关闭周期快照。 `frozen_time` 以 Unix 秒冻结业务时钟，正常服省略。 |
+| 内容与玩法 | `package` 指向独立内容包；启用 `[resource_update]` 后优先用发布里的包。 `stage_drop_patterns_path`、`rlv2_map_path`、`rlv2_pool_path`、`autochess_season_path` 为按需加载的 JSON。 `rlv2_map_path` 与 `rlv2_pool_path` 的示例在 `config/`。 `specialization_time_zero` 默认 false，只建议联调使用。 |
+| 默认静态源 | `shop_path` → `data/shop`；`voucher_path` → `data/depot/voucher.json`；`gacha_detail_path` → `data/gacha/gacha_detail_table.json`； `crisis_v1_path`／`crisis_v2_path` → `data/crisis`／`data/crisisV2`。商店等配置首次导入后以库内值为准，新的资源发布只覆盖发布列出的键。 |
+| 危机合约 | `crisis_v1_season`、`crisis_v2_season` 默认 `cc1`；`crisis_v2_start_ts` 可给归档赛期另设起始 Unix 秒；`rune_archive_day` 选初代归档日（1–14 作战，15–21 只开放商店）。 |
+| 联机 | `arkhub_listen`、`autochess_listen`、`enemy_duel_listen`、`multiplay_listen`、`multiplay_v3_listen` 可单独设 TCP 地址；省略时使用游戏监听 IP，端口按各网关规则分配。`arkhub_host`、`autochess_host`、`enemy_duel_host`、`multiplay_host`、`multiplay_v3_host` 可指定返回给客户端的主机名；否则取请求 Host。 `autochess_hidden_boss` 为选用的隐藏首领配置。 |
+| 运营 | `shop_free_cash_purchase` 默认 false，仅用于本地验证。 `[purchase_restrictions."<UID>"]` 或 `[purchase_restrictions."*"]` 支持 `shop`、`gacha` ID 列表。 `[survey_urls]` 映射问卷 ID 到 HTTPS 地址；`[building_emoji_catalog]` 映射表情 ID 到解锁物品列表（空列表代表基础表情）。 |
+| 奇象巡展 | `arkhub_pixel_review_token_env` 为审核凭据的环境变量名称，不设则不开放审核；`arkhub_pixel_public_origin` 可指定反代后的画像下载源。 |
+| 联机运营 | `[multiplay_policy]` 的 `close` 和 `match_close` 默认 false；`forbidden_until` 以 UID 映射停用截止 Unix 秒；`client_log_dir` 不设则不保留客户端诊断包。 |
+
+公告、跑马灯是运营数据，不是主配置键。默认读 `data/system/server-notice.json` 与 `data/system/marquee.json`；公告结构见 [JSON 样例](../config/server-notice.example.json)。
+
+### 可选小节
+
+| 小节 | 用途 |
+| --- | --- |
+| `[manage]` | `listen` 不设即不监听。 `readonly` 默认 true；`token_file` 默认 `run/admin-token`；`session_ttl_sec` 默认 3600（运行时最少 60 秒）；`allowed_origins` 是逗号分隔的额外 Origin，空仍检查同源与 Host。 `enable_console`、`health_public` 默认 true，后者仅控制健康端点是否匿名；`max_body_bytes` 默认 65536。 `lua_console_write` 默认 false，授权条件见 [Lua 控制台](gui-design.md#游戏内-lua-控制台)。 |
+| `[resource_update]` | 更新器、缓存与不可变发布的接线，详见 [配置与回退](resource-updates.md)。 |
+| `[asset_distribution]` | 给客户端分发当前、历史或补丁资源；默认关闭。分发与业务内容包独立，详见 [平台和 profile](resource-updates.md#客户端资源分发与历史配置)。 |
+| `[plugin_delivery]` | 指向预先签名的公告或插件仓库：`public_key`、`catalog`、`repository`，详见[桥文档](../tools/il2cpp-bridge/README.md)。 |
+| `[user_accounts]` | `managed` 时必需，同时设置 `log_dir`；配置项、环境变量和短信/实名网关约束见 [账号模式](data/user-accounts.md)。 |
+| `[external_pay]` | 默认关闭；只配置获准使用的渠道，见[外部支付](external-pay.md)。 |
+
+旧配置的顶层 `admin_listen` 暂时保留且仍优先于 `[manage].listen`。关闭管理端口要移除两个位置；新配置只使用 `[manage].listen`。 `[manage].audit_path`、`[manage].control_db` 当前未接线，旧文件仍可读，但校验及启动会提示移除。操作自身的审计或持久化由对应业务实现负责，不受这两个旧字段控制。
+
+## 启动覆盖
+
+- `--listen`、`--seed-save`、`--frozen-time` 优先于主配置对应字段；没有 `--admin-listen` 参数。
+- `--package` 优先选择内容包；如果已加载的资源发布包含包，必须与其指向同一目录。 `--resource-release <ID>` 固定不可变发布，不读取 `current.json` 或执行启动更新。
+- `--asset-profile` 替换整个资源分发区段。历史活动启动器使用隔离端口、历史业务时钟和专用存档，不继承常规主配置；参见[历史活动](client-service-2026-11-16.md#漫游历史活动)。

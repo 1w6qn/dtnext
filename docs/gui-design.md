@@ -30,7 +30,7 @@
 | 控制队列与玩家物化 | `crates/dtnext-shard/src/lib.rs` 的 `ControlRequest`、`handle_control` |
 | 游戏请求抓包环 | `crates/dtnext-net/src/capture.rs` |
 
-未配置管理监听时默认关闭；[开发样例](../config/dtnext.toml) 则显式启用本机监听。实际端口、token 路径和控制台开关从所用配置读取。
+未配置管理监听时默认关闭；[开发样例](../config/dtnext.toml) 则显式启用本机监听。实际端口、token 路径、默认值及弃用选项见[配置说明](configuration.md)。
 
 ## 游戏内 Lua 控制台
 

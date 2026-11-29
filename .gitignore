@@ -12,6 +12,7 @@
 *.rmeta
 
 # Runtime data
+/config/*.local.toml
 /secrets/
 /data/pkg/
 /data/resources/

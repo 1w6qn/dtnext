@@ -1,84 +1,52 @@
-# DoctorateNext 运行配置（M0 最小集）
+# DoctorateNext 本机开发样例。说明见 docs/configuration.md。
+# 从仓库根目录启动。个人实例请另存 config/dtnext.local.toml；相对路径按服务工作目录解析。
+# 顶层键必须放在第一个 [表名] 之前。删掉可选段可关闭对应功能。
+
+# 1. 游戏服务与本机测试账号
 listen = "127.0.0.1:8443"
-shards = 0            # 0 = 使用进程可用的逻辑 CPU 数
-# single = 固定 server_uid 单玩家；dev = 登录 token 即 uid（多玩家联调/压测）
-auth_mode = "single"
+auth_mode = "single"       # single 固定 UID；dev 使用登录 token 作 UID；两者都只用于可信本机开发
 server_uid = "1"
-dev_secret = "1"
-# 允许本机已连接客户端显示 F8 Lua 诊断台（不影响 WebUI）。
-client_lua_console = true
-major_version = "446"
+dev_secret = "1"           # 测试值，不是 WebUI token
+major_version = "446"      # 登录响应字段，不是客户端或资源版本门禁
+client_lua_console = true  # IPv4 回环上的只读客户端诊断台；不会自动启用写入
 
-# 初代危机合约归档：第 1..14 日作战，第 15..21 日仅商店；默认关闭，需要 log_dir。
-# rune_archive_day = 1
+# 2. 状态与资源
+log_dir = "run/logs"       # 玩家分片、恢复日志与快照
+shards = 0                 # 按系统可用并行度自动设置
+max_players_per_shard = 512
+max_hot_players_per_shard = 1   # 0 不限制热缓存数量
+# snapshot_interval_ms = 60000  # 0 仅停用周期快照
+# config_path = "data/config.redb"
+# social_path = "data/social.redb"
+# seed_save = "run/player-seed.json"  # 只为新建玩家提供初始状态
+# package = "data/pkg/<content_hash>" # 如要固定独立包，请移除下面整个 [resource_update]
 
-# 危机合约 V2 默认使用归档原赛期。选 cc1..cc5，可用 Unix 秒指定本服重开时间。
+# 3. 按需玩法数据（省略使用内置规则或默认数据源）
+# stage_drop_patterns_path = "data/stage-drops-cn.json"
+# rlv2_map_path = "config/rlv2-map.example.json"
+# rlv2_pool_path = "config/rlv2-pools.example.json"
+# autochess_season_path = "data/autochess-season/activity_table.json"
 # crisis_v2_season = "cc5"
 # crisis_v2_start_ts = 1782460800
-
-# 可选国服普通关逐局掉落快照；不在请求路径联网。
-# stage_drop_patterns_path = "data/stage-drops-cn.json"
-
-# 集成战略地图配置；相对进程工作目录，缺省用内置地图。
-# rlv2_map_path = "config/rlv2-map.example.json"
-# 集成战略随机池权重；相对进程工作目录，缺省所有候选等权。
-# rlv2_pool_path = "config/rlv2-pools.example.json"
-
-# 分片命令日志目录（M0 骨架）；缺省不写日志
-log_dir = "run/logs"
-
-# 每分片驻留玩家上限；超出时淘汰最久未访问的玩家，开启持久化时先保存。
-max_players_per_shard = 512
-# 每分片保留槽树与同步响应缓存的玩家数，0 表示不限制。
-max_hot_players_per_shard = 1
-
-# 导入旧存档 JSON（user 全量）作为初始玩家状态；缺省用内置最小状态
-# seed_save = "D:/develop/DoctorateTs/data/user/databases/1.json"
-
-# 冻结业务时钟（单测/回放用）；注释掉则取系统时间
-# frozen_time = 1700000000
-
-# 历史卫戍协议「盟约」同版本解码活动表，路径相对工作目录。
-# autochess_season_path = "data/autochess-season/activity_table.json"
-
-# 可选：按问卷 ID 配置客户端打开的 HTTPS URL。
-# [survey_urls]
-# example = "https://example.org/survey"
+# rune_archive_day = 1
+# frozen_time = 1700000000    # 正常服应省略；历史活动用启动器独立切换时钟和存档
 
 [resource_update]
 config = "config/resources.toml"
 root = "data/resources"
-on_start = true
-# 缺网时保留已校验的旧发布；true 时更新失败则不启动。
-required = false
-
-# 奇象巡展画像人工审核；需独立随机令牌，省略时审核入口关闭。
-# arkhub_pixel_review_token_env = "DTNEXT_ARKHUB_PIXEL_REVIEW_TOKEN"
-# 反向代理终止 TLS 时可设置客户端可访问的下载源站。
-# arkhub_pixel_public_origin = "https://game.example.com"
+on_start = true              # 需要固定发布时用 --resource-release 或关掉启动更新
+required = false              # 更新失败可继续用更新前已验证的发布；已损坏指针仍报错
 
 [log]
 filter = "info"
 
-# Web 运营管理面（docs/gui-design.md §5）。默认关闭；这里为本机开发启用。
-# 关闭方式：删掉本段或注释 listen，或命令行 --admin-listen ""。
 [manage]
-listen = "127.0.0.1:8444"
-# 只读模式：通过管理台导入官服存档时设为 false
+listen = "127.0.0.1:8444"     # 注释此行关闭管理监听；不影响游戏端
 readonly = true
-# 管理 token 文件（首次启动自动生成，权限 0600）；客户端用 Bearer 或 /admin/v1/session/login 换 Cookie
-token_file = "run/admin-token"
-# 登录会话 TTL（秒）
+token_file = "run/admin-token"  # 缺失时生成，内容不能提交
 session_ttl_sec = 3600
-# 允许的浏览器 Origin（逗号分隔；留空表示不校验 Origin，仅限本机/反代场景）
-allowed_origins = ""
-# 是否暴露内置 Web 控制台（/console）
+allowed_origins = ""          # 不添加跨源许可；仍检查同源和 Host
 enable_console = true
-# 单独开启后，可写管理台可为指定 UID 签发一次性龙门币调整授权码。
-# lua_console_write = true
-# 常规管理请求体上限（字节）；存档导入使用独立的 8 MiB 上限
-max_body_bytes = 65536
-# 管理审计日志（JSONL）；缺省不写
-# audit_path = "run/admin-audit.jsonl"
-# 控制面持久化（账号/幂等键/任务）；Phase 1 未实现写命令，暂无该表
-# control_db = "run/control.redb"
+max_body_bytes = 65536        # 常规管理请求上限；存档导入另行限额
+# health_public = true
+# lua_console_write = false   # 另需可写管理面且游戏/管理都绑定 IPv4 回环
