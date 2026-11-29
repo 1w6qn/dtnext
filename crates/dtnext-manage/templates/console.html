@@ -5,6 +5,7 @@
   <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
   <title>DoctorateNext · 管理控制台</title>
   <link rel="stylesheet" href="/console/static/console.css">
+  <script src="/console/static/modules.js" defer></script>
   <script src="/console/static/console.js" defer></script>
 </head>
 <body>
@@ -60,6 +61,8 @@
       <nav class="navigation" aria-label="管理功能">
         <a href="#overview" data-page="overview" title="运行概览" aria-current="page"><svg class="icon" aria-hidden="true"><use href="#icon-overview"/></svg><span>运行概览</span></a>
         <a href="#players" data-page="players" title="玩家管理"><svg class="icon" aria-hidden="true"><use href="#icon-players"/></svg><span>玩家管理</span></a>
+        <a href="#catalog" data-page="catalog" title="游戏内容"><svg class="icon" aria-hidden="true"><use href="#icon-brand"/></svg><span>游戏内容</span></a>
+        <a href="#system" data-page="system" title="服务诊断"><svg class="icon" aria-hidden="true"><use href="#icon-shield"/></svg><span>服务诊断</span></a>
         <a href="#capture" data-page="capture" title="请求抓包"><svg class="icon" aria-hidden="true"><use href="#icon-activity"/></svg><span>请求抓包</span></a>
       </nav>
     </aside>
@@ -237,6 +240,49 @@
             </aside>
           </div>
         </section>
+        <section id="catalog" class="page" aria-labelledby="catalogTitle" hidden>
+          <div class="page-head">
+            <div><h1 id="catalogTitle" tabindex="-1">游戏内容</h1><p class="muted">查看当前内容包，不修改正在运行的配置</p></div>
+          </div>
+          <div class="panel module-panel">
+            <div class="module-switch actions" role="group" aria-label="内容分类">
+              <button type="button" data-catalog="activities" aria-pressed="true">活动</button>
+              <button type="button" data-catalog="pools" aria-pressed="false">寻访</button>
+              <button type="button" data-catalog="items" aria-pressed="false">物品</button>
+            </div>
+            <form id="catalogSearch" class="module-switch actions" role="search">
+              <label for="catalogQuery">搜索</label>
+              <input id="catalogQuery" type="search" maxlength="100" placeholder="名称、ID 或类型">
+              <button type="submit">查询</button>
+            </form>
+            <p id="catalogMeta" class="muted module-hint" role="status"></p>
+            <div class="table-scroll">
+              <table aria-label="内容目录">
+                <thead><tr id="catalogColumns"></tr></thead>
+                <tbody id="catalogRows"></tbody>
+              </table>
+            </div>
+            <div class="module-switch actions">
+              <button type="button" id="catalogPrev" disabled>上一页</button>
+              <button type="button" id="catalogNext" disabled>下一页</button>
+            </div>
+          </div>
+        </section>
+
+        <section id="system" class="page" aria-labelledby="systemTitle" hidden>
+          <div class="page-head">
+            <div><h1 id="systemTitle" tabindex="-1">服务诊断</h1><p class="muted">查看脱敏的管理配置与分片运行指标</p></div>
+            <button type="button" id="systemRefresh">刷新</button>
+          </div>
+          <div class="panel module-panel">
+            <div class="panel-head"><h2>管理配置</h2></div>
+            <dl id="systemConfig" class="module-fields"></dl>
+            <div class="panel-head"><h2>分片指标</h2></div>
+            <dl id="systemMetrics" class="module-fields"></dl>
+            <p id="systemStatus" class="muted module-hint" role="status"></p>
+          </div>
+        </section>
+
       </main>
     </div>
   </div>

@@ -6,6 +6,7 @@ use tokio::net::TcpListener;
 
 mod activity_history;
 mod manage_backend;
+mod manage_catalog;
 mod resources;
 
 #[derive(Debug, Parser)]
@@ -340,6 +341,7 @@ async fn main() -> anyhow::Result<()> {
         .clone()
         .unwrap_or_else(|| "data/pay/orders.json".to_string());
     let shop_free_cash = cfg.shop_free_cash_purchase;
+    let manage_package = package.clone();
     let options = dtnext_shard::ShardOptions {
         log_dir,
         autochess_hidden_boss: cfg.autochess_hidden_boss.clone(),
@@ -542,12 +544,16 @@ async fn main() -> anyhow::Result<()> {
                 // 而不是可能为空的 [manage].listen（admin_listen 覆盖时）。
                 let mut manage_cfg = cfg.manage.clone();
                 manage_cfg.listen = Some(addr.clone());
-                let ctx = dtnext_manage::ManageContext::new(
+                let mut ctx = dtnext_manage::ManageContext::new(
                     manage_cfg,
                     backend,
                     token,
                     env!("CARGO_PKG_VERSION").to_string(),
                 );
+                ctx.clock = clock;
+                if let Some(package) = manage_package.as_deref() {
+                    ctx.catalog = manage_catalog::from_package(package);
+                }
                 let (tx, rx) = tokio::sync::oneshot::channel();
                 let spawn = std::thread::Builder::new()
                     .name("manage".to_string())
