@@ -1,5 +1,6 @@
 -- Native UGUI plugin manager, styled after the game's PRTS terminal. Input runs on the Unity main thread.
-local old=DTNEXT_OVERLAY
+local preparing=DTNEXT_UI_RELOAD_PREPARE==true
+local old=not preparing and DTNEXT_OVERLAY or nil
 if old then
   pcall(function() if old.CancelHotkey then old:CancelHotkey() end end)
   pcall(function() if old.CloseMaaImport then old:CloseMaaImport() end end)
@@ -740,5 +741,9 @@ function M:Pulse()
 end
 local ok,err=pcall(M.Build,M)
 if not ok then M.error=tostring(err) end
+if preparing then
+  if not ok then error(M.error,0) end
+  return M
+end
 DTNEXT_OVERLAY=M
 return 'overlay v'..M.VERSION..(ok and ' ready' or (' error='..tostring(err)))
