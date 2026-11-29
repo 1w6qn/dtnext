@@ -131,7 +131,7 @@
 
 | 操作 | PC 实测 |
 | --- | --- |
-| 日常单领和一键 | 在当期 `daily_g_71` 点击唯一的「点击领取」，`confirmMission` 将 `daily_7101` 状态 2→3，同一响应标记奖励 `reward_daily_692` 已领，龙门币 +500，点数结算后为 0。此前日常页点「全部领取」触发 `autoConfirmMissions`，显示 500 龙门币。 |
+| 日常单领和一键 | 修改前，单领 `daily_7101` 后服务端同一响应自动兑换 `reward_daily_692`，加 500 龙门币但绕开客户端的档位兑换提示。单领现只确认任务并增加点数，由 `exchangeMissionRewards` 扣点并发放档位奖励。一键领取 `autoConfirmMissions` 仍合并发放并返回 `items`；原实测有 500 龙门币提示。新流程已用回环 HTTP 核对周常点数、赤金及重复领取，待 PC 点击复测。 |
 | 列表和任务组 | PC 原生 `confirmMissionList` 领取 `guide_1`，状态 2→3，基础作战记录 +5。该兼容入口用具体的 `AutoConfirmMissionsResponse` 核对同结构响应。`confirmMissionGroup` 领取 `guide_g_1`，组标记 0→1，寻访凭证 0→1。随后 `confirmMultiGroupMissionList` 领取 `guide_10`，状态 2→3，基础作战记录再 +6，按活动模板原生 DTO 解码。 |
 | 档位兑换 | 原生 `exchangeMissionRewards` 重复兑换已领的 `reward_daily_692`，点数、领取标记和龙门币保持。另一隔离副本预置 2 周常点与未领的 `reward_weekly_406`，同一路由扣完 2 点，标记 0→1，赤金 +10。理智补给新增实例 `600`，数量 1，到期为北京时间 2026-12-07 03:59:59。 |
 

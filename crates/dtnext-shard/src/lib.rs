@@ -1639,15 +1639,14 @@ impl ShardWorker {
                 uid,
                 now,
                 persist::OP_MAIN_BUFF,
-                |player, package| player.confirm_mission_response(now, mission_id, package),
+                |player, package| player.confirm_mission_response(now, mission_id, package, false),
             );
         }
-        self.commit_mission_medal_request(
+        self.commit_user_request_checked(
             uid,
             now,
             OP_CONFIRM_MISSION,
-            serde_json::json!({ "missionId": mission_id }),
-            |player, package| player.confirm_mission_response(now, mission_id, package),
+            |player, package| player.confirm_mission_response(now, mission_id, package, false),
         )
     }
 
