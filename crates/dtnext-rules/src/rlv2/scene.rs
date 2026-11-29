@@ -766,8 +766,9 @@ fn roll_choice_rewards(
         _ => return Vec::new(),
     };
     let mut pool_kind = item_pool_kind(kind);
-    let mut pool = if theme == "rogue_6" && kind == "relic" {
-        let source = blackstream_relics::encounter_pool(stem, &choice.id);
+    let source = (theme == "rogue_6" && kind == "relic")
+        .then(|| blackstream_relics::encounter_pool(stem, &choice.id));
+    let mut pool = if let Some(source) = source {
         let mut pool = blackstream_relics::pool(state, detail, current, source);
         if pool.is_empty() {
             pool.extend(blackstream_relics::fallback(current));
@@ -795,8 +796,12 @@ fn roll_choice_rewards(
     } else {
         1
     };
-    pool_pick_indices(&mut rng, &pool, count, pool_config, pool_kind)
-        .into_iter()
+    let picked = if let Some(source) = source {
+        blackstream_relics::pool_indices(state, &mut rng, &pool, detail, source, count, pool_config)
+    } else {
+        pool_pick_indices(&mut rng, &pool, count, pool_config, pool_kind)
+    };
+    picked.into_iter()
         .map(|index| {
             json!({
         "id":pool[index],"type":"ITEM","count":1

@@ -2,7 +2,6 @@
   "schemaVersion": 1,
   "theme": "rogue_6",
   "version": "base",
-  "status": "proposal",
   "source": "https://www.lubiao.wiki/pools/rogue_6",
   "groupOrder": {"rarity": ["NORMAL", "RARE", "SUPER_RARE"], "scrapKind": ["MOVE", "GOODS", "PASSIVE"]},
   "priorEquivalentDraws": 30,

@@ -260,9 +260,11 @@ fn choice_deterministic_items(
     let Some(kind) = random_kind else {
         return Vec::new();
     };
-    let pool = if theme == "rogue_6" && kind == "relic" {
-        let source = if choice_id.starts_with("choice_ro6_startbuff_") { choice_id }
-            else { super::blackstream_relics::encounter_pool("", choice_id) };
+    let source = (theme == "rogue_6" && kind == "relic").then(|| {
+        if choice_id.starts_with("choice_ro6_startbuff_") { choice_id }
+        else { super::blackstream_relics::encounter_pool("", choice_id) }
+    });
+    let pool = if let Some(source) = source {
         let mut candidates = super::blackstream_relics::pool(state, detail, current, source);
         if candidates.is_empty() { candidates.extend(super::blackstream_relics::fallback(current)); }
         candidates
@@ -274,13 +276,12 @@ fn choice_deterministic_items(
         return Vec::new();
     }
     let mut rng = SeededRng::new(seed(now, theme, &format!("choice-reward|{choice_id}")));
-    let selected = pool_pick_indices(
-        &mut rng,
-        &pool,
-        description_get_count(&choice.description).max(1) as usize,
-        pool_config,
-        item_pool_kind(kind),
-    );
+    let count = description_get_count(&choice.description).max(1) as usize;
+    let selected = if let Some(source) = source {
+        super::blackstream_relics::pool_indices(state, &mut rng, &pool, detail, source, count, pool_config)
+    } else {
+        pool_pick_indices(&mut rng, &pool, count, pool_config, item_pool_kind(kind))
+    };
     selected
         .into_iter()
         .filter_map(|index| pool.get(index).cloned())

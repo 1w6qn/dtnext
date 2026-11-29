@@ -134,6 +134,9 @@ fn create_game_inner(
 
     clear_rlv2_truth(state)?;
     crate::ext::ext_remove(state, &["rlv2", "run"])?;
+    if theme == "rogue_6" && args.blackstream_pool_revision == BlackstreamPoolRevision::RarityV1 {
+        crate::ext::ext_set(state, blackstream::reward_pools::REVISION, json!(args.blackstream_pool_revision))?;
+    }
     let mut game = Value::Object(game);
     let pending = if theme == "rogue_6" {
         super::blackstream_opening::prepare(state, pkg, &detail, &init, &mut game, pool_config, practitioner.take())?

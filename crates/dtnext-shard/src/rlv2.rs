@@ -81,6 +81,7 @@ impl ShardWorker {
             mode_grade,
             predefined_id: predefined_id.map(str::to_string),
             activity_id: activity_id.map(str::to_string),
+            blackstream_pool_revision: dtnext_rules::rlv2::BlackstreamPoolRevision::RarityV1,
         };
         let mut payload = serde_json::json!({
             "theme": theme,
@@ -89,6 +90,9 @@ impl ShardWorker {
             "predefinedId": predefined_id,
             "activityId": activity_id,
         });
+        if theme == "rogue_6" {
+            payload["blackstreamPoolRevision"] = serde_json::json!(args.blackstream_pool_revision);
+        }
         if let Some(config) = map_config {
             payload["mapConfigV1"] = serde_json::to_value(config)
                 .map_err(|err| ShardError::internal(err.to_string()))?;

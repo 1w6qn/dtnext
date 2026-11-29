@@ -69,6 +69,13 @@ pub(super) fn apply(context: &Context<'_>, state: &mut PlayerState, record: &Rec
             let Some(package) = package else {
                 return;
             };
+            let pool_revision = match payload.get("blackstreamPoolRevision").cloned().map(serde_json::from_value).transpose() {
+                Ok(revision) => revision.unwrap_or(dtnext_rules::rlv2::BlackstreamPoolRevision::Legacy),
+                Err(error) => {
+                    tracing::warn!(seq = record.seq, uid = %record.uid, %error, "invalid blackstream pool revision");
+                    return;
+                }
+            };
             let args = dtnext_rules::rlv2::CreateGameArgs {
                 theme: payload
                     .get("theme")
@@ -92,6 +99,7 @@ pub(super) fn apply(context: &Context<'_>, state: &mut PlayerState, record: &Rec
                     .get("activityId")
                     .and_then(serde_json::Value::as_str)
                     .map(str::to_string),
+                blackstream_pool_revision: pool_revision,
             };
             // 无快照的旧记录始终按内置规则重放，不读取当前启动配置。
             let mut candidate = state.fork();
