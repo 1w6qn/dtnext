@@ -14,6 +14,56 @@ pub(in crate::rlv2) use divine::{
     trial_failure as divine_trial_failure,
 };
 
+
+// 推送只读取完成后的岁时状态，不再次抽样、发放或改变钱盒。
+pub(in crate::rlv2) fn transition_pushes(
+    pkg: &Package, before: &Value, after: &Value, out: &mut Vec<Value>,
+) {
+    use super::super::push::message;
+    let old_ids = |v: &Value| v.as_array().into_iter().flatten().filter_map(Value::as_str)
+        .map(str::to_owned).collect::<BTreeSet<_>>();
+    let a = old_ids(&before["module"]["wrath"]["wraths"]);
+    let b = old_ids(&after["module"]["wrath"]["wraths"]);
+    let wrath = document(pkg, "Wrath");
+    let rows = wrath.as_ref().map(|r| records(r, "WrathData")).unwrap_or_default();
+    for id in b.difference(&a) {
+        let source = rows.get(id.as_str()).filter(|r| r.bool("IsPacified") == Some(true))
+            .and_then(|row| {
+                let group = row.str("Group")?;
+                a.difference(&b).find(|old| rows.get(old.as_str())
+                    .is_some_and(|data| data.str("Group") == Some(group)))
+            });
+        if let Some(cost) = source {
+            out.push(message("rlv2PacifyWrath", json!({"cost":cost,"gain":id})));
+        } else {
+            out.push(message("rlv2GotWrath", json!({"id":id})));
+        }
+    }
+    let draw = |v: &Value| v.pointer("/player/pending").and_then(Value::as_array)
+        .and_then(|events| events.iter().find(|event| event.pointer("/content/drawCopper").is_some()))
+        .cloned();
+    let old = draw(before);
+    let Some(next) = draw(after).filter(|n| Some(n) != old.as_ref()) else { return };
+    let result = &next["content"]["drawCopper"];
+    let extra = result["hitReason"].as_object().into_iter().flatten()
+        .filter(|(_, v)| v.as_i64() == Some(1)).count();
+    let exchange = result["exchangeInfo"].as_array().map_or(0, Vec::len);
+    for (path, count) in [("rlv2DrawCopperExtra", extra), ("rlv2DrawCopperExchange", exchange)] {
+        if count > 0 { out.push(message(path, json!({"count":count}))); }
+    }
+    let uniform = document(pkg, "Copper")
+        .and_then(|root| {
+            let rows = records(&root, "CopperDivineData");
+            rows.get(result["divineEventId"].as_str()?)?.i64("ResultType")
+        })
+        .and_then(|v| pkg.enum_name("enum__Torappu_RoguelikeCopperDivineResultType", v));
+    if matches!(uniform, Some("GOOD" | "BAD")) {
+        if let Some(count) = result["copper"].as_array().map(Vec::len).filter(|&count| count > 0) {
+            out.push(message("rlv2DrawCopperAllLuckyLevel", json!({"count":count})));
+        }
+    }
+}
+
 const THEME: &str = "rogue_5";
 const GOLD: &str = "rogue_5_gold";
 const TICKET: &str = "rogue_5_divinationkit";

@@ -807,6 +807,7 @@ pub(in crate::rlv2) fn followup(
     choice: &str,
     now: i64,
     event: &str,
+    pushes: &mut Vec<Value>,
 ) -> Result<bool, RuleError> {
     if choice == "choice_ro5_lokk56_2" && !qualifies_for_yan_gate(pkg, current) {
         return Err(RuleError::bad_request("需要招募至少四名炎国阵营干员"));
@@ -861,7 +862,10 @@ pub(in crate::rlv2) fn followup(
                 }
                 _ => "",
             };
-            super::agent::reroll_coins(state, pkg, current, player, pool, &mut rng, now)?;
+            let gained = super::agent::reroll_coins(state, pkg, current, player, pool, &mut rng, now)?;
+            pushes.extend(gained.into_iter().map(|id| crate::rlv2::push::message(
+                "rlv2GotRandCopper", json!({"id": id}),
+            )));
         }
         "choice_ro5_spband_2" | "choice_ro5_spband1_2" => {
             grant_ticket(state, pkg, detail, current, player, now, event, 1)?;

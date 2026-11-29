@@ -176,12 +176,14 @@ pub(in crate::rlv2) fn fallback(current: &Value) -> Option<String> {
         .then(|| FALLBACK.to_owned())
 }
 
-pub(in crate::rlv2) fn add_char_buff(operator: &mut Value, id: &str) {
+pub(in crate::rlv2) fn add_char_buff(operator: &mut Value, id: &str) -> bool {
     let mut buffs = operator["charBuff"].as_array().cloned().unwrap_or_default();
     if !buffs.iter().any(|buff| buff.as_str() == Some(id)) {
         buffs.push(json!(id));
         operator["charBuff"] = json!(buffs);
+        return true;
     }
+    false
 }
 
 pub(in crate::rlv2) fn gain(
@@ -256,12 +258,18 @@ pub(in crate::rlv2) fn gain(
                     .collect();
                 candidates.sort_unstable();
                 let count = effect.num("count").unwrap_or(0.) as usize;
-                for inst in pick_n(
+                let assigned: Vec<_> = pick_n(
                     seed(now, THEME, &format!("relic-bind|{id}")),
                     &candidates,
                     count,
-                ) {
-                    add_char_buff(&mut current["troop"]["chars"][inst], &marker);
+                )
+                .into_iter()
+                .filter(|inst| add_char_buff(&mut current["troop"]["chars"][inst], &marker))
+                .collect();
+                if !assigned.is_empty() {
+                    pushes.push(super::super::push::message(
+                        "rlv2RelicAssignCharBuff", json!({"relicId": id, "instIds": assigned}),
+                    ));
                 }
                 if current["troop"].is_object() {
                     state.set_value(&["rlv2", "current", "troop"], current["troop"].clone())?;
@@ -318,7 +326,12 @@ pub(in crate::rlv2) fn bind_recruit(
     ticket_id: &str,
     upgraded: bool,
     operator: &mut Value,
+    inst: &str,
+    pushes: &mut Vec<Value>,
 ) {
+    let mut notify = |id: &str| pushes.push(super::super::push::message(
+        "rlv2RelicAssignCharBuff", json!({"relicId": id, "instIds": [inst]}),
+    ));
     if upgraded && ticket_id.ends_with("_from_relic") {
         let source = instances(current)
             .filter_map(|(_, row)| row["id"].as_str())
@@ -336,7 +349,9 @@ pub(in crate::rlv2) fn bind_recruit(
             })
             .next();
         if let Some((id, ordinal)) = source {
-            add_char_buff(operator, &format!("rogue_6_from_relic_{ordinal}"));
+            if add_char_buff(operator, &format!("rogue_6_from_relic_{ordinal}")) {
+                notify(&id);
+            }
             mark_used(current, &id);
         }
     }
@@ -354,7 +369,9 @@ pub(in crate::rlv2) fn bind_recruit(
         })
         .collect();
     for (id, marker) in effects {
-        add_char_buff(operator, &marker);
+        if add_char_buff(operator, &marker) {
+            notify(&id);
+        }
         mark_used(current, &id);
     }
 }

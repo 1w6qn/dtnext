@@ -23308,8 +23308,9 @@ pub mod response {
     }
 
     /// /rlv2/chooseInitialExploreTool 的响应体（成功状态 200）。
-    pub fn rlv2_choose_initial_explore_tool_body(delta: &[u8]) -> Vec<u8> {
+    pub fn rlv2_choose_initial_explore_tool_body(push_message: Option<&[u8]>, delta: &[u8]) -> Vec<u8> {
         body(&[
+            ("pushMessage", Part::OptionalJson(push_message)),
             ("playerDataDelta", Part::Delta(delta)),
         ])
     }
@@ -23322,8 +23323,9 @@ pub mod response {
     }
 
     /// /rlv2/chooseInitialRelic 的响应体（成功状态 200）。
-    pub fn rlv2_choose_initial_relic_body(delta: &[u8]) -> Vec<u8> {
+    pub fn rlv2_choose_initial_relic_body(push_message: Option<&[u8]>, delta: &[u8]) -> Vec<u8> {
         body(&[
+            ("pushMessage", Part::OptionalJson(push_message)),
             ("playerDataDelta", Part::Delta(delta)),
         ])
     }
@@ -23350,36 +23352,41 @@ pub mod response {
     }
 
     /// /rlv2/confirmZoneReward 的响应体（成功状态 200）。
-    pub fn rlv2_confirm_zone_reward_body(delta: &[u8]) -> Vec<u8> {
+    pub fn rlv2_confirm_zone_reward_body(push_message: Option<&[u8]>, delta: &[u8]) -> Vec<u8> {
         body(&[
+            ("pushMessage", Part::OptionalJson(push_message)),
             ("playerDataDelta", Part::Delta(delta)),
         ])
     }
 
     /// /rlv2/copper/change 的响应体（成功状态 200）。
-    pub fn rlv2_copper_change_body(delta: &[u8]) -> Vec<u8> {
+    pub fn rlv2_copper_change_body(push_message: Option<&[u8]>, delta: &[u8]) -> Vec<u8> {
         body(&[
+            ("pushMessage", Part::OptionalJson(push_message)),
             ("playerDataDelta", Part::Delta(delta)),
         ])
     }
 
     /// /rlv2/copper/confirmDraw 的响应体（成功状态 200）。
-    pub fn rlv2_copper_confirm_draw_body(delta: &[u8]) -> Vec<u8> {
+    pub fn rlv2_copper_confirm_draw_body(push_message: Option<&[u8]>, delta: &[u8]) -> Vec<u8> {
         body(&[
+            ("pushMessage", Part::OptionalJson(push_message)),
             ("playerDataDelta", Part::Delta(delta)),
         ])
     }
 
     /// /rlv2/copper/gild 的响应体（成功状态 200）。
-    pub fn rlv2_copper_gild_body(delta: &[u8]) -> Vec<u8> {
+    pub fn rlv2_copper_gild_body(push_message: Option<&[u8]>, delta: &[u8]) -> Vec<u8> {
         body(&[
+            ("pushMessage", Part::OptionalJson(push_message)),
             ("playerDataDelta", Part::Delta(delta)),
         ])
     }
 
     /// /rlv2/copper/redraw 的响应体（成功状态 200）。
-    pub fn rlv2_copper_redraw_body(copper: &[u8], divine_event_id: &[u8], hit_reason: &[u8], exchange_info: &[u8], delta: &[u8]) -> Vec<u8> {
+    pub fn rlv2_copper_redraw_body(push_message: Option<&[u8]>, copper: &[u8], divine_event_id: &[u8], hit_reason: &[u8], exchange_info: &[u8], delta: &[u8]) -> Vec<u8> {
         body(&[
+            ("pushMessage", Part::OptionalJson(push_message)),
             ("copper", Part::Json(copper)),
             ("divineEventId", Part::Json(divine_event_id)),
             ("hitReason", Part::Json(hit_reason)),
@@ -23397,8 +23404,9 @@ pub mod response {
     }
 
     /// /rlv2/diceChoice 的响应体（成功状态 200）。
-    pub fn rlv2_dice_choice_body(delta: &[u8]) -> Vec<u8> {
+    pub fn rlv2_dice_choice_body(push_message: Option<&[u8]>, delta: &[u8]) -> Vec<u8> {
         body(&[
+            ("pushMessage", Part::OptionalJson(push_message)),
             ("playerDataDelta", Part::Delta(delta)),
         ])
     }
@@ -23429,18 +23437,20 @@ pub mod response {
     }
 
     /// /rlv2/game/confirmExpeditonReturn 的响应体（成功状态 200）。
-    pub fn rlv2_confirm_expedition_return_body(delta: &[u8]) -> Vec<u8> {
+    pub fn rlv2_confirm_expedition_return_body(push_message: Option<&[u8]>, delta: &[u8]) -> Vec<u8> {
         body(&[
+            ("pushMessage", Part::OptionalJson(push_message)),
             ("playerDataDelta", Part::Delta(delta)),
         ])
     }
 
     /// /rlv2/gameSettle 的响应体（成功状态 200）。
-    pub fn rlv2_game_settle_body(game: &[u8], outer: &[u8], delta: &[u8]) -> Vec<u8> {
+    pub fn rlv2_game_settle_body(game: &[u8], outer: &[u8], delta: &[u8], push_message: Option<&[u8]>) -> Vec<u8> {
         body(&[
             ("game", Part::Json(game)),
             ("outer", Part::Json(outer)),
             ("playerDataDelta", Part::Delta(delta)),
+            ("pushMessage", Part::OptionalJson(push_message)),
         ])
     }
 
@@ -23513,16 +23523,18 @@ pub mod response {
     }
 
     /// /rlv2/moveAndBattleStart 的响应体（成功状态 200）。
-    pub fn rlv2_move_and_battle_start_body(battle_id: &[u8], delta: &[u8]) -> Vec<u8> {
+    pub fn rlv2_move_and_battle_start_body(push_message: Option<&[u8]>, battle_id: &[u8], delta: &[u8]) -> Vec<u8> {
         body(&[
+            ("pushMessage", Part::OptionalJson(push_message)),
             ("battleId", Part::Json(battle_id)),
             ("playerDataDelta", Part::Delta(delta)),
         ])
     }
 
     /// /rlv2/moveTo 的响应体（成功状态 200）。
-    pub fn rlv2_move_to_body(delta: &[u8]) -> Vec<u8> {
+    pub fn rlv2_move_to_body(push_message: Option<&[u8]>, delta: &[u8]) -> Vec<u8> {
         body(&[
+            ("pushMessage", Part::OptionalJson(push_message)),
             ("playerDataDelta", Part::Delta(delta)),
         ])
     }
@@ -23588,8 +23600,9 @@ pub mod response {
     }
 
     /// /rlv2/refreshShop 的响应体（成功状态 200）。
-    pub fn rlv2_refresh_shop_body(delta: &[u8]) -> Vec<u8> {
+    pub fn rlv2_refresh_shop_body(push_message: Option<&[u8]>, delta: &[u8]) -> Vec<u8> {
         body(&[
+            ("pushMessage", Part::OptionalJson(push_message)),
             ("playerDataDelta", Part::Delta(delta)),
         ])
     }
@@ -23675,8 +23688,9 @@ pub mod response {
     }
 
     /// /rlv2/specialZone/leave 的响应体（成功状态 200）。
-    pub fn rlv2_special_zone_leave_body(delta: &[u8]) -> Vec<u8> {
+    pub fn rlv2_special_zone_leave_body(push_message: Option<&[u8]>, delta: &[u8]) -> Vec<u8> {
         body(&[
+            ("pushMessage", Part::OptionalJson(push_message)),
             ("playerDataDelta", Part::Delta(delta)),
         ])
     }
