@@ -724,13 +724,13 @@ $("luaGrantBtn").addEventListener("click", async () => {
   try {
     const result = await request("/players/" + encodeURIComponent(uid) + "/lua-console-grant", {method:"POST"});
     if (marker !== state.luaGrant) return;
-    $("luaGrantCode").value = result.code;
+    $("luaGrantCode").value = result.grantToken;
     $("luaGrantCode").hidden = false;
     $("luaGrantCode").focus();
     $("luaGrantCode").select();
     setText("luaGrantStatus", "仅限该 UID 调整一次龙门币，5 分钟内有效。请勿公开授权码。");
     setTimeout(() => {
-      if (marker !== state.luaGrant || $("luaGrantCode").value !== result.code) return;
+      if (marker !== state.luaGrant || $("luaGrantCode").value !== result.grantToken) return;
       $("luaGrantCode").value = "";
       $("luaGrantCode").hidden = true;
       setText("luaGrantStatus", "授权码已过期。");

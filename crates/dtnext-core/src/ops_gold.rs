@@ -15,3 +15,9 @@ pub enum GoldError {
 }
 
 pub type GoldResult = Result<serde_json::Value, GoldError>;
+
+/// Authorization routes are excluded before diagnostic traffic is retained.
+pub fn is_credential_path(target: &str) -> bool {
+    let path = target.split(['?', '#']).next().unwrap_or_default().trim_end_matches('/');
+    path.ends_with("/lua-console-grant") || path.ends_with("/lua-console-gold")
+}

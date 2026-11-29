@@ -28,6 +28,7 @@ const SENSITIVE_KEYS: &[&str] = &[
     "secret",
     "token",
     "servertoken",
+    "granttoken",
     "password",
     "access_token",
     "accesstoken",
@@ -342,7 +343,8 @@ impl Capture {
                 http::Uri::path,
             );
             let path = path.trim_end_matches('/');
-            if crate::server::is_account_capture_path(path)
+            if dtnext_core::ops_gold::is_credential_path(path)
+                || crate::server::is_account_capture_path(path)
                 || path.strip_prefix("/auth").is_some_and(crate::server::is_account_capture_path)
             {
                 continue;
